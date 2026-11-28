@@ -117,7 +117,10 @@ private:
                 changed|=boneChanged(unsigned(index));
             }
         }else{++stats_.poseOtherSpanChanged;return;}
+        // Registers below the palette (c0..c30) are not palette rows.
+        const unsigned paletteFirst=std::min(std::max(e.constantFirst,31u),e.constantFirst+e.constantCount);
         if(changed)++stats_.poseUsedPaletteChanged;
+        else if(paletteFirst>e.constantFirst&&std::memcmp(previous+start,constants+start,(paletteFirst-e.constantFirst)*4*sizeof(float)))++stats_.poseOtherSpanChanged;
         else{++stats_.poseUnusedPaletteChanged;stats_.poseUnusedPaletteChangedAfterReset+=reset;}
     }
     bool certifiedPose(Entry& e,const NorthlightActorDeformation::Program& program,
@@ -322,15 +325,19 @@ private:
         void slice(){sliced=true;sliceStart=checked;}
         bool sliceExpired()const{return sliced&&delta(checked,sliceStart)>=CheapSliceNanoseconds;}
         bool expired(){
+            checked=Clock::now();
             if(cache.workOnly_)return false;
-            checked=Clock::now();return sliceExpired()||bank()+delta(checked,start)>=(building?cache.timeBudget_.buildLimit:heavy?HeavyNanoseconds:cache.timeBudget_.cheapLimit);
+            return sliceExpired()||bank()+delta(checked,start)>=(building?cache.timeBudget_.buildLimit:heavy?HeavyNanoseconds:cache.timeBudget_.cheapLimit);
         }
         void evaluation(Entry& e,WorkInfo* metadata,Stage phase,Status& status,size_t groupCount,size_t operationCount){
             evaluated=&e;info=metadata;stage=phase;result=&status;groups=groupCount;operations=operationCount;evaluationStart=checked;
         }
         ~Timer(){
             const auto now=Clock::now();
-            if(evaluated){const auto ns=delta(now,evaluationStart);evaluated->lastEvaluationNs=ns;
+            if(evaluated){const auto ns=delta(now,evaluationStart);
+                // Deferred, rejected or quota-interrupted attempts measured no
+                // evaluation; keep the previous cost so heavy sources stay heavy.
+                if(*result==Status::Valid||*result==Status::Unsupported||sliceExpired())evaluated->lastEvaluationNs=ns;
                 if(cache.diagnostics_){if(info)info->elapsedUs=double(ns)/1000;
                     if(stage==Stage::Heavy||(stage==Stage::Cheap&&*result==Status::Budget))
                         cache.expensive_={true,cache.frame_,evaluated->programHash,groups,operations,double(ns)/1000,stage,*result,bool(evaluated->skin)};
@@ -799,9 +806,17 @@ private:
                 if(budget.operations>=budget.maxOperations){++stats_.operationDeferred;return Status::Budget;}
                 timer.mode(true);if(!canBuild()||timer.expired())return timeBudget();
                 if(pending_){++stats_.pendingDeferred;return Status::Budget;}
-                Entry e;e.owner=owner;e.sourceAddress=owner.get();e.identity=identity(mesh);e.key=prepared?prepared->key_:std::make_shared<const std::vector<std::uint32_t>>(exactKey);e.programHash=prepared?prepared->hash_:programHash(p);if(!prepare(p,mesh,elements,count,e,prepared)){++stats_.invalid;return Status::Invalid;}
-                e.baseBytes=sizeof(Entry)+sizeof(*e.key)+e.key->capacity()*4+32+sizeof(*e.bindings)+e.bindings->capacity()*sizeof(Binding)+32+256+(e.identity?e.identity->bytes():0);
-                e.bytes=e.baseBytes+(e.skin?sizeof(SkinEnvelope)+32:0);if(e.bytes>Limit)return Status::Unsupported;
+                Entry e;e.owner=owner;e.sourceAddress=owner.get();e.identity=identity(mesh);e.key=prepared?prepared->key_:std::make_shared<const std::vector<std::uint32_t>>(exactKey);e.programHash=prepared?prepared->hash_:programHash(p);
+                const bool supported=prepare(p,mesh,elements,count,e,prepared);
+                if(!supported){++stats_.invalid;e.unsupported=true;e.skin.reset();}
+                e.baseBytes=sizeof(Entry)+sizeof(*e.key)+e.key->capacity()*4+32+(e.bindings?sizeof(*e.bindings)+e.bindings->capacity()*sizeof(Binding)+32:0)+256+(e.identity?e.identity->bytes():0);
+                e.bytes=e.baseBytes+(e.skin?sizeof(SkinEnvelope)+32:0);if(e.bytes>Limit)return supported?Status::Unsupported:Status::Invalid;
+                // Remember a rejected immutable source as a small negative entry,
+                // but never evict another source to admit it.
+                if(!supported){
+                    if(bytes_+e.bytes<=Limit&&entries_.size()<MaxEntries){const auto added=e.bytes;entries_.emplace(sourceHash(mesh),std::move(e));bytes_+=added;}
+                    return Status::Invalid;
+                }
                 while(!entries_.empty()&&(bytes_+e.bytes>Limit||entries_.size()>=MaxEntries)){if(!evict())return Status::Budget;}
                 if(entrySerial_!=std::numeric_limits<std::uint64_t>::max())e.serial=++entrySerial_;
                 const auto added=e.bytes;source=&entries_.emplace(sourceHash(mesh),std::move(e))->second;bytes_+=added;
@@ -861,6 +876,6 @@ private:
             if(evaluationStatus==Status::Budget){if(stage==Stage::Cheap&&timer.sliceExpired()){++stats_.cheapSliceDeferred;if(info)info->kind=Kind::Heavy;}return timeBudget();}
             if(evaluationStatus!=Status::Valid){++stats_.unsupported;return evaluationStatus;}
             ++stats_.ready;if(stage==Stage::Cheap)++stats_.cheapValid;if(stage==Stage::Heavy)++stats_.heavyValid;certifyPose(e,poseStamp,constants,inverse,output);return evaluationStatus;
-        }catch(...){evaluationStatus=Status::Unsupported;accountClassify();if(info)info->kind=Kind::Unsupported;++stats_.unsupported;return Status::Unsupported;}
+        }catch(...){if(source&&pending_==source){pending_=nullptr;++stats_.pendingAbandoned;}evaluationStatus=Status::Unsupported;accountClassify();if(info)info->kind=Kind::Unsupported;++stats_.unsupported;return Status::Unsupported;}
     }
 };

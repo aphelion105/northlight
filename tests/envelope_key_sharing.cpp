@@ -60,7 +60,8 @@ static Result trial(const Program& p,bool audit){
   assert(!Cache::prepareProgram(p,duplicate,5));
   auto changed=p;changed.definitions.push_back({250,{1,2,3,4}});auto other=Cache::prepareProgram(changed,layout,4);assert(other);
   cache.beginFrame(false);budget.reset();assert(int(cache.calculatePrepared(*other,*sources[0],sources[0],bank,inverse,budget,b,Cache::Stage::Ready))==2&&!b.valid);
-  assert(cache.entries()==sources.size());prepared=std::move(independent);
+  // The three rejected meshes stay as small negative entries; Ready admits none.
+  assert(cache.entries()==sources.size()+3);prepared=std::move(independent);
  }
  cache.clear();assert(!cache.entries()&&!cache.reservedBytes());return result;
 }
