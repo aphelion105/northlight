@@ -58,8 +58,9 @@ compiled = subprocess.run(command, env=environment, capture_output=True, text=Tr
 (folder / 'compile.log').write_text(compiled.stdout + compiled.stderr, encoding='utf-8')
 assert compiled.returncode == 0, compiled.stdout + compiled.stderr
 compact = os.environ.get('NORTHLIGHT_CAPTURE_RAW') != '1'
-run = subprocess.run([str(binary), str(private_backend), str(folder), str(adapter), *(['compact'] if compact else [])], cwd=folder, env=environment,
-                     capture_output=True, text=True, timeout=180)
+with fp.short_path(folder) as short:   # captures are written below folder; keep them under MAX_PATH
+    run = subprocess.run([str(short / binary.name), str(short / private_backend.name), str(short), str(adapter), *(['compact'] if compact else [])],
+                         cwd=short, env=environment, capture_output=True, text=True, timeout=180)
 (folder / 'gpu.log').write_text(run.stdout + run.stderr, encoding='utf-8')
 assert run.returncode == 0, run.stdout + run.stderr
 assert 'NATIVE_CAPTURE_PASS draws=128 imagePairs=8 exactShaders=1 exactConstants=1 stateUnchanged=1' in run.stdout
