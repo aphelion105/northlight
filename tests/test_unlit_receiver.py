@@ -41,9 +41,9 @@ int main(){
  assert(!NorthlightUnlitReceiver::shader(nullptr,0,true));
  using namespace NorthlightUnlitReceiver;
  for(bool preserve:{false,true}){
-  assert(modelRoomBank(false,3,true,preserve));
-  assert(modelRoomBank(false,3,false,preserve)==!preserve);
-  assert(!modelRoomBank(true,3,true,preserve)&&!modelRoomBank(false,2,true,preserve));
+  assert(!modelRoomProbeOcclusion(false,3,true,preserve));
+  assert(modelRoomProbeOcclusion(false,3,false,preserve)==!preserve);
+  assert(!modelRoomProbeOcclusion(true,3,false,preserve)&&!modelRoomProbeOcclusion(false,2,false,preserve));
  }
  assert(receiverMaskKind(false,false,0)==3&&receiverMaskKind(true,false,0)==4);
  assert(receiverMaskKind(false,true,0)==5&&receiverMaskKind(false,true,3)==4);

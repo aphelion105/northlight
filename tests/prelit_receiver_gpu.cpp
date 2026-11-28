@@ -91,6 +91,10 @@ struct PipelineOffTest {
         world.quality.giPreserveRigidRoomLight=preserveRigidRoomLight;
         const float room[]={.43921572f,.41960788f,.47450984f,0,0,0,0,0};
         const float playerRoom[]={.50588214f,.53333312f,.65882325f,0,.28235301f,.29803929f,.36862752f,0};
+        // Consecutive Ratchet captures placed the same posed mesh into
+        // different ambient grades even though its native illumination agreed.
+        const float ratchetFirst[]={.9176466f,.470588f,.08627447f,0,.60235316f,.30745107f,.056470603f,0};
+        const float ratchetSecond[]={.9098034f,.46274483f,.08627447f,0,.60235316f,.30745107f,.06274511f,0};
         const float innRoom[]={.659f,.604f,.612f,0,.376f,.345f,.349f,0};
         constexpr unsigned sharedTint=NorthlightUnlitReceiver::RoomSharedTint;
         assert(NorthlightUnlitReceiver::roomAmbientLevel(innRoom)==sharedTint);
@@ -123,15 +127,15 @@ struct PipelineOffTest {
             // shares the WMO INVSRCALPHA/ONE layer admission.
             assert(receiver.wmo==!skinned);worldBlendPair=receiver.wmo;
         }
-        const bool probeRoom=model&&(skinned||!preserveRigidRoomLight);
+        const bool probeRoom=model&&!skinned&&!preserveRigidRoomLight;
         D3DVIEWPORT9 vp{0,0,width,height,0,.94f};screenOk(device.SetViewport(&vp));
         screenOk(device.SetRenderState(D3DRS_ZENABLE,TRUE));screenOk(device.SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));
         screenOk(device.SetRenderState(D3DRS_STENCILENABLE,FALSE));
         // Captured WMO pairs use SRCALPHA/ZERO, then INVSRCALPHA/ONE.
         // The authored room bank can be on either layer. Exercise the real
         // draw admission and scoped stencil states, not a prefilled mask.
-        const float* banks[]={model?playerRoom:room,outdoor,halfDirectPlayer};
-        for(unsigned variant=0;variant<(model&&skinned?8u:7u);++variant){
+        const float* banks[]={model?playerRoom:room,outdoor,halfDirectPlayer,ratchetFirst,ratchetSecond};
+        for(unsigned variant=0;variant<(model&&skinned?10u:7u);++variant){
             screenOk(device.SetVertexShaderConstantF(10,banks[variant<6?0:variant-5],2));
             screenOk(device.SetRenderState(D3DRS_ZWRITEENABLE,variant==3?FALSE:TRUE));
             screenOk(device.SetRenderState(D3DRS_ALPHABLENDENABLE,(model&&variant!=1)||(baked&&variant==0)?FALSE:TRUE));
@@ -143,7 +147,7 @@ struct PipelineOffTest {
             std::printf("ROOM_LAYER_ADMISSION variant=%u mask=%d\n",variant,device.maskKind);
             // The baked control uses the same layer state with an outdoor
             // bank; the vertex colour proof still owns the final RGB.
-            const bool accepted=model?(variant==0||variant==2||variant==4||(variant==1&&worldBlendPair)):variant<2||(baked&&variant==6);
+            const bool accepted=model?(variant==0||variant==2||variant==4||variant>=8||(variant==1&&worldBlendPair)):variant<2||(baked&&variant==6);
             if(accepted)assert(device.maskKind==(baked?4:probeRoom?5+sharedTint:5));
             else assert(device.maskKind<4);
             DWORD previous=0;screenOk(device.GetRenderState(D3DRS_STENCILENABLE,&previous));
@@ -161,7 +165,7 @@ struct PipelineOffTest {
         world.quality.giPreserveRigidRoomLight=previousPreserve;
         if(baked)std::puts("BAKED_WMO_LAYER_ADMISSION_PASS blendPair=1 opaque=1");
         else if(model&&!skinned)std::printf("RIGID_M2_ROOM_ADMISSION_PASS preserve=%d probeMask=%d\n",preserveRigidRoomLight,probeRoom);
-        else std::puts(model?"TOWER_PLAYER_ROOM_ADMISSION_PASS posedM2=1 probeMask=1 outdoorUnchanged=1":
+        else std::puts(model?"TOWER_PLAYER_ROOM_ADMISSION_PASS posedM2=1 probeMask=0 outdoorUnchanged=1":
                              "ROOM_LAYER_ADMISSION_PASS capturedBlendPair=1 scopedStates=1 negativeControls=5");
     }
     static __attribute__((noinline)) bool receiver(WorldRenderer& world,IDirect3DVertexShader9* shader,bool model){return world.authoredReceiver(shader,model);}
@@ -253,7 +257,9 @@ int main(int argc,char** argv){
         PipelineOffTest::layeredRoom(*device,readShader(std::string(argv[3])+"/rigid-model.bin"),W,H,true,false);
         PipelineOffTest::layeredRoom(*device,readShader(std::string(argv[3])+"/rigid-model.bin"),W,H,true,false,false);
         if(std::ifstream(std::string(argv[3])+"/captured-model.bin").good()){
-            PipelineOffTest::overrideRegistration(*device,readShader(std::string(argv[3])+"/captured-model.bin"),true);
+            const auto capturedModel=readShader(std::string(argv[3])+"/captured-model.bin");
+            PipelineOffTest::overrideRegistration(*device,capturedModel,true);
+            PipelineOffTest::layeredRoom(*device,capturedModel,W,H,true);
             std::puts("CAPTURED_M2_ROOM_REGISTRATION_PASS");
         }
         if(std::ifstream(std::string(argv[3])+"/foreign.bin").good()){

@@ -18,9 +18,10 @@ inline constexpr unsigned long RoomRef[]={AuthoredBit,AuthoredBit|PrelitBit,Auth
 // Vertex colors can include authored fixtures that the probes cannot replace.
 inline constexpr float RoomAmbientShare[]={0.f,1.f/3.f,2.f/3.f,.8f,.25f,.8f};
 inline constexpr unsigned RoomLevelCount=sizeof(RoomRef)/sizeof(RoomRef[0]);
-// Posed M2s admit probe occlusion. Rigid M2s can keep their authored room bank.
-inline constexpr bool modelRoomBank(bool menuScene,unsigned family,bool skinned,bool preserveRigidRoomLight){
-    return !menuScene&&family==3&&(skinned||!preserveRigidRoomLight);
+// Posed M2s already receive interpolated room lighting from the client.
+// Preserve that bank while the prelit pass adds incoming light.
+inline constexpr bool modelRoomProbeOcclusion(bool menuScene,unsigned family,bool skinned,bool preserveRigidRoomLight){
+    return !menuScene&&family==3&&!skinned&&!preserveRigidRoomLight;
 }
 inline constexpr unsigned receiverMaskKind(bool prelit,bool authored,unsigned roomLevel){
     return prelit||(authored&&roomLevel==3)?4u:authored?5u+roomLevel:3u;
