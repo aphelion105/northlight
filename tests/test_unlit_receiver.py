@@ -83,6 +83,22 @@ int main(){
  assert(!lightingOverride(halfPlayer,captureAmbient,laterDirect,true));
  halfPlayer[4]+=.05f;
  assert(lightingOverride(halfPlayer,captureAmbient,laterDirect,true));
+ // The regional colours and the player draw can update on adjacent frames.
+ const float ratchetAmbient[2][3]={{101.f/255,88.f/255,121.f/255},{102.f/255,88.f/255,122.f/255}};
+ const float ratchetDirect[2][3]={{254.f/255,213.f/255,75.f/255},{254.f/255,214.f/255,76.f/255}};
+ for(float directWeight:{.5f,.75f,1.f})for(unsigned d=0;d<2;++d){
+  float movingPlayer[8]={};
+  for(unsigned c=0;c<3;++c){
+   movingPlayer[c]=ratchetDirect[d][c]*directWeight;
+   movingPlayer[4+c]=ratchetAmbient[1-d][c]*1.6f;
+  }
+  assert(!lightingOverride(movingPlayer,ratchetAmbient[d],ratchetDirect[d],true));
+  assert(!lightingOverride(movingPlayer,ratchetAmbient[1-d],ratchetDirect[1-d],true));
+  movingPlayer[2]+=.05f;
+  assert(lightingOverride(movingPlayer,ratchetAmbient[d],ratchetDirect[d],true));
+ }
+ const float authoredRatchet[]={.9176466f,.470588f,.08627447f,0,.60235316f,.30745107f,.056470603f,0};
+ assert(lightingOverride(authoredRatchet,ratchetAmbient[0],ratchetDirect[0],true));
  assert(!lightingOverride(bank,ambient,direct));bank[3]=NAN;assert(!lightingOverride(bank,ambient,direct));
  bank[0]=NAN;assert(!lightingOverride(bank,ambient,direct));bank[0]=-1;assert(!lightingOverride(bank,ambient,direct));
  const float bannerRoom[]={.823529f,.745098f,.784313f,0,.376471f,.341177f,.356863f,0};

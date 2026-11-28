@@ -106,18 +106,22 @@ inline bool lightingOverride(const float* native,const float* ambient,const floa
     if(std::max(differences[0],differences[1])<=.02f)return false;
     if(model){
         constexpr float colorStep=1.f/255.f;
-        // The player can keep the outdoor ambient boost while receiving half
-        // the outdoor direct light. Check both known scales across all RGB.
-        bool halfDirectPlayer=true;
+        constexpr float playerAmbientBoost=1.6f;
+        constexpr float playerAmbientStep=colorStep*playerAmbientBoost+1e-6f;
+        const auto peak=[](const float* rgb){return *std::max_element(rgb,rgb+3);};
+        // The player interpolates between half and full regional direct light.
+        // On movement, the draw and the scene can use adjacent 8-bit colours.
+        const float regionalDirect=peak(direct);
+        const float playerDirect=regionalDirect>0?std::clamp(peak(rows[1])/regionalDirect,.5f,1.f):1.f;
+        bool outdoorPlayer=true;
         for(unsigned i=0;i<3;++i)
-            halfDirectPlayer&=std::fabs(rows[0][i]-ambient[i]*1.6f)<=colorStep&&
-                              std::fabs(rows[1][i]-direct[i]*.5f)<=colorStep;
-        if(halfDirectPlayer)return false;
+            outdoorPlayer&=std::fabs(rows[0][i]-ambient[i]*playerAmbientBoost)<=playerAmbientStep&&
+                           std::fabs(rows[1][i]-direct[i]*playerDirect)<=colorStep*(1.f+playerDirect);
+        if(outdoorPlayer)return false;
         // Outdoor M2s can scale one light term without replacing its RGB tint.
         // Require the other term to be present and unchanged at byte precision.
         const unsigned scaled=differences[0]>differences[1]?0:1;
         const unsigned anchor=1-scaled;
-        const auto peak=[](const float* rgb){return *std::max_element(rgb,rgb+3);};
         if(differences[anchor]<=colorStep&&peak(scene[anchor])>.02f&&
            peak(scene[scaled])>.02f&&peak(rows[scaled])>.02f){
             const float scale=peak(rows[scaled])/peak(scene[scaled]);
