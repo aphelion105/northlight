@@ -13,7 +13,8 @@ import northlight_paths as fp
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog='The pinned StormLib dependency requires CMake 3.25 or later.')
     parser.add_argument('--storm-source', type=Path, help='existing clean checkout of the pinned StormLib revision')
     parser.add_argument('--jobs', type=int, default=2,
                         help='parallel jobs for the Tideglass core build (the renderer build sets its own)')
@@ -56,4 +57,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)
