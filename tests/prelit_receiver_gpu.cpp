@@ -110,6 +110,11 @@ struct PipelineOffTest {
         float outdoor[8]{};
         std::copy_n(model?world.context.direct:world.context.ambient,3,outdoor);
         std::copy_n(model?world.context.ambient:world.context.direct,3,outdoor+4);
+        float halfDirectPlayer[8]{};
+        for(unsigned c=0;c<3;++c){
+            halfDirectPlayer[c]=world.context.direct[c]*.5f;
+            halfDirectPlayer[4+c]=world.context.ambient[c]*1.6f;
+        }
         bool worldBlendPair=!model;
         if(model){
             const auto& receiver=device.classifyVs(device.mirrorResources.unwrap(shader));
@@ -125,8 +130,9 @@ struct PipelineOffTest {
         // Captured WMO pairs use SRCALPHA/ZERO, then INVSRCALPHA/ONE.
         // The authored room bank can be on either layer. Exercise the real
         // draw admission and scoped stencil states, not a prefilled mask.
-        for(unsigned variant=0;variant<7;++variant){
-            screenOk(device.SetVertexShaderConstantF(10,variant==6?outdoor:model?playerRoom:room,2));
+        const float* banks[]={model?playerRoom:room,outdoor,halfDirectPlayer};
+        for(unsigned variant=0;variant<(model&&skinned?8u:7u);++variant){
+            screenOk(device.SetVertexShaderConstantF(10,banks[variant<6?0:variant-5],2));
             screenOk(device.SetRenderState(D3DRS_ZWRITEENABLE,variant==3?FALSE:TRUE));
             screenOk(device.SetRenderState(D3DRS_ALPHABLENDENABLE,model&&variant!=1?FALSE:TRUE));
             screenOk(device.SetRenderState(D3DRS_SRCBLEND,variant==0?D3DBLEND_SRCALPHA:variant==4?D3DBLEND_SRCCOLOR:D3DBLEND_INVSRCALPHA));

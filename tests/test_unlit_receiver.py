@@ -71,6 +71,18 @@ int main(){
  float modelBank[8];std::copy_n(bank+4,4,modelBank);std::copy_n(bank,4,modelBank+4);
  assert(!lightingOverride(modelBank,ambient,direct,true));assert(lightingOverride(modelBank,ambient,direct,false));
  modelBank[4]+=.1f;assert(lightingOverride(modelBank,ambient,direct,true));
+ // The same Kalimdor player body used full and half direct light across two captures.
+ const float captureAmbient[]={.3882353f,.34509805f,.4745098f};
+ const float fullDirect[]={.99607843f,.80784315f,.2784314f};
+ const float laterDirect[]={.99607843f,.8039216f,.2784314f};
+ const float fullPlayer[]={.99607855f,.80784327f,.27843142f,.62117654f,
+                           .62117654f,.55215687f,.75921577f,.43079451f};
+ float halfPlayer[]={.49803925f,.40196082f,.13921569f,.62117654f,
+                     .62117654f,.55215687f,.75921577f,.43085521f};
+ assert(!lightingOverride(fullPlayer,captureAmbient,fullDirect,true));
+ assert(!lightingOverride(halfPlayer,captureAmbient,laterDirect,true));
+ halfPlayer[4]+=.05f;
+ assert(lightingOverride(halfPlayer,captureAmbient,laterDirect,true));
  assert(!lightingOverride(bank,ambient,direct));bank[3]=NAN;assert(!lightingOverride(bank,ambient,direct));
  bank[0]=NAN;assert(!lightingOverride(bank,ambient,direct));bank[0]=-1;assert(!lightingOverride(bank,ambient,direct));
  const float bannerRoom[]={.823529f,.745098f,.784313f,0,.376471f,.341177f,.356863f,0};
