@@ -133,10 +133,11 @@ struct TStateBlock:Counted<FakeStateBlock> {
     HRESULT QueryInterface(REFIID id,void** out) override{if(!out)return E_POINTER;*out=nullptr;if(id==__uuidof(IUnknown)||id==__uuidof(IDirect3DStateBlock9)){*out=static_cast<IDirect3DStateBlock9*>(this);AddRef();return S_OK;}return E_NOINTERFACE;}
 };
 struct TQuery:Counted<FakeQuery> {
+    static constexpr unsigned kResourceManager=5,kResourceManagerSize=352;
     unsigned type=9;int polls=0;DWORD issued=0;
     HRESULT QueryInterface(REFIID id,void** out) override{if(!out)return E_POINTER;*out=nullptr;if(id==__uuidof(IUnknown)||id==__uuidof(IDirect3DQuery9)){*out=static_cast<IDirect3DQuery9*>(this);AddRef();return S_OK;}return E_NOINTERFACE;}
     D3DQUERYTYPE GetType() override{return (D3DQUERYTYPE)type;}
-    DWORD GetDataSize() override{return queryDataSize(type);}
+    DWORD GetDataSize() override{return type==kResourceManager?kResourceManagerSize:queryDataSize(type);}
     HRESULT GetData(void* d,DWORD size,DWORD f) override{
         if(type==8&&(f&D3::kGetDataFlush)){
             if(gKnobs.eventPendingFlush.load()){gKnobs.eventPendingFlush.fetch_sub(1);return S_FALSE;}
@@ -144,7 +145,11 @@ struct TQuery:Counted<FakeQuery> {
         }
         if(!(f&D3::kGetDataFlush)&&gKnobs.queryPollResult.load()!=D3D_OK)return gKnobs.queryPollResult.load();
         if(!(f&D3::kGetDataFlush)&&(++polls<3||gKnobs.holdQueries.load()))return S_FALSE;   // the result takes a few polls
-        if(d&&size>=4){const DWORD v=0xABCD0000u+issued+(type==9?gKnobs.occlusionPayload.load():0);std::memcpy(d,&v,4);}return D3D_OK;}
+        if(type==kResourceManager){
+            if(d&&size==kResourceManagerSize)std::memset(d,0x5a,size);
+        }else if(d&&size>=4){const DWORD v=0xABCD0000u+issued+(type==9?gKnobs.occlusionPayload.load():0);std::memcpy(d,&v,4);}
+        return D3D_OK;
+    }
 };
 struct TSwapChain:Counted<FakeSwapChain> {
     D3DPRESENT_PARAMETERS pp{};std::vector<TSurface*> back;

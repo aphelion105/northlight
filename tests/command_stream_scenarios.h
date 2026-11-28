@@ -990,6 +990,19 @@ static void failedQueryPoll(){
     CHECK(hr==D3D_OK);
     q->Release();rig.finish();checkClean();
 }
+static void oversizedQueryGetData(){
+    gTrace.clear();Rig rig(true);
+    IDirect3DQuery9* query=nullptr;
+    CHECK(rig.dev->CreateQuery((D3DQUERYTYPE)TQuery::kResourceManager,&query)==D3D_OK&&query);
+    std::array<unsigned char,TQuery::kResourceManagerSize> payload{};
+    CHECK(query->GetDataSize()==payload.size());
+    CHECK(query->Issue(D3::kIssueEnd)==D3D_OK);
+    CHECK(query->GetData(nullptr,0,0)==S_FALSE);
+    CHECK(query->GetData(payload.data(),DWORD(payload.size()),0)==S_FALSE);
+    CHECK(query->GetData(payload.data(),DWORD(payload.size()),0)==D3D_OK);
+    CHECK(std::all_of(payload.begin(),payload.end(),[](unsigned char byte){return byte==0x5a;}));
+    query->Release();rig.finish();checkClean();
+}
 // StreamOcclusionLocal caches only the current generation. A newer END and
 // never-issued queries use the backend; disabling it keeps every FLUSH sync.
 static void occlusionFlushLocal(bool on){
@@ -2397,6 +2410,7 @@ static void textureReadbackTable(){
 }
 static void streamTests(bool threadsOnly){
     layoutIsolation();replayTimingAccounting();diagnosticsOffSkipsAudit();idlePollWakes();effectHookReplay();
+    oversizedQueryGetData();
     lifetimeAndIdentity();pressureKeepsShadows();syncStormDetector();stateKnownUnknown();locksPreserveBytes();staticBufferShadows();dynamicBufferShadows();largeBufferAllowance();twoLargeBuffers();adaptiveShadowCap();shadowCap();queriesAndSyncCensus();eventQueryBatch();failedQueryPoll();occlusionFlushLocal(true);occlusionFlushLocal(false);resetAndShutdown();directReplayRaw();redundantFiltering();renderTargetResetsViewport();textureShadows();textureExpressReadback();textureReadbackDiagnostics();textureExpressBehind();textureReadbackTable();statsLine();statsLine(true);childrenOutliveTheDevice();queryProbeAndDeadQuery();initFailureFallback();cursorHandling();nestedSyncInPump();testCooperativeLevelLocal(1);testCooperativeLevelLocal(3);upDrawsAndBackpressure();snapshotTriggers();snapshotPoolNotExhausted();memoryPressureRelease();impossibleBlockIsRefusedAtOnce();smallStagedLocksUseScratch();
     framesAheadPacing();textureShadowSpares();frameSkipping();frameSkipReleasesPresentWait();   // 0.3.200 (frame skip)
     coalescedBufferUploads();zeroCopyRenames();zeroCopyRingBudget();zeroCopyAdaptiveRing();zeroCopyRetire();zeroCopyPumpedLock(0);zeroCopyPumpedLock(1);
