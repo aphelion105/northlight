@@ -130,6 +130,8 @@ struct TDecl:Counted<FakeVertexDeclaration> {
     HRESULT GetDeclaration(D3DVERTEXELEMENT9* d,UINT* n) override{*n=UINT(el.size());if(d)std::memcpy(d,el.data(),el.size()*sizeof(D3DVERTEXELEMENT9));return D3D_OK;}
 };
 struct TStateBlock:Counted<FakeStateBlock> {
+    std::function<void()> onApply;
+    HRESULT Apply() override{if(onApply)onApply();return FakeStateBlock::Apply();}
     HRESULT QueryInterface(REFIID id,void** out) override{if(!out)return E_POINTER;*out=nullptr;if(id==__uuidof(IUnknown)||id==__uuidof(IDirect3DStateBlock9)){*out=static_cast<IDirect3DStateBlock9*>(this);AddRef();return S_OK;}return E_NOINTERFACE;}
 };
 struct TQuery:Counted<FakeQuery> {
@@ -168,6 +170,7 @@ struct TargetExt:FakeDevice {
     DWORD rs[256],samp[21][16],tss[8][33];D3DVIEWPORT9 vp{};RECT scissor{};D3DMATRIX xf[512]{};DWORD fvfv=0;float vsF[256][4]{};
     TSurface* rt0=nullptr;TSurface* ds=nullptr;IDirect3DBaseTexture9* tex[21]{};IDirect3DVertexBuffer9* sv[16]{};IDirect3DIndexBuffer9* idx=nullptr;
     IDirect3DVertexShader9* vsv=nullptr;IDirect3DPixelShader9* psv=nullptr;bool inBlock=false;
+    HRESULT renderStateResult=D3D_OK;
     D3DMATERIAL9 mat{};float clip[32][4]{};WINBOOL lightEn[16]{};float npatch=0;WINBOOL swvp=0;UINT palette=0;
     TargetExt(){
         for(unsigned i=0;i<256;++i)rs[i]=1000+i;for(unsigned i=0;i<21;++i)for(unsigned t=0;t<16;++t)samp[i][t]=2000+i*16+t;
@@ -179,7 +182,7 @@ struct TargetExt:FakeDevice {
         for(auto& t:tex)if(t)t->Release();for(auto& v:sv)if(v)v->Release();if(idx)idx->Release();if(vsv)vsv->Release();if(psv)psv->Release();
     }
     template<class T> static void rep(T*& slot,T* np){if(np)np->AddRef();if(slot)slot->Release();slot=np;}
-    HRESULT SetRenderState(D3DRENDERSTATETYPE s,DWORD v) override{FakeDevice::SetRenderState(s,v);if(inBlock)return D3D_OK;if(unsigned(s)<256)rs[s]=v;return D3D_OK;}
+    HRESULT SetRenderState(D3DRENDERSTATETYPE s,DWORD v) override{FakeDevice::SetRenderState(s,v);if(FAILED(renderStateResult))return renderStateResult;if(inBlock)return D3D_OK;if(unsigned(s)<256)rs[s]=v;return D3D_OK;}
     HRESULT GetRenderState(D3DRENDERSTATETYPE s,DWORD* v) override{if(unsigned(s)>=256||!v)return D3DERR_INVALIDCALL;*v=rs[s];return D3D_OK;}
     HRESULT SetSamplerState(DWORD s,D3DSAMPLERSTATETYPE t,DWORD v) override{FakeDevice::SetSamplerState(s,t,v);if(inBlock)return D3D_OK;unsigned i;if(StreamState::sampIndex(s,i)&&unsigned(t)<16)samp[i][t]=v;return D3D_OK;}
     HRESULT GetSamplerState(DWORD s,D3DSAMPLERSTATETYPE t,DWORD* v) override{unsigned i;if(!StreamState::sampIndex(s,i)||unsigned(t)>=16||!v)return D3DERR_INVALIDCALL;*v=samp[i][t];return D3D_OK;}
@@ -319,7 +322,7 @@ struct TargetDevice:Counted<FakeDevice> {
         if(ext.rt0){ext.rt0->Release();ext.rt0=nullptr;}
         gTrace.push_back("Device::Reset "+std::to_string(p->BackBufferWidth)+"x"+std::to_string(p->BackBufferHeight));
         sc->pp.BackBufferWidth=p->BackBufferWidth;sc->pp.BackBufferHeight=p->BackBufferHeight;sc->pp.Windowed=p->Windowed;sc->rebuild();ext.rt0=sc->back[0];ext.rt0->AddRef();
-        for(unsigned i=0;i<256;++i)ext.rs[i]=1000+i;ext.vp.Width=p->BackBufferWidth;ext.vp.Height=p->BackBufferHeight;++resets;
+        for(unsigned i=0;i<256;++i)ext.rs[i]=1000+i;ext.inBlock=false;ext.vp.Width=p->BackBufferWidth;ext.vp.Height=p->BackBufferHeight;++resets;
         for(auto& t:ext.tex)if(t){t->Release();t=nullptr;}for(auto& v:ext.sv)if(v){v->Release();v=nullptr;}if(ext.idx){ext.idx->Release();ext.idx=nullptr;}
         gKnobs.coop.store(D3D_OK);return D3D_OK;}   // a successful Reset ends DEVICENOTRESET
     HRESULT CreateTexture(UINT w,UINT h,UINT l,DWORD u,D3DFORMAT f,D3DPOOL p,IDirect3DTexture9** pp,HANDLE*) override{

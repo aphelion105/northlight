@@ -251,11 +251,11 @@ static void staticBufferShadows(){
             if(i==0)CHECK(get(s.syncCalls)==sync0+1&&get(s.stShadowReadbacks)==1&&st.shadowOn);   // the one readback
         }
         CHECK(get(s.syncCalls)==sync0+1&&get(s.stShadowReadbacks)==1&&get(s.dynShadowReadbacks)==0&&noshadow()==pass0);   // then zero syncs
-        CHECK(lastReadBackUnlock(" 1048576 4096 ro"));   // whole buffer, READONLY|NOOVERWRITE
         CHECK(vb->Lock(0,0,&p,D3::kLockReadOnly)==D3D_OK);   // READONLY: served from the shadow, no sync
         {const unsigned char* c=(const unsigned char*)p;for(unsigned i=0;i<(1u<<20);++i){unsigned char want=0;if(i>=100&&i<4196)want=0xA5;else if(i>=8192&&i<8192+6*64)want=(unsigned char)(0xB0+(i-8192)/64);CHECK(c[i]==want);}}
         CHECK(vb->Unlock()==D3D_OK&&get(s.syncCalls)==sync0+1&&get(s.passThrough[unsigned(PassReason::ReadOnly)])==0);
         rig.sync();   // the Target holds exactly what the game saw
+        CHECK(lastReadBackUnlock(" 1048576 4096 ro"));   // whole buffer, READONLY|NOOVERWRITE
         {const unsigned char* c=targetBytes(vb);for(unsigned i=0;i<(1u<<20);++i){unsigned char want=0;if(i>=100&&i<4196)want=0xA5;else if(i>=8192&&i<8192+6*64)want=(unsigned char)(0xB0+(i-8192)/64);CHECK(c[i]==want);}}
         // a GPU write: the shadow goes for good, the buffer is real memory again
         CHECK(d->ProcessVertices(0,0,1,vb,nullptr,0)==D3D_OK);CHECK(!st.shadowOn&&st.shadowDead&&s.shadowBytes.load()==0);
@@ -1539,6 +1539,49 @@ static void diagnosticsOffSkipsAudit(){
     gDiagOn.store(false);const auto n=rp.auditSets();frame();frame();CHECK(rp.auditSets()<=n+300);   // one more recorded frame at most (the flip is seen at the next boundary)
     rig.finish();checkClean();
 }
+static void auditLiveState(){
+    gTrace.clear();
+    StreamDevice::Options opt;opt.diagnostics=[]{return true;};
+    Rig rig(true,opt);auto& replay=rig.sd->replayerOf();
+    replay.sampleEvery=2;
+    auto present=[&]{rig.dev->Present(nullptr,nullptr,nullptr,nullptr);rig.sync();};
+    const auto state=(D3DRENDERSTATETYPE)9;
+    auto& stats=rig.core().q.stats;
+
+    CHECK(rig.dev->BeginStateBlock()==D3D_OK);
+    rig.dev->SetRenderState(state,8);
+    rig.dev->SetSamplerState(0,(D3DSAMPLERSTATETYPE)1,8);
+    rig.dev->SetTextureStageState(0,(D3DTEXTURESTAGESTATETYPE)1,8);
+    IDirect3DStateBlock9* block=nullptr;
+    CHECK(rig.dev->EndStateBlock(&block)==D3D_OK&&block);
+    present();
+    CHECK(replay.auditSets()==0&&get(stats.syncOnlySlots)==0);
+
+    auto* real=static_cast<TStateBlock*>(static_cast<StreamStateBlock*>(block)->inner);
+    CHECK(real);
+    real->onApply=[&]{rig.target->ext.rs[9]=8;};
+    present();
+    rig.dev->SetRenderState(state,20);
+    CHECK(block->Apply()==D3D_OK);
+    block->Release();
+    present();
+    CHECK(replay.auditSets()==1&&get(stats.syncOnlySlots)==0);
+
+    present();
+    rig.dev->SetRenderState(state,21);
+    D3DPRESENT_PARAMETERS pp{};
+    pp.BackBufferWidth=640;pp.BackBufferHeight=480;pp.BackBufferCount=2;
+    CHECK(rig.dev->Reset(&pp)==D3D_OK);
+    present();
+    CHECK(replay.auditSets()==2&&get(stats.syncOnlySlots)==0);
+
+    present();
+    rig.target->ext.renderStateResult=D3DERR_INVALIDCALL;
+    rig.dev->SetRenderState(state,22);
+    present();
+    CHECK(replay.auditSets()==2&&get(stats.syncOnlySlots)==0);
+    rig.finish();checkClean();
+}
 // A pending query makes the replay thread poll; publish() must still wake it at once (it used to sleep 50 us blind, which Windows rounds up to 1 ms+).
 static void idlePollWakes(){
     {Queue q;std::atomic<int> st{0};std::atomic<std::uint64_t> wokeNs{0};
@@ -2409,7 +2452,7 @@ static void textureReadbackTable(){
     }
 }
 static void streamTests(bool threadsOnly){
-    layoutIsolation();replayTimingAccounting();diagnosticsOffSkipsAudit();idlePollWakes();effectHookReplay();
+    layoutIsolation();replayTimingAccounting();diagnosticsOffSkipsAudit();auditLiveState();idlePollWakes();effectHookReplay();
     oversizedQueryGetData();
     lifetimeAndIdentity();pressureKeepsShadows();syncStormDetector();stateKnownUnknown();locksPreserveBytes();staticBufferShadows();dynamicBufferShadows();largeBufferAllowance();twoLargeBuffers();adaptiveShadowCap();shadowCap();queriesAndSyncCensus();eventQueryBatch();failedQueryPoll();occlusionFlushLocal(true);occlusionFlushLocal(false);resetAndShutdown();directReplayRaw();redundantFiltering();renderTargetResetsViewport();textureShadows();textureExpressReadback();textureReadbackDiagnostics();textureExpressBehind();textureReadbackTable();statsLine();statsLine(true);childrenOutliveTheDevice();queryProbeAndDeadQuery();initFailureFallback();cursorHandling();nestedSyncInPump();testCooperativeLevelLocal(1);testCooperativeLevelLocal(3);upDrawsAndBackpressure();snapshotTriggers();snapshotPoolNotExhausted();memoryPressureRelease();impossibleBlockIsRefusedAtOnce();smallStagedLocksUseScratch();
     framesAheadPacing();textureShadowSpares();frameSkipping();frameSkipReleasesPresentWait();   // 0.3.200 (frame skip)
