@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-gpu,zig
-"""Real Device::Reset after a world draw and before Present: the depth stencil and
-render target the frame holds (worldDepth, terrainAdmissionTarget) are released, and
-Reset succeeds. Runs the system D3D9 and, when a client is configured, its DXVK backends."""
+"""Reset a real Device before Present with world depth and admission targets held.
+
+The fixture sets up the references left by terrain admission. Reset must succeed
+and clear them. Runs system D3D9 and the configured client's DXVK backends.
+"""
 import argparse,os,subprocess,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import northlight_paths as fp
