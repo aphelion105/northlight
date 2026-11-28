@@ -307,7 +307,7 @@ private:
                 if(hr==S_OK){q->writeResult(buf,q->dataSize);q->readyGen.store(q->issueSeen,std::memory_order_release);done=true;}
                 else if(q->type==8&&FAILED(hr))done=true;
             }
-            if(done){pending_[i]=pending_.back();pending_.pop_back();}else ++i;
+            if(done){q->inPending=false;pending_[i]=pending_.back();pending_.pop_back();}else ++i;
         }
     }
     void verify(ProxyBase* p){
@@ -412,7 +412,7 @@ private:
         NorthlightAtlasProof::cache().erase(p->raw,p);
         for(ProxyBase* k:p->kids)if(k){core.reg.erase(k);if(k->inner)k->inner->Release();delete k;}
         if(p->inner)p->inner->Release();
-        if(p->kind==Kind::Query){auto it=std::find(pending_.begin(),pending_.end(),static_cast<StreamQuery*>(static_cast<ProxyBase*>(p)));if(it!=pending_.end())pending_.erase(it);}
+        if(p->kind==Kind::Query){auto* q=static_cast<StreamQuery*>(static_cast<ProxyBase*>(p));if(q->inPending)pending_.erase(std::find(pending_.begin(),pending_.end(),q));}
         delete p;
     }
     static unsigned primVertices(unsigned type,unsigned n){switch(type){case 1:return n;case 2:return n*2;case 3:return n+1;case 4:return n*3;default:return n+2;}}
@@ -721,7 +721,7 @@ private:
                     const auto epoch=core.queryEpoch.load(std::memory_order_relaxed);
                     q->eventSpinHistory.next(q->issueSeenEpoch==epoch,q->eventWaitExpired);
                     ++q->issueSeen;q->issueSeenEpoch=epoch;q->eventWaitExpired=false;
-                    if(std::find(pending_.begin(),pending_.end(),q)==pending_.end())pending_.push_back(q);}}
+                    if(!q->inPending){q->inPending=true;pending_.push_back(q);}}}
             else if(h->id==(std::uint16_t)Cmd::Device_DrawPrimitive||h->id==(std::uint16_t)Cmd::Device_DrawIndexedPrimitive){
                 ++draws_;if(current_&&(draws_&31)==0){SnapshotStats::ageDraws.fetch_add(draws_>=current_->triggerDraw?draws_-current_->triggerDraw:0,std::memory_order_relaxed);SnapshotStats::ageSamples.fetch_add(1,std::memory_order_relaxed);}}   // game_snapshot.h noteAge, sampled
             return;

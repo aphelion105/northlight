@@ -83,7 +83,7 @@ struct StreamQuery {
     std::atomic<bool> dead{false};IDirect3DQuery9 driver;IDirect3DQuery9* inner=&driver;
     std::atomic<std::uint32_t> eventDoneGen{0},readyGen{0},resultSeq{0};
     std::atomic<HRESULT> eventStatus{S_FALSE};std::atomic<BOOL> eventValue{FALSE};
-    unsigned char result[64]{};DWORD resultSize=0;
+    unsigned char result[64]{};DWORD resultSize=0;bool inPending=false;
 '''
 middle = r'''
 };
