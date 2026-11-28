@@ -77,7 +77,7 @@ int main(){
   Device d;d.selectedBackend=NorthlightBackend::Kind(kind);d.setup();const auto hr=d.warmPointPipelinesAtDeviceInit();
   assert(d.state.hdr==(loaded&&c.hdr));assert(d.state.warms==unsigned(loaded&&c.warm));
   assert(hr==(loaded&&c.warm?42:S_OK));assert(materialCacheAsyncReadback==(loaded&&c.readback));
-  const bool expanded=loaded&&std::string(c.version)=="v3.1.1";   // 3.2: image parity not yet proved
+  const bool expanded=loaded&&(std::string(c.version)=="v3.1.1"||std::string(c.version)=="v3.2");
   assert(backendHdrExpandedMaterial==expanded);
   assert(backendTemporalZeroWeight==expanded&&d.state.zeroWeight==expanded);
   for(float expansion:{0.f,.5f,2.f})assert(material(expansion)==(expansion==0||expanded));

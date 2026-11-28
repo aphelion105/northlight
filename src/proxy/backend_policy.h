@@ -40,8 +40,9 @@ inline bool isPackagedDxvk(Kind k){return k==Kind::Dxvk||k==Kind::Dxvk2;}
 // and x86 pacing gates (3.2: docs/dxvk-3.2-migration-plan-20261128.md). Exact strings: "v3.2" is
 // what DXVK 3.2 reports, so an unknown "v3.2.0" or "v3.3" stays off.
 inline bool auditedDxvk3(const std::string& version){return version=="v3.1.1"||version=="v3.2";}
-// DXVK 3 builds with GPU image parity proved for the expanded HDR material and temporal zero weight.
-inline bool parityVerifiedDxvk3(const std::string& version){return version=="v3.1.1";}
+// DXVK 3 builds with GPU image parity proved for the expanded HDR material and temporal zero weight
+// (3.2: world_temporal_merge_gpu images byte-identical to 3.1.1; probe_hdr_material_merge within tolerance).
+inline bool parityVerifiedDxvk3(const std::string& version){return version=="v3.1.1"||version=="v3.2";}
 // Case-folded, '/'-normalised path for identity comparisons of Windows paths.
 inline std::wstring fold(const std::wstring& path){
     std::wstring out(path);for(auto& c:out)c=c==L'/'?L'\\':wchar_t(towlower(c));return out;

@@ -1,6 +1,6 @@
 # Plan: replace DXVK 3.1.1 with 3.2
 
-Status: phase 1 (source audit) done; phase 2 code on branch `feat/dxvk-3.2`; phase 3 not run. Written 2026-11-28 from `main` at `23c9cf0c`.
+Status: phases 1-2 done on branch `feat/dxvk-3.2`; phase 3 partly done (parity proved, in-game checks open). Written 2026-11-28 from `main` at `23c9cf0c`.
 
 Changing the pin is the easy part. The risk is that several features only switch
 on when the loaded DXVK reports exactly `v3.1.1`. If only the pin is swapped,
@@ -126,8 +126,8 @@ Done:
   `DxvkPresentWaitWorkaround=0` still switches the workaround off.
 - x86 pacing on 3.2 uses a shorter string without `dxvk.latencySleep` and
   `dxvk.disableNvLowLatency2` (`config(..., latencySleep=false)`).
-- Off for `v3.2` until the GPU parity tests pass: expanded HDR material,
-  temporal zero weight. To turn them on, add `"v3.2"` to `parityVerifiedDxvk3`.
+- Expanded HDR material and temporal zero weight: first left off for `v3.2`,
+  then turned on after the phase 3 parity results below.
 - Installer messages, READMEs, release template, `README.md`,
   `docs/architecture.md`, the log banner and the tests updated.
 
@@ -173,6 +173,67 @@ Not done:
     `LockBuffer`
 
 ## Phase 3: verification
+
+### Results so far (2026-11-28, RTX 3080, NVIDIA 621.01)
+
+The client folder was not changed. 3.2 ran from an extracted copy of
+`dxvk-3.2/x32/d3d9.dll`; 3.1.1 is the client's
+`renderer-backends/dxvk/dxvk_d3d9.dll`.
+
+- **Temporal zero weight: parity proved.** `test_world_temporal_merge_gpu.py`,
+  run through a wrapper with backends 3.2 and 3.1.1, passes on both. Its
+  reference, merged and zero-weight images (261 + 201 + 201) are
+  **byte-identical** between 3.2 and 3.1.1.
+- **Expanded HDR material: parity proved.** `scripts/probe_hdr_material_merge.py`
+  (authored inputs, five cases including 4K/MSAA2 and expansion 2 EV at MSAA4)
+  passes on 3.2. `max_abs`, alpha, non-finite and out-of-tolerance counts are
+  identical to 3.1.1.
+- Both gates are now on for `v3.2` (`parityVerifiedDxvk3`).
+- **GPU suite, the 15 tests that take `NORTHLIGHT_TEST_D3D9`:**
+  - Pass on 3.2 (6): range capture, shadow history state, near shadow interval,
+    sky planets, celestial composition, fog volume.
+  - Fail on 3.2 (9), and each fails identically on 3.1.1, so none are 3.2
+    regressions:
+    - world screen effects, world lighting capture: diagnostic capture
+      `saved=0`, then the `capture_file_reader.h` assert
+    - GI fallback: tolerance assert at `gi_fallback_gpu.cpp:184`
+    - material receiver stencil, shadow transition, effect coverage:
+      `d3dcompiler_47.dll` hash mismatch in `tools/`
+    - shadow lamp constants, celestial controls: `world_screen_effects_gpu.cpp`
+      no longer compiles (`cloudNoise`, `meshStore`)
+    - height GPU ownership: child test exits non-zero
+
+    These are being fixed in a separate session from `main`.
+  - Up to the point where it fails, world screen effects matches across
+    versions (identical image digest `16846260127490483037`).
+
+- **GPU suite, the 35 tests that load the client's backend:** the client's
+  `renderer-backends/dxvk/dxvk_d3d9.dll` was swapped to 3.2 (3.1.1 backed up in
+  `out/dxvk-client-backup-20261128/`) and restored afterwards (hash checked).
+  - Pass on 3.2 (16): temporal merge (above), water distance, world lighting
+    GI, local fog, model normal palette, prelit receiver, native local light,
+    native more lights, point shadow stutter, flash shadow, sky environment,
+    rain MRT target change, point shadow spatial, fog temporal disocclusion,
+    HDR empty sky, reset world refs.
+  - Fail on 3.2 (17), and each fails identically on 3.1.1:
+    - 8 more with the `d3dcompiler_47.dll` hash mismatch
+    - world composite inputs: the same `max_abs` 1.3359375 and 4,521,030
+      out-of-tolerance values on both versions
+    - point palette: `pass<127` assert
+    - M2 lamp self shadow: `Variant.origin` AttributeError
+    - M2 material admission and preflight, material admission source,
+      imported fog sparse, removal temporal merge: child processes fail the
+      same way
+    - captured lamp actor: no `world-cache/Azeroth` on this machine
+
+    These were passed to the separate fix session.
+  - Not runnable directly (2): draw orchestration and model normal native
+    require command-line arguments.
+
+Still to do:
+- In game: x86 frame pacing against 3.1.1, the NVIDIA covered-window stall,
+  an in-game screenshot with MSAA. These need a renderer build installed in the
+  client.
 
 - **Unit tests:** run the unit and host tests, build the packages and run
   `tests/verify_packages.py`.
