@@ -1,4 +1,8 @@
 // Same surface and lamps through the actual 8/16-light batching and compositor.
+#define NORTHLIGHT_PROBE_ATLAS_OWNER_TEST 1
+#define NORTHLIGHT_REGIONAL_FOG_GPU_TEST 1
+#define NORTHLIGHT_SHADOW_PROGRAM_OWNER_TEST 1
+#define NORTHLIGHT_WORLD_RENDER_TARGET_OWNER_TEST 1
 #define main unused_screen_effects_main
 #include "world_screen_effects_gpu.cpp"
 #undef main
