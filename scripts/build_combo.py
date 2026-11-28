@@ -23,7 +23,7 @@ def main():
         parser.error('--jobs must be positive')
     try:
         tideglass_source.verify()
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         parser.error(str(error))
     for tool in ('cmake', 'ninja'):
         if not shutil.which(tool):

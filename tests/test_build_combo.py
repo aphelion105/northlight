@@ -26,7 +26,7 @@ def toolchain(folder):
     return True
 
 
-def run(argv, out, tools, links, missing=()):
+def run(argv, out, tools, links, missing=(), export_error=None):
     calls, copies = [], []
     cache_present = []
 
@@ -48,7 +48,7 @@ def run(argv, out, tools, links, missing=()):
 
     stdout = io.StringIO()
     with mock.patch.object(sys, 'argv', ['build_combo.py', *argv]), \
-         mock.patch.object(build_combo.tideglass_source, 'verify'), \
+         mock.patch.object(build_combo.tideglass_source, 'verify', side_effect=export_error), \
          mock.patch.object(build_combo.fp, 'out', return_value=out), \
          mock.patch.object(build_combo.shutil, 'which', side_effect=which), \
          mock.patch.object(build_combo.shutil, 'copyfile', side_effect=lambda a, b: copies.append((Path(a), Path(b)))), \
@@ -93,6 +93,12 @@ with tempfile.TemporaryDirectory() as folder:
             assert error.code == 2
         else:
             raise AssertionError(f'a missing {tool} was not reported')
+    try:
+        run([], out, tools, links, export_error=FileNotFoundError('Missing Tideglass source'))
+    except SystemExit as error:
+        assert error.code == 2
+    else:
+        raise AssertionError('a missing Tideglass source was not reported')
 
 # The x64 products must sit where build_renderer.py writes the standalone proxy.
 renderer_source = (fp.SCRIPTS / 'build_renderer.py').read_text()
