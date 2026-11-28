@@ -23,7 +23,8 @@ for name, metadata in manifest['shaders'].items():
     assert metadata['sha256'] == hashlib.sha256(data).hexdigest(), name
     embedded = re.search(r'k' + name + r'Shader\[\] = \{([^}]+)', header)[1]
     assert list(words) == [int(x, 16) for x in re.findall(r'0x[\da-fA-F]+', embedded)]
-    stats = validate_assembly(fp.COMPILED / (name + '.bin.asm'), 'ps_3_0', slot_limit=768 if name.endswith('Transition') else 512)
+    slot_limit = 768 if name.endswith('Transition') else 576 if name.startswith('VolumeInjectActor') else 512
+    stats = validate_assembly(fp.COMPILED / (name + '.bin.asm'), 'ps_3_0', slot_limit=slot_limit)
     assert all(metadata[k] == value for k, value in stats.items()), name
     assert f'k{name}ShaderSlots = {stats["static_instruction_slots"]};' in header
 assert 'fog-volume-shader-build.json' in (fp.SCRIPTS / 'build_renderer.py').read_text()

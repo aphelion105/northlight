@@ -37,6 +37,7 @@ struct Context {
     float skyboxCover=0;      // 0..1: the strongest zone skybox (full or blended) the game draws over its planets
     bool lunarBody=true; // Outland uses authored skybox planets instead of an Azeroth moon.
     bool nativePlanets=true;  // RenderSky's drawObjects rule: false when a full skybox makes the game skip the sun/moon billboards
+    bool clockOnly=false; // Standalone world clock with no validated native billboard records.
 };
 // Zone skybox state, mirroring DayNight::RenderSky: a skybox (m_skybox or a blend one) counts when its pointer is set and its weight finite.
 inline bool skyboxActive(uint32_t pointer,float weight){return pointer>=0x10000&&std::isfinite(weight);}
@@ -171,7 +172,7 @@ inline void applyRendererPolicy(Context& c,const float* direct){
     for(unsigned i=0;i<3;++i){c.sun.tint[i]=luminousAppearance(c.sun)?c.sun.nativeTint[i]:tint[0][i];c.moon.tint[i]=tint[1][i];}
     // Each body lights the world (rays, shadows) as much as its disc is seen; the sun first, the moon takes the rest.
     c.sun.altitudeVisibility=discVisibility(c.sun.direction[2],c.sun.angularRadius);
-    c.moon.altitudeVisibility=(1-c.sun.altitudeVisibility)*discVisibility(c.moon.direction[2],c.moon.angularRadius);
+    c.moon.altitudeVisibility=c.lunarBody?(1-c.sun.altitudeVisibility)*discVisibility(c.moon.direction[2],c.moon.angularRadius):0.f;
     c.sunWeight=c.sun.altitudeVisibility;
     c.moonWeight=c.moon.altitudeVisibility;
     for(unsigned i=0;i<3;++i){
@@ -199,6 +200,18 @@ inline NorthlightCelestialOrbit::Result resolveRendererSky(Context& c,const floa
     orbit.moon.elevation=NorthlightCelestialOrbit::elevationDegrees(c.moon.direction[2]);
     orbit.valid=true;
     applyRendererPolicy(c,direct);return orbit;
+}
+
+inline bool fromWorldClock(float day,const char* map,Context& out){
+    if(!map||(std::strcmp(map,"Azeroth")&&std::strcmp(map,"Kalimdor")&&std::strcmp(map,"Northrend")))return false;
+    const auto orbit=NorthlightCelestialOrbit::evaluateNative(day);
+    if(!orbit.valid)return false;
+    Context next;next.dayFraction=day;next.clockOnly=true;
+    std::copy_n(orbit.sun.direction,3,next.sun.direction);
+    std::copy_n(orbit.moon.direction,3,next.moon.direction);
+    next.sun.nativeAngularRadius=float(NorthlightCelestialOrbit::kSunAngularRadius);
+    next.moon.nativeAngularRadius=float(NorthlightCelestialOrbit::kMoonAngularRadius);
+    out=next;return true;
 }
 
 struct CodeSignature {uintptr_t address;const unsigned char* bytes;size_t size;};

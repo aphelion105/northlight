@@ -186,7 +186,7 @@ float4 fogClouds(float2 uv,bool actorIntegration,bool tiledActor=false,bool dire
                 [branch]if(directional&&dot(max(DirectLight.rgb,0),1)>0&&FogInfo.y>0){
                     float visibility=fogShadowProjected(shadowOrigin+shadowRay*((start+end)*.5));
                     [branch]if(actorIntegration&&FogActorInfo.x>0&&visibility>0)visibility=fogCombineActor(visibility,tiledActor?fogActorShadowTiled(actorOrigin+actorRay*start,actorRay*stepSize):fogActorShadow(actorOrigin+actorRay*start,actorRay*stepSize));
-                    directWeight+=exp(-tauBase)*weight*visibility*lerp(1,heightFade,SunDirection.w);
+                    directWeight+=exp(-tauBase)*weight*visibility*lerp(1,heightFade,SunDirection.w)*moonCloudVisibility(p,FogMoonCloudAtlas);
                 } // the sun light is dimmed by the base fog in front of the cloud
                 ambientWeight+=weight;
                 tCloud*=1-absorb;

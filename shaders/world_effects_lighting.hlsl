@@ -162,7 +162,7 @@ float3 worldGIValue(float3 p,float4 smoothNormal,uniform bool localOnly,out floa
     prelitGI=float4(max(correction,shelteredBounce),occlusion)*(probe.a*GIResponse.x);
     return correction;
 }
-LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false,bool separateActors=true) {
+LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false,bool separateActors=true,uniform bool clouds=true) {
     float2 halfUV=uv;
     uv=halfDepthUV(uv);float d=normalizedDepth(uv);
     LightingOutput o;o.correction=float4(0,0,0,SourcePolicy.y);o.baseline=float4(max(AmbientLight.rgb,.15),1);o.daylight=0;
@@ -191,11 +191,14 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     // Subtract the old share first: an additive-only moon would double-count
     // native direct light. A fully occluded moon contributes zero new light.
     float3 old=LegacyDirect.rgb*saturate(dot(n,LegacyDirection.xyz));
-    float3 painted=old*SourcePolicy.y;
+    float3 painted=old*(SourcePolicy.y+(clouds?SourcePolicy.x*MoonCloudDirection.w:0));
     // 0.3.198 (rain): rain softens the DIRECT shadowing only (z = the share removed; 0 = exactly as before: the branch is not taken). The alpha
     // below, the baseline alpha and GridInfo.z (a divisor elsewhere) keep the true visibility, so the removal and the lamps see the real shadow.
     float moonShadow=shadow,sunVisibility=visibility;
     if(shadows&&WeatherInfo.z>0){moonShadow=lerp(1,shadow,1-WeatherInfo.z);sunVisibility=lerp(1,shadow,GridInfo.z*(1-WeatherInfo.z));}
+    if(clouds){float cloudVisibility=moonCloudVisibility(p,SurfaceMoonCloudAtlas)*(1-SunDirection.w*MoonNativeOcclusion.x);
+        moonShadow*=cloudVisibility;
+        shadow*=cloudVisibility;}
     float3 moon=DirectLight.rgb*saturate(dot(detailNormal,SunDirection.xyz))*moonShadow;
     float3 sun=DirectLight.rgb*saturate(dot(detailNormal,LegacyDirection.xyz))*sunVisibility;
     float3 replacement=lerp(sun,moon,SunDirection.w);
@@ -214,10 +217,11 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     o.daylight=float4(DirectLight.rgb*saturate(dot(detailNormal,SunDirection.xyz))*shadow*known*DirectLight.w,0)+prelitGI;
     return o;
 }
-LightingOutput WorldLighting(float2 uv:TEXCOORD0){return worldLightingValue(uv,false,true);}
+LightingOutput WorldLighting(float2 uv:TEXCOORD0){return worldLightingValue(uv,false,true,false,true,false);}
+LightingOutput WorldLightingMoonCloud(float2 uv:TEXCOORD0){return worldLightingValue(uv,false,true);}
 LightingOutput WorldLightingSoft(float2 uv:TEXCOORD0){return worldLightingValue(uv,true,true);}
 LightingOutput WorldLightingShared(float2 uv:TEXCOORD0){return worldLightingValue(uv,true,true,false,false);}
 // Disabled shadows bind neutral maps: keep the same relighting and baseline,
 // without filtering an all-lit map or reading the neutral actor visibility.
 LightingOutput WorldLightingUnshadowed(float2 uv:TEXCOORD0){return worldLightingValue(uv,false,false);}
-LightingOutput WorldLightingUnshadowedGI(float2 uv:TEXCOORD0){return worldLightingValue(uv,false,false,true);}
+LightingOutput WorldLightingUnshadowedGI(float2 uv:TEXCOORD0){return worldLightingValue(uv,false,false,true,true,false);}

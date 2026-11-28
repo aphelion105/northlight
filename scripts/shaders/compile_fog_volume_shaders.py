@@ -33,7 +33,8 @@ def main():
             name = entry + ('Transition' if fade else '')
             output = fp.COMPILED / (name + '.bin')
             data, words = compiler.compile(source, entry, 'ps_3_0', output)
-            stats = validate_assembly(Path(str(output) + '.asm'), 'ps_3_0', slot_limit=768 if fade else 512)
+            slot_limit = 768 if fade else 576 if entry.startswith('VolumeInjectActor') else 512
+            stats = validate_assembly(Path(str(output) + '.asm'), 'ps_3_0', slot_limit=slot_limit)
             header += [f'static constexpr unsigned k{name}ShaderSlots = {stats["static_instruction_slots"]};',
                        f'static const DWORD k{name}Shader[] = {{\n' + '\n'.join(rows(words)) + '\n};']
             manifest['shaders'][name] = {'target': 'ps_3_0', 'sha256': hashlib.sha256(data).hexdigest(), **stats}

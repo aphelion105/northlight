@@ -1,4 +1,5 @@
 #include "celestial_context.h"
+#include "moon_cloud_field.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -146,5 +147,30 @@ int main() {
         auto changed=[&](uintptr_t address,void* dst,size_t size){bool ok=codeReader(address,dst,size);if(address==table[bad].address)static_cast<unsigned char*>(dst)[0]^=1;return ok;};
         assert(!verifyCode(changed));
     }
+    Context clock;
+    assert(!fromWorldClock(-1.f,"Kalimdor",clock));
+    assert(!fromWorldClock(0.f,"Expansion01",clock));
+    assert(fromWorldClock(22.5f/24,"Kalimdor",clock)&&clock.clockOnly);
+    const auto clockOrbit=resolveRendererSky(clock,direct,true,"Kalimdor");
+    assert(clockOrbit.valid&&clock.sunWeight==0&&clock.moonWeight>.99f);
+    NorthlightMoonClouds::Field field;
+    std::copy_n(clock.moon.direction,3,field.moon);
+    field.layer[1]=520.f;
+    const float eye[]={-934.91f,-3730.06f,9.2f};
+    assert(field.transmission(eye)==1.f);
+    field.layer[0]=1.f;
+    assert(field.transmission(eye)<.01f);
+    field.layer[0]=.55f;
+    float darkest=1.f,brightest=0.f;
+    for(int y=0;y<32;++y)for(int x=0;x<32;++x){
+        const float surface[]={eye[0]+48*x,eye[1]+48*y,eye[2]};
+        const float t=field.transmission(surface);
+        darkest=std::min(darkest,t);brightest=std::max(brightest,t);
+        const float wrapped[]={surface[0]+NorthlightMoonClouds::TileYards,surface[1],surface[2]};
+        assert(std::abs(field.transmission(wrapped)-t)<.0001f);
+    }
+    assert(darkest<.2f&&brightest>.9f);
+    const float aboveCloud[]={eye[0],eye[1],600.f};
+    assert(field.transmission(aboveCloud)==1.f);
     std::printf("{\"energy_continuity_cases\":%d,\"appearance_alpha_cases\":%u,\"sky_only_frames\":6000,\"native_orbit_cases\":1440,\"native_placement_size_cases\":8640,\"signature_mutations_rejected\":%zu,\"translation_invariance\":true,\"malformed_and_torn_reads_rejected\":true}\n",energyCases,appearanceCases,count);
 }

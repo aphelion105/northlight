@@ -1,5 +1,5 @@
 {
-  "source_sha256": "a2e19e5d767604592576f2c56880801355632db9ced97eebcb1ad0226044dc16",
+  "source_sha256": "02a4c3bc2723d73e455c6cdca2ddf31bcd06e7ddfbe6416ba9bc91970505dbfc",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -189,6 +189,25 @@
       "samplers": [],
       "instructions": {
         "mov": 1
+      }
+    },
+    "MoonSkyboxTransmissionPS": {
+      "target": "ps_3_0",
+      "bytes": 1340,
+      "sha256": "1a687d985ad017f89b90b4e33b08fe8ab47561d88af725b1ed03ee32e0a0ba3c",
+      "static_instruction_slots": 54,
+      "temporary_registers": 4,
+      "samplers": [
+        6
+      ],
+      "instructions": {
+        "mov": 4,
+        "rep": 1,
+        "add": 10,
+        "cmp": 32,
+        "texldl": 1,
+        "endrep": 1,
+        "mul": 1
       }
     }
   }

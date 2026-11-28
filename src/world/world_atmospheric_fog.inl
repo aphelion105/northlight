@@ -31,6 +31,7 @@
         const std::string& frameMap;
         const float (&constants)[68][4];
         IDirect3DTexture9* const* textures;
+        IDirect3DTexture9* ao;
     };
     struct AtmosphericFogResult {
         NorthlightFogScreen::Image image;
@@ -75,6 +76,8 @@
             if(quality.godrays)for(unsigned source=0;source<2;++source){const V dir=volumeDirection(source);const float xyz[]={dir.x,dir.y,dir.z};volumeHash(xyz,sizeof xyz);}
             if(quality.godrays){volumeHash(sourceWeights,sizeof sourceWeights);volumeHash(&geometryReady,sizeof geometryReady);
             volumeHash(sourceActive,sizeof sourceActive);volumeHash(&applyDirectionalShadows,sizeof applyDirectionalShadows);
+            if(sourceActive[1]){volumeHash(moonClouds.layer,sizeof moonClouds.layer);volumeHash(moonClouds.moon,sizeof moonClouds.moon);
+                const float gain=nativeMoonVisibility.gain();volumeHash(&gain,sizeof gain);}
             const float fade=underwaterFade.scale();volumeHash(&fade,sizeof fade);}
             auto* field=regionalFog.field().get();volumeHash(&field,sizeof field);
             volumeHash(c[0],sizeof(float)*4*7);volumeHash(c[15],sizeof c[15]);
@@ -120,6 +123,7 @@
         const auto& [volumeFog,importedNoise,volumeReuse,volumeMoving,volumeKey,volumeReason,volumeVariant]=volume;
         fogScreen.beginRawWrite();
         regionalFog.bindVolumeInputs(d);
+        if(moonClouds.layer[0]>0)bindMoonCloudAtlas(10);
         NorthlightAtmosphereCommands commands(d);
         float fogAmbient[4]={0,0,0,c[18][3]};NorthlightSunHue::coolAmbient(c[18],glowHueFrame,sourceWeights[0],fogAmbient);
         commands.begin(fogScreen.raw().surface,regionalFogGpu.base(),fogAmbient);
@@ -145,6 +149,11 @@
             bool volumeNoise=false;
             if(in.imported.valid){
                 importedConstants[11][3]=quality.godrays?sourceWeights[source]*underwaterFade.scale():0.f;
+                // The imported direct lobe is calibrated against the sun. The clock-only
+                // moon has no native glow measurement and uses a subdued lunar lobe.
+                if(source==1&&celestial.clockOnly)importedConstants[11][3]*=.06f;
+                if(source==1)importedConstants[11][3]*=nativeMoonVisibility.gain();
+                if(!volumeFog&&source==1)importedConstants[11][3]*=moonClouds.transmission(context.camera);
                 const bool noise=importedNoise;
                 const auto selected=volumeFog
                     ?NorthlightWorldForeverFogShaders::Selection{fogVolume.inject[volumeVariant[source]],fogActorCurrent,!noise,false}
@@ -197,6 +206,11 @@
             if(profile)profile->mark("FogClouds");
         }
         commands.restoreLighting(textures,screenLighting.baseline().texture,anyShadowTransition,c[17]);
+        if(moonClouds.layer[0]>0){
+            d->SetTexture(10,in.ao);
+            d->SetSamplerState(10,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
+            d->SetSamplerState(10,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
+        }
         return true;
     }
 

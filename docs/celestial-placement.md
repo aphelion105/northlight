@@ -18,6 +18,13 @@ Northlight's solar calibration and the client's unreduced lunar base:
 | Sun | `atan(0.506736 / 24)` | 1–2 × linear size |
 | Moon | `atan(1.75 / 24)` | 1–1.5 × linear size |
 
+Native skybox foreground layers with alpha can attenuate the lunar source.
+The renderer samples their transmission across the projected moon, independently
+of terrain and geometry depth. The result scales direct moonlight and lunar
+bounce. Diffuse sky irradiance remains driven by the environment. A recent
+sample is held for 1.5 seconds when the disc leaves the view or the capture
+is unavailable. Opaque background art provides no cloud transmission data.
+
 The original lunar calibration multiplied the base by `0.46176318`, making
 the disc about half as wide. Forever placement now omits that historical
 reduction. Native base-size and animated-size fields do not multiply it again.

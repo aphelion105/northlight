@@ -137,7 +137,7 @@ float4 worldMoonFloorFog(float2 uv,bool actorIntegration,bool directIntegration=
                     bool contained=fogDirectContained(projected);
                     float visibility=directOnly&&!contained?0:fogShadowProjected(projected);
                     [branch]if(actorIntegration&&FogActorInfo.x>0&&visibility>0)visibility=fogCombineActor(visibility,tiledActor?fogActorShadowTiled(actorOrigin+actorRay*start,actorRay*stepSize):fogActorShadow(actorOrigin+actorRay*start,actorRay*stepSize));
-                    directWeight+=directTransmission*absorb*(visibility*heightFade);
+                    directWeight+=directTransmission*absorb*(visibility*heightFade)*moonCloudVisibility(p,FogMoonCloudAtlas);
                 }
                 directTransmission*=1-absorb;
                 if(!directOnly)transmittance*=1-absorb;

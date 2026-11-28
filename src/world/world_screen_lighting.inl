@@ -32,7 +32,7 @@
             in.w,in.h,in.rendererFrame,in.firstSource,sourceWeights,in.applyDirectionalShadows,
             visibility.softResolved,in.prelitDaylight,directionalVisibility.lighting(visibility.sharedResolved),directionalVisibility.texture(),
             {in.probes,in.probeGridActive,probeAtlas.localVisibility(),probeAtlas.previous(),in.probeBinding,in.fogBinding},
-            materialDetail,bumpControl,materialLight,in.probeLamps
+            materialDetail,bumpControl,materialLight,in.probeLamps,moonClouds.layer[0]>0||moonClouds.moon[3]>0||nativeMoonVisibility.gain()<1.f
         };
         NorthlightWorldScreenLighting::Audit audit{lightHistoryAudit,lightingCapture,frames,
             active?active->serial:0,uploadedSerial,0,0,nullptr,nullptr,nullptr};

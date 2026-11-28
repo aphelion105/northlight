@@ -1,4 +1,4 @@
-#include "world_probe_cache.h"
+#include "world_dynamic_probes.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -37,5 +37,57 @@ int main(){
     changed.maxDistance=16;next=prepareLighting(changed);cache.configure(next,64);stats=cache.stats();cache.solve(floor,buried,below,next,64,91);assert(cache.stats().misses==stats.misses+1);
     stats=cache.stats();cache.solve(floor,buried,below,next,64,92);assert(cache.stats().misses==stats.misses+1);
     cache.reset();cache.configure(next,64);stats=cache.stats();assert(cache.solve(bvh,buried,below,next,64,92).valid);assert(cache.stats().misses==stats.misses+1);
+    auto lunar=light;lunar.sunIrradiance={};lunar.maxDistance=32.f;
+    lunar.additionalDirections.push_back({{0,0,1},{2,.8f,.4f}});
+    lunar.moonClouds={{.55f,520,0,0},{0,0,1,0}};
+    Vec3 bright,dark;float brightest=0,darkest=1;
+    // Find a cloud edge spanning two probes on the same floor.
+    for(unsigned tile=0;tile<256&&!(brightest>.95f&&darkest<.15f);++tile){
+        lunar.moonClouds.layer[2]=(tile%16)/16.f;lunar.moonClouds.layer[3]=(tile/16)/16.f;
+        brightest=0;darkest=1;
+        for(float y:{-40.f,0.f,40.f})for(float x:{-40.f,0.f,40.f}){
+            const float p[]={x,y,8.f};const float t=lunar.moonClouds.transmission(p);
+            if(t>brightest){brightest=t;bright={x,y,8};}
+            if(t<darkest){darkest=t;dark={x,y,8};}
+        }
+    }
+    assert(brightest>.95f&&darkest<.15f);
+    auto clear=lunar;clear.moonClouds={};
+    auto sky=clear;sky.additionalDirections.clear();
+    const auto clearPrepared=prepareLighting(clear);
+    const auto skyPrepared=prepareLighting(sky);
+    const auto cloudyPrepared=prepareLighting(lunar);
+    auto drifted=lunar;drifted.moonClouds.layer[2]+=.01f;
+    assert(!sameStaticLighting(clear,lunar)&&!sameStaticLighting(lunar,drifted));
+    cache.reset();cache.configure(clearPrepared,32);
+    const auto check=[&](const Probe& result,const Probe& ambient,const Probe& lit,float t){
+        assert(result.valid&&ambient.valid&&lit.valid);
+        const Vec3 moon=lit.sh[0]-ambient.sh[0];
+        assert(dot(moon,moon)>.001f);
+        for(unsigned i=0;i<4;++i){
+            const Vec3 diff=result.sh[i]-(ambient.sh[i]+(lit.sh[i]-ambient.sh[i])*t);
+            assert(dot(diff,diff)<1e-9f);
+        }
+        assert(!std::memcmp(result.moments,lit.moments,sizeof result.moments));
+    };
+    for(const Vec3 p:{bright,dark}){
+        ProbeGridKey cloudKey;assert(probeGridKey(p,cloudKey));
+        const uint32_t seed=probeSeed(cloudKey);
+        const auto lit=cache.solve(floor,cloudKey,p,clearPrepared,32,seed);
+        const auto ambient=solveProbePrepared(floor,p,skyPrepared,32,seed);
+        const float xyz[]={p.x,p.y,p.z},t=lunar.moonClouds.transmission(xyz);
+        cache.configure(cloudyPrepared,32);
+        const auto warmed=cache.stats();
+        check(cache.solve(floor,cloudKey,p,cloudyPrepared,32,seed),ambient,lit,t);
+        assert(cache.stats().hits==warmed.hits+1&&cache.stats().resets==warmed.resets);
+        check(solveProbePrepared(floor,p,cloudyPrepared,32,seed),ambient,lit,t);
+        StaticPathRecord record;
+        check(solveProbeMoving(floor,p,cloudyPrepared,32,seed,bvh,record,1),ambient,lit,t);
+        check(solveProbeMoving(floor,p,cloudyPrepared,32,seed,bvh,record,1),ambient,lit,t);
+        cache.reset();cache.configure(cloudyPrepared,32);
+        check(cache.solve(floor,cloudKey,p,cloudyPrepared,32,seed),ambient,lit,t);
+        cache.configure(clearPrepared,32);
+    }
+    std::printf("PASS lunar probe transmission: bright=%.4f shaded=%.4f; sky and visibility retained\n",brightest,darkest);
     std::puts("PASS relight cache: release frees the slots, plain solves meanwhile, configure allocates again");
 }

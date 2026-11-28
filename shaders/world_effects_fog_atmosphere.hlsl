@@ -106,7 +106,7 @@ float4 worldFog(float2 uv,bool actorIntegration,bool directIntegration=true,bool
                     float visibility=fogShadowProjected(shadowOrigin+shadowRay*((start+end)*.5));
                     [branch]if(actorIntegration&&FogActorInfo.x>0&&visibility>0)visibility=fogCombineActor(visibility,tiledActor?fogActorShadowTiled(actorOrigin+actorRay*start,actorRay*stepSize):fogActorShadow(actorOrigin+actorRay*start,actorRay*stepSize));
                     // Sun shafts reach the ground; the medium and shadow map already bound them.
-                    directWeight+=transmittance*absorb*(visibility*lerp(1,heightFade,SunDirection.w));
+                    directWeight+=transmittance*absorb*(visibility*lerp(1,heightFade,SunDirection.w))*moonCloudVisibility(p,FogMoonCloudAtlas);
                 }
                 transmittance*=1-absorb;
             }

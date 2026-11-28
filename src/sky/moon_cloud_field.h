@@ -1,0 +1,65 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+namespace NorthlightMoonClouds {
+constexpr unsigned Size=256;
+constexpr float TileYards=1536.f;
+using Atlas=std::array<std::uint8_t,Size*Size>;
+
+inline const Atlas& atlas(){
+    static const Atlas pixels=[] {
+        Atlas result{};
+        const auto lattice=[](unsigned x,unsigned y,unsigned period){
+            std::uint32_t n=(x%period)*0x8da6b343u^(y%period)*0xd8163841u^0x6d2b79f5u;
+            n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;
+            return float(n&0xffffu)/65535.f;
+        };
+        for(unsigned y=0;y<Size;++y)for(unsigned x=0;x<Size;++x){
+            float cloud=0,weight=.53f;
+            for(unsigned period:{4u,8u,16u,32u,64u}){
+                const float u=(x+.5f)*period/Size,v=(y+.5f)*period/Size;
+                const unsigned i=unsigned(u),j=unsigned(v);
+                const float tx=u-i,ty=v-j,fx=tx*tx*(3-2*tx),fy=ty*ty*(3-2*ty);
+                const float a=lattice(i,j,period),b=lattice(i,j+1,period);
+                const float low=a+(lattice(i+1,j,period)-a)*fx,high=b+(lattice(i+1,j+1,period)-b)*fx;
+                cloud+=weight*(low+(high-low)*fy);
+                weight*=.48f;
+            }
+            result[y*Size+x]=std::uint8_t(std::lround(255.f*std::clamp(cloud,0.f,1.f)));
+        }
+        return result;
+    }();
+    return pixels;
+}
+
+struct Field {
+    // Shared shader rows c160 and c161. Offsets are bounded to one atlas tile.
+    float layer[4]={}; // coverage, world height, offset U, offset V
+    float moon[4]={}; // world direction, share of legacy night direct light to replace
+
+    bool active()const{return layer[0]>0&&moon[2]>0;}
+    bool sameProjection(const Field& other)const{
+        if(!active()&&!other.active())return true;
+        return std::equal(layer,layer+4,other.layer)&&std::equal(moon,moon+3,other.moon);
+    }
+
+    float transmission(const float* point)const{
+        if(!active()||point[2]>=layer[1])return 1.f;
+        const float distance=(layer[1]-point[2])/std::max(moon[2],.025f);
+        const float u=(point[0]+moon[0]*distance)/TileYards+layer[2];
+        const float v=(point[1]+moon[1]*distance)/TileYards+layer[3];
+        if(!std::isfinite(u)||!std::isfinite(v))return 1.f;
+        const float x=(u-std::floor(u))*Size-.5f,y=(v-std::floor(v))*Size-.5f;
+        const int i=int(std::floor(x)),j=int(std::floor(y));
+        const float tx=x-i,ty=y-j;
+        const auto texel=[](int a,int b){return float(atlas()[(unsigned(b)&(Size-1))*Size+(unsigned(a)&(Size-1))])/255.f;};
+        const float a=texel(i,j),b=texel(i,j+1);
+        const float low=a+(texel(i+1,j)-a)*tx,high=b+(texel(i+1,j+1)-b)*tx;
+        const float density=std::clamp((low+(high-low)*ty-(.88f-.80f*layer[0]))*5.f,0.f,1.f);
+        return std::exp2(-density*density*(3-2*density)*(2+6*layer[0])/std::max(moon[2],.18f));
+    }
+};
+}

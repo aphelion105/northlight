@@ -1385,9 +1385,14 @@ Vec3 cosineDirection(Vec3 n,RNG& rng){
 struct SkyEscape { int sector=-1; Vec3 weight; };
 // Record: static-only transport (movingGeometry null) that logs every moving
 // query a moving solve would issue along this unchanged path, in order.
+float secondaryTransmission(const Lighting& light,Vec3 position){
+    const float point[]={position.x,position.y,position.z};
+    return light.additionalDirections.empty()?1.f:light.moonClouds.transmission(point);
+}
+
 template<bool Record=false,bool Response=false>
 Vec3 transport(const BVH& bvh,Vec3 origin,Vec3 direction,const Lighting& l,const BVH* movingGeometry,RNG& rng,float& firstDistance,bool& firstBackFace,
-               std::vector<StaticPathRecord::Query>* record=nullptr,Vec3* response=nullptr,SkyEscape* escape=nullptr,const RayHit* firstHit=nullptr){
+               float secondaryScale,std::vector<StaticPathRecord::Query>* record=nullptr,Vec3* response=nullptr,SkyEscape* escape=nullptr,const RayHit* firstHit=nullptr){
     Vec3 throughput(1,1,1),radiance;const Vec3 sun=l.sunDirection,up=l.worldUp;
     firstDistance=l.maxDistance;firstBackFace=false;
     for(unsigned bounce=0;bounce<=l.maxBounces;++bounce){
@@ -1415,21 +1420,23 @@ Vec3 transport(const BVH& bvh,Vec3 origin,Vec3 direction,const Lighting& l,const
         if constexpr(Response)response[3]=response[3]+room;
         if(bounce==l.maxBounces)break;
         Vec3 offset=h.position+h.geometricNormal*l.rayBias;
-        auto illuminate=[&](Vec3 direction,Vec3 irradiance,float distance,unsigned source){
+        auto illuminate=[&](Vec3 direction,Vec3 irradiance,float distance,unsigned source,float scale=1.f){
             float cosine=std::max(0.f,dot(h.normal,direction));
             if(cosine<=0||dot(h.geometricNormal,direction)<=0||dot(irradiance,irradiance)<1e-16f)return;
             if(bvh.occluded(offset,direction,distance,.0005f))return;
             if constexpr(Record)record->push_back({offset,direction,distance});
             if(movingGeometry&&movingGeometry->occluded(offset,direction,distance,.0005f))return;
-            radiance=radiance+throughput*h.albedo*irradiance*(cosine/PI);
+            radiance=radiance+throughput*h.albedo*(irradiance*scale)*(cosine/PI);
             if constexpr(Response){
                 const Vec3 contribution=throughput*h.albedo*(cosine/PI);
                 response[source]=response[source]+(source==3?throughput*h.albedo*irradiance*(cosine/PI):contribution);
             }
         };
         illuminate(sun,l.sunIrradiance,l.maxDistance,0);
-        for(const auto& light:l.additionalDirections)
-            illuminate(light.direction,light.irradiance,l.maxDistance,2);
+        for(size_t i=0;i<l.additionalDirections.size();++i){
+            const auto& light=l.additionalDirections[i];
+            illuminate(light.direction,light.irradiance,l.maxDistance,2,i==0?secondaryScale:1.f);
+        }
         for(const auto& light:l.points){
             Vec3 delta=light.position-offset;float squared=dot(delta,delta);
             if(squared<1e-8f||squared>=light.attenuationEnd*light.attenuationEnd)continue;
@@ -1457,6 +1464,8 @@ PreparedLighting prepareLighting(const Lighting& input){
        input.rayBias<=0||input.maxDistance>1000000.f||dot(input.worldUp,input.worldUp)<.1f)return prepared;
     for(const auto& p:input.points)if(!finite(p.position)||!finite(p.irradiance)||!std::isfinite(p.attenuationStart)||!std::isfinite(p.attenuationEnd)||p.attenuationStart<0||p.attenuationEnd<=p.attenuationStart)return prepared;
     for(const auto& d:input.additionalDirections)if(!finite(d.direction)||!finite(d.irradiance)||dot(d.direction,d.direction)<.1f)return prepared;
+    for(float value:input.moonClouds.layer)if(!std::isfinite(value))return prepared;
+    for(float value:input.moonClouds.moon)if(!std::isfinite(value))return prepared;
     auto& l=prepared.lighting_;l=input;l.movingGeometry=nullptr;
     l.sunIrradiance=nonnegative(l.sunIrradiance);l.skyRadiance=nonnegative(l.skyRadiance);
     l.sunDirection=normalized(l.sunDirection);l.worldUp=normalized(l.worldUp);
@@ -1526,6 +1535,7 @@ Probe accumulateProbe(Vec3 position,const Lighting& l,unsigned rays,uint32_t see
 Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,const BVH* movingGeometry){
     if(!prepared.valid()||!finite(position)||rays<6||rays>1048576){Probe out;out.position=position;return out;}
     const Lighting& l=prepared.values();
+    const float secondaryScale=secondaryTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&!movingGeometry&&rays<=firstHits.size();
     if(preflight){
@@ -1534,7 +1544,7 @@ Probe solveProbePrepared(const BVH& bvh,Vec3 position,const PreparedLighting& pr
         if(!geometry.valid)return geometry;
     }
     return accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG& rng,float& distance,bool& backFace){
-        return transport(bvh,position,direction,l,movingGeometry,rng,distance,backFace,nullptr,nullptr,nullptr,preflight?&firstHits[i]:nullptr);});
+        return transport(bvh,position,direction,l,movingGeometry,rng,distance,backFace,secondaryScale,nullptr,nullptr,nullptr,preflight?&firstHits[i]:nullptr);});
 }
 Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& prepared,unsigned rays,uint32_t seed,ProbeResponse& response,AngularSkyResponse* angular){
     response={};
@@ -1542,6 +1552,7 @@ Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     if(!prepared.valid()||prepared.values().additionalDirections.size()>1||!finite(position)||rays<6||rays>1048576)
         return solveProbePrepared(bvh,position,prepared,rays,seed);
     Vec3 fixed[4];const auto& l=prepared.values();
+    const float secondaryScale=secondaryTransmission(l,position);
     std::array<RayHit,64> firstHits;
     const bool preflight=ProbeRejectBeforeTransport&&rays<=firstHits.size();
     if(preflight){
@@ -1551,7 +1562,7 @@ Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& pr
     }
     Probe out=accumulateProbe(position,l,rays,seed,[&](unsigned i,Vec3 direction,RNG& rng,float& distance,bool& backFace){
         Vec3 terms[4];SkyEscape escape;
-        const Vec3 color=transport<false,true>(bvh,position,direction,l,nullptr,rng,distance,backFace,nullptr,terms,angular?&escape:nullptr,preflight?&firstHits[i]:nullptr);
+        const Vec3 color=transport<false,true>(bvh,position,direction,l,nullptr,rng,distance,backFace,secondaryScale,nullptr,terms,angular?&escape:nullptr,preflight?&firstHits[i]:nullptr);
         const float sh[4]={.2820947918f,.4886025119f*direction.x,.4886025119f*direction.y,.4886025119f*direction.z};
         for(unsigned j=0;j<4;++j){
             const float weight=sh[j]*(4*PI/float(rays));
@@ -1569,7 +1580,7 @@ Probe solveProbeResponse(const BVH& bvh,Vec3 position,const PreparedLighting& pr
 }
 Probe relightProbe(const ProbeResponse& response,const PreparedLighting& prepared,const AngularSkyResponse* angular){
     Probe out=response.fixed;const auto& l=prepared.values();
-    const Vec3 secondary=l.additionalDirections.empty()?Vec3{}:l.additionalDirections[0].irradiance;
+    const Vec3 secondary=l.additionalDirections.empty()?Vec3{}:l.additionalDirections[0].irradiance*secondaryTransmission(l,out.position);
     for(unsigned j=0;j<4;++j)out.sh[j]=out.sh[j]+response.sources[0][j]*l.sunIrradiance+
         response.sources[1][j]*l.skyRadiance+response.sources[2][j]*secondary;
     if(angular&&l.aurora)for(unsigned sector=0;sector<NorthlightAuroraSource::SectorCount;++sector){
@@ -1582,6 +1593,7 @@ Probe solveProbeMoving(const BVH& bvh,Vec3 position,const PreparedLighting& prep
                        const BVH& moving,StaticPathRecord& record,uint64_t generation,MovingSolveStats* stats){
     if(!prepared.valid()||!finite(position)||rays<6||rays>1048576){Probe out;out.position=position;return out;}
     const Lighting& l=prepared.values();
+    const float secondaryScale=secondaryTransmission(l,position);
     const bool reusable=record.generation==generation&&record.bvh==&bvh&&record.rayCount==rays&&record.seed==seed&&
         std::memcmp(&record.position,&position,sizeof position)==0&&record.rays.size()==rays;
     if(!reusable){
@@ -1591,7 +1603,7 @@ Probe solveProbeMoving(const BVH& bvh,Vec3 position,const PreparedLighting& prep
         try{
             record.rays.reserve(rays);
             accumulateProbe(position,l,rays,seed,[&](unsigned,Vec3 direction,RNG& rng,float& distance,bool& backFace){
-                Vec3 color=transport<true>(bvh,position,direction,l,nullptr,rng,distance,backFace,&record.queries);
+                Vec3 color=transport<true>(bvh,position,direction,l,nullptr,rng,distance,backFace,secondaryScale,&record.queries);
                 record.rays.push_back({color,distance,uint32_t(record.queries.size()),backFace});return color;});
         }catch(...){record=StaticPathRecord{};return solveProbePrepared(bvh,position,prepared,rays,seed,&moving);}
         record.rays.shrink_to_fit();record.queries.shrink_to_fit();
@@ -1607,7 +1619,7 @@ Probe solveProbeMoving(const BVH& bvh,Vec3 position,const PreparedLighting& prep
             const auto& query=record.queries[q];
             if(moving.occluded(query.origin,query.direction,query.maxDistance,.0005f)){
                 if(stats)++stats->retraced;
-                return transport(bvh,position,direction,l,&moving,rng,distance,backFace);
+                return transport(bvh,position,direction,l,&moving,rng,distance,backFace,secondaryScale);
             }
         }
         if(stats)++stats->replayed;

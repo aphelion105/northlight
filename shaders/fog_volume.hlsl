@@ -45,7 +45,7 @@ float4 volumeInjectPoint(float3 ray,float a,float b,float t,bool actor,bool nois
     float visible=directional?foreverVisibility(ray,a,b,t,actor,true):1;
     float3 g=Forever[6].xyz;
     float3 phase=(1.0/(4*3.14159265))*(1-g*g)*pow(rsqrt(max(1+g*g-2*g*dot(ray,SunDirection.xyz),1e-6)),3);
-    float3 lit=directional?lerp(1,visible,Forever[9].xyz)*phase*Forever[11].xyz*Forever[11].w:0;
+    float3 lit=directional?lerp(1,visible,Forever[9].xyz)*phase*Forever[11].xyz*Forever[11].w*moonCloudVisibility(p,FogMoonCloudAtlas):0;
     float3 ambient=SourcePolicy.x*lerp(1,visible,Forever[9].xyz),shade=SourcePolicy.x*(1-lerp(1,visible,Forever[9].xyz));
     float3 s0=Forever[12].rgb*lit.x+lerp(Forever[35].rgb,Forever[15].rgb,noise.x)*ambient.x+Forever[18].rgb*shade.x;
     float3 s1=Forever[13].rgb*lit.y+lerp(Forever[36].rgb,Forever[16].rgb,noise.y)*ambient.y+Forever[19].rgb*shade.y;

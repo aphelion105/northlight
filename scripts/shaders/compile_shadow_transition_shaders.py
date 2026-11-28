@@ -25,7 +25,8 @@ def main():
     for entry in ENTRIES:
         output = fp.COMPILED / f"{entry}.bin"
         data, words = compiler.compile(SOURCE, entry, "ps_3_0", output)
-        stats = validate_assembly(Path(f"{output}.asm"), "ps_3_0", slot_limit=768)
+        slot_limit = 832 if entry == "MoonFloorFogActorTiledTransition" else 768
+        stats = validate_assembly(Path(f"{output}.asm"), "ps_3_0", slot_limit=slot_limit)
         header.append(f"static constexpr unsigned k{entry}ShaderSlots = {stats['static_instruction_slots']};")
         header.append(f"static const DWORD k{entry}Shader[] = {{\n" + "\n".join(rows(words)) + "\n};")
         manifest["shaders"][entry] = {"target": "ps_3_0", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), **stats}

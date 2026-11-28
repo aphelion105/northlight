@@ -101,7 +101,7 @@ private:
     IDirect3DTexture9* skyLayers=nullptr; // borrowed, current frame only
     float replacedSkyGradient[6][4]{};
     unsigned replacedSkyFrame=~0u;
-    bool loaded=false,failed=false;unsigned frames=0,drawn=0;
+    bool loaded=false,identityChecked=false,failed=false;unsigned frames=0,drawn=0;
     NorthlightCelestialDisc::Placement earlyPlacement[2];
     NorthlightCelestialDisc::SkyBand skyBand;
     bool glareRead=false;unsigned drawnLate=0,offscreenOwned=0,glareClaims=0;NorthlightCelestialDisc::Identities glareIdentities;
@@ -134,9 +134,15 @@ private:
         ownFrame=frames;suppressed|=1u<<body;++suppressedDraws;return true;
     }
     bool check(HRESULT hr,const char* stage){if(SUCCEEDED(hr))return true;if(!failed)logf("CELESTIAL disabled stage=%s hr=%08lx",stage,(unsigned long)hr);failed=true;return false;}
-    bool load(){if(loaded)return true;if(failed)return false;loaded=observer.load(root);if(!loaded){failed=true;logf("CELESTIAL native texture identity signature gate unavailable");}return loaded;}
+    bool load(){
+        if(!identityChecked&&!failed){
+            identityChecked=true;loaded=observer.load(root);
+            if(!loaded)logf("CELESTIAL native texture identity signature gate unavailable");
+        }
+        return loaded;
+    }
     bool resources(){
-        if(!load())return false;if(!ps&&!check(d->CreatePixelShader(kCelestialDiscPSShader,&ps),"shader"))return false;
+        if(!ps&&!check(d->CreatePixelShader(kCelestialDiscPSShader,&ps),"shader"))return false;
         for(unsigned body=0;body<2;++body)if(!texture[body]){
             NorthlightCelestialDisc::Texture source;if(!NorthlightCelestialDisc::loadTexture(root+(body?"/moon.fct":"/sun.fct"),source)){failed=true;return false;}
             if(body==1)NorthlightCelestialDisc::softenMoonRim(source);
@@ -226,6 +232,7 @@ public:
     void setHdrSkyTarget(IDirect3DSurface9* target){hdrSkyTarget=target;hdrSkyWritten=false;}
     bool hasHdrSkyEmission()const{return hdrSkyTarget&&hdrSkyWritten;}
     void setSkyLayers(IDirect3DTexture9* layers){skyLayers=layers;}
+    IDirect3DTexture9* clockMoonTexture(){return !failed&&resources()?texture[1]:nullptr;}
     void setHdrSkyCapture(std::function<IDirect3DSurface9*()> begin){beginHdrSky=std::move(begin);}
     ~NorthlightCelestialDiscRenderer(){reset();}
     NorthlightCelestialDiscRenderer(const NorthlightCelestialDiscRenderer&)=delete;

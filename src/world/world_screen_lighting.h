@@ -37,6 +37,7 @@ public:
         const float (&bumpControl)[4];
         const float (&materialLight)[4][4];
         bool probeLamps=false;
+        bool lunarRelighting=false;
     };
     struct Audit {
         const std::string* directory;
@@ -153,6 +154,7 @@ public:
     void releaseRawTarget(){release(raw_);}
     void releaseShaders(){
         drop(directional_);
+        drop(directionalMoonCloud_);directionalMoonCloudRefused_=false;
         drop(unshadowed_);
         unshadowedRefused_=false;
         drop(unshadowedGi_);
@@ -165,13 +167,15 @@ public:
               NorthlightGpuProfile* profile,NorthlightEffectsBuckets::Frame* buckets,
               const Check& check,const BindSource& bindSource,const Report& report){
         const bool giRequested=in.probes.requested;
-        if(!in.applyDirectionalShadows)
+        if(in.lunarRelighting&&in.applyDirectionalShadows&&!in.softResolved)
+            createOptional(d,kWorldLightingMoonCloudShader,directionalMoonCloud_,directionalMoonCloudRefused_);
+        if(!in.applyDirectionalShadows||(in.lunarRelighting&&!in.softResolved&&!directionalMoonCloud_))
             createOptional(d,kWorldLightingUnshadowedShader,unshadowed_,unshadowedRefused_);
-        const bool unshadowedLighting=!in.applyDirectionalShadows&&unshadowed_;
+        const bool unshadowedLighting=(!in.applyDirectionalShadows||(in.lunarRelighting&&!in.softResolved&&!directionalMoonCloud_))&&unshadowed_;
         if(unshadowedLighting&&giRequested)
             createOptional(d,kWorldLightingUnshadowedGIShader,unshadowedGi_,unshadowedGiRefused_);
         // The fused fallback has no packed cascade reads.
-        const bool mergedGI=unshadowedLighting&&giRequested&&unshadowedGi_&&in.probes.gridActive<.5f&&!in.probeLamps;
+        const bool mergedGI=unshadowedLighting&&giRequested&&unshadowedGi_&&in.probes.gridActive<.5f&&!in.probeLamps&&!in.lunarRelighting;
         std::optional<NorthlightLightingCapture::Capture> giAudit;
         if(audit.directory)giAudit.emplace(d,*audit.directory,in.rendererFrame,audit.worldFrame,
             in.rendererFrame,in.width,in.height,"frame-parity-gi-inputs");
@@ -193,7 +197,8 @@ public:
         if(giRequested)d->SetTexture(13,in.probes.visibility);
 
         d->SetRenderTarget(0,raw_.surface);
-        d->SetPixelShader(unshadowedLighting?unshadowed_:in.softResolved?in.resolvedLighting:directional_);
+        d->SetPixelShader(unshadowedLighting?unshadowed_:in.softResolved?in.resolvedLighting:
+            in.lunarRelighting&&directionalMoonCloud_?directionalMoonCloud_:directional_);
         d->SetTexture(15,in.softResolved?in.directionalVisibility:nullptr);
         if(in.softResolved){
             for(auto state:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})d->SetSamplerState(15,state,D3DTEXF_POINT);
@@ -272,6 +277,8 @@ public:
 private:
     Image raw_,baseline_,prelit_;
     IDirect3DPixelShader9 *directional_=nullptr,*unshadowed_=nullptr,*unshadowedGi_=nullptr,*gi_=nullptr;
+    IDirect3DPixelShader9* directionalMoonCloud_=nullptr;
+    bool directionalMoonCloudRefused_=false;
     bool unshadowedRefused_=false,unshadowedGiRefused_=false;
     DWORD prelitRetryAt_=0;
 

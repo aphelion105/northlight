@@ -44,7 +44,7 @@ inline bool deferAnimatedAuroraRefresh(const Lighting& previous,const Lighting& 
            staticGlobalVectorWithin(previous.skyRadiance,next.skyRadiance,.01f);
 }
 inline bool sameStaticLighting(const Lighting& a,const Lighting& b) {
-    if(!sameAngularSky(a,b)||!staticGlobalVectorWithin(a.sunDirection,b.sunDirection,.02f)||
+    if(!sameAngularSky(a,b)||!a.moonClouds.sameProjection(b.moonClouds)||!staticGlobalVectorWithin(a.sunDirection,b.sunDirection,.02f)||
        !staticGlobalVectorWithin(a.sunIrradiance,b.sunIrradiance,.03f)||
        !staticGlobalVectorWithin(a.skyRadiance,b.skyRadiance,.01f)||
        !staticGlobalVectorWithin(a.worldUp,b.worldUp,0)||

@@ -47,6 +47,40 @@ int main(int argc,char** argv){
  }
  }old->Release();fused->Release();}
  if(!timing){
+  // Compare actual lunar direct correction beside the unchanged ambient baseline.
+  auto moon=shader(d,proto+"/WorldLightingUnshadowed.bin");
+  bind(0,2,1,[](unsigned x,unsigned){return std::array<float,4>{float(x),0,0,1};});
+  const float lightRows[][4]={{0,0,-1,1},{.8f,.6f,.4f,1}};
+  const float orbit[4]={0,0,1,0},weight[4]={1,1,0,0},waterOff[4]={};
+  ok(d->SetPixelShaderConstantF(16,lightRows[0],2));ok(d->SetPixelShaderConstantF(27,weight,1));
+  ok(d->SetPixelShaderConstantF(30,waterOff,1));ok(d->SetPixelShaderConstantF(161,orbit,1));
+  ok(d->SetRenderTarget(0,light));ok(d->SetRenderTarget(1,base));
+  ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));
+  ok(d->SetPixelShader(moon));
+  std::vector<uint16_t> clear,dense,ambient;
+  for(float cover:{0.f,1.f}){
+   const float layer[4]={cover,520,.5f,0};ok(d->SetPixelShaderConstantF(160,layer,1));
+   ok(d->BeginScene());quad();ok(d->EndScene());
+   if(cover==0){clear=image(light);ambient=image(base);}else{
+    dense=image(light);const auto baseline=image(base);
+    for(size_t i=0;i<ambient.size();++i)if(i%4!=3)assert(baseline[i]==ambient[i]);
+   }
+  }
+  const size_t left=(W+5)*4,right=(W+W-6)*4;
+  assert(half(clear[left+3])==1&&half(clear[right+3])==1);
+  assert(half(dense[left+3])==1&&half(dense[right+3])<.01f);
+  assert(std::fabs(half(dense[right])-half(clear[right])+.8f)<.005f);
+  ok(d->SetPixelShaderConstantF(160,waterOff,1));ok(d->SetPixelShaderConstantF(161,waterOff,1));
+  const float opaqueNative[4]={1,0,0,0};ok(d->SetPixelShaderConstantF(164,opaqueNative,1));
+  ok(d->BeginScene());quad();ok(d->EndScene());
+  const auto covered=image(light),coveredBaseline=image(base);
+  for(size_t i=0;i<ambient.size();++i)if(i%4!=3)assert(coveredBaseline[i]==ambient[i]);
+  assert(half(covered[left+3])==0&&half(covered[right+3])==0);
+  for(size_t point:{left,right})assert(std::fabs(half(covered[point])-half(clear[point])+.8f)<.005f);
+  ok(d->SetPixelShaderConstantF(164,waterOff,1));
+  ok(d->SetRenderTarget(1,nullptr));moon->Release();
+  std::puts("MOON_CLOUD_PASS spatialDirect=1 nativeOpaqueDirect=0 ambientBaselineUnchanged=1");
+
   // Exercise the final consumer, including sky and self-lit receivers. The
   // aux texture contains independent daylight plus the probe contribution.
   std::memset(c,0,sizeof c);c[0][0]=1.f/W;c[0][1]=1.f/H;c[0][2]=.2f;c[0][3]=1000;

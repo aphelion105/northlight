@@ -58,20 +58,20 @@ public:
     ~Capture(){reset();}
     void reset(){for(auto& entry:alphaShaders_){release(entry.second.original);release(entry.second.patched);}alphaShaders_.clear();release(surface_);release(mask_);release(copySurface_);release(copy_);release(msaa_);device_=nullptr;dirty_=false;target_=nullptr;width_=height_=0;sourceFormat_=D3DFMT_UNKNOWN;valid_=native_=false;frame_=~0u;}
     void begin(unsigned frame){if(frame_!=frame){frame_=frame;valid_=false;native_=false;target_=nullptr;}}
-    void preserveNative(){native_=true;invalidate();}
+    void preserveNative(){native_=true;}
     bool native(unsigned frame)const{return frame_==frame&&native_;}
     void invalidate(){valid_=false;target_=nullptr;}
     void targetSet(std::uintptr_t){} // temporary offscreen passes do not erase main-sky coverage
     void colorWrite(std::uintptr_t target){if(reinterpret_cast<std::uintptr_t>(target_)==target)invalidate();}
     bool ready(unsigned frame)const{return valid_&&!native_&&frame_==frame;}
     bool preparedFor(IDirect3DSurface9* target)const{return valid_&&target&&target_==target;}
-    IDirect3DTexture9* texture(unsigned frame){
-        if(!ready(frame))return nullptr;
+    IDirect3DTexture9* transmission(unsigned frame){
+        if(!valid_||frame_!=frame)return nullptr;
         if(msaa_&&dirty_){if(FAILED(device_->StretchRect(msaa_,nullptr,surface_,nullptr,D3DTEXF_NONE))){invalidate();return nullptr;}dirty_=false;}
         return mask_;
     }
+    IDirect3DTexture9* texture(unsigned frame){return ready(frame)?transmission(frame):nullptr;}
     bool prepare(IDirect3DDevice9* d,NorthlightStateBlockPool* pool=nullptr){
-        if(native_)return false;
         if(valid_){IDirect3DSurface9* current=nullptr;const bool same=SUCCEEDED(d->GetRenderTarget(0,&current))&&preparedFor(current);release(current);if(same)return true;}
         valid_=false;target_=nullptr;
         SavedState saved(d,pool);if(!saved.ok)return false;

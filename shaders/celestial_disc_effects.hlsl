@@ -145,6 +145,12 @@ float4 CelestialHaloVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     }
     return saturate(value).xxxx;
 }
+float4 MoonSkyboxTransmissionPS(float2 uv:TEXCOORD0):COLOR0 {
+    float transmission=0;
+    [loop]for(int i=0;i<32;++i)
+        transmission+=saturate(tex2Dlod(DiscSkyLayers,float4(DiscSourceUV[i].xy,0,0)).a);
+    return (transmission*(1./32)).xxxx;
+}
 float3 skyGradient(float h){
     float3 sky=lerp(SkyGradient[5].rgb,SkyGradient[4].rgb,saturate((h+.1)*10));
     sky=lerp(sky,SkyGradient[3].rgb,saturate(h/.087156));

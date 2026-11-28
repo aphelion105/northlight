@@ -2427,7 +2427,6 @@ private:
         const auto requireRaw=[&]{if(!raw)raw.emplace(*ext,__FILE__,__LINE__);};
         if(!classifyMirrored)requireRaw();
         skyLayers.begin(frame);
-        if(skyLayers.native(frame))return;
         auroraBegin();
         const unsigned generation=NorthlightMirrorResources::generation.load(std::memory_order_relaxed);
         if(skyTextureFrame!=frame||skyTextureGeneration!=generation){skyTextureFrame=frame;skyTextureGeneration=generation;skyTextures.clear();}
@@ -2463,7 +2462,7 @@ private:
             else if(count>4&&diagnostics()&&skyLayerWarnings++<16)logf("SKYLAYERS uncatalogued hash=%016llx format=%u size=%ux%u primitives=%u topology=%u",(unsigned long long)m.hash,m.format,m.width,m.height,count,unsigned(type));
         }
         drop(texture);
-        if(role==Role::Native){skyLayers.preserveNative();return;}
+        if(role==Role::Native){skyLayers.preserveNative();role=Role::Background;}
         if(classifyMirrored&&!raw&&skyLayers.ready(frame)){
             IDirect3DSurface9* target=nullptr;
             NorthlightDrawSnapshot::Ref<IDirect3DSurface9> owned;

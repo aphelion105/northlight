@@ -45,6 +45,8 @@ for index, backend in enumerate(backends):
         (run / 'run.log').write_text(result.stdout + result.stderr)
         print(index, timing, result.returncode, result.stdout[-1800:], flush=True)
         result.check_returncode();assert 'FUSED_GI_PASS' in result.stdout
+        if not timing:
+            assert 'MOON_CLOUD_PASS' in result.stdout
 assert all(sha(Path(p)) == value for p, value in hashes.items())
 (out / 'validation.json').write_text(json.dumps({'pass': True, 'inputs': hashes,
     'scope': 'Separate vs merged production shaders; authored FP16 targets; not total Northlight/game FPS.',

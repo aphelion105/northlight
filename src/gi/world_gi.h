@@ -1,6 +1,7 @@
 #pragma once
 #include "adaptive_geometry_array.h"
 #include "../sky/aurora_source.h"
+#include "../sky/moon_cloud_field.h"
 
 #include <cstdint>
 #include <functional>
@@ -366,6 +367,8 @@ struct Lighting {
     float rayBias = .006f;
     unsigned maxBounces = 3;
     std::vector<DirectionalLight> additionalDirections;
+    // Cloud transmission scales the first secondary light at each probe.
+    NorthlightMoonClouds::Field moonClouds;
     std::vector<PointLight> points;
     // Borrowed immutable overlay, owned by the solve request's worker scope.
     const BVH* movingGeometry = nullptr;

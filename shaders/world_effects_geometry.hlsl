@@ -103,6 +103,55 @@ float4 CloudInfo[4] : register(c60);
 float4 FogStepInfo : register(c64);
 float4 HorizonEdge : register(c64); // w: the camera's far edge, sine of its elevation (WorldComposite only; apparent_horizon.h)
 sampler3D CloudNoise : register(s14); // tileable N^3 L8 volume (LINEAR, WRAP); s14 is NormalBuffer/LightHistory in other passes, never bound together with this one
+sampler2D SurfaceMoonCloudAtlas : register(s0);
+sampler2D FogMoonCloudAtlas : register(s10);
+float4 MoonCloudLayer : register(c160); // coverage, world height, wind offset XY
+float4 MoonCloudDirection : register(c161); // direction of the visible moon, legacy night direct replacement
+float4 MoonCloudSkyLight : register(c162); // moon radiance, linear HDR flag
+sampler2D ClockMoonArt : register(s2);
+sampler2D MoonNativeSky : register(s3);
+float4 ClockMoonDisc : register(c163); // tangent of angular radius, visibility, emission, native layer mask present
+float4 MoonNativeOcclusion : register(c164); // x: mean opacity of the native foreground over the moon
+
+float moonCloudTransmission(float3 p,float3 ray,sampler2D atlas){
+    float distance=(MoonCloudLayer.y-p.z)/max(ray.z,.025);
+    float2 uv=(p.xy+ray.xy*distance)*(1./1536)+MoonCloudLayer.zw;
+    float noise=tex2Dlod(atlas,float4(uv,0,0)).r;
+    float density=saturate(mad(noise+MoonCloudLayer.x*.8,5,-4.4));
+    return exp2(-smoothstep(0,1,density)*(2+6*MoonCloudLayer.x)/max(ray.z,.18));
+}
+float moonCloudVisibility(float3 p,sampler2D atlas){
+    [branch]if(SunDirection.w*MoonCloudLayer.x>0&&p.z<MoonCloudLayer.y&&MoonCloudDirection.z>0)
+        return moonCloudTransmission(p,MoonCloudDirection.xyz,atlas);
+    return 1;
+}
+
+float4 WorldMoonCloudSky(float2 uv:TEXCOORD0):COLOR0 {
+    clip(normalizedDepth(uv)-.99999);
+    float3 v=viewPositionDistance(uv,1);
+    float3 ray=normalize(v.x*InverseView[0].xyz+v.y*InverseView[1].xyz+v.z*InverseView[2].xyz);
+    clip(ray.z-.001);
+    float transmission=1;
+    [branch]if(MoonCloudLayer.x>0&&ray.z>.025&&InverseView[3].z<MoonCloudLayer.y)
+        transmission=moonCloudTransmission(InverseView[3].xyz,ray,SurfaceMoonCloudAtlas);
+    float opacity=(1-transmission)*smoothstep(.025,.085,ray.z);
+    float glow=pow(saturate(dot(ray,MoonCloudDirection.xyz)),12);
+    float3 cloud=float3(.009,.013,.025)+max(MoonCloudSkyLight.rgb,0)*(.035+.13*glow)*sqrt(transmission);
+    if(MoonCloudSkyLight.w<.5)cloud=sqrt(saturate(cloud))*.65;
+    float3 moon=0;
+    float forward=dot(ray,MoonCloudDirection.xyz);
+    [branch]if(ClockMoonDisc.y>0&&forward>.9){
+        float3 right=normalize(cross(MoonCloudDirection.xyz,float3(0,0,1)));
+        float3 up=cross(right,MoonCloudDirection.xyz);
+        float2 disc=float2(dot(ray,right),-dot(ray,up))/(forward*max(ClockMoonDisc.x,.0001));
+        [branch]if(max(abs(disc.x),abs(disc.y))<=1){
+            float4 art=tex2Dlod(ClockMoonArt,float4(disc*.5+.5,0,0));
+            moon=art.rgb*art.a*ClockMoonDisc.y*ClockMoonDisc.z*(MoonCloudSkyLight.w>.5?1.6:1.);
+            if(ClockMoonDisc.w>0)moon*=saturate(tex2Dlod(MoonNativeSky,float4(uv,0,0)).a);
+        }
+    }
+    return float4(cloud*opacity+moon*transmission,1-opacity);
+}
 
 float waterDistance(float2 uv,float d) {
     if(WaterInfo.x<.5)return 0;

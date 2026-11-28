@@ -75,7 +75,7 @@ const std::map<std::string,const char*> Labels={
     {"Underwater","Underwater effects"},{"UnderwaterVisibility","Visibility (yards)"},{"UnderwaterScenery","Underwater scenery"},
     {"Slime","Slime surface"},{"Lava","Magma and fel magma surfaces"},
     {"CelestialStyle","Sky style"},
-    {"CelestialEffects","Enhanced sun, moon & sky"},{"Godrays","Sun & moon godrays"},
+    {"CelestialEffects","Enhanced sun, moon & sky"},{"MoonCloudCoverage","Night cloud cover (%)"},{"Godrays","Sun & moon godrays"},
     {"TreeCanopy","Canopy directional lighting"},{"TreeCrown","Crown backlighting"},
     {"NativeFarClipOverride","Draw distance up to 10,000"},
     {"NativeLightStay","Keep off-screen lights"},
@@ -356,7 +356,7 @@ std::vector<std::string> words(const char* text);
 struct Preset { const char* key; const char* text; };
 const Preset Presets[3]={{"Quality","Maximum effect detail."},{"Balanced","Quality with a moderate effect budget."},{"Performance","Less work spent on effects."}};
 const char* const QuickKeys="Effects GI WorldShadows WorldFog LocalLights ContactAO AutoBump Weather CelestialEffects Godrays ActorShadows FogClouds";
-const char* const CelestialQualityKeys[]={"CelestialEffects","CelestialStyle","TreeCanopy","TreeCrown"};
+const char* const CelestialQualityKeys[]={"CelestialEffects","CelestialStyle","MoonCloudCoverage","TreeCanopy","TreeCrown"};
 // Sidebar pages, in order. quality: the QualitySections id a Quality page draws.
 inline bool fogKey(const std::string& key,const std::string& name){return key=="day_"+name||key=="dusk_"+name||key=="night_"+name;}
 constexpr std::array<NorthlightTone::HueBand,NorthlightTone::HueBandCount> HueBands={NorthlightTone::HueBand::Red,NorthlightTone::HueBand::Orange,NorthlightTone::HueBand::Yellow,
