@@ -87,6 +87,7 @@ int main(){
  bank[0]=NAN;assert(!lightingOverride(bank,ambient,direct));bank[0]=-1;assert(!lightingOverride(bank,ambient,direct));
  const float bannerRoom[]={.823529f,.745098f,.784313f,0,.376471f,.341177f,.356863f,0};
  assert(roomAmbientLevel(bannerRoom)==RoomSharedTint&&RoomAmbientShare[RoomSharedTint]==.8f);
+ assert(RoomAmbientShare[3]==.8f);
  const float strawRoom[]={1.f,.780392f,.780392f,0,.376471f,.294118f,.294118f,0};
  assert(roomAmbientLevel(strawRoom)==RoomSharedTint);
  const float mixedRoom[]={.823529f,.745098f,.784313f,0,.376471f,.341177f,.275f,0};

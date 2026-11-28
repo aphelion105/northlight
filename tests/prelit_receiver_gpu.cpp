@@ -76,7 +76,7 @@ struct PipelineOffTest {
         std::puts("UNMARK_RUN_GPU_PASS consecutive_draw_pixels ordinary_draw_stencil restored");
     }
     static void layeredRoom(Device& device,const std::vector<DWORD>& words,unsigned width,unsigned height,
-                            bool model=false,bool skinned=true,bool preserveRigidRoomLight=true){
+                            bool model=false,bool skinned=true,bool preserveRigidRoomLight=true,bool baked=false){
         IDirect3DVertexShader9* shader=nullptr;IDirect3DSurface9* depth=nullptr;
         screenOk(device.CreateVertexShader(words.data(),&shader));
         screenOk(device.CreateDepthStencilSurface(width,height,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&depth,nullptr));
@@ -134,28 +134,33 @@ struct PipelineOffTest {
         for(unsigned variant=0;variant<(model&&skinned?8u:7u);++variant){
             screenOk(device.SetVertexShaderConstantF(10,banks[variant<6?0:variant-5],2));
             screenOk(device.SetRenderState(D3DRS_ZWRITEENABLE,variant==3?FALSE:TRUE));
-            screenOk(device.SetRenderState(D3DRS_ALPHABLENDENABLE,model&&variant!=1?FALSE:TRUE));
+            screenOk(device.SetRenderState(D3DRS_ALPHABLENDENABLE,(model&&variant!=1)||(baked&&variant==0)?FALSE:TRUE));
             screenOk(device.SetRenderState(D3DRS_SRCBLEND,variant==0?D3DBLEND_SRCALPHA:variant==4?D3DBLEND_SRCCOLOR:D3DBLEND_INVSRCALPHA));
             screenOk(device.SetRenderState(D3DRS_DESTBLEND,variant==0?D3DBLEND_ZERO:D3DBLEND_ONE));
             screenOk(device.SetRenderState(D3DRS_BLENDOP,variant==2?D3DBLENDOP_REVSUBTRACT:D3DBLENDOP_ADD));
             screenOk(device.SetRenderState(D3DRS_COLORWRITEENABLE,variant==5?0:15));
             device.prepareDrawImpl([](IDirect3DVertexShader9*){},1);
             std::printf("ROOM_LAYER_ADMISSION variant=%u mask=%d\n",variant,device.maskKind);
-            const bool accepted=model?(variant==0||variant==2||variant==4||(variant==1&&worldBlendPair)):variant<2;
-            if(accepted)assert(device.maskKind==(probeRoom?5+sharedTint:5));
+            // The baked control uses the same layer state with an outdoor
+            // bank; the vertex colour proof still owns the final RGB.
+            const bool accepted=model?(variant==0||variant==2||variant==4||(variant==1&&worldBlendPair)):variant<2||(baked&&variant==6);
+            if(accepted)assert(device.maskKind==(baked?4:probeRoom?5+sharedTint:5));
             else assert(device.maskKind<4);
             DWORD previous=0;screenOk(device.GetRenderState(D3DRS_STENCILENABLE,&previous));
             bool called=false;screenOk(device.nameMaskDraw(false,false,[&]{
                 called=true;DWORD on=0,ref=0;screenOk(device.ext->GetRenderState(D3DRS_STENCILENABLE,&on));
                 screenOk(device.ext->GetRenderState(D3DRS_STENCILREF,&ref));
-                if(accepted)assert(on&&ref==(probeRoom?NorthlightUnlitReceiver::RoomRef[sharedTint]:NorthlightUnlitReceiver::AuthoredBit));return S_OK;
+                if(accepted)assert(on&&ref==(baked?NorthlightUnlitReceiver::PrelitBit:
+                    probeRoom?NorthlightUnlitReceiver::RoomRef[sharedTint]:NorthlightUnlitReceiver::AuthoredBit));
+                return S_OK;
             }));assert(called);
             DWORD restored=0;screenOk(device.GetRenderState(D3DRS_STENCILENABLE,&restored));assert(restored==previous);
         }
         screenOk(device.SetVertexShader(nullptr));screenOk(device.SetDepthStencilSurface(nullptr));
         drop(device.worldDepth);depth->Release();shader->Release();
         world.quality.giPreserveRigidRoomLight=previousPreserve;
-        if(model&&!skinned)std::printf("RIGID_M2_ROOM_ADMISSION_PASS preserve=%d probeMask=%d\n",preserveRigidRoomLight,probeRoom);
+        if(baked)std::puts("BAKED_WMO_LAYER_ADMISSION_PASS blendPair=1 opaque=1");
+        else if(model&&!skinned)std::printf("RIGID_M2_ROOM_ADMISSION_PASS preserve=%d probeMask=%d\n",preserveRigidRoomLight,probeRoom);
         else std::puts(model?"TOWER_PLAYER_ROOM_ADMISSION_PASS posedM2=1 probeMask=1 outdoorUnchanged=1":
                              "ROOM_LAYER_ADMISSION_PASS capturedBlendPair=1 scopedStates=1 negativeControls=5");
     }
@@ -241,6 +246,7 @@ int main(int argc,char** argv){
         assert(!NorthlightShaderTags::inWmoSignatures(identity(editedLit)));
         PipelineOffTest::overrideRegistration(*device,editedLit);
         PipelineOffTest::layeredRoom(*device,editedLit,W,H);
+        PipelineOffTest::layeredRoom(*device,edited,W,H,false,true,true,true);
         PipelineOffTest::layeredRoom(*device,readShader(std::string(argv[3])+"/tower-player.bin"),W,H,true);
         PipelineOffTest::overrideRegistration(*device,readShader(std::string(argv[3])+"/model.bin"),true);
         PipelineOffTest::overrideRegistration(*device,readShader(std::string(argv[3])+"/rigid-model.bin"),true);

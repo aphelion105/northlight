@@ -14,7 +14,9 @@ inline constexpr unsigned RoomAmbientQuarter=4;
 inline constexpr unsigned RoomSharedTint=5;
 inline constexpr unsigned long RoomRef[]={AuthoredBit,AuthoredBit|PrelitBit,AuthoredBit|Bit,PrelitBit,
                                          AuthoredBit|PrelitBit|Bit,PrelitBit|Bit};
-inline constexpr float RoomAmbientShare[]={0.f,1.f/3.f,2.f/3.f,1.f,.25f,.8f};
+// Preserve some of the baked room light when the probes measure no bounce.
+// Vertex colors can include authored fixtures that the probes cannot replace.
+inline constexpr float RoomAmbientShare[]={0.f,1.f/3.f,2.f/3.f,.8f,.25f,.8f};
 inline constexpr unsigned RoomLevelCount=sizeof(RoomRef)/sizeof(RoomRef[0]);
 // Posed M2s admit probe occlusion. Rigid M2s can keep their authored room bank.
 inline constexpr bool modelRoomBank(bool menuScene,unsigned family,bool skinned,bool preserveRigidRoomLight){

@@ -72,11 +72,12 @@
                 if((nameMask.armed()&&drawUiHashVS)||nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks||authoredReceiver||(receiver.entry&(kUnlitTag|kPrelitTag))){
                     const bool sampledTimed=sampledDrawTimers()&&(++nameDecideCalls&7)==1;if(sampledTimed)++nameDecideTimed;
                     CpuScope decision(sampledTimed?&cpuNameDecide:nullptr);nameMaskDecide(drawWaterVS,zw,ab,sb,db,cw,viewport);
-                    // A WMO's room-light layer can follow its outdoor layer
-                    // with INVSRCALPHA/ONE. It still owns authored RGB at this
-                    // depth; outdoor subtraction would erase that contribution.
+                    // The INVSRCALPHA/ONE layer also carries baked WMO vertex
+                    // lighting, including on two-pass batches beside opaque ones.
                     if(((receiver.entry&(kUnlitTag|kPrelitTag))||authoredReceiver)&&zw()&&(cw()&7)&&
-                       (!ab()||db()==D3DBLEND_ZERO||(authoredReceiver&&receiver.wmo&&NorthlightNativeDirect::independentBlend(sb(),db(),drawRenderState(D3DRS_BLENDOP))))&&
+                       (!ab()||db()==D3DBLEND_ZERO||
+                        (((authoredReceiver&&receiver.wmo)||((receiver.entry&kPrelitTag)&&sb()==D3DBLEND_INVSRCALPHA&&db()==D3DBLEND_ONE))&&
+                         NorthlightNativeDirect::independentBlend(sb(),db(),drawRenderState(D3DRS_BLENDOP))))&&
                        nameMaskReady()&&NorthlightUnlitReceiver::stencilFormat(worldDepthDesc.Format,MAKEFOURCC('I','N','T','Z'))&&nameMaskFullViewport(viewport)&&worldDepthBound()){
                         maskKind=NorthlightUnlitReceiver::receiverMaskKind(
                             (receiver.entry&kPrelitTag)!=0,authoredReceiver,roomLevel);
