@@ -34,6 +34,7 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
     std::atomic<std::uint32_t> gen{0},readyGen{0};   // gen: END issues by the game; readyGen: the replay's polled result belongs to it
     std::atomic<std::uint32_t> failedGen{0};   // non-EVENT: the replay's poll of this generation failed and stopped
     unsigned char result[64]{};DWORD resultSize=0;std::uint32_t issueSeen=0,issueSeenEpoch=0;   // replay thread: END generation and device-reset epoch
+    bool inPending=false;   // replay thread: listed in Replayer::pending_
     std::atomic<std::uint32_t> resultSeq{0};   // seqlock around result/resultSize: odd while the replay thread writes, so a stale read (FLUSH, below) never sees a torn result
     void writeResult(const unsigned char* buf,DWORD n){const std::uint32_t s=resultSeq.load(std::memory_order_relaxed);resultSeq.store(s+1,std::memory_order_relaxed);std::atomic_thread_fence(std::memory_order_release);
         n=std::min<DWORD>(n,sizeof result);std::memcpy(result,buf,n);resultSize=n;resultSeq.store(s+2,std::memory_order_release);}
