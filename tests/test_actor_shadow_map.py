@@ -109,7 +109,8 @@ checks['s12: actor visibility for WorldLighting, then baseline visibility for la
     resolve.index('actorMaps.bindLightingVisibility(d,!sharedResolved&&anyActorPass,screenFallbacks.white());')<resolve.index('result.sharedResolved=sharedResolved;')
     and 'd->SetTexture(12,useMask?visibility_.texture:neutral);' in owner
     and render.index('if(!worldNormals.draw(')<render.index('},visibility))return false;')<render.index('if(!renderCelestialLighting(celestialInputs,visibility,')<render.index('history.resolveLighting(')
-    and 'd->SetPixelShader(unshadowedLighting?unshadowed_:in.softResolved?in.resolvedLighting:directional_);' in light
+    and 'd->SetPixelShader(unshadowedLighting?unshadowed_:in.softResolved?in.resolvedLighting:' in light
+    and 'in.lunarRelighting&&directionalMoonCloud_?directionalMoonCloud_:directional_);' in light
     and 'directionalVisibility.lighting(visibility.sharedResolved)' in screen_lighting
     and 'd->SetTexture(12,baseline_.texture);' in light and light.rstrip().endswith('d->SetTexture(15,nullptr);')
     and 'textures[]={foldScene?foldScene:composite.scratchTexture(),depth,directionalMaps.current(0).texture,directionalMaps.current(1).texture,probeAtlas.channel(0),probeAtlas.channel(1),probeAtlas.channel(2),probeAtlas.channel(3),nullptr,nullptr,probeAtlas.channel(4),waterMask,nullptr,' in render
