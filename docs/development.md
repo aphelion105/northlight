@@ -272,8 +272,8 @@ This variant uses direct submission with native HDR. Its device smoke test is
 The optional Tideglass 0.2.0 core uses the cooperative D3D9 API. The export
 under `tideglass/` comes from the upstream combo release and is checked against
 its SHA-256 manifest before build or packaging. Build the 32-bit core with
-CMake, Ninja and the i686 LLVM-MinGW tools on PATH. The combo command also
-builds the regular Northlight renderer with the pinned Zig toolchain.
+CMake 3.25 or later, Ninja and the i686 LLVM-MinGW tools on PATH. The combo
+command also builds the regular Northlight renderer with the pinned Zig toolchain.
 
 ```powershell
 python scripts/build_combo.py --storm-source <clean-pinned-StormLib-checkout>

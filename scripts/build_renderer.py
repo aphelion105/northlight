@@ -25,7 +25,12 @@ PROFILE_DLL = northlight_paths.RENDERER / 'frd9-profile.dll'
 
 def source_identity(repo=northlight_paths.REPO):
     digest = hashlib.sha256()
-    paths = [p for folder in ('src', 'shaders') for p in (repo/folder).rglob('*') if p.is_file()]
+    paths = []
+    for folder in ('src', 'shaders'):
+        for directory, subdirs, files in os.walk(repo / folder):
+            # Visual Studio can hold the .vs index open while the renderer builds.
+            subdirs[:] = [name for name in subdirs if name != '.vs']
+            paths.extend(path for name in files if (path := Path(directory) / name).is_file())
     paths += [repo/'scripts/build_renderer.py', repo/'northlight_paths.py']
     water_manifest = repo/'tideglass/source.json'
     if water_manifest.is_file():
