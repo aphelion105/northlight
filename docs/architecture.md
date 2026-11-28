@@ -8,9 +8,9 @@ in `renderer/docs/`; they do not replace the current contracts or prove current 
 
 The producer captures Tideglass inputs at the World snapshot and shares them
 with the matching UI boundary. Direct mode reads those inputs on the device's
-calling thread. On the supported AMD64 build, the adapter verifies the layout
-before reading the camera's liquid type and depth, the transport list, and
-the texture identities of native magma and slime. The device owner uses
+calling thread. On AMD64, the adapter locates the client layout from code
+signatures before reading the camera's liquid type and depth, the transport list,
+and the texture identities of native magma and slime. The device owner uses
 the captured positions to update wake trails and supplies the frame data
 to Tideglass. Both architectures share the water distance and coverage mask
 and lend the resolved depth to Tideglass.

@@ -1,17 +1,35 @@
 #pragma once
 #include "tideglass_x64_inputs.h"
+#include "tideglass_x64_layout.h"
 #include "world_context_x64.h"
 
 namespace NorthlightTideglassX64 {
-using NorthlightX64World::CodeProof;
 using NorthlightX64World::read;
-using NorthlightX64World::verifyCode;
 
-// WowClient64.exe layout witnessed by World::SceneCamLiquidStatus, the WXL
-// WaterHost type lookup, MovementMoveTransports and ISetTexture.
-inline constexpr uintptr_t CameraType=0x1b746d8, CameraDepth=0x1b6a840;
-inline constexpr uintptr_t LiquidTypes=0x193b750, LiquidSettings=0x1bd9da8;
-inline constexpr uintptr_t TransportList=0x1950ef0, ShipVtable=0xadf1b8;
+// The ship type part's position (slot 22) and speed (slot 25) getters read the fields readShips uses.
+inline bool shipGetters(uintptr_t base,uintptr_t vtable){
+    uintptr_t position=0,speed=0;
+    unsigned char positionCode[19]={},speedCode[6]={};
+    static constexpr unsigned char positionGetter[19]={0x8b,0x41,0x40,0xf2,0x0f,0x10,0x41,0x38,0xf2,0x0f,0x11,0x02,0x89,0x42,0x08,0x48,0x8b,0xc2,0xc3};
+    static constexpr unsigned char speedGetter[6]={0xf3,0x0f,0x10,0x41,0x44,0xc3};
+    return read(base+vtable+22*sizeof(uintptr_t),position)&&read(base+vtable+25*sizeof(uintptr_t),speed)&&
+        read(position,positionCode)&&read(speed,speedCode)&&
+        !std::memcmp(positionCode,positionGetter,sizeof positionCode)&&!std::memcmp(speedCode,speedGetter,sizeof speedCode);
+}
+
+inline const WaterLayout& waterLayout(){
+    static const WaterLayout resolved=[]{
+        const auto& image=NorthlightX64World::verifiedImage();
+        const auto base=image.world.base;
+        if(!base)return WaterLayout{};
+        std::unique_ptr<char[]> code(new(std::nothrow) char[image.text.size]);
+        if(!code||!read(base+image.text.rva,code.get(),image.text.size))return WaterLayout{};
+        auto layout=resolveWaterLayout({code.get(),image.text.size},image.text.rva,image.data,image.readOnly);
+        layout.ships=layout.ships&&shipGetters(base,layout.shipVtable);
+        return layout;
+    }();
+    return resolved;
+}
 
 struct Rows {
     uintptr_t records[512]={};
@@ -25,25 +43,25 @@ struct Rows {
     }
 };
 
-inline Rows liquidTypes(uintptr_t base){
+inline Rows liquidTypes(uintptr_t base,const WaterLayout& layout){
     Rows result;
     struct {unsigned max,min;std::byte gap[32];uintptr_t rows;} table{};
-    if(!read(base+LiquidTypes,table)||table.max<table.min||table.max-table.min>=std::size(result.records))return result;
+    if(!read(base+layout.liquidTypes,table)||table.max<table.min||table.max-table.min>=std::size(result.records))return result;
     const unsigned count=table.max-table.min+1;
     if(table.rows&&read(table.rows,result.records,count*sizeof(uintptr_t))){result.minimum=table.min;result.count=count;}
     return result;
 }
 
-inline void readShips(uintptr_t base,Inputs& out){
+inline void readShips(uintptr_t base,const WaterLayout& layout,Inputs& out){
     // TSExplicitList stores its member offset, then previous/next for the
     // sentinel. A set low bit on next marks the end of the list.
     struct {uintptr_t linkOffset,previous,next;} list{};
-    if(!read(base+TransportList,list)||list.linkOffset<8||list.linkOffset>0x1000||list.linkOffset%8)return;
+    if(!read(base+layout.transportList,list)||list.linkOffset<8||list.linkOffset>0x1000||list.linkOffset%8)return;
     auto object=list.next;
     for(unsigned scanned=0;scanned<128&&object>=0x10000&&!(object&7)&&out.shipCount<out.ships.size();++scanned){
         if(object>UINTPTR_MAX-0x1008)break;
         uintptr_t typeData=0,vtable=0;
-        if(read(object+0x2e0,typeData)&&typeData&&typeData<=UINTPTR_MAX-0x48&&read(typeData,vtable)&&vtable==base+ShipVtable){
+        if(read(object+0x2e0,typeData)&&typeData&&typeData<=UINTPTR_MAX-0x48&&read(typeData,vtable)&&vtable==base+layout.shipVtable){
             struct {float position[3],speed;} state{};
             if(read(typeData+0x38,state)&&std::isfinite(state.speed)&&state.speed>=0&&state.speed<=200)
                 out.ships[out.shipCount++]={object,{state.position[0],state.position[1],state.position[2]},state.speed};
@@ -66,10 +84,10 @@ inline uintptr_t textureIdentity(uintptr_t texture){
     return gx&&gx<=UINTPTR_MAX-0x48&&read(gx+0x40,exposed)?exposed:0;
 }
 
-template<class ToRaw> void readMaterials(uintptr_t base,const Rows& rows,Inputs& out,ToRaw toRaw){
+template<class ToRaw> void readMaterials(uintptr_t base,const WaterLayout& layout,const Rows& rows,Inputs& out,ToRaw toRaw){
     struct {unsigned capacity,count;uintptr_t entries;} bank{};
     uintptr_t types[512]={};
-    if(!read(base+LiquidSettings,bank)||bank.count>std::size(types)||bank.count>bank.capacity||!bank.entries||
+    if(!read(base+layout.liquidSettings,bank)||bank.count>std::size(types)||bank.count>bank.capacity||!bank.entries||
        !read(bank.entries,types,bank.count*sizeof(uintptr_t)))return;
     for(unsigned id=0;id<bank.count;++id){
         if(!types[id]||types[id]>UINTPTR_MAX-0x428)continue;
@@ -92,26 +110,16 @@ template<class ToRaw> void readMaterials(uintptr_t base,const Rows& rows,Inputs&
 }
 
 template<class ToRaw> void capture(Inputs& out,ToRaw toRaw){
-    static const auto base=NorthlightX64World::legacyImageBase();
-    static const bool liquid=verifyCode(base, std::array<CodeProof,4>{{
-        {0x6b4290,24,UINT64_C(0xdd78121cbd0d23ff)}, {0x21e8a0,29,UINT64_C(0x8bd45f292248e2b1)},
-        {0x21e6ae,18,UINT64_C(0x6baee63f673df882)}, {0x6c304b,12,UINT64_C(0x76e05ea6021c5cdf)}}});
-    static const bool ships=verifyCode(base, std::array<CodeProof,6>{{
-        {0x438e93,18,UINT64_C(0x28a80ee0934573c9)}, {0x438eb0,36,UINT64_C(0xe932e51cc0a4c029)},
-        {0x4390f0,16,UINT64_C(0xe9ef128da580c639)}, {0x438a00,19,UINT64_C(0x5ebd42d72515b0cc)},
-        {0x416890,19,UINT64_C(0xc6abf7a83245bc38)}, {0x416960,6,UINT64_C(0x0a3ab67fe29aa361)}}});
-    static const bool materials=verifyCode(base, std::array<CodeProof,5>{{
-        {0x21e5d6,23,UINT64_C(0x7d7befe98a6e488c)}, {0x73294c,39,UINT64_C(0xae0fa628af236e26)},
-        {0x24a64f,38,UINT64_C(0x15192fd2e3dd7d6d)}, {0x24a6ba,7,UINT64_C(0x110822045d7bdc05)},
-        {0x118edc,14,UINT64_C(0xb79a3daf162dd6a1)}}});
+    const auto& [base,world]=NorthlightX64World::worldImage();
+    const auto& layout=waterLayout();
     unsigned loaded=0;
-    if(!base||!read(base+NorthlightX64World::MapLoaded,loaded)||loaded!=1)return;
-    if(liquid){
-        const auto rows=liquidTypes(base);
-        if(read(base+CameraType,out.cameraId)&&out.cameraId&&read(base+CameraDepth,out.depth)&&
+    if(!base||!read(base+world.mapLoaded,loaded)||loaded!=1)return;
+    if(layout.liquid){
+        const auto rows=liquidTypes(base,layout);
+        if(read(base+layout.cameraType,out.cameraId)&&out.cameraId&&read(base+layout.cameraDepth,out.depth)&&
            std::isfinite(out.depth)&&out.depth>0&&out.depth<=1024.f)out.camera=rows.kind(out.cameraId);
-        if(materials)readMaterials(base,rows,out,toRaw);
+        if(layout.materials)readMaterials(base,layout,rows,out,toRaw);
     }
-    if(ships)readShips(base,out);
+    if(layout.ships)readShips(base,layout,out);
 }
 }
