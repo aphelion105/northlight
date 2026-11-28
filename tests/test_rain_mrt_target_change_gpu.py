@@ -23,7 +23,7 @@ for i,backend in enumerate(backends):
  run=out/str(i);run.mkdir(exist_ok=True);(run/'northlight-quality.ini').write_text('[Quality]\nDiagnostics=0\nEffects=0\nHDR=0\n')
  env={**os.environ,'NORTHLIGHT_QUALITY_FILE':str(run/'northlight-quality.ini'),'DXVK_LOG_PATH':str(run),'DISABLE_VULKAN_OBS_CAPTURE':'1'}
  r=subprocess.run([str(exe),str(backend.resolve()),str(run)+os.sep],cwd=run,env=env,capture_output=True,text=True,timeout=180);(run/'gpu.log').write_text(r.stdout+r.stderr);print(r.stdout+r.stderr,flush=True)
- ok=r.returncode==0 and ('RAIN_MRT_TARGET_CHANGE_PASS' in r.stdout or 'RAIN_MRT_TARGET_CHANGE_SKIP' in r.stdout)
+ ok=r.returncode==0 and 'RAIN_MRT_TARGET_CHANGE_PASS' in r.stdout
  print(('PASS ' if ok else 'FAIL ')+f'{backend}: game target changes unbind the rain mask from render target 1',flush=True)
  if not ok:failed.append(str(backend))
 sys.exit(1 if failed else 0)
