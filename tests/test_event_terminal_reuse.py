@@ -206,6 +206,10 @@ int main(int argc,char** argv){
         assert(r.pending_.empty()==(status!=S_FALSE));
         assert(q.failedGen.load()==(status==E_FAIL?1u:0u)&&q.readyGen.load()==(status==S_OK?1u:0u));
         if(status==S_OK)valueIs(q,3);else assert(q.resultSize==0);}
+    // A result larger than the poll buffer is never read into it: the query
+    // leaves the pending list unpolled, and the game reads the real query.
+    {Replayer r;StreamQuery q;q.type=5;q.dataSize=352;r.pending_={&q};r.pollQueries();
+     assert(r.pending_.empty()&&q.driver.calls==0&&q.readyGen.load()==0&&q.resultSize==0);}
     // Swap/pop must not skip an adjacent pending, null or cached completion.
     {Replayer r;StreamQuery a,b,c,d;publish(a,S_OK,1);c.inner=nullptr;publish(d,E_FAIL,0);
      r.pending_={&a,&b,&c,&d};r.pollQueries();assert(r.pending_.size()==1&&r.pending_[0]==&b);
@@ -217,7 +221,7 @@ int main(int argc,char** argv){
         r.pending_={&q};r.pollQueries();calls+=q.driver.calls;polls+=r.core.q.stats.queryPolls.load();
         assert(r.pending_.empty()&&q.readyGen.load()==i);valueIs(q,BOOL(i&1));}
     assert(calls==0&&polls==0);
-    std::puts("PASS production pending-query loop: 8192 duplicate driver reads removed; pending, payload, errors, END reissue, reset, occlusion errors retired and swap/pop preserved; no game/GPU");
+    std::puts("PASS production pending-query loop: 8192 duplicate driver reads removed; pending, payload, errors, END reissue, reset, occlusion errors retired, oversized results and swap/pop preserved; no game/GPU");
 }
 '''
 
