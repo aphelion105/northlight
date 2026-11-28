@@ -85,10 +85,14 @@ inline ProxyBase* StreamCore::makeImplicit(IUnknown* u){
 
 struct Translator {
     StreamCore& c;
+    bool succeeded=false;
     IDirect3DDevice9* device(){return c.target;}
     template<class T> T* inner(T* p){return c.inner(p);}
     template<class T> T* toProxy(T* p){return c.toProxy(p);}
-    void result(Cmd id,HRESULT hr){if(FAILED(hr)&&cmdSetsState(id)){add(c.q.stats.replayFailures);c.replayFailure.store(true);}}
+    void result(Cmd id,HRESULT hr){
+        succeeded=SUCCEEDED(hr);
+        if(!succeeded&&cmdSetsState(id))c.replayFailureOnFail(hr);
+    }
     void skipped(Cmd){add(c.q.stats.deadCreates);}
     IDirect3DDevice9* ext(){return c.ext;}
     template<class T> T* raw(T* proxy,bool& ok){
@@ -285,9 +289,12 @@ private:
     }
 
     void note(unsigned bit){own(auditSets_);if(!touchedFlag_[bit]){touchedFlag_[bit]=true;touched_.push_back(bit);}}
-    // The audit compares only Sets that reached the device: a recorded state block, its Apply and a Reset change device state behind it.
+    // Sets recorded in a state block leave the live state alone.
     bool recordingBlock_=false;
-    void clearTouched(){touched_.clear();std::fill(touchedFlag_.begin(),touchedFlag_.end(),false);}
+    void clearTouched(){
+        for(unsigned bit:touched_)touchedFlag_[bit]=false;
+        touched_.clear();
+    }
     void pollQueries(){
         for(std::size_t i=0;i<pending_.size();){
             StreamQuery* q=pending_[i];bool done=false;
@@ -341,7 +348,7 @@ private:
         case Cmd::CreatePixelShader:{IDirect3DPixelShader9* o=nullptr;hr=dev->CreatePixelShader(static_cast<const DWORD*>(extra),&o);made=o;break;}
         case Cmd::CreateQuery:{IDirect3DQuery9* o=nullptr;hr=dev->CreateQuery((D3DQUERYTYPE)v[0],&o);made=o;break;}
         case Cmd::CreateStateBlock:{IDirect3DStateBlock9* o=nullptr;hr=dev->CreateStateBlock((D3DSTATEBLOCKTYPE)v[0],&o);made=o;break;}
-        case Cmd::EndStateBlock:{IDirect3DStateBlock9* o=nullptr;hr=dev->EndStateBlock(&o);made=o;recordingBlock_=false;break;}
+        case Cmd::EndStateBlock:{IDirect3DStateBlock9* o=nullptr;hr=dev->EndStateBlock(&o);made=o;if(SUCCEEDED(hr))recordingBlock_=false;break;}
         default:break;
         }
         if(SUCCEEDED(hr)&&made){c.reg.bindInner(p,made);verify(p);}
@@ -713,13 +720,30 @@ private:
         invalidateParticleWrite(h); // replay position, never the producer's future resource state
         Translator tr{core};
         if(dispatchGenerated(h,tr)){
-            if(h->id==(std::uint16_t)Cmd::Device_SetRenderState){const auto* a=reinterpret_cast<const Args_Device_SetRenderState*>(h+1);if(diag_&&!recordingBlock_&&unsigned(a->State)<StreamState::kRS){auditRS_[a->State]=a->Value;note(unsigned(a->State));}}
-            else if(h->id==(std::uint16_t)Cmd::Device_SetSamplerState){const auto* a=reinterpret_cast<const Args_Device_SetSamplerState*>(h+1);unsigned idx;
-                if(diag_&&!recordingBlock_&&StreamState::sampIndex(a->Sampler,idx)&&unsigned(a->Type)<StreamState::kSampTypes){auditSamp_[idx][a->Type]=a->Value;note(StreamState::bitSamp(idx,unsigned(a->Type)));}}
-            else if(h->id==(std::uint16_t)Cmd::Device_SetTextureStageState){const auto* a=reinterpret_cast<const Args_Device_SetTextureStageState*>(h+1);
-                if(diag_&&!recordingBlock_&&a->Stage<StreamState::kTSStages&&unsigned(a->Type)<StreamState::kTSTypes){auditTss_[a->Stage][a->Type]=a->Value;note(StreamState::bitTss(a->Stage,unsigned(a->Type)));}}
-            else if(h->id==(std::uint16_t)Cmd::StateBlock_Apply)clearTouched();
-            else if(h->id==(std::uint16_t)Cmd::Query_Issue){const auto* a=reinterpret_cast<const Args_Query_Issue*>(h+1);
+            if(diag_&&tr.succeeded){
+                if(h->id==(std::uint16_t)Cmd::StateBlock_Apply)clearTouched();
+                else if(!recordingBlock_){
+                    switch((Cmd)h->id){
+                    case Cmd::Device_SetRenderState:{
+                        const auto* a=reinterpret_cast<const Args_Device_SetRenderState*>(h+1);
+                        if(unsigned(a->State)<StreamState::kRS){auditRS_[a->State]=a->Value;note(unsigned(a->State));}
+                        break;
+                    }
+                    case Cmd::Device_SetSamplerState:{
+                        const auto* a=reinterpret_cast<const Args_Device_SetSamplerState*>(h+1);unsigned idx;
+                        if(StreamState::sampIndex(a->Sampler,idx)&&unsigned(a->Type)<StreamState::kSampTypes){auditSamp_[idx][a->Type]=a->Value;note(StreamState::bitSamp(idx,unsigned(a->Type)));}
+                        break;
+                    }
+                    case Cmd::Device_SetTextureStageState:{
+                        const auto* a=reinterpret_cast<const Args_Device_SetTextureStageState*>(h+1);
+                        if(a->Stage<StreamState::kTSStages&&unsigned(a->Type)<StreamState::kTSTypes){auditTss_[a->Stage][a->Type]=a->Value;note(StreamState::bitTss(a->Stage,unsigned(a->Type)));}
+                        break;
+                    }
+                    default:break;
+                    }
+                }
+            }
+            if(h->id==(std::uint16_t)Cmd::Query_Issue){const auto* a=reinterpret_cast<const Args_Query_Issue*>(h+1);
                 auto* q=static_cast<StreamQuery*>(a->self);
                 if((a->dwIssueFlags&D3::kIssueEnd)&&!q->dead.load()){
                     const auto epoch=core.queryEpoch.load(std::memory_order_relaxed);
@@ -755,7 +779,11 @@ private:
         case Cmd::Snapshot:{GameSnapshot* s;std::memcpy(&s,h+1,sizeof s);activateSnapshot(s);return;}
         case Cmd::Present:present(h,false);return;
         case Cmd::SwapPresent:present(h,true);return;
-        case Cmd::BeginStateBlock:recordingBlock_=true;core.replayFailureOnFail(core.target->BeginStateBlock());return;
+        case Cmd::BeginStateBlock:{
+            const HRESULT hr=core.target->BeginStateBlock();
+            if(SUCCEEDED(hr))recordingBlock_=true;
+            core.replayFailureOnFail(hr);return;
+        }
         case Cmd::UnlockBuffer:unlockBuffer(h);return;
         case Cmd::UnlockBufferRef:unlockBufferRef(h);return;
         case Cmd::UnlockRect:case Cmd::UnlockBox:unlockImage(h);return;
@@ -934,7 +962,7 @@ public:
 #endif
     // Game thread, creating a proxy synchronously (memory pressure, shared handles): the same create the queue would run.
     HRESULT createNow(const CreateArgs& a,Cmd id,const void* extra){return create(a,id,extra);}
-    // Replay thread, inside the Reset task: Reset ends any recording and restores default state the audit did not see set.
-    void forgetAudit(){recordingBlock_=false;clearTouched();}
+    // Replay thread, inside the Reset task: the old audit no longer describes the device.
+    void resetAudit(HRESULT hr){if(SUCCEEDED(hr))recordingBlock_=false;clearTouched();}
 };
 }
