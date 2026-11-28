@@ -251,11 +251,11 @@ static void staticBufferShadows(){
             if(i==0)CHECK(get(s.syncCalls)==sync0+1&&get(s.stShadowReadbacks)==1&&st.shadowOn);   // the one readback
         }
         CHECK(get(s.syncCalls)==sync0+1&&get(s.stShadowReadbacks)==1&&get(s.dynShadowReadbacks)==0&&noshadow()==pass0);   // then zero syncs
-        CHECK(lastReadBackUnlock(" 1048576 4096 ro"));   // whole buffer, READONLY|NOOVERWRITE
         CHECK(vb->Lock(0,0,&p,D3::kLockReadOnly)==D3D_OK);   // READONLY: served from the shadow, no sync
         {const unsigned char* c=(const unsigned char*)p;for(unsigned i=0;i<(1u<<20);++i){unsigned char want=0;if(i>=100&&i<4196)want=0xA5;else if(i>=8192&&i<8192+6*64)want=(unsigned char)(0xB0+(i-8192)/64);CHECK(c[i]==want);}}
         CHECK(vb->Unlock()==D3D_OK&&get(s.syncCalls)==sync0+1&&get(s.passThrough[unsigned(PassReason::ReadOnly)])==0);
         rig.sync();   // the Target holds exactly what the game saw
+        CHECK(lastReadBackUnlock(" 1048576 4096 ro"));   // whole buffer, READONLY|NOOVERWRITE
         {const unsigned char* c=targetBytes(vb);for(unsigned i=0;i<(1u<<20);++i){unsigned char want=0;if(i>=100&&i<4196)want=0xA5;else if(i>=8192&&i<8192+6*64)want=(unsigned char)(0xB0+(i-8192)/64);CHECK(c[i]==want);}}
         // a GPU write: the shadow goes for good, the buffer is real memory again
         CHECK(d->ProcessVertices(0,0,1,vb,nullptr,0)==D3D_OK);CHECK(!st.shadowOn&&st.shadowDead&&s.shadowBytes.load()==0);
