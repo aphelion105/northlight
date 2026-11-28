@@ -8,7 +8,7 @@
 
 ### Download
 - `Northlight-<v>-macOS.zip` — macOS with WoWSilicon (Apple Silicon)
-- `Northlight-<v>-Windows.zip` — Windows 10/11 (bundles DXVK 3.1.1, with DXVK 2.7.1 as an alternative)
+- `Northlight-<v>-Windows.zip` — Windows 10/11 (bundles DXVK 3.2, with DXVK 2.7.1 as an alternative)
 - `Northlight-<v>-Linux.zip` — Linux (x86_64, glibc 2.17+) for a game run with Wine or Proton (Lutris,
   Bottles, Steam); the same renderer and DXVK builds as Windows. **The Linux package has not been tested in
   game yet**: it passes the automated package checks, but nobody has played with it under Wine or Proton.

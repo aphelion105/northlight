@@ -1,0 +1,191 @@
+# Plan: replace DXVK 3.1.1 with 3.2
+
+Status: phase 1 (source audit) done; phase 2 code on branch `feat/dxvk-3.2`; phase 3 not run. Written 2026-11-28 from `main` at `23c9cf0c`.
+
+Changing the pin is the easy part. The risk is that several features only switch
+on when the loaded DXVK reports exactly `v3.1.1`. If only the pin is swapped,
+those features turn off without any error: slower frames and some HDR looks
+change, but nothing crashes. DXVK 2.7.1 (`dxvk2`) is not affected.
+
+## What is different in the new download
+
+Source: `tools/dxvk-3.2.0-download/` (ignored by git).
+
+- **Names:** the archive is `dxvk-3.2.tar.gz`, its files sit under `dxvk-3.2/`,
+  and the DLL reports **`v3.2`**, not `v3.2.0`. `LICENSE` is identical to 3.1.1's.
+- **Hashes:**
+
+  | File | sha256 |
+  |---|---|
+  | `dxvk-3.2.tar.gz` | `17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692` |
+  | `dxvk-3.2/x32/d3d9.dll` | `6db168cd45c664e8143d69936f5f70bbb7e1f51e806537e1b95f21843bf2edfb` |
+  | `dxvk-3.2/x64/d3d9.dll` | `d96bbb820d63b6a6eda58631136f16165776b2d2d6271da3f519825b27130b9d` |
+  | `LICENSE` | `a5cb1a6ded7d2d7e92d550ba28edd21be2d1d4044662b399887351023e30ce64` (unchanged) |
+
+  The tarball hash matches the GitHub release asset digest (checked in phase 1).
+- **Config keys** (option names found in the x32 `d3d9.dll`):
+  - removed: `dxvk.latencySleep`, `dxvk.latencyTolerance`
+  - `dxvk.disableNvLowLatency2` became `dxvk.enableNvLowLatency2`
+  - new: `dxvk.enablePresentTiming`, `dxvk.zeroShaderScratchMemory`,
+    `d3d9.deviceLossOnFocusLoss`, `d3d9.adapterGroups`
+  - still present: `d3d9.customVendorId`, `d3d9.cachedWriteOnlyBuffers`,
+    `dxvk.enableDescriptorHeap`, `dxvk.enableGraphicsPipelineLibrary`,
+    `d3d9.maxFrameLatency`, `dxvk.allowFse`
+- **Present path:** 3.2 adds `VK_EXT_present_timing` (and
+  `VK_EXT_swapchain_colorspace`). The NVIDIA present-wait workaround only hides
+  the present-wait features (sTypes 1000248000 and 1000480001), so a new stall
+  path through present timing is possible.
+
+## Code that checks for exactly `v3.1.1`
+
+All in `src/proxy/renderer_backend_windows.h`:
+
+| Line | Feature | Why it is tied to 3.1.1 |
+|---|---|---|
+| 79 | NVIDIA present-wait workaround | stall seen on 3.1.1 |
+| 81 | `latencyX86` paced config | uses keys 3.2 removed |
+| 262 | `backendHdrExpandedMaterial` | checked for image parity |
+| 263 | `backendTemporalZeroWeight` | checked for image parity |
+| 265 | `materialCacheAsyncReadback` | checked on 3.1.1 |
+| 267 | `dxvk311EventPayload` | depends on how 3.1.1's `GetData` writes the EVENT result (`src/stream/query_poll.h`) |
+
+Features gated on "DXVK major >= 3" stay on with 3.2: HDR base composite,
+point pipeline prewarm, the NOOVERWRITE read-back lock and the engine-name
+workaround. They still rely on 3.1.1 behaviour, such as how `LockBuffer`
+handles flags (`src/proxy/upload_lock.h:31`), so they need checking too.
+
+## Phase 1: compare the DXVK source, v3.1.1 against v3.2 (done 2026-11-28)
+
+Method: GitHub compare `v3.1.1...v3.2` (254 commits, 181 files) and both tags'
+copies of the relevant files, read through `gh api` (no clone). Function bodies
+were diffed one by one. This is a source-level audit only. Anything that needs a
+GPU, a driver or a frame time is listed under "still to measure".
+
+### Verdict per feature
+
+| Feature (line in `renderer_backend_windows.h`) | Source verdict | Still to measure |
+|---|---|---|
+| NOOVERWRITE read-back lock (major >= 3) | **Same.** `LockBuffer`, `UnlockBuffer`, `FlushBuffer`, `WaitForResource` are byte-identical; `d3d9_common_buffer.cpp` unchanged. The 3.1.1 line numbers in `upload_lock.h` shift slightly (`LockBuffer` 5451 -> 5443). | none |
+| `dxvk311EventPayload` (267) | **Same.** `d3d9_query.cpp`/`.h`, `dxvk_gpu_event.*`, `dxvk_gpu_query.cpp` byte-identical; `ConsiderFlush`, `EmitCsChunk`, `Flush` identical. The pending-payload contract holds. | event wait latency (`dxvk_queue.cpp` and `ExecuteFlush` submission changed) |
+| `materialCacheAsyncReadback` (265) | **Same for our use.** `GetRenderTargetData` now rejects MSAA sources and non-SYSTEMMEM destinations (3.1.1 forwarded a DEFAULT destination to `StretchRect`). `material_map_persistence.h` copies a non-MSAA render-target level into a SYSTEMMEM surface, so it still enqueues without waiting. | none |
+| RESZ / AMD vendor ID, DF24 depth snapshot | **Same.** RESZ code in `d3d9_device.cpp` unchanged; the `d3d9_adapter.cpp` changes don't touch vendor or RESZ. | none |
+| `DXVK_CONFIG` MAX_PATH buffer | **Same.** Env and config parsing unchanged. No WoW entries in `config.cpp` changed. | none |
+| Descriptor-heap blank mips workaround | **Keep.** `dxvk.enableDescriptorHeap` is still read. Mip generation changed (R32G32B32A32 added, shared-memory size check), which doesn't show the bug is fixed. 3.2 also turns the heap off on AMD's Windows driver itself. | none needed while the workaround stays |
+| NVIDIA present-wait workaround (79) | **Still effective.** 3.2 waits only if present wait or present wait 2 is enabled (`m_hasPresentWait`); Northlight hides both (sTypes 1000248000, 1000480001). The new timed wait uses `VK_EXT_present_timing`, which the release notes say Windows doesn't support well enough, and which on NVIDIA needs present_id2 (driver >= 595). Fallback lever: `dxvk.enablePresentTiming=False`. | covered-window stall check on NVIDIA |
+| `latencyX86` paced config (81) | **Changes meaning.** DXVK's latency subsystem is gone (`dxvk_latency_*`, `BeginFrame`/`EndFrame` removed). `dxvk.latencySleep` and `latencyTolerance` aren't read, and `latencySleep=True` no longer turns on the frame limiter. `disableNvLowLatency2` became `enableNvLowLatency2` (Auto = off on 32-bit), so the old `True` is now the default. Only `maxFrameLatency=1`, GPL and the buffer and vendor keys still apply. | x86 frame pacing and latency against 3.1.1 |
+| `backendHdrExpandedMaterial` (262), `backendTemporalZeroWeight` (263) | **Can't be cleared from source.** These were image-parity checks, and 3.2 changes shader code generation (`dxvk_shader_*`, `d3d9_fixed_function_frag.glsl`, `d3d9_convert_common.h`). | GPU image-parity tests |
+
+### Other 3.2 changes that touch Northlight
+
+- **`GetRenderTargetData`** rejects MSAA sources and non-SYSTEMMEM
+  destinations. All Northlight callers pass (SYSTEMMEM staging, non-MSAA
+  sources). The pass-through for the game's own call (`renderer.cpp:3330`) only
+  resolves MSAA on the HDR capture path. Test an in-game screenshot with MSAA on.
+- **`StretchRect` depth copies** now need identical formats and two standalone
+  surfaces. Northlight copies depth through RESZ, not `StretchRect`.
+- **`LockImage`** no longer resolves an MSAA render target on lock. Northlight
+  doesn't lock MSAA targets.
+- **`D3DPMISCCAPS_POSTBLENDSRGBCONVERT`** is now advertised only for D3D9Ex.
+  Northlight doesn't read this caps bit.
+- **`d3d9.adapterGroups`** (multihead) is new and on by default; caps report
+  adapter groups and monitors are matched by name. Check a multi-monitor setup
+  if one is supported.
+
+### Release notes and hash
+
+- The release asset digest is
+  `sha256:17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692`
+  (18,662,088 bytes, published 2026-11-26). It matches the local tarball, so
+  `sha256_source` can be "GitHub release asset digest".
+- The notes say nothing new about AMD RX 5000/6000, so the `dxvk2` advice stays.
+  Reflex was rewritten (driver 620.70.06 or newer recommended), and Reflex stays
+  off on 32-bit.
+
+### What phase 2 should do with these
+
+- Switch on for `v3.2` now: async material readback, event payload.
+- Switch on for `v3.2` after the named measurement passes: present-wait
+  workaround, `latencyX86` (with a 3.2 paced string without `latencySleep` and
+  `disableNvLowLatency2`), expanded HDR material, temporal zero weight.
+- No change: the major >= 3 gates, RESZ/DF24, `enableDescriptorHeap=False`.
+
+## Phase 2: code changes
+
+### Status (branch `feat/dxvk-3.2`)
+
+Done:
+- Pin moved to 3.2; `build_packages.dxvk_files` extracts both members and they
+  report `v3.2`.
+- `backend_policy.h`: `auditedDxvk3()` (v3.1.1, v3.2) and
+  `parityVerifiedDxvk3()` (v3.1.1 only). Exact strings, so an unknown 3.x stays
+  off.
+- On for `v3.2`: async material readback, event payload, NVIDIA present-wait
+  workaround, x86 pacing. Present-wait and pacing are on now, not after the
+  measurement: turning them off would bring back the known 3.1.1 stall and the
+  unpaced config, and phase 3 has to measure them switched on anyway.
+  `DxvkPresentWaitWorkaround=0` still switches the workaround off.
+- x86 pacing on 3.2 uses a shorter string without `dxvk.latencySleep` and
+  `dxvk.disableNvLowLatency2` (`config(..., latencySleep=false)`).
+- Off for `v3.2` until the GPU parity tests pass: expanded HDR material,
+  temporal zero weight. To turn them on, add `"v3.2"` to `parityVerifiedDxvk3`.
+- Installer messages, READMEs, release template, `README.md`,
+  `docs/architecture.md`, the log banner and the tests updated.
+
+Not done:
+- `scripts/run_gameplay_benchmark_northlight_x64.ps1` (`ValidateSet` is
+  `3.1.1`/`2.7.1`) is not tracked by git, so it was left alone.
+- Phase 3 (GPU, frame pacing, image parity) has not been run.
+
+- **Pin:** in `renderer/package-pins.json`, the `dxvk` entry: `version` `3.2`,
+  `file` `dxvk-3.2.0-download/dxvk-3.2.tar.gz`, `url`
+  `https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz`,
+  `sha256`, `member` `dxvk-3.2/x32/d3d9.dll`, `member_sha256`,
+  `x64_member_sha256`, `license_file` `dxvk-3.2.0-download/LICENSE`.
+- **Version checks:** add one helper in `src/proxy/backend_policy.h`, for
+  example `isAuditedDxvk3(version)`, and point the six `=="v3.1.1"` checks at
+  it. Each feature only goes on for `v3.2` if phase 1 cleared it. Consider
+  renaming `dxvk311EventPayload`.
+- **Config:** in `src/proxy/dxvk_compatibility.h`, drop the dead
+  `dxvk.latencySleep` and `dxvk.disableNvLowLatency2` keys (they take space in
+  the MAX_PATH buffer and do nothing). Replace them with whatever phase 1 shows
+  reproduces the pacing, if anything.
+- **Present-wait workaround:** in `src/proxy/dxvk_engine_name.h`, also hide
+  the present-timing feature if 3.2 still stalls on NVIDIA when the window is
+  covered.
+- **Text:** update the version wording in
+  - installer messages and `--backend` help in `renderer/northlight_install.py`
+  - the docstring in `renderer/build_packages.py`
+  - `renderer/windows-package/README.txt`, `renderer/linux-package/README.txt`
+  - `renderer/release-notes-template.md`, `README.md`, `docs/architecture.md`
+  - the `ValidateSet` in `scripts/run_gameplay_benchmark_northlight_x64.ps1`
+    (not committed yet)
+
+  Leave the dated measurement docs alone; they record results taken on 3.1.1.
+- **Tests:**
+  - `v3.1.1` fixtures in `test_northlight_install.py`,
+    `test_windows_installer.py`, `test_backend_loader.cpp`,
+    `test_gameplay_benchmark.py`, `test_release_live_contract.py`
+  - source-text checks in `test_backend_proxy.py`
+  - the table in `test_backend_work_policy.py` has a `v3.2.0` row; the real
+    string is `v3.2`
+  - the backend sha pin in `validate_native_retrace_positive.py`
+  - re-check the lock model in `test_dxvk3_lock_flags.cpp` against 3.2's
+    `LockBuffer`
+
+## Phase 3: verification
+
+- **Unit tests:** run the unit and host tests, build the packages and run
+  `tests/verify_packages.py`.
+- **GPU tests:** `verify_hdr_*`, the engine-name tests.
+- **Log check:** the log shows `BACKEND ... runtime=v3.2`, and `BACKEND_WORK`
+  shows the features intended to stay on.
+- **Performance:** compare 3.1.1 and 3.2 from the same view, against baseline
+  `ccfb55ee`.
+- **Manual checks:** NVIDIA covered-window stall check; HDR and temporal image
+  parity.
+- **Caches:** the material cache is keyed to the backend DLL's hash, so expect
+  one cold-cache run.
+
+## Phase 4: cleanup
+
+Keep `tools/dxvk-3.1.1-download` until the comparison is finished.

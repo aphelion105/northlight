@@ -15,7 +15,7 @@ import re,struct,subprocess,tempfile
 HERE=Path(__file__).resolve().parent
 CLIENT=fp.client_root()
 DXVK=fp.tools()/'dxvk-2.7.1-download/d3d9.dll'   # optional third-party download
-DXVK3=fp.tools()/'dxvk-3.1.1-download/d3d9.dll'
+DXVK3=fp.tools()/'dxvk-3.2.0-download/d3d9.dll'
 # Named exports of Windows d3d9.dll (and DXVK) with their ordinals.
 D3D9={'Direct3DCreate9On12':20,'Direct3DCreate9On12Ex':21,'Direct3DShaderValidatorCreate9':24,'PSGPError':25,'PSGPSampleTexture':26,
       'D3DPERF_BeginEvent':27,'D3DPERF_EndEvent':28,'D3DPERF_GetStatus':29,'D3DPERF_QueryRepeatFrame':30,'D3DPERF_SetMarker':31,
@@ -32,7 +32,7 @@ def pe_exports(data):
 
 def native():
     real=[]
-    for expect,path in [('dxvk-v3.1.1+env',DXVK3),('dxvk-v2.7.1+env',DXVK),('ours',fp.dll()),('plain',CLIENT/'wow.exe')]:
+    for expect,path in [('dxvk-v3.2+env',DXVK3),('dxvk-v2.7.1+env',DXVK),('ours',fp.dll()),('plain',CLIENT/'wow.exe')]:
         if path.is_file():real.append(expect+':'+str(path))
     real.append('ours:'+str(fp.dll()))
     with tempfile.TemporaryDirectory() as t:
@@ -74,11 +74,12 @@ def audit():
         assert forbidden not in loader,forbidden   # the executable and candidates are only read
     # 0.3.175: DXVK_ASYNC is never set (the runtime's own setting applies); vendor/buffer defaults only for Backend=dxvk.
     assert 'DXVK_ASYNC' not in src.replace('DXVK_ASYNC is left to the runtime','')
-    assert 'if(NorthlightBackend::isPackagedDxvk(kind))configureDxvkCompatibility(info,engineNameWorkaround,latencyX86);' in loader and src.count('configureDxvkCompatibility(')==2
-    assert 'latencyX86=sizeof(void*)==4&&info.dxvkVersion=="v3.1.1"&&!wine' in loader
+    assert 'if(NorthlightBackend::isPackagedDxvk(kind))configureDxvkCompatibility(info,engineNameWorkaround,latencyX86,latencySleep);' in loader and src.count('configureDxvkCompatibility(')==2
+    assert 'latencyX86=sizeof(void*)==4&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine' in loader
+    assert 'latencySleep=info.dxvkVersion=="v3.1.1";' in loader
     assert 'DxvkEngineNameWorkaround' in loader and 'dxvkMajor(info.dxvkVersion)==3&&!wine' in loader
     assert 'if(m&&(engineNameWorkaround||presentWaitWorkaround))' in loader
-    assert 'info.dxvkVersion=="v3.1.1"&&!wine' in loader and 'DxvkPresentWaitWorkaround' in loader
+    assert 'info.dxvk&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine' in loader and 'DxvkPresentWaitWorkaround' in loader
     # 0.3.189: both option names (2.x / >=3.0), dxvk2 shares the DXVK rules, default-path dxvk falls back to dxvk2 once.
     compat=fp.src('dxvk_compatibility.h').read_text()
     assert 'd3d9.cachedDynamicBuffers = True' in compat and 'd3d9.cachedWriteOnlyBuffers = True' in compat and 'd3d9.customVendorId = 1002' in compat

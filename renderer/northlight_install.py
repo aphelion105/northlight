@@ -1281,11 +1281,11 @@ class Installer:
             self.say('Note: Northlight no longer switches to DXVK 2.7.1 by itself; the leftover '
                      'renderer-backends\\dxvk\\northlight-dxvk3-init.pending will be removed by this install.')
         if self.platform == 'windows' and backend == 'dxvk':
-            self.say('Graphics backend: DXVK 3.1.1. On AMD RX 5000/6000 cards or drivers DXVK 3 does not support, '
+            self.say('Graphics backend: DXVK 3.2. On AMD RX 5000/6000 cards or drivers DXVK 3 does not support, '
                      'run Install.cmd --backend dxvk2 (DXVK 2.7.1). If the game closes at start with DXVK 3, choose '
                      '--backend dxvk2 yourself; Northlight does not switch by itself.')
         if self.platform == 'linux' and backend == 'dxvk':
-            self.say('Graphics backend: DXVK 3.1.1 from the package (renderer-backends/dxvk), whatever DXVK your Wine '
+            self.say('Graphics backend: DXVK 3.2 from the package (renderer-backends/dxvk), whatever DXVK your Wine '
                      'prefix or launcher has. It needs a Vulkan 1.3 driver with 32-bit support. If the game closes at '
                      'start, run bash install.sh --backend dxvk2 (DXVK 2.7.1); Northlight does not switch by itself.')
         if self.proxy and backend == 'legacy':
@@ -1610,7 +1610,7 @@ def main(argv=None):
     ap.add_argument('--locale', help='the game language, e.g. enUS (default: WTF/Config.wtf, else the only one)')
     ap.add_argument('--cache', help='the Northlight-cache-<variant>-<digest>.zip (or its expanded folder)')
     ap.add_argument('--backend', choices=['dxvk', 'dxvk2', 'native', 'legacy'], default=None,
-                    help='Windows and Linux: the Direct3D 9 behind the renderer (default dxvk = DXVK 3.1.1, or the dxvk2 or native already '
+                    help='Windows and Linux: the Direct3D 9 behind the renderer (default dxvk = DXVK 3.2, or the dxvk2 or native already '
                          'installed; dxvk2 = DXVK 2.7.1 for AMD RX 5000/6000 or drivers DXVK 3 does not support; '
                          'legacy = the d3d9.dll found in the game folder)')
     ap.add_argument('--art-layer', action=argparse.BooleanOptionalAction, default=None,

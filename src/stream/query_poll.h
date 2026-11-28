@@ -6,8 +6,8 @@
 #include <type_traits>
 
 namespace NorthlightStream {
-// Set once when the selected backend is identified. Only DXVK 3.1.1 has been
-// audited here: pending GetData leaves BOOL untouched before its command-thread
+// Set once when the selected backend is identified. Only DXVK 3.1.1 and 3.2
+// (byte-identical d3d9_query.cpp and dxvk_gpu_event) have been audited here: pending GetData leaves BOOL untouched before its command-thread
 // END runs, then writes FALSE while the Vulkan event is pending. Neither value
 // is a completion result. Other runtimes keep their original calls unchanged.
 inline std::atomic<bool> dxvk311EventPayload{false};
