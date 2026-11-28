@@ -931,7 +931,7 @@ public:
     // Replay owner only. Device Reset and Present end the snapshot's frame.
     void clearFrameSnapshot(){activateSnapshot(nullptr);}
 #endif
-    // Game thread, creating a proxy synchronously (memory pressure, shared handles): the same create the queue would run.
+    // Replay thread only, inside a SyncCreate task (memory pressure, shared handles): the same create the queue would run.
     HRESULT createNow(const CreateArgs& a,Cmd id,const void* extra){return create(a,id,extra);}
 };
 }
