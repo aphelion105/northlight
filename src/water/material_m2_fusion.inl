@@ -278,7 +278,7 @@ private:
         return state&&constants;
     }
 
-    template<class Draw> HRESULT submitFusedM2(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage){
+    template<class Draw,class Expand> HRESULT submitFusedM2(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial){
         if(!fusedM2.normal)return draw();
         auto& m=fusedM2;
         auto fallback=[&](unsigned reason){
@@ -292,12 +292,14 @@ private:
         Ref<IDirect3DPixelShader9> pixel;
         Ref<IDirect3DSurface9> color,depth;
         D3DVIEWPORT9 viewport{};
-        if(FAILED(d->GetVertexShader(vertex.out()))||vertex.p!=m.originalVertex||
+        if(FAILED(d->GetVertexShader(vertex.out()))||!vertex.p||
            FAILED(d->GetPixelShader(pixel.out()))||!pixel.p||
            FAILED(d->GetRenderTarget(0,color.out()))||color.p!=m.color.p||
            FAILED(d->GetDepthStencilSurface(depth.out()))||depth.p!=m.depth.p||
            FAILED(d->GetViewport(&viewport))||std::memcmp(&viewport,&m.viewport,sizeof viewport))return fallback(0);
         if(pixel.p!=m.replay->source&&(!coverage||!coverage->matches(pixel.p)||coverage->source!=m.replay->source))return fallback(0);
+        auto* materialVertex=vertex.p==m.originalVertex?m.vertex:expandedMaterial(m.originalVertex,vertex.p);
+        if(!materialVertex)return fallback(0);
         unsigned slot=0;
         for(unsigned i=3;i>0;--i){
             Ref<IDirect3DSurface9> surface;
@@ -343,7 +345,7 @@ private:
         set(d->SetRenderTarget(slot,attachment));
         set(d->SetViewport(&viewport));
         if(mask!=15)set(d->SetRenderState(maskKey,15));
-        set(d->SetVertexShader(m.vertex));
+        set(d->SetVertexShader(materialVertex));
         set(d->SetPixelShader(shader->shader));
         set(d->SetTexture(14,m.normal.get()));
         unsigned changed=0;

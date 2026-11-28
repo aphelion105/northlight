@@ -802,7 +802,10 @@ public:
     bool geometryHeightGPU()const{return displacement.preparedHeightGPU();}
     void allowNativeM2Fusion(bool allow,IDirect3DSurface9* worldDepth,float nearZ,bool warmup=false){allowFusedM2=allow;fusedM2Warmup=warmup;fusedM2WorldDepth=worldDepth;fusedM2Near=nearZ;}
     void retainNativeM2Target(bool retain){retainFusedM2Target=retain;}
-    template<class Draw> HRESULT submitNativeMaterial(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage){return submitFusedM2(draw,coverage);}
+    bool nativeMaterialPending()const{return bool(fusedM2.normal);}
+    template<class Draw,class Expand> HRESULT submitNativeMaterial(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial){
+        return submitFusedM2(draw,coverage,expandedMaterial);
+    }
     void beginDraw(){if(drawDeferred&&!nativeSubmitted)beforeDepthChange();drawDeferred=nativeSubmitted=false;displacement.beginDraw();sharedMaps[0]={};sharedMaps[1]={};sharedPOM.beginDraw();pomInRange=true;profileTag=profilePrimitives=0;
         if(fusedM2.normal){fusedM2.normal={};drop(fusedM2.color.p);drop(fusedM2.depth.p);}
         allowFusedM2=false;fusedM2WorldDepth=nullptr;

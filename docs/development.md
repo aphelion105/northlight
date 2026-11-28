@@ -244,11 +244,17 @@ direct submission. The Tideglass combo below supports the verified AMD64 client.
 With x64 DXVK, `CommandStream` and 1× MSAA, `NORTHLIGHT_X64_M2_NORMAL_MRT=1`
 opts into writing normals for eligible opaque skinned models in the game draw.
 `RenderProfile` logs the MRT writes and the remaining CPU replay packets.
-In the same configuration with HDR active, `NORTHLIGHT_X64_HDR_M2_FUSION=1`
-opts into writing M2 material detail alongside game color on the legacy scene
-target. The material target and source textures stay on the GPU.
-The HDR material option runs with the normal replay path. Either option uses
-replay for draws that fall outside its admission rules.
+On Windows with DXVK 3.1.1 and CommandStream, eligible single-sample M2 draws
+write material detail alongside game color in SDR and HDR on x86 and x64.
+HDR fusion uses the legacy scene target. When a draw takes the material MRT
+path, its normal capture uses replay. Other draws can still use native normal
+MRT. Expanded model lighting can share the material draw when the renderer can
+prove and compile the combined vertex shader. The renderer can retain the
+auxiliary material target while eligible deferred material batches borrow the
+DF24 scene depth scratch. With shared scratch, draws that qualify for deferred
+capture use that batch. Set `NORTHLIGHT_GAME_M2_FUSED_CAPTURE=0`
+before launch to compare replay. `NORTHLIGHT_X64_HDR_M2_FUSION=0` also remains
+available for HDR comparisons.
 The AMD64 proxy locates the map, camera, view stack and outdoor light from
 code signatures in the loaded D3D9 client. The signatures validate the object
 layout and resolve image-relative references. If the client layout cannot be

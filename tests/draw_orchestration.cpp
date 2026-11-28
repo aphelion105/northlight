@@ -5,6 +5,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -53,6 +54,7 @@ struct CpuScope {LONGLONG* value;explicit CpuScope(LONGLONG* v):value(v){}~CpuSc
 static IDirect3DVertexShader9* shader(){return reinterpret_cast<IDirect3DVertexShader9*>(1);}
 struct Ext {
  Env* e;
+ bool peekRenderTarget(unsigned,IDirect3DSurface9*&)const{return false;}
  HRESULT draw(unsigned form,D3DPRIMITIVETYPE t,INT base,UINT minimum,UINT vertices,UINT start,UINT count,const void* indices,D3DFORMAT format,const void* data,UINT stride){++e->raws;e->event(Raw,{form,t,base,minimum,vertices,start,count,int64_t(uintptr_t(indices)),format,int64_t(uintptr_t(data)),stride});return e->cfg.nativeResult;}
  HRESULT DrawPrimitive(D3DPRIMITIVETYPE t,UINT start,UINT count){return draw(0,t,0,0,0,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
  HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT minimum,UINT vertices,UINT start,UINT count){return draw(1,t,base,minimum,vertices,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
@@ -72,6 +74,7 @@ struct World {
 struct Bump {
  Env* e;bool active()const{return e->cfg.materialActive;}void beginDraw(){e->event(BeginBump);}void beforeNativeDraw(){e->event(BeforeNative);}
  void setSceneDepthScratch(bool,void*){}
+ bool nativeMaterialPending()const{return false;}
  void allowNativeM2Fusion(bool,void*,float,bool=false){}void endNativeMaterialDraw(){}
  template<class Draw>void capture(IDirect3DVertexShader9* vs,Draw draw,bool up,const NorthlightAutoDisplacement::Args* g,const NorthlightCaptureMetadata::PositionBounds* pos,NorthlightAutoDisplacement::CaptureSource* source,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* hint=nullptr){
   assert(!hint);
@@ -116,7 +119,9 @@ struct Base {
  struct { unsigned left=0; } uiDrawDiagnostic;
  void captureUiDraw(){}
  unsigned worldDebug=0,drawCalls=0,frame=120;LONGLONG ticks=0;float worldMinDepth=0,worldMaxDepth=.9f,nearZ=.22f;void* worldDepth=nullptr;
- void* depthTex=nullptr;D3DFORMAT depthSnapshotFormat=D3DFMT_UNKNOWN;bool captured=false;struct{bool active=false;}hdr;struct{bool valid=false;}waterPending;
+ void* depthTex=nullptr;D3DFORMAT depthSnapshotFormat=D3DFMT_UNKNOWN;bool captured=false;struct{bool valid=false;}waterPending;
+ struct{bool active=false,dxvk=false,stream=false;D3DPRESENT_PARAMETERS logical{};}hdr;
+ bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
  struct WaterState{bool bound=false;bool isMrtBound()const{return bound;}}waterStorage;WaterState* water=&waterStorage;
  struct {bool sky=true,blob=false;}drawGates;struct {Gate gate;bool textureKnown[1]={};const void* textures[1]={};bool viewportKnown=true;struct {float MinZ=0,MaxZ=1;}viewport={};}mirrorState{{&env}};
  struct {const void* hot=nullptr;NorthlightWeather::Kind hotKind=NorthlightWeather::Kind::None;bool mistArmed=false;}weatherDetect;struct {unsigned primitives=0,draws=0;}weatherSample;

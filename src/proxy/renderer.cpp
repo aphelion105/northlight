@@ -1683,7 +1683,10 @@ private:
                     if(displacement&&displacement->originalVS==original&&displacement->matches(bound))return M::PairValid;
                     return 0;
                 };
-            if(domain&&hybridNormalDraw&&hybridNormalDraw->shader.p){
+            // Material MRT owns the native draw. Let the existing hybrid
+            // fallback capture normals after the draw has written scene depth.
+            if(domain&&hybridNormalDraw&&hybridNormalDraw->shader.p&&
+               (!autoBump||!autoBump->nativeMaterialPending())){
                 auto* original=hybridNormalDraw->shader.p;
                 auto& written=hybridNormalDraw->written;
                 if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written);
@@ -1774,29 +1777,27 @@ private:
         const bool shareM2Depth=selectedBackend==NorthlightBackend::Kind::Dxvk&&depthTex&&
             depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('D','F','2','4'));
         if(autoBump)autoBump->setSceneDepthScratch(shareM2Depth,shareM2Depth&&!captured?depthTex:nullptr);
-#ifdef NORTHLIGHT_PROFILE_BUILD
         static const bool fusedM2Enabled=[]{
             const auto* value=std::getenv("NORTHLIGHT_GAME_M2_FUSED_CAPTURE");
             return !value||value[0]!='0'||value[1];
         }();
-#else
-        constexpr bool fusedM2Enabled=true;
-#endif
         if constexpr(!userMemory)if(autoBump&&fusedM2Enabled){
-            bool canFuse=!hdr.active&&(!shareM2Depth||retainM2MaterialTargets);
-#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-            if(!shareM2Depth&&hdr.active&&hdr.dxvk&&hdr.stream&&!hdrUiPhase&&hdrLegacyBack&&
-               hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE&&(!modelNormals||!modelNormals->hybridRequested())){
-                static const bool tryLegacyHdr=[]{
+            bool canFuse=!hdr.active;
+#ifndef NORTHLIGHT_REPLAY_STAND
+            if(hdr.active&&hdr.dxvk&&hdr.stream&&!hdrUiPhase&&hdrLegacyBack&&
+               (sizeof(void*)==8||retainM2MaterialTargets)&&
+               hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE){
+                static const bool fuseLegacyHdr=[]{
                     const char* option=std::getenv("NORTHLIGHT_X64_HDR_M2_FUSION");
-                    return option&&std::strcmp(option,"1")==0;
+                    return !option||std::strcmp(option,"1")==0;
                 }();
                 IDirect3DSurface9* target=nullptr;
-                canFuse=tryLegacyHdr&&ext->peekRenderTarget(0,target)&&target==hdrLegacyBack;
+                canFuse=fuseLegacyHdr&&ext->peekRenderTarget(0,target)&&target==hdrLegacyBack;
             }
 #endif
             autoBump->allowNativeM2Fusion(NorthlightBackend::isPackagedDxvk(selectedBackend)&&
-                                         canFuse&&!indexedPairGate&&!particlePairGate,worldDepth,nearZ,canFuse&&hdr.active);
+                                         canFuse&&(!shareM2Depth||retainM2MaterialTargets)&&!indexedPairGate&&!particlePairGate,
+                                         worldDepth,nearZ,canFuse&&(hdr.active||(sizeof(void*)==4&&shareM2Depth)));
         }
         const auto sourceHint=pendingIndexedSource(geometry.draw,vs);
 #ifdef NORTHLIGHT_REPLAY_STAND
@@ -1817,8 +1818,9 @@ private:
             [&](auto& source){
                 if constexpr(!userMemory)noteIndexedPairSource(vs,source);
                 if constexpr(!userMemory)if(hybridNormalDraw&&modelNormalsNeeded&&modelNormals->beginHybridMrt(worldDepth)&&
-                    classifyVs(vs).skinned&&drawRenderState(D3DRS_ZWRITEENABLE)&&!drawRenderState(D3DRS_ALPHABLENDENABLE)&&
-                    !drawRenderState(D3DRS_ALPHATESTENABLE)&&(drawRenderState(D3DRS_COLORWRITEENABLE)&7)==7){
+                    ((autoBump&&autoBump->nativeMaterialPending())||
+                     (classifyVs(vs).skinned&&drawRenderState(D3DRS_ZWRITEENABLE)&&!drawRenderState(D3DRS_ALPHABLENDENABLE)&&
+                      !drawRenderState(D3DRS_ALPHATESTENABLE)&&(drawRenderState(D3DRS_COLORWRITEENABLE)&7)==7))){
                     vs->AddRef();hybridNormalDraw->shader.p=vs;return;
                 }
                 captureModelNormals(vs,raw,userMemory,geometry,&source);
@@ -3474,7 +3476,7 @@ public:
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
         if(dxvkX64)terrainSubmitDraw=256;
         earlySceneSubmit=dxvkX86||dxvkX64;
-        retainM2MaterialTargets=dxvkX64;
+        retainM2MaterialTargets=dxvkWindowsStream;
         mirrorState.dxvkResolvePointSize=dxvkX86;
         // DXVK's command thread can wait in convertIr() when the first draw
         // uses a shader that its background compiler is still converting.
@@ -4516,7 +4518,10 @@ public:
             if(nativeMoreLights->restoreFailed)failed=true;return result;};
         const auto final=[&]()->HRESULT{return expanded([&]{
             const auto tinted=[&]{return submitCanopy(submit);};
-            return autoBump?autoBump->submitNativeMaterial(tinted,effectCoverage.nativePixel()):tinted();
+            const auto expandedMaterial=[&](auto* original,auto* bound){
+                return nativeMoreLights?nativeMoreLights->expandedMaterialVertex(original,bound):nullptr;
+            };
+            return autoBump?autoBump->submitNativeMaterial(tinted,effectCoverage.nativePixel(),expandedMaterial):tinted();
         });};
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics())return final();
         return hdrDraw([&]{

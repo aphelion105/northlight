@@ -104,6 +104,19 @@ static float numeric(IDirect3DDevice9* d,IDirect3DSurface9* target,const std::ve
      faults.failFrom=0;setup();renderer.deviceReset();assert(!renderer.restoreFailed);restored();}
     if(!terrain){
         const auto unchanged=[](bool,float*){};
+        assert(!renderer.expandedMaterialVertex(original,eight));
+        float values[256][4];constants(values,false,0,base);
+        renderer.limits(8,8);
+        must(d->SetVertexShaderConstantF(0,values[0],256));must(d->SetVertexShader(original));
+        must(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));must(d->BeginScene());
+        must(renderer.draw(Kind::Model,&mirror,unchanged,[&]{
+            IDirect3DVertexShader9* bound=nullptr;must(d->GetVertexShader(&bound));assert(bound&&bound!=original);
+            auto* composed=renderer.expandedMaterialVertex(original,bound);
+            assert(composed&&composed!=bound&&renderer.expandedMaterialVertex(original,bound)==composed);
+            must(d->SetVertexShader(composed));must(draw());must(d->SetVertexShader(bound));bound->Release();return D3D_OK;
+        },false));
+        must(d->EndScene());assert(image(d,target)==all);
+        std::puts("MORE_LIGHTS_MATERIAL_PASS expanded RGB and coverage exact");
         float bank[44]{};
         renderer.limits(8,8);
         must(d->SetVertexShader(original));

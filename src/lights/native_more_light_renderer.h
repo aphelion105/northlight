@@ -1,5 +1,6 @@
 #pragma once
 #include "native_more_light_shader.h"
+#include "water_shader_patch.h"
 #include <d3d9.h>
 #include <unordered_map>
 #include <memory>
@@ -10,7 +11,8 @@ class NorthlightNativeMoreLightRenderer {
     using Kind=NorthlightNativeMoreLightShader::Kind;
     struct Entry {
         IDirect3DVertexShader9* source=nullptr;IDirect3DVertexShader9* expanded=nullptr;Kind kind=Kind::None;
-        ~Entry(){if(expanded)expanded->Release();if(source)source->Release();}
+        IDirect3DVertexShader9* material=nullptr;bool materialChecked=false;
+        ~Entry(){if(material)material->Release();if(expanded)expanded->Release();if(source)source->Release();}
     };
     IDirect3DDevice9* device;
     std::unordered_map<IDirect3DVertexShader9*,Kind> kinds;
@@ -61,6 +63,25 @@ public:
     Kind kind(IDirect3DVertexShader9* shader)const{const auto i=kinds.find(shader);return i==kinds.end()?Kind::None:i->second;}
     void limits(unsigned models,unsigned terrain){modelLimit=std::clamp(models,4u,8u);terrainLimit=std::clamp(terrain,3u,8u);}
     void deviceReset(){restoreFailed=false;}
+    IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9* source,IDirect3DVertexShader9* bound){
+        const auto it=sources.find(source);
+        if(it==sources.end()||it->second->kind!=Kind::Model||it->second->expanded!=bound)return nullptr;
+        auto& entry=*it->second;
+        if(entry.materialChecked)return entry.material;
+        entry.materialChecked=true;
+        // The lighting patch preserves vertex outputs. Forward the position
+        // from its proven variant with the same TEXCOORD7 used by M2 capture.
+        try{
+            UINT bytes=0;
+            if(FAILED(bound->GetFunction(nullptr,&bytes))||bytes<8||bytes>16384||bytes%4)return nullptr;
+            std::vector<DWORD> code(bytes/4);
+            std::vector<std::uint32_t> patched;
+            if(SUCCEEDED(bound->GetFunction(code.data(),&bytes))&&bytes==code.size()*sizeof(DWORD)&&
+               !NorthlightWaterShaderPatch::patch(reinterpret_cast<const std::uint32_t*>(code.data()),code.size(),patched))
+                device->CreateVertexShader(reinterpret_cast<const DWORD*>(patched.data()),&entry.material);
+            return entry.material;
+        }catch(const std::bad_alloc&){return nullptr;}
+    }
     // A four-light model uses its source program when the effective extra RGB
     // is zero. An admitted particle pair can then keep the original bindings.
     template<class Mirror,class Handoff> bool keepsModelState(IDirect3DVertexShader9* shader,const Mirror* mirror,Handoff handoff,bool handoffActive){

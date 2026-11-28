@@ -86,6 +86,7 @@ struct Model {
     void requestNativeExtra(bool){}
     void nativeExtraRgb(bool,float*){}
     template<class... T> bool keepsModelState(T...){return true;}
+    IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9*,IDirect3DVertexShader9*,IDirect3DVertexShader9*){return nullptr;}
     template<class K,class M,class H,class F> HRESULT draw(K,M,H,F f,bool){return f();}
     void beginIndexedPairDraw(){}
     template<class F> HRESULT submitIndexedPair(const NorthlightDrawSnapshot::Draw& geometry,F f){
@@ -122,7 +123,7 @@ struct Model {
     }
     template<class F> HRESULT auroraNativeDraw(F f){stages.push_back(Aurora);return f();}
     template<class F> HRESULT skyPlanetNativeDraw(F f){stages.push_back(Planet);return f();}
-    template<class F> HRESULT submitNativeMaterial(F f,void*){stages.push_back(Material);return f();}
+    template<class F,class Expand> HRESULT submitNativeMaterial(F f,void*,Expand){stages.push_back(Material);return f();}
     template<class F> HRESULT submitCanopy(F f){stages.push_back(Canopy);return f();}
     template<class F,class S> HRESULT geometryDraw(F raw,bool native,S submit){
         note(9);note(native);if(!(flags&16))return raw();

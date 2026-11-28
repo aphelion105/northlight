@@ -36,10 +36,14 @@ if os.name=='nt':
 values['stub']=values['stub'].replace('enum D3DFORMAT{','enum D3DFORMAT{D3DFMT_UNKNOWN=0,')
 source = values['harness'].split('int main(){')[0] + r'''
 #include <cstdarg>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include "adt_draw_bounds.h"
 #include "captured_constant_epoch.h"
 struct IDirect3DVertexShader9 {void AddRef(){assert(false);}};
+struct IDirect3DSurface9 {};
+enum {D3DMULTISAMPLE_NONE};
 enum {D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_COLORWRITEENABLE};
 namespace NorthlightDrawSnapshot {struct Mesh;}
 namespace NorthlightPoseBounds {struct Handoff {};}
@@ -103,6 +107,7 @@ struct Bump {
  std::vector<std::string>* events;unsigned calls=0;bool hint=false,activeValue=true;
  bool active()const{return activeValue;}
  void setSceneDepthScratch(bool,void*){}
+ bool nativeMaterialPending()const{return false;}
  void allowNativeM2Fusion(bool,void*,float,bool=false){}
  template<class Draw>void capture(IDirect3DVertexShader9* vs,Draw draw,bool up,const Geometry* geometry,const NorthlightCaptureMetadata::PositionBounds* bounds,NormalSource* source,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* batchSource=nullptr){
   assert(source&&!batchSource);source->captured=true;
@@ -115,6 +120,7 @@ namespace NorthlightBackend {
 }
 struct Native {
  std::vector<std::string>* events;unsigned calls=0;
+ bool peekRenderTarget(unsigned,IDirect3DSurface9*&)const{return false;}
  int DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT min,UINT vertices,UINT start,UINT count){
   assert(t==D3DPT_TRIANGLELIST&&base==-3&&min==7&&vertices==3&&start==1&&count==1);events->push_back("native");++calls;return 42;
  }
@@ -132,7 +138,9 @@ struct Route {
  unsigned drawRenderState(unsigned)const{return 0;}
  bool enabled=true,applied=false,failed=false,retainM2MaterialTargets=false;unsigned frame=127;
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;
- struct{bool active=false;}hdr{};bool indexedPairGate=false,particlePairGate=false;void* worldDepth=nullptr;
+ struct{bool active=false,dxvk=false,stream=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
+ bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
+ bool indexedPairGate=false,particlePairGate=false;void* worldDepth=nullptr;
  void* depthTex=nullptr;D3DFORMAT depthSnapshotFormat=D3DFMT_UNKNOWN;bool captured=false;float nearZ=.22f;
  template<class T>void captureWater(IDirect3DVertexShader9*,unsigned,T){events->push_back("water");}
  template<class Source>void noteIndexedPairSource(IDirect3DVertexShader9*,const Source&){}
