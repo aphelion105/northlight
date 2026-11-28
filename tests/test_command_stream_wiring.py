@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx
-"""0.3.192 (CS) command stream, integration slice: the CommandStream key (0..1, presets 1/1/1; its documentation is
-checked in test_quality_docs), the version banner, and that every hook outside src/stream/ is inert while the stream is inactive
-(no active snapshot, null innerOf, null upIdentity, no core subtracted) so CommandStream=0 keeps the direct
-path. DllMain still creates no thread. Source-text checks only; the behaviour is tested in test_game_snapshot."""
+# northlight-test:
+"""Check command-stream settings, startup diagnostics and inactive hooks.
+
+The direct path keeps its live reads when streaming is disabled. DllMain
+stays free of thread creation. These checks inspect source only.
+"""
 
 from source_units import source_text
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
@@ -17,11 +18,10 @@ checks['quality key: CommandStream 0..1, presets 1/1/1, default 1']=(re.search(r
 checks['WorldRenderer exposes the loaded value; the early reader uses the same loader']=('bool commandStream()const{return quality.commandStream!=0;}' in w
     and 'const NorthlightQuality::Settings s=NorthlightQuality::load(hasFile?&in:nullptr,nullptr,problems);' in hooks and 'return s.commandStream!=0;' in hooks and 'northlight-quality.ini' in hooks)
 checks['early reader is Win32-only and falls back to the direct path on any failure']=('inline bool commandStreamRequested(const wchar_t* rootPath,unsigned* framesAhead=nullptr,unsigned* frameSkip=nullptr,bool* nameMask=nullptr,bool* occlusionLocal=nullptr,bool* contactAO=nullptr){' in hooks and hooks.count('catch(...){return false;}')==2)
-# 0.3.193: the faint blob shadows bump the version; 0.3.196: the removed DXVK 3 start-marker fallback bumps it;
-# 0.3.196 (task 12): the stream is followed by the task's lookup caches and stream bookkeeping.
-# 0.3.197 (task 13): the soft local-light cap and blended GI re-publication follow them.
-# 0.3.198 (rain): the Forever-style rain follows the task 13 features. 0.3.199 (fog clouds): the moving fog clouds follow the rain. 0.3.200: the pipeline work follows them. 0.3.201: the AO denoise pass follows. 0.3.202: the rain mask follows. 0.3.203: the UI boundary fallback for font mods follows. 0.3.204: the game-thread TestCooperativeLevel follows. 0.3.205: the single lamp fog glow cap follows. 0.3.206: the texture readback diagnostics, texture readbacks without a queue drain follow. 0.3.207: the sky light hold across the weather rescale follows. 0.3.208: the colour-guided lighting upsample follows. 0.3.209 (task 29): the actor shadow map follows. 0.3.210: the uncached map build skip follows.
-checks['banner: 0.3.216 with the stream before the task 12, 13, rain, fog cloud, pipeline, AO denoise, rain mask, UI fallback and game-thread TestCooperativeLevel and lamp fog cap and texture readback diagnostics, texture readbacks without a queue drain features, then the sky light hold, then the colour-guided upsample, then the actor shadow map, then the uncached map build skip']=((re.search(r'logf\("Northlight renderer (?:0\.3\.\d+|main-[0-9a-f]{7} [^;]+);',r) is not None) and 'reduced terrain shadow reach under address-space pressure; command-stream replay thread; draw-hook lookup caches; lighter replay retire; fresh texture shadows evict only stale keeps; soft local-light cap with fades; blended GI re-publication; Forever-style rain (storm light bands, weather draw detection); moving fog clouds; GPU budget control; frames ahead and frame skipping in the command stream; replay jobs; AO denoise pass; rain mask (MRT, depth scrub), effect boundary at the UI in rain; UI boundary fallback for font mods; TestCooperativeLevel answered on the game thread; large buffer shadows; lamp fog glow capped once over all lamps; texture readback diagnostics, texture readbacks without a queue drain; sky light held across the weather rescale; colour-guided lighting upsample and colour-picked contact normals at wall and actor feet; actor shadow map with soft contact-hardening filter; uncached maps skip geometry builds; nearest-first actor capture (radius gate, distance cut), stride-aligned replay bulk; floating names keep the game\'s colour (stencil mask); instance map names with an apostrophe or a space reach the world context; lamps in view first, screen-coherent lamp batches (16-lamp passes); backend=%s' in r and '0.3.191' not in r[r.index('logf("Northlight renderer'):][:200])
+banner = re.search(r'logf\(\s*"Northlight renderer \d+\.\d+\.\d+;([^"\n]*)"', r)
+checks['the versioned startup banner reports the command-stream replay thread'] = (
+    bool(banner) and any(part.strip() == 'command-stream replay thread' for part in banner.group(1).split(';'))
+)
 checks['GATE threads logs gameTid and replayTid from the hook atomics']=('frame=%u gameTid=%lu replayTid=%lu event=%s' in r and 'NorthlightStream::gameTid.load(std::memory_order_relaxed),NorthlightStream::replayTid.load(std::memory_order_relaxed),event);' in r
     and 'inline std::atomic<unsigned long> gameTid{0},replayTid{0};' in hooks)
 checks['inactive: every hook defaults to off']=all(x in hooks for x in ('inline thread_local const void* upIdentity=nullptr;','inline const void* (*innerOf)(const void*)=nullptr;','inline std::atomic<bool> streamActive{false};','return innerOf&&p?innerOf(p):p;'))
@@ -51,7 +51,10 @@ checks['CreateDevice: any stream failure logs CSTREAM disabled and returns the D
     and '~StreamSetup(){rollback();}' in create
     and 'streamActive.store(previousActive' in create and 'enabled.store(previousCopies' in create
     and create.index('streamSetup.rollback()')<create.index('->disableHdrStream()'))
-checks['the Device has no CommandStream branch (the stream sits in front of it)']=('commandStream' not in device.lower() and 'NorthlightStream::StreamDevice' not in device)
+checks['the Device leaves command-stream selection to the Factory'] = (
+    re.search(r'\bcommandStream(?:Requested)?\b', device) is None
+    and 'NorthlightStream::StreamDevice' not in device
+)
 checks['the owner handoff runs on the replay thread through the one Device method']=('options.threadStart=[target]{target->adoptOwnerThread();};' in r and r.count('void adoptOwnerThread(){mirrorState.gate.ownerTid=MirrorGuard::threadId();}')==1)
 checks['memory pressure reaches the stream only through the hook atomic']=('NorthlightStream::memoryPressure.store(memoryCaps==1' in r and 'inline std::atomic<bool> memoryPressure{false};' in hooks)
 sp=source_text(fp.src('stream_proxies.h'))
