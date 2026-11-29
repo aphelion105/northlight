@@ -1,6 +1,7 @@
 #include "tideglass_x64_inputs.h"
 #include "tideglass_ripple_clock.h"
 #include "tideglass_reflection_levels.h"
+#include "frame/reflection_object.h"
 #include <cassert>
 #include <limits>
 
@@ -128,4 +129,37 @@ int main(){
     assert(objects(60000).reflectionObjectCount==1);
     close.display=0;
     assert(objects(60100).reflectionObjectCount==0);
+
+    // The core's live display slots follow the displays nearest the camera.
+    {
+        ReflectionObject live[6]{};
+        const float camera[3]={0,0,0};
+        auto place=[&](unsigned i,std::uint32_t display,float x){
+            live[i]={i+1ull,display,{1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,0,1}};
+        };
+        auto has=[](const std::array<std::uint32_t,4>& slots,std::uint32_t display){
+            return std::find(slots.begin(),slots.end(),display)!=slots.end();
+        };
+        place(0,10,1000);place(1,11,900);place(2,12,800);place(3,13,700);
+        std::array<std::uint32_t,4> slots{};
+        SelectLiveDisplays(slots,live,4,camera);
+        assert(has(slots,10)&&has(slots,11)&&has(slots,12)&&has(slots,13));
+        // A nearer display takes the farthest one's slot; the others keep theirs.
+        const auto before=slots;
+        place(4,14,100);
+        SelectLiveDisplays(slots,live,5,camera);
+        assert(has(slots,14)&&!has(slots,10));
+        for(unsigned i=0;i<4;++i)if(before[i]!=10)assert(slots[i]==before[i]);
+        // A repeated display counts once, and a frame without objects keeps the slots.
+        place(5,14,50);
+        const auto settled=slots;
+        SelectLiveDisplays(slots,live,6,camera);
+        assert(slots==settled);
+        SelectLiveDisplays(slots,live,0,camera);
+        assert(slots==settled);
+        // Invalid poses are ignored.
+        live[4].transform[15]=0;live[5].transform[15]=0;
+        SelectLiveDisplays(slots,live,6,camera);
+        assert(has(slots,10)&&!has(slots,14));
+    }
 }

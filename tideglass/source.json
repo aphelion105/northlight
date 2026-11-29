@@ -177,7 +177,7 @@
     "src/frame/frame_lifetime.h": "73ee446f1fbf78e4487d48c08b8e65284b53a71c492cf36168bf7b06f68b8aa2",
     "src/frame/frame_snapshot.h": "60205115d3a9152bca33c67dde5f648ae7bd3fead29f3679de10de18bfd6c676",
     "src/frame/liquid_draw_coverage.h": "0cd6f7523071f4e34f60d434c5232e7bb393663724a184b032a4c06fc71221c4",
-    "src/frame/reflection_object.h": "b964160a2bd33622cfd25d82e9fa36309a97e62806d2c16adf869dcefaf5c239",
+    "src/frame/reflection_object.h": "b74e71c81fc79b4384458fcb476a8b95dad0b838eba7fce55270c22f6068220f",
     "src/frame/surface_environment.h": "4dbc9dd7e3113f161d6511cc61fd07d7521d34a2c806e918eef5611851140192",
     "src/frame_values.h": "6778eddd230d8a562ae8afa36e2764a5e7b90cd2af65f91fdcdf1c15b78c997e",
     "src/host_api.cpp": "10fa15fa5859e3087805c00026619a8f42f669447d266b47594d6a17a4707b8e",
@@ -195,7 +195,7 @@
     "src/reflection/mirror_transform.h": "d331486c0cf2b5280991db05d00a8f30b49517ad3dd0f53c69f0469f3c4b6256",
     "src/reflection/owned_receiver_views.h": "73c10e8e18efca6f532ce7fb650df4abb479a4d756c2d5dcdaeb2a1b70a0334f",
     "src/reflection/owned_receiver_visibility.h": "20d3b7fcac28ad97440b981dc5c02d6b327645039976e23ea69b154afd94c9b0",
-    "src/reflection/owned_reflection.cpp": "b3183ed555fb57459fb91c7ee8d69dceee01649581bdc106a007ff5e79e91dc2",
+    "src/reflection/owned_reflection.cpp": "a3950b402d0f2188f5299aa02e3869c71e829e2a98aa8904ca5a9e0d5899d817",
     "src/reflection/owned_reflection.h": "0ea31c3e3def2f400b256b60a0a747b5ffcf9378b178b98c1ee5da2b2bae5525",
     "src/reflection/owned_scene_preparation.cpp": "4f22e6c76f3d9aa3614b2e4f6d61e3dae35c91c51e0821ac6b70e4ec14589ba9",
     "src/reflection/owned_scene_preparation.h": "cc79c75278813e6d67f302d02ac69503b49205dcf22ded92b9db8ba87ffa9822",
@@ -278,7 +278,8 @@
     "Accept optional world metadata through copy_frame for source-validated AMD64 frames.",
     "Expire optional scenery-pose requests independently of present profiling.",
     "Keep indoor WMO groups with a wide outdoor portal, such as cave interiors, in distant reflections.",
-    "Accept optional transport reflection objects through copy_frame for AMD64 hosts."
+    "Accept optional transport reflection objects through copy_frame for AMD64 hosts.",
+    "Give live reflection asset slots to the displays nearest the camera."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {
