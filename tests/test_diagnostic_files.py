@@ -15,7 +15,7 @@ from capture_files import read_bytes, BLOBS
 out = fp.output_dir()
 binary = out / ('diagnostic-files.exe' if os.name == 'nt' else 'diagnostic-files')
 command = [str(fp.zig()), 'c++', *(['-target', 'x86-windows-gnu'] if os.name == 'nt' else []),
-           '-std=c++17', '-O2', '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
+           '-std=c++23', '-O2', '-UNDEBUG', '-Wall', '-Wextra', '-Werror',
            *fp.test_include_flags(), str(fp.TESTS / 'diagnostic_files.cpp'), '-o', str(binary)]
 subprocess.run(command, env=fp.zig_env(), check=True)
 folder = out / 'unicode-\u00dcber-\u4e16\u754c'

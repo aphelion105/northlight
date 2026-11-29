@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT.parent))
 import northlight_paths  # noqa: E402
 import check_layout  # noqa: E402  (scripts/ is this script's directory)
 SHADERS = northlight_paths.SHADERS                         # *.hlsl and their *-shader-build.json manifests
+CXX_STANDARD = '-std=c++23'
 DLL = northlight_paths.RENDERER / 'frd9.dll'
 DEV_DLL = northlight_paths.RENDERER / 'frd9-dev-tuning.dll'  # the dev variant never overwrites frd9.dll
 STAND_DLL = northlight_paths.RENDERER / 'frd9-stand-replay.dll'
@@ -127,7 +128,7 @@ def check_compiler(zig, env, target='x86-windows-gnu'):
         source = Path(folder) / 'probe.cpp'
         source.write_text('int main(){return 0;}\n', encoding='utf-8')
         result = subprocess.run([str(zig), 'c++', '-target', target,
-                                 '-O0', '-c', str(source), '-o', str(source.with_suffix('.obj'))],
+                                 CXX_STANDARD, '-O0', '-c', str(source), '-o', str(source.with_suffix('.obj'))],
                                 env=env, capture_output=True, text=True)
     if result.returncode:
         log = output / 'build-preflight.log'
@@ -297,7 +298,7 @@ def main(argv=None):
                           f'extern const char northlight_build_utc[]="{built_utc}";\n', encoding='utf-8')
     command = [str(zig), 'c++', '-target', target, '-O2', '-shared',
                '-DNORTHLIGHT_BUILD_INFO_EXTERN=1',
-               '-std=c++17', '-fno-rtti', '-ffunction-sections', '-fdata-sections',
+               CXX_STANDARD, '-fno-rtti', '-ffunction-sections', '-fdata-sections',
                '-DNORTHLIGHT_EXTERNAL_ASSETS=1', '-I', str(assets_dir),
                '-Wall', '-Wextra', '-Wno-microsoft-exception-spec',
                *northlight_paths.include_flags(),

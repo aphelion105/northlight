@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 #include <filesystem>
 #include "celestial_profiles.h"
 #include "shadow_cascades.h"
@@ -42,7 +43,7 @@ inline bool parse(std::istream& input,Table& out,std::string& error){
     if(input.bad()||!assigned)return fail();out=std::move(next);error.clear();return true;
 }
 inline bool load(const std::string& path,Table& out,std::string& error){
-    std::ifstream f(std::filesystem::u8path(path),std::ios::binary);if(!f){error="no override; 1120-unit defaults";return false;}
+    std::ifstream f(NorthlightFiles::pathFromUtf8(path),std::ios::binary);if(!f){error="no override; 1120-unit defaults";return false;}
     std::string text;if(!NorthlightCelestialProfiles::readIniText(f,text,error))return false;std::istringstream decoded(text);return parse(decoded,out,error);
 }
 // Keep the entire original cube. Outside it, retain a vertical corridor toward

@@ -139,7 +139,7 @@
                     using namespace NorthlightDiagnosticCapture;
                     if((pending().load(std::memory_order_relaxed)&Hdr)&&tideglassSubmerged()){
                         gpuDiagnosticFrame=true;
-                        tideglassDirectory=NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+                        tideglassDirectory=NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
                         if(!tideglassDirectory.empty()){
                             tideglassAudit.emplace(ext,tideglassDirectory,1,frame,frame,desc.Width,desc.Height,"tideglass-underwater-inputs");
                             tideglassAudit->image("tideglass-underwater-before",saved.targets[0]);

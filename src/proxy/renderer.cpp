@@ -778,7 +778,7 @@ private:
             if(SUCCEEDED(hr)&&(NorthlightDiagnosticCapture::pending().load(std::memory_order_relaxed)&NorthlightDiagnosticCapture::Hdr)){
                 gpuDiagnosticFrame=true;
                 if(hdrCaptureFrame!=frame){
-                    hdrCaptureDirectory=NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+                    hdrCaptureDirectory=NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
                     hdrCaptureFrame=frame;
                 }
                 if(!hdrCaptureDirectory.empty())
@@ -1056,7 +1056,7 @@ private:
     }
     void armUiDrawDiagnostic(){
         try{
-            const auto directory=NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+            const auto directory=NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
             if(!directory.empty()){
                 uiDrawDiagnostic.arm(directory+"/ui",frame+1);
                 logf("UI_DRAW diagnostic armed directory=%s",directory.c_str());
@@ -1190,7 +1190,7 @@ private:
         if(consumeRequest&&!NorthlightDiagnosticCapture::take(NorthlightDiagnosticCapture::Weather))return;
         gpuDiagnosticFrame=true;
         try{
-            const auto folder=directory.empty()?NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string()):directory;
+            const auto folder=directory.empty()?NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath)):directory;
             if(folder.empty())return;
             ExtensionDevice::RawScope raw(*ext);
             NorthlightWeatherDiagnostics::Frame snapshot;
@@ -1225,7 +1225,7 @@ private:
         if(!scopes)return;
         gpuDiagnosticFrame=true;
         try{
-            const auto directory=NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+            const auto directory=NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
             if(directory.empty())return;
             if(scopes&Weather)captureWeatherDiagnostics(nullptr,nullptr,nullptr,"weather-pass-not-reached",directory,false);
             if(FILE* f=NorthlightFiles::open((directory+"/capture-1-frame.json").c_str(),"wb")){
@@ -4027,7 +4027,7 @@ public:
                 return;
             }
             const auto directory=hdrCaptureFrame==finishedFrame&&!hdrCaptureDirectory.empty()?hdrCaptureDirectory:
-                NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+                NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
             if(directory.empty())return;
             const auto save=[&](IDirect3DSurface9* surface,const char* name){
                 return NorthlightWorldDiagnostics::product(ext,surface,directory,name,1,true,target.Width,target.Height,target.Format,finishedFrame);
@@ -5679,7 +5679,7 @@ void saveVulkanDiagnostics(unsigned scopes,std::uint64_t serial,bool failed,
     using namespace NorthlightDiagnosticCapture;
     vulkanStatus.store(VulkanStatus::Writing,std::memory_order_relaxed);
     try{
-        const auto root=std::filesystem::path(rootPath).u8string();
+        const auto root=NorthlightFiles::pathUtf8(rootPath);
         vulkanDiagnosticWriter=std::async(std::launch::async,
             [root,scopes,serial,failed,images=std::move(images)]{
                 auto status=VulkanStatus::Failed;

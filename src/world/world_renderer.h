@@ -1147,7 +1147,7 @@ private:
     // build runs and reports it instead of the map's geometry being off until the map changes.
     bool worldCacheHasTiles(const std::string& map)const{
         if(map.empty())return false;
-        WIN32_FIND_DATAW data;const HANDLE h=FindFirstFileW(std::filesystem::u8path(root+"world-cache/"+map+"/*.fg3").c_str(),&data);
+        WIN32_FIND_DATAW data;const HANDLE h=FindFirstFileW(NorthlightFiles::pathFromUtf8(root+"world-cache/"+map+"/*.fg3").c_str(),&data);
         if(h==INVALID_HANDLE_VALUE){const DWORD error=GetLastError();return error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND;}
         FindClose(h);return true;}
     NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget budget,bool* exact=nullptr){
@@ -1601,7 +1601,7 @@ public:
         const bool foreverLoaded=foreverAtmosphere.load(root+"forever-atmosphere.bin");
         logf("FOREVER atmosphere loaded=%d lights=%zu keys=%zu outlines=%zu",foreverLoaded,foreverAtmosphere.lights.size(),foreverAtmosphere.keys.size(),foreverAtmosphere.zones.size());
         bool paletteLoaded=NorthlightCelestialProfiles::load(root+"celestial-profiles.ini",celestialProfiles,paletteError);
-        if(paletteLoaded&&!NorthlightSettings::applyAppearancePreset(celestialProfiles,std::filesystem::u8path(root)))
+        if(paletteLoaded&&!NorthlightSettings::applyAppearancePreset(celestialProfiles,NorthlightFiles::pathFromUtf8(root)))
             paletteError="selected appearance preset unavailable";
         logf("CELESTIAL profiles loaded=%d zones=%zu %s",paletteLoaded,celestialProfiles.zones.size(),paletteError.c_str());
 #if NORTHLIGHT_DEV_TUNING

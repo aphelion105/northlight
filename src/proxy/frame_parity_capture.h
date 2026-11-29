@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 #include "hdr_frame.h"
 #include "frame_parity_clock.h"
 #include "world_lighting_capture.h"
@@ -21,7 +22,7 @@ class NorthlightFrameParityCapture {
 
     bool armed()const{
         std::error_code error;
-        return std::filesystem::is_regular_file(std::filesystem::u8path(directory_)/"arm",error);
+        return std::filesystem::is_regular_file(NorthlightFiles::pathFromUtf8(directory_)/"arm",error);
     }
 #endif
 
@@ -50,7 +51,7 @@ public:
         if(lightHistoryAudit_&&GetEnvironmentVariableA("NORTHLIGHT_FRAME_PARITY_HISTORY_PREDECESSORS",audit,sizeof audit)==1&&
            audit[0]>='0'&&audit[0]<='8')historyPredecessors_=unsigned(audit[0]-'0');
 #endif
-        directory_=std::filesystem::path(path).u8string();
+        directory_=NorthlightFiles::pathUtf8(path);
     }
 
     bool pending()const{return !directory_.empty()&&index_<Count;}

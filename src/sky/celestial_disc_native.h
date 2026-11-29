@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 // Exact native center-texture identity (observation, and since 0.3.165 the
 // suppression of a claimed native body draw by the renderer).
 // Runtime follows signature-gated client handle fields and compares the opaque
@@ -20,7 +21,7 @@ inline bool decodeMip(MatchMip& mip){
     return NorthlightActorTexture::decode(mip.bytes.data(),mip.bytes.size(),mip.width,mip.height,pitch,fmt,mip.rgba);
 }
 inline bool loadMatch(const std::string& path,std::vector<MatchMip>& out){
-    std::ifstream f(std::filesystem::u8path(path),std::ios::binary|std::ios::ate);if(!f||f.tellg()>200000)return false;f.seekg(0);
+    std::ifstream f(NorthlightFiles::pathFromUtf8(path),std::ios::binary|std::ios::ate);if(!f||f.tellg()>200000)return false;f.seekg(0);
     std::uint32_t header[3]={};f.read(reinterpret_cast<char*>(header),12);
     if(!f||header[0]!=0x314d4346||header[1]!=1||!header[2]||header[2]>16)return false;
     std::vector<MatchMip> candidate;
