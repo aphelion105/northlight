@@ -305,11 +305,24 @@ Logged in to a character; the device was destroyed cleanly on exit.
 - Not measured: this log has no frame-interval lines, so x86 pacing against
   3.1.1 was not compared.
 
+### NVIDIA covered-window stall (2026-11-29, x64 client, exclusive fullscreen)
+
+- **Workaround off** (`DxvkPresentWaitWorkaround=0`, the harder case): DXVK 3.2
+  enabled `presentWait2` (`presentWait` stays 0 without `presentId`); the
+  driver offers `VK_EXT_present_timing`, but every presenter reports `Present
+  timing disabled`. The window was covered and restored, and the swapchain was
+  recreated three times, with **no stall**.
+- **Workaround on** (default): the present-wait features stay hidden, so there
+  is no present wait left to block; the x64 and x86 sessions above ran this way
+  without stalls.
+- Verdict: no covered-window stall on 3.2. The workaround stays on by default.
+  3.2 may no longer need it, but it is the known-safe setting; revisit
+  separately if the pacing cost matters.
+
 Skipped by decision (2026-11-29): x86 frame pacing numbers against 3.1.1, and
 the in-game MSAA screenshot.
 
-Still to do:
-- **In game:** the NVIDIA covered-window stall.
+Phase 3 is complete.
 - **Performance:** compare 3.1.1 and 3.2 from the same view, against baseline
   `ccfb55ee`.
 - **HDR on an HDR display:** the HDR engine-name, present and lifecycle cases.
