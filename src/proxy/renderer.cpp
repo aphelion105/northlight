@@ -473,7 +473,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     // for it (set at registration, where the water map changes), so non-water
     // draws need no second hash lookup.
     // Task 34: bits 3..5 hold the M2 shader family (m2_shader_families.h, NorthlightSpellLayer::Family) of the vertex shader, set at registration.
-    static constexpr int kTagMask=3,kWaterTag=4,kFamilyShift=3,kNativeShadowTag=64,kUnlitTag=128,kUiTextTag=256,kPrelitTag=512;
+    static constexpr int kTagMask=3,kWaterTag=4,kFamilyShift=3,kNativeShadowTag=64,kUnlitTag=128,kUiTextTag=256,kPrelitTag=512,kDetailDoodadTag=1024;
     std::unordered_map<IDirect3DVertexShader9*, int> vsTags;
     bool drawWaterVS=false,drawUiHashVS=false; // current draw's registered VS verdict
     std::unordered_map<IDirect3DPixelShader9*, int> psTags;
@@ -1483,13 +1483,15 @@ private:
         }
         return maskStencil;
     }
-    // 0.3.212 (task 32): the mask decision of a world-domain draw (prepareDrawImpl, before the boundary). After the frame's first mark a depth-final draw (Z-writing opaque, or water Z) unmarks (kind 2). A name (kind 1) is a draw with the
+    // 0.3.212 (task 32): the mask decision of a world-domain draw (prepareDrawImpl, before the boundary). After the frame's first mark a depth-final draw (Z-writing opaque, water or cutout grass) unmarks (kind 2). A name (kind 1) is a draw with the
     // UI-hash vertex shader and a perspective projection: the real UI draws with it too but with the screen-space c3=(0,0,0,1) the boundary itself waits for (beforeDraw), so c3 not being that is the whole difference; plus alpha blending
     // (nameBlend), the full viewport and the world depth bound. Screen UI never gets here marked: it fails the c3 test, and after the boundary prepareDrawImpl returns first.
-    template<class Z,class B,class S,class D,class C> void nameMaskDecide(bool water,Z&& zw,B&& ab,S&& sb,D&& db,C&& cw,const D3DVIEWPORT9& viewport){
+    template<class Z,class B,class S,class D,class C> void nameMaskDecide(bool water,bool grassCutout,Z&& zw,B&& ab,S&& sb,D&& db,C&& cw,const D3DVIEWPORT9& viewport){
         if(!nameMaskReady())return;
         if(water||!drawUiHashVS){ /* the cheapest test first (beforeDraw's tag): all but the names stop at it */
-            if((nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks)&&NorthlightTranslucentDepth::isUndo(water,zw,ab,sb,db,cw)){maskKind=2;++nameMask.unmarkDraws;}
+            if((nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks)&&
+               (NorthlightTranslucentDepth::isUndo(water,zw,ab,sb,db,cw)||
+                (grassCutout&&nameMaskFullViewport(viewport)&&worldDepthBound()))){maskKind=2;++nameMask.unmarkDraws;}
             return;
         }
         if(!NorthlightNameStencil::nameBlend(ab,sb,db,cw))return;
@@ -4666,7 +4668,7 @@ public:
     HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD* code,IDirect3DVertexShader9** out) override { Guard mirrorLock(mirrorState.gate);
         HRESULT hr=ext->CreateVertexShader(code,out);
         if(SUCCEEDED(hr)&&out&&*out)mirrorState.particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;
-        if(SUCCEEDED(hr)&&out&&*out)extensionWork("vertex shader registration",[&]{++vsGeneration;std::vector<DWORD> words;auto h=shaderHash(*out,words);int tag=NorthlightShaderTags::deviceTag(h);tag|=registerNativeShadow(*out,words);if(NorthlightUnlitReceiver::shader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),m2ShaderFamily(h)==3))tag|=kUnlitTag;if(!(tag&kUnlitTag)&&NorthlightUnlitReceiver::prelitWorldShader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),h))tag|=kPrelitTag;vsHashes[*out]=h;if(spellOn||nameMask.setting||(hdr.supportsSubmission()&&hdr.dxvk)||gameParticlePair)shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(reinterpret_cast<const uint32_t*>(words.data()),words.size());if(spellOn){bool bare=false;const bool ok=NorthlightSpellFog::vsFogProven(reinterpret_cast<const uint32_t*>(words.data()),words.size(),&bare);vsFogProven[*out]=uint8_t(ok?(bare?2:1):0);}uiFallbackForget(*out);vsMajor[*out]=!words.empty()&&(words[0]>>16)==0xFFFEu?unsigned((words[0]>>8)&0xFFu):0u;if(world){world->registerShader(*out,h);world->registerNativePointShader(*out,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.data():nullptr,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.size():0,m2ShaderFamily(h)==3);particleCapture.registerVertex(*out,m2ShaderFamily(h));}if(autoBump)autoBump->registerVertex(*out,h,words.data(),words.size(),m2ShaderFamily(h),world&&world->recognizesWmo(*out));if(water)water->registerVertex(*out,h,words.data(),words.size());if(nativeMoreLights)nativeMoreLights->registerShader(*out,words.data(),words.size(),contains(kTerrainVS,h));vsTags[*out]=tag|(water&&water->hasVertex(*out)?kWaterTag:0)|int(m2ShaderFamily(h)<<kFamilyShift);if(tag==1)++matchedTerrain;else if(tag==2)++matchedUI;});
+        if(SUCCEEDED(hr)&&out&&*out)extensionWork("vertex shader registration",[&]{++vsGeneration;std::vector<DWORD> words;auto h=shaderHash(*out,words);int tag=NorthlightShaderTags::deviceTag(h);if(NorthlightDetailShadow::shader(h))tag|=kDetailDoodadTag;tag|=registerNativeShadow(*out,words);if(NorthlightUnlitReceiver::shader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),m2ShaderFamily(h)==3))tag|=kUnlitTag;if(!(tag&kUnlitTag)&&NorthlightUnlitReceiver::prelitWorldShader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),h))tag|=kPrelitTag;vsHashes[*out]=h;if(spellOn||nameMask.setting||(hdr.supportsSubmission()&&hdr.dxvk)||gameParticlePair)shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(reinterpret_cast<const uint32_t*>(words.data()),words.size());if(spellOn){bool bare=false;const bool ok=NorthlightSpellFog::vsFogProven(reinterpret_cast<const uint32_t*>(words.data()),words.size(),&bare);vsFogProven[*out]=uint8_t(ok?(bare?2:1):0);}uiFallbackForget(*out);vsMajor[*out]=!words.empty()&&(words[0]>>16)==0xFFFEu?unsigned((words[0]>>8)&0xFFu):0u;if(world){world->registerShader(*out,h);world->registerNativePointShader(*out,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.data():nullptr,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.size():0,m2ShaderFamily(h)==3);particleCapture.registerVertex(*out,m2ShaderFamily(h));}if(autoBump)autoBump->registerVertex(*out,h,words.data(),words.size(),m2ShaderFamily(h),world&&world->recognizesWmo(*out));if(water)water->registerVertex(*out,h,words.data(),words.size());if(nativeMoreLights)nativeMoreLights->registerShader(*out,words.data(),words.size(),contains(kTerrainVS,h));vsTags[*out]=tag|(water&&water->hasVertex(*out)?kWaterTag:0)|int(m2ShaderFamily(h)<<kFamilyShift);if(tag==1)++matchedTerrain;else if(tag==2)++matchedUI;});
         if(SUCCEEDED(hr))mirrorResources.wrap(out);return hr;
     }
     HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* code,IDirect3DPixelShader9** out) override { Guard mirrorLock(mirrorState.gate);

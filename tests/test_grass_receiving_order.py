@@ -16,6 +16,8 @@ renderer = source_text(fp.src('renderer.cpp'))
 prepare = renderer[renderer.index('template<class Capture> void prepareDrawImpl('):renderer.index('    // Terrain draws run with the game')]
 assert prepare.index('beforeDraw(vs);') < prepare.index('capture(vs);')
 assert prepare.index('NorthlightTranslucentDepth::isUndo(') < prepare.index('NorthlightTranslucentDepth::shouldResolve(') < prepare.index('capture(vs);')
+assert '(grassCutout&&worldDepthBound())' in prepare
+assert '(grassCutout&&nameMaskFullViewport(viewport)&&worldDepthBound())' in renderer
 hook = renderer[renderer.index('template<class Capture,class Draw> HRESULT drawHook('):renderer.index('    // 0.3.154: blob shadow claim')]
 assert hook.count('prepareDrawImpl(capture,count);')==2 and '}else{' in hook
 assert hook.rindex('prepareDrawImpl(capture,count);') < hook.index('waterMrtDraw(nativeDraw,')

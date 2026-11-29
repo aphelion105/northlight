@@ -20,8 +20,10 @@ out = fp.output_dir()
 assets = Assets(archives='stock')
 try:
     programs = {i: code for i, _, code in variants(assets.read('shaders/vertex/vs_3_0/MapObjDiffuse_T1.bls'))}
+    (_, _, grass), *_ = variants(assets.read('shaders/vertex/vs_3_0/DetailDoodad.bls'))
 finally:
     assets.close()
+(out/'grass.bin').write_bytes(grass)
 for name, index in [('prelit', 0), ('lit', 1)]:
     (out/(name+'.bin')).write_bytes(programs[index])
 models = collect(fp.client_root())[0]
@@ -58,6 +60,7 @@ for index, backend in enumerate([Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
     (folder/'gpu.log').write_text(run.stdout+run.stderr)
     print(run.stdout+run.stderr, flush=True); run.check_returncode()
     assert 'PRELIT_RECEIVER_GPU_PASS' in run.stdout
+    assert 'GRASS_RECEIVER_PASS' in run.stdout
     if not os.environ.get('NORTHLIGHT_LIGHTING_BENCH'):
         assert 'UNMARK_RUN_GPU_PASS' in run.stdout
     runs.append(dict(backend=str(backend), output=run.stdout))

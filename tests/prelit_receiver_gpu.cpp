@@ -76,7 +76,8 @@ struct PipelineOffTest {
         std::puts("UNMARK_RUN_GPU_PASS consecutive_draw_pixels ordinary_draw_stencil restored");
     }
     static void layeredRoom(Device& device,const std::vector<DWORD>& words,unsigned width,unsigned height,
-                            bool model=false,bool skinned=true,bool preserveRigidRoomLight=true,bool baked=false){
+                            bool model=false,bool skinned=true,bool preserveRigidRoomLight=true,bool baked=false,
+                            const std::vector<DWORD>* grass=nullptr){
         IDirect3DVertexShader9* shader=nullptr;IDirect3DSurface9* depth=nullptr;
         screenOk(device.CreateVertexShader(words.data(),&shader));
         screenOk(device.CreateDepthStencilSurface(width,height,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&depth,nullptr));
@@ -159,6 +160,31 @@ struct PipelineOffTest {
                 return S_OK;
             }));assert(called);
             DWORD restored=0;screenOk(device.GetRenderState(D3DRS_STENCILENABLE,&restored));assert(restored==previous);
+        }
+        if(grass){
+            IDirect3DVertexShader9* detail=nullptr;screenOk(device.CreateVertexShader(grass->data(),&detail));
+            screenOk(device.SetVertexShader(detail));
+            screenOk(device.SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));
+            screenOk(device.SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));
+            screenOk(device.SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+            for(unsigned variant=0;variant<3;++variant){
+                screenOk(device.SetRenderState(D3DRS_ALPHATESTENABLE,variant!=1));
+                screenOk(device.SetRenderState(D3DRS_ZWRITEENABLE,variant!=2));
+                device.captured=true;device.earlyDepth.success();
+                device.prepareDrawImpl([](IDirect3DVertexShader9*){},1);
+                assert(device.maskKind==(variant==0?2:0)&&device.captured==(variant!=0));
+                screenOk(device.nameMaskDraw(false,false,[&]{
+                    if(!variant){DWORD on=0,ref=1;
+                        screenOk(device.ext->GetRenderState(D3DRS_STENCILENABLE,&on));
+                        screenOk(device.ext->GetRenderState(D3DRS_STENCILREF,&ref));
+                        assert(on&&ref==0);
+                    }
+                    return S_OK;
+                }));
+            }
+            screenOk(device.SetVertexShader(nullptr));detail->Release();
+            device.captured=false;device.earlyDepth.reset();
+            std::puts("GRASS_RECEIVER_PASS cutoutClearsStencil=1 lateDepthInvalidated=1 negativeControls=2");
         }
         screenOk(device.SetVertexShader(nullptr));screenOk(device.SetDepthStencilSurface(nullptr));
         drop(device.worldDepth);depth->Release();shader->Release();
@@ -251,7 +277,8 @@ int main(int argc,char** argv){
         PipelineOffTest::overrideRegistration(*device,editedLit);
         PipelineOffTest::layeredRoom(*device,editedLit,W,H);
         PipelineOffTest::layeredRoom(*device,edited,W,H,false,true,true,true);
-        PipelineOffTest::layeredRoom(*device,readShader(std::string(argv[3])+"/tower-player.bin"),W,H,true);
+        const auto grass=readShader(std::string(argv[3])+"/grass.bin");
+        PipelineOffTest::layeredRoom(*device,readShader(std::string(argv[3])+"/tower-player.bin"),W,H,true,true,true,false,&grass);
         PipelineOffTest::overrideRegistration(*device,readShader(std::string(argv[3])+"/model.bin"),true);
         PipelineOffTest::overrideRegistration(*device,readShader(std::string(argv[3])+"/rigid-model.bin"),true);
         PipelineOffTest::layeredRoom(*device,readShader(std::string(argv[3])+"/rigid-model.bin"),W,H,true,false);

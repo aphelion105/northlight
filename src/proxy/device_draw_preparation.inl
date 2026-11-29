@@ -60,17 +60,22 @@
                 const auto readState=[this](D3DRENDERSTATETYPE type){return drawRenderState(type);};
                 auto rs=[&](D3DRENDERSTATETYPE type){return NorthlightDrawPreparation::lazyState(readState,type);};
                 auto zw=rs(D3DRS_ZWRITEENABLE);auto ab=rs(D3DRS_ALPHABLENDENABLE);auto sb=rs(D3DRS_SRCBLEND);auto db=rs(D3DRS_DESTBLEND);auto cw=rs(D3DRS_COLORWRITEENABLE);
-                if(aoActorOn){aoActorDrawKnown=true;aoActorDrawSkin=classifyVs(vs).skinned;aoActorDepthWrite=zw()!=FALSE;}
+                const auto& receiver=classifyVs(vs);
+                if(aoActorOn){aoActorDrawKnown=true;aoActorDrawSkin=receiver.skinned;aoActorDepthWrite=zw()!=FALSE;}
+                // Alpha-tested detail draws own depth for their surviving blades
+                // even though their colour still uses straight alpha.
+                const bool grassCutout=(receiver.entry&kDetailDoodadTag)&&zw()&&(cw()&7)&&ab()&&
+                    drawRenderState(D3DRS_ALPHATESTENABLE)&&sb()==D3DBLEND_SRCALPHA&&db()==D3DBLEND_INVSRCALPHA&&
+                    drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD;
                 if(terrain&&!nameMask.disabled&&worldDebug==0){
                 unsigned roomLevel=0;
-                const auto& receiver=classifyVs(vs);
                 const bool modelRoomOcclusion=NorthlightUnlitReceiver::modelRoomProbeOcclusion(
                     menuScene,receiver.family,receiver.skinned,world->surfaceSettings().giPreserveRigidRoomLight!=0);
                 const bool authoredReceiver=receiver.authoredLighting&&!(receiver.entry&(kUnlitTag|kPrelitTag))&&
                     world->authoredReceiverLighting(receiver.family==3,modelRoomOcclusion?&roomLevel:nullptr);
                 if((nameMask.armed()&&drawUiHashVS)||nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks||authoredReceiver||(receiver.entry&(kUnlitTag|kPrelitTag))){
                     const bool sampledTimed=sampledDrawTimers()&&(++nameDecideCalls&7)==1;if(sampledTimed)++nameDecideTimed;
-                    CpuScope decision(sampledTimed?&cpuNameDecide:nullptr);nameMaskDecide(drawWaterVS,zw,ab,sb,db,cw,viewport);
+                    CpuScope decision(sampledTimed?&cpuNameDecide:nullptr);nameMaskDecide(drawWaterVS,grassCutout,zw,ab,sb,db,cw,viewport);
                     // The INVSRCALPHA/ONE layer also carries baked WMO vertex
                     // lighting, including on two-pass batches beside opaque ones.
                     if(((receiver.entry&(kUnlitTag|kPrelitTag))||authoredReceiver)&&zw()&&(cw()&7)&&
@@ -83,8 +88,8 @@
                     }
                     if(maskKind==1&&!nameMask.armed())maskKind=0;}
                 }
-                if(captured&&earlyDepth.earlyCaptured&&NorthlightTranslucentDepth::isUndo(drawWaterVS,zw,ab,sb,db,cw)){captured=false;if(aoActorOn)aoActorMask->resume();earlyDepth.undo();++earlyResolveUndone;++earlyResolveUndoneTotal;} /* undo: later opaque or water Z draw after the early resolve */
-                if(terrain&&!captured&&earlyDepth.armed()&&NorthlightTranslucentDepth::shouldResolve(drawWaterVS,zw,ab,sb,db,cw,[&]{return classifyVs(vs).skinned;})&&earlyDepth.attempt()){ /* 0.3.188 (2A): early depth for translucent actors, every frame, minimum state reads */
+                if(captured&&earlyDepth.earlyCaptured&&(NorthlightTranslucentDepth::isUndo(drawWaterVS,zw,ab,sb,db,cw)||(grassCutout&&worldDepthBound()))){captured=false;if(aoActorOn)aoActorMask->resume();earlyDepth.undo();++earlyResolveUndone;++earlyResolveUndoneTotal;} /* undo: a later depth owner is missing from the early resolve */
+                if(terrain&&!captured&&earlyDepth.armed()&&NorthlightTranslucentDepth::shouldResolve(drawWaterVS,zw,ab,sb,db,cw,[&]{return receiver.skinned;})&&earlyDepth.attempt()){ /* 0.3.188 (2A): early depth for translucent actors, every frame, minimum state reads */
                     ExtensionDevice::RawScope raw(*ext);
                     if(resolveDepth()){earlyDepth.success();++earlyResolves;++earlyResolveTotal;if(sampled())earlyResolveAt=censusDraws+1;}}
                 if(sampled()){const unsigned at=++censusDraws; /* 0.3.188 (task 3): read-only census before capture(vs) so no early return hides a draw; sample frames only */

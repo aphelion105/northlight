@@ -148,14 +148,14 @@ dom=impl.index('if(worldDomain){');dec=impl.index('nameMaskDecide(');cap=impl.in
 checks['prepareDrawImpl: kind reset first; decision in the world domain for terrain frames, armed, no debug view, before capture(vs)']=(
     '++drawCalls;maskKind=0;' in impl and dom<impl.index('if(terrain&&!nameMask.disabled&&worldDebug==0){')<dec<cap
     and 'if((nameMask.armed()&&drawUiHashVS)||nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks||authoredReceiver||(receiver.entry&(kUnlitTag|kPrelitTag))){' in impl
-    and 'nameMaskDecide(drawWaterVS,zw,ab,sb,db,cw,viewport);' in impl)
+    and 'nameMaskDecide(drawWaterVS,grassCutout,zw,ab,sb,db,cw,viewport);' in impl)
 dc=r[r.index('bool nameMaskReady(){'):r.index('// The bound depth buffer is the frame')]
 checks['decision: the game must not use stencil (disable once), the depth format is checked once per surface and format (logged, a surface without stencil only skips the mask), unmark needs marks, a name needs the full viewport and the world depth']=(
     'nameMask.disable("no stencil' not in r and dc.index('D3DRS_STENCILENABLE')<dc.index('nameMask.disable("the game uses stencil")')<dc.index('worldDepth!=maskFormatFor||format!=maskFormatValue')<dc.index('NAMEMASK world depth surface=%p format=%lu')<dc.index('no stencil bits: no name mask while this surface is the world depth')
-    <dc.index('(nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks)&&NorthlightTranslucentDepth::isUndo(')<dc.index('maskKind=2')<dc.index('maskKind=1'))
+    <dc.index('(nameMask.hasMarks()||unlitMarks||prelitMarks||authoredMarks)&&')<dc.index('NorthlightTranslucentDepth::isUndo(')<dc.index('maskKind=2')<dc.index('maskKind=1'))
 checks['names: the UI-hash vertex shader (tag 2) whose c3 is not the screen-space (0,0,0,1) of the boundary, never water, alpha-blended, full viewport, world depth bound']=(
     'if(water||!drawUiHashVS){' in dc and 'drawWaterVS=(entry&kWaterTag)!=0;' in r and 'drawUiHashVS=uiTextVs(vs,entry);' in r and 'if(!NorthlightNameStencil::nameBlend(ab,sb,db,cw))return;' in dc
-    and dc.index('!drawUiHashVS')<dc.index('hasMarks()||unlitMarks||prelitMarks||authoredMarks)&&NorthlightTranslucentDepth::isUndo(')<dc.index('nameBlend(ab,sb,db,cw)') # the cheapest test first: all but the names stop at the tag
+    and dc.index('!drawUiHashVS')<dc.index('hasMarks()||unlitMarks||prelitMarks||authoredMarks)&&')<dc.index('nameBlend(ab,sb,db,cw)') # the cheapest test first: all but the names stop at the tag
     and 'if(FAILED(ext->GetVertexShaderConstantF(3,c3,1))||NorthlightUiBoundary::clipWOne(c3))return;' in dc
     and dc.index('!drawUiHashVS')<dc.index('GetVertexShaderConstantF(3,c3,1)')<dc.index('viewport.Width==width&&viewport.Height==height&&worldDepthBound()'))
 checks['font mods (Lexara, TweakWoW2): a name may also be drawn with the VS the UI boundary fallback learned, only while it is armed; the boundary itself still tests tag 2 only']=(
