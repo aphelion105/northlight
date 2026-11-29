@@ -266,10 +266,50 @@ verifiers ran from isolated folders with 3.2 copied in.
     error, `hdr_ui_patch.h` redefinitions), `verify_hdr_pipeline` (stale
     source-text assert).
 
+### In game, x64 client (2026-11-29, `WowClient64.exe`, RTX 3080)
+
+The packaged x64 renderer (`7f5ae073…`) with DXVK 3.2 x64 (`d96bbb82…`).
+
+- **Log check:** `runtime=v3.2 fallback=0`, all five `BACKEND_WORK` features
+  on, NVIDIA present-wait workaround active, read-back lock with NOOVERWRITE.
+  Steady ~64 fps at 1280x720 with no resets, lost devices or long stalls.
+- **World-cache errors (not DXVK):** 223 `WORLD geometry unavailable: Invalid
+  FGS2 room diffuse`. `src/gi/world_gi.cpp` reads the version-3 room-diffuse
+  block twice (the second loop came with upstream merge `399cdf47`). Separate
+  fix.
+- **Switching to MSAA 2x in fullscreen freezes the game, on 3.2 and on 3.1.1
+  alike** (9,445 resets on 3.1.1, 7,783 on 3.2; every `Reset` returns `S_OK`,
+  no DXVK errors). The game recurses through its own reset path:
+  its device check (`WowClient64.exe+0x14c950`) resets when its pending-resize
+  flag (`+0x1000`) is set, the post-reset restore (`+0x14e340`) always calls the
+  check again, and its fullscreen `WM_SIZE` handler (`+0x1494e0`) sets the flag
+  again. DXVK re-applies the fullscreen mode on every `Reset`
+  (`Setting display mode` twice each). Not a 3.2 regression; it does not block
+  the migration.
+
+### In game, x86 client (2026-11-29, `Wow.exe`, windowed 2560x1440 @ 144 Hz)
+
+The packaged x86 renderer (`d840f4e3…`) with DXVK 3.2 x32 (`6db168cd…`).
+Logged in to a character; the device was destroyed cleanly on exit.
+
+- **Log check:** `runtime=v3.2 fallback=0`, all five `BACKEND_WORK` features
+  on, `DXVK x86 pacing defaults applied=1`, NVIDIA present-wait workaround
+  active, read-back lock with NOOVERWRITE. No resets or lost devices.
+- **DXVK log:** the 3.2 pacing string arrives as written
+  (`...;d3d9.maxFrameLatency=1;`, no `dxvk.latencySleep`), with no
+  unknown-option warnings; effective `d3d9.maxFrameLatency = 1`.
+  `presentWait`/`presentWait2` = 0, `nvLowLatency2` = 0 (3.2's Auto is off on
+  32-bit), present timing disabled. The old 3.1.1 pipeline cache was discarded
+  once, as expected.
+- The same `Invalid FGS2 room diffuse` world-cache errors as on x64 (160).
+- Not measured: this log has no frame-interval lines, so x86 pacing against
+  3.1.1 was not compared.
+
+Skipped by decision (2026-11-29): x86 frame pacing numbers against 3.1.1, and
+the in-game MSAA screenshot.
+
 Still to do:
-- **In game:** x86 frame pacing against 3.1.1, the NVIDIA covered-window stall,
-  an in-game screenshot with MSAA. These need a renderer build installed in the
-  client.
+- **In game:** the NVIDIA covered-window stall.
 - **Performance:** compare 3.1.1 and 3.2 from the same view, against baseline
   `ccfb55ee`.
 - **HDR on an HDR display:** the HDR engine-name, present and lifecycle cases.
