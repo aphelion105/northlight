@@ -698,6 +698,7 @@ test_world_emitter_index.py
 test_world_environment.py
 test_world_fixture_emission.py
 test_world_fog_field.py
+test_world_gi.py
 test_world_light_placements.py
 test_world_lighting_capture.py
 test_world_lighting_gi_gpu.py
