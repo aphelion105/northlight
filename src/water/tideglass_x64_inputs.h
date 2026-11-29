@@ -1,5 +1,6 @@
 #pragma once
 #include "host_liquid.h"
+#include "frame/reflection_object.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -28,6 +29,13 @@ inline WaterHostLiquidKind liquidKind(int bank){
 struct Ship {
     std::uintptr_t identity=0;
     float position[3]={},speed=0;
+    // Its pose, when the client's transport layout is verified (display is then nonzero):
+    // GUID, GameObject display, route time and world matrix with scale (row vectors).
+    std::uint64_t guid=0;
+    std::uint32_t display=0,routeTime=0;
+    float transform[16]={};
+    // Known to the object manager, so on the current map whether or not the client moves it.
+    bool known=false;
 };
 struct Material {
     std::uintptr_t texture=0;
@@ -45,6 +53,9 @@ struct Inputs {
     std::array<Ship,16> ships{};
     std::array<Material,256> materials{};
     unsigned shipCount=0,materialCount=0;
+    // Layout groups found (1 liquid, 2 materials, 4 ships, 8 poses, 32 type 11 transports, 64 object manager)
+    // and the transports the last object table walk kept.
+    unsigned layout=0,knownTransports=0;
     Material material(std::uintptr_t texture)const{
         Material found{};
         for(unsigned i=0;i<materialCount;++i){
@@ -128,6 +139,49 @@ public:
             if(track.seen==now&&track.ship.speed>=speedThreshold)emit(track,true);
         for(const auto& track:tracks)
             if(track.seen!=now||track.ship.speed<speedThreshold)emit(track,false);
+    }
+};
+
+// The client advances a transport's route time and pose only while its route is on the
+// current map. A ship whose route time moved within the last second is here; one sighting
+// cannot tell a moving route from a held one. A ship the object manager knows is here without that proof.
+class Transports {
+    struct Route {std::uint64_t guid=0;std::uint32_t time=0;unsigned moved=0,seen=0;bool changed=false;};
+    std::array<Route,16> routes{};
+public:
+    struct Stats {unsigned posed=0,tracked=0,moving=0,inRange=0;float nearest=-1;std::uint32_t display=0;} stats;
+    void reset(){routes={};stats={};}
+    void sample(const Inputs& inputs,unsigned now,WaterHostWorldFrame& frame){
+        frame.reflectionObjectCount=0;
+        stats={};
+        for(auto& route:routes)if(route.guid&&now-route.seen>4000)route={};
+        for(unsigned i=0;i<inputs.shipCount;++i){
+            const auto& ship=inputs.ships[i];
+            if(!ship.guid||!ship.display)continue;
+            ++stats.posed;
+            const float dx=ship.transform[12]-frame.values.cameraPosition[0],dy=ship.transform[13]-frame.values.cameraPosition[1];
+            const float distance=std::sqrt(dx*dx+dy*dy);
+            if(stats.nearest<0||distance<stats.nearest){stats.nearest=distance;stats.display=ship.display;}
+            if(!ship.known){
+                auto route=std::find_if(routes.begin(),routes.end(),[&](const Route& r){return r.guid==ship.guid;});
+                if(route==routes.end()){
+                    route=std::find_if(routes.begin(),routes.end(),[](const Route& r){return !r.guid;});
+                    if(route!=routes.end())*route={ship.guid,ship.routeTime,0,now,false};
+                    continue;
+                }
+                route->seen=now;
+                ++stats.tracked;
+                if(route->time!=ship.routeTime){route->time=ship.routeTime;route->moved=now;route->changed=true;}
+                if(!route->changed||now-route->moved>=1000)continue;
+            }
+            ++stats.moving;
+            if(distance>kReflectionObjectRange)continue;
+            ++stats.inRange;
+            if(frame.reflectionObjectCount==kWaterHostMaxReflectionObjects)continue;
+            auto& object=frame.reflectionObjects[frame.reflectionObjectCount++];
+            object.identity=ship.guid;object.display=ship.display;
+            std::copy_n(ship.transform,16,object.transform);
+        }
     }
 };
 }

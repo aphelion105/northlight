@@ -12,7 +12,13 @@ calling thread. On AMD64, the adapter locates the client layout from code
 signatures before reading the camera's liquid type and depth, the transport list,
 and the texture identities of native magma and slime. The device owner uses
 the captured positions to update wake trails and supplies the frame data
-to Tideglass. Both architectures share the water distance and coverage mask
+to Tideglass, with the display and world pose of each nearby transport on
+the current map for owned-world reflections. Both moving ship types are read:
+map-object transports and GO type 11 transports, which some servers use for
+harbour ships. Each type part's Move is checked before its pose is used.
+Transports the server moves have no client route and never join the transport
+list, so every 500 ms the object manager's hash table (in the main thread's TLS
+block) is walked for the owners nearest the camera. Both architectures share the water distance and coverage mask
 and lend the resolved depth to Tideglass.
 Liquid shading runs on the legacy scene before the effects copy. The core
 resolves multisampled colour into its snapshot textures and keeps the game's

@@ -180,10 +180,10 @@
     "src/frame/reflection_object.h": "b964160a2bd33622cfd25d82e9fa36309a97e62806d2c16adf869dcefaf5c239",
     "src/frame/surface_environment.h": "4dbc9dd7e3113f161d6511cc61fd07d7521d34a2c806e918eef5611851140192",
     "src/frame_values.h": "6778eddd230d8a562ae8afa36e2764a5e7b90cd2af65f91fdcdf1c15b78c997e",
-    "src/host_api.cpp": "e4c46d8d111a3eb1e4bfd19d34c4cf10e0fb0e6a681a474732b19200312157f9",
-    "src/host_api.h": "f92970a30ee43dba5f08b569631904ec4e160c70fea23553f1cfd8e0d19c12c9",
+    "src/host_api.cpp": "10fa15fa5859e3087805c00026619a8f42f669447d266b47594d6a17a4707b8e",
+    "src/host_api.h": "73cd968788674ae1e1c9a6ad0604dfe418a1db6a3d6bba37b7e10cdb831335c1",
     "src/host_capture.h": "71a236c0d1122fcb574ca4e8ca0b9e5c665499f650a0340f346f6a94ef6a7948",
-    "src/host_client.h": "9a033a44e020ce608669ca0f28e7684a15068bf42a8827910457a8da509fbed5",
+    "src/host_client.h": "2e73ba433a57903995f99b21c465c30cdc852483b25f95e2e384d3aa0117127d",
     "src/host_diagnostics.h": "7886133942f9b9506614a5d2e5ffccc6d45468cee802948c637c50110e6282ef",
     "src/host_environment.h": "7db95c45f58fac64faf848c6c912874e73086eb7ec9cdb0a20abd6b5c7cff365",
     "src/host_liquid.h": "3f9acd1820882da6df225414c93fc12f556ae2b4324b38a38081b54313bcf654",
@@ -277,7 +277,8 @@
   "northlight_changes": [
     "Accept optional world metadata through copy_frame for source-validated AMD64 frames.",
     "Expire optional scenery-pose requests independently of present profiling.",
-    "Keep indoor WMO groups with a wide outdoor portal, such as cave interiors, in distant reflections."
+    "Keep indoor WMO groups with a wide outdoor portal, such as cave interiors, in distant reflections.",
+    "Accept optional transport reflection objects through copy_frame for AMD64 hosts."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {

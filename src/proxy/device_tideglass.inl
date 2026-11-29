@@ -8,6 +8,7 @@
     unsigned directTideglassFrame=~0u;
     NorthlightTideglassX64::Inputs directTideglass;
     NorthlightTideglassX64::Wakes tideglassWakes;
+    NorthlightTideglassX64::Transports tideglassTransports;
     const NorthlightTideglassX64::Inputs& tideglassInputs(){
         if(streamStats){
             static const NorthlightTideglassX64::Inputs empty;
@@ -28,6 +29,16 @@
         if(tideglassSpecialLogged&bit)return;
         tideglassSpecialLogged|=bit;
         logf("TIDEGLASS x64 %s frame=%u hdr=%u stream=%u",feature,frame,unsigned(hdr.active),unsigned(streamStats!=nullptr));
+    }
+    unsigned tideglassTransportLogs=0,tideglassTransportLogged=0;
+    // Where transports drop out before reaching the core: every 5 s while either source has transports, else every minute.
+    void reportTideglassTransports(const NorthlightTideglassX64::Inputs& inputs,unsigned now,const WaterHostWorldFrame& frame){
+        if(tideglassTransportLogs&&(tideglassTransportLogs>=240||now-tideglassTransportLogged<(inputs.shipCount?5000u:60000u)))return;
+        ++tideglassTransportLogs;tideglassTransportLogged=now;
+        const auto& stats=tideglassTransports.stats;
+        logf("TIDEGLASS x64 transports layout=0x%x ships=%u known=%u posed=%u tracked=%u moving=%u in_range=%u emitted=%u nearest=%.0f display=%u",
+             inputs.layout,inputs.shipCount,inputs.knownTransports,stats.posed,stats.tracked,stats.moving,stats.inRange,
+             frame.reflectionObjectCount,double(stats.nearest),stats.display);
     }
     void reportTideglassSurface(){
         if(tideglassSurfaceLogged)return;
@@ -60,6 +71,7 @@
 #ifdef _WIN64
         directTideglassFrame=~0u;
         tideglassWakes.reset();
+        tideglassTransports.reset();
 #endif
     }
     IDirect3DTexture9* tideglassCoverage(IDirect3DTexture9* mask){
@@ -133,7 +145,10 @@
                 values.cameraWaterHeightKnown=1;
                 values.cameraWaterHeight=values.cameraPosition[2]+inputs.depth;
             }
-            tideglassWakes.sample(inputs,GetTickCount(),values);
+            const unsigned now=GetTickCount();
+            tideglassWakes.sample(inputs,now,values);
+            tideglassTransports.sample(inputs,now,inputsFrame);
+            reportTideglassTransports(inputs,now,inputsFrame);
             if(inputs.mapId>=0){
                 inputsFrame.mapId=inputs.mapId;
                 inputsFrame.zoneId=inputs.zoneId;
@@ -153,6 +168,7 @@
             if(!cooperativeWater.Begin(ext,waterFrame))return;
 #ifdef _WIN64
             if(values.boatCount)reportTideglassFeature(1,"wake tracks accepted");
+            if(inputsFrame.reflectionObjectCount)reportTideglassFeature(16,"transport reflections supplied");
 #endif
         }
         if(!liquid||!cooperativeWater.Current()||cooperativeWater.Liquid())return;

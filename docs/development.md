@@ -586,7 +586,7 @@ Copy `d3d9.dll`, `northlight-assets.bin` and `water-core.dll` from `out/x64-prox
 beside `WowClient64.exe`. Set `Enable=1` in the `[WaterIntegration]` section of
 `water-host.ini` and select the client's D3D9 backend. When its code signatures
 match the loaded AMD64 client, the adapter also supplies submerged-camera state,
-moving ship samples, and the native textures used to identify indoor slime and magma.
+moving ship samples and poses, and the native textures used to identify indoor slime and magma.
 
 Build and verify the Windows x64 release ZIP from the combo output:
 

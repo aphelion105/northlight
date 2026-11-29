@@ -88,4 +88,44 @@ int main(){
     inputs.shipCount=0;
     assert(sample(57000).boatCount==1);
     assert(sample(57001).boatCount==0);
+
+    // Transport reflections: only ships whose route time just moved, near the camera, with a verified pose.
+    inputs={};
+    inputs.shipCount=2;
+    auto& close=inputs.ships[0];
+    auto& distant=inputs.ships[1];
+    const float pose[16]={2,0,0,0, 0,2,0,0, 0,0,2,0, 1000,0,0,1};
+    close.guid=0x1fc0000000000001;close.display=7087;close.routeTime=100;std::copy_n(pose,16,close.transform);
+    distant=close;distant.guid=0x1fc0000000000002;distant.transform[12]=2000;
+    Transports transports;
+    auto objects=[&](unsigned now){
+        WaterHostWorldFrame frame{};
+        frame.reflectionObjectCount=9;
+        transports.sample(inputs,now,frame);
+        return frame;
+    };
+    assert(objects(1000).reflectionObjectCount==0);
+    assert(objects(1100).reflectionObjectCount==0);
+    close.routeTime=distant.routeTime=200;
+    auto frame=objects(1200);
+    assert(frame.reflectionObjectCount==1&&frame.reflectionObjects[0].identity==close.guid&&
+           frame.reflectionObjects[0].display==7087&&frame.reflectionObjects[0].transform[0]==2&&
+           frame.reflectionObjects[0].transform[12]==1000);
+    assert(objects(2199).reflectionObjectCount==1);
+    assert(objects(2200).reflectionObjectCount==0);
+    close.display=0;close.routeTime=300;
+    assert(objects(2300).reflectionObjectCount==0);
+    close.display=7087;close.routeTime=400;
+    assert(objects(2400).reflectionObjectCount==1);
+    inputs.shipCount=0;
+    objects(6500);
+    inputs.shipCount=1;close.routeTime=500;
+    assert(objects(6600).reflectionObjectCount==0);
+    // A ship the object manager knows (the server may move it) needs no route time change, only the range.
+    close.known=distant.known=true;inputs.shipCount=2;
+    frame=objects(6700);
+    assert(frame.reflectionObjectCount==1&&frame.reflectionObjects[0].identity==close.guid);
+    assert(objects(60000).reflectionObjectCount==1);
+    close.display=0;
+    assert(objects(60100).reflectionObjectCount==0);
 }
