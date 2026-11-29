@@ -11,6 +11,7 @@ using namespace NorthlightBackendLoader;
 template<size_t N> static std::string lit(const char (&s)[N]){return std::string(s,N-1);}
 static std::vector<unsigned char> bytes(const std::string& s){return {s.begin(),s.end()};}
 static const std::string DXVK31=lit("MZ...DXVK: \0v3.1.1\0Build: \0x86\0...DXVK_CONFIG\0");
+static const std::string DXVK32=lit("MZ...DXVK: \0v3.2\0Build: \0x86\0...DXVK_CONFIG\0");
 static const std::string DXVK27=lit("MZ...DXVK: \0v2.7.1\0Build: \0x86\0...DXVK_CONFIG\0DXVK_CONFIG_FILE\0");
 static const std::string DXVK110=lit("MZ..DXVK: \0\0\0v1.10.3-20230507-async (macOS)\0..DXVK_CONFIG_FILE\0");
 static const std::string OURS=lit("MZ..Northlight renderer 0.3.147; backend=%s DXVK_CONFIG\0");
@@ -48,6 +49,8 @@ static void inspection(){
     assert(a.read&&a.dxvk&&a.dxvkVersion=="v2.7.1"&&a.dxvkConfigEnv&&!a.ours);
     auto a3=inspect((const unsigned char*)DXVK31.data(),DXVK31.size());
     assert(a3.read&&a3.dxvk&&a3.dxvkVersion=="v3.1.1"&&a3.dxvkConfigEnv&&!a3.ours);
+    auto a32=inspect((const unsigned char*)DXVK32.data(),DXVK32.size());
+    assert(a32.read&&a32.dxvk&&a32.dxvkVersion=="v3.2"&&a32.dxvkConfigEnv&&!a32.ours);
     auto b=inspect((const unsigned char*)DXVK110.data(),DXVK110.size());
     assert(b.dxvk&&b.dxvkVersion=="v1.10.3-20230507-async (macOS)"&&!b.dxvkConfigEnv);
     auto c=inspect((const unsigned char*)OURS.data(),OURS.size());assert(c.ours&&!c.dxvk&&!c.dxvkConfigEnv);
@@ -139,6 +142,12 @@ static void compatibilityReload(){
     assert(config("",true,true).size()<260);
     assert(latency.substr(latency.size()-overrides.size())==overrides);
     assert(config(latency,false,true)==latency&&initial.find("d3d9.maxFrameLatency")==std::string::npos);
+    // DXVK 3.2: the same defaults without the removed latency-sleep keys.
+    const auto latency32=config(overrides,false,true,false);
+    assert(latency32.find("dxvk.enableGraphicsPipelineLibrary=True;d3d9.maxFrameLatency=1;")!=std::string::npos);
+    assert(latency32.find("latencySleep")==std::string::npos&&latency32.find("LowLatency2")==std::string::npos);
+    assert(latency32.substr(latency32.size()-overrides.size())==overrides);
+    assert(config(latency32,false,true,false)==latency32&&config("",true,true,false).size()<260);
     const std::string longOverrides(80,' ');
     assert(config(longOverrides,true,true)==config(longOverrides,true));
 }

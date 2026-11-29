@@ -104,7 +104,7 @@ Every effect below is on by default and is drawn on top of the game's own frame.
   floating names drawn with the mod's shaders (Lexara, TweakWoW2), so they keep their colour too.
 - **Platforms and install.** macOS with WoWSilicon (preloaded as `mods/d3d9.dll`), Linux with Wine or Proton
   (the Windows payload; see [Install on Linux](#install-on-linux-wine-or-proton)) and Windows (a
-  game-folder `d3d9.dll` on the bundled DXVK 3.1.1, with DXVK 2.7.1 as the `dxvk2` alternative backend for AMD RX 5000/6000 and
+  game-folder `d3d9.dll` on the bundled DXVK 3.2, with DXVK 2.7.1 as the `dxvk2` alternative backend for AMD RX 5000/6000 and
   older drivers (`Install.cmd --backend dxvk2`; on a driver DXVK 3 does not support, install with `--backend dxvk2`, Northlight never switches by itself; a reinstall without `--backend` keeps `dxvk2` or `native`), the system D3D9, or an existing `d3d9.dll`). The
   installer never writes `wow.exe`. It builds the world cache (terrain, models, lamps and fog
   regions) and the lighting art layer from your own client on your machine, about 10-40 minutes and
@@ -135,7 +135,7 @@ transaction. Add `--dry-run` to preview. The Windows package template is in
 
 The Linux package (`Northlight-<version>-Linux.zip`) is for players who run the game under Wine or
 Proton (Lutris, Bottles, Steam or plain Wine). **It has not been tested in game yet**; reports are welcome.
-The game gets the Windows payload (the game-folder `d3d9.dll` and the bundled DXVK 3.1.1 and 2.7.1 in
+The game gets the Windows payload (the game-folder `d3d9.dll` and the bundled DXVK 3.2 and 2.7.1 in
 `renderer-backends/`), while the installer, the world cache and the art layer run natively on x86_64 Linux
 (glibc 2.17 or newer) with the package's own Python (python-build-standalone) and StormLib (`libstorm.so`).
 
@@ -159,7 +159,7 @@ Then make Wine load the game-folder `d3d9.dll` once, with the override `d3d9=n,b
 Northlight loads its own DXVK from `renderer-backends/`, so the DXVK option of Lutris, Bottles, Proton or
 the prefix does not matter. Leave it as it is, and do not copy a DXVK `d3d9.dll` into the game folder.
 
-On native Windows with bundled DXVK 3.1.1 and an NVIDIA adapter, Northlight disables Vulkan present-wait features to avoid a driver wait that can stall the client when its window is obscured. This can affect frame pacing. Set `[Renderer] DxvkPresentWaitWorkaround=0` in `northlight-renderer.ini` to restore the driver's present-wait path.
+On native Windows with bundled DXVK 3.2 and an NVIDIA adapter, Northlight disables Vulkan present-wait features to avoid a driver wait that can stall the client when its window is obscured. This can affect frame pacing. Set `[Renderer] DxvkPresentWaitWorkaround=0` in `northlight-renderer.ini` to restore the driver's present-wait path.
 WineD3D modes (`PROTON_USE_WINED3D=1`) bypass Northlight. 32-bit (lib32/i386) Vulkan drivers are needed,
 as for any DXVK game. Because Linux names are case-sensitive and Wine's are not, the installer stops
 when the game folder already has a case variant of a name it writes (for example `D3D9.dll`). The player

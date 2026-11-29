@@ -67,7 +67,7 @@ int main(){
  const Case cases[]={{"",false,false,false},{"garbage",false,false,false},
  {"v1.10.2",false,false,false},{"v1.10.3",false,true,true},
  {"v2.7.0",false,false,false},{"v2.7.1",true,true,true},
- {"v3.1.1",true,true,true},{"v3.2.0",true,true,false}};
+ {"v3.1.1",true,true,true},{"v3.2",true,true,true},{"v3.2.0",true,true,false},{"v3.3",true,true,false}};
  unsigned count=0;
  for(const auto& c:cases)for(unsigned mask=0;mask<8;++mask)for(unsigned kind=0;kind<4;++kind)for(bool lock:{false,true}){
   const bool module=mask&1,fallback=mask&2,dxvk=mask&4,loaded=module&&!fallback&&dxvk;
@@ -77,7 +77,7 @@ int main(){
   Device d;d.selectedBackend=NorthlightBackend::Kind(kind);d.setup();const auto hr=d.warmPointPipelinesAtDeviceInit();
   assert(d.state.hdr==(loaded&&c.hdr));assert(d.state.warms==unsigned(loaded&&c.warm));
   assert(hr==(loaded&&c.warm?42:S_OK));assert(materialCacheAsyncReadback==(loaded&&c.readback));
-  const bool expanded=loaded&&std::string(c.version)=="v3.1.1";
+  const bool expanded=loaded&&(std::string(c.version)=="v3.1.1"||std::string(c.version)=="v3.2");
   assert(backendHdrExpandedMaterial==expanded);
   assert(backendTemporalZeroWeight==expanded&&d.state.zeroWeight==expanded);
   for(float expansion:{0.f,.5f,2.f})assert(material(expansion)==(expansion==0||expanded));

@@ -14,7 +14,7 @@ Northlight-<v>-<macOS|Windows|Linux>.zip holds one folder of the same name:
                 (scripts/build_stormlib.py; the bytes must equal the pin)
   payload/      d3d9.dll (the renderer), the profile .ini files, northlight-quality.ini (the
                 player's own is kept; only settings it lacks are appended, commented out); Windows and Linux (the game
-                runs under Wine there, so the payload is the Windows one): DXVK 3.1.1 as renderer-backends/dxvk/dxvk_d3d9.dll
+                runs under Wine there, so the payload is the Windows one): DXVK 3.2 as renderer-backends/dxvk/dxvk_d3d9.dll
                 and DXVK 2.7.1 (the alternative backend dxvk2) as renderer-backends/dxvk2/dxvk2_d3d9.dll
   variants/     the prebuilt cache manifests the installer matches (from --variant-manifest)
   LICENSES/     third-party licences; macOS and Linux also python-third-party/ (the libraries linked into their Python)

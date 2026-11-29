@@ -29,6 +29,7 @@ inline constexpr DWORD FreshBufferLock=NoOverwriteFreshBuffers?DWORD(D3DLOCK_NOO
 /* 0.3.192 (DXVK3): the Lock flags of our READONLY read-backs of game buffers (draw_snapshot.h,
    geometry_capture.h, terrain_capture_bounds.h).
    DXVK 3.1.1 LockBuffer (d3d9_device.cpp:5493) strips D3DLOCK_READONLY for every non-MANAGED pool.
+   (DXVK 3.2: LockBuffer, UnlockBuffer, FlushBuffer and WaitForResource are byte-identical; LockBuffer starts at :5443.)
    A DYNAMIC (direct-mapped) buffer then has skipWait=false (:5564): every read-back waits through
    WaitForResource (CS sync, flush, GPU wait). NOOVERWRITE survives for the DEFAULT pool and forces
    skipWait, which removes the wait. Whatever the flags, 3.1.1 still marks the locked range dirty and sets

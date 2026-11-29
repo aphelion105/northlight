@@ -304,7 +304,7 @@
             world->setUnlitMask(unlitMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr); /* 0.3.212 (task 32) */
             world->setRainMask(rainMaskTex); /* 0.3.202 (rain): RainMask for this frame's composite only (resolved and scrubbed at the top of renderEffects) */
             // Expanded HDR can omit the FP16 world/material intermediate on
-            // verified DXVK 3.1.1. DXVK 2 regresses with MSAA; retain its guard.
+            // verified DXVK 3.1.1 and 3.2. DXVK 2 regresses with MSAA; retain its guard.
             const bool hdrMaterialCombine=hdrFrameSettings.legacyExpansion==0||backendHdrExpandedMaterial;
             // This is the terminal world pass inside saved. Fallback and later
             // celestial/mask passes bind their own state; saved restores the game.

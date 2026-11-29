@@ -30,7 +30,7 @@ REQUIREMENTS
 - Vulkan for 32-bit programs: WoW 3.3.5a is a 32-bit game, so the 32-bit
   (lib32 / i386) Mesa or NVIDIA Vulkan driver must be installed, as for any
   DXVK game. Lutris, Bottles and Steam usually ask for it already.
-- The default DXVK 3.1.1 asks for Vulkan 1.3 and extra device features; on an
+- The default DXVK 3.2 asks for Vulkan 1.3 and extra device features; on an
   older driver or GPU use --backend dxvk2 (DXVK 2.7.1).
 - Unicode game folder paths are supported, including Cyrillic. Keep a short
   path (the game sees it as C:\... inside a Wine prefix or Z:\... elsewhere,
@@ -147,13 +147,13 @@ implementation from elsewhere.
   or ReShade), it is moved to renderer-backends/legacy/legacy_d3d9.dll; the
   uninstaller puts it back.
 The backend is chosen in northlight-renderer.ini: Backend=dxvk.
-- dxvk:   renderer-backends/dxvk/dxvk_d3d9.dll (the package's DXVK 3.1.1, the default)
+- dxvk:   renderer-backends/dxvk/dxvk_d3d9.dll (the package's DXVK 3.2, the default)
 - dxvk2:  renderer-backends/dxvk2/dxvk2_d3d9.dll (DXVK 2.7.1; bash install.sh --backend dxvk2)
 - native: the prefix's System32 d3d9.dll. Under Wine this works only when the launcher put DXVK
           there (Proton, or Lutris/Bottles with DXVK on); with d3d9=n,b Wine's own builtin d3d9
           cannot be loaded this way. Untested; prefer dxvk or dxvk2.
 - legacy: renderer-backends/legacy/legacy_d3d9.dll (the game folder's earlier d3d9.dll)
-If the game closes at start with DXVK 3.1.1, look at Wow_d3d9.log in the game
+If the game closes at start with DXVK 3.2, look at Wow_d3d9.log in the game
 folder ("Failed to initialize DXVK", "Device does not support required
 feature") and install with --backend dxvk2. Northlight does not switch backends
 by itself. A reinstall without --backend keeps an installed dxvk2 or native
@@ -184,8 +184,8 @@ d3d9=n,b override afterwards if nothing else needs it.
 SOURCES AND LICENSES
 LICENSES folder: Python (PSF) and the libraries linked into it
 (LICENSES/python-third-party), StormLib (MIT) and the zlib, bzip2,
-LibTomCrypt/LibTomMath and LZMA SDK that come with it, DXVK 3.1.1 and 2.7.1 (zlib license).
+LibTomCrypt/LibTomMath and LZMA SDK that come with it, DXVK 3.2 and 2.7.1 (zlib license).
 Python: python-build-standalone, https://github.com/astral-sh/python-build-standalone
-DXVK 3.1.1: https://github.com/doitsujin/dxvk/releases/tag/v3.1.1
+DXVK 3.2: https://github.com/doitsujin/dxvk/releases/tag/v3.2
 DXVK 2.7.1: https://github.com/doitsujin/dxvk/releases/tag/v2.7.1
 BUILD-INFO.json lists the versions and checksums of every part of the package.

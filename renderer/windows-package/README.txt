@@ -22,7 +22,7 @@ DOWNLOADS
 
 REQUIREMENTS
 - 64-bit Windows 10 or 11 and a WoW 3.3.5a (12340) client.
-- A graphics driver with Vulkan for x86 programs. The default DXVK 3.1.1
+- A graphics driver with Vulkan for x86 programs. The default DXVK 3.2
   still asks for Vulkan 1.3 but also needs extra device features (for example
   maintenance6, 8/16-bit storage and scalarBlockLayout), so an old driver or
   GPU (some AMD Polaris/Vega and Intel Gen9 graphics) may not be supported.
@@ -107,13 +107,13 @@ the actual Direct3D 9 implementation from elsewhere.
   reshade-shaders, enbseries.ini) stay in the game folder.
 
 The backend is chosen in northlight-renderer.ini: Backend=dxvk.
-- dxvk:   renderer-backends\dxvk\dxvk_d3d9.dll (the package's DXVK 3.1.1, the default)
+- dxvk:   renderer-backends\dxvk\dxvk_d3d9.dll (the package's DXVK 3.2, the default)
 - dxvk2:  renderer-backends\dxvk2\dxvk2_d3d9.dll (DXVK 2.7.1; for AMD RX 5000/6000 and
           for drivers DXVK 3 does not support: Install.cmd --backend dxvk2 or
           Backend=dxvk2 in northlight-renderer.ini)
 - native: Windows' own System32\d3d9.dll
 - legacy: renderer-backends\legacy\legacy_d3d9.dll (the game folder's earlier d3d9.dll)
-On a driver DXVK 3.1.1 does not support, DXVK usually throws an error while
+On a driver DXVK 3.2 does not support, DXVK usually throws an error while
 the game starts, and the game closes (DXVK's own log, Wow_d3d9.log in the
 game folder, says "Failed to initialize DXVK" or "Device does not support
 required feature"). Northlight does not switch backends by itself: choose
@@ -334,11 +334,11 @@ to see which allocations of the old device survive.
 1. Check the start of the new run's northlight-renderer.log file:
    Northlight renderer <version>; d3d9.dll proxy ... backend=dxvk ... loaded=1 error=0
    The backend path must point to renderer-backends\dxvk\dxvk_d3d9.dll.
-   The BACKEND selected=... runtime=v3.1.1 line (v2.7.1 with dxvk2) gives the loaded DXVK version and
+   The BACKEND selected=... runtime=v3.2 line (v2.7.1 with dxvk2) gives the loaded DXVK version and
    the HOST line the path of the wow.exe used.
    The Backend capabilities line is expected to show INTZ=1 RESZ=1 floatRT=1 SM3=1.
    The BACKEND selected=... runtime=... line tells which DXVK is in use
-   (v3.1.1 or v2.7.1).
+   (v3.2 or v2.7.1).
    The first launches compile shaders (cached under %LOCALAPPDATA%), so they
    stutter more. To locate a GPU hang, start the game with the environment
    variable DXVK_DEBUG=hang set and send the log.
@@ -384,8 +384,8 @@ These limits do not change Northlight's Total local lights, shadow budget or GI.
 
 SOURCES AND LICENSES
 LICENSES folder: Python (PSF), StormLib (MIT) and the zlib, bzip2,
-LibTomCrypt/LibTomMath and LZMA SDK that come with it, DXVK 3.1.1 and 2.7.1 (zlib license).
-DXVK 3.1.1: https://github.com/doitsujin/dxvk/releases/tag/v3.1.1
+LibTomCrypt/LibTomMath and LZMA SDK that come with it, DXVK 3.2 and 2.7.1 (zlib license).
+DXVK 3.2: https://github.com/doitsujin/dxvk/releases/tag/v3.2
 DXVK 2.7.1: https://github.com/doitsujin/dxvk/releases/tag/v2.7.1
 St0ny More Lights native thunks: MIT, LICENSES/St0ny-More-Lights.txt.
 BUILD-INFO.json lists the versions and checksums of every part of the package.
