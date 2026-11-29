@@ -17,7 +17,7 @@ namespace NorthlightRegionalShadow { struct Table; }
 namespace NorthlightNativeClient {
 enum class GraphicsApi { GameSetting, Vulkan, D3D9Ex, D3D9 };
 GraphicsApi preferredGraphicsApi() noexcept;
-bool extendedDrawDistance() noexcept;
+unsigned drawDistanceYards() noexcept;
 bool d3d9TideglassDaylight() noexcept;
 bool d3d9OutlandPlanetScale() noexcept;
 bool isAuthoredSkyboxMaterial(const char* texture,unsigned triangles) noexcept;

@@ -66,7 +66,7 @@ const std::map<std::string,const char*> Labels={
     {"CelestialStyle","Sky style"},
     {"CelestialEffects","Enhanced sun, moon & sky"},{"SkyCloudCoverage","Sky cloud cover (%)"},{"Godrays","Sun & moon godrays"},
     {"TreeCanopy","Canopy directional lighting"},{"TreeCrown","Crown backlighting"},
-    {"NativeFarClipOverride","Draw distance up to 10,000"},
+    {"NativeFarClipOverride","Draw distance (yards)"},
     {"NativeLightStay","Keep off-screen lights"},
     {"NativeMoreLights","Expand native light slots"},{"NativeModelLightLimit","Lights per model / building"},{"NativeTerrainLightLimit","Lights per terrain chunk"},
     {"RainRivulets","Merge drops into rivulets"},{"SnowFrost","Frost at screen edges"},{"SnowFrostStrength","Frost strength (%)"},
@@ -166,7 +166,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"HDRBloomStrength",{"Bloom reads unclipped HDR radiance. Setting 0 removes its halo while preserving the source's brightness."}},
     {"Backend",{"Which Direct3D 9 implementation the renderer runs on. Takes effect after a game restart."}},
     {"NativeGraphicsApi",{"Selects the game's built-in graphics backend after restart. Launch arguments override this setting."}},
-    {"NativeFarClipOverride",{"Sets the world's far clip to 10,000 yards. Off uses the game's view-distance setting. Increasing draw distance can increase terrain streaming and rendering work."}},
+    {"NativeFarClipOverride",{"Choose Game default or set the world draw distance in 250-yard steps up to 10,000 yards. Increasing draw distance can increase terrain streaming and rendering work."}},
     {"NativeLightStay",{"Keeps nearby torch and lamp lighting when their models leave the view. Takes effect after a game restart."}},
     {"NativeMoreLights",{"Raises supported native shaders to eight point-light slots. Takes effect after a game restart."}},
     {"NativeModelLightLimit",{"Maximum native point lights affecting each model or building. Applies live. Separate from Northlight's total light and shadow budgets."}},
@@ -927,7 +927,13 @@ struct SettingsPanel::State {
         }
         if(integral(f)){
             int v=held!=live.end()?int(std::lround(held->second[0])):int(std::lround(number(value,lo)));
-            if(ImGui::SliderInt("##value",&v,int(lo),int(hi),"%d",ImGuiSliderFlags_AlwaysClamp))live[id]={float(v),0,0};
+            if(f.key==NorthlightSettings::NativeFarClipOverride){
+                const int step=NorthlightSettings::DrawDistanceStep;
+                int stop=v/step;
+                const auto label=stop?std::to_string(stop*step)+" yd":"Game default";
+                if(ImGui::SliderInt("##value",&stop,0,int(hi)/step,label.c_str(),ImGuiSliderFlags_NoInput))
+                    live[id]={float(stop*step),0,0};
+            }else if(ImGui::SliderInt("##value",&v,int(lo),int(hi),"%d",ImGuiSliderFlags_AlwaysClamp))live[id]={float(v),0,0};
         }else{
             float v=held!=live.end()?held->second[0]:float(number(value,lo));char format[16];std::snprintf(format,sizeof format,"%%.%df",decimals(f));
             if(ImGui::SliderFloat("##value",&v,lo,hi,format,ImGuiSliderFlags_AlwaysClamp))live[id]={v,0,0};
