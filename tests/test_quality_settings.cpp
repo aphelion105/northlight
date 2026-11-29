@@ -22,6 +22,10 @@ static void skyCloudCoverageAliases(){
     std::vector<std::string> problems;
     assert(parse("[Quality]\nMoonCloudCoverage=72\n",nullptr,problems).skyCloudCoverage==72);
     assert(parse("[Quality]\nSkyCloudCoverage=30\nMoonCloudCoverage=72\n",nullptr,problems).skyCloudCoverage==30);
+    const auto defaults=parse("[Quality]\nSkyCloudCoverage=30\n");
+    assert(defaults.skyClouds==0&&defaults.skyCloudCoverage==30);
+    const auto visible=parse("[Quality]\nSkyClouds=1\n");
+    assert(visible.skyClouds==1&&visible.skyCloudCoverage==32);
     assert(problems.empty());
 }
 /* Verbatim 0.3.136 code paths, for defaults-equal-today comparisons. */

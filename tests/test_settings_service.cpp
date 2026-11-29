@@ -310,7 +310,7 @@ int main(int argc,char** argv){
             assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
             const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
                 expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&
-                expected.key!="SkyCloudCoverage";
+                expected.key!="SkyClouds"&&expected.key!="SkyCloudCoverage";
             if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
             assert(found->available==supported);
         }

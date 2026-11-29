@@ -64,7 +64,7 @@ const std::map<std::string,const char*> Labels={
     {"Underwater","Underwater effects"},{"UnderwaterVisibility","Visibility (yards)"},{"UnderwaterScenery","Underwater scenery"},{"UnderwaterDaylight","Daylight lighting underwater"},
     {"Slime","Slime surface"},{"Lava","Magma and fel magma surfaces"},
     {"CelestialStyle","Sky style"},
-    {"CelestialEffects","Enhanced sun, moon & sky"},{"SkyCloudCoverage","Sky cloud cover (%)"},{"Godrays","Sun & moon godrays"},
+    {"CelestialEffects","Enhanced sun, moon & sky"},{"SkyClouds","Show procedural sky clouds"},{"SkyCloudCoverage","Sky cloud cover (%)"},{"Godrays","Sun & moon godrays"},
     {"TreeCanopy","Canopy directional lighting"},{"TreeCrown","Crown backlighting"},
     {"NativeFarClipOverride","Draw distance (yards)"},
     {"NativeLightStay","Keep off-screen lights"},
@@ -118,6 +118,7 @@ const std::map<std::string,const char*> CelestialLabels={
 };
 const std::map<std::string,std::vector<const char*>> Help={
     {"CelestialEffects",{"Replaces the sun, moon, glare and sky background independently of AO, shadows and other effects. Off preserves the native sky and skips Northlight sky capture and composition. HDR output remains separate."}},
+    {"SkyClouds",{"Draws the procedural cloud layer in the sky. Native skybox clouds and cloud shadows still work when this is off."}},
     {"TreeCanopy",{"Angle-dependent highlights and transmission on tree leaves. Requires the Forever sky style."}},
     {"TreeCrown",{"Broad transmission when the sun or moon is behind a tree crown. Requires the Forever sky style."}},
     {"Godrays",{"Directional sunlight and moonlight scattered through atmospheric fog. Off skips directional fog shading, shadow sampling and extra source passes while retaining fog density, ambient scattering and local lights. Requires Atmospheric fog."}},
@@ -346,7 +347,7 @@ std::vector<std::string> words(const char* text);
 struct Preset { const char* key; const char* text; };
 const Preset Presets[3]={{"Quality","Maximum effect detail."},{"Balanced","Quality with a moderate effect budget."},{"Performance","Less work spent on effects."}};
 const char* const QuickKeys="Effects GI WorldShadows WorldFog LocalLights ContactAO AutoBump Weather CelestialEffects Godrays ActorShadows FogClouds";
-const char* const CelestialQualityKeys[]={"CelestialEffects","CelestialStyle","SkyCloudCoverage","TreeCanopy","TreeCrown"};
+const char* const CelestialQualityKeys[]={"CelestialEffects","CelestialStyle","SkyClouds","SkyCloudCoverage","TreeCanopy","TreeCrown"};
 // Sidebar pages, in order. quality: the QualitySections id a Quality page draws.
 inline bool fogKey(const std::string& key,const std::string& name){return key=="day_"+name||key=="dusk_"+name||key=="night_"+name;}
 constexpr std::array<NorthlightTone::HueBand,NorthlightTone::HueBandCount> HueBands={NorthlightTone::HueBand::Red,NorthlightTone::HueBand::Orange,NorthlightTone::HueBand::Yellow,
