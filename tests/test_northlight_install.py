@@ -126,7 +126,7 @@ class Base(unittest.TestCase):
     def installer(self, **kw):
         self.outputs = getattr(self, 'outputs', []) + [io.StringIO()]
         inst = fi.Installer(fi.Package(self.pkg_root, self.platform), self.platform, out=self.outputs[-1], **kw)
-        inst.running = lambda: []
+        inst.running = lambda client: []
         inst.free_bytes = lambda path: 1 << 50
         inst.ram = lambda: 16 << 30
         inst.search_dirs = [self.pkg_root.parent]
@@ -319,7 +319,7 @@ class Preflight(Base):
         self.assertEqual(tree(self.client), self.before)
 
     def test_game_running(self):
-        inst = self.installer(); inst.running = lambda: ['wow.exe']
+        inst = self.installer(); inst.running = lambda client: ['wow.exe']
         self.assertIn('wow.exe', self.refused(inst))
 
     def test_low_disk(self):
@@ -397,6 +397,32 @@ class WindowsPreflight(Preflight):
         deep = self.base / ('x' * 60) / ('y' * 60) / 'WoW'
         deep.parent.mkdir(parents=True); self.client.rename(deep); self.client = deep
         self.assertIn('too long', self.refused())
+
+
+class WindowsRunningCheck(Base):
+    platform = 'windows'
+
+    def test_instance_cache_checks_the_executable_folder(self):
+        inst = self.installer()
+        inst.running = INSTALL.windows_running
+        other = self.client.with_name(self.client.name + ' backup')
+        processes = {11: other / 'Wow.exe', 22: other / 'WowClient64.exe'}
+        tasklist = subprocess.CompletedProcess([], 0, '"Wow.exe","11"\n"WowClient64.exe","22"\n')
+        scans = iter([subprocess.CompletedProcess([], 0, '')] * 3)
+
+        def list_processes(*args, **kwargs):
+            return next(scans, tasklist)
+
+        with patch.object(INSTALL.subprocess, 'run', side_effect=list_processes), \
+                patch.object(INSTALL, 'windows_process_image', side_effect=processes.get):
+            report = inst.install(self.client, instances='classic-raids')
+            self.assertEqual(report['instances']['built'], ['classic-raids'])
+
+            processes[22] = self.client / 'WowClient64.exe'
+            with self.assertRaisesRegex(fi.Refusal, 'Close these first.*WowClient64.exe'):
+                inst.install(self.client, instances='classic-raids')
+            processes[11] = self.client / 'WOW.EXE'
+            self.assertEqual(INSTALL.windows_running(self.client), ['wow.exe', 'WowClient64.exe'])
 
 
 class LinuxPreflight(WindowsPreflight):
@@ -882,7 +908,7 @@ class Install(Base):
     def test_game_started_during_the_install_stops_before_writing(self):
         calls = []
 
-        def running():   # closed at the preflight, running from the second check on
+        def running(client):   # closed at the preflight, running from the second check on
             calls.append(1)
             return ['wow.exe'] if len(calls) > 2 else []
         inst = self.installer(); inst.running = running
@@ -901,7 +927,7 @@ class Install(Base):
     def test_game_started_during_the_art_layer_stops_before_the_renderer(self):
         inst = self.installer(); state = {'n': 0}
 
-        def running():
+        def running(client):
             return ['wow.exe'] if state['n'] else []
         inst.running = running
         real_run = inst.run
@@ -1218,7 +1244,7 @@ class Install(Base):
     def test_a_game_started_during_the_instance_step_still_stops_the_install(self):
         inst = self.installer()
         states = iter([[], [], [], ['wow.exe']])   # closed for the checks and the cache, running when the layer starts
-        inst.running = lambda: next(states, ['wow.exe'])
+        inst.running = lambda client: next(states, ['wow.exe'])
         with self.assertRaises(fi.Failed) as e:
             inst.install(self.client, instances='classic-raids')
         self.assertIn('started while the installer was working', str(e.exception))

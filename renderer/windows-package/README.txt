@@ -36,7 +36,7 @@ REQUIREMENTS
   while the installer builds the cache.
 
 INSTALLATION
-1. Close WoW completely.
+1. Close WoW in the game folder you plan to update.
 2. Extract Northlight-__RELEASE_VERSION__-Windows.zip OUTSIDE the game folder,
    for example into Downloads.
 3. Open Install.cmd in the extracted folder and give the game folder path (the

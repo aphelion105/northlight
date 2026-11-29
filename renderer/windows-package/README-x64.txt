@@ -1,6 +1,7 @@
 NORTHLIGHT RENDERER __RELEASE_VERSION__ FOR WINDOWS x64
 
-Extract the archive outside the game folder. Close WoW and run Install.cmd.
+Extract the archive outside the game folder. Close WoW in the folder you plan
+to update and run Install.cmd.
 Select the folder containing the AMD64 WowClient64.exe and the 3.3.5a Data
 archives. The installer backs up files it replaces and can build the world
 cache from the local archives. It shows Your game, Your choices, Review and
