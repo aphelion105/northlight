@@ -11824,8 +11824,8 @@ index e547cf2..94740d9 100644
  // OFFSET: 0x00780770
  float World::ValidateFarClip(float farClip, int32_t mapID) {
 +#ifdef WOWDECOMP_NORTHLIGHT
-+    if (NorthlightNativeClient::extendedDrawDistance()) {
-+        return World::kMaxFarClip;
++    if (const auto yards = NorthlightNativeClient::drawDistanceYards()) {
++        return static_cast<float>(yards);
 +    }
 +#endif
      // The original capped this at ~1583 yards (~791 on classic maps and low memory systems).
@@ -11836,10 +11836,10 @@ index e547cf2..94740d9 100644
  // OFFSET: 0x007831A0
  void CWorld::Update(C3Vector* camPos, C3Vector* camTarget, C3Vector* position) {
 +#ifdef WOWDECOMP_NORTHLIGHT
-+    static bool appliedExtendedDistance = false;
-+    const bool extendDistance = NorthlightNativeClient::extendedDrawDistance();
-+    if (extendDistance != appliedExtendedDistance) {
-+        appliedExtendedDistance = extendDistance;
++    static unsigned appliedDrawDistance = 0;
++    const auto yards = NorthlightNativeClient::drawDistanceYards();
++    if (yards != appliedDrawDistance) {
++        appliedDrawDistance = yards;
 +        World::SetFarClip(CWorldParam::cvar_farClip->m_floatValue);
 +        GxLog("Northlight draw distance: %.2f yards", World::s_farClip);
 +        if (CGxDevice::m_log) SLogFlush(CGxDevice::m_log);

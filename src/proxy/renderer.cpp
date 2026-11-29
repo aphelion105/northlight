@@ -3600,7 +3600,7 @@ public:
                 false,
 #endif
                 NorthlightNativeViewDistance::available());
-            NorthlightNativeViewDistance::request(settingsService->extendedDrawDistance());
+            NorthlightNativeViewDistance::request(settingsService->drawDistanceYards());
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
             tideglassDaylightSetting=settingsService->tideglassDaylight();
 #endif
@@ -4380,7 +4380,7 @@ public:
             if(hdr.settings.requested!=(update->runtime->hdr[0]!=0)){hdr.settings.requested=update->runtime->hdr[0]!=0;hdrRequestChanged=true;}
             hdr.settings.apply(update->runtime->hdr);
             if(nativeMoreLights)nativeMoreLights->limits(update->runtime->nativeLightLimits[0],update->runtime->nativeLightLimits[1]);
-            NorthlightNativeViewDistance::request(update->runtime->extendedDrawDistance);
+            NorthlightNativeViewDistance::request(update->runtime->drawDistanceYards);
 #if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
             tideglassDaylightSetting=update->runtime->tideglassDaylight;
 #endif
@@ -5422,8 +5422,8 @@ std::filesystem::path settingsFile(const wchar_t* name){
     return std::filesystem::path(rootPath)/name;
 }
 
-bool extendedDrawDistance() noexcept{
-    return NorthlightNativeViewDistance::enabled();
+unsigned drawDistanceYards() noexcept{
+    return NorthlightNativeViewDistance::yards();
 }
 
 bool d3d9TideglassDaylight() noexcept{
@@ -5754,7 +5754,7 @@ bool takeVulkanSettings(NorthlightQuality::Settings& quality,
         celestial={update->runtime,&update->runtime->celestial};
         std::copy(update->runtime->hdr.begin(),update->runtime->hdr.end(),hdr);
         std::copy(update->runtime->nativeLightLimits.begin(),update->runtime->nativeLightLimits.end(),nativeLightLimits);
-        NorthlightNativeViewDistance::request(update->runtime->extendedDrawDistance);
+        NorthlightNativeViewDistance::request(update->runtime->drawDistanceYards);
         committed=!update->preview;
         session.revision=update->revision;
         session.service->acknowledge(*update);

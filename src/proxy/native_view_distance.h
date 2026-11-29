@@ -7,9 +7,9 @@
 #include <cmath>
 
 namespace NorthlightNativeViewDistance {
-inline std::atomic<bool> requested{false};
-inline void request(bool enabled){requested.store(enabled,std::memory_order_release);}
-inline bool enabled(){return requested.load(std::memory_order_acquire);}
+inline std::atomic<unsigned> requested{0};
+inline void request(unsigned distance){requested.store(distance,std::memory_order_release);}
+inline unsigned yards(){return requested.load(std::memory_order_acquire);}
 
 #if defined(_WIN32) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
 struct Proof {uintptr_t rva;size_t size;const char* hash;};
@@ -88,15 +88,15 @@ inline bool available(){
 inline void producerPresent(){
 #if defined(_WIN32) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
     static bool active=false,ownedLimits=false;
-    const bool extend=enabled();
+    const float distance=static_cast<float>(yards());
+    const bool extend=distance>0;
     if(!extend&&!active)return;
     const auto* client=verifiedClient();
     if(!client)return;
     const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    constexpr float Distance=10000.0f;
     if(extend&&active){
         float current=0;
-        if(!NorthlightBlpMipGuard::read(base+client->current,&current,sizeof current)||current==Distance)return;
+        if(!NorthlightBlpMipGuard::read(base+client->current,&current,sizeof current)||current==distance)return;
     }
     constexpr uintptr_t FloatValue=sizeof(uintptr_t)==8?0x50:0x2c;
     uintptr_t cvar=0;
@@ -117,7 +117,7 @@ inline void producerPresent(){
         }
     }
     using SetFarClip=void(__cdecl*)(float);
-    reinterpret_cast<SetFarClip>(base+client->proofs[0].rva)(extend?Distance:configured);
+    reinterpret_cast<SetFarClip>(base+client->proofs[0].rva)(extend?distance:configured);
     active=extend;
 #endif
 }

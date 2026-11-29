@@ -23,10 +23,11 @@ and recorded checks. Use `python scripts/plan_world_light_review.py --help` to
 plan capture batches and `python renderer/world_lights_builder.py --help` to
 rebuild the runtime cache from the current client assets.
 
-**Northlight → Renderer → Draw distance up to 10,000** changes the world far
-clip during play on supported x86 and x64 D3D9 clients. Turning it off restores
-the game's view-distance setting. The checkbox defaults to off. Save to keep
-the choice in `northlight-renderer.ini`.
+**Northlight → Renderer → Draw distance (yards)** previews the world far clip
+on supported x86 and x64 D3D9 clients. Choose **Game default** at the left end
+or select 250 to 10,000 yards in steps of 250. Save to keep the distance in
+`northlight-renderer.ini`. An enabled checkbox from an older version loads as
+10,000 yards.
 
 ## Layout
 
@@ -389,9 +390,8 @@ shader package. Restart after changing the switch. The two light limits
 can be previewed in the panel. Extra light constants use a separate
 uniform bank, so model animation keeps the full bone palette.
 
-**Renderer → Draw distance up to 10,000** changes the world far clip on the
-next game update. It defaults to off, and turning it off restores the game's
-view-distance setting. The source-linked x64 client and the D3D9 proxy's
+**Renderer → Draw distance (yards)** applies the selected distance on the
+next game update. **Game default** restores the game's own view distance. The source-linked x64 client and the D3D9 proxy's
 verified x86 and x64 client layouts support it. The higher distance can
 increase terrain streaming and rendering work.
 

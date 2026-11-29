@@ -68,17 +68,26 @@ int main(int argc,char** argv){
             return std::find_if(fields.begin(),fields.end(),[](const auto& field){return field.key==NativeFarClipOverride;});
         };
         const auto distance=distanceField(native);
-        assert(distance!=native.end()&&distance->kind=="check"&&distance->saved=="0"&&distance->active=="0"&&distance->apply=="F");
+        assert(distance!=native.end()&&distance->kind=="slider"&&distance->low=="0"&&distance->high=="10000"&&distance->step=="250"&&distance->saved=="0"&&distance->active=="0"&&distance->apply=="F");
         const auto proxy=schema(initial,initial,config,"");
         assert(distanceField(proxy)!=proxy.end()&&distanceField(proxy)->apply=="F");
-        const auto saved=applyChanges(initial,native,distance->id()+"\t1\n");
+        const auto saved=applyChanges(initial,native,distance->id()+"\t3750\n");
         const auto pending=schema(saved,initial,config,"","native","",false,true);
-        assert(distanceField(pending)->saved=="1"&&distanceField(pending)->active=="0");
+        assert(distanceField(pending)->saved=="3750"&&distanceField(pending)->active=="0");
         const auto applied=schema(saved,initial,configOf(saved,""),"","native","",false,true);
-        assert(distanceField(applied)->active=="1");
+        assert(distanceField(applied)->active=="3750");
         const auto reset=applyChanges(saved,applied,distance->id()+"\t@factory\n");
         assert(!nativeFarClipOverride(reset[1].values()));
-        fails([&]{applyChanges(initial,native,distance->id()+"\t2\n");});
+        for(const char* invalid:{"2","-250","10001","12500"})
+            fails([&]{applyChanges(initial,native,distance->id()+"\t"+invalid+"\n");});
+        for(const char* stored:{"0","1","250","10000"}){
+            auto legacy=initial;
+            legacy[1]=Document(std::string("[Renderer]\nNativeFarClipOverride=")+stored+"\n");
+            const auto fields=schema(legacy,legacy,configOf(legacy,""),"");
+            const auto control=distanceField(fields);
+            const std::string expected=std::string(stored)=="1"?"10000":stored;
+            assert(control->saved==expected&&control->active==expected&&control->overrideValue==expected);
+        }
     }
     {const auto docs=factoryDocuments();const auto config=configOf(docs,"");const auto fields=schema(docs,docs,config,"");
      auto f=std::find_if(fields.begin(),fields.end(),[](const Field& value){return value.key=="GIPrelitMix";});
@@ -352,7 +361,7 @@ int main(int argc,char** argv){
         const auto& worldDistance=field(NativeFarClipOverride);
         assert(worldDistance.saved=="0"&&worldDistance.active=="0"&&worldDistance.apply=="F");
         const std::vector<Change> edits={{enable.id(),"1"},{wave.id(),"2.25"},{field("NativeGraphicsApi").id(),"vulkan"},
-            {worldDistance.id(),"1"},
+            {worldDistance.id(),"7500"},
             {field("UnderwaterDaylight").id(),"0"},
             {field("WorldFog").id(),"0"},{field("HDRExposure").id(),"1.25"}};
         assert(service.preview(edits));
@@ -360,7 +369,7 @@ int main(int argc,char** argv){
         auto update=service.after(startup);
         assert(update&&update->preview&&!update->runtime->quality.worldFog);
         assert(update->runtime->tideglassDaylight);
-        assert(update->runtime->extendedDrawDistance);
+        assert(update->runtime->drawDistanceYards==7500);
         assert(update->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==1.25f);
         assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","WaveStrength")=="1.75");
         service.acknowledge(*update);
@@ -368,7 +377,7 @@ int main(int argc,char** argv){
         waitIdle("revert");
         auto reverted=service.after(update->revision);
         assert(reverted&&!reverted->preview&&reverted->runtime->quality.worldFog);
-        assert(!reverted->runtime->extendedDrawDistance);
+        assert(!reverted->runtime->drawDistanceYards);
         assert(reverted->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==0.0f);
         service.acknowledge(*reverted);
         assert(service.commit(snap->revision,edits));
@@ -377,7 +386,7 @@ int main(int argc,char** argv){
         const auto committed=service.after(reverted->revision);
         assert(committed&&!committed->preview&&!committed->runtime->quality.worldFog);
         assert(!committed->runtime->tideglassDaylight);
-        assert(committed->runtime->extendedDrawDistance);
+        assert(committed->runtime->drawDistanceYards==7500);
         assert(committed->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==1.25f);
         assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","WaveStrength")=="2.25");
         assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","UnderwaterDaylight")=="0");
@@ -389,7 +398,7 @@ int main(int argc,char** argv){
         const auto renderer=Document(readImage(path/"northlight-renderer.ini").raw).values();
         assert(explicitValue(renderer,"Renderer","Backend")=="dxvk");
         assert(nativeGraphicsApi(renderer)=="vulkan");
-        assert(nativeFarClipOverride(renderer));
+        assert(nativeFarClipOverride(renderer)==7500);
     }
     {
         auto docs=factoryDocuments();
@@ -507,36 +516,36 @@ int main(int argc,char** argv){
      assert(find(snap,"Weather").apply=="F"&&find(snap,"CommandStream").apply=="R"&&find(snap,"EquipmentLights").apply=="F"&&find(snap,"AOMethod").apply=="F");
      // preview: no file writes; "R" and unknown ids are ignored; the latest draft wins
      const auto distance=find(snap,NativeFarClipOverride);
-     assert(distance.kind=="check"&&distance.apply=="F"&&distance.saved=="0"&&distance.active=="0"&&distance.available);
-     assert(!service.extendedDrawDistance());
+     assert(distance.kind=="slider"&&distance.apply=="F"&&distance.saved=="0"&&distance.active=="0"&&distance.available);
+     assert(!service.drawDistanceYards());
      const auto serial0=service.status().serial;
      std::vector<Change> d1={{"Q\tQuality\tWeather","1"},{"Q\tQuality\tCommandStream","0"},{"Q\tQuality\tNoSuchKey","1"}},d2={{"Q\tQuality\tWeather","0"}};
      assert(service.preview(d1));assert(service.preview(d2));
      assert(waitFor([&]{auto u=service.after("");return idle()&&service.status().serial>serial0&&u&&u->preview;}));
      auto u=service.after("");assert(u->preview&&u->config.quality.weather==0&&u->runtime->quality.commandStream==qualityOf(documents(diskBefore)[0],"").commandStream);
      assert(store.read()==diskBefore);assert(u->revision.rfind(snap->revision+"+preview",0)==0);
-     assert(service.preview({{"Q\tQuality\tWeather","1"},{"Q\tQuality\tCommandStream","0"},{distance.id(),"1"}}));
+     assert(service.preview({{"Q\tQuality\tWeather","1"},{"Q\tQuality\tCommandStream","0"},{distance.id(),"4250"}}));
      assert(waitFor([&]{auto v=service.after(u->revision);return idle()&&v&&v->preview&&v->config.quality.weather==1;}));
      auto v=service.after(u->revision);assert(v->config.quality.commandStream==qualityOf(documents(diskBefore)[0],"").commandStream); // "R" key not previewed
-     assert(v->runtime->extendedDrawDistance&&store.read()==diskBefore);
-     service.acknowledge(*v);assert(service.extendedDrawDistance()&&!service.after(v->revision));assert(service.revision()==snap->revision);
+     assert(v->runtime->drawDistanceYards==4250&&store.read()==diskBefore);
+     service.acknowledge(*v);assert(service.drawDistanceYards()==4250&&!service.after(v->revision));assert(service.revision()==snap->revision);
      // an invalid draft is an error, not a crash, and does not replace the active preview
      const auto serial1=service.status().serial;assert(service.preview({{"Q\tQuality\tWeather","9"}}));
      assert(waitFor([&]{return idle()&&service.status().serial>serial1;}));assert(service.status().state==Status::State::Error&&!service.status().message.empty()&&!service.after(v->revision));
      // clearPreview returns the renderer to the saved configuration under the real revision
      assert(service.clearPreview());assert(waitFor([&]{auto c=service.after(v->revision);return idle()&&c&&!c->preview;}));
      auto cleared=service.after(v->revision);assert(cleared->revision==snap->revision&&cleared->config.quality.weather==qualityOf(documents(diskBefore)[0],"").weather);service.acknowledge(*cleared);
-     assert(!service.extendedDrawDistance());
+     assert(!service.drawDistanceYards());
      const auto serial2=service.status().serial;assert(service.clearPreview());assert(waitFor([&]{return service.status().serial>serial2;}));assert(!service.after(cleared->revision)); // nothing previewed: no update
      // commit: transactional, then the live part reaches the renderer
      const int savedWeather=qualityOf(documents(diskBefore)[0],"").weather;const std::string flipped=savedWeather?"0":"1";
-     assert(service.commit(snap->revision,{{"Q\tQuality\tWeather",flipped},{"Q\tQuality\tCommandStream","0"},{distance.id(),"1"}}));
+     assert(service.commit(snap->revision,{{"Q\tQuality\tWeather",flipped},{"Q\tQuality\tCommandStream","0"},{distance.id(),"4250"}}));
      assert(waitFor([&]{return idle();}));
      if(service.status().state!=Status::State::Saved)std::cerr<<service.status().message<<std::endl;
      assert(service.status().state==Status::State::Saved);
      auto saved=service.after(cleared->revision);auto disk=store.read();assert(saved&&!saved->preview&&saved->revision==Store::revision(disk)&&saved->revision!=snap->revision);
      assert(saved->config.quality.weather==(flipped=="1")&&saved->config.quality.commandStream==0&&saved->runtime->quality.weather==(flipped=="1"));
-     assert(saved->runtime->extendedDrawDistance&&configOf(documents(disk),"").extendedDrawDistance);
+     assert(saved->runtime->drawDistanceYards==4250&&configOf(documents(disk),"").drawDistanceYards==4250);
      assert(saved->runtime->quality.commandStream==qualityOf(documents(diskBefore)[0],"").commandStream);
      assert(service.status().restartRequired&&service.status().message.find("restart")!=std::string::npos);
      auto after=service.snapshot();assert(after->revision==saved->revision&&find(after,"Weather").saved==flipped&&find(after,"CommandStream").saved=="0"&&find(after,"CommandStream").active!="0");

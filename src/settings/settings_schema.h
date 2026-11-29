@@ -37,10 +37,15 @@ using Values=std::map<std::string,std::map<std::string,std::string>>;
 inline std::string explicitValue(const Values& v,const std::string& section,const std::string& key){auto s=v.find(lower(section));if(s==v.end())return "~";auto k=s->second.find(lower(key));return k==s->second.end()?"~":k->second;}
 inline std::string explicitValue(const Document& d,const std::string& section,const std::string& key){return explicitValue(d.values(),section,key);}
 inline constexpr char NativeFarClipOverride[]="NativeFarClipOverride";
-inline bool nativeFarClipOverride(const Values& values){
-    return explicitValue(values,"Renderer",NativeFarClipOverride)=="1";
+inline constexpr unsigned DrawDistanceStep=250, MaxDrawDistance=10000;
+inline unsigned nativeFarClipOverride(const Values& values){
+    const auto value=explicitValue(values,"Renderer",NativeFarClipOverride);
+    if(value=="1")return MaxDrawDistance; // Previous releases stored a checkbox.
+    unsigned yards=0;
+    if(!NorthlightQuality::number(value,yards)||yards>MaxDrawDistance||yards%DrawDistanceStep)return 0;
+    return yards;
 }
-struct Config{NorthlightQuality::Settings quality;NorthlightCelestialProfiles::Table celestial;std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();std::array<unsigned,2> nativeLightLimits{{8,8}};bool extendedDrawDistance=false;bool tideglassDaylight=true;};
+struct Config{NorthlightQuality::Settings quality;NorthlightCelestialProfiles::Table celestial;std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();std::array<unsigned,2> nativeLightLimits{{8,8}};unsigned drawDistanceYards=0;bool tideglassDaylight=true;};
 // Only these live inputs can change the worker's GI Request. Display settings
 // still apply immediately without cancelling an otherwise identical solve.
 inline bool giRequestChanged(const NorthlightQuality::Settings& before,const NorthlightQuality::Settings& after,
@@ -89,7 +94,7 @@ inline Config configOf(const Documents& d,const std::string& legacy,bool validat
     if(!applyAppearancePreset(c.celestial,directory,presets)&&validate)throw std::runtime_error("Selected appearance preset is unavailable");
     if(!NorthlightRegionalShadow::parse(shadow,ranges,error)&&validate)throw std::runtime_error("Shadow range: "+error);
     auto renderer=d[1].values();const char* limits[]={"nativemodellightlimit","nativeterrainlightlimit"};
-    c.extendedDrawDistance=nativeFarClipOverride(renderer);
+    c.drawDistanceYards=nativeFarClipOverride(renderer);
     const auto water=d[WaterFile].values();
     for(const char* key:{"Enable","Underwater","UnderwaterDaylight"}){
         const auto value=explicitValue(water,"Water",key);
@@ -204,8 +209,9 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     else{b.key="Backend";b.saved=lower(explicitValue(savedValues[1],b.section,b.key));if(b.saved=="~")b.saved="legacy";b.active=lower(explicitValue(initialValues[1],b.section,b.key));if(b.active=="~")b.active="legacy";b.factory=factoryBackend;b.inherited="legacy";b.options=backendOptions;}
     add(b);
     Field distance;distance.file=1;distance.section="Renderer";distance.key=NativeFarClipOverride;
-    distance.kind="check";distance.factory=distance.inherited="0";distance.apply="F";
-    distance.saved=saved.extendedDrawDistance?"1":"0";distance.active=active.extendedDrawDistance?"1":"0";add(distance);
+    distance.high=std::to_string(MaxDrawDistance);distance.step=std::to_string(DrawDistanceStep);distance.factory=distance.inherited="0";distance.apply="F";
+    distance.saved=std::to_string(saved.drawDistanceYards);distance.active=std::to_string(active.drawDistanceYards);add(distance);
+    if(out.back().overrideValue!="~")out.back().overrideValue=distance.saved;
     Field lightStay;lightStay.file=1;lightStay.section="Renderer";lightStay.key="NativeLightStay";lightStay.kind="check";lightStay.factory=lightStay.inherited="1";
     lightStay.saved=explicitValue(savedValues[1],lightStay.section,lightStay.key);if(lightStay.saved=="~")lightStay.saved="1";
     lightStay.active=explicitValue(initialValues[1],lightStay.section,lightStay.key);if(lightStay.active=="~")lightStay.active="1";add(lightStay);
@@ -383,7 +389,8 @@ inline void validateValue(const Field& f,const std::string& value){
     if((f.file==1&&std::stof(f.step)<1)||(f.file==WaterFile&&f.kind=="slider")){float n=0;if(!NorthlightHdrSettingsContract::parse(value,n)||n<std::stof(f.low)||n>std::stof(f.high))throw std::runtime_error("Value outside allowed range for "+f.key);return;}
     if(f.file==0&&std::stoi(f.low)<0){int n=0;if(!NorthlightQuality::signedNumber(value,n)||n<std::stoi(f.low)||n>std::stoi(f.high))throw std::runtime_error("Value outside allowed range for "+f.key);return;}
     if(value.empty()||value.find_first_not_of("0123456789")!=value.npos)throw std::runtime_error("Expected an integer for "+f.key);
-    auto n=std::stoull(value);if(n<std::stoull(f.low)||n>std::stoull(f.high))throw std::runtime_error("Value outside allowed range for "+f.key);
+    auto n=std::stoull(value);if(f.key==NativeFarClipOverride&&n%DrawDistanceStep)throw std::runtime_error("Invalid draw distance increment");
+    if(n<std::stoull(f.low)||n>std::stoull(f.high))throw std::runtime_error("Value outside allowed range for "+f.key);
 }
 inline Documents applyChanges(Documents docs,const std::vector<Field>& fields,const std::string& changes){
     if(changes.size()>131072)throw std::runtime_error("Settings request exceeds 128 KiB");std::map<std::string,const Field*> known;for(const auto& f:fields)known[f.id()]=&f;
