@@ -132,8 +132,6 @@ Done:
   `docs/architecture.md`, the log banner and the tests updated.
 
 Not done:
-- `scripts/run_gameplay_benchmark_northlight_x64.ps1` (`ValidateSet` is
-  `3.1.1`/`2.7.1`) is not tracked by git, so it was left alone.
 - Phase 3 (GPU, frame pacing, image parity) has not been run.
 
 - **Pin:** in `renderer/package-pins.json`, the `dxvk` entry: `version` `3.2`,
@@ -157,8 +155,6 @@ Not done:
   - the docstring in `renderer/build_packages.py`
   - `renderer/windows-package/README.txt`, `renderer/linux-package/README.txt`
   - `renderer/release-notes-template.md`, `README.md`, `docs/architecture.md`
-  - the `ValidateSet` in `scripts/run_gameplay_benchmark_northlight_x64.ps1`
-    (not committed yet)
 
   Leave the dated measurement docs alone; they record results taken on 3.1.1.
 - **Tests:**
@@ -332,3 +328,7 @@ Phase 3 is complete.
 ## Phase 4: cleanup
 
 Keep `tools/dxvk-3.1.1-download` until the comparison is finished.
+
+Status (2026-11-29): no tracked code uses `tools/dxvk-3.1.1-download` any more.
+It is kept for now (decision): perf comparisons against baseline `ccfb55ee`
+still run on 3.1.1, so it stays useful for A/B runs. Delete it once 3.1.1 comparisons are no longer needed.
