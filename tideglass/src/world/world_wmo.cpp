@@ -12,7 +12,7 @@ namespace
 uint32_t U32(Bytes b,std::size_t at) {uint32_t v=0;b.U32(at,v);return v;}
 uint16_t U16(Bytes b,std::size_t at) {uint16_t v=0;b.U16(at,v);return v;}
 bool Float(Bytes b,std::size_t at,float& v) {return b.F32(at,v)&&std::isfinite(v);}
-struct Parts {Bytes version,header,textures,materials,group,vertices,normals,uv,secondaryUv,indices,batches,polygons,doodadNames,doodads,doodadSets,doodadRefs,liquid,vertexLight;};
+struct Parts {Bytes version,header,textures,materials,group,vertices,normals,uv,secondaryUv,indices,batches,polygons,doodadNames,doodads,doodadSets,doodadRefs,liquid,vertexLight,groupInfo,portalVertices,portals,portalRefs;};
 bool PartsOf(Bytes b,Parts& p)
 {
     for(std::size_t at=0;at<b.size;) {
@@ -39,6 +39,10 @@ bool PartsOf(Bytes b,Parts& p)
         else if(!std::memcmp(tag,"SDOM",4)) target=&p.doodadSets;
         else if(!std::memcmp(tag,"RDOM",4)) target=&p.doodadRefs;
         else if(!std::memcmp(tag,"QILM",4)) target=&p.liquid;
+        else if(!std::memcmp(tag,"IGOM",4)) target=&p.groupInfo;
+        else if(!std::memcmp(tag,"VPOM",4)) target=&p.portalVertices;
+        else if(!std::memcmp(tag,"TPOM",4)) target=&p.portals;
+        else if(!std::memcmp(tag,"RPOM",4)) target=&p.portalRefs;
         if(target) {if(target->data) return false;*target={b.data+at+8,count};}
         at+=8+std::size_t(count);
     }
@@ -69,10 +73,45 @@ bool ModelName(std::string_view name)
 }
 bool Charge(std::size_t& left,std::size_t count,std::size_t size)
 {if(count>left/size) return false;left-=count*size;return true;}
+// Portal tables are optional evidence: malformed ones open nothing, and the
+// root decodes as before. A portal reaches outdoors when an outdoor group
+// references it; each other group on it opens by the portal's width.
+std::vector<float> OutdoorOpenings(const Parts& p,uint32_t groups)
+{
+    std::vector<float> none(groups,0.f),open=none;
+    if(p.groupInfo.size!=std::size_t(groups)*32||p.portals.size%20||p.portalVertices.size%12||p.portalRefs.size%8)return none;
+    const std::size_t portals=p.portals.size/20,vertices=p.portalVertices.size/12,refs=p.portalRefs.size/8;
+    std::vector<float> width(portals,0.f);
+    for(std::size_t i=0;i<portals;++i){
+        const unsigned first=U16(p.portals,i*20),count=U16(p.portals,i*20+2);
+        if(count<3||first>vertices||count>vertices-first)return none;
+        double normal[3]={};
+        for(unsigned k=0;k<count;++k){
+            float a[3],b[3];
+            for(unsigned c=0;c<3;++c)
+                if(!Float(p.portalVertices,(first+k)*12+c*4,a[c])||!Float(p.portalVertices,(first+(k+1)%count)*12+c*4,b[c]))return none;
+            normal[0]+=double(a[1])*b[2]-double(a[2])*b[1];
+            normal[1]+=double(a[2])*b[0]-double(a[0])*b[2];
+            normal[2]+=double(a[0])*b[1]-double(a[1])*b[0];
+        }
+        width[i]=float(std::sqrt(.5*std::sqrt(normal[0]*normal[0]+normal[1]*normal[1]+normal[2]*normal[2])));
+    }
+    std::vector<bool> outdoors(portals);
+    for(std::size_t r=0;r<refs;++r){
+        const unsigned portal=U16(p.portalRefs,r*8),group=U16(p.portalRefs,r*8+2);
+        if(portal>=portals||group>=groups)return none;
+        if(U32(p.groupInfo,group*32)&0x8)outdoors[portal]=true;
+    }
+    for(std::size_t r=0;r<refs;++r){
+        const unsigned portal=U16(p.portalRefs,r*8),group=U16(p.portalRefs,r*8+2);
+        if(outdoors[portal]&&!(U32(p.groupInfo,group*32)&0x8))open[group]=std::max(open[group],width[portal]);
+    }
+    return open;
+}
 }
 std::size_t WmoRoot::Bytes() const
 {
-    std::size_t n=sizeof(*this)+materials.capacity()*sizeof(WmoMaterial);
+    std::size_t n=sizeof(*this)+materials.capacity()*sizeof(WmoMaterial)+outdoorOpenings.capacity()*sizeof(float);
     for(const auto& m:materials)n+=m.texture.name.capacity()+1;
     return n;
 }
@@ -83,7 +122,7 @@ WmoError DecodeWmoRoot(Bytes input,std::size_t limit,WmoRoot& output)
     const auto materials=U32(p.header,0),groups=U32(p.header,4);
     if(!materials||materials>256||!groups||groups>512||p.materials.size!=materials*64||!p.textures.size) return WmoError::Layout;
     std::size_t left=limit;
-    if(!Charge(left,1,sizeof(WmoRoot))||!Charge(left,materials,sizeof(WmoMaterial))) return WmoError::Budget;
+    if(!Charge(left,1,sizeof(WmoRoot))||!Charge(left,materials,sizeof(WmoMaterial))||!Charge(left,groups,sizeof(float))) return WmoError::Budget;
     for(unsigned i=0;i<materials;++i) {
         const auto at=i*64;std::string_view name;
         if(!Name(p.textures,U32(p.materials,at+12),name))return WmoError::Material;
@@ -99,6 +138,7 @@ WmoError DecodeWmoRoot(Bytes input,std::size_t limit,WmoRoot& output)
         m.texture.flags=((m.flags&0x40)?0:1)|((m.flags&0x80)?0:2);
         m.nightEmission=(m.flags&0x10)?U32(p.materials,at+16)&0xffffff:0;
     }
+    candidate.outdoorOpenings=OutdoorOpenings(p,groups);
     if(candidate.Bytes()>limit)return WmoError::Budget;
     output=std::move(candidate);return WmoError::None;
 }

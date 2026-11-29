@@ -686,7 +686,8 @@ public:
                 if(error==WmoError::None) {
                     auto detail=live?0:BuildingDetail(source.name,group.geometry->mesh);
                     // Inside a building beyond the near reach, nothing shows in a reflection: most of Dalaran's bytes are rooms.
-                    if(detail!=0&&WmoGroupOnlyIndoors({entry.bytes.data(),entry.bytes.size()}))detail=MissingSceneAsset;
+                    // A cave's interior does, through its mouth: without it the water mirrored sky into the cave (Daggercap, 2026-11-28).
+                    if(detail!=0&&WmoGroupOnlyIndoors({entry.bytes.data(),entry.bytes.size()})&&!WmoGroupSeenFromAfar(root,i))detail=MissingSceneAsset;
                     if(detail==MissingSceneAsset){
                         pendingBytes=rootBytes+references.capacity()*sizeof(uint16_t);
                         if(!Source(entry))return false;

@@ -254,7 +254,7 @@
     "src/world/world_model.cpp": "28933e58ebdcb027f58660e3eb66378244129b63962c7149abb1b09172abea8b",
     "src/world/world_model.h": "89cabb860c8481d9ef86bf7e9bb53fd4c4392c5fc5d05e2114f5616c1c259ef1",
     "src/world/world_placement.h": "2d05ff247c516610d7729886c588e29fde402ad9f71ce33810fb0babb345079e",
-    "src/world/world_scene.cpp": "ec960fb5f6da6cce84ccba9301e3181a975c03657843a081f1cf4ce8f3b4e11e",
+    "src/world/world_scene.cpp": "e52d6d8aa03d473a24b439f8ccffb87a042a7c94e1b2965d688968412b06c265",
     "src/world/world_scene.h": "2f9c040fb1b3addd391d441af2e94cffaf6bb7886e007e29b4591d6d72c266a8",
     "src/world/world_terrain_lod.h": "cfbd418ee70d5ea31f9dbcaeaed60ffc04e10ce683bca80dfb2ad85e0332ae26",
     "src/world/world_terrain_material.h": "66652ba6a5a40074c376a1389d2796cc4b9b8f985fe3c4b757781dbd98fcc98f",
@@ -266,8 +266,8 @@
     "src/world/world_texture_pack.h": "b2c0ced64a1a1bf79f0f89826484fd2e1574122b84a7b0acb395f63953a47fc3",
     "src/world/world_texture_store.cpp": "0563a4bd5e99b9251c46b6cae94db654e4dd21db87c035e35686f76f5802956b",
     "src/world/world_texture_store.h": "79bf3cb4909b9b96209fa6a0312e2c4d9ef88605ffc9e0a691eec7feb0b8002b",
-    "src/world/world_wmo.cpp": "e08c9fee060c1b743a5f4d02d9befeac69da65aa94fe3c10e96b7045b0b5b70b",
-    "src/world/world_wmo.h": "88f8f56da6237ebde815891b936b5f8175c3b185e519ce3cb3ccfb032b549780",
+    "src/world/world_wmo.cpp": "e72d410fc2955171da17d24a23866e5546db5038dbd4072a397060af3deba661",
+    "src/world/world_wmo.h": "d379dd2532eff7e3fb7cd4dfce5148637555384ae8cc5923737c7815ee2f3b83",
     "tools/blp_mips.py": "4533c1681ae15363929cfcdbd9f4b04524dd548392343feb282de2ec5b427a14",
     "tools/compile_shaders.cpp": "a03c08e75fad853c05bdca9d68d0f3064c1dbe7c85f3dbaf5279e83096fe0339",
     "tools/notices/bzip2-1.0.5.txt": "e8a6b63336018eec09ac3a7cdfe5a80bda635641bc0397a77b8baa25bed03800",
@@ -276,7 +276,8 @@
   },
   "northlight_changes": [
     "Accept optional world metadata through copy_frame for source-validated AMD64 frames.",
-    "Expire optional scenery-pose requests independently of present profiling."
+    "Expire optional scenery-pose requests independently of present profiling.",
+    "Keep indoor WMO groups with a wide outdoor portal, such as cave interiors, in distant reflections."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {

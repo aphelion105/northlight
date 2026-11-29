@@ -22,6 +22,9 @@ struct WmoRoot
 {
     uint32_t groups=0,doodads=0,flags=0;
     std::vector<WmoMaterial> materials;
+    // Per group: width (square root of area, yards) of its widest portal into
+    // an outdoor group. Zero without one or when the portal tables are malformed.
+    std::vector<float> outdoorOpenings;
     std::size_t Bytes() const;
 };
 struct WmoAttachments
@@ -45,13 +48,19 @@ enum class WmoError { None,Header,Layout,Geometry,Material,Unsupported,Budget };
 // Version 17, opaque/alpha-key base-texture geometry. Render only MOBA ranges,
 // never collision-only triangles. Embedded attachment poses/sets and group references
 // are retained; their model animation/material admission belongs to the scene consumer.
-// Indoor RGB lighting is optional. Group portals and dynamic local lights are not decoded here.
+// Indoor RGB lighting is optional. Root portals give only each group's outdoor opening;
+// portal culling and dynamic local lights are not decoded here.
 // CPU only; both functions validate/admit before allocation and preserve prior
 // output on failure. Limits exclude inputs, prior output and allocator overhead.
 WmoError DecodeWmoRoot(Bytes input,std::size_t limit,WmoRoot& output);
 WmoError DecodeWmoGroup(Bytes input,const WmoRoot& root,std::size_t limit,StaticModel& output);
 // Whether a group is only ever seen from inside: marked interior and not exterior.
 bool WmoGroupOnlyIndoors(Bytes input);
+// Whether an indoor group shows from far away: a cave mouth, not a doorway.
+// Daggercap Cave's mouths are 109 and 155 yards wide; house doors are 6-8.
+constexpr float WmoWideOpening=32;
+inline bool WmoGroupSeenFromAfar(const WmoRoot& root,unsigned group)
+{return group<root.outdoorOpenings.size()&&root.outdoorOpenings[group]>=WmoWideOpening;}
 WmoError DecodeWmoLiquid(Bytes input,WmoLiquid& output);
 // Optional attachments have their own failure boundary: malformed/unsupported
 // attachment records never invalidate the containing root/group geometry.
