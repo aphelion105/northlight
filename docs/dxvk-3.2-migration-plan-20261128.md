@@ -230,20 +230,49 @@ The client folder was not changed. 3.2 ran from an extracted copy of
   - Not runnable directly (2): draw orchestration and model normal native
     require command-line arguments.
 
+### Results after the rebase (2026-11-29, branch at `a90637fe` on `5eb1922c`)
+
+The branch was rebased onto `main` and the GPU-test fixes branch
+(`fix/broken-gpu-tests`) merged in. The client folder was not changed: the
+verifiers ran from isolated folders with 3.2 copied in.
+
+- **Full suite (`scripts/run_tests.py`):** 425 pass, 62 fail, 234 skip. The
+  same 62 tests fail on `main` (`5eb1922c`, run in a temporary worktree), with
+  the same error for each: stale shader baselines, missing client data
+  (`world-cache`, `celestial-profiles.ini`), source-text checks that no longer
+  match, a cross-drive move, harness compile errors. None is a 3.2 regression.
+- **Packages:** `build_packages.py --platform windows` and `windows-x64` build,
+  and `tests/verify_packages.py` passes on both. The Windows package ships 3.2
+  x32 (`6db168cd…`) as `dxvk`, the x64 package 3.2 x64 (`d96bbb82…`);
+  `BUILD-INFO.json` names DXVK 3.2 with the release URL and tarball hash. Linux
+  and macOS packages were not built (no runtime downloads in `tools/`).
+- **Engine-name tests:** `verify_dxvk_engine_name_gpu.py` (SDR cases) passes on
+  3.2; `verify_dxvk_engine_name_reload.py` passes from a short output path (from
+  a long path no renderer log is written, on 3.1.1 as well). The `--with-hdr`
+  cases fail on 3.2 and 3.1.1 alike: the display is not in HDR mode, so nothing
+  presents in an HDR colour space.
+- **Log check (production `frd9.dll` on 3.2):** `BACKEND selected=...
+  runtime=v3.2 rules=dxvk fallback=0`; `BACKEND_WORK hdrBaseComposite=1
+  pointPipelinePrewarm=1 asyncMaterialReadback=1 expandedHdrMaterial=1
+  temporalZeroWeight=1`; `DXVK x86 pacing defaults applied=1`;
+  `DXVK3 NVIDIA present-wait feature disabled` for both feature types.
+- **HDR verifiers (`dxvk3` = 3.2):**
+  - Pass: `verify_hdr_frame_gpu` (2,910 cases, legacy alpha oracle 84 cases),
+    `verify_hdr_sun_gpu` (57 cases).
+  - Fail identically on 3.1.1: `verify_hdr_present_gpu` (`state.active&&target`,
+    no HDR display), `verify_hdr_lifecycle_gpu` (stops after
+    `create-additional-fp16`).
+  - Fail before any DXVK code runs: `verify_hdr_particle_gpu` (harness compile
+    error, `hdr_ui_patch.h` redefinitions), `verify_hdr_pipeline` (stale
+    source-text assert).
+
 Still to do:
-- In game: x86 frame pacing against 3.1.1, the NVIDIA covered-window stall,
+- **In game:** x86 frame pacing against 3.1.1, the NVIDIA covered-window stall,
   an in-game screenshot with MSAA. These need a renderer build installed in the
   client.
-
-- **Unit tests:** run the unit and host tests, build the packages and run
-  `tests/verify_packages.py`.
-- **GPU tests:** `verify_hdr_*`, the engine-name tests.
-- **Log check:** the log shows `BACKEND ... runtime=v3.2`, and `BACKEND_WORK`
-  shows the features intended to stay on.
 - **Performance:** compare 3.1.1 and 3.2 from the same view, against baseline
   `ccfb55ee`.
-- **Manual checks:** NVIDIA covered-window stall check; HDR and temporal image
-  parity.
+- **HDR on an HDR display:** the HDR engine-name, present and lifecycle cases.
 - **Caches:** the material cache is keyed to the backend DLL's hash, so expect
   one cold-cache run.
 
