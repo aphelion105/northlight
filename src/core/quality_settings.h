@@ -32,7 +32,7 @@ struct Settings {
     unsigned giPreserveRigidRoomLight=1;
     unsigned celestialStyle=0; // 0 = native placement/size; 1 = Forever orbit and size curves.
     unsigned celestialEffects=1,godrays=1; // Sky replacement and directional fog scattering have independent owners.
-    unsigned moonCloudCoverage=32;
+    unsigned skyCloudCoverage=32;
     unsigned treeCanopy=1,treeCrown=1;
     int giBrightness=0; // Signed percent of measured indirect radiance; -100 = none, +100 = double.
     // 0.3.141: shadow fate tracker (diagnostic log only; never changes the image).
@@ -304,7 +304,7 @@ inline const Key Keys[]={
     {"GIPrelitMix",&Settings::giPrelitMix,0,100,{100,100,100}},
     {"GIPreserveRigidRoomLight",&Settings::giPreserveRigidRoomLight,0,1,{1,1,1}},
     {"CelestialEffects",&Settings::celestialEffects,0,1,{1,1,1}},
-    {"MoonCloudCoverage",&Settings::moonCloudCoverage,0,100,{32,32,32}},
+    {"SkyCloudCoverage",&Settings::skyCloudCoverage,0,100,{32,32,32}},
     {"Godrays",&Settings::godrays,0,1,{1,1,1}},
     {"TreeCanopy",&Settings::treeCanopy,0,1,{1,1,1}},
     {"TreeCrown",&Settings::treeCrown,0,1,{1,1,1}},
@@ -426,8 +426,10 @@ inline std::vector<Entry> section(std::istream& in,const char* wanted,std::vecto
 // Apply explicit keys over `s`. Invalid or out-of-range values keep the value
 // already in `s` (the preset or legacy value) and are reported, never guessed.
 inline void apply(const std::vector<Entry>& entries,Settings& s,const char* source,char origin,std::vector<std::string>& problems,bool allowPreset){
+    const bool hasSkyCloudCoverage=std::any_of(entries.begin(),entries.end(),[](const Entry& entry){return lower(entry.key)=="skycloudcoverage";});
     for(const auto& e:entries){
-        const std::string key=lower(e.key);const std::string where=std::string(source)+" line "+std::to_string(e.line)+": ";
+        std::string key=lower(e.key);const std::string where=std::string(source)+" line "+std::to_string(e.line)+": ";
+        if(key=="mooncloudcoverage"){if(hasSkyCloudCoverage)continue;key="skycloudcoverage";}
         if(key=="preset"){if(!allowPreset)problems.push_back(where+"Preset ignored here");continue;}
         if(key=="locallightlimitsversion"){unsigned version=0;if(!number(e.value,version))problems.push_back(where+"Invalid LocalLightLimitsVersion ignored");continue;}
         const Key* match=nullptr;unsigned index=0;for(unsigned i=0;i<sizeof(Keys)/sizeof(Keys[0]);++i)if(lower(Keys[i].name)==key){match=&Keys[i];index=i;}

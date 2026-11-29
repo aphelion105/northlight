@@ -381,7 +381,8 @@ struct Base{
     struct GpuScene{struct{bool currentFrame(unsigned)const{return true;}}native;void setFrame(unsigned){}};GpuScene* gpuScene=nullptr;
     struct {void invalidate(){}} skyLayers;
     struct {void clear(){}bool ready()const{return false;}} skyPlanet;void prepareSkyPlanet(){}
-    void skyLayersBefore(D3DPRIMITIVETYPE,UINT,NorthlightSkyComposition::Role&){}
+    void skyLayersBefore(D3DPRIMITIVETYPE,UINT,NorthlightSkyComposition::Role&,bool&){}
+    template<class Draw> bool captureSkyFlash(bool,Draw){return false;}
     void composeSkyBackground(){}
     bool replacesWorldSkyBackground()const{return false;}
     template<class Draw> void skyLayersReplay(NorthlightSkyComposition::Role,bool,Draw){}

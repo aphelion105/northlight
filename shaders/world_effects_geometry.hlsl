@@ -111,7 +111,8 @@ float4 MoonCloudSkyLight : register(c162); // moon radiance, linear HDR flag
 sampler2D ClockMoonArt : register(s2);
 sampler2D MoonNativeSky : register(s3);
 float4 ClockMoonDisc : register(c163); // tangent of angular radius, visibility, emission, native layer mask present
-float4 MoonNativeOcclusion : register(c164); // x: mean opacity of the native foreground over the moon
+float4 MoonNativeOcclusion : register(c164); // native foreground opacity over the moon and sun
+float4 SkyCloudSunDirection : register(c165); // world direction and visible sun share
 
 float moonCloudTransmission(float3 p,float3 ray,sampler2D atlas){
     float distance=(MoonCloudLayer.y-p.z)/max(ray.z,.025);
@@ -121,8 +122,9 @@ float moonCloudTransmission(float3 p,float3 ray,sampler2D atlas){
     return exp2(-smoothstep(0,1,density)*(2+6*MoonCloudLayer.x)/max(ray.z,.18));
 }
 float moonCloudVisibility(float3 p,sampler2D atlas){
-    [branch]if(SunDirection.w*MoonCloudLayer.x>0&&p.z<MoonCloudLayer.y&&MoonCloudDirection.z>0)
-        return moonCloudTransmission(p,MoonCloudDirection.xyz,atlas);
+    float3 direction=SunDirection.w>.5?MoonCloudDirection.xyz:SkyCloudSunDirection.xyz;
+    [branch]if(MoonCloudLayer.x>0&&p.z<MoonCloudLayer.y&&direction.z>0)
+        return moonCloudTransmission(p,direction,atlas);
     return 1;
 }
 
@@ -135,8 +137,11 @@ float4 WorldMoonCloudSky(float2 uv:TEXCOORD0):COLOR0 {
     [branch]if(MoonCloudLayer.x>0&&ray.z>.025&&InverseView[3].z<MoonCloudLayer.y)
         transmission=moonCloudTransmission(InverseView[3].xyz,ray,SurfaceMoonCloudAtlas);
     float opacity=(1-transmission)*smoothstep(.025,.085,ray.z);
-    float glow=pow(saturate(dot(ray,MoonCloudDirection.xyz)),12);
-    float3 cloud=float3(.009,.013,.025)+max(MoonCloudSkyLight.rgb,0)*(.035+.13*glow)*sqrt(transmission);
+    float day=SkyCloudSunDirection.w;
+    float3 keyDirection=day>.5?SkyCloudSunDirection.xyz:MoonCloudDirection.xyz;
+    float glow=pow(saturate(dot(ray,keyDirection)),12);
+    float3 cloud=lerp(float3(.009,.013,.025),float3(.16,.19,.23),day)+
+        max(MoonCloudSkyLight.rgb,0)*lerp(.035+.13*glow,.12+.23*glow,day)*sqrt(transmission);
     if(MoonCloudSkyLight.w<.5)cloud=sqrt(saturate(cloud))*.65;
     float3 moon=0;
     float forward=dot(ray,MoonCloudDirection.xyz);

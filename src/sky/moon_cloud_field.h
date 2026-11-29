@@ -36,21 +36,23 @@ inline const Atlas& atlas(){
 }
 
 struct Field {
-    // Shared shader rows c160 and c161. Offsets are bounded to one atlas tile.
+    // Offsets are bounded to one atlas tile.
     float layer[4]={}; // coverage, world height, offset U, offset V
     float moon[4]={}; // world direction, share of legacy night direct light to replace
+    float sun[4]={}; // world direction, visible solar share for the cloud artwork
 
-    bool active()const{return layer[0]>0&&moon[2]>0;}
+    bool active()const{return layer[0]>0&&(moon[2]>0||sun[2]>0);}
     bool sameProjection(const Field& other)const{
         if(!active()&&!other.active())return true;
-        return std::equal(layer,layer+4,other.layer)&&std::equal(moon,moon+3,other.moon);
+        return std::equal(layer,layer+4,other.layer)&&std::equal(moon,moon+3,other.moon)&&std::equal(sun,sun+3,other.sun);
     }
 
-    float transmission(const float* point)const{
-        if(!active()||point[2]>=layer[1])return 1.f;
-        const float distance=(layer[1]-point[2])/std::max(moon[2],.025f);
-        const float u=(point[0]+moon[0]*distance)/TileYards+layer[2];
-        const float v=(point[1]+moon[1]*distance)/TileYards+layer[3];
+    float transmission(const float* point,unsigned body=1)const{
+        const auto& direction=body==0?sun:moon;
+        if(layer[0]<=0||direction[2]<=0||point[2]>=layer[1])return 1.f;
+        const float distance=(layer[1]-point[2])/std::max(direction[2],.025f);
+        const float u=(point[0]+direction[0]*distance)/TileYards+layer[2];
+        const float v=(point[1]+direction[1]*distance)/TileYards+layer[3];
         if(!std::isfinite(u)||!std::isfinite(v))return 1.f;
         const float x=(u-std::floor(u))*Size-.5f,y=(v-std::floor(v))*Size-.5f;
         const int i=int(std::floor(x)),j=int(std::floor(y));
@@ -59,7 +61,7 @@ struct Field {
         const float a=texel(i,j),b=texel(i,j+1);
         const float low=a+(texel(i+1,j)-a)*tx,high=b+(texel(i+1,j+1)-b)*tx;
         const float density=std::clamp((low+(high-low)*ty-(.88f-.80f*layer[0]))*5.f,0.f,1.f);
-        return std::exp2(-density*density*(3-2*density)*(2+6*layer[0])/std::max(moon[2],.18f));
+        return std::exp2(-density*density*(3-2*density)*(2+6*layer[0])/std::max(direction[2],.18f));
     }
 };
 }

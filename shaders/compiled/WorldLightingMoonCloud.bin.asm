@@ -28,6 +28,7 @@
 //   sampler2D ShadowNear;
 //   float4 ShadowRange;
 //   float4 ShadowTuning;
+//   float4 SkyCloudSunDirection;
 //   float4 SourcePolicy;
 //   float4 SunDirection;
 //   sampler2D SurfaceMoonCloudAtlas;
@@ -63,6 +64,7 @@
 //   MoonCloudLayer        c160     1
 //   MoonCloudDirection    c161     1
 //   MoonNativeOcclusion   c164     1
+//   SkyCloudSunDirection  c165     1
 //   SurfaceMoonCloudAtlas s0       1
 //   Depth                 s1       1
 //   ShadowNear            s2       1
@@ -516,88 +518,90 @@
  451:       add r0.w, r0.w, c27.y
  452:       mul r4.xyz, r0.w, r3
  453:       add r0.w, -r1.x, -c59.z
- 454:       mul r1.w, r0.z, r0.w
- 455:       add r7.x, r1.w, -c15.x
+ 454:       mul r1.x, r0.z, r0.w
+ 455:       add r7.x, r1.x, -c15.x
  456:       mul r0.w, r0.w, c20.z
  457:       mul r0.z, r0.z, r0.w
  458:       add r7.y, r0.z, -c15.x
  459:       cmp r0.zw, -c59.z, r0.xyxy, r7.xyxy
- 460:       mov r1.w, c16.w
- 461:       mul r2.y, r1.w, c160.x
- 462:       add r3.w, r5.w, -c160.y
- 463:       cmp r1.x, -c161.z, r1_abs.y, r1_abs.x
- 464:       cmp r1.x, r3.w, c15.y, r1.x
- 465:       cmp r1.x, -r2.y, c15.y, r1.x
- 466:       if_ne r1.x, -r1.x
- 469:         add r1.y, -r5.w, c160.y
- 470:         mov r7.z, c161.z
- 471:         add r7.xy, r7.z, c37
- 472:         rcp r2.y, c161.z
- 473:         cmp r7.xy, r7, r2.y, c37.zwzw
- 474:         mul r1.y, r1.y, r7.x
- 475:         mul r7.xz, r1.y, c161.xyyw
- 476:         add r7.xz, r5.yyzw, r7
- 477:         mul r7.xz, r7, c31.w
- 478:         add r8.xy, r7.xzzw, c160.zwzw
+ 460:       add r1.x, r2.y, -c16.w
+ 461:       mov r7.xyz, c161
+ 462:       cmp r7.xyz, r1.x, c165, r7
+ 463:       add r1.x, r5.w, -c160.y
+ 464:       cmp r1.w, -r7.z, c15_abs.y, c15_abs.x
+ 465:       cmp r1.x, r1.x, c15.y, r1.w
+ 466:       cmp r1.x, -c160.x, r1.y, r1.x
+ 467:       if_ne r1.x, -r1.x
+ 470:         add r1.y, -r5.w, c160.y
+ 471:         add r8.xy, r7.z, c37
+ 472:         rcp r1.w, r7.z
+ 473:         cmp r7.zw, r8.xyxy, r1.w, c37
+ 474:         mul r1.y, r1.y, r7.z
+ 475:         mul r1.yw, r1.y, r7.xxzy
+ 476:         add r1.yw, r1, r5.xyzz
+ 477:         mul r1.yw, r1, c31.w
+ 478:         add r8.xy, r1.ywzw, c160.zwzw
  479:         mov r8.zw, c15.y
  480:         texldl r8, r8, s0
  480:         mov r5.x, c160.x
- 481:         mul r7.xz, r5.x, c32.xyyw
- 482:         add r1.y, r7.x, r8.x
+ 481:         mul r1.yw, r5.x, c32.xxzy
+ 482:         add r1.y, r1.y, r8.x
  483:         mad_sat r1.y, r1.y, c32.z, c32.w
  484:         mul r2.y, r1.y, -c15.z
  485:         add r2.y, r2.y, c25.x
  486:         mul r1.y, r1.y, r1.y
  487:         mul r1.y, r1.y, r2.y
- 488:         add r2.y, r7.z, c15.z
- 489:         mul r1.y, -r1.y, r2.y
- 490:         mul r1.y, r7.y, r1.y
+ 488:         add r1.w, r1.w, c15.z
+ 489:         mul r1.y, r1.w, -r1.y
+ 490:         mul r1.y, r7.w, r1.y
  491:         exp r1.y, r1.y
  492:       else
  493:         mov r1.y, c15.y
  494:       endif
  495:       cmp r1.x, -r1.x, -c15.x, r1.y
- 496:       mul r1.y, r1.w, c164.x
- 497:       add r1.y, -r1.y, -c15.x
- 498:       mul r1.x, r1.y, r1.x
- 499:       mul r0.xz, r0, r1.x
- 500:       dp3_sat r1.x, r6, c16
- 501:       mul r1.xyw, r1.x, c17.xyzz
- 502:       mul r7.xyz, r0.z, r1.xyww
- 503:       dp3_sat r0.z, r6, c28
- 504:       mul r6.xyz, r0.z, c17
- 505:       mul r6.xyz, r0.w, r6
- 506:       add r7.xyz, -r6, r7
- 507:       mul r7.xyz, r7, c16.w
- 508:       add r6.xyz, r6, r7
- 509:       add r4.xyz, -r4, r6
- 510:       add r0.z, -r0.y, r0.x
- 511:       mul r0.z, r0.z, c16.w
- 512:       add r0.y, r0.z, r0.y
- 513:       mul oC0.w, r0.y, c27.y
- 514:       add r0.z, -r1.z, c24.z
- 515:       cmp oC0.xyz, -r0_abs.z, c15.y, r4
- 516:       mul r4.xyz, r5.y, c11
- 517:       mul r5.xyz, r5.z, c12
- 518:       add r4.xyz, r4, r5
- 519:       mul r5.xyz, r5.w, c13
+ 496:       add r1.y, -c164.y, c164.x
+ 497:       mul r1.y, r1.y, c16.w
+ 498:       add r1.y, r1.y, c164.y
+ 499:       add r1.y, -r1.y, -c15.x
+ 500:       mul r1.x, r1.y, r1.x
+ 501:       mul r0, r0.yxzw, r1.x
+ 502:       dp3_sat r1.x, r6, c16
+ 503:       mul r1.xyw, r1.x, c17.xyzz
+ 504:       mul r7.xyz, r0.z, r1.xyww
+ 505:       dp3_sat r0.z, r6, c28
+ 506:       mul r6.xyz, r0.z, c17
+ 507:       mul r6.xyz, r0.w, r6
+ 508:       add r7.xyz, -r6, r7
+ 509:       mul r7.xyz, r7, c16.w
+ 510:       add r6.xyz, r6, r7
+ 511:       add r4.xyz, -r4, r6
+ 512:       add r0.z, -r0.x, r0.y
+ 513:       mul r0.z, r0.z, c16.w
+ 514:       add r0.x, r0.z, r0.x
+ 515:       mul oC0.w, r0.x, c27.y
+ 516:       add r0.z, -r1.z, c24.z
+ 517:       cmp oC0.xyz, -r0_abs.z, c15.y, r4
+ 518:       mul r4.xyz, r5.y, c11
+ 519:       mul r5.xyz, r5.z, c12
  520:       add r4.xyz, r4, r5
- 521:       add r4.xyz, r4, c14
- 522:       max r0.z, r4_abs.x, r4_abs.y
- 523:       add r0.z, -r0.z, -c15.x
- 524:       add r0.w, -r4.z, -c15.x
- 525:       cmp r0.w, r0.w, c15_abs.x, c15_abs.y
- 526:       cmp r0.w, r4.z, r0.w, c15.y
- 527:       cmp r0.z, r0.z, r0.w, c15.y
- 528:       add r3.xyz, r3, c18
- 529:       max oC1.xyz, r3, c19.w
- 530:       cmp oC1.w, -r0.z, c15.x, r0.y
- 531:       mul r0.xyw, r0.x, r1
- 532:       mul r0.xyz, r0.z, r0.xyww
- 533:       mul r2.xzw, r0.xyyz, c17.w
- 534:     endif
- 535:     mov oC2.xyz, r2.xzww
- 536:     mov oC2.w, c15.y
+ 521:       mul r5.xyz, r5.w, c13
+ 522:       add r4.xyz, r4, r5
+ 523:       add r4.xyz, r4, c14
+ 524:       max r0.z, r4_abs.x, r4_abs.y
+ 525:       add r0.z, -r0.z, -c15.x
+ 526:       add r0.w, -r4.z, -c15.x
+ 527:       cmp r0.w, r0.w, c15_abs.x, c15_abs.y
+ 528:       cmp r0.w, r4.z, r0.w, c15.y
+ 529:       cmp r0.z, r0.z, r0.w, c15.y
+ 530:       add r3.xyz, r3, c18
+ 531:       max oC1.xyz, r3, c19.w
+ 532:       cmp oC1.w, -r0.z, c15.x, r0.x
+ 533:       mul r0.xyw, r0.y, r1
+ 534:       mul r0.xyz, r0.z, r0.xyww
+ 535:       mul r2.xzw, r0.xyyz, c17.w
+ 536:     endif
+ 537:     mov oC2.xyz, r2.xzww
+ 538:     mov oC2.w, c15.y
 
-// approximately 557 instruction slots used (20 texture, 537 arithmetic)
+// approximately 559 instruction slots used (20 texture, 539 arithmetic)
  

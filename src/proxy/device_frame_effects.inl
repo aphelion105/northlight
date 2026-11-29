@@ -146,7 +146,8 @@
         // 1x1 passes before the scene copy; the veil follows water (below).
         const bool celestial=celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0;
         const bool renderCelestialSky=celestial&&!skyLayers.native(frame);float sunElevation=0;
-        if(celestial)world->sampleNativeMoonSky(skyLayers.transmission(frame),width,height,frame);
+        publishSkyFlash();
+        if(celestial)world->sampleNativeSky(skyLayers.transmission(frame),width,height,frame);
         auto renderCelestial=[&](IDirect3DSurface9* target){
             NorthlightCelestial::Context sky;float inverseView[16],projection[3];
             if(world->celestialContext(sky,inverseView,projection)){sunElevation=sky.sun.direction[2]-sky.horizonSine; /* over the camera's far edge, as the composite's haze band */

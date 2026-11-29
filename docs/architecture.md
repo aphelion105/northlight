@@ -220,6 +220,13 @@ to a world or sky flash. The route falls back to capture for unknown textures
 and gives possible flashes their separate budget.
 [Mirrored state](../src/proxy/particle_draw_state.h) · [Particle capture](../src/proxy/particle_light_capture.h)
 
+Recognized native sky flash draws can also render into a small emission
+target. This route evaluates both native textures and the animated opacity on
+the GPU. A completed sample locates the brightest flash and publishes a
+transient world-space point light through the existing direct and volume light
+passes. Frames without a light sample leave no flash in the probe atlas.
+[Native sky flash capture](../src/sky/native_sky_flash.h)
+
 The world publication state owns the worker request IDs, wake-up, cancellation
 and published snapshot. The geometry builder prepares immutable BVH and page
 data. The GI worker adopts the geometry result, can publish it before solving

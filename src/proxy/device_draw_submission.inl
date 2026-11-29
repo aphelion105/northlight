@@ -31,13 +31,14 @@
         waterPending.valid=false; /* 0.3.214 (water MRT): set by this draw's captureWater only */
         if(water&&water->isMrtBound()&&(rainBlend||applied||!enabled||failed||!nextDrawIsWater()))rainMrtUnbind(); /* the water mask's target 1 stays bound across consecutive water draws only */
         NorthlightSkyComposition::Role skyRole=NorthlightSkyComposition::Role::Unknown;
+        bool skyboxFlash=false;
         mirrorState.gate.noteFirst(mirrorState.gate.drawTid);
         dropTerrainShadowSwap();dropBlobFaint();
         const bool sky=count<=4&&drawGates.sky;
         if(!frameDrawGates){
             extensionWork("draw capture/effects",[&]{prepareDrawImpl(capture,count);composeSkyBackground();});
             {CpuScope hooks(sampledHookTimer());
-                extensionWork("native sky claim",[&]{skyLayersBefore(t,count,skyRole);skyClaim(t,count,claimed);});
+                extensionWork("native sky claim",[&]{skyLayersBefore(t,count,skyRole,skyboxFlash);skyClaim(t,count,claimed);});
                 if(!claimed&&blobFilterActive())extensionWork("blob shadow filter",[&]{blobFilter(count,claimed);});}
         }else{
             const char* stage="draw capture/effects";
@@ -45,7 +46,7 @@
                 prepareDrawImpl(capture,count);
                 composeSkyBackground();
                 CpuScope hooks(sampledHookTimer());
-                stage="skybox cloud order";skyLayersBefore(t,count,skyRole);
+                stage="skybox cloud order";skyLayersBefore(t,count,skyRole,skyboxFlash);
                 if(sky){stage="native sky claim";skyClaim(t,count,claimed);}
                 if(!claimed&&drawGates.blob){stage="blob shadow filter";if(blobFilterActive())blobFilter(count,claimed);}
             });
@@ -58,7 +59,8 @@
         }
         NorthlightParticleCapture::Prepared particle;
         const bool particleSkipped=claimed||mist||rainBlend||blobOriginal||shadowSwapOriginal;
-        if(mayPrepareParticleDraw(t,count,particleSkipped))extensionWork("particle light capture",[&]{particle=prepareParticleDraw(particleSkipped);});
+        const bool skyFlashCaptured=!particleSkipped&&captureSkyFlash(skyboxFlash,draw);
+        if(!skyFlashCaptured&&mayPrepareParticleDraw(t,count,particleSkipped))extensionWork("particle light capture",[&]{particle=prepareParticleDraw(particleSkipped);});
         if(spellOn&&spellGate()&&spellDraw(claimed||mist||blobOriginal||shadowSwapOriginal,rainBlend||mist)){
             submitParticleDraw(particle,true,true);return D3D_OK;
         }

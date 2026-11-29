@@ -745,11 +745,11 @@
       "tests": ["test_celestial_composition_gpu.py", "test_celestial_veil.py"]
     },
     "native-moon-transmission": {
-      "owner": "NorthlightNativeMoonVisibility::observe",
-      "code": {"src/sky/native_moon_visibility.h": ["CreatePixelShader(kMoonSkyboxTransmissionPSShader", "SetRenderTarget(0,target)"], "src/world/world_moon_clouds.inl": ["void sampleNativeMoonSky("]},
+      "owner": "NorthlightNativeSkyVisibility::observe",
+      "code": {"src/sky/native_moon_visibility.h": ["CreatePixelShader(kMoonSkyboxTransmissionPSShader", "SetRenderTarget(0,target)"], "src/world/world_moon_clouds.inl": ["void sampleNativeSky("]},
       "source": "celestial_disc_effects.hlsl",
-      "entries": {"MoonSkyboxTransmissionPS": "Average native foreground transmission across the projected moon"},
-      "writes": {"native-moon-transmission": "Lunar directional attenuation independent of scene depth"},
+      "entries": {"MoonSkyboxTransmissionPS": "Average native foreground transmission across the projected sun or moon"},
+      "writes": {"native-moon-transmission": "Celestial directional attenuation independent of scene depth"},
       "fallback": "An unavailable or offscreen sky sample briefly retains the last measurement before returning to clear transmission.",
       "tests": ["test_celestial_composition_gpu.py", "test_world_lighting_gi_gpu.py"]
     },

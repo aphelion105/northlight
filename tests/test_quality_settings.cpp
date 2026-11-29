@@ -18,6 +18,12 @@ static Settings parse(const char* own,const char* legacy,std::vector<std::string
     std::istringstream a(std::string(own?own:"")+"\n[Quality]\nLocalLightLimitsVersion=2\n"),b(legacy?legacy:"");return load(own?&a:nullptr,legacy?&b:nullptr,problems);
 }
 static Settings parse(const char* own,const char* legacy=nullptr){std::vector<std::string> p;return parse(own,legacy,p);}
+static void skyCloudCoverageAliases(){
+    std::vector<std::string> problems;
+    assert(parse("[Quality]\nMoonCloudCoverage=72\n",nullptr,problems).skyCloudCoverage==72);
+    assert(parse("[Quality]\nSkyCloudCoverage=30\nMoonCloudCoverage=72\n",nullptr,problems).skyCloudCoverage==30);
+    assert(problems.empty());
+}
 /* Verbatim 0.3.136 code paths, for defaults-equal-today comparisons. */
 static NorthlightGI::Vec3 oldQuantize(NorthlightGI::Vec3 direction){
     using namespace NorthlightGI;
@@ -64,6 +70,7 @@ template<class S> static void sameAsOld(const S& n,const OldSelection& o){
 }
 static bool oldDue(const NorthlightPointShadow::RefreshSchedule& s,uint32_t now,size_t replays){return replays<256||uint32_t(now-s.updatedAt)>=33;}
 int main(){
+    skyCloudCoverageAliases();
     {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=0;assert(!pipelineWork(s));
      for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
      s.localLights=1;s.localLightLimit=0;assert(!pipelineWork(s));

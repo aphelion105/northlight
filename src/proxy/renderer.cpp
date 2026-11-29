@@ -15,6 +15,7 @@
 #include <future>
 #include <algorithm>
 #include "sky_composition_renderer.h"
+#include "native_sky_flash.h"
 #include "sky_material_catalog.h"
 #include "sky_mip_hash.h"
 #include "atlas_upload_proof.h"
@@ -2267,6 +2268,51 @@ private:
     // frame's sky gate is open, the blob test only while its gate is; the observation follows the draw,
     // so it keeps a region of its own. Gates off: the 0.3.184 regions one by one.
     NorthlightParticleCapture::Capture particleCapture;bool particleOn=false;
+    NorthlightNativeSkyFlash skyFlash;
+    template<class Draw> bool captureSkyFlash(bool skyboxMaterial,Draw draw){
+        if(!particleOn||applied||failed)return false;
+        if(!skyboxMaterial){
+            if(!mirrorState.viewportKnown||
+               NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,mirrorState.viewport.MinZ,
+                   mirrorState.viewport.MaxZ)!=NorthlightWorldDrawDomain::Band::Sky)return false;
+            IDirect3DBaseTexture9* texture=nullptr;
+            NorthlightDrawSnapshot::Ref<IDirect3DBaseTexture9> owned;
+            if(!ext->peekTexture(0,texture)){
+                if(FAILED(ext->GetTexture(0,owned.out())))return false;
+                texture=owned.p;
+            }
+            NorthlightParticleTextures::View mip;
+            if(!texture||!NorthlightParticleTextures::cache().lookup(texture,mip)||
+               !(particleCapture.emission(mip)&NorthlightEmission::SkyLightning))return false;
+        }
+        bool replayed=false;
+        extensionWork("native sky flash",[&]{
+            ExtensionDevice::RawScope raw(*ext);
+            DWORD blend=0,operation=0,destination=0;
+            D3DSURFACE_DESC scene{};
+            if(!fullViewport(scene,nullptr,true)||
+               FAILED(ext->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||!blend||
+               FAILED(ext->GetRenderState(D3DRS_BLENDOP,&operation))||operation!=D3DBLENDOP_ADD||
+               FAILED(ext->GetRenderState(D3DRS_DESTBLEND,&destination))||
+               !NorthlightParticleDraw::destinationBlend(destination))return;
+            replayed=skyFlash.replay(ext,stateBlocks,frame,draw);
+            if(replayed&&diagnostics())logf("SKY_FLASH_DRAW frame=%u skyboxIdentity=%u",frame,unsigned(skyboxMaterial));
+        });
+        return replayed;
+    }
+    void publishSkyFlash(){
+        if(!particleOn)return;
+        float inverse[16],camera[3],projection[3];
+        const bool context=world->particleContext(inverse,camera,projection);
+        NorthlightParticleLights::Sample sample;
+        unsigned sampledFrame=0;
+        if(skyFlash.collect(ext,frame,context?projection:nullptr,sample,sampledFrame)){
+            world->particleFrame().observeSky(sample);
+            if(diagnostics())logf("SKY_POINT frame=%u nativeFrame=%u ray=%.4f,%.4f,%.4f emission=%.4f,%.4f,%.4f",
+                frame,sampledFrame,sample.position[0],sample.position[1],sample.position[2],
+                sample.rgb[0],sample.rgb[1],sample.rgb[2]);
+        }
+    }
     struct ParticleRouteStats {unsigned draws=0,entered=0,shaderClassifications=0,budgetRejected=0;} particleRouteStats;
     bool mayPrepareParticleDraw(D3DPRIMITIVETYPE topology,UINT primitives,bool skipped){
         if(!particleOn||skipped||applied||!enabled||failed||!world||!NorthlightParticleDraw::supported(topology,primitives))return false;
@@ -2412,7 +2458,7 @@ private:
     struct SkyTexture {std::uint64_t hash=0;unsigned format=0,width=0,height=0;};
     std::unordered_map<IDirect3DBaseTexture9*,SkyTexture> skyTextures;
     unsigned skyTextureFrame=~0u,skyTextureGeneration=~0u,skyLayerWarnings=0;
-    void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role){
+    void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash){
         using NorthlightSkyComposition::Role;
         if(!celestialDiscs||!celestialEnabled()||applied||debugMode||worldDebug||!count)return;
         D3DSURFACE_DESC full{};D3DVIEWPORT9 vp{};
@@ -2452,6 +2498,11 @@ private:
                 entry=skyTextures.emplace(texture,identity).first;
             }
             const auto& m=entry->second;
+            // Zul'Drak's animated flash is an unlit M2 using the stock
+            // Storm Peaks lightning texture and a separate cloud mask.
+            skyboxFlash=count==32&&m.format==D3DFMT_DXT1&&m.width==m.height&&
+                ((m.width==128&&m.hash==0xf4227e1c77fc5837ull)||(m.width==64&&m.hash==0x85274eb1582f9328ull)||
+                 (m.width==32&&m.hash==0xa32ce8387f6b0f1eull));
             if(NorthlightAuroraNative::candidate(m.hash,m.format,m.width,m.height)){
                 requireRaw();
                 if(auroraDiagnostic.armed())auroraDiagnostic.draw(ext,frame,spellArgs,m.hash);
@@ -3612,7 +3663,7 @@ public:
         mirrorState.beforeDisable=nullptr;mirrorState.disableContext=nullptr;
         surface.reset();autoBump.reset();modelNormals.reset();gameIndexedPair.reset();gameParticlePair.reset();
         dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
-        skyLayers.reset();hdrFrame.reset();hdrColor.reset();hdrSkyForeground.reset();releaseHdrTargets();releaseNativeDepth();stateBlocks.clear();nativeMoreLights.reset();drop(ownedExtension.p);ext=nullptr;
+        skyLayers.reset();skyFlash.reset();hdrFrame.reset();hdrColor.reset();hdrSkyForeground.reset();releaseHdrTargets();releaseNativeDepth();stateBlocks.clear();nativeMoreLights.reset();drop(ownedExtension.p);ext=nullptr;
         const ULONG backendReferences=real->Release();parent->Release();
         logf("DEVICE lifetime event=destroy-end id=%ld live=%ld backendReleaseCount=%lu tick=%lu",diagnosticId,InterlockedDecrement(&liveDevices),(unsigned long)backendReferences,(unsigned long)GetTickCount());
         memmap("destroy-end");
@@ -3717,7 +3768,7 @@ public:
         ++captureWorkEpoch;
 #endif
         nativeShadowSampleFrame=~0u;NorthlightNativeShadowControl::release(this);if(!NorthlightStream::streamActive.load(std::memory_order_relaxed))NorthlightNativeShadowControl::producerPresent();
-        skyLayers.reset();skyTextures.clear();skyTextureFrame=~0u;auroraDiagnostic.reset();auroraSources.reset();auroraRenderer.reset();auroraFrame=~0u;auroraDrawProven=false;auroraStyle={};
+        skyLayers.reset();skyFlash.reset();skyTextures.clear();skyTextureFrame=~0u;auroraDiagnostic.reset();auroraSources.reset();auroraRenderer.reset();auroraFrame=~0u;auroraDrawProven=false;auroraStyle={};
         const bool resetProfile=diagnostics()&&cpuFrequency.QuadPart>0;LARGE_INTEGER resetTicks[10]={};
         auto resetMark=[&](unsigned index){if(resetProfile)QueryPerformanceCounter(&resetTicks[index]);};resetMark(0);
         nameMaskRunEnd();nameMask.stencilChecked=false; /* 0.3.212 (task 32) */

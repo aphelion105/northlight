@@ -89,5 +89,26 @@ int main(){
         cache.configure(clearPrepared,32);
     }
     std::printf("PASS lunar probe transmission: bright=%.4f shaded=%.4f; sky and visibility retained\n",brightest,darkest);
+    auto solar=sky;solar.sunDirection={0,0,1};solar.sunIrradiance={2,.8f,.4f};
+    const auto sunClear=prepareLighting(solar);
+    solar.moonClouds=lunar.moonClouds;
+    std::copy_n(solar.moonClouds.moon,3,solar.moonClouds.sun);
+    std::fill_n(solar.moonClouds.moon,4,0.f);
+    const auto sunCovered=prepareLighting(solar);
+    cache.reset();cache.configure(sunClear,32);
+    for(const Vec3 p:{bright,dark}){
+        ProbeGridKey key;assert(probeGridKey(p,key));
+        const uint32_t seed=probeSeed(key);
+        const auto lit=cache.solve(floor,key,p,sunClear,32,seed);
+        const auto ambient=solveProbePrepared(floor,p,skyPrepared,32,seed);
+        const float xyz[]={p.x,p.y,p.z},t=solar.moonClouds.transmission(xyz,0);
+        cache.configure(sunCovered,32);
+        const auto warmed=cache.stats();
+        check(cache.solve(floor,key,p,sunCovered,32,seed),ambient,lit,t);
+        assert(cache.stats().hits==warmed.hits+1&&cache.stats().resets==warmed.resets);
+        check(solveProbePrepared(floor,p,sunCovered,32,seed),ambient,lit,t);
+        cache.configure(sunClear,32);
+    }
+    std::puts("PASS solar probe transmission: cloud-dependent bounce and unchanged sky");
     std::puts("PASS relight cache: release frees the slots, plain solves meanwhile, configure allocates again");
 }

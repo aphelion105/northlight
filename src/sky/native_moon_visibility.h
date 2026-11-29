@@ -4,10 +4,10 @@
 #include "saved_state.h"
 #include "screen_quad.h"
 
-// One in-flight 1x1 measurement of the native sky foreground over the moon.
+// One in-flight 1x1 measurement of the sky foreground over a celestial disc.
 // Scene depth is deliberately excluded: buildings hide the disc only for
 // the camera, whereas foreground cloud transmission applies to the world.
-class NorthlightNativeMoonVisibility {
+class NorthlightNativeSkyVisibility {
     IDirect3DPixelShader9* shader=nullptr;
     IDirect3DQuery9* query=nullptr;
     IDirect3DSurface9 *target=nullptr,*cpu=nullptr;
@@ -28,7 +28,7 @@ class NorthlightNativeMoonVisibility {
         return true;
     }
 public:
-    ~NorthlightNativeMoonVisibility(){reset();}
+    ~NorthlightNativeSkyVisibility(){reset();}
     void reset(){
         release(shader);release(query);release(target);release(cpu);
         pending=refused=measured=false;submitted=measuredAt=tick=0;
@@ -36,7 +36,7 @@ public:
     }
     float gain()const{return visible;}
     bool valid()const{return measured;}
-    bool tracksMoon()const{return pending||measured||visible<1.f;}
+    bool hasHistory()const{return pending||measured||visible<1.f;}
     void observe(IDirect3DDevice9* d,IDirect3DTexture9* layers,const NorthlightCelestialDisc::Disc& disc,
                  const float* view,const float* projection,unsigned width,unsigned height,unsigned frame,DWORD now){
         if(pending){

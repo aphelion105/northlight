@@ -196,8 +196,11 @@ LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false
     // below, the baseline alpha and GridInfo.z (a divisor elsewhere) keep the true visibility, so the removal and the lamps see the real shadow.
     float moonShadow=shadow,sunVisibility=visibility;
     if(shadows&&WeatherInfo.z>0){moonShadow=lerp(1,shadow,1-WeatherInfo.z);sunVisibility=lerp(1,shadow,GridInfo.z*(1-WeatherInfo.z));}
-    if(clouds){float cloudVisibility=moonCloudVisibility(p,SurfaceMoonCloudAtlas)*(1-SunDirection.w*MoonNativeOcclusion.x);
+    if(clouds){float cloudVisibility=moonCloudVisibility(p,SurfaceMoonCloudAtlas)*
+            (1-lerp(MoonNativeOcclusion.y,MoonNativeOcclusion.x,SunDirection.w));
         moonShadow*=cloudVisibility;
+        sunVisibility*=cloudVisibility;
+        visibility*=cloudVisibility;
         shadow*=cloudVisibility;}
     float3 moon=DirectLight.rgb*saturate(dot(detailNormal,SunDirection.xyz))*moonShadow;
     float3 sun=DirectLight.rgb*saturate(dot(detailNormal,LegacyDirection.xyz))*sunVisibility;

@@ -468,8 +468,8 @@ private:
     std::shared_ptr<const FogRegion> publishedFogRegion; // guarded by mutex; no BVH/upload ownership
     bool celestialValid=false,shadowFrameReady=false;float authoredFill=1;
     NorthlightMoonClouds::Field moonClouds;
-    NorthlightNativeMoonVisibility nativeMoonVisibility;
-    float lastNativeMoonReport=-1.f;
+    NorthlightNativeSkyVisibility nativeSkyVisibility[2];
+    float lastNativeSkyReport[2]={-1.f,-1.f};
     IDirect3DTexture9* moonCloudTexture=nullptr;
     IDirect3DPixelShader9* moonCloudSky=nullptr;
     bool moonCloudSkyRefused=false,moonCloudTextureRefused=false;
@@ -1640,7 +1640,7 @@ public:
     // upload() asks the builder for a fresh generation.
     void releaseGPU(bool keepMesh=false){
         appearance.reset();
-        nativeMoonVisibility.reset();lastNativeMoonReport=-1.f;
+        for(unsigned source=0;source<2;++source){nativeSkyVisibility[source].reset();lastNativeSkyReport[source]=-1.f;}
         drop(moonCloudTexture);drop(moonCloudSky);
         moonCloudTextureRefused=moonCloudSkyRefused=false;
         releaseFogVolume();
@@ -2143,7 +2143,7 @@ public:
         if(!quality.treeCanopy&&light[0][2]<=.0001f)return false;
         light[1][3]=quality.treeCanopy?gain*.22f:0.f;
         const auto& color=sourceColors[body];
-        const float transmission=body?nativeMoonVisibility.gain():1.f;
+        const float transmission=nativeSkyVisibility[body].gain();
         light[2][0]=color.x*transmission;light[2][1]=color.y*transmission;light[2][2]=color.z*transmission;
         light[2][3]=quality.treeCanopy?gain*(body?.65f:.54f):0.f;
         return color.x+color.y+color.z>.0001f;
@@ -2185,7 +2185,7 @@ public:
         std::memcpy(frame.c[8],context.ambient,12);std::memcpy(frame.c[9],context.direct,12);
         const unsigned body=NorthlightGI::dot(sourceColors[1],sourceColors[1])>NorthlightGI::dot(sourceColors[0],sourceColors[0])?1:0;
         if(NorthlightGI::dot(rawSourceDirections[body],rawSourceDirections[body])>.5f){
-            const V light=sourceColors[body]*(body?nativeMoonVisibility.gain():1.f);
+            const V light=sourceColors[body]*nativeSkyVisibility[body].gain();
             std::memcpy(frame.c[9],&light.x,12);
         }return true;
     }
@@ -2257,7 +2257,7 @@ public:
         };
         input.lightIsMoon=body==1;
         input.daylight=sourceWeights[0];
-        const V direct=vec(context.direct)*(input.lightIsMoon?nativeMoonVisibility.gain():1.f);
+        const V direct=vec(context.direct)*nativeSkyVisibility[body].gain();
         input.directColor=pack(&direct.x);
         input.sunColor=input.directColor;
         input.ambientColor=pack(context.ambient);
@@ -2949,12 +2949,8 @@ public:
         if(celestialValid){celestial=worldEnvironment.celestial;NorthlightCelestial::assumeSkybox(celestial,NorthlightCelestial::skyboxVerified());}
         else celestialValid=NorthlightCelestial::read(camera,context.direct,celestial);
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-        if(!celestialValid&&global&&quality.celestialEffects){
-            const auto orbit=NorthlightForeverSky::evaluateSelected(global->dayFraction,NorthlightQuality::foreverCelestial(quality));
-            if(orbit.valid&&orbit.sun.direction[2]<0)
-                celestialValid=NorthlightCelestial::fromWorldClock(global->dayFraction,map,celestial);
-            else if(orbit.valid&&celestialHeld.clockOnly)celestialHeldOk=false;
-        }
+        if(!celestialValid&&global&&quality.celestialEffects)
+            celestialValid=NorthlightCelestial::fromWorldClock(global->dayFraction,map,celestial);
 #endif
         // 0.3.200: a sky block read rejected for one frame (the two copies differ while the game rewrites it, more often with the game frames
         // ahead) dropped the sun weight to 0 for that frame: the sun light, shadows and shafts flashed off. The last good read on the same map
@@ -3043,12 +3039,13 @@ public:
         if(menu){rawSourceDirections[0]=sourceDirections[0]=vec(context.lightDirection);sourceGlowColors[0]=sourceColors[0];sourceGlowColors[1]=V();}
         updateMoonClouds(map,quality.weather&&weatherState.kind!=NorthlightWeather::Kind::None?weatherState.blend*weatherState.intensity:0.f);
         if(!menu)requestStaticCasters(map);
-        Request r;r.menu=menu!=nullptr;if(menu)r.menuLights=menuLights;r.map=map;r.camera=vec(camera);r.light.sunDirection=sourceDirections[0];r.light.sunIrradiance=sourceColors[0]*3.14159265f;r.light.skyRadiance=vec(renderAmbient);r.light.maxBounces=quality.giBounces;r.giEnabled=giWorkEnabled();r.fogEnabled=effects.fog;
+        for(unsigned source=0;source<2;++source)
+            if((!sourceWeights[source]||menu||!quality.celestialEffects||lastRequest.map!=map)&&nativeSkyVisibility[source].hasHistory())
+                nativeSkyVisibility[source].reset();
+        Request r;r.menu=menu!=nullptr;if(menu)r.menuLights=menuLights;r.map=map;r.camera=vec(camera);r.light.sunDirection=sourceDirections[0];r.light.sunIrradiance=sourceColors[0]*(3.14159265f*nativeSkyVisibility[0].gain());r.light.skyRadiance=vec(renderAmbient);r.light.maxBounces=quality.giBounces;r.giEnabled=giWorkEnabled();r.fogEnabled=effects.fog;
         if(auroraSourceMap==map&&NorthlightAurora::style(map,quality.auroraStrength,celestialValid,celestial.dayFraction,NorthlightQuality::foreverCelestial(quality)).enabled)r.light.aurora=auroraSource;
         r.auroraActive=bool(r.light.aurora);
-        if((!sourceWeights[1]||menu||!quality.celestialEffects||lastRequest.map!=map)&&nativeMoonVisibility.tracksMoon())
-            nativeMoonVisibility.reset();
-        r.light.additionalDirections.push_back({sourceDirections[1],sourceColors[1]*(3.14159265f*nativeMoonVisibility.gain())});
+        r.light.additionalDirections.push_back({sourceDirections[1],sourceColors[1]*(3.14159265f*nativeSkyVisibility[1].gain())});
         // 0.3.153 GIProbeAhead: centre the probe window ahead of the eye along the horizontal
         // view direction (the third-person camera sits behind the character). 0 = the eye.
         r.probeCenter=r.camera;
@@ -3111,7 +3108,8 @@ public:
             const bool cloudMoved=moonClouds.active()&&
                 (std::hypot(std::remainder(moonClouds.layer[2]-r.light.moonClouds.layer[2],1.f),
                             std::remainder(moonClouds.layer[3]-r.light.moonClouds.layer[3],1.f))*NorthlightMoonClouds::TileYards>=3.f||
-                    different(vec(moonClouds.moon),vec(r.light.moonClouds.moon),.002f));
+                    different(vec(moonClouds.moon),vec(r.light.moonClouds.moon),.002f)||
+                    different(vec(moonClouds.sun),vec(r.light.moonClouds.sun),.002f));
             if(cloudModeChanged||(cloudMoved&&!pending&&!workerBusy)){
                 r.light.moonClouds=moonClouds;r.reason|=32u;
             }
@@ -4354,7 +4352,7 @@ public:
         const auto sourceRGB=[&](int source,bool volume){
             const V& shown=volume?sourceGlowColors[source]:sourceColors[source]; // the fog volume's glow has its own strength and hue; surface passes keep the light colour
             std::array<float,4> rgb={sourceActive[source]?shown.x:0.f,sourceActive[source]?shown.y:0.f,sourceActive[source]?shown.z:0.f,geometryReady&&applyDirectionalShadows?1.f:0.f};
-            if(volume){const float keep=quality.godrays?underwaterFade.scale()*(source==1?nativeMoonVisibility.gain():1.f):0.f;rgb[0]*=keep;rgb[1]*=keep;rgb[2]*=keep;}
+            if(volume){const float keep=quality.godrays?underwaterFade.scale()*nativeSkyVisibility[source].gain():0.f;rgb[0]*=keep;rgb[1]*=keep;rgb[2]*=keep;}
             // fog passes only: the sun's direct scatter takes the glow hue; the forward soft cap
             // rises so the aureole brightens toward the sun. c17/c18 are restored after the fog loop.
             // Missing/disabled shadow maps are neutral visibility. They must
@@ -4592,8 +4590,8 @@ public:
                 band9[0],band9[1],band9[2],band10[0],band10[1],band10[2],context.direct[0],context.direct[1],context.direct[2],legacyFog.color[0],legacyFog.color[1],legacyFog.color[2]);
         }
         if(frames==1||(frames%600==0&&NorthlightDiagnostics::enabled()))logf("CELESTIAL valid=%d gameDay=%.6f source0Weight=%.4f moonWeight=%.4f authoredFill=%.4f sunZ=%.4f moonZ=%.4f regionalFog=%.4f",celestialValid,celestialValid?celestial.dayFraction:0.f,sourceWeights[0],sourceWeights[1],authoredFill,sourceDirections[0].z,sourceDirections[1].z,c[27][3]);
-        if((frames==1||frames%600==0)&&NorthlightDiagnostics::enabled())logf("MOON_CLOUD cover=%.2f transmission=%.5f skyRGB=%.4f,%.4f,%.4f moonRGB=%.4f,%.4f,%.4f clockOnly=%u",
-            moonClouds.layer[0],moonClouds.transmission(context.camera),c[18][0],c[18][1],c[18][2],
+        if((frames==1||frames%600==0)&&NorthlightDiagnostics::enabled())logf("SKY_CLOUD cover=%.2f sunTransmission=%.5f moonTransmission=%.5f skyRGB=%.4f,%.4f,%.4f moonRGB=%.4f,%.4f,%.4f clockOnly=%u",
+            moonClouds.layer[0],moonClouds.transmission(context.camera,0),moonClouds.transmission(context.camera),c[18][0],c[18][1],c[18][2],
             sourceColors[1].x,sourceColors[1].y,sourceColors[1].z,unsigned(celestialValid&&celestial.clockOnly));
         if(frames==1||frames%600==0){if(frames==1||NorthlightDiagnostics::enabled())logf("WORLD shadow batches near=%u far=%u culledNear=%u culledFar=%u liveUploadBytes=%zu cacheRenders=%u cacheReuses=%u culledReplays=%u staticFull=%u staticPartial=%u partialRects=%u partialBounding=%u costFull=%u partialTexelPct=%.1f partialSkippedDraws=%u partialCalls=%llu partialFullCalls=%llu dedupUncommitted=%u verified=%u verifyMismatches=%u scissorLeaks=%u slicedBands=%u sliceRestarts=%u",directionalResult.drawnBatches[0],directionalResult.drawnBatches[1],directionalResult.culledBatches[0],directionalResult.culledBatches[1],terrainUploadBytes,shadowCacheRenders,shadowCacheReuses,culledReplayDraws,
             shadowCacheStaticFullRenders,shadowCachePartialRenders,shadowCachePartialRects,shadowCachePartialBounding,shadowCacheCostFull,shadowCachePartialRenders?100.0*double(shadowCachePartialTexels)/(double(shadowCachePartialRenders)*ShadowCacheSize*ShadowCacheSize):0.0,shadowCachePartialSkippedDraws,shadowCachePartialCalls,shadowCachePartialFullCalls,staticDedupUncommitted,shadowCacheVerified,shadowCacheVerifyMismatches,shadowCacheScissorLeaks,staticSliceBands,staticSliceRestarts);

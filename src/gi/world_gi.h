@@ -367,7 +367,7 @@ struct Lighting {
     float rayBias = .006f;
     unsigned maxBounces = 3;
     std::vector<DirectionalLight> additionalDirections;
-    // Cloud transmission scales the first secondary light at each probe.
+    // Cloud transmission scales sunlight and the first secondary light at each probe.
     NorthlightMoonClouds::Field moonClouds;
     std::vector<PointLight> points;
     // Borrowed immutable overlay, owned by the solve request's worker scope.

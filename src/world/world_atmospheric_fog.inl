@@ -76,8 +76,10 @@
             if(quality.godrays)for(unsigned source=0;source<2;++source){const V dir=volumeDirection(source);const float xyz[]={dir.x,dir.y,dir.z};volumeHash(xyz,sizeof xyz);}
             if(quality.godrays){volumeHash(sourceWeights,sizeof sourceWeights);volumeHash(&geometryReady,sizeof geometryReady);
             volumeHash(sourceActive,sizeof sourceActive);volumeHash(&applyDirectionalShadows,sizeof applyDirectionalShadows);
-            if(sourceActive[1]){volumeHash(moonClouds.layer,sizeof moonClouds.layer);volumeHash(moonClouds.moon,sizeof moonClouds.moon);
-                const float gain=nativeMoonVisibility.gain();volumeHash(&gain,sizeof gain);}
+            volumeHash(&moonClouds,sizeof moonClouds);
+            for(unsigned source=0;source<2;++source)if(sourceActive[source]){
+                const float gain=nativeSkyVisibility[source].gain();volumeHash(&gain,sizeof gain);
+            }
             const float fade=underwaterFade.scale();volumeHash(&fade,sizeof fade);}
             auto* field=regionalFog.field().get();volumeHash(&field,sizeof field);
             volumeHash(c[0],sizeof(float)*4*7);volumeHash(c[15],sizeof c[15]);
@@ -152,8 +154,8 @@
                 // The imported direct lobe is calibrated against the sun. The clock-only
                 // moon has no native glow measurement and uses a subdued lunar lobe.
                 if(source==1&&celestial.clockOnly)importedConstants[11][3]*=.06f;
-                if(source==1)importedConstants[11][3]*=nativeMoonVisibility.gain();
-                if(!volumeFog&&source==1)importedConstants[11][3]*=moonClouds.transmission(context.camera);
+                importedConstants[11][3]*=nativeSkyVisibility[source].gain();
+                if(!volumeFog)importedConstants[11][3]*=moonClouds.transmission(context.camera,source);
                 const bool noise=importedNoise;
                 const auto selected=volumeFog
                     ?NorthlightWorldForeverFogShaders::Selection{fogVolume.inject[volumeVariant[source]],fogActorCurrent,!noise,false}

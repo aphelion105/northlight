@@ -77,9 +77,22 @@ int main(int argc,char** argv){
   for(size_t i=0;i<ambient.size();++i)if(i%4!=3)assert(coveredBaseline[i]==ambient[i]);
   assert(half(covered[left+3])==0&&half(covered[right+3])==0);
   for(size_t point:{left,right})assert(std::fabs(half(covered[point])-half(clear[point])+.8f)<.005f);
+  const float solarDirection[4]={0,0,-1,0};ok(d->SetPixelShaderConstantF(16,solarDirection,1));
+  ok(d->SetPixelShaderConstantF(165,orbit,1));
+  ok(d->SetPixelShaderConstantF(164,waterOff,1));ok(d->BeginScene());quad();ok(d->EndScene());
+  const auto clearSun=image(light),skyBaseline=image(base);
+  const float opaqueSun[4]={0,1,0,0};ok(d->SetPixelShaderConstantF(164,opaqueSun,1));
+  ok(d->BeginScene());quad();ok(d->EndScene());
+  const auto coveredSun=image(light),coveredSky=image(base);
+  for(size_t i=0;i<skyBaseline.size();++i)if(i%4!=3)assert(coveredSky[i]==skyBaseline[i]);
+  for(size_t point:{left,right}){
+   assert(half(clearSun[point+3])==1&&half(coveredSun[point+3])==0);
+   assert(std::fabs(half(coveredSun[point])-half(clearSun[point])+.8f)<.005f);
+  }
   ok(d->SetPixelShaderConstantF(164,waterOff,1));
+  ok(d->SetPixelShaderConstantF(165,waterOff,1));
   ok(d->SetRenderTarget(1,nullptr));moon->Release();
-  std::puts("MOON_CLOUD_PASS spatialDirect=1 nativeOpaqueDirect=0 ambientBaselineUnchanged=1");
+  std::puts("MOON_CLOUD_PASS spatialDirect=1 nativeOpaqueDirect=0 solarOpaqueDirect=0 ambientBaselineUnchanged=1");
 
   // Exercise the final consumer, including sky and self-lit receivers. The
   // aux texture contains independent daylight plus the probe contribution.

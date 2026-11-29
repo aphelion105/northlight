@@ -20,11 +20,13 @@
 
     void updateMoonClouds(const char* map,float storm){
         moonClouds={};
-        if(!celestialValid||!celestial.lunarBody||menuDomain||!quality.celestialEffects)return;
+        if(!celestialValid||menuDomain||!quality.celestialEffects)return;
         if(celestial.clockOnly)moonClouds.moon[3]=std::max(0.f,1.f-sourceWeights[0]-sourceWeights[1]);
         std::copy_n(celestial.moon.direction,3,moonClouds.moon);
-        if(!quality.moonCloudCoverage||celestial.sun.direction[2]>=0||!moonCloudAtlas())return;
-        const float cover=std::min(1.f,quality.moonCloudCoverage*.01f+std::clamp(storm,0.f,1.f)*.45f);
+        std::copy_n(celestial.sun.direction,3,moonClouds.sun);
+        moonClouds.sun[3]=sourceWeights[0];
+        if(!quality.skyCloudCoverage||!moonCloudAtlas())return;
+        const float cover=std::min(1.f,quality.skyCloudCoverage*.01f+std::clamp(storm,0.f,1.f)*.45f);
         const double seconds=visualAnimationSeconds(visualTime());
         moonClouds.layer[0]=cover;
         moonClouds.layer[1]=!std::strcmp(map,"Northrend")?1050.f:520.f;
@@ -35,23 +37,29 @@
     void bindMoonCloudConstants(){
         d->SetPixelShaderConstantF(160,moonClouds.layer,1);
         d->SetPixelShaderConstantF(161,moonClouds.moon,1);
-        const float nativeOcclusion[]={1.f-nativeMoonVisibility.gain(),0,0,0};
+        const float nativeOcclusion[]={1.f-nativeSkyVisibility[1].gain(),1.f-nativeSkyVisibility[0].gain(),0,0};
         d->SetPixelShaderConstantF(164,nativeOcclusion,1);
+        d->SetPixelShaderConstantF(165,moonClouds.sun,1);
     }
 
-    void sampleNativeMoonSky(IDirect3DTexture9* layers,UINT width,UINT height,unsigned frame){
-        if(!hasContext()||!celestialValid||menuDomain||!sourceWeights[1])return;
-        NorthlightCelestialDisc::Disc disc;
-        if(!NorthlightCelestialDisc::prepare(celestial.moon.direction,celestial.moon.tint,celestial.moon.alpha,
-                                            celestial.moon.angularRadius,disc))return;
-        nativeMoonVisibility.observe(d,layers,disc,context.inverseView,projection,width,height,frame,GetTickCount());
-        const float gain=nativeMoonVisibility.gain();
-        if(NorthlightDiagnostics::enabled()&&(std::abs(gain-lastNativeMoonReport)>.08f||frame%120==0)){
-            lastNativeMoonReport=gain;
-            logf("NATIVE_MOON frame=%u layers=%u measured=%u transmission=%.4f moonRGB=%.4f,%.4f,%.4f skyRGB=%.4f,%.4f,%.4f",
-                frame,unsigned(layers!=nullptr),unsigned(nativeMoonVisibility.valid()),gain,
-                sourceColors[1].x*gain,sourceColors[1].y*gain,sourceColors[1].z*gain,
-                context.ambient[0],context.ambient[1],context.ambient[2]);
+    void sampleNativeSky(IDirect3DTexture9* layers,UINT width,UINT height,unsigned frame){
+        if(!hasContext()||!celestialValid||menuDomain)return;
+        const DWORD now=GetTickCount();
+        for(unsigned source=0;source<2;++source){
+            if(!sourceWeights[source])continue;
+            const auto& body=source?celestial.moon:celestial.sun;
+            NorthlightCelestialDisc::Disc disc;
+            if(!NorthlightCelestialDisc::prepare(body.direction,body.tint,body.alpha,body.angularRadius,disc))continue;
+            auto& visibility=nativeSkyVisibility[source];
+            visibility.observe(d,layers,disc,context.inverseView,projection,width,height,frame,now);
+            const float gain=visibility.gain();
+            if(NorthlightDiagnostics::enabled()&&(std::abs(gain-lastNativeSkyReport[source])>.08f||frame%120==0)){
+                lastNativeSkyReport[source]=gain;
+                logf("NATIVE_SKY_LIGHT frame=%u body=%s layers=%u measured=%u transmission=%.4f directRGB=%.4f,%.4f,%.4f skyRGB=%.4f,%.4f,%.4f",
+                    frame,source?"moon":"sun",unsigned(layers!=nullptr),unsigned(visibility.valid()),gain,
+                    sourceColors[source].x*gain,sourceColors[source].y*gain,sourceColors[source].z*gain,
+                    context.ambient[0],context.ambient[1],context.ambient[2]);
+            }
         }
     }
 
@@ -101,7 +109,8 @@
         d->SetSamplerState(1,D3DSAMP_MINFILTER,D3DTEXF_POINT);d->SetSamplerState(1,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
         d->SetSamplerState(1,D3DSAMP_MIPFILTER,D3DTEXF_NONE);d->SetSamplerState(1,D3DSAMP_SRGBTEXTURE,FALSE);
         const float screen[3][4]={{1.f/width,1.f/height,0,0},{projection[0],projection[1],projection[2],minZ},{1/(maxZ-minZ),0,0,0}};
-        const float light[4]={sourceColors[1].x,sourceColors[1].y,sourceColors[1].z,hdr?1.f:0.f};
+        const auto& cloudLight=sourceColors[sourceWeights[0]>sourceWeights[1]?0:1];
+        const float light[4]={cloudLight.x,cloudLight.y,cloudLight.z,hdr?1.f:0.f};
         const float disc[4]={std::tan(celestial.moon.angularRadius),moonArt?sourceWeights[1]:0.f,celestial.moon.emission,nativeLayers?1.f:0.f};
         d->SetPixelShaderConstantF(0,screen[0],3);d->SetPixelShaderConstantF(3,context.inverseView,4);
         d->SetPixelShaderConstantF(162,light,1);bindMoonCloudConstants();
