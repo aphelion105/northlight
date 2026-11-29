@@ -2,9 +2,347 @@
 
 ## Unreleased
 
-### Added
+Main branch changes since the `v0.3.218.17` tag. The Windows renderer reports
+version 0.4.1 in its startup log.
 
-- **Draw distance up to 10,000** in Northlight's Renderer settings increases the
-  world draw distance to 10,000 yards on supported x86 and x64 Direct3D 9
-  clients. Changes take effect during play. Turning the option off restores the
-  game's view-distance setting. The option is off by default.
+### Sun, moon, clouds, and shadows
+
+- Procedural clouds cast moving shadows from both the sun and the moon. Dense
+  cover suppresses the corresponding direct light and hard shadows while diffuse
+  sky illumination remains. GI probes evaluate cloud transmission at their own
+  world positions, so a passing cloud can shade one side of a road while the
+  other still receives bounced light. [Celestial placement](celestial-placement.md)
+- In the D3D9 renderer, compatible native skybox foreground layers attenuate
+  sunlight and moonlight independently when they cover a disc. **Sky cloud cover
+  (%)** controls the procedural layer for both sources. Existing profiles
+  using `MoonCloudCoverage` continue to load. Opaque background artwork provides
+  no cloud transmission data. [Celestial placement](celestial-placement.md)
+- Bright flashes in compatible native skyboxes create short-lived point lights.
+  The flashes illuminate nearby surfaces and participate in local shadowing.
+- Distant terrain stays in the sun and moon shadow cascades. Visible ridges can
+  block direct light beyond the near shadow range while leaving ambient GI in
+  place. Lunar visibility also reaches the actor lighting shader.
+
+### Global illumination and world lighting
+
+- Outdoor moving characters and rigid props with scaled outdoor lighting stay
+  in Northlight's GI and shadow passes. Posed models and multi-pass world
+  structures preserve their authored lighting in genuine interiors.
+- Sheltered rooms receive probe bounce and occlusion while retaining their
+  baked lighting. **Preserve baked room light on static props** controls how
+  rigid M2 scenery uses that lighting. [Room lighting](inn-rigid-m2-room-fill-20261127.md)
+- Cached rigid lamp posts stay eligible for local shadows outside the actor
+  shadow radius. Updated scene caches support indoor probe lighting.
+- Alpha-tested grass receives independent lighting where its blades cover M2
+  scenery. Surviving blades clear the inherited lighting mask and contribute to
+  the resolved scene depth.
+- World light catalog updates align lanterns, braziers, and signposts with their
+  visible flames, limit spill through nearby geometry, and correct misplaced
+  lights and strong baked tints. Changes cover outdoor zones and interiors such
+  as Scholomance, Nexus, Botanica, and Utgarde Pinnacle. [World light catalog](world-light-catalog.md)
+
+### Tideglass and source-linked x64 client
+
+- The Windows x86 and x64 D3D9 proxies integrate Tideglass 0.2.0. The update
+  revises water, slime, and magma shading, underwater composition, and reflected
+  scenery.
+- Distant Tideglass reflections retain WMO interiors connected to the outdoors
+  by large openings, including cave mouths. Narrow or enclosed interiors remain
+  culled from that distant pass. [PR #50](https://github.com/aphelion105/northlight/pull/50)
+- Added a source-linked AMD64 client integration with native Vulkan rendering.
+  It shares the Northlight settings panel and exposes the native HDR, regional
+  atmosphere, directional shadows, and embedded Tideglass paths. The same client
+  integration also supports D3D9 and D3D9Ex modes. [Runtime architecture](architecture.md)
+- Native Vulkan liquid composition uses scene depth to place water, slime, and
+  magma against solid surfaces. Ship movement drives wakes, and magma contact
+  lighting responds to shore geometry and moving units. Regional terrain shadow
+  coverage and fog near water and during storms were corrected.
+- The Vulkan integration also includes contact AO, native weather and aurora,
+  world debug views, and GPU timing. Tideglass reflections stream distant
+  scenery and include animated waterfalls when nearby scenery is enabled.
+  [Runtime architecture](architecture.md)
+- The source-linked client lets players select the startup graphics backend in
+  game. Vulkan also offers a buffered-frame setting.
+  [Settings guide](../renderer/docs/settings-menu.md)
+
+### Settings and installation
+
+- **Draw distance (yards)** in Renderer settings lets you choose the game's own
+  view distance or set 250 to 10,000 yards in steps of 250 on supported x86
+  and x64 Direct3D 9 clients. Changes take effect during play. **Game default**
+  is selected on new installations. Existing installations with the previous
+  checkbox enabled keep 10,000 yards.
+- The D3D9 overlay groups related settings and keeps its interface in English.
+  Regional appearance can be edited and previewed in game.
+- The Windows installer shows the selected game folder and options before
+  applying changes. Updates preserve settings, edited appearance presets, and
+  dungeon choices. The installer can omit Tideglass and leaves the game
+  executable unchanged.
+
+### Performance, stability, and diagnostics
+
+- The x86 and x64 DXVK paths combine compatible M2 material capture with the
+  original draw in SDR and HDR. Model-normal replay, point shadows, buffer
+  capture, and stencil unmasking reuse more render state and scratch resources.
+- The D3D9 command stream now retires failed queries and handles results larger
+  than the polling buffer. It also reduces x86 DXVK query waits during camera
+  turns and retains larger buffer copies on x64. Rain detaches its mask before
+  the game changes render targets. Reset coverage verifies that the frame
+  releases its world depth and render target references.
+- World-cache generation builds maps in parallel and reuses shared models while
+  building instances. [World-cache build changes](world-cache-build-speed-20261127.md)
+- Added live gameplay benchmarks with a rotating Valgarde scene, verification
+  of the active renderer and settings, and opt-in render profiling. The harness
+  supports effects-off comparisons and uses the renderer's clock for markers.
+  [Gameplay benchmarks](gameplay-benchmarks.md)
+- **Ctrl+Alt+F12** saves a QA scene capture. An opt-in model-normal sample grid
+  is available for x64 DXVK diagnostics. [QA capture guide](northrend-baseline.md)
+- The Windows build validates shader entries, stages renderer products before
+  replacing the DLL, and reports missing build tools or Tideglass sources.
+  Independent generators can run concurrently.
+
+## 0.3.218 + Tideglass 0.2.0 beta (2026-11-27)
+
+- The second public beta updated water, slime and magma with shoreline waves,
+  shallow-water lighting, foam highlights, regional slime glow, and improved
+  underwater lighting and distant reflections. Added Far reflections and an
+  Ultra Water preset with nearby scenery and fine highlights.
+- Integrated the liquid passes with HDR, multisampling, native precipitation,
+  bloom and floating names. Tideglass survives multisample graphics resets.
+- Added in-game regional fog, shadow contrast, slime strength and colour
+  controls. Vibrant and Atmospheric looks support daylight, dusk and night
+  grades, editable tone curves and shareable presets.
+- The installer updates existing installations in place and remembers the
+  choice to omit Tideglass. Fog, scenery repairs and model handling are still
+  installed with that option. The renderer bakes colour tables as regions load.
+  [Beta release notes](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0)
+
+## 0.3.218.17 (2026-11-26)
+
+- Enabled Tideglass liquids and transport wakes in the AMD64 Direct3D 9 proxy
+  and added a Windows installer for the combination.
+
+## 0.3.218.16 (2026-11-26)
+
+- Ported Northlight's Direct3D 9 renderer to AMD64 and packaged the Windows
+  combination as a portable release.
+- Composited SDR surface lighting in linear RGB, corrected duplicate animated
+  torch lighting and retained shadow alpha targets across memory trims.
+- Reduced capture work and replay synchronization for sparse buffer updates.
+  Pinned the offline shader compiler to the Windows 11 SDK.
+
+## 0.3.218.15 (2026-11-25)
+
+- Integrated the November renderer refactor and Northrend validation tooling.
+  Reduced D3D9 work in crowds, reused AutoBump meshes and indexed static
+  casters for point-light shadows.
+- Allocated water masks on demand, stored water distance as a 32-bit float
+  across DXVK sample counts and limited resolves to the game's water draw
+  bounds. Restored indoor lamp shadows.
+- Added authored material light responses, independent canopy directional
+  lighting and crown backlighting controls, and moonlit sand ripples in Tanaris.
+- Added normals and SSAO debug views and restored the offline GI transport
+  comparison tools. [Development guide](development.md)
+
+## 0.3.217 + Tideglass 0.1.0 beta (2026-11-21)
+
+- The first public beta packaged Tideglass water, slime, magma,
+  reflections and underwater rendering with Northlight. Underwater effects
+  also work when the camera sees no liquid surface.
+- Added in-game water settings and scalable scenery reflections. The proxy
+  uses the game's water when the Tideglass core is unavailable.
+- Added reversible installation and a one-ZIP log report. The macOS package
+  was an untested preview.
+  [Beta release notes](https://github.com/lepola/northlight/releases/tag/v0.3.217-tideglass-0.1.0)
+
+## 0.3.218.14 (2026-11-18)
+
+- Published GI while shadow meshes stage and retained local GI through shadow
+  allocation retries. Improved indoor probe occlusion, grazing-angle material
+  relief and Dalaran sconce lighting.
+- Reused native M2 section identities, poses and geometry across captures,
+  rejected distant sections earlier and batched directional and point casters.
+  Reduced fog history work and fixed queued proxy teardown lifetimes.
+
+## 0.3.218.11–0.3.218.13 (2026-11-17)
+
+- **0.3.218.13** reduced terrain, shadow replay and capture work in large
+  scenes.
+- **0.3.218.12** accelerated fog under memory pressure, local shadow
+  preparation and geometry capture reuse. CPU GI skips indirect transport
+  for rejected probes.
+- **0.3.218.11** reused captures across unrelated buffer writes and verified
+  geometry aliases, retained displacement heights on the GPU, and fixed fog
+  history leaking into the sky around trees.
+
+## 0.3.218.7–0.3.218.10 (2026-11-16)
+
+- **0.3.218.10** fixed streaming memory, capture recovery and material relief,
+  and restored effects on the character selection screen.
+- **0.3.218.9** deduplicated diagnostic capture data and shipped lossless
+  archive tools. [Compact captures](compact-captures.md)
+- **0.3.218.8** preserved room lighting across WMO and M2 passes and shadowed
+  native lamps across the WMO layers.
+- **0.3.218.7** smoothed local shadow texel transitions and contact hardening.
+  The preceding **0.3.218.6-interior-color** prerelease fixed probe coverage,
+  GI continuity and interior shadow lighting.
+
+## 0.3.218.4–0.3.218.6 (2026-11-15)
+
+- **0.3.218.6** reused material upload staging across map sizes.
+- **0.3.218.5** retained sparse buffer ranges to reduce replay synchronization.
+- **0.3.218.4** reduced material and grass capture overhead, combined world
+  and actor shadow visibility, and skipped unused GI samples and HDR sky
+  work. Fixed fog disappearing under city overhangs and precipitation leaking
+  indoors, and gave the celestial and godray effects independent controls.
+  Expanded HDR material capture fusion on verified DXVK 3.1.1 configurations.
+
+## 0.3.218.1–0.3.218.3 (2026-11-13 to 2026-11-14)
+
+- **0.3.218.3** kept the sky background continuous across changes in foreground
+  sky context.
+- **0.3.218.2** kept ambient lighting stable while geometry streams.
+- **0.3.218.1** restored Python 3.9 compatibility in resource generation.
+
+## 0.3.218 (2026-11-13)
+
+- Added world-cache coverage for optional dungeon and raid groups, including
+  maps built around a single WMO. The installer remembers the chosen groups,
+  reuses compatible caches and supports Unicode game paths.
+- Improved asset readers and validation for modified client packs.
+  [Custom pack compatibility](../renderer/docs/custom-pack-compatibility-20261103.md)
+- Added the in-game Northlight settings overlay with live effect controls,
+  presets and resource diagnostics. The performance HUD calculates current
+  FPS from recent frame intervals. Added UI atlas capture diagnostics and
+  a pipeline bypass for disabling Northlight effects.
+  [UI atlas diagnostics](../renderer/docs/ui-atlas-diagnostics.md)
+- Added display-aware linear HDR with separate world and UI composition,
+  selectable contact AO methods (SSAO, HDAO, HBAO+, GTAO and ASSAO), and
+  generated normal maps, parallax and displacement for compatible materials.
+  Generated material maps can be reused across sessions.
+  [Material disk cache](../renderer/docs/material-disk-cache-20261031.md)
+- Added shadowing from local light sources, grass and foliage shadow capture,
+  and lighting from selected equipment, creatures, particles and world
+  fixtures. Added optional contact-hardening filters and expanded shadow-range
+  controls, including a toggle for native blob shadows. Placed and attached
+  lights can remain active when their models are culled.
+- Added Forever atmosphere assets, expansion fog data, lens rain and snow,
+  and Northrend aurora illumination with adjustable GI. Preserved native
+  sky layering, underwater receivers, indoor ambient and floating-name
+  colours during world effects.
+- Reduced capture, replay, fog and light batching costs. Shared geometry and
+  material resources across passes, allocated world resources on demand and
+  improved recovery from fragmented address space and device resets.
+  Extended compatible capture batching to older DXVK versions.
+  [DXVK compatibility](../renderer/docs/dxvk-compat-throughput-20261108.md) ·
+  [Full commit range](https://github.com/aphelion105/northlight/compare/v0.3.216...v0.3.218)
+
+## 0.3.216 (2026-10-17)
+
+- Consolidated installer backups around the original game files so repeated
+  updates use less disk space and preserve the uninstall restore path.
+- Staged only changed world mesh pages, kept buffer shadows available through
+  memory pressure and restored the UI-boundary fallback after loading screens.
+- Dithered night haze and added a developer tool for live zone fog, celestial
+  glow and terrain-shadow tuning.
+
+## 0.3.215 (2026-10-16)
+
+- Revised sun and moon placement, horizon glow and shadow handover. The sky
+  uses the client's light and weather state, and the bodies fade underwater.
+- Aligned cached shadow geometry with the client's WMO and doodad rules.
+  Removed duplicate static casters and kept translucent actors from casting
+  solid shadows.
+- Captured the water mask during the native water draw and reduced redundant
+  AO, lamp and celestial work. CPU and GPU budgets act on the work limiting
+  the frame.
+
+## 0.3.213–0.3.214 (2026-10-14)
+
+- **0.3.214** fixed leaks in replay and staged images, released idle mesh
+  pages and CPU upload data, and adjusted terrain-shadow reach to available
+  address space. Added optional address-space diagnostics.
+- **0.3.213** made crowded actor shadows steadier across the near and actor
+  shadow maps, reduced rainy fog opacity and prevented repeated geometry
+  rebuilds under low memory. These changes were tagged at `v0.3.213-pre`.
+
+## 0.3.212 (2026-10-13)
+
+- Added a deferred spell layer with optional Northlight fog for translucent
+  effects. Water, weather and texture updates retain their draw order across
+  the effects boundary.
+- Preserved the game's floating-name colours with a stencil mask, including
+  names rendered by compatible font mods. Reduced the world cache builder's
+  in-build memory floor.
+
+## 0.3.208–0.3.211 (through 2026-10-11)
+
+- Replaced contact smoothing with colour-guided lighting upsampling to
+  reduce outlines around actors and walls.
+- Added a detailed, soft-edged shadow map for nearby characters. In crowds,
+  capture prioritizes nearby actors and shares replay uploads.
+- Skipped geometry builds on maps without a world cache.
+
+## 0.3.206–0.3.207 (2026-10-10)
+
+- Added a Night Brightness setting and stabilized sky light across brief
+  weather rescaling. Read native fog from WMO shaders and held valid values
+  across unreadable frames.
+- Reduced replay stalls for overlapping dynamic buffer locks and allowed
+  texture readback after the relevant commands finish. Added readback
+  diagnostics.
+
+## 0.3.196–0.3.205 (2026-10-07 to 2026-10-10)
+
+- Added Forever-style rain and moving fog clouds in **0.3.200-pre1**, with
+  pipelined replay, frame skipping, adaptive GPU budgeting and flicker fixes.
+  The same prerelease consolidated earlier draw-hook caching and command
+  stream bookkeeping improvements from the 0.3.196 development work.
+- Denoised contact AO, protected native rain at the effects boundary, and
+  restored effects with MSDF font mods. Capped clustered lamp glow
+  consistently across fog batches.
+- Added zero-copy uploads for compatible dynamic buffers, with a copy fallback
+  under pressure. Reduced game-thread waits on device health checks.
+- Added a Linux package for Wine and Proton and surfaced cache-build failures
+  in the installer.
+
+## 0.3.188–0.3.195 (2026-10-04 to 2026-10-07)
+
+- Made DXVK 3.1.1 the Windows default with DXVK 2.7.1 available as a fallback
+  option in the **0.3.189-pre1** cycle. The automatic startup fallback was
+  later removed.
+- Fixed depth behind stealthed and ghost characters, removed thin dark AO
+  lines and added adjustable native blob shadows.
+- Fixed uninstall across stacked installations in **0.3.191**, also tagged
+  **0.3.192-pre**. World-cache generation accepts MPQ patches without a
+  listfile.
+- **0.3.192** moved recorded D3D9 calls to a replay thread off the game thread.
+
+## 0.3.176–0.3.187 (2026-09-29 to 2026-10-03)
+
+- Moved shadow selection preparation to a worker, bounded its watchdog
+  recovery and reduced draw-hook and replay-state overhead.
+- Smoothed the moon's horizon motion, retimed native light bands to the
+  celestial cycle and removed dusk halos around actors and cliffs. Lamp
+  shadows became opt-in.
+- The installer reports tolerated WMO group files and preserves world caches
+  whose inputs are unchanged.
+
+## 0.3.167–0.3.175 (2026-09-27 to 2026-09-28)
+
+- Retuned quality presets for shadow updates, actor range and GI distance.
+  Improved near-shadow stability and reserved nearby capture capacity for
+  the player and companions.
+- Held streamed geometry until a replacement was ready and kept settled
+  rigid props in shadow capture when the game culled them.
+- Fixed the sun-glow rim and ground-normal sampling, folded AO and bloom into
+  the world composite, and left DXVK async selection to the runtime.
+- Removed legacy executable patch handling from packages and included the
+  bundled Python library licences on macOS.
+
+## 0.3.166 (2026-09-27)
+
+- Initial public snapshot of the Direct3D 9 renderer for World of Warcraft
+  3.3.5a, with lighting, shadows, fog, GI and sky effects. Included the
+  installer, MPQ art-layer and world-cache builders, and validation tools.
+  [Initial snapshot](https://github.com/aphelion105/northlight/commit/90bcd597)
