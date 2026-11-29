@@ -55,8 +55,12 @@ def audit():
     defs=re.findall(r'^\s+(\w+)=(\w+)@(\d+) @(\d+)$',fp.src('frd9.def').read_text(),re.M)
     assert {n:int(o) for n,_,_,o in defs}==D3D9
     for n,alias,size,_ in defs:assert alias==n and int(size)==4*arity[n],(n,size,arity[n])
-    if DXVK.is_file():assert pe_exports(DXVK.read_bytes())==D3D9
-    else:print('SKIP sub-check: DXVK export table (no',DXVK,')')
+    for path in (DXVK3, DXVK):
+        if path.is_file():
+            assert pe_exports(path.read_bytes()) == D3D9, path
+            print('PASS DXVK export table:', path)
+        else:
+            print('SKIP sub-check: DXVK export table (missing', path, ')')
     built=fp.dll()
     if b'BACKEND selected=' in built.read_bytes():assert pe_exports(built.read_bytes())==D3D9
     # The game-folder d3d9.dll is this proxy: no backend default may point there.

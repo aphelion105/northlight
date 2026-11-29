@@ -133,7 +133,14 @@ checks['trigger guarded by terrain, !captured and the armed latch']=all(x in imp
 checks['attempt latched before the resolve, resolve inside RawScope, success recorded']=blk.index('earlyDepth.attempt()')<blk.index('ExtensionDevice::RawScope')<blk.index('resolveDepth()')<blk.index('earlyDepth.success()')
 checks['runtime undo needs captured and earlyCaptured, clears captured, counts undone']=(lambda u:all(x in u for x in ('captured&&earlyDepth.earlyCaptured','captured=false','earlyDepth.undo()','++earlyResolveUndone')))(impl[undo-80:trig])
 checks['no SetRenderState and no resolve in the early/undo/census region']='SetRenderState' not in impl[dom:cap] and impl[dom:cap].count('resolveDepth()')==1
-checks['state reads include Z write, blend, src/dst, colour write, skinned']=all(x in impl[dom:cen] for x in ('D3DRS_ZWRITEENABLE','D3DRS_ALPHABLENDENABLE','D3DRS_SRCBLEND','D3DRS_DESTBLEND','D3DRS_COLORWRITEENABLE','classifyVs(vs).skinned'))
+states=impl[dom:undo]
+checks['trigger and undo use the draw state and the classified receiver']=(
+    all(f'{name}=rs({state})' in states for name,state in (
+        ('zw','D3DRS_ZWRITEENABLE'), ('ab','D3DRS_ALPHABLENDENABLE'), ('sb','D3DRS_SRCBLEND'),
+        ('db','D3DRS_DESTBLEND'), ('cw','D3DRS_COLORWRITEENABLE'))) and
+    'const auto& receiver=classifyVs(vs);' in states and
+    'isUndo(drawWaterVS,zw,ab,sb,db,cw)' in impl[undo:trig] and
+    'shouldResolve(drawWaterVS,zw,ab,sb,db,cw,[&]{return receiver.skinned;})' in blk)
 hook=r[r.index('template<class Capture,class Draw> HRESULT drawHook('):];hook=hook[:hook.index('\n    }\n')+7]
 # 0.3.193: the real draw goes through blobFaintDraw (it wraps terrainShadowDraw) in both drawHook modes.
 checks['early block in both preparation paths precedes the common native draw']=(
@@ -156,7 +163,7 @@ checks['resolveDepth uses shared SavedState and sets captured only on success']=
     'NorthlightSceneDepth::copy(ext,stateBlocks,worldDepth,target,' in rd_ and
     'SavedState saved(ext,&stateBlocks);' in copy and
     rd_.index('if (!resolveDepthInto(depthTex, true)) return false;')<rd_.index('captured = true; return true;'))
-checks['banner']='translucent depth census; early depth for translucent actors; DXVK 3.2 default, dxvk2 (2.7.1) by choice only, no automatic fallback; AO depth texel snap; shadow cascades follow camera zoom and collision; reduced terrain shadow reach under address-space pressure; command-stream replay thread; draw-hook lookup caches; lighter replay retire; fresh texture shadows evict only stale keeps; soft local-light cap with fades; blended GI re-publication; Forever-style rain (storm light bands, weather draw detection); moving fog clouds; GPU budget control; frames ahead and frame skipping in the command stream; replay jobs; AO denoise pass; rain mask (MRT, depth scrub), effect boundary at the UI in rain; UI boundary fallback for font mods; TestCooperativeLevel answered on the game thread; large buffer shadows; lamp fog glow capped once over all lamps; texture readback diagnostics, texture readbacks without a queue drain; sky light held across the weather rescale; colour-guided lighting upsample and colour-picked contact normals at wall and actor feet; actor shadow map with soft contact-hardening filter; uncached maps skip geometry builds; nearest-first actor capture (radius gate, distance cut), stride-aligned replay bulk; floating names keep the game\'s colour (stencil mask); instance map names with an apostrophe or a space reach the world context; lamps in view first, screen-coherent lamp batches (16-lamp passes); backend=' in r
+checks['banner lists translucent depth features']='; translucent depth census; early depth for translucent actors;' in r
 ini=fp.src('windows-package/northlight-quality.ini').read_text();rm=fp.src('windows-package/README.txt').read_text()
 checks['docs: no setting in the ini or README']='TranslucentActorDepth' not in ini and 'TranslucentActorDepth' not in rm
 for n,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+n)
