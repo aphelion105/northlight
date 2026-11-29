@@ -134,6 +134,15 @@
                 values.cameraWaterHeight=values.cameraPosition[2]+inputs.depth;
             }
             tideglassWakes.sample(inputs,GetTickCount(),values);
+            if(inputs.mapId>=0){
+                inputsFrame.mapId=inputs.mapId;
+                inputsFrame.zoneId=inputs.zoneId;
+                inputsFrame.modelMilliseconds=inputs.modelMilliseconds;
+            }
+            if(inputs.skyPaletteKnown){
+                inputsFrame.skyPaletteKnown=1;
+                std::copy_n(inputs.skyPalette,6,inputsFrame.skyPalette);
+            }
             const auto waterFrame=northlightWaterSettings.Module().Copy(inputsFrame);
 #else
             const auto* snapshot=NorthlightStream::activeSnapshot;
@@ -172,6 +181,11 @@
     int liquidRamp=-1;
 #ifdef _WIN64
     bool tideglassMagmaShader(){
+#ifdef NORTHLIGHT_NATIVE_GX
+        unsigned id=0;
+        const int bank=NorthlightNativeClient::liquidDraw(id);
+        return bank==2||bank==3;
+#else
         IDirect3DPixelShader9* pixel=nullptr;
         if(!ext->peekPixelShader(pixel)||!pixel)return false;
         const auto hash=psHashes.find(pixel);
@@ -179,14 +193,21 @@
         // shared by magma and slime. The native material bank decides which.
         return hash!=psHashes.end()&&
             (hash->second==UINT64_C(0x5ae01f3dfba83ace)||hash->second==UINT64_C(0x2965e7011e79b205));
+#endif
     }
 #endif
     WaterHostLiquidKind cooperativeLiquidKind(const D3DSURFACE_DESC& desc,const D3DVIEWPORT9& viewport){
 #ifdef _WIN64
         const auto& inputs=tideglassInputs();
+#ifdef NORTHLIGHT_NATIVE_GX
+        unsigned id=0;
+        const auto kind=NorthlightTideglassX64::liquidKind(NorthlightNativeClient::liquidDraw(id));
+        const NorthlightTideglassX64::Material material{0,kind,kind==WaterHostLiquidMagma&&id==15?-2:-1};
+#else
         IDirect3DBaseTexture9* texture=nullptr;
         if(!ext->peekTexture(0,texture)||!texture)return WaterHostLiquidUnknown;
         const auto material=inputs.material(reinterpret_cast<std::uintptr_t>(texture));
+#endif
         if(material.kind==WaterHostLiquidUnknown||
            (material.kind==WaterHostLiquidMagma&&inputs.camera==WaterHostLiquidMagma))return WaterHostLiquidUnknown;
         prepareCooperativeWater(desc,viewport,false);

@@ -7,7 +7,7 @@ the halo's source-depth occlusion and the slot budgets. No device or game."""
 
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
-import hashlib,json,os,subprocess,tempfile
+import hashlib,json,os,re,subprocess,tempfile
 HERE=Path(__file__).resolve().parent
 
 with tempfile.TemporaryDirectory(prefix='northlight-celestial-veil-') as tmp:
@@ -37,6 +37,15 @@ assert at==sorted(at),list(zip(order,at))
 veil_site=effects[effects.index('        if(celestial){\n            const auto& haze'):effects.index('applied = true;')]
 assert 'if(celestial){' in veil_site and 'SetRenderTarget' not in veil_site
 assert 'IDirect3DSurface9* outputTarget=linearHdr?hdrPresentBack:saved.targets[0];' in effects
+
+native_patch=(fp.REPO/'scripts/integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
+vulkan='\n'.join(line[1:] for line in native_patch.splitlines() if line.startswith('+'))
+native_glare=body(vulkan,'unsigned NorthlightVulkan::DrawCelestialGlares(')
+assert re.search(r'if \(!hdr\) \{[^{}]*Program\(\*device, ApplyCelestialVeil\);',native_glare)
+assert native_glare.index('CopyColorRegion(state.scene, pass.x, pass.y, pass.width, pass.height)') < native_glare.index('device->Draw(pass)')
+vulkan_shader=(fp.REPO/'scripts/integrations/wowdecomp/build_vulkan_effects.py').read_text(encoding='utf-8')
+discard='if (!any(greaterThan(light, vec3(0.0)))) discard;'
+assert vulkan_shader.index(discard) < vulkan_shader.index('texelFetch(celestialScene')
 
 host=fp.src('celestial_disc_renderer.h').read_text()
 veil=host[host.index('    bool renderVeil('):]

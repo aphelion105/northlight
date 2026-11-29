@@ -757,8 +757,14 @@ new = out / 'inst-new'
 fake_cache(new, {'digests': base, 'swap': 'full'})
 (new / 'Azeroth/1_1.fg3').write_text('new continents')
 model_file(new, SHARED)                                                          # the new build has the shared model
+shared_lighting = Path('models') / f'{SHARED.hex()}.fgv'
+unique_lighting = Path('models') / (key_of('unique-' + raids[0]).hex() + '.fgv')
+(icache / shared_lighting).write_bytes(b'old shared lighting')
+(icache / unique_lighting).write_bytes(b'instance lighting')
 iwc.swap(new, icache, False)
 assert (icache / 'Azeroth/1_1.fg3').read_text() == 'new continents' and not new.exists()
+assert not (icache / shared_lighting).exists()
+assert (icache / unique_lighting).read_bytes() == b'instance lighting'
 assert all((icache / m / '1_1.fg3').is_file() and (icache / 'lights' / f'{m}.fgl').read_text() == 'lights ' + m for m in raids)
 assert models_of(icache) == sorted([SHARED.hex(), *(key_of('unique-' + m).hex() for m in raids)])
 assert (icache / iwc.INSTANCE_MANIFEST).is_file() and (icache / 'lights' / iwc.INSTANCE_MANIFEST).is_file()

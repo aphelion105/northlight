@@ -32,9 +32,13 @@ int main(int argc,char** argv){
     {std::ofstream config(std::string(argv[2])+"/northlight-renderer.ini");config<<"[Renderer]\nExperimentalHDR=1\n";}
     {std::ofstream ranges(std::string(argv[2])+"/shadow-range-profiles.ini");ranges<<kSettingsFactoryShadowRange;}
     {std::ofstream profiles(std::string(argv[2])+"/celestial-profiles.ini");profiles<<kSettingsFactoryCelestial;}
+    {std::ofstream water(std::string(argv[2])+"/water.ini");water<<"[RegionalSlime]\n990001=0.7\n";}
     // Presence is sufficient for the settings schema; this private host never loads the Tideglass core.
     std::ofstream(std::string(argv[2])+"/water-core.dll").close();
-    auto service=std::make_shared<NorthlightSettings::Service>(argv[2],true);service->setHdrStatus(true,0,"Private scRGB test target");
+    auto service=std::make_shared<NorthlightSettings::Service>(argv[2],true,[](NorthlightSettings::Field& field){
+        return field.section!="RegionalSlime"||field.key!="default";
+    },
+        NorthlightSettings::WaterSettings::Embedded,true);service->setHdrStatus(true,0,"Private scRGB test target");
     assert(service->requestSnapshot());
     for(unsigned attempt=0;attempt<500&&!service->snapshot();++attempt)Sleep(10);
     assert(service->snapshot());
@@ -233,11 +237,15 @@ int main(int argc,char** argv){
         toggleTree("Q\tQuality\tTreeCanopy",false,true);
         toggleTree("Q\tQuality\tTreeCrown",false,false);
         toggleTree("Q\tQuality\tTreeCanopy",true,false);
+        const auto previousSerial=service->status().serial;
         ImGui::ActivateItemByID(parent->GetID("Save"));draw(0);
         for(unsigned wait=0;wait<500&&service->status().state!=NorthlightSettings::Status::State::Saved;++wait){Sleep(10);draw(0);}
         assert(service->status().state==NorthlightSettings::Status::State::Saved);
         const NorthlightSettings::Document saved(NorthlightSettings::readImage(std::filesystem::path(argv[2])/"northlight-quality.ini").raw);
         assert(NorthlightSettings::explicitValue(saved,"Quality","TreeCrown")=="0");
+        for(unsigned wait=0;wait<500&&service->status().serial<previousSerial+2;++wait){Sleep(10);draw(0);}
+        assert(service->status().serial>=previousSerial+2);
+        draw(0);
         std::puts("TREE_MENU_PASS independent=1 livePreview=1 saved=1");
       }
     }
@@ -250,6 +258,14 @@ int main(int argc,char** argv){
     ImGui::SetScrollY(water,water->ScrollMax.y);draw(0);draw(0);
     const auto slime=ImHashStr("##mode",0,ImHashStr("W\tRegionalSlime\t1497",0,water->GetID("regional-slime")));
     ImGui::ActivateItemByID(slime);draw(0);draw(0);assert(GImGui->OpenPopupStack.Size>0);key(ImGuiKey_Escape);
+    ImGui::SetScrollY(water,water->ScrollMax.y);draw(0);draw(0);
+    selectRegion("990001","990001","Area 990001");
+    const auto customSlime=ImHashStr("##mode",0,ImHashStr("W\tRegionalSlime\t990001",0,water->GetID("regional-slime")));
+    ImGui::ActivateItemByID(customSlime);draw(0);draw(0);assert(GImGui->OpenPopupStack.Size>0);key(ImGuiKey_Escape);
+    selectRegion("All regions","default","All regions (default)");
+    const auto unsupportedSlime=ImHashStr("##mode",0,ImHashStr("W\tRegionalSlime\tdefault",0,water->GetID("regional-slime")));
+    ImGui::ActivateItemByID(unsupportedSlime);draw(0);draw(0);assert(GImGui->OpenPopupStack.Size==0);
+    selectRegion("1497@inside","Azeroth:1497","Undercity  (Azeroth:1497)");
     typeSearch("night_red_curve");key(ImGuiKey_Enter);draw(0);assert(nav->Active&&activePage());
     auto* content=selectPage("System","Performance");
     ImGui::SetScrollY(content,0);draw(0);draw(0);

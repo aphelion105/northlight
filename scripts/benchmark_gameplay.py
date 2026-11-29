@@ -19,6 +19,7 @@ import time
 import run_northrend_baseline as live
 import northrend_fixture_server as fixture
 import gameplay_runtime
+import client_archives
 
 SCENES = {
     'crowd8': ('crowd', fixture.SMALL_BENCHMARK_CROWD),
@@ -31,19 +32,21 @@ ROTATING_SCENES = frozenset({'ratchet', 'valgarde'})
 CASES = {
     'stock-x86': ('Wow.exe', '', 'GxWindowClassD3d'),
     'stock-x64': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
+    'stock-vulkan': ('WowClient64.exe', '-vulkan', 'GxWindowClassVulkan'),
     'x86-dxvk': ('Wow.exe', '', 'GxWindowClassD3d'),
     'x64-dxvk': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
     'native-d3d9ex': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-d3d9ex-hdr': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-vulkan': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
+    'native-vulkan-hdr': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
 }
 NORTHLIGHT_D3D9_CASES = frozenset({'x86-dxvk', 'x64-dxvk', 'native-d3d9ex', 'native-d3d9ex-hdr'})
 ADDON = 'NorthlightGameplayBenchmark'
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
 RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-profiles.ini',
                  'shadow-range-profiles.ini', 'water-core.dll', 'water.ini', 'water-host.ini')
-LOGS = (live.LOG, 'water-core.log', 'Logs/gx.log', 'Logs/vulkan.log', 'Logs/wow_client.log', 'Logs/GlueXML.log',
-        'Wow_d3d9.log', 'WowClient64_d3d9.log')
+LOGS = (live.LOG, 'water-core.log', 'Logs/gx.log', 'Logs/vulkan.log', 'Logs/wow_client.log', 'Logs/GlueXML.log', 'Logs/Extensions.log',
+        'Logs/DevLua.log', 'Wow_d3d9.log', 'WowClient64_d3d9.log')
 
 
 def stats(frames, elapsed_ms):
@@ -69,8 +72,7 @@ def read_timing(events, scene):
         if not marker:
             raise ValueError(f'Missing or reordered phase: {phase}')
         ticks[phase] = int(marker[1])
-    if (len(ticks) != len(phases) or sorted(set(ticks.values())) != list(ticks.values()) or
-            not 9.8e9 <= ticks['done'] - ticks['start'] <= 10.6e9):
+    if len(ticks) != len(phases) or sorted(set(ticks.values())) != list(ticks.values()):
         raise ValueError('Invalid timing markers for the ten-second window')
     payload = evidence[len(phases):]
     header = re.fullmatch(r'BENCH_PAYLOAD header:(\d+):(\d+):(\d+\.\d+)', payload[0]) if payload else None
@@ -84,13 +86,17 @@ def read_timing(events, scene):
         if not batch or int(batch[1]) != len(frames) + 1:
             raise ValueError('Missing, invalid or reordered game-frame batch')
         frames.extend(float(value) for value in batch[2].split(','))
-    if (not frames or len(frames) != expected or min(frames) <= 0 or
-            not 9999 <= elapsed <= 10400 or abs(elapsed - sum(frames)) > 5):
+    if (not frames or len(frames) != expected or min(frames) <= 0 or elapsed < 9999 or
+            elapsed - frames[-1] > 10000.001 or abs(elapsed - sum(frames)) > 5):
         raise ValueError('Frame count or elapsed time differs from the timing payload')
+    if abs((ticks['done'] - ticks['start']) / 1e6 - elapsed) > 600:
+        raise ValueError('Invalid timing markers for the ten-second window')
     report = {'roster_sha256': spawn.rsplit('=', 1)[1], 'actors_queried': count,
               'phase_tick_ns': ticks, 'timing': stats(frames, elapsed)}
     if rotating:
-        if not 0 < turn < len(frames) or not 4900 <= sum(frames[:turn]) <= 5400:
+        midpoint = sum(frames[:turn])
+        if (not 0 < turn < len(frames) or midpoint < 4999 or midpoint - frames[turn - 1] > 5000.001 or
+                abs((ticks['right'] - ticks['start']) / 1e6 - midpoint) > 600):
             raise ValueError('The camera rotation did not reverse around the midpoint')
         report['sweeps'] = {name: stats(part, sum(part)) for name, part in
                             (('left', frames[:turn]), ('right', frames[turn:]))}
@@ -157,7 +163,7 @@ def present_timing(lines, phases, *, foreground):
 
 
 def stage(args, scene, client, report):
-    game, _, _ = CASES[args.case]
+    game, launch_flag, _ = CASES[args.case]
     stock = args.case.startswith('stock-')
     proxy = args.case.endswith('-dxvk')
     native = args.case.startswith('native-')
@@ -188,6 +194,9 @@ def stage(args, scene, client, report):
             path = runtime / name
             if path.is_file() or name in ('northlight-assets.bin', 'd3d9.dll', game):
                 files[Path(name)] = path
+        for preset in sorted((runtime / 'appearance-presets').glob('*.ini')):
+            if preset.is_file():
+                files[preset.relative_to(runtime)] = preset
     if proxy:
         files[Path('backend_d3d9.dll')] = args.backend
     if Path(game) not in files:
@@ -209,6 +218,12 @@ def stage(args, scene, client, report):
             shutil.copyfile(source, target)
             inputs[relative.as_posix()] = live.digest(target)
 
+    if (client / 'water-core.dll').is_file():
+        archive_list = client / 'northlight-water-archives.txt'
+        archives = client_archives.chain(client, locale='enGB')
+        archive_list.write_text(''.join(f'./{path.relative_to(client).as_posix()}\n' for path in archives), encoding='utf-8')
+        inputs[archive_list.name] = live.digest(archive_list)
+
     if not stock:
         config = '[Renderer]\nHDRPipelineVersion=2\nSettingsOverlay=0\n'
         config += f'ExperimentalHDR={int(args.case.endswith("-hdr"))}\n'
@@ -223,8 +238,8 @@ def stage(args, scene, client, report):
         quality = client / 'northlight-quality.ini'
         template = quality if quality.is_file() else live.fp.RENDERER / 'windows-package' / quality.name
         profile = template.read_text(encoding='utf-8-sig')
-        settings = {'CommandStream': int(proxy), 'StreamFrameSkip': 0, 'RenderProfile': int(args.render_profile)}
-        if args.effects is not None:
+        settings = {'CommandStream': int(proxy or launch_flag == '-vulkan'), 'StreamFrameSkip': 0, 'RenderProfile': int(args.render_profile)}
+        if getattr(args, 'effects', None) is not None:
             settings['Effects'] = args.effects
         if args.render_profile:
             settings.update(Diagnostics=1, DiagReplayProbe=0)
@@ -243,7 +258,45 @@ def stage(args, scene, client, report):
         shutil.copyfile(FIXTURES / path.name, path)
         inputs[path.name] = live.digest(path)
     (addon / 'Scene.lua').write_text(f'NorthlightBenchmarkRotate = {str(scene in ROTATING_SCENES).lower()}\n'
-                                   f'NorthlightBenchmarkVulkan = {str(args.case == "native-vulkan").lower()}\n', encoding='ascii')
+                                   f'NorthlightBenchmarkVulkan = {str(launch_flag == "-vulkan").lower()}\n', encoding='ascii')
+
+
+def vulkan_log(output):
+    return live.log_lines(output / 'vulkan.log') or live.log_lines(output / 'wow_client.log')
+
+
+def vulkan_effect_profile(lines, ticks):
+    frames = []
+    current = None
+    for line in lines:
+        if header := re.fullmatch(r'VULKAN_PROFILE effectsFrame=(\d+) totalCpuMs=([\d.]+) totalGpuMs=(-?[\d.]+) '
+                                  r'cpuGpuAdditive=0 observedQpc=(\d+) qpcHz=(\d+)', line):
+            serial, cpu, gpu, qpc, hz = header.groups()
+            tick = int(qpc) * 1_000_000_000
+            current = None
+            if int(hz) and ticks['start'] * int(hz) <= tick <= ticks['done'] * int(hz):
+                current = {'serial': serial, 'total': (float(cpu), float(gpu)), 'passes': {}}
+                frames.append(current)
+        elif current and (stage := re.fullmatch(r'VULKAN_EFFECT effectsFrame=(\d+) pass=([a-z-]+) '
+                                                r'cpuMs=([\d.]+) gpuMs=(-?[\d.]+) intervals=\d+', line)):
+            if stage[1] == current['serial']:
+                current['passes'][stage[2]] = (float(stage[3]), float(stage[4]))
+    gpu_samples = sum(frame['total'][1] >= 0 for frame in frames)
+    if not frames or not gpu_samples:
+        raise ValueError('Expected Vulkan effect profiles with GPU timestamps during the timing window')
+
+    def summarize(values):
+        cpu = [pair[0] for pair in values]
+        gpu = [pair[1] for pair in values if pair[1] >= 0]
+        return {'mean_cpu_ms': mean(cpu), 'max_cpu_ms': max(cpu),
+                'mean_gpu_ms': mean(gpu), 'max_gpu_ms': max(gpu)}
+
+    passes = {}
+    for name in sorted({name for frame in frames for name in frame['passes']}):
+        values = [frame['passes'].get(name, (0, 0 if frame['total'][1] >= 0 else -1)) for frame in frames]
+        passes[name] = dict(summarize(values), active_samples=sum(name in frame['passes'] for frame in frames))
+    return {'scope': 'Retired effect samples observed during the timing window', 'samples': len(frames),
+            'gpu_samples': gpu_samples, 'total': summarize([frame['total'] for frame in frames]), 'passes': passes}
 
 
 def backend_evidence(args, output):
@@ -257,7 +310,7 @@ def backend_evidence(args, output):
         if args.case not in NORTHLIGHT_D3D9_CASES or not (active and master and observed == effects):
             raise ValueError(f'Expected a healthy wrapped Northlight D3D9 device with Effects={effects} '
                              f'in {live.LOG} (observed Effects={observed})')
-    if getattr(args, 'render_profile', False):
+    if getattr(args, 'render_profile', False) and args.case in NORTHLIGHT_D3D9_CASES:
         profile = next((line for line in reversed(lines) if line.startswith('PROFILE effective ')), '')
         if not (active and profile.startswith('PROFILE effective diagnostics=1 renderProfile=1 replayProbe=0 ')):
             raise ValueError('Expected active Northlight RenderProfile with diagnostics enabled')
@@ -269,25 +322,40 @@ def backend_evidence(args, output):
             raise ValueError('Expected active DXVK SDR effects and CommandStream with frame skipping off')
         log = next((output / name for name in LOGS[-2:] if (output / name).is_file()), output / LOGS[-2])
         return {'renderer_active': active, 'adapter': live.dxvk_adapter(log, args.dxvk_adapter), 'backend': backend[-1]}
-    if args.case == 'native-vulkan':
-        lines = live.log_lines(output / 'vulkan.log')
-        swapchain = next((line for line in reversed(lines) if 'swapchain created' in line), '')
-        if ('B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE' not in swapchain or
-                not any('first frame presented' in line for line in lines)):
-            raise ValueError('Expected the native Vulkan SDR swapchain and a completed Present')
-        return {'swapchain': swapchain, 'adapter': next((line for line in lines if 'chose adapter' in line), None)}
+    if CASES[args.case][1] == '-vulkan':
+        vk_lines = vulkan_log(output)
+        swapchain = next((line for line in reversed(vk_lines) if 'swapchain created' in line), '')
+        hdr = args.case == 'native-vulkan-hdr'
+        surface_format = ('R16G16B16A16_SFLOAT / EXTENDED_SRGB_LINEAR' if hdr else 'B8G8R8A8_UNORM / SRGB_NONLINEAR')
+        if (surface_format + ', IMMEDIATE' not in swapchain or
+                not any('first frame presented' in line for line in vk_lines)):
+            raise ValueError(f'Expected the native Vulkan {"HDR scRGB" if hdr else "SDR"} swapchain and a completed Present')
+        result = {'swapchain': swapchain, 'adapter': next((line for line in vk_lines if 'chose adapter' in line), None)}
+        if args.case == 'stock-vulkan':
+            if lines:
+                raise ValueError('The stock Vulkan case produced a Northlight renderer log')
+        else:
+            submission = next((line for line in reversed(vk_lines) if 'separate submission=' in line), '')
+            if 'separate submission=1 skip delayed presents=0' not in submission:
+                raise ValueError('Expected native Vulkan CommandStream with frame skipping off')
+            result['submission'] = submission
+        return result
     if args.case.startswith('native-'):
         if 'NORTHLIGHT native client: D3D9 factory attached' not in lines:
             raise ValueError('The source-linked client did not attach its D3D9 factory')
         present = next((line for line in lines if line.startswith('HDR native DXGI Present ') and
                         'transfer=D3D9On12 GPU' in line), None)
+        occluded = next((line for line in lines if line.startswith('HDR native DXGI Occluded ') and
+                         'transfer=D3D9On12 GPU' in line), None)
+        private_transfer = getattr(args, 'desktop', None) == 'private' and occluded
         passthrough = next((line for line in lines if line.startswith('X64 D3D9 passthrough:')), None)
-        if args.case.endswith('-hdr') and not (active and hdr and present):
+        if args.case.endswith('-hdr') and not (active and hdr and (present or private_transfer)):
             raise ValueError('Expected active native D3D9On12 scRGB presentation')
         if not args.case.endswith('-hdr') and (hdr or not (active or passthrough)):
             raise ValueError('Expected an SDR Northlight device or a logged capability fallback')
         caps = next((line for line in lines if line.startswith('Backend capabilities:')), None)
-        return {'renderer_active': active, 'adapter': caps, 'hdr_present': present, 'passthrough': passthrough}
+        return {'renderer_active': active, 'adapter': caps, 'hdr_present': present,
+                'hdr_occluded': occluded, 'passthrough': passthrough}
     lines = live.log_lines(output / 'gx.log')
     if not any('CGxDeviceD3d::DeviceSetFormat()' in line for line in lines):
         raise ValueError('This client did not start its stock D3D9 engine')
@@ -350,6 +418,37 @@ def check_window(report, observations, size, *, foreground):
         raise ValueError('Timing window rejected (' + ' | '.join(problems) + ')')
 
 
+def startup_display_failure(pid):
+    """Recognize the client's fatal display dialog on the fixture desktop."""
+    user = ctypes.windll.user32
+    get_text = user.SendMessageTimeoutW
+    get_text.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                         wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+    get_text.restype = wintypes.LPARAM
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    message = 'Failed to find a suitable display device.'
+    found = None
+
+    @callback_type
+    def read_control(hwnd, _):
+        nonlocal found
+        buffer = ctypes.create_unicode_buffer(512)
+        result = ctypes.c_size_t()
+        # WM_GETTEXT on the dialog's controls, bounded by SMTO_ABORTIFHUNG.
+        if get_text(hwnd, 0x000D, len(buffer), ctypes.addressof(buffer), 0x0002, 200,
+                    ctypes.byref(result)) and buffer.value.strip().startswith(message):
+            found = buffer.value.strip()
+            return False
+        return True
+
+    user.EnumChildWindows.argtypes = (wintypes.HWND, callback_type, wintypes.LPARAM)
+    for dialog in live.process_windows(pid, '#32770'):
+        user.EnumChildWindows(dialog, read_control, 0)
+        if found:
+            return found
+    return None
+
+
 def measure(args, scene, output, client, report):
     game, launch_flag, window_class = CASES[args.case]
     world, count = SCENES[scene]
@@ -358,10 +457,23 @@ def measure(args, scene, output, client, report):
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
+    private = args.desktop == 'private'
+    private_native = private and args.case.startswith('native-')
+    scripted_login = private_native and launch_flag == '-d3d9ex'
+    if private:
+        env['NORTHLIGHT_TEST_PRIVATE_DESKTOP'] = '1'
+    if scripted_login:
+        # The linked dev harness fills the test form without depending on desktop keyboard routing.
+        env['WOW_DEV_HARNESS'] = '1'
+        env['WOW_DEV_AUTOLOGIN'] = b'|'.join((fixture.ACCOUNT, fixture.PASSWORD, fixture.PLAYER.rstrip(b'\0'))).decode('ascii')
+        report['fixture_login'] = 'Lua'
     if args.dxvk_adapter:
         env['DXVK_FILTER_DEVICE_NAME'] = args.dxvk_adapter
-    if args.case == 'native-vulkan':
-        env.update(GX_VULKAN_SHADERS=str(args.vulkan_shaders), NORTHLIGHT_VULKAN_SCRGB='0')
+    if launch_flag == '-vulkan':
+        env.update(GX_VULKAN_SHADERS=str(args.vulkan_shaders),
+                   NORTHLIGHT_VULKAN_SCRGB=str(int(args.case == 'native-vulkan-hdr')))
+        if args.render_profile:
+            env['NORTHLIGHT_TEST_VULKAN_DENSE_PROFILE'] = '1'
         report['runtime_sha256']['Vulkan manifest.txt'] = live.digest(args.vulkan_shaders / 'manifest.txt')
     graphics = args.graphics.read_text(encoding='utf-8-sig')
     installed_config = args.client / 'WTF' / 'Config.wtf'
@@ -372,6 +484,12 @@ def measure(args, scene, output, client, report):
         config += ''.join(line + '\n' for line in installed_config.read_text(encoding='utf-8-sig').splitlines()
                           if consent.fullmatch(line))
     config += 'SET lastCharacterIndex "1"\nSET checkAddonVersion "0"\n'
+    if private_native:
+        config = re.sub(r'(?im)^SET hwDetect "[^"]*"\r?\n', '', config)
+        config += 'SET hwDetect "0"\n'
+    if launch_flag == '-vulkan':
+        hdr = int(args.case == 'native-vulkan-hdr')
+        config += f'SET visuals "0"\nSET lumenveil "0"\nSET northlightVulkanHdr "{hdr}"\n'
     setup = output / 'graphics.wtf'
     setup.write_bytes(config.encode('utf-8'))
     report['graphics_sha256'] = live.digest(setup)
@@ -424,6 +542,10 @@ def measure(args, scene, output, client, report):
         placed = None
         next_placement = start
         spawned = armed = False
+        login_start = start
+        if private_native and not scripted_login:
+            # A cold linked client can create its window long before the login form.
+            login_start += min(48, args.timeout - 42)
         while process.poll() is None and time.monotonic() - start < args.timeout:
             if desktop:
                 desktop.confirm_inactive()
@@ -434,6 +556,17 @@ def measure(args, scene, output, client, report):
             armed = armed or any(line.startswith('BENCH_ARM ') for line in events)
             if hwnd:
                 report['runtime']['window_class'] = window_class
+                if scripted_login and 'REALM_LIST_SENT' in events and not report.get('private_input_focus'):
+                    report['private_input_focus'] = desktop.focus_window(hwnd)
+                if desktop and not scripted_login and 'login' not in actions:
+                    if private_native and 'private_glue_ready' not in report and any(
+                        'OnFrameScriptInitialized (glue state)' in line
+                        for line in live.log_lines(client / 'Logs' / 'Extensions.log')
+                    ):
+                        report['private_glue_ready'] = now - start
+                        login_start = min(login_start, max(start, now - 5))
+                    if now >= login_start + 7:
+                        report['private_input_focus'] = desktop.focus_window(hwnd)
                 # Windows can deny activation during the login-to-world transition.
                 # Retry in the warm-up only, before the fixture arms the timing window.
                 if (not desktop and spawned and not armed and now >= next_placement and
@@ -446,9 +579,15 @@ def measure(args, scene, output, client, report):
                     next_placement = now + 1
                 focus.append((fixture.benchmark_clock_ns(), user.GetForegroundWindow() == hwnd,
                               live.window_extent(hwnd, client=True)))
-                live.advance_login(hwnd, events, actions, start, now, slow_login=True)
+                live.advance_login(hwnd, events, actions, login_start, now, enter_world=not scripted_login,
+                                   slow_login=True, submit_credentials=not scripted_login)
             elif spawned:
                 focus.append((fixture.benchmark_clock_ns(), False, None))
+            elif desktop and now >= next_placement:
+                next_placement = now + 1
+                if failure := startup_display_failure(process.pid):
+                    report['startup_dialog'] = failure
+                    raise ValueError(f'Client startup failed on the inactive desktop ({failure})')
             if 'BENCH_PAYLOAD complete' in events:
                 break
             time.sleep(.1)
@@ -466,6 +605,8 @@ def measure(args, scene, output, client, report):
             rows = csv.writer(file)
             rows.writerow(('frame', 'game_frame_ms'))
             rows.writerows(enumerate(frames, 1))
+        if launch_flag == '-vulkan' and args.render_profile:
+            report['vulkan_effect_profile'] = vulkan_effect_profile(live.log_lines(client / live.LOG), ticks)
         if args.case in NORTHLIGHT_D3D9_CASES:
             renderer_lines = live.log_lines(client / live.LOG)
             anchored = any(line.startswith('FRAME interval ') and ' lastQpc=' in line for line in renderer_lines)
@@ -492,7 +633,7 @@ def measure(args, scene, output, client, report):
 def write_runtime(output, report):
     dxvk_log = [line for name in LOGS[-2:] for line in live.log_lines(output / name)]
     runtime = gameplay_runtime.evidence(report['runtime'], live.log_lines(output / live.LOG),
-                                        live.log_lines(output / 'gx.log'), live.log_lines(output / 'vulkan.log'),
+                                        live.log_lines(output / 'gx.log'), vulkan_log(output),
                                         dxvk_log, live.log_lines(output / 'server.log'))
     report['runtime'] = runtime
     with (output / 'client-runtime.log').open('x', encoding='utf-8') as log:
@@ -560,14 +701,14 @@ def main():
     parser.add_argument('--desktop', choices=('private', 'interactive', 'foreground'), default='private',
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, default=180, help='Maximum client time per scene in seconds')
-    parser.add_argument('--keep-client', action='store_true', help='Retain private clients for investigation')
     parser.add_argument('--render-profile', action='store_true',
-                        help='Enable Northlight per-pass timing for every scene on a Northlight D3D9 case')
+                        help='Enable Northlight per-pass timing for every scene')
+    parser.add_argument('--keep-client', action='store_true', help='Retain private clients for investigation')
     parser.add_argument('--effects', type=int, choices=(0, 1),
                         help='Override and verify Effects for a Northlight D3D9 case (0 bypasses scene effects)')
     args = parser.parse_args()
-    if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES:
-        parser.error('--render-profile requires a Northlight D3D9 case')
+    if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES and args.case not in ('native-vulkan', 'native-vulkan-hdr'):
+        parser.error('--render-profile requires a Northlight case')
     if args.effects is not None and args.case not in NORTHLIGHT_D3D9_CASES:
         parser.error('--effects requires a Northlight D3D9 case')
     if os.name != 'nt':
@@ -578,8 +719,9 @@ def main():
         parser.error('Northlight cases require --runtime')
     if args.case.endswith('-dxvk') and (not args.backend or not args.backend.is_file()):
         parser.error('DXVK cases require --backend')
-    if args.case == 'native-vulkan':
-        args.vulkan_shaders = (args.vulkan_shaders or args.runtime / 'VulkanShaders').resolve()
+    if CASES[args.case][1] == '-vulkan':
+        game_directory = args.client if args.case == 'stock-vulkan' else args.runtime
+        args.vulkan_shaders = (args.vulkan_shaders or game_directory / 'VulkanShaders').resolve()
         if not (args.vulkan_shaders / 'manifest.txt').is_file():
             parser.error('Pass --vulkan-shaders with a client-compatible shader set containing manifest.txt')
     try:

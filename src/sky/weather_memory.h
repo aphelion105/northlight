@@ -24,7 +24,6 @@ inline bool enabled(){return memoryEnabled.load(std::memory_order_relaxed);}
 inline void configure(bool on){memoryEnabled.store(on,std::memory_order_relaxed);}
 constexpr std::uintptr_t kPointer=0xcd7544;
 constexpr std::size_t kIntensityAt=0x08,kFogAt=0x14,kDensityAt=0x28,kRainAt=0x13c,kSnowAt=0x140,kSandAt=0x144,kObjectBytes=0x148;
-constexpr float kIntensityFloor=0.25f,kIntensityGain=1.3333334f; /* the game's (intensity - .25) * 1.3333334 */
 
 struct Reading {
     bool valid=false;
@@ -36,7 +35,7 @@ struct Reading {
 
 inline bool plausiblePointer(std::uint32_t p){return p>=0x10000&&p<0x7ffe0000&&!(p&3);}
 inline bool plausibleSub(std::uint32_t p){return p==0||plausiblePointer(p);}
-inline float visibleIntensity(float stormIntensity){return std::clamp((stormIntensity-kIntensityFloor)*kIntensityGain,0.f,1.f);}
+inline float visibleIntensity(float stormIntensity){return NorthlightWeather::nativeIntensity(stormIntensity);}
 
 // Pure decode of the Weather object's first kObjectBytes bytes.
 inline bool decode(const unsigned char* object,Reading& out){

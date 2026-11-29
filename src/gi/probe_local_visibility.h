@@ -51,12 +51,16 @@ inline void uniformTiles(ProbeLocalVisibility& value){
         p[3]=same?0x3c00:0;
     }
 }
+inline void build(ProbeLocalVisibility& value,const BVH& bvh,Vec3 position,float reach=Reach){
+    const auto& table=directions();
+    for(unsigned i=0;i<table.rays.size();++i){if(table.first[i]!=i){value.texels[i]=value.texels[table.first[i]];continue;}
+        const Vec3 ray=table.rays[i];value.texels[i]=pack(bvh.tracePlane(position,ray,.0005f,reach),position,ray);}
+    uniformTiles(value);
+}
 inline std::shared_ptr<const ProbeLocalVisibility> build(const BVH& bvh,Vec3 position,float reach=Reach){
     auto value=std::make_shared<ProbeLocalVisibility>();
-    const auto& table=directions();
-    for(unsigned i=0;i<table.rays.size();++i){if(table.first[i]!=i){value->texels[i]=value->texels[table.first[i]];continue;}
-        const Vec3 ray=table.rays[i];value->texels[i]=pack(bvh.tracePlane(position,ray,.0005f,reach),position,ray);}
-    uniformTiles(*value);return value;
+    build(*value,bvh,position,reach);
+    return value;
 }
 inline std::shared_ptr<const ProbeLocalVisibility> overlay(const std::shared_ptr<const ProbeLocalVisibility>& base,const BVH* moving,Vec3 position){
     if(!base||!moving)return base;

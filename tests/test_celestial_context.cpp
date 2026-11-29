@@ -123,6 +123,20 @@ int main() {
             assert(std::memcmp(&sky,&world,sizeof sky)==0);
         }
     }
+    // The Expansion01 skybox owns the lunar appearance and keeps the native solar orbit.
+    s=scene(-.8f,.8f);
+    s.skybox=0x10000;s.skyboxWeight=1.f;
+    Context outland;assert(decode(s,camera,direct,outland));
+    const auto outlandOrbit=resolveRendererSky(outland,direct,true,"Expansion01");
+    assert(outlandOrbit.valid&&!outland.lunarBody&&!outland.nativePlanets);
+    assert(outlandOrbit.sun.direction[2]<-.79f&&outland.sun.alpha==0&&outland.sunWeight==0);
+    assert(outland.moon.alpha==0&&outland.moonWeight==0&&outland.moonColor[0]==0);
+    s=scene(.8f,.8f);s.skybox=0x10000;s.skyboxWeight=1.f;
+    assert(decode(s,camera,direct,outland));
+    resolveRendererSky(outland,direct,true,"Expansion01");
+    assert(outland.sun.alpha==0&&outland.sunWeight==1&&outland.sunColor[0]==direct[0]);
+    assert(outland.moonWeight==0&&outland.moonColor[0]==0);
+
     // HD skyboxes disable the native billboard with black RGB, not zero solar energy.
     c.sun.nativeAppearance=true;std::fill_n(c.sun.nativeTint,3,0.f);
     applyRendererPolicy(c,direct);assert(!luminousAppearance(c.sun));

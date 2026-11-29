@@ -157,5 +157,20 @@ checks['dense zones: scaled dry air + rain extra x denseDamp, cloud density x de
 lf=h.split('float4 LocalFog(',1)[1].split('\n}\n',1)[0]
 checks['LocalFog: smooth near ramp at the closest approach (no hard FogRange.x cut of the glow core)']=(
     'float nearGlow=saturate((clamp(-b,t0,t1)-FogRange.x)*FogRange.y);nearGlow*=nearGlow*(3-2*nearGlow);' in lf and 'integral*LocalLightFog[i].x*nearGlow' in lf)
+
+native = (fp.SCRIPTS / 'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
+volume = native.split('AtmosphereDraw DrawAtmosphereVolume(', 1)[1].split('bool DrawRegionalFog(', 1)[0]
+native_shader = (fp.SCRIPTS / 'integrations/wowdecomp/shaders/AtmosphereVolume.frag').read_text(encoding='utf-8')
+checks['Vulkan cloud lighting uses the proxy ground and air attenuation and HDR radiance cap'] = (
+    '(regionalGroundDensity(field, height) + regs.c[59].w)' in native_shader
+    and 'float cap = regs.c[19].z;' in native_shader
+    and 'constants[19][2] = GxGetVulkanHdrSdrWhiteNits() > 0.0f ? 64.0f : 0.38f;' in volume)
+palette = native.split('void NorthlightVulkan::UpdateAtmosphere(', 1)[1].split('bool NorthlightVulkan::AtmosphereSky(', 1)[0]
+orbit = native.split('bool NorthlightVulkan::ApplyCelestialOrbit(', 1)[1].split('void NorthlightVulkan::ApplyCelestialPalette(', 1)[0]
+checks['Vulkan Forever palette and orbit remain enabled with atmospheric fog off'] = (
+    '(!atmosphericFog && !foreverSky)' in palette
+    and 'const bool foreverSky = NorthlightQuality::foreverCelestial(quality);' in palette
+    and '!NorthlightQuality::foreverCelestial(quality)' in orbit
+    and 'OptionCVars::Bool(atmosphere' not in orbit)
 for k,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+k)
 sys.exit(0 if all(checks.values()) else 1)

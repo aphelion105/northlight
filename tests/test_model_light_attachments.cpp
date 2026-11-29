@@ -13,6 +13,18 @@ static void matrix(float* bank,unsigned slot,float x,float y,float z,bool rotate
 }
 int main(int argc,char** argv){
     if(argc==3){Records invalid;return readFile(argv[1],invalid)?1:0;}
+    if(argc==4){
+        Records legacy,canonical;
+        assert(readFile(argv[1],legacy)&&readFile(argv[2],canonical));
+        assert(legacy.size()==1&&canonical.size()==1&&legacy[0].sourceId==canonical[0].sourceId);
+        const float expectedAnchor[]={6,22,36},expectedOffset[]={.5f,1,1.5f};
+        for(const auto* record:{&legacy[0],&canonical[0]}){
+            assert(std::equal(std::begin(expectedAnchor),std::end(expectedAnchor),record->offset));
+            assert(std::equal(std::begin(expectedOffset),std::end(expectedOffset),record->point));
+        }
+        std::puts("PASS native FGA1 v2 migration and v3 round trip for a rotated and scaled lamp");
+        return 0;
+    }
     assert(argc==2);Records loaded;assert(readFile(argv[1],loaded)&&loaded.size()==2);
     Tracker tracker;tracker.bind(std::make_shared<const Records>(loaded));
     float constants[1024]{},inverse[16]{};for(unsigned i=0;i<16;i+=5)inverse[i]=1;

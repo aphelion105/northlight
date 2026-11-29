@@ -180,7 +180,7 @@
     "src/frame/reflection_object.h": "b964160a2bd33622cfd25d82e9fa36309a97e62806d2c16adf869dcefaf5c239",
     "src/frame/surface_environment.h": "4dbc9dd7e3113f161d6511cc61fd07d7521d34a2c806e918eef5611851140192",
     "src/frame_values.h": "6778eddd230d8a562ae8afa36e2764a5e7b90cd2af65f91fdcdf1c15b78c997e",
-    "src/host_api.cpp": "bd44b06a344a4ae299d9bafe895190183a3e3ed4c8e9f8cdee21e5a04f3cd8d4",
+    "src/host_api.cpp": "e4c46d8d111a3eb1e4bfd19d34c4cf10e0fb0e6a681a474732b19200312157f9",
     "src/host_api.h": "f92970a30ee43dba5f08b569631904ec4e160c70fea23553f1cfd8e0d19c12c9",
     "src/host_capture.h": "71a236c0d1122fcb574ca4e8ca0b9e5c665499f650a0340f346f6a94ef6a7948",
     "src/host_client.h": "9a033a44e020ce608669ca0f28e7684a15068bf42a8827910457a8da509fbed5",

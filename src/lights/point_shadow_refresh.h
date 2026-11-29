@@ -30,19 +30,22 @@ struct MovingCube {
     uint64_t id = 0;
     CubePose published{};
     CubePose staging{};
+    uint64_t publishedCoverage = 0;
+    uint64_t stagingCoverage = 0;
     int front = -1;
     unsigned nextFace = 0;
 
-    bool prepare(uint64_t source, const CubePose& pose) {
+    bool prepare(uint64_t source, const CubePose& pose, uint64_t coverage = 0) {
         if (id != source) {
             *this = {};
             id = source;
         }
         if (!source) return false;
-        if (nextFace && staging.close(pose, SampleDistance)) return true;
+        if (nextFace && stagingCoverage == coverage && staging.close(pose, SampleDistance)) return true;
         nextFace = 0;
-        if (front >= 0 && published.close(pose, RefreshDistance)) return false;
+        if (front >= 0 && publishedCoverage == coverage && published.close(pose, RefreshDistance)) return false;
         staging = pose;
+        stagingCoverage = coverage;
         return true;
     }
 
@@ -52,6 +55,7 @@ struct MovingCube {
         if (++nextFace != 6) return false;
         front = back();
         published = staging;
+        publishedCoverage = stagingCoverage;
         nextFace = 0;
         return true;
     }

@@ -86,6 +86,39 @@ class GameplayBenchmarkTests(unittest.TestCase):
             api.user32.EnumDisplaySettingsW.side_effect = current_mode
             self.assertEqual(bench.primary_display_pixels(), (3840, 2160))
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows startup dialog required')
+    def test_startup_detects_only_the_owned_fatal_display_dialog(self):
+        message = 'Failed to find a suitable display device.  Exiting program.'
+
+        def enumerate_controls(dialog, callback, context):
+            self.assertEqual(dialog, 22)
+            self.assertTrue(callback(30, context))
+            self.assertFalse(callback(31, context))
+
+        def read_control(hwnd, _, count, address, flags, timeout, _result):
+            self.assertEqual((flags, timeout), (0x0002, 200))
+            text = ctypes.create_unicode_buffer('OK' if hwnd == 30 else message)
+            self.assertLessEqual(len(text), count)
+            ctypes.memmove(address, text, ctypes.sizeof(text))
+            return 1
+
+        with patch.object(bench.live, 'process_windows', return_value=[22]) as windows, \
+             patch.object(bench.ctypes.windll.user32, 'EnumChildWindows', side_effect=enumerate_controls), \
+             patch.object(bench.ctypes.windll.user32, 'SendMessageTimeoutW', side_effect=read_control):
+            self.assertEqual(bench.startup_display_failure(42), message)
+            windows.assert_called_once_with(42, '#32770')
+
+    def test_all_scene_receipts_match_the_fixture_roster(self):
+        for scene, (_, count) in bench.SCENES.items():
+            with self.subTest(scene=scene):
+                result, frames = bench.read_timing(events(scene), scene)
+                self.assertEqual(result['actors_queried'], count)
+                self.assertEqual(result['timing'], bench.stats([10.] * 1000, 10_000))
+                self.assertEqual(frames, [10.] * 1000)
+                if scene in bench.ROTATING_SCENES:
+                    self.assertEqual(result['sweeps']['right']['frames'], 500)
+                    self.assertEqual(result['sweeps']['left']['frames'], 500)
+
     def test_valgarde_uses_northrend_and_two_equipped_rings(self):
         scene, count = bench.SCENES['valgarde']
         self.assertEqual(fixture.map_for(scene), (571, 495, 'Northrend'))
@@ -100,17 +133,6 @@ class GameplayBenchmarkTests(unittest.TestCase):
         ratchet = bench.read_timing(events('ratchet'), 'ratchet')[0]
         self.assertEqual(valgarde['sweeps'], ratchet['sweeps'])
         self.assertEqual(valgarde['phase_tick_ns'], ratchet['phase_tick_ns'])
-
-    def test_all_scene_receipts_match_the_fixture_roster(self):
-        for scene, (_, count) in bench.SCENES.items():
-            with self.subTest(scene=scene):
-                result, frames = bench.read_timing(events(scene), scene)
-                self.assertEqual(result['actors_queried'], count)
-                self.assertEqual(result['timing'], bench.stats([10.] * 1000, 10_000))
-                self.assertEqual(frames, [10.] * 1000)
-                if scene in bench.ROTATING_SCENES:
-                    self.assertEqual(result['sweeps']['right']['frames'], 500)
-                    self.assertEqual(result['sweeps']['left']['frames'], 500)
 
     def test_incomplete_or_mismatched_runs_are_rejected(self):
         complete = events('ratchet')
@@ -131,6 +153,33 @@ class GameplayBenchmarkTests(unittest.TestCase):
         self.assertEqual(timing['low_sample_count'], 2)
         self.assertEqual(timing['low_0_1_fps'], 40.)
         self.assertEqual(timing['worst_ms'], 28.)
+
+    def test_frame_crossing_the_sampling_boundary_keeps_the_full_stall(self):
+        lines = events('crowd8')[:3] + [
+            'BENCH phase=done tick_ns=14441000000',
+            'BENCH_PAYLOAD header:4:0:13441.000',
+            'BENCH_PAYLOAD data:1:4000.000,3000.000,1396.000,5045.000',
+            'BENCH_PAYLOAD complete',
+        ]
+        result, frames = bench.read_timing(lines, 'crowd8')
+        self.assertEqual(frames[-1], 5045.)
+        self.assertEqual(result['timing']['worst_ms'], 5045.)
+        self.assertEqual(result['timing']['window_seconds'], 13.441)
+        lines[3] = 'BENCH phase=done tick_ns=11000000000'
+        with self.assertRaisesRegex(ValueError, 'Invalid timing markers'):
+            bench.read_timing(lines, 'crowd8')
+
+    def test_frame_crossing_the_camera_midpoint_stays_in_the_left_sweep(self):
+        lines = events('ratchet')[:3] + [
+            'BENCH phase=right tick_ns=7770000000',
+            'BENCH phase=done tick_ns=11033000000',
+            'BENCH_PAYLOAD header:4:2:10033.000',
+            'BENCH_PAYLOAD data:1:4000.000,2770.000,3200.000,63.000',
+            'BENCH_PAYLOAD complete',
+        ]
+        result, _ = bench.read_timing(lines, 'ratchet')
+        self.assertEqual(result['sweeps']['left']['window_seconds'], 6.77)
+        self.assertEqual(result['sweeps']['right']['window_seconds'], 3.263)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows performance counter required')
     def test_benchmark_clock_uses_the_raw_renderer_qpc_epoch(self):
@@ -222,13 +271,15 @@ class GameplayBenchmarkTests(unittest.TestCase):
         with patch.dict(bench.CASES, {'future-backend': bench.CASES['native-d3d9ex']}):
             for case in ('stock-x86', 'native-vulkan', 'future-backend'):
                 for option in (('--effects', '0'), ('--effects', '1'), ('--render-profile',)):
+                    if case == 'native-vulkan' and option[0] == '--render-profile':
+                        continue
                     argv = ['benchmark_gameplay.py', '--case', case, '--output', 'unused', *option]
                     with (self.subTest(case=case, option=option), patch.object(sys, 'argv', argv),
                           patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
                         with self.assertRaises(SystemExit) as error:
                             bench.main()
                         self.assertEqual(error.exception.code, 2)
-                        self.assertIn(f'{option[0]} requires a Northlight D3D9 case', stderr.getvalue())
+                        self.assertIn(f'{option[0]} requires a Northlight', stderr.getvalue())
 
     def test_effect_override_is_verified_against_the_renderer_log(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
@@ -265,10 +316,21 @@ class GameplayBenchmarkTests(unittest.TestCase):
             args = Namespace(case='native-d3d9ex-hdr')
             with self.assertRaisesRegex(ValueError, 'scRGB'):
                 bench.backend_evidence(args, output)
-            log.write_text(factory + 'D3D9 device wrapped.\nHDR experimental requested=1 active=1 mode=scRGB\n'
+            active = factory + 'D3D9 device wrapped.\nHDR experimental requested=1 active=1 mode=scRGB\n'
+            occluded = 'HDR native DXGI Occluded frame=2 color=scRGB transfer=D3D9On12 GPU\n'
+            log.write_text(active + occluded, encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'scRGB'):
+                bench.backend_evidence(args, output)
+            private = Namespace(case='native-d3d9ex-hdr', desktop='private')
+            evidence = bench.backend_evidence(private, output)
+            self.assertEqual(evidence['hdr_occluded'], occluded.strip())
+            self.assertIsNone(evidence['hdr_present'])
+            log.write_text(active + occluded.replace('D3D9On12 GPU', 'D3D9 CPU readback'), encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'scRGB'):
+                bench.backend_evidence(private, output)
+            log.write_text(active +
                            'HDR native DXGI Present frame=2 color=scRGB transfer=D3D9On12 GPU\n', encoding='ascii')
             self.assertTrue(bench.backend_evidence(args, output)['renderer_active'])
-
             args.render_profile = True
             with self.assertRaisesRegex(ValueError, 'RenderProfile'):
                 bench.backend_evidence(args, output)
@@ -285,6 +347,74 @@ class GameplayBenchmarkTests(unittest.TestCase):
             text = (output / 'client-runtime.log').read_text(encoding='utf-8')
             for marker in ('client_bits=32', 'renderer=D3D9', 'dxvk=off', 'd3d9on12=off', 'northlight=off'):
                 self.assertIn(marker + '\n', text)
+
+    def test_stock_vulkan_uses_client_log_and_rejects_hdr_or_northlight(self):
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            log = output / 'wow_client.log'
+            swapchain = 'vulkan: swapchain created 3840x2160, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE'
+            present = 'vulkan: frame: first frame presented (3840x2160, 3 images)'
+            args = Namespace(case='stock-vulkan')
+            log.write_text(swapchain + '\n' + present + '\n', encoding='ascii')
+            self.assertEqual(bench.backend_evidence(args, output)['swapchain'], swapchain)
+            runtime = {'case': args.case, 'window_class': 'GxWindowClassVulkan'}
+            observed = bench.gameplay_runtime.evidence(runtime, [], [], [swapchain, present], [], [])
+            self.assertEqual((observed['renderer'], observed['presentation'], observed['northlight']), ('Vulkan', 'SDR', 'off'))
+            renderer_log = output / bench.live.LOG
+            renderer_log.write_text('Northlight active\n', encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'Northlight renderer log'):
+                bench.backend_evidence(args, output)
+            renderer_log.unlink()
+            log.write_text(swapchain.replace('B8G8R8A8_UNORM / SRGB_NONLINEAR', 'R16G16B16A16_SFLOAT / EXTENDED_SRGB_LINEAR') +
+                           '\n' + present + '\n', encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'Vulkan SDR'):
+                bench.backend_evidence(args, output)
+
+    def test_native_vulkan_requires_command_stream_without_frame_skipping(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            output = Path(temporary)
+            log = output / 'vulkan.log'
+            startup = ('vulkan: swapchain created 3840x2160, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\n'
+                       'vulkan: frame: first frame presented (3840x2160, 3 images)\n')
+            args = Namespace(case='native-vulkan')
+            for submission in ('', 'separate submission=0 skip delayed presents=0',
+                               'separate submission=1 skip delayed presents=1'):
+                with self.subTest(submission=submission):
+                    log.write_text(startup + submission + '\n', encoding='ascii')
+                    with self.assertRaisesRegex(ValueError, 'CommandStream'):
+                        bench.backend_evidence(args, output)
+            submission = 'vulkan: frame: separate submission=1 skip delayed presents=0'
+            log.write_text(startup + submission + '\n', encoding='ascii')
+            self.assertEqual(bench.backend_evidence(args, output)['submission'], submission)
+            hdr = Namespace(case='native-vulkan-hdr')
+            with self.assertRaisesRegex(ValueError, 'HDR scRGB'):
+                bench.backend_evidence(hdr, output)
+            hdr_startup = startup.replace('B8G8R8A8_UNORM / SRGB_NONLINEAR',
+                                          'R16G16B16A16_SFLOAT / EXTENDED_SRGB_LINEAR')
+            log.write_text(hdr_startup + submission + '\n', encoding='ascii')
+            self.assertEqual(bench.backend_evidence(hdr, output)['swapchain'], hdr_startup.splitlines()[0])
+
+    def test_vulkan_effect_profile_uses_retirement_window_and_accounts_for_sparse_passes(self):
+        lines = [
+            'VULKAN_PROFILE effectsFrame=31 totalCpuMs=9 totalGpuMs=19 cpuGpuAdditive=0 observedQpc=999 qpcHz=1000',
+            'VULKAN_EFFECT effectsFrame=31 pass=warm-up cpuMs=9 gpuMs=19 intervals=1',
+            'VULKAN_PROFILE effectsFrame=62 totalCpuMs=4 totalGpuMs=8 cpuGpuAdditive=0 observedQpc=1001 qpcHz=1000',
+            'VULKAN_EFFECT effectsFrame=62 pass=atmosphere cpuMs=2 gpuMs=6 intervals=1',
+            'VULKAN_PROFILE effectsFrame=93 totalCpuMs=3 totalGpuMs=-1 cpuGpuAdditive=0 observedQpc=1005 qpcHz=1000',
+            'VULKAN_EFFECT effectsFrame=93 pass=atmosphere cpuMs=1 gpuMs=-1 intervals=1',
+            'VULKAN_PROFILE effectsFrame=124 totalCpuMs=2 totalGpuMs=4 cpuGpuAdditive=0 observedQpc=1009 qpcHz=1000',
+            'VULKAN_EFFECT effectsFrame=124 pass=bloom cpuMs=2 gpuMs=4 intervals=1',
+        ]
+        ticks = {'start': 1_000_000_000, 'done': 1_010_000_000}
+        result = bench.vulkan_effect_profile(lines, ticks)
+        self.assertEqual((result['samples'], result['gpu_samples']), (3, 2))
+        self.assertEqual(result['total']['mean_gpu_ms'], 6)
+        self.assertEqual(result['passes']['atmosphere']['mean_gpu_ms'], 3)
+        self.assertEqual(result['passes']['atmosphere']['mean_cpu_ms'], 1)
+        self.assertEqual(result['passes']['atmosphere']['active_samples'], 2)
+        self.assertNotIn('warm-up', result['passes'])
+        with self.assertRaisesRegex(ValueError, 'GPU timestamps'):
+            bench.vulkan_effect_profile(lines[4:6], ticks)
 
     def test_dxvk_report_uses_live_quality_and_component_switches(self):
         lines = ['BACKEND selected=backend_d3d9.dll runtime=v3.1.1 rules=dxvk BackendPath=backend_d3d9.dll fallback=0',
@@ -323,10 +453,26 @@ class GameplayBenchmarkTests(unittest.TestCase):
         observed = {'window_class': 'GxWindowClassVulkan'}
         gx = ['11/26 10:42:15.103  Northlight Vulkan bloom: active']
         result = runtime.evidence(observed, [], gx, [], [], ['BENCH_EFFECTS active:disabled'])
-        self.assertEqual(result['effects'], {'ContactAO': 'active', 'LocalColorBounce': 'active', 'Bloom': 'disabled'})
+        self.assertEqual(result['effects'], {'ContactAO': 'active', 'LocalColorBounce': 'active', 'Bloom': 'disabled',
+                                            'HorizonHaze': 'unknown'})
+        result = runtime.evidence(observed, [], gx, [], [], ['BENCH_EFFECTS active:disabled:active'])
+        self.assertEqual(result['effects']['HorizonHaze'], 'active')
         result = runtime.evidence(observed, [], [], [], [], ['BENCH_EFFECTS unavailable:unavailable'])
         self.assertEqual(result['northlight'], 'unavailable')
         self.assertEqual(result['d3d9on12'], 'unknown')
+
+    def test_vulkan_named_effect_witnesses_report_applied_passes(self):
+        observed = {'window_class': 'GxWindowClassVulkan'}
+        log = ['BENCH_EFFECTS disabled:HDR composition:inactive',
+               'BENCH_EFFECTS witness:ProbeGI:waiting for probe worker',
+               'BENCH_EFFECTS witness:Atmosphere:imported atmosphere active (froxel history):live',
+               'BENCH_EFFECTS witness:WeatherLens:rain active']
+        result = runtime.evidence(observed, [], [], [], [], log)
+        self.assertEqual(result['northlight'], 'active')
+        self.assertEqual(result['effects']['ContactAO'], 'disabled')
+        self.assertEqual(result['effects']['Bloom'], 'HDR composition')
+        self.assertEqual(result['effects']['ProbeGI'], 'waiting for probe worker')
+        self.assertEqual(result['effects']['WeatherLens'], 'rain active')
 
 
 if __name__ == '__main__':

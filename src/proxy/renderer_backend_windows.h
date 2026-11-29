@@ -94,17 +94,6 @@ struct Win32BackendSys {
     }
     void release(HMODULE m){FreeLibrary(m);}
 };
-// 0.3.204 (task 21): "module+0xoffset" of a TestCooperativeLevel caller's return address (a diagnostic line, a few calls in a session; game thread only).
-static const char* tclCallerModule(void* address){
-    static char text[300];
-    HMODULE m=nullptr;
-    if(!address||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,static_cast<LPCWSTR>(address),&m)){
-        std::snprintf(text,sizeof text,"(no module)+0x%llx",(unsigned long long)reinterpret_cast<std::uintptr_t>(address));return text;}
-    wchar_t path[MAX_PATH]={};const DWORD len=GetModuleFileNameW(m,path,MAX_PATH);const wchar_t* base=path;
-    for(const wchar_t* c=path;*c;++c)if(*c==L'\\'||*c==L'/')base=c+1;
-    std::snprintf(text,sizeof text,"%ls+0x%llx",len?base:L"(unknown)",(unsigned long long)(reinterpret_cast<std::uintptr_t>(address)-reinterpret_cast<std::uintptr_t>(m)));
-    return text;
-}
 static std::wstring systemDirectory(){
     wchar_t dir[MAX_PATH]={};const UINT n=GetSystemDirectoryW(dir,MAX_PATH);
     return n&&n<MAX_PATH-10?std::wstring(dir):std::wstring();
@@ -268,12 +257,6 @@ static HMODULE backend() {
     logf("CSTREAM EVENT wait=bounded-timer shortSpinUs=2000 queueFence=0 completion=real-GetData csPendingSpinUs=200 backendObservation=trip-final");
     NorthlightUpload::ReadBackNoOverwrite.store(module&&!result.fallback&&last.info.dxvk&&NorthlightBackend::dxvkMajor(last.info.dxvkVersion)>=3,std::memory_order_relaxed);
     logf("LOCK METER read-back lock flags readBackLock=0x%x (NOOVERWRITE only on a loaded DXVK >= 3 backend)",unsigned(NorthlightUpload::readBackLock()));
-#ifndef NORTHLIGHT_SOURCE_ID
-#define NORTHLIGHT_SOURCE_ID "unrecorded"
-#endif
-#ifndef NORTHLIGHT_BUILD_UTC
-#define NORTHLIGHT_BUILD_UTC "unrecorded"
-#endif
     logf("BUILD identity source=%s built=%s",NORTHLIGHT_SOURCE_ID,NORTHLIGHT_BUILD_UTC);
 #ifdef NORTHLIGHT_PROFILE_BUILD
     logf("NORTHLIGHT PROFILING BUILD optimized=O2 symbols=1");
@@ -310,16 +293,3 @@ template<class T> static T procedure(const char* name) {
     FARPROC raw=module?GetProcAddress(module,name):nullptr;
     T fn=nullptr;static_assert(sizeof(fn)==sizeof(raw));std::memcpy(&fn,&raw,sizeof(fn));return fn;
 }
-
-#ifdef NORTHLIGHT_EXTERNAL_ASSETS
-static bool rendererAssetsReady(){
-    static const bool resources=[](){
-        std::string error;
-        const bool loaded=NorthlightAssets::initialize(std::filesystem::path(rootPath)/L"northlight-assets.bin",error);
-        logf("RESOURCES %s loaded=%u %s",NorthlightAssets::identity(),unsigned(loaded),error.c_str());
-        if(!loaded)logf("Northlight effects disabled: reinstall the matching northlight-assets.bin; native rendering retained");
-        return loaded;
-    }();
-    return resources;
-}
-#endif

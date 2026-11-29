@@ -6,20 +6,45 @@
 using namespace NorthlightGI;
 static void u32(FILE* f,uint32_t n){assert(std::fwrite(&n,4,1,f)==1);}
 static void scalar(FILE* f,float n){assert(std::fwrite(&n,4,1,f)==1);}
-static void write(const std::filesystem::path& path,float x){
+static void write(const std::filesystem::path& path,float x,bool opaqueMaterial=false){
     FILE* f=std::fopen(path.string().c_str(),"wb");assert(f);
-    assert(std::fwrite("FGS2",4,1,f)==1);for(uint32_t n:{2u,3u,1u,1u})u32(f,n);
+    assert(std::fwrite("FGS2",4,1,f)==1);for(uint32_t n:{2u,3u,1u,opaqueMaterial?2u:1u})u32(f,n);
     for(auto p:{Vec3{x,0,0},Vec3{x+1,0,0},Vec3{x,1,0}}){
         for(float n:{p.x,p.y,p.z,0.f,0.f,1.f,0.f,0.f})scalar(f,n);
     }
     for(uint32_t n:{0u,1u,2u,0u})u32(f,n);
     for(float n:{.4f,.5f,.6f})scalar(f,n);u32(f,1);u32(f,1);scalar(f,.5f);u32(f,4);u32(f,0xffffffffu);
+    if(opaqueMaterial){
+        for(float n:{.4f,.5f,.6f})scalar(f,n);u32(f,2);u32(f,1);scalar(f,0.f);u32(f,8);u32(f,0xffffffffu);u32(f,0xffffffffu);
+    }
     std::fclose(f);
 }
 int main(int argc,char** argv){
     assert(argc==2);namespace fs=std::filesystem;fs::path root=argv[1];fs::create_directories(root);
     auto a=root/"a.fgs",b=root/"b.fgs";write(a,0);write(b,5);
     std::string error;SceneSourceCache cache;auto first=cache.get(a.string(),error);assert(first&&error.empty());
+    {
+        SceneSourceCache casters(8u*1024u*1024u,loadSceneWithoutTexels);
+        const auto depth=casters.provider()(a.string(),error,[](uint64_t bytes){return bytes!=4;});
+        assert(depth&&error.empty()&&depth->sourceIdentity!=first->sourceIdentity);
+        assert(depth->vertices.size()==3&&depth->vertices[1].position.x==first->vertices[1].position.x);
+        assert(depth->triangles.size()==1&&depth->triangles[0].material==first->triangles[0].material);
+        const auto& material=depth->materials[0];
+        assert(material.width==1&&material.height==1&&material.alphaCutoff==.5f&&material.texels().empty());
+        assert(first->materials[0].texels().size()==4);
+        assert(casters.provider()(a.string(),error,{})==depth&&casters.stats().hits==1);
+        const auto truncated=root/"truncated.fgs";write(truncated,0);
+        fs::resize_file(truncated,fs::file_size(truncated)-1);
+        assert(!casters.provider()(truncated.string(),error,{})&&!error.empty());
+    }
+    {
+        auto path=root/"coverage.fgs";write(path,0,true);
+        SceneSourceCache coverage(8u*1024u*1024u,loadSceneWithCutoutTexels);
+        const auto depth=coverage.get(path.string(),error,[](uint64_t bytes){return bytes!=8;});
+        assert(depth&&error.empty()&&depth->materials.size()==2);
+        assert(depth->materials[0].texels().size()==4&&depth->materials[0].texels()[3]==255);
+        assert(depth->materials[1].width==2&&depth->materials[1].alphaCutoff==0.0f&&depth->materials[1].texels().empty());
+    }
     auto again=cache.get(a.string(),error);assert(again==first&&cache.stats().hits==1&&cache.stats().reads==1);
     const auto charge=cache.liveBytes();assert(charge>first->retainedBytes());
     cache.setLimit(charge);auto second=cache.get(b.string(),error);

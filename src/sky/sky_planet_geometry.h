@@ -23,6 +23,15 @@ inline const NorthlightSkyComposition::PlanetMesh* mesh(const float positions[8]
     }
     return nullptr;
 }
+// Compose the same model-space scale with a single rigid bone. Each row is
+// the original dot(position, xyz) + w used by the M2 vertex shader.
+inline void scaleBone(float rows[12],const float anchor[3],float factor){
+    for(unsigned axis=0;axis<3;++axis){
+        float* row=rows+4*axis;
+        row[3]+=(1.f-factor)*(row[0]*anchor[0]+row[1]*anchor[1]+row[2]*anchor[2]);
+        for(unsigned i=0;i<3;++i)row[i]*=factor;
+    }
+}
 inline bool scale(unsigned char* vertices,unsigned count,unsigned stride,unsigned positionOffset,float factor){
     if(!vertices||count>8||!stride||stride>128||positionOffset+12>stride||!std::isfinite(factor)||factor<=0||factor>1)return false;
     float positions[8][3]{};

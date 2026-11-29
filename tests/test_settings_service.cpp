@@ -1,9 +1,13 @@
 #undef NDEBUG
 #include "settings_service.h"
+#include "settings_draft.h"
+#include "vulkan_settings_fields.h"
 #include <sys/stat.h>
 #include <cassert>
 #include <iostream>
 #include <chrono>
+#include <limits>
+#include <set>
 #ifdef _WIN32
 static int chmod(const wchar_t* path,int mode){return _wchmod(path,mode);}
 static int access(const wchar_t* path,int mode){return _waccess(path,mode);}
@@ -29,6 +33,53 @@ static void lightLimits(){
 }
 int main(int argc,char** argv){
     lightLimits();
+    {
+        namespace HDR=NorthlightHdrSettingsContract;
+        auto values=HDR::defaults();
+        values[HDR::MaxNits]=80;
+        const auto fallback=HDR::outputNits(values,std::numeric_limits<float>::quiet_NaN());
+        assert(fallback.peak==1000&&fallback.paperWhite==203&&fallback.uiWhite==160&&!fallback.measured);
+        const auto measured=HDR::outputNits(values,120);
+        assert(measured.peak==120&&measured.paperWhite==120&&measured.uiWhite==120&&measured.measured);
+        values[HDR::PeakMode]=0;
+        const auto manual=HDR::outputNits(values,120);
+        assert(manual.peak==80&&manual.paperWhite==80&&manual.uiWhite==80&&!manual.measured);
+    }
+    {
+        const auto initial=factoryDocuments();
+        const auto config=configOf(initial,"");
+        const auto native=schema(initial,initial,config,"","native","",false,true);
+        const auto backend=std::find_if(native.begin(),native.end(),[](const auto& field){return field.key=="NativeGraphicsApi";});
+        assert(backend!=native.end()&&backend->saved=="auto"&&backend->active=="auto"&&backend->apply=="R");
+        assert(std::none_of(native.begin(),native.end(),[](const auto& field){return field.key=="Backend";}));
+        for(const std::string api:{"vulkan","d3d9ex","d3d9"}){
+            const auto saved=applyChanges(initial,native,backend->id()+"\t"+api+"\n");
+            assert(nativeGraphicsApi(saved[1].values())==api);
+            assert(explicitValue(saved[1],"Renderer","Backend")=="dxvk");
+            const auto pending=schema(saved,initial,config,"","native","",false,true);
+            const auto field=std::find_if(pending.begin(),pending.end(),[](const auto& f){return f.key=="NativeGraphicsApi";});
+            assert(field!=pending.end()&&field->saved==api&&field->active=="auto");
+            assert(nativeGraphicsApi(applyChanges(saved,pending,field->id()+"\t@factory\n")[1].values())=="auto");
+        }
+        assert(nativeGraphicsApi(Document("[Renderer]\nNativeGraphicsApi=VULKAN\n").values())=="vulkan");
+        assert(nativeGraphicsApi(Document("[Renderer]\nNativeGraphicsApi=dxvk\n").values())=="auto");
+
+        const auto distanceField=[](const auto& fields){
+            return std::find_if(fields.begin(),fields.end(),[](const auto& field){return field.key==NativeFarClipOverride;});
+        };
+        const auto distance=distanceField(native);
+        assert(distance!=native.end()&&distance->kind=="check"&&distance->saved=="0"&&distance->active=="0"&&distance->apply=="F");
+        const auto proxy=schema(initial,initial,config,"");
+        assert(distanceField(proxy)!=proxy.end()&&distanceField(proxy)->apply=="F");
+        const auto saved=applyChanges(initial,native,distance->id()+"\t1\n");
+        const auto pending=schema(saved,initial,config,"","native","",false,true);
+        assert(distanceField(pending)->saved=="1"&&distanceField(pending)->active=="0");
+        const auto applied=schema(saved,initial,configOf(saved,""),"","native","",false,true);
+        assert(distanceField(applied)->active=="1");
+        const auto reset=applyChanges(saved,applied,distance->id()+"\t@factory\n");
+        assert(!nativeFarClipOverride(reset[1].values()));
+        fails([&]{applyChanges(initial,native,distance->id()+"\t2\n");});
+    }
     {const auto docs=factoryDocuments();const auto config=configOf(docs,"");const auto fields=schema(docs,docs,config,"");
      auto f=std::find_if(fields.begin(),fields.end(),[](const Field& value){return value.key=="GIPrelitMix";});
      assert(f!=fields.end()&&f->low=="0"&&f->high=="100"&&f->saved=="100"&&f->apply=="F");
@@ -53,7 +104,27 @@ int main(int argc,char** argv){
          assert(next.nativeLightLimits[f->key=="NativeTerrainLightLimit"]==unsigned(std::stoul(f->low)));
          fails([&]{applyChanges(initial,fields,f->id()+"\t9\n");});fails([&]{applyChanges(initial,fields,f->id()+"\t2\n");});
      }}
-    assert(argc==2);auto root=std::filesystem::path(argv[1]);std::filesystem::create_directories(root);
+    assert(argc==2||argc==3);auto root=std::filesystem::path(argv[1]);std::filesystem::create_directories(root);
+    if(argc==3){
+        const auto assets=std::filesystem::path(argv[2]);
+        const auto docs=factoryDocuments();
+        const auto original=configOf(docs,"");
+        const auto fields=schema(docs,docs,original,"","native","",false,true,assets);
+        const auto palette=std::find_if(fields.begin(),fields.end(),[](const auto& field){
+            return field.section=="Appearance"&&field.key=="Palette";
+        });
+        assert(palette!=fields.end()&&palette->saved=="Default"&&palette->apply=="F");
+        for(const std::string preset:{"Vibrant","Atmospheric"}){
+            const auto changes=palette->id()+"\t"+preset+"\n";
+            const auto selected=applyChanges(docs,fields,changes);
+            const auto config=configOf(selected,"",true,"",assets);
+            assert(config.celestial.palette==preset&&config.celestial.needsLiveZone());
+            const auto graded=[](const auto& profile){return profile.toneStrength>0;};
+            assert(graded(config.celestial.fallback)||std::any_of(config.celestial.zones.begin(),config.celestial.zones.end(),
+                [&](const auto& zone){return graded(zone.second);}));
+            assert(explicitValue(selected[2],"Appearance","Palette")==preset);
+        }
+    }
     {
         auto legacy=factoryDocuments();
         legacy[WaterFile]=Document("[Water]\nShortReflectionDistance=1\nWaveStrength=2\n");
@@ -71,7 +142,7 @@ int main(int argc,char** argv){
         writeImage(folder/"Vibrant.ini","[default]\ntone_curve_strength=1\nday_vibrance=0.4\n");
         const auto docs=factoryDocuments();
         const auto active=configOf(docs,"");
-        const auto fields=schema(docs,docs,active,"","native","",false,root);
+        const auto fields=schema(docs,docs,active,"","native","",false,false,root);
         const auto changed=applyChanges(docs,fields,"C\tAppearance\tPalette\tVibrant\n");
         const auto config=configOf(changed,"",true,"",root);
         assert(config.celestial.fallback.toneStrength==1.f);
@@ -155,14 +226,232 @@ int main(int argc,char** argv){
         const auto ordinary=schema(initial,initial,config,"");
         const auto combined=schema(initial,initial,config,"","native,dxvk","",true);
         assert(std::none_of(ordinary.begin(),ordinary.end(),[](const Field& f){return f.file>=WaterFile;}));
-        const auto edit=applyChanges(initial,combined,"W\tWater\tWaveStrength\t2.5\nH\tWaterIntegration\tEnable\t0\n");
+        const auto edit=applyChanges(initial,combined,"W\tWater\tWaveStrength\t2.5\nW\tWater\tAntiAliasing\t0\nH\tWaterIntegration\tEnable\t0\n");
         assert(explicitValue(edit[WaterFile],"Water","WaveStrength")=="2.5");
+        assert(explicitValue(edit[WaterFile],"Water","AntiAliasing")=="0");
         const auto saved=schema(edit,initial,config,"","native,dxvk","",true);
         for(const auto& f:saved){
             if(f.key=="WaveStrength")assert(f.apply=="S"&&f.saved=="2.5");
+            if(f.key=="AntiAliasing")assert(f.apply=="S"&&f.saved=="0"&&f.inherited=="1");
             if(f.file==WaterHostFile&&f.key=="Enable")assert(f.apply=="R"&&f.saved=="0"&&f.active=="1");
         }
         fails([&]{applyChanges(initial,combined,"W\tWater\tWaveStrength\t5\n");});
+        fails([&]{applyChanges(initial,combined,"W\tWater\tNearReflection\t1.05\n");});
+        auto legacy=initial;
+        const std::string excessive="2.5";
+        legacy[WaterFile].set("Water","NearReflection",&excessive);
+        for(const bool embedded:{false,true}){
+            const auto settings=schema(legacy,legacy,config,"","native,dxvk","",true,embedded);
+            const auto field=std::find_if(settings.begin(),settings.end(),[](const Field& f){return f.key=="NearReflection";});
+            assert(field!=settings.end()&&field->high=="1"&&field->saved=="1"&&field->active=="1"&&field->overrideValue=="1");
+            assert(explicitValue(legacy[WaterFile],"Water","NearReflection")==excessive);
+            const auto edited=applyChanges(legacy,settings,"W\tWater\tNearReflection\t0.75\n");
+            assert(explicitValue(edited[WaterFile],"Water","NearReflection")=="0.75");
+        }
+    }
+    // The source-linked Vulkan renderer owns Tideglass without water-core.dll.
+    {
+        auto path=root/"embedded-water";
+        std::filesystem::create_directories(path);
+        writeImage(path/"water.ini","[Water]\nWaveStrength=1.75\n");
+        writeImage(path/"northlight-renderer.ini","[Renderer]\nBackend=dxvk\nHDRExposure=0\n");
+        writeImage(path/"northlight-quality.ini","[Quality]\nModelNormalSampleGrid=1\n");
+        assert(!Store(path).hasWaterSettings());
+        writeImage(path/"water-host.ini","[WaterIntegration]\nEnable=0\n");
+        NorthlightNativeClient::VulkanSettingsHost complete{};
+        complete.wallRelief=complete.terrainRelief=complete.grassRelief=complete.modelRelief=true;
+        complete.wallDisplacement=complete.terrainDisplacement=complete.grassDisplacement=complete.modelDisplacement=true;
+        complete.spellFog=complete.canopy=complete.nativeModelLights=complete.nativeTerrainLights=true;
+        complete.tideglassFineHighlights=true;
+        Service service(path,false,[&](Field& field){return availableVulkanSetting(field,complete);},WaterSettings::Embedded,true);
+        assert(service.tideglassDaylight());
+        const auto startup=service.revision();
+        auto waitIdle=[&](const char* operation){
+            for(unsigned i=0;i<1500&&service.status().state==Status::State::Busy;++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            const auto result=service.status();
+            if(result.state==Status::State::Busy)std::cerr<<"Settings worker still busy after "<<operation<<" (last completed job "<<result.serial<<")\n";
+            assert(result.state!=Status::State::Busy);
+        };
+        assert(service.requestSnapshot());
+        waitIdle("snapshot");
+        const auto snap=service.snapshot();
+        assert(snap);
+        const auto configDocs=documents(Store(path).read());
+        const auto presets=NorthlightAppearancePresets::load(path);
+        const auto runtime=configOf(configDocs,"",false,"",path,&presets);
+        const auto proxyFields=schema(configDocs,configDocs,runtime,"","native,dxvk","",true,false,path,false,&presets);
+        const auto regional=std::count_if(snap->fields.begin(),snap->fields.end(),[](const Field& f){
+            if(f.section!="RegionalSlime")return false;
+            assert(!f.available);
+            return true;
+        });
+        assert(regional>0&&snap->fields.size()==proxyFields.size()+4);
+        std::set<std::string> ids;
+        for(const auto& f:snap->fields)assert(ids.insert(f.id()).second);
+        const auto grid=std::find_if(snap->fields.begin(),snap->fields.end(),[](const Field& f){return f.key=="ModelNormalSampleGrid";});
+        assert(grid!=snap->fields.end()&&!grid->available&&grid->kind=="check"&&grid->saved=="1");
+        assert(service.commit(snap->revision,{{grid->id(),"0"}}));
+        waitIdle("unsupported proxy-only save");
+        assert(service.status().state==Status::State::Error&&!service.after(startup));
+        for(const auto& expected:proxyFields){
+            const auto found=std::find_if(snap->fields.begin(),snap->fields.end(),[&](const Field& f){
+                return expected.key=="Backend"?f.key=="NativeGraphicsApi":f.id()==expected.id();
+            });
+            assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
+            const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
+                expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&
+                expected.key!="SkyCloudCoverage";
+            if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
+            assert(found->available==supported);
+        }
+        auto fullTideglass=complete;
+        fullTideglass.tideglassExtendedConfig=true;
+        for(const auto& f:snap->fields){
+            if(f.file!=WaterFile)continue;
+            auto field=f;
+            assert(availableVulkanSetting(field,fullTideglass)==(f.key!="ShortReflectionDistance"));
+        }
+        for(const char* api:{"vulkan","d3d9ex","d3d9","auto"}){
+            const auto updated=applyChanges(configDocs,snap->fields,std::string("R\tRenderer\tNativeGraphicsApi\t")+api+"\n");
+            assert(nativeGraphicsApi(updated[1].values())==api);
+            assert(explicitValue(updated[1],"Renderer","Backend")=="dxvk");
+        }
+        const auto field=[&](const std::string& key)->const Field&{
+            const auto found=std::find_if(snap->fields.begin(),snap->fields.end(),[&](const Field& f){return f.key==key;});
+            assert(found!=snap->fields.end()&&found->available);
+            return *found;
+        };
+        for(const auto* key:{"Puddles","PuddleFillSeconds","PuddleDrySeconds"}){
+            const auto& puddles=field(key);
+            assert(puddles.file==WaterFile&&puddles.apply=="S"&&puddles.kind=="slider");
+        }
+        auto limited=complete;
+        limited.modelDisplacement=limited.spellFog=limited.canopy=limited.nativeTerrainLights=false;
+        limited.tideglassFineHighlights=false;
+        auto model=field("AutoBumpModels");
+        model.active="3";
+        assert(availableVulkanSetting(model,limited)&&model.high=="2"&&model.active=="2");
+        for(const char* key:{"AutoModelDisplacementStrength","SpellFog","TreeCanopy","NativeTerrainLightLimit","FineHighlights"}){
+            auto unsupported=field(key);
+            assert(!availableVulkanSetting(unsupported,limited));
+        }
+        for(const char* key:{"GI","ActorShadows","HDRExposure","WaveStrength","Slime","Lava","NativeModelLightLimit","SurfaceBlur"}){
+            auto supported=field(key);
+            assert(availableVulkanSetting(supported,limited));
+        }
+        const auto& wave=field("WaveStrength");
+        assert(wave.saved=="1.75"&&wave.apply=="S");
+        NorthlightSettingsDraft::Draft draft;
+        draft.bind(&snap->fields);
+        assert(draft.waterReflectionDistance()==&field("ShortReflectionDistance"));
+        draft.bind(&proxyFields);
+        assert(draft.waterReflectionDistance()&&draft.waterReflectionDistance()->key=="ReflectionDistance");
+        const auto& enable=field("Enable");
+        assert(enable.file==WaterHostFile&&enable.saved=="0"&&enable.active=="0"&&enable.apply=="R");
+        const auto& worldDistance=field(NativeFarClipOverride);
+        assert(worldDistance.saved=="0"&&worldDistance.active=="0"&&worldDistance.apply=="F");
+        const std::vector<Change> edits={{enable.id(),"1"},{wave.id(),"2.25"},{field("NativeGraphicsApi").id(),"vulkan"},
+            {worldDistance.id(),"1"},
+            {field("UnderwaterDaylight").id(),"0"},
+            {field("WorldFog").id(),"0"},{field("HDRExposure").id(),"1.25"}};
+        assert(service.preview(edits));
+        waitIdle("preview");
+        auto update=service.after(startup);
+        assert(update&&update->preview&&!update->runtime->quality.worldFog);
+        assert(update->runtime->tideglassDaylight);
+        assert(update->runtime->extendedDrawDistance);
+        assert(update->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==1.25f);
+        assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","WaveStrength")=="1.75");
+        service.acknowledge(*update);
+        assert(service.clearPreview());
+        waitIdle("revert");
+        auto reverted=service.after(update->revision);
+        assert(reverted&&!reverted->preview&&reverted->runtime->quality.worldFog);
+        assert(!reverted->runtime->extendedDrawDistance);
+        assert(reverted->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==0.0f);
+        service.acknowledge(*reverted);
+        assert(service.commit(snap->revision,edits));
+        waitIdle("save");
+        assert(service.status().state==Status::State::Saved&&service.status().restartRequired);
+        const auto committed=service.after(reverted->revision);
+        assert(committed&&!committed->preview&&!committed->runtime->quality.worldFog);
+        assert(!committed->runtime->tideglassDaylight);
+        assert(committed->runtime->extendedDrawDistance);
+        assert(committed->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==1.25f);
+        assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","WaveStrength")=="2.25");
+        assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","UnderwaterDaylight")=="0");
+        assert(explicitValue(Document(readImage(path/"water-host.ini").raw),"WaterIntegration","Enable")=="1");
+        assert(explicitValue(Document(readImage(path/"northlight-quality.ini").raw),"Quality","ModelNormalSampleGrid")=="1");
+        const auto afterSave=service.snapshot();
+        const auto host=std::find_if(afterSave->fields.begin(),afterSave->fields.end(),[&](const Field& f){return f.id()==enable.id();});
+        assert(host!=afterSave->fields.end()&&host->saved=="1"&&host->active=="0");
+        const auto renderer=Document(readImage(path/"northlight-renderer.ini").raw).values();
+        assert(explicitValue(renderer,"Renderer","Backend")=="dxvk");
+        assert(nativeGraphicsApi(renderer)=="vulkan");
+        assert(nativeFarClipOverride(renderer));
+    }
+    {
+        auto docs=factoryDocuments();
+        docs[WaterFile]=Document("[Water]\nShortReflectionDistance=1\n");
+        const auto config=configOf(docs,"");
+        auto fields=schema(docs,docs,config,"","native","",true,true);
+        NorthlightNativeClient::VulkanSettingsHost host{};
+        host.tideglassExtendedConfig=true;
+        for(auto& f:fields)f.available=availableVulkanSetting(f,host);
+        const auto distance=std::find_if(fields.begin(),fields.end(),[](const Field& f){return f.key=="ReflectionDistance";});
+        const auto legacy=std::find_if(fields.begin(),fields.end(),[](const Field& f){return f.key=="ShortReflectionDistance";});
+        const auto detail=std::find_if(fields.begin(),fields.end(),[](const Field& f){return f.key=="ReflectionSceneryDetails";});
+        assert(distance!=fields.end()&&distance->available&&distance->saved=="1"&&distance->overrideValue=="1");
+        assert(legacy!=fields.end()&&!legacy->available);
+        assert(detail!=fields.end()&&detail->available&&detail->saved=="0");
+        NorthlightSettingsDraft::Draft draft;
+        draft.bind(&fields);
+        assert(draft.waterReflectionDistance()==&*distance);
+        const auto updated=applyChanges(docs,fields,"W\tWater\tReflectionDistance\t2\nW\tWater\tReflectionSceneryDetails\t1\n");
+        assert(explicitValue(updated[WaterFile],"Water","ReflectionDistance")=="2");
+        assert(explicitValue(updated[WaterFile],"Water","ShortReflectionDistance")=="~");
+        assert(explicitValue(updated[WaterFile],"Water","ReflectionSceneryDetails")=="1");
+    }
+    {
+        assert(liquidAreaKey("Azeroth:1497/990001@inside")=="990001");
+        auto docs=factoryDocuments();
+        docs[2]=Document("[default]\n[Azeroth:1497]\n[Azeroth:1497/990001]\n");
+        docs[WaterFile]=Document("[Water]\nRegionalSlimeStrength=0.8\n[RegionalSlime]\n"
+                                "default=0.2\n1497=0.6\n009999=0.4\n");
+        auto fields=schema(docs,docs,configOf(docs,""),"","native","",true,true);
+        NorthlightNativeClient::VulkanSettingsHost host{};
+        const auto regional=std::find_if(fields.begin(),fields.end(),[](const Field& f){return f.section=="RegionalSlime";});
+        assert(regional!=fields.end()&&!availableVulkanSetting(*regional,host));
+        host.tideglassExtendedConfig=true;
+        for(auto& f:fields)f.available=availableVulkanSetting(f,host);
+        NorthlightSettingsDraft::Draft draft;
+        draft.bind(&fields);
+        const auto region=[&](const char* key)->const Field&{
+            const auto* f=draft.field(WaterFile,"RegionalSlime",key);
+            assert(f&&f->available);
+            return *f;
+        };
+        const auto& child=region("990001");
+        const auto& parent=region("1497");
+        const auto& general=region("default");
+        const auto& custom=region("009999");
+        assert(child.saved=="0.6"&&draft.effective(child)=="0.6");
+        assert(draft.effective(region("1519"))=="0.2");
+        draft.pin(child,draft.effective(child));
+        assert(draft.overrides(child)&&draft.edited(child));
+        draft.set(parent,"0.3");
+        assert(draft.effective(child)=="0.6");
+        draft.inherit(child);
+        assert(draft.effective(child)=="0.3");
+        draft.inherit(parent);
+        assert(draft.effective(child)=="0.2");
+        draft.inherit(general);
+        assert(draft.effective(child)=="0.8");
+        const auto updated=applyChanges(docs,fields,custom.id()+"\t0.5\n");
+        assert(explicitValue(updated[WaterFile],"RegionalSlime","009999")=="0.5");
+        assert(explicitValue(updated[WaterFile],"RegionalSlime","9999")=="~");
+        fails([&]{applyChanges(docs,fields,child.id()+"\t1.25\n");});
     }
     // HDR mode and grading both participate in live preview and Revert.
     {unsigned hdrFields=0;for(const auto& f:fields)if(f.file==1&&f.section=="Renderer"&&f.key!="Backend"&&f.key.rfind("Native",0)!=0){++hdrFields;assert(f.available&&f.apply=="F");auto edited=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(edited,"").hdr.size()==NorthlightHdrSettingsContract::Count);}assert(hdrFields==NorthlightHdrSettingsContract::Count);

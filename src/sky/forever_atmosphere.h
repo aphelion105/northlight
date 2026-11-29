@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <filesystem>
@@ -125,6 +126,11 @@ inline float sigma(const Layer& l,float distance,float z,float ground){
 }
 inline float sigma(const Frame& f,float distance,float z,float ground){float result=0;for(const auto& l:f.layer)result+=sigma(l,distance,z,ground);return result;}
 inline void constants(const Frame& frame,float out[38][4],float distance,float sourceWeight){
+    // Live parity captures can render the same world-space noise on different Present counts.
+    static const bool fixedNoise=[] {
+        const char* value=std::getenv("NORTHLIGHT_TEST_FREEZE_ATMOSPHERE_NOISE");
+        return value&&std::strcmp(value,"1")==0;
+    }();
     std::fill_n(&out[0][0],38*4,0.f);out[1][3]=distance;out[11][3]=sourceWeight;
     float first=distance;
     for(unsigned i=0;i<3;++i){const auto& l=frame.layer[i];
@@ -138,7 +144,7 @@ inline void constants(const Frame& frame,float out[38][4],float distance,float s
             // DB2 colours are display RGB; the HDR volume accumulates linear radiance.
             auto linear=[](float v){return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);};
             out[12+i][c]=linear(l.color[0][c]);out[15+i][c]=linear(l.color[1][c]);out[18+i][c]=linear(l.color[2][c]);out[35+i][c]=linear(l.color[3][c]);
-            out[25+i][c]=l.p[11+c];out[28+i][c]=l.p[14+c];
+            if(!fixedNoise){out[25+i][c]=l.p[11+c];out[28+i][c]=l.p[14+c];}
         }
         out[24][i]=l.p[20]>0?1.f/(100*l.p[20]):0;out[31][i]=l.p[21]>0?1.f/(100*l.p[21]):0;
         float total=std::max(0.f,l.p[22])+std::max(0.f,l.p[23]);

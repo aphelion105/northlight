@@ -19,6 +19,9 @@ struct Sample{Kind kind=Kind::None;std::uint32_t primitives=0,draws=0;bool memor
 // secondsSinceSeen: clamped seconds since a weather draw;
 // primitives: this frame's count for kind.
 struct State{Kind kind=Kind::None;float intensity=0,blend=0,secondsSinceSeen=0;std::uint32_t primitives=0;};
+inline Kind nativeKind(unsigned type){return type<=unsigned(Kind::Sand)?Kind(type):Kind::None;}
+inline float nativeIntensity(float intensity){return std::clamp((intensity-.25f)*1.3333334f,0.f,1.f);}
+inline float stormWeight(const State& state,bool enabled){return enabled&&state.kind!=Kind::None?state.blend*state.intensity:0.f;}
 
 constexpr float kMaxDt=0.1f;            /* Alt+Tab and loading screens are one step, never a jump */
 constexpr float kHoldSeconds=2.5f;      /* no weather draws for this long keeps the state, then ramps out */

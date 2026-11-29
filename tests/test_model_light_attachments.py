@@ -30,6 +30,17 @@ command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-std=c++17',*fp.test_
          fp.TESTS/'test_model_light_attachments.cpp','-o',exe]
 subprocess.run(list(map(str,command)),env=fp.zig_env(),check=True,timeout=120)
 subprocess.run([str(exe),str(path)],check=True,timeout=30)
+rotation=(0.,-2.,0.,2.,0.,0.,0.,0.,2.,10.,20.,30.)
+placement=(b'x'*32,17,1,*([0.]*6),*rotation)
+native=attachments.placed_native([(0,(1.,2.,3.),(.5,-.25,.75))],placement,[(0,(0,)*8+(44,))])
+assert native[0][12:18]==(.5,1.,1.5,6.,22.,36.)
+canonical_path=out/'canonical-native.fga'
+attachments.write(canonical_path,native)
+assert struct.unpack_from('<I',canonical_path.read_bytes(),4)==(3,)
+legacy_path=out/'legacy-native.fga'
+row=native[0][:12]+(-.5,-1.,1.5,14.,18.,36.)+native[0][18:]
+legacy_path.write_bytes(struct.pack('<4sIII',b'FGA1',2,attachments.RECORD.size,1)+attachments.RECORD.pack(*row))
+subprocess.run([str(exe),str(legacy_path),str(canonical_path),'native-migration'],check=True,timeout=30)
 catalog=load()
 for view,options in (('stock',{'archives':'stock'}),('active',{}),('without-zy',{'without':'zy'})):
     assets=Assets(**options)
@@ -79,7 +90,7 @@ for view,options in (('stock',{'archives':'stock'}),('active',{}),('without-zy',
         assets.close()
 # Reject malformed files through the production reader, without accepting a prefix.
 for label,data in [('truncated',path.read_bytes()[:-1]),('magic',b'BAD!'+path.read_bytes()[4:]),
-                   ('version',path.read_bytes()[:4]+struct.pack('<I',3)+path.read_bytes()[8:])]:
+                   ('version',path.read_bytes()[:4]+struct.pack('<I',4)+path.read_bytes()[8:])]:
     bad=out/(label+'.fga');bad.write_bytes(data)
     result=subprocess.run([str(exe),str(bad),'invalid'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                           env={**os.environ,'LLVM_DISABLE_CRASH_REPORT':'1'},timeout=30)

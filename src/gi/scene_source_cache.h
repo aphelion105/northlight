@@ -28,6 +28,7 @@ class SceneSourceCache {
     std::list<Entry> entries_;
     std::list<Identity> identities_;
     uint64_t limit_;
+    const decltype(&loadScene) decode_;
     mutable std::recursive_mutex mutex_;
     static Stamp stamp(const std::string& path){
         // A coherent entry snapshot supplies both fields with one metadata query.
@@ -83,7 +84,7 @@ public:
 private:
     Stats stats_;
 public:
-    explicit SceneSourceCache(uint64_t limit=8u*1024u*1024u):limit_(limit){}
+    explicit SceneSourceCache(uint64_t limit=8u*1024u*1024u,decltype(&loadScene) decode=loadScene):limit_(limit),decode_(decode){}
     ~SceneSourceCache(){reset();}
     SceneSourceCache(const SceneSourceCache&)=delete;
     SceneSourceCache& operator=(const SceneSourceCache&)=delete;
@@ -138,7 +139,7 @@ public:
         ++stats_.reads;const auto begin=std::chrono::steady_clock::now();
         std::shared_ptr<Held> held;
         try{held=std::make_shared<Held>();}catch(...){error="Cannot allocate immutable FGS2 source";return {};}
-        const bool ok=loadScene(path.c_str(),held->scene,error,admit);
+        const bool ok=decode_(path.c_str(),held->scene,error,admit);
         stats_.loadMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
         if(!ok)return {};
         held->account=account_;held->decodedBytes=held->scene.retainedBytes();account_->decoded.fetch_add(held->decodedBytes,std::memory_order_relaxed);

@@ -53,6 +53,10 @@ class DevTuningBuild(unittest.TestCase):
         self.assertFalse([a for a in default if 'DEV_TUNING' in a], 'the default build gets no tuning define')
         self.assertIn('-DNORTHLIGHT_DEV_TUNING=1', dev)
         dev.remove('-DNORTHLIGHT_DEV_TUNING=1')
+        for command in (default, dev):
+            assets = Path(command[command.index('-I')+1])
+            self.assertIn(str(assets/'build_info.cpp'), command)
+            command[command.index(str(assets/'build_info.cpp'))] = 'build_info.cpp'
         dev[dev.index('-I')+1] = default[default.index('-I')+1]
         dev = [next(d for d in default if d.endswith('build_info.cpp')) if a.endswith('build_info.cpp') else a for a in dev]
         self.assertEqual(dev[:-1], default[:-1], 'the flag changes nothing else but the output')

@@ -7,10 +7,46 @@ using namespace NorthlightActorDeformation;using namespace NorthlightReplayBound
 bool DisplacementStateTestAccess::terrainCall(const Program& p,const float* low,const float* high,const float* bank,float& out,unsigned kind,NorthlightMaterialViewBounds::DisplacementLod* lod){return NorthlightAutoDisplacement::nearestViewDepth(p,0,low,high,bank,out,kind,nullptr,lod);}
 bool DisplacementStateTestAccess::terrainMatch(const Program& p){return NorthlightAutoDisplacement::terrainDepthProgram(p);}
 bool DisplacementStateTestAccess::wallMatch(const Program& p){return NorthlightAutoDisplacement::wallDepthProgram(p);}
+void DisplacementStateTestAccess::terrainMirror(const Program& program){
+    struct Backend:ForwardIDirect3DDevice9 {
+        float rows[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        unsigned reads=0;
+        Backend():ForwardIDirect3DDevice9(nullptr){}
+        HRESULT STDMETHODCALLTYPE GetVertexShaderConstantF(UINT first,float* result,UINT count) override {
+            assert(first==0&&count==4);
+            ++reads;
+            std::memcpy(result,rows,sizeof rows);
+            return D3D_OK;
+        }
+    } backend;
+    NorthlightAutoDisplacement capture(&backend);
+    auto* shader=reinterpret_cast<IDirect3DVertexShader9*>(uintptr_t(1));
+    auto& material=capture.materials[shader];
+    material.view=program;material.rangeRegister=0;material.count=4;material.terrainDepthEligible=1;
+    const NorthlightAutoDisplacement::Args args{{D3DPT_TRIANGLELIST,0,0,3,0,1,true}};
+    NorthlightCaptureMetadata::PositionBounds bounds;
+    bounds.owner=&args;bounds.shader=shader;bounds.known=bounds.stream0Float3=true;
+    bounds.low[2]=6;bounds.high[2]=7;
+    DeviceMirror mirror;
+    MirrorGuard held(mirror.gate);
+    for(float translation:{0.f,50.f}){
+        backend.rows[14]=translation;
+        std::memcpy(mirror.vsFloat,backend.rows,sizeof backend.rows);
+        std::fill_n(mirror.vsFloatKnown,4,true);
+        const unsigned reads=backend.reads;
+        float actual=0,expected=0;
+        assert(capture.nearestMaterialDepth(shader,args,actual,false,&bounds,nullptr,nullptr,false,nullptr,&mirror));
+        assert(backend.reads==reads);
+        mirror.vsFloatKnown[3]=false;
+        assert(capture.nearestMaterialDepth(shader,args,expected,false,&bounds,nullptr,nullptr,false,nullptr,&mirror));
+        assert(backend.reads==reads+1&&!std::memcmp(&actual,&expected,sizeof actual));
+    }
+}
 volatile float sink;
 int main(){Program p;p.major=3;p.positionRegister=0;p.inputs={{0,D3DDECLUSAGE_POSITION,0}};
  const unsigned code[]={5,4,4,2};const Word a[]={0xa0e40001,0x90000000,0x90aa0000,0x80e40000},b[]={0x90550000,0xa0e40000,0xa0e40002,0xa0e40003},c[]={0,0x80e40000,0x80e40000,0};
  for(unsigned i=0;i<4;++i){Operation op;op.code=code[i];op.destination=0x800f0000;op.source[0]={a[i],0};op.source[1]={b[i],0};op.source[2]={c[i],0};p.operations.push_back(op);}buildKernel(p);assert(DisplacementStateTestAccess::terrainMatch(p));
+ DisplacementStateTestAccess::terrainMirror(p);
  for(unsigned i=0;i<4;++i)for(unsigned field=0;field<8;++field){auto q=p;if(field==0)q.operations[i].code^=1;else if(field==1)q.operations[i].destination^=1;else if(field<5)q.operations[i].source[field-2].token^=1;else q.operations[i].source[field-5].address=1;assert(!DisplacementStateTestAccess::terrainMatch(q));}
  {auto q=p;q.major=2;assert(!DisplacementStateTestAccess::terrainMatch(q));q=p;q.inputs[0].reg=1;assert(!DisplacementStateTestAccess::terrainMatch(q));q=p;q.inputs[0].usage=D3DDECLUSAGE_NORMAL;assert(!DisplacementStateTestAccess::terrainMatch(q));q=p;q.textureCoordinates=true;assert(!DisplacementStateTestAccess::terrainMatch(q));}
 

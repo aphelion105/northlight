@@ -51,8 +51,10 @@
                 if(!claimed&&drawGates.blob){stage="blob shadow filter";if(blobFilterActive())blobFilter(count,claimed);}
             });
         }
+#ifndef NORTHLIGHT_NATIVE_GX
         if(skyRole==NorthlightSkyComposition::Role::Planet)
             extensionWork("skybox planet scale",[&]{prepareSkyPlanet();});
+#endif
         if(skyRole==NorthlightSkyComposition::Role::Celestial){
             extensionWork("skybox celestial ownership",[&]{if(!claimed)claimed=celestialDiscs->claimSkyArtwork();});
             skyRole=NorthlightSkyComposition::Role::Unknown;

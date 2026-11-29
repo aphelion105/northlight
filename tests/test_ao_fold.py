@@ -226,6 +226,17 @@ config = [fp.src('quality_settings.h').read_text(), fp.src('windows-package/nort
 checks['no new key in quality_settings.h, the ini or README'] = not any(
     k in text for k in ('AOFold', 'FoldAO', 'AmbientFold', 'BloomFold') for text in config)
 
+vk = fp.REPO / 'scripts/integrations/wowdecomp'
+receiver = fp.src('ao_actor_receiver.h').read_text()
+shader_abi = (vk / 'shaders/ActorReceiver.glsl').read_text()
+register = re.search(r"FirstRegister = (\d+)", receiver)[1]
+assert f"regs.c[{register} + index / 4]" in shader_abi
+for name in ('PointLighting', 'ProbeComposite', 'ProbeIrradiance', 'StaticSunComposite', 'WorldInspection'):
+    assert 'uint receiver = originalReceiver(' in (vk / 'shaders' / (name + '.frag')).read_text(), name
+translator = (vk / 'build_vulkan_effects.py').read_text()
+assert 'ACTOR_AO = ("AOActorPrepare", "HBAOActorOnly", "GTAOActorOnly")' in translator
+assert 'uniform usampler2D s4;' in translator and 'actorReceiverIndex(texelFetch(s4' in translator
+
 for name, ok in checks.items():
     print(('PASS ' if ok else 'FAIL ') + name)
 assert all(checks.values())

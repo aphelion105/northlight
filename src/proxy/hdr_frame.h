@@ -97,7 +97,7 @@ public:
     IDirect3DSurface9* surface()const{return linear.surface;}
     void beginSkyResidual(){skyResidual=true;skyResolved=false;}
     IDirect3DSurface9* exposureSurface()const{return history[historyIndex].surface;}
-    bool hasExposure()const{return historyReady;}
+    bool hasExposure()const{return historyReady&&worldWasValid;}
     std::uint64_t payloadBytes()const{
         std::uint64_t bytes=linear.texture?std::uint64_t(width)*height*8:0;
         for(const auto* target:{&meter64,&meter8,&legacyStatistics,&worldStatistics,&history[0],&history[1]})if(target->texture){const unsigned size=target==&meter64?64:target==&meter8?8:1;bytes+=size*size*8;}
@@ -128,7 +128,7 @@ public:
     // Called before a real game Reset; never in the normal exposure feedback
     // loop. Only one texel is read to preserve adaptation across resource loss.
     void saveAndReset(IDirect3DDevice9* device){
-        if(historyReady&&exposureSurface()){
+        if(hasExposure()&&exposureSurface()){
             IDirect3DSurface9* staging=nullptr;
             if(SUCCEEDED(device->CreateOffscreenPlainSurface(1,1,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&staging,nullptr))){
                 if(SUCCEEDED(device->GetRenderTargetData(exposureSurface(),staging))){D3DLOCKED_RECT lock{};
@@ -202,7 +202,8 @@ public:
         HRESULT hr=S_OK;bool prepared=false;
         if(composed){for(unsigned i=0;i<3;++i)device->SetTexture(i,nullptr);hr=device->StretchRect(composed,nullptr,linear.surface,nullptr,D3DTEXF_NONE);if(FAILED(hr))return hr;}
         if(mark)mark(profile,"HDRResolve");
-        if(settings.autoExposure&&validWorld){
+        const bool useExposure=settings.autoExposure&&validWorld;
+        if(useExposure){
             hr=measure(device,linear.texture,false,worldStatistics);if(FAILED(hr))return hr;
             float timing[]={std::isfinite(dt)?std::clamp(dt,0.f,60.f):0,settings.lightT90,settings.darkT90,reference};
             float limits[]={settings.minEV,settings.maxEV,!historyReady||!worldWasValid||sceneCut?1.f:0.f,0};
@@ -213,7 +214,7 @@ public:
             historyIndex=next;historyReady=true;
         }
         if(mark)mark(profile,"HDRExposure");
-        worldWasValid=validWorld;
+        worldWasValid=useExposure;
         IDirect3DTexture9* bloomTexture=nullptr;
         if(!settings.wideBloom||settings.bloom<=0)resetWide();
         if(settings.bloom>0&&settings.wideBloom&&ensureWide(device)){
@@ -249,7 +250,7 @@ public:
         hr=prepared?quadTarget(device,destination,width,height,3):quadState(device,destination,width,height,3);if(FAILED(hr))return hr;
         if(legacyDestination){hr=device->SetRenderTarget(1,legacyDestination);if(FAILED(hr))return hr;device->SetRenderState(D3DRS_COLORWRITEENABLE1,15);}
         const float peak=std::max(settings.maxNits,80.f),white=std::min(settings.paperWhite,peak)/80;
-        float scale[]={white,white,white,peak/80},grade[]={settings.contrast,std::exp2(settings.exposure),settings.autoExposure?1.f:0.f,settings.bloom};
+        float scale[]={white,white,white,peak/80},grade[]={settings.contrast,std::exp2(settings.exposure),useExposure?1.f:0.f,settings.bloom};
         const float span=scale[3]-white,shoulder[]={span>.000001f?-1.44269504089f/span:0,span,0,0};
         device->SetPixelShaderConstantF(2,shoulder,1);
         device->SetPixelShaderConstantF(0,scale,1);device->SetPixelShaderConstantF(1,grade,1);

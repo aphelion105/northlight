@@ -1,5 +1,7 @@
 // Zone skybox state (DayNight::RenderSky) decoded from the sky block: skyboxCover, nativePlanets, the per-frame mode, the field signatures.
 #include "celestial_context.h"
+#include "celestial_disc.h"
+#include "sky_material_catalog.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
@@ -29,6 +31,26 @@ struct Block {
 static bool skyboxFrame(const Context& c){FrameMode m;return m.decide(c,0);}
 static Context ctx(Block& b){Context c;c.skyboxCover=-1;assert(b.decoded(c));return c;}
 int main() {
+    {
+        using namespace NorthlightSkyComposition;
+        assert(nativeMaterialRole("ENVIRONMENTS/Stars/DeathSky_SkyBowl01.BLP",320)==Role::Native);
+        assert(nativeMaterialRole("environments\\stars\\deathsky_skybowl01.blp",192)==Role::Unknown);
+        assert(nativeMaterialRole("other\\deathsky_skybowl01.blp",320)==Role::Unknown);
+        assert(nativeMaterialRole("environments\\stars\\icecrown_skybowla_night.blp",320)==Role::Background);
+        assert(nativeMaterialRole("environments\\stars\\icecrown_skybowla_night.blp",192)==Role::Foreground);
+        assert(nativeMaterialRole("environments\\stars\\pogost_sun.blp",2)==Role::Celestial);
+    }
+    {
+        const int aperture[4]={100,200,250,300};
+        int crossing[4]={80,240,120,340};
+        int outside[4]={80,240,100,300};
+        int inside[4]={101,201,249,299};
+        assert(NorthlightCelestialDisc::clipScreenBounds(crossing,aperture));
+        assert(crossing[0]==100&&crossing[1]==240&&crossing[2]==120&&crossing[3]==300);
+        assert(!NorthlightCelestialDisc::clipScreenBounds(outside,aperture));
+        assert(NorthlightCelestialDisc::clipScreenBounds(inside,aperture));
+        assert(inside[0]==101&&inside[1]==201&&inside[2]==249&&inside[3]==299);
+    }
     const uint32_t P=0x1a2b3c40;
     {Block b;Context c=ctx(b);assert(c.skyboxCover==0&&c.nativePlanets&&!skyboxFrame(c));} // null pointers
     {Block b;Context c=ctx(b);FrameMode mode;

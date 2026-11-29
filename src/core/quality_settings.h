@@ -316,6 +316,9 @@ inline const Key Keys[]={
 // Presentation/HDR and the settings overlay remain available like F10.
 inline bool pipelineWork(const Settings& s){return s.effects&&(s.gi||s.worldShadows||s.worldFog||(s.localLights&&s.localLightLimit)||s.contactAO||s.autoBump||s.weather||s.celestialEffects);}
 inline bool foreverCelestial(const Settings& s){return s.celestialEffects&&s.celestialStyle;}
+inline bool showOriginalTerrainShadows(const Settings& s,bool directionalRequested,bool ownsDirectional){
+    return !s.shadowProvider||!s.disableOriginalTerrainShadows||(directionalRequested&&!ownsDirectional);
+}
 inline unsigned localShadowLimit(const Settings& s){return std::min(s.localLightLimit,s.pointShadowLimit);}
 inline bool operator==(const Settings& a,const Settings& b){for(const auto& k:Keys)if(k.get(a)!=k.get(b))return false;return true;}
 inline bool operator!=(const Settings& a,const Settings& b){return !(a==b);}

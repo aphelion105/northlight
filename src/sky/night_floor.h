@@ -31,4 +31,10 @@ inline void nightAmbient(unsigned percent,float weight,const float ambient[3],fl
     const float share=blend(percent,weight);
     for(int i=0;i<3;++i)out[i]=share>0&&std::isfinite(ambient[i])&&ambient[i]>0?share*ambient[i]*ArtLayerNightAmbient[i]:0.f;
 }
+inline float exposureReference(unsigned percent,float weight,const float ambient[3]){
+    float extra[3]{};
+    nightAmbient(percent,weight,ambient,extra);
+    const float luminance=.2126f*(ambient[0]+extra[0])+.7152f*(ambient[1]+extra[1])+.0722f*(ambient[2]+extra[2]);
+    return .18f*std::clamp(luminance/.3f,.05f,1.5f);
+}
 }

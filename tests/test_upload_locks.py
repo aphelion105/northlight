@@ -171,7 +171,7 @@ assert 'NorthlightReplayCopies::invalidate(r.copy)' in reset
 assert '!preserveManaged||!r.poolKnown||r.pool!=D3DPOOL_MANAGED||r.locks.load(std::memory_order_relaxed)' in reset
 assert tracked.count('NorthlightReplayCopies::enabled.load(')>=3 # attach, Lock and Unlock are all behind the stream gate
 enable='NorthlightReplayCopies::enabled.exchange(true,std::memory_order_relaxed)'
-assert renderer.index('\n        HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out)')<renderer.index(enable)<renderer.index('new Device(*out,this,presentation)')
+assert renderer.index('\n        HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out)')<renderer.index(enable)<renderer.index('new Device(*out,this,presentation,directDepth)')
 assert 'streamSetup(stream&&SUCCEEDED(hr)&&out&&*out)' in renderer and 'NorthlightReplayCopies::setPressure(memoryCaps==1)' in renderer
 assert [(n,t.count(enable)) for n,t in sources.items() if enable in t]==[('renderer.cpp',1)]
 # every write a stream replays into a game buffer is a Lock/Unlock on the stream's inner object, which is the wrapper (Device::Create*Buffer wraps)

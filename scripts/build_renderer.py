@@ -49,6 +49,35 @@ def source_identity(repo=northlight_paths.REPO):
 OVERLAY_SOURCES = ('settings_overlay.cpp', 'settings_panel.cpp', 'imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp')
 
 
+def build_native_static(command, output):
+    """Use the client's MSVC ABI and CRT for the library linked into WowClient."""
+    clang = os.environ.get('NORTHLIGHT_NATIVE_CLANG') or shutil.which('clang++')
+    librarian = shutil.which('lib.exe')
+    if sys.platform != 'win32' or not clang or not librarian or not os.environ.get('INCLUDE'):
+        raise SystemExit('Run from an x64 Visual Studio Developer Prompt with clang++ on PATH or NORTHLIGHT_NATIVE_CLANG set.')
+    sources = [Path(arg) for arg in command if arg.endswith('.cpp')]
+    flags = [arg for arg in command[4:command.index('-o')]
+             if arg not in ('-shared', '-Wno-microsoft-exception-spec') and
+             not arg.endswith(('.cpp', '.def')) and not arg.startswith('-l')]
+    objects = output.parent / 'objects'
+    objects.mkdir(exist_ok=True)
+    sdk = objects / 'windows_sdk.h'
+    sdk.write_text('#include <windows.h>\n#include <d3d9.h>\n#undef small\n', encoding='ascii')
+    gi_abi = hashlib.sha256(northlight_paths.src('world_gi.h').read_bytes()).hexdigest()
+
+    def compile_source(source):
+        obj = objects / (source.stem + '.obj')
+        subprocess.run([clang, '--target=x86_64-pc-windows-msvc', '-fms-runtime-lib=dll',
+                        '-DNORTHLIGHT_NATIVE_GX=1', '-DNOMINMAX', '-DWINBOOL=BOOL', '-include', str(sdk),
+                        '-DNORTHLIGHT_NATIVE_GI_ABI=NorthlightNativeGiAbi_' + gi_abi,
+                        *flags, '-c', str(source), '-o', str(obj)], check=True)
+        return obj
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        compiled = list(pool.map(compile_source, sources))
+    subprocess.run([librarian, '/nologo', '/OUT:' + str(output), *map(str, compiled)], check=True)
+
+
 def link_renderer(command, env, output_dll):
     # Zig 0.15.2 does not forward --gc-sections to COFF, and rejects /OPT:REF.
     # Reuse its exact library/CRT selection, then repeat the cheap link with REF.
@@ -117,17 +146,19 @@ def main(argv=None):
     parser.add_argument('--profile-symbols', action='store_true', help='optimized build with symbols for profiling')
     parser.add_argument('--x64', action='store_true', help='standalone AMD64 D3D9 proxy in out/x64-proxy/')
     parser.add_argument('--x86-on12', action='store_true', help='standalone 32-bit D3D9On12 proxy in out/x86-on12-proxy/')
+    parser.add_argument('--native-static', action='store_true', help='source-linked AMD64 static library')
     arguments = parser.parse_args(argv)
     from tideglass_source import verify
     verify()
     dev_tuning = arguments.dev_tuning
     stand_replay = arguments.stand_replay
     profile_symbols = arguments.profile_symbols
-    x64 = arguments.x64
+    native_static = arguments.native_static
+    x64 = arguments.x64 or native_static
     x86_on12 = arguments.x86_on12
     if x86_on12 and (x64 or dev_tuning or stand_replay or profile_symbols):
         raise SystemExit('--x86-on12 builds a separate 32-bit comparison proxy.')
-    if x64 and (dev_tuning or stand_replay):
+    if x64 and (dev_tuning or stand_replay or (native_static and profile_symbols)):
         raise SystemExit('--x64 builds the standalone game-folder proxy.')
     target = 'x86_64-windows-gnu' if x64 else 'x86-windows-gnu'
     if profile_symbols and (dev_tuning or stand_replay):
@@ -239,11 +270,13 @@ def main(argv=None):
     exports = northlight_paths.src('frd9.def')
     if x64 or x86_on12:
         output_dll = northlight_paths.out() / ('x64-profile-proxy' if x64 and profile_symbols else 'x64-proxy' if x64 else 'x86-on12-proxy') / 'd3d9.dll'
-        output_dll.parent.mkdir(parents=True, exist_ok=True)
-    asset_key = 'd3d9-x64' if x64 else 'd3d9-x86-on12' if x86_on12 else output_dll.stem
+    if native_static:
+        output_dll = northlight_paths.out() / 'x64-native' / 'northlight-native.lib'
+    output_dll.parent.mkdir(parents=True, exist_ok=True)
+    asset_key = 'x64-native' if native_static else 'd3d9-x64' if x64 else 'd3d9-x86-on12' if x86_on12 else output_dll.stem
     assets_dir = northlight_paths.out() / 'renderer-assets' / asset_key
     assets = prepare(assets_dir)
-    if x64:
+    if x64 and not native_static:
         # Keep ordinals in the common definition. AMD64 has no stdcall aliases.
         x64_exports = assets_dir / 'd3d9.def'
         x64_exports.write_text(re.sub(r'=\w+@\d+', '', exports.read_text(encoding='utf-8')).replace(
@@ -294,7 +327,10 @@ def main(argv=None):
     if stand_replay:
         command.insert(command.index('-luser32'), '-DNORTHLIGHT_REPLAY_STAND=1')
         print('Building the STAND REPLAY variant: imported context only, not for game installation.')
-    link_renderer(command, env, output_dll)
+    if native_static:
+        build_native_static(command, output_dll)
+    else:
+        link_renderer(command, env, output_dll)
     bundle = output_dll.with_name(FILENAME) if x64 or x86_on12 else built_path(output_dll)
     shutil.copyfile(assets_dir/FILENAME, bundle)
     print('Built', output_dll, 'and', bundle)

@@ -5,7 +5,8 @@ Run commands from the repository root. Start with [the architecture map](archite
 ## In-game inspection
 
 **Ctrl+Shift+F12** cycles through shadows, GI, fog volume, normals, SSAO, and
-the regular scene. Each view requires Northlight effects to be enabled.
+the regular scene in the proxy and source-linked Vulkan client. Each view
+requires Northlight effects to be enabled.
 
 - **Normals** encodes world-space XYZ in RGB, including captured M2 normals.
   The sky is black.
@@ -272,6 +273,287 @@ writes a standalone proxy and assets to `out/x86-on12-proxy/`. Use
 `Backend=native`, `ExperimentalHDR=1`, windowed presentation and 1× MSAA.
 This variant uses direct submission with native HDR. Its device smoke test is
 `python tests/test_renderer_assets_dll.py --x86-on12 --hdr --gpu-transfer`.
+
+## Source-linked Windows x64 client
+
+The [wowdecomp integration patch](../scripts/integrations/wowdecomp/northlight-x64.patch)
+targets [STRHercules/wowdecomp at dc9d0a5](https://github.com/STRHercules/wowdecomp/tree/dc9d0a529a98ae61cc624da5eba9d12371852a33).
+It links Northlight into the client executable and loads D3D9 from Windows
+System32. D3D9 is the default for this 3.3.5a build. Both D3D9 and the
+client's D3D9Ex mode use the Northlight renderer and add a **Northlight**
+button to the in-game video settings. Both modes can present scRGB through
+D3D9On12. The installed x64 client also selects `-d3d11`, `-opengl` and
+`-vulkan`. These options select the corresponding engine renderer.
+
+In source-linked D3D9 and D3D9Ex, the engine hands off its directional maps
+once Northlight's cascades are ready. The world frame reports who owns the
+maps. When Northlight relinquishes them, the engine rebuilds its own maps
+at the configured exterior shadow quality. Diagnostic logs identify this
+handoff with `NATIVE_SHADOW_PROVIDER` and `source=engine`.
+
+Use an x64 Visual Studio Developer Prompt with clang++ on PATH or
+`NORTHLIGHT_NATIVE_CLANG` set to its executable. The usual Zig preflight and
+shader checks also run. Configure this patch from a checkout that preserves
+input bytes (`git clone -c core.autocrlf=false`). The pinned wowdecomp tree
+omits the x86 sources in its vendored zlib-ng 2.3.3 directory. Restore
+`arch/x86` in `ThirdParty/zlib-ng` from upstream zlib-ng 2.3.3 before configuring.
+
+```powershell
+python scripts/build_renderer.py --native-static
+git -C <wowdecomp> apply <Northlight>/scripts/integrations/wowdecomp/northlight-x64.patch
+cmake -S <wowdecomp> -B <wowdecomp-build> -G "Visual Studio 18 2026" -A x64 -DNORTHLIGHT_SOURCE_DIR=<Northlight> -DNORTHLIGHT_STATIC_LIBRARY=<out>/x64-native/northlight-native.lib -DWOWCLIENT_OUTPUT_OVERRIDE=WowClientNorthlight64 -DWOWDECOMP_RETAIL_ASSETS=ON
+cmake --build <wowdecomp-build> --config Release --target WowClient XvidDecoder
+```
+
+For embedded Tideglass 0.2.0, extract the `tideglass/` tree from the
+`v0.3.218-tideglass-0.2.0` Northlight release tag. Pass the extracted
+`tideglass` directory as `-DNORTHLIGHT_TIDEGLASS_SHADER_DIR=<path>` when
+configuring CMake. The Vulkan shader builder verifies the released shader
+bytecode against its manifest. CMake uses the same export for the
+`water.ini` parser. For sky and atmospheric tint in reflections, include
+`shaders/compiled/WaterSkyGradient.bin` and
+`shaders/world-shader-build.json` beside the extracted `tideglass/`
+directory, preserving their paths from the same release tag.
+
+Place the new executable, its client runtime files and the matching
+`<out>/x64-native/northlight-assets.bin` beside a 3.3.5a `Data` directory.
+Copy `client-config/appearance-presets/` beside the executable for the
+Vibrant and Atmospheric options in the Northlight Overview page. Both
+Vulkan SDR and HDR apply the regional colour tables before the interface.
+For Tideglass, include the AMD64 water core and its two INIs from the x64
+combo build. Launch `WowClientNorthlight64.exe` or pass `-d3d9ex` to select
+the engine's D3D9Ex mode. The ordinary Northlight world cache and quality
+settings use their existing formats.
+
+Vulkan reads the `VulkanShaders` directory beside the executable, or the path
+in `GX_VULKAN_SHADERS`. Build the complete package from the same 3.3.5a assets
+as the client.
+
+```powershell
+python scripts/integrations/wowdecomp/build_vulkan_retail_glow.py --engine <wowdecomp> --client <game> --glslang <glslang.exe> --out <staging>/VulkanShaders
+```
+
+Use that directory as `GX_VULKAN_SHADERS` or copy it beside the executable.
+The builder checks the manifest and the SPIR-V files for extra native light
+slots, spell fog, canopy, skinned normal capture, and material relief and
+tessellation for walls, terrain, grass and M2. The package includes the terrain
+programs for **Disable original terrain shadows** and the Retail reflection-glow
+permutations. If Northlight directional shadows are requested while their maps
+are unavailable, Vulkan keeps the original terrain shadows until the replacement
+is ready. On devices with Vulkan tessellation
+support, the material menu exposes Displacement + normals and its height,
+distance and subdivision settings. **Canopy directional lighting** and **Crown
+backlighting** apply in the Forever sky style. The Vulkan uploader identifies
+the same foliage textures as the proxy from the upload data. The light acts on
+the native material draw and retains its alpha cutout. The main view reuses resident textures and
+indexed geometry and preserves shared triangle edges. Multipass terrain and
+other draws without a compatible material use parallax instead. Shadow-caster
+and reflection passes retain their original geometry.
+Vulkan uses a linear FP16 scRGB surface when Windows HDR is active on the
+game's display and the driver offers the format. The HDR world output uses
+the proxy's tone mapping, exposure and bloom shaders. UI brightness has its
+own control and HDR calibration patches show their requested scRGB values.
+Both renderers limit world and interface reference white to the effective
+peak shown in the menu. Auto peak uses 1000 nits when display metadata is
+unavailable.
+Auto exposure uses the authored world ambient and the Night brightness
+adjustment as its reference. Adaptation restarts after a map change, a
+camera cut or a return from a menu backdrop or inspection view. Backdrops
+and inspection views use manual exposure compensation. Frames without a
+captured world use the Windows SDR reference white.
+Open **Northlight** in the in-game video settings or press
+Ctrl+Shift+F11 to open the same panel used by the proxy. The panel uses the
+same INI files, settings schema, draft preview, Save and Revert. Controls that
+require a shader variant or device feature stay disabled when it is missing.
+**World & weather** includes the shared region selector, appearance presets and
+colour grading curves. Within a map, Vulkan keeps the last complete colour
+grade active while the background worker prepares the next set of tables.
+The selected region also applies to the regional slime
+control when the installed Tideglass supports it. The Water page
+also works with embedded Tideglass. Ctrl+Shift+F10 pauses or resumes the
+world effects for the session. HDR output stays in the selected mode. The Performance
+page and its HUD report native Vulkan frame intervals, FPS and the measured
+CPU and GPU intervals for Northlight's shadow, lighting, fog, liquid, weather
+and HDR passes. **GPU effect budget** uses completed timestamp pairs to adapt
+regional and imported fog from 48 to 40 intervals under sustained GPU load.
+The sampled fog distance and the cloud grid remain unchanged. Set the budget
+to zero for full fog quality. Set
+`NORTHLIGHT_VULKAN_SCRGB=0` before startup to force an SDR surface for diagnostics.
+
+**Keep off-screen lights** uses the native model scene's point-light grid so
+nearby lamps can keep lighting the scene when their models leave the view.
+The setting takes effect after a client restart.
+**Expand native light slots** enables up to eight point lights in the
+compatible model, building and terrain shaders in the matching Vulkan
+shader package. Restart after changing the switch. The two light limits
+can be previewed in the panel. Extra light constants use a separate
+uniform bank, so model animation keeps the full bone palette.
+
+**Renderer → Draw distance up to 10,000** changes the world far clip on the
+next game update. It defaults to off, and turning it off restores the game's
+view-distance setting. The source-linked x64 client and the D3D9 proxy's
+verified x86 and x64 client layouts support it. The higher distance can
+increase terrain streaming and rendering work.
+
+In Vulkan, **Protect unit names** draws the ordinary world-space labels after
+Northlight's late world effects, with their original font and depth test.
+The optional shader package also provides **Fog on spell effects** for
+compatible translucent M2 combiners and fixed-function chain lightning.
+A GPU curve sampled along the camera axis reuses the current regional fog and
+atmosphere, and each draw samples it at the spell fragment's view depth. The
+spell blend mask and depth-test option scope this fog pass.
+
+The Vulkan build translates Northlight's compiled fullscreen shaders into
+SPIR-V. Point `NORTHLIGHT_VULKAN_GLSLANG` at glslang if the Vulkan SDK or PATH
+does not provide it. Contact AO and its local colour bounce run on opaque
+geometry. Horizon haze then blends into the opaque world and sky. Bloom runs
+after the world particles and before the game UI. The AO and `HorizonHaze*`
+settings are read from `northlight-quality.ini`. `northlightVulkanContactInfo`,
+`northlightVulkanHazeInfo` and `northlightVulkanBloomInfo` report the live state.
+`/console northlightVulkanViewNormals 1` displays GPU-reconstructed world normals
+from opaque depth. This view shows geometric normals. Set the variable to
+`0` to return to the game view.
+
+`/console northlightVulkanViewSunShadows 1` displays sun visibility resolved
+from the engine's Vulkan cascades. Exterior shadow quality must be above
+Medium. `/console northlightVulkanViewProbeGI 1` displays static probe
+irradiance from the local `world-cache`; the solver runs on a worker and
+the fragment pass interpolates the published SH coefficients and visibility
+moments on the GPU. These views are disabled by default.
+
+Enable **Sun shadows** in the Vulkan panel with Low exterior shadows.
+Northlight uploads nearby opaque terrain and WMO geometry from `world-cache`,
+rasterizes its own directional shadow map in Vulkan, and applies the visibility
+to outdoor direct light before the water and UI. A camera orbit reuses the
+resident caster geometry. `northlightVulkanStaticSunInfo` reports the pass state.
+At `extShadowQuality 0`, the same option adds nearby casters for
+animated M2, M2 doodads and WMO cutouts. The pass uses the engine's native
+bone palettes, textures and vertex and index buffers.
+`ActorShadows` enables character casters. **Detailed character shadows**
+gives them their own nearby projection. In ordinary mode the GPU merges
+their depths into the near cascade before filtering. `ActorShadowRadius`
+controls character admission. At zero, the active projection defines
+the coverage. **Minimum character triangles** filters individual animated
+batches before directional and point shadow submission. **Shadow CPU budget**
+adapts directional character coverage using the measured CPU submission time.
+Set `northlightVulkanSunCasters` to `0` to turn off animated casters.
+`northlightVulkanSunCasterInfo` reports the pass state. **Grass shadows**
+adds nearby grass to the same map with alpha cutouts. It reuses the buffers
+already uploaded by the regular grass draw.
+
+Enable **Local illumination** for up to 128 lights from `world-cache/lights`.
+Nearby shadow-casting fixtures use the resident opaque terrain and WMO
+geometry. With **Actor shadows** enabled, the same lamps cast shadows from
+animated M2 batches. `PointShadowFacesPerFrame` caps the combined per-frame
+work. The interval applies to animated cubes and adaptive refresh can hold
+an update for a small lamp. **Shadow refresh CPU budget** prioritizes directional
+maps and can briefly reuse a finished point shadow cube. New cubes and updates
+already in progress still submit faces. `northlightVulkanPointLightInfo` reports
+the state.
+
+Enable **Static probe GI (experimental)** in the panel or set
+`northlightVulkanStaticProbeGI` to `1` to composite the probe irradiance into
+the opaque outdoor world with Stock visuals. The probe solve includes cached
+local fixtures when `LocalLights` is enabled. This pass reads the existing
+`GI`, `GIStrength` and `GIBrightness` quality settings.
+`northlightVulkanProbeInfo` reports the state of both the preview and the
+gameplay pass.
+
+Enable **Regional fog (experimental)** or set `northlightVulkanRegionalFog`
+to `1` to use the dry outdoor ground and air volume from the regional field.
+It honours `WorldFog` and requires a matching `world-cache/fog` alongside the
+terrain cache. `northlightVulkanRegionalFogInfo` reports whether the field
+and draw passes are active.
+Enable **Sun shafts in regional fog (experimental)** with exterior shadow
+quality above Medium to shade the sunlight scattered by this volume.
+`northlightVulkanFogShaftInfo` reports the availability of the sun and its
+shadow map. The pass honours `Godrays`.
+
+**Sky style → Forever** reads `forever-atmosphere.bin` for Eastern Kingdoms
+and Kalimdor and uses regional sky profiles in Northrend and Outland. The
+native sky draw uses those sky bands. The Forever sun and moon orbits remain
+active when **Atmospheric fog** is off, on maps where Forever replaces the
+native orbits. The Vulkan volume pass uses imported fog layers where available
+and regional wind-driven fog clouds elsewhere. It reads the regional ground
+field, native weather and active directional shadow maps.
+`northlightVulkanAtmosphereInfo` reports the volume pass state.
+
+**Tideglass water, slime and magma** enables the native surface composites,
+including Fel magma and its screen-space glow. It uses the engine's visible
+liquid geometry, the Tideglass surface shaders and the sky palette. The
+surface toggle is `northlightVulkanLiquidSurface`. The material settings
+come from `water.ini` at startup and refresh when saved in the overlay.
+The `Surface` setting controls water alone. Slime and magma use the separate
+`Slime` and `Lava` settings.
+For water viewed from above, the GPU builds a half-resolution refraction colour
+and thickness map. The shared Tideglass fill passes reconstruct samples around
+objects and dry edges. Unobstructed samples still read the full-resolution scene.
+When Water Atmosphere is off, reflections reuse Tideglass's observed sky colours.
+Vulkan updates and extends that two-by-eight map from the completed world before
+the interface, and uses the fog colour until a matching sky has been observed.
+When Northlight directional maps are active, Tideglass samples their visibility
+at the water surface. The water shader uses it for direct light on foam and glints.
+**Water → Rain puddles** controls wet ground and puddle reflections in Vulkan.
+Their strength, fill time and dry time are saved in `water.ini`. The pass
+uses the resident Tideglass terrain height field on opaque ground before fog
+and liquids and shares the rain ring map with the water surface.
+**Tideglass edge smoothing** applies the same FXAA shader as the proxy on
+frames with a liquid surface or an underwater camera. It runs on world
+colour before protected unit names and the UI. Saving updates
+`AntiAliasing` in `water.ini`.
+
+Enable **Tideglass underwater (experimental)** for the pre-UI view in water,
+ocean and slime. The shader is generated from the reviewed
+Tideglass bytecode. It reads the depth and colour before and after the
+native liquid draw and uses the camera's liquid plane. The underwater
+palette, visibility, window, daylight and `SharedUnderwaterFoam` settings
+follow the same `water.ini` settings. **Daylight lighting underwater** selects
+the above-water game palette in source-linked D3D9, D3D9Ex and Vulkan while
+Tideglass still applies the underwater material. Tideglass uses the resolved
+sun and moon even with enhanced sky effects turned off.
+`northlightVulkanUnderwaterInfo` reports the pass state.
+
+Enable **Rain, snow and sand on the lens** to composite the shared lens
+particles, frost and dust before the UI. Roofs shelter the lens, and nearby
+visible fires in the light cache melt snowflakes and frost. Native weather drives the effect
+and the existing weather, lens, frost, sand and wind settings in
+`northlight-quality.ini` tune it. `northlightVulkanWeatherLensInfo` reports
+the active precipitation type.
+
+Vulkan has native directional and point shadow passes, world probe GI,
+celestial glare, aurora, and Tideglass wakes, ripples and scene reflections.
+Point shadows read the authored coverage masks in `world-cache/lights/point-transmission`.
+The Vulkan worker uploads the masks and their mesh once per resident region.
+Both fixed and moving lights use nearest sampling when drawing the masked
+coverage into their shadow atlas.
+Full image parity is pending. The matching shader package captures terrain
+and WMO detail normals for material highlights and probe irradiance. It
+also captures lit M2 normals after skinning for probes and local lighting.
+Older packages and unsupported devices use geometric normals reconstructed from
+depth. The **Sun & moon** page controls regional sun,
+moon and lamp highlights, wet stone, ice, snow and leaf transmission in
+both renderers.
+The native Northlight build disables Lumenveil on every backend. A saved
+Lumenveil selection resolves to the stock client visuals, and the video menu
+offers Stock and Azeroth Remastered.
+
+Use D3D9 scRGB as the image reference. Compare the linear FP16 values of a
+matched Present with the same resolution, camera, scene clock, assets and
+effect settings. Record the effective backend and swapchain color space for
+each capture. Image parity also requires the same active world effects and
+their intermediate outputs.
+For an inactive-desktop HDR comparison, set `NORTHLIGHT_HDR_CAPTURE_ARM` to
+a marker path before launch. Create the marker after the scene is ready.
+Compare `hdr-present` for the composed FP16 output and check the presentation
+receipt separately for each backend. The capture can succeed on D3D9Ex while
+the scRGB presentation check fails on an inactive desktop.
+With world effects active, D3D9Ex captures `hdr-linear-input` before world
+composition and Vulkan captures it after world effects. For a comparison
+before tone mapping, pair Vulkan's capture with `hdr-before-finish` from the
+same armed D3D9Ex capture. Exclude capture frames from frame-time measurements.
+Set `NORTHLIGHT_WORLD_CAPTURE_ARM` to the same marker to capture the directional
+shadow depth maps in that frame. Each current cascade includes a projection
+sidecar with its world origin, clip rows, raster Y convention and depth direction.
 
 ## Tideglass
 

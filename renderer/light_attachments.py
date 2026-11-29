@@ -100,7 +100,8 @@ def placed_native(proofs, placement, lights):
     matrix = placement[9:18] + placement[18:21]
     ids = {source: light[8] for source, light in lights}
     def transform(point, translated):
-        return tuple(sum(point[j]*matrix[j*3+k] for j in range(3))+(matrix[9+k] if translated else 0) for k in range(3))
+        # FGS3 stores rows of the model-to-world matrix, as used by FGL1.
+        return tuple(sum(matrix[k*3+j]*point[j] for j in range(3))+(matrix[9+k] if translated else 0) for k in range(3))
     return [(ids[index], index, 0, *([0.]*9), *transform(delta,False), *transform(anchor,True), *matrix, NATIVE_SOURCE)
             for index,anchor,delta in proofs if index in ids]
 
@@ -207,6 +208,6 @@ def write(path, records):
     records = [tuple(record)+(0,) if len(record)==30 else tuple(record) for record in records]
     records = sorted(set(records), key=lambda r: (r[3:12], r[0], r[1:3]))
     with path.open('wb') as output:
-        output.write(struct.pack('<4sIII', b'FGA1', 2 if any(r[-1] for r in records) else 1, RECORD.size, len(records)))
+        output.write(struct.pack('<4sIII', b'FGA1', 3 if any(r[-1] for r in records) else 1, RECORD.size, len(records)))
         for record in records:
             output.write(RECORD.pack(*record))

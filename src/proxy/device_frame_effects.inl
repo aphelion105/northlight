@@ -132,8 +132,47 @@
                     if(hdr.active)hdrDecodeDepth=cooperativeWater.SurfaceDepth();
                 }
                 // Tideglass takes encoded game colour. HDR decodes that result once.
-                if(hdr.active)
+                if(hdr.active){
+#if defined(NORTHLIGHT_NATIVE_GX) && defined(_WIN64)
+                    std::string tideglassDirectory;
+                    std::optional<NorthlightLightingCapture::Capture> tideglassAudit;
+                    using namespace NorthlightDiagnosticCapture;
+                    if((pending().load(std::memory_order_relaxed)&Hdr)&&tideglassSubmerged()){
+                        gpuDiagnosticFrame=true;
+                        tideglassDirectory=NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+                        if(!tideglassDirectory.empty()){
+                            tideglassAudit.emplace(ext,tideglassDirectory,1,frame,frame,desc.Width,desc.Height,"tideglass-underwater-inputs");
+                            tideglassAudit->image("tideglass-underwater-before",saved.targets[0]);
+                            tideglassAudit->sampledDepthSaved("tideglass-underwater-depth",depthTex);
+                            IDirect3DTexture9* preLiquidColour=nullptr;
+                            IDirect3DTexture9* preLiquidDepth=nullptr;
+                            if(cooperativeWater.SceneBeforeLiquid(preLiquidColour,preLiquidDepth)){
+                                IDirect3DSurface9* colourSurface=nullptr;
+                                if(SUCCEEDED(preLiquidColour->GetSurfaceLevel(0,&colourSurface))){
+                                    tideglassAudit->image("tideglass-underwater-pre-liquid",colourSurface);
+                                    colourSurface->Release();
+                                }
+                            }
+                            if(auto* hostDepth=cooperativeWater.SurfaceDepth();hostDepth&&hostDepth!=depthTex){
+                                IDirect3DSurface9* depthSurface=nullptr;
+                                if(SUCCEEDED(hostDepth->GetSurfaceLevel(0,&depthSurface))){
+                                    tideglassAudit->image("tideglass-underwater-host-depth",depthSurface);
+                                    depthSurface->Release();
+                                }
+                            }
+                            logf("TIDEGLASS_HDR_CAPTURE frame=%u near=%.9g far=%.9g depthRange=%.9g,%.9g directory=%s",
+                                frame,nearZ,farZ,worldMinDepth,worldMaxDepth,tideglassDirectory.c_str());
+                        }
+                    }
+#endif
                     hdrWaterFinalized=cooperativeWater.WorldDone(worldDepth,saved.targets[0],depthTex,&saved.viewport,waterNameStencil);
+#if defined(NORTHLIGHT_NATIVE_GX) && defined(_WIN64)
+                    if(tideglassAudit){
+                        tideglassAudit->image("tideglass-underwater-composite",saved.targets[0]);
+                        tideglassAudit->finish(hdrWaterFinalized);
+                    }
+#endif
+                }
 #ifdef _WIN64
                 if(hdrWaterFinalized&&tideglassSubmerged())reportTideglassFeature(8,"underwater view drawn");
                 reportTideglassSurface();

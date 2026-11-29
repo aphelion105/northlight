@@ -6,6 +6,9 @@
 #include "snapshot_store.h"
 #include "stream_hooks.h"
 #include "world_context_x64_layout.h"
+#ifdef NORTHLIGHT_NATIVE_GX
+#include "native_client.h"
+#endif
 
 namespace NorthlightX64World {
 inline constexpr uintptr_t MapLoaded=0x1b3e4f8; // Tideglass's independently verified legacy layout.
@@ -106,6 +109,14 @@ struct Scene {
 };
 
 inline bool readScene(Scene& out){
+#ifdef NORTHLIGHT_NATIVE_GX
+    const auto* frame=NorthlightNativeClient::currentFrame();
+    if(!frame)return false;
+    std::memcpy(out.map,frame->map,sizeof out.map);
+    std::memcpy(out.pose,frame->pose,sizeof out.pose);
+    out.transformed=frame->attachedCamera;
+    return true;
+#else
     const auto& [base,layout]=worldImage();
     if(!base)return false;
     Scene next;
@@ -121,9 +132,16 @@ inline bool readScene(Scene& out){
        !readFrame(frame+CameraField,after)||after!=cam||!readFrame(base+layout.mapLoaded,loaded)||loaded!=1)return false;
     next.transformed=transform!=0;
     out=next;return true;
+#endif
 }
 
 inline bool readView(float (&rotation)[16]){
+#ifdef NORTHLIGHT_NATIVE_GX
+    const auto* frame=NorthlightNativeClient::currentFrame();
+    if(!frame)return false;
+    std::memcpy(rotation,frame->view,sizeof rotation);
+    return true;
+#else
     const auto& [base,layout]=worldImage();
     if(!base)return false;
     uintptr_t device=0,type=0,after=0;
@@ -132,6 +150,7 @@ inline bool readView(float (&rotation)[16]){
         readFrame(device,type)&&type==base+layout.d3dVtable&&readFrame(device+ViewSlot,slot)&&slot<4&&
         readFrame(device+ViewStack+sizeof(rotation)*slot,rotation)&&readFrame(base+layout.gxDevice,after)&&after==device&&
         readFrame(device+ViewSlot,slotAfter)&&slotAfter==slot;
+#endif
 }
 
 inline bool readSky(unsigned char (&sky)[SkySize]){

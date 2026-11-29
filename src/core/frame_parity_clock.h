@@ -73,6 +73,9 @@ inline constexpr bool farShadowBoundary(unsigned present,unsigned interval){
 inline constexpr std::uint32_t milliseconds(unsigned frame){
     return std::uint32_t(1000+std::uint64_t(frame)*1000/Hz);
 }
+inline float animationSeconds(unsigned frame,std::uint32_t elapsedMs){
+    return float(enabled()?milliseconds(frame):elapsedMs)*.001f;
+}
 inline constexpr std::int64_t counter(unsigned frame,std::int64_t frequency){
     return std::int64_t(frame/Hz+1)*frequency+std::int64_t(frame%Hz)*frequency/Hz;
 }

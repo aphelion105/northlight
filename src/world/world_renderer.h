@@ -13,6 +13,7 @@
 #include "water_environment.h"
 #ifdef _WIN64
 #include "host_api.h"
+#include "tideglass_x64_inputs.h"
 #endif
 #endif
 #include "weather_shelter.h"
@@ -654,9 +655,7 @@ private:
         return NorthlightFrameParityClock::enabled()?NorthlightFrameParityClock::milliseconds(parityFrame):GetTickCount();
     }
     float visualAnimationSeconds(DWORD processNow)const{
-        const DWORD elapsed=NorthlightFrameParityClock::enabled()
-            ?NorthlightFrameParityClock::milliseconds(parityFrame):DWORD(processNow-animationEpoch);
-        return float(elapsed)*.001f;
+        return NorthlightFrameParityClock::animationSeconds(parityFrame,DWORD(processNow-animationEpoch));
     }
     NorthlightLocalLightScissor::View localScissorView;
     unsigned localOffscreenSum=0,localArranged=0;double localArrangeBefore=0,localArrangeAfter=0;
@@ -2048,9 +2047,9 @@ public:
     bool hasContext()const{return valid&&!failed&&!workerFault();}
     bool hdrExposureContext(std::string& map,float camera[3],float& reference)const{
         if(!hasContext())return false;map=lastRequest.map;memcpy(camera,context.camera,12);
-        float extra[3]{};NorthlightNightFloor::nightAmbient(quality.nightBrightness,NorthlightNightFloor::weight(celestialValid,celestialValid?sourceDirections[0].z:0.f),context.ambient,extra);
-        const float ambient=.2126f*(context.ambient[0]+extra[0])+.7152f*(context.ambient[1]+extra[1])+.0722f*(context.ambient[2]+extra[2]);
-        reference=.18f*std::clamp(ambient/.3f,.05f,1.5f);return true;
+        reference=NorthlightNightFloor::exposureReference(quality.nightBrightness,
+            NorthlightNightFloor::weight(celestialValid,celestialValid?sourceDirections[0].z:0.f),context.ambient);
+        return true;
     }
     NorthlightQuality::Preset qualityPreset()const{return quality.preset;}
     const NorthlightQuality::Settings& surfaceSettings()const{return quality;}
@@ -2084,12 +2083,22 @@ public:
     bool parityGeometryReady()const{return fogGeometryReady&&(!directionalShadowWork()||shadowFrameReady);}
     void captureProducts(const std::string& directory,unsigned capture,unsigned rendererFrame,UINT w,UINT h,bool current,bool fogOnly=false,bool rawModelNormals=false){
         const bool ready=current&&composited&&lastRenderDebug==0;
-        auto image=[&](const char* name,IDirect3DSurface9* surface,bool valid,UINT x,UINT y,D3DFORMAT format){NorthlightWorldDiagnostics::product(d,surface,directory,name,capture,valid,std::max(1u,x),std::max(1u,y),format,rendererFrame);};
+        auto image=[&](const char* name,IDirect3DSurface9* surface,bool valid,UINT x,UINT y,D3DFORMAT format){return NorthlightWorldDiagnostics::product(d,surface,directory,name,capture,valid,std::max(1u,x),std::max(1u,y),format,rendererFrame);};
         if(!fogOnly){
             const unsigned source=NorthlightGI::dot(sourceColors[0],sourceColors[0])>1e-10f?0:1;
             const bool shadowCurrent=ready&&fogGeometryReady&&shadowFrameReady&&directionalShadowWork()&&(menuDomain||nativeShadowOwned)&&NorthlightGI::dot(sourceColors[source],sourceColors[source])>1e-10f;
-            image("shadow-near",directionalMaps.current(source*2).surface,shadowCurrent,1024,1024,D3DFMT_R32F);
-            image("shadow-far",directionalMaps.current(source*2+1).surface,shadowCurrent,1024,1024,D3DFMT_R32F);
+            const char* names[]={"shadow-near","shadow-far"};
+            for(unsigned cascade=0;cascade<2;++cascade){
+                if(!image(names[cascade],directionalMaps.current(source*2+cascade).surface,shadowCurrent,1024,1024,D3DFMT_R32F)||!shadowCurrent)continue;
+                NorthlightDiagnosticCapture::ShadowProjection projection;
+                projection.flipY=true;projection.texelCenterBias=.5f;
+                const auto& matrix=sourceMatrices[source][cascade];
+                for(unsigned axis=0;axis<3;++axis)
+                    for(unsigned component=0;component<4;++component)
+                        projection.rows[axis][component]=matrix[component*4+axis];
+                if(!NorthlightWorldDiagnostics::writeShadowProjection(directory+"/capture-"+std::to_string(capture)+"-"+names[cascade]+"-projection.json",rendererFrame,projection))
+                    logf("WORLD shadow projection unavailable frame=%u cascade=%s",rendererFrame,names[cascade]);
+            }
             image("normals",worldNormals.surface(),ready,w/2,h/2,D3DFMT_A16B16G16R16F);
 #ifdef NORTHLIGHT_REPLAY_STAND
             if(std::getenv("NORTHLIGHT_RETRACE_LEGACY_ACTOR_INSET"))
@@ -2105,6 +2114,11 @@ public:
             NorthlightWorldDiagnostics::textureProduct(d,materialOcclusion,directory,"material-occlusion",capture,ready&&materialOcclusion,w,h,D3DFMT_A16B16G16R16F,rendererFrame);
         }
         image("fog",fogScreen.final(diagnosticFogResolved).surface,ready&&effects.fog&&(menuDomain||regionalFog.field()),w/2,h/2,D3DFMT_A16B16G16R16F);
+        if(fogOnly&&ready&&effects.fog&&fogVolume.valid){
+            const unsigned atlasWidth=8*fogVolume.cellWidth,atlasHeight=8*fogVolume.cellHeight;
+            image("fog-froxel-coefficients",fogVolume.surface[fogVolume.history],true,atlasWidth,atlasHeight,D3DFMT_A16B16G16R16F);
+            image("fog-froxel-prefix",fogVolume.surface[fogVolume.result],true,atlasWidth,atlasHeight,D3DFMT_A16B16G16R16F);
+        }
     }
     bool captureSkippedDiagnostic(unsigned rendererFrame,UINT w,UINT h){
         if(!needsDiagnosticFallback())return false;
@@ -2257,6 +2271,7 @@ public:
         };
         input.lightIsMoon=body==1;
         input.daylight=sourceWeights[0];
+        input.goldenHour=celestialValid?NorthlightTideglassX64::goldenHour(celestial.dayFraction):0.f;
         const V direct=vec(context.direct)*nativeSkyVisibility[body].gain();
         input.directColor=pack(&direct.x);
         input.sunColor=input.directColor;
@@ -2941,10 +2956,14 @@ public:
             underwaterFade.update(map,known,known&&global->liquidType!=0,now);
             if(underwaterFade.underwater!=underwaterLogged&&(DWORD(now-underwaterLogAt)>250||NorthlightDiagnostics::enabled())){underwaterLogAt=now;underwaterLogged=underwaterFade.underwater;logf("WORLD underwater %s liquid=%u",underwaterFade.underwater?"on":"off",known?global->liquidType:0u);} // a flip suppressed by the rate limit is logged later, once the state still differs
         }
-        static const bool celestialCode=NorthlightWorldContext::supportedClient()&&NorthlightCelestial::verifyCode(NorthlightWorldContext::readSelf);
         if(menu){const auto environment=NorthlightMenu::environment(*menu,context.ambient,context.direct);
             celestial=environment.celestial;celestialValid=true;skyEnvironment=environment.atmosphere;weatherState=environment.weather;
         }else{
+#ifdef NORTHLIGHT_NATIVE_GX
+        const auto* snapshot=NorthlightNativeClient::currentCelestial();
+        celestialValid=snapshot&&NorthlightCelestial::decode(*snapshot,camera,context.direct,celestial);
+#else
+        static const bool celestialCode=NorthlightWorldContext::supportedClient()&&NorthlightCelestial::verifyCode(NorthlightWorldContext::readSelf);
         celestialValid=global&&celestialCode&&worldEnvironment.current&&worldEnvironment.hasCelestial&&worldEnvironment.map==map;
         if(celestialValid){celestial=worldEnvironment.celestial;NorthlightCelestial::assumeSkybox(celestial,NorthlightCelestial::skyboxVerified());}
         else celestialValid=NorthlightCelestial::read(camera,context.direct,celestial);
@@ -2952,18 +2971,24 @@ public:
         if(!celestialValid&&global&&quality.celestialEffects)
             celestialValid=NorthlightCelestial::fromWorldClock(global->dayFraction,map,celestial);
 #endif
+#endif
         // 0.3.200: a sky block read rejected for one frame (the two copies differ while the game rewrites it, more often with the game frames
         // ahead) dropped the sun weight to 0 for that frame: the sun light, shadows and shafts flashed off. The last good read on the same map
         // stands in for up to CelestialHoldMs; a longer failure (loading, an indoor map without a sky) still ends at the fallback.
         {const DWORD now=GetTickCount();
          if(celestialValid){celestialHeld=celestial;celestialHeldMap=map;celestialHeldAt=now;celestialHeldOk=true;}
          else if(celestialHeldOk&&celestialHeldMap==map&&DWORD(now-celestialHeldAt)<=CelestialHoldMs){celestial=celestialHeld;celestialValid=true;++celestialHolds;}}
-        const float storm=quality.weather&&weatherState.kind!=NorthlightWeather::Kind::None?weatherState.blend*weatherState.intensity:0;
-        skyEnvironment=foreverAtmosphere.sample(map,context.camera,celestialValid?celestial.dayFraction:-1.f,storm);
+        const float storm=NorthlightWeather::stormWeight(weatherState,quality.weather!=0);
+        float atmosphereDay=celestialValid?celestial.dayFraction:-1.f;
+#ifdef NORTHLIGHT_NATIVE_GX
+        // The world clock remains authoritative when a skybox hides one of the native billboards.
+        if(atmosphereDay<0&&global)atmosphereDay=global->dayFraction;
+#endif
+        skyEnvironment=foreverAtmosphere.sample(map,context.camera,atmosphereDay,storm);
         if(!skyEnvironment.valid&&(!std::strcmp(map,"Expansion01")||!std::strcmp(map,"Northrend"))){
             std::shared_ptr<const PaletteRegion> region;
             {std::lock_guard<std::mutex> lock(mutex);region=publishedPaletteRegion;}
-            if(region&&region->map==map)skyEnvironment=NorthlightExpansionAtmosphere::sample(region->region,map,context.camera,celestialValid?celestial.dayFraction:-1.f,storm,context.direct,context.ambient);
+            if(region&&region->map==map)skyEnvironment=NorthlightExpansionAtmosphere::sample(region->region,map,context.camera,atmosphereDay,storm,context.direct,context.ambient);
         }
         const auto atmosphereTick=NorthlightFrameParityClock::enabled()?visualTime():GetTickCount64();
         skyEnvironment=foreverTransition.update(skyEnvironment,map,context.camera,double(atmosphereTick)*.001);
@@ -3192,7 +3217,7 @@ public:
         return true;
     }
     bool terrainShadowActive()const{return directionalShadowWork()&&ready()&&shadowsComposited;}
-    bool nativeTerrainShadowsEnabled()const{return !quality.shadowProvider||(effects.shadows&&!nativeShadowOwned)||quality.disableOriginalTerrainShadows==0;}
+    bool nativeTerrainShadowsEnabled()const{return NorthlightQuality::showOriginalTerrainShadows(quality,effects.shadows,nativeShadowOwned);}
     bool shadowsRequested()const{return effects.shadows;} /* 0.3.187: changes only in setEffects (frame boundary) */
     void registerPixelShader(IDirect3DPixelShader9* shader){
         fogShaders.erase(shader);nativePointPixelOwners.erase(shader);UINT size=0;
@@ -4009,8 +4034,6 @@ public:
     // foldScene/foldAO (0.3.174 FOLD): the proxy's pre-AO scene copy replaces the world colour
     // copy, and its AOContactBloom target (bloom rgb, AO alpha) is applied by TemporalLight's
     // removal smoothing and WorldComposite. Null: the proxy composited already (neutral s10).
-    // enclosingState transfers restoration to the caller until its enclosing
-    // effects scope ends. Later passes must bind their own inputs/state.
     bool render(IDirect3DSurface9* targetSurface,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT fmt,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* waterMask,IDirect3DTexture9* foldScene=nullptr,IDirect3DTexture9* foldAO=nullptr,unsigned rendererFrame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrBaseEncoded=false,bool hdrCombineAllowed=true,bool hdrSkyBase=false,bool foldAOAlphaNeutral=false,const SavedState* enclosingState=nullptr,const std::string* lightHistoryAudit=nullptr){
         if(debug==NorthlightEffectSwitches::NormalsView||debug==NorthlightEffectSwitches::SsaoView){
             lastRenderDebug=debug;shadowsComposited=false;fogGeometryReady=false;gpuDiagnosticFrame=false;

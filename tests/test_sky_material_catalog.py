@@ -29,5 +29,7 @@ assert catalog.role(roles,'hellfireplanet03.blp',2)=='planet'
 assert catalog.role(roles,'hellfireplanetring.blp',4)=='planet'
 assert catalog.role(roles,'shadowmoon_meteor.blp',24)=='foreground'
 assert catalog.role(roles,'saturnplanet.blp',2)=='foreground' # Caverns of Time stays native
-assert json.loads(catalog.MANIFEST.read_text())['planet_meshes'] >= 15
+manifest=json.loads(catalog.MANIFEST.read_text())
+assert manifest['planet_meshes'] >= 15
+assert manifest['native_materials'] >= manifest['textures']
 print('PASS all active sky materials, exact planet geometry and ring anchors; no asset writes')

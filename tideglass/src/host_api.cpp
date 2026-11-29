@@ -59,6 +59,7 @@ struct WaterHostContext
     WaterLampSamples lamps{};
     WaterSceneryPoseRequests sceneryPoses{};
     bool poseHost=false;
+    bool environmentSelected = false;
     LiquidClassifier liquids;
     bool slimePending = false, slimeOutdoors = false, outdoorSlimeSeen = false, waterSeen = false;
     LiquidKind surfaceKind = LiquidKind::Slime;
@@ -120,6 +121,7 @@ int __cdecl End(WaterHostContext* context)
         context->fog = WaterHostNativeFog;
         context->reflectedFogWeight = 0;
         context->lamps={};
+        context->environmentSelected = false;
         context->slimePending = context->slimeOutdoors = context->outdoorSlimeSeen = context->waterSeen = false;
         return 1;
     });
@@ -417,6 +419,7 @@ int EnvironmentVersion(WaterHostContext* context,WaterHostStamp stamp,const Wate
         if(!context->session.ClearEnvironment(Stamp(stamp)))return 0;
         context->reflectedFogWeight=0;
         context->lamps={};
+        context->environmentSelected = true;
         if(!input)return 1;
         if(version==1&&(input->values.backgroundContent&~15u)){
             context->session.SetEnvironment(Stamp(stamp),{},nullptr);return 0;
@@ -491,10 +494,11 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         auto input = LiquidInputs(context);
         const auto& cfg = context->config.Get();
         if(pass==WaterHostWorldDone&&cfg.traceLiquids){
+            const unsigned environment=cfg.waterAtmosphere ? context->session.EnvironmentFallback() : WaterEnvironmentDisabled;
             const unsigned state=unsigned(input.cameraInWater)|(unsigned(input.cameraInSlime)<<1)|
-                (unsigned(context->outdoorSlimeSeen)<<2)|(unsigned(context->waterSeen)<<3);
+                (unsigned(context->outdoorSlimeSeen)<<2)|(unsigned(context->waterSeen)<<3)|(environment<<4);
             if(state!=context->liquidViewLogged){
-                WATER_LOG_INFO("host liquid view water=%u slime=%u observed_slime=%u observed_water=%u native=%u camera=%s ocean=%s river=%s textures=%u",state&1,(state>>1)&1,(state>>2)&1,(state>>3)&1,unsigned(input.nativeLiquids.known),LiquidKindName(input.nativeLiquids.camera),LiquidKindName(input.nativeLiquids.water[0]),LiquidKindName(input.nativeLiquids.water[1]),unsigned(input.nativeLiquids.textures.size()));
+                WATER_LOG_INFO("host liquid view water=%u slime=%u observed_slime=%u observed_water=%u native=%u camera=%s ocean=%s river=%s textures=%u environment=%u",state&1,(state>>1)&1,(state>>2)&1,(state>>3)&1,unsigned(input.nativeLiquids.known),LiquidKindName(input.nativeLiquids.camera),LiquidKindName(input.nativeLiquids.water[0]),LiquidKindName(input.nativeLiquids.water[1]),unsigned(input.nativeLiquids.textures.size()),environment);
                 context->liquidViewLogged=state;
             }
         }
@@ -510,7 +514,14 @@ int DrawPass(WaterHostContext* context, WaterHostStamp stamp, WaterHostPass pass
         case WaterHostRainRings: result = session.DrawRainRings(d, z, input, cfg); break;
         case WaterHostPuddles: result = session.Puddles(d, t, z, input, cfg); break;
         case WaterHostBeforeLiquid: result = session.SnapshotBeforeLiquid(d, t, z, cfg.surface || cfg.slime); break;
-        case WaterHostCompositeWater: result = session.CompositeWater(d, t, z, input, cfg, shade != 0,
+        case WaterHostCompositeWater:
+            // A source-linked frame can supply the native sky bands for material-only atmosphere.
+            // A host that selected its own environment or explicitly cleared it keeps that choice.
+            if (shade && t && z && cfg.waterAtmosphere == 2 && !context->environmentSelected &&
+                session.EnvironmentFallback() == WaterEnvironmentNotProvided && input.sceneLightingKnown &&
+                input.skyPaletteKnown && input.mapId >= 0 && !input.cameraInWater && !input.cameraInSlime)
+                session.NativeEnvironment(input, cfg);
+            result = session.CompositeWater(d, t, z, input, cfg, shade != 0,
             resources->size >= offsetof(WaterHostResources, refractionScene) ? resources->nativeWater : nullptr,
             resources->size >= offsetof(WaterHostResources, surfaceVisibility) ? resources->refractionScene : nullptr,
             resources->size == sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit); break;

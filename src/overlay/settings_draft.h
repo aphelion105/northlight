@@ -93,6 +93,11 @@ public:
     }
     const Field* field(unsigned file,const std::string& section,const std::string& key)const{return find(file,section,key);}
     const Field* quality(const std::string& key)const{return find(Quality,"Quality",key);}
+    const Field* waterReflectionDistance()const{
+        const auto* distance=field(NorthlightSettings::WaterFile,"Water","ReflectionDistance");
+        if(distance&&distance->available)return distance;
+        return field(NorthlightSettings::WaterFile,"Water","ShortReflectionDistance");
+    }
     std::string effective(const Field& f)const{return resolve(f,true,0);}
     std::string saved(const Field& f)const{return resolve(f,false,0);}
     bool edited(const Field& f)const{return values.count(f.id())!=0;}
@@ -111,6 +116,7 @@ public:
         if(!same(f,value,effective(f)))values[id]=value;
     }
     void pin(const Field& f,const std::string& value){
+        if(!fields)return;
         if(f.overrideValue!="~"&&same(f,f.overrideValue,value))values.erase(f.id());
         else values[f.id()]=value;
     }
@@ -129,6 +135,7 @@ inline std::vector<std::string> dependencies(const Field& f){
     static const std::map<std::string,std::vector<std::string>> table={
         {"GIBrightness",{"GI","GIStrength"}},
         {"AutoBumpStrength",{"AutoBump"}},{"AutoBumpDistance",{"AutoBump"}},{"AutoBumpTerrain",{"AutoBump"}},{"AutoBumpWalls",{"AutoBump"}},{"AutoBumpGrass",{"AutoBump"}},{"AutoBumpModels",{"AutoBump"}},{"AutoMaterialOcclusionDistance",{"AutoBump"}},
+        {"AutoBumpModelMinPixels",{"AutoBump","AutoBumpModels"}},
         {"AutoNormalFilter",{"AutoBump"}},
         {"AutoParallaxDepth",{"AutoBump"}},{"AutoParallaxDistance",{"AutoBump"}},{"AutoParallaxSteps",{"AutoBump"}},
         {"AutoParallaxShadows",{"AutoBump"}},{"AutoParallaxShadowStrength",{"AutoBump","AutoParallaxShadows"}},{"AutoParallaxShadowSteps",{"AutoBump","AutoParallaxShadows"}},
@@ -145,7 +152,7 @@ inline std::vector<std::string> dependencies(const Field& f){
         {"WeatherWindDirection",{"Weather"}},{"WeatherWindStrength",{"Weather"}},{"WeatherCameraMotion",{"Weather"}},
         {"SandLens",{"Weather"}},{"SandLensStrength",{"Weather","SandLens"}},{"SandLensSize",{"Weather","SandLens"}},
         {"ShadowFateDiagnostics",{"Diagnostics","ActorShadows"}},{"DiagReplayProbe",{"Diagnostics","RenderProfile","ActorShadows"}},
-        {"SpellLayerClasses",{"SpellLayer"}},{"SpellTrace",{"SpellLayer"}},{"SpellFog",{"SpellLayer"}},{"NameMaskDebug",{"NameMask"}},
+        {"SpellLayerClasses",{"SpellLayer"}},{"SpellTrace",{"SpellLayer","Diagnostics"}},{"SpellFog",{"SpellLayer"}},{"NameMaskDebug",{"NameMask"}},
         {"StreamFramesAhead",{"CommandStream"}},{"StreamFrameSkip",{"CommandStream"}},{"StreamOcclusionLocal",{"CommandStream"}},
     };
     if(f.file!=Quality)return {};
@@ -155,13 +162,14 @@ inline std::vector<std::string> dependencies(const Field& f){
 }
 // Why the field cannot be edited now, or "" (the missing key is named by its id; the panel words it).
 enum class Block { None, Unavailable, NeedsHdr, NeedsKey, NeedsManual };
-inline Block blocked(const Draft& d,const Field& f,std::string& missing){
+inline Block blocked(const Draft& d,const Field& f,std::string& missing,bool vulkan=false){
     missing.clear();
     if(!f.available)return Block::Unavailable;
     if(f.file==Renderer&&f.key.rfind("HDR",0)==0)
         if(const Field* hdr=d.field(Renderer,"Renderer","ExperimentalHDR"))if(d.effective(*hdr)=="0")return Block::NeedsHdr;
     if(f.file==Renderer&&f.key=="HDRMaxNits")if(const Field* mode=d.field(Renderer,f.section,"HDRPeakMode"))if(d.effective(*mode)=="Auto")return Block::NeedsManual;
     if(f.file==Renderer&&f.key=="HDRWideBloom")if(const Field* bloom=d.field(Renderer,"Renderer","HDRBloomStrength"))if(std::strtof(d.effective(*bloom).c_str(),nullptr)<=0){missing=bloom->key;return Block::NeedsKey;}
+    if(vulkan&&f.file==Quality&&(f.key=="StreamFramesAhead"||f.key=="StreamOcclusionLocal"))return Block::None;
     for(const auto& key:dependencies(f))if(const Field* parent=d.quality(key))if(d.effective(*parent)=="0"){missing=key;return Block::NeedsKey;}
     return Block::None;
 }

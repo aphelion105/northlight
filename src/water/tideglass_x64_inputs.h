@@ -5,6 +5,18 @@
 #include <cmath>
 
 namespace NorthlightTideglassX64 {
+inline float goldenHour(float dayFraction) {
+    // Stock Sun/Moon selection boundaries, shared by the source-linked x64 renderers.
+    constexpr float dayStart = 0.2013889f, dayEnd = 0.9236111f;
+    constexpr float insideDay = 0.042f;
+    const auto bump = [dayFraction](float centre) {
+        constexpr float width = 0.065f;
+        const float t = std::clamp(1.f - std::abs(dayFraction - centre) / width, 0.f, 1.f);
+        return t * t * (3.f - 2.f * t);
+    };
+    return std::max(bump(dayStart + insideDay), bump(dayEnd - insideDay));
+}
+
 inline WaterHostLiquidKind liquidKind(int bank){
     switch(bank){
         case 0:case 1:return WaterHostLiquidWater;
@@ -23,6 +35,10 @@ struct Material {
     int ramp=-1;
 };
 struct Inputs {
+    std::int32_t mapId=-1;
+    std::uint32_t zoneId=0,modelMilliseconds=0;
+    std::uint32_t skyPalette[6]{};
+    bool skyPaletteKnown=false;
     WaterHostLiquidKind camera=WaterHostLiquidUnknown;
     unsigned cameraId=0;
     float depth=0;

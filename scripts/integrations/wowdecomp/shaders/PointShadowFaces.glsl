@@ -1,0 +1,40 @@
+vec3 pointFace(vec3 p, int face) {
+    if (face == 0) return vec3(-p.z, -p.y, p.x);
+    if (face == 1) return vec3(p.z, -p.y, -p.x);
+    if (face == 2) return vec3(p.x, p.z, p.y);
+    if (face == 3) return vec3(p.x, -p.z, -p.y);
+    if (face == 4) return vec3(p.x, -p.y, p.z);
+    return vec3(-p.x, -p.y, -p.z);
+}
+
+const float pointShadowNear = 0.10;
+
+float pointClipDepth(float z, float range) {
+    return pointShadowNear * (range - z) / (range - pointShadowNear);
+}
+
+float pointVisibility(sampler2D opaque, sampler2D actors, vec3 ray, float range, int slot, bool withActors) {
+    vec3 extent = abs(ray);
+    int face = extent.x >= max(extent.y, extent.z) ? (ray.x >= 0.0 ? 0 : 1) :
+        extent.y >= extent.z ? (ray.y >= 0.0 ? 2 : 3) : (ray.z >= 0.0 ? 4 : 5);
+    vec3 p = pointFace(ray, face);
+    if (p.z <= pointShadowNear) return 1.0;
+    const int side = 128;
+    const int lampsPerRow = 4;
+    ivec2 atlasOrigin = ivec2((slot % lampsPerRow) * 6 + face, slot / lampsPerRow) * side;
+    vec2 pixel = (p.xy / p.z * 0.5 + 0.5) * float(side) - 0.5;
+    ivec2 first = ivec2(floor(pixel));
+    vec2 fraction = fract(pixel);
+    float receiverDepth = max(p.z - 0.065, pointShadowNear);
+    float expected = pointClipDepth(receiverDepth, range) / receiverDepth;
+    float lit = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        ivec2 corner = ivec2(i & 1, i >> 1);
+        ivec2 tap = clamp(first + corner, ivec2(0), ivec2(side - 1)) + atlasOrigin;
+        vec2 w = mix(1.0 - fraction, fraction, vec2(corner));
+        if (expected < texelFetch(opaque, tap, 0).r) continue;
+        if (withActors && receiverDepth / range > texelFetch(actors, tap, 0).r) continue;
+        lit += w.x * w.y;
+    }
+    return lit;
+}

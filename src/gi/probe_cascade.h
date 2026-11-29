@@ -7,15 +7,21 @@ namespace NorthlightGI {
 // actor corrections and full ray counts remain exclusive to the near grid.
 inline constexpr unsigned ProbeCascadeCount=2;
 inline constexpr float CoarseProbeScale=4.f;
+inline constexpr float CoarseProbeVisibilityReach=LocalProbeVisibility::Reach*CoarseProbeScale;
 inline bool coarseProbeSupported(Vec3 p,Vec3 geometryCenter,float radius){
     const Vec3 d=p-geometryCenter;
     // Keep the entire local visibility cell inside the loaded geometry crop.
-    return std::fabs(d.x)+64<=radius&&std::fabs(d.y)+64<=radius&&std::fabs(d.z)+64<=320;
+    return std::fabs(d.x)+CoarseProbeVisibilityReach<=radius&&std::fabs(d.y)+CoarseProbeVisibilityReach<=radius&&
+        std::fabs(d.z)+CoarseProbeVisibilityReach<=320;
+}
+inline Probe solveCoarseRadiance(const BVH& bvh,ProbeGridKey key,Vec3 position,
+                                const PreparedLighting& light,unsigned rays){
+    return solveProbePrepared(bvh,position,light,std::max(8u,rays/4),probeSeed(key)^0x9e3779b9u);
 }
 inline Probe solveCoarseProbe(const BVH& bvh,ProbeGridKey key,Vec3 position,
                              const PreparedLighting& light,unsigned rays){
-    auto value=solveProbePrepared(bvh,position,light,std::max(8u,rays/4),probeSeed(key)^0x9e3779b9u);
-    if(value.valid)value.localVisibility=LocalProbeVisibility::build(bvh,position,64);
+    auto value=solveCoarseRadiance(bvh,key,position,light,rays);
+    if(value.valid)value.localVisibility=LocalProbeVisibility::build(bvh,position,CoarseProbeVisibilityReach);
     return value;
 }
 class CoarseProbeLayer {

@@ -56,6 +56,13 @@ radii, daily size curves and disc renderer. All three maps load the same
 `world-cache/celestial/sun.fct` and `moon.fct`. Local appearance profiles can tint
 the discs and change their gain. Clouds, weather and skybox artwork affect their
 visibility. Early sky drawing and late world/light resolution receive the current map.
+In Vulkan the late discs for a fully covering skybox use the pixel scissor
+recorded by the main sky draw, including the active portal bounds. World
+depth still masks silhouettes inside that rectangle.
+The native client reads the same reviewed material roles as the D3D9 proxy
+using the texture path and triangle count. After the main sky submits the
+authored death-sky bowl, the Vulkan compositor keeps the game's own discs
+and glare for that frame.
 
 Outland (`Expansion01`) uses the native solar trajectory, size and opacity in
 both modes. A full skybox or a skipped native solar draw keeps the solar disc
@@ -76,6 +83,13 @@ copies at most eight vertices and twelve indices, changes position only, and
 uses the same submission for the native, transmission and HDR passes. Unknown
 geometry/read failures keep the original draw. The client's buffers/assets are
 never modified; UP submission restores stream 0 and the index binding.
+
+The source-linked client applies the same scale in Vulkan, D3D9 and D3D9Ex.
+Its skybox draw recognizes the reviewed unlit sections whose vertices share
+one bone. It temporarily composes the model-space scale into that bone's
+vertex constants, then restores the original rows. All three backends reuse
+the resident vertex and index buffers for the planet, ring and neighboring
+sky draws.
 
 Checks: `test_sky_planets.py` covers catalog geometry, ring anchors, unchanged
 attributes and map/style transitions; `test_sky_planets_gpu.py` compares actual

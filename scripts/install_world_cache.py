@@ -903,6 +903,9 @@ def stage_instance_files(output, staging, maps, lights=False):
         for key in tile_keys(source_root / name):
             source = source_root / 'models' / f'{key}.fgs'
             link(source, staging / source.relative_to(output))
+            lighting = source.with_suffix('.fgv')
+            if lighting.is_file():
+                link(lighting, staging / lighting.relative_to(output))
         if lights:
             for extension in ('fgl', 'fga'):
                 source = output / 'lights' / f'{name}.{extension}'
@@ -959,6 +962,17 @@ def instance_plan(digests, selected, recorded, output, force=False):
     return build, keep, remove
 
 
+def carry_model_lighting(source, target):
+    source, target = source.with_suffix('.fgv'), target.with_suffix('.fgv')
+    if source.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(f'.{os.getpid()}.fgv.tmp')
+        retry(shutil.copy2, source, temporary)
+        retry(os.replace, temporary, target)
+    else:
+        target.unlink(missing_ok=True)
+
+
 def carry_instances(old_root, new_root):
     """Move the instance layer of old_root into new_root (a continent swap replaces the folder): the instance map
     folders, their lights/<map>.fgl and lights/instances-manifest.json, the models/*.fgs their tiles reference that
@@ -977,6 +991,7 @@ def carry_instances(old_root, new_root):
         source, target = old_root / 'models' / f'{key}.fgs', new_root / 'models' / f'{key}.fgs'
         if source.is_file() and not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
+            carry_model_lighting(source, target)
             retry(os.replace, source, target)
     carry_instance_lights(old_root / 'lights', new_root / 'lights')
     if (old_root / INSTANCE_MANIFEST).is_file():
@@ -1125,11 +1140,11 @@ def apply_instances(staging, output):
     lights.mkdir(parents=True, exist_ok=True)
     replace = set(ready.get('replace', ready['prune']))   # models only the replaced or removed tiles used
     for path in (staging / 'models').glob('*.fgs'):
-        # A model file is named by a hash of the model's name (sha256 of 'FGS3-v1:' + name), not of its content. One this
-        # layer's own old tiles used, and no tile outside the rebuilt groups uses, is replaced by the fresh build (the
-        # sources may have changed its content); any other existing file (shared with a continent or a kept group) stays.
-        if path.stem in replace or not (models / path.name).exists():
-            retry(os.replace, path, models / path.name)
+        # Keep shared meshes unless only the rebuilt maps used the old copy.
+        destination = models / path.name
+        if path.stem in replace or not destination.exists():
+            carry_model_lighting(path, destination)
+            retry(os.replace, path, destination)
     for m in ready['drop_maps']:
         if (output / m).exists():
             retry(shutil.rmtree, output / m)
@@ -1164,6 +1179,7 @@ def apply_instances(staging, output):
     stale = set(ready['prune']) - all_tile_keys(output)   # models only the replaced or removed tiles used
     for key in stale:
         (models / f'{key}.fgs').unlink(missing_ok=True)
+        (models / f'{key}.fgv').unlink(missing_ok=True)
     manifest = output / INSTANCE_MANIFEST
     if ready['manifest']:
         tmp = manifest.with_name(manifest.name + f'.{os.getpid()}.tmp')

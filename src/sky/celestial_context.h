@@ -1,10 +1,15 @@
 #pragma once
 // Read-only, fixed-build sky data. See celestial-context-proof.md for provenance.
+#ifndef WOWDECOMP_NORTHLIGHT
 #include "world_context.h"
+#endif
 #include "celestial_time_warp.h"
 #include "forever_celestial.h"
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 
 namespace NorthlightCelestial {
 struct BodyRecord {
@@ -274,7 +279,7 @@ template<class Read> inline bool readSnapshot(Read read,Snapshot& out) {
     if(!read(0xd38b00,a,sizeof a)||!read(0xd38b00,b,sizeof b)||std::memcmp(a,b,sizeof a))return false;
     unpackSnapshot(a,out);return true;
 }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(WOWDECOMP_NORTHLIGHT)
 inline bool skyboxVerified(){static const bool v=NorthlightWorldContext::supportedClient()&&verifyCode(NorthlightWorldContext::readSelf)&&verifySkyboxCode(NorthlightWorldContext::readSelf);return v;}
 inline bool read(const float* camera,const float* direct,Context& out) {
     static const bool supported=NorthlightWorldContext::supportedClient()&&verifyCode(NorthlightWorldContext::readSelf);

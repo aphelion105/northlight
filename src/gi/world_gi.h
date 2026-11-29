@@ -114,6 +114,7 @@ struct WorldScene {
     AdaptiveGeometryArray<WorldTriangle> triangles;
     std::vector<WorldMaterial> materials;
     std::vector<std::array<float, 2>> secondUv; // Dynamic actor vertex indices; empty for static scenes.
+    std::vector<uint32_t> mirrorVertexLight; // Packed RGB, populated by Tideglass' model provider only.
     std::vector<WorldPlacementCoverage> completePlacements;
     std::vector<SourcePieceRange> sourcePieces; // Lightweight loader provenance; no raw source ownership.
     // Dynamic storage only: the containing BVH/cache already counts the object.
@@ -122,6 +123,7 @@ struct WorldScene {
         vertices.accountMemory(memory,Vertices);triangles.accountMemory(memory,Triangles);memory.vector(Metadata,materials);
         for(const auto& material:materials){if(material.sharedTexels){if(memory.visit(material.sharedTexels.get())){memory.add(Texels,material.texelCapacity());memory.add(Metadata,64);}}else memory.vector(Texels,material.rgba);}
         memory.vector(Vertices,secondUv);
+        memory.vector(Vertices,mirrorVertexLight);
         for(const auto& m:materials)if(m.probeCombiner&&memory.visit(m.probeCombiner.get())){
             memory.add(Metadata,sizeof(ProbeMaterialCombiner)+64);
             const auto& second=m.probeCombiner->second;
@@ -134,6 +136,7 @@ struct WorldScene {
         size_t n=sizeof(*this)+vertices.capacity()*sizeof(WorldVertex)+vertices.overhead()+triangles.capacity()*sizeof(WorldTriangle)+triangles.overhead()+materials.capacity()*sizeof(WorldMaterial)+completePlacements.capacity()*sizeof(WorldPlacementCoverage);
         for(size_t i=0;i<materials.size();++i){const auto& m=materials[i];bool seen=false;if(m.sharedTexels)for(size_t j=0;j<i;++j)if(materials[j].sharedTexels==m.sharedTexels){seen=true;break;}if(!seen)n+=m.texelCapacity()+(m.sharedTexels?64:0);}
         n+=secondUv.capacity()*sizeof(secondUv[0]);
+        n+=mirrorVertexLight.capacity()*sizeof(uint32_t);
         for(const auto& m:materials)if(m.probeCombiner){
             n+=sizeof(ProbeMaterialCombiner)+64;
             const auto& second=m.probeCombiner->second;
@@ -154,6 +157,12 @@ using SceneSourceProvider = std::function<std::shared_ptr<const WorldScene>(cons
 // Optional stage-local guard immediately before actual large allocations.
 bool loadScene(const char* path, WorldScene& output, std::string& error,
                const AllocationAdmission& admit = {});
+// Opaque depth casters use material flags but never sample the FGS2 texels.
+bool loadSceneWithoutTexels(const char* path, WorldScene& output, std::string& error,
+                           const AllocationAdmission& admit = {});
+// Shadow coverage needs image data only for alpha-tested materials.
+bool loadSceneWithCutoutTexels(const char* path, WorldScene& output, std::string& error,
+                             const AllocationAdmission& admit = {});
 // Keep triangles whose AABBs overlap the local-world region. Remaps referenced
 // vertices/materials and moves textures. The box should include a caster/indirect
 // margin around the probe grid. Returns false without modifying data on error.

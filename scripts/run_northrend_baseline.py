@@ -202,6 +202,9 @@ def copies(source, world=SCENE, game='Wow.exe', tiles=None, *, data=None):
         if not path.is_file():
             raise ValueError(f'{world} placement refers to a missing model: {path}')
         yield path.relative_to(source)
+        lighting = path.with_suffix('.fgv')
+        if lighting.is_file():
+            yield lighting.relative_to(source)
     for folder in (world, 'lights', 'fog', 'celestial'):
         # Per-light working caches and other maps are generated independently.
         candidates = sorted((cache / folder).glob('*'))
@@ -226,6 +229,8 @@ def link_asset(origin, target):
     except OSError as error:
         if getattr(error, 'winerror', None) != 1314:
             raise
+    else:
+        return
     try:
         os.link(origin, target)
     except OSError as error:
@@ -958,12 +963,14 @@ def observed_terrain_capture(lines):
     return {'ready': ready, 'renderer_line': recent or None}
 
 
-def advance_login(hwnd, events, actions, start, now, enter_world=True, *, x64=False, slow_login=False):
+def advance_login(hwnd, events, actions, start, now, enter_world=True, *, x64=False, slow_login=False,
+                  submit_credentials=True):
     slow_login = x64 or slow_login
-    if 'login' not in actions and now - start >= (7 if slow_login else 3):
+    if submit_credentials and 'login' not in actions and now - start >= (7 if slow_login else 3):
         login_input(hwnd)
         actions['login'] = now
-    if (slow_login and 'login' in actions and 'login_retry' not in actions and 'REALM_LIST_SENT' not in events and
+    if (submit_credentials and slow_login and 'login' in actions and 'login_retry' not in actions and
+            'REALM_LIST_SENT' not in events and
             now - actions['login'] >= 6):
         press_key(hwnd, 0x0d)
         actions['login_retry'] = now

@@ -1,7 +1,9 @@
 #pragma once
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include "settings_store.h"
 #include "quality_settings.h"
 #include "celestial_profiles.h"
@@ -31,8 +33,14 @@ inline bool liveQuality(const std::string& key){
     return restart.count(key)==0;
 }
 inline NorthlightQuality::Settings liveQualityUpdate(NorthlightQuality::Settings current,const NorthlightQuality::Settings& next){for(const auto& k:NorthlightQuality::Keys)if(liveQuality(k.name))k.set(current,k.get(next));current.preset=next.preset;return NorthlightQuality::effective(current);}
+using Values=std::map<std::string,std::map<std::string,std::string>>;
+inline std::string explicitValue(const Values& v,const std::string& section,const std::string& key){auto s=v.find(lower(section));if(s==v.end())return "~";auto k=s->second.find(lower(key));return k==s->second.end()?"~":k->second;}
+inline std::string explicitValue(const Document& d,const std::string& section,const std::string& key){return explicitValue(d.values(),section,key);}
 inline constexpr char NativeFarClipOverride[]="NativeFarClipOverride";
-struct Config{NorthlightQuality::Settings quality;NorthlightCelestialProfiles::Table celestial;std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();std::array<unsigned,2> nativeLightLimits{{8,8}};bool extendedDrawDistance=false;};
+inline bool nativeFarClipOverride(const Values& values){
+    return explicitValue(values,"Renderer",NativeFarClipOverride)=="1";
+}
+struct Config{NorthlightQuality::Settings quality;NorthlightCelestialProfiles::Table celestial;std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();std::array<unsigned,2> nativeLightLimits{{8,8}};bool extendedDrawDistance=false;bool tideglassDaylight=true;};
 // Only these live inputs can change the worker's GI Request. Display settings
 // still apply immediately without cancelling an otherwise identical solve.
 inline bool giRequestChanged(const NorthlightQuality::Settings& before,const NorthlightQuality::Settings& after,
@@ -80,9 +88,20 @@ inline Config configOf(const Documents& d,const std::string& legacy,bool validat
     if(!NorthlightCelestialProfiles::parse(celestial,c.celestial,error)&&validate)throw std::runtime_error("Celestial: "+error);
     if(!applyAppearancePreset(c.celestial,directory,presets)&&validate)throw std::runtime_error("Selected appearance preset is unavailable");
     if(!NorthlightRegionalShadow::parse(shadow,ranges,error)&&validate)throw std::runtime_error("Shadow range: "+error);
-    auto renderer=d[1].values();
-    c.extendedDrawDistance=renderer["renderer"][lower(NativeFarClipOverride)]=="1";
-    const char* limits[]={"nativemodellightlimit","nativeterrainlightlimit"};
+    auto renderer=d[1].values();const char* limits[]={"nativemodellightlimit","nativeterrainlightlimit"};
+    c.extendedDrawDistance=nativeFarClipOverride(renderer);
+    const auto water=d[WaterFile].values();
+    for(const char* key:{"Enable","Underwater","UnderwaterDaylight"}){
+        const auto value=explicitValue(water,"Water",key);
+        if(value=="~")continue;
+        const auto* digits=value.c_str()+(value[0]=='+'||value[0]=='-');
+        const bool hex=digits[0]=='0'&&(digits[1]=='x'||digits[1]=='X');
+        char* end=nullptr;
+        errno=0;
+        const auto setting=std::strtol(value.c_str(),&end,hex?16:10);
+        c.tideglassDaylight&=errno!=ERANGE&&end!=value.c_str()&&*end==0&&setting!=0&&
+            setting>=std::numeric_limits<int>::min()&&setting<=std::numeric_limits<int>::max();
+    }
     for(unsigned i=0;i<2;++i){unsigned n=8;const auto& raw=renderer["renderer"][limits[i]];
         if(!raw.empty()&&!NorthlightQuality::number(raw,n)){if(validate)throw std::runtime_error("Invalid native light limit");n=8;}
         if(validate&&(n<(i?3u:4u)||n>8))throw std::runtime_error("Native light limit out of range");c.nativeLightLimits[i]=std::clamp(n,i?3u:4u,8u);}
@@ -114,8 +133,10 @@ inline std::string regionName(const std::string& s){
 }
 inline std::string liquidAreaKey(const std::string& section){
     if(section=="default")return section;
-    auto slash=section.find('/');
-    return slash==section.npos?std::to_string(region(section).second):section.substr(slash+1);
+    const auto slash=section.find('/');
+    if(slash==section.npos)return std::to_string(region(section).second);
+    const auto suffix=section.find('@',slash+1);
+    return section.substr(slash+1,suffix==section.npos?section.npos:suffix-slash-1);
 }
 inline const std::vector<std::string> AppearanceKeys=NorthlightAppearancePresets::keys();
 inline const std::array<const char*,12> CelestialNames={"disc","disc_gain","light","light_mix","light_strength","fog_gain","fog_height_scale","horizon_haze","glow_strength","glow","glow_mix","fog_density"};
@@ -128,9 +149,6 @@ inline const NorthlightCelestialProfiles::Profile& profile(const NorthlightCeles
     auto r=region(s.substr(0,slash));
     if(slash!=s.npos){auto child=region(r.first+":"+s.substr(slash+1));if(t.zones.count(child))return t.at(child.first,child.second);}
     return t.at(r.first,r.second);}
-using Values=std::map<std::string,std::map<std::string,std::string>>;
-inline std::string explicitValue(const Values& v,const std::string& section,const std::string& key){auto s=v.find(lower(section));if(s==v.end())return "~";auto k=s->second.find(lower(key));return k==s->second.end()?"~":k->second;}
-inline std::string explicitValue(const Document& d,const std::string& section,const std::string& key){return explicitValue(d.values(),section,key);}
 struct Field {
     unsigned file=0;std::string section,key,kind="slider",low="0",high="1",step="1",saved,active,factory,inherited,overrideValue="~",factoryOverride="~",apply="R",options,origin,parentKey,unconfiguredValue;
     bool available=true;
@@ -143,8 +161,14 @@ inline std::string canonicalOption(const std::string& value,const std::string& o
     if(options=="Manual,Auto"){float mode=0;if(NorthlightHdrSettingsContract::parse(value,mode)&&(mode==0||mode==1))return NorthlightHdrSettingsContract::modeName(mode);}
     std::istringstream s(options);std::string o;while(std::getline(s,o,','))if(lower(o)==lower(value))return o;return value;
 }
-inline std::vector<Field> schema(const Documents& docs,const Documents& initial,const Config& active,const std::string& legacy,const std::string& backendOptions="native,dxvk,dxvk2,legacy",const std::string& hdrProfile="",bool waterInstalled=false,const std::filesystem::path& directory={},
-                                 const NorthlightAppearancePresets::Catalog* catalog=nullptr,bool drawDistanceSupported=true){
+inline constexpr char NativeGraphicsApis[]="auto,vulkan,d3d9ex,d3d9";
+inline std::string nativeGraphicsApi(const Values& values){
+    const auto value=canonicalOption(explicitValue(values,"Renderer","NativeGraphicsApi"),NativeGraphicsApis);
+    return value=="vulkan"||value=="d3d9ex"||value=="d3d9"?value:"auto";
+}
+
+inline std::vector<Field> schema(const Documents& docs,const Documents& initial,const Config& active,const std::string& legacy,const std::string& backendOptions="native,dxvk,dxvk2,legacy",const std::string& hdrProfile="",bool waterInstalled=false,bool embeddedRenderer=false,const std::filesystem::path& directory={},bool waterPuddles=false,
+                                 const NorthlightAppearancePresets::Catalog* catalog=nullptr){
     auto factory=factoryDocuments();const auto available=","+backendOptions+",";
     const std::string factoryBackend=available.find(",dxvk,")!=available.npos?"dxvk":available.find(",dxvk2,")!=available.npos?"dxvk2":"native";factory[1].set("Renderer","Backend",&factoryBackend);
     const auto scanned=catalog||directory.empty()?NorthlightAppearancePresets::Catalog{}:NorthlightAppearancePresets::load(directory);
@@ -173,9 +197,14 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         if(f.key=="CelestialStyle"){f.kind="enum";f.saved=NorthlightQuality::celestialStyleName(saved.quality.celestialStyle);f.active=NorthlightQuality::celestialStyleName(active.quality.celestialStyle);f.factory=f.inherited="Default";f.options="Default,Forever";}
         if(f.key=="AOQuality"){f.kind="enum";f.saved=NorthlightQuality::aoQualityName(saved.quality.aoQuality);f.active=NorthlightQuality::aoQualityName(active.quality.aoQuality);f.factory=f.inherited="High";f.options="High,Medium,Low";}
         add(f);out.back().origin=std::string(1,saved.quality.origin[index++]);}
-    Field b;b.file=1;b.section="Renderer";b.key="Backend";b.kind="enum";b.saved=lower(explicitValue(savedValues[1],b.section,b.key));if(b.saved=="~")b.saved="legacy";b.active=lower(explicitValue(initialValues[1],b.section,b.key));if(b.active=="~")b.active="legacy";b.factory=factoryBackend;b.inherited="legacy";b.options=backendOptions;add(b);
+    if(embeddedRenderer)
+        for(auto& field:out)if(field.key=="ModelNormalSampleGrid")field.available=false;
+    Field b;b.file=1;b.section="Renderer";b.kind="enum";
+    if(embeddedRenderer){b.key="NativeGraphicsApi";b.saved=nativeGraphicsApi(savedValues[1]);b.active=nativeGraphicsApi(initialValues[1]);b.factory=b.inherited="auto";b.options=NativeGraphicsApis;}
+    else{b.key="Backend";b.saved=lower(explicitValue(savedValues[1],b.section,b.key));if(b.saved=="~")b.saved="legacy";b.active=lower(explicitValue(initialValues[1],b.section,b.key));if(b.active=="~")b.active="legacy";b.factory=factoryBackend;b.inherited="legacy";b.options=backendOptions;}
+    add(b);
     Field distance;distance.file=1;distance.section="Renderer";distance.key=NativeFarClipOverride;
-    distance.kind="check";distance.factory=distance.inherited="0";distance.apply="F";distance.available=drawDistanceSupported;
+    distance.kind="check";distance.factory=distance.inherited="0";distance.apply="F";
     distance.saved=saved.extendedDrawDistance?"1":"0";distance.active=active.extendedDrawDistance?"1":"0";add(distance);
     Field lightStay;lightStay.file=1;lightStay.section="Renderer";lightStay.key="NativeLightStay";lightStay.kind="check";lightStay.factory=lightStay.inherited="1";
     lightStay.saved=explicitValue(savedValues[1],lightStay.section,lightStay.key);if(lightStay.saved=="~")lightStay.saved="1";
@@ -256,13 +285,13 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         struct WaterControl { const char* key; float fallback,low,high,step; };
         static constexpr WaterControl controls[]={
             {"WaveStrength",1,0,4,.05f},{"WaveSpeed",1,0,10,.05f},
-            {"WaveCrestShape",0,0,1,.05f},{"WaveCrestSharpness",0,0,1,.05f},
+            {"WaveCrestShape",0,0,1,.05f},{"WaveCrestSharpness",0,0,1,.05f},{"FineHighlights",0,0,1,1},
             {"RippleStrength",1.6f,0,5,.05f},{"FoamStrength",1,0,4,.05f},{"OpenWaterCrestFoam",1,0,1,.05f},
             {"ReflectionResolution",100,50,100,25},{"ReflectionDistance",0,0,2,1},{"ReflectionScenery",0,0,1,1},
-            {"ReflectionSceneryDetails",0,0,1,1},{"FineHighlights",0,0,1,1},{"Clarity",1,.05f,10,.05f},{"SurfaceBlur",1,0,4,.05f},
+            {"ReflectionSceneryDetails",0,0,1,1},{"Clarity",1,.05f,10,.05f},{"SurfaceBlur",1,0,4,.05f},
             {"Reflection",.7f,0,4,.05f},{"NearReflection",.55f,0,1,.05f},
-            {"Underwater",1,0,1,1},{"UnderwaterVisibility",35,2,500,1},{"UnderwaterScenery",0,0,1,1},
-            {"Slime",1,0,1,1},{"Lava",1,0,1,1},
+            {"Underwater",1,0,1,1},{"UnderwaterVisibility",35,2,500,1},{"UnderwaterScenery",0,0,1,1},{"UnderwaterDaylight",1,0,1,1},
+            {"Slime",1,0,1,1},{"Lava",1,0,1,1},{"AntiAliasing",1,0,1,1},
         };
         auto addWater=[&](unsigned file,const WaterControl& control){
             Field f;f.file=file;f.section=file==WaterFile?"Water":"WaterIntegration";f.key=control.key;
@@ -271,7 +300,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             f.apply=file==WaterFile?"S":"R";f.inherited=number(control.fallback);
             if(f.key=="ReflectionResolution"){f.kind="enum";f.options="100,75,50";}
             if(f.key=="ReflectionDistance"){f.kind="enum";f.options="1,0,2";}
-            if(f.key=="ReflectionScenery"){f.kind="enum";f.options="0,1";}
+            if(f.key=="ReflectionScenery"||f.key=="ShortReflectionDistance"){f.kind="enum";f.options="0,1";}
             if(f.key=="ReflectionScenery" && explicitValue(savedValues[file],"Water","ReflectionProducer")=="3")f.inherited="1";
             auto value=[&](const Values& values){
                 auto raw=explicitValue(values,f.section,f.key);
@@ -281,6 +310,13 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             f.active=file==WaterFile?f.saved:value(initialValues[file]);
             const bool legacyOff=f.key=="ReflectionScenery" && explicitValue(savedValues[file],"Water","ScreenReflections")=="0";
             add(std::move(f));
+            auto& row=out.back();
+            if(file==WaterFile&&row.kind=="slider"&&row.overrideValue!="~"){
+                // Show the numeric value Tideglass uses without changing the saved file.
+                float parsed=0;
+                if(NorthlightHdrSettingsContract::parse(row.overrideValue,parsed))
+                    row.saved=row.active=row.overrideValue=number(std::clamp(parsed,control.low,control.high));
+            }
             if(out.back().key=="ReflectionDistance"&&out.back().overrideValue=="~"){
                 const auto legacy=explicitValue(savedValues[file],"Water","ShortReflectionDistance");
                 char* end=nullptr;
@@ -299,6 +335,12 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         };
         addWater(WaterHostFile,{"Enable",0,0,1,1});
         for(const auto& control:controls)addWater(WaterFile,control);
+        if(embeddedRenderer)addWater(WaterFile,{"ShortReflectionDistance",0,0,1,1});
+        if(waterPuddles){
+            addWater(WaterFile,{"Puddles",1,0,2,.05f});
+            addWater(WaterFile,{"PuddleFillSeconds",90,1,3600,1});
+            addWater(WaterFile,{"PuddleDrySeconds",240,1,3600,1});
+        }
         std::map<std::string,std::string> slimeParents;
         for(const auto& field:out){
             if(field.file==2&&field.key=="shadow_contrast"&&
@@ -310,6 +352,10 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             }
         }
         const auto& water=savedValues[WaterFile];
+        if(const auto entries=water.find("regionalslime");entries!=water.end())
+            for(const auto& [id,value]:entries->second)
+                if(id.size()<=6&&id.find_first_not_of('0')!=id.npos&&id.find_first_not_of("0123456789")==id.npos)
+                    slimeParents.try_emplace(id,"default");
         const auto general=explicitValue(water,"RegionalSlime","default");
         const auto legacy=explicitValue(water,"Water","RegionalSlimeStrength");
         for(const auto& [id,parent]:slimeParents){

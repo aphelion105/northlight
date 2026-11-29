@@ -20,19 +20,7 @@
 #include "settings_draft.h"
 #include "memory_profile_snapshot.h"
 #include "performance_hardware.h"
-
-#ifdef NORTHLIGHT_BUILD_INFO_EXTERN  // defined by the build_info.cpp that scripts/build_renderer.py generates
-extern const char northlight_source_id[];
-extern const char northlight_build_utc[];
-#define NORTHLIGHT_SOURCE_ID northlight_source_id
-#define NORTHLIGHT_BUILD_UTC northlight_build_utc
-#endif
-#ifndef NORTHLIGHT_SOURCE_ID
-#define NORTHLIGHT_SOURCE_ID "unrecorded"
-#endif
-#ifndef NORTHLIGHT_BUILD_UTC
-#define NORTHLIGHT_BUILD_UTC "unrecorded"
-#endif
+#include "build_identity.h"
 
 namespace NorthlightOverlay {
 namespace {
@@ -71,8 +59,9 @@ const std::map<std::string,const char*> Labels={
     {"WaveStrength","Wave strength"},{"WaveSpeed","Wave speed"},{"WaveCrestShape","Crest shape"},
     {"WaveCrestSharpness","Crest sharpness"},{"RippleStrength","Ripple strength"},
     {"FoamStrength","Foam strength"},{"OpenWaterCrestFoam","Foam on open-water crests"},
-    {"ReflectionScenery","Reflections"},{"ReflectionResolution","Reflection resolution"},{"ReflectionDistance","Reflection distance"},{"ReflectionSceneryDetails","Nearby reflected scenery"},{"FineHighlights","Fine water and slime highlights"},{"Clarity","Water clarity"},{"SurfaceBlur","Depth blur"},{"Reflection","Reflection strength"},{"NearReflection","Near reflection strength"},
-    {"Underwater","Underwater effects"},{"UnderwaterVisibility","Visibility (yards)"},{"UnderwaterScenery","Underwater scenery"},
+    {"Puddles","Puddle strength"},{"PuddleFillSeconds","Fill time (seconds)"},{"PuddleDrySeconds","Dry time (seconds)"},
+    {"ReflectionScenery","Reflections"},{"ReflectionResolution","Reflection resolution"},{"ShortReflectionDistance","Reflection distance"},{"ReflectionDistance","Reflection distance"},{"ReflectionSceneryDetails","Nearby reflected scenery"},{"Clarity","Water clarity"},{"SurfaceBlur","Depth blur"},{"FineHighlights","Fine water and slime highlights"},{"Reflection","Reflection strength"},{"NearReflection","Near reflection strength"},{"AntiAliasing","Tideglass edge smoothing"},
+    {"Underwater","Underwater effects"},{"UnderwaterVisibility","Visibility (yards)"},{"UnderwaterScenery","Underwater scenery"},{"UnderwaterDaylight","Daylight lighting underwater"},
     {"Slime","Slime surface"},{"Lava","Magma and fel magma surfaces"},
     {"CelestialStyle","Sky style"},
     {"CelestialEffects","Enhanced sun, moon & sky"},{"SkyCloudCoverage","Sky cloud cover (%)"},{"Godrays","Sun & moon godrays"},
@@ -93,10 +82,10 @@ const std::map<std::string,const char*> Labels={
     {"Preset","Quality preset"},{"Effects","All Northlight effects"},{"WorldShadows","World shadows"},{"WorldFog","Atmospheric fog"},{"LocalLights","Local light illumination"},{"GI","Global illumination"},{"GIStrength","GI influence (120 = full)"},{"GIBrightness","GI brightness adjustment (%)"},{"GIPrelitMix","GI / baked lighting blend (%)"},{"AuroraStrength","Northrend aurora (%)"},
     {"ShadowStrength","Shadow strength (%)"},{"ShadowSoftness","Penumbra size (%)"},{"ShadowContactRadius","Contact filter radius (0.01 texel)"},
     {"SoftShadows","Contact-hardening shadows"},{"ActorShadows","Character shadows"},{"ActorShadowDetail","Detailed character shadows"},{"GrassShadows","Grass shadows"},{"ActorShadowRadius","Character shadow distance"},
-    {"ContactAO","Ambient occlusion"},{"AOMethod","AO method"},{"AOQuality","AO quality"},{"AutoBumpModels","M2 models (all types)"},{"AutoMaterialOcclusionDistance","Cavity and self-shadow distance (yards)"},{"AutoModelDisplacementDistance","Model geometry distance (yards)"},{"AutoModelDisplacementDetail","Model subdivision"},{"AutoModelDisplacementStrength","Model height (%)"},{"AutoDisplacementDistance","Terrain and object geometry distance (yards)"},{"AutoDisplacementStrength","Terrain and object height (%)"},{"AutoDisplacementDetail","Terrain and object subdivision"},{"AutoHeightBalance","Height balance (%)"},{"AOStrength","AO strength (%)"},{"AORadius","AO radius (0.01 yd)"},
+    {"ContactAO","Ambient occlusion"},{"AOMethod","AO method"},{"AOQuality","AO quality"},{"AutoBumpModels","M2 models (all types)"},{"AutoBumpModelMinPixels","Minimum model size (pixels)"},{"AutoMaterialOcclusionDistance","Cavity and self-shadow distance (yards)"},{"AutoModelDisplacementDistance","Model geometry distance (yards)"},{"AutoModelDisplacementDetail","Model subdivision"},{"AutoModelDisplacementStrength","Model height (%)"},{"AutoDisplacementDistance","Terrain and object geometry distance (yards)"},{"AutoDisplacementStrength","Terrain and object height (%)"},{"AutoDisplacementDetail","Terrain and object subdivision"},{"AutoHeightBalance","Height balance (%)"},{"AOStrength","AO strength (%)"},{"AORadius","AO radius (0.01 yd)"},
     {"Weather","Enhanced weather"},{"WeatherMemory","Read native weather state"},{"RainFog","Weather fog strength"},{"RainLens","Rain on camera"},{"RainLensStrength","Rain on camera strength (%)"},{"SnowLens","Snow on camera"},{"SnowLensStrength","Snow on camera strength (%)"},{"FogClouds","Drifting fog banks"},{"FogCloudDensity","Fog density (%)"},
     {"HorizonHaze","Horizon haze (%)"},{"HorizonHazeStart","Haze start (%)"},{"HorizonHazeBand","Haze height (degrees)"},{"HorizonHazeTerrain","Haze over terrain"},
-    {"Backend","Graphics backend"},{"ExperimentalHDR","Enable HDR"},{"HDRPaperWhite","White point (nits)"},{"HDRUIWhite","UI brightness (nits)"},{"HDRMaxNits","Manual peak (nits)"},{"HDRContrast","Contrast"},{"HDRExposure","Exposure / compensation (EV)"},
+    {"Backend","Graphics backend"},{"NativeGraphicsApi","Startup graphics backend"},{"ExperimentalHDR","Enable HDR"},{"HDRPaperWhite","White point (nits)"},{"HDRUIWhite","UI brightness (nits)"},{"HDRMaxNits","Manual peak (nits)"},{"HDRContrast","Contrast"},{"HDRExposure","Exposure / compensation (EV)"},
     {"HDRExposureMode","Exposure mode"},{"HDRPeakMode","Peak mode"},{"HDRWideBloom","Wide soft bloom"},{"HDRBloomStrength","Bloom strength"},{"HDRLegacyExpansion","Legacy highlight expansion (EV)"},
     {"HDRAutoMinEV","Auto exposure minimum (EV)"},{"HDRAutoMaxEV","Auto exposure maximum (EV)"},{"HDRLightAdaptation","Bright adaptation T90 (s)"},{"HDRDarkAdaptation","Dark adaptation T90 (s)"},
     {"NightBrightness","Night brightness (%)"},{"EquipmentLights","Equipment and effect lights"},
@@ -176,6 +165,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"HDRWideBloom",{"Adds a wider, softer glow around bright world light. Uses more GPU arithmetic and extra memory. Falls back to compact bloom if resources are unavailable. UI brightness is unchanged."}},
     {"HDRBloomStrength",{"Bloom reads unclipped HDR radiance. Setting 0 removes its halo while preserving the source's brightness."}},
     {"Backend",{"Which Direct3D 9 implementation the renderer runs on. Takes effect after a game restart."}},
+    {"NativeGraphicsApi",{"Selects the game's built-in graphics backend after restart. Launch arguments override this setting."}},
     {"NativeFarClipOverride",{"Sets the world's far clip to 10,000 yards. Off uses the game's view-distance setting. Increasing draw distance can increase terrain streaming and rendering work."}},
     {"NativeLightStay",{"Keeps nearby torch and lamp lighting when their models leave the view. Takes effect after a game restart."}},
     {"NativeMoreLights",{"Raises supported native shaders to eight point-light slots. Takes effect after a game restart."}},
@@ -578,6 +568,7 @@ std::string searchWords(std::string text){
 }
 std::string fieldLabel(const Field& f){
     if(f.file==NorthlightSettings::WaterHostFile)return "Use Tideglass";
+    if(f.file==NorthlightSettings::WaterFile&&f.section=="RegionalSlime")return "Regional slime strength";
     if(const char* l=find(Labels,f.key))return l;
     std::string body;const auto name=celestialName(f.key,&body);if(!name.empty())return body+": "+name;
     return f.key;
@@ -596,23 +587,36 @@ std::string regionLabel(const std::string& section){
     if(const char* zone=find(NorthlightSettings::Regions,section))return std::string(zone)+"  ("+section+")";
     return section;
 }
+std::string slimeRegionLabel(const std::string& key){
+    if(key=="default")return regionLabel(key);
+    const auto id=std::to_string(std::stoi(key));
+    for(const auto& [section,name]:NorthlightSettings::Regions){
+        if(section.substr(section.find(':')+1)==id)return std::string(name)+" ("+id+")";
+    }
+    return "Area "+id;
+}
 std::string optionLabel(const Field& f,const std::string& value){
     if(f.file==NorthlightSettings::WaterFile){
         if(f.key=="ReflectionScenery")return value=="0"?"Sky only":"Scenery + sky";
+        if(f.key=="ShortReflectionDistance")return value=="0"?"Standard":"Short";
         if(f.key=="ReflectionDistance")return value=="2"?"Far":value=="1"?"Short":"Standard";
         if(f.key=="ReflectionResolution")return value+"%";
     }
-    if(value=="HBAOPlus")return "HBAO+ (D3D9)";
-
+    if(f.file==D::Quality&&f.key=="AOMethod"&&value=="HBAOPlus")return "HBAO+";
     if(f.file==D::Quality&&f.key=="ShadowProvider")return value=="0"?"Game":"Northlight";
     if(f.file==D::Quality&&f.key=="AutoNormalFilter")return value=="0"?"Legacy":"Filtered";
     if(D::modeField(f))return value=="0"?"Off":value=="1"?"Normal maps":value=="2"?"Normal maps + POM":"Displacement + normals";
-    if(value=="HBAOPlus")return "HBAO+ (D3D9)";
     if(f.file==D::Renderer&&f.key=="Backend"){
         if(value=="dxvk")return "DXVK 3";
         if(value=="dxvk2")return "DXVK 2";
         if(value=="native")return "System Direct3D 9";
         if(value=="legacy")return "Existing d3d9.dll (legacy)";
+    }
+    if(f.file==D::Renderer&&f.key=="NativeGraphicsApi"){
+        if(value=="auto")return "Game setting (gxApi)";
+        if(value=="vulkan")return "Vulkan";
+        if(value=="d3d9ex")return "Direct3D 9Ex";
+        if(value=="d3d9")return "Direct3D 9";
     }
     return value;
 }
@@ -656,6 +660,8 @@ struct SettingsPanel::State {
     NorthlightSettings::Status status;
     D::Draft draft;
     SettingsPanel::CalibrationDraw calibrationDraw;
+    bool vulkan=false;
+    bool calibrationBackendReady=true;
     struct Patch{State* owner;float rect[4],color[4];};std::deque<Patch> calibrationPatches;
     bool calibrationOpen=false,calibrationLarge=false;float calibrationPeak=1000;
     std::map<std::string,std::vector<std::pair<std::string,std::string>>> displayDrafts;
@@ -804,20 +810,69 @@ struct SettingsPanel::State {
         ImGui::TextUnformatted(fieldLabel(f).c_str());
         auto help=Help.find(f.key);
         if(help==Help.end()&&f.file==D::Celestial)help=Help.find(f.key.substr(f.key.find('_')+1));
-        if(help!=Help.end())for(const char* line:help->second){ImGui::Spacing();ImGui::TextWrapped("%s",line);}
+        if(vulkan&&f.key=="NativeGraphicsApi"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("This session is running Vulkan. The selection takes effect after restart when no graphics API is specified on the command line.");
+        }else if(vulkan&&f.key=="ExperimentalHDR"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Uses an scRGB swapchain when Windows HDR is enabled for this display and the Vulkan device supports it.");
+        }else if(vulkan&&f.key=="RainDropSize"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Changes the width of native rain streaks in the world. 100%% keeps the original width.");
+        }else if(vulkan&&f.key=="WeatherMemory"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Uses weather type and intensity from the client. When off, submitted rain and snow particles drive the effects.");
+        }else if(vulkan&&f.key=="SpellLayer"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Enables separate fog treatment for supported native spell, ribbon and particle shaders.");
+        }else if(vulkan&&f.key=="StreamFramesAhead"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Sets the number of Vulkan frame slots. Fewer slots can reduce input latency. Takes effect after restart.");
+        }else if(vulkan&&f.key=="StreamOcclusionLocal"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Reuses the newest completed Vulkan visibility result while the next measurement is pending. Takes effect after restart.");
+        }else if(vulkan&&f.key=="ReplayJobs"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Updates and ranks captured spell and equipment lights on a worker while opaque lighting is recorded.");
+        }else if(vulkan&&f.key=="CommandStream"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Submits recorded Vulkan commands and presents frames on a separate thread. Takes effect after restart.");
+        }else if(vulkan&&f.key=="StreamFrameSkip"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Skips an occasional display update if the previous present is still on the submission thread. Scene updates and GPU queries still run.");
+        }else if(vulkan&&f.key=="ActorShadowBudgetMiB"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Limits the geometry referenced by character shadow draws for each light. Keeps the closest complete characters and their equipment. 0 removes the limit.");
+        }else if(vulkan&&f.key=="CaptureBudgetMiB"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Limits the geometry, pose and material data captured for animated characters in dynamic GI probes.");
+        }else if(vulkan&&f.key=="DiagReplayProbe"){
+            ImGui::Spacing();
+            ImGui::TextWrapped("Samples the primary directional M2 batches in full, state-only and CPU-only windows. Logs both the live and replay CPU times.");
+        }else if(help!=Help.end())for(const char* line:help->second){ImGui::Spacing();ImGui::TextWrapped("%s",line);}
         ImGui::Separator();
         ImGui::TextColored(Color::Muted,"%s  [%s]  %s",fileName(f.file),f.section.c_str(),f.key.c_str());
         const auto shown=draft.effective(f);
         ImGui::Text("Value: %s%s",shown.c_str(),draft.edited(f)?"  (unsaved)":"");
-        ImGui::Text("Saved: %s   Running: %s",draft.saved(f).c_str(),f.available?f.active.c_str():"unavailable");
+        if(f.key=="NativeGraphicsApi")
+            ImGui::Text("Saved: %s   Startup selection: %s",optionLabel(f,draft.saved(f)).c_str(),optionLabel(f,f.active).c_str());
+        else
+            ImGui::Text("Saved: %s   Running: %s",draft.saved(f).c_str(),f.available?f.active.c_str():"unavailable");
         const Field* base=f.file==D::ShadowRange&&f.section!="default"?draft.field(D::ShadowRange,"default",f.key):nullptr;
         const auto inherited=base?draft.effective(*base):f.inherited;
-        ImGui::Text("Factory: %s   Inherits: %s",f.factory.c_str(),inherited.c_str());
+        if(f.file!=NorthlightSettings::WaterFile||f.section!="RegionalSlime")
+            ImGui::Text("Factory: %s   Inherits: %s",f.factory.c_str(),inherited.c_str());
         ImGui::TextColored(Color::Muted,"Source: %s%s",originText(f.origin),draft.overrides(f)?"":" - not written to the file");
         ImGui::Spacing();
-        if(f.apply=="S")ImGui::TextColored(Color::Good,"Takes effect when you save.");
+        if(f.key=="NativeGraphicsApi")ImGui::TextColored(Color::Restart,"Applies the next time you start the game without a graphics API launch flag.");
+        else if(f.apply=="S")ImGui::TextColored(Color::Good,"Takes effect when you save.");
         else if(f.apply=="R")ImGui::TextColored(Color::Restart,draft.restartPending(f)?"Requires a game restart: the running renderer still uses %s.":"Requires a game restart.%s",draft.restartPending(f)?f.active.c_str():"");
-        if(block==D::Block::Unavailable)ImGui::TextColored(Color::Bad,"Not available in this installation.");
+        if(block==D::Block::Unavailable){
+            const char* reason=f.key=="ModelNormalSampleGrid"?"Available in the experimental x64 DXVK proxy.":
+                vulkan&&f.key=="ColdLampBounds"?"Uses the Direct3D 9 caster replay budget.":
+                vulkan?"Requires support from the Vulkan device and the matching Northlight shader package.":"Not available in this installation.";
+            ImGui::TextColored(Color::Bad,"%s",reason);
+        }
         else if(block==D::Block::NeedsHdr)ImGui::TextColored(Color::Bad,"Enable HDR first.");
         else if(block==D::Block::NeedsManual)ImGui::TextColored(Color::Muted,"Choose Manual peak mode to edit this value.");
         else if(block==D::Block::NeedsKey){const char* l=find(Labels,missing);ImGui::TextColored(Color::Bad,"Requires: %s",l?l:missing.c_str());}
@@ -881,7 +936,7 @@ struct SettingsPanel::State {
     }
     // One table row: marker, label (amber while edited, "R" for restart-only keys), control.
     void row(const Field& f,const char* label=nullptr){
-        std::string missing;const auto block=D::blocked(draft,f,missing);
+        std::string missing;const auto block=D::blocked(draft,f,missing,vulkan);
         ImGui::PushID(f.id().c_str());
         ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
         marker(f);
@@ -919,7 +974,7 @@ struct SettingsPanel::State {
         ImGui::Spacing();
         std::vector<const Field*> all=main;all.insert(all.end(),advanced.begin(),advanced.end());if(master)all.insert(all.begin(),master);
         if(master){
-            std::string missing;const auto block=D::blocked(draft,*master,missing);
+            std::string missing;const auto block=D::blocked(draft,*master,missing,vulkan);
             ImGui::PushID(master->id().c_str());
             marker(*master);
             ImGui::BeginDisabled(block!=D::Block::None||locked());
@@ -975,8 +1030,12 @@ struct SettingsPanel::State {
     std::vector<const Field*> buildPageFields(Page p)const{
         if(p==Page::Water){
             auto rows=fields(NorthlightSettings::WaterHostFile);
-            const auto tuning=fields(NorthlightSettings::WaterFile);
-            rows.insert(rows.end(),tuning.begin(),tuning.end());return rows;
+            const auto* distance=draft.waterReflectionDistance();
+            for(const auto* field:fields(NorthlightSettings::WaterFile)){
+                if((field->key=="ReflectionDistance"||field->key=="ShortReflectionDistance")&&field!=distance)continue;
+                rows.push_back(field);
+            }
+            return rows;
         }
         std::vector<const Field*> out;
         if(p==Page::Overview){if(const Field* f=draft.field(D::Celestial,"Appearance","Palette"))out.push_back(f);if(const Field* f=draft.quality("Preset"))out.push_back(f);for(auto& k:words(QuickKeys))if(const Field* f=draft.quality(k))out.push_back(f);return out;}
@@ -1060,21 +1119,33 @@ struct SettingsPanel::State {
         std::map<std::string,const Field*> byKey;for(const Field* f:fields(D::Renderer))byKey[f->key]=f;
         std::map<std::string,bool> used;
         std::vector<const Field*> renderer;
-        for(const auto* key:{"Backend","NativeFarClipOverride"})if(auto b=byKey.find(key);b!=byKey.end()){
+        for(const auto* key:{"Backend","NativeGraphicsApi","NativeFarClipOverride"})if(auto b=byKey.find(key);b!=byKey.end()){
             used[key]=true;renderer.push_back(b->second);}
         titled("Renderer",renderer);
+        if(vulkan)ImGui::TextColored(Color::Muted,"Current backend: Vulkan");
         {std::vector<const Field*> native;for(const auto* key:{"NativeLightStay","NativeMoreLights","NativeModelLightLimit","NativeTerrainLightLimit"})if(auto b=byKey.find(key);b!=byKey.end()){used[key]=true;native.push_back(b->second);}titled("Native lighting",native);}
         if(const Section* s=qualitySection("rendering"))qualityPage(*s,true);
         for(const auto& g:HdrGroups)group(g,byKey,used);
         if(service){const auto hdr=service->hdrStatus();ImGui::Text("HDR output: %s",hdr.active?"active":"inactive");if(!hdr.reason.empty())ImGui::TextWrapped("%s",hdr.reason.c_str());
-            ImGui::TextWrapped("Display: %s",hdr.display.empty()?"Detecting...":hdr.display.c_str());
-            ImGui::Text("Peak: %.0f nits (%s)",hdr.effectivePeak,hdr.peakSource.c_str());
+            if(!vulkan||!hdr.display.empty())ImGui::TextWrapped("Display: %s",hdr.display.empty()?"Detecting...":hdr.display.c_str());
+            if(!vulkan||!hdr.peakSource.empty())ImGui::Text("Peak: %.0f nits (%s)",hdr.effectivePeak,hdr.peakSource.c_str());
             ImGui::Text("Effective white: %.0f nits   UI: %.0f nits",hdr.paperWhite,hdr.uiWhite);
-            if(ImGui::TreeNode("Output details")){ImGui::TextUnformatted(hdr.active?"RGBA16F / linear scRGB, Rec.709 primaries":"SDR output");ImGui::TextWrapped("Display profile: %s",hdr.profile.empty()?"Stable identity unavailable":hdr.profile.c_str());ImGui::Text("Reported peak: %.0f nits",hdr.detectedPeak);ImGui::Text("HDR frame / output payload: %.2f MiB",double(hdr.payloadBytes)/1048576);ImGui::TextWrapped("Payload excludes other renderer resources and driver allocations; it is not residency.");ImGui::TextUnformatted("Values describe application signals, not measured panel brightness.");ImGui::TreePop();}
-            ImGui::BeginDisabled(!hdr.active||!calibrationDraw);ImGui::Checkbox("Show HDR calibration",&calibrationOpen);ImGui::EndDisabled();
+            if(ImGui::TreeNode("Output details")){
+                ImGui::TextUnformatted(hdr.active?"RGBA16F / linear scRGB, Rec.709 primaries":"SDR output");
+                ImGui::TextWrapped("Display profile: %s",hdr.profile.empty()?"Stable identity unavailable":hdr.profile.c_str());
+                ImGui::Text("Reported peak: %.0f nits",hdr.detectedPeak);
+                if(!vulkan){
+                    ImGui::Text("HDR frame / output payload: %.2f MiB",double(hdr.payloadBytes)/1048576);
+                    ImGui::TextWrapped("Payload excludes other renderer resources and driver allocations; it is not residency.");
+                }
+                ImGui::TextUnformatted("Values describe application signals, not measured panel brightness.");
+                ImGui::TreePop();
+            }
+            const bool canCalibrate=hdr.active&&calibrationDraw&&calibrationBackendReady;
+            ImGui::BeginDisabled(!canCalibrate);ImGui::Checkbox("Show HDR calibration",&calibrationOpen);ImGui::EndDisabled();
             jumpTo("hdr-calibration");
             if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Show brightness patches to compare ordinary white and peak highlights.\nRequires active HDR output. Does not change your saved display settings.");
-            if(calibrationOpen&&hdr.active&&calibrationDraw){
+            if(calibrationOpen&&canCalibrate){
                 ImGui::TextWrapped("Adjust white and UI brightness for comfortable ordinary content. Then compare the peak gradient. These patches bypass world exposure, contrast, bloom and the scene peak limit.");
                 ImGui::SliderFloat("Test peak (nits)",&calibrationPeak,80,10000,"%.0f",ImGuiSliderFlags_Logarithmic);
                 if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))ImGui::SetTooltip("Brightness used only for these test patches and the peak gradient.\nDoes not change Manual peak or the world's output limit.");
@@ -1097,7 +1168,8 @@ struct SettingsPanel::State {
         }
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(Color::Muted,"HDR needs DXVK 2 or 3, the separate render thread, windowed mode and HDR enabled for the current display in Windows. HDR and its brightness settings apply live.");
+        if(vulkan)ImGui::TextColored(Color::Muted,"Vulkan HDR output requires Windows HDR on the current display and an scRGB surface.");
+        else ImGui::TextColored(Color::Muted,"HDR needs DXVK 2 or 3, the separate render thread, windowed mode and HDR enabled for the current display in Windows. HDR and its brightness settings apply live.");
         ImGui::PopTextWrapPos();
         std::vector<const Field*> rest;for(auto& k:byKey)if(!used[k.first])rest.push_back(k.second);
         titled("Other",rest);
@@ -1114,6 +1186,15 @@ struct SettingsPanel::State {
         ImGui::SameLine();if(ImGui::Button("Capture fog"))request(Fog);
         if(ImGui::Button("Capture weather"))request(Weather);
         ImGui::TextWrapped("Saves a compact capture in northlight-diagnostics. ZIP the entire session folder, including .capture-blobs. Repeated data is stored once. Capture frames are excluded from FPS statistics.");
+        if(vulkan){
+            const auto state=vulkanStatus.load(std::memory_order_relaxed);
+            if(NorthlightDiagnosticCapture::pending().load(std::memory_order_relaxed))ImGui::TextUnformatted("Capture queued.");
+            else if(state==VulkanStatus::Recording)ImGui::TextUnformatted("Reading Vulkan targets...");
+            else if(state==VulkanStatus::Writing)ImGui::TextUnformatted("Saving capture...");
+            else if(state==VulkanStatus::Saved)ImGui::TextUnformatted("Capture saved.");
+            else if(state==VulkanStatus::Partial)ImGui::TextColored(Color::Edited,"Partial capture saved. See the product list for available images.");
+            else if(state==VulkanStatus::Failed)ImGui::TextColored(Color::Bad,"Capture failed. See northlight-renderer.log.");
+        }
         using QaState=NorthlightQaScene::State;
         const auto qa=NorthlightQaScene::state.load();
         if(qa==QaState::Disabled)return;
@@ -1195,7 +1276,8 @@ struct SettingsPanel::State {
             row("Window",Color::Muted,fresh?std::to_string(hardware.windowWidth)+"x"+std::to_string(hardware.windowHeight):"--");
             row("Scene target",Color::Muted,timing.frame.sceneWidth?std::to_string(timing.frame.sceneWidth)+"x"+std::to_string(timing.frame.sceneHeight):"--");
             const auto size=ImGui::GetIO().DisplaySize;row("Output",Color::Muted,std::to_string(unsigned(size.x))+"x"+std::to_string(unsigned(size.y)));
-            row("D3D presentation",Color::Muted,monitorAdapter.interval==D3DPRESENT_INTERVAL_IMMEDIATE?"Immediate":monitorAdapter.interval?"Interval "+std::to_string(monitorAdapter.interval):"Driver default");ImGui::EndTable();
+            if(!vulkan)row("D3D presentation",Color::Muted,monitorAdapter.interval==D3DPRESENT_INTERVAL_IMMEDIATE?"Immediate":monitorAdapter.interval?"Interval "+std::to_string(monitorAdapter.interval):"Driver default");
+            ImGui::EndTable();
         }
         if(hardware.gpuName[0])ImGui::TextWrapped("%s",hardware.gpuName);if(hardware.cpuName[0])ImGui::TextWrapped("%s",hardware.cpuName);
         if(!compact){
@@ -1286,37 +1368,54 @@ struct SettingsPanel::State {
         const auto water=[&](const char* key){return draft.field(NorthlightSettings::WaterFile,"Water",key);};
         const Field* scenery=water("ReflectionScenery");
         const Field* resolution=water("ReflectionResolution");
-        const Field* distance=water("ReflectionDistance");
+        const Field* distance=draft.waterReflectionDistance();
         const Field* details=water("ReflectionSceneryDetails");
         const Field* highlights=water("FineHighlights");
         const Field* blur=water("SurfaceBlur");
-        if(scenery && resolution && distance && details && highlights && blur){
-            struct Tier { const char* name; const char* scenery; const char* resolution; const char* distance; const char* details; const char* highlights; const char* blur; };
+        const auto supported=[](const Field* field){return field&&field->available;};
+        const bool supportsUltra=supported(distance)&&distance->key=="ReflectionDistance"&&
+            supported(details)&&supported(highlights)&&supported(blur);
+        if(scenery && resolution && distance){
+            struct Tier {
+                const char* name; const char* scenery; const char* resolution; const char* distance;
+                const char* details; const char* highlights; const char* blur;
+            };
             static constexpr Tier tiers[]={
                 {"Ultra","1","100","2","1","1","1"},{"Quality","1","100","0","0","0","1"},
                 {"Balanced","1","75","0","0","0","1"},{"Performance","0","50","1","0","0","0"},
             };
+            const unsigned firstTier=supportsUltra?0u:1u;
             const char* current="Custom";
-            for(const auto& tier:tiers)
+            for(unsigned i=firstTier;i<std::size(tiers);++i){
+                const auto& tier=tiers[i];
                 if(draft.effective(*scenery)==tier.scenery && draft.effective(*resolution)==tier.resolution &&
-                   draft.effective(*distance)==tier.distance && draft.effective(*details)==tier.details &&
-                   draft.effective(*highlights)==tier.highlights &&
-                   std::strtod(draft.effective(*blur).c_str(),nullptr)==std::strtod(tier.blur,nullptr))current=tier.name;
-            ImGui::TextColored(Color::Heading,"Performance");ImGui::Separator();
+                   draft.effective(*distance)==tier.distance &&
+                   (!supported(details)||draft.effective(*details)==tier.details) &&
+                   (!supported(highlights)||draft.effective(*highlights)==tier.highlights) &&
+                   (!supported(blur)||std::strtod(draft.effective(*blur).c_str(),nullptr)==std::strtod(tier.blur,nullptr)))current=tier.name;
+            }
+            if(showFields){ImGui::TextColored(Color::Heading,"Performance");ImGui::Separator();}
             ImGui::BeginDisabled(locked());
             if(ImGui::BeginCombo("Water preset",current)){
-                for(const auto& tier:tiers){
+                for(unsigned i=firstTier;i<std::size(tiers);++i){
+                    const auto& tier=tiers[i];
                     const bool selected=std::string(current)==tier.name;
                     if(ImGui::Selectable(tier.name,selected)){
                         set(*scenery,tier.scenery);set(*resolution,tier.resolution);set(*distance,tier.distance);
-                        set(*details,tier.details);set(*highlights,tier.highlights);set(*blur,tier.blur);
+                        if(supported(details))set(*details,tier.details);
+                        if(supported(highlights))set(*highlights,tier.highlights);
+                        if(supported(blur))set(*blur,tier.blur);
                     }
                 }
                 ImGui::EndCombo();
             }
             if(showFields)jumpTo("water-preset");
             ImGui::EndDisabled();
-            if(showFields)loose("water-performance",{scenery,resolution,distance,details,highlights,blur});
+            if(showFields){
+                std::vector<const Field*> options{scenery,resolution,distance};
+                for(const Field* option:{details,highlights,blur})if(option)options.push_back(option);
+                loose("water-performance",options);
+            }
         }
     }
     void waterPage(){
@@ -1332,8 +1431,9 @@ struct SettingsPanel::State {
             titled(title,rows);
         };
         waterRows("Waves and foam","WaveStrength WaveSpeed WaveCrestShape WaveCrestSharpness RippleStrength FoamStrength OpenWaterCrestFoam");
+        waterRows("Rain puddles","Puddles PuddleFillSeconds PuddleDrySeconds");
         waterRows("Reflections","Reflection NearReflection");
-        waterRows("Clarity and underwater","Clarity Underwater UnderwaterVisibility UnderwaterScenery");
+        waterRows("Clarity and underwater","Clarity Underwater UnderwaterVisibility UnderwaterScenery UnderwaterDaylight AntiAliasing");
         waterRows("Other liquids","Slime Lava");
         W::cardTitle("Regional slime");
         const auto* scope=selectedRegion();
@@ -1470,7 +1570,8 @@ struct SettingsPanel::State {
             if(!seen.emplace(field->file,slime?"RegionalSlime":field->key).second)continue;
             const auto& key=field->key;
             const char* aliases="";
-            if(key.rfind("Reflection",0)==0||key=="NearReflection"||key=="SurfaceBlur")aliases="reflection reflected";
+            if(key=="ReflectionDistance"||key=="ShortReflectionDistance")aliases="ReflectionDistance ShortReflectionDistance reflected";
+            else if(key.rfind("Reflection",0)==0||key=="NearReflection"||key=="SurfaceBlur")aliases="reflection reflected";
             else if(key=="CelestialStyle")aliases="sky sun moon Default Forever";
             else if(key=="GI")aliases="global illumination indirect lighting";
             else if(key=="ContactAO")aliases="contact shading ambient occlusion";
@@ -1561,7 +1662,8 @@ struct SettingsPanel::State {
             ImGui::PopID();
             auto* draw=ImGui::GetWindowDrawList();
             draw->AddText(origin,ImGui::GetColorU32(ImGuiCol_Text),hit.title.c_str());
-            const auto path=hit.path+(hit.field?"  /  "+(hit.field->section=="RegionalSlime"?std::string("RegionalSlime"):hit.field->key):std::string{});
+            auto path=hit.path+(hit.field?"  /  "+(hit.field->section=="RegionalSlime"?std::string("RegionalSlime"):hit.field->key):std::string{});
+            if(hit.field&&!hit.field->available)path+="  /  Unavailable";
             draw->AddText(ImVec2(origin.x,origin.y+line),u32(Color::Muted),path.c_str());
             if(searchScroll&&i==searchSelected){ImGui::SetScrollHereY(.25f);searchScroll=false;}
             if(clicked){openSearchHit(hit);return;}
@@ -1592,6 +1694,7 @@ struct SettingsPanel::State {
         std::map<std::string,RegionChoice> choices;
         const auto appearance=sections(D::Celestial);
         const std::set<std::string> appearanceKeys(appearance.begin(),appearance.end());
+        std::set<std::string> linkedSlimeAreas;
         for(const auto& section:sections(D::ShadowRange))choices[section].shadow=section;
         for(const auto& section:appearance){
             if(section=="Appearance")continue;
@@ -1604,11 +1707,18 @@ struct SettingsPanel::State {
             choice.appearance=section;
             if(!mapDefaultSection(section)){
                 const auto id=NorthlightSettings::liquidAreaKey(section);
-                if(draft.field(NorthlightSettings::WaterFile,"RegionalSlime",id))choice.slime=id;
+                if(draft.field(NorthlightSettings::WaterFile,"RegionalSlime",id)){
+                    choice.slime=id;
+                    linkedSlimeAreas.insert(id);
+                }
             }
         }
+        for(const auto* field:fields(NorthlightSettings::WaterFile))
+            if(field->available&&field->section=="RegionalSlime"&&!linkedSlimeAreas.count(field->key))
+                choices[field->key].slime=field->key;
         for(auto& [key,choice]:choices){
-            choice.key=key;choice.label=regionLabel(key);choice.group=regionGroup(key);
+            choice.key=key;choice.group=regionGroup(key);
+            choice.label=key!="default"&&key==choice.slime?slimeRegionLabel(key):regionLabel(key);
             choice.search=folded(choice.label+" "+key+" "+choice.appearance+" "+choice.group+" "+choice.slime);
             regionChoices.push_back(std::move(choice));
         }
@@ -1866,6 +1976,7 @@ struct SettingsPanel::State {
     }
     // A regional strength as one table row. It has three states: follow the parent region, pinned off here, or tuned here.
     void regionalRow(const Field& f,const char* title){
+        if(!f.available){row(f,title);return;}
         ImGui::PushID(f.id().c_str());
         ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
         marker(f);ImGui::AlignTextToFramePadding();
@@ -1987,6 +2098,9 @@ struct SettingsPanel::State {
         if(page==Page::Celestial)return "Restore global Sun & moon settings and the factory profile of the selected region ("+regionLabel(region)+").";
         if(page==Page::Regional||page==Page::Grading)return "Restore the settings on this page for "+regionLabel(region)+".";
         if(page==Page::ShadowRange)return "Restore the factory shadow reach of every region.";
+        if(page==Page::Water)
+            if(const auto* scope=selectedRegion();scope&&!scope->slime.empty())
+                return "Restore water settings and regional slime for "+slimeRegionLabel(scope->slime)+".";
         return std::string("Restore the factory values of every setting on the ")+Pages[unsigned(page)].title+" page.";
     }
     void factoryDefaults(){
@@ -1995,6 +2109,12 @@ struct SettingsPanel::State {
             const auto appearance=appearanceRegion();
             targets.erase(std::remove_if(targets.begin(),targets.end(),[&](const Field* field){
                 return field->file==D::Celestial&&field->section!=appearance;
+            }),targets.end());
+        }
+        if(page==Page::Water){
+            const auto* scope=selectedRegion();
+            targets.erase(std::remove_if(targets.begin(),targets.end(),[scope](const Field* field){
+                return field->section=="RegionalSlime"&&(!scope||field->key!=scope->slime);
             }),targets.end());
         }
         for(const Field* f:targets)if(f->available){draft.factory(*f);live.erase(f->id());edited(*f);}
@@ -2075,7 +2195,7 @@ struct SettingsPanel::State {
     }
 };
 
-SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);}
+SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration,bool vulkan):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);s->vulkan=vulkan;}
 SettingsPanel::~SettingsPanel()=default;
 void SettingsPanel::opened(){s->wantSnapshot=true;}
 void SettingsPanel::poll(){if(s->comparing){s->comparing=false;s->wantPreview=true;}s->poll();}
@@ -2087,10 +2207,14 @@ void SettingsPanel::performanceDevice(IDirect3DDevice9* device){
         if(SUCCEEDED(device->GetDirect3D(&api))&&api){D3DADAPTER_IDENTIFIER9 id{};if(SUCCEEDED(api->GetAdapterIdentifier(cp.AdapterOrdinal,0,&id))){info.vendor=id.VendorId;info.device=id.DeviceId;std::snprintf(info.name,sizeof info.name,"%s",id.Description);}
             IDirect3D9Ex* ex=nullptr;if(SUCCEEDED(api->QueryInterface(__uuidof(IDirect3D9Ex),reinterpret_cast<void**>(&ex)))&&ex){LUID luid{};if(SUCCEEDED(ex->GetAdapterLUID(cp.AdapterOrdinal,&luid)))info.luid=uint64_t(uint32_t(luid.HighPart))<<32|luid.LowPart;ex->Release();}api->Release();}
         IDirect3DSwapChain9* chain=nullptr;if(SUCCEEDED(device->GetSwapChain(0,&chain))&&chain){D3DPRESENT_PARAMETERS pp{};if(SUCCEEDED(chain->GetPresentParameters(&pp))){info.interval=pp.PresentationInterval;if(pp.hDeviceWindow)info.window=pp.hDeviceWindow;}chain->Release();}}
+    performanceAdapter(info);
+}
+void SettingsPanel::performanceAdapter(const NorthlightPerformance::Adapter& info){
     if(s->monitorAdapter.owner==info.owner&&s->monitorAdapter.luid==info.luid&&s->monitorAdapter.vendor==info.vendor&&s->monitorAdapter.device==info.device&&s->monitorAdapter.window==info.window){s->monitorAdapter=info;return;}
     s->hardwareSampler.reset();s->monitorAdapter=info;s->monitorReadAt=0;s->hardware={};s->timing={};
 }
 bool SettingsPanel::hudEnabled()const{return s->monitoringHud;}
+void SettingsPanel::calibrationAvailable(bool available){s->calibrationBackendReady=available;}
 void SettingsPanel::drawHud(float scale){
     const auto* view=ImGui::GetMainViewport();s->scale=scale;
     ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x+12*scale,view->WorkPos.y+12*scale),ImGuiCond_Always);
@@ -2115,9 +2239,14 @@ bool SettingsPanel::draw(float scale){
     st.poll();
     st.compareRequested=false;
     bool open=true;
-    ImGui::SetNextWindowPos(ImVec2(48*scale,96*scale),ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(760*scale,680*scale),ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(560*scale,360*scale),ImVec2(FLT_MAX,FLT_MAX));
+    const auto* view=ImGui::GetMainViewport();
+    const float margin=12*scale;
+    const ImVec2 maximum(std::max(1.f,view->WorkSize.x-2*margin),std::max(1.f,view->WorkSize.y-2*margin));
+    const ImVec2 initial(std::min(760*scale,maximum.x),std::min(680*scale,maximum.y));
+    ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x+std::clamp(view->WorkSize.x-initial.x-margin,0.f,48*scale),
+                                  view->WorkPos.y+std::clamp(view->WorkSize.y-initial.y-margin,0.f,96*scale)),ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(initial,ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(560*scale,maximum.x),std::min(360*scale,maximum.y)),maximum);
     char title[96];std::snprintf(title,sizeof title,"Northlight settings | build %.12s###NorthlightSettings",NORTHLIGHT_SOURCE_ID);
     if(!ImGui::Begin(title,&open,ImGuiWindowFlags_NoCollapse)){
         if(st.comparing){st.comparing=false;st.wantPreview=true;}

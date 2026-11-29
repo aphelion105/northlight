@@ -1,5 +1,6 @@
 #include "shadow_terrain.h"
 #include "point_light_shadow.h"
+#include "point_transmission_gpu.h"
 #include "local_light_selection.h"
 #include <cassert>
 #include <cmath>
@@ -24,6 +25,20 @@ int main(int argc,char** argv){
     unsigned covered=0;for(size_t i=3;i<point.materials[0].rgba.size();i+=4)covered+=point.materials[0].rgba[i]>=128;
     assert(covered==20&&point.materials[0].rgba.size()==256);
     assert(!point.materials[0].pointOnly); // FGS2 is unchanged; routing is an explicit runtime decision.
+    const auto packed=NorthlightPointTransmission::pack(point,{7,11,13});
+    assert(packed.vertexCount==6&&packed.vertices.size()==1024&&packed.masks.size()==1024);
+    assert(packed.masks[0]==255&&std::count(packed.masks.begin()+1,packed.masks.end(),255)==20);
+    for(size_t i=0;i<point.triangles.size();++i){
+        const auto& triangle=point.triangles[i];
+        unsigned corner=0;
+        for(unsigned index:{triangle.v0,triangle.v1,triangle.v2}){
+            const auto& source=point.vertices[index];
+            const auto texel=6*i+2*corner++;
+            const std::array<float,4> position{source.position.x-7,source.position.y-11,source.position.z-13,source.u};
+            const std::array<float,4> layout{source.v,1,8,8};
+            assert(packed.vertices[texel]==position&&packed.vertices[texel+1]==layout);
+        }
+    }
     WorldScene local,terrain;local.materials.emplace_back();
     local.vertices={{{-.3f,-.3f,0},{0,0,1},0,0},{{.3f,-.3f,0},{0,0,1},1,0},{{0,.3f,0},{0,0,1},.5f,1}};
     local.triangles={{0,1,2,0}};

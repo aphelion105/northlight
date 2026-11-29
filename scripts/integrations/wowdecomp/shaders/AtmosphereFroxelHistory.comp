@@ -1,0 +1,83 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D currentVolume;
+layout(set = 0, binding = 1) uniform sampler2D previousVolume;
+layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
+layout(set = 0, binding = 17, rgba16f) uniform writeonly image2D resultVolume;
+
+ivec2 tileOffset(int slice) {
+    return ivec2(slice & 7, slice >> 3);
+}
+
+vec4 currentAt(ivec2 grid, ivec2 cell, int slice) {
+    return texelFetch(currentVolume, tileOffset(clamp(slice, 0, 63)) * grid +
+                      clamp(cell, ivec2(0), grid - 1), 0);
+}
+
+vec4 previousAt(ivec2 grid, vec2 at, int slice) {
+    vec2 halfCell = 0.5 / vec2(grid);
+    return textureLod(previousVolume, (vec2(tileOffset(slice)) +
+        clamp(at, halfCell, 1.0 - halfCell)) / 8.0, 0.0);
+}
+
+float sliceDistance(float slice, float range) {
+    return (range / 262144.0) * slice * slice * slice;
+}
+
+#ifndef ATMOSPHERE_PREFIX
+// The workgroup shares the current XY plane and its one-cell border.
+shared vec4 plane[10][10];
+#endif
+
+void main() {
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 grid = imageSize(resultVolume) / 8;
+#ifdef ATMOSPHERE_PREFIX
+    if (any(greaterThanEqual(cell, grid))) return;
+    float transmission = 1.0;
+    vec3 scattering = vec3(0.0);
+    float range = regs.c[0].x;
+    for (int slice = 0; slice < 64; ++slice) {
+        vec4 medium = currentAt(grid, cell, slice);
+        float span = sliceDistance(float(slice + 1), range) - sliceDistance(float(slice), range);
+        float segment = exp(-medium.a * span);
+        scattering += transmission * (1.0 - segment) * medium.rgb / max(medium.a, 1e-8);
+        transmission *= segment;
+        imageStore(resultVolume, tileOffset(slice) * grid + cell, vec4(scattering, 1.0 - transmission));
+    }
+#else
+    int slice = int(gl_GlobalInvocationID.z);
+    ivec2 local = ivec2(gl_LocalInvocationID.xy) + 1;
+    plane[local.y][local.x] = currentAt(grid, cell, slice);
+    if (local.x == 1) plane[local.y][0] = currentAt(grid, cell - ivec2(1, 0), slice);
+    if (local.x == 8) plane[local.y][9] = currentAt(grid, cell + ivec2(1, 0), slice);
+    if (local.y == 1) plane[0][local.x] = currentAt(grid, cell - ivec2(0, 1), slice);
+    if (local.y == 8) plane[9][local.x] = currentAt(grid, cell + ivec2(0, 1), slice);
+    barrier();
+    if (any(greaterThanEqual(cell, grid))) return;
+    vec4 current = plane[local.y][local.x];
+    vec2 at = (vec2(cell) + 0.5) / vec2(grid);
+    vec3 dir = normalize(vec3((at * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) /
+                              vec2(regs.c[0].w, regs.c[1].w), 1.0));
+    vec3 ray = dir.x * regs.c[0].xyz + dir.y * regs.c[1].xyz + dir.z * regs.c[2].xyz;
+    vec3 relative = regs.c[3].xyz + ray * sliceDistance(float(slice) + 0.5, regs.c[2].w);
+    vec3 view = vec3(dot(relative, regs.c[4].xyz), dot(relative, regs.c[5].xyz), dot(relative, regs.c[6].xyz));
+    vec2 oldUV = vec2(view.x, -view.y) * vec2(regs.c[4].w, regs.c[5].w) / (2.0 * max(view.z, 1e-8)) + 0.5;
+    float oldSlice = 64.0 * pow(max(length(view) / regs.c[3].w, 1e-12), 1.0 / 3.0) - 0.5;
+    if (view.z > 0.0 && all(greaterThanEqual(oldUV, vec2(0))) && all(lessThanEqual(oldUV, vec2(1))) &&
+        oldSlice >= -0.001 && oldSlice <= 63.001) {
+        vec4 left = plane[local.y][local.x - 1], right = plane[local.y][local.x + 1];
+        vec4 up = plane[local.y - 1][local.x], down = plane[local.y + 1][local.x];
+        vec4 near = currentAt(grid, cell, slice - 1), far = currentAt(grid, cell, slice + 1);
+        vec4 lo = min(current, min(min(left, right), min(min(up, down), min(near, far))));
+        vec4 hi = max(current, max(max(left, right), max(max(up, down), max(near, far))));
+        if (any(notEqual(lo, hi))) {
+            oldSlice = clamp(oldSlice, 0.0, 63.0);
+            int lower = int(oldSlice);
+            vec4 history = mix(previousAt(grid, oldUV, lower), previousAt(grid, oldUV, min(63, lower + 1)), fract(oldSlice));
+            current = mix(current, clamp(history, lo, hi), 0.85);
+        }
+    }
+    imageStore(resultVolume, tileOffset(slice) * grid + cell, current);
+#endif
+}

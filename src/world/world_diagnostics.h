@@ -2,13 +2,32 @@
 #include "utf8_path.h"
 #include "diagnostic_files.h"
 #include "diagnostic_readback.h"
+#include "diagnostic_capture_request.h"
 #include <d3d9.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 // Explicit F12 shadow view only. Read actual GPU products without changing the
 // lighting state; errors are diagnostic failures, never renderer-disable events.
 namespace NorthlightWorldDiagnostics {
+inline bool writeShadowProjection(const std::string& path,uint64_t frame,const NorthlightDiagnosticCapture::ShadowProjection& projection){
+    for(const auto& row:projection.rows)
+        for(const float value:row)if(!std::isfinite(value))return false;
+    for(const float value:projection.origin)if(!std::isfinite(value))return false;
+    FILE* file=NorthlightFiles::open(path.c_str(),"wb");if(!file)return false;
+    std::fprintf(file,"{\"renderer_frame\":%llu,\"flip_y\":%s,\"reversed_depth\":%s,\"texel_center_bias\":%.9g,\"origin\":[%.9g,%.9g,%.9g],\"rows\":[",
+        (unsigned long long)frame,projection.flipY?"true":"false",projection.reversedDepth?"true":"false",
+        projection.texelCenterBias,projection.origin[0],projection.origin[1],projection.origin[2]);
+    for(unsigned i=0;i<3;++i){
+        const auto& row=projection.rows[i];
+        std::fprintf(file,"%s[%.9g,%.9g,%.9g,%.9g]",i?",":"",row[0],row[1],row[2],row[3]);
+    }
+    std::fprintf(file,"]}\n");
+    const bool wrote=std::ferror(file)==0;
+    return std::fclose(file)==0&&wrote;
+}
+
 inline std::string directory(const std::string& root){
     const std::string parent=root+"northlight-diagnostics";CreateDirectoryW(std::filesystem::u8path(parent).c_str(),nullptr);
     const std::string prefix=parent+"/session-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount());

@@ -41,6 +41,11 @@ checks2={
  'RawScope brackets its work with invalidate() (entry and exit)':re.search(r'explicit RawScope\(ExtensionDevice& owner[^{]*\{[^}]*owner\.m->invalidate\(DeviceMirror::EpochReset::RawEnter\);\+\+owner\.m->rawDepth',m) is not None and re.search(r'~RawScope\(\)\{[^}]*device->m->invalidate\(DeviceMirror::EpochReset::RawExit\);--device->m->rawDepth',m) is not None,
  'the raw methods are only generated from the MirrorDevice overrides (a new tracked setter gets its raw branch automatically)':'selected = set(re.findall(' in (fp.SCRIPTS/'generate_extension_raw_methods.py').read_text(),
 }
+for texture in ('CreateTexture','CreateVolumeTexture','CreateCubeTexture'):
+    checks2[texture+' uses the private Ex pool adapter even inside raw scopes']=(
+        'return MirrorDevice::'+texture+'(' in rawLines[texture]
+        and 'real->' not in rawLines[texture]
+        and re.search(r'\b'+texture+r'\([^{}]+\{\s*adaptManagedTexturePool\(pool,usage\);',dev) is not None)
 stream=fp.src('command_stream.inl').read_text()
 def caseBlock(name):
     a=stream.find('    case Cmd::Device_'+name+': {',stream.find('inline bool dispatchGenerated'));b=stream.find('\n    case Cmd::',a+10)

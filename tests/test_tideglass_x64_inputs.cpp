@@ -1,9 +1,39 @@
 #include "tideglass_x64_inputs.h"
+#include "tideglass_ripple_clock.h"
+#include "tideglass_reflection_levels.h"
 #include <cassert>
 #include <limits>
 
 int main(){
     using namespace NorthlightTideglassX64;
+    assert(goldenHour(0.f)==0.f&&goldenHour(.5f)==0.f);
+    assert(goldenHour(6.f/24.f)>.9f&&goldenHour(21.f/24.f)>.9f);
+    assert(goldenHour(4.5f/24.f)>0.f&&goldenHour(4.5f/24.f)<.1f);
+
+    RippleClock clock;
+    assert(clock.advance(1000)==0);
+    assert(clock.advance(1008)==0);
+    assert(clock.advance(1017)==1);
+    assert(clock.advance(1017)==0);
+    assert(clock.advance(1034)==1);
+    assert(clock.advance(2050)==4);
+    assert(clock.advance(2051)==0);
+    RippleClock wrap;
+    assert(wrap.advance(UINT32_MAX-9)==0);
+    assert(wrap.advance(8)==1);
+
+    ReflectionLevels levels;
+    levels.add(40.0f,5.0f);
+    levels.add(18.0f,4.0f);
+    levels.add(18.1f,3.0f);
+    levels.add(30.0f,7.0f);
+    levels.add(33.0f,6.0f);
+    levels.add(10.0f,1.0f);
+    levels.add(15.0f,8.0f);
+    levels.add(std::numeric_limits<float>::infinity(),0.0f);
+    assert(levels.count==levels.limit);
+    assert(levels.heights[0]==10.0f&&levels.heights[1]==18.1f&&levels.heights[2]==40.0f&&levels.heights[3]==33.0f);
+
     Inputs inputs;
     inputs.materials[0]={1,WaterHostLiquidMagma,-2};
     inputs.materials[1]={2,WaterHostLiquidSlime,-1};

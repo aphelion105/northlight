@@ -64,6 +64,12 @@ int main(){
             o[i]=albedoT*k[i]+color;}
     };
     const float amb[3]={.05f,.06f,.08f};
+    const float grey[3]={.3f,.3f,.3f}, black[3]={}, white[3]={1,1,1};
+    assert(std::fabs(exposureReference(100,0,grey)-.18f)<1e-6f);
+    assert(std::fabs(exposureReference(0,1,black)-.009f)<1e-6f);
+    assert(std::fabs(exposureReference(0,0,white)-.27f)<1e-6f);
+    assert(exposureReference(50,1,amb)>exposureReference(0,1,amb));
+    assert(exposureReference(50,0,amb)==exposureReference(0,0,amb));
     auto px=[&](float a,float b,float c,float bounce){Px p={{a,b,c},{0,0,0},{.15f,.15f,.15f},{bounce,bounce,bounce},1,{amb[0],amb[1],amb[2]}};return p;};
     // A dark surface: at 100 the ambient part is back at the stock level (albedo x stock ambient), linear in the setting, cool tint undone.
     {const Px dark=px(.06f,.07f,.08f,0);float o[3],half[3];chain(dark,100,1,o);chain(dark,50,1,half);

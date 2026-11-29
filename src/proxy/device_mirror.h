@@ -306,6 +306,15 @@ class MirrorDevice : public ForwardIDirect3DDevice9 {
 protected:
     DeviceMirror* m;
     using Guard=MirrorGuard;
+#ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API
+    bool privateDesktopEx=false;
+    void adaptManagedTexturePool(D3DPOOL& pool,DWORD& usage) const {
+        if(privateDesktopEx&&pool==D3DPOOL_MANAGED){
+            pool=D3DPOOL_DEFAULT;
+            usage|=D3DUSAGE_DYNAMIC;
+        }
+    }
+#endif
     template<class T> static void giveRef(T* p,T** out){if(p)p->AddRef();*out=p;}
     bool accepted(HRESULT hr){++m->mutations;if(FAILED(hr)){m->invalidate(DeviceMirror::EpochReset::FailedCall);return false;}return m->active();}
     HRESULT wrapBlock(HRESULT hr,IDirect3DStateBlock9* block,IDirect3DStateBlock9** out){
@@ -317,7 +326,35 @@ protected:
         return hr;
     }
 public:
-    MirrorDevice(IDirect3DDevice9* device,DeviceMirror* mirror):ForwardIDirect3DDevice9(device),m(mirror){}
+    MirrorDevice(IDirect3DDevice9* device,DeviceMirror* mirror):ForwardIDirect3DDevice9(device),m(mirror){
+#ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API
+        wchar_t fixture[2]={};
+        if(GetEnvironmentVariableW(L"NORTHLIGHT_TEST_PRIVATE_DESKTOP",fixture,2)==1&&fixture[0]==L'1'){
+            IDirect3DDevice9Ex* ex=nullptr;
+            if(SUCCEEDED(real->QueryInterface(__uuidof(IDirect3DDevice9Ex),reinterpret_cast<void**>(&ex)))){
+                privateDesktopEx=true;
+                ex->Release();
+            }
+        }
+#endif
+    }
+#ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API
+    HRESULT STDMETHODCALLTYPE CreateTexture(UINT width,UINT height,UINT levels,DWORD usage,D3DFORMAT format,
+        D3DPOOL pool,IDirect3DTexture9** out,HANDLE* shared) override{
+        adaptManagedTexturePool(pool,usage);
+        return real->CreateTexture(width,height,levels,usage,format,pool,out,shared);
+    }
+    HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT width,UINT height,UINT depth,UINT levels,DWORD usage,
+        D3DFORMAT format,D3DPOOL pool,IDirect3DVolumeTexture9** out,HANDLE* shared) override{
+        adaptManagedTexturePool(pool,usage);
+        return real->CreateVolumeTexture(width,height,depth,levels,usage,format,pool,out,shared);
+    }
+    HRESULT STDMETHODCALLTYPE CreateCubeTexture(UINT size,UINT levels,DWORD usage,D3DFORMAT format,
+        D3DPOOL pool,IDirect3DCubeTexture9** out,HANDLE* shared) override{
+        adaptManagedTexturePool(pool,usage);
+        return real->CreateCubeTexture(size,levels,usage,format,pool,out,shared);
+    }
+#endif
     // Setters: failure invalidates everything; an accepted write outside
     // recording/raw scopes stores its value and becomes known only for a
     // trusted slot (written()). Null resources never write through: backends
@@ -661,7 +698,25 @@ public:
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE ProcessVertices(UINT source,UINT destination,UINT count,IDirect3DVertexBuffer9* buffer,IDirect3DVertexDeclaration9* decl,DWORD flags) override{Guard lock(m->gate);HRESULT hr=real->ProcessVertices(source,destination,count,buffer,decl,flags);m->afterDraw(true,false,DeviceMirror::EpochReset::ProcessVertices);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* params) override{
-        Guard lock(m->gate);m->finishDeferredTargets();DeviceMirror::TargetWrite write(m);m->invalidate(DeviceMirror::EpochReset::DeviceReset);HRESULT hr=real->Reset(params);m->invalidate(DeviceMirror::EpochReset::DeviceReset);if(SUCCEEDED(hr))m->recording=false;return hr;
+        Guard lock(m->gate);
+        m->finishDeferredTargets();
+        DeviceMirror::TargetWrite write(m);
+        m->invalidate(DeviceMirror::EpochReset::DeviceReset);
+        HRESULT hr;
+#ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API
+        IDirect3DDevice9Ex* ex=nullptr;
+        if(privateDesktopEx&&params&&params->Windowed&&
+           SUCCEEDED(real->QueryInterface(__uuidof(IDirect3DDevice9Ex),reinterpret_cast<void**>(&ex)))){
+            // ResetEx clears size and count on return. The game uses the requested window parameters.
+            auto copy=*params;
+            hr=ex->ResetEx(&copy,nullptr);
+            ex->Release();
+        }else
+#endif
+            hr=real->Reset(params);
+        m->invalidate(DeviceMirror::EpochReset::DeviceReset);
+        if(SUCCEEDED(hr))m->recording=false;
+        return hr;
     }
     // A setter may fail after changing state, or normalize its argument.
     // Learn the returned mode only between writes, including raw/state-block writes.

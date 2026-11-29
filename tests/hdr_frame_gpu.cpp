@@ -379,7 +379,7 @@ int main(int argc,char** argv){
     auto* white=legacy(device,false);auto* spot=legacy(device,true);
     NorthlightHdr::Frame frame;NorthlightHdr::Settings settings;settings.autoExposure=false;settings.bloom=0;
     auto prepare=[&](IDirect3DTexture9* input){ok(device->BeginScene());ok(frame.prepareLegacy(device,input,nullptr,nullptr,W,H,0,1,settings));ok(device->EndScene());};
-    auto finish=[&](float dt=1.f/60,bool cut=false){ok(device->BeginScene());ok(frame.finish(device,source,destination,settings,dt,true,cut));ok(device->EndScene());};
+    auto finish=[&](float dt=1.f/60,bool cut=false,bool validWorld=true){ok(device->BeginScene());ok(frame.finish(device,source,destination,settings,dt,validWorld,cut));ok(device->EndScene());};
     auto exposure=[&]{float value[4];sample(device,frame.exposureSurface(),scalar,value);return value[0];};
     prepare(white);unsigned cases=decodeOracle(device)+batchStateOracle(device,source,destination,white)+profileOracle(device,source,destination,white)+filterOracle(device)+uiStateOracle(device,destination,constant)+gradeOracle(device,source,destination,readback,constant,white);
     float actual[4],reference[4];
@@ -396,6 +396,12 @@ int main(int argc,char** argv){
     settings.maxNits=4000;prepare(spot);sample(device,frame.surface(),readback,reference,W/2,H/2);assert(reference[0]==actual[0]);++cases;
     settings.legacyExpansion=0;prepare(spot);sample(device,frame.surface(),readback,actual,W/2,H/2);assert(std::fabs(actual[0]-1)<.001);++cases;
     settings.maxNits=1000;settings.autoExposure=true;
+    const float meteredDark[]={.045f,.045f,.045f,1};
+    fill(device,source,constant,meteredDark);finish(1.f/60,true);
+    assert(frame.hasExposure()&&exposure()>.9f);
+    fill(device,source,constant,grey);finish(1.f/60,false,false);sample(device,destination,readback,actual,W/2,H/2);
+    assert(!frame.hasExposure()&&std::fabs(actual[0]*80-.18f*203)<.15f);
+    finish();assert(frame.hasExposure()&&std::fabs(exposure())<.01f);++cases;
     for(unsigned fps:{2u,30u,60u,144u}){
         frame.invalidateExposure();fill(device,source,constant,grey);finish(1.f/fps,true);assert(std::fabs(exposure())<.01);
         const float dark[]={.09f,.09f,.09f,1};fill(device,source,constant,dark);

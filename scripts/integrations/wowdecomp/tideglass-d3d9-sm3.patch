@@ -1,0 +1,74 @@
+diff --git a/shaders/water_common.hlsli b/shaders/water_common.hlsli
+--- a/shaders/water_common.hlsli
++++ b/shaders/water_common.hlsli
+@@ -1747,10 +1747,10 @@
+ float4 ShipWake(float2 p, float surfaceHeight, float footprint)
+ {
+     float4 wake = 0.0;
+-    [unroll] for (int b = 0; b < 4; ++b)
++    // Keep a single instruction stream for the four ships on Shader Model 3.
++    [loop] for (int b = 0; b < 4; ++b)
+     {
+-        // An empty slot has no hull; a ship that has stopped (speed 0) still has a wake settling behind it. (An if, not
+-        // continue: Microsoft's compiler mishandles continue in this unrolled loop, dropping most of the path's blend.)
++        // An empty slot has no hull. A stopped ship still has a wake settling behind it.
+         // Outside the box its wake can reach, the path (two walks along it) is not looked at.
+         bool inBox = all(p >= cShipBox[b].xy) && all(p <= cShipBox[b].zw);
+         if (cBoatShape[b].z > 0.0 && abs(cBoat[b].z - surfaceHeight) <= kBoatNearSurface && inBox)
+diff --git a/src/host_api.cpp b/src/host_api.cpp
+--- a/src/host_api.cpp
++++ b/src/host_api.cpp
+@@ -55,6 +55,7 @@
+     water::RenderSession session;
+     WaterHostFrame* frame = nullptr;
+     WaterHostFog fog = WaterHostNativeFog;
++    bool environmentSelected = false;
+     float reflectedFogWeight = 0;
+     WaterLampSamples lamps{};
+     WaterSceneryPoseRequests sceneryPoses{};
+@@ -118,6 +119,7 @@
+         Release(context->frame);
+         context->frame = nullptr;
+         context->fog = WaterHostNativeFog;
++        context->environmentSelected = false;
+         context->reflectedFogWeight = 0;
+         context->lamps={};
+         context->slimePending = context->slimeOutdoors = context->outdoorSlimeSeen = context->waterSeen = false;
+@@ -415,6 +417,7 @@
+         if(input&&((!measured&&input->size!=sizeof(*input))||input->source.session!=stamp.session||input->source.generation!=stamp.generation||
+            input->source.frame!=stamp.frame))return 0;
+         if(!context->session.ClearEnvironment(Stamp(stamp)))return 0;
++        context->environmentSelected = true;
+         context->reflectedFogWeight=0;
+         context->lamps={};
+         if(!input)return 1;
+@@ -491,10 +494,11 @@
+         auto input = LiquidInputs(context);
+         const auto& cfg = context->config.Get();
+         if(pass==WaterHostWorldDone&&cfg.traceLiquids){
++            const unsigned environment=cfg.waterAtmosphere ? context->session.EnvironmentFallback() : WaterEnvironmentDisabled;
+             const unsigned state=unsigned(input.cameraInWater)|(unsigned(input.cameraInSlime)<<1)|
+-                (unsigned(context->outdoorSlimeSeen)<<2)|(unsigned(context->waterSeen)<<3);
++                (unsigned(context->outdoorSlimeSeen)<<2)|(unsigned(context->waterSeen)<<3)|(environment<<4);
+             if(state!=context->liquidViewLogged){
+-                WATER_LOG_INFO("host liquid view water=%u slime=%u observed_slime=%u observed_water=%u native=%u camera=%s ocean=%s river=%s textures=%u",state&1,(state>>1)&1,(state>>2)&1,(state>>3)&1,unsigned(input.nativeLiquids.known),LiquidKindName(input.nativeLiquids.camera),LiquidKindName(input.nativeLiquids.water[0]),LiquidKindName(input.nativeLiquids.water[1]),unsigned(input.nativeLiquids.textures.size()));
++                WATER_LOG_INFO("host liquid view water=%u slime=%u observed_slime=%u observed_water=%u native=%u camera=%s ocean=%s river=%s textures=%u environment=%u",state&1,(state>>1)&1,(state>>2)&1,(state>>3)&1,unsigned(input.nativeLiquids.known),LiquidKindName(input.nativeLiquids.camera),LiquidKindName(input.nativeLiquids.water[0]),LiquidKindName(input.nativeLiquids.water[1]),unsigned(input.nativeLiquids.textures.size()),environment);
+                 context->liquidViewLogged=state;
+             }
+         }
+@@ -510,7 +514,14 @@
+         case WaterHostRainRings: result = session.DrawRainRings(d, z, input, cfg); break;
+         case WaterHostPuddles: result = session.Puddles(d, t, z, input, cfg); break;
+         case WaterHostBeforeLiquid: result = session.SnapshotBeforeLiquid(d, t, z, cfg.surface || cfg.slime); break;
+-        case WaterHostCompositeWater: result = session.CompositeWater(d, t, z, input, cfg, shade != 0,
++        case WaterHostCompositeWater:
++            // Material-only mode keeps camera distance fog with the host. A producer that supplied
++            // or cleared an environment keeps its explicit choice.
++            if (shade && t && z && cfg.waterAtmosphere == 2 && !context->environmentSelected &&
++                session.EnvironmentFallback() == WaterEnvironmentNotProvided && input.sceneLightingKnown &&
++                input.skyPaletteKnown && input.mapId >= 0 && !input.cameraInWater && !input.cameraInSlime)
++                session.NativeEnvironment(input, cfg);
++            result = session.CompositeWater(d, t, z, input, cfg, shade != 0,
+             resources->size >= offsetof(WaterHostResources, refractionScene) ? resources->nativeWater : nullptr,
+             resources->size >= offsetof(WaterHostResources, surfaceVisibility) ? resources->refractionScene : nullptr,
+             resources->size == sizeof(*resources) ? resources->surfaceVisibility : nullptr, stencilBit); break;

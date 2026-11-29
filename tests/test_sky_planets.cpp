@@ -18,10 +18,20 @@ int main(){
         }
         std::memcpy(before,vertices,sizeof vertices);
         assert(scale(reinterpret_cast<unsigned char*>(vertices),m.count,sizeof(Vertex),12,factor));
+        const float nativeBone[12]={0,-2,0,12, .75f,0,0,24, 0,0,1.5f,-35};
+        float vulkanBone[12];std::copy_n(nativeBone,12,vulkanBone);
+        scaleBone(vulkanBone,m.anchor,factor);
+        const auto transform=[](const float* row,const float* point){
+            return row[0]*point[0]+row[1]*point[1]+row[2]*point[2]+row[3];
+        };
         for(unsigned i=0;i<m.count;++i){
             const auto& v=vertices[i];const auto& b=before[i];
             assert(!std::memcmp(v.normal,b.normal,12)&&!std::memcmp(v.uv,b.uv,8)&&v.color==b.color);
             for(unsigned c=0;c<3;++c)assert(std::fabs((v.position[c]-m.anchor[c])-(b.position[c]-m.anchor[c])*factor)<.0001f);
+            for(unsigned c=0;c<3;++c){
+                assert(std::fabs(transform(nativeBone+4*c,v.position)-transform(vulkanBone+4*c,b.position))<.0002f);
+                assert(std::fabs(transform(nativeBone+4*c,m.anchor)-transform(vulkanBone+4*c,m.anchor))<.0002f);
+            }
         }
         if(m.count==8){
             ++rings;bool parent=false;

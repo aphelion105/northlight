@@ -11,7 +11,7 @@
   --keep-models leaves an existing model file as it is and writes the same tiles."""
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp; fp.use_source_modules()
-import collections, hashlib, json, math, struct, tempfile, types
+import collections, hashlib, json, math, struct, tempfile, types, zlib
 sys.modules.setdefault('mpq', types.SimpleNamespace(Archive=None))   # archives are never opened here
 import world_scene_builder as wsb
 import instance_maps as im
@@ -26,14 +26,17 @@ def wmo_root(groups):
                      chunk('MOTX', b'wall.blp\0\0\0\0'), chunk('MOMT', struct.pack('<16I', 0, 0, 0, 0, *[0] * 12))])
 
 
-def wmo_group(verts):
+def wmo_group(verts, lighting=b'', exterior=False):
     """One quad (two triangles) over four vertices."""
     n = len(verts)
     sub = b''.join([chunk('MOPY', struct.pack('<4B', 0, 0, 0, 0)), chunk('MOVI', struct.pack('<6H', 0, 1, 2, 2, 1, 3)),
                     chunk('MOVT', struct.pack(f'<{3 * n}f', *[c for v in verts for c in v])),
                     chunk('MONR', struct.pack(f'<{3 * n}f', *[0, 0, 1] * n)), chunk('MOTV', struct.pack(f'<{2 * n}f', *[0, 0] * n)),
                     chunk('MOBA', struct.pack('<6hI3H2B', 0, 0, 0, 0, 0, 0, 0, 6, 0, 3, 0, 0))])
-    header = struct.pack('<2I', 0, 0) + struct.pack('<I6f', 0x2000, 0, 0, 0, 1, 1, 1) + bytes(68 - 36)
+    flags = 0x2000 | (4 if lighting else 0) | (8 if exterior else 0)
+    if lighting:
+        sub += chunk('MOCV', lighting) + chunk('MOCV', bytes(len(lighting)))
+    header = struct.pack('<2I', 0, 0) + struct.pack('<I6f', flags, 0, 0, 0, 1, 1, 1) + bytes(68 - 36)
     return chunk('MVER', struct.pack('<I', 17)) + chunk('MOGP', header + sub)
 
 
@@ -109,6 +112,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert wsb.built_global(out, 'Fake') is True
     one.unlink()
     assert wsb.built_global(out, 'Fake') is False   # a tile of the report is gone
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    out = Path(tmp)
+    indoor = bytes(range(20))
+    records = {**files, 'world\\wmo\\x\\big_000.wmo': wmo_group(LOCAL + [(0., 0., 0.)], indoor),
+               'world\\wmo\\x\\big_001.wmo': wmo_group(LOCAL, bytes(range(16)), exterior=True)}
+    builder = wsb.InstancedBuilder(FakeAssets(records), out)
+    builder.build_global('Fake')
+    model = out / 'models' / (hashlib.sha256(b'FGS3-v1:world\\wmo\\x\\big.wmo').hexdigest() + '.fgs')
+    mesh_bytes = model.read_bytes()
+    assert struct.unpack_from('<I', mesh_bytes, 8)[0] == 8   # The unused indoor vertex was removed.
+    lighting = model.with_suffix('.fgv').read_bytes()
+    assert struct.unpack_from('<4sIII', lighting) == (b'FGV1', 1, 8, zlib.crc32(mesh_bytes[20:20+8*32]))
+    assert lighting[16:] == indoor[:16] + b'\xff' * 16   # Keep only the first stream and neutral light outside.
 
 
 # b) ADT tiles with fully holed terrain.

@@ -35,6 +35,10 @@
 #include "stream_hooks.h"
 #include "settings_service.h"
 #include "settings_overlay.h"
+#include "build_identity.h"
+#ifdef NORTHLIGHT_NATIVE_GX
+#include "vulkan_settings_fields.h"
+#endif
 #include "performance_monitor.h"
 #include "stream_device.h"
 #include "compiled_shaders.h"
@@ -43,6 +47,9 @@
 #include "draw_world_state.h"
 #include "extension_guard.h"
 #include "backend_policy.h"
+#ifdef NORTHLIGHT_NATIVE_GX
+#include "native_client.h"
+#endif
 #include "native_device_caps.h"
 #include "upload_lock.h"
 #include "lock_meter.h"
@@ -93,7 +100,9 @@
 // 0.3.181 (r90): the DLL's one memcmp. This strong definition overrides zig compiler_rt's weak byte
 // loop for every call site in all four TUs (libc++ included) and returns the same value for every
 // input (northlight_mem.h). no_builtin: its body must not turn back into a memcmp call. Not exported.
+#ifndef NORTHLIGHT_NATIVE_GX
 extern "C" __attribute__((no_builtin("memcmp"),no_builtin("bcmp"))) int memcmp(const void* a,const void* b,size_t n){return NorthlightMem::compare(a,b,n);}
+#endif
 
 #ifdef NORTHLIGHT_WATER
 #include "../../tideglass/integrations/northlight/water_bridge.h"
@@ -291,6 +300,13 @@ static void upgradeAutoDepth(IDirect3D9* d3d,UINT adapter,D3DDEVTYPE type,D3DPRE
     if(ok&&pp->EnableAutoDepthStencil&&pp->AutoDepthStencilFormat==D3DFMT_D24X8){pp->AutoDepthStencilFormat=D3DFMT_D24S8;if(!upgradedLogged){upgradedLogged=true;logf("STENCIL depth upgraded D24X8->D24S8 where=%s",where);}}
 }
 #include "device_effect_targets.h"
+#ifdef NORTHLIGHT_NATIVE_GX
+static std::atomic<const void*> d3d9OutlandPlanetOwner{nullptr};
+#endif
+#if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
+static std::atomic<const void*> d3d9TideglassDaylightOwner{nullptr};
+#endif
+
 class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectTargets {
     friend struct PipelineOffTest;
     LONG refs = 1;
@@ -324,9 +340,10 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     std::unique_ptr<NorthlightNativeMoreLightRenderer> nativeMoreLights;
     NorthlightHdr::Presentation hdr;NorthlightHdr::Color hdrColor;
     NorthlightHdr::OutputMonitor hdrMonitor;NorthlightHdr::OutputChain hdrOutput;
+    const bool nativeDepthSampling;
     IDirect3DTexture9* nativeSceneDepth=nullptr;
     IDirect3DPixelShader9* nativeDepthCopy=nullptr;
-    bool nativeHdrPresented=false;
+    bool nativeHdrPresented=false,nativeHdrOccluded=false;
     NorthlightHdr::Frame hdrFrame;NorthlightHdr::Settings hdrFrameSettings;
     bool hdrAtUiBoundary=false,hdrLegacyPrepared=false,hdrSceneReady=false,hdrWorldSeen=false,hdrPresentFallback=false,hdrLegacySynced=false;
     bool hdrSkyValid=false,hdrSkyReplaying=false,hdrSkyRejected=false,hdrSkyEmission=false;
@@ -336,6 +353,8 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     IDirect3DSurface9* hdrLegacyBack=nullptr;IDirect3DSurface9* hdrPresentBack=nullptr;
     std::vector<IDirect3DSurface9*> hdrLegacyExtra;
     bool hdrUiPhase=false;unsigned hdrFailuresLogged=0,hdrLogicalCopies=0;
+    std::string hdrCaptureDirectory;
+    unsigned hdrCaptureFrame=~0u;
     const char* hdrLastBoundary=nullptr;unsigned hdrBoundaryLogs=0,hdrDeferredLogs=0,hdrDeferredFrame=~0u;
     NorthlightStateBlockPool stateBlocks;
     static void mirrorEscape(void* context,const char* reason)noexcept{static_cast<DeviceMirror*>(context)->disable(reason);}
@@ -372,6 +391,9 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
 #ifdef NORTHLIGHT_WATER
     NorthlightWaterBridge cooperativeWater;
     bool cooperativeWaterEnabled=false;
+#ifdef NORTHLIGHT_NATIVE_GX
+    bool tideglassDaylightSetting=false;
+#endif
 #endif
     std::unique_ptr<NorthlightGpuProfile> gpuProfile,gpuSceneProfile;
     std::unique_ptr<NorthlightMaterialProfile> materialProfile;
@@ -660,7 +682,7 @@ private:
         drop(hdrLegacyBack);drop(hdrPresentBack);
         for(auto*& target:hdrLegacyExtra)drop(target);hdrLegacyExtra.clear();
         hdrOutput.reset();
-        nativeHdrPresented=false;
+        nativeHdrPresented=nativeHdrOccluded=false;
     }
     HRESULT hdrBindBack(IDirect3DSurface9* target){
         D3DVIEWPORT9 vp{};RECT scissor{};HRESULT hr=ext->GetViewport(&vp);
@@ -753,6 +775,16 @@ private:
                     desc.Width,desc.Height,"frame-parity-hdr-input");
                 audit.finish(audit.imageSaved("hdr-before-finish",hdrSceneReady?hdrPresentBack:hdrFrame.surface()));
             }
+            if(SUCCEEDED(hr)&&(NorthlightDiagnosticCapture::pending().load(std::memory_order_relaxed)&NorthlightDiagnosticCapture::Hdr)){
+                gpuDiagnosticFrame=true;
+                if(hdrCaptureFrame!=frame){
+                    hdrCaptureDirectory=NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+                    hdrCaptureFrame=frame;
+                }
+                if(!hdrCaptureDirectory.empty())
+                    NorthlightWorldDiagnostics::product(ext,hdrSceneReady?hdrPresentBack:hdrFrame.surface(),hdrCaptureDirectory,
+                        "hdr-before-finish",1,true,desc.Width,desc.Height,D3DFMT_A16B16G16R16F,frame);
+            }
             if(SUCCEEDED(hr))hr=hdrFrame.finish(ext,hdrSceneReady?hdrPresentBack:nullptr,hdrPresentBack,hdrFrameSettings,dt,validWorld,cut,reference,&stateBlocks,aoRaw,aoRawSurface,ao,aoSurface,hdr.logical.SwapEffect==D3DSWAPEFFECT_DISCARD?nullptr:hdrLegacyBack,
                 hdrProfile?+[](void* context,const char* stage){static_cast<NorthlightGpuProfile*>(context)->mark(stage);}:nullptr,hdrProfile);
         }
@@ -769,9 +801,10 @@ private:
         return hr;
     }
     NorthlightHdr::Settings effectiveHdrSettings()const{
-        auto result=hdr.settings;const float peak=hdrMonitor.info.maximum;
-        if(result.autoPeak)result.maxNits=peak>=80&&peak<=10000?peak:1000;
-        result.paperWhite=std::min(result.paperWhite,result.maxNits);result.uiWhite=std::min(result.uiWhite,result.maxNits);return result;
+        auto result=hdr.settings;
+        const auto output=NorthlightHdrSettingsContract::outputNits(result.autoPeak,hdrMonitor.info.maximum,
+            result.maxNits,result.paperWhite,result.uiWhite);
+        result.maxNits=output.peak;result.paperWhite=output.paperWhite;result.uiWhite=output.uiWhite;return result;
     }
     NorthlightProjectedDrawAudit projectedAudit;
     NorthlightEffectCoverage::Capture effectCoverage;bool effectCoverageNative=false,hdrRainDraw=false;
@@ -1180,12 +1213,14 @@ private:
     }
     void captureEffectDiagnostics(){
         using namespace NorthlightDiagnosticCapture;
-        const unsigned scopes=take();const bool fallback=world&&world->needsDiagnosticFallback();
+        const unsigned scopes=take(EffectScopes);const bool fallback=world&&world->needsDiagnosticFallback();
         if(!scopes&&!fallback)return;
         ExtensionDevice::RawScope raw(*ext);
         UINT w=std::max(1u,width),h=std::max(1u,height);
-        IDirect3DSurface9* back=nullptr;D3DSURFACE_DESC desc{};
-        if(SUCCEEDED(ext->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back){if(SUCCEEDED(back->GetDesc(&desc))){w=desc.Width;h=desc.Height;}back->Release();}
+        NorthlightDrawSnapshot::Ref<IDirect3DSurface9> back;D3DSURFACE_DESC desc{};
+        const bool haveBack=SUCCEEDED(ext->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,back.out()))&&
+            back.p&&SUCCEEDED(back->GetDesc(&desc));
+        if(haveBack){w=desc.Width;h=desc.Height;}
         if(fallback&&world->captureSkippedDiagnostic(frame,w,h))gpuDiagnosticFrame=true;
         if(!scopes)return;
         gpuDiagnosticFrame=true;
@@ -1199,14 +1234,22 @@ private:
                 std::fclose(f);
             }
             if(scopes&World){
+                if(!hdr.active&&haveBack&&(desc.Format==D3DFMT_A8R8G8B8||desc.Format==D3DFMT_X8R8G8B8))
+                    NorthlightWorldDiagnostics::product(ext,back.p,directory,"final-sdr",1,true,w,h,desc.Format,frame);
                 auroraDiagnostic.arm(directory);
                 if(world){world->captureProducts(directory,1,frame,w,h,diagnosticWorld);world->requestNormalGpuDiagnosticCapture();}
             }
-            if(scopes&(World|Materials)){
+            if(scopes&(World|Materials|Fog)){
                 NorthlightWorldDiagnostics::textureProduct(ext,scene,directory,"native-scene",1,applied,w,h,sceneFormat,frame);
                 const bool linearCurrent=hdr.active&&hdrSceneReady&&hdrUiPhase;
                 NorthlightWorldDiagnostics::textureProduct(ext,hdrFrame.texture(),directory,"hdr-linear-scene",1,linearCurrent,w,h,D3DFMT_A16B16G16R16F,frame);
                 if(scopes&World)NorthlightWorldDiagnostics::product(ext,hdrFrame.exposureSurface(),directory,"hdr-exposure",1,linearCurrent,1,1,D3DFMT_A16B16G16R16F,frame);
+            }
+            if((scopes&Fog)&&nativeDepthSampling)
+                NorthlightWorldDiagnostics::textureProduct(ext,depthTex,directory,"fog-receiver-depth",1,captured,w,h,D3DFMT_R32F,frame);
+            if((scopes&Fog)&&diagnosticWorld&&water){
+                auto* mask=water->maskTextureForDepth(worldMinDepth,worldMaxDepth);
+                if(mask)NorthlightWorldDiagnostics::textureProduct(ext,mask,directory,"fog-liquid-receiver",1,true,w,h,D3DFMT_G32R32F,frame);
             }
             if((scopes&Fog)&&!(scopes&World)&&world)world->captureProducts(directory,1,frame,w,h,diagnosticWorld,true);
             if(scopes&AO){
@@ -1291,7 +1334,7 @@ private:
         if(autoBump&&target==depthTex&&target)autoBump->beforeSceneDepthWrite(target);
         if (!terrain || !worldDepth || !target || !projectionValid) return false;
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
-        if(hdr.nativeOutput){
+        if(nativeDepthSampling){
             if(!nativeDepthCopy||worldDepthDesc.Format!=NorthlightSceneDepth::Intz)return false;
             const HRESULT hr=NorthlightSceneDepth::sample(ext,stateBlocks,worldDepth,target,nativeDepthCopy);
             return fatal?!error(hr,"native depth snapshot"):SUCCEEDED(hr);
@@ -1631,13 +1674,22 @@ private:
     unsigned nativeShadowSampleFrame=~0u;
     bool nativeShadowStateKnown=false;
     void syncNativeShadowMode(){
-        if(!world||nativeShadowSampleFrame==frame)return;nativeShadowSampleFrame=frame;
-        if(!world->northlightShadowsRequested())return;
+        if(!world||nativeShadowSampleFrame==frame||!world->northlightShadowsRequested())return;
+#ifdef NORTHLIGHT_NATIVE_GX
+        const auto* source=NorthlightNativeClient::currentFrame();
+        if(!source)return;
+        nativeShadowSampleFrame=frame;
+        nativeShadowStateKnown=true;
+        world->setNativeShadowOwnership(source->nativeShadowMapsSuppressed,true);
+        if(sampled()&&diagnostics())logf("NATIVE_SHADOW_PROVIDER frame=%u northlightRequested=1 owned=%u source=engine",frame,unsigned(source->nativeShadowMapsSuppressed));
+#else
+        nativeShadowSampleFrame=frame;
         const auto state=NorthlightNativeShadowControl::sampleRendererFrame(NorthlightStream::activeSnapshot,NorthlightStream::streamActive.load(std::memory_order_relaxed));
         nativeShadowStateKnown=NorthlightNativeShadowControl::verified()&&state.readable;
         const bool owned=nativeShadowStateKnown&&state.runtime==0;
         world->setNativeShadowOwnership(owned,nativeShadowStateKnown);
         if(sampled()&&diagnostics())logf("NATIVE_SHADOW_PROVIDER frame=%u northlightRequested=%u verified=%u runtime=%u configured=%u pending=%u owned=%u codeVerified=%u frameReadable=%u source=frame-memory",frame,unsigned(world->northlightShadowsRequested()),unsigned(nativeShadowStateKnown),state.runtime,state.configured,state.pending,unsigned(owned),unsigned(NorthlightNativeShadowControl::verified()),unsigned(state.readable));
+#endif
     }
     void planTerrainShadowSwap(IDirect3DVertexShader9* vs){
         if(!drawGates.terrainShadow)return; /* 0.3.187: implied by the line below at every draw of this frame */
@@ -2020,7 +2072,24 @@ private:
     bool celestialEnabled()const{return enabled&&!failed&&world&&world->surfaceSettings().celestialEffects;}
     void refreshPipeline(){
         const bool wasEnabled=enabled;
-        enabled=(!hdr.nativeOutput||nativeSceneDepth)&&!extensionFault&&masterEnabled&&(!world||world->effectsEnabled());
+        enabled=(!nativeDepthSampling||nativeSceneDepth)&&!extensionFault&&masterEnabled&&(!world||world->effectsEnabled());
+#ifdef NORTHLIGHT_NATIVE_GX
+        const bool planetScale=celestialEnabled()&&debugMode==0&&worldDebug==0&&
+            NorthlightQuality::foreverCelestial(world->surfaceSettings());
+        const void* planetOwner=d3d9OutlandPlanetOwner.load(std::memory_order_relaxed);
+        if(planetScale&&!planetOwner)
+            d3d9OutlandPlanetOwner.compare_exchange_strong(planetOwner,this,std::memory_order_relaxed);
+        else if(!planetScale&&planetOwner==this)
+            d3d9OutlandPlanetOwner.compare_exchange_strong(planetOwner,nullptr,std::memory_order_relaxed);
+#endif
+#if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
+        const bool daylight=cooperativeWaterEnabled&&tideglassDaylightSetting&&enabled&&!failed&&debugMode==0&&worldDebug==0;
+        const void* owner=d3d9TideglassDaylightOwner.load(std::memory_order_relaxed);
+        if(daylight&&!owner)
+            d3d9TideglassDaylightOwner.compare_exchange_strong(owner,this,std::memory_order_relaxed);
+        else if(!daylight&&owner==this)
+            d3d9TideglassDaylightOwner.compare_exchange_strong(owner,nullptr,std::memory_order_relaxed);
+#endif
         if(wasEnabled&&!enabled)boundQpc=gpuBudgetQpc=cpuBudgetQpc=cpuEffectsQpc=0;
         if(!wasEnabled&&enabled&&memoryDiagnostics){NorthlightMemoryDiagnostics::Sample stale;memoryDiagnostics->take(stale);memoryDiagnostics->request();}
         if(world)world->setPipelineEnabled(enabled&&!failed);
@@ -2444,6 +2513,7 @@ private:
         return submit();
     }
     NorthlightSkyPlanet::Draw skyPlanet;
+#ifndef NORTHLIGHT_NATIVE_GX
     void prepareSkyPlanet(){
         if(!world||!world->surfaceSettings().celestialStyle)return;
         char map[64]{};float camera[3]{};
@@ -2451,6 +2521,7 @@ private:
         ExtensionDevice::RawScope raw(*ext);
         skyPlanet.prepare(ext,spellArgs,NorthlightForeverSky::planetScale());
     }
+#endif
     template<class Draw> HRESULT skyPlanetNativeDraw(Draw draw){
         if(!skyPlanet.ready())return draw();
         ExtensionDevice::RawScope raw(*ext);return skyPlanet.submit(ext,draw);
@@ -3289,12 +3360,32 @@ public:
 #if defined(NORTHLIGHT_WATER) && defined(_WIN64)
     void captureTideglass64(NorthlightTideglassX64::Inputs& inputs){
         if(!cooperativeWaterEnabled)return;
+#ifdef NORTHLIGHT_NATIVE_GX
+        const auto* frame=NorthlightNativeClient::currentFrame();
+        if(!frame)return;
+        inputs.mapId=frame->mapId;
+        inputs.zoneId=frame->zoneId;
+        inputs.modelMilliseconds=frame->modelMilliseconds;
+        inputs.skyPaletteKnown=frame->skyPaletteKnown;
+        if(inputs.skyPaletteKnown)std::copy_n(frame->skyPalette,6,inputs.skyPalette);
+        if(std::isfinite(frame->liquidDepth)&&frame->liquidDepth>0&&frame->liquidDepth<=1024.f)
+            inputs.camera=NorthlightTideglassX64::liquidKind(frame->liquidBank);
+        inputs.cameraId=frame->liquidId;
+        inputs.depth=frame->liquidDepth;
+        NorthlightNativeClient::Ship ships[16];
+        const unsigned count=NorthlightNativeClient::copyShips(ships,unsigned(std::size(ships)));
+        for(unsigned i=0;i<count;++i){
+            const auto& ship=ships[i];
+            inputs.ships[inputs.shipCount++]={ship.identity,{ship.position[0],ship.position[1],ship.position[2]},ship.speed};
+        }
+#else
         NorthlightTideglassX64::capture(inputs,[&](std::uintptr_t value){
             if(!value)return std::uintptr_t(0);
             const auto inner=reinterpret_cast<std::uintptr_t>(
                 NorthlightStream::innerOfActive(reinterpret_cast<const void*>(value)));
             return mirrorResources.rawOf(inner,!mirrorState.enabled);
         });
+#endif
     }
     std::shared_ptr<const NorthlightTideglassX64::Inputs> captureTideglass64(){
         if(!cooperativeWaterEnabled)return {};
@@ -3478,7 +3569,10 @@ public:
         if(!primary){if(status!=D3D_OK)NorthlightWindowHook::invalidate(ext);return;}
         NorthlightWindowHook::presented(ext,window?window:sizeGuardWindow,sizeGuardWidth,sizeGuardHeight,sizeGuardWindowed,status);
     }
-    Device(IDirect3DDevice9* d,IDirect3D9* p,const NorthlightHdr::Presentation& presentation):GuardedMirrorDevice(d,&mirrorState),parent(p),mirrorResources(this,mirrorState.gate,&mirrorEscape,&mirrorState,d),ownedExtension{new ExtensionDevice(d,&mirrorState)},ext(ownedExtension.p),hdr(presentation),stateBlocks(ext) {
+    Device(IDirect3DDevice9* d,IDirect3D9* p,const NorthlightHdr::Presentation& presentation)
+        :Device(d,p,presentation,presentation.nativeOutput) {}
+
+    Device(IDirect3DDevice9* d,IDirect3D9* p,const NorthlightHdr::Presentation& presentation,bool directDepth):GuardedMirrorDevice(d,&mirrorState),parent(p),mirrorResources(this,mirrorState.gate,&mirrorEscape,&mirrorState,d),ownedExtension{new ExtensionDevice(d,&mirrorState)},ext(ownedExtension.p),hdr(presentation),nativeDepthSampling(directDepth),stateBlocks(ext) {
 #ifndef NORTHLIGHT_REPLAY_STAND
         nativeCaptureDiagnostic=NorthlightNativeCapture::Session::requested();
 #endif
@@ -3497,8 +3591,17 @@ public:
             logf("TIDEGLASS cooperative integration active.");
 #endif
         try{
-            settingsService=NorthlightSettings::acquire(std::filesystem::path(rootPath),waterAtStartup,NorthlightNativeViewDistance::available());
+            settingsService=NorthlightSettings::acquire(std::filesystem::path(rootPath),waterAtStartup,
+#ifdef NORTHLIGHT_NATIVE_GX
+                true,
+#else
+                false,
+#endif
+                NorthlightNativeViewDistance::available());
             NorthlightNativeViewDistance::request(settingsService->extendedDrawDistance());
+#if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
+            tideglassDaylightSetting=settingsService->tideglassDaylight();
+#endif
             settingsRevision=settingsService->revision();if(!settingsRecovery.empty())logf("SETTINGS startup recovery incomplete: %s",settingsRecovery.c_str());
         }
         catch(const std::exception& e){logf("SETTINGS unavailable: %s",e.what());}
@@ -3648,7 +3751,15 @@ public:
         memmap("create");
     }
     ~Device() {
+#ifdef NORTHLIGHT_NATIVE_GX
+        const void* planetOwner=this;
+        d3d9OutlandPlanetOwner.compare_exchange_strong(planetOwner,nullptr,std::memory_order_relaxed);
+#endif
 #ifdef NORTHLIGHT_WATER
+#ifdef NORTHLIGHT_NATIVE_GX
+        const void* owner=this;
+        d3d9TideglassDaylightOwner.compare_exchange_strong(owner,nullptr,std::memory_order_relaxed);
+#endif
         cooperativeWater.Shutdown();
         releaseTideglassTargets();
 #endif
@@ -3677,7 +3788,7 @@ public:
             status.display=display.name;status.profile=display.profile;status.detectedPeak=display.maximum;status.effectivePeak=effective.maxNits;status.paperWhite=effective.paperWhite;status.uiWhite=effective.uiWhite;
             status.payloadBytes=hdrFrame.payloadBytes()+hdrColor.payloadBytes();
             D3DSURFACE_DESC desc{};if(hdrPresentBack&&SUCCEEDED(hdrPresentBack->GetDesc(&desc)))status.payloadBytes+=std::uint64_t(desc.Width)*desc.Height*8*std::max(1u,unsigned(desc.MultiSampleType))*std::max(1u,hdr.logical.BackBufferCount);
-            status.peakSource=!hdr.settings.autoPeak?"Manual":display.maximum>=80&&display.maximum<=10000?"Windows calibration / display metadata":"Fallback";
+            status.peakSource=!hdr.settings.autoPeak?"Manual":NorthlightHdrSettingsContract::validDisplayPeak(display.maximum)?"Windows calibration / display metadata":"Fallback";
             settingsService->setHdrStatus(std::move(status));}
         if(!writeLog)return;
         logf("HDR experimental requested=%u active=%u stream=%u windowed=%u status=0x%08lx reason=%s mode=scRGB source=linear-northlight+legacy lifecycle=%s",unsigned(hdr.settings.requested),unsigned(hdr.active),unsigned(hdr.stream),unsigned(hdr.logical.Windowed),(unsigned long)hdr.lastStatus,hdr.reason,hdr.nativeOutput?"native-dxgi":"additional");
@@ -3694,7 +3805,7 @@ public:
     }
     void initNativeDepth(){
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
-        if(!hdr.nativeOutput||hdr.logical.MultiSampleType!=D3DMULTISAMPLE_NONE||!hdr.logical.EnableAutoDepthStencil)return;
+        if(!nativeDepthSampling||hdr.logical.MultiSampleType!=D3DMULTISAMPLE_NONE||!hdr.logical.EnableAutoDepthStencil)return;
         HRESULT hr=ext->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrCopy),&nativeDepthCopy);
         if(SUCCEEDED(hr))hr=NorthlightSceneDepth::bindSampleableDepth(ext,&nativeSceneDepth);
         if(FAILED(hr))drop(nativeDepthCopy);
@@ -3745,6 +3856,10 @@ public:
         if(hdr.nativeOutput&&*result==S_OK&&!nativeHdrPresented){
             nativeHdrPresented=true;
             logf("HDR native DXGI Present frame=%u format=R16G16B16A16_FLOAT color=scRGB transfer=%s",frame,hdrOutput.nativeTransfer());
+        }
+        if(hdr.nativeOutput&&*result==DXGI_STATUS_OCCLUDED&&!nativeHdrOccluded){
+            nativeHdrOccluded=true;
+            logf("HDR native DXGI Occluded frame=%u format=R16G16B16A16_FLOAT color=scRGB transfer=%s",frame,hdrOutput.nativeTransfer());
         }
         return true;
     }
@@ -3878,6 +3993,8 @@ public:
         struct InvalidateOnReturn {DeviceMirror& state;~InvalidateOnReturn(){state.invalidate();}} invalidate{mirrorState};
         if(extensionFault){clearFrame();drawOverlay(implicitChain);return;}
         const unsigned finishedFrame=frame;const bool effectsApplied=applied,worldSeen=terrain;
+        using namespace NorthlightDiagnosticCapture;
+        const bool hdrCapture=implicitChain&&(pending().load(std::memory_order_relaxed)&Hdr)&&take(Hdr);
         const bool parityPending=implicitChain&&frameParity.pending();
         const bool paritySingleSample=worldDepthDescKnown&&worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE;
         const bool parityDepthReadable=depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('I','N','T','Z'))||
@@ -3888,6 +4005,7 @@ public:
         D3DSURFACE_DESC parityDepth{};
         const bool parity=parityPending&&frameParity.select(finishedFrame,parityReady);
         if(parity){parityDepth=worldDepthDesc;gpuDiagnosticFrame=true;}
+        if(hdrCapture)gpuDiagnosticFrame=true;
         if(parity&&parityReady){
             ExtensionDevice::RawScope raw(*ext);
             world->captureProducts(frameParity.outputDirectory(),finishedFrame,finishedFrame,parityDepth.Width,parityDepth.Height,true,false,paritySingleSample);
@@ -3899,6 +4017,23 @@ public:
         monitorPrimary=implicitChain;extensionWork("frame finish",[&]{finishFrameImpl();});
         if(hdr.active&&!hdrUiPhase)extensionWork("HDR frame finish",[&]{if(SUCCEEDED(hdrBegin(true)))hdrBoundaryLog("present",finishedFrame,effectsApplied,worldSeen);});
         drawOverlay(implicitChain);
+        if(hdrCapture)extensionWork("HDR diagnostic capture",[&]{
+            ExtensionDevice::RawScope raw(*ext);
+            D3DSURFACE_DESC target{};
+            if(!hdr.active||!hdrUiPhase||!hdrPresentBack||FAILED(hdrPresentBack->GetDesc(&target))){
+                logf("HDR_PRESENT_CAPTURE frame=%u saved=0 reason=hdr-unavailable",finishedFrame);
+                return;
+            }
+            const auto directory=hdrCaptureFrame==finishedFrame&&!hdrCaptureDirectory.empty()?hdrCaptureDirectory:
+                NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+            if(directory.empty())return;
+            const auto save=[&](IDirect3DSurface9* surface,const char* name){
+                return NorthlightWorldDiagnostics::product(ext,surface,directory,name,1,true,target.Width,target.Height,target.Format,finishedFrame);
+            };
+            const bool linear=save(hdrFrame.surface(),"hdr-linear-input");
+            const bool present=save(hdrPresentBack,"hdr-present");
+            logf("HDR_PRESENT_CAPTURE frame=%u saved=%u directory=%s",finishedFrame,unsigned(linear&&present),directory.c_str());
+        });
         if(implicitChain&&qaScene)recordQaScene(finishedFrame);
         if(parity){
             ExtensionDevice::RawScope raw(*ext);
@@ -3925,7 +4060,14 @@ public:
         weatherSample.kind=weatherSample.draws?weatherDetect.hotKind:W::Kind::None;
         { // the game's own weather state is the primary source when its proofs and reads succeed; the detector is the fallback and the cross-check
             const bool memoryWanted=NorthlightWeatherMemory::enabled()&&(!world||world->weatherMemorySetting()); /* WeatherMemory=0: no proofs and no reads at all */
+#ifdef NORTHLIGHT_NATIVE_GX
+            const auto* frame=memoryWanted?NorthlightNativeClient::currentFrame():nullptr;
+            const NorthlightWeatherMemory::Reading memory=frame?NorthlightWeatherMemory::Reading{
+                true,W::nativeKind(frame->weatherType),frame->weatherIntensity,W::nativeIntensity(frame->weatherIntensity)}:
+                NorthlightWeatherMemory::Reading{};
+#else
             const NorthlightWeatherMemory::Reading memory=memoryWanted?weatherMemory.frame(NorthlightWorldContext::readSelf):NorthlightWeatherMemory::Reading{};
+#endif
             const bool memoryCounts=NorthlightWeatherMemory::counts(memoryWanted,memory.valid);skyBandSeen=false;
             weatherSample.memory=memoryCounts;weatherSample.memoryKind=memory.kind;weatherSample.memoryIntensity=memory.intensity;
             if(memoryWanted&&int(memory.valid)!=weatherMemoryState){weatherMemoryState=int(memory.valid);logf("WEATHER memory %s (proofs=%d reads=%u failures=%u kind=%s storm=%.3f intensity=%.3f)",memory.valid?"valid":"invalid, texture detector in use",int(weatherMemory.proofsOk()),weatherMemory.reads,weatherMemory.failures,W::kindName(memory.kind),memory.stormIntensity,memory.intensity);}
@@ -4237,6 +4379,9 @@ public:
             hdr.settings.apply(update->runtime->hdr);
             if(nativeMoreLights)nativeMoreLights->limits(update->runtime->nativeLightLimits[0],update->runtime->nativeLightLimits[1]);
             NorthlightNativeViewDistance::request(update->runtime->extendedDrawDistance);
+#if defined(NORTHLIGHT_NATIVE_GX) && defined(NORTHLIGHT_WATER)
+            tideglassDaylightSetting=update->runtime->tideglassDaylight;
+#endif
             reportHdrStatus();
             settingsRevision=update->revision;settingsService->acknowledge(*update);
             logf("SETTINGS frame %s revision=%s (creation-time changes require restart)",update->preview?"preview":"saved",settingsRevision.c_str());
@@ -4407,6 +4552,9 @@ public:
         HRESULT hr;if(!presentHdr(src,dst,wnd,dirty,0,&hr))hr=ext->Present(src,dst,wnd,dirty);
         windowPresented(wnd,hr,true);
         if(limitGpuLatency)markFrameGpu();ticks.present();presented(ticks);
+#ifdef NORTHLIGHT_NATIVE_GX
+        NorthlightNativeClient::publishFrame(nullptr);
+#endif
         return hr;
     }
     // After the real Present, under the gate. Arithmetic only; windows are logged by finishFrame.
@@ -4760,11 +4908,27 @@ static void presentedDeviceFrame(IDirect3DDevice9* owner,const PresentTicks& tic
 static void windowPresentedDeviceFrame(IDirect3DDevice9* owner,HWND window,HRESULT status,bool primary){static_cast<Device*>(owner)->windowPresented(window,status,primary);}
 static bool hdrPresentDeviceFrame(IDirect3DDevice9* owner,const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty,DWORD flags,HRESULT* result){return static_cast<Device*>(owner)->presentHdr(src,dst,window,dirty,flags,result);}
 
-static const char* tclCallerModule(void* address);
+static const char* tclCallerModule(void* address){
+    static thread_local char text[300];
+    HMODULE module=nullptr;
+    if(!address||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                    static_cast<LPCWSTR>(address),&module)){
+        std::snprintf(text,sizeof text,"(no module)+0x%llx",(unsigned long long)reinterpret_cast<std::uintptr_t>(address));
+        return text;
+    }
+    wchar_t path[MAX_PATH]={};
+    const DWORD length=GetModuleFileNameW(module,path,MAX_PATH);
+    const wchar_t* base=path;
+    for(const wchar_t* c=path;*c;++c)if(*c==L'\\'||*c==L'/')base=c+1;
+    std::snprintf(text,sizeof text,"%ls+0x%llx",length?base:L"(unknown)",
+                  (unsigned long long)(reinterpret_cast<std::uintptr_t>(address)-reinterpret_cast<std::uintptr_t>(module)));
+    return text;
+}
 class Factory final : public ForwardIDirect3D9 {
     LONG refs=1;
+    const bool embedded;
 public:
-    explicit Factory(IDirect3D9* p):ForwardIDirect3D9(p){}
+    explicit Factory(IDirect3D9* p,bool sourceLinked=false):ForwardIDirect3D9(p),embedded(sourceLinked){}
     ~Factory(){real->Release();}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
         if(!out)return E_POINTER;
@@ -4863,12 +5027,18 @@ public:
         presentation.nativeOutput=presentation.settings.requested&&selectedBackend==NorthlightBackend::Kind::Native&&
             pp&&pp->Windowed&&pp->MultiSampleType==D3DMULTISAMPLE_NONE;
 #endif
+        bool directDepth=presentation.nativeOutput;
         if(selectedBackend!=NorthlightBackend::Kind::Legacy){
             D3DADAPTER_IDENTIFIER9 id={};
             real->GetAdapterIdentifier(adapter,0,&id);
             const auto caps=NorthlightBackend::queryNativeDeviceCaps(real,adapter,type);
             logf("Backend capabilities: adapter=%u GPU=%s vendor=%04lx device=%04lx INTZ=%d RESZ=%d floatRT=%d SM3=%d MSAA=%u",adapter,id.Description,id.VendorId,id.DeviceId,caps.intz,caps.resz,caps.floatRT,caps.sm3,pp?unsigned(pp->MultiSampleType):0);
-            if(!caps.supported()&&!(presentation.nativeOutput&&caps.floatRT&&caps.sm3)){
+            // The embedded client can sample its single-sample INTZ depth in SDR too.
+            const bool embeddedIntz=embedded&&selectedBackend==NorthlightBackend::Kind::Native&&
+                sizeof(void*)==8&&caps.intz&&!caps.resz&&pp&&pp->EnableAutoDepthStencil&&
+                pp->MultiSampleType==D3DMULTISAMPLE_NONE;
+            directDepth=directDepth||embeddedIntz;
+            if(!caps.supported()&&!(directDepth&&caps.floatRT&&caps.sm3)){
 #ifdef _WIN64
                 const HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out);
                 logf("X64 D3D9 passthrough: required effect capabilities unavailable, CreateDevice HRESULT=0x%08lx",(unsigned long)hr);
@@ -4954,7 +5124,7 @@ public:
         } streamSetup(stream&&SUCCEEDED(hr)&&out&&*out);
         if(SUCCEEDED(hr)&&out&&*out){
             try{
-                auto* device=new Device(*out,this,presentation);
+                auto* device=new Device(*out,this,presentation,directDepth);
                 *out=device;
                 hr=device->warmPointPipelinesAtDeviceInit();
                 if(SUCCEEDED(hr))hr=device->initHdrTargets();
@@ -4993,6 +5163,605 @@ public:
     }
 };
 
+#ifdef NORTHLIGHT_EXTERNAL_ASSETS
+static bool rendererAssetsReady(){
+    static const bool resources=[](){
+        std::string error;
+        const bool loaded=NorthlightAssets::initialize(std::filesystem::path(rootPath)/L"northlight-assets.bin",error);
+        logf("RESOURCES %s loaded=%u %s",NorthlightAssets::identity(),unsigned(loaded),error.c_str());
+        if(!loaded)logf("Northlight effects disabled: reinstall the matching northlight-assets.bin; native rendering retained");
+        return loaded;
+    }();
+    return resources;
+}
+#endif
+
+#ifdef NORTHLIGHT_NATIVE_GX
+namespace NorthlightNativeClient {
+bool d3d9OutlandPlanetScale() noexcept{
+    return d3d9OutlandPlanetOwner.load(std::memory_order_relaxed)!=nullptr;
+}
+
+bool isAuthoredSkyboxMaterial(const char* texture,unsigned triangles) noexcept {
+    using namespace NorthlightSkyComposition;
+    return texture&&nativeMaterialRole(texture,triangles)==Role::Native;
+}
+
+bool scaleOutlandPlanetBone(const float positions[8][3],unsigned count,float rows[12],const char* d3d9Model) noexcept {
+    const auto* planet=NorthlightSkyPlanet::mesh(positions,count);
+    if(!planet)return false;
+    NorthlightSkyPlanet::scaleBone(rows,planet->anchor,NorthlightForeverSky::planetScale());
+    if(d3d9Model&&(NorthlightDiagnosticCapture::pending().load(std::memory_order_relaxed)&NorthlightDiagnosticCapture::World))
+        logf("Northlight Outland planet model=%s vertices=%u indices=%u",d3d9Model,count,count*3/2);
+    return true;
+}
+
+bool vulkanModelReceiverShader(const std::uint8_t* bytecode, unsigned bytes, bool unlit) noexcept {
+    if (!bytecode || !bytes || bytes % sizeof(std::uint32_t)) return false;
+    try {
+        std::vector<std::uint32_t> words(bytes / sizeof(std::uint32_t));
+        std::memcpy(words.data(), bytecode, bytes);
+        return unlit ? NorthlightUnlitReceiver::shader(words.data(), words.size(), true) :
+            NorthlightUnlitReceiver::nativeLightingShader(words.data(), words.size(), true);
+    } catch (...) {
+        return false;
+    }
+}
+
+bool vulkanEmissionShader(const std::uint8_t* vertex, unsigned vertexBytes, const std::uint8_t* pixel,
+                          unsigned pixelBytes, VulkanEmissionShader& out) noexcept {
+    out = {};
+    if (!vertex || !pixel || !vertexBytes || !pixelBytes || vertexBytes % 4 || pixelBytes % 4 ||
+        vertexBytes > 262144 || pixelBytes > 16384) return false;
+    std::uint64_t hash = 14695981039346656037ull;
+    for (unsigned i = 0; i < vertexBytes; ++i) hash = (hash ^ vertex[i]) * 1099511628211ull;
+    if (m2ShaderFamily(hash) != NorthlightM2Family::kModel ||
+        !vulkanModelReceiverShader(vertex, vertexBytes, true)) return false;
+    try {
+        std::vector<std::uint32_t> words(pixelBytes / 4);
+        std::memcpy(words.data(), pixel, pixelBytes);
+        NorthlightParticleLightProof::Pixel material;
+        if (!NorthlightParticleLightProof::compilePixel(words.data(), words.size(), material)) return false;
+        out = {material.rgbScale, material.alphaScale, {material.sampler, material.secondSampler},
+               {material.uv, material.secondUv}, material.samples, material.textureAlpha, material.secondRGB,
+               material.secondRGBAlpha, material.secondAlpha};
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+int vulkanModelRoomLevel(const float* bank, const float* ambient, const float* direct) noexcept {
+    return NorthlightUnlitReceiver::lightingOverride(bank, ambient, direct, true) ?
+        static_cast<int>(NorthlightUnlitReceiver::roomAmbientLevel(bank)) : -1;
+}
+
+VulkanRoomGI vulkanRoomGI() noexcept {
+    VulkanRoomGI result{};
+    static_assert(sizeof result.ambientShare == sizeof NorthlightUnlitReceiver::RoomAmbientShare);
+    std::memcpy(result.ambientShare, NorthlightUnlitReceiver::RoomAmbientShare, sizeof result.ambientShare);
+    return result;
+}
+
+namespace {
+thread_local Frame liveFrame;
+thread_local bool frameReady=false;
+thread_local NorthlightCelestial::Snapshot liveCelestial;
+thread_local bool celestialReady=false;
+thread_local unsigned drawLiquidId=0;
+thread_local int drawBank=-1;
+struct RecentShip {Ship ship;ULONGLONG tick;};
+thread_local std::array<RecentShip,16> recentShips{};
+struct VulkanSettingsSession {
+    std::shared_ptr<NorthlightSettings::Service> service;
+    std::unique_ptr<NorthlightOverlay::Overlay> overlay;
+    std::unique_ptr<NorthlightHdr::OutputMonitor> monitor;
+    std::string revision;
+    float white=-1.0f;
+    float peak=-1.0f;
+    ULONGLONG nextDisplayCheck=0;
+    bool statusDirty=true;
+    bool initialized=false;
+    bool masterEnabled=true;
+    bool masterKeyHeld=false;
+    bool debugKeyHeld=false;
+    bool inspectionDrawn=false;
+    NorthlightEffectSwitches::WorldView worldView=NorthlightEffectSwitches::SceneView;
+    NorthlightEffectSwitches::Hotkeys effectKeys;
+    bool diagnostics=false;
+    bool profile=false;
+    bool memMap=false;
+    std::uint64_t presentSerial=0;
+    std::uint64_t profileSerial=0;
+    std::uint64_t nextMemMap=0;
+    std::unique_ptr<NorthlightMemoryDiagnostics::Sampler> memMapWorker;
+};
+VulkanSettingsSession vulkanSettings;
+bool vulkanTideglassFineHighlights = false;
+bool vulkanTideglassExtendedConfig = false;
+std::future<void> vulkanDiagnosticWriter;
+
+void configureVulkanDebug(const NorthlightQuality::Settings& quality){
+    auto& session=vulkanSettings;
+    const bool diagnostic=quality.diagnostics!=0;
+    const bool profile=NorthlightQuality::renderProfile(quality);
+    const bool memMap=quality.memMap!=0;
+    if(session.diagnostics!=diagnostic||session.profile!=profile||session.memMap!=memMap)
+        logf("VULKAN_DIAGNOSTICS logging=%d renderProfile=%d memMap=%d",diagnostic,profile,memMap);
+    if(session.profile!=profile)session.profileSerial=0;
+    if(session.memMap!=memMap)session.nextMemMap=0;
+    session.diagnostics=diagnostic;
+    session.profile=profile;
+    session.memMap=memMap;
+}
+
+void sampleVulkanAddressSpace(VulkanSettingsSession& session,unsigned width,unsigned height) noexcept{
+    if(!session.memMap)return;
+    const auto now=GetTickCount64();
+    if(now<session.nextMemMap)return;
+    session.nextMemMap=now+600000;
+    try{
+        if(!session.memMapWorker){
+            auto worker=std::make_unique<NorthlightMemoryDiagnostics::Sampler>(nullptr);
+            worker->setJob(&memmapJob);
+            session.memMapWorker=std::move(worker);
+        }
+        NorthlightMemMap::Job job{};
+        std::snprintf(job.label,sizeof job.label,"backend=Vulkan point=%s present=%llu",
+            session.presentSerial==1?"first-present":"periodic",(unsigned long long)session.presentSerial);
+        std::snprintf(job.tally,sizeof job.tally,"sceneWidth=%u sceneHeight=%u",width,height);
+        job.requestTick=static_cast<std::uint32_t>(now);
+        session.memMapWorker->requestJob(&job,sizeof job);
+    }catch(...){logf("VULKAN_MEMMAP could not queue address-space snapshot");}
+}
+
+}
+
+IDirect3D9* attachD3D9(IDirect3D9* raw, unsigned sdk, void* d3d9){
+    if(!raw)return nullptr;
+    selfModule=GetModuleHandleW(nullptr);
+    ensureRootPath();
+    selectedBackend=NorthlightBackend::Kind::Native;
+    if(!rendererAssetsReady())return raw;
+    const bool hdr=NorthlightHdr::Settings::load(rootPath).requested;
+    wchar_t privateDesktop[2]={};
+    IDirect3D9Ex* ex=nullptr;
+    if(GetEnvironmentVariableW(L"NORTHLIGHT_TEST_PRIVATE_DESKTOP",privateDesktop,2)==1&&privateDesktop[0]==L'1'){
+        const auto module=static_cast<HMODULE>(d3d9);
+        if(hdr){
+            using CreateEx=HRESULT(WINAPI*)(UINT,NorthlightHdr::On12Override*,UINT,IDirect3D9Ex**);
+            const auto create=reinterpret_cast<CreateEx>(GetProcAddress(module,"Direct3DCreate9On12Ex"));
+            NorthlightHdr::On12Override options{};
+            options.enable=TRUE;
+            if(create)create(sdk,&options,1,&ex);
+        }else{
+            using CreateEx=HRESULT(WINAPI*)(UINT,IDirect3D9Ex**);
+            const auto create=reinterpret_cast<CreateEx>(GetProcAddress(module,"Direct3DCreate9Ex"));
+            if(create)create(sdk,&ex);
+        }
+    }
+    if(ex){
+        raw->Release();
+        raw=ex;
+        logf("NORTHLIGHT private desktop: %s factory",hdr?"D3D9On12Ex":"D3D9Ex");
+    }else if(hdr){
+        const auto create=reinterpret_cast<NorthlightHdr::Create9On12>(GetProcAddress(static_cast<HMODULE>(d3d9),"Direct3DCreate9On12"));
+        if(create){
+            NorthlightHdr::On12Override options{};
+            options.enable=TRUE;
+            if(auto* translated=create(sdk,&options,1)){
+                raw->Release();
+                raw=translated;
+            }
+        }
+    }
+    auto* factory=new(std::nothrow) Factory(raw,true);
+    if(factory)logf("NORTHLIGHT native client: D3D9 factory attached");
+    return factory?factory:raw;
+}
+
+// A controlled scene can arm a capture without activating the game window.
+template<NorthlightDiagnosticCapture::Scope Scope> static void pollCaptureArm(const wchar_t* variable) noexcept{
+    static const auto path=[variable] {
+        std::array<wchar_t,1024> value{};
+        const auto length=GetEnvironmentVariableW(variable,value.data(),DWORD(value.size()));
+        if(!length||length>=value.size())value[0]=0;
+        return value;
+    }();
+    static std::atomic<bool> armed{false};
+    if(!path[0])return;
+    const auto attributes=GetFileAttributesW(path.data());
+    const bool present=attributes!=INVALID_FILE_ATTRIBUTES&&!(attributes&FILE_ATTRIBUTE_DIRECTORY);
+    // A marker held across frames causes one capture. Remove it before arming the next frame.
+    if(!present){armed.store(false,std::memory_order_relaxed);return;}
+    if(!armed.exchange(true,std::memory_order_relaxed))NorthlightDiagnosticCapture::request(Scope);
+}
+
+bool d3d9ShadowReplacementRequested() noexcept{
+    return NorthlightNativeShadowControl::replacementRequested();
+}
+
+void publishFrame(const Frame* frame,const NorthlightCelestial::Snapshot* celestial) noexcept{
+    if(frame)liveFrame=*frame;
+    frameReady=frame&&frame->map[0];
+    celestialReady=frameReady&&celestial;
+    if(celestialReady)liveCelestial=*celestial;
+    if(frameReady){
+        pollCaptureArm<NorthlightDiagnosticCapture::World>(L"NORTHLIGHT_WORLD_CAPTURE_ARM");
+        pollCaptureArm<NorthlightDiagnosticCapture::Fog>(L"NORTHLIGHT_FOG_CAPTURE_ARM");
+        pollCaptureArm<NorthlightDiagnosticCapture::Hdr>(L"NORTHLIGHT_HDR_CAPTURE_ARM");
+    }
+}
+const Frame* currentFrame() noexcept{return frameReady?&liveFrame:nullptr;}
+const NorthlightCelestial::Snapshot* currentCelestial() noexcept{return celestialReady?&liveCelestial:nullptr;}
+
+void publishShip(const Ship& ship) noexcept{
+    const auto now=GetTickCount64();
+    auto entry=std::find_if(recentShips.begin(),recentShips.end(),[&](const auto& old){return old.ship.identity==ship.identity;});
+    if(entry==recentShips.end())
+        entry=std::find_if(recentShips.begin(),recentShips.end(),[&](const auto& old){return !old.ship.identity||now-old.tick>1000;});
+    if(entry!=recentShips.end())*entry={ship,now};
+}
+unsigned copyShips(Ship* output, unsigned capacity) noexcept{
+    const auto now=GetTickCount64();
+    unsigned count=0;
+    for(const auto& entry:recentShips){
+        if(count==capacity)break;
+        if(entry.ship.identity&&now-entry.tick<=1000)output[count++]=entry.ship;
+    }
+    return count;
+}
+void setLiquidDraw(int bank,unsigned id) noexcept{drawBank=bank;drawLiquidId=id;}
+int liquidDraw(unsigned& id) noexcept{id=drawLiquidId;return drawBank;}
+void openSettings() noexcept{NorthlightOverlay::requestOpen();}
+
+std::filesystem::path settingsFile(const wchar_t* name){
+    ensureRootPath();
+    return std::filesystem::path(rootPath)/name;
+}
+
+bool extendedDrawDistance() noexcept{
+    return NorthlightNativeViewDistance::enabled();
+}
+
+bool d3d9TideglassDaylight() noexcept{
+#ifdef NORTHLIGHT_WATER
+    return d3d9TideglassDaylightOwner.load(std::memory_order_relaxed)!=nullptr;
+#else
+    return false;
+#endif
+}
+
+GraphicsApi preferredGraphicsApi() noexcept{
+    namespace S=NorthlightSettings;
+    try{
+        const auto file=settingsFile(L"northlight-renderer.ini");
+        const auto settings=S::Document(S::readImage(file).raw).values();
+        NorthlightNativeViewDistance::request(S::nativeFarClipOverride(settings));
+        const auto api=S::nativeGraphicsApi(settings);
+        if(api=="vulkan")return GraphicsApi::Vulkan;
+        if(api=="d3d9ex")return GraphicsApi::D3D9Ex;
+        if(api=="d3d9")return GraphicsApi::D3D9;
+    }catch(...){logf("Native graphics settings: could not read the requested backend");}
+    return GraphicsApi::GameSetting;
+}
+
+const VulkanExecutionOptions& vulkanExecutionOptions() noexcept{
+    namespace S=NorthlightSettings;
+    static const VulkanExecutionOptions options=[]() noexcept{
+        try{
+            ensureRootPath();
+            const auto root=std::filesystem::path(rootPath);
+            const auto quality=S::qualityOf(S::Document(S::readImage(root/"northlight-quality.ini").raw),
+                NorthlightQuality::narrow(S::readImage(root/"shadow-experiment.ini").raw));
+            return VulkanExecutionOptions{quality.streamFramesAhead,quality.streamOcclusionLocal!=0,
+                quality.commandStream!=0,quality.streamFrameSkip!=0};
+        }catch(...){return VulkanExecutionOptions{};}
+    }();
+    return options;
+}
+
+void loadVulkanQuality(NorthlightQuality::Settings& quality,
+                       std::shared_ptr<const NorthlightCelestialProfiles::Table>& celestial,
+                       NorthlightRegionalShadow::Table& shadowRanges) noexcept{
+    namespace S=NorthlightSettings;
+    try{
+        selfModule=GetModuleHandleW(nullptr);
+        ensureRootPath();
+        const auto directory=std::filesystem::path(rootPath);
+        quality=S::qualityOf(S::Document(S::readImage(directory/"northlight-quality.ini").raw),
+            NorthlightQuality::narrow(S::readImage(directory/"shadow-experiment.ini").raw));
+        configureVulkanDebug(quality);
+        std::istringstream input(S::Document(S::readImage(directory/"celestial-profiles.ini").raw).text());
+        auto table=std::make_shared<NorthlightCelestialProfiles::Table>();
+        std::string error;
+        if(NorthlightCelestialProfiles::parse(input,*table,error)){
+            if(!S::applyAppearancePreset(*table,directory))logf("Vulkan appearance preset unavailable: %s",table->palette.c_str());
+            celestial=std::move(table);
+        }else logf("Vulkan celestial profiles: %s",error.c_str());
+        std::istringstream ranges(S::Document(S::readImage(directory/"shadow-range-profiles.ini").raw).text());
+        if(!NorthlightRegionalShadow::parse(ranges,shadowRanges,error))logf("Vulkan terrain shadow profiles: %s",error.c_str());
+    }catch(...){logf("Vulkan settings: could not load startup quality profile");}
+}
+
+bool renderVulkanSettings(void* window,const VulkanSettingsHost& host,unsigned width,unsigned height,float hdrSdrWhite,float displayPeak) noexcept{
+    auto& session=vulkanSettings;
+    try{
+        if(!session.initialized){
+            if(!window||!width||!height)return false;
+            session.initialized=true;
+            selfModule=GetModuleHandleW(nullptr);
+            ensureRootPath();
+            logf("BUILD identity source=%s built=%s",NORTHLIGHT_SOURCE_ID,NORTHLIGHT_BUILD_UTC);
+            const auto directory=std::filesystem::path(rootPath);
+            const auto rendererIni=directory/L"northlight-renderer.ini";
+            const auto waterIni=directory/L"water-host.ini";
+            const bool water=GetPrivateProfileIntW(L"WaterIntegration",L"Enable",1,waterIni.c_str())!=0;
+            auto capabilities=host;
+            capabilities.tideglassFineHighlights=vulkanTideglassFineHighlights;
+            capabilities.tideglassExtendedConfig=vulkanTideglassExtendedConfig;
+            session.service=std::make_shared<NorthlightSettings::Service>(directory,water,
+                [capabilities](NorthlightSettings::Field& field){
+                    return NorthlightSettings::availableVulkanSetting(field,capabilities);
+                },NorthlightSettings::WaterSettings::Embedded,true);
+            session.revision=session.service->revision();
+            session.monitor=std::make_unique<NorthlightHdr::OutputMonitor>();
+            if(GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay",1,rendererIni.c_str())){
+                wchar_t key[64]={};
+                char hotkey[64]={};
+                if(GetPrivateProfileStringW(L"Renderer",L"SettingsOverlayKey",L"",key,64,rendererIni.c_str()))
+                    WideCharToMultiByte(CP_UTF8,0,key,-1,hotkey,sizeof hotkey,nullptr,nullptr);
+                session.overlay=NorthlightOverlay::createVulkan(static_cast<HWND>(window),host,hotkey,session.service,
+                    [](const char* line){logf("%s",line);});
+            }
+        }
+        const auto hwnd=static_cast<HWND>(window);
+        const bool foreground=hwnd&&GetForegroundWindow()==hwnd;
+        const auto down=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
+        const bool modifiers=down(VK_CONTROL)&&down(VK_SHIFT)&&!down(VK_MENU);
+        if(session.effectKeys.poll(foreground,modifiers,componentKeysDown())){
+            const auto& switches=session.effectKeys.settings;
+            logf("NORTHLIGHT Vulkan components GI=%s shadows=%s fog=%s",
+                switches.gi?"ON":"OFF",switches.shadows?"ON":"OFF",switches.fog?"ON":"OFF");
+        }
+        bool pressed=false;
+        if(!session.overlay||!session.overlay->masterHotkey(foreground,pressed)){
+            const bool held=foreground&&modifiers&&down(VK_F10);
+            pressed=held&&!session.masterKeyHeld;
+            session.masterKeyHeld=held;
+        }else session.masterKeyHeld=false;
+        const bool debugHeld=foreground&&modifiers&&down(VK_F12);
+        if(debugHeld&&!session.debugKeyHeld){
+            session.worldView=NorthlightEffectSwitches::nextWorldView(session.worldView);
+            logf("World debug %u (%s) backend=Vulkan",unsigned(session.worldView),
+                NorthlightEffectSwitches::worldViewName(session.worldView));
+        }
+        session.debugKeyHeld=debugHeld;
+        if(pressed){
+            session.masterEnabled=!session.masterEnabled;
+            logf("NORTHLIGHT Vulkan effects %s (Ctrl+Shift+F10)",session.masterEnabled?"ON":"OFF");
+        }
+        const bool outputChanged=hdrSdrWhite!=session.white||displayPeak!=session.peak;
+        const auto now=GetTickCount64();
+        bool displayChanged=false;
+        bool rebindOutput=false;
+        if(session.monitor){
+            const auto beforeMonitor=session.monitor->info.monitor;
+            const bool refresh=outputChanged||now>=session.nextDisplayCheck||
+                MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)!=beforeMonitor;
+            if(refresh){
+                const bool beforeHdr=session.monitor->info.hdr;
+                const float beforePeak=session.monitor->info.maximum;
+                session.nextDisplayCheck=now+1000;
+                displayChanged=session.monitor->sample(hwnd,outputChanged);
+                if(displayChanged){
+                    const auto& display=session.monitor->info;
+                    session.service->selectHdrProfile(display.profile);
+                    rebindOutput=beforeMonitor&&display.monitor&&
+                        (display.monitor!=beforeMonitor||display.hdr!=beforeHdr||
+                         (display.hdr&&display.maximum!=beforePeak))&&!outputChanged;
+                }
+            }
+        }
+        if(session.service&&(session.statusDirty||displayChanged||outputChanged)){
+            session.white=hdrSdrWhite;
+            session.peak=displayPeak;
+            session.statusDirty=false;
+            NorthlightSettings::HdrStatus status;
+            status.active=hdrSdrWhite>0.0f;
+            status.display=session.monitor->info.name;
+            status.profile=session.monitor->info.profile;
+            if(status.active){
+                namespace H=NorthlightHdrSettingsContract;
+                const auto values=session.service->hdrValues();
+                const auto output=H::outputNits(values,displayPeak);
+                status.detectedPeak=displayPeak;
+                status.effectivePeak=output.peak;
+                status.peakSource=values[H::PeakMode]<0.5f?"Manual":output.measured?"Windows calibration / display metadata":"Fallback";
+                status.paperWhite=output.paperWhite;
+                status.uiWhite=output.uiWhite;
+            }
+            else status.reason="Vulkan is presenting SDR";
+            session.service->setHdrStatus(std::move(status));
+        }
+        if(session.overlay)session.overlay->drawVulkan(static_cast<HWND>(window),width,height);
+        return rebindOutput;
+    }catch(const std::exception& error){logf("Vulkan settings: %s",error.what());}
+    catch(...){logf("Vulkan settings: unknown error");}
+    return false;
+}
+
+void setVulkanTideglassFineHighlights(bool available) noexcept{vulkanTideglassFineHighlights=available;}
+void setVulkanTideglassExtendedConfig(bool available) noexcept{vulkanTideglassExtendedConfig=available;}
+
+void stopVulkanSettings() noexcept{
+    vulkanSettings=VulkanSettingsSession{};
+}
+
+bool vulkanWantsRenderProfile() noexcept{return vulkanSettings.profile;}
+
+bool vulkanWantsEffectsTiming() noexcept{
+    return vulkanWantsRenderProfile()||NorthlightPerformance::store().active();
+}
+
+void vulkanPresented(void* window,unsigned width,unsigned height,bool eligible,
+                     const VulkanEffectsTiming& effects,double presentCpuMs,std::int64_t presentQpc) noexcept{
+    auto& session=vulkanSettings;
+    static const auto frequency=[] { LARGE_INTEGER value{}; QueryPerformanceFrequency(&value); return value.QuadPart; }();
+    if(eligible&&(session.diagnostics||session.memMap)){
+        const auto present=++session.presentSerial;
+        if(session.diagnostics&&(present==1||present%NorthlightRenderThreadProbe::SamplePeriod==0))
+            logf("VULKAN_FRAME present=%llu scene=%ux%u effectsEnabled=%d presentCpuMs=%.3f",
+                (unsigned long long)present,width,height,session.masterEnabled,presentCpuMs);
+        if(session.profile&&effects.serial&&effects.serial!=session.profileSerial){
+            session.profileSerial=effects.serial;
+            static const auto period=[] {
+                const char* fixture=std::getenv("NORTHLIGHT_TEST_VULKAN_DENSE_PROFILE");
+                return fixture&&std::strcmp(fixture,"1")==0?31u:NorthlightRenderThreadProbe::ProfilePeriod;
+            }();
+            if(effects.serial%period==0){
+                constexpr const char* labels[]={"directional-shadows","opaque-lighting","local-lighting","contact-ao",
+                    "atmosphere","liquid-capture","liquid-surface","underwater","weather-lens","bloom","hdr"};
+                static_assert(std::size(labels)==static_cast<unsigned>(VulkanEffectStage::Count));
+                LARGE_INTEGER observed{};
+                QueryPerformanceCounter(&observed);
+                logf("VULKAN_PROFILE effectsFrame=%llu totalCpuMs=%.3f totalGpuMs=%.3f cpuGpuAdditive=0 observedQpc=%lld qpcHz=%lld",
+                    (unsigned long long)effects.serial,effects.cpuMs,effects.gpuMs,observed.QuadPart,frequency);
+                for(unsigned i=0;i<std::size(labels);++i){
+                    const auto& stage=effects.stages[i];
+                    if(stage.intervals)logf("VULKAN_EFFECT effectsFrame=%llu pass=%s cpuMs=%.3f gpuMs=%.3f intervals=%u",
+                        (unsigned long long)effects.serial,labels[i],stage.cpuMs,effects.gpuMs>=0.0?stage.gpuMs:-1.0,stage.intervals);
+                }
+            }
+        }
+        sampleVulkanAddressSpace(session,width,height);
+    }
+    const auto owner=reinterpret_cast<std::uintptr_t>(window);
+    auto& monitor=NorthlightPerformance::store();
+    if(!monitor.wanted(owner))return;
+    NorthlightPerformance::Frame sample;
+    sample.at=NorthlightPerformance::nowMs();
+    sample.sceneWidth=width;
+    sample.sceneHeight=height;
+    sample.effectsCpuMs=effects.cpuMs;
+    sample.effectsGpuMs=effects.gpuMs;
+    monitor.publish(owner,presentQpc,frequency,
+        eligible&&presentQpc&&width&&height&&GetForegroundWindow()==static_cast<HWND>(window),sample);
+}
+
+void logVulkanSpellDraw(std::uint64_t frame,unsigned draw,unsigned blend,unsigned depthFunc,
+                        unsigned indices,const char* shader,const char* result) noexcept{
+    logf("VULKAN_SPELLTRACE frame=%llu draw=%u blend=%u depthFunc=%u indices=%u shader=%s result=%s",
+        (unsigned long long)frame,draw,blend,depthFunc,indices,shader?shader:"unknown",result);
+}
+
+void logVulkanSpellFrame(std::uint64_t frame,unsigned draws,unsigned remaining) noexcept{
+    logf("VULKAN_SPELLTRACE frame=%llu draws=%u remaining=%u",(unsigned long long)frame,draws,remaining);
+}
+
+unsigned takeVulkanDiagnosticRequest() noexcept{
+    using namespace NorthlightDiagnosticCapture;
+    pollCaptureArm<World>(L"NORTHLIGHT_WORLD_CAPTURE_ARM");
+    pollCaptureArm<Fog>(L"NORTHLIGHT_FOG_CAPTURE_ARM");
+    pollCaptureArm<Weather>(L"NORTHLIGHT_WEATHER_CAPTURE_ARM");
+    pollCaptureArm<Hdr>(L"NORTHLIGHT_HDR_CAPTURE_ARM");
+    if(!pending().load(std::memory_order_relaxed))return 0;
+    if(vulkanDiagnosticWriter.valid()&&vulkanDiagnosticWriter.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return 0;
+    const auto scopes=take();
+    if(scopes)vulkanStatus.store(VulkanStatus::Recording,std::memory_order_relaxed);
+    return scopes;
+}
+
+void saveVulkanDiagnostics(unsigned scopes,std::uint64_t serial,bool failed,
+                           std::vector<VulkanCaptureImage> images) noexcept{
+    using namespace NorthlightDiagnosticCapture;
+    vulkanStatus.store(VulkanStatus::Writing,std::memory_order_relaxed);
+    try{
+        const auto root=std::filesystem::path(rootPath).u8string();
+        vulkanDiagnosticWriter=std::async(std::launch::async,
+            [root,scopes,serial,failed,images=std::move(images)]{
+                auto status=VulkanStatus::Failed;
+                try{
+                    const auto folder=NorthlightWorldDiagnostics::directory(root);
+                    if(!folder.empty()){
+                        const auto base=folder+"/capture-1-";
+                        const auto writeText=[](const std::string& path,const std::string& text){
+                            FILE* file=NorthlightFiles::open(path.c_str(),"wb");
+                            if(!file)return false;
+                            const bool wrote=std::fwrite(text.data(),1,text.size(),file)==text.size();
+                            return std::fclose(file)==0&&wrote;
+                        };
+                        unsigned savedCount=0;
+                        std::ostringstream products;
+                        for(const auto& image:images){
+                            unsigned format=0,stride=0;
+                            switch(image.format){
+                            case VulkanCaptureFormat::Bgra8: format=D3DFMT_A8R8G8B8;stride=4;break;
+                            case VulkanCaptureFormat::Rgba16Float: format=D3DFMT_A16B16G16R16F;stride=8;break;
+                            case VulkanCaptureFormat::R32Float: format=D3DFMT_R32F;stride=4;break;
+                            case VulkanCaptureFormat::Rg32Float: format=D3DFMT_G32R32F;stride=8;break;
+                            case VulkanCaptureFormat::Rg16Float: format=D3DFMT_G16R16F;stride=4;break;
+                            }
+                            const bool saved=image.pixels.size()==uint64_t(image.width)*image.height*stride&&
+                                !image.pixels.empty()&&NorthlightDiagnosticFiles::image(base+image.name+".fgr",
+                                    image.width,image.height,format,stride,image.pixels.data(),size_t(image.width)*stride)&&
+                                (!image.shadowProjection||NorthlightWorldDiagnostics::writeShadowProjection(
+                                    base+image.name+"-projection.json",serial,*image.shadowProjection));
+                            if(saved)++savedCount;
+                            products<<"{\"product\":\""<<image.name<<"\",\"renderer_frame\":"<<serial
+                                <<",\"state\":\""<<(saved?"current":"unavailable")<<"\",\"saved\":"
+                                <<(saved?"true":"false")<<",\"zero_filled\":false,\"fps_eligible\":false}\n";
+                        }
+                        const bool manifest=writeText(base+"products.jsonl",products.str());
+                        std::ostringstream info;
+                        info<<"{\"backend\":\"vulkan\",\"renderer_frame\":"<<serial<<",\"scopes\":"<<scopes
+                            <<",\"products_saved\":"<<savedCount<<",\"fps_eligible\":false}\n";
+                        const bool metadata=writeText(base+"frame.json",info.str());
+                        if(savedCount&&manifest&&metadata)
+                            status=failed||savedCount!=images.size()?VulkanStatus::Partial:VulkanStatus::Saved;
+                        logf("VULKAN_GPU_CAPTURE frame=%llu scopes=%u images=%u directory=%s diagnostic=1 fpsEligible=0",
+                            static_cast<unsigned long long>(serial),scopes,savedCount,folder.c_str());
+                    }
+                }catch(...){ }
+                if(status==VulkanStatus::Failed)logf("VULKAN_GPU_CAPTURE failed frame=%llu",static_cast<unsigned long long>(serial));
+                vulkanStatus.store(status,std::memory_order_relaxed);
+            });
+    }catch(...){
+        logf("VULKAN_GPU_CAPTURE could not start writer");
+        vulkanStatus.store(VulkanStatus::Failed,std::memory_order_relaxed);
+    }
+}
+
+bool vulkanEffectsEnabled() noexcept{return vulkanSettings.masterEnabled;}
+const NorthlightEffectSwitches::Settings& vulkanEffectSwitches() noexcept{return vulkanSettings.effectKeys.settings;}
+unsigned vulkanWorldView() noexcept{return vulkanSettings.worldView;}
+void noteVulkanWorldInspection() noexcept{vulkanSettings.inspectionDrawn=true;}
+bool takeVulkanWorldInspection() noexcept{return std::exchange(vulkanSettings.inspectionDrawn,false);}
+
+bool takeVulkanSettings(NorthlightQuality::Settings& quality,
+                        std::shared_ptr<const NorthlightCelestialProfiles::Table>& celestial,
+                        float* hdr,unsigned hdrCount,unsigned (&nativeLightLimits)[2],bool& committed) noexcept{
+    try{
+        auto& session=vulkanSettings;
+        if(!session.service||!hdr||hdrCount!=NorthlightHdrSettingsContract::Count)return false;
+        const auto update=session.service->after(session.revision);
+        if(!update)return false;
+        static_assert(std::is_trivially_copyable_v<NorthlightQuality::Settings>);
+        quality=update->runtime->quality;
+        configureVulkanDebug(quality);
+        celestial={update->runtime,&update->runtime->celestial};
+        std::copy(update->runtime->hdr.begin(),update->runtime->hdr.end(),hdr);
+        std::copy(update->runtime->nativeLightLimits.begin(),update->runtime->nativeLightLimits.end(),nativeLightLimits);
+        NorthlightNativeViewDistance::request(update->runtime->extendedDrawDistance);
+        committed=!update->preview;
+        session.revision=update->revision;
+        session.service->acknowledge(*update);
+        session.statusDirty=true;
+        return true;
+    }catch(...){return false;}
+}
+}
+#else
 #include "renderer_backend_windows.h"
 #define NORTHLIGHT_EXPORT NorthlightBackendLoader::ExportScope exportScope
 extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdk) {
@@ -5065,3 +5834,4 @@ BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,LPVOID) {
     }
     return TRUE;
 }
+#endif

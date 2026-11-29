@@ -45,7 +45,7 @@ checks['CreateDevice: stream flag read before the real create, streamActive befo
     and 'const bool stream=streamRequested&&!presentation.nativeOutput;' in create
     and create.index(request)<create.index('if(stream)flags|=D3DCREATE_MULTITHREADED;')
         <create.index('HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out);',create.index(request))
-        <create.index('streamSetup(stream&&SUCCEEDED(hr)&&out&&*out)')<create.index('new Device(*out,this,presentation)'))
+        <create.index('streamSetup(stream&&SUCCEEDED(hr)&&out&&*out)')<create.index('new Device(*out,this,presentation,directDepth)'))
 checks['CreateDevice: any stream failure logs CSTREAM disabled and returns the Device unchanged']=(
     'logf("CSTREAM disabled reason=%s",reason);return device;' in r and 'catch(...){reason="exception";}' in r
     and '~StreamSetup(){rollback();}' in create

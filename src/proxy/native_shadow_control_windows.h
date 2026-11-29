@@ -90,11 +90,15 @@ inline void release(const void* device){
     if(owner.load(std::memory_order_acquire)!=id)return;
     wanted.store(false,std::memory_order_release);owner.compare_exchange_strong(id,0,std::memory_order_acq_rel);
 }
+inline bool replacementRequested(){
+    return owner.load(std::memory_order_acquire)&&wanted.load(std::memory_order_acquire)&&
+        DWORD(GetTickCount()-requestedAt.load(std::memory_order_relaxed))<1000;
+}
 // No callbacks or instruction patches in the client; its own dirty path frees
 // and recreates the maps on a provider change. The saved CVar is never written.
 inline void producerPresent(){
-#ifndef NORTHLIGHT_REPLAY_STAND
-    const bool replace=owner.load(std::memory_order_acquire)&&wanted.load(std::memory_order_acquire)&&DWORD(GetTickCount()-requestedAt.load(std::memory_order_relaxed))<1000;
+#if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    const bool replace=replacementRequested();
     if((!replace&&!controller.leased())||!verified())return;
 #ifdef _WIN64
     const State state=sampleX64(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::read));

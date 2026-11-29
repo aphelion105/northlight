@@ -1,6 +1,6 @@
 # In-game settings
 
-Northlight draws its own settings window inside the game, in the renderer DLL, over the finished frame. Toggle it with Ctrl+Shift+F11. The window takes mouse and keyboard input only while the cursor is over it or a text field is active; the hotkey never reaches the game. Nothing in this feature calls, reads or patches the game client, and there is no addon or CVar. `[Renderer] SettingsOverlay=0` in `northlight-renderer.ini` turns the window off completely (read at device creation). `[Renderer] SettingsOverlayKey=Ctrl+Shift+F11` changes the toggle: F1 to F12 with any of Ctrl, Shift and Alt (matched exactly; Ctrl+Shift+F7 to F10 and F12 stay the renderer's own keys). An unusable value keeps Ctrl+Shift+F11 and says so once in `northlight-renderer.log`. Closing the window keeps unsaved edits and their live preview; a small line in the lower left corner then says so until you save or revert.
+The proxy DLL and the source-linked client use the same in-game settings window. Open it with Ctrl+Shift+F11. The source-linked client also opens it from the game's video options. `[Renderer] SettingsOverlay=0` in `northlight-renderer.ini` disables the window at device creation. `[Renderer] SettingsOverlayKey` accepts F1 through F12 and an exact combination of Ctrl, Shift and Alt. F4, F7 through F10 and F12 are reserved when held with Ctrl+Shift. Closing the window keeps the draft and its live preview until you save or revert.
 
 Edits are a draft. A live ("F") setting previews immediately and writes nothing; Save commits, Revert discards the draft and returns the renderer to the saved configuration. Settings marked "R" (restart required) are saved but only read at start-up: the command stream, worker and GI solver settings, NameMask, SpellLayer, backend and regional shadow range. Everything the menu shows comes from the same schema the renderer loads; unavailable controls are greyed out.
 
@@ -19,6 +19,8 @@ the current draft. Saving a look leaves the main settings draft open. The menu c
 delete custom looks. The packaged Default, Vibrant and Atmospheric names are reserved.
 
 Shadow range shows the default reach and the selected zone's override when that zone supports one. Select the zone by name, map or AreaTable ID in the shared picker. Zones without an override follow the default, including while editing. Right-click a zone to restore inheritance. Values range from 928 to 4096 yards. Save and restart the game to apply them. The default is stored as `[default] terrain_radius` in `shadow-range-profiles.ini`. Older files without that entry use 928 yards.
+
+In the source-linked client, **System → Renderer & HDR → Startup graphics backend** selects Vulkan, D3D9Ex, D3D9 or the game's `gxApi` setting. In Vulkan the page also shows the backend in use. Save and restart without a graphics API flag to apply the selection.
 
 Saving is transactional. A worker thread preserves unknown INI lines, comments, UTF-8/UTF-16LE encoding and line endings, verifies the file revision before writing, serializes writers with an interprocess lock, and journals the multi-file commit so a crash is rolled back at the next start (before any INI is read). A read-only or externally edited file is reported by name and never overwritten. Saved and previewed live values reach the renderer at a frame boundary.
 

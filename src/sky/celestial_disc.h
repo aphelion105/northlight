@@ -148,4 +148,12 @@ inline bool screenBounds(const Disc& d,const float* inverseView,float projection
     bounds[3]=int(std::max(0.,std::min(double(height),std::ceil(maxY)+2)));
     return bounds[0]<bounds[2]&&bounds[1]<bounds[3];
 }
+
+inline bool clipScreenBounds(int (&bounds)[4],const int (&scissor)[4]){
+    bounds[0]=std::max(bounds[0],scissor[0]);
+    bounds[1]=std::max(bounds[1],scissor[1]);
+    bounds[2]=std::min(bounds[2],scissor[2]);
+    bounds[3]=std::min(bounds[3],scissor[3]);
+    return bounds[0]<bounds[2]&&bounds[1]<bounds[3];
+}
 } // namespace NorthlightCelestialDisc

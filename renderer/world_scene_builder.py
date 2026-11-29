@@ -7,6 +7,7 @@ particle effects and additive/translucent surfaces are excluded and reported.
 """
 from __future__ import annotations
 import argparse, collections, itertools, functools, hashlib, json, math, os, re, struct, sys, time
+import zlib
 from pathlib import Path
 from array import array as typed_array   # array() below is the chunk-array reader
 
@@ -349,6 +350,7 @@ class Builder:
     def __init__(self,assets,resolve_fixture_emission=True):
         self.resolve_fixture_emission=resolve_fixture_emission
         self.assets=assets;self.meshes={};self.mesh_names={};self.textures={};self.cutout_textures={};self.flat_colors={};self.clamped=set();self.skipped_groups=[];self.skip_bad_groups=False;self.reset()
+        self.wmo_vertex_light=None
     def reset(self):
         self.vertices=[];self.triangles=[];self.materials=[];self.material_ids={};self.room_diffuse=[];self.tile_stats=collections.Counter();self.tile_errors=0
     def material(self,path='',blend=0,flat=False,point_glass=False,room_diffuse=(0.,0.,0.)):
@@ -526,7 +528,7 @@ class Builder:
         mt=root.get('MOTX',b'');materials=[]
         for material in array(root['MOMT'],0,len(root['MOMT'])//64,'<16I'):
             materials.append((string(mt,material[3]),material[2],False))
-        vertices=[];triangles=[];refs=set()
+        vertices=[];triangles=[];refs=set();vertex_light=bytearray();has_vertex_light=False
         for group in range(groups):
             name=path[:-4]+'_%03d.wmo'%group
             try:groupBlob=self.assets.read(name);g,overrun=wmo_group(groupBlob)
@@ -551,6 +553,13 @@ class Builder:
             inds=[x[0] for x in array(sub['MOVI'],0,len(sub['MOVI'])//2,'<H')]
             props=array(sub['MOPY'],0,len(sub['MOPY'])//2,'<2B');base=len(vertices)
             vertices.extend(tuple(p)+tuple(normals[i])+tuple(uv[i]) for i,p in enumerate(pos))
+            if self.wmo_vertex_light is not None:
+                # Match Tideglass' first authored colour stream on locally lit interiors.
+                colours=sub.get('MOCV',b'')
+                if group_flags&0x2004==0x2004 and not group_flags&0x48 and colours and len(colours)==4*len(pos):
+                    vertex_light.extend(colours);has_vertex_light=True
+                else:
+                    vertex_light.extend(b'\xff'*(4*len(pos)))
             # Render batches define visible faces; collision-only triangles outside
             # MOBA ranges must not become artificial lighting occluders.
             batches=array(sub.get('MOBA',b''),0,len(sub.get('MOBA',b''))//24,'<6hI3H2B')
@@ -574,6 +583,7 @@ class Builder:
                             materials.append((*tagged_material,room) if room else tagged_material)
                         use=tagged[identity]
                     triangles.append((base+t[0],base+t[1],base+t[2],use))
+        if has_vertex_light:self.wmo_vertex_light[path]=vertex_light
         mesh=(vertices,triangles,materials,root,refs);self.meshes[path]=mesh;self.mesh_names[id(vertices)]=path;return mesh
     def wmo_doodads(self,root,refs,doodadset,matrix,translation,root_id=0):
         names=root.get('MODN',b'');data=root.get('MODD',b'');sets=root.get('MODS',b'')
@@ -696,6 +706,7 @@ class InstancedBuilder(Builder):
         its placements are the same, the key and bounds coming from the parsed mesh as for a written one."""
         self.output=output;self.exported={};self.instances=[];self.model_triangles={};self.release_exported=release_exported;self.keep_models=keep_models
         super().__init__(assets)
+        self.wmo_vertex_light={}
     def reset(self):
         super().reset();self.instances=[]
     def add_mesh(self,mesh,matrix,translation,category,instance_id=0):
@@ -704,16 +715,28 @@ class InstancedBuilder(Builder):
             return
         name=self.mesh_names[id(mesh[0])]
         if name not in self.exported:
-            key=hashlib.sha256(('FGS3-v1:'+name).encode()).digest()
             vertices,triangles,materials=mesh
             if not triangles:return
             used=sorted(set(i for triangle in triangles for i in triangle[:3]));remap={old:new for new,old in enumerate(used)}
+            key=hashlib.sha256(('FGS3-v1:'+name).encode()).digest()
+            authored=self.wmo_vertex_light.get(name)
             compact=([vertices[i] for i in used],[(remap[a],remap[b],remap[c],m) for a,b,c,m in triangles],materials)
-            target=self.output/'models'/(key.hex()+'.fgs')
-            if not (self.keep_models and target.is_file()):
+            model_path=self.output/'models'/(key.hex()+'.fgs')
+            if not (self.keep_models and model_path.is_file()):
                 temporary=Builder(self.assets);temporary.textures=self.textures;temporary.cutout_textures=self.cutout_textures;temporary.flat_colors=self.flat_colors
                 temporary.add_mesh(compact,((1,0,0),(0,1,0),(0,0,1)),(0,0,0),'model')
-                temporary.write_scene(target)
+                temporary.write_scene(model_path)
+            if authored is not None:
+                colours=b''.join(authored[4*i:4*i+4] for i in used)
+                with model_path.open('rb') as model_file:
+                    model_file.seek(20)
+                    checksum=zlib.crc32(model_file.read(32*len(used)))
+                destination=model_path.with_suffix('.fgv')
+                pending=destination.with_suffix(f'.{os.getpid()}.fgv.tmp')
+                pending.write_bytes(struct.pack('<4sIII',b'FGV1',1,len(used),checksum)+colours)
+                retry(pending.replace,destination)
+            else:
+                model_path.with_suffix('.fgv').unlink(missing_ok=True)
             bounds=tuple(tuple(fn(v[i] for v in compact[0]) for i in range(3)) for fn in (min,max))
             self.exported[name]=(key,bounds);self.model_triangles[key]=len(triangles)
         cached=self.meshes.get(name)

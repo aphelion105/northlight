@@ -107,6 +107,31 @@ class Desktop:
         self.confirm_inactive()
         return Process(argv, cwd, env, log, 'WinSta0\\' + self.name)
 
+    def focus_window(self, hwnd):
+        """Route login keys inside this desktop without switching input desktops."""
+        self.confirm_inactive()
+        user = self.user
+        user.GetWindowThreadProcessId.argtypes = (w.HWND, ctypes.POINTER(w.DWORD))
+        user.GetWindowThreadProcessId.restype = w.DWORD
+        user.AttachThreadInput.argtypes = (w.DWORD, w.DWORD, w.BOOL)
+        user.SetActiveWindow.argtypes = (w.HWND,)
+        user.SetActiveWindow.restype = w.HWND
+        user.SetFocus.argtypes = (w.HWND,)
+        user.SetFocus.restype = w.HWND
+        user.GetFocus.restype = w.HWND
+        current = ctypes.windll.kernel32.GetCurrentThreadId()
+        owner = user.GetWindowThreadProcessId(hwnd, None)
+        if not owner or not user.AttachThreadInput(current, owner, True):
+            return False
+        try:
+            user.SetActiveWindow(hwnd)
+            user.SetFocus(hwnd)
+            focused = user.GetFocus() == hwnd
+        finally:
+            user.AttachThreadInput(current, owner, False)
+        self.confirm_inactive()
+        return focused
+
     def close(self):
         self.user.SetThreadDesktop(self.original)
         self.user.CloseDesktop(self.handle)

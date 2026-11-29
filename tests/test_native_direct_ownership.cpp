@@ -1,4 +1,7 @@
 #include "native_direct_ownership.h"
+#include "ao_actor_receiver.h"
+#include "point_shadow_refresh.h"
+#include "vulkan_native_receivers.h"
 #include <cassert>
 #include <cstdio>
 static bool previousAuthoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native& point){
@@ -88,7 +91,104 @@ static void bankMemoParity(){
     check(4,bindings,4,0);
     std::puts("NATIVE_BANK_MEMO_PASS exact_bank_count_view_camera table_identity_count reset invalid_results_cleared indices_only live_state_not_retained");
 }
+static void checkVulkanReceivers() {
+    using namespace NorthlightVulkanNativeReceivers;
+    NorthlightNativeLights::Point points[MaxLights] = {};
+    const NorthlightNativeLights::Point* candidates[MaxLights];
+    for (unsigned i = 0; i < MaxLights; ++i) candidates[i] = &points[i];
+    NorthlightNativeLights::Point* covered[] = {&points[5], &points[2], &points[5]};
+    assert(missing(candidates, MaxLights, covered, 0) == 0xff);
+    assert(missing(candidates, MaxLights, covered, 3) == (0xff & ~(1u << 2) & ~(1u << 5)));
+
+    for (unsigned bank = 0; bank < 16; ++bank)
+        for (unsigned grade = 4; grade < 16; ++grade)
+            assert(!reserved(bank * 16 + grade));
+    for (unsigned actor = 0; actor < NorthlightAOActorReceiver::Count; ++actor)
+        assert(!reserved(NorthlightAOActorReceiver::reference(actor)));
+    for (const auto legacy : {0, 1, 2, 3, 0x30, 0x40, 0x41, 0x60, 0x61, 0x80, 0xa0, 0xa2})
+        assert(!reserved(legacy));
+
+    Table table;
+    assert(table.mark(1, 0) == 1);
+    const auto actor = NorthlightAOActorReceiver::reference(0);
+    const int alias = table.mark(actor, 0x84);
+    assert(reserved(alias) && table.mark(actor, 0x84) == alias);
+    assert(table.mark(actor, 0xffu + 1) == int(actor));
+    float rows[RegisterRows][4] = {};
+    table.copy(rows);
+    const auto index = unsigned(alias >> 4) * 2 + (alias & 1);
+    const auto packed = unsigned(rows[index / 4][index % 4]);
+    assert((packed & 0xff) == actor && (packed >> 8) == 0x84);
+    assert(table.admitted == 0);
+    table.record(alias);
+    assert(table.admitted == 0x84);
+
+    unsigned available = 0, allocated = 0;
+    for (unsigned ref = 0; ref < 256; ++ref) available += reserved(ref);
+    for (unsigned mask = 1; mask < 256; ++mask) {
+        const auto ref = table.mark(0, mask);
+        if (ref == 0) break;
+        assert(reserved(ref) && ref != alias);
+        ++allocated;
+    }
+    assert(allocated + 1 == available);
+    assert(table.mark(actor, 0x84) == alias && table.mark(0, 0xff) == 0);
+    table = {};
+    table.copy(rows);
+    assert(table.admitted == 0 && rows[index / 4][index % 4] == 0);
+}
+
+static void checkMovingVulkanShadows() {
+    using namespace NorthlightPointShadow;
+    MovingCube cube;
+    const CubePose initial{{10, 20, 30}, 12};
+    assert(cube.prepare(1, initial) && !cube.usable(initial) && cube.back() == 0);
+    for (unsigned face = 0; face < 5; ++face) {
+        assert(cube.nextFace == face);
+        assert(!cube.completeFace() && !cube.usable(initial));
+        auto current = initial;
+        current.position[0] += float(face) * 0.04f;
+        assert(cube.prepare(1, current) && cube.staging.close(initial, 0));
+    }
+    assert(cube.completeFace() && cube.usable(initial) && cube.front == 0 && cube.back() == 1);
+    assert(!cube.prepare(1, initial));
+
+    auto next = initial;
+    next.position[0] += 0.1f;
+    assert(cube.prepare(1, next) && cube.usable(next));
+    assert(!cube.completeFace() && cube.front == 0);
+    assert(cube.prepare(1, next) && cube.nextFace == 1 && cube.staging.close(next, 0));
+    // A different far plane cannot sample the published or partially rendered bank.
+    auto changed = next;
+    changed.range += 1;
+    assert(cube.prepare(1, changed) && !cube.usable(changed) && cube.nextFace == 0);
+    for (unsigned face = 0; face < 5; ++face) assert(!cube.completeFace());
+    assert(cube.completeFace() && cube.usable(changed) && cube.front == 1);
+
+    changed.position[1] += 0.36f;
+    assert(!cube.usable(changed) && cube.prepare(1, changed));
+    assert(!cube.completeFace());
+    assert(cube.prepare(2, changed) && !cube.usable(changed) && cube.front == -1 && cube.nextFace == 0);
+
+    for (unsigned face = 0; face < 5; ++face) assert(!cube.completeFace());
+    assert(cube.completeFace() && cube.publishedCoverage == 0 && cube.usable(changed));
+    const int oldBank = cube.front;
+    assert(cube.prepare(2, changed, 7) && cube.usable(changed) && cube.front == oldBank);
+    assert(!cube.completeFace() && cube.nextFace == 1);
+    // An updated mask restarts the private bank. The old complete cube is still visible.
+    assert(cube.prepare(2, changed, 8) && cube.nextFace == 0 && cube.publishedCoverage == 0);
+    for (unsigned face = 0; face < 5; ++face) {
+        assert(cube.prepare(2, changed, 8) && cube.nextFace == face);
+        assert(!cube.completeFace() && cube.front == oldBank && cube.usable(changed));
+    }
+    assert(cube.completeFace() && cube.front != oldBank && cube.publishedCoverage == 8);
+    assert(!cube.prepare(2, changed, 8));
+    assert(cube.prepare(2, changed, 0) && cube.publishedCoverage == 8 && cube.usable(changed));
+}
+
 int main(){
+    checkVulkanReceivers();
+    checkMovingVulkanShadows();
     matchAllSlots();
     bankMemoParity();
     {struct Binding {const NorthlightNativeLights::Point* native=nullptr;const NorthlightLocalLights::Light* authored=nullptr;float ownerGain=0;};

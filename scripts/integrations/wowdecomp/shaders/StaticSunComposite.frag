@@ -1,0 +1,418 @@
+#version 450
+layout(location = 0) in vec2 uv;
+#ifdef AUTHORED_RECEIVERS
+layout(set = 0, binding = 2) uniform usampler2D receiverStencil;
+#endif
+layout(set = 0, binding = 0) uniform sampler2D scene;
+layout(set = 0, binding = 1) uniform sampler2D depth;
+#ifdef COMBINE_PROBES
+layout(set = 0, binding = 4) uniform sampler2D indirectLight;
+#endif
+layout(set = 0, binding = 5) uniform sampler2D staticMap;
+layout(set = 0, binding = 6) uniform sampler2D m2Map;
+layout(set = 0, binding = 7) uniform sampler2D farMap;
+layout(set = 0, binding = 8) uniform sampler2D regionalSun;
+layout(set = 0, binding = 9) uniform sampler2D alternateNear;
+layout(set = 0, binding = 10) uniform sampler2D alternateFar;
+layout(set = 0, binding = 11) uniform sampler2D alternateRegional;
+layout(set = 0, binding = 12) uniform sampler2D alternateM2;
+layout(set = 0, binding = 14) uniform sampler2D normals;
+#if !defined(RESOLVE_VISIBILITY) && !defined(WATER_SURFACE_VISIBILITY) && !defined(INSPECT_SHADOWS)
+layout(set = 0, binding = 15) uniform sampler2D resolvedShadows;
+#endif
+layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
+layout(location = 0) out vec4 colour;
+
+#include "DirectionalCascade.glsl"
+
+#ifdef AUTHORED_RECEIVERS
+#include "MaterialNormals.glsl"
+#endif
+#include "OpaqueSurface.glsl"
+#ifdef AUTHORED_RECEIVERS
+#include "SurfaceWeather.glsl"
+#endif
+#ifdef COMBINE_PROBES
+#include "OpaqueProbeLighting.glsl"
+#endif
+
+const vec2 penumbraTaps[8] = vec2[8](
+    vec2(-0.78, -0.54), vec2(0.32, -0.90), vec2(0.88, -0.27), vec2(0.69, 0.59),
+    vec2(-0.22, 0.93), vec2(-0.94, 0.29), vec2(-0.35, -0.22), vec2(0.22, 0.36));
+
+float blockerGap(sampler2D map, ivec2 tap, vec2 pixel, vec2 slope, float receiver, bool reversed) {
+    float stored = texelFetch(map, tap, 0).r;
+    float expected = receiver + dot(slope, vec2(tap) - pixel);
+    return reversed ? stored - expected : expected - stored;
+}
+
+float visibility(sampler2D map, vec3 p, vec3 normal, int firstRow, float bias, bool reversed, bool soft, bool localCascade) {
+    if (p.z <= 0.0 || p.z >= 1.0) return 1.0;
+    ivec2 extent = textureSize(map, 0);
+    vec2 coord = p.xy * 0.5 + 0.5;
+    vec2 edgeTexels = min(coord, 1.0 - coord) * vec2(extent);
+    float edge = min(edgeTexels.x, edgeTexels.y);
+    if (edge <= 2.0) return 1.0;
+    vec2 pixel = coord * vec2(extent) - 0.5;
+    vec3 xRow = regs.c[firstRow].xyz;
+    vec3 yRow = regs.c[firstRow + 1].xyz;
+    vec3 zRow = regs.c[firstRow + 2].xyz;
+    vec2 texelWorld = 2.0 / (vec2(length(xRow), length(yRow)) * vec2(extent));
+    float depthPerTexel = length(zRow) * texelWorld.x;
+    float facing = dot(normal, normalize(zRow));
+    facing = (facing < 0.0 ? -1.0 : 1.0) * max(abs(facing), localCascade ? 0.15 : 0.05);
+    vec2 slope = -vec2(dot(normal, normalize(xRow)), dot(normal, normalize(yRow))) * (length(zRow) / facing) * texelWorld;
+    if (localCascade) slope = clamp(slope, -57.3 * length(zRow), 57.3 * length(zRow));
+    float expected = p.z + (reversed ? bias : -bias);
+    float reach = min(regs.c[21].z, edge - 0.5);
+    ivec2 first = ivec2(floor(pixel - reach)) + 1;
+    ivec2 end = ivec2(ceil(pixel + reach));
+    float lit = 0.0;
+    float weight = 0.0;
+    float gaps = 0.0;
+    float blocked = 0.0;
+    float limit = min(4.25, edge - 0.5);
+    bool search = soft && regs.c[21].y > 0.0 && limit > reach;
+    for (int y = first.y; y < end.y; ++y) {
+        for (int x = first.x; x < end.x; ++x) {
+            ivec2 tap = ivec2(x, y);
+            vec2 w = max(vec2(reach) - abs(vec2(tap) - pixel), 0.0);
+            float gap = blockerGap(map, tap, pixel, slope, expected, reversed);
+            lit += w.x * w.y * float(gap <= 0.0);
+            weight += w.x * w.y;
+            if (search && localCascade) {
+                gaps += max(gap, 0.0);
+                blocked += float(gap > 0.0);
+            }
+        }
+    }
+    if (weight > 0.0) lit /= weight;
+    else lit = float(blockerGap(map, ivec2(round(pixel)), pixel, slope, expected, reversed) <= 0.0);
+
+    if (search) {
+#ifdef RESOLVE_VISIBILITY
+        if (localCascade) {
+            // On the half-resolution atlas, match the proxy's near-map blocker search and weighted filter.
+            for (int y = 0; y < 4; ++y) {
+                for (int x = 0; x < 4; ++x) {
+                    vec2 offset = (vec2(x, y) - 1.5) * (limit / 1.5);
+                    ivec2 tap = ivec2(floor(pixel + offset + 0.5));
+                    float gap = blockerGap(map, tap, pixel, slope, expected, reversed);
+                    gaps += max(gap, 0.0);
+                    blocked += float(gap > 0.0);
+                }
+            }
+            float radius = clamp(0.04 * regs.c[21].y * gaps /
+                (max(blocked, 1.0) * max(depthPerTexel, 1e-8)), reach, limit);
+            if (radius > reach + 0.001) {
+                ivec2 wideFirst = ivec2(floor(pixel - radius)) + 1;
+                ivec2 wideEnd = ivec2(ceil(pixel + radius));
+                float wide = 0.0;
+                float wideWeight = 0.0;
+                for (int y = wideFirst.y; y < wideEnd.y; ++y) {
+                    for (int x = wideFirst.x; x < wideEnd.x; ++x) {
+                        ivec2 tap = ivec2(x, y);
+                        vec2 w = max(vec2(radius) - abs(vec2(tap) - pixel), 0.0);
+                        float gap = blockerGap(map, tap, pixel, slope, expected, reversed);
+                        wide += w.x * w.y * float(gap <= 0.0);
+                        wideWeight += w.x * w.y;
+                    }
+                }
+                lit = wide / max(wideWeight, 1e-4);
+            }
+            return mix(1.0, lit, smoothstep(2.0, 12.0, edge));
+        }
+#endif
+        for (int i = 0; i < 8; ++i) {
+            float gap = blockerGap(map, ivec2(round(pixel + penumbraTaps[i] * limit)), pixel, slope, expected, reversed);
+            gaps += max(gap, 0.0);
+            blocked += float(gap > 0.0);
+        }
+        float radius = 0.04 * regs.c[21].y * gaps / (max(blocked, 1.0) * max(depthPerTexel, 1e-8));
+        float blend = smoothstep(reach, limit, radius);
+        if (blend > 0.0) {
+            float wide = 0.0;
+            for (int i = 0; i < 8; ++i) {
+                ivec2 tap = ivec2(round(pixel + penumbraTaps[i] * min(radius, limit)));
+                wide += float(blockerGap(map, tap, pixel, slope, expected, reversed) <= 0.0);
+            }
+            lit = mix(lit, wide * 0.125, blend);
+        }
+    }
+    return mix(1.0, lit, smoothstep(2.0, 12.0, edge));
+}
+
+vec3 localCascadeReceiver(sampler2D map, vec3 position, vec3 normal, int row) {
+    // Match the proxy's receiver-plane lift using this map's actual texel size.
+    vec3 depthAxis = normalize(regs.c[row + 2].xyz);
+    float texelWorld = 2.0 / (length(regs.c[row].xyz) * float(textureSize(map, 0).x));
+    float lift = 0.08 + texelWorld * (1.0 - clamp(abs(dot(normal, depthAxis)), 0.0, 1.0));
+    return shadowProject(vec4(position + normal * lift, 1.0), row);
+}
+
+struct SunVisibility {
+    float outdoorOcclusion;
+    float authoredLight;
+};
+
+SunVisibility resolveDirectional(vec3 relative, vec3 normal, bool authored,
+    sampler2D nearDepth, sampler2D farDepth, sampler2D regionalDepth, sampler2D casterDepth,
+    int nearRow, int farRow, int regionalRow, int casterRow,
+    vec3 nearOffset, vec3 farOffset, vec4 regionalOffset, vec3 casterOffset,
+    vec4 fade, vec2 regionalFade, vec4 available) {
+    float lit = 1.0;
+    float known = 0.0;
+    float coveredLit = 0.0;
+    vec3 nearLocal = relative + nearOffset;
+    vec3 nearProjected = localCascadeReceiver(nearDepth, nearLocal, normal, nearRow);
+    float nearWeight = cascadeCoverage(nearLocal, nearProjected, fade.xy, true);
+    if (nearWeight < 1.0 && available.x > 0.5) {
+        vec3 farLocal = relative + farOffset;
+        vec3 farProjected = localCascadeReceiver(farDepth, farLocal, normal, farRow);
+        float farWeight = cascadeCoverage(farLocal, farProjected, fade.zw, false);
+        if (farWeight > 0.0) {
+            float bias = 0.10 * length(regs.c[farRow + 2].xyz);
+            float farLit = visibility(farDepth, farProjected, normal, farRow, bias, true, false, true);
+            lit = mix(1.0, farLit, farWeight);
+            known = farWeight;
+            coveredLit = farWeight * farLit;
+        }
+    }
+    if (nearWeight > 0.0) {
+        float bias = 0.05 * length(regs.c[nearRow + 2].xyz);
+        float nearLit = visibility(nearDepth, nearProjected, normal, nearRow, bias, true, true, true);
+        lit = mix(lit, nearLit, nearWeight);
+        known = mix(known, 1.0, nearWeight);
+        coveredLit = mix(coveredLit, nearLit, nearWeight);
+    }
+    if (authored && known == 0.0) return SunVisibility(0.0, 0.0);
+    if (available.y > 0.5) {
+        vec3 local = relative + regionalOffset.xyz;
+        vec3 projected = shadowProject(vec4(local + normal * 0.24, 1.0), regionalRow);
+        float weight = cascadeCoverage(local, projected, regionalFade, false);
+        if (weight > 0.0) {
+            float regionalLit = mix(1.0, visibility(regionalDepth, projected, normal, regionalRow, regionalOffset.w, true, false, false), weight);
+            lit = min(lit, regionalLit);
+            // A near or far map must establish coverage for authored receivers.
+            coveredLit = min(coveredLit, known * regionalLit);
+        }
+    }
+    if (available.z > 0.5 && (authored ? coveredLit : lit) > 0.001) {
+        vec3 projected = shadowProject(vec4(relative + casterOffset + normal * 0.15, 1.0), casterRow);
+        float actorLit = visibility(casterDepth, projected, normal, casterRow, 0.12 / 4000.0, false, available.w > 0.5, false);
+        lit = min(lit, actorLit);
+        coveredLit = min(coveredLit, known * actorLit);
+    }
+    float strength = regs.c[21].x;
+    return SunVisibility(clamp((1.0 - lit) * strength, 0.0, 1.0),
+                         clamp(known - (known - coveredLit) * strength, 0.0, known));
+}
+
+SunVisibility resolveSun(vec3 relative, vec3 normal, bool authored) {
+    return resolveDirectional(relative, normal, authored, staticMap, farMap, regionalSun, m2Map, 7, 34, 80, 10,
+        regs.c[6].xyz, regs.c[37].xyz, regs.c[83], regs.c[13].xyz,
+        regs.c[38], regs.c[84].yz, vec4(regs.c[39].x, regs.c[84].x, regs.c[14].yw));
+}
+
+SunVisibility resolveAlternate(vec3 relative, vec3 normal, bool authored) {
+    return resolveDirectional(relative, normal, authored, alternateNear, alternateFar, alternateRegional, alternateM2,
+        85, 88, 91, 94, regs.c[97].xyz, regs.c[98].xyz, regs.c[99], regs.c[100].xyz, regs.c[101], regs.c[103].xy, regs.c[102]);
+}
+
+float outdoorOcclusion(SunVisibility visibility, bool moon) {
+    return visibility.outdoorOcclusion * (moon ? 1.0 : regs.c[76].x) * regs.c[76].y;
+}
+
+vec3 receiverPosition(vec2 at, float z) {
+    vec3 view = vec3((at * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy, 1.0) * z;
+    return view.x * regs.c[3].xyz + view.y * regs.c[4].xyz + view.z * regs.c[5].xyz;
+}
+
+#if !defined(RESOLVE_VISIBILITY) && !defined(WATER_SURFACE_VISIBILITY) && !defined(INSPECT_SHADOWS)
+bool readShadowVisibility(float z, vec3 encoded, out vec4 resolved) {
+    vec2 halfPixel = uv * regs.c[33].zw - 0.5;
+    ivec2 origin = ivec2(floor(halfPixel));
+    ivec2 limit = ivec2(regs.c[33].zw) - 1;
+    vec2 fraction = fract(halfPixel);
+    const vec3 luma = vec3(0.299, 0.587, 0.114);
+    float centerLuma = dot(max(encoded, vec3(0.0)), luma);
+    float depthBits = 1.4427 / max(0.15, z * 0.01);
+    float total = 0.0, closest = 1e20;
+    vec4 sum = vec4(0.0);
+    ivec2 fallback = origin;
+    for (int k = 0; k < 4; ++k) {
+        ivec2 corner = ivec2(k & 1, k >> 1);
+        ivec2 cell = clamp(origin + corner, ivec2(0), limit);
+        ivec2 tap = 2 * cell + 1;
+        float tapZ = viewDepth((vec2(tap) + 0.5) * regs.c[0].xy);
+        if (tapZ >= regs.c[0].w * 0.99) continue;
+        float tapLuma = dot(max(texelFetch(scene, tap, 0).rgb, vec3(0.0)), luma);
+        float score;
+        float weight = opaqueLightingWeight(mix(1.0 - fraction, fraction, vec2(corner)),
+                                            abs(z - tapZ) * depthBits, centerLuma, tapLuma, score);
+        if (score < closest) {
+            closest = score;
+            fallback = cell;
+        }
+        sum += weight * texelFetch(resolvedShadows, cell, 0);
+        total += weight;
+    }
+    if (total >= 0.02) resolved = sum / total;
+    else if (closest < 1e20) resolved = texelFetch(resolvedShadows, fallback, 0);
+    else return false;
+    return true;
+}
+#endif
+
+void main() {
+#if defined(RESOLVE_VISIBILITY)
+    ivec2 cell = ivec2(gl_FragCoord.xy);
+    vec2 at = (vec2(2 * cell + 1) + 0.5) * regs.c[0].xy;
+    float z = viewDepth(at);
+    vec3 worldNormal = texelFetch(normals, cell, 0).xyz;
+    float lengthSquared = dot(worldNormal, worldNormal);
+    colour = vec4(0.0);
+    if (z >= regs.c[0].w * 0.99 || lengthSquared < 1e-6) return;
+    vec3 normal = worldNormal * inversesqrt(lengthSquared);
+    vec3 relative = receiverPosition(at, z);
+    SunVisibility primary = resolveSun(relative, normal, false);
+    colour.rg = vec2(primary.outdoorOcclusion, primary.authoredLight);
+    if (regs.c[100].w > 0.5) {
+        SunVisibility alternate = resolveAlternate(relative, normal, false);
+        colour.ba = vec2(alternate.outdoorOcclusion, alternate.authoredLight);
+    }
+#elif defined(WATER_SURFACE_VISIBILITY)
+    const vec2 liquid = texelFetch(depth, ivec2(gl_FragCoord.xy), 0).rg;
+    float d = clamp((liquid.x - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
+    vec2 clip = regs.c[0].zw;
+    float z = clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
+    vec3 view = vec3((uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy, 1.0) * z;
+    vec3 relative = view.x * regs.c[3].xyz + view.y * regs.c[4].xyz + view.z * regs.c[5].xyz;
+    vec3 normal = cross(dFdx(relative), dFdy(relative));
+    normal *= inversesqrt(max(dot(normal, normal), 1e-12));
+    if (normal.z < 0.0) normal = -normal;
+    if (normal.z <= 0.5) normal = vec3(0.0, 0.0, 1.0);
+    vec2 visible = vec2(1.0);
+    const float liquidMaterial = floor(liquid.y);
+    if (liquidMaterial >= 1.0 && liquidMaterial <= 2.0 && d < 0.99999) {
+        bool primaryMoon = regs.c[76].z > 0.5;
+        float primary = 1.0 - outdoorOcclusion(resolveSun(relative, normal, false), primaryMoon);
+        float alternate = 1.0;
+        if (regs.c[100].w > 0.5)
+            alternate -= outdoorOcclusion(resolveAlternate(relative, normal, false), !primaryMoon);
+        visible = primaryMoon ? vec2(alternate, primary) : vec2(primary, alternate);
+    }
+    colour = vec4(visible, 0.0, 1.0); // Tideglass selects the active light in the water shader.
+#else
+    uint material = 0u;
+#ifdef AUTHORED_RECEIVERS
+    uint receiver = originalReceiver(texelFetch(receiverStencil, ivec2(gl_FragCoord.xy), 0).r);
+    material = receiverMaterial(receiver);
+    if (material == 10u) discard;
+#endif
+    bool authored = material != 0u;
+    float d = clamp((textureLod(depth, uv, 0.0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
+    if (d >= 0.99999) discard;
+    vec4 native = textureLod(scene, uv, 0.0);
+    vec2 clip = regs.c[0].zw;
+    float z = clip.x * clip.y / max(clip.y - d * (clip.y - clip.x), 0.00001);
+
+    // Legacy shader-bank values are illumination coefficients, not scene texels.
+    vec3 ambient = regs.c[18].rgb;
+    vec3 sun = regs.c[17].rgb;
+    bool night = !authored && any(greaterThan(regs.c[19].rgb, vec3(0.0)));
+    bool mapsEnabled = regs.c[14].x > 0.5 && (authored || regs.c[14].z > 0.5);
+    bool lunarRelight = !authored && regs.c[106].w > 0.5;
+    SunVisibility shadow = SunVisibility(0.0, 0.0);
+    vec3 incidentSun = vec3(0.0);
+    vec3 visibleDirect = vec3(0.0), authoredDirect = vec3(0.0);
+    bool resolvedSources = false;
+    bool primaryMoon = regs.c[76].z > 0.5;
+    if (mapsEnabled || lunarRelight || night) {
+        vec4 normal = textureLod(normals, uv, 0.0);
+        float lengthSquared = dot(normal.xyz, normal.xyz);
+        vec3 facing = normal.xyz * inversesqrt(max(lengthSquared, 1e-6));
+        float authoredNdotL = max(dot(facing, regs.c[16].xyz), 0.0);
+        if (lengthSquared >= 1e-6) incidentSun = sun * authoredNdotL;
+        resolvedSources = (mapsEnabled || lunarRelight) && regs.c[108].w > 0.5 && lengthSquared >= 1e-6;
+        if (resolvedSources || (mapsEnabled && any(greaterThan(incidentSun, vec3(0.0))))) {
+            vec3 relative = receiverPosition(uv, z);
+            float confidence = clamp(normal.w, 0.0, 1.0);
+            float moonNdotL = max(dot(facing, regs.c[106].xyz), 0.0);
+            float sunNdotL = max(dot(facing, regs.c[107].xyz), 0.0);
+            float primaryNdotL = resolvedSources ? (primaryMoon ? moonNdotL : sunNdotL) : authoredNdotL;
+            bool cached = false;
+            vec4 filtered = vec4(0.0);
+#ifndef INSPECT_SHADOWS
+            if (mapsEnabled && regs.c[109].x > 0.5)
+                cached = readShadowVisibility(z, native.rgb, filtered);
+#endif
+            if (mapsEnabled && primaryNdotL > 0.0)
+                shadow = cached ? SunVisibility(filtered.r, filtered.g) : resolveSun(relative, facing, authored);
+            shadow.authoredLight *= confidence;
+            if (resolvedSources) {
+                vec3 primary = regs.c[105].rgb * primaryNdotL;
+                vec3 alternate = regs.c[104].rgb * (primaryMoon ? sunNdotL : moonNdotL);
+                SunVisibility second = SunVisibility(0.0, 0.0);
+                if (mapsEnabled && regs.c[100].w > 0.5 && any(greaterThan(alternate, vec3(0.0))))
+                    second = cached ? SunVisibility(filtered.b, filtered.a) : resolveAlternate(relative, facing, authored);
+                vec3 fill = incidentSun * regs.c[105].w;
+                visibleDirect = fill + primary * (1.0 - outdoorOcclusion(shadow, primaryMoon)) +
+                    alternate * (1.0 - outdoorOcclusion(second, !primaryMoon));
+                authoredDirect = primary * shadow.authoredLight + alternate * (second.authoredLight * confidence);
+            }
+        }
+    }
+
+#ifdef INSPECT_SHADOWS
+    float visible = 1.0 - outdoorOcclusion(shadow, primaryMoon);
+    if (resolvedSources) {
+        const vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
+        float unoccluded = dot(incidentSun, luminance);
+        if (unoccluded > 0.00001) visible = dot(visibleDirect, luminance) / unoccluded;
+    }
+    colour = vec4(vec3(clamp(visible, 0.0, 1.0)), 1.0);
+    return;
+#endif
+
+    bool hasProbe = false;
+#ifdef COMBINE_PROBES
+    ProbeLighting probe;
+    bool wantsProbe = authored ? regs.c[22].z > 0.0 : regs.c[22].w > 0.0;
+    if (wantsProbe) hasProbe = readProbeLighting(uv, z, native.rgb, ambient, sun, !authored, probe);
+#endif
+    vec3 response = vec3(0.0);
+#ifdef AUTHORED_RECEIVERS
+    response = surfaceWeather(uv, z, receiver, shadow.outdoorOcclusion);
+#endif
+    if (!resolvedSources && !hasProbe && !night && (authored ? shadow.authoredLight : shadow.outdoorOcclusion) < 0.001 &&
+        !any(greaterThan(response, vec3(0.0)))) discard;
+
+    vec3 linear = decodeSrgb(native.rgb);
+#ifdef AUTHORED_RECEIVERS
+    if (authored) {
+        AuthoredSurface surface = authoredSurface(receiver, z, native.rgb, ambient, incidentSun);
+        vec3 daylight = surface.albedo * (resolvedSources ? authoredDirect : incidentSun * shadow.authoredLight);
+        vec3 indirect = vec3(0.0);
+#ifdef COMBINE_PROBES
+        if (hasProbe) {
+            AuthoredSurface probeSurface = authoredSurface(receiver, z, native.rgb, ambient, probe.incidentSun);
+            indirect = authoredProbeLight(probe, probeSurface);
+        }
+#endif
+        colour = vec4(encodeSrgb(max(linear + indirect + daylight + response, vec3(0.0))), native.a);
+        return;
+    }
+#endif
+    vec3 correction = resolvedSources ? visibleDirect - incidentSun : -incidentSun * outdoorOcclusion(shadow, primaryMoon);
+#ifdef COMBINE_PROBES
+    if (hasProbe) {
+        correction += probe.correction;
+        if (!resolvedSources && !mapsEnabled) incidentSun = probe.incidentSun;
+    }
+#endif
+    vec3 surface = linear + outdoorLightingChange(native.rgb, z, ambient, incidentSun, correction, hasProbe);
+    if (night) surface += nightAmbientLight(native.rgb, ambient + incidentSun, z);
+    colour = vec4(encodeSrgb(max(surface + response, vec3(0.0))), native.a);
+#endif
+}

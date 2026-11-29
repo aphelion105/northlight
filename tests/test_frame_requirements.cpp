@@ -44,6 +44,17 @@ int main() {
     assert(shadow.waterMask&&!game.waterMask&&!unavailable.waterMask);
     effects.shadows=false;
 
+    using NorthlightQuality::showOriginalTerrainShadows;
+    q.disableOriginalTerrainShadows=1;
+    assert(showOriginalTerrainShadows(q,true,false));
+    assert(!showOriginalTerrainShadows(q,true,true));
+    assert(!showOriginalTerrainShadows(q,false,false));
+    q.shadowProvider=0;
+    assert(showOriginalTerrainShadows(q,true,true));
+    q.shadowProvider=1;
+    q.disableOriginalTerrainShadows=0;
+    assert(showOriginalTerrainShadows(q,true,true));
+
     effects.gi=true;q.giStrength=1;
     auto gi=make(q,effects,false);
     assert(gi.probes&&gi.geometry&&gi.modelNormals&&gi.geometryGroups()==2);

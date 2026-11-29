@@ -5,6 +5,12 @@ local function effectStatus(name)
     if not ok or type(value) ~= "string" or value == "" then return "unavailable" end
     return (value:gsub("[:%c]", " "))
 end
+local vulkanWitnesses = {
+    {"ActorAO", "ActorAO"}, {"StaticSun", "StaticSun"}, {"SunCasters", "SunCaster"},
+    {"PointLighting", "PointLight"}, {"ProbeGI", "Probe"}, {"LocalFog", "LocalFog"},
+    {"RegionalFog", "RegionalFog"}, {"FogShafts", "FogShaft"}, {"Atmosphere", "Atmosphere"},
+    {"TideglassUnderwater", "Underwater"}, {"WeatherLens", "WeatherLens"},
+}
 benchmark:RegisterEvent("PLAYER_ENTERING_WORLD")
 benchmark:RegisterEvent("CHAT_MSG_SYSTEM")
 benchmark:SetScript("OnEvent", function(self, event, message)
@@ -53,7 +59,12 @@ benchmark:SetScript("OnEvent", function(self, event, message)
         if rotate then MoveViewRightStop() end
         send("done")
         if NorthlightBenchmarkVulkan then
-            send("effects:" .. effectStatus("northlightVulkanContactInfo") .. ":" .. effectStatus("northlightVulkanBloomInfo"))
+            send("effects:" .. effectStatus("northlightVulkanContactInfo") .. ":" .. effectStatus("northlightVulkanBloomInfo") ..
+                 ":" .. effectStatus("northlightVulkanHazeInfo"))
+            for _, witness in ipairs(vulkanWitnesses) do
+                local status = effectStatus("northlightVulkan" .. witness[2] .. "Info")
+                if status ~= "unavailable" then send("effects:witness:" .. witness[1] .. ":" .. status) end
+            end
         end
         send(("header:%d:%d:%.3f"):format(#samples, turned or 0, elapsed))
         local first = 1

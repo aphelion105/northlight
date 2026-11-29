@@ -49,20 +49,28 @@ size during the sample and reports the observed values.
 | Case | Runtime arguments and expected backend |
 | --- | --- |
 | `stock-x86`, `stock-x64` | Stock system D3D9. No `--runtime` needed. |
+| `stock-vulkan` | The stock `WowClient64.exe` runs its Vulkan backend in SDR. It uses the original `Wow.exe` companion and reads the matching manifest from `--vulkan-shaders` or the client's `VulkanShaders` directory. |
 | `x86-dxvk`, `x64-dxvk` | `--runtime` points to an unpacked proxy payload containing `d3d9.dll` and matching `northlight-assets.bin`. `--backend` points to the matching DXVK D3D9 DLL. The runner requires SDR effects and CommandStream with frame skipping off. |
-| `native-d3d9ex` | `--runtime` points to the source-linked `WowClientNorthlight64.exe` and matching assets. The receipt records whether the SDR effects device wrapped D3D9Ex or fell back to passthrough. |
-| `native-d3d9ex-hdr` | Same source-linked runtime with Windows HDR enabled on the GPU display. The log must confirm scRGB presentation through D3D9On12 GPU transfer. |
+| `native-d3d9ex` | `--runtime` points to the source-linked `WowClientNorthlight64.exe` and matching assets. The private desktop uses the D3D9Ex factory. The receipt records whether the effects device wrapped the backend or fell back to passthrough. |
+| `native-d3d9ex-hdr` | Same source-linked runtime with Windows HDR enabled on the GPU display. The private desktop uses the D3D9On12Ex factory. The log must confirm scRGB presentation through D3D9On12 GPU transfer. |
 | `native-vulkan` | Same source-linked runtime plus `--vulkan-shaders` pointing to the client-compatible shader directory with `manifest.txt`. Defaults to `VulkanShaders` under the runtime. The runner requires an SDR Vulkan swapchain, a successful Present, and CommandStream with frame skipping off. |
+| `native-vulkan-hdr` | Same runtime and shader package with HDR requested. The runner requires an FP16 extended-sRGB-linear Vulkan swapchain, a successful Present, and CommandStream with frame skipping off. |
 
 Keep the runtime profiles and optional Tideglass files beside their DLLs.
 The runner loads them from `--runtime` when supplied. See the
 [build instructions](development.md) for production x86 and experimental
 x64 D3D9 builds. Provide the source-linked runtime for the native cases.
+On the private Ex path, the renderer allocates formerly managed buffers in
+the default pool and uses lockable default-pool textures. Compare performance
+with another run in the same desktop and factory mode.
+The source-linked Direct3D9Ex case uses the client's fixture login script with
+the loopback test account when launched on the inactive desktop.
 
 ```powershell
 $env:NORTHLIGHT_CLIENT = 'D:\Games\WoW-335a'
 $out = '.local/out/gameplay-run-01'
 python scripts/benchmark_gameplay.py --case stock-x86 --desktop interactive --output "$out/stock-x86"
+python scripts/benchmark_gameplay.py --case stock-vulkan --scene crowd512 --desktop interactive --output "$out/stock-vulkan"
 python scripts/benchmark_gameplay.py --case x64-dxvk --runtime <x64-payload> --backend <DXVK-x64-d3d9.dll> --desktop interactive --output "$out/x64-dxvk"
 python scripts/benchmark_gameplay.py --case native-vulkan --runtime <native-x64-runtime> --vulkan-shaders <vulkan-shaders> --desktop interactive --output "$out/native-vulkan"
 ```
@@ -97,12 +105,23 @@ configured in the quality profile. Both values require a wrapped D3D9 device
 and confirmation in `northlight-renderer.log` before the run can pass. Omit
 the flag to use the supplied quality profile's effects setting.
 
+Add `--render-profile` to a Northlight run to collect per-pass timings for every
+selected scene. The runner enables `Diagnostics` and `RenderProfile` in the
+private quality file and disables the extra `DiagReplayProbe` replay. A profiled
+run requires confirmation in `northlight-renderer.log`. Native Vulkan reports
+effect samples whose GPU results were observed during the timing window. The
+effect averages include zero for sampled frames where the pass did not run.
+Keep the flag consistent across FPS comparisons because profiling adds
+measurement overhead. RenderProfile is off by default and unavailable in stock cases.
+
 ## Read the results
 
 The add-on waits 20 seconds after entering the world. The fixture arms it
 once the client has requested the entire roster. The add-on measures its
-`OnUpdate` intervals with `debugprofilestop` for the next ten seconds and
-sends its timing batches after the window closes. The runner checks the exact
+`OnUpdate` intervals with `debugprofilestop` through the first frame to reach
+ten seconds. The full final interval counts toward the result even if a stall
+extends the window. The camera reverses on the first frame to reach five seconds.
+The add-on sends its timing batches after the window closes. The runner checks the exact
 roster packet hash, phase order, frame count, elapsed time, window focus
 samples, client size, and backend evidence before marking the run `PASS`.
 
@@ -110,6 +129,7 @@ samples, client size, and backend evidence before marking the run `PASS`.
 - `<case>/<scene>/result.json` gives the roster hash, runtime and graphics hashes, observed backend, focus mode, camera route and FPS results. Ratchet and Valgarde report each sweep separately.
 - `client-runtime.log` records the verified client executable bitness, observed D3D9, D3D9Ex or Vulkan path, DXVK version, D3D9On12 status, output mode, and Northlight effects. The same data appears under `runtime` in the JSON reports.
 - `frame-times.csv` contains the raw add-on update intervals in milliseconds. The client can call the add-on less often than it renders.
+- `vulkan_effect_profile` contains the number of sampled frames and the mean and maximum CPU submission and GPU time for each profiled Northlight pass. Its totals cover these effect scopes.
 - `present-frame-times.csv` and `present_timing` measure complete CPU Present intervals inside the same ten-second span when D3D9 diagnostics report QPC anchors. This evidence is required once the runner observes an anchor, with or without `--render-profile`. Use these results to assess renderer FPS.
 - `avg_fps` is the frame or callback count divided by elapsed seconds. `low_0_1_fps` is 1000 divided by the mean duration of the slowest `ceil(frames / 1000)` intervals. `worst_ms` records the longest measured interval.
 - `server.log`, the launch profile, and available renderer and driver logs are retained for failed runs too.
@@ -121,8 +141,10 @@ so the settings panel shortcut is unavailable in the staged client.
 
 The D3D9 report uses the renderer's quality log, applied settings, and effect
 toggles. It reports which effects are enabled for the scene. The Vulkan report
-uses the contact AO, horizon haze and bloom status after the measurement, with the engine log
-as fallback. A client that lacks those controls reports `unavailable`.
+uses in-game pass status after the measurement for contact AO, bloom, haze,
+shadow maps, probe GI, weather lens, atmosphere and Tideglass underwater.
+The engine log is a fallback for contact AO, haze and bloom. A client that
+lacks those controls reports `unavailable`.
 `d3d9on12=active` requires a logged GPU transfer through D3D9On12. `loaded`
 means the process had the system DLL loaded when sampled after timing.
 `unknown` means the runtime evidence was unavailable.

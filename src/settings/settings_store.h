@@ -163,8 +163,9 @@ inline void requireWritable(const std::filesystem::path& p){
     if(::access(p.c_str(),W_OK)!=0)throw std::runtime_error(leaf(p)+" is read-only");
 #endif
 }
+enum class WaterSettings { Disabled, External, Embedded };
 class Store {
-    std::filesystem::path root;unsigned waitMs;bool supportsWater;
+    std::filesystem::path root;unsigned waitMs;WaterSettings water;
     std::filesystem::path path(unsigned i,const char* suffix="")const{return root/(std::string(FileNames[i])+suffix);}
     std::filesystem::path journal()const{return root/"northlight-settings.journal";}
     bool journalExists()const{std::error_code ec;return std::filesystem::exists(journal(),ec);}
@@ -172,14 +173,16 @@ class Store {
     void clean(const std::vector<unsigned>& touched){for(unsigned i:touched)for(auto s:{".northlight.tmp",".northlight.bak"}){std::error_code ec;std::filesystem::remove(path(i,s),ec);}std::error_code ec;std::filesystem::remove(journal(),ec);std::filesystem::remove(root/"northlight-settings.journal.tmp",ec);}
 public:
     // No I/O here: a failed recovery must not keep the menu from starting. Every locked read and commit finishes a pending journal first.
-    explicit Store(std::filesystem::path directory,unsigned lockWaitMs=2000,bool water=true):root(std::move(directory)),waitMs(lockWaitMs),supportsWater(water){}
-    bool hasWaterCore()const{
+    explicit Store(std::filesystem::path directory,unsigned lockWaitMs=2000,WaterSettings waterMode=WaterSettings::External)
+        :root(std::move(directory)),waitMs(lockWaitMs),water(waterMode){}
+    bool hasWaterSettings()const{
         std::error_code ec;
-        return supportsWater&&std::filesystem::is_regular_file(root/"water-core.dll",ec);
+        return water==WaterSettings::Embedded ||
+            (water==WaterSettings::External&&std::filesystem::is_regular_file(root/"water-core.dll",ec));
     }
     std::array<FileImage,FileCount> readUnlocked()const{
         std::array<FileImage,FileCount> images{};
-        const unsigned count=hasWaterCore()?FileCount:WaterFile;
+        const unsigned count=hasWaterSettings()?FileCount:WaterFile;
         for(unsigned i=0;i<count;++i)images[i]=readImage(path(i));
         return images;
     }

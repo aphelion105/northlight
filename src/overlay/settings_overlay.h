@@ -9,9 +9,13 @@
 #include <d3d9.h>
 
 namespace NorthlightSettings { class Service; }
+namespace NorthlightNativeClient { struct VulkanSettingsHost; }
 
 namespace NorthlightOverlay {
 using Log=void(*)(const char* line);
+#ifdef NORTHLIGHT_NATIVE_GX
+void requestOpen() noexcept;
+#endif
 class Overlay {
 public:
     virtual ~Overlay()=default;
@@ -27,12 +31,19 @@ public:
     virtual void draw(float uiWhite=0,IDirect3DSurface9* output=nullptr)=0;
     // Before the device's Reset: releases every D3DPOOL_DEFAULT object (recreated lazily by the next draw).
     virtual void invalidate()=0;
+#ifdef NORTHLIGHT_NATIVE_GX
+    virtual void drawVulkan(HWND, unsigned, unsigned) {}
+#endif
 };
 // enabled=false ([Renderer] SettingsOverlay=0): logs that and returns nullptr; this call installs no subclass or settings input.
 // The independent renderer-stability lifecycle below may already own the shared subclass. hotkey: the
 // SettingsOverlayKey text ("Ctrl+Shift+F11"; empty or null = that default; unusable = the default and one log line).
 // service may be null (the window then says the settings are unavailable). device is the real (extension) device; it is AddRef'ed.
 std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* hotkey,std::shared_ptr<NorthlightSettings::Service> service,Log log);
+#ifdef NORTHLIGHT_NATIVE_GX
+std::unique_ptr<Overlay> createVulkan(HWND window, const NorthlightNativeClient::VulkanSettingsHost& host,
+    const char* hotkey, std::shared_ptr<NorthlightSettings::Service> service, Log log);
+#endif
 } // namespace NorthlightOverlay
 
 // Renderer stability uses the shared subclass independently of overlay input.

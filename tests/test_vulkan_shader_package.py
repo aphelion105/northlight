@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""A native Vulkan runtime package must carry the variants the settings panel requires."""
+
+import importlib.util
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import northlight_paths as fp
+
+script = fp.SCRIPTS / "integrations/wowdecomp/build_vulkan_retail_glow.py"
+spec = importlib.util.spec_from_file_location("vulkan_shader_package", script)
+package = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(package)
+
+
+def rejected(path, expected):
+    try:
+        package.validate_package(path)
+    except ValueError as error:
+        assert expected in str(error), str(error)
+    else:
+        raise AssertionError(f"Package should have been rejected for {expected}")
+
+
+with tempfile.TemporaryDirectory(prefix="vulkan-package-", dir=fp.output_dir()) as folder:
+    root = Path(folder)
+    manifest = root / "manifest.txt"
+    base = ["# spell_fog pixel/comment-only.spv", "record " + "0" * 32 + " vertex vs_3_0 vertex/base.spv"]
+    manifest.write_text("\n".join(base), encoding="utf-8")
+    rejected(root, "spell_fog")
+
+    records = []
+    modules = {"pixel/canopy.spv", "pixel/fog.spv", "pixel/relief.spv", "pixel/a.spv", "pixel/b.spv"}
+    for i, kind in enumerate(("model", "building", "terrain")):
+        md5 = f"{i:032x}"
+        records.append(f"record {md5} vertex vs_3_0 vertex/{md5}.spv\nnative_lights {kind}\nmodel_normal base\nnative_point_shadow")
+        modules.update(f"vertex/{md5}{suffix}.spv" for suffix in
+                       ("", "-model-normal", "-point-shadow", "-point-shadow-model-normal"))
+    for i, kind in enumerate(("relief", "terrain_relief", "grass_relief", "model_relief"), start=4):
+        md5 = f"{i:032x}"
+        records.append(f"record {md5} pixel ps_3_0 pixel/{md5}.spv\n{kind} pixel/relief.spv\n"
+                       "geometry pixel/a.spv pixel/b.spv\nmodel_normal base")
+        modules.update((f"pixel/{md5}.spv", f"pixel/{md5}-model-normal.spv"))
+    records[-1] += "\nspell_fog pixel/fog.spv\ncanopy pixel/canopy.spv\nmodel_normal canopy\nmodel_normal geometry"
+    modules.update((f"pixel/{md5}-canopy-model-normal.spv", f"pixel/{md5}-relief-model-normal.spv",
+                    f"pixel/{md5}-model-normal-tesc.spv", f"pixel/{md5}-model-normal-tese.spv"))
+    records[-4] += "\nrelief_normals"
+    records[-3] += "\nflag terrain_shadow"
+    manifest.write_text("\n\n".join(records), encoding="utf-8")
+    for folder in ("vertex", "pixel"):
+        (root / folder).mkdir()
+    for module in modules:
+        (root / module).write_bytes(b"\x03\x02\x23\x07" + b"\0" * 16)
+    assert package.validate_package(root) == modules
+
+    manifest.write_text("\n\n".join(records).replace("\nflag terrain_shadow", ""), encoding="utf-8")
+    rejected(root, "terrain_shadow")
+    manifest.write_text("\n\n".join(records), encoding="utf-8")
+
+    shadow = root / "vertex" / f"{0:032x}-point-shadow-model-normal.spv"
+    shadow.unlink()
+    rejected(root, f"Missing or truncated Vulkan module: vertex/{shadow.name}")
+    shadow.write_bytes(b"\x03\x02\x23\x07" + b"\0" * 16)
+
+    variant = root / f"pixel/{md5}-model-normal-tese.spv"
+    variant.unlink()
+    rejected(root, "Missing or truncated Vulkan module")
+    variant.write_bytes(b"\0" * 20)
+    rejected(root, "Invalid SPIR-V module")
+
+print("Vulkan shader package capability and missing-module checks passed")
+
+integration = script.parent
+engine_patch = (integration / "northlight-x64.patch").read_text(encoding="utf-8")
+shadow_shader = (integration / "shaders/StaticSunComposite.frag").read_text(encoding="utf-8")
+assert "replacementShadows && frameStaticSun.regionalMap.map" in engine_patch
+assert "ShadowsEnabled(), replacesTerrain" in engine_patch
+terrain_bias = re.search(r"constexpr float regionalTerrainBias = ([0-9.]+)f;", engine_patch)
+assert terrain_bias and 0.0 < float(terrain_bias[1]) <= 1.0
+assert "constants[83][3] = regionalTerrainBias *" in engine_patch
+assert "constexpr float bias[] = {0.14f, 0.20f, regionalTerrainBias};" in engine_patch
+assert 'captureCascade("sun-shadow-regional", frameStaticSun.regionalMap)' in engine_patch
+assert "std::copy(moon.begin(), moon.end(), rows[106]);" in engine_patch
+assert "std::copy(sun.begin(), sun.end(), rows[107]);" in engine_patch
+assert "primaryMoon ? moonNdotL : sunNdotL" in shadow_shader
+
+effects = (integration / "build_vulkan_effects.py").read_text(encoding="utf-8")
+for module, source in (
+    ("TideglassMagmaContact", "ps_contact"),
+    ("TideglassMagmaContactSpread", "ps_contact_spread"),
+    ("TideglassMagmaStir", "ps_lava_stir"),
+):
+    assert f'tideglass_glsl("{source}", "{module}"' in effects
+    assert f'NORTHLIGHT_MODULE({module})' in engine_patch
+    assert f'/generated/{source}.h' in engine_patch
+assert 'pass.target = magma.stir[next];' in engine_patch
+assert 'history ? magma.stir[magma.history] : nullptr' in engine_patch
+assert 'abs(prior.x - level.x) <= 0.6' in effects
+assert 'SetFixedSpellDraw(previous)' in engine_patch
+assert engine_patch.count('FixedSpellScope spell(g_theGxDevicePtr->DeviceApi() == GxApi_Vulkan)') == 5
+
+print("Vulkan magma history and fixed spell draw scope checks passed")

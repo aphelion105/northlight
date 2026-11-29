@@ -274,9 +274,31 @@ inline bool readGlobalLighting(const float* expectedCamera,Lighting& out) {
 }
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
 inline bool readX64GlobalLighting(const float* expectedCamera,Lighting& out){
+#ifdef NORTHLIGHT_NATIVE_GX
+    const auto* frame=NorthlightNativeClient::currentFrame();
+    if(!frame)return false;
+    float error=0,length=0;
+    for(unsigned i=0;i<3;++i){
+        const float delta=frame->pose[i]-expectedCamera[i];
+        error+=delta*delta;
+        length+=frame->lightDirection[i]*frame->lightDirection[i];
+    }
+    if(!(error<=SkyCameraTolerance*SkyCameraTolerance&&length>=.25f&&length<=2.25f&&
+         frame->dayFraction>=0&&frame->dayFraction<1))return false;
+    out={};
+    out.dayFraction=frame->dayFraction;
+    const float inverseLength=1.f/std::sqrt(length);
+    for(unsigned i=0;i<3;++i)out.lightDirection[i]=-frame->lightDirection[i]*inverseLength;
+    out.packedDirect=frame->direct;
+    out.packedAmbient=frame->ambient;
+    rgb(frame->direct,out.direct);
+    rgb(frame->ambient,out.ambient);
+    return true;
+#else
     using namespace NorthlightX64World;
     unsigned char sky[SkySize];
     return readSky(sky)&&decodeSkyLighting(sky,sizeof sky,expectedCamera,SkyDirection,SkyDirect,SkyAmbient,out);
+#endif
 }
 #endif
 #endif

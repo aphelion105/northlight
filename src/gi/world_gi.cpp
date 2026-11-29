@@ -22,6 +22,11 @@
 #include <emmintrin.h>
 #endif
 
+#ifdef NORTHLIGHT_NATIVE_GI_ABI
+// The native client links against the ABI symbol for its copy of world_gi.h.
+extern "C" void NORTHLIGHT_NATIVE_GI_ABI() {}
+#endif
+
 namespace NorthlightGI {
 static constexpr float PI = 3.14159265358979323846f;
 // 0.3.138 tracer switches. Each one keeps every RayHit and Probe bit-identical
@@ -74,6 +79,10 @@ struct Reader {
         if(n>remaining || (n && std::fread(p,1,n,file)!=n)) return false;
         remaining-=n; return true;
     }
+    bool skip(uint64_t n) {
+        if(n>remaining || (n && std::fseek(file,static_cast<long>(n),SEEK_CUR)!=0)) return false;
+        remaining-=n; return true;
+    }
     bool u32(uint32_t& v) {
         uint8_t b[4]; if(!bytes(b,4))return false;
         v=uint32_t(b[0])|(uint32_t(b[1])<<8)|(uint32_t(b[2])<<16)|(uint32_t(b[3])<<24);return true;
@@ -84,7 +93,9 @@ struct Reader {
 };
 }
 
-static bool readScene(const char* path,WorldScene& output,std::string& error,const AllocationAdmission& admit,bool materialsOnly,bool immutableTexels=false) {
+enum class SceneTexels { All, None, Cutouts };
+
+static bool readScene(const char* path,WorldScene& output,std::string& error,const AllocationAdmission& admit,bool materialsOnly,bool immutableTexels=false,SceneTexels texels=SceneTexels::All) {
     error.clear(); Reader r; r.file=NorthlightFiles::open(path,"rb");
     if(!r.file){error="Cannot open FGS2 scene";return false;}
     if(std::fseek(r.file,0,SEEK_END)!=0){error="Cannot seek FGS2 scene";return false;}
@@ -116,8 +127,7 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
     catch(...) {error="Cannot allocate FGS2 scene";return false;}
     if(materialsOnly){
         const uint64_t geometryBytes=uint64_t(nv)*32+uint64_t(nt)*16;
-        if(geometryBytes>r.remaining||std::fseek(r.file,long(geometryBytes),SEEK_CUR)!=0){error="Cannot seek cached FGS2 materials";return false;}
-        r.remaining-=geometryBytes;
+        if(!r.skip(geometryBytes)){error="Cannot seek cached FGS2 materials";return false;}
     }
     const uint16_t endian=1;
     if(*reinterpret_cast<const uint8_t*>(&endian)==1&&sizeof(WorldVertex)==32&&sizeof(WorldTriangle)==16){
@@ -148,6 +158,11 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
         decodeLampMaterial(m);
         uint32_t cutoffBits;std::memcpy(&cutoffBits,&m.alphaCutoff,4);
         if(((cutoffBits&0x80000000u)&&(cutoffBits&0x7fffffffu))||m.alphaCutoff>1){error="Invalid/truncated FGS2 material";return false;}
+        m.albedo=reflectance(m.albedo);
+        if(texels==SceneTexels::None||(texels==SceneTexels::Cutouts&&m.alphaCutoff==0.0f)){
+            if(!r.skip(bytes)){error="Cannot seek past FGS2 texture";return false;}
+            continue;
+        }
         if(admit&&!admit(bytes)){error="Geometry allocation deferred";return false;}
         try {
             if(immutableTexels&&bytes){auto pixels=geometryBlock<uint8_t>(bytes);
@@ -155,7 +170,10 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
                 m.sharedTexels=std::shared_ptr<const uint8_t>(pixels.release(),GeometryBlockDelete<uint8_t>{});m.sharedTexelBytes=bytes;
             }else{m.rgba.resize(bytes);if(!r.bytes(m.rgba.data(),bytes)){error="Truncated FGS2 texture";return false;}}
         }catch(...){error="Cannot allocate FGS2 texture";return false;}
-        m.albedo=reflectance(m.albedo);
+    }
+    if(version==3)for(auto& m:s.materials){
+        Vec3& rgb=m.roomDiffuse;
+        if(!r.vec(rgb)||std::min({rgb.x,rgb.y,rgb.z})<0||std::max({rgb.x,rgb.y,rgb.z})>1){error="Invalid FGS2 room diffuse";return false;}
     }
     if(version==3)for(auto& m:s.materials){
         Vec3& rgb=m.roomDiffuse;
@@ -166,6 +184,8 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
 }
 
 bool loadScene(const char* path,WorldScene& output,std::string& error,const AllocationAdmission& admit){return readScene(path,output,error,admit,false);}
+bool loadSceneWithoutTexels(const char* path,WorldScene& output,std::string& error,const AllocationAdmission& admit){return readScene(path,output,error,admit,false,false,SceneTexels::None);}
+bool loadSceneWithCutoutTexels(const char* path,WorldScene& output,std::string& error,const AllocationAdmission& admit){return readScene(path,output,error,admit,false,true,SceneTexels::Cutouts);}
 
 bool cropScene(WorldScene& s,Vec3 low,Vec3 high,std::string& error){
     error.clear();
@@ -305,6 +325,14 @@ bool appendInstance(const WorldScene& model,const Instance& instance,Vec3 low,Ve
         if(terrainRuns){try{if(terrainRuns->empty()||terrainRuns->back().x!=chunk.first||terrainRuns->back().y!=chunk.second){if(terrainRuns->size()==terrainRuns->capacity()){const auto capacity=std::min<size_t>(4096,std::max<size_t>(16,terrainRuns->capacity()*2));if(terrainRuns->size()>=4096||(admit&&!admit(capacity*sizeof(TerrainRun))))disableRuns();else terrainRuns->reserve(capacity);}if(terrainRuns){TerrainRun run;run.x=chunk.first;run.y=chunk.second;run.first=uint32_t(result.triangles.size()-triangleBase);terrainRuns->push_back(std::move(run));}}if(terrainRuns){auto& run=terrainRuns->back();++run.count;run.hash.word(sourceOrdinal);}}catch(const std::bad_alloc&){disableRuns();}}
         out.material=materialRemap[t.material];result.triangles.push_back(out);
         if(membership){accepted.word(sourceOrdinal);++acceptedCount;}
+    }
+    if(!result.mirrorVertexLight.empty()||!model.mirrorVertexLight.empty()){
+        auto& lighting=result.mirrorVertexLight;
+        if(!reserve(lighting,result.vertices.size()))return false;
+        lighting.resize(result.vertices.size(),0x00ffffffu);
+        if(model.mirrorVertexLight.size()==model.vertices.size())
+            for(size_t i=0;i<model.mirrorVertexLight.size();++i)
+                if(remap[i]!=UINT32_MAX)lighting[remap[i]]=model.mirrorVertexLight[i];
     }
     if(terrainRuns)for(auto& run:*terrainRuns){const auto key=run.hash.finish(uint32_t(model.triangles.size()),run.count);run.membership[0]=key.lo;run.membership[1]=key.hi;run.complete=completeTerrainRuns&&run.x>=0&&chunkTotals[{run.x,run.y}]==run.count;}
     if(membership){const auto key=accepted.finish(uint32_t(model.triangles.size()),acceptedCount);membership[0]=key.lo;membership[1]=key.hi;}

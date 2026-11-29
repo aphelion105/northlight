@@ -141,6 +141,10 @@
             if(regionalFog.field())importedConstants[0][3]=NorthlightSpellFog::fieldAt(*regionalFog.field(),context.camera[0],context.camera[1]).ground;
             if(!quality.godrays)std::fill_n(importedConstants[9],3,0.f);
             if(!importedNoise)std::fill_n(importedConstants[34],3,0.f);
+            if(profileSampled())logf("FOG medium eye=%.4f,%.4f,%.4f ground=%.4f field=%.3f,%.3f density=%.7f,%.7f,%.7f range=%.4f proj=%.7f,%.7f depth=%.7f,%.7f",
+                context.camera[0],context.camera[1],context.camera[2],importedConstants[0][3],c[31][0],c[31][1],
+                importedConstants[0][0],importedConstants[0][1],importedConstants[0][2],importedConstants[1][3],
+                c[1][0],c[1][1],c[1][3],c[2][0]);
         }
         if(!volumeReuse)for(int source=0;source<2;++source){if((!quality.godrays||!sourceActive[source])&&source!=firstSource)continue;
             bindSource(source,first);const bool fading=geometryReady&&shadowVolumeTransitionActive(source)&&!fogAmbientOnlyCurrent;

@@ -13,4 +13,4 @@ with tempfile.TemporaryDirectory(prefix='northlight-settings-') as tmp:
     compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if os.name=='nt' else ['clang++']
     subprocess.run([*compiler, '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
                     *fp.test_include_flags(), str(Path(__file__).with_suffix('.cpp')), '-o', str(exe)], check=True)
-    subprocess.run([str(exe), str(Path(tmp) / 'config')], check=True)
+    subprocess.run([str(exe), str(Path(tmp) / 'config'), str(Path(__file__).resolve().parents[1] / 'client-config')], check=True)

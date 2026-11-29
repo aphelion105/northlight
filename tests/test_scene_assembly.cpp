@@ -56,6 +56,32 @@ static void appendCases(){
  a.vertices[0].position={-0.f,std::numeric_limits<float>::denorm_min(),0};b.vertices[0].position={-0.f,std::numeric_limits<float>::denorm_min(),0};
  for(unsigned repeat=0;repeat<2;++repeat){WorldScene x;FrozenGI::WorldScene y;NorthlightGI::Instance i;FrozenGI::Instance j;std::fill(i.matrix,i.matrix+9,0);std::fill(j.matrix,j.matrix+9,0);i.matrix[0]=i.matrix[4]=i.matrix[8]=j.matrix[0]=j.matrix[4]=j.matrix[8]=1;std::vector<uint32_t>r(4,UINT32_MAX),s(4,UINT32_MAX);uint64_t tb=0,tc=0;std::string e,f;assert(NorthlightGI::appendInstance(a,i,{-1,-1,-1},{200,100,10},x,r,tb,e,{}));assert(FrozenGI::appendInstance(b,j,{-1,-1,-1},{200,100,10},y,s,tc,f,{}));scene(x,y);++assemblyChecks;}
 }
+static void mirrorLightingCases(){
+ WorldScene source,result;
+ source.vertices.resize(4);
+ source.vertices[2].position={1,0,0};
+ source.vertices[3].position={0,1,0};
+ source.triangles.push_back({2,0,3,0});
+ source.materials.resize(1);
+ Instance instance{};
+ instance.matrix[0]=instance.matrix[4]=instance.matrix[8]=1;
+ std::vector<uint32_t> materials(1,UINT32_MAX);
+ uint64_t textureBytes=0;
+ std::string error;
+ const auto append=[&]{
+  assert(appendInstance(source,instance,{-1,-1,-1},{2,2,2},result,materials,textureBytes,error,{}));
+ };
+ append();
+ assert(result.mirrorVertexLight.empty());
+ source.mirrorVertexLight={0x112233,0,0x445566,0x778899};
+ append();
+ source.mirrorVertexLight.clear();
+ append();
+ constexpr uint32_t white=0x00ffffffu;
+ const std::vector<uint32_t> expected={white,white,white,0x445566,0x112233,0x778899,white,white,white};
+ assert(result.vertices.size()==expected.size()&&result.mirrorVertexLight==expected);
+ std::puts("PASS mirror vertex lighting: cropped order and neutral unpainted models");
+}
 static void u32(FILE*f,uint32_t n){unsigned char b[]={uint8_t(n),uint8_t(n>>8),uint8_t(n>>16),uint8_t(n>>24)};assert(fwrite(b,1,4,f)==4);}static void f32(FILE*f,float n){uint32_t b;std::memcpy(&b,&n,4);u32(f,b);}static void vec(FILE*f,Vec3 p){f32(f,p.x);f32(f,p.y);f32(f,p.z);}
 static void files(const fs::path& root,const WorldScene& s){fs::create_directories(root/"models");FILE*f=fopen((root/"models"/(std::string(64,'0')+".fgs")).string().c_str(),"wb");assert(f);fwrite("FGS2",1,4,f);u32(f,2);u32(f,s.vertices.size());u32(f,s.triangles.size());u32(f,s.materials.size());for(auto&v:s.vertices){vec(f,v.position);vec(f,v.normal);f32(f,v.u);f32(f,v.v);}for(auto&t:s.triangles){u32(f,t.v0);u32(f,t.v1);u32(f,t.v2);u32(f,t.material);}for(auto&m:s.materials){vec(f,m.albedo);u32(f,m.width);u32(f,m.height);f32(f,m.alphaCutoff);u32(f,m.rgba.size());fwrite(m.rgba.data(),1,m.rgba.size(),f);}fclose(f);
  f=fopen((root/"tile.fg3").string().c_str(),"wb");assert(f);fwrite("FGS3",1,4,f);u32(f,3);u32(f,1);uint8_t hash[32]={};fwrite(hash,1,32,f);u32(f,1);u32(f,0);u32(f,0);vec(f,{-1,-1,-1});vec(f,{220,80,10});for(float n:{1.f,0.f,0.f,0.f,1.f,0.f,0.f,0.f,1.f})f32(f,n);vec(f,{});fclose(f);
@@ -77,7 +103,7 @@ static void lampFormatCases(){
    assert(frozen.alphaCutoff==c.cutoff&&current.alphaCutoff==c.cutoff);}}
  std::puts("PASS frozen material adapter: 16 independent format boundary cases");
 }
-int main(int argc,char**argv){lampFormatCases();appendCases();auto root=fs::temp_directory_path()/("scene-assembly-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));auto input=model<WorldScene>();files(root,input);std::vector<std::string> list={(root/"tile.fg3").string()};auto directory=(root/"models").string();std::string e;auto source=std::make_shared<WorldScene>();assert(loadScene((root/"models"/(std::string(64,'0')+".fgs")).string().c_str(),*source,e));source->sourceIdentity=17;SceneSourceProvider provider=[&](const std::string&,std::string&,const AllocationAdmission&)->std::shared_ptr<const WorldScene>{return source;};
+int main(int argc,char**argv){lampFormatCases();appendCases();mirrorLightingCases();auto root=fs::temp_directory_path()/("scene-assembly-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));auto input=model<WorldScene>();files(root,input);std::vector<std::string> list={(root/"tile.fg3").string()};auto directory=(root/"models").string();std::string e;auto source=std::make_shared<WorldScene>();assert(loadScene((root/"models"/(std::string(64,'0')+".fgs")).string().c_str(),*source,e));source->sourceIdentity=17;SceneSourceProvider provider=[&](const std::string&,std::string&,const AllocationAdmission&)->std::shared_ptr<const WorldScene>{return source;};
  WorldScene expected;assert(loadInstancedScenes(list,directory,{-1,-1,-1},{220,80,10},expected,e,1,{}, {}, {},nullptr,provider));WorldScene chunks;assert(loadInstancedScenes(list,directory,{-1,-1,-1},{220,80,10},chunks,e,1,{}, {}, {},nullptr,provider,true));scene(expected,chunks,false);assert(chunks.sourcePieces.size()>expected.sourcePieces.size());provenance(chunks,true);
  // Exercise the pressure decoder itself: a supplied decoded source would
  // bypass the file reader that formerly left a large CRT arena behind.
@@ -124,6 +150,6 @@ int main(int argc,char**argv){lampFormatCases();appendCases();auto root=fs::temp
  for(unsigned nth=0;nth<500;++nth){prep.reset();NorthlightWorldMesh::WorldMeshUploadPlan out;assert(NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e));failAllocation=nth;bool ok=false;try{ok=NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e,{},NorthlightShadowTerrain::Radius,{},false,nullptr,&prep);}catch(...){failAllocation=-1;assert(false&&"preparation failure escaped");}failAllocation=-1;planEqual(oracle,out);if(ok)++preparationFaultSuccesses;else ++preparationFaultFailures;assert(prep.stats().bytes<=8*1024*1024);assert(NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e,{},NorthlightShadowTerrain::Radius,{},false,nullptr,&prep));planEqual(oracle,out);}
  assert(preparationFaultSuccesses&&preparationFaultFailures);
  for(unsigned deny=1;deny<50;++deny){unsigned calls=0;NorthlightWorldMesh::WorldMeshUploadPlan out;bool ok=NorthlightShadowTerrain::build(local,terrain,{-1000,-1000,0},out,e,[&](uint64_t){return ++calls!=deny;},NorthlightShadowTerrain::Radius,{},false,nullptr,&prep);if(ok)planEqual(oracle,out);}
- unsigned real=0;if(argc>1){const std::string base=argv[1];for(unsigned step=0;step<3;++step){Vec3 c{5248+float(step)*32,10,508};int tx=int(std::floor((17066.666666666666-c.y)/533.3333333333333)),ty=int(std::floor((17066.666666666666-c.x)/533.3333333333333));std::vector<std::string> paths;for(int y=ty-1;y<=ty+1;++y)for(int x=tx-1;x<=tx+1;++x){auto p=base+"/Northrend/"+std::to_string(x)+"_"+std::to_string(y)+".fg3";if(fs::exists(p))paths.push_back(p);}for(unsigned distant=0;distant<2;++distant){float radius=distant?928.f:288.f;WorldScene a;FrozenGI::WorldScene b;Vec3 lo=c-Vec3(radius,radius,radius),hi=c+Vec3(radius,radius,radius);assert(loadInstancedScenes(paths,base+"/models",lo,hi,a,e));assert(FrozenGI::loadInstancedScenes(paths,base+"/models",{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z},b,e));scene(a,b);if(distant){SceneSourceProvider rp=[&](const std::string& p,std::string& error,const AllocationAdmission& admit)->std::shared_ptr<const WorldScene>{auto decoded=std::make_shared<WorldScene>();if(!loadScene(p.c_str(),*decoded,error,admit))return {};decoded->sourceIdentity=std::hash<std::string>{}(p)|1;return decoded;};WorldScene proven;assert(loadInstancedScenes(paths,base+"/models",lo,hi,proven,e,1,{},{},{},nullptr,rp,true));WorldScene raw;assert(loadInstancedScenes(paths,base+"/models",lo,hi,raw,e,1));scene(raw,proven,false);provenance(proven,true);real+=1;}++real;}}}
+ unsigned real=0;if(argc>1){const std::string base=argv[1];for(unsigned step=0;step<3;++step){Vec3 c{5248+float(step)*32,10,508};int tx=int(std::floor((17066.666666666666-c.y)/533.3333333333333)),ty=int(std::floor((17066.666666666666-c.x)/533.3333333333333));std::vector<std::string> paths;for(int y=ty-1;y<=ty+1;++y)for(int x=tx-1;x<=tx+1;++x){auto p=base+"/Northrend/"+std::to_string(x)+"_"+std::to_string(y)+".fg3";if(fs::exists(p))paths.push_back(p);}for(unsigned distant=0;distant<2;++distant){float radius=distant?928.f:288.f;WorldScene a;FrozenGI::WorldScene b;Vec3 lo=c-Vec3(radius,radius,radius),hi=c+Vec3(radius,radius,radius);if(!loadInstancedScenes(paths,base+"/models",lo,hi,a,e)){std::fprintf(stderr,"Northrend region %u radius %.0f: %s\n",step,radius,e.c_str());std::abort();}assert(FrozenGI::loadInstancedScenes(paths,base+"/models",{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z},b,e));scene(a,b);if(distant){SceneSourceProvider rp=[&](const std::string& p,std::string& error,const AllocationAdmission& admit)->std::shared_ptr<const WorldScene>{auto decoded=std::make_shared<WorldScene>();if(!loadScene(p.c_str(),*decoded,error,admit))return {};decoded->sourceIdentity=std::hash<std::string>{}(p)|1;return decoded;};WorldScene proven;assert(loadInstancedScenes(paths,base+"/models",lo,hi,proven,e,1,{},{},{},nullptr,rp,true));WorldScene raw;assert(loadInstancedScenes(paths,base+"/models",lo,hi,raw,e,1));scene(raw,proven,false);provenance(proven,true);real+=1;}++real;}}}
  fs::remove_all(root);printf("PASS frozenAssembly=%u realRegions=%u loaderAllocationSites=500 exactSuccesses=%u preservedFailures=%u preparationAllocationSites=500 preparationSuccesses=%u preparationFailures=%u metadataDenials=149 chunkPartialInterleavedUnknown=1 exactMaterialUVAlpha=1 retainedAccounting=1\n",assemblyChecks,real,exactFallbacks,failures,preparationFaultSuccesses,preparationFaultFailures);
 }

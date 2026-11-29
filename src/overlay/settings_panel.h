@@ -7,6 +7,7 @@
 #include <functional>
 
 namespace NorthlightSettings { class Service; }
+namespace NorthlightPerformance { struct Adapter; }
 struct IDirect3DDevice9;
 
 namespace NorthlightOverlay {
@@ -16,7 +17,7 @@ class SettingsPanel {
 public:
     // hotkey: the toggle's name, for the closed-window reminder.
     using CalibrationDraw=std::function<void(const float* rectangle,const float* color)>;
-    SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration={});
+    SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration={},bool vulkan=false);
     ~SettingsPanel();
     SettingsPanel(const SettingsPanel&)=delete;
     SettingsPanel& operator=(const SettingsPanel&)=delete;
@@ -25,6 +26,8 @@ public:
     // scale: the overlay's UI scale (1 at 1080p). Returns false when the user closed the window. Polls the service itself.
     bool draw(float scale);
     void performanceDevice(IDirect3DDevice9* device);
+    void performanceAdapter(const NorthlightPerformance::Adapter& adapter);
+    void calibrationAvailable(bool available);
     bool hudEnabled()const;
     void drawHud(float scale);
     // While the window is closed (no ImGui needed): advances pending service work (preview, clear, commit result, snapshot).

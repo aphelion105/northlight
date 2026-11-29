@@ -77,6 +77,13 @@ def packets():
         enter.assert_not_called()
         runner.advance_login(1, ['LOGIN_OK', 'REALM_LIST_SENT'], actions, 0, 6)
         enter.assert_called_once_with(1, 0x0d)
+    with patch.object(runner, 'login_input') as credentials, patch.object(runner, 'press_key') as enter:
+        actions = {}
+        for now, events in ((9, []), (10, ['REALM_LIST_SENT']), (11, ['REALM_LIST_SENT']),
+                            (12, ['REALM_LIST_SENT', 'WORLD_AUTH_OK', 'CHAR_LIST'])):
+            runner.advance_login(1, events, actions, 0, now, enter_world=False, submit_credentials=False)
+        credentials.assert_not_called()
+        enter.assert_called_once_with(1, 0x0d)
 
 
 def crowd_packets():

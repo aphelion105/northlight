@@ -14,6 +14,16 @@ inline constexpr Key Keys[]={{"ExperimentalHDR",1,0,1},{"HDRPaperWhite",203,80,4
     {"HDRExposureMode",1,0,1},{"HDRPeakMode",1,0,1},{"HDRBloomStrength",1,0,2,.05f},{"HDRLegacyExpansion",0,0,2,.05f},
     {"HDRAutoMinEV",-2,-4,0,.05f},{"HDRAutoMaxEV",1,0,4,.05f},{"HDRLightAdaptation",.5f,.05f,10,.05f},{"HDRDarkAdaptation",2,.05f,10,.05f},{"HDRWideBloom",0,0,1}};
 static_assert(std::size(Keys)==Count);
+struct OutputNits {float peak,paperWhite,uiWhite;bool measured;};
+inline bool validDisplayPeak(float peak){return peak>=Keys[MaxNits].low&&peak<=Keys[MaxNits].high;}
+inline OutputNits outputNits(bool autoPeak,float displayPeak,float manualPeak,float paperWhite,float uiWhite){
+    const bool measured=autoPeak&&validDisplayPeak(displayPeak);
+    const float peak=autoPeak?(measured?displayPeak:Keys[MaxNits].value):manualPeak;
+    return {peak,std::min(paperWhite,peak),std::min(uiWhite,peak),measured};
+}
+inline OutputNits outputNits(const std::array<float,Count>& values,float displayPeak){
+    return outputNits(values[PeakMode]>=.5f,displayPeak,values[MaxNits],values[PaperWhite],values[UIWhite]);
+}
 inline bool mode(const Key& key){return std::string(key.name)=="HDRExposureMode"||std::string(key.name)=="HDRPeakMode";}
 inline const char* modeName(float value){return value>.5f?"Auto":"Manual";}
 inline std::array<float,Count> defaults(){std::array<float,Count> result{};for(unsigned i=0;i<Count;++i)result[i]=Keys[i].value;return result;}

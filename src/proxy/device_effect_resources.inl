@@ -33,7 +33,7 @@
         // format: deciding INTZ there recreated every effect resource, and DF24 again on the next frame. A DF24 the
         // device refused stays INTZ for the session (df24Refused).
         const D3DFORMAT intz=(D3DFORMAT)MAKEFOURCC('I','N','T','Z'),df24=(D3DFORMAT)MAKEFOURCC('D','F','2','4');
-        const D3DFORMAT depthFormat=hdr.nativeOutput?D3DFMT_R32F:!worldDepthDescKnown&&depthSnapshotFormat!=D3DFMT_UNKNOWN?depthSnapshotFormat
+        const D3DFORMAT depthFormat=nativeDepthSampling?D3DFMT_R32F:!worldDepthDescKnown&&depthSnapshotFormat!=D3DFMT_UNKNOWN?depthSnapshotFormat
             :NorthlightBackend::isPackagedDxvk(selectedBackend)&&!df24Refused&&worldDepthDescKnown&&worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE?df24:intz;
         if(!colorOnly){
             // Method switches replace shaders while keeping the existing scene/depth targets.

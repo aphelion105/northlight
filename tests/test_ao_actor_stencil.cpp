@@ -1,5 +1,6 @@
 #include <d3d9.h>
 #include "ao_actor_stencil.h"
+#include "ao_actor_receiver.h"
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -135,4 +136,36 @@ static void failures() {
     }
     std::printf("Actor stencil failures: %u getter/create/stamp/private-pass/restore failures, native draw/state and resource refs preserved\n",limit);
 }
-int main(){lifecycle();composition();failures();}
+static void vulkanReceiverReferences() {
+    namespace A = NorthlightAOActorReceiver;
+    // The ordinary scene, three WMO fog classes, terrain/wall normals,
+    // unlit M2 and protected text all keep their existing references.
+    for (unsigned ref : {0u, 1u, 2u, 3u, 0x30u, 0x40u, 0x41u, 0x60u, 0x61u, 0x80u, 0xa0u, 0xa2u})
+        assert(A::index(ref) == -1);
+    for (unsigned bank = 0; bank < 16; ++bank)
+        for (unsigned grade = 4; grade < 16; ++grade)
+            assert(A::index((bank << 4) | grade) == -1);
+    for (unsigned slot = 0; slot < A::Count; ++slot)
+        assert(A::index(A::reference(slot)) == int(slot));
+
+    A::Table frame;
+    float rows[A::RegisterRows][4] = {};
+    for (unsigned slot = 0; slot < A::Count; ++slot) {
+        const unsigned original = ((slot / 6 + 1) << 4) | (slot % 6 + 4);
+        const int encoded = frame.mark(original);
+        assert(A::index(unsigned(encoded)) == int(slot));
+        assert(frame.mark(original) == encoded && frame.count == slot + 1);
+    }
+    assert(frame.complete);
+    assert(frame.mark(0xa2) == 0xa2 && !frame.complete);
+    frame.copy(rows);
+    for (unsigned slot = 0; slot < A::Count; ++slot)
+        assert(rows[slot / 4][slot % 4] == float(((slot / 6 + 1) << 4) | (slot % 6 + 4)));
+    assert(rows[7][1] == 0.0f); // Unused entries remain zero.
+    frame = {};
+    assert(frame.mark(0) == int(A::reference(0)) && frame.complete);
+    assert(frame.mark(0xa2) == int(A::reference(1)) && frame.complete);
+    std::puts("Vulkan actor stencil: 29 unique references, original receivers preserved, clean fallback at capacity");
+}
+
+int main(){lifecycle();composition();failures();vulkanReceiverReferences();}

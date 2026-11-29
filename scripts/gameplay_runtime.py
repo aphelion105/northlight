@@ -125,18 +125,25 @@ def evidence(observed, northlight_log, gx_log, vulkan_log, dxvk_log, fixture_log
         runtime['presentation'] = 'HDR scRGB' if hdr else 'SDR'
     if renderer == 'Vulkan':
         status = {}
+        witnesses = {}
         for line in gx_log:
-            if match := re.search(r'Northlight Vulkan (contact lighting|bloom): (.+)$', line):
+            if match := re.search(r'Northlight Vulkan (contact lighting|bloom|horizon haze): (.+)$', line):
                 status[match[1]] = match[2]
         for line in fixture_log:
-            if match := re.fullmatch(r'BENCH_EFFECTS ([^:]+):([^:]+)', line):
-                for key, value in zip(('contact lighting', 'bloom'), match.groups()):
-                    if value != 'unavailable' or key not in status:
+            if match := re.fullmatch(r'BENCH_EFFECTS witness:(\w+):([^:]+)(?::live)?', line):
+                witnesses[match[1]] = match[2]
+            elif match := re.fullmatch(r'BENCH_EFFECTS (?!witness:)([^:]+):([^:]+)(?::([^:]+))?', line):
+                for key, value in zip(('contact lighting', 'bloom', 'horizon haze'), match.groups()):
+                    if value is not None and (value != 'unavailable' or key not in status):
                         status[key] = value
-        contact, bloom = (status.get(key, 'unknown') for key in ('contact lighting', 'bloom'))
-        runtime['northlight'] = ('active' if 'active' in status.values() else 'unavailable' if contact == bloom == 'unavailable'
-                                 else 'inactive' if status else 'unknown')
-        runtime['effects'] = {'ContactAO': contact, 'LocalColorBounce': contact, 'Bloom': bloom}
+        contact, bloom, haze = (status.get(key, 'unknown') for key in ('contact lighting', 'bloom', 'horizon haze'))
+        stock = runtime.get('case') == 'stock-vulkan'
+        active = any(re.search(r'\bactive\b', value) for value in (*status.values(), *witnesses.values()))
+        runtime['northlight'] = ('active' if active else 'off' if stock and swapchain and not northlight_log
+                                 else 'unavailable' if contact == bloom == 'unavailable'
+                                 else 'inactive' if status or witnesses else 'unknown')
+        runtime['effects'] = {'ContactAO': contact, 'LocalColorBounce': contact, 'Bloom': bloom, 'HorizonHaze': haze,
+                              **witnesses}
     elif any(line.startswith('D3D9 device wrapped.') for line in northlight_log):
         preset, settings, switches, master = d3d9_quality(northlight_log)
         runtime['northlight'] = 'effects-enabled' if master and settings.get('Effects') == 1 else (

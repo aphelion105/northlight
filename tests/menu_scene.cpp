@@ -61,6 +61,7 @@ int main(int argc,char** argv){
     assert(night.atmosphere.valid&&night.atmosphere.skyValid&&night.celestial.dayFraction<.1f);
     std::strcpy(copy.name,"UI_Dwarf");auto snow=environment(copy,ambient,direct);assert(snow.weather.kind==NorthlightWeather::Kind::Snow&&snow.weather.intensity>0);
     assert(backdropWeather("UI_MainMenu_LichKing.m2").kind==NorthlightWeather::Kind::Snow);
+    assert(backdropWeather("ui_mainmenu_northrend.m2").kind==NorthlightWeather::Kind::Snow);
     assert(backdropWeather("UI_ChArAcTeRcReAtE_GnOmE.m2").intensity==snow.weather.intensity);
     assert(backdropWeather("UI_CharacterCreate_Human.m2").kind==NorthlightWeather::Kind::None);
     assert(night.weather.kind==NorthlightWeather::Kind::None&&night.atmosphere.ambient[1]==ambient[1]);

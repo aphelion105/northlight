@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,7 +29,9 @@ class Service {
     std::filesystem::path directory;
     Store store;
     const std::optional<bool> waterAtStartup;
-    const bool drawDistanceSupported;
+    const std::function<bool(Field&)> availableOnBackend;
+    const bool embeddedRenderer;
+    const bool waterPuddles;
     std::string legacy;HdrStatus hdr;
     mutable std::mutex mutex;std::condition_variable wake;bool stopping=false,busy=false,snapshotJob=false;
     std::optional<Commit> commitJob;std::optional<PresetSave> presetSaveJob;std::optional<PresetDelete> presetDeleteJob;
@@ -43,12 +46,18 @@ class Service {
     std::string backends()const{
         std::string out="native";for(auto name:{"dxvk","dxvk2","legacy"}){std::error_code ec;const auto file=directory/"renderer-backends"/name/(std::string(name)+"_d3d9.dll");if(std::filesystem::is_regular_file(file,ec))out+=","+std::string(name);}return out;
     }
+    std::vector<Field> fieldsOf(const Documents& docs,const Documents& base,const Config& runtime,const std::string& profile,
+                                const NorthlightAppearancePresets::Catalog& presets)const{
+        auto fields=schema(docs,base,runtime,legacy,backends(),profile,store.hasWaterSettings(),embeddedRenderer,directory,waterPuddles,&presets);
+        if(availableOnBackend)for(auto& field:fields)field.available=field.available&&availableOnBackend(field);
+        return fields;
+    }
     Loaded load(bool buildFields=true){
         Loaded l;l.images=store.readLenient(l.problem);l.docs=documents(l.images);l.revision=Store::revision(l.images);Documents base;
         {std::lock_guard<std::mutex> lock(mutex);l.runtime=*active;base=initial;l.profile=hdrProfile;}
         if(buildFields){
             l.presets=NorthlightAppearancePresets::load(directory);
-            l.fields=schema(l.docs,base,l.runtime,legacy,backends(),l.profile,store.hasWaterCore(),directory,&l.presets,drawDistanceSupported);
+            l.fields=fieldsOf(l.docs,base,l.runtime,l.profile,l.presets);
         }
         return l;
     }
@@ -60,7 +69,7 @@ class Service {
     static std::shared_ptr<Config> effective(const Config& runtime,const Config& config){
         auto out=std::make_shared<Config>(runtime);out->quality=liveQualityUpdate(runtime.quality,config.quality);out->celestial=config.celestial;
         out->hdr=config.hdr;out->nativeLightLimits=config.nativeLightLimits;
-        out->extendedDrawDistance=config.extendedDrawDistance;return out;
+        out->extendedDrawDistance=config.extendedDrawDistance;out->tideglassDaylight=config.tideglassDaylight;return out;
     }
     // Caller holds no lock. Publishes the update the renderer applies at its next frame boundary.
     void publish(Config config,std::string revision,std::shared_ptr<const Config> runtime,bool preview){
@@ -111,7 +120,7 @@ class Service {
         store.commit(l.images,after); // throws before anything is published; on failure the files are unchanged
         publish(config,revision,runtime,false);
         Documents base;{std::lock_guard<std::mutex> lock(mutex);base=initial;}
-        publishSnapshot(revision,revision,schema(next,base,*runtime,legacy,backends(),l.profile,store.hasWaterCore(),directory,&l.presets,drawDistanceSupported),l.presets.errors);
+        publishSnapshot(revision,revision,fieldsOf(next,base,*runtime,l.profile,l.presets),l.presets.errors);
         Status s;s.state=Status::State::Saved;{std::lock_guard<std::mutex> lock(mutex);s.message=restart?"Saved; some changes apply after a restart":"Saved";}return s;
     }
     Status doSavePreset(const PresetSave& job){
@@ -188,8 +197,9 @@ class Service {
     }
 public:
     // No file access that can fail for good: the creation-time snapshot is read unlocked (the renderer's own loaders do the same).
-    explicit Service(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,bool supportsDrawDistance=true)
-        :directory(root),store(root,2000,water.has_value()),waterAtStartup(water),drawDistanceSupported(supportsDrawDistance){
+    explicit Service(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,
+                     std::function<bool(Field&)> backendAvailability={},WaterSettings waterMode=WaterSettings::External,bool embedded=false)
+        :directory(root),store(root,2000,water.has_value()||waterMode==WaterSettings::Embedded?waterMode:WaterSettings::Disabled),waterAtStartup(water),availableOnBackend(std::move(backendAvailability)),embeddedRenderer(embedded),waterPuddles(waterMode==WaterSettings::Embedded){
         attach();worker=std::thread([this]{work();});
     }
     ~Service(){{std::lock_guard<std::mutex> lock(mutex);stopping=true;}wake.notify_one();if(worker.joinable())worker.join();}
@@ -212,7 +222,12 @@ public:
         if(profile!=(profileJob?*profileJob:hdrProfile)){profileJob=profile;wake.notify_one();}
     }
     HdrStatus hdrStatus()const{std::lock_guard<std::mutex> lock(mutex);return hdr;}
+    std::array<float,NorthlightHdrSettingsContract::Count> hdrValues()const{
+        std::lock_guard<std::mutex> lock(mutex);
+        return active->hdr;
+    }
     bool extendedDrawDistance()const{std::lock_guard<std::mutex> lock(mutex);return active->extendedDrawDistance;}
+    bool tideglassDaylight()const{std::lock_guard<std::mutex> lock(mutex);return active->tideglassDaylight;}
     std::string revision()const{std::lock_guard<std::mutex> lock(mutex);return activeRevision;}
     // false while any job is queued or running; the overlay retries next frame.
     bool requestSnapshot(){std::lock_guard<std::mutex> lock(mutex);if(busy||snapshotJob||commitJob||presetSaveJob||presetDeleteJob||previewJob||profileJob)return false;snapshotJob=true;wake.notify_one();return true;}
@@ -244,9 +259,12 @@ public:
 };
 inline std::mutex serviceMutex;
 inline std::weak_ptr<Service> activeService;
-inline std::shared_ptr<Service> acquire(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,bool drawDistanceSupported=true){
+inline std::shared_ptr<Service> acquire(const std::filesystem::path& root,std::optional<bool> water=std::nullopt,bool embedded=false,bool drawDistanceSupported=true){
     std::lock_guard<std::mutex> lock(serviceMutex);auto s=activeService.lock();
-    if(s)s->attach();else{s=std::make_shared<Service>(root,water,drawDistanceSupported);activeService=s;}
+    if(s)s->attach();else{
+        s=std::make_shared<Service>(root,water,[drawDistanceSupported](Field& f){return drawDistanceSupported||f.key!=NativeFarClipOverride;},
+            WaterSettings::External,embedded);activeService=s;
+    }
     return s;
 }
 } // namespace NorthlightSettings

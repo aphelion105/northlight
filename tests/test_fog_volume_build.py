@@ -37,4 +37,8 @@ assert 'effects.fog&&debug==0,fogActive,volumeFog,useHistory' in fog
 assert fog.index('fogVolume.injectShader(') < fog.index('fogVolume.injection(')
 assert fog.index('prepareFogVolume(in,regionalFogActive,fogActive,') < fog.index('if(!drawAtmosphericFog(')
 assert 'if(in.volumeAtlas){\n            invalidateHistory();\n            return true;' in fp.src('world_fog_screen.h').read_text()
+native = (fp.SCRIPTS / 'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
+world_projection = native.split('bool Projection(float (&constants)', 1)[1].split('bool WorldCamera(', 1)[0]
+assert 'std::memcpy(p, &camera.m_projNative, sizeof(p));' in world_projection, (
+    'Vulkan world effects must linearize depth with the projection used for rasterization')
 print(f'PASS {len(expected)} volume kernels: dependency hashes, bytecode, SM3 metrics, lifecycle and memory accounting')

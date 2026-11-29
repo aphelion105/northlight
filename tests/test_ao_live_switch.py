@@ -35,6 +35,7 @@ harness = r'''
 using UINT=unsigned;using DWORD=unsigned;using HRESULT=int;using D3DFORMAT=unsigned;
 constexpr unsigned MAKEFOURCC(char a,char b,char c,char d){return unsigned(a)|(unsigned(b)<<8)|(unsigned(c)<<16)|(unsigned(d)<<24);}
 constexpr unsigned D3DFMT_UNKNOWN=0,D3DFMT_A16B16G16R16F=1,D3DUSAGE_RENDERTARGET=1,D3DUSAGE_DEPTHSTENCIL=2,D3DPOOL_DEFAULT=0,D3DMULTISAMPLE_NONE=0;
+constexpr unsigned D3DFMT_R32F=114;
 bool FAILED(int hr){return hr<0;}
 namespace NorthlightBackend {bool isPackagedDxvk(int backend){return backend==1;}}
 const DWORD kAoShader[]={1},kAoContactBloomShader[]={2},kHdaoContactBloomShader[]={3},kHbaoPlusContactBloomShader[]={4},kGtaoContactBloomShader[]={5},kAoBlurShader[]={6},kContactBloomShader[]={7},kCompositeShader[]={8};
@@ -71,6 +72,7 @@ struct Renderer {
     unsigned width=0,height=0,aoMethod=0,aoQuality=0,selectedBackend=0;
     float aoStrength=0,aoRadius=0;
     unsigned sceneFormat=0,depthSnapshotFormat=0;
+    bool nativeDepthSampling=false;
     bool worldDepthDescKnown=false,df24Refused=false,rainDepthOk=false,rainMaskCleared=false,rainMaskDrawn=false,rainMaskFailed=false,captured=false,contactAO=true,failed=false;
     struct {unsigned MultiSampleType=0;}worldDepthDesc;
     struct {bool active=false;}hdr;
@@ -82,6 +84,7 @@ struct Renderer {
     void rainMrtUnbind(){}
     template<class...T>void logf(const char*,T...){}
     __SELECT__
+    __DEPTH_USAGE__
     __RESOURCES__
     void nextFrame(){__FRAME__}
     ~Renderer(){drop(sceneSurface);drop(aoSurface);drop(aoRawSurface);drop(scene);drop(ao);drop(aoRaw);drop(depthTex);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);drop(aoPS);drop(aoContactBloomPS);drop(aoOnlyPS);drop(aoActorPS);drop(aoActorAlphaPS);drop(aoBlurPS);drop(aoBlurNoWaterPS);drop(contactBloomPS);drop(compositePS);}
@@ -122,6 +125,15 @@ int main(){
         assert(r.resources(800,600,10,true)&&d.textures==1);
         assert(r.resources(800,600,10)&&d.textures==5&&r.df24Refused&&r.depthSnapshotFormat==MAKEFOURCC('I','N','T','Z'));
         assert(r.resources(800,600,10)&&d.textures==5);
+    }
+    assert(alive==0&&textureBytes==0);
+    {
+        Device d;Renderer r;r.ext=&d;r.nativeDepthSampling=true;r.worldDepthDescKnown=true;
+        assert(!r.hdr.active&&r.resources(800,600,10));
+        assert(r.depthSnapshotFormat==D3DFMT_R32F);
+        assert(d.allocations[1].format==D3DFMT_R32F&&d.allocations[1].usage==D3DUSAGE_RENDERTARGET);
+        r.hdr.active=true;
+        assert(r.resources(800,600,10)&&d.textures==4);
     }
     assert(alive==0&&textureBytes==0);
     {
@@ -192,7 +204,7 @@ int main(){
     assert(alive==0);
     std::cout<<"AO live switch and lazy HDR: 200 frame transitions, exact allocation bytes, retained targets, depth-format changes, failure/retry and lifetimes passed\n";
 }
-'''.replace('__SELECT__', extract('    void selectAO(')).replace('__RESOURCES__', extract('    bool resources(UINT w, UINT h, D3DFORMAT format,')).replace('__FRAME__', ao_update)
+'''.replace('__SELECT__', extract('    void selectAO(')).replace('__DEPTH_USAGE__', extract('    DWORD depthSnapshotUsage()')).replace('__RESOURCES__', extract('    bool resources(UINT w, UINT h, D3DFORMAT format,')).replace('__FRAME__', ao_update)
 with tempfile.TemporaryDirectory(prefix='northlight-ao-live-') as tmp:
     cpp = Path(tmp) / 'ao_live.cpp'
     exe = Path(tmp) / 'ao_live.exe'

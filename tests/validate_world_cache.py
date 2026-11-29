@@ -8,6 +8,7 @@ user game test. The full FGS2 payload parser is separately tested in world_gi.
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp; fp.use_source_modules()
 import argparse, json, math, re, struct, time
+import zlib
 from pathlib import Path
 from world_scene_builder import Assets, CLIENT, decode_blp, placement, quaternion_matrix, matvec, chunks, unpack
 import client_archives, instance_maps
@@ -63,6 +64,15 @@ def main():
                             magic,version,nv,nt,nm=struct.unpack('<4s4I',stream.read(20))
                         assert magic==b'FGS2' and version in (2,3) and nv and nt and nm,model
                         assert model.stat().st_size>=20+32*nv+16*nt+28*nm,model
+                        lighting=model.with_suffix('.fgv')
+                        if lighting.is_file():
+                            assert lighting.stat().st_size==16+4*nv,lighting
+                            with lighting.open('rb') as stream:
+                                tag,revision,vertices,checksum=struct.unpack('<4sIII',stream.read(16))
+                            assert (tag,revision,vertices)==(b'FGV1',1,nv),lighting
+                            with model.open('rb') as stream:
+                                stream.seek(20)
+                                assert zlib.crc32(stream.read(32*nv))==checksum,lighting
                         models[key]=model.stat().st_size
                 checked+=1;instance_count+=count
             counts[mapname]={'source_tiles':len(expected),'source_deletion_markers':deleted,'empty_source_tiles':empty,'active_source_tiles':len(expected)-len(deleted)-len(empty),'cached_tiles':checked,'instances':instance_count}

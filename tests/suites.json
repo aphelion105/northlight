@@ -23,6 +23,7 @@
       "test_zone_tuning_wiring.py",
       "test_quality_docs.py",
       "test_world_shader_manifest.py",
+      "test_vulkan_shader_package.py",
       "test_shader_pipeline_map.py",
       "test_fog_temporal_wiring.py",
       "test_fog_clouds_wiring.py",

@@ -1,10 +1,11 @@
 {
-  "version": 2,
+  "version": 3,
   "planet_meshes": 16,
   "models": 91,
   "batches": 4686,
   "textures": 483,
   "identities": 6599,
+  "native_materials": 847,
   "unavailable_skins": [
     "environments\\stars\\fiord(green)01.skin",
     "environments\\stars\\fiord(purple)01.skin",
@@ -17,8 +18,8 @@
     "environments\\stars\\orgrisunclouds11.bl"
   ],
   "roles_sha256": "1a63c47f79f67d94eeb060a1d44fbd0770834cdd986b6b4675170c9cc61cca30",
-  "generator_sha256": "ce9bee8d92bc9bbd589146cd6ddb7cc1d62d4adfd73694b0241acea3975e8539",
-  "header_sha256": "0b0c08cdec3becc56481d0f26661b67bc169b46ffce7051f30bcf92d06217f9f",
+  "generator_sha256": "58112e6e4c32b07011ee6d67d75ea664cb1039e58229115f11bf3e0d8da9bbdf",
+  "header_sha256": "5f966bd028a662817563cf1b71f7625cb888f70f7572293d3ea7870227e6b8b3",
   "inputs": {
     "dbfilesclient\\lightskybox.dbc": "9d2aae2794ff6e01f2a620a59504a1fa5812929502e1d4218acc81c1b00cd35b",
     "environments\\stars\\03cam01.blp": "cf01189cbc229f7e7a30ba3a92997407fe1e0a16e63fd128a9f10f8e2ce8164d",

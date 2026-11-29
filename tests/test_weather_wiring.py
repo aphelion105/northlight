@@ -100,8 +100,8 @@ checks['depth snapshot: DF24 only on single-sample packaged DXVK (3.1.1 and 2.7.
     and ":NorthlightBackend::isPackagedDxvk(selectedBackend)&&!df24Refused&&worldDepthDescKnown&&worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE?df24:intz;" in res
     and "if (FAILED(hr) && depthSnapshotFormat==df24) {" in res and "df24Refused=true;depthSnapshotFormat=intz;" in res
     and res.index("df24Refused=true;depthSnapshotFormat=intz;")<res.index('if (error(hr, "depth snapshot texture")) return false;'))
-checks['native HDR: scene and rain depth snapshots use R32F render targets'] = (
-    'depthFormat=hdr.nativeOutput?D3DFMT_R32F:' in res
+checks['direct INTZ sampling: scene and rain depth snapshots use R32F render targets'] = (
+    'depthFormat=nativeDepthSampling?D3DFMT_R32F:' in res
     and 'depthSnapshotFormat==D3DFMT_R32F?D3DUSAGE_RENDERTARGET:D3DUSAGE_DEPTHSTENCIL' in r
     and 'CreateTexture(w, h, 1, depthSnapshotUsage(), depthSnapshotFormat' in res)
 checks['rain mask: MSAA twin via CreateRenderTarget with the wanted type/quality only when not NONE, all dropped on failure, type/quality stored; draw target is the twin else the texture surface; recreated on a type/quality change']=(
@@ -173,5 +173,14 @@ for site in ('HRESULT STDMETHODCALLTYPE SetRenderTarget(','HRESULT STDMETHODCALL
     i=r.index(site);body=r[i:r.index('\n',i)]
     checks[f'rain mask: {site.split()[-1].rstrip("(")} unbinds render target 1 unconditionally, before the device call']=(
         '{Guard mirrorLock(mirrorState.gate);rainMrtUnbind();' in body and body.index('rainMrtUnbind();')<body.index('ext->Set'))
+native = (fp.SCRIPTS / 'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
+glue = native.split('diff --git a/WoW/Source/Glue/CSimpleModelFFX.cpp ', 1)[1].split('\ndiff --git ', 1)[0]
+menu = native.split('void NorthlightVulkan::DrawMenuWeatherLens() {', 1)[1].split('void NorthlightVulkan::DrawBloom()', 1)[0]
+checks['Vulkan login snow lens composes after native FFX and before the HDR/UI boundary'] = (
+    glue.index('FFX::Finish();') < glue.index('NorthlightVulkan::DrawMenuWeatherLens();') <
+    glue.index('NorthlightVulkan::CaptureHdrWorld(model->m_model);'))
+checks['Vulkan login snow lens reuses the weather pass with its own animation history'] = (
+    'std::exchange(menuLensFrame, std::nullopt)' in menu and 'static NorthlightWeatherLens::State lens;' in menu and
+    'DrawLens(frame->weather, LensStrengthFor(frame->weather.kind), lens, motion.flow' in menu)
 for k,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+k)
 sys.exit(0 if all(checks.values()) else 1)
