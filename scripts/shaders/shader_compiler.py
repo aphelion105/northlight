@@ -52,7 +52,10 @@ class Compiler:
             raise SystemExit(f"Microsoft d3dcompiler_47.dll {version} (x64) missing: expected {dll}")
         actual_hash = sha256(dll)
         if actual_hash != expected_hash:
-            raise SystemExit(f"{dll}: SHA-256 {actual_hash} is not the pinned {expected_hash}")
+            hint = ''
+            if actual_hash == DLL_SHA256 and version != DLL_VERSION:
+                hint = f": this is the pinned {DLL_VERSION} DLL; move it to {__getattr__('DLL')}"
+            raise SystemExit(f"{dll}: SHA-256 {actual_hash} is not the pinned {expected_hash}{hint}")
         self.provenance = {"compiler": f"Microsoft d3dcompiler_47 {version} IEEE strict",
                            "compiler_sha256": actual_hash}
         self.dir = fp.out() / "shader-compiler"

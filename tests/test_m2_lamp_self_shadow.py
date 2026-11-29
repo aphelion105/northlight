@@ -27,6 +27,9 @@ class Variant:
         if path==ALIAS:return self.blob
         if path==ALIAS[:-3]+'00.skin':return self.skin
         return self.assets.read(path)
+    def origin(self,path):
+        if path in (ALIAS,ALIAS[:-3]+'00.skin'):return 'memory/variant.mpq'
+        return self.assets.origin(path)
 
 
 def tagged(mesh):return [i for i,m in enumerate(mesh[2]) if len(m)==4]

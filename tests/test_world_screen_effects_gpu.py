@@ -44,8 +44,8 @@ if reference_header:
     inputs.update({str(path):sha(path) for path in reference_files})
 report={'pass':False,'inputs':inputs,'commands':[],'game_launched':False,'actual_world_renderer':True,'private_render_target':True,'geometry_available':False}
 report['environment']={key:env.get(key) for key in ('DXVK_CONFIG','DXVK_FILTER_DEVICE_NAME')}
-def run(label,command,extra=None):
-    guard.processes();p=subprocess.run(list(map(str,command)),cwd=out,env={**env,**(extra or {})},capture_output=True,text=True,timeout=240)
+def run(label,command,extra=None,cwd=None):
+    guard.processes();p=subprocess.run(list(map(str,command)),cwd=cwd or out,env={**env,**(extra or {})},capture_output=True,text=True,timeout=240)
     (out/(label+'.log')).write_text(p.stdout+p.stderr);report['commands'].append({'label':label,'exit_code':p.returncode});print(label,p.returncode,(p.stdout+p.stderr)[-6000:],flush=True);assert p.returncode==0,label
 try:
     exe=out/'world-screen-gpu.exe'
@@ -137,7 +137,9 @@ try:
     run('compile',[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*(sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe])
     for samples in [0,2]:
         settings=out/('settings-msaa'+str(samples));settings.mkdir()
-        run('gpu-msaa'+str(samples),[exe,backend,settings],{'NORTHLIGHT_TEST_MSAA':str(samples)})
+        # Diagnostic captures are written below the executable's folder.
+        with fp.short_path(out) as short:
+            run('gpu-msaa'+str(samples),[short/exe.name,backend,short/settings.name],{'NORTHLIGHT_TEST_MSAA':str(samples)},cwd=short)
         log=(out/f'gpu-msaa{samples}.log').read_text()
         if open_sky_handoff:assert 'WORLD_OPEN_SKY_SHADOW_HANDOFF_PASS' in log
         if inspection_views:assert 'WORLD_INSPECTION_GPU_PASS ' in log

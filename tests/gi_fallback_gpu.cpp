@@ -167,25 +167,29 @@ int main(int argc,char** argv){
             draw(composites[hdr]);const auto actual=sample(target);
             // Bound the material as RGB: a bright red channel also scales its
             // green/blue partners, preserving hue instead of clipping each.
+            // Both modes light the decoded (linear) surface; SDR re-encodes the result.
+            const auto decode=[](float v){return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);};
+            const auto encode=[](float v){v=std::max(v,0.f);return v<=.0031308f?v*12.92f:1.055f*std::pow(v,1/2.4f)-.055f;};
             float materialPeak=1;
             for(unsigned j=0;j<3;++j){
                 const float encoded=value*(j==0?1.f:j==1?.7f:.2f);
-                const float native=hdr?(encoded<=.04045f?encoded/12.92f:std::pow((encoded+.055f)/1.055f,2.4f)):encoded;
+                const float native=decode(encoded);
                 materialPeak=std::max(materialPeak,native*ao/(ambient[j]+.4f));
             }
             for(unsigned k=0;k<3;++k){
                 const float encoded=value*(k==0?1.f:k==1?.7f:.2f);
-                const float native=hdr?(encoded<=.04045f?encoded/12.92f:std::pow((encoded+.055f)/1.055f,2.4f)):encoded;
+                const float native=decode(encoded);
                 const float transported=native*ao,delta=.4f*(visibility-1)+std::max((.1f*(1+brightness)-ambient[k])*influence,-ambient[k])*coverage;
                 const float composed=std::max(transported+transported/(ambient[k]+.4f)/materialPeak*delta,transported*retained);
-                const float expected=composed;
+                const float expected=hdr?composed:encode(composed);
                 const float error=std::fabs(actual[k]-expected);chainError=std::max(chainError,error);
                 if(error>=.0015f)std::fprintf(stderr,"GI_CHAIN hdr=%u coverage=%g shadowed=%u ao=%g value=%g influence=%g brightness=%g channel=%u actual=%g expected=%g\n",hdr,coverage,unsigned(shadowed),ao,value,influence,brightness,k,actual[k],expected);
                 assert(std::isfinite(actual[k])&&error<.0015f);
-                if(coverage==0&&!shadowed&&ao==1){assert(std::fabs(actual[k]-native)<.0015f);++chainNative;}
-                if(value>0&&shadowed&&actual[k]<transported-.00001f)++chainShadow;
-                if(value>0&&coverage==1&&!shadowed&&actual[k]<transported-.00001f)++chainResident;
-                if(value>0&&ao<1&&coverage==0&&!shadowed&&actual[k]<native-.00001f)++chainAO;
+                const float linear=hdr?actual[k]:decode(actual[k]);
+                if(coverage==0&&!shadowed&&ao==1){assert(std::fabs(actual[k]-(hdr?native:encoded))<.0015f);++chainNative;}
+                if(value>0&&shadowed&&linear<transported-.00001f)++chainShadow;
+                if(value>0&&coverage==1&&!shadowed&&linear<transported-.00001f)++chainResident;
+                if(value>0&&ao<1&&coverage==0&&!shadowed&&linear<native-.00001f)++chainAO;
             }
             assert(actual[3]==.375f);++chainCases;
         }

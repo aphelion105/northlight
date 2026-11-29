@@ -12,6 +12,7 @@ includes do: src('world_renderer.h') finds a source in whichever src/<group>/ ho
 test's own files are its siblings in tests/.
 """
 import configparser
+import contextlib
 import os
 import shutil
 import subprocess
@@ -257,6 +258,29 @@ def output_dir():
         p = out() / 'test-output' / Path(main).stem
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+@contextlib.contextmanager
+def short_path(path, limit=80):
+    """Yield path, or on Windows a short directory junction to it when path is long.
+
+    Test executables are not long-path aware (MAX_PATH 260), and a diagnostic capture adds
+    about 170 characters below its root (session folder, .capture-blobs, SHA-256 names), so
+    a worktree or a deep NORTHLIGHT_TEST_OUTPUT_DIR fails the write. Files still land in path;
+    only the names handed to the executable are short."""
+    path = Path(path).resolve()
+    if os.name != 'nt' or len(str(path)) <= limit:
+        yield path
+        return
+    import _winapi
+    import tempfile
+    import uuid
+    link = Path(tempfile.gettempdir()) / f'nl-{uuid.uuid4().hex[:8]}'
+    _winapi.CreateJunction(str(path), str(link))
+    try:
+        yield link
+    finally:
+        os.rmdir(link)   # removes the junction only, never its target
 
 
 # ---- flat source/test namespace ----
