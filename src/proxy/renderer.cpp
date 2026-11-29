@@ -757,8 +757,8 @@ private:
             ExtensionDevice::RawScope raw(*ext);
             if(!hdrLegacyPrepared){
                 hdrFrameSettings=effectiveHdrSettings();
-                hr=ext->StretchRect(hdrLegacyBack,nullptr,sceneSurface,nullptr,D3DTEXF_NONE);
-                if(SUCCEEDED(hr))hr=hdrFrame.prepareLegacy(ext,scene,nullptr,nullptr,desc.Width,desc.Height,0,1,hdrFrameSettings,&stateBlocks);
+                hr=ext->StretchRect(hdrLegacyBack,nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE);
+                if(SUCCEEDED(hr))hr=hdrFrame.prepareLegacy(ext,scene.get(),nullptr,nullptr,desc.Width,desc.Height,0,1,hdrFrameSettings,&stateBlocks);
                 hdrLegacyPrepared=SUCCEEDED(hr);
             }
             LARGE_INTEGER now{};
@@ -1240,7 +1240,7 @@ private:
                 if(world){world->captureProducts(directory,1,frame,w,h,diagnosticWorld);world->requestNormalGpuDiagnosticCapture();}
             }
             if(scopes&(World|Materials|Fog)){
-                NorthlightWorldDiagnostics::textureProduct(ext,scene,directory,"native-scene",1,applied,w,h,sceneFormat,frame);
+                NorthlightWorldDiagnostics::textureProduct(ext,scene.get(),directory,"native-scene",1,applied,w,h,sceneFormat,frame);
                 const bool linearCurrent=hdr.active&&hdrSceneReady&&hdrUiPhase;
                 NorthlightWorldDiagnostics::textureProduct(ext,hdrFrame.texture(),directory,"hdr-linear-scene",1,linearCurrent,w,h,D3DFMT_A16B16G16R16F,frame);
                 if(scopes&World)NorthlightWorldDiagnostics::product(ext,hdrFrame.exposureSurface(),directory,"hdr-exposure",1,linearCurrent,1,1,D3DFMT_A16B16G16R16F,frame);
@@ -1460,7 +1460,7 @@ private:
         }
         if(cameraExposed){
             if(sand)surface->sandLens(weatherTarget,width,height,surfaceTime,context.c[3][0]*float(q.sandLensStrength)*.01f,nameDepth,weather.intensity,float(q.sandLensSize)*.01f,&saved,weatherAudit);
-            else if(scene&&sceneSurface)surface->lens(weatherTarget,hdrSceneReady?hdrFrame.texture():scene,hdrSceneReady?hdrFrame.surface():sceneSurface,width,height,snow,surfaceTime,lensOn?context.c[3][0]*float(strength)*.01f:0,nameDepth,weather.intensity,snow?world->weatherLensHeat():0.f,float(snow?q.snowLensSize:q.rainLensSize)*.01f,snow||q.rainRivulets!=0,frost,&saved,weatherAudit);
+            else if(scene&&sceneSurface)surface->lens(weatherTarget,hdrSceneReady?hdrFrame.texture():scene.get(),hdrSceneReady?hdrFrame.surface():sceneSurface.get(),width,height,snow,surfaceTime,lensOn?context.c[3][0]*float(strength)*.01f:0,nameDepth,weather.intensity,snow?world->weatherLensHeat():0.f,float(snow?q.snowLensSize:q.rainLensSize)*.01f,snow||q.rainRivulets!=0,frost,&saved,weatherAudit);
             gpuProfile->mark("WeatherLens");
         }
         if(audit){if(auditContext.drew)audit->finish(true);else skip(exposed?"no-supplemental-draw":"camera-sheltered");}
@@ -2455,13 +2455,13 @@ private:
         if(!world->skyBackgroundContext(view,p)){report("camera");return;}
         if(!resources(desc.Width,desc.Height,desc.Format,true)){report("resources");return;}
         ExtensionDevice::RawScope raw(*ext);SavedState saved(ext,&stateBlocks);if(!saved.ok){report("state");return;}
-        if(FAILED(ext->StretchRect(saved.targets[0],nullptr,sceneSurface,nullptr,D3DTEXF_NONE))){report("copy");return;}
+        if(FAILED(ext->StretchRect(saved.targets[0],nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE))){report("copy");return;}
         struct AuditContext{NorthlightLightingCapture::Capture* capture;bool& observed;} auditContext{audit?&*audit:nullptr,observed};
         const auto record=+[](void* context,HRESULT draw){
             auto& state=*static_cast<AuditContext*>(context);
             state.capture->bindings("CelestialSkyPS",0x43u,draw,nullptr,true);state.observed=true;
         };
-        report(celestialDiscs->renderSkyBackground(saved.targets[0],scene,nullptr,layers,width,height,p,view,palette->color,menu,
+        report(celestialDiscs->renderSkyBackground(saved.targets[0],scene.get(),nullptr,layers,width,height,p,view,palette->color,menu,
                audit?record:nullptr,&auditContext)?"drawn":"draw-failed");
     }
     NorthlightAuroraNative::DiagnosticCapture auroraDiagnostic;

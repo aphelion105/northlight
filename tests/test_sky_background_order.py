@@ -27,6 +27,7 @@ fixture = r'''
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
 #include "forever_atmosphere.h"
@@ -81,7 +82,9 @@ struct Fixture {
     bool enabled=true,failed=false,applied=false,full=true,back=true,resourceOk=true,menuScene=false;
     float worldMinDepth=0,worldMaxDepth=.94f;D3DVIEWPORT9 vp;
     Device device;Device* ext=&device;int stateBlocks=0;
-    Surface* sceneSurface=&device.copy;Texture* scene=&texture;Texture texture;
+    Texture texture;
+    std::shared_ptr<Surface> sceneSurface{std::shared_ptr<Surface>{},&device.copy};
+    std::shared_ptr<Texture> scene{std::shared_ptr<Texture>{},&texture};
     struct Layers {bool available=true;Texture image;Texture* textureAt(){return available?&image:nullptr;}Texture* texture(unsigned){return textureAt();}} skyLayers;
     World worldStorage;World* world=&worldStorage;
     struct {const std::string* auditDirectory(unsigned)const{return nullptr;}} frameParity;

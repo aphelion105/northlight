@@ -138,6 +138,7 @@
 #include "forever_atmosphere.h"
 #include "expansion_atmosphere.h"
 #include "fog_clouds.h"
+#include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
 #include "sun_hue.h"
@@ -558,24 +559,12 @@ private:
     }
     uint64_t liveChunkHash()const{uint64_t h=1469598103934665603ull;for(const auto& c:liveTerrainChunks){h^=uint64_t(uint32_t(c.first))*0x9E3779B97F4A7C15ull+uint64_t(uint32_t(c.second));h*=1099511628211ull;}return h;}
     NorthlightWorldForeverFogShaders foreverFog;
-    // 0.3.199 (fog clouds): the moving fog banks' own half-resolution pass (FogClouds), its noise volume and the wind clock. The volume's bytes are
-    // generated once per process on a worker thread (first active frame, never DllMain) and shared by every device; the holder is leaked on
-    // purpose and the worker detached, so neither DLL unload nor process exit waits on a thread under the loader lock.
-    struct FogCloudNoise{
-        std::vector<uint8_t> data;NorthlightFogClouds::Quantiles quantiles{};std::atomic<bool> ready{false},started{false},retryPending{false};std::atomic<DWORD> retryAt{0};
-        void request(){
-            if(ready.load(std::memory_order_acquire)||(retryPending.load()&&DWORD(GetTickCount()-retryAt.load())<1000))return;
-            if(started.exchange(true))return;
-            const auto retry=[this]{retryAt.store(GetTickCount());retryPending.store(true);started.store(false);};
-            try{std::thread([this]{
-                const auto t0=std::chrono::steady_clock::now();
-                try{data=NorthlightFogClouds::generate();quantiles=NorthlightFogClouds::quantiles(data.data());}catch(...){retryAt.store(GetTickCount());retryPending.store(true);started.store(false);return;}
-                const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count();
-                ready.store(true,std::memory_order_release);logf("WORLD fog clouds noise ms=%.1f",ms);
-            }).detach();}catch(...){retry();}
-        }
-    };
-    static FogCloudNoise& fogCloudNoise(){static FogCloudNoise* noise=new FogCloudNoise;return *noise;}
+    static NorthlightFogClouds::NoiseWorker& fogCloudNoise(){
+        // Share the worker across devices and keep it alive during DLL unload.
+        static auto* noise=new NorthlightFogClouds::NoiseWorker(
+            [](double ms){logf("WORLD fog clouds noise ms=%.1f",ms);});
+        return *noise;
+    }
     NorthlightRegionalFogGpu regionalFogGpu;
     NorthlightWorldLocalLighting localLighting;
     IDirect3DPixelShader9* fogVolumeShader(bool ambientOnly,bool actor,bool tiled=false){

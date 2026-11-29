@@ -24,6 +24,7 @@
 
 namespace NorthlightOverlay {
 namespace {
+using NorthlightSettings::ApplyMode;
 using NorthlightSettings::Field;
 namespace D=NorthlightSettingsDraft;
 
@@ -749,7 +750,7 @@ struct SettingsPanel::State {
     std::vector<NorthlightSettings::Change> changes()const{
         std::vector<NorthlightSettings::Change> out;for(auto& c:draft.changes())out.push_back({c.first,c.second});return out;
     }
-    void edited(const Field& f){note.clear();if(f.apply=="F")wantPreview=true;}
+    void edited(const Field& f){note.clear();if(f.apply==ApplyMode::FrameBoundary)wantPreview=true;}
     void set(const Field& f,const std::string& value){
         if(f.section=="RegionalSlime"||fogKey(f.key,"fog_tint_strength")||f.key=="shadow_contrast"||f.key=="tone_curve_strength")draft.pin(f,value);
         else draft.set(f,value);
@@ -866,8 +867,8 @@ struct SettingsPanel::State {
         ImGui::TextColored(Color::Muted,"Source: %s%s",originText(f.origin),draft.overrides(f)?"":" - not written to the file");
         ImGui::Spacing();
         if(f.key=="NativeGraphicsApi")ImGui::TextColored(Color::Restart,"Applies the next time you start the game without a graphics API launch flag.");
-        else if(f.apply=="S")ImGui::TextColored(Color::Good,"Takes effect when you save.");
-        else if(f.apply=="R")ImGui::TextColored(Color::Restart,draft.restartPending(f)?"Requires a game restart: the running renderer still uses %s.":"Requires a game restart.%s",draft.restartPending(f)?f.active.c_str():"");
+        else if(f.apply==ApplyMode::OnSave)ImGui::TextColored(Color::Good,"Takes effect when you save.");
+        else if(f.apply==ApplyMode::Restart)ImGui::TextColored(Color::Restart,draft.restartPending(f)?"Requires a game restart: the running renderer still uses %s.":"Requires a game restart.%s",draft.restartPending(f)?f.active.c_str():"");
         if(block==D::Block::Unavailable){
             const char* reason=f.key=="ModelNormalSampleGrid"?"Available in the experimental x64 DXVK proxy.":
                 vulkan&&f.key=="ColdLampBounds"?"Uses the Direct3D 9 caster replay budget.":
@@ -956,7 +957,7 @@ struct SettingsPanel::State {
         else ImGui::TextUnformatted(name.c_str());
         if(hit)jumpTo(f);
         interact(f,block,missing);
-        if(f.apply=="R"){ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x*2);ImGui::TextColored(draft.restartPending(f)?Color::Restart:Color::Muted,"R");interact(f,block,missing);}
+        if(f.apply==ApplyMode::Restart){ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x*2);ImGui::TextColored(draft.restartPending(f)?Color::Restart:Color::Muted,"R");interact(f,block,missing);}
         ImGui::TableSetColumnIndex(1);
         ImGui::BeginDisabled(block!=D::Block::None||locked());
         control(f);

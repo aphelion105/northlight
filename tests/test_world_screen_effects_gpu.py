@@ -60,6 +60,9 @@ try:
         includes=['-I',str(overlay),*includes]
     selected_header=Path(reference_header) if reference_header else sourceRoot/fp.src('world_renderer.h').relative_to(fp.REPO)
     selected_text=selected_header.read_text()
+    if '#include "fog_cloud_noise.h"' in selected_text:
+        noise_worker=sourceRoot/'src/sky/fog_cloud_noise.h'
+        inputs[str(noise_worker)]=sha(noise_worker)
     open_sky_handoff=not (baseline or reference_header) or 'return activeSource||!openSky;' in selected_text
     if open_sky_handoff:includes+=['-DNORTHLIGHT_OPEN_SKY_SHADOW_HANDOFF_TEST=1']
     solar_material='float sunSurfaceSpecularGain(' in selected_text

@@ -8,8 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 
-source = fp.src('world_renderer.h').read_text()
-worker = source[source.index('    struct FogCloudNoise{'):source.index('    static FogCloudNoise& fogCloudNoise()')]
+worker = fp.src('fog_cloud_noise.h').read_text().split('namespace NorthlightFogClouds {', 1)[1]
 test = r'''
 #include <atomic>
 #include <cassert>
@@ -20,25 +19,26 @@ test = r'''
 #include <vector>
 using DWORD=uint32_t;
 std::atomic<DWORD> tick{5000};DWORD GetTickCount(){return tick.load();}
-template<class... T> void logf(const char*,T...){}
 namespace NorthlightFogClouds {
 using Quantiles=unsigned;
 std::atomic<unsigned> calls{0};
 std::vector<uint8_t> generate(){if(++calls==1)throw std::bad_alloc();return {1,2,3};}
 unsigned quantiles(const uint8_t* data){return data[0]+data[1]+data[2];}
-}
 ''' + worker + r'''
+std::atomic<unsigned> reports{0};
 int main(){
- FogCloudNoise noise;noise.request();
+ static NorthlightFogClouds::NoiseWorker noise([](double ms){assert(ms>=0);++reports;});
+ noise.request();
  auto until=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  while((!noise.retryPending.load()||noise.started.load())&&std::chrono::steady_clock::now()<until)std::this_thread::yield();
- assert(noise.retryPending&&!noise.started&&!noise.ready&&NorthlightFogClouds::calls==1);
+ assert(noise.retryPending&&!noise.started&&!noise.ready&&NorthlightFogClouds::calls==1&&reports==0);
  tick=5999;for(int i=0;i<100;++i)noise.request();assert(NorthlightFogClouds::calls==1&&!noise.started);
  tick=6000;std::vector<std::thread> callers;for(int i=0;i<8;++i)callers.emplace_back([&]{noise.request();});for(auto& t:callers)t.join();
  until=std::chrono::steady_clock::now()+std::chrono::seconds(10);
  while(!noise.ready.load(std::memory_order_acquire)&&std::chrono::steady_clock::now()<until)std::this_thread::yield();
  assert(noise.ready&&noise.started&&NorthlightFogClouds::calls==2&&noise.data.size()==3&&noise.quantiles==6);
- for(int i=0;i<100;++i)noise.request();assert(NorthlightFogClouds::calls==2);
+ while(reports==0&&std::chrono::steady_clock::now()<until)std::this_thread::yield();
+ for(int i=0;i<100;++i)noise.request();assert(NorthlightFogClouds::calls==2&&reports==1);
 }
 '''
 out = fp.output_dir()

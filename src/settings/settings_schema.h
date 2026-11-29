@@ -154,8 +154,12 @@ inline const NorthlightCelestialProfiles::Profile& profile(const NorthlightCeles
     auto r=region(s.substr(0,slash));
     if(slash!=s.npos){auto child=region(r.first+":"+s.substr(slash+1));if(t.zones.count(child))return t.at(child.first,child.second);}
     return t.at(r.first,r.second);}
+// The underlying values are the application mode codes in NLS1 snapshots.
+enum class ApplyMode : char { FrameBoundary='F', OnSave='S', Restart='R' };
+
 struct Field {
-    unsigned file=0;std::string section,key,kind="slider",low="0",high="1",step="1",saved,active,factory,inherited,overrideValue="~",factoryOverride="~",apply="R",options,origin,parentKey,unconfiguredValue;
+    unsigned file=0;std::string section,key,kind="slider",low="0",high="1",step="1",saved,active,factory,inherited,overrideValue="~",factoryOverride="~",options,origin,parentKey,unconfiguredValue;
+    ApplyMode apply=ApplyMode::Restart;
     bool available=true;
     std::map<std::string,std::pair<std::string,bool>> paletteValues;
     std::string id()const{return std::string(1,FileIds[file])+"\t"+section+"\t"+key;}
@@ -193,10 +197,10 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     };
     auto add=[&](Field f){f.overrideValue=written(savedValues[f.file],f);f.factoryOverride=written(factoryValues[f.file],f);if(f.kind=="enum")for(auto* v:{&f.overrideValue,&f.factoryOverride,&f.saved,&f.active})*v=canonicalOption(*v,f.options); // readers accept any case; the menu compares exact spellings
         f.origin=f.overrideValue=="~"?"inherited":"override";out.push_back(std::move(f));};
-    Field p;p.section="Quality";p.key="Preset";p.kind="enum";p.saved=NorthlightQuality::name(saved.quality.preset);p.active=NorthlightQuality::name(active.quality.preset);p.factory=p.inherited="Quality";p.options="Quality,Balanced,Performance";p.apply="F";add(p);
+    Field p;p.section="Quality";p.key="Preset";p.kind="enum";p.saved=NorthlightQuality::name(saved.quality.preset);p.active=NorthlightQuality::name(active.quality.preset);p.factory=p.inherited="Quality";p.options="Quality,Balanced,Performance";p.apply=ApplyMode::FrameBoundary;add(p);
     unsigned index=0;
     for(const auto& k:NorthlightQuality::Keys){Field f;f.section="Quality";f.key=k.name;f.kind=k.low==0&&k.high==1?"check":"slider";f.low=std::to_string(k.low);f.high=std::to_string(k.high);
-        f.saved=std::to_string(k.get(saved.quality));f.active=std::to_string(k.get(active.quality));f.factory=std::to_string(k.get(defaults.quality));f.apply=liveQuality(k.name)?"F":"R";
+        f.saved=std::to_string(k.get(saved.quality));f.active=std::to_string(k.get(active.quality));f.factory=std::to_string(k.get(defaults.quality));f.apply=liveQuality(k.name)?ApplyMode::FrameBoundary:ApplyMode::Restart;
         f.options=std::to_string(k.get(legacyQuality))+","+std::to_string(k.preset[1])+","+std::to_string(k.preset[2]);f.inherited=std::to_string(saved.quality.preset==NorthlightQuality::Preset::Quality?k.get(legacyQuality):k.preset[unsigned(saved.quality.preset)]);
         if(f.key=="AOMethod"){const char* names[]={"SSAO","HDAO","HBAOPlus","GTAO","ASSAO"};f.kind="enum";f.saved=names[saved.quality.aoMethod];f.active=names[active.quality.aoMethod];f.factory=f.inherited="SSAO";f.options="SSAO,HDAO,HBAOPlus,GTAO,ASSAO";}
         if(f.key=="CelestialStyle"){f.kind="enum";f.saved=NorthlightQuality::celestialStyleName(saved.quality.celestialStyle);f.active=NorthlightQuality::celestialStyleName(active.quality.celestialStyle);f.factory=f.inherited="Default";f.options="Default,Forever";}
@@ -209,7 +213,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     else{b.key="Backend";b.saved=lower(explicitValue(savedValues[1],b.section,b.key));if(b.saved=="~")b.saved="legacy";b.active=lower(explicitValue(initialValues[1],b.section,b.key));if(b.active=="~")b.active="legacy";b.factory=factoryBackend;b.inherited="legacy";b.options=backendOptions;}
     add(b);
     Field distance;distance.file=1;distance.section="Renderer";distance.key=NativeFarClipOverride;
-    distance.high=std::to_string(MaxDrawDistance);distance.step=std::to_string(DrawDistanceStep);distance.factory=distance.inherited="0";distance.apply="F";
+    distance.high=std::to_string(MaxDrawDistance);distance.step=std::to_string(DrawDistanceStep);distance.factory=distance.inherited="0";distance.apply=ApplyMode::FrameBoundary;
     distance.saved=std::to_string(saved.drawDistanceYards);distance.active=std::to_string(active.drawDistanceYards);add(distance);
     if(out.back().overrideValue!="~")out.back().overrideValue=distance.saved;
     Field lightStay;lightStay.file=1;lightStay.section="Renderer";lightStay.key="NativeLightStay";lightStay.kind="check";lightStay.factory=lightStay.inherited="1";
@@ -217,16 +221,16 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
     lightStay.active=explicitValue(initialValues[1],lightStay.section,lightStay.key);if(lightStay.active=="~")lightStay.active="1";add(lightStay);
     Field more=lightStay;more.key="NativeMoreLights";more.saved=explicitValue(savedValues[1],more.section,more.key);if(more.saved=="~")more.saved="1";
     more.active=explicitValue(initialValues[1],more.section,more.key);if(more.active=="~")more.active="1";add(more);
-    for(unsigned i=0;i<2;++i){Field f;f.file=1;f.section="Renderer";f.key=i?"NativeTerrainLightLimit":"NativeModelLightLimit";f.low=i?"3":"4";f.high="8";f.factory=f.inherited="8";f.apply="F";
+    for(unsigned i=0;i<2;++i){Field f;f.file=1;f.section="Renderer";f.key=i?"NativeTerrainLightLimit":"NativeModelLightLimit";f.low=i?"3":"4";f.high="8";f.factory=f.inherited="8";f.apply=ApplyMode::FrameBoundary;
         f.saved=std::to_string(saved.nativeLightLimits[i]);f.active=std::to_string(active.nativeLightLimits[i]);add(f);}
-    unsigned hdrIndex=0;for(const auto& key:NorthlightHdrSettingsContract::Keys){Field f;f.file=1;f.section="Renderer";f.key=key.name;f.kind=key.low==0&&key.high==1?"check":"slider";f.low=number(key.low);f.high=number(key.high);f.step=number(key.step);f.factory=f.inherited=number(key.value);f.apply="F";
+    unsigned hdrIndex=0;for(const auto& key:NorthlightHdrSettingsContract::Keys){Field f;f.file=1;f.section="Renderer";f.key=key.name;f.kind=key.low==0&&key.high==1?"check":"slider";f.low=number(key.low);f.high=number(key.high);f.step=number(key.step);f.factory=f.inherited=number(key.value);f.apply=ApplyMode::FrameBoundary;
         if(!hdrProfile.empty()&&NorthlightHdrSettingsContract::displayKey(hdrIndex))f.section="HDR."+hdrProfile;
         f.saved=number(NorthlightHdrSettingsContract::read(key,explicitValue(savedValues[1],f.section,f.key)));
         f.active=number(active.hdr[hdrIndex]);
         if(NorthlightHdrSettingsContract::mode(key)){f.kind="enum";f.options="Manual,Auto";f.saved=NorthlightHdrSettingsContract::modeName(saved.hdr[hdrIndex]);f.active=NorthlightHdrSettingsContract::modeName(active.hdr[hdrIndex]);f.factory=f.inherited=NorthlightHdrSettingsContract::modeName(key.value);}
         ++hdrIndex;add(f);}
     {
-        Field f;f.file=2;f.section="Appearance";f.key="Palette";f.kind="enum";f.apply="F";
+        Field f;f.file=2;f.section="Appearance";f.key="Palette";f.kind="enum";f.apply=ApplyMode::FrameBoundary;
         f.factory=f.inherited="Default";f.options="Default";
         std::set<std::string> options{"default"};
         auto option=[&](const std::string& name){if(!name.empty()&&options.insert(lower(name)).second)f.options+=","+name;};
@@ -267,7 +271,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
                 auto keys=AppearanceKeys;
                 keys.insert(keys.end(),std::begin(CelestialMaterialKeys),std::end(CelestialMaterialKeys));
                 for(auto body:{"sun_","moon_"})for(auto name:CelestialNames)keys.emplace_back(std::string(body)+name);
-                for(const auto& key:keys){Field f;f.file=2;f.section=section;f.key=key;f.apply="F";unsigned n=0;float lo=0,hi=0;NorthlightCelestialProfiles::Profile dummy;
+                for(const auto& key:keys){Field f;f.file=2;f.section=section;f.key=key;f.apply=ApplyMode::FrameBoundary;unsigned n=0;float lo=0,hi=0;NorthlightCelestialProfiles::Profile dummy;
                 NorthlightCelestialProfiles::keyTarget(dummy,f.key,n,lo,hi);f.kind=n==3?"rgb":n==NorthlightTone::CurveWords?"curve":"slider";f.low=number(lo);f.high=number(hi);f.step="0.01";
                 f.saved=profileValue(profile(saved.celestial,section),f.key);f.active=profileValue(profile(active.celestial,section),f.key);f.factory=profileValue(profile(defaults.celestial,section),f.key);
                 f.inherited=profileValue(section=="default"?profile(saved.celestial,"default"):profile(saved.celestial,parentSection(section)),f.key);add(f);
@@ -303,7 +307,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
             Field f;f.file=file;f.section=file==WaterFile?"Water":"WaterIntegration";f.key=control.key;
             f.low=number(control.low);f.high=number(control.high);f.step=number(control.step);
             f.kind=control.high==1&&control.step==1?"check":"slider";
-            f.apply=file==WaterFile?"S":"R";f.inherited=number(control.fallback);
+            f.apply=file==WaterFile?ApplyMode::OnSave:ApplyMode::Restart;f.inherited=number(control.fallback);
             if(f.key=="ReflectionResolution"){f.kind="enum";f.options="100,75,50";}
             if(f.key=="ReflectionDistance"){f.kind="enum";f.options="1,0,2";}
             if(f.key=="ReflectionScenery"||f.key=="ShortReflectionDistance"){f.kind="enum";f.options="0,1";}
@@ -365,7 +369,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         const auto general=explicitValue(water,"RegionalSlime","default");
         const auto legacy=explicitValue(water,"Water","RegionalSlimeStrength");
         for(const auto& [id,parent]:slimeParents){
-            Field f;f.file=WaterFile;f.section="RegionalSlime";f.key=id;f.step="0.01";f.apply="S";
+            Field f;f.file=WaterFile;f.section="RegionalSlime";f.key=id;f.step="0.01";f.apply=ApplyMode::OnSave;
             f.parentKey=parent;
             f.unconfiguredValue=id=="1497"?(legacy=="~"?"1":legacy):"0";
             f.inherited=f.unconfiguredValue;
@@ -434,7 +438,7 @@ inline Documents applyChanges(Documents docs,const std::vector<Field>& fields,co
 inline std::string wire(const std::string& value){std::string out;for(auto c:value)switch(c){case '%':out+="%25";break;case '\t':out+="%09";break;case '\r':out+="%0d";break;case '\n':out+="%0a";break;default:out+=c;}return out;}
 inline std::string serialize(const std::vector<Field>& fields,const std::string& revision,const std::string& activeRevision){
     std::string out="NLS1\t"+revision+"\t"+activeRevision+"\n";
-    for(const auto& f:fields){bool first=true;for(const auto& cell:{std::string("F"),std::string(1,FileIds[f.file]),f.section,f.key,f.kind,f.low,f.high,f.step,f.saved,f.active,f.factory,f.overrideValue,f.apply,f.options,f.origin,f.inherited,f.factoryOverride,std::string(f.available?"1":"0")}){if(!first)out+='\t';first=false;out+=wire(cell);}out+='\n';}
+    for(const auto& f:fields){bool first=true;for(const auto& cell:{std::string("F"),std::string(1,FileIds[f.file]),f.section,f.key,f.kind,f.low,f.high,f.step,f.saved,f.active,f.factory,f.overrideValue,std::string(1,static_cast<char>(f.apply)),f.options,f.origin,f.inherited,f.factoryOverride,std::string(f.available?"1":"0")}){if(!first)out+='\t';first=false;out+=wire(cell);}out+='\n';}
     return out;
 }
 } // namespace NorthlightSettings

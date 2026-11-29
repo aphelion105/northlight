@@ -47,7 +47,9 @@ template<class T>struct Forward:T{
 };
 using ForwardIDirect3DVertexBuffer9=Forward<IDirect3DVertexBuffer9>;using ForwardIDirect3DIndexBuffer9=Forward<IDirect3DIndexBuffer9>;
 #include "tracked_buffers.h"
+#define NORTHLIGHT_REPLAY_STAND
 #include "replay_copy_reader.h"
+#undef NORTHLIGHT_REPLAY_STAND
 struct Device:IDirect3DDevice9{unsigned refs=1;HRESULT QueryInterface(REFIID,void**)override{return E_NOINTERFACE;}ULONG AddRef()override{return ++refs;}ULONG Release()override{return --refs;}};
 template<class T>struct Raw final:T{
  using Desc=typename Forward<T>::Desc;
@@ -208,6 +210,58 @@ static void replayWrite(VB b,UINT off,UINT n,DWORD flags,unsigned seed){ // Unlo
  void* p=nullptr;assert(b.vb->Lock(off,n,&p,flags)==S_OK);for(UINT i=0;i<(n?n:b.raw->desc.Size-off);++i)static_cast<unsigned char*>(p)[i]=(unsigned char)(seed*131u+i*7u+off);assert(b.vb->Unlock()==S_OK);}
 // readSame reads through the RAW pointer, exactly what the capture gets from ext->GetStreamSource/GetIndices (the wrapper is only the stream's write path)
 static bool readSame(VB b,UINT off,UINT n){C::Reader<IDirect3DVertexBuffer9> r(b.raw);void* p=nullptr;assert(r.lock(off,n,&p)==S_OK&&p);const bool same=!std::memcmp(p,b.raw->mem.data()+off,n);assert(r.unlock()==S_OK);return same;}
+
+static void readerLifetimeTests(){
+ Device owner;
+ C::enabled.store(false);
+ VB direct=makeVB(owner,4096);
+ void* bytes=nullptr;
+ {
+  C::Reader<IDirect3DVertexBuffer9> reader(direct.raw);
+  assert(reader.lock(0,64,&bytes)==S_OK);
+  assert(reader.lock(0,64,&bytes)==D3DERR_INVALIDCALL&&direct.raw->lockCalls==1);
+ }
+ assert(direct.raw->unlockCalls==1);
+ {
+  C::Reader<IDirect3DVertexBuffer9> reader(direct.raw);
+  assert(reader.lock(0,64,&bytes)==S_OK);
+  direct.raw->failUnlock=true;
+  assert(reader.unlock()==D3DERR_INVALIDCALL);
+ }
+ assert(direct.raw->unlockCalls==2);
+ freeVB(direct);
+
+ C::enabled.store(true);
+ VB cached=makeVB(owner,4096);
+ const auto* slot=C::store().registry.at(cached.raw);
+ const auto resident=C::store().used;
+ C::Reader<IDirect3DVertexBuffer9> reader(cached.raw);
+ {
+  using namespace NorthlightCaptureWork;
+  Route route;
+  route.reportRead=[](void*,Route::Lane,const void*,bool,Route::ReadPath path,unsigned,unsigned,bool ok){
+   assert(path==Route::ReadPath::Fill&&ok);
+   throw std::bad_alloc{};
+  };
+  BufferReads audit(&route,Route::World);
+  bool threw=false;
+  try{reader.lock(0,64,&bytes);}catch(const std::bad_alloc&){threw=true;}
+  assert(threw);
+ }
+ assert(cached.raw->lockCalls==1&&cached.raw->unlockCalls==1);
+ assert(slot->state.load()==C::Slot::None&&slot->pins==0&&C::store().used==resident);
+ assert(reader.lock(0,64,&bytes)==S_OK&&bytes&&reader.unlock()==S_OK);
+ assert(cached.raw->lockCalls==2&&cached.raw->unlockCalls==2&&slot->state.load()==C::Slot::Valid);
+ {
+  C::Reader<IDirect3DVertexBuffer9> hit(cached.raw);
+  assert(hit.lock(0,64,&bytes)==S_OK&&slot->pins==1);
+ }
+ assert(slot->pins==0&&cached.raw->unlockCalls==2);
+ freeVB(cached);
+ C::enabled.store(false);
+ assert(owner.refs==1);
+ puts("PASS replay read ownership: early exit, Unlock HRESULT, failed fill rollback and retry, cache pin release");
+}
 template<class T> static void skippedUploadTests(){
  using namespace NorthlightTrackedBuffers;Device owner;C::enabled.store(true);
  constexpr bool index=std::is_same<T,IDirect3DIndexBuffer9>::value;
@@ -682,7 +736,7 @@ int main(){using namespace NorthlightTrackedBuffers;Device owner;
  raw->AddRef();vb->Release();assert(owner.refs==1&&version(raw,false)==0&&unwrap(raw)==raw);raw->Release();
  auto* ri=new Raw<IDirect3DIndexBuffer9>;IDirect3DIndexBuffer9* ib=ri;wrap<IDirect3DIndexBuffer9,ForwardIDirect3DIndexBuffer9>(&ib,&owner,true);assert(version(ri,true)&&!version(ri,false));ib->Release();assert(owner.refs==1&&records.empty());
  puts("PASS buffer COM ownership, VB/IB identity, normal/DISCARD/NOOVERWRITE writes, READONLY, nested failed lock, failed unlock, ProcessVertices invalidation and reset");
- metadataTests();mirrorExposure();discardMeterTests();copiesTests();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
+ metadataTests();mirrorExposure();discardMeterTests();copiesTests();readerLifetimeTests();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
  managedResetTests<IDirect3DVertexBuffer9>();managedResetTests<IDirect3DIndexBuffer9>();
  materialReadLeaseTests<IDirect3DVertexBuffer9>();materialReadLeaseTests<IDirect3DIndexBuffer9>();
  rangeRevisionTests<IDirect3DVertexBuffer9>();rangeRevisionTests<IDirect3DIndexBuffer9>();

@@ -693,7 +693,7 @@
     },
     "sky-background": {
       "owner": "Device::composeSkyBackground / NorthlightCelestialDisc::renderSkyBackground",
-      "code": {"src/proxy/renderer.cpp": ["void composeSkyBackground()", "renderSkyBackground(saved.targets[0],scene,nullptr,layers"], "src/sky/celestial_disc_renderer.h": ["bool renderSkyBackground(", "SetTexture(6,layers?layers:scene)"]},
+      "code": {"src/proxy/renderer.cpp": ["void composeSkyBackground()", "renderSkyBackground(saved.targets[0],scene.get(),nullptr,layers"], "src/sky/celestial_disc_renderer.h": ["bool renderSkyBackground(", "SetTexture(6,layers?layers:scene)"]},
       "source": "celestial_disc_effects.hlsl",
       "entries": {"CelestialSkyPS": "Recompose sky before native foreground; menu can seed its sky via hardware depth"},
       "bindings": {"DiscTexture": "sky-background-copy", "DiscDepth": "sky-background-optional-depth"},

@@ -46,40 +46,50 @@ const DWORD kAssaoContactBloomShader[]={25},kAssaoContactBloomMediumShader[]={26
 const DWORD kAssaoOnlyShader[]={28},kAssaoOnlyMediumShader[]={29},kAssaoOnlyLowShader[]={30};
 const DWORD kAoBlurNoWaterShader[]={31};
 unsigned alive=0;std::size_t textureBytes=0;
-struct Surface {Surface(){++alive;}void Release(){--alive;delete this;}};
+struct Surface {
+    unsigned* parentLevels;
+    explicit Surface(unsigned* levels=nullptr):parentLevels(levels){++alive;if(parentLevels)++*parentLevels;}
+    void Release(){if(parentLevels)--*parentLevels;--alive;delete this;}
+};
 struct Texture {
-    unsigned id;std::size_t bytes;bool* failSurface;
-    Texture(unsigned serial,unsigned w,unsigned h,unsigned format,bool* fail):id(serial),bytes(std::size_t(w)*h*(format==D3DFMT_A16B16G16R16F?8:4)),failSurface(fail){++alive;textureBytes+=bytes;}
-    void Release(){--alive;textureBytes-=bytes;delete this;}
-    int GetSurfaceLevel(unsigned,Surface** out){if(*failSurface)return -1;*out=new Surface;return 0;}
+    unsigned id,levels=0;std::size_t bytes;bool* failSurface;bool* populateFailedOutput;
+    Texture(unsigned serial,unsigned w,unsigned h,unsigned format,bool* fail,bool* populate=nullptr):id(serial),bytes(std::size_t(w)*h*(format==D3DFMT_A16B16G16R16F?8:4)),failSurface(fail),populateFailedOutput(populate){++alive;textureBytes+=bytes;}
+    void Release(){assert(levels==0);--alive;textureBytes-=bytes;delete this;}
+    int GetSurfaceLevel(unsigned,Surface** out){
+        if(!*failSurface||(populateFailedOutput&&*populateFailedOutput))*out=new Surface(&levels);
+        return *failSurface?-1:0;
+    }
 };
 struct Shader {const DWORD* code;Shader(const DWORD* p):code(p){++alive;}void Release(){--alive;delete this;}};
+using IDirect3DTexture9=Texture;using IDirect3DSurface9=Surface;using IDirect3DPixelShader9=Shader;
+#include "device_effect_targets.h"
 template<class T>void drop(T*& p){if(p){p->Release();p=nullptr;}}
 struct Device {
-    unsigned textures=0,shaders=0,failTextureAt=0;bool failShader=false,failSurface=false,failDF24=false;
+    unsigned textures=0,shaders=0,failTextureAt=0;bool failShader=false,failSurface=false,failDF24=false,populateFailedOutput=false;
     struct Allocation {unsigned w,h,usage,format;};std::vector<Allocation> allocations;
     int CreatePixelShader(const DWORD* code,Shader** out){if(failShader)return -1;++shaders;*out=new Shader(code);return 0;}
     int CreateTexture(unsigned w,unsigned h,unsigned,unsigned usage,unsigned format,unsigned,Texture** out,void*){
         ++textures;allocations.push_back({w,h,usage,format});
-        if(textures==failTextureAt||(failDF24&&format==MAKEFOURCC('D','F','2','4')))return -1;
-        *out=new Texture(textures,w,h,format,&failSurface);return 0;
+        const bool fail=textures==failTextureAt||(failDF24&&format==MAKEFOURCC('D','F','2','4'));
+        if(!fail||populateFailedOutput)*out=new Texture(textures,w,h,format,&failSurface,&populateFailedOutput);
+        return fail?-1:0;
     }
 };
 struct Service {};
 struct World {unsigned method=0,quality=0;bool enabled=true;unsigned aoMethod()const{return method;}unsigned aoQuality()const{return quality;}bool contactAO()const{return enabled;}float aoStrength()const{return 1.f;}float aoRadius()const{return 2.f;}};
-struct Renderer {
+struct Renderer : NorthlightDeviceEffectTargets {
     Device* ext;Service* settingsService;World* world;
-    unsigned width=0,height=0,aoMethod=0,aoQuality=0,selectedBackend=0;
+    unsigned aoMethod=0,aoQuality=0,selectedBackend=0;
     float aoStrength=0,aoRadius=0;
-    unsigned sceneFormat=0,depthSnapshotFormat=0;
     bool nativeDepthSampling=false;
-    bool worldDepthDescKnown=false,df24Refused=false,rainDepthOk=false,rainMaskCleared=false,rainMaskDrawn=false,rainMaskFailed=false,captured=false,contactAO=true,failed=false;
+    bool worldDepthDescKnown=false,rainDepthOk=false,rainMaskCleared=false,rainMaskDrawn=false,rainMaskFailed=false,captured=false,contactAO=true,failed=false;
     struct {unsigned MultiSampleType=0;}worldDepthDesc;
     struct {bool active=false;}hdr;
-    bool aoActorShaderFailed=false,aoBlurNoWaterRefused=false;
-    Surface *sceneSurface=nullptr,*aoSurface=nullptr,*aoRawSurface=nullptr,*rainMaskMS=nullptr,*rainMaskSurface=nullptr;
-    Texture *scene=nullptr,*ao=nullptr,*aoRaw=nullptr,*depthTex=nullptr,*rainDepth=nullptr,*rainMask=nullptr;
-    Shader *aoPS=nullptr,*aoContactBloomPS=nullptr,*aoOnlyPS=nullptr,*aoActorPS=nullptr,*aoActorAlphaPS=nullptr,*aoBlurPS=nullptr,*aoBlurNoWaterPS=nullptr,*contactBloomPS=nullptr,*compositePS=nullptr;
+    bool aoActorShaderFailed=false;
+    Surface *rainMaskMS=nullptr,*rainMaskSurface=nullptr;
+    Texture *rainDepth=nullptr,*rainMask=nullptr;
+    struct {void discardSceneDepthScratch(Texture*){}} *autoBump=nullptr;
+    Shader *aoActorPS=nullptr,*aoActorAlphaPS=nullptr;
     bool error(int hr,const char*){if(hr<0)failed=true;return hr<0;}
     void rainMrtUnbind(){}
     template<class...T>void logf(const char*,T...){}
@@ -87,7 +97,7 @@ struct Renderer {
     __DEPTH_USAGE__
     __RESOURCES__
     void nextFrame(){__FRAME__}
-    ~Renderer(){drop(sceneSurface);drop(aoSurface);drop(aoRawSurface);drop(scene);drop(ao);drop(aoRaw);drop(depthTex);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);drop(aoPS);drop(aoContactBloomPS);drop(aoOnlyPS);drop(aoActorPS);drop(aoActorAlphaPS);drop(aoBlurPS);drop(aoBlurNoWaterPS);drop(contactBloomPS);drop(compositePS);}
+    ~Renderer(){drop(aoSurface);drop(aoRawSurface);drop(ao);drop(aoRaw);drop(depthTex);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);drop(aoPS);drop(aoContactBloomPS);drop(aoOnlyPS);drop(aoActorPS);drop(aoActorAlphaPS);drop(aoBlurPS);drop(aoBlurNoWaterPS);drop(contactBloomPS);drop(compositePS);}
 };
 int main(){
     {
@@ -95,12 +105,12 @@ int main(){
         assert(r.resources(3840,2160,10,true));
         assert(d.textures==1&&d.shaders==0&&textureBytes==33177600);
         assert(r.scene&&r.sceneSurface&&!r.depthTex&&!r.ao&&!r.aoRaw&&r.depthSnapshotFormat==D3DFMT_UNKNOWN);
-        const auto color=r.scene;const auto colorSurface=r.sceneSurface;
+        const auto color=r.scene.get();const auto colorSurface=r.sceneSurface.get();
         r.selectedBackend=1;r.worldDepthDescKnown=true;
         for(unsigned i=0;i<32;++i)assert(r.resources(3840,2160,10,true));
         assert(d.textures==1&&d.shaders==0);
         assert(r.resources(3840,2160,10));
-        assert(r.scene==color&&r.sceneSurface==colorSurface&&d.textures==4&&d.shaders==6&&textureBytes==99532800);
+        assert(r.scene.get()==color&&r.sceneSurface.get()==colorSurface&&d.textures==4&&d.shaders==6&&textureBytes==99532800);
         assert(r.depthSnapshotFormat==MAKEFOURCC('D','F','2','4'));
         assert(d.allocations[1].usage==D3DUSAGE_DEPTHSTENCIL&&d.allocations[1].w==3840&&d.allocations[1].h==2160);
         for(unsigned i=2;i<4;++i)assert(d.allocations[i].w==1920&&d.allocations[i].h==1080&&d.allocations[i].format==D3DFMT_A16B16G16R16F);
@@ -110,7 +120,7 @@ int main(){
         assert(r.resources(3840,2160,10,true)&&d.textures==4&&r.depthTex->id==depthId);
         assert(r.captured&&r.rainDepthOk&&r.rainMaskCleared&&r.rainMaskDrawn&&r.rainDepth&&r.rainMaskMS);
         assert(r.resources(3840,2160,10)&&d.textures==7&&r.depthTex->id!=depthId);
-        assert(r.scene==color&&r.sceneSurface==colorSurface&&r.depthSnapshotFormat==MAKEFOURCC('I','N','T','Z'));
+        assert(r.scene.get()==color&&r.sceneSurface.get()==colorSurface&&r.depthSnapshotFormat==MAKEFOURCC('I','N','T','Z'));
         assert(!r.captured&&!r.rainDepthOk&&!r.rainMaskCleared&&!r.rainMaskDrawn&&!r.rainDepth&&!r.rainMaskMS&&textureBytes==99532800);
         const auto retainedDepth=r.depthTex;
         assert(r.resources(3840,2160,20,true)&&d.textures==8&&r.depthTex==retainedDepth&&textureBytes==99532800);
@@ -137,32 +147,32 @@ int main(){
     }
     assert(alive==0&&textureBytes==0);
     {
-        Device d;Renderer r;r.ext=&d;d.failTextureAt=1;
-        assert(!r.resources(800,600,10,true)&&!r.scene&&!r.sceneSurface&&d.shaders==0);
+        Device d;Renderer r;r.ext=&d;d.failTextureAt=1;d.populateFailedOutput=true;
+        assert(!r.resources(800,600,10,true)&&!r.scene&&!r.sceneSurface&&d.shaders==0&&alive==0);
         d.failTextureAt=0;d.failSurface=true;r.failed=false;
-        assert(!r.resources(800,600,10,true)&&r.scene&&!r.sceneSurface&&d.textures==2);
-        const auto color=r.scene;d.failSurface=false;r.failed=false;
-        assert(r.resources(800,600,10,true)&&r.scene==color&&d.textures==2);
-        d.failShader=true;assert(!r.resources(800,600,10)&&r.scene==color&&d.textures==2);
+        assert(!r.resources(800,600,10,true)&&r.scene&&!r.sceneSurface&&d.textures==2&&alive==1);
+        const auto color=r.scene.get();d.failSurface=false;d.populateFailedOutput=false;r.failed=false;
+        assert(r.resources(800,600,10,true)&&r.scene.get()==color&&d.textures==2);
+        d.failShader=true;assert(!r.resources(800,600,10)&&r.scene.get()==color&&d.textures==2);
         d.failShader=false;d.failTextureAt=3;r.failed=false;
-        assert(!r.resources(800,600,10)&&r.scene==color&&!r.depthTex&&d.textures==3&&d.shaders==6);
+        assert(!r.resources(800,600,10)&&r.scene.get()==color&&!r.depthTex&&d.textures==3&&d.shaders==6);
         d.failTextureAt=5;r.failed=false;
-        assert(!r.resources(800,600,10)&&r.scene==color&&r.depthTex&&!r.ao&&d.textures==5);
+        assert(!r.resources(800,600,10)&&r.scene.get()==color&&r.depthTex&&!r.ao&&d.textures==5);
         d.failTextureAt=0;r.failed=false;
-        assert(r.resources(800,600,10)&&r.scene==color&&d.textures==7&&d.shaders==6);
+        assert(r.resources(800,600,10)&&r.scene.get()==color&&d.textures==7&&d.shaders==6);
     }
     assert(alive==0&&textureBytes==0);
     Device device;Service service;World world;
     {
         Renderer r;r.ext=&device;r.settingsService=&service;r.world=&world;
         assert(r.resources(800,600,10));assert(device.textures==4&&device.shaders==6);
-        const auto scene=r.scene;const auto depth=r.depthTex;const auto ao=r.ao;const auto raw=r.aoRaw;
+        const auto scene=r.scene.get();const auto depth=r.depthTex;const auto ao=r.ao;const auto raw=r.aoRaw;
         const DWORD* expected[]={kAoContactBloomShader,kHdaoContactBloomShader,kHbaoPlusContactBloomShader,kGtaoContactBloomShader,kAssaoContactBloomShader};
         for(unsigned pass=0;pass<200;++pass){
             world.method=pass%5;world.enabled=bool(pass&4);r.nextFrame();assert(r.aoMethod==pass%5&&r.contactAO==bool(pass&4));
             assert(r.aoStrength==1.f&&r.aoRadius==2.f);
             assert(r.resources(800,600,10));assert(r.aoPS&&r.aoContactBloomPS&&r.aoContactBloomPS->code==expected[pass%5]);
-            assert(r.scene==scene&&r.depthTex==depth&&r.ao==ao&&r.aoRaw==raw&&device.textures==4);
+            assert(r.scene.get()==scene&&r.depthTex==depth&&r.ao==ao&&r.aoRaw==raw&&device.textures==4);
             auto count=device.shaders;r.nextFrame();assert(r.resources(800,600,10)&&device.shaders==count);
         }
         world.method=2;world.enabled=false;r.nextFrame();assert(r.aoMethod==2&&!r.contactAO);assert(r.resources(800,600,10));
@@ -176,7 +186,7 @@ int main(){
             assert(r.aoContactBloomPS->code==qualityShaders[quality][method]);
             const auto shader=r.aoContactBloomPS;const auto count=device.shaders;
             r.selectAO(method,quality);assert(r.resources(800,600,10)&&r.aoContactBloomPS==shader&&device.shaders==count);
-            assert(r.scene==scene&&r.depthTex==depth&&r.ao==ao&&r.aoRaw==raw&&device.textures==4);
+            assert(r.scene.get()==scene&&r.depthTex==depth&&r.ao==ao&&r.aoRaw==raw&&device.textures==4);
         }
         r.selectAO(0,0);assert(r.resources(800,600,10));
         const auto ssao=r.aoContactBloomPS;const auto ssaoCount=device.shaders;
@@ -196,7 +206,7 @@ int main(){
             r.selectAO(method,quality);assert(r.resources(800,600,10)&&r.aoOnlyPS==shader&&device.shaders==count);
             r.hdr.active=false;assert(r.resources(800,600,10)&&r.aoOnlyPS==shader&&device.shaders==count);
             r.hdr.active=true;assert(r.resources(800,600,10)&&r.aoOnlyPS==shader&&device.shaders==count);
-            assert(r.scene==scene&&r.depthTex==depth&&r.ao==ao&&r.aoRaw==raw&&device.textures==4);
+            assert(r.scene.get()==scene&&r.depthTex==depth&&r.ao==ao&&r.aoRaw==raw&&device.textures==4);
         }
         r.selectAO(1,0);device.failShader=true;assert(!r.resources(800,600,10));
         device.failShader=false;r.failed=false;assert(r.resources(800,600,10)&&r.aoOnlyPS->code==kHdaoOnlyShader);
