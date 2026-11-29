@@ -285,17 +285,19 @@
             IDirect3DTexture9* dynamicShadow=(historyReady||transition.state.fading())?transition.dynamic:directionalMaps.scratch().texture;
             IDirect3DSurface9* dynamicSurface=(historyReady||transition.state.fading())?transition.dynamicSurface:directionalMaps.scratch().surface;
             // Dynamic part of this frame: live terrain and replays into the selected map.
+            // Terrain in front of the light near plane can still shadow receivers inside it.
+            // Use the static cache's exact depth clamp for live and uncached terrain.
             if(!gpuPass.beginCascade(dynamicSurface,{shadowPrograms.worldLayout(),vertices,indices,sizeof(NorthlightGI::WorldVertex)},
-                                     matrices[cascade],shadowPrograms.casterVertex(),shadowPrograms.casterPixel()))return false;
+                                     matrices[cascade],shadowPrograms.cacheVertex(),shadowPrograms.cachePixel()))return false;
             const bool replayAffine=NorthlightShadowBounds::affineLightMatrix(matrices[cascade]);
             if(!environmentReuse){
             // Cached-mesh terrain chunks that the game did not draw live this frame.
             shadowDeviceCaps();
-            if(!gpuPass.terrain(shadowPrograms.casterPixel(),pointPrimitiveLimit,legacyDirectionalTerrain,uploadedAlphaCutoffs.data(),materials.data(),dynamicTerrain,
+            if(!gpuPass.terrain(shadowPrograms.cachePixel(),pointPrimitiveLimit,legacyDirectionalTerrain,uploadedAlphaCutoffs.data(),materials.data(),dynamicTerrain,
                 [&](const auto& submit){
                     if(jobs)replayJobs_.wait(terrainDone);
                     return terrainCandidates.forEach(batches,fixedTerrainChunks(),liveTerrainChunks,[&](const Batch& b){
-                        if(replayAffine&&NorthlightShadowBounds::clipRejectAffine(b.boundsLow,b.boundsHigh,matrices[cascade])){
+                        if(replayAffine&&NorthlightShadowBounds::directionalClipRejectAffine(b.boundsLow,b.boundsHigh,matrices[cascade])){
                             ++result.culledBatches[cascade];return true;
                         }
                         ++result.drawnBatches[cascade];

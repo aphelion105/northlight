@@ -46,6 +46,10 @@ checks={
     and '"restore terrain declaration"' in live_gpu and '"cube restore terrain declaration"' in pgpu
     and 'return restoreStaticDeclaration(staticDeclaration);' in point_live
     and 'frameTerrainVertices+snapshot->positions.size()>262144' in w,
+ 'directional terrain retains upstream casters with the exact cache depth clamp':
+    'matrices[cascade],shadowPrograms.cacheVertex(),shadowPrograms.cachePixel()))return false;' in w
+    and 'gpuPass.terrain(shadowPrograms.cachePixel(),' in w
+    and 'NorthlightShadowBounds::directionalClipRejectAffine(b.boundsLow,b.boundsHigh,matrices[cascade])' in w,
  'no index vectors left: counts only':'liveTerrainIndices[' not in w+pr and 'liveDirectionalIndices' not in w+pr
     and 'size_t liveTerrainIndexCount=0,liveDirectionalIndexCount=0;' in w,
  'S_FALSE and index-growth refusal keep the 0.3.175 reset':up.count(reset)==2

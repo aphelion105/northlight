@@ -9,6 +9,7 @@
 #include <vector>
 #include "world_compiled_shaders.h"
 #include "local_light_compiled_shaders.h"
+#include "static_shadow_compiled_shaders.h"
 #include "static_shadow_scene.h"
 
 static void ok(HRESULT hr){assert(SUCCEEDED(hr));(void)hr;}
@@ -33,7 +34,7 @@ int main(int argc,char** argv){
     const D3DVERTEXELEMENT9 newElements[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},{0,12,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,0},D3DDECL_END()};
     IDirect3DVertexDeclaration9* declarations[2]{};ok(d->CreateVertexDeclaration(oldElements,&declarations[0]));ok(d->CreateVertexDeclaration(newElements,&declarations[1]));
     IDirect3DVertexShader9* vertex[3]{};ok(d->CreateVertexShader(kShadowVSShader,&vertex[0]));ok(d->CreateVertexShader(kShadowCacheVSShader,&vertex[1]));ok(d->CreateVertexShader(kLocalShadowVSShader,&vertex[2]));
-    IDirect3DPixelShader9* pixel[2]{};ok(d->CreatePixelShader(kShadowPSShader,&pixel[0]));ok(d->CreatePixelShader(kLocalShadowPSShader,&pixel[1]));
+    IDirect3DPixelShader9* pixel[3]{};ok(d->CreatePixelShader(kShadowPSShader,&pixel[0]));ok(d->CreatePixelShader(kStaticCasterPSShader,&pixel[1]));ok(d->CreatePixelShader(kLocalShadowPSShader,&pixel[2]));
     for(auto state:{D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_FOGENABLE,D3DRS_STENCILENABLE,D3DRS_SRGBWRITEENABLE})ok(d->SetRenderState(state,FALSE));
     ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));ok(d->SetRenderState(D3DRS_ZENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));ok(d->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS,TRUE));ok(d->SetRenderState(D3DRS_MULTISAMPLEMASK,0xffffffff));ok(d->SetTexture(0,nullptr));
     const float opaque[]={1,1,1,-1},sphere[]={10000,.00390625f,0,0};ok(d->SetPixelShaderConstantF(0,opaque,1));ok(d->SetPixelShaderConstantF(1,sphere,1));
@@ -52,11 +53,22 @@ int main(int argc,char** argv){
             for(unsigned layout=0;layout<2;++layout){const size_t bytes=layout?compact.size()*sizeof(Compact):legacy.size()*sizeof(Legacy);ok(d->CreateVertexBuffer(UINT(bytes),D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vb[layout],nullptr));ok(vb[layout]->Lock(0,0,&data,D3DLOCK_DISCARD));if(layout)std::memcpy(data,compact.data(),bytes);else std::memcpy(data,legacy.data(),bytes);ok(vb[layout]->Unlock());}
             const float angle=float(pose)*.37f,scale=pose>=6?1.25f:.7f;float matrix[16]={};matrix[0]=std::cos(angle)*scale;matrix[1]=std::sin(angle)*scale;matrix[4]=-std::sin(angle)*scale;matrix[5]=std::cos(angle)*scale;matrix[10]=1;matrix[15]=1;
             matrix[12]=-originX*matrix[0]-originY*matrix[4];matrix[13]=-originX*matrix[1]-originY*matrix[5];matrix[14]=-originZ;
-            if(pose==4){matrix[11]=.3f;matrix[15]=1-originZ*.3f;}ok(d->SetVertexShaderConstantF(0,matrix,4));
+            if(pose==4){matrix[11]=.3f;matrix[15]=1-originZ*.3f;}
             ok(d->SetRenderState(D3DRS_SCISSORTESTENABLE,pose==5));RECT rect={37,23,219,171};ok(d->SetScissorRect(&rect));
-            for(unsigned shader=0;shader<3;++shader){ok(d->SetVertexShader(vertex[shader]));ok(d->SetPixelShader(pixel[shader==2]));std::vector<unsigned char> output[2];
+            for(unsigned shader=0;shader<3;++shader){
+                const bool beforeNear=shader==1&&pose==7, beyondFar=shader==1&&pose==6;
+                matrix[14]=-originZ+(beforeNear?-1.f:beyondFar?1.f:0.f);
+                ok(d->SetVertexShaderConstantF(0,matrix,4));
+                ok(d->SetVertexShader(vertex[shader]));ok(d->SetPixelShader(pixel[shader]));
+                std::vector<unsigned char> output[2];
                 for(unsigned layout=0;layout<2;++layout){const unsigned stride=layout?sizeof(Compact):sizeof(Legacy);ok(d->SetVertexDeclaration(declarations[layout]));ok(d->SetStreamSource(0,vb[layout],3*stride,stride));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff,1,0));ok(d->BeginScene());ok(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,4,0,33*33,0,UINT(indices.size()/3)));ok(d->EndScene());output[layout]=pixels(d,target,width,height,samples);}
-                assert(output[0]==output[1]);size_t changed=0;for(size_t i=0;i<output[0].size();i+=4){float value;std::memcpy(&value,output[0].data()+i,4);assert(std::isfinite(value));changed+=value<.9999f;}assert(changed>1000);covered+=changed;
+                assert(output[0]==output[1]);size_t changed=0;for(size_t i=0;i<output[0].size();i+=4){float value;std::memcpy(&value,output[0].data()+i,4);assert(std::isfinite(value));changed+=value<.9999f;}assert(beyondFar?changed==0:changed>1000);
+                if(beforeNear){
+                    float center;
+                    std::memcpy(&center,output[0].data()+size_t(width*(height/2)+width/2)*4,sizeof center);
+                    assert(center==0.f);
+                }
+                covered+=changed;
                 for(auto byte:output[0]){digest^=byte;digest*=1099511628211ull;}++comparisons;
             }
             for(auto* buffer:vb)buffer->Release();ib->Release();
@@ -65,5 +77,5 @@ int main(int argc,char** argv){
     }
     d->SetVertexShader(nullptr);d->SetPixelShader(nullptr);d->SetVertexDeclaration(nullptr);d->SetStreamSource(0,nullptr,0,0);d->SetIndices(nullptr);
     for(auto* p:vertex)p->Release();for(auto* p:pixel)p->Release();for(auto* p:declarations)p->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);
-    std::printf("LIVE_TERRAIN_LAYOUT_GPU_PASS comparisons=%u samples=0,2,4,8 shaders=directional,cached,point exact=1 covered=%zu digest=%016llx\n",comparisons,covered,(unsigned long long)digest);
+    std::printf("LIVE_TERRAIN_LAYOUT_GPU_PASS comparisons=%u samples=0,2,4,8 shaders=directional,cached,point exact=1 upstream=clamped downstream=clipped covered=%zu digest=%016llx\n",comparisons,covered,(unsigned long long)digest);
 }

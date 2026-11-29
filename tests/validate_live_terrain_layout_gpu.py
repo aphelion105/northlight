@@ -22,5 +22,6 @@ print(result.stdout, end='')
 print(result.stderr, end='', file=sys.stderr)
 result.check_returncode()
 assert 'LIVE_TERRAIN_LAYOUT_GPU_PASS comparisons=96' in result.stdout
+assert 'upstream=clamped downstream=clipped' in result.stdout
 (out/'validation.json').write_text(json.dumps({'pass': True, 'exactComparisons': 96, 'samples': [0,2,4,8],
     'gameLaunched': False, 'output': result.stdout}, indent=2)+'\n', encoding='utf-8')
