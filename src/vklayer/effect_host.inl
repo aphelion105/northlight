@@ -14,83 +14,6 @@
 // blend), but shares no code with it. The rows are filled with src/core/effect_registers.h, which the D3D9
 // proxy and the source-linked build use too. hostLock guards everything here.
 
-constexpr uint32_t HostTextures=16,RegsBinding=16;
-constexpr VkDeviceSize RegsBytes=VkDeviceSize(NorthlightEffectRegisters::Rows)*16;
-
-struct HostTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;
-                   uint32_t w=0,h=0;VkFormat format=VK_FORMAT_UNDEFINED;};
-// A sampled input: a view in the layout it is in while the pass runs (the world depth is DEPTH_STENCIL_READ_ONLY).
-struct HostTexture {VkImageView view=VK_NULL_HANDLE;bool linear=false;VkImageLayout layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                    bool operator==(const HostTexture& o)const{return view==o.view&&linear==o.linear&&layout==o.layout;}};
-struct HostKey {VkImageView color,depth;VkImage depthImage;uint32_t w,h;
-                bool operator==(const HostKey& o)const{return color==o.color&&depth==o.depth&&depthImage==o.depthImage&&w==o.w&&h==o.h;}};
-struct HostKeyHash {size_t operator()(const HostKey& k)const{return std::hash<void*>()((void*)k.color)^(std::hash<void*>()((void*)k.depth)<<1)^(size_t(k.w)<<20)^k.h;}};
-
-// The world pass's attachments, from its render pass and framebuffer (hostWorld).
-struct HostWorld {HostKey key{};VkImage colorImage=VK_NULL_HANDLE;VkFormat colorFormat=VK_FORMAT_UNDEFINED,depthFormat=VK_FORMAT_UNDEFINED;
-                  VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED,depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;VkRect2D area{};};
-
-struct HostFrame {
-    bool ok=false;HostWorld world;
-    VkImageView depth=VK_NULL_HANDLE;   // the world depth's depth aspect, for sampling
-    std::list<std::pair<const char*,HostTarget>> targets;   // a list: hostTarget hands out pointers
-    struct Fb {VkRenderPass pass;std::vector<VkImageView> views;VkFramebuffer fb;};
-    std::vector<Fb> framebuffers;
-    struct Set {HostTexture t[HostTextures];VkDescriptorSet set;};
-    std::vector<Set> sets;
-};
-
-// One fullscreen triangle into a target, as GxEffects::Pass describes one.
-struct HostPass {
-    const char* name="pass";                         // the timing stage (and the log)
-    const uint32_t* code=nullptr;size_t bytes=0;     // fragment SPIR-V
-    const HostTarget* target=nullptr;                // null: the world colour, loaded and kept in its layout
-    VkRect2D viewport{};                             // zero extent: the whole target; the world colour is clipped to the pass's area
-    HostTexture textures[HostTextures]{};
-    const float (*rows)[4]=nullptr;uint32_t rowCount=0;   // Regs c[0 .. rowCount-1]; the rest keep what an earlier pass wrote
-    VkPipelineColorBlendAttachmentState blend{VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,
-                                              VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf};
-};
-
-// blend: src.rgb + dst.rgb * src.a, alpha kept (contact AO's composite: the AO factor in alpha, kept light in rgb).
-inline VkPipelineColorBlendAttachmentState hostBlendScaleDestination(){
-    return {VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
-            VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT};
-}
-// blend: alpha over the target, the target's alpha kept.
-inline VkPipelineColorBlendAttachmentState hostBlendAlpha(){
-    return {VK_TRUE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ONE,
-            VK_BLEND_OP_ADD,0xf};
-}
-
-// GPU time per pass: two timestamps per pass, Slots world passes in flight, read back (without waiting)
-// when a slot comes round again or the device goes, summed per name and logged every LogFrames passes.
-struct HostTimer {
-    static constexpr unsigned Slots=4,Stages=16,LogFrames=3600;
-    VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
-    unsigned slot=0,used[Slots]={};bool written[Slots]={},open=false;
-    const char* names[Slots][Stages]={};
-    struct Total {const char* name;double ms;unsigned long long n;};
-    std::vector<Total> totals;unsigned long long frames=0;
-};
-
-struct HostState {
-    bool tried=false,ok=false;
-    VkSampler nearest=VK_NULL_HANDLE,linear=VK_NULL_HANDLE;
-    VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
-    VkPipelineLayout layout=VK_NULL_HANDLE;
-    VkDescriptorPool pool=VK_NULL_HANDLE;
-    VkShaderModule vertex=VK_NULL_HANDLE;
-    VkBuffer regs=VK_NULL_HANDLE;VkDeviceMemory regsMemory=VK_NULL_HANDLE;
-    struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
-    std::vector<PassKey> passes;
-    struct Pipe {const uint32_t* code;VkRenderPass pass;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;};
-    std::vector<Pipe> pipelines;
-    std::unordered_map<const uint32_t*,VkShaderModule> modules;
-    std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;
-    HostTimer timer;
-    uint32_t timestampBits=0;float timestampPeriod=0;   // set by CreateDevice: the smallest valid bits of the queue families the client asked for
-} host;
 std::mutex hostLock;
 
 uint32_t deviceLocalType(Device* dev,uint32_t bits){
@@ -101,7 +24,7 @@ uint32_t deviceLocalType(Device* dev,uint32_t bits){
 
 // The shared objects. Under hostLock.
 bool hostInit(Device* dev){
-    auto& s=host;
+    auto& s=dev->host;
     if(s.tried)return s.ok;
     s.tried=true;
     VkDevice h=dev->handle;
@@ -149,7 +72,7 @@ bool hostInit(Device* dev){
 
 // A single-attachment colour pass. Under hostLock.
 VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,VkImageLayout initial,VkImageLayout final){
-    for(const auto& p:host.passes)if(p.format==format&&p.load==load&&p.initial==initial&&p.final==final)return p.pass;
+    for(const auto& p:dev->host.passes)if(p.format==format&&p.load==load&&p.initial==initial&&p.final==final)return p.pass;
     VkAttachmentDescription a{0,format,VK_SAMPLE_COUNT_1_BIT,load,VK_ATTACHMENT_STORE_OP_STORE,
                               VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,initial,final};
     VkAttachmentReference ref{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -165,21 +88,21 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
     rc.attachmentCount=1;rc.pAttachments=&a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
     if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
-    host.passes.push_back({format,load,initial,final,out});
+    dev->host.passes.push_back({format,load,initial,final,out});
     return out;
 }
 
 // Under hostLock.
 VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass){
-    for(const auto& e:host.pipelines)
+    for(const auto& e:dev->host.pipelines)
         if(e.code==p.code&&e.pass==pass&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend))return e.pipeline;
-    VkShaderModule& fs=host.modules[p.code];
+    VkShaderModule& fs=dev->host.modules[p.code];
     if(!fs){
         VkShaderModuleCreateInfo fm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};fm.codeSize=p.bytes;fm.pCode=p.code;
         if(dev->CreateShaderModule(dev->handle,&fm,nullptr,&fs)!=VK_SUCCESS){fs=VK_NULL_HANDLE;logf("EFFECTHOST %s: shader module failed",p.name);return VK_NULL_HANDLE;}
     }
     VkPipelineShaderStageCreateInfo stages[2]={
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,host.vertex,"main",nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,dev->host.vertex,"main",nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main",nullptr}};
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -192,11 +115,11 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass){
     VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=2;ds.pDynamicStates=dyn;
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
-    gp.pMultisampleState=&ms;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=host.layout;gp.renderPass=pass;gp.subpass=0;
+    gp.pMultisampleState=&ms;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=dev->host.layout;gp.renderPass=pass;gp.subpass=0;
     VkPipeline out=VK_NULL_HANDLE;
     const VkResult r=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&gp,nullptr,&out);
     if(r!=VK_SUCCESS){logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));out=VK_NULL_HANDLE;}
-    host.pipelines.push_back({p.code,pass,p.blend,out});
+    dev->host.pipelines.push_back({p.code,pass,p.blend,out});
     return out;
 }
 
@@ -223,15 +146,15 @@ void hostFreeImage(Device* dev,HostTarget& t){
 }
 
 // The world pass's attachments; false when they are not a single-sample colour + depth pair the host knows.
-bool hostWorld(const OpenPass& pass,HostWorld& out){
+bool hostWorld(Device* dev,const OpenPass& pass,HostWorld& out){
     std::lock_guard<std::mutex> g(objectLock);
-    auto si=passShapes.find(pass.rp);auto fi=framebuffers.find(pass.fb);
-    if(si==passShapes.end()||fi==framebuffers.end()||si->second.colors.empty()||si->second.depth<0)return false;
+    auto si=dev->passShapes.find(pass.rp);auto fi=dev->framebuffers.find(pass.fb);
+    if(si==dev->passShapes.end()||fi==dev->framebuffers.end()||si->second.colors.empty()||si->second.depth<0)return false;
     const PassShape& shape=si->second;const FramebufferInfo& fb=fi->second;
     const uint32_t c=shape.colors[0].attachment,z=uint32_t(shape.depth);
     if(c>=fb.views.size()||z>=fb.views.size()||c>=shape.attachments.size()||z>=shape.attachments.size())return false;
-    auto cv=views.find(fb.views[c]);auto zv=views.find(fb.views[z]);
-    if(cv==views.end()||zv==views.end())return false;
+    auto cv=dev->views.find(fb.views[c]);auto zv=dev->views.find(fb.views[z]);
+    if(cv==dev->views.end()||zv==dev->views.end())return false;
     const auto& colorDesc=shape.attachments[c];const auto& depthDesc=shape.attachments[z];
     if(colorDesc.samples!=VK_SAMPLE_COUNT_1_BIT||depthDesc.samples!=VK_SAMPLE_COUNT_1_BIT)return false;
     out.key={fb.views[c],fb.views[z],zv->second.image,fb.width,fb.height};
@@ -243,9 +166,9 @@ bool hostWorld(const OpenPass& pass,HostWorld& out){
 // The frame over one world framebuffer, made on first use. Under hostLock; null when it cannot be made.
 HostFrame* hostFrame(Device* dev,const HostWorld& world){
     if(!hostInit(dev))return nullptr;
-    auto f=host.frames.find(world.key);
-    if(f!=host.frames.end())return f->second.ok?&f->second:nullptr;
-    HostFrame& r=host.frames[world.key];
+    auto f=dev->host.frames.find(world.key);
+    if(f!=dev->host.frames.end())return f->second.ok?&f->second:nullptr;
+    HostFrame& r=dev->host.frames[world.key];
     r.world=world;
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image=world.key.depthImage;vc.viewType=VK_IMAGE_VIEW_TYPE_2D;vc.format=world.depthFormat;vc.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
@@ -279,18 +202,18 @@ VkFramebuffer hostFramebuffer(Device* dev,HostFrame& f,VkRenderPass pass,std::in
 // A descriptor set of the frame with these textures and the Regs buffer, made on first use. Under hostLock.
 VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures]){
     for(const auto& e:f.sets)if(std::equal(t,t+HostTextures,e.t))return e.set;
-    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=host.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&host.setLayout;
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=dev->host.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&dev->host.setLayout;
     VkDescriptorSet set=VK_NULL_HANDLE;
     if(dev->AllocateDescriptorSets(dev->handle,&ai,&set)!=VK_SUCCESS){logf("EFFECTHOST descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
     VkDescriptorImageInfo ii[HostTextures];VkWriteDescriptorSet w[HostTextures+1];uint32_t n=0;
     for(uint32_t i=0;i<HostTextures;++i){
         if(!t[i].view)continue;   // a binding the shader does not use may stay unwritten
-        ii[n]={t[i].linear?host.linear:host.nearest,t[i].view,t[i].layout};
+        ii[n]={t[i].linear?dev->host.linear:dev->host.nearest,t[i].view,t[i].layout};
         w[n]=VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet=set;w[n].dstBinding=i;w[n].descriptorCount=1;w[n].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;w[n].pImageInfo=&ii[n];
         ++n;
     }
-    const VkDescriptorBufferInfo regs{host.regs,0,RegsBytes};
+    const VkDescriptorBufferInfo regs{dev->host.regs,0,RegsBytes};
     w[n]=VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     w[n].dstSet=set;w[n].dstBinding=RegsBinding;w[n].descriptorCount=1;w[n].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;w[n].pBufferInfo=&regs;
     dev->UpdateDescriptorSets(dev->handle,n+1,w,0,nullptr);
@@ -301,7 +224,7 @@ VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostText
 
 // ---- timing ----
 void hostHarvest(Device* dev,unsigned slot){
-    auto& t=host.timer;
+    auto& t=dev->host.timer;
     if(!t.pool||!t.written[slot]||!t.used[slot])return;
     uint64_t q[HostTimer::Stages*2][2]={};
     const VkResult r=dev->GetQueryPoolResults(dev->handle,t.pool,slot*HostTimer::Stages*2,t.used[slot]*2,sizeof q,q,sizeof q[0],
@@ -316,8 +239,8 @@ void hostHarvest(Device* dev,unsigned slot){
     }
     t.used[slot]=0;t.written[slot]=false;
 }
-void hostLogTiming(const char* when){
-    auto& t=host.timer;
+void hostLogTiming(Device* dev,const char* when){
+    auto& t=dev->host.timer;
     if(t.totals.empty())return;
     std::string line;char item[96];
     for(const auto& e:t.totals){snprintf(item,sizeof item,"%s%s %.3f",line.empty()?"":", ",e.name,e.ms/double(e.n));line+=item;}
@@ -326,18 +249,18 @@ void hostLogTiming(const char* when){
 }
 // Starts a world pass's passes: reads the slot's last results and resets its queries. Under hostLock.
 void hostBeginFrame(Device* dev,VkCommandBuffer cb){
-    auto& t=host.timer;
+    auto& t=dev->host.timer;
     t.open=false;
     if(!t.pool)return;
     t.slot=(t.slot+1)%HostTimer::Slots;
     hostHarvest(dev,t.slot);
     dev->CmdResetQueryPool(cb,t.pool,t.slot*HostTimer::Stages*2,HostTimer::Stages*2);
     t.used[t.slot]=0;t.written[t.slot]=true;t.open=true;
-    if(++t.frames>=HostTimer::LogFrames)hostLogTiming("periodic");
+    if(++t.frames>=HostTimer::LogFrames)hostLogTiming(dev,"periodic");
 }
 // Returns the stage's query index, or -1 when timing is off or the slot is full. Under hostLock.
 int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name){
-    auto& t=host.timer;
+    auto& t=dev->host.timer;
     if(!t.open||t.used[t.slot]>=HostTimer::Stages)return -1;
     const unsigned i=t.used[t.slot]++;
     t.names[t.slot][i]=name;
@@ -346,7 +269,7 @@ int hostStageBegin(Device* dev,VkCommandBuffer cb,const char* name){
     return int(q);
 }
 void hostStageEnd(Device* dev,VkCommandBuffer cb,int q){
-    if(q>=0)dev->CmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,host.timer.pool,uint32_t(q)+1);
+    if(q>=0)dev->CmdWriteTimestamp(cb,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,dev->host.timer.pool,uint32_t(q)+1);
 }
 // Times work the host does not draw itself (the mask replay).
 struct HostStage {
@@ -354,13 +277,6 @@ struct HostStage {
     HostStage(Device* d,VkCommandBuffer c,const char* name):dev(d),cb(c){std::lock_guard<std::mutex> g(hostLock);q=hostStageBegin(d,c,name);}
     ~HostStage(){hostStageEnd(dev,cb,q);}
 };
-// At device destruction (the client has waited for the GPU): the last results and the totals.
-void hostDeviceGone(Device* dev){
-    std::lock_guard<std::mutex> g(hostLock);
-    for(unsigned s=0;s<HostTimer::Slots;++s)hostHarvest(dev,s);
-    hostLogTiming("device destroyed");
-}
-
 // ---- recording ----
 // The world depth moves to DEPTH_STENCIL_READ_ONLY for the passes that sample it, and back.
 void hostDepthBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,bool toRead){
@@ -400,7 +316,7 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
         // Earlier passes' reads finish before the rows change; the new rows are visible to this pass.
         VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
         dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
-        dev->CmdUpdateBuffer(cb,host.regs,0,VkDeviceSize(std::min(p.rowCount,NorthlightEffectRegisters::Rows))*16,p.rows);
+        dev->CmdUpdateBuffer(cb,dev->host.regs,0,VkDeviceSize(std::min(p.rowCount,NorthlightEffectRegisters::Rows))*16,p.rows);
         VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_UNIFORM_READ_BIT};
         dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,1,&after,0,nullptr,0,nullptr);
     }
@@ -417,7 +333,7 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
     bi.renderPass=rp;bi.framebuffer=fb;bi.renderArea=world?w.area:VkRect2D{{0,0},{tw,th}};
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);
-    dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,host.layout,0,1,&set,0,nullptr);
+    dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,dev->host.layout,0,1,&set,0,nullptr);
     const VkViewport viewport{float(view.offset.x),float(view.offset.y),float(view.extent.width),float(view.extent.height),0.f,1.f};
     dev->CmdSetViewport(cb,0,1,&viewport);
     dev->CmdSetScissor(cb,0,1,&scissor);
@@ -454,7 +370,7 @@ const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f){
 void hostFreeFrame(Device* dev,HostFrame& f){
     std::vector<VkDescriptorSet> sets;
     for(const auto& s:f.sets)if(s.set)sets.push_back(s.set);
-    if(!sets.empty())dev->FreeDescriptorSets(dev->handle,host.pool,uint32_t(sets.size()),sets.data());
+    if(!sets.empty())dev->FreeDescriptorSets(dev->handle,dev->host.pool,uint32_t(sets.size()),sets.data());
     for(const auto& e:f.framebuffers)if(e.fb)dev->DestroyFramebuffer(dev->handle,e.fb,nullptr);
     for(auto& t:f.targets)hostFreeImage(dev,t.second);
     if(f.depth)dev->DestroyImageView(dev->handle,f.depth,nullptr);
@@ -464,26 +380,53 @@ void hostFreeFrame(Device* dev,HostFrame& f){
 unsigned hostForget(Device* dev,VkImageView view,VkImage image){
     std::lock_guard<std::mutex> g(hostLock);
     unsigned freed=0;
-    for(auto i=host.frames.begin();i!=host.frames.end();){
+    for(auto i=dev->host.frames.begin();i!=dev->host.frames.end();){
         const HostKey& k=i->first;
-        if((view&&(k.color==view||k.depth==view))||(image&&k.depthImage==image)){hostFreeFrame(dev,i->second);i=host.frames.erase(i);++freed;}
+        if((view&&(k.color==view||k.depth==view))||(image&&k.depthImage==image)){hostFreeFrame(dev,i->second);i=dev->host.frames.erase(i);++freed;}
         else ++i;
     }
     return freed;
 }
 
 // CreateDevice: the smallest timestamp width of the client's queue families (0: no timing) and the tick length.
-void hostTimestamps(uint32_t bits,float period){
+void hostTimestamps(Device* dev,uint32_t bits,float period){
     std::lock_guard<std::mutex> g(hostLock);
-    host.timestampBits=bits;host.timestampPeriod=period;
+    dev->host.timestampBits=bits;dev->host.timestampPeriod=period;
 }
 
 // The frame over a world pass, with its timing started; null when the host cannot run passes on it.
 HostFrame* hostOpen(Device* dev,VkCommandBuffer cb,const OpenPass& pass){
     HostWorld world;
-    if(!hostWorld(pass,world))return nullptr;
+    if(!hostWorld(dev,pass,world))return nullptr;
     std::lock_guard<std::mutex> g(hostLock);
     HostFrame* f=hostFrame(dev,world);
     if(f)hostBeginFrame(dev,cb);
     return f;
+}
+
+void freeShot(Device* dev);
+
+void hostDeviceGone(Device* dev){
+    auto& host=dev->host;
+    const VkDevice device=dev->handle;
+    for(unsigned slot=0;slot<HostTimer::Slots;++slot)hostHarvest(dev,slot);
+    hostLogTiming(dev,"device destroyed");
+    for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
+    for(const auto& entry:host.pipelines)dev->DestroyPipeline(device,entry.pipeline,nullptr);
+    for(const auto& entry:dev->maskVariants)dev->DestroyPipeline(device,entry.second.pipeline,nullptr);
+    for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
+    for(const auto& entry:dev->maskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
+    for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
+    for(const auto& entry:host.modules)dev->DestroyShaderModule(device,entry.second,nullptr);
+    dev->DestroyShaderModule(device,host.vertex,nullptr);
+    dev->DestroyShaderModule(device,dev->maskWaterModule,nullptr);
+    dev->DestroyQueryPool(device,host.timer.pool,nullptr);
+    dev->DestroyDescriptorPool(device,host.pool,nullptr);
+    dev->DestroyPipelineLayout(device,host.layout,nullptr);
+    dev->DestroyDescriptorSetLayout(device,host.setLayout,nullptr);
+    dev->DestroySampler(device,host.nearest,nullptr);
+    dev->DestroySampler(device,host.linear,nullptr);
+    dev->DestroyBuffer(device,host.regs,nullptr);
+    dev->FreeMemory(device,host.regsMemory,nullptr);
+    freeShot(dev);
 }

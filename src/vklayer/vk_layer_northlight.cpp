@@ -114,7 +114,7 @@ struct Instance {
 #define NL_DEVICE_FUNCS(X) \
     X(DestroyDevice) X(GetDeviceQueue) X(GetDeviceQueue2) X(CreateSwapchainKHR) \
     X(CreateShaderModule) X(CreateGraphicsPipelines) X(CreatePipelineLayout) X(CreateDescriptorSetLayout) \
-    X(CreateRenderPass) X(CreateRenderPass2) X(CreateRenderPass2KHR) X(CreateFramebuffer) X(CreateImage) \
+    X(CreateRenderPass) X(DestroyRenderPass) X(CreateRenderPass2) X(CreateRenderPass2KHR) X(CreateFramebuffer) X(CreateImage) \
     X(AllocateMemory) X(FreeMemory) X(MapMemory) X(UnmapMemory) X(CreateBuffer) X(BindBufferMemory) X(UpdateDescriptorSets) \
     X(BeginCommandBuffer) X(CmdBeginRenderPass) X(CmdBeginRenderPass2) X(CmdBeginRenderPass2KHR) \
     X(CmdEndRenderPass) X(CmdEndRenderPass2) X(CmdEndRenderPass2KHR) X(CmdNextSubpass) \
@@ -132,7 +132,10 @@ struct Instance {
 
 // Functions the layer calls for its own passes but does not intercept.
 #define NL_DEVICE_EXTRA(X) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
+    X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyPipelineLayout) X(DestroyShaderModule) X(DestroyQueryPool) X(DestroyBuffer) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(CmdWriteTimestamp) X(GetQueryPoolResults)
+
+#include "vklayer_device_state.inl"
 
 struct Device {
     VkDevice handle=VK_NULL_HANDLE;
@@ -142,8 +145,39 @@ struct Device {
     NL_DEVICE_EXTRA(NL_MEMBER)
 #undef NL_MEMBER
     VkPhysicalDeviceMemoryProperties memory{};
+    HostState host;
+    AoShot aoShot;
+    LiveProjection liveProjection;
+    LiveFog liveFog;
+    FrameStats frameStats;
+    std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
+    std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
+    std::unordered_set<VkPipeline> fogSources;  // depth-writing model pipelines
+    std::unordered_map<VkShaderModule,std::string> modules;
+    std::unordered_map<VkPipeline,std::string> pipelines;
+    std::unordered_map<VkRenderPass,std::string> renderPasses;
+    std::unordered_map<VkDeviceMemory,Memory> memories;
+    std::unordered_map<VkBuffer,Buffer> buffers;
+    std::unordered_map<VkDescriptorSet,std::vector<SetBinding>> sets;
+    std::unordered_map<VkRenderPass,PassShape> passShapes;
+    std::unordered_map<VkRenderPass,VkRenderPass> markerPasses;
+    std::unordered_map<VkImageView,ViewInfo> views;
+    std::unordered_map<VkFramebuffer,FramebufferInfo> framebuffers;
+    std::unordered_map<VkCommandBuffer,Recording> recordings;
+    std::unordered_map<VkCommandBuffer,OpenPass> openPasses;
+    nlvk::FrameState frameState;
+    std::atomic<VkDescriptorSet> lastSet3{VK_NULL_HANDLE};
+    std::atomic<uint32_t> recentInstances[16]{};
+    std::atomic<uint32_t> recentInstanceAt{0};
+    std::atomic<uint32_t> recentModelInstances[16]{};
+    std::atomic<uint32_t> recentModelAt{0};
+    std::unordered_map<VkCommandBuffer,std::unique_ptr<ReplayList>> replayLists;
+    std::unordered_map<VkPipeline,MaskVariant> maskVariants;
+    std::unordered_map<int,VkRenderPass> maskPasses;
+    VkShaderModule maskWaterModule=VK_NULL_HANDLE;
 };
 
+std::atomic<uint64_t> deviceEpoch{1};  // invalidate worker-thread replay pointers on device teardown
 std::mutex dispatchLock;
 std::unordered_map<void*,Instance*> instances;
 std::unordered_map<void*,Device*> devices;
@@ -152,38 +186,13 @@ Instance* instanceOf(const void* h){std::lock_guard<std::mutex> g(dispatchLock);
 Device* deviceOf(const void* h){std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(h));return i==devices.end()?nullptr:i->second;}
 
 // ---- tracked objects ------------------------------------------------------------------------------
-struct ShaderLabel {std::string label;};
-struct Memory {void* mapped=nullptr;VkDeviceSize mapOffset=0,size=0,allocation=0;uint32_t type=0;VkMemoryPropertyFlags flags=0;};
-struct Buffer {VkDeviceMemory memory=VK_NULL_HANDLE;VkDeviceSize memoryOffset=0,size=0;VkBufferUsageFlags usage=0;};
-struct SetBinding {uint32_t binding;VkDescriptorType type;VkBuffer buffer;VkDeviceSize offset,range;};
 
 std::mutex objectLock;
 std::unordered_map<uint64_t,std::string> spirvLabels;      // FNV of SPIR-V bytes -> manifest label
 std::unordered_map<uint64_t,nlvk::DrawClass> spirvClasses; // FNV of SPIR-V bytes -> class of its record's names
-struct ModuleClass {nlvk::DrawClass value=nlvk::DrawClass::Unknown;bool listed=false;};
-std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
 std::shared_mutex classLock;                                   // guards pipelineClasses (read at every bind)
-std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
-// Model pipelines that write depth: their draws carry the world's fog (blended ones may carry black or grey
-// fog colours, the sky dome a flat ramp). Under classLock.
-std::unordered_set<VkPipeline> fogSources;
 bool manifestLoaded=false;
-std::unordered_map<VkShaderModule,std::string> modules;
-std::unordered_map<VkPipeline,std::string> pipelines;
-std::unordered_map<VkRenderPass,std::string> renderPasses;
-std::unordered_map<VkDeviceMemory,Memory> memories;
-std::unordered_map<VkBuffer,Buffer> buffers;
-std::unordered_map<VkDescriptorSet,std::vector<SetBinding>> sets;
 std::atomic<unsigned long long> descriptorWrites{0};
-
-// Render passes the app creates, kept so a compatible LOAD/STORE pass can be made over the same framebuffer.
-struct PassShape {std::vector<VkAttachmentDescription> attachments;std::vector<VkAttachmentReference> colors;int depth=-1;bool simple=false;};
-std::unordered_map<VkRenderPass,PassShape> passShapes;
-std::unordered_map<VkRenderPass,VkRenderPass> markerPasses;
-struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;};
-std::unordered_map<VkImageView,ViewInfo> views;
-struct FramebufferInfo {std::vector<VkImageView> views;uint32_t width,height;};
-std::unordered_map<VkFramebuffer,FramebufferInfo> framebuffers;
 
 std::wstring envW(const wchar_t* name){
     wchar_t v[MAX_PATH*2]={};
@@ -244,9 +253,9 @@ void loadManifest(){
     logf("MANIFEST %ls records=%u spirvFilesHashed=%u",dir.c_str(),records,read);
 }
 
-std::string moduleLabel(VkShaderModule m){
-    auto i=modules.find(m);
-    return i==modules.end()?fmt("module=%llx",hid(m)):i->second;
+std::string moduleLabel(Device* dev,VkShaderModule m){
+    auto i=dev->modules.find(m);
+    return i==dev->modules.end()?fmt("module=%llx",hid(m)):i->second;
 }
 
 // A D3D-style camera projection, row-major (see the live camera projection section and vklayer_logic.h).
@@ -260,19 +269,14 @@ std::atomic<int> capturing{0};
 std::atomic<unsigned long long> presents{0};
 unsigned long long captureStart=0,captureAt=0;
 std::mutex captureLock;
-// A constants read is resolved when the command buffer is submitted: the backend may fill its uniform
-// slices after recording the bind, so a read at record time can see an unwritten slice.
-struct PendingRead {const float* ptr;bool full;int kind=0;const float* rows=nullptr;size_t rowCount=0;};
-// kind 1: `rows` is set 3 binding 1 (vertex: BonePalette, pixel: ShadowRegisters), vec4 rows.   // kind 0: Regs slice, 1: PerDrawData record
-struct Recording {std::vector<std::string> lines;std::vector<PendingRead> reads;std::vector<VkCommandBuffer> secondaries;VkDescriptorSet set3=VK_NULL_HANDLE;};
 const char ReadMarker='\x01';
-std::unordered_map<VkCommandBuffer,Recording> recordings;
 
 void record(VkCommandBuffer cb,std::string line,const std::vector<PendingRead>& reads={}){
     if(!capturing.load(std::memory_order_relaxed))return;
+    Device* dev=deviceOf(cb);
     std::lock_guard<std::mutex> g(captureLock);
-    auto i=recordings.find(cb);
-    if(i==recordings.end())return;
+    auto i=dev->recordings.find(cb);
+    if(i==dev->recordings.end())return;
     i->second.lines.push_back(std::move(line));
     i->second.reads.insert(i->second.reads.end(),reads.begin(),reads.end());
 }
@@ -330,11 +334,11 @@ std::string formatConstants(const PendingRead& r){
 }
 
 // Constants each draw binds: the stock backend's uniform block is { vec4 p[16]; vec4 misc; vec4 v[N]; }.
-std::string constants(const SetBinding& b,uint32_t dynamicOffset,std::vector<PendingRead>& reads){
-    auto bi=buffers.find(b.buffer);
-    if(bi==buffers.end())return "buffer=untracked";
-    auto mi=memories.find(bi->second.memory);
-    if(mi==memories.end()||!mi->second.mapped)return fmt("buffer=%llx unmapped",hid(b.buffer));
+std::string constants(Device* dev,const SetBinding& b,uint32_t dynamicOffset,std::vector<PendingRead>& reads){
+    auto bi=dev->buffers.find(b.buffer);
+    if(bi==dev->buffers.end())return "buffer=untracked";
+    auto mi=dev->memories.find(bi->second.memory);
+    if(mi==dev->memories.end()||!mi->second.mapped)return fmt("buffer=%llx unmapped",hid(b.buffer));
     const VkDeviceSize at=bi->second.memoryOffset+b.offset+dynamicOffset;
     const bool full=b.range==VK_WHOLE_SIZE||b.range>=272+128;
     const VkDeviceSize need=full?272+128:272;
@@ -379,7 +383,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance,const VkAllocatio
 }
 
 // ---- device ---------------------------------------------------------------------------------------
-void hostTimestamps(uint32_t bits,float period);   // the effect host (effect_host.inl)
+void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect host (effect_host.inl)
 void hostDeviceGone(Device* dev);
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDeviceCreateInfo* info,const VkAllocationCallbacks* alloc,VkDevice* out){
@@ -416,7 +420,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
         timestampBits=std::min(timestampBits,f<families?family[f].timestampValidBits:0u);
         logf("  queue family=%u count=%u timestamp bits=%u",f,info->pQueueCreateInfos[i].queueCount,f<families?family[f].timestampValidBits:0u);
     }
-    hostTimestamps(timestampBits,p.limits.timestampPeriod);
+    hostTimestamps(dev,timestampBits,p.limits.timestampPeriod);
     for(uint32_t i=0;i<info->enabledExtensionCount;++i)logf("  device ext %s",info->ppEnabledExtensionNames[i]);
     for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s;s=s->pNext)logf("  device pNext sType=%d",int(s->sType));
     for(uint32_t i=0;i<dev->memory.memoryTypeCount;++i)
@@ -429,7 +433,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){hostDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);hostDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -453,14 +457,15 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device,const VkSwapch
 void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls);   // mask replay
 std::string dynamicText(const VkPipelineDynamicStateCreateInfo* d);
 VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShaderModuleCreateInfo* info,const VkAllocationCallbacks* alloc,VkShaderModule* out){
-    const VkResult r=deviceOf(device)->CreateShaderModule(device,info,alloc,out);
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->CreateShaderModule(device,info,alloc,out);
     if(r==VK_SUCCESS){
         const uint64_t h=fnv(info->pCode,info->codeSize);
         std::lock_guard<std::mutex> g(objectLock);
         auto i=spirvLabels.find(h);
-        modules[*out]=i!=spirvLabels.end()?i->second:fmt("unmatched:%016llx/%zu",(unsigned long long)h,info->codeSize);
+        dev->modules[*out]=i!=spirvLabels.end()?i->second:fmt("unmatched:%016llx/%zu",(unsigned long long)h,info->codeSize);
         auto c=spirvClasses.find(h);
-        moduleClasses[*out]=c!=spirvClasses.end()?ModuleClass{c->second,true}:ModuleClass{};
+        dev->moduleClasses[*out]=c!=spirvClasses.end()?ModuleClass{c->second,true}:ModuleClass{};
     }
     return r;
 }
@@ -477,20 +482,20 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         if(!out[i])continue;
         const auto& c=infos[i];
         std::string label;
-        for(uint32_t s=0;s<c.stageCount;++s)label+=(s?" | ":"")+moduleLabel(c.pStages[s].module);
-        pipelines[out[i]]=label;
+        for(uint32_t s=0;s<c.stageCount;++s)label+=(s?" | ":"")+moduleLabel(dev,c.pStages[s].module);
+        dev->pipelines[out[i]]=label;
         ModuleClass vertex,pixel;
         for(uint32_t s=0;s<c.stageCount;++s){
-            auto m=moduleClasses.find(c.pStages[s].module);
-            if(m==moduleClasses.end())continue;
+            auto m=dev->moduleClasses.find(c.pStages[s].module);
+            if(m==dev->moduleClasses.end())continue;
             if(c.pStages[s].stage==VK_SHADER_STAGE_VERTEX_BIT)vertex=m->second;
             if(c.pStages[s].stage==VK_SHADER_STAGE_FRAGMENT_BIT)pixel=m->second;
         }
         const nlvk::DrawClass cls=nlvk::pipelineClass(vertex.value,vertex.listed,pixel.value,pixel.listed);
         classes[i]=cls;
-        {std::unique_lock<std::shared_mutex> w(classLock);pipelineClasses[out[i]]=cls;
+        {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
          if(cls==nlvk::DrawClass::Model&&c.pDepthStencilState&&c.pDepthStencilState->depthTestEnable&&c.pDepthStencilState->depthWriteEnable)
-             fogSources.insert(out[i]);}
+             dev->fogSources.insert(out[i]);}
         label+=" class=";label+=nlvk::drawClassName(cls);
         const auto* ds=c.pDepthStencilState;
         const auto* cb=c.pColorBlendState;
@@ -532,7 +537,8 @@ std::string attachmentText(VkFormat format,VkSampleCountFlagBits samples,VkAttac
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPassCreateInfo* info,const VkAllocationCallbacks* alloc,VkRenderPass* out){
-    const VkResult r=deviceOf(device)->CreateRenderPass(device,info,alloc,out);
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->CreateRenderPass(device,info,alloc,out);
     std::string s;
     for(uint32_t i=0;i<info->attachmentCount;++i){const auto& a=info->pAttachments[i];s+=attachmentText(a.format,a.samples,a.loadOp,a.storeOp,a.initialLayout,a.finalLayout);}
     s+=fmt(" subpasses=%u",info->subpassCount);
@@ -541,7 +547,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPa
                info->pSubpasses[i].pResolveAttachments?1:0);
     {
         std::lock_guard<std::mutex> g(objectLock);
-        renderPasses[*out]=s;
+        dev->renderPasses[*out]=s;
         PassShape shape;
         shape.attachments.assign(info->pAttachments,info->pAttachments+info->attachmentCount);
         if(info->subpassCount==1){
@@ -550,18 +556,34 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPa
             shape.depth=sp.pDepthStencilAttachment?int(sp.pDepthStencilAttachment->attachment):-1;
             shape.simple=!sp.inputAttachmentCount&&!sp.pResolveAttachments&&!sp.preserveAttachmentCount;
         }
-        passShapes[*out]=std::move(shape);
+        dev->passShapes[*out]=std::move(shape);
     }
     logf("RENDER_PASS %llx%s",hid(*out),s.c_str());
     return r;
 }
 
+VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device,VkRenderPass pass,const VkAllocationCallbacks* alloc){
+    Device* dev=deviceOf(device);
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        dev->passShapes.erase(pass);
+        dev->renderPasses.erase(pass);
+        auto marker=dev->markerPasses.find(pass);
+        if(marker!=dev->markerPasses.end()){
+            dev->DestroyRenderPass(device,marker->second,nullptr);
+            dev->markerPasses.erase(marker);
+        }
+    }
+    dev->DestroyRenderPass(device,pass,alloc);
+}
+
 VkResult renderPass2(PFN_vkCreateRenderPass2 next,VkDevice device,const VkRenderPassCreateInfo2* info,const VkAllocationCallbacks* alloc,VkRenderPass* out){
+    Device* dev=deviceOf(device);
     const VkResult r=next(device,info,alloc,out);
     std::string s;
     for(uint32_t i=0;i<info->attachmentCount;++i){const auto& a=info->pAttachments[i];s+=attachmentText(a.format,a.samples,a.loadOp,a.storeOp,a.initialLayout,a.finalLayout);}
     s+=fmt(" subpasses=%u",info->subpassCount);
-    {std::lock_guard<std::mutex> g(objectLock);renderPasses[*out]=s;}
+    {std::lock_guard<std::mutex> g(objectLock);dev->renderPasses[*out]=s;}
     logf("RENDER_PASS2 %llx%s",hid(*out),s.c_str());
     return r;
 }
@@ -569,10 +591,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice d,const VkRenderPassCr
 VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2KHR(VkDevice d,const VkRenderPassCreateInfo2* i,const VkAllocationCallbacks* a,VkRenderPass* o){return renderPass2(deviceOf(d)->CreateRenderPass2KHR,d,i,a,o);}
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,const VkFramebufferCreateInfo* info,const VkAllocationCallbacks* alloc,VkFramebuffer* out){
-    const VkResult r=deviceOf(device)->CreateFramebuffer(device,info,alloc,out);
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->CreateFramebuffer(device,info,alloc,out);
     if(r==VK_SUCCESS&&info->pAttachments){
         std::lock_guard<std::mutex> g(objectLock);
-        framebuffers[*out]=FramebufferInfo{std::vector<VkImageView>(info->pAttachments,info->pAttachments+info->attachmentCount),info->width,info->height};
+        dev->framebuffers[*out]=FramebufferInfo{std::vector<VkImageView>(info->pAttachments,info->pAttachments+info->attachmentCount),info->width,info->height};
     }
     std::string s;
     for(uint32_t i=0;i<info->attachmentCount;++i)s+=fmt(" %llx",hid(info->pAttachments?info->pAttachments[i]:VK_NULL_HANDLE));
@@ -589,8 +612,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device,const VkImageViewCreateInfo* info,const VkAllocationCallbacks* alloc,VkImageView* out){
-    const VkResult r=deviceOf(device)->CreateImageView(device,info,alloc,out);
-    if(r==VK_SUCCESS){std::lock_guard<std::mutex> g(objectLock);views[*out]=ViewInfo{info->image,info->format,info->subresourceRange.aspectMask};}
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->CreateImageView(device,info,alloc,out);
+    if(r==VK_SUCCESS){std::lock_guard<std::mutex> g(objectLock);dev->views[*out]=ViewInfo{info->image,info->format,info->subresourceRange.aspectMask};}
     return r;
 }
 
@@ -600,17 +624,18 @@ VKAPI_ATTR VkResult VKAPI_CALL AllocateMemory(VkDevice device,const VkMemoryAllo
     const VkResult r=dev->AllocateMemory(device,info,alloc,out);
     if(r==VK_SUCCESS){
         std::lock_guard<std::mutex> g(objectLock);
-        Memory& m=memories[*out];
+        Memory& m=dev->memories[*out];
         m.type=info->memoryTypeIndex;m.allocation=info->allocationSize;
         m.flags=info->memoryTypeIndex<dev->memory.memoryTypeCount?dev->memory.memoryTypes[info->memoryTypeIndex].propertyFlags:0;
     }
     return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device,VkDeviceMemory memory,VkDeviceSize offset,VkDeviceSize size,VkMemoryMapFlags flags,void** data){
-    const VkResult r=deviceOf(device)->MapMemory(device,memory,offset,size,flags,data);
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->MapMemory(device,memory,offset,size,flags,data);
     if(r==VK_SUCCESS){
         std::lock_guard<std::mutex> g(objectLock);
-        Memory& m=memories[memory];
+        Memory& m=dev->memories[memory];
         m.mapped=*data;m.mapOffset=offset;m.size=size;
         static unsigned logged=0;
         if(logged++<200)logf("MAP memory=%llx offset=%llu size=%lld type=%u flags=%x",hid(memory),(unsigned long long)offset,(long long)size,m.type,m.flags);
@@ -618,27 +643,32 @@ VKAPI_ATTR VkResult VKAPI_CALL MapMemory(VkDevice device,VkDeviceMemory memory,V
     return r;
 }
 VKAPI_ATTR void VKAPI_CALL FreeMemory(VkDevice device,VkDeviceMemory memory,const VkAllocationCallbacks* alloc){
-    {std::lock_guard<std::mutex> g(objectLock);memories.erase(memory);}
-    deviceOf(device)->FreeMemory(device,memory,alloc);
+    Device* dev=deviceOf(device);
+    {std::lock_guard<std::mutex> g(objectLock);dev->memories.erase(memory);}
+    dev->FreeMemory(device,memory,alloc);
 }
 VKAPI_ATTR void VKAPI_CALL UnmapMemory(VkDevice device,VkDeviceMemory memory){
-    {std::lock_guard<std::mutex> g(objectLock);auto i=memories.find(memory);if(i!=memories.end())i->second.mapped=nullptr;}
-    deviceOf(device)->UnmapMemory(device,memory);
+    Device* dev=deviceOf(device);
+    {std::lock_guard<std::mutex> g(objectLock);auto i=dev->memories.find(memory);if(i!=dev->memories.end())i->second.mapped=nullptr;}
+    dev->UnmapMemory(device,memory);
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device,const VkBufferCreateInfo* info,const VkAllocationCallbacks* alloc,VkBuffer* out){
-    const VkResult r=deviceOf(device)->CreateBuffer(device,info,alloc,out);
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->CreateBuffer(device,info,alloc,out);
     if(r==VK_SUCCESS){
         std::lock_guard<std::mutex> g(objectLock);
-        buffers[*out]=Buffer{VK_NULL_HANDLE,0,info->size,info->usage};
+        dev->buffers[*out]=Buffer{VK_NULL_HANDLE,0,info->size,info->usage};
         if(info->usage&VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)logf("BUFFER %llx uniform size=%llu usage=%x",hid(*out),(unsigned long long)info->size,info->usage);
     }
     return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory(VkDevice device,VkBuffer buffer,VkDeviceMemory memory,VkDeviceSize offset){
-    {std::lock_guard<std::mutex> g(objectLock);auto& b=buffers[buffer];b.memory=memory;b.memoryOffset=offset;}
-    return deviceOf(device)->BindBufferMemory(device,buffer,memory,offset);
+    Device* dev=deviceOf(device);
+    {std::lock_guard<std::mutex> g(objectLock);auto& b=dev->buffers[buffer];b.memory=memory;b.memoryOffset=offset;}
+    return dev->BindBufferMemory(device,buffer,memory,offset);
 }
 VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCount,const VkWriteDescriptorSet* writes,uint32_t copyCount,const VkCopyDescriptorSet* copies){
+    Device* dev=deviceOf(device);
     descriptorWrites.fetch_add(writeCount,std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> g(objectLock);
@@ -646,7 +676,7 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
             const auto& w=writes[i];
             if(w.descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER&&w.descriptorType!=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC&&
                w.descriptorType!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER&&w.descriptorType!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)continue;
-            auto& list=sets[w.dstSet];
+            auto& list=dev->sets[w.dstSet];
             for(uint32_t k=0;k<w.descriptorCount;++k){
                 const SetBinding b{w.dstBinding+k,w.descriptorType,w.pBufferInfo[k].buffer,w.pBufferInfo[k].offset,w.pBufferInfo[k].range};
                 bool replaced=false;
@@ -655,7 +685,7 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
             }
         }
     }
-    deviceOf(device)->UpdateDescriptorSets(device,writeCount,writes,copyCount,copies);
+    dev->UpdateDescriptorSets(device,writeCount,writes,copyCount,copies);
 }
 
 // ---- marker pass -----------------------------------------------------------------------------------
@@ -665,23 +695,20 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
 bool markerEnabled=true;
 int markerMode=3;   // 0: none, 1: magenta square, 2: world depth inset, 3: contact AO (default), 4: world grid
 std::atomic<unsigned long long> markers{0};
-struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;VkRect2D area{};unsigned executes=0;
-                std::vector<VkCommandBuffer> secondaries;};
 std::mutex passLock;
-std::unordered_map<VkCommandBuffer,OpenPass> openPasses;
+std::mutex aoLock;   // guards the live settings and screenshot requests
 nlvk::AoSettings aoSettings;     // ao.ini (see the contact AO section)
 std::mutex frameLock;            // guards frameState (see the frame state section)
-nlvk::FrameState frameState;
 
 #include "effect_host.inl"       // the effect host (groundwork G2): targets, Regs, pipelines, freeing, timing
 
 VkRenderPass markerPass(Device* dev,VkRenderPass app){
     std::lock_guard<std::mutex> g(objectLock);
-    auto m=markerPasses.find(app);
-    if(m!=markerPasses.end())return m->second;
-    auto si=passShapes.find(app);
+    auto m=dev->markerPasses.find(app);
+    if(m!=dev->markerPasses.end())return m->second;
+    auto si=dev->passShapes.find(app);
     VkRenderPass out=VK_NULL_HANDLE;
-    if(si!=passShapes.end()&&si->second.simple&&!si->second.colors.empty()){
+    if(si!=dev->passShapes.end()&&si->second.simple&&!si->second.colors.empty()){
         PassShape shape=si->second;
         for(auto& a:shape.attachments){
             a.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;a.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
@@ -707,7 +734,7 @@ VkRenderPass markerPass(Device* dev,VkRenderPass app){
         logf("MARKER pass for rp=%llx: %llx r=%d",hid(app),hid(out),int(r));
         if(r!=VK_SUCCESS)out=VK_NULL_HANDLE;
     }else logf("MARKER rp=%llx has no simple single-subpass shape; no marker",hid(app));
-    markerPasses[app]=out;
+    dev->markerPasses[app]=out;
     return out;
 }
 
@@ -715,8 +742,10 @@ VkRenderPass markerPass(Device* dev,VkRenderPass app){
 // Mode 2: after the world pass, sample the world depth and draw it into a quarter-size inset of the
 // world colour target. Mode 4 (the G1 check): draw world-space grid lines over the whole target from the
 // same depth and the camera in the frame state. Both run through the effect host.
-// Returns false when the pass cannot run (the caller then draws the square instead).
+// Returns false when the pass cannot run.
 bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass,bool grid){
+    nlvk::AoSettings settings;
+    {std::lock_guard<std::mutex> g(aoLock);settings=aoSettings;}
     HostFrame* f=hostOpen(dev,cb,pass);
     if(!f)return false;
     const VkRect2D area=f->world.area;
@@ -725,10 +754,10 @@ bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass,bool grid
     float rows[nlvk::GridRows][4];
     if(grid){
         nlvk::FrameState state;
-        {std::lock_guard<std::mutex> g(frameLock);state=frameState;}
+        {std::lock_guard<std::mutex> g(frameLock);state=dev->frameState;}
         const float aspect=float(area.extent.width)/float(area.extent.height);
-        const Projection proj=state.projectionLive?state.projection:nlvk::fallbackProjection(aoSettings.fov,aspect,aoSettings.nearZ,aoSettings.farZ);
-        nlvk::gridRows(state,proj,aoSettings.depthMax,area.extent.width,area.extent.height,4.f,rows);
+        const Projection proj=state.projectionLive?state.projection:nlvk::fallbackProjection(settings.fov,aspect,settings.nearZ,settings.farZ);
+        nlvk::gridRows(state,proj,settings.depthMax,area.extent.width,area.extent.height,4.f,rows);
         p.name="world grid";p.code=world_grid_frag_spv;p.bytes=sizeof world_grid_frag_spv;p.viewport=area;
         p.rows=rows;p.rowCount=nlvk::GridRows;p.blend=hostBlendAlpha();
     }else{
@@ -749,28 +778,20 @@ bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass,bool grid
 // (device-local, host-visible: slow CPU reads) costs far too much. Instead the draw hooks remember the last
 // set 3 bound and the last few firstInstance values, and the injected pass reads 4 + 64 bytes per candidate.
 constexpr uint32_t ProjectionRow=19;
-std::atomic<VkDescriptorSet> lastSet3{VK_NULL_HANDLE};
-std::atomic<uint32_t> recentInstances[16];
-std::atomic<uint32_t> recentInstanceAt{0};
-void noteDraw(uint32_t firstInstance){
-    if(firstInstance)recentInstances[recentInstanceAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
+void noteDraw(Device* dev,uint32_t firstInstance){
+    if(firstInstance)dev->recentInstances[dev->recentInstanceAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
 }
-struct LiveProjection {
-    Projection value,logged;
-    unsigned long long frames=0,hits=0,misses=0;
-    bool reportedMiss=false;
-} liveProjection;
 
 // Readable bytes of a mapping: the client maps with VK_WHOLE_SIZE, so bound by the allocation.
 VkDeviceSize mappedBytes(const Memory& m){
     return nlvk::mappedBytes(m.mapOffset,m.size,m.allocation);
 }
 // Host pointer to bytes [offset, offset+need) of a buffer, or null.
-const unsigned char* bufferBytes(VkBuffer buffer,VkDeviceSize offset,VkDeviceSize need){
-    auto bi=buffers.find(buffer);
-    if(bi==buffers.end()||offset+need>bi->second.size)return nullptr;
-    auto mi=memories.find(bi->second.memory);
-    if(mi==memories.end()||!mi->second.mapped)return nullptr;
+const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset,VkDeviceSize need){
+    auto bi=dev->buffers.find(buffer);
+    if(bi==dev->buffers.end()||offset+need>bi->second.size)return nullptr;
+    auto mi=dev->memories.find(bi->second.memory);
+    if(mi==dev->memories.end()||!mi->second.mapped)return nullptr;
     const VkDeviceSize at=bi->second.memoryOffset+offset;
     if(at<mi->second.mapOffset||at+need>mi->second.mapOffset+mappedBytes(mi->second))return nullptr;
     return static_cast<const unsigned char*>(mi->second.mapped)+(at-mi->second.mapOffset);
@@ -778,25 +799,25 @@ const unsigned char* bufferBytes(VkBuffer buffer,VkDeviceSize offset,VkDeviceSiz
 
 // Called once per world pass (under frameLock). Returns the projection read this frame, or the last one read;
 // false until one has been read.
-bool updateLiveProjection(Projection& out){
-    auto& l=liveProjection;
+bool updateLiveProjection(Device* dev,Projection& out){
+    auto& l=dev->liveProjection;
     ++l.frames;
     bool found=false;
     const char* why="no set 3 bound";
-    if(const VkDescriptorSet set3=lastSet3.load()){
+    if(const VkDescriptorSet set3=dev->lastSet3.load()){
         std::lock_guard<std::mutex> g(objectLock);
-        auto si=sets.find(set3);
+        auto si=dev->sets.find(set3);
         const SetBinding* records=nullptr;const SetBinding* rows=nullptr;
-        if(si!=sets.end())for(const auto& b:si->second){if(b.binding==0)records=&b;if(b.binding==1)rows=&b;}
+        if(si!=dev->sets.end())for(const auto& b:si->second){if(b.binding==0)records=&b;if(b.binding==1)rows=&b;}
         why=records&&rows?"no candidate draw holds a projection":"set 3 bindings unknown";
-        const uint32_t newest=recentInstanceAt.load(std::memory_order_relaxed);
+        const uint32_t newest=dev->recentInstanceAt.load(std::memory_order_relaxed);
         for(uint32_t k=0;k<16&&records&&rows&&!found;++k){
-            const uint32_t instance=recentInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
+            const uint32_t instance=dev->recentInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
             if(!instance)continue;
-            const unsigned char* record=bufferBytes(records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
+            const unsigned char* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
             if(!record)continue;
             uint32_t block;std::memcpy(&block,record,4);
-            const unsigned char* row=bufferBytes(rows->buffer,rows->offset+(VkDeviceSize(block)+ProjectionRow)*16,64);
+            const unsigned char* row=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+ProjectionRow)*16,64);
             float m[16];
             if(row){std::memcpy(m,row,64);found=projectionAt(m,l.value);}
         }
@@ -821,35 +842,32 @@ bool updateLiveProjection(Projection& out){
 // shaders read vertex register r at shadowBaseOffset + 17 + r and take the fog ramp from c30; the M2 pixel
 // shaders read pixel register r at shadowBaseOffset + r and mix the fog colour from c2 (VulkanShaders/*.glsl).
 constexpr uint32_t FogRampRow=17+30,FogColourRow=2;
-std::atomic<uint32_t> recentModelInstances[16];
-std::atomic<uint32_t> recentModelAt{0};
-void noteFogDraw(uint32_t firstInstance){
-    if(firstInstance)recentModelInstances[recentModelAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
+void noteFogDraw(Device* dev,uint32_t firstInstance){
+    if(firstInstance)dev->recentModelInstances[dev->recentModelAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
 }
-struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;} liveFog;
 // Called under frameLock once per world pass. Leaves out unchanged (fog off) until a fog has been read; then the
 // last one read.
-void updateLiveFog(nlvk::Fog& out){
-    auto& l=liveFog;
+void updateLiveFog(Device* dev,nlvk::Fog& out){
+    auto& l=dev->liveFog;
     ++l.frames;
     bool found=false;
-    if(const VkDescriptorSet set3=lastSet3.load()){
+    if(const VkDescriptorSet set3=dev->lastSet3.load()){
         std::lock_guard<std::mutex> g(objectLock);
-        auto si=sets.find(set3);
+        auto si=dev->sets.find(set3);
         const SetBinding* records=nullptr;const SetBinding* rows=nullptr;
-        if(si!=sets.end())for(const auto& b:si->second){if(b.binding==0)records=&b;if(b.binding==1)rows=&b;}
-        const uint32_t newest=recentModelAt.load(std::memory_order_relaxed);
+        if(si!=dev->sets.end())for(const auto& b:si->second){if(b.binding==0)records=&b;if(b.binding==1)rows=&b;}
+        const uint32_t newest=dev->recentModelAt.load(std::memory_order_relaxed);
         // Prefer a fogged reading: a flat ramp counts only when none of the recent draws has fog.
         nlvk::Fog flat;bool sawFlat=false;
         for(uint32_t k=0;k<16&&records&&rows&&!found;++k){
-            const uint32_t instance=recentModelInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
+            const uint32_t instance=dev->recentModelInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
             if(!instance)continue;
-            const unsigned char* record=bufferBytes(records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
+            const unsigned char* record=bufferBytes(dev,records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
             if(!record)continue;
             uint32_t block;std::memcpy(&block,record,4);
             if(!block)continue;
-            const unsigned char* ramp=bufferBytes(rows->buffer,rows->offset+(VkDeviceSize(block)+FogRampRow)*16,16);
-            const unsigned char* colour=bufferBytes(rows->buffer,rows->offset+(VkDeviceSize(block)+FogColourRow)*16,16);
+            const unsigned char* ramp=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+FogRampRow)*16,16);
+            const unsigned char* colour=bufferBytes(dev,rows->buffer,rows->offset+(VkDeviceSize(block)+FogColourRow)*16,16);
             if(!ramp||!colour)continue;
             float r[4],c[4];std::memcpy(r,ramp,16);std::memcpy(c,colour,16);
             nlvk::Fog f;
@@ -872,7 +890,7 @@ void updateLiveFog(nlvk::Fog& out){
 }
 
 // ---- frame state ---------------------------------------------------------------------------------------
-// Groundwork G1 of docs/x64-vulkan-layer-migration.md: once per world pass, read the camera, view, sun, sky
+// Once per world pass, read the camera, view, sun, sky
 // colours and map from client memory (frame_state.h, over the backend-neutral readers in src/world), and the
 // projection and fog from the draw rows, into frameState. The passes after the world pass use it. Logged
 // when the read first works, when its result or the map changes, and every 3600 world passes.
@@ -896,16 +914,15 @@ void logViewDiagnostics(){
         logf("  stack[%d] %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",i,
              m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]);}
 }
-struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};} frameStats;
-void updateFrameState(){
+void updateFrameState(Device* dev){
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
     const nlvk::WorldRead r=nlvk::readWorld(next,&reject);
     std::lock_guard<std::mutex> g(frameLock);
-    next.projectionLive=updateLiveProjection(next.projection);
-    updateLiveFog(next.fog);
-    next.serial=frameState.serial+1;
-    auto& st=frameStats;
+    next.projectionLive=updateLiveProjection(dev,next.projection);
+    updateLiveFog(dev,next.fog);
+    next.serial=dev->frameState.serial+1;
+    auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
         if(next.sky)++st.sky;
@@ -930,7 +947,7 @@ void updateFrameState(){
     }
     if(next.serial%3600==0)
         logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu",next.serial,st.stack,st.basis,st.failed,st.sky);
-    frameState=next;
+    dev->frameState=next;
 }
 
 // ---- draw classes ----------------------------------------------------------------------------------
@@ -947,11 +964,11 @@ std::atomic<uint32_t> hiddenClasses{0};
 std::atomic<unsigned long long> classCalls[nlvk::DrawClassCount];
 unsigned long long lastFrameCalls[nlvk::DrawClassCount];
 
-void bindClass(VkCommandBuffer cb,VkPipeline pipeline){
+void bindClass(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     nlvk::DrawClass c=nlvk::DrawClass::Unknown;
     bool fog=false;
-    {std::shared_lock<std::shared_mutex> r(classLock);auto i=pipelineClasses.find(pipeline);if(i!=pipelineClasses.end())c=i->second;
-     fog=fogSources.count(pipeline)!=0;}
+    {std::shared_lock<std::shared_mutex> r(classLock);auto i=dev->pipelineClasses.find(pipeline);if(i!=dev->pipelineClasses.end())c=i->second;
+     fog=dev->fogSources.count(pipeline)!=0;}
     boundCb=cb;boundClass=c;boundFogSource=fog;
 }
 // Counts the draw; false when its class is hidden and the draw must be dropped.
@@ -993,28 +1010,30 @@ static_assert(nlvk::blend::Zero==VK_BLEND_FACTOR_ZERO&&nlvk::blend::One==VK_BLEN
               nlvk::blend::OneMinusSrcAlpha==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA&&nlvk::blend::Add==VK_BLEND_OP_ADD,"blend values");
 constexpr uint32_t MaskClasses=nlvk::WaterMaskClasses|nlvk::EffectMaskClasses;
 constexpr VkFormat EffectMaskFormat=VK_FORMAT_R8G8B8A8_UNORM,WaterMaskFormat=VK_FORMAT_R8_UNORM;
-struct ReplayOp {enum Kind:uint8_t {State,Pipeline,Draw} kind;VkPipeline pipeline;std::function<void(Device*,VkCommandBuffer)> run;};
-struct ReplayList {bool active=false,broken=false;std::vector<ReplayOp> ops;};
 bool replayEnabled=false;   // mode 3; set at load
 std::mutex replayLock;
-std::unordered_map<VkCommandBuffer,std::unique_ptr<ReplayList>> replayLists;   // entries are never erased
 thread_local VkCommandBuffer replayCb=VK_NULL_HANDLE;
 thread_local ReplayList* replayCached=nullptr;
+thread_local uint64_t replayEpoch=0;
 
 ReplayList* replayOf(VkCommandBuffer cb){
     if(!replayEnabled)return nullptr;
-    if(cb!=replayCb){
+    const auto epoch=deviceEpoch.load(std::memory_order_acquire);
+    if(cb!=replayCb||epoch!=replayEpoch){
+        replayEpoch=epoch;
         std::lock_guard<std::mutex> g(replayLock);
-        auto i=replayLists.find(cb);
-        replayCb=cb;replayCached=i==replayLists.end()?nullptr:i->second.get();
+        Device* dev=deviceOf(cb);
+        auto i=dev->replayLists.find(cb);
+        replayCb=cb;replayCached=i==dev->replayLists.end()?nullptr:i->second.get();
     }
     return replayCached&&replayCached->active&&!replayCached->broken?replayCached:nullptr;
 }
-void replayBegin(VkCommandBuffer cb,const VkCommandBufferBeginInfo* info){
+void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* info){
     if(!replayEnabled)return;
     std::lock_guard<std::mutex> g(replayLock);
-    auto& l=replayLists[cb];
+    auto& l=dev->replayLists[cb];
     if(!l)l=std::make_unique<ReplayList>();
+    replayCb=cb;replayCached=l.get();replayEpoch=deviceEpoch.load(std::memory_order_acquire);
     l->ops.clear();l->broken=false;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
 }
@@ -1073,11 +1092,7 @@ struct PushedWrites {
 };
 
 // Variants: original pipeline -> the pipeline that draws it into a mask (guarded by classLock).
-struct MaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;bool water=false;};
-std::unordered_map<VkPipeline,MaskVariant> maskVariants;
 std::mutex maskLock;                                      // the mask passes and the water module
-std::unordered_map<int,VkRenderPass> maskPasses;          // by depth format
-VkShaderModule maskWaterModule=VK_NULL_HANDLE;
 std::atomic<unsigned> variantsMade{0},variantsSkipped{0};
 
 std::string dynamicText(const VkPipelineDynamicStateCreateInfo* d){
@@ -1100,8 +1115,8 @@ bool replayableDynamic(VkDynamicState s){
 // The mask pass over one world depth format: 0 effect (RGBA8), 1 water (R8), both cleared and left
 // SHADER_READ_ONLY; 2 the world depth, loaded and kept in DEPTH_STENCIL_READ_ONLY_OPTIMAL. Under maskLock.
 VkRenderPass maskPassFor(Device* dev,VkFormat depthFormat){
-    auto i=maskPasses.find(int(depthFormat));
-    if(i!=maskPasses.end())return i->second;
+    auto i=dev->maskPasses.find(int(depthFormat));
+    if(i!=dev->maskPasses.end())return i->second;
     VkAttachmentDescription a[3]={};
     for(int k=0;k<2;++k){
         a[k].format=k?WaterMaskFormat:EffectMaskFormat;a[k].samples=VK_SAMPLE_COUNT_1_BIT;
@@ -1127,7 +1142,7 @@ VkRenderPass maskPassFor(Device* dev,VkFormat depthFormat){
     VkRenderPass out=VK_NULL_HANDLE;
     if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
     logf("MASKS pass for depth format %d: %llx",int(depthFormat),hid(out));
-    maskPasses[int(depthFormat)]=out;
+    dev->maskPasses[int(depthFormat)]=out;
     return out;
 }
 VkRenderPass maskPass(Device* dev,VkFormat depthFormat){std::lock_guard<std::mutex> g(maskLock);return maskPassFor(dev,depthFormat);}
@@ -1140,8 +1155,8 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
     VkFormat depthFormat=VK_FORMAT_UNDEFINED;
     {
         std::lock_guard<std::mutex> g(objectLock);
-        auto si=passShapes.find(c.renderPass);
-        if(!c.renderPass||si==passShapes.end())why="no tracked render pass";
+        auto si=dev->passShapes.find(c.renderPass);
+        if(!c.renderPass||si==dev->passShapes.end())why="no tracked render pass";
         else if(si->second.colors.size()!=1||si->second.depth<0||!si->second.simple)why="not a colour + depth pass";
         else{
             for(const auto& a:si->second.attachments)if(a.samples!=VK_SAMPLE_COUNT_1_BIT)why="multisampled";
@@ -1169,11 +1184,11 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
     if(!why){
         std::lock_guard<std::mutex> g(maskLock);
         pass=maskPassFor(dev,depthFormat);
-        if(water&&!maskWaterModule){
+        if(water&&!dev->maskWaterModule){
             VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};m.codeSize=sizeof mask_water_frag_spv;m.pCode=mask_water_frag_spv;
-            if(dev->CreateShaderModule(dev->handle,&m,nullptr,&maskWaterModule)!=VK_SUCCESS)maskWaterModule=VK_NULL_HANDLE;
+            if(dev->CreateShaderModule(dev->handle,&m,nullptr,&dev->maskWaterModule)!=VK_SUCCESS)dev->maskWaterModule=VK_NULL_HANDLE;
         }
-        waterFs=maskWaterModule;
+        waterFs=dev->maskWaterModule;
         if(!pass||(water&&!waterFs))why="mask pass or module failed";
     }
     VkPipeline variant=VK_NULL_HANDLE;
@@ -1204,7 +1219,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
     }
     variantsMade.fetch_add(1);
     std::unique_lock<std::shared_mutex> w(classLock);
-    maskVariants[original]=MaskVariant{variant,water};
+    dev->maskVariants[original]=MaskVariant{variant,water};
 }
 
 VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,const VkAllocationCallbacks* alloc){
@@ -1212,9 +1227,9 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
     VkPipeline variant=VK_NULL_HANDLE;
     {
         std::unique_lock<std::shared_mutex> w(classLock);
-        pipelineClasses.erase(pipeline);fogSources.erase(pipeline);
-        auto i=maskVariants.find(pipeline);
-        if(i!=maskVariants.end()){variant=i->second.pipeline;maskVariants.erase(i);}
+        dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);
+        auto i=dev->maskVariants.find(pipeline);
+        if(i!=dev->maskVariants.end()){variant=i->second.pipeline;dev->maskVariants.erase(i);}
     }
     if(variant)dev->DestroyPipeline(device,variant,nullptr);
     dev->DestroyPipeline(device,pipeline,alloc);
@@ -1226,7 +1241,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
     ReplayStats s;
     for(VkCommandBuffer sc:secondaries){
         ReplayList* l=nullptr;
-        {std::lock_guard<std::mutex> g(replayLock);auto i=replayLists.find(sc);if(i!=replayLists.end())l=i->second.get();}
+        {std::lock_guard<std::mutex> g(replayLock);auto i=dev->replayLists.find(sc);if(i!=dev->replayLists.end())l=i->second.get();}
         if(!l||!l->active)continue;
         if(l->broken){++s.broken;continue;}
         ++s.secondaries;
@@ -1238,8 +1253,8 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
             if(op.kind==ReplayOp::Pipeline){current=op.pipeline;looked=false;continue;}
             if(!looked){
                 std::shared_lock<std::shared_mutex> r(classLock);
-                auto i=maskVariants.find(current);
-                variant=i==maskVariants.end()?MaskVariant{}:i->second;looked=true;
+                auto i=dev->maskVariants.find(current);
+                variant=i==dev->maskVariants.end()?MaskVariant{}:i->second;looked=true;
             }
             if(!variant.pipeline){++s.missing;continue;}
             if(variant.pipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.pipeline);bound=variant.pipeline;}
@@ -1265,12 +1280,6 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 // and the composite keeps effect coverage and additive effect light from AO. aoSettings is declared with
 // the marker mode.
 constexpr VkFormat AoFormat=VK_FORMAT_R16_SFLOAT;
-std::mutex aoLock;   // guards the ao.ini reads and the snapshot
-
-// World-target snapshot for diagnostics: create shot.request beside the DLL; the world colour after the
-// AO pass (no UI) is written to shot.bmp. Screen capture of the client returns stale frames.
-struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
-               void* mapped=nullptr;VkDeviceSize size=0;uint32_t w=0,h=0;} aoShot;
 
 float envFloat(const char* name,float fallback,float lo,float hi){
     const char* v=getenv(name);if(!v||!*v)return fallback;
@@ -1295,13 +1304,13 @@ void readAoSettings(){
     }
     hiddenClasses.store(s.hideClasses);
 }
-void readAoFile(){
+void readAoFile(Device* dev){
     static ULONGLONG last=0;static FILETIME stamp{};
     const ULONGLONG now=GetTickCount64();
     if(now-last<500)return;
     last=now;
     const std::wstring request=layerDir+L"\\shot.request";
-    if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str()))aoShot.requested=true;
+    if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str()))dev->aoShot.requested=true;
     const std::wstring path=layerDir+L"\\ao.ini";
     WIN32_FILE_ATTRIBUTE_DATA a{};
     if(!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)||CompareFileTime(&a.ftLastWriteTime,&stamp)==0)return;
@@ -1325,7 +1334,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImageView(VkDevice device,VkImageView view,con
     Device* dev=deviceOf(device);
     if(view){
         if(const unsigned n=hostForget(dev,view,VK_NULL_HANDLE))logf("EFFECTHOST freed %u frame(s) with view %llx",n,hid(view));
-        std::lock_guard<std::mutex> g(objectLock);views.erase(view);
+        std::lock_guard<std::mutex> g(objectLock);dev->views.erase(view);
     }
     dev->DestroyImageView(device,view,alloc);
 }
@@ -1335,14 +1344,25 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device,VkImage image,const VkAl
     dev->DestroyImage(device,image,alloc);
 }
 VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice device,VkFramebuffer fb,const VkAllocationCallbacks* alloc){
-    if(fb){std::lock_guard<std::mutex> g(objectLock);framebuffers.erase(fb);}
-    deviceOf(device)->DestroyFramebuffer(device,fb,alloc);
+    Device* dev=deviceOf(device);
+    if(fb){std::lock_guard<std::mutex> g(objectLock);dev->framebuffers.erase(fb);}
+    dev->DestroyFramebuffer(device,fb,alloc);
+}
+
+void freeShot(Device* dev){
+    auto& shot=dev->aoShot;
+    if(shot.mapped)dev->UnmapMemory(dev->handle,shot.memory);
+    if(shot.buffer)dev->DestroyBuffer(dev->handle,shot.buffer,nullptr);
+    if(shot.memory)dev->FreeMemory(dev->handle,shot.memory,nullptr);
+    shot=AoShot{};
 }
 
 void recordShot(VkCommandBuffer cb,Device* dev,VkImage image,VkImageLayout layout,uint32_t w,uint32_t h){
-    auto& t=aoShot;
+    auto& t=dev->aoShot;
     const VkDeviceSize size=VkDeviceSize(w)*h*4;
     if(t.size!=size){
+        freeShot(dev);
+        t.requested=true;
         VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bc.size=size;bc.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         if(dev->CreateBuffer(dev->handle,&bc,nullptr,&t.buffer)!=VK_SUCCESS)return;
         VkMemoryRequirements req{};dev->GetBufferMemoryRequirements(dev->handle,t.buffer,&req);
@@ -1353,7 +1373,7 @@ void recordShot(VkCommandBuffer cb,Device* dev,VkImage image,VkImageLayout layou
         VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;mi.memoryTypeIndex=type;
         if(type==~0u||dev->AllocateMemory(dev->handle,&mi,nullptr,&t.memory)!=VK_SUCCESS||
            dev->BindBufferMemory(dev->handle,t.buffer,t.memory,0)!=VK_SUCCESS||
-           dev->MapMemory(dev->handle,t.memory,0,VK_WHOLE_SIZE,0,&t.mapped)!=VK_SUCCESS){logf("SHOT buffer failed");t.requested=false;return;}
+           dev->MapMemory(dev->handle,t.memory,0,VK_WHOLE_SIZE,0,&t.mapped)!=VK_SUCCESS){logf("SHOT buffer failed");freeShot(dev);return;}
         t.size=size;
     }
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -1373,7 +1393,7 @@ void recordShot(VkCommandBuffer cb,Device* dev,VkImage image,VkImageLayout layou
 // Called after a present: two presents after the copy was recorded, wait for the GPU and write shot.bmp.
 void dumpShot(Device* dev){
     std::lock_guard<std::mutex> g(aoLock);
-    auto& t=aoShot;
+    auto& t=dev->aoShot;
     if(!t.recorded||presents.load()<t.at+2)return;
     dev->DeviceWaitIdle(dev->handle);
     const std::wstring path=layerDir+L"\\shot.bmp";
@@ -1394,10 +1414,10 @@ void dumpShot(Device* dev){
     t.recorded=false;t.requested=false;
 }
 
-// Returns false when the pass cannot run (the caller then draws the square instead).
+// Returns false when the pass cannot run.
 bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
     HostWorld world;
-    if(!hostWorld(pass,world))return false;
+    if(!hostWorld(dev,pass,world))return false;
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);   // before hostLock: maskPass takes maskLock
     if(!maskRp)return false;
     HostFrame* f=hostOpen(dev,cb,pass);
@@ -1415,8 +1435,9 @@ bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
         if(!maskFb)return false;
     }
     nlvk::FrameState state;
-    {std::lock_guard<std::mutex> g(frameLock);state=frameState;}
-    nlvk::AoSettings s=aoSettings;
+    {std::lock_guard<std::mutex> g(frameLock);state=dev->frameState;}
+    nlvk::AoSettings s;
+    {std::lock_guard<std::mutex> g(aoLock);s=aoSettings;}
     const bool sceneCheck=s.debug==nlvk::SceneCopyView;   // the host's scene copy check: AO, then the copy put back
     if(sceneCheck)s.debug=0;
     // The live projection when it is found; otherwise near/far/fov from the settings.
@@ -1464,32 +1485,31 @@ bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
     if(!ok&&!failed.exchange(true))logf("CONTACTAO a pass could not be recorded (see EFFECTHOST lines)");
     {
         std::lock_guard<std::mutex> g(aoLock);
-        if(aoShot.requested&&!aoShot.recorded)recordShot(cb,dev,world.colorImage,world.colorLayout,w,h);
+        if(dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,world.colorImage,world.colorLayout,w,h);
     }
     hostDepthBarrier(dev,cb,world,false);
     return true;
 }
 
-void passBegun(VkCommandBuffer cb,const VkRenderPassBeginInfo* b){
+void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b){
     if(!markerEnabled)return;
     std::lock_guard<std::mutex> g(passLock);
-    openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{}};
+    dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{}};
 }
 
 // Called after the app's vkCmdEndRenderPass has been forwarded.
-void passEnded(VkCommandBuffer cb){
+void passEnded(Device* dev,VkCommandBuffer cb){
     if(!markerEnabled)return;
     OpenPass pass;
     {
         std::lock_guard<std::mutex> g(passLock);
-        auto i=openPasses.find(cb);
-        if(i==openPasses.end())return;
+        auto i=dev->openPasses.find(cb);
+        if(i==dev->openPasses.end())return;
         pass=std::move(i->second);
-        openPasses.erase(i);
+        dev->openPasses.erase(i);
     }
     if(pass.executes<4)return;   // not the world pass
-    updateFrameState();
-    Device* dev=deviceOf(cb);
+    updateFrameState(dev);
     if(markerMode==3&&contactAoPass(cb,dev,pass)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
@@ -1505,6 +1525,7 @@ void passEnded(VkCommandBuffer cb){
         record(cb,"NORTHLIGHT_DEPTH_VIEW_PASS (quarter-size inset at 48,48)");
         return;
     }
+    if(markerMode!=1||pass.area.extent.width<=48||pass.area.extent.height<=48)return;
     const VkRenderPass ours=markerPass(dev,pass.rp);
     if(!ours)return;
     VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -1513,7 +1534,7 @@ void passEnded(VkCommandBuffer cb){
     VkClearAttachment clear{VK_IMAGE_ASPECT_COLOR_BIT,0,{}};
     clear.clearValue.color.float32[0]=1.f;clear.clearValue.color.float32[1]=0.f;
     clear.clearValue.color.float32[2]=1.f;clear.clearValue.color.float32[3]=1.f;
-    VkClearRect rect{{{pass.area.offset.x+48,pass.area.offset.y+48},{160,160}},0,1};
+    VkClearRect rect{{{pass.area.offset.x+48,pass.area.offset.y+48},{std::min(160u,pass.area.extent.width-48),std::min(160u,pass.area.extent.height-48)}},0,1};
     dev->CmdClearAttachments(cb,1,&clear,1,&rect);
     dev->CmdEndRenderPass(cb);
     if(markers.fetch_add(1)==0)logf("MARKER first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
@@ -1522,42 +1543,47 @@ void passEnded(VkCommandBuffer cb){
 
 // ---- command recording ----------------------------------------------------------------------------
 VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCommandBufferBeginInfo* info){
+    Device* dev=deviceOf(cb);
     if(capturing.load(std::memory_order_relaxed)){
         std::lock_guard<std::mutex> g(captureLock);
-        Recording& rec=recordings[cb];
+        Recording& rec=dev->recordings[cb];
         rec=Recording{};
         rec.lines.push_back(fmt("begin flags=%x thread=%lu",info->flags,GetCurrentThreadId()));
     }
-    replayBegin(cb,info);
-    return deviceOf(cb)->BeginCommandBuffer(cb,info);
+    if(boundCb==cb){boundCb=VK_NULL_HANDLE;boundFogSource=false;}
+    replayBegin(dev,cb,info);
+    return dev->BeginCommandBuffer(cb,info);
 }
 
-std::string passBegin(const VkRenderPassBeginInfo* b){
+std::string passBegin(Device* dev,const VkRenderPassBeginInfo* b){
     std::string s=fmt("BEGIN_PASS rp=%llx fb=%llx area=%d,%d %ux%u clears=%u",hid(b->renderPass),hid(b->framebuffer),b->renderArea.offset.x,
                       b->renderArea.offset.y,b->renderArea.extent.width,b->renderArea.extent.height,b->clearValueCount);
     std::lock_guard<std::mutex> g(objectLock);
-    auto i=renderPasses.find(b->renderPass);
-    if(i!=renderPasses.end())s+=i->second;
+    auto i=dev->renderPasses.find(b->renderPass);
+    if(i!=dev->renderPasses.end())s+=i->second;
     return s;
 }
 VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass(VkCommandBuffer cb,const VkRenderPassBeginInfo* b,VkSubpassContents c){
-    passBegun(cb,b);
-    if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(b));
-    deviceOf(cb)->CmdBeginRenderPass(cb,b,c);
+    Device* dev=deviceOf(cb);
+    passBegun(dev,cb,b);
+    if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(dev,b));
+    dev->CmdBeginRenderPass(cb,b,c);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass2(VkCommandBuffer cb,const VkRenderPassBeginInfo* b,const VkSubpassBeginInfo* s){
-    passBegun(cb,b);
-    if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(b));
-    deviceOf(cb)->CmdBeginRenderPass2(cb,b,s);
+    Device* dev=deviceOf(cb);
+    passBegun(dev,cb,b);
+    if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(dev,b));
+    dev->CmdBeginRenderPass2(cb,b,s);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass2KHR(VkCommandBuffer cb,const VkRenderPassBeginInfo* b,const VkSubpassBeginInfo* s){
-    passBegun(cb,b);
-    if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(b));
-    deviceOf(cb)->CmdBeginRenderPass2KHR(cb,b,s);
+    Device* dev=deviceOf(cb);
+    passBegun(dev,cb,b);
+    if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(dev,b));
+    dev->CmdBeginRenderPass2KHR(cb,b,s);
 }
-VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass(VkCommandBuffer cb){record(cb,"END_PASS");deviceOf(cb)->CmdEndRenderPass(cb);passEnded(cb);}
-VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass2(VkCommandBuffer cb,const VkSubpassEndInfo* e){record(cb,"END_PASS");deviceOf(cb)->CmdEndRenderPass2(cb,e);passEnded(cb);}
-VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass2KHR(VkCommandBuffer cb,const VkSubpassEndInfo* e){record(cb,"END_PASS");deviceOf(cb)->CmdEndRenderPass2KHR(cb,e);passEnded(cb);}
+VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass(VkCommandBuffer cb){Device* dev=deviceOf(cb);record(cb,"END_PASS");dev->CmdEndRenderPass(cb);passEnded(dev,cb);}
+VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass2(VkCommandBuffer cb,const VkSubpassEndInfo* e){Device* dev=deviceOf(cb);record(cb,"END_PASS");dev->CmdEndRenderPass2(cb,e);passEnded(dev,cb);}
+VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass2KHR(VkCommandBuffer cb,const VkSubpassEndInfo* e){Device* dev=deviceOf(cb);record(cb,"END_PASS");dev->CmdEndRenderPass2KHR(cb,e);passEnded(dev,cb);}
 VKAPI_ATTR void VKAPI_CALL CmdNextSubpass(VkCommandBuffer cb,VkSubpassContents c){record(cb,"NEXT_SUBPASS");deviceOf(cb)->CmdNextSubpass(cb,c);}
 
 std::string renderingBegin(const VkRenderingInfo* r){
@@ -1580,26 +1606,28 @@ VKAPI_ATTR void VKAPI_CALL CmdEndRendering(VkCommandBuffer cb){record(cb,"END_RE
 VKAPI_ATTR void VKAPI_CALL CmdEndRenderingKHR(VkCommandBuffer cb){record(cb,"END_RENDERING");deviceOf(cb)->CmdEndRenderingKHR(cb);}
 
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline pipeline){
+    Device* dev=deviceOf(cb);
     if(capturing.load(std::memory_order_relaxed)){
         std::string label;
-        {std::lock_guard<std::mutex> g(objectLock);auto i=pipelines.find(pipeline);label=i==pipelines.end()?"?":i->second;}
+        {std::lock_guard<std::mutex> g(objectLock);auto i=dev->pipelines.find(pipeline);label=i==dev->pipelines.end()?"?":i->second;}
         record(cb,fmt("PIPELINE %llx point=%d [%s]",hid(pipeline),int(point),label.c_str()));
     }
-    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){bindClass(cb,pipeline);replayPipeline(cb,pipeline);}
-    deviceOf(cb)->CmdBindPipeline(cb,point,pipeline);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){bindClass(dev,cb,pipeline);replayPipeline(cb,pipeline);}
+    dev->CmdBindPipeline(cb,point,pipeline);
 }
 
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t first,uint32_t count,
                                                  const VkDescriptorSet* list,uint32_t dynamicCount,const uint32_t* dynamicOffsets){
-    if(first<=3&&3<first+count)lastSet3.store(list[3-first],std::memory_order_relaxed);
+    Device* dev=deviceOf(cb);
+    if(first<=3&&3<first+count)dev->lastSet3.store(list[3-first],std::memory_order_relaxed);
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("SETS first=%u count=%u dynamic=%u",first,count,dynamicCount);
         std::vector<PendingRead> reads;
         std::lock_guard<std::mutex> g(objectLock);
         uint32_t d=0;
         for(uint32_t i=0;i<count;++i){
-            auto si=sets.find(list[i]);
-            if(si==sets.end())continue;
+            auto si=dev->sets.find(list[i]);
+            if(si==dev->sets.end())continue;
             auto bindings=si->second;   // dynamic offsets are consumed in binding order
             std::sort(bindings.begin(),bindings.end(),[](const SetBinding& a,const SetBinding& b){return a.binding<b.binding;});
             for(const auto& b:bindings){
@@ -1610,21 +1638,21 @@ VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBi
                     s+=fmt("\n        set%u.b%u ssbo=%llx+%llu range=%lld",first+i,b.binding,hid(b.buffer),(unsigned long long)(b.offset+offset),(long long)b.range);
                     continue;
                 }
-                s+=fmt("\n        set%u.b%u %s %s",first+i,b.binding,dynamic?"dyn":"ubo",constants(b,offset,reads).c_str());
+                s+=fmt("\n        set%u.b%u %s %s",first+i,b.binding,dynamic?"dyn":"ubo",constants(dev,b,offset,reads).c_str());
             }
         }
         record(cb,std::move(s),reads);
         if(first<=3&&3<first+count){
             std::lock_guard<std::mutex> c(captureLock);
-            auto r=recordings.find(cb);
-            if(r!=recordings.end())r->second.set3=list[3-first];
+            auto r=dev->recordings.find(cb);
+            if(r!=dev->recordings.end())r->second.set3=list[3-first];
         }
     }
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)
         replayState(cb,[point,layout,first,sets=std::vector<VkDescriptorSet>(list,list+count),
                         offsets=std::vector<uint32_t>(dynamicOffsets,dynamicOffsets+dynamicCount)](Device* d,VkCommandBuffer c){
             d->CmdBindDescriptorSets(c,point,layout,first,uint32_t(sets.size()),sets.data(),uint32_t(offsets.size()),offsets.data());});
-    deviceOf(cb)->CmdBindDescriptorSets(cb,point,layout,first,count,list,dynamicCount,dynamicOffsets);
+    dev->CmdBindDescriptorSets(cb,point,layout,first,count,list,dynamicCount,dynamicOffsets);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void* values){
     if(capturing.load(std::memory_order_relaxed)){
@@ -1652,26 +1680,27 @@ VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetKHR(VkCommandBuffer cb,VkPipeline
 // The draw's PerDrawData record: set 3 binding 0, indexed by gl_InstanceIndex (= firstInstance).
 void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
     if(!capturing.load(std::memory_order_relaxed))return;
+    Device* dev=deviceOf(cb);
     VkDescriptorSet set3=VK_NULL_HANDLE;
-    {std::lock_guard<std::mutex> g(captureLock);auto r=recordings.find(cb);if(r==recordings.end())return;set3=r->second.set3;}
+    {std::lock_guard<std::mutex> g(captureLock);auto r=dev->recordings.find(cb);if(r==dev->recordings.end())return;set3=r->second.set3;}
     std::vector<PendingRead> reads;
     if(set3){
         std::lock_guard<std::mutex> g(objectLock);
-        auto si=sets.find(set3);
+        auto si=dev->sets.find(set3);
         const SetBinding* b0=nullptr;
         const SetBinding* b1=nullptr;
-        if(si!=sets.end())for(const auto& b:si->second){if(b.binding==0)b0=&b;if(b.binding==1)b1=&b;}
-        auto bi=b0?buffers.find(b0->buffer):buffers.end();
-        auto mi=bi!=buffers.end()?memories.find(bi->second.memory):memories.end();
+        if(si!=dev->sets.end())for(const auto& b:si->second){if(b.binding==0)b0=&b;if(b.binding==1)b1=&b;}
+        auto bi=b0?dev->buffers.find(b0->buffer):dev->buffers.end();
+        auto mi=bi!=dev->buffers.end()?dev->memories.find(bi->second.memory):dev->memories.end();
         const VkDeviceSize at=b0?b0->offset+VkDeviceSize(firstInstance)*160:0;
         if(!b0)line+=" record=no-binding";
-        else if(bi==buffers.end()||mi==memories.end()||!mi->second.mapped)line+=" record=unmapped";
+        else if(bi==dev->buffers.end()||mi==dev->memories.end()||!mi->second.mapped)line+=" record=unmapped";
         else if(at+160>bi->second.size)line+=" record=outside";
         else{
             PendingRead read{reinterpret_cast<const float*>(static_cast<const char*>(mi->second.mapped)+(bi->second.memoryOffset+at-mi->second.mapOffset)),false,1};
-            auto rb=b1?buffers.find(b1->buffer):buffers.end();
-            auto rm=rb!=buffers.end()?memories.find(rb->second.memory):memories.end();
-            if(rb!=buffers.end()&&rm!=memories.end()&&rm->second.mapped&&b1->offset<rb->second.size){
+            auto rb=b1?dev->buffers.find(b1->buffer):dev->buffers.end();
+            auto rm=rb!=dev->buffers.end()?dev->memories.find(rb->second.memory):dev->memories.end();
+            if(rb!=dev->buffers.end()&&rm!=dev->memories.end()&&rm->second.mapped&&b1->offset<rb->second.size){
                 read.rows=reinterpret_cast<const float*>(static_cast<const char*>(rm->second.mapped)+(rb->second.memoryOffset+b1->offset-rm->second.mapOffset));
                 const VkDeviceSize avail=rb->second.size-b1->offset;
                 read.rowCount=size_t((b1->range==VK_WHOLE_SIZE||b1->range>avail?avail:b1->range)/16);
@@ -1693,12 +1722,13 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     if(keep){deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);});}
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
-    noteDraw(finst);
+    Device* dev=deviceOf(cb);
+    noteDraw(dev,finst);
     NL_DRAW_GATE(cb);
-    if(boundFogSource&&boundCb==cb)noteFogDraw(finst);
+    if(boundFogSource&&boundCb==cb)noteFogDraw(dev,finst);
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
-    if(keep){deviceOf(cb)->CmdDrawIndexed(cb,n,inst,fi,vo,finst);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);});}
+    if(keep){dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);});}
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     NL_DRAW_GATE(cb);
@@ -1788,20 +1818,21 @@ VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStage
     deviceOf(cb)->CmdPipelineBarrier(cb,s,d,f,mn,m,bn,b,in,i);
 }
 VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,const VkCommandBuffer* list){
+    Device* dev=deviceOf(cb);
     if(markerEnabled){
         std::lock_guard<std::mutex> g(passLock);
-        auto i=openPasses.find(cb);
-        if(i!=openPasses.end()){i->second.executes+=n;i->second.secondaries.insert(i->second.secondaries.end(),list,list+n);}
+        auto i=dev->openPasses.find(cb);
+        if(i!=dev->openPasses.end()){i->second.executes+=n;i->second.secondaries.insert(i->second.secondaries.end(),list,list+n);}
     }
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("EXECUTE %u:",n);
         for(uint32_t i=0;i<n;++i)s+=fmt(" %llx",hid(list[i]));
         record(cb,std::move(s));
         std::lock_guard<std::mutex> g(captureLock);
-        auto r=recordings.find(cb);
-        if(r!=recordings.end())r->second.secondaries.insert(r->second.secondaries.end(),list,list+n);
+        auto r=dev->recordings.find(cb);
+        if(r!=dev->recordings.end())r->second.secondaries.insert(r->second.secondaries.end(),list,list+n);
     }
-    deviceOf(cb)->CmdExecuteCommands(cb,n,list);
+    dev->CmdExecuteCommands(cb,n,list);
 }
 VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport* v){
     if(n)record(cb,fmt("VIEWPORT %.0f,%.0f %.0fx%.0f depth=%.2f..%.2f",v[0].x,v[0].y,v[0].width,v[0].height,v[0].minDepth,v[0].maxDepth));
@@ -1922,19 +1953,21 @@ VKAPI_ATTR void VKAPI_CALL CmdPushConstants2KHR(VkCommandBuffer cb,const VkPushC
     deviceOf(cb)->CmdPushConstants2KHR(cb,i);
 }
 VKAPI_ATTR VkResult VKAPI_CALL BindBufferMemory2(VkDevice device,uint32_t n,const VkBindBufferMemoryInfo* infos){
+    Device* dev=deviceOf(device);
     {
         std::lock_guard<std::mutex> g(objectLock);
-        for(uint32_t i=0;i<n;++i){auto& b=buffers[infos[i].buffer];b.memory=infos[i].memory;b.memoryOffset=infos[i].memoryOffset;}
+        for(uint32_t i=0;i<n;++i){auto& b=dev->buffers[infos[i].buffer];b.memory=infos[i].memory;b.memoryOffset=infos[i].memoryOffset;}
     }
     static std::atomic<unsigned> logged{0};
     if(logged.fetch_add(1)<20)logf("BIND_BUFFER_MEMORY2 count=%u",n);
-    return deviceOf(device)->BindBufferMemory2(device,n,infos);
+    return dev->BindBufferMemory2(device,n,infos);
 }
 VkResult mapMemory2(PFN_vkMapMemory2 next,VkDevice device,const VkMemoryMapInfo* info,void** data){
+    Device* dev=deviceOf(device);
     const VkResult r=next(device,info,data);
     if(r==VK_SUCCESS){
         std::lock_guard<std::mutex> g(objectLock);
-        Memory& m=memories[info->memory];
+        Memory& m=dev->memories[info->memory];
         m.mapped=*data;m.mapOffset=info->offset;m.size=info->size;
         logf("MAP2 memory=%llx offset=%llu size=%lld flags=%x",hid(info->memory),(unsigned long long)info->offset,(long long)info->size,m.flags);
     }
@@ -1947,17 +1980,18 @@ VKAPI_ATTR VkResult VKAPI_CALL MapMemory2KHR(VkDevice d,const VkMemoryMapInfo* i
 // Secondary command buffers (the world is recorded into them on worker threads) are dumped after the
 // primary that executes them, with their constants read at the primary's submit.
 void dumpCommandBuffer(VkCommandBuffer cb,int depth=0){
+    Device* dev=deviceOf(cb);
     std::vector<std::string> lines;
     std::vector<PendingRead> reads;
     std::vector<VkCommandBuffer> secondaries;
     {
         std::lock_guard<std::mutex> g(captureLock);
-        auto i=recordings.find(cb);
-        if(i==recordings.end()){logf("  %scb %llx: begun before the capture, not recorded",depth?"secondary ":"",hid(cb));return;}
+        auto i=dev->recordings.find(cb);
+        if(i==dev->recordings.end()){logf("  %scb %llx: begun before the capture, not recorded",depth?"secondary ":"",hid(cb));return;}
         lines.swap(i->second.lines);
         reads.swap(i->second.reads);
         secondaries.swap(i->second.secondaries);
-        recordings.erase(i);
+        dev->recordings.erase(i);
     }
     std::string text=fmt("  %scb %llx (%zu commands; constants read at submit)\n",depth?"secondary ":"",hid(cb),lines.size());
     size_t next=0;
@@ -1970,12 +2004,12 @@ void dumpCommandBuffer(VkCommandBuffer cb,int depth=0){
 }
 
 // Where the uniform rings hold data at submit: nonzero 16-byte rows of every large mapped uniform buffer.
-void scanUniformRings(){
+void scanUniformRings(Device* dev){
     std::lock_guard<std::mutex> g(objectLock);
-    for(const auto& [handle,b]:buffers){
+    for(const auto& [handle,b]:dev->buffers){
         if(!(b.usage&VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)||b.size<4096)continue;
-        auto mi=memories.find(b.memory);
-        if(mi==memories.end()||!mi->second.mapped)continue;
+        auto mi=dev->memories.find(b.memory);
+        if(mi==dev->memories.end()||!mi->second.mapped)continue;
         auto* base=static_cast<const unsigned char*>(mi->second.mapped)+(b.memoryOffset-mi->second.mapOffset);
         size_t rows=0,first=SIZE_MAX,last=0;
         for(size_t at=0;at+16<=b.size;at+=16){
@@ -1989,7 +2023,7 @@ void scanUniformRings(){
 // Look for a perspective projection in every mapped allocation: a 4x4 with zero off-diagonal x/y terms,
 // a +-1 w term and positive x/y scales, stored either row- or column-major. Logs each distinct match once.
 // Opt-in (NORTHLIGHT_VKLAYER_SCAN_PROJECTION=1) and limited to the first 4 MiB of each mapping: it is slow.
-void scanProjections(){
+void scanProjections(Device* dev){
     static std::vector<std::string> seen;
     static unsigned long long scannedFor=~0ull;
     static const bool enabled=[]{const char* v=getenv("NORTHLIGHT_VKLAYER_SCAN_PROJECTION");return v&&atoi(v)!=0;}();
@@ -1997,7 +2031,7 @@ void scanProjections(){
     if(scannedFor==captureStart)return;   // once per capture
     scannedFor=captureStart;
     std::lock_guard<std::mutex> g(objectLock);
-    for(const auto& [handle,m]:memories){
+    for(const auto& [handle,m]:dev->memories){
         // The client maps with VK_WHOLE_SIZE: the readable range ends at the allocation.
         const VkDeviceSize mappedSize=m.size==VK_WHOLE_SIZE?(m.allocation>m.mapOffset?m.allocation-m.mapOffset:0):m.size;
         if(!m.mapped||mappedSize<64)continue;
@@ -2022,13 +2056,14 @@ void scanProjections(){
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const VkSubmitInfo* submits,VkFence fence){
+    Device* dev=deviceOf(queue);
     if(capturing.load(std::memory_order_relaxed)){
-        scanUniformRings();
-        scanProjections();
+        scanUniformRings(dev);
+        scanProjections(dev);
         logf("SUBMIT queue=%llx batches=%u fence=%llx present=%llu",hid(queue),count,hid(fence),presents.load());
         for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)dumpCommandBuffer(submits[i].pCommandBuffers[k]);
     }
-    return deviceOf(queue)->QueueSubmit(queue,count,submits,fence);
+    return dev->QueueSubmit(queue,count,submits,fence);
 }
 VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSubmitInfo2* submits,VkFence fence){
     if(capturing.load(std::memory_order_relaxed)){
@@ -2052,6 +2087,7 @@ bool captureRequested(unsigned long long frame){
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfoKHR* info){
+    Device* dev=deviceOf(queue);
     static thread_local unsigned long long lastWrites=0;
     const unsigned long long frame=presents.fetch_add(1)+1;
     if(frame==1||frame%3600==0){
@@ -2060,11 +2096,11 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         lastWrites=writes;
     }
     endFrameClasses(frame);
-    {std::lock_guard<std::mutex> g(aoLock);readAoFile();}
+    {std::lock_guard<std::mutex> g(aoLock);readAoFile(dev);}
     const int phase=capturing.load();
     if(phase&&frame>=captureStart+2){
         capturing.store(0);
-        {std::lock_guard<std::mutex> g(captureLock);recordings.clear();}
+        {std::lock_guard<std::mutex> g(captureLock);dev->recordings.clear();}
         logf("CAPTURE end at present %llu",frame);
     }else if(!phase&&captureRequested(frame)){
         captureStart=frame;
@@ -2072,7 +2108,6 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("CAPTURE begin at present %llu (dumping submits until present %llu)",frame,frame+2);
         logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
-    Device* dev=deviceOf(queue);
     const VkResult result=dev->QueuePresentKHR(queue,info);
     if(markerMode==3)dumpShot(dev);
     return result;

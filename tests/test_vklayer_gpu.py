@@ -37,7 +37,7 @@ for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag
                                       'name psLiquidWater:0\n', encoding='ascii')
 
 
-def run(mode, quads=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, **settings):
     """Run one frame with NORTHLIGHT_VKLAYER_MARKER=mode, with the mask quads when quads is set; returns
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -46,12 +46,19 @@ def run(mode, quads=False, **settings):
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
                NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
+    if color_only:
+        env['NORTHLIGHT_TEST_COLOR_ONLY'] = '1'
+    if recreate:
+        env['NORTHLIGHT_TEST_RECREATE_DEVICE'] = '1'
     image = out / f'frame-mode{mode}.bgra'
     result = subprocess.run([str(exe), str(image)] + ([str(shaders)] if quads else []), env=env,
                             capture_output=True, text=True, timeout=60)
     print(f'mode {mode}: {result.stdout.strip()} {result.stderr.strip()}')
     assert result.returncode == 0, f'mode {mode} exited {result.returncode}'
     data = image.read_bytes()
+    if recreate:
+        for suffix in ('.second', '.after-destroy'):
+            assert Path(str(image) + suffix).read_bytes() == data, f'device lifetime changed pixels in {suffix}'
     assert len(data) == W * H * 4
     pixels = [[tuple(data[(y * W + x) * 4:(y * W + x) * 4 + 4]) for x in range(W)] for y in range(H)]
     return pixels, (layer_dir / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
@@ -154,6 +161,14 @@ pixels, _ = run(3, quads=True, live_projection=0, ao_debug=6)
 assert pixels[150][40] == (0, 0, 255, 255), pixels[150][40]
 assert pixels[150][280] == (255, 0, 0, 255), pixels[150][280]
 assert pixels[10][40] == (0, 0, 0, 255) and pixels[10][280] == (0, 0, 0, 255)
+# Only explicit marker mode may paint a colour-only render pass.
+pixels, _ = run(3, color_only=True)
+assert all(pixel == WHITE for row in pixels for pixel in row), 'AO modified a pass without depth'
+
+# Build mask variants on two devices and render again after destroying the first.
+pixels, _ = run(3, quads=True, recreate=True, live_projection=0, ao_debug=6)
+assert pixels[150][40] == (0, 0, 255, 255) and pixels[150][280] == (255, 0, 0, 255)
+
 # The version.dll loader stub, as installed in the client folder: the exe beside version.dll and
 # northlight/, nothing in the environment. The layer loads and runs contact AO, its default.
 sys.path.insert(0, str(fp.REPO / 'scripts'))
