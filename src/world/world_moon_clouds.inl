@@ -43,7 +43,7 @@
         d->SetPixelShaderConstantF(165,moonClouds.sun,1);
     }
 
-    void sampleNativeSky(IDirect3DTexture9* layers,UINT width,UINT height,unsigned frame){
+    void sampleNativeSky(IDirect3DTexture9* layers,UINT width,UINT height,unsigned frame,bool nativeSunCaptured=true){
         if(!hasContext()||!celestialValid||menuDomain)return;
         const DWORD now=GetTickCount();
         for(unsigned source=0;source<2;++source){
@@ -55,7 +55,7 @@
             // The standalone clock fallback cannot identify the game's solar
             // billboard in the captured foreground. Sample the surrounding sky.
             visibility.observe(d,layers,disc,context.inverseView,projection,width,height,frame,now,
-                               celestial.clockOnly&&source==0);
+                               celestial.clockOnly&&source==0&&nativeSunCaptured);
             const float gain=visibility.gain();
             if(NorthlightDiagnostics::enabled()&&(std::abs(gain-lastNativeSkyReport[source])>.08f||frame%120==0)){
                 lastNativeSkyReport[source]=gain;

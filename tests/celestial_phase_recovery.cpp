@@ -47,7 +47,8 @@ struct Phase {
     IDirect3DSurface9* hdrSkyTarget=nullptr;
     bool hdrSkyWritten=false;
     std::function<IDirect3DSurface9*()> beginHdrSky;
-    bool earlyValid=true,failed=false;unsigned frames=1,ownFrame=0;
+    bool earlyValid=true,failed=false,clockSkyReady=false;
+    unsigned clockArtworkReported=0;unsigned frames=1,ownFrame=0;
     NorthlightCelestial::Context earlySkyHeld;std::string earlySkyMap;DWORD earlySkyAt=0;bool earlySkyOk=false;
     float earlyProjection[3]={1,1,1},earlyWorldMaxDepth=.94f;UINT earlyWidth=1280,earlyHeight=720;
     unsigned drawnEarly=0,drawnSkyboxEarly=0,offscreenOwned=0,claimedDraws=0,earlyFailures=0;
@@ -67,6 +68,18 @@ struct Phase {
     void next(){++frames;drawnEarly=drawnSkyboxEarly=offscreenOwned=0;now+=16;skyMode.reset();suppressed=0;}
 };
 int main(){
+    {
+        Phase clock;
+        assert(!clock.claimClockArtwork(0));
+        clock.clockSkyReady=true;clock.renderFrame=0;
+        assert(!clock.claimClockArtwork(-1)&&!clock.claimClockArtwork(5));
+        assert(clock.claimClockArtwork(3)&&!clock.claimedClockBody(0));
+        assert(clock.claimClockArtwork(0)&&clock.claimedClockBody(0));
+        assert(clock.claimClockArtwork(1)&&clock.claimedClockBody(1));
+        assert(!clock.claimSkyArtwork());
+        clock.frames+=2;assert(!clock.claimClockArtwork(0));
+    }
+
     Phase p;
     for(unsigned frame=0;frame<120;++frame){assert(p.claim());assert(p.drawnEarly==3&&p.owning());p.next();}
     assert(p.surfaceDraws==240&&p.haloDraws==240); // no late world render during the sky-only run

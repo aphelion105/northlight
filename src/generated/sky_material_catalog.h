@@ -6613,6 +6613,21 @@ inline Role materialRole(std::uint64_t hash,unsigned format,unsigned width,unsig
         if(m.format==format&&m.width==width&&m.height==height&&m.primitives==primitives)return m.role;}
     return Role::Unknown;
 }
+struct BillboardMip {std::uint64_t hash;unsigned format,width,height,index;};
+inline constexpr BillboardMip BillboardMips[]={
+    {0xa72208d5a9a4f876ull,861165636u,128,128,0u},
+    {0xe017f2296ac0a92cull,861165636u,64,64,0u},
+    {0x002e8353b53e83d8ull,861165636u,128,128,1u},
+    {0x046a6e9eaa645fbaull,861165636u,64,64,1u},
+    {0x9c1bda7f8c872325ull,21u,64,64,2u},
+    {0x64ebee2a79819eddull,827611204u,128,128,3u},
+    {0xb637beaead1163bbull,827611204u,64,64,3u},
+    {0x2a0190ec0d6587a8ull,21u,64,64,4u},
+};
+inline int billboardIndex(std::uint64_t hash,unsigned format,unsigned width,unsigned height){
+    for(const auto& m:BillboardMips)if(m.hash==hash&&m.format==format&&m.width==width&&m.height==height)return int(m.index);
+    return -1;
+}
 struct NativeMaterial {std::string_view texture;unsigned primitives;Role role;};
 inline constexpr NativeMaterial NativeMaterials[]={
     {"environments\\stars\\03cam01.blp",2u,Role::Background},

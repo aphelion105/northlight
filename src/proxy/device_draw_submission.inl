@@ -38,7 +38,7 @@
         if(!frameDrawGates){
             extensionWork("draw capture/effects",[&]{prepareDrawImpl(capture,count);composeSkyBackground();});
             {CpuScope hooks(sampledHookTimer());
-                extensionWork("native sky claim",[&]{skyLayersBefore(t,count,skyRole,skyboxFlash);skyClaim(t,count,claimed);});
+                extensionWork("native sky claim",[&]{skyLayersBefore(t,count,skyRole,skyboxFlash,claimed);if(!claimed)skyClaim(t,count,claimed);});
                 if(!claimed&&blobFilterActive())extensionWork("blob shadow filter",[&]{blobFilter(count,claimed);});}
         }else{
             const char* stage="draw capture/effects";
@@ -46,8 +46,8 @@
                 prepareDrawImpl(capture,count);
                 composeSkyBackground();
                 CpuScope hooks(sampledHookTimer());
-                stage="skybox cloud order";skyLayersBefore(t,count,skyRole,skyboxFlash);
-                if(sky){stage="native sky claim";skyClaim(t,count,claimed);}
+                stage="skybox cloud order";skyLayersBefore(t,count,skyRole,skyboxFlash,claimed);
+                if(sky&&!claimed){stage="native sky claim";skyClaim(t,count,claimed);}
                 if(!claimed&&drawGates.blob){stage="blob shadow filter";if(blobFilterActive())blobFilter(count,claimed);}
             });
         }

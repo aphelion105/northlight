@@ -186,15 +186,15 @@
         const bool celestial=celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0;
         const bool renderCelestialSky=celestial&&!skyLayers.native(frame);float sunElevation=0;
         publishSkyFlash();
-        if(celestial)world->sampleNativeSky(skyLayers.transmission(frame),width,height,frame);
+        if(celestial)world->sampleNativeSky(skyLayers.transmission(frame),width,height,frame,!celestialDiscs->claimedClockBody(0));
         auto renderCelestial=[&](IDirect3DSurface9* target){
             NorthlightCelestial::Context sky;float inverseView[16],projection[3];
             if(world->celestialContext(sky,inverseView,projection)){sunElevation=sky.sun.direction[2]-sky.horizonSine; /* over the camera's far edge, as the composite's haze band */
                 celestialDiscs->setWeatherGain(world->weatherEffects().discGain()*world->underwaterScale()); /* 0.3.198 (rain): the discs, glare and veil follow the weather */
                 celestialDiscs->setSkyLayers(skyLayers.texture(frame));
-                if(!sky.clockOnly)celestialDiscs->render(target,depthTex,waterMask,width,height,world->legacyFogParameters(),worldMinDepth,worldMaxDepth,nearZ,farZ,projection,inverseView,sky,celestialGlowHue(),replacesWorldSkyBackground());
+                celestialDiscs->render(target,depthTex,waterMask,width,height,world->legacyFogParameters(),worldMinDepth,worldMaxDepth,nearZ,farZ,projection,inverseView,sky,celestialGlowHue(),replacesWorldSkyBackground());
                 world->renderMoonCloudSky(target,depthTex,width,height,worldMinDepth,worldMaxDepth,hdr.active,
-                    sky.clockOnly&&sky.moonWeight>0?celestialDiscs->clockMoonTexture():nullptr,skyLayers.texture(frame));}
+                    sky.clockOnly&&sky.moonWeight>0&&!celestialDiscs->claimedClockBody(1)?celestialDiscs->clockMoonTexture():nullptr,skyLayers.texture(frame));}
         };
         if(renderCelestialSky&&!hdr.active)renderCelestial(saved.targets[0]);
         gpuProfile->mark("CelestialDiscs");

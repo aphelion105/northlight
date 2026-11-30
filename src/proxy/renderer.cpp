@@ -2535,7 +2535,7 @@ private:
     struct SkyTexture {std::uint64_t hash=0;unsigned format=0,width=0,height=0;};
     std::unordered_map<IDirect3DBaseTexture9*,SkyTexture> skyTextures;
     unsigned skyTextureFrame=~0u,skyTextureGeneration=~0u,skyLayerWarnings=0;
-    void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash){
+    void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash,bool& claimed){
         using NorthlightSkyComposition::Role;
         const bool captureLayers=celestialDiscs&&celestialEnabled()&&!debugMode&&!worldDebug;
         const bool needSkyBoundary=enabled&&!failed&&!projectionValid&&!skySeen&&skyProjectionWidth;
@@ -2590,6 +2590,18 @@ private:
                 if(auroraDiagnostic.armed())auroraDiagnostic.draw(ext,frame,spellArgs,m.hash);
                 auroraObserve();
             }
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
+            if(count<=4&&NorthlightCelestialDiscRenderer::skyTriangles(type)&&hdrBackTarget()&&
+               NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky){
+                const int body=NorthlightSkyComposition::billboardIndex(m.hash,m.format,m.width,m.height);
+                if(body>=0){
+                    requireRaw();
+                    if(!skyLayers.native(frame)&&skyLayers.prepare(ext,&stateBlocks))
+                        claimed=celestialDiscs->claimClockArtwork(body);
+                    if(claimed){drop(texture);role=Role::Unknown;return;}
+                }
+            }
+#endif
             const auto found=NorthlightSkyComposition::materialRole(m.hash,m.format,m.width,m.height,count);
             if(found!=Role::Unknown)role=found;
             else if(count>4&&diagnostics()&&skyLayerWarnings++<16)logf("SKYLAYERS uncatalogued hash=%016llx format=%u size=%ux%u primitives=%u topology=%u",(unsigned long long)m.hash,m.format,m.width,m.height,count,unsigned(type));

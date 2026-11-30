@@ -43,6 +43,28 @@ def role(materials, texture, primitives):
     return item
 
 
+def texture_mips(blob, texture):
+    encoding, alpha_depth, alpha_encoding = struct.unpack_from('<3B', blob, 8)
+    mips = []
+    for level, w, h, pos, size in blp_mips(blob):
+        if max(w, h) > 128:
+            continue
+        if encoding == 2:
+            fmt = 0x31545844 if alpha_depth <= 1 else 0x33545844 if alpha_encoding == 1 else 0x35545844
+            data = blob[pos:pos+size]
+        elif encoding == 3:
+            fmt, data = 21, blob[pos:pos+size]
+        else:
+            rw, rh, rgba = decode_blp(blob, max(w, h))
+            assert (rw, rh) == (w, h)
+            data = bytearray(rgba)
+            data[0::4], data[2::4] = rgba[2::4], rgba[0::4]
+            fmt = 21
+        mips.append((fnv(data), fmt, w, h))
+    assert mips, texture
+    return mips
+
+
 def compile_catalog(assets):
     materials = json.loads(ROLES.read_text())['materials']
     inputs = {}
@@ -116,25 +138,7 @@ def compile_catalog(assets):
                         unavailable_textures.add(texture)
                         textures[texture] = []
                         continue
-                    encoding, alpha_depth, alpha_encoding = struct.unpack_from('<3B', blob, 8)
-                    mips = []
-                    for level, w, h, pos, size in blp_mips(blob):
-                        if max(w, h) > 128:
-                            continue
-                        if encoding == 2:
-                            fmt = 0x31545844 if alpha_depth <= 1 else 0x33545844 if alpha_encoding == 1 else 0x35545844
-                            data = blob[pos:pos+size]
-                        elif encoding == 3:
-                            fmt, data = 21, blob[pos:pos+size]
-                        else:
-                            rw, rh, rgba = decode_blp(blob, max(w, h))
-                            assert (rw, rh) == (w, h)
-                            data = bytearray(rgba)
-                            data[0::4], data[2::4] = rgba[2::4], rgba[0::4]
-                            fmt = 21
-                        mips.append((fnv(data), fmt, w, h))
-                    assert mips, texture
-                    textures[texture] = mips
+                    textures[texture] = texture_mips(blob, texture)
                 for mip in textures[texture]:
                     key = (*mip, primitives)
                     previous = records.get(key)
@@ -154,6 +158,23 @@ def compile_catalog(assets):
               '        if(m.format==format&&m.width==width&&m.height==height&&m.primitives==primitives)return m.role;}',
               '    return Role::Unknown;', '}', '}']
     lines.pop() # namespace remains open for geometry identities
+    bodies = ('suncenter', 'moon', 'moon02', 'sunglare', 'moonglare')
+    lines += ['struct BillboardMip {std::uint64_t hash;unsigned format,width,height,index;};',
+              'inline constexpr BillboardMip BillboardMips[]={']
+    billboard_ids = {}
+    for index, body in enumerate(bodies):
+        path = 'textures\\'+body+'.blp'
+        for digest, fmt, w, h in texture_mips(read(path), path):
+            # Compare a substantial mip only. Tiny black/transparent levels
+            # are common among unrelated textures.
+            if min(w, h) >= 64:
+                previous = billboard_ids.setdefault((digest, fmt, w, h), index)
+                if previous != index:
+                    raise ValueError(f"Ambiguous celestial billboard: {path}")
+                lines.append(f'    {{0x{digest:016x}ull,{fmt}u,{w},{h},{index}u}},')
+    lines += ['};', 'inline int billboardIndex(std::uint64_t hash,unsigned format,unsigned width,unsigned height){',
+              '    for(const auto& m:BillboardMips)if(m.hash==hash&&m.format==format&&m.width==width&&m.height==height)return int(m.index);',
+              '    return -1;', '}']
     lines += ['struct NativeMaterial {std::string_view texture;unsigned primitives;Role role;};',
               'inline constexpr NativeMaterial NativeMaterials[]={']
     for (texture, primitives), material_role in sorted(native_materials.items()):

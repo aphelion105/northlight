@@ -156,8 +156,8 @@ struct Base {
  bool mistDraw(UINT count){env.action(Mist,{count});return env.cfg.mist;}void rainMrtUnbind(){env.event(RainUnbind);rainMrtBound=false;waterStorage.bound=false;}
  bool nextDrawIsWater()const{return env.cfg.waterBound;}
     struct {void clear(){}} skyPlanet;void prepareSkyPlanet(){}
- void skyLayersBefore(D3DPRIMITIVETYPE t,UINT count,NorthlightSkyComposition::Role& role,bool&){env.action(SkyBefore,{t,count});role=env.cfg.skyRole?NorthlightSkyComposition::Role::Sky:NorthlightSkyComposition::Role::Unknown;}
- void skyLayersBefore(D3DPRIMITIVETYPE t,UINT count,NorthlightSkyComposition::Role& role){bool flash=false;skyLayersBefore(t,count,role,flash);}
+ void skyLayersBefore(D3DPRIMITIVETYPE t,UINT count,NorthlightSkyComposition::Role& role,bool&,bool&){env.action(SkyBefore,{t,count});role=env.cfg.skyRole?NorthlightSkyComposition::Role::Sky:NorthlightSkyComposition::Role::Unknown;}
+ void skyLayersBefore(D3DPRIMITIVETYPE t,UINT count,NorthlightSkyComposition::Role& role){bool flash=false,claimed=false;skyLayersBefore(t,count,role,flash,claimed);}
  template<class Draw> bool captureSkyFlash(bool,Draw){return false;}
  void skyClaim(D3DPRIMITIVETYPE t,UINT count,bool& claimed){env.action(SkyClaim,{t,count});claimed=env.cfg.claimed;}
  bool blobFilterActive()const{return env.cfg.blob;}void blobFilter(UINT count,bool& claimed){env.action(Blob,{count});claimed=env.cfg.blobClaim;}

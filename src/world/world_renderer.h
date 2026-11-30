@@ -3022,7 +3022,7 @@ public:
             if(NorthlightSunHue::normMax(tint,solar)){
                 glowHueFrame=NorthlightSunHue::compute(nullptr,glowPalette.disc[1],solar);
                 celestialGlowHueFrame=glowHueFrame;
-                if(celestialValid)std::copy_n(solar,3,celestial.sun.tint);
+                if(celestialValid&&!celestial.clockOnly)std::copy_n(solar,3,celestial.sun.tint);
             }
         }
         sourceDirections[0]=vec(context.lightDirection);sourceColors[0]=vec(context.direct);sourceGlowColors[0]=sourceColors[0];sourceGlowColors[1]=V();

@@ -53,7 +53,9 @@ assert 'if(i==1)continue;' in late  # never repaint an unattenuated lunar halo a
 assert 'MoonGlareSupport:4.f' in claim and 'surfaceVisible' in claim and 'glareVisible' in claim
 assert 'disc,glareBounds,nullptr,nullptr,0,earlyWorldMaxDepth,1,2,nullptr,false,bodies[i]->emission,true)' in claim
 assert '(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight)' in host
-assert host.count('ownFrame=frames;')==3
+assert host.count('ownFrame=frames;')==4
+clock_claim=host[host.index('    bool claimClockArtwork('):host.index('    bool claimedClockBody(')]
+assert 'clockSkyReady' in clock_claim and 'suppressNative(renderFrame,frames)' in clock_claim
 assert late.index('observer.finishObservations();')<late.index('ownFrame=renderFrame=frames;')
 assert 'bool owning()const{return ownFrame==frames||ownFrame+1==frames;}' in host
 glare=host[host.index('    bool claimNativeGlare('):host.index('    bool drawDisc(')]

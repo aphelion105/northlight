@@ -10,6 +10,11 @@ from the local biome, game time and weather using the installed regional fog
 cache. The expansions keep the client's light budget. Uncovered regions use the
 client's palette.
 Both styles can be previewed live with **Enhanced sun, moon & sky** enabled.
+Standalone AMD64 D3D9 clients that provide only the world clock use the native
+orbit in both styles. With a valid world view and sky capture, the renderer
+recognizes the stock sun and moon billboard textures and draws the regional disc
+tint, disc brightness and glow settings through the world depth and cloud masks.
+Unrecognized textures retain their native draws.
 On standalone AMD64 Direct3D 9 clients that provide only a world clock, both
 styles use the native orbit. **Forever** still applies its regional sky palette.
 

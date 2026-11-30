@@ -18,8 +18,8 @@
     "environments\\stars\\orgrisunclouds11.bl"
   ],
   "roles_sha256": "1a63c47f79f67d94eeb060a1d44fbd0770834cdd986b6b4675170c9cc61cca30",
-  "generator_sha256": "58112e6e4c32b07011ee6d67d75ea664cb1039e58229115f11bf3e0d8da9bbdf",
-  "header_sha256": "5f966bd028a662817563cf1b71f7625cb888f70f7572293d3ea7870227e6b8b3",
+  "generator_sha256": "39f0ce4d7e07a011adbf4ed09321253c70b0ca7f064f3a14e95ea08a71f23626",
+  "header_sha256": "d9806b07272a5596f0a0f110bab7109e2b2ca0dfccce5c0166f1c6f1702dcdda",
   "inputs": {
     "dbfilesclient\\lightskybox.dbc": "9d2aae2794ff6e01f2a620a59504a1fa5812929502e1d4218acc81c1b00cd35b",
     "environments\\stars\\03cam01.blp": "cf01189cbc229f7e7a30ba3a92997407fe1e0a16e63fd128a9f10f8e2ce8164d",
@@ -706,6 +706,11 @@
     "environments\\stars\\zuldrakskyb00.skin": "e8842d113943fa300afb9cd0d4b0c1e16ec84a21127aee0d5d0b0ead9a88cff9",
     "interface\\glues\\models\\ui_mainmenu_burningcrusade\\hellfireplanet01.blp": "de9ff71289b1175464c705df2a22e9d7511d89f31c3a624a2555d7186d76aa32",
     "interface\\glues\\models\\ui_mainmenu_burningcrusade\\hellfireplanet03.blp": "d48765c381f4d82717bfb71414f993707bfec51f4806d74d5056bd6dcac2cf4a",
+    "textures\\moon.blp": "1f17e943015c88b835ea3dc8da0fafb8b9a31c8652c0fdce08b995814a059e0d",
+    "textures\\moon02.blp": "852ac7ee4fc439442a09c6f48565a6bf6448b12fcc80aac5261395706c80735f",
+    "textures\\moonglare.blp": "7cad4a3f52760a22e2f534a7124f1c299efa2ced262181eb59abb8f5c0ef4a3d",
+    "textures\\suncenter.blp": "65dd184ee656c596bde64e648099ab45f29ec51cbd6bbb93c1c94976784e14f7",
+    "textures\\sunglare.blp": "81f5d31068e92257a85bc59297e8d93bd03fe717098e66dd28acaf4d61d85a29",
     "world\\expansion01\\doodads\\netherstorm\\collectortop\\netherstormlightning.blp": "66d27f42f002d2dc01431e9a9d29dd412fd23bb70367af857ab11921a3d69f55",
     "world\\expansion01\\doodads\\netherstorm\\collectortop\\netherstormstream03.blp": "d6b238b05ce3a3909f807107a292345b95a57b4f6f83bf9a4a1913b6f7a19a99",
     "world\\expansion02\\doodads\\nexus\\nexus_circle_inner.blp": "b01575c5461359ddcc935e7a89e391a696180f36262dc0df25cea56fe0d0abc2",

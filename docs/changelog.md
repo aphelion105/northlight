@@ -6,6 +6,10 @@ Includes the November 30 package refresh.
 
 ### Sun, moon, clouds, and shadows
 
+- Standalone AMD64 D3D9 uses the regional disc and glow controls for recognized
+  sun and moon textures. The replacement masks light against world depth and
+  captured cloud transmission, including around thin foliage.
+
 - Standalone AMD64 Direct3D 9 clients estimate cloud transmission from the sky
   around the sun when celestial data comes from the world clock. The imported
   fog's solar lobe also has a lower peak to avoid white flashes.

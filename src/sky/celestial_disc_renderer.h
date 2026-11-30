@@ -104,6 +104,8 @@ private:
     bool loaded=false,identityChecked=false,failed=false;unsigned frames=0,drawn=0;
     NorthlightCelestialDisc::Placement earlyPlacement[2];
     NorthlightCelestialDisc::SkyBand skyBand;
+    bool clockSkyReady=false;
+    unsigned clockArtworkReported=0;
     bool glareRead=false;unsigned drawnLate=0,offscreenOwned=0,glareClaims=0;NorthlightCelestialDisc::Identities glareIdentities;
     // native body draws suppressed this and the previous frame (sun 1,
     // moon 2). The late disc owns a suppressed body (not "observed", so
@@ -176,10 +178,21 @@ private:
         return true;
     }
 public:
+    bool claimClockArtwork(int index){
+        // The host proved the exact stock texture in the main sky band.
+        // Warm up on a completed clock-only frame before replacing any draws.
+        if(index<0||index>=5||!clockSkyReady||failed||!NorthlightCelestial::suppressNative(renderFrame,frames))return false;
+        if(index<2)suppressed|=1u<<index;
+        if(!(clockArtworkReported&(1u<<index))){
+            logf("CELESTIAL clock artwork replaced index=%d",index);clockArtworkReported|=1u<<index;
+        }
+        ownFrame=frames;
+        return true;
+    }
+    bool claimedClockBody(unsigned body)const{return clockSkyReady&&(suppressed&(1u<<body));}
     // Catalog-proven sun/moon geometry in an HD skybox is artwork, not a cloud.
-    // Keep native artwork when replacement resources or the previous context failed.
     bool claimSkyArtwork(){
-        if(!earlyValid||failed||!NorthlightCelestial::suppressNative(renderFrame,frames)||!resources())return false;
+        if(clockSkyReady||!earlyValid||failed||!NorthlightCelestial::suppressNative(renderFrame,frames)||!resources())return false;
         ownFrame=frames;suppressed|=3;return true;
     }
     bool renderSkyBackground(IDirect3DSurface9* target,IDirect3DTexture9* scene,IDirect3DTexture9* depth,
@@ -236,7 +249,7 @@ public:
     void setHdrSkyCapture(std::function<IDirect3DSurface9*()> begin){beginHdrSky=std::move(begin);}
     ~NorthlightCelestialDiscRenderer(){reset();}
     NorthlightCelestialDiscRenderer(const NorthlightCelestialDiscRenderer&)=delete;
-    void reset(){skyLayers=nullptr;replacedSkyFrame=~0u;earlySkyOk=false;earlySkyMap.clear();for(auto& s:ringSurface)drop(s);for(auto& t:ringVisibility)drop(t);drop(veilPS);ringIndex=0;ringHistory={};ringWritten=false;sunGlare=Glare{};glow=NorthlightCelestialGlow::Hue{};
+    void reset(){clockSkyReady=false;skyLayers=nullptr;replacedSkyFrame=~0u;earlySkyOk=false;earlySkyMap.clear();for(auto& s:ringSurface)drop(s);for(auto& t:ringVisibility)drop(t);drop(veilPS);ringIndex=0;ringHistory={};ringWritten=false;sunGlare=Glare{};glow=NorthlightCelestialGlow::Hue{};
         for(unsigned i=0;i<2;++i){edge[i]={};haloWritten[i]=false;haloFrame[i]=0;}
         for(auto& t:terrainMask)drop(t);for(auto& t:terrainSurface)drop(t);drop(terrainVS);drop(terrainPS);for(unsigned i=0;i<2;++i){terrainReady[i]=false;terrainGeneration[i]=0;std::fill(terrainCamera[i],terrainCamera[i]+3,0.f);terrainNear[i]=0;}maskFarClip=0;skyBand={};for(auto& h:haloHistory)h={};for(auto& body:haloSurface)for(auto& s:body)drop(s);for(auto& body:haloVisibility)for(auto& t:body)drop(t);drop(haloPS);haloIndex[0]=haloIndex[1]=0;for(auto& p:earlyPlacement)p.valid=false;for(auto& t:texture)drop(t);drop(ps);drop(skyBackgroundPS);observer.reset();loaded=false;failed=false;drawn=0;earlyValid=false;drawnEarly=drawnSkyboxEarly=0;earlyWidth=earlyHeight=0;glareRead=false;drawnLate=offscreenOwned=0;suppressed=suppressedPrevious=lateOwnedPrevious=0;ownFrame=~0u;skyMode.reset();skyModePrevious=-1;renderFrame=~0u;}
     // Ownership: once the renderer has a validated sky context,
@@ -349,7 +362,7 @@ public:
     }
     bool drawDisc(unsigned i,IDirect3DSurface9* target,UINT width,UINT height,const float* projection,const float* inverseView,
                   const NorthlightCelestialDisc::Disc& disc,const int* bounds,IDirect3DTexture9* depth,IDirect3DTexture9* water,
-                  float minZ,float maxZ,float nearZ,float farZ,const float* legacyFog,bool occlude,float emission,bool glare=false,float repairDepth=-1,bool fullGlare=false){
+                  float minZ,float maxZ,float nearZ,float farZ,const float* legacyFog,bool occlude,float emission,bool glare=false,float repairDepth=-1,bool fullGlare=false,const NorthlightCelestial::Body* appearance=nullptr){
         float c[NorthlightCelestialVeil::Registers][4]={};
         // Glare: taps and the screen-edge fade first, so a skipped glare costs no D3D call.
         float onScreen=0,fade=1;bool hold=false;
@@ -410,10 +423,11 @@ public:
         c[12][2]=i?NorthlightCelestialGlow::MoonGlareStrength:(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight);c[12][3]=glare?1.f:0.f;
         // The glare reads the ring the previous frame's ring pass wrote (sun only).
         const bool ring=glare&&!i&&ringWritten&&ringFrame+1==frames;
-        if(glare)NorthlightCelestialGlow::glareConstants(glow,i,disc.tint,NorthlightCelestialGlow::sunTailWeight(disc.direction[2]),ring?NorthlightCelestialGlow::ringWrap(disc.direction[2],std::sin(std::atan(disc.tangentRadius))):0.f,c[47],c[48]);
+        if(glare)NorthlightCelestialGlow::glareConstants(glow,i,appearance?appearance->glareTint:disc.tint,NorthlightCelestialGlow::sunTailWeight(disc.direction[2]),ring?NorthlightCelestialGlow::ringWrap(disc.direction[2],std::sin(std::atan(disc.tangentRadius))):0.f,c[47],c[48]);
         else NorthlightCelestialGlow::constants(glow,i,0.f,c[47],c[48]);
         if(glare&&!occlude){c[47][3]=0;c[48][3]=0;} // sky phase: compact core only; diffuse tail stays atmospheric
-        c[12][2]*=fade;c[47][3]*=fade;
+        const float glareGain=fade*(appearance?appearance->glareGain:1.f);
+        c[12][2]*=glareGain;c[47][3]*=glareGain;
         if(glare){const float gain=weatherGain.load(std::memory_order_relaxed);c[12][2]*=gain;c[47][3]*=gain;} /* 0.3.198 (rain): x1 when dry */
         (void)legacyFog;c[11][0]=repairDepth;c[11][1]=repairDepth>=0?1.f:0.f;c[11][2]=NorthlightCelestialDisc::RepairDepthTolerance;c[11][3]=i==0?1.f:0.f;
         std::memcpy(c[1],projection,12);c[1][3]=water?1.f:0.f;std::memcpy(c[2],inverseView,64);c[10][0]=hdr?(i?3.f:2.f)+(residual?2.f:0.f):srgb?1.f:0.f;c[10][1]=nearZ;c[10][2]=farZ;c[10][3]=occlude?1.f:0.f;
@@ -485,9 +499,15 @@ public:
     bool render(IDirect3DSurface9* target,IDirect3DTexture9* depth,IDirect3DTexture9* water,UINT width,UINT height,const float* legacyFog,
                 float minZ,float maxZ,float nearZ,float farZ,const float* projection,const float* inverseView,const NorthlightCelestial::Context& context,
                 const NorthlightCelestialGlow::Hue& hue,bool replaceBackground=false){
-        glow=hue;
+        glow=hue;clockSkyReady=false;
         if(failed||!target||!depth||!width||!height||!projection||!inverseView||!std::isfinite(minZ)||!std::isfinite(maxZ)||maxZ<=minZ||
-           !std::isfinite(nearZ)||!std::isfinite(farZ)||nearZ<=0||farZ<=nearZ||!load())return false;
+           !std::isfinite(nearZ)||!std::isfinite(farZ)||nearZ<=0||farZ<=nearZ)return false;
+        if(context.clockOnly){
+            // The frame needs a valid background mask for safe cloud occlusion.
+            if(!skyLayers||!resources()||!haloResources())return false;
+            clockSkyReady=true;
+            glow.strength=glow.moonStrength=0; // use the resolved regional disc tint
+        }else if(!load())return false;
         observer.finishObservations();
         const bool skybox=skyboxFrame(context,replaceBackground);
         // A palette replacement owns the background. If the mask was lost
@@ -504,7 +524,7 @@ public:
         // Remember what the sky-phase draw needs next frame.
         std::memcpy(earlyProjection,projection,12);earlyWorldMaxDepth=maxZ;earlyWidth=width;earlyHeight=height;earlyValid=true;
         for(unsigned i=0;i<2;++i){
-            if(NorthlightCelestial::lateBody(skybox,(drawnEarly>>i)&1,(offscreenOwned>>i)&1,observer.lateDisc(i,suppressed),context.skyboxCover>0,(drawnSkyboxEarly>>i)&1)){
+            if((context.clockOnly&&(suppressed&(1u<<i)))||NorthlightCelestial::lateBody(skybox,(drawnEarly>>i)&1,(offscreenOwned>>i)&1,observer.lateDisc(i,suppressed),context.skyboxCover>0,(drawnSkyboxEarly>>i)&1)){
                 // Skybox frame, or a body the planet phase did not cover (e.g. an interior skybox the sky snapshot missed): the
                 // pre-planet-phase late path. The disc is depth-occluded by the world and sky model; the full glare (compact
                 // core and tail) follows it with the same placement. A failed body must not take the other one with it.
@@ -517,7 +537,8 @@ public:
                 if(visible)drawnLate|=1u<<i;
                 auto halo=disc[i];halo.tangentRadius*=i?MoonGlareSupport:SunGlareSupport;
                 if(NorthlightCelestialDisc::screenBounds(halo,inverseView,projection[0],projection[1],projection[2],width,height,bounds[i])&&
-                   drawDisc(i,target,width,height,projection,inverseView,disc[i],bounds[i],depth,water,minZ,maxZ,nearZ,farZ,legacyFog,true,bodies[i]->emission,true,skyBand.depth(maxZ),true))drawnLate|=1u<<i; // the glare owns the body too
+                   drawDisc(i,target,width,height,projection,inverseView,disc[i],bounds[i],depth,water,minZ,maxZ,nearZ,farZ,legacyFog,true,bodies[i]->emission,true,skyBand.depth(maxZ),true,
+                            context.clockOnly?bodies[i]:nullptr))drawnLate|=1u<<i; // the glare owns the body too
                 continue;
             }
             if(i==1)continue; // moon surface/halo already share the native planet phase
@@ -579,7 +600,7 @@ public:
     // restores the state. hazeAtSun: NorthlightCelestialGlow::hazeAtSun().
     bool renderVeil(IDirect3DSurface9* target,float hazeAtSun,float skyTransmittance=1){
         const auto& g=sunGlare;
-        if(failed||!g.valid||!target)return false;
+        if(clockSkyReady||failed||!g.valid||!target)return false;
         float c[NorthlightCelestialVeil::Registers][4];std::memcpy(c,g.constants,sizeof c);
         // The glare weights already carry the edge fade; scale both by the veil.
         const float veil=NorthlightCelestialGlow::veilStrength(c[9][3],1,hazeAtSun,skyTransmittance);
