@@ -33,7 +33,7 @@ or select 250 to 10,000 yards in steps of 250. Save to keep the distance in
 
 | Path | Contents |
 |---|---|
-| `src/<group>/` | DLL sources, grouped: `proxy` (the D3D9 proxy and device mirror), `core` (settings, memory, logging, profiling), `world`, `replay`, `shadows`, `gi`, `lights`, `sky`, `water`, `gamedata` (tables derived from the game's MPQs), `generated` (headers written by the generators and shader compilers; do not edit) |
+| `src/<group>/` | DLL sources, grouped: `proxy` (the D3D9 proxy and device mirror), `vklayer` (the Vulkan layer for the stock x64 client), `core` (settings, memory, logging, profiling), `world`, `replay`, `shadows`, `gi`, `lights`, `sky`, `water`, `gamedata` (tables derived from the game's MPQs), `generated` (headers written by the generators and shader compilers; do not edit) |
 | `shaders/` | `*.hlsl` and their `*-shader-build.json` manifests; `shaders/compiled/` holds the compiled `<Entry>.bin` and `.bin.asm` |
 | `scripts/` | `build_renderer.py`, `build_environment.py`, `generate_*.py`, `run_tests.py`, `check_layout.py`, `pe_normalized_hash.py`; `scripts/shaders/` holds the shader compilers (`compile_*_shaders.py`, `compile_shaders.cpp`, `disassemble_*.cpp`) |
 | `renderer/` | `windows-package/`, `mac-package/`, `linux-package/`, the player installer `northlight_install.py`, the pipeline and packaging tools (`world_*_builder.py`, `extract_*.py`, `migrate_mac_proxy.py`, `build_packages.py`, `package-pins.json`, ...) and the built `frd9.dll` |
@@ -282,6 +282,23 @@ writes a standalone proxy and assets to `out/x86-on12-proxy/`. Use
 `Backend=native`, `ExperimentalHDR=1`, windowed presentation and 1× MSAA.
 This variant uses direct submission with native HDR. Its device smoke test is
 `python tests/test_renderer_assets_dll.py --x86-on12 --hdr --gpu-transfer`.
+
+## Stock x64 client: Vulkan layer
+
+`src/vklayer/` is a Vulkan layer that injects Northlight into an unmodified
+`WowClient64.exe -vulkan`. The Vulkan loader loads it for one process through
+environment variables, so nothing in the client folder changes. It is an
+experiment: it captures frames, injects passes after the world render pass, and
+runs a port of contact AO. Build and start it with:
+
+```powershell
+python scripts/build_vulkan_layer.py
+powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -ContactAO
+```
+
+[The Vulkan layer guide](x64-vulkan-layer.md) covers the current state, the
+file-driven test loop, the code map, the client's frame layout and the next
+steps.
 
 ## Source-linked Windows x64 client
 

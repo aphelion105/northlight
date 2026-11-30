@@ -129,6 +129,7 @@ test_dxvk3_lock_flags.py
 test_dxvk_engine_name.py
 test_effect_coverage_gpu.py
 test_effect_diagnostic_wiring.py
+test_effect_registers.py
 test_effect_switches.py
 test_effect_ui_target.py
 test_effects_buckets.py
@@ -659,6 +660,11 @@ test_unlit_receiver.py
 test_upload_locks.py
 test_upload_payload_release.py
 test_utf8_paths.py
+test_vklayer_frame_state.py
+test_vklayer_gpu.py
+test_vklayer_loader.py
+test_vklayer_logic.py
+test_vklayer_manifest.py
 test_vs_class_cache.py
 test_vulkan_shader_package.py
 test_water_distance_gpu.py

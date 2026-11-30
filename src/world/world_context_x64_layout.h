@@ -87,4 +87,16 @@ inline bool resolveLayout(std::string_view code,uintptr_t textRva,
     out=next;
     return true;
 }
+
+// The Vulkan Gx device's (CGxDeviceVulkan) vtable RVA, or 0. Taken from its destructor, which stores the
+// vtable, calls the base cleanup and then reads the device member at +0x5cf8. Checked in game: the Gx device
+// the client creates with -vulkan has this vtable. Separate from resolveLayout so the D3D gate is unchanged.
+inline uintptr_t resolveVulkanDevice(std::string_view code,uintptr_t textRva,ImageRange readOnly) {
+    const auto at=uniqueCode(code,"\x48\x8b\xd9\x48\x8d\x05????\x48\x89\x01\xe8????\x48\x8b\xbb\xf8\x5c\x00\x00");
+    if(at>=code.size())return 0;
+    int32_t delta;
+    std::memcpy(&delta,code.data()+at+6,sizeof delta);
+    const int64_t target=int64_t(textRva)+int64_t(at)+3+7+delta;
+    return target>0&&readOnly.contains(uintptr_t(target),8)?uintptr_t(target):0;
+}
 } // namespace NorthlightX64World

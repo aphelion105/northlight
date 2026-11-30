@@ -81,11 +81,7 @@
     }
 
     void setScreenCamera(float (&c)[68][4],UINT w,UINT h,float nearZ,float farZ,float minZ,float maxZ)const{
-        c[0][0]=1.f/w;c[0][1]=1.f/h;c[0][2]=nearZ;c[0][3]=farZ;
-        c[1][0]=projection[0];c[1][1]=projection[1];c[1][2]=projection[2];c[1][3]=minZ;
-        c[2][0]=1.f/(maxZ-minZ);
-        memcpy(c[3],context.inverseView,64);
-        c[33][0]=float(w);c[33][1]=float(h);c[33][2]=float(w/2);c[33][3]=float(h/2);
+        NorthlightEffectRegisters::cameraRows({w,h,projection[0],projection[1],nearZ,farZ,minZ,maxZ,projection[2]},context.inverseView,c);
     }
 
     void prepareFrameShaderBank(const ScreenFrameInputs& in,const NorthlightWeatherEffects::Frame& wx,

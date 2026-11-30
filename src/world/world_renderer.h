@@ -32,6 +32,7 @@
 #include "menu_environment.h"
 #include "underwater_fade.h"
 #include "projection.h"
+#include "effect_registers.h"
 #include "celestial_context.h"
 #include "moon_cloud_field.h"
 #include "native_moon_visibility.h"

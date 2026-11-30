@@ -1,0 +1,754 @@
+# Northlight Vulkan layer for the stock x64 client
+
+This is the working guide for the Vulkan layer that injects Northlight into an
+unmodified `WowClient64.exe -vulkan`. It is written for whoever continues the
+project, human or agent. It covers the current state, how to build, run and
+test, how the code is organised, what is known about the client's frame, and
+what to do next. For the reasoning behind the approach and the dated history of
+each iteration, see
+[the injection investigation](x64-vulkan-injection-investigation-20261129.md).
+
+Do not confuse it with the other x64 Vulkan work:
+
+| Route | What it is | Where |
+| --- | --- | --- |
+| **Vulkan layer (this document)** | A DLL loaded into the stock client by the Vulkan loader. The exe is not changed; players add a `version.dll` loader stub and a `northlight` folder beside it. | `src/vklayer/`, branch `feat/vulkan-layer-spike` |
+| Source-linked Native Vulkan | Northlight compiled into our own client build, `WowClientNorthlight64.exe`, through a patch to wowdecomp | `scripts/integrations/wowdecomp/`, `docs/native-vulkan.md` on branch `feat/native-vulkan` |
+| x64 D3D9 proxy | The D3D9 renderer DLL used by the x64 client's D3D9 mode | `src/proxy/`, `docs/development.md` |
+
+The user requires the injected route: no custom-built client exe.
+
+## Status (30 November 2026)
+
+Working:
+
+- **Loading.** The loader inserts the layer for one process, alongside the
+  ReShade 6.8 implicit layer. The client runs from login to in-world.
+- **Inspection.** Every shader module is named by its D3D9 shader. A frame
+  capture dumps the command stream, including the worker-thread secondaries,
+  and decodes each draw's per-draw record.
+- **Injection point.** The layer's own passes run after the world render pass,
+  before bloom, the UI and ReShade.
+- **Contact AO.** A port of Northlight's default contact AO renders correctly
+  (mode 3). It darkens creases, step edges and the ground under characters and
+  props.
+- **Live camera projection.** The layer reads the client's projection every frame
+  from the per-draw constant rows (see "Camera projection" below). Reads succeed
+  on more than 99.7 % of frames; on a miss it keeps the last value read.
+- **Draw classes.** Every draw is classified from its pipeline's shader names:
+  terrain, WMO, model, particle, liquid, fixed-function, and others (see
+  "Draw classes" below). Each class can be hidden live to check the result
+  on screen.
+- **Masks.** Contact AO skips water and keeps effects (particles, decals,
+  weather) on top of the AO, as the D3D9 proxy does. The masks
+  come from replaying the world pass's mask-class draws (see "Masks" below).
+  They pass the GPU test and were checked in game.
+- **World state.** Once per world pass the layer reads the camera, view,
+  map, sun direction, sky colours and day fraction from client memory (see
+  "World state" below). In game the world grid (mode 4) stays fixed to the
+  ground while the camera turns and moves.
+- **Fog preservation.** The layer reads the game's fog every frame from
+  the M2 constant rows (see "Fog" below). The AO composite then leaves
+  the fogged share of each pixel unoccluded, as the proxy does.
+- **Effect host.** Every injected pass (contact AO, the depth inset, the
+  world grid) runs through one host: targets, the sampled depth, a scene
+  copy, a `Regs { vec4 c[256]; }` uniform block in the translated effects'
+  layout, and GPU timestamps per pass (see "Effect host" below). Contact AO
+  through the host gives the same frame, byte for byte, as before it.
+- **Freeing.** The host's targets, framebuffers and descriptor sets are freed
+  when the client destroys the views or images they were built over.
+- **Player install.** The layer is `VK_LAYER_NORTHLIGHT` and runs contact
+  AO by default. A `version.dll` loader stub enables it when the client is
+  started in any way, with no launcher (see "Player package" below). It
+  passes the loader test and the GPU test. In game, installed with
+  `--install` and the client started normally, the layer loaded through the
+  stub, read the fog and ran contact AO from the first world frame.
+
+Not done:
+
+- Contact AO has no colour bounce, by design. Bounce light belongs to
+  dedicated GI code, not yet written (next step 4), not to AO or fog.
+- No other Northlight effect is ported. There is no in-game settings panel;
+  players edit `northlight\ao.ini`.
+- Terrain draws are indirect, so their per-draw records are not decoded.
+- Static (WMO) draws' vertex-register base is unknown.
+
+## Build
+
+```powershell
+python scripts/build_vulkan_layer.py
+```
+
+- It writes `out/vklayer/VkLayer_northlight.dll` and its loader manifest
+  `VkLayer_northlight.json`. `out/` is the path `northlight_paths.out()` returns.
+- Compiler: Zig 0.15.2 (`zig c++ -target x86_64-windows-gnu -std=c++17 -O2`).
+  The whole layer is one translation unit, `src/vklayer/vk_layer_northlight.cpp`,
+  plus `vklayer_logic.h`, its pure helpers.
+  `AGENTS.md` describes running Zig outside the restricted sandbox.
+- Vulkan headers: `--vulkan-headers`, then `VULKAN_SDK`, then
+  `tools/Vulkan-Headers-*/include`. v1.4.369 from KhronosGroup/Vulkan-Headers is
+  in use.
+- glslang: `--glslang`, then `VULKAN_SDK`, then `tools/glslang-*/bin`. The
+  release build of glslang 16.6.0 is in use.
+- Shaders: every `src/vklayer/*.vert` and `*.frag` is compiled with
+  `--target-env vulkan1.2` to `out/vklayer/generated/<stem>_<stage>.h`. That
+  header holds a `uint32_t` array named `<stem>_<stage>_spv`. `#include`
+  works, as `contact_ao_common.glsl` shows.
+- The running client locks the DLL. Close the test client first; the user has
+  said it may be stopped by PID without asking. `--out <dir>` builds elsewhere;
+  the tests use it, so they run while the client is open.
+
+## Tests
+
+```powershell
+python scripts/run_tests.py --suite vklayer --strict
+```
+
+These tests need no game and no user, so run them after every layer change
+before you relaunch the client.
+
+- `test_vklayer_logic.py` builds `tests/vklayer_logic.cpp` against
+  `vklayer_logic.h`. It checks that the projection test accepts the client's
+  matrix and rejects other matrices: column-major, OpenGL-style, reversed Z
+  and skewed. It also checks the fallback projection against the client's
+  values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every `ao.ini` key and
+  clamp, and contact AO's `Regs` rows.
+- `test_vklayer_gpu.py` (`requires=vulkan`) builds the layer and
+  `tests/vklayer_gpu.cpp`. It makes a Vulkan device through the system loader
+  with only this layer enabled; `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps
+  ReShade out. It records one pass shaped like the client's world pass, with
+  five secondaries, and reads the colour back. The scene has a background
+  plane, a nearer box and a sky band. The test checks modes 0 to 4:
+  - Mode 0 leaves the frame unchanged.
+  - Mode 1 draws the magenta square.
+  - Mode 2 draws the depth inset (raw depth .9 in red) and mode 4 draws
+    nothing, since the test has no client camera.
+  - Mode 3 darkens a ring round the box: 239 at the default strength and
+    223 at 200%, on an RTX 3080. It leaves flat surfaces and the sky white,
+    stays grey, and does nothing at strength 0.
+  - Through the `version.dll` stub: the exe is copied beside the stub and a
+    `northlight` folder with the layer, and run with no `VK_` or
+    `NORTHLIGHT_` settings. The layer loads, defaults to mode 3 and gives
+    the same ring as the run above. The test exe imports `VERSION.dll`, as
+    the client does.
+  - With `vklayer_quad.vert`/`.frag` and `vklayer_liquid.frag` compiled
+    and a manifest naming the liquid shader `psLiquidWater`, two secondaries
+    draw a white quad each: a fixed-function one on the left and a liquid
+    one on the right. Together they cover the ring. The masks keep AO off
+    it (255 at 200 %), `masks=0` darkens it again, and `debug=6` shows red
+    on the left, blue on the right and black sky.
+  - The effect host frees its frame with the world views, logs each pass's
+    GPU time when the device is destroyed (`ao masks`, `ao`, `ao filter`,
+    `ao composite`), and its scene copy holds the scene: `debug=8` puts the
+    copy taken before AO back over the frame, which comes out white.
+
+  Mode 3 uses the fallback projection, because the test has no per-draw
+  data. Only the game tests the live projection read.
+
+- `test_vklayer_frame_state.py` builds `tests/vklayer_frame_state.cpp`
+  against `frame_state.h` and the backend-neutral readers in `src/world`. It
+  finds the Vulkan Gx device's constructor in synthetic client code (and
+  refuses the D3D one, a duplicate or a vtable outside `.rdata`). Over a fake
+  client memory it reads the camera, view, map and sky: through the Vulkan
+  device's view stack, through the camera's basis when another device or
+  matrix is on top, and not at all while loading, on a transport or without
+  the device. It checks that the view and its inverse map a world point both
+  ways, and the grid's `Regs` rows.
+- `test_effect_registers.py` builds `tests/effect_registers.cpp` against
+  `src/core/effect_registers.h`, the screen camera rows that the D3D9 proxy,
+  the source-linked build and the layer share. It checks them against each
+  backend's code from before the move, row for row and bit for bit.
+- `test_vklayer_loader.py` builds the stub and `tests/version_stub_check.cpp`,
+  which imports `VERSION.dll` and compares the stub's answers with the system
+  DLL's. It checks that the stub exports every system export, sets the loader
+  settings only when `northlight\VkLayer_northlight.json` is beside it, extends
+  existing settings without repeating them, and does nothing with
+  `NORTHLIGHT_DISABLE=1`. It also installs into and removes from a stand-in
+  client folder: a foreign `version.dll` is never replaced or removed, and an
+  update keeps the player's `ao.ini`.
+
+Move new pure logic into `vklayer_logic.h` and test it there. Check a new
+injected pass in `vklayer_gpu.cpp`'s scene.
+
+## Run
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -ContactAO
+```
+
+The launcher sets `VK_ADD_LAYER_PATH`, `VK_LOADER_LAYERS_ENABLE` and
+`VK_INSTANCE_LAYERS` for the child process only, then starts
+`<client>\WowClient64.exe -vulkan` from the client folder. The client folder
+comes from `[paths] client` in `northlight.local.ini`; on this machine it is
+`D:\Games\wow64`.
+
+| Switch | Effect |
+| --- | --- |
+| *(none)* | Pass-through logging only (the launcher sets mode 0; without it the layer defaults to mode 3) |
+| `-Marker` | Mode 1: a magenta 160×160 square after the world pass |
+| `-DepthView` | Mode 2: the world depth in a quarter-size inset |
+| `-ContactAO` | Mode 3: contact AO |
+| `-WorldGrid` | Mode 4: world-space grid lines from the depth and the camera read from memory (the G1 check) |
+| `-AoDebug`, `-AoRadius`, `-AoStrength`, `-Fov`, `-Near` | Starting AO settings (`ao.ini` overrides them live) |
+| `-Hide <classes>` | Drop these draw classes, for example `liquid,particle` (`ao.ini` `hide =` changes it live) |
+| `-CaptureAt <n>` | Capture at present number *n* |
+| `-LoaderDebug` | Write the Vulkan loader's log to `out/vklayer/loader.log` |
+| `-Shaders <dir>` | Set `GX_VULKAN_SHADERS` |
+
+Environment variables read by the layer: `NORTHLIGHT_VKLAYER_MARKER` (mode),
+`NORTHLIGHT_VKLAYER_CAPTURE_AT`, `NORTHLIGHT_VKLAYER_NEAR`, `_FAR`, `_FOV`,
+`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`, `_MASKS`, `_FOG`,
+`NORTHLIGHT_VKLAYER_LIVE_PROJECTION` (0 turns the live read off) and
+`NORTHLIGHT_VKLAYER_SCAN_PROJECTION` and `NORTHLIGHT_VKLAYER_HIDE` (draw classes
+to drop). The near, far and field-of-view values
+apply only until the first live read succeeds, or when the live read is off.
+
+**Client build.** Tested on the 26 November `WowClient64.exe`, SHA256
+`d2d45cda…`. The 29 November build crashes at start-up at
+`WowClient64.exe+0x2745` with or without the layer, so it was rolled back.
+Check the exe hash before you blame the layer for a start-up crash.
+
+The launcher sets `NORTHLIGHT_DISABLE=1`, so an installed `version.dll` stub
+stays out and only the build in `out/vklayer` loads.
+
+## Player package
+
+```powershell
+python scripts/package_vulkan_layer.py
+python scripts/package_vulkan_layer.py --install D:\Games\wow64
+python scripts/package_vulkan_layer.py --uninstall D:\Games\wow64
+```
+
+By default the script writes only to the out folder: `out/vklayer-package`
+and `out/vklayer-package.zip`. Installing is optional and needs the client
+folder named: `--install DIR` builds and then copies the package into `DIR`,
+and `--uninstall DIR` removes it. There is no default game folder. The
+package holds:
+
+| File | Role |
+| --- | --- |
+| `version.dll` | Loader stub, `src/vklayer/version_stub.cpp` |
+| `northlight/VkLayer_northlight.dll`, `.json` | The layer and its loader manifest |
+| `northlight/ao.ini` | Settings with comments; the layer re-reads it while the game runs |
+
+The client imports `VERSION.dll` statically, and `version.dll` is not a
+KnownDLL, so the copy in the client folder loads before the client's code
+runs. In `DllMain` the stub appends `<its folder>\northlight` to
+`VK_ADD_LAYER_PATH` and `VK_LAYER_NORTHLIGHT` to `VK_LOADER_LAYERS_ENABLE` and
+`VK_INSTANCE_LAYERS`. The client loads `vulkan-1.dll` later, so the loader sees
+them. The stub hooks nothing, and does nothing when the layer's manifest is
+missing or `NORTHLIGHT_DISABLE=1` is set.
+
+Each of the 17 system `version.dll` exports is an assembly trampoline. The
+first call loads the system DLL by its full path (not in `DllMain`, which runs
+under the loader lock), and every call jumps to the real function, so any
+signature passes through. `NorthlightLoaderVersion` marks the stub: install
+and uninstall refuse to replace or remove a `version.dll` without it. Install
+keeps an existing `northlight\ao.ini`; uninstall keeps it too, along with the
+`northlight` folder.
+
+Without `NORTHLIGHT_VKLAYER_MARKER` the layer runs contact AO (mode 3). Players
+change it through `ao.ini`; turning it off means `strength = 0`, removing
+`version.dll`, or `NORTHLIGHT_DISABLE=1`.
+
+Child processes inherit the environment the stub sets. That is harmless unless
+a child creates a Vulkan device whose pass has four or more secondaries.
+## Test loop without the user
+
+Logging in needs the user. After a rebuild, relaunch the client and ask the
+user to say when they are in world. Everything after that can be driven from
+files beside the DLL, in `out/vklayer/`:
+
+| File | Effect |
+| --- | --- |
+| `northlight-vklayer.log` | The layer's log, rewritten at each start |
+| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `fog` (0 turns fog preservation off), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
+| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
+| `capture.request` | Create it: the next two frames' command streams are dumped into the log (Ctrl+Shift+F9 in game does the same) |
+
+`debug` views: 0 AO on the scene, 1 the AO term after the masks, 2 depth (red:
+log view distance, green: sky, blue: raw depth above 0.94), 3 normals, 4
+filtered AO texels, 5 raw AO texels, 6 the masks (red: effect coverage, green:
+additive light, blue: water), 7 the fog share `1 - T` (black: no fog, white:
+fully fogged).
+
+`ao.ini` keeps values that a later write omits, so write every key you depend
+on. For example, after `strength=0`, write `strength=100` again. Writing the
+file at the moment the layer reads it can fail with "stream was not readable";
+retry the write.
+
+**Do not use desktop screen capture.** `CopyFromScreen` and `PrintWindow` of
+the client returned the same stale frame for minutes. Use `shot.request`. To
+view a snapshot, convert `shot.bmp` to PNG with System.Drawing: a
+half-size PNG is enough. A script that writes `ao.ini`, requests a shot and
+converts it is about 15 lines of PowerShell.
+
+## Code map
+
+`src/vklayer/vk_layer_northlight.cpp`, by section banner:
+
+| Section | Contents |
+| --- | --- |
+| logging | `logf`, `fmt`, the log beside the DLL |
+| dispatch | `Instance`, `Device`; `NL_DEVICE_FUNCS` (intercepted) and `NL_DEVICE_EXTRA` (called but not intercepted) X-macros; `instanceOf`/`deviceOf` by dispatch key |
+| tracked objects | Shader labels from `VulkanShaders/manifest.txt`, memories, buffers, descriptor-set bindings, render-pass shapes (`PassShape`), image views (`ViewInfo`), framebuffers |
+| capture | `PendingRead`, `Recording`, deferred reads at submit, per-draw record decoding |
+| instance, device | Creation hooks; memory properties for allocation |
+| shaders, pipelines, passes | Module labelling, pipeline naming, render-pass and framebuffer tracking |
+| memory and descriptors | Allocate, free, map and unmap; buffer binding; descriptor writes |
+| marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
+| depth view pass | Mode 2, and mode 4 (the world grid, `world_grid.frag`) |
+| frame state | `updateFrameState`, once per world pass: `frameState` (camera, view, sun, sky colours, map, projection and fog), `FRAMESTATE` log lines. The memory reads are in `frame_state.h` |
+| live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h`. Then the fog: `fogSources`, `noteFogDraw`, `updateLiveFog`; `Fog`, `fogFromRows` and `fogVisibility` live in `vklayer_logic.h` |
+| draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
+| mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
+| effect host | `effect_host.inl`, included after the marker pass: `hostOpen`, `hostTarget`, `hostDraw`, `hostSceneCopy`, `hostDepthBarrier`, the timer and `hostForget` (see "Effect host") |
+| freeing per-target objects | The `DestroyImageView`, `DestroyImage` and `DestroyFramebuffer` hooks, which call `hostForget` |
+| contact AO | Mode 3: settings (`ao.ini` lines, the fallback projection and `aoRows` are in `vklayer_logic.h`), `contactAoPass`, `recordShot` and `dumpShot` |
+| command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
+| submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
+| proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
+
+`src/vklayer/version_stub.cpp` is the loader stub (see "Player package").
+`src/vklayer/frame_state.h` holds `FrameState` and `readWorld` (see "World
+state" below).
+
+Shaders:
+
+| File | Pass |
+| --- | --- |
+| `effect.vert` | The host's fullscreen triangle from `gl_VertexIndex`, with `effectUV` at location 0; used by every pass |
+| `effect_copy.frag` | The host's scene copy, texel for texel |
+| `depth_view.frag` | Mode 2 inset |
+| `world_grid.frag` | Mode 4: world-space grid lines (every 4 yards on x in red, y in green, height in blue; map chunk borders in yellow) |
+| `contact_ao_common.glsl` | Bindings, the `Regs` rows and depth/position/normal helpers, ported from `shaders/effects.hlsl` |
+| `contact_ao.frag` | Raw AO, half resolution (`AOImpl`, 8 taps, no colour bounce) |
+| `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`); water taps get no weight |
+| `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part), the water and effect masks, and the debug views |
+| `mask_water.frag` | Replaces a liquid draw's pixel shader in its mask variant: writes 1 to the water target |
+
+### How an injected pass works
+
+1. `CmdBeginRenderPass*` calls `passBegun`, which records the render pass,
+   framebuffer and area for that command buffer. `CmdExecuteCommands` counts
+   executes into it.
+2. `CmdEndRenderPass*` forwards the call, then `passEnded` runs. A pass with 4 or
+   more executes is the world pass. On this client it has 24 to 30.
+3. The mode's pass looks up the pass shape and framebuffer views. That yields the
+   colour view and image (B8G8R8A8, final layout 5 =
+   `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D32S8, final layout
+   3 = `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`).
+4. It moves depth to `DEPTH_STENCIL_READ_ONLY_OPTIMAL` and records its own
+   render passes through the effect host. A pass into the world colour uses
+   LOAD/STORE and keeps the app's layout. It then moves depth back.
+5. All objects are created through the next layer's entry points (`dev->…`),
+   never through our own hooks. They are created lazily on first use and cached
+   per colour/depth view and size.
+
+Contact AO's passes bind 0 depth (nearest), 1 AO (nearest), 2 AO (linear),
+3 water mask and 4 effect mask. Their `Regs` rows are those of
+`shaders/effects.hlsl`: c0 `ImageAndClip` (1/w, 1/h, near, far), c1
+`Lighting` (projection x/y, strength), c2 `Options` (radius in y, debug in
+z), c3 `DepthRange` (min, 1/(max-min), max), c4 `WaterInfo`, c5 `LegacyFog`
+and c6 `LegacyFogColor`. `aoRows` fills them. The apply pass outputs `(effect.rgb * (1 - keep), keep)` with
+`keep = ao + (1 - ao) * effect.a` and blends ONE / SRC_ALPHA, so the scene
+becomes `c * keep + e * (1 - keep)`, as the proxy's
+`lerp(lit, original, weight)`. Debug views replace the colour.
+
+## Effect host
+
+Groundwork G2 of [the migration plan](x64-vulkan-layer-migration.md).
+`src/vklayer/effect_host.inl` runs every pass the layer injects. Its pass
+description (`HostPass`: target, viewport, textures, constant rows, blend)
+follows `GxEffects::Pass` in the source-linked build, but shares no code with
+it.
+
+- **ABI.** One descriptor layout for every pass, the one
+  `scripts/integrations/wowdecomp/build_vulkan_effects.py` translates the
+  proxy's effects to: sampler `sN` at binding N (0 to 15), `Regs { vec4
+  c[256]; }` at binding 16, and `effectUV` (0 to 1 across the viewport) at
+  location 0 from `effect.vert`. Translated effects can run without edits.
+- **Rows.** `src/core/effect_registers.h` fills the screen camera rows:
+  `contactRows` (c0 to c3) and `cameraRows` (c0, c1, c2.x, the inverse view
+  in c3 to c6, the target size in c33). The D3D9 proxy's `setScreenCamera`
+  and the source-linked build's `Projection` and `WorldCamera` call the same
+  functions. Each pass's rows are written into the command buffer with
+  `vkCmdUpdateBuffer`, between barriers, so no frame in flight sees another
+  frame's rows.
+- **Per world framebuffer** (`HostFrame`, keyed by the colour view, depth
+  view, depth image and size): the sampled depth view, named targets
+  (`hostTarget`: `ao raw`, `ao filtered`, the masks, `scene`), framebuffers
+  and descriptor sets. `hostForget` frees them when the client destroys the
+  view or image.
+- **Scene copy.** `hostSceneCopy` draws the world colour into the frame's
+  `scene` target, for passes that read the scene while they write the world
+  colour. `debug=8` checks it: AO runs, then the copy taken before it is put
+  back, so the frame shows no AO when the copy works.
+- **Timing.** Two timestamps per pass (and per `HostStage`, used for the mask
+  replay), in four slots read back without waiting. The averages are logged
+  every 3600 world passes and when the device is destroyed:
+  `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
+  Timing is off when a queue family the client uses has no timestamps.
+
+## Masks
+
+The proxy's masks are rebuilt by replay, not stencil, because a stencil bit
+would give hard-edged quads for soft particles.
+
+- **Recording.** In mode 3 every secondary begun with
+  `RENDER_PASS_CONTINUE` records a list of ops: state calls (descriptor sets,
+  push constants and push descriptors, vertex and index buffers, dynamic
+  state), pipeline binds and the draws whose class is in a mask set. Water:
+  `liquid`, `ripples`. Effects: `particle`, `particleunlit`, `projected`,
+  `weather`, `fixedfunction`.
+- **Variants.** When a mask-class pipeline is created for a single-sample
+  pass with one colour attachment and depth, the layer also creates a
+  variant for its own mask pass. It has attachment 0 effect (RGBA8), 1 water
+  (R8) and 2 the world depth, read only. Depth writes and the stencil test are
+  off, and LESS and GREATER become LEQUAL and GEQUAL so a draw passes against
+  its own depth. Effect blending comes from `nlvk::effectBlend`: opaque and
+  alpha draws write coverage to alpha (a draw that writes depth counts as a
+  surface and clears it, except blended `fixedfunction` draws: see
+  `effectSurface`), additive and modulate draws keep their
+  own colour factors. Liquid variants swap the pixel shader for
+  `mask_water.frag`. A pipeline whose dynamic state the replay cannot
+  restore gets no variant (`MASKS no variant` in the log).
+- **Pass.** After the world pass, `contactAoPass` clears the masks and
+  replays the secondaries in execute order, then runs the AO passes. A
+  `MASKS frame …` line every 3,600 frames gives the replayed counts.
+
+The AO shader returns 1 on water, the blur gives water taps no weight, and
+the apply pass skips the AO on water and restores effects by coverage.
+
+Checked in game on 30 November 2026 at a lakeside camp, with `debug=6`:
+
+- The water mask covers the lake exactly. It stops at the dock, tents and
+  shore in front of the water, so depth testing against the world depth
+  works.
+- The campfire and glowing plants show as additive light (green).
+- With `debug=1`, the darkest AO on the lake went from 243 with `masks=0`
+  to 251 with the masks.
+- `MASKS frame` lines: every secondary replayed (20 to 30 a frame, none left
+  out), 27 to 190 water draws and 38 to 83 effect draws a frame. 145
+  variants made, none missing for world-pass pipelines. The 2 skipped are
+  startup pipelines outside the world pass.
+- NPCs carry two kinds of names: name plates (name plus health bar) and
+  plain names (name text only, with any `<title>`). Players choose which
+  they see, so both must work.
+- Several name plates were on screen, but none were in the world image that
+  `shot.request` copies right after the layer's pass. So name plates are
+  drawn after the world pass, and AO never reaches them; they need no mask.
+  A capture confirms it: after the world pass and the 640×360 bloom passes,
+  the client opens one more pass on the main target. It draws the bloom
+  composite (`postfx`) and then about 30 `fixedfunction` draws, the name
+  plates among them. Hiding `fixedfunction` hides them there, which is what
+  the earlier note under "Draw classes" saw.
+- At a second spot, with a spell running, alpha-blended smoke over two
+  braziers showed as soft red coverage, and the spell's yellow ground decal
+  (`projected`, additive) showed as green over the floor it lights.
+- Plain names (name text without a health bar) are drawn inside the world
+  pass, unlike name plates. It uses the built-in program
+  `ed0784ce…/2504 + 80733a69…/4524`, alpha blended with depth test LEQUAL
+  and depth write on. `effectBlend` treats an alpha draw that writes depth
+  as a surface, as the proxy's `classify` does (`Clear`). That gave the
+  text no coverage, and the AO term showed faint glyph outlines.
+  `nlvk::effectSurface` now makes an exception: a `fixedfunction` pipeline
+  that blends is an overlay even when it writes depth. After that change
+  every plain name showed as red coverage in `debug=6`. Only faint specks
+  remain along the text in the AO term: 244 at the darkest, against 241
+  with `masks=0`, from glyph edges and the depth the text writes.
+
+## World state
+
+Groundwork G1 of [the migration plan](x64-vulkan-layer-migration.md).
+`updateFrameState` fills `frameState` once per world pass; the passes after
+it read their camera, projection and fog from there.
+
+- **Readers.** `src/world/world_context_x64_image.h` holds the client checks
+  and the reads that do not depend on the backend: the image, its code-scan
+  layout, and the scene, view and sky reads, each over a read function.
+  The D3D9 proxy binds them to its frame snapshot in `world_context_x64.h`;
+  the layer calls them with plain `ReadProcessMemory` reads.
+  `world_camera_decode.h` (the camera maths) and `sky_lighting_decode.h` (the
+  sky block's light) are shared the same way.
+- **Device.** The view stack belongs to the Gx device. With `-vulkan` that is
+  `CGxDeviceVulkan`, vtable RVA `0xbaf388` in the 26 November build, found by
+  `resolveVulkanDevice` from its destructor. (`0xb22188`, whose constructor
+  looks like the D3D device's, is another class.) Its slot 0 holds the world
+  rotation when the world pass ends.
+- **View.** `decode` builds the view from the stack and the camera position,
+  the same as the proxy. When the stack's top is not the world view the layer
+  builds it from the camera's basis instead (`camera basis` in the log).
+  Row vectors: `p_view = (p_world, 1) * view`, D3D view space (x right, y up,
+  z forward), the space contact AO reconstructs.
+- **Sky.** Direction towards the light, direct and ambient colours and the
+  day fraction, from `decodeSkyLighting`.
+- **Not read.** The weather, the zone, and the camera on a transport
+  (`camera attached to a transport`).
+- **Log.** `FRAMESTATE map=...` when the read first works and when the map
+  changes; `FRAMESTATE not read: <reason>` when it stops; `FRAMESTATE view
+  diagnostics` (the device, the stack and the pose) when the view is rejected;
+  and stats every 3600 passes.
+- **Check.** `-WorldGrid` (mode 4) draws world-space lines from the depth and
+  `frameState`. Wrong views make them swim.
+
+## Fog
+
+The proxy's `Composite` keeps the fog the game mixed in out of the AO:
+`lit = (c - F) ao + F` with `F = min((1 - T) fogColor, c)`. The layer does the
+same with the game's own constants:
+
+- **Where they are.** The M2 vertex shaders compute the fog factor as
+  `T = min(pow(max(z x + y, 0), p), 1)` at view depth `z`, from vertex `c30`
+  = `(x, y, p)`. The M2 pixel shaders mix `lerp(c2, lit, T)`. Both are read
+  from the shared register rows (see "Per-draw data" below), at rows +47 and
+  +2 from `shadowBaseOffset`.
+- **Which draws.** Only depth-writing model pipelines (`fogSources`); the
+  layer prefers a reading with fog on among the 16 most recent such draws.
+  `nlvk::fogFromRows` rejects rising ramps, powers outside (0, 64] and
+  colours outside [0, 1]. A flat ramp (`x = 0`, `y >= 1`) means fog off.
+- **Composite.** The apply pass adds `F (1 - keep)` to its output colour, so
+  the frame becomes `c keep + (e + F)(1 - keep)`. The proxy's `min(F, c)`
+  is left out because the blend cannot read `c`. A fogged surface has
+  `c = T X + (1 - T) fogColor >= F` anyway.
+- **Log.** A `FOG` line on each change gives the ramp, the colour and the
+  distances where the fog starts and is complete. A `FOG stats` line comes
+  every 3,600 frames.
+
+Checked in game on 30 November 2026, flying high over hazy forest:
+
+- The log read `ramp=(-0.000577 1.4286 1.5) colour=(0.53 0.57 0.59)`: clear
+  to 743 yards, complete at 2,477, the far clip.
+- 3,343 of the first 3,600 frames had a reading.
+- `debug=7` matched the haze in the scene: black near the player, rising to
+  white at the far ridges.
+- At 200 % strength, AO darkened the distant fogged trees by 0.8 levels
+  with `fog=0` and 0.2 with `fog=1`, against `strength=0`. The ground
+  near the player was the same either way.
+
+## What is known about the client's frame
+
+Measured on the 26 November build, RTX 3080, 2560×1440.
+
+**Instance and device.** Vulkan is loaded at run time (`LoadLibrary` of
+`vulkan-1.dll`). The instance is Vulkan 1.2; the device is 1.4, with dynamic
+rendering, `push_descriptor`, `draw_indirect_count`, `maintenance5`,
+`host_image_copy` and external memory. One graphics queue carries the frame.
+
+**Frame order (in world).**
+
+1. Main render pass, cleared: B8G8R8A8 colour (format 44) and D32S8 depth
+   (format 129).
+2. Shadow maps at 2048×2048 (R32F and D32S8).
+3. World render pass on the main target: `vkCmdExecuteCommands` over the
+   worker-thread secondaries. **Our passes go here, after this pass ends.**
+4. Blit, then bloom at 640×360.
+5. UI with dynamic rendering.
+6. ReShade, as an implicit layer above ours, post-processes the presented
+   image. A ReShade effect changed the marker's colour, so ReShade sees our
+   output.
+
+Name plates (name plus health bar) are not in the world target when step 3
+ends. They are drawn after step 4, in another pass on the main target that
+starts with the bloom composite. Plain names (text only) are drawn inside
+the world pass (see "Masks").
+
+**Depth.**
+
+- Standard depth: 0 near, 1 far, not reversed.
+- World draws use a viewport depth range of 0..0.94; the sky lies above 0.94.
+  Normalise with `(raw - 0) / 0.94` before linearising, and treat
+  normalised depth at or above 0.99999 as sky.
+
+**Camera projection.** Row-major, D3D style:
+
+```
+[1.10397 0 0 0 | 0 1.96261 0 0 | 0 0 1.00008 -0.200016 | 0 0 1 0]
+```
+
+That gives near 0.2 (`-B / A`), far 2478 (`B / (1 - A)`), a vertical field of
+view of 54.0 degrees and, at 16:9, 92.2 degrees diagonal.
+
+The client writes this matrix into the register rows of `set 3, binding 1`. That
+8 MiB buffer is a ring rewritten every frame, in blocks of 273 rows, and one copy
+of the projection sits in each block, about 1,040 per frame. For about three
+quarters of world draws it is at row `shadowBaseOffset + 19`, where
+`shadowBaseOffset` comes from that draw's per-draw record. Its absolute address
+changes every frame.
+
+How the layer reads it (`updateLiveProjection`):
+
+1. `CmdBindDescriptorSets` remembers the last `set 3` bound. `CmdDrawIndexed`
+   records the last 16 `firstInstance` values in a lock-free ring.
+2. During the injected pass, each candidate's record gives `shadowBaseOffset`
+   (4 bytes at `firstInstance × 160 + 152`). The 64 bytes at row
+   `shadowBaseOffset + 19` are tested with `projectionAt`, and the first
+   candidate that passes wins.
+3. The result is at most 16 reads of 68 bytes per frame. On a miss, the last
+   projection read is kept. Misses run at about 10 in 3,600 frames just after
+   entering the world, then none.
+
+Do not scan for it. The ring sits in device-local, host-visible memory, where
+CPU reads are very slow. A full scan of the 59 mapped allocations (up to 16 MiB
+each) took 16.7 s and stalled the client. `scanProjections` remains as an opt-in
+capture diagnostic. A capture also logs `PROJROWS` (every row that starts a
+projection) and `proj@shadow+N` for each draw, so the row offset can be checked
+again on a new client build.
+
+**Per-draw data.** The SPIR-V is translated from the D3D9 shaders, but the
+constants are not D3D9 registers:
+
+- `set 3, binding 0`: `PerDrawBuffer { PerDrawData draws[] }`, stride 160,
+  indexed by `gl_InstanceIndex` (= the draw's `firstInstance`). Fields:
+  `xform` mat4 at 0, `params` at 64, `tex[3]` at 80, `texIndices` at 128
+  (bindless indices into set 2), `flags` at 144, `boneBaseOffset` at 148,
+  `shadowBaseOffset` at 152.
+- `set 3, binding 1`: vec4 rows.
+  - The translated shaders say how they read it. The client ships each
+    module's GLSL next to its SPIR-V in `VulkanShaders/vertex` and `pixel`,
+    with the D3D9 disassembly in a comment; read those before guessing.
+  - Pixel register `cN` is row `shadowBaseOffset + N` (`ReadShadowReg`).
+  - Vertex register `cN` is row `shadowBaseOffset + 17 + N` for N < 31, and
+    the bone palette `boneBaseOffset + N - 31` above that (`ReadVertexReg`).
+    So the projection `c2..c5` is rows `+19..+22`, and the M2 fog ramp `c30`
+    is row `+47`.
+  - The block at `shadowBaseOffset` is shared by many draws in a frame.
+- `set 2`: a bindless array of 65,536 combined image samplers.
+- `set 1` `Regs { p[16], misc, v[] }` is declared but reads zero in the world.
+- `xform` is zero for the translated `vs_3_0` shaders.
+- Terrain uses `vkCmdDrawIndexedIndirectCount`, about 420 calls per frame with
+  stride 20. Its records need a GPU readback.
+
+**Shader identity.** All 1,580 SPIR-V modules in `VulkanShaders` match the
+manifest by an FNV hash of their content. The manifest keys them by the MD5 of
+the DX9 bytecode, so pipelines are named like `Terrain:13 | Terrain3:40`.
+
+**Memory mapping.** The client maps with `VK_WHOLE_SIZE`. A reader must bound
+by the allocation size (`Memory::allocation`), not the map size, and must drop
+freed memory (`FreeMemory` hook).
+
+## Draw classes
+
+The class of a draw is the class of its bound graphics pipeline, decided once
+at pipeline creation from the manifest names of its shaders
+(`nlvk::pipelineClass`). The vertex shader decides first, because the M2
+families are vertex shaders, then the pixel shader. The M2 rules match the
+D3D9 proxy's table in `src/gamedata/m2_shader_families.h`.
+
+| Class | Shader names |
+| --- | --- |
+| `terrain` | `Terrain*` (vertex `Terrain`, pixel `Terrain0..3`, `_pcf`, `_env`, `TerrainSM`) |
+| `wmo` | `MapObj*` |
+| `model` | `Diffuse_*` vertex shaders other than the two below, `Combiners_*` pixel shaders |
+| `particle` / `particleunlit` | `CDiffuse_T1` / `Color_T1`. The three records the two share count as `particle`, as in the proxy |
+| `projected` | `Diffuse_Proj_Proj`, `Color_Proj_Proj` |
+| `liquid` / `ripples` | `vsLiquid*`, `psLiquid*` / `WaterRipples` |
+| `detail` | `DetailDoodad` (ground clutter) |
+| `weather` | `rain`, `sand`, `snowpoint`, `patter` (and their `@ff` forms) |
+| `shadow` | `ShadowMap`, `ShadowMapSL` (the 2048² shadow pass) |
+| `postfx` | `FFX*`, `Desaturate` |
+| `ui` | `UI` |
+| `fixedfunction` | Pipelines whose shaders are all missing from the manifest: the client's built-in programs |
+| `unknown` | Anything else. None was seen in game |
+
+What was checked in game on 30 November 2026, Argent Stand in Zul'Drak, by
+hiding one class at a time with `shot.request`:
+
+- `terrain`: the tiled ground went, showing WMO floors and empty space below.
+- `wmo`: the buildings, ruins and steps went.
+- `model`: trees, tents, characters and the sky dome went. The sky dome is an
+  M2. Their shadows went with them, because shadow-pass draws are classified
+  by the hidden pipelines too.
+- `particle`: the glow on the player's weapon went.
+- `fixedfunction`: every name went. A later check (see "Masks") found two
+  kinds: plain names are drawn in the world pass, and name plates (with
+  health bars) in a later pass on the main target, after bloom. The same
+  built-in pipelines draw both.
+- `liquid` and `ripples`, checked at a lakeside camp: the lake surface went,
+  leaving the lake bed. The rest of the frame did not change.
+- `detail`, checked on grassy ground: the grass tufts went, leaving the bare
+  terrain texture.
+- `projected`, checked with a spell's yellow ground decal: the decal never
+  showed in 4 snapshots with `projected` hidden. It showed in 2 of 4 with
+  `projected` shown; in the other 2 the spell had already ended. The decal
+  fades with the spell, so check this again with a decal that lasts longer.
+  The frame counts showed one `projected` draw call while the decal was up.
+
+One frame there had 1,000 to 1,100 draw calls: model 579, wmo 193,
+particle 94, fixedfunction 82, shadow 64, terrain 42, liquid 14, postfx 4,
+ripples 1, detail 1, unknown 0. A capture shows four built-in program pairs.
+The ones by SPIR-V content hash and size are:
+
+- `9f9ffca6…/5048 + 74f1647e…/10088`: in the world secondaries.
+- `ed0784ce…/2504 + 80733a69…/4524`: orthographic push constants, so screen
+  space.
+- `c1ce60ed…`.
+- `40d5b5fb…`: the UI pass.
+
+They are tied to this client build. A finer split of `fixedfunction`, such as
+name plates against ribbons, needs draw state, for example blend and depth
+write, which the pipeline creation log already records.
+
+The per-draw `flags` field (5, 105, 205, 305, 705, 905, 7, 0, 1, 201) is not
+used. The shader names are enough. Liquid draws carry 205, model draws 5 to
+305, and WMO draws 5 to 905.
+
+`tests/test_vklayer_manifest.py` fails if a client update adds a shader
+family that gets no class.
+
+## Pitfalls already hit
+
+- **Reading past a mapping crashes the client.** The first projection scan
+  treated `VK_WHOLE_SIZE` as a length.
+- **Scanning mapped memory freezes the client.** The client's host-visible
+  memory is also device-local, and CPU reads from it run at a small fraction of
+  normal speed. A full scan took 16.7 s. Read known addresses only. The capture
+  scan is opt-in, runs once per capture and reads the first 4 MiB of each
+  mapping.
+- **A wrong projection scale makes AO vanish.** It is not a shader bug.
+  Positions that are too large put every occluder outside the radius. Check
+  `debug=2` and `debug=3` first; they show depth and normals directly.
+- **Contact AO is subtle at defaults.** At 2 yards and strength 100 % (0.6),
+  the darkening is small, as in the D3D9 proxy. Compare with `strength=0`, not by
+  eye.
+- **Escaping in scripted edits.** Bash heredocs that contain Python with `\\`,
+  or `\n` inside the X-macro lists, corrupted the source more than once. Write
+  patch scripts with a file-writing tool, or edit directly.
+- **Python `write_text` adds CRLF on Windows.** The repository's files are
+  LF. Patch scripts must read and write bytes, or the whole file shows as
+  changed.
+- **Not every model draw carries the world's fog.** Additive models carry a
+  black fog colour, some blended models grey, and the sky dome a flat
+  (switched-off) ramp. Reading the fog from any model draw made it flicker
+  between on and off. Depth-writing models carry the real fog.
+- **The AO snapshot buffer** is replaced when the world size changes and the
+  old one is not freed. It is a diagnostic only.
+
+## Next steps
+
+In rough priority order:
+
+1. **Migrate Northlight's features.** [The migration plan](x64-vulkan-layer-migration.md)
+   goes through every effect and setting: which port directly (mostly from the
+   GLSL in `scripts/integrations/wowdecomp/shaders` and the translator in
+   `build_vulkan_effects.py`), which need shared groundwork first (camera and
+   world state, an effect host, splitting the world pass, the settings panel,
+   replaying draws from other views), and how the ones that cannot migrate as
+   they are (materials, character shadows, water, HDR, engine patches) can be
+   rewritten. Groundwork G1 (camera and world state) and G2 (the effect host)
+   are done; G3, splitting the world pass, is next.
+2. **Solve the data gaps.** The view and camera now come from memory (see
+   "World state"). Left: read terrain indirect records back from the GPU, and
+   find the static (WMO) vertex-register base.
+3. **Finish productising.** The rename, the `version.dll` loader stub (option
+   A2 in the investigation), its tests and the package are done. Left: an
+   in-game settings panel (the proxy's ImGui panel in a present hook) in
+   place of editing `ao.ini`, and a quieter log for players. Keep the debug views (modes 1, 2 and 4, the
+   AO `debug` views and the `FRAMESTATE` diagnostics): the panel should
+   offer them.
+4. **Write GI.** Colour bounce comes from dedicated GI code, written later.
+   Contact AO stays occlusion only, and fog stays fog.
+
+Before committing changes, run `python scripts/run_tests.py --suite source --strict`
+as `AGENTS.md` requires, and `--suite vklayer --strict` for layer changes. In-game
+verification goes through `shot.request` and the log.
