@@ -21,10 +21,12 @@ or --uninstall. Install refuses to replace a version.dll that is not Northlight'
 existing northlight/ao.ini.
 """
 import argparse
+from contextlib import ExitStack
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -97,24 +99,81 @@ def build_stub(out):
     return dll
 
 
+PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for name in (*LAYER_FILES, 'ao.ini')))
+
+
+def check_package_output(folder):
+    if not folder.exists():
+        return
+    if folder.resolve() != folder or not folder.is_dir():
+        raise SystemExit(f'{folder} is not a Northlight package folder.')
+    entries = {p.name for p in folder.iterdir()}
+    if not entries:
+        return
+    layer = folder / 'northlight'
+    if (entries != {'version.dll', 'northlight'} or layer.resolve() != layer or not layer.is_dir()
+            or {p.name for p in layer.iterdir()} != {p.name for p in PACKAGE_FILES[1:]}
+            or any((folder / p).resolve() != folder / p or not (folder / p).is_file() for p in PACKAGE_FILES)
+            or not is_stub(folder / 'version.dll')):
+        raise SystemExit(f'{folder} is not a Northlight package folder.')
+
+
 def build(out):
-    """Builds the layer and the stub into out (the package folder); returns the zip path."""
-    if out.exists():
-        shutil.rmtree(out)
-    layer_build = out.parent / 'vklayer-package-build'
-    subprocess.run([sys.executable, str(northlight_paths.REPO / 'scripts' / 'build_vulkan_layer.py'),
-                    '--out', str(layer_build)], check=True)
-    out.mkdir(parents=True)
-    shutil.copy2(build_stub(layer_build / 'stub'), out / 'version.dll')   # without the .lib and .pdb
-    (out / 'northlight').mkdir()
-    for name in LAYER_FILES:
-        shutil.copy2(layer_build / name, out / 'northlight' / name)
-    (out / 'northlight' / 'ao.ini').write_bytes(DEFAULT_INI.encode('ascii'))
+    """Build both outputs privately, then publish the package directory and its ZIP together."""
+    out = out.parent.resolve() / out.name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    check_package_output(out)
     archive = out.with_suffix('.zip')
-    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
-        for path in sorted(out.rglob('*')):
-            if path.is_file():
-                z.write(path, path.relative_to(out).as_posix())
+    if archive == out:
+        raise SystemExit(f'The package folder and ZIP would use the same path: {out}')
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        stage = Path(tmp)
+        compiled = stage / 'compiled'
+        subprocess.run([sys.executable, str(northlight_paths.REPO / 'scripts' / 'build_vulkan_layer.py'),
+                        '--out', str(compiled)], check=True)
+        package = stage / 'package'
+        layer = package / 'northlight'
+        layer.mkdir(parents=True)
+        shutil.copy2(build_stub(compiled), package / 'version.dll')
+        for name in LAYER_FILES:
+            shutil.copy2(compiled / name, layer / name)
+        (layer / 'ao.ini').write_bytes(DEFAULT_INI.encode('ascii'))
+        staged_zip = stage / 'package.zip'
+        with zipfile.ZipFile(staged_zip, 'w', zipfile.ZIP_DEFLATED) as z:
+            for path in PACKAGE_FILES:
+                z.write(package / path, path.as_posix())
+
+        # Reserve the archive name across publishers. Keep the original folder here until both renames succeed.
+        publish = archive.with_name(archive.name + '.publishing')
+        publish.mkdir()
+        previous = publish / 'previous'
+        try:
+            check_package_output(out)
+            if archive.exists():
+                try:
+                    with zipfile.ZipFile(archive) as existing:
+                        owned = set(existing.namelist()) == {p.as_posix() for p in PACKAGE_FILES}
+                except zipfile.BadZipFile:
+                    owned = False
+                if not owned:
+                    raise SystemExit(f'{archive} is not a Northlight package ZIP.')
+            with ExitStack() as rollback:
+                if out.exists():
+                    out.rename(previous)
+                    rollback.callback(previous.rename, out)
+                package.rename(out)
+                rollback.callback(out.rename, package)
+                staged_zip.replace(archive)
+                rollback.pop_all()
+            if previous.exists():
+                for path in PACKAGE_FILES:
+                    (previous / path).unlink(missing_ok=True)
+                if (previous / 'northlight').exists():
+                    (previous / 'northlight').rmdir()
+                previous.rmdir()
+        finally:
+            if not previous.exists():
+                publish.rmdir()
     return archive
 
 

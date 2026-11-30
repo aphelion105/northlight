@@ -10,6 +10,8 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
@@ -65,6 +67,43 @@ for name in package.LAYER_FILES:
 client = folder / 'client'
 client.mkdir()
 (client / 'WowClient64.exe').write_bytes(b'')
+# A build must refuse an unrelated output directory before running a compiler.
+sentinel = client / 'player-data.txt'
+sentinel.write_text('keep', encoding='ascii')
+try:
+    package.build(client)
+    raise AssertionError('package build accepted a client as its output')
+except SystemExit as error:
+    assert 'not a Northlight package' in str(error)
+assert sentinel.read_text(encoding='ascii') == 'keep'
+# Exercise publication with the real stub and small stand-in layer files.
+def stage_layer(command, check):
+    target = Path(command[-1])
+    target.mkdir()
+    for name in package.LAYER_FILES:
+        (target / name).write_bytes((pkg / 'northlight' / name).read_bytes())
+
+
+published = folder / 'output'
+with patch.object(package.subprocess, 'run', stage_layer), patch.object(package, 'build_stub', return_value=stub):
+    archive = package.build(published)
+    old_zip = archive.read_bytes()
+    old_dll = (published / 'northlight' / package.LAYER_FILES[0]).read_bytes()
+    (pkg / 'northlight' / package.LAYER_FILES[0]).write_bytes(b'updated layer')
+    with patch.object(Path, 'replace', side_effect=PermissionError('locked ZIP')):
+        try:
+            package.build(published)
+            raise AssertionError('package publication ignored a locked ZIP')
+        except PermissionError:
+            pass
+    assert archive.read_bytes() == old_zip
+    assert (published / 'northlight' / package.LAYER_FILES[0]).read_bytes() == old_dll
+    package.build(published)
+    with zipfile.ZipFile(archive) as built:
+        assert set(built.namelist()) == {p.as_posix() for p in package.PACKAGE_FILES}
+        for path in package.PACKAGE_FILES:
+            assert built.read(path.as_posix()) == (published / path).read_bytes()
+    assert (published / 'northlight' / package.LAYER_FILES[0]).read_bytes() == b'updated layer'
 foreign = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'version.dll'
 shutil.copy2(foreign, client / 'version.dll')
 try:
