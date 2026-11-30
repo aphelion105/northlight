@@ -162,9 +162,14 @@ def compile_catalog(assets):
     lines += ['struct BillboardMip {std::uint64_t hash;unsigned format,width,height,index;};',
               'inline constexpr BillboardMip BillboardMips[]={']
     billboard_ids = {}
-    for index, body in enumerate(bodies):
-        path = 'textures\\'+body+'.blp'
-        for digest, fmt, w, h in texture_mips(read(path), path):
+    billboards = [('textures\\'+body+'.blp', index) for index, body in enumerate(bodies)]
+    # Tirisfal's HD skybox draws its own solar disc alongside the stock billboard.
+    solar_skybox = 'environments\\stars\\pogost_sun.blp'
+    if solar_skybox in textures:
+        billboards.append((solar_skybox, 0))
+    for path, index in billboards:
+        mips = textures[path] if path in textures else texture_mips(read(path), path)
+        for digest, fmt, w, h in mips:
             # Compare a substantial mip only. Tiny black/transparent levels
             # are common among unrelated textures.
             if min(w, h) >= 64:

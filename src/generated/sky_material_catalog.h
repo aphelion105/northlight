@@ -6623,6 +6623,8 @@ inline constexpr BillboardMip BillboardMips[]={
     {0x64ebee2a79819eddull,827611204u,128,128,3u},
     {0xb637beaead1163bbull,827611204u,64,64,3u},
     {0x2a0190ec0d6587a8ull,21u,64,64,4u},
+    {0x2482d7a423c2a1f8ull,894720068u,128,128,0u},
+    {0xaccfa4093a4e5702ull,894720068u,64,64,0u},
 };
 inline int billboardIndex(std::uint64_t hash,unsigned format,unsigned width,unsigned height){
     for(const auto& m:BillboardMips)if(m.hash==hash&&m.format==format&&m.width==width&&m.height==height)return int(m.index);

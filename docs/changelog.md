@@ -18,6 +18,9 @@ Includes the November 30 package refresh.
 - Narrow gaps between branches use sky-depth fog samples when available.
   HDR legacy highlight expansion preserves the original brightness along
   bright silhouettes next to clear sky.
+- The D3D9 proxy recognizes the solar disc in the Tirisfal HD skybox as
+  part of the sun replacement, so the old disc no longer appears beside
+  the sun in **Forever**. **Default** keeps the native orbit.
 - On standalone x64 Direct3D 9, **Forever** uses the imported sun and moon
   trajectories and animated sizes on supported outdoor maps. **Default** uses
   the native orbit. **Disc size** previews a regional multiplier.

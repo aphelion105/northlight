@@ -39,6 +39,10 @@ int main() {
         assert(nativeMaterialRole("environments\\stars\\icecrown_skybowla_night.blp",320)==Role::Background);
         assert(nativeMaterialRole("environments\\stars\\icecrown_skybowla_night.blp",192)==Role::Foreground);
         assert(nativeMaterialRole("environments\\stars\\pogost_sun.blp",2)==Role::Celestial);
+        assert(materialRole(0x2482d7a423c2a1f8ull,0x35545844u,128,128,2)==Role::Celestial);
+        assert(billboardIndex(0x2482d7a423c2a1f8ull,0x35545844u,128,128)==0);
+        assert(billboardIndex(0xaccfa4093a4e5702ull,0x35545844u,64,64)==0);
+        assert(billboardIndex(0x2482d7a423c2a1f8ull,0x33545844u,128,128)==-1);
     }
     {
         const int aperture[4]={100,200,250,300};
