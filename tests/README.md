@@ -70,6 +70,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=stormlib-src` | the pinned StormLib source tree in `tools/StormLib-master` (`scripts/build_stormlib.py`) |
 | `requires=world-cache` | the client's world cache, `<client>/world-cache` (`scripts/install_world_cache.py`) |
 | `requires=dll` | a built `renderer/frd9.dll` (build first) |
+| `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; runs alone like a GPU test |
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |
 | `requires=base` | `BASE=<pristine older renderer tree>` for a release gate |
 | `timing` | CPU-time budgets: the test runs alone after the others |

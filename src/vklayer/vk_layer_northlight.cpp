@@ -26,6 +26,7 @@
 #include "contact_ao_frag.h"
 #include "contact_ao_blur_frag.h"
 #include "contact_ao_apply_frag.h"
+#include "vklayer_logic.h"   // projection, settings and push-constant helpers (tested alone)
 #include <cmath>
 
 #define NL_EXPORT extern "C" __declspec(dllexport)
@@ -225,19 +226,9 @@ std::string moduleLabel(VkShaderModule m){
     return i==modules.end()?fmt("module=%llx",hid(m)):i->second;
 }
 
-// A D3D-style camera projection, row-major (see the live camera projection section).
-struct Projection {float px=0,py=0,nearZ=0,farZ=0;};
-bool projectionAt(const float* p,Projection& out){
-    if(!(p[0]>.3f&&p[0]<10.f&&p[5]>.3f&&p[5]<10.f))return false;
-    if(p[1]!=0.f||p[2]!=0.f||p[3]!=0.f||p[4]!=0.f||p[6]!=0.f||p[7]!=0.f||p[8]!=0.f||p[9]!=0.f)return false;
-    if(p[12]!=0.f||p[13]!=0.f||p[14]!=1.f||p[15]!=0.f)return false;
-    const float a=p[10],b=p[11];
-    if(!std::isfinite(a)||!std::isfinite(b)||!(a>1.f)||!(b<0.f))return false;
-    const float n=-b/a,f=b/(1.f-a);
-    if(!(n>1e-4f&&n<10.f&&f>n*10.f&&f<1e7f))return false;
-    out={p[0],p[5],n,f};
-    return true;
-}
+// A D3D-style camera projection, row-major (see the live camera projection section and vklayer_logic.h).
+using nlvk::Projection;
+using nlvk::projectionAt;
 
 // ---- capture --------------------------------------------------------------------------------------
 // Phase 1 records every command buffer begun after the request; submits are dumped until two more
@@ -843,7 +834,7 @@ struct LiveProjection {
 
 // Readable bytes of a mapping: the client maps with VK_WHOLE_SIZE, so bound by the allocation.
 VkDeviceSize mappedBytes(const Memory& m){
-    return m.size==VK_WHOLE_SIZE?(m.allocation>m.mapOffset?m.allocation-m.mapOffset:0):m.size;
+    return nlvk::mappedBytes(m.mapOffset,m.size,m.allocation);
 }
 // Host pointer to bytes [offset, offset+need) of a buffer, or null.
 const unsigned char* bufferBytes(VkBuffer buffer,VkDeviceSize offset,VkDeviceSize need){
@@ -908,7 +899,7 @@ bool updateLiveProjection(Projection& out){
 // Live tuning: ao.ini beside the DLL (key=value lines: near far fov depthmax radius strength debug live), re-read
 // about twice a second. debug: 0 = AO on the scene, 1 = AO, 2 = linear depth, 3 = normals, 4 = filtered AO
 // texels, 5 = raw AO texels.
-struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;} aoSettings;
+nlvk::AoSettings aoSettings;
 struct AoTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;};
 struct AoFrame {bool ok=false;uint32_t halfW=0,halfH=0;AoTarget raw,blur;VkFramebuffer applyFb=VK_NULL_HANDLE;VkImageView depth=VK_NULL_HANDLE;
                 VkDescriptorSet aoSet=VK_NULL_HANDLE,blurSet=VK_NULL_HANDLE,applySet=VK_NULL_HANDLE;};
@@ -963,19 +954,7 @@ void readAoFile(){
     FILE* f=_wfopen(path.c_str(),L"r");
     if(!f)return;
     auto& s=aoSettings;char line[256];
-    while(fgets(line,sizeof line,f)){
-        char k[64]={};float v=0;
-        if(sscanf(line," %63[a-z] = %f",k,&v)!=2||!std::isfinite(v))continue;
-        const std::string key=k;
-        if(key=="near")s.nearZ=std::clamp(v,.001f,10.f);
-        else if(key=="far")s.farZ=std::clamp(v,50.f,100000.f);
-        else if(key=="fov")s.fov=std::clamp(v,20.f,160.f);
-        else if(key=="depthmax")s.depthMax=std::clamp(v,.1f,1.f);
-        else if(key=="radius")s.radius=std::clamp(v,.1f,10.f);
-        else if(key=="strength")s.strength=.6f*std::clamp(v,0.f,200.f)/100.f;
-        else if(key=="debug")s.debug=std::clamp(int(v),0,5);
-        else if(key=="live")s.live=v!=0.f;
-    }
+    while(fgets(line,sizeof line,f))nlvk::applyAoLine(s,line);
     fclose(f);
     logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f debug=%d live=%d",
          s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.debug,int(s.live));
@@ -1218,14 +1197,9 @@ bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
     const auto& s=aoSettings;
     const float w=float(fb.width),h=float(fb.height),aspect=w/h;
     // The live projection when it is found; otherwise near/far/fov from the settings.
-    if(!live){
-        const float tanDiag=std::tan(s.fov*.5f*3.14159265f/180.f),diag=std::sqrt(1.f+aspect*aspect);
-        proj={diag/(tanDiag*aspect),diag/tanDiag,s.nearZ,s.farZ};
-    }
-    const float push[16]={1.f/w,1.f/h,proj.nearZ,proj.farZ,
-                          proj.px,proj.py,s.strength,0.f,
-                          0.f,s.radius,float(s.debug),0.f,
-                          0.f,1.f/s.depthMax,0.f,0.f};
+    if(!live)proj=nlvk::fallbackProjection(s.fov,aspect,s.nearZ,s.farZ);
+    float push[16];
+    nlvk::aoPushConstants(s,proj,w,h,push);
 
     const VkImageLayout depthLayout=depthDesc.finalLayout;
     const VkImageAspectFlags depthAspects=VK_IMAGE_ASPECT_DEPTH_BIT|

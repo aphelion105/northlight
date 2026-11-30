@@ -54,7 +54,8 @@ python scripts/build_vulkan_layer.py
 - It writes `out/vklayer/VkLayer_northlight.dll` and its loader manifest
   `VkLayer_northlight.json`. `out/` is the path `northlight_paths.out()` returns.
 - Compiler: Zig 0.15.2 (`zig c++ -target x86_64-windows-gnu -std=c++17 -O2`).
-  The whole layer is one translation unit, `src/vklayer/vk_layer_northlight.cpp`.
+  The whole layer is one translation unit, `src/vklayer/vk_layer_northlight.cpp`,
+  plus `vklayer_logic.h`, its pure helpers.
   `AGENTS.md` describes running Zig outside the restricted sandbox.
 - Vulkan headers: `--vulkan-headers`, then `VULKAN_SDK`, then
   `tools/Vulkan-Headers-*/include`. v1.4.369 from KhronosGroup/Vulkan-Headers is
@@ -66,7 +67,41 @@ python scripts/build_vulkan_layer.py
   header holds a `uint32_t` array named `<stem>_<stage>_spv`. `#include`
   works, as `contact_ao_common.glsl` shows.
 - The running client locks the DLL. Close the test client first; the user has
-  said it may be stopped by PID without asking.
+  said it may be stopped by PID without asking. `--out <dir>` builds elsewhere;
+  the tests use it, so they run while the client is open.
+
+## Tests
+
+```powershell
+python scripts/run_tests.py --suite vklayer --strict
+```
+
+These tests need no game and no user, so run them after every layer change
+before you relaunch the client.
+
+- `test_vklayer_logic.py` builds `tests/vklayer_logic.cpp` against
+  `vklayer_logic.h`. It checks that the projection test accepts the client's
+  matrix and rejects other matrices: column-major, OpenGL-style, reversed Z
+  and skewed. It also checks the fallback projection against the client's
+  values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every `ao.ini` key and
+  clamp, and the order of the AO push constants.
+- `test_vklayer_gpu.py` (`requires=vulkan`) builds the layer and
+  `tests/vklayer_gpu.cpp`. It makes a Vulkan device through the system loader
+  with only this layer enabled; `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps
+  ReShade out. It records one pass shaped like the client's world pass, with
+  five secondaries, and reads the colour back. The scene has a background
+  plane, a nearer box and a sky band. The test checks modes 0, 1 and 3:
+  - Mode 0 leaves the frame unchanged.
+  - Mode 1 draws the magenta square.
+  - Mode 3 darkens a ring round the box: 239 at the default strength and
+    223 at 200%, on an RTX 3080. It leaves flat surfaces and the sky white,
+    stays grey, and does nothing at strength 0.
+
+  Mode 3 uses the fallback projection, because the test has no per-draw
+  data. Only the game tests the live projection read.
+
+Move new pure logic into `vklayer_logic.h` and test it there. Check a new
+injected pass in `vklayer_gpu.cpp`'s scene.
 
 ## Run
 
@@ -146,8 +181,8 @@ converts it is about 15 lines of PowerShell.
 | memory and descriptors | Allocate, free, map and unmap; buffer binding; descriptor writes |
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
 | depth view pass | Mode 2 |
-| live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; the `Projection` type and `projectionAt` test sit before the capture section |
-| contact AO | Mode 3: settings, `ao.ini`, targets, pipelines, `contactAoPass`, `recordShot` and `dumpShot` |
+| live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h` |
+| contact AO | Mode 3: settings (`ao.ini` lines, fallback projection and push constants are in `vklayer_logic.h`), targets, pipelines, `contactAoPass`, `recordShot` and `dumpShot` |
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
 | submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
 | proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |

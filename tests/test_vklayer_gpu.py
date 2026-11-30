@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+# northlight-test: requires=windows-exe,zig,vulkan
+"""The Vulkan layer on a real device, without the game: loader handshake, world-pass detection and
+the injected passes (off, marker, contact AO) on a synthetic world pass. See tests/vklayer_gpu.cpp."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import northlight_paths as fp
+sys.path.insert(0, str(fp.REPO / 'scripts'))
+import build_vulkan_layer as layer  # noqa: E402
+
+W, H = 320, 180
+BOX = (W * 3 // 8, H * 3 // 8, W * 3 // 8 + W // 4, H * 3 // 8 + H // 3)   # x0, y0, x1, y1 (exclusive)
+SKY_ROWS = H // 4
+
+out = fp.output_dir()
+layer_dir = out / 'layer'
+subprocess.run([sys.executable, str(fp.REPO / 'scripts' / 'build_vulkan_layer.py'), '--out', str(layer_dir)], check=True)
+exe = out / 'vklayer-gpu.exe'
+subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Werror',
+                '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe)],
+               env=fp.zig_env(), check=True)
+
+
+def run(mode, **settings):
+    """Run one frame with NORTHLIGHT_VKLAYER_MARKER=mode; returns (pixels as (b, g, r, a) rows, layer log)."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith('NORTHLIGHT_VKLAYER_') and k not in ('VK_INSTANCE_LAYERS', 'VK_LOADER_LAYERS_ENABLE')}
+    env.update(VK_ADD_LAYER_PATH=str(layer_dir),
+               VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
+               NORTHLIGHT_VKLAYER_MARKER=str(mode))
+    env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
+    image = out / f'frame-mode{mode}.bgra'
+    result = subprocess.run([str(exe), str(image)], env=env, capture_output=True, text=True, timeout=60)
+    print(f'mode {mode}: {result.stdout.strip()} {result.stderr.strip()}')
+    assert result.returncode == 0, f'mode {mode} exited {result.returncode}'
+    data = image.read_bytes()
+    assert len(data) == W * H * 4
+    pixels = [[tuple(data[(y * W + x) * 4:(y * W + x) * 4 + 4]) for x in range(W)] for y in range(H)]
+    return pixels, (layer_dir / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
+
+
+WHITE, MAGENTA = (255, 255, 255, 255), (255, 0, 255, 255)
+
+# Off: the layer loads and passes everything through.
+pixels, log = run(0)
+assert 'LAYER VK_LAYER_NORTHLIGHT_spike loaded into' in log and 'vklayer-gpu.exe' in log, log[:400]
+assert 'first injection' not in log, 'mode 0 injected a pass'
+assert all(p == WHITE for row in pixels for p in row), 'mode 0 changed the frame'
+
+# Marker: the pass with five secondaries is taken for the world pass; magenta 160x160 at 48,48.
+pixels, log = run(1)
+assert 'MARKER first injection after world pass' in log and 'executes=5' in log, log[-600:]
+assert pixels[100][100] == MAGENTA and pixels[48][48] == MAGENTA and pixels[H - 1][207] == MAGENTA
+assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
+
+
+# Contact AO with the fallback projection (no per-draw data here): darkens the background around the
+# nearer box, leaves open background, the box face and the sky alone.
+def luma(p):
+    return min(p[:3])
+
+
+def ring(pixels, inner, outer):
+    """Background pixels whose distance to the box is in [inner, outer] (Chebyshev), below the sky."""
+    x0, y0, x1, y1 = BOX
+    for y in range(SKY_ROWS + outer, H):
+        for x in range(W):
+            d = max(x0 - x, x - (x1 - 1), y0 - y, y - (y1 - 1))
+            if inner <= d <= outer:
+                yield pixels[y][x]
+
+
+pixels, log = run(3, live_projection=0)
+assert 'CONTACTAO first injection after world pass' in log and 'executes=5' in log, log[-600:]
+sky = [p for row in pixels[:SKY_ROWS - 8] for p in row]
+assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
+near_box = min(map(luma, ring(pixels, 1, 6)))
+open_ground = min(luma(pixels[y][x]) for y in range(H - 20, H) for x in range(8))
+box_face = min(luma(pixels[y][x]) for y in range(BOX[1] + 16, BOX[3] - 16) for x in range(BOX[0] + 16, BOX[2] - 16))
+print(f'contact AO: next to the box {near_box}, open background {open_ground}, box face {box_face}')
+assert near_box <= 245, 'no occlusion next to the nearer box'   # 239 on an RTX 3080: subtle by design
+assert open_ground >= 250 and box_face >= 250, 'flat surfaces were darkened'
+assert all(p[0] == p[1] == p[2] and p[3] == 255 for row in pixels for p in row), 'AO tinted the colour'
+
+# Strength scales it: 200 percent is darker, 0 percent is a no-op.
+pixels, _ = run(3, live_projection=0, ao_strength=200)
+stronger = min(map(luma, ring(pixels, 1, 6)))
+print(f'contact AO at 200 percent: next to the box {stronger}')
+assert stronger <= near_box - 8, 'AO strength has no effect'
+pixels, _ = run(3, live_projection=0, ao_strength=0)
+assert all(luma(p) >= 254 for row in pixels for p in row), 'strength 0 still darkened the frame'
+print('vklayer gpu: all checks passed')

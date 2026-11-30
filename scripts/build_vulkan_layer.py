@@ -60,9 +60,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--vulkan-headers', help='directory that contains vulkan/vk_layer.h')
     ap.add_argument('--glslang', help='glslang executable')
+    ap.add_argument('--out', type=Path, help='output directory (default <out>/vklayer)')
     args = ap.parse_args()
     include = headers(args.vulkan_headers)
-    out = northlight_paths.out() / 'vklayer'
+    out = args.out or northlight_paths.out() / 'vklayer'
     out.mkdir(parents=True, exist_ok=True)
     generated = out / 'generated'
     compile_shaders(glslang(args.glslang), generated)

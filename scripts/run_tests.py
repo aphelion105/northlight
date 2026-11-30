@@ -148,6 +148,21 @@ def probe(name):
                             str(source), '-luser32', '-o', str(executable)], env=fp.zig_env(), check=True)
         result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
         return None if result.returncode == 0 else result.stdout.strip() or 'System D3D9 hidden device unavailable'
+    if name == 'vulkan':
+        if os.name != 'nt':
+            return 'The Vulkan layer tests need Windows'
+        import ctypes
+        try:
+            ctypes.WinDLL('vulkan-1.dll')
+        except OSError:
+            return 'The Vulkan loader (vulkan-1.dll) is not installed'
+        import build_vulkan_layer
+        try:
+            build_vulkan_layer.headers(None)
+            build_vulkan_layer.glslang(None)
+        except SystemExit as e:
+            return str(e)
+        return None
     if name == 'base':
         base = os.environ.get('BASE')
         return None if base and (Path(base) / 'renderer.cpp').is_file() else \
@@ -329,7 +344,7 @@ def main(argv=None):
 
     # Device tests and timing tests never compete within this runner.
     def exclusive(item):
-        return 'timing' in item[1] or 'windows-gpu' in tags(item[0])[0]
+        return 'timing' in item[1] or {'windows-gpu', 'vulkan'} & set(tags(item[0])[0])
     parallel = [i for i in plan if not exclusive(i)]
     parallel.sort(key=lambda i: ('slow' not in i[1], i[0].name))
     serial = [i for i in plan if exclusive(i)]
