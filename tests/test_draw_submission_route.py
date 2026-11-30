@@ -31,6 +31,8 @@ constexpr int D3DFMT_UNKNOWN=0;
 constexpr int D3DPT_TRIANGLELIST=1;
 inline bool SUCCEEDED(HRESULT hr){return hr>=0;}
 struct IDirect3DVertexShader9{};
+struct IDirect3DPixelShader9{};
+struct NorthlightNativeModelNormals{enum{PairValid=1};};
 namespace NorthlightDrawSnapshot {
 struct Draw{D3DPRIMITIVETYPE type;INT base;UINT minimum,vertices,start,primitives;bool indexed;};
 }
@@ -63,6 +65,10 @@ struct Model {
         bool submitted=false,written=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
+    bool fusedMaterial=false,canopyPatch=false;
+    IDirect3DVertexShader9 materialVertex;
+    IDirect3DPixelShader9 materialPixel,canopyPixel;
+    IDirect3DPixelShader9* activePixel=nullptr;
     int cpuCapture=0,cpuPrep=0;
     struct CpuScope{explicit CpuScope(int*){}};
     bool sampledDrawTimers()const{return false;}
@@ -123,8 +129,29 @@ struct Model {
     }
     template<class F> HRESULT auroraNativeDraw(F f){stages.push_back(Aurora);return f();}
     template<class F> HRESULT skyPlanetNativeDraw(F f){stages.push_back(Planet);return f();}
-    template<class F,class Expand> HRESULT submitNativeMaterial(F f,void*,Expand){stages.push_back(Material);return f();}
-    template<class F> HRESULT submitCanopy(F f){stages.push_back(Canopy);return f();}
+    bool nativeModelNormalDomain()const{return enabled&&!applied&&!failed;}
+    template<class F,class Expand,class Fused> HRESULT submitNativeMaterial(F f,void*,Expand,Fused fused){
+        stages.push_back(Material);
+        if(!fusedMaterial)return f();
+        activePixel=&materialPixel;
+        const auto hr=fused(&source,&materialVertex,&materialPixel);
+        assert(activePixel==&materialPixel);
+        activePixel=nullptr;
+        return hr;
+    }
+    template<class F> HRESULT submitCanopy(F f){
+        stages.push_back(Canopy);
+        auto* previous=activePixel;
+        if(canopyPatch)activePixel=&canopyPixel;
+        const auto hr=f();
+        activePixel=previous;
+        return hr;
+    }
+    template<class F,class Prove> HRESULT submitHybridModelNormals(F f,Prove prove){
+        assert(stages.back()==Canopy&&hybridNormalDraw);
+        hybridNormalDraw->written=prove(hybridNormalDraw->shader.p,&materialVertex,activePixel)==NorthlightNativeModelNormals::PairValid;
+        return f();
+    }
     template<class F,class S> HRESULT geometryDraw(F raw,bool native,S submit){
         note(9);note(native);if(!(flags&16))return raw();
         int save=bound;bound+=80;
@@ -135,7 +162,8 @@ struct Model {
 '''
 names=['DrawPrimitive','DrawIndexedPrimitive','DrawPrimitiveUP','DrawIndexedPrimitiveUP']
 args=['1,2,3','1,-2,3,4,5,6','1,3,nullptr,12','1,2,3,4,nullptr,0,nullptr,12']
-helper=member(current,'template<class Draw> HRESULT submitGameDraw(')
+helper='\n'.join([member(current,'template<class Draw,class Expand> HRESULT submitGameMaterial('),
+                 member(current,'template<class Draw> HRESULT submitGameDraw(')])
 for i,name in enumerate(names):
     signature='HRESULT STDMETHODCALLTYPE '+name+'('
     older=member(before,signature)
@@ -175,7 +203,20 @@ template<class Old,class Current,class... Args> unsigned compare(int form,Args..
     assert((bypass.stages==std::vector<Stage>{Material,Canopy}));
     return cases+1;
 }
-int main(){unsigned cases=0;
+int main(){
+    for(bool canopy:{false,true})for(bool material:{false,true})for(bool matches:{false,true}){
+        Current1 device;
+        Model::HybridNormalDraw hybrid;
+        hybrid.shader.p=matches?&device.source:&device.materialVertex;
+        device.hybridNormalDraw=&hybrid;
+        device.fusedMaterial=material;
+        device.canopyPatch=canopy;
+        unsigned draws=0;
+        const auto hr=device.submitGameMaterial([&]{++draws;return 23;},[](auto*,auto*){return nullptr;});
+        assert(hr==23&&draws==1&&hybrid.written==(material&&matches&&!canopy));
+        assert((device.stages==std::vector<Stage>{Material,Canopy}));
+    }
+    unsigned cases=0;
 '''
 for i,arguments in enumerate(args):
     harness+=f'cases+=compare<Old{i},Current{i}>({i},{arguments});\n'

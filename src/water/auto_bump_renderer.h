@@ -803,8 +803,8 @@ public:
     void allowNativeM2Fusion(bool allow,IDirect3DSurface9* worldDepth,float nearZ,bool warmup=false){allowFusedM2=allow;fusedM2Warmup=warmup;fusedM2WorldDepth=worldDepth;fusedM2Near=nearZ;}
     void retainNativeM2Target(bool retain){retainFusedM2Target=retain;}
     bool nativeMaterialPending()const{return bool(fusedM2.normal);}
-    template<class Draw,class Expand> HRESULT submitNativeMaterial(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial){
-        return submitFusedM2(draw,coverage,expandedMaterial);
+    template<class Draw,class Expand,class Fused> HRESULT submitNativeMaterial(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial,Fused fused){
+        return submitFusedM2(draw,coverage,expandedMaterial,fused);
     }
     void beginDraw(){if(drawDeferred&&!nativeSubmitted)beforeDepthChange();drawDeferred=nativeSubmitted=false;displacement.beginDraw();sharedMaps[0]={};sharedMaps[1]={};sharedPOM.beginDraw();pomInRange=true;profileTag=profilePrimitives=0;
         if(fusedM2.normal){fusedM2.normal={};drop(fusedM2.color.p);drop(fusedM2.depth.p);}

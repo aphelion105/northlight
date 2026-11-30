@@ -6,6 +6,7 @@
 #include "native_local_light_renderer.h"
 #include "displacement_shader_patch.h"
 #include "hdr_sky_foreground.h"
+#include "native_material_capture_patch.h"
 
 struct ModelNormalPacketTestAccess {
     // A frozen reference renderer can still run the pre-existing MRT cases.
@@ -141,12 +142,18 @@ int main(int argc,char** argv){
             (material==1&&pom.originalVS==original&&pom.matches(bound,pixel))||(material==2&&displacement.originalVS==original&&displacement.matches(bound))||lighting.provesReceiverPair(original,bound,pixel);};
         unsigned frameNumber=0;
         auto sky=target(W,H,D3DFMT_A16B16G16R16F,8);NorthlightHdr::SkyForeground skyCapture;
-        std::vector<unsigned char> referenceColor,referenceNormals,referenceSky;
+        std::vector<unsigned char> referenceColor,referenceNormals,referenceSky,referenceMaterial;
+        NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> fusedVS;
+        NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> fusedPS;
+        Target materialTarget{};
+        unsigned materialControl=0;
+        const float materialBank[9][4]={{.06f,64,.001f,0},{1,1,1,0},{},{0,0,.7f,48},{},{},{1,0,0,0},{0,1,0,0},{0,0,1,0}};
         bool evictSource=false,downstreamRead=false;double captureUs=0;
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
         std::chrono::milliseconds hybridWarmup{};
 #endif
         auto frame=[&](bool mrt,unsigned scenario=0,unsigned fault=0,bool hybrid=false,bool sparse=false){
+            const bool fused=scenario==39||scenario==40;
             ModelNormalPacketTestAccess::drawState(*n,extension,mrt,0);
             if(captureSource)worldConsumer.clearFrame();
             n->endFrame();n->enableNativeMrt(mrt);
@@ -158,6 +165,7 @@ int main(int argc,char** argv){
             if(scenario==10){ok(d->SetDepthStencilSurface(alternateDepth));ok(d->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,1,0));ok(d->SetDepthStencilSurface(depth));}
             if(scenario==7){ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,msColor));ok(d->SetDepthStencilSurface(msDepth));}
             ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff112233,1,0));
+            if(fused)ok(d->ColorFill(materialTarget.s,nullptr,0));
             if(scenario==22){IDirect3DSurface9* previous=nullptr;ok(d->GetRenderTarget(0,&previous));ok(d->SetRenderTarget(0,sky.s));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->SetRenderTarget(0,previous));previous->Release();}
             unsigned nativeDraws=0;ok(d->BeginScene());
             auto occluder=[&]{
@@ -210,7 +218,14 @@ int main(int argc,char** argv){
                     else assert(worldConsumer.readShared(decl,geometry,published,admitted,served)&&served);
                     assert(admitted==published);publishedDecl->Release();}
                 IDirect3DSurface9* occupied[3]={};
-                if(scenario==1&&i==1)for(unsigned slot=1;slot<4;++slot){ok(d->CreateRenderTarget(W,H,color.format,D3DMULTISAMPLE_NONE,0,FALSE,occupied+slot-1,nullptr));ok(d->SetRenderTarget(slot,occupied[slot-1]));}
+                if((scenario==1||scenario==40)&&i==1)for(unsigned slot=1;slot<(fused?3u:4u);++slot){ok(d->CreateRenderTarget(W,H,color.format,D3DMULTISAMPLE_NONE,0,FALSE,occupied+slot-1,nullptr));ok(d->SetRenderTarget(slot,occupied[slot-1]));}
+                if(fused){
+                    ok(d->SetRenderTarget(3,materialTarget.s));viewport(color);
+                    ok(d->SetRenderState(D3DRS_COLORWRITEENABLE3,15));
+                    ok(d->SetTexture(14,checker));
+                    ok(d->SetPixelShaderConstantF(materialControl,materialBank[0],9));
+                    ok(d->SetVertexShader(fusedVS.p));ok(d->SetPixelShader(fusedPS.p));
+                }
                 if(privateVS)ok(d->SetVertexShader(privateVS));if(privatePS)ok(d->SetPixelShader(privatePS));
                 if(i==1){if(scenario==8)ok(d->SetRenderTarget(0,alternateColor));if(scenario==9){D3DVIEWPORT9 vp={0,0,W/2,H,0,1};ok(d->SetViewport(&vp));}if(scenario==10)ok(d->SetDepthStencilSurface(alternateDepth));}
                 if(material==1){const float controls[]={1,1,1,0,0,16,4,0};ok(d->SetPixelShaderConstantF(pomControl,controls,2));}
@@ -220,13 +235,27 @@ int main(int argc,char** argv){
                 if(fault&&i==1){calls.after=fault&1;calls.failAfter=fault&1;switch(fault/2){case 1:calls.failTarget=calls.targetSets+1;break;case 2:calls.failRender=calls.renderSets+1;break;case 3:calls.failVS=calls.vsSets+1;break;case 4:calls.failPS=calls.psSets+1;break;}}
                 const auto drawGeometry=[&]{++nativeDraws;return nativeGeometry();};
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
-                const auto hr=deferred?n->hybridDraw(drawGeometry,receiver,proof,written):n->nativeDraw(drawGeometry,true,proof);
+                const auto fusedProof=[&](auto* original,auto* vertex,auto* pixel)->unsigned{
+                    return original==receiver&&vertex==fusedVS.p&&pixel==fusedPS.p?NorthlightNativeModelNormals::PairValid:0u;
+                };
+                const auto hr=fused&&deferred?n->hybridDraw(drawGeometry,receiver,fusedProof,written):
+                    deferred?n->hybridDraw(drawGeometry,receiver,proof,written):n->nativeDraw(drawGeometry,true,proof);
 #else
                 const auto hr=n->nativeDraw(drawGeometry,true,proof);
 #endif
                 calls.failTarget=calls.failRender=calls.failVS=calls.failPS=0;return hr;};
                 light.rendererFrame=++frameNumber;second.rendererFrame=third.rendererFrame=frameNumber;
                 const auto hr=local?lighting.draw(light,privateVS?privateVS:source,privatePS?privatePS:nativePS,submit,&second,material==1?&pom:nullptr,material==2?&displacement:nullptr,&third):submit();ok(hr);
+                if(fused){
+                    NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> activeVS;
+                    NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> activePS;
+                    NorthlightDrawSnapshot::Ref<IDirect3DSurface9> activeTarget,activeDepth;
+                    ok(raw->GetVertexShader(activeVS.out()));ok(raw->GetPixelShader(activePS.out()));
+                    ok(raw->GetRenderTarget(3,activeTarget.out()));ok(raw->GetDepthStencilSurface(activeDepth.out()));
+                    assert(activeVS.p==fusedVS.p&&activePS.p==fusedPS.p&&activeTarget.p==materialTarget.s&&activeDepth.p==depth);
+                    ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));ok(d->SetTexture(14,nullptr));
+                    ok(d->SetRenderTarget(3,nullptr));viewport(color);
+                }
                 if(i==1){if(scenario==8)ok(d->SetRenderTarget(0,color.s));if(scenario==9)viewport(color);if(scenario==10)ok(d->SetDepthStencilSurface(depth));}
                 if(privateVS)ok(d->SetVertexShader(source));if(privatePS)ok(d->SetPixelShader(nativePS));
                 for(unsigned slot=1;slot<4;++slot)if(occupied[slot-1]){ok(d->SetRenderTarget(slot,nullptr));occupied[slot-1]->Release();}
@@ -256,6 +285,13 @@ int main(int argc,char** argv){
                 if(!hybrid&&committed&&(scenario==2||scenario==3||scenario==6||scenario==12||scenario==19||scenario==22||(scenario>=14&&scenario<=16))){for(unsigned y=0;y<H;++y)std::memset(expected.data()+size_t(y)*W*8,0,W/2*8);}
                 assert(normals==expected);}
             if(scenario==22){const auto actual=pixels(sky);if(!mrt)referenceSky=actual;else assert(actual==referenceSky);}
+            if(fused){
+                const auto actual=pixels(materialTarget);
+                if(!mrt){
+                    assert(std::any_of(actual.begin(),actual.end(),[](auto byte){return byte!=0;}));
+                    referenceMaterial=actual;
+                }else assert(actual==referenceMaterial);
+            }
             ModelNormalPacketTestAccess::countDrawState(*n,0);
             assert(!extension.audit());return committed;
         };
@@ -319,6 +355,19 @@ int main(int argc,char** argv){
                 if(scenario==0||scenario==17||scenario==38)assert(committed==N);
             }
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
+            assert(!NorthlightWaterShaderPatch::patch(vcode.data(),vcode.size(),patched));
+            ok(d->CreateVertexShader(reinterpret_cast<const DWORD*>(patched.data()),fusedVS.out()));
+            assert(NorthlightNativeMaterialCapture::patch(pcode.data(),pcode.size(),patched,materialControl,false,false,false,true,3));
+            ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(patched.data()),fusedPS.out()));
+            materialTarget=target(W,H,color.format,color.bytes);
+            for(unsigned scenario:{39u,40u}){
+                n->reset();frame(false,scenario);
+                unsigned committed=0;
+                for(unsigned i=0;i<4;++i)committed=frame(true,scenario,0,true);
+                assert(committed==(scenario==39?N:N-1)&&ModelNormalPacketTestAccess::queued(*n)+committed==N);
+            }
+            dispose(materialTarget);
+            std::printf("MODEL_NORMAL_MATERIAL_HYBRID_PASS color=exact material=exact normals=exact fallback=occupied-target\n");
             n->reset();frame(false);
             hybridWarmup=std::chrono::milliseconds(500);
             assert(!frame(true,0,0,true));

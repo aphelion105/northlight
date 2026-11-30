@@ -248,9 +248,10 @@ opts into writing normals for eligible opaque skinned models in the game draw.
 `RenderProfile` logs the MRT writes and the remaining CPU replay packets.
 On Windows with DXVK 3.1.1 and CommandStream, eligible single-sample M2 draws
 write material detail alongside game color in SDR and HDR on x86 and x64.
-HDR fusion uses the legacy scene target. When a draw takes the material MRT
-path, its normal capture uses replay. Other draws can still use native normal
-MRT. Expanded model lighting can share the material draw when the renderer can
+HDR fusion uses the legacy scene target. When hybrid normal MRT is active on
+x86 or x64, the same draw can write model normals when a separate target slot
+is free and the active material shader pair can carry the normal output.
+Other material draws use normal replay. Expanded model lighting can share the material draw when the renderer can
 prove and compile the combined vertex shader. The renderer can retain the
 auxiliary material target while eligible deferred material batches borrow the
 DF24 scene depth scratch. With shared scratch, draws that qualify for deferred

@@ -107,7 +107,9 @@ for i,path in enumerate(args.backend):
         odd_grid=run('sample-grid-odd-'+str(i),[exe,path,str(fixture)+'/',0,1,'sample-grid-odd'])
         assert 'MODEL_NORMAL_SAMPLE_GRID_PASS extent=257x259' in odd_grid
         print(*(line for log in (text,odd_grid) for line in log.splitlines() if line.startswith('MODEL_NORMAL_SAMPLE_GRID_PASS')),sep='\n',flush=True)
-    if args.hybrid:assert 'MODEL_NORMAL_HYBRID_PASS' in text
+    if args.hybrid:
+        assert 'MODEL_NORMAL_HYBRID_PASS' in text
+        assert 'MODEL_NORMAL_MATERIAL_HYBRID_PASS' in text
     if not args.reference_packet_layout:
         matches=re.search(r'MODEL_NORMAL_DRAW_STATE targets=(\d+) pixelShaders=(\d+)',text)
         assert matches and all(int(v)>0 for v in matches.groups()), 'Normal capture did not exercise known draw state'
@@ -129,6 +131,7 @@ report={'pass':True,'sources':inputs,'fixtures':{p.name:hashlib.sha256(p.read_by
 report['tests']={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(__file__),ROOT/'tests/model_normal_native_gpu.cpp',ROOT/'tests/model_normals_gpu.cpp']}
 report['timing']={'draws':args.timing_draws,'copies':args.timing_copies,'resolution':[3840,2160],'includes':'native submission, immutable queue capture, resident replay or MRT commit; timestamp interval may include command starvation','excludes':'remaining game/extension pipeline'}
 report['timing']['local']=args.timing_local
+report['hybrid_material_mrt']=args.hybrid
 report['timing']['blended_depth']=args.timing_blend
 report['timing']['srgb']=args.timing_srgb
 report['reference_packet_layout']=args.reference_packet_layout

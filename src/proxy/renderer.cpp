@@ -1722,12 +1722,30 @@ private:
         bool submitted=false,written=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
+    bool nativeModelNormalDomain()const{
+        return nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&(!worldDebug||worldDebug==NormalsView);
+    }
+    template<class Draw,class Prove> HRESULT submitHybridModelNormals(Draw draw,Prove prove){
+        auto* original=hybridNormalDraw->shader.p;
+        auto& written=hybridNormalDraw->written;
+        if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written);
+        LONGLONG submitTime=0,hybridTime=0;
+        HRESULT result;
+        {
+            CpuScope elapsed(&hybridTime);
+            auto timedDraw=[&](){CpuScope submit(&submitTime);return draw();};
+            result=modelNormals->hybridDraw(timedDraw,original,prove,written);
+        }
+        const auto extra=std::max<LONGLONG>(0,hybridTime-submitTime);
+        cpuPrep+=extra;cpuCapture+=extra;cpuNormalCapture+=extra;
+        return result;
+    }
     template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool prepared=false,IDirect3DVertexShader9* source=nullptr){
         // Factory provenance names the original material and bound private pair
         // for POM and supported skinned displacement.
         auto native=[&](){
             if(!modelNormals)return draw();
-            const bool domain=nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&(!worldDebug||worldDebug==NormalsView);
+            const bool domain=nativeModelNormalDomain();
             auto prove=[&](IDirect3DVertexShader9* original,IDirect3DVertexShader9* bound,IDirect3DPixelShader9* pixel)->unsigned{
                     using M=NorthlightNativeModelNormals;
                     if(world&&world->nativeReceiverPair(original,bound,pixel))return M::PairValid|M::OuterRestoresVertex|M::OuterRestoresPixel;
@@ -1738,24 +1756,9 @@ private:
                     if(displacement&&displacement->originalVS==original&&displacement->matches(bound))return M::PairValid;
                     return 0;
                 };
-            // Material MRT owns the native draw. Let the existing hybrid
-            // fallback capture normals after the draw has written scene depth.
+            // Material MRT supplies its active shader pair after binding it.
             if(domain&&hybridNormalDraw&&hybridNormalDraw->shader.p&&
-               (!autoBump||!autoBump->nativeMaterialPending())){
-                auto* original=hybridNormalDraw->shader.p;
-                auto& written=hybridNormalDraw->written;
-                if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written);
-                LONGLONG submitTime=0,hybridTime=0;
-                HRESULT result;
-                {
-                    CpuScope elapsed(&hybridTime);
-                    auto timedDraw=[&](){CpuScope submit(&submitTime);return draw();};
-                    result=modelNormals->hybridDraw(timedDraw,original,prove,written);
-                }
-                const auto extra=std::max<LONGLONG>(0,hybridTime-submitTime);
-                cpuPrep+=extra;cpuCapture+=extra;cpuNormalCapture+=extra;
-                return result;
-            }
+               (!autoBump||!autoBump->nativeMaterialPending()))return submitHybridModelNormals(draw,prove);
             return modelNormals->nativeDraw(draw,domain,prove);
         };
         return world&&nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&!worldDebug?world->nativeLocalDraw(frame,worldDepth,native,prepared,autoBump?autoBump->nativePOM():nullptr,source,autoBump?autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel()):native();
@@ -4709,6 +4712,20 @@ public:
         }
         return result;
     }
+    template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand expandedMaterial){
+        const auto tinted=[&]{return submitCanopy(draw);};
+        if(!autoBump)return tinted();
+        const auto fused=[&](IDirect3DVertexShader9* original,IDirect3DVertexShader9* vertex,IDirect3DPixelShader9* pixel){
+            if(!hybridNormalDraw||hybridNormalDraw->shader.p!=original||!nativeModelNormalDomain())return tinted();
+            const auto prove=[&](auto* source,auto* boundVertex,auto* boundPixel)->unsigned{
+                // Restore the material pair before its owner unwinds.
+                return source==original&&boundVertex==vertex&&boundPixel==pixel?NorthlightNativeModelNormals::PairValid:0u;
+            };
+            // Select canopy shaders first so its admission sees the material pair.
+            return submitCanopy([&]{return submitHybridModelNormals(draw,prove);});
+        };
+        return autoBump->submitNativeMaterial(tinted,effectCoverage.nativePixel(),expandedMaterial,fused);
+    }
     // Keep native and prepared material submissions in one ordering for all Draw* forms.
     template<class Draw> HRESULT submitGameDraw(UINT count,bool& nativeSky,bool* skyCaptured,Draw submit,
                                                const NorthlightDrawSnapshot::Draw* ordered=nullptr){
@@ -4719,11 +4736,10 @@ public:
             const HRESULT result=nativeMoreLights->draw(kind,&mirrorState,handoff,draw,world&&world->ownsNativeExtra());
             if(nativeMoreLights->restoreFailed)failed=true;return result;};
         const auto final=[&]()->HRESULT{return expanded([&]{
-            const auto tinted=[&]{return submitCanopy(submit);};
             const auto expandedMaterial=[&](auto* original,auto* bound){
                 return nativeMoreLights?nativeMoreLights->expandedMaterialVertex(original,bound):nullptr;
             };
-            return autoBump?autoBump->submitNativeMaterial(tinted,effectCoverage.nativePixel(),expandedMaterial):tinted();
+            return submitGameMaterial(submit,expandedMaterial);
         });};
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics())return final();
         return hdrDraw([&]{

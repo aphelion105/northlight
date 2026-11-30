@@ -357,10 +357,10 @@ struct ExtensionDevice{struct RawScope{explicit RawScope(MockExt&){}};};
 namespace NorthlightM2Draw {inline std::atomic<bool> requested{false};}
 struct BumpMock{bool active()const{return false;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
     void endNativeMaterialDraw(){}
-    template<class Draw,class Expand> HRESULT submitNativeMaterial(Draw draw,const void*,Expand){return draw();}
     bool nativePOM()const{return false;}bool nativeDisplacement()const{return false;}};
 using NorthlightAutoBump=BumpMock;
 struct Base{
+    template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand){return draw();}
     MoreLightsMock* nativeMoreLights=nullptr;
     struct ParticlePairMock{bool atlasEnabled()const{return false;}};ParticlePairMock* gameParticlePair=nullptr;
     bool particlePairGate=false;
