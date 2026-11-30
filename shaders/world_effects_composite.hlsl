@@ -126,10 +126,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         }
     // Retain only fallback coordinates across the loop; fetch colours only on fallback.
     float4 fogFallback=float4(0,0,0,1);
-    // A thin foreground receiver may miss all four half-resolution cells.
-    // A distant sample carries fog from behind that receiver.
-    [branch]if(fogTotal<=.00001&&(!hdrMode||fogClosest*fogDepthScale<=2)&&!baseLighting&&CompositeWork.x<.5)
-        fogFallback=tex2Dlod(fogInput,float4(fogFallbackUV,0,0));
+    [branch]if(fogTotal<=.00001&&!baseLighting&&CompositeWork.x<.5)fogFallback=tex2Dlod(fogInput,float4(fogFallbackUV,0,0));
     float4 fog=baseLighting?float4(0,0,0,1):fogTotal>.00001?fogSum*(1/fogTotal):fogFallback;
     float4 fallbackLight=0;float3 fallbackBase=0;float fallbackAO=1;
     [branch]if(relight&&total<.02&&closest<1e20){

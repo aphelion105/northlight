@@ -22,8 +22,8 @@ Includes the November 30 package refresh.
   trajectories and animated sizes on supported outdoor maps. **Default** uses
   the native orbit. **Disc size** previews a regional multiplier.
 - Imported atmospheric fog uses regional density, height, glow strength, glow
-  tint, and illumination controls. HDR foreground silhouettes reject distant
-  fog samples when a nearby half-resolution sample is unavailable.
+  tint, and illumination controls. Thin foliage retains depth-guided fog
+  coverage when a matching half-resolution sample is unavailable.
 - Procedural sky clouds are off by default. Enable **Show procedural sky
   clouds** in **Sun & moon** to add the procedural layer. Existing native
   skybox clouds still cast shadows.
