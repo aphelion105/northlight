@@ -93,6 +93,7 @@ class NorthlightAutoBump {
     NorthlightVertexDeclarations::Cache deferredDeclarations;
     NorthlightModelNormalPalette materialPalette{d};
     unsigned paletteDraws=0,palettePackets=0,paletteShaderRefusals=0,paletteBindRefusals=0;
+    unsigned paletteLiftedSaved=0;
     NorthlightGpuScene::NativeClient& deferredGPU=gpuScene->materials;
     unsigned residentDraws=0,uploadDraws=0,placementReuses=0,sourceDraws=0,sourceInvalidated=0;
     unsigned sourcePaletteSaved=0;
@@ -895,9 +896,9 @@ public:
             logf("MATERIAL_BATCH_GPU frame=%llu residentDraws=%u upDraws=%u upBytes=%llu uploadedBytes=%zu reusedBytes=%zu cacheBytes=%zu cacheLimitMiB=%zu residentMeshes=%zu probationMeshes=%zu created=%u createCpuMs=%.4f warmup=%u attemptDeferred=%u byteDeferred=%u timeDeferred=%u evicted=%u expired=%u countPressure=%u bytePressure=%u probationEvictions=%u residentEvictions=%u countOnlyProbationEvictions=%u",(unsigned long long)(deferredReport?deferredReportFrame:frames),residentDraws,uploadDraws,(unsigned long long)uploadDrawBytes,deferredGPU.uploaded(),deferredGPU.reused(),deferredGPU.bytes(),deferredGPU.limit()>>20,population.resident,population.probation,g.created,g.createMs,g.warmup,g.attemptDeferred,g.uploadByteDeferred,g.timeDeferred,g.evictions,g.expiredEntries,g.countPressure,g.bytePressure,g.probationEvictions,g.residentEvictions,g.countOnlyProbationEvictions);
             logf("MATERIAL_GAME_GEOMETRY frame=%llu draws=%u invalidated=%u sourcePaletteSaved=%u guardedPackets=%u writeBarriers=%u",(unsigned long long)(deferredReport?deferredReportFrame:frames),sourceDraws,sourceInvalidated,sourcePaletteSaved,guardedSourcePackets,guardedSourceBarriers);
         }
-        if(deferredReport&&(paletteDraws||paletteShaderRefusals||paletteBindRefusals))logf("MATERIAL_PALETTE frame=%llu draws=%u packets=%u shaderRefusals=%u bindRefusals=%u",
-            (unsigned long long)deferredReportFrame,paletteDraws,palettePackets,paletteShaderRefusals,paletteBindRefusals);
-        paletteDraws=palettePackets=paletteShaderRefusals=paletteBindRefusals=0;
+        if(deferredReport&&(paletteDraws||paletteShaderRefusals||paletteBindRefusals))logf("MATERIAL_PALETTE frame=%llu draws=%u packets=%u shaderRefusals=%u bindRefusals=%u liftedSaved=%u",
+            (unsigned long long)deferredReportFrame,paletteDraws,palettePackets,paletteShaderRefusals,paletteBindRefusals,paletteLiftedSaved);
+        paletteDraws=palettePackets=paletteShaderRefusals=paletteBindRefusals=paletteLiftedSaved=0;
         if(modelMinPixels&&deferredReport)displacement.reportModelScreenLod(unsigned(deferredReportFrame));
         captureTargetBinds=captureMaskSets=stableCaptureFlushes=switchedCaptureFlushes=nearCapturePackets=farCapturePackets=0;
         residentDraws=uploadDraws=placementReuses=replaySetters=replaySkipped=packetPixelReadsSkipped=packetVertexBankReuses=sharedMeshPackets=0;sharedMeshBytes=uploadDrawBytes=0;deferredGPU.beginFrame();deferredReport=false;
