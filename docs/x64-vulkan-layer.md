@@ -50,9 +50,13 @@ Working:
 - **Fog preservation.** The layer reads the game's fog every frame from
   the M2 constant rows (see "Fog" below). The AO composite then leaves
   the fogged share of each pixel unoccluded, as the proxy does.
-- **Freeing.** The AO targets, framebuffers and sets, and the mode 2
-  objects, are freed when the client destroys the views they were built
-  over.
+- **Effect host.** Every injected pass (contact AO, the depth inset, the
+  world grid) runs through one host: targets, the sampled depth, a scene
+  copy, a `Regs { vec4 c[256]; }` uniform block in the translated effects'
+  layout, and GPU timestamps per pass (see "Effect host" below). Contact AO
+  through the host gives the same frame, byte for byte, as before it.
+- **Freeing.** The host's targets, framebuffers and descriptor sets are freed
+  when the client destroys the views or images they were built over.
 - **Player install.** The layer is `VK_LAYER_NORTHLIGHT` and runs contact
   AO by default. A `version.dll` loader stub enables it when the client is
   started in any way, with no launcher (see "Player package" below). It
@@ -108,15 +112,17 @@ before you relaunch the client.
   matrix and rejects other matrices: column-major, OpenGL-style, reversed Z
   and skewed. It also checks the fallback projection against the client's
   values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every `ao.ini` key and
-  clamp, and the order of the AO push constants.
+  clamp, and contact AO's `Regs` rows.
 - `test_vklayer_gpu.py` (`requires=vulkan`) builds the layer and
   `tests/vklayer_gpu.cpp`. It makes a Vulkan device through the system loader
   with only this layer enabled; `VK_LOADER_LAYERS_DISABLE=~implicit~` keeps
   ReShade out. It records one pass shaped like the client's world pass, with
   five secondaries, and reads the colour back. The scene has a background
-  plane, a nearer box and a sky band. The test checks modes 0, 1 and 3:
+  plane, a nearer box and a sky band. The test checks modes 0 to 4:
   - Mode 0 leaves the frame unchanged.
   - Mode 1 draws the magenta square.
+  - Mode 2 draws the depth inset (raw depth .9 in red) and mode 4 draws
+    nothing, since the test has no client camera.
   - Mode 3 darkens a ring round the box: 239 at the default strength and
     223 at 200%, on an RTX 3080. It leaves flat surfaces and the sky white,
     stays grey, and does nothing at strength 0.
@@ -131,6 +137,10 @@ before you relaunch the client.
     one on the right. Together they cover the ring. The masks keep AO off
     it (255 at 200 %), `masks=0` darkens it again, and `debug=6` shows red
     on the left, blue on the right and black sky.
+  - The effect host frees its frame with the world views, logs each pass's
+    GPU time when the device is destroyed (`ao masks`, `ao`, `ao filter`,
+    `ao composite`), and its scene copy holds the scene: `debug=8` puts the
+    copy taken before AO back over the frame, which comes out white.
 
   Mode 3 uses the fallback projection, because the test has no per-draw
   data. Only the game tests the live projection read.
@@ -143,7 +153,11 @@ before you relaunch the client.
   device's view stack, through the camera's basis when another device or
   matrix is on top, and not at all while loading, on a transport or without
   the device. It checks that the view and its inverse map a world point both
-  ways, and the grid's push constants.
+  ways, and the grid's `Regs` rows.
+- `test_effect_registers.py` builds `tests/effect_registers.cpp` against
+  `src/core/effect_registers.h`, the screen camera rows that the D3D9 proxy,
+  the source-linked build and the layer share. It checks them against each
+  backend's code from before the move, row for row and bit for bit.
 - `test_vklayer_loader.py` builds the stub and `tests/version_stub_check.cpp`,
   which imports `VERSION.dll` and compares the stub's answers with the system
   DLL's. It checks that the stub exports every system export, sets the loader
@@ -288,8 +302,9 @@ converts it is about 15 lines of PowerShell.
 | live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h`. Then the fog: `fogSources`, `noteFogDraw`, `updateLiveFog`; `Fog`, `fogFromRows` and `fogVisibility` live in `vklayer_logic.h` |
 | draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
 | mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
-| freeing per-target objects | `freeAoFrame`, `forgetAppObject`, and the `DestroyImageView`, `DestroyImage` and `DestroyFramebuffer` hooks |
-| contact AO | Mode 3: settings (`ao.ini` lines, fallback projection and push constants are in `vklayer_logic.h`), targets, pipelines, `contactAoPass`, `recordShot` and `dumpShot` |
+| effect host | `effect_host.inl`, included after the marker pass: `hostOpen`, `hostTarget`, `hostDraw`, `hostSceneCopy`, `hostDepthBarrier`, the timer and `hostForget` (see "Effect host") |
+| freeing per-target objects | The `DestroyImageView`, `DestroyImage` and `DestroyFramebuffer` hooks, which call `hostForget` |
+| contact AO | Mode 3: settings (`ao.ini` lines, the fallback projection and `aoRows` are in `vklayer_logic.h`), `contactAoPass`, `recordShot` and `dumpShot` |
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
 | submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
 | proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
@@ -302,10 +317,11 @@ Shaders:
 
 | File | Pass |
 | --- | --- |
-| `depth_view.vert` | Fullscreen triangle from `gl_VertexIndex`; used by every pass |
+| `effect.vert` | The host's fullscreen triangle from `gl_VertexIndex`, with `effectUV` at location 0; used by every pass |
+| `effect_copy.frag` | The host's scene copy, texel for texel |
 | `depth_view.frag` | Mode 2 inset |
 | `world_grid.frag` | Mode 4: world-space grid lines (every 4 yards on x in red, y in green, height in blue; map chunk borders in yellow) |
-| `contact_ao_common.glsl` | Bindings, push constants and depth/position/normal helpers, ported from `shaders/effects.hlsl` |
+| `contact_ao_common.glsl` | Bindings, the `Regs` rows and depth/position/normal helpers, ported from `shaders/effects.hlsl` |
 | `contact_ao.frag` | Raw AO, half resolution (`AOImpl`, 8 taps, no colour bounce) |
 | `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`); water taps get no weight |
 | `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part), the water and effect masks, and the debug views |
@@ -323,20 +339,56 @@ Shaders:
    `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D32S8, final layout
    3 = `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`).
 4. It moves depth to `DEPTH_STENCIL_READ_ONLY_OPTIMAL` and records its own
-   render passes. The colour pass uses LOAD/STORE and keeps the app's layout. It
-   then moves depth back.
+   render passes through the effect host. A pass into the world colour uses
+   LOAD/STORE and keeps the app's layout. It then moves depth back.
 5. All objects are created through the next layer's entry points (`dev->…`),
    never through our own hooks. They are created lazily on first use and cached
    per colour/depth view and size.
 
-Contact AO uses one descriptor layout for all three pipelines: binding 0 depth
-(nearest), 1 AO (nearest), 2 AO (linear), 3 water mask and 4 effect mask. It also uses one 64-byte fragment
-push block: `imageAndClip` (1/w, 1/h, near, far), `lighting` (projection x/y,
-strength), `options` (radius in y, debug in z) and `depthRange` (min, 1/(max-min)).
-The apply pass outputs `(effect.rgb * (1 - keep), keep)` with
+Contact AO's passes bind 0 depth (nearest), 1 AO (nearest), 2 AO (linear),
+3 water mask and 4 effect mask. Their `Regs` rows are those of
+`shaders/effects.hlsl`: c0 `ImageAndClip` (1/w, 1/h, near, far), c1
+`Lighting` (projection x/y, strength), c2 `Options` (radius in y, debug in
+z), c3 `DepthRange` (min, 1/(max-min), max), c4 `WaterInfo`, c5 `LegacyFog`
+and c6 `LegacyFogColor`. `aoRows` fills them. The apply pass outputs `(effect.rgb * (1 - keep), keep)` with
 `keep = ao + (1 - ao) * effect.a` and blends ONE / SRC_ALPHA, so the scene
 becomes `c * keep + e * (1 - keep)`, as the proxy's
 `lerp(lit, original, weight)`. Debug views replace the colour.
+
+## Effect host
+
+Groundwork G2 of [the migration plan](x64-vulkan-layer-migration.md).
+`src/vklayer/effect_host.inl` runs every pass the layer injects. Its pass
+description (`HostPass`: target, viewport, textures, constant rows, blend)
+follows `GxEffects::Pass` in the source-linked build, but shares no code with
+it.
+
+- **ABI.** One descriptor layout for every pass, the one
+  `scripts/integrations/wowdecomp/build_vulkan_effects.py` translates the
+  proxy's effects to: sampler `sN` at binding N (0 to 15), `Regs { vec4
+  c[256]; }` at binding 16, and `effectUV` (0 to 1 across the viewport) at
+  location 0 from `effect.vert`. Translated effects can run without edits.
+- **Rows.** `src/core/effect_registers.h` fills the screen camera rows:
+  `contactRows` (c0 to c3) and `cameraRows` (c0, c1, c2.x, the inverse view
+  in c3 to c6, the target size in c33). The D3D9 proxy's `setScreenCamera`
+  and the source-linked build's `Projection` and `WorldCamera` call the same
+  functions. Each pass's rows are written into the command buffer with
+  `vkCmdUpdateBuffer`, between barriers, so no frame in flight sees another
+  frame's rows.
+- **Per world framebuffer** (`HostFrame`, keyed by the colour view, depth
+  view, depth image and size): the sampled depth view, named targets
+  (`hostTarget`: `ao raw`, `ao filtered`, the masks, `scene`), framebuffers
+  and descriptor sets. `hostForget` frees them when the client destroys the
+  view or image.
+- **Scene copy.** `hostSceneCopy` draws the world colour into the frame's
+  `scene` target, for passes that read the scene while they write the world
+  colour. `debug=8` checks it: AO runs, then the copy taken before it is put
+  back, so the frame shows no AO when the copy works.
+- **Timing.** Two timestamps per pass (and per `HostStage`, used for the mask
+  replay), in four slots read back without waiting. The averages are logged
+  every 3600 world passes and when the device is destroyed:
+  `EFFECTS gpu ms per pass (periodic, 3600 world passes): ao masks 0.007, ao 0.011, …`.
+  Timing is off when a queue family the client uses has no timestamps.
 
 ## Masks
 
@@ -683,8 +735,8 @@ In rough priority order:
    world state, an effect host, splitting the world pass, the settings panel,
    replaying draws from other views), and how the ones that cannot migrate as
    they are (materials, character shadows, water, HDR, engine patches) can be
-   rewritten. Groundwork G1 (camera and world state) is done; G2, the effect
-   host, is next.
+   rewritten. Groundwork G1 (camera and world state) and G2 (the effect host)
+   are done; G3, splitting the world pass, is next.
 2. **Solve the data gaps.** The view and camera now come from memory (see
    "World state"). Left: read terrain indirect records back from the GPU, and
    find the static (WMO) vertex-register base.

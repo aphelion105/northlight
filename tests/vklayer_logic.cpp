@@ -1,5 +1,5 @@
 // Checks src/vklayer/vklayer_logic.h: the camera projection decode, the fallback projection, mapped
-// sizes, ao.ini lines, the contact AO push constants, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
+// sizes, ao.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
 #include <cstdio>
 #include <cstring>
@@ -105,7 +105,7 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"depthmax=2")&&s.depthMax==1.f);
     CHECK(nlvk::applyAoLine(s,"radius=-1")&&s.radius==.1f);
     CHECK(nlvk::applyAoLine(s,"strength=1000")&&near(s.strength,1.2f,1e-6f));
-    CHECK(nlvk::applyAoLine(s,"debug=9")&&s.debug==nlvk::DebugViews);
+    CHECK(nlvk::applyAoLine(s,"debug=9")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::SceneCopyView);
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
     // Ignored lines change nothing.
     const nlvk::AoSettings before=s;
@@ -114,22 +114,26 @@ static void aoLines(){
     CHECK(same(before,s));
 }
 
-static void push(){
+static void rows(){
     nlvk::AoSettings s;s.radius=3.f;s.debug=2;s.depthMax=.8f;s.strength=.45f;
     const nlvk::Projection p{1.25f,2.5f,.3f,4000.f};
     nlvk::Fog fog{-.002f,1.1f,1.f,.25f,.5f,.75f,true};
-    float c[nlvk::AoPushFloats];
-    nlvk::aoPushConstants(s,p,fog,1920.f,1080.f,c);
-    // vec4 imageAndClip, lighting, options, depthRange, fog, fogColor (contact_ao_common.glsl)
-    CHECK(c[0]==1.f/1920.f&&c[1]==1.f/1080.f&&c[2]==.3f&&c[3]==4000.f);
-    CHECK(c[4]==1.25f&&c[5]==2.5f&&c[6]==.45f&&c[7]==0.f);
-    CHECK(c[8]==0.f&&c[9]==3.f&&c[10]==2.f&&c[11]==0.f);
-    CHECK(c[12]==0.f&&c[13]==1.f/.8f&&c[14]==0.f&&c[15]==0.f);
-    CHECK(c[16]==-.002f&&c[17]==1.1f&&c[18]==1.f&&c[19]==1.f);
-    CHECK(c[20]==.25f&&c[21]==.5f&&c[22]==.75f&&c[23]==0.f);
-    // fog=0 in the settings, or no fog read, turns it off.
-    s.fog=false;nlvk::aoPushConstants(s,p,fog,1920.f,1080.f,c);CHECK(c[19]==0.f);
-    s.fog=true;fog.on=false;nlvk::aoPushConstants(s,p,fog,1920.f,1080.f,c);CHECK(c[19]==0.f);
+    float c[nlvk::AoRows][4];
+    std::memset(c,0x7f,sizeof c);   // every component is written
+    nlvk::aoRows(s,p,fog,1920,1080,c);
+    // c0 ImageAndClip, c1 Lighting, c2 Options, c3 DepthRange, c4 WaterInfo, c5 LegacyFog, c6 LegacyFogColor (shaders/effects.hlsl)
+    auto row=[&](int i,float x,float y,float z,float w){return c[i][0]==x&&c[i][1]==y&&c[i][2]==z&&c[i][3]==w;};
+    CHECK(row(0,1.f/1920.f,1.f/1080.f,.3f,4000.f));
+    CHECK(row(1,1.25f,2.5f,.45f,0.f));
+    CHECK(row(2,0.f,3.f,2.f,0.f));
+    CHECK(row(3,0.f,1.f/.8f,.8f,0.f));
+    CHECK(row(4,1.f,0.f,0.f,0.f));
+    CHECK(row(5,-.002f,1.1f,1.f,1.f));
+    CHECK(row(6,.25f,.5f,.75f,0.f));
+    // fog=0 in the settings, or no fog read, turns it off; masks=0 clears the water flag.
+    s.fog=false;nlvk::aoRows(s,p,fog,1920,1080,c);CHECK(c[5][3]==0.f);
+    s.fog=true;fog.on=false;nlvk::aoRows(s,p,fog,1920,1080,c);CHECK(c[5][3]==0.f);
+    s.masks=false;nlvk::aoRows(s,p,fog,1920,1080,c);CHECK(c[4][0]==0.f);
 }
 
 // The fog rows of an M2 draw (vertex c30, pixel c2), as read in game: a linear ramp and the fog colour.
@@ -293,7 +297,7 @@ static void manifest(const char* path){
 }
 
 int main(int argc,char** argv){
-    projection();fallback();mapped();aoLines();push();fog();classes();hide();masks();
+    projection();fallback();mapped();aoLines();rows();fog();classes();hide();masks();
     if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
     return failures?1:0;

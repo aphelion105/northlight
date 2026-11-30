@@ -9,18 +9,15 @@ layout(set = 0, binding = 1) uniform sampler2D Ambient;
 layout(set = 0, binding = 2) uniform sampler2D AmbientLinear;
 layout(set = 0, binding = 3) uniform sampler2D WaterMask;
 layout(set = 0, binding = 4) uniform sampler2D EffectMask;
-layout(push_constant) uniform Push {
-    vec4 imageAndClip;   // 1/width, 1/height (full resolution), near, far
-    vec4 lighting;       // projection x/y scales, AO strength, unused
-    vec4 options;        // unused, view-space radius, debug, unused
-    vec4 depthRange;     // viewport minDepth, 1/(maxDepth-minDepth), unused, unused
-    vec4 fog;            // the game's fog ramp x, y, power (visibility min(pow(max(z x + y, 0), power), 1)), on
-    vec4 fogColor;       // the colour the game's fog mixes in, unused
-} pc;
-#define ImageAndClip pc.imageAndClip
-#define Lighting pc.lighting
-#define Options pc.options
-#define DepthRange pc.depthRange
+// The effect host's Regs block (src/vklayer/effect_host.inl), in the rows of shaders/effects.hlsl that
+// src/core/effect_registers.h fills (nlvk::aoRows in vklayer_logic.h).
+layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
+#define ImageAndClip regs.c[0]    // 1/width, 1/height (full resolution), near, far
+#define Lighting regs.c[1]        // projection x/y scales, AO strength, unused
+#define Options regs.c[2]         // unused, view-space radius, debug, unused
+#define DepthRange regs.c[3]      // viewport minDepth, 1/(maxDepth-minDepth), maxDepth, unused
+#define LegacyFog regs.c[5]       // the game's fog ramp x, y, power (visibility min(pow(max(z x + y, 0), power), 1)), on
+#define LegacyFogColor regs.c[6]  // the colour the game's fog mixes in
 
 const float SKY_DEPTH = 0.99999;
 

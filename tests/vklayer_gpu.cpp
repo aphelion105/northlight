@@ -258,9 +258,11 @@ int main(int argc,char** argv){
     std::fclose(f);
     std::printf("wrote %ux%u BGRA to %s\n",W,H,argv[1]);
     // Destroying the world target's framebuffer, views and images makes the layer free what it built over
-    // them (logged as CONTACTAO freed); the rest is left to process exit.
+    // them (logged as EFFECTHOST freed); destroying the device makes it log its passes' GPU times
+    // (EFFECTS gpu ms). The rest is left to process exit.
     vkDestroyFramebuffer(device,framebuffer,nullptr);
     vkDestroyImageView(device,colorView,nullptr);vkDestroyImageView(device,depthView,nullptr);
     vkDestroyImage(device,color,nullptr);vkDestroyImage(device,depth,nullptr);
+    vkDestroyDevice(device,nullptr);
     return 0;
 }

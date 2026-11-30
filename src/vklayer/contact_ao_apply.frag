@@ -45,12 +45,12 @@ void main()
     }
     vec3 fogPart = vec3(0.0);
     float fogShare = 0.0;
-    if (pc.fog.w > 0.5 && depth < SKY_DEPTH)
+    if (LegacyFog.w > 0.5 && depth < SKY_DEPTH)
     {
-        float base = max(LinearDepth(depth) * pc.fog.x + pc.fog.y, 0.0);
-        float visibility = base == 0.0 ? 0.0 : min(pow(base, pc.fog.z), 1.0);
+        float base = max(LinearDepth(depth) * LegacyFog.x + LegacyFog.y, 0.0);
+        float visibility = base == 0.0 ? 0.0 : min(pow(base, LegacyFog.z), 1.0);
         fogShare = 1.0 - visibility;
-        fogPart = fogShare * pc.fogColor.rgb;
+        fogPart = fogShare * LegacyFogColor.rgb;
     }
     vec4 effect = clamp(textureLod(EffectMask, uv, 0.0), 0.0, 1.0);
     float keep = ambient + (1.0 - ambient) * effect.a;

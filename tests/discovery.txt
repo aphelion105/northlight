@@ -129,6 +129,7 @@ test_dxvk3_lock_flags.py
 test_dxvk_engine_name.py
 test_effect_coverage_gpu.py
 test_effect_diagnostic_wiring.py
+test_effect_registers.py
 test_effect_switches.py
 test_effect_ui_target.py
 test_effects_buckets.py

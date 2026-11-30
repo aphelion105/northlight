@@ -282,9 +282,10 @@
     ]
   },
   "vklayer": {
-    "description": "The Vulkan layer for the stock x64 client (src/vklayer): its pure helpers, its frame state over the x64 world readers, and the injected passes on a real Vulkan device, without the game; the version.dll loader stub and its installer.",
+    "description": "The Vulkan layer for the stock x64 client (src/vklayer): its pure helpers and the effect rows it shares with the other backends, its frame state over the x64 world readers, and the injected passes on a real Vulkan device, without the game; the version.dll loader stub and its installer.",
     "tests": [
       "test_vklayer_logic.py",
+      "test_effect_registers.py",
       "test_vklayer_frame_state.py",
       "test_vklayer_manifest.py",
       "test_vklayer_gpu.py",

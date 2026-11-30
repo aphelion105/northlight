@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include "../core/effect_registers.h"
 
 namespace nlvk {
 
@@ -170,8 +171,10 @@ inline bool effectSurface(DrawClass cls,const Blend& n,bool depthWrite){
 // effect masks (0 leaves them empty, for comparison).
 struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;};
 
-// The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share.
-constexpr int DebugViews=7;
+// The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
+// 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
+// shows no AO when the copy works).
+constexpr int DebugViews=8,SceneCopyView=8;
 
 // One ao.ini line ("key = value"; "hide = liquid, particle" takes class names). Returns false for a
 // malformed line or an unknown key.
@@ -222,17 +225,20 @@ inline float fogVisibility(const Fog& f,float z){
     return base==0.f?0.f:std::min(std::pow(base,f.power),1.f);
 }
 
-// The 24 push-constant floats of the contact AO shaders (the Push block in contact_ao_common.glsl).
-constexpr int AoPushFloats=24;
-inline void aoPushConstants(const AoSettings& s,const Projection& p,const Fog& fog,float width,float height,float out[AoPushFloats]){
+// The contact AO shaders' Regs rows (contact_ao_common.glsl): src/core/effect_registers.h's contact rows for
+// the live or fallback projection over the viewport's depth range [0, depthMax], the debug view in c2.z, the
+// water mask's presence in c4.x and the game's fog in c5 and c6 (c5.w = 0: no fog).
+constexpr unsigned AoRows=7;
+inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float (*c)[4]){
+    namespace R=NorthlightEffectRegisters;
+    for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;
+    R::contactRows({width,height,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},s.strength,0.f,s.radius,c);
+    c[R::Options][2]=float(s.debug);
+    c[R::WaterInfo][0]=s.masks?1.f:0.f;
     const bool useFog=s.fog&&fog.on;
-    const float push[AoPushFloats]={1.f/width,1.f/height,p.nearZ,p.farZ,
-                                    p.px,p.py,s.strength,0.f,
-                                    0.f,s.radius,float(s.debug),0.f,
-                                    0.f,1.f/s.depthMax,0.f,0.f,
-                                    fog.x,fog.y,fog.power,useFog?1.f:0.f,
-                                    fog.r,fog.g,fog.b,0.f};
-    std::copy(push,push+AoPushFloats,out);
+    const float fogRow[4]={fog.x,fog.y,fog.power,useFog?1.f:0.f},colour[4]={fog.r,fog.g,fog.b,0.f};
+    std::copy(fogRow,fogRow+4,c[R::LegacyFog]);
+    std::copy(colour,colour+4,c[R::LegacyFogColor]);
 }
 
 } // namespace nlvk

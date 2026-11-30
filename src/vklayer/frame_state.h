@@ -83,20 +83,14 @@ inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject
     return readWorldWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::read),image.world,image.vulkanDeviceVtable,out,reject);
 }
 
-// The world grid debug view's push constants (world_grid.frag): the inverse view's axes and origin, the
-// projection, the viewport's depth range and the grid spacing. on is 0 without a camera (nothing is drawn).
-constexpr int GridPushFloats=28;
-inline void gridPushConstants(const FrameState& s,const Projection& p,float depthMax,float x,float y,float width,float height,
-                              float spacing,float out[GridPushFloats]){
-    const float* m=s.inverseView;
-    const float push[GridPushFloats]={x,y,width,height,
-                                      m[0],m[1],m[2],0.f,
-                                      m[4],m[5],m[6],0.f,
-                                      m[8],m[9],m[10],0.f,
-                                      m[12],m[13],m[14],0.f,
-                                      p.px,p.py,p.nearZ,p.farZ,
-                                      0.f,1.f/depthMax,spacing,s.camera?1.f:0.f};
-    std::copy(push,push+GridPushFloats,out);
+// The world grid debug view's Regs rows (world_grid.frag): src/core/effect_registers.h's camera rows (the
+// projection, the viewport's depth range [0, depthMax] and the inverse view) and c7 = spacing, on (0 without
+// a camera: nothing is drawn).
+constexpr unsigned GridRows=NorthlightEffectRegisters::TargetSize+1;
+inline void gridRows(const FrameState& s,const Projection& p,float depthMax,unsigned width,unsigned height,float spacing,float (*c)[4]){
+    for(unsigned i=0;i<GridRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;
+    NorthlightEffectRegisters::cameraRows({width,height,p.px,p.py,p.nearZ,p.farZ,0.f,depthMax},s.inverseView,c);
+    c[7][0]=spacing;c[7][1]=s.camera?1.f:0.f;
 }
 
 } // namespace nlvk

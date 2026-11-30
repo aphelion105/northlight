@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan
 """The Vulkan layer on a real device, without the game: loader handshake, world-pass detection, the
-injected passes (off, marker, contact AO), the water and effect masks on a synthetic world pass, and the\nversion.dll loader stub enabling the layer with no loader settings in the environment.
+injected passes (off, marker, depth inset, world grid, contact AO) through the effect host, its scene copy and
+pass timing, the water and effect masks on a synthetic world pass, and the\nversion.dll loader stub enabling the layer with no loader settings in the environment.
 See tests/vklayer_gpu.cpp."""
 from pathlib import Path
 import os
@@ -89,7 +90,14 @@ def ring(pixels, inner, outer):
 
 pixels, log = run(3, live_projection=0)
 assert 'CONTACTAO first injection after world pass' in log and 'executes=5' in log, log[-600:]
-assert 'CONTACTAO freed 1 target set(s) with view' in log, 'the AO targets were not freed with the world views'
+assert 'EFFECTHOST freed 1 frame(s) with view' in log, 'the effect host did not free its frame with the world views'
+# The effect host timed each pass and logged the times when the device went.
+timing = [line for line in log.splitlines() if 'EFFECTS gpu ms per pass (device destroyed, 1 world passes)' in line]
+assert timing, log[-800:]
+times = {name: float(ms) for name, ms in (item.rsplit(' ', 1) for item in timing[0].split(': ', 1)[1].split(', '))}
+print(f'pass times (ms): {times}')
+assert set(times) == {'ao masks', 'ao', 'ao filter', 'ao composite'}, times
+assert all(0 <= ms < 50 for ms in times.values()), times
 sky = [p for row in pixels[:SKY_ROWS - 8] for p in row]
 assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
 near_box = min(map(luma, ring(pixels, 1, 6)))
@@ -121,6 +129,25 @@ assert all(p == WHITE for row in pixels for p in row), 'the quads or the masks c
 # Without the masks the same frame is darkened again.
 pixels, _ = run(3, quads=True, live_projection=0, ao_strength=200, masks=0)
 assert min(map(luma, ring(pixels, 1, 6))) <= near_box, 'masks=0 still kept AO off'
+
+# The effect host's scene copy (debug 8): AO at 200 percent, then the copy taken before it put back. The
+# frame comes out unchanged only if the copy holds the scene.
+pixels, log = run(3, live_projection=0, ao_strength=200, ao_debug=8)
+assert 'scene copy back ' in log, log[-800:]
+assert all(p == WHITE for row in pixels for p in row), 'the scene copy did not restore the frame'
+
+# The depth inset (mode 2) through the host: raw depth in red, (1 - depth) * 40 in blue; background at .9.
+pixels, log = run(2)
+assert 'DEPTHVIEW first injection after world pass' in log, log[-600:]
+inset = pixels[48 + 40][48 + 40]   # uv (.5, .89): background below the box
+print(f'depth inset: {inset}')
+assert inset[0] == 255 and inset[1] == 0 and 228 <= inset[2] <= 231 and inset[3] == 255, inset
+assert pixels[47][47] == WHITE and pixels[48 + H // 4][48 + W // 4] == WHITE
+
+# The world grid (mode 4) runs through the host; without a client camera it draws nothing.
+pixels, log = run(4)
+assert 'WORLDGRID first injection after world pass' in log, log[-600:]
+assert all(p == WHITE for row in pixels for p in row), 'the grid drew without a camera'
 
 # The mask view (debug 6): red effect coverage on the left, blue water on the right, nothing in the sky.
 pixels, _ = run(3, quads=True, live_projection=0, ao_debug=6)

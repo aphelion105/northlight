@@ -5,6 +5,22 @@ stock `WowClient64.exe -vulkan` through the injected layer
 (`VK_LAYER_NORTHLIGHT`, [the layer guide](x64-vulkan-layer.md)). It expands
 next step 1 of that guide.
 
+## Goal
+
+The layer replaces the source-linked Native Vulkan build (Northlight
+compiled into `WowClientNorthlight64.exe` through the wowdecomp patch in
+`scripts/integrations/wowdecomp/`) as Northlight's Vulkan backend. When
+this plan is finished, the stock client with the layer is the only Vulkan
+path: the source-linked build, its patch and its build scripts are retired,
+and new Vulkan work goes into the layer only.
+
+Until then the source-linked build is the reference the layer is checked
+against, and where its code can serve the layer, it is moved into
+backend-neutral helpers (as `src/core/effect_registers.h` was for G2) rather
+than copied. Features that depend on changing the engine (see "Engine
+behaviour that cannot migrate") are lost with the source-linked build unless
+a layer rewrite is found; that loss is accepted as part of the replacement.
+
 For each feature it says one of three things:
 
 - it can be **ported**, and from which source;
@@ -17,8 +33,8 @@ HDR keys in `src/settings/hdr_settings_contract.h` and the `Renderer` keys
 in `src/settings/settings_schema.h`.
 
 Status, 30 November 2026: contact AO, its water and effect masks and fog
-preservation work in game. Groundwork G1 (camera and world state) is done.
-Nothing else is ported.
+preservation work in game. Groundwork G1 (camera and world state) and G2
+(the effect host) are done. Nothing else is ported.
 
 ## Why features need different treatment
 
@@ -90,6 +106,16 @@ the sun direction, the sky colours, the time of day, the map and the zone.
 stays fixed to the ground while the camera turns.
 
 ### G2. Effect host
+
+**Done**, 30 November 2026. See "Effect host" in [the layer guide](x64-vulkan-layer.md).
+Contact AO, the depth inset and the world grid run through
+`src/vklayer/effect_host.inl`. Contact AO reads its constants from the `Regs`
+block and gives the same frame, byte for byte, as before; the GPU test still
+passes and also checks the scene copy, the freeing and the pass timings. The
+screen camera rows moved to `src/core/effect_registers.h`, which the D3D9
+proxy and the source-linked build now call too. The translated shaders (L9)
+are not built for the layer yet: the host has their ABI, and the translator's
+backend-neutral core is split out when the first one is ported (phase 2).
 
 **Need.** Every pass after this one would otherwise repeat contact AO's
 hand-written setup.
@@ -513,7 +539,7 @@ in-game A/B pair through `shot.request`, as contact AO did.
 
 1. **Groundwork.**
    - G1: camera and world state (done).
-   - G2: effect host.
+   - G2: effect host (done).
    - G3: answer the split question first; it decides how much masking the
      later phases need.
    - G4: settings panel.
@@ -532,6 +558,10 @@ in-game A/B pair through `shot.request`, as contact AO did.
 7. **Water.** Tideglass surface variants, screen-space reflections, the
    mirror pass, the seabed and wakes.
 8. **HDR.** Swapchain interception and UI separation.
+9. **Retire the source-linked build.** Once every feature the layer can
+   carry is ported and checked against it, remove the wowdecomp patch, its
+   build and install scripts, and its tests, and move any helpers only it
+   still uses into the layer or `src/core`.
 
 Phases 2 to 4 need nothing from the client beyond what the layer reads
 today plus G1. Phases 6 and 7 depend on shader substitution, the largest new

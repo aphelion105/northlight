@@ -121,12 +121,13 @@ static void testFrameState(){
         CHECK(s.sky&&close(s.lightDirection[2],1)&&close(s.dayFraction,.5f));
         CHECK(close(s.direct[0],1)&&close(s.direct[1],128/255.f)&&close(s.direct[2],64/255.f));
         CHECK(close(s.ambient[0],32/255.f)&&close(s.ambient[1],64/255.f)&&close(s.ambient[2],96/255.f));
-        // The grid's push constants carry the inverse view's axes and origin.
-        float push[nlvk::GridPushFloats];
-        nlvk::gridPushConstants(s,nlvk::Projection{1.f,1.5f,.2f,2500.f},.94f,0,0,1920,1080,4.f,push);
-        CHECK(push[2]==1920&&push[3]==1080&&close(push[16],100)&&close(push[17],200)&&close(push[18],30));
-        CHECK(close(push[12],1)&&close(push[13],0)&&close(push[14],0));   // view z (forward) is world +x
-        CHECK(close(push[25],1/.94f)&&push[26]==4.f&&push[27]==1.f);
+        // The grid's rows: the camera rows of src/core/effect_registers.h (the inverse view in c3..c6) and c7.
+        float c[nlvk::GridRows][4];
+        nlvk::gridRows(s,nlvk::Projection{1.f,1.5f,.2f,2500.f},.94f,1920,1080,4.f,c);
+        CHECK(c[33][0]==1920&&c[33][1]==1080&&close(c[6][0],100)&&close(c[6][1],200)&&close(c[6][2],30));
+        CHECK(close(c[5][0],1)&&close(c[5][1],0)&&close(c[5][2],0));   // view z (forward) is world +x
+        CHECK(c[0][2]==.2f&&c[0][3]==2500.f&&c[1][0]==1.f&&c[1][1]==1.5f&&c[1][3]==0.f);
+        CHECK(close(c[2][0],1/.94f)&&c[7][0]==4.f&&c[7][1]==1.f);
     }
     {   // A D3D device (or any other) on top: the view comes from the camera basis, the same matrix.
         const Memory m=client(Base+image().layout.d3dVtable);
