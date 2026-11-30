@@ -17,7 +17,8 @@ HDR keys in `src/settings/hdr_settings_contract.h` and the `Renderer` keys
 in `src/settings/settings_schema.h`.
 
 Status, 30 November 2026: contact AO, its water and effect masks and fog
-preservation work in game. Nothing else is ported.
+preservation work in game. Groundwork G1 (camera and world state) is done.
+Nothing else is ported.
 
 ## Why features need different treatment
 
@@ -51,7 +52,7 @@ These are the levers. Each feature below names the ones it uses.
 | L4 | **Shader substitution.** The client ships GLSL beside every SPIR-V (`VulkanShaders/{vertex,pixel}/*.glsl`). The layer can compile modified copies offline and swap them in at `vkCreateShaderModule` or pipeline creation, keyed by the SPIR-V hash. | The masks swap the liquid pixel shader; general use not built |
 | L5 | **Extra resources for client shaders.** Either append a descriptor set to the client's pipeline layouts and bind it after the client's own binds, or use spare indices in the client's 65,536-entry bindless array (`set 2`) | Not built |
 | L6 | **Swapchain and present interception**: overlay drawing, HDR swapchain formats, frame timing | Present hook only counts frames |
-| L7 | **Memory reads** shared with the x64 D3D9 proxy, found by code scan rather than fixed addresses: `NorthlightX64World` (`src/world/world_context_x64.h`: camera pose and transform, view stack, map name, sky direction, direct and ambient colours) and the Tideglass reader (`src/world/tideglass_x64_client.h`: liquid, transports) | Not attached to the layer |
+| L7 | **Memory reads** shared with the x64 D3D9 proxy, found by code scan rather than fixed addresses: `NorthlightX64World` (`src/world/world_context_x64_image.h`: camera pose and transform, view stack, map name, sky direction, direct and ambient colours) and the Tideglass reader (`src/world/tideglass_x64_client.h`: liquid, transports) | Camera, view, map and sky attached (G1); Tideglass not |
 | L8 | **The world cache** from the client archives, built by the `renderer/` client-data pipeline: static terrain, WMO and doodad geometry, static casters, the light catalogue and regional fog tables. It does not depend on the backend. | Not loaded by the layer |
 | L9 | **Existing Vulkan shaders and translators.** `scripts/integrations/wowdecomp/build_vulkan_effects.py` already translates the proxy's compiled ps_3_0 effects to GLSL with a `Regs { vec4 c[256]; }` block; its effect lists cover all AO methods, the actor AO correction, world normals, HDR and bloom. `scripts/integrations/wowdecomp/shaders/` holds the source-linked build's GLSL for fog, shadows, lights, probes, materials, weather, Tideglass and HDR. | Available, not wired to the layer |
 | L10 | **Rewriting constant rows at submit.** The rows are host-written and mapped, so the layer could change values (fog, ambient) before the GPU reads them. | Not built; risky (see Risks) |
@@ -62,6 +63,15 @@ Do these before the feature work, in this order. Most features depend on
 one or more of them.
 
 ### G1. Camera and world state
+
+**Done**, 30 November 2026. See "World state" in [the layer guide](x64-vulkan-layer.md).
+The layer reads the camera, view, map, sun direction, sky colours and day
+fraction once per world pass, through the same readers the proxy uses, split
+out so neither backend includes the other's code. The view comes from the
+`CGxDeviceVulkan` view stack. In game, the world grid (mode 4) stayed fixed to
+the ground while the camera turned and moved. Not read: the weather and the
+zone. The M2-row cross-check was not needed, since the grid checks the view
+directly.
 
 **Need.** Most effects need the view matrix and camera position, not only
 the projection. Fog, haze, shadows, celestial objects and weather also need
@@ -502,7 +512,7 @@ Each phase ends with a GPU test in `tests/vklayer_gpu.cpp`'s scene and an
 in-game A/B pair through `shot.request`, as contact AO did.
 
 1. **Groundwork.**
-   - G1: camera and world state.
+   - G1: camera and world state (done).
    - G2: effect host.
    - G3: answer the split question first; it decides how much masking the
      later phases need.

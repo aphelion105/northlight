@@ -13,6 +13,7 @@ param(
     [switch]$Marker,                 # draw a magenta square into the world target after the world pass
     [switch]$DepthView,              # draw the world depth into a quarter-size inset after the world pass
     [switch]$ContactAO,              # Northlight contact AO after the world pass
+    [switch]$WorldGrid,              # world-space grid lines from the depth and the camera read from memory (G1 check)
     [switch]$AoDebug,                # show the AO term alone instead of multiplying the scene
     [double]$AoRadius = 0,           # yards (0: 2)
     [double]$AoStrength = -1,        # percent (-1: 100)
@@ -37,7 +38,7 @@ $env:VK_INSTANCE_LAYERS = 'VK_LAYER_NORTHLIGHT'        # older loaders
 $env:NORTHLIGHT_DISABLE = '1'   # an installed version.dll stub stays out, so only this build of the layer loads
 if ($CaptureAt) { $env:NORTHLIGHT_VKLAYER_CAPTURE_AT = "$CaptureAt" } else { Remove-Item Env:NORTHLIGHT_VKLAYER_CAPTURE_AT -ErrorAction SilentlyContinue }
 if ($Shaders) { $env:GX_VULKAN_SHADERS = $Shaders }
-$env:NORTHLIGHT_VKLAYER_MARKER = if ($ContactAO) { '3' } elseif ($DepthView) { '2' } elseif ($Marker) { '1' } else { '0' }
+$env:NORTHLIGHT_VKLAYER_MARKER = if ($WorldGrid) { '4' } elseif ($ContactAO) { '3' } elseif ($DepthView) { '2' } elseif ($Marker) { '1' } else { '0' }
 $aoEnv = @{ NORTHLIGHT_VKLAYER_AO_DEBUG = $(if ($AoDebug) { '1' } else { $null });
             NORTHLIGHT_VKLAYER_AO_RADIUS = $(if ($AoRadius -gt 0) { "$AoRadius" } else { $null });
             NORTHLIGHT_VKLAYER_AO_STRENGTH = $(if ($AoStrength -ge 0) { "$AoStrength" } else { $null });

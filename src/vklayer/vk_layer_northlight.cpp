@@ -32,7 +32,9 @@
 #include "contact_ao_blur_frag.h"
 #include "contact_ao_apply_frag.h"
 #include "mask_water_frag.h"
+#include "world_grid_frag.h"
 #include "vklayer_logic.h"   // projection, settings and push-constant helpers (tested alone)
+#include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include <cmath>
 
 #define NL_EXPORT extern "C" __declspec(dllexport)
@@ -642,12 +644,15 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
 // the world render pass (the primary pass that executes the worker threads' secondaries), before bloom
 // and the UI. It proves where an injected Northlight pass would run, and how ReShade and HSF see it.
 bool markerEnabled=true;
-int markerMode=3;   // 0: none, 1: magenta square, 2: world depth inset, 3: contact AO (default)
+int markerMode=3;   // 0: none, 1: magenta square, 2: world depth inset, 3: contact AO (default), 4: world grid
 std::atomic<unsigned long long> markers{0};
 struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;VkRect2D area{};unsigned executes=0;
                 std::vector<VkCommandBuffer> secondaries;};
 std::mutex passLock;
 std::unordered_map<VkCommandBuffer,OpenPass> openPasses;
+nlvk::AoSettings aoSettings;     // ao.ini (see the contact AO section)
+std::mutex frameLock;            // guards frameState (see the frame state section)
+nlvk::FrameState frameState;
 
 VkRenderPass markerPass(Device* dev,VkRenderPass app){
     std::lock_guard<std::mutex> g(objectLock);
@@ -687,8 +692,10 @@ VkRenderPass markerPass(Device* dev,VkRenderPass app){
 
 // ---- depth view pass ----------------------------------------------------------------------------------
 // Mode 2: after the world pass, sample the world depth and draw it into a quarter-size inset of the
-// world colour target. Our own single-attachment render pass and framebuffer over the app's colour
-// view; the depth image moves to DEPTH_STENCIL_READ_ONLY for the pass and back afterwards.
+// world colour target. Mode 4 (the G1 check): draw world-space grid lines over the whole target from the
+// same depth and the camera in the frame state. Our own single-attachment render pass and framebuffer
+// over the app's colour view; the depth image moves to DEPTH_STENCIL_READ_ONLY for the pass and back
+// afterwards.
 struct DepthViewState {
     bool tried=false,ok=false;
     VkSampler sampler=VK_NULL_HANDLE;
@@ -696,7 +703,7 @@ struct DepthViewState {
     VkPipelineLayout layout=VK_NULL_HANDLE;
     VkDescriptorPool pool=VK_NULL_HANDLE;
     VkRenderPass pass=VK_NULL_HANDLE;
-    VkPipeline pipeline=VK_NULL_HANDLE;
+    VkPipeline pipeline=VK_NULL_HANDLE,gridPipeline=VK_NULL_HANDLE;
     VkFormat colorFormat=VK_FORMAT_UNDEFINED;
     VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED;
     std::unordered_map<VkImageView,VkFramebuffer> framebuffers;                         // app colour view -> ours
@@ -714,7 +721,7 @@ bool depthViewInit(Device* dev,VkFormat colorFormat,VkImageLayout colorLayout){
     sc.addressModeU=sc.addressModeV=sc.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;sc.maxLod=0.f;
     VkDescriptorSetLayoutBinding binding{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=1;dl.pBindings=&binding;
-    VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,16};
+    VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT,0,nlvk::GridPushFloats*4};   // the inset uses the first 16 bytes
     VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,16};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=16;pc.poolSizeCount=1;pc.pPoolSizes=&poolSize;
     if(dev->CreateSampler(h,&sc,nullptr,&d.sampler)!=VK_SUCCESS||dev->CreateDescriptorSetLayout(h,&dl,nullptr,&d.setLayout)!=VK_SUCCESS||
@@ -740,8 +747,10 @@ bool depthViewInit(Device* dev,VkFormat colorFormat,VkImageLayout colorLayout){
 
     VkShaderModuleCreateInfo vm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};vm.codeSize=sizeof depth_view_vert_spv;vm.pCode=depth_view_vert_spv;
     VkShaderModuleCreateInfo fm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};fm.codeSize=sizeof depth_view_frag_spv;fm.pCode=depth_view_frag_spv;
-    VkShaderModule vs=VK_NULL_HANDLE,fs=VK_NULL_HANDLE;
-    if(dev->CreateShaderModule(h,&vm,nullptr,&vs)!=VK_SUCCESS||dev->CreateShaderModule(h,&fm,nullptr,&fs)!=VK_SUCCESS){logf("DEPTHVIEW shader modules failed");return false;}
+    VkShaderModuleCreateInfo gm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};gm.codeSize=sizeof world_grid_frag_spv;gm.pCode=world_grid_frag_spv;
+    VkShaderModule vs=VK_NULL_HANDLE,fs=VK_NULL_HANDLE,gs=VK_NULL_HANDLE;
+    if(dev->CreateShaderModule(h,&vm,nullptr,&vs)!=VK_SUCCESS||dev->CreateShaderModule(h,&fm,nullptr,&fs)!=VK_SUCCESS||
+       dev->CreateShaderModule(h,&gm,nullptr,&gs)!=VK_SUCCESS){logf("DEPTHVIEW shader modules failed");return false;}
     VkPipelineShaderStageCreateInfo stages[2]={
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vs,"main",nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main",nullptr}};
@@ -758,15 +767,21 @@ bool depthViewInit(Device* dev,VkFormat colorFormat,VkImageLayout colorLayout){
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
     gp.pMultisampleState=&ms;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=d.layout;gp.renderPass=d.pass;gp.subpass=0;
-    const VkResult pr=dev->CreateGraphicsPipelines(h,VK_NULL_HANDLE,1,&gp,nullptr,&d.pipeline);
+    VkResult pr=dev->CreateGraphicsPipelines(h,VK_NULL_HANDLE,1,&gp,nullptr,&d.pipeline);
     if(pr!=VK_SUCCESS){logf("DEPTHVIEW pipeline failed r=%d",int(pr));return false;}
+    // The grid blends its lines over the scene (alpha; the target's alpha is kept).
+    stages[1].module=gs;
+    blend.blendEnable=VK_TRUE;blend.srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.colorBlendOp=VK_BLEND_OP_ADD;blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;blend.alphaBlendOp=VK_BLEND_OP_ADD;
+    pr=dev->CreateGraphicsPipelines(h,VK_NULL_HANDLE,1,&gp,nullptr,&d.gridPipeline);
+    if(pr!=VK_SUCCESS){logf("DEPTHVIEW grid pipeline failed r=%d",int(pr));return false;}
     logf("DEPTHVIEW ready: colour format=%d layout=%d pipeline=%llx",int(colorFormat),int(colorLayout),hid(d.pipeline));
     d.ok=true;
     return true;
 }
 
 // Returns false when the pass cannot run (the caller then draws the square instead).
-bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
+bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass,bool grid){
     PassShape shape;FramebufferInfo fb;ViewInfo colorView{},depthViewInfo{};
     {
         std::lock_guard<std::mutex> g(objectLock);
@@ -835,16 +850,22 @@ bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
     VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     bi.renderPass=d.pass;bi.framebuffer=ourFb;bi.renderArea=pass.area;
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
-    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,d.pipeline);
+    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,grid?d.gridPipeline:d.pipeline);
     dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,d.layout,0,1,&set,0,nullptr);
-    const float ix=float(pass.area.offset.x+48),iy=float(pass.area.offset.y+48);
-    const float iw=float(pass.area.extent.width/4),ih=float(pass.area.extent.height/4);
+    const float ix=float(pass.area.offset.x+(grid?0:48)),iy=float(pass.area.offset.y+(grid?0:48));
+    const float iw=float(pass.area.extent.width/(grid?1:4)),ih=float(pass.area.extent.height/(grid?1:4));
     VkViewport viewport{ix,iy,iw,ih,0.f,1.f};
     VkRect2D scissor{{int32_t(ix),int32_t(iy)},{uint32_t(iw),uint32_t(ih)}};
     dev->CmdSetViewport(cb,0,1,&viewport);
     dev->CmdSetScissor(cb,0,1,&scissor);
-    const float inset[4]={ix,iy,iw,ih};
-    dev->CmdPushConstants(cb,d.layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,16,inset);
+    float push[nlvk::GridPushFloats]={ix,iy,iw,ih};
+    if(grid){
+        nlvk::FrameState state;
+        {std::lock_guard<std::mutex> g(frameLock);state=frameState;}
+        const Projection proj=state.projectionLive?state.projection:nlvk::fallbackProjection(aoSettings.fov,iw/ih,aoSettings.nearZ,aoSettings.farZ);
+        nlvk::gridPushConstants(state,proj,aoSettings.depthMax,ix,iy,iw,ih,4.f,push);
+    }
+    dev->CmdPushConstants(cb,d.layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,grid?sizeof push:16,push);
     dev->CmdDraw(cb,3,1,0,0);
     dev->CmdEndRenderPass(cb);
     VkImageMemoryBarrier back=toRead;
@@ -891,7 +912,7 @@ const unsigned char* bufferBytes(VkBuffer buffer,VkDeviceSize offset,VkDeviceSiz
     return static_cast<const unsigned char*>(mi->second.mapped)+(at-mi->second.mapOffset);
 }
 
-// Called once per injected pass (under aoLock). Returns the projection read this frame, or the last one read;
+// Called once per world pass (under frameLock). Returns the projection read this frame, or the last one read;
 // false until one has been read.
 bool updateLiveProjection(Projection& out){
     auto& l=liveProjection;
@@ -942,7 +963,7 @@ void noteFogDraw(uint32_t firstInstance){
     if(firstInstance)recentModelInstances[recentModelAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
 }
 struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;} liveFog;
-// Called under aoLock once per injected pass. Leaves out unchanged (fog off) until a fog has been read; then the
+// Called under frameLock once per world pass. Leaves out unchanged (fog off) until a fog has been read; then the
 // last one read.
 void updateLiveFog(nlvk::Fog& out){
     auto& l=liveFog;
@@ -984,6 +1005,68 @@ void updateLiveFog(nlvk::Fog& out){
              v.on&&v.x<0.f?fmt(" clear to %.1f, fogged at %.1f",(1.f-v.y)/v.x,-v.y/v.x).c_str():"");
     }
     if(l.frames%3600==0)logf("FOG stats frames=%llu hits=%llu",l.frames,l.hits);
+}
+
+// ---- frame state ---------------------------------------------------------------------------------------
+// Groundwork G1 of docs/x64-vulkan-layer-migration.md: once per world pass, read the camera, view, sun, sky
+// colours and map from client memory (frame_state.h, over the backend-neutral readers in src/world), and the
+// projection and fog from the draw rows, into frameState. The passes after the world pass use it. Logged
+// when the read first works, when its result or the map changes, and every 3600 world passes.
+// What the view read saw, when it fails: the Gx device's vtable, the stack slot and all four stack matrices,
+// and the camera pose.
+void logViewDiagnostics(){
+    using namespace NorthlightX64World;
+    const auto& image=verifiedImage();
+    const auto& [base,layout]=image.world;
+    uintptr_t device=0,type=0;uint32_t slot=0;float stack[4][16]={};float pose[12]={};
+    Scene scene;
+    const bool sceneOk=readSceneWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(read),image.world,scene);
+    if(sceneOk)std::memcpy(pose,scene.pose,sizeof pose);
+    const bool ok=read(base+layout.gxDevice,device)&&read(device,type)&&read(device+ViewSlot,slot)&&read(device+ViewStack,stack);
+    logf("FRAMESTATE view diagnostics: read=%d device=%llx vtable rva=%llx (vulkan %llx, d3d %llx) slot=%u scene=%d",int(ok),
+         (unsigned long long)device,(unsigned long long)(type-base),(unsigned long long)(image.vulkanDeviceVtable?image.vulkanDeviceVtable-base:0),
+         (unsigned long long)layout.d3dVtable,slot,int(sceneOk));
+    logf("  pose pos=(%.2f %.2f %.2f) fwd=(%.3f %.3f %.3f) side=(%.3f %.3f %.3f) up=(%.3f %.3f %.3f)",
+         pose[0],pose[1],pose[2],pose[3],pose[4],pose[5],pose[6],pose[7],pose[8],pose[9],pose[10],pose[11]);
+    for(int i=0;i<4;++i){const float* m=stack[i];
+        logf("  stack[%d] %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",i,
+             m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]);}
+}
+struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};} frameStats;
+void updateFrameState(){
+    nlvk::FrameState next;
+    NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
+    const nlvk::WorldRead r=nlvk::readWorld(next,&reject);
+    std::lock_guard<std::mutex> g(frameLock);
+    next.projectionLive=updateLiveProjection(next.projection);
+    updateLiveFog(next.fog);
+    next.serial=frameState.serial+1;
+    auto& st=frameStats;
+    if(r==nlvk::WorldRead::Ok){
+        (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
+        if(next.sky)++st.sky;
+    }else if(++st.failed==60||st.failed==600||st.failed==6000)logViewDiagnostics();
+    if(!st.logged||r!=st.last||(r==nlvk::WorldRead::Ok&&std::strcmp(next.map,st.map))){
+        if(r==nlvk::WorldRead::Ok){
+            const float* v=next.inverseView;
+            logf("FRAMESTATE map=%s camera=(%.2f %.2f %.2f) forward=(%.3f %.3f %.3f) via %s; sky %s light=(%.3f %.3f %.3f) "
+                 "direct=(%.3f %.3f %.3f) ambient=(%.3f %.3f %.3f) day=%.3f; Vulkan device vtable=%llx",
+                 next.map,next.position[0],next.position[1],next.position[2],v[8],v[9],v[10],
+                 next.source==nlvk::FrameState::Source::Stack?"view stack":"camera basis",next.sky?"read":"not read",
+                 next.lightDirection[0],next.lightDirection[1],next.lightDirection[2],next.direct[0],next.direct[1],next.direct[2],
+                 next.ambient[0],next.ambient[1],next.ambient[2],next.dayFraction,
+                 (unsigned long long)NorthlightX64World::verifiedImage().vulkanDeviceVtable);
+            std::memcpy(st.map,next.map,sizeof st.map);
+        }else{
+            logf("FRAMESTATE not read: %s%s",nlvk::worldReadName(r),
+                 r==nlvk::WorldRead::View?fmt(" (%s)",NorthlightWorldCamera::rejectName(reject)).c_str():"");
+            if(r==nlvk::WorldRead::View)logViewDiagnostics();
+        }
+        st.logged=true;st.last=r;
+    }
+    if(next.serial%3600==0)
+        logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu",next.serial,st.stack,st.basis,st.failed,st.sky);
+    frameState=next;
 }
 
 // ---- draw classes ----------------------------------------------------------------------------------
@@ -1315,8 +1398,8 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 // hide), re-read about twice a second. debug: 0 = AO on the scene, 1 = AO after the masks, 2 = linear depth,
 // 3 = normals, 4 = filtered AO texels, 5 = raw AO texels, 6 = the masks. Before the AO passes the mask pass
 // replays the world pass's water and effect draws (see the mask replay section); the AO passes skip water
-// and the composite keeps effect coverage and additive effect light from AO.
-nlvk::AoSettings aoSettings;
+// and the composite keeps effect coverage and additive effect light from AO. aoSettings is declared with
+// the marker mode.
 constexpr uint32_t AoBindings=5;   // depth, AO (nearest), AO (linear), water mask, effect mask
 struct AoTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;};
 struct AoFrame {bool ok=false;uint32_t halfW=0,halfH=0;AoTarget raw,blur,effect,water;VkFramebuffer applyFb=VK_NULL_HANDLE,maskFb=VK_NULL_HANDLE;
@@ -1696,14 +1779,13 @@ bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
         frame=aoFrame(dev,key,depthInfo.format);
         if(!frame.ok)return false;
     }
-    Projection proj;bool live=false;
-    if(aoSettings.live){std::lock_guard<std::mutex> g(aoLock);live=updateLiveProjection(proj);}
+    nlvk::FrameState state;
+    {std::lock_guard<std::mutex> g(frameLock);state=frameState;}
     const auto& s=aoSettings;
     const float w=float(fb.width),h=float(fb.height),aspect=w/h;
     // The live projection when it is found; otherwise near/far/fov from the settings.
-    if(!live)proj=nlvk::fallbackProjection(s.fov,aspect,s.nearZ,s.farZ);
-    nlvk::Fog fog;
-    if(s.fog){std::lock_guard<std::mutex> g(aoLock);updateLiveFog(fog);}
+    const Projection proj=s.live&&state.projectionLive?state.projection:nlvk::fallbackProjection(s.fov,aspect,s.nearZ,s.farZ);
+    const nlvk::Fog fog=state.fog;   // aoPushConstants applies it only with fog=1
     float push[nlvk::AoPushFloats];
     nlvk::aoPushConstants(s,proj,fog,w,h,push);
 
@@ -1783,13 +1865,19 @@ void passEnded(VkCommandBuffer cb){
         openPasses.erase(i);
     }
     if(pass.executes<4)return;   // not the world pass
+    updateFrameState();
     Device* dev=deviceOf(cb);
     if(markerMode==3&&contactAoPass(cb,dev,pass)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
         return;
     }
-    if(markerMode==2&&depthViewPass(cb,dev,pass)){
+    if(markerMode==4&&depthViewPass(cb,dev,pass,true)){
+        if(markers.fetch_add(1)==0)logf("WORLDGRID first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
+        record(cb,"NORTHLIGHT_WORLD_GRID_PASS");
+        return;
+    }
+    if(markerMode==2&&depthViewPass(cb,dev,pass,false)){
         if(markers.fetch_add(1)==0)logf("DEPTHVIEW first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_DEPTH_VIEW_PASS (quarter-size inset at 48,48)");
         return;

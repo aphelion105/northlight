@@ -659,6 +659,7 @@ test_unlit_receiver.py
 test_upload_locks.py
 test_upload_payload_release.py
 test_utf8_paths.py
+test_vklayer_frame_state.py
 test_vklayer_gpu.py
 test_vklayer_loader.py
 test_vklayer_logic.py

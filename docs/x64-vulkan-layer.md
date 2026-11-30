@@ -43,6 +43,10 @@ Working:
   weather) on top of the AO, as the D3D9 proxy does. The masks
   come from replaying the world pass's mask-class draws (see "Masks" below).
   They pass the GPU test and were checked in game.
+- **World state.** Once per world pass the layer reads the camera, view,
+  map, sun direction, sky colours and day fraction from client memory (see
+  "World state" below). In game the world grid (mode 4) stays fixed to the
+  ground while the camera turns and moves.
 - **Fog preservation.** The layer reads the game's fog every frame from
   the M2 constant rows (see "Fog" below). The AO composite then leaves
   the fogged share of each pixel unoccluded, as the proxy does.
@@ -131,6 +135,15 @@ before you relaunch the client.
   Mode 3 uses the fallback projection, because the test has no per-draw
   data. Only the game tests the live projection read.
 
+- `test_vklayer_frame_state.py` builds `tests/vklayer_frame_state.cpp`
+  against `frame_state.h` and the backend-neutral readers in `src/world`. It
+  finds the Vulkan Gx device's constructor in synthetic client code (and
+  refuses the D3D one, a duplicate or a vtable outside `.rdata`). Over a fake
+  client memory it reads the camera, view, map and sky: through the Vulkan
+  device's view stack, through the camera's basis when another device or
+  matrix is on top, and not at all while loading, on a transport or without
+  the device. It checks that the view and its inverse map a world point both
+  ways, and the grid's push constants.
 - `test_vklayer_loader.py` builds the stub and `tests/version_stub_check.cpp`,
   which imports `VERSION.dll` and compares the stub's answers with the system
   DLL's. It checks that the stub exports every system export, sets the loader
@@ -161,6 +174,7 @@ comes from `[paths] client` in `northlight.local.ini`; on this machine it is
 | `-Marker` | Mode 1: a magenta 160×160 square after the world pass |
 | `-DepthView` | Mode 2: the world depth in a quarter-size inset |
 | `-ContactAO` | Mode 3: contact AO |
+| `-WorldGrid` | Mode 4: world-space grid lines from the depth and the camera read from memory (the G1 check) |
 | `-AoDebug`, `-AoRadius`, `-AoStrength`, `-Fov`, `-Near` | Starting AO settings (`ao.ini` overrides them live) |
 | `-Hide <classes>` | Drop these draw classes, for example `liquid,particle` (`ao.ini` `hide =` changes it live) |
 | `-CaptureAt <n>` | Capture at present number *n* |
@@ -269,7 +283,8 @@ converts it is about 15 lines of PowerShell.
 | shaders, pipelines, passes | Module labelling, pipeline naming, render-pass and framebuffer tracking |
 | memory and descriptors | Allocate, free, map and unmap; buffer binding; descriptor writes |
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
-| depth view pass | Mode 2 |
+| depth view pass | Mode 2, and mode 4 (the world grid, `world_grid.frag`) |
+| frame state | `updateFrameState`, once per world pass: `frameState` (camera, view, sun, sky colours, map, projection and fog), `FRAMESTATE` log lines. The memory reads are in `frame_state.h` |
 | live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h`. Then the fog: `fogSources`, `noteFogDraw`, `updateLiveFog`; `Fog`, `fogFromRows` and `fogVisibility` live in `vklayer_logic.h` |
 | draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
 | mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
@@ -280,6 +295,8 @@ converts it is about 15 lines of PowerShell.
 | proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
 
 `src/vklayer/version_stub.cpp` is the loader stub (see "Player package").
+`src/vklayer/frame_state.h` holds `FrameState` and `readWorld` (see "World
+state" below).
 
 Shaders:
 
@@ -287,6 +304,7 @@ Shaders:
 | --- | --- |
 | `depth_view.vert` | Fullscreen triangle from `gl_VertexIndex`; used by every pass |
 | `depth_view.frag` | Mode 2 inset |
+| `world_grid.frag` | Mode 4: world-space grid lines (every 4 yards on x in red, y in green, height in blue; map chunk borders in yellow) |
 | `contact_ao_common.glsl` | Bindings, push constants and depth/position/normal helpers, ported from `shaders/effects.hlsl` |
 | `contact_ao.frag` | Raw AO, half resolution (`AOImpl`, 8 taps, no colour bounce) |
 | `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`); water taps get no weight |
@@ -387,6 +405,40 @@ Checked in game on 30 November 2026 at a lakeside camp, with `debug=6`:
   every plain name showed as red coverage in `debug=6`. Only faint specks
   remain along the text in the AO term: 244 at the darkest, against 241
   with `masks=0`, from glyph edges and the depth the text writes.
+
+## World state
+
+Groundwork G1 of [the migration plan](x64-vulkan-layer-migration.md).
+`updateFrameState` fills `frameState` once per world pass; the passes after
+it read their camera, projection and fog from there.
+
+- **Readers.** `src/world/world_context_x64_image.h` holds the client checks
+  and the reads that do not depend on the backend: the image, its code-scan
+  layout, and the scene, view and sky reads, each over a read function.
+  The D3D9 proxy binds them to its frame snapshot in `world_context_x64.h`;
+  the layer calls them with plain `ReadProcessMemory` reads.
+  `world_camera_decode.h` (the camera maths) and `sky_lighting_decode.h` (the
+  sky block's light) are shared the same way.
+- **Device.** The view stack belongs to the Gx device. With `-vulkan` that is
+  `CGxDeviceVulkan`, vtable RVA `0xbaf388` in the 26 November build, found by
+  `resolveVulkanDevice` from its destructor. (`0xb22188`, whose constructor
+  looks like the D3D device's, is another class.) Its slot 0 holds the world
+  rotation when the world pass ends.
+- **View.** `decode` builds the view from the stack and the camera position,
+  the same as the proxy. When the stack's top is not the world view the layer
+  builds it from the camera's basis instead (`camera basis` in the log).
+  Row vectors: `p_view = (p_world, 1) * view`, D3D view space (x right, y up,
+  z forward), the space contact AO reconstructs.
+- **Sky.** Direction towards the light, direct and ambient colours and the
+  day fraction, from `decodeSkyLighting`.
+- **Not read.** The weather, the zone, and the camera on a transport
+  (`camera attached to a transport`).
+- **Log.** `FRAMESTATE map=...` when the read first works and when the map
+  changes; `FRAMESTATE not read: <reason>` when it stops; `FRAMESTATE view
+  diagnostics` (the device, the stack and the pose) when the view is rejected;
+  and stats every 3600 passes.
+- **Check.** `-WorldGrid` (mode 4) draws world-space lines from the depth and
+  `frameState`. Wrong views make them swim.
 
 ## Fog
 
@@ -631,19 +683,17 @@ In rough priority order:
    world state, an effect host, splitting the world pass, the settings panel,
    replaying draws from other views), and how the ones that cannot migrate as
    they are (materials, character shadows, water, HDR, engine patches) can be
-   rewritten. Its groundwork G1 replaces step 2's view-matrix item.
-2. **Solve the data gaps.** The view matrix and camera position are not
-   read yet. The M2 vertex rows hold a 4×4 transform whose last row is a unit
-   vector plus a translation, which suggests a combined transform that includes
-   the view. That is not confirmed: the scales of rows 0 and 1 do not match the
-   projection's ratio. The view could be derived from these rows, or read from `NorthlightX64World` (`src/world/world_context_x64.h`), which reads
-   the camera pose from client memory and works for this exe. Also read
-   terrain indirect records back from the GPU, and find the static (WMO)
-   vertex-register base.
+   rewritten. Groundwork G1 (camera and world state) is done; G2, the effect
+   host, is next.
+2. **Solve the data gaps.** The view and camera now come from memory (see
+   "World state"). Left: read terrain indirect records back from the GPU, and
+   find the static (WMO) vertex-register base.
 3. **Finish productising.** The rename, the `version.dll` loader stub (option
    A2 in the investigation), its tests and the package are done. Left: an
    in-game settings panel (the proxy's ImGui panel in a present hook) in
-   place of editing `ao.ini`, and a quieter log for players.
+   place of editing `ao.ini`, and a quieter log for players. Keep the debug views (modes 1, 2 and 4, the
+   AO `debug` views and the `FRAMESTATE` diagnostics): the panel should
+   offer them.
 4. **Write GI.** Colour bounce comes from dedicated GI code, written later.
    Contact AO stays occlusion only, and fog stays fog.
 
