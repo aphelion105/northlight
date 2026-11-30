@@ -79,15 +79,19 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         float centreLuma=dot(original.rgb,float3(.299,.587,.114)),depthBits=1.4427/max(.15,center*.01);
         float fogDepthScale=1/max(.2,viewZ*.02);
         [branch]if(relight||!baseLighting){
-        [loop]for(int tap=0;tap<4;++tap){
-            float row=floor(tap*.5);
-            float2 bit=float2(tap-row*2,row);
-            float2 cell=clamp(base+bit,0,dimensions-1);
+        const bool searchSky=!prelit&&!baseLighting&&d>=.99999&&liquid<=0&&CompositeWork.x<.5;
+        [loop]for(int tap=0;tap<(searchSky&&fogTotal<=.00001?12:4);++tap){
+            const bool outer=!prelit&&!baseLighting&&tap>=4;
+            float row=floor(tap*.5),ring=(!prelit&&!baseLighting)?floor(tap*.25):0;
+            float2 bit=float2(tap-row*2,row-ring*2);
+            // Two rings let narrow sky holes find a far-depth fog sample
+            // even when branches occupy all four cells of the bilinear tent.
+            float2 cell=clamp(base+bit*(1+ring*2)-ring,0,dimensions-1);
             float2 q=(cell+.5)/dimensions,tapUV=halfDepthTexelUV(cell);
             // Same canonical depth expression as WorldNormals/TemporalLight; AO needs no lighting history.
             float sampleZ=depthFromScene?viewDistance(normalizedDepth(tapUV)):tex2Dlod(CurrentDistance,float4(q,0,0)).r;
             float2 blend=1-abs(fraction-bit);
-            float tentWeight=blend.x*blend.y;
+            float tentWeight=outer?0:blend.x*blend.y;
             if(relight){
             float delta=abs(sampleZ-center);
             float tapLuma=dot(tex2Dlod(Scene,float4(tapUV,0,0)).rgb,float3(.299,.587,.114));
@@ -122,7 +126,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         }
     // Retain only fallback coordinates across the loop; fetch colours only on fallback.
     float4 fogFallback=float4(0,0,0,1);
-    [branch]if(fogTotal<=.00001&&fogClosest<1e20&&!baseLighting&&CompositeWork.x<.5)fogFallback=tex2Dlod(fogInput,float4(fogFallbackUV,0,0));
+    [branch]if(fogTotal<=.00001&&!baseLighting&&CompositeWork.x<.5)fogFallback=tex2Dlod(fogInput,float4(fogFallbackUV,0,0));
     float4 fog=baseLighting?float4(0,0,0,1):fogTotal>.00001?fogSum*(1/fogTotal):fogFallback;
     float4 fallbackLight=0;float3 fallbackBase=0;float fallbackAO=1;
     [branch]if(relight&&total<.02&&closest<1e20){

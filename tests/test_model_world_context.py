@@ -135,6 +135,7 @@ struct Device {
         const float* borrowKnownVertexFloats(unsigned,unsigned) const{return projection;}
     } mirrorState;
     bool skySeen=false,applied=false,hdrAtUiBoundary=false,menuScene=false;
+    UINT skyProjectionWidth=0,skyProjectionHeight=0;
     static constexpr unsigned SsaoView=6;
     unsigned worldDebug=0;
     bool contactAO=true;
@@ -170,6 +171,7 @@ int main(){
         angle=a;Device p;p.world->captureShaders[shader]={};p.beforeDraw(shader);
         assert(p.terrain&&p.projectionValid&&p.world->hasContext()&&p.binds==1&&p.allocations==1);
         assert(p.world->traceContext==4&&p.world->traceFog==1&&p.world->updates==1);
+        assert(p.skyProjectionWidth==1920&&p.skyProjectionHeight==1080);
         assert(std::fabs(p.world->context.view[2]-std::cos(a))<1e-6f);
         p.beforeDraw(shader);assert(p.binds==1&&p.world->updates==1);++cases;
     }

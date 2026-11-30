@@ -12,6 +12,7 @@ float4 HdrAdaptation : register(c3); // dt, light T90, dark T90, authored refere
 float4 HdrLimits : register(c4); // automatic min/max EV, reset history, reserved
 float4 HdrLegacyFog : register(c5);
 float4 HdrLegacyFogColor : register(c6);
+float4 HdrLegacyTexel : register(c7);
 float3 hdrDecode(float3 x) {
     x=max(x,0);
     return lerp(x/12.92,pow((x+.055)/1.055,2.4),step(.04045,x));
@@ -106,6 +107,14 @@ float4 HdrDecodeWorld(float2 uv:TEXCOORD0):COLOR0 {
     if(HdrParams.w>0&&max(color.r,max(color.g,color.b))>.65){
         float2 statistics=tex2D(HdrExtra,float2(.5,.5)).rg;
         [branch]if(statistics.g>=.20)return float4(color,source.a);
+        // Legacy alpha cutouts can carry bright sky colour at their edges.
+        // Preserve that colour without promoting it to an HDR bloom source.
+        [branch]if(HdrParams.z>.5){
+            float2 dx=float2(HdrLegacyTexel.x,0),dy=float2(0,HdrLegacyTexel.y);
+            float edge=max(max(tex2Dlod(HdrAux,float4(uv-dx,0,0)).r,tex2Dlod(HdrAux,float4(uv+dx,0,0)).r),
+                           max(tex2Dlod(HdrAux,float4(uv-dy,0,0)).r,tex2Dlod(HdrAux,float4(uv+dy,0,0)).r));
+            if(edge>=1.0)return float4(color,source.a);
+        }
         float intensity=max(color.r,max(color.g,color.b));
         float relative=log2(max(dot(color,float3(.2126,.7152,.0722)),.000001))-statistics.r;
         float weight=smoothstep(.65,1,intensity)*smoothstep(.5,2,relative)*(1-smoothstep(.05,.20,statistics.g));

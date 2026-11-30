@@ -172,6 +172,10 @@ public:
         if(!materialize)return hr;
         if(settings.legacyExpansion>0){hr=measure(device,source,true,legacyStatistics);if(FAILED(hr))return hr;}
         const float parameters[]={minDepth,maxDepth>minDepth?1/(maxDepth-minDepth):1,preserveSky?1.f:0.f,settings.legacyExpansion};
+        if(preserveSky&&settings.legacyExpansion>0){
+            const float texel[]={1.f/w,1.f/h,0.f,0.f};
+            hr=device->SetPixelShaderConstantF(7,texel,1);if(FAILED(hr))return hr;
+        }
         return pass(device,linear.surface,decode,w,h,source,depth,legacyStatistics.texture,parameters,settings.legacyExpansion>0);
     }
     HRESULT copyBase(IDirect3DDevice9* device,IDirect3DSurface9* target,NorthlightStateBlockPool* pool=nullptr){

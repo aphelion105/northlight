@@ -390,6 +390,7 @@ struct Base{
     template<class Draw> HRESULT auroraNativeDraw(Draw draw){return draw();} // Aurora is inactive in this gate fixture.
     template<class Draw> HRESULT skyPlanetNativeDraw(Draw draw){return draw();}
     bool projectionValid=false,skySeen=false,captured=false;float scaleX=1,scaleY=1,fogForward=1;
+    UINT skyProjectionWidth=0,skyProjectionHeight=0;
     bool bindWorldDepth(const D3DSURFACE_DESC&){return false;}
     bool extensionFault=false,failed=false,enabled=true,applied=false,terrain=false,gateFrame=false,rainMaskCleared=false,rainMaskDrawn=false,rainMaskFrame=false,rainMaskOk=false,rainMrtBound=false,rainMaskFailed=false,rainMaskMismatchLogged=false;UINT width=0,height=0;IDirect3DTexture9* rainMask=nullptr;IDirect3DSurface9* rainMaskSurface=nullptr;IDirect3DSurface9* rainMaskMS=nullptr;D3DMULTISAMPLE_TYPE rainMaskMsType=D3DMULTISAMPLE_NONE,rainMaskWantType=D3DMULTISAMPLE_NONE;DWORD rainMaskMsQuality=0,rainMaskWantQuality=0;unsigned rainMaskDraws=0;
     static constexpr int debugMode=0,kTagMask=3,kFamilyShift=3,kNativeShadowTag=64;int worldDebug=0;

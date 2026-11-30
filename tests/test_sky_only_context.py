@@ -47,8 +47,8 @@ CONTEXT
 };
 struct D3DSURFACE_DESC{unsigned Width=1920,Height=1080;};
 struct Device{
- World state;World* world=&state;struct{bool earlyValid=true;unsigned earlyWidth=1920,earlyHeight=1080;} sky;
- decltype(sky)* celestialDiscs=&sky;
+ World state;World* world=&state;
+ unsigned skyProjectionWidth=1920,skyProjectionHeight=1080;
  bool projectionValid=false,terrain=false,captured=true,depthOK=true,skySeen=true;
  float scaleX=1.2f,scaleY=2.1f,fogForward=1;
  unsigned depthBinds=0;
@@ -65,8 +65,8 @@ int main(){
  }
  for(unsigned fail=0;fail<9;++fail){
   Device d;cameraOK=fail!=0;lightOK=fail!=1;decodeOK=fail!=2;
-  currentMap=fail==3?"Azeroth":"Northrend";d.sky.earlyValid=fail!=4;
-  if(fail==5)d.sky.earlyWidth=1280;if(fail==6)d.state.failed=true;if(fail==7)d.depthOK=false;if(fail==8)d.skySeen=false;
+  currentMap=fail==3?"Azeroth":"Northrend";if(fail==4)d.skyProjectionWidth=0;
+  if(fail==5)d.skyProjectionWidth=1280;if(fail==6)d.state.failed=true;if(fail==7)d.depthOK=false;if(fail==8)d.skySeen=false;
   d.recoverSkyContext(desc);assert(!d.projectionValid&&!d.terrain&&d.captured);
   assert(!d.depthBinds||fail==7);
  }

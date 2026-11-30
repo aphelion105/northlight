@@ -659,6 +659,7 @@ private:
     NorthlightEffectSwitches::Hotkeys effectKeys;
     float nearZ = .1f, farZ = 1000.f, scaleX = 1.f, scaleY = 1.f, fogForward = 1.f;
     float worldMinDepth=0.f,worldMaxDepth=1.f;
+    UINT skyProjectionWidth=0,skyProjectionHeight=0;
 
     // Diagnostic sample frame (every 120th; RenderProfile=1: every 127th, which reaches
     // every Near/FarShadowInterval phase, render_thread_probe.h): timing scopes, counters,
@@ -2111,8 +2112,8 @@ private:
             if(!claimed)claimed=celestialDiscs->claimNativeDraw(t,count,true,[&](const char* map,const float* camera){return world->celestialPalette(map,camera);},false,NorthlightQuality::foreverCelestial(world->surfaceSettings()),replacesWorldSkyBackground());}}
     }
     void recoverSkyContext(const D3DSURFACE_DESC& desc){
-        if(projectionValid||!skySeen||!world||!celestialDiscs->earlyValid||
-           desc.Width!=celestialDiscs->earlyWidth||desc.Height!=celestialDiscs->earlyHeight)return;
+        if(projectionValid||!skySeen||!world||
+           desc.Width!=skyProjectionWidth||desc.Height!=skyProjectionHeight)return;
         const float p[]={scaleX,scaleY,fogForward};
         if(!world->skyContext(p)||!bindWorldDepth(desc))return;
         projectionValid=terrain=true;captured=false;
@@ -2536,9 +2537,14 @@ private:
     unsigned skyTextureFrame=~0u,skyTextureGeneration=~0u,skyLayerWarnings=0;
     void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash){
         using NorthlightSkyComposition::Role;
-        if(!celestialDiscs||!celestialEnabled()||applied||debugMode||worldDebug||!count)return;
+        const bool captureLayers=celestialDiscs&&celestialEnabled()&&!debugMode&&!worldDebug;
+        const bool needSkyBoundary=enabled&&!failed&&!projectionValid&&!skySeen&&skyProjectionWidth;
+        if(applied||!count||(!captureLayers&&!needSkyBoundary))return;
         D3DSURFACE_DESC full{};D3DVIEWPORT9 vp{};
         if(!fullViewport(full,&vp)||!NorthlightWorldDrawDomain::skyClaimPossible(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ))return;
+        if(needSkyBoundary&&NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky&&
+           hdrBackTarget())skySeen=true;
+        if(!captureLayers)return;
         static const bool narrowScope=[] {
             const char* value=std::getenv("NORTHLIGHT_TEST_SKY_NARROW_RAW");
             return value&&std::strcmp(value,"1")==0;
@@ -3254,6 +3260,7 @@ private:
             projectionValid=true;
             if(!bindWorldDepth(desc))return;
             menuScene=screenModel;
+            if(!screenModel){skyProjectionWidth=desc.Width;skyProjectionHeight=desc.Height;}
             if(menuScene&&sampled())logf("MENU scene admitted frame=%u effects=%s depthRange=%.9g..%.9g",frame,world->hasContext()?"scene-pipeline":"screen-only",worldMinDepth,worldMaxDepth);
             beginTerrainDepth();
             if(resources(desc.Width,desc.Height,desc.Format)&&target.p&&world&&world->hasContext()&&world->hasOriginalFog()){
@@ -3902,7 +3909,7 @@ public:
         NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();NorthlightTrackedBuffers::invalidateAll(true);gpuProfile->reset();gpuSceneProfile->reset();if(materialProfile)materialProfile->reset();gpuFrameStarted=gpuSceneSplit=gpuEffectsSplit=false;gpuTimer->reset();gpuBudgetQpc=0;boundQpc=0;cpuBudgetQpc=0;cpuEffectsQpc=0;gpuBound.reset();replayWait.reset();replaySkipPrev=0;replayWaitPrevNs=0;eventGpuWaitPrevNs=0;drop(latencyQuery);latencyPending=false;latencyFailed=false;
         terrainSubmitFrame=~0u;resetMark(2);
         releaseResources(true);resetMark(3);
-        if(world)world->reset(true);resetMark(4);
+        if(world)world->reset(true);skyProjectionWidth=skyProjectionHeight=0;resetMark(4);
         if(water)water->reset();if(celestialDiscs)celestialDiscs->reset();if(shadowBlobs)shadowBlobs->reset(); weatherDetect.reset();weatherSample={}; /* 0.3.198 (rain) */failed=false;latchDrawGates();resetMark(5);
         if(pp&&world){D3DDEVICE_CREATION_PARAMETERS cp={};if(SUCCEEDED(ext->GetCreationParameters(&cp)))upgradeAutoDepth(parent,cp.AdapterOrdinal,cp.DeviceType,pp,world->nameMask()||world->contactAO(),"Reset");} /* 0.3.212 (task 32) */
         if(overlay)overlay->invalidate(); /* its D3DPOOL_DEFAULT buffers and font texture; recreated by its next draw */

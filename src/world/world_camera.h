@@ -76,6 +76,22 @@ inline bool agreesWithTerrain(const Camera& camera,const float* terrainView,floa
 // vector (only forward/up are checked), so the engine's handedness for that
 // column is learned from a successful view-stack read and reused here.
 inline float& sideColumnSign(){static float sign=0;return sign;}
+inline void learnSideColumn(const float* cameraData,const float* view){
+    float dot=0;
+    for(unsigned k=0;k<3;++k)dot+=view[4*k]*cameraData[6+k];
+    if(std::fabs(std::fabs(dot)-1.f)<.01f)sideColumnSign()=dot<0?-1.f:1.f;
+}
+inline bool decodeBasis(const float* cameraData,float projectionSign,Camera& out,Diagnostics* diagnostic){
+    const float sideSign=sideColumnSign();
+    if(!std::isfinite(projectionSign)||sideSign==0)return fail(diagnostic,Reject::Basis);
+    float view[16]={};view[15]=1;
+    for(unsigned k=0;k<3;++k){
+        view[k*4]=cameraData[6+k]*sideSign;
+        view[k*4+1]=cameraData[9+k];
+        view[k*4+2]=cameraData[3+k]*projectionSign;
+    }
+    return decode(cameraData,view,projectionSign,out,diagnostic);
+}
 template<class Reader> bool readCurrent(Reader read,float projectionSign,Camera& out,Diagnostics* diagnostic=nullptr){
     if(diagnostic)*diagnostic={};
     uint32_t frame=0,cam=0,camType=0,attachment[2]={},device=0,deviceType=0,slot=0;
@@ -98,8 +114,7 @@ template<class Reader> bool readCurrent(Reader read,float projectionSign,Camera&
        !read(0xc5df88,&deviceAfter,4)||!read(uintptr_t(device)+0x1af8,&slotAfter,4))return fail(diagnostic,Reject::Read);
     if(frameAfter!=frame||camAfter!=cam||deviceAfter!=device||slotAfter!=slot)return fail(diagnostic,Reject::Changed);
     if(!decode(cameraData,view,projectionSign,out,diagnostic))return false;
-    float sideDot=0;for(unsigned k=0;k<3;++k)sideDot+=view[4*k]*cameraData[6+k];
-    if(std::fabs(std::fabs(sideDot)-1.f)<.01f)sideColumnSign()=sideDot<0?-1.f:1.f;
+    learnSideColumn(cameraData,view);
     return true;
 }
 // Sky-phase reader: the same memory validation, but while the sky draws the
@@ -110,7 +125,7 @@ template<class Reader> bool readCurrent(Reader read,float projectionSign,Camera&
 template<class Reader> bool readCurrentBasis(Reader read,float projectionSign,Camera& out,Diagnostics* diagnostic=nullptr){
     if(diagnostic)*diagnostic={};
     uint32_t frame=0,cam=0,camType=0,attachment[2]={};
-    float cameraData[12]={},view[16]={};
+    float cameraData[12]={};
     if(!read(0xb7436c,&frame,4)||frame<0x10000||frame>UINT32_MAX-0x7e24||
        !read(uintptr_t(frame)+0x7e20,&cam,4)||cam<0x10000||cam>UINT32_MAX-0xa8||
        !read(cam,&camType,4))return fail(diagnostic,Reject::Read);
@@ -121,10 +136,7 @@ template<class Reader> bool readCurrentBasis(Reader read,float projectionSign,Ca
     uint32_t frameAfter=0,camAfter=0;
     if(!read(0xb7436c,&frameAfter,4)||!read(uintptr_t(frame)+0x7e20,&camAfter,4))return fail(diagnostic,Reject::Read);
     if(frameAfter!=frame||camAfter!=cam)return fail(diagnostic,Reject::Changed);
-    const float sideSign=sideColumnSign();
-    if(!std::isfinite(projectionSign)||sideSign==0)return fail(diagnostic,Reject::Basis);
-    view[15]=1;for(unsigned k=0;k<3;++k){view[k*4]=cameraData[6+k]*sideSign;view[k*4+1]=cameraData[9+k];view[k*4+2]=cameraData[3+k]*projectionSign;}
-    return decode(cameraData,view,projectionSign,out,diagnostic);
+    return decodeBasis(cameraData,projectionSign,out,diagnostic);
 }
 #ifdef _WIN32
 // TEMPORARY (0.3.20): the code-signature gate rejected one development client
@@ -150,6 +162,7 @@ inline bool read(char (&map)[64],float projectionSign,Camera& out,Diagnostics* d
     if(scene.transformed)return fail(diagnostic,Reject::AttachedCamera);
     if(!NorthlightX64World::readView(rotation))return fail(diagnostic,Reject::Stack);
     if(!decode(scene.pose,rotation,projectionSign,out,diagnostic))return false;
+    learnSideColumn(scene.pose,rotation);
     std::memcpy(map,name,64);return true;
 #else
     using NorthlightWorldContext::readSelf;
@@ -163,6 +176,14 @@ inline bool read(char (&map)[64],float projectionSign,Camera& out,Diagnostics* d
 #endif
 }
 inline bool readSkyPhase(char (&map)[64],float projectionSign,Camera& out,Diagnostics* diagnostic=nullptr){
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    NorthlightX64World::Scene scene;float position[3];char name[64]{};
+    if(!NorthlightX64World::readScene(scene)||
+       !NorthlightWorldContext::publishMapAndCamera(scene.map,scene.pose,name,position))return fail(diagnostic,Reject::Read);
+    if(scene.transformed)return fail(diagnostic,Reject::AttachedCamera);
+    if(!decodeBasis(scene.pose,projectionSign,out,diagnostic))return false;
+    std::memcpy(map,name,64);return true;
+#else
     using NorthlightWorldContext::readSelf;
     static const bool supported=NorthlightWorldContext::supportedClient()&&(verifySignatures(readSelf)||kPermissiveCameraSignatures);
     if(!supported)return fail(diagnostic,Reject::Client);
@@ -171,6 +192,7 @@ inline bool readSkyPhase(char (&map)[64],float projectionSign,Camera& out,Diagno
     if(!readCurrentBasis(readSelf,projectionSign,candidate,diagnostic))return false;
     for(unsigned i=0;i<3;++i)if(std::fabs(candidate.camera[i]-independentPosition[i])>.01f)return fail(diagnostic,Reject::Changed);
     std::memcpy(map,name,64);out=candidate;return true;
+#endif
 }
 #endif
 } // namespace NorthlightWorldCamera

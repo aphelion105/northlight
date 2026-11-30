@@ -6,6 +6,11 @@ Includes the November 30 package refresh.
 
 ### Sun, moon, clouds, and shadows
 
+- The Direct3D 9 proxy keeps fog and solar glare composited when the camera
+  points into a sky-only frame, including on standalone AMD64 clients.
+- Narrow gaps between branches use sky-depth fog samples when available.
+  HDR legacy highlight expansion preserves the original brightness along
+  bright silhouettes next to clear sky.
 - On standalone x64 Direct3D 9 clients that supply only the world clock,
   **Default** and **Forever** use the native sun and moon orbits for lighting
   and twilight. Glow stays aligned with the visible discs, and **Forever**

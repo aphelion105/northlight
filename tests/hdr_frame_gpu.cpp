@@ -394,6 +394,15 @@ int main(int argc,char** argv){
     settings.legacyExpansion=2;prepare(white);sample(device,frame.surface(),readback,actual,W/2,H/2);assert(std::fabs(actual[0]-1)<.001);++cases;
     prepare(spot);sample(device,frame.surface(),readback,actual,W/2,H/2);assert(actual[0]>3.9f&&actual[0]<=4.01f);++cases;
     settings.maxNits=4000;prepare(spot);sample(device,frame.surface(),readback,reference,W/2,H/2);assert(reference[0]==actual[0]);++cases;
+    Image edgeDepth{W,H,D3DFMT_R32F,4,std::vector<unsigned char>(W*H*4)};
+    const auto setDepth=[&](unsigned x,unsigned y,float z){std::memcpy(edgeDepth.pixels.data()+(y*W+x)*4,&z,4);};
+    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x)setDepth(x,y,.5f);
+    setDepth(W/2+1,H/2,1.f);
+    auto* edgeTexture=texture(device,edgeDepth);
+    ok(device->BeginScene());ok(frame.prepareLegacy(device,spot,edgeTexture,frame.surface(),W,H,0,1,settings));ok(device->EndScene());
+    sample(device,frame.surface(),readback,reference,W/2,H/2);
+    assert(std::fabs(reference[0]-1)<.001);++cases;
+    edgeTexture->Release();
     settings.legacyExpansion=0;prepare(spot);sample(device,frame.surface(),readback,actual,W/2,H/2);assert(std::fabs(actual[0]-1)<.001);++cases;
     settings.maxNits=1000;settings.autoExposure=true;
     const float meteredDark[]={.045f,.045f,.045f,1};
@@ -435,6 +444,22 @@ int main(int argc,char** argv){
     worldPass(kWorldCompositeHdrShader,neutralTexture);assert(actual[0]>1.8f&&actual[1]>.9f);++cases;
     worldPass(kWorldUnlitCompositeHdrShader,neutralTexture);assert(std::fabs(actual[0]-.214041f)<.001f);++cases;
     auto* brightFog=solid(device,4,2,1,1);worldPass(kWorldUnlitCompositeHdrShader,brightFog);assert(actual[0]>4&&actual[1]>2);++cases;
+    // A clear pixel between branches may miss every depth texel in the
+    // bilinear fog tent. The farther matching sample still sees the sky.
+    auto* foregroundDepth=depth;
+    setDepth(W/2+1,H/2,.5f);
+    setDepth(W/2,H/2,1.f);
+    setDepth(W/2+5,H/2+5,1.f);
+    depth=texture(device,edgeDepth);
+    Image fogGap{W/2,H/2,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(W*H*4)};
+    for(unsigned y=0;y<H/2;++y)for(unsigned x=0;x<W/2;++x){
+        const float fog[]={0,0,0,x==W/4+2&&y==H/4+2?.25f:1.f};
+        std::memcpy(fogGap.pixels.data()+(y*W/2+x)*16,fog,16);
+    }
+    auto* fogGapTexture=texture(device,fogGap);
+    worldPass(kWorldUnlitCompositeHdrShader,fogGapTexture);
+    assert(std::fabs(actual[0]-.214041f*.25f)<.001);++cases;
+    fogGapTexture->Release();depth->Release();depth=foregroundDepth;
     baseline->Release();baseline=solid(device,2,2,2,1);worldSource=spot;settings.legacyExpansion=0;prepare(spot);worldPass(kWorldCompositeHdrShader,neutralTexture);const float unexpandedLit=actual[0];
     settings.legacyExpansion=2;prepare(spot);worldPass(kWorldCompositeHdrShader,neutralTexture);assert(std::fabs(actual[0]-unexpandedLit-3)<.02f);++cases;settings.legacyExpansion=0;worldSource=greySource;
     // Material detail disabled: an already composed FP16 signal is unchanged.

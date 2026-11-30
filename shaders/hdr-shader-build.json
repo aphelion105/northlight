@@ -1,5 +1,5 @@
 {
-  "source_sha256": "924306141caed3daf0fe665681256af35b7ff605251d914f005ae10ea39c6598",
+  "source_sha256": "6ff69f0dc76d1052cdc058c1a81bf97b8fa8f6f3f6ca26b0cf1dd66c6d7e50b0",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -309,31 +309,32 @@
       "bytes": 1456
     },
     "HdrDecodeWorld": {
-      "static_instruction_slots": 84,
-      "temporary_registers": 5,
+      "static_instruction_slots": 118,
+      "temporary_registers": 8,
       "samplers": [
         0,
         1,
         2
       ],
       "instructions": {
-        "mov": 6,
-        "if": 4,
+        "mov": 13,
+        "if": 5,
         "texld": 4,
-        "add": 14,
+        "add": 21,
         "texkill": 2,
-        "endif": 4,
-        "max": 3,
-        "mul": 19,
+        "endif": 5,
+        "max": 6,
+        "mul": 20,
         "log": 4,
         "exp": 4,
-        "cmp": 7,
-        "dp3": 1,
-        "else": 2
+        "cmp": 10,
+        "else": 3,
+        "texldl": 4,
+        "dp3": 1
       },
       "target": "ps_3_0",
-      "sha256": "7f5fb1f7e16558d4b329e891aa5efd0ed238369c4e62725419cbb65fa453be25",
-      "bytes": 1548
+      "sha256": "7a9fd6b3d0ff09297fa037ee00af68601c5dea06a558351ffa6bbac5bce10568",
+      "bytes": 1984
     },
     "HdrCopy": {
       "static_instruction_slots": 1,
