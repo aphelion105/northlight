@@ -1,7 +1,8 @@
 // Northlight Vulkan layer (spike) for the stock WowClient64.exe -vulkan.
 // It logs device/swapchain/shader/pipeline/render-pass creation and, on request, the command stream of
 // one frame with each draw's per-draw record. NORTHLIGHT_VKLAYER_MARKER selects a pass injected after the
-// world render pass: 1 marker square, 2 depth inset, 3 contact AO.
+// world render pass: 1 marker square, 2 depth inset, 3 contact AO. Every draw is classified (terrain, WMO,
+// M2, liquid, particles, ...) from its pipeline's shader names; see the draw classes section.
 // Start with docs/x64-vulkan-layer.md (build, test loop, code map, frame facts, next steps).
 //
 // Capture triggers: Ctrl+Shift+F9 in game, a file named `capture.request` beside this DLL (deleted
@@ -18,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -146,6 +148,11 @@ struct SetBinding {uint32_t binding;VkDescriptorType type;VkBuffer buffer;VkDevi
 
 std::mutex objectLock;
 std::unordered_map<uint64_t,std::string> spirvLabels;      // FNV of SPIR-V bytes -> manifest label
+std::unordered_map<uint64_t,nlvk::DrawClass> spirvClasses; // FNV of SPIR-V bytes -> class of its record's names
+struct ModuleClass {nlvk::DrawClass value=nlvk::DrawClass::Unknown;bool listed=false;};
+std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
+std::shared_mutex classLock;                                   // guards pipelineClasses (read at every bind)
+std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
 bool manifestLoaded=false;
 std::unordered_map<VkShaderModule,std::string> modules;
 std::unordered_map<VkPipeline,std::string> pipelines;
@@ -207,7 +214,9 @@ void loadManifest(){
             std::string label=stage+":"+(names.empty()?std::string("?"):names[0]);
             if(names.size()>1)label+=fmt("(+%u)",unsigned(names.size()-1));
             label+=" md5="+record.substr(0,8);
-            spirvLabels[fnv(spv.data(),spv.size())]=label;
+            const uint64_t h=fnv(spv.data(),spv.size());
+            spirvLabels[h]=label;
+            spirvClasses[h]=nlvk::shaderRecordClass(names);
             ++read;
         }
         ++records;path.clear();names.clear();
@@ -419,6 +428,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
         std::lock_guard<std::mutex> g(objectLock);
         auto i=spirvLabels.find(h);
         modules[*out]=i!=spirvLabels.end()?i->second:fmt("unmatched:%016llx/%zu",(unsigned long long)h,info->codeSize);
+        auto c=spirvClasses.find(h);
+        moduleClasses[*out]=c!=spirvClasses.end()?ModuleClass{c->second,true}:ModuleClass{};
     }
     return r;
 }
@@ -434,6 +445,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         std::string label;
         for(uint32_t s=0;s<c.stageCount;++s)label+=(s?" | ":"")+moduleLabel(c.pStages[s].module);
         pipelines[out[i]]=label;
+        ModuleClass vertex,pixel;
+        for(uint32_t s=0;s<c.stageCount;++s){
+            auto m=moduleClasses.find(c.pStages[s].module);
+            if(m==moduleClasses.end())continue;
+            if(c.pStages[s].stage==VK_SHADER_STAGE_VERTEX_BIT)vertex=m->second;
+            if(c.pStages[s].stage==VK_SHADER_STAGE_FRAGMENT_BIT)pixel=m->second;
+        }
+        const nlvk::DrawClass cls=nlvk::pipelineClass(vertex.value,vertex.listed,pixel.value,pixel.listed);
+        {std::unique_lock<std::shared_mutex> w(classLock);pipelineClasses[out[i]]=cls;}
+        label+=" class=";label+=nlvk::drawClassName(cls);
         const auto* ds=c.pDepthStencilState;
         const auto* cb=c.pColorBlendState;
         if(logged.fetch_add(1)<4000)
@@ -888,6 +909,47 @@ bool updateLiveProjection(Projection& out){
     return l.hits>0;
 }
 
+// ---- draw classes ----------------------------------------------------------------------------------
+// Each graphics pipeline gets a class when it is created (nlvk::pipelineClass over its shaders' manifest
+// names). CmdBindPipeline remembers the class per recording thread, which is enough because a command
+// buffer is recorded by one thread at a time. The draw hooks count draw calls per class (logged every 3600
+// presents and when a capture starts) and drop the draws of hidden classes: `hide = liquid, particle` in
+// ao.ini, or NORTHLIGHT_VKLAYER_HIDE, so the classification can be checked on screen. Indirect draws
+// count once per call.
+thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
+thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
+std::atomic<uint32_t> hiddenClasses{0};
+std::atomic<unsigned long long> classCalls[nlvk::DrawClassCount];
+unsigned long long lastFrameCalls[nlvk::DrawClassCount];
+
+void bindClass(VkCommandBuffer cb,VkPipeline pipeline){
+    nlvk::DrawClass c=nlvk::DrawClass::Unknown;
+    {std::shared_lock<std::shared_mutex> r(classLock);auto i=pipelineClasses.find(pipeline);if(i!=pipelineClasses.end())c=i->second;}
+    boundCb=cb;boundClass=c;
+}
+// Counts the draw; false when its class is hidden and the draw must be dropped.
+bool drawAllowed(VkCommandBuffer cb,nlvk::DrawClass* out=nullptr){
+    const nlvk::DrawClass c=boundCb==cb?boundClass:nlvk::DrawClass::Unknown;
+    if(out)*out=c;
+    classCalls[unsigned(c)].fetch_add(1,std::memory_order_relaxed);
+    return !(hiddenClasses.load(std::memory_order_relaxed)&nlvk::drawClassBit(c));
+}
+std::string classCounts(const unsigned long long* calls){
+    std::string s;
+    for(unsigned i=0;i<nlvk::DrawClassCount;++i)if(calls[i])s+=fmt(" %s=%llu",nlvk::drawClassName(nlvk::DrawClass(i)),calls[i]);
+    return s.empty()?std::string(" none"):s;
+}
+// At each present: keep the frame's counts for the log.
+void endFrameClasses(unsigned long long frame){
+    for(unsigned i=0;i<nlvk::DrawClassCount;++i)lastFrameCalls[i]=classCalls[i].exchange(0,std::memory_order_relaxed);
+    if(frame%3600==0)logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
+}
+std::string hiddenText(uint32_t mask){
+    std::string s;
+    for(unsigned i=0;i<nlvk::DrawClassCount;++i)if(mask&(1u<<i)){s+=s.empty()?"":",";s+=nlvk::drawClassName(nlvk::DrawClass(i));}
+    return s.empty()?std::string("none"):s;
+}
+
 // ---- contact AO --------------------------------------------------------------------------------------
 // Mode 3: Northlight's default contact AO (shaders/effects.hlsl AOImpl, aoBlur and Composite's
 // upsample, ported in contact_ao*.frag) after the world pass. Raw AO and its filter run at half
@@ -939,6 +1001,12 @@ void readAoSettings(){
     s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     const char* d=getenv("NORTHLIGHT_VKLAYER_AO_DEBUG");s.debug=d?std::clamp(atoi(d),0,5):0;
+    if(const char* h=getenv("NORTHLIGHT_VKLAYER_HIDE")){
+        uint32_t mask;
+        if(nlvk::parseDrawClasses(h,mask))s.hideClasses=mask;
+        else logf("DRAWCLASS NORTHLIGHT_VKLAYER_HIDE=%s has an unknown class",h);
+    }
+    hiddenClasses.store(s.hideClasses);
 }
 void readAoFile(){
     static ULONGLONG last=0;static FILETIME stamp{};
@@ -954,10 +1022,12 @@ void readAoFile(){
     FILE* f=_wfopen(path.c_str(),L"r");
     if(!f)return;
     auto& s=aoSettings;char line[256];
-    while(fgets(line,sizeof line,f))nlvk::applyAoLine(s,line);
+    while(fgets(line,sizeof line,f))
+        if(!nlvk::applyAoLine(s,line)&&line[strspn(line," \t\r\n")])logf("ao.ini: ignored line: %s",line);
     fclose(f);
-    logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f debug=%d live=%d",
-         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.debug,int(s.live));
+    hiddenClasses.store(s.hideClasses);
+    logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f debug=%d live=%d hide=%s",
+         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.debug,int(s.live),hiddenText(s.hideClasses).c_str());
 }
 
 VkRenderPass aoRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,VkImageLayout initial,VkImageLayout final){
@@ -1014,7 +1084,6 @@ bool contactAoInit(Device* dev,VkFormat colorFormat,VkImageLayout colorLayout){
     auto& a=ao;
     if(a.tried)return a.ok&&a.colorFormat==colorFormat&&a.colorLayout==colorLayout;
     a.tried=true;a.colorFormat=colorFormat;a.colorLayout=colorLayout;
-    readAoSettings();
     VkDevice h=dev->handle;
     VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sc.magFilter=sc.minFilter=VK_FILTER_NEAREST;sc.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -1190,7 +1259,6 @@ bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
         if(!contactAoInit(dev,colorDesc.format,colorDesc.finalLayout))return false;
         frame=aoFrame(dev,key,depthInfo.format);
         if(!frame.ok)return false;
-        readAoFile();
     }
     Projection proj;bool live=false;
     if(aoSettings.live){std::lock_guard<std::mutex> g(aoLock);live=updateLiveProjection(proj);}
@@ -1351,6 +1419,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoin
         {std::lock_guard<std::mutex> g(objectLock);auto i=pipelines.find(pipeline);label=i==pipelines.end()?"?":i->second;}
         record(cb,fmt("PIPELINE %llx point=%d [%s]",hid(pipeline),int(point),label.c_str()));
     }
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)bindClass(cb,pipeline);
     deviceOf(cb)->CmdBindPipeline(cb,point,pipeline);
 }
 
@@ -1435,35 +1504,67 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
     record(cb,std::move(line),reads);
 }
 
+// Every draw hook: count the draw for its class, drop it when the class is hidden (the capture still shows
+// it, marked HIDDEN), and add class=<name> to the capture line.
+#define NL_DRAW_GATE(cb) nlvk::DrawClass cls;const bool keep=drawAllowed(cb,&cls)
+#define NL_CLASS_TEXT fmt(" class=%s%s",nlvk::drawClassName(cls),keep?"":" HIDDEN")
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
-    recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi),fi);
-    deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
+    if(keep)deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
     noteDraw(finst);
-    if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst),finst);
-    deviceOf(cb)->CmdDrawIndexed(cb,n,inst,fi,vo,finst);
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))
+        recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
+    if(keep)deviceOf(cb)->CmdDrawIndexed(cb,n,inst,fi,vo,finst);
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){record(cb,fmt("DRAW_INDIRECT count=%u",n));deviceOf(cb)->CmdDrawIndirect(cb,b,o,n,s);}
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){record(cb,fmt("DRAW_INDEXED_INDIRECT count=%u",n));deviceOf(cb)->CmdDrawIndexedIndirect(cb,b,o,n,s);}
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT count=%u",n)+NL_CLASS_TEXT);
+    if(keep)deviceOf(cb)->CmdDrawIndirect(cb,b,o,n,s);
+}
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDEXED_INDIRECT count=%u",n)+NL_CLASS_TEXT);
+    if(keep)deviceOf(cb)->CmdDrawIndexedIndirect(cb,b,o,n,s);
+}
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
-    record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s));
-    deviceOf(cb)->CmdDrawIndexedIndirectCount(cb,b,o,cbuf,co,max,s);
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))
+        record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
+    if(keep)deviceOf(cb)->CmdDrawIndexedIndirectCount(cb,b,o,cbuf,co,max,s);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
-    record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s));
-    deviceOf(cb)->CmdDrawIndexedIndirectCountKHR(cb,b,o,cbuf,co,max,s);
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))
+        record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
+    if(keep)deviceOf(cb)->CmdDrawIndexedIndirectCountKHR(cb,b,o,cbuf,co,max,s);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
-    record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max));deviceOf(cb)->CmdDrawIndirectCount(cb,b,o,cbuf,co,max,s);}
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
+    if(keep)deviceOf(cb)->CmdDrawIndirectCount(cb,b,o,cbuf,co,max,s);
+}
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
-    record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max));deviceOf(cb)->CmdDrawIndirectCountKHR(cb,b,o,cbuf,co,max,s);}
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
+    if(keep)deviceOf(cb)->CmdDrawIndirectCountKHR(cb,b,o,cbuf,co,max,s);
+}
 VKAPI_ATTR void VKAPI_CALL CmdDrawMultiIndexedEXT(VkCommandBuffer cb,uint32_t n,const VkMultiDrawIndexedInfoEXT* d,uint32_t inst,uint32_t fi,uint32_t stride,const int32_t* vo){
-    recordDraw(cb,fmt("DRAW_MULTI_INDEXED draws=%u instances=%u firstInstance=%u first.indices=%u",n,inst,fi,n?d->indexCount:0),fi);
-    deviceOf(cb)->CmdDrawMultiIndexedEXT(cb,n,d,inst,fi,stride,vo);
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))
+        recordDraw(cb,fmt("DRAW_MULTI_INDEXED draws=%u instances=%u firstInstance=%u first.indices=%u",n,inst,fi,n?d->indexCount:0)+NL_CLASS_TEXT,fi);
+    if(keep)deviceOf(cb)->CmdDrawMultiIndexedEXT(cb,n,d,inst,fi,stride,vo);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawMultiEXT(VkCommandBuffer cb,uint32_t n,const VkMultiDrawInfoEXT* d,uint32_t inst,uint32_t fi,uint32_t stride){
-    record(cb,fmt("DRAW_MULTI draws=%u",n));deviceOf(cb)->CmdDrawMultiEXT(cb,n,d,inst,fi,stride);}
+    NL_DRAW_GATE(cb);
+    if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_MULTI draws=%u",n)+NL_CLASS_TEXT);
+    if(keep)deviceOf(cb)->CmdDrawMultiEXT(cb,n,d,inst,fi,stride);
+}
+#undef NL_DRAW_GATE
+#undef NL_CLASS_TEXT
 VKAPI_ATTR void VKAPI_CALL CmdDispatch(VkCommandBuffer cb,uint32_t x,uint32_t y,uint32_t z){record(cb,fmt("DISPATCH %u %u %u",x,y,z));deviceOf(cb)->CmdDispatch(cb,x,y,z);}
 VKAPI_ATTR void VKAPI_CALL CmdCopyImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageCopy* r){
     record(cb,fmt("COPY_IMAGE %llx -> %llx regions=%u",hid(s),hid(d),n));deviceOf(cb)->CmdCopyImage(cb,s,sl,d,dl,n,r);}
@@ -1685,6 +1786,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("PRESENT %llu queue=%llx swapchains=%u descriptorWritesSinceLast=%llu",frame,hid(queue),info->swapchainCount,writes-lastWrites);
         lastWrites=writes;
     }
+    endFrameClasses(frame);
+    {std::lock_guard<std::mutex> g(aoLock);readAoFile();}
     const int phase=capturing.load();
     if(phase&&frame>=captureStart+2){
         capturing.store(0);
@@ -1694,6 +1797,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         captureStart=frame;
         capturing.store(1);
         logf("CAPTURE begin at present %llu (dumping submits until present %llu)",frame,frame+2);
+        logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
     Device* dev=deviceOf(queue);
     const VkResult result=dev->QueuePresentKHR(queue,info);
@@ -1744,6 +1848,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
     if(const char* at=getenv("NORTHLIGHT_VKLAYER_CAPTURE_AT"))captureAt=strtoull(at,nullptr,10);
     if(const char* m=getenv("NORTHLIGHT_VKLAYER_MARKER")){markerMode=atoi(m);markerEnabled=markerMode>0;}
     layerDir=moduleDir();
+    readAoSettings();
     wchar_t exe[MAX_PATH*2]={};
     GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
     logf("LAYER VK_LAYER_NORTHLIGHT_spike loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,v->loaderLayerInterfaceVersion,captureAt,int(markerEnabled));

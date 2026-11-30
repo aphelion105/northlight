@@ -16,7 +16,8 @@ param(
     [double]$AoRadius = 0,           # yards (0: 2)
     [double]$AoStrength = -1,        # percent (-1: 100)
     [double]$Fov = 0,                # diagonal field of view in degrees (0: 92.2, from the captured projection)
-    [double]$Near = 0                # near plane in yards (0: 0.2)
+    [double]$Near = 0,               # near plane in yards (0: 0.2)
+    [string]$Hide                    # draw classes to drop, e.g. 'liquid,particle' (ao.ini 'hide =' changes it live)
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -39,7 +40,8 @@ $aoEnv = @{ NORTHLIGHT_VKLAYER_AO_DEBUG = $(if ($AoDebug) { '1' } else { $null }
             NORTHLIGHT_VKLAYER_AO_RADIUS = $(if ($AoRadius -gt 0) { "$AoRadius" } else { $null });
             NORTHLIGHT_VKLAYER_AO_STRENGTH = $(if ($AoStrength -ge 0) { "$AoStrength" } else { $null });
             NORTHLIGHT_VKLAYER_FOV = $(if ($Fov -gt 0) { "$Fov" } else { $null });
-            NORTHLIGHT_VKLAYER_NEAR = $(if ($Near -gt 0) { "$Near" } else { $null }) }
+            NORTHLIGHT_VKLAYER_NEAR = $(if ($Near -gt 0) { "$Near" } else { $null });
+            NORTHLIGHT_VKLAYER_HIDE = $(if ($Hide) { $Hide } else { $null }) }
 foreach ($name in $aoEnv.Keys) {
     if ($null -ne $aoEnv[$name]) { Set-Item "Env:$name" $aoEnv[$name] } else { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
 }

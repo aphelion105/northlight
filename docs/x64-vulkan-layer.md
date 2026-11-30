@@ -35,6 +35,10 @@ Working:
 - **Live camera projection.** The layer reads the client's projection every frame
   from the per-draw constant rows (see "Camera projection" below). Reads succeed
   on more than 99.7 % of frames; on a miss it keeps the last value read.
+- **Draw classes.** Every draw is classified from its pipeline's shader names:
+  terrain, WMO, model, particle, liquid, fixed-function, and others (see
+  "Draw classes" below). Each class can be hidden live to check the result
+  on screen.
 
 Not done:
 
@@ -122,6 +126,7 @@ comes from `[paths] client` in `northlight.local.ini`; on this machine it is
 | `-DepthView` | Mode 2: the world depth in a quarter-size inset |
 | `-ContactAO` | Mode 3: contact AO |
 | `-AoDebug`, `-AoRadius`, `-AoStrength`, `-Fov`, `-Near` | Starting AO settings (`ao.ini` overrides them live) |
+| `-Hide <classes>` | Drop these draw classes, for example `liquid,particle` (`ao.ini` `hide =` changes it live) |
 | `-CaptureAt <n>` | Capture at present number *n* |
 | `-LoaderDebug` | Write the Vulkan loader's log to `out/vklayer/loader.log` |
 | `-Shaders <dir>` | Set `GX_VULKAN_SHADERS` |
@@ -130,7 +135,8 @@ Environment variables read by the layer: `NORTHLIGHT_VKLAYER_MARKER` (mode),
 `NORTHLIGHT_VKLAYER_CAPTURE_AT`, `NORTHLIGHT_VKLAYER_NEAR`, `_FAR`, `_FOV`,
 `_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`,
 `NORTHLIGHT_VKLAYER_LIVE_PROJECTION` (0 turns the live read off) and
-`NORTHLIGHT_VKLAYER_SCAN_PROJECTION`. The near, far and field-of-view values
+`NORTHLIGHT_VKLAYER_SCAN_PROJECTION` and `NORTHLIGHT_VKLAYER_HIDE` (draw classes
+to drop). The near, far and field-of-view values
 apply only until the first live read succeeds, or when the live read is off.
 
 **Client build.** Tested on the 26 November `WowClient64.exe`, SHA256
@@ -147,7 +153,7 @@ files beside the DLL, in `out/vklayer/`:
 | File | Effect |
 | --- | --- |
 | `northlight-vklayer.log` | The layer's log, rewritten at each start |
-| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live) |
+| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; ignored lines are logged |
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log (Ctrl+Shift+F9 in game does the same) |
 
@@ -182,6 +188,7 @@ converts it is about 15 lines of PowerShell.
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
 | depth view pass | Mode 2 |
 | live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h` |
+| draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
 | contact AO | Mode 3: settings (`ao.ini` lines, fallback projection and push constants are in `vklayer_logic.h`), targets, pipelines, `contactAoPass`, `recordShot` and `dumpShot` |
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
 | submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
@@ -315,6 +322,73 @@ the DX9 bytecode, so pipelines are named like `Terrain:13 | Terrain3:40`.
 by the allocation size (`Memory::allocation`), not the map size, and must drop
 freed memory (`FreeMemory` hook).
 
+## Draw classes
+
+The class of a draw is the class of its bound graphics pipeline, decided once
+at pipeline creation from the manifest names of its shaders
+(`nlvk::pipelineClass`). The vertex shader decides first, because the M2
+families are vertex shaders, then the pixel shader. The M2 rules match the
+D3D9 proxy's table in `src/gamedata/m2_shader_families.h`.
+
+| Class | Shader names |
+| --- | --- |
+| `terrain` | `Terrain*` (vertex `Terrain`, pixel `Terrain0..3`, `_pcf`, `_env`, `TerrainSM`) |
+| `wmo` | `MapObj*` |
+| `model` | `Diffuse_*` vertex shaders other than the two below, `Combiners_*` pixel shaders |
+| `particle` / `particleunlit` | `CDiffuse_T1` / `Color_T1`. The three records the two share count as `particle`, as in the proxy |
+| `projected` | `Diffuse_Proj_Proj`, `Color_Proj_Proj` |
+| `liquid` / `ripples` | `vsLiquid*`, `psLiquid*` / `WaterRipples` |
+| `detail` | `DetailDoodad` (ground clutter) |
+| `weather` | `rain`, `sand`, `snowpoint`, `patter` (and their `@ff` forms) |
+| `shadow` | `ShadowMap`, `ShadowMapSL` (the 2048² shadow pass) |
+| `postfx` | `FFX*`, `Desaturate` |
+| `ui` | `UI` |
+| `fixedfunction` | Pipelines whose shaders are all missing from the manifest: the client's built-in programs |
+| `unknown` | Anything else. None was seen in game |
+
+What was checked in game on 30 November 2026, Argent Stand in Zul'Drak, by
+hiding one class at a time with `shot.request`:
+
+- `terrain`: the tiled ground went, showing WMO floors and empty space below.
+- `wmo`: the buildings, ruins and steps went.
+- `model`: trees, tents, characters and the sky dome went. The sky dome is an
+  M2. Their shadows went with them, because shadow-pass draws are classified
+  by the hidden pipelines too.
+- `particle`: the glow on the player's weapon went.
+- `fixedfunction`: every name plate went. Name plates are drawn inside the
+  world pass, which matters for masks.
+- `liquid` and `ripples`, checked at a lakeside camp: the lake surface went,
+  leaving the lake bed. The rest of the frame did not change.
+- `detail`, checked on grassy ground: the grass tufts went, leaving the bare
+  terrain texture.
+- `projected`, checked with a spell's yellow ground decal: the decal never
+  showed in 4 snapshots with `projected` hidden. It showed in 2 of 4 with
+  `projected` shown; in the other 2 the spell had already ended. The decal
+  fades with the spell, so check this again with a decal that lasts longer.
+  The frame counts showed one `projected` draw call while the decal was up.
+
+One frame there had 1,000 to 1,100 draw calls: model 579, wmo 193,
+particle 94, fixedfunction 82, shadow 64, terrain 42, liquid 14, postfx 4,
+ripples 1, detail 1, unknown 0. A capture shows four built-in program pairs.
+The ones by SPIR-V content hash and size are:
+
+- `9f9ffca6…/5048 + 74f1647e…/10088`: in the world secondaries.
+- `ed0784ce…/2504 + 80733a69…/4524`: orthographic push constants, so screen
+  space.
+- `c1ce60ed…`.
+- `40d5b5fb…`: the UI pass.
+
+They are tied to this client build. A finer split of `fixedfunction`, such as
+name plates against ribbons, needs draw state, for example blend and depth
+write, which the pipeline creation log already records.
+
+The per-draw `flags` field (5, 105, 205, 305, 705, 905, 7, 0, 1, 201) is not
+used. The shader names are enough. Liquid draws carry 205, model draws 5 to
+305, and WMO draws 5 to 905.
+
+`tests/test_vklayer_manifest.py` fails if a client update adds a shader
+family that gets no class.
+
 ## Pitfalls already hit
 
 - **Reading past a mapping crashes the client.** The first projection scan
@@ -349,9 +423,12 @@ In rough priority order:
    on `feat/native-vulkan`) or from `shaders/*.hlsl`. Good candidates need only
    depth, colour and the projection: horizon haze, bloom-free composite parts
    and fog.
-3. **Classify draws.** Use the shader labels and per-draw flags to tell
-   terrain, WMO, M2, liquid and particles apart. Liquid and particles are
-   needed for the water and effect-coverage masks.
+3. **Use the draw classes for masks.** The classification is done (see
+   "Draw classes"). Next, build the water mask from `liquid` and `ripples`
+   draws, and the effect-coverage mask from `particle`, `particleunlit`,
+   `projected` and the world-pass `fixedfunction` draws. One way is to
+   re-issue those draws into a mask target after the world pass. The other is
+   to set a stencil bit by patching their pipelines.
 4. **Solve the data gaps.** The view matrix and camera position are not
    read yet. The M2 vertex rows hold a 4×4 transform whose last row is a unit
    vector plus a translation, which suggests a combined transform that includes
@@ -366,5 +443,5 @@ In rough priority order:
    and A2 in the investigation.
 
 Before committing changes, run `python scripts/run_tests.py --suite source --strict`
-as `AGENTS.md` requires. The layer has no dedicated tests yet. In-game
+as `AGENTS.md` requires, and `--suite vklayer --strict` for layer changes. In-game
 verification goes through `shot.request` and the log.

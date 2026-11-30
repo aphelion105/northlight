@@ -285,6 +285,7 @@
     "description": "The Vulkan layer for the stock x64 client (src/vklayer): its pure helpers and the injected passes on a real Vulkan device, without the game.",
     "tests": [
       "test_vklayer_logic.py",
+      "test_vklayer_manifest.py",
       "test_vklayer_gpu.py"
     ]
   }

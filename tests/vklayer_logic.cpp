@@ -3,6 +3,9 @@
 #include "vklayer_logic.h"
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
+#include <string>
+#include <vector>
 
 static int failures=0;
 #define CHECK(cond) do{if(!(cond)){std::printf("FAIL %s:%d %s\n",__FILE__,__LINE__,#cond);++failures;}}while(0)
@@ -73,6 +76,11 @@ static void mapped(){
     CHECK(nlvk::mappedBytes(0,whole,0)==0);              // allocation unknown: nothing readable
 }
 
+static bool same(const nlvk::AoSettings& a,const nlvk::AoSettings& b){
+    return a.nearZ==b.nearZ&&a.farZ==b.farZ&&a.fov==b.fov&&a.depthMax==b.depthMax&&a.radius==b.radius&&
+           a.strength==b.strength&&a.debug==b.debug&&a.live==b.live&&a.hideClasses==b.hideClasses;
+}
+
 static void aoLines(){
     nlvk::AoSettings s;
     CHECK(s.nearZ==.2f&&s.farZ==2500.f&&s.fov==92.2f&&s.depthMax==.94f&&s.radius==2.f&&s.strength==.6f&&s.debug==0&&s.live);
@@ -98,7 +106,7 @@ static void aoLines(){
     const nlvk::AoSettings before=s;
     for(const char* line:{"","# comment","radius","radius=","radius=abc","RADIUS=4","unknown=1","radius=nan","=3"})
         CHECK(!nlvk::applyAoLine(s,line));
-    CHECK(std::memcmp(&before,&s,sizeof s)==0);
+    CHECK(same(before,s));
 }
 
 static void push(){
@@ -113,8 +121,102 @@ static void push(){
     CHECK(c[12]==0.f&&c[13]==1.f/.8f&&c[14]==0.f&&c[15]==0.f);
 }
 
-int main(){
-    projection();fallback();mapped();aoLines();push();
+using nlvk::DrawClass;
+static DrawClass record(std::initializer_list<const char*> names){
+    std::vector<std::string> v(names.begin(),names.end());
+    return nlvk::shaderRecordClass(v);
+}
+
+static void classes(){
+    // Every family in the 26 November client's VulkanShaders/manifest.txt.
+    struct Case {const char* name;DrawClass c;};
+    const Case cases[]={
+        {"Terrain:13",DrawClass::Terrain},{"Terrain3_pcf:40",DrawClass::Terrain},{"Terrain0_env:1",DrawClass::Terrain},{"TerrainSM:0",DrawClass::Terrain},
+        {"MapObjDiffuse_T1:5",DrawClass::Wmo},{"MapObjUDiffuse_T1_Refl:2",DrawClass::Wmo},{"MapObjEnvMetal:3",DrawClass::Wmo},
+        {"Diffuse_T1:7",DrawClass::Model},{"Diffuse_Env_Env:7",DrawClass::Model},{"Combiners_Mod_Mod2x:3",DrawClass::Model},
+        {"CDiffuse_T1:4",DrawClass::Particle},{"Color_T1:4",DrawClass::ParticleUnlit},
+        {"Diffuse_Proj_Proj:1",DrawClass::Projected},{"Color_Proj_Proj:1",DrawClass::Projected},
+        {"vsLiquidWater:2",DrawClass::Liquid},{"psLiquidMagma:0",DrawClass::Liquid},{"vsLiquidProcWater_Editor:1",DrawClass::Liquid},
+        {"WaterRipples:0",DrawClass::Ripples},{"DetailDoodad:3",DrawClass::Detail},
+        {"rain",DrawClass::Weather},{"rain@ff",DrawClass::Weather},{"snowpoint@ff",DrawClass::Weather},{"sand:1",DrawClass::Weather},{"patter",DrawClass::Weather},
+        {"ShadowMap:10",DrawClass::Shadow},{"ShadowMapSL:0",DrawClass::Shadow},
+        {"FFXGauss4:0",DrawClass::PostFx},{"FFXNetherCombine:1",DrawClass::PostFx},{"Desaturate:0",DrawClass::PostFx},
+        {"UI:0",DrawClass::UI},
+        {"Unheard:0",DrawClass::Unknown},{"",DrawClass::Unknown},{"rainbow",DrawClass::Unknown},{"Diffuse",DrawClass::Unknown},
+    };
+    for(const auto& c:cases)
+        if(nlvk::shaderNameClass(c.name)!=c.c){std::printf("FAIL class of %s: %s\n",c.name,nlvk::drawClassName(nlvk::shaderNameClass(c.name)));++failures;}
+    // Shared records: particles win over unlit particles, as in the proxy; any other mix is unknown.
+    CHECK(record({"CDiffuse_T1:2","Color_T1:2"})==DrawClass::Particle);
+    CHECK(record({"Color_T1:2","CDiffuse_T1:2","Color_T1:3"})==DrawClass::Particle);
+    CHECK(record({"Diffuse_T1:1","Diffuse_T2:1"})==DrawClass::Model);
+    CHECK(record({"Diffuse_T1:1","MapObjDiffuse_T1:1"})==DrawClass::Unknown);
+    CHECK(record({"Color_T1:1","Diffuse_T1:1"})==DrawClass::Unknown);
+    CHECK(record({})==DrawClass::Unknown);
+    // Pipelines: the vertex shader decides, then the pixel shader; unlisted shaders are fixed-function.
+    CHECK(nlvk::pipelineClass(DrawClass::Particle,true,DrawClass::Model,true)==DrawClass::Particle);
+    CHECK(nlvk::pipelineClass(DrawClass::Unknown,false,DrawClass::PostFx,true)==DrawClass::PostFx);
+    CHECK(nlvk::pipelineClass(DrawClass::Unknown,false,DrawClass::Unknown,false)==DrawClass::FixedFunction);
+    CHECK(nlvk::pipelineClass(DrawClass::Unknown,true,DrawClass::Unknown,false)==DrawClass::Unknown);
+    // Names round-trip and are distinct.
+    for(unsigned i=0;i<nlvk::DrawClassCount;++i){
+        uint32_t m=0;
+        CHECK(nlvk::parseDrawClasses(nlvk::drawClassName(DrawClass(i)),m)&&m==(1u<<i));
+    }
+}
+
+static void hide(){
+    uint32_t m=7;
+    CHECK(nlvk::parseDrawClasses("",m)&&m==0);
+    CHECK(nlvk::parseDrawClasses("none",m)&&m==0);
+    CHECK(nlvk::parseDrawClasses("liquid, particle,Ripples",m)&&
+          m==(nlvk::drawClassBit(DrawClass::Liquid)|nlvk::drawClassBit(DrawClass::Particle)|nlvk::drawClassBit(DrawClass::Ripples)));
+    CHECK(nlvk::parseDrawClasses("terrain # comment\n",m)&&m==nlvk::drawClassBit(DrawClass::Terrain));
+    m=5;
+    CHECK(!nlvk::parseDrawClasses("liquid,lava",m)&&m==5);
+    CHECK(!nlvk::parseDrawClasses("liquid;particle",m)&&m==5);
+    nlvk::AoSettings s;
+    CHECK(s.hideClasses==0);
+    CHECK(nlvk::applyAoLine(s,"hide = wmo, model\n")&&s.hideClasses==(nlvk::drawClassBit(DrawClass::Wmo)|nlvk::drawClassBit(DrawClass::Model)));
+    CHECK(!nlvk::applyAoLine(s,"hide = trees")&&s.hideClasses==(nlvk::drawClassBit(DrawClass::Wmo)|nlvk::drawClassBit(DrawClass::Model)));
+    CHECK(nlvk::applyAoLine(s,"hide=")&&s.hideClasses==0);
+    CHECK(nlvk::applyAoLine(s,"  hide =terrain")&&s.hideClasses==nlvk::drawClassBit(DrawClass::Terrain));
+    CHECK(nlvk::applyAoLine(s,"radius=3")&&s.hideClasses==nlvk::drawClassBit(DrawClass::Terrain));   // other keys leave it
+}
+
+// With a manifest path: every record of the client's VulkanShaders/manifest.txt must get a class, so a
+// client build with new shader families fails here instead of drawing as "unknown".
+static void manifest(const char* path){
+    FILE* f=std::fopen(path,"r");
+    if(!f){std::printf("FAIL cannot open %s\n",path);++failures;return;}
+    std::vector<std::string> names;std::string record;
+    unsigned records=0,unknown=0;
+    unsigned perClass[nlvk::DrawClassCount]={};
+    auto flush=[&]{
+        if(record.empty())return;
+        const DrawClass c=nlvk::shaderRecordClass(names);
+        ++records;++perClass[unsigned(c)];
+        if(c==DrawClass::Unknown&&++unknown<=10)std::printf("FAIL unclassified record %s (%s)\n",record.c_str(),names.empty()?"no names":names[0].c_str());
+        names.clear();record.clear();
+    };
+    char line[1024];
+    while(std::fgets(line,sizeof line,f)){
+        char a[512]={};
+        if(std::sscanf(line,"record %511s",a)==1){flush();record=a;}
+        else if(std::sscanf(line,"name %511s",a)==1)names.push_back(a);
+    }
+    flush();
+    std::fclose(f);
+    failures+=unknown;
+    CHECK(records>1000);
+    std::printf("manifest: %u records:",records);
+    for(unsigned i=0;i<nlvk::DrawClassCount;++i)if(perClass[i])std::printf(" %s=%u",nlvk::drawClassName(DrawClass(i)),perClass[i]);
+    std::printf("\n");
+}
+
+int main(int argc,char** argv){
+    projection();fallback();mapped();aoLines();push();classes();hide();
+    if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
     return failures?1:0;
 }

@@ -35,12 +35,98 @@ inline uint64_t mappedBytes(uint64_t mapOffset,uint64_t size,uint64_t allocation
     return size==~uint64_t(0)?(allocation>mapOffset?allocation-mapOffset:0):size;
 }
 
-// Contact AO settings. strength is the shader value: 0.6 at 100 percent.
-struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;};
+// ---- draw classes -------------------------------------------------------------------------------
+// What a draw renders, from the manifest names of its pipeline's shaders. The M2 families follow
+// src/gamedata/m2_shader_families.h (the D3D9 proxy's table): CDiffuse_T1 particles, Color_T1 unlit
+// particles, *_Proj_Proj projected textures, the other Diffuse_* vertex shaders models. Shaders missing
+// from the manifest are the client's own fixed-function programs.
+enum class DrawClass:uint8_t {Unknown,Terrain,Wmo,Model,Particle,ParticleUnlit,Projected,Liquid,Ripples,Detail,Weather,
+                              Shadow,PostFx,UI,FixedFunction,Count};
+constexpr unsigned DrawClassCount=unsigned(DrawClass::Count);
+inline const char* drawClassName(DrawClass c){
+    static const char* const names[]={"unknown","terrain","wmo","model","particle","particleunlit","projected","liquid",
+                                      "ripples","detail","weather","shadow","postfx","ui","fixedfunction"};
+    return unsigned(c)<DrawClassCount?names[unsigned(c)]:"?";
+}
+inline uint32_t drawClassBit(DrawClass c){return 1u<<unsigned(c);}
 
-// One ao.ini line ("key = value"). Returns false for a malformed line or an unknown key.
+// One manifest name ("Family:permutation" or "Family"); Unknown when the family is not listed.
+inline DrawClass shaderNameClass(const std::string& name){
+    const std::string f=name.substr(0,name.find(':'));
+    const std::string base=f.substr(0,f.find('@'));
+    auto starts=[&](const char* p){return f.rfind(p,0)==0;};
+    auto ends=[&](const char* s){const size_t n=std::char_traits<char>::length(s);return f.size()>=n&&f.compare(f.size()-n,n,s)==0;};
+    if(starts("ShadowMap"))return DrawClass::Shadow;
+    if(starts("Terrain"))return DrawClass::Terrain;
+    if(starts("MapObj"))return DrawClass::Wmo;
+    if(starts("vsLiquid")||starts("psLiquid"))return DrawClass::Liquid;
+    if(f=="WaterRipples")return DrawClass::Ripples;
+    if(f=="DetailDoodad")return DrawClass::Detail;
+    if(base=="rain"||base=="sand"||base=="snowpoint"||base=="patter")return DrawClass::Weather;
+    if(starts("FFX")||f=="Desaturate")return DrawClass::PostFx;
+    if(f=="UI")return DrawClass::UI;
+    if(f=="CDiffuse_T1")return DrawClass::Particle;
+    if(f=="Color_T1")return DrawClass::ParticleUnlit;
+    if(ends("_Proj_Proj"))return DrawClass::Projected;
+    if(starts("Diffuse_")||starts("Combiners_"))return DrawClass::Model;
+    return DrawClass::Unknown;
+}
+// One shader record, which lists every engine name sharing its bytes. The vs_1_1 programs that
+// CDiffuse_T1 and Color_T1 share count as particles, as in the proxy; any other mix is Unknown.
+template<class Names> DrawClass shaderRecordClass(const Names& names){
+    auto particle=[](DrawClass k){return k==DrawClass::Particle||k==DrawClass::ParticleUnlit;};
+    DrawClass c=DrawClass::Unknown;bool first=true;
+    for(const auto& n:names){
+        const DrawClass k=shaderNameClass(n);
+        if(first){c=k;first=false;}
+        else if(particle(k)&&particle(c)){if(k!=c)c=DrawClass::Particle;}
+        else if(k!=c)return DrawClass::Unknown;
+    }
+    return c;
+}
+// A pipeline from its stages: the vertex shader decides (the M2 families are vertex shaders), then the
+// pixel shader; a pipeline whose shaders are all missing from the manifest is fixed-function.
+inline DrawClass pipelineClass(DrawClass vertex,bool vertexListed,DrawClass pixel,bool pixelListed){
+    if(vertex!=DrawClass::Unknown)return vertex;
+    if(pixel!=DrawClass::Unknown)return pixel;
+    return !vertexListed&&!pixelListed?DrawClass::FixedFunction:DrawClass::Unknown;
+}
+// "liquid, particle" -> a bit mask of classes; "none" or nothing -> 0. False on an unknown name.
+inline bool parseDrawClasses(const char* text,uint32_t& mask){
+    uint32_t m=0;std::string word;
+    for(const char* p=text;;++p){
+        const char ch=*p;
+        if(ch>='a'&&ch<='z'){word+=ch;continue;}
+        if(ch>='A'&&ch<='Z'){word+=char(ch-'A'+'a');continue;}
+        if(!word.empty()&&word!="none"){
+            unsigned i=0;
+            while(i<DrawClassCount&&word!=drawClassName(DrawClass(i)))++i;
+            if(i==DrawClassCount)return false;
+            m|=1u<<i;
+        }
+        word.clear();
+        if(ch==0||ch=='\n'||ch=='\r'||ch=='#')break;
+        if(ch!=','&&ch!=' '&&ch!='\t')return false;
+    }
+    mask=m;
+    return true;
+}
+
+// Contact AO settings. strength is the shader value: 0.6 at 100 percent. hideClasses (a DrawClass bit
+// mask) drops those draws from the frame, to check the classification by eye.
+struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;};
+
+// One ao.ini line ("key = value"; "hide = liquid, particle" takes class names). Returns false for a
+// malformed line or an unknown key.
 inline bool applyAoLine(AoSettings& s,const char* line){
     char k[64]={};float v=0;
+    int at=0;
+    if(std::sscanf(line," hide =%n",&at)==0&&at>0){
+        uint32_t mask;
+        if(!parseDrawClasses(line+at,mask))return false;
+        s.hideClasses=mask;
+        return true;
+    }
     if(std::sscanf(line," %63[a-z] = %f",k,&v)!=2||!std::isfinite(v))return false;
     const std::string key=k;
     if(key=="near")s.nearZ=std::clamp(v,.001f,10.f);
