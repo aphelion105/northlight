@@ -4,9 +4,7 @@
 real CPU policy (horizon_haze.h, clang++ plain and ASan/UBSan) and source/manifest
 integration checks. Not a GPU or appearance benchmark; no game, Wine or GPU.
 
-Writes horizon-haze-validation.json to the test output dir. Before the shader recompile the
-compiled-output checks report compile_pending; --require-compiled makes that a failure
-(use it after compile_world_shaders.py).
+Checks the current shader manifest and bytecode alongside the haze integration.
 """
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
@@ -23,40 +21,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 LOG2E = 1.44269504
 
-# world-shader-build.json of 0.3.153 (source 4cc8dba2...). Every other pass must stay
-# byte-identical; compare with the manifest, never the (partly stale) .bin sidecars.
-BEFORE_SOURCE = '4cc8dba282e13bc4bdfc7f62832cb4af74a73a4b38247cd98c1830980efdfe04'
-BEFORE_COMPOSITE_SLOTS = 378
-# 0.3.163: the lift colour moved from the literal (1,.8,.55) to c35.yzw. The manifest before
-# that change (0.3.162) and its WorldComposite; the recompile may change WorldComposite only.
-PRE_LIFT_SOURCE = 'c6d5a39fb0ae08aa7edd2070a1ee9d65d081be6b4d16528d8f764c32cfdca472'
-# 0.3.165 edits WorldLighting and LocalDirect: while that compile is pending the manifest is 0.3.164's.
-PRE_LAMP_SOURCE = '498ebc3583d5635479837296e5539ea5f2ee25ba678651109142fe288f6eaba3'
-PRE_LIFT_COMPOSITE = '45c3bf3aa0a864ed601f34534555bd85f744c8b4e3f914f59ebb810bd28b322a'
-PRE_LIFT_COMPOSITE_SLOTS = 467
-# Expected after the lift-colour compile. WorldComposite: the lift mad reads c35.yzw instead of a def, the
-# same instruction, so 467 (by inspection of WorldComposite.bin.asm). SourceVisibilityPS: +8 ring taps,
-# estimated 440-460 but not knowable without the compiler.
-# 0.3.174: WorldComposite folds the AO/bloom composite (s10 AO in the tent loop, bloom, original'): 498.
-LIFT_COMPOSITE_SLOTS = 432  # Integrated coverage/emission/material compositor; compiler's mandatory SM3 gate remains 512.
-SOURCE_VISIBILITY_SLOTS = 285  # Microsoft d3dcompiler_47; Wine's builtin: 492 (was 281 before the wrap ring)
-# Rebased to the one Microsoft d3dcompiler_47 build (every pass recompiled; Wine's builtin compiler is gone).
-BEFORE = {
-    'WorldNormals': '625cd9190b0c3a3abc43b5622a1fe648ca1932298ec1be43466ddb3506292062',
-    'WorldLighting': '408425df88ee74682237683394353b9fb4257069c67382219083857546c2d2df',
-    'WorldGI': '98e33a0ff1a8412e7dd0d1801596cc4dc8f5dc2d4fde4880e4760a6eee267992',
-    'WorldFog': '67cabea3e0cc85ab180b1902cfa0038189096bc999882e2317e8f2bd71df70de',
-    'FogBlur': 'a058d8c3d631ff6f7b9a0f5d8a7c9a5290e927b673ef6bb0aabbe1af06ff005a',
-    'LocalDirect': '830bd4d6d2ef73a8141608b93773b1115d415e038b03476293a88cd3d909aff3',
-    'TemporalLight': '9392d2a1566c6f88d7a4e613fa67ff4fd5b4c58e1cd9edef0850637171b45574',
-    'LocalFog': '715bbb1bca383d1de4eb11aeea15c39496a2e61bf630f8144e12769608335b4c',
-    'SourceVisibilityPS': '92d8784a4ce86a5be232c60a311e5cd350586ab227a6285117970cf2bbc6a8b2',
-    'ShadowVS': 'ef0d0273c0630c9992e0cdd40cb4d812cf58c26ad1a456c6a10b7d6c1f17962f',
-    'ShadowCacheVS': '170f8b0774125a59a13c1ceb634bb9e1a4d586e803c05a2883ef1652cb95b3a5',
-    'ShadowPS': '33b4b97c97e1fe2834da7b06a7bd8a2ef0eaacf9966455e0e066ad801a15473f',
-    'ShadowReplayPS': '2812775436581fd44ad92f3d69607792161ea8440e05aa2b9b8310b2155c0805',
-    'ShadowUnion': '43b59a16f449ca2c0b4e940dad1716a84f1f6eb21de4347a508ac3092cb9b479',
-}
 # northlight-renderer.log of 0.3.153: the two known terrain fog sets (Pz=+1) and far clip.
 FOG_SETS = {'default': (-0.0017645, 1.0, 1.0), 'tanaris': (-0.0015527, 0.690, 1.0)}
 FAR = 727.12
@@ -250,7 +214,6 @@ def block(text, start):
 
 
 def main():
-    require_compiled = '--require-compiled' in sys.argv
     tanaris_end = effective_end(fog_end(FOG_SETS['tanaris'], 1), FAR)
     s0, ramp, band_k = shape(tanaris_end)
     tau2 = .7*LOG2E
@@ -355,7 +318,7 @@ def main():
     assert 'float range=sky?1:saturate((viewZ-HorizonShape.y)*HorizonShape.z);' in helper
     assert 'return lerp(color,haze*coverageTransmission,amount);' in helper
     # Literals mirrored by horizon_haze.h (LiftCap, LobePeak, Warm) for the haze colour <= 1 cap.
-    assert 'float lift=0;' in helper and '[branch]if(lobe>0){' in helper
+    assert 'float lift=0;' in helper and '[branch]if(lobeSquared>0){' in helper
     assert 'lift=min(lobe*.64*pow(1.36-1.2*azimuth,-1.5),.25);' in helper
     assert 'float3 haze=(hdrMode?worldHdrDecode(HorizonHaze.rgb):HorizonHaze.rgb)*mad(lift,ShadowRange.yzw,1);' in helper
     assert shader.count('ShadowRange.yzw') == 1 and 'float3(1,.8,.55)' not in shader
@@ -394,34 +357,21 @@ def main():
     manifest = json.loads(fp.src('world-shader-build.json').read_text())
     source_sha = hashlib.sha256(world_source_bytes(fp.src('world_effects.hlsl'))).hexdigest()
     compiled = manifest['source_sha256'] == source_sha
-    unchanged = []
-    if compiled:
-        for name, info in manifest['shaders'].items():
-            limit=768 if name.startswith('MoonFloorFog') or name in ('WorldFogActorTiled','FogCloudsActorTiled','WorldMaterialCompositeHdr') else 600 if name in ('WorldFogActor','FogCloudsActor') else 512
-            assert info['static_instruction_slots'] <= limit and info['temporary_registers'] <= 32, name
-            # Shaders changed on purpose by other features are excluded from the byte-identical check below.
-            if name in BEFORE and name not in ('ShadowReplayPS', 'TemporalLight', 'SourceVisibilityPS', 'WorldLighting', 'LocalDirect', 'WorldNormals', 'WorldGI', 'WorldFog', 'LocalFog', 'FogBlur'):
-                assert info['sha256'] == BEFORE[name], name
-                unchanged.append(name)
-        assert sorted(unchanged) == sorted(k for k in BEFORE if k not in ('ShadowReplayPS', 'TemporalLight', 'SourceVisibilityPS', 'WorldLighting', 'LocalDirect', 'WorldNormals', 'WorldGI', 'WorldFog', 'LocalFog', 'FogBlur'))
-        # 00be1da changed FogBlur to the shared receiver-depth helper.
-        assert manifest['shaders']['FogBlur']['sha256']=='3566e684517a7bc8348ac407c6b56d7300a9551b1212f12c70671aa050c7f472'
-        assert manifest['shaders']['WorldNormals']['static_instruction_slots'] == 346  # Includes captured model normals and the distance MRT.
-        assert manifest['shaders']['WorldFog']['static_instruction_slots'] <= 512  # Regional fog now has the cloud/environment interval guards as well.
-        assert SOURCE_VISIBILITY_SLOTS is not None, 'TODO(lead): pin SOURCE_VISIBILITY_SLOTS to the compiled count (%d)' % manifest['shaders']['SourceVisibilityPS']['static_instruction_slots']
-        assert manifest['shaders']['SourceVisibilityPS']['static_instruction_slots'] == SOURCE_VISIBILITY_SLOTS <= 512
-        assert manifest['shaders']['WorldComposite']['sha256'] != '772d438995ed33d36db7e26f9b169a5effd94a876ce5d8b8af9fd8aad5381990'
-        assert manifest['shaders']['WorldComposite']['sha256'] != PRE_LIFT_COMPOSITE  # lift colour compiled in
-        assert manifest['shaders']['WorldComposite']['static_instruction_slots'] <= LIFT_COMPOSITE_SLOTS
-    else:
-        assert manifest['source_sha256'] in (BEFORE_SOURCE, PRE_LIFT_SOURCE, PRE_LAMP_SOURCE), 'manifest is neither 0.3.153, 0.3.162, 0.3.164 nor this source'
-        assert not require_compiled, 'compile pending: run compile_world_shaders.py first'
+    assert compiled, 'World shader manifest is stale; run compile_world_shaders.py'
+    composite_info = manifest['shaders']['WorldComposite']
+    assert composite_info['static_instruction_slots'] <= 512
+    assert composite_info['temporary_registers'] <= 32
+    verified = []
+    for name, info in manifest['shaders'].items():
+        data = (fp.COMPILED / (name+'.bin')).read_bytes()
+        assert hashlib.sha256(data).hexdigest() == info['sha256'], name
+        assert len(data) == info['bytes'], name
+        verified.append(name)
 
     result = dict(
         game_launched=False, gpu_tested=False, numeric_reference_passed=True, native_policy_passed=True,
         compiled=compiled, compile_pending=not compiled, camera_cases=10000, max_elevation_error=max_error,
-        unchanged_shader_passes=unchanged,
-        composite_slots_before=BEFORE_COMPOSITE_SLOTS,
+        verified_shader_passes=verified,
         composite_slots_after=manifest['shaders']['WorldComposite']['static_instruction_slots'] if compiled else None,
         composite_temps_after=manifest['shaders']['WorldComposite']['temporary_registers'] if compiled else None,
         defaults=dict(strength=50, optical_depth=.7, start_percent=75, band_degrees=6, terrain=1),

@@ -35,7 +35,7 @@ int main(int argc,char** argv){
     c[3][1]=1;c[4][2]=1;c[5][0]=1;c[6][2]=20;c[6][3]=1;c[11][0]=c[12][1]=1.f/192;c[14][2]=.5f;c[15][2]=20;
     c[17][0]=.6f;c[17][1]=.5f;c[17][2]=.4f;for(unsigned k=0;k<3;++k)c[18][k]=.04f;
     c[21][0]=1;c[21][1]=1.2f;c[21][2]=1.5f;c[21][3]=128;c[22][0]=.7f;c[22][1]=.8f;c[22][2]=1;c[22][3]=.0035f;
-    c[27][0]=1;c[31][0]=c[31][1]=-256;c[31][2]=1.f/512;c[32][0]=.0055f;c[32][1]=.0037f;c[32][2]=c[32][3]=128;c[33][0]=c[33][1]=N;c[58][1]=1.f/8;c[59][3]=.0017f;
+    c[27][0]=1;c[31][0]=c[31][1]=-256;c[31][2]=1.f/512;c[32][0]=.0055f;c[32][1]=.0037f;c[32][2]=c[32][3]=128;c[33][0]=c[33][1]=N;c[33][2]=c[33][3]=N/2;c[58][1]=1.f/8;c[59][3]=.0017f;
     ok(d->SetTexture(13,regional));unsigned failures=0,cases=0,baselineDim=0,legacyDifferences=0;double maxError=0,shaftContrast=0;
     for(float angle:{0.f,.6f,1.57f,3.14f})for(auto depth:{one,nearDepth})for(auto map:{one,zero,shadow}){
         c[16][0]=std::cos(angle);c[16][1]=std::sin(angle);ok(d->SetTexture(1,depth));ok(d->SetTexture(3,map));ok(d->SetTexture(15,one));const auto visible=capture(fog,c),oldVisible=capture(oldFog,c);

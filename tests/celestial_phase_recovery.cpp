@@ -62,7 +62,7 @@ struct Phase {
     bool load(){return true;}
     bool prepareTerrain(unsigned,const NorthlightCelestialDisc::Disc&,const float*){return true;}
     bool drawDisc(unsigned,IDirect3DSurface9*,UINT,UINT,const float*,const float*,const NorthlightCelestialDisc::Disc&,const int*,
-                  void*,void*,float,float,float,float,void*,bool,float,bool glare=false){if(glare)++haloDraws;else ++surfaceDraws;return true;}
+                  void*,void*,float,float,float,float,void*,bool,float,bool glare=false,float=-1,bool=false,const NorthlightCelestial::Body* =nullptr){if(glare)++haloDraws;else ++surfaceDraws;return true;}
 #include "celestial_phase_methods.inc"
     bool claim(){return claimNativeDraw(D3DPT_TRIANGLELIST,2,true,[](const char*,const float*){return NorthlightCelestialProfiles::Profile{};});}
     void next(){++frames;drawnEarly=drawnSkyboxEarly=offscreenOwned=0;now+=16;skyMode.reset();suppressed=0;}
