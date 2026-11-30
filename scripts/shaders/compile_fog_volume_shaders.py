@@ -10,7 +10,7 @@ from shader_compiler import Compiler, rows, validate_assembly
 from shader_sources import copy_sources, source_hashes as include_hashes
 
 SOURCE = fp.SHADERS / 'fog_volume.hlsl'
-ENTRIES = ('VolumeInject', 'VolumeInjectQuiet', 'VolumeInjectActor', 'VolumeInjectActorQuiet', 'VolumeTemporal', 'VolumePrefix', 'VolumeResolve', 'VolumeInjectAmbient', 'VolumeInjectAmbientQuiet')
+ENTRIES = ('VolumeInject', 'VolumeInjectQuiet', 'VolumeInjectActor', 'VolumeInjectActorQuiet', 'VolumeTemporal', 'VolumePrefix', 'VolumePrefixFirst', 'VolumeResolve', 'VolumeInjectAmbient', 'VolumeInjectAmbientQuiet')
 
 
 def source_hashes():

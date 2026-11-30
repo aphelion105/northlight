@@ -338,7 +338,7 @@ public:
             if(surfaceVisible&&hdrSkyTarget){hdrSkyWritten=true;drawDisc(i,hdrSkyTarget,desc.Width,desc.Height,earlyProjection,camera.inverseView,disc,bounds,nullptr,nullptr,0,earlyWorldMaxDepth,1,2,nullptr,false,bodies[i]->emission);}
             // The lunar surface and its full halo share cloud/weather blending.
             // Solar keeps only its compact core here; its broad tail stays late.
-            if(glareVisible){if(!drawDisc(i,target,desc.Width,desc.Height,earlyProjection,camera.inverseView,disc,glareBounds,nullptr,nullptr,0,earlyWorldMaxDepth,1,2,nullptr,false,bodies[i]->emission,true))return (drawnEarly&(1u<<body))!=0;
+            if(glareVisible){if(!drawDisc(i,target,desc.Width,desc.Height,earlyProjection,camera.inverseView,disc,glareBounds,nullptr,nullptr,0,earlyWorldMaxDepth,1,2,nullptr,false,bodies[i]->emission,true,-1,false,bodies[i]))return (drawnEarly&(1u<<body))!=0;
                 // The complete native sky already contains this SDR glow. It
                 // adds no headroom and must not attenuate the disc's HDR core.
                 if(!surfaceVisible){drawnEarly|=1u<<i;if(skyboxTrigger)drawnSkyboxEarly|=1u<<i;++claimDrawn;}}
@@ -434,7 +434,9 @@ public:
         c[12][2]=i?NorthlightCelestialGlow::MoonGlareStrength:(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight);c[12][3]=glare?1.f:0.f;
         // The glare reads the ring the previous frame's ring pass wrote (sun only).
         const bool ring=glare&&!i&&ringWritten&&ringFrame+1==frames;
-        if(glare)NorthlightCelestialGlow::glareConstants(glow,i,appearance?appearance->glareTint:disc.tint,NorthlightCelestialGlow::sunTailWeight(disc.direction[2]),ring?NorthlightCelestialGlow::ringWrap(disc.direction[2],std::sin(std::atan(disc.tangentRadius))):0.f,c[47],c[48]);
+        if(glare)NorthlightCelestialGlow::glareConstants(glow,i,disc.tint,NorthlightCelestialGlow::sunTailWeight(disc.direction[2]),
+            ring?NorthlightCelestialGlow::ringWrap(disc.direction[2],std::sin(std::atan(disc.tangentRadius))):0.f,c[47],c[48],
+            appearance?appearance->glareTint:nullptr,appearance?appearance->glareTintMix:0.f);
         else NorthlightCelestialGlow::constants(glow,i,0.f,c[47],c[48]);
         if(glare&&!occlude){c[47][3]=0;c[48][3]=0;} // sky phase: compact core only; diffuse tail stays atmospheric
         const float glareGain=fade*(appearance?appearance->glareGain:1.f);
@@ -549,7 +551,7 @@ public:
                 auto halo=disc[i];halo.tangentRadius*=i?MoonGlareSupport:SunGlareSupport;
                 if(NorthlightCelestialDisc::screenBounds(halo,inverseView,projection[0],projection[1],projection[2],width,height,bounds[i])&&
                    drawDisc(i,target,width,height,projection,inverseView,disc[i],bounds[i],depth,water,minZ,maxZ,nearZ,farZ,legacyFog,true,bodies[i]->emission,true,skyBand.depth(maxZ),true,
-                            context.clockOnly?bodies[i]:nullptr))drawnLate|=1u<<i; // the glare owns the body too
+                            bodies[i]))drawnLate|=1u<<i; // the glare owns the body too
                 continue;
             }
             if(i==1)continue; // moon surface/halo already share the native planet phase
@@ -567,7 +569,7 @@ public:
             auto halo=disc[i];halo.tangentRadius*=i?MoonGlareSupport:SunGlareSupport;
             if(!NorthlightCelestialDisc::screenBounds(halo,bodyView,bodyProjection[0],bodyProjection[1],bodyProjection[2],width,height,bounds[i]))continue;
             if(!prepareTerrain(i,disc[i],bodyView)||
-               !drawDisc(i,target,width,height,bodyProjection,bodyView,disc[i],bounds[i],depth,water,minZ,maxZ,nearZ,farZ,legacyFog,true,emission,true,skyBand.depth(maxZ)))return false;
+               !drawDisc(i,target,width,height,bodyProjection,bodyView,disc[i],bounds[i],depth,water,minZ,maxZ,nearZ,farZ,legacyFog,true,emission,true,skyBand.depth(maxZ),false,bodies[i]))return false;
         }
         if(context.clockOnly&&frames%120==0&&NorthlightDiagnostics::enabled())
             logf("CELESTIAL clock frame=%u style=%s textureMask=%u replaced=%u drawn=%u sun=(%.5f,%.5f,%.5f) radius=%.6f discGain=%.3f glowGain=%.3f",

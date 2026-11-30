@@ -1,6 +1,6 @@
 {
   "sources": {
-    "fog_volume.hlsl": "157b228c34dd608f68782e68bcd910341563ad6897d556d7ae6fb9cf912c3b27",
+    "fog_volume.hlsl": "4a5424522a54b8a3744fd69464ddfb38eed50e108b122139c39b6f0d4f515918",
     "world_effects.hlsl": "1fc010e15cadbd09dd529c66a285266c93544c13155e9774e0709d47216a632a",
     "world_effects_fog_entries.hlsl": "a14be4a5c4b504272221a535a1938faf1447fb2dc797f3add7c5f9d117370f2c",
     "world_effects_shadow_casters.hlsl": "1010ce53aa18acfa30f67ba59f4e68613b2223de21b4242ac551cfc37be538b9",
@@ -209,6 +209,28 @@
         "exp": 1,
         "rcp": 1,
         "cmp": 3,
+        "else": 1,
+        "endif": 1
+      }
+    },
+    "VolumePrefixFirst": {
+      "target": "ps_3_0",
+      "sha256": "faa7254e407693331df7eca1c0b7d5f6036a043c6351cb8aa9632978193adc63",
+      "static_instruction_slots": 56,
+      "temporary_registers": 4,
+      "samplers": [
+        0
+      ],
+      "instructions": {
+        "mul": 24,
+        "frc": 1,
+        "add": 13,
+        "texldl": 2,
+        "rcp": 2,
+        "cmp": 3,
+        "exp": 2,
+        "if": 1,
+        "mov": 2,
         "else": 1,
         "endif": 1
       }

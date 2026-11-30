@@ -528,9 +528,9 @@
     },
     "fog-volume-prefix": {
       "owner": "NorthlightFogVolume::integrate",
-      "code": {"src/sky/fog_volume.h": ["for(unsigned step=0;step<7;++step)", "d->SetPixelShader(prefix)", "result=source;valid=true"]},
+      "code": {"src/sky/fog_volume.h": ["for(unsigned step=0;step<6;++step)", "d->SetPixelShader(step?prefix:prefixFirst)", "result=source;valid=true"]},
       "source": "fog_volume.hlsl",
-      "entries": {"VolumePrefix": "Initialize optical integral, then accumulate across six depth strides"},
+      "entries": {"VolumePrefixFirst": "Integrate coefficients and combine adjacent slices in one draw", "VolumePrefix": "Accumulate across the remaining five depth strides"},
       "bindings": {"VolumeInput": "fog-volume-history"},
       "binding_alternatives": {"VolumeInput": {"fog-volume-prefix": "Subsequent scan steps read the prior step from the other scratch atlas"}},
       "writes": {"fog-volume-prefix": "Rotating scratch atlases; publish the last result only"},

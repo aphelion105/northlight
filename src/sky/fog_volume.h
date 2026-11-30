@@ -6,7 +6,7 @@
 // The screen depth only participates in resolve, so receiver motion cannot drag history.
 struct NorthlightFogVolume {
     IDirect3DTexture9* texture[3]={};IDirect3DSurface9* surface[3]={};
-    IDirect3DPixelShader9* inject[10]={},*temporal=nullptr,*prefix=nullptr,*resolve=nullptr;
+    IDirect3DPixelShader9* inject[10]={},*temporal=nullptr,*prefix=nullptr,*prefixFirst=nullptr,*resolve=nullptr;
     unsigned cellWidth=0,cellHeight=0,history=2,result=1;
     bool valid=false,refused=false,cacheReady=false;
     float previous[4]={};
@@ -17,7 +17,7 @@ struct NorthlightFogVolume {
     template<class T>static void drop(T*& p){if(p)p->Release();p=nullptr;}
     void reset(){
         for(auto*& p:surface)drop(p);for(auto*& p:texture)drop(p);for(auto*& p:inject)drop(p);
-        drop(temporal);drop(prefix);drop(resolve);cellWidth=cellHeight=unsupported=shaderSlots=maxWidth=maxHeight=retryAt=0;valid=refused=cacheReady=false;
+        drop(temporal);drop(prefix);drop(prefixFirst);drop(resolve);cellWidth=cellHeight=unsupported=shaderSlots=maxWidth=maxHeight=retryAt=0;valid=refused=cacheReady=false;
     }
     bool capabilities(IDirect3DDevice9* d){
         if(refused||waiting())return false;
@@ -25,7 +25,7 @@ struct NorthlightFogVolume {
         D3DCAPS9 caps{};const HRESULT hr=d->GetDeviceCaps(&caps);
         if(FAILED(hr)){if(temporary(hr))retryAt=GetTickCount()+1000;else refused=true;return false;}
         shaderSlots=caps.MaxPixelShader30InstructionSlots;maxWidth=caps.MaxTextureWidth;maxHeight=caps.MaxTextureHeight;
-        refused=shaderSlots<std::max({kVolumeTemporalShaderSlots,kVolumePrefixShaderSlots,kVolumeResolveShaderSlots});
+        refused=shaderSlots<std::max({kVolumeTemporalShaderSlots,kVolumePrefixShaderSlots,kVolumePrefixFirstShaderSlots,kVolumeResolveShaderSlots});
         return !refused;
     }
     IDirect3DPixelShader9* injectShader(IDirect3DDevice9* d,unsigned variant){
@@ -47,6 +47,7 @@ struct NorthlightFogVolume {
         if(cellWidth*8>maxWidth||cellHeight*8>maxHeight){refused=true;return false;}
         HRESULT hr=d->CreatePixelShader(kVolumeTemporalShader,&temporal);
         if(SUCCEEDED(hr))hr=d->CreatePixelShader(kVolumePrefixShader,&prefix);
+        if(SUCCEEDED(hr))hr=d->CreatePixelShader(kVolumePrefixFirstShader,&prefixFirst);
         if(SUCCEEDED(hr))hr=d->CreatePixelShader(kVolumeResolveShader,&resolve);
         for(unsigned i=0;i<3&&SUCCEEDED(hr);++i){
             hr=d->CreateTexture(cellWidth*8,cellHeight*8,1,D3DUSAGE_RENDERTARGET,D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,&texture[i],nullptr);
@@ -100,11 +101,12 @@ struct NorthlightFogVolume {
         previous[0]=projection[0];previous[1]=projection[1];previous[2]=projection[2];previous[3]=range;
         unsigned source=history;
         const unsigned scratch[2]={(history+2)%3,(history+1)%3};
-        for(unsigned step=0;step<7;++step){
+        // The first draw integrates the coefficients and combines adjacent slices.
+        for(unsigned step=0;step<6;++step){
             const unsigned dest=scratch[step&1];
             if(!target(d,dest))return false;
-            d->SetTexture(0,texture[source]);pass[1]=step?float(1u<<(step-1)):0;pass[2]=0;
-            d->SetPixelShaderConstantF(155,pass,1);d->SetPixelShader(prefix);
+            d->SetTexture(0,texture[source]);pass[1]=float(1u<<step);pass[2]=0;
+            d->SetPixelShaderConstantF(155,pass,1);d->SetPixelShader(step?prefix:prefixFirst);
             if(FAILED(draw(d)))return false;source=dest;
         }
         result=source;valid=true;++updates;return true;

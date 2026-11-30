@@ -24,6 +24,13 @@ Includes the November 30 package refresh.
 - Imported atmospheric fog uses regional density, height, glow strength, glow
   tint, and illumination controls. Thin foliage retains depth-guided fog
   coverage when a matching half-resolution sample is unavailable.
+- On x86 and x64 D3D9, regional **Glow tint** and **Glow tint mix** apply
+  to visible solar and lunar halos, including with Forever sky colors.
+  Imported fog shades each light from the original layer colors when both
+  the sun and moon illuminate the scene at twilight.
+- The D3D9 volume atlas integrates coefficients and combines adjacent
+  depth slices in one GPU pass, reducing the prefix scan from seven draws
+  to six on both architectures.
 - Procedural sky clouds are off by default. Enable **Show procedural sky
   clouds** in **Sun & moon** to add the procedural layer. Existing native
   skybox clouds still cast shadows.

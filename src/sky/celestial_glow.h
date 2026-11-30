@@ -68,12 +68,15 @@ inline float sunTailWeight(float sunElevationSine){return SunTailWeight+(SunTail
 // computes saturate(lerp(hue', core', w(r))), equal to lerp(tint, lerp(hue,
 // core, w), mix). c47.w = the tail weight (sun), c48.w = the ring wrap.
 // Disc draws keep constants() (core tint by mix).
-inline void glareConstants(const Hue& hue,unsigned body,const float* tint,float tail,float wrap,float* c47,float* c48){
+inline void glareConstants(const Hue& hue,unsigned body,const float* tint,float tail,float wrap,float* c47,float* c48,
+                           const float* profileTint=nullptr,float profileMix=0.f){
+    const float mix=profileTint?clamp01(profileMix):0.f;
     const float m=clamp01(body?hue.moonStrength:hue.strength);
     for(unsigned k=0;k<3;++k){
         if(!body&&hue.nativeSun)c47[k]=c48[k]=clamp01(hue.sun[k]);
         else{const float t=clamp01(tint[k]);
             c47[k]=t+(clamp01(body?hue.moon[k]:hue.sun[k])-t)*m;c48[k]=t+(clamp01(body?hue.moon[k]:hue.sunCore[k])-t)*m;}
+        if(mix>0){const float t=clamp01(profileTint[k]);c47[k]+=(t-c47[k])*mix;c48[k]+=(t-c48[k])*mix;}
     }
     c47[3]=body?0.f:std::max(tail,0.f);c48[3]=body?0.f:clamp01(wrap);
 }

@@ -101,6 +101,13 @@ int main(){
         native.sunCore[0]=native.sunCore[1]=native.sunCore[2]=1;const float tint[]={.1f,.2f,.3f};float a[4],b[4];
         glareConstants(native,0,tint,SunTailWeight,Wrap,a,b);
         for(unsigned k=0;k<3;++k){assert(a[k]==native.sun[k]);assert(b[k]==native.sun[k]);}
+        glareConstants(native,0,tint,SunTailWeight,Wrap,a,b,tint,.5f);
+        for(unsigned k=0;k<3;++k){
+            assert(std::fabs(a[k]-(native.sun[k]+tint[k])*.5f)<1e-6f);
+            assert(b[k]==a[k]);
+        }
+        glareConstants(native,1,tint,SunTailWeight,Wrap,a,b,tint,1.f);
+        for(unsigned k=0;k<3;++k){assert(a[k]==tint[k]);assert(b[k]==tint[k]);}
         constants(native,0,0,a,b);for(unsigned k=0;k<3;++k)assert(b[k]==native.sunCore[k]);
     }
     Hue hue;hue.sun[0]=1;hue.sun[1]=.3f;hue.sun[2]=0;hue.sunCore[0]=1;hue.sunCore[1]=.93f;hue.sunCore[2]=.78f;hue.strength=2;

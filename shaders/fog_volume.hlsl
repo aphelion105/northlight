@@ -95,6 +95,19 @@ float4 volumeSegment(float4 coefficients,float distance) {
     // entire half-float ULP per slice, inventing fog in a nearly clear medium.
     return float4(coefficients.rgb*((1-T)/max(coefficients.a,1e-8)),1-T);
 }
+float4 combineVolumes(float4 near,float4 far) {
+    return near+(1-near.a)*far;
+}
+float4 VolumePrefixFirst(float2 uv:TEXCOORD0):COLOR0 {
+    float2 tile=floor(uv*8);float slice=tile.x+8*tile.y;
+    float middle=volumeDistance(slice);
+    float4 far=volumeSegment(tex2Dlod(VolumeInput,float4(uv,0,0)),volumeDistance(slice+1)-middle);
+    if(slice==0)return far;
+    float wrap=tile.x==0?1:0;
+    float2 nearUV=uv+float2(wrap-.125,-.125*wrap);
+    float4 near=volumeSegment(tex2Dlod(VolumeInput,float4(nearUV,0,0)),middle-volumeDistance(slice-1));
+    return combineVolumes(near,far);
+}
 float4 VolumePrefix(float2 uv:TEXCOORD0):COLOR0 {
     // Every prefix operand is an atlas texel on the same camera ray.
     float2 tile=floor(uv*8);float slice=tile.x+8*tile.y;
@@ -105,7 +118,7 @@ float4 VolumePrefix(float2 uv:TEXCOORD0):COLOR0 {
     float wrap=tile.x<dx?1:0;
     float2 nearUV=uv+float2(wrap-dx/8,-(dy+wrap)/8);
     float4 near=slice>=stride?tex2Dlod(VolumeInput,float4(nearUV,0,0)):0;
-    return float4(near.rgb+(1-near.a)*far.rgb,near.a+(1-near.a)*far.a);
+    return combineVolumes(near,far);
 }
 float4 VolumeResolve(float2 uv:TEXCOORD0):COLOR0 {
     uv=halfDepthUV(uv);float depth=normalizedDepth(uv);

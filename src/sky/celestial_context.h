@@ -28,7 +28,7 @@ struct Snapshot {
 struct Body {
     float direction[3]={}, tint[3]={}, alpha=0, altitudeVisibility=0;
     float emission=1.1f;
-    float glareTint[3]={},glareGain=1.f;
+    float glareTint[3]={},glareTintMix=0.f,glareGain=1.f;
     float nativeTint[3]={};bool nativeAppearance=false;
     float nativeAngularRadius=0;
     float angularRadius=0; // atan(size/24): native template half-size .5, orbit radius12.

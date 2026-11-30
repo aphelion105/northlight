@@ -140,16 +140,16 @@
         if(volumeFog&&!volumeReuse){
             if(!fogVolume.target(d,fogVolume.raw()))return false;
         }
-        float importedConstants[38][4];
+        float importedBase[38][4];
         if(!volumeReuse&&in.imported.valid){
             if(!volumeFog)foreverFog.createRaymarchVariants(d);
-            NorthlightForever::constants(in.imported,importedConstants,std::clamp(farZ,128.f,4000.f),0.f);
-            if(regionalFog.field())importedConstants[0][3]=NorthlightSpellFog::fieldAt(*regionalFog.field(),context.camera[0],context.camera[1]).ground;
-            if(!quality.godrays)std::fill_n(importedConstants[9],3,0.f);
-            if(!importedNoise)std::fill_n(importedConstants[34],3,0.f);
+            NorthlightForever::constants(in.imported,importedBase,std::clamp(farZ,128.f,4000.f),0.f);
+            if(regionalFog.field())importedBase[0][3]=NorthlightSpellFog::fieldAt(*regionalFog.field(),context.camera[0],context.camera[1]).ground;
+            if(!quality.godrays)std::fill_n(importedBase[9],3,0.f);
+            if(!importedNoise)std::fill_n(importedBase[34],3,0.f);
             if(profileSampled())logf("FOG medium eye=%.4f,%.4f,%.4f ground=%.4f field=%.3f,%.3f density=%.7f,%.7f,%.7f range=%.4f proj=%.7f,%.7f depth=%.7f,%.7f",
-                context.camera[0],context.camera[1],context.camera[2],importedConstants[0][3],c[31][0],c[31][1],
-                importedConstants[0][0],importedConstants[0][1],importedConstants[0][2],importedConstants[1][3],
+                context.camera[0],context.camera[1],context.camera[2],importedBase[0][3],c[31][0],c[31][1],
+                importedBase[0][0],importedBase[0][1],importedBase[0][2],importedBase[1][3],
                 c[1][0],c[1][1],c[1][3],c[2][0]);
         }
         if(!volumeReuse)for(int source=0;source<2;++source){if((!quality.godrays||!sourceActive[source])&&source!=firstSource)continue;
@@ -160,6 +160,8 @@
             const bool floorEligible=!in.imported.valid&&moonFloorSourceCurrent(source,geometryReady,!fogAmbientOnlyCurrent,frameMap);
             bool volumeNoise=false;
             if(in.imported.valid){
+                float importedConstants[38][4];
+                std::memcpy(importedConstants,importedBase,sizeof importedConstants);
                 for(unsigned i=0;i<3;++i)
                     importedConstants[6][i]=NorthlightForever::fogAnisotropy(in.imported.layer[i].p[10],celestial.clockOnly&&source==0);
                 const auto& palette=paletteFrameValid?framePalette:celestialProfiles.fallback;
