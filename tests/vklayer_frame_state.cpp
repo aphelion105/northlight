@@ -13,33 +13,76 @@ static bool close(float a,float b,float e=1e-4f){return std::fabs(a-b)<=e;}
 
 using namespace NorthlightX64World;
 
-// The Vulkan Gx device's destructor as the client has it: mov rbx,rcx; lea rax,[rip+vtable]; mov [rcx],rax;
-// call ...; mov rdi,[rbx+0x5cf8].
-static std::string vulkanDestructor(int32_t displacement){
-    std::string code("\x48\x8b\xd9\x48\x8d\x05",6);
-    code.append(reinterpret_cast<const char*>(&displacement),4);
-    code+=std::string("\x48\x89\x01\xe8\x11\x22\x33\x44",8);
-    code+=std::string("\x48\x8b\xbb\xf8\x5c\x00\x00",7);
-    return code;
+// Check the same resolver used at startup on a client mapped as a read-only
+// resource. Its imports and entry point are never executed.
+static bool checkClient(const char* path){
+    HMODULE module=LoadLibraryExA(path,nullptr,LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if(!module){std::printf("Cannot map client image (%lu)\n",GetLastError());return false;}
+    const auto mapped=reinterpret_cast<uintptr_t>(module)&~uintptr_t(3);
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(mapped);
+    const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(mapped+dos->e_lfanew);
+    const uintptr_t base=nt->OptionalHeader.ImageBase;
+    const ImageRange image{base,nt->OptionalHeader.SizeOfImage};
+    const auto found=inspectImage(base,[&](uintptr_t a,void* out,size_t n){
+        return image.contains(a,n)&&read(mapped+(a-base),out,n);
+    });
+    FreeLibrary(module);
+    const auto& layout=found.world.layout;
+    std::printf("World image: frame=%zx camera field=%zx pose=%zx attachment=%zx view slot=%zx stack=%zx D3D=%zx D3D9Ex=%zx Vulkan=%zx sky=%zx\n",
+        size_t(layout.worldFrame),size_t(layout.cameraField),size_t(layout.cameraPose),size_t(layout.cameraTransform),
+        size_t(layout.viewSlot),size_t(layout.viewStack),size_t(layout.d3dVtable),size_t(layout.d3dExVtable),
+        size_t(layout.vulkanVtable),size_t(layout.sky));
+    return found.world.base&&layout.d3dVtable&&layout.vulkanVtable&&layout.sky;
 }
 
-static void testVulkanDevice(){
-    const uintptr_t text=0x1000;
-    const ImageRange readOnly{0xb00000,0x100000};
-    std::string code(64,'\xcc');
-    const size_t at=code.size();
-    const uintptr_t vtable=0xbaf388;
-    code+=vulkanDestructor(int32_t(vtable-(text+at+3+7)));
-    code+=std::string(32,'\xcc');
-    CHECK(resolveVulkanDevice(code,text,readOnly)==vtable);
-    // Outside .rdata, missing, or found twice: no device.
-    CHECK(resolveVulkanDevice(code,text,ImageRange{0x400000,0x1000})==0);
-    CHECK(resolveVulkanDevice(std::string(256,'\xcc'),text,readOnly)==0);
-    std::string twice=code+code;
-    CHECK(resolveVulkanDevice(twice,text,readOnly)==0);
-    // Another class's destructor (another member offset after the call) is not taken for it.
-    std::string other=code;other[at+20]='\x28';
-    CHECK(resolveVulkanDevice(other,text,readOnly)==0);
+static void testOffsets(){
+    constexpr uintptr_t text=0x1000;
+    const ImageRange data{0x8000,0x1000};
+    std::string code;
+    auto append=[&](const auto& bytes){auto at=code.size();code.append(bytes,sizeof(bytes)-1);return at;};
+    auto set=[&](size_t at,uint32_t word){std::memcpy(code.data()+at,&word,sizeof word);};
+    auto global=[&](size_t at,unsigned disp,unsigned len,uintptr_t target){set(at+disp,uint32_t(target-(text+at+len)));};
+    const auto map=append("\x4c\x8d\x3d????\x41\xb8\xff\xff\xff\x7f\x49\x8b\xcf\x48\x8b\xd3\xe8????");
+    const auto loaded=append("\xc7\x05????\x01\x00\x00\x00\x89\x2d????\xc7\x05????\x01\x00\x00\x00");
+    global(map,3,7,0x8020);global(loaded,2,10,0x8080);
+    const auto pose=append("\x48\x8b\x05????\x48\x8b\x80????\xf2\x0f\x10\x40\x20\xf2\x0f\x11\x01\x8b\x40\x28\x89\x41\x08\xc3");
+    global(pose,3,7,0x8000);set(pose+10,0x6280);
+    for(unsigned n=1;n<=3;++n){
+        const auto axis=append("\x48\x83\xb9????\x00\x48\x8b\xda\xf3\x0f\x10\x41?\xf3\x0f\x10\x49?\xf3\x0f\x10\x51?\xf3\x0f\x11\x44\x24\x20");
+        set(axis+3,0xc8);
+        for(unsigned i=0;i<3;++i)code[axis+15+5*i]=char(0x20+12*n+4*i);
+    }
+    const auto view=append("\x48\x8b\x15????\x8b\x82????\x48\x81\xc2????\x48\xc1\xe0\x06\x48\x03\xd0\xe9????");
+    global(view,3,7,0x8010);set(view+9,0x1000);set(view+16,0x1020);
+    Layout result{};
+    CHECK(resolveLayout(code,text,data,result));
+    CHECK(result.cameraField==0x6280&&result.cameraPose==0x20&&result.cameraTransform==0xc8);
+    CHECK(result.viewSlot==0x1000&&result.viewStack==0x1020&&result.gxDevice==0x8010&&!result.sky);
+    const auto duplicate=code.substr(pose,30);
+    CHECK(!resolveLayout(code+duplicate,text,data,result));
+    CHECK(!resolveLayout(code.substr(0,view+8),text,data,result));
+    set(pose+10,0xfffffff8);
+    CHECK(!resolveLayout(code,text,data,result));
+}
+
+static void testTypes(){
+    constexpr uintptr_t base=0x140000000,roRva=0x1000,dataRva=0x3000;
+    const ImageRange text{0x8000,0x100};
+    std::string ro(256,0),names(64,0);
+    const uint32_t locator[]={1,0,0,dataRva,roRva+32,roRva};
+    std::memcpy(ro.data(),locator,sizeof locator);
+    const uint64_t table[]={base+roRva,base+text.rva};
+    std::memcpy(ro.data()+96,table,sizeof table);
+    std::memcpy(names.data()+16,".?AVCGxDeviceVulkan@@",sizeof(".?AVCGxDeviceVulkan@@"));
+    auto identify=[&]{Layout layout{};resolveTypes(ro,roRva,names,dataRva,base,text,layout);return layout.vulkanVtable;};
+    CHECK(identify()==roRva+104);
+    std::memcpy(ro.data()+128,table,sizeof table);
+    CHECK(identify()==0); // Multiple primary vtables.
+    ro.resize(128);
+    ro[4]=8;
+    CHECK(identify()==0); // Secondary base subobject.
+    ro[4]=0;names[16]='!';
+    CHECK(identify()==0);
 }
 
 // A fake client: a few objects at fixed addresses.
@@ -67,6 +110,8 @@ static WorldImage image(){
     WorldImage w;w.base=Base;
     w.layout.worldFrame=0x1000;w.layout.mapName=0x2000;w.layout.mapLoaded=0x3000;w.layout.gxDevice=0x4000;w.layout.sky=0x5000;
     w.layout.worldFrameVtable=0xa00000;w.layout.cameraVtable=0xa10000;w.layout.d3dVtable=0xb243e8;
+    w.layout.cameraField=0x6280;w.layout.cameraPose=0x20;w.layout.cameraTransform=0xc8;
+    w.layout.viewSlot=0x1000;w.layout.viewStack=0x1020;
     return w;
 }
 
@@ -78,20 +123,20 @@ static Memory client(uintptr_t deviceVtable,uint64_t transform=0){
     m.put(Base+w.layout.mapLoaded,uint32_t(1));
     m.put(Base+w.layout.worldFrame,uint64_t(Frame));
     m.put(Frame,uint64_t(Base+w.layout.worldFrameVtable));
-    m.put(Frame+CameraField,uint64_t(Cam));
+    m.put(Frame+w.layout.cameraField,uint64_t(Cam));
     m.put(Cam,uint64_t(Base+w.layout.cameraVtable));
     const float pose[12]={100,200,30, 1,0,0, 0,1,0, 0,0,1};
-    m.put(Cam+CameraPose,pose);
-    m.put(Cam+CameraTransform,transform);
+    m.put(Cam+w.layout.cameraPose,pose);
+    m.put(Cam+w.layout.cameraTransform,transform);
     char map[64]="Azeroth";
     m.put(Base+w.layout.mapName,map);
     m.put(Base+w.layout.gxDevice,uint64_t(Device));
     m.put(Device,deviceVtable);
-    m.put(Device+ViewSlot,uint32_t(1));
+    m.put(Device+w.layout.viewSlot,uint32_t(1));
     float stack[4][16]={};
     const float view[16]={0,0,1,0, -1,0,0,0, 0,1,0,0, 0,0,0,1};   // rows: x -> z forward, y -> -x, z -> y up
     std::memcpy(stack[1],view,sizeof view);
-    m.put(Device+ViewStack,stack);
+    m.put(Device+w.layout.viewStack,stack);
     unsigned char sky[SkySize]={};
     const float day=.5f,skyCamera[3]={100,200,30},direction[3]={0,0,-1};
     const uint32_t direct=0x00ff8040,ambient=0x00204060;
@@ -159,8 +204,9 @@ static void testFrameState(){
     CHECK(nlvk::readWorld(live)==nlvk::WorldRead::NoClient);
 }
 
-int main(){
-    testVulkanDevice();
+int main(int argc,char** argv){
+    for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
+    testTypes();testOffsets();
     testFrameState();
     if(failures){std::printf("%d check(s) failed\n",failures);return 1;}
     std::printf("vklayer frame state: all checks passed\n");

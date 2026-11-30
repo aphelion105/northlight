@@ -31,44 +31,53 @@ template<class Proofs> bool verifyCode(uintptr_t base,const Proofs& proofs){
 }
 
 struct WorldImage {uintptr_t base=0;Layout layout{};};
-// The image sections, kept for other signature readers of the verified client. vulkanDeviceVtable is the
-// Vulkan Gx device's vtable (absolute), or 0 when its constructor was not found; it never gates the image.
+// Other readers reuse the verified sections. A missing Vulkan type leaves its absolute vtable zero.
 struct VerifiedImage {WorldImage world{};ImageRange text{},data{},readOnly{};uintptr_t vulkanDeviceVtable=0;};
 
-inline const VerifiedImage& verifiedImage(){
-    static const VerifiedImage verified=[]()->VerifiedImage{
-        const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-        IMAGE_DOS_HEADER dos{};
-        IMAGE_NT_HEADERS64 nt{};
-        if(!read(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<0||
-           dos.e_lfanew>0x1000||!read(base+dos.e_lfanew,nt)||nt.Signature!=IMAGE_NT_SIGNATURE||
-           nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||nt.OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC||
-           nt.FileHeader.SizeOfOptionalHeader!=sizeof(IMAGE_OPTIONAL_HEADER64))return {};
-        const uintptr_t sectionTable=dos.e_lfanew+sizeof nt;
-        const auto imageSize=nt.OptionalHeader.SizeOfImage;
-        const auto tableSize=uintptr_t(nt.FileHeader.NumberOfSections)*sizeof(IMAGE_SECTION_HEADER);
-        if(imageSize>UINTPTR_MAX-base||nt.OptionalHeader.SizeOfHeaders>imageSize||
-           !ImageRange{0,nt.OptionalHeader.SizeOfHeaders}.contains(sectionTable,tableSize))return {};
-        ImageRange text{},data{},readOnly{};
-        for(unsigned i=0;i<nt.FileHeader.NumberOfSections;++i){
-            IMAGE_SECTION_HEADER section{};
-            if(!read(base+sectionTable+i*sizeof section,section))return {};
-            const auto flags=section.Characteristics;
-            const ImageRange range{section.VirtualAddress,section.Misc.VirtualSize};
-            if(!range.size||range.rva<nt.OptionalHeader.SizeOfHeaders||
-               !ImageRange{0,imageSize}.contains(range.rva,range.size))continue;
-            if(!std::memcmp(section.Name,".text\0\0",8)&&(flags&IMAGE_SCN_MEM_EXECUTE))text=range;
-            if(!std::memcmp(section.Name,".data\0\0",8)&&(flags&IMAGE_SCN_MEM_WRITE))data=range;
-            if(!std::memcmp(section.Name,".rdata\0",8)&&(flags&IMAGE_SCN_MEM_READ)&&!(flags&IMAGE_SCN_MEM_WRITE))readOnly=range;
+template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
+    const auto object=[&](uintptr_t address,auto& value){return get(address,&value,sizeof value);};
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS64 nt{};
+    if(!object(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<0||
+       dos.e_lfanew>0x1000||!object(base+dos.e_lfanew,nt)||nt.Signature!=IMAGE_NT_SIGNATURE||
+       nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||nt.OptionalHeader.Magic!=IMAGE_NT_OPTIONAL_HDR64_MAGIC||
+       nt.FileHeader.SizeOfOptionalHeader!=sizeof(IMAGE_OPTIONAL_HEADER64))return {};
+    const uintptr_t sectionTable=dos.e_lfanew+sizeof nt;
+    const auto imageSize=nt.OptionalHeader.SizeOfImage;
+    const auto tableSize=uintptr_t(nt.FileHeader.NumberOfSections)*sizeof(IMAGE_SECTION_HEADER);
+    if(imageSize>UINTPTR_MAX-base||nt.OptionalHeader.SizeOfHeaders>imageSize||
+       !ImageRange{0,nt.OptionalHeader.SizeOfHeaders}.contains(sectionTable,tableSize))return {};
+    ImageRange text{},data{},readOnly{};
+    size_t initializedSize=0;
+    for(unsigned i=0;i<nt.FileHeader.NumberOfSections;++i){
+        IMAGE_SECTION_HEADER section{};
+        if(!object(base+sectionTable+i*sizeof section,section))return {};
+        const auto flags=section.Characteristics;
+        const ImageRange range{section.VirtualAddress,section.Misc.VirtualSize};
+        if(!range.size||range.rva<nt.OptionalHeader.SizeOfHeaders||
+           !ImageRange{0,imageSize}.contains(range.rva,range.size))continue;
+        if(!std::memcmp(section.Name,".text\0\0",8)&&(flags&IMAGE_SCN_MEM_EXECUTE))text=range;
+        if(!std::memcmp(section.Name,".data\0\0",8)&&(flags&IMAGE_SCN_MEM_WRITE)){
+            data=range;
+            initializedSize=std::min<size_t>(range.size,section.SizeOfRawData);
         }
-        if(!text.size||!data.size||!readOnly.size)return {};
-        std::unique_ptr<char[]> code(new(std::nothrow) char[text.size]);
-        Layout layout{};
-        if(!code||!read(base+text.rva,code.get(),text.size)||
-           !resolveLayout({code.get(),text.size},text.rva,data,readOnly,layout))return {};
-        const uintptr_t vulkan=resolveVulkanDevice({code.get(),text.size},text.rva,readOnly);
-        return {{base,layout},text,data,readOnly,vulkan?base+vulkan:0};
-    }();
+        if(!std::memcmp(section.Name,".rdata\0",8)&&(flags&IMAGE_SCN_MEM_READ)&&!(flags&IMAGE_SCN_MEM_WRITE))readOnly=range;
+    }
+    if(!text.size||!data.size||!readOnly.size)return {};
+    std::unique_ptr<char[]> code(new(std::nothrow) char[text.size]);
+    Layout layout{};
+    if(!code||!get(base+text.rva,code.get(),text.size)||
+       !resolveLayout({code.get(),text.size},text.rva,data,layout))return {};
+    code.reset();
+    std::unique_ptr<char[]> ro(new(std::nothrow) char[readOnly.size]),names(new(std::nothrow) char[initializedSize]);
+    if(!ro||!names||!get(base+readOnly.rva,ro.get(),readOnly.size)||!get(base+data.rva,names.get(),initializedSize))return {};
+    resolveTypes({ro.get(),readOnly.size},readOnly.rva,{names.get(),initializedSize},data.rva,base,text,layout);
+    if(!layout.worldFrameVtable||!layout.cameraVtable)return {};
+    return {{base,layout},text,data,readOnly,layout.vulkanVtable?base+layout.vulkanVtable:0};
+}
+inline const VerifiedImage& verifiedImage(){
+    static const auto verified=inspectImage(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)),
+        static_cast<bool(*)(uintptr_t,void*,size_t)>(read));
     return verified;
 }
 inline const WorldImage& worldImage(){return verifiedImage().world;}
@@ -102,35 +111,35 @@ template<class Reader> bool readSceneWith(Reader&& get,const WorldImage& image,S
     uint32_t loaded=0;
     uintptr_t frame=0,frameType=0,cam=0,camType=0,transform=0,after=0;
     if(!at(base+layout.mapLoaded,loaded)||loaded!=1||!at(base+layout.worldFrame,frame)||
-       frame<0x10000||frame>UINTPTR_MAX-CameraField-sizeof(cam)||
+       frame<0x10000||frame>UINTPTR_MAX-layout.cameraField-sizeof(cam)||
        !at(frame,frameType)||frameType!=base+layout.worldFrameVtable||
-       !at(frame+CameraField,cam)||cam<0x10000||cam>UINTPTR_MAX-CameraTransform-sizeof(transform)||
+       !at(frame+layout.cameraField,cam)||cam<0x10000||cam>UINTPTR_MAX-layout.cameraTransform-sizeof(transform)||
        !at(cam,camType)||camType!=base+layout.cameraVtable||
-       !at(cam+CameraPose,next.pose)||!at(cam+CameraTransform,transform)||
+       !at(cam+layout.cameraPose,next.pose)||!at(cam+layout.cameraTransform,transform)||
        !at(base+layout.mapName,next.map)||!at(base+layout.worldFrame,after)||after!=frame||
-       !at(frame+CameraField,after)||after!=cam||!at(base+layout.mapLoaded,loaded)||loaded!=1)return false;
+       !at(frame+layout.cameraField,after)||after!=cam||!at(base+layout.mapLoaded,loaded)||loaded!=1)return false;
     next.transformed=transform!=0;
     out=next;return true;
 }
 
 // The matrix on top of the Gx device's view stack. deviceVtable is the absolute vtable the device must have
 // (layout.d3dVtable for the D3D9 device, VerifiedImage::vulkanDeviceVtable for the Vulkan one).
-template<class Reader> bool readViewWith(Reader&& get,const WorldImage& image,uintptr_t deviceVtable,float (&rotation)[16]){
+template<class Reader> bool readViewWith(Reader&& get,const WorldImage& image,uintptr_t deviceVtable,float (&rotation)[16],uintptr_t alternateVtable=0){
     const auto& [base,layout]=image;
-    if(!base||!deviceVtable)return false;
+    if(!base||(!deviceVtable&&!alternateVtable))return false;
     const auto at=[&](uintptr_t address,auto& value){return get(address,static_cast<void*>(&value),sizeof value);};
     uintptr_t device=0,type=0,after=0;
     uint32_t slot=0,slotAfter=0;
-    return at(base+layout.gxDevice,device)&&device>=0x10000&&device<=UINTPTR_MAX-ViewStack-4*sizeof(rotation)&&
-        at(device,type)&&type==deviceVtable&&at(device+ViewSlot,slot)&&slot<4&&
-        get(device+ViewStack+sizeof(rotation)*slot,static_cast<void*>(rotation),sizeof rotation)&&
-        at(base+layout.gxDevice,after)&&after==device&&at(device+ViewSlot,slotAfter)&&slotAfter==slot;
+    return at(base+layout.gxDevice,device)&&device>=0x10000&&device<=UINTPTR_MAX-layout.viewStack-4*sizeof(rotation)&&
+        at(device,type)&&type&&(type==deviceVtable||type==alternateVtable)&&at(device+layout.viewSlot,slot)&&slot<4&&
+        get(device+layout.viewStack+sizeof(rotation)*slot,static_cast<void*>(rotation),sizeof rotation)&&
+        at(base+layout.gxDevice,after)&&after==device&&at(device+layout.viewSlot,slotAfter)&&slotAfter==slot;
 }
 
 template<class Reader> bool readSkyWith(Reader&& get,const WorldImage& image,unsigned char (&sky)[SkySize]){
     const auto& [base,layout]=image;
     unsigned char after[SkySize];
-    return base&&get(base+layout.sky,static_cast<void*>(sky),sizeof sky)&&
+    return base&&layout.sky&&get(base+layout.sky,static_cast<void*>(sky),sizeof sky)&&
         get(base+layout.sky,static_cast<void*>(after),sizeof after)&&!std::memcmp(sky,after,sizeof sky);
 }
 } // namespace NorthlightX64World

@@ -471,11 +471,13 @@ it read their camera, projection and fog from there.
   the layer calls them with plain `ReadProcessMemory` reads.
   `world_camera_decode.h` (the camera maths) and `sky_lighting_decode.h` (the
   sky block's light) are shared the same way.
-- **Device.** The view stack belongs to the Gx device. With `-vulkan` that is
-  `CGxDeviceVulkan`, vtable RVA `0xbaf388` in the 26 November build, found by
-  `resolveVulkanDevice` from its destructor. (`0xb22188`, whose constructor
-  looks like the D3D device's, is another class.) Its slot 0 holds the world
-  rotation when the world pass ends.
+- **Device and camera.** At first use the shared x64 reader identifies the
+  world frame, camera and graphics devices by their MSVC runtime type names.
+  Camera accessors supply the object-field displacements. The Gx matrix copy
+  supplies the device pointer, stack index field and matrix array. Each frame
+  checks the active object's type and rereads the camera pointer and view slot.
+  Sky lighting has its own signature checks. A client with a different compiler
+  or a new accessor implementation can require another recognized instruction sequence.
 - **View.** `decode` builds the view from the stack and the camera position,
   the same as the proxy. When the stack's top is not the world view the layer
   builds it from the camera's basis instead (`camera basis` in the log).

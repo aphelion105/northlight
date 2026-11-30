@@ -5323,6 +5323,10 @@ public:
             try{
                 auto* device=new Device(*out,this,presentation,directDepth);
                 *out=device;
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                const auto& cameraLayout=NorthlightX64World::worldImage().layout;
+                logf("X64 camera layout %s",cameraLayout.d3dVtable||cameraLayout.d3dExVtable?"resolved":"unavailable");
+#endif
                 hr=device->warmPointPipelinesAtDeviceInit();
                 if(SUCCEEDED(hr))hr=device->initHdrTargets();
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)

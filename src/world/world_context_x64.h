@@ -49,7 +49,9 @@ inline bool readView(float (&rotation)[16]){
     return true;
 #else
     const auto& image=worldImage();
-    return readViewWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(readFrame),image,image.base+image.layout.d3dVtable,rotation);
+    const auto& layout=image.layout;
+    return readViewWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(readFrame),image,
+        layout.d3dVtable?image.base+layout.d3dVtable:0,rotation,layout.d3dExVtable?image.base+layout.d3dExVtable:0);
 #endif
 }
 

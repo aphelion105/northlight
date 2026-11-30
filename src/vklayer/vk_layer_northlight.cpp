@@ -398,6 +398,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     auto create=reinterpret_cast<PFN_vkCreateDevice>(nextI(inst->handle,"vkCreateDevice"));
     const VkResult r=create(physical,info,alloc,out);
     if(r!=VK_SUCCESS)return r;
+    logf("X64 camera layout %s",NorthlightX64World::verifiedImage().vulkanDeviceVtable?"resolved":"unavailable");
     auto* dev=new Device;
     dev->handle=*out;dev->gdpa=nextD;
 #define NL_LOAD(name) dev->name=reinterpret_cast<PFN_vk##name>(nextD(*out,"vk" #name));
@@ -904,7 +905,8 @@ void logViewDiagnostics(){
     Scene scene;
     const bool sceneOk=readSceneWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(read),image.world,scene);
     if(sceneOk)std::memcpy(pose,scene.pose,sizeof pose);
-    const bool ok=read(base+layout.gxDevice,device)&&read(device,type)&&read(device+ViewSlot,slot)&&read(device+ViewStack,stack);
+    const bool ok=base&&read(base+layout.gxDevice,device)&&read(device,type)&&type==image.vulkanDeviceVtable&&
+        read(device+layout.viewSlot,slot)&&read(device+layout.viewStack,stack);
     logf("FRAMESTATE view diagnostics: read=%d device=%llx vtable rva=%llx (vulkan %llx, d3d %llx) slot=%u scene=%d",int(ok),
          (unsigned long long)device,(unsigned long long)(type-base),(unsigned long long)(image.vulkanDeviceVtable?image.vulkanDeviceVtable-base:0),
          (unsigned long long)layout.d3dVtable,slot,int(sceneOk));
