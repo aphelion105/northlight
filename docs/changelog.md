@@ -9,6 +9,15 @@
   the active camera and graphics device by runtime type. This restores camera
   discovery on the November 30 client and supports builds with different
   camera-field locations. Unrecognized sky lighting no longer disables the camera.
+- Map discovery follows the client's WDT filename format string to the map name.
+  Camera and view-stack signatures follow the movement of values through x64
+  instructions. They support different registers, reordered basis loads, and
+  scalar, vector or integer copies of the camera position. Conflicting layouts
+  leave camera-dependent effects disabled.
+- The resolver passed offline checks on three x64 executables. On the November 30
+  client, D3D9 and native Vulkan both found the world camera during a Dalaran
+  camera turn. With Vulkan WSI, the same scene showed distorted geometry with
+  the layer enabled and disabled. D3D9 rendered it correctly.
 - To check an x64 executable offline, run
   `python tests/test_vklayer_frame_state.py <path-to-WowClient64.exe>`.
 
