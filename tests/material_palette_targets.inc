@@ -63,7 +63,8 @@
         std::shared_ptr<const NorthlightDrawSnapshot::Mesh> gameMesh;
         assert(b.deferredSnapshots.read(&d,decl.p,sourceDraw,local,nullptr,false,&gameMesh)&&gameMesh&&gameMesh->sourceIdentity);
 
-        const auto render=[&](bool palette,bool fault,unsigned changedRegister,bool readsLighting=false,bool fog=false,bool nativeSource=false,bool guardedSource=false){
+        const auto render=[&](bool palette,bool fault,unsigned changedRegister,bool readsLighting=false,bool fog=false,
+                              bool nativeSource=false,bool guardedSource=false,bool varyFixedLighting=true){
             b.materialPalette.unavailable=!palette;d.indexed=d.instanceFailures=0;d.failInstanceBind=fault;
             for(unsigned i=0;i<3;++i){
                 auto p=std::make_unique<NorthlightAutoBump::Deferred>();
@@ -82,7 +83,7 @@
                 // c0 is a shader literal. c3 and c255 are unread.
                 for(unsigned reg:{0,3,255})p->vertexConstants[4*reg]=float(i+10);
                 // These rows feed COLOR1, which the unlit PS declares but never reads.
-                p->vertexConstants[4*13]=float(i)*.2f;
+                p->vertexConstants[4*13]=varyFixedLighting?float(i)*.2f:0.f;
                 p->vertexConstants[4*239]=float(i)*.1f;
                 if(i==2)p->vertexConstants[4*changedRegister]=.2f;
                 p->vertexConstants[4*(31+3*5)]=.23f*float(int(i)-1);
@@ -118,6 +119,17 @@
         const auto litReference=render(false,false,3,true);
         const auto litCandidate=render(true,false,3,true);
         assert(d.indexed==3&&litCandidate.second==0&&litCandidate.first==litReference.first);
+        if(const char* lift=std::getenv("NORTHLIGHT_MATERIAL_INSTANCE_ROWS");lift&&std::strcmp(lift,"1")==0){
+            for(bool nativeSource:{false,true}){
+                const auto scalar=render(false,false,3,true,false,nativeSource,false,false);
+                assert(d.indexed==3&&scalar.first!=litReference.first);
+                const auto instanced=render(true,false,3,true,false,nativeSource,false,false);
+                assert(d.indexed==1&&instanced.second==2&&instanced.first==scalar.first);
+                const auto fallback=render(true,true,3,true,false,nativeSource,false,false);
+                assert(d.indexed==3&&d.instanceFailures==1&&fallback.second==0&&fallback.first==scalar.first);
+            }
+            std::puts("MATERIAL_INSTANCE_ROWS_GPU_PASS resident=3->1 nativeSource=3->1 matchingPixels=1 bindFallback=1");
+        }
         const auto fogReference=render(false,false,3,false,true);
         const auto fogCandidate=render(true,false,3,false,true);
         assert(d.indexed==3&&fogCandidate.second==0&&fogCandidate.first==fogReference.first);

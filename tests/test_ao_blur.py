@@ -560,14 +560,14 @@ def audit_wiring():
     composite, world_call = text.index('auto legacyComposite', call), text.index('world->render(', call)
     assert call < composite < world_call
     assert 'ext->SetTexture(2,ao); ext->SetPixelShader(compositePS)' in text[composite:world_call]
-    assert 'fold?scene:nullptr,fold&&!neutralAOPending?ao:nullptr,frame,' in text[world_call:], 'the world fold reads the blurred ao'
+    assert 'fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,' in text[world_call:], 'the world fold reads the blurred ao'
     fallback = text[text.index('if(fold&&!world->composited){', world_call):]
     assert re.search(r'effectState\(\);\s*if\(neutralAOPending&&!clearNeutralAO\(\)\)return;\s*bindEffects\(ao\);if\(!legacyComposite\(\)\)return;',fallback), 'fold fallback binds ao'
     assert 'aoRaw' not in fn[seq[-1]:]
     for fmt in (r'!ao && error\(ext->CreateTexture\(w/2, h/2, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F, D3DPOOL_DEFAULT, &ao,',
                 r'!aoRaw && error\(ext->CreateTexture\(w/2, h/2, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A16B16G16R16F, D3DPOOL_DEFAULT, &aoRaw,'):
         assert re.search(fmt, text), fmt
-    assert re.search(r'drop\(sceneSurface\); drop\(aoSurface\); drop\(aoRawSurface\); drop\(scene\); drop\(depthTex\); drop\(ao\); drop\(aoRaw\);', text), 'releaseResources'
+    assert re.search(r'sceneSurface\.reset\(\); drop\(aoSurface\); drop\(aoRawSurface\); scene\.reset\(\); drop\(depthTex\); drop\(ao\); drop\(aoRaw\);', text), 'releaseResources'
     assert re.search(r'drop\(aoSurface\); drop\(ao\); drop\(aoRawSurface\); drop\(aoRaw\); drop\(depthTex\);', text), 'resize path'
     assert 'drop(aoBlurPS)' in text and 'CreatePixelShader(kAoBlurShader, &aoBlurPS)' in text
     assert 'if(!aoBlurNoWaterPS&&!aoBlurNoWaterRefused&&FAILED(ext->CreatePixelShader(kAoBlurNoWaterShader,&aoBlurNoWaterPS))){drop(aoBlurNoWaterPS);aoBlurNoWaterRefused=true;}' in text

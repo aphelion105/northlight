@@ -118,14 +118,25 @@
                     // Both packets must have captured the whole compared range;
                     // a shader switch may expose previously uninitialized lanes.
                     auto dirty=NorthlightReplayConstants::DirtySpan{p->vertex->first,p->vertex->count};
-                    if(retainReplayState&&!instances.instances)dirty=vertexBank.update(p->constants,{dirty.first,dirty.count});
-                    else if(previous&&!previousBatch.instances&&previous->vertex->first<=dirty.first&&previous->vertex->first+previous->vertex->count>=dirty.first+dirty.count){
-                        const auto relative=previous->constants==p->constants?NorthlightReplayConstants::DirtySpan{}:NorthlightReplayConstants::Detail::knownFloatSpan(previous->constants+dirty.first*4,p->constants+dirty.first*4,dirty.count);
-                        dirty.first+=relative.first;dirty.count=relative.count;
-                    }
                     if(!instances.instances&&dirty.count){
-                        ok=SUCCEEDED(d->SetVertexShaderConstantF(dirty.first,p->constants+dirty.first*4,dirty.count))&&ok;
-                        if(profileCapture){++replayWork.vertexWrites;replayWork.vertexRows+=dirty.count;}
+                        const bool previousCovers=previous&&!previousBatch.instances&&previous->vertex->first<=dirty.first&&
+                            previous->vertex->first+previous->vertex->count>=dirty.first+dirty.count;
+                        // The previous plain draw already bound this immutable
+                        // range and the retained bank still describes it.
+                        if(previousCovers&&previous->constants==p->constants){
+                            dirty.count=0;
+                            if(profileCapture&&retainReplayState)++replayWork.vertexBankReuses;
+                        }
+                        else if(retainReplayState)dirty=vertexBank.update(p->constants,{dirty.first,dirty.count});
+                        else if(previousCovers){
+                            const auto relative=NorthlightReplayConstants::Detail::knownFloatSpan(
+                                previous->constants+dirty.first*4,p->constants+dirty.first*4,dirty.count);
+                            dirty.first+=relative.first;dirty.count=relative.count;
+                        }
+                        if(dirty.count){
+                            ok=SUCCEEDED(d->SetVertexShaderConstantF(dirty.first,p->constants+dirty.first*4,dirty.count))&&ok;
+                            if(profileCapture){++replayWork.vertexWrites;replayWork.vertexRows+=dirty.count;}
+                        }
                     }
                     const auto* ps=p->pixel;
                     const bool boundedPixel=retainReplayState&&ps->first<=224&&ps->count<=224-ps->first;

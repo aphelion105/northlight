@@ -18,7 +18,7 @@ struct Status{
     enum class State{Idle,Busy,Saved,Error} state=State::Idle;
     std::string message;        // human readable, English
     uint64_t serial=0;          // increments on every completed job (snapshot, preview, commit)
-    bool restartRequired=false; // a saved "R" field differs from what the running renderer uses
+    bool restartRequired=false; // a saved restart-only field differs from what the running renderer uses
 };
 struct HdrStatus{bool active=false;unsigned code=0;std::string reason,display,profile,peakSource;float detectedPeak=0,effectivePeak=1000,paperWhite=203,uiWhite=160;std::uint64_t payloadBytes=0;};
 class Service {
@@ -37,12 +37,12 @@ class Service {
     std::optional<Commit> commitJob;std::optional<PresetSave> presetSaveJob;std::optional<PresetDelete> presetDeleteJob;
     std::optional<Preview> previewJob; // latest wins; a commit is never replaced
     std::string hdrProfile;std::optional<std::string> profileJob;
-    Documents initial;std::string initialRevision;          // creation-time state of the running renderer ("R" fields compare against it)
+    Documents initial;std::string initialRevision;          // creation-time state of the running renderer (restart-only fields compare against it)
     std::string activeRevision;std::shared_ptr<const Config> active;std::shared_ptr<const Update> update;
     std::shared_ptr<const Snapshot> latest;Status last;bool previewing=false,committing=false,restart=false;uint64_t previewSeq=0;
     std::thread worker;
     struct Loaded{Images images;Documents docs;std::string revision,problem,profile;Config runtime;std::vector<Field> fields;NorthlightAppearancePresets::Catalog presets;};
-    static bool restartNeeded(const std::vector<Field>& fields){for(const auto& f:fields)if(f.available&&f.apply=="R"&&f.saved!=f.active)return true;return false;}
+    static bool restartNeeded(const std::vector<Field>& fields){for(const auto& f:fields)if(f.available&&f.apply==ApplyMode::Restart&&f.saved!=f.active)return true;return false;}
     std::string backends()const{
         std::string out="native";for(auto name:{"dxvk","dxvk2","legacy"}){std::error_code ec;const auto file=directory/"renderer-backends"/name/(std::string(name)+"_d3d9.dll");if(std::filesystem::is_regular_file(file,ec))out+=","+std::string(name);}return out;
     }
@@ -65,11 +65,11 @@ class Service {
         std::string out;for(const auto& c:changes){
             if(c.id.find_first_of("\r\n")!=c.id.npos||c.value.find_first_of("\r\n")!=c.value.npos)throw std::runtime_error("Invalid settings change");out+=c.id+"\t"+c.value+"\n";}return out;
     }
-    // Live part of a parsed config on top of what the renderer runs: "R" keys keep their running values.
+    // Live part of a parsed config on top of what the renderer runs: Restart-only keys keep their running values.
     static std::shared_ptr<Config> effective(const Config& runtime,const Config& config){
         auto out=std::make_shared<Config>(runtime);out->quality=liveQualityUpdate(runtime.quality,config.quality);out->celestial=config.celestial;
         out->hdr=config.hdr;out->nativeLightLimits=config.nativeLightLimits;
-        out->extendedDrawDistance=config.extendedDrawDistance;out->tideglassDaylight=config.tideglassDaylight;return out;
+        out->drawDistanceYards=config.drawDistanceYards;out->tideglassDaylight=config.tideglassDaylight;return out;
     }
     // Caller holds no lock. Publishes the update the renderer applies at its next frame boundary.
     void publish(Config config,std::string revision,std::shared_ptr<const Config> runtime,bool preview){
@@ -103,7 +103,7 @@ class Service {
         std::vector<Change> live;
         for(const auto& change:job.draft){
             const auto field=std::find_if(fields.begin(),fields.end(),[&](const Field& candidate){return candidate.id()==change.id;});
-            if(field!=fields.end()&&field->apply=="F"&&field->available)live.push_back(change);
+            if(field!=fields.end()&&field->apply==ApplyMode::FrameBoundary&&field->available)live.push_back(change);
         }
         auto next=applyChanges(l.docs,fields,text(live));
         auto config=configOf(next,legacy,true,l.profile,directory);auto runtime=effective(l.runtime,config);
@@ -226,7 +226,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex);
         return active->hdr;
     }
-    bool extendedDrawDistance()const{std::lock_guard<std::mutex> lock(mutex);return active->extendedDrawDistance;}
+    unsigned drawDistanceYards()const{std::lock_guard<std::mutex> lock(mutex);return active->drawDistanceYards;}
     bool tideglassDaylight()const{std::lock_guard<std::mutex> lock(mutex);return active->tideglassDaylight;}
     std::string revision()const{std::lock_guard<std::mutex> lock(mutex);return activeRevision;}
     // false while any job is queued or running; the overlay retries next frame.

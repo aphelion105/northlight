@@ -148,6 +148,7 @@ public:
     std::function<void()> threadStart;                  // runs on the replay thread before the first command (owner handoff)
     std::function<void(const char*)> log;               // diagnostics line sink; may be empty
     std::function<void(bool,bool,bool)> indexedPair;     // native submit scope, mixed constants, or ordered index ranges
+    const bool* indexedPairAllowed=nullptr;              // latched by the device on this replay thread
     std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
     bool indexedRanges=false;
     bool (*diagnostics)()=nullptr;                      // Diagnostics on: per-call timers and the sync-only audit (asked per frame)
@@ -896,7 +897,8 @@ private:
             const unsigned id=h->id;bool stateOnly=false;
             if(particlePair&&!indexedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive)
                 particleTail=openParticlePair(h);
-            if(indexedPair&&!indexedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive){
+            if(indexedPair&&!indexedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive&&
+               (!indexedPairAllowed||*indexedPairAllowed)){
                 const auto& draw=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(h+1);
                 if(draw.arg0==D3DPT_TRIANGLELIST){
                     const auto* tail=h;

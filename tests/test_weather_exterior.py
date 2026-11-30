@@ -84,8 +84,10 @@ struct Host {
     struct Mask {bool armed()const{return false;}bool hasMarks()const{return false;}} nameMask;
     struct Profile {void mark(const char*){}} profiler;Profile* gpuProfile=&profiler;
     ExtensionDevice device;ExtensionDevice* ext=&device;int stateBlocks=0;
-    Texture texture;Texture *depthTex=&texture,*scene=&texture;
-    IDirect3DSurface9 image;IDirect3DSurface9 *worldDepth=&image,*sceneSurface=&image,*hdrPresentBack=&image;
+    Texture texture;Texture* depthTex=&texture;
+    IDirect3DSurface9 image;IDirect3DSurface9 *worldDepth=&image,*hdrPresentBack=&image;
+    std::shared_ptr<Texture> scene{std::shared_ptr<Texture>{},&texture};
+    std::shared_ptr<IDirect3DSurface9> sceneSurface{std::shared_ptr<IDirect3DSurface9>{},&image};
     struct Hdr {Texture t;IDirect3DSurface9 s;Texture* texture(){return &t;}IDirect3DSurface9* surface(){return &s;}} hdrFrame;
     struct Parity {
         std::string path="fixture";bool enabled=false;

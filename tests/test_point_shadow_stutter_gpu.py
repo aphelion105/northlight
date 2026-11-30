@@ -88,6 +88,8 @@ for i,backend in enumerate(backends):
   assert text.count('POINT_MERGED_SKIN_GPU_PASS ')==2 or a.benchmark_preparation_from
  assert text.count('POINT_DIRECT_GPU_PASS ')==10
  assert 'POINT_RECYCLE_GPU_PASS ' in text
+ if not a.reference_point_from:
+  assert 'POINT_EXTRA_OPERATIONS_GPU_PASS' in text
  material_bounds=[]
  if '-DNORTHLIGHT_POINT_MATERIAL_BOUNDS_TEST=1' in reference:
   assert 'POINT_SHADING_ONLY_PASS ' in text and 'POINT_MATERIAL_BOUNDS_PASS ' in text

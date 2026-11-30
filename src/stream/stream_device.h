@@ -100,6 +100,7 @@ public:
         std::function<void()> threadStart;                              // runs on the replay thread first (owner handoff)
         std::function<void(const char*)> log;
         std::function<void(bool,bool,bool)> indexedPair;
+        const bool* indexedPairAllowed=nullptr;
         std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
         bool indexedRanges=false;
         void (*queryCaller)(std::uint64_t,void*,void*)=nullptr;
@@ -846,6 +847,7 @@ private:
         core.queryThreadLog=opt.log;
         restoreOwner=opt.threadStart;replayer.frameSkip=opt.frameSkip!=0;replayer.threadStart=std::move(opt.threadStart);replayer.log=opt.log;replayer.diagnostics=opt.diagnostics;replayer.idleProfiling=opt.idleProfiling;filter=opt.filterRedundant;
         replayer.indexedPair=std::move(opt.indexedPair);
+        replayer.indexedPairAllowed=opt.indexedPairAllowed;
         replayer.particlePair=std::move(opt.particlePair);
         replayer.indexedRanges=opt.indexedRanges;
         if(kDirectReplay&&opt.directReplay&&opt.extension&&opt.rawOf){core.ext=opt.extension;auto f=opt.rawOf;core.reg.rawOf=[f](IUnknown* e,Kind k){return f(e,unsigned(k));};}

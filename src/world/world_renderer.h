@@ -138,6 +138,7 @@
 #include "forever_atmosphere.h"
 #include "expansion_atmosphere.h"
 #include "fog_clouds.h"
+#include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
 #include "sun_hue.h"
@@ -558,24 +559,12 @@ private:
     }
     uint64_t liveChunkHash()const{uint64_t h=1469598103934665603ull;for(const auto& c:liveTerrainChunks){h^=uint64_t(uint32_t(c.first))*0x9E3779B97F4A7C15ull+uint64_t(uint32_t(c.second));h*=1099511628211ull;}return h;}
     NorthlightWorldForeverFogShaders foreverFog;
-    // 0.3.199 (fog clouds): the moving fog banks' own half-resolution pass (FogClouds), its noise volume and the wind clock. The volume's bytes are
-    // generated once per process on a worker thread (first active frame, never DllMain) and shared by every device; the holder is leaked on
-    // purpose and the worker detached, so neither DLL unload nor process exit waits on a thread under the loader lock.
-    struct FogCloudNoise{
-        std::vector<uint8_t> data;NorthlightFogClouds::Quantiles quantiles{};std::atomic<bool> ready{false},started{false},retryPending{false};std::atomic<DWORD> retryAt{0};
-        void request(){
-            if(ready.load(std::memory_order_acquire)||(retryPending.load()&&DWORD(GetTickCount()-retryAt.load())<1000))return;
-            if(started.exchange(true))return;
-            const auto retry=[this]{retryAt.store(GetTickCount());retryPending.store(true);started.store(false);};
-            try{std::thread([this]{
-                const auto t0=std::chrono::steady_clock::now();
-                try{data=NorthlightFogClouds::generate();quantiles=NorthlightFogClouds::quantiles(data.data());}catch(...){retryAt.store(GetTickCount());retryPending.store(true);started.store(false);return;}
-                const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count();
-                ready.store(true,std::memory_order_release);logf("WORLD fog clouds noise ms=%.1f",ms);
-            }).detach();}catch(...){retry();}
-        }
-    };
-    static FogCloudNoise& fogCloudNoise(){static FogCloudNoise* noise=new FogCloudNoise;return *noise;}
+    static NorthlightFogClouds::NoiseWorker& fogCloudNoise(){
+        // Share the worker across devices and keep it alive during DLL unload.
+        static auto* noise=new NorthlightFogClouds::NoiseWorker(
+            [](double ms){logf("WORLD fog clouds noise ms=%.1f",ms);});
+        return *noise;
+    }
     NorthlightRegionalFogGpu regionalFogGpu;
     NorthlightWorldLocalLighting localLighting;
     IDirect3DPixelShader9* fogVolumeShader(bool ambientOnly,bool actor,bool tiled=false){
@@ -1147,7 +1136,7 @@ private:
     // build runs and reports it instead of the map's geometry being off until the map changes.
     bool worldCacheHasTiles(const std::string& map)const{
         if(map.empty())return false;
-        WIN32_FIND_DATAW data;const HANDLE h=FindFirstFileW(std::filesystem::u8path(root+"world-cache/"+map+"/*.fg3").c_str(),&data);
+        WIN32_FIND_DATAW data;const HANDLE h=FindFirstFileW(NorthlightFiles::pathFromUtf8(root+"world-cache/"+map+"/*.fg3").c_str(),&data);
         if(h==INVALID_HANDLE_VALUE){const DWORD error=GetLastError();return error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND;}
         FindClose(h);return true;}
     NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget budget,bool* exact=nullptr){
@@ -1601,7 +1590,7 @@ public:
         const bool foreverLoaded=foreverAtmosphere.load(root+"forever-atmosphere.bin");
         logf("FOREVER atmosphere loaded=%d lights=%zu keys=%zu outlines=%zu",foreverLoaded,foreverAtmosphere.lights.size(),foreverAtmosphere.keys.size(),foreverAtmosphere.zones.size());
         bool paletteLoaded=NorthlightCelestialProfiles::load(root+"celestial-profiles.ini",celestialProfiles,paletteError);
-        if(paletteLoaded&&!NorthlightSettings::applyAppearancePreset(celestialProfiles,std::filesystem::u8path(root)))
+        if(paletteLoaded&&!NorthlightSettings::applyAppearancePreset(celestialProfiles,NorthlightFiles::pathFromUtf8(root)))
             paletteError="selected appearance preset unavailable";
         logf("CELESTIAL profiles loaded=%d zones=%zu %s",paletteLoaded,celestialProfiles.zones.size(),paletteError.c_str());
 #if NORTHLIGHT_DEV_TUNING
@@ -2497,7 +2486,9 @@ public:
     void nativeExtraRgb(bool terrain,float* bank){
         if(nativePointSubmit.ownsExtra())NorthlightNativeDirect::ownExtraBank(terrain,bank,context.inverseView,context.camera,nativeDirectBindings.data(),nativeDirectBindingCount);
     }
-    template<class Draw> HRESULT nativeLocalDraw(unsigned rendererFrame,IDirect3DSurface9* mainDepth,Draw submit,bool prepared=false,const NorthlightNativePOM* pom=nullptr,IDirect3DVertexShader9* materialSource=nullptr,const NorthlightNativeDisplacement* displacement=nullptr,const NorthlightEffectCoverage::NativePixel* coverage=nullptr){
+    using NativeLightDraw=HRESULT(*)(void*,const NorthlightEffectCoverage::NativePixel*,IDirect3DPixelShader9*);
+    using NativeLightPaint=HRESULT(*)(void*,void*,NativeLightDraw);
+    template<class Draw> HRESULT nativeLocalDraw(unsigned rendererFrame,IDirect3DSurface9* mainDepth,Draw submit,void* paintContext,NativeLightPaint paint,bool prepared,const NorthlightNativePOM* pom,IDirect3DVertexShader9* materialSource,const NorthlightNativeDisplacement* displacement,const NorthlightEffectCoverage::NativePixel* coverage){
         const bool nativeTelemetry=profileSampled();
         if(prepared&&!pom&&!displacement&&!gpuNormalDiagnosticRequested){if(nativeTelemetry)++nativeDirectPreparedBypass;return submit();}
         if(!pipelineActive||!effects.shadows||!quality.localLights||!quality.localLightLimit||!hasContext()||!active)return submit();
@@ -2660,7 +2651,14 @@ public:
         nativeDirectRenderer->setColdTraceSink(NorthlightDiagnostics::enabled()&&NorthlightQuality::renderProfile(quality)?nativeColdTrace:nullptr);
         unsigned captureColdBefore=0,captureDeferredBefore=0;uint64_t captureFallbackBefore=0;
         if(nativeCaptureToken){captureColdBefore=nativeDirectRenderer->coldPairs;captureDeferredBefore=nativeDirectRenderer->deferredPairs;captureFallbackBefore=nativeDirectRenderer->fallbacks;}
-        const auto before=nativeDirectRenderer->draws,multiBefore=nativeDirectRenderer->multiDraws,tripleBefore=nativeDirectRenderer->tripleDraws;const HRESULT result=nativeDirectRenderer->draw(planned,vs,ps,ownedSubmit,matched>1?&second:nullptr,pom,displacement,matched>2?&third:nullptr,coverage);
+        const auto before=nativeDirectRenderer->draws,multiBefore=nativeDirectRenderer->multiDraws,tripleBefore=nativeDirectRenderer->tripleDraws;
+        auto direct=[&](const NorthlightEffectCoverage::NativePixel* provenance,IDirect3DPixelShader9* bound){
+            return nativeDirectRenderer->draw(planned,vs,bound?bound:ps,ownedSubmit,
+                matched>1?&second:nullptr,pom,displacement,matched>2?&third:nullptr,provenance);
+        };
+        const HRESULT result=paint?paint(paintContext,&direct,[](void* data,const auto* provenance,auto* bound){
+            return (*static_cast<decltype(direct)*>(data))(provenance,bound);
+        }):direct(coverage,nullptr);
         const unsigned corrected=nativeDirectRenderer->tripleDraws!=tripleBefore?3:nativeDirectRenderer->multiDraws!=multiBefore?2:nativeDirectRenderer->draws!=before?1:0;
         if(nativeCaptureToken)nativeDiagnosticCapture->nativeAfter(nativeCaptureToken,corrected,result,corrected&&selected->authored?"corrected-authored-draw-slot":nullptr,nativeDirectRenderer->coldPairs-captureColdBefore,nativeDirectRenderer->deferredPairs-captureDeferredBefore,nativeDirectRenderer->fallbacks-captureFallbackBefore,true);
         if(matched>corrected)nativeDirectMultiple+=std::min(matched,3u)-corrected;
@@ -2968,7 +2966,8 @@ public:
         if(celestialValid){celestial=worldEnvironment.celestial;NorthlightCelestial::assumeSkybox(celestial,NorthlightCelestial::skyboxVerified());}
         else celestialValid=NorthlightCelestial::read(camera,context.direct,celestial);
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-        if(!celestialValid&&global&&quality.celestialEffects)
+        // The AMD64 clock also drives atmospheric lighting when the native sky is shown.
+        if(!celestialValid&&global)
             celestialValid=NorthlightCelestial::fromWorldClock(global->dayFraction,map,celestial);
 #endif
 #endif
@@ -3001,7 +3000,8 @@ public:
             const float nativeSunAlpha=celestial.sun.alpha,nativeMoonAlpha=celestial.moon.alpha;
             const double nativeSun=NorthlightCelestialOrbit::elevationDegrees(celestial.sun.direction[2]);
             const double nativeMoon=NorthlightCelestialOrbit::elevationDegrees(celestial.moon.direction[2]);
-            const auto orbit=NorthlightCelestial::resolveRendererSky(celestial,renderDirect,NorthlightQuality::foreverCelestial(quality),map);
+            const bool foreverOrbit=NorthlightQuality::foreverCelestial(quality)||(celestial.clockOnly&&quality.celestialStyle);
+            const auto orbit=NorthlightCelestial::resolveRendererSky(celestial,renderDirect,foreverOrbit,map);
             const auto lightOrbit=celestialLightMotion.update(orbit,celestial.dayFraction,visualTime(),
                 celestialLightMap!=map||different(celestialLightCamera,vec(camera),40));
             celestialLightMap=map;celestialLightCamera=vec(camera);
@@ -3013,7 +3013,7 @@ public:
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestial);
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestialLight);
             continuousCelestialShadows=false; // Native-speed orbit: ordinary cache policy, no accelerated phases.
-            if(++celestialOrbitReports%600==1&&(celestialOrbitReports==1||NorthlightDiagnostics::enabled()))logf("CELESTIAL orbit gameDay=%.6f sun=%.2f->%.2f moon=%.2f->%.2f schedule=%s weights=%.3f/%.3f nativeAlpha=%.3f/%.3f rendererAlpha=%.3f/%.3f map=%s nativePlanets=%u skyboxCover=%.3f",celestial.dayFraction,nativeSun,orbit.sun.elevation,nativeMoon,orbit.moon.elevation,NorthlightQuality::celestialStyleName(NorthlightQuality::foreverCelestial(quality)),celestial.sunWeight,celestial.moonWeight,nativeSunAlpha,nativeMoonAlpha,celestial.sun.alpha,celestial.moon.alpha,map,unsigned(celestial.nativePlanets),celestial.skyboxCover);
+            if(++celestialOrbitReports%600==1&&(celestialOrbitReports==1||NorthlightDiagnostics::enabled()))logf("CELESTIAL orbit gameDay=%.6f sun=%.2f->%.2f moon=%.2f->%.2f schedule=%s weights=%.3f/%.3f nativeAlpha=%.3f/%.3f rendererAlpha=%.3f/%.3f map=%s nativePlanets=%u skyboxCover=%.3f",celestial.dayFraction,nativeSun,orbit.sun.elevation,nativeMoon,orbit.moon.elevation,NorthlightQuality::celestialStyleName(foreverOrbit),celestial.sunWeight,celestial.moonWeight,nativeSunAlpha,nativeMoonAlpha,celestial.sun.alpha,celestial.moon.alpha,map,unsigned(celestial.nativePlanets),celestial.skyboxCover);
         }
         if(!celestialValid){celestialLightMotion.reset();continuousCelestialShadows=false;}
         // glow hue: the light slots of this frame's proven read, else held for 2 s on the same map.

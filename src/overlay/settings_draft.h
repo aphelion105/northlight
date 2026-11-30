@@ -12,6 +12,7 @@
 #include "settings_schema.h"
 
 namespace NorthlightSettingsDraft {
+using NorthlightSettings::ApplyMode;
 using NorthlightSettings::Field;
 enum File : unsigned { Quality=0, Renderer=1, Celestial=2, ShadowRange=3 };
 
@@ -125,7 +126,7 @@ public:
     void factory(const Field& f){if(f.overrideValue==f.factoryOverride)values.erase(f.id());else values[f.id()]="@factory";}
     std::vector<std::pair<std::string,std::string>> changes()const{return {values.begin(),values.end()};}
     // A restart-only field whose shown value differs from what the running renderer uses.
-    bool restartPending(const Field& f)const{return f.apply=="R"&&f.available&&!same(f,effective(f),f.active);}
+    bool restartPending(const Field& f)const{return f.apply==ApplyMode::Restart&&f.available&&!same(f,effective(f),f.active);}
 };
 
 inline bool canInherit(const Field& f){return f.available&&!(f.file==Renderer&&f.key=="Backend"&&(","+f.options+",").find(",legacy,")==std::string::npos);}

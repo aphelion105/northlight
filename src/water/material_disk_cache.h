@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -163,7 +164,7 @@ private:
         for(std::filesystem::directory_iterator it(root_,ec),end;!ec&&it!=end;it.increment(ec)){
             const auto& e=*it;if(e.is_symlink(ec)||!e.is_regular_file(ec))continue;
             const auto name=e.path().filename().native();if(name.size()<68||!std::all_of(name.begin(),name.begin()+64,[](auto c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}))continue;
-            const auto suffix=e.path().filename().generic_u8string().substr(64);
+            const auto suffix=NorthlightFiles::pathUtf8(e.path().filename()).substr(64);
             if(suffix.size()>9&&suffix.substr(0,9)==".nlm.tmp-"&&std::all_of(suffix.begin()+9,suffix.end(),[](char c){return c>='0'&&c<='9';})){
                 const auto used=e.last_write_time(ec);if(!ec&&used<std::filesystem::file_time_type::clock::now()-std::chrono::hours(24))std::filesystem::remove(e.path(),ec);continue;
             }

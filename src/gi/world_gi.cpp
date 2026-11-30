@@ -175,10 +175,6 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
         Vec3& rgb=m.roomDiffuse;
         if(!r.vec(rgb)||std::min({rgb.x,rgb.y,rgb.z})<0||std::max({rgb.x,rgb.y,rgb.z})>1){error="Invalid FGS2 room diffuse";return false;}
     }
-    if(version==3)for(auto& m:s.materials){
-        Vec3& rgb=m.roomDiffuse;
-        if(!r.vec(rgb)||std::min({rgb.x,rgb.y,rgb.z})<0||std::max({rgb.x,rgb.y,rgb.z})>1){error="Invalid FGS2 room diffuse";return false;}
-    }
     if(r.remaining){error="Unexpected trailing FGS2 data";return false;}
     s.vertices.detachAdmission();s.triangles.detachAdmission();output=std::move(s);return true;
 }

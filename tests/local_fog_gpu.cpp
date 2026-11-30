@@ -14,8 +14,8 @@ int main(int argc,char** argv){
  ok(d->CreateTexture(W,H,1,D3DUSAGE_RENDERTARGET,D3DFMT_A32B32G32R32F,D3DPOOL_DEFAULT,&accumulator,nullptr));ok(accumulator->GetSurfaceLevel(0,&acc));
  for(auto ptr:{&target})ok(d->CreateRenderTarget(W,H,D3DFMT_A32B32G32R32F,D3DMULTISAMPLE_NONE,0,FALSE,ptr,nullptr));
  ok(d->CreateOffscreenPlainSurface(W,H,D3DFMT_A32B32G32R32F,D3DPOOL_SYSTEMMEM,&back,nullptr));
- float c[128][4]{};c[0][0]=1.f/W;c[0][1]=1.f/H;c[0][2]=.2f;c[0][3]=1000;c[1][0]=c[1][1]=c[1][2]=1;c[2][0]=1;
- for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[21][3]=100;c[33][0]=W;c[33][1]=H;c[58][0]=3.5f;c[58][1]=1.f/12;c[58][2]=.25f*.9f;c[58][3]=.12f*.9f;
+ float c[128][4]{};c[0][0]=.5f/W;c[0][1]=.5f/H;c[0][2]=.2f;c[0][3]=1000;c[1][0]=c[1][1]=c[1][2]=1;c[2][0]=1;
+ for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[21][3]=100;c[33][0]=2*W;c[33][1]=2*H;c[33][2]=W;c[33][3]=H;c[58][0]=3.5f;c[58][1]=1.f/12;c[58][2]=.25f*.9f;c[58][3]=.12f*.9f;
  auto quad=[&]{const Vertex v[]={{-.5f,-.5f,0,1,0,0},{float(W)-.5f,-.5f,0,1,1,0},{-.5f,float(H)-.5f,0,1,0,1},{float(W)-.5f,float(H)-.5f,0,1,1,1}};ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof v[0]));};
  auto render=[&](unsigned count,unsigned batch,float sigma){
   ok(d->SetTexture(9,nullptr));ok(d->SetRenderTarget(0,acc));D3DVIEWPORT9 vp{0,0,W,H,0,1};ok(d->SetViewport(&vp));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));
@@ -29,10 +29,9 @@ int main(int argc,char** argv){
  };
  unsigned cases=0;float error=0;const size_t center=(size_t(H/2)*W+W/2)*4;
  auto atanFast=[](float x){return x<=1?x*(.785398f+.273f*(1-x)):1.570796f-(1/x)*(.785398f+.273f*(1-1/x));};
- // viewPositionDistance uses D3D9 integer raster centers, including at odd sizes.
- const float rz=1/std::sqrt(1+1.f/(W*W)+1.f/(H*H)),h2=900*(1-rz*rz);
- const float root=std::sqrt(144-h2),core=std::sqrt(h2+.75f*.75f);
- const float integral=2*atanFast(root/core)/core-2*root/(144+.75f*.75f);
+ // The center half-resolution texel uses full-resolution raster position (W,H).
+ const float root=12,core=.75f;
+ const float integral=2*atanFast(root/core)/core-2*root/(144+core*core);
  for(float sigma:{0.f,.000001f,.0055f,.1f})for(unsigned count:{1u,2u,4u,8u,16u,64u}){
   const auto reference=render(count,4,sigma);const float raw=integral*sigma*count*c[58][2],expected=raw*c[58][3]/(raw+c[58][3]);
   if(std::fabs(reference[center]-expected)>=.00001f){printf("center sigma=%g count=%u actual=%g expected=%g\n",sigma,count,reference[center],expected);fflush(stdout);}assert(std::fabs(reference[center]-expected)<.00001f);

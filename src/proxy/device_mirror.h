@@ -763,7 +763,7 @@ private:
     static inline thread_local RawScope* currentRaw=nullptr;
     static inline thread_local ExtensionDevice* indexedPairOwner=nullptr;
     void* indexedPairContext=nullptr;
-    void(*indexedPairFlush)(void*)=nullptr;
+    void(*indexedPairFlush)(void*,const char*,unsigned)=nullptr;
     bool(*indexedPairAllowsFloats)(void*,UINT,const float*,UINT)=nullptr;
     bool(*indexedPairAllowsTexture)(void*,DWORD,IDirect3DBaseTexture9*)=nullptr;
     IndexedStencil indexedStencil{};
@@ -775,14 +775,14 @@ private:
         for(unsigned i=0;i<indexedStencil.size();++i)
             if(changes&(1u<<i))MirrorDevice::SetRenderState(IndexedStencilKeys[i],indexedStencil[i]);
     }
-    void indexedBarrier(){
+    void indexedBarrier(const char* site=__builtin_FUNCTION(),unsigned line=__builtin_LINE()){
         if(indexedPairOwner!=this)return;
-        indexedPairFlush(indexedPairContext);
+        indexedPairFlush(indexedPairContext,site,line);
         if(indexedStencilChanges)materializeIndexedStencil();
     }
     void indexedRaster(D3DRENDERSTATETYPE state){
         if(indexedPairOwner!=this)return;
-        if(indexedPairAllowsTexture||indexedStencilSlot(state)==indexedStencil.size())indexedBarrier();
+        if(indexedPairAllowsTexture||indexedStencilSlot(state)==indexedStencil.size())indexedBarrier("SetRenderState[id]",unsigned(state));
         else if(indexedStencilChanges)materializeIndexedStencil();
     }
     void indexedFloats(UINT first,const float* values,UINT count){
@@ -820,7 +820,14 @@ public:
         if(indexedPairOwner==this&&indexedStencilChanges&&indexedStencilSlot(state)<indexedStencil.size())
             materializeIndexedStencil();
     }
-    void setIndexedPair(void* context,void(*flush)(void*),bool(*allowsFloats)(void*,UINT,const float*,UINT),
+    template<class Draw> HRESULT indexedPairBindings(Draw draw){
+        // The batch owns the physical stencil. Its temporary pixel/MRT binds
+        // must neither reenter the flush nor materialize the next draw's mark.
+        struct Restore {ExtensionDevice* owner;~Restore(){indexedPairOwner=owner;}} restore{indexedPairOwner};
+        indexedPairOwner=nullptr;
+        return draw();
+    }
+    void setIndexedPair(void* context,void(*flush)(void*,const char*,unsigned),bool(*allowsFloats)(void*,UINT,const float*,UINT),
                         bool(*allowsTexture)(void*,DWORD,IDirect3DBaseTexture9*)=nullptr){
         m->finishDeferredTargets();
         indexedPairContext=context;indexedPairFlush=flush;indexedPairAllowsFloats=allowsFloats;
@@ -837,7 +844,7 @@ public:
     public:
         explicit RawScope(ExtensionDevice& owner,const char* file=__builtin_FILE(),unsigned line=__builtin_LINE())
             :device(&owner),lock(owner.m->gate,MirrorSite::Raw),previous(currentRaw){
-            owner.indexedBarrier();
+            owner.indexedBarrier(file,line);
             owner.m->finishDeferredTargets();
             owner.m->countRawSite(file,line);
             owner.m->invalidate(DeviceMirror::EpochReset::RawEnter);++owner.m->rawDepth;++owner.m->rawScopes;

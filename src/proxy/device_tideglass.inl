@@ -90,14 +90,14 @@
     }
     bool snapshotTideglassRain(IDirect3DSurface9* target,IDirect3DTexture9* coverage){
         return coverage&&(tideglassRainPS||SUCCEEDED(ext->CreatePixelShader(kTideglassRetainRainShader,&tideglassRainPS)))&&
-            SUCCEEDED(ext->StretchRect(target,nullptr,sceneSurface,nullptr,D3DTEXF_NONE));
+            SUCCEEDED(ext->StretchRect(target,nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE));
     }
     void restoreTideglassRain(IDirect3DSurface9* target,IDirect3DTexture9* coverage){
         SavedState state(ext,&stateBlocks);
         if(!state.ok)return;
         effectState();
         if(FAILED(ext->SetRenderTarget(0,target))||
-           FAILED(ext->SetTexture(0,scene))||FAILED(ext->SetTexture(1,coverage))||
+           FAILED(ext->SetTexture(0,scene.get()))||FAILED(ext->SetTexture(1,coverage))||
            FAILED(ext->SetPixelShader(tideglassRainPS))||
            FAILED(ext->SetRenderState(D3DRS_COLORWRITEENABLE,7))||
            FAILED(ext->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE))||

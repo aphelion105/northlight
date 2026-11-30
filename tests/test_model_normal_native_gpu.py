@@ -107,7 +107,9 @@ for i,path in enumerate(args.backend):
         odd_grid=run('sample-grid-odd-'+str(i),[exe,path,str(fixture)+'/',0,1,'sample-grid-odd'])
         assert 'MODEL_NORMAL_SAMPLE_GRID_PASS extent=257x259' in odd_grid
         print(*(line for log in (text,odd_grid) for line in log.splitlines() if line.startswith('MODEL_NORMAL_SAMPLE_GRID_PASS')),sep='\n',flush=True)
-    if args.hybrid:assert 'MODEL_NORMAL_HYBRID_PASS' in text
+    if args.hybrid:
+        assert 'MODEL_NORMAL_HYBRID_PASS' in text
+        assert 'MODEL_MATERIAL_NORMAL_MRT_PASS' in text
     if not args.reference_packet_layout:
         matches=re.search(r'MODEL_NORMAL_DRAW_STATE targets=(\d+) pixelShaders=(\d+)',text)
         assert matches and all(int(v)>0 for v in matches.groups()), 'Normal capture did not exercise known draw state'

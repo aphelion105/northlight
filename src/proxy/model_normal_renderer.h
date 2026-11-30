@@ -46,7 +46,7 @@ class NorthlightModelNormals {
     bool profileCapture=false;
     bool retainReplayState=false;
     struct ReplayWork {
-        unsigned textureWrites=0,samplerWrites=0,vertexWrites=0,vertexRows=0,pixelWrites=0,pixelRows=0;
+        unsigned textureWrites=0,samplerWrites=0,vertexWrites=0,vertexRows=0,pixelWrites=0,pixelRows=0,vertexBankReuses=0;
     } replayWork;
 
     bool peekDeclaration(IDirect3DVertexDeclaration9*& out)const{
@@ -406,12 +406,14 @@ class NorthlightModelNormals {
 #endif
         snapshots.clearFrame();if(hadPending&&pendingChanged)pendingChanged(pendingContext);
     }
-    bool readMirroredSnapshot(IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* declaration,
+    bool readMirroredSnapshot(const Vertex& shader,IDirect3DVertexDeclaration9* declaration,
                               const NorthlightDrawSnapshot::Draw& draw,std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& source){
-        if(!mirrorSnapshots||!sourceSharing||!drawStateSource||!draw.indexed)return false;
+        // Model capture can reuse tracked resident geometry even in ordinary
+        // scenes. Keep the existing crowd threshold for terrain.
+        if((shader.terrain&&!mirrorSnapshots)||!sourceSharing||!drawStateSource||!draw.indexed)return false;
         const auto* mirror=drawStateSource->constantMirror();
         UINT extent[4];
-        if(!mirror->knownIndexedStreamZero(shader,declaration)||!declarations.captureLayout(declaration,extent))return false;
+        if(!mirror->knownIndexedStreamZero(shader.source,declaration)||!declarations.captureLayout(declaration,extent))return false;
         const auto& stream=mirror->streams[0];
         if(!snapshots.readResidentIndexed(declaration,draw,extent,stream.buffer,stream.offset,stream.stride,mirror->indices,source))return false;
         ++mirroredSources;
@@ -460,7 +462,7 @@ class NorthlightModelNormals {
 #ifdef NORTHLIGHT_MODEL_NORMALS_TEST
                 canLease=canLease&&residentSourceEnabled;
 #endif
-                const bool captured=readMirroredSnapshot(vs->source,declaration,*geometry,packet->sharedMesh)||
+                const bool captured=readMirroredSnapshot(*vs,declaration,*geometry,packet->sharedMesh)||
                     snapshots.read(d,declaration,*geometry,packet->mesh,nullptr,false,sourceSharing?&packet->sharedMesh:nullptr,
                         false,false,canLease?&lease:nullptr);
                 sourceReadBytes+=snapshots.bytesRead()-read;sourceReused+=snapshots.snapshotCacheHits()-hits;
@@ -501,6 +503,18 @@ class NorthlightModelNormals {
                         outside=rangeCache.outsideView(packet->sharedMesh,elements,count,[&](unsigned first,unsigned n,float*){
                             rangeBankRegisters+=n;
                             return materialBank->bank+first*4;
+                        },vs->rangeKind);
+                    }else if(!vs->terrain&&poseSpan&&poseReader&&constantSource.attached()&&
+                             constantSource.mirror->heldByThisThread()&&constantSource.valid()&&!legacyRangeBank()){
+                        // The range proof only reads these rows during this
+                        // draw. Queued replay still owns its constant data.
+                        known=true;
+                        outside=rangeCache.outsideView(packet->sharedMesh,elements,count,[&](unsigned first,unsigned n,float*)->const float*{
+                            const auto* rows=constantSource.mirror->borrowKnownVertexFloats(first,n);
+                            known&=rows!=nullptr;
+                            if(!rows)return nullptr;
+                            rangeBankRegisters+=n;
+                            return *rows;
                         },vs->rangeKind);
                     }else{
                         namespace E=NorthlightConstantEpoch;E::Stamp before;before.requestHeld=true;
@@ -772,6 +786,7 @@ public:
     void enableNativeMrt(bool on){nativeMrt.configure(on);}
     void enableHybridMrt(bool on,std::chrono::milliseconds warmup={}){hybridEnabled=on;nativeMrt.setHybridShaderWarmup(warmup);}
     bool hybridRequested()const{return hybridEnabled;}
+    bool mayWriteNativeMrt()const{return hybridEnabled||(!bad&&surface&&frameTarget&&nativeMrt.accepting());}
     bool beginHybridMrt(IDirect3DSurface9* mainDepth){
         if(!hybridEnabled||!deferred||!mainDepth||bad)return false;
         if(hybridDepth)return hybridDepth==mainDepth;
@@ -927,9 +942,9 @@ public:
     template<class Log> void reportReplay(unsigned frame,double cpuMs,Log log)const{
         log("MODEL_NORMALS replay frame=%u cpuMs=%.3f declarationGets=%u sharedDeclarations=%u legacy=%u",
             frame,cpuMs,declarationGets,sharedDeclarations,unsigned(legacyDeclarations()));
-        log("MODEL_NORMALS replay work frame=%u textureWrites=%u samplerWrites=%u vertexWrites=%u vertexRows=%u pixelWrites=%u pixelRows=%u",
+        log("MODEL_NORMALS replay work frame=%u textureWrites=%u samplerWrites=%u vertexWrites=%u vertexRows=%u pixelWrites=%u pixelRows=%u vertexBankReuses=%u",
             frame,replayWork.textureWrites,replayWork.samplerWrites,replayWork.vertexWrites,replayWork.vertexRows,
-            replayWork.pixelWrites,replayWork.pixelRows);
+            replayWork.pixelWrites,replayWork.pixelRows,replayWork.vertexBankReuses);
         log("MODEL_NORMALS palette instances frame=%u draws=%u packets=%u registers=%u failures=%u planned=%u linkedDraws=%u linkedPackets=%u enabled=%u retainBindings=%u inheritedDraws=%u skippedBinds=%u liftedDraws=%u liftedPackets=%u",
             frame,paletteWork.draws,paletteWork.packets,paletteWork.registers,paletteWork.failures,paletteWork.planned,paletteWork.linkedDraws,paletteWork.linkedPackets,
             unsigned(paletteEnabled()),unsigned(retainPaletteBindings()),paletteWork.inheritedDraws,paletteWork.skippedBinds,

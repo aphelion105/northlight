@@ -1,4 +1,4 @@
-// Device::Reset releases the frame's held references to the game's targets.
+// Device::Reset releases the frame's held references and the effects scene copy.
 // beforeDraw keeps two references while a world frame is open: worldDepth (the bound
 // depth stencil, bindWorldDepth) and terrainAdmissionTarget (render target 0, normally
 // the back buffer). clearFrame drops both at Present; a Reset between a world draw and
@@ -21,6 +21,8 @@ struct PipelineOffTest {
  static void run(Device& d,D3DPRESENT_PARAMETERS base,const char* backend){
   for(unsigned round=0;round<2;++round){
    admitWorldFrame(d);
+   assert(d.resources(base.BackBufferWidth,base.BackBufferHeight,base.BackBufferFormat,true));
+   assert(d.scene&&d.sceneSurface);
    IDirect3DSurface9* depth=nullptr;IDirect3DSurface9* target=nullptr;must(d.ext->GetDepthStencilSurface(&depth));must(d.ext->GetRenderTarget(0,&target));
    assert(depth==d.worldDepth&&target==d.terrainAdmissionTarget.p);
    const ULONG depthHeld=references(depth)-1,targetHeld=references(target)-1; // minus this test's own reference
@@ -30,6 +32,7 @@ struct PipelineOffTest {
     (unsigned long)depthHeld,(unsigned long)targetHeld,(unsigned long)hr,static_cast<void*>(d.worldDepth),static_cast<void*>(d.terrainAdmissionTarget.p));
    assert(!d.worldDepth&&!d.worldDepthDescKnown);
    assert(!d.terrainAdmissionTarget.p&&!d.terrainAdmission.target);
+   assert(!d.scene&&!d.sceneSurface);
    must(hr);
   }
   std::printf("RESET_WORLD_REFS_PASS backend=%s rounds=2\n",backend);

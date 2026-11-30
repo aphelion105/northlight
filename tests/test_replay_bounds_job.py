@@ -29,8 +29,8 @@ point = fp.src('world_shadow_bounds.inl').read_text()
 # The renderer's own kick/join/abandon glue, compiled verbatim below.
 glue = point[point.index('    NorthlightReplayBoundsJob::Worker replayBoundsWorker;'):point.index('    void pointCalculateReplayBounds(){')]
 # The fixture exercises the base workload without a live local-light selection.
-glue = (glue[:glue.index('    bool replayBoundsManyPointShadows()')] +
-        '    bool replayBoundsManyPointShadows()const{return false;}\n' +
+glue = (glue[:glue.index('    unsigned replayBoundsPointShadowCount()')] +
+        '    unsigned replayBoundsPointShadowCount()const{return 0;}\n' +
         glue[glue.index('    static bool replayCrowdBoundsOperations()'):])
 # Compile the production synchronous schedule as the oracle for its worker.
 # Exclude the diagnostic logging tail; World::legacyPass stores its totals below.
@@ -89,6 +89,7 @@ struct World {
     NorthlightReplayBounds::Cache replayBoundsCache;
     NorthlightReplayMetadata::Cache<Prepared,IDirect3DVertexShader9,IDirect3DVertexDeclaration9> replayBoundsMetadata;
     DeclarationCache declarationCache;Context context;unsigned frames=0,logs=0;float actorMatrices[2][16]={};bool actorValid[2]={};unsigned replayNearSize=0;unsigned long replayNearStops=0; /* the actor maps as last drawn: none, no near-first order */
+    struct Quality {bool coldLampBounds=false;} quality;
     struct History {unsigned hold=0;float at[3]={};unsigned selfHold()const{return hold;}const float* selfAt()const{return at;}} actorShadowHistory;
     bool pointReplayOrderReady=false;
     struct PointReplayCasters {void invalidate(){}} pointReplayCasters;

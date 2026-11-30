@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -40,7 +41,7 @@ class TransactionLock {
 public:
     explicit TransactionLock(const std::filesystem::path& root,unsigned waitMs=200){
 #ifdef _WIN32
-        const auto name="Local\\NorthlightSettings-"+hash(lower(std::filesystem::weakly_canonical(root).generic_u8string()));const std::wstring wide(name.begin(),name.end());handle=CreateMutexW(nullptr,FALSE,wide.c_str());
+        const auto name="Local\\NorthlightSettings-"+hash(lower(NorthlightFiles::utf8Bytes(std::filesystem::weakly_canonical(root).generic_u8string())));const std::wstring wide(name.begin(),name.end());handle=CreateMutexW(nullptr,FALSE,wide.c_str());
         if(!handle)throw std::runtime_error("Cannot lock settings");const DWORD result=WaitForSingleObject(handle,waitMs);
         if(result!=WAIT_OBJECT_0&&result!=WAIT_ABANDONED){CloseHandle(handle);handle=nullptr;throw std::runtime_error("Settings are being saved by another client; retry shortly");}
 #else

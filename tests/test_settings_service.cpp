@@ -34,6 +34,19 @@ static void lightLimits(){
 int main(int argc,char** argv){
     lightLimits();
     {
+        Field field;
+        field.section="Quality";
+        field.key="Weather";
+        field.saved=field.active=field.factory=field.inherited="1";
+        std::vector<Field> fields(3,field);
+        fields[0].apply=ApplyMode::FrameBoundary;
+        fields[1].apply=ApplyMode::OnSave;
+        const std::string row="F\tQ\tQuality\tWeather\tslider\t0\t1\t1\t1\t1\t1\t~\t";
+        const std::string tail="\t\t\t1\t~\t1\n";
+        assert(serialize(fields,"saved","active")=="NLS1\tsaved\tactive\n"+
+               row+"F"+tail+row+"S"+tail+row+"R"+tail);
+    }
+    {
         namespace HDR=NorthlightHdrSettingsContract;
         auto values=HDR::defaults();
         values[HDR::MaxNits]=80;
@@ -50,7 +63,7 @@ int main(int argc,char** argv){
         const auto config=configOf(initial,"");
         const auto native=schema(initial,initial,config,"","native","",false,true);
         const auto backend=std::find_if(native.begin(),native.end(),[](const auto& field){return field.key=="NativeGraphicsApi";});
-        assert(backend!=native.end()&&backend->saved=="auto"&&backend->active=="auto"&&backend->apply=="R");
+        assert(backend!=native.end()&&backend->saved=="auto"&&backend->active=="auto"&&backend->apply==ApplyMode::Restart);
         assert(std::none_of(native.begin(),native.end(),[](const auto& field){return field.key=="Backend";}));
         for(const std::string api:{"vulkan","d3d9ex","d3d9"}){
             const auto saved=applyChanges(initial,native,backend->id()+"\t"+api+"\n");
@@ -68,21 +81,30 @@ int main(int argc,char** argv){
             return std::find_if(fields.begin(),fields.end(),[](const auto& field){return field.key==NativeFarClipOverride;});
         };
         const auto distance=distanceField(native);
-        assert(distance!=native.end()&&distance->kind=="check"&&distance->saved=="0"&&distance->active=="0"&&distance->apply=="F");
+        assert(distance!=native.end()&&distance->kind=="slider"&&distance->low=="0"&&distance->high=="10000"&&distance->step=="250"&&distance->saved=="0"&&distance->active=="0"&&distance->apply==ApplyMode::FrameBoundary);
         const auto proxy=schema(initial,initial,config,"");
-        assert(distanceField(proxy)!=proxy.end()&&distanceField(proxy)->apply=="F");
-        const auto saved=applyChanges(initial,native,distance->id()+"\t1\n");
+        assert(distanceField(proxy)!=proxy.end()&&distanceField(proxy)->apply==ApplyMode::FrameBoundary);
+        const auto saved=applyChanges(initial,native,distance->id()+"\t3750\n");
         const auto pending=schema(saved,initial,config,"","native","",false,true);
-        assert(distanceField(pending)->saved=="1"&&distanceField(pending)->active=="0");
+        assert(distanceField(pending)->saved=="3750"&&distanceField(pending)->active=="0");
         const auto applied=schema(saved,initial,configOf(saved,""),"","native","",false,true);
-        assert(distanceField(applied)->active=="1");
+        assert(distanceField(applied)->active=="3750");
         const auto reset=applyChanges(saved,applied,distance->id()+"\t@factory\n");
         assert(!nativeFarClipOverride(reset[1].values()));
-        fails([&]{applyChanges(initial,native,distance->id()+"\t2\n");});
+        for(const char* invalid:{"2","-250","10001","12500"})
+            fails([&]{applyChanges(initial,native,distance->id()+"\t"+invalid+"\n");});
+        for(const char* stored:{"0","1","250","10000"}){
+            auto legacy=initial;
+            legacy[1]=Document(std::string("[Renderer]\nNativeFarClipOverride=")+stored+"\n");
+            const auto fields=schema(legacy,legacy,configOf(legacy,""),"");
+            const auto control=distanceField(fields);
+            const std::string expected=std::string(stored)=="1"?"10000":stored;
+            assert(control->saved==expected&&control->active==expected&&control->overrideValue==expected);
+        }
     }
     {const auto docs=factoryDocuments();const auto config=configOf(docs,"");const auto fields=schema(docs,docs,config,"");
      auto f=std::find_if(fields.begin(),fields.end(),[](const Field& value){return value.key=="GIPrelitMix";});
-     assert(f!=fields.end()&&f->low=="0"&&f->high=="100"&&f->saved=="100"&&f->apply=="F");
+     assert(f!=fields.end()&&f->low=="0"&&f->high=="100"&&f->saved=="100"&&f->apply==ApplyMode::FrameBoundary);
      for(const char* value:{"0","50","100"}){const auto changed=applyChanges(docs,fields,f->id()+"\t"+value+"\n");
          const auto next=configOf(changed,"",true);assert(next.quality.giPrelitMix==unsigned(std::stoul(value)));
          assert(next.quality.giStrength==config.quality.giStrength&&next.quality.giBrightness==config.quality.giBrightness);
@@ -90,7 +112,7 @@ int main(int argc,char** argv){
      fails([&]{applyChanges(docs,fields,f->id()+"\t101\n");});fails([&]{applyChanges(docs,fields,f->id()+"\t-1\n");});}
     {const auto docs=factoryDocuments();const auto config=configOf(docs,"");const auto fields=schema(docs,docs,config,"");
      const auto f=std::find_if(fields.begin(),fields.end(),[](const Field& value){return value.key=="GIPreserveRigidRoomLight";});
-     assert(f!=fields.end()&&f->kind=="check"&&f->saved=="1"&&f->apply=="F");
+     assert(f!=fields.end()&&f->kind=="check"&&f->saved=="1"&&f->apply==ApplyMode::FrameBoundary);
      const auto changed=applyChanges(docs,fields,f->id()+"\t0\n");const auto next=configOf(changed,"");
      assert(liveQualityUpdate(config.quality,next.quality).giPreserveRigidRoomLight==0);
      assert(!giRequestChanged(config.quality,next.quality,config.celestial,next.celestial));
@@ -98,8 +120,8 @@ int main(int argc,char** argv){
     {const auto initial=factoryDocuments();const auto config=configOf(initial,"");const auto fields=schema(initial,initial,config,"");
      for(const char* key:{"NativeMoreLights","NativeModelLightLimit","NativeTerrainLightLimit"}){
          auto f=std::find_if(fields.begin(),fields.end(),[&](const Field& value){return value.key==key;});assert(f!=fields.end());
-         if(f->kind=="check"){assert(f->saved=="1"&&f->factory=="1"&&f->apply=="R");continue;}
-         assert(f->saved=="8"&&f->factory=="8"&&f->apply=="F"&&f->high=="8");
+         if(f->kind=="check"){assert(f->saved=="1"&&f->factory=="1"&&f->apply==ApplyMode::Restart);continue;}
+         assert(f->saved=="8"&&f->factory=="8"&&f->apply==ApplyMode::FrameBoundary&&f->high=="8");
          const auto edited=applyChanges(initial,fields,f->id()+"\t"+f->low+"\n");const auto next=configOf(edited,"",true);
          assert(next.nativeLightLimits[f->key=="NativeTerrainLightLimit"]==unsigned(std::stoul(f->low)));
          fails([&]{applyChanges(initial,fields,f->id()+"\t9\n");});fails([&]{applyChanges(initial,fields,f->id()+"\t2\n");});
@@ -113,7 +135,7 @@ int main(int argc,char** argv){
         const auto palette=std::find_if(fields.begin(),fields.end(),[](const auto& field){
             return field.section=="Appearance"&&field.key=="Palette";
         });
-        assert(palette!=fields.end()&&palette->saved=="Default"&&palette->apply=="F");
+        assert(palette!=fields.end()&&palette->saved=="Default"&&palette->apply==ApplyMode::FrameBoundary);
         for(const std::string preset:{"Vibrant","Atmospheric"}){
             const auto changes=palette->id()+"\t"+preset+"\n";
             const auto selected=applyChanges(docs,fields,changes);
@@ -167,7 +189,7 @@ int main(int argc,char** argv){
     auto docs=documents(after);Config active=configOf(docs,"");auto fields=schema(docs,docs,active,"");unsigned q=0,c=0;for(auto& f:fields){q+=f.file==0;c+=f.file==2;}
     assert(q==std::size(NorthlightQuality::Keys)+1&&c>=22*28);fails([&]{applyChanges(docs,fields,"Q\tQuality\tWeather\t2\n");});fails([&]{applyChanges(docs,fields,"Q\tQuality\t../path\t1\n");});
     {const auto findStay=[](const std::vector<Field>& list)->Field{for(const auto& f:list)if(f.key=="NativeLightStay")return f;assert(false);return {};};
-     const auto initial=findStay(fields);assert(initial.saved=="1"&&initial.active=="1"&&initial.factory=="1"&&initial.apply=="R");
+     const auto initial=findStay(fields);assert(initial.saved=="1"&&initial.active=="1"&&initial.factory=="1"&&initial.apply==ApplyMode::Restart);
      const auto disabled=applyChanges(docs,fields,initial.id()+"\t0\n");
      const auto pending=findStay(schema(disabled,docs,active,""));assert(pending.saved=="0"&&pending.active=="1");
      const auto restarted=findStay(schema(disabled,disabled,configOf(disabled,""),""));assert(restarted.active=="0");
@@ -191,7 +213,7 @@ int main(int argc,char** argv){
         assert(liveQualityUpdate(active.quality,configOf(selected,"").quality).autoNormalFilter==unsigned(*mode-'0'));
     }
     for(const auto* key:{"AutoBumpModels","AutoDisplacementStrength","AutoDisplacementDistance","AutoDisplacementDetail","AutoModelDisplacementStrength","AutoModelDisplacementDistance","AutoModelDisplacementDetail","AutoHeightBalance","AutoMaterialOcclusionDistance","AOQuality"}){
-        unsigned found=0;for(const auto& f:fields)if(f.file==0&&f.key==key){++found;assert(f.available&&f.apply=="F");auto changed=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(changed,"").quality.preset==active.quality.preset);}assert(found==1);
+        unsigned found=0;for(const auto& f:fields)if(f.file==0&&f.key==key){++found;assert(f.available&&f.apply==ApplyMode::FrameBoundary);auto changed=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(changed,"").quality.preset==active.quality.preset);}assert(found==1);
     }
     for(const auto* value:{"High","Medium","Low"}){auto selected=applyChanges(docs,fields,std::string("Q\tQuality\tAOQuality\t")+value+"\n");auto config=configOf(selected,"");assert(std::string(NorthlightQuality::aoQualityName(liveQualityUpdate(active.quality,config.quality).aoQuality))==value);}
     // Saved and active method names must survive menu/INI round trips, including ASSAO.
@@ -202,7 +224,7 @@ int main(int argc,char** argv){
       edited[0].set("Quality","AOMethod",&value);
       auto config=configOf(edited,"");assert(config.quality.aoMethod==method&&liveQualityUpdate(active.quality,config.quality).aoMethod==method);
       bool found=false;for(const auto& f:schema(edited,edited,config,""))if(f.key=="AOMethod"){
-       found=true;assert(f.saved==methods[method]&&f.active==methods[method]&&f.apply=="F");}assert(found);
+       found=true;assert(f.saved==methods[method]&&f.active==methods[method]&&f.apply==ApplyMode::FrameBoundary);}assert(found);
      }}
     unsigned live=0;for(const auto& k:NorthlightQuality::Keys)live+=liveQuality(k.name);assert(live>40&&live<std::size(NorthlightQuality::Keys));
     for(const auto& f:fields)if(f.file==2&&f.section=="default"&&f.key=="sun_fog_gain")assert(f.inherited=="1"&&std::stof(f.factory)==4.3f);
@@ -210,7 +232,7 @@ int main(int argc,char** argv){
      auto reloaded=configOf(edited,"");assert(reloaded.celestial.fallback.fogDensity[0]==1.8f);
      assert(reloaded.celestial.fallback.fogDensity[1]==active.celestial.fallback.fogDensity[1]);
      bool found=false;for(const auto& f:fields)if(f.file==2&&f.section=="default"&&f.key=="sun_fog_density"){
-         found=true;assert(f.apply=="F"&&f.low=="0"&&f.high=="4"&&f.factory=="1");}assert(found);
+         found=true;assert(f.apply==ApplyMode::FrameBoundary&&f.low=="0"&&f.high=="4"&&f.factory=="1");}assert(found);
      fails([&]{applyChanges(docs,fields,"C\tdefault\tsun_fog_density\t4.1\n");});}
     {
         std::string changes;
@@ -231,9 +253,9 @@ int main(int argc,char** argv){
         assert(explicitValue(edit[WaterFile],"Water","AntiAliasing")=="0");
         const auto saved=schema(edit,initial,config,"","native,dxvk","",true);
         for(const auto& f:saved){
-            if(f.key=="WaveStrength")assert(f.apply=="S"&&f.saved=="2.5");
-            if(f.key=="AntiAliasing")assert(f.apply=="S"&&f.saved=="0"&&f.inherited=="1");
-            if(f.file==WaterHostFile&&f.key=="Enable")assert(f.apply=="R"&&f.saved=="0"&&f.active=="1");
+            if(f.key=="WaveStrength")assert(f.apply==ApplyMode::OnSave&&f.saved=="2.5");
+            if(f.key=="AntiAliasing")assert(f.apply==ApplyMode::OnSave&&f.saved=="0"&&f.inherited=="1");
+            if(f.file==WaterHostFile&&f.key=="Enable")assert(f.apply==ApplyMode::Restart&&f.saved=="0"&&f.active=="1");
         }
         fails([&]{applyChanges(initial,combined,"W\tWater\tWaveStrength\t5\n");});
         fails([&]{applyChanges(initial,combined,"W\tWater\tNearReflection\t1.05\n");});
@@ -301,7 +323,7 @@ int main(int argc,char** argv){
             assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
             const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
                 expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&
-                expected.key!="SkyCloudCoverage";
+                expected.key!="SkyClouds"&&expected.key!="SkyCloudCoverage";
             if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
             assert(found->available==supported);
         }
@@ -324,7 +346,7 @@ int main(int argc,char** argv){
         };
         for(const auto* key:{"Puddles","PuddleFillSeconds","PuddleDrySeconds"}){
             const auto& puddles=field(key);
-            assert(puddles.file==WaterFile&&puddles.apply=="S"&&puddles.kind=="slider");
+            assert(puddles.file==WaterFile&&puddles.apply==ApplyMode::OnSave&&puddles.kind=="slider");
         }
         auto limited=complete;
         limited.modelDisplacement=limited.spellFog=limited.canopy=limited.nativeTerrainLights=false;
@@ -341,18 +363,18 @@ int main(int argc,char** argv){
             assert(availableVulkanSetting(supported,limited));
         }
         const auto& wave=field("WaveStrength");
-        assert(wave.saved=="1.75"&&wave.apply=="S");
+        assert(wave.saved=="1.75"&&wave.apply==ApplyMode::OnSave);
         NorthlightSettingsDraft::Draft draft;
         draft.bind(&snap->fields);
         assert(draft.waterReflectionDistance()==&field("ShortReflectionDistance"));
         draft.bind(&proxyFields);
         assert(draft.waterReflectionDistance()&&draft.waterReflectionDistance()->key=="ReflectionDistance");
         const auto& enable=field("Enable");
-        assert(enable.file==WaterHostFile&&enable.saved=="0"&&enable.active=="0"&&enable.apply=="R");
+        assert(enable.file==WaterHostFile&&enable.saved=="0"&&enable.active=="0"&&enable.apply==ApplyMode::Restart);
         const auto& worldDistance=field(NativeFarClipOverride);
-        assert(worldDistance.saved=="0"&&worldDistance.active=="0"&&worldDistance.apply=="F");
+        assert(worldDistance.saved=="0"&&worldDistance.active=="0"&&worldDistance.apply==ApplyMode::FrameBoundary);
         const std::vector<Change> edits={{enable.id(),"1"},{wave.id(),"2.25"},{field("NativeGraphicsApi").id(),"vulkan"},
-            {worldDistance.id(),"1"},
+            {worldDistance.id(),"7500"},
             {field("UnderwaterDaylight").id(),"0"},
             {field("WorldFog").id(),"0"},{field("HDRExposure").id(),"1.25"}};
         assert(service.preview(edits));
@@ -360,7 +382,7 @@ int main(int argc,char** argv){
         auto update=service.after(startup);
         assert(update&&update->preview&&!update->runtime->quality.worldFog);
         assert(update->runtime->tideglassDaylight);
-        assert(update->runtime->extendedDrawDistance);
+        assert(update->runtime->drawDistanceYards==7500);
         assert(update->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==1.25f);
         assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","WaveStrength")=="1.75");
         service.acknowledge(*update);
@@ -368,7 +390,7 @@ int main(int argc,char** argv){
         waitIdle("revert");
         auto reverted=service.after(update->revision);
         assert(reverted&&!reverted->preview&&reverted->runtime->quality.worldFog);
-        assert(!reverted->runtime->extendedDrawDistance);
+        assert(!reverted->runtime->drawDistanceYards);
         assert(reverted->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==0.0f);
         service.acknowledge(*reverted);
         assert(service.commit(snap->revision,edits));
@@ -377,7 +399,7 @@ int main(int argc,char** argv){
         const auto committed=service.after(reverted->revision);
         assert(committed&&!committed->preview&&!committed->runtime->quality.worldFog);
         assert(!committed->runtime->tideglassDaylight);
-        assert(committed->runtime->extendedDrawDistance);
+        assert(committed->runtime->drawDistanceYards==7500);
         assert(committed->runtime->hdr[NorthlightHdrSettingsContract::Exposure]==1.25f);
         assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","WaveStrength")=="2.25");
         assert(explicitValue(Document(readImage(path/"water.ini").raw),"Water","UnderwaterDaylight")=="0");
@@ -389,7 +411,7 @@ int main(int argc,char** argv){
         const auto renderer=Document(readImage(path/"northlight-renderer.ini").raw).values();
         assert(explicitValue(renderer,"Renderer","Backend")=="dxvk");
         assert(nativeGraphicsApi(renderer)=="vulkan");
-        assert(nativeFarClipOverride(renderer));
+        assert(nativeFarClipOverride(renderer)==7500);
     }
     {
         auto docs=factoryDocuments();
@@ -454,7 +476,7 @@ int main(int argc,char** argv){
         fails([&]{applyChanges(docs,fields,child.id()+"\t1.25\n");});
     }
     // HDR mode and grading both participate in live preview and Revert.
-    {unsigned hdrFields=0;for(const auto& f:fields)if(f.file==1&&f.section=="Renderer"&&f.key!="Backend"&&f.key.rfind("Native",0)!=0){++hdrFields;assert(f.available&&f.apply=="F");auto edited=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(edited,"").hdr.size()==NorthlightHdrSettingsContract::Count);}assert(hdrFields==NorthlightHdrSettingsContract::Count);
+    {unsigned hdrFields=0;for(const auto& f:fields)if(f.file==1&&f.section=="Renderer"&&f.key!="Backend"&&f.key.rfind("Native",0)!=0){++hdrFields;assert(f.available&&f.apply==ApplyMode::FrameBoundary);auto edited=applyChanges(docs,fields,f.id()+"\t"+f.factory+"\n");assert(configOf(edited,"").hdr.size()==NorthlightHdrSettingsContract::Count);}assert(hdrFields==NorthlightHdrSettingsContract::Count);
      auto unavailable=fields;for(auto& f:unavailable)if(f.key=="HDRMaxNits")f.available=false;fails([&]{applyChanges(docs,unavailable,"R\tRenderer\tHDRMaxNits\t600\n");});
      Document hdrDoc("[Renderer]\nHDRContrast=1.35\nHDRExposure=-1.25\nHDRPaperWhite=240\n");auto g=configOf({Document(""),hdrDoc,Document(""),Document("")},"");assert(g.hdr[4]==1.35f&&g.hdr[5]==-1.25f&&g.hdr[1]==240);}
     // Wide bloom is opt-in, persisted globally while HDR is off, and live.
@@ -462,7 +484,7 @@ int main(int argc,char** argv){
      assert(configOf(Documents{},"").hdr[WideBloom]==0);
      auto path=root/"wide-bloom";std::filesystem::create_directories(path);Store wide(path);auto before=wide.read();auto documentsBefore=documents(before);
      auto config=configOf(documentsBefore,"");auto available=schema(documentsBefore,documentsBefore,config,"");
-     bool checkbox=false;for(const auto& f:available)if(f.key=="HDRWideBloom"){checkbox=true;assert(f.kind=="check"&&f.factory=="0"&&f.apply=="F");}assert(checkbox);
+     bool checkbox=false;for(const auto& f:available)if(f.key=="HDRWideBloom"){checkbox=true;assert(f.kind=="check"&&f.factory=="0"&&f.apply==ApplyMode::FrameBoundary);}assert(checkbox);
      auto changed=applyChanges(documentsBefore,available,"R\tRenderer\tHDRWideBloom\t1\nR\tRenderer\tExperimentalHDR\t0\n");
      auto after=before;after[1]={true,changed[1].bytes()};wide.commit(before,after);auto reloaded=configOf(documents(wide.read()),"");
      assert(reloaded.hdr[WideBloom]==1&&reloaded.hdr[Enabled]==0);
@@ -501,42 +523,42 @@ int main(int argc,char** argv){
      auto idle=[&]{return service.status().state!=Status::State::Busy;};
      assert(!service.snapshot());assert(waitFor([&]{return service.requestSnapshot();}));assert(waitFor([&]{return service.snapshot()&&idle();}));
      auto snap=service.snapshot();const auto diskBefore=store.read();assert(snap->revision==Store::revision(diskBefore)&&snap->activeRevision==snap->revision);
-     unsigned q=0,r=0;for(const auto& f:snap->fields){q+=f.file==0;r+=f.apply=="R";}assert(q==std::size(NorthlightQuality::Keys)+1&&r>0);
+     unsigned q=0,r=0;for(const auto& f:snap->fields){q+=f.file==0;r+=f.apply==ApplyMode::Restart;}assert(q==std::size(NorthlightQuality::Keys)+1&&r>0);
      assert(!service.status().restartRequired);
      auto find=[&](const std::shared_ptr<const Snapshot>& s,const char* key){for(const auto& f:s->fields)if(f.key==key)return f;assert(false);return Field{};};
-     assert(find(snap,"Weather").apply=="F"&&find(snap,"CommandStream").apply=="R"&&find(snap,"EquipmentLights").apply=="F"&&find(snap,"AOMethod").apply=="F");
+     assert(find(snap,"Weather").apply==ApplyMode::FrameBoundary&&find(snap,"CommandStream").apply==ApplyMode::Restart&&find(snap,"EquipmentLights").apply==ApplyMode::FrameBoundary&&find(snap,"AOMethod").apply==ApplyMode::FrameBoundary);
      // preview: no file writes; "R" and unknown ids are ignored; the latest draft wins
      const auto distance=find(snap,NativeFarClipOverride);
-     assert(distance.kind=="check"&&distance.apply=="F"&&distance.saved=="0"&&distance.active=="0"&&distance.available);
-     assert(!service.extendedDrawDistance());
+     assert(distance.kind=="slider"&&distance.apply==ApplyMode::FrameBoundary&&distance.saved=="0"&&distance.active=="0"&&distance.available);
+     assert(!service.drawDistanceYards());
      const auto serial0=service.status().serial;
      std::vector<Change> d1={{"Q\tQuality\tWeather","1"},{"Q\tQuality\tCommandStream","0"},{"Q\tQuality\tNoSuchKey","1"}},d2={{"Q\tQuality\tWeather","0"}};
      assert(service.preview(d1));assert(service.preview(d2));
      assert(waitFor([&]{auto u=service.after("");return idle()&&service.status().serial>serial0&&u&&u->preview;}));
      auto u=service.after("");assert(u->preview&&u->config.quality.weather==0&&u->runtime->quality.commandStream==qualityOf(documents(diskBefore)[0],"").commandStream);
      assert(store.read()==diskBefore);assert(u->revision.rfind(snap->revision+"+preview",0)==0);
-     assert(service.preview({{"Q\tQuality\tWeather","1"},{"Q\tQuality\tCommandStream","0"},{distance.id(),"1"}}));
+     assert(service.preview({{"Q\tQuality\tWeather","1"},{"Q\tQuality\tCommandStream","0"},{distance.id(),"4250"}}));
      assert(waitFor([&]{auto v=service.after(u->revision);return idle()&&v&&v->preview&&v->config.quality.weather==1;}));
      auto v=service.after(u->revision);assert(v->config.quality.commandStream==qualityOf(documents(diskBefore)[0],"").commandStream); // "R" key not previewed
-     assert(v->runtime->extendedDrawDistance&&store.read()==diskBefore);
-     service.acknowledge(*v);assert(service.extendedDrawDistance()&&!service.after(v->revision));assert(service.revision()==snap->revision);
+     assert(v->runtime->drawDistanceYards==4250&&store.read()==diskBefore);
+     service.acknowledge(*v);assert(service.drawDistanceYards()==4250&&!service.after(v->revision));assert(service.revision()==snap->revision);
      // an invalid draft is an error, not a crash, and does not replace the active preview
      const auto serial1=service.status().serial;assert(service.preview({{"Q\tQuality\tWeather","9"}}));
      assert(waitFor([&]{return idle()&&service.status().serial>serial1;}));assert(service.status().state==Status::State::Error&&!service.status().message.empty()&&!service.after(v->revision));
      // clearPreview returns the renderer to the saved configuration under the real revision
      assert(service.clearPreview());assert(waitFor([&]{auto c=service.after(v->revision);return idle()&&c&&!c->preview;}));
      auto cleared=service.after(v->revision);assert(cleared->revision==snap->revision&&cleared->config.quality.weather==qualityOf(documents(diskBefore)[0],"").weather);service.acknowledge(*cleared);
-     assert(!service.extendedDrawDistance());
+     assert(!service.drawDistanceYards());
      const auto serial2=service.status().serial;assert(service.clearPreview());assert(waitFor([&]{return service.status().serial>serial2;}));assert(!service.after(cleared->revision)); // nothing previewed: no update
      // commit: transactional, then the live part reaches the renderer
      const int savedWeather=qualityOf(documents(diskBefore)[0],"").weather;const std::string flipped=savedWeather?"0":"1";
-     assert(service.commit(snap->revision,{{"Q\tQuality\tWeather",flipped},{"Q\tQuality\tCommandStream","0"},{distance.id(),"1"}}));
+     assert(service.commit(snap->revision,{{"Q\tQuality\tWeather",flipped},{"Q\tQuality\tCommandStream","0"},{distance.id(),"4250"}}));
      assert(waitFor([&]{return idle();}));
      if(service.status().state!=Status::State::Saved)std::cerr<<service.status().message<<std::endl;
      assert(service.status().state==Status::State::Saved);
      auto saved=service.after(cleared->revision);auto disk=store.read();assert(saved&&!saved->preview&&saved->revision==Store::revision(disk)&&saved->revision!=snap->revision);
      assert(saved->config.quality.weather==(flipped=="1")&&saved->config.quality.commandStream==0&&saved->runtime->quality.weather==(flipped=="1"));
-     assert(saved->runtime->extendedDrawDistance&&configOf(documents(disk),"").extendedDrawDistance);
+     assert(saved->runtime->drawDistanceYards==4250&&configOf(documents(disk),"").drawDistanceYards==4250);
      assert(saved->runtime->quality.commandStream==qualityOf(documents(diskBefore)[0],"").commandStream);
      assert(service.status().restartRequired&&service.status().message.find("restart")!=std::string::npos);
      auto after=service.snapshot();assert(after->revision==saved->revision&&find(after,"Weather").saved==flipped&&find(after,"CommandStream").saved=="0"&&find(after,"CommandStream").active!="0");

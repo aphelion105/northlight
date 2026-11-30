@@ -146,8 +146,8 @@ assert sum(sources[n].count('NorthlightUpload::readBackLock()') for n in sites)=
 readers=sum(sources[n].count('NorthlightReplayCopies::Reader<') for n in sites)
 assert readers==8,readers # 4 + 2 + 2 read-back sites, every one through the reader (replay_copy_reader.h)
 reader=sources['replay_copy_reader.h']
-assert reader.count('NorthlightUpload::readBackLock()')==2 and reader.count('->Lock(')==2 # the whole-buffer fill and the ordinary fallback lock
-assert reader.index('if(enabled.load(std::memory_order_relaxed)&&b){')<reader.index('->Lock(0,slot->size') # the stream gate comes first: with it off only the fallback runs
+assert reader.count('->Lock(off,size,out,NorthlightUpload::readBackLock())')==reader.count('->Lock(')==1
+assert reader.index('if(enabled.load(std::memory_order_relaxed)){')<reader.index('whole.lock(0,slot->size')<reader.index('buffer.lock(off,size,out)')
 renderer=sources['renderer.cpp']
 backend=sources['renderer_backend_windows.h']
 gate='NorthlightUpload::ReadBackNoOverwrite.store(module&&!result.fallback&&last.info.dxvk&&NorthlightBackend::dxvkMajor(last.info.dxvkVersion)>=3,std::memory_order_relaxed);'

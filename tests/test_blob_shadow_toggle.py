@@ -69,7 +69,7 @@ int main(){
         auto active=S::configOf(docs,"");auto fields=S::schema(docs,docs,active,"");
         const S::Field *toggle=nullptr,*strength=nullptr;
         for(const auto& f:fields){if(f.key=="BlobShadows")toggle=&f;if(f.key=="BlobShadowStrength")strength=&f;}
-        assert(toggle&&strength&&toggle->kind=="check"&&toggle->apply=="F"&&toggle->available&&toggle->factory=="1");
+        assert(toggle&&strength&&toggle->kind=="check"&&toggle->apply==S::ApplyMode::FrameBoundary&&toggle->available&&toggle->factory=="1");
         D::Draft draft;draft.bind(&fields);std::string missing;
         assert(D::blocked(draft,*toggle,missing)==D::Block::None); // Still editable with ActorShadows=0.
         draft.set(*toggle,"0");assert(D::blocked(draft,*strength,missing)==D::Block::NeedsKey&&missing=="BlobShadows");

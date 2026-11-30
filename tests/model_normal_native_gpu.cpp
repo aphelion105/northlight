@@ -6,6 +6,7 @@
 #include "native_local_light_renderer.h"
 #include "displacement_shader_patch.h"
 #include "hdr_sky_foreground.h"
+#include "native_material_capture_patch.h"
 
 struct ModelNormalPacketTestAccess {
     // A frozen reference renderer can still run the pre-existing MRT cases.
@@ -145,6 +146,11 @@ int main(int argc,char** argv){
         bool evictSource=false,downstreamRead=false;double captureUs=0;
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
         std::chrono::milliseconds hybridWarmup{};
+        NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> materialVS;
+        NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> materialPS;
+        Target materialTarget{};
+        unsigned materialControl=0;
+        std::vector<unsigned char> referenceMaterial;
 #endif
         auto frame=[&](bool mrt,unsigned scenario=0,unsigned fault=0,bool hybrid=false,bool sparse=false){
             ModelNormalPacketTestAccess::drawState(*n,extension,mrt,0);
@@ -158,6 +164,9 @@ int main(int argc,char** argv){
             if(scenario==10){ok(d->SetDepthStencilSurface(alternateDepth));ok(d->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,1,0));ok(d->SetDepthStencilSurface(depth));}
             if(scenario==7){ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,msColor));ok(d->SetDepthStencilSurface(msDepth));}
             ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff112233,1,0));
+#ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
+            if(scenario==39)ok(d->ColorFill(materialTarget.s,nullptr,0));
+#endif
             if(scenario==22){IDirect3DSurface9* previous=nullptr;ok(d->GetRenderTarget(0,&previous));ok(d->SetRenderTarget(0,sky.s));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->SetRenderTarget(0,previous));previous->Release();}
             unsigned nativeDraws=0;ok(d->BeginScene());
             auto occluder=[&]{
@@ -220,7 +229,21 @@ int main(int argc,char** argv){
                 if(fault&&i==1){calls.after=fault&1;calls.failAfter=fault&1;switch(fault/2){case 1:calls.failTarget=calls.targetSets+1;break;case 2:calls.failRender=calls.renderSets+1;break;case 3:calls.failVS=calls.vsSets+1;break;case 4:calls.failPS=calls.psSets+1;break;}}
                 const auto drawGeometry=[&]{++nativeDraws;return nativeGeometry();};
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
-                const auto hr=deferred?n->hybridDraw(drawGeometry,receiver,proof,written):n->nativeDraw(drawGeometry,true,proof);
+                auto render=drawGeometry;
+                HRESULT hr;
+                if(scenario==39){
+                    ok(d->SetRenderTarget(3,materialTarget.s));ok(d->SetVertexShader(materialVS.p));ok(d->SetPixelShader(materialPS.p));
+                    ok(d->SetTexture(14,checker));
+                    float controls[36]={.07f,48.f,.001f,1.f,0,0,1,1};
+                    ok(d->SetPixelShaderConstantF(materialControl,controls,9));
+                    const auto materialProof=[&](auto*,auto* vs,auto* ps)->unsigned{
+                        return vs==materialVS.p&&ps==materialPS.p?
+                            NorthlightNativeModelNormals::PairValid|NorthlightNativeModelNormals::OuterRestoresVertex|
+                            NorthlightNativeModelNormals::OuterRestoresPixel:0;
+                    };
+                    hr=deferred?n->hybridDraw(render,receiver,materialProof,written):render();
+                    ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));ok(d->SetTexture(14,nullptr));ok(d->SetRenderTarget(3,nullptr));
+                }else hr=deferred?n->hybridDraw(render,receiver,proof,written):n->nativeDraw(render,true,proof);
 #else
                 const auto hr=n->nativeDraw(drawGeometry,true,proof);
 #endif
@@ -251,6 +274,13 @@ int main(int argc,char** argv){
             if(timing)return ModelNormalPacketTestAccess::committed(*n);
             if(scenario==7)ok(d->StretchRect(msColor,nullptr,color.s,nullptr,D3DTEXF_NONE));
             auto rgb=pixels(color),normals=canonicalNormals(capturedPixels(n->texture(),W,H));
+#ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
+            if(scenario==39){
+                auto materialImage=pixels(materialTarget);
+                if(!mrt){assert(std::any_of(materialImage.begin(),materialImage.end(),[](auto value){return value!=0;}));referenceMaterial=std::move(materialImage);}
+                else assert(materialImage==referenceMaterial);
+            }
+#endif
             const unsigned committed=ModelNormalPacketTestAccess::committed(*n);commits+=committed!=0;++cases;
             if(!mrt){referenceColor=rgb;referenceNormals=normals;}else{if(rgb!=referenceColor)std::printf("RGB_DIFFERENCE fixture=%s material=%u hdr=%u alpha=%u scenario=%u fault=%u localDraws=%llu localFallbacks=%llu %s\n",file,material,hdr,alpha,scenario,fault,(unsigned long long)lighting.draws,(unsigned long long)lighting.fallbacks,ModelNormalPacketTestAccess::stats(*n).c_str());assert(rgb==referenceColor);auto expected=referenceNormals;
                 if(!hybrid&&committed&&(scenario==2||scenario==3||scenario==6||scenario==12||scenario==19||scenario==22||(scenario>=14&&scenario<=16))){for(unsigned y=0;y<H;++y)std::memset(expected.data()+size_t(y)*W*8,0,W/2*8);}
@@ -326,6 +356,17 @@ int main(int argc,char** argv){
             Sleep(520);
             assert(frame(true,0,0,true)==N&&ModelNormalPacketTestAccess::queued(*n)==0);
             hybridWarmup={};
+            assert(!NorthlightWaterShaderPatch::patch(vcode.data(),vcode.size(),patched));
+            ok(d->CreateVertexShader(reinterpret_cast<const DWORD*>(patched.data()),materialVS.out()));
+            assert(NorthlightNativeMaterialCapture::patch(pcode.data(),pcode.size(),patched,materialControl,false,false,false,true,3));
+            ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(patched.data()),materialPS.out()));
+            materialTarget=target(W,H,D3DFMT_A16B16G16R16F,8);
+            n->reset();frame(false,39);
+            unsigned combined=0;
+            for(unsigned i=0;i<4;++i)combined=frame(true,39,0,true);
+            assert(combined==N&&ModelNormalPacketTestAccess::queued(*n)==0);
+            dispose(materialTarget);
+            std::printf("MODEL_MATERIAL_NORMAL_MRT_PASS draws=%u exactColor=1 exactMaterial=1 exactNormals=1\n",combined);
 #endif
             std::printf("MODEL_NORMAL_HYBRID_PASS exact RGB and normal images with occluders and late fallback\n");
         }

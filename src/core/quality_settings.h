@@ -32,7 +32,7 @@ struct Settings {
     unsigned giPreserveRigidRoomLight=1;
     unsigned celestialStyle=0; // 0 = native placement/size; 1 = Forever orbit and size curves.
     unsigned celestialEffects=1,godrays=1; // Sky replacement and directional fog scattering have independent owners.
-    unsigned skyCloudCoverage=32;
+    unsigned skyClouds=0,skyCloudCoverage=32;
     unsigned treeCanopy=1,treeCrown=1;
     int giBrightness=0; // Signed percent of measured indirect radiance; -100 = none, +100 = double.
     // 0.3.141: shadow fate tracker (diagnostic log only; never changes the image).
@@ -164,7 +164,7 @@ struct Settings {
     unsigned autoNormalFilter=1;
     unsigned coldLampBounds=0;
     unsigned modelNormalSampleGrid=0;
-    char origin[135]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
+    char origin[136]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
 };
 struct Key {
     const char* name;unsigned Settings::*field=nullptr;int Settings::*signedField=nullptr;
@@ -304,6 +304,7 @@ inline const Key Keys[]={
     {"GIPrelitMix",&Settings::giPrelitMix,0,100,{100,100,100}},
     {"GIPreserveRigidRoomLight",&Settings::giPreserveRigidRoomLight,0,1,{1,1,1}},
     {"CelestialEffects",&Settings::celestialEffects,0,1,{1,1,1}},
+    {"SkyClouds",&Settings::skyClouds,0,1,{0,0,0}},
     {"SkyCloudCoverage",&Settings::skyCloudCoverage,0,100,{32,32,32}},
     {"Godrays",&Settings::godrays,0,1,{1,1,1}},
     {"TreeCanopy",&Settings::treeCanopy,0,1,{1,1,1}},

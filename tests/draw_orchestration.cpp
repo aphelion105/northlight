@@ -58,6 +58,7 @@ struct Ext {
  HRESULT draw(unsigned form,D3DPRIMITIVETYPE t,INT base,UINT minimum,UINT vertices,UINT start,UINT count,const void* indices,D3DFORMAT format,const void* data,UINT stride){++e->raws;e->event(Raw,{form,t,base,minimum,vertices,start,count,int64_t(uintptr_t(indices)),format,int64_t(uintptr_t(data)),stride});return e->cfg.nativeResult;}
  HRESULT DrawPrimitive(D3DPRIMITIVETYPE t,UINT start,UINT count){return draw(0,t,0,0,0,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
  HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT minimum,UINT vertices,UINT start,UINT count){return draw(1,t,base,minimum,vertices,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
+ void observeIndexedStencil(D3DRENDERSTATETYPE){assert(false);}
  HRESULT DrawPrimitiveUP(D3DPRIMITIVETYPE t,UINT count,const void* data,UINT stride){return draw(2,t,0,0,0,0,count,nullptr,D3DFMT_UNKNOWN,data,stride);}
  HRESULT DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE t,UINT minimum,UINT vertices,UINT count,const void* indices,D3DFORMAT format,const void* data,UINT stride){return draw(3,t,0,minimum,vertices,0,count,indices,format,data,stride);}
 };
@@ -75,7 +76,8 @@ struct Bump {
  Env* e;bool active()const{return e->cfg.materialActive;}void beginDraw(){e->event(BeginBump);}void beforeNativeDraw(){e->event(BeforeNative);}
  void setSceneDepthScratch(bool,void*){}
  bool nativeMaterialPending()const{return false;}
- void allowNativeM2Fusion(bool,void*,float,bool=false){}void endNativeMaterialDraw(){}
+ bool fusionAllowed=false;
+ void allowNativeM2Fusion(bool allowed,void*,float,bool=false){fusionAllowed=allowed;}void endNativeMaterialDraw(){}
  template<class Draw>void capture(IDirect3DVertexShader9* vs,Draw draw,bool up,const NorthlightAutoDisplacement::Args* g,const NorthlightCaptureMetadata::PositionBounds* pos,NorthlightAutoDisplacement::CaptureSource* source,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* hint=nullptr){
   assert(!hint);
   assert(vs==shader()&&g&&source);if(pos)assert(pos->owner==g&&pos->shader==vs);if(e->owner)assert(e->owner==g);e->action(Material,{up,bool(pos),pos&&pos->known,g->draw.indexed});source->mesh=17;source->pose=23;source->bank=29;source->declaration=reinterpret_cast<IDirect3DVertexDeclaration9*>(2);if(e->cfg.componentDraw)draw();
@@ -109,11 +111,18 @@ struct Base {
   bool submitted=false,written=false;
  };
  HybridNormalDraw* hybridNormalDraw=nullptr;
+ bool standaloneM2Normals=false;
  DWORD drawRenderState(D3DRENDERSTATETYPE)const{return 0;}
  bool sampledDrawTimers()const{return env.cfg.diagnostics;}
  bool auroraDrawProven=true;std::array<float,3> auroraDrawScale{1,2,3};float auroraDrawIntensity=2;
  Env env;Ext extStorage{&env};Ext* ext=&extStorage;World worldStorage{&env};World* world=&worldStorage;Bump bumpStorage{&env};BumpHandle autoBump{&bumpStorage};Normals normalStorage{&env};Normals* modelNormals=&normalStorage;
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;bool indexedPairGate=false,particlePairGate=false;
+ struct IndexedPair {bool rejected=false;bool rejectsShader(IDirect3DVertexShader9*)const{return rejected;}} indexedPair;
+ IndexedPair* gameIndexedPair=&indexedPair;
+ unsigned indexedPairMaterialScalar=0,indexedFlushes=0,indexedAttempts=0;
+ bool indexedCoverageDraw=false;
+ static HRESULT paintIndexedCoverage(void*,void*,HRESULT(*)(void*)){assert(false);return E_FAIL;}
+ void flushIndexedPair(const char* =nullptr){++indexedFlushes;}
  bool menuScene=false,enabled=true,applied=false,failed=false,modelNormalsNeeded=true,frameDrawGates=true,particleOn=false,spellOn=false,skyBandSeen=false,rainMrtBound=false,blobOriginal=false,shadowSwapOriginal=false,extensionFault=false;
  bool retainM2MaterialTargets=false;
  struct { unsigned left=0; } uiDrawDiagnostic;
@@ -142,7 +151,7 @@ struct Base {
  void beginIndexedPairDraw(){}
  template<class Geometry>std::shared_ptr<const NorthlightDrawSnapshot::Mesh> pendingIndexedSource(const Geometry&,IDirect3DVertexShader9*){return {};}
  template<class Source>void noteIndexedPairSource(IDirect3DVertexShader9*,const Source&){}
- template<class Geometry,class Submit>HRESULT submitIndexedPair(const Geometry&,Submit serial){return serial();}
+ template<class Geometry,class Submit>HRESULT submitIndexedPair(const Geometry&,Submit serial){++indexedAttempts;return serial();}
  bool diagnostics()const{return env.cfg.diagnostics;}HRESULT hdrResumeWorld(){env.event(Resume);return env.cfg.resumeResult;}
  LONGLONG* sampledHookTimer(){return &ticks;}
  template<class Work>bool extensionWork(const char* stage,Work work){if(extensionFault)return false;env.event(Stage,{int64_t(hashString(stage))});try{work();return true;}catch(const std::exception&){env.event(Fault,{int64_t(hashString(stage))});failed=extensionFault=true;enabled=false;return false;}}
@@ -176,6 +185,12 @@ struct Base {
 template<class T>static HRESULT dispatch(T& d,unsigned form,unsigned count){const auto* v=reinterpret_cast<const void*>(0x12340);const auto* i=reinterpret_cast<const void*>(0x56780);switch(form){case 0:return d.DrawPrimitive(D3DPT_TRIANGLELIST,13,count);case 1:return d.DrawIndexedPrimitive(D3DPT_TRIANGLELIST,-3,7,19,13,count);case 2:return d.DrawPrimitiveUP(D3DPT_TRIANGLELIST,count,v,48);default:return d.DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,7,19,count,i,count&1?D3DFMT_INDEX16:D3DFMT_INDEX32,v,48);}}
 static void normalize(std::vector<Record>& rows){for(size_t i=1;i<rows.size();++i)if(rows[i-1][0]==DropBlob&&rows[i][0]==First){auto b=i;while(b+1<rows.size()&&rows[b+1][0]!=DropTerrain)++b;if(b+1<rows.size()){auto value=rows[i-1];rows.erase(rows.begin()+i-1);rows.insert(rows.begin()+b+1,value);}}}
 int main(int argc,char**){unsigned checked=0;
+ for(bool reject:{false,true}){
+  Current draw;draw.configure(Config{});draw.indexedPairGate=true;draw.indexedPair.rejected=reject;
+  assert(SUCCEEDED(dispatch(draw,1,2)));
+  assert(draw.bumpStorage.fusionAllowed==reject&&draw.indexedFlushes==unsigned(reject));
+  assert(draw.indexedPairMaterialScalar==unsigned(reject)&&draw.indexedAttempts==unsigned(!reject));
+ }
  for(unsigned bits=0;bits<2048;++bits)for(unsigned form=0;form<4;++form){Config c;c.gates=bits&1;c.enabled=!(bits&2);c.failed=bits&4;c.applied=bits&8;c.material=!(bits&16);c.materialActive=bits&32;c.normalDemand=bits&64;c.terrain=bits&128;c.componentDraw=bits&256;c.waterReplay=bits&512;c.normals=!(bits&1024);c.skyGate=!(bits&1024);
   for(unsigned feature=0;feature<18;++feature){auto q=c;switch(feature){case 1:q.hdr=q.linearSky=q.hdrReplay=true;break;case 2:q.claimed=true;break;case 3:q.blob=q.blobClaim=true;break;case 4:q.particle=true;break;case 5:q.particle=q.spell=q.defer=true;break;case 6:q.mist=true;break;case 7:q.rain=q.rainBound=true;break;case 8:q.skyRole=q.skyReplay=true;break;case 9:q.nativeResult=D3DERR_INVALIDCALL;q.skyRole=q.particle=q.hdr=true;break;case 10:q.resumeResult=E_FAIL;break;case 11:q.enabled=q.failed=q.diagnostics=false;break;case 12:q.sceneCurrent=false;break;case 13:q.missingShader=true;break;case 14:q.waterBound=true;break;case 15:q.faultAt=1;break;case 16:q.faultAt=3;break;case 17:q.hdr=q.linearSky=q.hdrReplay=q.capturedSky=true;q.faultAt=6;break;}
    Reference before;Current after;before.configure(q);after.configure(q);auto run=[&](auto& d){try{return dispatch(d,form,(bits&256)?12:(bits&128)?3:2);}catch(const std::exception&){return E_UNEXPECTED;}};const auto a=run(before),b=run(after);normalize(before.env.trace);normalize(after.env.trace);

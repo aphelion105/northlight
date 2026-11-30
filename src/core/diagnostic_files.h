@@ -12,7 +12,7 @@ inline constexpr const char* ReferenceMagic="NLCREF1\n";
 inline bool enable(const std::string& directory)noexcept{
     try{
         std::error_code error;
-        std::filesystem::create_directory(std::filesystem::u8path(directory)/BlobDirectory,error);
+        std::filesystem::create_directory(NorthlightFiles::pathFromUtf8(directory)/BlobDirectory,error);
         if(error)return false;
         const auto path=directory+"/CAPTURE-FORMAT.txt";
         FILE* f=NorthlightFiles::open(path.c_str(),"wb");if(!f)return false;
@@ -29,13 +29,13 @@ inline bool enable(const std::string& directory)noexcept{
 // only meaningful image rows, never D3D pitch padding. It must stop on false.
 template<class Visit> bool write(const std::string& path,Visit visit)noexcept{
     try{
-        const auto destination=std::filesystem::u8path(path);
+        const auto destination=NorthlightFiles::pathFromUtf8(path);
         const auto blobs=destination.parent_path()/BlobDirectory;
         std::error_code error;
         const bool compact=std::filesystem::is_directory(blobs,error);
         if(error&&error!=std::errc::no_such_file_or_directory)return false;
         auto save=[&](const std::filesystem::path& target){
-            FILE* f=NorthlightFiles::open(target.u8string().c_str(),"wb");if(!f)return false;
+            FILE* f=NorthlightFiles::open(target,"wb");if(!f)return false;
             const bool ok=visit([&](const void* data,size_t size){return std::fwrite(data,1,size,f)==size;});
             return std::fclose(f)==0&&ok;
         };
@@ -66,14 +66,14 @@ inline bool bytes(const std::string& path,const void* data,size_t size)noexcept{
 template<class Rows> bool streamImage(const std::string& path,unsigned width,unsigned height,unsigned format,unsigned stride,Rows rows)noexcept{
     try{
         namespace fs=std::filesystem;
-        const auto dest=fs::u8path(path),blobs=dest.parent_path()/BlobDirectory;
+        const auto dest=NorthlightFiles::pathFromUtf8(path),blobs=dest.parent_path()/BlobDirectory;
         const bool compact=fs::is_directory(blobs);
         struct Temporary {
             fs::path path;FILE* file=nullptr;
             ~Temporary(){if(file)std::fclose(file);std::error_code ec;fs::remove(path,ec);}
             bool close(){FILE* f=file;file=nullptr;return std::fclose(f)==0;}
-        } tmp{fs::u8path(path+".part")};
-        tmp.file=NorthlightFiles::open(tmp.path.u8string().c_str(),"wb");if(!tmp.file)return false;
+        } tmp{NorthlightFiles::pathFromUtf8(path+".part")};
+        tmp.file=NorthlightFiles::open(tmp.path,"wb");if(!tmp.file)return false;
         NorthlightBackendLoader::Sha256 hash;uint64_t size=0;
         auto put=[&](const void* p,size_t n){
             if(std::fwrite(p,1,n,tmp.file)!=n)return false;
@@ -86,7 +86,7 @@ template<class Rows> bool streamImage(const std::string& path,unsigned width,uns
             const auto digest=hash.hex();const auto blob=blobs/digest;
             if(fs::exists(blob)){if(fs::file_size(blob)!=size)return false;}
             else fs::rename(tmp.path,blob);
-            tmp.file=NorthlightFiles::open(tmp.path.u8string().c_str(),"wb");
+            tmp.file=NorthlightFiles::open(tmp.path,"wb");
             if(!tmp.file||std::fprintf(tmp.file,"%s%s %llu\n",ReferenceMagic,digest.c_str(),(unsigned long long)size)<=0||!tmp.close())return false;
         }
         fs::rename(tmp.path,dest);return true;

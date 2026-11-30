@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 #include "world_gi.h"
 #include <algorithm>
 #include <atomic>
@@ -33,7 +34,7 @@ class SceneSourceCache {
     static Stamp stamp(const std::string& path){
         // A coherent entry snapshot supplies both fields with one metadata query.
         // If its extra path copy cannot be allocated, keep the original queries.
-        const auto native=std::filesystem::u8path(path);
+        const auto native=NorthlightFiles::pathFromUtf8(path);
         try{
             std::error_code ec;Stamp s;std::filesystem::directory_entry entry(native,ec);if(ec)return s;
             s.bytes=entry.file_size(ec);if(ec)return s;s.modified=entry.last_write_time(ec);s.valid=!ec;return s;

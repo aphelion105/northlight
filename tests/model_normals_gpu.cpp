@@ -32,6 +32,8 @@ struct ModelNormalPacketTestAccess {
     static unsigned materialMismatches(const NorthlightModelNormals& n){return n.materialBankMismatches;}
 #endif
 #ifdef NORTHLIGHT_TEST_LARGE_NORMAL_BATCH
+    static void keepDrawsSeparate(NorthlightModelNormals& n){n.mergeEnabled=false;}
+    static unsigned vertexBankReuses(const NorthlightModelNormals& n){return n.replayWork.vertexBankReuses;}
     static void duplicateProbe(){
         NorthlightModelNormals::DuplicateProbe probe;
         unsigned scans=0,last=0;

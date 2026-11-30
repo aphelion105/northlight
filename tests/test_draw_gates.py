@@ -272,6 +272,7 @@ static std::string psName(IDirect3DPixelShader9* p){return p?"ps"+std::to_string
 static std::string drawName(D3DPRIMITIVETYPE t,UINT a,UINT c){return std::to_string(int(t))+","+std::to_string(a)+","+std::to_string(c);}
 struct MockExt{
     Env* env=nullptr;IDirect3DPixelShader9 ps[2]={{1,nullptr},{2,nullptr}};IDirect3DVertexShader9 vs{1,nullptr};
+    void observeIndexedStencil(D3DRENDERSTATETYPE){}
     HRESULT GetPixelShader(IDirect3DPixelShader9** out){env->call("GetPixelShader");const unsigned w=unsigned(env->h("ps")%3);*out=w<2?&ps[w]:nullptr;return D3D_OK;}
     HRESULT SetPixelShader(IDirect3DPixelShader9* p){env->call("SetPixelShader "+psName(p));return D3D_OK;}
     IDirect3DTexture9 original;
@@ -296,7 +297,8 @@ struct MockWorld{
     bool skyContext(const float*)const{return false;}
     bool ready()const{return context;} /* the old code has no ready(); following the context keeps the runs equivalent */
     bool rainBlendSetting()const{return false;}
-    bool surfaceLightingEnabled()const{return false;}
+    bool lighting=false;
+    bool surfaceLightingEnabled()const{return lighting;}
     bool needsDiagnosticFallback()const{return false;}
     bool actorShadowsEnabled()const{return actorShadows;}
     bool blobShadowsEnabled()const{return true;} // Historical trace oracle keeps the default visibility policy.
@@ -355,16 +357,26 @@ namespace NorthlightDrawSnapshot{struct Draw{};}
 namespace NorthlightAutoDisplacement{struct Args{struct{D3DPRIMITIVETYPE t;INT base;UINT min,vertices,start,count;bool indexed;}draw;};}
 struct ExtensionDevice{struct RawScope{explicit RawScope(MockExt&){}};};
 namespace NorthlightM2Draw {inline std::atomic<bool> requested{false};}
-struct BumpMock{bool active()const{return false;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
+struct BumpMock{bool materialDetail=false;bool active()const{return materialDetail;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
     void endNativeMaterialDraw(){}
-    template<class Draw,class Expand> HRESULT submitNativeMaterial(Draw draw,const void*,Expand){return draw();}
+    bool nativeMaterialPending()const{return false;}
+    template<class Draw,class Expand,class Fused> HRESULT submitNativeMaterial(Draw draw,const void*,Expand,Fused){return draw();}
     bool nativePOM()const{return false;}bool nativeDisplacement()const{return false;}};
 using NorthlightAutoBump=BumpMock;
+struct NorthlightNativeModelNormals {static constexpr unsigned PairValid=1,OuterRestoresVertex=2,OuterRestoresPixel=4;};
 struct Base{
     MoreLightsMock* nativeMoreLights=nullptr;
     struct ParticlePairMock{bool atlasEnabled()const{return false;}};ParticlePairMock* gameParticlePair=nullptr;
-    bool particlePairGate=false;
-    struct NormalStub{unsigned begins=0;void beginNativeDraw(){++begins;}};NormalStub* modelNormals=nullptr;
+    bool particlePairGate=false,indexedPairGate=false;
+    bool combinedM2Normals=false;
+    struct HybridNormalDraw{struct {IDirect3DVertexShader9* p=nullptr;} shader;bool written=false;};
+    HybridNormalDraw* hybridNormalDraw=nullptr;
+    struct ShaderClass{unsigned family=0;};
+    ShaderClass classifyVs(IDirect3DVertexShader9*)const{return {};}
+    static constexpr auto D3DRS_STENCILREF=static_cast<D3DRENDERSTATETYPE>(57);
+    struct NormalStub{unsigned begins=0;void beginNativeDraw(){++begins;}
+        template<class Draw,class Prove>HRESULT hybridDraw(Draw draw,IDirect3DVertexShader9*,Prove,bool&){return draw();}
+    };NormalStub* modelNormals=nullptr;
     virtual ~Base()=default;
     virtual HRESULT DrawPrimitive(D3DPRIMITIVETYPE,UINT,UINT)=0;
     Trace trace;Env env;MockExt extObj;MockWorld worldObj;MockSky skyObj;MockBlobs blobsObj;
@@ -519,6 +531,12 @@ static void runFaint(std::uint64_t seed,bool gates,unsigned faultOneIn,FaintCove
     }
 }
 int main(){
+    {NewDevice d;d.autoBump=std::make_unique<BumpMock>();d.worldObj.lighting=true;
+     d.latchDrawGates();assert(d.indexedPairAutoAllowed&&d.modelNormalsNeeded);
+     d.autoBump->materialDetail=true;assert(d.indexedPairAutoAllowed);
+     d.latchDrawGates();assert(!d.indexedPairAutoAllowed&&d.modelNormalsNeeded);
+     d.autoBump->materialDetail=false;d.latchDrawGates();assert(d.indexedPairAutoAllowed);
+     d.enabled=false;d.latchDrawGates();assert(!d.indexedPairAutoAllowed);}
     {NewDevice d;MoreLightsMock more;d.nativeMoreLights=&more;bool sky=false;unsigned draws=0;
      for(bool enabled:{true,false}){d.enabled=enabled;assert(d.submitGameDraw(2,sky,nullptr,[&]{assert(more.draws==draws+1&&d.worldObj.nativeExtra);++draws;return HRESULT(23);})==23);}
      assert(draws==2&&more.draws==2);}

@@ -278,7 +278,7 @@ private:
         return state&&constants;
     }
 
-    template<class Draw,class Expand> HRESULT submitFusedM2(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial){
+    template<class Draw,class Expand,class Fused> HRESULT submitFusedM2(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial,Fused fused){
         if(!fusedM2.normal)return draw();
         auto& m=fusedM2;
         auto fallback=[&](unsigned reason){
@@ -358,7 +358,7 @@ private:
         set(d->SetPixelShaderConstantF(base,m.bank,9));
         m.bank[3]=captureAlpha;
         const bool bound=ok;
-        const HRESULT hr=bound?draw():E_FAIL;
+        const HRESULT hr=bound?fused(draw,materialVertex,shader->shader,!m.multisampled):E_FAIL;
         ok=true;
         set(d->SetVertexShader(vertex.p));
         set(d->SetPixelShader(pixel.p));
