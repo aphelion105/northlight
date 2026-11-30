@@ -4,10 +4,10 @@
 
 ### Sun and moon
 
-- When the client supplies only the world clock, celestial lighting and
-  twilight follow the native sun and moon orbits, including with Forever Sky
-  enabled. This keeps the lighting aligned with the game's visible discs and
-  glare.
+- On standalone x64 Direct3D 9 clients that supply only the world clock,
+  **Default** and **Forever** use the native sun and moon orbits for lighting
+  and twilight. Glow stays aligned with the visible discs, and **Forever**
+  retains its regional sky colors.
 
 ### Performance
 
