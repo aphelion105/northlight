@@ -537,11 +537,11 @@ public:
     bool comparesPoseValues()const{return bool(poseValues_);}
     void clear(){clearPoseCertificates();pending_=nullptr;pendingProgressFrame_=0;entrySerial_=0;readySkinPrograms_=0;entries_.clear();scratch_.clear();bytes_=0;clock_=frame_=0;expensive_={};stats_={};beginFrame();}
     size_t operationLimit()const{return operationLimit_;}
-    void beginFrame(bool diagnostics=true,size_t packets=0,bool manyPointShadows=false,bool crowdOperations=true,bool workOnly=false,bool coldLampBounds=false){
+    void beginFrame(bool diagnostics=true,size_t packets=0,bool manyPointShadows=false,bool crowdOperations=true,bool workOnly=false,bool coldLampBounds=false,bool extendPointOperations=false){
         fastOpen_=false;fastCount_=0;
         manyPointShadows_=manyPointShadows;coldLampBounds_=coldLampBounds;
         workOnly_=workOnly;readyClosed_=false;
-        operationLimit_=crowdOperationLimit(packets,manyPointShadows&&crowdOperations);
+        operationLimit_=crowdOperationLimit(packets,(manyPointShadows||extendPointOperations)&&crowdOperations);
         diagnostics_=diagnostics;terminalBuild_=false;timeBudget_.reset(packets);++frame_;readyNanoseconds_=heavyNanoseconds_=buildNanoseconds_=classifyNanoseconds_=0;readyCalls_=heavyCalls_=buildCalls_=0;stats_={};
         if(pending_&&pending_->owner.expired()){pending_=nullptr;++stats_.pendingOwnerExpired;}
         else if(pending_&&frame_-pendingProgressFrame_>MaxIdleBuildFrames){pending_=nullptr;++stats_.pendingAbandoned;}

@@ -133,8 +133,8 @@ struct Route {
  bool modelNormalsNeeded=false;
  struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;};
  HybridDraw* hybridNormalDraw=nullptr;
- struct ShaderClass{bool skinned;};
- ShaderClass classifyVs(IDirect3DVertexShader9*)const{return {false};}
+ struct ShaderClass{bool skinned;unsigned family;};
+ ShaderClass classifyVs(IDirect3DVertexShader9*)const{return {false,0};}
  unsigned drawRenderState(unsigned)const{return 0;}
  bool enabled=true,applied=false,failed=false,retainM2MaterialTargets=false;unsigned frame=127;
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;

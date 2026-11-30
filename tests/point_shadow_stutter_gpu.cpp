@@ -832,7 +832,11 @@ struct PointTerrainCoverageTest {
    w.replays.clear();w.replayBoundsCache.clear();
   }
 #endif
-  for(unsigned packets:{816u,969u}){
+  for(unsigned packets:{816u,969u
+#ifdef NORTHLIGHT_POINT_OVERLAP_TEST
+                        ,2048u
+#endif
+                        }){
    constexpr unsigned perSource=33;std::vector<SkinVertex> skinVertices;
    for(unsigned i=0;i<packets;++i)for(unsigned n=0;n<perSource;++n)skinVertices.push_back({{(i?1000.f+float(i):0.f)+(n%3==1?1.f:-1.f),n%3==2?1.f:-1.f,0},{0,63,127,65},{0,1,2,3}});
    IDirect3DVertexBuffer9* skinVB=nullptr;must(d->CreateVertexBuffer(UINT(skinVertices.size()*sizeof(SkinVertex)),0,0,D3DPOOL_MANAGED,&skinVB,nullptr));must(skinVB->Lock(0,0,&data,0));std::memcpy(data,skinVertices.data(),skinVertices.size()*sizeof(SkinVertex));must(skinVB->Unlock());
@@ -849,6 +853,36 @@ struct PointTerrainCoverageTest {
    auto& first=*w.replays[0];const auto prepared=NorthlightReplayBounds::EnvelopeCache::prepareProgram(*skinProgram,skinElements,4);assert(prepared);
    w.replayBoundsCache.beginFrame(false,packets);NorthlightReplayBounds::Budget partial;partial.maxVertices=1;NorthlightReplayBounds::Bounds b;
    assert(w.replayBoundsCache.buildEnclosed(*prepared,*first.shared,first.shared,first.constants,w.context.inverseView,partial,b)==NorthlightReplayBounds::Status::Budget&&!b.valid&&partial.vertices==1);
+#ifdef NORTHLIGHT_POINT_OVERLAP_TEST
+   if(packets==2048){
+    using namespace NorthlightReplayBoundsJob;
+    std::vector<Item> items;
+    const auto bounds=[&](bool expand){
+     w.replayBoundsBegin();
+     assert(gather(items,w.replays,[&](auto*,auto*){return prepared;}));
+     w.replayBoundsCache.beginFrame(false,packets,false,true,true,false,expand);
+     const auto totals=schedule(w.replayBoundsCache,items,w.context.inverseView);
+     assert(totals.boundOperations<=w.replayBoundsCache.operationLimit());
+     apply(items,w.replays,true);w.replayBoundsResolved=true;
+     return totals;
+    };
+    for(unsigned attempts=0;bounds(true).valid<packets;++attempts)assert(attempts<127);
+    const auto render=[&]{
+     w.pointWork={};w.pointSlot().schedule.invalidate();
+     must(d->BeginScene());assert(w.renderPointShadow(light,true,true));must(d->EndScene());drain();
+     return std::make_pair(w.pointWork.replay,image());
+    };
+    unboundedReference();const auto reference=render();
+    const auto beforeBounds=bounds(false);const auto before=render();
+    const auto afterBounds=bounds(true);const auto after=render();
+    assert(beforeBounds.valid<packets&&afterBounds.valid==packets&&afterBounds.boundOperations>beforeBounds.boundOperations);
+    assert(after.first>0&&after.first<before.first&&before.first<reference.first&&before.second==reference.second&&after.second==reference.second);
+    std::printf("POINT_EXTRA_OPERATIONS_GPU_PASS packets=%u bounds=%u->%u draws=%u->%u faces=6 exact=1\n",
+        packets,beforeBounds.valid,afterBounds.valid,before.first,after.first);
+    w.replays.clear();w.replayBoundsCache.clear();
+    continue;
+   }
+#endif
    unsigned before=0,after=0;
    for(unsigned pose=0;pose<3;++pose){
     const float angle=float(pose)*.71f;w.context.inverseView[0]=w.context.inverseView[5]=std::cos(angle);w.context.inverseView[1]=std::sin(angle);w.context.inverseView[4]=-std::sin(angle);w.context.inverseView[12]=float(pose)*.25f;

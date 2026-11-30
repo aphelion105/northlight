@@ -46,7 +46,7 @@ class NorthlightModelNormals {
     bool profileCapture=false;
     bool retainReplayState=false;
     struct ReplayWork {
-        unsigned textureWrites=0,samplerWrites=0,vertexWrites=0,vertexRows=0,pixelWrites=0,pixelRows=0;
+        unsigned textureWrites=0,samplerWrites=0,vertexWrites=0,vertexRows=0,pixelWrites=0,pixelRows=0,vertexBankReuses=0;
     } replayWork;
 
     bool peekDeclaration(IDirect3DVertexDeclaration9*& out)const{
@@ -942,9 +942,9 @@ public:
     template<class Log> void reportReplay(unsigned frame,double cpuMs,Log log)const{
         log("MODEL_NORMALS replay frame=%u cpuMs=%.3f declarationGets=%u sharedDeclarations=%u legacy=%u",
             frame,cpuMs,declarationGets,sharedDeclarations,unsigned(legacyDeclarations()));
-        log("MODEL_NORMALS replay work frame=%u textureWrites=%u samplerWrites=%u vertexWrites=%u vertexRows=%u pixelWrites=%u pixelRows=%u",
+        log("MODEL_NORMALS replay work frame=%u textureWrites=%u samplerWrites=%u vertexWrites=%u vertexRows=%u pixelWrites=%u pixelRows=%u vertexBankReuses=%u",
             frame,replayWork.textureWrites,replayWork.samplerWrites,replayWork.vertexWrites,replayWork.vertexRows,
-            replayWork.pixelWrites,replayWork.pixelRows);
+            replayWork.pixelWrites,replayWork.pixelRows,replayWork.vertexBankReuses);
         log("MODEL_NORMALS palette instances frame=%u draws=%u packets=%u registers=%u failures=%u planned=%u linkedDraws=%u linkedPackets=%u enabled=%u retainBindings=%u inheritedDraws=%u skippedBinds=%u liftedDraws=%u liftedPackets=%u",
             frame,paletteWork.draws,paletteWork.packets,paletteWork.registers,paletteWork.failures,paletteWork.planned,paletteWork.linkedDraws,paletteWork.linkedPackets,
             unsigned(paletteEnabled()),unsigned(retainPaletteBindings()),paletteWork.inheritedDraws,paletteWork.skippedBinds,

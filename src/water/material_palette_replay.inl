@@ -55,26 +55,43 @@
 #endif
         if(!(first.resident||first.sourceReady)||!first.gpuVertex[0]||!first.gpuIndex||!mesh.indexed||mesh.topology!=D3DPT_TRIANGLELIST||
            first.vertexFirst||first.vertexCount!=256||first.states[5]||!sameMaterialPaletteState(first,*deferred[at+1]))return {};
-        const auto* program=materialPalette.program(first.vertex,first.states[2]?nullptr:first.pixel); // ReplayState's FOGENABLE
+        auto* linkedPixel=first.states[2]?nullptr:first.pixel; // ReplayState's FOGENABLE
+        const auto* program=materialPalette.program(first.vertex,linkedPixel);
         if(!program){++paletteShaderRefusals;return {};}
         const auto span=materialPalette.span(mesh,first.declaration,deferredDeclarations);
-        if(!span.count||Base+RowsPerBone*(span.first+span.count)>program->limit)return {};
-        const unsigned capacity=(program->limit-Base)/(RowsPerBone*span.count);
-        unsigned instances=1;
+        if(!span.count||Base+RowsPerBone*(span.first+span.count)>program->sourceLimit)return {};
         // The proof bounds the relocated palette and lists the external float
         // registers read directly by the shader. DEF values come from bytecode.
-        while(instances<capacity&&at+instances<deferred.size()){
-            const auto& next=*deferred[at+instances];
-            if(instances>1&&!sameMaterialPaletteState(first,next))break;
-            if(!std::all_of(program->fixedReads.begin(),program->fixedReads.end(),[&](const auto& run){
-                const unsigned start=run.first*4;
-                return !std::memcmp(first.vertexConstants+start,next.vertexConstants+start,run.count*4*sizeof(float));
-            }))break;
-            ++instances;
+        const auto groupLength=[&](const auto& candidate){
+            const unsigned packed=RowsPerBone*span.count+candidate.instanceRows;
+            const unsigned capacity=(candidate.limit-Base)/packed;
+            unsigned count=1;
+            while(count<capacity&&at+count<deferred.size()){
+                const auto& next=*deferred[at+count];
+                if(count>1&&!sameMaterialPaletteState(first,next))break;
+                if(!std::all_of(candidate.fixedReads.begin(),candidate.fixedReads.end(),[&](const auto& run){
+                    const unsigned start=run.first*4;
+                    return !std::memcmp(first.vertexConstants+start,next.vertexConstants+start,run.count*4*sizeof(float));
+                }))break;
+                ++count;
+            }
+            return count;
+        };
+        unsigned instances=groupLength(*program);
+        static const bool liftRows=[]{
+            const char* value=std::getenv("NORTHLIGHT_MATERIAL_INSTANCE_ROWS");
+            return value&&std::strcmp(value,"1")==0;
+        }();
+        if(instances<2&&liftRows){
+            const auto* lifted=materialPalette.program(first.vertex,linkedPixel,true);
+            if(lifted&&lifted->instanceRows){
+                instances=groupLength(*lifted);
+                if(instances>=2)program=lifted;
+            }
         }
         if(instances<2)return {};
         auto* declaration=materialPalette.declaration(first.declaration,program->semantic,deferredDeclarations);
-        auto* ids=declaration?materialPalette.instanceIds(span.count*sizeof(float)):nullptr;
+        auto* ids=declaration?materialPalette.instanceIds((span.count+program->instanceRows/RowsPerBone)*sizeof(float)):nullptr;
         return ids?MaterialPaletteDraw{program,declaration,ids,span,instances}:MaterialPaletteDraw{};
     }
 
@@ -84,12 +101,27 @@
         const auto& mesh=*first.mesh;
         const auto& placement=first.placement;
         const unsigned rows=RowsPerBone*batch.span.count,start=Base+RowsPerBone*batch.span.first;
+        const unsigned shared=batch.program->instanceRows,packed=rows+shared;
         float bank[MaxBones*RowsPerBone*4];
-        for(unsigned i=0;i<batch.instances;++i)
-            std::memcpy(bank+4*rows*i,deferred[at+i]->vertexConstants+4*start,rows*4*sizeof(float));
-        const UINT offset=(MaxBones-1-batch.span.first)*sizeof(float),stride=batch.span.count*sizeof(float);
+        for(unsigned i=0;i<batch.instances;++i){
+            auto* data=bank+4*packed*i;
+            const auto* source=deferred[at+i]->vertexConstants;
+            if(shared){
+                std::fill_n(data,shared*4,0.f);
+                unsigned row=0;
+                for(const auto& run:batch.program->instanceReads){
+                    std::memcpy(data+row*4,source+run.first*4,run.count*16);
+                    row+=run.count;
+                }
+            }
+            std::memcpy(data+4*shared,source+4*start,rows*16);
+        }
+        const UINT offset=(MaxBones-1+shared/RowsPerBone-batch.span.first)*sizeof(float);
+        const UINT stride=packed/RowsPerBone*sizeof(float);
+        const float bias[]={float(int(start-Base)-int(shared)),0,0,0};
         submitted=SUCCEEDED(d->SetVertexShader(batch.program->instanced.p))&&SUCCEEDED(d->SetVertexDeclaration(batch.declaration))&&
-            SUCCEEDED(d->SetVertexShaderConstantF(Base,bank,rows*batch.instances))&&
+            (!shared||SUCCEEDED(d->SetVertexShaderConstantF(batch.program->biasConstant,bias,1)))&&
+            SUCCEEDED(d->SetVertexShaderConstantF(Base,bank,packed*batch.instances))&&
             SUCCEEDED(d->SetStreamSource(1,batch.ids,offset,stride))&&
             SUCCEEDED(d->SetStreamSourceFreq(1,D3DSTREAMSOURCE_INSTANCEDATA|1))&&
             SUCCEEDED(d->SetStreamSourceFreq(0,D3DSTREAMSOURCE_INDEXEDDATA|batch.instances));
@@ -101,6 +133,7 @@
             }else draw=d->DrawIndexedPrimitive(mesh.topology,placement.baseVertex(),placement.minimumVertex(),mesh.vertexCount,placement.indexStart,mesh.primitiveCount);
             if(SUCCEEDED(draw)){
                 ++paletteDraws;palettePackets+=batch.instances;
+                if(shared)paletteLiftedSaved+=batch.instances-1;
                 if(first.sourceReady){++sourceDraws;sourcePaletteSaved+=batch.instances-1;}
             }
         }

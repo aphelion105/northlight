@@ -17,11 +17,12 @@
         pointReplayCasters.invalidate();
         replayBoundsAbandon();replayBoundsRuns=0;pointBoundsValid=pointMaterialBoundsUsed=0;pointBoundVertices=pointBoundOperations=0;
     }
-    bool replayBoundsManyPointShadows()const{
+    unsigned replayBoundsPointShadowCount()const{
         // The previous selection is only a budget hint on the same map.
-        if(!effects.shadows||!quality.pointShadows||!quality.localLights||NorthlightQuality::localShadowLimit(quality)<4||
-           !active||pointSelectionMap!=active->map)return false;
-        return std::count_if(pointSelection.entries.begin(),pointSelection.entries.end(),[](const auto& entry){return entry.occupied;})>=4;
+        if(!effects.shadows||!quality.pointShadows||!quality.localLights||!active||pointSelectionMap!=active->map)return 0;
+        const unsigned limit=NorthlightQuality::localShadowLimit(quality);
+        return std::min(limit,unsigned(std::count_if(pointSelection.entries.begin(),pointSelection.entries.end(),
+            [](const auto& entry){return entry.occupied;})));
     }
     static bool replayCrowdBoundsOperations(){
 #ifdef NORTHLIGHT_REPLAY_STAND
@@ -36,6 +37,17 @@
     }
     static bool fixedReplayBoundsWork(){
         return NorthlightFrameParityClock::fixedShadowBounds()||NorthlightFrameParityClock::fixedProfileWork();
+    }
+    void beginReplayBoundsFrame(bool diagnostics){
+        static const bool extendPointOperations=[]{
+            const char* value=std::getenv("NORTHLIGHT_POINT_BOUNDS_OPERATIONS");
+            return value&&std::strcmp(value,"1")==0;
+        }();
+        const unsigned lights=replayBoundsPointShadowCount();
+        pointBoundsValid=0;
+        replayBoundsCache.beginFrame(diagnostics,replays.size(),lights>=4,replayCrowdBoundsOperations(),
+            fixedReplayBoundsWork(),quality.coldLampBounds!=0,lights>0&&extendPointOperations);
+        replayBoundsMetadata.beginFrame();
     }
     // A metadata fallback (per-frame preparation cap) keeps the synchronous
     // pass' full-key evaluation as an unshared snapshot of the same program,
@@ -70,7 +82,7 @@
         try{items.reserve(replays.size());replayBoundsFallbacks.reserve(FallbackPreparations);}catch(...){return;}
         if(!replayBoundsWorker.ready())return;
         const bool diagnostics=replayBoundsDiagnosticSample(); /* logs and envelope timing fields only */
-        pointBoundsValid=0;replayBoundsCache.beginFrame(diagnostics,replays.size(),replayBoundsManyPointShadows(),replayCrowdBoundsOperations(),fixedReplayBoundsWork(),quality.coldLampBounds!=0);replayBoundsMetadata.beginFrame();
+        beginReplayBoundsFrame(diagnostics);
         // Program/declaration lookups stay on the render thread.
         replayBoundsFallbacks.clear();replayBoundsCapped=0;
         replayBoundsWorker.nearList().begin(actorMatrices[0],actorValid[0],actorMatrices[1],actorValid[1]); /* the actor maps as last drawn: casters that can be wholly inside one are visited first, the self's own packets before all */
@@ -123,7 +135,7 @@
         heavyBudget.maxVertices=0;heavyBudget.maxOperations=32768;
         buildBudget.maxVertices=2048;buildBudget.maxOperations=65536;
         const bool diagnostics=replayBoundsDiagnosticSample(); /* logs and envelope timing fields only */
-        pointBoundsValid=0;replayBoundsCache.beginFrame(diagnostics,replays.size(),replayBoundsManyPointShadows(),replayCrowdBoundsOperations(),fixedReplayBoundsWork(),quality.coldLampBounds!=0);replayBoundsMetadata.beginFrame();
+        beginReplayBoundsFrame(diagnostics);
         // Hints contain no entry/declaration pointers. Current pose bounds and
         // classifications never survive to another frame or recycled packet.
         for(auto& p:replays){p->pointBounds={};p->boundsWork={};p->boundsPrepared.reset();}

@@ -24,8 +24,13 @@ static void normalConstants(const std::string& dir,IDirect3DVertexDeclaration9* 
     for(unsigned scenario=0;scenario<scenarioCount;++scenario){std::vector<unsigned char> reference,nextReference;unsigned baselineReads=0;
         for(bool reuse:{false,true}){
             CaptureCalls calls(d);DeviceMirror mirror,foreignMirror;ExtensionDevice extension(&calls,&mirror),foreign(&calls,&foreignMirror);std::unique_ptr<MirrorGuard> held;if(scenario!=12)held=std::make_unique<MirrorGuard>(mirror.gate);
-            NorthlightModelNormals normals(&extension);normals.setDeferredCapture(true);normals.testRange(false);normals.testConstantReuse(reuse);normals.setTrustedPoseSource(extension.trustedConstantSource());
+            NorthlightModelNormals normals(&extension
 #ifdef NORTHLIGHT_TEST_LARGE_NORMAL_BATCH
+                ,scenario==0
+#endif
+            );normals.setDeferredCapture(true);normals.testRange(false);normals.testConstantReuse(reuse);normals.setTrustedPoseSource(extension.trustedConstantSource());
+#ifdef NORTHLIGHT_TEST_LARGE_NORMAL_BATCH
+            if(scenario==0)ModelNormalPacketTestAccess::keepDrawsSeparate(normals);
             if(reuse&&scenario==14)normals.setDrawStateSource(extension);
 #endif
             for(unsigned slot=1;slot<4;++slot)ok(extension.SetRenderTarget(slot,nullptr));ok(extension.SetDepthStencilSurface(nullptr));ok(extension.SetRenderTarget(0,output.s));ok(extension.SetDepthStencilSurface(depth));
@@ -109,7 +114,18 @@ static void normalConstants(const std::string& dir,IDirect3DVertexDeclaration9* 
                 assert(ModelNormalPacketTestAccess::materialMismatches(normals)==unsigned(scenario==19));
             }
 #endif
+#ifdef NORTHLIGHT_TEST_LARGE_NORMAL_BATCH
+            if(scenario==0)normals.setCaptureProfiling(true);
+#endif
             assert(normals.finishCaptures());ok(extension.EndScene());auto image=capturedPixels(normals.texture(),128,128);
+#ifdef NORTHLIGHT_TEST_LARGE_NORMAL_BATCH
+            if(scenario==0){
+                const unsigned hits=ModelNormalPacketTestAccess::vertexBankReuses(normals);
+                std::printf("MODEL_NORMALS_REPLAY_BANK reuse=%u skippedComparisons=%u\n",unsigned(reuse),hits);
+                std::fflush(stdout);
+                assert(hits==(reuse?drawCount-1:0));
+            }
+#endif
             for(size_t at=6;at<image.size();at+=8){uint16_t distance;std::memcpy(&distance,image.data()+at,2);nonempty+=distance!=0;}
             if(!reuse){reference=image;baselineReads=fetched;beforeReads+=fetched;}else{assert(image==reference);afterReads+=fetched;epochHits+=stats.hits;blockHits+=stats.blockTests;
                 assert(!stats.selfCheckMismatches);if(!NorthlightReplayCaptureConstants::ValidateEvery){assert(fetched<=baselineReads);if(scenario<3||scenario==4||scenario==11)assert(fetched*3<baselineReads);}
