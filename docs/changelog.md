@@ -6,6 +6,14 @@ Includes the November 30 package refresh.
 
 ### Sun, moon, clouds, and shadows
 
+- On x86 and x64 D3D9, sun and moon shafts use adjacent shadow texels and sample
+  long fog intervals along the view ray. This reduces repeating dark blocks
+  and preserves the shadow outlines from branches and other thin objects.
+- Native rain and the distant scenery behind it receive the same atmospheric
+  haze and fog. Rain streaks no longer cut clear strips through the haze.
+  In imported fog, diffuse sky light fills areas under dense cloud cover,
+  and storm settings soften shadows without changing the fog density.
+
 - Standalone AMD64 D3D9 uses the regional disc and glow controls for recognized
   sun and moon textures. The replacement masks light against world depth and
   captured cloud transmission, including around thin foliage.

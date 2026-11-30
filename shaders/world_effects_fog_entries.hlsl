@@ -11,7 +11,7 @@ float4 FogCloudsActorTiled(float2 uv:TEXCOORD0):COLOR0{return fogClouds(uv,true,
 
 #ifndef NORTHLIGHT_SHADOW_TRANSITION
 bool fogDirectContained(float3 q){
-    return all(abs(q.xy)<1-1.5/DepthParams.z-DepthParams.w)&&q.z>PassInfo.x*4&&q.z<1;
+    return fogShadowCoverage(q)>=1&&q.z>PassInfo.x*4;
 }
 #else
 bool fogDirectContained(float3 q);

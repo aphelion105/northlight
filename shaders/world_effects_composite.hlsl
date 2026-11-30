@@ -257,13 +257,10 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     effect=1-receiverTransmission;
     color*=receiverTransmission;
     if(PassInfo.z<.5){
-        float3 unfogged=color;
-        // Rain streaks were drawn into the scene before the composite: on mask pixels go back toward the unfogged pixel so they are not hazed.
-        float rain=0;
-        [branch]if(!baseLighting||CompositeWork.z<.5)rain=tex2Dlod(RainMask,float4(uv,0,0)).r;
+        // Native rain is already blended into the scene. Bypassing haze on
+        // these pixels would also punch through to the distant background.
         float3 hazed=horizonHaze(color,centerUV,viewZ,d>=.99999&&liquid<=0,true,coverageTransmission);
-        float3 fogged=mad(hazed,fog.a,fog.rgb*coverageTransmission);
-        color=lerp(fogged,unfogged,rain);
+        color=mad(hazed,fog.a,fog.rgb*coverageTransmission);
     }
     if(PassInfo.z==3)color=fog.rgb;
     // Native emission is preserved separately; atmospheric in-scattering

@@ -346,11 +346,10 @@ def main():
     # 8. Source integration.
     shader = world_source_text(fp.src('world_effects.hlsl'))
     cpu = fp.src('world_renderer.h').read_text()
-    composite_src = shader.split('float4 worldComposite(', 1)[1].split('// Separate geometry pass:', 1)[0]
+    composite_src = shader.split('float4 worldCompositeInputs(', 1)[1].split('// Separate geometry pass:', 1)[0]
     helper = block(shader, 'float3 horizonHaze(')
-    # 0.3.202 (rain mask): haze, then the fog mad, in one lerp expression back toward the unfogged colour on rain-mask pixels.
-    assert composite_src.index('horizonHaze(color,centerUV,viewZ,d>=.99999&&liquid<=0,hdrMode,coverageTransmission)') < composite_src.index('fog.a,fog.rgb*coverageTransmission)')
-    assert 'if(PassInfo.z<.5){\n        float3 unfogged=color;' in composite_src
+    haze_call = 'horizonHaze(color,centerUV,viewZ,d>=.99999&&liquid<=0,true,coverageTransmission)'
+    assert composite_src.index(haze_call) < composite_src.index('color=mad(hazed,fog.a,fog.rgb*coverageTransmission)')
     assert '[branch]if(range<=0||HorizonHaze.w<=0)return color;' in helper
     assert helper.index('[branch]') < helper.index('viewPositionDistance') and 'tex2D' not in helper and 'loop' not in helper
     assert 'float range=sky?1:saturate((viewZ-HorizonShape.y)*HorizonShape.z);' in helper

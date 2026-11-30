@@ -155,29 +155,36 @@ float4 DirectionalShadow(float2 uv:TEXCOORD0):COLOR0 {
     float v=directionalShadowFiltered(p,normal.xyz,saturate(normal.w),true,normal.w);
     return float4(v,v,v,1);
 }
+float fogShadowCoverage(float3 q) {
+    if(q.z<=0||q.z>=1)return 0;
+    return saturate((1-max(abs(q.x),abs(q.y)))/.12);
+}
+float2 fogShadowUV(float3 q) {
+    return q.xy*float2(.5,-.5)+.5+.5*DepthParams.w;
+}
+float2 fogShadowKernel(float2 uv,out float2 fraction) {
+    // Use adjacent texels of the snapped far cascade. A wider, sparse grid
+    // loses thin occluders between its nodes and stamps its spacing into shafts.
+    float2 pixel=uv/DepthParams.w-.5;
+    fraction=frac(pixel);
+    return uv-fraction*DepthParams.w;
+}
 #ifndef NORTHLIGHT_SHADOW_TRANSITION
 float fogShadowProjected(float3 q) {
-    // The 192-unit far map covers the 128-unit air volume. Use it throughout:
-    // switching cascade resolution around the moving player changes thin
-    // foliage visibility even at an otherwise stationary world sample.
-    float2 uv=float2(q.x*.5+.5,.5-q.y*.5)+.5*DepthParams.w;
+    // One cascade throughout the air volume keeps its shadow resolution stable.
+    float2 uv=fogShadowUV(q);
     float2 edge=min(uv,1-uv);
-    if(min(min(edge.x,edge.y),min(q.z,1-q.z))<0)return 1;
-    // Filter on a 1.5-world-unit light-plane lattice, independent of the shadow
-    // camera/pivot. Fine leaf silhouettes otherwise alias into falling streaks
-    // when the view-ray samples move. Interpolate comparisons, never depths.
-    float2 plane=(q.xy-FarMatrix[3].xy)*float2(DepthParams.z,-DepthParams.z)/1.5;
-    float2 fraction=frac(plane);
-    float2 weight=fraction*fraction*(3-2*fraction);
+    if(min(min(edge.x,edge.y),min(q.z,1-q.z))<=0)return 1;
+    float2 fraction=frac(uv/DepthParams.w-.5);
     float receiver=q.z-PassInfo.x*4,visibility=0;
     [unroll]for(int tap=0;tap<4;++tap){
         float row=floor(tap*.5);float2 bit=float2(tap-row*2,row);
-        float2 sampleUV=uv+(bit-fraction)*(1.5/(2*DepthParams.z));
+        float2 sampleUV=uv+(bit-fraction)*DepthParams.w;
         float z=tex2Dlod(ShadowFar,float4(sampleUV,0,0)).r;
-        float2 w=lerp(1-weight,weight,bit);
-        visibility+=(receiver<=z?1:0)*w.x*w.y;
+        float2 weight=lerp(1-fraction,fraction,bit);
+        visibility+=(receiver<=z?1:0)*weight.x*weight.y;
     }
-    return visibility;
+    return lerp(1,visibility,saturate(min(edge.x,edge.y)*(2/.12)));
 }
 #else
 float fogShadowProjected(float3 q);

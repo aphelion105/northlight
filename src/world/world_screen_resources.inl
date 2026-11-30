@@ -4,7 +4,6 @@ unsigned screenGroups=0;
 
 void releaseScreenFallbacks(){
     screenFallbacks.releaseScreen();
-    rainMask=nullptr;
 }
 
 void releaseScreenColorTargets(){

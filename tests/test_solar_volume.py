@@ -156,7 +156,7 @@ def main():
                    'float phasePi=mad(.03,narrow,mad(.033,cosine,.22))', '[loop]for(int i=first;i<49&&max(0,(i-offset)*stepLength)<marchEnd;++i)',
                    'float start=max(0,(i-offset)*stepLength);',
                    'float end=min((i+1-offset)*stepLength,surface);',
-                   'visibility+=(receiver<=z?1:0)*w.x*w.y;',
+                   'visibility+=(receiver<=z?1:0)*weight.x*weight.y;',
                    'directWeight+=transmittance*absorb*(visibility*lerp(1,heightFade,SunDirection.w))',
                    'float3 directScatter=sunSource*directWeight;', 'directScatter*=cap/(cap+peak)', 'skySource*(1-transmittance)+directScatter'):
         assert anchor in shader, anchor
@@ -168,13 +168,8 @@ def main():
     assert 'c[22][3]=.0035f+.0031f*c[31][3]' in cpu
     assert 'airBase=lerp(airBase,FogColor.w,generalForest);' in shader
     # Horizon haze sits between the scene and the local scattering, same debug gate.
-    # 0.3.202 (rain mask): the lerp back to the unfogged colour on rain-mask pixels wraps haze + fog mad.
     composite = fp.src('world_effects_composite.hlsl').read_text()
-    assert (composite.index('float3 unfogged=color;') <
-            composite.index('rain=tex2Dlod(RainMask,float4(uv,0,0)).r;') <
-            composite.index('float3 hazed=horizonHaze(color,centerUV,viewZ,d>=.99999&&liquid<=0,hdrMode,coverageTransmission);') <
-            composite.index('float3 fogged=mad(hazed,fog.a,fog.rgb*coverageTransmission);') <
-            composite.index('color=lerp(fogged,unfogged,rain);'))
+    assert composite.index('float3 hazed=horizonHaze(') < composite.index('color=mad(hazed,fog.a,fog.rgb*coverageTransmission);')
     assert 'mad(legacyT,fog.rgb,fogPart)' not in shader
     # 0.3.163: fog-pass-only overrides. The sun's forward soft cap .38 -> .95 (moon .24 kept),
     # the sun's c17 takes the glow hue, c18.rgb is cooled (w kept) for the fog loop only and
@@ -189,7 +184,7 @@ def main():
     assert set_source.index('const auto rgb=sourceRGB(source,volume);') < set_source.index('screenLighting.bindSource(d,bindings,')
     screen = fp.src('world_screen_lighting.h').read_text()
     assert screen.index('d->SetPixelShaderConstantF(17,source.color,1);') < screen.index('fogInputs()') < screen.index('d->SetPixelShaderConstantF(27,source.weights,1);')
-    fog_loop = fog_pass.index('commands.begin(fogScreen.raw().surface,fogPS,fogAmbient);')
+    fog_loop = fog_pass.index('commands.begin(fogScreen.raw().surface,regionalFogGpu.base(),fogAmbient);')
     cool = fog_pass.index('NorthlightSunHue::coolAmbient(c[18],glowHueFrame,sourceWeights[0],fogAmbient);')
     fog_gpu = fp.src('world_atmosphere_commands.h').read_text()
     begin = fog_gpu[fog_gpu.index('void begin('):fog_gpu.index('void sourceMode(')]

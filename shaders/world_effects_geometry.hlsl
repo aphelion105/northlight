@@ -10,7 +10,7 @@ sampler2D ProbeB : register(s6);
 sampler2D ProbeVisibility : register(s7);
 sampler2D EffectCoverage : register(s7); // Final passes only: native alpha layers already in Scene.
 float4 EffectCoverageInfo : register(c79);
-// Final passes: neutral volume fog (x), local light (y), absent rain mask (z),
+// Final passes: neutral volume fog (x), local light (y), reserved (z),
 // zero native surface-fog term in an encoded nonnegative scene (w).
 float4 CompositeWork : register(c80); // zero retains the complete calculation
 float4 PrelitDaylightInfo : register(c81); // x: separate daylight current, y: protected native share, z: room albedo divisor.
@@ -25,7 +25,6 @@ sampler2D BaselineLighting : register(s12);
 sampler2D ActorMap : register(s12);
 sampler2D ActorVisibility : register(s12);
 sampler2D RegionalFog : register(s13); // ground, day extinction, night extra, layer height
-sampler2D RainMask : register(s13); // 0.3.202 (rain mask): WorldComposite only, rain streak coverage (r), 0 without rain
 sampler2D DitherNoise : register(s2); // WorldComposite only: 64x64 signed blue-noise offsets (rgb, +-1/255, POINT, WRAP; sky/dither_noise.h); ShadowNear's slot, idle by then
 sampler2D HdrLinearBase : register(s2); // HDR composition: decoded/expanded legacy pixels and separately captured linear sky.
 float4 RegionalFogInfo : register(c31); // world node0 XY, inverse field span, night fraction

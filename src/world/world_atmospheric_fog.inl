@@ -28,6 +28,7 @@
         const bool (&sourceActive)[2];
         bool geometryReady,applyDirectionalShadows,anyShadowTransition,useHistory,distance,clouds;
         const NorthlightForever::Frame& imported;
+        const NorthlightWeatherEffects::Frame& weather;
         const std::string& frameMap;
         const float (&constants)[68][4];
         IDirect3DTexture9* const* textures;
@@ -80,7 +81,8 @@
             volumeHash(palette.glowMix,sizeof palette.glowMix);
             volumeHash(palette.glow,sizeof palette.glow);
             if(quality.godrays)for(unsigned source=0;source<2;++source){const V dir=volumeDirection(source);const float xyz[]={dir.x,dir.y,dir.z};volumeHash(xyz,sizeof xyz);}
-            if(quality.godrays){volumeHash(sourceWeights,sizeof sourceWeights);volumeHash(&geometryReady,sizeof geometryReady);
+            if(quality.godrays){volumeHash(sourceWeights,sizeof sourceWeights);
+            volumeHash(&in.weather.fog,sizeof in.weather.fog);volumeHash(&geometryReady,sizeof geometryReady);
             volumeHash(sourceActive,sizeof sourceActive);volumeHash(&applyDirectionalShadows,sizeof applyDirectionalShadows);
             volumeHash(&moonClouds,sizeof moonClouds);
             for(unsigned source=0;source<2;++source)if(sourceActive[source]){
@@ -145,7 +147,8 @@
             if(!volumeFog)foreverFog.createRaymarchVariants(d);
             NorthlightForever::constants(in.imported,importedBase,std::clamp(farZ,128.f,4000.f),0.f);
             if(regionalFog.field())importedBase[0][3]=NorthlightSpellFog::fieldAt(*regionalFog.field(),context.camera[0],context.camera[1]).ground;
-            if(!quality.godrays)std::fill_n(importedBase[9],3,0.f);
+            const float shadowGain=quality.godrays?1.f-in.weather.shadowSoften():0.f;
+            for(unsigned layer=0;layer<3;++layer)importedBase[9][layer]*=shadowGain;
             if(!importedNoise)std::fill_n(importedBase[34],3,0.f);
             if(profileSampled())logf("FOG medium eye=%.4f,%.4f,%.4f ground=%.4f field=%.3f,%.3f density=%.7f,%.7f,%.7f range=%.4f proj=%.7f,%.7f depth=%.7f,%.7f",
                 context.camera[0],context.camera[1],context.camera[2],importedBase[0][3],c[31][0],c[31][1],
@@ -180,8 +183,12 @@
                 // The imported direct lobe is calibrated against the sun. The clock-only
                 // moon has no native glow measurement and uses a subdued lunar lobe.
                 if(source==1&&celestial.clockOnly)importedConstants[11][3]*=.06f;
-                importedConstants[11][3]*=nativeSkyVisibility[source].gain();
-                if(!volumeFog)importedConstants[11][3]*=moonClouds.transmission(context.camera,source);
+                float transmission=nativeSkyVisibility[source].gain();
+                // The atlas samples procedural transmission per cell. The
+                // raymarch fallback uses the existing camera estimate.
+                if(!volumeFog)transmission*=moonClouds.transmission(context.camera,source);
+                importedConstants[11][3]*=transmission;
+                for(unsigned layer=0;layer<3;++layer)importedConstants[9][layer]*=transmission;
                 const bool noise=importedNoise;
                 const auto selected=volumeFog
                     ?NorthlightWorldForeverFogShaders::Selection{fogVolume.inject[volumeVariant[source]],fogActorCurrent,!noise,false}

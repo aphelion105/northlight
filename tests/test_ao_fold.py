@@ -215,7 +215,7 @@ wm = json.loads(fp.src('world-shader-build.json').read_text())['shaders']
 # RemovalSmooth owns the scene and AO reads. TemporalLight also samples the
 # receiver baseline and water mask for the local GI crease filter.
 checks[f"WorldComposite and RemovalSmooth fit SM3 with AO, TemporalLight uses {wm['TemporalLight']['static_instruction_slots']} slots"] = (
-    wm['WorldComposite']['static_instruction_slots'] <= 512 and wm['WorldComposite']['samplers'] == [0, 1, 2, 3, 7, 8, 9, 10, 11, 12, 13]  # Current scene depth replaces the lighting-distance dependency on s15.
+    wm['WorldComposite']['static_instruction_slots'] <= 512 and wm['WorldComposite']['samplers'] == [0, 1, 2, 3, 7, 8, 9, 10, 11, 12]
     and wm['RemovalSmooth']['static_instruction_slots'] <= 512 and wm['RemovalSmooth']['samplers'] == [0, 1, 8, 10, 12, 14, 15]
     and wm['TemporalLight']['static_instruction_slots'] <= 400 and
     wm['TemporalLight']['samplers'] == [1, 8, 9, 11, 12, 14, 15])

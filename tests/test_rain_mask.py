@@ -17,26 +17,17 @@ comp = ''.join(comp.split())
 blend = re.search(r'if\(PassInfo\.z<\.5\)\{([^{}]*)\}', comp)
 body = blend.group(1) if blend else ''
 checks = {
-    'rain aliases RegionalFog on sampler s13': all(
-        f'sampler2D {sampler} : register(s13);' in world for sampler in ('RainMask', 'RegionalFog')
+    'native rain keeps the same haze and fog attenuation as the scene': (
+        re.search(r'float3hazed=horizonHaze\(color,.*?;color=mad\(hazed,fog\.a,fog\.rgb\*coverageTransmission\);', body)
+        and 'lerp(' not in body
     ),
-    'only normal composition samples rain coverage, with the base-lighting skip guard': (
-        len(re.findall(r'\btex\w*\s*\(\s*RainMask\b', world)) == 1
-        and 'floatrain=0;' in body
-        and 'if(!baseLighting||CompositeWork.z<.5)rain=tex2Dlod(RainMask,float4(uv,0,0)).r;' in body
-    ),
-    'rain blends the hazed and fogged scene back toward its unfogged color': bool(re.search(
-        r'float3unfogged=color;.*float3hazed=horizonHaze\(color,.*?;'
-        r'float3fogged=mad\(hazed,fog\.a,fog\.rgb\*coverageTransmission\);'
-        r'color=lerp\(fogged,unfogged,rain\);', body
-    )),
 }
 
 world_manifest = json.loads((fp.SHADERS / 'world-shader-build.json').read_text())['shaders']
 for entry in ('WorldComposite', 'WorldCompositeHdr'):
     info = world_manifest[entry]
-    checks[f'{entry} samples s13 within the SM3 budget'] = (
-        13 in info['samplers'] and info['static_instruction_slots'] <= 512
+    checks[f'{entry} leaves s13 free within the SM3 budget'] = (
+        13 not in info['samplers'] and info['static_instruction_slots'] <= 512
         and info['temporary_registers'] < 32
     )
 
@@ -62,21 +53,6 @@ checks['rain writes streak alpha to RT1 and the scrub clears changed depth'] = (
     and bool(scrub)
     and 'clip(abs(tex2D(Scene, uv).r - tex2D(Depth, uv).r) - 1e-6);' in scrub.group(1)
     and 'return 0;' in scrub.group(1)
-)
-
-
-def lerp(a, b, weight):
-    return tuple(x + (y - x) * weight for x, y in zip(a, b))
-
-
-unfogged = (.2, .5, .9)
-hazed = lerp(unfogged, (.6, .7, .8), .35)
-fogged = tuple(color * .7 + fog for color, fog in zip(hazed, (.05, .04, .03)))
-checks['zero rain coverage leaves the fogged color'] = lerp(fogged, unfogged, 0) == fogged
-checks['full rain coverage restores the unfogged color'] = lerp(fogged, unfogged, 1) == unfogged
-checks['half rain coverage gives the midpoint'] = all(
-    abs(mixed - (a + b) / 2) < 1e-12
-    for mixed, a, b in zip(lerp(fogged, unfogged, .5), fogged, unfogged)
 )
 
 for name, ok in checks.items():

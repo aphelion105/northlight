@@ -42,11 +42,17 @@ float4 volumeInjectPoint(float3 ray,float a,float b,float t,bool actor,bool nois
     float3 noise=1;
     [branch]if(noisy&&dot(density,1)>0)noise=foreverNoise(p);
     density*=noise;
-    float visible=directional?foreverVisibility(ray,a,b,t,actor,true):1;
+    // Noisy injection already samples two different points per slice.
+    float visible=directional?foreverVisibility(ray,a,b,t,actor,true,false,!noisy):1;
     float3 g=Forever[6].xyz;
     float3 phase=(1.0/(4*3.14159265))*(1-g*g)*pow(rsqrt(max(1+g*g-2*g*dot(ray,SunDirection.xyz),1e-6)),3);
-    float3 lit=directional?lerp(1,visible,Forever[9].xyz)*phase*Forever[11].xyz*Forever[11].w*moonCloudVisibility(p,FogMoonCloudAtlas):0;
-    float3 ambient=SourcePolicy.x*lerp(1,visible,Forever[9].xyz),shade=SourcePolicy.x*(1-lerp(1,visible,Forever[9].xyz));
+    float transmission=directional?moonCloudVisibility(p,FogMoonCloudAtlas):1;
+    float3 visibility=lerp(1,visible,Forever[9].xyz);
+    float3 lit=directional?visibility*phase*Forever[11].xyz*Forever[11].w*transmission:0;
+    // Diffuse sky light fills the volume under a cloud. An occluded direct
+    // source cannot leave a full-strength pattern in the ambient medium.
+    float3 shade=SourcePolicy.x*(1-visibility)*transmission;
+    float3 ambient=SourcePolicy.x-shade;
     float3 s0=Forever[12].rgb*lit.x+lerp(Forever[35].rgb,Forever[15].rgb,noise.x)*ambient.x+Forever[18].rgb*shade.x;
     float3 s1=Forever[13].rgb*lit.y+lerp(Forever[36].rgb,Forever[16].rgb,noise.y)*ambient.y+Forever[19].rgb*shade.y;
     float3 s2=Forever[14].rgb*lit.z+lerp(Forever[37].rgb,Forever[17].rgb,noise.z)*ambient.z+Forever[20].rgb*shade.z;

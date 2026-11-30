@@ -90,8 +90,9 @@ def main():
         's0': 'screen-ao-raw', 's1': 'scene-depth', 's2': 'screen-ao-raw', 's7': 'effect-coverage'}
     assert 'ao-actor-prepare' in blur['passes'] and 'water-mask' not in blur['passes']['contact-ao-blur']['reads']
     bindings = {row['register']: row['resource'] for row in world['selection']['bindings']}
-    assert {key: bindings[key] for key in ('s1', 's2', 's3', 's8', 's9', 's13')} == {
-        's1': 'scene-depth', 's2': 'hdr-linear-base', 's3': 'local-light', 's8': 'temporal-light', 's9': 'fog-color', 's13': 'rain-mask'}
+    assert {key: bindings[key] for key in ('s1', 's2', 's3', 's8', 's9')} == {
+        's1': 'scene-depth', 's2': 'hdr-linear-base', 's3': 'local-light', 's8': 'temporal-light', 's9': 'fog-color'}
+    assert 's13' not in bindings
     assert 'material-occlusion' not in world['passes']['world-composite']['reads']
     assert 'c80' in world['selection']['registers']['read_registers']
     assert world['selection']['target'] == 'ps_3_0'

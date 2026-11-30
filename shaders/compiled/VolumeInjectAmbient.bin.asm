@@ -257,22 +257,22 @@
  211:     mov r3.y, c9.y
  212:     mul r3.xzw, r3.y, c125.xyyz
  213:     add r3.xzw, r3, c2.y
- 214:     add r4.xyz, -r3.xzww, c2.y
- 215:     mul r4.xyz, r4, c27.x
- 216:     mul r3.xzw, r3, c27.x
- 217:     mul r1.xyz, r1, r3.x
+ 214:     add r3.xzw, -r3, c2.y
+ 215:     mul r3.xzw, r3, c27.x
+ 216:     add r4.xyz, -r3.xzww, c27.x
+ 217:     mul r1.xyz, r1, r4.x
  218:     mul r5.xyz, r3.y, c128
  219:     add r1.xyz, r1, r5
- 220:     mul r5.xyz, r4.x, c134
+ 220:     mul r5.xyz, r3.x, c134
  221:     add r1.xyz, r1, r5
  222:     mov r5.xyz, c152
  223:     add r5.xyz, -r5, c132
  224:     mul r2.xyw, r2.y, r5.xyzz
  225:     add r2.xyw, r2, c152.xyzz
- 226:     mul r2.xyw, r3.z, r2
- 227:     mul r5.xyz, r3.y, c129
- 228:     add r2.xyw, r2, r5.xyzz
- 229:     mul r4.xyw, r4.y, c135.xyzz
+ 226:     mul r2.xyw, r4.y, r2
+ 227:     mul r4.xyw, r3.y, c129.xyzz
+ 228:     add r2.xyw, r2, r4
+ 229:     mul r4.xyw, r3.z, c135.xyzz
  230:     add r2.xyw, r2, r4
  231:     mul r1.xyz, r0.x, r1
  232:     mul r2.xyw, r0.y, r2
@@ -281,10 +281,10 @@
  235:     add r2.xyw, -r5.xyzz, c133.xyzz
  236:     mul r2.xyz, r2.xyww, r2.z
  237:     add r2.xyz, r2, c153
- 238:     mul r2.xyz, r3.w, r2
+ 238:     mul r2.xyz, r4.z, r2
  239:     mul r3.xyz, r3.y, c130
  240:     add r2.xyz, r2, r3
- 241:     mul r3.xyz, r4.z, c136
+ 241:     mul r3.xyz, r3.w, c136
  242:     add r2.xyz, r2, r3
  243:     mul r2.xyz, r0.z, r2
  244:     add r1.xyz, r1, r2

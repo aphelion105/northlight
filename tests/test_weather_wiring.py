@@ -129,10 +129,11 @@ checks['rain mask: clearFrame unbinds RT1 before resetting the per-frame flags']
     < clear.index('rainMaskCleared=rainMaskDrawn=rainMaskFrame=rainMaskOk=rainDepthOk=false;'))
 pr=r[r.index('IDirect3DTexture9* rainMaskPrepare('):r.index('template<class Draw> HRESULT rainBlendDraw(')]
 effects=r[r.index('void renderEffects()'):r.index('/* The guards of every mask decision')]
-checks['rain scrub: production composite prepares and consumes the mask once, before world render']=(
+checks['rain scrub: Tideglass uses the prepared mask to preserve native rain over liquid']=(
     r.count('rainMaskPrepare(')==2 and 'IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;' in effects
-    and effects.index('rainMaskPrepare(')<effects.index('bindEffects(nullptr);')<effects.index('world->setRainMask(rainMaskTex);')<effects.index('const bool rendered=world->render(outputTarget,')
-    and r.count('world->setRainMask(rainMaskTex);')==1)
+    and effects.index('rainMaskPrepare(')<effects.index('snapshotTideglassRain(saved.targets[0],rainMaskTex)')
+    <effects.index('restoreTideglassRain(saved.targets[0],rainMaskTex)')<effects.index('const bool rendered=world->render(outputTarget,')
+    and 'setRainMask' not in effects)
 checks['rain scrub: RT1 unbound, MSAA twin resolved by StretchRect (failure: nullptr and a one-shot log), ONE full-screen quad into the mask texture with depthTex (s0) and rainDepth (s1) POINT, alpha-only write, own SavedState']=(
     'audit=nullptr){\n        rainMrtUnbind();' in pr and 'if(!rainMaskDrawn||!rainDepthOk||' in pr and 'ext->StretchRect(rainMaskMS,nullptr,rainMaskSurface,nullptr,D3DTEXF_NONE)' in pr and 'rainMaskResolveHr=rh;' in pr and 'bindingSkip("RainScrub","resolve-failed")' in pr
     and 'SavedState scrub(ext,&stateBlocks);' in pr and 'effectState();' in pr and 'ext->SetRenderTarget(0,rainMaskSurface)' in pr and 'ext->SetTexture(0,depthTex);ext->SetTexture(1,rainDepth);' in pr
@@ -159,11 +160,17 @@ checks['rain mask MRT: logical HDR target mapping stays on the Device; depth tar
     and 'return ext->SetDepthStencilSurface(mirrorResources.unwrap(pNewZStencil));' in r)
 pdi_=r[r.index('template<class Capture> void prepareDrawImpl('):r.index('    // Terrain draws run with the game')]
 checks['rain mask: no scrub left in prepareDrawImpl or the hook']=('rainScrubDraw' not in pdi_ and 'rainScrubDraw' not in hook)
+imported_fog=fp.src('world_atmospheric_fog.inl').read_text()
+checks['imported fog softens storm shadows and keeps cloud shading in sync with direct light']=(
+    '1.f-in.weather.shadowSoften()' in imported_fog
+    and 'importedBase[9][layer]*=shadowGain' in imported_fog
+    and 'volumeHash(&in.weather.fog,sizeof in.weather.fog)' in imported_fog
+    and 'importedConstants[11][3]*=transmission' in imported_fog
+    and 'importedConstants[9][layer]*=transmission' in imported_fog)
 compositor=fp.src('world_composite.h').read_text()
-checks['rain mask: WEATHER line carries the counters; the composite borrows s13']=('rainMask=%u rainMrtRuns=%u rainMaskSkips=%u' in r and 'rainMaskScrub' not in r
-    and 'd->SetTexture(13,rainMask?rainMask:in.neutralZero);\n        rainMask=nullptr;' in compositor
-    and compositor.index('"world composite"')<compositor.index('d->SetTexture(13,in.restoreRegionalFog);')<compositor.index('return {ok,baseComposite,')
-    and 'localCapture,NorthlightWorldLocalLighting::LocalDirectInputs,regionalFog.texture()' in w and 'void setRainMask(IDirect3DTexture9* t){rainMask=t;}' in w)
+checks['rain mask: WEATHER line carries the counters and the world composite leaves s13 free']=(
+    'rainMask=%u rainMrtRuns=%u rainMaskSkips=%u' in r and 'rainMaskScrub' not in r
+    and 'SetTexture(13,' not in compositor and 'setRainMask' not in w)
 st=r[r.index('bool rainMaskStart(IDirect3DSurface9* maskTarget){'):r.index('bool rainMrtBegin(){')]
 checks['rain mask: after the depth snapshot the mirror relearns stage 0 from the device, so the frame\'s later rain draws still match the rain texture']=(
     'snapped=resolveDepthInto(rainDepth,false);}' in st and st.index('resolveDepthInto(rainDepth,false)')<st.index('{IDirect3DBaseTexture9* stage0=nullptr;if(SUCCEEDED(ext->GetTexture(0,&stage0)))drop(stage0);}')<st.index('if(!snapped)return false;'))

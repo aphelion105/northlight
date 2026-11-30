@@ -142,10 +142,25 @@ float3 foreverNoise(float3 p) {
     }
     return noise;
 }
-float foreverVisibility(float3 ray,float a,float b,float t,bool actorIntegration,bool cullUnneeded,bool skipEmpty=false){
+float fogShadowInterval(float3 ray,float a,float b){
+    float3 center=affinePoint(Camera.xyz+ray*((a+b)*.5),FarMatrix);
+    float3 span=(ray.x*FarMatrix[0].xyz+ray.y*FarMatrix[1].xyz+ray.z*FarMatrix[2].xyz)*(b-a);
+    float2 nearest=abs(center.xy)-abs(span.xy)*.5;
+    if(any(nearest>=1))return 1;
+    // Long frustum slices cross several caster texels. Average visibility
+    // along the slice without changing its density, depth or atlas layout.
+    float texels=max(abs(span.x),abs(span.y))/(2*DepthParams.w);
+    float spread=saturate((texels-1)*.5);
+    int count=spread>0?4:1;
+    float3 step=span*(spread*.25);
+    float visibility=0;
+    [loop]for(int i=0;i<count;++i)visibility+=fogShadowProjected(center+(i-1.5)*step);
+    return visibility*(spread>0?.25:1);
+}
+float foreverVisibility(float3 ray,float a,float b,float t,bool actorIntegration,bool cullUnneeded,bool skipEmpty=false,bool atlas=false){
     float visible=1;
     [branch]if(!cullUnneeded||any(Forever[9].xyz!=0)){
-        visible=fogShadowProjected(affinePoint(Camera.xyz+ray*t,FarMatrix));
+        visible=atlas?fogShadowInterval(ray,a,b):fogShadowProjected(affinePoint(Camera.xyz+ray*t,FarMatrix));
         if(actorIntegration&&FogActorInfo.x>0&&visible>0)visible=fogCombineActor(visible,(skipEmpty?fogActorShadowTiled(affinePoint(Camera.xyz+ray*a,FogActorMatrix),(ray.x*FogActorMatrix[0].xyz+ray.y*FogActorMatrix[1].xyz+ray.z*FogActorMatrix[2].xyz)*(b-a),true):fogActorShadow(affinePoint(Camera.xyz+ray*a,FogActorMatrix),(ray.x*FogActorMatrix[0].xyz+ray.y*FogActorMatrix[1].xyz+ray.z*FogActorMatrix[2].xyz)*(b-a))));
     }
     return visible;

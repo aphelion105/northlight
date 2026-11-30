@@ -517,7 +517,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     NorthlightMirrorAuditSchedule mirrorAuditSchedule;bool mirrorFallbackReported=false;
     bool terrain = false, captured = false, applied = false, enabled = true,masterEnabled=true;
     bool menuScene=false;
-    // 0.3.202 (rain): the rain streak alpha mask (RainMask, s13 of WorldComposite): created on the first mask draw at the effect resources' size; the
+    // 0.3.202 (rain): the Tideglass rain streak alpha mask: created on the first mask draw at the effect resources' size; the
     // flags and the cached eligibility are per frame (clearFrame), the counters are read and zeroed by the WEATHER line.
     // 0.3.202 (rain mask MRT): the mask is written by the rain draws themselves through render target 1 (rainMrtPS); rainMrtBound: RT1 holds the mask target
     // (unbound lazily, rainMrtUnbind); rainDepth: the depth at the frame's first mask draw (INTZ), compared with the final depth by rainScrubPS in renderEffects.
@@ -2166,8 +2166,8 @@ private:
         if(weatherMistReports<4){++weatherMistReports;logf("WEATHER mist draw (skipped) applied=%d terrain=%d",int(applied),int(terrain));weatherDrawStates(count);--weatherStateReports;}
         return true;
     }
-    // 0.3.202 (rain): RainMask. The rain streak coverage mask (red of an A8R8G8B8 the size of the effects, the streaks blended over each other, Z test the game's) lets WorldComposite leave
-    // the streaks out of fog and haze. Eligible only in a terrain frame before the effects, at the effect size.
+    // Tideglass uses the screen-size rain coverage mask to retain native streaks over liquid.
+    // Eligible only in a terrain frame before the effects, at the effect size.
     // 0.3.202 (rain mask MRT): the mask is written by the SAME game draw through render target 1 (rainMrtPS writes oC1 = (1,1,1,streak alpha), RT1 colour-masked to
     // red, so RainBlend's SRCALPHA/INVSRCALPHA lays the streaks over each other in red; the blend state is the game's own, so RT0 keeps RainBlend's colour AND alpha:
     // a separate alpha blend would change RT0's alpha, which the game's glow reads), RT1 stays bound across consecutive rain draws (rainMrtUnbind runs before anything else that draws, clears, copies or

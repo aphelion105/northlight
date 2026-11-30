@@ -383,7 +383,6 @@ private:
     NorthlightWorldScreenFallbacks screenFallbacks;
     IDirect3DTexture9* effectCoverage=nullptr; // Frame-local native overlay coverage, borrowed from the proxy.
     bool effectEmission=false;
-    IDirect3DTexture9* rainMask=nullptr; // 0.3.202 (rain): the proxy's rain streak alpha mask (non-owning, set per frame, cleared after the composite)
     bool fogGeometryReady=false;
     NorthlightWorldContext::TerrainContext context;
     NorthlightCelestial::Context celestial,celestialLight;
@@ -2334,7 +2333,6 @@ public:
         return memo.authored;
     }
     void setNameMask(IDirect3DSurface9* depthStencil){composite.setNameMask(depthStencil);} /* 0.3.212 (task 32): the world depth-stencil holding this frame's name marks (non-owning, for the next render() only; null: no marks) */
-    void setRainMask(IDirect3DTexture9* t){rainMask=t;} /* 0.3.202 (rain): non-owning, for the next render() only */
     const NorthlightWeather::State& weather()const{return weatherState;}
     // 0.3.198 (rain): the settings (Weather 0/1, RainFog 0..2) and the per-frame scalars derived from them and weather():
     // render() and the celestial renderers read this one place; all zero (identity) with Weather=0 or no weather.
@@ -4505,7 +4503,7 @@ public:
         };
         const AtmosphericFogInput fogInputs{
             w,h,farZ,debug,firstSource,sourceActive,geometryReady,applyDirectionalShadows,anyShadowTransition,useHistory,
-            requirements.distance,cf.active,atmosphere.imported,frameMap,c,textures,foldAO?foldAO:screenFallbacks.ao()
+            requirements.distance,cf.active,atmosphere.imported,wx,frameMap,c,textures,foldAO?foldAO:screenFallbacks.ao()
         };
         AtmosphericFogResult fogResult;
         if(!renderAtmosphericFog(fogInputs,fogSource,localLights,atmosphere.fogRects,profile,localCapture,
@@ -4517,10 +4515,10 @@ public:
             foldScene,hdrBase,screenFallbacks.dither(),screenFallbacks.zero(),history.produced().light.texture,
             fogResult.image.texture?fogResult.image.texture:screenFallbacks.ao(),screenLighting.raw().texture,effectCoverage,materialOcclusion,
             materialDetail,worldNormals.texture(),screenLighting.prelit().texture,textures[3],textures[7],profile,materialProfile,
-            localCapture,NorthlightWorldLocalLighting::LocalDirectInputs,regionalFog.texture(),
+            localCapture,NorthlightWorldLocalLighting::LocalDirectInputs,
             {stoneWetness,framePalette.sunTerrainIce,framePalette.sunTerrainSnow,foliageGain},probeLamps
         };
-        const auto composition=composite.draw(d,compositeInputs,rainMask,
+        const auto composition=composite.draw(d,compositeInputs,
              [&](HRESULT hr,const char* name){return check(hr,name);},[&]{
             if(materialProfile&&materialProfile->recording())logf("MATERIAL_APPLY frame=%llu gain=%.3f normalRange=%.1f occlusion=%u occlusionRange=%.1f sunRGB=%.4f,%.4f,%.4f moonRGB=%.4f,%.4f,%.4f ambientRGB=%.4f,%.4f,%.4f",(unsigned long long)materialProfile->frameNumber(),materialBumpGain,materialBumpDistance,unsigned(materialOcclusion!=nullptr),materialOcclusionDistance,sourceColors[0].x,sourceColors[0].y,sourceColors[0].z,sourceColors[1].x,sourceColors[1].y,sourceColors[1].z,context.ambient[0],context.ambient[1],context.ambient[2]);
             materialPixelAudit.sample(materialProfile,&stateBlocks);
@@ -4615,7 +4613,7 @@ public:
         if(frames==1||frames%600==0){if(frames==1||NorthlightDiagnostics::enabled())logf("SHADOW reuse nearInterval=%u farInterval=%u nearReuses=%u farReuses=%u captureSkippedFrames=%u captureDeferrals=%u captureSkip=%u",
             quality.nearShadowInterval,quality.farShadowInterval,nearReuses,farReuses,captureSkippedFrames,captureDeferrals,unsigned(NorthlightQuality::captureSkipPossible(quality,NorthlightQuality::actorShadowWork(quality,applyDirectionalShadows))));
             nearReuses=farReuses=captureSkippedFrames=captureDeferrals=0;}
-        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u rainAbsent=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.rainAbsent),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores));
+        if(profile&&profile->recording())deferLogf("WORLD composite rendererFrame=%u variant=%s width=%u height=%u fog=%u local=%u aoAlphaNeutral=%u combined=%u nativeSurfaceShared=%u distanceFromNormals=%u fogClearSkipped=%u fogHistoryClearSkipped=%u callerStateShared=%u",rendererFrame,composition.aoBase?"ao-hdr":composition.base?"base-hdr":hdrMode?"standard-hdr":"standard-sdr",w,h,unsigned(fogResult.active),unsigned(currentLocalLighting),unsigned(!foldAO||foldAOAlphaNeutral),unsigned(combinedMaterial),unsigned(composition.nativeSurfaceShared),unsigned(normalsProduceDistance),unsigned(fogResult.clearSkipped),unsigned(fogResult.historyClearSkipped),unsigned(callerRestores));
         if(lightingClock){
             const bool imported=atmosphere.imported.valid;
             const unsigned rays=spellWanted?NorthlightSpellFog::kSamples:0;

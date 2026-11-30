@@ -92,6 +92,79 @@ static void globalMediumOracle(IDirect3DDevice9* d){
     std::printf("FOG_GLOBAL_MEDIUM_PASS cases=%u maxTransmittanceError=%g\n",cases,maximum);
 }
 
+// A long radial interval crosses a narrow opaque stripe on the far map.
+// Its midpoint is lit, so a single PCF lookup misses the caster entirely.
+static void shadowIntervalOracle(IDirect3DDevice9* d){
+    constexpr unsigned shadowSize=1024;
+    Image depth{shadowSize,1,D3DFMT_R32F,4,std::vector<unsigned char>(shadowSize*4)};
+    for(unsigned x=0;x<shadowSize;++x){
+        const float z=x==513?.25f:.75f;
+        std::memcpy(depth.pixels.data()+x*4,&z,4);
+    }
+    auto* shadow=texture(d,depth);
+    Image clear{1,1,D3DFMT_R32F,4,std::vector<unsigned char>(4)};
+    const float lit=1;
+    std::memcpy(clear.pixels.data(),&lit,4);
+    auto* dynamic=texture(d,clear);
+    ok(d->SetTexture(3,shadow));ok(d->SetTexture(7,shadow));ok(d->SetTexture(9,dynamic));
+    ok(d->SetTexture(10,dynamic));
+    NorthlightFogVolume volume;assert(volume.resources(d,128,64));
+    IDirect3DSurface9* copy=nullptr;
+    ok(d->CreateOffscreenPlainSurface(volume.cellWidth*8,volume.cellHeight*8,
+        D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&copy,nullptr));
+    constexpr float range=128;
+    const float start=range*63*63*63/262144,end=range,center=(start+end)*.5f;
+    float c[154][4]{};
+    c[1][0]=c[1][1]=c[1][2]=1;c[5][1]=1;c[2][2]=512;c[2][3]=1.f/shadowSize;
+    c[12][0]=2.f/shadowSize;c[14][0]=-center*c[12][0];c[14][2]=.5f;
+    c[27][0]=1;c[31][0]=c[31][1]=10000;c[31][2]=1.f/512;
+    c[89][1]=.4f;c[94][0]=c[95][1]=c[96][2]=c[97][3]=1;
+    c[101][0]=c[102][1]=c[103][2]=c[104][3]=1;
+    c[116][0]=.02f;c[125][0]=1;c[131][0]=1;
+    ok(d->SetPixelShaderConstantF(0,c[0],154));volume.grid(d,range);
+    float expected=0;
+    for(unsigned i=0;i<4;++i){
+        const float x=(i-1.5f)*(end-start)*.25f+512;
+        expected+=1-std::max(1-std::abs(x-513),0.f);
+    }
+    expected*=.25f;
+    assert(expected<.9f);
+    const auto halfNormal=[](unsigned v){return std::ldexp(float(1024+(v&1023)),int((v>>10)&31)-25);};
+    const float sun[4]={0,0,1,1};
+    ok(d->SetPixelShaderConstantF(165,sun,1));
+    uint16_t clearOpacity=0;
+    for(bool cloudy:{false,true})for(unsigned variant:{1u,3u,5u,7u}){
+        const float cloud[4]={cloudy?1.f:0.f,520,0,0};
+        ok(d->SetPixelShaderConstantF(160,cloud,1));
+        ok(d->BeginScene());
+        assert(volume.target(d,volume.raw()));
+        assert(volume.injection(d,volume.injectShader(d,variant),range,false,true));
+        ok(d->EndScene());
+        ok(d->GetRenderTargetData(volume.surface[volume.raw()],copy));
+        D3DLOCKED_RECT lock{};ok(copy->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        uint16_t pixel[4];
+        std::memcpy(pixel,static_cast<const char*>(lock.pBits)+7*(lock.Pitch*volume.cellHeight+volume.cellWidth*8),8);
+        ok(copy->UnlockRect());
+        assert(pixel[0]>=1024&&pixel[0]<0x7c00&&pixel[3]>=1024&&pixel[3]<0x7c00);
+        if(!cloudy&&variant==1)clearOpacity=pixel[3];
+        assert(pixel[3]==clearOpacity);
+        const float measured=halfNormal(pixel[0])/halfNormal(pixel[3]);
+        const float target=cloudy?1-(1-expected)/256:expected;
+        if(std::abs(measured-target)>.002f){
+            std::fprintf(stderr,"FOG_SHADOW_INTERVAL variant=%u cloudy=%u actual=%g expected=%g\n",
+                variant,unsigned(cloudy),measured,target);
+            std::abort();
+        }
+    }
+    for(unsigned slot:{3u,7u,9u,10u})ok(d->SetTexture(slot,nullptr));
+    const float zero[4]={};
+    ok(d->SetPixelShaderConstantF(160,zero,1));ok(d->SetPixelShaderConstantF(165,zero,1));
+    copy->Release();shadow->Release();dynamic->Release();volume.reset();
+    std::printf("FOG_SHADOW_INTERVAL_PASS four variants with clear and covered sky, clearVisibility=%g\n",expected);
+}
+
+
+
 int main(int argc,char** argv){
     std::setvbuf(stdout,nullptr,_IONBF,0);
     assert(argc==2||argc==4);
@@ -102,6 +175,7 @@ int main(int argc,char** argv){
     IDirect3DDevice9* d=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
     ok(d->SetDepthStencilSurface(nullptr));ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
     for(unsigned s=0;s<16;++s){NorthlightFogVolume::sampler(d,s);ok(d->SetSamplerState(s,D3DSAMP_MINFILTER,D3DTEXF_POINT));ok(d->SetSamplerState(s,D3DSAMP_MAGFILTER,D3DTEXF_POINT));}
+    shadowIntervalOracle(d);
     globalMediumOracle(d);
     float maximum=0;unsigned cases=0;
     for(auto dimensions:{std::pair<unsigned,unsigned>{64,48},{137,79},{2,2}}){

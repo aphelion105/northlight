@@ -51,11 +51,10 @@ public:
         NorthlightMaterialProfile* materialProfile;
         NorthlightLightingCapture::Capture* lightingCapture;
         unsigned directInputs;
-        IDirect3DTexture9* restoreRegionalFog=nullptr;
         float materialResponse[4]={};
         bool probeLamps=false;
     };
-    struct Result {bool ok,base,aoBase,rainAbsent,nativeSurfaceShared;};
+    struct Result {bool ok,base,aoBase,nativeSurfaceShared;};
 
     void permitBase(bool enabled){baseAllowed_=enabled;}
     void setNameMask(IDirect3DSurface9* depth){nameMaskDepth_=depth;}
@@ -185,7 +184,7 @@ public:
     }
 
     template<class Check,class AfterMaterial>
-    Result draw(IDirect3DDevice9* d,const Input& in,IDirect3DTexture9*& rainMask,const Check& check,
+    Result draw(IDirect3DDevice9* d,const Input& in,const Check& check,
                 const AfterMaterial& afterMaterial){
         const auto quad=[&]{
             const D3DVIEWPORT9 vp={0,0,in.width,in.height,0,1};
@@ -199,12 +198,8 @@ public:
         const bool aoBaseComposite=baseComposite&&!in.lighting&&hdrAOBasePS_;
         const bool nativeSurfaceShared=baseComposite&&in.foldScene&&NorthlightLegacyFog::surfaceFogIsZero(
             in.nativeFog,in.format==D3DFMT_A8R8G8B8||in.format==D3DFMT_X8R8G8B8);
-        const bool rainAbsent=!rainMask;
-        const float compositeWork[]={in.fog?0.f:1.f,in.localLighting?0.f:1.f,rainAbsent?1.f:0.f,nativeSurfaceShared?1.f:0.f};
+        const float compositeWork[]={in.fog?0.f:1.f,in.localLighting?0.f:1.f,0.f,nativeSurfaceShared?1.f:0.f};
         d->SetPixelShaderConstantF(80,compositeWork,1);
-        // Borrow the regional fog slot for this draw batch.
-        d->SetTexture(13,rainMask?rainMask:in.neutralZero);
-        rainMask=nullptr;
         d->SetTexture(2,in.hdr?in.hdrBase:in.dither?in.dither:in.neutralZero);
         d->SetSamplerState(2,D3DSAMP_ADDRESSU,in.hdr?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP);
         d->SetSamplerState(2,D3DSAMP_ADDRESSV,in.hdr?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP);
@@ -215,11 +210,11 @@ public:
         d->SetTexture(9,in.fogColor);
         if(in.probeLamps&&!probeLampsPS_&&
            !check(d->CreatePixelShader(kWorldProbeLampsShader,&probeLampsPS_),"probe and lamp composite shader"))
-            return {false,baseComposite,aoBaseComposite,rainAbsent,nativeSurfaceShared};
+            return {false,baseComposite,aoBaseComposite,nativeSurfaceShared};
         d->SetPixelShader(in.probeLamps?probeLampsPS_:aoBaseComposite?hdrAOBasePS_:baseComposite?hdrBasePS_:in.hdr?hdrFinalPS_:finalPS_);
         if(in.material.combined){bindMaterial(d,in);d->SetPixelShader(hdrCombinedPS_);}
         NorthlightEffectCoverage::Capture::bind(d,in.effectCoverage,in.effectEmission);
-        if(in.lightingCapture)in.lightingCapture->inputs(3,(1u<<7)|(1u<<13),(1u<<7)|(1u<<13));
+        if(in.lightingCapture)in.lightingCapture->inputs(3,1u<<7,1u<<7);
 
         const auto& layers=in.layers;
         auto* maskDepth=layers.authored?authoredMaskDepth_:layers.prelit?prelitMaskDepth_:layers.unlit?unlitMaskDepth_:nameMaskDepth_;
@@ -265,10 +260,10 @@ public:
             d->SetTexture(0,color_);
             bindMaterial(d,in);
             // Volume fog uses c154 earlier in the frame.
-            if(in.material.solar&&!check(d->SetPixelShaderConstantF(154,in.materialResponse,1),"material response controls"))return {false,baseComposite,aoBaseComposite,rainAbsent,nativeSurfaceShared};
+            if(in.material.solar&&!check(d->SetPixelShaderConstantF(154,in.materialResponse,1),"material response controls"))return {false,baseComposite,aoBaseComposite,nativeSurfaceShared};
             d->SetPixelShader(in.material.solar?solarMaterialPS_[in.hdr]:in.hdr?hdrMaterialPS_:materialPS_);
-            constexpr unsigned materialInputs=(1u<<0)|(1u<<1)|(1u<<4)|(1u<<5)|(1u<<6)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11)|(1u<<12)|(1u<<13)|(1u<<14);
-            if(in.lightingCapture)in.lightingCapture->inputs(3,materialInputs,in.directInputs|(1u<<7)|(1u<<13));
+            constexpr unsigned materialInputs=(1u<<0)|(1u<<1)|(1u<<4)|(1u<<5)|(1u<<6)|(1u<<7)|(1u<<8)|(1u<<9)|(1u<<10)|(1u<<11)|(1u<<12)|(1u<<14);
+            if(in.lightingCapture)in.lightingCapture->inputs(3,materialInputs,in.directInputs|(1u<<7));
             NameMaskCompositeBind mask(d,maskDepth,maskBits);
             const HRESULT materialResult=quad();
             ok=check(materialResult,"full-resolution material light");
@@ -292,8 +287,7 @@ public:
         d->SetSamplerState(2,D3DSAMP_SRGBTEXTURE,FALSE);
         d->SetSamplerState(2,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
         d->SetSamplerState(2,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
-        d->SetTexture(13,in.restoreRegionalFog);
-        return {ok,baseComposite,aoBaseComposite,rainAbsent,nativeSurfaceShared};
+        return {ok,baseComposite,aoBaseComposite,nativeSurfaceShared};
     }
 
 private:

@@ -155,34 +155,32 @@ float directionalShadowFade(float3 p,float3 normal,float confidence,bool previou
     return result;
 }
 
-// Both epochs use their own world-fixed filter phase. A current dynamic comparison
-// is ANDed with each old static comparison before filtering, never after PCF.
+// Combine old static and current dynamic occlusion at each tap before filtering.
 float fogShadowFade(float3 currentQ,float3 previousQ) {
     float result=0,currentVisibility=1;
     [loop]for(int epoch=0;epoch<2;++epoch) {
         bool previous=epoch==1;
         float3 q=previous?previousQ:currentQ;
-        float2 uv=float2(q.x*.5+.5,.5-q.y*.5)+.5*DepthParams.w;
-        float visibility=previous?currentVisibility:1;
-        if(all(uv>=0)&&all(uv<=1)&&q.z>=0&&q.z<=1) {
-            float2 origin=previous?PreviousFarMatrix[3].xy:FarMatrix[3].xy;
-            float2 plane=(q.xy-origin)*float2(DepthParams.z,-DepthParams.z)/1.5;
-            float2 fraction=frac(plane),weight=fraction*fraction*(3-2*fraction);
+        float fallback=previous?currentVisibility:1;
+        float coverage=fogShadowCoverage(q),visibility=fallback;
+        if(coverage>0) {
+            float2 uv=fogShadowUV(q),fraction;
+            float2 first=fogShadowKernel(uv,fraction);
             float bias=(previous?PreviousShadowInfo.y:PassInfo.x)*4;
             visibility=0;
             [loop]for(int tap=0;tap<4;++tap) {
                 float row=floor(tap*.5);float2 bit=float2(tap-row*2,row);
-                float2 delta=(bit-fraction)*(1.5/(2*DepthParams.z));
-                float2 sampleUV=uv+delta;
+                float2 sampleUV=first+bit*DepthParams.w;
                 float visible;
                 if(previous) {
                     float z=tex2Dlod(PreviousStaticFar,float4(sampleUV,0,0)).r;
-                    float3 dynamicPoint=affinePoint(float3(q.xy+delta*float2(2,-2),q.z),PreviousFarToCurrent);
+                    float3 dynamicPoint=affinePoint(float3(q.xy+(sampleUV-uv)*float2(2,-2),q.z),PreviousFarToCurrent);
                     visible=(q.z-bias<=z&&dynamicPoint.z-PassInfo.x*4<=currentDynamicDepth(dynamicPoint,false))?1:0;
                 } else visible=q.z-bias<=tex2Dlod(ShadowFar,float4(sampleUV,0,0)).r?1:0;
-                float2 w=lerp(1-weight,weight,bit);
-                visibility+=visible*w.x*w.y;
+                float2 weight=lerp(1-fraction,fraction,bit);
+                visibility+=visible*weight.x*weight.y;
             }
+            visibility=lerp(fallback,visibility,coverage);
         }
         if(!previous)currentVisibility=visibility;
         result+=visibility*(previous?1-ShadowTransition.y:ShadowTransition.y);
@@ -193,9 +191,8 @@ float fogShadowFade(float3 currentQ,float3 previousQ) {
 row_major float4x4 CurrentFarToPrevious : register(c101);
 bool fogDirectContained(float3 q){
     float3 previous=affinePoint(q,CurrentFarToPrevious);
-    float edge=1-1.5/DepthParams.z-DepthParams.w;
-    return all(abs(q.xy)<edge)&&q.z>PassInfo.x*4&&q.z<1&&
-        all(abs(previous.xy)<edge)&&previous.z>PreviousShadowInfo.y*4&&previous.z<1;
+    return fogShadowCoverage(q)>=1&&q.z>PassInfo.x*4&&
+        fogShadowCoverage(previous)>=1&&previous.z>PreviousShadowInfo.y*4;
 }
 float fogShadowProjected(float3 q){return fogShadowFade(q,affinePoint(q,CurrentFarToPrevious));}
 
