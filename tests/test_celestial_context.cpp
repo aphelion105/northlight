@@ -164,9 +164,18 @@ int main() {
     Context clock;
     assert(!fromWorldClock(-1.f,"Kalimdor",clock));
     assert(!fromWorldClock(0.f,"Expansion01",clock));
-    assert(fromWorldClock(22.5f/24,"Kalimdor",clock)&&clock.clockOnly);
-    const auto clockOrbit=resolveRendererSky(clock,direct,true,"Kalimdor");
-    assert(clockOrbit.valid&&clock.sunWeight==0&&clock.moonWeight>.99f);
+    for(float day:{.441169f,22.5f/24}){
+        assert(fromWorldClock(day,"Kalimdor",clock)&&clock.clockOnly);
+        auto defaultClock=clock;
+        const auto defaultOrbit=resolveRendererSky(defaultClock,direct,false,"Kalimdor");
+        const auto foreverOrbit=resolveRendererSky(clock,direct,true,"Kalimdor");
+        assert(defaultOrbit.valid&&foreverOrbit.valid);
+        assert(defaultOrbit.sun.elevation==foreverOrbit.sun.elevation);
+        assert(defaultOrbit.moon.elevation==foreverOrbit.moon.elevation);
+        assert(clock.sun.angularRadius==defaultClock.sun.angularRadius);
+        assert(clock.moon.angularRadius==defaultClock.moon.angularRadius);
+    }
+    assert(clock.sunWeight==0&&clock.moonWeight>.99f);
     NorthlightMoonClouds::Field field;
     std::copy_n(clock.moon.direction,3,field.moon);
     field.layer[1]=520.f;

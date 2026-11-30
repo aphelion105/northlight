@@ -185,6 +185,10 @@ inline void applyRendererPolicy(Context& c,const float* direct){
         c.moonColor[i]=direct[i]*c.moonWeight;
     }
 }
+inline bool usesForeverOrbit(const Context& c,bool forever){
+    // A clock-only read cannot replace the native billboards or their glare.
+    return forever&&!c.clockOnly;
+}
 inline NorthlightCelestialOrbit::Result resolveRendererSky(Context& c,const float* direct,bool forever=false,const char* map=""){
     NorthlightCelestialOrbit::Result orbit;
     if(!std::isfinite(c.dayFraction)||c.dayFraction<0||c.dayFraction>=1)return orbit;
@@ -193,7 +197,7 @@ inline NorthlightCelestialOrbit::Result resolveRendererSky(Context& c,const floa
     c.lunarBody=!map||std::strcmp(map,"Expansion01")!=0;
     // Outland's skyboxes decide whether a native solar billboard is present.
     // Keep its original trajectory and leave skybox planets on their own meshes.
-    if(forever&&c.lunarBody){
+    if(usesForeverOrbit(c,forever)&&c.lunarBody){
         const auto imported=NorthlightForeverSky::evaluate(c.dayFraction);
         std::copy_n(imported.sun.direction,3,c.sun.direction);std::copy_n(imported.moon.direction,3,c.moon.direction);
         c.sun.angularRadius=NorthlightForeverSky::sunRadius(c.dayFraction);

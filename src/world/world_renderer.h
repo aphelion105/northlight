@@ -2991,8 +2991,9 @@ public:
             const float nativeSunAlpha=celestial.sun.alpha,nativeMoonAlpha=celestial.moon.alpha;
             const double nativeSun=NorthlightCelestialOrbit::elevationDegrees(celestial.sun.direction[2]);
             const double nativeMoon=NorthlightCelestialOrbit::elevationDegrees(celestial.moon.direction[2]);
-            const bool foreverOrbit=NorthlightQuality::foreverCelestial(quality)||(celestial.clockOnly&&quality.celestialStyle);
-            const auto orbit=NorthlightCelestial::resolveRendererSky(celestial,renderDirect,foreverOrbit,map);
+            const bool foreverStyle=NorthlightQuality::foreverCelestial(quality);
+            const bool foreverOrbit=NorthlightCelestial::usesForeverOrbit(celestial,foreverStyle);
+            const auto orbit=NorthlightCelestial::resolveRendererSky(celestial,renderDirect,foreverStyle,map);
             const auto lightOrbit=celestialLightMotion.update(orbit,celestial.dayFraction,visualTime(),
                 celestialLightMap!=map||different(celestialLightCamera,vec(camera),40));
             celestialLightMap=map;celestialLightCamera=vec(camera);
