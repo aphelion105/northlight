@@ -624,11 +624,14 @@ family that gets no class.
 
 In rough priority order:
 
-1. **Port more effects.** Port them one at a time from the source-linked Vulkan
-   effects (`VulkanEffects.cpp` and the files around it in the wowdecomp patch
-   on `feat/native-vulkan`) or from `shaders/*.hlsl`. Good candidates need only
-   depth, colour and the projection: horizon haze, bloom-free composite parts
-   and fog.
+1. **Migrate Northlight's features.** [The migration plan](x64-vulkan-layer-migration.md)
+   goes through every effect and setting: which port directly (mostly from the
+   GLSL in `scripts/integrations/wowdecomp/shaders` and the translator in
+   `build_vulkan_effects.py`), which need shared groundwork first (camera and
+   world state, an effect host, splitting the world pass, the settings panel,
+   replaying draws from other views), and how the ones that cannot migrate as
+   they are (materials, character shadows, water, HDR, engine patches) can be
+   rewritten. Its groundwork G1 replaces step 2's view-matrix item.
 2. **Solve the data gaps.** The view matrix and camera position are not
    read yet. The M2 vertex rows hold a 4×4 transform whose last row is a unit
    vector plus a translation, which suggests a combined transform that includes
