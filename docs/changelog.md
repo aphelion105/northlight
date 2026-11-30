@@ -1,28 +1,15 @@
 # Changelog
 
-## Unreleased
-
-### Sun and moon
-
-- On standalone x64 Direct3D 9 clients that supply only the world clock,
-  **Default** and **Forever** use the native sun and moon orbits for lighting
-  and twilight. Glow stays aligned with the visible discs, and **Forever**
-  retains its regional sky colors.
-
-### Performance
-
-- On compatible single-sample x86 and x64 DXVK CommandStream paths, a single
-  M2 draw can write scene color, material data, and model normals. Draws with
-  incompatible shaders or occupied render targets capture normals through
-  replay. On x64, enable hybrid normal capture with
-  `NORTHLIGHT_X64_M2_NORMAL_MRT=1`. [Development guide](development.md)
-
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
 Includes the November 30 package refresh.
 
 ### Sun, moon, clouds, and shadows
 
+- On standalone x64 Direct3D 9 clients that supply only the world clock,
+  **Default** and **Forever** use the native sun and moon orbits for lighting
+  and twilight. Glow stays aligned with the visible discs, and **Forever**
+  retains its regional sky colors.
 - Procedural sky clouds are off by default. Enable **Show procedural sky
   clouds** in **Sun & moon** to add the procedural layer. Existing native
   skybox clouds still cast shadows.
@@ -113,6 +100,11 @@ Includes the November 30 package refresh.
 
 ### Performance, stability, and diagnostics
 
+- On compatible single-sample x86 and x64 DXVK CommandStream paths, a single
+  M2 draw can write scene color, material data, and model normals. Draws with
+  incompatible shaders or occupied render targets capture normals through
+  replay. On x64, enable hybrid normal capture with
+  `NORTHLIGHT_X64_M2_NORMAL_MRT=1`. [Development guide](development.md)
 - The Windows renderer and source-linked x64 static library build as C++23
   with Zig 0.15.2. Diagnostic files accept UTF-8 paths on Windows.
 - Geometry capture releases buffer locks and rolls back interrupted cache
