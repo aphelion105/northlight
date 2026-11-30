@@ -284,7 +284,7 @@ public:
             },batch,true,&activePixel);
         },batch,false,&activePixel);
         draws=coverage.draws+emission.draws;bindings=coverage.bindings+emission.bindings;
-        if(replacement&&pixel.restoreFailed)return E_FAIL;
+        if(pixel.restoreFailed)return E_FAIL;
         return pixel.failed?fallback():hr;
     }
     IDirect3DTexture9* texture(IDirect3DDevice9* d,IDirect3DSurface9* scene){

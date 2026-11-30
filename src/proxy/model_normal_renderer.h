@@ -786,6 +786,7 @@ public:
     void enableNativeMrt(bool on){nativeMrt.configure(on);}
     void enableHybridMrt(bool on,std::chrono::milliseconds warmup={}){hybridEnabled=on;nativeMrt.setHybridShaderWarmup(warmup);}
     bool hybridRequested()const{return hybridEnabled;}
+    bool mayWriteNativeMrt()const{return hybridEnabled||(!bad&&surface&&frameTarget&&nativeMrt.accepting());}
     bool beginHybridMrt(IDirect3DSurface9* mainDepth){
         if(!hybridEnabled||!deferred||!mainDepth||bad)return false;
         if(hybridDepth)return hybridDepth==mainDepth;

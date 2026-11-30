@@ -243,6 +243,13 @@ exports pass through to the backend. Native Vulkan uses its own renderer.
 The x64 DXVK build uses `CommandStream` from `northlight-quality.ini`. Set
 `CommandStream=0` to use direct submission for comparison. Native D3D9On12 uses
 direct submission. The Tideglass combo below supports the verified AMD64 client.
+DXVK CommandStream selects GameScene instancing when Material detail
+(`AutoBump`) is inactive. When Material detail is active, eligible M2 draws
+use the material MRT path; unsupported draws retain material replay. Live
+settings take effect at the next frame boundary. World lighting retains its
+separate model-normal demand in both modes. `NORTHLIGHT_GAME_PALETTE=0`
+disables GameScene instancing. Values `1` and `2` retain the forced palette
+and index-range experiments, respectively.
 With x64 DXVK, `CommandStream` and 1× MSAA, `NORTHLIGHT_X64_M2_NORMAL_MRT=1`
 opts into writing normals for eligible opaque skinned models in the game draw.
 `RenderProfile` logs the MRT writes and the remaining CPU replay packets.

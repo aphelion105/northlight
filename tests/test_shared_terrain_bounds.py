@@ -141,6 +141,11 @@ struct Route {
  struct{bool active=false,dxvk=false,stream=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
  bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
  bool indexedPairGate=false,particlePairGate=false;void* worldDepth=nullptr;
+ bool standaloneM2Normals=false;
+ struct IndexedPair {bool rejectsShader(IDirect3DVertexShader9*)const{return false;}} indexedPair{};
+ IndexedPair* gameIndexedPair=&indexedPair;
+ unsigned indexedPairMaterialScalar=0;
+ void flushIndexedPair(){assert(false);}
  void* depthTex=nullptr;D3DFORMAT depthSnapshotFormat=D3DFMT_UNKNOWN;bool captured=false;float nearZ=.22f;
  template<class T>void captureWater(IDirect3DVertexShader9*,unsigned,T){events->push_back("water");}
  template<class Source>void noteIndexedPairSource(IDirect3DVertexShader9*,const Source&){}

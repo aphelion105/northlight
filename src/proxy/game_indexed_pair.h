@@ -6,6 +6,9 @@
 // The Device still sees every logical draw. A contiguous run with matching
 // geometry and stencil combines only its final backend submissions.
 class NorthlightGameIndexedPair {
+public:
+    using Paint=HRESULT(*)(void*,void*,HRESULT(*)(void*));
+private:
     using Draw=NorthlightDrawSnapshot::Draw;
     using Mesh=NorthlightDrawSnapshot::Mesh;
     using Palette=NorthlightModelNormalPalette;
@@ -41,6 +44,21 @@ class NorthlightGameIndexedPair {
     unsigned rangeCount=0,rangePrimitives=0;
     UINT streamOffset=0,streamStride=0;
     bool mixedConstants=false,alphaTested=false,joinRanges=false;
+    bool covered=false;
+    void* paintContext=nullptr;
+    Paint paintCoverage=nullptr;
+    struct DrainSite {const char* name=nullptr;unsigned line=0,count=0;};
+    std::array<DrainSite,24> drainSites{};
+    unsigned drainSiteCount=0,otherSingletons=0;
+
+    void noteSingleton(const char* site,unsigned line){
+        for(unsigned i=0;i<drainSiteCount;++i){
+            auto& entry=drainSites[i];
+            if(entry.name==site&&entry.line==line){++entry.count;return;}
+        }
+        if(drainSiteCount<drainSites.size())drainSites[drainSiteCount++]={site,line,1};
+        else ++otherSingletons;
+    }
 
     static bool sameDraw(const Draw& a,const Draw& b){
         return a.topology==b.topology&&a.base==b.base&&a.minimum==b.minimum&&a.vertices==b.vertices&&a.start==b.start&&a.primitives==b.primitives;
@@ -167,6 +185,7 @@ public:
     unsigned stateMisses=0,shaderMisses=0,rangeMisses=0,setupMisses=0;
     unsigned mirroredFloatReads=0,backendFloatReads=0;
     unsigned deferredStencils=0,materializedStencils=0,skippedStencilSets=0;
+    unsigned coverageBatches=0,coverageSaved=0,coverageDrained=0;
     unsigned rangeQueued=0,rangeBatches=0,rangeSaved=0,rangeDrained=0;
     const IndexRanges& indexRangeCache()const{return joinedIndices;}
     explicit NorthlightGameIndexedPair(IDirect3DDevice9* device,ExtensionDevice* reader=nullptr,
@@ -177,11 +196,25 @@ public:
         queuedDraws=batches=drained=sourceMisses=proofMisses=failures=saved=receiverSaved=peak=mixedSaved=constantBarriers=0;
         stateMisses=shaderMisses=rangeMisses=setupMisses=mirroredFloatReads=backendFloatReads=alphaSaved=0;
         deferredStencils=materializedStencils=skippedStencilSets=0;
+        coverageBatches=coverageSaved=coverageDrained=0;
         rangeQueued=rangeBatches=rangeSaved=rangeDrained=0;joinedIndices.clearCounters();
+        drainSiteCount=otherSingletons=0;
+    }
+    template<class Report> void reportSingletonDrains(Report report)const{
+        for(unsigned i=0;i<drainSiteCount;++i){
+            const auto& entry=drainSites[i];
+            report(entry.name,entry.line,entry.count);
+        }
+        if(otherSingletons)report("overflow",0,otherSingletons);
     }
     void setMixedConstants(bool enabled){mixedConstants=enabled;}
+    void setCoveragePainter(void* context,Paint paint){paintContext=context;paintCoverage=paint;}
+    bool pendingCoverage()const{return pending&&covered;}
     void setJoinRanges(bool enabled){joinRanges=enabled&&indexMetadata;}
     bool joiningRanges()const{return joinRanges;}
+    bool rejectsShader(IDirect3DVertexShader9* shader)const{
+        return !joinRanges&&(palette.unavailable||palette.knownRejected(shader,mixedConstants));
+    }
     void clearSource(){source.reset();sourceShader=nullptr;sourceLayout=nullptr;}
     void noteSource(IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* declaration,const std::shared_ptr<const Mesh>& mesh){
         source=mesh;sourceShader=shader;sourceLayout=declaration;
@@ -208,9 +241,19 @@ public:
         }
         return true;
     }
-    HRESULT flush(){
+    HRESULT flush(const char* site="unspecified",unsigned line=0){
         if(rangeCount)return flushRanges();
         if(!pending)return D3D_OK;
+        if(!covered)return flushPalette(site,line);
+        const unsigned beforeBatches=batches,beforeSaved=saved,beforeDrained=drained;
+        auto submit=[&]{return flushPalette(site,line);};
+        const HRESULT hr=paintCoverage(paintContext,&submit,[](void* data){return (*static_cast<decltype(submit)*>(data))();});
+        coverageBatches+=batches-beforeBatches;coverageSaved+=saved-beforeSaved;coverageDrained+=drained-beforeDrained;
+        if(FAILED(hr)&&pending){pending=0;firstSource.reset();++failures;}
+        return hr;
+    }
+private:
+    HRESULT flushPalette(const char* site,unsigned line){
         const unsigned instances=pending, rows=rowCount(), packed=packedRows(), shared=program->instanceRows;
         const bool instancing=instances>1;
         const unsigned restoreFirst=instancing?Base:firstRow();
@@ -255,7 +298,10 @@ public:
                 const float* entry=poses+i*packed*4;
                 const bool bound=writeInstance(entry)&&retry([&]{return d->SetVertexShaderConstantF(firstRow(),entry+shared*4,rows);});
                 hr=bound?draw(first):E_FAIL;
-                if(bound)++drained;
+                if(bound){
+                    ++drained;
+                    if(!instancing)noteSingleton(site,line);
+                }
             }
             restored=writeInstance(liveInstance)&&restored;
         }
@@ -264,17 +310,26 @@ public:
         if(FAILED(hr)||!restored)++failures;
         return restored?hr:E_FAIL;
     }
-    template<class Submit> HRESULT submit(const Draw& a,unsigned kind,Submit serial){
+public:
+    template<class Submit> HRESULT submit(const Draw& a,unsigned kind,Submit serial,bool useCoverage=false){
         if(joinRanges)return submitRange(a,kind,serial);
+        if(useCoverage&&!paintCoverage)return serial();
         if(pending){
             StencilValues current{};
-            if(kind==stencilKind&&sameDraw(first,a)&&knownSource()&&sourceShader==program->source.p&&sourceLayout==layout&&
-               NorthlightSourceIdentity::same(firstSource->sourceIdentity,source->sourceIdentity)&&
-               stencil(current)&&current==firstStencil&&captureInstance(pending)){
+            const char* reason=nullptr;
+            if(useCoverage!=covered)reason="nextCoverage";
+            else if(kind!=stencilKind)reason="nextStencilKind";
+            else if(!sameDraw(first,a))reason="nextRange";
+            else if(!knownSource())reason="nextUnverifiedSource";
+            else if(sourceShader!=program->source.p||sourceLayout!=layout)reason="nextProgramOrLayout";
+            else if(!NorthlightSourceIdentity::same(firstSource->sourceIdentity,source->sourceIdentity))reason="nextSource";
+            else if(!stencil(current)||current!=firstStencil)reason="nextStencil";
+            else if(!captureInstance(pending))reason="nextConstants";
+            if(!reason){
                 ++pending;++queuedDraws;
                 return pending==capacity?flush():D3D_OK;
             }
-            if(const auto hr=flush();FAILED(hr))return hr;
+            if(const auto hr=flush(reason);FAILED(hr))return hr;
         }
         if(kind<2||palette.unavailable||a.topology!=D3DPT_TRIANGLELIST)return serial();
         {
@@ -302,7 +357,7 @@ public:
             if(!ids||!captureInstance(0)){++proofMisses;++setupMisses;return serial();}
             layout=decl.p;instancedLayout=nextLayout;instanceIds=ids;first=a;firstSource=source;
             capacity=(program->limit-Base)/packedRows();stencilKind=kind;alphaTested=alpha!=FALSE;streamOffset=off;streamStride=stride;
-            pending=1;++queuedDraws;
+            covered=useCoverage;pending=1;++queuedDraws;
             return D3D_OK;
         }
     }

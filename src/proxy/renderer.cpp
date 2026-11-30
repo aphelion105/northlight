@@ -328,8 +328,9 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     std::unique_ptr<NorthlightGameParticlePair> gameParticlePair;
     std::optional<MirrorGuard> particlePairGate;
     unsigned indexedPairStencilKind=0;
-    void flushIndexedPair(){
-        if(FAILED(gameIndexedPair->flush())){mirrorState.invalidate();failed=true;}
+    unsigned indexedPairMaterialScalar=0;
+    void flushIndexedPair(const char* site="materialScalar",unsigned line=0){
+        if(FAILED(gameIndexedPair->flush(site,line))){mirrorState.invalidate();failed=true;}
     }
     void flushParticlePair(bool close=false){
         if(FAILED(close?gameParticlePair->flush():gameParticlePair->barrier())){mirrorState.invalidate();failed=true;}
@@ -814,6 +815,7 @@ private:
     }
     NorthlightProjectedDrawAudit projectedAudit;
     NorthlightEffectCoverage::Capture effectCoverage;bool effectCoverageNative=false,hdrRainDraw=false;
+    bool indexedCoverageEnabled=false,indexedCoverageDraw=false;
     unsigned effectCoverageShaderSkips=0;
     NorthlightHdr::SkyForeground hdrSkyForeground{true};
     template<class Draw> HRESULT nativeEffectDraw(bool rain,Draw draw){
@@ -858,6 +860,35 @@ private:
         auto& owner=*static_cast<Device*>(context);
         return owner.effectCoverage.draw(owner.ext,NorthlightEffectCoverage::Write(mode),[&]{return call(paint);},false,pixel);
     }
+    static HRESULT paintIndexedCoverage(void* context,void* paint,HRESULT(*call)(void*)){
+        auto& owner=*static_cast<Device*>(context);
+        return owner.ext->indexedPairBindings([&]{
+            return owner.effectCoverage.draw(owner.ext,NorthlightEffectCoverage::Write::Clear,[&]{return call(paint);});
+        });
+    }
+    static HRESULT paintNativeLightCoverage(void* context,void* draw,WorldRenderer::NativeLightDraw call){
+        auto& owner=*static_cast<Device*>(context);
+        // Native light shaders compose their outputs with coverage while the
+        // planes are bound. Flush the prior palette before entering that path.
+        struct Restore {bool& routed;~Restore(){routed=true;}} restore{owner.indexedCoverageDraw};
+        owner.indexedCoverageDraw=false;
+        if(owner.gameIndexedPair->pendingCoverage())owner.flushIndexedPair("nativeCoverage");
+        return owner.effectCoverage.draw(owner.ext,NorthlightEffectCoverage::Write::Clear,[&]{
+            const auto* pixel=owner.effectCoverage.nativePixel();
+            return call(draw,pixel,pixel?pixel->bound:nullptr);
+        });
+    }
+    bool canDeferIndexedCoverage()const{
+        if(!indexedCoverageEnabled||!indexedPairGate||gameIndexedPair->joiningRanges()||hdrUiPhase||skyPlanet.ready()||auroraDrawProven||
+           spellQueryN||spellQueryUnknown||!mirrorState.active()||!mirrorState.vertexShaderKnown||!mirrorState.vertexShader||
+           (autoBump&&(autoBump->active()||autoBump->nativeMaterialPending()))||
+           (modelNormals&&modelNormals->mayWriteNativeMrt()))return false;
+        if(!world)return true;
+        const auto& settings=world->surfaceSettings();
+        return !world->needsDiagnosticFallback()&&
+            (!(settings.treeCanopy||settings.treeCrown)||!mirrorState.textureKnown[0]||
+             !NorthlightTreeCanopy::contains(mirrorState.textures[0]));
+    }
     template<class Draw> HRESULT effectCoverageDraw(Draw submit,bool replay=false,bool sky=false,bool* skyCaptured=nullptr,
                                                      const NorthlightDrawSnapshot::Draw* ordered=nullptr){
         bool foregroundCaptured=false;
@@ -876,7 +907,10 @@ private:
             return submit();
         };
         auto capture=[&]()->HRESULT{
-        auto fallback=[&]{effectCoverage.endBatch();return native();};
+        auto finishIndexedCoverage=[&]{
+            if(indexedPairGate&&gameIndexedPair->pendingCoverage())flushIndexedPair("coverageExit");
+        };
+        auto fallback=[&]{finishIndexedCoverage();effectCoverage.endBatch();return native();};
 #ifdef NORTHLIGHT_PROFILE_BUILD
         static const bool measureWithoutCoverage=[] {
             const char* value=std::getenv("NORTHLIGHT_PROFILE_SCENE_ABLATION");
@@ -915,6 +949,12 @@ private:
         const auto worldState=NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth);
         if(!worldState.inWorld||!nameMaskFullViewport(worldState.viewport)||!worldDepthBound())return fallback();
         effectCoverage.allowMultisample(NorthlightBackend::isPackagedDxvk(selectedBackend));
+        if(ordered&&!replay&&!sky&&zWrite&&!blend&&write==Write::Clear&&canDeferIndexedCoverage()){
+            struct Restore {bool& routed;~Restore(){routed=false;}} restore{indexedCoverageDraw};
+            indexedCoverageDraw=true;
+            return native();
+        }
+        finishIndexedCoverage();
         if(ordered&&particlePairGate&&effectCoverage.bothPlanesActive()&&
            (family==unsigned(NorthlightSpellLayer::Family::Particle)||family==unsigned(NorthlightSpellLayer::Family::ParticleUnlit))){
             // Bind just the shader that writes the coverage targets around
@@ -1767,7 +1807,7 @@ private:
                (!autoBump||!autoBump->nativeMaterialPending()))return submitHybridModelNormals(draw,prove);
             return modelNormals->nativeDraw(draw,domain,prove);
         };
-        return world&&nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&!worldDebug?world->nativeLocalDraw(frame,worldDepth,native,prepared,autoBump?autoBump->nativePOM():nullptr,source,autoBump?autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel()):native();
+        return world&&nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&!worldDebug?world->nativeLocalDraw(frame,worldDepth,native,this,indexedCoverageDraw?&Device::paintNativeLightCoverage:nullptr,prepared,autoBump?autoBump->nativePOM():nullptr,source,autoBump?autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel()):native();
     }
     template<class Draw> void captureModelNormals(IDirect3DVertexShader9* vs,Draw draw,bool userMemory,const NorthlightAutoDisplacement::Args& geometry,NorthlightAutoDisplacement::CaptureSource* source=nullptr){
         if(!modelNormals||!modelNormalsNeeded||!enabled||applied||failed)return;
@@ -1834,7 +1874,7 @@ private:
         ++captureWorkRows;
     }
 #endif
-    template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,Raw raw,Draw draw){
+    template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,Raw raw,Draw draw,bool* scalarIndexed=nullptr){
         constexpr bool userMemory=UserPointer!=NorthlightWaterRenderer::NoUserPointer;
         // DF24 is the normal post-effect snapshot. It is writable scratch until
         // the first scene-depth resolve, which drains material work before copying.
@@ -1845,7 +1885,7 @@ private:
             const auto* value=std::getenv("NORTHLIGHT_GAME_M2_FUSED_CAPTURE");
             return !value||value[0]!='0'||value[1];
         }();
-        if constexpr(!userMemory)if(autoBump&&fusedM2Enabled){
+        if constexpr(!userMemory)if(fusedM2Enabled&&autoBump&&autoBump->active()){
             bool canFuse=!hdr.active;
 #ifndef NORTHLIGHT_REPLAY_STAND
             if(hdr.active&&hdr.dxvk&&hdr.stream&&!hdrUiPhase&&hdrLegacyBack&&
@@ -1859,8 +1899,16 @@ private:
                 canFuse=fuseLegacyHdr&&ext->peekRenderTarget(0,target)&&target==hdrLegacyBack;
             }
 #endif
-            autoBump->allowNativeM2Fusion(NorthlightBackend::isPackagedDxvk(selectedBackend)&&
-                                         canFuse&&(!shareM2Depth||retainM2MaterialTargets)&&!indexedPairGate&&!particlePairGate,
+            const bool materialEligible=NorthlightBackend::isPackagedDxvk(selectedBackend)&&
+                canFuse&&(!shareM2Depth||retainM2MaterialTargets)&&!particlePairGate;
+            if(materialEligible&&indexedPairGate&&scalarIndexed&&vs&&gameIndexedPair->rejectsShader(vs)){
+                // Settle older packets while the game bindings still describe
+                // them. This draw uses the ordinary material and stencil chain.
+                flushIndexedPair();
+                *scalarIndexed=true;
+                ++indexedPairMaterialScalar;
+            }
+            autoBump->allowNativeM2Fusion(materialEligible&&(!indexedPairGate||(scalarIndexed&&*scalarIndexed)),
                                          worldDepth,nearZ,canFuse&&(hdr.active||(sizeof(void*)==4&&shareM2Depth)));
         }
         const auto sourceHint=pendingIndexedSource(geometry.draw,vs);
@@ -2057,6 +2105,7 @@ private:
     // retry's failed=false; clearFrame runs before that retry, so it is not the place), in Reset
     // (failed=false) and at device creation. Off: every gate open, the 0.3.184 per-draw work.
     NorthlightDrawGates::Frame drawGates;bool frameDrawGates=true;bool contactAO=true,modelNormalsNeeded=true;
+    bool indexedPairAutoAllowed=false,indexedPairAutomatic=false;
     unsigned aoMethod=0,aoQuality=0;float aoStrength=.6f,aoRadius=2.f;
     LONGLONG cpuDrawHooks=0; /* RenderProfile sample frames: per-draw work outside prepareDraw (CPU profile drawHooks=) */
     LONGLONG* hookTimer=nullptr; /* &cpuDrawHooks on a timed RenderProfile sample frame (frame: set before the latch) */
@@ -2070,6 +2119,7 @@ private:
         ));
         modelNormalsNeeded=world&&worldDebug!=SsaoView&&(worldDebug!=0||world->surfaceLightingEnabled()||world->needsDiagnosticFallback());
         NorthlightM2Draw::requested.store(enabled&&!failed&&modelNormalsNeeded,std::memory_order_relaxed);
+        indexedPairAutoAllowed=enabled&&!failed&&(!autoBump||!autoBump->active());
         NorthlightDrawGates::Inputs in;
         in.sky=celestialDiscs!=nullptr&&celestialEnabled();in.blobs=shadowBlobs!=nullptr&&shadowBlobs->active();in.world=world!=nullptr;in.enabled=enabled;in.failed=failed;
         in.shadowsKey=effectKeys.settings.shadows;in.actorShadows=world&&world->actorShadowsEnabled();
@@ -4402,18 +4452,26 @@ public:
         if(sampled()&&effectCoverage.draws)logf("EFFECT_COVERAGE frame=%u draws=%u binds=%u active=%u pairedDraws=%u resolves=%u reusedResolves=%u maskOverrides=%u shaderLookupsAvoided=%u attachmentsReused=%u",frame,effectCoverage.draws,effectCoverage.bindings,unsigned(effectCoverage.active()),effectCoverage.pairedDraws,effectCoverage.resolveCopies(),effectCoverage.resolveReuses(),effectCoverage.writeMaskOverrides(),gateFrame?effectCoverageShaderSkips:0u,mirrorState.coverageTargetReuses);
         if(gameIndexedPair){
             const auto& pair=*gameIndexedPair;
-            if(sampled())logf("GAME_INDEXED_PAIR frame=%u queued=%u batches=%u drained=%u sourceMisses=%u proofMisses=%u failures=%u saved=%u receiverSaved=%u peak=%u mixedSaved=%u constantBarriers=%u",
-                frame,pair.queuedDraws,pair.batches,pair.drained,pair.sourceMisses,pair.proofMisses,pair.failures,pair.saved,pair.receiverSaved,pair.peak,pair.mixedSaved,pair.constantBarriers);
+            if(indexedPairAutomatic&&sampled())logf("GAME_SCENE_MODE frame=%u mode=%s autoBump=%u modelNormals=%u",
+                frame,!enabled||failed?"inactive":indexedPairAutoAllowed?"gamescene-instancing":"material-mrt",
+                unsigned(autoBump&&autoBump->active()),unsigned(modelNormalsNeeded));
+            if(sampled())logf("GAME_INDEXED_PAIR frame=%u queued=%u batches=%u drained=%u sourceMisses=%u proofMisses=%u failures=%u saved=%u receiverSaved=%u peak=%u mixedSaved=%u constantBarriers=%u materialScalar=%u",
+                frame,pair.queuedDraws,pair.batches,pair.drained,pair.sourceMisses,pair.proofMisses,pair.failures,pair.saved,pair.receiverSaved,pair.peak,pair.mixedSaved,pair.constantBarriers,indexedPairMaterialScalar);
             if(sampled())logf("GAME_INDEXED_PAIR_READS frame=%u mirroredFloatReads=%u backendFloatReads=%u stateMisses=%u shaderMisses=%u rangeMisses=%u setupMisses=%u alphaSaved=%u",
                 frame,pair.mirroredFloatReads,pair.backendFloatReads,pair.stateMisses,pair.shaderMisses,pair.rangeMisses,pair.setupMisses,pair.alphaSaved);
             if(sampled())logf("GAME_INDEXED_STENCIL frame=%u deferred=%u materialized=%u skippedSets=%u",
                 frame,pair.deferredStencils,pair.materializedStencils,pair.skippedStencilSets);
+            if(sampled())logf("GAME_INDEXED_COVERAGE frame=%u batches=%u saved=%u drained=%u",
+                frame,pair.coverageBatches,pair.coverageSaved,pair.coverageDrained);
+            if(sampled())pair.reportSingletonDrains([&](const char* site,unsigned line,unsigned count){
+                logf("GAME_INDEXED_SINGLETON frame=%u site=%s line=%u draws=%u",frame,site,line,count);
+            });
             if(sampled()){
                 const auto& ranges=pair.indexRangeCache();
                 logf("GAME_INDEXED_RANGES frame=%u queued=%u batches=%u saved=%u drained=%u hits=%u built=%u unavailable=%u bytes=%u buffers=%u",
                     frame,pair.rangeQueued,pair.rangeBatches,pair.rangeSaved,pair.rangeDrained,ranges.hits,ranges.built,ranges.unavailable,ranges.bytes(),ranges.buffers());
             }
-            gameIndexedPair->clearCounters();
+            gameIndexedPair->clearCounters();indexedPairMaterialScalar=0;
         }
         if(gameParticlePair){
             auto& pair=*gameParticlePair;
@@ -4818,6 +4876,7 @@ public:
     template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand expandedMaterial){
         const auto tinted=[&]{return submitCanopy(draw);};
         if(!autoBump)return tinted();
+        if(indexedPairGate&&autoBump->nativeMaterialPending())ext->observeIndexedStencil(D3DRS_STENCILREF);
         const auto fused=[&](IDirect3DVertexShader9* original,IDirect3DVertexShader9* vertex,IDirect3DPixelShader9* pixel){
             if(!hybridNormalDraw||hybridNormalDraw->shader.p!=original||!nativeModelNormalDomain())return tinted();
             const auto prove=[&](auto* source,auto* boundVertex,auto* boundPixel)->unsigned{
@@ -4857,7 +4916,7 @@ public:
                     (kind==NorthlightNativeMoreLightShader::Kind::Model&&ext->peekVertexShader(vertex)&&
                      nativeMoreLights->keepsModelState(vertex,&mirrorState,handoff,world&&world->ownsNativeExtra())));
                 return effectCoverageDraw([&]{return auroraNativeDraw([&]{return nativeLocalSubmit([&]{return skyPlanetNativeDraw(final);});});},
-                    false,nativeSky,skyCaptured,canOrder?ordered:nullptr);
+                    false,nativeSky,skyCaptured,(canOrder||indexedPairGate)?ordered:nullptr);
             };
             return projectedDraw(count,applied?1u:0u,[&]{
                 return autoBump&&enabled?autoBump->geometryDraw(raw,true,[&](auto prepared,IDirect3DVertexShader9* source){
@@ -4875,19 +4934,25 @@ public:
             indexedPairGate.emplace(mirrorState.gate,MirrorSite::Device);
             gameIndexedPair->setMixedConstants(mixedConstants);
             gameIndexedPair->setJoinRanges(joinRanges);
-            ext->setIndexedPair(this,[](void* context){static_cast<Device*>(context)->flushIndexedPair();},
+            ext->setIndexedPair(this,[](void* context,const char* site,unsigned line){static_cast<Device*>(context)->flushIndexedPair(site,line);},
                 [](void* context,UINT first,const float* values,UINT count){return static_cast<Device*>(context)->gameIndexedPair->allowsConstants(first,values,count);});
         }else{
-            flushIndexedPair();gameIndexedPair->clearSource();indexedPairStencilKind=0;
+            flushIndexedPair("windowEnd");gameIndexedPair->clearSource();indexedPairStencilKind=0;
             ext->setIndexedPair(nullptr,nullptr,nullptr);
             indexedPairGate.reset();
         }
     }
-    bool enableIndexedPair(bool& indexedRanges){
+    bool enableIndexedPair(bool& indexedRanges,const bool*& allowed){
         const char* option=std::getenv("NORTHLIGHT_GAME_PALETTE");
-        if(!option||(std::strcmp(option,"1")&&std::strcmp(option,"2"))||!NorthlightBackend::isPackagedDxvk(selectedBackend))return false;
-        indexedRanges=option[0]=='2';
+        if(!NorthlightBackend::isPackagedDxvk(selectedBackend))return false;
+        indexedPairAutomatic=!option||std::strcmp(option,"auto")==0;
+        if(!indexedPairAutomatic&&std::strcmp(option,"1")&&std::strcmp(option,"2"))return false;
+        indexedRanges=!indexedPairAutomatic&&option[0]=='2';
+        if(indexedPairAutomatic)allowed=&indexedPairAutoAllowed;
         gameIndexedPair=std::make_unique<NorthlightGameIndexedPair>(real,ext,&NorthlightTrackedBuffers::captureMetadata);
+        const char* coverage=std::getenv("NORTHLIGHT_GAME_PALETTE_COVERAGE");
+        indexedCoverageEnabled=!indexedRanges&&(!coverage||std::strcmp(coverage,"0"));
+        if(indexedCoverageEnabled)gameIndexedPair->setCoveragePainter(this,&Device::paintIndexedCoverage);
         return true;
     }
     bool enableParticlePair(){
@@ -4904,7 +4969,7 @@ public:
         if(window){
             particlePairGate.emplace(mirrorState.gate,MirrorSite::Device);
             if(!gameParticlePair->arm(*window)){particlePairGate.reset();return false;}
-            ext->setIndexedPair(this,[](void* context){static_cast<Device*>(context)->flushParticlePair();},
+            ext->setIndexedPair(this,[](void* context,const char*,unsigned){static_cast<Device*>(context)->flushParticlePair();},
                 [](void* context,UINT first,const float* values,UINT count){return static_cast<Device*>(context)->gameParticlePair->allowsConstants(first,values,count);},
                 [](void* context,DWORD stage,IDirect3DBaseTexture9* texture){return static_cast<Device*>(context)->gameParticlePair->allowsTexture(stage,texture);});
             return true;
@@ -4930,7 +4995,7 @@ public:
         }
         if(!indexedPairGate)return serial();
         if(spellQueryN||spellQueryUnknown||!mirrorState.active()||!mirrorState.programmableVS||failed){
-            flushIndexedPair();return serial();
+            flushIndexedPair("drawBypass");return serial();
         }
         const unsigned indexedKind=indexedPairStencilKind;
         indexedPairStencilKind=0;
@@ -4944,7 +5009,7 @@ public:
                 gameIndexedPair->noteSource(shader,declaration,resident);
             }
         }
-        const HRESULT hr=gameIndexedPair->submit(draw,indexedKind,serial);
+        const HRESULT hr=gameIndexedPair->submit(draw,indexedKind,serial,indexedCoverageDraw);
         if(FAILED(hr)){mirrorState.invalidate();failed=true;}
         return hr;
     }
@@ -4977,7 +5042,8 @@ public:
         NorthlightAutoDisplacement::Args geometry{{t,base,min,vertices,start,count,true}};
         bool nativeSky=false,skyCaptured=false;
         beginIndexedPairDraw();
-        auto raw=[&]{return submitIndexedPair(geometry.draw,[&]{
+        bool scalarIndexed=false;
+        auto serial=[&]{
             if(hybrid)hybrid->submitted=true;
 #ifdef NORTHLIGHT_PROFILE_BUILD
             if(timing){
@@ -4988,10 +5054,17 @@ public:
             }
 #endif
             return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
-        });};
+        };
+        auto coveredSerial=[&]{
+            if(!indexedCoverageDraw)return serial();
+            flushIndexedPair("coverageScalar");
+            ext->observeIndexedStencil(D3DRS_STENCILREF);
+            return paintIndexedCoverage(this,&serial,[](void* data){return (*static_cast<decltype(serial)*>(data))();});
+        };
+        auto raw=[&]{return scalarIndexed?coveredSerial():submitIndexedPair(geometry.draw,coveredSerial);};
         auto draw=[&]{return submitGameDraw(count,nativeSky,&skyCaptured,raw,&geometry.draw);};
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::indexed(t,base,min,vertices,start,count);
-        const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw);},draw,&nativeSky,&skyCaptured,&geometry);
+        const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw,&scalarIndexed);},draw,&nativeSky,&skyCaptured,&geometry);
         if(hybrid&&hybrid->submitted&&hybrid->shader.p&&!hybrid->written&&SUCCEEDED(result)&&!failed){
             extensionWork("normal fallback",[&]{
                 CpuScope captureCost(sampledDrawTimers()?&cpuCapture:nullptr),prepCost(sampledDrawTimers()?&cpuPrep:nullptr);
@@ -5121,7 +5194,8 @@ public:
         options.readBackLock=&NorthlightUpload::readBackLock;
         options.callerModule=&tclCallerModule; /* 0.3.204 (task 21): who calls TestCooperativeLevel (CSTREAM line, Diagnostics only) */
         options.extension=target->extensionDevice();options.rawOf=[target](IUnknown* exposed,unsigned kind){return target->rawOfExposed(exposed,NorthlightStream::Kind(kind));};
-        if(target->enableIndexedPair(options.indexedRanges))options.indexedPair=[target](bool open,bool mixedConstants,bool joinRanges){target->indexedPairScope(open,mixedConstants,joinRanges);};
+        if(target->enableIndexedPair(options.indexedRanges,options.indexedPairAllowed))
+            options.indexedPair=[target](bool open,bool mixedConstants,bool joinRanges){target->indexedPairScope(open,mixedConstants,joinRanges);};
         if(target->enableParticlePair())options.particlePair=[target](const NorthlightOrderedParticles::Window* window){return target->particlePairScope(window);};
         NorthlightStream::StreamDevice* stream=nullptr;
         const bool exclusiveOwner=target->setExclusiveOwner(true); /* before the replay thread exists: its calls take the cheap owner entry; a foreign call stays safe */

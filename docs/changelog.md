@@ -133,6 +133,12 @@
 
 ### Performance, stability, and diagnostics
 
+- DXVK CommandStream selects GameScene instancing when **Material detail**
+  is off and permits material MRT for compatible M2 draws when it is on.
+  The selection follows live settings at the next frame boundary.
+- Compatible GameScene batches bind the Effect Coverage shader and render
+  targets once per batch. Render profiling records the selected mode and
+  reports why queued draws are submitted individually.
 - On compatible single-sample x86 and x64 DXVK CommandStream paths, a single
   M2 draw can write scene color, material data, and model normals. Draws with
   incompatible shaders or occupied render targets capture normals through

@@ -240,7 +240,7 @@ static void orderedParticlePair(PaletteDevice& d){
         if(mode>=Joined){
             assert(pair.arm({a,next,vb.p,mode==Overlap?0u:secondOffset,half,sameTexture?~0u:stage,9,rowCount,
                              useAtlas&&!sameTexture?nextTexture:nullptr,differentPayload?lookaheadRows[0]:nextRows[0]}));
-            ext.setIndexedPair(&pair,[](void* data){must(static_cast<NorthlightGameParticlePair*>(data)->barrier());},
+            ext.setIndexedPair(&pair,[](void* data,const char*,unsigned){must(static_cast<NorthlightGameParticlePair*>(data)->barrier());},
                 [](void* data,UINT reg,const float* values,UINT count){return static_cast<NorthlightGameParticlePair*>(data)->allowsConstants(reg,values,count);},
                 [](void* data,DWORD stage,IDirect3DBaseTexture9* texture){return static_cast<NorthlightGameParticlePair*>(data)->allowsTexture(stage,texture);});
             must(ext.SetRenderState(D3DRS_STENCILREF,8));

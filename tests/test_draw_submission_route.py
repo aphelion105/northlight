@@ -29,6 +29,7 @@ harness=r'''#include <cassert>
 using HRESULT=int;using UINT=unsigned;using INT=int;using D3DPRIMITIVETYPE=int;using D3DFORMAT=int;
 constexpr int D3DFMT_UNKNOWN=0;
 constexpr int D3DPT_TRIANGLELIST=1;
+constexpr int D3DRS_STENCILREF=57;
 inline bool SUCCEEDED(HRESULT hr){return hr>=0;}
 struct IDirect3DVertexShader9{};
 struct IDirect3DPixelShader9{};
@@ -57,6 +58,11 @@ struct Model {
     int bound=0,calls=0,form=0,spellArgs=0;
     IDirect3DVertexShader9 source;Model *ext=this,*autoBump=this,*world=this,*nativeMoreLights=nullptr,*gameParticlePair=this;
     bool indexedPairGate=false,particlePairGate=false,auroraDrawProven=false;
+    bool indexedCoverageDraw=false;
+    bool nativeMaterialPending()const{return false;}
+    void flushIndexedPair(const char*){assert(false);}
+    void observeIndexedStencil(int){assert(false);}
+    static HRESULT paintIndexedCoverage(void*,void*,HRESULT(*)(void*)){assert(false);return -1;}
     struct {bool hybridRequested()const{return false;}} normals;
     decltype(normals)* modelNormals=&normals;
     struct HybridNormalDraw {
@@ -101,7 +107,7 @@ struct Model {
     }
     template<class F> HRESULT captureNativeSceneDraw(unsigned f,UINT n,F draw){assert(f==frame&&n==3+(form==1?3:form==3?1:0));stages.push_back(Scene);return draw();}
     template<NorthlightWaterRenderer::UserPointer P,class R,class F>
-    void captureGameDraw(IDirect3DVertexShader9*,const NorthlightAutoDisplacement::Args& geometry,R,F){
+    void captureGameDraw(IDirect3DVertexShader9*,const NorthlightAutoDisplacement::Args& geometry,R,F,bool* =nullptr){
         assert(unsigned(P)==(form<2?0u:unsigned(form-1)));
         assert(geometry.draw.indexed==(form%2==1));assert(geometry.draw.type==1);
         assert(geometry.stride==(form>=2?12u:0u));++captures;
@@ -120,7 +126,7 @@ struct Model {
     template<class F> HRESULT hdrDraw(F f){note(1);int save=bound;bound=flags&1?10:0;if(flags&128)applied=true;auto hr=f();bound=save;note(2);return hr;}
     template<class F> HRESULT projectedDraw(UINT n,unsigned phase,F f){note(3);note(n);note(phase);return f();}
     template<class F> HRESULT effectCoverageDraw(F f,bool replay,bool sky,bool* cap,const NorthlightDrawSnapshot::Draw* ordered=nullptr){
-        note(4);note(replay);note(sky);if(ordered){assert(form==1&&!sky);stages.push_back(Paired);}
+        note(4);note(replay);note(sky);if(ordered&&!sky){assert(form==1);stages.push_back(Paired);}
         int save=bound;if(flags&2)bound+=20;auto hr=f();bound=save;if(hr>=0&&sky)*cap=true;
         if(hr>=0&&(flags&4)&&!(flags&8)){note(5);f();}note(6);return hr;
     }
@@ -176,11 +182,11 @@ for i,name in enumerate(names):
 harness+=r'''
 template<class Old,class Current,class... Args> unsigned compare(int form,Args... args){
     unsigned cases=0;
-    for(unsigned flags=0;flags<1024;++flags)for(int mode=0;mode<16;++mode){
+    for(unsigned flags=0;flags<1024;++flags)for(int mode=0;mode<32;++mode){
         Old a;Current b;
         for(Model* p:{static_cast<Model*>(&a),static_cast<Model*>(&b)}){
             p->flags=flags;p->form=form;p->bound=mode&4?160:0;p->enabled=!(mode&1);
-            p->autoBump=mode&2?nullptr:p;p->particlePairGate=mode&8;
+            p->autoBump=mode&2?nullptr:p;p->particlePairGate=mode&8;p->indexedPairGate=(mode&24)==16;
         }
         const auto x=a.run(args...),y=b.run(args...);
         assert(x==y&&a.trace==b.trace&&a.calls==b.calls&&a.bound==(mode&4?160:0)&&b.bound==a.bound&&a.skyCaptured==b.skyCaptured);
@@ -189,7 +195,7 @@ template<class Old,class Current,class... Args> unsigned compare(int form,Args..
         if(b.enabled&&!b.applied)expected.push_back(Scene);
         if(!(b.enabled&&b.autoBump&&(flags&16))){
             for(int call=0;call<b.calls;++call){
-                if(call==0&&form==1&&(mode&8)&&!(flags&32))expected.push_back(Paired);
+                if(call==0&&form==1&&(mode&24)&&!(flags&32))expected.push_back(Paired);
                 expected.push_back(Aurora);expected.push_back(Planet);
                 if(b.autoBump)expected.push_back(Material);
                 expected.push_back(Canopy);

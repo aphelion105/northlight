@@ -296,7 +296,8 @@ struct MockWorld{
     bool skyContext(const float*)const{return false;}
     bool ready()const{return context;} /* the old code has no ready(); following the context keeps the runs equivalent */
     bool rainBlendSetting()const{return false;}
-    bool surfaceLightingEnabled()const{return false;}
+    bool lighting=false;
+    bool surfaceLightingEnabled()const{return lighting;}
     bool needsDiagnosticFallback()const{return false;}
     bool actorShadowsEnabled()const{return actorShadows;}
     bool blobShadowsEnabled()const{return true;} // Historical trace oracle keeps the default visibility policy.
@@ -355,7 +356,7 @@ namespace NorthlightDrawSnapshot{struct Draw{};}
 namespace NorthlightAutoDisplacement{struct Args{struct{D3DPRIMITIVETYPE t;INT base;UINT min,vertices,start,count;bool indexed;}draw;};}
 struct ExtensionDevice{struct RawScope{explicit RawScope(MockExt&){}};};
 namespace NorthlightM2Draw {inline std::atomic<bool> requested{false};}
-struct BumpMock{bool active()const{return false;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
+struct BumpMock{bool materialDetail=false;bool active()const{return materialDetail;}void beginDraw(){}void beforeNativeDraw(){}template<class... A> void capture(A&&...){}template<class Draw> HRESULT geometryDraw(Draw draw,bool){return draw();}template<class Draw,class Submit> HRESULT geometryDraw(Draw draw,bool,Submit){return draw();}template<class Draw> HRESULT nativeDraw(Draw draw,IDirect3DVertexShader9*,IDirect3DPixelShader9*){return draw();}
     void endNativeMaterialDraw(){}
     bool nativePOM()const{return false;}bool nativeDisplacement()const{return false;}};
 using NorthlightAutoBump=BumpMock;
@@ -363,7 +364,7 @@ struct Base{
     template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand){return draw();}
     MoreLightsMock* nativeMoreLights=nullptr;
     struct ParticlePairMock{bool atlasEnabled()const{return false;}};ParticlePairMock* gameParticlePair=nullptr;
-    bool particlePairGate=false;
+    bool particlePairGate=false,indexedPairGate=false;
     struct NormalStub{unsigned begins=0;void beginNativeDraw(){++begins;}};NormalStub* modelNormals=nullptr;
     virtual ~Base()=default;
     virtual HRESULT DrawPrimitive(D3DPRIMITIVETYPE,UINT,UINT)=0;
@@ -520,6 +521,12 @@ static void runFaint(std::uint64_t seed,bool gates,unsigned faultOneIn,FaintCove
     }
 }
 int main(){
+    {NewDevice d;d.autoBump=std::make_unique<BumpMock>();d.worldObj.lighting=true;
+     d.latchDrawGates();assert(d.indexedPairAutoAllowed&&d.modelNormalsNeeded);
+     d.autoBump->materialDetail=true;assert(d.indexedPairAutoAllowed);
+     d.latchDrawGates();assert(!d.indexedPairAutoAllowed&&d.modelNormalsNeeded);
+     d.autoBump->materialDetail=false;d.latchDrawGates();assert(d.indexedPairAutoAllowed);
+     d.enabled=false;d.latchDrawGates();assert(!d.indexedPairAutoAllowed);}
     {NewDevice d;MoreLightsMock more;d.nativeMoreLights=&more;bool sky=false;unsigned draws=0;
      for(bool enabled:{true,false}){d.enabled=enabled;assert(d.submitGameDraw(2,sky,nullptr,[&]{assert(more.draws==draws+1&&d.worldObj.nativeExtra);++draws;return HRESULT(23);})==23);}
      assert(draws==2&&more.draws==2);}

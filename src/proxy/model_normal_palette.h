@@ -50,6 +50,15 @@ public:
     NorthlightModelNormalPalette(const NorthlightModelNormalPalette&)=delete;
     NorthlightModelNormalPalette& operator=(const NorthlightModelNormalPalette&)=delete;
 
+    bool knownRejected(Shader* original,bool gameConstants) const{
+        for(unsigned i=0;i<programCount;++i){
+            const auto& entry=programs[i];
+            if(entry.source.p==original&&!entry.materialPixel.p&&entry.gameConstants==gameConstants)
+                return !entry.instanced.p;
+        }
+        return programCount==programs.size();
+    }
+
     void reset(){
         drop(ids);
         for(unsigned i=0;i<programCount;++i){drop(programs[i].instanced);drop(programs[i].materialPixel);drop(programs[i].source);}

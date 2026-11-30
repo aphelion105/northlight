@@ -2484,7 +2484,9 @@ public:
     void nativeExtraRgb(bool terrain,float* bank){
         if(nativePointSubmit.ownsExtra())NorthlightNativeDirect::ownExtraBank(terrain,bank,context.inverseView,context.camera,nativeDirectBindings.data(),nativeDirectBindingCount);
     }
-    template<class Draw> HRESULT nativeLocalDraw(unsigned rendererFrame,IDirect3DSurface9* mainDepth,Draw submit,bool prepared=false,const NorthlightNativePOM* pom=nullptr,IDirect3DVertexShader9* materialSource=nullptr,const NorthlightNativeDisplacement* displacement=nullptr,const NorthlightEffectCoverage::NativePixel* coverage=nullptr){
+    using NativeLightDraw=HRESULT(*)(void*,const NorthlightEffectCoverage::NativePixel*,IDirect3DPixelShader9*);
+    using NativeLightPaint=HRESULT(*)(void*,void*,NativeLightDraw);
+    template<class Draw> HRESULT nativeLocalDraw(unsigned rendererFrame,IDirect3DSurface9* mainDepth,Draw submit,void* paintContext,NativeLightPaint paint,bool prepared,const NorthlightNativePOM* pom,IDirect3DVertexShader9* materialSource,const NorthlightNativeDisplacement* displacement,const NorthlightEffectCoverage::NativePixel* coverage){
         const bool nativeTelemetry=profileSampled();
         if(prepared&&!pom&&!displacement&&!gpuNormalDiagnosticRequested){if(nativeTelemetry)++nativeDirectPreparedBypass;return submit();}
         if(!pipelineActive||!effects.shadows||!quality.localLights||!quality.localLightLimit||!hasContext()||!active)return submit();
@@ -2647,7 +2649,14 @@ public:
         nativeDirectRenderer->setColdTraceSink(NorthlightDiagnostics::enabled()&&NorthlightQuality::renderProfile(quality)?nativeColdTrace:nullptr);
         unsigned captureColdBefore=0,captureDeferredBefore=0;uint64_t captureFallbackBefore=0;
         if(nativeCaptureToken){captureColdBefore=nativeDirectRenderer->coldPairs;captureDeferredBefore=nativeDirectRenderer->deferredPairs;captureFallbackBefore=nativeDirectRenderer->fallbacks;}
-        const auto before=nativeDirectRenderer->draws,multiBefore=nativeDirectRenderer->multiDraws,tripleBefore=nativeDirectRenderer->tripleDraws;const HRESULT result=nativeDirectRenderer->draw(planned,vs,ps,ownedSubmit,matched>1?&second:nullptr,pom,displacement,matched>2?&third:nullptr,coverage);
+        const auto before=nativeDirectRenderer->draws,multiBefore=nativeDirectRenderer->multiDraws,tripleBefore=nativeDirectRenderer->tripleDraws;
+        auto direct=[&](const NorthlightEffectCoverage::NativePixel* provenance,IDirect3DPixelShader9* bound){
+            return nativeDirectRenderer->draw(planned,vs,bound?bound:ps,ownedSubmit,
+                matched>1?&second:nullptr,pom,displacement,matched>2?&third:nullptr,provenance);
+        };
+        const HRESULT result=paint?paint(paintContext,&direct,[](void* data,const auto* provenance,auto* bound){
+            return (*static_cast<decltype(direct)*>(data))(provenance,bound);
+        }):direct(coverage,nullptr);
         const unsigned corrected=nativeDirectRenderer->tripleDraws!=tripleBefore?3:nativeDirectRenderer->multiDraws!=multiBefore?2:nativeDirectRenderer->draws!=before?1:0;
         if(nativeCaptureToken)nativeDiagnosticCapture->nativeAfter(nativeCaptureToken,corrected,result,corrected&&selected->authored?"corrected-authored-draw-slot":nullptr,nativeDirectRenderer->coldPairs-captureColdBefore,nativeDirectRenderer->deferredPairs-captureDeferredBefore,nativeDirectRenderer->fallbacks-captureFallbackBefore,true);
         if(matched>corrected)nativeDirectMultiple+=std::min(matched,3u)-corrected;

@@ -9,9 +9,10 @@ static void nativeIndexedPairs(PaletteDevice& d){
     const Vertex vertices[]={{{-.6f,-.6f,.5f,1},0x05050505},{{.6f,-.6f,.5f,1},0x05050505},{{0,.6f,.5f,1},0x05050505},{{},0xffffffff}};
     const WORD indices[]={0,1,2};
     Ref<IDirect3DVertexDeclaration9> decl;Ref<IDirect3DVertexBuffer9> vb;Ref<IDirect3DIndexBuffer9> ib;
-    Ref<IDirect3DVertexShader9> vs,mixedVs;Ref<IDirect3DPixelShader9> ps,probe;
-    Ref<IDirect3DSurface9> target,depth,readback;
+    Ref<IDirect3DVertexShader9> vs,mixedVs;Ref<IDirect3DPixelShader9> ps,probe,coveragePs;
+    Ref<IDirect3DSurface9> target,depth,readback,coverageTarget;
     must(d.CreateRenderTarget(size,size,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,target.out(),nullptr));
+    must(d.CreateRenderTarget(size,size,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,coverageTarget.out(),nullptr));
     must(d.CreateDepthStencilSurface(size,size,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,depth.out(),nullptr));
     must(d.CreateOffscreenPlainSurface(size,size,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,readback.out(),nullptr));
     must(d.CreateVertexDeclaration(layout,decl.out()));
@@ -31,6 +32,9 @@ static void nativeIndexedPairs(PaletteDevice& d){
     const DWORD mask[]={0xffff0300,0x05000051,dst(2,0),0x3f800000,0x3f800000,0x3f800000,0x3f800000,
         0x02000001,dst(8,0),src(2,0),65535};
     must(d.CreatePixelShader(pixel,ps.out()));must(d.CreatePixelShader(mask,probe.out()));
+    const DWORD coveredPixel[]={0xffff0300,0x0200001f,0x8000000a,dst(1,0),0x02000001,dst(8,0),src(1,0),
+        0x02000001,dst(8,1),src(1,0),65535};
+    must(d.CreatePixelShader(coveredPixel,coveragePs.out()));
     must(d.SetStreamSource(0,vb.p,0,sizeof(Vertex)));must(d.SetIndices(ib.p));must(d.SetVertexDeclaration(decl.p));
     NorthlightDrawSnapshot::Frame capture;
     capture.setChargeResidentHits(false);
@@ -60,8 +64,8 @@ static void nativeIndexedPairs(PaletteDevice& d){
     vertexRevision=2;assert(!exactSource(0));vertexRevision=1;
     indexRevision=2;assert(!exactSource(0));
     indexRevision=0;assert(!exactSource(0));indexRevision=1;
-    const auto pixels=[&] {
-        must(d.GetRenderTargetData(target.p,readback.p));
+    const auto pixels=[&](IDirect3DSurface9* source=nullptr) {
+        must(d.GetRenderTargetData(source?source:target.p,readback.p));
         D3DLOCKED_RECT locked{};must(readback->LockRect(&locked,nullptr,D3DLOCK_READONLY));
         std::vector<DWORD> result(size*size);
         for(UINT y=0;y<size;++y)std::memcpy(result.data()+y*size,static_cast<char*>(locked.pBits)+y*locked.Pitch,size*4);
@@ -69,11 +73,34 @@ static void nativeIndexedPairs(PaletteDevice& d){
     };
     enum class Split {None, Barrier, Stencil, Shared, Serial, Observe};
     const auto render=[&](bool combine,bool mark,Split split,PaletteDevice::Fault fault,bool mixed=false,
-                          unsigned instances=4,bool useMirror=false,bool alphaTest=false,bool deferStencil=false,bool reuseSource=false){
+                          unsigned instances=4,bool useMirror=false,bool alphaTest=false,bool deferStencil=false,bool reuseSource=false,
+                          bool withCoverage=false){
         DeviceMirror mirrorState;
         ExtensionDevice mirror(&d,&mirrorState);
         IDirect3DDevice9* logical=useMirror?static_cast<IDirect3DDevice9*>(&mirror):static_cast<IDirect3DDevice9*>(&d);
         NorthlightGameIndexedPair pair(&d,useMirror?&mirror:nullptr);
+        struct Coverage {
+            ExtensionDevice& device;
+            IDirect3DPixelShader9 *original,*shader;
+            IDirect3DSurface9* target;
+            unsigned binds=0;
+            static HRESULT paint(void* context,void* call,HRESULT(*draw)(void*)){
+                auto& coverage=*static_cast<Coverage*>(context);
+                auto& device=coverage.device;
+                return device.indexedPairBindings([&]{
+                    ++coverage.binds;
+                    must(device.SetRenderTarget(1,coverage.target));must(device.SetPixelShader(coverage.shader));
+                    const HRESULT hr=draw(call);
+                    must(device.SetPixelShader(coverage.original));must(device.SetRenderTarget(1,nullptr));
+                    return hr;
+                });
+            }
+        } coverage{mirror,ps.p,coveragePs.p,coverageTarget.p};
+        if(withCoverage){
+            must(d.ColorFill(coverageTarget.p,nullptr,0));
+            must(logical->SetRenderState(D3DRS_COLORWRITEENABLE1,15));
+            pair.setCoveragePainter(&coverage,&Coverage::paint);
+        }
         pair.setMixedConstants(mixed);
         auto* shader=mixed?mixedVs.p:vs.p;
         must(d.SetDepthStencilSurface(nullptr));must(d.SetRenderTarget(0,target.p));must(d.SetDepthStencilSurface(depth.p));
@@ -93,7 +120,7 @@ static void nativeIndexedPairs(PaletteDevice& d){
         setStencil(baseStencil);
         if(deferStencil){
             assert(combine&&useMirror);
-            mirror.setIndexedPair(&pair,[](void* context){must(static_cast<NorthlightGameIndexedPair*>(context)->flush());},
+            mirror.setIndexedPair(&pair,[](void* context,const char* site,unsigned line){must(static_cast<NorthlightGameIndexedPair*>(context)->flush(site,line));},
                 [](void* context,UINT first,const float* values,UINT count){return static_cast<NorthlightGameIndexedPair*>(context)->allowsConstants(first,values,count);});
         }
         unsigned materialized=0,sourceReuses=0;
@@ -125,7 +152,8 @@ static void nativeIndexedPairs(PaletteDevice& d){
                     must(d.GetRenderState(D3DRS_STENCILENABLE,&value));assert(value);
                 }
             }else setStencil(stamp);
-            const auto serial=[&]{return logical->DrawIndexedPrimitive(args.topology,args.base,args.minimum,args.vertices,args.start,args.primitives);};
+            auto draw=[&]{return logical->DrawIndexedPrimitive(args.topology,args.base,args.minimum,args.vertices,args.start,args.primitives);};
+            const auto serial=[&]{return withCoverage?Coverage::paint(&coverage,&draw,[](void* data){return (*static_cast<decltype(draw)*>(data))();}):draw();};
             if(combine){
                 MirrorGuard drawLock(mirrorState.gate);
                 if(reuseSource){
@@ -146,13 +174,21 @@ static void nativeIndexedPairs(PaletteDevice& d){
                     }
                 }else if(split==Split::Serial&&i==2)pair.clearSource();
                 else pair.noteSource(shader,decl.p,mesh);
-                must(pair.submit(args,mark?3:2,serial));
+                must(pair.submit(args,mark?3:2,serial,withCoverage));
             }
             else must(serial());
             if(!deferStencil)setStencil(baseStencil);
             else if(!mirror.endIndexedStencil()){++materialized;setStencil(baseStencil);}
         }
-        must(pair.flush());must(d.EndScene());
+        must(pair.flush("fixtureEnd"));must(d.EndScene());
+        if(split==Split::Serial&&instances==4){
+            unsigned singletons=0;
+            pair.reportSingletonDrains([&](const char* site,unsigned line,unsigned count){
+                assert(std::strcmp(site,"fixtureEnd")==0&&line==0);
+                singletons+=count;
+            });
+            assert(singletons==1&&pair.drained==1);
+        }
         if(deferStencil){
             mirror.setIndexedPair(nullptr,nullptr,nullptr);
             const unsigned expectedMaterialized=unsigned(split==Split::Serial||split==Split::Observe);
@@ -176,6 +212,15 @@ static void nativeIndexedPairs(PaletteDevice& d){
             must(d.GetVertexShaderConstantF(243,live,1));assert(live[1]==.1f*instances);
         }
         auto result=pixels();assert(std::count_if(result.begin(),result.end(),[](DWORD x){return (x&0xffffff)!=0;})>256);
+        if(withCoverage){
+            assert(coverage.binds==(combine?1:instances));
+            assert(pair.coverageBatches==unsigned(combine&&fault==PaletteDevice::Fault::None));
+            assert(pair.coverageDrained==(combine&&fault!=PaletteDevice::Fault::None?instances:0));
+            Ref<IDirect3DPixelShader9> restored;must(logical->GetPixelShader(restored.out()));assert(restored.p==ps.p);
+            Ref<IDirect3DSurface9> detached;assert(logical->GetRenderTarget(1,detached.out())==D3DERR_NOTFOUND&&!detached.p);
+            const auto covered=pixels(coverageTarget.p);assert(covered==result);
+            result.insert(result.end(),covered.begin(),covered.end());
+        }
         must(d.SetVertexShader(nullptr));must(d.SetFVF(D3DFVF_XYZRHW));must(d.SetPixelShader(probe.p));
         must(d.SetRenderState(D3DRS_ZENABLE,FALSE));must(d.SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
         must(d.SetRenderState(D3DRS_STENCILENABLE,TRUE));must(d.SetRenderState(D3DRS_STENCILFUNC,D3DCMP_EQUAL));
@@ -202,6 +247,10 @@ static void nativeIndexedPairs(PaletteDevice& d){
     const auto serial=render(false,false,Split::None,Fault::None);
     assert(render(true,false,Split::None,Fault::None)==serial);
     assert(render(true,false,Split::Barrier,Fault::None)==serial);
+    assert(render(true,false,Split::Serial,Fault::None)==serial);
+    const auto coveredSerial=render(false,true,Split::None,Fault::None,false,4,true,false,false,false,true);
+    assert(render(true,true,Split::None,Fault::None,false,4,true,false,true,false,true)==coveredSerial);
+    assert(render(true,true,Split::None,Fault::Bind,false,4,true,false,true,false,true)==coveredSerial);
     assert(render(true,false,Split::None,Fault::Bind)==serial);
     assert(render(true,true,Split::None,Fault::None)==render(false,true,Split::None,Fault::None));
     assert(render(true,true,Split::Stencil,Fault::None)==render(false,true,Split::Stencil,Fault::None));
@@ -272,7 +321,7 @@ static void nativeIndexedPairs(PaletteDevice& d){
             must(ext.Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL,0,1,0));
             if(join){
                 must(ext.SetRenderState(D3DRS_STENCILENABLE,FALSE));
-                ext.setIndexedPair(&pair,[](void* context){must(static_cast<NorthlightGameIndexedPair*>(context)->flush());},
+                ext.setIndexedPair(&pair,[](void* context,const char* site,unsigned line){must(static_cast<NorthlightGameIndexedPair*>(context)->flush(site,line));},
                     [](void* context,UINT first,const float* values,UINT count){return static_cast<NorthlightGameIndexedPair*>(context)->allowsConstants(first,values,count);});
             }
             d.calls=d.hits=0;d.fault=fault;must(ext.BeginScene());
