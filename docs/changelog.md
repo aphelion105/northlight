@@ -2,6 +2,18 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### Validation and Vulkan layer fixes (2026-11-30)
+
+- The Vulkan layer owns effect resources per device and releases them during
+  device destruction. Contact AO preserves frames without depth input.
+- Vulkan package publishing preserves unrelated files and restores the previous
+  package when archive publication fails.
+- Celestial regression tests follow the current disc appearance arguments,
+  coherent lighting proof, and squared horizon-lobe calculation. The fog GPU
+  fixture supplies both full and half-resolution depth-grid dimensions, restoring
+  its shadow-contrast check. Haze validation checks current shader bytecode against
+  its source-matched manifest instead of historical shader snapshots.
+
 ### Sun, moon, clouds, and shadows
 
 - On x86 and x64 D3D9, sun and moon shafts use adjacent shadow texels and sample
