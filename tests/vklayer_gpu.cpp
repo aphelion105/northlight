@@ -4,16 +4,20 @@
 // DEPTH_STENCIL_ATTACHMENT, five secondaries), submits it and writes the colour target to a file.
 // Built and checked by tests/test_vklayer_gpu.py, which sets the loader and layer environment.
 //
-//   vklayer-gpu.exe <out.bgra>
+//   vklayer-gpu.exe <out.bgra> [<shader dir>]
 //
 // Scene, in raw depth (the client's world viewport ends at .94): white colour everywhere; a background
 // plane at .9 (about 4.6 yards with near .2, far 2500); a box at .886 (about 3.5 yards) in the centre;
-// sky (depth 1) in the top quarter. Exit codes: 0 written, 2 no usable Vulkan device, 1 any other failure.
+// sky (depth 1) in the top quarter. With a shader dir (quad.vert.spv, quad.frag.spv, liquid.frag.spv) two
+// more secondaries draw white quads in front of everything below the sky, without depth writes: an
+// alpha-blended effect quad over the left half and a liquid quad over the right half, for the layer's
+// masks. Exit codes: 0 written, 2 no usable Vulkan device, 1 any other failure.
 #define VK_NO_PROTOTYPES
 #include <windows.h>
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 constexpr uint32_t W=320,H=180;
@@ -29,7 +33,7 @@ PFN_vkGetInstanceProcAddr gipa;
     X(CreateImageView) X(CreateRenderPass) X(CreateFramebuffer) X(CreateCommandPool) X(AllocateCommandBuffers) \
     X(BeginCommandBuffer) X(EndCommandBuffer) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdExecuteCommands) \
     X(CmdClearAttachments) X(CmdPipelineBarrier) X(CmdCopyImageToBuffer) X(CreateBuffer) X(GetBufferMemoryRequirements) \
-    X(BindBufferMemory) X(MapMemory) X(QueueSubmit) X(QueueWaitIdle) X(DeviceWaitIdle) X(DestroyDevice)
+    X(BindBufferMemory) X(MapMemory) X(QueueSubmit) X(QueueWaitIdle) X(DeviceWaitIdle) X(DestroyDevice)     X(CreateShaderModule) X(CreatePipelineLayout) X(CreateGraphicsPipelines) X(CmdBindPipeline) X(CmdPushConstants)     X(CmdSetViewport) X(CmdSetScissor) X(CmdDraw) X(DestroyFramebuffer) X(DestroyImageView) X(DestroyImage)
 #define DECLARE(fn) PFN_vk##fn vk##fn;
 INSTANCE_FUNCS(DECLARE)
 DECLARE(CreateInstance)
@@ -43,7 +47,8 @@ uint32_t memoryType(uint32_t bits,VkMemoryPropertyFlags want){
 }
 
 int main(int argc,char** argv){
-    if(argc!=2)FAIL("usage: vklayer-gpu <out.bgra>");
+    if(argc!=2&&argc!=3)FAIL("usage: vklayer-gpu <out.bgra> [<shader dir>]");
+    const bool quads=argc==3;
     HMODULE loader=LoadLibraryW(L"vulkan-1.dll");
     if(!loader){std::fprintf(stderr,"vulkan-1.dll not found\n");return 2;}
     gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(loader,"vkGetInstanceProcAddr"));
@@ -151,6 +156,48 @@ int main(int argc,char** argv){
     cai.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;cai.commandBufferCount=5;
     VKCHECK(vkAllocateCommandBuffers(device,&cai,secondaries));
 
+    // The quads' pipelines: like the client's effect and liquid pipelines, alpha blended, depth tested, no depth writes.
+    struct Quad {float rect[4],color[4],depth;};
+    VkPipelineLayout quadLayout=VK_NULL_HANDLE;VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
+    if(quads){
+        auto module=[&](const char* name,VkShaderModule& m){
+            const std::string path=std::string(argv[2])+"\\"+name;
+            FILE* f=std::fopen(path.c_str(),"rb");if(!f)return false;
+            std::vector<uint32_t> code;uint32_t word;
+            while(std::fread(&word,4,1,f)==1)code.push_back(word);
+            std::fclose(f);
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};mi.codeSize=code.size()*4;mi.pCode=code.data();
+            return !code.empty()&&vkCreateShaderModule(device,&mi,nullptr,&m)==VK_SUCCESS;
+        };
+        VkShaderModule vs,effectFs,liquidFs;
+        if(!module("quad.vert.spv",vs)||!module("quad.frag.spv",effectFs)||!module("liquid.frag.spv",liquidFs))FAIL("quad shaders in %s",argv[2]);
+        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
+        VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&range;
+        VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&quadLayout));
+        VkPipelineShaderStageCreateInfo stages[2]={
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vs,"main",nullptr},
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,effectFs,"main",nullptr}};
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.scissorCount=1;
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.lineWidth=1.f;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        ds.depthTestEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;ds.depthCompareOp=VK_COMPARE_OP_LESS;
+        VkPipelineColorBlendAttachmentState blend{VK_TRUE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,
+                                                  VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,0xf};
+        VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=1;cbs.pAttachments=&blend;
+        VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};dsi.dynamicStateCount=2;dsi.pDynamicStates=dyn;
+        VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
+        gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dsi;gp.layout=quadLayout;gp.renderPass=pass;
+        VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&effectPipe));
+        stages[1].module=liquidFs;
+        VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&liquidPipe));
+    }
+
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
@@ -166,6 +213,16 @@ int main(int argc,char** argv){
             clear.clearValue.depthStencil={Sky,0};
             VkClearRect sky{{{0,0},{W,H/4}},0,1};
             vkCmdClearAttachments(secondaries[i],1,&clear,1,&sky);
+        }
+        if(quads&&(i==1||i==2)){
+            // Below the sky (NDC y from -.5), in front of everything (depth .5); 1: effect, left half; 2: water, right half.
+            const Quad q{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,1.f},.5f};
+            VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
+            vkCmdSetViewport(secondaries[i],0,1,&viewport);
+            vkCmdSetScissor(secondaries[i],0,1,&scissor);
+            vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,i==1?effectPipe:liquidPipe);
+            vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
+            vkCmdDraw(secondaries[i],4,1,0,0);
         }
         VKCHECK(vkEndCommandBuffer(secondaries[i]));
     }
@@ -199,6 +256,10 @@ int main(int argc,char** argv){
     if(!f||std::fwrite(mapped,1,W*H*4,f)!=W*H*4)FAIL("cannot write %s",argv[1]);
     std::fclose(f);
     std::printf("wrote %ux%u BGRA to %s\n",W,H,argv[1]);
-    // Teardown is left to process exit: the layer keeps its own objects on the device.
+    // Destroying the world target's framebuffer, views and images makes the layer free what it built over
+    // them (logged as CONTACTAO freed); the rest is left to process exit.
+    vkDestroyFramebuffer(device,framebuffer,nullptr);
+    vkDestroyImageView(device,colorView,nullptr);vkDestroyImageView(device,depthView,nullptr);
+    vkDestroyImage(device,color,nullptr);vkDestroyImage(device,depth,nullptr);
     return 0;
 }

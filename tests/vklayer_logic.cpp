@@ -1,5 +1,5 @@
 // Checks src/vklayer/vklayer_logic.h: the camera projection decode, the fallback projection, mapped
-// sizes, ao.ini lines and the contact AO push constants. Built and run by tests/test_vklayer_logic.py.
+// sizes, ao.ini lines, the contact AO push constants, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
 #include <cstdio>
 #include <cstring>
@@ -78,12 +78,12 @@ static void mapped(){
 
 static bool same(const nlvk::AoSettings& a,const nlvk::AoSettings& b){
     return a.nearZ==b.nearZ&&a.farZ==b.farZ&&a.fov==b.fov&&a.depthMax==b.depthMax&&a.radius==b.radius&&
-           a.strength==b.strength&&a.debug==b.debug&&a.live==b.live&&a.hideClasses==b.hideClasses;
+           a.strength==b.strength&&a.debug==b.debug&&a.live==b.live&&a.hideClasses==b.hideClasses&&a.masks==b.masks&&a.fog==b.fog;
 }
 
 static void aoLines(){
     nlvk::AoSettings s;
-    CHECK(s.nearZ==.2f&&s.farZ==2500.f&&s.fov==92.2f&&s.depthMax==.94f&&s.radius==2.f&&s.strength==.6f&&s.debug==0&&s.live);
+    CHECK(s.nearZ==.2f&&s.farZ==2500.f&&s.fov==92.2f&&s.depthMax==.94f&&s.radius==2.f&&s.strength==.6f&&s.debug==0&&s.live&&s.masks&&s.fog);
     CHECK(nlvk::applyAoLine(s,"near=0.5\n")&&s.nearZ==.5f);
     CHECK(nlvk::applyAoLine(s,"  far = 3000  \n")&&s.farZ==3000.f);
     CHECK(nlvk::applyAoLine(s,"fov=70")&&s.fov==70.f);
@@ -93,6 +93,11 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"debug=4")&&s.debug==4);
     CHECK(nlvk::applyAoLine(s,"live=0")&&!s.live);
     CHECK(nlvk::applyAoLine(s,"live=1")&&s.live);
+    CHECK(nlvk::applyAoLine(s,"masks=0")&&!s.masks);
+    CHECK(nlvk::applyAoLine(s,"masks = 1")&&s.masks);
+    CHECK(nlvk::applyAoLine(s,"fog=0")&&!s.fog);
+    CHECK(nlvk::applyAoLine(s,"fog=1")&&s.fog);
+    CHECK(nlvk::applyAoLine(s,"debug=6")&&s.debug==6);
     // Clamped to the same ranges as the environment variables (near allows .001).
     CHECK(nlvk::applyAoLine(s,"near=0")&&s.nearZ==.001f);
     CHECK(nlvk::applyAoLine(s,"far=1")&&s.farZ==50.f);
@@ -100,7 +105,7 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"depthmax=2")&&s.depthMax==1.f);
     CHECK(nlvk::applyAoLine(s,"radius=-1")&&s.radius==.1f);
     CHECK(nlvk::applyAoLine(s,"strength=1000")&&near(s.strength,1.2f,1e-6f));
-    CHECK(nlvk::applyAoLine(s,"debug=9")&&s.debug==5);
+    CHECK(nlvk::applyAoLine(s,"debug=9")&&s.debug==nlvk::DebugViews);
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
     // Ignored lines change nothing.
     const nlvk::AoSettings before=s;
@@ -112,13 +117,38 @@ static void aoLines(){
 static void push(){
     nlvk::AoSettings s;s.radius=3.f;s.debug=2;s.depthMax=.8f;s.strength=.45f;
     const nlvk::Projection p{1.25f,2.5f,.3f,4000.f};
-    float c[16];
-    nlvk::aoPushConstants(s,p,1920.f,1080.f,c);
-    // vec4 imageAndClip, lighting, options, depthRange (contact_ao_common.glsl)
+    nlvk::Fog fog{-.002f,1.1f,1.f,.25f,.5f,.75f,true};
+    float c[nlvk::AoPushFloats];
+    nlvk::aoPushConstants(s,p,fog,1920.f,1080.f,c);
+    // vec4 imageAndClip, lighting, options, depthRange, fog, fogColor (contact_ao_common.glsl)
     CHECK(c[0]==1.f/1920.f&&c[1]==1.f/1080.f&&c[2]==.3f&&c[3]==4000.f);
     CHECK(c[4]==1.25f&&c[5]==2.5f&&c[6]==.45f&&c[7]==0.f);
     CHECK(c[8]==0.f&&c[9]==3.f&&c[10]==2.f&&c[11]==0.f);
     CHECK(c[12]==0.f&&c[13]==1.f/.8f&&c[14]==0.f&&c[15]==0.f);
+    CHECK(c[16]==-.002f&&c[17]==1.1f&&c[18]==1.f&&c[19]==1.f);
+    CHECK(c[20]==.25f&&c[21]==.5f&&c[22]==.75f&&c[23]==0.f);
+    // fog=0 in the settings, or no fog read, turns it off.
+    s.fog=false;nlvk::aoPushConstants(s,p,fog,1920.f,1080.f,c);CHECK(c[19]==0.f);
+    s.fog=true;fog.on=false;nlvk::aoPushConstants(s,p,fog,1920.f,1080.f,c);CHECK(c[19]==0.f);
+}
+
+// The fog rows of an M2 draw (vertex c30, pixel c2), as read in game: a linear ramp and the fog colour.
+static void fog(){
+    nlvk::Fog f;
+    const float colour[4]={.2275f,.3059f,.3373f,0.f};
+    const float ramp[4]={-1.f/400.f,1.25f,1.f,0.f};   // clear to 100 yards, fully fogged at 500
+    CHECK(nlvk::fogFromRows(ramp,colour,f)&&f.on&&f.x==ramp[0]&&f.y==1.25f&&f.power==1.f&&f.r==.2275f&&f.b==.3373f);
+    CHECK(near(nlvk::fogVisibility(f,50.f),1.f,1e-6f)&&near(nlvk::fogVisibility(f,300.f),.5f,1e-5f)&&nlvk::fogVisibility(f,600.f)==0.f);
+    // A flat constant is the game's fog switched off: accepted, visibility 1 everywhere.
+    const float flat[4]={0.f,1.f,1.f,0.f};
+    CHECK(nlvk::fogFromRows(flat,colour,f)&&!f.on&&nlvk::fogVisibility(f,1e5f)==1.f);
+    // Rising ramps, bad powers, non-finite values and colours outside [0, 1] are rejected and change nothing.
+    const nlvk::Fog before=f;
+    const float rising[4]={.01f,1.f,1.f,0.f},zeroPower[4]={-.01f,1.f,0.f,0.f},hugePower[4]={-.01f,1.f,100.f,0.f};
+    const float nanRow[4]={NAN,1.f,1.f,0.f},bright[4]={1.5f,.2f,.2f,0.f},flatLow[4]={0.f,.5f,1.f,0.f};
+    for(const float* r:{rising,zeroPower,hugePower,nanRow,flatLow})CHECK(!nlvk::fogFromRows(r,colour,f));
+    CHECK(!nlvk::fogFromRows(ramp,bright,f));
+    CHECK(f.on==before.on&&f.x==before.x&&f.y==before.y);
 }
 
 using nlvk::DrawClass;
@@ -184,6 +214,54 @@ static void hide(){
     CHECK(nlvk::applyAoLine(s,"radius=3")&&s.hideClasses==nlvk::drawClassBit(DrawClass::Terrain));   // other keys leave it
 }
 
+// The mask classes and the effect mask's blend for each native blend (after the D3D9 proxy's classify).
+static void masks(){
+    using nlvk::Blend;namespace b=nlvk::blend;
+    auto in=[](DrawClass c,uint32_t mask){return (mask&nlvk::drawClassBit(c))!=0;};
+    CHECK(in(DrawClass::Liquid,nlvk::WaterMaskClasses)&&in(DrawClass::Ripples,nlvk::WaterMaskClasses));
+    for(DrawClass c:{DrawClass::Particle,DrawClass::ParticleUnlit,DrawClass::Projected,DrawClass::Weather,DrawClass::FixedFunction})
+        CHECK(in(c,nlvk::EffectMaskClasses)&&!in(c,nlvk::WaterMaskClasses));
+    for(DrawClass c:{DrawClass::Terrain,DrawClass::Wmo,DrawClass::Model,DrawClass::Detail,DrawClass::Shadow,DrawClass::PostFx,DrawClass::UI,DrawClass::Unknown})
+        CHECK(!in(c,nlvk::EffectMaskClasses|nlvk::WaterMaskClasses));
+    CHECK(!(nlvk::EffectMaskClasses&nlvk::WaterMaskClasses));
+
+    auto make=[](uint32_t src,uint32_t dst){Blend n;n.enable=true;n.srcColor=src;n.dstColor=dst;n.srcAlpha=src;n.dstAlpha=dst;return n;};
+    auto is=[](const Blend& o,uint32_t sc,uint32_t dc,uint32_t sa,uint32_t da){
+        return o.enable&&o.writeMask==0xf&&o.colorOp==b::Add&&o.alphaOp==b::Add&&o.srcColor==sc&&o.dstColor==dc&&o.srcAlpha==sa&&o.dstAlpha==da;};
+    Blend o;
+    // Alpha and premultiplied layers without depth writes: coverage a + (1 - a) A, earlier light attenuated.
+    CHECK(nlvk::effectBlend(make(b::SrcAlpha,b::OneMinusSrcAlpha),false,o)&&is(o,b::Zero,b::OneMinusSrcAlpha,b::One,b::OneMinusSrcAlpha));
+    CHECK(nlvk::effectBlend(make(b::One,b::OneMinusSrcAlpha),false,o)&&is(o,b::Zero,b::OneMinusSrcAlpha,b::One,b::OneMinusSrcAlpha));
+    // With depth writes the layer hides what is under it and adds no coverage.
+    CHECK(nlvk::effectBlend(make(b::SrcAlpha,b::OneMinusSrcAlpha),true,o)&&is(o,b::Zero,b::OneMinusSrcAlpha,b::Zero,b::OneMinusSrcAlpha));
+    // Opaque: full coverage from the shader's alpha, or a clear when it writes depth.
+    Blend opaque;
+    CHECK(nlvk::effectBlend(opaque,false,o)&&is(o,b::Zero,b::Zero,b::One,b::Zero));
+    CHECK(nlvk::effectBlend(opaque,true,o)&&is(o,b::Zero,b::Zero,b::Zero,b::Zero));
+    CHECK(nlvk::effectBlend(make(b::One,b::Zero),false,o)&&is(o,b::Zero,b::Zero,b::One,b::Zero));
+    // Additive light lands in rgb with the native factors; coverage stays.
+    CHECK(nlvk::effectBlend(make(b::One,b::One),false,o)&&is(o,b::One,b::One,b::Zero,b::One));
+    CHECK(nlvk::effectBlend(make(b::SrcAlpha,b::One),false,o)&&is(o,b::SrcAlpha,b::One,b::Zero,b::One));
+    CHECK(!nlvk::effectBlend(make(b::One,b::One),true,o));
+    // Modulation scales the light under it.
+    CHECK(nlvk::effectBlend(make(b::DstColor,b::Zero),false,o)&&is(o,b::DstColor,b::Zero,b::Zero,b::One));
+    CHECK(nlvk::effectBlend(make(b::Zero,b::SrcColor),true,o)&&is(o,b::Zero,b::SrcColor,b::Zero,b::One));
+    CHECK(nlvk::effectBlend(make(b::DstColor,b::SrcColor),false,o)&&is(o,b::DstColor,b::SrcColor,b::Zero,b::One));
+    // Anything else, or a draw without colour writes, leaves no mark.
+    CHECK(!nlvk::effectBlend(make(b::OneMinusDstColor,b::One),false,o));
+    CHECK(!nlvk::effectBlend(make(b::SrcAlpha,b::OneMinusSrcColor),false,o));
+    Blend noColor=make(b::SrcAlpha,b::OneMinusSrcAlpha);noColor.writeMask=8;
+    CHECK(!nlvk::effectBlend(noColor,false,o));
+    Blend subtract=make(b::One,b::One);subtract.colorOp=2;   // VK_BLEND_OP_REVERSE_SUBTRACT
+    CHECK(!nlvk::effectBlend(subtract,false,o));
+    // Blended built-in programs (plain NPC names) stay overlays despite depth writes; others are surfaces.
+    const Blend text=make(b::SrcAlpha,b::OneMinusSrcAlpha);
+    CHECK(!nlvk::effectSurface(DrawClass::FixedFunction,text,true));
+    CHECK(nlvk::effectSurface(DrawClass::FixedFunction,opaque,true));
+    CHECK(nlvk::effectSurface(DrawClass::Particle,text,true));
+    CHECK(!nlvk::effectSurface(DrawClass::Particle,text,false));
+}
+
 // With a manifest path: every record of the client's VulkanShaders/manifest.txt must get a class, so a
 // client build with new shader families fails here instead of drawing as "unknown".
 static void manifest(const char* path){
@@ -215,7 +293,7 @@ static void manifest(const char* path){
 }
 
 int main(int argc,char** argv){
-    projection();fallback();mapped();aoLines();push();classes();hide();
+    projection();fallback();mapped();aoLines();push();fog();classes();hide();masks();
     if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
     return failures?1:0;

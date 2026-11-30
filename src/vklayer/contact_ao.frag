@@ -15,7 +15,7 @@ void main()
     vec2 size = 1.0 / ImageAndClip.xy;
     vec2 uv = DepthTexelUV(gl_FragCoord.xy / AmbientSize(), size);
     float d = ReadDepth(uv);
-    if (d >= SKY_DEPTH) { result = vec4(1.0); return; }
+    if (d >= SKY_DEPTH || IsWater(uv)) { result = vec4(1.0); return; }
 
     vec3 p = Position(uv, d);
     vec3 normal = SurfaceNormal(uv, p);

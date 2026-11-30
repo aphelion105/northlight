@@ -112,9 +112,66 @@ inline bool parseDrawClasses(const char* text,uint32_t& mask){
     return true;
 }
 
+// ---- masks --------------------------------------------------------------------------------------
+// After the world pass the layer replays these classes' draws into two masks (see the mask replay section
+// of vk_layer_northlight.cpp): water from liquid surfaces, effect coverage from particles, projected
+// textures, weather and the client's built-in programs (name plates and other overlays).
+constexpr uint32_t WaterMaskClasses=(1u<<unsigned(DrawClass::Liquid))|(1u<<unsigned(DrawClass::Ripples));
+constexpr uint32_t EffectMaskClasses=(1u<<unsigned(DrawClass::Particle))|(1u<<unsigned(DrawClass::ParticleUnlit))|
+    (1u<<unsigned(DrawClass::Projected))|(1u<<unsigned(DrawClass::Weather))|(1u<<unsigned(DrawClass::FixedFunction));
+
+// VkBlendFactor and VkBlendOp values, mirrored so this header stays free of Vulkan (the layer checks them).
+namespace blend {
+enum : uint32_t {Zero=0,One=1,SrcColor=2,OneMinusSrcColor=3,DstColor=4,OneMinusDstColor=5,SrcAlpha=6,OneMinusSrcAlpha=7};
+enum : uint32_t {Add=0};
+}
+// One colour attachment's blend state (VkPipelineColorBlendAttachmentState without the Vulkan types).
+struct Blend {bool enable=false;uint32_t srcColor=blend::One,dstColor=blend::Zero,colorOp=blend::Add,
+                                    srcAlpha=blend::One,dstAlpha=blend::Zero,alphaOp=blend::Add,writeMask=0xf;};
+
+// The effect mask's blend for a native effect draw, after NorthlightEffectCoverage::classify in the D3D9
+// proxy (src/proxy/effect_coverage.h). The mask keeps rgb = the additive light the draw left in the
+// frame and a = the coverage of alpha layers, so the composite can keep both from AO:
+//   alpha or opaque layer without depth write: a = src.a + (1 - src.a) a, rgb *= 1 - src.a
+//   the same with depth write (it hides what was under it): a and rgb *= 1 - src.a (opaque: both 0)
+//   additive (one or srcalpha, one): rgb gets the native blend, a is kept
+//   modulate (dstcolor,zero / zero,srccolor / dstcolor,srccolor): rgb gets the native blend, a is kept
+// False when the draw leaves no mark (other blends, or colour writes off).
+inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
+    using namespace blend;
+    if((n.writeMask&7)!=7)return false;
+    out=Blend{};out.enable=true;out.writeMask=0xf;
+    const bool opaque=!n.enable||(n.srcColor==One&&n.dstColor==Zero&&n.colorOp==Add);
+    const bool alpha=n.enable&&n.colorOp==Add&&n.dstColor==OneMinusSrcAlpha&&(n.srcColor==SrcAlpha||n.srcColor==One);
+    if(opaque||alpha){
+        const uint32_t keep=opaque?Zero:OneMinusSrcAlpha;
+        out.srcColor=Zero;out.dstColor=keep;
+        out.srcAlpha=depthWrite?Zero:One;out.dstAlpha=keep;
+        return true;
+    }
+    const bool additive=n.colorOp==Add&&n.dstColor==One&&(n.srcColor==One||n.srcColor==SrcAlpha);
+    const bool modulate=n.colorOp==Add&&((n.srcColor==DstColor&&n.dstColor==Zero)||(n.srcColor==Zero&&n.dstColor==SrcColor)||
+                                         (n.srcColor==DstColor&&n.dstColor==SrcColor));
+    if(!(additive&&!depthWrite)&&!modulate)return false;
+    out.srcColor=n.srcColor;out.dstColor=n.dstColor;
+    out.srcAlpha=Zero;out.dstAlpha=One;
+    return true;
+}
+
+// The depthWrite to give effectBlend. Built-in (fixed-function) programs that blend are overlays even when
+// they write depth: plain NPC names (text without a health bar) are drawn in the world pass with alpha
+// blending and depth writes, and AO must stay off them.
+inline bool effectSurface(DrawClass cls,const Blend& n,bool depthWrite){
+    return depthWrite&&!(cls==DrawClass::FixedFunction&&n.enable);
+}
+
 // Contact AO settings. strength is the shader value: 0.6 at 100 percent. hideClasses (a DrawClass bit
-// mask) drops those draws from the frame, to check the classification by eye.
-struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;};
+// mask) drops those draws from the frame, to check the classification by eye. masks: replay the water and
+// effect masks (0 leaves them empty, for comparison).
+struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;};
+
+// The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share.
+constexpr int DebugViews=7;
 
 // One ao.ini line ("key = value"; "hide = liquid, particle" takes class names). Returns false for a
 // malformed line or an unknown key.
@@ -135,19 +192,47 @@ inline bool applyAoLine(AoSettings& s,const char* line){
     else if(key=="depthmax")s.depthMax=std::clamp(v,.1f,1.f);
     else if(key=="radius")s.radius=std::clamp(v,.1f,10.f);
     else if(key=="strength")s.strength=.6f*std::clamp(v,0.f,200.f)/100.f;
-    else if(key=="debug")s.debug=std::clamp(int(v),0,5);
+    else if(key=="debug")s.debug=std::clamp(int(v),0,DebugViews);
     else if(key=="live")s.live=v!=0.f;
+    else if(key=="masks")s.masks=v!=0.f;
+    else if(key=="fog")s.fog=v!=0.f;
     else return false;
     return true;
 }
 
-// The 16 push-constant floats of the contact AO shaders (the Push block in contact_ao_common.glsl).
-inline void aoPushConstants(const AoSettings& s,const Projection& p,float width,float height,float out[16]){
-    const float push[16]={1.f/width,1.f/height,p.nearZ,p.farZ,
-                          p.px,p.py,s.strength,0.f,
-                          0.f,s.radius,float(s.debug),0.f,
-                          0.f,1.f/s.depthMax,0.f,0.f};
-    std::copy(push,push+16,out);
+// The game's fog for one frame, as its M2 shaders apply it: visibility T(z) = min(pow(max(z x + y, 0), p), 1)
+// at view depth z (vertex c30 = x, y, p), and the colour mixed in, lerp(colour, lit, T) (pixel c2).
+// on is false when no fog was read; AO then treats the whole colour as lit.
+struct Fog {float x=0,y=1,power=1,r=0,g=0,b=0;bool on=false;};
+// Accepts the two rows of an M2 draw: a finite, falling ramp (x < 0) with a power in (0, 64], or a flat one
+// (x = 0, y >= 1: the game's fog is off, T = 1), and a colour in [0, 1]. Anything else leaves out unchanged.
+inline bool fogFromRows(const float vs30[4],const float ps2[4],Fog& out){
+    for(int i=0;i<3;++i)if(!std::isfinite(vs30[i])||!std::isfinite(ps2[i]))return false;
+    if(!(vs30[2]>0.f&&vs30[2]<=64.f))return false;
+    const bool flat=vs30[0]==0.f&&vs30[1]>=1.f;
+    if(!flat&&!(vs30[0]<0.f))return false;
+    for(int i=0;i<3;++i)if(ps2[i]<0.f||ps2[i]>1.f)return false;
+    out=Fog{vs30[0],vs30[1],vs30[2],ps2[0],ps2[1],ps2[2],!flat};
+    return true;
+}
+// The visibility the game's fog leaves at view depth z (1: no fog).
+inline float fogVisibility(const Fog& f,float z){
+    if(!f.on)return 1.f;
+    const float base=std::max(z*f.x+f.y,0.f);
+    return base==0.f?0.f:std::min(std::pow(base,f.power),1.f);
+}
+
+// The 24 push-constant floats of the contact AO shaders (the Push block in contact_ao_common.glsl).
+constexpr int AoPushFloats=24;
+inline void aoPushConstants(const AoSettings& s,const Projection& p,const Fog& fog,float width,float height,float out[AoPushFloats]){
+    const bool useFog=s.fog&&fog.on;
+    const float push[AoPushFloats]={1.f/width,1.f/height,p.nearZ,p.farZ,
+                                    p.px,p.py,s.strength,0.f,
+                                    0.f,s.radius,float(s.debug),0.f,
+                                    0.f,1.f/s.depthMax,0.f,0.f,
+                                    fog.x,fog.y,fog.power,useFog?1.f:0.f,
+                                    fog.r,fog.g,fog.b,0.f};
+    std::copy(push,push+AoPushFloats,out);
 }
 
 } // namespace nlvk

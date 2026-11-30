@@ -1,15 +1,21 @@
 // Contact AO for the Vulkan layer: a GLSL port of the default ContactAO path in shaders/effects.hlsl
-// (AOImpl without colour bounce, aoBlur, and Composite's bilateral upsample). Water and effect
-// coverage masks are not available here and are left out.
-// Bindings: 0 = world depth (NEAREST), 1 = AO (NEAREST), 2 = the same AO (LINEAR). All CLAMP.
+// (AOImpl without colour bounce, aoBlur, and Composite's bilateral upsample), with the water and
+// effect-coverage masks the layer replays from the world pass's draws.
+// Bindings: 0 = world depth (NEAREST), 1 = AO (NEAREST), 2 = the same AO (LINEAR), 3 = water mask
+// (NEAREST, red: a liquid surface lies in front of the depth), 4 = effect mask (NEAREST, rgb: additive
+// effect light in the frame, a: effect alpha coverage). All CLAMP, all but 1/2 full resolution.
 layout(set = 0, binding = 0) uniform sampler2D Depth;
 layout(set = 0, binding = 1) uniform sampler2D Ambient;
 layout(set = 0, binding = 2) uniform sampler2D AmbientLinear;
+layout(set = 0, binding = 3) uniform sampler2D WaterMask;
+layout(set = 0, binding = 4) uniform sampler2D EffectMask;
 layout(push_constant) uniform Push {
     vec4 imageAndClip;   // 1/width, 1/height (full resolution), near, far
     vec4 lighting;       // projection x/y scales, AO strength, unused
     vec4 options;        // unused, view-space radius, debug, unused
     vec4 depthRange;     // viewport minDepth, 1/(maxDepth-minDepth), unused, unused
+    vec4 fog;            // the game's fog ramp x, y, power (visibility min(pow(max(z x + y, 0), power), 1)), on
+    vec4 fogColor;       // the colour the game's fog mixes in, unused
 } pc;
 #define ImageAndClip pc.imageAndClip
 #define Lighting pc.lighting
@@ -30,6 +36,9 @@ float LinearDepth(float d)
     float n = ImageAndClip.z, f = ImageAndClip.w;
     return n * f / max(f - d * (f - n), 0.00001);
 }
+
+// IsWater in effects.hlsl: native water already shows the bed through it, so no bed AO is applied there.
+bool IsWater(vec2 uv) { return textureLod(WaterMask, uv, 0.0).r > 0.5; }
 
 vec3 Position(vec2 uv, float d)
 {

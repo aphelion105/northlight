@@ -39,11 +39,20 @@ Working:
   terrain, WMO, model, particle, liquid, fixed-function, and others (see
   "Draw classes" below). Each class can be hidden live to check the result
   on screen.
+- **Masks.** Contact AO skips water and keeps effects (particles, decals,
+  weather) on top of the AO, as the D3D9 proxy does. The masks
+  come from replaying the world pass's mask-class draws (see "Masks" below).
+  They pass the GPU test and were checked in game.
+- **Fog preservation.** The layer reads the game's fog every frame from
+  the M2 constant rows (see "Fog" below). The AO composite then leaves
+  the fogged share of each pixel unoccluded, as the proxy does.
+- **Freeing.** The AO targets, framebuffers and sets, and the mode 2
+  objects, are freed when the client destroys the views they were built
+  over.
 
 Not done:
 
-- Contact AO lacks the water mask, the effect-coverage mask, fog-colour
-  preservation and colour bounce.
+- Contact AO lacks colour bounce.
 - No other Northlight effect is ported. There is no settings panel, and no
   packaging or launcher for players.
 - Terrain draws are indirect, so their per-draw records are not decoded.
@@ -100,6 +109,12 @@ before you relaunch the client.
   - Mode 3 darkens a ring round the box: 239 at the default strength and
     223 at 200%, on an RTX 3080. It leaves flat surfaces and the sky white,
     stays grey, and does nothing at strength 0.
+  - With `vklayer_quad.vert`/`.frag` and `vklayer_liquid.frag` compiled
+    and a manifest naming the liquid shader `psLiquidWater`, two secondaries
+    draw a white quad each: a fixed-function one on the left and a liquid
+    one on the right. Together they cover the ring. The masks keep AO off
+    it (255 at 200 %), `masks=0` darkens it again, and `debug=6` shows red
+    on the left, blue on the right and black sky.
 
   Mode 3 uses the fallback projection, because the test has no per-draw
   data. Only the game tests the live projection read.
@@ -133,7 +148,7 @@ comes from `[paths] client` in `northlight.local.ini`; on this machine it is
 
 Environment variables read by the layer: `NORTHLIGHT_VKLAYER_MARKER` (mode),
 `NORTHLIGHT_VKLAYER_CAPTURE_AT`, `NORTHLIGHT_VKLAYER_NEAR`, `_FAR`, `_FOV`,
-`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`,
+`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`, `_MASKS`, `_FOG`,
 `NORTHLIGHT_VKLAYER_LIVE_PROJECTION` (0 turns the live read off) and
 `NORTHLIGHT_VKLAYER_SCAN_PROJECTION` and `NORTHLIGHT_VKLAYER_HIDE` (draw classes
 to drop). The near, far and field-of-view values
@@ -153,13 +168,15 @@ files beside the DLL, in `out/vklayer/`:
 | File | Effect |
 | --- | --- |
 | `northlight-vklayer.log` | The layer's log, rewritten at each start |
-| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; ignored lines are logged |
+| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `fog` (0 turns fog preservation off), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; ignored lines are logged |
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log (Ctrl+Shift+F9 in game does the same) |
 
-`debug` views: 0 AO on the scene, 1 the AO term, 2 depth (red: log view
-distance, green: sky, blue: raw depth above 0.94), 3 normals, 4 filtered AO
-texels, 5 raw AO texels.
+`debug` views: 0 AO on the scene, 1 the AO term after the masks, 2 depth (red:
+log view distance, green: sky, blue: raw depth above 0.94), 3 normals, 4
+filtered AO texels, 5 raw AO texels, 6 the masks (red: effect coverage, green:
+additive light, blue: water), 7 the fog share `1 - T` (black: no fog, white:
+fully fogged).
 
 `ao.ini` keeps values that a later write omits, so write every key you depend
 on. For example, after `strength=0`, write `strength=100` again. Writing the
@@ -187,8 +204,10 @@ converts it is about 15 lines of PowerShell.
 | memory and descriptors | Allocate, free, map and unmap; buffer binding; descriptor writes |
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
 | depth view pass | Mode 2 |
-| live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h` |
+| live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; `Projection` and `projectionAt` live in `vklayer_logic.h`. Then the fog: `fogSources`, `noteFogDraw`, `updateLiveFog`; `Fog`, `fogFromRows` and `fogVisibility` live in `vklayer_logic.h` |
 | draw classes | `bindClass`, `drawAllowed`, per-frame counts (`DRAWCLASS` log lines); the class rules live in `vklayer_logic.h` |
+| mask replay | Mode 3: `ReplayList` per secondary (state, pipeline and mask-class draw ops), `createMaskVariant` at pipeline creation, `replayMasks`; class sets, `effectBlend` and `effectSurface` live in `vklayer_logic.h` |
+| freeing per-target objects | `freeAoFrame`, `forgetAppObject`, and the `DestroyImageView`, `DestroyImage` and `DestroyFramebuffer` hooks |
 | contact AO | Mode 3: settings (`ao.ini` lines, fallback projection and push constants are in `vklayer_logic.h`), targets, pipelines, `contactAoPass`, `recordShot` and `dumpShot` |
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
 | submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
@@ -202,8 +221,9 @@ Shaders:
 | `depth_view.frag` | Mode 2 inset |
 | `contact_ao_common.glsl` | Bindings, push constants and depth/position/normal helpers, ported from `shaders/effects.hlsl` |
 | `contact_ao.frag` | Raw AO, half resolution (`AOImpl`, 8 taps, no colour bounce) |
-| `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`, no water) |
-| `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part) and the debug views |
+| `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`); water taps get no weight |
+| `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part), the water and effect masks, and the debug views |
+| `mask_water.frag` | Replaces a liquid draw's pixel shader in its mask variant: writes 1 to the water target |
 
 ### How an injected pass works
 
@@ -224,10 +244,115 @@ Shaders:
    per colour/depth view and size.
 
 Contact AO uses one descriptor layout for all three pipelines: binding 0 depth
-(nearest), 1 AO (nearest) and 2 AO (linear). It also uses one 64-byte fragment
+(nearest), 1 AO (nearest), 2 AO (linear), 3 water mask and 4 effect mask. It also uses one 64-byte fragment
 push block: `imageAndClip` (1/w, 1/h, near, far), `lighting` (projection x/y,
 strength), `options` (radius in y, debug in z) and `depthRange` (min, 1/(max-min)).
-The apply pass blends `dst * src` for the scene, or replaces for debug views.
+The apply pass outputs `(effect.rgb * (1 - keep), keep)` with
+`keep = ao + (1 - ao) * effect.a` and blends ONE / SRC_ALPHA, so the scene
+becomes `c * keep + e * (1 - keep)`, as the proxy's
+`lerp(lit, original, weight)`. Debug views replace the colour.
+
+## Masks
+
+The proxy's masks are rebuilt by replay, not stencil, because a stencil bit
+would give hard-edged quads for soft particles.
+
+- **Recording.** In mode 3 every secondary begun with
+  `RENDER_PASS_CONTINUE` records a list of ops: state calls (descriptor sets,
+  push constants and push descriptors, vertex and index buffers, dynamic
+  state), pipeline binds and the draws whose class is in a mask set. Water:
+  `liquid`, `ripples`. Effects: `particle`, `particleunlit`, `projected`,
+  `weather`, `fixedfunction`.
+- **Variants.** When a mask-class pipeline is created for a single-sample
+  pass with one colour attachment and depth, the layer also creates a
+  variant for its own mask pass. It has attachment 0 effect (RGBA8), 1 water
+  (R8) and 2 the world depth, read only. Depth writes and the stencil test are
+  off, and LESS and GREATER become LEQUAL and GEQUAL so a draw passes against
+  its own depth. Effect blending comes from `nlvk::effectBlend`: opaque and
+  alpha draws write coverage to alpha (a draw that writes depth counts as a
+  surface and clears it, except blended `fixedfunction` draws: see
+  `effectSurface`), additive and modulate draws keep their
+  own colour factors. Liquid variants swap the pixel shader for
+  `mask_water.frag`. A pipeline whose dynamic state the replay cannot
+  restore gets no variant (`MASKS no variant` in the log).
+- **Pass.** After the world pass, `contactAoPass` clears the masks and
+  replays the secondaries in execute order, then runs the AO passes. A
+  `MASKS frame …` line every 3,600 frames gives the replayed counts.
+
+The AO shader returns 1 on water, the blur gives water taps no weight, and
+the apply pass skips the AO on water and restores effects by coverage.
+
+Checked in game on 30 November 2026 at a lakeside camp, with `debug=6`:
+
+- The water mask covers the lake exactly. It stops at the dock, tents and
+  shore in front of the water, so depth testing against the world depth
+  works.
+- The campfire and glowing plants show as additive light (green).
+- With `debug=1`, the darkest AO on the lake went from 243 with `masks=0`
+  to 251 with the masks.
+- `MASKS frame` lines: every secondary replayed (20 to 30 a frame, none left
+  out), 27 to 190 water draws and 38 to 83 effect draws a frame. 145
+  variants made, none missing for world-pass pipelines. The 2 skipped are
+  startup pipelines outside the world pass.
+- NPCs carry two kinds of names: name plates (name plus health bar) and
+  plain names (name text only, with any `<title>`). Players choose which
+  they see, so both must work.
+- Several name plates were on screen, but none were in the world image that
+  `shot.request` copies right after the layer's pass. So name plates are
+  drawn after the world pass, and AO never reaches them; they need no mask.
+  A capture confirms it: after the world pass and the 640×360 bloom passes,
+  the client opens one more pass on the main target. It draws the bloom
+  composite (`postfx`) and then about 30 `fixedfunction` draws, the name
+  plates among them. Hiding `fixedfunction` hides them there, which is what
+  the earlier note under "Draw classes" saw.
+- At a second spot, with a spell running, alpha-blended smoke over two
+  braziers showed as soft red coverage, and the spell's yellow ground decal
+  (`projected`, additive) showed as green over the floor it lights.
+- Plain names (name text without a health bar) are drawn inside the world
+  pass, unlike name plates. It uses the built-in program
+  `ed0784ce…/2504 + 80733a69…/4524`, alpha blended with depth test LEQUAL
+  and depth write on. `effectBlend` treats an alpha draw that writes depth
+  as a surface, as the proxy's `classify` does (`Clear`). That gave the
+  text no coverage, and the AO term showed faint glyph outlines.
+  `nlvk::effectSurface` now makes an exception: a `fixedfunction` pipeline
+  that blends is an overlay even when it writes depth. After that change
+  every plain name showed as red coverage in `debug=6`. Only faint specks
+  remain along the text in the AO term: 244 at the darkest, against 241
+  with `masks=0`, from glyph edges and the depth the text writes.
+
+## Fog
+
+The proxy's `Composite` keeps the fog the game mixed in out of the AO:
+`lit = (c - F) ao + F` with `F = min((1 - T) fogColor, c)`. The layer does the
+same with the game's own constants:
+
+- **Where they are.** The M2 vertex shaders compute the fog factor as
+  `T = min(pow(max(z x + y, 0), p), 1)` at view depth `z`, from vertex `c30`
+  = `(x, y, p)`. The M2 pixel shaders mix `lerp(c2, lit, T)`. Both are read
+  from the shared register rows (see "Per-draw data" below), at rows +47 and
+  +2 from `shadowBaseOffset`.
+- **Which draws.** Only depth-writing model pipelines (`fogSources`); the
+  layer prefers a reading with fog on among the 16 most recent such draws.
+  `nlvk::fogFromRows` rejects rising ramps, powers outside (0, 64] and
+  colours outside [0, 1]. A flat ramp (`x = 0`, `y >= 1`) means fog off.
+- **Composite.** The apply pass adds `F (1 - keep)` to its output colour, so
+  the frame becomes `c keep + (e + F)(1 - keep)`. The proxy's `min(F, c)`
+  is left out because the blend cannot read `c`. A fogged surface has
+  `c = T X + (1 - T) fogColor >= F` anyway.
+- **Log.** A `FOG` line on each change gives the ramp, the colour and the
+  distances where the fog starts and is complete. A `FOG stats` line comes
+  every 3,600 frames.
+
+Checked in game on 30 November 2026, flying high over hazy forest:
+
+- The log read `ramp=(-0.000577 1.4286 1.5) colour=(0.53 0.57 0.59)`: clear
+  to 743 yards, complete at 2,477, the far clip.
+- 3,343 of the first 3,600 frames had a reading.
+- `debug=7` matched the haze in the scene: black near the player, rising to
+  white at the far ridges.
+- At 200 % strength, AO darkened the distant fogged trees by 0.8 levels
+  with `fog=0` and 0.2 with `fog=1`, against `strength=0`. The ground
+  near the player was the same either way.
 
 ## What is known about the client's frame
 
@@ -251,7 +376,10 @@ rendering, `push_descriptor`, `draw_indirect_count`, `maintenance5`,
    image. A ReShade effect changed the marker's colour, so ReShade sees our
    output.
 
-Name plates are already in the world target at step 3.
+Name plates (name plus health bar) are not in the world target when step 3
+ends. They are drawn after step 4, in another pass on the main target that
+starts with the bloom composite. Plain names (text only) are drawn inside
+the world pass (see "Masks").
 
 **Depth.**
 
@@ -304,10 +432,15 @@ constants are not D3D9 registers:
   (bindless indices into set 2), `flags` at 144, `boneBaseOffset` at 148,
   `shadowBaseOffset` at 152.
 - `set 3, binding 1`: vec4 rows.
-  - Vertex rows start at `boneBaseOffset`. For M2 models they hold a 4×4 matrix
-    with world-scale translations.
-  - Pixel rows start at `shadowBaseOffset`. They carry, for example, the fog
-    colour `(0.2275 0.3059 0.3373)`.
+  - The translated shaders say how they read it. The client ships each
+    module's GLSL next to its SPIR-V in `VulkanShaders/vertex` and `pixel`,
+    with the D3D9 disassembly in a comment; read those before guessing.
+  - Pixel register `cN` is row `shadowBaseOffset + N` (`ReadShadowReg`).
+  - Vertex register `cN` is row `shadowBaseOffset + 17 + N` for N < 31, and
+    the bone palette `boneBaseOffset + N - 31` above that (`ReadVertexReg`).
+    So the projection `c2..c5` is rows `+19..+22`, and the M2 fog ramp `c30`
+    is row `+47`.
+  - The block at `shadowBaseOffset` is shared by many draws in a frame.
 - `set 2`: a bindless array of 65,536 combined image samplers.
 - `set 1` `Regs { p[16], misc, v[] }` is declared but reads zero in the world.
 - `xform` is zero for the translated `vs_3_0` shaders.
@@ -355,8 +488,10 @@ hiding one class at a time with `shot.request`:
   M2. Their shadows went with them, because shadow-pass draws are classified
   by the hidden pipelines too.
 - `particle`: the glow on the player's weapon went.
-- `fixedfunction`: every name plate went. Name plates are drawn inside the
-  world pass, which matters for masks.
+- `fixedfunction`: every name went. A later check (see "Masks") found two
+  kinds: plain names are drawn in the world pass, and name plates (with
+  health bars) in a later pass on the main target, after bloom. The same
+  built-in pipelines draw both.
 - `liquid` and `ripples`, checked at a lakeside camp: the lake surface went,
   leaving the lake bed. The rest of the frame did not change.
 - `detail`, checked on grassy ground: the grass tufts went, leaving the bare
@@ -407,29 +542,29 @@ family that gets no class.
 - **Escaping in scripted edits.** Bash heredocs that contain Python with `\\`,
   or `\n` inside the X-macro lists, corrupted the source more than once. Write
   patch scripts with a file-writing tool, or edit directly.
-- **Leaks.** The AO targets, framebuffers and sets per world framebuffer are
-  never freed. A window resize leaks them. The descriptor pool holds 48 sets,
-  so it runs out after 16 framebuffer shapes.
+- **Python `write_text` adds CRLF on Windows.** The repository's files are
+  LF. Patch scripts must read and write bytes, or the whole file shows as
+  changed.
+- **Not every model draw carries the world's fog.** Additive models carry a
+  black fog colour, some blended models grey, and the sky dome a flat
+  (switched-off) ramp. Reading the fog from any model draw made it flicker
+  between on and off. Depth-writing models carry the real fog.
+- **The AO snapshot buffer** is replaced when the world size changes and the
+  old one is not freed. It is a diagnostic only.
 
 ## Next steps
 
 In rough priority order:
 
-1. **Finish contact AO.** Free resources when framebuffers or images are
-   destroyed. Add fog-colour preservation (the fog colour is in the pixel rows)
-   and the water mask.
+1. **Finish contact AO.** Freeing and fog preservation are done. Colour
+   bounce is left: the proxy skips it where world GI supplies bounce, so
+   decide first whether it is wanted.
 2. **Port more effects.** Port them one at a time from the source-linked Vulkan
    effects (`VulkanEffects.cpp` and the files around it in the wowdecomp patch
    on `feat/native-vulkan`) or from `shaders/*.hlsl`. Good candidates need only
    depth, colour and the projection: horizon haze, bloom-free composite parts
    and fog.
-3. **Use the draw classes for masks.** The classification is done (see
-   "Draw classes"). Next, build the water mask from `liquid` and `ripples`
-   draws, and the effect-coverage mask from `particle`, `particleunlit`,
-   `projected` and the world-pass `fixedfunction` draws. One way is to
-   re-issue those draws into a mask target after the world pass. The other is
-   to set a stencil bit by patching their pipelines.
-4. **Solve the data gaps.** The view matrix and camera position are not
+3. **Solve the data gaps.** The view matrix and camera position are not
    read yet. The M2 vertex rows hold a 4×4 transform whose last row is a unit
    vector plus a translation, which suggests a combined transform that includes
    the view. That is not confirmed: the scales of rows 0 and 1 do not match the
@@ -437,7 +572,7 @@ In rough priority order:
    the camera pose from client memory and works for this exe. Also read
    terrain indirect records back from the GPU, and find the static (WMO)
    vertex-register base.
-5. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
+4. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
    settings (the proxy's ImGui panel in a present hook), add a player launcher
    or `version.dll` loader stub, and add tests and a package. See options A1
    and A2 in the investigation.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan
-"""The Vulkan layer on a real device, without the game: loader handshake, world-pass detection and
-the injected passes (off, marker, contact AO) on a synthetic world pass. See tests/vklayer_gpu.cpp."""
+"""The Vulkan layer on a real device, without the game: loader handshake, world-pass detection, the
+injected passes (off, marker, contact AO) and the water and effect masks on a synthetic world pass.
+See tests/vklayer_gpu.cpp."""
 from pathlib import Path
 import os
 import subprocess
@@ -24,17 +25,29 @@ subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++
                 '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe)],
                env=fp.zig_env(), check=True)
 
+# The mask quads' shaders, and a manifest that names the liquid pixel shader like the client's psLiquid.
+shaders = out / 'vklayer-shaders'
+shaders.mkdir(exist_ok=True)
+for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag', 'quad.frag.spv'),
+                     ('vklayer_liquid.frag', 'liquid.frag.spv')):
+    subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.2', '-o', str(shaders / name),
+                    str(fp.TESTS / source)], check=True, capture_output=True)
+(shaders / 'manifest.txt').write_text('record 0123456789abcdef0123456789abcdef pixel ps_3_0 liquid.frag.spv\n'
+                                      'name psLiquidWater:0\n', encoding='ascii')
 
-def run(mode, **settings):
-    """Run one frame with NORTHLIGHT_VKLAYER_MARKER=mode; returns (pixels as (b, g, r, a) rows, layer log)."""
+
+def run(mode, quads=False, **settings):
+    """Run one frame with NORTHLIGHT_VKLAYER_MARKER=mode, with the mask quads when quads is set; returns
+    (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith('NORTHLIGHT_VKLAYER_') and k not in ('VK_INSTANCE_LAYERS', 'VK_LOADER_LAYERS_ENABLE')}
     env.update(VK_ADD_LAYER_PATH=str(layer_dir),
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
-               NORTHLIGHT_VKLAYER_MARKER=str(mode))
+               NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
     image = out / f'frame-mode{mode}.bgra'
-    result = subprocess.run([str(exe), str(image)], env=env, capture_output=True, text=True, timeout=60)
+    result = subprocess.run([str(exe), str(image)] + ([str(shaders)] if quads else []), env=env,
+                            capture_output=True, text=True, timeout=60)
     print(f'mode {mode}: {result.stdout.strip()} {result.stderr.strip()}')
     assert result.returncode == 0, f'mode {mode} exited {result.returncode}'
     data = image.read_bytes()
@@ -76,6 +89,7 @@ def ring(pixels, inner, outer):
 
 pixels, log = run(3, live_projection=0)
 assert 'CONTACTAO first injection after world pass' in log and 'executes=5' in log, log[-600:]
+assert 'CONTACTAO freed 1 target set(s) with view' in log, 'the AO targets were not freed with the world views'
 sky = [p for row in pixels[:SKY_ROWS - 8] for p in row]
 assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
 near_box = min(map(luma, ring(pixels, 1, 6)))
@@ -93,4 +107,24 @@ print(f'contact AO at 200 percent: next to the box {stronger}')
 assert stronger <= near_box - 8, 'AO strength has no effect'
 pixels, _ = run(3, live_projection=0, ao_strength=0)
 assert all(luma(p) >= 254 for row in pixels for p in row), 'strength 0 still darkened the frame'
+
+# Masks: the effect quad (left half) and the water quad (right half) keep AO off the ring around the box.
+pixels, log = run(3, quads=True, live_projection=0, ao_strength=200)
+assert 'class=fixedfunction' in log and 'class=liquid' in log, 'quad pipelines not classified'
+assert 'MASKS no variant' not in log, log[-1500:]
+assert 'water=1 effect=1' in log, [line for line in log.splitlines() if 'MASKS' in line]
+masked = min(map(luma, ring(pixels, 1, 6)))
+print(f'contact AO with the masks: next to the box {masked}')
+assert masked >= 254, 'AO darkened pixels under the effect or water quad'
+assert all(p == WHITE for row in pixels for p in row), 'the quads or the masks changed the frame'
+
+# Without the masks the same frame is darkened again.
+pixels, _ = run(3, quads=True, live_projection=0, ao_strength=200, masks=0)
+assert min(map(luma, ring(pixels, 1, 6))) <= near_box, 'masks=0 still kept AO off'
+
+# The mask view (debug 6): red effect coverage on the left, blue water on the right, nothing in the sky.
+pixels, _ = run(3, quads=True, live_projection=0, ao_debug=6)
+assert pixels[150][40] == (0, 0, 255, 255), pixels[150][40]
+assert pixels[150][280] == (255, 0, 0, 255), pixels[150][280]
+assert pixels[10][40] == (0, 0, 0, 255) and pixels[10][280] == (0, 0, 0, 255)
 print('vklayer gpu: all checks passed')

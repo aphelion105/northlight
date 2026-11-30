@@ -1,6 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// Half resolution: the 5x5 plane- and tangent-guarded AO filter (aoBlur in effects.hlsl, no water).
+// Half resolution: the 5x5 plane- and tangent-guarded AO filter (aoBlur in effects.hlsl).
 #include "contact_ao_common.glsl"
 layout(location = 0) out vec4 result;
 
@@ -24,7 +24,7 @@ void main()
     vec2 size = 1.0 / ImageAndClip.xy;
     vec2 cuv = DepthTexelUV(uv, size);
     float d = ReadDepth(cuv);
-    if (d >= SKY_DEPTH) { result = vec4(raw); return; }
+    if (d >= SKY_DEPTH || IsWater(cuv)) { result = vec4(raw); return; }
     vec3 p = Position(cuv, d);
     vec3 n = SurfaceNormal(cuv, p);
     vec2 tangentStep = abs(n.x) > abs(n.y) ? vec2(ImageAndClip.x, 0) : vec2(0, ImageAndClip.y);
@@ -47,7 +47,7 @@ void main()
             vec3 tangent = PositionInv(quv + tangentStep, ReadDepth(quv + tangentStep), invFocal) - q;
             float tangentOff = dot(tangent, n);
             weight *= clamp(1.0 - 2.0 * tangentOff * tangentOff / max(dot(tangent, tangent), 1e-20), 0.0, 1.0);
-            weight *= qd < SKY_DEPTH ? 1.0 : 0.0;
+            weight *= qd < SKY_DEPTH && !IsWater(quv) ? 1.0 : 0.0;   // sky and water taps carry no AO
             sumAO += textureLod(Ambient, tapUV, 0.0).r * weight;
             sumWeight += weight;
         }
