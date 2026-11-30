@@ -26,13 +26,16 @@ static bool checkClient(const char* path){
     const auto found=inspectImage(base,[&](uintptr_t a,void* out,size_t n){
         return image.contains(a,n)&&read(mapped+(a-base),out,n);
     });
+    uintptr_t mapName=0;
+    const auto section=[&](ImageRange r){return std::string_view(reinterpret_cast<const char*>(mapped+r.rva),r.size);};
+    const auto anchor=mapFromFormat(section(found.text),found.text.rva,found.data,section(found.readOnly),found.readOnly.rva,mapName);
     FreeLibrary(module);
     const auto& layout=found.world.layout;
     std::printf("World image: frame=%zx camera field=%zx pose=%zx attachment=%zx view slot=%zx stack=%zx D3D=%zx D3D9Ex=%zx Vulkan=%zx sky=%zx\n",
         size_t(layout.worldFrame),size_t(layout.cameraField),size_t(layout.cameraPose),size_t(layout.cameraTransform),
         size_t(layout.viewSlot),size_t(layout.viewStack),size_t(layout.d3dVtable),size_t(layout.d3dExVtable),
         size_t(layout.vulkanVtable),size_t(layout.sky));
-    return found.world.base&&layout.d3dVtable&&layout.vulkanVtable&&layout.sky;
+    return found.world.base&&anchor<found.text.size&&mapName==layout.mapName&&layout.d3dVtable&&layout.vulkanVtable&&layout.sky;
 }
 
 static void testOffsets(){
@@ -58,11 +61,46 @@ static void testOffsets(){
     CHECK(resolveLayout(code,text,data,result));
     CHECK(result.cameraField==0x6280&&result.cameraPose==0x20&&result.cameraTransform==0xc8);
     CHECK(result.viewSlot==0x1000&&result.viewStack==0x1020&&result.gxDevice==0x8010&&!result.sky);
-    const auto duplicate=code.substr(pose,30);
-    CHECK(!resolveLayout(code+duplicate,text,data,result));
+    const auto size=code.size();
+    code+=code.substr(pose,30);global(size,3,7,0x8090);
+    CHECK(!resolveLayout(code,text,data,result));
+    code.resize(size);
     CHECK(!resolveLayout(code.substr(0,view+8),text,data,result));
     set(pose+10,0xfffffff8);
     CHECK(!resolveLayout(code,text,data,result));
+    // Recompiled getters: r10/r11 hold the frame and camera, xmm3 carries XY
+    // and r9d carries Z. The basis loads are reordered across register saves.
+    // The map name is only identified by its use in the WDT path formatter.
+    code.clear();
+    const auto name=append("\x4c\x8d\x25????\x90\x90\x90\x4c\x89\x64\x24\x20");
+    const auto format=append("\x4c\x8d\x05????\xe8????");
+    constexpr char wdt[]="%s\\%s.wdt";
+    const std::string ro(wdt,sizeof wdt);
+    global(name,3,7,0x8020);global(format,3,7,0x6000);
+    const auto active=append("\xc7\x05????\x01\x00\x00\x00\x89\x2d????\xc7\x05????\x01\x00\x00\x00");
+    global(active,2,10,0x8080);
+    const auto changed=append("\x4c\x8b\x15????\x4d\x8b\x9a????\xf2\x41\x0f\x10\x9b????\xf2\x0f\x11\x19\x45\x8b\x8b????\x44\x89\x49\x08\xc3");
+    global(changed,3,7,0x8000);set(changed+10,0x7200);set(changed+19,0x140);set(changed+30,0x148);
+    for(unsigned n=1;n<=3;++n){
+        const auto axis=append("\x48\x83\xb9????\x00\x90\xf3\x0f\x10\xa1????\x0f\x29\x64\x24\x70\xf3\x0f\x10\x99????\xf3\x0f\x10\xa9????");
+        set(axis+3,0x1d0);
+        set(axis+13,0x140+n*12+4);set(axis+26,0x140+n*12);set(axis+34,0x140+n*12+8);
+    }
+    const auto matrix=append("\x4c\x8b\x15????\x45\x8b\x8a????\x4d\x8d\x9a????\x49\xc1\xe1\x06\x4d\x03\xd9\x49\x3b\xcb\x74\x08");
+    global(matrix,3,7,0x8010);set(matrix+10,0x1210);set(matrix+17,0x1280);
+    CHECK(resolveLayout(code,text,data,result,ro,0x6000));
+    CHECK(result.mapName==0x8020&&result.cameraField==0x7200&&result.cameraPose==0x140&&result.cameraTransform==0x1d0);
+    CHECK(result.gxDevice==0x8010&&result.viewSlot==0x1210&&result.viewStack==0x1280);
+    const char gpCopy[]="\x48\x8b\x92\x20\x01\x00\x00\x48\x89\x11\x44\x8b\x42\x28\x44\x89\x41\x08\xc3";
+    const char vectorCopy[]="\x48\x8b\x92\x20\x01\x00\x00\xf3\x0f\x7e\x5a\x20\x66\x0f\xd6\x19\x44\x8b\x42\x28\x44\x89\x41\x08\xc3";
+    const char integerCopy[]="\x48\x8b\x92\x20\x01\x00\x00\x48\x8b\x42\x20\x48\x89\x01\x44\x8b\x42\x28\x44\x89\x41\x08\xc3";
+    int32_t field=0,position=0;
+    CHECK(positionGetter({{integerCopy,sizeof integerCopy-1},0},2,field,position)&&field==0x120&&position==0x20);
+    CHECK(positionGetter({{vectorCopy,sizeof vectorCopy-1},0},2,field,position)&&field==0x120&&position==0x20);
+    CHECK(!positionGetter({{gpCopy,sizeof gpCopy-1},0},2,field,position)); // missing XY load
+    CHECK(!resolveLayout(code,text,data,result,"unrelated",0x6000));
+    code[matrix+27]=char(0xd8); // wrong index register in the final addition
+    CHECK(!resolveLayout(code,text,data,result,ro,0x6000));
 }
 
 static void testTypes(){

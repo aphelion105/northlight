@@ -65,12 +65,13 @@ template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
     }
     if(!text.size||!data.size||!readOnly.size)return {};
     std::unique_ptr<char[]> code(new(std::nothrow) char[text.size]);
+    std::unique_ptr<char[]> ro(new(std::nothrow) char[readOnly.size]);
     Layout layout{};
-    if(!code||!get(base+text.rva,code.get(),text.size)||
-       !resolveLayout({code.get(),text.size},text.rva,data,layout))return {};
+    if(!code||!ro||!get(base+text.rva,code.get(),text.size)||!get(base+readOnly.rva,ro.get(),readOnly.size)||
+       !resolveLayout({code.get(),text.size},text.rva,data,layout,{ro.get(),readOnly.size},readOnly.rva))return {};
     code.reset();
-    std::unique_ptr<char[]> ro(new(std::nothrow) char[readOnly.size]),names(new(std::nothrow) char[initializedSize]);
-    if(!ro||!names||!get(base+readOnly.rva,ro.get(),readOnly.size)||!get(base+data.rva,names.get(),initializedSize))return {};
+    std::unique_ptr<char[]> names(new(std::nothrow) char[initializedSize]);
+    if(!names||!get(base+data.rva,names.get(),initializedSize))return {};
     resolveTypes({ro.get(),readOnly.size},readOnly.rva,{names.get(),initializedSize},data.rva,base,text,layout);
     if(!layout.worldFrameVtable||!layout.cameraVtable)return {};
     return {{base,layout},text,data,readOnly,layout.vulkanVtable?base+layout.vulkanVtable:0};

@@ -73,7 +73,173 @@ inline void resolveTypes(std::string_view ro,uintptr_t roRva,std::string_view in
     }
 }
 
-inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange data,Layout& out){
+// Read only the x64 operand forms used in the camera accessors. Each candidate
+// must establish the same registers from the first load to the returned value.
+struct CameraOperand { int reg, base; int32_t displacement; bool registers; };
+struct CameraInstructions {
+    std::string_view code;
+    size_t at;
+    bool op(unsigned opcode, bool wide, CameraOperand& out, unsigned prefix=0){
+        size_t i=at;
+        auto take=[&](unsigned byte){if(i>=code.size()||uint8_t(code[i])!=byte)return false;++i;return true;};
+        if(prefix&&!take(prefix))return false;
+        unsigned rex=0;
+        if(i<code.size()&&(uint8_t(code[i])&0xf0)==0x40)rex=uint8_t(code[i++]);
+        if(bool(rex&8)!=wide||(opcode>255&&!take(opcode>>8))||!take(opcode&255)||i>=code.size())return false;
+        unsigned m=uint8_t(code[i++]),mod=m>>6,rm=m&7;
+        int base=int(rm+(rex&1)*8),reg=int(((m>>3)&7)+(rex&4)*2);
+        if(mod!=3&&rm==4){
+            if(!take(0x24)||(rex&2))return false; // unindexed stack address
+        }
+        int32_t d=0;
+        if((mod==0&&rm==5)||mod==2){
+            if(code.size()-i<4)return false;
+            d=operand<int32_t>(code,i);i+=4;
+            if(mod==0)base=-1; // RIP-relative
+        }else if(mod==1){
+            if(i==code.size())return false;
+            d=int8_t(code[i++]);
+        }
+        at=i;out={reg,base,d,mod==3};return true;
+    }
+    bool byte(unsigned value){
+        if(at>=code.size()||uint8_t(code[at])!=value)return false;
+        ++at;return true;
+    }
+};
+
+// GetCameraPosition copies the first eight bytes and the last four to its
+// output. The frame, camera, temporary integer and XMM registers can all move.
+inline bool positionGetter(CameraInstructions c,int frame,int32_t& field,int32_t& position){
+    CameraOperand cam{},xy{},store{},z{},tail{};
+    if(frame==1||!c.op(0x8b,true,cam)||cam.registers||cam.base!=frame||cam.reg==1)return false;
+    bool stored=false;
+    if(c.op(0x0f10,false,xy,0xf2))stored=c.op(0x0f11,false,store,0xf2);
+    else if(c.op(0x0f7e,false,xy,0xf3))stored=c.op(0x0fd6,false,store,0x66);
+    else if(c.op(0x8b,true,xy)&&xy.reg!=cam.reg&&xy.reg!=1)stored=c.op(0x89,true,store);
+    if(!stored||xy.registers||xy.base!=cam.reg||store.registers||store.base!=1||store.displacement||store.reg!=xy.reg||
+       !c.op(0x8b,false,z)||z.registers||z.base!=cam.reg||z.reg==1||
+       !c.op(0x89,false,tail)||tail.registers||tail.base!=1||tail.displacement!=8||tail.reg!=z.reg||
+       !c.byte(0xc3))return false;
+    field=cam.displacement;position=xy.displacement;
+    return field>=8&&field<0x100000&&!(field&7)&&position>=8&&position<0x10000&&!(position&3)&&
+           z.displacement==position+8;
+}
+
+// Each of the three basis getters tests the same attachment and loads three
+// adjacent floats from this camera. Register saves and the order of the scalar
+// loads are properties of the compiler, not of the camera.
+inline bool cameraAxes(std::string_view code,Layout& layout){
+    unsigned axes=0;
+    for(size_t p=code.find('\x83',1);p!=code.npos;p=code.find('\x83',p+1)){
+        CameraInstructions c{code,p-1};CameraOperand test{};
+        if(!c.op(0x83,true,test)||test.registers||test.base!=1||test.reg!=7||!c.byte(0)||
+           test.displacement<int32_t(layout.cameraPose+48)||test.displacement>=0x100000||(test.displacement&7))continue;
+        int fields[3]{},n=0;
+        unsigned used=0;
+        while(n<3&&c.at-p<96){
+            CameraOperand v{};
+            if(c.op(0x0f10,false,v,0xf3)){
+                if(v.registers||v.base!=1||(used&(1u<<v.reg)))break;
+                used|=1u<<v.reg;fields[n++]=v.displacement;
+            }else if(c.op(0x0f29,false,v)||c.op(0x0f11,false,v,0xf3)){
+                if(v.registers||v.base!=4)break;
+            }else if(c.op(0x8b,true,v)){
+                if(!v.registers||v.reg==1)break;
+            }else if(!c.byte(0x90))break;
+        }
+        if(n!=3)continue;
+        std::sort(fields,fields+3);
+        const int64_t relative=int64_t(fields[0])-int64_t(layout.cameraPose);
+        if(relative<12||relative>36||relative%12||fields[1]!=fields[0]+4||fields[2]!=fields[0]+8)continue;
+        const unsigned bit=1u<<(relative/12-1);
+        if((axes&bit)||(axes&&layout.cameraTransform!=uintptr_t(test.displacement)))return false;
+        axes|=bit;layout.cameraTransform=uintptr_t(test.displacement);
+    }
+    return axes==7;
+}
+
+// The fifth argument to the WDT path formatter is the map name. Track the
+// register stored in that outgoing argument back to its RIP-relative LEA.
+inline size_t mapFromFormat(std::string_view code,uintptr_t textRva,ImageRange data,
+                            std::string_view ro,uintptr_t roRva,uintptr_t& name){
+    constexpr char format[]="%s\\%s.wdt";
+    const std::string_view key(format,sizeof format);
+    const auto offset=ro.find(key);
+    if(offset==ro.npos)return code.size();
+    if(ro.find(key,offset+1)!=ro.npos)return code.npos;
+    size_t result=code.size();
+    for(size_t p=code.find('\x8d',1);p!=code.npos;p=code.find('\x8d',p+1)){
+        CameraInstructions fmt{code,p-1};CameraOperand ref{};
+        if(!fmt.op(0x8d,true,ref)||ref.base!=-1||ref.reg!=8||
+           int64_t(textRva+fmt.at)+ref.displacement!=int64_t(roRva+offset))continue;
+        const size_t start=p>96?p-96:0;
+        // The compiler may place the fifth argument on either side of the
+        // format load, in the same outgoing argument area.
+        for(size_t s=start;s<std::min(code.size(),fmt.at+24);++s){
+            CameraInstructions c{code,s};CameraOperand arg{};
+            if(!c.op(0x89,true,arg)||arg.registers||arg.base!=4||arg.displacement!=0x20)continue;
+            for(size_t d=start;d<s;++d){
+                CameraInstructions source{code,d};CameraOperand value{};
+                if(!source.op(0x8d,true,value)||value.base!=-1||value.reg!=arg.reg)continue;
+                const auto address=int64_t(textRva+source.at)+value.displacement;
+                if(address<=0||!data.contains(uintptr_t(address),64))continue;
+                if(result!=code.size()&&(name!=uintptr_t(address)||result!=p-1)){name=0;return code.npos;}
+                result=p-1;name=uintptr_t(address);
+            }
+        }
+    }
+    return result;
+}
+// GxXformView selects one of four 64-byte matrices. Check the index, scale,
+// stack address and final copy together, allowing different register allocation.
+inline bool viewGetter(CameraInstructions c,int device,int32_t& slot,int32_t& stack){
+    CameraOperand cond{},choose{},index{},address{},shift{},sum{},copy{};
+    if(c.op(0x85,true,cond)){
+        if(!cond.registers||cond.reg!=cond.base||!c.op(0x0f45,true,choose)||
+           !choose.registers||choose.reg!=device||choose.base!=cond.reg)return false;
+    }
+    if(!c.op(0x8b,false,index)||index.registers||index.base!=device||index.reg==device)return false;
+    int dst=device;
+    if(c.op(0x8d,true,address)){
+        if(address.registers||address.base!=device)return false;
+        dst=address.reg;stack=address.displacement;
+    }else{
+        if(!c.op(0x81,true,address)||!address.registers||address.reg!=0||address.base!=device||
+           c.code.size()-c.at<4)return false;
+        stack=operand<int32_t>(c.code,c.at);c.at+=4;
+    }
+    slot=index.displacement;
+    if(slot<8||slot>=0x100000||(slot&3)||stack<slot+4||stack>=0x100000||(stack&3)||dst==index.reg||
+       !c.op(0xc1,true,shift)||!shift.registers||shift.reg!=4||shift.base!=index.reg||!c.byte(6)||
+       !c.op(0x03,true,sum)||!sum.registers||sum.reg!=dst||sum.base!=index.reg)return false;
+    if(c.byte(0xe9))return dst==2&&c.code.size()-c.at>=4; // matrix-copy source argument
+    return c.op(0x3b,true,copy)&&copy.registers&&copy.reg==1&&copy.base==dst&&c.byte(0x74);
+}
+
+inline bool cameraAccessors(std::string_view code,uintptr_t textRva,ImageRange data,Layout& next){
+    for(size_t p=code.find('\x8b',1);p!=code.npos;p=code.find('\x8b',p+1)){
+        CameraInstructions c{code,p-1};CameraOperand global{};
+        if(!c.op(0x8b,true,global)||global.base!=-1)continue;
+        const auto address=int64_t(textRva+c.at)+global.displacement;
+        if(address<=0||(address&7)||!data.contains(uintptr_t(address),8))continue;
+        int32_t field,pose,slot,stack;
+        if(positionGetter(c,global.reg,field,pose)){
+            if(next.worldFrame&&(next.worldFrame!=uintptr_t(address)||next.cameraField!=uintptr_t(field)||
+               next.cameraPose!=uintptr_t(pose)))return false;
+            next.worldFrame=uintptr_t(address);next.cameraField=uintptr_t(field);next.cameraPose=uintptr_t(pose);
+        }else if(viewGetter(c,global.reg,slot,stack)){
+            if(next.gxDevice&&(next.gxDevice!=uintptr_t(address)||next.viewSlot!=uintptr_t(slot)||
+               next.viewStack!=uintptr_t(stack)))return false;
+            next.gxDevice=uintptr_t(address);next.viewSlot=uintptr_t(slot);next.viewStack=uintptr_t(stack);
+        }
+    }
+    return next.worldFrame&&next.gxDevice&&cameraAxes(code,next);
+}
+
+
+inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange data,Layout& out,
+                          std::string_view ro={},uintptr_t roRva=0){
     const auto rip=[&](size_t at,unsigned disp,unsigned length)->uintptr_t{
         if(at>=code.size()||length>code.size()-at)return 0;
         const int64_t target=int64_t(textRva)+int64_t(at)+length+operand<int32_t>(code,at+disp);
@@ -81,59 +247,22 @@ inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange dat
     };
     Layout next{};
     // CMap::Load copies the map name and passes it to the WDT filename formatter.
-    auto map=uniqueCode(code,"\x4c\x8d\x3d????\x41\xb8\xff\xff\xff\x7f\x49\x8b\xcf\x48\x8b\xd3\xe8????");
-    if(map==code.size())map=uniqueCode(code,"\x4c\x8d\x35????\x41\xb8\xff\xff\xff\x7f\x49\x8b\xce\x48\x8b\xd3\xe8????");
+    auto map=mapFromFormat(code,textRva,data,ro,roRva,next.mapName);
+    if(map==code.npos)return false;
+    if(map==code.size()){
+        map=uniqueCode(code,"\x4c\x8d\x3d????\x41\xb8\xff\xff\xff\x7f\x49\x8b\xcf\x48\x8b\xd3\xe8????");
+        if(map==code.size())map=uniqueCode(code,"\x4c\x8d\x35????\x41\xb8\xff\xff\xff\x7f\x49\x8b\xce\x48\x8b\xd3\xe8????");
+        if(map!=code.size())next.mapName=rip(map,3,7);
+    }
     if(map==code.size())return false;
     const auto load=code.substr(map,256);
     auto active=uniqueCode(load,"\xc7\x05????\x01\x00\x00\x00\x89\x2d????\xc7\x05????\x01\x00\x00\x00");
     if(active==load.size())active=uniqueCode(load,"\xc7\x05????\x01\x00\x00\x00\xc7\x05????\x00\x00\x00\x00\xc7\x05????\x01\x00\x00\x00");
     if(active==load.size())return false;
-    next.mapName=rip(map,3,7);
     next.mapLoaded=rip(map+active,2,10);
 
-    // GetCameraPosition copies the first two floats and then the third. The
-    // direction getters independently establish the contiguous basis and attachment field.
-    const auto pose=uniqueCode(code,"\x48\x8b\x05????\x48\x8b\x80????\xf2\x0f\x10\x40?\xf2\x0f\x11\x01\x8b\x40?\x89\x41\x08\xc3");
-    if(pose==code.size())return false;
-    next.worldFrame=rip(pose,3,7);
-    next.cameraField=operand<uint32_t>(code,pose+10);
-    next.cameraPose=operand<uint8_t>(code,pose+18);
-    if(next.cameraField<8||next.cameraField>=0x100000||(next.cameraField&7)||
-       next.cameraPose<8||next.cameraPose>80||(next.cameraPose&3)||
-       operand<uint8_t>(code,pose+25)!=next.cameraPose+8)return false;
-
-    for(unsigned vector=1;vector<=3;++vector){
-        const unsigned offset=unsigned(next.cameraPose)+vector*12;
-        char saved[]="\x48\x83\xb9????\x00\x48\x8b\xda\x44\x0f\x29\x84\x24\x80\x00\x00\x00\xf3\x44\x0f\x10\x41_\x44\x0f\x29\x4c\x24\x70\xf3\x44\x0f\x10\x49_\x44\x0f\x29\x5c\x24\x50\xf3\x44\x0f\x10\x59_\x75";
-        char direct[]="\x48\x83\xb9????\x00\x48\x8b\xda\xf3\x0f\x10\x41_\xf3\x0f\x10\x49_\xf3\x0f\x10\x51_\xf3\x0f\x11\x44\x24\x20";
-        saved[25]=direct[15]=char(offset);
-        saved[37]=direct[20]=char(offset+4);
-        saved[49]=direct[25]=char(offset+8);
-        const auto a=uniqueCode(code,saved),b=uniqueCode(code,direct);
-        if((a==code.size())==(b==code.size()))return false;
-        const auto transform=operand<uint32_t>(code,(a==code.size()?b:a)+3);
-        if(transform<next.cameraPose+48||transform>=0x100000||(transform&7)||
-           (vector>1&&transform!=next.cameraTransform))return false;
-        next.cameraTransform=transform;
-    }
-
-    // GxXformView: load the current device, index its stack in 64-byte steps,
-    // then copy the matrix inline or tail-call the matrix copy.
-    const auto inlineCopy=uniqueCode(code,"\x48\x8b\x15????\x8b\x82????\x4c\x8d\x82????\x48\xc1\xe0\x06\x4c\x03\xc0\x49\x3b\xc8\x74");
-    const auto perThread=uniqueCode(code,"\x48\x8b\x05????\x48\x85\xd2\x48\x0f\x45\xc2\x8b\x90????\x4c\x8d\x80????\x48\xc1\xe2\x06\x4c\x03\xc2\x49\x3b\xc8\x74");
-    const auto tailCopy=uniqueCode(code,"\x48\x8b\x15????\x8b\x82????\x48\x81\xc2????\x48\xc1\xe0\x06\x48\x03\xd0\xe9????");
-    for(auto at:{inlineCopy,perThread,tailCopy}){
-        if(at==code.size())continue;
-        const size_t fields=at+(at==perThread?7:0);
-        const auto device=rip(at,3,7);
-        const auto slot=operand<uint32_t>(code,fields+9),stack=operand<uint32_t>(code,fields+16);
-        if(!data.contains(device,8)||(device&7)||slot<8||slot>=0x100000||(slot&3)||
-           stack<slot+4||stack>=0x100000||(stack&3))return false;
-        if(next.gxDevice&&(device!=next.gxDevice||slot!=next.viewSlot||stack!=next.viewStack))return false;
-        next.gxDevice=device;next.viewSlot=slot;next.viewStack=stack;
-    }
-    if(!next.gxDevice||!data.contains(next.worldFrame,8)||(next.worldFrame&7)||
-       !data.contains(next.mapName,64)||!data.contains(next.mapLoaded,4)||(next.mapLoaded&3))return false;
+    if(!data.contains(next.mapName,64)||!data.contains(next.mapLoaded,4)||(next.mapLoaded&3)||
+       !cameraAccessors(code,textRva,data,next))return false;
 
     // Sky lighting is optional. Verify the block and the fields its decoder reads.
     const auto sky=uniqueCode(code,"\x48\x8d\x3d????\x90\x48\x63\xd3\xf3\x0f\x10\x84\x97\x38\x02\x00\x00\xf3\x0f\x11\x44\x24\x20");
