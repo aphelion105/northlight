@@ -9416,7 +9416,7 @@ index 0e6405f..1f1d685 100644
  
      return true;
 diff --git a/WoW/Source/Object/ObjectClient/GameObject_C.cpp b/WoW/Source/Object/ObjectClient/GameObject_C.cpp
-index 9612091..b574d76 100644
+index 9612091..b360b00 100644
 --- a/WoW/Source/Object/ObjectClient/GameObject_C.cpp
 +++ b/WoW/Source/Object/ObjectClient/GameObject_C.cpp
 @@ -1,4 +1,7 @@
@@ -9432,7 +9432,7 @@ index 9612091..b574d76 100644
      this->UpdateCurrentVelocity(elapsed, position, nullptr);
      this->m_position = position;
 +#ifdef WOWDECOMP_NORTHLIGHT
-+    NorthlightNativeClient::publishShip({reinterpret_cast<uintptr_t>(this), {position.x, position.y, position.z}, this->m_speed});
++    NorthlightNativeClient::publishShip({reinterpret_cast<uintptr_t>(this->m_owner), {position.x, position.y, position.z}, this->m_speed, mapId});
 +#endif
      C44Matrix& matrix = this->m_owner->m_matrix;
      matrix.d3 = 1.0f;
@@ -9668,7 +9668,7 @@ index ab4f9a7..84708eb 100644
  
  }  // namespace Visuals
 diff --git a/WoW/Source/Ui/WorldFrame.cpp b/WoW/Source/Ui/WorldFrame.cpp
-index c2e877f..eda2fe0 100644
+index c2e877f..b7a4458 100644
 --- a/WoW/Source/Ui/WorldFrame.cpp
 +++ b/WoW/Source/Ui/WorldFrame.cpp
 @@ -1,6 +1,14 @@
@@ -9696,7 +9696,7 @@ index c2e877f..eda2fe0 100644
  #include "Engine/Source/Tempest/C4Vector.h"
  #include "Engine/Source/Tempest/CAaBox.h"
  #include "Engine/Source/Tempest/CImVector.h"
-@@ -1747,6 +1758,127 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1747,6 +1758,128 @@ void CGWorldFrame::OnWorldRender() {
      // Not in the original binary: the outline's target list is built before any model batch goes by, because a
      // target is stamped from the batches of the frame it is drawn in.
      CUnitOutlineGather::Update();
@@ -9777,6 +9777,7 @@ index c2e877f..eda2fe0 100644
 +            sky.blendWeight[i] = day.m_blendSkyboxWeight[i];
 +            sky.blendFlags[i] = day.m_blendSkyboxFlags[i];
 +        }
++        frame.transportCount = NorthlightNativeClient::captureTransportReflections(frame.pose, frame.transports);
 +        NorthlightNativeClient::publishFrame(&frame, &sky);
 +    }
 +    if (api == GxApi_Vulkan) {
@@ -9824,7 +9825,7 @@ index c2e877f..eda2fe0 100644
      CWorld::Render(this->m_camera->m_position, this->m_elapsedSec);
      CMap::RenderFootprints();
      ClntObjMgrEnumVisibleObjects(UnitPostAnimateProc, this);
-@@ -1785,28 +1917,70 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1785,28 +1918,70 @@ void CGWorldFrame::OnWorldRender() {
      GxuFlushDrawList(GxuCat_0, *World::GetCamPos());
      HD::ContactShadowPrepare();  // not in the original binary: the contact shadows' mask, from the depth without the grass
      CWorldScene::RenderDetailDoodads();
@@ -9902,7 +9903,7 @@ index c2e877f..eda2fe0 100644
      }
  
      if (s_spellShadowStyle < 2) {
-@@ -1823,6 +1997,9 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1823,6 +1998,9 @@ void CGWorldFrame::OnWorldRender() {
      CWorldScene::RenderParticulate();
      GxuSortDrawList(GxuCat_1, GxuSort_B2F, *World::GetCamPos());
      GxuFlushDrawList(GxuCat_1, *World::GetCamPos());
@@ -9912,7 +9913,7 @@ index c2e877f..eda2fe0 100644
      DayNight::RenderGlares();
      PlayerNameUpdateLate();
      // Not in the original binary: Azeroth Remastered's bloom and sun rays, then colour grading, over the finished
-@@ -1830,6 +2007,20 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1830,6 +2008,20 @@ void CGWorldFrame::OnWorldRender() {
      HD::Bloom::World();
      HD::Grade::World();
      HD::Frame::Close();
@@ -9933,7 +9934,7 @@ index c2e877f..eda2fe0 100644
  
      if (CWorld::enables & 0x20000000) {
          GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
-@@ -2173,6 +2364,10 @@ void CGWorldFrame::RenderWorld(void* param) {
+@@ -2173,6 +2365,10 @@ void CGWorldFrame::RenderWorld(void* param) {
  
      // Not in the original: the world is drawn and the device still holds the world camera.
      sExtensionMgr->OnWorldRendered();
@@ -9945,10 +9946,10 @@ index c2e877f..eda2fe0 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..1fe3bce 100644
+index e92fb9f..a2896b5 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,153 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,155 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10094,7 +10095,9 @@ index e92fb9f..1fe3bce 100644
 +            ${NORTHLIGHT_TIDEGLASS_SKY}
 +            ${NORTHLIGHT_EFFECT_INPUTS}
 +        VERBATIM)
-+    target_sources(WorldClient PRIVATE "${NORTHLIGHT_EFFECTS_INC}")
++    target_sources(WorldClient PRIVATE "${NORTHLIGHT_EFFECTS_INC}"
++        "${NORTHLIGHT_SOURCE_DIR}/tideglass/src/world/world_wmo.cpp"
++        "${NORTHLIGHT_SOURCE_DIR}/tideglass/src/world/world_texture.cpp")
 +    target_include_directories(WorldClient PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
 +        "${NORTHLIGHT_SOURCE_DIR}/src/core" "${NORTHLIGHT_SOURCE_DIR}/src/sky"
 +        "${NORTHLIGHT_SOURCE_DIR}/src/gi" "${NORTHLIGHT_SOURCE_DIR}/src/lights" "${NORTHLIGHT_SOURCE_DIR}/src/water"
@@ -21002,9 +21005,10 @@ index 0000000..2c74e6c
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp b/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp
 new file mode 100644
+index 0000000..8198548
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp
-@@ -0,0 +1,1129 @@
+@@ -0,0 +1,1350 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanMirror.h"
 +
@@ -21012,6 +21016,7 @@ new file mode 100644
 +#include <array>
 +#include <chrono>
 +#include <cmath>
++#include <cstdio>
 +#include <cstring>
 +#include <filesystem>
 +#include <fstream>
@@ -21024,6 +21029,7 @@ new file mode 100644
 +#include <vector>
 +#include <zlib.h>
 +
++#include "Engine/Source/BlizzardCore/SFile2-Core.h"
 +#include "Engine/Source/Gx/GxEffects.h"
 +#include "Engine/Source/Model2/M2Model.h"
 +#include "Engine/Source/Model2/M2Scene.h"
@@ -21033,10 +21039,50 @@ new file mode 100644
 +#include "WoW/Source/WorldClient/Map.h"
 +#include "WoW/Source/WorldClient/MapDoodadDef.h"
 +#include "WoW/Source/WorldClient/World.h"
++#include "WoW/Source/DB/DBClient/DBClient.h"
++#include "WoW/Source/DB/Rec/GameObjectDisplayInfoRec.h"
++#include "WoW/Source/Object/ObjectClient/GameObject_C.h"
++#include "WoW/Source/ObjectMgrClient/ObjectMgrClient.h"
++#include "src/proxy/native_client.h"
++#include "src/replay/actor_texture.h"
++#include "world/world_asset_name.h"
++#include "world/world_texture.h"
++#include "world/world_wmo.h"
 +#include "world_gi.h"
 +#ifdef NORTHLIGHT_TIDEGLASS_020_CONFIG
 +#include "reflection/reflection_coverage.h"
 +#endif
++
++unsigned NorthlightNativeClient::captureTransportReflections(const float* camera,
++        ReflectionObject (&output)[kMaxReflectionObjects]) {
++    auto* manager = ClntObjMgrGetCurrent();
++    if (!manager) return 0;
++    Ship ships[16];
++    const auto end = ships + copyShips(ships, std::size(ships));
++    unsigned count = 0;
++    for (auto* object = manager->m_objects.Head(); object; object = manager->m_objects.Next(object)) {
++        if (object->m_typeId != ID_GAMEOBJECT || !object->m_obj) continue;
++        const auto& gameObject = *static_cast<CGGameObject_C*>(object);
++        if (!gameObject.m_typeData || !gameObject.m_gameObject) continue;
++        const auto type = gameObject.m_gameObject->m_typeID;
++        if (type != 11 && type != 15) continue;
++        if (type == 15) {
++            const auto& route = *static_cast<const CGGameObject_C_Type_MapObjTransport*>(gameObject.m_typeData);
++            // Routes span maps. Only movement published on this map makes their pose current.
++            if (route.m_shipPath.m_legs.m_count && std::none_of(ships, end, [&](const Ship& ship) {
++                return ship.identity == reinterpret_cast<uintptr_t>(&gameObject) &&
++                    static_cast<uint32_t>(ship.mapId) == manager->m_mapId;
++            })) continue;
++        }
++        ReflectionObject pose{object->m_obj->m_guid.m_guid, gameObject.m_gameObject->m_displayID};
++        const auto matrix = gameObject.GetMatrix();
++        static_assert(sizeof(matrix) == sizeof(pose.transform));
++        std::memcpy(pose.transform, &matrix, sizeof(matrix));
++        if (SetReflectionObjectScale(pose, gameObject.GetScale()))
++            KeepNearestReflectionObject(output, count, camera, pose);
++    }
++    return count;
++}
 +
 +namespace {
 +using NorthlightGI::Vec3;
@@ -21231,6 +21277,8 @@ new file mode 100644
 +    return model;
 +}
 +
++Scene PackScene(Scene out, const NorthlightGI::WorldScene& world, unsigned materialSide);
++
 +Scene LoadScene(Region region, unsigned sector) {
 +    Scene out;
 +    out.region = std::move(region);
@@ -21281,6 +21329,13 @@ new file mode 100644
 +        out.needsSplit = isFar && sector < farQuadrants;
 +        return out;
 +    }
++    return PackScene(std::move(out), world, materialSide);
++}
++
++Scene PackScene(Scene out, const NorthlightGI::WorldScene& world, unsigned materialSide) {
++    const bool isFar = out.region.distant;
++    const auto origin = out.region.origin();
++    const auto sector = out.sector;
 +    // Upstream limits the working texture set as well as triangle counts.
 +    // Oversized quadrants are refined into independently published sectors.
 +    auto tooLarge = [&]() {
@@ -21454,6 +21509,78 @@ new file mode 100644
 +    return out;
 +}
 +
++struct TransportArchiveFile {
++    struct Unload { void operator()(void* data) const { SFileUnloadFile(data); } };
++    std::unique_ptr<void, Unload> data;
++    uint32_t size = 0;
++
++    explicit TransportArchiveFile(const std::string& path) {
++        void* loaded = nullptr;
++        if (SFileLoadFileEx(nullptr, path.c_str(), &loaded, &size, 0, 0, nullptr)) data.reset(loaded);
++    }
++    water::world::Bytes bytes() const { return {static_cast<const uint8_t*>(data.get()), data ? size : 0u}; }
++};
++
++Scene LoadTransportScene(const std::string& path) {
++    using namespace water::world;
++    constexpr size_t decodeLimit = 16 * 1024 * 1024;
++    constexpr unsigned materialSide = 128;
++    WmoRoot root;
++    if (DecodeWmoRoot(TransportArchiveFile(path).bytes(), decodeLimit, root) != WmoError::None || root.groups > 128)
++        return {};
++    NorthlightGI::WorldScene world;
++    std::vector<std::pair<std::string, unsigned>> materials;
++    for (unsigned i = 0; i < root.groups; ++i) {
++        char suffix[16];
++        std::snprintf(suffix, sizeof(suffix), "_%03u.wmo", i);
++        StaticModel group;
++        if (DecodeWmoGroup(TransportArchiveFile(path.substr(0, path.size() - 4) + suffix).bytes(),
++            root, decodeLimit, group) != WmoError::None) continue;
++        const auto base = static_cast<uint32_t>(world.vertices.size());
++        if (base + group.vertices.size() > 128 * 1024 || world.triangles.size() + group.indices.size() / 3 > 192 * 1024)
++            return {};
++        for (const auto& v : group.vertices)
++            world.vertices.push_back({{v.position[0], v.position[1], v.position[2]},
++                {v.normal[0], v.normal[1], v.normal[2]}, v.uv[0], v.uv[1]});
++        if (group.interiorLight.empty())
++            world.mirrorVertexLight.insert(world.mirrorVertexLight.end(), group.vertices.size(), 0xffffff);
++        else
++            world.mirrorVertexLight.insert(world.mirrorVertexLight.end(), group.interiorLight.begin(), group.interiorLight.end());
++        for (const auto& draw : group.draws) {
++            const auto& texture = group.textures[draw.texture].name;
++            const auto key = std::make_pair(texture, unsigned(draw.blend));
++            const auto match = std::find(materials.begin(), materials.end(), key);
++            const auto material = static_cast<uint32_t>(match - materials.begin());
++            if (match == materials.end()) {
++                if (materials.size() == 128) return {};
++                materials.push_back(key);
++                auto& m = world.materials.emplace_back();
++                m.albedo = {1.0f, 1.0f, 1.0f};
++                m.alphaCutoff = draw.blend ? 0.5f : 0.0f;
++                Texture decoded;
++                if (DecodeBlp(TransportArchiveFile(texture).bytes(), decodeLimit, decoded,
++                    TextureMips::RenderPrefix, materialSide) == TextureError::None && !decoded.mips.empty()) {
++                    using Format = NorthlightActorTexture::Format;
++                    const auto format = decoded.format == TextureFormat::Bc1 ? Format::BC1 :
++                        decoded.format == TextureFormat::Bc2 ? Format::BC2 :
++                        decoded.format == TextureFormat::Bc3 ? Format::BC3 : Format::BGRA8;
++                    const auto& mip = decoded.mips.front();
++                    const auto pitch = NorthlightActorTexture::rowBytes(mip.width, format);
++                    if (NorthlightActorTexture::decode(mip.bytes.data(), mip.bytes.size(), mip.width, mip.height, pitch, format, m.rgba)) {
++                        m.width = mip.width;
++                        m.height = mip.height;
++                    }
++                }
++            }
++            const auto end = draw.firstIndex + draw.indexCount;
++            for (auto j = draw.firstIndex; j + 2 < end; j += 3)
++                world.triangles.push_back({base + group.indices[j], base + group.indices[j + 1],
++                    base + group.indices[j + 2], material});
++        }
++    }
++    return PackScene({}, world, materialSide);
++}
++
 +using MirrorDistance = NorthlightVulkan::MirrorDistance;
 +
 +struct GpuScene {
@@ -21524,6 +21651,83 @@ new file mode 100644
 +bool Finished(const std::future<Scene>& work) {
 +    return work.valid() && work.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 +}
++
++struct TransportBank {
++    struct Slot {
++        uint32_t display = 0;
++        std::future<Scene> worker;
++        Scene pending;
++        GpuScene resident;
++        unsigned part = 0, row = 0;
++
++        void reset(GxEffects::Device& device, uint32_t nextDisplay) {
++            display = nextDisplay;
++            pending = {};
++            resident.release(device);
++            part = row = 0;
++        }
++    };
++    std::array<Slot, 4> slots;
++    std::array<uint32_t, 4> displays{};
++    ReflectionObject poses[kMaxReflectionObjects]{};
++    unsigned count = 0;
++    uint32_t frame = 0;
++    bool captured = false;
++
++    void reset(GxEffects::Device& device) {
++        displays = {};
++        captured = false;
++        for (auto& slot : slots) slot.reset(device, 0);
++    }
++
++    void prepare(GxEffects::Device& device, const float* camera, uint32_t currentFrame) {
++        if (captured && frame == currentFrame) return;
++        captured = true;
++        frame = currentFrame;
++        count = NorthlightNativeClient::captureTransportReflections(camera, poses);
++        std::array<const char*, kMaxReflectionObjects> paths{};
++        unsigned supported = 0;
++        for (unsigned i = 0; i < count; ++i) {
++            const auto* record = g_gameObjectDisplayInfoDB.GetRecord(poses[i].display);
++            if (!record || !record->m_modelName || !water::world::ValidAssetName(record->m_modelName)) continue;
++            const std::string_view path(record->m_modelName);
++            if (path.size() <= 4 || _stricmp(path.data() + path.size() - 4, ".wmo")) continue;
++            paths[supported] = record->m_modelName;
++            poses[supported++] = poses[i];
++        }
++        count = supported;
++        SelectLiveDisplays(displays, poses, count, camera);
++        bool staged = false;
++        for (unsigned i = 0; i < slots.size(); ++i) {
++            auto& slot = slots[i];
++            const auto display = displays[i];
++            if (Finished(slot.worker)) {
++                try {
++                    auto result = slot.worker.get();
++                    if (slot.display == display) slot.pending = std::move(result);
++                } catch (const std::exception&) {}
++            }
++            if (slot.worker.valid()) continue;
++            if (slot.display != display) {
++                slot.reset(device, display);
++                for (unsigned p = 0; p < count; ++p) if (poses[p].display == display) {
++                    std::string path;
++                    if (water::world::CanonicalAssetName(paths[p], path)) {
++                        try { slot.worker = std::async(std::launch::async, LoadTransportScene, std::move(path)); }
++                        catch (const std::exception&) { slot.display = 0; }
++                    }
++                    break;
++                }
++            }
++            if (staged || !slot.pending.vertices) continue;
++            staged = true;
++            if (UploadRows(device, slot.resident, slot.pending, slot.part, slot.row) && slot.part == sceneImages) {
++                slot.resident.vertices = slot.pending.vertices;
++                slot.pending = {};
++            }
++        }
++    }
++} transportBank;
 +
 +struct NearBank {
 +    std::future<Scene> worker;
@@ -21897,7 +22101,7 @@ new file mode 100644
 +bool NorthlightVulkan::DrawMirrorScenery(GxEffects::Device& device, const GxEffects::Program* vertex,
 +                                        const GxEffects::Program* fragment, GxEffects::Texture* plane,
 +                                        GxEffects::Texture* colour, GxEffects::Texture* depth,
-+                                        float (&constants)[101][4], MirrorDistance distance, bool sceneryDetails, uint32_t frame) {
++                                        float (&constants)[101][4], MirrorDistance distance, bool sceneryDetails, uint32_t frame) try {
 +    if (!vertex || !fragment) return false;
 +    const std::string_view map(CMap::mapName);
 +    if (map.empty() || map.find_first_of("/\\:") != map.npos) return false;
@@ -21914,6 +22118,7 @@ new file mode 100644
 +        detailBank.resident.release(device);
 +        detailBank.requested = {};
 +        farBank.reset(device);
++        transportBank.reset(device);
 +        for (auto& mesh : cascadeMeshes) {
 +            device.Destroy(mesh.image);
 +            mesh = {};
@@ -21951,8 +22156,8 @@ new file mode 100644
 +        try { farBank.worker.get(); } catch (const std::exception&) {}
 +    }
 +
-+    struct MirrorDraw {const GpuScene* scene; unsigned first, count;};
-+    std::array<MirrorDraw, 2 + farPages * binsPerPage> geometry;
++    struct MirrorDraw {const GpuScene* scene; unsigned first, count; const ReflectionObject* pose = nullptr;};
++    std::array<MirrorDraw, 2 + farPages * binsPerPage + kMaxReflectionObjects> geometry;
 +    unsigned count = 0;
 +    const auto& closeScene = nearBank.resident;
 +    const bool nearReady = closeScene.vertices && (streamDistant || closeScene.region.distance == nearMode) &&
@@ -21976,6 +22181,14 @@ new file mode 100644
 +            }
 +        }
 +    }
++    transportBank.prepare(device, constants[7], frame);
++    for (unsigned i = 0; i < transportBank.count; ++i) {
++        const auto& pose = transportBank.poses[i];
++        for (const auto& slot : transportBank.slots) {
++            if (slot.display == pose.display && slot.resident.vertices)
++                geometry[count++] = {&slot.resident, 0, slot.resident.vertices, &pose};
++        }
++    }
 +    if (!count) return false;
 +
 +    GxEffects::Pass pass;
@@ -21984,8 +22197,9 @@ new file mode 100644
 +    pass.program = fragment;
 +    pass.vertexProgram = vertex;
 +    pass.textures[4].texture = plane;
-+    pass.constants = constants;
-+    pass.constantRows = std::size(constants);
++    float rows[104][4]{};
++    pass.constants = rows;
++    pass.constantRows = std::size(rows);
 +    constants[99][0] = nearReady ? closeScene.region.reach() : 0.0f;
 +    for (unsigned i = 0; i < count; ++i) {
 +        const auto& scene = *geometry[i].scene;
@@ -22001,6 +22215,15 @@ new file mode 100644
 +        constants[99][1] = scene.region.distant ? 1.0f : 0.0f;
 +        constants[99][2] = scene.textures[4] ? 1.0f : 0.0f;
 +        std::copy(scene.uvRange.begin(), scene.uvRange.end(), constants[100]);
++        std::memcpy(rows, constants, sizeof(constants));
++        const auto* pose = geometry[i].pose;
++        rows[103][3] = pose ? 1.0f : 0.0f;
++        if (pose) {
++            std::memcpy(rows + 101, pose->transform, 3 * sizeof(rows[0]));
++            for (unsigned axis = 0; axis < 3; ++axis)
++                rows[96][axis] = pose->transform[12 + axis] - constants[7][axis];
++            rows[96][3] = kReflectionObjectRange;
++        }
 +        pass.firstTriangleVertex = geometry[i].first;
 +        pass.triangleVertices = geometry[i].count;
 +        pass.clear = i == 0;
@@ -22013,6 +22236,8 @@ new file mode 100644
 +        if (!device.Draw(pass)) return false;
 +    }
 +    return true;
++} catch (const std::exception&) {
++    return false;
 +}
 +
 +void NorthlightVulkan::SetMirrorCoverage(float (&constants)[96][4], MirrorDistance distance, uint32_t frame, uint32_t tick) {

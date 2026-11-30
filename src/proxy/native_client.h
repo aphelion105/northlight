@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 #include "../core/diagnostic_capture_request.h"
+#include "../../tideglass/src/frame/reflection_object.h"
 
 struct IDirect3D9;
 namespace NorthlightCelestial { struct Snapshot; }
@@ -50,12 +51,15 @@ struct Frame {
     float weatherIntensity=0;
     bool attachedCamera=false;
     bool nativeShadowMapsSuppressed=false;
+    unsigned transportCount=0;
+    ReflectionObject transports[kMaxReflectionObjects]{};
 };
 
 struct Ship {
     std::uintptr_t identity=0;
     float position[3]{};
     float speed=0;
+    std::int32_t mapId=-1;
 };
 
 // Called from the client's graphics and world code on the D3D9 owner thread.
@@ -65,6 +69,7 @@ bool d3d9ShadowReplacementRequested() noexcept;
 void publishFrame(const Frame* frame, const NorthlightCelestial::Snapshot* celestial = nullptr) noexcept;
 void publishShip(const Ship& ship) noexcept;
 unsigned copyShips(Ship* output, unsigned capacity) noexcept;
+unsigned captureTransportReflections(const float* camera, ReflectionObject (&output)[kMaxReflectionObjects]);
 void setLiquidDraw(int soundBank, unsigned liquidId) noexcept;
 void openSettings() noexcept;
 bool vulkanModelReceiverShader(const std::uint8_t* bytecode, unsigned bytes, bool unlit) noexcept;

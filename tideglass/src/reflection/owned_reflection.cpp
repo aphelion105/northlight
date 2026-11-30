@@ -70,17 +70,7 @@ uint64_t OwnedReflection::ObserveDisplays(const FrameInputs& input,const world::
        m_liveMap!=input.mapId || m_liveSource!=m_sourceRevision){
         m_liveDisplays={};m_liveMap=input.mapId;m_liveSource=m_sourceRevision;m_liveRegion=region;
     }
-    for(unsigned i=0;i<std::min(input.reflectionObjectCount,kMaxReflectionObjects);++i){
-        const auto& object=input.reflectionObjects[i];if(!ValidReflectionObject(object))continue;
-        if(std::find(m_liveDisplays.begin(),m_liveDisplays.end(),object.display)!=m_liveDisplays.end())continue;
-        auto slot=std::find(m_liveDisplays.begin(),m_liveDisplays.end(),0u);
-        if(slot==m_liveDisplays.end())slot=std::find_if(m_liveDisplays.begin(),m_liveDisplays.end(),[&](auto display){
-            for(unsigned j=0;j<std::min(input.reflectionObjectCount,kMaxReflectionObjects);++j)
-                if(input.reflectionObjects[j].display==display)return false;
-            return true;
-        });
-        if(slot!=m_liveDisplays.end())*slot=object.display;
-    }
+    SelectLiveDisplays(m_liveDisplays,input.reflectionObjects,input.reflectionObjectCount,input.cameraPosition);
     uint64_t key=0;for(auto id:m_liveDisplays)key=(key^id)*1099511628211ull;
     return key;
 }

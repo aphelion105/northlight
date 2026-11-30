@@ -105,6 +105,8 @@ public:
     {
         if (!m_api) return {};
         if (auto* frame = m_api->copy_frame(&world.values, sizeof(world))) return {m_api, frame};
+        // Cores without transport reflections still accept the world record before its tail.
+        if (auto* frame = m_api->copy_frame(&world.values, kWaterHostWorldFrameBaseSize)) return {m_api, frame};
         return Copy(world.values);
     }
 private:

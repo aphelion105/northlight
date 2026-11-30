@@ -141,10 +141,11 @@ int __cdecl Destroy(WaterHostContext* context)
 WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
 {
     return Boundary([&]() -> WaterHostFrame* {
-        if (!values || (size != sizeof(*values) && size != sizeof(WaterHostWorldFrame))) return nullptr;
+        if (!values || (size != sizeof(*values) && size != kWaterHostWorldFrameBaseSize &&
+                        size != sizeof(WaterHostWorldFrame))) return nullptr;
         FrameInputs input = {};
         static_cast<WaterFrameValues&>(input) = *values;
-        if (size == sizeof(WaterHostWorldFrame)) {
+        if (size != sizeof(*values)) {
             const auto& world = *reinterpret_cast<const WaterHostWorldFrame*>(values);
             input.mapId = world.mapId;
             input.zoneId = world.zoneId;
@@ -156,6 +157,16 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
             std::copy_n(values->toLight, 3, input.sceneToLight);
             input.sceneAmbientColor = values->ambientColor;
             input.sceneDirectColor = values->directColor;
+            static_assert(kWaterHostMaxReflectionObjects == kMaxReflectionObjects);
+            const auto count = size == sizeof(WaterHostWorldFrame) ? std::min(world.reflectionObjectCount, kWaterHostMaxReflectionObjects) : 0u;
+            for (uint32_t i = 0; i < count; ++i) {
+                const auto& supplied = world.reflectionObjects[i];
+                ReflectionObject object;
+                object.identity = supplied.identity;
+                object.display = supplied.display;
+                std::copy_n(supplied.transform, 16, object.transform);
+                if (ValidReflectionObject(object)) input.reflectionObjects[input.reflectionObjectCount++] = object;
+            }
         }
         return Publish(input);
     });

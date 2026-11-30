@@ -353,13 +353,20 @@ struct SeenObject
     float facing[2];
 };
 
+uintptr_t ObjectManager()
+{
+    uintptr_t connection = 0, manager = 0;
+    if (!Read(kClientConnection, connection) || !ValidPointer(connection) ||
+        !Read(connection + kObjectManager, manager) || !ValidPointer(manager))
+        return 0;
+    return manager;
+}
+
 int WalkObjects(std::vector<SeenObject>& out, uint64_t& localGuid)
 {
-    uintptr_t connection = 0, manager = 0, object = 0;
-    if (!Read(kClientConnection, connection) || !ValidPointer(connection) ||
-        !Read(connection + kObjectManager, manager) || !ValidPointer(manager) ||
-        !Read(manager + kFirstObject, object) || !Read(manager + kLocalGuid, localGuid))
-        return 0;
+    const auto manager = ObjectManager();
+    uintptr_t object = 0;
+    if (!manager || !Read(manager + kFirstObject, object) || !Read(manager + kLocalGuid, localGuid)) return 0;
     int walked = 0;
     for (; ValidPointer(object) && walked < kMaxObjectsWalked; ++walked)
     {
@@ -824,17 +831,22 @@ namespace {
 // A transport's route part (GameObject+0x1a0, vtable 0xa348c0, owner at +4) stores its route time at +0x30 only
 // when the route resolves to the current map (0x713576); on another map the client leaves it as it was. So a
 // transport whose route time moved within the last second is on this map, read without changing the client.
-constexpr uintptr_t kGameObjectTypePart=0x1a0,kTransportRouteTable=0xa348c0,kTransportRouteTime=0x30;
+constexpr uintptr_t kGameObjectTypePart=0x1a0,kTransportRouteTable=0xa348c0,kTransportRouteTime=0x30,kTransportRouteLegCount=0x4c;
 struct ObservedRoute {uint64_t identity=0;uint32_t time=0;DWORD moved=0;bool seen=false;};
 std::array<ObservedRoute,64> g_routes={};
 bool TransportOnCurrentMap(uint64_t identity,uintptr_t object,DWORD now)
 {
-    uint32_t route=0,table=0,owner=0,time=0;
+    uint32_t route=0,table=0,owner=0,time=0,legs=0;
     if(!Read(object+kGameObjectTypePart,route) || !ValidPointer(route) || !Read(route,table) || table!=kTransportRouteTable ||
-       !Read(route+4,owner) || owner!=object || !Read(route+kTransportRouteTime,time))return false;
+       !Read(route+4,owner) || owner!=object || !Read(route+kTransportRouteLegCount,legs))return false;
+    // The object manager supplies server-driven ferries without a client route.
+    if(!legs)return true;
+    if(!Read(route+kTransportRouteTime,time))return false;
     auto slot=std::find_if(g_routes.begin(),g_routes.end(),[&](const auto& r){return r.seen&&r.identity==identity;});
     if(slot==g_routes.end()){
-        slot=std::min_element(g_routes.begin(),g_routes.end(),[](const auto& a,const auto& b){return !a.seen||(b.seen&&a.moved<b.moved);});
+        slot=std::min_element(g_routes.begin(),g_routes.end(),[](const auto& a,const auto& b){
+            return a.seen!=b.seen?!a.seen:a.moved<b.moved;
+        });
         *slot={identity,time,0,true};
         return false;   // one sighting cannot tell a moving route from a held one
     }
@@ -843,6 +855,35 @@ bool TransportOnCurrentMap(uint64_t identity,uintptr_t object,DWORD now)
     const bool current=slot->moved && now-slot->moved<1000;
     if(current!=before)WATER_LOG_INFO("transport %08x%08x %s the current map",unsigned(identity>>32),unsigned(identity),current?"on":"not on");
     return current;
+}
+
+void ReadTransportReflections(const float* camera,DWORD now,ReflectionObject* output,unsigned& count)
+{
+    // Build12340's object hash has a full list at +4. Its +0x24 link lives
+    // alongside the object GUID, independent of the visible list used by wakes.
+    struct List {uint32_t linkOffset,previous,first;};
+    constexpr uintptr_t fullList=4,fullListLink=0x24,descriptor=8;
+    const auto manager=ObjectManager();
+    List list{};
+    if(!manager||!Read(manager+fullList,list)||list.linkOffset!=fullListLink)return;
+    for(uint32_t object=list.first,walked=0;ValidPointer(object)&&walked<kMaxObjectsWalked;++walked){
+        uint32_t header[(kObjectGuid+sizeof(uint64_t)-descriptor)/sizeof(uint32_t)];
+        if(!ReadMemory(object+descriptor,header,sizeof(header)))break;
+        const auto next=header[(fullListLink+4-descriptor)/4];
+        const auto fields=header[0];
+        if(header[(kObjectType-descriptor)/4]==kGameObjectType&&ValidPointer(fields)){
+            uint8_t type=0;
+            float scale=0;
+            ReflectionObject pose;
+            std::memcpy(&pose.identity,header+(kObjectGuid-descriptor)/4,sizeof(pose.identity));
+            if(Read(fields+0x45,type)&&(type==11||(type==15&&TransportOnCurrentMap(pose.identity,object,now)))&&
+               Read(fields+32,pose.display)&&Read(fields+16,scale)&&
+               ReadMemory(object+kTransportAxis,pose.transform,sizeof(pose.transform))&&SetReflectionObjectScale(pose,scale))
+                KeepNearestReflectionObject(output,count,camera,pose);
+        }
+        if(next==object)break;
+        object=next;
+    }
 }
 }
 int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoats, int& boatCount, ReflectionObject* reflections,unsigned* reflectionCount)
@@ -854,6 +895,7 @@ int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoa
     uint64_t localGuid = 0;
     const int walked = WalkObjects(objects, localGuid);
     const DWORD now = GetTickCount();
+    if(reflections&&reflectionCount)ReadTransportReflections(camera,now,reflections,*reflectionCount);
     LogObjects(walked, objects, localGuid, camera);
 
     struct Candidate
@@ -872,18 +914,6 @@ int ReadMovers(const float* camera, Mover* out, int max, Boat* boats, int maxBoa
         const float dx = o.position[0] - camera[0];
         const float dy = o.position[1] - camera[1];
         const float distance = std::sqrt(dx * dx + dy * dy);
-        if(reflections && reflectionCount && *reflectionCount<kMaxReflectionObjects && distance<=kReflectionObjectRange &&
-           o.type==kGameObjectType && (o.guid>>48)==kTransportGuidHigh && TransportOnCurrentMap(o.guid,o.object,now)){
-            uint32_t fields=0;float scale=0;ReflectionObject current;current.identity=o.guid;
-            // Build12340 native transport matrix and update-field display/scale.
-            // Live probe verifies all four matrix rows, including pitch/roll.
-            if(Read(o.object+8,fields) && ValidPointer(fields) && Read(fields+32,current.display) &&
-               Read(fields+16,scale) && std::isfinite(scale) && scale>0 && scale<=100 &&
-               ReadMemory(o.object+kTransportAxis,current.transform,sizeof(current.transform))){
-                for(unsigned r=0;r<3;++r)for(unsigned c=0;c<3;++c)current.transform[r*4+c]*=scale;
-                if(ValidReflectionObject(current))reflections[(*reflectionCount)++]=current;
-            }
-        }
         const bool boat = o.type == kGameObjectType && (o.guid >> 48) == kTransportGuidHigh;
         if (o.type == kGameObjectType && !boat)
             continue;

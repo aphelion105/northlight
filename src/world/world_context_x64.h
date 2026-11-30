@@ -11,8 +11,6 @@
 #endif
 
 namespace NorthlightX64World {
-inline constexpr uintptr_t MapLoaded=0x1b3e4f8; // Tideglass's independently verified legacy layout.
-
 inline bool read(uintptr_t address,void* output,size_t size){
     SIZE_T copied=0;
     return address>=0x10000&&size<=UINTPTR_MAX-address&&
@@ -52,9 +50,11 @@ template<class Proofs> bool verifyCode(uintptr_t base,const Proofs& proofs){
 }
 
 struct WorldImage {uintptr_t base=0;Layout layout{};};
+// The image sections, kept for other signature readers of the verified client.
+struct VerifiedImage {WorldImage world{};ImageRange text{},data{},readOnly{};};
 
-inline const WorldImage& worldImage(){
-    static const WorldImage verified=[]()->WorldImage{
+inline const VerifiedImage& verifiedImage(){
+    static const VerifiedImage verified=[]()->VerifiedImage{
         const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
         IMAGE_DOS_HEADER dos{};
         IMAGE_NT_HEADERS64 nt{};
@@ -84,12 +84,13 @@ inline const WorldImage& worldImage(){
         Layout layout{};
         if(!code||!read(base+text.rva,code.get(),text.size)||
            !resolveLayout({code.get(),text.size},text.rva,data,readOnly,layout))return {};
-        return {base,layout};
+        return {{base,layout},text,data,readOnly};
     }();
     return verified;
 }
+inline const WorldImage& worldImage(){return verifiedImage().world;}
 
-// Tideglass and native shadow control still have their own fixed RVAs and code proofs.
+// Native shadow control still has its own fixed RVAs and code proofs.
 inline uintptr_t legacyImageBase(){
     static const uintptr_t legacy=[]()->uintptr_t{
         const auto base=worldImage().base;

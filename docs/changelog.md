@@ -50,6 +50,12 @@ version 0.4.1 in its startup log.
 - Distant Tideglass reflections retain WMO interiors connected to the outdoors
   by large openings, including cave mouths. Narrow or enclosed interiors remain
   culled from that distant pass. [PR #50](https://github.com/aphelion105/northlight/pull/50)
+- On the current `WowClient64.exe`, the D3D9 proxy finds its Tideglass liquid,
+  material, and ship inputs from code signatures again. Transports, including
+  server-moved ships such as the Valgarde ferry, appear in Tideglass reflections.
+  [x64 transport reflections](x64-transport-reflections-20261129.md)
+- Tideglass reflects nearby WMO transports on the x86 proxy and the source-linked
+  D3D9, D3D9Ex, and native Vulkan client, including server-moved ships.
 - Added a source-linked AMD64 client integration with native Vulkan rendering.
   It shares the Northlight settings panel and exposes the native HDR, regional
   atmosphere, directional shadows, and embedded Tideglass paths. The same client

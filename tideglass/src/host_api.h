@@ -1,5 +1,6 @@
 #pragma once
 #include "frame_values.h"
+#include <cstddef>
 
 // Local integration ABI. The module owns no D3D device or render hooks. Explicit
 // visual-time testing may intercept two validated native clock reads and pin the
@@ -20,6 +21,15 @@ struct WaterHostCamera
     uint32_t nativeFogRangeKnown;
     float nativeFogStart, nativeFogEnd;
 };
+// A rigid transport for owned-world reflections: its GameObject display and
+// complete world pose in row vectors, scale included.
+struct WaterHostReflectionObject
+{
+    uint64_t identity;
+    uint32_t display;
+    float transform[16];
+};
+constexpr uint32_t kWaterHostMaxReflectionObjects = 16;
 // Optional copy_frame record for hosts with verified world context. Its first
 // member is the original ABI-1 record; older cores accept the original size.
 struct WaterHostWorldFrame
@@ -30,7 +40,12 @@ struct WaterHostWorldFrame
     uint32_t modelMilliseconds = 0;
     uint32_t skyPaletteKnown = 0;
     uint32_t skyPalette[6] = {};
+    // Optional tail: transports near the camera. Cores also accept the record
+    // without it (kWaterHostWorldFrameBaseSize), and older cores accept only that.
+    uint32_t reflectionObjectCount = 0;
+    WaterHostReflectionObject reflectionObjects[kWaterHostMaxReflectionObjects] = {};
 };
+constexpr uint32_t kWaterHostWorldFrameBaseSize = offsetof(WaterHostWorldFrame, reflectionObjectCount);
 struct WaterHostReflection
 {
     uint32_t size;
