@@ -120,7 +120,14 @@ int main(int argc,char** argv){
             c[1][2]=sign;c[30][0]=wet?1.f:0.f;
             ok(d->SetPixelShaderConstantF(0,c[0],157));volume.grid(d,100);
             Image depthImage{w,h,D3DFMT_R32F,4,std::vector<unsigned char>(size_t(w)*h*4)};
-            const float dv=1000.f/999.5f*(1-.5f/z);for(size_t i=0;i<depthImage.pixels.size();i+=4)std::memcpy(depthImage.pixels.data()+i,&dv,4);
+            const float dv=1000.f/999.5f*(1-.5f/z);
+            // Give the other full-resolution samples a different receiver.
+            // A half-resolution fog ray must use texel (2x+1, 2y+1).
+            const float other=z>1?0.f:1.f;
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                const float value=(x&1)&&(y&1)?dv:other;
+                std::memcpy(depthImage.pixels.data()+(size_t(y)*w+x)*4,&value,4);
+            }
             ok(d->SetTexture(1,nullptr));if(depth)depth->Release();depth=texture(d,depthImage);ok(d->SetTexture(1,depth));
             ok(d->SetTexture(11,nullptr));if(water)water->Release();Image wi{1,1,D3DFMT_G32R32F,8,std::vector<unsigned char>(8)};const float endpoint[]={z*.5f,1};std::memcpy(wi.pixels.data(),endpoint,8);water=texture(d,wi);ok(d->SetTexture(11,water));
             const unsigned raw=volume.raw();
@@ -131,8 +138,7 @@ int main(int argc,char** argv){
             ok(d->GetRenderTargetData(output,staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
             for(unsigned y=0;y<oh;++y)for(unsigned x=0;x<ow;++x){
                 float value[4];std::memcpy(value,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*16,16);
-                // depthUV selects a full-resolution texel and viewPosition subtracts its half texel.
-                float u=(std::min(unsigned((float(x)+.5f)*w/ow),w-1))/float(w),v=(std::min(unsigned((float(y)+.5f)*h/oh),h-1))/float(h);
+                const float u=float(2*x+1)/w,v=float(2*y+1)/h;
                 float distance=std::min(100.f,(wet&&z>1?z*.5f:z)*std::sqrt(1+(u-.5f)*(u-.5f)+(v-.5f)*(v-.5f)));
                 float T=std::exp(-sigma*distance),expected[]={.4f*(1-T),.2f*(1-T),.1f*(1-T),T};
                 for(unsigned k=0;k<4;++k){assert(std::isfinite(value[k]));maximum=std::max(maximum,std::abs(value[k]-expected[k]));if(std::abs(value[k]-expected[k])>.006f){std::fprintf(stderr,"FAIL %ux%u sigma=%g z=%g frame=%u xy=%u,%u channel=%u got=%g expected=%g\n",w,h,sigma,z,frame,x,y,k,value[k],expected[k]);std::abort();}}

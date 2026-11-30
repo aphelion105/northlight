@@ -2,7 +2,7 @@ sampler2D FogHeightBounds : register(s12); // footprint min/max ground, max laye
 float4 FogHeightControl : register(c65); // xy: global vertical support, z: global validity, w: matching per-cell bounds
 float4 worldFog(float2 uv,bool actorIntegration,bool directIntegration=true,bool tiledActor=false) {
     if(FogInfo.x<.5)return float4(0,0,0,1);
-    uv=depthUV(uv);
+    uv=halfDepthUV(uv);
     float depth=normalizedDepth(uv);float3 view=viewPositionDistance(uv,fogReceiverDistance(uv,depth));
     // Rotate a direction directly: adding then subtracting a large camera
     // translation loses precision as the player moves through world space.
@@ -158,7 +158,7 @@ float4 foreverFog(float2 uv,bool actorIntegration,bool samplesNoise=true,bool sk
     const bool earlyCull=!samplesNoise||!actorIntegration;
 #endif
     if(FogInfo.x<.5)return float4(0,0,0,1);
-    uv=depthUV(uv);float depth=normalizedDepth(uv);
+    uv=halfDepthUV(uv);float depth=normalizedDepth(uv);
     float3 view=viewPositionDistance(uv,fogReceiverDistance(uv,depth));
     float3 ray=view.x*InverseView[0].xyz+view.y*InverseView[1].xyz+view.z*InverseView[2].xyz;
     float distance=min(length(ray),Forever[1].w);ray*=rsqrt(max(dot(ray,ray),1e-12));

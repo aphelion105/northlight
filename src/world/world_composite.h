@@ -229,6 +229,7 @@ public:
         clearMasks();
         bool ok;
         {NameMaskCompositeBind mask(d,separateMaterial?nullptr:maskDepth,maskBits);ok=check(quad(),"world composite");}
+        if(in.profile&&(layers.unlit||roomPasses))in.profile->mark("WorldCompositeMain");
         if(ok&&layers.unlit){
             if(in.material.combined)bindFog(d,in.fogColor);
             d->SetRenderTarget(0,in.target);
@@ -236,6 +237,7 @@ public:
             NameMaskCompositeBind mask(d,maskDepth,maskBits,NorthlightUnlitReceiver::Bit);
             ok=check(quad(),"unlit atmosphere composite");
         }
+        if(in.profile&&layers.unlit&&roomPasses)in.profile->mark("WorldCompositeUnlit");
         if(ok&&roomPasses){
             if(in.material.combined)bindFog(d,in.fogColor);
             d->SetTexture(14,in.prelitDaylightCurrent?in.prelitDaylight:in.neutralZero);
@@ -252,7 +254,10 @@ public:
                 ok=check(quad(),"prelit WMO composite");
             }
         }
-        if(in.profile)in.profile->mark("WorldComposite");
+        if(in.profile){
+            const char* lastPass=roomPasses?"WorldCompositeRooms":layers.unlit?"WorldCompositeUnlit":"WorldCompositeMain";
+            in.profile->mark(lastPass,"WorldComposite",1+unsigned(layers.unlit)+unsigned(roomPasses!=0));
+        }
         if(ok&&separateMaterial){
             NorthlightMaterialProfile::Scope timing(in.materialProfile,NorthlightMaterialProfile::FinalApply,0,true);
             timing.work(uint64_t(in.width)*in.height);

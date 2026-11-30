@@ -2957,7 +2957,8 @@ public:
         if(celestialValid){celestial=worldEnvironment.celestial;NorthlightCelestial::assumeSkybox(celestial,NorthlightCelestial::skyboxVerified());}
         else celestialValid=NorthlightCelestial::read(camera,context.direct,celestial);
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-        if(!celestialValid&&global&&quality.celestialEffects)
+        // The AMD64 clock also drives atmospheric lighting when the native sky is shown.
+        if(!celestialValid&&global)
             celestialValid=NorthlightCelestial::fromWorldClock(global->dayFraction,map,celestial);
 #endif
 #endif
@@ -2990,7 +2991,8 @@ public:
             const float nativeSunAlpha=celestial.sun.alpha,nativeMoonAlpha=celestial.moon.alpha;
             const double nativeSun=NorthlightCelestialOrbit::elevationDegrees(celestial.sun.direction[2]);
             const double nativeMoon=NorthlightCelestialOrbit::elevationDegrees(celestial.moon.direction[2]);
-            const auto orbit=NorthlightCelestial::resolveRendererSky(celestial,renderDirect,NorthlightQuality::foreverCelestial(quality),map);
+            const bool foreverOrbit=NorthlightQuality::foreverCelestial(quality)||(celestial.clockOnly&&quality.celestialStyle);
+            const auto orbit=NorthlightCelestial::resolveRendererSky(celestial,renderDirect,foreverOrbit,map);
             const auto lightOrbit=celestialLightMotion.update(orbit,celestial.dayFraction,visualTime(),
                 celestialLightMap!=map||different(celestialLightCamera,vec(camera),40));
             celestialLightMap=map;celestialLightCamera=vec(camera);
@@ -3002,7 +3004,7 @@ public:
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestial);
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestialLight);
             continuousCelestialShadows=false; // Native-speed orbit: ordinary cache policy, no accelerated phases.
-            if(++celestialOrbitReports%600==1&&(celestialOrbitReports==1||NorthlightDiagnostics::enabled()))logf("CELESTIAL orbit gameDay=%.6f sun=%.2f->%.2f moon=%.2f->%.2f schedule=%s weights=%.3f/%.3f nativeAlpha=%.3f/%.3f rendererAlpha=%.3f/%.3f map=%s nativePlanets=%u skyboxCover=%.3f",celestial.dayFraction,nativeSun,orbit.sun.elevation,nativeMoon,orbit.moon.elevation,NorthlightQuality::celestialStyleName(NorthlightQuality::foreverCelestial(quality)),celestial.sunWeight,celestial.moonWeight,nativeSunAlpha,nativeMoonAlpha,celestial.sun.alpha,celestial.moon.alpha,map,unsigned(celestial.nativePlanets),celestial.skyboxCover);
+            if(++celestialOrbitReports%600==1&&(celestialOrbitReports==1||NorthlightDiagnostics::enabled()))logf("CELESTIAL orbit gameDay=%.6f sun=%.2f->%.2f moon=%.2f->%.2f schedule=%s weights=%.3f/%.3f nativeAlpha=%.3f/%.3f rendererAlpha=%.3f/%.3f map=%s nativePlanets=%u skyboxCover=%.3f",celestial.dayFraction,nativeSun,orbit.sun.elevation,nativeMoon,orbit.moon.elevation,NorthlightQuality::celestialStyleName(foreverOrbit),celestial.sunWeight,celestial.moonWeight,nativeSunAlpha,nativeMoonAlpha,celestial.sun.alpha,celestial.moon.alpha,map,unsigned(celestial.nativePlanets),celestial.skyboxCover);
         }
         if(!celestialValid){celestialLightMotion.reset();continuousCelestialShadows=false;}
         // glow hue: the light slots of this frame's proven read, else held for 2 s on the same map.

@@ -108,7 +108,7 @@ float4 VolumePrefix(float2 uv:TEXCOORD0):COLOR0 {
     return float4(near.rgb+(1-near.a)*far.rgb,near.a+(1-near.a)*far.a);
 }
 float4 VolumeResolve(float2 uv:TEXCOORD0):COLOR0 {
-    uv=depthUV(uv);float depth=normalizedDepth(uv);
+    uv=halfDepthUV(uv);float depth=normalizedDepth(uv);
     float distance=min(length(viewPositionDistance(uv,fogReceiverDistance(uv,depth))),VolumePass.x);
     float s=min(floor(pow(distance/VolumePass.x,1.0/3)*64),63);
     float a=volumeDistance(s),b=volumeDistance(s+1);

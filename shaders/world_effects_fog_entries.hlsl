@@ -20,7 +20,7 @@ sampler2D DirectFogFloor : register(s0);
 #define DirectFogSupport FogActorInfo // yzw: floor ready, shadow current, field matches
 float4 worldMoonFloorFog(float2 uv,bool actorIntegration,bool directIntegration=true,bool tiledActor=false) {
     if(FogInfo.x<.5)return float4(0,0,0,1);
-    uv=depthUV(uv);
+    uv=halfDepthUV(uv);
     float depth=normalizedDepth(uv);float3 view=viewPositionDistance(uv,fogReceiverDistance(uv,depth));
     // Rotate a direction directly: adding then subtracting a large camera
     // translation loses precision as the player moves through world space.

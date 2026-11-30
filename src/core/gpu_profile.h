@@ -24,8 +24,10 @@ class NorthlightGpuProfile {
         IDirect3DQuery9* frequency=nullptr;
         IDirect3DQuery9* disjoint=nullptr;
         char labels[MaxMarks+1][40]={};
+        char aggregateLabel[40]={};
         uint64_t frame=0;
         unsigned marks=0;
+        unsigned aggregateBegin=0,aggregateEnd=0;
         bool pending=false,overflow=false;
     };
     IDirect3DDevice9* device_=nullptr;
@@ -85,11 +87,16 @@ class NorthlightGpuProfile {
         int wrote=std::snprintf(line,sizeof line,"%s frame=%llu total=%.3fms",
             prefix_,static_cast<unsigned long long>(s.frame),double(ticks[intervals]-ticks[0])*1000.0/double(frequency));
         size_t used=wrote>0?static_cast<size_t>(wrote):0;
-        for(unsigned i=0;i<intervals&&used+1<sizeof line;++i){
-            wrote=std::snprintf(line+used,sizeof line-used," %s=%.3fms",s.labels[i],double(ticks[i+1]-ticks[i])*1000.0/double(frequency));
-            if(wrote<0)break;
-            if(static_cast<size_t>(wrote)>=sizeof line-used){used=sizeof line-1;break;}
+        const auto append=[&](const char* name,uint64_t elapsed){
+            wrote=std::snprintf(line+used,sizeof line-used," %s=%.3fms",name,double(elapsed)*1000.0/double(frequency));
+            if(wrote<0)return false;
+            if(static_cast<size_t>(wrote)>=sizeof line-used){used=sizeof line-1;return false;}
             used+=static_cast<size_t>(wrote);
+            return true;
+        };
+        for(unsigned i=0;i<intervals&&used+1<sizeof line;++i){
+            if(!append(s.labels[i],ticks[i+1]-ticks[i]))break;
+            if(i+1==s.aggregateEnd&&!append(s.aggregateLabel,ticks[s.aggregateEnd]-ticks[s.aggregateBegin]))break;
         }
         if(s.overflow&&used+1<sizeof line)std::snprintf(line+used,sizeof line-used," marks_truncated=1");
         logf("%s",line);
@@ -118,7 +125,7 @@ public:
             unsigned index=(next_+offset)%RingSize;Slot& s=slots_[index];
             if(s.pending)continue;
             if(!prepare(s))return false;
-            s.frame=frameNumber;s.marks=0;s.overflow=false;
+            s.frame=frameNumber;s.marks=0;s.aggregateEnd=0;s.overflow=false;
             active_=int(index);next_=(index+1)%RingSize;
             if(!issue(s.disjoint,D3DISSUE_BEGIN,"disjoint begin"))return false;
             return issue(s.stamps[0],D3DISSUE_END,"start timestamp");
@@ -128,12 +135,20 @@ public:
     bool recording()const {return active_>=0&&!disabled_;} /* a sampled frame is open: marks issue timestamps */
     uint64_t sampledFrame()const {return active_>=0&&!disabled_?slots_[active_].frame:0;}
     // label names the interval ending here (e.g. mark("AO") after the AO draw).
-    void mark(const char* name){
+    // An optional aggregate covers the last span intervals, including this one,
+    // using their existing timestamps. A frame can report one such aggregate.
+    void mark(const char* name,const char* aggregate=nullptr,unsigned span=0){
         if(active_<0||disabled_)return;
         Slot& s=slots_[active_];
         if(s.marks>=maxMarks_){s.overflow=true;return;}
         label(s.labels[s.marks],name);
-        if(issue(s.stamps[s.marks+1],D3DISSUE_END,"stage timestamp"))++s.marks;
+        if(!issue(s.stamps[s.marks+1],D3DISSUE_END,"stage timestamp"))return;
+        ++s.marks;
+        if(aggregate&&span&&span<=s.marks){
+            label(s.aggregateLabel,aggregate);
+            s.aggregateBegin=s.marks-span;
+            s.aggregateEnd=s.marks;
+        }
     }
     void endFrame(){
         if(active_<0||disabled_)return;
