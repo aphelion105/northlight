@@ -1,12 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-Main branch changes since the `v0.3.218.17` tag. The Windows renderer reports
-version 0.4.1 in its startup log.
+Includes the November 30 package refresh.
 
 ### Sun, moon, clouds, and shadows
 
+- Procedural sky clouds are off by default. Enable **Show procedural sky
+  clouds** in **Sun & moon** to add the procedural layer. Existing native
+  skybox clouds still cast shadows.
+- On supported AMD64 clients, the world clock drives atmospheric lighting
+  when the native sky is visible. The HDR moon retains the texture detail of
+  its disc and fades behind clouds.
 - Procedural clouds cast moving shadows from both the sun and the moon. Dense
   cover suppresses the corresponding direct light and hard shadows while diffuse
   sky illumination remains. GI probes evaluate cloud transmission at their own
@@ -25,6 +30,9 @@ version 0.4.1 in its startup log.
 
 ### Global illumination and world lighting
 
+- Volumetric fog and its temporal filter use the same depth sampling grid at
+  half resolution. GI probe interpolation smooths normals across compatible
+  terrain slopes while respecting silhouettes.
 - Outdoor moving characters and rigid props with scaled outdoor lighting stay
   in Northlight's GI and shadow passes. Posed models and multi-pass world
   structures preserve their authored lighting in genuine interiors.
@@ -88,6 +96,17 @@ version 0.4.1 in its startup log.
 
 ### Performance, stability, and diagnostics
 
+- The Windows renderer and source-linked x64 static library build as C++23
+  with Zig 0.15.2. Diagnostic files accept UTF-8 paths on Windows.
+- Geometry capture releases buffer locks and rolls back interrupted cache
+  writes. Direct3D 9 effect targets release surfaces before textures.
+- Settings preview, save, and restart use explicit application modes. Existing
+  settings snapshots retain their format. Fog-cloud noise generation owns its
+  worker state separately from the renderer.
+- Model-normal capture reuses tracked geometry and vertex constants already
+  prepared for the draw. Sampled GPU profiles report the main, unlit, and room
+  intervals of world composition and retain the existing total.
+- The installer scopes its running-process check to the selected WoW folder.
 - New Windows and Linux packages use DXVK 3.2 by default. DXVK 2.7.1 remains
   available as `dxvk2`. Verified DXVK 3.2 paths can use expanded HDR material
   capture and skip temporal lighting samples with zero weight.
