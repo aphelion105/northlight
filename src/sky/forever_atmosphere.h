@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 // Optional local import of Forever DB2 data. No client memory, filesystem work
 // or allocations on the frame path. Heights/positions are in game yards.
 #include <algorithm>
@@ -42,7 +43,7 @@ public:
     std::vector<SkyKey> skies;
     std::vector<Light> lights;std::vector<Key> keys;std::vector<Zone> zones;std::vector<Point> points;
     bool load(const std::string& path){
-        std::ifstream f(std::filesystem::u8path(path),std::ios::binary);uint32_t h[6]={};
+        std::ifstream f(NorthlightFiles::pathFromUtf8(path),std::ios::binary);uint32_t h[6]={};
         if(!f.read(reinterpret_cast<char*>(h),sizeof h)||h[0]!=0x3141464e||(h[1]!=1&&h[1]!=2)||h[2]>8192||h[3]>32768||h[4]>8192||h[5]>131072)return false;
         Table t;t.lights.resize(h[2]);t.keys.resize(h[3]);t.zones.resize(h[4]);t.points.resize(h[5]);
         auto read=[&](auto& v){return bool(f.read(reinterpret_cast<char*>(v.data()),std::streamsize(v.size()*sizeof(v[0]))));};

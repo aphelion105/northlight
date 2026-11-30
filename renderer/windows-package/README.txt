@@ -36,7 +36,7 @@ REQUIREMENTS
   while the installer builds the cache.
 
 INSTALLATION
-1. Close WoW completely.
+1. Close WoW in the game folder you plan to update.
 2. Extract Northlight-__RELEASE_VERSION__-Windows.zip OUTSIDE the game folder,
    for example into Downloads.
 3. Open Install.cmd in the extracted folder and give the game folder path (the
@@ -165,6 +165,7 @@ settings are appended commented out, so the preset's values apply.
 northlight-renderer.log shows the values in use (QUALITY).
 Individual settings (Quality / Balanced / Performance):
   CelestialEffects         1 / 1 / 1    Independent sun, moon, glare and sky replacement; off preserves native sky.
+  SkyClouds               0 / 0 / 0     Show procedural sky clouds. Cloud shadows stay active when off.
   SkyCloudCoverage      32 / 32 / 32    Sky cloud cover (0..100). Clouds attenuate direct sunlight and moonlight.
   Godrays                  1 / 1 / 1    Directional scattering in WorldFog; off keeps the fog medium and ambient light.
   CelestialStyle            0 / 0 / 0    Sun & moon placement: 0/Default or 1/Forever; live in Sun & moon.

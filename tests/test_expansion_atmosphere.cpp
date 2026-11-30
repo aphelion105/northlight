@@ -129,7 +129,7 @@ int main(){
     using namespace NorthlightSettings;
     auto docs=factoryDocuments();const auto active=configOf(docs,"");assert(active.quality.celestialStyle==0);
     auto fields=schema(docs,docs,active,"");const Field* style=nullptr;for(const auto& f:fields)if(f.key=="CelestialStyle")style=&f;
-    assert(style&&style->kind=="enum"&&style->options=="Default,Forever"&&style->apply=="F");
+    assert(style&&style->kind=="enum"&&style->options=="Default,Forever"&&style->apply==ApplyMode::FrameBoundary);
     auto changed=applyChanges(docs,fields,style->id()+"\tForever\n");const auto next=configOf(changed,"");assert(next.quality.celestialStyle==1);
     assert(liveQualityUpdate(active.quality,next.quality).celestialStyle==1);
     assert(giRequestChanged(active.quality,next.quality,active.celestial,next.celestial));

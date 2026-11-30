@@ -29,9 +29,9 @@ inline bool writeShadowProjection(const std::string& path,uint64_t frame,const N
 }
 
 inline std::string directory(const std::string& root){
-    const std::string parent=root+"northlight-diagnostics";CreateDirectoryW(std::filesystem::u8path(parent).c_str(),nullptr);
+    const std::string parent=root+"northlight-diagnostics";CreateDirectoryW(NorthlightFiles::pathFromUtf8(parent).c_str(),nullptr);
     const std::string prefix=parent+"/session-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount());
-    for(unsigned i=0;i<64;++i){const auto path=prefix+"-"+std::to_string(i);if(CreateDirectoryW(std::filesystem::u8path(path).c_str(),nullptr))return NorthlightDiagnosticFiles::enable(path)?path:std::string{};if(GetLastError()!=ERROR_ALREADY_EXISTS)break;}
+    for(unsigned i=0;i<64;++i){const auto path=prefix+"-"+std::to_string(i);if(CreateDirectoryW(NorthlightFiles::pathFromUtf8(path).c_str(),nullptr))return NorthlightDiagnosticFiles::enable(path)?path:std::string{};if(GetLastError()!=ERROR_ALREADY_EXISTS)break;}
     return {};
 }
 // An absent pass has a real zero-filled image, without reading or clearing an

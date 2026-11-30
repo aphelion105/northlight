@@ -12,6 +12,7 @@ static int failures=0;
 
 namespace In=NorthlightOverlayInput;
 namespace D=NorthlightSettingsDraft;
+using NorthlightSettings::ApplyMode;
 using NorthlightSettings::Field;
 
 static In::Decision route(unsigned msg,In::State& s,std::uintptr_t w=0,std::intptr_t l=0,In::Modifiers m={}){return In::route(msg,w,l,m,s);}
@@ -174,7 +175,7 @@ static void routing(){
     }
 }
 
-static Field field(unsigned file,const char* section,const char* key,const char* kind,const char* options,const char* inherited,const char* override_="~",const char* apply="F"){
+static Field field(unsigned file,const char* section,const char* key,const char* kind,const char* options,const char* inherited,const char* override_="~",ApplyMode apply=ApplyMode::FrameBoundary){
     Field f;f.file=file;f.section=section;f.key=key;f.kind=kind;f.options=options;f.inherited=inherited;f.overrideValue=override_;f.apply=apply;
     f.saved=f.active=f.factory=override_[0]=='~'?inherited:override_;f.low="0";f.high=std::string(kind)=="rgb"?"4":"100";return f;
 }
@@ -186,9 +187,9 @@ static void draft(){
         field(D::Quality,"Quality","GIStrength","slider","100,80,60","100"),
         field(D::Quality,"Quality","AOMethod","enum","SSAO,HDAO,HBAOPlus,GTAO,ASSAO","SSAO"),
         field(D::Quality,"Quality","AutoBumpTerrain","slider","2,1,0","2"),
-        field(D::Quality,"Quality","CommandStream","check","1,1,1","1","~","R"),
-        field(D::Renderer,"Renderer","Backend","enum","native,dxvk","legacy","dxvk","R"),
-        field(D::Renderer,"Renderer","ExperimentalHDR","check","","0","~","R"),
+        field(D::Quality,"Quality","CommandStream","check","1,1,1","1","~",ApplyMode::Restart),
+        field(D::Renderer,"Renderer","Backend","enum","native,dxvk","legacy","dxvk",ApplyMode::Restart),
+        field(D::Renderer,"Renderer","ExperimentalHDR","check","","0","~",ApplyMode::Restart),
         field(D::Renderer,"Renderer","HDRExposure","slider","","0"),
         field(D::Celestial,"default","sun_disc","rgb","","1,1,1","1,0.9,0.8"),
         field(D::Celestial,"Azeroth:12","sun_disc","rgb","","1,0.9,0.8"),
@@ -290,7 +291,7 @@ static void pointShadowDistance(){
     const auto docs=factoryDocuments();const auto active=configOf(docs,"");
     const auto fields=schema(docs,docs,active,"");D::Draft draft;draft.bind(&fields);
     const auto* field=draft.field(D::Quality,"Quality","PointShadowDistance");
-    CHECK(field&&field->low=="8"&&field->high=="192"&&field->factory=="48"&&field->apply=="F");
+    CHECK(field&&field->low=="8"&&field->high=="192"&&field->factory=="48"&&field->apply==ApplyMode::FrameBoundary);
     for(const auto* value:{"8","96","192"}){
         auto edited=applyChanges(docs,fields,std::string("Q\tQuality\tPointShadowDistance\t")+value+"\n");
         edited[0]=Document(edited[0].bytes()); // save/reload preserves the override
@@ -306,7 +307,7 @@ static void disableOriginalTerrainShadows(){
     using namespace NorthlightSettings;
     const auto docs=factoryDocuments();const auto active=configOf(docs,"");const auto fields=schema(docs,docs,active,"");D::Draft draft;draft.bind(&fields);
     const auto* checkbox=draft.field(D::Quality,"Quality","DisableOriginalTerrainShadows");
-    CHECK(checkbox&&checkbox->kind=="check"&&checkbox->factory=="1"&&checkbox->apply=="F");
+    CHECK(checkbox&&checkbox->kind=="check"&&checkbox->factory=="1"&&checkbox->apply==ApplyMode::FrameBoundary);
     draft.set(*draft.field(D::Quality,"Quality","WorldShadows"),"0");std::string missing;
     CHECK(D::blocked(draft,*checkbox,missing)==D::Block::None);
     for(const auto* value:{"1","0"}){

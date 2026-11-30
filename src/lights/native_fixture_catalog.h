@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -28,7 +29,7 @@ inline std::uint64_t hash(const void* data,std::size_t size,std::uint64_t value=
     const auto* bytes=static_cast<const unsigned char*>(data);for(std::size_t i=0;i<size;++i)value=(value^bytes[i])*1099511628211ull;return value;
 }
 inline std::shared_ptr<const Catalog> load(const std::string& path){
-    std::ifstream file(std::filesystem::u8path(path),std::ios::binary|std::ios::ate);if(!file)return {};
+    std::ifstream file(NorthlightFiles::pathFromUtf8(path),std::ios::binary|std::ios::ate);if(!file)return {};
     const auto size=file.tellg();if(size<24)return {};file.seekg(0);char magic[4];std::uint32_t header[5];file.read(magic,4);file.read(reinterpret_cast<char*>(header),20);
     if(!file||std::memcmp(magic,"NLF1",4)||(header[0]!=2&&header[0]!=3&&header[0]!=4)||header[1]!=sizeof(Record)||header[2]>4096||header[3]!=sizeof(Shell)||header[4]>262144)return {};
     std::uint32_t profiles[2]{};if(header[0]==4){file.read(reinterpret_cast<char*>(profiles),8);if(!file||profiles[0]!=sizeof(Profile)||profiles[1]>262144)return {};}

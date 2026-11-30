@@ -8,11 +8,11 @@
 
 The launchers (Install Northlight.command, Install.cmd, install.sh) run this with the package's own Python as
 `python -I -B -X utf8`. Install, in this order; nothing is written before the checks pass:
-1. preflight: the game and WoWSilicon are closed; wow.exe and the 3.3.5a base archives are there;
+1. preflight: on Windows the game in the selected folder is closed; wow.exe and the 3.3.5a base archives are there;
    the locale is known; the client folder is writable, not under Program Files and short enough
    (Windows; Linux: the path Wine shows
    the game, wine_path of the folder as given, symlinks kept); the package is outside the client; enough disk (and 8 GB RAM for a local
-   build); macOS: WoWSilicon's dlls.txt preload with DXVK is active; Linux: no name we write exists
+   build); macOS: the game and WoWSilicon are closed and the dlls.txt preload with DXVK is active; Linux: no name we write exists
    in another letter case (Wine would see both), and Wow.exe is not running under Wine (/proc).
 2. identify the client's archive chain (client_identity). A client that matches the stock variant
    gets the prebuilt cache: Northlight-cache-stock-<digest12>.zip (or the folder a browser expanded
@@ -277,16 +277,6 @@ def host_platform():
     return 'mac' if sys.platform == 'darwin' else 'linux' if sys.platform.startswith('linux') else None
 
 
-def windows_running():
-    found = []
-    for name in ('wow.exe', 'WowClient64.exe'):
-        out = subprocess.run(['tasklist.exe', '/FI', 'IMAGENAME eq ' + name, '/FO', 'CSV', '/NH'],
-                             capture_output=True, text=True, errors='replace').stdout
-        if name.lower() in out.lower():
-            found.append(name)
-    return found
-
-
 # Wine and Proton start a game as a process whose command line names the Windows path of Wow.exe
 # (C:\...\Wow.exe or Z:\...\Wow.exe, maybe quoted) and whose name (comm) is Wow.exe; a native path ends in /Wow.exe.
 WINE_WOW = r'(^|[\\/"\'])wow\.exe(["\' ]|$)'
@@ -413,8 +403,11 @@ class Installer:
         self.out = out or sys.stdout
         self.log = None
         self.given = None   # the game folder as given, symlinks kept (Wine shows the game that path)
-        self.running = (lambda: migrate().running()) if self.platform == 'mac' else \
-            linux_running if self.platform == 'linux' else windows_running
+        self.running = INSTALL.windows_running
+        if self.platform == 'mac':
+            self.running = lambda client: migrate().running()
+        elif self.platform == 'linux':
+            self.running = lambda client: linux_running()
         self.proxy = self.platform in PROXY_PLATFORMS   # d3d9.dll and DXVK installed by install.py
         self.free_bytes = lambda path: shutil.disk_usage(path).free
         self.ram = None   # installed-memory probe; None = install_world_cache.total_memory
@@ -668,7 +661,7 @@ class Installer:
                 raise Refusal('The game folder has files whose names differ only in upper/lower case from the ones '
                               'Northlight installs, and Wine could load either one. Rename or remove these first: ' +
                               ', '.join(conflicts))
-        busy = self.running()
+        busy = self.running(client)
         if busy:
             raise Refusal('Close these first, then run the installer again: ' + ', '.join(busy))
         if not os.access(client, os.W_OK):
@@ -880,13 +873,13 @@ class Installer:
             # Written last: a staging folder with northlight-cache.json is complete.
             INSTALL.atomic_json(staging / VARIANT_FILE, manifest)
             (staging / EXTRACTING).unlink()
-        self.still_closed('swapping in the world cache (it waits complete in world-cache.extract)')
+        self.still_closed(client, 'swapping in the world cache (it waits complete in world-cache.extract)')
         self.swap(client)
         self.say('World cache installed.')
 
     def build_cache(self, client, locale, jobs, without=LETTER):
         """Build the cache from this client's own archives (install_world_cache.py; no-op when current)."""
-        self.still_closed('building the world cache')
+        self.still_closed(client, 'building the world cache')
         self.say('Checking the world cache from this client; only outdated parts will be built '
                  '(a full build takes 20-40 minutes; an interrupted build resumes)...')
         args = ['--client', client, '--locale', locale, '--output', client / CACHE, '--without', without,
@@ -1126,9 +1119,9 @@ class Installer:
             return None
         return iwc.memory_refusal('full', self.ram() if self.ram else iwc.total_memory())
 
-    def still_closed(self, step):
+    def still_closed(self, client, step):
         """M2: the game or WoWSilicon may have been started during a long step; nothing is written while it runs."""
-        busy = self.running()
+        busy = self.running(client)
         if busy:
             raise Failed(f'{", ".join(busy)} started while the installer was working, so it stopped before {step}. '
                          'Close it and run the installer again: the finished parts are kept.')
@@ -1375,7 +1368,7 @@ class Installer:
 
     def apply_install(self, p, jobs):
         client, locale, action, foreign = p['client'], p['locale'], p['action'], p['foreign']
-        self.still_closed('changing anything')
+        self.still_closed(client, 'changing anything')
         use_water = p.get('use_water', self.pkg.tideglass)
         leave_out = WATER_FILES if self.pkg.tideglass and not use_water else ()
         instance_step = action != 'skip' and bool(p['instances'] or self.built_instances(client))
@@ -1409,7 +1402,7 @@ class Installer:
         if instance_step:
             with self.working('Dungeon and raid lighting') as work:
                 # The layer is optional: its failure is a warning in the summary, never a reason to skip the renderer.
-                self.still_closed('building the instance world cache')
+                self.still_closed(client, 'building the instance world cache')
                 try:
                     done = self.build_instances(client, locale, jobs, p['without'], p['instances'])
                     report['instances'] = done
@@ -1444,7 +1437,7 @@ class Installer:
             layer[RECEIPT] = (json.dumps(offer, sort_keys=True) + '\n').encode('utf-8')
             backups, payload = [], 'kept (unchanged)'
             if self.platform == 'mac':
-                self.still_closed('installing the renderer')
+                self.still_closed(client, 'installing the renderer')
                 record = migrate().apply(client, self.pkg.dll, self.mac_backups(client))
                 if record:
                     backups.append(record)
@@ -1454,7 +1447,7 @@ class Installer:
                 plan, staged, _ = INSTALL.payload_plan(client, self.pkg.root, backend=p['backend'], extra=layer, x64=self.pkg.x64, leave_out=leave_out)
             files = [e['path'] for e in plan if e['path'] not in layer]
             if plan:
-                self.still_closed('installing the renderer files')
+                self.still_closed(client, 'installing the renderer files')
                 backups.append(INSTALL.commit(client, plan, staged, self.pkg.payload, self.pkg.version))
                 if files:
                     payload = ('installed: ' if payload.startswith('kept') else payload + '; ') + ', '.join(files)
@@ -1502,7 +1495,7 @@ class Installer:
 
     def uninstall(self, client):
         client = self.resolve_client(client)
-        busy = self.running()
+        busy = self.running(client)
         if busy:
             raise Refusal('Close these first, then run the uninstaller again: ' + ', '.join(busy))
         try:
@@ -1582,7 +1575,7 @@ class Installer:
                                  'instances_built': self.built_instances(client)},
                  'transactions': [{'backup': str(b), 'kind': r.get('kind', 'package'), 'version': r.get('version'),
                                    'files': len(r.get('files', []))} for b, r in self.all_transactions(client)],
-                 'running': self.running(), 'game_started_by_this_tool': False}
+                 'running': self.running(client), 'game_started_by_this_tool': False}
         try:
             locale = client_archives.detect_locale(client)
             state['locale'] = locale

@@ -596,7 +596,7 @@ public:
         if(std::fclose(journal_))complete_=false;journal_=nullptr;
         char from[2048],to[2048],incomplete[128];std::snprintf(incomplete,sizeof incomplete,"%s-incomplete",journalName_);
         if(path(journalName_,"jsonl.tmp",from)&&path(complete_?journalName_:incomplete,"jsonl",to)){
-            try{std::error_code error;std::filesystem::rename(std::filesystem::u8path(from),std::filesystem::u8path(to),error);if(error)complete_=false;}
+            try{std::error_code error;std::filesystem::rename(NorthlightFiles::pathFromUtf8(from),NorthlightFiles::pathFromUtf8(to),error);if(error)complete_=false;}
             catch(...){complete_=false;}
         }
         logf("WORLD LIGHT_CAPTURE end capture=%u worldFrame=%u rendererFrame=%u rendererFrameKnown=%u diagnostic=1 fpsEligible=0 renderCompleted=%u exportComplete=%u passes=%u authenticSourceReplay=0 wholeSceneReplay=0",capture_,frame_,rendererFrame_,unsigned(rendererFrame_!=0),unsigned(renderCompleted),unsigned(complete_),passes_);

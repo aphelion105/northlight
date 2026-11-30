@@ -129,7 +129,7 @@ For the rejected-probe, relight-cache and visibility-plane changes, see
   and run Windows-native/GPU checks; other tests still need their declared host toolchains.
   Linux may work with zig, clang and Wine on `PATH`, but it is untested.
 - Python 3.9 or newer; only the standard library is used.
-- [zig 0.15.2](https://ziglang.org/download/) to build the DLL (it cross-compiles to 32-bit Windows).
+- [zig 0.15.2](https://ziglang.org/download/) to build the C++23 renderer DLL for Windows x86 and x64.
 - clang++ and c++ (Xcode command line tools) for the native tests.
 - Optional:
   - a WoW 3.3.5a client (game data, world cache);
@@ -292,9 +292,10 @@ maps. When Northlight relinquishes them, the engine rebuilds its own maps
 at the configured exterior shadow quality. Diagnostic logs identify this
 handoff with `NATIVE_SHADOW_PROVIDER` and `source=engine`.
 
-Use an x64 Visual Studio Developer Prompt with clang++ on PATH or
-`NORTHLIGHT_NATIVE_CLANG` set to its executable. The usual Zig preflight and
-shader checks also run. Configure this patch from a checkout that preserves
+Use an x64 Visual Studio Developer Prompt with a C++23-capable clang++ on PATH
+or `NORTHLIGHT_NATIVE_CLANG` set to its executable. The static renderer is
+compiled in C++23 mode with the MSVC ABI and DLL CRT. The usual Zig preflight
+and shader checks also run. Configure this patch from a checkout that preserves
 input bytes (`git clone -c core.autocrlf=false`). The pinned wowdecomp tree
 omits the x86 sources in its vendored zlib-ng 2.3.3 directory. Restore
 `arch/x86` in `ThirdParty/zlib-ng` from upstream zlib-ng 2.3.3 before configuring.

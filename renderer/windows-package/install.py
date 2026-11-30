@@ -8,6 +8,7 @@ A transaction copies each file it replaces, so an interrupted run rolls back byt
 consolidate() keeps only the copies of the files as they were before Northlight first changed them (the copies of
 our own older versions are deleted); restore then puts the originals back."""
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -34,6 +35,48 @@ PROXY_SIGNATURE = b'PROXY module=%ls root=%ls'   # the proxy's start-up log line
 PACKAGE = Path(__file__).resolve().parent
 RESOURCES = 'northlight-assets.bin'
 AMD64 = 0x8664
+
+
+def windows_process_image(pid):
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        path = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(path))
+        if kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
+            return Path(path.value)
+    finally:
+        kernel.CloseHandle(handle)
+    return None
+
+
+def windows_running(client):
+    """Return the game executable names running from this client folder."""
+    names = {'wow.exe': 'wow.exe', 'wowclient64.exe': 'WowClient64.exe'}
+    result = subprocess.run(['tasklist.exe', '/FO', 'CSV', '/NH'],
+                            capture_output=True, text=True, errors='replace')
+    if result.returncode:
+        raise OSError('Could not list running Windows processes.')
+    client = client.resolve()
+    found = set()
+    for row in csv.reader(result.stdout.splitlines()):
+        if len(row) < 2 or row[0].lower() not in names:
+            continue
+        name = row[0].lower()
+        image = windows_process_image(int(row[1]))
+        if image is not None and image.name.lower() == name and image.parent.resolve() == client:
+            found.add(names[name])
+    return sorted(found, key=str.lower)
 
 
 def pe_machine(path):
@@ -637,12 +680,12 @@ def main():
     ap.add_argument('--use-existing-d3d9',action='store_true',help='select the previous game-folder d3d9.dll (moved to '+LEGACY+') as backend')
     args=ap.parse_args()
     if os.name!='nt': raise ValueError('This installer is for Windows only')
-    # Read-only process check. Never starts a game or modifies system DLLs/settings.
-    running=subprocess.check_output(['tasklist.exe','/FI','IMAGENAME eq wow.exe','/FO','CSV','/NH'],text=True)
-    if 'wow.exe' in running.lower(): raise ValueError('Close WoW before installing or restoring')
     raw=str(args.client) if args.client else input('Game folder (containing wow.exe): ').strip().strip('"')
     client=Path(raw).resolve(strict=True)
     if not (client/'wow.exe').is_file(): raise ValueError('wow.exe missing')
+    busy = windows_running(client)
+    if busy:
+        raise ValueError('Close ' + ', '.join(busy) + ' in this game folder before installing or restoring.')
     if args.action=='install': install(client,use_existing=args.use_existing_d3d9)
     else:
         if args.backup: backup=args.backup.resolve(strict=True)

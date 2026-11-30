@@ -1,4 +1,5 @@
 #pragma once
+#include "utf8_path.h"
 #include <filesystem>
 #include "world_local_lights.h"
 #include <array>
@@ -40,7 +41,7 @@ inline bool normalizeLegacyNativePlacement(Attachment& attachment){
 }
 
 inline bool readFile(const std::string& path,Records& output){
-    std::ifstream file(std::filesystem::u8path(path),std::ios::binary|std::ios::ate);if(!file)return false;
+    std::ifstream file(NorthlightFiles::pathFromUtf8(path),std::ios::binary|std::ios::ate);if(!file)return false;
     const auto length=file.tellg();if(length<16)return false;file.seekg(0);
     char magic[4];uint32_t header[3];file.read(magic,4);file.read(reinterpret_cast<char*>(header),12);
     if(!file||std::memcmp(magic,"FGA1",4)||header[0]<1||header[0]>3||header[1]!=sizeof(Attachment)||header[2]>1000000||

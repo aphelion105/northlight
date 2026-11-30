@@ -13,6 +13,7 @@ import hashlib
 import re
 
 w=source_text(fp.src('world_renderer.h'))
+noise_worker=fp.src('fog_cloud_noise.h').read_text()
 bank=fp.src('world_frame_constants.inl').read_text()
 resources=fp.src('world_screen_resources.inl').read_text()
 regional=fp.src('world_regional_fog_gpu.h').read_text()
@@ -63,7 +64,8 @@ checks['hlsl: base fog only attenuates the cloud light (tBase; the ambient does 
     'tauBase+=baseSigma*stepSize;' in body and 'float weight=tCloud*absorb;' in body and 'directWeight+=exp(-tauBase)*weight*visibility*lerp(1,heightFade,SunDirection.w)*moonCloudVisibility(p,FogMoonCloudAtlas);' in body and '[branch]if(actorIntegration&&FogActorInfo.x>0&&visibility>0)visibility=fogCombineActor(visibility,tiledActor?fogActorShadowTiled(actorOrigin+actorRay*start,actorRay*stepSize):fogActorShadow(actorOrigin+actorRay*start,actorRay*stepSize));' in body and 'ambientWeight+=weight;' in body and 'float airSigma=WeatherInfo.w;' in body and 'for the slot budget' in body and body.rstrip().endswith('directScatter,tCloud);\n}'.rstrip()))
 # renderer wiring
 checks['cpp: noise generated off the game and render threads on first need (std::thread, detached, leaked holder), logged once']=(
-    'std::thread([this]' in w and '.detach()' in w and 'new FogCloudNoise' in w and 'WORLD fog clouds noise ms=%.1f' in w and 'fogCloudNoise().request()' in w)
+    'std::thread([this]' in noise_worker and '.detach()' in noise_worker and 'static auto* noise=new NorthlightFogClouds::NoiseWorker' in w
+    and 'WORLD fog clouds noise ms=%.1f' in w and 'fogCloudNoise().request()' in w)
 checks['cpp: volume created lazily, L8 with an A8R8G8B8 fallback, honours the pitches and the memory guard, one failure disables the clouds only']=(
     'D3DFMT_L8' in regional and 'D3DFMT_A8R8G8B8,D3DPOOL_MANAGED' in regional and 'box.SlicePitch' in regional and 'box.RowPitch' in regional and 'memoryPressure' in w[w.index('bool ensureCloudNoise()'):w.index('bool ensureCloudNoise()')+600] and 'noiseFailed_=true' in regional)
 checks['cpp: shader created non-fatally, shader and volume released with the others']=(

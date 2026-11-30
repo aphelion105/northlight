@@ -6,7 +6,7 @@
         if(aoActorMask)aoActorMask->reset();aoActorFrame=~0u;aoActorOn=false;
         drop(aoActorPreparePS);drop(aoActorPS);drop(aoActorAlphaPS);aoActorShaderFailed=false;
         rainMrtUnbind();stateBlocks.clear();clearFrame();maskFormatFor=nullptr;maskFormatValue=0;maskStencil=false;maskDsId=nullptr; /* 0.3.212 (task 32): the depth may change with the device */
-        drop(sceneSurface); drop(aoSurface); drop(aoRawSurface); drop(scene); drop(depthTex); drop(ao); drop(aoRaw);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);rainMaskFailed=false; /* 0.3.202 (rain) */
+        sceneSurface.reset(); drop(aoSurface); drop(aoRawSurface); scene.reset(); drop(depthTex); drop(ao); drop(aoRaw);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);rainMaskFailed=false; /* 0.3.202 (rain) */
         drop(aoPS); drop(aoBlurPS); drop(aoBlurNoWaterPS);aoBlurNoWaterRefused=false;drop(aoContactBloomPS); drop(aoOnlyPS); drop(contactBloomPS); drop(compositePS);drop(rainMrtPS);drop(rainScrubPS); width = height = 0;
     }
     bool error(HRESULT hr, const char* stage) {
@@ -57,15 +57,30 @@
         }
         if (sceneSurface && w == width && h == height && format == sceneFormat && (colorOnly || (aoSurface && aoRawSurface && depthTex && depthFormat == depthSnapshotFormat))) return true;
         // Resource replacement must not invalidate this frame's retained depth surface.
-        if (w!=width || h!=height || format!=sceneFormat) {drop(sceneSurface); drop(scene);}
+        if (w!=width || h!=height || format!=sceneFormat) {
+            sceneSurface.reset();
+            scene.reset();
+        }
         if (w!=width || h!=height || (!colorOnly && depthFormat!=depthSnapshotFormat)) {
             if(autoBump&&depthTex)autoBump->discardSceneDepthScratch(depthTex);
             rainMrtUnbind();rainDepthOk=rainMaskCleared=rainMaskDrawn=false;rainMaskFailed=false;
             drop(aoSurface); drop(ao); drop(aoRawSurface); drop(aoRaw); drop(depthTex); captured=false;drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth); /* 0.3.202 (rain): the mask follows the effect size */
         }
         width = w; height = h; sceneFormat = format;
-        if (!scene && error(ext->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, format, D3DPOOL_DEFAULT, &scene, nullptr), "scene texture")) return false;
-        if (!sceneSurface && error(scene->GetSurfaceLevel(0, &sceneSurface), "scene surface")) return false;
+        if(!scene){
+            IDirect3DTexture9* texture=nullptr;
+            const HRESULT hr=ext->CreateTexture(w,h,1,D3DUSAGE_RENDERTARGET,format,D3DPOOL_DEFAULT,&texture,nullptr);
+            decltype(scene) created(texture);
+            if(error(hr,"scene texture"))return false;
+            scene=std::move(created);
+        }
+        if(!sceneSurface){
+            IDirect3DSurface9* level=nullptr;
+            const HRESULT hr=scene->GetSurfaceLevel(0,&level);
+            decltype(sceneSurface) created(level);
+            if(error(hr,"scene surface"))return false;
+            sceneSurface=std::move(created);
+        }
         if(colorOnly)return true; // HDR conversion needs no depth snapshot, AO targets or effect shaders.
         depthSnapshotFormat=depthFormat;
         if (!depthTex) {

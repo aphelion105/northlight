@@ -34,8 +34,9 @@
         moonClouds.layer[3]=float(std::fmod(seconds*.0007,1.));
     }
 
-    void bindMoonCloudConstants(){
-        d->SetPixelShaderConstantF(160,moonClouds.layer,1);
+    void bindMoonCloudConstants(bool includeLayer=true){
+        const float noClouds[4]={};
+        d->SetPixelShaderConstantF(160,includeLayer?moonClouds.layer:noClouds,1);
         d->SetPixelShaderConstantF(161,moonClouds.moon,1);
         const float nativeOcclusion[]={1.f-nativeSkyVisibility[1].gain(),1.f-nativeSkyVisibility[0].gain(),0,0};
         d->SetPixelShaderConstantF(164,nativeOcclusion,1);
@@ -75,7 +76,8 @@
 
     bool renderMoonCloudSky(IDirect3DSurface9* target,IDirect3DTexture9* depth,UINT width,UINT height,
                             float minZ,float maxZ,bool hdr,IDirect3DTexture9* moonArt,IDirect3DTexture9* nativeLayers){
-        if((moonClouds.layer[0]<=0&&!moonArt)||!target||!depth||maxZ<=minZ)return false;
+        const bool showClouds=quality.skyClouds&&moonClouds.layer[0]>0;
+        if((!showClouds&&!moonArt)||!target||!depth||maxZ<=minZ)return false;
         if(!moonCloudSky&&!moonCloudSkyRefused)
             moonCloudSkyRefused=FAILED(d->CreatePixelShader(kWorldMoonCloudSkyShader,&moonCloudSky));
         if(!moonCloudSky)return false;
@@ -113,7 +115,7 @@
         const float light[4]={cloudLight.x,cloudLight.y,cloudLight.z,hdr?1.f:0.f};
         const float disc[4]={std::tan(celestial.moon.angularRadius),moonArt?sourceWeights[1]:0.f,celestial.moon.emission,nativeLayers?1.f:0.f};
         d->SetPixelShaderConstantF(0,screen[0],3);d->SetPixelShaderConstantF(3,context.inverseView,4);
-        d->SetPixelShaderConstantF(162,light,1);bindMoonCloudConstants();
+        d->SetPixelShaderConstantF(162,light,1);bindMoonCloudConstants(showClouds);
         d->SetPixelShaderConstantF(163,disc,1);
         return SUCCEEDED(NorthlightScreen::drawQuad(d,width,height));
     }

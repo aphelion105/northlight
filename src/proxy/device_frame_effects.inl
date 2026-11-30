@@ -139,7 +139,7 @@
                     using namespace NorthlightDiagnosticCapture;
                     if((pending().load(std::memory_order_relaxed)&Hdr)&&tideglassSubmerged()){
                         gpuDiagnosticFrame=true;
-                        tideglassDirectory=NorthlightWorldDiagnostics::directory(std::filesystem::path(rootPath).u8string());
+                        tideglassDirectory=NorthlightWorldDiagnostics::directory(NorthlightFiles::pathUtf8(rootPath));
                         if(!tideglassDirectory.empty()){
                             tideglassAudit.emplace(ext,tideglassDirectory,1,frame,frame,desc.Width,desc.Height,"tideglass-underwater-inputs");
                             tideglassAudit->image("tideglass-underwater-before",saved.targets[0]);
@@ -200,13 +200,13 @@
         gpuProfile->mark("CelestialDiscs");
         if(renderCelestialSky&&!hdr.active){celestialDiscs->renderRing();gpuProfile->mark("CelestialRing");}
         effectsBuckets.mark(Bucket::Celestial); /* discs, glare, the terrain mask prepare, the ring */
-        if (error(ext->StretchRect(saved.targets[0], nullptr, sceneSurface, nullptr, D3DTEXF_NONE), "copy scene")) return;
-        if(atmosphereAudit)atmosphereAudit->image("scene-input-color",sceneSurface);
+        if (error(ext->StretchRect(saved.targets[0], nullptr, sceneSurface.get(), nullptr, D3DTEXF_NONE), "copy scene")) return;
+        if(atmosphereAudit)atmosphereAudit->image("scene-input-color",sceneSurface.get());
         effectState();
         if(normalsView){
             if(world)world->setModelNormals(modelNormals?modelNormals->texture():nullptr);
             diagnosticWorld=world&&world->render(saved.targets[0],depthTex,width,height,sceneFormat,nearZ,farZ,
-                    worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),nullptr,scene);
+                    worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),nullptr,scene.get());
             gpuProfile->mark("WorldNormalsView");
             applied=true;
             return;
@@ -233,11 +233,11 @@
             ext->SetPixelShaderConstantF(4,waterFlags,1);ext->SetTexture(3,waterMask);
             ext->SetPixelShaderConstantF(0,constants,4);
             bindLegacyFog();
-            ext->SetTexture(0,scene); ext->SetTexture(1,depthTex); ext->SetTexture(2,ambient);
+            ext->SetTexture(0,scene.get()); ext->SetTexture(1,depthTex); ext->SetTexture(2,ambient);
         };
         bindEffects(nullptr);
         if(!NorthlightContactAO::render<CpuScope>(ext,gpuProfile.get(),effectsBuckets,
-            {scene,ao,aoRaw,waterMask,aoSurface,aoRawSurface},
+            {scene.get(),ao,aoRaw,waterMask,aoSurface,aoRawSurface},
             {aoPS,aoOnlyPS,ssaoView?aoPS:aoContactBloomPS,contactBloomPS,aoBlurPS,aoBlurNoWaterPS},
             {width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,constants[7],constants[8]},
             {neutralAOPending,aoActorUsed,diagnosticAoRaw,diagnosticAo,cpuAOBlur},effectError,
@@ -267,7 +267,7 @@
                 auto& audit=*static_cast<HdrSkyAudit*>(context);
                 audit.capture->bindings("HdrDecodeWorldSky",3u,draw,source);audit.drew=true;
             };
-            if(error(hdrFrame.prepareLegacy(ext,scene,hdrDecodeDepth,hdrSkyValid&&!hdrWaterFinalized?hdrSkyTarget():nullptr,width,height,worldMinDepth,worldMaxDepth,hdrFrameSettings,&stateBlocks,!inlineHdrBase,
+            if(error(hdrFrame.prepareLegacy(ext,scene.get(),hdrDecodeDepth,hdrSkyValid&&!hdrWaterFinalized?hdrSkyTarget():nullptr,width,height,worldMinDepth,worldMaxDepth,hdrFrameSettings,&stateBlocks,!inlineHdrBase,
                    atmosphereAudit?recordSky:nullptr,&skyAudit),"HDR legacy decode"))return;
             if(atmosphereAudit&&!skyAudit.drew)atmosphereAudit->bindingSkip("HdrDecodeWorldSky",hdrSkyValid?"no-sky-decode-draw":"no-captured-sky");
             gpuProfile->mark("HDRBase");
@@ -277,7 +277,7 @@
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("HdrDecodeWorldSky","sdr-frame");
         auto legacyComposite=[&]{
             if (error(ext->SetRenderTarget(0,outputTarget),"composition render target")) return false;
-            if(linearHdr){if(error(hdrFrame.bindLegacyComposite(ext,scene,depthTex,ao,worldMinDepth,worldMaxDepth,nearZ,farZ),"HDR fallback composite"))return false;}
+            if(linearHdr){if(error(hdrFrame.bindLegacyComposite(ext,scene.get(),depthTex,ao,worldMinDepth,worldMaxDepth,nearZ,farZ),"HDR fallback composite"))return false;}
             else{ext->SetTexture(2,ao); ext->SetPixelShader(compositePS);}
             NorthlightEffectCoverage::Capture::bind(ext,coverage,effectCoverage.hasEmission());
             {NameMaskCompositeBind mask(ext,maskOn?worldDepth:nullptr); /* 0.3.212 (task 32): the same bind as WorldComposite */
@@ -308,7 +308,7 @@
             const bool hdrMaterialCombine=hdrFrameSettings.legacyExpansion==0||backendHdrExpandedMaterial;
             // This is the terminal world pass inside saved. Fallback and later
             // celestial/mask passes bind their own state; saved restores the game.
-            const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene:nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene:hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit);
+            const bool rendered=world->render(outputTarget,depthTex,width,height,sceneFormat,nearZ,farZ,worldMinDepth,worldMaxDepth,worldDebug,gpuProfile.get(),waterMask,fold?scene.get():nullptr,fold&&!neutralAOPending?ao:nullptr,frame,linearHdr?(inlineHdrBase&&!hdrSkyValid?scene.get():hdrFrame.texture()):nullptr,inlineHdrBase&&!hdrSkyValid,hdrMaterialCombine,inlineHdrBase&&hdrSkyValid,!contactAO,&saved,lightAudit);
             diagnosticWorld=rendered;
             if(world->diagnosticCaptureInLastRender()){
                 gpuDiagnosticFrame=true;
@@ -326,7 +326,7 @@
             // A folded frame the world did not composite (skipped or failed; it left the target
             // untouched): re-establish the effect state it changed, then the legacy composite.
             if(fold&&!world->composited){
-                if(inlineHdrBase&&error(hdrFrame.prepareLegacy(ext,scene,depthTex,hdrSkyValid?hdrFrame.surface():nullptr,width,height,worldMinDepth,worldMaxDepth,hdrFrameSettings,&stateBlocks),"HDR fallback decode"))return;
+                if(inlineHdrBase&&error(hdrFrame.prepareLegacy(ext,scene.get(),depthTex,hdrSkyValid?hdrFrame.surface():nullptr,width,height,worldMinDepth,worldMaxDepth,hdrFrameSettings,&stateBlocks),"HDR fallback decode"))return;
                 effectState();
                 if(neutralAOPending&&!clearNeutralAO())return;
                 bindEffects(ao);if(!legacyComposite())return;
