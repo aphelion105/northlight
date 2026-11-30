@@ -1,0 +1,81 @@
+// Contact AO for the Vulkan layer: a GLSL port of the default ContactAO path in shaders/effects.hlsl
+// (AOImpl without colour bounce, aoBlur, and Composite's bilateral upsample). Water and effect
+// coverage masks are not available here and are left out.
+// Bindings: 0 = world depth (NEAREST), 1 = AO (NEAREST), 2 = the same AO (LINEAR). All CLAMP.
+layout(set = 0, binding = 0) uniform sampler2D Depth;
+layout(set = 0, binding = 1) uniform sampler2D Ambient;
+layout(set = 0, binding = 2) uniform sampler2D AmbientLinear;
+layout(push_constant) uniform Push {
+    vec4 imageAndClip;   // 1/width, 1/height (full resolution), near, far
+    vec4 lighting;       // projection x/y scales, AO strength, unused
+    vec4 options;        // unused, view-space radius, debug, unused
+    vec4 depthRange;     // viewport minDepth, 1/(maxDepth-minDepth), unused, unused
+} pc;
+#define ImageAndClip pc.imageAndClip
+#define Lighting pc.lighting
+#define Options pc.options
+#define DepthRange pc.depthRange
+
+const float SKY_DEPTH = 0.99999;
+
+float ReadDepth(vec2 uv)
+{
+    // The world viewport ends at .94: undo its mapping before linearising.
+    float raw = textureLod(Depth, uv, 0.0).r;
+    return clamp((raw - DepthRange.x) * DepthRange.y, 0.0, 1.0);
+}
+
+float LinearDepth(float d)
+{
+    float n = ImageAndClip.z, f = ImageAndClip.w;
+    return n * f / max(f - d * (f - n), 0.00001);
+}
+
+vec3 Position(vec2 uv, float d)
+{
+    float z = LinearDepth(d);
+    return vec3((uv.x * 2.0 - 1.0) * z / Lighting.x, (1.0 - uv.y * 2.0) * z / Lighting.y, z);
+}
+
+vec3 PositionInv(vec2 uv, float d, vec2 invFocal)
+{
+    float z = LinearDepth(d);
+    return vec3((uv.x * 2.0 - 1.0) * z * invFocal.x, (1.0 - uv.y * 2.0) * z * invFocal.y, z);
+}
+
+vec3 SafeNormal(vec3 n)
+{
+    float len2 = dot(n, n);
+    n = len2 > 1e-14 ? n * inversesqrt(max(len2, 1e-14)) : vec3(0, 0, -1);
+    return n.z > 0.0 ? -n : n;
+}
+
+// Snap to the centre of one full-resolution depth texel (see DepthTexelUV in effects.hlsl).
+vec2 DepthTexelUV(vec2 uv, vec2 size)
+{
+    uv = (0.75 - fract(uv * size + 0.25)) * ImageAndClip.xy + uv;
+    return clamp(uv, 1.5 * ImageAndClip.xy, 1.0 - 1.5 * ImageAndClip.xy);
+}
+
+vec3 SurfaceNormal(vec2 uv, vec3 p)
+{
+    vec2 dx = vec2(ImageAndClip.x, 0), dy = vec2(0, ImageAndClip.y);
+    vec3 l = Position(uv - dx, ReadDepth(uv - dx));
+    vec3 r = Position(uv + dx, ReadDepth(uv + dx));
+    vec3 u = Position(uv - dy, ReadDepth(uv - dy));
+    vec3 b = Position(uv + dy, ReadDepth(uv + dy));
+    vec3 tx = abs(r.z - p.z) < abs(p.z - l.z) ? r - p : p - l;
+    vec3 ty = abs(b.z - p.z) < abs(p.z - u.z) ? b - p : p - u;
+    return SafeNormal(cross(tx, ty));
+}
+
+vec3 NeighbourNormal(vec2 uv, vec3 p)
+{
+    vec2 rightUV = uv + vec2(ImageAndClip.x, 0), downUV = uv + vec2(0, ImageAndClip.y);
+    vec3 right = Position(rightUV, ReadDepth(rightUV));
+    vec3 down = Position(downUV, ReadDepth(downUV));
+    return SafeNormal(cross(right - p, down - p));
+}
+
+// The half-resolution AO target size: max(1, floor(full / 2)).
+vec2 AmbientSize() { return max(floor(0.5 / ImageAndClip.xy + 0.01), vec2(1.0)); }

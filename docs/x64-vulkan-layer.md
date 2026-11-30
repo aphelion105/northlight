@@ -1,0 +1,304 @@
+# Northlight Vulkan layer for the stock x64 client
+
+This is the working guide for the Vulkan layer that injects Northlight into an
+unmodified `WowClient64.exe -vulkan`. It is written for whoever continues the
+project, human or agent. It covers the current state, how to build, run and
+test, how the code is organised, what is known about the client's frame, and
+what to do next. For the reasoning behind the approach and the dated history of
+each iteration, see
+[the injection investigation](x64-vulkan-injection-investigation-20261129.md).
+
+Do not confuse it with the other x64 Vulkan work:
+
+| Route | What it is | Where |
+| --- | --- | --- |
+| **Vulkan layer (this document)** | A DLL loaded into the stock client by the Vulkan loader. Nothing in the exe or its folder changes. | `src/vklayer/`, branch `feat/vulkan-layer-spike` |
+| Source-linked Native Vulkan | Northlight compiled into our own client build, `WowClientNorthlight64.exe`, through a patch to wowdecomp | `scripts/integrations/wowdecomp/`, `docs/native-vulkan.md` on branch `feat/native-vulkan` |
+| x64 D3D9 proxy | The D3D9 renderer DLL used by the x64 client's D3D9 mode | `src/proxy/`, `docs/development.md` |
+
+The user requires the injected route: no custom-built client exe.
+
+## Status (30 November 2026)
+
+Working:
+
+- **Loading.** The loader inserts the layer for one process, alongside the
+  ReShade 6.8 implicit layer. The client runs from login to in-world.
+- **Inspection.** Every shader module is named by its D3D9 shader. A frame
+  capture dumps the command stream, including the worker-thread secondaries,
+  and decodes each draw's per-draw record.
+- **Injection point.** The layer's own passes run after the world render pass,
+  before bloom, the UI and ReShade.
+- **Contact AO.** A port of Northlight's default contact AO renders correctly
+  (mode 3). It darkens creases, step edges and the ground under characters and
+  props.
+
+Not done:
+
+- The camera projection is hard-coded from one capture. It is not read live.
+- Contact AO lacks the water mask, the effect-coverage mask, fog-colour
+  preservation and colour bounce.
+- No other Northlight effect is ported. There is no settings panel, and no
+  packaging or launcher for players.
+- Terrain draws are indirect, so their per-draw records are not decoded.
+- Static (WMO) draws' vertex-register base is unknown.
+
+## Build
+
+```powershell
+python scripts/build_vulkan_layer.py
+```
+
+- It writes `out/vklayer/VkLayer_northlight.dll` and its loader manifest
+  `VkLayer_northlight.json`. `out/` is the path `northlight_paths.out()` returns.
+- Compiler: Zig 0.15.2 (`zig c++ -target x86_64-windows-gnu -std=c++17 -O2`).
+  The whole layer is one translation unit, `src/vklayer/vk_layer_northlight.cpp`.
+  `AGENTS.md` describes running Zig outside the restricted sandbox.
+- Vulkan headers: `--vulkan-headers`, then `VULKAN_SDK`, then
+  `tools/Vulkan-Headers-*/include`. v1.4.369 from KhronosGroup/Vulkan-Headers is
+  in use.
+- glslang: `--glslang`, then `VULKAN_SDK`, then `tools/glslang-*/bin`. The
+  release build of glslang 16.6.0 is in use.
+- Shaders: every `src/vklayer/*.vert` and `*.frag` is compiled with
+  `--target-env vulkan1.2` to `out/vklayer/generated/<stem>_<stage>.h`. That
+  header holds a `uint32_t` array named `<stem>_<stage>_spv`. `#include`
+  works, as `contact_ao_common.glsl` shows.
+- The running client locks the DLL. Close the test client first; the user has
+  said it may be stopped by PID without asking.
+
+## Run
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer_spike.ps1 -ContactAO
+```
+
+The launcher sets `VK_ADD_LAYER_PATH`, `VK_LOADER_LAYERS_ENABLE` and
+`VK_INSTANCE_LAYERS` for the child process only, then starts
+`<client>\WowClient64.exe -vulkan` from the client folder. The client folder
+comes from `[paths] client` in `northlight.local.ini`; on this machine it is
+`D:\Games\wow64`.
+
+| Switch | Effect |
+| --- | --- |
+| *(none)* | Pass-through logging only |
+| `-Marker` | Mode 1: a magenta 160×160 square after the world pass |
+| `-DepthView` | Mode 2: the world depth in a quarter-size inset |
+| `-ContactAO` | Mode 3: contact AO |
+| `-AoDebug`, `-AoRadius`, `-AoStrength`, `-Fov`, `-Near` | Starting AO settings (`ao.ini` overrides them live) |
+| `-CaptureAt <n>` | Capture at present number *n* |
+| `-LoaderDebug` | Write the Vulkan loader's log to `out/vklayer/loader.log` |
+| `-Shaders <dir>` | Set `GX_VULKAN_SHADERS` |
+
+Environment variables read by the layer: `NORTHLIGHT_VKLAYER_MARKER` (mode),
+`NORTHLIGHT_VKLAYER_CAPTURE_AT`, `NORTHLIGHT_VKLAYER_NEAR`, `_FAR`, `_FOV`,
+`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG` and
+`NORTHLIGHT_VKLAYER_SCAN_PROJECTION`.
+
+**Client build.** Tested on the 26 November `WowClient64.exe`, SHA256
+`d2d45cda…`. The 29 November build crashes at start-up at
+`WowClient64.exe+0x2745` with or without the layer, so it was rolled back.
+Check the exe hash before you blame the layer for a start-up crash.
+
+## Test loop without the user
+
+Logging in needs the user. After a rebuild, relaunch the client and ask the
+user to say when they are in world. Everything after that can be driven from
+files beside the DLL, in `out/vklayer/`:
+
+| File | Effect |
+| --- | --- |
+| `northlight-vklayer.log` | The layer's log, rewritten at each start |
+| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug` |
+| `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
+| `capture.request` | Create it: the next two frames' command streams are dumped into the log (Ctrl+Shift+F9 in game does the same) |
+
+`debug` views: 0 AO on the scene, 1 the AO term, 2 depth (red: log view
+distance, green: sky, blue: raw depth above 0.94), 3 normals, 4 filtered AO
+texels, 5 raw AO texels.
+
+`ao.ini` keeps values that a later write omits, so write every key you depend
+on. For example, after `strength=0`, write `strength=100` again. Writing the
+file at the moment the layer reads it can fail with "stream was not readable";
+retry the write.
+
+**Do not use desktop screen capture.** `CopyFromScreen` and `PrintWindow` of
+the client returned the same stale frame for minutes. Use `shot.request`. To
+view a snapshot, convert `shot.bmp` to PNG with System.Drawing: a
+half-size PNG is enough. A script that writes `ao.ini`, requests a shot and
+converts it is about 15 lines of PowerShell.
+
+## Code map
+
+`src/vklayer/vk_layer_northlight.cpp`, by section banner:
+
+| Section | Contents |
+| --- | --- |
+| logging | `logf`, `fmt`, the log beside the DLL |
+| dispatch | `Instance`, `Device`; `NL_DEVICE_FUNCS` (intercepted) and `NL_DEVICE_EXTRA` (called but not intercepted) X-macros; `instanceOf`/`deviceOf` by dispatch key |
+| tracked objects | Shader labels from `VulkanShaders/manifest.txt`, memories, buffers, descriptor-set bindings, render-pass shapes (`PassShape`), image views (`ViewInfo`), framebuffers |
+| capture | `PendingRead`, `Recording`, deferred reads at submit, per-draw record decoding |
+| instance, device | Creation hooks; memory properties for allocation |
+| shaders, pipelines, passes | Module labelling, pipeline naming, render-pass and framebuffer tracking |
+| memory and descriptors | Allocate, free, map and unmap; buffer binding; descriptor writes |
+| marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
+| depth view pass | Mode 2 |
+| contact AO | Mode 3: settings, `ao.ini`, targets, pipelines, `contactAoPass`, `recordShot` and `dumpShot` |
+| command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
+| submit and present | Capture dumps, `scanUniformRings`, `scanProjections`, present counting, capture triggers |
+| proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
+
+Shaders:
+
+| File | Pass |
+| --- | --- |
+| `depth_view.vert` | Fullscreen triangle from `gl_VertexIndex`; used by every pass |
+| `depth_view.frag` | Mode 2 inset |
+| `contact_ao_common.glsl` | Bindings, push constants and depth/position/normal helpers, ported from `shaders/effects.hlsl` |
+| `contact_ao.frag` | Raw AO, half resolution (`AOImpl`, 8 taps, no colour bounce) |
+| `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`, no water) |
+| `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part) and the debug views |
+
+### How an injected pass works
+
+1. `CmdBeginRenderPass*` calls `passBegun`, which records the render pass,
+   framebuffer and area for that command buffer. `CmdExecuteCommands` counts
+   executes into it.
+2. `CmdEndRenderPass*` forwards the call, then `passEnded` runs. A pass with 4 or
+   more executes is the world pass. On this client it has 24 to 30.
+3. The mode's pass looks up the pass shape and framebuffer views. That yields the
+   colour view and image (B8G8R8A8, final layout 5 =
+   `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D32S8, final layout
+   3 = `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`).
+4. It moves depth to `DEPTH_STENCIL_READ_ONLY_OPTIMAL` and records its own
+   render passes. The colour pass uses LOAD/STORE and keeps the app's layout. It
+   then moves depth back.
+5. All objects are created through the next layer's entry points (`dev->…`),
+   never through our own hooks. They are created lazily on first use and cached
+   per colour/depth view and size.
+
+Contact AO uses one descriptor layout for all three pipelines: binding 0 depth
+(nearest), 1 AO (nearest) and 2 AO (linear). It also uses one 64-byte fragment
+push block: `imageAndClip` (1/w, 1/h, near, far), `lighting` (projection x/y,
+strength), `options` (radius in y, debug in z) and `depthRange` (min, 1/(max-min)).
+The apply pass blends `dst * src` for the scene, or replaces for debug views.
+
+## What is known about the client's frame
+
+Measured on the 26 November build, RTX 3080, 2560×1440.
+
+**Instance and device.** Vulkan is loaded at run time (`LoadLibrary` of
+`vulkan-1.dll`). The instance is Vulkan 1.2; the device is 1.4, with dynamic
+rendering, `push_descriptor`, `draw_indirect_count`, `maintenance5`,
+`host_image_copy` and external memory. One graphics queue carries the frame.
+
+**Frame order (in world).**
+
+1. Main render pass, cleared: B8G8R8A8 colour (format 44) and D32S8 depth
+   (format 129).
+2. Shadow maps at 2048×2048 (R32F and D32S8).
+3. World render pass on the main target: `vkCmdExecuteCommands` over the
+   worker-thread secondaries. **Our passes go here, after this pass ends.**
+4. Blit, then bloom at 640×360.
+5. UI with dynamic rendering.
+6. ReShade, as an implicit layer above ours, post-processes the presented
+   image. A ReShade effect changed the marker's colour, so ReShade sees our
+   output.
+
+Name plates are already in the world target at step 3.
+
+**Depth.**
+
+- Standard depth: 0 near, 1 far, not reversed.
+- World draws use a viewport depth range of 0..0.94; the sky lies above 0.94.
+  Normalise with `(raw - 0) / 0.94` before linearising, and treat
+  normalised depth at or above 0.99999 as sky.
+
+**Camera projection.** Found by `scanProjections` in a host-mapped
+allocation, row-major, D3D style:
+
+```
+[1.10397 0 0 0 | 0 1.96261 0 0 | 0 0 1.00008 -0.200016 | 0 0 1 0]
+```
+
+That gives near 0.2, far 2500 (`A n / (A - 1)`), a vertical field of view of
+54.0 degrees and, at 16:9, 92.2 degrees diagonal. A second match beside it
+(offset +196) is an identity-like matrix. The allocation handle and offset
+change between runs.
+
+**Per-draw data.** The SPIR-V is translated from the D3D9 shaders, but the
+constants are not D3D9 registers:
+
+- `set 3, binding 0`: `PerDrawBuffer { PerDrawData draws[] }`, stride 160,
+  indexed by `gl_InstanceIndex` (= the draw's `firstInstance`). Fields:
+  `xform` mat4 at 0, `params` at 64, `tex[3]` at 80, `texIndices` at 128
+  (bindless indices into set 2), `flags` at 144, `boneBaseOffset` at 148,
+  `shadowBaseOffset` at 152.
+- `set 3, binding 1`: vec4 rows.
+  - Vertex rows start at `boneBaseOffset`. For M2 models they hold a 4×4 matrix
+    with world-scale translations.
+  - Pixel rows start at `shadowBaseOffset`. They carry, for example, the fog
+    colour `(0.2275 0.3059 0.3373)`.
+- `set 2`: a bindless array of 65,536 combined image samplers.
+- `set 1` `Regs { p[16], misc, v[] }` is declared but reads zero in the world.
+- `xform` is zero for the translated `vs_3_0` shaders.
+- Terrain uses `vkCmdDrawIndexedIndirectCount`, about 420 calls per frame with
+  stride 20. Its records need a GPU readback.
+
+**Shader identity.** All 1,580 SPIR-V modules in `VulkanShaders` match the
+manifest by an FNV hash of their content. The manifest keys them by the MD5 of
+the DX9 bytecode, so pipelines are named like `Terrain:13 | Terrain3:40`.
+
+**Memory mapping.** The client maps with `VK_WHOLE_SIZE`. A reader must bound
+by the allocation size (`Memory::allocation`), not the map size, and must drop
+freed memory (`FreeMemory` hook).
+
+## Pitfalls already hit
+
+- **Reading past a mapping crashes the client.** The first projection scan
+  treated `VK_WHOLE_SIZE` as a length.
+- **Scanning all mapped memory freezes the client.** The scan held the object
+  lock for minutes. It is now opt-in, runs once per capture and reads the first
+  4 MiB of each mapping.
+- **A wrong projection scale makes AO vanish.** It is not a shader bug.
+  Positions that are too large put every occluder outside the radius. Check
+  `debug=2` and `debug=3` first; they show depth and normals directly.
+- **Contact AO is subtle at defaults.** At 2 yards and strength 100 % (0.6),
+  the darkening is small, as in the D3D9 proxy. Compare with `strength=0`, not by
+  eye.
+- **Escaping in scripted edits.** Bash heredocs that contain Python with `\\`,
+  or `\n` inside the X-macro lists, corrupted the source more than once. Write
+  patch scripts with a file-writing tool, or edit directly.
+- **Leaks.** The AO targets, framebuffers and sets per world framebuffer are
+  never freed. A window resize leaks them. The descriptor pool holds 48 sets,
+  so it runs out after 16 framebuffer shapes.
+
+## Next steps
+
+In rough priority order:
+
+1. **Read the projection live.** Find the per-frame constant block that holds
+   it, for example by recording which buffer and offset the matching allocation
+   belongs to, then re-reading that location each frame. Validate it against
+   `NorthlightX64World` (`src/world/world_context_x64.h`), which reads the
+   camera pose from client memory and works for this exe.
+2. **Finish contact AO.** Free resources when framebuffers or images are
+   destroyed. Add fog-colour preservation (the fog colour is in the pixel rows)
+   and the water mask.
+3. **Port more effects.** Port them one at a time from the source-linked Vulkan
+   effects (`VulkanEffects.cpp` and the files around it in the wowdecomp patch
+   on `feat/native-vulkan`) or from `shaders/*.hlsl`. Good candidates need only
+   depth, colour and the projection: horizon haze, bloom-free composite parts
+   and fog.
+4. **Classify draws.** Use the shader labels and per-draw flags to tell
+   terrain, WMO, M2, liquid and particles apart. Liquid and particles are
+   needed for the water and effect-coverage masks.
+5. **Solve the data gaps.** Read terrain indirect records back from the GPU,
+   and find the static (WMO) vertex-register base.
+6. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
+   settings (the proxy's ImGui panel in a present hook), add a player launcher
+   or `version.dll` loader stub, and add tests and a package. See options A1
+   and A2 in the investigation.
+
+Before committing changes, run `python scripts/run_tests.py --suite source --strict`
+as `AGENTS.md` requires. The layer has no dedicated tests yet. In-game
+verification goes through `shot.request` and the log.

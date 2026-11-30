@@ -1,5 +1,9 @@
 # Injecting Northlight into stock WowClient64.exe -vulkan, 29 November 2026
 
+This is the dated record of the investigation. For the current state, build and
+test instructions, code map and next steps, see
+[the Vulkan layer guide](x64-vulkan-layer.md).
+
 ## Goal
 
 Run Northlight in an unmodified, distributed `WowClient64.exe` started with
@@ -342,3 +346,33 @@ when depth is linearised.
    (the memory reader shared with x64 D3D9) or from the per-draw register rows.
 3. Find the static (WMO) vertex-register base, and read the terrain
    indirect records back from the GPU.
+
+### Fourth iteration: contact AO (30 November 2026)
+
+Mode 3 (`launch_vulkan_layer_spike.ps1 -ContactAO`) runs Northlight's default contact AO after the world
+pass. `contact_ao*.frag` port `AOImpl` (8 taps, no colour bounce), `aoBlur` and `Composite`'s 5-tap upsample
+from `shaders/effects.hlsl`. Raw AO and the filter render at half resolution into two `R16_SFLOAT` targets. A
+full-resolution pass then multiplies the world colour (blend `dst * src`). The water mask, the effect-coverage
+mask, fog-colour preservation and colour bounce are left out.
+
+**Projection.** A capture with `NORTHLIGHT_VKLAYER_SCAN_PROJECTION=1` found the camera projection in a mapped
+allocation, row-major D3D style: `x 1.10397, y 1.96261, z 1.00008 / -0.200016`. That gives **near 0.2,
+far 2500**, and at 16:9 a vertical field of view of 54.0 degrees (92.2 degrees diagonal). These are the layer's
+defaults. The matrix is not yet read live: its location changes from run to run, and the scan is too slow to
+run every frame (an unbounded first version read past `VK_WHOLE_SIZE` mappings and crashed the client).
+
+**Live tuning and snapshots.** `ao.ini` beside the DLL (`near far fov depthmax radius strength debug`) is re-read
+about twice a second. `debug` selects a view: 1 AO, 2 depth and sky, 3 normals, 4 filtered AO, 5 raw AO.
+Creating `shot.request` writes the world target after the AO pass to `shot.bmp`. Desktop screen capture of the
+client returned stale frames.
+
+**Result.** Depth, normals and the sky mask are correct. With the real projection, the AO darkens creases,
+step edges and the ground under characters and props. As in the D3D9 path, at 2 yards and normal strength
+(0.6) the effect is subtle. An earlier all-white result came from the debug view of a too-large reconstructed
+scale. The guessed far plane of 1000 compounded it.
+
+**Next steps**
+
+1. Read the projection live, either from the per-frame block that holds it or by watching the allocation once it is found.
+2. Add the fog-colour preservation and the water mask.
+3. Free the AO targets when the world framebuffer is recreated (they currently leak on resize).

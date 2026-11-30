@@ -10,7 +10,13 @@ param(
     [uint64]$CaptureAt = 0,          # capture at this present number (0: only on request)
     [switch]$LoaderDebug,            # write the Vulkan loader's layer log to <out>\vklayer\loader.log
     [switch]$Marker,                 # draw a magenta square into the world target after the world pass
-    [switch]$DepthView               # draw the world depth into a quarter-size inset after the world pass
+    [switch]$DepthView,              # draw the world depth into a quarter-size inset after the world pass
+    [switch]$ContactAO,              # Northlight contact AO after the world pass
+    [switch]$AoDebug,                # show the AO term alone instead of multiplying the scene
+    [double]$AoRadius = 0,           # yards (0: 2)
+    [double]$AoStrength = -1,        # percent (-1: 100)
+    [double]$Fov = 0,                # diagonal field of view in degrees (0: 92.2, from the captured projection)
+    [double]$Near = 0                # near plane in yards (0: 0.2)
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -28,7 +34,15 @@ $env:VK_LOADER_LAYERS_ENABLE = 'VK_LAYER_NORTHLIGHT_spike'   # loader 1.3.234+
 $env:VK_INSTANCE_LAYERS = 'VK_LAYER_NORTHLIGHT_spike'        # older loaders
 if ($CaptureAt) { $env:NORTHLIGHT_VKLAYER_CAPTURE_AT = "$CaptureAt" } else { Remove-Item Env:NORTHLIGHT_VKLAYER_CAPTURE_AT -ErrorAction SilentlyContinue }
 if ($Shaders) { $env:GX_VULKAN_SHADERS = $Shaders }
-$env:NORTHLIGHT_VKLAYER_MARKER = if ($DepthView) { '2' } elseif ($Marker) { '1' } else { '0' }
+$env:NORTHLIGHT_VKLAYER_MARKER = if ($ContactAO) { '3' } elseif ($DepthView) { '2' } elseif ($Marker) { '1' } else { '0' }
+$aoEnv = @{ NORTHLIGHT_VKLAYER_AO_DEBUG = $(if ($AoDebug) { '1' } else { $null });
+            NORTHLIGHT_VKLAYER_AO_RADIUS = $(if ($AoRadius -gt 0) { "$AoRadius" } else { $null });
+            NORTHLIGHT_VKLAYER_AO_STRENGTH = $(if ($AoStrength -ge 0) { "$AoStrength" } else { $null });
+            NORTHLIGHT_VKLAYER_FOV = $(if ($Fov -gt 0) { "$Fov" } else { $null });
+            NORTHLIGHT_VKLAYER_NEAR = $(if ($Near -gt 0) { "$Near" } else { $null }) }
+foreach ($name in $aoEnv.Keys) {
+    if ($null -ne $aoEnv[$name]) { Set-Item "Env:$name" $aoEnv[$name] } else { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+}
 
 $start = @{ FilePath = $exe; ArgumentList = '-vulkan'; WorkingDirectory = $Client; PassThru = $true }
 if ($LoaderDebug) {
