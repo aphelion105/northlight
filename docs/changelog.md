@@ -54,6 +54,8 @@ version 0.4.1 in its startup log.
   material, and ship inputs from code signatures again. Transports, including
   server-moved ships such as the Valgarde ferry, appear in Tideglass reflections.
   [x64 transport reflections](x64-transport-reflections-20261129.md)
+- Tideglass reflects nearby WMO transports on the x86 proxy and the source-linked
+  D3D9, D3D9Ex, and native Vulkan client, including server-moved ships.
 - Added a source-linked AMD64 client integration with native Vulkan rendering.
   It shares the Northlight settings panel and exposes the native HDR, regional
   atmosphere, directional shadows, and embedded Tideglass paths. The same client

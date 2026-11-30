@@ -3374,6 +3374,8 @@ public:
             inputs.camera=NorthlightTideglassX64::liquidKind(frame->liquidBank);
         inputs.cameraId=frame->liquidId;
         inputs.depth=frame->liquidDepth;
+        inputs.transportCount=frame->transportCount;
+        std::copy_n(frame->transports,frame->transportCount,inputs.transports);
         NorthlightNativeClient::Ship ships[16];
         const unsigned count=NorthlightNativeClient::copyShips(ships,unsigned(std::size(ships)));
         for(unsigned i=0;i<count;++i){

@@ -130,6 +130,26 @@ int main(){
     close.display=0;
     assert(objects(60100).reflectionObjectCount==0);
 
+    // x86 and source-linked clients share the bounded selection and scale normalization.
+    {
+        ReflectionObject nearby[kMaxReflectionObjects]{};
+        const float camera[3]={0,0,0};
+        unsigned count=0;
+        ReflectionObject ferry{99,7446,{0,2,0,0, -2,0,0,0, 0,0,2,0, 10,20,0,1}};
+        assert(SetReflectionObjectScale(ferry,2) && ferry.transform[1]==2 && ferry.transform[4]==-2);
+        assert(ferry.transform[12]==10 && ferry.transform[13]==20);
+        for(unsigned i=0;i<kMaxReflectionObjects;++i){
+            ReflectionObject other{i+1,7087,{1,0,0,0, 0,1,0,0, 0,0,1,0, float(100+i),0,0,1}};
+            KeepNearestReflectionObject(nearby,count,camera,other);
+        }
+        assert(count==kMaxReflectionObjects);
+        auto outside=ferry;outside.transform[12]=kReflectionObjectRange+1;
+        KeepNearestReflectionObject(nearby,count,camera,outside);
+        assert(nearby[count-1].display==7087);
+        KeepNearestReflectionObject(nearby,count,camera,ferry);
+        assert(count==kMaxReflectionObjects && nearby[count-1].identity==ferry.identity);
+    }
+
     // The core's live display slots follow the displays nearest the camera.
     {
         ReflectionObject live[6]{};

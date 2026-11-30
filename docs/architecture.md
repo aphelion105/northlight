@@ -47,6 +47,11 @@ service as the proxy. The Vulkan backend uploads the font atlas and records
 the panel's indexed draw lists before Present. The screen paint handler applies
 changes before drawing the login screen or the world. Embedded Tideglass uses
 the same water settings files and Save transaction as the proxy installation.
+The x86 host captures nearby transport poses from the verified 3.3.5a object
+manager. The source-linked client reads transport poses from the engine on the
+world thread. Vulkan prepares the nearest WMO displays from the client
+archives on workers, uploads them on the device owner, and draws their current
+poses into the same mirror colour and depth as static scenery.
 The unit-name mask preview uses the protected text draw's stencil coverage
 and blends magenta over the marked pixels after the world effects.
 The Vulkan performance page uses the selected graphics adapter and the same

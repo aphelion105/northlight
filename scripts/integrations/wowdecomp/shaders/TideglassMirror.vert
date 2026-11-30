@@ -31,6 +31,13 @@ void main()
     vec4 attributes = compact ? texelFetch(farAttributes, at, 0) :
                                texelFetch(mesh, at + ivec2(1, 0), 0);
     vec2 plane = u.c[97].y > 0.5 ? vec2(u.c[97].x, 1.0) : texelFetch(planeImage, ivec2(0), 0).rg;
+    vec3 normal = octDecode(compact ? attributes.zw * 2.0 - 1.0 : attributes.zw);
+    bool liveTransport = u.c[103].w > 0.5;
+    if (liveTransport) {
+        mat3 world = mat3(u.c[101].xyz, u.c[102].xyz, u.c[103].xyz);
+        vertex.xyz = world * vertex.xyz;
+        normal = normalize(world * normal);
+    }
     vec3 position = vertex.xyz + u.c[96].xyz;
     float mirrorZ = plane.x - u.c[7].z;
     planeDistance = (position.z - mirrorZ) * (u.c[97].z > 0.5 ? -1.0 : 1.0);
@@ -40,7 +47,6 @@ void main()
     vec2 ndcTimesZ = view.xy * u.c[2].xy + view.z * u.c[2].zw;
     gl_Position = plane.y > 0.5 ? vec4(ndcTimesZ.x, -ndcTimesZ.y, view.z * u.c[3].x + u.c[3].y, view.z) :
                                   vec4(2.0, 2.0, 2.0, 1.0);
-    vec3 normal = octDecode(compact ? attributes.zw * 2.0 - 1.0 : attributes.zw);
     lightingDepth = vec2(max(dot(normal, u.c[11].xyz), 0.0), view.z);
     uv = compact ? u.c[100].xy + attributes.xy * u.c[100].zw : attributes.xy;
     material = int(indices.w);

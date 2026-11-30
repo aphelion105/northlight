@@ -53,6 +53,10 @@ struct Inputs {
     std::array<Ship,16> ships{};
     std::array<Material,256> materials{};
     unsigned shipCount=0,materialCount=0;
+#ifdef NORTHLIGHT_NATIVE_GX
+    unsigned transportCount=0;
+    ReflectionObject transports[kMaxReflectionObjects]{};
+#endif
     // Layout groups found (1 liquid, 2 materials, 4 ships, 8 poses, 32 type 11 transports, 64 object manager)
     // and the transports the last object table walk kept.
     unsigned layout=0,knownTransports=0;
@@ -154,6 +158,15 @@ public:
     void sample(const Inputs& inputs,unsigned now,WaterHostWorldFrame& frame){
         frame.reflectionObjectCount=0;
         stats={};
+#ifdef NORTHLIGHT_NATIVE_GX
+        for(unsigned i=0;i<inputs.transportCount;++i){
+            const auto& pose=inputs.transports[i];
+            auto& object=frame.reflectionObjects[frame.reflectionObjectCount++];
+            object.identity=pose.identity;
+            object.display=pose.display;
+            std::copy_n(pose.transform,16,object.transform);
+        }
+#endif
         for(auto& route:routes)if(route.guid&&now-route.seen>4000)route={};
         for(unsigned i=0;i<inputs.shipCount;++i){
             const auto& ship=inputs.ships[i];

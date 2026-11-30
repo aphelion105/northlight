@@ -158,7 +158,7 @@
     "src/client/client_camera.h": "409b46f33291ebcd8df7fdb5d57fa2e9ee12a5448a7f15f3356f7e6f5758e4c9",
     "src/client/client_image.h": "d65be0002d38c674e7f69a4cd7dee291c79105e37c14bd3be4970f3e9cdd0318",
     "src/client/client_unit_size.h": "f4c95ffddb9c1ff8a647cfa49f06e1c5c9374b7425b5981453ed5f6012b03557",
-    "src/client/engine.cpp": "418ef7d13cda85ad5ee6b8c75397f6b0f447033272b8657f9b4efebb0c8a0db3",
+    "src/client/engine.cpp": "ad4eefb635b81545e374573165e0f90967af9b4646014cb354138b98b3c92a62",
     "src/client/engine.h": "1944b004b615a9c4c828e0361c2cea8fcbfc242b09fdf85634704c2e063a391f",
     "src/client/ground.cpp": "826201a1e673b7608de8ea9386f653bd37f30d23759dfe7f906a48a60b96e7f6",
     "src/client/ground.h": "fd28a655a76c725d87f752682be530ff3cae2ef7c61e948768bb0892b3507ff0",
@@ -177,7 +177,7 @@
     "src/frame/frame_lifetime.h": "73ee446f1fbf78e4487d48c08b8e65284b53a71c492cf36168bf7b06f68b8aa2",
     "src/frame/frame_snapshot.h": "60205115d3a9152bca33c67dde5f648ae7bd3fead29f3679de10de18bfd6c676",
     "src/frame/liquid_draw_coverage.h": "0cd6f7523071f4e34f60d434c5232e7bb393663724a184b032a4c06fc71221c4",
-    "src/frame/reflection_object.h": "b74e71c81fc79b4384458fcb476a8b95dad0b838eba7fce55270c22f6068220f",
+    "src/frame/reflection_object.h": "62af5606e6ae82fdfe5196d0fa485d23a385defe47db1c8ec748452df2d8f02f",
     "src/frame/surface_environment.h": "4dbc9dd7e3113f161d6511cc61fd07d7521d34a2c806e918eef5611851140192",
     "src/frame_values.h": "6778eddd230d8a562ae8afa36e2764a5e7b90cd2af65f91fdcdf1c15b78c997e",
     "src/host_api.cpp": "10fa15fa5859e3087805c00026619a8f42f669447d266b47594d6a17a4707b8e",
@@ -279,7 +279,8 @@
     "Expire optional scenery-pose requests independently of present profiling.",
     "Keep indoor WMO groups with a wide outdoor portal, such as cave interiors, in distant reflections.",
     "Accept optional transport reflection objects through copy_frame for AMD64 hosts.",
-    "Give live reflection asset slots to the displays nearest the camera."
+    "Give live reflection asset slots to the displays nearest the camera.",
+    "Capture nearby server-moved transports in the 32-bit supported client."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {
