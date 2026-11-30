@@ -223,7 +223,10 @@ def main():
         assert sun[3][0]>0 and moon[3][0]<=sun[3][0]
         if height==0: assert moon[3]==(0.,0.,0.)
     frame_constants = fp.src('world_frame_constants.inl').read_text()
-    assert 'c[33][0]=float(w);c[33][1]=float(h);c[33][2]=float(w/2);c[33][3]=float(h/2)' in frame_constants
+    # effect_registers.cpp checks the actual full- and half-resolution values.
+    camera = frame_constants.split('void setScreenCamera(', 1)[1].split('\n    }', 1)[0]
+    assert 'NorthlightEffectRegisters::cameraRows({w,h,' in camera and 'context.inverseView,c)' in camera
+    assert 'TargetSize = 33;' in fp.src('effect_registers.h').read_text()
     bank='d->SetPixelShaderConstantF(0,rows[0],68)'
     assert fp.src('world_screen_lighting.h').read_text().count(bank)==1
     assert frame_constants.index('c[30][0]=waterReady?1.f:0.f;') < frame_constants.index('screenLighting.bindFrameBank(d,c,shadowTuning,textures);')
