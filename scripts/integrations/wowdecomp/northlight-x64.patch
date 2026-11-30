@@ -21005,10 +21005,10 @@ index 0000000..2c74e6c
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp b/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp
 new file mode 100644
-index 0000000..4d1b9aa
+index 0000000..8198548
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp
-@@ -0,0 +1,1349 @@
+@@ -0,0 +1,1350 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanMirror.h"
 +
@@ -21292,6 +21292,7 @@ index 0000000..4d1b9aa
 +        }
 +    }
 +    if (cache.empty()) return out;
++    const auto origin = out.region.origin();
 +    const bool isFar = out.region.distant;
 +    out.bounds = SectorBounds(out.region, sector);
 +    // Retain triangles crossing a sector edge. The raster pass clips their

@@ -87,7 +87,7 @@ int main(){
     {auto c=client();c.u32(0xd9a,0x71358);assert(!c.resolve().objects);}
     {auto c=client();c.rel(0xd80,2,6,0x105008);assert(!c.resolve().objects);}
     {auto c=client();c.rel(0xdab,1,5,Code::Rva+0x1008);assert(!c.resolve().objects);}
-    {auto c=client();c.bytes[0x100e+2]=0x48;assert(!c.resolve().objects);}
+    {auto c=client();c.bytes[0x100e + 2]=0x48;assert(!c.resolve().objects);}
     {auto c=client();c.rel(0x101c,1,5,Code::Rva+0x900);assert(!c.resolve().objects);}
     {auto c=client();c.rel(0x1027,1,5,Code::Rva+0x980);assert(!c.resolve().objects);}
     {auto c=client();c.put(0xe00,S::objectTable);assert(!c.resolve().objects);}
