@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build the Vulkan injection spike layer (src/vklayer) into <out>/vklayer.
+"""Build the Northlight Vulkan layer (src/vklayer) into <out>/vklayer.
 
 Compiles src/vklayer/*.vert and *.frag to SPIR-V headers, then writes VkLayer_northlight.dll and its
 loader manifest VkLayer_northlight.json. Load it into the stock client with
-scripts/launch_vulkan_layer_spike.ps1.
+scripts/launch_vulkan_layer.ps1 (development), or package it for players with scripts/package_vulkan_layer.py.
 Vulkan headers: --vulkan-headers, VULKAN_SDK, or tools/Vulkan-Headers-*/ (KhronosGroup/Vulkan-Headers).
 glslang: --glslang, VULKAN_SDK, or tools/glslang-*/bin (KhronosGroup/glslang release).
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths  # noqa: E402
 
-LAYER = 'VK_LAYER_NORTHLIGHT_spike'
+LAYER = 'VK_LAYER_NORTHLIGHT'
 SOURCE = northlight_paths.SRC / 'vklayer' / 'vk_layer_northlight.cpp'
 
 
@@ -81,7 +81,7 @@ def main():
             'library_path': '.\\' + dll.name,
             'api_version': '1.4.0',
             'implementation_version': '1',
-            'description': 'Northlight injection spike: pass-through logging layer',
+            'description': 'Northlight effects for the stock WowClient64.exe -vulkan',
         },
     }
     (out / 'VkLayer_northlight.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')

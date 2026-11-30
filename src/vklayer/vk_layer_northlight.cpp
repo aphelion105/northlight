@@ -1,7 +1,7 @@
-// Northlight Vulkan layer (spike) for the stock WowClient64.exe -vulkan.
+// Northlight Vulkan layer (VK_LAYER_NORTHLIGHT) for the stock WowClient64.exe -vulkan.
 // It logs device/swapchain/shader/pipeline/render-pass creation and, on request, the command stream of
 // one frame with each draw's per-draw record. NORTHLIGHT_VKLAYER_MARKER selects a pass injected after the
-// world render pass: 1 marker square, 2 depth inset, 3 contact AO. Every draw is classified (terrain, WMO,
+// world render pass: 0 none, 1 marker square, 2 depth inset, 3 contact AO (the default). Every draw is classified (terrain, WMO,
 // M2, liquid, particles, ...) from its pipeline's shader names; see the draw classes section.
 // Start with docs/x64-vulkan-layer.md (build, test loop, code map, frame facts, next steps).
 //
@@ -641,8 +641,8 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
 // With NORTHLIGHT_VKLAYER_MARKER=1 the layer draws a magenta square into the world target right after
 // the world render pass (the primary pass that executes the worker threads' secondaries), before bloom
 // and the UI. It proves where an injected Northlight pass would run, and how ReShade and HSF see it.
-bool markerEnabled=false;
-int markerMode=0;   // 1: magenta square, 2: world depth inset, 3: contact AO
+bool markerEnabled=true;
+int markerMode=3;   // 0: none, 1: magenta square, 2: world depth inset, 3: contact AO (default)
 std::atomic<unsigned long long> markers{0};
 struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;VkRect2D area{};unsigned executes=0;
                 std::vector<VkCommandBuffer> secondaries;};
@@ -1382,7 +1382,7 @@ void readAoFile(){
     if(!f)return;
     auto& s=aoSettings;char line[256];
     while(fgets(line,sizeof line,f))
-        if(!nlvk::applyAoLine(s,line)&&line[strspn(line," \t\r\n")])logf("ao.ini: ignored line: %s",line);
+        if(line[strspn(line," \t")]!='#'&&!nlvk::applyAoLine(s,line)&&line[strspn(line," \t\r\n")])logf("ao.ini: ignored line: %s",line);
     fclose(f);
     hiddenClasses.store(s.hideClasses);
     logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f debug=%d live=%d masks=%d fog=%d hide=%s",
@@ -2414,6 +2414,6 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
     readAoSettings();
     wchar_t exe[MAX_PATH*2]={};
     GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
-    logf("LAYER VK_LAYER_NORTHLIGHT_spike loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,v->loaderLayerInterfaceVersion,captureAt,int(markerEnabled));
+    logf("LAYER VK_LAYER_NORTHLIGHT loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,v->loaderLayerInterfaceVersion,captureAt,markerMode);
     return VK_SUCCESS;
 }

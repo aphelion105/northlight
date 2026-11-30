@@ -12,7 +12,7 @@ Do not confuse it with the other x64 Vulkan work:
 
 | Route | What it is | Where |
 | --- | --- | --- |
-| **Vulkan layer (this document)** | A DLL loaded into the stock client by the Vulkan loader. Nothing in the exe or its folder changes. | `src/vklayer/`, branch `feat/vulkan-layer-spike` |
+| **Vulkan layer (this document)** | A DLL loaded into the stock client by the Vulkan loader. The exe is not changed; players add a `version.dll` loader stub and a `northlight` folder beside it. | `src/vklayer/`, branch `feat/vulkan-layer-spike` |
 | Source-linked Native Vulkan | Northlight compiled into our own client build, `WowClientNorthlight64.exe`, through a patch to wowdecomp | `scripts/integrations/wowdecomp/`, `docs/native-vulkan.md` on branch `feat/native-vulkan` |
 | x64 D3D9 proxy | The D3D9 renderer DLL used by the x64 client's D3D9 mode | `src/proxy/`, `docs/development.md` |
 
@@ -49,13 +49,19 @@ Working:
 - **Freeing.** The AO targets, framebuffers and sets, and the mode 2
   objects, are freed when the client destroys the views they were built
   over.
+- **Player install.** The layer is `VK_LAYER_NORTHLIGHT` and runs contact
+  AO by default. A `version.dll` loader stub enables it when the client is
+  started in any way, with no launcher (see "Player package" below). It
+  passes the loader test and the GPU test. In game, installed with
+  `--install` and the client started normally, the layer loaded through the
+  stub, read the fog and ran contact AO from the first world frame.
 
 Not done:
 
 - Contact AO has no colour bounce, by design. Bounce light belongs to
   dedicated GI code, not yet written (next step 4), not to AO or fog.
-- No other Northlight effect is ported. There is no settings panel, and no
-  packaging or launcher for players.
+- No other Northlight effect is ported. There is no in-game settings panel;
+  players edit `northlight\ao.ini`.
 - Terrain draws are indirect, so their per-draw records are not decoded.
 - Static (WMO) draws' vertex-register base is unknown.
 
@@ -110,6 +116,11 @@ before you relaunch the client.
   - Mode 3 darkens a ring round the box: 239 at the default strength and
     223 at 200%, on an RTX 3080. It leaves flat surfaces and the sky white,
     stays grey, and does nothing at strength 0.
+  - Through the `version.dll` stub: the exe is copied beside the stub and a
+    `northlight` folder with the layer, and run with no `VK_` or
+    `NORTHLIGHT_` settings. The layer loads, defaults to mode 3 and gives
+    the same ring as the run above. The test exe imports `VERSION.dll`, as
+    the client does.
   - With `vklayer_quad.vert`/`.frag` and `vklayer_liquid.frag` compiled
     and a manifest naming the liquid shader `psLiquidWater`, two secondaries
     draw a white quad each: a fixed-function one on the left and a liquid
@@ -120,13 +131,22 @@ before you relaunch the client.
   Mode 3 uses the fallback projection, because the test has no per-draw
   data. Only the game tests the live projection read.
 
+- `test_vklayer_loader.py` builds the stub and `tests/version_stub_check.cpp`,
+  which imports `VERSION.dll` and compares the stub's answers with the system
+  DLL's. It checks that the stub exports every system export, sets the loader
+  settings only when `northlight\VkLayer_northlight.json` is beside it, extends
+  existing settings without repeating them, and does nothing with
+  `NORTHLIGHT_DISABLE=1`. It also installs into and removes from a stand-in
+  client folder: a foreign `version.dll` is never replaced or removed, and an
+  update keeps the player's `ao.ini`.
+
 Move new pure logic into `vklayer_logic.h` and test it there. Check a new
 injected pass in `vklayer_gpu.cpp`'s scene.
 
 ## Run
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer_spike.ps1 -ContactAO
+powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -ContactAO
 ```
 
 The launcher sets `VK_ADD_LAYER_PATH`, `VK_LOADER_LAYERS_ENABLE` and
@@ -137,7 +157,7 @@ comes from `[paths] client` in `northlight.local.ini`; on this machine it is
 
 | Switch | Effect |
 | --- | --- |
-| *(none)* | Pass-through logging only |
+| *(none)* | Pass-through logging only (the launcher sets mode 0; without it the layer defaults to mode 3) |
 | `-Marker` | Mode 1: a magenta 160×160 square after the world pass |
 | `-DepthView` | Mode 2: the world depth in a quarter-size inset |
 | `-ContactAO` | Mode 3: contact AO |
@@ -160,6 +180,49 @@ apply only until the first live read succeeds, or when the live read is off.
 `WowClient64.exe+0x2745` with or without the layer, so it was rolled back.
 Check the exe hash before you blame the layer for a start-up crash.
 
+The launcher sets `NORTHLIGHT_DISABLE=1`, so an installed `version.dll` stub
+stays out and only the build in `out/vklayer` loads.
+
+## Player package
+
+```powershell
+python scripts/package_vulkan_layer.py
+python scripts/package_vulkan_layer.py --install
+python scripts/package_vulkan_layer.py --uninstall
+```
+
+The first command builds `out/vklayer-package` and `out/vklayer-package.zip`.
+`--install [DIR]` also copies it into the client folder (default: `[paths]
+client`), and `--uninstall [DIR]` removes it. The package holds:
+
+| File | Role |
+| --- | --- |
+| `version.dll` | Loader stub, `src/vklayer/version_stub.cpp` |
+| `northlight/VkLayer_northlight.dll`, `.json` | The layer and its loader manifest |
+| `northlight/ao.ini` | Settings with comments; the layer re-reads it while the game runs |
+
+The client imports `VERSION.dll` statically, and `version.dll` is not a
+KnownDLL, so the copy in the client folder loads before the client's code
+runs. In `DllMain` the stub appends `<its folder>\northlight` to
+`VK_ADD_LAYER_PATH` and `VK_LAYER_NORTHLIGHT` to `VK_LOADER_LAYERS_ENABLE` and
+`VK_INSTANCE_LAYERS`. The client loads `vulkan-1.dll` later, so the loader sees
+them. The stub hooks nothing, and does nothing when the layer's manifest is
+missing or `NORTHLIGHT_DISABLE=1` is set.
+
+Each of the 17 system `version.dll` exports is an assembly trampoline. The
+first call loads the system DLL by its full path (not in `DllMain`, which runs
+under the loader lock), and every call jumps to the real function, so any
+signature passes through. `NorthlightLoaderVersion` marks the stub: install
+and uninstall refuse to replace or remove a `version.dll` without it. Install
+keeps an existing `northlight\ao.ini`; uninstall keeps it too, along with the
+`northlight` folder.
+
+Without `NORTHLIGHT_VKLAYER_MARKER` the layer runs contact AO (mode 3). Players
+change it through `ao.ini`; turning it off means `strength = 0`, removing
+`version.dll`, or `NORTHLIGHT_DISABLE=1`.
+
+Child processes inherit the environment the stub sets. That is harmless unless
+a child creates a Vulkan device whose pass has four or more secondaries.
 ## Test loop without the user
 
 Logging in needs the user. After a rebuild, relaunch the client and ask the
@@ -169,7 +232,7 @@ files beside the DLL, in `out/vklayer/`:
 | File | Effect |
 | --- | --- |
 | `northlight-vklayer.log` | The layer's log, rewritten at each start |
-| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `fog` (0 turns fog preservation off), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; ignored lines are logged |
+| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `fog` (0 turns fog preservation off), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log (Ctrl+Shift+F9 in game does the same) |
 
@@ -213,6 +276,8 @@ converts it is about 15 lines of PowerShell.
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
 | submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
 | proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
+
+`src/vklayer/version_stub.cpp` is the loader stub (see "Player package").
 
 Shaders:
 
@@ -570,10 +635,10 @@ In rough priority order:
    the camera pose from client memory and works for this exe. Also read
    terrain indirect records back from the GPU, and find the static (WMO)
    vertex-register base.
-3. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
-   settings (the proxy's ImGui panel in a present hook), add a player launcher
-   or `version.dll` loader stub, and add tests and a package. See options A1
-   and A2 in the investigation.
+3. **Finish productising.** The rename, the `version.dll` loader stub (option
+   A2 in the investigation), its tests and the package are done. Left: an
+   in-game settings panel (the proxy's ImGui panel in a present hook) in
+   place of editing `ao.ini`, and a quieter log for players.
 4. **Write GI.** Colour bounce comes from dedicated GI code, written later.
    Contact AO stays occlusion only, and fog stays fog.
 

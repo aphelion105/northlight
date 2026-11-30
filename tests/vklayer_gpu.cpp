@@ -1,5 +1,5 @@
 // Drives the Northlight Vulkan layer (src/vklayer) without the game: creates an instance and device
-// through the system loader with VK_LAYER_NORTHLIGHT_spike enabled, records a pass shaped like the stock
+// through the system loader with VK_LAYER_NORTHLIGHT enabled (by VK_LOADER_LAYERS_ENABLE or the version.dll stub), records a pass shaped like the stock
 // client's world pass (B8G8R8A8 colour ending in SHADER_READ_ONLY, D32S8 depth ending in
 // DEPTH_STENCIL_ATTACHMENT, five secondaries), submits it and writes the colour target to a file.
 // Built and checked by tests/test_vklayer_gpu.py, which sets the loader and layer environment.
@@ -49,6 +49,8 @@ uint32_t memoryType(uint32_t bits,VkMemoryPropertyFlags want){
 int main(int argc,char** argv){
     if(argc!=2&&argc!=3)FAIL("usage: vklayer-gpu <out.bgra> [<shader dir>]");
     const bool quads=argc==3;
+    DWORD versionHandle=0;   // imports VERSION.dll like WowClient64.exe, so the loader stub can be tested beside it
+    if(!GetFileVersionInfoSizeW(L"kernel32.dll",&versionHandle))FAIL("GetFileVersionInfoSizeW failed");
     HMODULE loader=LoadLibraryW(L"vulkan-1.dll");
     if(!loader){std::fprintf(stderr,"vulkan-1.dll not found\n");return 2;}
     gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(loader,"vkGetInstanceProcAddr"));
@@ -56,9 +58,8 @@ int main(int argc,char** argv){
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName="northlight-vklayer-test";app.apiVersion=VK_API_VERSION_1_2;
-    const char* layers[]={"VK_LAYER_NORTHLIGHT_spike"};
-    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-    ici.pApplicationInfo=&app;ici.enabledLayerCount=1;ici.ppEnabledLayerNames=layers;
+    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};   // the layer is enabled by the environment
+    ici.pApplicationInfo=&app;
     VkInstance instance;
     VKCHECK(vkCreateInstance(&ici,nullptr,&instance));
 #define LOAD_INSTANCE(fn) vk##fn=reinterpret_cast<PFN_vk##fn>(gipa(instance,"vk" #fn));if(!vk##fn)FAIL("missing vk" #fn);

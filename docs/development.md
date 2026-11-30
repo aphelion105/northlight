@@ -293,7 +293,7 @@ runs a port of contact AO. Build and start it with:
 
 ```powershell
 python scripts/build_vulkan_layer.py
-powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer_spike.ps1 -ContactAO
+powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -ContactAO
 ```
 
 [The Vulkan layer guide](x64-vulkan-layer.md) covers the current state, the

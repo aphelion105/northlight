@@ -1,6 +1,7 @@
-# Start the stock WowClient64.exe -vulkan with the Northlight spike layer (scripts/build_vulkan_layer.py).
-#   powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer_spike.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer_spike.ps1 -CaptureAt 600 -LoaderDebug
+# Start the stock WowClient64.exe -vulkan with the Northlight layer from <out>\vklayer (scripts/build_vulkan_layer.py),
+# for development. Players use the version.dll loader stub instead: scripts/package_vulkan_layer.py.
+#   powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -CaptureAt 600 -LoaderDebug
 # Nothing in the client folder is changed: the layer is enabled for this process only, through the
 # Vulkan loader's environment variables. The log is <out>\vklayer\northlight-vklayer.log.
 # Capture one frame in game with Ctrl+Shift+F9, or create <out>\vklayer\capture.request.
@@ -31,8 +32,9 @@ if (-not (Test-Path -LiteralPath (Join-Path $layerDir 'VkLayer_northlight.json')
 }
 
 $env:VK_ADD_LAYER_PATH = $layerDir
-$env:VK_LOADER_LAYERS_ENABLE = 'VK_LAYER_NORTHLIGHT_spike'   # loader 1.3.234+
-$env:VK_INSTANCE_LAYERS = 'VK_LAYER_NORTHLIGHT_spike'        # older loaders
+$env:VK_LOADER_LAYERS_ENABLE = 'VK_LAYER_NORTHLIGHT'   # loader 1.3.234+
+$env:VK_INSTANCE_LAYERS = 'VK_LAYER_NORTHLIGHT'        # older loaders
+$env:NORTHLIGHT_DISABLE = '1'   # an installed version.dll stub stays out, so only this build of the layer loads
 if ($CaptureAt) { $env:NORTHLIGHT_VKLAYER_CAPTURE_AT = "$CaptureAt" } else { Remove-Item Env:NORTHLIGHT_VKLAYER_CAPTURE_AT -ErrorAction SilentlyContinue }
 if ($Shaders) { $env:GX_VULKAN_SHADERS = $Shaders }
 $env:NORTHLIGHT_VKLAYER_MARKER = if ($ContactAO) { '3' } elseif ($DepthView) { '2' } elseif ($Marker) { '1' } else { '0' }
@@ -53,5 +55,5 @@ if ($LoaderDebug) {
     $start.RedirectStandardOutput = Join-Path $layerDir 'loader-stdout.log'
 }
 $process = Start-Process @start
-Write-Host "Started WowClient64.exe -vulkan (pid $($process.Id)) with VK_LAYER_NORTHLIGHT_spike."
+Write-Host "Started WowClient64.exe -vulkan (pid $($process.Id)) with VK_LAYER_NORTHLIGHT."
 Write-Host "Log: $(Join-Path $layerDir 'northlight-vklayer.log')"

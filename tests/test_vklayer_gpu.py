@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-exe,zig,vulkan
 """The Vulkan layer on a real device, without the game: loader handshake, world-pass detection, the
-injected passes (off, marker, contact AO) and the water and effect masks on a synthetic world pass.
+injected passes (off, marker, contact AO), the water and effect masks on a synthetic world pass, and the\nversion.dll loader stub enabling the layer with no loader settings in the environment.
 See tests/vklayer_gpu.cpp."""
 from pathlib import Path
 import os
@@ -22,7 +22,7 @@ layer_dir = out / 'layer'
 subprocess.run([sys.executable, str(fp.REPO / 'scripts' / 'build_vulkan_layer.py'), '--out', str(layer_dir)], check=True)
 exe = out / 'vklayer-gpu.exe'
 subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Werror',
-                '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe)],
+                '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe), '-lversion'],
                env=fp.zig_env(), check=True)
 
 # The mask quads' shaders, and a manifest that names the liquid pixel shader like the client's psLiquid.
@@ -41,7 +41,7 @@ def run(mode, quads=False, **settings):
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith('NORTHLIGHT_VKLAYER_') and k not in ('VK_INSTANCE_LAYERS', 'VK_LOADER_LAYERS_ENABLE')}
-    env.update(VK_ADD_LAYER_PATH=str(layer_dir),
+    env.update(VK_ADD_LAYER_PATH=str(layer_dir), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
                NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
@@ -60,7 +60,7 @@ WHITE, MAGENTA = (255, 255, 255, 255), (255, 0, 255, 255)
 
 # Off: the layer loads and passes everything through.
 pixels, log = run(0)
-assert 'LAYER VK_LAYER_NORTHLIGHT_spike loaded into' in log and 'vklayer-gpu.exe' in log, log[:400]
+assert 'LAYER VK_LAYER_NORTHLIGHT loaded into' in log and 'vklayer-gpu.exe' in log, log[:400]
 assert 'first injection' not in log, 'mode 0 injected a pass'
 assert all(p == WHITE for row in pixels for p in row), 'mode 0 changed the frame'
 
@@ -127,4 +127,32 @@ pixels, _ = run(3, quads=True, live_projection=0, ao_debug=6)
 assert pixels[150][40] == (0, 0, 255, 255), pixels[150][40]
 assert pixels[150][280] == (255, 0, 0, 255), pixels[150][280]
 assert pixels[10][40] == (0, 0, 0, 255) and pixels[10][280] == (0, 0, 0, 255)
+# The version.dll loader stub, as installed in the client folder: the exe beside version.dll and
+# northlight/, nothing in the environment. The layer loads and runs contact AO, its default.
+sys.path.insert(0, str(fp.REPO / 'scripts'))
+import package_vulkan_layer as package  # noqa: E402
+client = out / 'stub-client'
+if client.exists():
+    import shutil
+    shutil.rmtree(client)
+(client / 'northlight').mkdir(parents=True)
+package.build_stub(client)
+for name in package.LAYER_FILES:
+    (client / 'northlight' / name).write_bytes((layer_dir / name).read_bytes())
+(client / exe.name).write_bytes(exe.read_bytes())
+env = {k: v for k, v in os.environ.items()
+       if not k.startswith(('NORTHLIGHT_', 'VK_')) and k != 'GX_VULKAN_SHADERS'}
+env['VK_LOADER_LAYERS_DISABLE'] = '~implicit~'
+image = client / 'frame.bgra'
+result = subprocess.run([str(client / exe.name), str(image)], env=env, capture_output=True, text=True, timeout=60)
+print(f'stub: {result.stdout.strip()} {result.stderr.strip()}')
+assert result.returncode == 0, f'stub run exited {result.returncode}'
+log = (client / 'northlight' / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
+assert 'LAYER VK_LAYER_NORTHLIGHT loaded into' in log and 'marker=3' in log, log[:400]
+assert 'CONTACTAO first injection after world pass' in log, log[-600:]
+data = image.read_bytes()
+pixels = [[tuple(data[(y * W + x) * 4:(y * W + x) * 4 + 4]) for x in range(W)] for y in range(H)]
+stub_ring = min(map(luma, ring(pixels, 1, 6)))
+print(f'contact AO through the stub: next to the box {stub_ring}')
+assert stub_ring == near_box, 'the stub run differs from the environment run'
 print('vklayer gpu: all checks passed')
