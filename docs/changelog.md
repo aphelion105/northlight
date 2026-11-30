@@ -2,6 +2,16 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### x64 camera compatibility (2026-12-01)
+
+- The standalone D3D9 proxy and stock-client Vulkan layer now discover the camera
+  and view-stack fields at startup from the client's accessors. They identify
+  the active camera and graphics device by runtime type. This restores camera
+  discovery on the November 30 client and supports builds with different
+  camera-field locations. Unrecognized sky lighting no longer disables the camera.
+- To check an x64 executable offline, run
+  `python tests/test_vklayer_frame_state.py <path-to-WowClient64.exe>`.
+
 ### Validation and Vulkan layer fixes (2026-11-30)
 
 - The Vulkan layer owns effect resources per device and releases them during
