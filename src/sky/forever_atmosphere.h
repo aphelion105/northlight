@@ -129,7 +129,7 @@ inline float sigma(const Frame& f,float distance,float z,float ground){float res
 inline float fogAnisotropy(float value,bool clockSun=false){
     // The standalone clock has no measured solar glare. Keep its
     // atmospheric forward peak in range while retaining directional fog.
-    return std::clamp(value,-.99f,clockSun?.8f:.99f);
+    return std::clamp(value,-.99f,clockSun?.68f:.99f);
 }
 inline void constants(const Frame& frame,float out[38][4],float distance,float sourceWeight){
     // Live parity captures can render the same world-space noise on different Present counts.

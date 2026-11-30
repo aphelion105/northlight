@@ -23,7 +23,7 @@ struct Profile {
     float toneStrength=0;
     NorthlightTone::Timeline grade{};
     float disc[2][3]={{1,.96f,.88f},{.94f,.97f,1}};
-    float gain[2]={3.5f,1.1f};
+    float gain[2]={3.5f,1.1f},discSize[2]={1,1};
     float light[2][3]={{1,1,1},{1,1,1}};
     float mix[2]={0,0},strength[2]={1,1};
     float moonTerrainSpecular=0,sunSurfaceSpecular=0;
@@ -60,6 +60,7 @@ inline Profile blend(const Profile& a,const Profile& b,float t){
         for(unsigned c=0;c<3;++c){p.disc[s][c]=a.disc[s][c]+(b.disc[s][c]-a.disc[s][c])*t;p.light[s][c]=a.light[s][c]+(b.light[s][c]-a.light[s][c])*t;p.glow[s][c]=a.glow[s][c]+(b.glow[s][c]-a.glow[s][c])*t;}
         p.glowStrength[s]=a.glowStrength[s]+(b.glowStrength[s]-a.glowStrength[s])*t;p.glowMix[s]=a.glowMix[s]+(b.glowMix[s]-a.glowMix[s])*t;
         p.gain[s]=a.gain[s]+(b.gain[s]-a.gain[s])*t;
+        p.discSize[s]=a.discSize[s]+(b.discSize[s]-a.discSize[s])*t;
         p.mix[s]=a.mix[s]+(b.mix[s]-a.mix[s])*t;p.strength[s]=a.strength[s]+(b.strength[s]-a.strength[s])*t;
         p.fogGain[s]=a.fogGain[s]+(b.fogGain[s]-a.fogGain[s])*t;
         p.fogHeightScale[s]=a.fogHeightScale[s]+(b.fogHeightScale[s]-a.fogHeightScale[s])*t;
@@ -201,6 +202,7 @@ inline float* keyTarget(Profile& profile,const std::string& key,unsigned& count,
     auto name=key.substr(s?5:4);float* target=nullptr;count=1;minimum=0;maximum=1;
     if(name=="disc"){target=p->disc[s];count=3;}
     else if(name=="disc_gain"){target=&p->gain[s];maximum=4;}
+    else if(name=="disc_size"){target=&p->discSize[s];minimum=.25f;maximum=4;}
     else if(name=="light"){target=p->light[s];count=3;}
     else if(name=="light_mix")target=&p->mix[s];
     else if(name=="light_strength"){target=&p->strength[s];maximum=4;}
@@ -398,6 +400,12 @@ public:
         valid=true;map=nextMap;x=nx;y=ny;time=now;return value;
     }
 };
+inline void applyDiscSize(const Profile& p,const float* direct,NorthlightCelestial::Context& sky){
+    if(p.discSize[0]==1.f&&p.discSize[1]==1.f)return;
+    sky.sun.angularRadius=NorthlightForeverSky::radius(sky.sun.angularRadius,p.discSize[0]);
+    sky.moon.angularRadius=NorthlightForeverSky::radius(sky.moon.angularRadius,p.discSize[1]);
+    NorthlightCelestial::applyRendererPolicy(sky,direct);
+}
 inline void apply(const Profile& p,const float* direct,NorthlightCelestial::Context& sky){
     NorthlightCelestial::Body* bodies[]={&sky.sun,&sky.moon};float* colors[]={sky.sunColor,sky.moonColor};float* glows[]={sky.sunGlowColor,sky.moonGlowColor};
     const float weight[]={sky.sunWeight,sky.moonWeight};

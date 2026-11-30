@@ -192,9 +192,10 @@
             if(world->celestialContext(sky,inverseView,projection)){sunElevation=sky.sun.direction[2]-sky.horizonSine; /* over the camera's far edge, as the composite's haze band */
                 celestialDiscs->setWeatherGain(world->weatherEffects().discGain()*world->underwaterScale()); /* 0.3.198 (rain): the discs, glare and veil follow the weather */
                 celestialDiscs->setSkyLayers(skyLayers.texture(frame));
-                celestialDiscs->render(target,depthTex,waterMask,width,height,world->legacyFogParameters(),worldMinDepth,worldMaxDepth,nearZ,farZ,projection,inverseView,sky,celestialGlowHue(),replacesWorldSkyBackground());
+                const bool forever=NorthlightQuality::foreverCelestial(world->surfaceSettings());
+                celestialDiscs->render(target,depthTex,waterMask,width,height,world->legacyFogParameters(),worldMinDepth,worldMaxDepth,nearZ,farZ,projection,inverseView,sky,celestialGlowHue(),replacesWorldSkyBackground(),forever);
                 world->renderMoonCloudSky(target,depthTex,width,height,worldMinDepth,worldMaxDepth,hdr.active,
-                    sky.clockOnly&&sky.moonWeight>0&&!celestialDiscs->claimedClockBody(1)?celestialDiscs->clockMoonTexture():nullptr,skyLayers.texture(frame));}
+                    sky.clockOnly&&sky.moonWeight>0&&!celestialDiscs->claimedClockBody(1,forever)?celestialDiscs->clockMoonTexture():nullptr,skyLayers.texture(frame));}
         };
         if(renderCelestialSky&&!hdr.active)renderCelestial(saved.targets[0]);
         gpuProfile->mark("CelestialDiscs");

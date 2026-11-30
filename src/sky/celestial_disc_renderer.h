@@ -105,7 +105,7 @@ private:
     NorthlightCelestialDisc::Placement earlyPlacement[2];
     NorthlightCelestialDisc::SkyBand skyBand;
     bool clockSkyReady=false;
-    unsigned clockArtworkReported=0;
+    unsigned clockArtworkReported=0; // Texture identities proven on this device.
     bool glareRead=false;unsigned drawnLate=0,offscreenOwned=0,glareClaims=0;NorthlightCelestialDisc::Identities glareIdentities;
     // native body draws suppressed this and the previous frame (sun 1,
     // moon 2). The late disc owns a suppressed body (not "observed", so
@@ -178,10 +178,13 @@ private:
         return true;
     }
 public:
-    bool claimClockArtwork(int index){
+    bool canClaimClockArtwork(bool afterEffects=false)const{
+        return clockSkyReady&&!failed&&(afterEffects?renderFrame==frames:NorthlightCelestial::suppressNative(renderFrame,frames));
+    }
+    bool claimClockArtwork(int index,bool afterEffects=false){
         // The host proved the exact stock texture in the main sky band.
         // Warm up on a completed clock-only frame before replacing any draws.
-        if(index<0||index>=5||!clockSkyReady||failed||!NorthlightCelestial::suppressNative(renderFrame,frames))return false;
+        if(index<0||index>=5||(afterEffects&&index<3)||!canClaimClockArtwork(afterEffects))return false;
         if(index<2)suppressed|=1u<<index;
         if(!(clockArtworkReported&(1u<<index))){
             logf("CELESTIAL clock artwork replaced index=%d",index);clockArtworkReported|=1u<<index;
@@ -189,7 +192,9 @@ public:
         ownFrame=frames;
         return true;
     }
-    bool claimedClockBody(unsigned body)const{return clockSkyReady&&(suppressed&(1u<<body));}
+    bool claimedClockBody(unsigned body,bool forever=false)const{
+        return clockSkyReady&&((forever?clockArtworkReported:suppressed)&(1u<<body));
+    }
     // Catalog-proven sun/moon geometry in an HD skybox is artwork, not a cloud.
     bool claimSkyArtwork(){
         if(clockSkyReady||!earlyValid||failed||!NorthlightCelestial::suppressNative(renderFrame,frames)||!resources())return false;
@@ -303,7 +308,9 @@ public:
         if(skyboxTrigger){if(!NorthlightCelestial::skyboxVerified()||!skyboxFrame(currentSky))return false;}
         else if(skyboxFrame(currentSky,replaceBackground))return claimSuppress(body);
         NorthlightCelestial::resolveRendererSky(currentSky,neutralDirect,forever,map);
-        NorthlightCelestialProfiles::apply(palette(map,camera.camera),neutralDirect,currentSky);
+        const auto profile=palette(map,camera.camera);
+        NorthlightCelestialProfiles::applyDiscSize(profile,neutralDirect,currentSky);
+        NorthlightCelestialProfiles::apply(profile,neutralDirect,currentSky);
         IDirect3DSurface9* target=nullptr;D3DSURFACE_DESC desc={};
         if(FAILED(d->GetRenderTarget(0,&target))||!target)return false;
         struct Release {IDirect3DSurface9* p;~Release(){drop(p);}} guard{target};
@@ -373,9 +380,13 @@ public:
             // visibility is unknown: draw nothing and fade in from 0 later.
             hold=!(onScreen>0);
             const bool live=haloWritten[i]&&haloFrame[i]+1==frames;
-            if(hold&&!live){edge[i].zero(GetTickCount(),frames);return true;}
+            if(hold&&!live){
+                edge[i].zero(GetTickCount(),frames);
+                if(!fullGlare)return true;
+                hold=false; // Clear the new halo measurement; the disc is independent.
+            }
             fade=edge[i].update(GetTickCount(),frames,NorthlightCelestialGlow::edgeFade(NorthlightCelestialGlow::centreOutside(disc,inverseView,projection,width,height)));
-            if(fade<1.f/512)return true;
+            if(fade<1.f/512&&!fullGlare)return true;
         }
         SavedState saved(d);if(!saved.ok||!resources())return false;
         // SetRenderTarget resets the viewport, including MinZ/MaxZ to 0..1.
@@ -498,13 +509,13 @@ public:
     }
     bool render(IDirect3DSurface9* target,IDirect3DTexture9* depth,IDirect3DTexture9* water,UINT width,UINT height,const float* legacyFog,
                 float minZ,float maxZ,float nearZ,float farZ,const float* projection,const float* inverseView,const NorthlightCelestial::Context& context,
-                const NorthlightCelestialGlow::Hue& hue,bool replaceBackground=false){
+                const NorthlightCelestialGlow::Hue& hue,bool replaceBackground=false,bool forever=false){
         glow=hue;clockSkyReady=false;
         if(failed||!target||!depth||!width||!height||!projection||!inverseView||!std::isfinite(minZ)||!std::isfinite(maxZ)||maxZ<=minZ||
            !std::isfinite(nearZ)||!std::isfinite(farZ)||nearZ<=0||farZ<=nearZ)return false;
         if(context.clockOnly){
             // The frame needs a valid background mask for safe cloud occlusion.
-            if(!skyLayers||!resources()||!haloResources())return false;
+            if((!skyLayers&&!suppressed)||!resources()||!haloResources())return false;
             clockSkyReady=true;
             glow.strength=glow.moonStrength=0; // use the resolved regional disc tint
         }else if(!load())return false;
@@ -512,7 +523,7 @@ public:
         const bool skybox=skyboxFrame(context,replaceBackground);
         // A palette replacement owns the background. If the mask was lost
         // after the early claim, don't paint a disc over unmeasured clouds.
-        if(skyMode.replacingBackground&&!skyLayers)return false;
+        if(skyMode.replacingBackground&&!skyLayers&&!context.clockOnly)return false;
         ownFrame=renderFrame=frames;maskFarClip=farZ;
         haloDay=context.dayFraction; // the discs end at the true horizon, as the native billboard (no far-edge offset)
         NorthlightCelestialDisc::Disc disc[2];int bounds[2][4];
@@ -524,7 +535,7 @@ public:
         // Remember what the sky-phase draw needs next frame.
         std::memcpy(earlyProjection,projection,12);earlyWorldMaxDepth=maxZ;earlyWidth=width;earlyHeight=height;earlyValid=true;
         for(unsigned i=0;i<2;++i){
-            if((context.clockOnly&&(suppressed&(1u<<i)))||NorthlightCelestial::lateBody(skybox,(drawnEarly>>i)&1,(offscreenOwned>>i)&1,observer.lateDisc(i,suppressed),context.skyboxCover>0,(drawnSkyboxEarly>>i)&1)){
+            if((context.clockOnly&&claimedClockBody(i,forever))||NorthlightCelestial::lateBody(skybox,(drawnEarly>>i)&1,(offscreenOwned>>i)&1,observer.lateDisc(i,suppressed),context.skyboxCover>0,(drawnSkyboxEarly>>i)&1)){
                 // Skybox frame, or a body the planet phase did not cover (e.g. an interior skybox the sky snapshot missed): the
                 // pre-planet-phase late path. The disc is depth-occluded by the world and sky model; the full glare (compact
                 // core and tail) follows it with the same placement. A failed body must not take the other one with it.
@@ -558,6 +569,11 @@ public:
             if(!prepareTerrain(i,disc[i],bodyView)||
                !drawDisc(i,target,width,height,bodyProjection,bodyView,disc[i],bounds[i],depth,water,minZ,maxZ,nearZ,farZ,legacyFog,true,emission,true,skyBand.depth(maxZ)))return false;
         }
+        if(context.clockOnly&&frames%120==0&&NorthlightDiagnostics::enabled())
+            logf("CELESTIAL clock frame=%u style=%s textureMask=%u replaced=%u drawn=%u sun=(%.5f,%.5f,%.5f) radius=%.6f discGain=%.3f glowGain=%.3f",
+                frames,NorthlightQuality::celestialStyleName(forever),clockArtworkReported,suppressed,drawnLate,
+                context.sun.direction[0],context.sun.direction[1],context.sun.direction[2],context.sun.angularRadius,
+                context.sun.emission,context.sun.glareGain);
         if(frames%120==0&&NorthlightDiagnostics::enabled())logf("CELESTIAL fallback=%u earlyMask=%u nativeMask=%u identitySnapshots=%u ambiguousBodies=%u claimedNativeDraws=%u claimGate=%u claimNoBody=%u claimCamera=%u claimOffscreen=%u claimDrawn=%u claimSecondary=%u suppressedMask=%u suppressedDraws=%u suppressedGlares=%u earlySkyHeld=%u skybox=%.2f mode=%s switches=%u",drawn,drawnEarly,observer.mask(),observer.attempts(),observer.ambiguities(),claimedDraws,claimGate,claimNoBody,claimCamera,claimOffscreen,claimDrawn,claimSecondary,suppressed,suppressedDraws,suppressedGlares,claimSkyHeld,context.skyboxCover,skybox?"late":"native",skyMode.switches);
         return drawn!=0||drawnEarly!=0;
     }

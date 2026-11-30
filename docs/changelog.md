@@ -18,10 +18,12 @@ Includes the November 30 package refresh.
 - Narrow gaps between branches use sky-depth fog samples when available.
   HDR legacy highlight expansion preserves the original brightness along
   bright silhouettes next to clear sky.
-- On standalone x64 Direct3D 9 clients that supply only the world clock,
-  **Default** and **Forever** use the native sun and moon orbits for lighting
-  and twilight. Glow stays aligned with the visible discs, and **Forever**
-  retains its regional sky colors.
+- On standalone x64 Direct3D 9, **Forever** uses the imported sun and moon
+  trajectories and animated sizes on supported outdoor maps. **Default** uses
+  the native orbit. **Disc size** previews a regional multiplier.
+- Imported atmospheric fog uses regional density, height, glow strength, glow
+  tint, and illumination controls. HDR foreground silhouettes reject distant
+  fog samples when a nearby half-resolution sample is unavailable.
 - Procedural sky clouds are off by default. Enable **Show procedural sky
   clouds** in **Sun & moon** to add the procedural layer. Existing native
   skybox clouds still cast shadows.

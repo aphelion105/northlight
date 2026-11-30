@@ -54,7 +54,7 @@ assert 'MoonGlareSupport:4.f' in claim and 'surfaceVisible' in claim and 'glareV
 assert 'disc,glareBounds,nullptr,nullptr,0,earlyWorldMaxDepth,1,2,nullptr,false,bodies[i]->emission,true)' in claim
 assert '(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight)' in host
 assert host.count('ownFrame=frames;')==4
-clock_claim=host[host.index('    bool claimClockArtwork('):host.index('    bool claimedClockBody(')]
+clock_claim=host[host.index('    bool canClaimClockArtwork('):host.index('    bool claimedClockBody(')]
 assert 'clockSkyReady' in clock_claim and 'suppressNative(renderFrame,frames)' in clock_claim
 assert late.index('observer.finishObservations();')<late.index('ownFrame=renderFrame=frames;')
 assert 'bool owning()const{return ownFrame==frames||ownFrame+1==frames;}' in host

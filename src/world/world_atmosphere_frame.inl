@@ -117,6 +117,12 @@
         // .01245 night (1.5x). Duskwood and general forest air retain their density.
         c[32][0]=.0055f+.0089f*c[31][3];c[32][1]=.0037f+.00705f*c[31][3];
         const float volumeHeightScale=NorthlightCelestialProfiles::fogHeightScale(volumePalette,c[31][3]);
+        if(a.imported.valid)for(auto& layer:a.imported.layer){
+            layer.p[1]*=airDensity;
+            layer.p[3]/=volumeHeightScale;
+            layer.p[6]/=volumeHeightScale;
+            if(layer.flag[1]>0){layer.p[5]*=volumeHeightScale;layer.p[7]*=volumeHeightScale;}
+        }
         // One medium for the GPU, lamp glow, celestial veil and spell attenuation.
         c[22][3]*=airDensity;c[32][0]*=airDensity;c[32][1]*=airDensity;
         c[32][2]=64.f*volumeHeightScale;c[32][3]=48.f*volumeHeightScale;

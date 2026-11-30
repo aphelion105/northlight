@@ -144,7 +144,7 @@ inline std::string liquidAreaKey(const std::string& section){
     return section.substr(slash+1,suffix==section.npos?section.npos:suffix-slash-1);
 }
 inline const std::vector<std::string> AppearanceKeys=NorthlightAppearancePresets::keys();
-inline const std::array<const char*,12> CelestialNames={"disc","disc_gain","light","light_mix","light_strength","fog_gain","fog_height_scale","horizon_haze","glow_strength","glow","glow_mix","fog_density"};
+inline const std::array<const char*,13> CelestialNames={"disc","disc_size","disc_gain","light","light_mix","light_strength","fog_gain","fog_height_scale","horizon_haze","glow_strength","glow","glow_mix","fog_density"};
 inline constexpr const char* CelestialMaterialKeys[]={"sun_surface_specular","sun_wet_stone_specular","sun_terrain_ice",
     "sun_terrain_snow","moon_terrain_specular","local_surface_specular","sun_foliage_transmission","moon_foliage_transmission"};
 inline std::string profileValue(NorthlightCelestialProfiles::Profile p,const std::string& key){unsigned n=0;float lo=0,hi=0;auto* v=NorthlightCelestialProfiles::keyTarget(p,key,n,lo,hi);if(n==NorthlightTone::CurveWords)return NorthlightTone::curveText(v);std::string s;for(unsigned i=0;i<n;++i)s+=(i?",":"")+number(v[i]);return s;}

@@ -74,6 +74,11 @@
             volumeHash(in.imported.layer,sizeof in.imported.layer);volumeHash(in.imported.direct,sizeof in.imported.direct);volumeHash(in.imported.ambient,sizeof in.imported.ambient);
             volumeHash(&quality.godrays,sizeof quality.godrays);
             volumeHash(&celestial.clockOnly,sizeof celestial.clockOnly);
+            const auto& palette=paletteFrameValid?framePalette:celestialProfiles.fallback;
+            volumeHash(palette.fogGain,sizeof palette.fogGain);
+            volumeHash(palette.glowStrength,sizeof palette.glowStrength);
+            volumeHash(palette.glowMix,sizeof palette.glowMix);
+            volumeHash(palette.glow,sizeof palette.glow);
             if(quality.godrays)for(unsigned source=0;source<2;++source){const V dir=volumeDirection(source);const float xyz[]={dir.x,dir.y,dir.z};volumeHash(xyz,sizeof xyz);}
             if(quality.godrays){volumeHash(sourceWeights,sizeof sourceWeights);volumeHash(&geometryReady,sizeof geometryReady);
             volumeHash(sourceActive,sizeof sourceActive);volumeHash(&applyDirectionalShadows,sizeof applyDirectionalShadows);
@@ -157,7 +162,19 @@
             if(in.imported.valid){
                 for(unsigned i=0;i<3;++i)
                     importedConstants[6][i]=NorthlightForever::fogAnisotropy(in.imported.layer[i].p[10],celestial.clockOnly&&source==0);
-                importedConstants[11][3]=quality.godrays?sourceWeights[source]*underwaterFade.scale():0.f;
+                const auto& palette=paletteFrameValid?framePalette:celestialProfiles.fallback;
+                importedConstants[11][3]=quality.godrays?sourceWeights[source]*underwaterFade.scale()*
+                    palette.fogGain[source]*palette.glowStrength[source]:0.f;
+                // Keep each authored layer's luminance when applying the regional glow tint.
+                const float* hue=palette.glow[source];
+                const auto luminance=[](const float* rgb){return rgb[0]*.2126f+rgb[1]*.7152f+rgb[2]*.0722f;};
+                const float mix=palette.glowMix[source];
+                if(mix>0)for(unsigned layer=0;layer<3;++layer){
+                    float* color=importedConstants[12+layer];
+                    const float scale=luminance(color)/std::max(luminance(hue),.001f);
+                    for(unsigned channel=0;channel<3;++channel)
+                        color[channel]+=(hue[channel]*scale-color[channel])*mix;
+                }
                 // The imported direct lobe is calibrated against the sun. The clock-only
                 // moon has no native glow measurement and uses a subdued lunar lobe.
                 if(source==1&&celestial.clockOnly)importedConstants[11][3]*=.06f;

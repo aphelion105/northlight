@@ -2992,16 +2992,17 @@ public:
             const double nativeSun=NorthlightCelestialOrbit::elevationDegrees(celestial.sun.direction[2]);
             const double nativeMoon=NorthlightCelestialOrbit::elevationDegrees(celestial.moon.direction[2]);
             const bool foreverStyle=NorthlightQuality::foreverCelestial(quality);
-            const bool foreverOrbit=NorthlightCelestial::usesForeverOrbit(celestial,foreverStyle);
+            const bool foreverOrbit=foreverStyle&&std::strcmp(map,"Expansion01")!=0;
             const auto orbit=NorthlightCelestial::resolveRendererSky(celestial,renderDirect,foreverStyle,map);
             const auto lightOrbit=celestialLightMotion.update(orbit,celestial.dayFraction,visualTime(),
                 celestialLightMap!=map||different(celestialLightCamera,vec(camera),40));
             celestialLightMap=map;celestialLightCamera=vec(camera);
+            const auto& palette=celestialPalette(map,camera);
+            if(quality.celestialEffects)NorthlightCelestialProfiles::applyDiscSize(palette,renderDirect,celestial);
             celestialLight=celestial;
             std::memcpy(celestialLight.sun.direction,lightOrbit.sun.direction,sizeof celestialLight.sun.direction);
             std::memcpy(celestialLight.moon.direction,lightOrbit.moon.direction,sizeof celestialLight.moon.direction);
             NorthlightCelestial::applyRendererPolicy(celestialLight,renderDirect);
-            const auto palette=celestialPalette(map,camera);
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestial);
             NorthlightCelestialProfiles::apply(palette,renderDirect,celestialLight);
             continuousCelestialShadows=false; // Native-speed orbit: ordinary cache policy, no accelerated phases.

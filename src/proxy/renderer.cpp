@@ -2539,11 +2539,25 @@ private:
         using NorthlightSkyComposition::Role;
         const bool captureLayers=celestialDiscs&&celestialEnabled()&&!debugMode&&!worldDebug;
         const bool needSkyBoundary=enabled&&!failed&&!projectionValid&&!skySeen&&skyProjectionWidth;
-        if(applied||!count||(!captureLayers&&!needSkyBoundary))return;
+        if(!count||(!captureLayers&&!needSkyBoundary))return;
+        bool clockCandidate=false;
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
+        clockCandidate=captureLayers&&count<=4&&celestialDiscs->canClaimClockArtwork(applied);
+#endif
+        if(applied&&!clockCandidate)return;
         D3DSURFACE_DESC full{};D3DVIEWPORT9 vp{};
-        if(!fullViewport(full,&vp)||!NorthlightWorldDrawDomain::skyClaimPossible(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ))return;
-        if(needSkyBoundary&&NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky&&
-           hdrBackTarget())skySeen=true;
+        if(!fullViewport(full,&vp))return;
+        using Band=NorthlightWorldDrawDomain::Band;
+        const auto band=NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ);
+        const bool skyBand=!applied&&NorthlightWorldDrawDomain::skyClaimPossible(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ);
+        bool clockOverlay=false;
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
+        // The x64 client's glare can be submitted in the full-depth overlay band.
+        clockOverlay=clockCandidate&&(band==Band::Horizon||(applied&&band==Band::Sky)||
+            (band==Band::Other&&vp.MinZ==0&&vp.MaxZ==1))&&hdrBackTarget();
+#endif
+        if(!skyBand&&!clockOverlay)return;
+        if(needSkyBoundary&&band==Band::Sky&&hdrBackTarget())skySeen=true;
         if(!captureLayers)return;
         static const bool narrowScope=[] {
             const char* value=std::getenv("NORTHLIGHT_TEST_SKY_NARROW_RAW");
@@ -2554,14 +2568,14 @@ private:
         std::optional<ExtensionDevice::RawScope> raw;
         const auto requireRaw=[&]{if(!raw)raw.emplace(*ext,__FILE__,__LINE__);};
         if(!classifyMirrored)requireRaw();
-        skyLayers.begin(frame);
-        auroraBegin();
+        if(skyBand){skyLayers.begin(frame);auroraBegin();}
         const unsigned generation=NorthlightMirrorResources::generation.load(std::memory_order_relaxed);
         if(skyTextureFrame!=frame||skyTextureGeneration!=generation){skyTextureFrame=frame;skyTextureGeneration=generation;skyTextures.clear();}
         DWORD blend=0;if(FAILED(ext->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend)))return;
         // The native procedural sky has no M2 material. Its opaque fill is a
         // background; uncatalogued alpha sprites retain their actual opacity.
-        role=blend?Role::Foreground:Role::Background;
+        if(clockOverlay&&!blend)return;
+        role=skyBand?(blend?Role::Foreground:Role::Background):Role::Unknown;
         IDirect3DBaseTexture9* texture=nullptr;
         if(SUCCEEDED(ext->GetTexture(0,&texture))&&texture&&texture->GetType()==D3DRTYPE_TEXTURE){
             auto entry=skyTextures.find(texture);
@@ -2585,28 +2599,30 @@ private:
             skyboxFlash=count==32&&m.format==D3DFMT_DXT1&&m.width==m.height&&
                 ((m.width==128&&m.hash==0xf4227e1c77fc5837ull)||(m.width==64&&m.hash==0x85274eb1582f9328ull)||
                  (m.width==32&&m.hash==0xa32ce8387f6b0f1eull));
-            if(NorthlightAuroraNative::candidate(m.hash,m.format,m.width,m.height)){
+            if(skyBand&&NorthlightAuroraNative::candidate(m.hash,m.format,m.width,m.height)){
                 requireRaw();
                 if(auroraDiagnostic.armed())auroraDiagnostic.draw(ext,frame,spellArgs,m.hash);
                 auroraObserve();
             }
 #if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
             if(count<=4&&NorthlightCelestialDiscRenderer::skyTriangles(type)&&hdrBackTarget()&&
-               NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,vp.MinZ,vp.MaxZ)==NorthlightWorldDrawDomain::Band::Sky){
+               (band==Band::Sky||clockOverlay)){
                 const int body=NorthlightSkyComposition::billboardIndex(m.hash,m.format,m.width,m.height);
                 if(body>=0){
                     requireRaw();
-                    if(!skyLayers.native(frame)&&skyLayers.prepare(ext,&stateBlocks))
-                        claimed=celestialDiscs->claimClockArtwork(body);
+                    if(!skyLayers.native(frame)&&(clockOverlay||skyLayers.prepare(ext,&stateBlocks)))
+                        claimed=celestialDiscs->claimClockArtwork(body,applied);
                     if(claimed){drop(texture);role=Role::Unknown;return;}
                 }
             }
 #endif
+            if(!skyBand){drop(texture);return;}
             const auto found=NorthlightSkyComposition::materialRole(m.hash,m.format,m.width,m.height,count);
             if(found!=Role::Unknown)role=found;
             else if(count>4&&diagnostics()&&skyLayerWarnings++<16)logf("SKYLAYERS uncatalogued hash=%016llx format=%u size=%ux%u primitives=%u topology=%u",(unsigned long long)m.hash,m.format,m.width,m.height,count,unsigned(type));
         }
         drop(texture);
+        if(!skyBand)return;
         if(role==Role::Native){skyLayers.preserveNative();role=Role::Background;}
         if(classifyMirrored&&!raw&&skyLayers.ready(frame)){
             IDirect3DSurface9* target=nullptr;

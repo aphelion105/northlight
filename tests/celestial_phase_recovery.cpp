@@ -35,7 +35,7 @@ void resolveRendererSky(Context&,const float*,bool forever=false,const char* map
 bool skyboxVerified(){return true;}
 bool suppressNative(unsigned rendered,unsigned frame){return rendered+1==frame;}
 }
-namespace NorthlightCelestialProfiles {struct Profile {};void apply(Profile,const float*,NorthlightCelestial::Context&){} }
+namespace NorthlightCelestialProfiles {struct Profile {};void applyDiscSize(Profile,const float*,NorthlightCelestial::Context&){} void apply(Profile,const float*,NorthlightCelestial::Context&){} }
 struct Device {
     IDirect3DBaseTexture9 texture;IDirect3DSurface9 target;bool targetValid=true;
     HRESULT GetTexture(unsigned,IDirect3DBaseTexture9** out){*out=&texture;return 0;}
@@ -78,6 +78,9 @@ int main(){
         assert(clock.claimClockArtwork(1)&&clock.claimedClockBody(1));
         assert(!clock.claimSkyArtwork());
         clock.frames+=2;assert(!clock.claimClockArtwork(0));
+        assert(clock.claimedClockBody(0,true)); // Forever may bring a culled native disc into view.
+        clock.renderFrame=clock.frames;
+        assert(clock.claimClockArtwork(3,true)&&!clock.claimClockArtwork(0,true));
     }
 
     Phase p;
