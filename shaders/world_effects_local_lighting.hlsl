@@ -9,6 +9,23 @@ GIOutput WorldGI(float2 uv:TEXCOORD0) {
     uv=halfDepthUV(uv);
     float d=normalizedDepth(uv);if(d>=.99999||waterDistance(uv,d)>0)return o;
     float4 smoothNormal=tex2Dlod(NormalBuffer,float4(screen,0,0));
+    // Probe interpolation needs a stable receiver normal across terrain facets.
+    // Limit the footprint to compatible slopes and keep geometric silhouettes.
+    [branch]if(smoothNormal.w>.5&&smoothNormal.z>.3){
+        float depthScale=rcp(max(1-d,.00001))*25;
+        float3 sum=smoothNormal.xyz;
+        float2 axis=float2(24,0);
+        [loop]for(int j=0;j<4;++j){
+            float2 stepUV=axis*ImageClip.xy;
+            float4 n=tex2Dlod(NormalBuffer,float4(screen+stepUV,0,0));
+            float tap=tex2Dlod(Depth,float4(uv+stepUV,0,0)).r;
+            float gap=abs((tap-Projection.w)*DepthParams.x-d);
+            float w=saturate(1-gap*depthScale)*saturate((dot(n.xyz,smoothNormal.xyz)-.65)*5)*n.w;
+            sum+=n.xyz*w;
+            axis=float2(-axis.y,axis.x);
+        }
+        smoothNormal.xyz=normalize(sum);
+    }
     float3 correction=worldGIValue(worldPosition(uv,d),smoothNormal,false,o.prelit);
     o.correction=float4(correction,0);return o;
 }

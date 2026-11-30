@@ -129,7 +129,7 @@ float moonCloudVisibility(float3 p,sampler2D atlas){
 }
 
 float4 WorldMoonCloudSky(float2 uv:TEXCOORD0):COLOR0 {
-    clip(normalizedDepth(uv)-.99999);
+    clip(tex2D(Depth,uv).r-1);
     float3 v=viewPositionDistance(uv,1);
     float3 ray=normalize(v.x*InverseView[0].xyz+v.y*InverseView[1].xyz+v.z*InverseView[2].xyz);
     clip(ray.z-.001);
@@ -144,18 +144,21 @@ float4 WorldMoonCloudSky(float2 uv:TEXCOORD0):COLOR0 {
         max(MoonCloudSkyLight.rgb,0)*lerp(.035+.13*glow,.12+.23*glow,day)*sqrt(transmission);
     if(MoonCloudSkyLight.w<.5)cloud=sqrt(saturate(cloud))*.65;
     float3 moon=0;
+    float moonOpacity=0;
     float forward=dot(ray,MoonCloudDirection.xyz);
-    [branch]if(ClockMoonDisc.y>0&&forward>.9){
+    [branch]if(ClockMoonDisc.y>0&&ClockMoonDisc.z>0&&forward>.9){
         float3 right=normalize(cross(MoonCloudDirection.xyz,float3(0,0,1)));
         float3 up=cross(right,MoonCloudDirection.xyz);
         float2 disc=float2(dot(ray,right),-dot(ray,up))/(forward*max(ClockMoonDisc.x,.0001));
         [branch]if(max(abs(disc.x),abs(disc.y))<=1){
             float4 art=tex2Dlod(ClockMoonArt,float4(disc*.5+.5,0,0));
-            moon=art.rgb*art.a*ClockMoonDisc.y*ClockMoonDisc.z*(MoonCloudSkyLight.w>.5?1.6:1.);
-            if(ClockMoonDisc.w>0)moon*=saturate(tex2Dlod(MoonNativeSky,float4(uv,0,0)).a);
+            moonOpacity=art.a*ClockMoonDisc.y;
+            if(ClockMoonDisc.w>0)moonOpacity*=saturate(tex2Dlod(MoonNativeSky,float4(uv,0,0)).a);
+            // Match the regular moon's linear HDR scale and retain the art's surface detail.
+            moon=art.rgb*moonOpacity*ClockMoonDisc.z*(MoonCloudSkyLight.w>.5?8.:1.);
         }
     }
-    return float4(cloud*opacity+moon*transmission,1-opacity);
+    return float4(cloud*opacity+moon*(1-opacity),(1-opacity)*(1-moonOpacity));
 }
 
 float waterDistance(float2 uv,float d) {

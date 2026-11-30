@@ -11,7 +11,7 @@ float atanFast(float x){
     return x<0?-r:r;
 }
 float4 LocalFog(float2 uv:TEXCOORD0):COLOR0 {
-    uv=depthUV(uv);
+    uv=halfDepthUV(uv);
     float depth=normalizedDepth(uv);float3 view=viewPositionDistance(uv,fogReceiverDistance(uv,depth));
     // Rotate the direction without a world-position round trip: nearby rays
     // otherwise quantize as the camera moves at large world coordinates.
@@ -82,7 +82,7 @@ float blurReceiverDistance(float2 uv) {
     // Water still validates against the original scene distance, not a sky cap.
     float z=tex2Dlod(CurrentDistance,float4(uv,0,0)).r;
     if(WaterInfo.x>=.5){
-        float2 water=tex2Dlod(WaterMask,float4(depthUV(uv),0,0)).rg;
+        float2 water=tex2Dlod(WaterMask,float4(halfDepthUV(uv),0,0)).rg;
         if(water.x>ImageClip.z&&water.x<=z+max(.012,water.x*.0007)&&water.y>.003)return water.x;
     }
     return z;
@@ -108,7 +108,7 @@ float4 FogBlur(float2 uv:TEXCOORD0):COLOR0 {
 // copy of WorldFog's (the full lines do not fit the 512-slot budget next to the field fetch and the shadow filter), see the comments below.
 float4 fogClouds(float2 uv,bool actorIntegration,bool tiledActor=false,bool directional=true) {
     // (no FogInfo.x test: the host draws this pass only when c21.x >= .5)
-    uv=depthUV(uv);
+    uv=halfDepthUV(uv);
     float depth=normalizedDepth(uv);float3 view=viewPositionDistance(uv,fogReceiverDistance(uv,depth));
     float3 ray=view.x*InverseView[0].xyz+view.y*InverseView[1].xyz+view.z*InverseView[2].xyz;
     float surface=min(length(ray),FogInfo.w);
@@ -218,7 +218,7 @@ float4 FogTemporal(float2 uv:TEXCOORD0):COLOR0 {
     float2 base=floor(uv*half);float2 q=(base+.5)/half;
     float4 current=tex2Dlod(FogBuffer,float4(q,0,0));
     if(FogTemporalInfo.y<=0)return current;
-    float2 duv=depthUV(q);float d=normalizedDepth(duv);bool sky=d>=.99999;
+    float2 duv=halfDepthTexelUV(base);float d=normalizedDepth(duv);bool sky=d>=.99999;
     float3 v;
     if(sky){
         float3 r=viewPositionDistance(duv,1);
