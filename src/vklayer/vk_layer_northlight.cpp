@@ -225,6 +225,20 @@ std::string moduleLabel(VkShaderModule m){
     return i==modules.end()?fmt("module=%llx",hid(m)):i->second;
 }
 
+// A D3D-style camera projection, row-major (see the live camera projection section).
+struct Projection {float px=0,py=0,nearZ=0,farZ=0;};
+bool projectionAt(const float* p,Projection& out){
+    if(!(p[0]>.3f&&p[0]<10.f&&p[5]>.3f&&p[5]<10.f))return false;
+    if(p[1]!=0.f||p[2]!=0.f||p[3]!=0.f||p[4]!=0.f||p[6]!=0.f||p[7]!=0.f||p[8]!=0.f||p[9]!=0.f)return false;
+    if(p[12]!=0.f||p[13]!=0.f||p[14]!=1.f||p[15]!=0.f)return false;
+    const float a=p[10],b=p[11];
+    if(!std::isfinite(a)||!std::isfinite(b)||!(a>1.f)||!(b<0.f))return false;
+    const float n=-b/a,f=b/(1.f-a);
+    if(!(n>1e-4f&&n<10.f&&f>n*10.f&&f<1e7f))return false;
+    out={p[0],p[5],n,f};
+    return true;
+}
+
 // ---- capture --------------------------------------------------------------------------------------
 // Phase 1 records every command buffer begun after the request; submits are dumped until two more
 // presents have passed, so a frame recorded across a present is still complete.
@@ -258,6 +272,24 @@ std::string formatPerDraw(const PendingRead& r){
     for(int k=0;k<16;++k)s+=fmt(k%4?" %.4g":(k?" | %.4g":"%.4g"),f[k]);
     s+=fmt("] params=(%.4g %.4g %.4g %.4g) texIndices=(%u %u %u %u) flags=%x bone=%u shadow=%u",f[16],f[17],f[18],f[19],
            u[32],u[33],u[34],u[35],u[36],u[37],u[38]);
+    // Once per capture: every row index of the register-row buffer that starts a camera projection.
+    static std::vector<size_t> projectionRows;
+    static unsigned long long rowsScannedFor=~0ull;
+    if(r.rows&&rowsScannedFor!=captureStart){
+        rowsScannedFor=captureStart;projectionRows.clear();
+        Projection p;
+        for(size_t k=0;k+4<=r.rowCount;++k)if(r.rows[4*k+14]==1.f&&projectionAt(r.rows+4*k,p))projectionRows.push_back(k);
+        std::string list;
+        for(size_t k=0;k<projectionRows.size()&&k<256;++k)list+=fmt(" %zu",projectionRows[k]);
+        logf("PROJROWS %zu rows of %zu start a projection:%s",projectionRows.size(),r.rowCount,list.c_str());
+    }
+    // The nearest projection row at or after each base (within 256 rows).
+    for(int which=0;which<2&&r.rows;++which){
+        const uint32_t base=which?u[38]:u[37];
+        auto it=std::lower_bound(projectionRows.begin(),projectionRows.end(),size_t(base));
+        if(it!=projectionRows.end()&&*it-base<256)s+=fmt(" proj@%s+%zu",which?"shadow":"bone",*it-base);
+        if(it!=projectionRows.begin()&&base-*(it-1)<256)s+=fmt(" proj@%s-%zu",which?"shadow":"bone",base-*(it-1));
+    }
     // The rows the two offsets select: the translated shaders' register rows are expected there.
     for(int which=0;which<2&&r.rows;++which){
         const uint32_t base=which?u[38]:u[37];
@@ -789,18 +821,94 @@ bool depthViewPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
     return true;
 }
 
+// ---- live camera projection ---------------------------------------------------------------------------
+// The client writes the camera projection into every draw's register-row block: set 3 binding 1 holds vec4
+// rows, the per-draw record (set 3 binding 0, stride 160, indexed by firstInstance) gives the block's start
+// in shadowBaseOffset (u32 at 152), and the projection sits at row shadowBaseOffset + 19 in most world draws.
+// The rows are a ring rewritten every frame, so a fixed address does not work and scanning the 8 MiB ring
+// (device-local, host-visible: slow CPU reads) costs far too much. Instead the draw hooks remember the last
+// set 3 bound and the last few firstInstance values, and the injected pass reads 4 + 64 bytes per candidate.
+constexpr uint32_t ProjectionRow=19;
+std::atomic<VkDescriptorSet> lastSet3{VK_NULL_HANDLE};
+std::atomic<uint32_t> recentInstances[16];
+std::atomic<uint32_t> recentInstanceAt{0};
+void noteDraw(uint32_t firstInstance){
+    if(firstInstance)recentInstances[recentInstanceAt.fetch_add(1,std::memory_order_relaxed)&15].store(firstInstance,std::memory_order_relaxed);
+}
+struct LiveProjection {
+    Projection value,logged;
+    unsigned long long frames=0,hits=0,misses=0;
+    bool reportedMiss=false;
+} liveProjection;
+
+// Readable bytes of a mapping: the client maps with VK_WHOLE_SIZE, so bound by the allocation.
+VkDeviceSize mappedBytes(const Memory& m){
+    return m.size==VK_WHOLE_SIZE?(m.allocation>m.mapOffset?m.allocation-m.mapOffset:0):m.size;
+}
+// Host pointer to bytes [offset, offset+need) of a buffer, or null.
+const unsigned char* bufferBytes(VkBuffer buffer,VkDeviceSize offset,VkDeviceSize need){
+    auto bi=buffers.find(buffer);
+    if(bi==buffers.end()||offset+need>bi->second.size)return nullptr;
+    auto mi=memories.find(bi->second.memory);
+    if(mi==memories.end()||!mi->second.mapped)return nullptr;
+    const VkDeviceSize at=bi->second.memoryOffset+offset;
+    if(at<mi->second.mapOffset||at+need>mi->second.mapOffset+mappedBytes(mi->second))return nullptr;
+    return static_cast<const unsigned char*>(mi->second.mapped)+(at-mi->second.mapOffset);
+}
+
+// Called once per injected pass (under aoLock). Returns the projection read this frame, or the last one read;
+// false until one has been read.
+bool updateLiveProjection(Projection& out){
+    auto& l=liveProjection;
+    ++l.frames;
+    bool found=false;
+    const char* why="no set 3 bound";
+    if(const VkDescriptorSet set3=lastSet3.load()){
+        std::lock_guard<std::mutex> g(objectLock);
+        auto si=sets.find(set3);
+        const SetBinding* records=nullptr;const SetBinding* rows=nullptr;
+        if(si!=sets.end())for(const auto& b:si->second){if(b.binding==0)records=&b;if(b.binding==1)rows=&b;}
+        why=records&&rows?"no candidate draw holds a projection":"set 3 bindings unknown";
+        const uint32_t newest=recentInstanceAt.load(std::memory_order_relaxed);
+        for(uint32_t k=0;k<16&&records&&rows&&!found;++k){
+            const uint32_t instance=recentInstances[(newest-1-k)&15].load(std::memory_order_relaxed);
+            if(!instance)continue;
+            const unsigned char* record=bufferBytes(records->buffer,records->offset+VkDeviceSize(instance)*160+152,4);
+            if(!record)continue;
+            uint32_t block;std::memcpy(&block,record,4);
+            const unsigned char* row=bufferBytes(rows->buffer,rows->offset+(VkDeviceSize(block)+ProjectionRow)*16,64);
+            float m[16];
+            if(row){std::memcpy(m,row,64);found=projectionAt(m,l.value);}
+        }
+    }
+    if(found){++l.hits;l.reportedMiss=false;}
+    else{
+        // About 1 frame in 400 at the start of a session has no candidate; keep the last projection read.
+        ++l.misses;
+        if(!l.reportedMiss){l.reportedMiss=true;logf("PROJECTION not read this frame: %s",why);}
+    }
+    if(l.hits)out=l.value;
+    if(found&&(std::fabs(l.value.px-l.logged.px)>1e-5f||std::fabs(l.value.py-l.logged.py)>1e-5f||
+               std::fabs(l.value.nearZ-l.logged.nearZ)>1e-5f||std::fabs(l.value.farZ-l.logged.farZ)>1e-2f)){
+        l.logged=l.value;
+        logf("PROJECTION px=%.5f py=%.5f near=%.4f far=%.1f",l.value.px,l.value.py,l.value.nearZ,l.value.farZ);
+    }
+    if(l.frames%3600==0)logf("PROJECTION stats frames=%llu hits=%llu misses=%llu",l.frames,l.hits,l.misses);
+    return l.hits>0;
+}
+
 // ---- contact AO --------------------------------------------------------------------------------------
 // Mode 3: Northlight's default contact AO (shaders/effects.hlsl AOImpl, aoBlur and Composite's
 // upsample, ported in contact_ao*.frag) after the world pass. Raw AO and its filter run at half
 // resolution into two R16_SFLOAT targets; the full-resolution pass multiplies the world colour.
-// The camera projection is not read live yet. The defaults come from the matrix a capture found in the
-// client's mapped memory (NORTHLIGHT_VKLAYER_SCAN_PROJECTION=1): x 1.10397, y 1.96261, z 1.00008 / -0.200016,
-// that is near 0.2, far 2500 and a 92.2 degree diagonal field of view at 16:9. NORTHLIGHT_VKLAYER_NEAR /
-// _FAR / _FOV override them, _DEPTH_MAX the world depth range.
-// Live tuning: ao.ini beside the DLL (key=value lines: near far fov depthmax radius strength debug), re-read
+// The camera projection is read live every frame (see the live camera projection section). Until the first
+// read succeeds, or with live=0 / NORTHLIGHT_VKLAYER_LIVE_PROJECTION=0, near, far and the diagonal field of
+// view come from the settings: by default near 0.2, far 2500 and 92.2 degrees, the values of the client's
+// matrix at 16:9. NORTHLIGHT_VKLAYER_NEAR / _FAR / _FOV override them, _DEPTH_MAX the world depth range.
+// Live tuning: ao.ini beside the DLL (key=value lines: near far fov depthmax radius strength debug live), re-read
 // about twice a second. debug: 0 = AO on the scene, 1 = AO, 2 = linear depth, 3 = normals, 4 = filtered AO
 // texels, 5 = raw AO texels.
-struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;} aoSettings;
+struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;} aoSettings;
 struct AoTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;};
 struct AoFrame {bool ok=false;uint32_t halfW=0,halfH=0;AoTarget raw,blur;VkFramebuffer applyFb=VK_NULL_HANDLE;VkImageView depth=VK_NULL_HANDLE;
                 VkDescriptorSet aoSet=VK_NULL_HANDLE,blurSet=VK_NULL_HANDLE,applySet=VK_NULL_HANDLE;};
@@ -838,6 +946,7 @@ void readAoSettings(){
     s.depthMax=envFloat("NORTHLIGHT_VKLAYER_DEPTH_MAX",s.depthMax,.1f,1.f);
     s.radius=envFloat("NORTHLIGHT_VKLAYER_AO_RADIUS",s.radius,.1f,10.f);
     s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     const char* d=getenv("NORTHLIGHT_VKLAYER_AO_DEBUG");s.debug=d?std::clamp(atoi(d),0,5):0;
 }
 void readAoFile(){
@@ -865,10 +974,11 @@ void readAoFile(){
         else if(key=="radius")s.radius=std::clamp(v,.1f,10.f);
         else if(key=="strength")s.strength=.6f*std::clamp(v,0.f,200.f)/100.f;
         else if(key=="debug")s.debug=std::clamp(int(v),0,5);
+        else if(key=="live")s.live=v!=0.f;
     }
     fclose(f);
-    logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f debug=%d",
-         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.debug);
+    logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f debug=%d live=%d",
+         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.debug,int(s.live));
 }
 
 VkRenderPass aoRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,VkImageLayout initial,VkImageLayout final){
@@ -1103,11 +1213,17 @@ bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
         if(!frame.ok)return false;
         readAoFile();
     }
+    Projection proj;bool live=false;
+    if(aoSettings.live){std::lock_guard<std::mutex> g(aoLock);live=updateLiveProjection(proj);}
     const auto& s=aoSettings;
     const float w=float(fb.width),h=float(fb.height),aspect=w/h;
-    const float tanDiag=std::tan(s.fov*.5f*3.14159265f/180.f),diag=std::sqrt(1.f+aspect*aspect);
-    const float push[16]={1.f/w,1.f/h,s.nearZ,s.farZ,
-                          diag/(tanDiag*aspect),diag/tanDiag,s.strength,0.f,
+    // The live projection when it is found; otherwise near/far/fov from the settings.
+    if(!live){
+        const float tanDiag=std::tan(s.fov*.5f*3.14159265f/180.f),diag=std::sqrt(1.f+aspect*aspect);
+        proj={diag/(tanDiag*aspect),diag/tanDiag,s.nearZ,s.farZ};
+    }
+    const float push[16]={1.f/w,1.f/h,proj.nearZ,proj.farZ,
+                          proj.px,proj.py,s.strength,0.f,
                           0.f,s.radius,float(s.debug),0.f,
                           0.f,1.f/s.depthMax,0.f,0.f};
 
@@ -1266,6 +1382,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoin
 
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t first,uint32_t count,
                                                  const VkDescriptorSet* list,uint32_t dynamicCount,const uint32_t* dynamicOffsets){
+    if(first<=3&&3<first+count)lastSet3.store(list[3-first],std::memory_order_relaxed);
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("SETS first=%u count=%u dynamic=%u",first,count,dynamicCount);
         std::vector<PendingRead> reads;
@@ -1349,7 +1466,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
-    recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst),finst);
+    noteDraw(finst);
+    if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst),finst);
     deviceOf(cb)->CmdDrawIndexed(cb,n,inst,fi,vo,finst);
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){record(cb,fmt("DRAW_INDIRECT count=%u",n));deviceOf(cb)->CmdDrawIndirect(cb,b,o,n,s);}

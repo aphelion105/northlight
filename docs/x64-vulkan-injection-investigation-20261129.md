@@ -376,3 +376,26 @@ scale. The guessed far plane of 1000 compounded it.
 1. Read the projection live, either from the per-frame block that holds it or by watching the allocation once it is found.
 2. Add the fog-colour preservation and the water mask.
 3. Free the AO targets when the world framebuffer is recreated (they currently leak on resize).
+
+### Fifth iteration: live camera projection (30 November 2026)
+
+- **Watching one address fails.** The first live attempt scanned all mapped
+  allocations once, then re-checked the offsets it had found. The scan took
+  16.7 s, because the client's host-visible memory is also device-local and CPU
+  reads from it are very slow. The matrix also moved on every frame, inside an
+  8 MiB storage buffer.
+- **That buffer is `set 3, binding 1`**, the register-row ring. A capture logged
+  every row that starts a projection: 1,040 per frame, one per 273-row block.
+  It also logged each draw's distance to the nearest one. For 740 of the
+  roughly 1,000 decoded draws, the matrix is at row `shadowBaseOffset + 19`.
+- **The live read.**
+  - The draw hooks remember the last `set 3` bound and the last 16
+    `firstInstance` values.
+  - Each injected pass reads those records' `shadowBaseOffset`, then the 64
+    bytes at row 19, and takes the first one `projectionAt` accepts.
+  - In game: 3,590 of the first 3,600 frames hit, then every frame after that.
+    On a miss the last value read is kept.
+  - Values read: `px 1.10397, py 1.96261`, near 0.2, far 2478.4.
+- **Check.** AO snapshots with `fov=50` in `ao.ini` matched the reference to
+  within noise while the live read was on (mean difference 0.02 of 255). With
+  `live=0`, the same setting changed the image 36 times as much (0.74).

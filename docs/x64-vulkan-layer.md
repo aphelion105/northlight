@@ -32,10 +32,12 @@ Working:
 - **Contact AO.** A port of Northlight's default contact AO renders correctly
   (mode 3). It darkens creases, step edges and the ground under characters and
   props.
+- **Live camera projection.** The layer reads the client's projection every frame
+  from the per-draw constant rows (see "Camera projection" below). Reads succeed
+  on more than 99.7 % of frames; on a miss it keeps the last value read.
 
 Not done:
 
-- The camera projection is hard-coded from one capture. It is not read live.
 - Contact AO lacks the water mask, the effect-coverage mask, fog-colour
   preservation and colour bounce.
 - No other Northlight effect is ported. There is no settings panel, and no
@@ -91,8 +93,10 @@ comes from `[paths] client` in `northlight.local.ini`; on this machine it is
 
 Environment variables read by the layer: `NORTHLIGHT_VKLAYER_MARKER` (mode),
 `NORTHLIGHT_VKLAYER_CAPTURE_AT`, `NORTHLIGHT_VKLAYER_NEAR`, `_FAR`, `_FOV`,
-`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG` and
-`NORTHLIGHT_VKLAYER_SCAN_PROJECTION`.
+`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`,
+`NORTHLIGHT_VKLAYER_LIVE_PROJECTION` (0 turns the live read off) and
+`NORTHLIGHT_VKLAYER_SCAN_PROJECTION`. The near, far and field-of-view values
+apply only until the first live read succeeds, or when the live read is off.
 
 **Client build.** Tested on the 26 November `WowClient64.exe`, SHA256
 `d2d45cda…`. The 29 November build crashes at start-up at
@@ -108,7 +112,7 @@ files beside the DLL, in `out/vklayer/`:
 | File | Effect |
 | --- | --- |
 | `northlight-vklayer.log` | The layer's log, rewritten at each start |
-| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug` |
+| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live) |
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log (Ctrl+Shift+F9 in game does the same) |
 
@@ -142,9 +146,10 @@ converts it is about 15 lines of PowerShell.
 | memory and descriptors | Allocate, free, map and unmap; buffer binding; descriptor writes |
 | marker pass | Mode 1, plus `OpenPass` and the per-command-buffer open-pass table |
 | depth view pass | Mode 2 |
+| live camera projection | `noteDraw`, `lastSet3`, `updateLiveProjection`; the `Projection` type and `projectionAt` test sit before the capture section |
 | contact AO | Mode 3: settings, `ao.ini`, targets, pipelines, `contactAoPass`, `recordShot` and `dumpShot` |
 | command recording | Cmd hooks; `passBegun` and `passEnded` choose and inject the mode's pass |
-| submit and present | Capture dumps, `scanUniformRings`, `scanProjections`, present counting, capture triggers |
+| submit and present | Capture dumps, `scanUniformRings`, `scanProjections` (opt-in), present counting, capture triggers |
 | proc lookup | `vkGet*ProcAddr`, `vkNegotiateLoaderLayerInterfaceVersion` |
 
 Shaders:
@@ -213,17 +218,40 @@ Name plates are already in the world target at step 3.
   Normalise with `(raw - 0) / 0.94` before linearising, and treat
   normalised depth at or above 0.99999 as sky.
 
-**Camera projection.** Found by `scanProjections` in a host-mapped
-allocation, row-major, D3D style:
+**Camera projection.** Row-major, D3D style:
 
 ```
 [1.10397 0 0 0 | 0 1.96261 0 0 | 0 0 1.00008 -0.200016 | 0 0 1 0]
 ```
 
-That gives near 0.2, far 2500 (`A n / (A - 1)`), a vertical field of view of
-54.0 degrees and, at 16:9, 92.2 degrees diagonal. A second match beside it
-(offset +196) is an identity-like matrix. The allocation handle and offset
-change between runs.
+That gives near 0.2 (`-B / A`), far 2478 (`B / (1 - A)`), a vertical field of
+view of 54.0 degrees and, at 16:9, 92.2 degrees diagonal.
+
+The client writes this matrix into the register rows of `set 3, binding 1`. That
+8 MiB buffer is a ring rewritten every frame, in blocks of 273 rows, and one copy
+of the projection sits in each block, about 1,040 per frame. For about three
+quarters of world draws it is at row `shadowBaseOffset + 19`, where
+`shadowBaseOffset` comes from that draw's per-draw record. Its absolute address
+changes every frame.
+
+How the layer reads it (`updateLiveProjection`):
+
+1. `CmdBindDescriptorSets` remembers the last `set 3` bound. `CmdDrawIndexed`
+   records the last 16 `firstInstance` values in a lock-free ring.
+2. During the injected pass, each candidate's record gives `shadowBaseOffset`
+   (4 bytes at `firstInstance × 160 + 152`). The 64 bytes at row
+   `shadowBaseOffset + 19` are tested with `projectionAt`, and the first
+   candidate that passes wins.
+3. The result is at most 16 reads of 68 bytes per frame. On a miss, the last
+   projection read is kept. Misses run at about 10 in 3,600 frames just after
+   entering the world, then none.
+
+Do not scan for it. The ring sits in device-local, host-visible memory, where
+CPU reads are very slow. A full scan of the 59 mapped allocations (up to 16 MiB
+each) took 16.7 s and stalled the client. `scanProjections` remains as an opt-in
+capture diagnostic. A capture also logs `PROJROWS` (every row that starts a
+projection) and `proj@shadow+N` for each draw, so the row offset can be checked
+again on a new client build.
 
 **Per-draw data.** The SPIR-V is translated from the D3D9 shaders, but the
 constants are not D3D9 registers:
@@ -256,9 +284,11 @@ freed memory (`FreeMemory` hook).
 
 - **Reading past a mapping crashes the client.** The first projection scan
   treated `VK_WHOLE_SIZE` as a length.
-- **Scanning all mapped memory freezes the client.** The scan held the object
-  lock for minutes. It is now opt-in, runs once per capture and reads the first
-  4 MiB of each mapping.
+- **Scanning mapped memory freezes the client.** The client's host-visible
+  memory is also device-local, and CPU reads from it run at a small fraction of
+  normal speed. A full scan took 16.7 s. Read known addresses only. The capture
+  scan is opt-in, runs once per capture and reads the first 4 MiB of each
+  mapping.
 - **A wrong projection scale makes AO vanish.** It is not a shader bug.
   Positions that are too large put every occluder outside the radius. Check
   `debug=2` and `debug=3` first; they show depth and normals directly.
@@ -276,25 +306,26 @@ freed memory (`FreeMemory` hook).
 
 In rough priority order:
 
-1. **Read the projection live.** Find the per-frame constant block that holds
-   it, for example by recording which buffer and offset the matching allocation
-   belongs to, then re-reading that location each frame. Validate it against
-   `NorthlightX64World` (`src/world/world_context_x64.h`), which reads the
-   camera pose from client memory and works for this exe.
-2. **Finish contact AO.** Free resources when framebuffers or images are
+1. **Finish contact AO.** Free resources when framebuffers or images are
    destroyed. Add fog-colour preservation (the fog colour is in the pixel rows)
    and the water mask.
-3. **Port more effects.** Port them one at a time from the source-linked Vulkan
+2. **Port more effects.** Port them one at a time from the source-linked Vulkan
    effects (`VulkanEffects.cpp` and the files around it in the wowdecomp patch
    on `feat/native-vulkan`) or from `shaders/*.hlsl`. Good candidates need only
    depth, colour and the projection: horizon haze, bloom-free composite parts
    and fog.
-4. **Classify draws.** Use the shader labels and per-draw flags to tell
+3. **Classify draws.** Use the shader labels and per-draw flags to tell
    terrain, WMO, M2, liquid and particles apart. Liquid and particles are
    needed for the water and effect-coverage masks.
-5. **Solve the data gaps.** Read terrain indirect records back from the GPU,
-   and find the static (WMO) vertex-register base.
-6. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
+4. **Solve the data gaps.** The view matrix and camera position are not
+   read yet. The M2 vertex rows hold a 4×4 transform whose last row is a unit
+   vector plus a translation, which suggests a combined transform that includes
+   the view. That is not confirmed: the scales of rows 0 and 1 do not match the
+   projection's ratio. The view could be derived from these rows, or read from `NorthlightX64World` (`src/world/world_context_x64.h`), which reads
+   the camera pose from client memory and works for this exe. Also read
+   terrain indirect records back from the GPU, and find the static (WMO)
+   vertex-register base.
+5. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
    settings (the proxy's ImGui panel in a present hook), add a player launcher
    or `version.dll` loader stub, and add tests and a package. See options A1
    and A2 in the investigation.
