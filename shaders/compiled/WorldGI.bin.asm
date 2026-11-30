@@ -530,18 +530,19 @@
  458:       rcp r0.x, r0.x
  459:       cmp r0.x, r0.y, r0.x, c23.w
  460:       mul r0.x, r0.x, r0.w
- 461:       add_sat r0.w, -r0.x, -c7.x
- 462:       mul r1.x, r3.w, c20.y
- 463:       mul r1.x, r0.w, r1.x
- 464:       mul r1.xyz, r1.x, r3
- 465:       max r0.xyz, r5, r1
- 466:       mul r1.x, r14.w, c66.x
- 467:       mul r0, r0, r1.x
- 468:       cmp oC1, -r2_abs.y, c7.y, r0
- 469:       cmp r2.xzw, -r2_abs.y, r4.xyyw, r5.xyyz
- 470:     endif
- 471:     mov oC0.xyz, r2.xzww
- 472:     mov oC0.w, c7.y
+ 461:       add_sat r0.x, -r0.x, -c7.x
+ 462:       mul r0.y, r3.w, c20.y
+ 463:       mul r0.y, r0.x, r0.y
+ 464:       mul r0.yzw, r0.y, r3.xxyz
+ 465:       max r1.xyz, r5, r0.yzww
+ 466:       mul_sat r1.w, r0.x, c20.y
+ 467:       mul r0.x, r14.w, c66.x
+ 468:       mul r0, r0.x, r1
+ 469:       cmp oC1, -r2_abs.y, c7.y, r0
+ 470:       cmp r2.xzw, -r2_abs.y, r4.xyyw, r5.xyyz
+ 471:     endif
+ 472:     mov oC0.xyz, r2.xzww
+ 473:     mov oC0.w, c7.y
 
-// approximately 509 instruction slots used (36 texture, 473 arithmetic)
+// approximately 510 instruction slots used (36 texture, 474 arithmetic)
  

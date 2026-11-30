@@ -6,8 +6,8 @@
         if(aoActorMask)aoActorMask->reset();aoActorFrame=~0u;aoActorOn=false;
         drop(aoActorPreparePS);drop(aoActorPS);drop(aoActorAlphaPS);aoActorShaderFailed=false;
         rainMrtUnbind();stateBlocks.clear();clearFrame();maskFormatFor=nullptr;maskFormatValue=0;maskStencil=false;maskDsId=nullptr; /* 0.3.212 (task 32): the depth may change with the device */
-        sceneSurface.reset(); drop(aoSurface); drop(aoRawSurface); scene.reset(); drop(depthTex); drop(ao); drop(aoRaw);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);rainMaskFailed=false; /* 0.3.202 (rain) */
-        drop(aoPS); drop(aoBlurPS); drop(aoBlurNoWaterPS);aoBlurNoWaterRefused=false;drop(aoContactBloomPS); drop(aoOnlyPS); drop(contactBloomPS); drop(compositePS);drop(rainMrtPS);drop(rainScrubPS); width = height = 0;
+        sceneSurface.reset(); drop(aoSurface); drop(aoRawSurface); scene.reset(); drop(depthTex); drop(ao); drop(aoRaw);drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);releaseRainColor();rainMaskFailed=false; /* 0.3.202 (rain) */
+        drop(aoPS); drop(aoBlurPS); drop(aoBlurNoWaterPS);aoBlurNoWaterRefused=false;drop(aoContactBloomPS); drop(aoOnlyPS); drop(contactBloomPS); drop(compositePS);drop(rainMrtPS);drop(rainScrubPS);drop(rainColorPS);drop(rainForegroundPS); width = height = 0;
     }
     bool error(HRESULT hr, const char* stage) {
         if (SUCCEEDED(hr)) return false;
@@ -64,7 +64,7 @@
         if (w!=width || h!=height || (!colorOnly && depthFormat!=depthSnapshotFormat)) {
             if(autoBump&&depthTex)autoBump->discardSceneDepthScratch(depthTex);
             rainMrtUnbind();rainDepthOk=rainMaskCleared=rainMaskDrawn=false;rainMaskFailed=false;
-            drop(aoSurface); drop(ao); drop(aoRawSurface); drop(aoRaw); drop(depthTex); captured=false;drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth); /* 0.3.202 (rain): the mask follows the effect size */
+            drop(aoSurface); drop(ao); drop(aoRawSurface); drop(aoRaw); drop(depthTex); captured=false;drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);releaseRainColor(); /* 0.3.202 (rain): the mask follows the effect size */
         }
         width = w; height = h; sceneFormat = format;
         if(!scene){

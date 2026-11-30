@@ -112,7 +112,7 @@
    9:       add r4.xyz, r1, -r2
   10:       max r5.xyz, r4, c7.z
   11:       add r1.xyz, -r1, r5
-  12:       mad_sat r1.xyz, r1, r3, c7.y
+  12:       mad r1.xyz, r1, r3, c7.y
   13:       mov_sat r2.xy, r2.xwzw
   14:       add r2.xy, -r2, c7.y
   15:       mul r1.xyz, r1, r2.y
@@ -121,7 +121,7 @@
   18:     else
   19:       mov r1.xyz, c7.y
   20:     endif
-  21:     add r1.xyz, -r1, c7.y
+  21:     add_sat r1.xyz, -r1, c7.y
   22:     mul r0.w, c0.w, c0.z
   23:     mul r2, c33, v0.xyxy
   24:     add r3.xy, r2.zwzw, c7.w

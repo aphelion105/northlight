@@ -2,18 +2,15 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-Includes the November 30 package refresh.
-
 ### Sun, moon, clouds, and shadows
 
 - On x86 and x64 D3D9, sun and moon shafts use adjacent shadow texels and sample
   long fog intervals along the view ray. This reduces repeating dark blocks
   and preserves the shadow outlines from branches and other thin objects.
-- Native rain and the distant scenery behind it receive the same atmospheric
-  haze and fog. Rain streaks no longer cut clear strips through the haze.
-  In imported fog, diffuse sky light fills areas under dense cloud cover,
-  and storm settings soften shadows without changing the fog density.
-
+- Native rain streaks remain visible against fogged scenery and sky on x86
+  and x64 D3D9. The atmospheric composite blends the captured streaks with the
+  fogged background according to their coverage. Diffuse sky light fills
+  imported fog under dense clouds, and storms soften shadows.
 - Standalone AMD64 D3D9 uses the regional disc and glow controls for recognized
   sun and moon textures. The replacement masks light against world depth and
   captured cloud transmission, including around thin foliage.
@@ -65,6 +62,10 @@ Includes the November 30 package refresh.
   place. Lunar visibility also reaches the actor lighting shader.
 
 ### Global illumination and world lighting
+
+- **GI influence** scales probe occlusion on indoor surfaces that accept probe
+  darkening. The **Baked lighting blend** and **Preserve baked room light on
+  static props** tooltips explain which effects each setting controls.
 
 - Volumetric fog and its temporal filter use the same depth sampling grid at
   half resolution. GI probe interpolation smooths normals across compatible

@@ -25,7 +25,7 @@ backends = args.backend or [Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll',
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 inputs = [Path(__file__), fp.TESTS / 'lighting_gpu_support.h', fp.TESTS / 'world_lighting_gi_gpu.cpp', fp.TESTS / 'composite_distance_gpu.cpp',
           args.reference / 'WorldLightingUnshadowed.bin', args.reference / 'WorldGI.bin',
-          fp.COMPILED / 'WorldLightingUnshadowedGI.bin', *backends]
+          fp.COMPILED / 'WorldGI.bin', fp.COMPILED / 'WorldLightingUnshadowedGI.bin', *backends]
 inputs += [fp.COMPILED / (name + suffix + '.bin') for name in
            ('WorldPrelitComposite', 'WorldComposite', 'WorldUnlitComposite') for suffix in ('', 'Hdr')]
 inputs += [fp.COMPILED / (name + '.bin') for name in
@@ -47,6 +47,7 @@ for index, backend in enumerate(backends):
         result.check_returncode();assert 'FUSED_GI_PASS' in result.stdout
         if not timing:
             assert 'MOON_CLOUD_PASS' in result.stdout
+            assert 'PRELIT_GI_INFLUENCE_PASS' in result.stdout
 assert all(sha(Path(p)) == value for p, value in hashes.items())
 (out / 'validation.json').write_text(json.dumps({'pass': True, 'inputs': hashes,
     'scope': 'Separate vs merged production shaders; authored FP16 targets; not total Northlight/game FPS.',

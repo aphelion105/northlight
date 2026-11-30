@@ -446,7 +446,7 @@
  355:       add r6.xyz, r6, c13.w
  356:       cmp r0.xyz, r6, r8.yzww, r0
  357:       add r0.xyz, -r3.xzww, r0
- 358:       mad_sat r0.xyz, r0, r18.yzww, -c6.x
+ 358:       mad r0.xyz, r0, r18.yzww, -c6.x
  359:       mul r6.yzw, r1.z, r0.xxyz
  360:       mov r6.x, r1.z
  361:       cmp r6, r1.w, r6.yzwx, r1.y

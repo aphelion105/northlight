@@ -13,7 +13,7 @@ struct PipelineOffTest {
  }
  // The state rainMrtBegin leaves: the mask on render target 1, rainMrtBound set.
  static void bindRainMask(Device& d,IDirect3DSurface9* mask){must(d.ext->SetRenderTarget(1,mask));d.rainMrtBound=true;assert(boundTarget(d,1)==mask);}
- static unsigned run(Device& d){
+ static unsigned run(Device& d,unsigned renderTargets){
   auto* ext=d.ext;unsigned failures=0;
   auto check=[&](const char* name,bool ok){std::printf("%s %s\n",ok?"PASS":"FAIL",name);failures+=!ok;};
   IDirect3DSurface9* mask=nullptr;must(ext->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&mask,nullptr));
@@ -40,6 +40,16 @@ struct PipelineOffTest {
   must(d.SetRenderTarget(1,gameExtra));must(d.SetRenderTarget(0,gameTarget));
   check("no mask bound: SetRenderTarget(0) keeps the game's render target 1",boundTarget(d,1)==d.mirrorResources.unwrap(gameExtra));
   must(d.SetRenderTarget(0,back));must(d.SetRenderTarget(1,nullptr));
+  if(renderTargets>=3){
+   IDirect3DSurface9* foreground=nullptr;
+   must(ext->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&foreground,nullptr));
+   bindRainMask(d,mask);must(ext->SetRenderTarget(2,foreground));d.rainColorBound=true;
+   must(d.SetRenderTarget(0,gameTarget));
+   check("target change unbinds both rain attachments",boundTarget(d,1)==nullptr&&boundTarget(d,2)==nullptr&&!d.rainColorBound);
+   must(d.SetRenderTarget(2,gameExtra));d.rainMrtUnbind();
+   check("native slot 2 survives rain unbind",boundTarget(d,2)==d.mirrorResources.unwrap(gameExtra));
+   must(d.SetRenderTarget(2,nullptr));foreground->Release();
+  }
   for(auto* s:{gameTarget,gameExtra,gameDepth,back,depth})s->Release();mask->Release();
   return failures;
  }
@@ -52,7 +62,7 @@ int main(int argc,char** argv){assert(argc==3);std::setvbuf(stdout,nullptr,_IONB
  D3DCAPS9 caps{};must(raw->GetDeviceCaps(&caps));
  if(caps.NumSimultaneousRTs<2){std::printf("RAIN_MRT_TARGET_CHANGE_SKIP backend=%s simultaneousRTs=%lu\n",argv[1],(unsigned long)caps.NumSimultaneousRTs);raw->Release();api->Release();return 0;}
  PlainDevice plain(raw);NorthlightHdr::Presentation presentation;presentation.logical=pp;presentation.settings.requested=false;raw->AddRef();
- auto* proxy=new Device(&plain,api,presentation);const unsigned failures=PipelineOffTest::run(*proxy);proxy->Release();raw->Release();
+ auto* proxy=new Device(&plain,api,presentation);const unsigned failures=PipelineOffTest::run(*proxy,caps.NumSimultaneousRTs);proxy->Release();raw->Release();
  api->Release();FreeLibrary(module);DestroyWindow(window);
  if(failures){std::printf("RAIN_MRT_TARGET_CHANGE_FAIL backend=%s failures=%u\n",argv[1],failures);return 1;}
  std::printf("RAIN_MRT_TARGET_CHANGE_PASS backend=%s\n",argv[1]);return 0;

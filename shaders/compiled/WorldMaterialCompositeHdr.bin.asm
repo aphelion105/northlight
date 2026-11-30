@@ -460,7 +460,7 @@
  347:       add r7.xyw, r7, c14.y
  348:       cmp r0.xyz, r7.xyww, r11.yzww, r0
  349:       add r0.xyz, -r16, r0
- 350:       mad_sat r0.xyz, r0, r22.yzww, -c6.x
+ 350:       mad r0.xyz, r0, r22.yzww, -c6.x
  351:       mul r10.yzw, r1.z, r0.xxyz
  352:       mov r10.x, r1.z
  353:       cmp r10, r1.w, r10.yzwx, r1.y
@@ -781,8 +781,8 @@
  689:     mul r2.xyz, r2, r3.xyww
  690:     texld r4, v0, s4
  690:     mul r2.xyz, r2, r4.w
- 691:     mul r0.xyz, r0, r2
- 692:     cmp r0.xyz, r3.z, c6.y, r0
+ 691:     cmp r2.xyz, r3.z, c6.y, r2
+ 692:     mul r0.xyz, r0, r2
  693:     add r0.xyz, r0, r7.xyww
  694:     max r2.xyz, r0, c6.y
  695:     cmp r0.xyz, r3.z, r7.xyww, r2

@@ -424,7 +424,7 @@
  336:       rcp r9.y, r8.x
  337:       rcp r9.z, r8.y
  338:       rcp r9.w, r8.z
- 339:       mad_sat r0.xyz, r7, r9.yzww, -c6.x
+ 339:       mad r0.xyz, r7, r9.yzww, -c6.x
  340:       mul r7.yzw, r1.w, r0.xxyz
  341:       mov r7.x, r1.w
  342:       cmp r7, r2.w, r7.yzwx, r1.z

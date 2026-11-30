@@ -19,7 +19,7 @@ def main():
     compatible = '--compatible-compiler' in sys.argv
     selected = next((a.split("=", 1)[1].split(",") for a in sys.argv[1:] if a.startswith("--entries=")), None)
     actor_names = {"AOActorPrepare", "HBAOActorContactBloom", "GTAOActorContactBloom", "HBAOActorOnly", "GTAOActorOnly"}
-    names = actor_names | {"AO", "AOContactBloom", "HDAOContactBloom", "HBAOPlusContactBloom", "GTAOContactBloom", "ContactBloom", "AOBlur", "AOBlurNoWater", "Composite", "RainMaskMRT", "RainScrub", "TideglassCoverage", "TideglassRetainRain"}
+    names = actor_names | {"AO", "AOContactBloom", "HDAOContactBloom", "HBAOPlusContactBloom", "GTAOContactBloom", "ContactBloom", "AOBlur", "AOBlurNoWater", "Composite", "RainMaskMRT", "RainColorMRT", "RainScrub", "RainForeground", "TideglassCoverage", "TideglassRetainRain"}
     names |= {method + "ContactBloom" + quality for method in ("HDAO", "HBAOPlus", "GTAO") for quality in ("Medium", "Low")}
     only_entries = [("AOOnly", "kAoOnlyShader", "ps_3_0")]
     only_entries += [(method + "Only" + quality, "k" + symbol + "Only" + quality + "Shader", "ps_3_0")
@@ -57,12 +57,13 @@ def main():
                                   ("AOBlur", "kAoBlurShader", "ps_3_0"), ("AOBlurNoWater", "kAoBlurNoWaterShader", "ps_3_0"), ("Composite", "kCompositeShader", "ps_3_0"),
                                   ("AOActorPrepare", "kAoActorPrepareShader", "ps_3_0"), ("HBAOActorContactBloom", "kHbaoActorContactBloomShader", "ps_3_0"), ("GTAOActorContactBloom", "kGtaoActorContactBloomShader", "ps_3_0"),
                                   ("HBAOActorOnly", "kHbaoActorOnlyShader", "ps_3_0"), ("GTAOActorOnly", "kGtaoActorOnlyShader", "ps_3_0"),
-                                  ("RainMaskMRT", "kRainMaskMrtShader", "ps_2_0"), ("RainScrub", "kRainScrubShader", "ps_2_0"),
+                                  ("RainMaskMRT", "kRainMaskMrtShader", "ps_2_0"), ("RainColorMRT", "kRainColorMrtShader", "ps_2_0"),
+                                  ("RainScrub", "kRainScrubShader", "ps_2_0"), ("RainForeground", "kRainForegroundShader", "ps_3_0"),
                                   ("TideglassCoverage", "kTideglassCoverageShader", "ps_2_0"),
                                   ("TideglassRetainRain", "kTideglassRetainRainShader", "ps_2_0"), *only_entries, *assao_entries,
                                   *((name, "k" + name + "Shader", "ps_2_0") for name in WATER_DISTANCE_ENTRIES)):
         output = fp.COMPILED / f"{entry}.bin"
-        legacy = target == "ps_3_0"
+        legacy = target == "ps_3_0" and entry != "RainForeground"
         source_key = "actor_source_sha256" if entry in actor_names else "source_sha256" if legacy else "rain_source_sha256"
         source = "ao_actor.hlsl" if entry in actor_names else "effects.hlsl" if legacy else "rain_mask.hlsl"
         if entry in WATER_DISTANCE_ENTRIES:

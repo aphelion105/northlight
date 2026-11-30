@@ -412,7 +412,7 @@
  323:       add r5.xyz, r5, c13.w
  324:       cmp r0.xyz, r5, r7.yzww, r0
  325:       add r0.xyz, -r3.xzww, r0
- 326:       mad_sat r0.xyz, r0, r18.yzww, -c6.x
+ 326:       mad r0.xyz, r0, r18.yzww, -c6.x
  327:       mul r5.yzw, r1.w, r0.xxyz
  328:       mov r5.x, r1.w
  329:       cmp r5, r2.w, r5.yzwx, r1.z

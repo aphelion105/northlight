@@ -69,7 +69,7 @@
     },
     "2x MSAA": {
       "admission": "Main color/depth share the active sample type and quality. Post-effect consumers use single-sample exports.",
-      "passes": {"scene-inputs": [], "water-draw": [], "water-compact-correct": ["WaterCorrectDistance"], "water-compact-merge": ["WaterMergeDistanceMS"], "rain-mask-capture": ["RainMaskMRT"], "rain-mask-scrub": ["RainScrub"], "sky-layer-capture": [], "hdr-output": ["HdrWorldLinearOnly", "HdrWorldLinear"]},
+      "passes": {"scene-inputs": [], "water-draw": [], "water-compact-correct": ["WaterCorrectDistance"], "water-compact-merge": ["WaterMergeDistanceMS"], "rain-mask-capture": ["RainMaskMRT", "RainColorMRT"], "rain-mask-scrub": ["RainScrub"], "sky-layer-capture": [], "hdr-output": ["HdrWorldLinearOnly", "HdrWorldLinear"]},
       "outputs": {"scene-depth": "scene-inputs", "water-mask": "water-compact-correct", "rain-mask": "rain-mask-scrub", "sky-layer-color": "sky-layer-capture", "hdr-present": "hdr-output"},
       "fallback": "Admitted water can use compact distance plus coverage, the legacy auxiliary MRT or the second draw. Native normal seeding requires its own sample compatibility."
     }
@@ -643,7 +643,7 @@
       "owner": "Device::rainMrtBegin / rainMaskStart",
       "code": {"src/proxy/renderer.cpp": ["void rainMaskCaps()", "bool rainMaskStart(", "bool rainMrtBegin()", "kRainMaskMrtShader"]},
       "source": "rain_mask.hlsl",
-      "entries": {"RainMaskMRT": "Supported stage-0 fixed-function rain with independent write masks and matching world targets"},
+      "entries": {"RainMaskMRT": "Supported stage-0 fixed-function rain with independent write masks and matching world targets", "RainColorMRT": "The same rain draw additionally accumulates premultiplied RGB in its third target"},
       "bindings": {"Scene": "rain-native-texture"},
       "reads": ["native-world-depth"],
       "writes": {"native-scene-color": "RT0 keeps native rain color", "rain-mask-raw": "RT1 alpha coverage at the current sample count", "rain-depth-snapshot": "RESZ snapshot before the first mask draw"},

@@ -159,7 +159,7 @@ float3 worldGIValue(float3 p,float4 smoothNormal,uniform bool localOnly,out floa
     // The baked room already supplies its own base light. In sheltered
     // areas, let measured bounce reach it below the outdoor ambient level.
     float3 shelteredBounce=radiance*(GridInfo.y*smoothNormal.w*occlusion);
-    prelitGI=float4(max(correction,shelteredBounce),occlusion)*(probe.a*GIResponse.x);
+    prelitGI=float4(max(correction,shelteredBounce),saturate(occlusion*GridInfo.y))*(probe.a*GIResponse.x);
     return correction;
 }
 LightingOutput worldLightingValue(float2 uv,bool soft,bool shadows,bool gi=false,bool separateActors=true,uniform bool clouds=true) {

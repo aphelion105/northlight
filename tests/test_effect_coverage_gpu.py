@@ -21,7 +21,7 @@ assert 'autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel())' in
 assert 'owner.effectCoverageDraw([&]{return args.submit(device);},true)' in renderer
 assert 'void spellSync(){effectCoverage.endBatch();' in renderer
 assert 'effectCoverage.texture(ext,saved.targets[0])' in renderer
-assert 'world->setEffectCoverage(coverage,effectCoverage.hasEmission());' in renderer
+assert 'world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());' in renderer
 assert 'NorthlightEffectCoverage::Capture::bind(ext,coverage,effectCoverage.hasEmission());' in renderer
 assert 'effectCoverage.colorWrite(rawDestination)' in renderer and 'effectCoverage.colorWrite(rawSurface)' in renderer
 coverage = renderer[renderer.index('HRESULT effectCoverageDraw('):renderer.index('    template<class Draw> HRESULT projectedDraw(')]

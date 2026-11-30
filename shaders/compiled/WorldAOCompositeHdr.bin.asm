@@ -358,7 +358,7 @@
  280:       mul r3.xyz, r3, c12.x
  281:       cmp r2.yzw, r2, r8, r3.xxyz
  282:       add r2.yzw, -r4.xxyz, r2
- 283:       mad_sat r2.yzw, r2, r11, -c6.x
+ 283:       mad r2.yzw, r2, r11, -c6.x
  284:       mov_sat r3.xy, r5.xwzw
  285:       add r3.xy, -r3, -c6.x
  286:       mul r4.yzw, r2, r3.y

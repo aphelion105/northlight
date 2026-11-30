@@ -402,7 +402,7 @@
  319:       rcp r10.y, r9.x
  320:       rcp r10.z, r9.y
  321:       rcp r10.w, r9.z
- 322:       mad_sat r7.xyz, r7, r10.yzww, -c6.x
+ 322:       mad r7.xyz, r7, r10.yzww, -c6.x
  323:       mul r7.yzw, r8.y, r7.xxyz
  324:       mov r7.x, r8.y
  325:       cmp r7, r2.w, r7.yzwx, r8.x

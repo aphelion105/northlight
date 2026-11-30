@@ -292,7 +292,7 @@
  221:       mul r8.xyz, r8, c9.w
  222:       cmp r4.xyz, r4, r11.yzww, r8
  223:       add r4.xyz, -r5, r4
- 224:       mad_sat r4.xyz, r4, r9.yzww, -c10.x
+ 224:       mad r4.xyz, r4, r9.yzww, -c10.x
  225:       mov_sat r5.xy, r6.xwzw
  226:       add r5.xy, -r5, -c10.x
  227:       mul r6.yzw, r4.xxyz, r5.y

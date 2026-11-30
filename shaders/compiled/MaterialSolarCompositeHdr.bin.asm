@@ -132,7 +132,7 @@
   32:       mul r5.xyz, r5, c6.x
   33:       cmp r1.xyz, r1, r7, r5
   34:       add r1.xyz, -r2, r1
-  35:       mad_sat r1.xyz, r1, r4, c8.y
+  35:       mad r1.xyz, r1, r4, c8.y
   36:       mov_sat r2.xy, r3.xwzw
   37:       add r2.xy, -r2, c8.y
   38:       mul r1.xyz, r1, r2.y
@@ -141,7 +141,7 @@
   41:     else
   42:       mov r1.xyz, c8.y
   43:     endif
-  44:     add r1.xyz, -r1, c8.y
+  44:     add_sat r1.xyz, -r1, c8.y
   45:     mul r0.w, c0.w, c0.z
   46:     mul r2, c33, v0.xyxy
   47:     add r3.xy, r2.zwzw, c8.w

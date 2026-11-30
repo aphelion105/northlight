@@ -101,6 +101,7 @@
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("WaterMaskResolve","mask-not-requested");
         IDirect3DTexture9* hdrDecodeDepth=depthTex;
         bool hdrWaterShaded=false,hdrWaterFinalized=false;
+        IDirect3DTexture9* tideglassRainMask=nullptr;
 #ifdef NORTHLIGHT_WATER
         if(cooperativeWaterEnabled&&debugMode==0&&worldDebug==0){
 #ifdef _WIN64
@@ -119,7 +120,10 @@
                                                false,nullptr,nullptr,false,waterNameStencil);
                     WaterHostSurfaceStatus status{};
                     const bool shaded=cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded;
-                    if(shaded&&keepRain)restoreTideglassRain(saved.targets[0],rainMaskTex);
+                    if(shaded&&keepRain){
+                        restoreTideglassRain(saved.targets[0],rainMaskTex);
+                        tideglassRainMask=liquidMask;
+                    }
                     if(shaded&&hdr.active&&cooperativeWater.SurfaceDepth()){
                         hdrWaterShaded=true;
                         hdrDecodeDepth=cooperativeWater.SurfaceDepth();
@@ -299,7 +303,8 @@
             world->setMaterialDetail(autoBump?autoBump->texture():nullptr,autoBump?autoBump->gain():0.f,autoBump?autoBump->distance():48.f,autoBump?autoBump->occlusionTexture():nullptr,autoBump?autoBump->occlusionDistance():8.f,autoBump&&autoBump->active()&&autoBump->hasCaptureResources(),autoBump&&autoBump->capturedFoliage());
             world->setModelNormals(modelNormals?modelNormals->texture():nullptr,modelNormals&&modelNormals->usedSampleGrid());
             world->setNameMask(maskOn?worldDepth:nullptr);
-            world->setEffectCoverage(coverage,effectCoverage.hasEmission());
+            auto* rain=packRainForeground(rainMaskTex,scene.get(),coverage,effectCoverage.hasEmission(),linearHdr,tideglassRainMask);
+            world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());
             world->setPrelitMask(prelitMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr);
             world->setAuthoredMask(authoredMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr,roomLevels);
             world->setUnlitMask(unlitMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr); /* 0.3.212 (task 32) */

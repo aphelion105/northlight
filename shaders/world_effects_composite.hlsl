@@ -39,7 +39,7 @@ float3 effectWeight(float2 uv,float3 source,bool hdrMode,out float coverageTrans
     coverageTransmission=1-saturate(effect.a);
     float3 remaining=max(source-effect.rgb,0);
     if(hdrMode){source=worldHdrDecode(source);remaining=worldHdrDecode(remaining);}
-    return saturate(mad(remaining-source,rcp(max(source,.000001)),1))*coverageTransmission;
+    return mad(remaining-source,rcp(max(source,.000001)),1)*coverageTransmission;
 }
 // SDR and HDR are separate compiled variants; validate the actual slot counts.
 // A single bound preserves the inferred material's channel ratios. Clipping
@@ -257,8 +257,6 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     effect=1-receiverTransmission;
     color*=receiverTransmission;
     if(PassInfo.z<.5){
-        // Native rain is already blended into the scene. Bypassing haze on
-        // these pixels would also punch through to the distant background.
         float3 hazed=horizonHaze(color,centerUV,viewZ,d>=.99999&&liquid<=0,true,coverageTransmission);
         color=mad(hazed,fog.a,fog.rgb*coverageTransmission);
     }
@@ -418,7 +416,7 @@ float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool 
     return color;
 }
 float3 materialEffectWeight(float2 uv,bool hdrMode){
-    float3 transmission=1;float coverageTransmission;[branch]if(EffectCoverageInfo.x>.5)transmission=effectWeight(uv,tex2D(MaterialSource,uv).rgb,hdrMode,coverageTransmission);return 1-transmission;
+    float3 transmission=1;float coverageTransmission;[branch]if(EffectCoverageInfo.x>.5)transmission=effectWeight(uv,tex2D(MaterialSource,uv).rgb,hdrMode,coverageTransmission);return saturate(1-transmission);
 }
 float4 MaterialComposite(float2 uv:TEXCOORD0):COLOR0 {return materialComposite(uv,false,tex2D(Scene,uv),materialEffectWeight(uv,false));}
 float4 MaterialCompositeHdr(float2 uv:TEXCOORD0):COLOR0 {return materialComposite(uv,true,tex2D(Scene,uv),materialEffectWeight(uv,true));}

@@ -2,6 +2,10 @@
 // ([branch], loop-sized arrays) that a ps_2_0 compile of the whole file rejects.
 sampler2D Scene : register(s0);
 sampler2D Depth : register(s1);
+sampler2D RainColor : register(s2);
+sampler2D Foreground : register(s3);
+sampler2D RainWater : register(s4);
+float4 ForegroundInfo : register(c0);
 
 // RainMaskMRT replaces the game's fixed-function stage 0 (MODULATE texture x diffuse, colour and alpha) for a rain draw and writes white with
 // the streak alpha to render target 1 as well: RT1 is colour-masked to red, so the draw's own SRCALPHA/INVSRCALPHA blend lays the streaks'
@@ -13,12 +17,48 @@ float4 RainMaskMRT(float4 diffuse : COLOR0, float2 uv : TEXCOORD0, out float4 ma
     return c;
 }
 
+float4 RainColorMRT(float4 diffuse : COLOR0, float2 uv : TEXCOORD0,
+                    out float4 mask : COLOR1, out float4 rain : COLOR2) : COLOR0
+{
+    float4 c = tex2D(Scene, uv) * diffuse;
+    mask = float4(1, 1, 1, c.a);
+    rain = c;
+    return c;
+}
+
 // RainScrub: Scene = the final scene depth, Depth = the depth snapshot taken before the frame's first rain draw. Pixels whose depth did not
 // change are discarded (the mask stays); a pixel something was drawn over since gets 0 (the pass writes red only).
 float4 RainScrub(float2 uv : TEXCOORD0) : COLOR0
 {
     clip(abs(tex2D(Scene, uv).r - tex2D(Depth, uv).r) - 1e-6);
     return 0;
+}
+
+float3 rainDecode(float3 color)
+{
+    return lerp(color / 12.92, pow(mad(color, 1.0/1.055, .055/1.055), 2.4), step(.04045, color));
+}
+
+// Reconstruct the background behind the native alpha-blended rain in the
+// native blend space. The world compositor accepts the signed difference
+// and combined alpha coverage alongside its ordinary foreground input.
+float4 RainForeground(float2 uv : TEXCOORD0) : COLOR0
+{
+    float3 scene = tex2D(Scene, uv).rgb;
+    // Tideglass restores native rain over its own liquid surface.
+    float rain = tex2D(Depth, uv).r * (1 - ForegroundInfo.w * step(.003, tex2D(RainWater, uv).g));
+    float3 rainColor = tex2D(RainColor, uv).rgb;
+    float4 foreground = tex2D(Foreground, uv);
+    float oldCoverage = dot(foreground.ra, ForegroundInfo.xy);
+    float3 oldEmission = foreground.rgb * ForegroundInfo.y;
+    float transmission = 1 - rain;
+    float3 background = max((scene - rainColor) / max(transmission, .003921569), 0);
+    if (rain < .001) return float4(oldEmission, oldCoverage);
+    background = max(background - oldEmission, 0);
+    // SDR computes the foreground weight in encoded space before lighting.
+    if (ForegroundInfo.z < .5)
+        background = scene * rainDecode(background) / max(rainDecode(scene), .000001);
+    return float4(scene - background, 1 - transmission * (1 - oldCoverage));
 }
 
 // Compact depth stores positive view distance. Tideglass additionally reads coverage from G.

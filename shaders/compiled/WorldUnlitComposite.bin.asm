@@ -274,7 +274,7 @@
  200:       add r8.xyz, r4, -r6
  201:       max r9.xyz, r8, c12.y
  202:       add r4.xyz, -r4, r9
- 203:       mad_sat r4.xyz, r4, r7.yzww, -c12.x
+ 203:       mad r4.xyz, r4, r7.yzww, -c12.x
  204:       mov_sat r6.xy, r6.xwzw
  205:       add r6.xy, -r6, -c12.x
  206:       mul r7.yzw, r4.xxyz, r6.y

@@ -77,13 +77,13 @@ checks['rain mask MRT: eligibility (not applied, terrain, enabled, not failed, w
     'if(applied||!terrain||!enabled||failed||!world||rainMaskFailed||!width||!height){rainMrtUnbind();return false;}' in bg and 'if(!rainMaskFrame){rainMaskFrame=true;rainMaskOk=rainMaskEligible();}' in bg and 'if(!rainCapsChecked)rainMaskCaps();' in bg
     and all(t in bg for t in ('if(vsBound&&(vsModel<1||vsModel>2))why|=4;','if(psBound)why|=8;','st[0]==D3DTOP_MODULATE&&st[1]==D3DTA_TEXTURE&&arg2&&st[3]==D3DTOP_MODULATE&&st[4]==D3DTA_TEXTURE&&alphaArg2&&st[6]==D3DTOP_DISABLE&&st[7]==0&&st[8]==D3DTTFF_DISABLE&&spec==FALSE',
         'st[2]==D3DTA_DIFFUSE||st[2]==D3DTA_CURRENT','st[5]==D3DTA_DIFFUSE||st[5]==D3DTA_CURRENT','D3DRS_SPECULARENABLE','ext->peekVertexShader(v)','vsMajor.find(v)','ext->peekPixelShader(p)')))
-checks['rain mask MRT: only RT1\'s write mask (red) is saved with Get, set after the RT1 bind and restored in rainMrtEnd with the pixel shader back to none; RT0 blends as RainBlend (colour and alpha)']=(
-    'types[1]={D3DRS_COLORWRITEENABLE1};' in bg and 'want[1]={D3DCOLORWRITEENABLE_RED};' in bg and 'D3DRS_SEPARATEALPHABLENDENABLE' not in bg and 'BLENDOPALPHA' not in bg
-    and 'ext->GetRenderState(types[i],&rainMrtPrev[i])' in bg and 'ext->SetPixelShader(rainMrtPS);' in bg and bg.index('ext->SetRenderTarget(1,maskTarget)')<bg.index('ext->SetRenderState(types[i],want[i])')<bg.index('ext->SetPixelShader(rainMrtPS)')
+checks['rain mask MRT: RT1 and the optional RT2 write masks are saved with Get, set after the RT1 bind and restored in rainMrtEnd with the pixel shader back to none; RT0 blends as RainBlend (colour and alpha)']=(
+    'types[]={D3DRS_COLORWRITEENABLE1,D3DRS_COLORWRITEENABLE2};' in bg and 'want[]={D3DCOLORWRITEENABLE_RED,' in bg and 'D3DRS_SEPARATEALPHABLENDENABLE' not in bg and 'BLENDOPALPHA' not in bg
+    and 'ext->GetRenderState(types[i],&rainMrtPrev[i])' in bg and 'ext->SetPixelShader(rainColorBound?rainColorPS:rainMrtPS);' in bg and bg.index('ext->SetRenderTarget(1,maskTarget)')<bg.index('ext->SetRenderState(types[i],want[i])')<bg.index('ext->SetPixelShader(rainColorBound?rainColorPS:rainMrtPS)')
     and 'ext->SetRenderState(types[i],rainMrtPrev[i])' in r and 'ext->SetPixelShader(nullptr);' in r[r.index('void rainMrtEnd(){'):r.index('template<class Draw> HRESULT rainMrtDraw(')])
 checks['rain mask MRT: RT1 binds once per run (rainMrtRuns), lazily unbound by rainMrtUnbind; a skip unbinds, counts and logs the first reason once']=(
-    'else if(!rainMrtBound){' in bg and 'rainMrtBound=true;++rainMrtRuns;' in bg and 'void rainMrtUnbind(){\n        bool done=false;if(water&&water->isMrtBound()){water->unbindMrt();done=true;}\n        if(rainMrtBound){if(!done)ext->SetRenderTarget(1,nullptr);rainMrtBound=false;}\n    }' in r
-    and 'rainMrtUnbind();++rainMaskSkips;' in bg and 'if(!rainSkipLogged){rainSkipLogged=true;logf("WEATHER rain mask skip: reason=%u vs=%d vsModel=%u ps=%d stage0 color=%ld(%ld,%ld) alpha=%ld(%ld,%ld) stage1 color=%ld texcoord=%ld texTransform=%ld specular=%lu"' in bg)
+    'else if(!rainMrtBound){' in bg and 'rainMrtBound=true;++rainMrtRuns;' in bg and 'void rainMrtUnbind(){\n        bool done=false;if(water&&water->isMrtBound()){water->unbindMrt();done=true;}\n        if(rainColorBound){ext->SetRenderTarget(2,nullptr);rainColorBound=false;}\n        if(rainMrtBound){if(!done)ext->SetRenderTarget(1,nullptr);rainMrtBound=false;}\n    }' in r
+    and 'rainMrtUnbind();rainColorCurrent=false;++rainMaskSkips;' in bg and 'if(!rainSkipLogged){rainSkipLogged=true;logf("WEATHER rain mask skip: reason=%u vs=%d vsModel=%u ps=%d stage0 color=%ld(%ld,%ld) alpha=%ld(%ld,%ld) stage1 color=%ld texcoord=%ld texTransform=%ld specular=%lu"' in bg)
 el=r[r.index('bool rainMaskEligible()'):r.index('void rainMaskCaps()')]
 checks['rain mask: eligible only at the effect size, depth type AND quality equal the RT (no depth: the RT values), the RT type/quality are kept for creation, skip log carries depthMs']=('rd.Width==width&&rd.Height==height' in el and 'MultiSampleType==D3DMULTISAMPLE_NONE' not in el and 'ok=dd.MultiSampleType==rd.MultiSampleType&&dd.MultiSampleQuality==rd.MultiSampleQuality;' in el and 'GetDepthStencilSurface' in el
     and 'dd.MultiSampleType=rd.MultiSampleType;dd.MultiSampleQuality=rd.MultiSampleQuality;' in el and 'rainMaskWantType=rd.MultiSampleType;rainMaskWantQuality=rd.MultiSampleQuality;' in el and 'ms=%u depthMs=%u' in el)
@@ -109,7 +109,7 @@ checks['rain mask: MSAA twin via CreateRenderTarget with the wanted type/quality
     and 'maskTarget=rainMaskMS?rainMaskMS:rainMaskSurface;' in bg and 'rainMaskMsType!=rainMaskWantType||rainMaskMsQuality!=rainMaskWantQuality' in bg)
 st=r[r.index('bool rainMaskStart('):r.index('bool rainMrtBegin(){')]
 checks['rain mask MRT: the frame start (once, before RT1 is bound): the bound depth must be worldDepth, ONE depth snapshot into rainDepth (non-fatal), then ColorFill of the mask target, the RT0-swap clear only if ColorFill fails']=(
-    'rainMaskCleared=true;rainDepthOk=false;' in st and 'bound==worldDepth' in st and st.count('resolveDepthInto(rainDepth,false)')==1 and 'ExtensionDevice::RawScope raw(*ext);' in st
+    'rainMaskCleared=true;rainDepthOk=rainColorCurrent=false;' in st and 'bound==worldDepth' in st and st.count('resolveDepthInto(rainDepth,false)')==1 and 'ExtensionDevice::RawScope raw(*ext);' in st
     and 'if(FAILED(ext->ColorFill(maskTarget,nullptr,0)))rainMaskClearSwap(maskTarget);' in st and st.index('resolveDepthInto')<st.index('ColorFill')<st.index('rainDepthOk=true')
     and 'if(!rainMaskCleared&&!rainMaskStart(maskTarget))why|=32;' in bg and bg.index('rainMaskStart(maskTarget)')<bg.index('ext->SetRenderTarget(1,maskTarget)'))
 sw=r[r.index('void rainMaskClearSwap('):r.index('bool rainMaskStart(')]
@@ -122,12 +122,12 @@ checks['resolveDepth: the same RESZ code serves depthTex (fatal) and rainDepth (
     and rd.index('resolveDepthInto(depthTex, true)')<rd.index('captured = true;')<rd.index('bool resolveDepthInto(')<rd.index('NorthlightSceneDepth::copy('))
 rr=r[r.index('    void releaseResources(bool preserveCaptureSources=false) {'):r.index('    bool error(HRESULT hr')]
 rs=r[r.index('    bool resources(UINT w'):r.index('    // Swap chain 0')]
-checks['rain mask: dropped in releaseResources (RT1 unbound first, failed flag reset, shaders and rain depth too) and on a size change']=('rainMrtUnbind();stateBlocks.clear();' in rr and 'drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);rainMaskFailed=false;' in rr and 'drop(rainMrtPS);drop(rainScrubPS);' in rr and 'drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);' in rs.split('captured=false;')[1].split('}')[0])
+checks['rain mask: dropped in releaseResources (RT1 unbound first, failed flag reset, shaders and rain depth too) and on a size change']=('rainMrtUnbind();stateBlocks.clear();' in rr and 'drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);releaseRainColor();rainMaskFailed=false;' in rr and 'drop(rainMrtPS);drop(rainScrubPS);' in rr and 'drop(rainMaskMS);drop(rainMaskSurface);drop(rainMask);drop(rainDepth);' in rs.split('captured=false;')[1].split('}')[0])
 clear=r[r.index('    void clearFrame() {'):r.index('    void releaseResources(')]
 checks['rain mask: clearFrame unbinds RT1 before resetting the per-frame flags']=(
     clear.index('rainMrtUnbind();') < clear.index('terrain = captured = applied = projectionValid = skySeen = menuScene = false;')
     < clear.index('rainMaskCleared=rainMaskDrawn=rainMaskFrame=rainMaskOk=rainDepthOk=false;'))
-pr=r[r.index('IDirect3DTexture9* rainMaskPrepare('):r.index('template<class Draw> HRESULT rainBlendDraw(')]
+pr=r[r.index('IDirect3DTexture9* rainMaskPrepare('):r.index('IDirect3DTexture9* packRainForeground(')]
 effects=r[r.index('void renderEffects()'):r.index('/* The guards of every mask decision')]
 checks['rain scrub: Tideglass uses the prepared mask to preserve native rain over liquid']=(
     r.count('rainMaskPrepare(')==2 and 'IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;' in effects

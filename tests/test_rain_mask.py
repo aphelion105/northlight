@@ -17,7 +17,7 @@ comp = ''.join(comp.split())
 blend = re.search(r'if\(PassInfo\.z<\.5\)\{([^{}]*)\}', comp)
 body = blend.group(1) if blend else ''
 checks = {
-    'native rain keeps the same haze and fog attenuation as the scene': (
+    'haze and volumetric scattering use the background coverage': (
         re.search(r'float3hazed=horizonHaze\(color,.*?;color=mad\(hazed,fog\.a,fog\.rgb\*coverageTransmission\);', body)
         and 'lerp(' not in body
     ),
@@ -38,11 +38,13 @@ checks['the effects manifest tracks the dedicated rain source'] = (
     effects['rain_source_sha256'] == rain_hash
     and 'RainMaskMRT' not in (fp.SHADERS / 'effects.hlsl').read_text()
 )
-for entry, samplers in (('RainMaskMRT', [0]), ('RainScrub', [0, 1])):
+for entry, samplers, target, slots in (('RainMaskMRT', [0], 'ps_2_0', 32),
+        ('RainColorMRT', [0], 'ps_2_0', 32), ('RainScrub', [0, 1], 'ps_2_0', 32),
+        ('RainForeground', [0, 1, 2, 3, 4], 'ps_3_0', 96)):
     info = effects['shaders'][entry]
     binary = fp.COMPILED / (entry + '.bin')
-    checks[f'{entry} keeps its ps_2_0 budget, sampler slots and current bytecode'] = (
-        info['target'] == 'ps_2_0' and info['static_instruction_slots'] <= 32
+    checks[f'{entry} keeps its shader budget, sampler slots and current bytecode'] = (
+        info['target'] == target and info['static_instruction_slots'] <= slots
         and info['samplers'] == samplers and info['source_sha256'] == rain_hash
         and binary.is_file() and hashlib.sha256(binary.read_bytes()).hexdigest() == info['sha256']
     )
@@ -55,6 +57,12 @@ checks['rain writes streak alpha to RT1 and the scrub clears changed depth'] = (
     and 'return 0;' in scrub.group(1)
 )
 
+checks['rain color and alpha feed the ordinary foreground composite'] = (
+    'out float4 rain : COLOR2' in rain and 'rain = c;' in rain
+    and '(scene - rainColor) / max(transmission,' in rain
+    and '1 - transmission * (1 - oldCoverage)' in rain
+    and 'nativeColor,effect,color' in comp
+)
 for name, ok in checks.items():
     print(('PASS ' if ok else 'FAIL ') + name)
 sys.exit(0 if all(checks.values()) else 1)

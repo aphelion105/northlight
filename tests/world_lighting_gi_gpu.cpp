@@ -47,6 +47,30 @@ int main(int argc,char** argv){
  }
  }old->Release();fused->Release();}
  if(!timing){
+  // Strength scales the room occlusion even with indirect brightness at -100%.
+  c[24][2]=0;c[24][3]=6;c[20][3]=1;c[30][0]=0;c[66][0]=1;c[66][1]=-1;
+  ok(d->SetRenderTarget(0,light));ok(d->SetRenderTarget(1,prelit));
+  ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));
+  auto roomGI=shader(d,proto+"/WorldGI.bin");
+  ok(d->SetPixelShader(roomGI));
+  std::vector<uint16_t> full;
+  unsigned occludedReceivers=0;
+  for(float influence:{1.f,.25f,0.f}){
+   c[20][1]=influence;
+   ok(d->SetPixelShaderConstantF(0,c[0],128));ok(d->BeginScene());quad();ok(d->EndScene());
+   auto room=image(prelit);
+   if(influence==1)full=room;
+   for(size_t i=3;i<room.size();i+=4){
+    const float occlusion=half(room[i]),expected=half(full[i])*influence;
+    assert(std::fabs(occlusion-expected)<.001f);
+    occludedReceivers+=influence==1&&occlusion>.1f;
+   }
+  }
+  assert(occludedReceivers>W);
+  ok(d->SetRenderTarget(1,nullptr));
+  roomGI->Release();
+  std::printf("PRELIT_GI_INFLUENCE_PASS occludedReceivers=%u\n",occludedReceivers);
+
   // Compare actual lunar direct correction beside the unchanged ambient baseline.
   auto moon=shader(d,proto+"/WorldLightingUnshadowed.bin");
   bind(0,2,1,[](unsigned x,unsigned){return std::array<float,4>{float(x),0,0,1};});
