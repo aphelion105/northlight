@@ -1,12 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-Main branch changes since the `v0.3.218.17` tag. The Windows renderer reports
-version 0.4.1 in its startup log.
+Includes the November 30 package refresh.
 
 ### Sun, moon, clouds, and shadows
 
+- Standalone AMD64 D3D9 uses the regional disc and glow controls for recognized
+  sun and moon textures. The replacement masks light against world depth and
+  captured cloud transmission, including around thin foliage.
+
+- Standalone AMD64 Direct3D 9 clients estimate cloud transmission from the sky
+  around the sun when celestial data comes from the world clock. The imported
+  fog's solar lobe also has a lower peak to avoid white flashes.
+- The Direct3D 9 proxy keeps fog and solar glare composited when the camera
+  points into a sky-only frame, including on standalone AMD64 clients.
+- Narrow gaps between branches use sky-depth fog samples when available.
+  HDR legacy highlight expansion preserves the original brightness along
+  bright silhouettes next to clear sky.
+- On standalone x64 Direct3D 9, **Forever** uses the imported sun and moon
+  trajectories and animated sizes on supported outdoor maps. **Default** uses
+  the native orbit. **Disc size** previews a regional multiplier.
+- Imported atmospheric fog uses regional density, height, glow strength, glow
+  tint, and illumination controls. Thin foliage retains depth-guided fog
+  coverage when a matching half-resolution sample is unavailable.
+- Procedural sky clouds are off by default. Enable **Show procedural sky
+  clouds** in **Sun & moon** to add the procedural layer. Existing native
+  skybox clouds still cast shadows.
+- On supported AMD64 clients, the world clock drives atmospheric lighting
+  when the native sky is visible. The HDR moon retains the texture detail of
+  its disc and fades behind clouds.
 - Procedural clouds cast moving shadows from both the sun and the moon. Dense
   cover suppresses the corresponding direct light and hard shadows while diffuse
   sky illumination remains. GI probes evaluate cloud transmission at their own
@@ -25,12 +48,16 @@ version 0.4.1 in its startup log.
 
 ### Global illumination and world lighting
 
+- Volumetric fog and its temporal filter use the same depth sampling grid at
+  half resolution. GI probe interpolation smooths normals across compatible
+  terrain slopes while respecting silhouettes.
 - Outdoor moving characters and rigid props with scaled outdoor lighting stay
   in Northlight's GI and shadow passes. Posed models and multi-pass world
   structures preserve their authored lighting in genuine interiors.
 - Sheltered rooms receive probe bounce and occlusion while retaining their
   baked lighting. **Preserve baked room light on static props** controls how
   rigid M2 scenery uses that lighting. [Room lighting](inn-rigid-m2-room-fill-20261127.md)
+- Fixed scene-cache loading so the FGS2 v3 room diffuse block is read once.
 - Cached rigid lamp posts stay eligible for local shadows outside the actor
   shadow radius. Updated scene caches support indoor probe lighting.
 - Alpha-tested grass receives independent lighting where its blades cover M2
@@ -49,6 +76,12 @@ version 0.4.1 in its startup log.
 - Distant Tideglass reflections retain WMO interiors connected to the outdoors
   by large openings, including cave mouths. Narrow or enclosed interiors remain
   culled from that distant pass. [PR #50](https://github.com/aphelion105/northlight/pull/50)
+- On the current `WowClient64.exe`, the D3D9 proxy finds its Tideglass liquid,
+  material, and ship inputs from code signatures again. Transports, including
+  server-moved ships such as the Valgarde ferry, appear in Tideglass reflections.
+  [x64 transport reflections](x64-transport-reflections-20261129.md)
+- Tideglass reflects nearby WMO transports on the x86 proxy and the source-linked
+  D3D9, D3D9Ex, and native Vulkan client, including server-moved ships.
 - Added a source-linked AMD64 client integration with native Vulkan rendering.
   It shares the Northlight settings panel and exposes the native HDR, regional
   atmosphere, directional shadows, and embedded Tideglass paths. The same client
@@ -81,9 +114,31 @@ version 0.4.1 in its startup log.
 
 ### Performance, stability, and diagnostics
 
+- On compatible single-sample x86 and x64 DXVK CommandStream paths, a single
+  M2 draw can write scene color, material data, and model normals. Draws with
+  incompatible shaders or occupied render targets capture normals through
+  replay. On x64, enable hybrid normal capture with
+  `NORTHLIGHT_X64_M2_NORMAL_MRT=1`. [Development guide](development.md)
+- The Windows renderer and source-linked x64 static library build as C++23
+  with Zig 0.15.2. Diagnostic files accept UTF-8 paths on Windows.
+- Geometry capture releases buffer locks and rolls back interrupted cache
+  writes. Direct3D 9 effect targets release surfaces before textures.
+- Settings preview, save, and restart use explicit application modes. Existing
+  settings snapshots retain their format. Fog-cloud noise generation owns its
+  worker state separately from the renderer.
+- Model-normal capture reuses tracked geometry and vertex constants already
+  prepared for the draw. Sampled GPU profiles report the main, unlit, and room
+  intervals of world composition and retain the existing total.
+- The installer scopes its running-process check to the selected WoW folder.
+- New Windows and Linux packages use DXVK 3.2 by default. DXVK 2.7.1 remains
+  available as `dxvk2`. Verified DXVK 3.2 paths can use expanded HDR material
+  capture and skip temporal lighting samples with zero weight.
+  [DXVK 3.2 migration](dxvk-3.2-migration-plan-20261128.md)
 - The x86 and x64 DXVK paths combine compatible M2 material capture with the
   original draw in SDR and HDR. Model-normal replay, point shadows, buffer
   capture, and stencil unmasking reuse more render state and scratch resources.
+- Corrected timing and cache refusal handling for replay bounds and updated
+  D3D9 regression checks for translucent depth and DXVK.
 - The D3D9 command stream now retires failed queries and handles results larger
   than the polling buffer. It also reduces x86 DXVK query waits during camera
   turns and retains larger buffer copies on x64. Rain detaches its mask before

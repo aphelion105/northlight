@@ -23,10 +23,11 @@ and recorded checks. Use `python scripts/plan_world_light_review.py --help` to
 plan capture batches and `python renderer/world_lights_builder.py --help` to
 rebuild the runtime cache from the current client assets.
 
-**Northlight → Renderer → Draw distance up to 10,000** changes the world far
-clip during play on supported x86 and x64 D3D9 clients. Turning it off restores
-the game's view-distance setting. The checkbox defaults to off. Save to keep
-the choice in `northlight-renderer.ini`.
+**Northlight → Renderer → Draw distance (yards)** previews the world far clip
+on supported x86 and x64 D3D9 clients. Choose **Game default** at the left end
+or select 250 to 10,000 yards in steps of 250. Save to keep the distance in
+`northlight-renderer.ini`. An enabled checkbox from an older version loads as
+10,000 yards.
 
 ## Layout
 
@@ -128,7 +129,7 @@ For the rejected-probe, relight-cache and visibility-plane changes, see
   and run Windows-native/GPU checks; other tests still need their declared host toolchains.
   Linux may work with zig, clang and Wine on `PATH`, but it is untested.
 - Python 3.9 or newer; only the standard library is used.
-- [zig 0.15.2](https://ziglang.org/download/) to build the DLL (it cross-compiles to 32-bit Windows).
+- [zig 0.15.2](https://ziglang.org/download/) to build the C++23 renderer DLL for Windows x86 and x64.
 - clang++ and c++ (Xcode command line tools) for the native tests.
 - Optional:
   - a WoW 3.3.5a client (game data, world cache);
@@ -242,6 +243,13 @@ exports pass through to the backend. Native Vulkan uses its own renderer.
 The x64 DXVK build uses `CommandStream` from `northlight-quality.ini`. Set
 `CommandStream=0` to use direct submission for comparison. Native D3D9On12 uses
 direct submission. The Tideglass combo below supports the verified AMD64 client.
+DXVK CommandStream selects GameScene instancing when Material detail
+(`AutoBump`) is inactive. When Material detail is active, eligible M2 draws
+use the material MRT path; unsupported draws retain material replay. Live
+settings take effect at the next frame boundary. World lighting retains its
+separate model-normal demand in both modes. `NORTHLIGHT_GAME_PALETTE=0`
+disables GameScene instancing. Values `1` and `2` retain the forced palette
+and index-range experiments, respectively.
 With x64 DXVK, `CommandStream` and 1× MSAA, `NORTHLIGHT_X64_M2_NORMAL_MRT=1`
 opts into writing normals for eligible opaque skinned models in the game draw.
 `RenderProfile` logs the MRT writes and the remaining CPU replay packets.
@@ -291,9 +299,10 @@ maps. When Northlight relinquishes them, the engine rebuilds its own maps
 at the configured exterior shadow quality. Diagnostic logs identify this
 handoff with `NATIVE_SHADOW_PROVIDER` and `source=engine`.
 
-Use an x64 Visual Studio Developer Prompt with clang++ on PATH or
-`NORTHLIGHT_NATIVE_CLANG` set to its executable. The usual Zig preflight and
-shader checks also run. Configure this patch from a checkout that preserves
+Use an x64 Visual Studio Developer Prompt with a C++23-capable clang++ on PATH
+or `NORTHLIGHT_NATIVE_CLANG` set to its executable. The static renderer is
+compiled in C++23 mode with the MSVC ABI and DLL CRT. The usual Zig preflight
+and shader checks also run. Configure this patch from a checkout that preserves
 input bytes (`git clone -c core.autocrlf=false`). The pinned wowdecomp tree
 omits the x86 sources in its vendored zlib-ng 2.3.3 directory. Restore
 `arch/x86` in `ThirdParty/zlib-ng` from upstream zlib-ng 2.3.3 before configuring.
@@ -389,9 +398,8 @@ shader package. Restart after changing the switch. The two light limits
 can be previewed in the panel. Extra light constants use a separate
 uniform bank, so model animation keeps the full bone palette.
 
-**Renderer → Draw distance up to 10,000** changes the world far clip on the
-next game update. It defaults to off, and turning it off restores the game's
-view-distance setting. The source-linked x64 client and the D3D9 proxy's
+**Renderer → Draw distance (yards)** applies the selected distance on the
+next game update. **Game default** restores the game's own view distance. The source-linked x64 client and the D3D9 proxy's
 verified x86 and x64 client layouts support it. The higher distance can
 increase terrain streaming and rendering work.
 

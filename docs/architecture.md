@@ -634,6 +634,9 @@ AutoBump submits adjacent opaque material packets together when their resident
 geometry and material state match. The shared palette shader proof keeps each
 instance's captured bones and the original packet order. A failed instancing
 bind restores the ordinary vertex state before scalar replay resumes.
+Set `NORTHLIGHT_MATERIAL_INSTANCE_ROWS=1` to let compatible packets also
+carry verified varying vertex constants per instance. `MATERIAL_PALETTE`
+reports the additional draws removed in `liftedSaved`.
 [Material replay](../src/water/material_palette_replay.inl)
 
 Replay `--capture-work-frame` audits one certified renderer frame. The
@@ -1129,6 +1132,10 @@ corners. Cases close to a clip boundary use the full floating-point margin.
 optional group bounds after the pose worker joins. Each lamp reuses those boxes
 with its own sphere and face matrices. Unknown bounds keep their original
 fail-open behaviour and the face lists retain the chosen draw order.
+
+The experimental `NORTHLIGHT_POINT_BOUNDS_OPERATIONS=1` applies the existing
+crowd operation allowance when the same map had at least one selected lamp.
+The renderer keeps the existing time and cold-source budgets.
 
 Each point cube omits its source's tagged luminous surface from static mesh
 submission. A live copy must match those world triangles, or match a native
