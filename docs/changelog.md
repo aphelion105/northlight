@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Sun and moon
+
+- When the client supplies only the world clock, celestial lighting and
+  twilight follow the native sun and moon orbits, including with Forever Sky
+  enabled. This keeps the lighting aligned with the game's visible discs and
+  glare.
+
+### Performance
+
+- On compatible single-sample x86 and x64 DXVK CommandStream paths, a single
+  M2 draw can write scene color, material data, and model normals. Draws with
+  incompatible shaders or occupied render targets capture normals through
+  replay. On x64, enable hybrid normal capture with
+  `NORTHLIGHT_X64_M2_NORMAL_MRT=1`. [Development guide](development.md)
+
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
 Includes the November 30 package refresh.
