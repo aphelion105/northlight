@@ -187,13 +187,15 @@ stays out and only the build in `out/vklayer` loads.
 
 ```powershell
 python scripts/package_vulkan_layer.py
-python scripts/package_vulkan_layer.py --install
-python scripts/package_vulkan_layer.py --uninstall
+python scripts/package_vulkan_layer.py --install D:\Games\wow64
+python scripts/package_vulkan_layer.py --uninstall D:\Games\wow64
 ```
 
-The first command builds `out/vklayer-package` and `out/vklayer-package.zip`.
-`--install [DIR]` also copies it into the client folder (default: `[paths]
-client`), and `--uninstall [DIR]` removes it. The package holds:
+By default the script writes only to the out folder: `out/vklayer-package`
+and `out/vklayer-package.zip`. Installing is optional and needs the client
+folder named: `--install DIR` builds and then copies the package into `DIR`,
+and `--uninstall DIR` removes it. There is no default game folder. The
+package holds:
 
 | File | Role |
 | --- | --- |

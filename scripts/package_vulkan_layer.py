@@ -13,11 +13,12 @@ shortcut) runs Northlight. Nothing is written outside the client folder and no r
 Removing version.dll (or setting NORTHLIGHT_DISABLE=1) turns it off.
 
     python scripts/package_vulkan_layer.py                     build <out>/vklayer-package and its zip
-    python scripts/package_vulkan_layer.py --install [DIR]     build, then install into DIR
-    python scripts/package_vulkan_layer.py --uninstall [DIR]   remove it from DIR
+    python scripts/package_vulkan_layer.py --install DIR       also install into the client folder DIR
+    python scripts/package_vulkan_layer.py --uninstall DIR     remove it from the client folder DIR
 
-DIR defaults to [paths] client in northlight.local.ini. Install refuses to replace a version.dll that is
-not Northlight's stub, and keeps an existing northlight/ao.ini.
+By default only the out folder is written. A game folder is touched only when it is named with --install
+or --uninstall. Install refuses to replace a version.dll that is not Northlight's stub, and keeps an
+existing northlight/ao.ini.
 """
 import argparse
 import shutil
@@ -124,8 +125,8 @@ def is_stub(path):
         return False
 
 
-def client_dir(explicit):
-    folder = Path(explicit) if explicit else Path(northlight_paths.client_root())
+def client_dir(path):
+    folder = Path(path)
     if not (folder / 'WowClient64.exe').is_file():
         raise SystemExit(f'No WowClient64.exe in {folder}')
     return folder
@@ -160,8 +161,8 @@ def uninstall(folder):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = ap.add_mutually_exclusive_group()
-    group.add_argument('--install', nargs='?', const='', metavar='DIR', help='install into the client folder')
-    group.add_argument('--uninstall', nargs='?', const='', metavar='DIR', help='remove from the client folder')
+    group.add_argument('--install', metavar='DIR', help='also install the package into this client folder')
+    group.add_argument('--uninstall', metavar='DIR', help='remove Northlight from this client folder')
     ap.add_argument('--out', type=Path, help='package folder (default <out>/vklayer-package)')
     args = ap.parse_args()
     if args.uninstall is not None:
