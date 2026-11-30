@@ -1,7 +1,8 @@
 # Celestial placement and size
 
-The **Sun & moon → Sky style** selector saves
-`[Quality] CelestialStyle=Default` or `Forever` in `northlight-quality.ini`.
+Open **World & weather → Sun & moon → Sky style** in the Northlight settings.
+The options are **Default** and **Forever**. They correspond to
+`[Quality] CelestialStyle=0` and `CelestialStyle=1` in `northlight-quality.ini`.
 Default uses the client's sky palette, visible billboard positions and animated sizes.
 Forever reads regional sky and daylight colors from `forever-atmosphere.bin` on
 Azeroth and Kalimdor. In Outland and Northrend it approximates the sky gradient
@@ -9,6 +10,8 @@ from the local biome, game time and weather using the installed regional fog
 cache. The expansions keep the client's light budget. Uncovered regions use the
 client's palette.
 Both styles can be previewed live with **Enhanced sun, moon & sky** enabled.
+On standalone AMD64 Direct3D 9 clients that provide only a world clock, both
+styles use the native orbit. **Forever** still applies its regional sky palette.
 
 Forever also uses the locally recovered daily orbit and enlargement tables, with
 Northlight's solar calibration and the client's unreduced lunar base:

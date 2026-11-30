@@ -126,6 +126,11 @@ inline float sigma(const Layer& l,float distance,float z,float ground){
     return std::max(l.p[1],0.f)*.01f*std::exp(upper+lower)*curve;
 }
 inline float sigma(const Frame& f,float distance,float z,float ground){float result=0;for(const auto& l:f.layer)result+=sigma(l,distance,z,ground);return result;}
+inline float fogAnisotropy(float value,bool clockSun=false){
+    // The standalone clock has no measured solar glare. Keep its
+    // atmospheric forward peak in range while retaining directional fog.
+    return std::clamp(value,-.99f,clockSun?.8f:.99f);
+}
 inline void constants(const Frame& frame,float out[38][4],float distance,float sourceWeight){
     // Live parity captures can render the same world-space noise on different Present counts.
     static const bool fixedNoise=[] {
@@ -139,7 +144,7 @@ inline void constants(const Frame& frame,float out[38][4],float distance,float s
         if(out[0][i]>0)first=std::min(first,out[1][i]);
         out[2][i]=l.p[5];out[3][i]=std::max(l.p[3],0.f)*.01f;
         out[4][i]=l.p[7];out[5][i]=std::max(l.p[6],0.f)*.01f;
-        out[6][i]=std::clamp(l.p[10],-.99f,.99f);out[7][i]=std::max(l.p[18],0.f);out[8][i]=std::max(l.p[19],.001f);
+        out[6][i]=fogAnisotropy(l.p[10]);out[7][i]=std::max(l.p[18],0.f);out[8][i]=std::max(l.p[19],.001f);
         out[9][i]=l.flag[0];out[10][i]=l.flag[1];out[11][i]=std::max(l.p[9],0.f);
         for(unsigned c=0;c<3;++c){
             // DB2 colours are display RGB; the HDR volume accumulates linear radiance.

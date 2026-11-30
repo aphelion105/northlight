@@ -52,7 +52,10 @@
             NorthlightCelestialDisc::Disc disc;
             if(!NorthlightCelestialDisc::prepare(body.direction,body.tint,body.alpha,body.angularRadius,disc))continue;
             auto& visibility=nativeSkyVisibility[source];
-            visibility.observe(d,layers,disc,context.inverseView,projection,width,height,frame,now);
+            // The standalone clock fallback cannot identify the game's solar
+            // billboard in the captured foreground. Sample the surrounding sky.
+            visibility.observe(d,layers,disc,context.inverseView,projection,width,height,frame,now,
+                               celestial.clockOnly&&source==0);
             const float gain=visibility.gain();
             if(NorthlightDiagnostics::enabled()&&(std::abs(gain-lastNativeSkyReport[source])>.08f||frame%120==0)){
                 lastNativeSkyReport[source]=gain;

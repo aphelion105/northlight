@@ -73,6 +73,7 @@
             volumeHash(c[31],sizeof(float)*3); // The imported medium does not read regional night fraction.
             volumeHash(in.imported.layer,sizeof in.imported.layer);volumeHash(in.imported.direct,sizeof in.imported.direct);volumeHash(in.imported.ambient,sizeof in.imported.ambient);
             volumeHash(&quality.godrays,sizeof quality.godrays);
+            volumeHash(&celestial.clockOnly,sizeof celestial.clockOnly);
             if(quality.godrays)for(unsigned source=0;source<2;++source){const V dir=volumeDirection(source);const float xyz[]={dir.x,dir.y,dir.z};volumeHash(xyz,sizeof xyz);}
             if(quality.godrays){volumeHash(sourceWeights,sizeof sourceWeights);volumeHash(&geometryReady,sizeof geometryReady);
             volumeHash(sourceActive,sizeof sourceActive);volumeHash(&applyDirectionalShadows,sizeof applyDirectionalShadows);
@@ -154,6 +155,8 @@
             const bool floorEligible=!in.imported.valid&&moonFloorSourceCurrent(source,geometryReady,!fogAmbientOnlyCurrent,frameMap);
             bool volumeNoise=false;
             if(in.imported.valid){
+                for(unsigned i=0;i<3;++i)
+                    importedConstants[6][i]=NorthlightForever::fogAnisotropy(in.imported.layer[i].p[10],celestial.clockOnly&&source==0);
                 importedConstants[11][3]=quality.godrays?sourceWeights[source]*underwaterFade.scale():0.f;
                 // The imported direct lobe is calibrated against the sun. The clock-only
                 // moon has no native glow measurement and uses a subdued lunar lobe.

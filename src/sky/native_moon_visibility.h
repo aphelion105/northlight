@@ -4,7 +4,7 @@
 #include "saved_state.h"
 #include "screen_quad.h"
 
-// One in-flight 1x1 measurement of the sky foreground over a celestial disc.
+// One in-flight 1x1 measurement of the sky foreground around a celestial source.
 // Scene depth is deliberately excluded: buildings hide the disc only for
 // the camera, whereas foreground cloud transmission applies to the world.
 class NorthlightNativeSkyVisibility {
@@ -38,7 +38,7 @@ public:
     bool valid()const{return measured;}
     bool hasHistory()const{return pending||measured||visible<1.f;}
     void observe(IDirect3DDevice9* d,IDirect3DTexture9* layers,const NorthlightCelestialDisc::Disc& disc,
-                 const float* view,const float* projection,unsigned width,unsigned height,unsigned frame,DWORD now){
+                 const float* view,const float* projection,unsigned width,unsigned height,unsigned frame,DWORD now,bool outsideBillboard){
         if(pending){
             const HRESULT ready=query->GetData(nullptr,0,0);
             if(ready!=S_FALSE)pending=false;
@@ -61,7 +61,7 @@ public:
         if(std::abs(visible-goal)<.002f)visible=goal;
         if(pending||!layers||(submitted&&frame-submitted<3))return;
         float taps[45][4]={};
-        if(NorthlightCelestialGlow::sourceTaps(disc,view,projection,width,height,1.f,false,taps)<.75f||!prepare(d))return;
+        if(NorthlightCelestialGlow::sourceTaps(disc,view,projection,width,height,1.f,outsideBillboard,taps)<.75f||!prepare(d))return;
         SavedState saved(d);if(!saved.ok)return;
         d->SetDepthStencilSurface(nullptr);
         for(unsigned slot=1;slot<4;++slot)d->SetRenderTarget(slot,nullptr);

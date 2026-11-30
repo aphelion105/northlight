@@ -10,6 +10,9 @@
 int main(){
     using namespace NorthlightExpansionAtmosphere;
     unsigned cases=0;
+    assert(NorthlightForever::fogAnisotropy(.9f)==.9f);
+    assert(NorthlightForever::fogAnisotropy(.9f,true)==.8f);
+    assert(NorthlightForever::fogAnisotropy(-.6f,true)==-.6f);
     for(const auto& p:Profiles)for(unsigned minute=0;minute<1440;minute+=5)for(float storm:{0.f,.5f,1.f}){
         auto f=at(p.map,p.zone,float(minute)/1440,storm);assert(f.valid&&f.skyValid);
         for(const auto& band:f.sky.color)for(float channel:band)assert(std::isfinite(channel)&&channel>=0&&channel<=1);

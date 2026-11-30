@@ -2,6 +2,7 @@
 #include "composite_distance_gpu.cpp"
 #undef main
 #include "sky_composition_renderer.h"
+#include "native_moon_visibility.h"
 
 static float halfFloat(unsigned h){
     const unsigned exponent=(h>>10)&31,mantissa=h&1023;
@@ -85,6 +86,34 @@ int main(int argc,char** argv){
         layers.begin(cases);assert(!layers.native(cases)&&!layers.texture(cases)&&!layers.transmission(cases));
         layers.reset();d->SetDepthStencilSurface(nullptr);target->Release();depth->Release();
     }
+    // A native solar billboard can hide the sky mask at its own position.
+    // Sampling around it still reads the cloud transmission.
+    constexpr unsigned MaskSize=96;
+    const float direction[]={0,0,1},tint[]={1,1,1},projection[]={1,1,1};
+    const float view[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    NorthlightCelestialDisc::Disc sun;
+    assert(NorthlightCelestialDisc::prepare(direction,tint,1,.08f,sun));
+    IDirect3DQuery9* event=nullptr;ok(d->CreateQuery(D3DQUERYTYPE_EVENT,&event));
+    for(unsigned cloud:{255u,80u}){
+        Image mask{MaskSize,MaskSize,D3DFMT_A8R8G8B8,4,std::vector<unsigned char>(MaskSize*MaskSize*4)};
+        for(unsigned y=0;y<MaskSize;++y)for(unsigned x=0;x<MaskSize;++x){
+            const float r=std::hypot(x+.5f-MaskSize/2.f,y+.5f-MaskSize/2.f);
+            mask.pixels[(y*MaskSize+x)*4+3]=r<5.5f?0:static_cast<unsigned char>(cloud);
+        }
+        auto* layers=texture(d,mask);
+        NorthlightNativeSkyVisibility core,ring;
+        for(unsigned frame=1;frame<=16;++frame){
+            ok(d->BeginScene());
+            core.observe(d,layers,sun,view,projection,MaskSize,MaskSize,frame,100*frame,false);
+            ring.observe(d,layers,sun,view,projection,MaskSize,MaskSize,frame,100*frame,true);
+            ok(d->EndScene());wait(event);
+        }
+        assert(core.valid()&&ring.valid()&&core.gain()<.01f);
+        assert(std::fabs(ring.gain()-cloud/255.f)<.01f);
+        layers->Release();++cases;
+    }
+    event->Release();
+    std::puts("PASS solar billboard annulus preserves clear sky and cloud transmission");
     std::printf("sky layer capture GPU cases=%u msaa=%u failures=%u\n",cases,msaaCases,failures);
     assert(cases>=64);staging->Release();shader->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);return failures?1:0;
 }
