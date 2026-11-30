@@ -52,7 +52,8 @@ Working:
 
 Not done:
 
-- Contact AO lacks colour bounce.
+- Contact AO has no colour bounce, by design. Bounce light belongs to
+  dedicated GI code, not yet written (next step 4), not to AO or fog.
 - No other Northlight effect is ported. There is no settings panel, and no
   packaging or launcher for players.
 - Terrain draws are indirect, so their per-draw records are not decoded.
@@ -556,15 +557,12 @@ family that gets no class.
 
 In rough priority order:
 
-1. **Finish contact AO.** Freeing and fog preservation are done. Colour
-   bounce is left: the proxy skips it where world GI supplies bounce, so
-   decide first whether it is wanted.
-2. **Port more effects.** Port them one at a time from the source-linked Vulkan
+1. **Port more effects.** Port them one at a time from the source-linked Vulkan
    effects (`VulkanEffects.cpp` and the files around it in the wowdecomp patch
    on `feat/native-vulkan`) or from `shaders/*.hlsl`. Good candidates need only
    depth, colour and the projection: horizon haze, bloom-free composite parts
    and fog.
-3. **Solve the data gaps.** The view matrix and camera position are not
+2. **Solve the data gaps.** The view matrix and camera position are not
    read yet. The M2 vertex rows hold a 4×4 transform whose last row is a unit
    vector plus a translation, which suggests a combined transform that includes
    the view. That is not confirmed: the scales of rows 0 and 1 do not match the
@@ -572,10 +570,12 @@ In rough priority order:
    the camera pose from client memory and works for this exe. Also read
    terrain indirect records back from the GPU, and find the static (WMO)
    vertex-register base.
-4. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
+3. **Productise.** Rename the layer from `VK_LAYER_NORTHLIGHT_spike`, add
    settings (the proxy's ImGui panel in a present hook), add a player launcher
    or `version.dll` loader stub, and add tests and a package. See options A1
    and A2 in the investigation.
+4. **Write GI.** Colour bounce comes from dedicated GI code, written later.
+   Contact AO stays occlusion only, and fog stays fog.
 
 Before committing changes, run `python scripts/run_tests.py --suite source --strict`
 as `AGENTS.md` requires, and `--suite vklayer --strict` for layer changes. In-game
