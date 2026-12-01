@@ -190,11 +190,11 @@
         replayBoundsCache.readyResume(NorthlightReplaySchedule::pass(replays.size(),replayBoundsCache.readyStart(replays.size()),
             [&](){return replayBoundsCache.canCheap()&&cheapBudget.operations<cheapBudget.maxOperations;},[&](size_t index){return visit(index,0);}));
         replayBoundsCache.heavyResume(NorthlightReplaySchedule::pass(replays.size(),replayBoundsCache.heavyStart(replays.size()),
-            [&](){return replayBoundsCache.canHeavy()&&heavyBudget.operations<heavyBudget.maxOperations;},[&](size_t index){return visit(index,1);}));
+            [&](){return replayBoundsCache.canHeavy()&&heavyBudget.operations<heavyBudget.maxOperations;},[&](size_t index){return visit(index,1);},pointBoundsValid==replays.size()));
         replayBoundsCache.lendToBuild(buildBudget);
         replayBoundsCache.continuePendingBuild(buildBudget);
         replayBoundsCache.buildResume(NorthlightReplaySchedule::pass(replays.size(),replayBoundsCache.buildStart(replays.size()),
-            [&](){return replayBoundsCache.canBuild()&&buildBudget.vertices<buildBudget.maxVertices&&buildBudget.operations<buildBudget.maxOperations;},[&](size_t index){return visit(index,2);}));
+            [&](){return replayBoundsCache.canBuild()&&buildBudget.vertices<buildBudget.maxVertices&&buildBudget.operations<buildBudget.maxOperations;},[&](size_t index){return visit(index,2);},pointBoundsValid==replays.size()));
         const size_t reservedCheapVisited=cheapVisited;
         replayBoundsCache.finishReservedTurnsAndLend();
         const size_t operationLimit=replayBoundsCache.operationLimit();
@@ -203,7 +203,7 @@
         // through this bonus turn could strand cold/heavy packets exclusively
         // after their reserved phases on every frame of a periodic draw list.
         NorthlightReplaySchedule::pass(replays.size(),replayBoundsCache.readyStart(replays.size()),
-            [&](){return replayBoundsCache.canCheap()&&cheapBudget.operations<cheapBudget.maxOperations;},[&](size_t index){return visit(index,3);});
+            [&](){return replayBoundsCache.canCheap()&&cheapBudget.operations<cheapBudget.maxOperations;},[&](size_t index){return visit(index,3);},pointBoundsValid==replays.size());
         replayBoundsCache.settleClock();
         const size_t evaluationOperations=cheapBudget.operations+heavyBudget.operations;
         buildBudget.maxOperations=std::min(buildBudget.maxOperations,evaluationOperations>=operationLimit?size_t(0):operationLimit-evaluationOperations);

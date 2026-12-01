@@ -163,7 +163,8 @@ checks['near list: current actor maps and self; hard half-budget caps, then ever
     and 'budget.maxOperations=operations;if(maxVertices)budget.maxVertices=vertices;' in job
     and 'budget.maxOperations=maxOperations;budget.maxVertices=maxVertices;' in job
     and job.index('budget.maxOperations=operations;')<job.index('NorthlightReplayBoundsNear::nearFirst(')<job.index('budget.maxOperations=maxOperations;')
-    and all('return visit(index,'+str(phase)+');}));' in job for phase in range(3))
+    and 'return visit(index,0);}));' in job
+    and all(f'return visit(index,{phase});}},t.valid==count));' in job for phase in (1,2))
     and 'skipOuter' not in job and 'inline constexpr float Limit=NorthlightActorShadowMap::Stay+(NorthlightActorShadowMap::Leash+CasterYards)/NorthlightActorShadowMap::Radius;' in near)
 sel=fp.src('world_shadow_experiment.inl').read_text()
 checks['ring 0 is the self: the selection marks the self\'s draws every frame (not only with diagnostics), injected props never inherit the mark']=(

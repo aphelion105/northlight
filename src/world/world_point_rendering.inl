@@ -681,6 +681,9 @@
             else pointCold.facesMeshInvalidated+=written;
         }
         if(rebuild){pointSlot().cacheValid=true;pointSlot().cacheSource=pointSlot().selected.sourceId;} /* cycling: already valid, its remaining faces wait for their frame */
+        // The next lamp reuses these face lists. Record this update while its
+        // candidates still describe the faces whose content was just proved.
+        if(withReplays&&profileSampled())profilePointUsed();
         if(cycling&&!pointSlot().faceCycle.advance()){pointSlot().ready=true;++pointUpdates;return true;} /* stale until the last group */
         if(cycling)pointSlot().schedule.commit(pointSlot().faceCycle.startedAt,pointSlot().selected,pointSlot().faceCycle.generation);
         else pointSlot().schedule.commit(updateAt,pointSlot().selected,meshGeneration);

@@ -14,12 +14,12 @@
     // line inside the cascade or renderEffects spans.
     struct SplitResult {bool valid=false;uint64_t draws=0;unsigned stateCalls=0,clockReads=0;int64_t ticks[3]={};unsigned marks[3]={},constants[3]={};};
     SplitResult splitResults[4];int64_t uploadWindowTicks=-1; /* 0.3.152: -1 not measured this frame */
-    std::vector<const Replay*> replayProfileUsed,replayGiPacked; /* drawn by any pass / packed for GI, this profile frame */
+    std::vector<const Replay*> replayProfileUsed,replayGiPacked; /* shadow consumers / GI packing on this sampled frame */
     void keepReplaySplit(int slot,const ReplaySplit& s,uint64_t draws,unsigned stateCalls){
         auto& r=splitResults[slot];r.valid=true;r.draws=draws;r.stateCalls=stateCalls;r.clockReads=s.clockReads();
         for(unsigned b=0;b<3;++b){r.ticks[b]=s.ticks[b];r.marks[b]=s.marks[b];r.constants[b]=s.constants[b];}
     }
-    // The point cube drew these replays this frame (a committed fresh update).
+    // Include candidates used to validate cached faces as well as fresh draws.
     void profilePointUsed(){try{for(const auto& face:pointReplayCandidates)for(size_t index:face)if(index<replays.size())replayProfileUsed.push_back(replays[index].get());}catch(...){}}
     // endFrame(), profile sample frames: split per rendered slot, cascade actions, capture waste.
     // 0.3.160: game self-read cost since the previous profile sample (all frames in between).
@@ -34,7 +34,7 @@
             calls>selfReadCalls0?ms*1000.0/double(calls-selfReadCalls0):0.0);
         selfReadCalls0=calls;selfReadBytes0=bytes;selfReadFailures0=failures;selfReadTicks0=ticks;selfReadFrames0=frames;
     }
-    void logRenderProfile(){
+    void logRenderProfile(unsigned rendererFrame){
         namespace P=NorthlightRenderThreadProbe;
         const double tick=captureFrequency.QuadPart>0?1000.0/double(captureFrequency.QuadPart):0.0; /* ms per tick */
         logSelfReads(tick);
@@ -47,15 +47,27 @@
                 slot/2,slot%2,(unsigned long long)r.draws,calls,r.constants[0],r.constants[1],r.constants[2],own,state,draw,
                 per(own,r.marks[P::Own],double(r.draws)),per(state,r.marks[P::State],calls),per(draw,r.marks[P::Draw],double(r.draws)),calls>0?state*1000.0/calls:0.0,r.clockReads,clock*1e6,double(r.clockReads)*clock);
         }
-        // Captured replays (selected and unselected) that no directional pass or cube face
-        // drew and that were not packed for GI: what a lighter capture path could skip.
+        // Count captured packets with no observed shadow or GI consumer this frame.
+        // A later frame can still need the same geometry or pose.
         size_t captured=0,unused=0,unusedBytes=0;
         if(captureMode!=CaptureSkipped){
+            // Each packet contributes to one column: neither, shadow only, GI only, or both.
+            unsigned consumers[5][4]={};
             std::sort(replayProfileUsed.begin(),replayProfileUsed.end());std::sort(replayGiPacked.begin(),replayGiPacked.end());
             auto count=[&](const std::vector<std::unique_ptr<Replay>>& list){for(const auto& p:list){++captured;
-                if(std::binary_search(replayProfileUsed.begin(),replayProfileUsed.end(),p.get())||std::binary_search(replayGiPacked.begin(),replayGiPacked.end(),p.get()))continue;
+                const bool shadow=std::binary_search(replayProfileUsed.begin(),replayProfileUsed.end(),p.get());
+                const bool gi=std::binary_search(replayGiPacked.begin(),replayGiPacked.end(),p.get());
+                const auto meta=captureShaders.find(p->originalShader);
+                const unsigned group=meta==captureShaders.end()?4:meta->second.wmo?0:meta->second.detailDoodad?1:p->shadowSkinned?2:3;
+                ++consumers[group][unsigned(shadow)+2*unsigned(gi)];
+                if(shadow||gi)continue;
                 ++unused;unusedBytes+=p->mesh().byteSize();}};
             count(replays);count(heldShadowReplays);
+            constexpr const char* names[]={"wmo","grass","skinned","otherModel","unclassified"};
+            for(unsigned i=0;i<5;++i){
+                const auto& c=consumers[i];
+                logf("REPLAY_CONSUMERS rendererFrame=%u class=%s neither=%u shadowOnly=%u giOnly=%u both=%u",rendererFrame,names[i],c[0],c[1],c[2],c[3]);
+            }
         }
         const double perCandidateUs=replayCaptureCalls?double(replayCaptureTicks)*tick*1000.0/replayCaptureCalls:0.0;
         // 0.3.150: model capture net of its timers (per candidate one CpuScope, plus the capture-phase subset's reads),

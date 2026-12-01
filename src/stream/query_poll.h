@@ -104,12 +104,14 @@ struct EventQueueProfile {
     std::uint64_t publishNs=0,handoffNs=0,drainNs=0,entryNs=0;
     std::uint64_t queuedCommands=0,retiredCommands=0,maxHandoffNs=0;
     unsigned maxHandoffBehind=0xffff;
+    std::uint64_t longestDrainStart=0,longestDrainEnd=0;
     void record(std::uint64_t tripStart,std::uint64_t posted,std::uint64_t seen,std::uint64_t served,std::uint64_t poll,
                 std::uint64_t queued,std::uint64_t retired,unsigned behind){
         if(!posted||posted<tripStart||seen<posted||served<seen||poll<served)return;
         ++samples;drained+=retired!=0;
         publishNs+=posted-tripStart;handoffNs+=seen-posted;drainNs+=served-seen;entryNs+=poll-served;
         queuedCommands+=queued;retiredCommands+=retired;
+        if(!longestDrainStart||served-seen>longestDrainEnd-longestDrainStart){longestDrainStart=seen;longestDrainEnd=served;}
         if(seen-posted>maxHandoffNs){maxHandoffNs=seen-posted;maxHandoffBehind=behind;}
     }
 };

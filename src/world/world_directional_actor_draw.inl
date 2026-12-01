@@ -17,9 +17,11 @@
             return submitReplay(p.get(),actorPass,actorRows,am,actorSplit,result.replayConstantBytes,result.replayConstantCalls,
                                 [&](HRESULT h,const char* s){return check(h,s);},range,pair,uploadFloats);
         };
+        const bool profiled=profileSampled();
         const auto actorTrack=[&](uint32_t index){
             const auto& p=replays[index];
             ++drawnHere;
+            if(profiled)try{replayProfileUsed.push_back(p.get());}catch(...){}
             if(fogBoundsKnown){float bounds[4];fogBoundsKnown=NorthlightActorShadowMap::fogBoundsForFiniteMatrix(p->pointBounds.valid,p->pointBounds.low,p->pointBounds.high,am,bounds);
                 if(fogBoundsKnown)for(unsigned axis=0;axis<2;++axis){fogBounds[axis]=std::min(fogBounds[axis],bounds[axis]);fogBounds[axis+2]=std::max(fogBounds[axis+2],bounds[axis+2]);}}
         };

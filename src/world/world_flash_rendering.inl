@@ -16,9 +16,11 @@
             replayBoundsJoin();float rows[16];NorthlightWorldMath::replayProjection(context.inverseView,matrix,rows);
             casters.bindReplay();NorthlightShadowReplay::Pass replayPass(d);
             NorthlightRenderThreadProbe::Off split;size_t bytes=0,calls=0;
+            const bool profiled=profileSampled();
             for(const auto& p:replays){const auto& b=p->pointBounds;
                 if(b.valid&&NorthlightShadowBounds::clipRejectAffine(vec(b.low),vec(b.high),matrix))continue;
                 if(!submitReplay(p.get(),replayPass,rows,matrix,split,bytes,calls,[&](HRESULT h,const char* what){return casters.check(h,what);}))return false;
+                if(profiled)try{replayProfileUsed.push_back(p.get());}catch(...){}
             }
         }
         return true;

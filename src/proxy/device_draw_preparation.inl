@@ -5,7 +5,10 @@
         if(!gpuFrameStarted){
             gpuFrameStarted=true;
             if(gpuSceneProfile&&diagnostics())gpuSceneProfile->beginFrame(frame,NorthlightRenderThreadProbe::sampleFrame(frame));
-            if(materialProfile)materialProfile->beginFrame(frame,world&&NorthlightQuality::renderProfile(world->surfaceSettings())&&NorthlightRenderThreadProbe::sampleFrame(frame));
+            if(materialProfile){
+                const bool profiling=world&&NorthlightQuality::renderProfile(world->surfaceSettings());
+                materialProfile->beginFrame(frame,profiling&&NorthlightRenderThreadProbe::sampleFrame(frame),profiling);
+            }
         }
         aoActorBeginFrame();aoActorDrawKnown=aoActorDrawSkin=aoActorDepthWrite=false;
         ++drawCalls;maskKind=0;nativeLocalDomain=false;if(nameRun)nameMaskRunBreak();traceUiDraw();

@@ -6,6 +6,10 @@
 using NorthlightReplaySchedule::pass;
 int main(){
     assert(pass(0,7,[]{return true;},[](size_t){assert(false);return false;})==0);
+    for(size_t count:{0u,1u,586u})for(size_t start:{0u,585u,1200u}){
+        const auto cursor=pass(count,start,[]{return true;},[](size_t){return false;});
+        assert(pass(count,start,[]{assert(false);return false;},[](size_t){assert(false);return false;},true)==cursor);
+    }
     // Cold misses must not prevent ready models later in the phase from running.
     std::vector<size_t> seen;unsigned budget=8;
     auto next=pass(8,0,[&]{return budget>0;},[&](size_t i){seen.push_back(i);--budget;return i<5;});

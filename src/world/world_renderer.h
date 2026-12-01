@@ -979,6 +979,8 @@ private:
     size_t captureRejectedBytes=0,acceptedSkinnedBytes=0,acceptedOtherBytes=0;
     bool captureSampled=false;
     void* captureRasterContext=nullptr;bool(*captureRasterReader)(void*,const D3DRENDERSTATETYPE*,unsigned,DWORD*)=nullptr;
+    bool(*capturePixelReader)(void*,IDirect3DPixelShader9*&)=nullptr;
+    unsigned capturePixelBorrows=0,capturePixelGets=0,captureSamplerPairs=0;
     bool captureShortfall=false; /* this capture frame lost a draw to the capture limits (bytes or count) */
     // 0.3.140 cadence of the constant-epoch self-check (replay_capture_constants.h
     // verify(): repairs a pose on mismatch): the renderer's frame%120==0, independent
@@ -1835,7 +1837,7 @@ public:
         paletteFrameValid=false;staticPivotReady=false;rigidMemory.clearDrawn(); /* 0.3.173: drawn marks are per capture frame */
         if(!valid||failed||workerFault())stateBlocks.clear();
         /* 0.3.149 RenderProfile lines: after every measured span of the frame */
-        if(profileSampled())logRenderProfile();else{replayProfileUsed.clear();replayGiPacked.clear();}
+        if(profileSampled())logRenderProfile(rendererFrame);else{replayProfileUsed.clear();replayGiPacked.clear();}
 #ifdef NORTHLIGHT_REPLAY_STAND
         if(profileSampled())logf("WORLD shadow packet bank rendererFrame=%u reads=%u loans=%u readRegisters=%u loanRegisters=%u",
             rendererFrame,capturePacketReads,capturePacketLoans,capturePacketReadRegisters,capturePacketLoanRegisters);
@@ -1922,6 +1924,8 @@ public:
         captureRejectedBytes=acceptedSkinnedBytes=acceptedOtherBytes=0;nearAdmitted=nearRefused=0;nearBytes=0;nearAnchorReady=false;
         admission.endFrame(size_t(captureBudgetMiB)*1048576,replaySnapshots.bytesRead());admissionOn=false;rootMemo.clear();rootReads=rootMemoHits=0;gatedBodies.clear(); /* 0.3.211 (task 31): the next frame's cut, after the log read this frame's counters; no-op when no skinned draw armed it */
         previousCacheHits=terrainBoundsCache.persistentHits();capturedConstantBytes=capturedConstantCalls=0;capturedSM1Draws=capturedRelativeDraws=0;
+        if(captureSampled)logf("MODEL capture state rendererFrame=%u pixelBorrows=%u pixelGets=%u samplerPairs=%u",rendererFrame,capturePixelBorrows,capturePixelGets,captureSamplerPairs);
+        capturePixelBorrows=capturePixelGets=captureSamplerPairs=0;
         terrainCaptureTicks=replayCaptureTicks=0;terrainCaptureCalls=terrainUPCalls=replayCaptureCalls=unknownCaptureCalls=captureSourceHandoffs=0;captureSampled=false;
 #ifdef NORTHLIGHT_REPLAY_STAND
         captureProjectionGets=captureProjectionLoans=0;
@@ -2045,7 +2049,9 @@ public:
     IDirect3DTexture9* materialDetail=nullptr,*materialOcclusion=nullptr,*modelNormals=nullptr;float materialBumpGain=0,materialBumpDistance=48,materialOcclusionDistance=8;bool materialCaptureResident=false;
     NorthlightMaterialProfile* materialProfile=nullptr;
     void setMaterialProfiler(NorthlightMaterialProfile* p){materialProfile=p;}
-    void setCaptureRasterStateSource(void* context,bool(*reader)(void*,const D3DRENDERSTATETYPE*,unsigned,DWORD*)){captureRasterContext=context;captureRasterReader=reader;}
+    void setCaptureRasterStateSource(void* context,bool(*reader)(void*,const D3DRENDERSTATETYPE*,unsigned,DWORD*),bool(*pixel)(void*,IDirect3DPixelShader9*&)=nullptr){
+        captureRasterContext=context;captureRasterReader=reader;capturePixelReader=context==d?pixel:nullptr;
+    }
     // Explicit diagnostics only; normal-view capture never changes a quality
     // setting, debug mode, shadow refresh or temporal-history decision.
     bool requestNormalGpuDiagnosticCapture(){if(gpuDiagnosticCaptures==~0u||gpuNormalDiagnosticRequested)return false;gpuNormalDiagnosticRequested=true;return true;}
@@ -3684,11 +3690,23 @@ public:
         // Stock grass is straight-alpha blended even when it writes a cutout
         // depth pass. Prove its PS before allowing this exception; actors and
         // unknown/additive vegetation retain the normal conservative rejection.
+        const FogShader* pixelInfo=nullptr;
+        const auto readPixelInfo=[&]{
+            IDirect3DPixelShader9* currentPixel=nullptr;
+            NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> owned;
+            if(capturePixelReader&&capturePixelReader(captureRasterContext,currentPixel)){if(sample)++capturePixelBorrows;}
+            else{
+                if(sample)++capturePixelGets;
+                if(FAILED(d->GetPixelShader(owned.out())))return false;
+                currentPixel=owned.p;
+            }
+            const auto it=fogShaders.find(currentPixel);
+            pixelInfo=it==fogShaders.end()?nullptr:&it->second;
+            return true;
+        };
         bool detailPixel=false;DWORD blend=0;
         if(metadata.detailDoodad){
-            NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> pixel;
-            if(FAILED(d->GetPixelShader(pixel.out()))){++detailMaskRejected;return;}
-            const auto it=fogShaders.find(pixel.p);detailPixel=it!=fogShaders.end()&&it->second.detailDoodad;
+            detailPixel=readPixelInfo()&&pixelInfo&&pixelInfo->detailDoodad;
             if(!detailPixel){++detailMaskRejected;return;}
         }
         fate.reason=NorthlightShadowFate::Blend;
@@ -3729,27 +3747,22 @@ public:
         else if(sample)alphaStateQueriesSkipped+=2;
         if(alpha&&alphaFunc!=D3DCMP_GREATER&&alphaFunc!=D3DCMP_GREATEREQUAL)return;
         float shaderCutoff=-1;unsigned alphaMode=0;
+        const bool pixelKnown=detailPixel||readPixelInfo();
         if(alpha){
-            NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> pixel;
-            if(SUCCEEDED(d->GetPixelShader(pixel.out()))){
-                const auto it=fogShaders.find(pixel.p);
-                if(it!=fogShaders.end()&&it->second.alpha.outputKnown){
-                    NorthlightDrawSnapshot::Ref<IDirect3DSurface9> target;D3DSURFACE_DESC desc{};
-                    if(SUCCEEDED(d->GetRenderTarget(0,target.out()))&&target.p&&SUCCEEDED(target->GetDesc(&desc)))
-                        alphaMode=NorthlightShadowAlpha::fixedTestMode(it->second.alpha,metadata.color0W,ref,alphaFunc==D3DCMP_GREATEREQUAL,unsigned(desc.Format));
-                    // Unsupported MRT hardware retains the proved mask recipe
-                    // with legacy clip precision, without retrying every map.
-                    if(NorthlightShadowAlpha::fixed(alphaMode)&&!shadowReplayAlpha.supported(desc.Format))
-                        alphaMode=unsigned(NorthlightShadowAlpha::recipe(alphaMode));
-                    if(sample&&NorthlightShadowAlpha::fixed(alphaMode))++shaderAlphaCaptured;
-                }
+            if(pixelKnown&&pixelInfo&&pixelInfo->alpha.outputKnown){
+                NorthlightDrawSnapshot::Ref<IDirect3DSurface9> target;D3DSURFACE_DESC desc{};
+                if(SUCCEEDED(d->GetRenderTarget(0,target.out()))&&target.p&&SUCCEEDED(target->GetDesc(&desc)))
+                    alphaMode=NorthlightShadowAlpha::fixedTestMode(pixelInfo->alpha,metadata.color0W,ref,alphaFunc==D3DCMP_GREATEREQUAL,unsigned(desc.Format));
+                // Unsupported MRT hardware retains the proved mask recipe
+                // with legacy clip precision, without retrying every map.
+                if(NorthlightShadowAlpha::fixed(alphaMode)&&!shadowReplayAlpha.supported(desc.Format))
+                    alphaMode=unsigned(NorthlightShadowAlpha::recipe(alphaMode));
+                if(sample&&NorthlightShadowAlpha::fixed(alphaMode))++shaderAlphaCaptured;
             }
         }else{
-            NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> pixel;
-            if(FAILED(d->GetPixelShader(pixel.out())))return;
-            const auto it=fogShaders.find(pixel.p);
-            if(it!=fogShaders.end()&&it->second.alpha.discard){
-                const auto& mask=it->second.alpha;
+            if(!pixelKnown)return;
+            if(pixelInfo&&pixelInfo->alpha.discard){
+                const auto& mask=pixelInfo->alpha;
                 if(!mask.known||!metadata.color0W){if(sample)++shaderAlphaRejected;return;}
                 float value[4];if(FAILED(d->GetPixelShaderConstantF(mask.ref,value,1)))return;
                 shaderCutoff=value[mask.component];if(!std::isfinite(shaderCutoff)||shaderCutoff<0||shaderCutoff>1){if(sample)++shaderAlphaRejected;return;}
@@ -3912,7 +3925,11 @@ public:
             !NorthlightReplayDrawState::skipOpaque()||captureActor;
         if(materialNeeded){
             if(FAILED(d->GetTexture(0,&p->texture))||((alpha||alphaMode==1||alphaMode==3)&&!p->texture))return;
-            if(FAILED(d->GetSamplerState(0,D3DSAMP_ADDRESSU,&p->addressU))||FAILED(d->GetSamplerState(0,D3DSAMP_ADDRESSV,&p->addressV)))return;
+            DWORD address[2];
+            static_assert(D3DSAMP_ADDRESSU==1&&D3DSAMP_ADDRESSV==2);
+            if(nativeSamplerReader&&nativeSamplerReader(nativeSamplerContext,0,3,address)){
+                p->addressU=address[0];p->addressV=address[1];if(sample)++captureSamplerPairs;
+            }else if(FAILED(d->GetSamplerState(0,D3DSAMP_ADDRESSU,&p->addressU))||FAILED(d->GetSamplerState(0,D3DSAMP_ADDRESSV,&p->addressV)))return;
             if(p->addressU<D3DTADDRESS_WRAP||p->addressU>D3DTADDRESS_CLAMP||p->addressV<D3DTADDRESS_WRAP||p->addressV>D3DTADDRESS_CLAMP)return;
         }else p->addressU=p->addressV=D3DTADDRESS_WRAP;
         phase.next(CaptureFinalize);
@@ -4288,10 +4305,8 @@ public:
         // With no geometry, no upload/cascade mark closes the world setup.
         // Its elapsed interval can include CPU queue idle; do not bill it to empty point shadows.
         if(profile&&!geometryReady)profile->mark("WorldSetup");
-        const unsigned pointUpdatesBefore=pointUpdates;
         if(geometryReady&&effects.shadows&&debug==0&&quality.pointShadows)renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime);else pointReady=false;
         if(lightingCapture)lightingCapture->pointSources(pointTargets.slots(),GetTickCount(),pointReady);
-        if(pointUpdates!=pointUpdatesBefore&&profileSampled())profilePointUsed(); /* capture waste (RenderProfile) */
         if(geometryReady&&effects.shadows&&debug==0)renderFlashShadows(atmosphere.lights,replaysComplete,actorShadows);else flashShadows.invalidate();
         if(profile)profile->mark("PointShadow");
         bucket(NorthlightEffectsBuckets::Point);

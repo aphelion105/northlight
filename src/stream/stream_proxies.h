@@ -359,10 +359,10 @@ struct StreamCore {
         const auto& e=eventQueueFrame;
         if(sink&&e.samples&&(sampled||queryFrame[8].frameReportDue(false))){
             char line[440];std::snprintf(line,sizeof line,
-                "CSTREAM EVENT_QUEUE gameFrame=%llu samples=%u drained=%u publishMs=%.4f handoffMs=%.4f drainMs=%.4f entryMs=%.4f queuedCommands=%llu retiredCommands=%llu maxHandoffMs=%.4f maxHandoffBehind=%u",
+                "CSTREAM EVENT_QUEUE gameFrame=%llu samples=%u drained=%u publishMs=%.4f handoffMs=%.4f drainMs=%.4f entryMs=%.4f queuedCommands=%llu retiredCommands=%llu maxHandoffMs=%.4f maxHandoffBehind=%u longestDrainStartNs=%llu longestDrainEndNs=%llu",
                 (unsigned long long)frameNo,e.samples,e.drained,double(e.publishNs)/1e6,double(e.handoffNs)/1e6,
                 double(e.drainNs)/1e6,double(e.entryNs)/1e6,(unsigned long long)e.queuedCommands,
-                (unsigned long long)e.retiredCommands,double(e.maxHandoffNs)/1e6,e.maxHandoffBehind);sink(line);
+                (unsigned long long)e.retiredCommands,double(e.maxHandoffNs)/1e6,e.maxHandoffBehind,(unsigned long long)e.longestDrainStart,(unsigned long long)e.longestDrainEnd);sink(line);
         }
         eventQueueFrame={};
         for(auto& item:queryFrame)item={};

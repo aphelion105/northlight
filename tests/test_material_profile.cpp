@@ -59,5 +59,17 @@ int main(){
      findLog("stage=subdivide domain=4 mode=3 calls=1 exclusiveMs=0.000300 inclusiveMs=0.000300 items=4 bytes=172");
      findLog("stage=geometryUpload domain=4 mode=3 calls=1 exclusiveMs=0.000200 inclusiveMs=0.000200 items=4 bytes=148");
     }assert(!d.live);
+#ifdef _WIN32
+    _putenv_s("NORTHLIGHT_PROFILE_GAME_SCENE","1");
+#else
+    setenv("NORTHLIGHT_PROFILE_GAME_SCENE","1",1);
+#endif
+    {P deep(&d,clockNow);d.ready=true;logs.clear();deep.beginFrame(127,true);
+     for(unsigned i=0;i<320;++i){P::Scope draw(&deep,P::NativeDraw,17,true);}
+     deep.sceneBoundary();{P::Scope late(&deep,P::CaptureDraw,17,true);}deep.effectsBoundary();deep.endFrame();deep.poll();
+     findLog("SCENE_GPU_COVERAGE frame=127 attempted=320 measured=320 complete=1");
+     findLog("SCENE_SUBMISSION frame=127");logs.clear();deep.beginFrame(254,true);deep.endFrame();deep.poll();
+     findLog("SCENE_GPU_COVERAGE frame=254 attempted=0 measured=0 complete=0");
+     logs.clear();deep.beginFrame(255,false,false);deep.endFrame();assert(logs.empty());}
     std::puts("MATERIAL_PROFILE_PASS disabled_zero_work exclusive_nested_cpu domains_modes nonblocking_gpu saturation coverage failure_reset");
 }

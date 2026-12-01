@@ -458,6 +458,8 @@ def measure(args, scene, output, client, report):
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
     private = args.desktop == 'private'
+    if getattr(args, 'present_intervals', False) and args.case in ('x86-dxvk', 'x64-dxvk'):
+        env['NORTHLIGHT_FRAME_INTERVALS'] = '1'
     private_native = private and args.case.startswith('native-')
     scripted_login = private_native and launch_flag == '-d3d9ex'
     if private:
@@ -568,8 +570,10 @@ def measure(args, scene, output, client, report):
                     if now >= login_start + 7:
                         report['private_input_focus'] = desktop.focus_window(hwnd)
                 # Windows can deny activation during the login-to-world transition.
-                # Retry in the warm-up only, before the fixture arms the timing window.
-                if (not desktop and spawned and not armed and now >= next_placement and
+                # Retry in the warm-up only, before the measurement starts.
+                placement_open = (not any(line.startswith('BENCH phase=start ') for line in events)
+                                  if foreground else spawned and not armed)
+                if (not desktop and placement_open and now >= next_placement and
                         (hwnd != placed or (user.GetForegroundWindow() == hwnd) != foreground)):
                     if foreground:
                         live.focus_private_window(hwnd)
@@ -610,7 +614,7 @@ def measure(args, scene, output, client, report):
         if args.case in NORTHLIGHT_D3D9_CASES:
             renderer_lines = live.log_lines(client / live.LOG)
             anchored = any(line.startswith('FRAME interval ') and ' lastQpc=' in line for line in renderer_lines)
-            require_present_timing = anchored
+            require_present_timing = anchored or getattr(args, 'present_intervals', False)
             deadline = time.monotonic() + (5 if require_present_timing else 0)
             while True:
                 presents = present_timing(renderer_lines, ticks, foreground=foreground)
@@ -701,12 +705,16 @@ def main():
     parser.add_argument('--desktop', choices=('private', 'interactive', 'foreground'), default='private',
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, default=180, help='Maximum client time per scene in seconds')
+    parser.add_argument('--present-intervals', action='store_true',
+                        help='Record D3D9 proxy Present intervals with diagnostics disabled')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
     parser.add_argument('--keep-client', action='store_true', help='Retain private clients for investigation')
     parser.add_argument('--effects', type=int, choices=(0, 1),
                         help='Override and verify Effects for a Northlight D3D9 case (0 bypasses scene effects)')
     args = parser.parse_args()
+    if args.present_intervals and args.case not in ('x86-dxvk', 'x64-dxvk'):
+        parser.error('--present-intervals requires a D3D9 proxy case')
     if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES and args.case not in ('native-vulkan', 'native-vulkan-hdr'):
         parser.error('--render-profile requires a Northlight case')
     if args.effects is not None and args.case not in NORTHLIGHT_D3D9_CASES:
