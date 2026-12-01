@@ -11,8 +11,8 @@ import northlight_paths as fp
 
 def main():
     path=fp.src('world_local_lighting.h')
-    line=next(line.strip() for line in path.read_text().splitlines() if 'const auto& a=viewValid?' in line and 'rects[index+1]' in line)
-    assert line.count('viewValid&&pair?')==1
+    line=next(line.strip() for line in path.read_text().splitlines() if 'const auto& a=view.valid?' in line and 'rects[index+1]' in line)
+    assert line.count('view.valid&&pair?')==1
     # Execute the production reference expressions against an independently
     # checked array for every supported count and wide-shader/view combination.
     control=r'''
@@ -22,8 +22,8 @@ def main():
 struct Rect {long left=0,top=0,right=10,bottom=10;};
 struct Checked {std::array<Rect,17> rows{};const Rect& operator[](unsigned i)const{assert(i<rows.size());return rows[i];}};
 int main(){Checked rects;
-for(unsigned size=1;size<=136;++size)for(bool view:{false,true})for(bool shader:{false,true}){
- const bool viewValid=view;for(unsigned first=0;first<size;){const unsigned index=first/8;const bool pair=shader&&first+8<size;const Rect whole{};
+for(unsigned size=1;size<=136;++size)for(bool hasView:{false,true})for(bool shader:{false,true}){
+ const struct {bool valid;} view{hasView};for(unsigned first=0;first<size;){const unsigned index=first/8;const bool pair=shader&&first+8<size;const Rect whole{};
  PRODUCTION
  assert(a.right==10&&b.right==10);first+=pair?16:8;}}
 std::puts("All136counts x view/wide-shader availability pass");}
@@ -42,7 +42,7 @@ std::puts("All136counts x view/wide-shader availability pass");}
                 exe=tmp/(name+'-'+mode+suffix)
                 subprocess.run([*compiler,'-std=c++17','-UNDEBUG','-Wall','-Wextra','-Werror',*flags,*fp.test_include_flags(),str(source),'-o',str(exe)],env=env,check=True)
                 print(mode,subprocess.check_output([str(exe)],text=True),end='',flush=True)
-        bounds.write_text(control.replace('PRODUCTION',line.replace('viewValid&&pair?','viewValid?')))
+        bounds.write_text(control.replace('PRODUCTION',line.replace('view.valid&&pair?','view.valid?')))
         exe=tmp/('old-bounds'+suffix)
         subprocess.run([*compiler,'-std=c++17','-UNDEBUG','-O2',str(bounds),'-o',str(exe)],env=env,check=True)
         assert subprocess.run([str(exe)],stdout=subprocess.PIPE,stderr=subprocess.PIPE).returncode!=0,'Original unpaired access was not rejected'

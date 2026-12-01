@@ -49,7 +49,9 @@ assert 'if(!profile||!profile->recording()||!resume||profileSplitFailed)return;'
 assert 'localLighting.reset();' in cpu
 assert 'drop(profileSplitSurface);' in local and 'drop(localDirect16PS);' in local
 shader=world_source_text(fp.src('world_effects.hlsl'))
+wide=shader[shader.index('float4 localDirectWide('):shader.index('float4 LocalDirect16(')]
 lo16=shader[shader.index('float4 LocalDirect16('):shader.index('float3 removalScale(')]
 assert 'uniform float4 LampPos[16]:register(c84),uniform float4 LampColor[16]:register(c100)' in lo16
-assert 'return float4(result*(LocalLightInfo.y*(1-LocalLightInfo.z*sunlit)),0);' in lo16
+assert 'return localDirectWide(uv,LampPos,LampColor,false);' in lo16  # LocalDirect16 and its Glint variant share one body
+assert 'return float4(result*(LocalLightInfo.y*(1-LocalLightInfo.z*sunlit)),0);' in wide
 print('wiring ok')
