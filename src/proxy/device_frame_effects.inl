@@ -54,7 +54,8 @@
         if (!saved.ok) return;
         const bool normalsView=worldDebug==NormalsView;
         const bool ssaoView=worldDebug==SsaoView;
-        IDirect3DTexture9* coverage=effectCoverage.texture(ext,saved.targets[0]);
+        bool resolvedAlpha=false;
+        IDirect3DTexture9* coverage=effectCoverage.texture(ext,saved.targets[0],&resolvedAlpha);
         // Include deferred material/model captures; in-scene MRT work is part
         // of GameScene and cannot be attributed by this interval alone.
         surfaceTimerOpen=world&&world->gpuBudgetMs()&&gpuTimer->begin(frame);
@@ -190,7 +191,7 @@
         const bool celestial=celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0;
         const bool renderCelestialSky=celestial&&!skyLayers.native(frame);float sunElevation=0;
         publishSkyFlash();
-        if(celestial)world->sampleNativeSky(skyLayers.transmission(frame),width,height,frame,!celestialDiscs->claimedClockBody(0));
+        if(celestial)world->sampleNativeSky(skyLayers.transmission(frame),width,height,frame);
         auto renderCelestial=[&](IDirect3DSurface9* target){
             NorthlightCelestial::Context sky;float inverseView[16],projection[3];
             if(world->celestialContext(sky,inverseView,projection)){sunElevation=sky.sun.direction[2]-sky.horizonSine; /* over the camera's far edge, as the composite's haze band */
@@ -302,7 +303,10 @@
             traceWorld=0;
             world->setMaterialDetail(autoBump?autoBump->texture():nullptr,autoBump?autoBump->gain():0.f,autoBump?autoBump->distance():48.f,autoBump?autoBump->occlusionTexture():nullptr,autoBump?autoBump->occlusionDistance():8.f,autoBump&&autoBump->active()&&autoBump->hasCaptureResources(),autoBump&&autoBump->capturedFoliage());
             world->setModelNormals(modelNormals?modelNormals->texture():nullptr,modelNormals&&modelNormals->usedSampleGrid());
-            world->setNameMask(maskOn?worldDepth:nullptr);
+            // Partial glyph coverage protects the text without cutting a hole
+            // in the fog behind its antialiased edges. Keep the stencil for
+            // unsupported draws and for the later weather/appearance passes.
+            world->setNameMask(maskOn&&(!resolvedAlpha||nameMask.alphaCaptureMissed)?worldDepth:nullptr);
             auto* rain=packRainForeground(rainMaskTex,scene.get(),coverage,effectCoverage.hasEmission(),linearHdr,tideglassRainMask);
             world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());
             world->setPrelitMask(prelitMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr);
@@ -359,6 +363,9 @@
         if(world&&debugMode==0&&worldDebug==0&&world->gradeScene(outputTarget,maskOn?worldDepth:nullptr,linearHdr,
              [&]{effectState();},[&]{return quad(width,height);}))
             gpuProfile->mark("WorldAppearance");
+        if(linearHdr&&maskOn&&debugMode==0&&!nameMask.debug&&coverage&&effectCoverage.hasEmission()&&
+           drawHdrNameContrast(outputTarget,scene.get(),coverage))
+            gpuProfile->mark("HDRNameContrast");
         if(maskOn&&nameMask.debug)nameMaskDebugView(outputTarget); /* 0.3.212 (task 32): the last effect pass, the mask itself */
         hdrSceneReady=linearHdr;
         if(atmosphereAudit){

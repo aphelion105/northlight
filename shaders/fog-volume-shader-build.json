@@ -4,7 +4,7 @@
     "world_effects.hlsl": "1fc010e15cadbd09dd529c66a285266c93544c13155e9774e0709d47216a632a",
     "world_effects_fog_entries.hlsl": "a9a668904fc27d20445b3094578e4f272b9dc726b80c702b06a37bd74325dc55",
     "world_effects_shadow_casters.hlsl": "1010ce53aa18acfa30f67ba59f4e68613b2223de21b4242ac551cfc37be538b9",
-    "world_effects_composite.hlsl": "19cbca54acc72ad9cb43d7f80e0703de2946e1cbb993169418ba8be85e734bb4",
+    "world_effects_composite.hlsl": "a82dbee06bef17d5abed5ff58e4e7d6e2210fc859ece5be5af9cba44bc05f902",
     "world_effects_fog_filter.hlsl": "0efb5720edf5d1540a97d8bb5faae5e9e93c1d0069721a8f669d27fdb18d301a",
     "world_effects_fog_atmosphere.hlsl": "072e5aa0e3b401b3035c6862fe734fe29fe38121c0513c8f9ca7dc26071e2e90",
     "world_effects_temporal.hlsl": "d1dda3109674b86389ccdf2e48c3a9f5f59086ca173f3baf2c6765997e92e255",

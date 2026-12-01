@@ -346,6 +346,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     IDirect3DPixelShader9* nativeDepthCopy=nullptr;
     bool nativeHdrPresented=false,nativeHdrOccluded=false;
     NorthlightHdr::Frame hdrFrame;NorthlightHdr::Settings hdrFrameSettings;
+    IDirect3DPixelShader9* hdrNameContrastPS=nullptr;
     bool hdrAtUiBoundary=false,hdrLegacyPrepared=false,hdrSceneReady=false,hdrWorldSeen=false,hdrPresentFallback=false,hdrLegacySynced=false;
     bool hdrSkyValid=false,hdrSkyReplaying=false,hdrSkyRejected=false,hdrSkyEmission=false;
     unsigned hdrSkyZeroSkips=0;
@@ -685,6 +686,7 @@ private:
     }
     void releaseHdrTargets(){
         if(celestialDiscs)celestialDiscs->setHdrSkyTarget(nullptr);hdrSkyValid=false;
+        drop(hdrNameContrastPS);
         if(hdrLegacyBack&&hdrPresentBack){IDirect3DSurface9* target=nullptr;if(SUCCEEDED(ext->GetRenderTarget(0,&target))&&target){if(target==hdrPresentBack)hdrBindBack(hdrLegacyBack);target->Release();}}
         drop(hdrLegacyBack);drop(hdrPresentBack);
         for(auto*& target:hdrLegacyExtra)drop(target);hdrLegacyExtra.clear();
@@ -814,7 +816,7 @@ private:
         result.maxNits=output.peak;result.paperWhite=output.paperWhite;result.uiWhite=output.uiWhite;return result;
     }
     NorthlightProjectedDrawAudit projectedAudit;
-    NorthlightEffectCoverage::Capture effectCoverage;bool effectCoverageNative=false,hdrRainDraw=false;
+    NorthlightEffectCoverage::Capture effectCoverage;bool effectCoverageNative=false,hdrRainDraw=false,coverageNameDraw=false,questMarkerDraw=false;
     bool indexedCoverageEnabled=false,indexedCoverageDraw=false;
     unsigned effectCoverageShaderSkips=0;
     NorthlightHdr::SkyForeground hdrSkyForeground{true};
@@ -919,9 +921,13 @@ private:
         if(measureWithoutCoverage)return fallback();
 #endif
         if((!effectCoverageNative&&!replay)||!enabled||failed||applied||!terrain||!projectionValid||debugMode||worldDebug)return fallback();
+        // Rain already writes coverage and colour to RT1/RT2. The generic
+        // two-plane write would run out of targets and discard foreground RGB.
+        if(!replay&&hdrRainDraw&&rainColorBound)return fallback();
         const bool zWrite=drawRenderState(D3DRS_ZWRITEENABLE)!=FALSE;
         const bool blend=drawRenderState(D3DRS_ALPHABLENDENABLE)!=FALSE;
-        if(zWrite&&!blend&&!effectCoverage.active())return fallback();
+        const bool marker=!replay&&questMarkerDraw;
+        if(zWrite&&!blend&&!marker&&!effectCoverage.active())return fallback();
         using namespace NorthlightEffectCoverage;
         unsigned entry=0;
         // Depth writes cannot be protected overlays or enter a particle batch.
@@ -944,7 +950,9 @@ private:
         const bool nativeOverlay=(entry&kUnlitTag)||family==unsigned(NorthlightSpellLayer::Family::Particle)||
             family==unsigned(NorthlightSpellLayer::Family::ParticleUnlit)||
             (additive&&(family==unsigned(NorthlightSpellLayer::Family::Model)||family==unsigned(NorthlightSpellLayer::Family::Projected)));
-        const Write write=classify(effectCoverage.active(),zWrite,blend,src,dst,op,drawRenderState(D3DRS_COLORWRITEENABLE),nativeOverlay);
+        const DWORD writes=drawRenderState(D3DRS_COLORWRITEENABLE);
+        const bool nameAlpha=!replay&&coverageNameDraw&&blend&&op==D3DBLENDOP_ADD&&src==D3DBLEND_SRCALPHA&&dst==D3DBLEND_INVSRCALPHA&&(writes&7)==7;
+        const Write write=nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker,blend,src,dst,op,writes,nativeOverlay||marker);
         if(write==Write::None)return fallback();
         const auto worldState=NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth);
         if(!worldState.inWorld||!nameMaskFullViewport(worldState.viewport)||!worldDepthBound())return fallback();
@@ -1436,6 +1444,24 @@ private:
             ext->SetSamplerState(i,D3DSAMP_SRGBTEXTURE,FALSE);
         }
     }
+    bool drawHdrNameContrast(IDirect3DSurface9* target,IDirect3DTexture9* scene,IDirect3DTexture9* foreground){
+        if(!hdrNameContrastPS&&FAILED(ext->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrNameContrast),&hdrNameContrastPS)))return false;
+        effectState();
+        if(FAILED(ext->SetRenderTarget(0,target)))return false;
+        NameMaskCompositeBind mask(ext,worldDepth,NorthlightNameStencil::kBit,NorthlightNameStencil::kBit);
+        if(!mask.bound)return false;
+        ext->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+        ext->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+        ext->SetTexture(0,scene);
+        ext->SetTexture(1,foreground);
+        ext->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+        ext->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+        ext->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE);
+        ext->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
+        ext->SetRenderState(D3DRS_COLORWRITEENABLE,7);
+        if(FAILED(ext->SetPixelShader(hdrNameContrastPS)))return false;
+        return SUCCEEDED(quad(width,height));
+    }
     // 0.3.212 (task 32) NameMaskDebug: the stencil mask as 50 percent magenta over the finished frame. One full-screen quad into the game's target with the world depth-stencil bound, ZENABLE off, stencil EQUAL 0x80 (nothing written),
     // alpha blended, fixed function (the vertex colour, no pixel shader). effectState() puts the effect passes' state back afterwards; SavedState restores the game's.
     void nameMaskDebugView(IDirect3DSurface9* target){
@@ -1672,9 +1698,21 @@ private:
         extensionWork("name mask",[&]{CpuScope c(sampledDrawTimers()?&cpuNameMark:nullptr);
             if(!nameMaskRunBegin())return;
             DWORD alphaTest=TRUE;if(readDrawRenderState(D3DRS_ALPHATESTENABLE,alphaTest)&&!alphaTest)guard=maskApply(NorthlightNameStencil::kAlphaGuard,alphaPrevious);});
+        const unsigned alphaDraws=effectCoverage.alphaDraws();
+        coverageNameDraw=nameRun;
+        // World labels are depth tested against geometry but must not become
+        // fog receivers themselves, especially on thin antialiased glyph edges.
+        DWORD nameZWrite=FALSE;
+        const bool changedDepth=nameRun&&hdr.active&&NorthlightBackend::isPackagedDxvk(selectedBackend)&&
+            readDrawRenderState(D3DRS_ZWRITEENABLE,nameZWrite)&&nameZWrite&&SUCCEEDED(ext->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
         const HRESULT hr=rainBlendDraw(rain,claimed,draw);
+        if(changedDepth)ext->SetRenderState(D3DRS_ZWRITEENABLE,nameZWrite);
+        coverageNameDraw=false;
         if(guard)extensionWork("name mask",[&]{CpuScope c(sampledDrawTimers()?&cpuNameMark:nullptr);maskRestore(NorthlightNameStencil::kAlphaGuard,alphaPrevious);});
-        if(SUCCEEDED(hr)&&nameRun)nameMask.noteMark();
+        if(SUCCEEDED(hr)&&nameRun){
+            nameMask.alphaCaptureMissed|=effectCoverage.alphaDraws()==alphaDraws;
+            nameMask.noteMark();
+        }
         return hr;
     }
     // task 34: a draw with no vertex shader bound (fixed function: ribbons, beams) returns from prepareDrawImpl early; the spell layer still needs its world domain, the
@@ -2439,7 +2477,7 @@ private:
         const float info[]={coverage&&!hasEmission?1.f:0.f,coverage&&hasEmission?1.f:0.f,hdrMode?1.f:0.f,tideglassMask?1.f:0.f};
         ext->SetPixelShaderConstantF(0,info,1);
         if(FAILED(ext->SetPixelShader(rainForegroundPS))||FAILED(quad(width,height)))return nullptr;
-        if(sampled())logf("RAIN FOREGROUND frame=%u hdr=%u tideglass=%u",frame,unsigned(hdrMode),unsigned(tideglassMask!=nullptr));
+        if(sampled())logf("RAIN FOREGROUND frame=%u hdr=%u tideglass=%u nativeForegroundRgb=%u",frame,unsigned(hdrMode),unsigned(tideglassMask!=nullptr),unsigned(hasEmission));
         return rainForeground;
     }
     template<class Draw> HRESULT rainBlendDraw(bool rain,bool claimed,Draw draw){
@@ -2652,6 +2690,67 @@ private:
     }
     struct SkyTexture {std::uint64_t hash=0;unsigned format=0,width=0,height=0;};
     std::unordered_map<IDirect3DBaseTexture9*,SkyTexture> skyTextures;
+    std::unordered_map<IDirect3DBaseTexture9*,std::uint64_t> questTextures;
+    enum class QuestTone { Native, GrayBody, GrayGlow };
+    std::unordered_map<std::uint64_t,NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9>> questToneShaders[2];
+    QuestTone questTone=QuestTone::Native;
+    unsigned questTextureGeneration=~0u;
+    bool worldQuestMarker(UINT count){
+        questTone=QuestTone::Native;
+        // The remastered marker meshes range from a quad to 1,236 triangles.
+        if(!nameMask.armed()||!enabled||applied||failed||!terrain||!projectionValid||debugMode||worldDebug||count>1536)return false;
+        IDirect3DBaseTexture9* base=nullptr;
+        NorthlightDrawSnapshot::Ref<IDirect3DBaseTexture9> owned;
+        if(!ext->peekTexture(0,base)){
+            if(FAILED(ext->GetTexture(0,owned.out())))return false;
+            base=owned.p;
+        }
+        if(!base||base->GetType()!=D3DRTYPE_TEXTURE)return false;
+        const unsigned generation=NorthlightMirrorResources::generation.load(std::memory_order_relaxed);
+        if(questTextureGeneration!=generation){questTextureGeneration=generation;questTextures.clear();}
+        const auto inWorld=[&]{
+            const auto view=NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth);
+            return view.inWorld&&nameMaskFullViewport(view.viewport)&&worldDepthBound();
+        };
+        const auto tone=[](std::uint64_t hash){
+            if(hash==0x99ff6563c30bbdbfull)return QuestTone::GrayGlow;
+            if(hash==0xa4b4095ed8ccfe03ull||hash==0x5683747f8360cba3ull)return QuestTone::GrayBody;
+            return QuestTone::Native;
+        };
+        if(const auto found=questTextures.find(base);found!=questTextures.end()){
+            questTone=tone(found->second);
+            return found->second&&inWorld();
+        }
+        if(questTextures.size()>=1024)questTextures.clear();
+        auto* texture=static_cast<IDirect3DTexture9*>(base);
+        D3DSURFACE_DESC desc{};
+        std::uint64_t match=0;
+        for(unsigned mip=0;mip<texture->GetLevelCount();++mip){
+            if(FAILED(texture->GetLevelDesc(mip,&desc))||desc.Width!=desc.Height||desc.Width<32||desc.Width>256)break;
+            if(desc.Width>128)continue;
+            if(desc.Format!=D3DFMT_DXT1&&desc.Format!=D3DFMT_DXT5)break;
+            SkyMipHash::Budget budget;D3DLOCKED_RECT lock{};
+            const auto result=SkyMipHash::capture(desc.Pool==D3DPOOL_MANAGED,unsigned(desc.Format),desc.Width,desc.Height,budget,
+                [&](const void*& bits,int& pitch,long& hr){const HRESULT r=texture->LockRect(mip,&lock,nullptr,D3DLOCK_READONLY);hr=long(r);bits=lock.pBits;pitch=lock.Pitch;return SUCCEEDED(r);},
+                [&](long& hr){const HRESULT r=texture->UnlockRect(mip);hr=long(r);return SUCCEEDED(r);},NorthlightAtlasProof::hashRows);
+            // Stock and remastered TalkToMe materials from the client archives.
+            constexpr SkyTexture markerMips[]={
+                {0xe991a691b18c393eull,D3DFMT_DXT1,64,64}, {0xeb92726f982f3019ull,D3DFMT_DXT1,64,64},
+                {0x110b6759a43d6e83ull,D3DFMT_DXT1,64,64}, {0x4a8663739c435d7eull,D3DFMT_DXT1,64,64},
+                {0xa4b4095ed8ccfe03ull,D3DFMT_DXT1,32,32}, {0x5683747f8360cba3ull,D3DFMT_DXT1,32,32},
+                {0x25c71e555967bad8ull,D3DFMT_DXT1,128,128}, {0x99ff6563c30bbdbfull,D3DFMT_DXT5,128,128},
+                {0xa470b25670797490ull,D3DFMT_DXT1,128,128}, {0x27432e8d8b455fa3ull,D3DFMT_DXT1,128,128},
+                {0x22bc4b8ea2af9f68ull,D3DFMT_DXT1,128,128}, {0x26b1b442ed2146c4ull,D3DFMT_DXT1,64,64},
+                {0x5a7b4a02ef459f90ull,D3DFMT_DXT5,64,64}
+            };
+            for(const auto& art:markerMips)if(art.hash==result.hash&&art.format==unsigned(desc.Format)&&art.width==desc.Width){match=art.hash;break;}
+            break;
+        }
+        questTextures.emplace(base,match);
+        if(match&&diagnostics())logf("WORLD_QUEST_MARKER texture=%p size=%ux%u format=%u",static_cast<void*>(base),desc.Width,desc.Height,unsigned(desc.Format));
+        questTone=tone(match);
+        return match&&inWorld();
+    }
     unsigned skyTextureFrame=~0u,skyTextureGeneration=~0u,skyLayerWarnings=0;
     void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash,bool& claimed){
         using NorthlightSkyComposition::Role;
@@ -3123,7 +3222,7 @@ private:
         const bool trace=spellTraceFrame;
         IDirect3DVertexShader9* const vs=spellVs;
         const VsClass* vc=vs?&classifyVs(vs):nullptr;
-        const bool skinned=vc&&vc->skinned,water=vs&&drawWaterVS,uiTag=vc&&(vc->entry&kTagMask)==2;
+        const bool skinned=vc&&vc->skinned,water=vs&&drawWaterVS,uiTag=questMarkerDraw||(vc&&(vc->entry&kTagMask)==2);
         const Family family=vc?Family(vc->family):Family::None;
         auto rd=[&](D3DRENDERSTATETYPE type){return spellRenderState(type);};
         const bool zWrite=rd(D3DRS_ZWRITEENABLE)!=0;
@@ -4834,7 +4933,7 @@ public:
     HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD* code,IDirect3DVertexShader9** out) override { Guard mirrorLock(mirrorState.gate);
         HRESULT hr=ext->CreateVertexShader(code,out);
         if(SUCCEEDED(hr)&&out&&*out)mirrorState.particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;
-        if(SUCCEEDED(hr)&&out&&*out)extensionWork("vertex shader registration",[&]{++vsGeneration;std::vector<DWORD> words;auto h=shaderHash(*out,words);int tag=NorthlightShaderTags::deviceTag(h);if(NorthlightDetailShadow::shader(h))tag|=kDetailDoodadTag;tag|=registerNativeShadow(*out,words);if(NorthlightUnlitReceiver::shader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),m2ShaderFamily(h)==3))tag|=kUnlitTag;if(!(tag&kUnlitTag)&&NorthlightUnlitReceiver::prelitWorldShader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),h))tag|=kPrelitTag;vsHashes[*out]=h;if(spellOn||nameMask.setting||(hdr.supportsSubmission()&&hdr.dxvk)||gameParticlePair)shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(reinterpret_cast<const uint32_t*>(words.data()),words.size());if(spellOn){bool bare=false;const bool ok=NorthlightSpellFog::vsFogProven(reinterpret_cast<const uint32_t*>(words.data()),words.size(),&bare);vsFogProven[*out]=uint8_t(ok?(bare?2:1):0);}uiFallbackForget(*out);vsMajor[*out]=!words.empty()&&(words[0]>>16)==0xFFFEu?unsigned((words[0]>>8)&0xFFu):0u;if(world){world->registerShader(*out,h);world->registerNativePointShader(*out,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.data():nullptr,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.size():0,m2ShaderFamily(h)==3);particleCapture.registerVertex(*out,m2ShaderFamily(h));}if(autoBump)autoBump->registerVertex(*out,h,words.data(),words.size(),m2ShaderFamily(h),world&&world->recognizesWmo(*out));if(water)water->registerVertex(*out,h,words.data(),words.size());if(nativeMoreLights)nativeMoreLights->registerShader(*out,words.data(),words.size(),contains(kTerrainVS,h));vsTags[*out]=tag|(water&&water->hasVertex(*out)?kWaterTag:0)|int(m2ShaderFamily(h)<<kFamilyShift);if(tag==1)++matchedTerrain;else if(tag==2)++matchedUI;});
+        if(SUCCEEDED(hr)&&out&&*out)extensionWork("vertex shader registration",[&]{++vsGeneration;std::vector<DWORD> words;auto h=shaderHash(*out,words);int tag=NorthlightShaderTags::deviceTag(h);if(NorthlightDetailShadow::shader(h))tag|=kDetailDoodadTag;tag|=registerNativeShadow(*out,words);if(NorthlightUnlitReceiver::shader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),m2ShaderFamily(h)==3))tag|=kUnlitTag;if(!(tag&kUnlitTag)&&NorthlightUnlitReceiver::prelitWorldShader(reinterpret_cast<const uint32_t*>(words.data()),words.size(),h))tag|=kPrelitTag;vsHashes[*out]=h;if(spellOn||nameMask.setting||(hdr.supportsSubmission()&&hdr.dxvk)||gameParticlePair)shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(reinterpret_cast<const uint32_t*>(words.data()),words.size());if(spellOn||nameMask.setting){bool bare=false;const bool ok=NorthlightSpellFog::vsFogProven(reinterpret_cast<const uint32_t*>(words.data()),words.size(),&bare);vsFogProven[*out]=uint8_t(ok?(bare?2:1):0);}uiFallbackForget(*out);vsMajor[*out]=!words.empty()&&(words[0]>>16)==0xFFFEu?unsigned((words[0]>>8)&0xFFu):0u;if(world){world->registerShader(*out,h);world->registerNativePointShader(*out,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.data():nullptr,(m2ShaderFamily(h)==3||world->recognizesWmo(*out)||contains(kTerrainVS,h))?words.size():0,m2ShaderFamily(h)==3);particleCapture.registerVertex(*out,m2ShaderFamily(h));}if(autoBump)autoBump->registerVertex(*out,h,words.data(),words.size(),m2ShaderFamily(h),world&&world->recognizesWmo(*out));if(water)water->registerVertex(*out,h,words.data(),words.size());if(nativeMoreLights)nativeMoreLights->registerShader(*out,words.data(),words.size(),contains(kTerrainVS,h));vsTags[*out]=tag|(water&&water->hasVertex(*out)?kWaterTag:0)|int(m2ShaderFamily(h)<<kFamilyShift);if(tag==1)++matchedTerrain;else if(tag==2)++matchedUI;});
         if(SUCCEEDED(hr))mirrorResources.wrap(out);return hr;
     }
     HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* code,IDirect3DPixelShader9** out) override { Guard mirrorLock(mirrorState.gate);
@@ -4888,6 +4987,61 @@ public:
         };
         return autoBump->submitNativeMaterial(tinted,effectCoverage.nativePixel(),expandedMaterial,fused);
     }
+    IDirect3DPixelShader9* questToneShader(IDirect3DPixelShader9* source,bool glow){
+        const auto identity=psHashes.find(source);
+        if(identity==psHashes.end())return nullptr;
+        auto [entry,fresh]=questToneShaders[glow].try_emplace(identity->second);
+        if(!fresh)return entry->second.p;
+        std::vector<DWORD> native;
+        shaderHash(source,native);
+        if(native.empty())return nullptr;
+        using NorthlightHdrUi::Word;
+        // The addon-authored halo is additive. The gray body's transfer
+        // has a shoulder so daylight keeps its surface shading.
+        const Word gain[]={Word(native[0]),0x03000005u,0x80070800u,0x90e40000u,0xa0e40000u,
+            0x02000001u,0x80080800u,0x90ff0000u,0x0000ffffu};
+        const bool sm2=native[0]==0xffff0200u;
+        const auto* transfer=glow?gain:sm2?kHdrQuestGrayPs2:kHdrQuestGrayPs3;
+        const auto transferWords=(glow?sizeof gain:sm2?sizeof kHdrQuestGrayPs2:sizeof kHdrQuestGrayPs3)/sizeof(Word);
+        std::vector<Word> patched;
+        if(NorthlightHdrUi::patch(reinterpret_cast<const Word*>(native.data()),native.size(),transfer,
+            transferWords,glow?320.f:80.f,false,patched))
+            ext->CreatePixelShader(reinterpret_cast<const DWORD*>(patched.data()),entry->second.out());
+        return entry->second.p;
+    }
+    template<class Draw> HRESULT submitQuestMarker(Draw draw){
+        // The game can fog unlit quest models. Only replace c30 when the
+        // shader proof establishes that it feeds fog and nothing else.
+        IDirect3DVertexShader9* vs=nullptr;
+        float previous[4]{};
+        bool ramp=false;
+        if(ext->peekVertexShader(vs)){
+            const auto proof=vsFogProven.find(vs);
+            if(proof!=vsFogProven.end()&&proof->second&&SUCCEEDED(ext->GetVertexShaderConstantF(30,previous,1))){
+                const float clearFog[]={0.f,1.f,1.f,previous[3]};
+                ramp=SUCCEEDED(ext->SetVertexShaderConstantF(30,clearFog,1));
+            }
+        }
+        DWORD fog=FALSE;
+        const bool fixedFog=readDrawRenderState(D3DRS_FOGENABLE,fog)&&fog&&SUCCEEDED(ext->SetRenderState(D3DRS_FOGENABLE,FALSE));
+        NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9> original;
+        const bool grayGlow=questTone==QuestTone::GrayGlow;
+        const bool additiveGlow=grayGlow&&drawRenderState(D3DRS_ALPHABLENDENABLE)&&
+           drawRenderState(D3DRS_BLENDOP)==D3DBLENDOP_ADD&&drawRenderState(D3DRS_SRCBLEND)==D3DBLEND_SRCALPHA&&
+           drawRenderState(D3DRS_DESTBLEND)==D3DBLEND_INVSRCALPHA;
+        bool patched=false;
+        if((questTone==QuestTone::GrayBody||grayGlow)&&SUCCEEDED(ext->GetPixelShader(original.out()))&&original.p){
+            if(auto* shader=questToneShader(original.p,grayGlow))patched=SUCCEEDED(ext->SetPixelShader(shader));
+        }
+        const bool changedBlend=patched&&additiveGlow&&SUCCEEDED(ext->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));
+        const HRESULT hr=draw();
+        if(changedBlend)ext->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+        if(patched)ext->SetPixelShader(original.p);
+        if(fixedFog)ext->SetRenderState(D3DRS_FOGENABLE,fog);
+        if(ramp)ext->SetVertexShaderConstantF(30,previous,1);
+        return hr;
+    }
+
     // Keep native and prepared material submissions in one ordering for all Draw* forms.
     template<class Draw> HRESULT submitGameDraw(UINT count,bool& nativeSky,bool* skyCaptured,Draw submit,
                                                const NorthlightDrawSnapshot::Draw* ordered=nullptr){
@@ -4906,6 +5060,7 @@ public:
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics())return final();
         return hdrDraw([&]{
             auto sceneDraw=[&](){
+            if(questMarkerDraw)return submitQuestMarker([&]{return effectCoverageDraw(submit,false,nativeSky,skyCaptured);});
             auto raw=[&]{
                 const bool canPair=ordered&&particlePairGate&&gameParticlePair->atlasEnabled()&&!nativeSky&&
                     (!hdr.active||!hdrSkyHasEmission())&&!auroraDrawProven&&!skyPlanet.ready()&&

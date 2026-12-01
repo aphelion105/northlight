@@ -239,6 +239,7 @@ public:
     unsigned resolveReuses()const{return coverage.reusedResolves+emission.reusedResolves;}
     unsigned writeMaskOverrides()const{return coverage.maskOverrides+emission.maskOverrides;}
     bool hasEmission()const{return packed;}
+    unsigned alphaDraws()const{return coverage.draws;}
     const NativePixel* nativePixel()const{return activePixel;}
     void setTargetRelease(PixelSubmission::ReleaseTarget release){releaseTarget=release;}
     IDirect3DTexture9* aoTexture(IDirect3DDevice9* d,IDirect3DSurface9* scene){endBatch();return coverage.texture(d,scene);}
@@ -254,7 +255,12 @@ public:
         // Rebind on the transition so SM2 never sees a hole in COLOR outputs
         // or the same emission surface bound to two targets simultaneously.
         if(write!=batchWrite)endBatch();batchWrite=write;
-        const auto ew=write==Write::Additive?write:emission.active()?(write==Write::Modulate?write:write!=Write::None?Write::Clear:Write::None):Write::None;
+        // The native blend also accumulates premultiplied foreground colour.
+        // Keep it separately so shading never has to guess a glyph's colour
+        // from the scene pixel already blended with the world behind it.
+        const bool foreground=write==Write::Alpha||write==Write::Premultiplied||write==Write::Replace;
+        const auto ew=(foreground||write==Write::Additive)?Write::Additive:
+            emission.active()?(write==Write::Modulate?write:write!=Write::None?Write::Clear:Write::None):Write::None;
         const auto cw=write==Write::Additive||write==Write::Modulate?Write::None:write;
         const bool writesPlanes=cw!=Write::None||ew!=Write::None;
         if(!writesPlanes&&!replacement){endBatch();return submit();}
@@ -276,6 +282,7 @@ public:
         auto* source=replacement?replacement:pixel.original;
         // Both planes prepare their shader and targets before the one draw.
         // An unsupported second plane can still submit with the first shader.
+        const unsigned emittedBefore=emission.draws;
         const HRESULT hr=coverage.prepare(pixel,cw,source,[&](auto* first){
             return emission.prepare(pixel,ew,first,[&](auto* shader){
                 const auto result=pixel.draw(shader,submit);
@@ -283,13 +290,15 @@ public:
                 return result;
             },batch,true,&activePixel);
         },batch,false,&activePixel);
+        if(foreground&&emission.draws==emittedBefore)emission.invalidate();
         draws=coverage.draws+emission.draws;bindings=coverage.bindings+emission.bindings;
         if(pixel.restoreFailed)return E_FAIL;
         return pixel.failed?fallback():hr;
     }
-    IDirect3DTexture9* texture(IDirect3DDevice9* d,IDirect3DSurface9* scene){
+    IDirect3DTexture9* texture(IDirect3DDevice9* d,IDirect3DSurface9* scene,bool* resolvedAlpha=nullptr){
         endBatch();packed=false;
         auto* alpha=coverage.texture(d,scene);auto* energy=emission.texture(d,scene);
+        if(resolvedAlpha)*resolvedAlpha=alpha!=nullptr;
         if(!energy)return alpha;
         // Pack coverage in the otherwise unused alpha of the emission image.
         // One alpha-only fullscreen pass, only for frames with early glow draws;

@@ -709,7 +709,7 @@ float4 Composite(float2 uv : TEXCOORD0) : COLOR0
     lit += bloom * Options.x * (1.0 - saturate(lit));
     [branch]if(EffectCoverageInfo.x>.5){
         float4 effect=tex2Dlod(EffectCoverage,float4(uv,0,0));
-        float3 weight=EffectCoverageInfo.y>.5?lerp(saturate(effect.rgb/max(original.rgb,.000001)),1,saturate(effect.a)):saturate(effect.r);
+        float3 weight=EffectCoverageInfo.y>.5?saturate(effect.rgb/max(original.rgb,.000001)):saturate(effect.r);
         lit=lerp(saturate(lit),original.rgb,weight);
     }
     return float4(saturate(lit), original.a);

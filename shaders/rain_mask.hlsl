@@ -50,15 +50,17 @@ float4 RainForeground(float2 uv : TEXCOORD0) : COLOR0
     float3 rainColor = tex2D(RainColor, uv).rgb;
     float4 foreground = tex2D(Foreground, uv);
     float oldCoverage = dot(foreground.ra, ForegroundInfo.xy);
-    float3 oldEmission = foreground.rgb * ForegroundInfo.y;
     float transmission = 1 - rain;
     float3 background = max((scene - rainColor) / max(transmission, .003921569), 0);
+    // Keep an alpha-only overlay's existing colour protection when rain
+    // upgrades the foreground texture to the packed RGB/coverage format.
+    float3 oldEmission = foreground.rgb * ForegroundInfo.y + background * (oldCoverage * ForegroundInfo.x);
     if (rain < .001) return float4(oldEmission, oldCoverage);
     background = max(background - oldEmission, 0);
     // SDR computes the foreground weight in encoded space before lighting.
     if (ForegroundInfo.z < .5)
         background = scene * rainDecode(background) / max(rainDecode(scene), .000001);
-    return float4(scene - background, 1 - transmission * (1 - oldCoverage));
+    return float4(scene - background * transmission, 1 - transmission * (1 - oldCoverage));
 }
 
 // Compact depth stores positive view distance. Tideglass additionally reads coverage from G.

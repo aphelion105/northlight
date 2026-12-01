@@ -153,7 +153,10 @@ struct Base {
  template<class Geometry,class Submit>HRESULT submitIndexedPair(const Geometry&,Submit serial){++indexedAttempts;return serial();}
  bool diagnostics()const{return env.cfg.diagnostics;}HRESULT hdrResumeWorld(){env.event(Resume);return env.cfg.resumeResult;}
  LONGLONG* sampledHookTimer(){return &ticks;}
- template<class Work>bool extensionWork(const char* stage,Work work){if(extensionFault)return false;env.event(Stage,{int64_t(hashString(stage))});try{work();return true;}catch(const std::exception&){env.event(Fault,{int64_t(hashString(stage))});failed=extensionFault=true;enabled=false;return false;}}
+ template<class Work>bool extensionWork(const char* stage,Work work){if(extensionFault)return false;
+  // The legacy traces contain no quest-marker assets.
+  if(std::strcmp(stage,"world quest marker")!=0)env.event(Stage,{int64_t(hashString(stage))});
+  try{work();return true;}catch(const std::exception&){env.event(Fault,{int64_t(hashString(stage))});failed=extensionFault=true;enabled=false;return false;}}
  static uint64_t hashString(const char* s){uint64_t h=0;while(*s)h=h*131+unsigned(*s++);return h;}
  void dropBlobFaint(){env.event(DropBlob);blobOriginal=false;}void dropTerrainShadowSwap(){env.event(DropTerrain);shadowSwapOriginal=false;}
  template<class Capture>void prepareDrawImpl(Capture capture,UINT count){++drawCalls;env.owner=nullptr;env.action(Prepare,{count});if(enabled&&!failed&&!applied&&world&&!env.cfg.missingShader)capture(shader());}
@@ -164,6 +167,8 @@ struct Base {
  bool mistDraw(UINT count){env.action(Mist,{count});return env.cfg.mist;}void rainMrtUnbind(){env.event(RainUnbind);rainMrtBound=false;waterStorage.bound=false;}
  bool nextDrawIsWater()const{return env.cfg.waterBound;}
     struct {void clear(){}} skyPlanet;void prepareSkyPlanet(){}
+    bool questMarkerDraw=false;
+    bool worldQuestMarker(UINT)const{return false;}
  void skyLayersBefore(D3DPRIMITIVETYPE t,UINT count,NorthlightSkyComposition::Role& role,bool&,bool&){env.action(SkyBefore,{t,count});role=env.cfg.skyRole?NorthlightSkyComposition::Role::Sky:NorthlightSkyComposition::Role::Unknown;}
  void skyLayersBefore(D3DPRIMITIVETYPE t,UINT count,NorthlightSkyComposition::Role& role){bool flash=false,claimed=false;skyLayersBefore(t,count,role,flash,claimed);}
  template<class Draw> bool captureSkyFlash(bool,Draw){return false;}

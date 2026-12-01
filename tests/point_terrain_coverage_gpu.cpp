@@ -113,6 +113,17 @@ struct PointTerrainCoverageTest {
   w.minSkinnedShadowTriangles=99;
   w.captureModel(D3DPT_TRIANGLELIST,0,0,unsigned(vertices.size()),0,99,false,original,false,nullptr,D3DFMT_INDEX16,vertices.data(),sizeof(Vertex));
   assert(w.replays.size()==retained+1);
+  // The smallest section spanning two bones must reach the shared caster list
+  // in both detailed presets, including when GI capture is disabled.
+  vertices[2].bone=0;
+  for(auto preset:{NorthlightQuality::Preset::Quality,NorthlightQuality::Preset::Balanced}){
+   auto next=NorthlightSettings::Config{};
+   next.quality=NorthlightQuality::preset(preset);next.quality.gi=0;
+   w.applyLiveSettings(next);
+   const auto before=w.replays.size();
+   w.captureModel(D3DPT_TRIANGLELIST,0,0,3,0,1,false,original,false,nullptr,D3DFMT_INDEX16,vertices.data(),sizeof(Vertex));
+   assert(w.replays.size()==before+1&&w.replays.back()->shadowSelected&&!w.replays.back()->shadowSmall);
+  }
   original->Release();declaration->Release();std::puts("POINT_MOVING_LIGHT_CAPTURE_PASS triangles=99 minimum=100 poses=2 sameSource=1");
  }
  static void run(IDirect3DDevice9* d){

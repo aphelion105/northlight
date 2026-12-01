@@ -181,7 +181,7 @@ Individual settings (Quality / Balanced / Performance):
   BlobShadows           1 / 1 / 1      show the native round ground decal beneath characters, creatures and mounts; 0 hides it independently of detailed shadows or active sun/moon sources while Northlight effects are on; detailed and local light shadows are unaffected; live menu switch
   DisableOriginalTerrainShadows 1 / 1 / 1 removes the original terrain shadow term while Northlight effects are active; independent of Northlight shadow controls; 0 restores native terrain shadows
   BlobShadowStrength    50 / 50 / 50   how dark the game's own round shadow under characters is while the renderer's character shadows are on (0..100; 100 = as the game draws it, 0 = hidden, in between = fainter, or hidden if the game's blend cannot be lightened; BlobShadows=0 hides it independently without overwriting this value; FPS cost not measured: a cached texture check on small draws and two SetTexture calls per blob draw, as in 0.3.192 and earlier; 100 skips it)
-  MinSkinnedTriangles   100/150/180    small animated parts cast no shadow
+  MinSkinnedTriangles   0/0/180        minimum triangles per animated section (0 keeps small parts eligible)
   FarShadowInterval     4 / 5 / 6      distant shadows (beyond ~48 m) are drawn every Nth frame (1..16)
   NearShadowInterval    1 / 2 / 2      near environment shadows every Nth frame; moving casters stay current (1..16)
   LocalLightLimit       64 / 64 / 64   total lamps lighting at the same time (0..128; 0 disables local lights; lamps in view first; shadowed lamps are a subset; the GPU budget never lowers it)

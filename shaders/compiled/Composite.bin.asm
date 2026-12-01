@@ -357,29 +357,26 @@
  304:         add r1.xyz, r1, r2
  305:         if_lt r3.y, c79.x
  308:           texldl r0, r0, s7
- 308:           mov_sat r2.xy, r0.wxzw
- 309:           add r0.w, r3.y, -c79.y
- 310:           max r3.xyz, r4, c13.w
- 311:           rcp r5.x, r3.x
- 312:           rcp r5.y, r3.y
- 313:           rcp r5.z, r3.z
- 314:           mul_sat r0.xyz, r0, r5
- 315:           add r3.xyz, -r0, c14.x
- 316:           mul r2.xzw, r2.x, r3.xyyz
- 317:           add r0.xyz, r0, r2.xzww
- 318:           cmp r0.xyz, r0.w, r2.y, r0
- 319:           mov_sat r1.xyz, r1
- 320:           add r2.xyz, -r1, r4
- 321:           mul r0.xyz, r0, r2
- 322:           add r4.xyz, r0, r1
+ 308:           mov_sat r0.w, r0.x
+ 309:           add r1.w, r3.y, -c79.y
+ 310:           max r2.xyz, r4, c13.w
+ 311:           rcp r3.x, r2.x
+ 312:           rcp r3.y, r2.y
+ 313:           rcp r3.z, r2.z
+ 314:           mul_sat r0.xyz, r0, r3
+ 315:           cmp r0.xyz, r1.w, r0.w, r0
+ 316:           mov_sat r1.xyz, r1
+ 317:           add r2.xyz, -r1, r4
+ 318:           mul r0.xyz, r0, r2
+ 319:           add r4.xyz, r0, r1
+ 320:           mov_sat r4.xyz, r4
+ 321:         else
+ 322:           mov r4.xyz, r1
  323:           mov_sat r4.xyz, r4
- 324:         else
- 325:           mov r4.xyz, r1
- 326:           mov_sat r4.xyz, r4
- 327:         endif
- 328:       endif
- 329:     endif
- 330:     mov oC0, r4
+ 324:         endif
+ 325:       endif
+ 326:     endif
+ 327:     mov oC0, r4
 
-// approximately 359 instruction slots used (28 texture, 331 arithmetic)
+// approximately 356 instruction slots used (28 texture, 328 arithmetic)
  

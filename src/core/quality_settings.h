@@ -17,7 +17,7 @@ enum class Preset { Quality, Balanced, Performance };
 struct Settings {
     Preset preset=Preset::Quality;
     unsigned effects=1,worldShadows=1,worldFog=1,localLights=1;
-    unsigned minSkinnedTriangles=100,captureBudgetMiB=32,actorShadowBudgetMiB=0;
+    unsigned minSkinnedTriangles=0,captureBudgetMiB=32,actorShadowBudgetMiB=0;
     unsigned farShadowInterval=4,nearShadowInterval=1,localLightLimit=64,pointShadows=1,pointShadowLimit=64,pointShadowRefreshMs=0,shadowDirectionSteps=2048;
     // Camera distance to the light's influence sphere, in yards.
     unsigned pointShadowDistance=48;
@@ -180,7 +180,7 @@ struct Key {
 };
 // preset[] = Quality, Balanced, Performance. Quality must equal Settings{}.
 inline const Key Keys[]={
-    {"MinSkinnedTriangles",&Settings::minSkinnedTriangles,0,500,{100,150,180}},
+    {"MinSkinnedTriangles",&Settings::minSkinnedTriangles,0,500,{0,0,180}},
     {"CaptureBudgetMiB",&Settings::captureBudgetMiB,1,32,{32,32,32}},
     {"ActorShadowBudgetMiB",&Settings::actorShadowBudgetMiB,0,32,{0,16,8}},
     {"FarShadowInterval",&Settings::farShadowInterval,1,16,{4,5,6}},

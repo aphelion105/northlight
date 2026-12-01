@@ -43,6 +43,7 @@ struct Mask {
     bool setting=false,disabled=false,debug=false;const char* reason="";
     // Frame
     unsigned marks=0,runs=0,unmarkDraws=0,stencilClears=0;bool cleared=false,composited=false,stencilChecked=false /* the game-uses-stencil guard has read STENCILENABLE this frame */;
+    bool alphaCaptureMissed=false;
     // Totals
     unsigned marksTotal=0;
     bool armed()const{return setting&&!disabled;}
@@ -52,6 +53,6 @@ struct Mask {
     void noteClear(bool ours){cleared=true;if(ours)++stencilClears;}
     void noteMark(){++marks;++marksTotal;}
     void disable(const char* why){if(!disabled){disabled=true;reason=why;}}
-    void endFrame(){marks=runs=unmarkDraws=stencilClears=0;cleared=composited=stencilChecked=false;}
+    void endFrame(){marks=runs=unmarkDraws=stencilClears=0;cleared=composited=stencilChecked=alphaCaptureMissed=false;}
 };
 }

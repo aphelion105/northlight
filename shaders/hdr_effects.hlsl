@@ -17,6 +17,23 @@ float3 hdrDecode(float3 x) {
     x=max(x,0);
     return lerp(x/12.92,pow((x+.055)/1.055,2.4),step(.04045,x));
 }
+// The world already retains the native contribution after decoding its
+// gamma-space blend. Restore the difference to straight-alpha linear text
+// compositing. The stencil restricts this pass to visible name glyphs.
+float4 HdrNameContrast(float2 uv:TEXCOORD0):COLOR0 {
+    float3 scene=tex2D(HdrScene,uv).rgb;
+    float4 ink=tex2D(HdrAux,uv);
+    float alpha=saturate(ink.a);
+    float3 nativeInk=hdrDecode(scene)-hdrDecode(max(scene-ink.rgb,0));
+    float3 linearInk=hdrDecode(saturate(ink.rgb/max(alpha,1.0/255)))*alpha;
+    return float4(max(linearInk-nativeInk,0),0);
+}
+// Keep the gray quest state and its shading while lifting deep shadows.
+// In the native encoded target the curve approaches gray, never white.
+float4 HdrQuestGray(float4 original:COLOR0):COLOR0 {
+    float3 gray=saturate(original.rgb);
+    return float4(HdrColor.rgb*(.70*gray/(gray+.018)),original.a);
+}
 float4 HdrUi(float4 original:COLOR0):COLOR0 {
     float alpha=original.a;
     float3 encoded=HdrColor.w>.5?original.rgb/max(alpha,.000001):original.rgb;
@@ -128,7 +145,7 @@ float4 HdrLegacyComposite(float2 uv:TEXCOORD0):COLOR0 {
     [branch]if(EffectCoverageInfo.x>.5){
         float4 effect=tex2D(EffectCoverage,uv);float3 weight=saturate(effect.r);
         if(EffectCoverageInfo.y>.5){float3 source=tex2D(HdrLegacy,uv).rgb,remaining=hdrDecode(max(source-effect.rgb,0));source=hdrDecode(source);
-            weight=lerp(saturate((source-remaining)/max(source,.000001)),1,saturate(effect.a));}
+            weight=saturate((source-remaining)/max(source,.000001));}
         ao=lerp(ao,1,weight);
     }
     [branch]if(HdrLegacyFog.w<=0)return float4(max(base.rgb,0)*ao,base.a);

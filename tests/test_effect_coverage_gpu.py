@@ -20,7 +20,7 @@ assert submission.index('effectCoverageDraw(') < submission.index('auroraNativeD
 assert 'autoBump->nativeDisplacement():nullptr,effectCoverage.nativePixel())' in renderer
 assert 'owner.effectCoverageDraw([&]{return args.submit(device);},true)' in renderer
 assert 'void spellSync(){effectCoverage.endBatch();' in renderer
-assert 'effectCoverage.texture(ext,saved.targets[0])' in renderer
+assert 'effectCoverage.texture(ext,saved.targets[0],&resolvedAlpha)' in renderer
 assert 'world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());' in renderer
 assert 'NorthlightEffectCoverage::Capture::bind(ext,coverage,effectCoverage.hasEmission());' in renderer
 assert 'effectCoverage.colorWrite(rawDestination)' in renderer and 'effectCoverage.colorWrite(rawSurface)' in renderer
@@ -29,7 +29,9 @@ assert 'ext->peekVertexShader(vertex)' in coverage and 'ext->GetVertexShader(&ve
 assert 'vsTags.find(vertex)' in coverage and 'if(releaseVertex)drop(vertex);' in coverage
 assert '(entry&kUnlitTag)' in coverage and 'NorthlightSpellLayer::Family::Particle)' in coverage
 assert 'NorthlightSpellLayer::Family::ParticleUnlit)' in coverage
-assert 'COLORWRITEENABLE),nativeOverlay)' in coverage
+assert 'const DWORD writes=drawRenderState(D3DRS_COLORWRITEENABLE);' in coverage
+assert 'const bool marker=!replay&&questMarkerDraw;' in coverage
+assert 'nameAlpha?Write::Alpha:classify(effectCoverage.active(),zWrite&&!marker,blend,src,dst,op,writes,nativeOverlay||marker)' in coverage
 assert 'lastVs' not in coverage and 'replay)' in coverage
 # c79 is reused by the normals pass: bind it afresh for the final stage.
 composite=fp.src('world_composite.h').read_text()

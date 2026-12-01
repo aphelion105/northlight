@@ -49,6 +49,16 @@ for entry, samplers, target, slots in (('RainMaskMRT', [0], 'ps_2_0', 32),
         and binary.is_file() and hashlib.sha256(binary.read_bytes()).hexdigest() == info['sha256']
     )
 rain = rain_source.read_text()
+renderer = fp.src('renderer.cpp').read_text(encoding='utf-8')
+generic_capture = renderer.partition('HRESULT effectCoverageDraw(')[2].partition('HRESULT projectedDraw(')[0]
+checks['dedicated rain attachments leave the generic colour plane intact'] = (
+    'if(!replay&&hdrRainDraw&&rainColorBound)return fallback();' in generic_capture
+    and generic_capture.index('hdrRainDraw&&rainColorBound') < generic_capture.index('effectCoverage.draw(')
+)
+checks['rain packing retains alpha-only foreground colour when separate RGB is unavailable'] = (
+    'foreground.rgb * ForegroundInfo.y + background * (oldCoverage * ForegroundInfo.x)' in rain
+    and 'if (rain < .001) return float4(oldEmission, oldCoverage);' in rain
+)
 scrub = re.search(r'float4 RainScrub\([^{}]*\{([^{}]*)\}', rain)
 checks['rain writes streak alpha to RT1 and the scrub clears changed depth'] = (
     'out float4 mask : COLOR1' in rain and 'mask = float4(1, 1, 1, c.a);' in rain
