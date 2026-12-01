@@ -169,7 +169,7 @@ class NorthlightAutoBump {
             {D3DRS_COLORWRITEENABLE2,0,15},{D3DRS_COLORWRITEENABLE3,0,15}};
         bool changed=false,userMemory=false,auxiliary=false,sharedTargets=false,privateEqual=false;DWORD stencilEnabled=FALSE;
         ReplayState(IDirect3DDevice9* device,IDirect3DVertexShader9* vs,const D3DVIEWPORT9& vp,NorthlightMaterialProfile* p=nullptr):d(device),profile(p),vertex(vs),viewport(vp){}
-        bool readSamplers(ExtensionDevice* source,DWORD stage,DWORD (&values)[8]){
+        static bool readSamplers(IDirect3DDevice9* device,ExtensionDevice* source,DWORD stage,DWORD (&values)[8]){
             constexpr unsigned mask=[] {
                 unsigned requested=0;
                 for(auto key:samplerKeys)requested|=1u<<(unsigned(key)-1);
@@ -181,16 +181,16 @@ class NorthlightAutoBump {
                 return true;
             }
             for(unsigned i=0;i<std::size(samplerKeys);++i)
-                if(FAILED(d->GetSamplerState(stage,samplerKeys[i],&values[i])))return false;
+                if(FAILED(device->GetSamplerState(stage,samplerKeys[i],&values[i])))return false;
             return true;
         }
         bool save(bool up,bool twoLayers,ExtensionDevice* source){
             composite=twoLayers;
-            if(composite&&(FAILED(d->GetTexture(3,&texture3))||!readSamplers(source,3,samplerValues3)))return false;
+            if(composite&&(FAILED(d->GetTexture(3,&texture3))||!readSamplers(d,source,3,samplerValues3)))return false;
             if(!pixel||!target||
                FAILED(d->GetPixelShaderConstantF(constantBase,constant,constantCount))||FAILED(d->GetTexture(normalStage,&texture2)))return false;
             if(FAILED(d->GetScissorRect(&scissor))||FAILED(d->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissorEnabled)))return false;
-            if(!readSamplers(source,normalStage,samplerValues))return false;
+            if(!readSamplers(d,source,normalStage,samplerValues))return false;
             if(up){if(FAILED(d->GetStreamSource(0,&stream,&offset,&stride))||FAILED(d->GetIndices(&indices)))return false;userMemory=true;}
             return true;
         }

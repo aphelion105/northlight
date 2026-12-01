@@ -11,6 +11,18 @@ DSX=[0x0200005b,0x80070000,0x90c90002]
 DSY=[0x0200005c,0x80070001,0x90d20002]
 BASE=[VERSION,*DCL,0x01000028,0xe0000000,*DSX,*DSY,0x0000002b,END]
 class Hoist(unittest.TestCase):
+ def test_fused_material_derivatives_precede_range_branch(self):
+  compiled=Path(__file__).resolve().parents[1]/'shaders/compiled'
+  for name in ('BumpFusedNative','BumpFusedPackedNative'):
+   with self.subTest(name=name):
+    instructions=(compiled/(name+'.bin.asm')).read_text().splitlines()
+    branch=next(i for i,line in enumerate(instructions) if 'if_lt c20.y, v1.w' in line)
+    derivatives=[i for i,line in enumerate(instructions) if ' dsx ' in line or ' dsy ' in line]
+    samples=[i for i,line in enumerate(instructions) if ' texldd ' in line]
+    self.assertEqual(len(derivatives),4)
+    self.assertTrue(all(i<branch for i in derivatives))
+    self.assertEqual(len(samples),1)
+    self.assertGreater(samples[0],branch)
  def test_fresh_temps_and_original_sites(self):
   got=hoist_native_derivatives(BASE)
   self.assertEqual(got[:4],[VERSION,*DCL]);self.assertEqual(got[4:10],[DSX[0],0x80070002,DSX[2],DSY[0],0x80070003,DSY[2]])

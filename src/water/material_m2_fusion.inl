@@ -290,13 +290,19 @@ private:
         using namespace NorthlightDrawSnapshot;
         Ref<IDirect3DVertexShader9> vertex;
         Ref<IDirect3DPixelShader9> pixel;
-        Ref<IDirect3DSurface9> color,depth;
         D3DVIEWPORT9 viewport{};
         if(FAILED(d->GetVertexShader(vertex.out()))||!vertex.p||
-           FAILED(d->GetPixelShader(pixel.out()))||!pixel.p||
-           FAILED(d->GetRenderTarget(0,color.out()))||color.p!=m.color.p||
-           FAILED(d->GetDepthStencilSurface(depth.out()))||depth.p!=m.depth.p||
-           FAILED(d->GetViewport(&viewport))||std::memcmp(&viewport,&m.viewport,sizeof viewport))return fallback(0);
+           FAILED(d->GetPixelShader(pixel.out()))||!pixel.p)return fallback(0);
+        bool matches=false;
+        if(drawStateSource&&drawStateSource->knownFrameViewport(m.color.p,matches,viewport,m.depth.p)){
+            if(!matches)return fallback(0);
+        }else{
+            Ref<IDirect3DSurface9> color,depth;
+            if(FAILED(d->GetRenderTarget(0,color.out()))||color.p!=m.color.p||
+               FAILED(d->GetDepthStencilSurface(depth.out()))||depth.p!=m.depth.p||
+               FAILED(d->GetViewport(&viewport)))return fallback(0);
+        }
+        if(std::memcmp(&viewport,&m.viewport,sizeof viewport))return fallback(0);
         if(pixel.p!=m.replay->source&&(!coverage||!coverage->matches(pixel.p)||coverage->source!=m.replay->source))return fallback(0);
         auto* materialVertex=vertex.p==m.originalVertex?m.vertex:expandedMaterial(m.originalVertex,vertex.p);
         if(!materialVertex)return fallback(0);
@@ -337,8 +343,7 @@ private:
             if(FAILED(d->GetScissorRect(&scissor))||std::memcmp(&scissor,&m.scissor,sizeof scissor))return fallback(3);
         }
         const auto mask=raster[0];
-        for(unsigned i=0;i<8;++i)
-            if(FAILED(d->GetSamplerState(14,ReplayState::samplerKeys[i],samplers+i)))return fallback(3);
+        if(!ReplayState::readSamplers(d,drawStateSource,14,samplers))return fallback(3);
         bool ok=true;
         auto set=[&](HRESULT hr){ok=SUCCEEDED(hr)&&ok;};
         auto* attachment=m.multisampled?fusedM2Samples:target;

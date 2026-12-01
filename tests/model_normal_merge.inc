@@ -50,7 +50,17 @@ struct ModelNormalMergeTest {
         const float ignored=bank[unused*4];bank[unused*4]+=1.f;assert(packets()==16);
         auto uncertain=*p.vertex;uncertain.reads.exact=false;auto* known=p.vertex;p.vertex=&uncertain;
         assert(packets()==1);p.vertex=known;
-        bank[unused*4]=ignored;p.constants=saved;
+        bank[unused*4]=ignored;
+        // Check the start, interior and end of every read run and gap.
+        // Flip a sign bit so equality must use the exact float representation.
+        for(unsigned row=p.vertex->first;row<p.vertex->first+p.vertex->count;++row){
+            auto* lane=reinterpret_cast<unsigned char*>(&bank[row*4+3])+3;
+            *lane^=0x80;
+            const bool read=(p.vertex->reads.f[row/64]&(1ull<<(row%64)))!=0;
+            assert(packets()==(read?1u:16u));
+            *lane^=0x80;
+        }
+        p.constants=saved;
         change(p.ps.back(),p.ps.back()+1.f);
         change(n.primitiveLimit,n.pending[0]->geometry().primitiveCount);
         // All integer/boolean banks and sampled inputs participate in equality.

@@ -11,7 +11,7 @@ LEGACY_HASHES=('bef28a69aa8fc6dc0c597f7fb161cd3582e8a450e76c1842237baa58a572a058
                '4c68e8f34ea4fb1a503f5fc93b79f109b0ce625380772b4f4d7b3b99068df033',
                '05c840b71a7e11c8794f14a9b21acb46f6dfa33976f63da9940b67d4fb7b852a')
 
-def hoist_native_derivatives(words):
+def hoist_native_derivatives(words, *, keep_straight_line=False):
     """Keep immutable view derivatives outside FXC's divergent range branch."""
     if not words or words[0]!=0xffff0300 or words[-1]!=0xffff:
         raise ValueError('Native derivative hoist requires complete ps_3_0')
@@ -39,10 +39,13 @@ def hoist_native_derivatives(words):
         used.update(w&2047 for w in operands if w&0x80000000 and kind(w)==0)
     free=[i for i in range(32) if i not in used]
     if len(free)<2 or insert is None:raise ValueError('No native derivative scratch registers')
-    prefix=[];derivatives=[]
+    prefix=[];derivatives=[];straight_line=True
     for index,op in enumerate(ops):
         code=op[0]&65535
+        if code in (25,26,27,28,29,30,38,39,40,41,42,43,44,45,96):
+            straight_line=False
         if code not in (91,92):continue
+        if keep_straight_line and straight_line:continue
         if len(op)!=3 or op[0]!=0x02000000|code:
             raise ValueError('Unsupported native derivative instruction modifiers')
         dst,src=op[1:]

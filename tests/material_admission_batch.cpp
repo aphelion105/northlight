@@ -26,17 +26,16 @@ void MaterialCaptureStateTestAccess::admissionBatch(){
   } d;
   DeviceMirror mirror;ExtensionDevice ext(&d,&mirror);
   using Replay=NorthlightAutoBump::ReplayState;
-  Replay saved(&ext,nullptr,{});
-  for(DWORD stage:{2u,3u}){
+  for(DWORD stage:{2u,3u,14u}){
    DWORD expected[8],values[8];
-   assert(saved.readSamplers(nullptr,stage,expected));
+   assert(Replay::readSamplers(&ext,nullptr,stage,expected));
    const auto native=d.calls;const auto answered=mirror.answered;
-   assert(saved.readSamplers(&ext,stage,values)&&!std::memcmp(values,expected,sizeof values));
+   assert(Replay::readSamplers(&ext,&ext,stage,values)&&!std::memcmp(values,expected,sizeof values));
    assert(d.calls==native&&mirror.answered-answered==8);
    mirror.samplerKnown[stage][D3DSAMP_MIPFILTER]=false;d.fail=D3DSAMP_MIPFILTER;
-   assert(!saved.readSamplers(&ext,stage,values)&&d.calls==native+1);
+   assert(!Replay::readSamplers(&ext,&ext,stage,values)&&d.calls==native+1);
    d.fail=D3DSAMP_FORCE_DWORD;
-   assert(saved.readSamplers(&ext,stage,values)&&!std::memcmp(values,expected,sizeof values));
+   assert(Replay::readSamplers(&ext,&ext,stage,values)&&!std::memcmp(values,expected,sizeof values));
   }
  }
  if(!run)for(unsigned mode=0;mode<2;++mode)for(unsigned test=0;test<7;++test){

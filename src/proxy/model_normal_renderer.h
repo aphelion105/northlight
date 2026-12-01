@@ -156,20 +156,16 @@ class NorthlightModelNormals {
         if(a.vertex->shader!=b.vertex->shader||a.vertex->first!=b.vertex->first||a.vertex->count!=b.vertex->count||a.pixel!=b.pixel||a.declaration!=b.declaration||
            std::memcmp(&a.viewport,&b.viewport,sizeof a.viewport)||std::memcmp(a.raster,b.raster,sizeof a.raster))return false;
         const unsigned first=a.vertex->first,end=first+a.vertex->count;
-        const auto sameFloatRange=[&](unsigned from,unsigned to){
-            if(from>=to||!std::memcmp(a.constants+from*4,b.constants+from*4,size_t(to-from)*16))return true;
-            // The enclosing bank includes gaps (native lighting, UV transforms)
-            // which the capture shader never reads. They cannot split a run.
-            if(!a.vertex->reads.exact||!b.vertex->reads.exact)return false;
-            for(unsigned c=from;c<to;++c)if(a.vertex->reads.f[c>>6]&(1ull<<(c&63)))
-                if(std::memcmp(a.constants+c*4,b.constants+c*4,16))return false;
-            return true;
-        };
         if(a.constants!=b.constants){
             if(paletteProgram){
                 for(const auto& run:paletteProgram->fixedReads)
                     if(std::memcmp(a.constants+run.first*4,b.constants+run.first*4,run.count*16))return false;
-            }else if(!sameFloatRange(first,end))return false;
+            }else if(a.vertex->reads.exact&&b.vertex->reads.exact&&!a.vertex->floatRuns.empty()){
+                // Identical shader bytecode reads the same runs, including
+                // the conservative tail for a relative palette address.
+                for(const auto& run:a.vertex->floatRuns)
+                    if(std::memcmp(a.constants+run.first*4,b.constants+run.first*4,run.count*16))return false;
+            }else if(first<end&&std::memcmp(a.constants+first*4,b.constants+first*4,(end-first)*16))return false;
         }
         if(a.ps.size()!=b.ps.size()||(!a.ps.empty()&&std::memcmp(a.ps.data(),b.ps.data(),a.ps.size()*sizeof(float))))return false;
         if((a.vertex->reads.i&&std::memcmp(a.ints,b.ints,sizeof(NonFloatConstants::vertexInts)))||

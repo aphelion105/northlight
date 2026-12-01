@@ -49,8 +49,7 @@ struct CaptureResult {float4 normal:COLOR0;float4 occlusion:COLOR1;
 #endif
 };
 float2 octEncode(float3 n){n/=max(dot(abs(n),1),1e-6);return (n.z>=0?n.xy:(1-abs(n.yx))*float2(n.x>=0?1:-1,n.y>=0?1:-1))*.5+.5;}
-MaterialValue materialValue(sampler2D map,float2 uv,float4 p,float3 smoothNormal,float4 parallaxControl,bool parallax) {
-    MaterialFrame f=materialFrame(uv,p,CaptureProjection);
+MaterialValue materialValue(sampler2D map,float2 uv,float4 p,float3 smoothNormal,float4 parallaxControl,bool parallax,MaterialFrame f) {
     MaterialValue v;v.uv=parallax?parallaxUVFrame(map,uv,p.w,parallaxControl,f):uv;v.uv1=0;
     float4 data=tex2Dgrad(map,v.uv,f.tx,f.ty);
     float2 xy=(data.rg*255-128)/127;
@@ -71,6 +70,9 @@ MaterialValue materialValue(sampler2D map,float2 uv,float4 p,float3 smoothNormal
         }
     }
     return v;
+}
+MaterialValue materialValue(sampler2D map,float2 uv,float4 p,float3 smoothNormal,float4 parallaxControl,bool parallax){
+    return materialValue(map,uv,p,smoothNormal,parallaxControl,parallax,materialFrame(uv,p,CaptureProjection));
 }
 MaterialValue materialValue(sampler2D map,float2 uv,float4 p,float3 smoothNormal){return materialValue(map,uv,p,smoothNormal,ParallaxControl,true);}
 MaterialValue materialValue(sampler2D map,float2 uv,float4 p){return materialValue(map,uv,p,0);}
@@ -133,16 +135,6 @@ CaptureResult BumpNative(float2 uv:TEXCOORD0,float4 nativeColor:COLOR0,float4 p:
 // preserve the same frame, coverage, cavity and relative-normal encoding.
 #ifndef NORTHLIGHT_SHARED_POM
 CaptureResult BumpNormalNative(float2 uv:TEXCOORD0,float4 nativeColor:COLOR0,float4 p:TEXCOORD7){clip(BumpCapture.y-p.w);float alpha=lerp(1,nativeColor.a,BumpCapture.w);clip(alpha-BumpCapture.z);return captureValue(normalMaterialValue(GeneratedNormal,uv,p),p,alpha,true);}
-float4 BumpFusedNative(float2 uv:TEXCOORD0,float4 p:TEXCOORD7):COLOR0 {
-    // Native colour and depth still belong to this fragment. Mark only the
-    // auxiliary outputs invalid beyond material distance. Keep derivatives
-    // outside the per-fragment range branch.
-    CaptureResult o=captureValue(normalMaterialValue(GeneratedNormal,uv,p),p,1,true);
-    // Opaque coverage is one. Alpha above one carries the cavity UNORM8
-    // code in increments of 1/256, exactly representable in FP16.
-    o.normal.a=1+(1+floor(saturate(o.occlusion.b)*255+.5))/256;
-    return p.w>BumpCapture.y?float4(0,0,0,0):o.normal;
-}
 float4 BumpClearMS():COLOR0 {return 0;}
 
 // SM3 has no bit casts. Use the sign, exponent and fraction of a normal R32F
@@ -216,10 +208,22 @@ float4 m2UnpackMaterial(float packed,float depthBase,float cavityStrength){
     float brightness=1-cavity*(cavityStrength/15);
     return float4(oct,-z,1+(1+floor(saturate(brightness)*255+.5))/256);
 }
+float4 fusedModelMaterial(float2 uv,float4 p,bool packed){
+    // Take derivatives across the whole quad, including range boundaries.
+    // The native color still renders beyond the auxiliary target's range.
+    MaterialFrame f=materialFrame(uv,p,CaptureProjection);
+    [branch]if(p.w>BumpCapture.y)return 0;
+    MaterialValue v=materialValue(GeneratedNormal,uv,p,0,float4(0,ParallaxControl.yzw),true,f);
+    CaptureResult o=captureValue(v,p,1,true);
+    if(packed)return float4(m2PackMaterial(float4(o.normal.rgb,o.occlusion.b),BumpCapture.w,OcclusionControl.z),0,0,0);
+    o.normal.a=1+(1+floor(saturate(o.occlusion.b)*255+.5))/256;
+    return o.normal;
+}
+float4 BumpFusedNative(float2 uv:TEXCOORD0,float4 p:TEXCOORD7):COLOR0 {
+    return fusedModelMaterial(uv,p,false);
+}
 float4 BumpFusedPackedNative(float2 uv:TEXCOORD0,float4 p:TEXCOORD7):COLOR0 {
-    CaptureResult o=captureValue(normalMaterialValue(GeneratedNormal,uv,p),p,1,true);
-    float packed=m2PackMaterial(float4(o.normal.rgb,o.occlusion.b),BumpCapture.w,OcclusionControl.z);
-    return p.w>BumpCapture.y?0:float4(packed,0,0,0);
+    return fusedModelMaterial(uv,p,true);
 }
 
 float4 BumpMergeMSInfo:register(c0); // sample count, viewport min Z, inverse viewport depth range

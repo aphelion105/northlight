@@ -154,3 +154,45 @@ The isolated savings on x86 were approximately 4.5–8.3 microseconds per 512 ca
 The frozen candidate passed all 38 source and 77 architecture checks without skips. The four targeted GPU checks, three Windows probe checks and two POSIX checks also passed. The frozen production pair carries source identity `8e8bb06273aad1a6e9a9cac8014d152636d5252ba5a009cd4948ba6374b8e2b2`. Both DLLs built from the shared working tree carry identity `7bf6f0a7845db764c99ebb3ee3ebb89f316505c74127cce1c087cbdc6f5b5845` and passed the release binary checks with identical asset bundles. [Source](../.local/scene-profile-dec01/out/scene-source-accepted/results.json) · [Architecture](../.local/scene-profile-dec01/out/scene-architecture-accepted/results.json) · [Shadow GPU checks](../.local/scene-profile-dec01/out/scene-shadow-accepted/results.json) · [Windows probes](../.local/scene-profile-dec01/out/scene-windows-probes/results.json) · [POSIX probes](../.local/scene-profile-dec01/out/scene-posix-accepted/results.json) · [Shared working-tree binaries](../.local/out/test-output/adhoc/scene-capture-20261201/integrated-build.json)
 
 The standalone diagnostics inventory still fails on the same 47 unclassified log sites in the reference and candidate. Each tree ran its own audit. The candidate inventory accounts for the two new opt-in log sites. The remaining site names match after removing line numbers. An unclassified site needs a review of its callers before its cost with diagnostics disabled can be inferred. [Audit comparison](../.local/out/test-output/adhoc/scene-capture-20261201/diagnostics-delta.json)
+
+## Follow-up on animated model submissions
+
+The x86 crowd sample at renderer frame 762 submitted 279,415 vertex constant rows across 1,687 writes. Most of the skinned palette can change between characters. A previous same-packet comparison on the 128-character route found that retaining the last register bank produced the same upload counts. The new change targets the CPU work that decides whether two queued draws can merge. It caches the contiguous register ranges read by each compiled vertex shader. All possible rows of a relative palette read remain in the comparison. Two draws that differ only in unused lighting registers can merge. [Same-packet register counts](../.local/out/crowd128-normal-registers/same-frame-audit.json)
+
+The sampled native M2 audit also hashed each selected bone matrix twice, once on the x86 producer and once on the render thread. Its new 64-bit fingerprint uses pairs of 32-bit words. Both sides include every matrix byte. The hash is local to the command stream. The x64 D3D9 client uses the same normal replay implementation and has no native M2 producer hook. [MurmurHash64B reference implementation](https://github.com/aappleby/smhasher/blob/master/src/MurmurHash2.cpp)
+
+The component fixture used the stock skinned model shader, two independently stored constant banks, and the same GPU draw sequence in both builds. Each cell gives reference and candidate nanoseconds per call. Each value is the mean of two run medians in an ABBA sequence, with nine timed blocks per run.
+
+| CPU operation | x86 reference → candidate | x64 reference → candidate |
+|---|---:|---:|
+| Compare packets differing only in an unread row | 250.74 → 57.12 | 128.69 → 49.74 |
+| Compare packets differing in the last read row | 304.05 → 55.54 | 172.49 → 49.02 |
+| Compare packets differing in the first read row | 9.07 → 11.02 | 6.77 → 5.54 |
+| Compare equal banks at distinct addresses | 65.75 → 57.71 | 55.39 → 50.23 |
+| Fingerprint 32 bones | 1,451.43 → 156.38 | 1,112.51 → 154.25 |
+
+Flipping one sign bit in each register confirmed that only a used row split the draw run. All eight GPU runs produced bit-identical receiver pixels when 16 adjacent draws were merged into one. Mutating each of the 3,600 bytes in a maximum-sized palette changed the full fingerprint. The short-palette test also checked that bytes beyond its last bone could change independently. [Component timings](../.local/model-work-dec01/out/test-output/probe/micro.json) · [Native pose tests](../.local/model-work-dec01/out/accepted-pose/results.json)
+
+The private 4K HDR crowd route ran four times per architecture in background mode, with 128 characters and four measurement windows per run. Each table entry is the median of two run medians in milliseconds. Concurrent host work and changing crowd animation limit the precision of small differences. The x86 client submitted about 2,060 replay draws per sampled frame and the x64 client submitted 45. Compare each client against its own reference. [Run medians](../.local/model-work-dec01/out/test-output/live_model/summary.json) · [Frame samples and receipts](../.local/model-work-dec01/out/test-output/live_model/measurements.json)
+
+| Live stage | x86 reference → candidate (ms) | x64 reference → candidate (ms) |
+|---|---:|---:|
+| CPU native M2 audit | 0.420 → 0.189 | No native producer |
+| CPU model normals capture | 3.672 → 3.401 | 0.426 → 0.424 |
+| CPU world capture | 9.948 → 9.752 | 4.863 → 4.865 |
+| CPU model replay submission | 1.466 → 1.397 | 0.058 → 0.058 |
+| GPU GameScene | 24.002 → 24.085 | 20.580 → 20.172 |
+
+The live x86 audit took 2.22 times less CPU time at comparable volume (150.5 versus 151 sampled palette checks per frame). The receipts record zero pose mismatches and zero failed model submissions. Whole-scene GPU time on x86 stayed near 24 ms. These background samples do not establish a foreground FPS gain. The next GPU measurement should split the native skinned draw time by shader and material output, using the same character pose and camera for each comparison.
+
+On x86 the first four runs reported a minimum largest free block of 1,518–1,523 MiB for the reference and 1,374–1,390 MiB for the candidate. A separate candidate-first pair reversed the result. External walks of the full 4 GiB address space found minima of 1,318 MiB for the reference and 1,518 MiB for the candidate. Peak private commit in that pair was 1,939 and 1,871 MiB respectively. The short route shows substantial between-launch variation and gives no consistent direction for memory use. [Reference memory walks](../.local/model-work-dec01/out/test-output/memory_model/reference.json) · [Candidate memory walks](../.local/model-work-dec01/out/test-output/memory_model/candidate.json)
+
+The two production DLLs tested here were built from commit `3cfc2d4e` with the animated-model changes applied in isolation. They share source identity `b576b644110a8c383848cbffc4224d00c2a972c0179a7909542c312a48ab437f` and identical asset bundles. The particle image fixture now compares the alpha plane against its own draw count while also checking the pixels. It passed on x86 DXVK 2.7.1 and 3.1.1. [Release binary checks](../.local/model-work-dec01/out/test-output/finish_model/artifacts.json) · [DXVK 2.7.1](../.local/model-work-dec01/out/test-output/finish_model/x86.log) · [DXVK 3.1.1](../.local/model-work-dec01/out/test-output/finish_model/x86-311.log) · [Architecture suite](../.local/model-work-dec01/out/accepted-architecture/results.json) · [Shadow checks](../.local/model-work-dec01/out/accepted-shadows-x86/results.json) · [Shared-tree source suite](../.local/out/test-output/adhoc/model-merge-source-r2/results.json)
+
+## Remaining GameScene work in the 0.4.1 release
+
+The deep 4K traces attribute 10.237 ms on x86 and 12.460 ms on x64 to native model draws. World-object draws account for another 5.236 and 3.436 ms. The native model time includes material output when the renderer draws it alongside the game color. On x64 the crowd log recorded 3,188 successful combined draws in a single frame. In the sampled x86 frame 762 the renderer instead queued 549 material replays and seeded depth 11 times. The two clients exercise different paths even with the same camera and roster.
+
+The combined draw now validates its retained color and depth surfaces and viewport in a single mirror snapshot and reads the eight sampler fields in a second snapshot. An unknown field keeps the existing device-read path. The pixel shader writes zero material data for fragments beyond the configured distance before sampling the normal map or encoding the output. The four screen derivatives execute before the range branch, including at a triangle that crosses the boundary.
+
+The GPU fixture compared full floating-point outputs at 256 × 256 for near, far, boundary-crossing and exact-cutoff geometry. All 16 combinations of architecture, storage format and distance case matched bit for bit. On a 1920 × 1080 far surface the packed x86 shader took 0.0188 ms against 0.0220 ms in the reference. The unpacked x86 shader and both x64 shaders were within 0.0002 ms of their references for that far surface. The draw still writes its render target at every covered pixel. The four-window private gameplay receipts measure the entire pass separately. [GPU fixture timings](../.local/gamescene-release-041/out/release/material-probe/results.json) · [Paired gameplay samples](../.local/gamescene-release-041/out/release/live.json)

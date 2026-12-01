@@ -1,8 +1,9 @@
 from pathlib import Path
-import hashlib,json,sys
+import hashlib,json,struct,sys
 sys.path[:0]=[str(Path(__file__).resolve().parents[2]),str(Path(__file__).resolve().parent)]
 import northlight_paths as fp
 from shader_compiler import Compiler,rows,validate_assembly
+from compile_local_light_shaders import hoist_native_derivatives
 
 source=fp.SHADERS/'auto_bump_capture.hlsl'
 compiler=Compiler(allow_compatible_binary='--compatible-compiler' in sys.argv)
@@ -18,6 +19,13 @@ for entry in entries:
     entrySource=fp.SHADERS/'auto_normal_generate.hlsl' if entry.startswith('AutoNormal') else fp.SHADERS/'auto_parallax_prefix.hlsl' if entry.startswith('Parallax') else fp.SHADERS/'auto_bump_shared.hlsl' if entry.startswith('BumpShared') else source
     path=fp.COMPILED/(entry+'.bin')
     data,words=compiler.compile(entrySource,entry.replace('BumpShared','Bump'),'ps_3_0',path)
+    if entry in ('BumpFusedNative','BumpFusedPackedNative'):
+        # FXC sinks UV derivatives into the range branch. The position
+        # derivatives already execute unconditionally before that branch.
+        words=hoist_native_derivatives(words,keep_straight_line=True)
+        data=struct.pack(f'<{len(words)}I',*words)
+        path.write_bytes(data)
+        compiler.disassemble(path,'ps_3_0')
     stats=validate_assembly(Path(str(path)+'.asm'),'ps_3_0')
     header.append('static const DWORD k%sShader[]={\n%s\n};'%(entry,'\n'.join(rows(words))))
     manifest['shaders'][entry]={'sha256':hashlib.sha256(data).hexdigest(),**stats}

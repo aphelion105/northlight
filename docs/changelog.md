@@ -2,6 +2,20 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### D3D9 model rendering and detailed shadows (2026-12-01)
+
+- Model materials skip the normal-map lookup and encoding for fragments beyond
+  the configured material distance. The native color and depth remain visible.
+  The combined model draw reads its render targets, viewport and sampler state
+  in groups when the D3D9 state mirror has a complete snapshot.
+- Model-normal replay compares only the constant registers read by the shader.
+  The sampled x86 pose audit used 0.189 ms per frame in the 128-character crowd
+  test, down from 0.420 ms at the same check volume.
+- Detailed character shadows retain small animated sections such as hands and
+  weapons. Shadow admission skips distance bookkeeping when that cutoff is
+  inactive. The scene profiler can attribute native draw and material costs
+  separately and correlate a synchronous EVENT wait with render-thread work.
+
 ### x64 camera compatibility (2026-12-01)
 
 - The standalone D3D9 proxy and stock-client Vulkan layer now discover the camera
