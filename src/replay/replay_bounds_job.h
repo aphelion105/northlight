@@ -71,12 +71,12 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
         [&](){return live()&&cache.canCheap()&&cheapBudget.operations<cheapBudget.maxOperations;},[&](size_t index){return visit(index,0);}));
     nearWalk(1,heavyBudget,[&]{return live()&&cache.canHeavy()&&heavyBudget.operations<heavyBudget.maxOperations;});
     cache.heavyResume(NorthlightReplaySchedule::pass(count,cache.heavyStart(count),
-        [&](){return live()&&cache.canHeavy()&&heavyBudget.operations<heavyBudget.maxOperations;},[&](size_t index){return visit(index,1);}));
+        [&](){return live()&&cache.canHeavy()&&heavyBudget.operations<heavyBudget.maxOperations;},[&](size_t index){return visit(index,1);},t.valid==count));
     cache.lendToBuild(buildBudget);
     if(live())cache.continuePendingBuild(buildBudget);
     nearWalk(2,buildBudget,[&]{return live()&&cache.canBuild()&&buildBudget.vertices<buildBudget.maxVertices&&buildBudget.operations<buildBudget.maxOperations;});
     cache.buildResume(NorthlightReplaySchedule::pass(count,cache.buildStart(count),
-        [&](){return live()&&cache.canBuild()&&buildBudget.vertices<buildBudget.maxVertices&&buildBudget.operations<buildBudget.maxOperations;},[&](size_t index){return visit(index,2);}));
+        [&](){return live()&&cache.canBuild()&&buildBudget.vertices<buildBudget.maxVertices&&buildBudget.operations<buildBudget.maxOperations;},[&](size_t index){return visit(index,2);},t.valid==count));
     t.reservedCheapVisited=t.cheapVisited;
     cache.finishReservedTurnsAndLend();
     const size_t operationLimit=cache.operationLimit();
@@ -87,7 +87,7 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
     // unfinished sources still draw, within the unchanged remaining budget.
     // Keep the first turn's cursor, as in the synchronous pass.
     NorthlightReplaySchedule::pass(count,cache.readyStart(count),
-        [&](){return live()&&cache.canCheap()&&cheapBudget.operations<cheapBudget.maxOperations;},[&](size_t index){return visit(index,3);});
+        [&](){return live()&&cache.canCheap()&&cheapBudget.operations<cheapBudget.maxOperations;},[&](size_t index){return visit(index,3);},t.valid==count);
     cache.settleClock();
     const size_t evaluationOperations=cheapBudget.operations+heavyBudget.operations;
     buildBudget.maxOperations=std::min(buildBudget.maxOperations,evaluationOperations>=operationLimit?size_t(0):operationLimit-evaluationOperations);

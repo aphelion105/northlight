@@ -98,7 +98,9 @@ KEEP={
  'WORLD actor fog integration ':'one-off: resource creation reports the supported shader variant',
  'WORLD GPU_DIAGNOSTIC_FRAME':'explicit diagnostic capture only; excluded from FPS',
  'NATIVE_SHADOW observe':'bounded diagnostic/profiling limiter',
- 'FRAME interval':'helper exits unless diagnostics() and a partial interval exist',
+ 'FRAME interval':'requires diagnostics or explicit benchmark intervals',
+ 'EFFECT_SUBMISSION ':'sampled GPU profile with the explicit deep scene submission clock',
+ 'REPLAY_CONSUMERS ':'emitted by logRenderProfile() only for a sampled RenderProfile frame',
  'WORLD normal GPU capture request':'explicit Alt+Ctrl+Shift+F12 request',
  'NATIVE capture active=':'explicit process capture request at device creation',
  'NORTHLIGHT STAND REPLAY BUILD:':'private stand variant startup/refusal',
@@ -255,7 +257,7 @@ checks={
  'resource inventory and fog state require Diagnostics and a 10-second interval':
    'if(!NorthlightDiagnostics::enabled())return;' in w[w.index('void profileResourceMemory()'):w.index('using namespace NorthlightResourceMemory;',w.index('void profileResourceMemory()'))]
    and 'now-resourceMemoryProfileAt<10000' in w,
- 'partial interval helper exits with diagnostics disabled':'if(!diagnostics()||!have)return;' in r[r.index('void flushFrameIntervals('):r.index('void finishFrameImpl()')],
+ 'partial windows require diagnostics or explicit benchmark intervals':'if(!frameIntervalsEnabled()||!have)return;' in r[r.index('void flushFrameIntervals('):r.index('void finishFrameImpl()')],
  'native shadow observations require the diagnostic/profiling limiter':'if(!vc.nativeShadow||!nativeShadowLimiter.take(diagnostics(),NorthlightRenderThreadProbe::profiling(),frame,*vc.nativeShadow))return;' in r,
  'source logs require admission and a bounded budget':'if(!trace.enabled)return;' in w[w.index('void reportLocalSources('):w.index('IDirect3DVertexBuffer9* vertices=nullptr;',w.index('void reportLocalSources('))] and 'localSourceTraces<32&&frames%127==0' in bank and 'sourceTrace.begin(NorthlightDiagnostics::enabled()&&NorthlightQuality::renderProfile(quality)&&' in bank,
  'normal GPU diagnostics consume explicit requests and automatic shadow captures stop at four':'gpuDiagnosticCaptures==~0u||gpuNormalDiagnosticRequested' in w and 'normalDiagnosticCapture=debug==0&&gpuNormalDiagnosticRequested;' in w and 'if(normalDiagnosticCapture)gpuNormalDiagnosticRequested=false;' in w and 'debug==1&&gpuDiagnosticArmed&&gpuDiagnosticCaptures<4' in w and 'if(world->diagnosticCaptureInLastRender()){' in r,
@@ -285,7 +287,8 @@ checks={
    '},captureFloatRows,sample?&constantEpochProfile:nullptr,constantSelfCheck,constantSelfCheckState,readFloatRows))' in w,
  'GPU timestamp queries only when on':'if(diagnostics())gpuProfile->beginFrame(frame,NorthlightRenderThreadProbe::sampleFrame(frame))' in r and 'if(diagnostics()){gpuProfile->poll();if(gpuSceneProfile)gpuSceneProfile->poll();}' in r and 'if(gpuSceneProfile&&diagnostics())gpuSceneProfile->beginFrame(frame,' in r,
  'async memory sampler always on (memory guard), periodic line only when on':'try{memoryDiagnostics=std::make_unique<NorthlightMemoryDiagnostics::Sampler>(&queryAddressSpace);}' in r and 'if(diagnostics())try{memoryDiagnostics=' not in r and 'if(decision.report&&diagnostics())logf("MEMORY frame=' in r and 'else if(diagnostics())logf("MEMORY sample failed' in r,
- 'frame interval sampling only when on; diagnostic frames excluded':'if(!diagnosticFrame&&diagnostics()&&QueryPerformanceCounter(&intervalTick)&&frameIntervals.sample(' in r,
+ 'frame interval sampling uses the explicit gate and excludes diagnostic frames':'if(!diagnosticFrame&&frameIntervalsEnabled()&&QueryPerformanceCounter(&intervalTick)&&frameIntervals.sample(' in r,
+ 'benchmark interval opt-in does not enable render diagnostics': 'return diagnostics()||intervalOnly;' in r and 'std::getenv("NORTHLIGHT_FRAME_INTERVALS")' in r,
  'mirror audit stays functional (ungated)':'mirrorAuditSchedule.afterWorldCapture(frame,' in r and not re.search(r'diagnostics\(\)[^;]*mirrorAuditSchedule',r),
  'command stream: the periodic CSTREAM line and the state audit only when on; the other CSTREAM lines are capped errors (via the options.log lambda, whose logf is labelled %s)':(lambda t:
     'if(audit&&diag&&frames%sampleEvery==1)runAudit();' in t and 'if(diag&&log&&frames%sampleEvery==0)cstreamLine(frames);' in t and t.count('cstreamLine(')==2

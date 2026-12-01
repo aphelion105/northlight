@@ -61,6 +61,11 @@ int main(){
      assert(!p.beginFrame(840)&&d.live==6*6);const unsigned reads=d.reads;p.poll();assert(d.reads-reads==6);
      d.ready=true;p.poll();assert(p.beginFrame(960));p.endFrame();p.poll();
     }
+    {NorthlightGpuProfile p(&d);d.ready=true;logs.clear();
+     p.setSubmissionClock([]()->uint64_t{static uint64_t stamp=0;return stamp+=100;});
+     assert(p.beginFrame(120));p.mark("AO");p.endFrame();p.poll();
+     findLog("EFFECT_SUBMISSION frame=120 pass=AO startNs=100 endNs=200");
+     findLog("EFFECT_SUBMISSION frame=120 pass=tail startNs=200 endNs=300");}
     assert(d.live==0);NorthlightGpuProfile null(nullptr);assert(!null.beginFrame(120));null.poll();null.reset();
     std::puts("PASS sample cadence, copied labels, interval timings, bounded pending polls, ring saturation/recovery, mark cap, invalid samples, failure isolation and query release");
 }

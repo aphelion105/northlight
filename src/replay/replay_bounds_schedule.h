@@ -7,9 +7,12 @@ namespace NorthlightReplaySchedule {
 // exhausted. Rotate past a first packet that consumes an entire phase so it
 // cannot pin every following draw indefinitely.
 template<class CanWork,class Visit>
-size_t pass(size_t count,size_t start,CanWork canWork,Visit visit){
+size_t pass(size_t count,size_t start,CanWork canWork,Visit visit,bool allResolved=false){
     if(!count)return 0;
     start%=count;
+    // Visiting only valid packets spends no budget. A full walk rotates the
+    // cursor once, as does a budget already exhausted at its first packet.
+    if(allResolved)return start+1==count?0:start+1;
     size_t index=start;
     for(size_t offset=0;offset<count;++offset){
         const size_t next=index+1==count?0:index+1;

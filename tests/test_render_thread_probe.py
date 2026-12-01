@@ -15,7 +15,7 @@ from pathlib import Path
 import hashlib,json,os,re,subprocess,tempfile
 HERE=Path(__file__).resolve().parent
 OUT=fp.output_dir()
-FILES=['render_thread_probe.h','quality_settings.h','renderer.cpp','world_renderer.h','world_directional_pass.inl','world_replay_probe.inl','world_replay_probe_pass.h','shadow_replay_submit.h','device_mirror.h',
+FILES=['render_thread_probe.h','quality_settings.h','renderer.cpp','world_renderer.h','world_directional_pass.inl','world_directional_actor_draw.inl','world_point_rendering.inl','world_flash_rendering.inl','world_replay_probe.inl','world_replay_probe_pass.h','shadow_replay_submit.h','device_mirror.h',
        'draw_capture_route.h','device_frame_effects.inl','renderer_backend_windows.h','mirror_audit_schedule.h',
        'extension_raw_methods.inl','generate_extension_raw_methods.py','gpu_profile.h','test_render_thread_probe.cpp','test_render_thread_probe.py']
 runs=[]
@@ -30,6 +30,7 @@ read=lambda n:source_text(fp.tracked(n))
 r,w,probe,probeH,mirror,raw,q=read('renderer.cpp'),read('world_renderer.h'),read('world_replay_probe.inl'),read('render_thread_probe.h'),read('device_mirror.h'),read('extension_raw_methods.inl'),read('quality_settings.h')
 gpu_probe=read('world_replay_probe_pass.h')
 route=read('draw_capture_route.h')
+point=read('world_point_rendering.inl')
 CLOCKS=('QueryPerformanceCounter','steady_clock','QpcClock','::now(')
 loop=w[w.index('auto replayLoop=[&](auto& split)->bool{'):w.index('ReplaySplit split;split.timed=profiled;')]
 submit=read('shadow_replay_submit.h')
@@ -72,12 +73,14 @@ checks={
  'upload window timer only on profile frames':'const int64_t uploadWindowStart=profileSampled()?QpcClock::now():0;' in w and 'if(uploadWindowStart)uploadWindowTicks=QpcClock::now()-uploadWindowStart;' in w
    and 'uploadWindowMs=%.3f' in probe and 'uploadWindowTicks<0?-1.0:double(uploadWindowTicks)*tick' in probe,
  'no log line inside the cascade: split/profile/probe lines from endFrame':'logf(' not in loop and 'logf(' not in submit and 'keepReplaySplit(slot,split,' in w
-   and frameEnd.index('if(profileSampled())logRenderProfile();')<frameEnd.index('frameStaging=frameProbeUpload=false;')<frameEnd.index('logReplayProbeWindow();')
-   and w.count('logRenderProfile()')==1 and w.count('logReplayProbeWindow()')==1,
+   and frameEnd.index('if(profileSampled())logRenderProfile(rendererFrame);')<frameEnd.index('frameStaging=frameProbeUpload=false;')<frameEnd.index('logReplayProbeWindow();')
+   and w.count('logRenderProfile(rendererFrame)')==1 and w.count('logReplayProbeWindow()')==1,
  'profile logs gated':'if(profileSampled())logf("WORLD replay split ' in probe and 'if(profileSampled())logf("WORLD profile frame ' in probe
    and 'if(NorthlightRenderThreadProbe::profiling())logf("WORLD replay probe window=' in probe,
  'capture waste recorded only on profile frames':'if(sample&&NorthlightRenderThreadProbe::profiling())try{replayGiPacked.push_back(&replay);}catch(...){}' in w
-   and 'if(pointUpdates!=pointUpdatesBefore&&profileSampled())profilePointUsed();' in w and 'if(profiled)split.used=&replayProfileUsed;' in w,
+   and point.index('if(withReplays)replayBoundsRequest();')<point.index('if(withReplays&&profileSampled())profilePointUsed();')<point.index('if(cycling&&!pointSlot().faceCycle.advance())')
+   and all('if(profiled)try{replayProfileUsed.push_back(p.get());}' in read(unit) for unit in ('world_directional_actor_draw.inl','world_flash_rendering.inl'))
+   and 'if(profiled)split.used=&replayProfileUsed;' in w,
  # call counts
  'raw counts only on RenderProfile sample frames':'void countRaw(unsigned i){if(rawCounting)++rawMethodCalls[i];}' in mirror and r.count('mirrorState.rawCounting=')==1
    and 'mirrorState.rawCounting=sampled()&&NorthlightRenderThreadProbe::profiling();' in r

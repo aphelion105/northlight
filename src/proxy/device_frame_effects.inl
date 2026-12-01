@@ -45,7 +45,7 @@
         } debugViewEnd(*this);
         D3DSURFACE_DESC desc;
         const bool sceneSplit=gpuSceneProfile&&!gpuSceneSplit;
-        if(sceneSplit)gpuSceneProfile->mark("GameScene");
+        if(sceneSplit){gpuSceneProfile->mark("GameScene");if(materialProfile)materialProfile->sceneBoundary();}
         if (!fullViewport(desc) || !resources(desc.Width, desc.Height, desc.Format)) return;
         submitSceneBeforeEffects();
         if (!resolveDepth()) return;

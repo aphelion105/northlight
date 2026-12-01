@@ -160,7 +160,8 @@ public:
         if(!d.rooted)return;
         records_.push_back({d.distance,bytes});admittedBytes_+=bytes;
         Shape& e=shapes_[d.shape%ShapeSlots];e.key=d.shape;e.bytes=bytes;
-        Item i;i.shader=shader;i.count=count;for(unsigned k=0;k<3;++k)i.at[k]=root[k];admittedNext_.add(i);
+        // A newly tightened cut starts with no held draws. Only a finite cut can reuse these identities.
+        if(cutActive())admittedNext_.add({shader,count,{root[0],root[1],root[2]}});
     }
     // The budget turned an admitted draw away (real exhaustion).
     void budgetRefused(const Decision& d,const float* root,unsigned vertexTotal,unsigned count){
@@ -170,14 +171,16 @@ public:
     // End of a capture frame: the next cut. limit: the capture budget; totalRead: all bytes the frame read.
     void endFrame(std::size_t limit,std::size_t totalRead){
         if(!armed_)return;
-        const std::size_t nonPriority=totalRead>admittedBytes_?totalRead-admittedBytes_:0;
-        const double target=limit>nonPriority?double(limit-nonPriority)*Margin:0.0;
-        float calc=INFINITY,farthest=0;double total=0;
-        for(const auto& r:records_){total+=double(r.bytes);farthest=std::max(farthest,r.distance);}
-        if(total>target){
-            std::sort(records_.begin(),records_.end(),[](const Record& a,const Record& b){return a.distance<b.distance;});
-            double sum=0;std::size_t k=0;for(;k<records_.size();++k){sum+=double(records_[k].bytes);if(sum>target)break;}
-            calc=k==0?MinCut:.5f*(records_[k-1].distance+records_[k].distance);calc=std::max(calc,MinCut);}
+        float calc=INFINITY,farthest=0;
+        if(exhausted_||cutActive()){
+            const std::size_t nonPriority=totalRead>admittedBytes_?totalRead-admittedBytes_:0;
+            const double target=limit>nonPriority?double(limit-nonPriority)*Margin:0.0;
+            double total=0;
+            for(const auto& r:records_){total+=double(r.bytes);farthest=std::max(farthest,r.distance);}
+            if(total>target){
+                std::sort(records_.begin(),records_.end(),[](const Record& a,const Record& b){return a.distance<b.distance;});
+                double sum=0;std::size_t k=0;for(;k<records_.size();++k){sum+=double(records_[k].bytes);if(sum>target)break;}
+                calc=k==0?MinCut:.5f*(records_[k-1].distance+records_[k].distance);calc=std::max(calc,MinCut);}}
         const float previousCut=cut_;
         const auto band=[](float d){return NorthlightActorShadowSelection::band(d);};
         if(exhausted_){
@@ -189,7 +192,7 @@ public:
                 cut_=std::isfinite(calc)?std::min(calc,step):step>=farthest?float(INFINITY):step;room_=0;}}
         else room_=0;
         /* the deadband bridges jitter at a settled cut; a cut that moved starts without one (what was admitted before it is not a reason) */
-        if(cut_==previousCut||(!std::isfinite(cut_)&&!std::isfinite(previousCut))){std::swap(lastAdmitted_,admittedNext_);lastAdmitted_.build();}else lastAdmitted_.clear();
+        if(cutActive()&&cut_==previousCut){std::swap(lastAdmitted_,admittedNext_);lastAdmitted_.build();}else lastAdmitted_.clear();
         admittedNext_.clear();
         gatedLast_.swap(gatedNext_);gatedNext_.clear();
         armed_=false;exhausted_=false;records_.clear();admittedBytes_=0;counters_={};insideCells_.clear();cellsDirty_=false;

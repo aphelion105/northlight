@@ -401,7 +401,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     std::unique_ptr<NorthlightMaterialProfile> materialProfile;
     bool gpuFrameStarted=false,gpuSceneSplit=false,gpuEffectsSplit=false;
     void gpuEffectsEnd(){
-        if(gpuSceneSplit&&!gpuEffectsSplit){gpuSceneProfile->mark("Effects");gpuEffectsSplit=true;}
+        if(gpuSceneSplit&&!gpuEffectsSplit){gpuSceneProfile->mark("Effects");gpuEffectsSplit=true;if(materialProfile)materialProfile->effectsBoundary();}
     }
     // 0.3.200 (gpu budget): GpuBudgetMs > 0 only: Northlight's GPU time on every effects frame (two timestamps, read back late, never waited on)
     // feeds the controller; its level goes to the world for the next frames. GpuBudgetMs=0: no query is created, the world stays at level 0.
@@ -3865,6 +3865,7 @@ public:
         }
         catch(const std::exception& e){logf("SETTINGS unavailable: %s",e.what());}
         gpuProfile=std::make_unique<NorthlightGpuProfile>(ext);gpuSceneProfile=std::make_unique<NorthlightGpuProfile>(ext,"GPU frame",12);materialProfile=std::make_unique<NorthlightMaterialProfile>(ext);gpuTimer=std::make_unique<NorthlightGpuFrameTimer>(ext);
+        if(materialProfile->deepSceneRequested())gpuProfile->setSubmissionClock(NorthlightStream::nowNs);
         bool shareMaterialCapacity=false;
 #ifndef NORTHLIGHT_REPLAY_STAND
         shareMaterialCapacity=presentation.dxvk&&presentation.stream;
@@ -3948,7 +3949,10 @@ public:
         autoBump->setRasterStateSource(static_cast<IDirect3DDevice9*>(ext),rasterSource);
         autoBump->setDrawStateSource(*ext);
         autoBump->retainNativeM2Target(retainM2MaterialTargets);
-        world->setCaptureRasterStateSource(static_cast<IDirect3DDevice9*>(ext),rasterSource);
+        world->setCaptureRasterStateSource(static_cast<IDirect3DDevice9*>(ext),rasterSource,[](void* context,IDirect3DPixelShader9*& shader){
+            auto* device=static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context));
+            return device->constantMirror()->heldByThisThread()&&device->peekPixelShader(shader);
+        });
         autoBump->setEmptyTargetSource(static_cast<IDirect3DDevice9*>(ext),[](void* context){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->emptyAuxiliaryTargets();});
         modelNormals->setRasterStateSource(static_cast<IDirect3DDevice9*>(ext),rasterSource);
         modelNormals->setEmptyTargetSource(static_cast<IDirect3DDevice9*>(ext),[](void* context){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->emptyAuxiliaryTargets();});
@@ -4404,10 +4408,14 @@ public:
                 logf("CPUBUDGET level %u -> %u smoothed=%.3f budget=%u radius=%u changes=%u",before,cpuBudget.level,double(cpuBudget.smoothed),budget,world->effectiveActorShadowRadius(),cpuBudget.changes);}
         if(sampled()&&NorthlightRenderThreadProbe::profiling())logf("CPUBUDGET ms=%.3f smoothed=%.3f budget=%.1f level=%u radius=%u gpuBound=%d replayWait=%.2f replayBound=%d scope=deferred-submit inSceneCaptureIncluded=0",cpuBudgetLastMs,double(cpuBudget.smoothed),double(budget),cpuBudget.level,world->effectiveActorShadowRadius(),boundKnown?int(gpuBound.bound()):-1,double(replayWait.smoothed),replayKnown?int(replayWait.bound()):-1);
     }
+    bool frameIntervalsEnabled()const{
+        static const bool intervalOnly=[] {const char* v=std::getenv("NORTHLIGHT_FRAME_INTERVALS");return v&&v[0]=='1'&&!v[1];}();
+        return diagnostics()||intervalOnly;
+    }
     void flushFrameIntervals(const char* reason,bool mode,const NorthlightEffectSwitches::Settings& effects){
         NorthlightFrameIntervals::Report r;const bool focused=intervalFocus;
         const bool have=frameIntervals.takePartial(r);intervalFocus=true;
-        if(!diagnostics()||!have)return;
+        if(!frameIntervalsEnabled()||!have)return;
         const auto deltas=r.csv();
         logf("FRAME interval device=%ld frame=%u tick=%lu enabled=%d samples=%u meanMs=%.3f p50Ms=%.3f p95Ms=%.3f maxMs=%.3f fps=%.2f gi=%u shadows=%u fog=%u focus=%d complete=0 reason=%s monotonicNs=%llu qpcHz=%lld lastPresent=%u deltas=%s",
              diagnosticId,frame,(unsigned long)GetTickCount(),int(mode),r.count,r.meanMs,r.p50Ms,r.p95Ms,r.maxMs,1000.0/r.meanMs,unsigned(effects.gi),unsigned(effects.shadows),unsigned(effects.fog),int(focused),reason,(unsigned long long)NorthlightStream::nowNs(),(long long)r.frequency,r.lastFrame,deltas.data());
@@ -4439,7 +4447,7 @@ public:
         else if(SUCCEEDED(ext->GetCreationParameters(&cp))){focusWindow=cp.hFocusWindow;focusWindowKnown=true;}
         const bool focus=cp.hFocusWindow&&GetForegroundWindow()==cp.hFocusWindow;intervalFocus&=focus;
         LARGE_INTEGER intervalTick={};NorthlightFrameIntervals::Report intervalReport;
-        if(!diagnosticFrame&&diagnostics()&&QueryPerformanceCounter(&intervalTick)&&frameIntervals.sample(intervalTick.QuadPart,cpuFrequency.QuadPart,frame,intervalReport)){
+        if(!diagnosticFrame&&frameIntervalsEnabled()&&QueryPerformanceCounter(&intervalTick)&&frameIntervals.sample(intervalTick.QuadPart,cpuFrequency.QuadPart,frame,intervalReport)){
             const auto deltas=intervalReport.csv();
             logf("FRAME interval device=%ld frame=%u tick=%lu enabled=%d samples=%u meanMs=%.3f p50Ms=%.3f p95Ms=%.3f maxMs=%.3f fps=%.2f gi=%u shadows=%u fog=%u focus=%d qpcHz=%lld lastPresent=%u lastQpc=%lld deltas=%s",diagnosticId,frame,(unsigned long)GetTickCount(),enabled,intervalReport.count,intervalReport.meanMs,intervalReport.p50Ms,intervalReport.p95Ms,intervalReport.maxMs,1000.0/intervalReport.meanMs,unsigned(frameEffects.gi),unsigned(frameEffects.shadows),unsigned(frameEffects.fog),int(intervalFocus),(long long)intervalReport.frequency,intervalReport.lastFrame,(long long)intervalTick.QuadPart,deltas.data());intervalFocus=true;}
         if(diagnostics()){gpuProfile->poll();if(gpuSceneProfile)gpuSceneProfile->poll();}

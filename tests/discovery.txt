@@ -517,6 +517,7 @@ test_scene_assembly.py
 test_scene_builder_bulk_terrain.py
 test_scene_entry_reclaim.py
 test_scene_entry_reclaim_inputs.py
+test_scene_profile_analysis.py
 test_scene_source_cache.py
 test_scene_source_stamp_fault.py
 test_scourge_emission.py

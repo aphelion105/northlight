@@ -136,7 +136,12 @@ int main(int argc,char** argv){
      assert(lines[3]=="CSTREAM EVENT_CPU gameFrame=127 cycles=12345 samples=2 legacyGpuSpin=1 shortGpuTrips=1");
      assert(lines[4].find("samples=1 drained=1 publishMs=0.1000 handoffMs=0.2000 drainMs=0.4000 entryMs=0.1000 queuedCommands=125 retiredCommands=80")!=std::string::npos);
      assert(r.queryFrame[8].eventCpuSamples==0&&r.queryFrame[8].eventCpuCycles==0);
+     assert(lines[4].find("longestDrainStartNs=1300000 longestDrainEndNs=1700000")!=std::string::npos);
      assert(r.eventQueueFrame.samples==0);
+     NorthlightStream::EventQueueProfile events{};
+     events.record(1,2,3,7,9,0,0,0);events.record(10,11,12,25,26,0,0,0);
+     events.record(27,28,30,31,32,0,0,0);events.record(35,34,36,99,100,0,0,0);
+     assert(events.samples==3&&events.longestDrainStart==12&&events.longestDrainEnd==25);
      r.queryFrame[8].calls=1;r.queryFrame[8].maxTripNs=100000000;r.reportQueryFrame({});assert(r.queryFrame[8].calls==0);}
     // Exercise both real snprintf formats at maximal counter values. The final
     // backend field must survive; growing the payload must not silently cut it.

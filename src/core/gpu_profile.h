@@ -25,13 +25,14 @@ class NorthlightGpuProfile {
         IDirect3DQuery9* disjoint=nullptr;
         char labels[MaxMarks+1][40]={};
         char aggregateLabel[40]={};
-        uint64_t frame=0;
+        uint64_t frame=0,submission[StampCount]={};
         unsigned marks=0;
         unsigned aggregateBegin=0,aggregateEnd=0;
         bool pending=false,overflow=false;
     };
     IDirect3DDevice9* device_=nullptr;
     Slot slots_[RingSize];
+    uint64_t (*submissionClock_)()=nullptr;
     int active_=-1;
     unsigned next_=0;
     bool disabled_=false,hasSampleFrame_=false;
@@ -100,6 +101,12 @@ class NorthlightGpuProfile {
         }
         if(s.overflow&&used+1<sizeof line)std::snprintf(line+used,sizeof line-used," marks_truncated=1");
         logf("%s",line);
+        if(submissionClock_&&!s.overflow){
+            for(unsigned i=0;i<intervals;++i)
+                logf("EFFECT_SUBMISSION frame=%llu pass=%s startNs=%llu endNs=%llu",
+                     (unsigned long long)s.frame,s.labels[i],(unsigned long long)s.submission[i],
+                     (unsigned long long)s.submission[i+1]);
+        }
     }
 public:
     explicit NorthlightGpuProfile(IDirect3DDevice9* device,const char* prefix="GPU profile",unsigned marks=MaxMarks)
@@ -108,6 +115,7 @@ public:
     }
     NorthlightGpuProfile(const NorthlightGpuProfile&)=delete;
     NorthlightGpuProfile& operator=(const NorthlightGpuProfile&)=delete;
+    void setSubmissionClock(uint64_t (*clock)()){submissionClock_=clock;}
     ~NorthlightGpuProfile(){releaseAll();}
 
     // Returns true only when a sampled interval was actually opened. Unsampled
@@ -128,6 +136,7 @@ public:
             s.frame=frameNumber;s.marks=0;s.aggregateEnd=0;s.overflow=false;
             active_=int(index);next_=(index+1)%RingSize;
             if(!issue(s.disjoint,D3DISSUE_BEGIN,"disjoint begin"))return false;
+            if(submissionClock_)s.submission[0]=submissionClock_();
             return issue(s.stamps[0],D3DISSUE_END,"start timestamp");
         }
         return false;
@@ -144,6 +153,7 @@ public:
         label(s.labels[s.marks],name);
         if(!issue(s.stamps[s.marks+1],D3DISSUE_END,"stage timestamp"))return;
         ++s.marks;
+        if(submissionClock_)s.submission[s.marks]=submissionClock_();
         if(aggregate&&span&&span<=s.marks){
             label(s.aggregateLabel,aggregate);
             s.aggregateBegin=s.marks-span;
@@ -156,6 +166,7 @@ public:
         if(!issue(s.stamps[s.marks+1],D3DISSUE_END,"end timestamp")||
            !issue(s.frequency,D3DISSUE_END,"frequency end")||
            !issue(s.disjoint,D3DISSUE_END,"disjoint end"))return;
+        if(submissionClock_)s.submission[s.marks+1]=submissionClock_();
         s.pending=true;active_=-1;
     }
     // Call once per frame (including effect-disabled frames). S_FALSE simply

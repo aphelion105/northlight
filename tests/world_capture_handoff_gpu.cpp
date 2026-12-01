@@ -38,7 +38,7 @@ struct PointTerrainCoverageTest {
  }
  static void materialCheck(const WorldRenderer& w,IDirect3DBaseTexture9* texture,unsigned scenario){
   const bool needed=northlightForceMaterialCapture||(scenario>=1&&scenario<=3);
-  for(const auto& p:w.replays){assert(p->texture==(needed?texture:nullptr));assert(p->addressU==(needed?DWORD(D3DTADDRESS_CLAMP):DWORD(D3DTADDRESS_WRAP)));}
+  for(const auto& p:w.replays){assert(p->texture==(needed?texture:nullptr));assert(p->addressU==(needed?DWORD(D3DTADDRESS_CLAMP):DWORD(D3DTADDRESS_WRAP)));assert(p->addressV==D3DTADDRESS_WRAP);}
   if(scenario==2)assert(w.actorCaptureDue&&w.actorJob);
  }
 #endif
@@ -148,7 +148,7 @@ struct PointTerrainCoverageTest {
   assert(visible);read->Release();
  }
 };
-int main(int argc,char** argv){assert(argc>=4&&argc<=7);std::setvbuf(stdout,nullptr,_IONBF,0);logFile=nullptr;const std::string out=argv[2];const bool handoff=std::atoi(argv[3])!=0,raster=argc>=5&&std::atoi(argv[4]);assert(MultiByteToWideChar(CP_UTF8,0,(out+"/").c_str(),-1,rootPath,MAX_PATH));
+int main(int argc,char** argv){assert(argc>=4&&argc<=8);std::setvbuf(stdout,nullptr,_IONBF,0);logFile=nullptr;const std::string out=argv[2];const bool handoff=std::atoi(argv[3])!=0,raster=argc>=5&&std::atoi(argv[4]);assert(MultiByteToWideChar(CP_UTF8,0,(out+"/").c_str(),-1,rootPath,MAX_PATH));
  auto hwnd=CreateWindowExW(0,L"STATIC",L"",WS_OVERLAPPED,0,0,64,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(hwnd);auto module=LoadLibraryA(argv[1]);assert(module);auto create=(IDirect3D9*(WINAPI*)(UINT))GetProcAddress(module,"Direct3DCreate9");auto* api=create(D3D_SDK_VERSION);assert(api);D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=hwnd;pp.BackBufferWidth=pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;IDirect3DDevice9* raw=nullptr;checked(api->CreateDevice(0,D3DDEVTYPE_HAL,hwnd,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&raw));CaptureMeter meter(raw);DeviceMirror mirror;ExtensionDevice device(&meter,&mirror);auto* d=&device;CaptureRasterSource rasterSource{d};
  const DWORD code[]={0xfffe0300,0x0200001f,0x80000000,0x900f0000,0x0200001f,0x80000005,0x900f0001,0x0200001f,0x80000000,0xe00f0000,0x0200001f,0x80000005,0xe0030001,0x03000009,0xe0010000,0xa0e40002,0x90e40000,0x03000009,0xe0020000,0xa0e40003,0x90e40000,0x03000009,0xe0040000,0xa0e40004,0x90e40000,0x03000009,0xe0080000,0xa0e40005,0x90e40000,0x02000001,0xe0030001,0x90e40001,0xffff};
  IDirect3DVertexShader9 *original=nullptr,*patched=nullptr;checked(d->CreateVertexShader(code,&original));std::vector<uint32_t> patch;assert(NorthlightShadowShader::patch((const uint32_t*)code,sizeof code/4,patch));checked(d->CreateVertexShader((const DWORD*)patch.data(),&patched));auto world=std::make_unique<WorldRenderer>(d);PointTerrainCoverageTest::setup(*world,d,original,patched,code,sizeof code/4);
@@ -158,8 +158,19 @@ int main(int argc,char** argv){assert(argc>=4&&argc<=7);std::setvbuf(stdout,null
  const D3DVERTEXELEMENT9 elements[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},{0,24,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,0},D3DDECL_END()};IDirect3DVertexDeclaration9* declaration=nullptr;checked(d->CreateVertexDeclaration(elements,&declaration));checked(d->SetVertexDeclaration(declaration));checked(d->SetVertexShader(original));checked(d->SetStreamSource(0,sourceVB,0,sizeof(NorthlightGI::WorldVertex)));checked(d->SetIndices(sourceIB));float constants[1024]{};constants[8]=constants[13]=constants[18]=constants[22]=1;checked(d->SetVertexShaderConstantF(0,constants,256));checked(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));checked(d->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE));checked(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));
  NorthlightDrawSnapshot::Frame producer;PointTerrainCoverageTest::configureProducer(*world,producer);const NorthlightDrawSnapshot::Draw draw{D3DPT_TRIANGLELIST,0,0,6,0,256,true};NorthlightDrawSnapshot::Mesh scratch;
 #ifdef NORTHLIGHT_CAPTURE_MATERIAL
- assert(argc==7);northlightForceMaterialCapture=std::atoi(argv[5])!=0;const unsigned scenario=unsigned(std::atoi(argv[6]));assert(scenario<=4);
+ assert(argc==7||(argc==8&&std::strcmp(argv[7],"state-reads")==0));
+ const bool stateReads=argc==8,legacy=std::atoi(argv[5])!=0;
+ northlightForceMaterialCapture=!stateReads&&legacy;const unsigned scenario=unsigned(std::atoi(argv[6]));assert(scenario<=4);
  MirrorGuard held(mirror.gate);PointTerrainCoverageTest::materialMode(*world,scenario);
+ if(stateReads){
+   const DWORD codePS[]={0xffff0200,0x02000001,0x800f0800,0xa0e40000,0x0000ffff};
+   IDirect3DPixelShader9* shader=nullptr;checked(d->CreatePixelShader(codePS,&shader));checked(d->SetPixelShader(shader));shader->Release();
+   auto pixel=[](void* context,IDirect3DPixelShader9*& out){auto* dev=static_cast<ExtensionDevice*>(context);return dev->constantMirror()->heldByThisThread()&&dev->peekPixelShader(out);};
+   auto samplers=[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(context)->knownSamplerStates(stage,mask,out);};
+   world->setCaptureRasterStateSource(d,[](void* context,const D3DRENDERSTATETYPE* keys,unsigned count,DWORD* out){return static_cast<ExtensionDevice*>(context)->knownRenderStates(keys,count,out);},legacy?nullptr:+pixel);
+   world->setNativeSamplerStateSource(d,legacy?nullptr:+samplers);
+ }
+
  IDirect3DTexture9* material=nullptr;checked(d->CreateTexture(2,2,1,0,scenario==3?D3DFMT_A32B32G32R32F:D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&material,nullptr));D3DLOCKED_RECT pixels{};checked(material->LockRect(0,&pixels,nullptr,0));
  for(unsigned y=0;y<2;++y)for(unsigned x=0;x<2;++x){auto* row=(char*)pixels.pBits+y*pixels.Pitch;if(scenario==3){const float rgba[]={.4f,.5f,.6f,x?-2.f:1.f};std::memcpy(row+x*16,rgba,16);}else reinterpret_cast<DWORD*>(row)[x]=x?0x00ffffff:0xffffffff;}
  checked(material->UnlockRect(0));checked(d->SetTexture(0,material));checked(d->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP));checked(d->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP));
