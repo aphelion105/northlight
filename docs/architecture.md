@@ -1333,7 +1333,7 @@ for placement bounds, cache compatibility and acceptance requirements.
 | `scripts/` | Development commands; shader tools in `shaders/`, tuning tools in `dev_tuning/` |
 | `renderer/` | Installer, client-data pipeline, package payloads and release packaging |
 | `tests/` | Python drivers and native fixtures; shared shims in `support/`, frozen inputs in `fixtures/` |
-| `docs/` | Current architecture and development instructions |
+| `docs/` | Current architecture, plans, investigation outcomes and development instructions |
 | `.github/workflows/` | Automated source-contract checks |
 | configured output root | Private build/test artifacts, separated by run; never source inputs |
 

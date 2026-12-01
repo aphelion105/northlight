@@ -1,3 +1,5 @@
+Northlight is a graphics addon for World of Warcraft 3.3.5a (WotLK).
+
 ## Required language
 
 Use English for all Northlight interface text, including menus, settings,
@@ -13,14 +15,16 @@ artifacts before handing them off.
 
 ## CodeGraph
 
+Codegraph needs to be installed by the human before it can be used.
 If this repository has a `.codegraph/` index, use `codegraph_explore` or
 `codegraph explore` before searching or reading code. Do not create an index.
 
 ## Windows builds
 
 On Windows, run Zig compilation, renderer builds, native/GPU test runners and
-package verification with `exec_command` and `sandbox_permissions: "require_escalated"`, through the normal
-approval mechanism. The restricted execution sandbox makes Zig 0.15.2 fail with
+package verification outside the agent's restricted sandbox, through the normal
+approval mechanism (in Codex: `exec_command` with `sandbox_permissions:
+"require_escalated"`). The restricted execution sandbox makes Zig 0.15.2 fail with
 `error: Unexpected`, even for `int main(){return 0;}` and fresh repository-local
 caches. The identical compiler command succeeds outside that sandbox.
 
@@ -45,3 +49,66 @@ updates the inventory without executing tests). Add it to the relevant named
 suite when it protects that contract. Artifacts belong in `fp.output_dir()`.
 Acceptance reports must match the current source tree: skipped coverage and
 STALE reports do not establish success. Component checks do not prove game FPS.
+
+## Repository rules that are easy to break
+
+- Every file basename must be unique across the repository: includes use bare
+  names. `scripts/check_layout.py` enforces this.
+- Keep LF line endings. `.gitattributes` has `* -text` because hash gates
+  compare raw bytes.
+- `.gitignore` starts with `/*`, so a new top-level folder is ignored until it
+  is allowed explicitly. Prefer the existing folders.
+- Enable the pre-commit hook once per clone with
+  `git config core.hooksPath githooks`. It rejects files over 5 MB and game or
+  binary payloads.
+
+## Backends
+
+Northlight has several separate integration paths. Know which one a change
+targets before editing shared code:
+
+- x86 D3D9 proxy (`python scripts/build_renderer.py`) for the 3.3.5a `Wow.exe`.
+- x64 D3D9 proxy (`build_renderer.py --x64`, output in `out/x64-proxy/`) for
+  `WowClient64.exe -d3d`, on system D3D9 or DXVK.
+- Vulkan layer (`src/vklayer/`) for an unmodified `WowClient64.exe -vulkan`.
+  Read `docs/x64-vulkan-layer.md` first.
+- Source-linked x64 client (`scripts/integrations/wowdecomp/`).
+
+Keep the backends apart. Code they share belongs in backend-neutral helpers
+such as `src/world/world_context_x64_image.h`, not in one backend that the
+others then include. Guard x64-only changes so the x86 build is unchanged.
+
+## x64 client identity
+
+x64 world reads locate client data by code signatures in
+`src/world/world_context_x64_layout.h`. A different `WowClient64.exe` build
+can make them fail quietly: world GI, AO and Tideglass inputs switch off while
+the renderer keeps running. Before debugging a missing x64 effect, check
+`northlight-renderer.log` for `WORLD context rejected` (with `map=""`) or
+`CITY context rejected camera=Client`, and note the exe's PE timestamp.
+
+## Live client testing
+
+- The client overwrites `northlight-renderer.log` on each launch. Copy it
+  after every run you want to compare.
+- Each relaunch needs a manual login. Batch changes before rebuilding.
+- Never scan the client's mapped GPU memory from the CPU unless absolutely necessary. It is device-local
+  and a scan can stall the client for many seconds.
+
+## Performance measurement
+
+- A/B runs need a matched view: park the character, do not move the camera,
+  and alternate baseline and candidate runs with the same settings (including
+  `RenderProfile`).
+- Do not judge by the client's Lua FPS. It has a floor near 8 ms. Report the renderer's frame interval, GPU GameScene time or
+  replay time per draw.
+- A single A/B pair that differs by less than about 1 ms is noise. Repeat it.
+
+## Documentation layout
+
+- `docs/` root: current reference documents (architecture, development,
+  feature guides).
+- `docs/investigations/<topic>-YYYYMMDD.md`: measurements and findings.
+- `docs/plans/`: active plans. Plans that were tried and failed go in
+  `docs/plans failed/`.
+- `docs/release notes/` and `docs/changelog.md`: user-facing changes.
