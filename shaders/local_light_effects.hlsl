@@ -24,7 +24,8 @@ float4 LocalShadowOffset : register(c13); // cube origin minus current light ori
 row_major float4x4 LocalFaceMatrix : register(c0);
 // Shadow PS uses c0: xyz unused,w alpha cutoff (<0 disables alpha test).
 float4 LocalMaterial : register(c0);
-// Shadow PS c1 (0.3.151): x squared attenuation end, y the face matrix's half-texel skew.
+// Shadow PS c1 (0.3.151): x squared attenuation end, y the face matrix's half-texel skew,
+// z squared inner radius (attached lights: casters this close, e.g. the holder's hand, are skipped; 0 keeps all).
 // Nothing beyond the light's range is stored: the correction there is exactly zero
 // for every receiver, and a cached static face then depends only on in-range casters.
 float4 LocalSphere : register(c1);
@@ -51,7 +52,7 @@ LocalShadowOutput LocalShadowPS(float2 uv:TEXCOORD0,float4 clipPosition:TEXCOORD
     LocalShadowOutput output;output.depth=saturate(clipPosition.z/clipPosition.w);output.native=output.depth.xxxx;
     // Light-space offset from the face clip position (faceMatrix: right=x+h*w, up=y-h*w, forward=w).
     float3 offset=float3(clipPosition.x+LocalSphere.y*clipPosition.w,clipPosition.y-LocalSphere.y*clipPosition.w,clipPosition.w);
-    clip(LocalSphere.x-dot(offset,offset));
+    float squared=dot(offset,offset);clip(LocalSphere.x-squared);clip(squared-LocalSphere.z);
     [branch]if(LocalMaterial.w>=0){
         float alpha=LocalMaterial.x==2?diffuse.a:tex2D(LocalAlpha,uv).a;
         if(LocalMaterial.x==1||LocalMaterial.x==3)alpha*=diffuse.a;

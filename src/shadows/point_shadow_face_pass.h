@@ -65,7 +65,8 @@ public:
     FacePass(const FacePass&)=delete;
     ~FacePass(){if(attached_)unbindAuxiliary(1);}
 
-    bool beginFace(IDirect3DSurface9* face,float range){
+    // inner > 0 skips casters within that distance of the light (attached lights: the holder's hand).
+    bool beginFace(IDirect3DSurface9* face,float range,float inner=0){
         if(!prepared_){
             for(unsigned i=0;i<13;++i)if(!check_(device_->SetTexture(i,nullptr),"unbind cube samplers"))return false;
             for(unsigned i=1;i<4;++i){
@@ -80,6 +81,7 @@ public:
         face_=face;
         sphere_[0]=range*range;
         sphere_[1]=1.f/viewport_.Width;
+        sphere_[2]=inner>0&&inner<range?inner*inner:0.f;
         seeded_=false;
         materialKnown_=false;
         return true;

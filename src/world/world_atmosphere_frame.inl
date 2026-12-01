@@ -61,6 +61,7 @@
         if(equipmentLightsOn()){
             if(active&&equipmentMap!=active->map){equipmentLights.reset();equipmentMap=active->map;}
             const auto* fixedIndex=active&&currentLights==&active->localLights?active->localLightIndex.get():nullptr;
+            equipmentLights.attachedShadows=quality.pointShadows&&quality.attachedLightShadows&&!menuDomain;
             if(currentLights)equipmentLights.observeScene(nativeSceneFrame,visualTime(),*currentLights,context.camera,lightAttachments.claimedNative.data(),lightAttachments.claimedNativeCount,fixedIndex);
             particleLights.projectSky(context.inverseView,context.camera);
             equipmentLights.publish(visualTime(),currentLights,fixedIndex);

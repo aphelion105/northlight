@@ -55,7 +55,7 @@ inline bool availableVulkanSetting(Field& field, const NorthlightNativeClient::V
         return host.wallRelief||host.terrainRelief||host.grassRelief||host.modelRelief;
     constexpr std::string_view keys[]={"Preset","Effects","WorldShadows","WorldFog","LocalLights","LocalLightLimit","EquipmentLights",
         "PointShadows","PointShadowLimit","PointShadowDistance","PointShadowFacesPerFrame",
-        "PointShadowRefreshMs","PointShadowAdaptiveRefresh",
+        "PointShadowRefreshMs","PointShadowAdaptiveRefresh","AttachedLightShadows","AttachedShadowInner",
         "ShadowProvider","ShadowStrength","SoftShadows","ShadowSoftness","ShadowContactRadius",
         "NearShadowInterval","FarShadowInterval","ShadowDirectionSteps","ShadowRefreshCpuMs","StaticCacheSlices","ShadowPivotCorrection",
         "ActorShadows","ActorShadowDetail","ActorShadowRadius","ActorShadowCpuMs","ActorShadowBudgetMiB","MinSkinnedTriangles","GrassShadows","CaptureBudgetMiB",

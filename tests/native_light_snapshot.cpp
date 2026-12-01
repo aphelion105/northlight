@@ -1,4 +1,5 @@
 #include "equipment_lights.h"
+#include "point_light_shadow.h"
 #include "particle_lights.h"
 #include "snapshot_archive.h"
 #include "native_light_bridge.h"
@@ -142,8 +143,27 @@ static void attachmentCost(){
     const auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()/100;
     assert(tracker.nativeBindings.empty());std::printf("NATIVE_FGA_CPU static=4096 unmatched=32 ms=%.4f\n",elapsed);
 }
+// AttachedLightShadows: a held (non-fixture) scene emitter becomes a valid,
+// cube-eligible source; a world fixture keeps plain CastShadow and its tag.
+static void attachedShadows(){
+    auto s=scene();float camera[3]{};NorthlightEquipmentLights::Tracker tracker;tracker.attachedShadows=true;
+    tracker.observeScene(s,1000,{},camera);tracker.publish(1000);tracker.publish(1050);
+    assert(tracker.outputCount==1&&tracker.output[0].flags==(NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached));
+    assert(NorthlightLocalLights::valid(tracker.output[0])&&NorthlightPointShadow::eligible(tracker.output[0]));
+    assert(!tracker.fixture(tracker.output[0].sourceId));
+    tracker.attachedShadows=false;tracker.observeScene(s,1100,{},camera);tracker.publish(1100);
+    assert(tracker.outputCount==1&&tracker.output[0].flags==NorthlightLocalLights::NativeSceneEmitter);
+    // Without a scene snapshot (x64: no memory reads) the draw bank alone identifies a held light.
+    NorthlightEquipmentLights::Tracker drawOnly;drawOnly.attachedShadows=true;NorthlightEquipmentLights::Native drawn;
+    std::copy_n(s.lights[0].position,3,drawn.position);std::copy_n(s.lights[0].color,3,drawn.color);std::copy_n(s.lights[0].attenuation,3,drawn.attenuation);
+    drawOnly.observe(drawn,1000,{},camera);drawOnly.publish(1000);drawOnly.publish(1050);
+    assert(drawOnly.outputCount==1&&drawOnly.output[0].flags==(NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached)&&NorthlightLocalLights::valid(drawOnly.output[0]));
+    drawOnly.attachedShadows=false;drawOnly.publish(1100);assert(drawOnly.output[0].flags==0);
+    auto bad=tracker.output[0];bad.flags=NorthlightLocalLights::Attached;assert(!NorthlightLocalLights::valid(bad));
+    bad.flags=NorthlightLocalLights::CastShadow|NorthlightLocalLights::Attached;bad.sourceId=1;assert(!NorthlightLocalLights::valid(bad));
+}
 int main(int argc,char** argv){
-    assert(argc==2);animatedDrawIdentity();publication();cachedAttachment();attachmentCost();auto source=std::make_unique<GameSnapshot>(),target=std::make_unique<GameSnapshot>();
+    assert(argc==2);animatedDrawIdentity();attachedShadows();publication();cachedAttachment();attachmentCost();auto source=std::make_unique<GameSnapshot>(),target=std::make_unique<GameSnapshot>();
     unsigned value=42;assert(source->record(0x123456,&value,4,true));source->triggerKind=2;source->triggerDraw=123;
     source->nativeLights=scene();std::vector<unsigned char> bytes(A::MaxBytes);std::size_t written=0;A::Error error;
     assert(A::encode(*source,bytes.data(),bytes.size(),written,error));bytes.resize(written);assert(A::u32(bytes.data()+8)==4);

@@ -15,6 +15,7 @@ namespace NorthlightLocalLights {
 inline constexpr uint32_t Baked=1,CastShadow=2,FirePulse=4,CandlePulse=8,GlassEmitter=16,Flash=32,RequiresNative=64;
 inline constexpr uint32_t NativeSceneEmitter=128; // Runtime provenance for unshadowed, identified M2 emitters.
 inline constexpr uint32_t Moonwell=256; // Reviewed unshadowed blue source above a stone rim.
+inline constexpr uint32_t Attached=512; // Runtime: a held/attached M2 emitter (not a world fixture) given a cube by AttachedLightShadows.
 struct Light {
     float position[3],diffuse[3],attenuationStart,attenuationEnd;
     uint64_t sourceId;
@@ -27,9 +28,10 @@ inline bool valid(const Light& l) {
     for(float x:l.diffuse) {if(!std::isfinite(x)||x<0||x>10000)return false;peak=std::max(peak,x);}
     return peak>0&&std::isfinite(l.attenuationStart)&&std::isfinite(l.attenuationEnd)&&
         l.attenuationStart>=0&&l.attenuationStart<l.attenuationEnd&&l.attenuationEnd<=2000&&
-        (l.kind==1||l.kind==2||l.kind==3)&&(l.flags&~(CastShadow|FirePulse|CandlePulse|GlassEmitter|Flash|RequiresNative|NativeSceneEmitter|Moonwell))==(l.kind==1?Baked:0u)&&
+        (l.kind==1||l.kind==2||l.kind==3)&&(l.flags&~(CastShadow|FirePulse|CandlePulse|GlassEmitter|Flash|RequiresNative|NativeSceneEmitter|Moonwell|Attached))==(l.kind==1?Baked:0u)&&
         (!(l.flags&Moonwell)||(l.kind==3&&l.flags==Moonwell))&&
         (!(l.flags&NativeSceneEmitter)||(l.kind==2&&l.flags==NativeSceneEmitter&&(l.sourceId>>52)==0xfec))&&
+        (!(l.flags&Attached)||(l.kind==2&&l.flags==(CastShadow|Attached)&&(l.sourceId>>52)==0xfec))&&
         (!(l.flags&RequiresNative)||(l.kind==2&&l.flags==(CastShadow|RequiresNative)))&&
         (!(l.flags&Flash)||(l.kind==2&&l.flags==Flash&&(l.sourceId>>52)==0xfed))&&
         (!(l.flags&(FirePulse|CandlePulse))||l.kind==3)&&
@@ -87,7 +89,7 @@ inline bool readFile(const std::string& path,std::vector<Light>& output) {
     if(!candidate.empty())f.read(reinterpret_cast<char*>(candidate.data()),candidate.size()*sizeof(Light));
     if(!f)return false;
     for(size_t i=0;i<candidate.size();++i)
-        if(!valid(candidate[i])||(candidate[i].flags&NativeSceneEmitter)||(i&&candidate[i-1].sourceId>=candidate[i].sourceId))return false;
+        if(!valid(candidate[i])||(candidate[i].flags&(NativeSceneEmitter|Attached))||(i&&candidate[i-1].sourceId>=candidate[i].sourceId))return false;
     if(header[0]==1)for(auto& l:candidate){
         // Legacy WMO records used the source kind to request point shadows.
         if(l.kind==1)l.flags|=CastShadow;
