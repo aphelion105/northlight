@@ -287,7 +287,9 @@ static void orderedParticlePair(PaletteDevice& d){
         pixels(target.p);
         if(coverage.capture){
             auto* mask=coverage.masks.aoTexture(&ext,target.p);
-            assert(mask&&coverage.masks.draws==(merged?1u:2u));
+            // This readback covers the alpha plane. A foreground draw can
+            // also write the separate emission plane in the same submission.
+            assert(mask&&coverage.masks.alphaDraws()==(merged?1u:2u));
             Ref<IDirect3DSurface9> surface;
             must(mask->GetSurfaceLevel(0,surface.out()));
             pixels(surface.p);

@@ -1,15 +1,34 @@
 #pragma once
 #include "gx_indexed_12340.h"
+#include <cstring>
 
 namespace NorthlightM2Draw {
 using NorthlightGx12340::Range;
 
 constexpr unsigned PaletteFirst=31,MaxBones=75;
 inline std::uint64_t paletteHash(const float* rows,unsigned bones){
-    const auto* bytes=reinterpret_cast<const unsigned char*>(rows);
-    std::uint64_t hash=0xcbf29ce484222325ull;
-    for(unsigned i=0;i<bones*3*4*sizeof(float);++i)hash=(hash^bytes[i])*0x100000001b3ull;
-    return hash;
+    // MurmurHash64B (Austin Appleby, public domain), seed zero. A bone is
+    // three float4 rows, so every input is a whole number of eight-byte pairs.
+    // Both ends of the in-process audit preserve each float's exact bits.
+    static_assert(sizeof(float)==sizeof(std::uint32_t));
+    constexpr std::uint32_t m=0x5bd1e995u;
+    const unsigned words=bones*12;
+    std::uint32_t lo=words*sizeof(float),hi=0;
+    const auto mix=[&](std::uint32_t state,const float* input){
+        std::uint32_t bits;
+        std::memcpy(&bits,input,sizeof bits);
+        bits*=m;
+        return state*m^((bits^(bits>>24))*m);
+    };
+    for(unsigned i=0;i<words;i+=2){
+        lo=mix(lo,rows+i);
+        hi=mix(hi,rows+i+1);
+    }
+    lo=(lo^(hi>>18))*m;
+    hi=(hi^(lo>>22))*m;
+    lo=(lo^(hi>>17))*m;
+    hi=(hi^(lo>>19))*m;
+    return (std::uint64_t(lo)<<32)|hi;
 }
 
 // Identity words from the submitting instance. Replay never follows these

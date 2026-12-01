@@ -47,6 +47,16 @@ static void nativeM2Section(){
     bank.at(34)[1]-=1;
     assert(consumer.producerFrame==127&&consumer.seen==5&&consumer.eligible==3&&consumer.rangeMismatch==1&&consumer.coverageMismatch==1);
     assert(consumer.queued==3&&consumer.immutable==2&&consumer.paletteChecks==2&&consumer.paletteMismatch==1&&consumer.paletteUnavailable==1);
+    // Both ends fingerprint exactly the requested bones, including every
+    // byte of the final matrix at the maximum supported palette size.
+    auto* bytes=reinterpret_cast<unsigned char*>(bank.at(PaletteFirst));
+    const auto fullHash=paletteHash(bank.at(PaletteFirst),MaxBones);
+    for(unsigned i=0;i<MaxBones*48;++i){
+        bytes[i]^=0x80;
+        assert(paletteHash(bank.at(PaletteFirst),MaxBones)!=fullHash);
+        assert((paletteHash(bank.at(PaletteFirst),s.bones)!=s.auditedPalette)==(i<s.bones*48u));
+        bytes[i]^=0x80;
+    }
     assert(!match(0)&&!match(4,7)&&!match(4,57,3));
     words[gxDevice+0x224]=1;assert(match(0));words[gxDevice+0x224]=0;
     bank.at(34)[1]+=1;assert(!match()&&stats.paletteMismatch==1);bank.at(34)[1]-=1;

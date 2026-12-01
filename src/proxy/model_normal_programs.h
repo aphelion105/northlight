@@ -6,13 +6,16 @@
 #include "model_normal_slice.h"
 #include "native_material_capture_patch.h"
 #include "shader_read_set.h"
+#include "shader_constant_usage.h"
 #include "shader_tags.h"
 #include "model_normal_range.h"
 
 // Owns patched replay programs and the source references behind their lookup keys.
 class NorthlightModelNormalPrograms {
 public:
-    struct Vertex {IDirect3DVertexShader9 *source=nullptr,*shader=nullptr;NorthlightShaderReads::ReadSet reads;unsigned first=0,count=256;NorthlightModelNormalRange::Kind rangeKind=NorthlightModelNormalRange::None;bool compact=false,terrain=false;std::uint64_t programHash=0;UINT programBytes=0;};
+    struct Vertex {IDirect3DVertexShader9 *source=nullptr,*shader=nullptr;NorthlightShaderReads::ReadSet reads;unsigned first=0,count=256;NorthlightModelNormalRange::Kind rangeKind=NorthlightModelNormalRange::None;bool compact=false,terrain=false;std::uint64_t programHash=0;UINT programBytes=0;
+        std::vector<NorthlightShaderConstants::Range> floatRuns;
+    };
     struct Pixel {IDirect3DPixelShader9 *source=nullptr,*shader=nullptr;unsigned control=0,first=0,count=0;NorthlightShaderReads::ReadSet reads;bool compactVertex=false;Pixel* equivalent=nullptr;std::uint64_t programHash=0;UINT programBytes=0;};
 private:
     IDirect3DDevice9* d;
@@ -60,9 +63,15 @@ public:
                 }
                 v.reads=NorthlightShaderReads::scan(patched.data(),patched.size());
                 if(v.reads.exact){
-                    unsigned first=256,last=0;
-                    for(unsigned c=0;c<256;++c)if(v.reads.f[c>>6]&(1ull<<(c&63))){first=std::min(first,c);last=c+1;}
-                    v.first=last?first:0;v.count=last-v.first;
+                    const auto used=[&](unsigned c){return v.reads.f[c>>6]&(1ull<<(c&63));};
+                    for(unsigned c=0;c<256;){
+                        if(!used(c)){++c;continue;}
+                        const unsigned first=c++;
+                        while(c<256&&used(c))++c;
+                        v.floatRuns.push_back({first,c-first});
+                    }
+                    v.first=v.floatRuns.empty()?0:v.floatRuns.front().first;
+                    v.count=v.floatRuns.empty()?0:v.floatRuns.back().first+v.floatRuns.back().count-v.first;
                 }
                 v.programBytes=UINT(patched.size()*sizeof(std::uint32_t));v.programHash=NorthlightShaderTags::fnv1a(patched.data(),v.programBytes);
                 for(auto& item:cache){const auto& existing=item.second;
