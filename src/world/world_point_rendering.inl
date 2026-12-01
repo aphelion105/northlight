@@ -354,7 +354,7 @@
         NorthlightPointShadow::FacePass bake(d,check,PointResolution,pointTargets.depth(),pointTargets.casterPixel(),
             &emptyAuxiliaryTargets,NorthlightQuality::renderProfile(quality)?&pointBaseCopies:nullptr);
         bool allowBlend=pointMinBlend;
-        const bool ok=bake.beginFace(target,pointSlot().selected.attenuationEnd)&&bake.copyCachedBase(staticSurface)&&
+        const bool ok=bake.beginFace(target,pointSlot().selected.attenuationEnd,pointAttachedInner(pointSlot().selected))&&bake.copyCachedBase(staticSurface)&&
             bake.beginDynamic(nullptr,allowBlend,[]{return true;})&&
             submitPointReplayFace(replayPass,pointMixedFaces.opaque(),matrix,rendererFrame,face,check);
         const unsigned submitted=pointDraws-oldDraws;
@@ -579,7 +579,7 @@
                 }
             }
             pointSlot().geometryOnlyFaces&=~bit;
-            if(!facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd))return false;
+            if(!facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd,pointAttachedInner(pointSlot().selected)))return false;
             const float* matrix=faceMatrices[face];
             const auto drawMesh=[&](const auto& candidates,MeshPass pass,unsigned& draws){
                 return facePass.drawMeshRanges(candidates.size(),pass,materials,uploadedAlphaCutoffs,
@@ -829,6 +829,10 @@
     }
     // sharedState belongs only to an uninterrupted batch with identical inputs
     // and settings. Standalone and diagnostic calls retain complete setup.
+    // AttachedLightShadows: a held light's own holder (hand, torch shaft) sits inside this radius and is not a caster.
+    float pointAttachedInner(const NorthlightLocalLights::Light& light)const{
+        return (light.flags&NorthlightLocalLights::Attached)?quality.attachedShadowInner*.01f:0.f;
+    }
     bool renderPointLighting(IDirect3DTexture9* depth,IDirect3DTexture9* waterMask,UINT w,UINT h,float nearZ,float farZ,float minZ,float maxZ,float strength,float sunlitCut,float shadowStrength,float sunEnergy,NorthlightLightingCapture::Capture* capture=nullptr,bool* sharedState=nullptr,NorthlightLightingCapture::Capture* inputs=nullptr,float reflectionGain=0){
         if(!pointSlot().ready)return false;
         if(pointCubeIsWhite(pointSlot())){++pointWork.whiteLightingSkipped;return true;}

@@ -190,6 +190,8 @@ Individual settings (Quality / Balanced / Performance):
   ShadowRefreshCpuMs    3 / 3 / 2      shared CPU time target in ms for directional and lamp shadow updates. A stationary lamp can retain its complete cube for one extra update. 0 disables the target.
   PointShadowFacesPerFrame 6 / 6 / 6   lamp shadow directions updated per frame (1..6; 6 = all at once; lower = smaller spikes, a brief seam at the edge)
   PointShadowAdaptiveRefresh 0 / 0 / 0  alternate whole-cube updates for small stationary lamps; shadows from moving casters can briefly lag (0..1)
+  AttachedLightShadows  0 / 0 / 0      lights held by characters (torches, weapon glows) cast shadows like lamps; needs EquipmentLights (0..1)
+  AttachedShadowInner   40 / 40 / 40   held-light casters closer than this many hundredths of a yard are skipped (the holder's hand) (0..200)
   ShadowDirectionSteps  2048/2048/2048 sun direction quantization (fewer jumps)
   StaticCacheSlices     1 / 1 / 1      a partial redraw of the cached shadow is spread over N frames (1..4; 1 = in one frame; a new shadow can appear N-1 frames late)
   CaptureBudgetMiB      32 / 32 / 32   capture limit for animated geometry, spent on the characters nearest to you first (your own character and mount may use an extra 4 MiB once it is reached)

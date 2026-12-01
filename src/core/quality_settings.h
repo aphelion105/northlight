@@ -22,6 +22,10 @@ struct Settings {
     // Camera distance to the light's influence sphere, in yards.
     unsigned pointShadowDistance=48;
     unsigned pointShadowAdaptiveRefresh=0;
+    // AttachedLightShadows: 1 = held/attached native M2 lights (an NPC's torch, weapon glows) may take a point
+    // shadow cube like world fixtures; 0 = fixtures only, as before. AttachedShadowInner: casters closer than this many
+    // hundredths of a yard to such a light are skipped, so the holder's hand and the torch shaft do not shadow the scene.
+    unsigned attachedLightShadows=0,attachedShadowInner=40;
     unsigned shadowRefreshCpuMs=3;
     // Where each value in Keys order came from: 'd' code default (Quality), 'p' Balanced/Performance
     // preset, 'l' legacy shadow-experiment.ini, 'f' northlight-quality.ini key. Not part of ==.
@@ -164,7 +168,7 @@ struct Settings {
     unsigned autoNormalFilter=1;
     unsigned coldLampBounds=0;
     unsigned modelNormalSampleGrid=0;
-    char origin[136]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
+    char origin[138]={'d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d','d'};
 };
 struct Key {
     const char* name;unsigned Settings::*field=nullptr;int Settings::*signedField=nullptr;
@@ -288,6 +292,8 @@ inline const Key Keys[]={
     {"WeatherCameraMotion",&Settings::weatherCameraMotion,0,1,{1,1,1}},
     {"PointShadowDistance",&Settings::pointShadowDistance,8,192,{48,48,48}},
     {"PointShadowAdaptiveRefresh",&Settings::pointShadowAdaptiveRefresh,0,1,{0,0,0}},
+    {"AttachedLightShadows",&Settings::attachedLightShadows,0,1,{0,0,0}},
+    {"AttachedShadowInner",&Settings::attachedShadowInner,0,200,{40,40,40}},
     {"SoftShadows",&Settings::softShadows,0,1,{1,1,0}},
     {"ShadowStrength",&Settings::shadowStrength,0,200,{125,125,125}},
     {"ShadowSoftness",&Settings::shadowSoftness,0,200,{50,50,50}},
