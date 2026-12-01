@@ -203,7 +203,7 @@ unmark_apply=md.index('maskApply(NorthlightUnlitReceiver::Unmark,previous,&index
 unmark_draw=md.index('rainBlendDraw(rain,claimed,draw)',unmark_apply)
 checks['draw: unmark states around the game draw; a name draws with the run set and the alpha guard only when its alpha test is off; counted only after a successful draw']=(
     unmark_draw<md.index('finishIndexedStencil(indexedDeferred)',unmark_draw)<md.index('maskRestore(NorthlightUnlitReceiver::Unmark,previous)')
-    and md.index('nameMaskRunBegin()')<md.index('readDrawRenderState(D3DRS_ALPHATESTENABLE,alphaTest)')<md.index('maskApply(NorthlightNameStencil::kAlphaGuard,alphaPrevious)')<md.index('const HRESULT hr=rainBlendDraw(rain,claimed,draw);',md.index('kAlphaGuard'))<md.index('maskRestore(NorthlightNameStencil::kAlphaGuard,alphaPrevious)')<md.index('if(SUCCEEDED(hr)&&nameRun)nameMask.noteMark();')
+    and md.index('nameMaskRunBegin()')<md.index('readDrawRenderState(D3DRS_ALPHATESTENABLE,alphaTest)')<md.index('maskApply(NorthlightNameStencil::kAlphaGuard,alphaPrevious)')<md.index('coverageNameDraw=nameRun;')<md.index('const HRESULT hr=rainBlendDraw(rain,claimed,draw);',md.index('kAlphaGuard'))<md.index('maskRestore(NorthlightNameStencil::kAlphaGuard,alphaPrevious)')<md.index('nameMask.noteMark();')
     and 'if(!kind)return rainBlendDraw(rain,claimed,draw);' in md and 'if(claimed||!nameMask.armed())return rainBlendDraw(rain,claimed,draw);' in md)
 hook=r[r.index('template<class Capture,class Draw> HRESULT drawHook('):];hook=hook[:hook.index('\n    }\n')+7]
 checks['drawHook: both preparation paths reach one nameMaskDraw with the original native chain']=hook.count('nameMaskDraw(rainBlend,claimed||mist,nativeDraw)')==1 and hook.count('prepareDrawImpl(capture,count);')==2 and hook.rindex('prepareDrawImpl(capture,count);')<hook.index('nameMaskDraw(rainBlend,claimed||mist,nativeDraw)') and 'auto nativeDraw=[&]{' in hook and hook.count('return aoActorNativeDraw(draw);')==1 and 'rainBlendDraw' not in hook
@@ -218,7 +218,7 @@ re_=r[r.index('void renderEffects() {'):r.index('/* The guards of every mask dec
 checks['viewport: a world-depth Clear(Z) is the full clear only with a viewport of the depth surface size (Clear is clipped to it); our own stencil Clear sets a full viewport for the call and restores it']=(
     'v.Width==worldDepthDesc.Width&&v.Height==worldDepthDesc.Height' in r)
 checks['renderEffects: marks only with an armed feature, a stencil depth, the world depth and no debug view; the world gets the surface for its composite, the legacy composite binds it around its quad with the shared bind']=(
-    'const bool maskOn=nameMask.armed()&&nameMask.hasMarks()&&maskStencil&&worldDepth&&worldDebug==0;' in re_ and 'world->setNameMask(maskOn?worldDepth:nullptr);' in re_
+    'const bool maskOn=nameMask.armed()&&nameMask.hasMarks()&&maskStencil&&worldDepth&&worldDebug==0;' in re_ and 'world->setNameMask(maskOn&&(!resolvedAlpha||nameMask.alphaCaptureMissed)?worldDepth:nullptr);' in re_
     and re_.index('{NameMaskCompositeBind mask(ext,maskOn?worldDepth:nullptr);')<re_.index('if (error(quad(width,height),"composition pass")) return false;}'))
 composite=fp.src('world_composite.h').read_text()
 bind=composite[composite.index('struct NameMaskCompositeBind {'):composite.index('class NorthlightWorldComposite {')]

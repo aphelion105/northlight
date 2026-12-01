@@ -61,7 +61,10 @@ public:
         if(std::abs(visible-goal)<.002f)visible=goal;
         if(pending||!layers||(submitted&&frame-submitted<3))return;
         float taps[45][4]={};
-        if(NorthlightCelestialGlow::sourceTaps(disc,view,projection,width,height,1.f,outsideBillboard,taps)<.75f||!prepare(d))return;
+        // The annulus is wider than the disc. Use its visible taps when the
+        // sun enters the view so the light does not switch on a 75% threshold.
+        const float minVisible=outsideBillboard?.25f:.75f;
+        if(NorthlightCelestialGlow::sourceTaps(disc,view,projection,width,height,1.f,outsideBillboard,taps)<minVisible||!prepare(d))return;
         SavedState saved(d);if(!saved.ok)return;
         d->SetDepthStencilSurface(nullptr);
         for(unsigned slot=1;slot<4;++slot)d->SetRenderTarget(slot,nullptr);

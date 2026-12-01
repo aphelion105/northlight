@@ -3063,7 +3063,7 @@ public:
         for(unsigned source=0;source<2;++source){rawSourceDirections[source]=resolvedSources.sources[source].direction;sourceDirections[source]=continuousCelestialShadows?resolvedSources.sources[source].direction:NorthlightWorldMath::quantizeDirection(resolvedSources.sources[source].direction,float(quality.shadowDirectionSteps));sourceColors[source]=resolvedSources.sources[source].color;sourceGlowColors[source]=sourceColors[source];sourceWeights[source]=resolvedSources.sources[source].weight;}
         if(celestialValid){sourceGlowColors[0]=vec(celestialLight.sunGlowColor);sourceGlowColors[1]=vec(celestialLight.moonGlowColor);}
         if(menu){rawSourceDirections[0]=sourceDirections[0]=vec(context.lightDirection);sourceGlowColors[0]=sourceColors[0];sourceGlowColors[1]=V();}
-        updateMoonClouds(map,quality.weather&&weatherState.kind!=NorthlightWeather::Kind::None?weatherState.blend*weatherState.intensity:0.f);
+        updateMoonClouds(map);
         if(!menu)requestStaticCasters(map);
         for(unsigned source=0;source<2;++source)
             if((!sourceWeights[source]||menu||!quality.celestialEffects||lastRequest.map!=map)&&nativeSkyVisibility[source].hasHistory())

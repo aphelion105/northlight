@@ -39,7 +39,9 @@ float3 effectWeight(float2 uv,float3 source,bool hdrMode,out float coverageTrans
     coverageTransmission=1-saturate(effect.a);
     float3 remaining=max(source-effect.rgb,0);
     if(hdrMode){source=worldHdrDecode(source);remaining=worldHdrDecode(remaining);}
-    return mad(remaining-source,rcp(max(source,.000001)),1)*coverageTransmission;
+    // The RGB plane already contains native alpha-over colour. Applying the
+    // coverage a second time would preserve some of the surface as foreground.
+    return mad(remaining-source,rcp(max(source,.000001)),1);
 }
 // SDR and HDR are separate compiled variants; validate the actual slot counts.
 // A single bound preserves the inferred material's channel ratios. Clipping

@@ -784,7 +784,7 @@
     },
     "native-effect-coverage": {
       "owner": "Device native particle/effect coverage",
-      "code": {"src/proxy/renderer.cpp": ["NorthlightParticleCapture::Prepared prepareParticleDraw(", "effectCoverage.allowMultisample(", "return effectCoverage.draw(ext,write,native,replay)"], "src/proxy/device_frame_effects.inl": ["effectCoverage.texture(ext,saved.targets[0])"]},
+      "code": {"src/proxy/renderer.cpp": ["NorthlightParticleCapture::Prepared prepareParticleDraw(", "effectCoverage.allowMultisample(", "return effectCoverage.draw(ext,write,native,replay)"], "src/proxy/device_frame_effects.inl": ["effectCoverage.texture(ext,saved.targets[0],&resolvedAlpha)"]},
       "reads": ["native-world-depth"],
       "writes": {"effect-coverage": "Optional native alpha and emission coverage associated with the current scene target"},
       "fallback": "Unknown blend or target uses the original submit and preserves neutral scene-effect inputs.",

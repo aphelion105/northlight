@@ -1,5 +1,5 @@
 {
-  "source_sha256": "6ff69f0dc76d1052cdc058c1a81bf97b8fa8f6f3f6ca26b0cf1dd66c6d7e50b0",
+  "source_sha256": "b73cd8e6dc0fc2a44ca41272f01b36a1cc38bbd4b2b821cb7f61ea602f72c2b4",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -122,6 +122,56 @@
       "target": "ps_3_0",
       "sha256": "0a1a2e7b88e4315aa6a079593c72519cd3943821c0c19d56d8e9091babfff74b",
       "bytes": 896
+    },
+    "HdrNameContrast": {
+      "static_instruction_slots": 51,
+      "temporary_registers": 5,
+      "samplers": [
+        0,
+        1
+      ],
+      "instructions": {
+        "texld": 2,
+        "max": 3,
+        "add": 10,
+        "mul": 11,
+        "log": 9,
+        "exp": 9,
+        "cmp": 4,
+        "mov": 2,
+        "rcp": 1
+      },
+      "target": "ps_3_0",
+      "sha256": "c892452bc6e5c0c74f6fec4704b68ea1d2735a206300120a436ab1b0f54fd720",
+      "bytes": 1016
+    },
+    "HdrQuestGray-ps_2_0": {
+      "static_instruction_slots": 9,
+      "temporary_registers": 3,
+      "samplers": [],
+      "instructions": {
+        "mul": 3,
+        "add": 1,
+        "rcp": 3,
+        "mov": 2
+      },
+      "target": "ps_2_0",
+      "sha256": "cc10e916ffa20b5d14e13c93c35227885bcbc0928225c98df204f2646109840e",
+      "bytes": 300
+    },
+    "HdrQuestGray-ps_3_0": {
+      "static_instruction_slots": 9,
+      "temporary_registers": 3,
+      "samplers": [],
+      "instructions": {
+        "mov": 2,
+        "mul": 3,
+        "add": 1,
+        "rcp": 3
+      },
+      "target": "ps_3_0",
+      "sha256": "34679ff824d3e5fcf1353bba65782840ef53c2dfca9d3da2e5ef64b4cc128b84",
+      "bytes": 300
     },
     "HdrOverlay": {
       "static_instruction_slots": 25,
@@ -350,7 +400,7 @@
       "bytes": 180
     },
     "HdrLegacyComposite": {
-      "static_instruction_slots": 141,
+      "static_instruction_slots": 137,
       "temporary_registers": 8,
       "samplers": [
         0,
@@ -361,11 +411,11 @@
       ],
       "instructions": {
         "texld": 6,
-        "mov": 6,
+        "mov": 5,
         "if": 4,
-        "add": 26,
+        "add": 24,
         "max": 10,
-        "mul": 32,
+        "mul": 31,
         "log": 12,
         "exp": 12,
         "cmp": 7,
@@ -376,8 +426,8 @@
         "min": 1
       },
       "target": "ps_3_0",
-      "sha256": "385990d25732043b04d863f5537230c450b86385478be9daa32658691baecb11",
-      "bytes": 2508
+      "sha256": "35e6bf0fb49f4a1f4787c6e48b3b7391b7526a74282858b8cf861136b382859e",
+      "bytes": 2448
     },
     "HdrAdapt": {
       "static_instruction_slots": 50,

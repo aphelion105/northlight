@@ -13,6 +13,14 @@ int main(){
     assert(NorthlightForever::fogAnisotropy(.9f)==.9f);
     assert(NorthlightForever::fogAnisotropy(.9f,true)==.68f);
     assert(NorthlightForever::fogAnisotropy(-.6f,true)==-.6f);
+    float fog[38][4]={};
+    fog[15][0]=.2f;fog[15][2]=.4f;fog[12][0]=1.f;fog[0][0]=.02f;
+    NorthlightForever::rainAmbient(fog,0.f);
+    assert(fog[15][0]==.2f&&fog[15][1]==0.f&&fog[15][2]==.4f);
+    NorthlightForever::rainAmbient(fog,1.f);
+    const float luma=.2126f*.2f+.0722f*.4f;
+    for(unsigned c=0;c<3;++c)assert(std::abs(fog[15][c]-luma)<1e-6f);
+    assert(fog[12][0]==1.f&&fog[0][0]==.02f);
     for(const auto& p:Profiles)for(unsigned minute=0;minute<1440;minute+=5)for(float storm:{0.f,.5f,1.f}){
         auto f=at(p.map,p.zone,float(minute)/1440,storm);assert(f.valid&&f.skyValid);
         for(const auto& band:f.sky.color)for(float channel:band)assert(std::isfinite(channel)&&channel>=0&&channel<=1);

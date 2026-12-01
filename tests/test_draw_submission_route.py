@@ -50,7 +50,7 @@ struct DrawArgs{
     template<class... T> static int indexedUP(T...){return 4;}
 };
 }
-enum Stage{Scene,Aurora,Planet,Material,Canopy,Paired};
+enum Stage{Scene,Aurora,Planet,Material,Canopy,Paired,QuestMarker};
 struct Model {
     std::vector<int> trace;std::vector<Stage> stages;
     unsigned flags=0,frame=1,worldDebug=0,debugMode=0,captures=0;
@@ -59,6 +59,8 @@ struct Model {
     IDirect3DVertexShader9 source;Model *ext=this,*autoBump=this,*world=this,*nativeMoreLights=nullptr,*gameParticlePair=this;
     bool indexedPairGate=false,particlePairGate=false,auroraDrawProven=false;
     bool indexedCoverageDraw=false;
+    bool questMarkerDraw=false;
+    template<class F> HRESULT submitQuestMarker(F f){stages.push_back(QuestMarker);return f();}
     bool nativeMaterialPending()const{return false;}
     void flushIndexedPair(const char*){assert(false);}
     void observeIndexedStencil(int){assert(false);}
@@ -105,7 +107,7 @@ struct Model {
         assert(geometry.indexed&&geometry.base==-2&&geometry.start==5);
         return f();
     }
-    template<class F> HRESULT captureNativeSceneDraw(unsigned f,UINT n,F draw){assert(f==frame&&n==3+(form==1?3:form==3?1:0));stages.push_back(Scene);return draw();}
+    template<class F> HRESULT captureNativeSceneDraw(unsigned f,UINT n,F draw){assert(f==frame&&n==(questMarkerDraw?484:3+(form==1?3:form==3?1:0)));stages.push_back(Scene);return draw();}
     template<NorthlightWaterRenderer::UserPointer P,class R,class F>
     void captureGameDraw(IDirect3DVertexShader9*,const NorthlightAutoDisplacement::Args& geometry,R,F,bool* =nullptr){
         assert(unsigned(P)==(form<2?0u:unsigned(form-1)));
@@ -210,6 +212,11 @@ template<class Old,class Current,class... Args> unsigned compare(int form,Args..
     return cases+1;
 }
 int main(){
+    Current1 marker;
+    marker.questMarkerDraw=true;
+    bool nativeSky=false,captured=false;
+    assert(marker.submitGameDraw(484,nativeSky,&captured,[]{return 23;})==23);
+    assert((marker.stages==std::vector<Stage>{Scene,QuestMarker}));
     for(bool canopy:{false,true})for(bool material:{false,true})for(bool matches:{false,true}){
         Current1 device;
         Model::HybridNormalDraw hybrid;

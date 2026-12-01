@@ -362,6 +362,9 @@ struct BumpMock{bool materialDetail=false;bool active()const{return materialDeta
 using NorthlightAutoBump=BumpMock;
 struct Base{
     template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand){return draw();}
+    bool questMarkerDraw=false;
+    bool worldQuestMarker(UINT)const{return false;}
+    template<class Draw> HRESULT submitQuestMarker(Draw draw){return draw();}
     MoreLightsMock* nativeMoreLights=nullptr;
     struct ParticlePairMock{bool atlasEnabled()const{return false;}};ParticlePairMock* gameParticlePair=nullptr;
     bool particlePairGate=false,indexedPairGate=false;

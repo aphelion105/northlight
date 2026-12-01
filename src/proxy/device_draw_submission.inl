@@ -5,6 +5,7 @@
         cooperativeDrawArgs=geometry;
 #endif
         skyPlanet.clear();
+        questMarkerDraw=false;
         auroraDrawProven=false;auroraDrawScale={};auroraDrawIntensity=1;
         const HRESULT resumed=hdrResumeWorld();if(FAILED(resumed))return resumed;
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics()){++drawCalls;if(uiDrawDiagnostic.left)captureUiDraw();return draw();}
@@ -59,6 +60,8 @@
             extensionWork("skybox celestial ownership",[&]{if(!claimed)claimed=celestialDiscs->claimSkyArtwork();});
             skyRole=NorthlightSkyComposition::Role::Unknown;
         }
+        if(!claimed&&!mist&&!nativeRain&&skyRole==NorthlightSkyComposition::Role::Unknown)
+            extensionWork("world quest marker",[&]{questMarkerDraw=worldQuestMarker(count);});
         NorthlightParticleCapture::Prepared particle;
         const bool particleSkipped=claimed||mist||rainBlend||blobOriginal||shadowSwapOriginal;
         const bool skyFlashCaptured=!particleSkipped&&captureSkyFlash(skyboxFlash,draw);

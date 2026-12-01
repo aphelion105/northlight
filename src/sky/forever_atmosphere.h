@@ -131,6 +131,17 @@ inline float fogAnisotropy(float value,bool clockSun=false){
     // atmospheric forward peak in range while retaining directional fog.
     return std::clamp(value,-.99f,clockSun?.68f:.99f);
 }
+inline void rainAmbient(float (&bank)[38][4],float rain){
+    // Overcast fill keeps the authored brightness. Colored direct light
+    // still produces a solar lobe through the neutral wet-air scatter.
+    const float weight=std::clamp(rain,0.f,1.f);
+    if(weight<=0)return;
+    for(unsigned base:{15u,18u,35u})for(unsigned i=0;i<3;++i){
+        auto& rgb=bank[base+i];
+        const float luma=.2126f*rgb[0]+.7152f*rgb[1]+.0722f*rgb[2];
+        for(unsigned c=0;c<3;++c)rgb[c]+=(luma-rgb[c])*weight;
+    }
+}
 inline void constants(const Frame& frame,float out[38][4],float distance,float sourceWeight){
     // Live parity captures can render the same world-space noise on different Present counts.
     static const bool fixedNoise=[] {

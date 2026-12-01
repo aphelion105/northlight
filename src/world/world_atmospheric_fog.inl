@@ -73,6 +73,7 @@
         if(volumeFog){
             volumeHash(c[31],sizeof(float)*3); // The imported medium does not read regional night fraction.
             volumeHash(in.imported.layer,sizeof in.imported.layer);volumeHash(in.imported.direct,sizeof in.imported.direct);volumeHash(in.imported.ambient,sizeof in.imported.ambient);
+            volumeHash(&in.weather.rain,sizeof in.weather.rain);
             volumeHash(&quality.godrays,sizeof quality.godrays);
             volumeHash(&celestial.clockOnly,sizeof celestial.clockOnly);
             const auto& palette=paletteFrameValid?framePalette:celestialProfiles.fallback;
@@ -146,6 +147,7 @@
         if(!volumeReuse&&in.imported.valid){
             if(!volumeFog)foreverFog.createRaymarchVariants(d);
             NorthlightForever::constants(in.imported,importedBase,std::clamp(farZ,128.f,4000.f),0.f);
+            NorthlightForever::rainAmbient(importedBase,in.weather.rain);
             if(regionalFog.field())importedBase[0][3]=NorthlightSpellFog::fieldAt(*regionalFog.field(),context.camera[0],context.camera[1]).ground;
             const float shadowGain=quality.godrays?1.f-in.weather.shadowSoften():0.f;
             for(unsigned layer=0;layer<3;++layer)importedBase[9][layer]*=shadowGain;

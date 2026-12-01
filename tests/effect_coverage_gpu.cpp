@@ -57,6 +57,95 @@ int main(int argc,char** argv){
     auto pixels=[&](IDirect3DSurface9* from){ok(d->GetRenderTargetData(from,stage));D3DLOCKED_RECT lock{};ok(stage->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::vector<unsigned char> p(N*N*4);for(unsigned y=0;y<N;++y)std::memcpy(p.data()+y*N*4,static_cast<char*>(lock.pBits)+y*lock.Pitch,N*4);ok(stage->UnlockRect());return p;};
     auto quad=[&](float z,bool left=false,unsigned offsetX=0,unsigned offsetY=0){const float x=float(offsetX)-.5f,y=float(offsetY)-.5f,w=float(left?N/2:N);const Vertex v[]={{x,y,z,1,0,0},{x+w,y,z,1,1,0},{x,y+N,z,1,0,1},{x+w,y+N,z,1,1,1}};return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,v,sizeof(Vertex));};
     auto baseState=[&]{ok(d->SetVertexShader(nullptr));ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));for(auto k:{D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_FOGENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_STENCILENABLE,D3DRS_SEPARATEALPHABLENDENABLE})ok(d->SetRenderState(k,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));};
+    auto* rainForeground=shader(std::string(argv[1])+"/RainForeground.bin");
+    for(bool hdr:{false,true})for(bool packed:{false,true})for(float rain:{0.f,.5f}){
+        const float background=.4f,rainColor=.1f*rain,sceneColor=background*(1-rain)+rainColor;
+        const float alpha=.5f,emission=packed?.1f:background*alpha;
+        auto* underlay=texture(d,solid(sceneColor,sceneColor,sceneColor));
+        auto* mask=texture(d,solid(rain));
+        auto* streak=texture(d,solid(rainColor,rainColor,rainColor));
+        auto* foreground=texture(d,packed?solid(emission,emission,emission,alpha):solid(alpha));
+        baseState();ok(d->SetRenderTarget(0,output));ok(d->SetDepthStencilSurface(nullptr));
+        ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetPixelShader(rainForeground));
+        ok(d->SetTexture(0,underlay));ok(d->SetTexture(1,mask));ok(d->SetTexture(2,streak));ok(d->SetTexture(3,foreground));ok(d->SetTexture(4,nullptr));
+        const float info[]={float(!packed),float(packed),float(hdr),0};
+        ok(d->SetPixelShaderConstantF(0,info,1));ok(d->BeginScene());ok(quad(0));ok(d->EndScene());
+        ok(d->GetRenderTargetData(output,outputStage));D3DLOCKED_RECT lock{};
+        ok(outputStage->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        std::uint16_t pixel[4];std::memcpy(pixel,lock.pBits,sizeof pixel);ok(outputStage->UnlockRect());
+        const float behind=background-emission;
+        const float receiver=hdr?behind:sceneColor*linear(behind)/linear(sceneColor);
+        const float expected=rain>0?sceneColor-receiver*(1-rain):emission;
+        for(unsigned c=0;c<3;++c)assert(std::fabs(half(pixel[c])-expected)<.001f);
+        assert(std::fabs(half(pixel[3])-(1-(1-rain)*(1-alpha)))<.001f);
+        underlay->Release();mask->Release();streak->Release();foreground->Release();
+    }
+    rainForeground->Release();
+    std::puts("RAIN_FOREGROUND_PASS packed and alpha-only overlays retain colour in wet and dry pixels");
+    // Two distant Saltain glyph pixels and one gray quest pixel from renderer
+    // frame 2932. Only the name stencil may receive the linear ink correction.
+    auto* nameContrast=shader(std::string(argv[1])+"/HdrNameContrast.bin");
+    struct NamePixel {float scene[3],ink[3],alpha;};
+    const NamePixel annotationPixels[]={
+        {{.078431f,.145098f,.070588f},{0,.070557f,0},.070557f},
+        {{.039216f,.654902f,.035294f},{0,.611328f,0},.611328f},
+        {{.054902f,.054902f,.054902f},{.054901f,.054901f,.054901f},1.f}
+    };
+    IDirect3DSurface9* nameStencil=nullptr;
+    ok(d->CreateDepthStencilSurface(N*2,N*11,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&nameStencil,nullptr));
+    for(const auto& input:annotationPixels){
+        auto* raw=texture(d,solid(input.scene[0],input.scene[1],input.scene[2]));
+        auto* ink=texture(d,solid(input.ink[0],input.ink[1],input.ink[2],input.alpha));
+        baseState();ok(d->SetRenderTarget(0,output));ok(d->SetDepthStencilSurface(nameStencil));
+        const D3DVIEWPORT9 full={0,0,N*2,N*11,0,1};ok(d->SetViewport(&full));
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_STENCIL,0,1,0));
+        const D3DRECT left={0,0,N/2,N};
+        ok(d->Clear(1,&left,D3DCLEAR_STENCIL,0,1,0x80));
+        ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
+        ok(d->SetRenderState(D3DRS_STENCILENABLE,TRUE));ok(d->SetRenderState(D3DRS_STENCILFUNC,D3DCMP_EQUAL));
+        ok(d->SetRenderState(D3DRS_STENCILREF,0x80));ok(d->SetRenderState(D3DRS_STENCILMASK,0x80));
+        ok(d->SetRenderState(D3DRS_STENCILWRITEMASK,0));
+        ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE));
+        ok(d->SetPixelShader(nameContrast));ok(d->SetTexture(0,raw));ok(d->SetTexture(1,ink));
+        ok(d->BeginScene());ok(quad(0));ok(d->EndScene());ok(d->GetRenderTargetData(output,outputStage));
+        D3DLOCKED_RECT lock{};ok(outputStage->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        std::uint16_t named[4],outside[4];
+        std::memcpy(named,lock.pBits,sizeof named);std::memcpy(outside,static_cast<const unsigned char*>(lock.pBits)+(N/2)*sizeof outside,sizeof outside);
+        ok(outputStage->UnlockRect());
+        for(unsigned c=0;c<3;++c){
+            const float original=linear(input.scene[c])-linear(std::max(input.scene[c]-input.ink[c],0.f));
+            const float correct=linear(std::min(input.ink[c]/input.alpha,1.f))*input.alpha;
+            assert(std::fabs(half(named[c])-std::max(correct-original,0.f))<.001f);
+            assert(outside[c]==0);
+        }
+        raw->Release();ink->Release();
+    }
+    ok(d->SetDepthStencilSurface(nullptr));nameStencil->Release();nameContrast->Release();
+    std::puts("HDR_NAME_CONTRAST_PASS capture frame 2932, gamma correction restricted to name stencil");
+    for(unsigned sm:{2u,3u}){
+        const auto suffix=std::to_string(sm);
+        const auto native=read(std::string(argv[3])+"/native"+suffix+".bin");
+        const auto transfer=read(std::string(argv[1])+"/HdrQuestGray-ps_"+suffix+"_0.bin");
+        std::vector<std::uint32_t> patched;
+        assert(NorthlightHdrUi::patch(reinterpret_cast<const std::uint32_t*>(native.data()),native.size()/4,
+            reinterpret_cast<const std::uint32_t*>(transfer.data()),transfer.size()/4,80,false,patched));
+        IDirect3DPixelShader9* gray=nullptr;
+        ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(patched.data()),&gray));
+        baseState();ok(d->SetRenderTarget(0,surface));ok(d->SetPixelShader(gray));
+        ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));
+        // Shadowed body levels from frame 2932 and brighter inputs. Gray
+        // shading must remain visible, preserve alpha and never clip to white.
+        for(float level:{0.f,9/255.f,14/255.f,.2f,.4f,1.f}){
+            const float color[]={level,level,level,.57f};
+            ok(d->SetPixelShaderConstantF(0,color,1));
+            ok(d->BeginScene());ok(quad(0));ok(d->EndScene());
+            const auto pixel=pixels(surface);
+            for(unsigned c=0;c<3;++c)assert(std::abs(int(pixel[c])-int(std::round(255*.70f*level/(level+.018f))))<=1);
+            assert(std::abs(int(pixel[3])-145)<=1);
+        }
+        gray->Release();
+    }
+    std::puts("QUEST_GRAY_BODY_PASS gray lift, highlight shoulder and unchanged native opacity");
     Capture capture;capture.allowMultisample(allowMsaa);unsigned cases=0,compositeCases=0,negativeControls=0,bannerCounterfactuals=0,projectedCounterfactuals=0;float worst=0,bannerLift=0;
     std::array<std::vector<float>,11> blanketReceiver;
     for(unsigned i=0;i<10000;++i)ok(capture.draw(nullptr,classify(false,true,false,0,0,0,15,false),[]{return D3D_OK;}));
@@ -101,32 +190,36 @@ int main(int argc,char** argv){
             if(ms&&!allowMsaa){assert(!mask&&!capture.active()&&capture.draws==0&&capture.bindings==0);++cases;continue;}
             if(ms&&mask&&!additive){
                 const unsigned copies=capture.resolveCopies(),reused=capture.resolveReuses();
-                assert(capture.aoTexture(d,target)==mask&&capture.aoTexture(d,target)==mask);
-                assert(copies==1&&capture.resolveCopies()==copies&&capture.resolveReuses()==reused+2);
+                auto* alphaMask=capture.aoTexture(d,target);
+                assert(alphaMask&&capture.aoTexture(d,target)==alphaMask);
+                assert(copies==(capture.hasEmission()?2u:1u)&&capture.resolveCopies()==copies&&capture.resolveReuses()==reused+2);
             }
             if(!mask&&control<6){std::fprintf(stderr,"missing mask sm=%u ms=%u blend=%u alpha=%g layers=%u control=%u draws=%u bindings=%u active=%u emission=%u\n",sm+2,ms,blend,alpha,layers,control,capture.draws,capture.bindings,unsigned(capture.active()),unsigned(capture.hasEmission()));}
             assert(mask||control>=6);
             assert(control>=6&&additive?!capture.active():capture.active());
-            assert(capture.draws==(control>=6&&additive?0:layers)+(control==4));
-            if(!additive)assert(capture.bindings==1+(control==3||control==4)); // Three-layer early drain binds once.
+            const bool packed=capture.hasEmission();
+            assert(capture.draws==(control>=6&&additive?0:layers)+(control==4)+(!additive&&packed?layers:0));
+            if(!additive)assert(capture.bindings==(1+unsigned(packed))*(1+unsigned(control==3||control==4))); // Three-layer early drain binds once per plane.
             if(additive&&control==3)assert(capture.bindings==2); // Opaque erasure only needs the emission plane.
             if(mask){IDirect3DSurface9* maskSurface=nullptr;ok(mask->GetSurfaceLevel(0,&maskSurface));coverage=pixels(maskSurface);maskSurface->Release();}
             else coverage.assign(N*N*4,0);
-            if(!additive&&control==4)for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){const float value=coverage[(y*N+x)*4+2]/255.f;
+            std::vector<unsigned char> alphaCoverage(N*N*4,0);
+            if(auto* alphaMask=capture.aoTexture(d,target)){IDirect3DSurface9* alphaSurface=nullptr;ok(alphaMask->GetSurfaceLevel(0,&alphaSurface));alphaCoverage=pixels(alphaSurface);alphaSurface->Release();}
+            if(!additive&&control==4)for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){const float value=alphaCoverage[(y*N+x)*4+2]/255.f;
                 const float portalCoverage=1-std::pow(1-alpha,float(layers)),expected=portalCoverage*(x<N/2?.4f:1.f);assert(std::fabs(value-expected)<.012f);}
             float a=0;for(unsigned i=0;i<layers;++i)a=std::round(255*alpha+(1-alpha)*a*255)/255;
             if(control==1||(control==2&&alpha<=128.f/255))a=0;
             for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
-                if(!additive){const float expected=control>=6||(control==3&&x<N/2)?0:control==4&&x<N/2?a*.4f:a;assert(std::fabs(coverage[(y*N+x)*4+2]/255.f-expected)<.012f);
+                if(!additive){const float expected=control>=6||(control==3&&x<N/2)?0:control==4&&x<N/2?a*.4f:a;assert(std::fabs(alphaCoverage[(y*N+x)*4+2]/255.f-expected)<.012f);
                     const float all=(control==3&&x<N/2)?0:control==4&&x<N/2?a*.4f+.6f:a;
-                    assert(std::fabs(coverage[(y*N+x)*4+1]/255.f-all)<.012f);}
-                else for(unsigned k=0;k<3;++k){
+                    assert(std::fabs(alphaCoverage[(y*N+x)*4+1]/255.f-all)<.012f);
+                    if(packed)assert(std::fabs(coverage[(y*N+x)*4+3]/255.f-expected)<.012f);}
+                if(packed)for(unsigned k=0;k<3;++k){
                     const float glow[]={control>=5?.025f:.1f,control>=5?.015f:.8f,control>=5?.005f:.4f};
-                    float expected=0;for(unsigned i=0;i<layers;++i)expected=std::min(1.f,std::round((expected+glow[k]*(premult?1:alpha))*255)/255);
+                    float expected=0;for(unsigned i=0;i<layers;++i)expected=std::min(1.f,std::round((expected*(additive?1:1-alpha)+glow[k]*(additive&&premult?1:alpha))*255)/255);
                     if(control>=6||control==1||(control==2&&alpha<=128.f/255)||(control==3&&x<N/2))expected=0;
                     if(control==4&&x<N/2)expected*=.4f;
                     assert(std::fabs(coverage[(y*N+x)*4+2-k]/255.f-expected)<.012f);
-                    assert(coverage[(y*N+x)*4+3]==0);
                 }
             }
             ++cases;
@@ -169,13 +262,14 @@ int main(int argc,char** argv){
                 if(control>=6){assert(masked==unmasked);assert(blanketReceiver[variant].size()==masked.size());
                     if(!additive&&variant==0&&alpha==1){const float lift=masked[0]-blanketReceiver[variant][0];assert(lift>.05f);bannerLift=std::max(bannerLift,lift);if(control==6)++bannerCounterfactuals;else ++projectedCounterfactuals;}}
                 for(unsigned i=0;i<N*N;++i)for(unsigned k=0;k<3;++k){float original=actual[i*4+2-k]/255.f;
-                    float cover=coverage[i*4+2]/255.f;
-                    if(additive){float remaining=std::max(original-coverage[i*4+2-k]/255.f,0.f);cover=std::clamp(((hdr?linear(original):original)-(hdr?linear(remaining):remaining))/std::max(hdr?linear(original):original,.000001f),0.f,1.f);}
+                    const float opacity=alphaCoverage[i*4+2]/255.f;
+                    float cover=opacity;
+                    if(packed){float remaining=std::max(original-coverage[i*4+2-k]/255.f,0.f);cover=std::clamp(((hdr?linear(original):original)-(hdr?linear(remaining):remaining))/std::max(hdr?linear(original):original,.000001f),0.f,1.f);}
                     if(hdr||encodedLinear)original=linear(original);
                     const float open=encodedLinear?linear(unmasked[i*4+k]):unmasked[i*4+k];
                     const float protectedColor=encodedLinear?linear(masked[i*4+k]):masked[i*4+k];
                     const float fogRgb[3]={control>=5?.4f:.05f,control>=5?.35f:.02f,control>=5?.3f:0.f};
-                    const float expected=open*(1-cover)+original*cover+(additive&&world?fogRgb[k]*cover:0);
+                    const float expected=open*(1-cover)+original*cover+(world?fogRgb[k]*(cover-opacity):0);
                     const float error=std::fabs(protectedColor-expected);worst=std::max(worst,error);if(!(error<.003f)){std::fprintf(stderr,"variant=%s sm=%u ms=%u a=%g cover=%g actual=%g expected=%g\n",entries[variant],sm+2,ms,alpha,cover,protectedColor,expected);std::abort();}
                     if(cover==1&&std::fabs(open-original)>.05f)++negativeControls;
                 }
@@ -191,9 +285,9 @@ int main(int argc,char** argv){
                 ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
                 const float next[]={.2f,.1f,.04f,.5f};ok(d->SetPixelShaderConstantF(0,next,1));
                 ok(d->BeginScene());ok(capture.draw(d,Write::Alpha,[&]{return quad(.5f);}));ok(d->EndScene());
-                assert(capture.aoTexture(d,target)==mask&&capture.resolveCopies()==copies+1);
-                IDirect3DSurface9* refreshed=nullptr;ok(mask->GetSurfaceLevel(0,&refreshed));
-                assert(pixels(refreshed)[2]>coverage[2]);refreshed->Release();
+                auto* refreshedMask=capture.aoTexture(d,target);assert(refreshedMask&&capture.resolveCopies()==copies+1);
+                IDirect3DSurface9* refreshed=nullptr;ok(refreshedMask->GetSurfaceLevel(0,&refreshed));
+                assert(pixels(refreshed)[2]>alphaCoverage[2]);refreshed->Release();
             }
             capture.colorWrite(target);assert(!capture.active()&&!capture.texture(d,target));
         }
@@ -259,10 +353,12 @@ int main(int argc,char** argv){
                 auto draw=[&]{return quad(.5f);};ok(tracked?capture.draw(&calls,Write::Modulate,draw,batch):draw());}
             capture.endBatch();ok(d->EndScene());const auto actual=pixels(surface);if(tracked)assert(actual==reference);else reference=actual;
         }
-        assert(capture.pairedDraws==unsigned(!alphaFirst));
+        assert(capture.pairedDraws==1);
         auto* mask=capture.texture(d,surface);assert(mask&&capture.hasEmission());IDirect3DSurface9* ms=nullptr;ok(mask->GetSurfaceLevel(0,&ms));const auto value=pixels(ms);ms->Release();
-        const float glow[]={.3f,.15f,.04f},tint[]={.25f,.5f,.75f};
-        for(unsigned k=0;k<3;++k){expected[k]=std::round(glow[k]*.5f*255)/255;if(!alphaFirst)expected[k]=std::round(expected[k]*.6f*255)/255;
+        const float glow[]={.3f,.15f,.04f},tint[]={.25f,.5f,.75f},alphaColor[]={.2f,.1f,.05f};
+        for(unsigned k=0;k<3;++k){
+            if(alphaFirst)expected[k]=std::round((std::round(alphaColor[k]*.4f*255)/255+glow[k]*.5f)*255)/255;
+            else expected[k]=std::round((std::round(glow[k]*.5f*255)/255*.6f+alphaColor[k]*.4f)*255)/255;
             if(modulate)expected[k]=std::min(1.f,std::round(expected[k]*tint[k]*(modulate==3?2:1)*255)/255);}
         for(unsigned pixel=0;pixel<N*N;++pixel){if(std::fabs(value[pixel*4+3]/255.f-.4f)>=.012f)std::fprintf(stderr,"mixed alpha sm=%u alphaFirst=%u batch=%u modulate=%u pixel=%u got=%u\n",sm+2,unsigned(alphaFirst),unsigned(batch),modulate,pixel,unsigned(value[pixel*4+3]));assert(std::fabs(value[pixel*4+3]/255.f-.4f)<.012f);for(unsigned k=0;k<3;++k)assert(std::fabs(value[pixel*4+2-k]/255.f-expected[k])<.012f);}
         // Removing an original program invalidates variants chained through its

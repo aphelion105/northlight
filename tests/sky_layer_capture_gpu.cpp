@@ -101,15 +101,20 @@ int main(int argc,char** argv){
             mask.pixels[(y*MaskSize+x)*4+3]=r<5.5f?0:static_cast<unsigned char>(cloud);
         }
         auto* layers=texture(d,mask);
-        NorthlightNativeSkyVisibility core,ring;
+        NorthlightNativeSkyVisibility core,ring,edgeRing;
+        const float edgeDirection[]={-.70710678f,0,.70710678f};
+        NorthlightCelestialDisc::Disc edgeSun;
+        assert(NorthlightCelestialDisc::prepare(edgeDirection,tint,1,.08f,edgeSun));
         for(unsigned frame=1;frame<=16;++frame){
             ok(d->BeginScene());
             core.observe(d,layers,sun,view,projection,MaskSize,MaskSize,frame,100*frame,false);
             ring.observe(d,layers,sun,view,projection,MaskSize,MaskSize,frame,100*frame,true);
+            edgeRing.observe(d,layers,edgeSun,view,projection,MaskSize,MaskSize,frame,100*frame,true);
             ok(d->EndScene());wait(event);
         }
         assert(core.valid()&&ring.valid()&&core.gain()<.01f);
         assert(std::fabs(ring.gain()-cloud/255.f)<.01f);
+        assert(edgeRing.valid()&&std::fabs(edgeRing.gain()-cloud/255.f)<.01f);
         layers->Release();++cases;
     }
     event->Release();

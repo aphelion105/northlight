@@ -18,7 +18,7 @@
         return moonCloudTexture;
     }
 
-    void updateMoonClouds(const char* map,float storm){
+    void updateMoonClouds(const char* map){
         moonClouds={};
         if(!celestialValid||menuDomain||!quality.celestialEffects)return;
         if(celestial.clockOnly)moonClouds.moon[3]=std::max(0.f,1.f-sourceWeights[0]-sourceWeights[1]);
@@ -26,7 +26,8 @@
         std::copy_n(celestial.sun.direction,3,moonClouds.sun);
         moonClouds.sun[3]=sourceWeights[0];
         if(!quality.skyCloudCoverage||!moonCloudAtlas())return;
-        const float cover=std::min(1.f,quality.skyCloudCoverage*.01f+std::clamp(storm,0.f,1.f)*.45f);
+        // Native storm clouds already contribute through the sky layer mask.
+        const float cover=quality.skyCloudCoverage*.01f;
         const double seconds=visualAnimationSeconds(visualTime());
         moonClouds.layer[0]=cover;
         moonClouds.layer[1]=!std::strcmp(map,"Northrend")?1050.f:520.f;
@@ -43,7 +44,7 @@
         d->SetPixelShaderConstantF(165,moonClouds.sun,1);
     }
 
-    void sampleNativeSky(IDirect3DTexture9* layers,UINT width,UINT height,unsigned frame,bool nativeSunCaptured=true){
+    void sampleNativeSky(IDirect3DTexture9* layers,UINT width,UINT height,unsigned frame){
         if(!hasContext()||!celestialValid||menuDomain)return;
         const DWORD now=GetTickCount();
         for(unsigned source=0;source<2;++source){
@@ -52,10 +53,10 @@
             NorthlightCelestialDisc::Disc disc;
             if(!NorthlightCelestialDisc::prepare(body.direction,body.tint,body.alpha,body.angularRadius,disc))continue;
             auto& visibility=nativeSkyVisibility[source];
-            // The standalone clock fallback cannot identify the game's solar
-            // billboard in the captured foreground. Sample the surrounding sky.
+            // Clock-only placement cannot prove that all native solar artwork
+            // was removed from the mask, even after claiming the stock disc.
             visibility.observe(d,layers,disc,context.inverseView,projection,width,height,frame,now,
-                               celestial.clockOnly&&source==0&&nativeSunCaptured);
+                               celestial.clockOnly&&source==0);
             const float gain=visibility.gain();
             if(NorthlightDiagnostics::enabled()&&(std::abs(gain-lastNativeSkyReport[source])>.08f||frame%120==0)){
                 lastNativeSkyReport[source]=gain;
