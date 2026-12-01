@@ -124,7 +124,8 @@ int main(){
     {unsigned equipmentKeys=0;for(const auto& key:Keys)if(std::string(key.name)=="EquipmentLights"){++equipmentKeys;assert(key.field==&Settings::equipmentLights);}assert(equipmentKeys==1);}
     {std::vector<std::string> notes;assert(parse("[Quality]\nWater=1\nWaterSSR=1\nWaterSSRResolution=100\n",nullptr,notes)==d);assert(notes.size()==3);
      for(const auto& note:notes)assert(note.find("retired")!=std::string::npos);for(const auto& key:Keys)assert(std::string(key.name).rfind("Water",0)!=0);}
-    assert(d.minSkinnedTriangles==100&&d.captureBudgetMiB==32&&d.actorShadowBudgetMiB==0&&d.farShadowInterval==4);
+    assert(d.minSkinnedTriangles==0&&preset(Preset::Balanced).minSkinnedTriangles==0);
+    assert(d.captureBudgetMiB==32&&d.actorShadowBudgetMiB==0&&d.farShadowInterval==4);
     assert(d.localLightLimit==64&&d.pointShadows==1&&d.pointShadowLimit==64&&d.pointShadowRefreshMs==0&&d.shadowDirectionSteps==2048);
     for(auto p:{Preset::Quality,Preset::Balanced,Preset::Performance})assert(preset(p).pointShadowDistance==48);
     assert(parse("[Quality]\nPointShadowDistance=96\n").pointShadowDistance==96);
@@ -159,7 +160,7 @@ int main(){
     const char* legacy="; 0.3.131 experiment\n[ShadowExperiment]\nMinSkinnedTriangles=50\nCaptureBudgetMiB=32\nActorShadowBudgetMiB=16\n";
     s=parse(nullptr,legacy);assert(s.minSkinnedTriangles==50&&s.captureBudgetMiB==32&&s.actorShadowBudgetMiB==16&&s.farShadowInterval==4);
     s=parse(nullptr,"[ShadowExperiment]\nMinSkinnedTriangles=501\nCaptureBudgetMiB=0\nActorShadowBudgetMiB=33\n");assert(s==d); /* 0.3.136: 0,32,0 */
-    s=parse(nullptr,"[ShadowExperiment]\nCaptureBudgetMiB=16\n");assert(s.captureBudgetMiB==16&&s.minSkinnedTriangles==100);
+    s=parse(nullptr,"[ShadowExperiment]\nCaptureBudgetMiB=16\n");assert(s.captureBudgetMiB==16&&s.minSkinnedTriangles==0);
     /* No northlight-quality.ini, or Preset=Quality: each machine exactly as today (Mac legacy file, Windows none). */
     assert(parse(nullptr,legacy)==parse("[Quality]\nPreset=Quality\n",legacy)&&parse(nullptr,nullptr)==d);
     s=parse(nullptr,legacy);assert(s.origin[0]=='l'&&s.origin[1]=='l'&&s.origin[2]=='l'&&s.origin[3]=='d');
