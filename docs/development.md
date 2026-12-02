@@ -304,6 +304,9 @@ steps.
 
 ## Source-linked Windows x64 client
 
+See [Run Northlight Native Vulkan on Windows](native-vulkan.md) for the
+complete build, launch and verification procedure.
+
 The [wowdecomp integration patch](../scripts/integrations/wowdecomp/northlight-x64.patch)
 targets [STRHercules/wowdecomp at dc9d0a5](https://github.com/STRHercules/wowdecomp/tree/dc9d0a529a98ae61cc624da5eba9d12371852a33).
 It links Northlight into the client executable and loads D3D9 from Windows

@@ -1,0 +1,161 @@
+# Run Northlight Native Vulkan on Windows
+
+Native Vulkan runs in the source-linked Windows x64 client. Launch
+`WowClientNorthlight64.exe -vulkan` from a client directory containing the
+matching Northlight assets and Vulkan shaders.
+
+## Use an existing installation
+
+If your game directory contains `Launch-Northlight-Vulkan.cmd`, run it from
+there. The launcher opens the dedicated Northlight Vulkan client and sets
+`GX_VULKAN_SHADERS` to its matching shader package. The client uses its own
+`WTF` directory for settings. Use the launcher as supplied with that
+installation so the executable and shader package stay paired.
+
+In game, open **Video Options → Northlight** or press **Ctrl+Shift+F11**.
+See [Verify the run](#verify-the-run) to confirm the active backend and
+presentation mode.
+
+## Build from source
+
+### Prerequisites
+
+- A Windows x64 machine with a GPU driver that supports Vulkan.
+- A WoW 3.3.5a client with its `Data` directory and matching runtime files.
+- Git, Python 3.9 or newer, Zig **0.15.2**, CMake, Visual Studio 18 2026
+  with C++ build tools, and LLVM `clang++`. Run the build in an x64 Visual
+  Studio Developer PowerShell. Set `NORTHLIGHT_ZIG` or
+  `NORTHLIGHT_NATIVE_CLANG` if the executables are outside `PATH`.
+- `glslang.exe` or `glslangValidator.exe` from the Vulkan SDK or another
+  glslang installation. The build and shader packaging commands below use
+  the same executable.
+
+### 1. Check out the sources
+
+Run these commands in a directory where you want the two checkouts. Set
+`$baseClient` and `$glslang` to match your machine.
+
+```powershell
+git clone --branch main https://github.com/aphelion105/northlight.git Northlight
+git clone -c core.autocrlf=false https://github.com/STRHercules/wowdecomp.git wowdecomp
+$northlight = (Resolve-Path .\Northlight).Path
+$engine = (Resolve-Path .\wowdecomp).Path
+$engineBuild = Join-Path $PWD 'wowdecomp-build'
+$stage = Join-Path $PWD 'Northlight-Vulkan'
+$baseClient = 'D:\Games\335_engb_mod'
+$glslang = 'C:\path\to\glslang.exe'
+
+git -C $engine checkout --detach dc9d0a529a98ae61cc624da5eba9d12371852a33
+$patch = Join-Path $northlight 'scripts/integrations/wowdecomp/northlight-x64.patch'
+git -C $engine apply --check $patch
+git -C $engine apply $patch
+```
+
+Use a clean wowdecomp checkout at that revision. Preserve the source line
+endings so the patch applies. The pinned tree omits
+`ThirdParty/zlib-ng/arch/x86`. Copy the `arch/x86` directory from upstream
+zlib-ng **2.3.3** into `$engine\ThirdParty\zlib-ng\arch\` before running CMake.
+
+### 2. Build the renderer and x64 client
+
+```powershell
+Set-Location $northlight
+python scripts/build_renderer.py --native-static
+$nativeOut = Join-Path (python -c 'import northlight_paths as p; print(p.out())') 'x64-native'
+$nativeLib = Join-Path $nativeOut 'northlight-native.lib'
+
+$cmakeArgs = @(
+    '-S', $engine, '-B', $engineBuild,
+    '-G', 'Visual Studio 18 2026', '-A', 'x64',
+    "-DNORTHLIGHT_SOURCE_DIR=$northlight",
+    "-DNORTHLIGHT_STATIC_LIBRARY=$nativeLib",
+    "-DNORTHLIGHT_VULKAN_GLSLANG=$glslang",
+    '-DWOWCLIENT_OUTPUT_OVERRIDE=WowClientNorthlight64',
+    '-DWOWDECOMP_RETAIL_ASSETS=ON'
+)
+cmake @cmakeArgs
+cmake --build $engineBuild --config Release --target WowClient XvidDecoder
+```
+
+The static build writes `northlight-native.lib` and `northlight-assets.bin`
+under `x64-native` in the configured Northlight output directory. Keep those
+files from the same build. The CMake build produces
+`WowClientNorthlight64.exe` and `XvidDecoder.dll` in `$engine\bin\Win`.
+
+For embedded Tideglass, configure the client with
+`-DNORTHLIGHT_TIDEGLASS_SHADER_DIR=<release-directory>/tideglass`. Use the
+`v0.3.218-tideglass-0.2.0` export and its matching shader inputs. See
+[Tideglass build inputs](development.md#source-linked-windows-x64-client)
+for the required manifest and optional sky-gradient bytecode. Stage the
+AMD64 `water-core.dll`, `water.ini`, and `water-host.ini` from the x64 combo
+build when testing Tideglass.
+
+### 3. Stage the client and build the shader package
+
+Use a separate directory for the new runtime. Copy or link the base client's
+3.3.5a `Data` directory into the stage. Include the matching runtime
+dependencies from your x64 client distribution, such as `Battle.net.dll`,
+`DivxDecoder.dll`, `msvcr80.dll`, and `Microsoft.VC80.CRT.manifest`, where
+required by that distribution. If you use Northlight features that read the
+world cache, stage the applicable `world-cache` data and Northlight settings
+too. To use an existing realm, copy its `WTF\Config.wtf` and any realm
+configuration required by that client.
+
+With the stage prepared, run these commands from the Northlight checkout.
+The `VulkanShaders` output path must be absent before the shader build.
+
+```powershell
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+$engineBin = Join-Path $engine 'bin/Win'
+Copy-Item -LiteralPath (Join-Path $engineBin 'WowClientNorthlight64.exe') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $engineBin 'XvidDecoder.dll') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $nativeOut 'northlight-assets.bin') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $northlight 'client-config/appearance-presets') -Destination $stage -Recurse
+
+$vulkanShaders = Join-Path $stage 'VulkanShaders'
+python scripts/integrations/wowdecomp/build_vulkan_retail_glow.py `
+    --engine $engine --client $baseClient --glslang $glslang --out $vulkanShaders
+```
+
+Use the same 3.3.5a assets for shader generation and the staged client. The
+output has `manifest.txt`, `index.txt`, and the `vertex` and `pixel`
+SPIR-V directories. Keep the complete package together.
+
+### 4. Launch Vulkan
+
+Start with SDR for the first smoke check.
+
+```powershell
+Set-Location $stage
+$env:GX_VULKAN_SHADERS = $vulkanShaders
+$env:NORTHLIGHT_VULKAN_SCRGB = '0'
+.\WowClientNorthlight64.exe -vulkan
+```
+
+If your package is named `VulkanShaders` and sits beside the executable,
+the client can find it with `GX_VULKAN_SHADERS` unset. For HDR, enable HDR
+in Windows for the game's display, clear the SDR override with
+`Remove-Item Env:NORTHLIGHT_VULKAN_SCRGB -ErrorAction SilentlyContinue`,
+and relaunch. The GPU and driver must expose an scRGB swapchain format.
+
+## Verify the run
+
+1. Check `Logs\vulkan.log` in the runtime directory. Look for the chosen
+   adapter, Vulkan device creation, and `swapchain created` from the
+   current run. Use `Logs\gx.log` for additional graphics startup detail.
+2. Enter the world. Open **Northlight** and check the reported adapter
+   under **Performance** and the output mode under **Renderer & HDR**.
+3. Preview an effect or change **Renderer & HDR → Draw distance (yards)**.
+   Use **Revert** to discard a preview or **Save** to keep it. Controls
+   that require a missing shader variant or device feature are disabled.
+
+If the game opens using D3D9, verify the executable and the `-vulkan`
+argument. If shader packages fail to load, check that `GX_VULKAN_SHADERS`
+points to the directory containing `manifest.txt` and that the package was
+generated from the staged client's assets. If the binary fails to link
+after source changes, rebuild the static library before rebuilding the
+client so both use the same Northlight headers.
+
+For a repeatable benchmark that checks the Vulkan swapchain and a completed
+Present, use the `native-vulkan` or `native-vulkan-hdr` case in the
+[gameplay benchmark guide](investigations/gameplay-benchmarks.md).
