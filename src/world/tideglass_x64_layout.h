@@ -104,14 +104,17 @@ inline WaterLayout resolveWaterLayout(std::string_view code,uintptr_t textRva,Im
     const CodeView view{code,textRva};
     const auto found=[&](size_t at){return at<code.size();};
 
+    // A caller can use the dry/submerged state without decoding any liquid material.
     const auto status=uniqueCode(code,S::status),lookup=uniqueCode(code,S::lookup),row=uniqueCode(code,S::row);
-    if(found(status)&&found(lookup)&&found(row)&&view.target(lookup,1,5)==textRva+status&&
+    if(found(status)){
+        const auto depth=view.target(status+5,4,8),type=view.target(status+0x11,2,6);
+        if(data.contains(depth,4)&&data.contains(type,4)){out.cameraDepth=depth;out.cameraType=type;}
+    }
+    if(out.cameraType&&found(lookup)&&found(row)&&view.target(lookup,1,5)==textRva+status&&
        view.matches(view.target(lookup+0x17,1,5),S::record)){
-        out.cameraDepth=view.target(status+5,4,8);
-        out.cameraType=view.target(status+0x11,2,6);
         const auto table=view.target(lookup+0x10,3,7);
         out.liquidTypes=table>=0x18?table-0x18:0;
-        out.liquid=data.contains(out.cameraDepth,4)&&data.contains(out.cameraType,4)&&data.contains(out.liquidTypes,0x30);
+        out.liquid=data.contains(out.liquidTypes,0x30);
     }
 
     const auto bank=uniqueCode(code,S::bank);

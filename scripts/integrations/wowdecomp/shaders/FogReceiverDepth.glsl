@@ -1,4 +1,5 @@
 // In the late water pass the receiver is the liquid-mask depth, not the scene behind it.
+#ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
 layout(set = 0, binding = 2) uniform sampler2D opaqueWaterOccluders;
 
 float waterReceiverAt(ivec2 pixel) {
@@ -10,9 +11,13 @@ float waterReceiverAt(ivec2 pixel) {
     float opaque = texelFetch(opaqueWaterOccluders, pixel, 0).r;
     return surface.x <= opaque + depthTolerance ? surface.x : -1.0;
 }
+#endif
 
 float fogReceiverDepth(vec2 at, bool halfResolution) {
-    if (regs.c[32].y < 0.5) return textureLod(depth, at, 0.0).r;
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    return textureLod(depth, at, 0.0).r;
+#else
+    if (regs.c[111].y < 0.5) return textureLod(depth, at, 0.0).r;
     ivec2 extent = textureSize(depth, 0);
     ivec2 pixel = clamp(ivec2(at * vec2(extent)), ivec2(0), extent - 1);
     float value = waterReceiverAt(pixel);
@@ -23,4 +28,5 @@ float fogReceiverDepth(vec2 at, bool halfResolution) {
         if (value >= 0.0) return value;
     }
     return -1.0;
+#endif
 }

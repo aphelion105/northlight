@@ -6760,6 +6760,18 @@ index 77efbbc..ecde878 100644
 +    return Formats::DecodeToRgba8(mip.format, mip.width, mip.height, mip.bytes.data(), mip.pitch, destination);
 +}
 +#endif
+diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture/Registry.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture/Registry.cpp
+index 52c5dcb..3a48989 100644
+--- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture/Registry.cpp
++++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture/Registry.cpp
+@@ -36,6 +36,7 @@ namespace gxvk::vk::texture::detail
+             case VK_FORMAT_R16G16_SFLOAT:            return { 4,  false, "R16G16_SFLOAT" };
+             case VK_FORMAT_R32_SFLOAT:               return { 4,  false, "R32_SFLOAT" };
+             case VK_FORMAT_R32G32_SFLOAT:            return { 8,  false, "R32G32_SFLOAT" };
++            case VK_FORMAT_R16G16B16A16_UNORM:       return { 8,  false, "R16G16B16A16_UNORM" };
+             case VK_FORMAT_R16G16B16A16_SFLOAT:      return { 8,  false, "R16G16B16A16_SFLOAT" };
+             case VK_FORMAT_R32G32B32A32_SFLOAT:      return { 16, false, "R32G32B32A32_SFLOAT" };
+             case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:     return { 8,  true,  "BC1_RGBA_UNORM_BLOCK" };
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture.cpp
 index 177add5..aed85b8 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture.cpp
@@ -9946,10 +9958,10 @@ index c2e877f..b7a4458 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..a2896b5 100644
+index e92fb9f..b376ed2 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,155 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,172 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -9959,6 +9971,20 @@ index e92fb9f..a2896b5 100644
 +    find_package(Python3 REQUIRED COMPONENTS Interpreter)
 +    find_program(NORTHLIGHT_VULKAN_GLSLANG NAMES glslang glslangValidator
 +        HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
++    set(NORTHLIGHT_CLOUD_SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Clouds")
++    set(NORTHLIGHT_CLOUD_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/NorthlightCloudShaders.inc")
++    add_custom_command(OUTPUT "${NORTHLIGHT_CLOUD_SHADERS}"
++        COMMAND ${CMAKE_COMMAND} -E env "NORTHLIGHT_SOURCE_DIR=${NORTHLIGHT_SOURCE_DIR}"
++            "NORTHLIGHT_CLOUD_OUTPUT=${NORTHLIGHT_CLOUD_SHADERS}"
++            ${Python3_EXECUTABLE} "${NORTHLIGHT_CLOUD_SHADER_DIR}/Compile.py" "${NORTHLIGHT_VULKAN_GLSLANG}"
++        DEPENDS "${NORTHLIGHT_CLOUD_SHADER_DIR}/Compile.py"
++            "${CMAKE_SOURCE_DIR}/Engine/Source/Lumenveil/Shaders/Compile.py"
++            "${NORTHLIGHT_CLOUD_SHADER_DIR}/sky_common.hlsli"
++            "${NORTHLIGHT_CLOUD_SHADER_DIR}/sky_panorama_cs.hlsl"
++            "${NORTHLIGHT_CLOUD_SHADER_DIR}/sky_multiscatter_ps.hlsl"
++            "${NORTHLIGHT_CLOUD_SHADER_DIR}/sky_clouds_ps.hlsl"
++            "${NORTHLIGHT_SOURCE_DIR}/src/sky/native_cloud_density.hlsli"
++        VERBATIM)
 +    set(NORTHLIGHT_BYTECODE "${NORTHLIGHT_SOURCE_DIR}/shaders/compiled")
 +    set(NORTHLIGHT_TIDEGLASS_SHADER_DIR "${NORTHLIGHT_SOURCE_DIR}/tideglass" CACHE PATH
 +        "Reviewed Tideglass source and shader export for native Vulkan")
@@ -10017,7 +10043,7 @@ index e92fb9f..a2896b5 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/ao_actor.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
@@ -10040,6 +10066,7 @@ index e92fb9f..a2896b5 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/WorldInspection.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/NameMaskDebug.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ProbeIrradiance.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ProbeIrradianceBasis.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ProbeComposite.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/OpaqueSurface.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/SurfaceWeather.glsl"
@@ -10047,6 +10074,8 @@ index e92fb9f..a2896b5 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/ActorReceiver.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/OpaqueProbeLighting.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/RegionalFog.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HorizonHaze.frag"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/BloomComposite.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/FogReceiverDepth.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/RegionalField.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/AtmosphereShadows.glsl"
@@ -10095,7 +10124,7 @@ index e92fb9f..a2896b5 100644
 +            ${NORTHLIGHT_TIDEGLASS_SKY}
 +            ${NORTHLIGHT_EFFECT_INPUTS}
 +        VERBATIM)
-+    target_sources(WorldClient PRIVATE "${NORTHLIGHT_EFFECTS_INC}"
++    target_sources(WorldClient PRIVATE "${NORTHLIGHT_EFFECTS_INC}" "${NORTHLIGHT_CLOUD_SHADERS}"
 +        "${NORTHLIGHT_SOURCE_DIR}/tideglass/src/world/world_wmo.cpp"
 +        "${NORTHLIGHT_SOURCE_DIR}/tideglass/src/world/world_texture.cpp")
 +    target_include_directories(WorldClient PRIVATE "${CMAKE_CURRENT_BINARY_DIR}"
@@ -10166,6 +10195,242 @@ index db6b99c..9366895 100644
              DayNight::RenderSky(&CWorldScene::s_unk_ADF570);
          }
      }
+diff --git a/WoW/Source/WorldClient/Clouds/Compile.py b/WoW/Source/WorldClient/Clouds/Compile.py
+--- a/WoW/Source/WorldClient/Clouds/Compile.py
++++ b/WoW/Source/WorldClient/Clouds/Compile.py
+@@ -1,5 +1,6 @@
+ """Compile the cloud shaders to committed SPIR-V; pass a glslang path or put it on PATH."""
+ import importlib.util
++import os
+ from pathlib import Path
+-
++
+ HERE = Path(__file__).resolve().parent
+@@ -11,6 +12,8 @@
+-
++
+ def main():
+     glslang = compiler.find_glslang()
++    northlight = Path(os.environ["NORTHLIGHT_SOURCE_DIR"]).resolve()
++    output = Path(os.environ.get("NORTHLIGHT_CLOUD_OUTPUT", HERE / "Spirv.inc"))
+     lines = ["// Generated by Clouds/Compile.py; edit the HLSL sources instead.", ""]
+     for source, symbol, stage in [
+         ("sky_panorama_cs.hlsl", "kCloudPanorama", "comp"),
+@@ -19,13 +22,13 @@
+     ]:
+         words = compiler.compile_to_words(glslang, [
+             "-D", "-V", "-Os", "-S", stage, "-e", "main", "--target-env", "vulkan1.0",
+-            "--hlsl-dx9-compatible", "--hlsl-iomap", "-I" + str(HERE),
++            "--hlsl-dx9-compatible", "--hlsl-iomap", "-I" + str(HERE), "-I" + str(northlight / "src/sky"),
+         ], str(HERE / source))
+         lines.append(f"static const uint32_t {symbol}[] = {{")
+         for i in range(0, len(words), 8):
+             lines.append("    " + ", ".join(f"0x{w:08X}" for w in words[i:i + 8]) + ",")
+         lines.extend(["};", ""])
+-    (HERE / "Spirv.inc").write_text("\n".join(lines))
++    output.write_text("\n".join(lines), encoding="utf-8")
+-
++
+-
++
+ if __name__ == "__main__":
+diff --git a/WoW/Source/WorldClient/Clouds/VolumetricClouds.cpp b/WoW/Source/WorldClient/Clouds/VolumetricClouds.cpp
+--- a/WoW/Source/WorldClient/Clouds/VolumetricClouds.cpp
++++ b/WoW/Source/WorldClient/Clouds/VolumetricClouds.cpp
+@@ -1,5 +1,10 @@
+ #include "WoW/Source/WorldClient/Clouds/VolumetricClouds.h"
++#ifdef WOWDECOMP_NORTHLIGHT
++#include "cloud_noise_volume.h"
++#include "native_cloud_appearance.h"
++#else
+ #include "WoW/Source/WorldClient/Clouds/Noise.h"
++#endif
+ #include "Engine/Source/Gx/CGxDevice/CGxDevice.h"
+ #include "Engine/Source/Gx/Gx.h"
+ #include "Engine/Source/Gx/GxEffects.h"
+@@ -15,14 +20,20 @@
+-
++
+ // Manastorm's cloud march and noise, adapted to GxEffects; the existing atmosphere stays in use.
+ namespace {
++#ifdef WOWDECOMP_NORTHLIGHT
++#include "NorthlightCloudShaders.inc"
++#else
+ #include "WoW/Source/WorldClient/Clouds/Spirv.inc"
++#endif
+ constexpr uint32_t kPanoramaWidth = 1536;
+ constexpr uint32_t kPanoramaHeight = 768;
+ constexpr float kSunIlluminance = 30.0f;
+ constexpr float kMoonIlluminance = 0.5f;
+ constexpr float kYardsToKm = 0.0009144f;
+ constexpr float kPi = 3.14159265f;
++#ifndef WOWDECOMP_NORTHLIGHT
+ constexpr float kWeatherCoverSeconds = 40.0f;
++#endif
+ using CloudNoise::Clamp01;
+-
++
+ float SmoothStep(float a, float b, float x) {
+@@ -111,9 +122,13 @@
+         return 0.0f;
+     }
+-
++
+-    static const float kKind[4] = { 0.0f, 1.0f, 0.9f, 0.3f };  // none, rain, snow, sand (Weather::GetType)
+     const uint32_t type = weather->GetType();
++#ifdef WOWDECOMP_NORTHLIGHT
++    return type < 4 ? NorthlightCloudAppearance::weatherCover(NorthlightWeather::nativeKind(type), weather->m_intensity) : 0.0f;
++#else
++    static const float kKind[4] = { 0.0f, 1.0f, 0.9f, 0.3f };
+     return type < 4 ? kKind[type] * Clamp01(weather->m_intensity * 2.5f) : 0.0f;
++#endif
+ }
+-
++
+ // The frame's sky state into the constants (all but the dome's transforms, which are the draw's).
+@@ -134,12 +149,17 @@
+     const float exposure = kSkyExposure * (1.0f + 3.0f * SmoothStep(0.0f, -0.12f, sun.z));
+-
++
+     // Keep the zone's cloud density; weather closes it toward overcast gradually.
+-    const float base = Clamp01(0.15f + 0.75f * Clamp01(info.m_bands.m_cloudDensity) + 0.5f * Clamp01(info.m_weatherIntensity));
+     const float gathered = WeatherCloudiness();
+     const float dt = static_cast<float>(std::max(seconds - s_lastCoverSeconds, 0.0));
+     s_lastCoverSeconds = seconds;
++#ifdef WOWDECOMP_NORTHLIGHT
++    s_weatherCover = NorthlightCloudAppearance::advance(s_weatherCover, gathered, dt);
++    const float cover = NorthlightCloudAppearance::coverage(info.m_bands.m_cloudDensity, info.m_weatherIntensity, s_weatherCover);
++#else
++    const float base = Clamp01(0.15f + 0.75f * Clamp01(info.m_bands.m_cloudDensity) + 0.5f * Clamp01(info.m_weatherIntensity));
+     s_weatherCover += (gathered - s_weatherCover) * (1.0f - std::exp(-dt / kWeatherCoverSeconds));
+     const float cover = base + (1.0f - base) * s_weatherCover;
++#endif
+-
++
+     // The donor's default 24 m/s wind, capped after pauses; 720 km wraps all the noise periods.
+     s_windKm = std::fmod(s_windKm + std::min(static_cast<double>(dt), 1.0) * 0.024, 720.0);
+diff --git a/WoW/Source/WorldClient/Clouds/sky_panorama_cs.hlsl b/WoW/Source/WorldClient/Clouds/sky_panorama_cs.hlsl
+--- a/WoW/Source/WorldClient/Clouds/sky_panorama_cs.hlsl
++++ b/WoW/Source/WorldClient/Clouds/sky_panorama_cs.hlsl
+@@ -20,36 +20,8 @@
+ // repeats every 12 km, its detail every 1.6 km, the cover pattern every 30 km.
+ static const float kCloudBase = 1.6;
+ static const float kCloudTop = 3.6;
+-static const float kShapeScale = 1.0 / 12.0;
+-static const float kDetailScale = 1.0 / 1.6;
+-static const float kCoverScale = 1.0 / 30.0;
+ static const float kShapeTexel = 12.0 / 64.0;
+ static const float kDetailTexel = 1.6 / 32.0;
+-
+-// The wind's heading (SkyAtmosphere.cpp moves cWind.xy along 0.95, 0.31). The shear: how far (km) the top of the layer
+-// is carried downwind of its base, so the clouds lean. The rise: how fast (km of noise per km of wind) the shape's noise
+-// slides down through the layer, so its puffs climb as they drift, as heated air does: they round out from the flat base,
+-// swell and dissolve at the top in a few minutes (about 6 m/s at the default wind). The detail rises as fast again on top
+-// of it, so the edges churn and billow rather than ride along fixed. 360 / 684 is a whole number of shape (12 km) and
+-// detail (1.6 km) periods per wrap of the wind (684 km in x). The erosion: how deep the fine detail cuts into the edges.
+-// The weather evolves too: its broad regions and its patches drift through their own noise's third axis (2 and 8 whole
+-// periods per wrap), so over tens of minutes clear stretches fill in and fields of cloud break up, instead of the same
+-// map sliding by.
+-// shortcut: with skyCloudScatter off its default the wind's 684 km wrap is no longer a whole number of shape periods, so the clouds jump once every ~17 hours of play; make the wrap a multiple of the scaled period if that shows.
+-static const float2 kWindDir = float2(0.9507, 0.3102);
+-static const float kShear = 0.5;
+-static const float kRise = 360.0 / 684.0;
+-static const float kDetailRise = 360.0 / 684.0;
+-static const float kBroadEvolve = 2.0 / 684.0;
+-static const float kPatchEvolve = 8.0 / 684.0;
+-static const float kErosion = 0.3;
+-
+-// Not in the original binary. The fringe: where the cover thins, the cut is still normalised by at least this share of the
+-// layer's fullest cover, so the last noise peaks there thin out with it instead of standing as small dense puffs between
+-// the clouds. The wisp cut: density under this share is dropped, so what thins out goes away rather than lingering as
+-// specks. shortcut: both hand-picked; raise them for fewer small clouds, lower them if the big ones lose their edges.
+-static const float kFringeSpan = 0.7;
+-static const float kWispCut = 0.12;
+-
++
+ // Extinction per km at density 1; how far clouds are marched; the distance over which they fade into the sky.
+ static const float kCloudExtinction = 45.0;
+@@ -62,77 +34,7 @@
+ // The 4x4 ordered pattern's index (y * 4 + x within the block) of each slice's texel, the inverse of { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 }.
+ static const uint kBayerSlot[16] = { 0, 10, 2, 8, 5, 15, 7, 13, 1, 11, 3, 9, 4, 14, 6, 12 };
+-
++
+-float Remap(float v, float a, float b, float c, float d)
+-{
+-    return c + (v - a) / (b - a) * (d - c);
+-}
+-
+-// The weather over a point: x how much of the layer is cloud there, 0..1; y how high its clouds may climb, 0..1 of the
+-// layer. Regions of tens of km: some stretches of sky stay clear, others gather the clouds into fields and banks, with
+-// patches in between, so the sky is never evenly spread; the zone's cover sets how much there is overall. Where the
+-// cover is heavier (moister air, stronger lift) the cells climb higher, varied region to region. Drifts with the wind.
+-float2 Weather(float2 xy)
+-{
+-    float2 w = (xy + cWind.xy) * kCoverScale;
+-    float broad = tex3Dlod(tCloudShape, float4(float3(w, 0.37 + cWind.x * kBroadEvolve), 2)).g;
+-    float patch = tex3Dlod(tCloudShape, float4(float3(w * 2.7, 0.71 + cWind.x * kPatchEvolve), 1)).b;
+-    float region = smoothstep(0.3, 0.75, broad * 0.75 + patch * 0.25);
+-    // Toward overcast the clear stretches close up too, so a rainy sky is one deck rather than banks with gaps.
+-    region = lerp(region, 1, smoothstep(0.6, 1.0, cClouds.x));
+-    float cover = saturate(cClouds.x * region * 1.4);
+-    float top = saturate(0.5 + 0.7 * cover + (patch - 0.5) * 0.3);
+-    return float2(cover, top);
+-}
+-
+-// Cloud density at p (world x, y in km; z the altitude in km), h the height within the layer 0..1. The Nubis model
+-// (Schneider, "The real-time volumetric cloudscapes of Horizon Zero Dawn", SIGGRAPH 2015; GPU Pro 7; Nubis 2017):
+-//   1. the base shape: the Perlin-Worley dilated by the Worley fBm (a remap, not a product, which would hollow the cores);
+-//   2. a cumulus height gradient: a crisp, flat base (the condensation level), full low down, falling off toward the
+-//      column's top;
+-//   3. the cover: only the share of shape * gradient above 1 - cover is cloud, remapped so the inside stays dense and
+-//      the edges soft; the falling gradient turns that cut into domes, wide at the base and rounded on top;
+-//   4. the detail: finer Worley erodes the edges only (a remap again), wispy at the base and billowy above, its lookup
+-//      swirled near the base by the shape's own noise;
+-//   5. the water: a cumulus holds more water the higher above its base (adiabatic), so the bases are thinner and
+-//      greyer than the sunlit tops.
+-// Every noise channel is spread evenly over 0..1 (SkyAtmosphere.cpp), so the cut at 1 - cover tracks the cover.
+-float Density(float3 p, float h, float lodShape, float lodDetail, bool detail)
+-{
+-    if (h <= 0 || h >= 1) { return 0; }
+-
+-    float2 weather = Weather(p.xy);
+-    float cover = weather.x;
+-    // Fade the cover out with distance from the player so the clouds gather overhead, not in a wall at the horizon.
+-    cover *= 1 - smoothstep(cCloudTint.w * 0.4, cCloudTint.w, length(p.xy - cCamera.xy));
+-    float top = weather.y;
+-
+-    if (cover < 0.01 || h >= top) { return 0; }
+-
+-    float3 q = float3(p.xy + cWind.xy + kWindDir * (h * kShear), p.z - cWind.x * kRise);
+-    float4 s = tex3Dlod(tCloudShape, float4(q * (kShapeScale * cCloudShape.x), lodShape));
+-    float fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
+-    float shape = saturate(Remap(s.r, fbm - 1, 1, 0, 1));
+-    float gradient = smoothstep(0, 0.07, h) * (1 - smoothstep(top * 0.4, top, h));
+-    // The layer's fullest cover (Weather's at the heart of a region) sets how thin the fringe's peaks are cut.
+-    float span = max(cover, saturate(cClouds.x * 1.4) * kFringeSpan);
+-    float cloud = saturate((shape * gradient - (1 - cover)) / span);
+-
+-    if (cloud <= 0) { return 0; }
+-
+-    if (detail)
+-    {
+-        float2 swirl = (s.ba - 0.5) * 0.3 * (1 - h);
+-        float3 dq = float3(q.xy + cWind.xy * 0.6 + swirl, q.z - cWind.x * kDetailRise);
+-        float4 d = tex3Dlod(tCloudDetail, float4(dq * (kDetailScale * cCloudShape.x), lodDetail));
+-        float fine = d.r * 0.625 + d.g * 0.25 + d.b * 0.125;
+-        fine = lerp(fine, 1 - fine, saturate(h * 6));
+-        cloud = saturate(Remap(cloud, fine * kErosion, 1, 0, 1));
+-    }
+-
+-    cloud = saturate(Remap(cloud, kWispCut, 1, 0, 1));
+-
+-    return cloud * lerp(0.5, 1, saturate(h / top));
+-}
++#include "native_cloud_density.hlsli"
+-
++
+ // Optical depth from p toward the light through the clouds (shape only): what shades a cloud with its own bulk.
+ float LightDepth(float3 p, float3 l)
 diff --git a/WoW/Source/WorldClient/DayNight.cpp b/WoW/Source/WorldClient/DayNight.cpp
 index e9b8440..6a15f81 100644
 --- a/WoW/Source/WorldClient/DayNight.cpp
@@ -14062,10 +14327,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..55f0216
+index 0000000..14ea860
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6323 @@
+@@ -0,0 +1,6328 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
@@ -14806,6 +15071,7 @@ index 0000000..55f0216
 +
 +constexpr unsigned MovingPointShadowFirstRow = NorthlightVulkanNativeReceivers::FirstRegister +
 +    NorthlightVulkanNativeReceivers::RegisterRows;
++constexpr unsigned FogMediumRow = 111; // Isolate regional density and water receiver selection from shadow matrices.
 +constexpr unsigned WorldRegisterRows = MovingPointShadowFirstRow + NorthlightVulkan::MovingPointShadowCount * 2;
 +static_assert(MovingPointShadowFirstRow == 127);
 +static_assert(NorthlightAOActorReceiver::FirstRegister + NorthlightAOActorReceiver::RegisterRows ==
@@ -15831,7 +16097,7 @@ index 0000000..55f0216
 +void AirConstants(float (&constants)[WorldRegisterRows][4], float night) {
 +    const float density = NorthlightCelestialProfiles::fogDensity(framePalette, night);
 +    const float height = NorthlightCelestialProfiles::fogHeightScale(framePalette, night);
-+    constants[22][3] = (0.0035f + 0.0031f * night) * density;
++    constants[FogMediumRow][0] = (0.0035f + 0.0031f * night) * density;
 +    constants[32][0] = (0.0055f + 0.0089f * night) * density;
 +    constants[32][1] = (0.0037f + 0.00705f * night) * density;
 +    constants[32][2] = 64.0f * height;
@@ -16457,7 +16723,7 @@ index 0000000..55f0216
 +    NorthlightSpellFog::March medium;
 +    medium.night = night;
 +    std::copy_n(constants[32], 4, medium.volume);
-+    medium.forestAir = constants[22][3];
++    medium.forestAir = constants[FogMediumRow][0];
 +    medium.airFloor = constants[59][3];
 +    auto profile = NorthlightVulkan::AtmosphereProfile();
 +    if (imported)
@@ -17514,7 +17780,7 @@ index 0000000..55f0216
 +        if (!state.raw || !sample.program || !composite) continue;
 +        float rows[WorldRegisterRows][4];
 +        std::memcpy(rows, source.constants, sizeof(rows));
-+        rows[32][1] = 1.0f;
++        rows[FogMediumRow][1] = 1.0f;
 +        sample.target = state.raw;
 +        sample.constants = rows;
 +        sample.textures[1].texture = capture.mask;
@@ -18538,38 +18804,40 @@ index 0000000..55f0216
 +    return result;
 +}
 +
-+void DrawHorizonHaze(const char* map, bool submerged, bool depthReady) {
++bool DrawHorizonHaze(const char* map, bool submerged, bool depthReady) {
 +    if (!FogEnabled() || !OptionCVars::Bool(hazeEnabled, false) || !quality.horizonHaze) {
 +        Status(hazeStatus, "horizon haze", "disabled");
-+        return;
++        return false;
 +    }
 +    const auto& day = *DayNight::GetInfo();
 +    if (submerged || !day.m_showSky || !(day.m_fog.m_end > day.m_fog.m_start) || !std::isfinite(day.m_fog.m_end)) {
 +        Status(hazeStatus, "horizon haze", "outdoor fog unavailable");
-+        return;
++        return false;
 +    }
 +    auto* device = Prepare();
-+    if (!device) return;
++    if (!device) return false;
 +    float constants[WorldRegisterRows][4] = {};
 +    if (!WorldCamera(constants)) {
 +        Status(hazeStatus, "horizon haze", "projection or viewport unsupported");
-+        return;
++        return false;
 +    }
 +    const auto haze = HorizonHazeParameters(map, day, constants[0][3]);
-+    if (haze.haze[3] > 0.0f) {
-+        NorthlightVulkan::AcquireRegionalFog(*device, map);
-+        const auto* field = NorthlightVulkan::LocalFogField(map);
-+        const float eye[] = {day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z};
-+        const float horizonSine = field && frameCelestialResolved
-+            ? NorthlightApparentHorizon::sine(eye, frameCelestial.sun.direction, constants[0][3],
-+                [&](float x, float y, float& height) {
-+                    const auto surface = NorthlightSpellFog::fieldAt(*field, x, y);
-+                    height = surface.ground;
-+                    return surface.coverage > 0.5f;
-+                })
-+            : 0.0f;
-+        constants[64][3] = apparentHorizon.update(horizonSine, FrameTime::s_curTimeMs);
++    if (!(haze.haze[3] > 0.0f)) {
++        Status(hazeStatus, "horizon haze", "inactive");
++        return false;
 +    }
++    NorthlightVulkan::AcquireRegionalFog(*device, map);
++    const auto* field = NorthlightVulkan::LocalFogField(map);
++    const float eye[] = {day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z};
++    const float horizonSine = field && frameCelestialResolved
++        ? NorthlightApparentHorizon::sine(eye, frameCelestial.sun.direction, constants[0][3],
++            [&](float x, float y, float& height) {
++                const auto surface = NorthlightSpellFog::fieldAt(*field, x, y);
++                height = surface.ground;
++                return surface.coverage > 0.5f;
++            })
++        : 0.0f;
++    constants[64][3] = apparentHorizon.update(horizonSine, FrameTime::s_curTimeMs);
 +    std::memcpy(constants[34], haze.haze, sizeof(haze.haze));
 +    std::memcpy(&constants[35][1], haze.lift, sizeof(haze.lift));
 +    std::memcpy(&constants[57][1], haze.shape, sizeof(haze.shape));
@@ -18597,6 +18865,7 @@ index 0000000..55f0216
 +        }
 +    }
 +    Status(hazeStatus, "horizon haze", applied ? "active" : "pass failed");
++    return copied;
 +}
 +}
 +
@@ -18805,6 +19074,9 @@ index 0000000..55f0216
 +        importedDraw = DrawAtmosphereVolume(*volumeDevice, map, true, depthReady);
 +        depthReady |= importedDraw.depthReady;
 +    }
++    // The distant haze is behind the regional medium, fog clouds and lamp scattering.
++    if (!importedDraw.drawn) depthReady |= DrawHorizonHaze(map, submerged, depthReady);
++    else Status(hazeStatus, "horizon haze", "imported atmosphere active");
 +    if (OptionCVars::Bool(regionalFog, false) && outdoorFog && !importedDraw.drawn) {
 +        if (auto* device = Prepare()) depthReady = DrawRegionalFog(*device, map, depthReady) || depthReady;
 +    } else {
@@ -18813,8 +19085,6 @@ index 0000000..55f0216
 +    }
 +    if (volumeDevice && !imported) depthReady |= DrawAtmosphereVolume(*volumeDevice, map, false, depthReady).depthReady;
 +    if (!atmosphereRequested) Status(atmosphereStatus, "atmosphere", "inactive");
-+    if (!importedDraw.drawn) DrawHorizonHaze(map, submerged, depthReady);
-+    else Status(hazeStatus, "horizon haze", "imported atmosphere active");
 +    const bool localGlow = outdoorFog && localRequested && lightingDevice &&
 +        DrawLocalFog(*lightingDevice, map, direct, importedDraw.drawn, depthReady);
 +    Status(localFogStatus, "local fog", localGlow ? "lamp glow active" : "inactive");

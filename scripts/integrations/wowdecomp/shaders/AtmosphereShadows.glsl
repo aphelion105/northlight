@@ -6,25 +6,31 @@ float atmosphereShadow(sampler2D map, vec3 p, float bias, bool reversed) {
     return mix(lit, 1.0, smoothstep(0.82, 0.98, border));
 }
 
+float atmosphereStaticVisibility(vec3 relative) {
+    vec3 nearLocal = relative + regs.c[23].xyz;
+    vec3 nearProjected = shadowProject(vec4(nearLocal, 1.0), 20);
+    float nearWeight = cascadeCoverage(nearLocal, nearProjected, regs.c[38].xy, true);
+    float terrain = 1.0;
+    if (nearWeight < 1.0 && regs.c[39].x > 0.5) {
+        vec3 farLocal = relative + regs.c[37].xyz;
+        vec3 farProjected = shadowProject(vec4(farLocal, 1.0), 34);
+        float farWeight = cascadeCoverage(farLocal, farProjected, regs.c[38].zw, false);
+        if (farWeight > 0.0)
+            terrain = mix(1.0, atmosphereShadow(farSun, farProjected, regs.c[37].w, true), farWeight);
+    }
+    if (nearWeight > 0.0)
+        terrain = mix(terrain, atmosphereShadow(staticSun, nearProjected, 0.10 * length(regs.c[22].xyz), true), nearWeight);
+    return terrain;
+}
+
+#ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
 float sunVisibility(vec3 relative, vec3 viewPoint) {
     float lit = 1.0;
     vec4 sources = regs.c[28];
     if (sources.x > 0.5)
         lit = atmosphereShadow(engineSun, shadowProject(vec4(viewPoint, 1.0), 13), 0.05 * length(regs.c[15].xyz), false);
     if (sources.y > 0.5) {
-        vec3 nearLocal = relative + regs.c[23].xyz;
-        vec3 nearProjected = shadowProject(vec4(nearLocal, 1.0), 20);
-        float nearWeight = cascadeCoverage(nearLocal, nearProjected, regs.c[38].xy, true);
-        float terrain = 1.0;
-        if (nearWeight < 1.0 && regs.c[39].x > 0.5) {
-            vec3 farLocal = relative + regs.c[37].xyz;
-            vec3 farProjected = shadowProject(vec4(farLocal, 1.0), 34);
-            float farWeight = cascadeCoverage(farLocal, farProjected, regs.c[38].zw, false);
-            if (farWeight > 0.0)
-                terrain = mix(1.0, atmosphereShadow(farSun, farProjected, regs.c[37].w, true), farWeight);
-        }
-        if (nearWeight > 0.0)
-            terrain = mix(terrain, atmosphereShadow(staticSun, nearProjected, 0.10 * length(regs.c[22].xyz), true), nearWeight);
+        float terrain = atmosphereStaticVisibility(relative);
         vec3 regionalProjected;
         float regionalWeight = regionalCascadeCoverage(relative, vec3(0.0), regionalProjected);
         if (regionalWeight > 0.0)
@@ -67,3 +73,4 @@ float alternateVisibility(vec3 relative) {
                                        0.12 / 4000.0, false));
     return mix(lit, 1.0, regs.c[28].w);
 }
+#endif

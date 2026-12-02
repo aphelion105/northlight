@@ -1,4 +1,12 @@
 #version 450
+#ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
+#extension GL_GOOGLE_include_directive : require
+const int lampPositionRow = 128;
+const int lampColourRow = 192;
+#else
+const int lampPositionRow = 8;
+const int lampColourRow = 12;
+#endif
 layout(set = 0, binding = 1) uniform sampler2D depth;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 fog;
@@ -19,7 +27,7 @@ void main() {
     float surface = viewDepth(at) * length(view);
     vec3 scatter = vec3(0.0);
     for (int i = 0; i < int(regs.c[7].x); ++i) {
-        vec4 lamp = regs.c[8 + i];
+        vec4 lamp = regs.c[lampPositionRow + i];
         vec3 oc = regs.c[6].xyz - lamp.xyz;
         float b = dot(oc, ray);
         float h2 = max(dot(oc, oc) - b * b, 0.0);
@@ -34,7 +42,7 @@ void main() {
         float integral = max((atanFast((last + b) * invH) - atanFast((first + b) * invH)) * invH -
                              (last - first) * boundary, 0.0);
         float fade = smoothstep(3.5, 15.5, clamp(-b, first, last));
-        scatter += regs.c[12 + i].rgb * (integral * fade);
+        scatter += regs.c[lampColourRow + i].rgb * (integral * fade);
     }
     fog = vec4(scatter, 0.0);
 }

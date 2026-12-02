@@ -1,4 +1,9 @@
 #version 450
+#ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
+#extension GL_GOOGLE_include_directive : require
+layout(set = 0, binding = 3) uniform sampler2D waterMask;
+layout(set = 0, binding = 5) uniform sampler2D effectMask;
+#endif
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D depth;
 layout(set = 0, binding = 4) uniform sampler2D fog;
@@ -17,6 +22,9 @@ vec3 encodeSrgb(vec3 linear) {
 
 void main() {
     vec2 uv = gl_FragCoord.xy * regs.c[0].xy;
+#ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
+    if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
+#endif
     float z = viewDepth(uv);
     ivec2 size = textureSize(fog, 0);
     vec2 pixel = uv * vec2(size) - 0.5;

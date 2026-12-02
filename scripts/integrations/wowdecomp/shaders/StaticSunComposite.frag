@@ -1,4 +1,9 @@
 #version 450
+#ifdef NORTHLIGHT_VKLAYER_MASKS
+#extension GL_GOOGLE_include_directive : require
+layout(set = 0, binding = 2) uniform sampler2D waterMask;
+layout(set = 0, binding = 3) uniform sampler2D effectMask;
+#endif
 layout(location = 0) in vec2 uv;
 #ifdef AUTHORED_RECEIVERS
 layout(set = 0, binding = 2) uniform usampler2D receiverStencil;
@@ -265,6 +270,10 @@ bool readShadowVisibility(float z, vec3 encoded, out vec4 resolved) {
 #endif
 
 void main() {
+#ifdef NORTHLIGHT_VKLAYER_MASKS
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    if (texelFetch(waterMask, pixel, 0).r > 0.0 || any(greaterThan(texelFetch(effectMask, pixel, 0), vec4(0.0)))) discard;
+#endif
 #if defined(RESOLVE_VISIBILITY)
     ivec2 cell = ivec2(gl_FragCoord.xy);
     vec2 at = (vec2(2 * cell + 1) + 0.5) * regs.c[0].xy;

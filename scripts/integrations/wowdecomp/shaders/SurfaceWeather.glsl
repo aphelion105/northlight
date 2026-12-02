@@ -1,3 +1,16 @@
+float surfaceWeatherPositiveLobe(vec3 eye, vec3 normal, vec3 detail, vec3 light, float z, float farZ,
+                                 bool terrain, float wet, float ice, float snow) {
+    float side = dot(eye.xy, vec2(-light.y, light.x));
+    float power = terrain ? 24.0 - 8.0 * ice - 12.0 * snow : 40.0 + 60.0 * wet;
+    vec3 halfway = light + eye;
+    halfway *= inversesqrt(max(dot(halfway, halfway), 1e-8));
+    float finish = terrain ? (0.75 - 0.32 * snow) * mix(1.0, exp2(-22.0 * side * side), ice) : 0.48 + 0.24 * wet;
+    float front = clamp(4.0 * min(dot(normal, light), dot(normal, eye)), 0.0, 1.0);
+    float fade = clamp((farZ - z) / max(0.25 * farZ, 1.0), 0.0, 1.0);
+    return pow(clamp(dot(detail, halfway), 0.00001, 1.0), power) * front * fade * finish;
+}
+
+#ifndef NORTHLIGHT_SURFACE_WEATHER_LOBE_ONLY
 vec3 surfaceWeatherPosition(vec2 at, float z) {
     vec2 xy = (at * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) / regs.c[1].xy;
     return z * (xy.x * regs.c[3].xyz + xy.y * regs.c[4].xyz + regs.c[5].xyz);
@@ -35,13 +48,7 @@ vec3 surfaceWeather(vec2 at, float z, uint receiver, float shadow) {
     float lobe;
     if (gain > 0.0) {
         float wet = regs.c[75].x, ice = regs.c[75].y, snow = regs.c[75].z;
-        float power = terrain ? 24.0 - 8.0 * ice - 12.0 * snow : 40.0 + 60.0 * wet;
-        vec3 halfway = light + eye;
-        halfway *= inversesqrt(max(dot(halfway, halfway), 1e-8));
-        float finish = terrain ? (0.75 - 0.32 * snow) * mix(1.0, exp2(-22.0 * side * side), ice) : 0.48 + 0.24 * wet;
-        float front = clamp(4.0 * min(dot(normal, light), dot(normal, eye)), 0.0, 1.0);
-        float fade = clamp((regs.c[72].w - z) / max(0.25 * regs.c[72].w, 1.0), 0.0, 1.0);
-        lobe = pow(clamp(dot(detail, halfway), 0.00001, 1.0), power) * front * fade * finish;
+        lobe = surfaceWeatherPositiveLobe(eye, normal, detail, light, z, regs.c[72].w, terrain, wet, ice, snow);
     } else {
         float height = eye.z - light.z - dot(normal.xy, light.xy);
         float direction = exp2(-180.0 * side * side - 5.0 * height * height) * clamp(-4.0 * dot(eye.xy, light.xy), 0.0, 1.0);
@@ -61,3 +68,4 @@ vec3 surfaceWeather(vec2 at, float z, uint receiver, float shadow) {
     float trans = legacyFogTransmission(z, regs.c[23].xy, regs.c[24].w);
     return regs.c[73].rgb * (lobe * abs(gain) * trans * (1.0 - shadow * regs.c[74].w));
 }
+#endif

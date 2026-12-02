@@ -1,6 +1,7 @@
 {
-  "source_sha256": "9bc28c640440a14146c4002de83907e1957a74ad51496454dac935b830e3d65f",
+  "source_sha256": "1c15ecb62ca3d0b4caba385781178c7d3ec012720a9bebf7a7279b5573548f12",
   "target": "ps_3_0",
+  "rain_lens_sha256": "5e57ac85a0a15f2d4f2cea13a90c75c1a06eceb3acc04bc3bf12185c8181591c",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -33,10 +34,10 @@
       }
     },
     "SnowQuality": {
-      "bytes": 7612,
-      "sha256": "fdae14fb2cfc5ba8dd67c43e6ae433e547b459621c3bc9baaa4df01e19053934",
-      "static_instruction_slots": 461,
-      "temporary_registers": 7,
+      "bytes": 7596,
+      "sha256": "4ca52bde739506366aa2b2e1f5a47ed2399631173bb24ddc6e2c295c34c4688e",
+      "static_instruction_slots": 460,
+      "temporary_registers": 8,
       "samplers": [
         2,
         3,
@@ -45,7 +46,7 @@
       "instructions": {
         "texld": 4,
         "add": 138,
-        "mul": 171,
+        "mul": 170,
         "rcp": 9,
         "cmp": 19,
         "mov": 16,
@@ -90,7 +91,7 @@
     },
     "SnowPerformance": {
       "bytes": 5592,
-      "sha256": "82e25a9ead79401f990b23451a6fffc13f26c8fcf445a82b5888d104aca10792",
+      "sha256": "b190146de366ffc733f502a87b3723e0de57b798b54744c67eb91c421d578328",
       "static_instruction_slots": 321,
       "temporary_registers": 6,
       "samplers": [
@@ -161,9 +162,9 @@
       }
     },
     "WeatherLensParticle": {
-      "bytes": 3972,
-      "sha256": "a87788e26d832ce915ff2803092a429f202def61a188da6d7f46eab62d0762fc",
-      "static_instruction_slots": 227,
+      "bytes": 5136,
+      "sha256": "41cf8c219654494ecb1f02ef7191092d07a5b929370c5650c513b60add122b9c",
+      "static_instruction_slots": 320,
       "temporary_registers": 6,
       "samplers": [
         0,
@@ -171,20 +172,25 @@
         4
       ],
       "instructions": {
-        "rcp": 12,
-        "add": 56,
+        "dsy": 1,
+        "mov": 15,
+        "if": 3,
+        "rcp": 14,
+        "mul": 109,
+        "log": 2,
+        "add": 79,
         "cmp": 7,
-        "mul": 93,
-        "frc": 7,
+        "texldl": 6,
+        "dp2add": 12,
+        "rsq": 4,
+        "else": 3,
+        "frc": 10,
         "sincos": 2,
-        "dp2add": 7,
-        "mov": 8,
-        "rsq": 2,
-        "max": 2,
-        "texld": 4,
-        "dp3": 1,
-        "min": 3,
-        "lrp": 1
+        "max": 4,
+        "min": 4,
+        "endif": 3,
+        "lrp": 1,
+        "dp3": 1
       }
     },
     "FrostVignette": {

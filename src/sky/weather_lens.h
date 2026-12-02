@@ -15,10 +15,16 @@ struct Drop {
     float visualX=0,visualY=0,visualRadius=0,visualSnow=0,shape=0,shapeTarget=0;
     float mass()const{return water+snow;}
     float radius()const{return std::sqrt(std::max(mass(),0.f));}
-    float tailForSpeed(float speed)const{return water/std::max(mass(),1e-12f)*std::min(.30f,std::max(runLength,speed*(.22f+.24f*joins)));}
+    float tailForSpeed(float speed)const{return water/std::max(mass(),1e-12f)*std::min(.54f,std::max(runLength,speed*(.06f+.24f*joins)));}
     float tail()const{return tailForSpeed(std::sqrt(vx*vx+vy*vy));}
     float angle()const{return std::atan2(vx,vy);}
-    float bend(float tailLength)const{return std::sin(seed*19.f)*tailLength*.12f;}
+    float bend(float tailLength)const{return std::sin(seed*19.f)*std::min(.026f,tailLength*.24f);}
+    // Same lens-fixed channel as rain_lens.hlsli, used by motion and collection.
+    float channel(float along)const{
+        const float phase=along*(3.5f+3.f*seed)+seed*11.f;
+        const float wave=std::abs((phase-std::floor(phase))*2.f-1.f);
+        return wave*wave*(3.f-2.f*wave);
+    }
     void primeVisual(){if(visualRadius>0)return;visualX=x;visualY=y;visualRadius=radius();visualSnow=snow/std::max(mass(),1e-12f);shape=shapeTarget=seed*16;}
 };
 struct Vertex {float x,y,z,w,u,v,dx,dy,radius,tail,bend,snow,opacity,seed,shape,angle;};
@@ -34,13 +40,17 @@ struct State {
     float aspect=1,spawnDebt=0,size=1,frost=0;
     bool primed=false;
     float noise(){random^=random<<13;random^=random>>17;random^=random<<5;return float(random>>8)*(1.f/16777216);}
-    void spawn(bool snowing){
+    void spawn(bool snowing,bool wetStart=false,const NorthlightWeatherMotion::Flow& forces={}){
         if(count==Capacity)return;
         auto& p=drops[count++];p={};p.x=noise()*aspect;p.y=noise();p.seed=noise();
         p.previousX=p.x;p.previousY=p.y;
-        const float radius=(snowing?.0038f+.005f*noise():.0028f+.0037f*noise())*size;
+        const float q=noise(),q3=q*q*q;
+        const float radius=(snowing?.0038f+.005f*q:.0031f+.0025f*q*q+.013f*q3*q3*q*q)*size;
         (snowing?p.snow:p.water)=radius*radius;p.vx=(noise()-.5f)*.006f;
         p.life=snowing?12+14*noise():5+7*noise();p.age=.3f+noise()*p.life*.35f;
+        if(wetStart&&!snowing&&radius>.0125f*size){
+            p.runLength=.16f+.38f*noise();p.vx=.13f*forces.x;p.vy=.13f*forces.y;
+        }
         p.primeVisual();
     }
     void merge(bool rivulets=true){
@@ -60,8 +70,10 @@ struct State {
             const float cross=dx*axisY[head]-dy*axisX[head];
             if(std::abs(cross)>radii[head]+radii[bead]+std::abs(bends[head]))return false;
             const float t=std::clamp(up/tails[head],0.f,1.f);
-            const float width=radii[head]*(.40f-.25f*t);
-            return std::abs(cross-bends[head]*t*t)<width+radii[bead];
+            const float start=a.x*axisX[head]+a.y*axisY[head];
+            const float wave=a.channel(start-std::min(up,tails[head]));
+            const float width=radii[head]*(.47f+.29f*wave)*(1.f-.50f*t);
+            return std::abs(cross-bends[head]*(wave-a.channel(start)))<width+radii[bead];
         };
         for(unsigned i=0;i<count;++i)for(unsigned j=i+1;j<count;){
             auto& a=drops[i];const auto& b=drops[j];const float dx=a.previousX-b.previousX,dy=a.previousY-b.previousY,r=radii[i]+radii[j];
@@ -78,7 +90,7 @@ struct State {
             if(!(total>0)){++j;continue;}
             // A running head collects beads along its wet path without jumping backwards.
             if(headHit){a.x=(a.x*ma+b.x*mb)/total;a.y=(a.y*ma+b.y*mb)/total;}
-            else if(trailB){a.x=b.x;a.y=b.y;}
+            else if(trailB){a.x=b.x;a.y=b.y;if(a.snow+b.snow==0){a.seed=b.seed;a.visualX=b.visualX;a.visualY=b.visualY;}}
             if(b.snow>0&&fadeCount<MergeCapacity)mergeFades[fadeCount++]={b,0,a.x,a.y};
             if(a.snow+b.snow>0)a.shapeTarget+=.5f+.7f*mb/total;
             a.previousX=a.x;a.previousY=a.y;
@@ -109,7 +121,7 @@ struct State {
         clock.advance(seconds,intensity);
         const float motion=float(clock.elapsed-before);
         const float dt=started?float(std::clamp(seconds-oldTime,0.,.1)):0;
-        if(!primed){for(unsigned i=0,n=35+unsigned(80*intensity);i<n;++i)spawn(snowing);primed=true;}
+        if(!primed){for(unsigned i=0,n=35+unsigned(80*intensity);i<n;++i)spawn(snowing,rivulets,forces);primed=true;}
         // Melting transfers mass, so the same flake becomes a wet bead and runs.
         const float thaw=1-std::exp(-dt*(.015f+heat*3.f));
         const float relax=1-std::exp(-dt*5),visualEase=1-std::exp(-dt*9),speedGain=dt>0?motion/dt:0;
@@ -117,7 +129,9 @@ struct State {
         for(unsigned i=0;i<count;){
             auto& p=drops[i];p.primeVisual();p.age+=dt;const float melted=p.snow*thaw;p.snow-=melted;p.water+=melted;
             const float fraction=p.snow/std::max(p.mass(),1e-12f),radius=p.radius();
-            const float waterSpeed=.026f+std::min(.17f,radius*9.f);
+            // Surface tension holds the small beads. A larger mass depins and drains.
+            const float mobile=std::clamp((radius/size-.0042f)*235.f+.17f*p.joins,0.f,1.f);
+            const float waterSpeed=.002f+mobile*(.07f+std::min(.15f,radius/size*8.f));
             const float drift=.025f*fraction+waterSpeed*(1-fraction);
             const float gust=1+.22f*std::sin(float(before+motion*.5f)*.47f+p.seed*2);
             const float target=drift*forces.y*gust;
@@ -126,13 +140,22 @@ struct State {
             p.previousX=p.x;p.previousY=p.y;
             p.x+=(targetX*dt+(p.vx-targetX)*relax*.2f)*speedGain;p.vx+=(targetX-p.vx)*relax;
             p.y+=(target*dt+(p.vy-target)*relax*.2f)*speedGain;p.vy+=(target-p.vy)*relax;
+            if(rivulets&&mobile>.5f&&p.water>p.snow){
+                const float dx=p.x-p.previousX,dy=p.y-p.previousY,distance=std::hypot(dx,dy);
+                if(distance>0){
+                    const float ux=dx/distance,uy=dy/distance,along=p.previousX*ux+p.previousY*uy;
+                    p.runLength=std::min(.54f,p.runLength+distance);
+                    const float cross=p.bend(p.runLength)*(p.channel(along+distance)-p.channel(along));
+                    p.x+=uy*cross;p.y-=ux*cross;
+                }
+            }
+            if(!rivulets)p.runLength=0;
             p.visualX+=p.x-p.previousX;p.visualY+=p.y-p.previousY;
             p.visualX+=(p.x-p.visualX)*visualEase;p.visualY+=(p.y-p.visualY)*visualEase;
             p.visualRadius+=(radius-p.visualRadius)*visualEase;p.visualSnow+=(fraction-p.visualSnow)*visualEase;
             p.shapeTarget+=motion*.07f*(.65f+p.seed);p.shape+=(p.shapeTarget-p.shape)*visualEase;
-            if(rivulets&&p.joins>0)p.runLength=std::min(.30f,p.runLength+std::hypot(p.x-p.previousX,p.y-p.previousY));
             const float tail=rivulets?p.tail():0;
-            if(p.y-radius-tail>1||p.x+radius<0||p.x-radius>aspect||p.age>=p.life){drops[i]=drops[--count];continue;}++i;
+            if(p.y-radius-tail>1||p.y+radius+tail<0||p.x+radius+tail<0||p.x-radius-tail>aspect||p.age>=p.life){drops[i]=drops[--count];continue;}++i;
         }
         spawnDebt+=dt*(snowing?22:85)*intensity*(.45f+.55f*std::clamp(-forces.z,0.f,1.f));
         for(unsigned n=0;n<12&&spawnDebt>=1;++n){spawn(snowing);spawnDebt-=1;}
@@ -156,14 +179,16 @@ struct State {
         visibleParticles([&](const Drop& p,float x,float y,float r,float fraction,float opacity){
             r=std::clamp(r,.001f,.05f);
             const float tail=rivulets?p.tail():0;
-            const float bend=p.bend(tail),angle=p.angle(),tx=-std::sin(angle)*tail,ty=-std::cos(angle)*tail;
-            const float extent=r*(fraction>.01f?3.8f:1.15f)+std::abs(bend);
-            const float left=x+std::min(0.f,tx)-extent,right=x+std::max(0.f,tx)+extent,top=y+std::min(0.f,ty)-extent,bottom=y+std::max(0.f,ty)+extent;
-            const float screenX[2]={left*height-.5f,right*height-.5f},screenY[2]={top*height-.5f,bottom*height-.5f};
-            const float texU[2]={left/aspect,right/aspect},ys[2]={top,bottom};
-            const float deltaX[2]={left-x,right-x},deltaY[2]={top-y,bottom-y};
+            const float bend=p.bend(tail),angle=p.angle(),ux=std::sin(angle),uy=std::cos(angle);
+            const float extent=r*(fraction>.01f?3.8f:1.15f);
+            const float width=extent+std::abs(bend);
             const unsigned corners[6][2]={{0,0},{1,0},{0,1},{0,1},{1,0},{1,1}};
-            for(const auto& c:corners)output[used++]={screenX[c[0]],screenY[c[1]],0,1,texU[c[0]],ys[c[1]],deltaX[c[0]],deltaY[c[1]],r,tail,bend,fraction,opacity,p.seed,p.shape,angle};
+            for(const auto& c:corners){
+                const float across=c[0]?width:-width,along=c[1]?extent:-tail-extent;
+                const float dx=across*uy+along*ux,dy=along*uy-across*ux;
+                output[used++]={(x+dx)*height-.5f,(y+dy)*height-.5f,0,1,(x+dx)/aspect,y+dy,
+                                dx,dy,r,tail,bend,fraction,opacity,p.seed,p.shape,angle};
+            }
         });
         return used;
     }

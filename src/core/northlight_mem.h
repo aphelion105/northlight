@@ -9,6 +9,16 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(_MSC_VER) && !defined(__clang__)
+namespace NorthlightMem {
+inline int compare(const void *a,const void *b,std::size_t size) { return std::memcmp(a,b,size); }
+inline int byteCompare(const void *left,const void *right,std::size_t size) {
+    const auto *a=static_cast<const unsigned char *>(left),*b=static_cast<const unsigned char *>(right);
+    for (std::size_t i=0;i<size;++i) if (a[i]!=b[i]) return int(a[i])-int(b[i]);
+    return 0;
+}
+}
+#else
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -101,3 +111,4 @@ NORTHLIGHT_MEM_INLINE int compare(const void* pa,const void* pb,std::size_t n){
 #endif
 }
 }
+#endif

@@ -26,6 +26,7 @@ layout(set = 0, binding = 2) uniform usampler2D receiverStencil;
 const float spacing = 8.0;
 const float coarseSpacing = 4.0 * spacing;
 const int tileSide = 9;
+#include "ProbeIrradianceBasis.glsl"
 
 vec4 probeTexel(sampler2D atlas, ivec3 cell, int side, int plane) {
     return texelFetch(atlas, ivec2(cell.x + cell.z * side, cell.y + plane * side), 0);
@@ -69,7 +70,7 @@ vec4 irradiance(sampler2D atlas, sampler2D planes, vec3 origin, float step, vec3
     if (any(lessThanEqual(grid, vec3(-1.0))) || any(greaterThanEqual(grid, vec3(dimensions)))) return vec4(0.0);
     ivec3 base = ivec3(floor(grid));
     vec3 fraction = fract(grid);
-    vec4 basis = vec4(0.28209479 * 3.14159265, (0.48860251 * 2.0943951) * normal);
+    vec4 basis = probeIrradianceBasis(normal);
     vec3 light = vec3(0.0);
     float sum = 0.0;
     float coverage = 0.0;

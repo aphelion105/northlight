@@ -1,4 +1,9 @@
 #version 450
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#extension GL_GOOGLE_include_directive : require
+layout(set = 0, binding = 3) uniform sampler2D waterMask;
+layout(set = 0, binding = 5) uniform sampler2D effectMask;
+#endif
 layout(location = 0) in vec2 uv;
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D depth;
@@ -50,6 +55,9 @@ void main() {
 }
 #else
 void main() {
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
+#endif
     float z = viewDepth(uv, false);
     if (z < 0.0) discard;
     ivec2 size = textureSize(volume, 0);

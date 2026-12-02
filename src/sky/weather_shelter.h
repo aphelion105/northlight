@@ -6,6 +6,13 @@
 #include "world_gi.h"
 
 namespace NorthlightWeatherShelter {
+inline bool openSky(const NorthlightGI::BVH& geometry,NorthlightGI::Vec3 eye){
+    using NorthlightGI::Vec3;
+    for(auto offset:{Vec3(0,0,0),Vec3(.6f,0,0),Vec3(-.6f,0,0),Vec3(0,.6f,0),Vec3(0,-.6f,0)})
+        if(geometry.occluded(eye+offset,Vec3(0,0,1),80.f,.1f))return false;
+    return true;
+}
+
 // Camera lens exposure only; WoW owns scene precipitation and shelter.
 // Moving cameras refresh before leaving the cached
 // region; the last answer bridges the short asynchronous query, not a teleport.
@@ -15,7 +22,7 @@ class Worker {
     Request request,result;
     void work(){for(;;){Request r;{std::unique_lock<std::mutex> lock(mutex);wake.wait(lock,[&]{return stopping||pending;});if(stopping)return;
         r=request;request.bvh.reset();pending=false;}
-        bool open=true;try{for(auto offset:{NorthlightGI::Vec3(0,0,0),NorthlightGI::Vec3(.6f,0,0),NorthlightGI::Vec3(-.6f,0,0),NorthlightGI::Vec3(0,.6f,0),NorthlightGI::Vec3(0,-.6f,0)})if(r.bvh->occluded(r.eye+offset,NorthlightGI::Vec3(0,0,1),80.f,.1f)){open=false;break;}}
+        bool open=false;try{open=openSky(*r.bvh,r.eye);}
         catch(...){open=false;}
         r.bvh.reset();{std::lock_guard<std::mutex> lock(mutex);result=std::move(r);outdoors=open;known=true;}}}
 public:

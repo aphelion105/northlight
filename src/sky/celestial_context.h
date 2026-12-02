@@ -1,9 +1,10 @@
 #pragma once
 // Read-only, fixed-build sky data. See celestial-context-proof.md for provenance.
-#ifndef WOWDECOMP_NORTHLIGHT
+#if !defined(WOWDECOMP_NORTHLIGHT) && !defined(NORTHLIGHT_CELESTIAL_NO_NATIVE_READER)
 #include "world_context.h"
 #endif
 #include "celestial_time_warp.h"
+#include "celestial_visibility.h"
 #include "forever_celestial.h"
 #include <algorithm>
 #include <cmath>
@@ -137,23 +138,6 @@ inline bool decode(const Snapshot& s,const float* camera,const float* direct,Con
     out=candidate;return true;
 }
 
-// Light follows what is seen of the disc: its area over the true horizon, each row weighted by the native fade
-// (DNPlanet::ClipGeometry: opaque from 0.4 over the camera's height on the billboard plane 12 away, 1.9 deg, to none
-// at it; the disc shader's saturate(30*ray.z/forward)). A setting body loses its light, shadows and rays evenly as it
-// sinks; a hidden one gives none, and what is left stays the game's own light (authoredFill).
-inline constexpr float NativeFadeSine=.4f/12;
-inline float discVisibility(float elevationSine,float angularRadius){
-    if(!std::isfinite(elevationSine)||!std::isfinite(angularRadius)||!(angularRadius>0))return 0;
-    const float r=std::sin(angularRadius);
-    if(elevationSine-r>=NativeFadeSine)return 1;
-    if(elevationSine+r<=0)return 0;
-    constexpr int Rows=32;float seen=0,area=0;
-    for(int i=0;i<Rows;++i){
-        const float v=-1+(i+.5f)*2/Rows,width=std::sqrt(1-v*v);
-        seen+=width*std::clamp((elevationSine+v*r)/NativeFadeSine,0.f,1.f);area+=width;
-    }
-    return seen/area;
-}
 // Lowest elevation (sine, 6 deg) of a light direction: a grazing light would stretch shadows to infinity. At 2 deg
 // the near shadow map reached so far toward the light that a moving camera pulled 150-260 model replays into it
 // (4-5 ms GPU on DXVK) instead of about 30; 6 deg shadows are a third as long.
@@ -280,7 +264,7 @@ template<class Read> inline bool readSnapshot(Read read,Snapshot& out) {
     if(!read(0xd38b00,a,sizeof a)||!read(0xd38b00,b,sizeof b)||std::memcmp(a,b,sizeof a))return false;
     unpackSnapshot(a,out);return true;
 }
-#if defined(_WIN32) && !defined(WOWDECOMP_NORTHLIGHT)
+#if defined(_WIN32) && !defined(WOWDECOMP_NORTHLIGHT) && !defined(NORTHLIGHT_CELESTIAL_NO_NATIVE_READER)
 inline bool skyboxVerified(){static const bool v=NorthlightWorldContext::supportedClient()&&verifyCode(NorthlightWorldContext::readSelf)&&verifySkyboxCode(NorthlightWorldContext::readSelf);return v;}
 inline bool read(const float* camera,const float* direct,Context& out) {
     static const bool supported=NorthlightWorldContext::supportedClient()&&verifyCode(NorthlightWorldContext::readSelf);
