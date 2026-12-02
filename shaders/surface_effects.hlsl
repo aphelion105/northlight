@@ -46,14 +46,6 @@ float snowFloc(float2 p,float seed) {
     float ice=tex2D(SnowMaterial,snowTile(uv,floor(seed*15.999))).r*snowBorder(uv);
     return ice*ice*1.4;
 }
-float snowMorph(float2 p,float seed,float phase,float pixel) {
-    float2 uv=snowCoordinates(p,seed);float index=floor(phase),blend=smoothstep(0,1,frac(phase));
-    float lod=max(0,log2(32*pixel*max(lerp(.75,1.65,frac(seed*7.3)),lerp(.7,1.25,frac(seed*3.7)))));
-    float a=tex2Dlod(SnowMaterial,float4(snowTile(uv,index),0,lod)).r;
-    float b=tex2Dlod(SnowMaterial,float4(snowTile(uv,index+1),0,lod)).r;
-    float ice=lerp(a,b,blend)*snowBorder(uv);
-    return ice*ice*1.4;
-}
 float4 precipitation(float2 uv,int layers,bool snow) {
     float scene=linearDepth(tex2D(FinalDepth,uv).r);float opacity=0;
     [unroll] for(int layer=0;layer<3;++layer) {
@@ -115,12 +107,14 @@ float4 lensPattern(float2 cell,bool snow) {
 }
 float3 rainScene(float2 uv) {return tex2Dlod(LensScene,float4(uv,0,0)).rgb;}
 #include "rain_lens.hlsli"
+#define LENS_BRANCH [branch]
+#include "snow_lens.hlsli"
 
 float4 RainLens(float2 uv:TEXCOORD0):COLOR0 {
     float2 scale=float2(13*Lens.z,13),grid=uv*scale,cell=floor(grid),local=frac(grid)-.5;
     float4 pattern=lensPattern(cell,false);float life=pattern.w;
     float4 base=tex2D(LensScene,uv);
-    float4 glass=rainGlass(uv,(local-pattern.xy)/13.0,pattern.z/13.0,.16/13.0,0,0,0,Lens.z,abs(ddy(uv.y)));
+    float4 glass=rainGlass(uv,(local-pattern.xy)/13.0,pattern.z/13.0,.16/13.0,0,0,0,Lens.z,abs(ddy(uv.y)),1.0,1.0);
     base.rgb=lerp(base.rgb,glass.rgb,saturate(glass.a*life*Lens.y));
     return base;
 }
@@ -148,14 +142,7 @@ float4 WeatherLensParticle(float2 uv:TEXCOORD0,float2 d:TEXCOORD1,float4 flow:TE
         float alpha=shape*(.25+.55*grain)*state.x*Lens.y;
         return float4(lerp(float3(.19,.14,.08),float3(.58,.46,.29),grain),alpha);
     } else {
-        float4 glass=rainGlass(uv,d,radius,tail,bend,state.y,state.w,Lens.z,pixel);
-        [branch] if(snow>0){
-            float water=glass.a*(1-snow);
-            float frost=snowMorph(d/radius,state.y,state.z,pixel/radius)*snow;
-            float light=.58+.42*saturate(dot(rainScene(uv),float3(.2126,.7152,.0722))*1.4);
-            glass.rgb=lerp(glass.rgb,float3(.88,.92,.96)*light,saturate(frost/max(water+frost,.0001)));
-            glass.a=water+frost*.72;
-        }
+        float4 glass=snowGlass(uv,d,radius,tail,bend,snow,state.y,state.z,state.w,Lens.z,pixel);
         return float4(glass.rgb,saturate(glass.a*state.x*Lens.y));
     }
 }

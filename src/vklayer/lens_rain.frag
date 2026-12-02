@@ -17,7 +17,9 @@ vec3 rainScene(vec2 p) { return textureLod(scene,p,0.0).rgb; }
 #define lerp mix
 #define saturate(x) clamp(x,0.0,1.0)
 #include "rain_lens.hlsli"
+#define LENS_BRANCH
+#include "snow_lens.hlsli"
 void main() {
-    color=rainGlass(uv.xy,delta.xy,flow.x,flow.y,flow.z,shape.y,shape.w,regs.c[10].z,abs(dFdy(delta.y)));
+    color=snowGlass(uv.xy,delta.xy,flow.x,flow.y,flow.z,flow.w,shape.y,shape.z,shape.w,regs.c[10].z,abs(dFdy(delta.y)));
     if (color.a > 0.0) color.a *= shape.x * regs.c[10].y * (1.0 - textureLod(effects,uv.xy,0.0).a);
 }

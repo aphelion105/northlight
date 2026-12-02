@@ -6,7 +6,8 @@ float rainChannel(float phaseWave) {
 }
 
 float4 rainGlass(float2 uv, float2 delta, float radius, float tail, float bend,
-                 float seed, float angle, float aspect, float pixel) {
+                 float seed, float angle, float aspect, float pixel, float headScale, float rimNormal) {
+    float beadRadius = radius * headScale;
     float2 down = float2(sin(angle), cos(angle)), side = float2(down.y, -down.x);
     float along = dot(delta, down), across = dot(delta, side);
     float headAlong = dot(uv * float2(aspect, 1) - delta, down);
@@ -24,9 +25,9 @@ float4 rainGlass(float2 uv, float2 delta, float radius, float tail, float bend,
     float resting = saturate(1.0 - tail / max(2.0 * radius, .00001));
     float stretch = lerp(.10 + .14 * seed, .015 + .055 * seed, resting);
     float2 bead = float2(across * (1.0 + stretch), along * (1.0 - .5 * stretch));
-    float beadEdge = radius - length(bead);
+    float beadEdge = beadRadius - length(bead);
     // Round the neck where the smaller cross section flows into the head.
-    float neck = radius * .32;
+    float neck = max(beadRadius * .32, .00001);
     float head = saturate(.5 + .5 * (beadEdge - strandEdge) / neck);
     float edge = lerp(strandEdge, beadEdge, head) + neck * head * (1.0 - head);
     float coverage = saturate(.5 + edge / max(pixel, .00001));
@@ -36,7 +37,10 @@ float4 rainGlass(float2 uv, float2 delta, float radius, float tail, float bend,
     float slope = bend * frequency * 12.0 * phaseWave * (1.0 - abs(phaseWave));
     float2 wall = float2(1.0, -slope) * rsqrt(1.0 + slope * slope);
     float2 strandNormal = (wall * strand.x + float2(-wall.y, wall.x) * strand.y) / max(width,.00001);
-    float2 section = lerp(strandNormal, bead / radius, head);
+    // The projected normal of a spherical cap grows linearly from its apex.
+    // Lower caps displace the background less and lose the steep reflecting rim.
+    float2 beadNormal = bead * (rimNormal / max(beadRadius,.00001));
+    float2 section = lerp(strandNormal * (.68 + .32 * headScale), beadNormal, head);
     float2 n = side * section.x + down * section.y;
     float steepness = saturate(dot(n,n));
     float nz = sqrt(max(1.0 - steepness, .001));
@@ -44,7 +48,7 @@ float4 rainGlass(float2 uv, float2 delta, float radius, float tail, float bend,
     // Refract the view ray at an air/water interface (index ratio 1 / 1.333).
     // Dividing its lateral component by its depth gives the screen displacement.
     float bendFactor = sqrt(1.0 - .5625 * steepness) - .75 * nz;
-    float distanceToScene = .11 + 1.8 * lerp(width, radius, head);
+    float distanceToScene = .11 + 1.8 * lerp(width, beadRadius, head);
     float2 throughUV = uv - ray * (distanceToScene * bendFactor / (.75 + bendFactor * nz));
     float3 through = rainScene(saturate(throughUV));
     // A steep far wall can return light from elsewhere in the visible frame.

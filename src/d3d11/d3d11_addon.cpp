@@ -356,6 +356,7 @@ void onSwapchain(api::swapchain *chain,bool) {
     s->godrays=setting(L"Godrays",1)!=0;
     if (s->enabled) s->environment=std::make_unique<Environment>(NorthlightFiles::pathUtf8(root/"world-cache"),
         setting(L"LocalLights",1)?std::clamp(setting(L"LocalLightLimit",64),0,128):0,s->worldFog);
+    if (s->environment) s->environment->heatEnabled=s->weather && (s->weather->strength[1]>0 || s->weather->frostStrength>0);
     if (s->environment && s->worldFog) {
         s->environment->authoredFog=bool(s->sky);
         if (appearanceQuality.fogClouds) s->environment->bankDensity=appearanceQuality.fogCloudDensity;
@@ -1303,7 +1304,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         if (frame.worldRendered && frame.camera && frame.hasScene && s->weather && s->probes && !s->settings.debug &&
             s->weather->render(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,
                                s->probes->sceneFor(frame.scene.map),frame.scene.map,
-                               s->environment && s->environment->resident.map==frame.scene.map?&s->environment->resident.lamps:nullptr)) {
+                               s->environment && s->environment->resident.map==frame.scene.map?&s->environment->resident.flames:nullptr)) {
             auto kind=1u<<unsigned(s->weather->tracker.state().kind);
             if (!(s->reportedWeather&kind)) {
                 char msg[96]; std::snprintf(msg,sizeof msg,"Northlight D3D11 weather lens %s",

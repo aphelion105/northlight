@@ -49,7 +49,7 @@ effects; it does not reproduce native client particles, sky, lighting, world fog
 maps. Fog and light adjustment coefficients appear as numerical readouts.
 
 Snow and frost use [original embedded materials](../../shaders/assets/README.md):
-a shared scene/camera 4x4 snow atlas (L8, 512x512) and frost texture (L8, 1024x576),
+a 4x4 atlas for airborne snow (L8, 512x512) and frost texture (L8, 1024x576),
 both with mipmaps. `scripts/generate_weather_art.py` embeds them in
 `src/generated/weather_texture_data.h`; runtime does not load the PNG files.
 A deterministic 128x128 L8 noise texture with mipmaps supplies grain detail and the
@@ -167,7 +167,7 @@ reproject sand positions. Shelter disables the camera effect. The lab does not
 reproduce native particles, storm fog or the client's volumetric engine.
 BF1/Origins provide grain and material references rather than a world-fog model.
 
-Frost accumulates over several seconds and melts with `Fire heat`. Unpause captured
+Frost accumulates over several seconds and melts with `Fire heat`. Lens crystals shed their fine branches first. Small crystals become pinned beads while larger wet clumps release into the same refracting channels used by rain. Unpause captured
 replay to let snow masses and frost accumulate again. `SnowLens=0` hides individual
 camera flakes while retaining independent `SnowFrost`. Up to 32 fading merge
 silhouettes exist only for visual continuity: they add neither physical snow mass nor
@@ -190,7 +190,7 @@ leave the source frame unchanged.
 Current materials were checked on native D3D9; this does not confirm a current DXVK
 run or in-game behavior. UI and visual fixtures are listed in the
 [design document](weather-lab-design.md). The native `tests/lens_effects_gpu.cpp`
-fixture checks frozen sand at different camera orientations, atlas-boundary
+fixture checks frozen sand at different camera orientations, crystal-shape
 continuity and fixed frost landmarks as density changes. Automated comparisons and
 UI captures do not establish manual preview-drag behavior; that remains unconfirmed.
 

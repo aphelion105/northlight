@@ -2,6 +2,7 @@
 #define NORTHLIGHT_SURFACE_HELPERS_ONLY
 #define NORTHLIGHT_TEST_REAL_NAME_MASK
 #include "surface_effects_gpu.cpp"
+#include "weather_lens_heat.h"
 #undef NORTHLIGHT_SURFACE_HELPERS_ONLY
 struct NorthlightWeatherLensTestAccess {static auto& state(NorthlightSurfaceRenderer& renderer){return renderer.lensState;}};
 static std::vector<unsigned char> readPixels(IDirect3DSurface9* stage,unsigned w,unsigned h,unsigned bytes){D3DLOCKED_RECT l{};ok(stage->LockRect(&l,nullptr,D3DLOCK_READONLY));std::vector<unsigned char> out(size_t(w)*h*bytes);for(unsigned y=0;y<h;++y)std::memcpy(out.data()+size_t(y)*w*bytes,static_cast<const char*>(l.pBits)+size_t(y)*l.Pitch,size_t(w)*bytes);ok(stage->UnlockRect());return out;}
@@ -47,7 +48,8 @@ int main(int argc,char** argv){
   lens.reset();background(movedInput);const auto movedBase=read();assert(movedBase!=base);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,1.f,.6f,nullptr);ok(d->EndScene());assert(read()!=movedBase);std::printf("PASS lens on moved scene samples=%u\n",samples);
   if(format==D3DFMT_A8R8G8B8&&samples==0){
    lens.reset();auto& model=NorthlightWeatherLensTestAccess::state(lens);model.primed=true;model.aspect=float(w)/h;model.count=2;
-   for(unsigned i=0;i<2;++i){auto& p=model.drops[i];p.x=p.previousX=model.aspect*.5f+(i?-.008f:.008f);p.y=p.previousY=.5f;p.water=.000144f;p.vy=.18f;p.age=1;p.life=100;}
+   for(unsigned i=0;i<2;++i){auto& p=model.drops[i];p.x=p.previousX=model.aspect*.5f+(i?-.008f:.008f);p.y=p.previousY=.5f;p.water=.000144f;p.vy=.18f;p.age=1;p.life=100;
+    p.runLength=.055f;p.wetRadius=.01f;p.filmWater=.000035f;}
    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,0,1,nullptr,0);ok(d->EndScene());
    assert(model.count==1&&model.merges==1);auto stream=read();writePixels("rivulet.raw",stream);
    unsigned streamPixels=0;for(unsigned y=unsigned(h*.46f);y<unsigned(h*.485f);++y)for(unsigned x=w/2-6;x<w/2+6;++x){const auto offset=(size_t(y)*w+x)*4;streamPixels+=std::memcmp(stream.data()+offset,base.data()+offset,3)!=0;}
@@ -110,6 +112,129 @@ int main(int argc,char** argv){
     std::printf("PASS %s: bright rim follows panel (%u / %u pixels), interior refracts the edge\n",channel?"rivulet":"bead",left,right);
    }
    writePixels("light-left.raw",leftLit);writePixels("light-right.raw",rightLit);
+   // Measure the refracted silhouette across the head as the same drop drains.
+   lens.reset();auto& draining=NorthlightWeatherLensTestAccess::state(lens);
+   draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
+   auto& runner=draining.drops[0];runner.x=runner.previousX=draining.aspect*.5f;
+   runner.y=runner.previousY=.23f;runner.water=.0004f;runner.seed=.21f;runner.age=1;runner.life=100;
+   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    auto* c=&panels.pixels[(size_t(y)*w+x)*4];c[0]=c[1]=64;c[2]=(x<w/4||x>=w*3/4)?255:64;c[3]=255;
+   }
+   auto drainPanel=texture(d,panels);unsigned firstWidth=0;
+   for(unsigned f=0;f<=180;++f){
+    background(drainPanel);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/60.,1,nullptr,0);ok(d->EndScene());
+    if(f!=0&&f!=180)continue;
+    auto pixels=read();int left=int(w),right=-1;unsigned y=unsigned(runner.visualY*h);
+    for(int x=int(runner.visualX*h)-24;x<=int(runner.visualX*h)+24;++x){
+     const auto at=(size_t(y)*w+x)*4;if(pixels[at+2]>pixels[at+1]+15){left=std::min(left,x);right=std::max(right,x);}
+    }
+    assert(right>left);const unsigned width=unsigned(right-left+1);
+    if(!f)firstWidth=width;
+    else {assert(firstWidth>=width+3 && runner.tail()>.1f);
+     std::printf("PASS moving bead width %u -> %u pixels while depositing a refracting trail\n",firstWidth,width);}
+   }
+   drainPanel->Release();
+   // Sample at the same point inside three equal footprints on a vertical
+   // intensity ramp. A flatter cap must sample closer to the clean background.
+   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    auto* c=&panels.pixels[(size_t(y)*w+x)*4];
+    c[0]=c[1]=c[2]=static_cast<unsigned char>(std::clamp(int(y)-int(h/2)+128,0,255));
+   }
+   auto ramp=texture(d,panels);background(ramp);
+   const unsigned probeY=h/2+unsigned(.024f*h*.55f);
+   const size_t probe=(size_t(probeY)*w+w/2)*4;
+   const int cleanLevel=read()[probe];
+   int shifts[3]={};unsigned level=0;
+   for(float fill:{1.f,.72f,.50f}){
+    lens.reset();draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
+    auto& cap=draining.drops[0];cap.x=cap.previousX=draining.aspect*.5f;cap.y=cap.previousY=.5f;
+    cap.water=.024f*.024f;cap.wetRadius=NorthlightWeatherLens::Drop::depositedWidthRatio*.024f/fill;
+    cap.runLength=.08f;cap.age=1;cap.life=100;
+    background(ramp);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,0,1,nullptr,0);ok(d->EndScene());
+    shifts[level++]=cleanLevel-int(read()[probe]);
+   }
+   ramp->Release();
+   std::printf("Cap refraction on a unit ramp: %d, %d, %d levels at equal footprint\n",shifts[0],shifts[1],shifts[2]);
+   assert(shifts[0]>shifts[1] && shifts[1]>shifts[2] && shifts[2]>=0);
+   lens.reset();draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
+   auto& small=draining.drops[0];small.x=small.previousX=draining.aspect*.5f;
+   small.y=small.previousY=.35f;small.water=.007f*.007f;small.seed=.21f;small.age=1;small.life=100;
+   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    auto* c=&panels.pixels[(size_t(y)*w+x)*4];
+    c[0]=unsigned((x*13+y*3)%256);c[1]=unsigned((x*7+y*5)%256);c[2]=unsigned((x*3+y*11)%256);
+   }
+   auto striped=texture(d,panels);background(striped);const auto clean=read();
+   unsigned wetContrast=0,fadingContrast=0;
+   for(unsigned f=0;f<=300;++f){
+    background(striped);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/60.,1,nullptr,0);ok(d->EndScene());
+    if(!draining.count){assert(read()==clean);break;}
+    if(small.dryAge<NorthlightWeatherLens::Drop::settleTime+.08f || (wetContrast && (small.dryAge<1.4f || fadingContrast)))continue;
+    const auto pixels=read();unsigned contrast=0;
+    const int top=int((small.y-small.tail())*h)-6,bottom=int(small.y*h)+6;
+    for(int y=top;y<=bottom;++y)for(int x=int(small.x*h)-12;x<=int(small.x*h)+12;++x){
+     const auto at=(size_t(y)*w+x)*4;
+     for(unsigned k=0;k<3;++k)contrast+=std::abs(int(pixels[at+k])-int(clean[at+k]));
+    }
+    if(!wetContrast){assert(contrast>300);wetContrast=contrast;}
+    else fadingContrast=contrast;
+   }
+   assert(draining.count==0 && fadingContrast>0 && fadingContrast<wetContrast*2/3);
+   std::printf("PASS stationary wet film contrast %u -> %u -> 0 after head exhaustion\n",wetContrast,fadingContrast);
+   // Measure both incoming paths in the actual framebuffer, away from the heads.
+   lens.reset();draining.primed=true;draining.count=2;draining.aspect=float(w)/h;
+   draining.clock.started=true;draining.clock.previous=0;
+   int branchX[2],branchY[2];unsigned initial[2]={},retained[2]={};
+   for(unsigned k=0;k<2;++k){
+    auto& p=draining.drops[k];p.x=p.previousX=draining.aspect*.5f+(k?.011f:-.011f);
+    p.y=p.previousY=.42f;p.vx=k?-.10f:.10f;p.vy=.15f;p.seed=.20f+.15f*k;
+    p.water=.012f*.012f;p.filmWater=.000045f;p.wetRadius=.011f;p.runLength=.085f;p.age=1;p.life=100;p.primeVisual();
+    const float norm=std::hypot(p.vx,p.vy),ux=p.vx/norm,uy=p.vy/norm;
+    const float up=.70f*p.tail(),along=p.x*ux+p.y*uy;
+    const float cross=p.bend(p.tail())*(p.channel(along-up)-p.channel(along));
+    branchX[k]=int((p.x-up*ux+cross*uy)*h);branchY[k]=int((p.y-up*uy-cross*ux)*h);
+   }
+   for(int f=-1;f<=190;++f){
+    if(f==0){draining.merge();assert(draining.count==1 && draining.merges==1);}
+    background(striped);ok(d->BeginScene());
+    lens.lens(target,scratch,scratchSurface,w,h,false,std::max(0,f)/60.,1,nullptr,0);
+    ok(d->EndScene());
+    if(f!=-1&&f!=0&&f!=30&&f!=190)continue;
+    const auto pixels=read();
+    for(unsigned k=0;k<2;++k){
+     unsigned energy=0;
+     for(int y=branchY[k]-4;y<=branchY[k]+4;++y)for(int x=branchX[k]-4;x<=branchX[k]+4;++x){
+      const size_t at=(size_t(y)*w+x)*4;
+      for(unsigned c=0;c<3;++c)energy+=std::abs(int(pixels[at+c])-int(clean[at+c]));
+     }
+     if(f==-1){initial[k]=energy;assert(energy>250);}
+     if(f==0||f==30){assert(energy>initial[k]/8);retained[k]=energy;}
+     if(f==190)assert(energy==0);
+    }
+   }
+   std::printf("PASS both incoming branches still refract after the heads join: %u and %u, then dry to zero\n",retained[0],retained[1]);
+   // In a two-drop pickup, sample a fixed stretch behind the meeting point.
+   // It must still be wet even after the continuing head fills its first segment.
+   lens.reset();draining.primed=true;draining.count=2;draining.aspect=float(w)/h;
+   for(unsigned k=0;k<2;++k){
+    auto& p=draining.drops[k];p.x=p.previousX=(k?1241.f:1242.f)/1080.f;
+    p.y=p.previousY=(k?321.f:283.f)/1080.f;p.seed=k?.74f:.18f;
+    const float r=(k?7.f:11.5f)/1080.f;p.water=r*r;p.age=1;p.life=100;
+   }
+   for(int f=0;f<=280;++f){
+    background(striped);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/120.,1,nullptr,0);
+    ok(d->EndScene());
+    if(f!=280)continue;
+    assert(draining.count==1 && draining.merges==1);
+    const auto pixels=read();unsigned contrast=0;
+    for(int y=int(307.f*h/1080);y<=int(312.f*h/1080);++y)
+     for(int x=int(1236.f*h/1080);x<=int(1249.f*h/1080);++x){
+      const size_t at=(size_t(y)*w+x)*4;
+      for(unsigned c=0;c<3;++c)contrast+=std::abs(int(pixels[at+c])-int(clean[at+c]));
+     }
+    assert(contrast>150);
+    std::printf("PASS fixed trail behind a two-drop pickup still refracts after segment rollover: %u\n",contrast);
+   }
+   striped->Release();
    lens.reset();
    for(unsigned frame=0;frame<=144;++frame){
     background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,frame/60.,1,nullptr);ok(d->EndScene());
@@ -118,10 +243,22 @@ int main(int argc,char** argv){
    lens.reset();auto& frozen=NorthlightWeatherLensTestAccess::state(lens);frozen.primed=true;frozen.aspect=float(w)/h;frozen.count=1;
    auto& flake=frozen.drops[0];flake.x=flake.previousX=frozen.aspect*.5f;flake.y=flake.previousY=.5f;flake.snow=.000324f;flake.age=1;flake.life=100;
    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,true,0,1,nullptr,0,0);ok(d->EndScene());auto cold=read();writePixels("snow-cold.raw",cold);
-   for(unsigned f=1;f<=30;++f){background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,true,float(f)*.1f,1,nullptr,0,1);ok(d->EndScene());}
-   auto melted=read();writePixels("snow-melted.raw",melted);assert(frozen.count==1&&frozen.drops[0].snow<.0000004f&&frozen.drops[0].water>.000323f&&cold!=melted);
+   // Use a classified flame, moving it into reach after one second. Record
+   // the actual shader as the same mass thaws, releases and leaves a wet trace.
+   const float eye[]={0,0,0};std::array<NorthlightLocalLights::Light,1> fires{};
+   fires[0]={{12,0,0},{1,.35f,.08f},0,8,1,3,NorthlightLocalLights::FirePulse};
+   for(unsigned f=0;f<=96;++f){
+    fires[0].position[0]=std::max(.35f,12.f-std::max(0.f,float(f)/24.f-1.f)*16.f);
+    const float heat=NorthlightWeatherLensHeat::sample(fires,eye,nullptr,[](const float*,const float*){return false;});
+    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,true,f/24.,1,nullptr,0,heat);ok(d->EndScene());
+    if(f==22)assert(flake.water==0);
+    if(f==64)assert(flake.water>0&&flake.snow>0);
+    if(std::getenv("NORTHLIGHT_TEST_SNOW_FRAMES"))writePixels(("thaw-"+std::to_string(f)+".raw").c_str(),read());
+   }
+   assert(flake.tail()>.08f);
+   auto melted=read();writePixels("snow-melted.raw",melted);assert(frozen.count==1&&flake.snow<.0000004f&&flake.filmWater>.00001f&&std::abs(flake.mass()-.000324f)<1e-8f&&cold!=melted);
    std::printf("PASS rivulet pixels=%u; fire melts existing snow into a moving water bead, mass conserved\n",streamPixels);
-   // Hold pose fixed across an atlas boundary: texture changes must remain continuous.
+   // Hold the pose fixed as the crystal shape changes during a merge.
    lens.reset();auto& morph=NorthlightWeatherLensTestAccess::state(lens);morph.primed=true;morph.aspect=float(w)/h;morph.count=1;
    auto& particle=morph.drops[0];particle.x=particle.previousX=morph.aspect*.5f;particle.y=particle.previousY=.5f;particle.snow=.002025f;particle.seed=.23f;particle.age=1;particle.life=100;particle.primeVisual();
    std::vector<unsigned char> startShape,beforeBoundary;
@@ -139,7 +276,7 @@ int main(int argc,char** argv){
     for(unsigned i=0;i<state.count;++i){auto& p=state.drops[i];p.x=p.previousX=state.aspect*.5f+(i?.024f:-.024f);p.y=p.previousY=.4f;(effect==0?p.snow:p.water)=.000784f;p.seed=i?.73f:.23f;p.age=1;p.life=100;p.vy=effect==0?.004f:.12f;if(effect==1){p.joins=2;p.runLength=.1f;}}
     for(unsigned f=0;f<=60;++f){background();if(effect==2)state.frost=.12f+.86f*(1-std::abs(float(f)-30)/30);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,effect!=1,effect==2?0:f*.05, effect==2?0:1,nullptr,0,0,1,true,effect==2?1:0);ok(d->EndScene());
      if(f%5==0){const auto path=std::string(effect==0?"snow-merge-":effect==1?"rain-drift-":"frost-density-")+std::to_string(f/5)+".raw";writePixels(path.c_str(),read());}}}
-   std::puts("PASS atlas boundary morph continuity, fixed frost landmarks, merge/drift/density temporal previews");
+   std::puts("PASS crystal morph continuity, fixed frost landmarks, merge/drift/density temporal previews");
    {NorthlightSurfaceFrame view{};view.c[1][0]=1.3f;view.c[1][1]=1.95f;view.c[1][2]=-1;view.c[4][1]=1;view.c[5][2]=1;view.c[6][0]=-1;
     NorthlightQuality::Settings tuning;tuning.weatherCameraMotion=0;std::vector<unsigned char> pinned;
     for(float yaw:{0.f,1.5f,-2.9f}){view.c[4][0]=-std::sin(yaw);view.c[4][1]=std::cos(yaw);view.c[6][0]=-std::cos(yaw);view.c[6][1]=-std::sin(yaw);

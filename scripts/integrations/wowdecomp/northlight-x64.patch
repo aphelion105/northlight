@@ -9946,7 +9946,7 @@ index c2e877f..b7a4458 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..9f69c97 100644
+index e92fb9f..592d2ec 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
 @@ -13,3 +13,155 @@ target_link_libraries(WorldClient
@@ -10017,7 +10017,7 @@ index e92fb9f..9f69c97 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/ao_actor.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
@@ -14062,10 +14062,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..7d27be0
+index 0000000..eb24907
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6323 @@
+@@ -0,0 +1,6320 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
@@ -20204,11 +20204,10 @@ index 0000000..7d27be0
 +    const float aspect = static_cast<float>(state.width) / state.height;
 +    const float size = 0.01f * (sand ? quality.sandLensSize : snow ? quality.snowLensSize : quality.rainLensSize);
 +    const bool rivulets = snow || quality.rainRivulets;
-+    constexpr unsigned slots = NorthlightWeatherLens::Capacity + NorthlightWeatherLens::MergeCapacity;
++    constexpr unsigned slots = NorthlightWeatherLens::VisibleCapacity;
 +    static_assert(slots >= NorthlightWeatherSand::Capacity);
 +    float particles[slots][3][4] = {};
 +    unsigned count = 0;
-+    bool snowParticles = false;
 +    if (sand) {
 +        sandState.advance(now, intensity, aspect, size, flow);
 +        count = sandState.count;
@@ -20235,9 +20234,8 @@ index 0000000..7d27be0
 +            data[1][3] = snowFraction;
 +            data[2][0] = opacity;
 +            data[2][1] = drop.seed;
-+            data[2][2] = drop.shape;
++            data[2][2] = drop.lensShape(snowFraction, radius);
 +            data[2][3] = drop.angle();
-+            snowParticles = snowParticles || snowFraction > 0.0f;
 +        });
 +    }
 +    using namespace NorthlightWeatherArt;
@@ -20246,7 +20244,6 @@ index 0000000..7d27be0
 +        const void* texels = kNoiseTexels;
 +        state.sandArt = device->CreateFilled(kNoiseWidth, kNoiseHeight, 1, GxEffects::Format::R8, &texels);
 +    }
-+    if (snowParticles) EnsureSnowArt(*device);
 +    if (frost > 0.0f && !state.frostArt) {
 +        const void* texels = kFrostTexels;
 +        state.frostArt = device->CreateFilled(kFrostWidth, kFrostHeight, 1, GxEffects::Format::R8, &texels);
@@ -20258,6 +20255,7 @@ index 0000000..7d27be0
 +        return;
 +    }
 +    float constants[12][4] = {};
++    constants[0][1] = 1.f/state.height;
 +    constants[10][0] = sand ? 2.0f : 0.0f;
 +    constants[10][1] = visibility * strength.particles * 0.01f;
 +    constants[10][2] = aspect;
@@ -20276,13 +20274,12 @@ index 0000000..7d27be0
 +        pass.program = Program(*device, ApplySandCoating);
 +        drawn = pass.program && device->Draw(pass);
 +    }
-+    if (count && (!snowParticles || state.snowArt) && (!sand || state.sandArt)) {
++    if (count && (!sand || state.sandArt)) {
 +        if (!state.lensParticles) state.lensParticles = device->CreateTexture(3, slots, GxEffects::Format::RGBA32F, false);
 +        if (state.lensParticles && device->Upload(state.lensParticles, particles)) {
 +            pass.program = Program(*device, ApplyWeatherLens);
 +            pass.vertexProgram = Program(*device, WeatherLensVertices);
 +            pass.triangleVertices = count * 6;
-+            pass.textures[2] = { state.snowArt, nullptr, true };
 +            pass.textures[15].texture = state.lensParticles;
 +            drawn = (pass.program && pass.vertexProgram && device->Draw(pass)) || drawn;
 +        }

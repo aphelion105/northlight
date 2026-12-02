@@ -197,17 +197,21 @@ pixels = [[tuple(data[(y * W + x) * 4:(y * W + x) * 4 + 4]) for x in range(W)] f
 stub_ring = min(map(luma, ring(pixels, 1, 6)))
 print(f'contact AO through the stub: next to the box {stub_ring}')
 assert stub_ring == near_box, 'the stub run differs from the environment run'
-# Only a rain-specific program in an executed world secondary wets the lens.
+# Distinguish solid snow from rain and ignore an unrelated weather program.
 # The uniform white scene isolates grazing-angle rim loss from AO.
 manifest = shaders / 'manifest.txt'
 original = manifest.read_bytes()
 try:
-    for weather in ('snowpoint', 'rain'):
+    for weather in ('snowpoint', 'rain', 'sand'):
         manifest.write_bytes(original + f'record abc pixel ps_3_0 quad.frag.spv\nname {weather}:0\n'.encode('ascii'))
         frame, log = run(3, quads=True, ao_strength=0, masks=0)
         changed = sum(p[:3] != WHITE[:3] for row in frame for p in row)
         assert all(p[3] == 255 for row in frame for p in row)
-        if weather == 'rain':
+        if weather == 'snowpoint':
+            assert changed > 0 and 'snow lens ' in log and 'rain lens ' not in log, (changed,log[-1000:])
+            dry, _ = run(3, quads=True, ao_strength=0, masks=0, snow_lens=0)
+            assert all(p == WHITE for row in dry for p in row)
+        elif weather == 'rain':
             assert 4 < changed < W*H//8 and 'rain lens ' in log, (changed,log[-1000:])
             dry, dry_log = run(3, quads=True, ao_strength=0, masks=0, rain_lens=0)
             assert all(p == WHITE for row in dry for p in row) and 'rain lens ' not in dry_log

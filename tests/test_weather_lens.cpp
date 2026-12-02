@@ -13,7 +13,7 @@ int main(){
     State merged;merged.primed=true;merged.count=2;merged.drops[0]=drop(.5f,.5f);merged.drops[1]=drop(.515f,.5f);
     const double original=mass(merged);merged.merge();assert(merged.count==1&&merged.merges==1);
     assert(std::abs(mass(merged)-original)<1e-10&&merged.drops[0].radius()>.014f);
-    assert(std::abs(merged.drops[0].x-.5075f)<1e-6);
+    assert(merged.drops[0].x==.5f && merged.drops[0].visualX==.5f);
     State trail;trail.primed=true;trail.count=2;trail.drops[0]=drop(.5f,.7f);trail.drops[1]=drop(.5f,.6f);
     trail.drops[0].vy=.2f;trail.drops[0].joins=2;trail.drops[0].runLength=.16f;trail.drops[0].seed=0;
     const double trailMass=mass(trail);trail.merge();assert(trail.count==1&&trail.merges==1);
@@ -25,13 +25,140 @@ int main(){
     independent.advance(0,0,false,0,1,1,false);assert(independent.count==2&&independent.merges==0);
     std::array<Vertex,MaxVertices> isolated{};independent.vertices(isolated.data(),1080,false);for(unsigned i=0;i<12;++i)assert(isolated[i].tail==0);
     independent.advance(1.f/60,0,false,0,1,1,true);assert(independent.count==1&&independent.merges==1);
-    State paused;paused.primed=true;paused.count=3;paused.drops[0]=drop(.4f,.5f);paused.drops[1]=drop(.427f,.5f);paused.drops[2]=drop(.415f,.5f);
+    State paused;paused.primed=true;paused.count=3;paused.drops[0]=drop(.4f,.5f);paused.drops[1]=drop(.423f,.5f);paused.drops[2]=drop(.415f,.5f);
     paused.advance(0,0,false,0,1);assert(paused.count==2);
     paused.advance(0,0,false,0,1);assert(paused.count==2); // A paused frame must not continue a merge cascade.
     paused.advance(1.f/60,0,false,0,1);assert(paused.count==1);
     State swept;swept.count=2;swept.drops[0]=drop(.5f,.4f);swept.drops[0].y=.6f;swept.drops[0].vy=.2f;swept.drops[1]=drop(.5f,.5f);
-    swept.merge();assert(swept.count==1);std::array<Vertex,MaxVertices> vertices{};assert(swept.vertices(vertices.data(),1080)==6);
-    assert(vertices[0].tail>.02f&&vertices[0].snow==0); // A fast collision forms a continuous rivulet.
+    swept.merge();assert(swept.count==1);std::array<Vertex,MaxVertices> vertices{};assert(swept.vertices(vertices.data(),1080)==12);
+    assert(vertices[0].tail==0&&vertices[0].snow==0); // No stroke predating the swept contact.
+    // Opposing wet paths retain their original anchors after the live masses join.
+    State fork;fork.primed=true;fork.count=2;
+    for(unsigned i=0;i<2;++i){
+        auto& p=fork.drops[i];p=drop(.49f+.018f*i,.4f);p.vx=i?-.10f:.10f;p.vy=.15f;
+        p.seed=.20f+.15f*i;if(!i)p.water=.012f*.012f;p.runLength=.055f;p.wetRadius=.008f;p.filmWater=.000035f;
+    }
+    const double forkMass=mass(fork);fork.merge();
+    assert(fork.count==1 && fork.merges==1 && fork.fadeCount==4 && std::abs(mass(fork)-forkMass)<1e-10);
+    const auto& survivor=fork.drops[0];
+    assert(survivor.x==.49f && survivor.visualX==.49f && survivor.vx>.035f && survivor.vy>0);
+    const auto right=fork.mergeFades[1];
+    auto contactHead=[&](){
+        std::array<float,3> head{};
+        fork.visibleParticles([&](const Drop& p,float x,float y,float radius,float phase,float){
+            if(p.tail()==0 && phase==-1 && p.seed==right.seed)head={x,y,radius};
+        });return head;
+    };
+    const auto contact=contactHead();
+    assert(std::abs(contact[0]-.508f)<1e-6f && contact[2]==.01f);
+    unsigned films=0;
+    for(unsigned frame=0;frame<=420;++frame){
+        fork.advance(double(frame)/120,0,false,0,1);
+        if(frame==15){
+            const auto contracting=contactHead();
+            const float t=State::transfer(.125f);
+            assert(std::abs(contracting[0]-(contact[0]+(survivor.visualX-contact[0])*t))<1e-6f);
+            assert(std::abs(contracting[1]-(contact[1]+(survivor.visualY-contact[1])*t))<1e-6f);
+            assert(contracting[2]>0 && contracting[2]<contact[2]);
+        }
+        if(frame==80){
+            fork.visibleParticles([&](const Drop& p,float x,float y,float,float phase,float opacity){
+                if(phase!=-2||p.tail()!=.055f)return;
+                assert(y==.4f && opacity>.6f && (x==.49f||x==right.x));++films;
+            });
+            assert(films==2 && contactHead()[2]==0);
+        }
+    }
+    for(unsigned i=0;i<fork.fadeCount;++i){
+        const auto& f=fork.mergeFades[i];
+        assert(f.kind==State::Part::Film && f.y>.4f); // Only downstream deposits remain.
+    }
+    // The optical footprint remains on the glass at impact and at rollover.
+    // The outlet starts on the host even when it occupies the second slot.
+    for(bool reverse:{false,true}){
+        State pair;pair.primed=true;pair.count=2;
+        auto& runner=pair.drops[reverse?1:0];runner=drop(.5f,.4f);
+        runner.seed=.18f;runner.vy=.12f;runner.runLength=.072f;runner.wetRadius=.008f;runner.filmWater=.000035f;
+        pair.drops[reverse?0:1]=drop(.501f,.415f);pair.drops[reverse?0:1].water=.007f*.007f;
+        const double total=mass(pair);pair.merge();
+        const auto& outlet=pair.drops[0];
+        assert(pair.count==1 && outlet.y==.4f && outlet.x==.5f && outlet.seed==.18f);
+        const auto& film=pair.mergeFades[0];
+        assert(film.kind==State::Part::Film && film.tail==.072f && film.y==.4f && film.vy==.12f);
+        assert(outlet.vy>.09f && outlet.runLength==0);
+        assert(std::abs(mass(pair)-total)<1e-10);
+        bool crossedLimit=false;
+        for(unsigned frame=0;frame<420 && !crossedLimit;++frame){
+            const auto prior=outlet;
+            pair.advance(double(frame)/120,0,false,0,1);
+            if(outlet.runLength>=prior.runLength)continue;
+            for(unsigned k=0;k<pair.fadeCount;++k){
+                const auto& f=pair.mergeFades[k];
+                if(f.kind==State::Part::Film && f.tail==prior.runLength){
+                    assert(f.x==prior.visualX && f.y==prior.visualY && f.vx==prior.vx && f.vy==prior.vy);
+                    crossedLimit=true;
+                }
+            }
+            assert(crossedLimit);
+        }
+        assert(crossedLimit);
+    }
+    // Identical impacts replay identically. Different glass samples bend to
+    // either side of the receiver, including with a horizontal rain vector.
+    for(bool horizontalFlow:{false,true}){
+        auto collide=[&](uint32_t random,bool swap,float incoming,float smallRadius){
+            State s;s.primed=true;s.count=2;s.random=random;
+            auto& main=s.drops[swap?1:0];auto& small=s.drops[swap?0:1];
+            main=drop(.5f,.4f);small=drop(.508f,.4f);
+            main.seed=.18f;small.seed=.42f;main.water=.015f*.015f;small.water=smallRadius*smallRadius;
+            main.vx=horizontalFlow?.15f:0;main.vy=horizontalFlow?0:.15f;
+            small.vx=main.vx+incoming;small.vy=main.vy;
+            const auto before=mass(s);s.merge();
+            assert(s.count==1 && std::abs(mass(s)-before)<1e-10 && s.drops[0].seed==.18f);
+            assert(s.drops[0].x==.5f && s.drops[0].y==.4f);
+            return s.drops[0];
+        };
+        auto left=collide(1,false,0,.01f),right=collide(15872,true,0,.01f);
+        auto replay=collide(1,true,0,.01f),tiny=collide(1,true,0,.001f);
+        assert(left.vx==replay.vx && left.vy==replay.vy);
+        if(horizontalFlow)assert(left.vy>.02f && right.vy<-.02f && left.vx==.15f && std::abs(tiny.vy)<.001f);
+        else{
+            assert(left.vx<-.02f && right.vx>.02f && left.vy==.15f && std::abs(tiny.vx)<.001f);
+            assert(collide(1,true,.10f,.01f).vx>left.vx);
+        }
+    }
+    for(bool swap:{false,true}){
+        State s;s.count=2;
+        auto& big=s.drops[swap?1:0];auto& runner=s.drops[swap?0:1];
+        big=drop(.5f,.5f);big.water=.0004f;big.seed=.6f;
+        runner=drop(.5f,.59f);runner.seed=.1f;runner.vy=.15f;runner.runLength=.11f;
+        s.merge();assert(s.count==2); // Only the light runner's distant film touches the large bead.
+        runner.previousY=runner.y=.519f;s.merge();
+        assert(s.count==1 && s.drops[0].seed==.6f && s.drops[0].y==.5f && s.drops[0].vy>0);
+    }
+    State shortStroke;shortStroke.count=2;
+    shortStroke.drops[0]=drop(.4f,.4f);shortStroke.drops[0].water=.0004f;
+    shortStroke.drops[1]=drop(.416f,.4f);shortStroke.drops[1].runLength=.002f;
+    shortStroke.drops[1].vy=.14f;shortStroke.drops[1].wetRadius=.007f;
+    shortStroke.merge();
+    assert(shortStroke.fadeCount==3 && shortStroke.mergeFades[0].kind==State::Part::Film);
+    assert(shortStroke.mergeFades[0].radius<=.00201f && shortStroke.mergeFades[1].radius==shortStroke.mergeFades[0].radius);
+    // A donor still follows its receiver if an unrelated particle expires and
+    // the packed array moves the receiver into the freed slot.
+    State moving;moving.primed=true;moving.count=3;
+    moving.drops[0]=drop(.1f,.1f);moving.drops[0].life=1.003f;moving.drops[0].water=.000001f;
+    moving.drops[1]=drop(.5f,.4f);moving.drops[1].water=.0004f;
+    moving.drops[2]=drop(.51f,.4f);
+    moving.advance(0,0,false,0,1);assert(moving.count==2 && moving.mergeFades[0].receiver==1);
+    moving.advance(.01,0,false,0,1);assert(moving.count==1 && moving.mergeFades[0].receiver==0);
+    assert(moving.mergeFades[0].targetY==moving.drops[0].visualY);
+    // Saturation defers the contact, preserving both inputs until a complete
+    // set of optical parts can be reserved. Retrying transfers mass only once.
+    State busy;busy.count=2;busy.drops[0]=drop(.4f,.4f);busy.drops[1]=drop(.41f,.4f);
+    busy.fadeCount=MergeCapacity;const double busyMass=mass(busy);busy.merge();
+    assert(busy.count==2 && busy.merges==0 && mass(busy)==busyMass);
+    --busy.fadeCount;busy.merge();busy.merge();
+    assert(busy.count==1 && busy.merges==1 && busy.fadeCount==MergeCapacity && mass(busy)==busyMass);
     State clump;clump.count=2;clump.drops[0]=drop(.5f,.5f,true);clump.drops[1]=drop(.51f,.5f,true);clump.merge();
     assert(clump.count==1&&clump.drops[0].snow>.00019f);clump.vertices(vertices.data(),1080);assert(vertices[0].snow==1&&vertices[0].tail==0);
     assert(clump.fadeCount==1&&clump.vertices(vertices.data(),1080)==12);
@@ -47,8 +174,102 @@ int main(){
     State cold,hot;cold.primed=hot.primed=true;cold.count=hot.count=1;cold.drops[0]=hot.drops[0]=drop(.5f,.2f,true);
     for(unsigned f=0;f<=360;++f){cold.advance(float(f)/120,0,true,0,1);hot.advance(float(f)/120,0,true,1,1);}
     assert(cold.count==1&&hot.count==1&&cold.drops[0].snow>.000095f&&hot.drops[0].snow<.0000001f);
-    assert(std::abs(mass(hot)-.0001)<1e-9&&hot.drops[0].water>.000099f);
+    assert(std::abs(mass(hot)-.0001)<1e-9&&hot.drops[0].filmWater>0&&hot.drops[0].water>0);
     hot.vertices(vertices.data(),1080);assert(vertices[0].snow<.001f&&vertices[0].tail>0);
+    // Put two crystals of different sizes at the same distance from a flame.
+    // The smaller one becomes water first; leaving the fire preserves the remaining core.
+    State thawing;thawing.primed=true;thawing.count=2;
+    thawing.drops[0]=drop(.4f,.18f,true);thawing.drops[1]=drop(.8f,.18f,true);
+    thawing.drops[0].snow=.003f*.003f;thawing.drops[1].snow=.018f*.018f;
+    const auto initialMass=mass(thawing);
+    for(unsigned f=0;f<=30;++f)thawing.advance(f/60.,0,true,1,1);
+    const float core=thawing.drops[1].snow;
+    assert(thawing.drops[0].snow==0 && core>0 && thawing.drops[1].water>0);
+    for(unsigned f=31;f<=60;++f)thawing.advance(f/60.,0,true,0,1);
+    assert(thawing.drops[1].snow==core && std::abs(mass(thawing)-initialMass)<1e-9);
+    for(unsigned f=61;f<=240;++f)thawing.advance(f/60.,0,true,1,1);
+    assert(thawing.drops[0].tail()==0 && thawing.drops[1].snow==0 && thawing.drops[1].tail()>.08f);
+    assert(std::abs(mass(thawing)-initialMass)<1e-9);
+    // A rivulet spends liquid in proportion to travel. Watch the same head in
+    // vertex data, then let it absorb another bead without reclaiming its film.
+    State run;run.primed=true;run.count=1;
+    auto& head=run.drops[0];head=drop(.5f,.15f);head.water=.0004f;
+    State noTrail=run;
+    float lastRadius=head.radius(),lastFilm=0;
+    for(unsigned frame=0;frame<=180;++frame){
+        run.advance(frame/60.,0,false,0,1);
+        noTrail.advance(frame/60.,0,false,0,1,1,false);
+        assert(head.radius()<=lastRadius && head.filmWater>=lastFilm);
+        assert(std::abs(head.mass()-.0004f)<1e-9f);
+        lastRadius=head.radius();lastFilm=head.filmWater;
+    }
+    run.vertices(vertices.data(),1080);
+    assert(head.tail()>.1f && vertices[0].radius<.016f && vertices[0].radius>=head.radius());
+    assert(noTrail.drops[0].y>head.y && noTrail.drops[0].filmWater==0 && noTrail.drops[0].radius()==.02f);
+    run.drops[run.count++]=drop(head.x,head.y);
+    const float carried=head.water;
+    run.merge();
+    assert(run.count==1 && std::abs(head.water-carried-.0001f)<1e-9f && head.filmWater==lastFilm);
+    run.advance(3,0,false,0,1,2);
+    assert(head.filmWater==lastFilm*4);
+    assert(cold.drops[0].filmWater==0 && thawing.drops[0].filmWater==0);
+    // Follow the rendered head through exhaustion at several frame rates.
+    // The rear of its curved trail must stay on the same spot of glass.
+    for(float startY:{.35f,.987f})for(unsigned fps:{30u,60u,120u,240u}){
+        State s;s.primed=true;s.count=1;
+        auto& p=s.drops[0];p=drop(.5f,startY);p.water=.007f*.007f;p.seed=.21f;
+        const float total=p.mass();
+        unsigned frame=0;
+        float oldX=p.x,oldY=p.y;
+        while(p.dryAge<0 && frame<4*fps){
+            oldX=p.visualX;oldY=p.visualY;s.advance(double(frame++)/fps,0,false,0,1);
+        }
+        assert(s.count==1 && p.dryAge==0 && p.water>0 && p.filmWater>0);
+        const float entrySpeed=std::hypot(p.visualX-oldX,p.visualY-oldY)*fps;
+        const float angle=p.angle(),ux=std::sin(angle),uy=std::cos(angle);
+        auto rear=[&](){
+            const float length=p.tail(),along=p.visualX*ux+p.visualY*uy;
+            const float cross=p.bend(length)*(p.channel(along-length)-p.channel(along));
+            return std::array<float,2>{p.visualX-length*ux+cross*uy,p.visualY-length*uy-cross*ux};
+        };
+        const auto anchor=rear();
+        const float initialFilmWidth=p.wetRadius;
+        s.vertices(vertices.data(),1080);
+        float previousRim=vertices[0].shape;
+        assert(previousRim>0 && previousRim<1);
+        float speed=entrySpeed,previousAlpha=1,previousHead=p.visualRadius,lastWater=p.water,filmWidth=p.wetRadius;
+        bool first=true,sawFilm=false;
+        NorthlightWeatherMotion::Flow turn;turn.x=-2;turn.y=-1;turn.turnX=2;
+        for(;frame<7*fps && s.count;++frame){
+            oldX=p.visualX;oldY=p.visualY;const float oldAge=p.dryAge;
+            s.advance(double(frame)/fps,0,false,0,1,1,true,turn);
+            if(!s.count)break;
+            assert(s.vertices(vertices.data(),1080)==6 && p.angle()==angle);
+            const float nextSpeed=std::hypot(p.visualX-oldX,p.visualY-oldY)*fps;
+            if(first){
+                // The preceding frame averages the speed of a still accelerating
+                // drop near the border. Entry uses its instantaneous velocity.
+                assert(entrySpeed>.001f && nextSpeed>entrySpeed*.85f && nextSpeed<entrySpeed*1.15f);
+                first=false;
+            }else assert(nextSpeed<=speed+.00012f);
+            speed=nextSpeed;
+            const auto back=rear();
+            assert(std::hypot(back[0]-anchor[0],back[1]-anchor[1])<2e-6f);
+            assert(std::abs(p.mass()-total)<1e-9f && p.water<=lastWater);lastWater=p.water;
+            const float head=vertices[0].radius*(2+vertices[0].snow);
+            assert(head<=previousHead+1e-8f && p.visualY<1 && p.visualY-startY<.075f);previousHead=head;
+            assert(vertices[0].opacity<=previousAlpha && vertices[0].opacity>0);
+            assert(vertices[0].shape<=previousRim+1e-6f && vertices[0].shape>=0);
+            previousRim=vertices[0].shape;
+            previousAlpha=vertices[0].opacity;
+            if(p.dryAge>=Drop::settleTime){
+                assert(p.water==0 && head==0 && vertices[0].shape==0 && speed<.00012f);
+                assert(vertices[0].radius<=filmWidth);filmWidth=vertices[0].radius;
+                if(oldAge>=Drop::settleTime){assert(p.visualX==oldX && p.visualY==oldY);sawFilm=true;}
+            }
+        }
+        assert(sawFilm && filmWidth<.5f*initialFilmWidth && previousAlpha<.005f && s.count==0 && s.vertices(vertices.data(),1080)==0);
+    }
     float finalY=0;
     for(unsigned fps:{30u,60u,120u,240u}){State s;s.primed=true;s.count=1;s.drops[0]=drop(.5f,.1f);
         for(unsigned f=0;f<=fps;++f)s.advance(float(f)/fps,0,false,0,1);
@@ -63,12 +284,12 @@ int main(){
     }
     State pattern;pattern.advance(0,1,false,0,16.f/9);assert(pattern.count>80);
     unsigned beads=0,fine=0,heavy=0;
-    for(unsigned i=0;i<pattern.count;++i){
-        const Drop& p=pattern.drops[i];
+    pattern.visibleParticles([&](const Drop& p,float,float,float width,float,float opacity){
+        if(opacity<=0)return;
         if(p.tail()==0)++beads;
-        else if(p.tail()>.025f&&p.radius()<.010f)++fine;
-        else if(p.tail()>.08f&&p.radius()>.010f)++heavy;
-    }
+        else if(p.tail()>.025f&&width<.010f)++fine;
+        else if(p.tail()>.08f&&width>.010f)++heavy;
+    });
     assert(beads>20&&fine>=2&&heavy>=2);
     // Count round beads in settled rain, when the initial population has been swept repeatedly.
     State settled;
@@ -85,6 +306,13 @@ int main(){
     }
     std::printf("Settled rain: %u small round beads, %u larger round beads, %u channels\n",smallRound,largeRound,channels);
     assert(smallRound>=20&&largeRound>=5&&channels>=2);
+    State impacts;unsigned fineImpacts=0;float biggestImpact=0;
+    for(unsigned i=0;i<1000;++i){
+        impacts.count=0;impacts.spawn(false);
+        const float radius=impacts.drops[0].radius();
+        fineImpacts+=radius<.0041f;biggestImpact=std::max(biggestImpact,radius);
+    }
+    assert(fineImpacts>530 && biggestImpact>.012f && biggestImpact<.014f);
     State otherStorm;otherStorm.advance(1234.125,1,false,0,16.f/9);
     assert(otherStorm.drops[0].x!=pattern.drops[0].x);
     {

@@ -102,8 +102,7 @@ public:
         lensState.advance(time,intensity,snow,heat,float(w)/float(h),size,rivulets,motion.flow);
         unsigned vertices=visibility>0?lensState.vertices(lensVertices.data(),h,rivulets):0;
         float frost=snow?lensState.frost*std::clamp(frostVisibility,0.f,1.f):0;
-        bool snowParticles=snow||lensState.fadeCount>0;if(vertices&&!snowParticles)for(unsigned i=0;i<lensState.count;++i)snowParticles=snowParticles||lensState.drops[i].visualSnow>0;
-        if(snowParticles&&vertices&&!ensureArt(1))vertices=0;if(frost>0&&!ensureArt(0))frost=0;
+        if(frost>0&&!ensureArt(0))frost=0;
         if(!vertices&&!(frost>0))return;
         auto saved=saveState(enclosingState);if(saved&&!saved->ok)return;state();
         // The earlier world copy is no longer current after world and spell composition.
@@ -117,10 +116,10 @@ public:
         d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
         const D3DVIEWPORT9 viewport={0,0,w,h,0,1};d->SetViewport(&viewport);
         NameMaskCompositeBind protect(d,nameDepth);
-        if(vertices){if(snowParticles)bindArt(1,2);d->SetPixelShader(lensPS);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX4|D3DFVF_TEXCOORDSIZE4(2)|D3DFVF_TEXCOORDSIZE4(3));
+        if(vertices){d->SetPixelShader(lensPS);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX4|D3DFVF_TEXCOORDSIZE4(2)|D3DFVF_TEXCOORDSIZE4(3));
             const HRESULT hr=d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,vertices/3,lensVertices.data(),sizeof(lensVertices[0]));
             if(FAILED(hr)){lensFailed=true;logf("SURFACE lens draw unavailable");}
-            audit("WeatherLensParticle",0x15u,hr);
+            audit("WeatherLensParticle",1u,hr);
         }
         if(frost>0&&!coatingFailed[0]){
             if(!coatingPS[0]&&FAILED(d->CreatePixelShader(kFrostVignetteShader,&coatingPS[0]))){coatingFailed[0]=true;logf("SURFACE frost shader unavailable");return;}
