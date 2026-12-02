@@ -145,7 +145,7 @@ int main(int argc,char** argv){
    for(unsigned f=0;f<=300;++f){
     background(striped);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/60.,1,nullptr,0);ok(d->EndScene());
     if(!draining.count){assert(read()==clean);break;}
-    if(small.dryAge<.32f || (wetContrast && (small.dryAge<1.4f || fadingContrast)))continue;
+    if(small.dryAge<NorthlightWeatherLens::Drop::settleTime+.08f || (wetContrast && (small.dryAge<1.4f || fadingContrast)))continue;
     const auto pixels=read();unsigned contrast=0;
     const int top=int((small.y-small.tail())*h)-6,bottom=int(small.y*h)+6;
     for(int y=top;y<=bottom;++y)for(int x=int(small.x*h)-12;x<=int(small.x*h)+12;++x){

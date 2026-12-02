@@ -86,27 +86,57 @@ int main(){
     run.advance(3,0,false,0,1,2);
     assert(head.filmWater==lastFilm*4);
     assert(cold.drops[0].filmWater==0 && thawing.drops[0].filmWater==0);
-    // A small released bead spends its head inside the frame. The same quad
-    // stays registered to the glass through a camera turn and fades to zero.
-    for(float startY:{.35f,.987f}){
+    // Follow the rendered head through exhaustion at several frame rates.
+    // The rear of its curved trail must stay on the same spot of glass.
+    for(float startY:{.35f,.987f})for(unsigned fps:{30u,60u,120u,240u}){
         State s;s.primed=true;s.count=1;
         auto& p=s.drops[0];p=drop(.5f,startY);p.water=.007f*.007f;p.seed=.21f;
+        const float total=p.mass();
         unsigned frame=0;
-        while(p.dryAge<0 && frame<240)s.advance(frame++/60.,0,false,0,1);
-        assert(s.count==1 && p.dryAge==0 && p.water==0 && p.filmWater>0);
-        const float stopX=p.x,stopY=p.y,length=p.tail(),angle=p.angle();
-        assert(stopY>startY && stopY<1 && stopY-startY<.075f && length>0);
-        float previousAlpha=1;bool sawFilm=false;
+        float oldX=p.x,oldY=p.y;
+        while(p.dryAge<0 && frame<4*fps){
+            oldX=p.visualX;oldY=p.visualY;s.advance(double(frame++)/fps,0,false,0,1);
+        }
+        assert(s.count==1 && p.dryAge==0 && p.water>0 && p.filmWater>0);
+        const float entrySpeed=std::hypot(p.visualX-oldX,p.visualY-oldY)*fps;
+        const float angle=p.angle(),ux=std::sin(angle),uy=std::cos(angle);
+        auto rear=[&](){
+            const float length=p.tail(),along=p.visualX*ux+p.visualY*uy;
+            const float cross=p.bend(length)*(p.channel(along-length)-p.channel(along));
+            return std::array<float,2>{p.visualX-length*ux+cross*uy,p.visualY-length*uy-cross*ux};
+        };
+        const auto anchor=rear();
+        const float initialFilmWidth=p.wetRadius;
+        float speed=entrySpeed,previousAlpha=1,previousHead=p.visualRadius,lastWater=p.water,filmWidth=p.wetRadius;
+        bool first=true,sawFilm=false;
         NorthlightWeatherMotion::Flow turn;turn.x=-2;turn.y=-1;turn.turnX=2;
-        for(;frame<360 && s.count;++frame){
-            s.advance(frame/60.,0,false,0,1,1,true,turn);
+        for(;frame<7*fps && s.count;++frame){
+            oldX=p.visualX;oldY=p.visualY;const float oldAge=p.dryAge;
+            s.advance(double(frame)/fps,0,false,0,1,1,true,turn);
             if(!s.count)break;
-            assert(s.vertices(vertices.data(),1080)==6 && p.x==stopX && p.y==stopY && p.angle()==angle && p.tail()==length);
+            assert(s.vertices(vertices.data(),1080)==6 && p.angle()==angle);
+            const float nextSpeed=std::hypot(p.visualX-oldX,p.visualY-oldY)*fps;
+            if(first){
+                // The preceding frame averages the speed of a still accelerating
+                // drop near the border. Entry uses its instantaneous velocity.
+                assert(entrySpeed>.001f && nextSpeed>entrySpeed*.85f && nextSpeed<entrySpeed*1.15f);
+                first=false;
+            }else assert(nextSpeed<=speed+.00012f);
+            speed=nextSpeed;
+            const auto back=rear();
+            assert(std::hypot(back[0]-anchor[0],back[1]-anchor[1])<2e-6f);
+            assert(std::abs(p.mass()-total)<1e-9f && p.water<=lastWater);lastWater=p.water;
+            const float head=vertices[0].radius*(2+vertices[0].snow);
+            assert(head<=previousHead+1e-8f && p.visualY<1 && p.visualY-startY<.075f);previousHead=head;
             assert(vertices[0].opacity<=previousAlpha && vertices[0].opacity>0);
             previousAlpha=vertices[0].opacity;
-            if(p.dryAge>.3f){assert(vertices[0].snow==-2.f);sawFilm=true;}
+            if(p.dryAge>=Drop::settleTime){
+                assert(p.water==0 && head==0 && speed<.00012f);
+                assert(vertices[0].radius<=filmWidth);filmWidth=vertices[0].radius;
+                if(oldAge>=Drop::settleTime){assert(p.visualX==oldX && p.visualY==oldY);sawFilm=true;}
+            }
         }
-        assert(sawFilm && previousAlpha<.005f && s.count==0 && s.vertices(vertices.data(),1080)==0);
+        assert(sawFilm && filmWidth<.5f*initialFilmWidth && previousAlpha<.005f && s.count==0 && s.vertices(vertices.data(),1080)==0);
     }
     float finalY=0;
     for(unsigned fps:{30u,60u,120u,240u}){State s;s.primed=true;s.count=1;s.drops[0]=drop(.5f,.1f);

@@ -11,10 +11,23 @@ namespace NorthlightWeatherLens {
 constexpr unsigned Capacity=192;
 constexpr unsigned MergeCapacity=32,MaxVertices=(Capacity+MergeCapacity)*6;
 struct Drop {
-    float x=0,y=0,water=0,snow=0,vx=0,vy=0,age=0,life=8,seed=0,joins=0,previousX=0,previousY=0,runLength=0;
+    float x=0,y=0,water=0,snow=0,vx=0,vy=0,age=0,life=8,seed=0,previousX=0,previousY=0,runLength=0;
+    // A drying stroke no longer collects beads. Reuse its merge count slot.
+    union { float joins=0; float glideSpeed; };
     float visualX=0,visualY=0,visualRadius=0,visualSnow=0,shape=0,shapeTarget=0;
     // Keep deposited film separate from the water and ice carried by the head.
     float filmWater=0,wetRadius=0,dryAge=-1;
+    static constexpr float settleTime=.60f;
+    // Integral of (1 - t)^2. The contact line enters at its current speed
+    // and reaches zero speed and acceleration at the end of the glide.
+    static float glideTime(float age){
+        const float t=std::min(age/settleTime,1.f);
+        return (settleTime/3.f)*t*(3.f+t*(t-3.f));
+    }
+    static float remainingHead(float age){
+        const float u=std::max(0.f,1.f-age/settleTime);
+        return u*u*(2.6f-1.6f*u);
+    }
     float dryingTime()const{return 1.8f+1.4f*seed;}
     float filmRate()const{return .074f+.038f*seed;}
     float headMass()const{return water+snow;}
@@ -37,17 +50,48 @@ struct Drop {
         return std::clamp((.04f+relativeRadius*19.f)*(.48f+seed),.025f,.58f);
     }
     float tailForSpeed(float speed)const{
-        if(dryAge>=0)return runLength;
+        if(dryAge>=0)return runLength+glideSpeed*glideTime(dryAge);
         return water/std::max(headMass(),1e-12f)*std::max(runLength,std::min(.54f,speed*.30f*joins));
     }
     float tail()const{return tailForSpeed(std::sqrt(vx*vx+vy*vy));}
     float angle()const{return std::atan2(vx,vy);}
-    float bend(float tailLength)const{return std::sin(seed*19.f)*std::min(.026f,tailLength*.24f);}
+    float bend(float tailLength)const{return std::sin(seed*19.f)*std::min(.026f,(dryAge>=0?runLength:tailLength)*.24f);}
     // Same lens-fixed channel as rain_lens.hlsli, used by motion and collection.
     float channel(float along)const{
         const float phase=along*(3.5f+3.f*seed)+seed*11.f;
         const float wave=std::abs((phase-std::floor(phase))*2.f-1.f);
         return wave*wave*(3.f-2.f*wave);
+    }
+    // Reserve room for the final glide, including the steepest possible bend
+    // of the painted channel. Near an edge the available glass limits travel.
+    float edgeSpeedScale(float time,float margin,float aspect)const{
+        const float dx=vx*time,dy=vy*time;
+        if(std::min({visualX-margin,aspect-margin-visualX,visualY-margin,1.f-margin-visualY})
+           >=std::abs(dx)+std::abs(dy))return 1.f;
+        const float slope=3.f*(3.5f+3.f*seed)*std::abs(bend(runLength));
+        float scale=1.f;
+        auto fit=[&](float room,float step){if(step>0)scale=std::min(scale,std::max(0.f,room)/step);};
+        fit(visualX-margin,-dx+slope*std::abs(dy));fit(aspect-margin-visualX,dx+slope*std::abs(dy));
+        fit(visualY-margin,-dy+slope*std::abs(dx));fit(1.f-margin-visualY,dy+slope*std::abs(dx));
+        return scale;
+    }
+    void advanceDrying(float dt){
+        const float oldAge=dryAge;
+        dryAge+=dt;
+        if(oldAge>=settleTime)return;
+        // previousX/Y hold the last running position. Reconstruct the tip from
+        // this fixed point so roundoff and frame cadence cannot drag the film.
+        const float speed=std::hypot(vx,vy),distance=glideSpeed*glideTime(dryAge);
+        float dx=0,dy=0;
+        if(speed>0 && distance>0){
+            const float ux=vx/speed,uy=vy/speed,along=previousX*ux+previousY*uy;
+            const float cross=bend(runLength)*(channel(along+distance)-channel(along));
+            dx=ux*distance+uy*cross;dy=uy*distance-ux*cross;
+        }
+        x=visualX=previousX+dx;y=visualY=previousY+dy;
+        const float ratio=remainingHead(dryAge)/remainingHead(oldAge);
+        const float left=water*ratio*ratio;
+        filmWater+=water-left;water=left;
     }
     void primeVisual(){if(visualRadius>0||dryAge>=0)return;visualX=x;visualY=y;visualRadius=radius();visualSnow=iceFraction();shape=shapeTarget=seed*16;}
 };
@@ -150,7 +194,7 @@ struct State {
             for(unsigned i=0;i<count;++i){drops[i].water*=gain;drops[i].filmWater*=gain;drops[i].snow*=gain;drops[i].visualRadius*=scale;drops[i].wetRadius*=scale;}
             for(unsigned i=0;i<fadeCount;++i)mergeFades[i].drop.visualRadius*=scale;size=sizeScale;}
         if(aspect!=imageAspect){const float gain=imageAspect/aspect;
-            for(unsigned i=0;i<count;++i){drops[i].x*=gain;drops[i].visualX*=gain;}
+            for(unsigned i=0;i<count;++i){drops[i].x*=gain;drops[i].visualX*=gain;drops[i].previousX*=gain;}
             for(unsigned i=0;i<fadeCount;++i){mergeFades[i].drop.visualX*=gain;mergeFades[i].targetX*=gain;}
             aspect=imageAspect;}
         if(clock.started&&seconds==clock.previous)return;
@@ -173,7 +217,7 @@ struct State {
         for(unsigned i=0;i<count;){
             auto& p=drops[i];
             if(p.dryAge>=0){
-                p.dryAge+=dt;
+                p.advanceDrying(dt);
                 if(!rivulets||p.dryAge>=p.dryingTime()){drops[i]=drops[--count];continue;}
                 ++i;continue;
             }
@@ -224,7 +268,8 @@ struct State {
                     // A small head reaching the frame boundary spreads the remaining
                     // water at the last point on the glass, in any flow direction.
                     if(p.snow==0 && radius<.011f*size){
-                        const float x=std::clamp(p.x,radius,aspect-radius),y=std::clamp(p.y,radius,1.f-radius);
+                        const float x=std::clamp(p.x,std::min(p.previousX,radius),std::max(p.previousX,aspect-radius));
+                        const float y=std::clamp(p.y,std::min(p.previousY,radius),std::max(p.previousY,1.f-radius));
                         reachedEdge=x!=p.x||y!=p.y;
                         if(reachedEdge){
                             const float clipped=std::hypot(x-p.previousX,y-p.previousY);
@@ -241,13 +286,19 @@ struct State {
             p.visualRadius+=(radius-p.visualRadius)*visualEase;p.visualSnow+=(fraction-p.visualSnow)*visualEase;
             p.shape+=(p.shapeTarget-p.shape)*visualEase;
             const float tail=rivulets?p.tail():0;
-            if(rivulets&&p.snow==0&&p.wetRadius>0&&tail>0&&
-               (radius<=size*std::max(.0018f,.70f*pin)||reachedEdge||p.age+.70f>=p.life)){
-                // Keep the deposited channel's position, shape and orientation.
-                // Its final meniscus flattens first; the wet film dries afterwards.
-                p.runLength=tail;p.visualX=p.x;p.visualY=p.y;p.visualSnow=0;
-                p.filmWater+=p.water;p.water=0;p.dryAge=0;
-                ++i;continue;
+            if(rivulets&&p.snow==0&&p.wetRadius>0&&tail>0){
+                const float glide=Drop::settleTime/3.f;
+                const bool nearEdge=radius<.011f*size &&
+                    (reachedEdge||p.edgeSpeedScale(speedGain*(glide+dt),radius,aspect)<1.f);
+                if(radius<=size*std::max(.0018f,.70f*pin)||nearEdge||p.age+.70f>=p.life){
+                    p.runLength=tail;p.dryAge=0;p.visualSnow=0;
+                    p.previousX=p.x=p.visualX;p.previousY=p.y=p.visualY;
+                    // Convert the storm clock to real seconds once. Later camera
+                    // turns cannot redirect water already spread on the glass.
+                    const float speedScale=speedGain*(nearEdge?p.edgeSpeedScale(speedGain*glide,radius,aspect):1.f);
+                    p.glideSpeed=std::hypot(p.vx,p.vy)*speedScale;
+                    ++i;continue;
+                }
             }
             if(p.y-radius-tail>1||p.y+radius+tail<0||p.x+radius+tail<0||p.x-radius-tail>aspect||p.age>=p.life){drops[i]=drops[--count];continue;}++i;
         }
@@ -265,15 +316,19 @@ struct State {
             float radius=p.visualRadius>0?p.visualRadius:p.radius();
             float phase=p.visualRadius>0?p.visualSnow:p.iceFraction();
             if(p.wetRadius>0 && phase<=.002f){
-                float head=radius;
-                radius=std::max(radius,p.wetRadius);
+                float head=radius,filmRadius=p.wetRadius;
                 if(p.dryAge>=0){
-                    head*=std::max(0.f,1.f-p.dryAge/.24f);
+                    head*=Drop::remainingHead(p.dryAge);
                     const float t=p.dryAge/p.dryingTime();
-                    opacity*=1.f-t*t*(3.f-2.f*t);
+                    const float dried=t*t*(3.f-2.f*t);
+                    // The sides of the wet stripe recede as the glass dries.
+                    // Its centerline stays registered to the original path.
+                    filmRadius*=1.f-.55f*dried;
+                    opacity*=1.f-dried;
                 }
                 // Negative phase stores head / channel radius minus two. This
                 // keeps the film visible with zero head using the same quad.
+                radius=std::max(head,filmRadius);
                 phase=head/radius-2.f;
             }
             emit(p,p.visualRadius>0?p.visualX:p.x,p.visualRadius>0?p.visualY:p.y,radius,phase,opacity);
