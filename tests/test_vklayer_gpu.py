@@ -37,7 +37,7 @@ for source, name in (('vklayer_quad.vert', 'quad.vert.spv'), ('vklayer_quad.frag
                                       'name psLiquidWater:0\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, frost_frames=False, **settings):
     """Run one frame with NORTHLIGHT_VKLAYER_MARKER=mode, with the mask quads when quads is set; returns
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -46,6 +46,8 @@ def run(mode, quads=False, color_only=False, recreate=False, **settings):
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
                NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
+    if frost_frames:
+        env["NORTHLIGHT_TEST_FROST_FRAMES"] = "1"
     if color_only:
         env['NORTHLIGHT_TEST_COLOR_ONLY'] = '1'
     if recreate:
@@ -202,14 +204,21 @@ assert stub_ring == near_box, 'the stub run differs from the environment run'
 manifest = shaders / 'manifest.txt'
 original = manifest.read_bytes()
 try:
-    for weather in ('snowpoint', 'rain', 'sand'):
+    for weather in ('snowpoint', 'rain', 'sand', 'patter'):
         manifest.write_bytes(original + f'record abc pixel ps_3_0 quad.frag.spv\nname {weather}:0\n'.encode('ascii'))
         frame, log = run(3, quads=True, ao_strength=0, masks=0)
         changed = sum(p[:3] != WHITE[:3] for row in frame for p in row)
         assert all(p[3] == 255 for row in frame for p in row)
         if weather == 'snowpoint':
             assert changed > 0 and 'snow lens ' in log and 'rain lens ' not in log, (changed,log[-1000:])
-            dry, _ = run(3, quads=True, ao_strength=0, masks=0, snow_lens=0)
+            dry, _ = run(3, quads=True, ao_strength=0, masks=0, snow_lens=0, snow_frost=0)
+            assert all(p == WHITE for row in dry for p in row)
+            rim, frost_log = run(3, quads=True, ao_strength=0, masks=0, snow_lens=0, frost_frames=True)
+            assert 'frost coating' in frost_log and any(p != WHITE for row in rim for p in row)
+            assert all(p == WHITE for row in rim[H*2//5:H*3//5] for p in row[W*2//5:W*3//5])
+        elif weather == 'sand':
+            assert changed > 0 and 'sand veil' in log and 'sand grains' in log and 'rain lens ' not in log
+            dry, _ = run(3, quads=True, ao_strength=0, masks=0, sand_lens=0)
             assert all(p == WHITE for row in dry for p in row)
         elif weather == 'rain':
             assert 4 < changed < W*H//8 and 'rain lens ' in log, (changed,log[-1000:])

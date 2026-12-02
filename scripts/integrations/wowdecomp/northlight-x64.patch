@@ -10017,7 +10017,7 @@ index e92fb9f..592d2ec 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/ao_actor.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/lens_coatings.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
@@ -14062,10 +14062,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..eb24907
+index 0000000..246fe4d
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6320 @@
+@@ -0,0 +1,6322 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
@@ -20217,7 +20217,7 @@ index 0000000..eb24907
 +            data[0][0] = speck.x;
 +            data[0][1] = speck.y;
 +            data[1][0] = speck.radius;
-+            data[2][0] = std::min(1.0f, speck.age * 5.0f) * std::clamp((speck.life - speck.age) * 2.0f, 0.0f, 1.0f);
++            data[2][0] = speck.opacity();
 +            data[2][1] = speck.seed;
 +        }
 +    } else {
@@ -20262,6 +20262,8 @@ index 0000000..eb24907
 +    constants[10][3] = intensity;
 +    constants[11][0] = frost;
 +    constants[11][1] = sand ? std::clamp(constants[10][1], 0.0f, 1.0f) : 0.0f;
++    constants[11][2] = sandState.driftX;
++    constants[11][3] = sandState.driftY;
 +    GxEffects::Pass pass;
 +    if (!sand) pass.textures[0] = { state.scene, nullptr, true };
 +    pass.constants = constants;

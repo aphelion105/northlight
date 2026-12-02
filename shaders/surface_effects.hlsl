@@ -82,7 +82,7 @@ float4 SnowPerformance(float2 uv:TEXCOORD0):COLOR0{return precipitation(uv,2,tru
 // Camera optics share the embedded snow and frost materials with the standalone lab.
 sampler2D LensScene : register(s0);
 float4 Lens : register(c10); // integrated animation seconds, visibility, aspect, weather intensity
-float4 Coating : register(c11); // frost coverage, sand amount, integrated time, grain size
+float4 Coating : register(c11); // frost coverage, sand amount, integrated screen wind XY
 float3 lensRandom3(float2 cell,float cycle) {
     float3 p=frac(float3(cell,cycle)*float3(.1031,.11369,.13787));
     p+=dot(p.zxy,p.yzx+19.19);
@@ -132,59 +132,30 @@ float4 SnowLens(float2 uv:TEXCOORD0):COLOR0 {
 
 // Sparse, persistent beads and snow clumps. The CPU conserves their masses;
 // TEXCOORD2 describes the merged head and its curved, gravity-driven rivulet.
+float coatingSample(float2 p) {return tex2Dlod(WeatherNoise,float4(frac(p/128.0),0,0)).r;}
+#include "lens_coatings.hlsli"
+
 float4 WeatherLensParticle(float2 uv:TEXCOORD0,float2 d:TEXCOORD1,float4 flow:TEXCOORD2,float4 state:TEXCOORD3):COLOR0 {
     float radius=flow.x,tail=flow.y,bend=flow.z,snow=flow.w;
     float pixel=abs(ddy(d.y));
     [branch] if(Lens.x>1.5){
-        float2 local=d/max(radius,.0001),sampleUV=local*.03+float2(state.y,state.y*.73);
-        float grain=tex2Dlod(WeatherNoise,float4(sampleUV,0,log2(max(1,3.84*pixel/radius)))).r;
-        float shape=1-smoothstep(.20,1,length(local*float2(.8+.4*state.y,1)));
-        float alpha=shape*(.25+.55*grain)*state.x*Lens.y;
-        return float4(lerp(float3(.19,.14,.08),float3(.58,.46,.29),grain),alpha);
+        float4 grain=sandGrain(d,radius,pixel,state.y);
+        return float4(grain.rgb,grain.a*state.x*Lens.y);
     } else {
         float4 glass=snowGlass(uv,d,radius,tail,bend,snow,state.y,state.z,state.w,Lens.z,pixel);
         return float4(glass.rgb,saturate(glass.a*state.x*Lens.y));
     }
 }
 
-float coatingHash(float2 p) {
-    p=frac(p*float2(.1031,.11369));p+=dot(p,p.yx+33.33);
-    return frac((p.x+p.y)*p.x);
-}
-float coatingNoise(float2 p) {
-    float2 cell=floor(p),f=frac(p);f=f*f*(3-2*f);
-    return lerp(lerp(coatingHash(cell),coatingHash(cell+float2(1,0)),f.x),
-                lerp(coatingHash(cell+float2(0,1)),coatingHash(cell+1),f.x),f.y);
-}
-float edgeDistance(float2 uv) {float2 d=min(uv,1-uv);return min(d.x*Lens.z,d.y);}
-
-// Original frost-on-glass material; accumulation reveals the irregular corner deposits.
 float4 FrostVignette(float2 uv:TEXCOORD0):COLOR0 {
-    float coverage=saturate(Coating.x),edge=edgeDistance(uv);
-    clip(.31-edge);
-    float2 materialUV=uv;
-    float ice=tex2D(FrostMaterial,materialUV).r;
-    float reveal=smoothstep(lerp(.82,.02,coverage),lerp(.82,.02,coverage)+.18,ice);
-    // This pass writes RGB with SRCALPHA/INVSRCALPHA and no depth/stencil writes.
-    clip(reveal>0?1:-1);
-    float2 gradient=ice-float2(tex2D(FrostMaterial,materialUV+float2(.00195,0)).r,
-                              tex2D(FrostMaterial,materialUV+float2(0,.00347)).r);
-    float facets=min(.22,length(gradient)*2.5)*saturate((ice-.1)*1.6);
-    float alpha=saturate(.08*ice+.65*facets+.20*ice*ice)*coverage*reveal;
-    float2 deflection=gradient*float2(.006/Lens.z,.006)*coverage;
-    float3 glass=tex2D(LensScene,uv+deflection).rgb;
-    float3 color=lerp(glass,float3(.88,.91,.94),.50+.35*facets);
-    return float4(color,alpha);
+    float pixel=abs(ddy(uv.y));
+    clip(.30-lensEdge(uv,Lens.z));
+    float ice=tex2D(FrostMaterial,uv).r;
+    float2 grad=ice-float2(tex2D(FrostMaterial,uv+float2(.000977,0)).r,
+                           tex2D(FrostMaterial,uv+float2(0,.001736)).r);
+    return frostCoating(uv,Lens.z,Coating.x,pixel,ice,grad);
 }
 
-// A sparse film on the glass, fixed in lens coordinates at every camera angle.
 float4 SandLens(float2 uv:TEXCOORD0):COLOR0 {
-    float2 p=uv*float2(Lens.z,1);
-    float broad=tex2D(WeatherNoise,p*.035+float2(.23,.61)).r;
-    [branch]if(broad<=.58)return float4(.45,.35,.22,0);
-    float fine=tex2Dlod(WeatherNoise,float4(p*.16+float2(.71,.17),0,0)).r;
-    float deposit=smoothstep(.58,.88,broad)*smoothstep(.45,.75,fine);
-    float edge=1-smoothstep(0,.18,edgeDistance(uv));
-    float alpha=Coating.y*deposit*(.055+.08*edge);
-    return float4(.45,.35,.22,alpha);
+    return dustCoating(uv,Lens.z,Coating.y,saturate(Lens.w),Coating.zw);
 }

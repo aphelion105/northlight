@@ -170,7 +170,8 @@ inline bool effectSurface(DrawClass cls,const Blend& n,bool depthWrite){
 // mask) drops those draws from the frame, to check the classification by eye. masks: replay the water and
 // effect masks (0 leaves them empty, for comparison).
 struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;
-    bool rainLens=true,snowLens=true,rainRivulets=true;float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowLensSize=1.f;};
+    bool rainLens=true,snowLens=true,rainRivulets=true;float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowLensSize=1.f;
+    bool snowFrost=true,sandLens=true;float frostStrength=.70f,sandStrength=.60f,sandSize=1.f;};
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
@@ -200,6 +201,11 @@ inline bool applyAoLine(AoSettings& s,const char* line){
     else if(key=="live")s.live=v!=0.f;
     else if(key=="masks")s.masks=v!=0.f;
     else if(key=="fog")s.fog=v!=0.f;
+    else if(key=="snowfrost")s.snowFrost=v!=0;
+    else if(key=="snowfroststrength")s.frostStrength=.01f*std::clamp(v,0.f,100.f);
+    else if(key=="sandlens")s.sandLens=v!=0;
+    else if(key=="sandlensstrength")s.sandStrength=.01f*std::clamp(v,0.f,100.f);
+    else if(key=="sandlenssize")s.sandSize=.01f*std::clamp(v,25.f,300.f);
     else if(key=="snowlensstrength")s.snowLensStrength=.01f*std::clamp(v,0.f,100.f);
     else if(key=="snowlenssize")s.snowLensSize=.01f*std::clamp(v,25.f,300.f);
     else if(key=="snowlens")s.snowLens=v!=0;

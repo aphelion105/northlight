@@ -500,6 +500,7 @@ void main()
     surface_manifest = json.loads((shader_root / "surface-shader-build.json").read_text(encoding="utf-8"))
     surface_source = shader_root / "surface_effects.hlsl"
     if (hashlib.sha256(surface_source.read_bytes()).hexdigest() != surface_manifest["source_sha256"] or
+            hashlib.sha256((shader_root / "lens_coatings.hlsli").read_bytes()).hexdigest() != surface_manifest.get("lens_coatings_sha256") or
             hashlib.sha256((shader_root / "snow_lens.hlsli").read_bytes()).hexdigest() != surface_manifest.get("snow_lens_sha256") or
             hashlib.sha256((shader_root / "rain_lens.hlsli").read_bytes()).hexdigest() != surface_manifest.get("rain_lens_sha256")):
         raise ValueError(f"{surface_source}: rebuild the surface-effect shaders before translating them")
