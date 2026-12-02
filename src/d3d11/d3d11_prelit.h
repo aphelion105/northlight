@@ -12,12 +12,14 @@ inline ReceiverKind receiverKind(uint64_t signature) {
 }
 
 struct PrelitReceivers {
-    static constexpr auto format=DXGI_FORMAT_R8G8B8A8_UNORM;
-    ComPtr<ID3D11BlendState1> coverage[2];
+    static constexpr auto format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    ComPtr<ID3D11BlendState> coverage[2];
     ComPtr<ID3D11DepthStencilState> readDepth[8];
-    Texture mask;
+    Texture mask,rigidMask;
     D3D11_TEXTURE2D_DESC dims{};
-    bool active=false,invalid=false;
+    ID3D11RenderTargetView *recordColor=nullptr;
+    ID3D11DepthStencilView *recordDepth=nullptr;
+    bool active=false,invalid=false,rigidActive=false,questActive=false;
     unsigned marked=0;
 
     static bool replayable(const void *code,size_t size) {
@@ -43,23 +45,17 @@ struct PrelitReceivers {
     }
 
     bool init(ID3D11Device1 *dev) {
-        D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
-        D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{format};
-        if (FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof options)) || !options.OutputMergerLogicOp ||
-            FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2,&support,sizeof support)) ||
-            !(support.OutFormatSupport2&D3D11_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP)) return false;
-        D3D11_BLEND_DESC1 blend{};
-        auto &target=blend.RenderTarget[0];target.LogicOpEnable=TRUE;target.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
-        target.SrcBlend=target.SrcBlendAlpha=D3D11_BLEND_ONE;
-        target.DestBlend=target.DestBlendAlpha=D3D11_BLEND_ZERO;
+        D3D11_BLEND_DESC blend{};
+        auto &target=blend.RenderTarget[0];target.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        target.SrcBlend=target.SrcBlendAlpha=target.DestBlend=target.DestBlendAlpha=D3D11_BLEND_ZERO;
         target.BlendOp=target.BlendOpAlpha=D3D11_BLEND_OP_ADD;
         for (unsigned i=0;i<2;++i) {
-            target.LogicOp=i?D3D11_LOGIC_OP_SET:D3D11_LOGIC_OP_CLEAR;
-            if (FAILED(dev->CreateBlendState1(&blend,&coverage[i]))) return false;
+            target.BlendEnable=!i;
+            if (FAILED(dev->CreateBlendState(&blend,&coverage[i]))) return false;
         }
         return true;
     }
-    void frame() {active=invalid=false;marked=0;}
+    void frame() {active=invalid=rigidActive=questActive=false;marked=0;recordColor=nullptr;recordDepth=nullptr;}
     void invalidate() {if (active) invalid=true;}
     bool prepare(ID3D11Device1 *dev,ID3D11DepthStencilView *worldDepth) {
         D3D11_DEPTH_STENCIL_VIEW_DESC view{};worldDepth->GetDesc(&view);
@@ -73,11 +69,12 @@ struct PrelitReceivers {
             dims.SampleDesc.Quality==next.SampleDesc.Quality) return true;
         Texture tex;
         if (!tex.create(dev,next.Width,next.Height,format,format,next.SampleDesc,true)) return false;
-        mask=std::move(tex);dims=next;return true;
+        mask=std::move(tex);rigidMask={};dims=next;return true;
     }
     void observe(ID3D11Device1 *dev,ID3D11DeviceContext *ctx,const DrawCall &call,ID3D11RenderTargetView *world,
-                 ID3D11DepthStencilView *worldDepth,bool authored,bool replayable) {
-        if (invalid || !call.count || !call.instances || (!authored && !active)) return;
+                 ID3D11DepthStencilView *worldDepth,bool authored,bool replayable,bool rigid=false,bool quest=false) {
+        if (active && (recordColor!=world || recordDepth!=worldDepth)) frame();
+        if (invalid || !call.count || !call.instances || (!authored && !active && !quest)) return;
         ID3D11RenderTargetView *views[8]{};
         ComPtr<ID3D11DepthStencilView> depth;
         ctx->OMGetRenderTargets(8,views,&depth);
@@ -90,7 +87,8 @@ struct PrelitReceivers {
         D3D11_DEPTH_STENCIL_DESC z{};
         if (state) state->GetDesc(&z);
         else {z.DepthEnable=TRUE;z.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;z.DepthFunc=D3D11_COMPARISON_LESS;}
-        if (!z.DepthEnable || !z.DepthWriteMask) return;
+        const bool writesDepth=z.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO;
+        if (!z.DepthEnable || (!z.DepthWriteMask && !quest)) return;
         if (!same || extra || !replayable || z.StencilEnable || z.DepthFunc<D3D11_COMPARISON_NEVER || z.DepthFunc>D3D11_COMPARISON_ALWAYS) {
             invalidate();return;
         }
@@ -103,9 +101,9 @@ struct PrelitReceivers {
             if (blendDesc.AlphaToCoverageEnable) {invalidate();return;}
             authored=authored && !rt.BlendEnable && (rt.RenderTargetWriteMask&7)==7;
         }
-        if (!authored && !active) return;
+        if (!authored && !active && !quest) return;
         ComPtr<ID3D11GeometryShader> geometry;ctx->GSGetShader(&geometry,nullptr,nullptr);
-        if (geometry) {invalidate();return;}
+        if (geometry && !quest) {invalidate();return;}
         auto &read=readDepth[unsigned(z.DepthFunc)-1];
         if (!read) {
             z.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -114,19 +112,33 @@ struct PrelitReceivers {
         if (!active) {
             if (!prepare(dev,worldDepth)) return;
             const float zero[4]{};ctx->ClearRenderTargetView(mask.rtv.Get(),zero);
-            active=true;
+            active=true;recordColor=world;recordDepth=worldDepth;
         }
         // Use the final native coverage before its depth commit. Every later opaque
         // owner updates the same private labels, including an equal-depth overwrite.
-        ctx->OMSetRenderTargets(1,mask.rtv.GetAddressOf(),worldDepth);
         ctx->OMSetDepthStencilState(read.Get(),0);
-        ctx->OMSetBlendState(coverage[authored].Get(),nullptr,samples);
-        call.submitNative(ctx);
+        const auto replay=[&](Texture &target,bool label) {
+            ctx->OMSetRenderTargets(1,target.rtv.GetAddressOf(),worldDepth);
+            ctx->OMSetBlendState(coverage[label].Get(),nullptr,samples);
+            call.submitNative(ctx);
+        };
+        rigid=authored && rigid;
+        if (rigid && !rigidActive) {
+            if (rigidMask.rtv || rigidMask.create(dev,dims.Width,dims.Height,format,format,dims.SampleDesc,true)) {
+                const float zero[4]{};ctx->ClearRenderTargetView(rigidMask.rtv.Get(),zero);
+                rigidActive=true;
+            } else authored=false;
+        }
+        replay(mask,authored || quest);
+        if (rigidActive && (!quest || writesDepth)) replay(rigidMask,rigid);
         ctx->OMSetRenderTargets(1,&world,worldDepth);
         ctx->OMSetDepthStencilState(state.Get(),stencil);
         ctx->OMSetBlendState(blend.Get(),factor,samples);
         marked+=unsigned(authored);
+        questActive|=quest;
     }
-    ID3D11ShaderResourceView *view() const {return active && !invalid?mask.srv.Get():nullptr;}
+    ID3D11ShaderResourceView *view(ID3D11RenderTargetView *world,ID3D11DepthStencilView *depth) const {
+        return active && !invalid && world==recordColor && depth==recordDepth?mask.srv.Get():nullptr;
+    }
 };
 }

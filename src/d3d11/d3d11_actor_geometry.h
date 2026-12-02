@@ -120,7 +120,7 @@ public:
         ctx->CopyResource(copy.Get(),samples.Get()); ctx->End(fence.Get()); reading=true;
     }
     bool capture(ID3D11DeviceContext1 *ctx,ID3D11RenderTargetView *color,ID3D11DepthStencilView *worldDepth,const DrawCall &draw,
-                 const float (*rows)[4],unsigned uvRoute,bool textured) {
+                 const float (*rows)[4],unsigned uvRoute,bool textured,float range=64) {
         if (!recording || draw.instances!=1 || !draw.count || draw.count%3 || draw.count/3>Capacity-used) return false;
         D3D11_PRIMITIVE_TOPOLOGY type; ctx->IAGetPrimitiveTopology(&type);
         if (type!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) return false;
@@ -136,7 +136,7 @@ public:
         if (textured) { ctx->PSGetShaderResources(0,1,&diffuse); ctx->PSGetSamplers(0,1,&filter); }
         ctx->RSGetState(&oldRS);
         struct {float inverse[16],proj[4]; unsigned tile[4];} c{};
-        std::memcpy(c.inverse,rows[3],64); std::copy_n(rows[1],3,c.proj); c.proj[3]=64;
+        std::memcpy(c.inverse,rows[3],64); std::copy_n(rows[1],3,c.proj); c.proj[3]=range;
         c.tile[0]=used; c.tile[1]=Side; c.tile[2]=uvRoute;
         if (diffuse) {
             D3D11_SHADER_RESOURCE_VIEW_DESC view; diffuse->GetDesc(&view);

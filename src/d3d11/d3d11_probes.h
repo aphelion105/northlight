@@ -1,6 +1,7 @@
 #pragma once
 #include "gi_solve_pool.h"
 #include "d3d11_probe_atlas.h"
+#include "scene_source_cache.h"
 #include "world_dynamic_probes.h"
 #include "quality_settings.h"
 #include "utf8_path.h"
@@ -9,26 +10,42 @@
 namespace nl11 {
 class Probes {
     using V=NorthlightGI::Vec3;
+public:
+    struct GeometryPublication {
+        uint64_t id=0,triangles=0,reusedTriangles=0,retainedBytes=0;
+        V center;
+        double buildMs=0,bvhMs=0;
+        unsigned atlasSize=0;
+        bool prioritized=false;
+    };
+private:
     struct Request {
         std::string map;
         V eye,direction,direct,ambient;
+        std::vector<NorthlightGI::PointLight> points;
+        std::shared_ptr<const NorthlightGI::BVH> captured;
         std::shared_ptr<const NorthlightGI::BVH> moving;
         std::shared_ptr<const NorthlightAuroraSource::Snapshot> aurora;
     };
     struct Bank {
         Request request;
         std::shared_ptr<const NorthlightGI::BVH> geometry;
+        GeometryPublication geometryBuild;
         unsigned size=0;
         unsigned movingProbes=0;
         ProbeTextures::Layers layers;
     };
     std::filesystem::path root;
     NorthlightQuality::Settings settings;
+    static constexpr size_t MiB=1024u*1024u;
+    NorthlightGI::SceneSourceCache sources;
     NorthlightGI::LocalSceneCache cache;
     std::shared_ptr<const NorthlightGI::BVH> geometry,residentGeometry;
     std::string residentMap;
     std::string geometryMap;
     V geometryCenter;
+    uint64_t geometrySerial=0;
+    GeometryPublication currentGeometryBuild,publishedGeometryBuild;
     Request submitted,resident,staticRequest;
     Bank staticBank;
     std::array<std::vector<NorthlightGI::ProbeResponse>,NorthlightGI::ProbeCascadeCount> responses;
@@ -43,7 +60,12 @@ class Probes {
 
     bool load(const Request &r) {
         using namespace NorthlightGI;
-        if (geometryMap==r.map && dot(r.eye-geometryCenter,r.eye-geometryCenter)<64*64) return true;
+        if (r.captured) {
+            geometry=r.captured; geometryMap=r.map; geometryCenter=r.eye;
+            currentGeometryBuild={};
+            return true;
+        }
+        if (currentGeometryBuild.id && geometryMap==r.map && dot(r.eye-geometryCenter,r.eye-geometryCenter)<64*64) return true;
         float radius=NorthlightQuality::giGeometryRadius(settings);
         V extent(radius,radius,320),lo=r.eye-extent,hi=r.eye+extent;
         auto tile=[](float v){return int(std::floor((NorthlightRegionalFog::WorldZero-v)/NorthlightRegionalFog::TileSize));};
@@ -55,9 +77,20 @@ class Probes {
         }
         std::string error;
         BVH next;
-        if (tiles.empty() || !cache.build(tiles,NorthlightFiles::pathUtf8(root/"models"),r.map,lo,hi,next,error,
-                    [this](uint64_t){return !stop.load();},settings.giFastBVH!=0)) return false;
+        if (tiles.empty()) return false;
+        SceneSourceProvider provider;
+        SceneSourceRevision revision;
+        const bool fast=settings.giFastBVH!=0;
+        if (fast) {
+            provider=sources.provider();
+            revision=[this](const std::string &path){return sources.findIdentity(path);};
+        }
+        if (!cache.build(tiles,NorthlightFiles::pathUtf8(root/"models"),r.map,lo,hi,next,error,
+                        [this](uint64_t){return !stop.load();},fast,provider,revision)) return false;
         geometry=std::make_shared<BVH>(std::move(next)); geometryMap=r.map; geometryCenter=r.eye;
+        const auto &stats=cache.stats();
+        currentGeometryBuild={++geometrySerial,geometry->triangleCount(),stats.blasTrianglesReused+stats.chunkTrianglesReused,
+                              stats.retainedBytes+sources.liveBytes(),geometryCenter,stats.totalMs,stats.bvhMs,0,fast};
         return true;
     }
 
@@ -68,10 +101,12 @@ class Probes {
         result.request=r;
         if (!load(r) || stop.load()) return result;
         result.geometry=geometry;
+        result.geometryBuild=currentGeometryBuild;
         if (!settings.giStrength) return result;
         Lighting light;
         light.sunDirection=r.direction; light.sunIrradiance=r.direct*3.14159265f;
         light.skyRadiance=r.ambient; light.maxBounces=settings.giBounces;
+        light.points=r.points;
         light.aurora=r.aurora;
         auto prepared=prepareLighting(light);
         const auto layout=probeLayoutFor(NorthlightQuality::giProbeGrid(settings));
@@ -147,14 +182,21 @@ public:
     std::shared_ptr<const NorthlightGI::BVH> sceneFor(const char *map) const {
         return residentMap==map?residentGeometry:nullptr;
     }
-    Probes(std::filesystem::path path,const NorthlightQuality::Settings &q):root(std::move(path)),settings(q) {}
+    const GeometryPublication *geometryPublication(const char *map) const {
+        return publishedGeometryBuild.id && resident.map==map?&publishedGeometryBuild:nullptr;
+    }
+    Probes(std::filesystem::path path,const NorthlightQuality::Settings &q):root(std::move(path)),settings(q),
+        sources(q.giFastBVH?8*MiB:0),cache({(q.giFastBVH?24:32)*MiB}) {}
     ~Probes(){ stop=true; if (pending.valid()) pending.wait(); }
     const ComPtr<ID3D11ShaderResourceView> *acquire(ID3D11Device *d,const char *map,const float *eye,
         const NorthlightWmoContext::Lighting &sky,std::shared_ptr<const NorthlightAuroraSource::Snapshot> aurora,
-        float (*rows)[4],std::shared_ptr<const NorthlightGI::BVH> moving={}) {
+        float (*rows)[4],std::shared_ptr<const NorthlightGI::BVH> moving={},
+        std::shared_ptr<const NorthlightGI::BVH> captured={},const std::vector<NorthlightGI::PointLight> &points={}) {
         using namespace NorthlightGI;
         auto vec=[](const float *v){return V(v[0],v[1],v[2]);};
         Request r{map,vec(eye),vec(sky.lightDirection),vec(sky.direct),vec(sky.ambient)};
+        r.captured=std::move(captured);
+        r.points=points;
         r.moving=std::move(moving);
         r.aurora=std::move(aurora);
         ULONGLONG now=GetTickCount64();
@@ -164,13 +206,17 @@ public:
             try { auto bank=pending.get(); if (bank.request.map==map) {
                 residentGeometry=bank.geometry; residentMap=map;
                 failed=!bank.geometry || (settings.giStrength && (!bank.size || !atlas.upload(d,map,bank.size,bank.layers,seconds)));
-                if (!failed) { resident=bank.request; residentMoving=bank.movingProbes; }
+                if (!failed) {
+                    resident=std::move(bank.request); residentMoving=bank.movingProbes;
+                    publishedGeometryBuild=bank.geometryBuild; publishedGeometryBuild.atlasSize=bank.size;
+                }
             } }
             catch (const std::exception &) { failed=true; }
             if (failed) { submitted={}; staticRequest={}; retryAt=now+5000; }
         }
         auto changed=[](V a,V b,float limit){return dot(a-b,a-b)>limit*limit;};
-        const bool rebuild=r.map!=staticRequest.map || changed(r.eye,staticRequest.eye,8) || changed(r.direction,staticRequest.direction,.025f) ||
+        const bool rebuild=r.map!=staticRequest.map || r.captured!=staticRequest.captured ||
+            changed(r.eye,staticRequest.eye,8) || changed(r.direction,staticRequest.direction,.025f) ||
             changed(r.direct,staticRequest.direct,.04f) || changed(r.ambient,staticRequest.ambient,.04f) ||
             bool(r.aurora)!=bool(staticRequest.aurora);
         const auto angularRevision=[](const auto &source){return source?source->revision:0;};
@@ -183,6 +229,7 @@ public:
         rows[19][3]=8; rows[20][0]=float(atlas.atlasSize); rows[20][1]=NorthlightQuality::giIntensity(settings); rows[20][3]=1;
         rows[24][3]=seconds;
         rows[83][3]=float(NorthlightGI::ProbeCascadeCount-1);
+        rows[66][0]=.01f*settings.giPrelitMix;
         rows[66][1]=.01f*settings.giBrightness;
         return atlas.maps;
     }

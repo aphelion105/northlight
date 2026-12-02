@@ -98,6 +98,18 @@ cbuffer ProbeCapture:register(b2) {
 };
 Texture2D<float4> ProbeDiffuse:register(t0);
 SamplerState ProbeFilter:register(s0);
+cbuffer GrassAlpha:register(b1) { float4 nativeAlpha; }
+void GrassShadowCutout(ModelVertex blade) {
+    if (nativeAlpha.x<=.5) discard;
+    clip(ProbeDiffuse.Sample(ProbeFilter,blade.texcoords[0].xy).a*blade.colors[1].x-nativeAlpha.y);
+}
+void GrassShadow(ModelVertex blade) {
+    float2 uv=blade.texcoords[0].xy;
+    float alpha=ProbeDiffuse.Sample(ProbeFilter,uv).a*blade.colors[1].x;
+    float2 cell=floor(uv*64),bit0=frac(cell*.5)*2,bit1=frac(floor(cell*.5)*.5)*2;
+    float rank=frac((bit0.x*2+bit0.y*3)*.25)*16+frac((bit1.x*2+bit1.y*3)*.25)*4;
+    clip(alpha-(nativeAlpha.x>.5?nativeAlpha.y:(rank+.5)/16));
+}
 struct ProbeVertex { ModelVertex material; float3 world:ACTORWORLD; uint rgb:ACTORCOLOR; };
 [maxvertexcount(4)]
 void ActorProbeCapture(triangle ModelVertex v[3],uint primitive:SV_PrimitiveID,inout PointStream<ProbeVertex> output) {

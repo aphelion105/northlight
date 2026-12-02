@@ -60,12 +60,45 @@ def materialize(inputs, output):
               'cbuffer NorthlightRegisters : register(b0) { float4 nlRegisters[256]; };\n#endif\n')
     for path in inputs:
         source = path.read_text(encoding='utf-8-sig')
+        if path.name == 'world_effects_shadow_sampling.hlsl':
+            source = source.replace('float fogShadowProjected(float3 q) {','float fogCurrentShadowProjected(float3 q) {')
+            source = source.replace('#else\nfloat fogShadowProjected(float3 q);',
+                                    '#include "d3d11_fog_shadow_history.hlsli"\n#else\nfloat fogShadowProjected(float3 q);')
+        elif path.name == 'world_effects_fog_entries.hlsl':
+            source = source.replace('return fogShadowCoverage(q)>=1&&q.z>PassInfo.x*4;',
+                                    'return fogShadowCoverage(q)>=1&&q.z>PassInfo.x*4&&fogPreviousContained(q);')
+        elif path.name == 'auto_normal_generate.hlsl':
+            source = source.replace(
+                'float luminance(float2 uv){return inferredHeight(tex2Dlod(Diffuse,float4(uv,0,0)).rgb,HeightProfile);}',
+                'Texture2D<float4> MaterialStatistics : register(t1);\n'
+                'float luminance(float2 uv) {\n'
+                '    float2 stats=MaterialStatistics.Load(int3(0,0,0)).xy;\n'
+                '    float4 profile=float4(stats.x,HeightProfile.y*saturate((.45-stats.y)*4),HeightProfile.zw);\n'
+                '    return inferredHeight(tex2Dlod(Diffuse,float4(uv,0,0)).rgb,profile);\n'
+                '}')
         source = re.sub(r'WATER_([CS])_REGISTER\(WATER_SLOT_(\w+)\)',
                         lambda m: f'register({m[1].lower()}{slots[m[2]]})', source)
         data = (prefix + adapt(source)).encode()
         dest = output / path.name
         if not dest.is_file() or dest.read_bytes() != data:
             dest.write_bytes(data)
+        # The D3D9 screen passes bind one lamp or one cascade pair per draw.
+        # D3D11 batches them in arrays. Keep the receiver-plane, blocker search
+        # and comparison filters verbatim while passing each draw's texture data.
+        if path.name == 'local_light_effects.hlsl':
+            point = source[source.index('float3 localCubeTexelRay('):source.index('float localVisibilityFiltered(')]
+            point = point.replace('LocalDepthInfo.w', '.025').replace('LocalShadow.x', '.1')
+            point = point.replace('LocalShadow.y', 'farZ').replace('LocalShadow.z', '(1.0/256)').replace('LocalShadow.w', '1')
+            point = point.replace('localCubePcf(float3 position,', 'localCubePcf(int2 slots,float3 position,')
+            point = point.replace('localCubePcf(biased', 'localCubePcf(slots,biased')
+            point = point.replace('localVisibilityInRange(float3 delta,', 'localVisibilityInRange(int2 slots,float farZ,float3 delta,')
+            point = point.replace('texCUBElod(LocalCube,float4(ray,0)).r', 'casterCubeDepth(ray,slots)')
+            (output / 'd3d11_cube_filter.hlsli').write_text(point, encoding='utf-8')
+        elif path.name == 'world_effects_shadow_sampling.hlsl':
+            cascade = source[source.index('float shadowMapFiltered('):source.index('float shadowMap(')]
+            cascade = cascade.replace('shadowMapFiltered(float3 lp,', 'surfaceFilter(Texture2D<float> caster,float3 lp,')
+            cascade = cascade.replace('shadowDepth(tapUV,useNear)', 'caster.SampleLevel(ShadowPoint,tapUV,0)')
+            (output / 'd3d11_cascade_filter.hlsli').write_text(cascade, encoding='utf-8')
 
 
 if __name__ == '__main__':

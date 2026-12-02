@@ -1,12 +1,15 @@
 #pragma once
 #include "static_shadow_scene.h"
 #include "world_math.h"
+#include "shadow_transition.h"
+#include "shadow_transition_math.h"
 #include "ProjectCaster.h"
 #include "point_light_shadow.h"
 #include "PointProject.h"
 #include "PointCutout.h"
 #include "StaticCasterPS.h"
 #include "StaticCasterOpaquePS.h"
+#include <filesystem>
 
 namespace nl11 {
 class StaticShadows {
@@ -20,16 +23,36 @@ class StaticShadows {
         std::vector<Material> materials;
         uint64_t revision=0;
     };
-    struct Cascade {
+    struct DepthTarget {
         ComPtr<ID3D11DepthStencilView> depth;
         ComPtr<ID3D11ShaderResourceView> view;
-        float matrix[16]{};
+    };
+    using Direction=NorthlightShadowTransition::Direction;
+    using Vec3=StaticShadow::Vec3;
+    struct Cascade:DepthTarget {
+        DepthTarget previous;
+        float matrix[16]{},previousMatrix[16]{};
+        Direction direction{},previousDirection{};
         uint64_t revision=0;
+        NorthlightWorldMath::ShadowFrame frame{};
+    };
+    struct Directional {
+        Cascade maps[2];
+        NorthlightShadowTransition::Slot step;
+        std::string scene;
+        Vec3 center{},desired{},fadeOrigin{};
+        uint32_t now=0;
+        bool primary=false;
     };
     StaticShadow::Streamer streamer;
     std::shared_ptr<const StaticShadow::Snapshot> lastScene;
-    std::map<std::string,Mesh> meshes;
-    Cascade cascades[2];
+    using Meshes=std::map<std::string,Mesh>;
+    Meshes meshes,transmissionMeshes;
+    const std::string transmissionRoot;
+    std::unique_ptr<StaticShadow::Streamer> transmission;
+    bool checkedTransmission=false;
+    Directional directions[3];
+    int dominant=-1;
     std::string map;
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> cutout,opaque;
@@ -46,7 +69,7 @@ class StaticShadows {
         return SUCCEEDED(d->CreateBuffer(&desc,data?&src:nullptr,&result));
     }
 
-    static bool upload(ID3D11Device *d,const StaticShadow::Model &model,Mesh &mesh) {
+    static bool upload(ID3D11Device *d,const StaticShadow::Model &model,Mesh &mesh,bool nearest) {
         Mesh next;
         if (!buffer(d,D3D11_BIND_VERTEX_BUFFER,model.vertices.size()*sizeof(StaticShadow::Vertex),model.vertices.data(),next.vertices)) return false;
         if (model.index16) {
@@ -67,7 +90,8 @@ class StaticShadows {
             D3D11_SAMPLER_DESC samp{};
             samp.AddressU=m.addressU==1?D3D11_TEXTURE_ADDRESS_WRAP:D3D11_TEXTURE_ADDRESS_CLAMP;
             samp.AddressV=m.addressV==1?D3D11_TEXTURE_ADDRESS_WRAP:D3D11_TEXTURE_ADDRESS_CLAMP;
-            samp.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP; samp.Filter=D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+            samp.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
+            samp.Filter=nearest?D3D11_FILTER_MIN_MAG_MIP_POINT:D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
             samp.ComparisonFunc=D3D11_COMPARISON_NEVER;
             if (FAILED(d->CreateTexture2D(&desc,&data,&texture)) ||
                 FAILED(d->CreateShaderResourceView(texture.Get(),nullptr,&out.alpha)) ||
@@ -78,10 +102,40 @@ class StaticShadows {
         return true;
     }
 
+    static bool syncMeshes(ID3D11Device *d,const StaticShadow::Snapshot &snapshot,Meshes &storage,bool nearest) {
+        for (auto it=storage.begin();it!=storage.end();) {
+            if (!snapshot.models.count(it->first)) it=storage.erase(it); else ++it;
+        }
+        for (const auto &entry:snapshot.models) {
+            auto &mesh=storage[entry.first];
+            if ((!mesh.vertices || mesh.revision!=entry.second->contentRevision) && !upload(d,*entry.second,mesh,nearest)) return false;
+        }
+        return true;
+    }
+
+    std::shared_ptr<const StaticShadow::Snapshot> transmissionScene(ID3D11Device *d,const StaticShadow::Request &request) {
+        if (!checkedTransmission) {
+            checkedTransmission=true;
+            std::error_code error;
+            if (std::filesystem::is_directory(std::filesystem::u8path(transmissionRoot),error)) {
+                StaticShadow::Limits limits;
+                limits.residentBytes=32u<<20; limits.maxDecodeBytes=16u<<20; limits.metadataBytes=8u<<20;
+                transmission=std::make_unique<StaticShadow::Streamer>(transmissionRoot,limits);
+            }
+        }
+        if (!transmission) return {};
+        auto local=request;
+        local.directions[0]={0,0,1}; local.active[1]=local.active[2]=false; local.recordCoverage=false;
+        transmission->request(local);
+        auto scene=transmission->snapshot();
+        if (!scene || scene->map!=request.map || !syncMeshes(d,*scene,transmissionMeshes,true)) return {};
+        return scene;
+    }
+
     static constexpr unsigned CubeSize=256;
     struct PointSlot {
         bool valid=false;
-        uint64_t revision=0;
+        uint64_t revision=0,transmissionRevision=0;
         NorthlightLocalLights::Light light{};
         ComPtr<ID3D11DepthStencilView> faces[6];
     };
@@ -117,12 +171,13 @@ class StaticShadows {
         return true;
     }
 
-    void drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,float (&values)[7][4],
+    unsigned drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,const Meshes &uploads,float (&values)[7][4],
                     ID3D11PixelShader *alphaShader,ID3D11PixelShader *solidShader,const float *faceMatrix=nullptr) {
         UINT stride=sizeof(StaticShadow::Vertex),offset=0;
+        unsigned submitted=0;
         for (const auto &group:snapshot.placementGroups) {
             const auto &model=*snapshot.models.at(group.first);
-            const auto &mesh=meshes.at(group.first);
+            const auto &mesh=uploads.at(group.first);
             ctx->IASetVertexBuffers(0,1,mesh.vertices.GetAddressOf(),&stride,&offset);
             ctx->IASetIndexBuffer(mesh.indices.Get(),model.index16?DXGI_FORMAT_R16_UINT:DXGI_FORMAT_R32_UINT,0);
             for (auto index:group.second) {
@@ -141,13 +196,27 @@ class StaticShadows {
                     }
                     ctx->PSSetShader(m.alpha?alphaShader:solidShader,nullptr,0);
                     ctx->DrawIndexed(batch.indexCount,batch.firstIndex,0);
+                    ++submitted;
                 }
             }
         }
+        return submitted;
     }
 
 public:
-    explicit StaticShadows(std::string root):streamer(std::move(root)) {}
+    static bool createCascade(ID3D11Device *d,DepthTarget &cascade) {
+        D3D11_TEXTURE2D_DESC desc{}; desc.Width=desc.Height=1024;
+        desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1; desc.Format=DXGI_FORMAT_R32_TYPELESS;
+        desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+        D3D11_DEPTH_STENCIL_VIEW_DESC dv{}; dv.Format=DXGI_FORMAT_D32_FLOAT; dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+        D3D11_SHADER_RESOURCE_VIEW_DESC sv{}; sv.Format=DXGI_FORMAT_R32_FLOAT;
+        sv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels=1;
+        ComPtr<ID3D11Texture2D> texture;
+        return SUCCEEDED(d->CreateTexture2D(&desc,nullptr,&texture)) && SUCCEEDED(d->CreateDepthStencilView(texture.Get(),&dv,&cascade.depth)) &&
+               SUCCEEDED(d->CreateShaderResourceView(texture.Get(),&sv,&cascade.view));
+    }
+
+    explicit StaticShadows(std::string root):streamer(root),transmissionRoot(std::move(root)+"/lights/point-transmission") {}
     bool init(ID3D11Device *d) {
         D3D11_INPUT_ELEMENT_DESC attributes[]={
             {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
@@ -160,18 +229,7 @@ public:
             FAILED(d->CreatePixelShader(bytes_StaticCasterOpaquePS,sizeof bytes_StaticCasterOpaquePS,nullptr,&opaque)) ||
             FAILED(d->CreateRasterizerState(&rs,&raster)) || !buffer(d,D3D11_BIND_CONSTANT_BUFFER,7*16,nullptr,transform) ||
             !buffer(d,D3D11_BIND_CONSTANT_BUFFER,16,nullptr,material)) return false;
-        for (auto &cascade:cascades) {
-            D3D11_TEXTURE2D_DESC desc{}; desc.Width=desc.Height=1024;
-            desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1; desc.Format=DXGI_FORMAT_R32_TYPELESS;
-            desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
-            D3D11_DEPTH_STENCIL_VIEW_DESC dv{}; dv.Format=DXGI_FORMAT_D32_FLOAT; dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
-            D3D11_SHADER_RESOURCE_VIEW_DESC sv{}; sv.Format=DXGI_FORMAT_R32_FLOAT;
-            sv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels=1;
-            ComPtr<ID3D11Texture2D> texture;
-            if (FAILED(d->CreateTexture2D(&desc,nullptr,&texture)) || FAILED(d->CreateDepthStencilView(texture.Get(),&dv,&cascade.depth)) ||
-                FAILED(d->CreateShaderResourceView(texture.Get(),&sv,&cascade.view))) return false;
-        }
-        return true;
+        return createCascade(d,directions[0].maps[0]) && createCascade(d,directions[0].maps[1]);
     }
     bool initPoints(ID3D11Device *d) {
         D3D11_SAMPLER_DESC samp{};
@@ -186,9 +244,13 @@ public:
     ID3D11SamplerState *pointSampler() const { return compare.Get(); }
 
     unsigned renderPoints(ID3D11Device *d,ID3D11DeviceContext *ctx,const NorthlightLocalLights::Light *lights,
-                          const NorthlightPointShadow::Picks &picks,int (&binding)[128]) {
+                          const NorthlightPointShadow::Picks &picks,int (&binding)[128],const StaticShadow::Request &request,
+                          unsigned &transmissionDraws) {
+        transmissionDraws=0;
         if (!picks.count || !lastScene || !ensureCubes(d,picks.count)) return 0;
         const auto &snapshot=*lastScene;
+        const auto filters=transmissionScene(d,request);
+        const uint64_t filterRevision=filters && !filters->placements.empty()?filters->geometryRevision:0;
         D3D11_VIEWPORT vp{0,0,float(CubeSize),float(CubeSize),0,1};
         ctx->RSSetState(raster.Get()); ctx->RSSetViewports(1,&vp);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -199,7 +261,8 @@ public:
             const unsigned index=picks.index[i];
             const auto &light=lights[index];
             auto &slot=slots[i];
-            if (!slot.valid || slot.revision!=snapshot.geometryRevision || !NorthlightPointShadow::sameCube(slot.light,light)) {
+            if (!slot.valid || slot.revision!=snapshot.geometryRevision || slot.transmissionRevision!=filterRevision ||
+                !NorthlightPointShadow::sameCube(slot.light,light)) {
                 if (updates>=2) continue;
                 float values[7][4]{};
                 slot.valid=false;
@@ -209,8 +272,11 @@ public:
                     for (int r=0;r<4;++r) { values[r][0]+=values[r][3]/CubeSize; values[r][1]-=values[r][3]/CubeSize; }
                     ctx->OMSetRenderTargets(0,nullptr,slot.faces[face].Get());
                     ctx->ClearDepthStencilView(slot.faces[face].Get(),D3D11_CLEAR_DEPTH,1,0);
-                    drawMeshes(ctx,snapshot,values,pointAlpha.Get(),nullptr,values[0]);
-                    if (face==5) { slot.valid=true; slot.light=light; slot.revision=snapshot.geometryRevision; }
+                    drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),nullptr,values[0]);
+                    if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),nullptr,values[0]);
+                    if (face==5) {
+                        slot.valid=true; slot.light=light; slot.revision=snapshot.geometryRevision; slot.transmissionRevision=filterRevision;
+                    }
                 }
                 ++updates;
             }
@@ -218,40 +284,122 @@ public:
         }
         return ready;
     }
-    ID3D11ShaderResourceView *view(unsigned i) const {return cascades[i].view.Get();}
+    ID3D11ShaderResourceView *view(unsigned i) const {return directions[0].maps[i].view.Get();}
+
+    // Called before the first posed draw. During the one-second fade the next
+    // requested lattice step is queued for both the actor and static passes.
+    unsigned precision=2048;
+    void deactivate(unsigned channel) {
+        auto &source=directions[channel];
+        source.step.reset();
+        for (auto &cascade:source.maps) cascade.revision=0;
+    }
+    void dominantBody(unsigned body) {
+        if (dominant>=0 && unsigned(dominant)!=body) for (unsigned i=0;i<3;++i) deactivate(i);
+        dominant=int(body);
+    }
+    Vec3 selectDirection(unsigned index,const char *mapName,Vec3 center,Vec3 raw,uint32_t now) {
+        auto &source=directions[index];
+        const auto desired=NorthlightWorldMath::quantizeDirection(raw,float(precision));
+        const bool alias=index && !std::memcmp(&desired,&directions[0].desired,sizeof desired);
+        if (source.scene!=mapName || source.primary!=alias) {
+            source.step.reset(); source.scene=mapName;source.primary=alias;
+            for (auto &cascade:source.maps) cascade.revision=0;
+        }
+        source.desired=desired;
+        auto &owner=alias?directions[0]:source;
+        if (!alias) {
+            const auto committed=source.step.current();
+            const Vec3 delta=desired-Vec3(committed.x,committed.y,committed.z);
+            const Vec3 travel=center-(source.step.fading()?source.fadeOrigin:source.center);
+            source.now=now; source.center=center;
+            source.step.request({desired.x,desired.y,desired.z},now,
+                source.step.valid() && (NorthlightGI::dot(delta,delta)>.002f*.002f || NorthlightGI::dot(travel,travel)>12*12));
+        }
+        const auto chosen=owner.step.renderDirection();
+        return {chosen.x,chosen.y,chosen.z};
+    }
+
+    bool renderCascade(ID3D11Device *d,ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,Directional &source,
+                       unsigned level,Vec3 center,Vec3 direction,float radius,float (*matrix)[4]) {
+        auto &cascade=source.maps[level];
+        if (!cascade.view && !createCascade(d,cascade)) return false;
+        const auto frame=NorthlightWorldMath::shadowFrame(center,direction,radius);
+        float values[7][4]{};
+        NorthlightWorldMath::shadowMatrixFrom(frame,radius,values[0]);
+        std::memcpy(matrix,values,64);
+        if (cascade.revision==snapshot.geometryRevision && !std::memcmp(cascade.matrix,values,64)) return true;
+        const Direction selected{direction.x,direction.y,direction.z};
+        const bool changed=cascade.direction!=selected;
+        if (cascade.revision && cascade.revision!=snapshot.geometryRevision)
+            source.step.request(selected,source.now,true);
+        bool saved=false;
+        if (changed) {
+            const bool eligible=cascade.revision==snapshot.geometryRevision &&
+                ((source.step.canPreserveHistory() && cascade.direction==source.step.current()) ||
+                 (source.step.fading() && cascade.direction==source.step.previous()));
+            if (eligible && (cascade.previous.view || createCascade(d,cascade.previous))) {
+                std::swap(static_cast<DepthTarget&>(cascade),cascade.previous);
+                std::memcpy(cascade.previousMatrix,cascade.matrix,64);
+                cascade.previousDirection=cascade.direction;saved=true;
+            } else cascade.previousDirection={};
+        }
+        D3D11_VIEWPORT viewport{0,0,1024,1024,0,1};
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->IASetInputLayout(layout.Get()); ctx->VSSetShader(vs.Get(),nullptr,0);
+        ctx->VSSetConstantBuffers(0,1,transform.GetAddressOf()); ctx->PSSetConstantBuffers(0,1,material.GetAddressOf());
+        ctx->RSSetState(raster.Get()); ctx->RSSetViewports(1,&viewport);
+        ctx->OMSetRenderTargets(0,nullptr,cascade.depth.Get());
+        ctx->ClearDepthStencilView(cascade.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+        drawMeshes(ctx,snapshot,meshes,values,cutout.Get(),opaque.Get());
+        std::memcpy(cascade.matrix,values,64); cascade.revision=snapshot.geometryRevision;
+        cascade.frame=frame;cascade.direction=selected;
+        if (source.step.commit(selected,source.now,saved) && changed && saved) source.fadeOrigin=center;
+        return true;
+    }
+
+    ID3D11ShaderResourceView *history(unsigned channel,unsigned level,float *matrix,float *directionWeight,float *reproject=nullptr) const {
+        const auto &source=directions[directions[channel].primary?0:channel];
+        const auto &cascade=source.maps[level];
+        if (!source.step.fading() || !cascade.previous.view || cascade.previousDirection!=source.step.previous()) return nullptr;
+        std::memcpy(matrix,cascade.previousMatrix,64);
+        directionWeight[0]=cascade.previousDirection.x;directionWeight[1]=cascade.previousDirection.y;
+        directionWeight[2]=cascade.previousDirection.z;directionWeight[3]=1-source.step.weight();
+        if (reproject) ShadowTransitionMath::reproject(cascade.frame,cascade.previousMatrix,cascade.frame.texel*512.f,reproject);
+        return cascade.previous.view.Get();
+    }
+
+    ID3D11ShaderResourceView *surfaceView(ID3D11Device *d,ID3D11DeviceContext *ctx,const StaticShadow::Request &request,
+                                         unsigned body,unsigned cascade,const StaticShadow::Vec3 &direction,float (*matrix)[4]) {
+        if (!lastScene || lastScene->map!=request.map) return nullptr;
+        if (std::none_of(std::begin(lastScene->coverage),std::end(lastScene->coverage),[&](const auto &covered){
+            return NorthlightGI::dot(covered,direction)>=.999847695f;
+        })) return nullptr;
+        auto &source=directions[directions[body+1].primary?0:body+1];
+        return renderCascade(d,ctx,*lastScene,source,cascade,request.center,direction,
+            cascade?request.farRadius:NorthlightShadowCascades::NearRadius,matrix)?source.maps[cascade].view.Get():nullptr;
+    }
+
+    ID3D11ShaderResourceView *fogView(ID3D11Device *d,ID3D11DeviceContext *ctx,const StaticShadow::Request &request,
+                                    unsigned body,const StaticShadow::Vec3 &direction,float (&matrix)[4][4],uint64_t &revision) {
+        auto *view=surfaceView(d,ctx,request,body,1,direction,matrix);
+        revision=view?lastScene->geometryRevision:0;
+        return view;
+    }
 
     bool render(ID3D11Device *d,ID3D11DeviceContext *ctx,const StaticShadow::Request &request,float (*rows)[4]) {
         streamer.request(request);
         auto snapshot=streamer.snapshot();
         if (!snapshot || snapshot->map!=request.map || snapshot->placements.empty()) return false;
         if (map!=request.map) {
-            meshes.clear(); map=request.map;
+            meshes.clear(); transmissionMeshes.clear(); map=request.map;
             for (auto &slot:slots) slot.valid=false;
-            for (auto &c:cascades) c.revision=0;
+            for (auto &source:directions) for (auto &c:source.maps) c.revision=0;
         }
-        for (auto it=meshes.begin();it!=meshes.end();) {
-            if (!snapshot->models.count(it->first)) it=meshes.erase(it); else ++it;
-        }
-        for (auto &entry:snapshot->models) {
-            auto &mesh=meshes[entry.first];
-            if ((!mesh.vertices || mesh.revision!=entry.second->contentRevision) && !upload(d,*entry.second,mesh)) return false;
-        }
-        D3D11_VIEWPORT viewport{0,0,1024,1024,0,1};
+        if (!syncMeshes(d,*snapshot,meshes,false)) return false;
         for (unsigned i=0;i<2;++i) {
-            float values[7][4]{};
-            auto &cascade=cascades[i];
             const float radius=i?request.farRadius:NorthlightShadowCascades::NearRadius;
-            NorthlightWorldMath::shadowMatrix(request.center,request.directions[0],radius,values[0]);
-            std::memcpy(rows[7+4*i],values,64);
-            if (cascade.revision==snapshot->geometryRevision && !std::memcmp(cascade.matrix,values,64)) continue;
-            ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            ctx->IASetInputLayout(layout.Get()); ctx->VSSetShader(vs.Get(),nullptr,0);
-            ctx->VSSetConstantBuffers(0,1,transform.GetAddressOf()); ctx->PSSetConstantBuffers(0,1,material.GetAddressOf());
-            ctx->RSSetState(raster.Get()); ctx->RSSetViewports(1,&viewport);
-            ctx->OMSetRenderTargets(0,nullptr,cascade.depth.Get());
-            ctx->ClearDepthStencilView(cascade.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
-            drawMeshes(ctx,*snapshot,values,cutout.Get(),opaque.Get());
-            std::memcpy(cascade.matrix,values,64); cascade.revision=snapshot->geometryRevision;
+            if (!renderCascade(d,ctx,*snapshot,directions[0],i,request.center,request.directions[0],radius,rows+7+4*i)) return false;
         }
         lastScene=std::move(snapshot);
         return true;

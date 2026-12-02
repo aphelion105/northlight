@@ -6,23 +6,20 @@
 #include <filesystem>
 #include <DirectXPackedVector.h>
 #include "d3d11_hdr.h"
+#include "d3d11_haze.h"
+#include "underwater_fade.h"
 #include "d3d11_spell_fog.h"
 #include "SpellFogFixture.h"
 #include "d3d11_material_cache.h"
 #include "d3d11_water_program.h"
+#include "d3d11_puddles.h"
+#include "d3d11_water_refraction.h"
 #include "d3d11_liquid_surface.h"
 #include "d3d11_water_mirror.h"
 #include "d3d11_water_ground.h"
-#include "WaterMirror.h"
-#include "RegionalSlime.h"
-#include "TideglassSkyMemory.h"
 #include "d3d11_native_lights.h"
 #include "d3d11_particle_lights.h"
-#include "PointProject.h"
-#include "ProjectCaster.h"
-#include "PointCutout.h"
-#include "StaticCasterPS.h"
-#include "StaticCasterOpaquePS.h"
+#include "d3d11_shadows.h"
 #include "d3d11_actor.h"
 #include "d3d11_displacement.h"
 #include "d3d11_weather.h"
@@ -31,10 +28,264 @@
 using namespace nl11;
 static void check(bool valid,const char *message) { if (!valid) throw std::runtime_error(message); }
 #include "d3d11_lighting_cases.inl"
+#include "d3d11_point_transmission_case.inl"
+#include "d3d11_quest_marker_case.inl"
 #include "d3d11_water_contact_cases.inl"
+#include "d3d11_water_waves_case.inl"
+#include "d3d11_underwater_surface_case.inl"
 #include "d3d11_displacement_case.inl"
 #include "d3d11_sky_cases.inl"
 #include "d3d11_native_shadow_case.inl"
+static void testCompositeSampleDarkening(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
+    constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    Texture original,processed,composited,decoded;
+    check(original.create(dev,2,2,fmt,fmt,{4,0},true) && processed.create(dev,2,2,fmt,fmt,{1,0},true) &&
+          composited.create(dev,2,2,fmt,fmt,{4,0},true) && decoded.create(dev,2,2,fmt,fmt,{1,0},true),"MSAA color fixture targets");
+    constexpr char code[]=R"(
+        Texture2DMS<float4> Samples : register(t0);
+        float4 Source(uint i:SV_SampleIndex):SV_Target {return i==0?float4(.2,.2,.2,.25):float4(.6,.6,.6,1);}
+        float4 Read(float4 p:SV_Position):SV_Target {
+            int2 xy=int2(p.xy);
+            float4 a=Samples.Load(xy,0),b=Samples.Load(xy,1),c=Samples.Load(xy,2),d=Samples.Load(xy,3);
+            return float4(a.r,a.a,(a.r+b.r+c.r+d.r)*.25,d.a);
+        })";
+    auto compile=[&](const char *entry) {
+        ComPtr<ID3DBlob> bytecode; ComPtr<ID3D11PixelShader> shader;
+        check(SUCCEEDED(D3DCompile(code,sizeof code-1,nullptr,nullptr,nullptr,entry,"ps_5_0",0,0,&bytecode,nullptr)) &&
+              SUCCEEDED(dev->CreatePixelShader(bytecode->GetBufferPointer(),bytecode->GetBufferSize(),nullptr,&shader)),"MSAA sample fixture shader");
+        return shader;
+    };
+    const auto source=compile("Source"),read=compile("Read");
+    ctx->ClearState();
+    const D3D11_VIEWPORT viewport{0,0,2,2,0,1}; ctx->RSSetViewports(1,&viewport);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+    ctx->OMSetRenderTargets(1,original.rtv.GetAddressOf(),nullptr); ctx->PSSetShader(source.Get(),nullptr,0); ctx->Draw(3,0);
+    const float darker[]={.25f,.25f,.25f,1}; ctx->ClearRenderTargetView(processed.rtv.Get(),darker);
+    ctx->OMSetRenderTargets(1,composited.rtv.GetAddressOf(),nullptr);
+    ID3D11ShaderResourceView *inputs[]={original.srv.Get(),processed.srv.Get()}; ctx->PSSetShaderResources(1,2,inputs);
+    ctx->PSSetShader(contact.msColor.Get(),nullptr,0); ctx->Draw(3,0);
+    ctx->OMSetRenderTargets(1,decoded.rtv.GetAddressOf(),nullptr); ctx->PSSetShaderResources(0,1,composited.srv.GetAddressOf());
+    ctx->PSSetShader(read.Get(),nullptr,0); ctx->Draw(3,0); ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    D3D11_TEXTURE2D_DESC desc{}; decoded.texture->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging; check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"MSAA sample readback");
+    ctx->CopyResource(staging.Get(),decoded.texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Map MSAA samples");
+    const auto *pixels=static_cast<const uint16_t *>(mapped.pData);
+    using DirectX::PackedVector::XMConvertHalfToFloat;
+    const float edge=XMConvertHalfToFloat(pixels[0]),alpha=XMConvertHalfToFloat(pixels[1]);
+    const float average=XMConvertHalfToFloat(pixels[2]),opaque=XMConvertHalfToFloat(pixels[3]);
+    ctx->Unmap(staging.Get(),0);ctx->ClearState();
+    printf("4x MSAA dark edge sample %.4f, resolved color %.4f, native alpha %.2f/%.2f\n",edge,average,alpha,opaque);
+    check(std::abs(edge-.1f)<.002f && std::abs(average-.25f)<.002f && alpha==.25f && opaque==1,
+          "Darkening preserves positive edge coverage, resolved color and individual alpha");
+}
+static void testLocalLampFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
+    LightingFixture f(dev,ctx);
+    Texture field;
+    constexpr auto fmt=DXGI_FORMAT_R32G32B32A32_FLOAT;
+    check(field.create(dev,1,1,fmt,fmt,{1,0},true),"Lamp fog field");
+    const float clear[]={0,0,0,0}; ctx->ClearRenderTargetView(field.rtv.Get(),clear);
+    f.world[15][2]=12;
+    f.world[21][0]=1; f.world[21][3]=128;
+    f.world[52][0]=1;
+    f.world[58][0]=.5f; f.world[58][1]=1; f.world[58][2]=.25f; f.world[58][3]=.5f;
+    LampConstants lamps;
+    lamps.position[0][2]=6; lamps.position[0][3]=3;
+    lamps.colour[0][0]=2;
+    auto render=[&](float extinction,float distance) {
+        lamps.fogExtinction[0]=extinction;
+        ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,(100.f-10.f/distance)/99.9f,0);
+        f.clear();
+        check(contact.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,nullptr,nullptr,
+              nullptr,nullptr,nullptr,field.srv.Get(),&lamps),"World lamp volume composite");
+        check(contact.lampFogRendered==(extinction>0),"World lamp volume demand follows extinction");
+        return f.pixel(32,32);
+    };
+    const auto dry=render(0,12),lit=render(.8f,12),blocked=render(.8f,2);
+    printf("Local lamp fog red: clear %d, scattered %d, occluded %d\n",dry[0],lit[0],blocked[0]);
+    check(lit[0]>dry[0]+25 && lit[1]==dry[1] && lit[2]==dry[2] && blocked==dry,
+          "Local fog scatters only the lamp hue and stops at the native receiver depth");
+}
+static void testHorizonFogComposite(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
+    LightingFixture f(dev,ctx);
+    constexpr UINT n=LightingFixture::size,half=n/2;
+    constexpr auto rgba=DXGI_FORMAT_R32G32B32A32_FLOAT,red=DXGI_FORMAT_R32_FLOAT;
+    Texture scene,depth,medium;
+    check(scene.create(dev,n,n,rgba,rgba,{1,0},true) && depth.create(dev,n,n,red,red,{1,0},false) &&
+          medium.create(dev,half,half,rgba,rgba,{1,0},false),"Horizon composite inputs");
+    const float color[]={0,0,0,.6f};
+    ctx->ClearRenderTargetView(scene.rtv.Get(),color);
+    std::vector<float> depths(n*n);
+    std::vector<std::array<float,4>> fog(half*half);
+    // The thin sky opening at x=40 has no far-depth representative in its four nearest cells.
+    for (UINT y=0;y<n;++y) for (UINT x=0;x<n;++x)
+        depths[y*n+x]=(x==40 || x>=43)?1.f:.4f;
+    for (UINT y=0;y<half;++y) for (UINT x=0;x<half;++x)
+        fog[y*half+x]=depths[(2*y+1)*n+2*x+1]==1?std::array<float,4>{0,0,.25f,0}:
+                                                    std::array<float,4>{0,.25f,0,0};
+    ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,depths.data(),n*sizeof(float),0);
+    ctx->UpdateSubresource(medium.texture.Get(),0,nullptr,fog.data(),half*sizeof(fog[0]),0);
+    f.world[34][0]=1;f.world[34][3]=4; // red distant haze, behind the opaque scattering layer
+    ctx->ClearState();
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+    ctx->PSSetConstantBuffers(0,1,contact.constants.GetAddressOf());
+    ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
+    std::fill_n(samplers,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,contact.point.Get());
+    ctx->PSSetSamplers(0,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,samplers);
+    ctx->PSSetShaderResources(16,1,medium.srv.GetAddressOf());
+    auto draw=[&](bool localFog) {
+        f.world[21][0]=localFog?1.f:0.f;
+        ctx->UpdateSubresource(contact.constants.Get(),0,nullptr,f.world,0,0);
+        contact.horizon.draw(ctx,f.scene.rtv.Get(),n,n,scene.srv.Get(),depth.srv.Get(),nullptr);
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    };
+    draw(false);
+    const auto bareHaze=f.pixel(43,32);
+    draw(true);
+    const auto nearPixel=f.pixel(42,32),farPixel=f.pixel(43,32),opening=f.pixel(40,32);
+    printf("Horizon composite: clear sky red %d, fogged sky blue %d, foreground green %d, sky opening blue %d\n",
+           bareHaze[0],farPixel[2],nearPixel[1],opening[2]);
+    check(bareHaze[0]>220 && bareHaze[1]==0 && bareHaze[2]==0 &&
+          nearPixel[0]==0 && nearPixel[1]>130 && nearPixel[2]==0 && farPixel[0]==0 && farPixel[1]==0 && farPixel[2]>130 &&
+          opening==farPixel,"Haze behind local fog and depth-aware sampling at the skyline");
+
+    RegionalHaze regional;
+    NorthlightUnderwater::Fade submersion;
+    NorthlightCelestialProfiles::Profile profile;
+    profile.fogTint[0][0]=.2f;profile.fogTintStrength[0]=1;
+    profile.fogBrightness[2]=.35f;
+    NorthlightWmoContext::Lighting sky;
+    sky.dayFraction=.65f; std::fill_n(sky.direct,3,1.f);
+    auto ground=std::make_unique<NorthlightRegionalFog::Field>();
+    ground->originX=ground->originY=-256;
+    for (auto &t:ground->texels) t.height=1;
+    f.world[25][0]=-.01f;f.world[25][1]=f.world[25][2]=f.world[25][3]=1;
+    std::fill_n(f.world[26],3,.4f);
+    // A horizontal view across ground at z=0. The shader receives the actual CPU frame constants.
+    f.world[4][1]=0;f.world[4][2]=1;f.world[5][1]=1;f.world[5][2]=0;
+    auto drawRegional=[&](unsigned time,bool authored=false,bool underwater=false) {
+        submersion.update("Kalimdor",true,underwater,time);
+        regional.upload(f.world,{},profile,&sky,"Kalimdor",ground.get(),nullptr,authored,true,false,submersion.scale(),time);
+        draw(false);
+        return f.pixel(43,31);
+    };
+    f.world[6][2]=0;
+    const auto low=drawRegional(1000);
+    printf("Regional daylight: RGB %d/%d/%d, edge %.4f, solar lobe %.4f/%.4f\n",
+           low[0],low[1],low[2],f.world[64][3],f.world[67][2],f.world[67][3]);
+    check(f.world[64][3]==0 && std::hypot(f.world[67][2],f.world[67][3])>.01f &&
+          low[0]+10<low[1] && std::abs(low[1]-low[2])<=2,"Regional daylight uses the solar disc and the daylight fog tint");
+    f.world[6][2]=60;
+    const auto elevated=drawRegional(4000);
+    check(f.world[64][3]<-.05f && elevated[1]+5<low[1],"Ground below the camera lowers the visible haze band");
+    drawRegional(4250,false,true);drawRegional(4500,false,true);
+    check(f.world[67][2]==0 && f.world[67][3]==0,"Submersion fades the directional haze");
+    const auto authored=drawRegional(5000,true);
+    check(authored==std::array<int,3>{0,0,0},"Authored fog owns its horizon");
+    sky.dayFraction=0;
+    const auto night=drawRegional(8000);
+    check(f.world[67][2]==0 && f.world[67][3]==0 && night[1]+15<elevated[1] && night[0]==night[1],
+          "Night applies the night profile and a set sun contributes no directional lobe");
+    printf("Regional haze: low green %d, elevated %d, night %d, authored %d\n",low[1],elevated[1],night[1],authored[1]);
+    ctx->ClearState();
+}
+
+static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
+    using DirectX::PackedVector::XMConvertFloatToHalf;
+    using DirectX::PackedVector::XMConvertHalfToFloat;
+    constexpr auto fogFormat=DXGI_FORMAT_R16G16B16A16_FLOAT,depthFormat=DXGI_FORMAT_R32_FLOAT;
+    Texture fog,depth;
+    check(contact.fogTemporal.shader && fog.create(dev,3,3,fogFormat,fogFormat,{1,0},true) &&
+          depth.create(dev,7,7,depthFormat,depthFormat,{1,0},true),"Fog history fixture targets");
+    D3D11_TEXTURE2D_DESC desc{};
+    fog.texture->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Fog history readback");
+    float rows[256][4]{};
+    constexpr float identity[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    NorthlightEffectRegisters::cameraRows({7,7,1,1,.1f,100,0,1},identity,rows);
+    rows[21][0]=1;
+    FogHistory history;
+    ctx->ClearState();
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+    ctx->PSSetConstantBuffers(0,1,contact.constants.GetAddressOf());
+    ctx->PSSetSamplers(1,1,contact.point.GetAddressOf());
+    ctx->PSSetSamplers(9,1,contact.point.GetAddressOf());
+    auto draw=[&](const char *scene,float deviceDepth,bool seed,bool reuse,float red,float alpha,bool asymmetric=false) {
+        uint16_t values[9][4];
+        constexpr float priorColumns[]={.4f,.6f,.85f};
+        for (unsigned i=0;i<9;++i) {
+            const float light=seed?(asymmetric?priorColumns[i%3]:.7f):i==4?.3f:.55f;
+            std::fill_n(values[i],3,XMConvertFloatToHalf(light));
+            values[i][3]=XMConvertFloatToHalf(seed?.6f:i==4?.8f:.5f);
+        }
+        ctx->UpdateSubresource(fog.texture.Get(),0,nullptr,values,3*sizeof values[0],0);
+        const float clear[]={deviceDepth,0,0,0};
+        ctx->ClearRenderTargetView(depth.rtv.Get(),clear);
+        check(history.resolve(dev,ctx,contact.fogTemporal,contact.constants.Get(),contact.point.Get(),
+                              contact.linear.Get(),fog,depth.srv.Get(),3,3,rows,scene,false)==reuse,
+              "Fog history admission");
+        history.endFrame();
+        ctx->CopyResource(staging.Get(),fog.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read fog history");
+        const auto *center=reinterpret_cast<const uint16_t *>(static_cast<const char *>(mapped.pData)+mapped.RowPitch)+4;
+        const float r=XMConvertHalfToFloat(center[0]),a=XMConvertHalfToFloat(center[3]);
+        ctx->Unmap(staging.Get(),0);
+        printf("Fog history RGB %.4f, transmission %.4f\n",r,a);
+        check(std::abs(r-red)<.002f && std::abs(a-alpha)<.002f,"Fog history clamps scattering and validates previous receiver depth");
+    };
+    draw("Azeroth",.6f,true,false,.7f,.6f);
+    draw("Azeroth",.6f,false,true,.5125f,.63f);
+    draw("Azeroth",.82f,false,true,.3f,.8f);
+    draw("Azeroth",1,false,true,.3f,.8f);
+    draw("Kalimdor",.6f,true,false,.7f,.6f);
+    rows[6][0]=80;
+    draw("Kalimdor",.6f,false,false,.3f,.8f);
+    history.endFrame();
+    draw("Kalimdor",.6f,false,false,.3f,.8f);
+    constexpr float angle=.35f;
+    const float cosYaw=std::cos(angle),sinYaw=std::sin(angle);
+    const float yaw[]={cosYaw,0,-sinYaw,0,0,1,0,0,sinYaw,0,cosYaw,0,0,0,0,1};
+    std::memcpy(rows[3],yaw,sizeof yaw);
+    draw("Northrend",.6f,true,false,.6f,.6f,true);
+    std::memcpy(rows[3],identity,sizeof identity);
+    const float rayX=-1.f/7;
+    const float uv=.5f+.5f*(rayX*cosYaw-sinYaw)/(rayX*sinYaw+cosYaw);
+    const float reprojected=.4f+.2f*(3*uv-.5f);
+    draw("Northrend",.6f,false,true,.3f+.85f*(reprojected-.3f),.63f);
+    Texture filtered;
+    check(contact.fogSpatial.shader && filtered.create(dev,3,3,fogFormat,fogFormat,{1,0},true),"Fog edge filter target");
+    uint16_t beam[9][4]{};
+    for (unsigned i=0;i<9;++i) beam[i][3]=XMConvertFloatToHalf(1);
+    beam[4][0]=XMConvertFloatToHalf(1); beam[4][3]=XMConvertFloatToHalf(.4f);
+    ctx->UpdateSubresource(fog.texture.Get(),0,nullptr,beam,3*sizeof beam[0],0);
+    rows[34][0]=2;
+    ctx->UpdateSubresource(contact.constants.Get(),0,nullptr,rows,0,0);
+    for (bool edge:{false,true}) {
+        float opaque[7][7];
+        for (auto &row:opaque) for (unsigned x=0;x<7;++x) row[x]=edge && x!=3?1.f:.6f;
+        ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,opaque,sizeof opaque[0],0);
+        contact.fogSpatial.draw(ctx,filtered.rtv.Get(),3,3,fog.srv.Get(),depth.srv.Get(),nullptr);
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        ctx->CopyResource(staging.Get(),filtered.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read the filtered fog edge");
+        const auto *center=reinterpret_cast<const uint16_t *>(static_cast<const char *>(mapped.pData)+mapped.RowPitch)+4;
+        const float red=XMConvertHalfToFloat(center[0]),alpha=XMConvertHalfToFloat(center[3]);
+        ctx->Unmap(staging.Get(),0);
+        printf("Fog spatial filter %s: scatter %.4f, transmission %.4f\n",edge?"depth edge":"same depth",red,alpha);
+        check(std::abs(red-(edge?1.f:.375f))<.002f && std::abs(alpha-(edge?.4f:.775f))<.002f,
+              "Fog blur softens beams within their surface and preserves foreground silhouettes");
+    }
+    ctx->ClearState();
+}
 static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,UINT samples,UINT w,UINT h) {
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width=w; desc.Height=h; desc.ArraySize=desc.MipLevels=1; desc.SampleDesc.Count=samples;
@@ -377,9 +628,7 @@ static void testWeather(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &re
     float background[]={.125f,.125f,.125f,.6f};
     NorthlightWeather::State climate{NorthlightWeather::Kind::Snow,1,1};
     UINT left,right,top,bottom;
-    auto capture=[&](double seconds,bool centerClear) {
-        ctx->ClearRenderTargetView(target.rtv.Get(),background);
-        check(weather.drawLens(dev,ctx,renderer,target.rtv.Get(),climate,0,seconds),"Weather lens draw");
+    auto readTarget=[&](bool centerClear) {
         ctx->CopyResource(staging.Get(),target.texture.Get());
         D3D11_MAPPED_SUBRESOURCE read{}; check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Weather readback");
         unsigned changed=0,badAlpha=0,center=0;
@@ -399,6 +648,80 @@ static void testWeather(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &re
         check(!badAlpha && !(centerClear && center),"Weather changed scene alpha or frosted the lens center");
         return changed;
     };
+    auto capture=[&](double seconds,bool centerClear) {
+        ctx->ClearRenderTargetView(target.rtv.Get(),background);
+        check(weather.drawLens(dev,ctx,renderer,target.rtv.Get(),climate,0,seconds),"Weather lens draw");
+        return readTarget(centerClear);
+    };
+    {
+        constexpr char shader[]="float4 main():SV_Target {return float4(.85,.7,.5,.5);}";
+        ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> particle;
+        check(SUCCEEDED(D3DCompile(shader,sizeof shader-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,&code,nullptr)) &&
+              SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&particle)),"Native rain test pixel shader");
+        D3D11_BLEND_DESC bs{};auto &rt=bs.RenderTarget[0];
+        rt.BlendEnable=TRUE;rt.SrcBlend=D3D11_BLEND_DEST_COLOR;rt.DestBlend=D3D11_BLEND_SRC_COLOR;
+        rt.SrcBlendAlpha=D3D11_BLEND_ZERO;rt.DestBlendAlpha=D3D11_BLEND_ONE;
+        rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> original;
+        check(SUCCEEDED(dev->CreateBlendState(&bs,&original)),"Native rain stock blend");
+        const float factor[]={.25f,.5f,.75f,1};
+        ctx->ClearState();ctx->ClearRenderTargetView(target.rtv.Get(),background);
+        ctx->OMSetRenderTargets(1,target.rtv.GetAddressOf(),nullptr);ctx->OMSetBlendState(original.Get(),factor,~0u);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->PSSetShader(particle.Get(),nullptr,0);
+        D3D11_VIEWPORT vp{0,0,float(w),float(h),0,1};ctx->RSSetViewports(1,&vp);
+        D3D11_RENDER_TARGET_BLEND_DESC source{};const DrawCall draw{3,1,0,0,0,false};
+        weather.bound=NorthlightWeather::Kind::Snow;
+        check(!weather.drawNativeRain(dev,ctx,draw,source,weather.bound),"Snow blend is owned by the native game");
+        weather.bound=NorthlightWeather::Kind::Rain;
+        check(weather.drawNativeRain(dev,ctx,draw,source,weather.bound),"Replace native rain colour blend");
+        float actualFactor[4]{};UINT sampleMask=0;ComPtr<ID3D11BlendState> restored;
+        ctx->OMGetBlendState(&restored,actualFactor,&sampleMask);ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        check(restored==original && !std::memcmp(factor,actualFactor,sizeof factor) && sampleMask==~0u &&
+              source.SrcBlend==D3D11_BLEND_DEST_COLOR,"Native rain restores the exact blend state");
+        check(readTarget(false)==w*h,"Native rain brightens a dark surface and preserves its native alpha operation");
+        ctx->CopyResource(staging.Get(),target.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Native rain blend readback");
+        int red=static_cast<const uint8_t*>(read.pData)[0];ctx->Unmap(staging.Get(),0);
+        check(std::abs(red-124)<=1,"Source alpha blends the original rain colour against the dark scene");
+        printf("Native rain source-alpha red %d, original destination-alpha channel preserved\n",red);
+        rt.SrcBlendAlpha=D3D11_BLEND_DEST_ALPHA;rt.DestBlendAlpha=D3D11_BLEND_SRC_ALPHA;
+        ComPtr<ID3D11BlendState> coupled;
+        check(SUCCEEDED(dev->CreateBlendState(&bs,&coupled)),"Native rain coupled colour and alpha");
+        ctx->ClearRenderTargetView(target.rtv.Get(),background);ctx->OMSetRenderTargets(1,target.rtv.GetAddressOf(),nullptr);
+        ctx->OMSetBlendState(coupled.Get(),factor,~0u);
+        check(weather.drawNativeRain(dev,ctx,draw,source,weather.bound),"Native rain applies D3D9 coupled alpha");
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->CopyResource(staging.Get(),target.texture.Get());
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Native rain coupled readback");
+        const int alpha=static_cast<const uint8_t*>(read.pData)[3];ctx->Unmap(staging.Get(),0);ctx->ClearState();
+        check(std::abs(alpha-140)<=1,"Native glow receives rain alpha from the D3D9 source-alpha equation");
+        check(Weather::stockRainArt(0x48bddb4cc6574852ull,0x33545844,4,32) &&
+              Weather::stockRainArt(0x4242cd30979b5bafull,21,4,32) &&
+              !Weather::stockRainArt(0x48bddb4cc6574853ull,0x33545844,4,32) &&
+              !Weather::stockRainArt(0x48bddb4cc6574852ull,0x33545844,8,64),
+              "Stock rain requires the expected compressed or decoded material and mip dimensions");
+        check(Weather::stockSnowArt(0xd2b3bd323266bc3aull,0x33545844,32,32) &&
+              Weather::stockSnowArt(0x069cffc0f345604eull,21,32,32) &&
+              !Weather::stockSnowArt(0xd2b3bd323266bc3bull,0x33545844,32,32) &&
+              !Weather::stockSnowArt(0xd2b3bd323266bc3aull,0x33545844,32,16),
+              "Stock snow requires its authored flake mip");
+        const auto snowfall=NorthlightWeather::Kind::Snow;
+        weather.count(Weather::primitives(300,D3D11_PRIMITIVE_TOPOLOGY_POINTLIST),2,snowfall);
+        weather.count(Weather::primitives(300,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST),1,snowfall);
+        weather.count(Weather::primitives(6,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP),1,snowfall);
+        check(weather.observed.primitives==704 && weather.observed.draws==3 && weather.observed.kind==snowfall,
+              "Point flakes count once per vertex and triangle submissions count their actual primitives");
+        NorthlightWeather::Sample rain;rain.memory=true;rain.memoryKind=NorthlightWeather::Kind::Rain;rain.memoryIntensity=1;
+        weather.tracker.frame(rain,.1f);
+        check(weather.rainMist(0x404641c553044cfcull,21,8,32) &&
+              !weather.rainMist(0x404641c553044cfdull,21,8,32) && !weather.rainMist(0x404641c553044cfcull,21,32,8),
+              "Only the identified rain mist art on its native mip layout is suppressed");
+        weather.setBackdrop(true);
+        check(!weather.rainMist(0x404641c553044cfcull,21,8,32),"Menu weather keeps its original mist");
+        weather.setBackdrop(false);
+        rain.memoryKind=NorthlightWeather::Kind::Snow;weather.tracker.frame(rain,.1f);
+        check(!weather.rainMist(0x404641c553044cfcull,21,8,32),"Snow keeps the same mist art");
+    }
     weather.frostStrength=0; const unsigned flakes=capture(1,false);
     weather.strength[1]=0; weather.frostStrength=1;
     for (int i=1;i<=25;++i) weather.lens.advance(1+i*.1,1,true,0,float(w)/h);
@@ -433,13 +756,104 @@ static void testWeather(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &re
     snow.memory=true; snow.memoryKind=NorthlightWeather::Kind::Snow; snow.memoryIntensity=.3f;
     for (int i=0;i<60;++i) backdrop.tracker.frame(snow,.1f);
     ctx->ClearRenderTargetView(target.rtv.Get(),background);
+    check(backdrop.setBackdropScene("Menu:ui_human") && !backdrop.renderBackdrop(dev,ctx,renderer,target.rtv.Get()),
+          "A dry human backdrop ignores incidental snowy texture packets");
+    check(backdrop.setBackdropScene("Menu:ui_dwarf") && backdrop.menuClimate.intensity==.3f,
+          "A dwarf backdrop selects the authored menu's snowfall");
     check(backdrop.renderBackdrop(dev,ctx,renderer,target.rtv.Get()),"Camera-independent native backdrop lens");
     check(backdrop.backdrop && renderer.targets.w==w && renderer.targets.h==h,"Backdrop weather uses the native target dimensions");
     backdrop.lens.frost=1;
     backdrop.setBackdrop(false);
     check(backdrop.tracker.state().kind==NorthlightWeather::Kind::None && backdrop.lens.frost==0 &&
           backdrop.lens.count==0 && backdrop.sandPoints==0,"World and backdrop weather histories are independent");
+
+    Texture backdropDepth;
+    check(backdropDepth.create(dev,w,h,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},false),"Backdrop depth fixture");
+    std::vector<float> depths(w*h);
+    for (UINT y=0;y<h;++y) std::fill_n(depths.data()+w*y+w/2,w/2,1.f);
+    ctx->UpdateSubresource(backdropDepth.texture.Get(),0,nullptr,depths.data(),w*sizeof(float),0);
+    float world[256][4]{};
+    const float view[]={1,0,0,0,0,0,1,0,0,-1,0,0,0,0,0,1};
+    NorthlightEffectRegisters::cameraRows({w,h,1,1,.1f,100,0,1},view,world);
+    std::fill_n(world[17],3,1.f);std::fill_n(world[18],3,.5f);
+    for (bool performance:{false,true}) {
+        auto layer=std::make_unique<Weather>();layer->performance=performance;
+        check(layer->init(dev),"Menu precipitation shaders");
+        layer->particleSize[0]=layer->particleSize[1]=2.5f;
+        for (auto kind:{NorthlightWeather::Kind::Rain,NorthlightWeather::Kind::Snow}) {
+            NorthlightWeather::Sample observed; observed.memory=true;observed.memoryKind=kind;observed.memoryIntensity=1;
+            layer->tracker={};
+            for (int i=0;i<60;++i) layer->tracker.frame(observed,.1f);
+            unsigned total=0;
+            for (float seconds:{1.f,1.8f,2.6f,3.4f}) {
+                ctx->ClearRenderTargetView(target.rtv.Get(),background);
+                check(layer->drawPrecipitation(dev,ctx,renderer,target.rtv.Get(),backdropDepth.srv.Get(),world,seconds),
+                      "Draw menu precipitation against native depth");
+                total+=readTarget(false);
+                check(left>=w/2,"Precipitation must stay behind foreground menu geometry");
+            }
+            printf("Menu %s precipitation (%s): %u visible pixel samples, foreground unchanged\n",
+                   NorthlightWeather::kindName(kind),performance?"performance":"quality",total);
+            check(total>15,"Open menu depth receives precipitation");
+        }
+    }
 }
+static void testTerrainPuddles(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT w=32,h=16;
+    constexpr auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
+    constexpr auto depthFormat=DXGI_FORMAT_R32_FLOAT;
+    constexpr auto groundFormat=DXGI_FORMAT_R32G32B32A32_FLOAT;
+    WaterProgram shader;check(shader.init(dev,bytes_TideglassPuddles),"Terrain puddle shader");
+    Texture scene,depth,ground,out;
+    check(scene.create(dev,1,1,fmt,fmt,{1,0},false) && out.create(dev,w,h,fmt,fmt,{1,0},true) &&
+          depth.create(dev,w,h,depthFormat,depthFormat,{1,0},false) &&
+          ground.create(dev,1,1,groundFormat,groundFormat,{1,0},false),"Terrain puddle targets");
+    const BYTE color[]={128,128,128,77};ctx->UpdateSubresource(scene.texture.Get(),0,nullptr,color,sizeof color,0);
+    const float groundCell[]={0,1,0,0};ctx->UpdateSubresource(ground.texture.Get(),0,nullptr,groundCell,sizeof groundCell,0);
+    float raw[h][w];
+    for (auto &row:raw) for (unsigned x=0;x<w;++x) row[x]=1.01f-1.f/(x<w/2?4.f:3.f);
+    ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,raw,sizeof raw[0],0);
+    D3D11_TEXTURE2D_DESC desc;out.texture->GetDesc(&desc);
+    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Terrain puddle readback");
+    D3D11_BLEND_DESC blend{};blend.RenderTarget[0].RenderTargetWriteMask=7;
+    ComPtr<ID3D11BlendState> rgb;check(SUCCEEDED(dev->CreateBlendState(&blend,&rgb)),"Preserve puddle alpha");
+    float c[256][4]{};
+    c[0][2]=w;c[0][3]=h;c[1][0]=1.f/w;c[1][1]=1.f/h;c[2][0]=c[2][1]=1;
+    c[3][0]=1.01f;c[3][1]=-1;c[3][2]=c[3][3]=1;
+    c[4][0]=c[5][1]=1;c[6][2]=-1;c[7][2]=4;c[8][3]=1;
+    c[16][0]=c[17][1]=1;c[18][2]=-1;c[19][2]=4;c[19][3]=1;
+    c[14][2]=1;c[43][0]=c[43][1]=-32;c[43][2]=1.f/64;c[43][3]=GroundMap::kCellSize;c[45][3]=-1;
+    constexpr float alpha=77.f/255.f;
+    const float clear[]={.5f,.5f,.5f,alpha};
+    const D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
+    auto measure=[&](float wetness) {
+        ctx->ClearRenderTargetView(out.rtv.Get(),clear);
+        c[42][0]=wetness;c[42][1]=wetness;c[42][2]=1;
+        ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+        ID3D11ShaderResourceView *inputs[29]={depth.srv.Get(),depth.srv.Get(),scene.srv.Get()};inputs[7]=ground.srv.Get();
+        shader.bind(ctx,inputs);
+        ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());ctx->PSSetSamplers(0,16,samplers);
+        ctx->RSSetViewports(1,&viewport);ctx->OMSetRenderTargets(1,out.rtv.GetAddressOf(),nullptr);
+        ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->Draw(3,0);ctx->ClearState();
+        ctx->CopyResource(staging.Get(),out.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Read terrain puddles");
+        unsigned changed=0,raised=0,alphaChanged=0;
+        for (unsigned y=0;y<h;++y) for (unsigned x=0;x<w;++x) {
+            const auto *p=static_cast<const BYTE*>(read.pData)+y*read.RowPitch+x*4;
+            if (std::memcmp(p,color,3)) ++(x<w/2?changed:raised);
+            alphaChanged+=p[3]!=color[3];
+        }
+        ctx->Unmap(staging.Get(),0);check(!raised && !alphaChanged,"Puddles preserve raised geometry and native alpha");
+        return changed;
+    };
+    const auto dry=measure(0),wet=measure(1);
+    std::printf("Terrain puddles: %u dry pixels changed, %u wet ground pixels changed\n",dry,wet);
+    check(!dry && wet>32,"Rain affects visible ground only");
+}
+
 static void testWaterSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     WaterProgram shader; check(shader.init(dev,bytes_TideglassSkyMemory),"Sky memory shader");
     Texture scene,water,opaque,history;
@@ -475,6 +889,206 @@ static void testWaterSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &r
     const int sky=sample(1,1),liquid=sample(.5f,1),land=sample(1,.5f);
     printf("Water sky memory: %d sky cells, %d from water, %d from land\n",sky,liquid,land);
     check(sky>0 && liquid==0 && land==0,"Water sky observations must exclude liquid and opaque foreground");
+    WaterProgram extend;check(extend.init(dev,bytes_TideglassSkyExtend),"Sky extension shader");
+    Texture extended;check(extended.create(dev,2,8,fmt,fmt,{1,0},true),"Extended water sky");
+    BYTE bands[8][2][4]{};std::memcpy(bands[3][0],color,4);
+    ctx->UpdateSubresource(history.texture.Get(),0,nullptr,bands,sizeof bands[0],0);
+    ID3D11ShaderResourceView *src[19]{};src[18]=history.srv.Get();extend.bind(ctx,src);
+    ctx->PSSetSamplers(3,1,renderer.point.GetAddressOf());ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    D3D11_VIEWPORT vp{0,0,2,8,0,1};ctx->RSSetViewports(1,&vp);ctx->OMSetRenderTargets(1,extended.rtv.GetAddressOf(),nullptr);
+    ctx->Draw(3,0);ctx->ClearState();ctx->CopyResource(staging.Get(),extended.texture.Get());
+    D3D11_MAPPED_SUBRESOURCE read{};check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Extended sky readback");
+    bool correct=true;
+    for (unsigned y=0;y<8;++y) {
+        const auto *p=static_cast<const BYTE*>(read.pData)+y*read.RowPitch;
+        correct&=y==3?std::memcmp(p,color,4)==0:(p[0]==20 && p[1]==32 && p[2]==50 && p[3]==64);
+        correct&=p[7]==0;
+    }
+    ctx->Unmap(staging.Get(),0);check(correct,"Extend only from an observed sky band with premultiplied confidence");
+}
+static void testWaterRefraction(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT n=17;
+    WaterRefraction fill;check(fill.init(dev),"Water refraction shaders");
+    Texture water,opaque,scene;
+    for (auto *texture:{&water,&opaque}) check(texture->create(dev,n,n,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},false),"Refraction depths");
+    const auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
+    check(scene.create(dev,n,n,fmt,fmt,{1,0},false),"Refraction scene");
+    std::vector<float> depths(n*n,.5f);ctx->UpdateSubresource(water.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    std::vector<uint32_t> colour(n*n,0xff00ff00u);
+    std::fill(depths.begin(),depths.end(),.8f);
+    for (UINT y=6;y<12;++y) for (UINT x=6;x<12;++x) {depths[y*n+x]=.25f;colour[y*n+x]=0xff0000ffu;}
+    ctx->UpdateSubresource(opaque.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    ctx->UpdateSubresource(scene.texture.Get(),0,nullptr,colour.data(),n*4,0);
+    float c[256][4]{};
+    c[0][2]=c[0][3]=float(n);c[1][0]=c[1][1]=1.f/n;c[2][0]=c[2][1]=1;
+    c[3][0]=c[3][2]=c[3][3]=1;c[3][1]=-1;
+    ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+    ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+    ID3D11SamplerState *samplers[16];std::fill_n(samplers,16,renderer.point.Get());ctx->PSSetSamplers(0,16,samplers);
+    ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11ShaderResourceView *inputs[29]={water.srv.Get(),opaque.srv.Get(),scene.srv.Get()};
+    check(fill.draw(dev,ctx,renderer,n,n,inputs) && inputs[14] && inputs[15],"Render refraction fill chain");
+    auto sample=[&](Texture &t,UINT x,UINT y,UINT channels,UINT channel) {
+        D3D11_TEXTURE2D_DESC desc;t.texture->GetDesc(&desc);
+        desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Refraction staging");
+        ctx->CopyResource(staging.Get(),t.texture.Get());D3D11_MAPPED_SUBRESOURCE m{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&m)),"Refraction readback");
+        auto *row=reinterpret_cast<const uint16_t*>(static_cast<const BYTE*>(m.pData)+y*m.RowPitch);
+        float value=DirectX::PackedVector::XMConvertHalfToFloat(row[x*channels+channel]);ctx->Unmap(staging.Get(),0);return value;
+    };
+    auto &refracted=fill.push[0];
+    check(refracted.w==9 && refracted.h==9 && sample(refracted.hit,0,0,2,0)==3 &&
+          sample(refracted.hit,4,4,2,0)==4 && sample(refracted.colour,4,4,4,0)==0 &&
+          sample(refracted.colour,4,4,4,1)>.99f && sample(refracted.hit,4,4,2,1)>2.9f,
+          "Filled refraction must keep submerged colour and thickness behind a dry foreground object");
+    ctx->ClearState();
+}
+static void testWaterFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT n=8;
+    constexpr auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
+    Texture surface,water,solid,fog,result;
+    check(surface.create(dev,n,n,fmt,fmt,{1,0},true) && result.create(dev,n,n,fmt,fmt,{1,0},true) &&
+          fog.create(dev,n/2,n/2,fmt,fmt,{1,0},true),"Water fog colour targets");
+    for (auto *texture:{&water,&solid}) check(texture->create(dev,n,n,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true),"Water fog depth");
+    const float scene[]={.25f,.25f,.25f,1},medium[]={.0625f,0,0,.5f},green[]={0,1,0,1},background[]={.9f,0,0,0};
+    ctx->ClearRenderTargetView(surface.rtv.Get(),scene);ctx->ClearRenderTargetView(fog.rtv.Get(),medium);
+    ctx->ClearRenderTargetView(result.rtv.Get(),green);ctx->ClearRenderTargetView(solid.rtv.Get(),background);
+    float depths[n][n];
+    for (auto &row:depths) for (UINT x=0;x<n;++x) row[x]=x<n/2?.5f:.95f;
+    ctx->UpdateSubresource(water.texture.Get(),0,nullptr,depths,n*sizeof(float),0);
+    float c[256][4]{};
+    c[0][0]=c[0][1]=1.f/n;c[0][2]=.2f;c[0][3]=100;
+    c[1][0]=c[1][1]=c[1][2]=c[2][0]=1;
+    c[33][0]=c[33][1]=n;c[33][2]=c[33][3]=n/2;
+    ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+    ctx->PSSetSamplers(1,1,renderer.point.GetAddressOf());ctx->PSSetShaderResources(16,1,fog.srv.GetAddressOf());
+    ID3D11ShaderResourceView *src[]={surface.srv.Get(),solid.srv.Get()};ctx->PSSetShaderResources(36,2,src);
+    ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    Pass composite;check(composite.create(dev,bytes_WaterFogSurface),"Create water fog composite");
+    composite.draw(ctx,result.rtv.Get(),n,n,nullptr,water.srv.Get(),nullptr);ctx->ClearState();
+    D3D11_TEXTURE2D_DESC desc;result.texture->GetDesc(&desc);
+    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Water fog staging");
+    ctx->CopyResource(staging.Get(),result.texture.Get());D3D11_MAPPED_SUBRESOURCE read{};
+    check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Water fog readback");
+    const auto *pixels=static_cast<const unsigned char*>(read.pData);
+    const bool wet=pixels[0]>=82 && pixels[0]<=86 && pixels[1]>=42 && pixels[1]<=47 && pixels[2]==pixels[1];
+    const bool dry=pixels[24]==0 && pixels[25]==255 && pixels[26]==0;
+    std::printf("Water fog: submerged receiver %u/%u/%u, opaque foreground %u/%u/%u\n",
+                pixels[0],pixels[1],pixels[2],pixels[24],pixels[25],pixels[26]);
+    ctx->Unmap(staging.Get(),0);check(wet && dry,"Integrate foreground fog in linear colour only on visible water");
+}
+static void testWaterAtmosphereOwner(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT n=32;
+    LightingFixture f(dev,ctx,n,n);
+    constexpr auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
+    D3D11_TEXTURE2D_DESC desc;f.scene.texture->GetDesc(&desc);
+    auto depthDesc=desc;depthDesc.Format=DXGI_FORMAT_D32_FLOAT;
+    Water water;
+    check(water.init(dev,"") && renderer.targets.prepare(dev,desc,fmt,depthDesc) &&
+          water.targets.prepare(dev,renderer.targets) && renderer.froxels.prepare(dev,n,n,256),
+          "Water atmosphere compose targets");
+    auto &source=renderer.targets.preFogWater;
+    if (!source.srv) check(source.create(dev,n,n,fmt,fmt,{1,0},false),"Opaque refraction scene");
+    const float scene[]={.2f,.25f,.3f,.6f};
+    ctx->ClearRenderTargetView(f.scene.rtv.Get(),scene);
+    ctx->CopyResource(source.texture.Get(),f.scene.texture.Get());
+    std::vector<float> depths(n*n,1);
+    for (UINT y=0;y<n;++y) for (UINT x=0;x<n/2;++x) depths[y*n+x]=.998f;
+    ctx->UpdateSubresource(water.targets.coverage.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    std::fill(depths.begin(),depths.end(),.9999f);
+    ctx->UpdateSubresource(renderer.targets.depth.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    const float integrated[]={.1f,.1f,.1f,1};
+    auto &volume=renderer.froxels;
+    ctx->ClearRenderTargetView(volume.atlas[volume.result].rtv.Get(),integrated);
+    f.world[117][3]=256;
+    NorthlightWmoContext::Lighting sky{};
+    sky.packedAmbient=sky.packedDirect=0xffdddddd;sky.lightDirection[2]=1;sky.dayFraction=.836f;
+    float palette[6][3]{};
+    for (auto &row:palette) {row[0]=.85f;row[1]=.08f;row[2]=.04f;}
+    Config cfg;cfg.enable=cfg.surface=true;cfg.screenReflections=cfg.fineHighlights=cfg.ripples=false;
+    cfg.testSeconds=10;
+    auto render=[&](int mode,bool host) {
+        ctx->ClearRenderTargetView(f.scene.rtv.Get(),scene);
+        ctx->CopyResource(water.targets.before.texture.Get(),source.texture.Get());
+        renderer.fogRendered=renderer.froxelFogRendered=renderer.waterFogScene=volume.valid=host;
+        cfg.waterAtmosphere=mode;water.settings.Override(cfg);
+        check(water.compose(dev,ctx,renderer,f.scene.rtv.Get(),f.world,sky,false,true,{},palette),
+              "Compose the water material with the available atmosphere");
+        const auto wet=f.pixel(n/4,n/2),dry=f.pixel(3*n/4,n/2);
+        check(dry==std::array<int,3>{51,64,76} || dry==std::array<int,3>{51,64,77},"Water atmosphere left dry foreground intact");
+        check(water.foggedSurface==host && water.filteredSurface==(!host && mode!=0),
+              "Only the owner of the water distance segment draws its atmosphere");
+        return wet;
+    };
+    const auto material=render(1,false),host=render(1,true),reference=render(0,true);
+    renderer.fogRendered=renderer.froxelFogRendered=renderer.waterFogScene=volume.valid=false;
+    std::printf("WaterAtmosphere=1 distant water: material %d/%d/%d, host fog %d/%d/%d, host reference %d/%d/%d\n",
+        material[0],material[1],material[2],host[0],host[1],host[2],reference[0],reference[1],reference[2]);
+    check(host==reference && std::abs(host[0]-89)<=1 && host[0]==host[1] && host[1]==host[2] &&
+          std::abs(material[0]-host[0])+std::abs(material[1]-host[1])+std::abs(material[2]-host[2])>30,
+          "Host fog attenuates mode 1 water to the same optical endpoint as the world");
+}
+static void testDirectWaterFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT n=32;
+    LightingFixture f(dev,ctx,n,n);
+    Water water;check(water.init(dev,""),"Direct water fog material");
+    Config cfg;cfg.enable=cfg.surface=true;cfg.screenReflections=cfg.fineHighlights=cfg.ripples=false;
+    cfg.waterAtmosphere=1;water.settings.Override(cfg);
+    Texture field;
+    constexpr auto fmt=DXGI_FORMAT_R32G32B32A32_FLOAT;
+    check(field.create(dev,1,1,fmt,fmt,{1,0},true),"Water march region");
+    const float ground[]={0,.1f,0,32};ctx->ClearRenderTargetView(field.rtv.Get(),ground);
+    f.world[15][2]=12;f.world[27][0]=1;
+    f.world[31][0]=f.world[31][1]=-256;f.world[31][2]=1.f/(64*8);
+    f.world[21][3]=128;f.world[52][0]=1;f.world[58][0]=.5f;f.world[58][1]=1;f.world[58][2]=.25f;f.world[58][3]=.5f;
+    for (unsigned i=0;i<3;++i) f.world[18][i]=.2f;
+    NorthlightForever::Frame authored;authored.valid=true;
+    auto &layer=authored.layer[0];layer.flag[2]=layer.flag[3]=1;
+    layer.p[1]=20;layer.p[5]=20;layer.p[7]=-20;layer.color[1][2]=layer.color[3][2]=.85f;
+    NorthlightForever::constants(authored,f.world+116,128,0);
+    LampConstants lamps;lamps.position[0][2]=6;lamps.position[0][3]=3;
+    lamps.colour[0][0]=2;lamps.fogExtinction[0]=.8f;
+    const auto depth=[](float d) {return (100.f-10.f/d)/99.9f;};
+    D3D11_TEXTURE2D_DESC sampleDesc{1,1,1,1,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ,0};
+    ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&sampleDesc,nullptr,&staging)),"Water medium sample");
+    const auto sample=[&](Texture &src) {
+        const D3D11_BOX box{n/4,n/4,0,n/4+1,n/4+1,1};
+        ctx->CopySubresourceRegion(staging.Get(),0,0,0,0,src.texture.Get(),0,&box);
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Read water optical depth");
+        std::array<float,4> value{};
+        for (int i=0;i<4;++i) value[i]=DirectX::PackedVector::XMConvertHalfToFloat(static_cast<const uint16_t*>(read.pData)[i]);
+        ctx->Unmap(staging.Get(),0);return value;
+    };
+    const auto world=[&](float distance,bool retain) {
+        f.clear();ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,depth(distance),0);
+        renderer.waterFogRequested=retain;renderer.targets.fogHistory.valid=false;
+        check(renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,nullptr,nullptr,
+              nullptr,nullptr,nullptr,field.srv.Get(),&lamps,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,"Water") &&
+              renderer.fogRendered && !renderer.froxelFogRendered && renderer.lampFogRendered,"World uses its direct march and local lamp");
+        return sample(renderer.targets.fog);
+    };
+    for (int mode:{1,2}) {
+        f.world[21][0]=float(mode);
+        const auto nearFog=world(2,false),farFog=world(12,false),opaque=world(24,true);
+        check(water.targets.prepare(dev,renderer.targets),"Direct water coverage");
+        const auto liquid=[&](float distance) {
+            const float z[]={depth(distance),0,0,0};ctx->ClearRenderTargetView(water.targets.coverage.rtv.Get(),z);
+            float palette[6][3]{};NorthlightWmoContext::Lighting sky{};
+            check(water.compose(dev,ctx,renderer,f.scene.rtv.Get(),f.world,sky,false,true,{},palette) &&
+                  water.foggedSurface && !water.filteredSurface,"Default march owns the water endpoint");
+            return sample(water.targets.medium);
+        };
+        const auto wetNear=liquid(2),wetFar=liquid(12);
+        std::printf("Direct %s water: near/far T %.4f/%.4f, red scattering %.4f/%.4f, opaque T %.4f\n",
+            mode==2?"authored":"regional",wetNear[3],wetFar[3],wetNear[0],wetFar[0],opaque[3]);
+        check(farFog[0]>nearFog[0]+.03f && sample(renderer.targets.fog)==opaque,"Local lamp stops at the receiver and opaque medium survives water");
+        for (unsigned i=0;i<4;++i) check(std::abs(nearFog[i]-wetNear[i])<.001f && std::abs(farFog[i]-wetFar[i])<.001f,
+              "Direct water and opaque receiver have identical scattering and transmission at equal depth");
+    }
 }
 static void testClouds(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     CloudLayer clouds;
@@ -1109,6 +1723,10 @@ int wmain(int argc,wchar_t **argv) try {
     ComPtr<ID3D11DeviceContext1> ctx;
     check(SUCCEEDED(device.As(&dev)),"Device 11.1 interface");
     dev->GetImmediateContext1(&ctx);
+    if (argc==3 && std::wstring_view(argv[1])==L"--grizzly-transmission-cache") {
+        testArchivedGrizzlyLamp(dev.Get(),ctx.Get(),argv[2]);
+        return 0;
+    }
     for (int i=1;i<argc;++i) {
         if (std::wstring_view(argv[i])==L"--spell-fog") {
             SpellFog fog;
@@ -1122,9 +1740,20 @@ int wmain(int argc,wchar_t **argv) try {
             continue;
         }
         if (std::wstring_view(argv[i])==L"--materials") {
-            unsigned accepted=0,neutralAccepted=0;
+            unsigned accepted=0,neutralAccepted=0,normalPixelAccepted=0,normalVertexAccepted=0;
+            const auto linksNormal=[](const std::vector<char> &code,bool vertex) {
+                ComPtr<ID3D11ShaderReflection> reflection;D3D11_SHADER_DESC desc{};
+                if (FAILED(D3DReflect(code.data(),code.size(),IID_PPV_ARGS(&reflection))) || FAILED(reflection->GetDesc(&desc))) return false;
+                const UINT count=vertex?desc.OutputParameters:desc.InputParameters;
+                for (UINT i=0;i<count;++i) {
+                    D3D11_SIGNATURE_PARAMETER_DESC param{};
+                    if (FAILED(vertex?reflection->GetOutputParameterDesc(i,&param):reflection->GetInputParameterDesc(i,&param))) return false;
+                    if (!std::strcmp(param.SemanticName,"NLRECEIVERNORMAL")) return !param.SemanticIndex && param.Register==12 && (param.Mask&7)==7;
+                }
+                return false;
+            };
             check(++i<argc && readMaterialCache(argv[i],[&](uint64_t,unsigned,MaterialLayout,const std::vector<char> &code,
-                                                          const NeutralTerrainCode &neutral){
+                                                          const NeutralTerrainCode &neutral,const std::vector<char> &normal){
                 ComPtr<ID3D11PixelShader> ps;
                 if (FAILED(dev->CreatePixelShader(code.data(),code.size(),nullptr,&ps))) return false;
                 ++accepted;
@@ -1135,9 +1764,20 @@ int wmain(int argc,wchar_t **argv) try {
                     if (FAILED(dev->CreatePixelShader(neutral.stock.data(),neutral.stock.size(),nullptr,&ps))) return false;
                     ++neutralAccepted;
                 }
+                if (!normal.empty()) {
+                    ps.Reset();
+                    if (!linksNormal(normal,false) || FAILED(dev->CreatePixelShader(normal.data(),normal.size(),nullptr,&ps))) return false;
+                    ++normalPixelAccepted;
+                }
+                return true;
+            },[&](uint64_t,const std::vector<char> &normal) {
+                ComPtr<ID3D11VertexShader> vs;
+                if (!linksNormal(normal,true) || FAILED(dev->CreateVertexShader(normal.data(),normal.size(),nullptr,&vs))) return false;
+                ++normalVertexAccepted;
                 return true;
             }),"Invalid native material cache or unsupported material shader");
             printf("%u native material shaders, %u terrain-shadow derivatives accepted by the hardware driver\n",accepted,neutralAccepted);
+            printf("%u receiver vertex shaders and %u receiver pixel shaders accepted by the hardware driver\n",normalVertexAccepted,normalPixelAccepted);
             continue;
         }
         unsigned accepted=0;
@@ -1170,16 +1810,41 @@ int wmain(int argc,wchar_t **argv) try {
         catch (const std::exception &e) { fprintf(stderr,"GPU check failed: %s\n",e.what()); ++failed; ctx->ClearState(); }
     };
     run(testStaticCutouts,contact);
+    run(testPointTransmission);
     run(testNativeLights);
     run(testMovingParticleLights,contact);
     run(testWorldEmission,contact);
     run(testSpellFog);
     run(testHdr,contact);
     run(testAuthoredFog,contact);
+    run(testDualCelestialFog,contact,1);
+    run(testDualCelestialFog,contact,4);
+    run(testMenuLighting,contact,1);
+    run(testMenuLighting,contact,4);
+    run(testMenuPointShadow,contact,1);
+    run(testMenuPointShadow,contact,4);
+    run(testPrelitReceivers,contact,1);
+    run(testPrelitReceivers,contact,4);
+    run(testQuestMarkers,contact,1);
+    run(testQuestMarkers,contact,4);
+    run(testReceiverNormals,contact,1);
+    run(testReceiverNormals,contact,4);
+    run(testMaterialSpecular,contact,1);
+    run(testMaterialSpecular,contact,4);
+    run(testDualSurface,contact,1);
+    run(testDualSurface,contact,4);
     run(testActorLighting,contact);
+    run(testShadowQuality,contact);
+    run(testWorldNames,contact,1);
+    run(testWorldNames,contact,4);
     run(testWaterInteractions,contact);
     run(testProbeLighting,contact);
+    run(testMaterialHeightProfile,contact);
     run(testDisplacement,contact);
+    run(testCompositeSampleDarkening,contact);
+    run(testLocalLampFog,contact);
+    run(testHorizonFogComposite,contact);
+    run(testFogHistory,contact);
     run(test,contact,1,128,80);
     run(test,contact,4,125,81);
     run(testClouds,contact);
@@ -1187,6 +1852,15 @@ int wmain(int argc,wchar_t **argv) try {
     run(testNativeBlobShadow,contact);
     run(testMirror,contact);
     run(testWaterSky,contact);
+    run(testTerrainPuddles,contact);
+    run(testWaterRefraction,contact);
+    run(testWaterFog,contact);
+    run(testWaterAtmosphereOwner,contact);
+    run(testDirectWaterFog,contact);
+    run(testWaterWaveMoments,contact);
+    run(testUnderwaterSurface,contact);
+    run(testShoreReflection,contact);
+    run(testLavaBeforeWater,contact);
     run(testWeather,contact);
     run(testSkyEmission,contact);
     run(testNativeGlare,contact);

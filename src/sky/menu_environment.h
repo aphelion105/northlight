@@ -10,9 +10,9 @@ struct Environment {
     NorthlightCelestial::Context celestial;
     NorthlightWeather::State weather;
 };
-inline Environment environment(const Snapshot& scene,const float* ambient,const float* direct){
-    char name[sizeof scene.name]{};
-    for(unsigned i=0;i<sizeof name-1&&scene.name[i];++i)name[i]=scene.name[i]>='A'&&scene.name[i]<='Z'?scene.name[i]+('a'-'A'):scene.name[i];
+inline Environment environment(const char* backdrop,const float* ambient,const float* direct){
+    char name[sizeof Snapshot::name]{};
+    for(unsigned i=0;i<sizeof name-1&&backdrop[i];++i)name[i]=backdrop[i]>='A'&&backdrop[i]<='Z'?backdrop[i]+('a'-'A'):backdrop[i];
     const bool night=std::strstr(name,"scourge")||std::strstr(name,"nightelf")||std::strstr(name,"deathknight");
     Environment out;auto& c=out.celestial;auto& f=out.atmosphere;
     out.weather=backdropWeather(name);
@@ -40,5 +40,8 @@ inline Environment environment(const Snapshot& scene,const float* ambient,const 
         for(unsigned k=0;k<3;++k){l.color[0][k]=l.color[3][k]=hue[k];l.color[1][k]=hue[k]*.16f;l.color[2][k]=hue[k]*.07f;}
     }
     return out;
+}
+inline Environment environment(const Snapshot& scene,const float* ambient,const float* direct){
+    return environment(scene.name,ambient,direct);
 }
 }

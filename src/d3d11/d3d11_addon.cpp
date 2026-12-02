@@ -5,7 +5,9 @@
 #include "d3d11_appearance.h"
 #include "d3d11_shadows.h"
 #include "../vklayer/vklayer_logic.h"
-#include "../sky/horizon_haze.h"
+#include "d3d11_haze.h"
+#include "underwater_fade.h"
+#include "../sky/sun_hue.h"
 #include "../sky/night_floor.h"
 #include "../world/world_context_x64_image.h"
 #include "../world/world_camera_decode.h"
@@ -14,8 +16,10 @@
 #include "d3d11_environment.h"
 #include "d3d11_actor.h"
 #include "d3d11_prelit.h"
+#include "d3d11_receiver_normals.h"
 #include "d3d11_actor_geometry.h"
 #include "d3d11_water.h"
+#include "d3d11_puddles.h"
 #include "d3d11_weather.h"
 #include "d3d11_hdr.h"
 #include "d3d11_spell_fog.h"
@@ -29,12 +33,16 @@
 #include "d3d11_settings.h"
 #include "d3d11_native_lights.h"
 #include "d3d11_particle_lights.h"
+#include "d3d11_quest_markers.h"
+#include "d3d11_names.h"
 #include "d3d11_menu_weather_catalog.h"
+#include "d3d11_menu_scene.h"
+#include "d3d11_menu_lighting.h"
 
 using namespace reshade;
 using namespace nl11;
 namespace {
-enum class Shader { Other, Terrain, Model, Actor, Water, Boundary, UI, Magma, RainSplash };
+enum class Shader { Other, Terrain, Model, Actor, Water, Boundary, UI, Magma, RainSplash, WorldGlow, Grass, RainStreak, SnowPoint };
 constexpr GUID shaderClass={0xd24334b2,0xec6f,0x4432,{0xa2,0x5c,0x52,0xc3,0x89,0xe3,0xce,0x71}};
 constexpr GUID bufferRows={0x1afca730,0xb081,0x44e7,{0xac,0x77,0xeb,0x2d,0x58,0xb5,0xa0,0x4e}};
 constexpr GUID weatherTexture={0xb62eb79b,0x26cf,0x4ba7,{0xab,0x3c,0xf5,0x46,0xca,0xca,0x0f,0x18}};
@@ -45,21 +53,29 @@ constexpr GUID receiverPixel={0x70cd4643,0x4a2c,0x49fa,{0x91,0xdd,0xc3,0x0b,0x50
 struct Rows { float c[31][4]; };
 struct Frame {
     ComPtr<ID3D11RenderTargetView> backdropColor;
-    ComPtr<ID3D11RenderTargetView> backdropProof,backdropModel;
-    ComPtr<ID3D11DepthStencilView> backdropDepth;
-    NorthlightEffectRegisters::Screen backdropCamera{};
+    MenuFrame backdropModel,backdropProof;
     ComPtr<ID3D11RenderTargetView> color;
     ComPtr<ID3D11DepthStencilView> depth;
     float rows[256][4]{},world[256][4]{};
     float gradeWeights[4]{};
     float treeLight[3][4]{};
+    bool dualSurface=false;
+    float shadowDirection[3]{};
+    uint32_t shadowTime=0;
     LampConstants lamps;
     std::array<NorthlightLocalLights::Light,128> pointLights{};
     NorthlightPointShadow::Picks pointPicks;
     unsigned actorDraws=0,waterDraws=0,materialDraws=0;
+    unsigned rainDraws=0,mistDraws=0;
+    uint64_t rainVertices=0;
+    unsigned snowDraws=0,snowAttempts=0,largestSnowPacket=0;
+    uint64_t snowPrimitives=0;
+    unsigned grassDirectionalDraws=0,grassPointDraws=0;
+    unsigned twilightActorDraws[2]{},mergedTwilightActorDraws[2]{};
     bool worldRendered=false,waterFinished=false,lensChecked=false;
     ComPtr<ID3D11ShaderResourceView> fogField;
     NorthlightFogClouds::Frame fogBanks;
+    CelestialFogLighting fogLighting;
     NorthlightForever::Frame authoredFog;
     bool done=false,terrain=false,camera=false,graded=false,checkedScene=false,hasScene=false,hasSky=false;
     NorthlightX64World::Scene scene;
@@ -68,28 +84,43 @@ struct Frame {
 struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     Contact contact;
     PrelitReceivers prelit;
+    ReceiverNormals receiverNormals;
     ReceiverKind receiver=ReceiverKind::Ordinary;
     bool prelitEnabled=false,rigidPrelit=false,receiverReplay=false,reportedPrelit=false;
+    bool reportedReceiverNormal[2]{};
     CloudLayer clouds;
     FrameCapture capture;
     Frame frame;
     api::swapchain *chain=nullptr;
     UINT width=0,height=0,frames=0;
     bool reportedTerrain=false,reportedRows=false,reportedBuffer=false;
+    bool reportedAuthoredGlow=false;
+    bool reportedWaterFog=false;
+    unsigned reportedWaterLights=0;
     bool ready=false,enabled=false,contactAO=false;
     nlvk::AoSettings settings;
     NorthlightHorizonHaze::Settings haze;
-    NorthlightHorizonHaze::State atmosphere;
+    RegionalHaze atmosphere;
+    NorthlightUnderwater::Fade submersion;
+    bool reportedRegionalHaze=false;
     std::unique_ptr<Appearance> appearance;
     std::unique_ptr<StaticShadows> shadows;
     std::unique_ptr<ActorCasters> actors;
+    std::unique_ptr<ActorCasters> twilightActors[2];
+    bool attemptedTwilightActors[2]{},reportedTwilightActors=false;
     std::unique_ptr<ActorGeometry> actorGeometry;
+    std::unique_ptr<ActorGeometry> menuGeometry;
+    std::unique_ptr<MenuLighting> menuLighting;
     bool dynamicProbes=false,reportedMovingGI=false;
     std::unique_ptr<Water> water;
+    GroundPuddles puddles;
+    bool reportedPuddles=false,reportedFilteredWater=false;
     std::unique_ptr<Sky> sky;
     std::unique_ptr<Planets> planets;
     std::unique_ptr<SkyEmission> skyEmission;
     SkyEmission textureIdentity;
+    std::unique_ptr<QuestMarkers> questMarkers;
+    std::unique_ptr<WorldNames> names;
     std::unique_ptr<Hdr> hdr;
     std::unique_ptr<SpellFog> spellFog;
     SpellFog::Variant *boundSpellFog=nullptr;
@@ -103,23 +134,37 @@ struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     bool equipmentLights=true;
     std::unique_ptr<Materials> materials;
     Materials::Variant *boundMaterial=nullptr;
+    Materials::ReceiverVertex *boundReceiverVertex=nullptr;
+    bool materialSpecular=false,reportedMaterialSpecular=false;
     NativeBlobShadow nativeBlob;
     bool hideTerrainShadows=false;
     std::unique_ptr<Weather> weather;
     bool probeLighting=false;
     std::unique_ptr<Probes> probes;
     std::unique_ptr<Environment> environment;
-    bool reportedGI=false,reportedWater=false,reportedBanks=false,reportedMirror=false,reportedRings=false,reportedHud=false,reportedBackdrop=false;
+    bool reportedGI=false,reportedBanks=false,reportedMirror=false,reportedRings=false,reportedHud=false,reportedBackdrop=false;
     bool reportedHdrEmission=false,reportedHdrSquaredEmission=false;
-    bool reportedAuthoredFog=false;
+    bool reportedAuthoredFog=false,reportedLampFog=false;
+    bool reportedFogHistory=false;
+    bool probeTravelEvidence=false;
+    uint64_t reportedGeometryBuild=0;
     bool reportedBackdropContact=false;
+    bool reportedBackdropGI=false;
+    bool reportedBackdropShadows=false,reportedBackdropAtmosphere=false,reportedBackdropSky=false;
+    bool reportedBackdropPoint=false;
+    ULONGLONG backdropGIStarted=0;
     ULONGLONG startedAt=GetTickCount64();
     unsigned pointLimit=0,reportedPoints=0,reportedWeather=0,reportedMedium=0;
     float pointDistance=48;
     float shadowStrength=0;
+    float shadowTuning[4]{};
+    bool grassShadows=false,reportedGrassShadows=false,reportedGrassPoints=false,reportedTransmission=false;
+    unsigned reportedShadowSteps=0;
     float projectionSign=0;
     bool worldFog=true;
-    bool godrays=true;
+    bool godrays=true,fogCelestial=true,fogForever=true,reportedDualFog=false,reportedMoonFloor=false,reportedFogActors=false;
+    bool fogFroxels=false,reportedFroxels=false,reportedFroxelReuse=false,reportedFroxelReprojection=false;
+    bool reportedDualSurface=false;
     unsigned nightBrightness=50;
     Shader vertex=Shader::Other,pixel=Shader::Other;
     ComPtr<ID3D11Device1> device;
@@ -181,6 +226,7 @@ void onSwapchain(api::swapchain *chain,bool) {
     if (!s || wcscmp(name,L"GxWindowClassD3d11") || s->chain) return;
     s->chain=chain;
     s->capture.init();
+    s->probeTravelEvidence=GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_BVH_TRAVEL",nullptr,0)>0;
     auto desc=chain->get_device()->get_resource_desc(chain->get_back_buffer(0));
     s->width=desc.texture.width; s->height=desc.texture.height;
     auto *d=reinterpret_cast<ID3D11Device *>(chain->get_device()->get_native());
@@ -229,11 +275,12 @@ void onSwapchain(api::swapchain *chain,bool) {
         s->clouds.forever=NorthlightQuality::foreverCelestial(appearanceQuality);
     }
     const bool autoBump=setting(L"AutoBump",1)!=0;
+    s->materialSpecular=autoBump && NorthlightQuality::foreverCelestial(appearanceQuality);
     const bool treeLight=NorthlightQuality::foreverCelestial(appearanceQuality) &&
         (appearanceQuality.treeCanopy || appearanceQuality.treeCrown);
     s->hideTerrainShadows=appearanceQuality.shadowProvider && appearanceQuality.disableOriginalTerrainShadows;
     s->nativeBlob.configure(appearanceQuality.blobShadows!=0,appearanceQuality.blobShadowStrength);
-    if (s->enabled && (autoBump || treeLight || s->hideTerrainShadows)) {
+    if (s->enabled && (autoBump || treeLight || s->hideTerrainShadows || appearanceQuality.giStrength || appearanceQuality.shadowProvider || appearanceQuality.localLights)) {
         auto mats=std::make_unique<Materials>();
         if (mats->load(d,root/"northlight-materials-d3d11.bin")) {
             mats->modes[0]=setting(L"AutoBumpTerrain",2); mats->modes[1]=setting(L"AutoBumpWalls",2);
@@ -246,6 +293,10 @@ void onSwapchain(api::swapchain *chain,bool) {
             mats->pom=.00018f*std::clamp(setting(L"AutoParallaxDepth",100),0,300);
             mats->reach=float(std::clamp(setting(L"AutoParallaxDistance",16),1,256));
             mats->steps=float(std::clamp(setting(L"AutoParallaxSteps",16),4,32));
+            mats->heightPolarity=appearanceQuality.autoHeightPolarity;
+            mats->heightDetails=appearanceQuality.autoHeightDetails;
+            mats->heightBalance=appearanceQuality.autoHeightBalance;
+            mats->normalFilter=appearanceQuality.autoNormalFilter!=0;
             mats->shadow=setting(L"AutoParallaxShadows",1)?.01f*std::clamp(setting(L"AutoParallaxShadowStrength",70),0,100):0;
             mats->shadowSteps=float(std::clamp(setting(L"AutoParallaxShadowSteps",8),1,16));
             mats->cavity=appearanceQuality.autoCavity?.01f*appearanceQuality.autoCavityStrength:0;
@@ -286,11 +337,14 @@ void onSwapchain(api::swapchain *chain,bool) {
             w.heading=appearanceQuality.weatherWindDirection; w.wind=appearanceQuality.weatherWindStrength;
             w.respond=appearanceQuality.weatherCameraMotion!=0;
             w.rivulets=setting(L"RainRivulets",1)!=0;
+            w.performance=appearanceQuality.preset==NorthlightQuality::Preset::Performance;
+            w.particleSize[0]=appearanceQuality.rainDropSize*.01f;w.particleSize[1]=appearanceQuality.snowFlakeSize*.01f;
             w.frostStrength=setting(L"SnowFrost",1)?percent(L"SnowFrostStrength",70):0;
             if (!w.init(d)) s->weather.reset();
         }
         s->water=std::make_unique<Water>();
         s->water->foreverCelestial=NorthlightQuality::foreverCelestial(appearanceQuality);
+        s->water->celestialEffects=appearanceQuality.celestialEffects!=0;
         if (!s->water->init(d,(root/"water.ini").string())) {
             log::message(log::level::error,"Northlight D3D11 Tideglass initialization failed");
             s->water.reset();
@@ -313,11 +367,22 @@ void onSwapchain(api::swapchain *chain,bool) {
         auto capture=std::make_unique<ActorGeometry>();
         if (capture->init(d)) s->actorGeometry=std::move(capture);
     }
-    if (s->enabled && (s->probeLighting || s->weather || (s->water && s->water->wantsMirror())))
+    if (s->enabled && (s->probeLighting || s->weather)) {
+        auto capture=std::make_unique<ActorGeometry>();
+        if (capture->init(d)) s->menuGeometry=std::move(capture);
+    }
+    if (s->enabled && (s->probeLighting || s->weather || (s->water &&
+        (s->water->wantsMirror() || s->water->settings.Get().puddles>0))))
         s->probes=std::make_unique<Probes>(root/"world-cache",quality);
     s->shadowStrength=std::clamp(setting(L"ShadowStrength",100),0,200)*.0085f;
+    s->shadowTuning[0]=appearanceQuality.shadowStrength*.01f;
+    s->shadowTuning[1]=appearanceQuality.shadowSoftness*.01f;
+    s->shadowTuning[2]=appearanceQuality.shadowContactRadius*.01f;
+    s->shadowTuning[3]=appearanceQuality.softShadows?2.f:1.f;
+    s->grassShadows=appearanceQuality.grassShadows!=0;
     if (s->enabled && s->shadowStrength>0 && setting(L"WorldShadows",1)) {
         s->shadows=std::make_unique<StaticShadows>(NorthlightFiles::pathUtf8(root/"world-cache"));
+        s->shadows->precision=appearanceQuality.shadowDirectionSteps;
         if (!s->shadows->init(d)) {
             log::message(log::level::error,"Northlight D3D11 static shadow initialization failed");
             s->shadows.reset();
@@ -338,9 +403,16 @@ void onSwapchain(api::swapchain *chain,bool) {
     s->settings.debug=std::clamp(setting(L"D3D11DebugView",0),0,2);
     s->settings.masks=false;
     s->worldFog=setting(L"WorldFog",1)!=0;
+    if (s->enabled) {
+        auto menu=std::make_unique<MenuLighting>();
+        const bool shadows=s->shadowStrength>0 && setting(L"WorldShadows",1) && setting(L"ActorShadows",1);
+        const bool points=setting(L"PointShadows",1) && setting(L"LocalLights",1) && setting(L"PointShadowLimit",64)>0;
+        if (menu->init(s->device.Get(),shadows,s->worldFog,appearanceQuality.celestialEffects!=0,points,setting(L"Diagnostics",0)!=0))
+            s->menuLighting=std::move(menu);
+    }
     const bool spellEnabled=s->worldFog && appearanceQuality.spellLayer && appearanceQuality.spellFog;
     const bool particleEnabled=s->equipmentLights && setting(L"LocalLights",1) && setting(L"LocalLightLimit",64)>0;
-    if (s->enabled && (spellEnabled || s->hdr || particleEnabled)) {
+    if (s->enabled && (spellEnabled || s->hdr || particleEnabled || appearanceQuality.nameMask)) {
         auto fog=std::make_unique<SpellFog>();
         fog->classes=spellEnabled?appearanceQuality.spellLayerClasses:0;
         if (fog->load(root/"northlight-spell-fog-d3d11.bin") && fog->init(d)) {
@@ -348,12 +420,19 @@ void onSwapchain(api::swapchain *chain,bool) {
             log::message(log::level::info,"Northlight D3D11 native SpellFog cache ready");
         }
     }
+    if (s->enabled && appearanceQuality.nameMask && s->spellFog && s->spellFog->hasQuest) {
+        auto markers=std::make_unique<QuestMarkers>();
+        if (markers->init(d)) s->questMarkers=std::move(markers);
+    }
     if (s->enabled && particleEnabled && s->spellFog &&
         (s->textureIdentity.catalog.size() || s->textureIdentity.catalog.read(root/"northlight-emission.bin"))) {
         auto particles=std::make_unique<MovingParticleLights>();
         if (particles->init(d)) s->particleLights=std::move(particles);
     }
     s->godrays=setting(L"Godrays",1)!=0;
+    s->fogFroxels=GetPrivateProfileIntW(L"Renderer",L"D3D11FogFroxels",0,(root/L"northlight-renderer.ini").c_str())!=0;
+    s->fogCelestial=appearanceQuality.celestialEffects!=0;
+    s->fogForever=NorthlightQuality::foreverCelestial(appearanceQuality);
     if (s->enabled) s->environment=std::make_unique<Environment>(NorthlightFiles::pathUtf8(root/"world-cache"),
         setting(L"LocalLights",1)?std::clamp(setting(L"LocalLightLimit",64),0,128):0,s->worldFog);
     if (s->environment) s->environment->heatEnabled=s->weather && (s->weather->strength[1]>0 || s->weather->frostStrength>0);
@@ -366,6 +445,11 @@ void onSwapchain(api::swapchain *chain,bool) {
     s->ready=s->context && s->contact.init(s->device.Get(),std::clamp(setting(L"AOMethod",0),0,4),
                                             std::clamp(setting(L"AOQuality",0),0,2));
     if (s->ready && s->enabled) s->prelitEnabled=s->prelit.init(s->device.Get());
+    if (s->ready && s->enabled && appearanceQuality.nameMask) {
+        auto names=std::make_unique<WorldNames>();
+        names->debug=appearanceQuality.nameMaskDebug!=0;
+        if (names->init(s->device.Get())) s->names=std::move(names);
+    }
     s->rigidPrelit=appearanceQuality.giPreserveRigidRoomLight!=0;
     log::message(s->ready ? log::level::info : log::level::error,
                  s->ready ? "Northlight D3D11 device ready" : "Northlight D3D11 pass initialization failed");
@@ -390,6 +474,13 @@ void pipeline(api::device *d,api::pipeline_layout,uint32_t count,const api::pipe
         (subs->type!=api::pipeline_subobject_type::vertex_shader && subs->type!=api::pipeline_subobject_type::pixel_shader)) return;
     uint64_t hash=0;
     auto kind=classify(*static_cast<const api::shader_desc *>(subs->data),hash);
+    if (kind==Shader::SnowPoint) {
+        auto *s=d->get_private_data<Device>();
+        if (s && s->weather && !s->weather->reportedSnowPipeline) {
+            log::message(log::level::info,"Northlight D3D11 recognized stock snow vertex shader");
+            s->weather->reportedSnowPipeline=true;
+        }
+    }
     if (subs->type==api::pipeline_subobject_type::vertex_shader && (kind==Shader::Actor || kind==Shader::Model)) {
         const auto &desc=*static_cast<const api::shader_desc *>(subs->data);
         const auto slots=NativeLighting::slots(desc.code,desc.code_size);
@@ -419,6 +510,12 @@ void bind(api::command_list *cmd,api::pipeline_stage stage,api::pipeline p) {
     if (p.handle) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(shaderClass,&size,&kind);
     (stage==api::pipeline_stage::vertex_shader ? s->vertex : s->pixel)=kind;
     if (stage==api::pipeline_stage::vertex_shader) {
+        if (s->materials) {
+            uint64_t hash=0;size=sizeof hash;
+            if (p.handle) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(shaderFingerprint,&size,&hash);
+            const auto entry=s->materials->receiverVertices.find(hash);
+            s->boundReceiverVertex=entry==s->materials->receiverVertices.end()?nullptr:&entry->second;
+        }
         s->receiver=ReceiverKind::Ordinary;size=sizeof s->receiver;
         if (p.handle) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->GetPrivateData(receiverShader,&size,&s->receiver);
         s->nativeSlots=0; size=sizeof s->nativeSlots;
@@ -509,6 +606,9 @@ void targetChanged(api::command_list *cmd,uint32_t count,const api::resource_vie
             s->hdr->hud.finish(s->context.Get(),s->contact);
 }
 bool clearTarget(api::command_list *cmd,api::resource_view view,const float *,uint32_t,const api::rect *) {
+    if (auto *s=cmd->get_device()->get_private_data<Device>(); s &&
+        view.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameColor) &&
+        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) s->receiverNormals.frame();
     if (auto *s=cmd->get_device()->get_private_data<Device>(); s && s->prelit.active &&
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE &&
         view.handle==reinterpret_cast<uintptr_t>(s->frame.color.Get())) s->prelit.invalidate();
@@ -519,6 +619,9 @@ bool clearTarget(api::command_list *cmd,api::resource_view view,const float *,ui
     return false;
 }
 bool clearReceiverDepth(api::command_list *cmd,api::resource_view dsv,const float *depth,const uint8_t *,uint32_t,const api::rect *) {
+    if (auto *s=cmd->get_device()->get_private_data<Device>(); depth && s &&
+        dsv.handle==reinterpret_cast<uintptr_t>(s->receiverNormals.frameDepth) &&
+        reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) s->receiverNormals.frame();
     if (auto *s=cmd->get_device()->get_private_data<Device>(); depth && s && s->prelit.active &&
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE &&
         dsv.handle==reinterpret_cast<uintptr_t>(s->frame.depth.Get())) s->prelit.invalidate();
@@ -542,12 +645,21 @@ bool copyTexture(api::command_list *cmd,api::resource source,uint32_t sourceSub,
         reinterpret_cast<ID3D11Texture2D *>(dest.handle),sub,from?&box:nullptr,to?to->left:0,to?to->top:0);
 }
 void viewCreated(api::device *d,api::resource res,api::resource_usage usage,const api::resource_view_desc &view,api::resource_view handle) {
-    if (d->get_api()!=api::device_api::d3d11 || usage!=api::resource_usage::shader_resource || !handle.handle ||
-        (view.format!=api::format::b8g8r8a8_unorm && view.format!=api::format::r8g8b8a8_unorm)) return;
+    if (d->get_api()!=api::device_api::d3d11 || usage!=api::resource_usage::shader_resource || !handle.handle) return;
+    const bool bgra=view.format==api::format::b8g8r8a8_unorm || view.format==api::format::r8g8b8a8_unorm ||
+                    view.format==api::format::b8g8r8a8_unorm_srgb || view.format==api::format::r8g8b8a8_unorm_srgb;
+    if (!bgra && view.format!=api::format::bc2_unorm && view.format!=api::format::bc2_unorm_srgb) return;
     const auto desc=d->get_resource_desc(res);
     if (desc.type!=api::resource_type::texture_2d) return;
-    auto kind=NorthlightWeatherDetect::classify(desc.texture.width,desc.texture.height,desc.texture.levels,NorthlightWeatherDetect::kFmtA8R8G8B8);
-    if (kind!=NorthlightWeather::Kind::None) reinterpret_cast<ID3D11DeviceChild *>(handle.handle)->SetPrivateData(weatherTexture,sizeof kind,&kind);
+    Weather::TextureTag tag;
+    if (bgra) {
+        tag.kind=NorthlightWeatherDetect::classify(desc.texture.width,desc.texture.height,desc.texture.levels,NorthlightWeatherDetect::kFmtA8R8G8B8);
+        tag.mist=NorthlightWeatherDetect::isMistShape(desc.texture.width,desc.texture.height,NorthlightWeatherDetect::kFmtA8R8G8B8);
+    }
+    const auto w=desc.texture.width;
+    tag.stockSnow=w==desc.texture.height && (w==16 || w==32 || w==64);
+    if (tag.mist || tag.stockSnow || tag.kind!=NorthlightWeather::Kind::None)
+        reinterpret_cast<ID3D11DeviceChild *>(handle.handle)->SetPrivateData(weatherTexture,sizeof tag,&tag);
 }
 void textures(api::command_list *cmd,api::shader_stage stage,api::pipeline_layout,uint32_t,const api::descriptor_table_update &update) {
     if (stage!=api::shader_stage::pixel || update.type!=api::descriptor_type::shader_resource_view ||
@@ -555,17 +667,22 @@ void textures(api::command_list *cmd,api::shader_stage stage,api::pipeline_layou
     auto *s=cmd->get_device()->get_private_data<Device>();
     if (!s || !s->weather || reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
     auto *view=reinterpret_cast<ID3D11DeviceChild *>(static_cast<const api::resource_view *>(update.descriptors)->handle);
-    auto kind=NorthlightWeather::Kind::None; UINT size=sizeof kind;
-    if (view) view->GetPrivateData(weatherTexture,&size,&kind);
-    s->weather->bound=kind;
+    Weather::TextureTag tag;UINT size=sizeof tag;
+    if (view) view->GetPrivateData(weatherTexture,&size,&tag);
+    s->weather->bound=tag.kind;s->weather->potentialMist=tag.mist;s->weather->potentialStockSnow=tag.stockSnow;
 }
 bool update(api::device *d,const void *data,api::resource res,uint64_t offset,uint64_t size) {
-    if (d->get_api()!=api::device_api::d3d11 || offset!=0 || size<sizeof(Rows)) return false;
+    if (d->get_api()!=api::device_api::d3d11 || !res.handle || !data) return false;
+    auto *s=d->get_private_data<Device>();
+    const bool constant=offset==0 && size>=sizeof(Rows);
+    if (!constant && (!s || !s->questMarkers)) return false;
     auto *buffer=reinterpret_cast<ID3D11Buffer *>(res.handle);
     D3D11_BUFFER_DESC desc;
     buffer->GetDesc(&desc);
-    if (desc.BindFlags==D3D11_BIND_CONSTANT_BUFFER && (desc.ByteWidth==256*16 || desc.ByteWidth==1024*16))
+    if (constant && desc.BindFlags==D3D11_BIND_CONSTANT_BUFFER && (desc.ByteWidth==256*16 || desc.ByteWidth==1024*16))
         buffer->SetPrivateData(bufferRows,sizeof(Rows),data);
+    else if (s && s->questMarkers)
+        QuestMarkers::upload(buffer,desc,data,offset,size);
     return false;
 }
 
@@ -639,6 +756,24 @@ void selectWorldLights(Device &s,bool includeSky) {
         }
     }
     frame.world[52][0]=float(picked.count); frame.world[52][1]=.9f*NorthlightLocalLightSelection::nightGain(night);
+}
+void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field) {
+    using namespace NorthlightSpellFog;
+    auto &c=frame.world;
+    c[58][2]=.25f*c[52][1]; c[58][3]=.12f*c[52][1];
+    March medium;
+    medium.night=c[31][3]; medium.forestAir=c[22][3]; medium.airFloor=c[59][3];
+    std::copy_n(c[32],4,medium.volume);
+    for (unsigned i=0;i<unsigned(c[52][0]);++i) {
+        const auto *p=frame.lamps.position[i];
+        FieldSample cell;
+        if (frame.authoredFog.valid) {
+            cell=fieldAt(field,p[0],p[1]);
+            // Rays use the volume profile while fixture glow is seeded only above the covered ground.
+            frame.lamps.fogExtinction[i]=cell.coverage>0 && p[2]>=cell.ground?
+                NorthlightForever::sigma(frame.authoredFog,128,p[2],cell.ground)*cell.coverage:0.f;
+        } else frame.lamps.fogExtinction[i]=sigma(field,medium,p[0],p[1],p[2],cell);
+    }
 }
 void observeWorld(Device &s) {
     D3D11_VIEWPORT vp{};
@@ -738,6 +873,9 @@ void observeWorld(Device &s) {
     }
     NorthlightCelestialProfiles::Profile profile;
     if (frame.hasScene && s.environment && !s.settings.debug) {
+        frame.fogField.Reset(); frame.authoredFog={}; frame.fogBanks={}; frame.fogLighting={};
+        std::fill_n(frame.world[21],4,0.f);
+        frame.world[59][3]=0;
         auto &env=*s.environment;
         const auto *eye=frame.scene.pose;
         env.update(s.device.Get(),frame.scene.map,eye);
@@ -754,6 +892,7 @@ void observeWorld(Device &s) {
         if (s.appearance->loaded) profile=current?
             NorthlightCelestialProfiles::sample(s.appearance->profiles,resident.areas,resident.map,eye[0],eye[1]):
             s.appearance->profiles.fallbackFor(frame.scene.map);
+        if (s.water) s.water->lightProfile=profile;
         const auto clock=NorthlightTone::clockWeights(frame.hasSky?frame.sky.dayFraction*24:-1);
         if (s.nightBrightness && frame.hasSky && frame.camera) {
             NorthlightCelestial::Context naturalSky;
@@ -762,6 +901,45 @@ void observeWorld(Device &s) {
             NorthlightNightFloor::nightAmbient(s.nightBrightness,weight,frame.sky.ambient,frame.world[19]);
         }
         if (s.planets) s.planets->profile=profile;
+        if (s.shadows && s.fogCelestial && frame.hasSky && frame.camera) {
+            NorthlightCelestial::Context orbit;
+            if (NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,orbit)) {
+                NorthlightCelestial::resolveRendererSky(orbit,frame.sky.direct,s.fogForever,frame.scene.map);
+                NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,orbit);
+                NorthlightCelestialProfiles::apply(profile,frame.sky.direct,orbit);
+                const auto active=[](const float *color) {return color[0]*color[0]+color[1]*color[1]+color[2]*color[2]>1e-10f;};
+                s.shadows->dominantBody(orbit.moonWeight>orbit.sunWeight);
+                frame.dualSurface=orbit.sunWeight>0 && orbit.moonWeight>0 && active(orbit.sunColor) && active(orbit.moonColor);
+                if (frame.dualSurface) {
+                    std::copy_n(orbit.sun.direction,3,frame.world[206]);std::copy_n(orbit.moon.direction,3,frame.world[207]);
+                    NorthlightCelestial::clampLightElevation(frame.world[206]);NorthlightCelestial::clampLightElevation(frame.world[207]);
+                    std::copy_n(orbit.sunColor,3,frame.world[224]);std::copy_n(orbit.moonColor,3,frame.world[225]);
+                }
+            }
+        }
+        if (s.materialSpecular && s.materials && s.materials->deviceDepth && s.materials->strength>0 && frame.hasSky && frame.camera) {
+            auto &c=frame.world;
+            for (unsigned row=199;row<205;++row) std::fill_n(c[row],4,0.f);
+            NorthlightCelestial::Context orbit;
+            if (NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,orbit)) {
+                NorthlightCelestial::resolveRendererSky(orbit,frame.sky.direct,true,frame.scene.map);
+                float wetness=0;
+                if (orbit.sunWeight>.6f && profile.sunWetStoneSpecular>0 && s.weather && s.probes) {
+                    const float rain=NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).rain;
+                    if (rain>0) if (auto scene=s.probes->sceneFor(frame.scene.map)) {
+                        if (!s.weather->shelter) s.weather->shelter=std::make_unique<NorthlightWeatherShelter::Worker>();
+                        if (s.weather->shelter->sample(scene,{eye[0],eye[1],eye[2]},frame.scene.map,GetTickCount64())) wetness=rain;
+                    }
+                }
+                std::copy_n(orbit.sun.direction,3,c[199]);std::copy_n(orbit.moon.direction,3,c[200]);
+                std::copy_n(orbit.sunColor,3,c[201]);std::copy_n(orbit.moonColor,3,c[202]);
+                c[199][3]=std::max(profile.sunSurfaceSpecular,profile.sunWetStoneSpecular*wetness)*std::clamp((orbit.sunWeight-.6f)*2.5f,0.f,1.f);
+                c[200][3]=profile.moonTerrainSpecular*(1-orbit.sunWeight)*
+                    (profile.sunSurfaceSpecular>0?std::clamp((.6f-orbit.sunWeight)*2.5f,0.f,1.f):1.f);
+                c[201][3]=s.materials->distance;c[202][3]=c[200][3]>0?128.f:0;
+                c[203][0]=wetness;c[203][1]=profile.sunTerrainIce;c[203][2]=profile.sunTerrainSnow;c[203][3]=profile.localSurfaceSpecular;
+            }
+        }
         if (frame.hasSky && frame.camera && s.materials && s.materials->hasCanopy &&
             (s.materials->treeCanopy || s.materials->treeCrown)) {
             NorthlightCelestial::Context orbit;
@@ -792,6 +970,7 @@ void observeWorld(Device &s) {
             float night=NorthlightRegionalFog::nightFactor(frame.sky.dayFraction);
             if (env.fogMap && resident.fog) {
                 frame.fogField=env.fogMap;
+                frame.fogLighting.froxels=s.fogFroxels;
                 const float density=NorthlightCelestialProfiles::fogDensity(profile,night);
                 const float height=NorthlightCelestialProfiles::fogHeightScale(profile,night);
                 frame.world[21][0]=1; frame.world[21][1]=s.godrays?1.2f*profile.fogGain[0]:0; frame.world[21][2]=.38f; frame.world[21][3]=128;
@@ -802,38 +981,51 @@ void observeWorld(Device &s) {
                 frame.world[32][0]=(.0055f+.0089f*night)*density; frame.world[32][1]=(.0037f+.00705f*night)*density;
                 frame.world[32][2]=64*height; frame.world[32][3]=48*height;
                 frame.world[58][0]=3.5f; frame.world[58][1]=1.f/12; frame.world[59][3]=.0017f*density;
+                const auto climate=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog):NorthlightWeatherEffects::Frame{};
+                NorthlightCelestial::Context orbit;
+                const bool celestial=s.fogCelestial && NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,orbit);
+                if (celestial) {
+                    NorthlightCelestial::resolveRendererSky(orbit,frame.sky.direct,s.fogForever,frame.scene.map);
+                    NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,orbit);
+                    NorthlightCelestialProfiles::apply(profile,frame.sky.direct,orbit);
+                }
+                const float sun=celestial?orbit.sunWeight:1.f,moon=celestial?orbit.moonWeight:0.f;
                 if (s.sky && s.sky->lighting.valid) {
                     frame.authoredFog=s.sky->lighting;
-                    NorthlightCelestial::Context orbit;
-                    const bool celestial=NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,orbit);
-                    const float sun=celestial?orbit.sunWeight:1.f,moon=celestial?orbit.moonWeight:0.f;
                     for (auto &layer:frame.authoredFog.layer) {
                         layer.p[1]*=density*(1+(std::max(layer.p[2],0.f)-1)*layer.flag[0]*(1-sun));
                         layer.p[3]/=height; layer.p[6]/=height;
                         if (layer.flag[1]>0) {layer.p[5]*=height; layer.p[7]*=height;}
                     }
-                    const unsigned source=moon>sun;
-                    const float weight=(source?moon*.06f:sun)*profile.fogGain[source]*profile.glowStrength[source];
-                    const auto climate=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog):NorthlightWeatherEffects::Frame{};
                     float fogRows[38][4];
-                    NorthlightForever::constants(frame.authoredFog,fogRows,std::clamp(screen.farZ,128.f,4000.f),s.godrays?weight*climate.discGain():0);
-                    for (unsigned i=0;i<3;++i) {
-                        fogRows[6][i]=NorthlightForever::fogAnisotropy(frame.authoredFog.layer[i].p[10],celestial && !source);
-                        fogRows[9][i]*=climate.discGain();
-                    }
-                    const float *hue=profile.glow[source];
-                    const auto luma=[](const float *rgb){return .2126f*rgb[0]+.7152f*rgb[1]+.0722f*rgb[2];};
-                    const float mix=profile.glowMix[source];
-                    if (mix>0) for (unsigned i=0;i<3;++i) {
-                        auto *rgb=fogRows[12+i];
-                        const float scale=luma(rgb)/std::max(luma(hue),.001f);
-                        for (unsigned c=0;c<3;++c) rgb[c]+=(hue[c]*scale-rgb[c])*mix;
-                    }
+                    NorthlightForever::constants(frame.authoredFog,fogRows,std::clamp(screen.farZ,128.f,4000.f),0);
+                    for (unsigned i=0;i<3;++i) fogRows[9][i]*=climate.discGain()*(1.f-climate.shadowSoften());
                     NorthlightForever::rainAmbient(fogRows,climate.rain);
                     fogRows[0][3]=NorthlightSpellFog::fieldAt(*resident.fog,eye[0],eye[1]).ground;
                     std::memcpy(frame.world[116],fogRows,sizeof fogRows);
                     frame.world[21][0]=2;
                 }
+                if (s.godrays) for (unsigned body=0;body<2;++body) {
+                    const float weight=body?moon:sun;
+                    const float *direct=celestial?(body?orbit.moonColor:orbit.sunColor):frame.sky.direct;
+                    if (!(weight>0) || direct[0]*direct[0]+direct[1]*direct[1]+direct[2]*direct[2]<=1e-10f ||
+                        !(profile.fogGain[body]>0)) continue;
+                    CelestialFogLighting::Source source;
+                    std::copy_n(celestial?(body?orbit.moon.direction:orbit.sun.direction):frame.sky.lightDirection,3,source.direction);
+                    if (celestial) NorthlightCelestial::clampLightElevation(source.direction);
+                    source.direction[3]=float(body);
+                    std::copy_n(direct,3,source.color);
+                    source.gain=1.2f*profile.fogGain[body]*climate.shaftGain();
+                    source.cap=s.hdr?64.f:body?NorthlightSunHue::MoonForwardCap:NorthlightSunHue::SunForwardCap;
+                    source.authoredGain=weight*profile.fogGain[body]*profile.glowStrength[body]*climate.discGain();
+                    if (celestial && body && orbit.clockOnly) source.authoredGain*=.06f;
+                    if (!(frame.authoredFog.valid?source.authoredGain:source.gain)) continue;
+                    std::copy_n(profile.glow[body],3,source.tint);source.tintMix=profile.glowMix[body];
+                    for (unsigned i=0;i<3;++i)
+                        source.anisotropy[i]=NorthlightForever::fogAnisotropy(frame.authoredFog.layer[i].p[10],celestial && orbit.clockOnly && !body);
+                    frame.fogLighting.source[frame.fogLighting.count++]=source;
+                }
+                if (!frame.fogLighting.count) frame.fogLighting.count=1;
             }
             if (!resident.lamps.empty() || s.particleLights || (s.equipmentLights && s.nativeLights.tracker.count))
                 selectWorldLights(s,false);
@@ -850,34 +1042,66 @@ void observeWorld(Device &s) {
         float rows[2][4]={{fog.x,fog.y,fog.power,1},{fog.r,fog.g,fog.b,0}};
         std::memcpy(s.frame.rows[5],rows,sizeof rows);
         std::memcpy(frame.world[25],rows,sizeof rows);
-        if (frame.camera && s.worldFog && s.haze.strength && !s.settings.debug) {
-            // Terrain c0..c2 rotate world axes into view space. The transposed rotation
-            // takes the reconstructed camera ray back to world space for the horizon band.
-            s.atmosphere.update(frame.hasScene?frame.scene.map:"",rows[0],rows[1],1,GetTickCount64()*.001);
-            float night=frame.hasSky?NorthlightRegionalFog::nightFactor(frame.sky.dayFraction):0;
-            auto haze=NorthlightHorizonHaze::constants(s.atmosphere,s.haze,screen.farZ,
-                NorthlightCelestialProfiles::horizonHaze(profile,night),true,frame.hasSky,frame.sky.lightDirection,1-night);
-            std::memcpy(s.frame.world[34],haze.haze,sizeof haze.haze);
-            std::memcpy(s.frame.world[57]+1,haze.shape,sizeof haze.shape);
-            std::memcpy(s.frame.world[35]+1,haze.lift,sizeof haze.lift);
-            std::memcpy(s.frame.world[67]+2,haze.sun,sizeof haze.sun);
-        }
+    }
+    if (frame.hasScene && frame.camera) {
+        const bool nativeLiquid=frame.hasSky && frame.sky.predictors;
+        const bool waterKnown=s.water && s.water->map==frame.scene.map && s.water->cameraKind!=WaterHostLiquidUnknown;
+        const bool underwater=nativeLiquid?frame.sky.liquidType!=0:waterKnown && s.water->cameraDepth>0;
+        s.submersion.update(frame.scene.map,nativeLiquid||waterKnown,underwater,GetTickCount());
+    }
+    if (frame.camera && s.worldFog && s.haze.strength && !s.settings.debug) {
+        const char *map=frame.hasScene?frame.scene.map:"";
+        const auto *field=s.environment && s.environment->resident.map==map?s.environment->resident.fog.get():nullptr;
+        const auto *palette=s.sky && s.sky->map==map && s.sky->lighting.skyValid?&s.sky->lighting.sky:nullptr;
+        s.atmosphere.upload(frame.world,s.haze,profile,frame.hasSky?&frame.sky:nullptr,map,field,palette,
+            frame.authoredFog.valid,s.fogCelestial,s.fogForever,s.submersion.scale(),GetTickCount64());
+    } else {
+        std::fill_n(frame.world[34],4,0.f);
     }
     if (s.weather) {
         const auto climate=NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog);
         frame.world[59][3]+=climate.airExtinction(); frame.world[21][1]*=climate.shaftGain();
         frame.world[34][3]*=climate.hazeTauScale(); frame.world[59][2]=climate.shadowSoften();
+        frame.world[18][3]+=climate.ambientLift();
+    }
+    const float surfaceLight=s.submersion.scale();
+    frame.world[21][1]*=surfaceLight;
+    frame.world[59][2]=std::max(frame.world[59][2],1-surfaceLight);
+    for (unsigned i=0;i<frame.fogLighting.count;++i) {
+        frame.fogLighting.source[i].gain*=surfaceLight;
+        frame.fogLighting.source[i].authoredGain*=surfaceLight;
     }
     s.frame.color=std::move(color); s.frame.depth=std::move(depth);
+    if (s.shadows && frame.hasScene && frame.camera) {
+        if (!frame.shadowTime) frame.shadowTime=GetTickCount();
+        const auto *eye=frame.scene.pose;
+        const auto choose=[&](unsigned channel,const float *raw,float *dest) {
+            const auto v=s.shadows->selectDirection(channel,frame.scene.map,{eye[0],eye[1],eye[2]},{raw[0],raw[1],raw[2]},frame.shadowTime);
+            std::copy_n(&v.x,3,dest);
+        };
+        choose(0,frame.sky.lightDirection,frame.shadowDirection);
+        for (unsigned body=0;body<2;++body) {
+            auto *fog=std::find_if(frame.fogLighting.source,frame.fogLighting.source+frame.fogLighting.count,
+                [&](const auto &source){return unsigned(source.direction[3])==body;});
+            const bool fogActive=fog!=frame.fogLighting.source+frame.fogLighting.count;
+            if (frame.dualSurface) {
+                choose(body+1,frame.world[206+body],frame.world[206+body]);
+                if (fogActive) std::copy_n(frame.world[206+body],3,fog->direction);
+            } else if (fogActive) choose(body+1,fog->direction,fog->direction);
+            else s.shadows->deactivate(body+1);
+        }
+    }
     if (s.actorGeometry && frame.hasScene && frame.camera && !s.settings.debug)
         s.actorGeometry->startFrame(ctx,frame.scene.map,GetTickCount64());
 }
 void apply(Device &s) {
     if (!s.frame.color || s.frame.done) return;
     s.frame.done=true;
+    const bool preserveNames=s.names && s.names->snapshot(s.device.Get(),s.context.Get(),s.frame.color.Get(),s.frame.depth.Get());
     s.capture.save(s.device.Get(),s.context.Get(),s.frame.color.Get(),"opaque.frame");
     auto &frame=s.frame;
     auto &light=frame.sky;
+    std::copy_n(s.shadowTuning,4,frame.world[115]);
     if (s.skyEmission && frame.camera && frame.hasScene) {
         auto &emitter=*s.skyEmission;
         // The game can submit the sky after its first opaque world draw.
@@ -891,7 +1115,8 @@ void apply(Device &s) {
     }
     if (s.actorGeometry) s.actorGeometry->finish(s.context.Get());
     ID3D11ShaderResourceView *fogNoise=nullptr;
-    if (frame.fogField && s.environment && s.environment->resident.map==frame.scene.map) {
+    if (frame.fogField && s.environment && s.environment->resident.fog && s.environment->fogMap==frame.fogField &&
+        s.environment->resident.map==frame.scene.map) {
         if (frame.authoredFog.valid) {
             if (frame.world[150][0]>0 || frame.world[150][1]>0 || frame.world[150][2]>0)
                 fogNoise=s.environment->noiseMap.Get();
@@ -899,7 +1124,10 @@ void apply(Device &s) {
             const float wet=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).fog:0;
             frame.fogBanks=s.environment->prepareBanks(frame.scene.pose,wet,frame.world);
             if (frame.fogBanks.active) fogNoise=s.environment->noiseMap.Get();
+            frame.fogLighting.moonFloor=s.environment->floorMap.Get();
+            frame.fogLighting.floorMin=s.environment->resident.floorMin;
         }
+        if (frame.world[52][0]>0) prepareLampFog(frame,*s.environment->resident.fog);
     }
     const CloudLayer *clouds=nullptr;
     NorthlightCelestial::Context orbit;
@@ -917,13 +1145,26 @@ void apply(Device &s) {
         std::copy_n(moon?orbit.moonColor:orbit.sunColor,3,c[162]);
         clouds=&s.clouds;
     }
+    const auto weather=s.weather?s.weather->tracker.state():NorthlightWeather::State{};
+    const bool wetGround=s.water && s.puddles.advance(s.water->settings.Get(),weather,GetTickCount64());
     const ComPtr<ID3D11ShaderResourceView> *probes=nullptr;
-    if (s.probes && (s.probeLighting || (s.weather && s.weather->tracker.state().blend>0) ||
+    if (s.probes && (s.probeLighting || wetGround || (s.weather && s.weather->tracker.state().blend>0) ||
                      (s.water && s.water->lastWaterDraw && s.water->wantsMirror())) &&
         frame.hasScene && frame.camera && frame.hasSky && !s.settings.debug) {
         probes=s.probes->acquire(s.device.Get(),frame.scene.map,frame.scene.pose,light,
             s.skyEmission?s.skyEmission->angular.published:nullptr,frame.world,
             s.dynamicProbes && s.actorGeometry?s.actorGeometry->sceneFor(frame.scene.map):nullptr);
+        if (s.probeTravelEvidence) if (const auto *build=s.probes->geometryPublication(frame.scene.map);
+            build && build->id!=s.reportedGeometryBuild) {
+            s.reportedGeometryBuild=build->id;
+            char msg[320]; std::snprintf(msg,sizeof msg,
+                "Northlight D3D11 probe geometry id=%llu map=%s center=%.3f,%.3f,%.3f triangles=%llu reused=%llu retained=%llu atlas=%u priority=%u build_ms=%.3f bvh_ms=%.3f",
+                static_cast<unsigned long long>(build->id),frame.scene.map,build->center.x,build->center.y,build->center.z,
+                static_cast<unsigned long long>(build->triangles),static_cast<unsigned long long>(build->reusedTriangles),
+                static_cast<unsigned long long>(build->retainedBytes),unsigned(build->atlasSize),unsigned(build->prioritized),
+                build->buildMs,build->bvhMs);
+            log::message(log::level::info,msg);
+        }
         std::copy_n(light.lightDirection,3,frame.world[16]);
         std::copy_n(light.direct,3,frame.world[17]); std::copy_n(light.ambient,3,frame.world[18]);
         if (probes) frame.rows[1][3]=0; // World probes own indirect light once resident.
@@ -931,31 +1172,109 @@ void apply(Device &s) {
             log::message(log::level::info,"Northlight D3D11 native aurora probe illumination");s.skyEmission->reported|=4;
         }
     }
+    if (wetGround && frame.hasScene && frame.camera && frame.hasSky && !s.settings.debug && !s.water->submerged() &&
+        s.puddles.draw(s.device.Get(),s.context.Get(),s.contact,*s.water,frame.color.Get(),frame.depth.Get(),frame.world,light,
+            !frame.authoredFog.valid && s.sky && s.sky->map==frame.scene.map && s.sky->lighting.skyValid
+                ?s.sky->lighting.sky.color:nullptr,
+            s.weather?NorthlightWeatherEffects::derive(weather,1,s.weather->rainFog).discGain():1.f,
+            s.probes?s.probes->sceneFor(frame.scene.map):nullptr)) {
+        s.capture.save(s.device.Get(),s.context.Get(),frame.color.Get(),"puddles.frame");
+        if (!s.reportedPuddles) {
+            s.reportedPuddles=true;
+            log::message(log::level::info,"Northlight D3D11 Tideglass terrain puddles");
+        }
+    }
     bool shadow=false;
-    unsigned pointCount=0;
+    unsigned pointCount=0,transmissionDraws=0;
     ActorLighting actorLighting;
     ID3D11ShaderResourceView *nearMap=nullptr;
     if (s.shadows && frame.hasScene && frame.camera && !s.settings.debug &&
-        (frame.pointPicks.count || light.direct[0]>0 || light.direct[1]>0 || light.direct[2]>0)) {
+        (frame.pointPicks.count || frame.dualSurface || light.direct[0]>0 || light.direct[1]>0 || light.direct[2]>0)) {
         StaticShadow::Request request;
         request.map=frame.scene.map;
+        request.recordCoverage=frame.dualSurface || frame.fogLighting.count>0;
         request.center={frame.scene.pose[0],frame.scene.pose[1],frame.scene.pose[2]};
-        request.directions[0]={light.lightDirection[0],light.lightDirection[1],light.lightDirection[2]};
+        request.directions[0]={frame.shadowDirection[0],frame.shadowDirection[1],frame.shadowDirection[2]};
+        for (unsigned i=0;i<frame.fogLighting.count;++i) {
+            const auto &source=frame.fogLighting.source[i];
+            request.directions[i+1]={source.direction[0],source.direction[1],source.direction[2]};
+            request.active[i+1]=source.gain>0 || source.authoredGain>0;
+        }
+        if (frame.dualSurface) for (unsigned body=0;body<2;++body) {
+            const auto &direction=frame.world[206+body];
+            request.directions[body+1]={direction[0],direction[1],direction[2]};
+            request.active[body+1]=true;
+        }
         ComPtr<ID3DDeviceContextState> previous;
         s.context->SwapDeviceContextState(s.contact.state.Get(),&previous); s.context->ClearState();
         shadow=s.shadows->render(s.device.Get(),s.context.Get(),request,frame.world);
-        if (shadow) nearMap=frame.actorDraws?s.actors->combine(s.context.Get(),s.contact.vs.Get(),s.shadows->view(0)):s.shadows->view(0);
+        if (shadow) {
+            nearMap=frame.actorDraws?s.actors->combine(s.context.Get(),s.contact.vs.Get(),s.shadows->view(0)):s.shadows->view(0);
+            if (frame.actorDraws) actorLighting.historyMaps[0][2]=s.actors->nearMap.view.Get();
+        }
         if (shadow && frame.actorDraws && s.actors->fineActive) {
             actorLighting.depth=s.actors->fineMap.view.Get(); actorLighting.tiles=s.actors->tiles.srv.Get();
             actorLighting.visibility=&s.actors->visibility;
         }
+        if (shadow && frame.dualSurface) {
+            bool complete=true;
+            for (unsigned body=0;body<2;++body) for (unsigned level=0;level<2;++level) {
+                const unsigned index=2*body+level;
+                auto *map=s.shadows->surfaceView(s.device.Get(),s.context.Get(),request,body,level,request.directions[body+1],frame.world+208+4*index);
+                complete&=map!=nullptr;
+                if (!level && map) {
+                    auto *extra=s.twilightActors[body].get();
+                    if (map==s.shadows->view(0) && frame.actorDraws &&
+                        !std::memcmp(s.actors->nearProjection,frame.world+208+4*index,64)) {
+                        map=nearMap;frame.world[206+body][3]=actorLighting.visibility?1.f:0.f;
+                        actorLighting.celestialFine[body].visibility=actorLighting.visibility;
+                        actorLighting.historyMaps[body+1][2]=s.actors->nearMap.view.Get();
+                        frame.mergedTwilightActorDraws[body]=frame.actorDraws;
+                    } else if (frame.twilightActorDraws[body] &&
+                        !std::memcmp(extra->nearProjection,frame.world+208+4*index,64)) {
+                        map=extra->combine(s.context.Get(),s.contact.vs.Get(),map);
+                        actorLighting.historyMaps[body+1][2]=extra->nearMap.view.Get();
+                        if (extra->fineActive) {
+                            frame.world[206+body][3]=1;
+                            actorLighting.celestialFine[body]={&extra->visibility,extra->fineMap.view.Get(),extra->tiles.srv.Get(),extra->fineRows};
+                        }
+                        frame.mergedTwilightActorDraws[body]=frame.twilightActorDraws[body];
+                    }
+                }
+                actorLighting.celestialSurface[index]=map;
+            }
+            frame.world[205][0]=complete?1.f:0.f;
+        }
+        if (shadow) for (unsigned i=0;i<frame.fogLighting.count;++i) {
+            auto &source=frame.fogLighting.source[i];
+            if (!(source.gain>0 || source.authoredGain>0)) continue;
+            source.farMap=s.shadows->fogView(s.device.Get(),s.context.Get(),request,unsigned(source.direction[3]),
+                {source.direction[0],source.direction[1],source.direction[2]},source.matrix,source.shadowRevision);
+            if (source.farMap) {
+                float matrix[16],directionWeight[4]{};
+                source.previousFar=s.shadows->history(unsigned(source.direction[3])+1,1,matrix,directionWeight,source.previousTransform[0]);
+                source.previousWeight=directionWeight[3];
+            }
+            if (source.farMap && frame.actorDraws)
+                s.actors->bindFog(source,frame.world,frame.shadowDirection,frame.actorDraws);
+        }
         if (shadow && frame.pointPicks.count) {
             s.context->ClearState();
-            pointCount=s.shadows->renderPoints(s.device.Get(),s.context.Get(),frame.pointLights.data(),frame.pointPicks,frame.lamps.cube);
+            pointCount=s.shadows->renderPoints(s.device.Get(),s.context.Get(),frame.pointLights.data(),frame.pointPicks,frame.lamps.cube,request,transmissionDraws);
         }
         s.context->ClearState(); s.context->SwapDeviceContextState(previous.Get(),nullptr);
         if (shadow) {
-            std::copy_n(light.lightDirection,3,frame.world[16]);
+            for (unsigned channel=0;channel<(frame.dualSurface?3u:1u);++channel) {
+                auto *bank=frame.world+226+channel*10;
+                for (unsigned level=0;level<2;++level) {
+                    float directionWeight[4]{};
+                    actorLighting.historyMaps[channel][level]=s.shadows->history(channel,level,bank[level*4],directionWeight);
+                    if (directionWeight[3]>0) std::copy_n(directionWeight,3,bank[8]);
+                    if (level) bank[9][0]=directionWeight[3]; else bank[8][3]=directionWeight[3];
+                }
+                bank[9][1]=actorLighting.historyMaps[channel][2]?1.f:0.f;
+            }
+            std::copy_n(frame.shadowDirection,3,frame.world[16]);
             std::copy_n(light.direct,3,frame.world[17]); frame.world[17][3]=1;
             std::copy_n(light.ambient,3,frame.world[18]);
             frame.world[2][1]=NorthlightShadowCascades::NearRadius; frame.world[2][2]=request.farRadius;
@@ -977,25 +1296,155 @@ void apply(Device &s) {
             frame.world[24][3]=s.probes?s.probes->secondsAt(now):float(now-s.startedAt)*.001f;
         }
     }
-    auto *prelit=s.prelit.view();
-    frame.world[255][0]=prelit?float(s.prelit.dims.SampleDesc.Count):0.f;
+    auto *prelit=s.prelit.view(frame.color.Get(),frame.depth.Get());
+    auto *rigid=prelit&&s.prelit.rigidActive?s.prelit.rigidMask.srv.Get():nullptr;
+    frame.world[195][0]=prelit?float(s.prelit.dims.SampleDesc.Count):0.f;
+    frame.world[195][2]=rigid?1.f:0.f;
+    frame.world[195][3]=prelit && s.prelit.questActive?1.f:0.f;
+    actorLighting.receiverNormals=s.receiverNormals.view(frame.color.Get(),frame.depth.Get());
+    if (actorLighting.receiverNormals && frame.world[203][3]>0) {
+        const auto *eye=frame.scene.pose;
+        float best=0;
+        for (unsigned i=0;i<unsigned(frame.world[52][0]);++i) {
+            const auto &lamp=frame.pointLights[i];
+            if (lamp.flags&(NorthlightLocalLights::Baked|NorthlightLocalLights::Flash)) continue;
+            const bool moonwell=(lamp.flags&NorthlightLocalLights::Moonwell)!=0;
+            const bool shadowed=frame.lamps.cube[i]>0;
+            if ((lamp.flags&NorthlightLocalLights::CastShadow) && !shadowed) continue;
+            const float dx=lamp.position[0]-eye[0],dy=lamp.position[1]-eye[1],dz=lamp.position[2]-eye[2];
+            const float squared=dx*dx+dy*dy+dz*dz,reach=moonwell?lamp.attenuationEnd+4.f:30.f;
+            if (squared>=reach*reach) continue;
+            const float score=std::max({lamp.diffuse[0],lamp.diffuse[1],lamp.diffuse[2]})/(1+.05f*squared);
+            if (score>best) {
+                best=score;frame.world[204][0]=float(i+1);frame.world[204][1]=moonwell?1.f:0.f;frame.world[204][3]=1;
+            }
+        }
+    }
+    frame.world[196][0]=actorLighting.receiverNormals?float(s.receiverNormals.dims.SampleDesc.Count):0.f;
+    frame.world[196][2]=s.materials && s.materials->deviceDepth?1.f:0.f;
     if (s.contact.render(s.device.Get(),s.context.Get(),s.frame.color.Get(),s.frame.depth.Get(),s.frame.rows,s.frame.world,
                          s.frame.graded?s.appearance->volumes:nullptr,s.frame.gradeWeights,
                          nearMap,shadow?s.shadows->view(1):nullptr,probes,
                          frame.fogField.Get(),frame.world[52][0]>0?&frame.lamps:nullptr,
                          pointCount?s.shadows->points():nullptr,(pointCount || actorLighting.cubes)?s.shadows->pointSampler():nullptr,
-                         clouds,fogNoise,&actorLighting,prelit)) {
+                         clouds,fogNoise,&actorLighting,prelit,rigid,&frame.fogLighting,
+                         frame.hasScene && frame.camera && !s.settings.debug?frame.scene.map:nullptr,
+                         s.capture.active || s.capture.finished)) {
         frame.worldRendered=true;
+        if (shadow) {
+            unsigned surfaces=0,fogSources=0;float prior=0;
+            for (unsigned i=0;i<(frame.dualSurface?3u:1u);++i) {
+                const float weight=std::max(frame.world[234+i*10][3],frame.world[235+i*10][0]);
+                if (weight>0 && weight<1) {++surfaces;prior=weight;}
+            }
+            if (s.contact.fogRendered || s.contact.froxelFogRendered) for (unsigned i=0;i<frame.fogLighting.count;++i) {
+                const auto &source=frame.fogLighting.source[i];
+                if (source.previousFar && source.previousWeight>0 && source.previousWeight<1) {++fogSources;prior=source.previousWeight;}
+            }
+            const unsigned flags=(surfaces?1:0)|(fogSources?(s.contact.froxelFogRendered?4:2):0);
+            if (flags & ~s.reportedShadowSteps) {
+                char msg[152];std::snprintf(msg,sizeof msg,"Northlight D3D11 directional shadow step surfaces=%u fogSources=%u froxels=%u previousWeight=%.3f",
+                    surfaces,fogSources,unsigned(s.contact.froxelFogRendered),prior);
+                log::message(log::level::info,msg);s.reportedShadowSteps|=flags;
+            }
+        }
+        if (!s.reportedRegionalHaze && frame.hasScene && frame.hasSky && frame.world[34][3]>0 &&
+            s.environment && s.environment->resident.map==frame.scene.map) {
+            char msg[256];
+            std::snprintf(msg,sizeof msg,"Northlight D3D11 supplemental haze map=%s day=%.6f tau=%.4f start=%.1f edge=%.5f solarXY=%.5f/%.5f rgb=%.4f/%.4f/%.4f",
+                frame.scene.map,frame.sky.dayFraction,frame.world[34][3]/NorthlightHorizonHaze::Log2e,frame.world[57][1],
+                frame.world[64][3],frame.world[67][2],frame.world[67][3],frame.world[34][0],frame.world[34][1],frame.world[34][2]);
+            log::message(log::level::info,msg);s.reportedRegionalHaze=true;
+        }
+        if (s.contact.fogHistoryReused && !s.reportedFogHistory) {
+            s.reportedFogHistory=true;
+            log::message(log::level::info,"Northlight D3D11 reprojected fog history");
+        }
+        auto &fogHistory=s.contact.targets.fogHistory;
+        if (fogHistory.reportedAt && fogHistory.changedPixels) {
+            char msg[132]; std::snprintf(msg,sizeof msg,"Northlight D3D11 moving fog history qpc_ns=%llu changed_pixels=%llu",
+                static_cast<unsigned long long>(fogHistory.reportedAt),static_cast<unsigned long long>(fogHistory.changedPixels));
+            log::message(log::level::info,msg);
+        }
+        fogHistory.reportedAt=0;
+        if (s.contact.dualSurfaceRendered && !s.reportedDualSurface) {
+            s.reportedDualSurface=true;
+            log::message(log::level::info,"Northlight D3D11 simultaneous solar and lunar surface shadows");
+        }
+        if (shadow && frame.grassDirectionalDraws && (!s.reportedGrassShadows || (!s.reportedGrassPoints && frame.grassPointDraws))) {
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 detail doodad shadow caster directionalDraws=%u pointDraws=%u",
+                frame.grassDirectionalDraws,frame.grassPointDraws);
+            log::message(log::level::info,msg);
+            s.reportedGrassShadows=true;
+            s.reportedGrassPoints|=frame.grassPointDraws>0;
+        }
+        if (pointCount && transmissionDraws && !s.reportedTransmission) {
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 point transmission caster draws=%u readyCubes=%u",transmissionDraws,pointCount);
+            log::message(log::level::info,msg);s.reportedTransmission=true;
+        }
+        if (s.contact.dualSurfaceRendered && !s.reportedTwilightActors && frame.mergedTwilightActorDraws[0] && frame.mergedTwilightActorDraws[1]) {
+            s.reportedTwilightActors=true;
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 dual moving actor surfaces sun=%u moon=%u fine=%u/%u",
+                frame.mergedTwilightActorDraws[0],frame.mergedTwilightActorDraws[1],unsigned(frame.world[206][3]),unsigned(frame.world[207][3]));
+            log::message(log::level::info,msg);
+        }
+        if (s.contact.dualFogRendered && !s.reportedDualFog) {
+            s.reportedDualFog=true;
+            log::message(log::level::info,"Northlight D3D11 simultaneous solar and lunar fog contributions");
+        }
+        if (!s.reportedFogActors && s.contact.fogActorDraws[0] && s.contact.fogActorDraws[1]) {
+            s.reportedFogActors=true;
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 dual moving actor fog sun=%u moon=%u",
+                s.contact.fogActorDraws[0],s.contact.fogActorDraws[1]);
+            log::message(log::level::info,msg);
+        }
+        if (s.contact.froxelFogRendered && !s.reportedFroxels) {
+            s.reportedFroxels=true;
+            log::message(log::level::info,"Northlight D3D11 authored fog froxel atlas resolved");
+        }
+        if (s.contact.froxelFogReused && !s.reportedFroxelReuse) {
+            s.reportedFroxelReuse=true;
+            log::message(log::level::info,"Northlight D3D11 authored fog froxel atlas reused");
+        }
+        if (s.contact.froxelFogReprojected && !s.reportedFroxelReprojection) {
+            s.reportedFroxelReprojection=true;
+            log::message(log::level::info,"Northlight D3D11 authored fog froxel coefficients reprojected");
+        }
+        if (s.contact.moonFloorRendered && !s.reportedMoonFloor) {
+            s.reportedMoonFloor=true;
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 regional MoonFloor shadowed march cells=%u map=%s",
+                s.environment->resident.floorCells,frame.scene.map);
+            log::message(log::level::info,msg);
+        }
+        if (s.contact.questSamples && s.questMarkers && !(s.questMarkers->reported&1)) {
+            s.questMarkers->reported|=1;
+            char msg[112];std::snprintf(msg,sizeof msg,"Northlight D3D11 quest-marker samples restored=%llu",
+                static_cast<unsigned long long>(s.contact.questSamples));
+            log::message(log::level::info,msg);
+        }
         if (s.contact.prelitSamples && !s.reportedPrelit) {
             s.reportedPrelit=true;
             char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 authored receiver protection samples=%llu",
                 static_cast<unsigned long long>(s.contact.prelitSamples));
             log::message(log::level::info,msg);
         }
+        for (unsigned kind=0;kind<2;++kind) if (s.contact.normalSamples[kind] && !s.reportedReceiverNormal[kind]) {
+            s.reportedReceiverNormal[kind]=true;
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 %s receiver normals samples=%llu",kind?"material":"native",
+                static_cast<unsigned long long>(s.contact.normalSamples[kind]));
+            log::message(log::level::info,msg);
+        }
+        if (s.contact.materialSpecularSamples && !s.reportedMaterialSpecular) {
+            s.reportedMaterialSpecular=true;
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 material specular samples=%llu",
+                static_cast<unsigned long long>(s.contact.materialSpecularSamples));
+            log::message(log::level::info,msg);
+        }
         if (s.planets && !s.settings.debug) {
             auto &planets=*s.planets;
             const float gain=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).discGain():1;
-            const float strength[]={gain*planets.profile.glowStrength[0],gain*planets.profile.glowStrength[1]};
+            const float glare=gain*s.submersion.scale();
+            const float strength[]={glare*planets.profile.glowStrength[0],glare*planets.profile.glowStrength[1]};
             if (planets.glare.render(s.context.Get(),s.contact,frame.color.Get(),planets.profile.disc,strength,
                                      planets.bodies[1].art.Get(),bool(s.hdr))) {
                 if (!(planets.reported&4)) log::message(log::level::info,"Northlight D3D11 native-anchored late glare");
@@ -1006,14 +1455,25 @@ void apply(Device &s) {
                 }
             }
         }
-        if (s.contact.fogRendered && frame.authoredFog.valid && !s.reportedAuthoredFog) {
-            log::message(log::level::info,"Northlight D3D11 authored volumetric fog");
+        const auto &extinction=frame.world[116];
+        if (s.contact.fogRendered && frame.authoredFog.valid && !s.reportedAuthoredFog &&
+            (extinction[0]>0 || extinction[1]>0 || extinction[2]>0)) {
+            char msg[256];std::snprintf(msg,sizeof msg,
+                "Northlight D3D11 authored volumetric fog eye=%.4f,%.4f,%.4f ground=%.4f field=%.3f,%.3f density=%.7f,%.7f,%.7f range=%.4f",
+                frame.world[6][0],frame.world[6][1],frame.world[6][2],extinction[3],frame.world[31][0],frame.world[31][1],
+                extinction[0],extinction[1],extinction[2],frame.world[117][3]);
+            log::message(log::level::info,msg);
             s.reportedAuthoredFog=true;
         }
         if (s.contact.fogRendered && frame.fogBanks.active && !s.reportedBanks) {
             log::message(log::level::info,"Northlight D3D11 regional fog banks");
             s.reportedBanks=true;
         }
+        if (s.contact.fogRendered && s.contact.lampFogRendered && !s.reportedLampFog) {
+            log::message(log::level::info,"Northlight D3D11 local lamp volumetric scattering");
+            s.reportedLampFog=true;
+        }
+        if (preserveNames) s.names->finish(s.device.Get(),s.context.Get(),s.contact,frame.color.Get(),frame.depth.Get(),false);
         s.capture.save(s.device.Get(),s.context.Get(),frame.color.Get(),"world.frame");
         const unsigned movingGI=probes?s.probes->movingProbeCount(frame.scene.map):0;
         if (++s.frames==1 || s.frames==60 || (probes && !s.reportedGI) || (pointCount && !s.reportedPoints) || (movingGI && !s.reportedMovingGI)) {
@@ -1023,13 +1483,14 @@ void apply(Device &s) {
                               clouds->coverage,unsigned(clouds->artwork),frame.scene.map);
                 log::message(log::level::info,state);
             }
-            char msg[400];
-            std::snprintf(msg,sizeof msg,"Northlight D3D11 world frame %u, %ux%u, MSAA x%u, AO=%u method=%u bounce=%u bloom=%u haze=%u grade=%u staticShadows=%u probeGI=%u regionalFog=%u lamps=%u pointCubes=%u actorDraws=%u materialDraws=%u map=%s sky=%u profiles=%u fineActor=%u actorCubes=%u movingProbes=%u",
+            char msg[512];
+            std::snprintf(msg,sizeof msg,"Northlight D3D11 world frame %u, %ux%u, MSAA x%u, AO=%u method=%u bounce=%u bloom=%u haze=%u grade=%u staticShadows=%u probeGI=%u regionalFog=%u lamps=%u pointCubes=%u actorDraws=%u materialDraws=%u map=%s sky=%u profiles=%u fineActor=%u actorCubes=%u movingProbes=%u nativeNormalDraws=%u materialNormalDraws=%u",
                 s.frames,s.width,s.height,s.contact.targets.samples.Count,unsigned(s.frame.rows[1][2]>0),s.contact.method,
                 unsigned(s.frame.rows[1][3]>0),unsigned(s.frame.rows[2][0]>0),unsigned(s.frame.world[34][3]>0),unsigned(s.frame.graded),
                 unsigned(shadow),unsigned(probes!=nullptr),unsigned(frame.fogField!=nullptr),unsigned(frame.world[52][0]),
                 pointCount,frame.actorDraws,frame.materialDraws,frame.hasScene?frame.scene.map:"unknown",unsigned(frame.hasSky),unsigned(s.appearance && s.appearance->loaded),
-                unsigned(actorLighting.visibility!=nullptr),actorLighting.cubes?s.actors->cubeCount:0,movingGI);
+                unsigned(actorLighting.visibility!=nullptr),actorLighting.cubes?s.actors->cubeCount:0,movingGI,
+                s.receiverNormals.draws[0],s.receiverNormals.draws[1]);
             log::message(log::level::info,msg);
             s.reportedGI|=probes!=nullptr;
             s.reportedMovingGI|=movingGI!=0;
@@ -1051,12 +1512,157 @@ void viewports(api::command_list *cmd,uint32_t first,uint32_t count,const api::v
         s->planets->skyBand=count==1 && views[0].min_depth>=.999f && views[0].max_depth==1 &&
             views[0].width==s->width && views[0].height==s->height && views[0].x==0 && views[0].y==0;
 }
+void finishBackdrop(Device &s) {
+    auto &frame=s.frame;
+    ComPtr<ID3D11RenderTargetView> uiColor;
+    s.context->OMGetRenderTargets(1,&uiColor,nullptr);
+    if (uiColor!=frame.backdropColor) return;
+    frame.lensChecked=true;
+    auto &proof=frame.backdropProof;
+    std::copy_n(s.shadowTuning,4,proof.world[115]);
+    const bool verified=proof.depth && proof.color==frame.backdropColor && !s.settings.debug;
+    if (verified && s.weather && !proof.key.empty()) {
+        s.weather->setBackdrop(true);
+        if (s.weather->setBackdropScene(proof.key)) {
+            std::string climate="Northlight D3D11 native backdrop climate scene="+proof.key+" kind="+
+                NorthlightWeather::kindName(s.weather->menuClimate.kind);
+            log::message(log::level::info,climate.c_str());
+        }
+    }
+    std::shared_ptr<const NorthlightGI::BVH> geometry;
+    const ComPtr<ID3D11ShaderResourceView> *probes=nullptr;
+    if (s.menuGeometry) {
+        s.menuGeometry->finish(s.context.Get());
+        if (verified && proof.lit && !proof.key.empty()) geometry=s.menuGeometry->sceneFor(proof.key.c_str());
+        if (geometry && s.probeLighting)
+            probes=s.probes->acquire(s.device.Get(),proof.key.c_str(),proof.world[6],proof.light,{},proof.world,{},geometry,proof.points);
+    }
+    const auto now=GetTickCount64();
+    if (!probes) s.backdropGIStarted=0;
+    else if (!s.backdropGIStarted) s.backdropGIStarted=now;
+    const bool recordGI=probes && !s.reportedBackdropGI && now-s.backdropGIStarted>=500;
+    MenuLighting::Inputs menu;
+    if (verified && s.menuLighting) menu=s.menuLighting->prepare(s.context.Get(),s.contact,proof,proof.casterDraws>0,s.shadowStrength);
+    if (s.menuLighting) {
+        const auto diagnostic=s.menuLighting->diagnosePoints(s.context.Get(),s.contact,proof,menu,verified);
+        if (!diagnostic.empty()) log::message(log::level::info,diagnostic.c_str());
+    }
+    const bool recordLighting=(menu.nearMap && !s.reportedBackdropShadows) || (menu.field && !s.reportedBackdropAtmosphere);
+    const bool recordPoint=menu.lamps && s.contact.menuPointSamples && !s.reportedBackdropPoint;
+    const bool precipitation=verified && s.weather && s.weather->backdropExposed(geometry,proof.key.c_str(),proof.world[6],now);
+    if (verified && (s.contactAO || !s.hdr || probes || menu.nearMap || menu.field || menu.lamps || precipitation)) {
+        float rows[256][4]{};
+        NorthlightEffectRegisters::contactRows(proof.camera,s.contactAO?s.settings.strength:0,
+            s.contactAO && !probes?.12f:0,s.settings.radius,rows);
+        rows[2][0]=s.hdr?0:.08f;
+        if (!s.reportedBackdropContact && (s.contactAO || !s.hdr))
+            s.capture.save(s.device.Get(),s.context.Get(),frame.backdropColor.Get(),"menu-opaque.frame",true);
+        if (recordGI) s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-gi-before.frame",true);
+        if (recordLighting) s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-lighting-before.frame",true);
+        if (recordPoint) s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-point-before.frame",true);
+        D3D11_DEPTH_STENCIL_VIEW_DESC depthView{};
+        proof.depth->GetDesc(&depthView);
+        proof.world[198][0]=probes?1.f:0.f;
+        proof.world[198][1]=probes && depthView.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS?1.f:0.f;
+        const auto *world=(probes || menu.nearMap || menu.field || menu.lamps)?proof.world:nullptr;
+        if (s.contact.render(s.device.Get(),s.context.Get(),proof.color.Get(),proof.depth.Get(),rows,
+                             world,nullptr,nullptr,menu.nearMap,menu.farMap,probes,menu.field,
+                             menu.lamps,nullptr,menu.pointCompare,nullptr,nullptr,menu.lamps?&menu.actor:nullptr)) {
+            if (!s.reportedBackdropContact && (s.contactAO || !s.hdr)) {
+                s.capture.save(s.device.Get(),s.context.Get(),frame.backdropColor.Get(),"menu-contact.frame",true);
+                log::message(log::level::info,"Northlight D3D11 native backdrop contact composite");
+                s.reportedBackdropContact=true;
+            }
+            if (recordGI) {
+                s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-gi-after.frame",true);
+                char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 native backdrop probe GI triangles=%zu",
+                                           geometry->triangleCount());
+                log::message(log::level::info,msg);s.reportedBackdropGI=true;
+            }
+            if (recordLighting) s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-lighting-after.frame",true);
+            if (recordPoint) {
+                s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-point-after.frame",true);
+                char msg[126];std::snprintf(msg,sizeof msg,"Northlight D3D11 native backdrop point shadow pixels=%llu",
+                                           static_cast<unsigned long long>(s.contact.menuPointSamples));
+                log::message(log::level::info,msg);
+                s.reportedBackdropPoint=true;
+            }
+            if (menu.nearMap && !s.reportedBackdropShadows) {
+                char msg[126];std::snprintf(msg,sizeof msg,"Northlight D3D11 native backdrop shadows casters=%u",proof.casterDraws);
+                log::message(log::level::info,msg);s.reportedBackdropShadows=true;
+            }
+            if (menu.authored && s.contact.fogRendered && !s.reportedBackdropAtmosphere) {
+                log::message(log::level::info,"Northlight D3D11 native backdrop authored atmosphere");
+                s.reportedBackdropAtmosphere=true;
+            }
+            if (precipitation) {
+                auto &t=s.contact.targets;
+                auto *z=t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get();
+                auto &weather=*s.weather;const auto &climate=weather.menuClimate;
+                const bool capture=!weather.reportedPrecipitation && climate.blend>.8f && weather.precipitationAttempts<16 &&
+                    now>=weather.nextPrecipitationCapture;
+                std::vector<uint8_t> before,after;
+                if (capture) s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-precipitation-before.frame",true,&before);
+                const float seconds=float(now-weather.backdropStarted)*.001f;
+                if (s.weather->drawPrecipitation(s.device.Get(),s.context.Get(),s.contact,proof.color.Get(),z,proof.world,
+                    seconds) && capture) {
+                    s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-precipitation.frame",true,&after);
+                    ++weather.precipitationAttempts;weather.nextPrecipitationCapture=now+650;
+                    const bool changed=FrameCapture::visibleDifference(before,after,t.colorFormat);
+                    if (changed || s.capture.dir.empty() || weather.precipitationAttempts==1) {
+                        char msg[285];std::snprintf(msg,sizeof msg,
+                            "Northlight D3D11 %s scene=%s kind=%s near=%.3f far=%.2f projection=%.3f,%.3f phase=%.2f amount=%.3f size=%.2f samples=%u",
+                            changed?"native backdrop precipitation":"backdrop precipitation submission",
+                            proof.key.c_str(),NorthlightWeather::kindName(climate.kind),proof.camera.nearZ,proof.camera.farZ,
+                            proof.camera.px,proof.camera.py,seconds,climate.blend*(.35f+.65f*climate.intensity),
+                            weather.particleSize[climate.kind==NorthlightWeather::Kind::Snow],t.samples.Count);
+                        log::message(log::level::info,msg);
+                    }
+                    weather.reportedPrecipitation=changed || s.capture.dir.empty();
+                }
+            }
+        }
+    }
+    if (s.weather && s.weather->renderBackdrop(s.device.Get(),s.context.Get(),s.contact,frame.backdropColor.Get()) &&
+        s.weather->menuClimate.blend>.8f && !s.reportedBackdrop) {
+        log::message(log::level::info,"Northlight D3D11 native backdrop weather lens");
+        s.capture.save(s.device.Get(),s.context.Get(),frame.backdropColor.Get(),"menu-weather.frame",true);
+        s.reportedBackdrop=true;
+    }
+    if (!s.hdr) return;
+    ComPtr<ID3D11Resource> resource; ComPtr<ID3D11Texture2D> texture;
+    frame.backdropColor->GetResource(&resource);
+    if (FAILED(resource.As(&texture))) return;
+    D3D11_TEXTURE2D_DESC desc{}; texture->GetDesc(&desc);
+    D3D11_RENDER_TARGET_VIEW_DESC view{}; frame.backdropColor->GetDesc(&view);
+    auto depth=desc; depth.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
+    if (s.contact.targets.prepare(s.device.Get(),desc,view.Format,depth))
+        s.hdr->process(s.device.Get(),s.context.Get(),s.contact,frame.backdropColor.Get(),true);
+}
 bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     auto *s=cmd->get_device()->get_private_data<Device>();
     if (!s || !s->ready || !s->enabled ||
         reinterpret_cast<ID3D11DeviceContext *>(cmd->get_native())->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return false;
     auto &frame=s->frame;
+    // The SDR world pass already applies bloom before the authored medium. FFXGlow
+    // reads that finished image and would bloom its fog again, in front of the medium.
+    if (s->pixel==Shader::WorldGlow && frame.worldRendered && !frame.lensChecked && frame.authoredFog.valid &&
+        s->contact.fogRendered && frame.rows[2][0]>0 && (frame.rows[1][2]>0 || frame.rows[1][3]>0) &&
+        !s->hdr && call.count==4 && call.instances==1) {
+        ComPtr<ID3D11RenderTargetView> color;s->context->OMGetRenderTargets(1,&color,nullptr);
+        D3D11_VIEWPORT viewport{};UINT count=1;s->context->RSGetViewports(&count,&viewport);
+        if (color==frame.color && count==1 && viewport.TopLeftX==0 && viewport.TopLeftY==0 &&
+            viewport.Width==s->width && viewport.Height==s->height && viewport.MinDepth==0 && viewport.MaxDepth==1) {
+            if (!s->reportedAuthoredGlow) {
+                s->reportedAuthoredGlow=true;
+                log::message(log::level::info,"Northlight D3D11 authored fog owns SDR world bloom");
+            }
+            return true;
+        }
+    }
     if (s->hdr && s->pixel!=Shader::UI) s->hdr->hud.finish(s->context.Get(),s->contact);
+    if (s->names && s->names->labels.active && !frame.lensChecked && s->pixel!=Shader::UI)
+        s->names->labels.observe(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get(),false,s->receiverReplay);
     if (s->water && s->vertex==Shader::RainSplash && !call.indexed && call.instances==1 && frame.camera && frame.hasScene &&
         s->water->settings.Get().rainRings>0 && !s->settings.debug) {
         ComPtr<ID3D11Buffer> cb;UINT size=sizeof(Rows);Rows rows{};
@@ -1092,7 +1698,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             }
         }
         const float gain=s->weather?NorthlightWeatherEffects::derive(s->weather->tracker.state(),1,s->weather->rainFog).discGain():1;
-        int body=s->planets->draw(s->device.Get(),s->context.Get(),call,s->contact.constants.Get(),bool(s->hdr),gain);
+        int body=s->planets->draw(s->device.Get(),s->context.Get(),call,s->contact.constants.Get(),bool(s->hdr),gain*s->submersion.scale());
         if (body>=0) {
             if (!(s->planets->reported & (1u<<body))) log::message(log::level::info,body?
                 "Northlight D3D11 lunar surface":"Northlight D3D11 solar surface");
@@ -1118,15 +1724,21 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 ComPtr<ID3D11DepthStencilView> depth;
                 s->context->OMGetRenderTargets(1,&color,&depth);
                 frame.backdropColor=color;
-                if (color && depth && frame.backdropModel!=color) {
+                auto &model=frame.backdropModel;
+                const bool changed=model.color!=color || model.depth!=depth;
+                if (color && depth && (changed || (!model.lit && s->vertex==Shader::Actor))) {
                     Rows rows{}; UINT bytes=sizeof rows;
                     ComPtr<ID3D11Buffer> buffer;
                     s->context->VSGetConstantBuffers(0,1,&buffer);
                     nlvk::Projection projection;
                     if (buffer && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows)) &&
                         nlvk::projectionAt(rows.c[2],projection)) {
-                        frame.backdropCamera={s->width,s->height,projection.px,projection.py,projection.nearZ,projection.farZ,0,1};
-                        frame.backdropModel=std::move(color); frame.backdropDepth=std::move(depth);
+                        if (changed) {
+                            model={};
+                            model.camera={s->width,s->height,projection.px,projection.py,projection.nearZ,projection.farZ,0,1};
+                            model.color=std::move(color); model.depth=std::move(depth); model.projection();
+                        }
+                        if (s->vertex==Shader::Actor) model.lighting(rows.c);
                     }
                 }
             }
@@ -1134,79 +1746,185 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     }
     if (s->weather && frame.color && !frame.lensChecked && !call.indexed)
         s->weather->countSand(s->context.Get(),call,frame.depth.Get());
-    if ((s->weather || s->contactAO) && !frame.color && !frame.lensChecked && s->pixel!=Shader::UI) {
+    if ((s->weather || s->contactAO || !s->hdr || s->menuGeometry || s->menuLighting) &&
+        !frame.color && !frame.lensChecked && s->pixel!=Shader::UI) {
         observeScene(*s);
         if (!frame.hasScene) {
             D3D11_VIEWPORT vp{}; UINT count=1; s->context->RSGetViewports(&count,&vp);
             if (count==1 && vp.TopLeftX==0 && vp.TopLeftY==0 && vp.Width==s->width && vp.Height==s->height) {
                 ComPtr<ID3D11ShaderResourceView> texture; s->context->PSGetShaderResources(0,1,&texture);
                 const auto identity=s->textureIdentity.identify(s->device.Get(),s->context.Get(),texture.Get());
-                const auto kind=NorthlightMenu::backdropTexture(identity.hash,identity.format,identity.w,identity.h);
-                if (kind!=NorthlightMenu::Texture::Other && vp.MinDepth==0 && vp.MaxDepth==1) {
+                const auto match=NorthlightMenu::backdropMatch(identity.hash,identity.format,identity.w,identity.h);
+                if (match.kind!=NorthlightMenu::Texture::Other && vp.MinDepth==0 && vp.MaxDepth==1) {
                     ComPtr<ID3D11RenderTargetView> color;
                     ComPtr<ID3D11DepthStencilView> depth;
                     s->context->OMGetRenderTargets(1,&color,&depth);
-                    if (color && color==frame.backdropModel && depth==frame.backdropDepth) frame.backdropProof=color;
+                    auto &proof=frame.backdropProof;
+                    if (color && color==frame.backdropModel.color && depth==frame.backdropModel.depth) {
+                        if (proof.color!=color || proof.depth!=depth) proof=frame.backdropModel;
+                        if (!proof.lit && frame.backdropModel.lit) {
+                            proof.light=frame.backdropModel.light; proof.lit=true;
+                            std::memcpy(proof.world[16],frame.backdropModel.world[16],3*16);
+                        }
+                        if (proof.key.empty() && match.scene) {
+                            proof.key=std::string("Menu:")+match.scene;
+                            proof.mood=match.mood;
+                        }
+                    }
                 }
-                if (kind==NorthlightMenu::Texture::Snow && s->weather) {
+                if (match.kind==NorthlightMenu::Texture::Snow && s->weather) {
                     s->weather->setBackdrop(true);
                     s->context->OMGetRenderTargets(1,&frame.backdropColor,nullptr);
-                    auto &climate=s->weather->observed;
-                    climate.memory=true; climate.memoryKind=NorthlightWeather::Kind::Snow; climate.memoryIntensity=.3f;
                 }
             }
         }
     }
-    if (s->weather && !frame.lensChecked && s->weather->bound!=NorthlightWeather::Kind::None) {
+    if (s->weather && s->weather->potentialMist && !s->weather->backdrop && !frame.lensChecked &&
+        frame.hasScene && frame.camera && s->weather->tracker.state().kind==NorthlightWeather::Kind::Rain && !s->settings.debug) {
+        ComPtr<ID3D11DepthStencilView> depth;ComPtr<ID3D11RenderTargetView> color;
+        s->context->OMGetRenderTargets(1,&color,&depth);
+        if (color && color==frame.color && depth==frame.depth) {
+            ComPtr<ID3D11ShaderResourceView> view;s->context->PSGetShaderResources(0,1,&view);
+            const auto id=s->textureIdentity.identify(s->device.Get(),s->context.Get(),view.Get());
+            if (s->weather->rainMist(id.hash,id.format,id.w,id.h)) {
+                ++frame.mistDraws;
+                if (!s->weather->reportedMist) {
+                    char msg[170];std::snprintf(msg,sizeof msg,"Northlight D3D11 native rain mist suppressed mip=%ux%u hash=%016llx afterWorld=%d",
+                        id.w,id.h,static_cast<unsigned long long>(id.hash),int(frame.worldRendered));
+                    log::message(log::level::info,msg);s->weather->reportedMist=true;
+                }
+                return true;
+            }
+        }
+    }
+    const bool nativeSnow=s->vertex==Shader::SnowPoint,nativeRain=s->vertex==Shader::RainStreak;
+    if (s->weather && nativeSnow && !s->weather->reportedSnowShaderDraw) {
+        ComPtr<ID3D11DepthStencilView> depth;ComPtr<ID3D11RenderTargetView> color;
+        s->context->OMGetRenderTargets(1,&color,&depth);
+        D3D11_PRIMITIVE_TOPOLOGY topology;s->context->IAGetPrimitiveTopology(&topology);char msg[190];
+        std::snprintf(msg,sizeof msg,"Northlight D3D11 stock snow shader draw vertices=%u topology=%u scene=%d colorMatch=%d depthMatch=%d ui=%d",
+            call.count,unsigned(topology),int(frame.hasScene),int(color && color==frame.color),int(depth && depth==frame.depth),int(frame.lensChecked));
+        log::message(log::level::info,msg);s->weather->reportedSnowShaderDraw=true;
+    }
+    const bool possibleSnow=s->weather && s->weather->potentialStockSnow && frame.camera && frame.hasScene;
+    if (s->weather && !frame.lensChecked && (s->weather->bound!=NorthlightWeather::Kind::None || nativeRain || nativeSnow || possibleSnow)) {
         observeScene(*s);
-        ComPtr<ID3D11DepthStencilView> z; s->context->OMGetRenderTargets(0,nullptr,&z);
-        if (frame.color && z==frame.depth) s->weather->count(call.count,call.instances);
+        ComPtr<ID3D11DepthStencilView> z;ComPtr<ID3D11RenderTargetView> color;
+        s->context->OMGetRenderTargets(1,&color,&z);
+        if (frame.color && z==frame.depth && color==frame.color) {
+            auto kind=s->weather->bound;
+            bool stock=false;
+            D3D11_PRIMITIVE_TOPOLOGY topology;s->context->IAGetPrimitiveTopology(&topology);
+            const UINT primitives=Weather::primitives(call.count,topology);
+            const bool snowArt=nativeSnow || (!nativeRain && possibleSnow && Weather::transparentParticles(s->context.Get()));
+            if (kind==NorthlightWeather::Kind::None && (nativeRain || snowArt) && primitives) {
+                if (snowArt || topology!=D3D11_PRIMITIVE_TOPOLOGY_POINTLIST) {
+                    ComPtr<ID3D11ShaderResourceView> view;s->context->PSGetShaderResources(0,1,&view);
+                    const auto id=s->textureIdentity.identify(s->device.Get(),s->context.Get(),view.Get());
+                    stock=snowArt?Weather::stockSnowArt(id.hash,id.format,id.w,id.h):Weather::stockRainArt(id.hash,id.format,id.w,id.h);
+                    if ((nativeSnow || nativeRain || stock) && !s->weather->reportedStockAtlas[snowArt]) {
+                        char msg[170];std::snprintf(msg,sizeof msg,
+                            "Northlight D3D11 stock %s material mip=%ux%u format=%08x hash=%016llx matched=%d nativeVS=%d",
+                            snowArt?"snow":"rain",id.w,id.h,id.format,static_cast<unsigned long long>(id.hash),int(stock),int(nativeSnow || nativeRain));
+                        log::message(log::level::info,msg);s->weather->reportedStockAtlas[snowArt]=true;
+                    }
+                    if (stock) kind=snowArt?NorthlightWeather::Kind::Snow:NorthlightWeather::Kind::Rain;
+                }
+            }
+            if (!stock || kind==NorthlightWeather::Kind::Snow) s->weather->count(primitives,call.instances,kind);
+            if (kind==NorthlightWeather::Kind::Snow && primitives) {
+                ++frame.snowDraws;frame.snowPrimitives+=uint64_t(primitives)*call.instances;
+                frame.largestSnowPacket=std::max(frame.largestSnowPacket,primitives);
+                if (!s->weather->reportedWorldSnow) {
+                    char msg[160];std::snprintf(msg,sizeof msg,"Northlight D3D11 native world snow vertices=%u primitives=%u topology=%u stockArt=%d",
+                        call.count,primitives,unsigned(topology),int(stock));
+                    log::message(log::level::info,msg);s->weather->reportedWorldSnow=true;
+                }
+                if (s->capture.active && !s->weather->capturedWorldSnow && frame.snowAttempts<32) {
+                    std::vector<uint8_t> before,after;
+                    s->capture.save(s->device.Get(),s->context.Get(),color.Get(),"world-snow-before.frame",false,&before);
+                    call.submitNative(s->context.Get());
+                    s->capture.save(s->device.Get(),s->context.Get(),color.Get(),"world-snow.frame",false,&after);
+                    D3D11_RENDER_TARGET_VIEW_DESC view{};color->GetDesc(&view);
+                    s->weather->capturedWorldSnow=FrameCapture::visibleDifference(before,after,view.Format);
+                    ++frame.snowAttempts;return true;
+                }
+            }
+            if (kind==NorthlightWeather::Kind::Rain) {
+                if (!s->weather->reportedRainSource) {
+                    ComPtr<ID3D11BlendState> blend;s->context->OMGetBlendState(&blend,nullptr,nullptr);
+                    D3D11_BLEND_DESC state{};if (blend) blend->GetDesc(&state);
+                    const auto &rt=state.RenderTarget[0];char msg[190];
+                    std::snprintf(msg,sizeof msg,
+                        "Northlight D3D11 rain strip vertices=%u sourceBlend=%u destBlend=%u op=%u sourceAlpha=%u destAlpha=%u afterWorld=%d",
+                        call.count,unsigned(rt.SrcBlend),unsigned(rt.DestBlend),unsigned(rt.BlendOp),
+                        unsigned(rt.SrcBlendAlpha),unsigned(rt.DestBlendAlpha),int(frame.worldRendered));
+                    log::message(log::level::info,msg);s->weather->reportedRainSource=true;
+                }
+                const bool capture=s->capture.active && !s->weather->capturedNativeRain;
+                if (capture) s->capture.save(s->device.Get(),s->context.Get(),color.Get(),"rain-streaks-before.frame");
+                D3D11_RENDER_TARGET_BLEND_DESC original{};
+                if (s->weather->drawNativeRain(s->device.Get(),s->context.Get(),call,original,kind)) {
+                    if (stock) s->weather->count(primitives,call.instances,kind);
+                    ++frame.rainDraws;frame.rainVertices+=uint64_t(call.count)*call.instances;
+                    if (!s->weather->reportedNativeRain) {
+                        char msg[180];std::snprintf(msg,sizeof msg,
+                            "Northlight D3D11 native rain streaks vertices=%u sourceBlend=%u destBlend=%u afterWorld=%d stockArt=%d",
+                            call.count,unsigned(original.SrcBlend),unsigned(original.DestBlend),int(frame.worldRendered),int(stock));
+                        log::message(log::level::info,msg);s->weather->reportedNativeRain=true;
+                    }
+                    if (capture) {
+                        s->capture.save(s->device.Get(),s->context.Get(),color.Get(),"rain-streaks.frame");
+                        s->weather->capturedNativeRain=true;
+                    }
+                    return true;
+                }
+            }
+        }
         else if (!frame.hasScene && s->pixel!=Shader::UI) {
             D3D11_VIEWPORT vp{}; UINT count=1; s->context->RSGetViewports(&count,&vp);
             if (count==1 && vp.TopLeftX==0 && vp.TopLeftY==0 && vp.Width==s->width && vp.Height==s->height) {
                 s->weather->setBackdrop(true);
                 s->context->OMGetRenderTargets(1,&frame.backdropColor,nullptr);
-                s->weather->count(call.count,call.instances);
             }
         }
     }
-    if (s->pixel==Shader::UI && frame.backdropColor && !frame.hasScene && !frame.lensChecked) {
-        frame.lensChecked=true;
-        ComPtr<ID3D11RenderTargetView> uiColor;
-        s->context->OMGetRenderTargets(1,&uiColor,nullptr);
-        if (frame.backdropDepth && frame.backdropProof==frame.backdropColor && uiColor==frame.backdropColor && !s->settings.debug &&
-            (s->contactAO || !s->hdr)) {
-            float rows[256][4]{};
-            NorthlightEffectRegisters::contactRows(frame.backdropCamera,s->contactAO?s->settings.strength:0,
-                s->contactAO?.12f:0,s->settings.radius,rows);
-            rows[2][0]=s->hdr?0:.08f;
-            if (!s->reportedBackdropContact)
-                s->capture.save(s->device.Get(),s->context.Get(),frame.backdropColor.Get(),"menu-opaque.frame",true);
-            if (s->contact.render(s->device.Get(),s->context.Get(),frame.backdropColor.Get(),frame.backdropDepth.Get(),rows) &&
-                !s->reportedBackdropContact) {
-                s->capture.save(s->device.Get(),s->context.Get(),frame.backdropColor.Get(),"menu-contact.frame",true);
-                log::message(log::level::info,"Northlight D3D11 native backdrop contact composite");
-                s->reportedBackdropContact=true;
+    auto &backdrop=frame.backdropProof;
+    if (!frame.hasScene && !frame.lensChecked && !backdrop.key.empty() && s->particleQueries.empty() && !s->settings.debug) {
+        if (s->menuLighting && !backdrop.skySeeded && s->menuLighting->seedSky(s->context.Get(),s->contact,backdrop)) {
+            backdrop.skySeeded=true;
+            if (!s->reportedBackdropSky) {
+                log::message(log::level::info,"Northlight D3D11 native backdrop authored sky");
+                s->reportedBackdropSky=true;
             }
         }
-        if (s->weather && s->weather->renderBackdrop(s->device.Get(),s->context.Get(),s->contact,frame.backdropColor.Get()) &&
-            s->weather->tracker.state().blend>.8f && !s->reportedBackdrop) {
-            log::message(log::level::info,"Northlight D3D11 native backdrop weather lens");
-            s->capture.save(s->device.Get(),s->context.Get(),frame.backdropColor.Get(),"menu-weather.frame",true);
-            s->reportedBackdrop=true;
-        }
-        if (s->hdr) {
-            ComPtr<ID3D11Resource> resource; ComPtr<ID3D11Texture2D> texture;
-            frame.backdropColor->GetResource(&resource);
-            if (SUCCEEDED(resource.As(&texture))) {
-                D3D11_TEXTURE2D_DESC desc{}; texture->GetDesc(&desc);
-                D3D11_RENDER_TARGET_VIEW_DESC view{}; frame.backdropColor->GetDesc(&view);
-                auto depth=desc; depth.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
-                if (s->contact.targets.prepare(s->device.Get(),desc,view.Format,depth))
-                    s->hdr->process(s->device.Get(),s->context.Get(),s->contact,frame.backdropColor.Get(),true);
+        if (backdrop.lit && s->vertex==Shader::Actor && s->pixel!=Shader::UI && s->receiverReplay) {
+            ComPtr<ID3D11Buffer> buffer; Rows rows{};
+            UINT offset=0,constantCount=0,bytes=sizeof rows;
+            if (s->nativeSlots) {
+                ComPtr<ID3D11RenderTargetView> color; ComPtr<ID3D11DepthStencilView> depth;
+                s->context->OMGetRenderTargets(1,&color,&depth);
+                if (color==backdrop.color && depth==backdrop.depth)
+                    s->context->VSGetConstantBuffers1(0,1,&buffer,&offset,&constantCount);
             }
-        }
+            const unsigned slots=buffer && !offset && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows))?s->nativeSlots:0;
+            if (s->menuLighting && s->menuLighting->capture(s->device.Get(),s->context.Get(),backdrop,call,
+                !backdrop.casterDraws,slots?buffer.Get():nullptr,rows,slots,constantCount))
+                ++backdrop.casterDraws;
+            if (s->menuGeometry && (s->probeLighting || (s->weather && s->weather->backdrop))) {
+                if (!backdrop.geometryStarted) {
+                    s->menuGeometry->startFrame(s->context.Get(),backdrop.key.c_str(),GetTickCount64());
+                    backdrop.geometryStarted=true;
+                }
+                const auto *material=s->boundMaterial;
+                s->menuGeometry->capture(s->context.Get(),backdrop.color.Get(),backdrop.depth.Get(),call,backdrop.world,
+                    material?material->layout.uv[0]:0,!material || (material->layout.active&1),std::clamp(backdrop.camera.farZ,64.f,384.f));
+                if (slots) backdrop.observePoints(rows.c[17],slots);
+            }
+        } else if (s->menuLighting && s->pixel!=Shader::UI)
+            s->menuLighting->unprovenReceiver(s->device.Get(),s->context.Get(),backdrop,call,s->receiverReplay);
     }
+    if (s->pixel==Shader::UI && frame.backdropColor && !frame.hasScene && !frame.lensChecked) finishBackdrop(*s);
     LiquidSurface liquid=LiquidSurface::Unknown;
     if (frame.color && !frame.lensChecked) {
         if (s->pixel==Shader::Water) liquid=LiquidSurface::Water;
@@ -1223,6 +1941,18 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                          s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps);
         const auto kind=s->water->material;
         const auto visible=s->water->coverage[unsigned(kind)].visible;
+        if (surface && s->water->filteredSurface && visible && !s->reportedFilteredWater) {
+            s->reportedFilteredWater=true;
+            log::message(log::level::info,"Northlight D3D11 Tideglass filtered water waves");
+        }
+        if (surface && s->water->foggedSurface && !s->reportedWaterFog) {
+            s->reportedWaterFog=true;
+            const char *source=s->contact.froxelFogRendered?"authored-froxels":
+                frame.authoredFog.valid?"authored-march":"regional-march";
+            char msg[126];
+            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface resolved fog at liquid depth source=%s",source);
+            log::message(log::level::info,msg);
+        }
         if (surface && s->water->regionalCoverage.visible && !s->water->reportedRegional) {
             s->water->reportedRegional=true;
             char msg[128];
@@ -1257,16 +1987,26 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                           static_cast<unsigned long long>(s->water->mirrorHits));
             log::message(log::level::info,msg); s->reportedMirror=true;
         }
-        if (kind==LiquidSurface::Water && (s->frames==1 || s->frames==60 || (!s->reportedWater && visible))) {
-            char msg[160]; std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface frame %u, liquid draws=%u, first visible samples=%llu",
-                s->frames,frame.waterDraws,static_cast<unsigned long long>(visible));
+        const auto &light=s->water->surfaceLight;
+        const unsigned lightBody=1u<<unsigned(light.moon!=0);
+        if (kind==LiquidSurface::Water && (s->frames==1 || s->frames==60 || s->capture.active ||
+            (visible && !(s->reportedWaterLights&lightBody)))) {
+            char msg[320]; std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface frame %u, liquid draws=%u, first visible samples=%llu, %s direction=(%.3f %.3f %.3f) visibility=%.3f color=(%.3f %.3f %.3f) gameDay=%.7f weights=%.5f/%.5f",
+                s->frames,frame.waterDraws,static_cast<unsigned long long>(visible),light.moon?"moon":"sun",
+                light.direction[0],light.direction[1],light.direction[2],light.visibility,
+                light.colour[0],light.colour[1],light.colour[2],frame.sky.dayFraction,s->water->lightWeights[0],s->water->lightWeights[1]);
             log::message(log::level::info,msg);
-            s->reportedWater|=visible!=0;
+            if (visible) s->reportedWaterLights|=lightBody;
         }
         frame.waterFinished=true;
     }
     if (liquid!=LiquidSurface::Unknown) {
-        if (s->water) s->water->lastWaterDraw=GetTickCount64();
+        if (s->water) {
+            s->water->lastWaterDraw=GetTickCount64();
+            const auto &cfg=s->water->settings.Get();
+            if (liquid==LiquidSurface::Water && !s->water->submerged() && cfg.enable && cfg.surface)
+                s->contact.waterFogRequested=true;
+        }
         apply(*s);
         if (s->water && frame.worldRendered && frame.camera && frame.hasSky && !s->settings.debug) {
             const bool first=!frame.waterDraws || frame.waterFinished || s->water->material!=liquid;
@@ -1278,13 +2018,24 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
         return false;
     }
+    if (s->pixel==Shader::UI && s->vertex==Shader::UI && frame.color && frame.hasScene && !frame.lensChecked) {
+        ComPtr<ID3D11Buffer> buffer;UINT first=0,count=0,bytes=sizeof(Rows);Rows rows{};
+        s->context->VSGetConstantBuffers1(0,1,&buffer,&first,&count);
+        if (buffer && first<28 && count>=4 && SUCCEEDED(buffer->GetPrivateData(bufferRows,&bytes,&rows)) &&
+            WorldNames::matches(s->context.Get(),rows.c[first+3],frame.color.Get(),frame.depth.Get(),s->width,s->height)) {
+            if (s->names) s->names->capture(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get());
+            return false;
+        }
+    }
     if (s->pixel==Shader::UI && frame.color && !frame.lensChecked) {
         apply(*s);
         frame.lensChecked=true;
+        const bool preserveNames=s->names && s->names->snapshot(s->device.Get(),s->context.Get(),frame.color.Get(),frame.depth.Get());
         const auto weather=s->weather?s->weather->tracker.state():NorthlightWeather::State{};
         if (frame.worldRendered && frame.camera && frame.hasSky && frame.hasScene && s->water && s->water->submerged() &&
             !s->settings.debug && s->water->compose(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),
-                frame.world,frame.sky,true,frame.waterDraws!=0,s->probes?s->probes->sceneFor(frame.scene.map):nullptr,nullptr,weather)) {
+                frame.world,frame.sky,true,frame.waterDraws!=0,s->probes?s->probes->sceneFor(frame.scene.map):nullptr,nullptr,weather,
+                s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr)) {
             frame.waterFinished=true;
             auto medium=1u<<unsigned(s->water->cameraKind);
             if (!(s->reportedMedium&medium))
@@ -1300,8 +2051,28 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                     s->reportedMedium|=wmoCache;
                 }
             }
+            constexpr unsigned sharedFoam=1u<<9, sceneryMirror=1u<<10, observedAir=1u<<11;
+            if (s->water->underwaterFoamApplied && !(s->reportedMedium&sharedFoam)) {
+                log::message(log::level::info,"Northlight D3D11 Tideglass shared underwater foam");
+                s->reportedMedium|=sharedFoam;
+            }
+            if (s->water->underwaterMirrorHits && !(s->reportedMedium&sceneryMirror)) {
+                char msg[128];
+                std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass submerged scenery reflection samples=%llu",
+                              static_cast<unsigned long long>(s->water->underwaterMirrorHits));
+                log::message(log::level::info,msg);
+                s->reportedMedium|=sceneryMirror;
+            }
+            if (s->water->underwaterAirWeight>0 && !(s->reportedMedium&observedAir)) {
+                char msg[128];
+                std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass submerged observed air weight=%.4f",
+                              s->water->underwaterAirWeight);
+                log::message(log::level::info,msg);
+                s->reportedMedium|=observedAir;
+            }
         }
         if (frame.worldRendered && frame.camera && frame.hasScene && s->weather && s->probes && !s->settings.debug &&
+            s->submersion.scale()>=.9f &&
             s->weather->render(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,
                                s->probes->sceneFor(frame.scene.map),frame.scene.map,
                                s->environment && s->environment->resident.map==frame.scene.map?&s->environment->resident.flames:nullptr)) {
@@ -1316,6 +2087,14 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             const auto &t=s->contact.targets;
             s->hdr->process(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),true,
                             t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get(),frame.rows[3]);
+        }
+        if (preserveNames) {
+            s->names->finish(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),true);
+            if (!s->names->reportedVisible && s->names->visibleSamples) {
+                char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 protected world names visibleSamples=%llu debug=%u",
+                    static_cast<unsigned long long>(s->names->visibleSamples),unsigned(s->names->debug));
+                log::message(log::level::info,msg);s->names->reportedVisible=true;
+            }
         }
         s->capture.save(s->device.Get(),s->context.Get(),frame.color.Get(),"pre-ui.frame");
     }
@@ -1338,12 +2117,32 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             (s->vertex==Shader::Terrain && !frame.terrain)) observeWorld(*s);
         else if (s->pixel==Shader::Boundary) apply(*s);
     }
+    if (s->questMarkers && (s->spellGeometry || s->vertex==Shader::Model) && frame.camera && frame.color && frame.depth &&
+        frame.hasScene && !s->settings.debug && s->particleQueries.empty()) {
+        auto &quest=*s->questMarkers;
+        const bool late=frame.done || frame.lensChecked;
+        const auto tone=quest.draw(s->device.Get(),s->context.Get(),call,frame.color.Get(),frame.depth.Get(),s->width,s->height,
+            frame.rows[3],s->textureIdentity,*s->spellFog,s->boundSpellFog,s->prelitEnabled && !late?&s->prelit:nullptr,s->receiverReplay);
+        if (tone) {
+            if (late && !(quest.reported&16)) {
+                quest.reported|=16;
+                log::message(log::level::info,"Northlight D3D11 native quest marker late phase");
+            }
+            if (!(quest.reported&(1u<<tone))) {
+                const char *names[]={"","Northlight D3D11 native quest marker","Northlight D3D11 native quest marker gray body",
+                    "Northlight D3D11 native quest marker gray glow"};
+                log::message(log::level::info,names[tone]);quest.reported|=1u<<tone;
+            }
+            return true;
+        }
+    }
     if (s->particleLights && s->particleQueries.empty() && s->spellGeometry && s->boundSpellFog && frame.camera && frame.hasScene && !frame.lensChecked &&
         !s->settings.debug && (!s->weather || s->weather->bound==NorthlightWeather::Kind::None))
         s->particleLights->capture(s->device.Get(),s->context.Get(),frame.color.Get(),frame.depth.Get(),call,
                                    frame.world,s->projectionSign,frame.scene.map,s->boundSpellFog->code,s->textureIdentity);
     SpellFog::Binding spell;
     if (s->boundSpellFog && s->spellGeometry && frame.camera && frame.fogField && frame.hasScene &&
+        s->environment && s->environment->fogMap==frame.fogField && s->environment->resident.fog &&
         frame.hasSky && !frame.lensChecked && !s->settings.debug && call.count && call.instances==1 &&
         (!s->weather || s->weather->bound==NorthlightWeather::Kind::None)) {
         auto &fog=*s->spellFog;
@@ -1406,14 +2205,52 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         s->actorGeometry->capture(s->context.Get(),frame.color.Get(),frame.depth.Get(),call,frame.world,
             material?material->layout.uv[0]:0,!material || (material->layout.active&1));
     }
-    if (s->actors && !frame.done && frame.camera && frame.hasScene && frame.hasSky && s->vertex==Shader::Actor && !s->settings.debug) {
+    const bool grassCaster=s->grassShadows && s->vertex==Shader::Grass && s->pixel==Shader::Grass;
+    if (s->actors && !frame.done && frame.camera && frame.hasScene && frame.hasSky && (s->vertex==Shader::Actor || grassCaster) && !s->settings.debug) {
         if (s->actors->capture(s->context.Get(),frame.color.Get(),frame.depth.Get(),call,frame.world,frame.scene.map,
-                               frame.sky.lightDirection,frame.pointLights.data(),frame.pointPicks,!frame.actorDraws))
+                               frame.shadowDirection,frame.pointLights.data(),frame.pointPicks,!frame.actorDraws,frame.scene.pose,&frame.fogLighting,grassCaster)) {
             ++frame.actorDraws;
+            if (grassCaster) {
+                frame.grassDirectionalDraws+=1+unsigned(s->actors->fineActive);
+                frame.grassPointDraws+=(s->actors->cubeCount+ActorCasters::GroupSize-1)/ActorCasters::GroupSize;
+            }
+            if (frame.dualSurface) for (unsigned body=0;body<2;++body) {
+                const auto *direction=frame.world[206+body];
+                if (!std::memcmp(direction,frame.shadowDirection,3*sizeof(float))) continue;
+                if (!s->attemptedTwilightActors[body]) {
+                    s->attemptedTwilightActors[body]=true;
+                    auto casters=std::make_unique<ActorCasters>();
+                    casters->radius=s->actors->radius;
+                    if (casters->init(s->device.Get(),s->actors->fineProject.Get()!=nullptr,false)) s->twilightActors[body]=std::move(casters);
+                }
+                if (auto *casters=s->twilightActors[body].get(); casters &&
+                    casters->capture(s->context.Get(),frame.color.Get(),frame.depth.Get(),call,frame.world,frame.scene.map,
+                        direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose,nullptr,grassCaster)) ++frame.twilightActorDraws[body];
+            }
+        }
     }
     struct ReceiverSubmission {Device *owner;bool authored;};
     ReceiverSubmission receiver{s,false};
     DrawCall finalCall=call;
+    if (s->boundMaterial && !s->boundMaterial->receiverCode.empty() && !frame.done && frame.color && frame.depth &&
+        frame.camera && frame.hasScene && !s->settings.debug && (s->shadowStrength>0 || s->probeLighting || frame.world[52][0]>0)) {
+        finalCall.normalOwner=s;
+        finalCall.normalDraw=[](void *data,ID3D11DeviceContext *ctx,const DrawCall &draw) {
+            auto &state=*static_cast<Device *>(data);
+            ID3D11VertexShader *vs=nullptr;
+            ID3D11PixelShader *ps=nullptr;
+            if (!draw.materialNormal) {
+                auto *vertex=state.boundReceiverVertex;
+                auto &pixel=*state.boundMaterial;
+                if (!vertex) return false;
+                auto *dev=state.device.Get();
+                if (!vertex->shader && FAILED(dev->CreateVertexShader(vertex->code.data(),vertex->code.size(),nullptr,&vertex->shader))) return false;
+                if (!pixel.receiverShader && FAILED(dev->CreatePixelShader(pixel.receiverCode.data(),pixel.receiverCode.size(),nullptr,&pixel.receiverShader))) return false;
+                vs=vertex->shader.Get();ps=pixel.receiverShader.Get();
+            }
+            return state.receiverNormals.draw(state.device.Get(),ctx,draw,state.frame.color.Get(),state.frame.depth.Get(),state.frame.world,vs,ps);
+        };
+    }
     if (s->prelitEnabled && !s->prelit.invalid && !frame.done && frame.color && frame.depth && frame.hasScene && !s->settings.debug &&
         (s->prelit.active || s->receiver!=ReceiverKind::Ordinary)) {
         receiver.authored=s->receiver==ReceiverKind::BakedWmo;
@@ -1430,7 +2267,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             finalCall.observer=&receiver;
             finalCall.observe=[](void *data,ID3D11DeviceContext *ctx,const DrawCall &draw) {
                 auto &record=*static_cast<ReceiverSubmission *>(data);auto &s=*record.owner;
-                s.prelit.observe(s.device.Get(),ctx,draw,s.frame.color.Get(),s.frame.depth.Get(),record.authored,s.receiverReplay);
+                s.prelit.observe(s.device.Get(),ctx,draw,s.frame.color.Get(),s.frame.depth.Get(),record.authored,s.receiverReplay,
+                    s.receiver==ReceiverKind::RigidRoom);
             };
         }
     }
@@ -1463,6 +2301,13 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                 log::message(log::level::info,"Northlight D3D11 native terrain shadow suppressed");
                 s->materials->reportedTerrainShadow=true;
             }
+            auto &materials=*s->materials;
+            if (materials.generated && !materials.reportedHeightProfile) {
+                char msg[132];
+                std::snprintf(msg,sizeof msg,"Northlight D3D11 material height polarity=%u details=%u balance=%u filter=%u",
+                              materials.heightPolarity,materials.heightDetails,materials.heightBalance,unsigned(materials.normalFilter));
+                log::message(log::level::info,msg);materials.reportedHeightProfile=true;
+            }
             const auto added=s->materials->seen&~before;
             if (added&Materials::Layered) log::message(log::level::info,"Northlight D3D11 multi-layer materials active");
             if (added&Materials::Grass) log::message(log::level::info,"Northlight D3D11 vegetation materials active");
@@ -1470,12 +2315,12 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             if (added&Materials::Canopy) log::message(log::level::info,"Northlight D3D11 native tree canopy lighting active");
         }
     }
-    if (!materialDrawn && (nativeRestore || finalCall.observe)) finalCall.submit(s->context.Get());
+    if (!materialDrawn && (nativeRestore || finalCall.observe || (finalCall.normalDraw && s->boundReceiverVertex))) finalCall.submit(s->context.Get());
     if (nativeRestore) {
         s->context->VSSetConstantBuffers1(0,1,nativeRestore.GetAddressOf(),&nativeFirst,&nativeCount);
         if (!s->nativeReports++) log::message(log::level::info,"Northlight D3D11 native local-light ownership active");
     }
-    return materialDrawn || nativeRestore || finalCall.observe;
+    return materialDrawn || nativeRestore || finalCall.observe || (finalCall.normalDraw && s->boundReceiverVertex);
 }
 bool draw(api::command_list *cmd,uint32_t n,uint32_t instances,uint32_t first,uint32_t start) {
     return beforeDraw(cmd,{n,instances,first,start,0,false});
@@ -1513,7 +2358,22 @@ void destroyParticleQuery(api::device *dev,api::query_heap heap) {
 void present(api::command_queue *,api::swapchain *chain,const api::rect *,const api::rect *,uint32_t,const api::rect *) {
     auto *s=chain->get_device()->get_private_data<Device>();
     if (s && s->chain==chain) {
+        if (s->capture.active && s->weather && s->frame.snowDraws) {
+            char msg[180];std::snprintf(msg,sizeof msg,
+                "Northlight D3D11 captured native snow packets=%u primitives=%llu largestPacket=%u attempts=%u visible=%d",
+                s->frame.snowDraws,static_cast<unsigned long long>(s->frame.snowPrimitives),
+                s->frame.largestSnowPacket,s->frame.snowAttempts,int(s->weather->capturedWorldSnow));
+            log::message(log::level::info,msg);
+        }
+        if (s->capture.active && s->weather && (s->frame.rainDraws || s->frame.mistDraws)) {
+            char msg[200];std::snprintf(msg,sizeof msg,
+                "Northlight D3D11 captured native rain packets=%u vertices=%llu mistDraws=%u intensity=%.3f",
+                s->frame.rainDraws,static_cast<unsigned long long>(s->frame.rainVertices),
+                s->frame.mistDraws,s->weather->tracker.state().intensity);
+            log::message(log::level::info,msg);
+        }
         if (s->actorGeometry) s->actorGeometry->finish(s->context.Get());
+        if (s->menuGeometry) s->menuGeometry->finish(s->context.Get());
         if (s->particleLights) s->particleLights->finish(s->context.Get());
         if (s->hdr) s->hdr->hud.finish(s->context.Get(),s->contact);
         if ((s->hdr && s->ready) || s->capture.active) {
@@ -1531,6 +2391,9 @@ void present(api::command_queue *,api::swapchain *chain,const api::rect *,const 
         if (s->spellFog) s->spellFog->frame();
         if (s->materials) s->materials->generated=0;
         s->prelit.frame();
+        if (s->names) s->names->labels.frame();
+        s->receiverNormals.frame();
+        s->contact.targets.fogHistory.endFrame();
         s->frame={};
         if (s->overlay && s->overlay->reload) {
             auto panel=std::move(s->overlay);

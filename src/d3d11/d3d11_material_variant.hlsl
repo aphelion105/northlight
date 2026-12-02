@@ -6,18 +6,23 @@ Texture2D nlHeight2 : register(t122);
 Texture2D nlHeight3 : register(t123);
 cbuffer NorthlightMaterial : register(b2) {
     float4 nlProjection, nlParallax, nlSize, nlLight, nlAmbient, nlDirect, nlLayers;
-    float4 nlDisplacementLayout[3], nlCanopyLight, nlCanopyColor;
+    float4 nlDisplacementLayout[3], nlCanopyLight, nlCanopyColor, nlReceiverInfo;
 };
 #define tex2Dgrad(map,uv,tx,ty) map.SampleGrad(heightSampler,uv,tx,ty)
 #include "d3d11_parallax.hlsl"
 #undef tex2Dgrad
-float4 nlDiffuse(Texture2D diffuse,SamplerState samplerState,Texture2D height,float2 uv,float4 pixel,uint slot) {
+float4 nlDiffuse(Texture2D diffuse,SamplerState samplerState,Texture2D height,float2 uv,float4 pixel,uint slot,out float4 receiver) {
+    receiver=0;
     float2 tx=ddx(uv),ty=ddy(uv);
     float4 stock=diffuse.SampleGrad(samplerState,uv,tx,ty);
     float distance=rcp(pixel.w);
     float2 ndc=pixel.xy*nlSize.xy*float2(2,-2)+float2(-1,1);
     MaterialFrame frame=materialFrame(uv,float4(ndc*distance,0,distance),nlProjection);
-    if (nlLayers[slot]==0 || distance>=nlSize.z || abs(tx.x*ty.y-tx.y*ty.x)<1e-15) return stock;
+    if (nlLayers[slot]==0 || abs(tx.x*ty.y-tx.y*ty.x)<1e-15) return stock;
+    if (distance>=nlSize.z) {
+        if (distance<nlReceiverInfo.y) receiver=float4(frame.normal,2);
+        return stock;
+    }
     float2 shifted=uv;
     if (nlParallax.x>0) {
         shifted=parallaxUVFrame(height,samplerState,uv,distance,nlParallax,frame);
@@ -35,7 +40,26 @@ float4 nlDiffuse(Texture2D diffuse,SamplerState samplerState,Texture2D height,fl
     float3 shaded=max(.15,nlAmbient.rgb*lerp(1,map.a,nlAmbient.w*occlusion)+nlDirect.rgb*saturate(dot(n,nlLight.xyz))*shadow);
     float fade=saturate((nlSize.z-distance)/max(1,nlSize.z*.4))*nlSize.w;
     stock.rgb*=lerp(1,sqrt(clamp(shaded/base,.25,4)),fade);
+    receiver=float4(lerp(frame.normal,n,fade),1+shadow);
     return stock;
+}
+
+float4 nlReceiverWeights(float3 source,uint count,uint blend) {
+    float3 w=saturate(source);
+    if (count<4) w.z=0;
+    if (count<3) w.y=0;
+    if (blend==2) return float4(max(0,1-dot(w,1)),w);
+    return float4((1-w.x)*(1-w.y)*(1-w.z),w.x*(1-w.y)*(1-w.z),w.y*(1-w.z),w.z);
+}
+
+float4 nlMaterialReceiver(float4 pixel,float4 weights,float4 a,float4 b,float4 c,float4 d) {
+    weights*=float4(a.w>0,b.w>0,c.w>0,d.w>0);
+    float4 normal=weights.x*a+weights.y*b+weights.z*c+weights.w*d;
+    float visibility=saturate(normal.w/max(dot(weights,1),.0001)-1);
+    // The direction and depth validation remain independent of receiver type.
+    // Normal lengths [.77,.82] and [1.10,1.15] encode terrain and WMO respectively.
+    float scale=nlReceiverInfo.x==1?.77+.05*visibility:nlReceiverInfo.x==2?1.10+.05*visibility:1;
+    return normal.w>0 && dot(normal.xyz,normal.xyz)>1e-6?float4(normalize(normal.xyz)*scale,-(1-pixel.z)):0;
 }
 
 float4 nlCanopy(float4 stock,float4 pixel) {

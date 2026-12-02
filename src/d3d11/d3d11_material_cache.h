@@ -14,18 +14,25 @@ struct MaterialLayout {
 };
 static_assert(sizeof(MaterialLayout)==8);
 struct NeutralTerrainCode { std::vector<char> material,stock; };
-template<class Accept>
-bool readMaterialCache(const std::filesystem::path &file,Accept accept,bool *hasCanopy=nullptr) {
+template<class Accept,class AcceptVertex>
+bool readMaterialCache(const std::filesystem::path &file,Accept accept,AcceptVertex acceptVertex,bool *hasCanopy=nullptr,bool *deviceDepth=nullptr) {
     std::ifstream in(file,std::ios::binary);
     auto read=[&](auto &value){return bool(in.read(reinterpret_cast<char*>(&value),sizeof value));};
     char magic[8]; uint32_t count=0;
     if (!read(magic) || !read(count) || !count || count>16384) return false;
     bool legacy=!std::memcmp(magic,"NLMAT11",8);
-    const bool shadows=!std::memcmp(magic,"NLMAT14",8);
+    const bool depth=!std::memcmp(magic,"NLMAT16",8);
+    const bool normals=depth || !std::memcmp(magic,"NLMAT15",8);
+    const bool shadows=normals || !std::memcmp(magic,"NLMAT14",8);
     const bool canopy=shadows || !std::memcmp(magic,"NLMAT13",8);
     if (!legacy && !canopy && std::memcmp(magic,"NLMAT12",8)) return false;
     std::unordered_set<uint64_t> seen;
     size_t total=0;
+    const auto readDerivative=[&](uint32_t size,std::vector<char> &code) {
+        if (size<32 || size>(1u<<20) || (total+=size)>(256u<<20)) return false;
+        code.resize(size);
+        return bool(in.read(code.data(),size)) && !std::memcmp(code.data(),"DXBC",4);
+    };
     for (uint32_t i=0;i<count;++i) {
         uint64_t key; uint32_t kind,size;
         if (!read(key) || !read(kind) || !read(size) || !seen.insert(key).second || kind<1 || kind>7 ||
@@ -49,10 +56,22 @@ bool readMaterialCache(const std::filesystem::path &file,Accept accept,bool *has
                     std::memcmp(neutral.material.data(),"DXBC",4) || std::memcmp(neutral.stock.data(),"DXBC",4)) return false;
             }
         }
-        if (!accept(key,kind,layout,std::move(code),std::move(neutral))) return false;
+        std::vector<char> normal;
+        if (normals && (!read(size) || (size && !readDerivative(size,normal)))) return false;
+        if (!accept(key,kind,layout,std::move(code),std::move(neutral),std::move(normal))) return false;
+    }
+    if (normals) {
+        if (!read(count) || count>16384) return false;
+        seen.clear();
+        for (uint32_t i=0;i<count;++i) {
+            uint64_t key;uint32_t size;
+            std::vector<char> code;
+            if (!read(key) || !read(size) || !seen.insert(key).second || !readDerivative(size,code) || !acceptVertex(key,std::move(code))) return false;
+        }
     }
     if (in.peek()!=std::char_traits<char>::eof() || in.bad()) return false;
     if (hasCanopy) *hasCanopy=canopy;
+    if (deviceDepth) *deviceDepth=depth;
     return true;
 }
 }

@@ -47,13 +47,15 @@ struct Placement {
     Vec3 translation,low,high;
 };
 struct Request {
+    static constexpr unsigned MaxDirections=3;
     std::string map;
     Vec3 center;
     float groundOffset=0,farRadius=NorthlightShadowCascades::FarRadius;
-    Vec3 directions[2]={{0,0,1},{0,0,1}}; // toward the source
-    bool active[2]={true,false}; // may include an upcoming source for prewarm
+    Vec3 directions[MaxDirections]={{0,0,1},{0,0,1}}; // toward the source
+    bool active[MaxDirections]={true}; // may include an upcoming source for prewarm
     bool allowLoads=true; // admission pressure never removes already-ready casters
     uint32_t diagnosticTick=0; // fixed visual clock for audited retries
+    bool recordCoverage=false;
 };
 struct Stats {
     uint64_t sharedModelSources=0,compactDecodes=0;
@@ -74,6 +76,7 @@ struct Snapshot {
     std::map<std::string,std::vector<size_t>> placementGroups;
     const Snapshot* preparedIdentity=nullptr;
     uint64_t geometryRevision=0;
+    Vec3 coverage[Request::MaxDirections]{};
     size_t retirementBytes=0;
 };
 struct Limits {

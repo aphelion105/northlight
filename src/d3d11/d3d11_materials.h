@@ -5,16 +5,23 @@
 #include "../world/sky_lighting_decode.h"
 #include <unordered_map>
 #include "AutoNormal.h"
+#include "AutoNormalLegacy.h"
 #include "AutoNormalModel.h"
+#include "AutoNormalModelLegacy.h"
+#include "AutoNormalProfile.h"
 
 namespace nl11 {
 struct Materials {
     struct Variant {
         unsigned kind=0;
         MaterialLayout layout;
-        std::vector<char> code;
+        std::vector<char> code,receiverCode;
         NeutralTerrainCode neutral;
-        ComPtr<ID3D11PixelShader> shader,neutralShader,neutralStockShader;
+        ComPtr<ID3D11PixelShader> shader,neutralShader,neutralStockShader,receiverShader;
+    };
+    struct ReceiverVertex {
+        std::vector<char> code;
+        ComPtr<ID3D11VertexShader> shader;
     };
     struct Map {
         ComPtr<ID3D11ShaderResourceView> source,normal;
@@ -22,30 +29,52 @@ struct Materials {
         bool model=false;
     };
     std::unordered_map<uint64_t,Variant> variants;
+    std::unordered_map<uint64_t,ReceiverVertex> receiverVertices;
     std::vector<Map> maps;
-    Pass generate,generateModel;
+    Pass generate[2],generateModel[2];
+    ComPtr<ID3D11ComputeShader> profileShader;
+    ComPtr<ID3D11ShaderResourceView> statistics;
+    ComPtr<ID3D11UnorderedAccessView> statisticsOutput;
     Displacement displacement;
     ComPtr<ID3D11Buffer> constants;
     ComPtr<ID3D11SamplerState> wrap;
     int modes[4]={2,2,1,1};
     float strength=.75f,distance=48,pom=.018f,reach=16,steps=16,shadow=.7f,shadowSteps=8,cavity=.35f,occlusionDistance=8;
+    unsigned heightPolarity=0,heightDetails=75,heightBalance=50;
+    bool normalFilter=true;
     unsigned generated=0;
     enum Feature : unsigned {Layered=1,Grass=2,Tessellated=4,Canopy=8};
     unsigned seen=0;
-    bool hasCanopy=false,treeCanopy=false,treeCrown=false;
-    bool reportedTerrainShadow=false;
+    bool hasCanopy=false,deviceDepth=false,treeCanopy=false,treeCrown=false;
+    bool reportedTerrainShadow=false,reportedHeightProfile=false;
     uint64_t clock=0;
     bool load(ID3D11Device *d,const std::filesystem::path &file) {
-        if (!readMaterialCache(file,[&](uint64_t key,unsigned kind,MaterialLayout layout,std::vector<char> code,NeutralTerrainCode neutral){
-            variants.emplace(key,Variant{kind,layout,std::move(code),std::move(neutral),{},{},{}});
+        if (!readMaterialCache(file,[&](uint64_t key,unsigned kind,MaterialLayout layout,std::vector<char> code,NeutralTerrainCode neutral,std::vector<char> normal){
+            variants.emplace(key,Variant{kind,layout,std::move(code),std::move(normal),std::move(neutral),{},{},{},{}});
             return true;
-        },&hasCanopy)) return false;
+        },[&](uint64_t key,std::vector<char> code) {
+            receiverVertices.emplace(key,ReceiverVertex{std::move(code),{}});
+            return true;
+        },&hasCanopy,&deviceDepth)) return false;
         displacement.init(d);
-        D3D11_BUFFER_DESC cb{}; cb.ByteWidth=12*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_BUFFER_DESC cb{}; cb.ByteWidth=13*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        return SUCCEEDED(d->CreateBuffer(&cb,nullptr,&constants)) && initNormals(d);
+    }
+    bool initNormals(ID3D11Device *d) {
         D3D11_SAMPLER_DESC samp{}; samp.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR; samp.MaxLOD=D3D11_FLOAT32_MAX;
         samp.AddressU=samp.AddressV=samp.AddressW=D3D11_TEXTURE_ADDRESS_WRAP; samp.ComparisonFunc=D3D11_COMPARISON_NEVER;
-        return generate.create(d,bytes_AutoNormal) && generateModel.create(d,bytes_AutoNormalModel) &&
-            SUCCEEDED(d->CreateBuffer(&cb,nullptr,&constants)) && SUCCEEDED(d->CreateSamplerState(&samp,&wrap));
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width=desc.Height=desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+        desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
+        desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+        ComPtr<ID3D11Texture2D> profile;
+        return generate[0].create(d,bytes_AutoNormalLegacy) && generate[1].create(d,bytes_AutoNormal) &&
+            generateModel[0].create(d,bytes_AutoNormalModelLegacy) && generateModel[1].create(d,bytes_AutoNormalModel) &&
+            SUCCEEDED(d->CreateComputeShader(bytes_AutoNormalProfile,sizeof bytes_AutoNormalProfile,nullptr,&profileShader)) &&
+            SUCCEEDED(d->CreateTexture2D(&desc,nullptr,&profile)) &&
+            SUCCEEDED(d->CreateShaderResourceView(profile.Get(),nullptr,&statistics)) &&
+            SUCCEEDED(d->CreateUnorderedAccessView(profile.Get(),nullptr,&statisticsOutput)) &&
+            SUCCEEDED(d->CreateSamplerState(&samp,&wrap));
     }
     ID3D11ShaderResourceView *normal(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11ShaderResourceView *diffuse,bool model) {
         ComPtr<ID3D11Resource> res; diffuse->GetResource(&res);
@@ -71,11 +100,22 @@ struct Materials {
             FAILED(dev->CreateShaderResourceView(dest.Get(),nullptr,&normal))) return nullptr;
         ++generated;
         float c[256][4]{}; c[0][0]=1.f/srcW; c[0][1]=1.f/srcH; c[0][2]=4;
-        c[1][0]=.5f; c[1][2]=1;
+        c[1][1]=heightPolarity?0.f:.01f*heightDetails;
+        c[1][2]=heightPolarity==2?-1.f:1.f;
+        c[1][3]=(float(heightBalance)-50)*.005f;
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
+        if (!model) {
+            ctx->CSSetShader(profileShader.Get(),nullptr,0);
+            ctx->CSSetShaderResources(0,1,&diffuse);
+            ctx->CSSetUnorderedAccessViews(0,1,statisticsOutput.GetAddressOf(),nullptr);
+            ctx->Dispatch(1,1,1);
+            ID3D11UnorderedAccessView *unbound=nullptr;
+            ctx->CSSetUnorderedAccessViews(0,1,&unbound,nullptr);
+        }
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
-        ctx->PSSetSamplers(0,1,wrap.GetAddressOf()); (model?generateModel:generate).draw(ctx,target.Get(),w,h,diffuse,nullptr,nullptr);
+        ctx->PSSetSamplers(0,1,wrap.GetAddressOf());
+        (model?generateModel[normalFilter]:generate[normalFilter]).draw(ctx,target.Get(),w,h,diffuse,nullptr,statistics.Get());
         ctx->OMSetRenderTargets(0,nullptr,nullptr); ctx->GenerateMips(normal.Get());
         ctx->ClearState();ctx->SwapDeviceContextState(previous.Get(),nullptr);
         if (!tracked) res->SetPrivateData(materialVersion,sizeof version,&version);
@@ -111,7 +151,7 @@ struct Materials {
         const auto &layout=variant.layout;
         ComPtr<ID3D11ShaderResourceView> held[4];
         ID3D11ShaderResourceView *mapsForDraw[5]{};
-        float c[12][4]{};
+        float c[13][4]{};
         unsigned available=0;
         for (unsigned i=0;i<layout.layers;++i) {
             if (!relief || !(layout.active&(1u<<i))) continue;
@@ -125,7 +165,7 @@ struct Materials {
             if (!suppressTerrain || !loadShader(variant.neutral.stock,variant.neutralStockShader)) return false;
             ComPtr<ID3D11PixelShader> original;ctx->PSGetShader(&original,nullptr,nullptr);
             ctx->PSSetShader(variant.neutralStockShader.Get(),nullptr,0);
-            draw.submit(ctx);
+            DrawCall neutralDraw=draw;neutralDraw.normalDraw=nullptr;neutralDraw.submit(ctx);
             ctx->PSSetShader(original.Get(),nullptr,0);
             return true;
         }
@@ -143,6 +183,8 @@ struct Materials {
         for (unsigned i=0;i<layout.layers;++i) c[8][i]=layout.uv[i];
         c[9][0]=float(layout.layers); c[9][1]=float(layout.blend); c[9][2]=float(layout.uv[layout.layers]);
         c[9][3]=world[0][3]/(world[0][3]-world[0][2]);
+        c[12][0]=group==0?1.f:group==1?2.f:0.f;
+        c[12][1]=group==0?world[202][3]:0.f;
         ComPtr<ID3D11PixelShader> ps;ComPtr<ID3D11Buffer> oldCB;ComPtr<ID3D11SamplerState> oldSampler;
         ID3D11ShaderResourceView *oldViews[4]{};ctx->PSGetShader(&ps,nullptr,nullptr);
         UINT first,count;
@@ -150,9 +192,12 @@ struct Materials {
         if (layout.blend==5) {ctx->PSGetSamplers(14,1,&oldSampler);ctx->PSSetSamplers(14,1,wrap.GetAddressOf());}
         ctx->UpdateSubresource(constants.Get(),0,nullptr,c,0,0);ctx->PSSetConstantBuffers(2,1,constants.GetAddressOf());
         ctx->PSSetShaderResources(120,layout.layers,mapsForDraw);ctx->PSSetShader(shader.Get(),nullptr,0);
+        DrawCall materialDraw=draw;
+        materialDraw.materialNormal=available && !variant.receiverCode.empty() && (layout.layers==1 || (layout.blend>=1 && layout.blend<=3));
+        if (!materialDraw.materialNormal) materialDraw.normalDraw=nullptr;
         const bool tessellated=mode==3 && c[7][0]>0 && available==layout.active && variant.kind!=2 &&
-            displacement.draw(ctx,draw,constants.Get(),mapsForDraw,layout);
-        if (!tessellated) draw.submit(ctx);
+            displacement.draw(ctx,materialDraw,constants.Get(),mapsForDraw,layout);
+        if (!tessellated) materialDraw.submit(ctx);
         if (available&(available-1)) seen|=Layered;
         if (group==2) seen|=Grass;
         if (tessellated) seen|=Tessellated;

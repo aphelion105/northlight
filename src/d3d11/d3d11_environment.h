@@ -16,6 +16,9 @@ struct Environment {
         V eye;
         NorthlightRegionalFog::Region areas;
         std::unique_ptr<NorthlightRegionalFog::Field> fog;
+        std::vector<std::array<float,4>> floor;
+        float floorMin=1e20f;
+        unsigned floorCells=0;
         std::vector<NorthlightLocalLights::Light> lamps,flames;
         const Noise *noise=nullptr;
     };
@@ -28,7 +31,7 @@ struct Environment {
     ULONGLONG lastWind=0;
     float dense=0,lush=1;
     Region resident;
-    ComPtr<ID3D11ShaderResourceView> fogMap;
+    ComPtr<ID3D11ShaderResourceView> fogMap,floorMap;
     ComPtr<ID3D11ShaderResourceView> noiseMap;
     std::future<Region> pending;
     std::string submittedMap;
@@ -45,6 +48,16 @@ struct Environment {
             auto field=std::make_unique<Field>();
             if (buildCachedField(root,map,eye,result.areas,*field,error) && (field->fogCells || field->airCells))
                 result.fog=std::move(field);
+            if (result.fog && result.fog->citySurfaceCells) {
+                result.floor.resize(N*N);
+                for (unsigned y=0;y<N;++y) for (unsigned x=0;x<N;++x) {
+                    auto &corners=result.floor[y*N+x];
+                    corners=directFloorCorners(*result.fog,x,y);
+                    const float minimum=*std::min_element(corners.begin(),corners.end());
+                    result.floorMin=std::min(result.floorMin,minimum);
+                    result.floorCells+=minimum<1e19f;
+                }
+            }
         }
         float position[]={eye.x,eye.y,eye.z};
         if ((limit || heatEnabled) && lights.loadLights(map,position,(limit?NorthlightLocalLightSelection::VisibilityEnd:8.f)+RefreshDistance,result.lamps)) {
@@ -68,17 +81,21 @@ struct Environment {
             try {
                 auto result=pending.get();
                 if (result.map==map) {
-                    ComPtr<ID3D11ShaderResourceView> view;
-                    if (result.fog) {
+                    const auto upload=[&](const void *bytes) {
+                        ComPtr<ID3D11ShaderResourceView> view;
+                        if (!bytes) return view;
                         D3D11_TEXTURE2D_DESC desc{};
                         desc.Width=desc.Height=N; desc.ArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
                         desc.Usage=D3D11_USAGE_IMMUTABLE; desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
                         desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-                        D3D11_SUBRESOURCE_DATA data{result.fog->texels.data(),N*sizeof(Texel),0};
+                        D3D11_SUBRESOURCE_DATA data{bytes,N*sizeof(Texel),0};
                         ComPtr<ID3D11Texture2D> texture;
                         if (SUCCEEDED(d->CreateTexture2D(&desc,&data,&texture))) d->CreateShaderResourceView(texture.Get(),nullptr,&view);
-                    }
-                    resident=std::move(result); fogMap=std::move(view);
+                        return view;
+                    };
+                    fogMap=upload(result.fog?result.fog->texels.data():nullptr);
+                    floorMap=upload(result.floorCells?result.floor.data():nullptr);
+                    result.floor={};resident=std::move(result);
                     if (resident.noise && !noiseMap) {
                         constexpr UINT n=NorthlightFogClouds::N;
                         D3D11_TEXTURE3D_DESC desc{n,n,n,1,DXGI_FORMAT_R8_UNORM,D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE,0,0};

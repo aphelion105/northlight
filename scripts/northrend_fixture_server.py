@@ -73,6 +73,10 @@ FELWOOD = 'felwood-river-transition'
 # Twilight Vale holds both ordinary water and the fading Felwood river style.
 FELWOOD_SPAWN = (5120.0, -202.0, 251.0, 0.02)
 FELWOOD_TILE = '32_22'
+STORMWIND = 'stormwind-moon-floor'
+# Lower Trade District street. The surrounding stock WMO roofs supply the higher fog-field samples.
+STORMWIND_SPAWN = (-8867.96, 673.57, 97.9, 1.15)
+STORMWIND_TILE = '30_48'
 RATCHET_CROWD_SIZE = 32
 RATCHET_PHASES = ('idle', 'left', 'right', 'done')
 # Valgarde (AreaTable 3981), beside the inn facing the cliffs across Daggercap Bay.
@@ -80,6 +84,10 @@ VALGARDE_SPAWN = (567.0, -4946.0, 18.40, math.tau - .94)
 VALGARDE = 'valgarde'
 VALGARDE_CROWD_SIZE = 32
 VALGARDE_TILE = '41_30'
+GRIZZLY_TRANSMISSION = 'grizzly-point-transmission'
+# Facing the trapper lamppost at (3120.33, -2046.83, 87.79).
+GRIZZLY_TRANSMISSION_SPAWN = (3114.33, -2049.0, 87.0, .35)
+GRIZZLY_TRANSMISSION_TILE = '35_26'
 MAP = 571
 ZONE = 65  # Dragonblight. The client derives the local area from its own ADT.
 BUILD = 12340
@@ -88,9 +96,13 @@ PRIME = 0x894B645E89E1535BBDAD5B8B290650530801B18EBFBF5E8FAB3C82872A3E9BB7
 GENERATOR = 7
 SERVER_KEY = bytes.fromhex('cc98ae04e897eaca12ddc09342915357')
 CLIENT_KEY = bytes.fromhex('c2b3723cc6aed9b5343c53ee2f4367ce')
-SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrain', RATCHET_PAN, VALGARDE,
-          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD)
+QUEST = 'quest'
+QUEST_STATUS = {2: 8, 3: 5}  # Available and incomplete quests use distinct native marker models.
+SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrain', RATCHET_PAN, VALGARDE, QUEST,
+          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, GRIZZLY_TRANSMISSION)
 RAIN_STATE = 5  # Heavy rain in the 3.3.5 SMSG_WEATHER state table.
+SNOW_STATE = 8
+SAND_STATE = 42
 CROWD_SIZES = range(50, 129)
 SMALL_BENCHMARK_CROWD = 8
 DEFAULT_CROWD_SIZE = 128
@@ -140,7 +152,10 @@ def crowd_roster(count=DEFAULT_CROWD_SIZE, *, stress=False):
 
 
 def scene_roster(scene, crowd_size=DEFAULT_CROWD_SIZE):
-    if scene in (SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD):
+    if scene == QUEST:
+        crowd = crowd_roster(SMALL_BENCHMARK_CROWD)
+        return {guid: crowd[source] for guid, source in zip(QUEST_STATUS, (7, 8))}
+    if scene in (SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD, STORMWIND, GRIZZLY_TRANSMISSION):
         roster = crowd_roster(SMALL_BENCHMARK_CROWD)
         spawn = spawn_for(scene)
         for guid, (name, pos, appearance, equipment) in roster.items():
@@ -292,7 +307,8 @@ def spawn_for(scene):
     return {'shoreline': SHORELINE_SPAWN, 'interior': INTERIOR_SPAWN,
             'terrain': TERRAIN_SPAWN, RATCHET_PAN: RATCHET_SPAWN, SUBMERGED: SUBMERGED_SPAWN,
             HARBOUR: HARBOUR_SPAWN, MAGMA: MAGMA_SPAWN, VALGARDE: VALGARDE_SPAWN,
-            AURORA: AURORA_SPAWN, SEWERS: SEWERS_SPAWN, CANOPY: CANOPY_SPAWN, FELWOOD: FELWOOD_SPAWN}.get(scene, SPAWN)
+            AURORA: AURORA_SPAWN, SEWERS: SEWERS_SPAWN, CANOPY: CANOPY_SPAWN, FELWOOD: FELWOOD_SPAWN,
+            STORMWIND: STORMWIND_SPAWN, GRIZZLY_TRANSMISSION: GRIZZLY_TRANSMISSION_SPAWN}.get(scene, SPAWN)
 
 
 def map_for(scene):
@@ -300,12 +316,16 @@ def map_for(scene):
         return (0, 51, 'Azeroth')
     if scene == VALGARDE:
         return (MAP, 495, 'Northrend')
+    if scene == GRIZZLY_TRANSMISSION:
+        return (MAP, 394, 'Northrend')
     if scene == SEWERS:
         return (MAP, 4560, 'Northrend')
     if scene == AURORA:
         return (MAP, 210, 'Northrend')
     if scene == CANOPY:
         return (0, 12, 'Azeroth')
+    if scene == STORMWIND:
+        return (0, 1519, 'Azeroth')
     if scene == FELWOOD:
         return (1, 2077, 'Kalimdor')
     return (1, 392, 'Kalimdor') if scene in (RATCHET_PAN, SUBMERGED, HARBOUR) else (MAP, ZONE, 'Northrend')
@@ -353,7 +373,7 @@ def packed_guid(guid):
     return bytes((sum(1 << i for i, byte in enumerate(raw) if byte),)) + bytes(byte for byte in raw if byte)
 
 
-def player_block(guid, position, appearance, outfit=(), *, flying=False):
+def player_block(guid, position, appearance, outfit=(), *, flying=False, quest_giver=False):
     # OBJECT, UNIT and PLAYER fields from the 12340 update table.
     race, sex, native_display, player_class, display = appearance
     data = {
@@ -363,6 +383,8 @@ def player_block(guid, position, appearance, outfit=(), *, flying=False):
         0x42: as_field_float(1.5), 0x43: display, 0x44: native_display,
         0x50: as_field_float(1.0),
     }
+    if quest_giver:
+        data[0x52] = 2  # UNIT_NPC_FLAGS: quest giver.
     if outfit:
         data[0x7A] = 1  # UNIT_FIELD_BYTES_2: draw melee weapons in hand.
         data[0x9B] = sex  # PLAYER_BYTES_3: native gender.
@@ -404,15 +426,15 @@ def gameobject_updates(previous_guid, block=b''):
     return packets
 
 
-def crowd_create(roster):
+def crowd_create(roster, quest_givers=()):
     return struct.pack('<I', len(roster)) + b''.join(
-        player_block(guid, position, appearance, outfit)
+        player_block(guid, position, appearance, outfit, quest_giver=guid in quest_givers)
         for guid, (_, position, appearance, outfit) in roster.items())
 
 
-def crowd_packets(roster):
+def crowd_packets(roster, quest_givers=()):
     players = list(roster.items())
-    return [crowd_create(dict(players[start:start + CROWD_BATCH_SIZE]))
+    return [crowd_create(dict(players[start:start + CROWD_BATCH_SIZE]), quest_givers)
             for start in range(0, len(players), CROWD_BATCH_SIZE)]
 
 
@@ -439,9 +461,11 @@ def mesh_travel_stop(spawn, sequence):
 
 
 def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=None, camera_turn=None, *,
-          flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False, rain=False,
+          flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False,
+          rain=False, snow=False, sand=False,
           world_minute=WORLD_MINUTE, menu_race=1):
     roster = scene_roster(scene, crowd_size)
+    quests = QUEST_STATUS if scene == QUEST else {}
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
     outgoing = incoming_cipher = lambda data: data
@@ -488,6 +512,8 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
         in_world = False
         named = set()
         weather_triggered = set()
+        weather_kind, weather_state = (('sand', SAND_STATE) if sand else ('snow', SNOW_STATE) if snow else
+                                       ('rain', RAIN_STATE) if rain or scene in ('rain', 'shoreline') else ('', 0))
         pending_camera = None
         route_sequence = 1
         benchmark_requested = benchmark_armed = False
@@ -559,7 +585,7 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                     send(0x343, packed_guid(1) + struct.pack('<I', 0))  # SMSG_MOVE_SET_CAN_FLY
                     print('PLAYER_FLIGHT_ENABLED', flush=True)
                 if roster:
-                    crowd = crowd_packets(roster)
+                    crowd = crowd_packets(roster, quests)
                     for index, packet in enumerate(crowd):
                         # Give the client an update interval between bursts while
                         # the loading UI and first scene resources are active.
@@ -572,6 +598,11 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 in_world = True
             elif opcode == 0x1DC and len(body) == 8:
                 send(0x1DD, body[:4])
+            elif opcode == 0x182 and len(body) == 8 and little(body) in quests:
+                send(0x183, body + bytes((quests[little(body)],)))
+            elif opcode == 0x417 and quests and in_world:
+                status = b''.join(struct.pack('<QB', guid, value) for guid, value in quests.items())
+                send(0x418, struct.pack('<I', len(quests)) + status)
             elif opcode == 0x095 and in_world:
                 if gameplay_benchmark and (message := gameplay_message(body)):
                     if message == 'arm':
@@ -591,12 +622,12 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 label = 'CAMERA_TURN_ACK' if pending_camera == 1 else 'CAMERA_ROUTE_ACK'
                 print(f'{label} sequence={pending_camera}', flush=True)
                 pending_camera = None
-            elif (rain or scene in ('rain', 'shoreline')) and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
+            elif weather_state and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
                 if opcode not in weather_triggered:
-                    body = rain_packet()
+                    body = rain_packet() if weather_state == RAIN_STATE else struct.pack('<IfB', weather_state, .85, 1)
                     send(0x2F4, body)
                     weather_triggered.add(opcode)
-                    print(f'WEATHER_SENT kind=rain source={opcode:03x} packet={body.hex()}', flush=True)
+                    print(f'WEATHER_SENT kind={weather_kind} source={opcode:03x} packet={body.hex()}', flush=True)
             elif opcode == 0x050 and len(body) == 8:
                 guid = little(body)
                 if guid == 1 or guid in roster:
@@ -605,6 +636,9 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                     if guid != 1 and guid not in named:
                         named.add(guid)
                         print(f'CROWD_NAME guid={guid}', flush=True)
+                        if guid in quests:
+                            send(0x183, struct.pack('<QB', guid, quests[guid]))
+                            print(f'QUEST_GIVER_STATUS guid={guid} status={quests[guid]}', flush=True)
                         arm_benchmark()
             elif opcode == 0x04B and in_world:
                 end_world()
@@ -642,11 +676,14 @@ def main():
     parser.add_argument('--crowd-size', type=int, choices=(SMALL_BENCHMARK_CROWD, *CROWD_SIZES),
                         default=DEFAULT_CROWD_SIZE, metavar='8,50..128')
     parser.add_argument('--gameplay-benchmark', action='store_true', help='Authorize the in-world timing add-on')
-    parser.add_argument('--rain', action='store_true', help='Send the heavy rain fixture in this scene')
+    weather_fixture = parser.add_mutually_exclusive_group()
+    weather_fixture.add_argument('--rain', action='store_true', help='Send the heavy rain fixture in this scene')
+    weather_fixture.add_argument('--snow', action='store_true', help='Send the heavy snow fixture in this scene')
+    weather_fixture.add_argument('--sand', action='store_true', help='Send the sandstorm fixture in this scene')
     parser.add_argument('--world-minute', type=int, choices=range(1440), default=WORLD_MINUTE,
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
-    parser.add_argument('--menu-race', type=int, choices=(1, 3), default=1,
-                        help='Human or dwarf character-menu backdrop, before entering the human gameplay fixture')
+    parser.add_argument('--menu-race', type=int, choices=(1, 3, 4), default=1,
+                        help='Human, dwarf or night elf character-menu backdrop, before entering the human gameplay fixture')
     args = parser.parse_args()
     if args.crowd_size == SMALL_BENCHMARK_CROWD and not args.gameplay_benchmark:
         parser.error('The 8-player crowd requires --gameplay-benchmark')
@@ -658,7 +695,8 @@ def main():
         print(f'READY auth={auth.getsockname()[1]} world={port}', flush=True)
         serve(game, lambda sock: world(sock, session, args.scene, args.crowd_size, args.return_to_menu,
                                        args.camera_turn, flying=args.flying, mesh_travel=args.mesh_travel, gameplay_benchmark=args.gameplay_benchmark,
-                                       rain=args.rain, world_minute=args.world_minute, menu_race=args.menu_race))
+                                       rain=args.rain, snow=args.snow, sand=args.sand,
+                                       world_minute=args.world_minute, menu_race=args.menu_race))
 
 
 if __name__ == '__main__':

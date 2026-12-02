@@ -34,6 +34,9 @@ SCENES = {
     'aurora': (fixture.AURORA, fixture.SMALL_BENCHMARK_CROWD),
     'canopy': (fixture.CANOPY, fixture.SMALL_BENCHMARK_CROWD),
     'felwood': (fixture.FELWOOD, fixture.SMALL_BENCHMARK_CROWD),
+    'quest': (fixture.QUEST, len(fixture.QUEST_STATUS)),
+    'stormwind': (fixture.STORMWIND, fixture.SMALL_BENCHMARK_CROWD),
+    'grizzly': (fixture.GRIZZLY_TRANSMISSION, fixture.SMALL_BENCHMARK_CROWD),
 }
 ROTATING_SCENES = frozenset({'ratchet', 'valgarde'})
 CASES = {
@@ -69,10 +72,14 @@ def stats(frames, elapsed_ms):
 def read_timing(events, scene):
     fixture_scene, count = SCENES[scene]
     roster = fixture.scene_roster(fixture_scene, count)
-    spawn = fixture.spawn_record(roster, b''.join(fixture.crowd_packets(roster)))
+    quest_givers = fixture.QUEST_STATUS if fixture_scene == fixture.QUEST else ()
+    spawn = fixture.spawn_record(roster, b''.join(fixture.crowd_packets(roster, quest_givers)))
     arm = f'BENCH_ARM actors={count}'
     if events.count(spawn) != 1 or events.count(arm) != 1 or events.index(spawn) >= events.index(arm):
         raise ValueError('The loopback server did not arm the expected equipped roster')
+    if quest_givers and any(f'QUEST_GIVER_STATUS guid={guid} status={status}' not in events[:events.index(arm)]
+                            for guid, status in quest_givers.items()):
+        raise ValueError('The loopback server did not give each quest NPC its expected status')
     evidence = [line for line in events[events.index(arm) + 1:] if line.startswith(('BENCH phase=', 'BENCH_PAYLOAD '))]
     rotating = scene in ROTATING_SCENES
     phases = ('start', 'right', 'done') if rotating else ('start', 'done')
@@ -185,14 +192,17 @@ def stage(args, scene, client, report):
     if scene == 'magma':
         tiles = {f'{x}_{y}' for x in range(30,37) for y in range(43,50)}
     anchors = {fixture.VALGARDE: fixture.VALGARDE_TILE, fixture.AURORA: fixture.AURORA_TILE,
-               fixture.SEWERS: fixture.SEWERS_TILE, fixture.CANOPY: fixture.CANOPY_TILE, fixture.FELWOOD: fixture.FELWOOD_TILE}
+               fixture.SEWERS: fixture.SEWERS_TILE, fixture.CANOPY: fixture.CANOPY_TILE, fixture.FELWOOD: fixture.FELWOOD_TILE,
+               fixture.STORMWIND: fixture.STORMWIND_TILE, fixture.GRIZZLY_TRANSMISSION: fixture.GRIZZLY_TRANSMISSION_TILE}
     if scene_id in anchors:
         # Three neighboring tiles in each direction cover the preset's far clip.
         x, y = map(int, anchors[scene_id].split('_'))
         tiles = {f'{tx}_{ty}' for tx in range(x - 3, x + 4) for ty in range(y - 3, y + 4)}
     files = {}
     cache_world = None if stock and args.case != 'x64-d3d11' else world
-    for relative in live.copies(args.client, cache_world, base_game, tiles, data=args.data):
+    transmission = getattr(args, 'point_transmission_cache', None)
+    for relative in live.copies(args.client, cache_world, base_game, tiles, data=args.data,
+                                point_transmission=not transmission and (args.case == 'x64-d3d11' or proxy)):
         if (args.case == 'stock-vulkan' and relative.name in ('WardenWorker32.exe', 'Wow.exe')
                 and not (args.client / relative).is_file()):
             continue
@@ -204,6 +214,16 @@ def stage(args, scene, client, report):
         if native and relative.name == base_game:
             continue
         files[relative] = args.data / relative.relative_to('Data') if relative.parts[0] == 'Data' else args.client / relative
+    sidecar = Path('world-cache/lights/point-transmission')
+    if transmission and (args.case == 'x64-d3d11' or proxy):
+        for relative in live.cached_geometry_files(transmission, transmission, world, tiles):
+            files[sidecar / relative] = transmission / relative
+    if scene_id == fixture.GRIZZLY_TRANSMISSION and args.case == 'x64-d3d11':
+        tile = sidecar / world / (fixture.GRIZZLY_TRANSMISSION_TILE + '.fg3')
+        lamp = sidecar / 'models/050ef154e51154dde26926cbe572e8efc09ec2c631acceff9aa1a8ceffba3050.fgs'
+        if tile not in files or lamp not in files:
+            raise ValueError('The Grizzly lamp fixture requires its Northrend point-transmission tile and trapper lamp model')
+        report['point_transmission_inputs'] = {path.as_posix(): live.digest(files[path]) for path in (tile, lamp)}
     if not stock:
         if scene_id == fixture.VALGARDE and Path(f'world-cache/{world}/{fixture.VALGARDE_TILE}.fg3') not in files:
             raise ValueError('Missing the Valgarde static geometry tile')
@@ -410,6 +430,12 @@ def backend_evidence(args, output):
         samples = [int(match[1]) for line in passes if (match := re.search(r'first visible samples=(\d+)', line))]
         reflected = [int(match[1]) for line in passes
                      if (match := re.search(r'Tideglass scenery reflection samples=(\d+)', line))]
+        water_fog_mode = next((match[1] or 'authored-froxels' for line in passes if (match := re.search(
+            r'Tideglass surface resolved (?:authored )?fog at liquid depth(?: source=([a-z-]+))?', line))), '')
+        submerged_reflections = max((int(match[1]) for line in passes if (match := re.search(
+            r'Tideglass submerged scenery reflection samples=(\d+)', line))), default=0)
+        submerged_air = max((float(match[1]) for line in passes if (match := re.search(
+            r'Tideglass submerged observed air weight=(\d+\.\d+)', line))), default=0.0)
         magma_samples = max((int(match[1]) for line in passes
                              if (match := re.search(r'Tideglass lava surface, first visible samples=(\d+)', line))),
                             default=0)
@@ -417,17 +443,74 @@ def backend_evidence(args, output):
             r'Tideglass regional slime transition, first visible samples=(\d+)', line))), default=0)
         authored_receivers = max((int(match[1]) for line in passes if (match := re.search(
             r'Northlight D3D11 authored receiver protection samples=(\d+)', line))), default=0)
+        receiver_normals = {'native': 0, 'material': 0}
+        for line in passes:
+            if match := re.search(r'Northlight D3D11 (native|material) receiver normals samples=(\d+)', line):
+                receiver_normals[match[1]] = max(receiver_normals[match[1]], int(match[2]))
+        material_specular = max((int(match[1]) for line in passes if (match := re.search(
+            r'Northlight D3D11 material specular samples=(\d+)', line))), default=0)
+        material_height = next((
+            dict(zip(('polarity','details','balance','filter'),map(int,match.groups())))
+            for line in passes if (match := re.search(
+                r'Northlight D3D11 material height polarity=(\d+) details=(\d+) balance=(\d+) filter=(\d+)', line))), {})
+        dual_actor_draws = next(((int(match[1]), int(match[2])) for line in passes if (match := re.search(
+            r'Northlight D3D11 dual moving actor surfaces sun=(\d+) moon=(\d+)', line))), (0, 0))
+        dual_actor_fine = any(re.search(r'Northlight D3D11 dual moving actor surfaces .* fine=1/1\b', line)
+                              for line in passes)
+        grass_directional = grass_point = 0
+        for line in passes:
+            if grass := re.search(r'Northlight D3D11 detail doodad shadow caster directionalDraws=(\d+) pointDraws=(\d+)', line):
+                grass_directional = max(grass_directional, int(grass[1]))
+                grass_point = max(grass_point, int(grass[2]))
+        point_transmission_casters = max((int(match[1]) for line in passes if (match := re.search(
+            r'Northlight D3D11 point transmission caster draws=(\d+) readyCubes=[1-9]\d*', line))), default=0)
+        shadow_steps = [
+            {'surfaces': int(match[1]), 'fog_sources': int(match[2]),
+             'froxels': bool(int(match[3])), 'previous_weight': float(match[4])}
+            for line in passes if (match := re.search(
+                r'Northlight D3D11 directional shadow step surfaces=(\d+) fogSources=(\d+) froxels=(\d) previousWeight=([\d.]+)', line))
+            and 0 < float(match[4]) < 1]
+        dual_fog_actor_draws = next(((int(match[1]), int(match[2])) for line in passes if (match := re.search(
+            r'Northlight D3D11 dual moving actor fog sun=(\d+) moon=(\d+)', line))), (0, 0))
+        quest_marker_samples = max((int(match[1]) for line in passes if (match := re.search(
+            r'Northlight D3D11 quest-marker samples restored=(\d+)', line))), default=0)
+        name_samples, name_debug_samples = (
+            max((int(match[1]) for line in passes if (match := re.search(
+                rf'Northlight D3D11 protected world names visibleSamples=(\d+) debug={mode}\b', line))), default=0)
+            for mode in (0, 1))
+        menu_probe_geometry = max((int(match[1]) for line in passes if (match := re.search(
+            r'Northlight D3D11 native backdrop probe GI triangles=(\d+)', line))), default=0)
+        menu_shadow_casters = max((int(match[1]) for line in passes if (match := re.search(
+            r'Northlight D3D11 native backdrop shadows casters=(\d+)', line))), default=0)
+        menu_point_pixels = max((int(match[1]) for line in passes if (match := re.search(
+            r'Northlight D3D11 native backdrop point shadow pixels=(\d+)', line))), default=0)
+        fog_history_measurements = [
+            {'qpc_ns': int(match[1]), 'changed_pixels': int(match[2])}
+            for line in passes if (match := re.search(r'Northlight D3D11 moving fog history qpc_ns=(\d+) changed_pixels=(\d+)', line))]
         backdrop = any('Northlight D3D11 native backdrop weather lens' in line for line in passes)
         if getattr(args, 'menu_weather', False) and not backdrop:
             raise ValueError('The dwarf character-menu backdrop did not render its snow lens')
         return {'renderer_active': active, 'device': device, 'world_pass': frame,
                 'water_samples': max(samples, default=0), 'tideglass_surface': any(samples),
                 'water_reflection_samples': max(reflected, default=0),
+                'water_surface_fog': bool(water_fog_mode),
+                'water_surface_fog_mode': water_fog_mode,
+                'filtered_water_waves': any('Northlight D3D11 Tideglass filtered water waves' in line for line in passes),
+                'terrain_puddles': any('Northlight D3D11 Tideglass terrain puddles' in line for line in passes),
                 'water_rain_rings': any('Northlight D3D11 Tideglass surface rain rings' in line for line in passes),
                 'native_rain_splashes': any('Northlight D3D11 received native rain splash packet' in line for line in passes),
+                'world_rain_streaks': next((line for line in passes if 'Northlight D3D11 native rain streaks' in line),''),
+                'world_rain_mist': next((line for line in passes if 'Northlight D3D11 native rain mist suppressed' in line),''),
+                'world_rain_capture': next((line for line in passes if 'Northlight D3D11 captured native rain packets=' in line),''),
+                'world_snow': next((line for line in passes if 'Northlight D3D11 native world snow vertices=' in line),''),
+                'world_snow_capture': next((line for line in passes if 'Northlight D3D11 captured native snow packets=' in line),''),
                 'weather_lens': any('Northlight D3D11 weather lens' in line for line in passes),
+                'world_sand': any('Northlight D3D11 weather lens sand' in line for line in passes),
                 'underwater': any('Northlight D3D11 Tideglass underwater' in line for line in passes),
                 'underwater_wmo_cache': any('Northlight D3D11 Tideglass submerged WMO cache' in line for line in passes),
+                'underwater_foam': any('Northlight D3D11 Tideglass shared underwater foam' in line for line in passes),
+                'underwater_scenery_reflections': submerged_reflections,
+                'underwater_observed_air': submerged_air,
                 'magma': magma_samples > 0, 'magma_samples': magma_samples,
                 'regional_slime_transition_samples': slime_transition,
                 'sky_dome': any('Northlight D3D11 native sky dome palette' in line for line in passes),
@@ -435,7 +518,41 @@ def backend_evidence(args, output):
                 'sky_clouds': any('Northlight D3D11 cloud layer coverage=' in line and 'artwork=1' in line for line in passes),
                 'fog_banks': any('Northlight D3D11 regional fog banks' in line for line in passes),
                 'authored_volumetric_fog': any('Northlight D3D11 authored volumetric fog' in line for line in passes),
+                'authored_world_bloom': any('Northlight D3D11 authored fog owns SDR world bloom' in line for line in passes),
+                'dual_celestial_fog': any('Northlight D3D11 simultaneous solar and lunar fog contributions' in line for line in passes),
+                'dual_celestial_fog_actors': all(dual_fog_actor_draws),
+                'dual_celestial_fog_sun_actor_draws': dual_fog_actor_draws[0],
+                'dual_celestial_fog_moon_actor_draws': dual_fog_actor_draws[1],
+                'fog_history': any('Northlight D3D11 reprojected fog history' in line for line in passes),
+                'fog_history_measurements': fog_history_measurements,
+                'fog_froxels': any('Northlight D3D11 authored fog froxel atlas resolved' in line for line in passes),
+                'fog_froxel_reuse': any('Northlight D3D11 authored fog froxel atlas reused' in line for line in passes),
+                'fog_froxel_reprojection': any('Northlight D3D11 authored fog froxel coefficients reprojected' in line for line in passes),
+                'dual_celestial_surface': any('Northlight D3D11 simultaneous solar and lunar surface shadows' in line for line in passes),
+                'dual_celestial_actors': all(dual_actor_draws),
+                'dual_celestial_actor_detail': dual_actor_fine,
+                'dual_celestial_sun_actor_draws': dual_actor_draws[0],
+                'dual_celestial_moon_actor_draws': dual_actor_draws[1],
+                'grass_shadows': grass_directional,
+                'grass_point_shadows': grass_point,
+                'point_transmission_casters': point_transmission_casters,
+                'shadow_step_samples': shadow_steps,
+                'directional_shadow_steps': any(step['surfaces'] for step in shadow_steps),
+                'directional_fog_shadow_steps': any(step['fog_sources'] and not step['froxels'] for step in shadow_steps),
+                'directional_froxel_shadow_steps': any(step['fog_sources'] and step['froxels'] for step in shadow_steps),
+                'moon_floor': max((int(match[1]) for line in passes if (match := re.search(
+                    r'Northlight D3D11 regional MoonFloor shadowed march cells=(\d+)', line))), default=0),
+                'local_lamp_fog': any('Northlight D3D11 local lamp volumetric scattering' in line for line in passes),
                 'authored_receiver_samples': authored_receivers,
+                'native_receiver_normal_samples': receiver_normals['native'],
+                'material_receiver_normal_samples': receiver_normals['material'],
+                'material_specular_samples': material_specular,
+                'material_height_controls': material_height,
+                'quest_marker_samples': quest_marker_samples,
+                'protected_world_names': name_samples or name_debug_samples,
+                'world_name_debug': name_debug_samples,
+                'quest_marker_gray_body': any('Northlight D3D11 native quest marker gray body' in line for line in passes),
+                'quest_marker_gray_glow': any('Northlight D3D11 native quest marker gray glow' in line for line in passes),
                 'linear_hdr_hud': any('Northlight D3D11 linear HDR HUD blend' in line for line in passes),
                 'native_local_lights': any('Northlight D3D11 native local-light ownership active' in line for line in passes),
                 'celestial_glare': any('Northlight D3D11 native-anchored late glare' in line for line in passes),
@@ -453,6 +570,13 @@ def backend_evidence(args, output):
                 'spell_fog_early': any('Northlight D3D11 SpellFog early transparent phase' in line for line in passes),
                 'moving_particle_lights': any('Northlight D3D11 native moving particle lights' in line for line in passes),
                 'menu_contact': any('Northlight D3D11 native backdrop contact composite' in line for line in passes),
+                'menu_precipitation': any('Northlight D3D11 native backdrop precipitation' in line for line in passes),
+                'supplemental_haze': next((line for line in passes if 'Northlight D3D11 supplemental haze map=' in line), ''),
+                'menu_gi': menu_probe_geometry,
+                'menu_shadows': menu_shadow_casters,
+                'menu_atmosphere': any('Northlight D3D11 native backdrop authored atmosphere' in line for line in passes),
+                'menu_sky': any('Northlight D3D11 native backdrop authored sky' in line for line in passes),
+                'menu_point_shadow': menu_point_pixels,
                 'terrain_shadow_suppressed': any('Northlight D3D11 native terrain shadow suppressed' in line for line in passes),
                 'blob_shadow_attenuated': any('Northlight D3D11 native round ground shadow control mode=attenuated' in line for line in passes),
                 'blob_shadow_disabled': any('Northlight D3D11 native round ground shadow control mode=disabled' in line for line in passes),
@@ -607,24 +731,80 @@ def startup_display_failure(pid):
     return None
 
 
+def d3d11_mesh_travel(process, scene, signal, server_log, renderer_log, timeout):
+    marker = re.compile(
+        r'Northlight D3D11 probe geometry id=(\d+) map=(\w+) center=([\d.,-]+) '
+        r'triangles=(\d+) reused=(\d+) retained=(\d+) atlas=(\d+) priority=(\d+) '
+        r'build_ms=([\d.]+) bvh_ms=([\d.]+)')
+    spawn = fixture.spawn_for(scene)
+    stops = []
+    deadline = time.monotonic() + timeout
+    for sequence in (0, 2, 3):
+        destination = fixture.mesh_travel_stop(spawn, sequence) if sequence else spawn
+        previous = stops[-1]['build_id'] if stops else 0
+        if sequence:
+            signal.touch(exist_ok=False)
+        acknowledgement = f'CAMERA_ROUTE_ACK sequence={sequence}'
+        while process.poll() is None and time.monotonic() < deadline:
+            if not sequence or acknowledgement in live.log_lines(server_log):
+                for line in reversed(live.log_lines(renderer_log)):
+                    if not (match := marker.search(line)):
+                        continue
+                    build, map_name, center, triangles, reused, retained, atlas, priority, build_ms, bvh_ms = match.groups()
+                    center = tuple(map(float, center.split(',')))
+                    if (int(build) <= previous or (stops and map_name != stops[0]['map'])
+                            or math.dist(center, destination[:3]) > 32):
+                        continue
+                    if int(triangles) <= 0 or int(atlas) <= 0 or priority != '1' or int(retained) > 32 * 1024 * 1024:
+                        raise ValueError(f'The D3D11 probe publication at stop {sequence} did not use the bounded fast cache')
+                    stops.append({'sequence': sequence, 'build_id': int(build), 'map': map_name,
+                                  'center': center, 'destination': destination[:3], 'triangles': int(triangles),
+                                  'reused_triangles': int(reused), 'retained_cache_bytes': int(retained),
+                                  'atlas_size': int(atlas), 'geometry_ms': float(build_ms), 'bvh_ms': float(bvh_ms)})
+                    break
+                if stops and stops[-1]['sequence'] == sequence:
+                    break
+            time.sleep(.1)
+        else:
+            raise ValueError(f'The D3D11 mesh travel did not publish new geometry and probes at stop {sequence}')
+    if not any(stop['reused_triangles'] for stop in stops[1:]):
+        raise ValueError('The D3D11 mesh travel did not reuse geometry on either warm leg')
+    return stops
+
+
 def measure(args, scene, output, client, report):
     game, launch_flag, window_class = CASES[args.case]
     world, count = SCENES[scene]
+    menu_weather = getattr(args, 'menu_weather', False)
+    menu_race = {'human': 1, 'dwarf': 3, 'night-elf': 4}.get(getattr(args, 'menu_backdrop', None))
+    if menu_weather:
+        menu_race = 3
     command = [sys.executable, '-u', fixture.__file__, '--auth-port', '0', '--scene', world, '--gameplay-benchmark']
-    if world in (fixture.HARBOUR, fixture.MAGMA, fixture.AURORA, fixture.SEWERS, fixture.CANOPY, fixture.FELWOOD):
+    mesh_travel = getattr(args, 'mesh_travel', False)
+    if mesh_travel or world in (fixture.HARBOUR, fixture.MAGMA, fixture.AURORA, fixture.SEWERS, fixture.CANOPY,
+                               fixture.FELWOOD, fixture.GRIZZLY_TRANSMISSION):
         command.append('--flying')
+    if mesh_travel:
+        travel_signal = (output / 'mesh-travel.request').resolve()
+        command.extend(('--mesh-travel', str(travel_signal)))
     if getattr(args, 'rain', False):
         command.append('--rain')
+    if getattr(args, 'snow', False):
+        command.append('--snow')
+    if getattr(args, 'sand', False):
+        command.append('--sand')
     if getattr(args, 'world_minute', fixture.WORLD_MINUTE) != fixture.WORLD_MINUTE:
         command += ['--world-minute', str(args.world_minute)]
-    if getattr(args, 'menu_weather', False):
-        command += ['--menu-race', '3']
+    if menu_race:
+        command += ['--menu-race', str(menu_race)]
     if world == 'crowd':
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
     if args.case == 'x64-d3d11' and scene == 'felwood' and args.effects != 0:
         env['NORTHLIGHT_D3D11_REGIONAL_SLIME_WITNESS'] = '1'
+    if mesh_travel:
+        env['NORTHLIGHT_D3D11_BVH_TRAVEL'] = '1'
     for option, variable in (('profile_updates', 'NORTHLIGHT_PROFILE_UPDATES'),
                              ('shader_top', 'NORTHLIGHT_PROFILE_SHADER_TOP'), ('shader_pair', 'NORTHLIGHT_PROFILE_SHADER_PAIR'),
                              ('shader_spans', 'NORTHLIGHT_PROFILE_SHADER_SPANS'),
@@ -750,7 +930,7 @@ def measure(args, scene, output, client, report):
             hwnd = next(iter(live.process_windows(process.pid, window_class)), None)
             now = time.monotonic()
             events = live.log_lines(server_log)
-            if getattr(args, 'menu_weather', False) and menu_ready_at is None and 'CHAR_LIST' in events:
+            if menu_race and menu_ready_at is None and 'CHAR_LIST' in events:
                 menu_ready_at = now + 12
             spawned = spawned or any(line.startswith('PLAYER_SPAWN ') for line in events)
             armed = armed or any(line.startswith('BENCH_ARM ') for line in events)
@@ -783,8 +963,7 @@ def measure(args, scene, output, client, report):
                     next_placement = now + 1
                 focus.append((fixture.benchmark_clock_ns(), user.GetForegroundWindow() == hwnd,
                               live.window_extent(hwnd, client=True)))
-                enter_world = not scripted_login and (not getattr(args, 'menu_weather', False)
-                                                      or (menu_ready_at is not None and now >= menu_ready_at))
+                enter_world = not scripted_login and (not menu_race or (menu_ready_at is not None and now >= menu_ready_at))
                 live.advance_login(hwnd, events, actions, login_start, now, enter_world=enter_world,
                                    slow_login=True, submit_credentials=not scripted_login)
             elif spawned:
@@ -811,6 +990,9 @@ def measure(args, scene, output, client, report):
             rows = csv.writer(file)
             rows.writerow(('frame', 'game_frame_ms'))
             rows.writerows(enumerate(frames, 1))
+        if mesh_travel:
+            report['mesh_travel'] = d3d11_mesh_travel(process, world, travel_signal, server_log,
+                                                    client / 'ReShade.log', args.timeout)
         if screenshot:
             # Fixture phase ticks use QPC. Compare the file's wall timestamp to the same endpoint.
             done_ns = time.time_ns() - (fixture.benchmark_clock_ns() - ticks['done'])
@@ -915,6 +1097,16 @@ def attempt(args, scene):
     if 'error' not in report:
         try:
             report['backend'] = backend_evidence(args, output)
+            if args.case == 'x64-d3d11':
+                ticks = report.get('phase_tick_ns', {})
+                measurements = report['backend'].get('fog_history_measurements', ())
+                measured = [sample for sample in measurements
+                            if ticks.get('start', 0) <= sample['qpc_ns'] <= ticks.get('done', 0)]
+                right = ticks.get('right')
+                left_pixels = max((item['changed_pixels'] for item in measured if not right or item['qpc_ns'] < right), default=0)
+                right_pixels = max((item['changed_pixels'] for item in measured if right and item['qpc_ns'] >= right), default=0)
+                report['backend']['fog_history_motion'] = bool(left_pixels and (right_pixels or not right))
+                report['backend']['fog_history_motion_pixels'] = {'left': left_pixels, 'right': right_pixels}
             if args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False):
                 from d3d11_frame_image import verify
                 report['frame_images'] = verify(output, args.effects != 0)
@@ -938,6 +1130,12 @@ def attempt(args, scene):
             if (scene == 'canopy' and args.case == 'x64-d3d11' and args.effects != 0
                     and not report['backend']['tree_canopy']):
                 raise ValueError('The Elwynn fixture did not render native tree canopy lighting')
+            if (scene == 'quest' and args.case == 'x64-d3d11' and args.effects != 0
+                    and not report['backend']['quest_marker_samples']):
+                raise ValueError('The quest fixture did not restore any visible quest-marker samples')
+            if scene == 'quest' and args.case == 'x64-d3d11' and args.effects != 0 and args.capture_frame:
+                from d3d11_frame_image import quest_marker_present
+                report['frame_images']['quest-marker-gray'] = quest_marker_present(output)
             if getattr(args, 'require_water_reflections', False):
                 if not report['backend'].get('water_reflection_samples'):
                     raise ValueError('No reflected scenery samples passed the water mask')
@@ -947,9 +1145,34 @@ def attempt(args, scene):
             missing = [effect for effect in required if not report['backend'].get(effect.replace('-', '_'))]
             if missing:
                 raise ValueError(f'The scene did not render the requested D3D11 passes ({", ".join(missing)})')
+            if 'terrain-puddles' in required and args.capture_frame:
+                puddles = report['frame_images'].get('puddles', {})
+                if not puddles.get('changed_raw_pixels') or puddles.get('changed_alpha_pixels'):
+                    raise ValueError('The puddle capture must change terrain RGB and preserve its alpha')
             if 'menu-contact' in required and getattr(args, 'capture_frame', False):
                 if not report['frame_images'].get('menu-contact', {}).get('changed_pixels'):
                     raise ValueError('The backdrop contact composite did not visibly change the captured menu')
+            if 'menu-precipitation' in required and args.capture_frame:
+                weather = report['frame_images'].get('menu-precipitation', {})
+                if not weather.get('changed_raw_pixels') or weather.get('changed_alpha_pixels'):
+                    raise ValueError('The backdrop precipitation must change visible RGB and preserve alpha')
+            if 'world-rain-streaks' in required and args.capture_frame:
+                if not report['frame_images'].get('rain-streaks', {}).get('changed_raw_pixels'):
+                    raise ValueError('The native rain packet must change visible world RGB')
+            if 'world-snow' in required and args.capture_frame:
+                if not report['frame_images'].get('world-snow', {}).get('changed_raw_pixels'):
+                    raise ValueError('The native snow packet must change visible world RGB')
+            if 'menu-gi' in required and getattr(args, 'capture_frame', False):
+                if not report['frame_images'].get('menu-gi-after', {}).get('changed_pixels'):
+                    raise ValueError('The backdrop probe composite did not visibly change the captured menu')
+            if ('menu-shadows' in required or 'menu-atmosphere' in required) and getattr(args, 'capture_frame', False):
+                lighting = report['frame_images'].get('menu-lighting-after', {})
+                if not lighting.get('changed_raw_pixels') or lighting.get('changed_alpha_pixels'):
+                    raise ValueError('The backdrop capture has no lighting contribution with preserved alpha')
+            if 'menu-point-shadow' in required and getattr(args, 'capture_frame', False):
+                points = report['frame_images'].get('menu-point-after', {})
+                if not points.get('changed_raw_pixels') or points.get('changed_alpha_pixels'):
+                    raise ValueError('The backdrop capture has no visible point shadow with preserved alpha')
             report['status'] = 'PASS'
         except (OSError, ValueError) as error:
             report['error'] = str(error)
@@ -967,9 +1190,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--case', choices=CASES, required=True)
     parser.add_argument('--scene', choices=SCENES, nargs='+', default=tuple(
-        name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'aurora', 'canopy', 'felwood')))
+        name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'aurora', 'canopy', 'felwood',
+                                               'quest', 'stormwind', 'grizzly')))
     parser.add_argument('--client', type=Path, default=live.fp.client_root(required=False))
     parser.add_argument('--data', type=Path, help='Use MPQs from this Data directory instead of the installed client Data')
+    parser.add_argument('--point-transmission-cache', type=Path, help='Use this point-transmission directory for the staged caster tiles and models')
     parser.add_argument('--locale', help='Client locale, such as enUS, when Data holds several (default: the only one)')
     parser.add_argument('--runtime', type=Path, help='Unpacked Northlight runtime or player package')
     parser.add_argument('--backend', type=Path, help='DXVK d3d9.dll with the same bitness as the proxy')
@@ -999,22 +1224,43 @@ def main():
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
     parser.add_argument('--keep-client', action='store_true', help='Retain private clients for investigation')
+    parser.add_argument('--mesh-travel', action='store_true',
+                        help='Verify fast D3D11 GI cache publications at two 96-yard fixture moves after timing')
     parser.add_argument('--capture-frame', action=argparse.BooleanOptionalAction, default=None,
                         help='Check D3D11 frames or an in-game SDR Vulkan screenshot with HUD. '
                              'Enabled by default for x64-d3d11')
     parser.add_argument('--msaa', type=int, choices=(1, 2, 4, 8), default=1)
-    parser.add_argument('--rain', action='store_true', help='Run the scene with the heavy rain fixture')
+    weather_fixture = parser.add_mutually_exclusive_group()
+    weather_fixture.add_argument('--rain', action='store_true', help='Run the scene with the heavy rain fixture')
+    weather_fixture.add_argument('--snow', action='store_true', help='Run the scene with the heavy snow fixture')
+    weather_fixture.add_argument('--sand', action='store_true', help='Run the scene with the sandstorm fixture')
     parser.add_argument('--require-native-rain', action='store_true', help='Require native splash packets and Tideglass rings in the rainy harbour')
     parser.add_argument('--world-minute', type=int, choices=range(1440), default=fixture.WORLD_MINUTE,
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
     parser.add_argument('--menu-weather', action='store_true', help='Verify dwarf-menu snow before the D3D11 world fixture')
+    parser.add_argument('--menu-backdrop', choices=('human', 'dwarf', 'night-elf'),
+                        help='Hold the selected character backdrop before entering the D3D11 world')
     parser.add_argument('--require-water-reflections', action='store_true',
                         help='Require GPU scenery hits and visible reflection color when capturing D3D11 water')
     parser.add_argument('--require-d3d11-pass', default=(), nargs='+',
                         choices=('spell-fog', 'spell-fog-banks', 'spell-fog-early', 'hdr-squared-alpha',
-                                 'authored-volumetric-fog', 'moving-particle-lights', 'menu-contact',
+                                 'authored-volumetric-fog', 'authored-world-bloom', 'dual-celestial-fog', 'dual-celestial-fog-actors',
+                                 'fog-history', 'fog-history-motion', 'fog-froxels', 'water-surface-fog',
+                                 'filtered-water-waves', 'terrain-puddles', 'underwater-foam', 'underwater-scenery-reflections',
+                                 'underwater-observed-air',
+                                 'fog-froxel-reuse', 'fog-froxel-reprojection',
+                                 'dual-celestial-surface', 'dual-celestial-actors', 'dual-celestial-actor-detail',
+                                 'grass-shadows', 'grass-point-shadows', 'point-transmission-casters', 'moon-floor', 'local-lamp-fog',
+                                 'directional-shadow-steps', 'directional-fog-shadow-steps', 'directional-froxel-shadow-steps',
+                                 'moving-particle-lights', 'menu-contact', 'menu-gi',
+                                 'menu-precipitation', 'supplemental-haze', 'world-rain-streaks', 'world-rain-mist', 'world-snow',
+                                 'weather-lens', 'world-sand',
+                                 'menu-shadows', 'menu-atmosphere', 'menu-sky', 'menu-point-shadow',
                                  'terrain-shadow-suppressed', 'blob-shadow-attenuated', 'blob-shadow-disabled',
-                                 'authored-receiver-samples'),
+                                 'quest-marker-samples', 'quest-marker-gray-body', 'quest-marker-gray-glow',
+                                 'protected-world-names', 'world-name-debug',
+                                 'authored-receiver-samples', 'native-receiver-normal-samples', 'material-receiver-normal-samples',
+                                 'material-specular-samples', 'material-height-controls'),
                         help='Require live evidence for each selected D3D11 pass')
     parser.add_argument('--effects', type=int, choices=(0, 1),
                         help='Override and verify effects for Northlight D3D9 or D3D11')
@@ -1035,10 +1281,16 @@ def main():
         parser.error('--require-native-rain requires x64-d3d11, --scene harbour, --rain and enabled effects')
     if args.menu_weather and args.case != 'x64-d3d11':
         parser.error('--menu-weather requires the x64-d3d11 case')
+    if args.menu_backdrop and args.case != 'x64-d3d11':
+        parser.error('--menu-backdrop requires the x64-d3d11 case')
+    if args.menu_weather and args.menu_backdrop not in (None, 'dwarf'):
+        parser.error('--menu-weather uses the dwarf backdrop')
     if args.require_water_reflections and (args.case != 'x64-d3d11' or args.effects == 0):
         parser.error('--require-water-reflections requires the x64-d3d11 add-on with effects enabled')
     if args.require_d3d11_pass and (args.case != 'x64-d3d11' or args.effects == 0):
         parser.error('--require-d3d11-pass requires the x64-d3d11 add-on with effects enabled')
+    if args.mesh_travel and (args.case != 'x64-d3d11' or args.effects == 0 or set(args.scene) - {'crowd8', 'ratchet'}):
+        parser.error('--mesh-travel requires enabled x64-d3d11 effects in the crowd8 or ratchet scene')
     if args.present_intervals and args.case not in ('x86-dxvk', 'x64-dxvk'):
         parser.error('--present-intervals requires a D3D9 proxy case')
     if args.capture_frame is None:

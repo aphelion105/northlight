@@ -4,9 +4,13 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstring>
+#include <iterator>
+#include <string>
 #include "ScreenVS.h"
 #include "NearestDepth.h"
 #include "CompositeSamples.h"
+#include "QuestMarkerRestore.h"
+#include "QuestMarkerRestoreMS.h"
 #include "AOOnly.h"
 #include "AO.h"
 #include "d3d11_ao_variants.h"
@@ -14,11 +18,18 @@
 #include "Composite.h"
 #include "HorizonComposite.h"
 #include "ActorShadow.h"
+#include "ActorShadowUniform.h"
 #include "RegionalAppearance.h"
 #include "WorldNormalsNoDistance.h"
 #include "WorldFog.h"
 #include "WorldFogActor.h"
+#include "MoonFloorFog.h"
+#include "MoonFloorFogActor.h"
 #include "WorldFogAmbient.h"
+#include "LocalLampFog.h"
+#include "ResolveFogHistory.h"
+#include "FilterFogEdges.h"
+#include "WitnessFogHistory.h"
 #include "ForeverFog.h"
 #include "ForeverFogActor.h"
 #include "ForeverFogNoNoise.h"
@@ -33,8 +44,14 @@
 #include "../sky/fog_clouds.h"
 
 #include "d3d11_clouds.h"
+#include "d3d11_froxel.h"
+#include "d3d11_water_fog_march.h"
 namespace nl11 {
-struct LampConstants { float position[128][4]{},colour[128][4]{}; int cube[128]{},actorCube[128]{}; };
+struct LampConstants {
+    float position[128][4]{},colour[128][4]{};
+    int cube[128]{},actorCube[128]{};
+    float fogExtinction[128]{};
+};
 
 struct Texture {
     ComPtr<ID3D11Texture2D> texture;
@@ -57,54 +74,10 @@ struct Texture {
     }
 };
 
-struct Targets {
-    Texture scene, depth, resolved, raw, blurred, normals, fog,originalSamples,processed;
-    UINT w=0,h=0;
-    DXGI_FORMAT colorFormat{},depthFormat{};
-    DXGI_SAMPLE_DESC samples{};
-
-    bool prepare(ID3D11Device *d, const D3D11_TEXTURE2D_DESC &color,
-                 DXGI_FORMAT rtvFormat, const D3D11_TEXTURE2D_DESC &z) {
-        if (color.Width!=z.Width || color.Height!=z.Height ||
-            color.SampleDesc.Count!=z.SampleDesc.Count || color.ArraySize!=1 || z.ArraySize!=1 ||
-            color.MipLevels!=1 || z.MipLevels!=1) return false;
-        if (w==z.Width && h==z.Height && colorFormat==rtvFormat && depthFormat==z.Format &&
-            samples.Count==z.SampleDesc.Count && samples.Quality==z.SampleDesc.Quality) return true;
-        DXGI_FORMAT storage,view;
-        switch(z.Format) {
-        case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
-            storage=DXGI_FORMAT_R24G8_TYPELESS; view=DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
-        case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT:
-            storage=DXGI_FORMAT_R32_TYPELESS; view=DXGI_FORMAT_R32_FLOAT; break;
-        case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM:
-            storage=DXGI_FORMAT_R16_TYPELESS; view=DXGI_FORMAT_R16_UNORM; break;
-        default: return false;
-        }
-        Targets next;
-        const UINT halfW=std::max(1u,z.Width/2),halfH=std::max(1u,z.Height/2);
-        constexpr auto ambient=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        if (!next.scene.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},false) ||
-            !next.depth.create(d,z.Width,z.Height,storage,view,z.SampleDesc,false) ||
-            (z.SampleDesc.Count>1 && !next.resolved.create(d,z.Width,z.Height,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true)) ||
-            (z.SampleDesc.Count>1 && (!next.originalSamples.create(d,z.Width,z.Height,rtvFormat,rtvFormat,z.SampleDesc,false) ||
-                                      !next.processed.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},true))) ||
-            !next.raw.create(d,halfW,halfH,ambient,ambient,{1,0},true) ||
-            !next.blurred.create(d,halfW,halfH,ambient,ambient,{1,0},true)) return false;
-        next.w=z.Width; next.h=z.Height; next.colorFormat=rtvFormat; next.depthFormat=z.Format;
-        next.samples=z.SampleDesc;
-        *this=std::move(next);
-        return true;
-    }
-};
-
-struct ActorLighting {
-    ID3D11ShaderResourceView *depth=nullptr,*tiles=nullptr,*cubes=nullptr;
-    Texture *visibility=nullptr;
-};
-
 struct Pass {
     ComPtr<ID3D11PixelShader> shader;
     int scene=-1,depth=-1,ambient=-1;
+    int previousFog=-1,previousDistance=-1;
     int grade[3]={-1,-1,-1};
     int shadows[5]={-1,-1,-1,-1,-1};
     int probes[6]={-1,-1,-1,-1,-1,-1};
@@ -120,15 +93,27 @@ struct Pass {
             D3D11_SHADER_INPUT_BIND_DESC bind{};
             reflection->GetResourceBindingDesc(i,&bind);
             if (bind.Type!=D3D_SIT_TEXTURE) continue;
-            if (!strcmp(bind.Name,"FogResult") || !strcmp(bind.Name,"LampShadow") ||
+            if (!strcmp(bind.Name,"FogResult") || !strcmp(bind.Name,"ShadedLiquid") || !strcmp(bind.Name,"SolidDepth") || !strcmp(bind.Name,"LampShadow") ||
                 !strcmp(bind.Name,"ActorLampShadow") || !strcmp(bind.Name,"FineActorVisibility") ||
-                !strcmp(bind.Name,"PrelitReceiver") || !strcmp(bind.Name,"PrelitReceiverSamples")) continue;
+                !strcmp(bind.Name,"PreviousFogShadow") ||
+                !strcmp(bind.Name,"PrelitReceiver") || !strcmp(bind.Name,"PrelitReceiverSamples") ||
+                !strcmp(bind.Name,"RigidReceiver") || !strcmp(bind.Name,"RigidReceiverSamples") ||
+                !strcmp(bind.Name,"ReceiverNormals") || !strcmp(bind.Name,"ReceiverNormalSamples") ||
+                !strcmp(bind.Name,"MenuPointDelta") || !strcmp(bind.Name,"MenuPointDeltaSamples") ||
+                !strcmp(bind.Name,"MenuDepthSamples") || !strcmp(bind.Name,"SolarNear") || !strcmp(bind.Name,"SolarFar") ||
+                !strcmp(bind.Name,"LunarNear") || !strcmp(bind.Name,"LunarFar") ||
+                !strcmp(bind.Name,"SolarFine") || !strcmp(bind.Name,"LunarFine") ||
+                (!strncmp(bind.Name,"Step",4) && bind.BindPoint>=38 && bind.BindPoint<=46)) continue;
             if (bind.BindPoint>=16) return false;
-            if (!strcmp(bind.Name,"Scene") || !strcmp(bind.Name,"AmbientLinear") || !strcmp(bind.Name,"HdrScene")) scene=bind.BindPoint;
+            if (!strcmp(bind.Name,"Scene") || !strcmp(bind.Name,"AmbientLinear") || !strcmp(bind.Name,"HdrScene") ||
+                !strcmp(bind.Name,"DirectFogFloor") || !strcmp(bind.Name,"VolumeInput") || !strcmp(bind.Name,"FogBuffer")) scene=bind.BindPoint;
             else if (!strcmp(bind.Name,"Depth") || !strcmp(bind.Name,"FinalDepth") || !strcmp(bind.Name,"HdrAux")) depth=bind.BindPoint;
+            else if (!strcmp(bind.Name,"FogHistory")) previousFog=bind.BindPoint;
+            else if (!strcmp(bind.Name,"DepthHistory")) previousDistance=bind.BindPoint;
             else if (!strcmp(bind.Name,"LensScene") || !strcmp(bind.Name,"Diffuse")) scene=bind.BindPoint;
-            else if (!strcmp(bind.Name,"SnowMaterial") || !strcmp(bind.Name,"FrostMaterial")) ambient=bind.BindPoint;
-            else if (!strcmp(bind.Name,"Ambient") || !strcmp(bind.Name,"HdrExtra")) ambient=bind.BindPoint;
+            else if (!strcmp(bind.Name,"SnowMaterial") || !strcmp(bind.Name,"FrostMaterial") ||
+                     !strcmp(bind.Name,"MaterialStatistics")) ambient=bind.BindPoint;
+            else if (!strcmp(bind.Name,"Ambient") || !strcmp(bind.Name,"HdrExtra") || !strcmp(bind.Name,"VolumeHistory")) ambient=bind.BindPoint;
             else if (!strcmp(bind.Name,"AppearanceDay")) grade[0]=bind.BindPoint;
             else if (!strcmp(bind.Name,"AppearanceDusk")) grade[1]=bind.BindPoint;
             else if (!strcmp(bind.Name,"AppearanceNight")) grade[2]=bind.BindPoint;
@@ -176,21 +161,238 @@ struct Pass {
     }
 };
 
+struct FogHistory {
+    struct Frame { Texture fog,distance; };
+    Frame frames[2];
+    std::string map;
+    float view[4][4]{},eye[3]{},projection[2][4]{},depthScale=0,mode=0;
+    unsigned next=0;
+    bool valid=false,written=false;
+    ComPtr<ID3D11Query> witness;
+    ComPtr<ID3D11BlendState> noWrites;
+    UINT64 changedPixels=0,submittedAt=0,reportedAt=0;
+    ULONGLONG nextWitness=0;
+    bool pending=false;
+
+    void endFrame() {
+        valid=written;
+        written=false;
+    }
+
+    bool resolve(ID3D11Device *dev,ID3D11DeviceContext *ctx,const Pass &pass,ID3D11Buffer *constants,
+                 ID3D11SamplerState *point,ID3D11SamplerState *linear,Texture &fog,ID3D11ShaderResourceView *depth,
+                 UINT w,UINT h,const float (*world)[4],const char *scene,bool movingBanks,
+                 ID3D11PixelShader *witnessShader=nullptr) {
+        if (!pass.shader || pass.scene<0 || pass.depth<0 || pass.previousFog<0 || pass.previousDistance<0 ||
+            !scene || !*scene || written) return false;
+        if (!frames[0].fog.srv) {
+            Frame created[2];
+            for (auto &frame:created) {
+                constexpr auto rgba=DXGI_FORMAT_R16G16B16A16_FLOAT,scalar=DXGI_FORMAT_R32_FLOAT;
+                if (!frame.fog.create(dev,w,h,rgba,rgba,{1,0},true) ||
+                    !frame.distance.create(dev,w,h,scalar,scalar,{1,0},true)) return false;
+            }
+            for (unsigned i=0;i<2;++i) frames[i]=std::move(created[i]);
+        }
+        if (pending && ctx->GetData(witness.Get(),&changedPixels,sizeof changedPixels,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK) {
+            pending=false;
+            reportedAt=submittedAt;
+        }
+        float travel=0,turn=0;
+        for (unsigned i=0;i<3;++i) {
+            const float distance=world[6][i]-eye[i];
+            travel+=distance*distance;
+            const float direction=world[5][i]-view[i][2];
+            turn+=direction*direction;
+        }
+        const bool reuse=valid && map==scene && travel<=40.f*40.f && mode==world[21][0] &&
+            depthScale==world[2][0] && !std::memcmp(projection,world,sizeof projection);
+        float rows[256][4];
+        std::memcpy(rows,world,sizeof rows);
+        std::memcpy(rows[53],view,sizeof view);
+        rows[64][1]=reuse?(movingBanks?.5f:.85f):0.f;
+        ctx->UpdateSubresource(constants,0,nullptr,rows,0,0);
+        auto &target=frames[next];
+        const auto &prior=frames[next^1];
+        ID3D11RenderTargetView *outputs[]={target.fog.rtv.Get(),target.distance.rtv.Get()};
+        ctx->OMSetRenderTargets(2,outputs,nullptr);
+        ID3D11ShaderResourceView *inputs[16]{};
+        inputs[pass.depth]=depth;
+        inputs[pass.scene]=fog.srv.Get();
+        if (reuse) {inputs[pass.previousFog]=prior.fog.srv.Get();inputs[pass.previousDistance]=prior.distance.srv.Get();}
+        ctx->PSSetShaderResources(0,16,inputs);
+        ID3D11SamplerState *historySamplers[]={linear,point};
+        ctx->PSSetSamplers(14,2,historySamplers);
+        const D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
+        ctx->RSSetViewports(1,&viewport);
+        ctx->PSSetShader(pass.shader.Get(),nullptr,0);
+        ctx->Draw(3,0);
+
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        std::fill_n(inputs,16,nullptr);
+        ctx->PSSetShaderResources(0,16,inputs);
+        if (reuse && witnessShader && !pending && (travel>.000004f || turn>1e-8f) && GetTickCount64()>=nextWitness)
+            measure(dev,ctx,witnessShader,fog,target);
+        if (reuse) ctx->CopyResource(fog.texture.Get(),target.fog.texture.Get());
+        ID3D11SamplerState *worldSamplers[]={point,linear};
+        ctx->PSSetSamplers(14,2,worldSamplers);
+        ctx->UpdateSubresource(constants,0,nullptr,world,0,0);
+
+        // The inverse-view basis is orthonormal. Transpose it and transform the eye.
+        for (unsigned j=0;j<3;++j) {
+            view[3][j]=0;
+            for (unsigned i=0;i<3;++i) {
+                view[i][j]=world[3+j][i];
+                view[3][j]-=world[6][i]*view[i][j];
+            }
+        }
+        view[3][3]=1;
+        std::copy_n(world[6],3,eye);
+        std::memcpy(projection,world,sizeof projection);
+        depthScale=world[2][0]; mode=world[21][0]; map=scene;
+        next^=1; written=true;
+        return reuse;
+    }
+
+    void measure(ID3D11Device *dev,ID3D11DeviceContext *ctx,ID3D11PixelShader *shader,Texture &raw,Frame &resolved) {
+        nextWitness=GetTickCount64()+400;
+        if (!witness) {
+            const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
+            const D3D11_BLEND_DESC blend{};
+            if (FAILED(dev->CreateBlendState(&blend,&noWrites)) || FAILED(dev->CreateQuery(&query,&witness))) return;
+        }
+        LARGE_INTEGER tick{},frequency{};
+        if (!QueryPerformanceFrequency(&frequency) || !QueryPerformanceCounter(&tick)) return;
+        constexpr UINT64 ns=1000000000;
+        submittedAt=UINT64(tick.QuadPart/frequency.QuadPart)*ns+UINT64(tick.QuadPart%frequency.QuadPart)*ns/frequency.QuadPart;
+        ID3D11ShaderResourceView *inputs[]={raw.srv.Get(),resolved.fog.srv.Get()};
+        ctx->OMSetRenderTargets(1,resolved.distance.rtv.GetAddressOf(),nullptr);
+        ctx->OMSetBlendState(noWrites.Get(),nullptr,~0u);
+        ctx->PSSetShaderResources(0,2,inputs);
+        ctx->PSSetShader(shader,nullptr,0);
+        ctx->Begin(witness.Get()); ctx->Draw(3,0); ctx->End(witness.Get());
+        pending=true;
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        ctx->OMSetBlendState(nullptr,nullptr,~0u);
+        std::fill_n(inputs,2,nullptr);
+        ctx->PSSetShaderResources(0,2,inputs);
+    }
+};
+
+struct Targets {
+    Texture scene, depth, resolved, raw, blurred, normals, fog,originalSamples,processed,questOriginal,preFogWater;
+    FogHistory fogHistory;
+    UINT w=0,h=0;
+    DXGI_FORMAT colorFormat{},depthFormat{};
+    DXGI_SAMPLE_DESC samples{};
+
+    bool prepare(ID3D11Device *d, const D3D11_TEXTURE2D_DESC &color,
+                 DXGI_FORMAT rtvFormat, const D3D11_TEXTURE2D_DESC &z) {
+        if (color.Width!=z.Width || color.Height!=z.Height ||
+            color.SampleDesc.Count!=z.SampleDesc.Count || color.ArraySize!=1 || z.ArraySize!=1 ||
+            color.MipLevels!=1 || z.MipLevels!=1) return false;
+        if (w==z.Width && h==z.Height && colorFormat==rtvFormat && depthFormat==z.Format &&
+            samples.Count==z.SampleDesc.Count && samples.Quality==z.SampleDesc.Quality) return true;
+        DXGI_FORMAT storage,view;
+        switch(z.Format) {
+        case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
+            storage=DXGI_FORMAT_R24G8_TYPELESS; view=DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
+        case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT:
+            storage=DXGI_FORMAT_R32_TYPELESS; view=DXGI_FORMAT_R32_FLOAT; break;
+        case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM:
+            storage=DXGI_FORMAT_R16_TYPELESS; view=DXGI_FORMAT_R16_UNORM; break;
+        default: return false;
+        }
+        Targets next;
+        const UINT halfW=std::max(1u,z.Width/2),halfH=std::max(1u,z.Height/2);
+        constexpr auto ambient=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if (!next.scene.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},false) ||
+            !next.depth.create(d,z.Width,z.Height,storage,view,z.SampleDesc,false) ||
+            (z.SampleDesc.Count>1 && !next.resolved.create(d,z.Width,z.Height,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true)) ||
+            (z.SampleDesc.Count>1 && (!next.originalSamples.create(d,z.Width,z.Height,rtvFormat,rtvFormat,z.SampleDesc,false) ||
+                                      !next.processed.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},true))) ||
+            !next.raw.create(d,halfW,halfH,ambient,ambient,{1,0},true) ||
+            !next.blurred.create(d,halfW,halfH,ambient,ambient,{1,0},true)) return false;
+        next.w=z.Width; next.h=z.Height; next.colorFormat=rtvFormat; next.depthFormat=z.Format;
+        next.samples=z.SampleDesc;
+        *this=std::move(next);
+        return true;
+    }
+};
+
+struct ActorLighting {
+    ID3D11ShaderResourceView *depth=nullptr,*tiles=nullptr,*cubes=nullptr;
+    Texture *visibility=nullptr;
+    ID3D11ShaderResourceView *receiverNormals=nullptr;
+    ID3D11ShaderResourceView *menuPoint=nullptr;
+    ID3D11ShaderResourceView *celestialSurface[4]{};
+    ID3D11ShaderResourceView *historyMaps[3][3]{};
+    struct FineSource {
+        Texture *visibility=nullptr;
+        ID3D11ShaderResourceView *depth=nullptr,*tiles=nullptr;
+        const float (*rows)[4]=nullptr;
+    } celestialFine[2];
+};
+
+struct CelestialFogLighting {
+    struct Source {
+        float direction[4]{},color[4]{};
+        float gain=0,cap=0,authoredGain=0;
+        float anisotropy[3]{},tint[3]{},tintMix=0;
+        float matrix[4][4]{};
+        ID3D11ShaderResourceView *farMap=nullptr;
+        ID3D11ShaderResourceView *previousFar=nullptr;
+        float previousTransform[4][4]{},previousWeight=0;
+        uint64_t shadowRevision=0;
+        float actorMatrix[4][4]{},actorTexel=0,actorRadius=0;
+        ID3D11ShaderResourceView *actorDepth=nullptr,*actorTiles=nullptr;
+        unsigned actorDraws=0;
+    };
+    Source source[2];
+    unsigned count=0;
+    ID3D11ShaderResourceView *moonFloor=nullptr;
+    float floorMin=0;
+    bool froxels=false;
+};
+
 struct Contact {
     ComPtr<ID3DDeviceContextState> state;
     ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> msDepth,msColor;
+    ComPtr<ID3D11PixelShader> msDepth,msColor,questRestore,questRestoreMS;
+    ComPtr<ID3D11PixelShader> fogHistoryWitness;
+    ComPtr<ID3D11Query> questQuery;
+    UINT64 questSamples=0;
+    bool questPending=false;
     ComPtr<ID3D11SamplerState> point,linear,wrap;
     ComPtr<ID3D11Buffer> constants,lamps;
-    Pass ao,bounce,blur,composite,horizon,appearance,normals,fog,fogAmbient,actorShadow;
-    ComPtr<ID3D11BlendState> writeAlpha,cloudBlend,bankBlend;
+    Pass ao,bounce,blur,composite,horizon,appearance,normals,fog,fogAmbient,actorShadow,actorUniform;
+    ComPtr<ID3D11BlendState> writeAlpha,cloudBlend,bankBlend,lampFogBlend;
     Pass cloudSky,banks,banksAmbient,fogActor,banksActor;
     Pass authoredFog,authoredFogActor,authoredFogQuiet,authoredFogActorQuiet;
+    Pass lampFog,fogTemporal,fogSpatial;
+    Pass moonFloor,moonFloorActor;
+    FogFroxels<Pass,Texture> froxels;
+    WaterFogMarch<Pass> waterMarch;
     ComPtr<ID3D11Query> prelitQuery;
     ComPtr<ID3D11BlendState> prelitProbeBlend;
     UINT64 prelitSamples=0;
     bool prelitPending=false;
-    bool fogRendered=false;
+    ComPtr<ID3D11Query> menuPointQuery;
+    UINT64 menuPointSamples=0;
+    bool menuPointPending=false;
+    ComPtr<ID3D11Query> normalQuery[2];
+    UINT64 normalSamples[2]{};
+    bool normalPending[2]{};
+    unsigned normalWitnessFrame=0;
+    ComPtr<ID3D11Query> materialSpecularQuery;
+    UINT64 materialSpecularSamples=0;
+    bool materialSpecularPending=false;
+    unsigned materialSpecularFrame=0;
+    bool fogRendered=false,lampFogRendered=false,dualFogRendered=false,moonFloorRendered=false,dualSurfaceRendered=false;
+    unsigned fogActorDraws[2]{};
+    bool froxelFogRendered=false,froxelFogReused=false,froxelFogReprojected=false;
+    bool waterFogRequested=false,waterFogScene=false;
+    bool fogHistoryReused=false;
     unsigned method=0;
     Targets targets;
 
@@ -216,6 +418,14 @@ struct Contact {
             !banksActor.create(d,bytes_FogCloudsActor) || !authoredFog.create(d,bytes_ForeverFog) ||
             !authoredFogActor.create(d,bytes_ForeverFogActor) || !authoredFogQuiet.create(d,bytes_ForeverFogNoNoise) ||
             !authoredFogActorQuiet.create(d,bytes_ForeverFogActorNoNoise)) return false;
+        rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED|D3D11_COLOR_WRITE_ENABLE_GREEN|D3D11_COLOR_WRITE_ENABLE_BLUE;
+        rt.DestBlend=rt.DestBlendAlpha=D3D11_BLEND_ONE;
+        if (FAILED(d->CreateBlendState(&blend,&lampFogBlend)) || !lampFog.create(d,bytes_LocalLampFog)) return false;
+        if (!moonFloor.create(d,bytes_MoonFloorFog)) moonFloor.shader.Reset();
+        if (!moonFloorActor.create(d,bytes_MoonFloorFogActor)) moonFloorActor.shader.Reset();
+        if (!fogTemporal.create(d,bytes_ResolveFogHistory)) fogTemporal.shader.Reset();
+        if (!fogSpatial.create(d,bytes_FilterFogEdges)) fogSpatial.shader.Reset();
+        d->CreatePixelShader(bytes_WitnessFogHistory,sizeof bytes_WitnessFogHistory,nullptr,&fogHistoryWitness);
         const auto level=d->GetFeatureLevel();
         D3D11_BUFFER_DESC cb{};
         cb.ByteWidth=256*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
@@ -237,7 +447,8 @@ struct Contact {
                SUCCEEDED(d->CreateBuffer(&cb,nullptr,&constants)) && SUCCEEDED(d->CreateBuffer(&lightCB,nullptr,&lamps)) &&
                selectAO(d,ao,quality) && bounce.create(d,bytes_AO) &&
                blur.create(d,bytes_AOBlurNoWater) && composite.create(d,bytes_Composite) &&
-               horizon.create(d,bytes_HorizonComposite) && actorShadow.create(d,bytes_ActorShadow) && appearance.create(d,bytes_RegionalAppearance) &&
+               horizon.create(d,bytes_HorizonComposite) && actorShadow.create(d,bytes_ActorShadow) &&
+               actorUniform.create(d,bytes_ActorShadowUniform) && appearance.create(d,bytes_RegionalAppearance) &&
                normals.create(d,bytes_WorldNormalsNoDistance) && fog.create(d,bytes_WorldFog) && fogAmbient.create(d,bytes_WorldFogAmbient);
     }
 
@@ -248,8 +459,19 @@ struct Contact {
                 const ComPtr<ID3D11ShaderResourceView> *probes=nullptr,ID3D11ShaderResourceView *field=nullptr,
                 const LampConstants *lampValues=nullptr,ID3D11ShaderResourceView *pointCubes=nullptr,
                 ID3D11SamplerState *pointCompare=nullptr,const CloudLayer *clouds=nullptr,ID3D11ShaderResourceView *fogNoise=nullptr,
-                const ActorLighting *actors=nullptr,ID3D11ShaderResourceView *prelit=nullptr) {
-        fogRendered=false;
+                const ActorLighting *actors=nullptr,ID3D11ShaderResourceView *prelit=nullptr,ID3D11ShaderResourceView *rigid=nullptr,
+                const CelestialFogLighting *celestialFog=nullptr,const char *fogHistoryMap=nullptr,bool witnessFogHistory=false) {
+        fogRendered=lampFogRendered=dualFogRendered=moonFloorRendered=dualSurfaceRendered=false;
+        std::fill_n(fogActorDraws,2,0u);
+        froxelFogRendered=froxelFogReused=froxelFogReprojected=false;
+        const bool retainWater=waterFogRequested;
+        waterFogRequested=waterFogScene=false;
+        waterMarch.clear();
+        const bool previousFroxels=froxels.valid;
+        froxels.valid=false;
+        fogHistoryReused=false;
+        if (questPending && ctx->GetData(questQuery.Get(),&questSamples,sizeof questSamples,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
+            questPending=false;
         if (prelitPending && ctx->GetData(prelitQuery.Get(),&prelitSamples,sizeof prelitSamples,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
             prelitPending=false;
         ComPtr<ID3D11Resource> color,depth;
@@ -277,6 +499,31 @@ struct Contact {
             else ctx->CopyResource(targets.scene.texture.Get(),ct.Get());
         };
         snapshot(true);
+        if (world && field && (retainWater || (msaa && celestialFog && celestialFog->froxels))) {
+            if (msaa) waterFogScene=true; // originalSamples holds the native opaque scene.
+            else if (retainWater) {
+                auto &copy=targets.preFogWater;
+                if (copy.srv || copy.create(dev,cd.Width,cd.Height,view.Format,view.Format,{1,0},false)) {
+                    ctx->CopyResource(copy.texture.Get(),ct.Get());
+                    waterFogScene=true;
+                }
+            }
+        }
+        ID3D11ShaderResourceView *questSource=nullptr;
+        if (prelit && world && world[195][3]>.5f) {
+            if (!questRestore) dev->CreatePixelShader(bytes_QuestMarkerRestore,sizeof bytes_QuestMarkerRestore,nullptr,&questRestore);
+            if (msaa) {
+                if (!questRestoreMS) dev->CreatePixelShader(bytes_QuestMarkerRestoreMS,sizeof bytes_QuestMarkerRestoreMS,nullptr,&questRestoreMS);
+                if (questRestoreMS) questSource=targets.originalSamples.srv.Get();
+            } else if (questRestore) {
+                auto &copy=targets.questOriginal;
+                if (!copy.srv) copy.create(dev,cd.Width,cd.Height,view.Format,view.Format,{1,0},false);
+                if (copy.srv) {
+                    ctx->CopyResource(copy.texture.Get(),ct.Get());
+                    questSource=copy.srv.Get();
+                }
+            }
+        }
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetShader(vs.Get(),nullptr,0);
         auto *z=targets.depth.srv.Get();
@@ -309,10 +556,12 @@ struct Contact {
         }
         composite.draw(ctx,output,w,h,targets.scene.srv.Get(),z,targets.blurred.srv.Get());
         const bool night=world && (world[19][0]>0 || world[19][1]>0 || world[19][2]>0);
-        if (world && (world[34][3]>0 || nearMap || probes || field || lampValues || clouds || night)) {
+        const bool specular=world && actors && actors->receiverNormals && (world[199][3]>0 || world[200][3]>0 || world[204][0]>0);
+        const bool dualSurface=world && actors && world[205][0]>0;
+        if (world && (world[34][3]>0 || nearMap || probes || field || lampValues || clouds || night || specular || dualSurface)) {
             snapshot();
             ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
-            const bool needNormals=nearMap || probes || lampValues || clouds || night;
+            const bool needNormals=nearMap || probes || lampValues || clouds || night || specular || dualSurface;
             if (needNormals && !targets.normals.texture) {
                 Texture texture;
                 if (texture.create(dev,hw,hh,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},true))
@@ -325,10 +574,35 @@ struct Contact {
             std::fill_n(worldSamplers,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,point.Get());
             worldSamplers[15]=linear.Get();
             ctx->PSSetSamplers(0,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,worldSamplers);
+            const auto &actorFilter=world[115][3]==1?actorUniform:actorShadow;
             if (actors && actors->visibility) {
-                actorShadow.draw(ctx,actors->visibility->rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,maps);
+                actorFilter.draw(ctx,actors->visibility->rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,maps);
                 ctx->OMSetRenderTargets(0,nullptr,nullptr);
                 ctx->PSSetShaderResources(19,1,actors->visibility->srv.GetAddressOf());
+            }
+            if (dualSurface) {
+                ID3D11ShaderResourceView *visibility[2]{};
+                bool changed=false;
+                for (unsigned body=0;body<2;++body) {
+                    const auto &source=actors->celestialFine[body];
+                    if (!source.visibility) continue;
+                    if (source.rows) {
+                        float rows[256][4]; std::memcpy(rows,world,sizeof rows);
+                        std::copy_n(world[206+body],3,rows[16]); std::memcpy(rows[68],source.rows,5*sizeof(rows[0]));
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,rows,0,0);
+                        ID3D11ShaderResourceView *fine[]={nullptr,nullptr,targets.normals.srv.Get(),source.depth,source.tiles};
+                        actorFilter.draw(ctx,source.visibility->rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,fine);
+                        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+                        changed=true;
+                    }
+                    visibility[body]=source.visibility->srv.Get();
+                }
+                if (changed) ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
+                ctx->PSSetShaderResources(36,2,visibility);
+            }
+            if (lampValues) {
+                ctx->UpdateSubresource(lamps.Get(),0,nullptr,lampValues,0,0);
+                ctx->PSSetConstantBuffers(1,1,lamps.GetAddressOf());
             }
             if (field) {
                 if (!targets.fog.texture) {
@@ -338,31 +612,163 @@ struct Contact {
                 }
                 if (targets.fog.rtv) {
                     if (clouds) ctx->PSSetSamplers(10,1,wrap.GetAddressOf());
-                    const bool authored=world[21][0]>=2, actorFog=farMap && actors && actors->depth;
-                    if (authored) {
-                        const bool actorShadow=actorFog && (world[125][0]>0 || world[125][1]>0 || world[125][2]>0);
-                        if (fogNoise) ctx->PSSetSamplers(14,1,wrap.GetAddressOf());
-                        const auto &pass=fogNoise?(actorShadow?authoredFogActor:authoredFog):(actorShadow?authoredFogActorQuiet:authoredFogQuiet);
-                        pass.draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,maps,nullptr,field,nullptr,fogNoise);
-                        if (fogNoise) ctx->PSSetSamplers(14,1,point.GetAddressOf());
-                    } else {
-                        (farMap?(actorFog?fogActor:fog):fogAmbient).draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,maps,nullptr,field,
-                                                    clouds?clouds->atlas.Get():nullptr);
+                    const bool authored=world[21][0]>=2;
+                    const bool separateSources=celestialFog && celestialFog->count;
+                    const unsigned count=separateSources?celestialFog->count:1;
+                    float fogRows[256][4];
+                    const auto prepareSource=[&](unsigned i,ID3D11ShaderResourceView *(&fogMaps)[5]) {
+                        std::memcpy(fogRows,world,sizeof fogRows);
+                        const auto *history=separateSources?&celestialFog->source[i]:nullptr;
+                        ID3D11ShaderResourceView *previous=history && history->farMap && history->previousWeight>0?history->previousFar:nullptr;
+                        fogRows[244][0]=previous?history->previousWeight:0;
+                        if (previous) std::memcpy(fogRows[240],history->previousTransform,sizeof history->previousTransform);
+                        ctx->PSSetShaderResources(47,1,&previous);
+                        const float actorBounds[]={-1,-1,1,1};
+                        std::copy_n(actorBounds,4,fogRows[66]);
+                        if (!separateSources) {
+                            fogMaps[1]=farMap;fogMaps[3]=farMap?maps[3]:nullptr;fogMaps[4]=farMap?maps[4]:nullptr;
+                            return;
+                        }
+                        const auto &source=celestialFog->source[i];
+                        fogMaps[1]=source.farMap;
+                        fogMaps[3]=source.farMap?source.actorDepth:nullptr;
+                        fogMaps[4]=source.farMap?source.actorTiles:nullptr;
+                        std::copy_n(source.direction,4,fogRows[16]);std::copy_n(source.color,4,fogRows[17]);
+                        fogRows[21][1]=source.gain;fogRows[21][2]=source.cap;
+                        fogRows[27][0]=i?0.f:1.f;
+                        // A zero projection exits fogShadowProjected as visible before using the SRV.
+                        if (source.farMap) std::memcpy(fogRows[11],source.matrix,sizeof source.matrix);
+                        else std::memset(fogRows[11],0,sizeof source.matrix);
+                        fogRows[72][0]=fogMaps[3]?1.f:0.f;
+                        if (fogMaps[3]) {
+                            std::memcpy(fogRows[68],source.actorMatrix,sizeof source.actorMatrix);
+                            fogRows[72][1]=source.actorTexel;fogRows[72][2]=source.actorRadius;
+                        }
+                        if (!authored) return;
+                        std::copy_n(source.anisotropy,3,fogRows[122]);
+                        if (!source.farMap) std::fill_n(fogRows[125],3,0.f);
+                        fogRows[127][3]=source.authoredGain;
+                        const auto luma=[](const float *rgb){return .2126f*rgb[0]+.7152f*rgb[1]+.0722f*rgb[2];};
+                        for (unsigned layer=0;layer<3 && source.tintMix>0;++layer) {
+                            auto *rgb=fogRows[128+layer];
+                            const float scale=luma(rgb)/std::max(luma(source.tint),.001f);
+                            for (unsigned c=0;c<3;++c) rgb[c]+=(source.tint[c]*scale-rgb[c])*source.tintMix;
+                        }
+                    };
+                    const float froxelRange=world[117][3];
+                    const bool useFroxels=authored && separateSources && celestialFog->froxels && froxels.prepare(dev,w,h,froxelRange);
+                    using Filter=WaterFogMarch<Pass>::Filter;
+                    const auto rememberMarch=[&](const Pass &pass,const float (*usedRows)[4],Filter filter=Filter::None) {
+                        if (retainWater && waterFogScene && !useFroxels) waterMarch.remember(ctx,pass,usedRows,filter);
+                    };
+                    ID3D11ShaderResourceView *fogMaps[5]{};
+                    uint64_t froxelKey=14695981039346656037ull;
+                    bool shadowFading=false;
+                    if (useFroxels) for (unsigned i=0;i<count;++i) {
+                        const auto &source=celestialFog->source[i];
+                        shadowFading|=source.farMap && source.previousFar && source.previousWeight>0;
                     }
+                    bool cacheFroxels=useFroxels && !fogNoise && !clouds && !shadowFading;
+                    if (cacheFroxels) for (unsigned i=0;i<count;++i) {
+                        prepareSource(i,fogMaps);
+                        const auto &source=celestialFog->source[i];
+                        cacheFroxels&=!fogMaps[3] && (!source.farMap || source.shadowRevision!=0);
+                        froxels.hashSource(froxelKey,fogRows,source.farMap,source.shadowRevision);
+                    }
+                    const bool consecutive=useFroxels && previousFroxels && !froxels.shadowFading && froxels.compatible(field,fogHistoryMap);
+                    froxels.shadowFading=shadowFading;
+                    const bool same=consecutive && cacheFroxels && froxels.previousKey==froxelKey;
+                    froxelFogReused=same && !froxels.blended;
+                    froxelFogReprojected=consecutive && !same && !shadowFading && froxels.tracksCamera(world);
+                    for (unsigned i=0;!froxelFogReused && i<count;++i) {
+                        prepareSource(i,fogMaps);
+                        const auto *source=separateSources?&celestialFog->source[i]:nullptr;
+                        const bool actorFog=fogMaps[3]!=nullptr;
+                        const bool authoredActor=actorFog && (fogRows[125][0]>0 || fogRows[125][1]>0 || fogRows[125][2]>0);
+                        const bool directional=source?source->gain>0:farMap!=nullptr;
+                        if (source && (authored?authoredActor && source->authoredGain>0:actorFog && directional))
+                            fogActorDraws[source->direction[3]>.5f]=source->actorDraws;
+                        const auto &floorPass=actorFog?moonFloorActor:moonFloor;
+                        const bool useFloor=!authored && source && source->direction[3]>.5f && source->gain>0 && source->farMap &&
+                            celestialFog->moonFloor && floorPass.shader;
+                        if (useFloor) {
+                            std::fill_n(fogRows[72]+1,3,1.f);
+                            fogRows[65][0]=std::min(fogRows[65][0],celestialFog->floorMin-.25f);
+                        }
+                        if (useFroxels) {
+                            froxels.grid(fogRows,froxelRange);
+                            if (fogNoise) ctx->PSSetSamplers(14,1,wrap.GetAddressOf());
+                            froxels.inject(ctx,constants.Get(),fogRows,i,authoredActor,lampFogBlend.Get(),fogMaps,field,
+                                           clouds?clouds->atlas.Get():nullptr,fogNoise);
+                            if (fogNoise) ctx->PSSetSamplers(14,1,point.GetAddressOf());
+                            continue;
+                        }
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
+                        if (i) ctx->OMSetBlendState(lampFogBlend.Get(),nullptr,~0u);
+                        if (authored) {
+                            if (fogNoise) ctx->PSSetSamplers(14,1,wrap.GetAddressOf());
+                            const auto &pass=fogNoise?(authoredActor?authoredFogActor:authoredFog):(authoredActor?authoredFogActorQuiet:authoredFogQuiet);
+                            pass.draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,fogMaps,nullptr,field,nullptr,fogNoise);
+                            rememberMarch(pass,fogRows);
+                            if (fogNoise) ctx->PSSetSamplers(14,1,point.GetAddressOf());
+                        } else {
+                            const auto &pass=useFloor?floorPass:directional?(actorFog?fogActor:fog):fogAmbient;
+                            pass.draw(ctx,targets.fog.rtv.Get(),hw,hh,useFloor?celestialFog->moonFloor:nullptr,z,nullptr,nullptr,
+                                      fogMaps,nullptr,field,clouds?clouds->atlas.Get():nullptr);
+                            rememberMarch(pass,fogRows);
+                            moonFloorRendered|=useFloor;
+                        }
+                    }
+                    if (useFroxels) {
+                        prepareSource(0,fogMaps);froxels.grid(fogRows,froxelRange);
+                        froxels.finish(ctx,constants.Get(),fogRows,froxelFogReused,froxelFogReprojected,
+                            targets.fog.rtv.Get(),hw,hh,z,linear.Get(),point.Get());
+                        froxels.record(fogRows,field,fogHistoryMap,cacheFroxels?froxelKey:0,froxelFogReprojected);
+                        froxelFogRendered=true;
+                    }
+                    if (count>1) {ctx->OMSetBlendState(nullptr,nullptr,~0u);dualFogRendered=true;}
                     if (!authored && fogNoise) {
-                        float bankRows[256][4];
-                        std::memcpy(bankRows,world,sizeof bankRows);
-                        NorthlightFogClouds::colour(world[26],world[25][3]>0,world[31][3],bankRows[26]);
-                        bankRows[25][3]=1;
-                        ctx->UpdateSubresource(constants.Get(),0,nullptr,bankRows,0,0);
+                        prepareSource(0,fogMaps);
+                        const bool directional=fogRows[21][1]>0 && (separateSources || farMap);
+                        const bool actorFog=fogMaps[3]!=nullptr;
+                        NorthlightFogClouds::colour(world[26],world[25][3]>0,world[31][3],fogRows[26]);
+                        fogRows[25][3]=1;
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
                         ctx->PSSetSamplers(14,1,wrap.GetAddressOf());
                         ctx->OMSetBlendState(bankBlend.Get(),nullptr,~0u);
-                        (farMap && world[21][1]>0?(actors && actors->depth?banksActor:banks):banksAmbient).draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,
-                            maps,nullptr,field,clouds?clouds->atlas.Get():nullptr,fogNoise);
+                        const auto &pass=directional?(actorFog?banksActor:banks):banksAmbient;
+                        pass.draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,
+                            fogMaps,nullptr,field,clouds?clouds->atlas.Get():nullptr,fogNoise);
+                        rememberMarch(pass,fogRows);
                         ctx->OMSetBlendState(nullptr,nullptr,~0u); ctx->PSSetSamplers(14,1,point.GetAddressOf());
+                    }
+                    ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
+                    if (clouds) ctx->PSSetSamplers(10,1,point.GetAddressOf());
+                    if (!froxelFogRendered)
+                        fogHistoryReused=targets.fogHistory.resolve(dev,ctx,fogTemporal,constants.Get(),
+                            point.Get(),linear.Get(),targets.fog,z,hw,hh,world,fogHistoryMap,!authored && fogNoise,
+                            witnessFogHistory?fogHistoryWitness.Get():nullptr);
+                    if (fogHistoryMap && fogSpatial.shader) {
+                        // The AO composite consumed its half-resolution scratch before the world pass.
+                        std::memcpy(fogRows,world,sizeof fogRows);
+                        fogRows[34][0]=2; fogRows[34][1]=0;
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
+                        fogSpatial.draw(ctx,targets.blurred.rtv.Get(),hw,hh,targets.fog.srv.Get(),z,nullptr);
+                        rememberMarch(fogSpatial,fogRows,Filter::Horizontal);
+                        fogRows[34][0]=0; fogRows[34][1]=2;
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
+                        fogSpatial.draw(ctx,targets.fog.rtv.Get(),hw,hh,targets.blurred.srv.Get(),z,nullptr);
+                        rememberMarch(fogSpatial,fogRows,Filter::Vertical);
                         ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
                     }
-                    if (clouds) ctx->PSSetSamplers(10,1,point.GetAddressOf());
+                    if (lampValues && world[58][2]>0 && std::any_of(std::begin(lampValues->fogExtinction),
+                        std::end(lampValues->fogExtinction),[](float sigma){return sigma>0;})) {
+                        ctx->OMSetBlendState(lampFogBlend.Get(),nullptr,~0u);
+                        lampFog.draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr);
+                        rememberMarch(lampFog,world);
+                        ctx->OMSetBlendState(nullptr,nullptr,~0u);
+                        lampFogRendered=true;
+                    }
                     ctx->OMSetRenderTargets(0,nullptr,nullptr);
                     ctx->PSSetShaderResources(16,1,targets.fog.srv.GetAddressOf());
                 }
@@ -370,14 +776,43 @@ struct Contact {
             if (lampValues) {
                 ctx->PSSetShaderResources(17,1,&pointCubes);
                 if (actors) ctx->PSSetShaderResources(18,1,&actors->cubes);
-                ctx->PSSetSamplers(11,1,&pointCompare);
-                ctx->UpdateSubresource(lamps.Get(),0,nullptr,lampValues,0,0);
-                ctx->PSSetConstantBuffers(1,1,lamps.GetAddressOf());
+                ctx->PSSetSamplers(11,1,point.GetAddressOf());
             }
             if (clouds) ctx->PSSetSamplers(12,1,wrap.GetAddressOf());
             if ((!needNormals || targets.normals.srv) && (!field || targets.fog.srv)) {
                 if (prelit) ctx->PSSetShaderResources(msaa?21:20,1,&prelit);
+                if (rigid) ctx->PSSetShaderResources(msaa?23:22,1,&rigid);
+                if (actors && actors->receiverNormals) ctx->PSSetShaderResources(msaa?27:26,1,&actors->receiverNormals);
+                if (dualSurface) ctx->PSSetShaderResources(32,4,actors->celestialSurface);
+                if (actors) for (unsigned source=0;source<(dualSurface?3u:1u);++source)
+                    ctx->PSSetShaderResources(38+source*3,3,actors->historyMaps[source]);
+                if (actors && actors->menuPoint) ctx->PSSetShaderResources(msaa?29:28,1,&actors->menuPoint);
+                if (msaa && world[198][1]>0) ctx->PSSetShaderResources(30,1,targets.depth.srv.GetAddressOf());
                 horizon.draw(ctx,output,w,h,targets.scene.srv.Get(),z,nullptr,nullptr,maps,probes,nullptr,clouds?clouds->atlas.Get():nullptr);
+                dualSurfaceRendered=dualSurface;
+                if (actors && actors->menuPoint && !menuPointSamples) {
+                    if (menuPointPending && ctx->GetData(menuPointQuery.Get(),&menuPointSamples,sizeof menuPointSamples,
+                                                         D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK) menuPointPending=false;
+                    if (!menuPointPending && !menuPointSamples) {
+                        if (!prelitProbeBlend) {
+                            const D3D11_BLEND_DESC blend{};
+                            dev->CreateBlendState(&blend,&prelitProbeBlend);
+                        }
+                        if (!menuPointQuery) {
+                            const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
+                            dev->CreateQuery(&query,&menuPointQuery);
+                        }
+                        if (menuPointQuery && prelitProbeBlend) {
+                            float witness[256][4]; std::memcpy(witness,world,sizeof witness); witness[197][3]=1;
+                            ctx->UpdateSubresource(constants.Get(),0,nullptr,witness,0,0);
+                            ctx->OMSetBlendState(prelitProbeBlend.Get(),nullptr,~0u);
+                            ctx->Begin(menuPointQuery.Get()); ctx->Draw(3,0); ctx->End(menuPointQuery.Get());
+                            menuPointPending=true;
+                            ctx->OMSetBlendState(nullptr,nullptr,~0u);
+                            ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
+                        }
+                    }
+                }
                 if (prelit && !prelitPending && !prelitSamples) {
                     if (!prelitQuery) {
                         const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
@@ -385,10 +820,51 @@ struct Contact {
                         if (SUCCEEDED(dev->CreateBlendState(&blend,&prelitProbeBlend))) dev->CreateQuery(&query,&prelitQuery);
                     }
                     if (prelitQuery) {
-                        float witness[256][4];std::memcpy(witness,world,sizeof witness);witness[255][1]=1;
+                        float witness[256][4];std::memcpy(witness,world,sizeof witness);witness[195][1]=1;
                         ctx->UpdateSubresource(constants.Get(),0,nullptr,witness,0,0);
                         ctx->OMSetBlendState(prelitProbeBlend.Get(),nullptr,~0u);
                         ctx->Begin(prelitQuery.Get());ctx->Draw(3,0);ctx->End(prelitQuery.Get());prelitPending=true;
+                        ctx->OMSetBlendState(nullptr,nullptr,~0u);
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
+                    }
+                }
+                if (actors && actors->receiverNormals) {
+                    for (unsigned kind=0;kind<2;++kind) if (normalPending[kind] &&
+                        ctx->GetData(normalQuery[kind].Get(),normalSamples+kind,sizeof(normalSamples[0]),D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
+                        normalPending[kind]=false;
+                    if (!(normalWitnessFrame++%60) && (!normalSamples[0] || !normalSamples[1])) {
+                        if (!prelitProbeBlend) {
+                            const D3D11_BLEND_DESC blend{};
+                            dev->CreateBlendState(&blend,&prelitProbeBlend);
+                        }
+                        float witness[256][4];std::memcpy(witness,world,sizeof witness);
+                        for (unsigned kind=0;kind<2 && prelitProbeBlend;++kind) {
+                            if (normalSamples[kind] || normalPending[kind]) continue;
+                            if (!normalQuery[kind]) {
+                                const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
+                                if (FAILED(dev->CreateQuery(&query,&normalQuery[kind]))) continue;
+                            }
+                            witness[196][1]=float(kind+1);
+                            ctx->UpdateSubresource(constants.Get(),0,nullptr,witness,0,0);
+                            ctx->OMSetBlendState(prelitProbeBlend.Get(),nullptr,~0u);
+                            ctx->Begin(normalQuery[kind].Get());ctx->Draw(3,0);ctx->End(normalQuery[kind].Get());normalPending[kind]=true;
+                        }
+                        ctx->OMSetBlendState(nullptr,nullptr,~0u);
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
+                    }
+                }
+                if (materialSpecularPending && ctx->GetData(materialSpecularQuery.Get(),&materialSpecularSamples,sizeof materialSpecularSamples,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
+                    materialSpecularPending=false;
+                if (specular && prelitProbeBlend && !materialSpecularSamples && !materialSpecularPending && !(materialSpecularFrame++%60)) {
+                    if (!materialSpecularQuery) {
+                        const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
+                        dev->CreateQuery(&query,&materialSpecularQuery);
+                    }
+                    if (materialSpecularQuery) {
+                        float witness[256][4];std::memcpy(witness,world,sizeof witness);witness[204][2]=1;
+                        ctx->UpdateSubresource(constants.Get(),0,nullptr,witness,0,0);
+                        ctx->OMSetBlendState(prelitProbeBlend.Get(),nullptr,~0u);
+                        ctx->Begin(materialSpecularQuery.Get());ctx->Draw(3,0);ctx->End(materialSpecularQuery.Get());materialSpecularPending=true;
                         ctx->OMSetBlendState(nullptr,nullptr,~0u);
                         ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
                     }
@@ -416,6 +892,21 @@ struct Contact {
             ctx->RSSetViewports(1,&viewport); ctx->OMSetRenderTargets(1,&rtv,nullptr);
             ID3D11ShaderResourceView *src[]={targets.originalSamples.srv.Get(),targets.processed.srv.Get()};
             ctx->PSSetShaderResources(1,2,src); ctx->PSSetShader(msColor.Get(),nullptr,0); ctx->Draw(3,0);
+        }
+        if (questSource) {
+            D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
+            ctx->RSSetViewports(1,&viewport);ctx->OMSetRenderTargets(1,&rtv,nullptr);
+            ID3D11ShaderResourceView *views[]={questSource,prelit};
+            ctx->PSSetShaderResources(24,2,views);
+            ctx->PSSetShader(msaa?questRestoreMS.Get():questRestore.Get(),nullptr,0);
+            if (!questQuery) {
+                const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
+                dev->CreateQuery(&query,&questQuery);
+            }
+            const bool measure=questQuery && !questPending && !questSamples;
+            if (measure) ctx->Begin(questQuery.Get());
+            ctx->Draw(3,0);
+            if (measure) {ctx->End(questQuery.Get());questPending=true;}
         }
         ctx->ClearState();
         ctx->SwapDeviceContextState(saved.Get(),nullptr);

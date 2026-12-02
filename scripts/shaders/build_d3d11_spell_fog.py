@@ -73,7 +73,7 @@ def build(client, translator, fxc, output):
             raise ValueError('Missing native SpellFog vertex or pixel programs')
         built = Path(tmp) / output.name
         with built.open('wb') as stream:
-            stream.write(b'NLSPELL2' + struct.pack('<II', len(vertices), len(pixels)))
+            stream.write(b'NLSPELL3' + struct.pack('<II', len(vertices), len(pixels)))
             for key in sorted(vertices):
                 stream.write(struct.pack('<Q', key))
             for key, code in sorted(pixels.items()):

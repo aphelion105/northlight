@@ -21,6 +21,36 @@ def instruction_hash(blob):
     raise ValueError('Missing shader instructions')
 
 
+def grass_variants(assets):
+    from extract_signatures import variants, fnv1a64
+    header = (Path(__file__).resolve().parents[1] / 'src/shadows/detail_doodad_shadow.h').read_text()
+    for stage, folder, function in [('vs', 'vertex', 'shader'), ('ps', 'pixel', 'pixelShader')]:
+        # Share the D3D9 coverage contract. Unknown permutations may route UVs or fade differently.
+        body = header.split(f'inline bool {function}(', 1)[1].split('};', 1)[0]
+        known = {int(word, 16) for word in re.findall(r'0x([0-9a-f]+)ULL', body)}
+        seen = set()
+        for version in (2, 3):
+            archive = assets.read(f'shaders/{folder}/{stage}_{version}_0/DetailDoodad.bls')
+            for index, _, data in variants(archive):
+                digest = fnv1a64(data)
+                if digest in known and digest not in seen:
+                    seen.add(digest)
+                    yield stage, f'DetailDoodad:{index}', data
+
+
+def font_variants(assets):
+    from extract_signatures import variants, fnv1a64
+    header = (Path(__file__).resolve().parents[1] / 'src/gamedata/signatures.h').read_text()
+    for stage, folder in [('vs', 'vertex'), ('ps', 'pixel')]:
+        array = header.split(f'kUi{stage.upper()}[] = {{', 1)[1].split('};', 1)[0]
+        known = {int(word, 16) for word in re.findall(r'0x([0-9a-f]+)', array)}
+        for version in (2, 3):
+            archive = assets.read(f'shaders/{folder}/{stage}_{version}_0/UI.bls')
+            for index, _, data in variants(archive):
+                if index == 0 and fnv1a64(data) in known:
+                    yield stage, 'UI:0' if stage == 'vs' else 'UI', data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('logs', nargs='+', type=Path)
@@ -49,17 +79,26 @@ def main():
                 if not terrain:
                     raise ValueError('Missing Terrain.bls in the stock archive chain')
                 binary, source = Path(work) / 'terrain.bin', Path(work) / 'terrain.hlsl'
+                for stage, name, data in grass_variants(assets):
+                    binary.write_bytes(data)
+                    subprocess.run([args.translator, binary, source], check=True)
+                    signatures[signature(source, stage)] = (name, 'Grass')
+                for stage, name, data in font_variants(assets):
+                    binary.write_bytes(data)
+                    subprocess.run([args.translator, binary, source], check=True)
+                    signatures[signature(source, stage)] = (name, 'UI')
                 for index, _, data in variants(terrain):
                     binary.write_bytes(data)
                     subprocess.run([args.translator, binary, source], check=True)
                     signatures[signature(source, 'vs')] = (f'Terrain:{index}', 'Terrain')
                 for version in (2, 3):
-                    name = f'shaders\\vertex\\vs_{version}_0\\patter.bls'
-                    patter = assets.read(name) if name in assets.providers else None
-                    for _, _, data in variants(patter) if patter else ():
-                        binary.write_bytes(data)
-                        subprocess.run([args.translator, binary, source], check=True)
-                        signatures[signature(source, 'vs')] = ('patter', 'RainSplash')
+                    for family, kind in (('patter', 'RainSplash'), ('rain', 'RainStreak'), ('snowpoint', 'SnowPoint')):
+                        name = f'shaders\\vertex\\vs_{version}_0\\{family}.bls'
+                        archive = assets.read(name) if name in assets.providers else None
+                        for _, _, data in variants(archive) if archive else ():
+                            binary.write_bytes(data)
+                            subprocess.run([args.translator, binary, source], check=True)
+                            signatures[signature(source, 'vs')] = (family, kind)
                 for stage, folder, names in [('ps', 'pixel', ('Water', 'WaterNoSpec', 'ProcWater', 'Magma')),
                                              ('vs', 'vertex', ('Magma',))]:
                     for name in names:
@@ -82,6 +121,10 @@ def main():
                     kind = 'Terrain'
                 elif stage == 'vs' and name.lower() == 'patter':
                     kind = 'RainSplash'
+                elif stage == 'vs' and name.lower() == 'rain':
+                    kind = 'RainStreak'
+                elif stage == 'vs' and name.lower() == 'snowpoint':
+                    kind = 'SnowPoint'
                 elif stage == 'vs' and name.startswith('Diffuse_'):
                     kind = 'Actor'
                 elif stage == 'vs' and name.startswith('MapObj'):
@@ -92,6 +135,8 @@ def main():
                     kind = 'Water'
                 elif stage == 'ps' and name == 'UI':
                     kind = 'UI'
+                elif stage == 'ps' and name == 'FFXGlow:0':
+                    kind = 'WorldGlow'
                 elif stage == 'ps' and name.startswith(('psLiquid', 'Particle', 'UI', 'FFXBox4')):
                     kind = 'Boundary'
                 else:

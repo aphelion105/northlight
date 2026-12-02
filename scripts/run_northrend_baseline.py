@@ -170,24 +170,7 @@ def qa_archive(run, root, client, sidecar=None):
     return archive
 
 
-def copies(source, world=SCENE, game='Wow.exe', tiles=None, *, data=None):
-    if game == 'WowClient64.exe':
-        yield Path('WardenWorker32.exe')
-        yield Path('Wow.exe')
-    for name in (game, 'northlight-quality.ini', 'Battle.net.dll', 'DivxDecoder.dll',
-                 'XvidDecoder.dll', 'msvcr80.dll', 'Microsoft.VC80.CRT.manifest',
-                 'world-cache.instances.json', 'forever-atmosphere.bin', 'northlight-emission.bin',
-                 'fogdata.bin', 'shadow-range-profiles.ini', 'celestial-profiles.ini', 'water-core.dll'):
-        if (source / name).is_file():
-            yield Path(name)
-    data = data or source / 'Data'
-    yield from (Path('Data') / p.relative_to(data) for p in data.rglob('*')
-                if p.is_file() and p.suffix.lower() == '.mpq')
-    if world is None:
-        return
-    cache = source / 'world-cache'
-    # Include only meshes referenced by the staged tile records. The runtime
-    # can select new neighboring tiles along the same test route.
+def cached_geometry_files(source, cache, world, tiles):
     models = set()
     for path in sorted((cache / world).glob('*.fg3')):
         if tiles is not None and path.stem not in tiles:
@@ -205,6 +188,29 @@ def copies(source, world=SCENE, game='Wow.exe', tiles=None, *, data=None):
         lighting = path.with_suffix('.fgv')
         if lighting.is_file():
             yield lighting.relative_to(source)
+
+
+def copies(source, world=SCENE, game='Wow.exe', tiles=None, *, data=None, point_transmission=False):
+    if game == 'WowClient64.exe':
+        yield Path('WardenWorker32.exe')
+        yield Path('Wow.exe')
+    for name in (game, 'northlight-quality.ini', 'Battle.net.dll', 'DivxDecoder.dll',
+                 'XvidDecoder.dll', 'msvcr80.dll', 'Microsoft.VC80.CRT.manifest',
+                 'world-cache.instances.json', 'forever-atmosphere.bin', 'northlight-emission.bin',
+                 'fogdata.bin', 'shadow-range-profiles.ini', 'celestial-profiles.ini', 'water-core.dll'):
+        if (source / name).is_file():
+            yield Path(name)
+    data = data or source / 'Data'
+    yield from (Path('Data') / p.relative_to(data) for p in data.rglob('*')
+                if p.is_file() and p.suffix.lower() == '.mpq')
+    if world is None:
+        return
+    cache = source / 'world-cache'
+    # Include only meshes referenced by the staged tile records. The runtime
+    # can select new neighboring tiles along the same test route.
+    yield from cached_geometry_files(source, cache, world, tiles)
+    if point_transmission:
+        yield from cached_geometry_files(source, cache / 'lights/point-transmission', world, tiles)
     for folder in (world, 'lights', 'fog', 'celestial'):
         # Per-light working caches and other maps are generated independently.
         candidates = sorted((cache / folder).glob('*'))

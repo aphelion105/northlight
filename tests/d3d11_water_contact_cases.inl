@@ -1,7 +1,6 @@
 #include "d3d11_water_contacts.h"
 #include "d3d11_water_wakes.h"
 #include "tideglass_x64_inputs.h"
-#include "TideglassDetail.h"
 
 static std::vector<float> contactField(ID3D11Device *d,ID3D11DeviceContext *ctx,const Texture &texture,UINT channels) {
     D3D11_TEXTURE2D_DESC desc{};texture.texture->GetDesc(&desc);
@@ -11,13 +10,18 @@ static std::vector<float> contactField(ID3D11Device *d,ID3D11DeviceContext *ctx,
     D3D11_MAPPED_SUBRESOURCE read{};check(SUCCEEDED(ctx->Map(copy.Get(),0,D3D11_MAP_READ,0,&read)),"Water simulation pixels");
     std::vector<float> result(desc.Width*desc.Height*channels);
     for (UINT y=0;y<desc.Height;++y) {
-        auto *row=reinterpret_cast<const uint16_t*>(static_cast<BYTE*>(read.pData)+y*read.RowPitch);
-        for (UINT x=0;x<desc.Width*channels;++x) result[(y*desc.Width)*channels+x]=DirectX::PackedVector::XMConvertHalfToFloat(row[x]);
+        const auto *row=static_cast<const BYTE*>(read.pData)+y*read.RowPitch;
+        auto *out=result.data()+y*desc.Width*channels;
+        if (desc.Format==DXGI_FORMAT_R32G32B32A32_FLOAT) std::memcpy(out,row,desc.Width*channels*sizeof(float));
+        else for (UINT x=0;x<desc.Width*channels;++x) out[x]=DirectX::PackedVector::XMConvertHalfToFloat(reinterpret_cast<const uint16_t*>(row)[x]);
     }
     ctx->Unmap(copy.Get(),0);return result;
 }
 static void testWaterInteractions(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     constexpr UINT n=129;
+    Config cfg;
+    check(Water::regionalSlimeSpeed(cfg,1497)==.75f*cfg.slimeRippleSpeed &&
+          Water::regionalSlimeSpeed(cfg,392)==cfg.slimeRippleSpeed,"Undercity viscosity slows regional slime waves");
     WaterContacts field;
     WaterSplashes drops;
     check(field.init(dev) && drops.init(dev),"Water interaction shaders");
