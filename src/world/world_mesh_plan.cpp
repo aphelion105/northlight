@@ -329,18 +329,38 @@ struct PreparationCache::Impl {
     uint64_t limit=0;
     struct PageMemo {std::shared_ptr<const PreparationLayout> layout;NorthlightWorldMeshPages::Plan pages;std::shared_ptr<const PreparationCharge> charge;};
     std::shared_ptr<const PageMemo> pageMemo;
-    struct Entry {std::shared_ptr<const PreparedGeometry> data;std::list<std::string>::iterator recent;};
+    struct Entry {
+        std::shared_ptr<const PreparedGeometry> data;
+        std::list<std::string>::iterator recent;
+        bool protectedThisBuild=true;
+    };
     std::map<std::string,Entry> pieces;
     std::list<std::string> recent;
     Stats stats;
     auto erase(std::map<std::string,Entry>::iterator i){recent.erase(i->second.recent);return pieces.erase(i);}
     void evict(){erase(pieces.find(recent.front()));}
-    void clean(){for(auto i=pieces.begin();i!=pieces.end();)if(i->second.data->weakIdentity&&i->second.data->source.expired())i=erase(i);else ++i;}
+    void clean(){
+        for(auto i=pieces.begin();i!=pieces.end();){
+            if(i->second.data->weakIdentity&&i->second.data->source.expired())i=erase(i);
+            else {i->second.protectedThisBuild=false;++i;}
+        }
+    }
+    void protect(Entry& entry){
+        entry.protectedThisBuild=true;
+        recent.splice(recent.end(),recent,entry.recent);
+    }
     void trim(){while(!pieces.empty()&&budget->used.load(std::memory_order_relaxed)>limit)evict();}
     std::shared_ptr<const PreparationCharge> charge(uint64_t bytes){
         if(bytes>limit)return {};
         if(budget->used.load(std::memory_order_relaxed)>limit-bytes)pageMemo.reset();
-        while(!pieces.empty()&&budget->used.load(std::memory_order_relaxed)>limit-bytes)evict();
+        while(!pieces.empty()&&budget->used.load(std::memory_order_relaxed)>limit-bytes){
+            auto oldest=pieces.find(recent.front());
+            // Protected entries form the tail. Unindexing a live owner cannot
+            // free its charge, and would force the next build to prepare it again.
+            if(oldest->second.protectedThisBuild)return {};
+            if(oldest->second.data.use_count()>1)protect(oldest->second);
+            else erase(oldest);
+        }
         if(budget->used.load(std::memory_order_relaxed)>limit-bytes)return {};
         return NorthlightGI::SceneMemoryCharge::acquire(budget,bytes);
     }
@@ -451,7 +471,7 @@ bool buildUploadPlan(const NorthlightGI::WorldScene& scene,WorldMeshUploadPlan& 
         auto sourceKey=[&](const PreparationPiece& source){std::string result=source.identity;result.append(reinterpret_cast<const char*>(&order.cellChunks),sizeof(order.cellChunks));result.push_back(char(order.chunkMajor));return result;};
         // Protect current-region hits before an early boundary miss can evict a
         // common directional piece that appears later in legacy triangle order.
-        for(const auto& source:*sources){auto found=cache.pieces.find(sourceKey(source));if(found!=cache.pieces.end())cache.recent.splice(cache.recent.end(),cache.recent,found->second.recent);}
+        for(const auto& source:*sources){auto found=cache.pieces.find(sourceKey(source));if(found!=cache.pieces.end())cache.protect(found->second);}
         std::vector<PreparedPart> parts;bool allProven=true;
         auto append=[&](uint32_t first,uint32_t count,const PreparationPiece* source)->bool{
             if(!count)return true;

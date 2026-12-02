@@ -250,4 +250,50 @@ static void testSpatialOrder(){
     assert(equalBatches+1>=spatial.batches.size()-1);
     std::printf("PASS spatial batch order: %zu -> %zu batches (terrain %zu unchanged), cell-major, one extra triangle changes one batch\n",old.batches.size(),spatial.batches.size(),spatialTerrain);
 }
-int main(int argc,char**argv){testSharedCutoutPixels();testGrouping();testFailure();testTextureSource();testSharedBatchFlags();testShadowBounds();testSpatialOrder();if(argc>2)testActual(argv[1],argv[2]);std::puts("All world mesh upload plan tests passed");}
+static void testPreparationPressure(){
+    PreparationCache cache;
+    cache.setLimit(8u<<20);
+    std::array<WorldScene,4> scenes;
+    for(size_t count=1;count<scenes.size();++count){
+        scenes[count].materials.resize(1);
+        for(size_t i=0;i<count;++i)triangle(scenes[count],{0,0,0},{1,0,0},{0,1,0},0);
+    }
+    auto build=[&](const std::string& keys){
+        const auto& scene=scenes.at(keys.size());
+        std::vector<PreparationPiece> pieces;
+        for(unsigned i=0;i<keys.size();++i){
+            PreparationPiece piece;piece.identity=keys.substr(i,1);
+            piece.firstTriangle=i;piece.triangleCount=1;piece.materials={0};
+            pieces.push_back(std::move(piece));
+        }
+        std::string error;WorldMeshUploadPlan cached,reference;
+        assert(buildUploadPlan(scene,cached,error,{},nullptr,{},&pieces,&cache));
+        assert(buildUploadPlan(scene,reference,error)&&cached.indices==reference.indices);
+        return cached;
+    };
+    build("a");
+    const uint64_t limit=cache.stats().bytes*2;
+    cache.reset();
+    cache.setLimit(limit);
+    build("abc");
+    assert(cache.stats().entries==2&&cache.stats().bytes<=limit);
+    auto hits=cache.stats().hits;
+    build("cab"); // The first miss must preserve the two resident pieces used later.
+    assert(cache.stats().hits-hits==2&&cache.stats().bytes<=limit);
+
+    cache.reset();
+    {
+        auto published=build("p");
+        assert(published.preparationLayout);
+        build("q");
+        build("r"); // The oldest piece is leased. The next one can release its charge.
+        hits=cache.stats().hits;
+        build("pr");
+        assert(cache.stats().hits-hits==2&&cache.stats().bytes<=limit);
+        cache.setLimit(0);
+        assert(cache.stats().entries==0&&cache.stats().bytes>0);
+    }
+    assert(cache.stats().bytes==0);
+    std::puts("PASS preparation pressure preserves current and leased pieces and releases the final charge");
+}
+int main(int argc,char**argv){testPreparationPressure();testSharedCutoutPixels();testGrouping();testFailure();testTextureSource();testSharedBatchFlags();testShadowBounds();testSpatialOrder();if(argc>2)testActual(argv[1],argv[2]);std::puts("All world mesh upload plan tests passed");}
