@@ -211,6 +211,28 @@ int main(int argc,char** argv){
     }
    }
    std::printf("PASS both incoming branches still refract after the heads join: %u and %u, then dry to zero\n",retained[0],retained[1]);
+   // In a two-drop pickup, sample a fixed stretch behind the meeting point.
+   // It must still be wet even after the continuing head fills its first segment.
+   lens.reset();draining.primed=true;draining.count=2;draining.aspect=float(w)/h;
+   for(unsigned k=0;k<2;++k){
+    auto& p=draining.drops[k];p.x=p.previousX=(k?1241.f:1242.f)/1080.f;
+    p.y=p.previousY=(k?321.f:283.f)/1080.f;p.seed=k?.74f:.18f;
+    const float r=(k?7.f:11.5f)/1080.f;p.water=r*r;p.age=1;p.life=100;
+   }
+   for(int f=0;f<=280;++f){
+    background(striped);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/120.,1,nullptr,0);
+    ok(d->EndScene());
+    if(f!=280)continue;
+    assert(draining.count==1 && draining.merges==1);
+    const auto pixels=read();unsigned contrast=0;
+    for(int y=int(307.f*h/1080);y<=int(312.f*h/1080);++y)
+     for(int x=int(1236.f*h/1080);x<=int(1249.f*h/1080);++x){
+      const size_t at=(size_t(y)*w+x)*4;
+      for(unsigned c=0;c<3;++c)contrast+=std::abs(int(pixels[at+c])-int(clean[at+c]));
+     }
+    assert(contrast>150);
+    std::printf("PASS fixed trail behind a two-drop pickup still refracts after segment rollover: %u\n",contrast);
+   }
    striped->Release();
    lens.reset();
    for(unsigned frame=0;frame<=144;++frame){

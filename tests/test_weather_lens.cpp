@@ -64,7 +64,37 @@ int main(){
             assert(films==2 && contactHead()[2]==0);
         }
     }
-    assert(fork.fadeCount==0);
+    for(unsigned i=0;i<fork.fadeCount;++i){
+        const auto& f=fork.mergeFades[i];
+        assert(f.kind==State::Part::Film && f.y>.4f); // Only downstream deposits remain.
+    }
+    // A round bead entering an established channel must not restart that
+    // channel. Follow its first length rollover and locate the old stroke.
+    for(bool reverse:{false,true}){
+        State pair;pair.primed=true;pair.count=2;
+        auto& runner=pair.drops[reverse?1:0];runner=drop(.5f,.4f);
+        runner.seed=.18f;runner.vy=.12f;runner.runLength=.072f;runner.wetRadius=.008f;runner.filmWater=.000035f;
+        pair.drops[reverse?0:1]=drop(.501f,.415f);pair.drops[reverse?0:1].water=.007f*.007f;
+        const double total=mass(pair);pair.merge();
+        const auto& outlet=pair.drops[0];
+        assert(pair.count==1 && outlet.y==.4f && outlet.runLength==.072f && outlet.vy==.12f);
+        assert(std::abs(mass(pair)-total)<1e-10);
+        bool crossedLimit=false;
+        for(unsigned frame=0;frame<170 && !crossedLimit;++frame){
+            const auto prior=outlet;
+            pair.advance(double(frame)/120,0,false,0,1);
+            if(outlet.runLength>=prior.runLength)continue;
+            for(unsigned k=0;k<pair.fadeCount;++k){
+                const auto& f=pair.mergeFades[k];
+                if(f.kind==State::Part::Film && f.tail==prior.runLength){
+                    assert(f.x==prior.visualX && f.y==prior.visualY && f.vx==prior.vx && f.vy==prior.vy);
+                    crossedLimit=true;
+                }
+            }
+            assert(crossedLimit);
+        }
+        assert(crossedLimit);
+    }
     // Saturation defers the contact, preserving both inputs until a complete
     // set of optical parts can be reserved. Retrying transfers mass only once.
     State busy;busy.count=2;busy.drops[0]=drop(.4f,.4f);busy.drops[1]=drop(.41f,.4f);
