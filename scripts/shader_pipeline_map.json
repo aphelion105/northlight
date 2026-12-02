@@ -677,7 +677,7 @@
       "code": {"src/proxy/renderer.cpp": ["const bool cameraExposed=", "surface->sandLens(weatherTarget", "surface->lens(weatherTarget"], "src/water/surface_renderer.h": ["CreatePixelShader(kWeatherLensParticleShader", "CreatePixelShader(kFrostVignetteShader", "CreatePixelShader(kSandLensShader"]},
       "source": "surface_effects.hlsl",
       "entries": {"WeatherLensParticle": "Dynamic rain drops, rivulets, flakes or sand particles", "FrostVignette": "Admitted snow frost coating", "SandLens": "Admitted sand coating"},
-      "bindings": {"LensScene": "weather-lens-scene", "SnowMaterial": "weather-art", "FrostMaterial": "weather-art", "WeatherNoise": "weather-art"},
+      "bindings": {"LensScene": "weather-lens-scene", "FrostMaterial": "weather-art", "WeatherNoise": "weather-art"},
       "reads": ["weather-state", "composite-color"],
       "writes": {"late-weather-color": "Optional post-effect optics"},
       "fallback": "Exposure, strength, visible particles and available scene storage gate each branch. Failed optional optics leave the underlying frame.",

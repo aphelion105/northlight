@@ -2,6 +2,7 @@
 #define NORTHLIGHT_SURFACE_HELPERS_ONLY
 #define NORTHLIGHT_TEST_REAL_NAME_MASK
 #include "surface_effects_gpu.cpp"
+#include "weather_lens_heat.h"
 #undef NORTHLIGHT_SURFACE_HELPERS_ONLY
 struct NorthlightWeatherLensTestAccess {static auto& state(NorthlightSurfaceRenderer& renderer){return renderer.lensState;}};
 static std::vector<unsigned char> readPixels(IDirect3DSurface9* stage,unsigned w,unsigned h,unsigned bytes){D3DLOCKED_RECT l{};ok(stage->LockRect(&l,nullptr,D3DLOCK_READONLY));std::vector<unsigned char> out(size_t(w)*h*bytes);for(unsigned y=0;y<h;++y)std::memcpy(out.data()+size_t(y)*w*bytes,static_cast<const char*>(l.pBits)+size_t(y)*l.Pitch,size_t(w)*bytes);ok(stage->UnlockRect());return out;}
@@ -118,10 +119,22 @@ int main(int argc,char** argv){
    lens.reset();auto& frozen=NorthlightWeatherLensTestAccess::state(lens);frozen.primed=true;frozen.aspect=float(w)/h;frozen.count=1;
    auto& flake=frozen.drops[0];flake.x=flake.previousX=frozen.aspect*.5f;flake.y=flake.previousY=.5f;flake.snow=.000324f;flake.age=1;flake.life=100;
    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,true,0,1,nullptr,0,0);ok(d->EndScene());auto cold=read();writePixels("snow-cold.raw",cold);
-   for(unsigned f=1;f<=30;++f){background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,true,float(f)*.1f,1,nullptr,0,1);ok(d->EndScene());}
+   // Use a classified flame, moving it into reach after one second. Record
+   // the actual shader as the same mass thaws, releases and leaves a wet trace.
+   const float eye[]={0,0,0};std::array<NorthlightLocalLights::Light,1> fires{};
+   fires[0]={{12,0,0},{1,.35f,.08f},0,8,1,3,NorthlightLocalLights::FirePulse};
+   for(unsigned f=0;f<=96;++f){
+    fires[0].position[0]=std::max(.35f,12.f-std::max(0.f,float(f)/24.f-1.f)*16.f);
+    const float heat=NorthlightWeatherLensHeat::sample(fires,eye,nullptr,[](const float*,const float*){return false;});
+    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,true,f/24.,1,nullptr,0,heat);ok(d->EndScene());
+    if(f==22)assert(flake.water==0);
+    if(f==64)assert(flake.water>0&&flake.snow>0);
+    if(std::getenv("NORTHLIGHT_TEST_SNOW_FRAMES"))writePixels(("thaw-"+std::to_string(f)+".raw").c_str(),read());
+   }
+   assert(flake.tail()>.08f);
    auto melted=read();writePixels("snow-melted.raw",melted);assert(frozen.count==1&&frozen.drops[0].snow<.0000004f&&frozen.drops[0].water>.000323f&&cold!=melted);
    std::printf("PASS rivulet pixels=%u; fire melts existing snow into a moving water bead, mass conserved\n",streamPixels);
-   // Hold pose fixed across an atlas boundary: texture changes must remain continuous.
+   // Hold the pose fixed as the crystal shape changes during a merge.
    lens.reset();auto& morph=NorthlightWeatherLensTestAccess::state(lens);morph.primed=true;morph.aspect=float(w)/h;morph.count=1;
    auto& particle=morph.drops[0];particle.x=particle.previousX=morph.aspect*.5f;particle.y=particle.previousY=.5f;particle.snow=.002025f;particle.seed=.23f;particle.age=1;particle.life=100;particle.primeVisual();
    std::vector<unsigned char> startShape,beforeBoundary;
@@ -139,7 +152,7 @@ int main(int argc,char** argv){
     for(unsigned i=0;i<state.count;++i){auto& p=state.drops[i];p.x=p.previousX=state.aspect*.5f+(i?.024f:-.024f);p.y=p.previousY=.4f;(effect==0?p.snow:p.water)=.000784f;p.seed=i?.73f:.23f;p.age=1;p.life=100;p.vy=effect==0?.004f:.12f;if(effect==1){p.joins=2;p.runLength=.1f;}}
     for(unsigned f=0;f<=60;++f){background();if(effect==2)state.frost=.12f+.86f*(1-std::abs(float(f)-30)/30);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,effect!=1,effect==2?0:f*.05, effect==2?0:1,nullptr,0,0,1,true,effect==2?1:0);ok(d->EndScene());
      if(f%5==0){const auto path=std::string(effect==0?"snow-merge-":effect==1?"rain-drift-":"frost-density-")+std::to_string(f/5)+".raw";writePixels(path.c_str(),read());}}}
-   std::puts("PASS atlas boundary morph continuity, fixed frost landmarks, merge/drift/density temporal previews");
+   std::puts("PASS crystal morph continuity, fixed frost landmarks, merge/drift/density temporal previews");
    {NorthlightSurfaceFrame view{};view.c[1][0]=1.3f;view.c[1][1]=1.95f;view.c[1][2]=-1;view.c[4][1]=1;view.c[5][2]=1;view.c[6][0]=-1;
     NorthlightQuality::Settings tuning;tuning.weatherCameraMotion=0;std::vector<unsigned char> pinned;
     for(float yaw:{0.f,1.5f,-2.9f}){view.c[4][0]=-std::sin(yaw);view.c[4][1]=std::cos(yaw);view.c[6][0]=-std::cos(yaw);view.c[6][1]=-std::sin(yaw);

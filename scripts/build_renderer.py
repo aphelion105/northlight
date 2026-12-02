@@ -244,6 +244,7 @@ def main(argv=None):
         raise SystemExit('Static caster shader source differs from offline build.')
     surface_manifest = json.loads((SHADERS/'surface-shader-build.json').read_text(encoding='utf-8'))
     if (hashlib.sha256((SHADERS/'surface_effects.hlsl').read_bytes()).hexdigest() != surface_manifest['source_sha256'] or
+            hashlib.sha256((SHADERS/'snow_lens.hlsli').read_bytes()).hexdigest() != surface_manifest.get('snow_lens_sha256') or
             hashlib.sha256((SHADERS/'rain_lens.hlsli').read_bytes()).hexdigest() != surface_manifest.get('rain_lens_sha256')):
         raise SystemExit('Precipitation shader source differs from offline build.')
     weather_art = (northlight_paths.GENERATED/'weather_texture_data.h').read_text(encoding='utf-8')

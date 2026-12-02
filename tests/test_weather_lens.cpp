@@ -49,6 +49,20 @@ int main(){
     assert(cold.count==1&&hot.count==1&&cold.drops[0].snow>.000095f&&hot.drops[0].snow<.0000001f);
     assert(std::abs(mass(hot)-.0001)<1e-9&&hot.drops[0].water>.000099f);
     hot.vertices(vertices.data(),1080);assert(vertices[0].snow<.001f&&vertices[0].tail>0);
+    // Put two crystals of different sizes at the same distance from a flame.
+    // The smaller one becomes water first; leaving the fire preserves the remaining core.
+    State thawing;thawing.primed=true;thawing.count=2;
+    thawing.drops[0]=drop(.4f,.18f,true);thawing.drops[1]=drop(.8f,.18f,true);
+    thawing.drops[0].snow=.003f*.003f;thawing.drops[1].snow=.018f*.018f;
+    const auto initialMass=mass(thawing);
+    for(unsigned f=0;f<=30;++f)thawing.advance(f/60.,0,true,1,1);
+    const float core=thawing.drops[1].snow;
+    assert(thawing.drops[0].snow==0 && core>0 && thawing.drops[1].water>0);
+    for(unsigned f=31;f<=60;++f)thawing.advance(f/60.,0,true,0,1);
+    assert(thawing.drops[1].snow==core && std::abs(mass(thawing)-initialMass)<1e-9);
+    for(unsigned f=61;f<=240;++f)thawing.advance(f/60.,0,true,1,1);
+    assert(thawing.drops[0].tail()==0 && thawing.drops[1].snow==0 && thawing.drops[1].tail()>.08f);
+    assert(std::abs(mass(thawing)-initialMass)<1e-9);
     float finalY=0;
     for(unsigned fps:{30u,60u,120u,240u}){State s;s.primed=true;s.count=1;s.drops[0]=drop(.5f,.1f);
         for(unsigned f=0;f<=fps;++f)s.advance(float(f)/fps,0,false,0,1);

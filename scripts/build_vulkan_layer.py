@@ -74,7 +74,8 @@ def main():
     compile_shaders(glslang(args.glslang), generated)
     dll = out / 'VkLayer_northlight.dll'
     command = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', '-shared',
-               '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated), '-I', str(northlight_paths.SRC / 'water'), str(SOURCE), '-o', str(dll), '-luser32']
+               '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated), '-I', str(northlight_paths.SRC / 'water'), '-I', str(northlight_paths.SRC / 'lights'),
+               '-I', str(northlight_paths.SRC / 'core'), str(SOURCE), '-o', str(dll), '-luser32']
     result = subprocess.run(command, env=northlight_paths.zig_env())
     if result.returncode:
         raise SystemExit(result.returncode)

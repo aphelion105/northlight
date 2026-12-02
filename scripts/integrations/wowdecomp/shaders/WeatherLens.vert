@@ -22,7 +22,7 @@ void main() {
     vec4 shape = texelFetch(particles, ivec2(2, particle), 0);
 #endif
     vec2 down = vec2(sin(shape.w), cos(shape.w));
-    float extent = flow.x * (flow.w > 0.01 ? 3.8 : 1.15);
+    float extent = flow.w > 0.002 ? flow.x * 1.7 + abs(regs.c[0].y) : flow.x * 1.15;
     float width = extent + abs(flow.z);
     vec2 p = mix(vec2(-width, -flow.y - extent), vec2(width, extent), corner[gl_VertexIndex % 6]);
     vec2 local = p.x * vec2(down.y, -down.x) + p.y * down;

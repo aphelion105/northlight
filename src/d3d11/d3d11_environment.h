@@ -16,13 +16,13 @@ struct Environment {
         V eye;
         NorthlightRegionalFog::Region areas;
         std::unique_ptr<NorthlightRegionalFog::Field> fog;
-        std::vector<NorthlightLocalLights::Light> lamps;
+        std::vector<NorthlightLocalLights::Light> lamps,flames;
         const Noise *noise=nullptr;
     };
     std::string root;
     NorthlightLocalLights::Cache lights;
     unsigned limit;
-    bool fogEnabled,authoredFog=false;
+    bool fogEnabled,authoredFog=false,heatEnabled=false;
     unsigned bankDensity=0;
     NorthlightFogClouds::Wind wind;
     ULONGLONG lastWind=0;
@@ -47,7 +47,10 @@ struct Environment {
                 result.fog=std::move(field);
         }
         float position[]={eye.x,eye.y,eye.z};
-        if (limit && lights.loadLights(map,position,NorthlightLocalLightSelection::VisibilityEnd+RefreshDistance,result.lamps)) {
+        if ((limit || heatEnabled) && lights.loadLights(map,position,(limit?NorthlightLocalLightSelection::VisibilityEnd:8.f)+RefreshDistance,result.lamps)) {
+            if (heatEnabled) for (const auto& lamp:result.lamps)
+                if (lamp.flags&NorthlightLocalLights::FirePulse) result.flames.push_back(lamp);
+            if (!limit) result.lamps.clear();
             result.lamps.erase(std::remove_if(result.lamps.begin(),result.lamps.end(),[](auto &light) {
                 return (light.flags&NorthlightLocalLights::RequiresNative)!=0;
             }),result.lamps.end());

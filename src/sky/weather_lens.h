@@ -55,7 +55,9 @@ struct State {
         const float q=noise(),spread=noise();
         // A shower deposits specks, readable individual beads and occasional large drops.
         const float rainRadius=q<.52f?.0022f+.0040f*spread:q<.91f?.0062f+.0078f*spread:.0140f+.0080f*spread;
-        const float radius=(snowing?.0038f+.005f*q:rainRadius)*size;
+        // Powder, single crystals and occasional aggregates have different thaw times.
+        const float snowRadius=q<.48f?.0030f+.0028f*spread:q<.92f?.0058f+.0045f*spread:.0103f+.007f*spread;
+        const float radius=(snowing?snowRadius:rainRadius)*size;
         (snowing?p.snow:p.water)=radius*radius;p.vx=snowing?(noise()-.5f)*.006f:0.f;
         p.life=snowing?12+14*noise():5+7*noise();p.age=.3f+noise()*p.life*.35f;
         if(wetStart&&!snowing&&rainRadius>p.pinRadius()+.001f){
@@ -140,25 +142,36 @@ struct State {
             primed=true;
         }
         // Melting transfers mass, so the same flake becomes a wet bead and runs.
-        const float thaw=1-std::exp(-dt*(.015f+heat*3.f));
+        // A warm contact line retreats by a distance per second. Fine crystals
+        // disappear first, while larger clusters retain an icy core.
+        const float meltDepth=dt*heat*(.006f+.008f*heat)*size;
         const float relax=1-std::exp(-dt*5),visualEase=1-std::exp(-dt*9),speedGain=dt>0?motion/dt:0;
         for(unsigned i=0;i<fadeCount;){mergeFades[i].age+=dt;if(mergeFades[i].age>=.35f)mergeFades[i]=mergeFades[--fadeCount];else ++i;}
         for(unsigned i=0;i<count;){
-            auto& p=drops[i];p.primeVisual();p.age+=dt;const float melted=p.snow*thaw;p.snow-=melted;p.water+=melted;
+            auto& p=drops[i];p.primeVisual();p.age+=dt;
+            if(p.snow>0&&meltDepth>0){
+                const float core=std::max(0.f,std::sqrt(p.snow)-meltDepth*(.86f+.28f*p.seed));
+                const float solid=std::min(p.snow,core*core);
+                p.water+=p.snow-solid;p.snow=solid;
+            }
             const float fraction=p.snow/std::max(p.mass(),1e-12f),radius=p.radius();
             // Surface tension holds the small beads. A larger mass depins and drains.
-            const float pin=snowing?.0038f+.004f*p.seed:p.pinRadius();
+            const float pin=p.pinRadius();
             const float mobile=std::clamp((radius/size-pin)*250.f+.17f*p.joins,0.f,1.f);
             const float waterSpeed=mobile*(.065f+std::min(.19f,radius/size*8.f))*(.8f+.4f*p.seed);
-            const float drift=.025f*fraction+waterSpeed*(1-fraction);
+            const float looseIce=fraction*std::clamp(1.45f-2.25f*p.seed,0.f,1.f);
+            const float drift=.025f*looseIce+waterSpeed*(1-fraction);
             const float gust=1+.22f*std::sin(float(before+motion*.5f)*.47f+p.seed*2);
             float dx=forces.x,dy=forces.y;
-            if(!snowing)forces.rainAt(p.x,p.y,aspect,dx,dy);
-            const float slip=snowing?0.f:.40f*mobile;
+            if(fraction<1.f){
+                forces.rainAt(p.x,p.y,aspect,dx,dy);
+                dx+=(forces.x-dx)*fraction;dy+=(forces.y-dy)*fraction;
+            }
+            const float slip=.40f*mobile*(1-fraction);
             const float target=drift*dy*gust+slip*(forces.turnY+forces.roll*(p.x-.5f*aspect));
             const float targetX=drift*dx*gust+slip*(forces.turnX-forces.roll*(p.y-.5f))
-                +std::sin(float(clock.elapsed)*1.3f+p.seed*19.f)*.009f*fraction;
-            if(snowing){p.vx+=forces.shiftX*.8f;p.vy+=forces.shiftY*.8f;}
+                +std::sin(float(clock.elapsed)*1.3f+p.seed*19.f)*.009f*looseIce;
+            if(looseIce>0){p.vx+=forces.shiftX*(.8f*looseIce);p.vy+=forces.shiftY*(.8f*looseIce);}
             const float oldVx=p.vx,oldVy=p.vy;
             p.previousX=p.x;p.previousY=p.y;
             p.x+=(targetX*dt+(p.vx-targetX)*relax*.2f)*speedGain;p.vx+=(targetX-p.vx)*relax;
@@ -178,7 +191,7 @@ struct State {
             p.visualX+=p.x-p.previousX;p.visualY+=p.y-p.previousY;
             p.visualX+=(p.x-p.visualX)*visualEase;p.visualY+=(p.y-p.visualY)*visualEase;
             p.visualRadius+=(radius-p.visualRadius)*visualEase;p.visualSnow+=(fraction-p.visualSnow)*visualEase;
-            p.shapeTarget+=motion*.07f*(.65f+p.seed);p.shape+=(p.shapeTarget-p.shape)*visualEase;
+            p.shape+=(p.shapeTarget-p.shape)*visualEase;
             const float tail=rivulets?p.tail():0;
             if(p.y-radius-tail>1||p.y+radius+tail<0||p.x+radius+tail<0||p.x-radius-tail>aspect||p.age>=p.life){drops[i]=drops[--count];continue;}++i;
         }
@@ -205,7 +218,7 @@ struct State {
             r=std::clamp(r,.001f,.05f);
             const float tail=rivulets?p.tail():0;
             const float bend=p.bend(tail),angle=p.angle(),ux=std::sin(angle),uy=std::cos(angle);
-            const float extent=r*(fraction>.01f?3.8f:1.15f);
+            const float extent=fraction>.002f?r*1.7f+1.f/height:r*1.15f;
             const float width=extent+std::abs(bend);
             const unsigned corners[6][2]={{0,0},{1,0},{0,1},{0,1},{1,0},{1,1}};
             for(const auto& c:corners){

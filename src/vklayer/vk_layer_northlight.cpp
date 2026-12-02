@@ -40,6 +40,7 @@
 #include "lens_rain_frag.h"
 #include "../sky/weather_lens.h"
 #include "../sky/weather_state.h"
+#include "vklayer_snow_heat.h"
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include <cmath>
@@ -53,15 +54,19 @@ std::mutex logLock;
 FILE* logFile=nullptr;
 std::wstring layerDir;
 
-std::wstring moduleDir(){
-    HMODULE self=nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&moduleDir),&self);
+std::wstring moduleDir(HMODULE module){
     wchar_t path[MAX_PATH*2]={};
-    const DWORD n=GetModuleFileNameW(self,path,MAX_PATH*2);
+    const DWORD n=GetModuleFileNameW(module,path,MAX_PATH*2);
     std::wstring s(path,n);
     const auto slash=s.find_last_of(L"\\/");
     return slash==std::wstring::npos?L".":s.substr(0,slash);
+}
+
+std::wstring moduleDir(){
+    HMODULE self=nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&logLock),&self);
+    return moduleDir(self);
 }
 
 void logRaw(const char* text){
@@ -155,10 +160,11 @@ struct Device {
     LiveFog liveFog;
     FrameStats frameStats;
     NorthlightWeatherLens::State rainLens;
-    bool rainLogged=false;  // protected by rainLock
+    nlvk::SnowHeat snowHeat{NorthlightFiles::pathUtf8(std::filesystem::path(moduleDir(nullptr))/L"world-cache"/L"lights")};
+    bool rainLogged=false,snowLogged=false;  // protected by rainLock
     NorthlightWeatherMotion::Tracker rainMotion;
     std::mutex rainLock;
-    std::unordered_set<VkPipeline> rainPipelines;
+    std::unordered_set<VkPipeline> rainPipelines,snowPipelines;
 
     std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
@@ -228,11 +234,7 @@ void loadManifest(){
     if(manifestLoaded)return;
     manifestLoaded=true;
     std::wstring dir=envW(L"GX_VULKAN_SHADERS");
-    if(dir.empty()){
-        wchar_t exe[MAX_PATH*2]={};
-        std::wstring s(exe,GetModuleFileNameW(nullptr,exe,MAX_PATH*2));
-        dir=s.substr(0,s.find_last_of(L"\\/"))+L"\\VulkanShaders";
-    }
+    if(dir.empty())dir=moduleDir(nullptr)+L"\\VulkanShaders";
     std::vector<char> text;
     if(!readFile(dir+L"\\manifest.txt",text)){logf("MANIFEST not found in %ls",dir.c_str());return;}
     text.push_back('\0');
@@ -251,10 +253,12 @@ void loadManifest(){
             const uint64_t h=fnv(spv.data(),spv.size());
             spirvLabels[h]=label;
             // Fixed-function pixel records can be shared with snow and sand.
-            const bool rain=!names.empty()&&std::all_of(names.begin(),names.end(),[](const std::string& n){
-                return n.substr(0,n.find_first_of(":@"))=="rain";
-            });
-            spirvClasses[h]={nlvk::shaderRecordClass(names),true,rain};
+            auto isWeather=[&](const char* kind){
+                return !names.empty()&&std::all_of(names.begin(),names.end(),[&](const std::string& n){
+                    return n.compare(0,n.find_first_of(":@"),kind)==0;
+                });
+            };
+            spirvClasses[h]={nlvk::shaderRecordClass(names),true,isWeather("rain"),isWeather("snowpoint")};
             ++read;
         }
         ++records;path.clear();names.clear();
@@ -511,6 +515,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         classes[i]=cls;
         {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
          if(vertex.rain||pixel.rain)dev->rainPipelines.insert(out[i]);
+         if(vertex.snow||pixel.snow)dev->snowPipelines.insert(out[i]);
          if(cls==nlvk::DrawClass::Model&&c.pDepthStencilState&&c.pDepthStencilState->depthTestEnable&&c.pDepthStencilState->depthWriteEnable)
              dev->fogSources.insert(out[i]);}
         label+=" class=";label+=nlvk::drawClassName(cls);
@@ -992,7 +997,7 @@ nlvk::FrameState updateFrameState(Device* dev){
 thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
 thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
 thread_local bool boundFogSource=false;
-thread_local bool boundRain=false;
+thread_local bool boundRain=false,boundSnow=false;
 std::atomic<uint32_t> hiddenClasses{0};
 std::atomic<unsigned long long> classCalls[nlvk::DrawClassCount];
 unsigned long long lastFrameCalls[nlvk::DrawClassCount];
@@ -1002,7 +1007,8 @@ void bindClass(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     bool fog=false;
     {std::shared_lock<std::shared_mutex> r(classLock);auto i=dev->pipelineClasses.find(pipeline);if(i!=dev->pipelineClasses.end())c=i->second;
      fog=dev->fogSources.count(pipeline)!=0;
-     boundRain=c==nlvk::DrawClass::Weather&&dev->rainPipelines.count(pipeline)!=0;}
+     boundRain=c==nlvk::DrawClass::Weather&&dev->rainPipelines.count(pipeline)!=0;
+     boundSnow=c==nlvk::DrawClass::Weather&&dev->snowPipelines.count(pipeline)!=0;}
     boundCb=cb;boundClass=c;boundFogSource=fog;
 }
 // Counts the draw; false when its class is hidden and the draw must be dropped.
@@ -1068,7 +1074,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     auto& l=dev->replayLists[cb];
     if(!l)l=std::make_unique<ReplayList>();
     replayCb=cb;replayCached=l.get();replayEpoch=deviceEpoch.load(std::memory_order_acquire);
-    l->ops.clear();l->broken=false;l->rainPrimitives=0;
+    l->ops.clear();l->broken=false;l->rainPrimitives=l->snowPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
 }
 template<class F> void replayState(VkCommandBuffer cb,F&& f){
@@ -1077,9 +1083,10 @@ template<class F> void replayState(VkCommandBuffer cb,F&& f){
 void replayPipeline(VkCommandBuffer cb,VkPipeline p){
     if(ReplayList* l=replayOf(cb))l->ops.push_back({ReplayOp::Pipeline,p,{}});
 }
-template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives=1){
+template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives=1,uint64_t points=1){
     if(!(MaskClasses&nlvk::drawClassBit(c)))return;
     if(ReplayList* l=replayOf(cb)){
+        if(boundSnow&&boundCb==cb)l->snowPrimitives=unsigned(std::min<uint64_t>(42000,l->snowPrimitives+points));
         if(boundRain&&boundCb==cb)l->rainPrimitives=unsigned(std::min<uint64_t>(42000,l->rainPrimitives+primitives));
         l->ops.push_back({ReplayOp::Draw,VK_NULL_HANDLE,std::forward<F>(f)});
     }
@@ -1264,7 +1271,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
     VkPipeline variant=VK_NULL_HANDLE;
     {
         std::unique_lock<std::shared_mutex> w(classLock);
-        dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->rainPipelines.erase(pipeline);
+        dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->rainPipelines.erase(pipeline);dev->snowPipelines.erase(pipeline);
         auto i=dev->maskVariants.find(pipeline);
         if(i!=dev->maskVariants.end()){variant=i->second.pipeline;dev->maskVariants.erase(i);}
     }
@@ -1330,6 +1337,7 @@ void readAoSettings(){
     s.depthMax=envFloat("NORTHLIGHT_VKLAYER_DEPTH_MAX",s.depthMax,.1f,1.f);
     s.radius=envFloat("NORTHLIGHT_VKLAYER_AO_RADIUS",s.radius,.1f,10.f);
     s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SNOW_LENS"))s.snowLens=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_RAIN_LENS"))s.rainLens=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_MASKS"))s.masks=atoi(v)!=0;
@@ -1496,18 +1504,22 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     return ok;
 }
 
-float worldRain(Device* dev,const OpenPass& pass){
+struct LensWeather {float intensity=0;bool snow=false;};
+LensWeather worldWeather(Device* dev,const OpenPass& pass,const nlvk::AoSettings& settings){
     std::lock_guard<std::mutex> guard(replayLock);
-    uint64_t primitives=0;
+    uint64_t rain=0,snow=0;
     for(auto cb:pass.secondaries){
         auto it=dev->replayLists.find(cb);
-        if(it!=dev->replayLists.end()&&it->second->active)primitives+=it->second->rainPrimitives;
+        if(it==dev->replayLists.end()||!it->second->active)continue;
+        if(settings.rainLens&&settings.rainLensStrength>0)rain+=it->second->rainPrimitives;
+        if(settings.snowLens&&settings.snowLensStrength>0)snow+=it->second->snowPrimitives;
     }
-    return std::min(1.f,float(primitives)/NorthlightWeather::kFullPrimitives);
+    return {std::min(1.f,float(std::max(rain,snow))/NorthlightWeather::kFullPrimitives),snow>rain};
 }
 
-bool drawRainLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
-                  const nlvk::AoSettings& settings,float intensity,const HostTarget& mask){
+bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
+                  const nlvk::AoSettings& settings,LensWeather weather,const HostTarget& mask){
+    const float intensity=weather.intensity;
     const HostTarget* scene=hostSceneCopy(dev,cb,f);
     if(!scene)return false;
     const float aspect=float(f.world.key.w)/f.world.key.h;
@@ -1519,13 +1531,16 @@ bool drawRainLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
         NorthlightSurfaceFrame view{};
         view.c[1][0]=state.projection.px;view.c[1][1]=state.projection.py;view.c[1][2]=1;
         std::memcpy(view.c[4],state.inverseView,sizeof state.inverseView);
-        dev->rainMotion.update(view,1,360,100,true,now,intensity);
+        dev->rainMotion.update(view,weather.snow?2:1,360,100,true,now,intensity);
     }
-    lens.advance(now,intensity,false,0,aspect,settings.rainLensSize,settings.rainRivulets,dev->rainMotion.flow);
+    const bool channels=weather.snow||settings.rainRivulets;
+    const float heat=weather.snow&&state.camera?dev->snowHeat.sample(state.map,state.position):0;
+    lens.advance(now,intensity,weather.snow,heat,aspect,weather.snow?settings.snowLensSize:settings.rainLensSize,channels,dev->rainMotion.flow);
     float rows[NorthlightEffectRegisters::Rows][4]{};
-    rows[10][1]=settings.rainLensStrength*(.35f+.65f*intensity);rows[10][2]=aspect;
+    rows[0][1]=1.f/f.world.key.h;
+    rows[10][1]=(weather.snow?settings.snowLensStrength:settings.rainLensStrength)*(.35f+.65f*intensity);rows[10][2]=aspect;
     HostPass p;
-    p.name="rain lens";p.code=lens_rain_frag_spv;p.bytes=sizeof lens_rain_frag_spv;
+    p.name=weather.snow?"snow lens":"rain lens";p.code=lens_rain_frag_spv;p.bytes=sizeof lens_rain_frag_spv;
     p.vertexCode=WeatherLens_vert_spv;p.vertexBytes=sizeof WeatherLens_vert_spv;
     p.rows=rows;p.textures[0]={scene->view,true};p.textures[4]={mask.view};p.blend=hostBlendAlpha();
     // Each batch is embedded in the command buffer in the same three-row layout as native Vulkan.
@@ -1536,15 +1551,16 @@ bool drawRainLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
         if(ok&&p.vertexCount){ok=hostDraw(dev,cb,f,p);if(ok)++batches;}
         row=11;
     };
-    lens.visibleParticles([&](const NorthlightWeatherLens::Drop& drop,float x,float y,float radius,float,float opacity){
+    lens.visibleParticles([&](const NorthlightWeatherLens::Drop& drop,float x,float y,float radius,float ice,float opacity){
         if(row+3>NorthlightEffectRegisters::Rows)flush();
         rows[row][0]=x;rows[row][1]=y;
-        float* flow=rows[row+1];flow[0]=std::clamp(radius,.001f,.05f);flow[1]=settings.rainRivulets?drop.tail():0;flow[2]=drop.bend(flow[1]);
-        float* shape=rows[row+2];shape[0]=opacity;shape[1]=drop.seed;shape[3]=drop.angle();
+        float* flow=rows[row+1];flow[0]=std::clamp(radius,.001f,.05f);flow[1]=channels?drop.tail():0;flow[2]=drop.bend(flow[1]);flow[3]=ice;
+        float* shape=rows[row+2];shape[0]=opacity;shape[1]=drop.seed;shape[2]=drop.shape;shape[3]=drop.angle();
         row+=3;
     });
     flush();
-    if(ok&&batches&&!dev->rainLogged){logf("RAINLENS active intensity=%.3f batches=%u",intensity,batches);dev->rainLogged=true;}
+    bool& logged=weather.snow?dev->snowLogged:dev->rainLogged;
+    if(ok&&batches&&!logged){logf("%s active intensity=%.3f batches=%u",weather.snow?"SNOWLENS":"RAINLENS",intensity,batches);logged=true;}
     return ok;
 }
 
@@ -1553,12 +1569,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(!hostWorld(dev,pass,world))return;
     const uint32_t w=world.key.w,h=world.key.h;
     const bool ao=s.strength>0.f||s.debug;
-    const float rain=s.rainLens&&s.rainLensStrength>0&&!s.debug&&world.sampledColor?worldRain(dev,pass):0;
+    const auto weather=(s.rainLens||s.snowLens)&&!s.debug&&world.sampledColor?worldWeather(dev,pass,s):LensWeather{};
     auto capture=[&]{
         std::lock_guard<std::mutex> g(aoLock);
         if(world.transferColor&&dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,world.colorImage,world.colorLayout,w,h);
     };
-    if(!ao&&!rain){capture();return;}
+    if(!ao&&!weather.intensity){capture();return;}
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
     HostFrame* f=maskRp?hostOpen(dev,cb,pass):nullptr;
     if(!f)return;
@@ -1590,7 +1606,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }
-    if(rain&&drawRainLens(dev,cb,*f,state,s,rain,*effect))record(cb,"NORTHLIGHT_RAIN_LENS_PASS");
+    if(weather.intensity&&drawWeatherLens(dev,cb,*f,state,s,weather,*effect))
+        record(cb,weather.snow?"NORTHLIGHT_SNOW_LENS_PASS":"NORTHLIGHT_RAIN_LENS_PASS");
     hostDepthBarrier(dev,cb,world,false);
     capture();
 }
@@ -1824,7 +1841,7 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
-    if(keep){deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);},uint64_t(v/3)*inst);}
+    if(keep){deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);},uint64_t(v/3)*inst,uint64_t(v)*inst);}
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
     Device* dev=deviceOf(cb);
@@ -1833,7 +1850,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     if(boundFogSource&&boundCb==cb)noteFogDraw(dev,finst);
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
-    if(keep){dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);},uint64_t(n/3)*inst);}
+    if(keep){dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);},uint64_t(n/3)*inst,uint64_t(n)*inst);}
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     NL_DRAW_GATE(cb);

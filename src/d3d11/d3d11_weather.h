@@ -34,7 +34,7 @@ struct Weather {
     std::array<NorthlightWeatherLens::Vertex,NorthlightWeatherLens::MaxVertices> particles;
     Pass beads,frost,dust;
     ComPtr<ID3D11BlendState> blend;
-    ComPtr<ID3D11ShaderResourceView> art[3];
+    ComPtr<ID3D11ShaderResourceView> art[2];
     ComPtr<ID3D11SamplerState> artSampler,noiseSampler;
     ComPtr<ID3D11Buffer> vertices;
     ComPtr<ID3D11VertexShader> vs;
@@ -66,9 +66,9 @@ struct Weather {
     bool loadArt(ID3D11Device *d,unsigned index) {
         if (art[index]) return true;
         using namespace NorthlightWeatherArt;
-        UINT w=index==2?kNoiseWidth:index?kSnowWidth:kFrostWidth;
-        UINT h=index==2?kNoiseHeight:index?kSnowHeight:kFrostHeight;
-        const auto width=w,height=h; const BYTE *data=index==2?kNoiseTexels:index?kSnowTexels:kFrostTexels;
+        UINT w=index?kNoiseWidth:kFrostWidth;
+        UINT h=index?kNoiseHeight:kFrostHeight;
+        const auto width=w,height=h; const BYTE *data=index?kNoiseTexels:kFrostTexels;
         std::vector<D3D11_SUBRESOURCE_DATA> levels;
         for (;;) {
             levels.push_back({data,w,0});
@@ -125,7 +125,7 @@ struct Weather {
         if (snowing && lights) heat=NorthlightWeatherLensHeat::sample(*lights,world[6],nullptr,[&](const float *eye,const float *light){
             NorthlightGI::Vec3 start(eye[0],eye[1],eye[2]),delta(light[0]-eye[0],light[1]-eye[1],light[2]-eye[2]);
             const float distance=std::sqrt(dot(delta,delta));
-            return distance>.1f && geometry->occluded(start,delta,distance-.1f);
+            return distance>.1f && geometry->occluded(start,delta*(1.f/distance),distance-.1f);
         });
         return drawLens(dev,ctx,renderer,color,weather,heat,updated*.001);
     }
@@ -151,14 +151,13 @@ struct Weather {
         const float aspect=float(t.w)/t.h,amount=weather.blend*(.35f+.65f*weather.intensity);
         unsigned n=0;
         if (sandy) {
-            if (!strength[kind] || !loadArt(dev,2)) return false;
+            if (!strength[kind] || !loadArt(dev,1)) return false;
             sand.advance(seconds,weather.intensity,aspect,size[kind],motion.flow);
             n=sand.vertices(particles.data(),t.h);
         } else {
-            lens.advance(seconds,weather.intensity,snowing,heat,aspect,size[kind],rivulets,motion.flow);
-            if (strength[kind]) n=lens.vertices(particles.data(),t.h,rivulets);
-            if (n && (snowing || lens.fadeCount || std::any_of(lens.drops.begin(),lens.drops.begin()+lens.count,
-                [](const auto &p){return p.visualSnow>0;})) && !loadArt(dev,1)) n=0;
+            const bool channels=snowing || rivulets;
+            lens.advance(seconds,weather.intensity,snowing,heat,aspect,size[kind],channels,motion.flow);
+            if (strength[kind]) n=lens.vertices(particles.data(),t.h,channels);
         }
         float coating=snowing?lens.frost*std::clamp(frostStrength*amount,0.f,1.f):0;
         if (coating && !loadArt(dev,0)) coating=0;
@@ -175,13 +174,13 @@ struct Weather {
         }
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
-        ID3D11SamplerState *samplers[]={renderer.linear.Get(),artSampler.Get(),artSampler.Get(),nullptr,noiseSampler.Get()};
+        ID3D11SamplerState *samplers[]={renderer.linear.Get(),artSampler.Get(),nullptr,nullptr,noiseSampler.Get()};
         ctx->PSSetSamplers(0,5,samplers); ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
         D3D11_VIEWPORT vp{0,0,float(t.w),float(t.h),0,1}; ctx->RSSetViewports(1,&vp);
         ctx->OMSetRenderTargets(1,&color,nullptr);
         if (sandy) {
             ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
-            dust.draw(ctx,color,t.w,t.h,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,art[2].Get());
+            dust.draw(ctx,color,t.w,t.h,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,art[1].Get());
         }
         if (n) {
             D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -189,8 +188,8 @@ struct Weather {
                 std::memcpy(mapped.pData,particles.data(),n*sizeof(particles[0])); ctx->Unmap(vertices.Get(),0);
                 UINT stride=sizeof(particles[0]),offset=0; ctx->IASetInputLayout(layout.Get());
                 ctx->IASetVertexBuffers(0,1,vertices.GetAddressOf(),&stride,&offset); ctx->VSSetShader(vs.Get(),nullptr,0);
-                ctx->PSSetShaderResources(beads.scene,1,t.scene.srv.GetAddressOf()); ctx->PSSetShaderResources(beads.ambient,1,art[1].GetAddressOf());
-                ctx->PSSetShaderResources(beads.noise,1,art[2].GetAddressOf());
+                ctx->PSSetShaderResources(beads.scene,1,t.scene.srv.GetAddressOf());
+                ctx->PSSetShaderResources(beads.noise,1,art[1].GetAddressOf());
                 ctx->PSSetShader(beads.shader.Get(),nullptr,0); ctx->Draw(n,0);
             }
         }

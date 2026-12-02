@@ -23,6 +23,7 @@ The user requires the injected route: no custom-built client exe.
 Working:
 
 - **Rain on the lens.** Native rain draws in the world pass drive individual beads and rivulets. The layer samples the current scene through the water before the HUD. In `northlight/ao.ini`, `rainlens` enables the effect, `rainlensstrength` sets its opacity (0–100), `rainlenssize` scales the drops (25–300 percent), and `rainrivulets` enables flowing trails.
+- **Snow on the lens.** Native snow-point draws deposit crystals of different sizes. They melt into individual beads and refracting channels near classified fire fixtures. For proximity heat the layer reads the installed Northlight light catalog at `world-cache/lights/<map>.fgl` on a worker. Without the catalog, flakes stay cold. The layer uses distance to the flame. The source-linked and Direct3D integrations also check visibility against world geometry. Use `snowlens`, `snowlensstrength` and `snowlenssize` to tune the layer.
 
 - **Loading.** The loader inserts the layer for one process, alongside the
   ReShade 6.8 implicit layer. The client runs from login to in-world.
