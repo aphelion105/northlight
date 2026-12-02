@@ -200,7 +200,15 @@ struct State {
         const unsigned needed=1+unsigned(pinHost)+2*unsigned(pinDonor);
         if(fadeCount+needed>MergeCapacity||count-1+fadeCount+needed>VisibleCapacity)return false;
         if(pinHost)capturePart(Part::Film,host,hostTail);
-        if(pinDonor)capturePart(Part::Film,donor,donorTail);
+        float donorFilmRadius=0;
+        if(pinDonor){
+            auto& film=capturePart(Part::Film,donor,donorTail);
+            // A short stroke still fits under the incoming dome. Only its
+            // deposited film remains at that spot as the dome slides away.
+            const float exposed=std::min(1.f,donorTail/std::max(donor.visualRadius,1e-8f));
+            film.radius*=exposed;
+            donorFilmRadius=film.radius;
+        }
 
         if(liquid&&!headHit){
             const float a=host.angle(),ux=std::sin(a),uy=std::cos(a);
@@ -212,8 +220,7 @@ struct State {
         if(pinDonor){
             auto& f=capturePart(Part::Neck,donor,0);
             f.receiver=headHit?receiver:Capacity;
-            // A bead that has barely slid feeds only a fine film.
-            f.radius=donor.wetRadius*std::clamp(donorTail/std::max(donor.visualRadius,1e-8f),.2f,1.f);
+            f.radius=donorFilmRadius;
             f.dryingTime=donor.dryingTime();
             if(!headHit){
                 f.vx=f.x-jointX;f.vy=f.y-jointY;f.tail=std::hypot(f.vx,f.vy);
@@ -393,7 +400,7 @@ struct State {
                         // Estimate how far the rear would slide on this curve
                         // from curvature (turn / distance) and stroke length.
                         // Subdivide before it moves across the wetted width.
-                        if((remaining+distance>=limit||turn*remaining*remaining>distance*p.wetRadius*.40f) &&
+                        if((remaining+distance>=limit||turn*remaining*remaining>distance*p.wetRadius*.10f) &&
                            fadeCount<MergeCapacity && count+fadeCount<VisibleCapacity){
                             auto& film=capturePart(Part::Film,p,remaining);
                             film.vx=oldVx;film.vy=oldVy;remaining=0;

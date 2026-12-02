@@ -136,6 +136,13 @@ int main(){
         runner.previousY=runner.y=.519f;s.merge();
         assert(s.count==1 && s.drops[0].seed==.6f && s.drops[0].y==.5f && s.drops[0].vy>0);
     }
+    State shortStroke;shortStroke.count=2;
+    shortStroke.drops[0]=drop(.4f,.4f);shortStroke.drops[0].water=.0004f;
+    shortStroke.drops[1]=drop(.416f,.4f);shortStroke.drops[1].runLength=.002f;
+    shortStroke.drops[1].vy=.14f;shortStroke.drops[1].wetRadius=.007f;
+    shortStroke.merge();
+    assert(shortStroke.fadeCount==3 && shortStroke.mergeFades[0].kind==State::Part::Film);
+    assert(shortStroke.mergeFades[0].radius<=.00201f && shortStroke.mergeFades[1].radius==shortStroke.mergeFades[0].radius);
     // A donor still follows its receiver if an unrelated particle expires and
     // the packed array moves the receiver into the freed slot.
     State moving;moving.primed=true;moving.count=3;
