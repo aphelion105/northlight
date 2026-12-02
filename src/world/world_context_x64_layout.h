@@ -6,6 +6,7 @@
 
 namespace NorthlightX64World {
 inline constexpr unsigned SkyDirection=0x1c0, SkyDirect=0x1cc, SkyAmbient=0x1d0, SkySize=0x1d4;
+inline constexpr unsigned SkyLightReference=0x24, SkyWeatherIntensity=0x4c, SkyVisible=SkyDirection+0x30;
 
 struct Layout {
     uintptr_t worldFrame{}, mapName{}, mapLoaded{}, gxDevice{}, sky{};

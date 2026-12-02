@@ -14,10 +14,12 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import analyze_vulkan_draw_order as draw_order
 import benchmark_gameplay as bench
 import analyze_mrt_runs
 import gameplay_runtime as runtime
 import northrend_fixture_server as fixture
+import compare_vulkan_haze as haze_parity
 
 
 def events(scene):
@@ -407,6 +409,19 @@ class GameplayBenchmarkTests(unittest.TestCase):
             submission = 'vulkan: frame: separate submission=1 skip delayed presents=0'
             log.write_text(startup + submission + '\n', encoding='ascii')
             self.assertEqual(bench.backend_evidence(args, output)['submission'], submission)
+            args.horizon_haze = 100
+            fixture_log = output / 'server.log'
+            fixture_log.write_text('BENCH_EFFECTS active:active:active\n'
+                                   'BENCH_EFFECTS active:active:imported atmosphere active\n', encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'imported atmosphere active'):
+                bench.backend_evidence(args, output)
+            fixture_log.write_text('BENCH_EFFECTS active:active:active\n', encoding='ascii')
+            self.assertTrue(bench.backend_evidence(args, output)['horizon_haze'])
+            args.horizon_haze = 0
+            with self.assertRaisesRegex(ValueError, 'expected disabled'):
+                bench.backend_evidence(args, output)
+            fixture_log.write_text('BENCH_EFFECTS active:active:disabled\n', encoding='ascii')
+            self.assertFalse(bench.backend_evidence(args, output)['horizon_haze'])
             hdr = Namespace(case='native-vulkan-hdr')
             with self.assertRaisesRegex(ValueError, 'HDR scRGB'):
                 bench.backend_evidence(hdr, output)
@@ -414,6 +429,326 @@ class GameplayBenchmarkTests(unittest.TestCase):
                                           'R16G16B16A16_SFLOAT / EXTENDED_SRGB_LINEAR')
             log.write_text(hdr_startup + submission + '\n', encoding='ascii')
             self.assertEqual(bench.backend_evidence(hdr, output)['swapchain'], hdr_startup.splitlines()[0])
+
+    def test_vulkan_capture_order_uses_executes_and_stays_conservative(self):
+        setup = [
+            'PIPELINE 10 layout=2 rp=a/0 depth=1/1/op3 stencil=0 blend0=0(0,0,0/0,0,0 wf) attachments=1 flags=0 dyn=0,1',
+            'PIPELINE 11 layout=2 rp=a/0 depth=1/0/op3 stencil=0 blend0=1(6,7,0/6,7,0 wf) attachments=1 flags=0 dyn=0,1',
+            'PIPELINE 12 layout=2 rp=a/0 depth=1/1/op3 stencil=0 blend0=0(0,0,0/0,0,0 wf) attachments=1 flags=0 dyn=1000267007',
+            'SUBMIT queue=d batches=1 fence=f present=25',
+            '  cb ae (6 commands; constants read at submit)',
+            '    BEGIN_PASS rp=a fb=b area=0,0 1280x720 clears=2 subpasses=1 sp0(color=1 depth=1 resolve=0)',
+        ]
+        mixed = [
+            '  secondary cb e1 (4 commands; constants read at submit)',
+            '    PIPELINE 11 point=0 [model]',
+            '    DRAW_INDEXED indices=4 class=model',
+            '    PIPELINE 10 point=0 [model]',
+            '    DRAW_INDEXED_INDIRECT_COUNT max=4 class=model',
+        ]
+        untrusted = [
+            '  secondary cb e2 (6 commands; constants read at submit)',
+            '    PIPELINE 10 point=0 [missing]',
+            '    DRAW_INDEXED indices=4 class=fixedfunction',
+            '    PIPELINE 12 point=0 [model]',
+            '    DRAW_INDEXED indices=4 class=model',
+            '    PIPELINE 11 point=0 [weather]',
+            '    DRAW vertices=4 class=weather HIDDEN',
+        ]
+        execution = ['    EXECUTE 1: e1', '    EXECUTE 1: e2', '    END_PASS']
+        row, = draw_order.analyze(setup + execution + untrusted + mixed)
+        self.assertEqual(row['order'], 'interleaved')
+        self.assertEqual(row['first_transparent']['secondary_index'], 0)
+        self.assertEqual(row['last_opaque']['draw_index'], 1)
+        self.assertEqual(row['secondaries'][1]['counts'], {'untrusted': 2, 'hidden': 1})
+        self.assertIsNone(row['candidate_after_secondary'])
+
+        opaque = mixed[:1] + mixed[3:]
+        transparent = [mixed[0].replace('e1', 'e2'), *mixed[1:3]]
+        row, = draw_order.analyze(setup + execution + transparent + opaque)
+        self.assertEqual(row['order'], 'ordered_at_secondary_boundary')
+        self.assertEqual(row['candidate_after_secondary'], 0)
+        row, = draw_order.analyze(setup + execution + opaque)
+        self.assertTrue(row['untrusted'])
+        self.assertIsNone(row['candidate_after_secondary'])
+        with self.assertRaisesRegex(ValueError, 'incomplete EXECUTE list'):
+            draw_order.analyze(setup + ['    EXECUTE 2: e1', '    END_PASS'] + opaque)
+
+    def test_paired_vulkan_haze_requires_matching_inputs_and_four_effect_witnesses(self):
+        from PIL import Image
+
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            paths = []
+            for case, (game, key, filename) in haze_parity.BACKENDS.items():
+                for enabled in (False, True):
+                    folder = root / f'{case}-{enabled}'
+                    folder.mkdir()
+                    image = folder / filename
+                    Image.new('RGB', (4, 3), (30 if enabled else 0, 0, 0)).save(image)
+                    state = ('active' if enabled else 'disabled') if case == 'native-vulkan' else enabled
+                    profile = 'northlight-quality.ini' if case == 'native-vulkan' else 'northlight/ao.ini'
+                    report = dict.fromkeys(haze_parity.SCENE_KEYS, 'matching')
+                    report.update(status='PASS', case=case, resolution='4x3', graphics_sha256='0' * 64,
+                                  effects_requested=None, horizon_haze_requested=50 if enabled else 0,
+                                  render_profile_requested=False,
+                                  runtime=dict(case=case, client_executable=game, renderer='Vulkan', presentation='SDR',
+                                               effects={'HorizonHaze': state}),
+                                  backend=dict(horizon_haze=enabled, layer_loaded=case == 'x64-vklayer'),
+                                  runtime_sha256={game: '0' * 64, 'Vulkan manifest.txt': '1' * 64,
+                                                  profile: ('2' if enabled else '3') * 64},
+                                  frame_images={key: dict(file=filename, sha256=haze_parity.digest(image), width=4, height=3)})
+                    if case == 'x64-vklayer':
+                        report['runtime_sha256']['northlight/VkLayer_northlight.dll'] = '4' * 64
+                    path = folder / 'result.json'
+                    path.write_text(json.dumps(report), encoding='utf-8')
+                    paths.append(path)
+            self.assertEqual(haze_parity.verify(paths)['enabled_strength'], 50)
+            report['backend']['horizon_haze'] = None
+            path.write_text(json.dumps(report), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'does not prove isolated Horizon Haze'):
+                haze_parity.verify(paths)
+            report['backend']['horizon_haze'] = True
+            report['runtime_sha256']['Vulkan manifest.txt'] = '5' * 64
+            path.write_text(json.dumps(report), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'must differ only'):
+                haze_parity.verify(paths)
+            report['runtime_sha256']['Vulkan manifest.txt'] = '1' * 64
+            path.write_text(json.dumps(report), encoding='utf-8')
+            image.write_bytes(b'changed after the run')
+            with self.assertRaisesRegex(ValueError, 'mismatched world.bmp hash'):
+                haze_parity.verify(paths)
+
+    def test_stock_and_vklayer_stage_distinct_payloads(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary, patch.object(bench.live, 'stage_pe'):
+            root = Path(temporary)
+            source, package = root / 'source', root / 'package'
+            source.mkdir()
+            (source / 'WowClient64.exe').touch()
+            (source / 'version.dll').write_bytes(b'installed')
+            liquid_archive = 'northlight-liquids-d3d11.bin'
+            (source / liquid_archive).write_bytes(b'installed-liquid-data')
+            for relative in bench.VKLAYER_FILES:
+                (package / relative).parent.mkdir(exist_ok=True, parents=True)
+                (package / relative).write_bytes(b'packaged')
+            aurora_asset = 'northlight/aurora-mask.blp'
+            (package / aurora_asset).write_bytes(b'private-aurora-asset')
+            quality = 'northlight-quality.ini'
+            (package / quality).write_text('[Quality]\nEffects=1\nHorizonHaze=30\n', encoding='ascii')
+            for name in ('shot.bmp', 'shot.request', 'northlight-vklayer.log'):
+                (package / 'northlight' / name).touch()
+            for case in ('stock-vulkan', 'x64-vklayer'):
+                client = root / case
+                args = Namespace(case=case, client=source, data=source / 'Data', runtime=package,
+                                 capture_frame=case == 'x64-vklayer')
+                receipt = {'runtime': {}}
+                bench.stage(args, 'ratchet', client, receipt)
+                scene = (client / 'Interface/AddOns' / bench.ADDON / 'Scene.lua').read_text()
+                self.assertIn(f'NorthlightBenchmarkScreenshot = {str(args.capture_frame).lower()}', scene)
+                for relative in bench.VKLAYER_FILES:
+                    if case == 'stock-vulkan':
+                        self.assertFalse((client / relative).exists())
+                    else:
+                        self.assertEqual((client / relative).read_bytes(), b'packaged')
+                self.assertFalse((client / 'northlight/shot.bmp').exists())
+                self.assertFalse((client / 'northlight/northlight-vklayer.log').exists())
+                if case == 'x64-vklayer':
+                    self.assertEqual(receipt['runtime_sha256'][liquid_archive], bench.live.digest(source / liquid_archive))
+                    self.assertEqual((client / liquid_archive).read_bytes(), b'installed-liquid-data')
+                    self.assertEqual(receipt['runtime_sha256'][aurora_asset], bench.live.digest(package / aurora_asset))
+                    self.assertEqual((client / aurora_asset).read_bytes(), b'private-aurora-asset')
+                    self.assertEqual(receipt['runtime_sha256'][quality], bench.live.digest(package / quality))
+                else:
+                    self.assertFalse((client / liquid_archive).exists())
+                    self.assertFalse((client / aurora_asset).exists())
+                    self.assertFalse((client / quality).exists())
+            profile = Path('northlight/ao.ini')
+            (package / profile).write_text('radius = 3\nstrength = 21\nhaze = 7\ndebug = 2\nhide = model\n')
+            args.horizon_haze = 100
+            client = root / 'layer-shared-haze'
+            receipt = {'runtime': {}}
+            bench.stage(args, 'ratchet', client, receipt)
+            self.assertEqual((client / profile).read_bytes(), (package / profile).read_bytes())
+            self.assertEqual((client / quality).read_text().split(), ['[Quality]', 'WorldFog=1', 'HorizonHaze=100', 'Effects=1'])
+            self.assertEqual(receipt['runtime_sha256'][quality], bench.live.digest(client / quality))
+            self.assertIn('HorizonHaze=30', (package / quality).read_text())
+            (package / quality).unlink()
+            client = root / 'layer-haze'
+            receipt = {'runtime': {}}
+            bench.stage(args, 'ratchet', client, receipt)
+            self.assertEqual((client / profile).read_text().split(),
+                             'radius = 3 strength = 21 debug = 2 hide = model haze = 100'.split())
+            self.assertEqual(receipt['runtime_sha256'][profile.as_posix()], bench.live.digest(client / profile))
+            args.horizon_haze = None
+            with (package / profile).open('a', encoding='utf-8') as stream:
+                stream.write('CatalogueLamps = 1\nProbeGi = 1\nActorshadows = 1\n'
+                             'tideglassmagmaglow = 1\ntideglassmagmabracket = 1\nequipmentfog = 1\n')
+            for effects in (0, 1):
+                client = root / f'layer-{effects}'
+                args.effects = effects
+                receipt = {'runtime': {}}
+                bench.stage(args, 'ratchet', client, receipt)
+                staged = (client / profile).read_text()
+                lighting = ('CatalogueLamps = 1 ProbeGi = 1 Actorshadows = 1 '
+                            'tideglassmagmaglow = 1 tideglassmagmabracket = 1 equipmentfog = 1' if effects else
+                            'cataloguelamps = 0 cataloguefog = 0 cataloguepointshadows = 0 probegi = 0 staticshadows = 0 '
+                            'actorshadows = 0 celestialeffects = 0 tideglasswakes = 0 tideglassactormirror = 0 '
+                            'tideglassmagma = 0 tideglassmagmashade = 0 tideglassmagmaglow = 0 '
+                            'tideglassmagmabracket = 0 equipmentfog = 0 wmocavity = 0 '
+                            'terrainweather = none')
+                self.assertEqual(staged.split(), f'radius = 3 {lighting} strength = {100 * effects} '
+                                 f'haze = {50 * effects} bloom = {effects} worldfog = {effects} '
+                                 f'regionalfog = {effects} nightbrightness = {50 * effects} fogclouds = {effects} '
+                                 f'skyclouds = {effects} tideglassunderwater = {effects} tideglasssurface = {effects} '
+                                 f'tideglassreflections = {effects} staticmirror = 0 aurora = {100 * effects} rainlens = {effects} '
+                                 f'snowlens = {effects} snowfrost = {effects} sandlens = {effects} debug = 0 hide = none'.split())
+                self.assertEqual(receipt['runtime_sha256'][profile.as_posix()], bench.live.digest(client / profile))
+            self.assertIn('strength = 21', (package / profile).read_text())
+            (package / quality).write_text('[Quality]\nEffects=1\nWorldFog=1\n')
+            args.effects = 0
+            client = root / 'layer-shared-effects-off'
+            receipt = {'runtime': {}}
+            bench.stage(args, 'ratchet', client, receipt)
+            self.assertEqual((client / quality).read_text().split(), ['[Quality]', 'Effects=0', 'WorldFog=1'])
+            self.assertEqual(receipt['runtime_sha256'][quality], bench.live.digest(client / quality))
+
+    def test_vklayer_evidence_requires_the_player_layer_and_a_completed_world_snapshot(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=root / 'shaders')
+            (root / 'vulkan.log').write_text(
+                'swapchain created 1280x720, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\nfirst frame presented\n')
+            log = root / 'northlight-vklayer.log'
+            header = ('LAYER VK_LAYER_NORTHLIGHT loaded into WowClient64.exe (interface 2)\n'
+                      f'MANIFEST {args.vulkan_shaders} records=2 spirvFilesHashed=2\n'
+                      'EFFECTHOST frame over colour view 1 depth image 2 1280x720 ok=1\n')
+            log.write_text(header, encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'completed Vulkan world snapshot'):
+                bench.backend_evidence(args, root)
+            with log.open('a', encoding='utf-8') as stream:
+                stream.write('CONTACTAO first injection after world pass\nSHOT wrote 1280x720 world target\n')
+                stream.write('WSI surface formats count=7 appColorSpaceExt=0 scrgbAdvertised=1\n'
+                             'WSI first present swapchain=2abcd frame=1 format=44 colorSpace=0 scrgb=0 result=0\n')
+            info = bench.backend_evidence(args, root)
+            self.assertEqual((info['contact_ao'], info['horizon_haze']), (True, False))
+            self.assertEqual(info['layer_wsi_present'],
+                             dict(swapchain='2abcd', frame=1, format=44, color_space=0, scrgb=False, result=0))
+            self.assertEqual(info['layer_wsi_formats'], dict(count=7, app_color_space_extension=False, scrgb_advertised=True))
+            args.water_snapshot = True
+            with self.assertRaisesRegex(ValueError, 'pre-water color and depth snapshot'):
+                bench.backend_evidence(args, root)
+            with log.open('a', encoding='utf-8') as stream:
+                stream.write('WATERSCENE captured prefix=secondary-boundary\nWATERSCENE captured prefix=mixed-secondary\n'
+                             'AOACTOR indirect replay batches=7\nTIDEGLASS underwater active medium=water depth=4.125 source=archive\n')
+                stream.write('HORIZONHAZE active\nWORLDFOG active\n'
+                             'WORLDFOG terrain active map=Kalimdor ground=-26.8974 origin=(-1232 -4096) cells=4096\n'
+                             'WORLDFOG noise active map=Kalimdor weight=0.25 seconds=1.5\n'
+                             'WORLDFOG noise volume resident\nHORIZONHAZE edge active\nHORIZONHAZE solar active\n'
+                             'RAINFOG active\nFOGCLOUDS active\nSKYCLOUDS active\nAOACTOR active method=3 draws=2\n')
+            info = bench.backend_evidence(args, root)
+            self.assertEqual(info['pre_water_snapshots'], ['mixed-secondary', 'secondary-boundary'])
+            self.assertEqual(info['actor_indirect_batches'], 7)
+            self.assertEqual(info['tideglass_underwater'], dict(medium='water', depth=4.125, source='archive'))
+            args.water_snapshot = False
+            args.require_water_surface = True
+            with self.assertRaisesRegex(ValueError, 'Tideglass surface composite'):
+                bench.backend_evidence(args, root)
+            args.require_aurora = True
+            with log.open('a', encoding='utf-8') as stream:
+                stream.write('TIDEGLASS surface active material=water prefix=verified\n')
+            with self.assertRaisesRegex(ValueError, 'authenticate and render'):
+                bench.backend_evidence(args, root)
+            with log.open('a', encoding='utf-8') as stream:
+                stream.write('AURORA active admitted=18 executed=18 ribbon=d6ed76479860b6a7 mask=5f9b4767929f6573\n')
+            accepted = bench.backend_evidence(args, root)
+            self.assertTrue(accepted['tideglass_surface'])
+            self.assertEqual((accepted['aurora']['admitted'], accepted['aurora']['executed']), (18, 18))
+            args.require_water_surface = args.require_aurora = False
+            self.assertTrue(info['horizon_haze'] and info['world_fog'])
+            self.assertTrue(all(info[key] for key in ('haze_edge', 'haze_solar', 'rain_fog', 'fog_clouds', 'sky_clouds')))
+            self.assertEqual(info['actor_ao'], dict(method=3, draws=2))
+            self.assertEqual(info['fog_terrain'],
+                             dict(map='Kalimdor', ground=-26.8974, origin=[-1232, -4096], cells=4096))
+            self.assertEqual(info['fog_noise'], dict(map='Kalimdor', weight=.25, seconds=1.5, resident=True))
+            with self.assertRaisesRegex(ValueError, 'loaded the Northlight Vulkan layer'):
+                bench.backend_evidence(Namespace(case='stock-vulkan'), root)
+            start = header.split('EFFECTHOST')[0]
+            shot = 'SHOT wrote 1280x720 world target\n'
+            off = '12:00:00.000 [  123] VULKAN world effects disabled\n'
+            ao = 'CONTACTAO first injection after world pass\n'
+            bloom = 'CONTACTBLOOM active\n'
+            args.horizon_haze = 100
+            body = header + ao + shot + 'CONTACTAO ao.ini: strength=0.600 haze=100\n'
+            log.write_text(body, encoding='ascii')
+            with self.assertRaisesRegex(ValueError, 'did not render the requested Horizon Haze'):
+                bench.backend_evidence(args, root)
+            log.write_text(body + 'HORIZONHAZE active\n', encoding='ascii')
+            self.assertTrue(bench.backend_evidence(args, root)['horizon_haze'])
+            args.horizon_haze = 0
+            with self.assertRaisesRegex(ValueError, 'did not confirm staged Horizon Haze'):
+                bench.backend_evidence(args, root)
+            log.write_text(body.replace('haze=100', 'haze=0'), encoding='ascii')
+            self.assertFalse(bench.backend_evidence(args, root)['horizon_haze'])
+            args.horizon_haze = None
+            for effects in (0, 1):
+                args.effects = effects
+                settings = (f'CONTACTAO ao.ini: strength={.6 * effects:.3f} debug=0 masks=1 '
+                            f'haze={50 * effects} bloom={effects} worldfog={effects} regionalfog={effects} '
+                            f'nightbrightness={50 * effects} rainlens={effects} snowlens={effects} snowfrost={effects} sandlens={effects} hide=none\n'
+                            f'OUTDOOR ao.ini: fogclouds={effects}\n'
+                            f'SKYCLOUDS ao.ini: skyclouds={effects}\n'
+                            f'TIDEGLASS ao.ini: tideglassunderwater={effects}\n')
+                evidence = (header + ao + bloom if effects else start + off) + shot
+                log.write_text(evidence)
+                with self.assertRaisesRegex(ValueError, 'staged Effects='):
+                    bench.backend_evidence(args, root)
+                log.write_text(settings + evidence)
+                checked = bench.backend_evidence(args, root)
+                self.assertEqual((checked['contact_ao'], checked['bloom']), (bool(effects), bool(effects)))
+                with log.open('a') as stream:
+                    stream.write(off if effects else ao)
+                with self.assertRaisesRegex(ValueError, f'Effects={effects}'):
+                    bench.backend_evidence(args, root)
+                if not effects:
+                    for extra in ('RAINLENS active\n', 'WORLDFOG active\n', bloom, 'CATALOGUELAMPS active map=Kalimdor count=3\n',
+                                  'LOCALPROBEGI active map=Kalimdor probes=27 spacing=8\n',
+                                  'CATALOGUEFOG active map=Kalimdor medium=imported\n',
+                                  'CATALOGUEPOINTSHADOW active map=Kalimdor source=1 id=7 faces=6\n',
+                                  'LOCALPROBEGI catalogue bounce map=Kalimdor points=2\n',
+                                  'STATICSUN actors active map=Kalimdor direct draws=3\n',
+                                  'STATICSUN actor indirect replay batches=58\n', 'WORLDFOG depth filter active\n',
+                                  'TIDEGLASS actor reflection submitted flat-plane static-cache direct=79 height=0.000 faces=231596\n',
+                                  'TIDEGLASS magma shade active source=Native patterns=authored shore=screen agitation=unavailable\n',
+                                  'TIDEGLASS ship wakes active map=Kalimdor boats=1\n'):
+                        log.write_text(settings + evidence + extra)
+                        with self.assertRaisesRegex(ValueError, 'Effects=0'):
+                            bench.backend_evidence(args, root)
+                else:
+                    log.write_text(settings + evidence + 'CATALOGUELAMPS active map=Kalimdor count=3\n'
+                                   'LOCALPROBEGI active map=Kalimdor probes=27 spacing=8\n')
+                    checked = bench.backend_evidence(args, root)
+                    self.assertEqual((checked['catalogue_lamps'], checked['local_probe_gi']), (3, 27))
+
+    def test_vklayer_world_image_rejects_truncated_and_flat_captures(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            path = Path(temporary) / 'world.bmp'
+            width, height = 64, 40
+            header = bytearray(54)
+            header[:2] = b'BM'
+            struct.pack_into('<IIiiHHI', header, 10, 54, 40, width, -height, 1, 32, 0)
+            path.write_bytes(header)
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                bench.vklayer_world_image(path, '64x40')
+            path.write_bytes(header + bytes(width * height * 4))
+            with self.assertRaisesRegex(ValueError, 'insufficient visible detail'):
+                bench.vklayer_world_image(path, '64x40')
+            row = bytes(4 * width // 2) + bytes([128] * (4 * width // 2))
+            path.write_bytes(header + row * height)
+            self.assertEqual(bench.vklayer_world_image(path, '64x40')['terrain_luma_p90'], 128)
+            path.write_bytes(header + bytes((0, 179, 0, 255)) + row[4:] + row * (height - 1))
+            self.assertEqual(bench.vklayer_world_image(path, '64x40', 1)['reflection_hit_pixels'], 1)
+            path.write_bytes(header + bytes((179, 179, 0, 255)) + row[4:] + row * (height - 1))
+            self.assertEqual(bench.vklayer_world_image(path, '64x40', 6)['static_mirror_hit_pixels'], 1)
 
     def test_game_screenshot_requires_fresh_complete_detailed_pixels_at_requested_size(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:

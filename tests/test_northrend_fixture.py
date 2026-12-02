@@ -20,6 +20,7 @@ from run_northrend_baseline import graphics_profile, renderer_profile, scan, war
 
 
 def packets():
+    assert server.spell_visual_packet(0x0011223344556677, 3770).hex() == '7766554433221100ba0e0000'
     data = server.character_list()
     assert data[:9] == struct.pack('<BQ', 1, 1)
     assert data[9:20] == b'Northlight\0'

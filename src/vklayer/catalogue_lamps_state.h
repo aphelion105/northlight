@@ -1,0 +1,49 @@
+#pragma once
+
+#include "../lights/local_light_selection.h"
+#include "tideglass_static_mirror_state.h"
+#include <future>
+#include <memory>
+
+namespace nlvk {
+struct CatalogueLamps {
+    static constexpr unsigned Capacity=64;
+    struct Region {
+        std::string map;
+        std::array<float,3> eye{};
+        std::vector<NorthlightLocalLights::Light> lights;
+
+        bool covers(const char* nextMap,const float* nextEye,float radius)const{
+            if(map!=nextMap)return false;
+            float distance2=0.f;
+            for(unsigned axis=0;axis<3;++axis){
+                const float delta=nextEye[axis]-eye[axis];
+                distance2+=delta*delta;
+            }
+            return distance2<radius*radius;
+        }
+    };
+    std::shared_ptr<NorthlightLocalLights::Cache> cache;
+    std::future<Region> pending;
+    Region resident;
+    bool logged=false;
+};
+
+struct CataloguePointCasters {
+    struct Key {
+        std::string map;
+        uint64_t source=0;
+        std::array<float,4> pose{};
+        bool operator==(const Key& other)const{return map==other.map&&source==other.source&&pose==other.pose;}
+    };
+    struct Build {static_mirror::Arena arena;std::string rejection;};
+    Key pendingKey,residentKey,rejectedKey;
+    std::shared_ptr<NorthlightGI::LocalSceneCache> cache;
+    std::future<Build> pending;
+    std::shared_ptr<const static_mirror::DeviceArena> resident;
+    std::weak_ptr<const static_mirror::DeviceArena> retiring;
+    uint64_t retryAt=0;
+    std::atomic<bool> drew{false};
+    std::atomic<bool> noEligible{false};
+};
+}

@@ -55,12 +55,13 @@ int main(){
     assert(layout.materials&&layout.liquidSettings==0x103000);
     assert(layout.ships&&layout.transportList==0x104000&&layout.shipVtable==0x80100&&layout.poses);
 
-    // The lookup must call this status function; materials need admitted liquid types.
-    {auto c=client();c.rel(0x200,1,5,Code::Rva+0x180);const auto l=c.resolve();assert(!l.liquid&&!l.materials&&l.ships);}
+    // Camera state remains available when the material lookup fails proof.
+    {auto c=client();c.rel(0x200,1,5,Code::Rva+0x180);const auto l=c.resolve();
+     assert(l.cameraDepth==0x101000&&l.cameraType==0x101100&&!l.liquid&&!l.materials&&l.ships);}
     // A changed record reader rejects the liquid table layout.
     {auto c=client();c.bytes[0x300+3]='\xf0';assert(!c.resolve().liquid);}
     // Globals must be in .data and the liquid settings entries must follow the bank.
-    {auto c=client();c.rel(0x105,4,8,0x90000);assert(!c.resolve().liquid);}
+    {auto c=client();c.rel(0x105,4,8,0x90000);const auto l=c.resolve();assert(!l.cameraDepth&&!l.cameraType&&!l.liquid);}
     {auto c=client();c.rel(0x400,3,7,0x103010);const auto l=c.resolve();assert(l.liquid&&!l.materials);}
     {auto c=client();c.put(0x480,"\x8b\x41\x08\xc3");assert(!c.resolve().materials);}
     // A second copy of a signature is ambiguous.

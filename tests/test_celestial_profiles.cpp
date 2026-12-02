@@ -86,7 +86,7 @@ int main(int argc,char** argv){
     const auto& green=t.at("Azeroth",85);assert(green.disc[1][1]>green.disc[1][0]);
     assert(t.at("Azeroth",999999).mix[1]==0&&t.at("Kalimdor",85).mix[1]==0);
     unsigned rejected=0;
-    for(const char* bad:{"[Azeroth:85]\nmoon_disc=nan,1,0", "[Azeroth:85]\nmoon_light_strength=-1", "[Azeroth:85]\nmoon_light_mix=1.1", "[Azeroth:85]\nmoon_disc=0,1,0,1", "[Azeroth:85]\nmoon_light=0,0,0", "[Azeroth:85]\nunknown=1", "[Azeroth:85]\nmoon_disc_gain=9", "[Azeroth:85]\n[default]", "[Azeroth:85]\n[Azeroth:85]", "[Azeroth:0]", "[bad:85]", "[Azeroth:85]\nmoon_disc_gain=1\nmoon_disc_gain=2"}){
+    for(const char* bad:{"[Azeroth:85]\nmoon_disc=nan,1,0", "[Azeroth:85]\nmoon_light_strength=-1", "[Azeroth:85]\nmoon_light_mix=1.1", "[Azeroth:85]\nmoon_disc=0,1,0,1", "[Azeroth:85]\nmoon_light=0,0,0", "[Azeroth:85]\nunknown=1", "[Azeroth:85]\nmoon_disc_gain=9", "[Azeroth:85]\n[default]", "[Azeroth:85]\n[Azeroth:85]", "[Azeroth:0]", "[../bad:85]", "[Azeroth:85]\nmoon_disc_gain=1\nmoon_disc_gain=2"}){
         std::istringstream in(bad);assert(!parse(in,t,error));assert(t.zones.size()==configuredCount&&near(t.at("Azeroth",85).mix[1],.8f));++rejected;
     }
     // Sun and moon recolor independently, conserve luminance until strength is
@@ -94,9 +94,11 @@ int main(int argc,char** argv){
     for(unsigned v=0;v<256;++v){
         NorthlightCelestial::Context sky;sky.sun.nativeAppearance=true;sky.sun.nativeTint[0]=float(v)/255;sky.sun.nativeTint[1]=.25f;sky.sun.nativeTint[2]=.75f;
         sky.sun.angularRadius=sky.sun.nativeAngularRadius=.023456f;sky.sun.direction[2]=1;sky.moon.direction[2]=-1;
-        const float light[]={.7f,.6f,.4f};NorthlightCelestial::applyRendererPolicy(sky,light);auto custom=green;
-        custom.disc[0][0]=0;custom.disc[0][1]=1;custom.disc[0][2]=0;apply(custom,light,sky);
+        const float light[]={.7f,.6f,.4f};NorthlightCelestial::applyRendererPolicy(sky,light);
         for(unsigned k=0;k<3;++k)assert(sky.sun.tint[k]==sky.sun.nativeTint[k]);
+        auto custom=green;
+        custom.disc[0][0]=0;custom.disc[0][1]=1;custom.disc[0][2]=0;apply(custom,light,sky);
+        for(unsigned k=0;k<3;++k)assert(sky.sun.tint[k]==custom.disc[0][k]);
         assert(sky.sun.angularRadius==.023456f&&sky.sun.nativeAngularRadius==.023456f&&sky.sun.emission==custom.gain[0]);
     }
     unsigned cases=0;float native[]={.32157f,.75294f,.98824f};

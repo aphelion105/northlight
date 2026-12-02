@@ -103,6 +103,7 @@ SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrai
 RAIN_STATE = 5  # Heavy rain in the 3.3.5 SMSG_WEATHER state table.
 SNOW_STATE = 8
 SAND_STATE = 42
+WEATHER_STATES = {'rain': RAIN_STATE, 'snow': SNOW_STATE, 'sand': SAND_STATE}
 CROWD_SIZES = range(50, 129)
 SMALL_BENCHMARK_CROWD = 8
 DEFAULT_CROWD_SIZE = 128
@@ -198,7 +199,11 @@ def spawn_record(roster, packet):
 
 
 def rain_packet():
-    return struct.pack('<IfB', RAIN_STATE, .85, 1)
+    return weather_packet('rain')
+
+
+def weather_packet(kind):
+    return struct.pack('<IfB', WEATHER_STATES[kind], .85, 1)
 
 
 def login_clock(world_minute=WORLD_MINUTE):
@@ -452,6 +457,11 @@ def turn_packet(spawn, move_time, *, flying=False):
     return teleport_packet(position, move_time, 1, flying=flying)
 
 
+def spell_visual_packet(guid, kit):
+    # SMSG_PLAY_SPELL_VISUAL reads the full GUID followed by the SpellVisualKit row.
+    return struct.pack('<QI', guid, kit)
+
+
 def mesh_travel_stop(spawn, sequence):
     if sequence == 2:
         return (spawn[0] + 96.0, *spawn[1:])
@@ -463,11 +473,12 @@ def mesh_travel_stop(spawn, sequence):
 def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=None, camera_turn=None, *,
           flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False,
           rain=False, snow=False, sand=False,
-          world_minute=WORLD_MINUTE, menu_race=1):
+          world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None):
     roster = scene_roster(scene, crowd_size)
     quests = QUEST_STATUS if scene == QUEST else {}
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
+    precipitation = weather or ('sand' if sand else 'snow' if snow else 'rain' if rain or scene in ('rain', 'shoreline') else None)
     outgoing = incoming_cipher = lambda data: data
     with sock.makefile('rb') as incoming:
         def receive():
@@ -512,11 +523,10 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
         in_world = False
         named = set()
         weather_triggered = set()
-        weather_kind, weather_state = (('sand', SAND_STATE) if sand else ('snow', SNOW_STATE) if snow else
-                                       ('rain', RAIN_STATE) if rain or scene in ('rain', 'shoreline') else ('', 0))
         pending_camera = None
         route_sequence = 1
         benchmark_requested = benchmark_armed = False
+        visual_due = []
 
         def arm_benchmark():
             nonlocal benchmark_armed
@@ -537,10 +547,17 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
             send(0x04D, b'')
             named.clear()
             weather_triggered.clear()
+            visual_due.clear()
             benchmark_requested = benchmark_armed = False
             print('PLAYER_LOGOUT', flush=True)
         while True:
-            if in_world and (return_to_menu is not None or camera_turn is not None or camera_route is not None or mesh_travel is not None):
+            if in_world and (return_to_menu is not None or camera_turn is not None or camera_route is not None or mesh_travel is not None or visual_due):
+                if visual_due and time.monotonic() >= visual_due[0]:
+                    visual_due.pop(0)
+                    actors = tuple(roster)[:3] or (1,)
+                    for guid in actors:
+                        send(0x1F3, spell_visual_packet(guid, spell_visual_kit))
+                    print(f'SPELL_VISUAL_SENT kit={spell_visual_kit} actors={len(actors)}', flush=True)
                 if return_to_menu is not None and return_to_menu.is_file():
                     return_to_menu.unlink()
                     return_to_menu = None
@@ -610,6 +627,11 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                         arm_benchmark()
                     elif benchmark_armed and message in ('start', 'right', 'done'):
                         print(f'BENCH phase={message} tick_ns={benchmark_clock_ns()}', flush=True)
+                        if message == 'start' and spell_visual_kit:
+                            start = time.monotonic()
+                            visual_due[:] = [start, start + 2.5, start + 5.0]
+                        elif message == 'done':
+                            visual_due.clear()
                     elif benchmark_armed and message.startswith('effects:'):
                         print(f'BENCH_EFFECTS {message.removeprefix("effects:")}', flush=True)
                     elif benchmark_armed and (message.startswith(('header:', 'data:')) or message == 'complete'):
@@ -622,12 +644,12 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 label = 'CAMERA_TURN_ACK' if pending_camera == 1 else 'CAMERA_ROUTE_ACK'
                 print(f'{label} sequence={pending_camera}', flush=True)
                 pending_camera = None
-            elif weather_state and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
+            elif precipitation and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
                 if opcode not in weather_triggered:
-                    body = rain_packet() if weather_state == RAIN_STATE else struct.pack('<IfB', weather_state, .85, 1)
+                    body = weather_packet(precipitation)
                     send(0x2F4, body)
                     weather_triggered.add(opcode)
-                    print(f'WEATHER_SENT kind={weather_kind} source={opcode:03x} packet={body.hex()}', flush=True)
+                    print(f'WEATHER_SENT kind={precipitation} source={opcode:03x} packet={body.hex()}', flush=True)
             elif opcode == 0x050 and len(body) == 8:
                 guid = little(body)
                 if guid == 1 or guid in roster:
@@ -676,10 +698,12 @@ def main():
     parser.add_argument('--crowd-size', type=int, choices=(SMALL_BENCHMARK_CROWD, *CROWD_SIZES),
                         default=DEFAULT_CROWD_SIZE, metavar='8,50..128')
     parser.add_argument('--gameplay-benchmark', action='store_true', help='Authorize the in-world timing add-on')
+    parser.add_argument('--spell-visual-kit', type=int, help='Play the selected installed SpellVisualKit on fixture actors')
     weather_fixture = parser.add_mutually_exclusive_group()
     weather_fixture.add_argument('--rain', action='store_true', help='Send the heavy rain fixture in this scene')
     weather_fixture.add_argument('--snow', action='store_true', help='Send the heavy snow fixture in this scene')
     weather_fixture.add_argument('--sand', action='store_true', help='Send the sandstorm fixture in this scene')
+    weather_fixture.add_argument('--weather', choices=WEATHER_STATES, help='Send a heavy weather fixture')
     parser.add_argument('--world-minute', type=int, choices=range(1440), default=WORLD_MINUTE,
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
     parser.add_argument('--menu-race', type=int, choices=(1, 3, 4), default=1,
@@ -687,6 +711,8 @@ def main():
     args = parser.parse_args()
     if args.crowd_size == SMALL_BENCHMARK_CROWD and not args.gameplay_benchmark:
         parser.error('The 8-player crowd requires --gameplay-benchmark')
+    if args.spell_visual_kit is not None and (not args.gameplay_benchmark or not 1 <= args.spell_visual_kit <= 0xFFFFFFFF):
+        parser.error('A spell visual kit must be a positive uint32 on the gameplay benchmark')
     session = {}
     with listen(args.auth_port) as auth, listen(0) as game:
         port = game.getsockname()[1]
@@ -696,7 +722,8 @@ def main():
         serve(game, lambda sock: world(sock, session, args.scene, args.crowd_size, args.return_to_menu,
                                        args.camera_turn, flying=args.flying, mesh_travel=args.mesh_travel, gameplay_benchmark=args.gameplay_benchmark,
                                        rain=args.rain, snow=args.snow, sand=args.sand,
-                                       world_minute=args.world_minute, menu_race=args.menu_race))
+                                       world_minute=args.world_minute, menu_race=args.menu_race,
+                                       weather=args.weather, spell_visual_kit=args.spell_visual_kit))
 
 
 if __name__ == '__main__':

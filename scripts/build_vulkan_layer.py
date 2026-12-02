@@ -10,6 +10,7 @@ glslang: --glslang, VULKAN_SDK, or tools/glslang-*/bin (KhronosGroup/glslang rel
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -49,33 +50,526 @@ def compile_shaders(tool, generated):
     """src/vklayer/*.vert|*.frag -> <generated>/<name>_<stage>.h, a uint32_t array named like the file."""
     generated.mkdir(parents=True, exist_ok=True)
     layer = northlight_paths.SRC / 'vklayer'
-    lens = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders/WeatherLens.vert'
-    for source in [*sorted(layer.glob('*.vert')), *sorted(layer.glob('*.frag')), lens]:
-        name = source.stem + '_' + source.suffix[1:]
-        flags = ['-DNORTHLIGHT_LAYER_RAIN=1'] if source == lens else []
+    haze = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders/HorizonHaze.frag'
+    lens = haze.with_name('WeatherLens.vert')
+    bloom = haze.with_name('BloomComposite.frag')
+    atmosphere = [haze.with_name(name) for name in ('AtmosphereVolume.frag', 'AtmosphereComposite.frag')]
+    regional_fog = [haze.with_name(name) for name in ('RegionalFog.frag', 'RegionalFogComposite.frag')]
+    local_fog = [haze.with_name(name) for name in ('LocalFog.frag', 'LocalFogComposite.frag')]
+    static_sun = haze.with_name('StaticSunComposite.frag')
+    prepare_stock_wmo_cavity(haze.with_name('MaterialRelief.glsl'), generated)
+    sources = [*sorted(layer.glob('*.vert')), *sorted(layer.glob('*.frag')), haze, lens, bloom, static_sun,
+               *atmosphere, *regional_fog, *local_fog, haze.with_name('RegionalAppearance.frag')]
+    variants = [
+        (atmosphere[1], 'DepthBlur', ['-DATMOSPHERE_DEPTH_BLUR=1']),
+        (haze.with_name('PointLighting.frag'), 'Catalogue', ['-DNORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS=1']),
+        (haze.with_name('PointLighting.frag'), 'CatalogueShadow', ['-DNORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS=1',
+            '-DNORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS=1']),
+        (layer / 'static_sun_map.vert', 'PointAtlas', ['-DNORTHLIGHT_VKLAYER_POINT_ATLAS=1', '-I' + str(haze.parent)]),
+        (layer / 'stock_wmo_diffuse.frag', 'Cavity', ['-DNORTHLIGHT_STOCK_WMO_CAVITY=1']),
+        (layer / 'stock_wmo_diffuse.frag', 'Shadowed', ['-DNORTHLIGHT_STOCK_WMO_SHADOWED=1']),
+        (layer / 'stock_wmo_diffuse.frag', 'ShadowedCavity', ['-DNORTHLIGHT_STOCK_WMO_SHADOWED=1',
+                                                           '-DNORTHLIGHT_STOCK_WMO_CAVITY=1']),
+        (layer / 'stock_terrain_weather.frag', 'Rain', ['-DNORTHLIGHT_STOCK_TERRAIN_WEATHER=1']),
+        (layer / 'stock_terrain_weather.frag', 'Snow', ['-DNORTHLIGHT_STOCK_TERRAIN_WEATHER=2']),
+        (layer / 'stock_terrain_weather.frag', 'Auto', ['-DNORTHLIGHT_STOCK_TERRAIN_WEATHER=3']),
+        (atmosphere[0], 'Clouds', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1',
+                                   '-DNORTHLIGHT_VKLAYER_FOG_CLOUDS=1']),
+        (atmosphere[0], 'Terrain', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1']),
+        (atmosphere[0], 'Noise', ['-DNORTHLIGHT_VKLAYER_NOISE=1']),
+        (atmosphere[0], 'TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1']),
+    ]
+    variants.extend(
+        (atmosphere[0], prefix + suffix, ['-DSPELL_FOG_CURVE=1', *extra, *defines])
+        for prefix, extra in (('SpellCurve', []), ('EarlySpellCurve', ['-DNORTHLIGHT_VKLAYER_EARLY_SPELL_FOG=1']))
+        for suffix, defines in (
+            ('', []),
+            ('Terrain', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1']),
+            ('Noise', ['-DNORTHLIGHT_VKLAYER_NOISE=1']),
+            ('TerrainNoise', ['-DNORTHLIGHT_VKLAYER_TERRAIN=1', '-DNORTHLIGHT_VKLAYER_NOISE=1']),
+        )
+    )
+    for source, suffix, variant in [*((source, '', []) for source in sources), *variants]:
+        name = source.stem + suffix + '_' + source.suffix[1:]
+        defines = ['-DNORTHLIGHT_VKLAYER_MASKS=1'] if source in (haze, static_sun) else []
+        if source == lens:
+            defines.append('-DNORTHLIGHT_LAYER_RAIN=1')
+        if source in atmosphere or source in regional_fog:
+            defines.append('-DNORTHLIGHT_VKLAYER_ATMOSPHERE=1')
+        if source in local_fog:
+            defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
+        defines.extend(variant)
         if source.name in ('lens_rain.frag', 'lens_deposit.frag', 'lens_grit.frag'):
-            flags.append('-I' + str(northlight_paths.SHADERS))
-        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', *flags, '--vn', name + '_spv',
+            defines.append('-I' + str(northlight_paths.SHADERS))
+        if source.name in ('local_probe_gi.frag', 'stock_terrain_weather.frag'):
+            defines.append('-I' + str(haze.parent))
+        if source.name == 'stock_wmo_diffuse.frag':
+            defines.append('-I' + str(generated))
+        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', *defines, '--vn', name + '_spv',
                                  '-o', str(generated / (name + '.h')), str(source)], capture_output=True, text=True)
         if result.returncode:
             raise SystemExit(f'glslang failed on {source.name}: {result.stdout}{result.stderr}')
+    compile_ao_variants(tool, generated)
+    compile_spell_fog(tool, generated)
+    compile_celestial_veil(tool, generated)
+    compile_aurora(tool, generated)
+    compile_sky_clouds(tool, generated)
+    compile_tideglass(tool, generated)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--vulkan-headers', help='directory that contains vulkan/vk_layer.h')
-    ap.add_argument('--glslang', help='glslang executable')
-    ap.add_argument('--out', type=Path, help='output directory (default <out>/vklayer)')
-    args = ap.parse_args()
-    include = headers(args.vulkan_headers)
-    out = args.out or northlight_paths.out() / 'vklayer'
+def prepare_stock_wmo_cavity(source, generated):
+    """Keep the shared cavity math and compile its settings as constants."""
+    header, separator, body = source.read_text(encoding='utf-8').partition('} nl;')
+    declaration = 'layout(push_constant) uniform MaterialRelief {'
+    if not separator or header.count(declaration) != 1:
+        raise SystemExit('MaterialRelief.glsl: native material settings changed')
+    params = """
+// Texture-space cavity only. The stock pipeline owns its push range.
+const MaterialRelief nl = MaterialRelief(
+    vec4(0.0), vec4(0.0), vec4(0.0, 64.0, 0.0, 0.0),
+    vec4(0.85, 0.0, 64.0, 4.0), vec4(0.0, 0.0, 1.0, 0.0),
+    vec4(1.0, 0.0, 0.0, 1.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0));
+"""
+    adapted = header.replace(declaration, 'struct MaterialRelief {') + '};\n' + params + body
+    (generated / 'StockMaterialRelief.glsl').write_text(adapted, encoding='utf-8')
+
+
+def compile_hlsl_fragment(tool, generated, shader, source, entry, output_type, swizzle=''):
+    wrapper = (source + f'\n{output_type} main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 {{ '
+               f'return {entry}(uv){swizzle}; }}\n')
+    result = subprocess.run(
+        [str(tool), '--stdin', '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
+         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
+         '-o', str(generated / (shader + '.h'))],
+        input=wrapper, capture_output=True, encoding='utf-8')
+    if result.returncode:
+        raise SystemExit(f'glslang failed on {entry}: {result.stdout}{result.stderr}')
+
+
+def compile_spell_fog(tool, generated, *, fixture=False, consumer=False):
+    """Build the verified stock translucent route using the Native SpellFog shader."""
+    patch = Path(__file__).resolve().parent / 'integrations/wowdecomp/northlight-x64.patch'
+    path = 'Engine/Source/Gx/CGxDeviceVulkan/Shaders/SpellFog.glsl'
+    body = patch.read_text(encoding='utf-8').split(f'+++ b/{path}\n', 1)[1]
+    hunk = body.split('\ndiff --git ', 1)[0].splitlines()
+    if not hunk[0].startswith('@@') or any(not line.startswith('+') for line in hunk[1:]):
+        raise SystemExit('SpellFog.glsl: expected a complete native shader addition')
+    shared = '\n'.join(line[1:] for line in hunk[1:])
+    binding = 'layout(set = 0, binding = 15) uniform sampler2D nlSpellFog;'
+    medium = 'vec4 medium = textureLod(nlSpellFog, vec2(log2(1.0 + z) / 12.0, 0.5), 0.0);'
+    if shared.count(binding) != 1 or shared.count(medium) != 1:
+        raise SystemExit('SpellFog.glsl: native medium binding changed')
+    if fixture:
+        # A synthetic homogeneous volume with exactly 75% opacity at clip W=1.
+        kernel = shared.replace(binding, '').replace(medium, 'vec4 medium = vec4(0.0, 0.0, 0.0, 1.0 - exp(-1.38629436 * z));')
+        template = northlight_paths.TESTS / 'vklayer_spell_fog_fixture.glsl'
+        name, output, header = 'SpellFogFixture', 'SpellFogFixture.spv', []
+    else:
+        kernel = shared.replace(binding, binding.replace('0, binding = 15', '4, binding = 0'))
+        template = northlight_paths.SRC / 'vklayer/stock_spell_additive.glsl'
+        name, output = 'StockSpellAdditive', 'StockSpellAdditive_frag.h'
+        header = ['--vn', 'StockSpellAdditive_frag_spv']
+    source = template.read_text(encoding='utf-8')
+    marker = '// NORTHLIGHT_NATIVE_SPELL_FOG'
+    if source.count(marker) != 1:
+        raise SystemExit(f'{template.name}: native shader marker changed')
+    versions = [(name, output, kernel, header)]
+    if not fixture and not consumer:
+        # A recorded secondary can safely bind a host-cleared buffer before the
+        # owning primary publishes its FP16 image. Match the linear clamp sampler.
+        packed = '''layout(std430, set = 4, binding = 0) readonly buffer SpellMedium {
+    uvec2 texels[64];
+} nlSpellMedium;
+vec4 nlSpellTexel(int i) {
+    uvec2 texel = nlSpellMedium.texels[i];
+    return vec4(unpackHalf2x16(texel.x), unpackHalf2x16(texel.y));
+}
+vec4 nlSpellCurve(float u) {
+    float pixel = clamp(u * 64.0 - 0.5, 0.0, 63.0);
+    int lo = int(floor(pixel));
+    return mix(nlSpellTexel(lo), nlSpellTexel(min(lo + 1, 63)), fract(pixel));
+}'''
+        packed_kernel = shared.replace(binding, packed).replace(medium, 'vec4 medium = nlSpellCurve(log2(1.0 + z) / 12.0);')
+        versions.append(('StockSpellAdditivePacked', 'StockSpellAdditivePacked_frag.h', packed_kernel,
+                         ['--vn', 'StockSpellAdditivePacked_frag_spv']))
+    if consumer:
+        versions = [('SpellFogConsumer', 'SpellFogConsumer.spv', kernel, []),
+                    ('SpellFogStockFallback', 'SpellFogStockFallback.spv',
+                     'vec3 nlFogSpell(vec3 rgb, float blend) { return rgb; }', [])]
+    for name, output, body, header in versions:
+        path = generated / f'{name}.frag'
+        path.write_text(source.replace(marker, body), encoding='utf-8')
+        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *header,
+                                 '-o', str(generated / output), str(path)], capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(f'glslang failed on {name}: {result.stdout}{result.stderr}')
+
+
+def compile_celestial_veil(tool, generated):
+    """Bind the Native Vulkan celestial shader source to the layer's effect host."""
+    path = northlight_paths.SHADERS / 'celestial_disc_effects.hlsl'
+    source, separator, _ = path.read_text(encoding='utf-8').partition('\nrow_major float4x4 TerrainMaskMatrix')
+    if not separator:
+        raise SystemExit(f'{path.name}: celestial shader entry layout changed')
+    register_pattern = r'^((?:row_major )?float4(?:x4)? \w+(?:\[\d+\])?) : register\((c\d+)\);[^\n]*'
+    registers = re.findall(register_pattern, source, flags=re.MULTILINE)
+    if not registers or registers[0] != ('float4 DiscSkyComposition', 'c49'):
+        raise SystemExit(f'{path.name}: celestial constant layout changed')
+    source = re.sub(register_pattern, '', source, flags=re.MULTILINE)
+    source = re.sub(r'^sampler2D (\w+) : register\(s(\d+)\);',
+                    r'[[vk::binding(\2, 0)]] sampler2D \1;', source, flags=re.MULTILINE)
+    mask_adapter = '''
+[[vk::binding(8, 0)]] sampler2D LayerWater;
+[[vk::binding(9, 0)]] sampler2D LayerEffect;
+bool protectedCelestialPixel(float2 uv) {
+    return tex2Dlod(LayerWater, float4(uv, 0, 0)).r > 0 ||
+           any(tex2Dlod(LayerEffect, float4(uv, 0, 0)) > 0);
+}
+'''
+    if source.count('return visible;') != 1:
+        raise SystemExit(f'{path.name}: celestial visibility predicate changed')
+    source = source.replace('return visible;', 'return protectedCelestialPixel(uv) ? 0 : visible;')
+    disc_sample = 'float4 texel=tex2Dlod(DiscTexture,float4(local*.5+.5,0,DiscTerrainPolicy.z));'
+    if source.count(disc_sample) != 1:
+        raise SystemExit(f'{path.name}: celestial body sampler changed')
+    source = source.replace(disc_sample, disc_sample + '''
+    // The layer uploads the verified lunar artwork's alpha as a single channel.
+    if (DiscRepair.w < .5) texel.a = max(abs(local.x), abs(local.y)) <= 1 ? texel.r : 0;
+''')
+    adapter = '[[vk::binding(16, 0)]] cbuffer Regs {\n' + '\n'.join(
+        f'    {decl} : packoffset({slot});' for decl, slot in registers
+    ) + '\n    float4 LayerCelestialBounds : packoffset(c57);\n};\n' + mask_adapter
+    shared = adapter + source
+    compile_hlsl_fragment(tool, generated, 'celestial_visibility', shared, 'CelestialHaloVisibilityPS', 'float', '.r')
+    for shader, entry in (('celestial_glare', 'CelestialDiscPS'), ('celestial_veil', 'CelestialVeilPS')):
+        wrapped = shared + f'''
+float4 applyLayerCelestial(float2 uv) {{
+    if (any(uv < LayerCelestialBounds.xy) || any(uv >= LayerCelestialBounds.zw)) discard;
+    if (protectedCelestialPixel(uv)) discard;
+    return {entry}(uv);
+}}
+'''
+        compile_hlsl_fragment(tool, generated, shader, wrapped, 'applyLayerCelestial', 'float4')
+
+
+def compile_ao_variants(tool, generated):
+    """Compile the shared HLSL AO kernels against the layer's sampled-world ABI."""
+    source = (northlight_paths.SHADERS / 'effects.hlsl').read_text(encoding='utf-8')
+    register_pattern = r'^float4 (\w+)\s*:\s*register\((c\d+)\);[^\n]*'
+    registers = re.findall(register_pattern, source, flags=re.MULTILINE)
+    if any((name, f'c{slot}') not in registers for slot, name in enumerate(
+            ('ImageAndClip', 'Lighting', 'Options', 'DepthRange'))):
+        raise SystemExit('effects.hlsl: AO constant layout changed')
+    block = '\n'.join(f'    float4 {name} : packoffset({slot});' for name, slot in registers)
+    source = ('[[vk::binding(16, 0)]] cbuffer Regs {\n' + block + '\n};\n'
+              + re.sub(register_pattern, '', source, flags=re.MULTILINE))
+    for name, source_slot, layer_slot in (('Depth', 1, 0), ('WaterMask', 3, 3)):
+        declaration = f'sampler2D {name} : register(s{source_slot});'
+        if source.count(declaration) != 1:
+            raise SystemExit(f'effects.hlsl: AO {name} sampler layout changed')
+        source = source.replace(declaration, f'[[vk::binding({layer_slot}, 0)]] sampler2D {name};')
+    # Standalone water coverage is a binary mask. Its depth test already ran
+    # when the layer replayed the native liquid draws.
+    source, water_count = re.subn(
+        r'bool IsWater\(float2 uv,float depth\) \{.*?\n\}',
+        'bool IsWater(float2 uv,float depth) { return tex2Dlod(WaterMask,float4(uv,0,0)).r > .5; }',
+        source, flags=re.DOTALL)
+    if water_count != 1:
+        raise SystemExit('effects.hlsl: AO water predicate changed')
+
+    methods = ('HDAO', 'HBAOPlus', 'GTAO', 'ASSAO')
+    tiers = ('', 'Medium', 'Low')
+    includes, entries = [], []
+    for method in methods:
+        variants = []
+        for tier in tiers:
+            entry = method + 'Only' + tier
+            shader = 'alternate_' + entry
+            compile_hlsl_fragment(tool, generated, shader, source, entry, 'float', '.a')
+            includes.append(f'#include "{shader}.h"')
+            variants.append(f'{{{shader}_spv, sizeof {shader}_spv}}')
+        entries.append('    {' + ', '.join(variants) + '},')
+    (generated / 'alternate_ao.h').write_text('\n'.join([
+        '#pragma once', '#include <cstddef>', '#include <cstdint>', *includes,
+        'namespace nlvk {', 'struct AlternateAo { const uint32_t* code; std::size_t bytes; };',
+        'inline AlternateAo alternateAo(unsigned method, unsigned quality) {',
+        '    static constexpr AlternateAo shaders[4][3] = {', *entries, '    };',
+        '    if (method == 0 || method > 4 || quality > 2) return {};',
+        '    return shaders[method - 1][quality];', '}', '}', '',
+    ]), encoding='utf-8')
+
+    actor = (northlight_paths.SHADERS / 'ao_actor.hlsl').read_text(encoding='utf-8')
+    bindings = (
+        (source, 'sampler2D Ambient : register(s2);', '[[vk::binding(2, 0)]] sampler2D Ambient;'),
+        (actor, 'sampler2D AOActorMask : register(s4);', '[[vk::binding(5, 0)]] sampler2D AOActorMask;'),
+    )
+    for text, declaration, _ in bindings:
+        if text.count(declaration) != 1:
+            raise SystemExit(f'ao_actor.hlsl: expected sampler declaration {declaration}')
+    source, actor = (text.replace(declaration, binding) for text, declaration, binding in bindings)
+    if actor.count('#include "effects.hlsl"') != 1 or actor.count('return tex2Dlod(AOActorMask') != 1:
+        raise SystemExit('ao_actor.hlsl: expected shared source and mask sample')
+    actor = actor.replace('#include "effects.hlsl"', source).replace(
+        'return tex2Dlod(AOActorMask', 'return 1.0 - tex2Dlod(AOActorMask')
+    actor_entries = (('AOActorPrepare', 'float4', ''), ('HBAOActorOnly', 'float', '.a'), ('GTAOActorOnly', 'float', '.a'))
+    for entry, output_type, swizzle in actor_entries:
+        compile_hlsl_fragment(tool, generated, 'actor_' + entry, actor, entry, output_type, swizzle)
+
+
+def compile_aurora(tool, generated):
+    """Keep the built-in Aurora transfer on the verified stock combiner ABI."""
+    patch = Path(__file__).resolve().parent / 'integrations/wowdecomp/northlight-x64.patch'
+    path = 'Engine/Source/Gx/CGxDeviceVulkan/Shaders/Aurora.frag'
+    body = patch.read_text(encoding='utf-8').split(f'+++ b/{path}\n', 1)[1]
+    hunk = body.split('\ndiff --git ', 1)[0].splitlines()
+    if not hunk[0].startswith('@@') or any(not line.startswith('+') for line in hunk[1:]):
+        raise SystemExit('Aurora.frag: expected a complete native shader addition')
+    source = '\n'.join(line[1:] for line in hunk[1:]) + '\n'
+    source, changed = re.subn(
+        r'layout\(std140, set = 1, binding = 0\) uniform Regs \{.*?\} regs;',
+        (northlight_paths.SRC / 'vklayer/aurora_bindings.glsl').read_text(encoding='utf-8'),
+        source, flags=re.DOTALL,
+    )
+    if changed != 1:
+        raise SystemExit('Aurora.frag: expected the native register declaration')
+    adapters = (
+        ('#version 450', '#version 450\n#extension GL_EXT_nonuniform_qualifier : require'),
+        ('vec4 light = texture(ribbon, lightUv.xy);',
+         'uint material = auroraMaterial();\n'
+         '#ifdef AURORA_REPAIRED_MASK\n'
+         '    if (material != 7u) discard;\n'
+         '    gl_FragDepth = 0.995;\n'
+         '#endif\n'
+         '    vec4 light = sampleRibbon(0u, lightUv.xy, ribbon);'),
+        ('texture(mask, maskUv.xy)', 'sampleAuroraMask(maskUv.xy, mask, material)'),
+        ('if (regs.misc.x > 0.0 && alpha < regs.misc.x) discard;',
+         'float alphaRef = nativePixelRow(16u).x;\n    if (alphaRef > 0.0 && alpha < alphaRef) discard;'),
+        ('regs.p[2].rgb', 'nativePixelRow(2u).rgb'),
+        ('vec4 style = regs.p[12];', 'if (material == 0u) { colour = vec4(native, alpha); return; }\n'
+         '    vec4 style = transfer.style;'),
+    )
+    for before, after in adapters:
+        if source.count(before) != 1:
+            raise SystemExit(f'Aurora.frag: native shader changed around {before}')
+        source = source.replace(before, after)
+    source, removed = re.subn(r'    if \(regs\.p\[13\]\.y > 0\.5\) \{.*?\n    \}\n', '', source, flags=re.DOTALL)
+    if removed != 1:
+        raise SystemExit('Aurora.frag: expected the native HDR branch')
+    path = generated / 'AuroraStock.frag'
+    path.write_text(source, encoding='utf-8')
+    for name, options in (('AuroraStock', []), ('AuroraRepaired', ['-DAURORA_REPAIRED_MASK=1'])):
+        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', *options,
+                                 '--vn', f'{name}_frag_spv', '-o', str(generated / f'{name}_frag.h'), str(path)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(f'glslang failed on {name}: {result.stdout}{result.stderr}')
+
+
+def compile_sky_clouds(tool, generated):
+    """Use the D3D11 sky-cloud pass with Vulkan pixel centres and coverage masks."""
+    geometry = (northlight_paths.SHADERS / 'world_effects_geometry.hlsl').read_text(encoding='utf-8')
+    begin = geometry.index('float moonCloudTransmission(')
+    end = geometry.index('float waterDistance(', begin)
+    cloud = geometry[begin:end]
+    registers = ('MoonCloudLayer', 'MoonCloudDirection', 'MoonCloudSkyLight', 'SkyCloudSunDirection')
+    block = [f'float4 {name} : packoffset(c{slot});' for name, slot in zip(registers, (160, 161, 162, 165))
+             if f'{name} : register(c{slot});' in geometry]
+    if len(block) != len(registers):
+        raise SystemExit('world_effects_geometry.hlsl: sky-cloud constant layout changed')
+    depth_test = 'clip(tex2D(Depth,uv).r-1);'
+    if cloud.count(depth_test) != 1:
+        raise SystemExit('world_effects_geometry.hlsl: sky-cloud depth gate changed')
+    cloud = cloud.replace(depth_test, depth_test + '''
+    if (tex2D(WaterCoverage,uv).r>0 || any(tex2D(EffectCoverage,uv)>0)) discard;''')
+    adapter = '''
+[[vk::binding(1, 0)]] sampler2D Depth;
+[[vk::binding(2, 0)]] sampler2D SurfaceMoonCloudAtlas;
+[[vk::binding(3, 0)]] sampler2D WaterCoverage;
+[[vk::binding(4, 0)]] sampler2D EffectCoverage;
+// D3D11 leaves the optional clock moon off in this cloud-only pass.
+[[vk::binding(5, 0)]] sampler2D ClockMoonArt;
+[[vk::binding(6, 0)]] sampler2D MoonNativeSky;
+static const float4 ClockMoonDisc = 0;
+[[vk::binding(16, 0)]] cbuffer Regs {
+    float4 Projection : packoffset(c1);
+    row_major float4x4 InverseView : packoffset(c3);
+    float4 SunDirection : packoffset(c16);
+''' + '\n'.join(block) + '''
+};
+float3 viewPositionDistance(float2 uv,float z) {
+    return float3((uv*float2(2,-2)+float2(-1,1))/Projection.xy,Projection.z)*z;
+}
+'''
+    compile_hlsl_fragment(tool, generated, 'sky_clouds', adapter + cloud, 'WorldMoonCloudSky', 'float4')
+    volume = (northlight_paths.SRC / 'vklayer/sky_cloud_volume.hlsl').read_text(encoding='utf-8')
+    density = (northlight_paths.SRC / 'sky/native_cloud_density.hlsli').read_text(encoding='utf-8')
+    include = '#include "native_cloud_density.hlsli"'
+    if volume.count(include) != 1:
+        raise SystemExit('sky_cloud_volume.hlsl: expected the shared cloud density')
+    compile_hlsl_fragment(tool, generated, 'sky_cloud_volume', volume.replace(include, density, 1), 'LayerSkyCloudVolume', 'float4')
+
+
+def compile_tideglass_fragment(tool, generated, source, shader):
+    result = subprocess.run([str(tool), '-D', '-V', '-S', 'frag', '-e', 'main', '--hlsl-dx9-compatible',
+                             '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '--vn', shader + '_spv',
+                             '-o', str(generated / (shader + '.h')), str(source)],
+                            capture_output=True, encoding='utf-8')
+    if result.returncode:
+        raise SystemExit(f'glslang failed on {shader}: {result.stdout}{result.stderr}')
+
+
+def compile_tideglass(tool, generated):
+    from shaders.d3d11_shader_sources import materialize
+
+    source = northlight_paths.REPO / 'tideglass' / 'shaders'
+    magma_bakes = ('cells', 'slope', 'noise', 'foam', 'flow')
+    inputs = ('underwater_ps.hlsl', 'underwater_surface.hlsli', 'water_common.hlsli', 'water_palette.hlsli',
+              'common.hlsli', 'water_registers.hlsli', 'reflection_common.hlsli', 'rain_rings.hlsli',
+              'water_ps.hlsl', 'water_foam.hlsli', 'crest_light.hlsli', 'liquid_geometry.hlsli', 'reflection_lookup.hlsli',
+              'lava_halo_ps.hlsl', 'lava_ps.hlsl', 'lava_glow_ps.hlsl', 'lava.hlsli', 'lava_bake.hlsli')
+    inputs += tuple(f'lava_bake_{material}_ps.hlsl' for material in magma_bakes)
+    water = generated / 'tideglass'
+    materialize((source / name for name in inputs), water)
+    for name in inputs:
+        path = water / name
+        data = path.read_text(encoding='utf-8').replace('cbuffer NorthlightRegisters : register(b0)',
+                                                       '[[vk::binding(16, 0)]] cbuffer NorthlightRegisters')
+        data = re.sub(r'sampler2D (\w+)\s*:\s*register\(s(\d+)\);', r'[[vk::binding(\2, 0)]] sampler2D \1;', data)
+        data = data.replace(' : COLOR0', ' : SV_Target0').replace(' : COLOR1', ' : SV_Target1')
+        if name == 'water_common.hlsli':
+            point = 'return tex2Dlod(sBoatPaths, float4((n + 0.5) / kBoatTrailPoints, (b + 0.5) / 4.0, 0.0, 0.0));'
+            if data.count(point) != 1:
+                raise SystemExit('Tideglass: ship wake path input changed')
+            data = data.replace(point, 'return nlRegisters[112 + b * kBoatTrailPoints + n];')
+        if name == 'underwater_surface.hlsli':
+            native_level = 'float4 level = tex2Dlod(sWaterLevel, float4(0.5, 0.5, 0, 0));'
+            if data.count(native_level) != 1:
+                raise SystemExit('Tideglass: underwater surface height input changed')
+            data = data.replace(native_level, 'float4 level = float4(cUnderwaterNativePlane.y, 1, 0, 0);')
+        if name == 'underwater_ps.hlsl':
+            raw_depth = '    float raw = SampleRawDepth(sOpaqueDepth, pixel);'
+            if data.count(raw_depth) != 1:
+                raise SystemExit('Tideglass: underwater pixel input changed')
+            data = '[[vk::binding(15, 0)]] sampler2D standaloneEffectCoverage;\n' + data.replace(raw_depth,
+                '    if (any(tex2Dlod(standaloneEffectCoverage, float4((pixel + .5) * cTexelGrid.xy, 0, 0)) > 0)) discard;\n' + raw_depth)
+        path.write_text(data, encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, water / 'underwater_ps.hlsl', 'tideglass_underwater')
+
+    magma_halo = water / 'tideglass_magma_halo.hlsl'
+    magma_halo.write_text('''#define main tideglassMagmaHalo
+#include "lava_halo_ps.hlsl"
+#undef main
+float4 main(float4 raster : SV_Position) : SV_Target0
+{
+    return tideglassMagmaHalo(raster.xy - 0.5).geometry;
+}
+''', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, magma_halo, 'tideglass_magma_halo')
+
+    for material in magma_bakes:
+        compile_tideglass_fragment(tool, generated, water / f'lava_bake_{material}_ps.hlsl', f'tideglass_magma_{material}')
+    magma_shade = water / 'tideglass_magma_shade.hlsl'
+    magma_shade.write_text('''#define main tideglassMagmaPixel
+#include "lava_ps.hlsl"
+#undef main
+float4 main(float4 raster : SV_Position) : SV_Target0
+{
+    const float2 typed = tex2Dlod(sDepth, float4(raster.xy * cTexelGrid.xy, 0, 0)).rg;
+    if (typed.y != 3.0) discard;
+    return Shade(raster.xy - 0.5, typed.x, 0.0).color;
+}
+''', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, magma_shade, 'tideglass_magma_shade')
+
+    magma_glow = water / 'tideglass_magma_glow.hlsl'
+    magma_glow.write_text('''#define main tideglassMagmaGlow
+#include "lava_glow_ps.hlsl"
+#undef main
+[[vk::binding(6, 0)]] sampler2D standaloneWaterReceiver;
+[[vk::binding(15, 0)]] sampler2D standaloneEffectCoverage;
+float4 main(float4 raster : SV_Position) : SV_Target0
+{
+    const float2 uv = raster.xy * cTexelGrid.xy;
+    const float2 typed = tex2Dlod(sDepth, float4(uv, 0, 0)).rg;
+    const float depth = tex2Dlod(sOpaqueDepth, float4(uv, 0, 0)).r;
+    if (typed.y != 0.0 || depth <= 0.0 || BeyondFarClip(depth) ||
+        tex2Dlod(standaloneWaterReceiver, float4(uv, 0, 0)).r < .5 ||
+        any(tex2Dlod(standaloneEffectCoverage, float4(uv, 0, 0)) > 0.0)) discard;
+    return tideglassMagmaGlow(raster.xy - 0.5);
+}
+''', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, magma_glow, 'tideglass_magma_glow')
+
+    for field in ('detail', 'slopes'):
+        shader = 'tideglass_surface_' + field
+        wrapper = water / (shader + '.hlsl')
+        wrapper.write_text(f'''#define SURFACE_DETAIL_PASS 1
+#define main shadeSurfaceDetail
+#include "water_ps.hlsl"
+#undef main
+float4 main(float4 raster : SV_Position) : SV_Target0
+{{
+    return shadeSurfaceDetail(raster.xy - 0.5).{field};
+}}
+''', encoding='utf-8')
+        compile_tideglass_fragment(tool, generated, wrapper, shader)
+
+    composite = (water / 'water_ps.hlsl').read_text(encoding='utf-8')
+    entry = 'float2 pixel = nlRaster.xy - 0.5;\n#endif\n\n    float surfaceDepth = SampleRawDepth(sDepth, pixel);'
+    if entry not in composite:
+        raise SystemExit('Tideglass: stock surface pixel input changed')
+    # All sixteen sampler slots are in use. The green component of sDepth
+    # protects the destination pixel while neighbouring rays still see its depth.
+    before, after = composite.rsplit(entry, 1)
+    entry = entry.replace('\n    float surfaceDepth',
+        '\n    if (tex2Dlod(sDepth, float4((pixel + .5) * cTexelGrid.xy, 0, 0)).g > .5) discard;\n    float surfaceDepth')
+    hit_state = '    float state = hit.r;'
+    if before.count(hit_state) != 1:
+        raise SystemExit('Tideglass: reflection diagnostics input changed')
+    before = before.replace(hit_state, hit_state + '''
+    if (cReflectionGrid.w > 5.5) {
+        colour = state == 6.0 ? float4(1, 0, 1, 1) : state == 4.0 ? float4(0, 0.7, 0.7, 1) :
+            state >= 2.5 ? float4(0, 0.7, 0, 1) : float4(1, 1, 0, 1);
+        return true;
+    }''')
+    wrapper = water / 'tideglass_surface_composite.hlsl'
+    wrapper.write_text(before + entry + after, encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, wrapper, 'tideglass_surface_composite')
+
+    for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',
+                 northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
+                 northlight_paths.REPO / 'src' / 'water' / 'water_screen_reflection.hlsli'):
+        (water / path.name).write_bytes(path.read_bytes())
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_receiver_plane.hlsl', 'tideglass_receiver_plane')
+    compile_tideglass_fragment(tool, generated, water / 'tideglass_reflection.hlsl', 'tideglass_reflection')
+    static_reflection = water / 'tideglass_static_reflection.hlsl'
+    static_reflection.write_text('#define NORTHLIGHT_STATIC_MIRROR 1\n#include "tideglass_reflection.hlsl"\n', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, static_reflection, 'tideglass_static_reflection')
+    actor_reflection = water / 'tideglass_actor_reflection.hlsl'
+    actor_reflection.write_text('#define NORTHLIGHT_STATIC_MIRROR 1\n#define NORTHLIGHT_ACTOR_MIRROR 1\n'
+                                '#include "tideglass_reflection.hlsl"\n', encoding='utf-8')
+    compile_tideglass_fragment(tool, generated, actor_reflection, 'tideglass_actor_reflection')
+
+
+def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=()):
+    include = headers(vulkan_headers)
     out.mkdir(parents=True, exist_ok=True)
     generated = out / 'generated'
-    compile_shaders(glslang(args.glslang), generated)
+    compile_shaders(glslang(glslang_tool), generated)
     dll = out / 'VkLayer_northlight.dll'
     command = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', '-shared',
-               '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated), '-I', str(northlight_paths.SRC / 'water'), '-I', str(northlight_paths.SRC / 'lights'),
-               '-I', str(northlight_paths.SRC / 'core'), str(SOURCE), '-o', str(dll), '-luser32']
+               '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated),
+               '-I', str(northlight_paths.GENERATED), '-I', str(northlight_paths.SRC / 'lights'),
+               '-I', str(northlight_paths.SRC / 'water'), '-I', str(northlight_paths.SRC / 'core'),
+               '-I', str(northlight_paths.SRC / 'gi'), '-I', str(northlight_paths.SRC / 'world'),
+               '-I', str(northlight_paths.SRC / 'proxy'),
+               '-I', str(northlight_paths.SRC / 'sky'), '-I', str(northlight_paths.SRC / 'shadows'),
+               '-I', str(northlight_paths.REPO / 'tideglass' / 'src'),
+               *cxx_flags, str(SOURCE), str(northlight_paths.SRC / 'gi' / 'world_gi.cpp'),
+               str(northlight_paths.REPO / 'tideglass' / 'src' / 'settings' / 'config.cpp'),
+               str(northlight_paths.REPO / 'tideglass' / 'src' / 'base' / 'log.cpp'),
+               '-x', 'c++', str(northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c'), '-o', str(dll), '-luser32']
     result = subprocess.run(command, env=northlight_paths.zig_env())
     if result.returncode:
         raise SystemExit(result.returncode)
@@ -95,4 +589,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--vulkan-headers', help='directory that contains vulkan/vk_layer.h')
+    ap.add_argument('--glslang', help='glslang executable')
+    ap.add_argument('--out', type=Path, default=northlight_paths.out() / 'vklayer', help='output directory (default <out>/vklayer)')
+    args = ap.parse_args()
+    build(args.out, vulkan_headers=args.vulkan_headers, glslang_tool=args.glslang)

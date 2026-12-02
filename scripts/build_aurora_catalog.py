@@ -3,10 +3,12 @@
 This catalog prefilters candidates only. A texture identity alone cannot authorize
 replacement or prove that every batch of the selected sky model was observed.
 """
+import argparse
 import json
 import struct
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'renderer')]
@@ -16,11 +18,39 @@ from world_scene_builder import Assets, blp_mips, decode_blp
 from build_sky_material_catalog import fnv
 
 
+def export_stock_mask(assets, target):
+    blob = assets.read(r'environments\stars\auroramask_b_orange.blp')
+    if not blob or tuple(blob[8:11]) != (2, 8, 7):
+        raise ValueError('The installed Aurora mask must contain authored BC3 mipmaps')
+    mip = next((entry for entry in blp_mips(blob) if entry[1:3] == (32, 16)), None)
+    identity = fnv(blob)
+    if (identity != 0xe19d105098e741c2 or mip is None or
+            fnv(blob[mip[3]:mip[3] + mip[4]]) != 0x5f9b4767929f6573):
+        raise ValueError('The installed Aurora mask does not match the reviewed Icecrown artwork')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as stage:
+        scratch = Path(stage) / target.name
+        scratch.write_bytes(blob)
+        scratch.replace(target)
+    print(f'{target}: {len(blob)} bytes, FNV-1a {identity:016x}')
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--client', type=Path, help='Read MPQs from this installed client')
+    parser.add_argument('--stock-mask-out', type=Path, help='Export the verified Aurora mask for a local Vulkan client')
+    args = parser.parse_args()
+    if args.stock_mask_out:
+        assets = Assets(args.client)
+        try:
+            export_stock_mask(assets, args.stock_mask_out)
+        finally:
+            assets.close()
+        return
     names = json.loads((ROOT / 'src/sky/sky_material_roles.json').read_text())['materials']
     candidates = sorted(n for n in names if n.startswith('aurora'))
     records = set()
-    with_assets = Assets()
+    with_assets = Assets(args.client)
     try:
         for name in candidates:
             blob = with_assets.read('environments\\stars\\' + name)

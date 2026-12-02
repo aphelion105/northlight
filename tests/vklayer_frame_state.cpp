@@ -2,6 +2,7 @@
 // (src/world/world_context_x64_image.h), against synthetic client code and a fake client memory.
 // Built and run by tests/test_vklayer_frame_state.py.
 #include "frame_state.h"
+#include "../src/world/stock_precipitation_x64.h"
 #include <cstdio>
 #include <map>
 #include <string>
@@ -15,7 +16,7 @@ using namespace NorthlightX64World;
 
 // Check the same resolver used at startup on a client mapped as a read-only
 // resource. Its imports and entry point are never executed.
-static bool checkClient(const char* path){
+static bool checkClient(const char* path,bool verifyWeather=false){
     HMODULE module=LoadLibraryExA(path,nullptr,LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     if(!module){std::printf("Cannot map client image (%lu)\n",GetLastError());return false;}
     const auto mapped=reinterpret_cast<uintptr_t>(module)&~uintptr_t(3);
@@ -23,19 +24,43 @@ static bool checkClient(const char* path){
     const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(mapped+dos->e_lfanew);
     const uintptr_t base=nt->OptionalHeader.ImageBase;
     const ImageRange image{base,nt->OptionalHeader.SizeOfImage};
-    const auto found=inspectImage(base,[&](uintptr_t a,void* out,size_t n){
+    const auto get=[&](uintptr_t a,void* out,size_t n){
         return image.contains(a,n)&&read(mapped+(a-base),out,n);
-    });
+    };
+    const auto found=inspectImage(base,get);
     uintptr_t mapName=0;
     const auto section=[&](ImageRange r){return std::string_view(reinterpret_cast<const char*>(mapped+r.rva),r.size);};
     const auto anchor=mapFromFormat(section(found.text),found.text.rva,found.data,section(found.readOnly),found.readOnly.rva,mapName);
-    FreeLibrary(module);
     const auto& layout=found.world.layout;
+    bool weatherVerified=!verifyWeather;
+    if(verifyWeather&&found.world.base&&found.vulkanDeviceVtable){
+        const auto weather=verifyStockPrecipitation(get,base,found.text,found.data,found.readOnly,layout);
+        weatherVerified=weather.frame.base==base;
+        if(weatherVerified){
+            const auto corrupt=[&](uintptr_t a,void* out,size_t n){
+                if(!get(a,out,n))return false;
+                if(a==base+StockPrecipitationProofs[0].rva)static_cast<unsigned char*>(out)[0]^=1;
+                return true;
+            };
+            CHECK(!verifyStockPrecipitation(corrupt,base,found.text,found.data,found.readOnly,layout).frame.base);
+            CHECK(!verifyStockRendererFrame(get,base,found.text,{found.data.rva,1}).base);
+            CHECK(verifyStockSkyClouds(get,base,found.text,found.data,layout));
+            const auto corruptCloud=[&](uintptr_t a,void* out,size_t n){
+                if(!get(a,out,n))return false;
+                if(a==base+StockSkyCloudProofs[0].rva)static_cast<unsigned char*>(out)[0]^=1;
+                return true;
+            };
+            CHECK(!verifyStockSkyClouds(corruptCloud,base,found.text,found.data,layout));
+            std::printf("Stock precipitation: verified weather, update clock, native renderer open and serial proofs\n");
+            std::printf("Stock sky clouds: verified three authored bands and density in the stock executable\n");
+        }
+    }
+    FreeLibrary(module);
     std::printf("World image: frame=%zx camera field=%zx pose=%zx attachment=%zx view slot=%zx stack=%zx D3D=%zx D3D9Ex=%zx Vulkan=%zx sky=%zx\n",
         size_t(layout.worldFrame),size_t(layout.cameraField),size_t(layout.cameraPose),size_t(layout.cameraTransform),
         size_t(layout.viewSlot),size_t(layout.viewStack),size_t(layout.d3dVtable),size_t(layout.d3dExVtable),
         size_t(layout.vulkanVtable),size_t(layout.sky));
-    return found.world.base&&anchor<found.text.size&&mapName==layout.mapName&&layout.d3dVtable&&layout.vulkanVtable&&layout.sky;
+    return weatherVerified&&found.world.base&&anchor<found.text.size&&mapName==layout.mapName&&layout.d3dVtable&&layout.vulkanVtable&&layout.sky;
 }
 
 static void testOffsets(){
@@ -175,13 +200,91 @@ static Memory client(uintptr_t deviceVtable,uint64_t transform=0){
     const float view[16]={0,0,1,0, -1,0,0,0, 0,1,0,0, 0,0,0,1};   // rows: x -> z forward, y -> -x, z -> y up
     std::memcpy(stack[1],view,sizeof view);
     m.put(Device+w.layout.viewStack,stack);
-    unsigned char sky[SkySize]={};
+    unsigned char sky[SkyVisible+sizeof(uint32_t)]={};
     const float day=.5f,skyCamera[3]={100,200,30},direction[3]={0,0,-1};
+    const float ground[3]={101,200,20},weather=.25f;
+    const uint32_t showSky=1;
     const uint32_t direct=0x00ff8040,ambient=0x00204060;
     std::memcpy(sky+4,&day,4);std::memcpy(sky+0x18,skyCamera,12);std::memcpy(sky+SkyDirection,direction,12);
     std::memcpy(sky+SkyDirect,&direct,4);std::memcpy(sky+SkyAmbient,&ambient,4);
+    std::memcpy(sky+SkyLightReference,ground,sizeof ground);
+    std::memcpy(sky+SkyWeatherIntensity,&weather,sizeof weather);
+    std::memcpy(sky+SkyVisible,&showSky,sizeof showSky);
     m.bytes(Base+w.layout.sky,sky,sizeof sky);
     return m;
+}
+
+static void testStockPrecipitation(){
+    using NorthlightWeather::Kind;
+    constexpr uintptr_t base=0x140000000, weatherObject=0x7260123400, worldObject=0x4260123400;
+    const StockPrecipitationSource source{{base},base+0x1000,base+0x1008,base+0x2000};
+    Memory memory;
+    memory.put(source.mapLoaded,uint32_t(1));
+    memory.put(source.worldFrame,uint64_t(worldObject));
+    memory.put(worldObject,uint64_t(source.worldFrameType));
+    memory.put(base+StockWeatherSlot,uint64_t(weatherObject));
+    memory.put(base+StockFrameOpen,uint8_t(1));
+    memory.put(base+StockFrameSerial,uint64_t(581));
+    memory.put(base+StockWeatherUpdateTick,uint32_t(900));
+    const auto get=[&](uintptr_t a,void* out,size_t n){return memory.read(a,out,n);};
+    const auto weather=[&](float intensity,uint64_t rain=0,uint64_t snow=0,uint64_t sand=0){
+        const uint64_t emitters[]={rain,snow,sand};
+        memory.put(weatherObject+StockRainPointer,emitters);
+        memory.put(weatherObject+StockStormIntensity,intensity);
+    };
+    StockPrecipitationSample early,current;
+    weather(0);
+    CHECK(readStockPrecipitation(get,source,early)&&early.kind==Kind::None&&early.intensity==0);
+    weather(.85f,0x6260001000);
+    CHECK(readStockPrecipitation(get,source,early)&&early.kind==Kind::Rain&&close(early.intensity,.8f));
+    CHECK(readStockPrecipitation(get,source,current)&&admitStockPrecipitation(early,current,581));
+    CHECK(!admitStockPrecipitation(early,current,580)&&!admitStockPrecipitation(early,current,582));
+    memory.put(base+StockWeatherUpdateTick,uint32_t(901));
+    CHECK(readStockPrecipitation(get,source,current)&&!admitStockPrecipitation(early,current,581));
+    memory.put(base+StockWeatherUpdateTick,uint32_t(900));
+    weather(.55f,0,0x6260002000);
+    CHECK(readStockPrecipitation(get,source,current)&&current.kind==Kind::Snow&&close(current.intensity,.4f));
+    CHECK(!admitStockPrecipitation(early,current,581));
+    weather(.20f,0x6260001000);
+    CHECK(readStockPrecipitation(get,source,current)&&current.kind==Kind::Rain&&current.intensity==0);
+    weather(.925f,0,0,0x6260003000);
+    CHECK(readStockPrecipitation(get,source,current)&&current.kind==Kind::Sand&&close(current.intensity,.9f));
+    weather(.55f,0x6260001000,0x6260002000);
+    CHECK(!readStockPrecipitation(get,source,current));
+    weather(.55f,0,1);
+    CHECK(!readStockPrecipitation(get,source,current));
+    weather(2.f,0x6260001000);
+    CHECK(!readStockPrecipitation(get,source,current));
+    weather(.85f,0x6260001000);
+    memory.put(base+StockFrameOpen,uint8_t(0));
+    CHECK(probeStockPrecipitation(get,source,current)==StockPrecipitationStatus::Frame);
+    memory.put(base+StockFrameOpen,uint8_t(1));
+    memory.put(source.mapLoaded,uint32_t(0));
+    CHECK(!readStockPrecipitation(get,source,current));
+    memory.put(source.mapLoaded,uint32_t(1));
+    memory.put(worldObject,uint64_t(source.worldFrameType+8));
+    CHECK(!readStockPrecipitation(get,source,current));
+    memory.put(worldObject,uint64_t(source.worldFrameType));
+
+    const auto rejectChanged=[&](uintptr_t at,unsigned ordinal,StockPrecipitationStatus expected){
+        unsigned reads=0;
+        const auto moving=[&](uintptr_t a,void* out,size_t n){
+            if(!get(a,out,n))return false;
+            if(a==at&&++reads==ordinal)static_cast<unsigned char*>(out)[0]^=1;
+            return true;
+        };
+        CHECK(probeStockPrecipitation(moving,source,current)==expected);
+    };
+    rejectChanged(base+StockFrameSerial,2,StockPrecipitationStatus::Frame);
+    rejectChanged(base+StockFrameSerial,3,StockPrecipitationStatus::Frame);
+    rejectChanged(base+StockFrameOpen,4,StockPrecipitationStatus::Frame);
+    rejectChanged(base+StockWeatherUpdateTick,2,StockPrecipitationStatus::TickChanged);
+    rejectChanged(base+StockWeatherSlot,2,StockPrecipitationStatus::Weather);
+    rejectChanged(source.worldFrame,2,StockPrecipitationStatus::World);
+    rejectChanged(weatherObject+StockRainPointer,2,StockPrecipitationStatus::Weather);
+    rejectChanged(weatherObject+StockStormIntensity,2,StockPrecipitationStatus::Weather);
+    CHECK(readStockPrecipitation(get,source,current)&&admitStockPrecipitation(early,current,581));
+    std::printf("Stock precipitation: synthetic rain, snow, dry and stale-frame checks passed\n");
 }
 
 static void testFrameState(){
@@ -202,6 +305,7 @@ static void testFrameState(){
         // And back: p_world = v * inverseView.
         for(int i=0;i<3;++i)CHECK(close(v[0]*s.inverseView[i]+v[1]*s.inverseView[4+i]+v[2]*s.inverseView[8+i]+s.inverseView[12+i],p[i]));
         CHECK(s.sky&&close(s.lightDirection[2],1)&&close(s.dayFraction,.5f));
+        CHECK(s.outdoorFog&&close(s.fogGround,20)&&close(s.storm,.25f));
         CHECK(close(s.direct[0],1)&&close(s.direct[1],128/255.f)&&close(s.direct[2],64/255.f));
         CHECK(close(s.ambient[0],32/255.f)&&close(s.ambient[1],64/255.f)&&close(s.ambient[2],96/255.f));
         // The grid's rows: the camera rows of src/core/effect_registers.h (the inverse view in c3..c6) and c7.
@@ -242,10 +346,55 @@ static void testFrameState(){
     CHECK(nlvk::readWorld(live)==nlvk::WorldRead::NoClient);
 }
 
+static void testStockCloudInputs(){
+    using NorthlightWeather::Kind;
+    using namespace NorthlightCloudAppearance;
+    unsigned char sky[SkyVisible+sizeof(uint32_t)]{};
+    const uint32_t lit=0x00ff8040,shade=0x00204060,sun=0x00102030;
+    const float density=.55f;
+    std::memcpy(sky+StockCloudBandLit,&lit,sizeof lit);
+    std::memcpy(sky+StockCloudBandShade,&shade,sizeof shade);
+    std::memcpy(sky+StockCloudBandSun,&sun,sizeof sun);
+    std::memcpy(sky+StockCloudDensity,&density,sizeof density);
+    const auto decoded=decodeStockSkyCloudBands(sky,sizeof sky);
+    CHECK(decoded.valid&&close(decoded.density,density));
+    CHECK(close(decoded.lit[0],1.f)&&close(decoded.lit[1],128.f/255.f)&&close(decoded.lit[2],64.f/255.f));
+    CHECK(close(decoded.shade[0],32.f/255.f)&&close(decoded.sun[2],48.f/255.f));
+    CHECK(!decodeStockSkyCloudBands(sky,StockCloudDensity).valid);
+    const uint32_t notFinite=0x7fc00000;
+    std::memcpy(sky+StockCloudDensity,&notFinite,sizeof notFinite);
+    CHECK(!decodeStockSkyCloudBands(sky,sizeof sky).valid);
+
+    CHECK(close(weatherCover(Kind::None,1),0)&&close(weatherCover(Kind::Rain,.8f),1));
+    CHECK(close(weatherCover(Kind::Snow,.8f),.9f)&&close(weatherCover(Kind::Sand,.8f),.3f));
+    CHECK(close(coverage(.55f,0,0),.5625f)&&close(coverage(.55f,.5f,0),.8125f));
+    StockCloudCover history;
+    StockPrecipitationSample sample{1,1000,1,1,Kind::Rain,.85f,.8f};
+    const char kalimdor[64]="Kalimdor",northrend[64]="Northrend";
+    CHECK(close(history.update(sample,kalimdor),0));
+    for(unsigned i=0;i<40;++i){
+        ++sample.frameSerial;sample.updateTick+=1000;
+        history.update(sample,kalimdor);
+    }
+    CHECK(close(history.gathered,1.f-std::exp(-1.f)));
+    CHECK(close(history.update(sample,kalimdor),1.f-std::exp(-1.f)));
+    ++sample.frameSerial;sample.updateTick+=1000;sample.kind=Kind::None;
+    CHECK(close(history.update(sample,kalimdor),(1.f-std::exp(-1.f))*std::exp(-.025f)));
+    CHECK(close(history.update(sample,northrend),0));
+    ++sample.frameSerial;sample.updateTick+=1000;sample.kind=Kind::Rain;
+    CHECK(history.update(sample,northrend)>0);
+    sample.frameSerial+=2;
+    CHECK(close(history.update(sample,northrend),0));
+    std::printf("Stock sky clouds: authored channels, native weather coverage, frame gaps and world changes passed\n");
+}
+
 int main(int argc,char** argv){
-    for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
+    if(argc==3&&!std::strcmp(argv[1],"--stock-precipitation"))CHECK(checkClient(argv[2],true));
+    else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
     testTypes();testOffsets();
     testFrameState();
+    testStockPrecipitation();
+    testStockCloudInputs();
     if(failures){std::printf("%d check(s) failed\n",failures);return 1;}
     std::printf("vklayer frame state: all checks passed\n");
     return 0;

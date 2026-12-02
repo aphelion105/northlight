@@ -13,9 +13,29 @@ On compatible x64 clients the add-on can start the world composite at the first 
 
 The world fog pass owns its history at the primary swap chain. Resizing the targets or missing a world frame drops that history. The primary world camera and its opaque distance validate the next fog resolve. The optional authored fog atlas publishes through the same screen target before local lamp scattering, with its own lifetime and input validation.
 
+## Stock x64 Vulkan layer
+
+The stock x64 Vulkan layer in `src/vklayer` has its own device-owned effect
+host. It runs Contact AO and Horizon Haze after the recognized world pass and
+before bloom and UI. Haze uses the source-linked client's shared GLSL and
+CPU constants. Its projection and native fog rows must come from a recognized
+opaque draw in the current world pass, alongside a validated camera and sky.
+The scene copy is refreshed after AO. The water and effect masks protect
+already-composited transparent surfaces, and the haze pass preserves world
+alpha. Tideglass surface copies, intermediate images and uniform data belong
+to the primary recording. Its optional static mirror and near sun cascade pin
+the shared world-cache caster buffer through the recording's lifetime. A
+separate worker publishes a bounded far caster buffer with compact cutout
+alpha, leaving the mirror's region unchanged. The sun cascades write reversed
+depth and use the source-linked opaque shadow resolve with stock water and
+effect masks. Aurora repairs the local authored
+mask when necessary and records its authenticated sky draw after the world
+pass against the completed depth. The layer's current capabilities and migration work are tracked in
+[the Vulkan layer guide](x64-vulkan-layer.md).
+
 ## Tideglass
 
-The producer captures Tideglass inputs at the World snapshot and shares them
+The D3D9 producer captures Tideglass inputs at the World snapshot and shares them
 with the matching UI boundary. Direct mode reads those inputs on the device's
 calling thread. On AMD64, the adapter locates the client layout from code
 signatures before reading the camera's liquid type and depth, the transport list,
@@ -184,13 +204,14 @@ Vulkan draws Northlight's contact AO, local colour bounce and horizon haze
 after the opaque world, then draws bloom after particles. The haze takes the
 native outdoor fog colour and range and blends in linear light before encoding
 for the legacy scene target. It reuses the opaque depth copied for AO when
-both passes run. Translucent world draws follow the haze pass. The remaining
-translucent coverage, regional atmosphere and horizon-occlusion inputs belong
-to the D3D9 composite.
+both passes run. Translucent world draws follow the haze pass. Regional fog
+and the imported atmosphere use their own medium and shadow inputs.
 
 The build translates Northlight's compiled fullscreen shader bytecode to
 the GxEffects SPIR-V interface. The standalone haze pass uses the same CPU
-policy and blend as `WorldComposite`. Its directional lift follows the sun's
+policy and blend as `WorldComposite`. When the imported atmosphere does not
+draw, horizon haze runs before regional fog, near atmospheric scattering and
+local lamp fog. A zero optical depth skips its copy and draw. Its directional lift follows the sun's
 visibility and the authored sun and halo colour bands. Moonlight retains its
 own volume and shaft shading. Fog captures record the haze input and output
 before local lamp fog. The diagnostic world-normal pass

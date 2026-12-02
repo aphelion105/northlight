@@ -18,13 +18,17 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <future>
 #include <initializer_list>
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -34,19 +38,82 @@
 #include "contact_ao_frag.h"
 #include "contact_ao_blur_frag.h"
 #include "contact_ao_apply_frag.h"
+#include "alternate_ao.h"
+#include "actor_AOActorPrepare.h"
+#include "actor_HBAOActorOnly.h"
+#include "actor_GTAOActorOnly.h"
+#include "actor_mask_view_frag.h"
+#include "actor_mask_spirv.h"
+#include "actor_shadow_state.h"
+#include "equipment_fog.h"
+#include "tideglass_actor_mirror_matrix.h"
+#include "spell_fog_admission.h"
+#include "aurora_state.h"
+#include "AuroraStock_frag.h"
+#include "AuroraRepaired_frag.h"
+#include "../sky/aurora_emission.h"
 #include "mask_water_frag.h"
 #include "world_grid_frag.h"
+#include "HorizonHaze_frag.h"
+#include "contact_bloom_frag.h"
+#include "BloomComposite_frag.h"
+#include "AtmosphereVolume_frag.h"
+#include "AtmosphereVolumeTerrain_frag.h"
+#include "AtmosphereVolumeNoise_frag.h"
+#include "AtmosphereVolumeTerrainNoise_frag.h"
+#include "AtmosphereVolumeClouds_frag.h"
+#include "AtmosphereComposite_frag.h"
+#include "AtmosphereCompositeDepthBlur_frag.h"
+#include "RegionalFog_frag.h"
+#include "RegionalFogComposite_frag.h"
+#include "night_floor_frag.h"
+#include "world_normals_frag.h"
 #include "WeatherLens_vert.h"
 #include "lens_rain_frag.h"
 #include "lens_deposit_frag.h"
 #include "lens_grit_frag.h"
 #include "../generated/weather_texture_data.h"
-#include "../sky/weather_sand_lens.h"
 #include "../sky/weather_lens.h"
 #include "../sky/weather_state.h"
-#include "vklayer_snow_heat.h"
+#include "../sky/horizon_haze.h"
+#include "../sky/apparent_horizon.h"
+#include "../sky/forever_atmosphere.h"
+#include "../sky/fog_clouds.h"
+#include "../sky/celestial_time_warp.h"
+#include "../sky/celestial_visibility.h"
+#define NORTHLIGHT_CELESTIAL_NO_NATIVE_READER
+#include "../sky/celestial_context.h"
+#include "../sky/celestial_glow.h"
+#undef NORTHLIGHT_CELESTIAL_NO_NATIVE_READER
+#include "../sky/moon_cloud_field.h"
+#include "../sky/cloud_noise_volume.h"
+#include "../sky/native_cloud_appearance.h"
+#include "../sky/night_floor.h"
+#include "../core/ao_actor_policy.h"
+#include "../sky/weather_effects.h"
+#include "../sky/spell_fog_march.h"
+#include "../world/stock_renderer_frame_x64.h"
+#include "../world/stock_precipitation_x64.h"
+#include "terrain_weather_auto_state.h"
+#include "spell_fog_consumer_state.h"
+#include "atmosphere_terrain.h"
+#include "lens_weather_world.h"
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
+#include "shared_quality.h"
+#include "regional_appearance_state.h"
+#include "water_capture_plan.h"
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
+#include "tideglass_underwater.h"
+#include "tideglass_static_mirror_state.h"
+#include "catalogue_lamps_state.h"
+#include "local_probe_gi_state.h"
+#include "../world/tideglass_x64_liquid.h"
+#include "../world/water_liquid_tiles.h"
+#include "../../tideglass/src/settings/config.h"
+#include "../../tideglass/src/world/owned_world_streaming.h"
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+#include "vklayer_gpu_fixture.h"
+#endif
 #include <cmath>
 
 #define NL_EXPORT extern "C" __declspec(dllexport)
@@ -58,19 +125,15 @@ std::mutex logLock;
 FILE* logFile=nullptr;
 std::wstring layerDir;
 
-std::wstring moduleDir(HMODULE module){
-    wchar_t path[MAX_PATH*2]={};
-    const DWORD n=GetModuleFileNameW(module,path,MAX_PATH*2);
-    std::wstring s(path,n);
-    const auto slash=s.find_last_of(L"\\/");
-    return slash==std::wstring::npos?L".":s.substr(0,slash);
-}
-
 std::wstring moduleDir(){
     HMODULE self=nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&logLock),&self);
-    return moduleDir(self);
+                       reinterpret_cast<LPCWSTR>(&moduleDir),&self);
+    wchar_t path[MAX_PATH*2]={};
+    const DWORD n=GetModuleFileNameW(self,path,MAX_PATH*2);
+    std::wstring s(path,n);
+    const auto slash=s.find_last_of(L"\\/");
+    return slash==std::wstring::npos?L".":s.substr(0,slash);
 }
 
 void logRaw(const char* text){
@@ -122,14 +185,28 @@ struct Instance {
     PFN_vkGetPhysicalDeviceProperties GetPhysicalDeviceProperties=nullptr;
     PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties=nullptr;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties=nullptr;
+    PFN_vkGetPhysicalDeviceSurfaceFormatsKHR GetPhysicalDeviceSurfaceFormatsKHR=nullptr;
+    bool swapchainColorSpace=false;
 };
 
+bool waterSnapshotEnabled=false;
+bool actorSunStartup=false;
+bool actorMirrorStartup=false;
+bool waterSnapshotForced=false;
+int spellFogCurveMode();
+bool spellFogEarlyWanted();
+uint64_t spellFogOpenFrame(bool beginning,bool secondary=false);
+bool stockAppearanceEnabled();
+std::atomic<bool> waterSurfaceWanted{false},magmaBracketWanted{false};
+std::atomic<bool> equipmentFogTraceWanted{false};
+
 #define NL_DEVICE_FUNCS(X) \
-    X(DestroyDevice) X(GetDeviceQueue) X(GetDeviceQueue2) X(CreateSwapchainKHR) \
-    X(CreateShaderModule) X(CreateGraphicsPipelines) X(CreatePipelineLayout) X(CreateDescriptorSetLayout) \
+    X(DestroyDevice) X(GetDeviceQueue) X(GetDeviceQueue2) X(CreateSwapchainKHR) X(DestroySwapchainKHR) \
+    X(CreateShaderModule) X(DestroyShaderModule) X(CreateGraphicsPipelines) X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateDescriptorSetLayout) \
     X(CreateRenderPass) X(DestroyRenderPass) X(CreateRenderPass2) X(CreateRenderPass2KHR) X(CreateFramebuffer) X(CreateImage) \
     X(AllocateMemory) X(FreeMemory) X(MapMemory) X(UnmapMemory) X(CreateBuffer) X(BindBufferMemory) X(UpdateDescriptorSets) \
-    X(BeginCommandBuffer) X(CmdBeginRenderPass) X(CmdBeginRenderPass2) X(CmdBeginRenderPass2KHR) \
+    X(AllocateCommandBuffers) X(FreeCommandBuffers) X(DestroyCommandPool) X(BeginCommandBuffer) X(ResetCommandBuffer) X(ResetCommandPool) \
+    X(CmdBeginRenderPass) X(CmdBeginRenderPass2) X(CmdBeginRenderPass2KHR) \
     X(CmdEndRenderPass) X(CmdEndRenderPass2) X(CmdEndRenderPass2KHR) X(CmdNextSubpass) \
     X(CmdBeginRendering) X(CmdBeginRenderingKHR) X(CmdEndRendering) X(CmdEndRenderingKHR) \
     X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdPushDescriptorSetKHR) \
@@ -141,17 +218,31 @@ struct Instance {
     X(BindBufferMemory2) X(MapMemory2) X(MapMemory2KHR) X(CmdPushConstants2) X(CmdPushConstants2KHR) \
     X(CmdDrawIndexedIndirectCount) X(CmdDrawIndexedIndirectCountKHR) X(CmdDrawIndirectCount) X(CmdDrawIndirectCountKHR) \
     X(CmdDrawMultiIndexedEXT) X(CmdDrawMultiEXT) X(CreateImageView) X(DestroyPipeline) X(DestroyImageView) X(DestroyImage) X(DestroyFramebuffer)     X(CmdBindVertexBuffers) X(CmdBindVertexBuffers2) X(CmdBindVertexBuffers2EXT) X(CmdBindIndexBuffer) X(CmdBindIndexBuffer2)     X(CmdBindIndexBuffer2KHR) X(CmdSetLineWidth) X(CmdSetDepthBias) X(CmdSetBlendConstants) X(CmdSetDepthBounds)     X(CmdSetStencilCompareMask) X(CmdSetStencilWriteMask) X(CmdSetStencilReference) X(CmdSetCullMode) X(CmdSetCullModeEXT)     X(CmdSetFrontFace) X(CmdSetFrontFaceEXT) X(CmdSetPrimitiveTopology) X(CmdSetPrimitiveTopologyEXT) \
+    X(CmdBeginQuery) X(CmdBeginQueryIndexedEXT) X(CmdBeginConditionalRenderingEXT) X(CmdBeginTransformFeedbackEXT) \
+    X(CmdPipelineBarrier2) X(CmdPipelineBarrier2KHR) X(CmdWriteTimestamp) X(CmdWriteTimestamp2) X(CmdWriteTimestamp2KHR) \
+    X(CmdSetEvent) X(CmdSetEvent2) X(CmdSetEvent2KHR) X(CmdResetEvent) X(CmdResetEvent2) X(CmdResetEvent2KHR) \
+    X(CmdWaitEvents) X(CmdWaitEvents2) X(CmdWaitEvents2KHR) \
+    X(CmdPushDescriptorSetWithTemplate) X(CmdPushDescriptorSetWithTemplateKHR) X(CmdPushDescriptorSet2) X(CmdPushDescriptorSet2KHR) \
+    X(CmdPushDescriptorSetWithTemplate2) X(CmdPushDescriptorSetWithTemplate2KHR) \
     X(QueueSubmit) X(QueueSubmit2) X(QueueSubmit2KHR) X(QueuePresentKHR)
 
 // Functions the layer calls for its own passes but does not intercept.
 #define NL_DEVICE_EXTRA(X) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
-    X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyPipelineLayout) X(DestroyShaderModule) X(DestroyQueryPool) X(DestroyBuffer) \
-    X(CreateQueryPool) X(CmdResetQueryPool) X(CmdWriteTimestamp) X(GetQueryPoolResults)
+    X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyQueryPool) X(DestroyBuffer) \
+    X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
+    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(CreateSemaphore) X(DestroySemaphore)
 
 #include "vklayer_device_state.inl"
+#include "lens_weather_state.h"
 
 struct Device {
+    nlvk::actor_shadow::State actorSun;
     VkDevice handle=VK_NULL_HANDLE;
+    VkPhysicalDevice physical=VK_NULL_HANDLE;
+    PFN_vkGetPhysicalDeviceSurfaceFormatsKHR getSurfaceFormats=nullptr;
+    bool swapchainColorSpace=false;
+    std::mutex presentationLock;
+    std::unordered_map<VkSwapchainKHR, VkSurfaceFormatKHR> firstPresents;
     PFN_vkGetDeviceProcAddr gdpa=nullptr;
 #define NL_MEMBER(name) PFN_vk##name name=nullptr;
     NL_DEVICE_FUNCS(NL_MEMBER)
@@ -159,23 +250,69 @@ struct Device {
 #undef NL_MEMBER
     VkPhysicalDeviceMemoryProperties memory{};
     HostState host;
+    nlvk::aurora::State aurora;
+    TerrainWeatherAutoState terrainAuto;
+    SpellFogConsumerState spellConsumer;
+    StockAppearance appearance;
     AoShot aoShot;
     LiveProjection liveProjection;
     LiveFog liveFog;
     FrameStats frameStats;
-    NorthlightWeatherLens::State rainLens;
-    NorthlightWeatherSand::State sandLens;
-    nlvk::SnowHeat snowHeat{NorthlightFiles::pathUtf8(std::filesystem::path(moduleDir(nullptr))/L"world-cache"/L"lights")};
-    bool rainLogged=false,snowLogged=false,sandLogged=false;  // protected by rainLock
-    NorthlightWeatherMotion::Tracker rainMotion;
-    std::mutex rainLock;
-    std::unordered_set<VkPipeline> rainPipelines,snowPipelines,sandPipelines;
-
+    std::atomic<bool> hazeActive{false};
+    std::atomic<bool> worldFogActive{false};
+    std::atomic<bool> fogDepthFilterActive{false};
+    std::atomic<unsigned> aoVariantActive{~0u};
+    std::atomic<unsigned> actorAoActive{0};
+    std::atomic<bool> indirectActorLogged{false};
+    std::atomic<bool> regionalFogActive{false};
+    std::atomic<bool> catalogueFogActive{false};
+    EquipmentFogTrace equipmentFogTrace;
+    std::atomic<bool> nightBrightnessActive{false};
+    std::atomic<bool> fogTerrainActive{false};
+    std::atomic<bool> fogNoiseActive{false};
+    std::atomic<bool> fogCloudsActive{false};
+    NorthlightFogClouds::Wind fogCloudWind;
+    ULONGLONG fogCloudTick=0;
+    float fogCloudDense=0.f,fogCloudLush=0.f;
+    std::string fogCloudMap;
+    bool atmosphereRequested=false;
+    std::future<NorthlightForever::Table> atmosphereLoad;
+    NorthlightForever::Table atmosphereTable;
+    NorthlightForever::Transition atmosphereTransition;
+    nlvk::AtmosphereTerrain atmosphereTerrain;
+    std::atomic<bool> bloomActive{false};
+    std::atomic<bool> effectsOff{false};
+    NorthlightHorizonHaze::State horizon;
+    NorthlightApparentHorizon::Smooth horizonEdge;
+    NorthlightWeather::Tracker climate;
+    ULONGLONG climateTick=0;
+    unsigned long long climateSerial=0;
+    std::string climateMap;
+    std::atomic<bool> hazeEdgeActive{false},hazeSolarActive{false},rainFogActive{false};
+    std::atomic<bool> skyCloudsActive{false};
+    std::atomic<bool> solarVeilRecorded{false};
+    std::atomic<bool> lunarGlareRecorded{false};
+    std::atomic<bool> spellFogCurveRecorded{false};
+    std::atomic<unsigned> spellFogEarlyRejected{0};
+    std::atomic<bool> staticSunActive{false},fogSunShadowActive{false};
+    nlvk::CatalogueLamps catalogueLamps;
+    nlvk::CataloguePointCasters cataloguePointCasters;
+    nlvk::LocalProbeGi localProbeGi;
+    bool staticSunFormat=false;
+    std::mutex wakeLock;
+    std::string wakeMap;
+    NorthlightTideglassX64::Wakes wakeTracks;
+    std::atomic<bool> wakeActive{false};
+    std::unordered_map<VkPipeline,NorthlightWeather::Kind> weatherPipelines;
+    LensWeatherState weatherLens;
     std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
+    std::unordered_set<VkShaderModule> actorVertices;
+    std::unordered_map<VkShaderModule,VkShaderModule> actorFragments;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
-    std::unordered_set<VkPipeline> fogSources;  // depth-writing model pipelines
+    std::unordered_map<VkPipeline,bool> fogSources;  // depth-writing model pipelines and exact light bank
     std::unordered_map<VkShaderModule,std::string> modules;
     std::unordered_map<VkPipeline,std::string> pipelines;
+    std::unordered_set<VkPipeline> terrainWeatherPipelines;
     std::unordered_map<VkRenderPass,std::string> renderPasses;
     std::unordered_map<VkDeviceMemory,Memory> memories;
     std::unordered_map<VkBuffer,Buffer> buffers;
@@ -187,6 +324,10 @@ struct Device {
     std::unordered_map<VkFramebuffer,FramebufferInfo> framebuffers;
     std::unordered_map<VkCommandBuffer,Recording> recordings;
     std::unordered_map<VkCommandBuffer,OpenPass> openPasses;
+    std::unordered_set<VkPipeline> waterReplayPipelines;
+    std::unordered_map<VkCommandBuffer,VkCommandPool> waterCommandPools;
+    bool waterSceneDevice=false;
+    std::atomic<bool> waterBoundaryLogged{false},waterMixedLogged{false},waterReleaseLogged{false};
     nlvk::FrameState frameState;
     std::atomic<VkDescriptorSet> lastSet3{VK_NULL_HANDLE};
     std::atomic<uint32_t> recentInstances[16]{};
@@ -195,7 +336,9 @@ struct Device {
     std::atomic<uint32_t> recentModelAt{0};
     std::unordered_map<VkCommandBuffer,std::unique_ptr<ReplayList>> replayLists;
     std::unordered_map<VkPipeline,MaskVariant> maskVariants;
+    std::unordered_map<VkPipeline,LiquidMaskVariant> surfaceMaskVariants;
     std::unordered_map<int,VkRenderPass> maskPasses;
+    std::unordered_map<int,VkRenderPass> actorMaskPasses;
     VkShaderModule maskWaterModule=VK_NULL_HANDLE;
 };
 
@@ -239,7 +382,11 @@ void loadManifest(){
     if(manifestLoaded)return;
     manifestLoaded=true;
     std::wstring dir=envW(L"GX_VULKAN_SHADERS");
-    if(dir.empty())dir=moduleDir(nullptr)+L"\\VulkanShaders";
+    if(dir.empty()){
+        wchar_t exe[MAX_PATH*2]={};
+        std::wstring s(exe,GetModuleFileNameW(nullptr,exe,MAX_PATH*2));
+        dir=s.substr(0,s.find_last_of(L"\\/"))+L"\\VulkanShaders";
+    }
     std::vector<char> text;
     if(!readFile(dir+L"\\manifest.txt",text)){logf("MANIFEST not found in %ls",dir.c_str());return;}
     text.push_back('\0');
@@ -257,13 +404,18 @@ void loadManifest(){
             label+=" md5="+record.substr(0,8);
             const uint64_t h=fnv(spv.data(),spv.size());
             spirvLabels[h]=label;
-            // Fixed-function pixel records can be shared with snow and sand.
-            auto isWeather=[&](const char* kind){
+            // A shared pixel program is not evidence that a specific kind of weather ran.
+            using NorthlightWeather::Kind;
+            Kind weather=Kind::None;
+            const auto named=[&](const char* alias){
                 return !names.empty()&&std::all_of(names.begin(),names.end(),[&](const std::string& n){
-                    return n.compare(0,n.find_first_of(":@"),kind)==0;
+                    return n.substr(0,n.find_first_of(":@"))==alias;
                 });
             };
-            spirvClasses[h]={nlvk::shaderRecordClass(names),true,isWeather("rain"),isWeather("snowpoint"),isWeather("sand")};
+            if(named("rain"))weather=Kind::Rain;
+            else if(stage=="vertex"&&named("snowpoint"))weather=Kind::Snow;
+            else if(stage=="vertex"&&named("sand"))weather=Kind::Sand;
+            spirvClasses[h]={nlvk::shaderRecordClass(names),true,weather};
             ++read;
         }
         ++records;path.clear();names.clear();
@@ -389,13 +541,18 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,c
     inst->GetPhysicalDeviceProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(next(*out,"vkGetPhysicalDeviceProperties"));
     inst->GetPhysicalDeviceMemoryProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(next(*out,"vkGetPhysicalDeviceMemoryProperties"));
     inst->GetPhysicalDeviceQueueFamilyProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(next(*out,"vkGetPhysicalDeviceQueueFamilyProperties"));
+    inst->GetPhysicalDeviceSurfaceFormatsKHR=reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(next(*out,"vkGetPhysicalDeviceSurfaceFormatsKHR"));
     {std::lock_guard<std::mutex> g(dispatchLock);instances[key(*out)]=inst;}
     const auto* app=info->pApplicationInfo;
     logf("INSTANCE %llx app=\"%s\" engine=\"%s\" api=%u.%u.%u",hid(*out),app&&app->pApplicationName?app->pApplicationName:"",
          app&&app->pEngineName?app->pEngineName:"",app?VK_API_VERSION_MAJOR(app->apiVersion):0,
          app?VK_API_VERSION_MINOR(app->apiVersion):0,app?VK_API_VERSION_PATCH(app->apiVersion):0);
     for(uint32_t i=0;i<info->enabledLayerCount;++i)logf("  app layer %s",info->ppEnabledLayerNames[i]);
-    for(uint32_t i=0;i<info->enabledExtensionCount;++i)logf("  instance ext %s",info->ppEnabledExtensionNames[i]);
+    for(uint32_t i=0;i<info->enabledExtensionCount;++i){
+        const char* extension=info->ppEnabledExtensionNames[i];
+        inst->swapchainColorSpace|=strcmp(extension,VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)==0;
+        logf("  instance ext %s",extension);
+    }
     return r;
 }
 
@@ -407,8 +564,16 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance,const VkAllocatio
 }
 
 // ---- device ---------------------------------------------------------------------------------------
+#include "aurora_mask.inl"
+#include "aurora_draw.inl"
+#include "aurora_capture.inl"
+
 void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect host (effect_host.inl)
 void hostDeviceGone(Device* dev);
+void terrainAutoFree(Device* dev);
+void spellConsumerFree(Device* dev);
+bool replayableDynamic(VkDynamicState s);
+#include "actor_shadow_device.inl"
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDeviceCreateInfo* info,const VkAllocationCallbacks* alloc,VkDevice* out){
     Instance* inst=instanceOf(physical);
@@ -425,6 +590,20 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     logf("X64 camera layout %s",NorthlightX64World::verifiedImage().vulkanDeviceVtable?"resolved":"unavailable");
     auto* dev=new Device;
     dev->handle=*out;dev->gdpa=nextD;
+    dev->physical=physical;
+    dev->getSurfaceFormats=inst->GetPhysicalDeviceSurfaceFormatsKHR;
+    dev->swapchainColorSpace=inst->swapchainColorSpace;
+    dev->waterSceneDevice=waterSnapshotEnabled;
+    // These extensions can issue draws or bind draw state outside the legacy graphics journal.
+    for(uint32_t i=0;dev->waterSceneDevice&&i<info->enabledExtensionCount;++i){
+        const std::string_view ext=info->ppEnabledExtensionNames[i];
+        if(ext=="VK_EXT_mesh_shader"||ext=="VK_NV_mesh_shader"||ext=="VK_EXT_shader_object"||ext=="VK_EXT_descriptor_buffer"||
+           ext=="VK_EXT_device_generated_commands"||ext=="VK_NV_device_generated_commands"||ext=="VK_HUAWEI_cluster_culling_shader"||
+           ext=="VK_KHR_device_address_commands"||ext=="VK_EXT_transform_feedback"){
+            dev->waterSceneDevice=false;
+            logf("WATERSCENE unavailable with %s",info->ppEnabledExtensionNames[i]);
+        }
+    }
 #define NL_LOAD(name) dev->name=reinterpret_cast<PFN_vk##name>(nextD(*out,"vk" #name));
     NL_DEVICE_FUNCS(NL_LOAD)
     NL_DEVICE_EXTRA(NL_LOAD)
@@ -432,6 +611,18 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     inst->GetPhysicalDeviceMemoryProperties(physical,&dev->memory);
     {std::lock_guard<std::mutex> g(dispatchLock);devices[key(*out)]=dev;}
     VkPhysicalDeviceProperties p{};inst->GetPhysicalDeviceProperties(physical,&p);
+    const VkDeviceSize terrainAlign=std::max<VkDeviceSize>(16,p.limits.minUniformBufferOffsetAlignment);
+    if(p.limits.maxBoundDescriptorSets>=5&&p.limits.maxDescriptorSetUniformBuffersDynamic>=2&&
+       terrainAlign<=UINT32_MAX/TerrainWeatherAutoState::Capacity)dev->terrainAuto.alignment=terrainAlign;
+    bool timeline=false;
+    for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s;s=s->pNext){
+        if(s->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES)
+            timeline|=reinterpret_cast<const VkPhysicalDeviceTimelineSemaphoreFeatures*>(s)->timelineSemaphore==VK_TRUE;
+        if(s->sType==VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+            timeline|=reinterpret_cast<const VkPhysicalDeviceVulkan12Features*>(s)->timelineSemaphore==VK_TRUE;
+    }
+    dev->aurora.maskSupported=p.limits.maxBoundDescriptorSets>=5&&timeline&&
+        GetFileAttributesW((layerDir+L"\\aurora-mask.blp").c_str())!=INVALID_FILE_ATTRIBUTES;
     logf("DEVICE %llx gpu=\"%s\" vendor=%04x device=%04x driver=%08x api=%u.%u.%u",hid(*out),p.deviceName,p.vendorID,p.deviceID,
          p.driverVersion,VK_API_VERSION_MAJOR(p.apiVersion),VK_API_VERSION_MINOR(p.apiVersion),VK_API_VERSION_PATCH(p.apiVersion));
     // The effect host times its passes when every queue family the client asked for has timestamps.
@@ -439,13 +630,51 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     inst->GetPhysicalDeviceQueueFamilyProperties(physical,&families,nullptr);
     std::vector<VkQueueFamilyProperties> family(families);
     inst->GetPhysicalDeviceQueueFamilyProperties(physical,&families,family.data());
-    uint32_t timestampBits=64;
+    uint32_t timestampBits=64,graphicsQueues=0,graphicsFamilies=0;
     for(uint32_t i=0;i<info->queueCreateInfoCount;++i){
         const uint32_t f=info->pQueueCreateInfos[i].queueFamilyIndex;
         timestampBits=std::min(timestampBits,f<families?family[f].timestampValidBits:0u);
+        if(f<families&&(family[f].queueFlags&VK_QUEUE_GRAPHICS_BIT)){
+            ++graphicsFamilies;graphicsQueues+=info->pQueueCreateInfos[i].queueCount;
+        }
         logf("  queue family=%u count=%u timestamp bits=%u",f,info->pQueueCreateInfos[i].queueCount,f<families?family[f].timestampValidBits:0u);
     }
+    const VkDeviceSize spellAlign=std::max<VkDeviceSize>(SpellFogConsumerState::SlotBytes,p.limits.minStorageBufferOffsetAlignment);
+    if(graphicsFamilies==1&&p.limits.maxBoundDescriptorSets>=5&&p.limits.maxDescriptorSetStorageBuffersDynamic&&
+       p.limits.maxStorageBufferRange>=SpellFogConsumerState::SlotBytes&&p.limits.maxPerStageDescriptorStorageBuffers>=3&&
+       spellAlign<=UINT32_MAX/SpellFogConsumerState::Capacity)dev->spellConsumer.alignment=spellAlign;
     hostTimestamps(dev,timestampBits,p.limits.timestampPeriod);
+    dev->host.staticMirror.maxRange=p.limits.maxStorageBufferRange;
+    if(auto formats=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
+            nextI(inst->handle,"vkGetPhysicalDeviceFormatProperties"))){
+        VkFormatProperties format{};
+        formats(physical,VK_FORMAT_R32_SFLOAT,&format);
+        constexpr VkFormatFeatureFlags needed=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|
+            VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        dev->staticSunFormat=(format.optimalTilingFeatures&needed)==needed;
+        formats(physical,VK_FORMAT_D32_SFLOAT,&format);
+        constexpr VkFormatFeatureFlags actorFlags=VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        dev->actorSun.enabled=(actorSunStartup||actorMirrorStartup)&&p.limits.maxBoundDescriptorSets>=5&&
+            (format.optimalTilingFeatures&actorFlags)==actorFlags;
+        dev->actorSun.shadows=dev->actorSun.enabled&&actorSunStartup;
+        formats(physical,VK_FORMAT_B8G8R8A8_UNORM,&format);
+        constexpr VkFormatFeatureFlags mirrorFlags=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        dev->actorSun.mirror=dev->actorSun.enabled&&actorMirrorStartup&&
+            (format.optimalTilingFeatures&mirrorFlags)==mirrorFlags;
+        constexpr VkFormatFeatureFlags sampledColor=mirrorFlags|VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        constexpr VkFormatFeatureFlags bakeMips=sampledColor|VK_FORMAT_FEATURE_BLIT_SRC_BIT|VK_FORMAT_FEATURE_BLIT_DST_BIT;
+        const bool mipSupport=(format.optimalTilingFeatures&bakeMips)==bakeMips;
+        if(stockAppearanceEnabled()&&graphicsFamilies==1&&p.limits.maxImageDimension3D>=NorthlightTone::CubeSize){
+            formats(physical,VK_FORMAT_R16G16B16A16_UNORM,&format);
+            constexpr auto lookFlags=VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+            dev->appearance.supported=(format.optimalTilingFeatures&lookFlags)==lookFlags;
+        }
+        formats(physical,VK_FORMAT_R16G16B16A16_SFLOAT,&format);
+        dev->host.magmaGlowSupported=(format.optimalTilingFeatures&bakeMips)==bakeMips;
+        dev->host.magmaGraphicsQueues=graphicsQueues;
+        dev->host.magmaPatternsSupported=graphicsFamilies==1&&(graphicsQueues==1||timeline)&&mipSupport&&
+            (format.optimalTilingFeatures&sampledColor)==sampledColor;
+    }
     for(uint32_t i=0;i<info->enabledExtensionCount;++i)logf("  device ext %s",info->ppEnabledExtensionNames[i]);
     for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s;s=s->pNext)logf("  device pNext sType=%d",int(s->sType));
     for(uint32_t i=0;i<dev->memory.memoryTypeCount;++i)
@@ -458,7 +687,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);hostDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);spellConsumerFree(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -470,35 +699,135 @@ VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device,const VkDeviceQueueIn
     logf("QUEUE %llx family=%u index=%u (2)",hid(*queue),info->queueFamilyIndex,info->queueIndex);
 }
 
+bool isScrgb(VkSurfaceFormatKHR surface){
+    return surface.format==VK_FORMAT_R16G16B16A16_SFLOAT&&surface.colorSpace==VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
+}
+
+void logSurfaceFormats(Device* dev,VkSurfaceKHR surface){
+    uint32_t count=0;
+    if(!dev->getSurfaceFormats)return;
+    const VkResult query=dev->getSurfaceFormats(dev->physical,surface,&count,nullptr);
+    if(query!=VK_SUCCESS||!count||count>256){
+        logf("WSI surface formats unavailable result=%d count=%u",int(query),count);
+        return;
+    }
+    std::vector<VkSurfaceFormatKHR> formats(count);
+    const VkResult listed=dev->getSurfaceFormats(dev->physical,surface,&count,formats.data());
+    if(listed!=VK_SUCCESS){
+        logf("WSI surface formats unavailable result=%d count=%u",int(listed),count);
+        return;
+    }
+    formats.resize(count);
+    const bool scrgb=std::any_of(formats.begin(),formats.end(),isScrgb);
+    logf("WSI surface formats count=%u appColorSpaceExt=%d scrgbAdvertised=%d",count,int(dev->swapchainColorSpace),int(scrgb));
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device,const VkSwapchainCreateInfoKHR* info,const VkAllocationCallbacks* alloc,VkSwapchainKHR* out){
-    const VkResult r=deviceOf(device)->CreateSwapchainKHR(device,info,alloc,out);
-    logf("SWAPCHAIN %llx r=%d %ux%u format=%d colorSpace=%d images>=%u usage=%x present=%d old=%llx",hid(*out),int(r),
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->CreateSwapchainKHR(device,info,alloc,out);
+    logf("SWAPCHAIN %llx r=%d %ux%u format=%d colorSpace=%d images>=%u usage=%x present=%d old=%llx",r==VK_SUCCESS?hid(*out):0ull,int(r),
          info->imageExtent.width,info->imageExtent.height,int(info->imageFormat),int(info->imageColorSpace),info->minImageCount,
          info->imageUsage,int(info->presentMode),hid(info->oldSwapchain));
+    if(r==VK_SUCCESS){
+        {
+            std::lock_guard<std::mutex> guard(dev->presentationLock);
+            dev->firstPresents.insert_or_assign(*out,VkSurfaceFormatKHR{info->imageFormat,info->imageColorSpace});
+        }
+        logSurfaceFormats(dev,info->surface);
+    }
     return r;
 }
 
+VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device,VkSwapchainKHR swapchain,const VkAllocationCallbacks* alloc){
+    Device* dev=deviceOf(device);
+    {
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        dev->firstPresents.erase(swapchain);
+    }
+    dev->DestroySwapchainKHR(device,swapchain,alloc);
+}
+
 // ---- shaders, pipelines, passes -------------------------------------------------------------------
-void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls);   // mask replay
+void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls,bool surface=false);
 std::string dynamicText(const VkPipelineDynamicStateCreateInfo* d);
+bool replayableDynamic(VkDynamicState s);
+extern bool replayEnabled;
 VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShaderModuleCreateInfo* info,const VkAllocationCallbacks* alloc,VkShaderModule* out){
     Device* dev=deviceOf(device);
     const VkResult r=dev->CreateShaderModule(device,info,alloc,out);
     if(r==VK_SUCCESS){
         const uint64_t h=fnv(info->pCode,info->codeSize);
-        std::lock_guard<std::mutex> g(objectLock);
-        auto i=spirvLabels.find(h);
-        dev->modules[*out]=i!=spirvLabels.end()?i->second:fmt("unmatched:%016llx/%zu",(unsigned long long)h,info->codeSize);
-        auto c=spirvClasses.find(h);
-        dev->moduleClasses[*out]=c!=spirvClasses.end()?c->second:ModuleClass{};
+        bool actorCandidate;
+        {
+            std::lock_guard<std::mutex> g(objectLock);
+            const auto i=spirvLabels.find(h);
+            dev->modules[*out]=i!=spirvLabels.end()?i->second:fmt("unmatched:%016llx/%zu",(unsigned long long)h,info->codeSize);
+            const auto c=spirvClasses.find(h);
+            ModuleClass cls=c!=spirvClasses.end()?c->second:ModuleClass{};
+            cls.hash=h;
+            dev->moduleClasses[*out]=cls;
+            auroraShader(dev,*out,h);
+            actorCandidate=replayEnabled&&cls.value==nlvk::DrawClass::Model;
+        }
+        if(actorCandidate){
+            const nlvk::actor_spirv::Module code(info->pCode,info->codeSize/sizeof(uint32_t));
+            if(nlvk::actor_spirv::vertex(code)){
+                actorShadowVertex(dev,*out,code);
+                std::lock_guard<std::mutex> g(objectLock);
+                dev->actorVertices.insert(*out);
+            }else{
+                const auto fragment=nlvk::actor_spirv::fragment(code);
+                if(!fragment.empty()){
+                    VkShaderModuleCreateInfo derived{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+                    derived.codeSize=fragment.size()*sizeof(uint32_t);derived.pCode=fragment.data();
+                    VkShaderModule shader=VK_NULL_HANDLE;
+                    if(dev->CreateShaderModule(device,&derived,nullptr,&shader)==VK_SUCCESS){
+                        std::lock_guard<std::mutex> g(objectLock);
+                        dev->actorFragments.emplace(*out,shader);
+                    }
+                }
+            }
+        }
     }
     return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device,VkShaderModule shader,const VkAllocationCallbacks* alloc){
+    Device* dev=deviceOf(device);
+    if(dev->actorSun.enabled){
+        const auto destroy=[&](VkShaderModule derived){dev->DestroyShaderModule(device,derived,nullptr);};
+        forgetActorShadow(dev->actorSun.vertex,shader,destroy);
+        forgetActorShadow(dev->actorSun.guardedVertex,shader,destroy);
+    }
+    VkShaderModule derived=VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> g(objectLock);
+        dev->modules.erase(shader);dev->moduleClasses.erase(shader);
+        dev->actorVertices.erase(shader);
+        dev->aurora.shaders.erase(shader);
+        const auto found=dev->actorFragments.find(shader);
+        if(found!=dev->actorFragments.end()){derived=found->second;dev->actorFragments.erase(found);}
+    }
+    if(derived)dev->DestroyShaderModule(device,derived,nullptr);
+    dev->DestroyShaderModule(device,shader,alloc);
+}
+
+#include "material_relief.inl"
+#include "terrain_weather_trace.inl"
+#include "terrain_weather_auto.inl"
+#include "spell_fog_consumer.inl"
+
+bool stockEquipmentBank(uint64_t hash){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* exact=getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_HASH"))return hash==strtoull(exact,nullptr,16)&&hash;
+#endif
+    return nlvk::equipment_fog::singlePointShader(hash);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelineCache cache,uint32_t count,const VkGraphicsPipelineCreateInfo* infos,
                                                       const VkAllocationCallbacks* alloc,VkPipeline* out){
     Device* dev=deviceOf(device);
-    const VkResult r=dev->CreateGraphicsPipelines(device,cache,count,infos,alloc,out);
+    const VkResult r=createStockSurfacePipeline(dev,cache,count,infos,alloc,out);
     static std::atomic<unsigned> logged{0};
     std::vector<nlvk::DrawClass> classes(count,nlvk::DrawClass::Unknown);
     {
@@ -519,15 +848,30 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         const nlvk::DrawClass cls=nlvk::pipelineClass(vertex.value,vertex.listed,pixel.value,pixel.listed);
         classes[i]=cls;
         {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
-         if(vertex.rain||pixel.rain)dev->rainPipelines.insert(out[i]);
-         if(vertex.sand||pixel.sand)dev->sandPipelines.insert(out[i]);
-         if(vertex.snow||pixel.snow)dev->snowPipelines.insert(out[i]);
+         const auto weather=vertex.weather==NorthlightWeather::Kind::None?pixel.weather:vertex.weather;
+         if(weather!=NorthlightWeather::Kind::None)dev->weatherPipelines.emplace(out[i],weather);
          if(cls==nlvk::DrawClass::Model&&c.pDepthStencilState&&c.pDepthStencilState->depthTestEnable&&c.pDepthStencilState->depthWriteEnable)
-             dev->fogSources.insert(out[i]);}
+             dev->fogSources.emplace(out[i],stockEquipmentBank(vertex.hash)&&
+                 c.pColorBlendState&&c.pColorBlendState->attachmentCount==1&&c.pColorBlendState->pAttachments&&
+                 !c.pColorBlendState->pAttachments[0].blendEnable);}
+
         label+=" class=";label+=nlvk::drawClassName(cls);
         const auto* ds=c.pDepthStencilState;
         const auto* cb=c.pColorBlendState;
+        if(dev->waterSceneDevice&&c.renderPass&&c.subpass==0&&!(c.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)&&ds&&!ds->stencilTestEnable&&
+           (!c.pDynamicState||!c.pDynamicState->dynamicStateCount||
+            std::all_of(c.pDynamicState->pDynamicStates,c.pDynamicState->pDynamicStates+c.pDynamicState->dynamicStateCount,replayableDynamic)))
+            dev->waterReplayPipelines.insert(out[i]);
         const VkPipelineColorBlendAttachmentState* a0=cb&&cb->attachmentCount&&cb->pAttachments?cb->pAttachments:nullptr;
+        if(capturing.load(std::memory_order_relaxed)&&dev->aurora.layouts.count(c.layout)&&
+           nlvk::spellFogBlend(c,vertex.hash,pixel.hash)==3){
+            const auto pass=dev->passShapes.find(c.renderPass);
+            if(pass!=dev->passShapes.end()&&pass->second.simple&&pass->second.colors.size()==1&&pass->second.depth>=0){
+                const auto colour=pass->second.colors[0].attachment;
+                if(colour<pass->second.attachments.size()&&pass->second.attachments[colour].format==VK_FORMAT_B8G8R8A8_UNORM)
+                    logf("SPELLFOG additive candidate pipeline=%llx medium=unpublished",hid(out[i]));
+            }
+        }
         if(logged.fetch_add(1)<4000)
             logf("PIPELINE %llx layout=%llx rp=%llx/%u depth=%d/%d/op%d stencil=%d blend0=%d(%d,%d,%d/%d,%d,%d w%x) attachments=%u flags=%x dyn=%s [%s]",
                  hid(out[i]),hid(c.layout),hid(c.renderPass),c.subpass,
@@ -537,18 +881,45 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
                  cb?cb->attachmentCount:0,unsigned(c.flags),dynamicText(c.pDynamicState).c_str(),label.c_str());
     }
     }
-    for(uint32_t i=0;i<count;++i)if(out[i])createMaskVariant(dev,infos[i],out[i],classes[i]);
+    for(uint32_t i=0;i<count;++i)if(out[i]){
+        spellConsumerPipeline(dev,out[i],infos[i]);
+        if(classes[i]==nlvk::DrawClass::Terrain){
+            trackTerrainWeatherPipeline(dev,out[i],infos[i]);
+            terrainAutoPipeline(dev,out[i],infos[i]);
+        }
+        createMaskVariant(dev,infos[i],out[i],classes[i]);
+        if(classes[i]==nlvk::DrawClass::Model){
+            auroraPipeline(dev,out[i],infos[i]);
+            actorShadowPipeline(dev,out[i],infos[i]);
+        }
+        if(dev->waterSceneDevice&&classes[i]==nlvk::DrawClass::Liquid)
+            createMaskVariant(dev,infos[i],out[i],classes[i],true);
+    }
     return r;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device,const VkPipelineLayoutCreateInfo* info,const VkAllocationCallbacks* alloc,VkPipelineLayout* out){
-    const VkResult r=deviceOf(device)->CreatePipelineLayout(device,info,alloc,out);
+    auto* dev=deviceOf(device);
+    const VkResult r=dev->CreatePipelineLayout(device,info,alloc,out);
+    if(r==VK_SUCCESS){auroraLayout(dev,*out,*info);actorShadowLayout(dev,*out,*info);terrainAutoLayout(dev,*out,*info);
+        spellConsumerLayout(dev,*out,*info);}
     std::string s;
     for(uint32_t i=0;i<info->setLayoutCount;++i)s+=fmt(" set%u=%llx",i,hid(info->pSetLayouts[i]));
     for(uint32_t i=0;i<info->pushConstantRangeCount;++i)
         s+=fmt(" push(stages=%x off=%u size=%u)",info->pPushConstantRanges[i].stageFlags,info->pPushConstantRanges[i].offset,info->pPushConstantRanges[i].size);
     logf("PIPELINE_LAYOUT %llx%s",hid(*out),s.c_str());
     return r;
+}
+
+VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device,VkPipelineLayout layout,const VkAllocationCallbacks* alloc){
+    auto* dev=deviceOf(device);
+    auroraForgetLayout(dev,layout);
+    terrainAutoForgetLayout(dev,layout);
+    spellConsumerForgetLayout(dev,layout);
+    if(dev->actorSun.enabled)forgetActorShadow(dev->actorSun.layouts,layout,[&](VkPipelineLayout derived){
+        dev->actorSun.retiredLayouts.push_back(derived);
+    });
+    dev->DestroyPipelineLayout(device,layout,alloc);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device,const VkDescriptorSetLayoutCreateInfo* info,const VkAllocationCallbacks* alloc,VkDescriptorSetLayout* out){
@@ -583,6 +954,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPa
             shape.colors.assign(sp.pColorAttachments,sp.pColorAttachments+sp.colorAttachmentCount);
             shape.depth=sp.pDepthStencilAttachment?int(sp.pDepthStencilAttachment->attachment):-1;
             shape.simple=!sp.inputAttachmentCount&&!sp.pResolveAttachments&&!sp.preserveAttachmentCount;
+            shape.waterLayout=shape.simple&&!info->pNext&&!info->flags&&!sp.flags&&info->attachmentCount==2&&
+                sp.pipelineBindPoint==VK_PIPELINE_BIND_POINT_GRAPHICS&&shape.colors.size()==1&&
+                shape.colors[0].attachment==0&&shape.colors[0].layout==VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL&&
+                shape.depth==1&&sp.pDepthStencilAttachment->layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            if(shape.waterLayout&&info->dependencyCount)
+                shape.dependencies.assign(info->pDependencies,info->pDependencies+info->dependencyCount);
         }
         dev->passShapes[*out]=std::move(shape);
     }
@@ -634,6 +1011,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,const VkFramebu
 VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateInfo* info,const VkAllocationCallbacks* alloc,VkImage* out){
     Device* dev=deviceOf(device);
     const VkResult r=dev->CreateImage(device,info,alloc,out);
+    if(r==VK_SUCCESS)auroraImage(dev,*out,*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
         logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
@@ -655,6 +1033,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device,const VkImageView
         const auto usage=target==dev->targetUsage.end()?0:target->second;
         dev->views[*out]={info->image,info->format,info->subresourceRange.aspectMask,
                          viewAllowsSampling&&(usage&VK_IMAGE_USAGE_SAMPLED_BIT)!=0,(usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0};
+        auroraView(dev,*out,*info);
     }
     return r;
 }
@@ -695,6 +1074,12 @@ VKAPI_ATTR void VKAPI_CALL UnmapMemory(VkDevice device,VkDeviceMemory memory){
 }
 VKAPI_ATTR VkResult VKAPI_CALL CreateBuffer(VkDevice device,const VkBufferCreateInfo* info,const VkAllocationCallbacks* alloc,VkBuffer* out){
     Device* dev=deviceOf(device);
+    VkBufferCreateInfo captureInfo;
+    if(auroraCaptureEnabled&&!info->pNext&&(info->usage&VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT)){
+        captureInfo=*info;
+        captureInfo.usage|=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        info=&captureInfo;
+    }
     const VkResult r=dev->CreateBuffer(device,info,alloc,out);
     if(r==VK_SUCCESS){
         std::lock_guard<std::mutex> g(objectLock);
@@ -726,6 +1111,7 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
             }
         }
     }
+    auroraDescriptors(dev,writeCount,writes,copyCount,copies);
     dev->UpdateDescriptorSets(device,writeCount,writes,copyCount,copies);
 }
 
@@ -742,6 +1128,13 @@ nlvk::AoSettings aoSettings;     // ao.ini (see the contact AO section)
 std::mutex frameLock;            // guards frameState (see the frame state section)
 
 #include "effect_host.inl"       // the effect host (groundwork G2): targets, Regs, pipelines, freeing, timing
+#include "water_scene_copy.inl"
+#include "tideglass_static_mirror.inl"
+#include "static_sun.inl"
+#include "catalogue_lamps.inl"
+#include "catalogue_fog.inl"
+#include "local_probe_gi.inl"
+#include "lens_weather.inl"
 
 VkRenderPass markerPass(Device* dev,VkRenderPass app){
     std::lock_guard<std::mutex> g(objectLock);
@@ -956,13 +1349,29 @@ void logViewDiagnostics(){
         logf("  stack[%d] %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",i,
              m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]);}
 }
-nlvk::FrameState updateFrameState(Device* dev){
+void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state);
+
+void requireDryFogCamera(nlvk::FrameState& state){
+    if(!state.outdoorFog)return;
+    const auto& layout=NorthlightTideglassX64::waterLayout();
+    const auto base=NorthlightX64World::worldImage().base;
+    unsigned liquid=0;
+    // The outdoor sky state can still be active while the camera is submerged.
+    state.outdoorFog=layout.cameraType&&NorthlightX64World::read(base+layout.cameraType,liquid)&&liquid==0;
+}
+
+nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueInputs,bool worldFog,bool cloudInputs){
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
-    const nlvk::WorldRead r=nlvk::readWorld(next,&reject);
+    const nlvk::WorldRead r=nlvk::readWorld(next,&reject,cloudInputs);
+    if(worldFog)requireDryFogCamera(next);
     std::lock_guard<std::mutex> g(frameLock);
     next.projectionLive=updateLiveProjection(dev,next.projection);
     updateLiveFog(dev,next.fog);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    nlvk::applyGpuFixture(next);
+#endif
+    if(opaqueInputs&&next.camera&&next.sky)readHazeInputs(dev,pass,next);
     next.serial=dev->frameState.serial+1;
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
@@ -1002,8 +1411,8 @@ nlvk::FrameState updateFrameState(Device* dev){
 // count once per call.
 thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
 thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
-thread_local bool boundFogSource=false;
-thread_local bool boundRain=false,boundSnow=false,boundSand=false;
+thread_local bool boundFogSource=false,boundEquipmentBank=false;
+thread_local NorthlightWeather::Kind boundWeather=NorthlightWeather::Kind::None;
 std::atomic<uint32_t> hiddenClasses{0};
 std::atomic<unsigned long long> classCalls[nlvk::DrawClassCount];
 unsigned long long lastFrameCalls[nlvk::DrawClassCount];
@@ -1012,18 +1421,23 @@ void bindClass(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     nlvk::DrawClass c=nlvk::DrawClass::Unknown;
     bool fog=false;
     {std::shared_lock<std::shared_mutex> r(classLock);auto i=dev->pipelineClasses.find(pipeline);if(i!=dev->pipelineClasses.end())c=i->second;
-     fog=dev->fogSources.count(pipeline)!=0;
-     boundRain=c==nlvk::DrawClass::Weather&&dev->rainPipelines.count(pipeline)!=0;
-     boundSand=c==nlvk::DrawClass::Weather&&dev->sandPipelines.count(pipeline)!=0;
-     boundSnow=c==nlvk::DrawClass::Weather&&dev->snowPipelines.count(pipeline)!=0;}
+     const auto source=dev->fogSources.find(pipeline);
+     fog=source!=dev->fogSources.end();boundEquipmentBank=fog&&source->second;
+     const auto weather=dev->weatherPipelines.find(pipeline);
+     boundWeather=c==nlvk::DrawClass::Weather&&weather!=dev->weatherPipelines.end()?weather->second:NorthlightWeather::Kind::None;}
     boundCb=cb;boundClass=c;boundFogSource=fog;
+    if(boundEquipmentBank&&equipmentFogTraceWanted.load(std::memory_order_relaxed))
+        dev->equipmentFogTrace.binds.fetch_add(1,std::memory_order_relaxed);
 }
 // Counts the draw; false when its class is hidden and the draw must be dropped.
 bool drawAllowed(VkCommandBuffer cb,nlvk::DrawClass* out=nullptr){
     const nlvk::DrawClass c=boundCb==cb?boundClass:nlvk::DrawClass::Unknown;
     if(out)*out=c;
     classCalls[unsigned(c)].fetch_add(1,std::memory_order_relaxed);
-    return !(hiddenClasses.load(std::memory_order_relaxed)&nlvk::drawClassBit(c));
+    const bool keep=!(hiddenClasses.load(std::memory_order_relaxed)&nlvk::drawClassBit(c));
+    if(keep&&boundCb==cb&&boundEquipmentBank&&equipmentFogTraceWanted.load(std::memory_order_relaxed))
+        deviceOf(cb)->equipmentFogTrace.draws.fetch_add(1,std::memory_order_relaxed);
+    return keep;
 }
 std::string classCounts(const unsigned long long* calls){
     std::string s;
@@ -1057,7 +1471,9 @@ static_assert(nlvk::blend::Zero==VK_BLEND_FACTOR_ZERO&&nlvk::blend::One==VK_BLEN
               nlvk::blend::OneMinusSrcAlpha==VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA&&nlvk::blend::Add==VK_BLEND_OP_ADD,"blend values");
 constexpr uint32_t MaskClasses=nlvk::WaterMaskClasses|nlvk::EffectMaskClasses;
 constexpr VkFormat EffectMaskFormat=VK_FORMAT_R8G8B8A8_UNORM,WaterMaskFormat=VK_FORMAT_R8_UNORM;
+constexpr VkFormat ActorMaskFormat=VK_FORMAT_R8_UNORM;
 bool replayEnabled=false;   // mode 3; set at load
+std::atomic<bool> actorReplayWanted{false},equipmentFogWanted{false};
 std::mutex replayLock;
 thread_local VkCommandBuffer replayCb=VK_NULL_HANDLE;
 thread_local ReplayList* replayCached=nullptr;
@@ -1081,8 +1497,65 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     auto& l=dev->replayLists[cb];
     if(!l)l=std::make_unique<ReplayList>();
     replayCb=cb;replayCached=l.get();replayEpoch=deviceEpoch.load(std::memory_order_acquire);
-    l->ops.clear();l->broken=false;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
+    l->ops.clear();l->broken=false;
+    l->oneTime=(info->flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
+    l->actorDraws=0;
+    l->aurora={};
+    l->set3=VK_NULL_HANDLE;l->modelCount=0;l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
+    const auto* inherited=l->active?info->pInheritanceInfo:nullptr;
+    const bool legacy=inherited&&inherited->renderPass&&!inherited->pNext&&inherited->subpass==0;
+    l->inheritedPass=legacy?inherited->renderPass:VK_NULL_HANDLE;
+    l->inheritedFramebuffer=legacy?inherited->framebuffer:VK_NULL_HANDLE;
+    l->waterJournal=legacy&&dev->waterSceneDevice&&!inherited->occlusionQueryEnable&&!inherited->queryFlags&&!inherited->pipelineStatistics;
+    l->waterUnsupported=false;l->firstLiquid=0;
+    l->viewport={};l->waterViewport={};l->waterDraw=false;l->waterViewportChanged=false;
+    l->waterPrimaryGuard=(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT)!=0;
+    l->earlySpellStamp=legacy&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed))?spellFogOpenFrame(true,true):0;
+    l->liquidOrder=legacy&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed))?nlvk::LiquidOrder::Empty:nlvk::LiquidOrder::Unclassified;
+}
+
+// Colour, fog and projection must describe the same opaque model in this world pass.
+// The AO fallback can retain its previous values when these inputs are unavailable.
+void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state){
+    std::scoped_lock guard(replayLock,objectLock);
+    for(VkCommandBuffer cb:pass.secondaries){
+        const auto it=dev->replayLists.find(cb);
+        if(it==dev->replayLists.end()||!it->second->active||it->second->broken)continue;
+        const auto& list=*it->second;
+        for(unsigned n=0;n<std::min(list.modelCount,4u);++n){
+            const HazeDraw& draw=list.models[(list.modelCount-1-n)%4];
+            const auto set=dev->sets.find(draw.set);
+            if(set==dev->sets.end())continue;
+            const SetBinding *records=nullptr,*rows=nullptr;
+            for(const auto& b:set->second){
+                if(b.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
+                if(b.binding==0)records=&b;
+                if(b.binding==1)rows=&b;
+            }
+            if(!records||!rows)continue;
+            auto bytes=[&](const SetBinding& b,VkDeviceSize at,VkDeviceSize size){
+                if(at>b.range||size>b.range-at||at>UINT64_MAX-b.offset)return static_cast<const unsigned char*>(nullptr);
+                return bufferBytes(dev,b.buffer,b.offset+at,size);
+            };
+            const auto* record=bytes(*records,VkDeviceSize(draw.instance)*160+152,4);
+            if(!record)continue;
+            uint32_t block;std::memcpy(&block,record,sizeof block);
+            if(!block)continue;
+            const auto row=[&](uint32_t index,size_t size){return bytes(*rows,(VkDeviceSize(block)+index)*16,size);};
+            const auto* matrix=row(ProjectionRow,64);
+            const auto* ramp=row(FogRampRow,16);
+            const auto* colour=row(FogColourRow,16);
+            if(!matrix||!ramp||!colour)continue;
+            float projection[16],fog[4],rgb[4];
+            std::memcpy(projection,matrix,sizeof projection);std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
+            nlvk::Projection p;nlvk::Fog f;
+            if(!projectionAt(projection,p)||!nlvk::fogFromRows(fog,rgb,f)||!f.on||!(f.y>0))continue;
+            state.hazeInputs=true;state.projectionLive=true;state.projection=p;state.fog=f;
+            std::memcpy(state.projectionRows,projection,sizeof projection);
+            return;
+        }
+    }
 }
 template<class F> void replayState(VkCommandBuffer cb,F&& f){
     if(ReplayList* l=replayOf(cb))l->ops.push_back({ReplayOp::State,VK_NULL_HANDLE,std::forward<F>(f)});
@@ -1090,13 +1563,40 @@ template<class F> void replayState(VkCommandBuffer cb,F&& f){
 void replayPipeline(VkCommandBuffer cb,VkPipeline p){
     if(ReplayList* l=replayOf(cb))l->ops.push_back({ReplayOp::Pipeline,p,{}});
 }
-template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives=1,uint64_t points=1){
-    if(!(MaskClasses&nlvk::drawClassBit(c)))return;
+template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_t count,F&& f){
+    if(boundCb!=cb||!boundFogSource)return;
+    const bool equipment=boundEquipmentBank&&equipmentFogWanted.load(std::memory_order_relaxed);
+    if(!equipment&&!actorReplayWanted.load(std::memory_order_relaxed))return;
+    auto* l=replayOf(cb);
+    if(equipment&&equipmentFogTraceWanted.load(std::memory_order_relaxed)){
+        auto& trace=deviceOf(cb)->equipmentFogTrace;
+        (count?trace.direct:trace.indirect).fetch_add(1,std::memory_order_relaxed);
+        if(!l||!l->set3)trace.withoutJournal.fetch_add(1,std::memory_order_relaxed);
+    }
+    if(l&&l->set3){
+        // A zero count leaves the instance range to the indirect command.
+        l->ops.push_back({ReplayOp::Actor,VK_NULL_HANDLE,std::forward<F>(f),{l->set3,first},count,equipment});
+        ++l->actorDraws;
+    }
+}
+template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives,bool direct){
+    const bool mask=(MaskClasses&nlvk::drawClassBit(c))!=0;
+    if(!mask&&!waterSnapshotEnabled&&!capturing.load(std::memory_order_relaxed))return;
     if(ReplayList* l=replayOf(cb)){
-        if(boundSand&&boundCb==cb)l->sandPrimitives=unsigned(std::min<uint64_t>(19200,l->sandPrimitives+points));
-        if(boundSnow&&boundCb==cb)l->snowPrimitives=unsigned(std::min<uint64_t>(42000,l->snowPrimitives+points));
-        if(boundRain&&boundCb==cb)l->rainPrimitives=unsigned(std::min<uint64_t>(42000,l->rainPrimitives+primitives));
-        l->ops.push_back({ReplayOp::Draw,VK_NULL_HANDLE,std::forward<F>(f)});
+        const auto previous=l->liquidOrder;
+        nlvk::noteLiquidOrder(l->liquidOrder,c==nlvk::DrawClass::Liquid&&!direct?nlvk::DrawClass::Unknown:c);
+        if(c==nlvk::DrawClass::Liquid&&direct&&l->liquidOrder!=previous)l->firstLiquid=l->ops.size();
+        if(c==nlvk::DrawClass::Liquid&&l->waterJournal){
+            if(!l->waterDraw){l->waterDraw=true;l->waterViewport=l->viewport;}
+            else if(std::memcmp(&l->waterViewport,&l->viewport,sizeof(VkViewport))!=0)l->waterViewportChanged=true;
+        }
+        if(!mask&&!l->waterJournal)return;
+        if(boundCb==cb&&boundWeather!=NorthlightWeather::Kind::None){
+            using NorthlightWeather::Kind;
+            auto& count=boundWeather==Kind::Rain?l->rainPrimitives:boundWeather==Kind::Snow?l->snowPrimitives:l->sandPrimitives;
+            count=unsigned(std::min<uint64_t>(42000,count+primitives));
+        }
+        l->ops.push_back({mask?ReplayOp::Draw:ReplayOp::SceneDraw,VK_NULL_HANDLE,std::forward<F>(f)});
     }
 }
 // A command the replay cannot repeat: the secondary's mask draws are left out.
@@ -1164,24 +1664,27 @@ bool replayableDynamic(VkDynamicState s){
     }
 }
 
-// The mask pass over one world depth format: 0 effect (RGBA8), 1 water (R8), both cleared and left
-// SHADER_READ_ONLY; 2 the world depth, loaded and kept in DEPTH_STENCIL_READ_ONLY_OPTIMAL. Under maskLock.
-VkRenderPass maskPassFor(Device* dev,VkFormat depthFormat){
-    auto i=dev->maskPasses.find(int(depthFormat));
-    if(i!=dev->maskPasses.end())return i->second;
+// Mask attachments stay shader-readable. Both pass types load the depth read-only.
+// Under maskLock.
+VkRenderPass maskPassFor(Device* dev,VkFormat depthFormat,bool actor){
+    auto& passes=actor?dev->actorMaskPasses:dev->maskPasses;
+    auto i=passes.find(int(depthFormat));
+    if(i!=passes.end())return i->second;
+    const uint32_t colorCount=actor?1:2;
     VkAttachmentDescription a[3]={};
-    for(int k=0;k<2;++k){
-        a[k].format=k?WaterMaskFormat:EffectMaskFormat;a[k].samples=VK_SAMPLE_COUNT_1_BIT;
+    for(uint32_t k=0;k<colorCount;++k){
+        a[k].format=actor?ActorMaskFormat:(k?WaterMaskFormat:EffectMaskFormat);a[k].samples=VK_SAMPLE_COUNT_1_BIT;
         a[k].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;a[k].storeOp=VK_ATTACHMENT_STORE_OP_STORE;
         a[k].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;a[k].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
         a[k].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;a[k].finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
-    a[2].format=depthFormat;a[2].samples=VK_SAMPLE_COUNT_1_BIT;
-    a[2].loadOp=a[2].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;a[2].storeOp=a[2].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
-    a[2].initialLayout=a[2].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    auto& ds=a[colorCount];
+    ds.format=depthFormat;ds.samples=VK_SAMPLE_COUNT_1_BIT;
+    ds.loadOp=ds.stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;ds.storeOp=ds.stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;
+    ds.initialLayout=ds.finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     VkAttachmentReference colors[2]={{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},{1,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}};
-    VkAttachmentReference depth{2,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.colorAttachmentCount=2;sp.pColorAttachments=colors;sp.pDepthStencilAttachment=&depth;
+    VkAttachmentReference depth{colorCount,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.colorAttachmentCount=colorCount;sp.pColorAttachments=colors;sp.pDepthStencilAttachment=&depth;
     const VkPipelineStageFlags tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
     VkSubpassDependency deps[2]={
         {VK_SUBPASS_EXTERNAL,0,tests|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
@@ -1190,23 +1693,59 @@ VkRenderPass maskPassFor(Device* dev,VkFormat depthFormat){
         {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,0}};
     VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-    rc.attachmentCount=3;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
+    rc.attachmentCount=colorCount+1;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
     VkRenderPass out=VK_NULL_HANDLE;
     if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
-    logf("MASKS pass for depth format %d: %llx",int(depthFormat),hid(out));
-    dev->maskPasses[int(depthFormat)]=out;
+    logf("%s pass for depth format %d: %llx",actor?"ACTOR AO MASK":"MASKS",int(depthFormat),hid(out));
+    passes[int(depthFormat)]=out;
     return out;
 }
-VkRenderPass maskPass(Device* dev,VkFormat depthFormat){std::lock_guard<std::mutex> g(maskLock);return maskPassFor(dev,depthFormat);}
+VkRenderPass maskPass(Device* dev,VkFormat depthFormat,bool actor=false){std::lock_guard<std::mutex> g(maskLock);return maskPassFor(dev,depthFormat,actor);}
 
 // Called for every new pipeline: a mask-class pipeline of a single-sample colour + depth pass gets a variant.
-void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls){
-    if(!replayEnabled||!(MaskClasses&nlvk::drawClassBit(cls)))return;
-    const bool water=nlvk::WaterMaskClasses&nlvk::drawClassBit(cls);
+void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls,bool surface){
+    const auto* ds=c.pDepthStencilState;const auto* cbs=c.pColorBlendState;
+    const bool depthWrite=ds&&ds->depthTestEnable&&ds->depthWriteEnable;
+    const bool actor=cls==nlvk::DrawClass::Model&&depthWrite&&!ds->stencilTestEnable;
+    if(!replayEnabled||(!actor&&!(MaskClasses&nlvk::drawClassBit(cls))))return;
+    const bool single=actor||surface;
+    const bool water=!surface&&(nlvk::WaterMaskClasses&nlvk::drawClassBit(cls));
+    if(surface&&(!depthWrite||ds->stencilTestEnable||ds->depthBoundsTestEnable||
+        (ds->depthCompareOp!=VK_COMPARE_OP_LESS&&ds->depthCompareOp!=VK_COMPARE_OP_LESS_OR_EQUAL)))return;
     const char* why=nullptr;
     VkFormat depthFormat=VK_FORMAT_UNDEFINED;
+    VkShaderModule filteredActor=VK_NULL_HANDLE;
+    auto material=nlvk::LiquidSurface::Unknown;
     {
         std::lock_guard<std::mutex> g(objectLock);
+        if(surface){
+            uint64_t vertex=0,fragment=0;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            bool magmaVertex=false,magmaFragment=false;
+#endif
+            for(uint32_t i=0;i<c.stageCount;++i){
+                const auto& stage=c.pStages[i];
+                const auto module=dev->moduleClasses.find(stage.module);
+                if(module==dev->moduleClasses.end())continue;
+                if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT)vertex=module->second.hash;
+                if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT)fragment=module->second.hash;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+                const auto name=moduleLabel(dev,stage.module);
+                if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT)magmaVertex=name.rfind("vertex:vsLiquidMagma:0",0)==0;
+                if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT)magmaFragment=name.rfind("pixel:psLiquidMagma:0",0)==0;
+#endif
+            }
+            material=nlvk::stockLiquidSurface(vertex,fragment);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(std::getenv("NORTHLIGHT_TEST_WATER_SCENE")){
+                if(magmaVertex&&magmaFragment)material=nlvk::LiquidSurface::Magma;
+                else if(!magmaVertex&&!magmaFragment)material=nlvk::LiquidSurface::Water;
+            }
+#endif
+            if(material==nlvk::LiquidSurface::Unknown)return;
+            if(material==nlvk::LiquidSurface::Magma&&
+               (c.pNext||!cbs||cbs->attachmentCount!=1||!cbs->pAttachments||cbs->pAttachments[0].blendEnable))return;
+        }
         auto si=dev->passShapes.find(c.renderPass);
         if(!c.renderPass||si==dev->passShapes.end())why="no tracked render pass";
         else if(si->second.colors.size()!=1||si->second.depth<0||!si->second.simple)why="not a colour + depth pass";
@@ -1214,16 +1753,36 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
             for(const auto& a:si->second.attachments)if(a.samples!=VK_SAMPLE_COUNT_1_BIT)why="multisampled";
             depthFormat=si->second.attachments[uint32_t(si->second.depth)].format;
         }
+        if(actor&&!why){
+            bool matchingVertex=false;
+            for(uint32_t i=0;i<c.stageCount;++i){
+                const auto& stage=c.pStages[i];
+                if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT)matchingVertex=dev->actorVertices.count(stage.module)!=0;
+                if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT){
+                    const auto found=dev->actorFragments.find(stage.module);
+                    if(found!=dev->actorFragments.end())filteredActor=found->second;
+                }
+            }
+            if(!matchingVertex)filteredActor=VK_NULL_HANDLE;
+        }
     }
-    const auto* ds=c.pDepthStencilState;const auto* cbs=c.pColorBlendState;
     if(!why&&(c.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR))why="pipeline library";
     if(!why&&(!ds||!cbs||!cbs->attachmentCount||!cbs->pAttachments||!c.pMultisampleState))why="state missing";
     if(!why&&c.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT)why="multisampled";
     if(!why&&c.pDynamicState)
         for(uint32_t i=0;i<c.pDynamicState->dynamicStateCount;++i)if(!replayableDynamic(c.pDynamicState->pDynamicStates[i]))why="dynamic state not replayed";
-    const bool depthWrite=ds&&ds->depthTestEnable&&ds->depthWriteEnable;
+    if(surface&&!why){
+        if(c.stageCount!=2||c.subpass!=0||!c.pViewportState||c.pViewportState->viewportCount!=1||!c.pDynamicState||
+           !c.pDynamicState->dynamicStateCount||
+           std::find(c.pDynamicState->pDynamicStates,c.pDynamicState->pDynamicStates+c.pDynamicState->dynamicStateCount,VK_DYNAMIC_STATE_VIEWPORT)==
+             c.pDynamicState->pDynamicStates+c.pDynamicState->dynamicStateCount)return;
+    }
     VkPipelineColorBlendAttachmentState att[2]={};
-    if(!why&&!water){
+    if(single){
+        // Clear to one and mark zero through the native fragment shader, retaining its alpha test.
+        att[0]={VK_TRUE,VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,
+                VK_BLEND_FACTOR_ZERO,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,VK_COLOR_COMPONENT_R_BIT};
+    }else if(!why&&!water){
         const auto& n=cbs->pAttachments[0];
         nlvk::Blend in{bool(n.blendEnable),uint32_t(n.srcColorBlendFactor),uint32_t(n.dstColorBlendFactor),uint32_t(n.colorBlendOp),
                        uint32_t(n.srcAlphaBlendFactor),uint32_t(n.dstAlphaBlendFactor),uint32_t(n.alphaBlendOp),uint32_t(n.colorWriteMask)},out;
@@ -1235,7 +1794,7 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
     VkRenderPass pass=VK_NULL_HANDLE;VkShaderModule waterFs=VK_NULL_HANDLE;
     if(!why){
         std::lock_guard<std::mutex> g(maskLock);
-        pass=maskPassFor(dev,depthFormat);
+        pass=maskPassFor(dev,depthFormat,single);
         if(water&&!dev->maskWaterModule){
             VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};m.codeSize=sizeof mask_water_frag_spv;m.pCode=mask_water_frag_spv;
             if(dev->CreateShaderModule(dev->handle,&m,nullptr,&dev->maskWaterModule)!=VK_SUCCESS)dev->maskWaterModule=VK_NULL_HANDLE;
@@ -1243,7 +1802,8 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         waterFs=dev->maskWaterModule;
         if(!pass||(water&&!waterFs))why="mask pass or module failed";
     }
-    VkPipeline variant=VK_NULL_HANDLE;
+    VkPipeline variant=VK_NULL_HANDLE,projected=VK_NULL_HANDLE;
+    bool gpuSkinned=false;
     if(!why){
         std::vector<VkPipelineShaderStageCreateInfo> stages(c.pStages,c.pStages+c.stageCount);
         bool fragment=false;
@@ -1253,69 +1813,165 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         }
         VkPipelineDepthStencilStateCreateInfo depth=*ds;
         depth.depthWriteEnable=VK_FALSE;depth.stencilTestEnable=VK_FALSE;
-        if(depth.depthCompareOp==VK_COMPARE_OP_LESS)depth.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
-        if(depth.depthCompareOp==VK_COMPARE_OP_GREATER)depth.depthCompareOp=VK_COMPARE_OP_GREATER_OR_EQUAL;
+        if(single){
+            depth.depthCompareOp=VK_COMPARE_OP_EQUAL;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+            if(material==nlvk::LiquidSurface::Magma){
+                const char* view=getenv("NORTHLIGHT_VKLAYER_MAGMA_RECEIVER_VIEW");
+                if(view&&std::strcmp(view,"4")==0)depth.depthCompareOp=VK_COMPARE_OP_ALWAYS;
+            }
+#endif
+        }else if(depth.depthCompareOp==VK_COMPARE_OP_LESS)depth.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+        else if(depth.depthCompareOp==VK_COMPARE_OP_GREATER)depth.depthCompareOp=VK_COMPARE_OP_GREATER_OR_EQUAL;
         VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-        blend.attachmentCount=2;blend.pAttachments=att;
+        blend.attachmentCount=single?1:2;blend.pAttachments=att;
         VkGraphicsPipelineCreateInfo v=c;
         v.pNext=nullptr;v.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
         v.basePipelineHandle=VK_NULL_HANDLE;v.basePipelineIndex=-1;
         v.stageCount=uint32_t(stages.size());v.pStages=stages.data();
         v.pDepthStencilState=&depth;v.pColorBlendState=&blend;v.renderPass=pass;v.subpass=0;
+        if(filteredActor&&fragment)for(auto& stage:stages)if(stage.stage==VK_SHADER_STAGE_FRAGMENT_BIT){
+            const auto originalStage=stage.module;
+            stage.module=filteredActor;
+            gpuSkinned=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&v,nullptr,&variant)==VK_SUCCESS;
+            stage.module=originalStage;
+            break;
+        }
         if(!fragment)why="no pixel shader";
-        else if(dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&v,nullptr,&variant)!=VK_SUCCESS){variant=VK_NULL_HANDLE;why="variant creation failed";}
+        else if(!gpuSkinned&&dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&v,nullptr,&variant)!=VK_SUCCESS){
+            variant=VK_NULL_HANDLE;why="variant creation failed";
+        }
+        if(!why&&surface&&material==nlvk::LiquidSurface::Magma&&magmaBracketWanted.load(std::memory_order_relaxed)){
+            depth.depthCompareOp=VK_COMPARE_OP_ALWAYS;
+            if(dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&v,nullptr,&projected)!=VK_SUCCESS)projected=VK_NULL_HANDLE;
+        }
     }
     if(why){
-        if(variantsSkipped.fetch_add(1)<64)logf("MASKS no variant for pipeline %llx class=%s: %s",hid(original),nlvk::drawClassName(cls),why);
+        if(surface)logf("TIDEGLASS no surface mask for pipeline %llx: %s",hid(original),why);
+        else if(actor)logf("ACTOR AO MASK no variant for pipeline %llx: %s",hid(original),why);
+        else if(variantsSkipped.fetch_add(1)<64)logf("MASKS no variant for pipeline %llx class=%s: %s",hid(original),nlvk::drawClassName(cls),why);
         return;
     }
-    variantsMade.fetch_add(1);
     std::unique_lock<std::shared_mutex> w(classLock);
-    dev->maskVariants[original]=MaskVariant{variant,water};
+    if(surface){dev->surfaceMaskVariants[original]={variant,material,projected};return;}
+    if(!actor)variantsMade.fetch_add(1);
+    dev->maskVariants[original]=MaskVariant{variant,actor?MaskKind::Actor:(water?MaskKind::Water:MaskKind::Effect),gpuSkinned};
 }
 
 VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,const VkAllocationCallbacks* alloc){
     Device* dev=deviceOf(device);
-    VkPipeline variant=VK_NULL_HANDLE;
+    auroraForgetPipeline(dev,pipeline);
+    terrainAutoForgetPipeline(dev,pipeline);
+    spellConsumerForgetPipeline(dev,pipeline);
+    if(dev->actorSun.enabled){
+        const auto destroy=[&](const nlvk::actor_shadow::Variant& variant){
+            dev->DestroyPipeline(device,variant.pipeline,nullptr);
+            if(variant.indirect)dev->DestroyPipeline(device,variant.indirect,nullptr);
+        };
+        forgetActorShadow(dev->actorSun.variants,pipeline,destroy);
+        forgetActorShadow(dev->actorSun.mirrorVariants,pipeline,destroy);
+    }
+    VkPipeline variant=VK_NULL_HANDLE,surface=VK_NULL_HANDLE,projected=VK_NULL_HANDLE;
+    if(waterSnapshotEnabled||terrainWeatherTrace.load(std::memory_order_relaxed)){
+        std::lock_guard<std::mutex> g(objectLock);
+        dev->waterReplayPipelines.erase(pipeline);
+        dev->terrainWeatherPipelines.erase(pipeline);
+    }
     {
         std::unique_lock<std::shared_mutex> w(classLock);
-        dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->rainPipelines.erase(pipeline);dev->snowPipelines.erase(pipeline);dev->sandPipelines.erase(pipeline);
+        dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->weatherPipelines.erase(pipeline);
         auto i=dev->maskVariants.find(pipeline);
         if(i!=dev->maskVariants.end()){variant=i->second.pipeline;dev->maskVariants.erase(i);}
+        auto j=dev->surfaceMaskVariants.find(pipeline);
+        if(j!=dev->surfaceMaskVariants.end()){surface=j->second.pipeline;projected=j->second.projected;dev->surfaceMaskVariants.erase(j);}
     }
     if(variant)dev->DestroyPipeline(device,variant,nullptr);
+    if(surface)dev->DestroyPipeline(device,surface,nullptr);
+    if(projected)dev->DestroyPipeline(device,projected,nullptr);
     dev->DestroyPipeline(device,pipeline,alloc);
 }
 
-struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0;};
+bool skinnedActor(Device* dev,const ReplayOp& op){
+    // Stock model shaders use inline registers for instance zero.
+    if(!op.actor.instance)return false;
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto set=dev->sets.find(op.actor.set);
+    if(set==dev->sets.end())return false;
+    for(const auto& binding:set->second){
+        if(binding.binding!=0||binding.type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
+        // The entire replayed instance range must be skinned. Stock direct
+        // character draws have one instance. Leave mixed or unreadable ranges alone.
+        constexpr VkDeviceSize stride=160,boneOffset=148;
+        auto record=VkDeviceSize(op.actor.instance)*stride+boneOffset;
+        for(uint32_t i=0;i<op.instances;++i,record+=stride){
+            if(record>binding.range||sizeof(uint32_t)>binding.range-record||record>UINT64_MAX-binding.offset)return false;
+            const auto* bytes=bufferBytes(dev,binding.buffer,binding.offset+record,sizeof(uint32_t));
+            if(!bytes)return false;
+            uint32_t bone;
+            std::memcpy(&bone,bytes,sizeof bone);
+            if(!bone)return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+struct ReplayStats {unsigned secondaries=0,broken=0,ops=0,water=0,effect=0,missing=0,actor=0,indirectActor=0;};
+enum class ReplayMask {Coverage,Actor,Surface,Magma,MagmaProjected};
 // Records the mask draws of these secondaries (in execution order) into cb, inside the mask pass.
-ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkCommandBuffer>& secondaries){
+ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkCommandBuffer>& secondaries,ReplayMask mask=ReplayMask::Coverage){
     ReplayStats s;
+    const bool actor=mask==ReplayMask::Actor,projected=mask==ReplayMask::MagmaProjected;
+    const bool surface=mask==ReplayMask::Surface||mask==ReplayMask::Magma||projected;
+    const auto material=mask==ReplayMask::Magma||projected?nlvk::LiquidSurface::Magma:nlvk::LiquidSurface::Water;
     for(VkCommandBuffer sc:secondaries){
         ReplayList* l=nullptr;
         {std::lock_guard<std::mutex> g(replayLock);auto i=dev->replayLists.find(sc);if(i!=dev->replayLists.end())l=i->second.get();}
-        if(!l||!l->active)continue;
+        if(!l||!l->active||(actor&&!l->actorDraws)||(surface&&!l->waterDraw))continue;
         if(l->broken){++s.broken;continue;}
         ++s.secondaries;
         VkPipeline current=VK_NULL_HANDLE,bound=VK_NULL_HANDLE;
-        MaskVariant variant;bool looked=false;
+        MaskVariant variant;bool looked=false,liquid=false;
         for(const auto& op:l->ops){
             ++s.ops;
             if(op.kind==ReplayOp::State){op.run(dev,cb);continue;}
             if(op.kind==ReplayOp::Pipeline){current=op.pipeline;looked=false;continue;}
+            if(op.kind==ReplayOp::SceneDraw)continue;
+            if((op.kind==ReplayOp::Actor)!=actor)continue;
             if(!looked){
                 std::shared_lock<std::shared_mutex> r(classLock);
-                auto i=dev->maskVariants.find(current);
-                variant=i==dev->maskVariants.end()?MaskVariant{}:i->second;looked=true;
+                if(surface){
+                    const auto cls=dev->pipelineClasses.find(current);
+                    liquid=cls!=dev->pipelineClasses.end()&&cls->second==nlvk::DrawClass::Liquid;
+                    const auto i=dev->surfaceMaskVariants.find(current);
+                    if(i!=dev->surfaceMaskVariants.end()&&i->second.material!=material)liquid=false;
+                    variant={liquid&&i!=dev->surfaceMaskVariants.end()?(projected?i->second.projected:i->second.pipeline):VK_NULL_HANDLE,MaskKind::Water};
+                }else{
+                    const auto i=dev->maskVariants.find(current);
+                    variant=i==dev->maskVariants.end()?MaskVariant{}:i->second;
+                }
+                looked=true;
             }
-            if(!variant.pipeline){++s.missing;continue;}
+            if(surface&&!liquid)continue;
+            if(actor&&!variant.gpuSkinned&&(!op.instances||!skinnedActor(dev,op)))continue;
+            if(!variant.pipeline||(variant.kind==MaskKind::Actor)!=actor){++s.missing;continue;}
             if(variant.pipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.pipeline);bound=variant.pipeline;}
             op.run(dev,cb);
-            ++(variant.water?s.water:s.effect);
+            if(actor){++s.actor;if(!op.instances)++s.indirectActor;}
+            else ++(variant.kind==MaskKind::Water?s.water:s.effect);
         }
     }
     return s;
 }
+
+#include "actor_shadow_draw.inl"
+#include "equipment_fog.inl"
+#include "tideglass_actor_mirror.inl"
+#include "tideglass_receiver_plane.inl"
+#include "tideglass_reflection.inl"
+#include "tideglass_surface.inl"
+#include "tideglass_magma_receiver.inl"
+#include "tideglass_underwater.inl"
 
 // ---- contact AO --------------------------------------------------------------------------------------
 // Mode 3: Northlight's default contact AO (shaders/effects.hlsl AOImpl, aoBlur and Composite's
@@ -1327,7 +1983,8 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 // matrix at 16:9. NORTHLIGHT_VKLAYER_NEAR / _FAR / _FOV override them, _DEPTH_MAX the world depth range.
 // Live tuning: ao.ini beside the DLL (key=value lines: near far fov depthmax radius strength debug live masks
 // hide), re-read about twice a second. debug: 0 = AO on the scene, 1 = AO after the masks, 2 = linear depth,
-// 3 = normals, 4 = filtered AO texels, 5 = raw AO texels, 6 = the masks, 7 = the fog share, 8 = the effect host's scene copy check. Before the AO passes the mask pass
+// 3 = normals, 4 = filtered AO texels, 5 = raw AO texels, 6 = the masks, 7 = the fog share,
+// 8 = the effect host's scene copy check, 9 = the actor mask. Before the AO passes the mask pass
 // replays the world pass's water and effect draws (see the mask replay section); the AO passes skip water
 // and the composite keeps effect coverage and additive effect light from AO. aoSettings is declared with
 // the marker mode.
@@ -1337,6 +1994,10 @@ float envFloat(const char* name,float fallback,float lo,float hi){
     const char* v=getenv(name);if(!v||!*v)return fallback;
     const float f=float(atof(v));return std::isfinite(f)?std::clamp(f,lo,hi):fallback;
 }
+bool wantsActorMask(const nlvk::AoSettings& s){
+    return s.masks&&(s.debug==nlvk::ActorMaskView||
+        (!s.debug&&s.actorAo&&s.quality==0&&NorthlightAOActorPolicy::enabled(true,true,s.method,s.strength,s.radius)));
+}
 void readAoSettings(){
     auto& s=aoSettings;
     s.nearZ=envFloat("NORTHLIGHT_VKLAYER_NEAR",s.nearZ,.01f,10.f);
@@ -1345,10 +2006,56 @@ void readAoSettings(){
     s.depthMax=envFloat("NORTHLIGHT_VKLAYER_DEPTH_MAX",s.depthMax,.1f,1.f);
     s.radius=envFloat("NORTHLIGHT_VKLAYER_AO_RADIUS",s.radius,.1f,10.f);
     s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
+    s.method=unsigned(envFloat("NORTHLIGHT_VKLAYER_AO_METHOD",float(s.method),0.f,4.f));
+    s.quality=unsigned(envFloat("NORTHLIGHT_VKLAYER_AO_QUALITY",float(s.quality),0.f,2.f));
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_AO_ACTOR"))s.actorAo=atoi(v)!=0;
+    s.nightBrightness=unsigned(envFloat("NORTHLIGHT_VKLAYER_NIGHT_BRIGHTNESS",float(s.nightBrightness),0.f,100.f));
+    s.aurora=unsigned(envFloat("NORTHLIGHT_VKLAYER_AURORA",float(s.aurora),0.f,200.f));
+    s.staticShadows=unsigned(envFloat("NORTHLIGHT_VKLAYER_STATIC_SHADOWS",float(s.staticShadows),0.f,200.f));
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_ACTOR_SHADOWS"))s.actorShadows=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_STATIC_SHADOW_FAR"))s.staticShadowFar=atoi(v)!=0;
+    s.catalogueLamps=envFloat("NORTHLIGHT_VKLAYER_CATALOGUE_LAMPS",float(s.catalogueLamps),0.f,1.f)>0.f;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CATALOGUE_FOG"))s.catalogueFog=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_EQUIPMENT_FOG"))s.equipmentFog=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_EQUIPMENT_FOG_TRACE"))s.equipmentFogTrace=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CATALOGUE_POINT_SHADOWS"))s.cataloguePointShadows=atoi(v)!=0;
+    s.catalogueLampLimit=unsigned(envFloat("NORTHLIGHT_VKLAYER_CATALOGUE_LAMP_LIMIT",float(s.catalogueLampLimit),0.f,64.f));
+    s.probeGi=envFloat("NORTHLIGHT_VKLAYER_PROBE_GI",float(s.probeGi),0.f,1.f)>0.f;
+    s.probeGiStrength=unsigned(envFloat("NORTHLIGHT_VKLAYER_PROBE_GI_STRENGTH",float(s.probeGiStrength),0.f,240.f));
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_UNDERWATER"))s.tideglassUnderwater=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_SURFACE"))s.tideglassSurface=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA"))s.tideglassMagma=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_SHADE"))s.tideglassMagmaShade=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_GLOW"))s.tideglassMagmaGlow=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_BRACKET"))s.tideglassMagmaBracket=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_REFLECTIONS"))s.tideglassReflections=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_STATIC_MIRROR"))s.tideglassStaticMirror=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_ACTOR_MIRROR"))s.tideglassActorMirror=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_WAKES"))s.tideglassWakes=atoi(v)!=0;
+    s.haze=unsigned(envFloat("NORTHLIGHT_VKLAYER_HAZE",float(s.haze),0.f,100.f));
+    s.hazeStart=unsigned(envFloat("NORTHLIGHT_VKLAYER_HAZESTART",float(s.hazeStart),50.f,95.f));
+    s.hazeBand=unsigned(envFloat("NORTHLIGHT_VKLAYER_HAZEBAND",float(s.hazeBand),2.f,15.f));
+    s.rainFog=unsigned(envFloat("NORTHLIGHT_VKLAYER_RAINFOG",float(s.rainFog),0.f,2.f));
+    s.fogCloudDensity=unsigned(envFloat("NORTHLIGHT_VKLAYER_FOGCLOUDDENSITY",float(s.fogCloudDensity),0.f,200.f));
+    s.skyCloudCoverage=unsigned(envFloat("NORTHLIGHT_VKLAYER_SKYCLOUDCOVERAGE",float(s.skyCloudCoverage),0.f,100.f));
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SKYCLOUDS"))s.skyClouds=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SKYCLOUDVOLUME"))s.skyCloudVolume=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CELESTIALSTYLE"))s.foreverCelestial=atoi(v)>=1;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CELESTIALEFFECTS"))s.celestialEffects=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_HAZETERRAIN"))s.hazeTerrain=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_HAZEEDGE"))s.hazeEdge=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_HAZESOLAR"))s.hazeSolar=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_BLOOM"))s.bloom=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_WORLDFOG"))s.worldFog=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_GODRAYS"))s.godrays=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_REGIONALFOG"))s.regionalFog=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOGTERRAIN"))s.fogTerrain=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOGNOISE"))s.fogNoise=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOGCLOUDS"))s.fogClouds=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_RAIN_LENS"))s.rainLens=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SNOW_LENS"))s.snowLens=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_SNOW_FROST"))s.snowFrost=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_SAND_LENS"))s.sandLens=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SNOW_LENS"))s.snowLens=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_RAIN_LENS"))s.rainLens=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_MASKS"))s.masks=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOG"))s.fog=atoi(v)!=0;
@@ -1359,6 +2066,59 @@ void readAoSettings(){
         else logf("DRAWCLASS NORTHLIGHT_VKLAYER_HIDE=%s has an unknown class",h);
     }
     hiddenClasses.store(s.hideClasses);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup,std::memory_order_relaxed);
+    equipmentFogWanted.store(s.equipmentFog,std::memory_order_relaxed);
+    equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
+}
+std::optional<NorthlightQuality::Settings> sharedQuality;
+nlvk::AoSettings localAoSettings;
+FILETIME sharedQualityStamp{};
+
+bool refreshSharedQuality(){
+    const auto path=std::filesystem::path(layerDir).parent_path()/L"northlight-quality.ini";
+    WIN32_FILE_ATTRIBUTE_DATA attrs{};
+    if(!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&attrs)){
+        const DWORD error=GetLastError();
+        if(!sharedQuality||(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND))return false;
+        sharedQuality.reset();
+        sharedQualityStamp={};
+        logf("QUALITY shared profile removed");
+        return true;
+    }
+    if(sharedQuality&&CompareFileTime(&attrs.ftLastWriteTime,&sharedQualityStamp)==0)return false;
+    std::ifstream input(path);
+    if(!input)return false;
+    std::vector<std::string> problems;
+    sharedQuality=NorthlightQuality::load(&input,nullptr,problems);
+    sharedQualityStamp=attrs.ftLastWriteTime;
+    for(const auto& problem:problems)logf("QUALITY %s",problem.c_str());
+    logf("QUALITY shared profile preset=%s",NorthlightQuality::name(sharedQuality->preset));
+    return true;
+}
+
+bool readAoIni(const std::wstring& path,nlvk::AoSettings& settings,TerrainWeatherOptions* startupWeather=nullptr){
+    FILE* f=_wfopen(path.c_str(),L"r");
+    if(!f)return false;
+    char line[256];
+    while(fgets(line,sizeof line,f)){
+        if(line[strspn(line," \t")] =='#'||!line[strspn(line," \t\r\n")])continue;
+        int at=0;
+        if(std::sscanf(line," terrainweather = %n",&at)==0&&at>0){
+            if(const auto mode=parseTerrainWeather(line+at)){
+                if(startupWeather)startupWeather->mode=*mode;
+                continue;
+            }
+        }
+        int enabled=0;
+        at=0;
+        if(std::sscanf(line," terrainweathertrace = %d %n",&enabled,&at)==1&&at>0&&!line[at]&&(enabled==0||enabled==1)){
+            if(startupWeather)startupWeather->trace=enabled!=0;
+            continue;
+        }
+        if(!nlvk::applyAoLine(settings,line))logf("ao.ini: ignored line: %s",line);
+    }
+    fclose(f);
+    return true;
 }
 void readAoFile(Device* dev){
     static ULONGLONG last=0;static FILETIME stamp{};
@@ -1369,17 +2129,34 @@ void readAoFile(Device* dev){
     if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str()))dev->aoShot.requested=true;
     const std::wstring path=layerDir+L"\\ao.ini";
     WIN32_FILE_ATTRIBUTE_DATA a{};
-    if(!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)||CompareFileTime(&a.ftLastWriteTime,&stamp)==0)return;
-    stamp=a.ftLastWriteTime;
-    FILE* f=_wfopen(path.c_str(),L"r");
-    if(!f)return;
-    auto& s=aoSettings;char line[256];
-    while(fgets(line,sizeof line,f))
-        if(line[strspn(line," \t")]!='#'&&!nlvk::applyAoLine(s,line)&&line[strspn(line," \t\r\n")])logf("ao.ini: ignored line: %s",line);
-    fclose(f);
+    bool changed=refreshSharedQuality();
+    if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)&&CompareFileTime(&a.ftLastWriteTime,&stamp)!=0&&
+       readAoIni(path,localAoSettings)){
+        stamp=a.ftLastWriteTime;
+        changed=true;
+    }
+    if(!changed)return;
+    aoSettings=localAoSettings;
+    if(sharedQuality)nlvk::applySharedQuality(aoSettings,*sharedQuality);
+    const auto& s=aoSettings;
+    waterSurfaceWanted.store(s.tideglassSurface||s.wantsMagmaReceiver(),std::memory_order_relaxed);
+    magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f debug=%d live=%d masks=%d fog=%d hide=%s",
-         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.debug,int(s.live),int(s.masks),int(s.fog),hiddenText(s.hideClasses).c_str());
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup,std::memory_order_relaxed);
+    equipmentFogWanted.store(s.equipmentFog,std::memory_order_relaxed);
+    equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
+    logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f aomethod=%u aoquality=%u "
+         "debug=%d live=%d masks=%d fog=%d haze=%u bloom=%d nightbrightness=%u worldfog=%d regionalfog=%d fogterrain=%d fognoise=%d "
+         "rainlens=%d snowlens=%d snowfrost=%d sandlens=%d hide=%s",
+         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.method,s.quality,s.debug,int(s.live),int(s.masks),int(s.fog),s.haze,
+         int(s.bloom),s.nightBrightness,int(s.worldFog),int(s.regionalFog),int(s.fogTerrain),int(s.fogNoise),
+         int(s.rainLens),int(s.snowLens),int(s.snowFrost),int(s.sandLens),hiddenText(s.hideClasses).c_str());
+    logf("OUTDOOR ao.ini: hazestart=%u hazeband=%u hazeterrain=%d hazeedge=%d hazesolar=%d rainfog=%u fogclouds=%d fogclouddensity=%u",
+         s.hazeStart,s.hazeBand,int(s.hazeTerrain),int(s.hazeEdge),int(s.hazeSolar),s.rainFog,int(s.fogClouds),s.fogCloudDensity);
+    logf("SKYCLOUDS ao.ini: skyclouds=%d skycloudcoverage=%u celestialstyle=%d",int(s.skyClouds),s.skyCloudCoverage,int(s.foreverCelestial));
+    logf("TIDEGLASS ao.ini: tideglassunderwater=%d tideglasssurface=%d tideglassreflections=%d staticmirror=%d tideglassactormirror=%d",
+         int(s.tideglassUnderwater),int(s.tideglassSurface),int(s.tideglassReflections),int(s.tideglassStaticMirror),int(s.tideglassActorMirror));
+    logf("AURORA ao.ini: aurora=%u",s.aurora);
 }
 
 // ---- freeing per-target objects ----------------------------------------------------------------------
@@ -1390,7 +2167,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImageView(VkDevice device,VkImageView view,con
     Device* dev=deviceOf(device);
     if(view){
         if(const unsigned n=hostForget(dev,view,VK_NULL_HANDLE))logf("EFFECTHOST freed %u frame(s) with view %llx",n,hid(view));
-        std::lock_guard<std::mutex> g(objectLock);dev->views.erase(view);
+        std::lock_guard<std::mutex> g(objectLock);auroraForgetView(dev,view);dev->views.erase(view);
     }
     dev->DestroyImageView(device,view,alloc);
 }
@@ -1398,7 +2175,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device,VkImage image,const VkAl
     Device* dev=deviceOf(device);
     if(image){
         if(const unsigned n=hostForget(dev,VK_NULL_HANDLE,image))logf("EFFECTHOST freed %u frame(s) with image %llx",n,hid(image));
-        std::lock_guard<std::mutex> g(objectLock);dev->targetUsage.erase(image);
+        std::lock_guard<std::mutex> g(objectLock);dev->aurora.images.erase(image);dev->aurora.shapes.erase(image);dev->targetUsage.erase(image);
     }
     dev->DestroyImage(device,image,alloc);
 }
@@ -1416,8 +2193,16 @@ void freeShot(Device* dev){
     shot=AoShot{};
 }
 
-void recordShot(VkCommandBuffer cb,Device* dev,VkImage image,VkImageLayout layout,uint32_t w,uint32_t h){
+void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
     auto& t=dev->aoShot;
+    if(!world.transferColor||(world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM&&world.colorFormat!=VK_FORMAT_R8G8B8A8_UNORM)){
+        logf("SHOT unsupported world target format=%d transferSource=%d",int(world.colorFormat),int(world.transferColor));
+        t.requested=false;
+        return;
+    }
+    const auto image=world.colorImage;
+    const auto layout=world.colorLayout;
+    const auto w=world.key.w,h=world.key.h;
     const VkDeviceSize size=VkDeviceSize(w)*h*4;
     if(t.size!=size){
         freeShot(dev);
@@ -1446,7 +2231,7 @@ void recordShot(VkCommandBuffer cb,Device* dev,VkImage image,VkImageLayout layou
     back.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     back.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;back.newLayout=layout;
     dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&back);
-    t.recorded=true;t.at=presents.load();t.w=w;t.h=h;
+    t.recorded=true;t.at=presents.load();t.w=w;t.h=h;t.rgba=world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM;
 }
 
 // Called after a present: two presents after the copy was recorded, wait for the GPU and write shot.bmp.
@@ -1464,7 +2249,10 @@ void dumpShot(Device* dev){
         std::vector<unsigned char> row(size_t(t.w)*4);
         for(uint32_t y=0;y<t.h;++y){
             std::memcpy(row.data(),static_cast<const unsigned char*>(t.mapped)+size_t(y)*row.size(),row.size());
-            for(uint32_t x=0;x<t.w;++x)row[size_t(x)*4+3]=255;
+            for(uint32_t x=0;x<t.w;++x){
+                if(t.rgba)std::swap(row[size_t(x)*4],row[size_t(x)*4+2]);
+                row[size_t(x)*4+3]=255;
+            }
             fwrite(row.data(),1,row.size(),f);
         }
         fclose(f);
@@ -1474,7 +2262,14 @@ void dumpShot(Device* dev){
 }
 
 bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
-                   const HostTarget& water,const HostTarget& effect){
+                   const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws){
+    if(s.debug==nlvk::ActorMaskView){
+        if(!actorMask)return false;
+        HostPass view;
+        view.name="actor mask view";view.code=actor_mask_view_frag_spv;view.bytes=sizeof actor_mask_view_frag_spv;
+        view.textures[5]={actorMask->view};
+        return hostDraw(dev,cb,f,view);
+    }
     const auto w=f.world.key.w,h=f.world.key.h;
     const HostTarget *raw,*blur;
     {
@@ -1497,7 +2292,28 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     p.textures[3]={water.view};p.textures[4]={effect.view};
     auto ambient=[&](const HostTarget* t){p.textures[1]={t->view,false};p.textures[2]={t->view,true};};
     p.name="ao";p.code=contact_ao_frag_spv;p.bytes=sizeof contact_ao_frag_spv;p.target=raw;ambient(blur);   // 1/2 unused here
-    bool ok=hostDraw(dev,cb,f,p);
+    const auto kernel=s.debug||sceneCheck?nlvk::AlternateAo{}:nlvk::alternateAo(s.method,s.quality);
+    if(kernel.code){p.code=kernel.code;p.bytes=kernel.bytes;}
+    bool actorApplied=false;
+    if(actorMask&&actorDraws){
+        const HostTarget* prepared;
+        {
+            std::lock_guard<std::mutex> g(hostLock);
+            prepared=hostTarget(dev,f,"actor ao prepared",raw->w,raw->h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        }
+        if(prepared){
+            HostPass actor=p;
+            actor.name="actor ao prepare";actor.code=actor_AOActorPrepare_spv;actor.bytes=sizeof actor_AOActorPrepare_spv;
+            actor.target=prepared;actor.textures[5]={actorMask->view};
+            if(hostDraw(dev,cb,f,actor)){
+                actor.name="actor ao";actor.target=raw;actor.textures[2]={prepared->view};
+                actor.code=s.method==2?actor_HBAOActorOnly_spv:actor_GTAOActorOnly_spv;
+                actor.bytes=s.method==2?sizeof actor_HBAOActorOnly_spv:sizeof actor_GTAOActorOnly_spv;
+                actorApplied=hostDraw(dev,cb,f,actor);
+            }
+        }
+    }
+    bool ok=actorApplied||hostDraw(dev,cb,f,p);
     p.name="ao filter";p.code=contact_ao_blur_frag_spv;p.bytes=sizeof contact_ao_blur_frag_spv;p.target=blur;ambient(raw);
     ok=ok&&hostDraw(dev,cb,f,p);
     p.name="ao composite";p.code=contact_ao_apply_frag_spv;p.bytes=sizeof contact_ao_apply_frag_spv;p.target=nullptr;
@@ -1511,122 +2327,559 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     }
     static std::atomic<bool> failed{false};
     if(!ok&&!failed.exchange(true))logf("CONTACTAO a pass could not be recorded (see EFFECTHOST lines)");
+    if(ok&&!s.debug&&!sceneCheck){
+        const unsigned method=kernel.code?s.method:0, quality=kernel.code?s.quality:0;
+        if(dev->aoVariantActive.exchange(method*3+quality)!=method*3+quality)
+            logf("AO active method=%u quality=%u",method,quality);
+        if(dev->actorAoActive.exchange(actorApplied?s.method:0)!=s.method&&actorApplied)
+            logf("AOACTOR active method=%u draws=%u",s.method,actorDraws);
+        if(actorApplied)record(cb,"NORTHLIGHT_ACTOR_AO_PASS");
+    }
     return ok;
 }
 
-using NorthlightWeather::Kind;
-struct LensWeather {float intensity=0;Kind kind=Kind::None;};
-LensWeather worldWeather(Device* dev,const OpenPass& pass,const nlvk::AoSettings& settings){
+NorthlightForever::Frame atmosphereProfile(Device* dev,const nlvk::FrameState& state,bool publishedOnly=false){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* fixture=getenv("NORTHLIGHT_TEST_HAZE_SCENE"))return nlvk::gpuAtmosphere(fixture);
+#endif
+    std::lock_guard<std::mutex> guard(frameLock);
+    if(publishedOnly){
+        if(dev->atmosphereTable.keys.empty())return {};
+        auto transition=dev->atmosphereTransition;
+        const auto selected=dev->atmosphereTable.sample(state.map,state.position,state.dayFraction,state.storm);
+        return transition.update(selected,state.map,state.position,double(GetTickCount64())*.001);
+    }
+    if(!dev->atmosphereRequested){
+        dev->atmosphereRequested=true;
+        const auto path=NorthlightFiles::pathUtf8(std::filesystem::path(layerDir).parent_path()/"forever-atmosphere.bin");
+        try {
+            dev->atmosphereLoad=std::async(std::launch::async,[path]{
+                NorthlightForever::Table table;
+                table.load(path);
+                return table;
+            });
+        } catch(const std::exception&){logf("WORLDFOG could not start atmosphere profile load");}
+    }
+    if(dev->atmosphereLoad.valid()&&dev->atmosphereLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        try {dev->atmosphereTable=dev->atmosphereLoad.get();}
+        catch(const std::exception&){}
+        logf("WORLDFOG atmosphere profile %s",dev->atmosphereTable.keys.empty()?"unavailable":"loaded");
+    }
+    if(dev->atmosphereTable.keys.empty())return {};
+    const auto selected=dev->atmosphereTable.sample(state.map,state.position,state.dayFraction,state.storm);
+    return dev->atmosphereTransition.update(selected,state.map,state.position,double(GetTickCount64())*.001);
+}
+
+bool createFogTerrainUpload(Device* dev,HostFrame::TerrainUpload& upload,VkDeviceSize bytes){
+    constexpr auto n=NorthlightRegionalFog::N;
+    VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    buffer.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;buffer.size=bytes;
+    const auto vk=dev->handle;
+    if(dev->CreateBuffer(vk,&buffer,nullptr,&upload.buffer)!=VK_SUCCESS)return false;
+    VkMemoryRequirements req{};
+    dev->GetBufferMemoryRequirements(vk,upload.buffer,&req);
+    VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    memory.allocationSize=req.size;memory.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
+    return memory.memoryTypeIndex!=~0u&&dev->AllocateMemory(vk,&memory,nullptr,&upload.memory)==VK_SUCCESS&&
+           dev->BindBufferMemory(vk,upload.buffer,upload.memory,0)==VK_SUCCESS&&
+           hostImage(dev,n,n,VK_FORMAT_R32G32B32A32_SFLOAT,upload.image,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+}
+
+VkImageView uploadFogTerrain(Device* dev,VkCommandBuffer cb,HostFrame& f,const NorthlightRegionalFog::Field& field){
+    auto& upload=f.terrain;
+    constexpr auto n=NorthlightRegionalFog::N;
+    const VkDeviceSize bytes=sizeof field.texels;
+    static_assert(sizeof field.texels<=65536,"The terrain field must fit one vkCmdUpdateBuffer");
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        if(!upload.tried){
+            upload.tried=true;
+            if(!createFogTerrainUpload(dev,upload,bytes))logf("WORLDFOG terrain upload allocation failed");
+        }
+        if(!upload.image.view)return VK_NULL_HANDLE;
+    }
+    HostStage timing(dev,cb,"atmosphere terrain upload");
+    constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT, fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    VkMemoryBarrier staging{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
+    VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    image.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    image.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;image.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    image.srcQueueFamilyIndex=image.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    image.image=upload.image.image;image.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,1,&staging,0,nullptr,1,&image);
+    // Embed this snapshot in the command buffer. Recording can be reordered
+    // or discarded without changing which field a submitted frame samples.
+    dev->CmdUpdateBuffer(cb,upload.buffer,0,bytes,field.texels.data());
+    staging.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;staging.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    dev->CmdPipelineBarrier(cb,transfer,transfer,0,1,&staging,0,nullptr,0,nullptr);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={n,n,1};
+    dev->CmdCopyBufferToImage(cb,upload.buffer,upload.image.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+    image.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;image.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    image.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;image.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,1,&image);
+    return upload.image.view;
+}
+
+std::shared_ptr<const NorthlightRegionalFog::Field> fogTerrain(Device* dev,const nlvk::FrameState& state,bool publishedOnly=false){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE"))return nlvk::gpuAtmosphereTerrain(pose);
+#endif
+    static const auto cache=NorthlightFiles::pathUtf8(std::filesystem::path(layerDir).parent_path()/"world-cache");
+    std::lock_guard<std::mutex> guard(frameLock);
+    if(publishedOnly)return dev->atmosphereTerrain.published(state.map,state.position);
+    return dev->atmosphereTerrain.update(cache,state.map,state.position);
+}
+
+void filterAtmosphereDepth(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostTarget& volume,
+                           const float (*camera)[4],HostTexture depth){
+    const HostTarget* scratch;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        scratch=hostTarget(dev,f,"atmosphere depth filter",volume.w,volume.h,volume.format);
+    }
+    if(!scratch)return;
+    float rows[3][4];
+    std::memcpy(rows,camera,sizeof rows);
+    rows[2][1]=2.f;
+    rows[2][2]=0.f;
+    HostPass filter;
+    filter.name="atmosphere horizontal depth filter";
+    filter.code=AtmosphereCompositeDepthBlur_frag_spv;
+    filter.bytes=sizeof AtmosphereCompositeDepthBlur_frag_spv;
+    filter.rows=rows;filter.rowCount=std::size(rows);
+    filter.target=scratch;
+    filter.textures[1]=depth;filter.textures[4]={volume.view};
+    if(!hostDraw(dev,cb,f,filter))return;
+    rows[2][1]=0.f;
+    rows[2][2]=2.f;
+    filter.name="atmosphere vertical depth filter";
+    filter.target=&volume;filter.textures[4]={scratch->view};
+    if(!hostDraw(dev,cb,f,filter))return;
+    if(!dev->fogDepthFilterActive.exchange(true))logf("WORLDFOG depth filter active");
+    record(cb,"NORTHLIGHT_WORLD_FOG_DEPTH_FILTER");
+}
+
+bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pass,const HostTarget& water,const HostTarget& effect){
+    const auto& key=f.world.key;
+    const HostTarget* volume;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        volume=hostTarget(dev,f,"atmosphere volume",std::max(1u,key.w/2),std::max(1u,key.h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    const HostTarget* scene=volume?hostSceneCopy(dev,cb,f):nullptr;
+    if(!scene)return false;
+    pass.target=volume;
+    pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    if(!pass.textures[5].view)pass.textures[5]=pass.textures[1];
+    if(!pass.textures[7].view)pass.textures[7]=pass.textures[5];
+    if(!hostDraw(dev,cb,f,pass))return false;
+    filterAtmosphereDepth(dev,cb,f,*volume,pass.rows,pass.textures[1]);
+    pass.name="atmosphere composite";pass.code=AtmosphereComposite_frag_spv;pass.bytes=sizeof AtmosphereComposite_frag_spv;
+    pass.target=nullptr;pass.textures[0]={scene->view};
+    pass.textures[13]={};pass.textures[14]={};
+    pass.textures[7]={};
+    pass.textures[3]={water.view};pass.textures[4]={volume->view};pass.textures[5]={effect.view};
+    pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    return hostDraw(dev,cb,f,pass);
+}
+
+#include "spell_fog_curve.inl"
+
+bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                  const NorthlightForever::Frame& profile,const HostTarget& water,const HostTarget& effect,
+                  const StaticSunFrame& sun,std::shared_ptr<const NorthlightRegionalFog::Field>* lampField){
+    float bank[38][4];
+    if(!fogVolumeBank(profile,state,bank))return false;
+    // The shared shader also reads the alternate-light rows above the profile bank.
+    float rows[112][4]{};
+    fogVolumeCamera(f,state,s.depthMax,rows);
+    HostPass pass;
+    pass.name="atmosphere volume";pass.code=AtmosphereVolume_frag_spv;pass.bytes=sizeof AtmosphereVolume_frag_spv;
+    pass.rows=rows;pass.rowCount=std::size(rows);
+    const bool shadowed=s.godrays&&sun.nearMap&&sun.strength>0.f&&
+        std::any_of(bank[9],bank[9]+3,[](float weight){return weight>0.f;});
+    if(shadowed){
+        std::memcpy(rows[20],sun.nearRows,sizeof sun.nearRows);
+        std::copy_n(sun.nearOffset,3,rows[23]);
+        rows[28][1]=1.f;
+        rows[28][3]=1.f-std::min(sun.strength,1.f);
+        std::copy_n(sun.fade,4,rows[38]);
+        pass.textures[5]={sun.nearMap->view};
+        if(sun.farMap){
+            std::memcpy(rows[34],sun.farRows,sizeof sun.farRows);
+            std::copy_n(sun.farOffset,3,rows[37]);
+            rows[37][3]=.1f*std::sqrt(sun.farRows[2][0]*sun.farRows[2][0]+sun.farRows[2][1]*sun.farRows[2][1]+
+                                     sun.farRows[2][2]*sun.farRows[2][2]);
+            rows[39][0]=1.f;
+            pass.textures[7]={sun.farMap->view};
+        }
+    }
+    const auto terrain=s.fogTerrain?fogTerrain(dev,state):nullptr;
+    const VkImageView field=terrain?uploadFogTerrain(dev,cb,f,*terrain):VK_NULL_HANDLE;
+    if(field){
+        fogVolumeTerrain(*terrain,state,bank,rows);
+        pass.code=AtmosphereVolumeTerrain_frag_spv;pass.bytes=sizeof AtmosphereVolumeTerrain_frag_spv;
+        pass.textures[13]={field};
+    }
+    const float noiseWeight=fogVolumeNoiseWeight(bank);
+    const auto noise=s.fogNoise&&noiseWeight>0.f?hostAtmosphereNoise(dev,cb):HostTexture{};
+    if(noise.view){
+        rows[7][2]=fogVolumeNoiseSeconds();
+        pass.code=field?AtmosphereVolumeTerrainNoise_frag_spv:AtmosphereVolumeNoise_frag_spv;
+        pass.bytes=field?sizeof AtmosphereVolumeTerrainNoise_frag_spv:sizeof AtmosphereVolumeNoise_frag_spv;
+        pass.textures[14]=noise;
+    }
+    std::memcpy(rows[40],bank,sizeof bank);
+    if(!drawAtmospherePass(dev,cb,f,pass,water,effect))return false;
+    if(field&&lampField)*lampField=terrain;
+    recordSpellFogCurve(dev,cb,f,pass,bool(field),bool(noise.view),state);
+    if(shadowed){
+        if(!dev->fogSunShadowActive.exchange(true))
+            logf("WORLDFOG static sun shadows active map=%s cascades=%d",state.map,sun.farMap?2:1);
+        record(cb,"NORTHLIGHT_WORLD_FOG_STATIC_SHADOWS");
+    }
+    if(field&&!dev->fogTerrainActive.exchange(true))
+        logf("WORLDFOG terrain active map=%s ground=%.4f origin=(%.0f %.0f) cells=%u",
+             state.map,bank[0][3],terrain->originX,terrain->originY,terrain->groundCells);
+    if(noise.view&&!dev->fogNoiseActive.exchange(true))
+        logf("WORLDFOG noise active map=%s weight=%.4f seconds=%.3f",state.map,noiseWeight,rows[7][2]);
+    return true;
+}
+
+bool drawNightBrightness(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
+                        const nlvk::AoSettings& s,const float (&ambient)[3],const HostTarget& water,const HostTarget& effect){
+    const uint32_t w=f.world.key.w,h=f.world.key.h;
+    const auto& p=state.projection;
+    float rows[34][4]{};
+    NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
+    std::copy_n(state.lightDirection,3,rows[16]);std::copy_n(state.direct,3,rows[17]);std::copy_n(state.ambient,3,rows[18]);
+    std::copy_n(ambient,3,rows[19]);
+    const auto& fog=state.fog;
+    rows[23][0]=fog.x;rows[23][1]=fog.y;
+    rows[24][0]=fog.r;rows[24][1]=fog.g;rows[24][2]=fog.b;rows[24][3]=fog.on?fog.power:0.f;
+    const HostTarget* normals;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        normals=hostTarget(dev,f,"world normals",std::max(1u,w/2),std::max(1u,h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    const auto* scene=normals?hostSceneCopy(dev,cb,f):nullptr;
+    if(!scene)return false;
+    HostPass pass;
+    pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
+    pass.target=normals;pass.rows=rows;pass.rowCount=34;
+    pass.textures[0]={scene->view};pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    if(!hostDraw(dev,cb,f,pass))return false;
+    pass.name="night brightness";pass.code=night_floor_frag_spv;pass.bytes=sizeof night_floor_frag_spv;
+    pass.target=nullptr;pass.textures[3]={water.view};pass.textures[4]={effect.view};pass.textures[14]={normals->view};
+    pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    return hostDraw(dev,cb,f,pass);
+}
+
+#include "fog_clouds.inl"
+#include "sky_clouds.inl"
+#include "celestial_veil.inl"
+
+bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                     const NorthlightRegionalFog::Field& terrain,const NorthlightWeatherEffects::Frame& climate,
+                     const HostTarget& water,const HostTarget& effect,NorthlightSpellFog::March* lampMedium){
+    const uint32_t w=f.world.key.w,h=f.world.key.h;
+    const auto& p=state.projection;
+    float rows[112][4]{};
+    NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
+    std::copy_n(state.position,3,rows[6]);
+    rows[7][3]=40.f;
+    std::copy_n(state.ambient,3,rows[18]);
+    const float night=NorthlightRegionalFog::nightFactor(state.dayFraction);
+    rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=NorthlightRegionalFog::Spacing;rows[31][3]=night;
+    rows[32][0]=.0055f+.0089f*night;rows[32][1]=.0037f+.00705f*night;rows[32][2]=64.f;rows[32][3]=48.f;
+    rows[59][3]=.0017f+climate.airExtinction();
+    rows[111][0]=.0035f+.0031f*night;
+    const auto height=NorthlightRegionalFog::globalHeightBounds(terrain);
+    rows[65][0]=height[0]-.25f;rows[65][1]=height[1]+std::max(height[2],rows[32][2])+.25f;
+    const HostTarget* volume;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        volume=hostTarget(dev,f,"atmosphere volume",std::max(1u,w/2),std::max(1u,h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    const HostTarget* scene=volume?hostSceneCopy(dev,cb,f):nullptr;
+    if(!scene)return false;
+    const VkImageView field=uploadFogTerrain(dev,cb,f,terrain);
+    if(!field)return false;
+    HostPass pass;
+    pass.name="regional fog volume";pass.code=RegionalFog_frag_spv;pass.bytes=sizeof RegionalFog_frag_spv;
+    pass.target=volume;pass.rows=rows;pass.rowCount=std::size(rows);
+    pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};pass.textures[13]={field};
+    if(!hostDraw(dev,cb,f,pass))return false;
+    pass.name="regional fog composite";pass.code=RegionalFogComposite_frag_spv;pass.bytes=sizeof RegionalFogComposite_frag_spv;
+    pass.target=nullptr;pass.textures[0]={scene->view};
+    pass.textures[3]={water.view};pass.textures[4]={volume->view};pass.textures[5]={effect.view};pass.textures[13]={};
+    pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    if(!hostDraw(dev,cb,f,pass))return false;
+    if(lampMedium){
+        lampMedium->night=night;
+        std::copy_n(rows[32],4,lampMedium->volume);
+        lampMedium->forestAir=rows[111][0];
+        lampMedium->airFloor=rows[59][3];
+    }
+    return true;
+}
+
+bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
+                     const NorthlightWeatherEffects::Frame& climate,const HostTarget& water,const HostTarget& effect){
+    const auto& p=state.projection;
+    const auto& fog=state.fog;
+    const float parameters[]={fog.x,fog.y,fog.power,1.f},rgb[]={fog.r,fog.g,fog.b};
+    if(!NorthlightHorizonHaze::fogEnd(parameters,1.f))return false;
+    // These maps share the validated native solar orbit. Authored skies on other maps retain their own azimuth.
+    const std::string_view map=state.map;
+    const bool nativeSky=map=="Azeroth"||map=="Kalimdor"||map=="Northrend";
+    const auto sky=nativeSky&&state.outdoorFog?NorthlightCelestialOrbit::evaluateNative(state.dayFraction):NorthlightCelestialOrbit::Result{};
+    const auto* sun=sky.sun.direction;
+    const float weight=s.hazeSolar&&sky.valid?NorthlightCelestial::discVisibility(sun[2],float(NorthlightCelestialOrbit::kSunAngularRadius)):0.f;
+    const auto terrain=s.hazeEdge&&sky.valid?fogTerrain(dev,state):nullptr;
+    const float edge=terrain?NorthlightApparentHorizon::sine(state.position,sun,p.farZ,[&](float x,float y,float& height){
+        const auto surface=NorthlightSpellFog::fieldAt(*terrain,x,y);
+        height=surface.ground;
+        return surface.coverage>.5f;
+    }):0.f;
+    NorthlightHorizonHaze::Constants haze;
+    float horizonSine=0.f;
+    {
+        std::lock_guard<std::mutex> g(frameLock);
+        const auto now=GetTickCount64();
+        if(!terrain||dev->horizon.map!=state.map)dev->horizonEdge.reset();
+        if(terrain)horizonSine=dev->horizonEdge.update(edge,uint32_t(now));
+        dev->horizon.update(state.map,parameters,rgb,1.f,double(now)*.001);
+        const NorthlightHorizonHaze::Settings settings{s.haze,s.hazeStart,s.hazeBand,unsigned(s.hazeTerrain)};
+        haze=NorthlightHorizonHaze::constants(dev->horizon,settings,p.farZ,1.f,true,weight>0.f,sun,weight,nullptr,climate.hazeTauScale());
+    }
+    const auto* scene=hostSceneCopy(dev,cb,f);
+    if(!scene)return false;
+    float rows[68][4]{};
+    NorthlightEffectRegisters::cameraRows({f.world.key.w,f.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
+    std::copy_n(haze.haze,4,rows[34]);
+    std::copy_n(haze.lift,3,&rows[35][1]);
+    std::copy_n(haze.shape,3,&rows[57][1]);
+    rows[64][3]=horizonSine;
+    std::copy_n(haze.sun,2,&rows[67][2]);
+    HostPass pass;
+    pass.name="horizon haze";pass.code=HorizonHaze_frag_spv;pass.bytes=sizeof HorizonHaze_frag_spv;
+    pass.rows=rows;pass.rowCount=68;
+    pass.textures[0]={scene->view};pass.textures[1]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[3]={water.view};pass.textures[4]={effect.view};
+    pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    if(!hostDraw(dev,cb,f,pass))return false;
+    if(horizonSine<0.f&&!dev->hazeEdgeActive.exchange(true))logf("HORIZONHAZE edge active map=%s sine=%.5f",state.map,horizonSine);
+    if((haze.sun[0]!=0.f||haze.sun[1]!=0.f)&&!dev->hazeSolarActive.exchange(true))
+        logf("HORIZONHAZE solar active map=%s weight=%.3f",state.map,weight);
+    return true;
+}
+
+struct LensWeather {float rain=0,snow=0,sand=0;};
+LensWeather worldWeather(Device* dev,const OpenPass& pass){
     std::lock_guard<std::mutex> guard(replayLock);
     uint64_t rain=0,snow=0,sand=0;
     for(auto cb:pass.secondaries){
         auto it=dev->replayLists.find(cb);
         if(it==dev->replayLists.end()||!it->second->active)continue;
-        if(settings.rainLens&&settings.rainLensStrength>0)rain+=it->second->rainPrimitives;
-        if((settings.snowLens&&settings.snowLensStrength>0)||(settings.snowFrost&&settings.frostStrength>0))
-            snow+=it->second->snowPrimitives;
-        if(settings.sandLens&&settings.sandStrength>0)sand+=it->second->sandPrimitives;
+        rain+=it->second->rainPrimitives;snow+=it->second->snowPrimitives;sand+=it->second->sandPrimitives;
     }
-    const float precipitation=std::min(1.f,float(std::max(rain,snow))/NorthlightWeather::kFullPrimitives);
-    const float dust=std::min(1.f,float(sand)/19200.f);
-    if(dust>precipitation)return {dust,Kind::Sand};
-    return {precipitation,snow>rain?Kind::Snow:Kind::Rain};
+    const auto weight=[](uint64_t primitives){return std::min(1.f,float(primitives)/NorthlightWeather::kFullPrimitives);};
+    return {weight(rain),weight(snow),weight(sand)};
 }
 
-bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
-                  const nlvk::AoSettings& settings,LensWeather weather,const HostTarget& mask){
-    const bool snowy=weather.kind==Kind::Snow,sandy=weather.kind==Kind::Sand;
-    const HostTarget* scene=sandy?nullptr:hostSceneCopy(dev,cb,f);
-    if(!sandy&&!scene)return false;
-    const float aspect=float(f.world.key.w)/f.world.key.h,intensity=weather.intensity;
-    const float exposure=.35f+.65f*intensity;
-    const double now=GetTickCount64()*.001;
-    std::lock_guard<std::mutex> guard(dev->rainLock);
-    auto& lens=dev->rainLens;auto& sand=dev->sandLens;
-    const auto& clock=sandy?sand.clock:lens.clock;
-    if(clock.started&&now-clock.previous>NorthlightWeather::kHoldSeconds){
-        if(sandy)sand={};else lens={};
-        dev->rainMotion={};
+NorthlightWeather::State outdoorWeather(Device* dev,const nlvk::FrameState& state,const LensWeather& weather){
+    using NorthlightWeather::Kind;
+    std::lock_guard<std::mutex> guard(frameLock);
+    const auto now=GetTickCount64();
+    if(!dev->climateTick||now-dev->climateTick>2000||dev->climateMap!=state.map){
+        dev->climate={};
+        dev->climateTick=now;
+        dev->climateMap=state.map;
     }
-    if(state.camera){
-        NorthlightSurfaceFrame view{};
-        view.c[1][0]=state.projection.px;view.c[1][1]=state.projection.py;view.c[1][2]=1;
-        std::memcpy(view.c[4],state.inverseView,sizeof state.inverseView);
-        dev->rainMotion.update(view,unsigned(weather.kind),360,100,true,now,intensity);
+    // A pass can be recorded by any thread. Keep the once-per-world-frame weather clock monotonic.
+    if(state.serial>dev->climateSerial){
+        const bool rain=weather.rain>=weather.snow;
+        const auto intensity=state.outdoorFog?std::max(weather.rain,weather.snow):0.f;
+        NorthlightWeather::Sample sample;
+        sample.kind=intensity>0.f?(rain?Kind::Rain:Kind::Snow):Kind::None;
+        sample.draws=intensity>0.f;
+        sample.primitives=uint32_t(intensity*NorthlightWeather::kFullPrimitives+.5f);
+        dev->climate.frame(sample,float(now-dev->climateTick)*.001f);
+        dev->climateTick=now;
+        dev->climateSerial=state.serial;
     }
-    const bool channels=snowy||settings.rainRivulets;
-    if(sandy)sand.advance(now,intensity,aspect,settings.sandSize,dev->rainMotion.flow);
-    else{
-        const float heat=snowy&&state.camera?dev->snowHeat.sample(state.map,state.position):0;
-        lens.advance(now,intensity,snowy,heat,aspect,snowy?settings.snowLensSize:settings.rainLensSize,channels,dev->rainMotion.flow);
+    if(!state.outdoorFog)return {};
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE")){
+        if(!std::strcmp(pose,"rain-haze")||!std::strcmp(pose,"rain-regional")||!std::strncmp(pose,"rain-clouds",11))
+            return {Kind::Rain,1.f,1.f};
     }
-    float rows[NorthlightEffectRegisters::Rows][4]{};
-    rows[0][1]=1.f/f.world.key.h;rows[10][0]=sandy?2.f:0.f;
-    rows[10][1]=exposure*(sandy?settings.sandStrength:snowy?settings.snowLensStrength:settings.rainLensStrength);
-    rows[10][2]=aspect;rows[10][3]=intensity;
-    HostPass p;
-    p.rows=rows;p.textures[4]={mask.view};p.blend=hostBlendAlpha();
-    // Sand has no scene sample. Its fullscreen program also supports frost,
-    // so keep the unused scene descriptor valid without a colour copy.
-    p.textures[0]={sandy?mask.view:scene->view,true};
-    auto coating=[&](float frost){
-        HostPass film=p;film.name=sandy?"sand veil":"frost coating";
-        film.code=lens_deposit_frag_spv;film.bytes=sizeof lens_deposit_frag_spv;
-        film.vertexCode=nullptr;film.vertexCount=3;film.weatherArt=true;film.rowCount=12;
-        rows[11][0]=frost;rows[11][1]=sandy?rows[10][1]:0.f;
-        rows[11][2]=sand.driftX;rows[11][3]=sand.driftY;
-        return hostDraw(dev,cb,f,film);
-    };
-    bool drawn=sandy&&coating(0);
-    p.name=sandy?"sand grains":snowy?"snow lens":"rain lens";
-    p.code=sandy?lens_grit_frag_spv:lens_rain_frag_spv;
-    p.bytes=sandy?sizeof lens_grit_frag_spv:sizeof lens_rain_frag_spv;p.weatherArt=sandy;
-    p.vertexCode=WeatherLens_vert_spv;p.vertexBytes=sizeof WeatherLens_vert_spv;
-    unsigned row=11;
-    bool ok=true;
-    auto flush=[&]{
-        p.rowCount=row;p.vertexCount=(row-11)*2;
-        if(ok&&p.vertexCount){ok=hostDraw(dev,cb,f,p);drawn|=ok;}
-        row=11;
-    };
-    auto append=[&](float x,float y,float radius,float tail,float bend,float ice,float opacity,float seed,float detail,float angle){
-        if(row+3>NorthlightEffectRegisters::Rows)flush();
-        rows[row][0]=x;rows[row][1]=y;
-        float* flow=rows[row+1];flow[0]=radius;flow[1]=tail;flow[2]=bend;flow[3]=ice;
-        float* shape=rows[row+2];shape[0]=opacity;shape[1]=seed;shape[2]=detail;shape[3]=angle;row+=3;
-    };
-    if(sandy){
-        for(unsigned i=0;i<sand.count;++i){
-            const auto& g=sand.specks[i];append(g.x,g.y,g.radius,0,0,0,g.opacity(),g.seed,0,0);
-        }
-    }else if(!snowy||(settings.snowLens&&settings.snowLensStrength>0)){
-        lens.visibleParticles([&](const NorthlightWeatherLens::Drop& drop,float x,float y,float radius,float ice,float opacity){
-            const float tail=channels?drop.tail():0;
-            append(x,y,std::clamp(radius,.001f,.05f),tail,drop.bend(tail),ice,opacity,drop.seed,drop.lensShape(ice,radius),drop.angle());
-        });
-    }
-    flush();
-    const float frost=snowy&&settings.snowFrost?lens.frost*settings.frostStrength*exposure:0.f;
-    if(frost>0)drawn|=coating(frost);
-    bool& logged=sandy?dev->sandLogged:snowy?dev->snowLogged:dev->rainLogged;
-    if(drawn&&!logged){logf("%s active intensity=%.3f",sandy?"SANDLENS":snowy?"SNOWLENS":"RAINLENS",intensity);logged=true;}
-    return drawn;
+#endif
+    return dev->climate.state();
 }
+
+void drawContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame){
+    const auto& key=frame.world.key;
+    const HostTarget* glow;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        glow=hostTarget(dev,frame,"contact bloom",std::max(1u,key.w/2),std::max(1u,key.h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    const auto* scene=glow?hostSceneCopy(dev,cb,frame):nullptr;
+    if(!scene)return;
+
+    const float rows[3][4]={{1.f/key.w,1.f/key.h},{},{.08f}};
+    HostPass sample;
+    sample.name="bloom sample";sample.code=contact_bloom_frag_spv;sample.bytes=sizeof contact_bloom_frag_spv;
+    sample.target=glow;sample.textures[0]={scene->view,true};sample.rows=rows;sample.rowCount=3;
+    if(!hostDraw(dev,cb,frame,sample))return;
+
+    HostPass composite;
+    composite.name="bloom composite";composite.code=BloomComposite_frag_spv;composite.bytes=sizeof BloomComposite_frag_spv;
+    composite.textures[0]={scene->view};composite.textures[1]={glow->view,true};
+    composite.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    if(hostDraw(dev,cb,frame,composite)){
+        if(!dev->bloomActive.exchange(true))logf("CONTACTBLOOM active");
+        record(cb,"NORTHLIGHT_CONTACT_BLOOM_PASS");
+    }
+}
+
+const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
+                                    ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false){
+    const char* name=kind==ReplayMask::Actor?"actor mask":(kind==ReplayMask::Magma||kind==ReplayMask::MagmaProjected)?"visible magma mask":"visible water mask";
+    const auto& world=frame.world;
+    const auto rp=maskPass(dev,world.depthFormat,true);
+    if(!rp)return nullptr;
+    const auto w=world.key.w,h=world.key.h;
+    const HostTarget* mask;
+    VkFramebuffer fb;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        mask=hostTarget(dev,frame,name,w,h,ActorMaskFormat);
+        if(!mask)return nullptr;
+        fb=hostFramebuffer(dev,frame,rp,{mask->view,world.key.depth},w,h);
+        if(!fb)return nullptr;
+    }
+    HostStage timing(dev,cb,name);
+    VkClearValue clear{};
+    clear.color.float32[0]=1.f;
+    VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    begin.renderPass=rp;begin.framebuffer=fb;begin.renderArea={{0,0},{w,h}};
+    begin.clearValueCount=1;begin.pClearValues=&clear;
+    dev->CmdBeginRenderPass(cb,&begin,VK_SUBPASS_CONTENTS_INLINE);
+    const auto replay=replayMasks(dev,cb,pass.secondaries,kind);
+    dev->CmdEndRenderPass(cb);
+    if(replay.indirectActor){
+        if(!dev->indirectActorLogged.exchange(true))logf("AOACTOR indirect replay batches=%u",replay.indirectActor);
+        record(cb,fmt("NORTHLIGHT_ACTOR_INDIRECT_MASK batches=%u",replay.indirectActor));
+    }
+    const auto accepted=kind==ReplayMask::Actor?replay.actor:replay.water;
+    if(inspection||(!replay.broken&&!replay.missing&&(accepted||emptyAllowed))){
+        draws=accepted;
+        return mask;
+    }
+    return nullptr;
+}
+
+#include "regional_appearance.inl"
 
 void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Measure the spell draw before a second fog composite can saturate its receiver.
+    if(std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND"))return;
+#endif
     HostWorld world;
     if(!hostWorld(dev,pass,world))return;
     const uint32_t w=world.key.w,h=world.key.h;
     const bool ao=s.strength>0.f||s.debug;
-    const auto weather=(s.rainLens||s.snowLens||s.snowFrost||s.sandLens)&&!s.debug?worldWeather(dev,pass,s):LensWeather{};
+    const LensWeather weather=!s.debug&&world.sampledColor?worldWeather(dev,pass):LensWeather{};
+    const float rain=s.rainLens&&s.rainLensStrength>0?weather.rain:0;
+    const float snow=((s.snowLens&&s.snowLensStrength>0)||(s.snowFrost&&s.snowFrostStrength>0))?weather.snow:0;
+    const float sand=s.sandLens&&s.sandLensStrength>0?weather.sand:0;
+    const bool fullSdr=world.sampledColor&&
+                       (world.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
+                       !world.area.offset.x&&!world.area.offset.y&&world.area.extent.width==w&&world.area.extent.height==h;
+    const bool bloom=s.bloom&&!s.debug&&fullSdr;
+    const auto submerged=fullSdr?underwaterCamera(dev,state,s):TideglassCamera{};
+    const bool underwater=s.tideglassUnderwater&&submerged.depth>0&&submerged.camera!=WaterHostLiquidUnknown;
+    auto rejectSurface=[&](unsigned reason,const char* why){
+        static std::atomic<unsigned> observed{0};
+        if(!(observed.fetch_or(1u<<reason,std::memory_order_relaxed)&(1u<<reason)))logf("TIDEGLASS surface skipped: %s",why);
+        return VkViewport{};
+    };
+    const auto surfaceViewport=[&]{
+        VkViewport viewport{};
+        if((!s.tideglassSurface&&!s.wantsMagmaReceiver())||!pass.waterCaptured)return viewport;
+        if(!s.live||!s.masks||s.debug||!fullSdr||pass.waterBlocked)return rejectSurface(0,"world capture state is incompatible");
+        if(!submerged.dry)return rejectSurface(1,fmt("dry camera unavailable (camera=%d sky=%d projection=%d medium=%d)",
+            int(state.camera),int(state.sky),int(state.projectionLive),int(submerged.camera)).c_str());
+        std::lock_guard<std::mutex> guard(replayLock);
+        for(const auto secondary:pass.secondaries){
+            const auto entry=dev->replayLists.find(secondary);
+            if(entry==dev->replayLists.end())return rejectSurface(2,"secondary recording is missing");
+            const auto& journal=*entry->second;
+            if(!journal.waterJournal||journal.broken||journal.waterUnsupported)return rejectSurface(3,"secondary recording is incompatible");
+            if(!journal.waterDraw)continue;
+            const auto& v=journal.waterViewport;
+            // The stock world offsets both axes by less than half a pixel. Every pixel centre
+            // still belongs to the viewport, and Tideglass needs the actual reconstruction origin.
+            if(journal.waterViewportChanged||!(v.x>=0&&v.x<=.5f&&v.y>=0&&v.y<=.5f)||v.width!=float(w)||v.height!=float(h)||
+               !(v.minDepth>=0&&v.minDepth<v.maxDepth&&v.maxDepth<=1)||
+               (viewport.width>0&&std::memcmp(&v,&viewport,sizeof v)!=0))
+                return rejectSurface(4,fmt("unconfirmed liquid viewport %.3f,%.3f %.3fx%.3f depth=%.6f..%.6f changed=%d",
+                    v.x,v.y,v.width,v.height,v.minDepth,v.maxDepth,int(journal.waterViewportChanged)).c_str());
+            viewport=v;
+        }
+        if(viewport.width==0)return rejectSurface(5,"no liquid viewport");
+        return viewport;
+    }();
+    const bool liquidSurface=surfaceViewport.width>0;
+    const bool haze=s.haze&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.hazeInputs&&state.projectionLive&&state.fog.on&&fullSdr;
+    const bool outdoorSky=s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.outdoorFog&&state.projectionLive&&fullSdr;
+    const bool outdoorFog=outdoorSky&&state.hazeInputs;
+    const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater;
+    const bool directCatalogue=s.catalogueLamps&&s.catalogueLampLimit&&outdoorFog&&!underwater;
+    const bool probeGiEnabled=s.probeGi&&s.probeGiStrength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
+    const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};
+    const bool cloudFallback=s.fogClouds&&s.fogCloudDensity;
+    const bool skyClouds=s.skyClouds&&s.skyCloudCoverage&&outdoorSky;
+    const bool celestial=s.celestialEffects&&outdoorSky&&submerged.depth<=0.f;
+    const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
+    const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
+    const bool catalogueMedium=s.catalogueFog&&s.catalogueLampLimit&&(atmosphere.valid||regional);
+    const auto selectedLamps=directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.catalogueLampLimit):
+        NorthlightLocalLightSelection::Selection{};
+    const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps):nlvk::LocalProbeGi::Field{};
+    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||(s.equipmentFog&&atmosphere.valid)?
+        outdoorWeather(dev,state,weather):NorthlightWeather::State{};
+    const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
+    const float waterRain=trackedWeather.kind==NorthlightWeather::Kind::Rain?trackedWeather.intensity:0.f;
+    float nightAmbient[3]{};
+    if(s.nightBrightness&&outdoorFog){
+        const auto bodies=NorthlightCelestialOrbit::evaluateNative(state.dayFraction);
+        NorthlightNightFloor::nightAmbient(s.nightBrightness,NorthlightNightFloor::weight(bodies.valid,bodies.sun.direction[2]),
+                                           state.ambient,nightAmbient);
+    }
+    const bool night=std::any_of(nightAmbient,nightAmbient+3,[](float light){return light>0.f;});
     auto capture=[&]{
         std::lock_guard<std::mutex> g(aoLock);
-        if(world.transferColor&&dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,world.colorImage,world.colorLayout,w,h);
+        if(dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,world);
     };
-    const bool drawWeather=weather.intensity&&(world.sampledColor||weather.kind==Kind::Sand);
-    if(!ao&&!drawWeather){capture();return;}
+    auto regionalAppearance=[&](bool ownTiming){
+        if(fullSdr&&s.live&&!s.debug)drawStockRegionalAppearance(dev,cb,pass,world,state,ownTiming);
+    };
+    if(!s.haze&&!s.bloom&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.catalogueLamps&&!s.probeGi&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
+    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand){
+        if(bloom)if(auto* frame=hostOpen(dev,cb,pass))drawContactBloom(dev,cb,*frame);
+        regionalAppearance(!bloom);
+        capture();
+        return;
+    }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    HostFrame* f=maskRp?hostOpen(dev,cb,pass):nullptr;
+    const bool ownedFrame=liquidSurface||staticSun||probeGi.valid||(directCatalogue&&s.cataloguePointShadows);
+    HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     const HostTarget *effect,*water;
     VkFramebuffer maskFb;
@@ -1652,21 +2905,160 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u noVariant=%u variants=%u skipped=%u",
                  state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,r.missing,variantsMade.load(),variantsSkipped.load());
     }
-    if(ao&&drawContactAo(cb,dev,*f,state,s,*water,*effect)){
+    if(liquidSurface){
+        if(r.broken||r.missing)rejectSurface(6,fmt("effect mask incomplete (%u missing, %u unsupported)",r.missing,r.broken).c_str());
+        else{
+            unsigned waterDraws=0;
+            const auto* visible=drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Surface,false,waterDraws,s.wantsMagmaReceiver());
+            if(!visible)rejectSurface(7,"liquid pipeline or exact-depth replay unavailable");
+            else{
+                if(s.tideglassSurface&&waterDraws&&!drawTideglassSurface(dev,cb,*f,pass,state,s,*visible,*effect,surfaceViewport,waterRain))
+                    rejectSurface(8,"Tideglass inputs or render targets unavailable");
+                if(s.wantsMagmaReceiver()){
+                    unsigned magmaDraws=0;
+                    const auto kind=pass.magmaBracket?ReplayMask::MagmaProjected:ReplayMask::Magma;
+                    if(const auto* magma=drawExactDepthMask(dev,cb,*f,pass,kind,false,magmaDraws))
+                        drawTideglassMagmaReceiver(dev,cb,*f,state,s,surfaceViewport,*magma,*visible,*effect,magmaDraws,pass.magmaBracket,
+                                                   pass.magmaColourBracket);
+                }
+            }
+        }
+    }
+    StaticSunFrame sunShadows;
+    if(staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,*water,*effect,sunShadows)){
+        if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u",state.map,s.staticShadows);
+        record(cb,"NORTHLIGHT_STATIC_SUN_PASS");
+    }
+    if(directCatalogue&&!r.broken&&!r.missing&&drawCatalogueLamps(dev,cb,*f,state,s,selectedLamps,*water,*effect))
+        record(cb,"NORTHLIGHT_CATALOGUE_LAMPS_PASS");
+    if(probeGi.valid&&!r.broken&&!r.missing&&drawLocalProbeGi(dev,cb,*f,state,s,probeGi,*water,*effect))
+        record(cb,"NORTHLIGHT_LOCAL_PROBE_GI_PASS");
+    unsigned actorDraws=0;
+    const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
+    if(ao&&drawContactAo(cb,dev,*f,state,s,*water,*effect,actor,actorDraws)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }
-    if(drawWeather&&drawWeatherLens(dev,cb,*f,state,s,weather,*effect))
-        record(cb,weather.kind==Kind::Sand?"NORTHLIGHT_SAND_LENS_PASS":weather.kind==Kind::Snow?"NORTHLIGHT_SNOW_LENS_PASS":"NORTHLIGHT_RAIN_LENS_PASS");
+    if(night&&!r.broken&&!r.missing&&drawNightBrightness(dev,cb,*f,state,s,nightAmbient,*water,*effect)){
+        if(!dev->nightBrightnessActive.exchange(true))logf("NIGHTBRIGHTNESS active map=%s percent=%u",state.map,s.nightBrightness);
+        record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
+    }
+    const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.catalogueLampLimit&&!underwater&&submerged.depth<=0.f;
+    std::shared_ptr<const NorthlightRegionalFog::Field> lampField;
+    NorthlightSpellFog::March lampMedium;
+    const NorthlightForever::Frame* lampProfile=nullptr;
+    if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,*water,*effect,sunShadows,
+                                                         localFog?&lampField:nullptr)){
+        if(lampField){
+            lampProfile=&atmosphere;
+            lampMedium.night=NorthlightRegionalFog::nightFactor(state.dayFraction);
+        }
+        if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
+        record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
+    }
+    if(haze&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,*water,*effect)){
+        if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
+        if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
+        record(cb,"NORTHLIGHT_HORIZON_HAZE_PASS");
+    }
+    if(regional&&!r.broken&&!r.missing&&drawRegionalFog(dev,cb,*f,state,s,*local,climate,*water,*effect,
+                                                      localFog?&lampMedium:nullptr)){
+        if(localFog)lampField=local;
+        if(!dev->regionalFogActive.exchange(true))logf("REGIONALFOG active map=%s cells=%u",state.map,local->groundCells);
+        if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
+        record(cb,"NORTHLIGHT_REGIONAL_FOG_PASS");
+    }
+    if(clouds&&!r.broken&&!r.missing&&drawFogClouds(dev,cb,*f,state,s,*local,climate,*water,*effect))
+        record(cb,"NORTHLIGHT_FOG_CLOUDS_PASS");
+    if(lampField){
+        auto fogLights=s.catalogueFog?selectedLamps:NorthlightLocalLightSelection::Selection{};
+        if(s.equipmentFog)appendEquipmentFog(dev,pass,state,fogLights,s.catalogueLampLimit);
+        if(drawCatalogueFog(dev,cb,*f,state,s,fogLights,*lampField,lampProfile,lampMedium,climate,*water,*effect)){
+            if(s.catalogueFog&&selectedLamps.count&&!dev->catalogueFogActive.exchange(true))
+                logf("CATALOGUEFOG active map=%s medium=%s",state.map,lampProfile?"imported":"regional");
+            record(cb,"NORTHLIGHT_CATALOGUE_FOG_PASS");
+        }
+    }else reportEquipmentFog(dev,state,{},pass.earlySpellStamp,0,"no-fog-medium");
+    if(skyClouds&&!r.broken&&!r.missing&&drawSkyClouds(dev,cb,*f,state,s,*water,*effect)){
+        if(!dev->skyCloudsActive.exchange(true))logf("SKYCLOUDS active map=%s coverage=%u style=%s",state.map,
+            s.skyCloudCoverage,s.foreverCelestial?"Forever":"Default");
+        record(cb,"NORTHLIGHT_SKY_CLOUDS_PASS");
+    }
+    if(underwater&&!r.broken&&!r.missing)drawTideglassUnderwater(dev,cb,*f,state,s,submerged,*effect);
+    if(celestial&&!r.broken&&!r.missing){
+        if(drawCelestialGlare(dev,cb,*f,state,s,*water,*effect,false)){
+            if(!dev->solarVeilRecorded.exchange(true))
+                logf("SOLARGLARE recorded map=%s day=%.4f style=%s glare=1 veil=1",
+                     state.map,state.dayFraction,s.foreverCelestial?"Forever":"Default");
+            record(cb,"NORTHLIGHT_SOLAR_VEIL_PASS");
+        }
+        if(drawCelestialGlare(dev,cb,*f,state,s,*water,*effect,true)){
+            if(!dev->lunarGlareRecorded.exchange(true))
+                logf("LUNARGLARE recorded map=%s day=%.4f stockart=1 glare=1",state.map,state.dayFraction);
+            record(cb,"NORTHLIGHT_LUNAR_GLARE_PASS");
+        }
+    }
+    if(bloom)drawContactBloom(dev,cb,*f);
+    using NorthlightWeather::Kind;
+    if(rain>0 && rain>=snow && rain>=sand){
+        if(drawWeatherLens(dev,cb,*f,state,s,Kind::Rain,rain,*effect))record(cb,"NORTHLIGHT_RAIN_LENS_PASS");
+    }else if(sand>snow){
+        if(drawWeatherLens(dev,cb,*f,state,s,Kind::Sand,sand,*effect))record(cb,"NORTHLIGHT_SAND_LENS_PASS");
+    }else if(snow>0 && drawWeatherLens(dev,cb,*f,state,s,Kind::Snow,snow,*effect)){
+        record(cb,"NORTHLIGHT_SNOW_LENS_PASS");
+    }
     hostDepthBarrier(dev,cb,world,false);
+    regionalAppearance(false);
     capture();
 }
 
-void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b){
+void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacySecondary=false){
     if(!markerEnabled)return;
+    bool blocked=false;
+    if(waterSnapshotEnabled){
+        std::lock_guard<std::mutex> g(replayLock);
+        const auto record=dev->replayLists.find(cb);
+        blocked=!dev->waterCommandPools.count(cb)||record==dev->replayLists.end()||record->second->waterPrimaryGuard;
+    }
+    const bool legacy=legacySecondary&&!b->pNext;
+    const bool frameStamp=legacy&&((!blocked&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed)))||dev->appearance.supported);
+    const uint64_t stamp=frameStamp?spellFogOpenFrame(true):0;
     std::lock_guard<std::mutex> g(passLock);
-    dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{}};
+    dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
 }
+
+// The stock client creates four passes per format, differing only in colour/depth load and
+// initial layout. Look for its LOAD/LOAD variant without assuming creation order or handle reuse.
+VkRenderPass waterResumePass(Device* dev,VkRenderPass original){
+    std::lock_guard<std::mutex> g(objectLock);
+    const auto source=dev->passShapes.find(original);
+    if(source==dev->passShapes.end()||!source->second.waterLayout)return VK_NULL_HANDLE;
+    const auto& from=source->second;
+    const auto loadMatches=[](const VkAttachmentDescription& before,const VkAttachmentDescription& resume){
+        return before.flags==resume.flags&&before.format==resume.format&&before.samples==resume.samples&&
+            before.storeOp==VK_ATTACHMENT_STORE_OP_STORE&&resume.storeOp==before.storeOp&&
+            resume.loadOp==VK_ATTACHMENT_LOAD_OP_LOAD&&resume.initialLayout==before.finalLayout&&resume.finalLayout==before.finalLayout&&
+            resume.stencilStoreOp==before.stencilStoreOp;
+    };
+    const auto sameDependency=[](const VkSubpassDependency& a,const VkSubpassDependency& b){
+        return a.srcSubpass==b.srcSubpass&&a.dstSubpass==b.dstSubpass&&a.srcStageMask==b.srcStageMask&&
+            a.dstStageMask==b.dstStageMask&&a.srcAccessMask==b.srcAccessMask&&a.dstAccessMask==b.dstAccessMask&&
+            a.dependencyFlags==b.dependencyFlags;
+    };
+    const auto compatible=[&](const PassShape& resume){
+        return resume.waterLayout&&loadMatches(from.attachments[0],resume.attachments[0])&&
+            loadMatches(from.attachments[1],resume.attachments[1])&&
+            (from.attachments[1].stencilStoreOp!=VK_ATTACHMENT_STORE_OP_STORE||
+             resume.attachments[1].stencilLoadOp==VK_ATTACHMENT_LOAD_OP_LOAD)&&
+            std::equal(from.dependencies.begin(),from.dependencies.end(),resume.dependencies.begin(),resume.dependencies.end(),sameDependency);
+    };
+    if(compatible(from))return original;
+    for(const auto& [pass,shape]:dev->passShapes)if(compatible(shape))return pass;
+    return VK_NULL_HANDLE;
+}
+
+#include "water_scene_split.inl"
+#include "spell_fog_early.inl"
 
 // Called after the app's vkCmdEndRenderPass has been forwarded.
 void passEnded(Device* dev,VkCommandBuffer cb){
@@ -1680,10 +3072,38 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         dev->openPasses.erase(i);
     }
     if(pass.executes<4)return;   // not the world pass
+    recordTerrainWeatherWorld(dev,cb,pass);
+    terrainAutoWorld(dev,cb,pass);
+    auroraUploadMask(dev,cb);
+    if(capturing.load(std::memory_order_relaxed)&&pass.legacySecondary){
+        HostWorld world;
+        if(hostWorld(dev,pass,world)&&(world.transferColor||world.sampledColor)){
+            const auto plan=[&]{
+                std::lock_guard<std::mutex> g(replayLock);
+                return waterPlan(dev,pass);
+            }();
+            const auto resume=plan.status==nlvk::WaterCaptureStatus::Ready?waterResumePass(dev,pass.rp):VK_NULL_HANDLE;
+            record(cb,fmt("NORTHLIGHT_WATER_CAPTURE_PLAN %s prefix=%zu total=%zu resume=%llx",nlvk::waterCaptureStatus(plan.status),
+                          plan.before,pass.secondaries.size(),hid(resume)));
+        }
+    }
     nlvk::AoSettings settings;
     {std::lock_guard<std::mutex> g(aoLock);settings=aoSettings;}
-    const auto state=updateFrameState(dev);
+    const bool liveEffects=markerMode==3&&settings.live&&!settings.debug;
+    const bool fogInputs=settings.haze||settings.worldFog||settings.regionalFog||(settings.fogClouds&&settings.fogCloudDensity)||
+                         settings.nightBrightness||settings.staticShadows||settings.catalogueLamps||settings.probeGi||actorMirrorStartup;
+    const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
+    const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
+    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
+        auroraWorld(dev,state,settings);
+        if(liveEffects&&settings.aurora&&pass.legacySecondary&&dev->aurora.maskResident.load(std::memory_order_acquire))
+            auroraReplay(dev,cb,pass,waterResumePass(dev,pass.rp));
+        auroraRecordPass(dev,cb,pass);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(inspectTideglassActorMirror(dev,cb,pass,state))return;
+        if(pass.waterCaptured&&drawWaterSceneFixture(dev,cb,pass))return;
+#endif
         drawWorldEffects(cb,dev,pass,state,settings);
         return;
     }
@@ -1714,17 +3134,117 @@ void passEnded(Device* dev,VkCommandBuffer cb){
 }
 
 // ---- command recording ----------------------------------------------------------------------------
+VKAPI_ATTR VkResult VKAPI_CALL AllocateCommandBuffers(VkDevice device,const VkCommandBufferAllocateInfo* info,VkCommandBuffer* out){
+    auto* dev=deviceOf(device);
+    const auto result=dev->AllocateCommandBuffers(device,info,out);
+    if(result==VK_SUCCESS){terrainAutoAllocate(dev,*info,out);spellConsumerAllocate(dev,*info,out);stockAppearanceAllocate(dev,*info,out);}
+    if(result==VK_SUCCESS&&dev->aurora.maskSupported&&info->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY){
+        std::lock_guard<std::mutex> lock(dev->aurora.pipelineLock);
+        for(uint32_t i=0;i<info->commandBufferCount;++i)dev->aurora.commandPools[out[i]]=info->commandPool;
+    }
+    if(result==VK_SUCCESS&&(dev->waterSceneDevice||info->level==VK_COMMAND_BUFFER_LEVEL_PRIMARY)){
+        std::lock_guard<std::mutex> guard(replayLock);
+        for(uint32_t i=0;i<info->commandBufferCount;++i)dev->waterCommandPools[out[i]]=info->commandPool;
+    }
+    return result;
+}
+
+void releaseWaterCommands(Device* dev,VkCommandPool pool,uint32_t count,const VkCommandBuffer* list){
+    std::vector<VkCommandBuffer> owners;
+    {
+        std::lock_guard<std::mutex> guard(replayLock);
+        if(list){
+            for(uint32_t i=0;i<count;++i)if(dev->waterCommandPools.erase(list[i]))owners.push_back(list[i]);
+        }else{
+            for(auto entry=dev->waterCommandPools.begin();entry!=dev->waterCommandPools.end();){
+                if(entry->second!=pool){++entry;continue;}
+                owners.push_back(entry->first);
+                entry=dev->waterCommandPools.erase(entry);
+            }
+        }
+        for(const auto cb:owners)dev->replayLists.erase(cb);
+        if(!owners.empty())deviceEpoch.fetch_add(1,std::memory_order_release);
+    }
+    unsigned freed=0;
+    for(const auto cb:owners){stockAppearanceForget(dev,cb);freed+=hostForget(dev,VK_NULL_HANDLE,VK_NULL_HANDLE,cb);}
+    if(freed&&!dev->waterReleaseLogged.exchange(true))logf("WATERSCENE released %u command-buffer snapshot(s)",freed);
+}
+
+VKAPI_ATTR void VKAPI_CALL FreeCommandBuffers(VkDevice device,VkCommandPool pool,uint32_t count,const VkCommandBuffer* list){
+    auto* dev=deviceOf(device);
+    dev->FreeCommandBuffers(device,pool,count,list);
+    if(count)terrainAutoForgetCommands(dev,pool,count,list,false);
+    if(count)spellConsumerForgetCommands(dev,pool,count,list,false);
+    if(count)auroraMaskCommands(dev,pool,count,list,false);
+    if(count)releaseWaterCommands(dev,pool,count,list);
+}
+
+VKAPI_ATTR void VKAPI_CALL DestroyCommandPool(VkDevice device,VkCommandPool pool,const VkAllocationCallbacks* alloc){
+    auto* dev=deviceOf(device);
+    dev->DestroyCommandPool(device,pool,alloc);
+    if(pool)terrainAutoForgetCommands(dev,pool,0,nullptr,false);
+    if(pool)spellConsumerForgetCommands(dev,pool,0,nullptr,false);
+    if(pool)auroraMaskCommands(dev,pool,0,nullptr,false);
+    if(pool)releaseWaterCommands(dev,pool,0,nullptr);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL ResetCommandBuffer(VkCommandBuffer cb,VkCommandBufferResetFlags flags){
+    auto* dev=deviceOf(cb);
+    const auto result=dev->ResetCommandBuffer(cb,flags);
+    if(result==VK_SUCCESS){
+        terrainAutoForgetCommands(dev,VK_NULL_HANDLE,1,&cb,true);
+        spellConsumerForgetCommands(dev,VK_NULL_HANDLE,1,&cb,true);
+        stockAppearanceBegin(dev,cb,0);
+        auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
+        hostResetMagmaBake(dev,cb);
+    }
+    return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL ResetCommandPool(VkDevice device,VkCommandPool pool,VkCommandPoolResetFlags flags){
+    auto* dev=deviceOf(device);
+    const auto result=dev->ResetCommandPool(device,pool,flags);
+    if(result==VK_SUCCESS){
+        terrainAutoForgetCommands(dev,pool,0,nullptr,true);
+        spellConsumerForgetCommands(dev,pool,0,nullptr,true);
+        auroraMaskCommands(dev,pool,0,nullptr,true);
+        if(dev->appearance.supported||dev->host.magmaBakeTracked.load(std::memory_order_relaxed)||dev->host.magmaQueueSyncUsed.load(std::memory_order_relaxed)){
+            std::vector<VkCommandBuffer> owners;
+            {
+                std::lock_guard<std::mutex> guard(replayLock);
+                for(const auto& [cb,ownerPool]:dev->waterCommandPools)if(ownerPool==pool)owners.push_back(cb);
+            }
+            for(const auto cb:owners){stockAppearanceBegin(dev,cb,0);hostResetMagmaBake(dev,cb);}
+        }
+    }
+    return result;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCommandBufferBeginInfo* info){
     Device* dev=deviceOf(cb);
     if(capturing.load(std::memory_order_relaxed)){
         std::lock_guard<std::mutex> g(captureLock);
         Recording& rec=dev->recordings[cb];
         rec=Recording{};
+        if(terrainWeatherTrace.load(std::memory_order_relaxed)&&
+           (info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo){
+            static uint64_t generation=0; // captureLock serialises worker recording starts
+            rec.terrainGeneration=++generation;
+            rec.terrainPass=info->pInheritanceInfo->renderPass;
+        }
         rec.lines.push_back(fmt("begin flags=%x thread=%lu",info->flags,GetCurrentThreadId()));
     }
     if(boundCb==cb){boundCb=VK_NULL_HANDLE;boundFogSource=false;}
+    auroraBegin(dev,cb);
     replayBegin(dev,cb,info);
-    return dev->BeginCommandBuffer(cb,info);
+    const VkResult result=dev->BeginCommandBuffer(cb,info);
+    if(result==VK_SUCCESS){terrainAutoBegin(dev,cb,*info);spellConsumerBegin(dev,cb,*info);stockAppearanceBegin(dev,cb,info->flags);}
+    if(result==VK_SUCCESS&&!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)){
+        auroraMaskCommands(dev,VK_NULL_HANDLE,1,&cb,true);
+        hostResetStaticMirrorPins(dev,cb);
+        hostResetMagmaBake(dev,cb);
+    }
+    return result;
 }
 
 std::string passBegin(Device* dev,const VkRenderPassBeginInfo* b){
@@ -1737,7 +3257,7 @@ std::string passBegin(Device* dev,const VkRenderPassBeginInfo* b){
 }
 VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass(VkCommandBuffer cb,const VkRenderPassBeginInfo* b,VkSubpassContents c){
     Device* dev=deviceOf(cb);
-    passBegun(dev,cb,b);
+    passBegun(dev,cb,b,c==VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
     if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(dev,b));
     dev->CmdBeginRenderPass(cb,b,c);
 }
@@ -1780,18 +3300,29 @@ VKAPI_ATTR void VKAPI_CALL CmdEndRenderingKHR(VkCommandBuffer cb){record(cb,"END
 VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipeline pipeline){
     Device* dev=deviceOf(cb);
     if(capturing.load(std::memory_order_relaxed)){
+        if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)recordTerrainWeatherBind(dev,cb,pipeline);
         std::string label;
         {std::lock_guard<std::mutex> g(objectLock);auto i=dev->pipelines.find(pipeline);label=i==dev->pipelines.end()?"?":i->second;}
         record(cb,fmt("PIPELINE %llx point=%d [%s]",hid(pipeline),int(point),label.c_str()));
     }
-    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){bindClass(dev,cb,pipeline);replayPipeline(cb,pipeline);}
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){
+        terrainAutoBind(dev,cb,pipeline);
+        spellConsumerBind(dev,cb,pipeline);
+        if(auto* replay=replayOf(cb))replay->aurora.pipeline=pipeline;
+        bindClass(dev,cb,pipeline);replayPipeline(cb,pipeline);
+    }
     dev->CmdBindPipeline(cb,point,pipeline);
 }
 
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t first,uint32_t count,
                                                  const VkDescriptorSet* list,uint32_t dynamicCount,const uint32_t* dynamicOffsets){
     Device* dev=deviceOf(cb);
-    if(first<=3&&3<first+count)dev->lastSet3.store(list[3-first],std::memory_order_relaxed);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){auroraBindSets(cb,layout,first,count,list);spellConsumerBindSets(dev,cb,first,count);}
+    if(first<=3&&3<first+count){
+        dev->lastSet3.store(list[3-first],std::memory_order_relaxed);
+        if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)
+            if(auto* l=replayOf(cb))l->set3=list[3-first];
+    }
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("SETS first=%u count=%u dynamic=%u",first,count,dynamicCount);
         std::vector<PendingRead> reads;
@@ -1827,6 +3358,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBi
     dev->CmdBindDescriptorSets(cb,point,layout,first,count,list,dynamicCount,dynamicOffsets);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void* values){
+    auroraPush(cb,layout,stages,offset,size,values);
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("PUSH stages=%x off=%u size=%u",stages,offset,size);
         auto* f=static_cast<const float*>(values);
@@ -1838,6 +3370,7 @@ VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer cb,VkPipelineLayout 
     deviceOf(cb)->CmdPushConstants(cb,layout,stages,offset,size,values);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetKHR(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t set,uint32_t count,const VkWriteDescriptorSet* writes){
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&count)spellConsumerBindSets(deviceOf(cb),cb,set,1);
     record(cb,fmt("PUSH_DESCRIPTORS set=%u writes=%u",set,count));
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&replayOf(cb)){
         auto copy=std::make_shared<PushedWrites>();
@@ -1891,52 +3424,102 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
-    if(keep){deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);},uint64_t(v/3)*inst,uint64_t(v)*inst);}
+    if(keep){
+        auto* dev=deviceOf(cb);
+        drawWithSpellFog(dev,cb,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});
+        if(v&&inst){
+            const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
+            replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
+            replayActorDraw(cb,fi,inst,draw);
+        }
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
     Device* dev=deviceOf(cb);
     noteDraw(dev,finst);
     NL_DRAW_GATE(cb);
-    if(boundFogSource&&boundCb==cb)noteFogDraw(dev,finst);
+    if(boundFogSource&&boundCb==cb){
+        noteFogDraw(dev,finst);
+        if(keep&&n&&inst)if(auto* l=replayOf(cb);l&&l->set3)l->models[l->modelCount++%4]={l->set3,finst};
+    }
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
-    if(keep){dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);},uint64_t(n/3)*inst,uint64_t(n)*inst);}
+    if(keep){
+        drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});
+        if(n&&inst){
+            const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
+            replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
+            replayActorDraw(cb,finst,inst,draw);
+        }
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT count=%u",n)+NL_CLASS_TEXT);
-    if(keep){deviceOf(cb)->CmdDrawIndirect(cb,b,o,n,s);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirect(c,b,o,n,s);});}
+    if(keep){
+        auto* dev=deviceOf(cb);
+        drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndirect(cb,b,o,n,s);});
+        const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirect(c,b,o,n,s);};
+        replayDraw(cb,cls,draw);
+        if(n)replayActorDraw(cb,0,0,draw);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDEXED_INDIRECT count=%u",n)+NL_CLASS_TEXT);
-    if(keep){deviceOf(cb)->CmdDrawIndexedIndirect(cb,b,o,n,s);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);});}
+    if(keep){
+        auto* dev=deviceOf(cb);
+        drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndexedIndirect(cb,b,o,n,s);});
+        const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);};
+        replayDraw(cb,cls,draw);
+        if(n)replayActorDraw(cb,0,0,draw);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
-    if(keep){deviceOf(cb)->CmdDrawIndexedIndirectCount(cb,b,o,cbuf,co,max,s);
-        replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCount(c,b,o,cbuf,co,max,s);});}
+    if(keep){
+        const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCount(c,b,o,cbuf,co,max,s);};
+        auto* dev=deviceOf(cb);
+        const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb):VK_NULL_HANDLE;
+        drawWithSpellFog(dev,cb,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s},draw);});
+        if(restore)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,restore);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
-    if(keep){deviceOf(cb)->CmdDrawIndexedIndirectCountKHR(cb,b,o,cbuf,co,max,s);
-        replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCountKHR(c,b,o,cbuf,co,max,s);});}
+    if(keep){
+        const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCountKHR(c,b,o,cbuf,co,max,s);};
+        auto* dev=deviceOf(cb);
+        const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb):VK_NULL_HANDLE;
+        drawWithSpellFog(dev,cb,[&]{auroraIndirectCount(dev,cb,cls,{b,cbuf,o,co,max,s,VK_NULL_HANDLE,true},draw);});
+        if(restore)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,restore);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
-    if(keep){deviceOf(cb)->CmdDrawIndirectCount(cb,b,o,cbuf,co,max,s);
-        replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirectCount(c,b,o,cbuf,co,max,s);});}
+    if(keep){
+        auto* dev=deviceOf(cb);
+        drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndirectCount(cb,b,o,cbuf,co,max,s);});
+        const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirectCount(c,b,o,cbuf,co,max,s);};
+        replayDraw(cb,cls,draw);
+        if(max)replayActorDraw(cb,0,0,draw);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
-    if(keep){deviceOf(cb)->CmdDrawIndirectCountKHR(cb,b,o,cbuf,co,max,s);
-        replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirectCountKHR(c,b,o,cbuf,co,max,s);});}
+    if(keep){
+        auto* dev=deviceOf(cb);
+        drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndirectCountKHR(cb,b,o,cbuf,co,max,s);});
+        const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirectCountKHR(c,b,o,cbuf,co,max,s);};
+        replayDraw(cb,cls,draw);
+        if(max)replayActorDraw(cb,0,0,draw);
+    }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawMultiIndexedEXT(VkCommandBuffer cb,uint32_t n,const VkMultiDrawIndexedInfoEXT* d,uint32_t inst,uint32_t fi,uint32_t stride,const int32_t* vo){
     NL_DRAW_GATE(cb);
@@ -1971,10 +3554,22 @@ VKAPI_ATTR void VKAPI_CALL CmdBlitImage(VkCommandBuffer cb,VkImage s,VkImageLayo
 VKAPI_ATTR void VKAPI_CALL CmdResolveImage(VkCommandBuffer cb,VkImage s,VkImageLayout sl,VkImage d,VkImageLayout dl,uint32_t n,const VkImageResolve* r){
     record(cb,fmt("RESOLVE %llx -> %llx",hid(s),hid(d)));deviceOf(cb)->CmdResolveImage(cb,s,sl,d,dl,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,VkImage d,VkImageLayout l,uint32_t n,const VkBufferImageCopy* r){
-    record(cb,fmt("UPLOAD_IMAGE %llx regions=%u",hid(d),n));deviceOf(cb)->CmdCopyBufferToImage(cb,s,d,l,n,r);}
+    record(cb,fmt("UPLOAD_IMAGE %llx regions=%u",hid(d),n));
+    auto* dev=deviceOf(cb);
+    auroraUpload(dev,cb,s,d,n,r);
+    dev->CmdCopyBufferToImage(cb,s,d,l,n,r);
+}
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkImageLayout l,VkBuffer d,uint32_t n,const VkBufferImageCopy* r){
     record(cb,fmt("READBACK_IMAGE %llx",hid(s)));deviceOf(cb)->CmdCopyImageToBuffer(cb,s,l,d,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdClearAttachments(VkCommandBuffer cb,uint32_t n,const VkClearAttachment* a,uint32_t rn,const VkClearRect* r){
+    if(n&&rn&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed))){
+        if(ReplayList* replay=replayOf(cb)){
+            nlvk::noteLiquidOrder(replay->liquidOrder,nlvk::DrawClass::FixedFunction);
+            if(replay->waterJournal)replay->ops.push_back({ReplayOp::SceneDraw,VK_NULL_HANDLE,
+                [attachments=std::vector<VkClearAttachment>(a,a+n),rects=std::vector<VkClearRect>(r,r+rn)](Device* d,VkCommandBuffer cmd){
+                    d->CmdClearAttachments(cmd,uint32_t(attachments.size()),attachments.data(),uint32_t(rects.size()),rects.data());}});
+        }
+    }
     record(cb,fmt("CLEAR_ATTACHMENTS %u",n));deviceOf(cb)->CmdClearAttachments(cb,n,a,rn,r);}
 VKAPI_ATTR void VKAPI_CALL CmdClearColorImage(VkCommandBuffer cb,VkImage i,VkImageLayout l,const VkClearColorValue* c,uint32_t n,const VkImageSubresourceRange* r){
     record(cb,fmt("CLEAR_COLOR %llx",hid(i)));deviceOf(cb)->CmdClearColorImage(cb,i,l,c,n,r);}
@@ -1982,6 +3577,7 @@ VKAPI_ATTR void VKAPI_CALL CmdClearDepthStencilImage(VkCommandBuffer cb,VkImage 
     record(cb,fmt("CLEAR_DEPTH %llx",hid(i)));deviceOf(cb)->CmdClearDepthStencilImage(cb,i,l,c,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStageFlags s,VkPipelineStageFlags d,VkDependencyFlags f,uint32_t mn,const VkMemoryBarrier* m,
                                               uint32_t bn,const VkBufferMemoryBarrier* b,uint32_t in,const VkImageMemoryBarrier* i){
+    blockWaterScene(cb);
     if(capturing.load(std::memory_order_relaxed)){
         std::string s2=fmt("BARRIER %x->%x images=%u",s,d,in);
         for(uint32_t k=0;k<in&&k<4;++k)s2+=fmt(" %llx:%d->%d",hid(i[k].image),int(i[k].oldLayout),int(i[k].newLayout));
@@ -1991,10 +3587,20 @@ VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStage
 }
 VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,const VkCommandBuffer* list){
     Device* dev=deviceOf(cb);
+    if(n&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed)))
+        if(ReplayList* replay=replayOf(cb)){
+            nlvk::noteLiquidOrder(replay->liquidOrder,nlvk::DrawClass::Unknown);
+            replay->waterUnsupported=true;
+        }
+    OpenPass waterPass;
     if(markerEnabled){
         std::lock_guard<std::mutex> g(passLock);
         auto i=dev->openPasses.find(cb);
-        if(i!=dev->openPasses.end()){i->second.executes+=n;i->second.secondaries.insert(i->second.secondaries.end(),list,list+n);}
+        if(i!=dev->openPasses.end()&&n){
+            auto& pass=i->second;
+            pass.executes+=n;pass.secondaries.insert(pass.secondaries.end(),list,list+n);
+            if(dev->waterSceneDevice&&pass.legacySecondary&&!pass.waterCaptured&&!pass.waterBlocked)waterPass=pass;
+        }
     }
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("EXECUTE %u:",n);
@@ -2004,10 +3610,59 @@ VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,cons
         auto r=dev->recordings.find(cb);
         if(r!=dev->recordings.end())r->second.secondaries.insert(r->second.secondaries.end(),list,list+n);
     }
+    if(waterPass.rp&&splitEarlySpellFog(dev,cb,waterPass,n)){
+        std::lock_guard<std::mutex> g(passLock);
+        dev->openPasses.at(cb).earlySpellSplit=true;
+        waterPass.earlySpellSplit=true;
+    }
+    MagmaBlockCapture magmaCaptured;
+    if(waterPass.rp&&splitWaterScene(dev,cb,waterPass,n,list,magmaCaptured)){
+        std::lock_guard<std::mutex> g(passLock);
+        auto& current=dev->openPasses.at(cb);
+        current.waterCaptured=true;current.magmaBracket=magmaCaptured.depth;current.magmaColourBracket=magmaCaptured.colour;
+        return;
+    }
     dev->CmdExecuteCommands(cb,n,list);
 }
+
+#define NL_WATER_UNPAREN(...) __VA_ARGS__
+#define NL_WATER_GUARD(name,scope,primary,parameters,arguments) \
+    VKAPI_ATTR void VKAPI_CALL name(VkCommandBuffer cb NL_WATER_UNPAREN parameters){ \
+        blockWaterScene(cb,scope,primary); \
+        deviceOf(cb)->name(cb NL_WATER_UNPAREN arguments); \
+    }
+NL_WATER_GUARD(CmdBeginQuery,true,true,(,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags),(,pool,query,flags))
+NL_WATER_GUARD(CmdBeginQueryIndexedEXT,true,true,(,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags,uint32_t index),(,pool,query,flags,index))
+NL_WATER_GUARD(CmdBeginConditionalRenderingEXT,true,true,(,const VkConditionalRenderingBeginInfoEXT* info),(,info))
+NL_WATER_GUARD(CmdBeginTransformFeedbackEXT,true,true,(,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o),(,first,n,b,o))
+NL_WATER_GUARD(CmdPipelineBarrier2,false,true,(,const VkDependencyInfo* info),(,info))
+NL_WATER_GUARD(CmdPipelineBarrier2KHR,false,true,(,const VkDependencyInfo* info),(,info))
+NL_WATER_GUARD(CmdSetEvent,false,true,(,VkEvent event,VkPipelineStageFlags stage),(,event,stage))
+NL_WATER_GUARD(CmdSetEvent2,false,true,(,VkEvent event,const VkDependencyInfo* info),(,event,info))
+NL_WATER_GUARD(CmdSetEvent2KHR,false,true,(,VkEvent event,const VkDependencyInfo* info),(,event,info))
+NL_WATER_GUARD(CmdResetEvent,false,true,(,VkEvent event,VkPipelineStageFlags stage),(,event,stage))
+NL_WATER_GUARD(CmdResetEvent2,false,true,(,VkEvent event,VkPipelineStageFlags2 stage),(,event,stage))
+NL_WATER_GUARD(CmdResetEvent2KHR,false,true,(,VkEvent event,VkPipelineStageFlags2 stage),(,event,stage))
+NL_WATER_GUARD(CmdWaitEvents,false,true,(,uint32_t count,const VkEvent* events,VkPipelineStageFlags before,VkPipelineStageFlags after, \
+    uint32_t memCount,const VkMemoryBarrier* mem,uint32_t bufCount,const VkBufferMemoryBarrier* buf,uint32_t imgCount,const VkImageMemoryBarrier* img), \
+    (,count,events,before,after,memCount,mem,bufCount,buf,imgCount,img))
+NL_WATER_GUARD(CmdWaitEvents2,false,true,(,uint32_t count,const VkEvent* events,const VkDependencyInfo* infos),(,count,events,infos))
+NL_WATER_GUARD(CmdWaitEvents2KHR,false,true,(,uint32_t count,const VkEvent* events,const VkDependencyInfo* infos),(,count,events,infos))
+NL_WATER_GUARD(CmdWriteTimestamp,false,false,(,VkPipelineStageFlagBits stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
+NL_WATER_GUARD(CmdWriteTimestamp2,false,false,(,VkPipelineStageFlags2 stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
+NL_WATER_GUARD(CmdWriteTimestamp2KHR,false,false,(,VkPipelineStageFlags2 stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
+NL_WATER_GUARD(CmdPushDescriptorSetWithTemplate,false,false,(,VkDescriptorUpdateTemplate t,VkPipelineLayout layout,uint32_t set,const void* data),(,t,layout,set,data))
+NL_WATER_GUARD(CmdPushDescriptorSetWithTemplateKHR,false,false,(,VkDescriptorUpdateTemplate t,VkPipelineLayout layout,uint32_t set,const void* data),(,t,layout,set,data))
+NL_WATER_GUARD(CmdPushDescriptorSet2,false,false,(,const VkPushDescriptorSetInfo* info),(,info))
+NL_WATER_GUARD(CmdPushDescriptorSet2KHR,false,false,(,const VkPushDescriptorSetInfo* info),(,info))
+NL_WATER_GUARD(CmdPushDescriptorSetWithTemplate2,false,false,(,const VkPushDescriptorSetWithTemplateInfo* info),(,info))
+NL_WATER_GUARD(CmdPushDescriptorSetWithTemplate2KHR,false,false,(,const VkPushDescriptorSetWithTemplateInfo* info),(,info))
+#undef NL_WATER_GUARD
+#undef NL_WATER_UNPAREN
 VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport* v){
+    if(first==0&&n)if(auto* replay=replayOf(cb))replay->aurora.viewport=v[0];
     if(n)record(cb,fmt("VIEWPORT %.0f,%.0f %.0fx%.0f depth=%.2f..%.2f",v[0].x,v[0].y,v[0].width,v[0].height,v[0].minDepth,v[0].maxDepth));
+    if(waterSnapshotEnabled&&first==0&&n)if(auto* replay=replayOf(cb))replay->viewport=v[0];
     replayState(cb,[first,list=std::vector<VkViewport>(v,v+n)](Device* d,VkCommandBuffer c){d->CmdSetViewport(c,first,uint32_t(list.size()),list.data());});
     deviceOf(cb)->CmdSetViewport(cb,first,n,v);
 }
@@ -2093,6 +3748,7 @@ VKAPI_ATTR void VKAPI_CALL CmdFillBuffer(VkCommandBuffer cb,VkBuffer b,VkDeviceS
 void replaySets2(VkCommandBuffer cb,const VkBindDescriptorSetsInfo* i){
     if(!(i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)||!replayOf(cb))return;
     if(i->pNext||!i->layout){replayBroken(cb,"vkCmdBindDescriptorSets2 with pNext");return;}
+    auroraBindSets(cb,i->layout,i->firstSet,i->descriptorSetCount,i->pDescriptorSets);
     replayState(cb,[layout=i->layout,first=i->firstSet,sets=std::vector<VkDescriptorSet>(i->pDescriptorSets,i->pDescriptorSets+i->descriptorSetCount),
                     offsets=std::vector<uint32_t>(i->pDynamicOffsets,i->pDynamicOffsets+i->dynamicOffsetCount)](Device* d,VkCommandBuffer c){
         d->CmdBindDescriptorSets(c,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,first,uint32_t(sets.size()),sets.data(),uint32_t(offsets.size()),offsets.data());});
@@ -2100,17 +3756,20 @@ void replaySets2(VkCommandBuffer cb,const VkBindDescriptorSetsInfo* i){
 void replayPush2(VkCommandBuffer cb,const VkPushConstantsInfo* i){
     if(!replayOf(cb))return;
     if(i->pNext||!i->layout){replayBroken(cb,"vkCmdPushConstants2 with pNext");return;}
+    auroraPush(cb,i->layout,i->stageFlags,i->offset,i->size,i->pValues);
     replayState(cb,[layout=i->layout,stages=i->stageFlags,offset=i->offset,
                     bytes=std::vector<unsigned char>(static_cast<const unsigned char*>(i->pValues),static_cast<const unsigned char*>(i->pValues)+i->size)]
                    (Device* d,VkCommandBuffer c){d->CmdPushConstants(c,layout,stages,offset,uint32_t(bytes.size()),bytes.data());});
 }
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets2(VkCommandBuffer cb,const VkBindDescriptorSetsInfo* i){
     record(cb,fmt("SETS2 first=%u count=%u dynamic=%u",i->firstSet,i->descriptorSetCount,i->dynamicOffsetCount));
+    if(i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)spellConsumerBindSets(deviceOf(cb),cb,i->firstSet,i->descriptorSetCount);
     replaySets2(cb,i);
     deviceOf(cb)->CmdBindDescriptorSets2(cb,i);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets2KHR(VkCommandBuffer cb,const VkBindDescriptorSetsInfo* i){
     record(cb,fmt("SETS2 first=%u count=%u dynamic=%u",i->firstSet,i->descriptorSetCount,i->dynamicOffsetCount));
+    if(i->stageFlags&VK_SHADER_STAGE_ALL_GRAPHICS)spellConsumerBindSets(deviceOf(cb),cb,i->firstSet,i->descriptorSetCount);
     replaySets2(cb,i);
     deviceOf(cb)->CmdBindDescriptorSets2KHR(cb,i);
 }
@@ -2229,20 +3888,52 @@ void scanProjections(Device* dev){
 
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const VkSubmitInfo* submits,VkFence fence){
     Device* dev=deviceOf(queue);
+    for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)auroraAtSubmit(dev,submits[i].pCommandBuffers[k]);
     if(capturing.load(std::memory_order_relaxed)){
         scanUniformRings(dev);
         scanProjections(dev);
         logf("SUBMIT queue=%llx batches=%u fence=%llx present=%llu",hid(queue),count,hid(fence),presents.load());
         for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)dumpCommandBuffer(submits[i].pCommandBuffers[k]);
     }
-    return dev->QueueSubmit(queue,count,submits,fence);
+    const auto hasCommand=[&](VkCommandBuffer owner){
+        for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)
+            if(submits[i].pCommandBuffers[k]==owner)return true;
+        return false;
+    };
+    const auto submit=[&]{
+        std::vector<TerrainWeatherAutoState::Reference> activated;
+        if(terrainWeatherAuto.load(std::memory_order_relaxed))
+            for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)
+                terrainAutoSubmit(dev,submits[i].pCommandBuffers[k],activated);
+        const auto result=dev->QueueSubmit(queue,count,submits,fence);
+        terrainAutoSubmitResult(dev,activated,result);
+        return result;
+    };
+    return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
 }
 VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSubmitInfo2* submits,VkFence fence){
+    Device* dev=deviceOf(queue);
+    for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
+        auroraAtSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer);
     if(capturing.load(std::memory_order_relaxed)){
         logf("SUBMIT2 queue=%llx batches=%u fence=%llx present=%llu",hid(queue),count,hid(fence),presents.load());
         for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)dumpCommandBuffer(submits[i].pCommandBufferInfos[k].commandBuffer);
     }
-    return next(queue,count,submits,fence);
+    const auto hasCommand=[&](VkCommandBuffer owner){
+        for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
+            if(submits[i].pCommandBufferInfos[k].commandBuffer==owner)return true;
+        return false;
+    };
+    const auto submit=[&]{
+        std::vector<TerrainWeatherAutoState::Reference> activated;
+        if(terrainWeatherAuto.load(std::memory_order_relaxed))
+            for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferInfoCount;++k)
+                terrainAutoSubmit(dev,submits[i].pCommandBufferInfos[k].commandBuffer,activated);
+        const auto result=next(queue,count,submits,fence);
+        terrainAutoSubmitResult(dev,activated,result);
+        return result;
+    };
+    return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
 }
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue q,uint32_t n,const VkSubmitInfo2* s,VkFence f){return submit2(deviceOf(q)->QueueSubmit2,q,n,s,f);}
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue q,uint32_t n,const VkSubmitInfo2* s,VkFence f){return submit2(deviceOf(q)->QueueSubmit2KHR,q,n,s,f);}
@@ -2281,7 +3972,21 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
     const VkResult result=dev->QueuePresentKHR(queue,info);
+    if(result==VK_SUCCESS||result==VK_SUBOPTIMAL_KHR){
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        for(uint32_t i=0;i<info->swapchainCount;++i){
+            const VkResult presented=info->pResults?info->pResults[i]:result;
+            if(presented!=VK_SUCCESS&&presented!=VK_SUBOPTIMAL_KHR)continue;
+            const auto recorded=dev->firstPresents.find(info->pSwapchains[i]);
+            if(recorded==dev->firstPresents.end())continue;
+            const VkSurfaceFormatKHR& surface=recorded->second;
+            logf("WSI first present swapchain=%llx frame=%llu format=%d colorSpace=%d scrgb=%d result=%d",
+                 hid(recorded->first),frame,int(surface.format),int(surface.colorSpace),int(isScrgb(surface)),int(presented));
+            dev->firstPresents.erase(recorded);
+        }
+    }
     if(markerMode==3)dumpShot(dev);
+    auroraReadEvidence(dev);
     return result;
 }
 
@@ -2328,8 +4033,36 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
     if(const char* at=getenv("NORTHLIGHT_VKLAYER_CAPTURE_AT"))captureAt=strtoull(at,nullptr,10);
     if(const char* m=getenv("NORTHLIGHT_VKLAYER_MARKER")){markerMode=atoi(m);markerEnabled=markerMode>0;}
     replayEnabled=markerMode==3;
+    if(const char* aurora=getenv("NORTHLIGHT_VKLAYER_AURORA_CAPTURE"))auroraCaptureEnabled=replayEnabled&&atoi(aurora)!=0;
+    if(const char* water=getenv("NORTHLIGHT_VKLAYER_WATER_SNAPSHOT"))waterSnapshotForced=atoi(water)!=0;
     layerDir=moduleDir();
     readAoSettings();
+    localAoSettings=aoSettings;
+    TerrainWeatherOptions startupWeather;
+    if(replayEnabled){
+        readAoIni(layerDir+L"\\ao.ini",localAoSettings,&startupWeather);
+        aoSettings=localAoSettings;
+        refreshSharedQuality();
+        if(sharedQuality)nlvk::applySharedQuality(aoSettings,*sharedQuality);
+    }
+    hiddenClasses.store(aoSettings.hideClasses);
+    actorSunStartup=replayEnabled&&aoSettings.actorShadows;
+    actorMirrorStartup=replayEnabled&&aoSettings.tideglassActorMirror;
+    std::call_once(stockSurfaceStartupOnce,[startupWeather]{
+        const char* override=getenv("NORTHLIGHT_VKLAYER_WMO_CAVITY");
+        wmoCavityStartup.store(override?!std::strcmp(override,"1"):replayEnabled&&aoSettings.wmoCavity,
+                              std::memory_order_relaxed);
+        configureTerrainWeatherStartup(startupWeather);
+    });
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    actorMirrorStartup=actorMirrorStartup||(replayEnabled&&getenv("NORTHLIGHT_TEST_ACTOR_MIRROR"));
+#endif
+    actorReplayWanted.store(wantsActorMask(aoSettings)||actorSunStartup||actorMirrorStartup,std::memory_order_relaxed);
+    equipmentFogWanted.store(aoSettings.equipmentFog,std::memory_order_relaxed);
+    equipmentFogTraceWanted.store(aoSettings.equipmentFog&&aoSettings.equipmentFogTrace,std::memory_order_relaxed);
+    waterSurfaceWanted.store(aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver(),std::memory_order_relaxed);
+    magmaBracketWanted.store(aoSettings.tideglassMagmaBracket,std::memory_order_relaxed);
+    waterSnapshotEnabled=replayEnabled&&(waterSnapshotForced||aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver()||spellFogEarlyWanted());
     wchar_t exe[MAX_PATH*2]={};
     GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
     logf("LAYER VK_LAYER_NORTHLIGHT loaded into %ls (interface %u) captureAt=%llu marker=%d",exe,v->loaderLayerInterfaceVersion,captureAt,markerMode);

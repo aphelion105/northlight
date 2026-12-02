@@ -1,0 +1,153 @@
+// Included after water_scene_copy.inl inside the Vulkan layer's namespace.
+#include "tideglass_surface_depth_frag.h"
+#include "tideglass_surface_neutral_frag.h"
+#include "tideglass_surface_detail.h"
+#include "tideglass_surface_slopes.h"
+#include "tideglass_surface_composite.h"
+#include "tideglass_wakes.inl"
+
+void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkViewport& viewport,unsigned w,unsigned h){
+    const auto& p=state.projection;
+    const float a=(viewport.maxDepth-viewport.minDepth)*p.farZ/(p.farZ-p.nearZ);
+    rows[0][0]=viewport.x;rows[0][1]=viewport.y;rows[0][2]=viewport.width;rows[0][3]=viewport.height;
+    rows[1][0]=1.f/w;rows[1][1]=1.f/h;
+    rows[2][0]=p.px;rows[2][1]=p.py;
+    rows[3][0]=viewport.minDepth+a;rows[3][1]=-p.nearZ*a;rows[3][2]=viewport.maxDepth;rows[3][3]=1;
+    std::memcpy(rows+4,state.inverseView,sizeof state.inverseView);
+    rows[8][3]=1;
+}
+
+const Config& tideglassSurfaceConfig(){
+    static const Config config=[] {
+        ConfigFile file;
+        try{file.Load((std::filesystem::path(layerDir).parent_path()/"water.ini").string());}
+        catch(const std::filesystem::filesystem_error&){}
+        return file.Get();
+    }();
+    return config;
+}
+
+bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
+                         const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,
+                         const VkViewport& liquidViewport,float trackedRain){
+    const auto& world=frame.world;
+    const auto& p=state.projection;
+    const float depthMin=liquidViewport.minDepth,depthMax=liquidViewport.maxDepth;
+    if(world.key.owner!=cb||!state.camera||!state.sky||!state.projectionLive||
+       !(p.px>0&&p.py>0&&p.nearZ>0&&p.farZ>p.nearZ&&depthMax>depthMin&&depthMin>=0&&depthMax<=1))return false;
+    const auto& config=tideglassSurfaceConfig();
+    if(!config.enable||!config.surface)return false;
+    const auto style=ConfigFile::WaterStyle(config);
+    const unsigned w=world.key.w,h=world.key.h;
+
+    const HostTarget *prefixColor=nullptr,*prefixDepth=nullptr,*surface,*neutral,*detail,*slopes;
+    {
+        std::lock_guard<std::mutex> g(hostLock);
+        for(const auto& [name,target]:frame.targets){
+            if(std::strcmp(name,WaterSceneColor)==0)prefixColor=&target;
+            if(std::strcmp(name,WaterSceneDepth)==0)prefixDepth=&target;
+        }
+        if(!prefixColor||!prefixDepth)return false;
+        surface=hostTarget(dev,frame,"Tideglass surface depth",w,h,VK_FORMAT_R32G32_SFLOAT);
+        neutral=hostTarget(dev,frame,"Tideglass neutral",1,1,VK_FORMAT_R8_UNORM);
+        detail=hostTarget(dev,frame,"Tideglass surface detail",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        slopes=hostTarget(dev,frame,"Tideglass surface slopes",w,h,VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    if(!surface||!neutral||!detail||!slopes)return false;
+    const auto* after=hostSceneCopy(dev,cb,frame);
+    if(!after)return false;
+
+    HostPass clear;
+    clear.name="Tideglass neutral";clear.code=tideglass_surface_neutral_frag_spv;
+    clear.bytes=sizeof tideglass_surface_neutral_frag_spv;clear.target=neutral;
+    if(!hostDraw(dev,cb,frame,clear))return false;
+
+    HostPass depth;
+    depth.name="Tideglass surface depth";depth.code=tideglass_surface_depth_frag_spv;
+    depth.bytes=sizeof tideglass_surface_depth_frag_spv;depth.target=surface;
+    depth.textures[0]={strictWater.view};
+    depth.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    depth.textures[2]={prefixDepth->view};depth.textures[3]={effect.view};
+    if(!hostDraw(dev,cb,frame,depth))return false;
+
+    float c[96][4]{};
+    auto set=[&](unsigned slot,float x,float y,float z,float a){c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=a;};
+    auto color=[&](unsigned slot,const float* rgb,float a){set(slot,rgb[0],rgb[1],rgb[2],a);};
+    tideglassViewRows(c,state,liquidViewport,w,h);
+    const float time=config.testSeconds>=0.f?config.testSeconds:float(std::fmod(GetTickCount64()*.001,86400.));
+    set(9,time,style.waveStrength,style.foamStrength,style.clarity);
+    set(10,style.reflection,config.specular,style.stockTint,0);
+    color(11,state.lightDirection,std::clamp((state.lightDirection[2]+.1f)/.25f,0.f,1.f));
+    color(12,state.direct,1);color(13,state.ambient,1);set(14,state.fog.r,state.fog.g,state.fog.b,1);
+    float fogStart=p.farZ,fogEnd=p.farZ*2.f;
+    if(state.fog.on&&state.fog.x<0.f){fogStart=(1.f-state.fog.y)/state.fog.x;fogEnd=-state.fog.y/state.fog.x;}
+    set(15,fogStart,fogEnd,1,style.waveSpeed);
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j){
+        c[16+i][j]=state.inverseView[j*4+i];
+        c[19][j]-=state.position[i]*c[16+i][j];
+    }
+    c[19][3]=1;
+    color(20,state.direct,1);color(21,style.shallowColor,p.farZ);color(22,style.deepColor,style.gradientDepth);
+    set(23,config.underwaterVisibility,style.foamDepth,style.stockRelief,1.f-NorthlightRegionalFog::nightFactor(state.dayFraction));
+    color(24,style.foamColor,style.foamGlow);
+    set(25,style.surfaceTransmission,style.insideBrightness,style.nearReflection,config.reflectionRamp);
+    set(27,1,1,config.scatter,style.waveCrestShape);color(28,style.abyssColor,style.abyssDepth);
+    const float rain=config.testRain>=0.f?config.testRain:trackedRain;
+    set(32,style.surfaceDeepness,0,rain,config.rainRingStrength);
+    set(33,config.surfaceBlur,config.surfaceVeil,style.waveCrestSharpness,config.openWaterFoam);
+    c[45][3]=-1;set(47,float(config.refractionDebug),1,0,1+config.openWaterCrestFoam);
+
+    HostPass pass;
+    pass.rows=c;pass.rowCount=std::size(c);
+    std::fill(std::begin(pass.textures),std::end(pass.textures),HostTexture{neutral->view});
+    pass.textures[0]={surface->view};pass.textures[1]={prefixDepth->view};
+    pass.textures[2]={prefixColor->view,true};pass.textures[3]={after->view};
+    float wakeRows[WakeRowCount][4]{};
+    unsigned boats=0;
+    if(settings.tideglassWakes){
+        std::memcpy(wakeRows,c,sizeof c);
+        boats=bindTideglassWakes(dev,state,wakeRows);
+        if(boats){pass.rows=wakeRows;pass.rowCount=WakeRowCount;}
+    }
+    pass.name="Tideglass surface detail";pass.code=tideglass_surface_detail_spv;
+    pass.bytes=sizeof tideglass_surface_detail_spv;pass.target=detail;
+    if(!hostDraw(dev,cb,frame,pass))return false;
+    pass.name="Tideglass surface slopes";pass.code=tideglass_surface_slopes_spv;
+    pass.bytes=sizeof tideglass_surface_slopes_spv;pass.target=slopes;
+    if(!hostDraw(dev,cb,frame,pass))return false;
+
+    pass.rows=c;pass.rowCount=std::size(c);
+    pass.textures[10]={detail->view};pass.textures[11]={slopes->view};
+    std::optional<TideglassReceiverOwnership> ownership;
+    if(settings.tideglassReflections&&config.screenReflections){
+        const bool movingActor=dev->actorSun.mirror&&settings.tideglassActorMirror;
+        bool needPlane=(movingActor||tideglassReflectionView(config)==6)&&settings.tideglassStaticMirror&&
+                        config.reflectionSurfaceFlat&&config.reflectionResolution==100;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        needPlane=needPlane||std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE");
+#endif
+        if(needPlane)ownership=drawTideglassReceiverOwnership(dev,cb,frame,state,pass,c);
+        drawTideglassReflections(dev,cb,frame,pass,journal,state,config,settings.tideglassStaticMirror,movingActor,
+                                ownership?&*ownership:nullptr,c,pass.textures[12],pass.textures[13]);
+    }
+    pass.name="Tideglass surface";pass.code=tideglass_surface_composite_spv;
+    pass.bytes=sizeof tideglass_surface_composite_spv;pass.target=nullptr;
+    pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    if(!hostDraw(dev,cb,frame,pass))return false;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(ownership&&std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE"))inspectTideglassReceiverOwnership(dev,cb,frame,*ownership);
+#endif
+    static std::atomic<bool> logged{false};
+    if(!logged.exchange(true))logf("TIDEGLASS surface active material=water prefix=verified");
+    record(cb,"NORTHLIGHT_TIDEGLASS_SURFACE_PASS");
+    if(boats){
+        if(!dev->wakeActive.exchange(true))logf("TIDEGLASS ship wakes active map=%s boats=%u",state.map,boats);
+        record(cb,"NORTHLIGHT_TIDEGLASS_SHIP_WAKES_PASS");
+    }
+    if(rain>0.f&&config.rainRingStrength>0.f){
+        static std::atomic<bool> ringsLogged{false};
+        if(!ringsLogged.exchange(true))logf("TIDEGLASS rain rings active model=analytic intensity=%.3f",rain);
+        record(cb,"NORTHLIGHT_TIDEGLASS_RAIN_RINGS_PASS");
+    }
+    return true;
+}

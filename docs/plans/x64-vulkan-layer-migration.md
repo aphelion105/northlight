@@ -2,24 +2,21 @@
 
 This is the plan for bringing every Northlight effect and feature to the
 stock `WowClient64.exe -vulkan` through the injected layer
-(`VK_LAYER_NORTHLIGHT`, [the layer guide](x64-vulkan-layer.md)). It expands
+(`VK_LAYER_NORTHLIGHT`, [the layer guide](../x64-vulkan-layer.md)). It expands
 next step 1 of that guide.
 
 ## Goal
 
-The layer replaces the source-linked Native Vulkan build (Northlight
-compiled into `WowClientNorthlight64.exe` through the wowdecomp patch in
-`scripts/integrations/wowdecomp/`) as Northlight's Vulkan backend. When
-this plan is finished, the stock client with the layer is the only Vulkan
-path: the source-linked build, its patch and its build scripts are retired,
-and new Vulkan work goes into the layer only.
+Northlight maintains two Vulkan backends. Native Vulkan is built into
+`WowClientNorthlight64.exe` through the wowdecomp patch in
+`scripts/integrations/wowdecomp/`. The standalone layer is loaded into the
+stock `WowClient64.exe -vulkan` and is packaged separately.
 
-Until then the source-linked build is the reference the layer is checked
-against, and where its code can serve the layer, it is moved into
-backend-neutral helpers (as `src/core/effect_registers.h` was for G2) rather
-than copied. Features that depend on changing the engine (see "Engine
-behaviour that cannot migrate") are lost with the source-linked build unless
-a layer rewrite is found; that loss is accepted as part of the replacement.
+Native Vulkan serves as the reference for the layer. Both backends keep their
+own launch and acceptance checks. They share shader sources and backend-neutral
+helpers where their inputs agree. Features that change the engine remain
+available in Native Vulkan. Equivalent behavior in the layer needs a separate
+implementation where the stock client exposes suitable inputs.
 
 For each feature it says one of three things:
 
@@ -32,9 +29,11 @@ Feature names are the `Quality` keys in `src/core/quality_settings.h`, the
 HDR keys in `src/settings/hdr_settings_contract.h` and the `Renderer` keys
 in `src/settings/settings_schema.h`.
 
-Status, 30 November 2026: contact AO, its water and effect masks and fog
-preservation work in game. Groundwork G1 (camera and world state) and G2
-(the effect host) are done. Nothing else is ported.
+The layer has a world camera and a device-owned effect host. The Horizon Haze
+pass uses current projection and fog values, regional height where available,
+and the native solar orbit on Azeroth, Kalimdor and Northrend. It protects
+water and effect coverage. The experimental water capture now samples color
+and depth before the first liquid draw and resumes the native render pass.
 
 ## Why features need different treatment
 
@@ -68,9 +67,9 @@ These are the levers. Each feature below names the ones it uses.
 | L4 | **Shader substitution.** The client ships GLSL beside every SPIR-V (`VulkanShaders/{vertex,pixel}/*.glsl`). The layer can compile modified copies offline and swap them in at `vkCreateShaderModule` or pipeline creation, keyed by the SPIR-V hash. | The masks swap the liquid pixel shader; general use not built |
 | L5 | **Extra resources for client shaders.** Either append a descriptor set to the client's pipeline layouts and bind it after the client's own binds, or use spare indices in the client's 65,536-entry bindless array (`set 2`) | Not built |
 | L6 | **Swapchain and present interception**: overlay drawing, HDR swapchain formats, frame timing | Present hook only counts frames |
-| L7 | **Memory reads** shared with the x64 D3D9 proxy, found by code scan rather than fixed addresses: `NorthlightX64World` (`src/world/world_context_x64_image.h`: camera pose and transform, view stack, map name, sky direction, direct and ambient colours) and the Tideglass reader (`src/world/tideglass_x64_client.h`: liquid, transports) | Camera, view, map and sky attached (G1); Tideglass not |
-| L8 | **The world cache** from the client archives, built by the `renderer/` client-data pipeline: static terrain, WMO and doodad geometry, static casters, the light catalogue and regional fog tables. It does not depend on the backend. | Not loaded by the layer |
-| L9 | **Existing Vulkan shaders and translators.** `scripts/integrations/wowdecomp/build_vulkan_effects.py` already translates the proxy's compiled ps_3_0 effects to GLSL with a `Regs { vec4 c[256]; }` block; its effect lists cover all AO methods, the actor AO correction, world normals, HDR and bloom. `scripts/integrations/wowdecomp/shaders/` holds the source-linked build's GLSL for fog, shadows, lights, probes, materials, weather, Tideglass and HDR. | Available, not wired to the layer |
+| L7 | **Memory reads** shared with the x64 D3D9 proxy, found by code scan rather than fixed addresses: `NorthlightX64World` (`src/world/world_context_x64_image.h`: camera pose and transform, view stack, map name, sky direction, direct and ambient colours) and the Tideglass reader (`src/world/tideglass_x64_client.h`: liquid, transports) | Camera, view, map and sky attached. Underwater immersion uses the camera liquid state and an optional terrain and WMO liquid archive. |
+| L8 | **The world cache** from the client archives supplies static terrain, WMO and doodad geometry, static casters, the light catalogue and regional fog tables. | Terrain heights and regional fog density are loaded by a worker. |
+| L9 | **Existing Vulkan shaders and translators.** The source-linked build compiles a shared `Regs { vec4 c[256]; }` shader set. | The layer uses the shared AO kernels, fog sources and screen-weather logic. Shadow, probe, material, water and HDR programs still need their runtime inputs. |
 | L10 | **Rewriting constant rows at submit.** The rows are host-written and mapped, so the layer could change values (fog, ambient) before the GPU reads them. | Not built; risky (see Risks) |
 
 ## Shared groundwork
@@ -80,7 +79,7 @@ one or more of them.
 
 ### G1. Camera and world state
 
-**Done**, 30 November 2026. See "World state" in [the layer guide](x64-vulkan-layer.md).
+**Done**, 30 November 2026. See "World state" in [the layer guide](../x64-vulkan-layer.md).
 The layer reads the camera, view, map, sun direction, sky colours and day
 fraction once per world pass, through the same readers the proxy uses, split
 out so neither backend includes the other's code. The view comes from the
@@ -107,7 +106,7 @@ stays fixed to the ground while the camera turns.
 
 ### G2. Effect host
 
-**Done**, 30 November 2026. See "Effect host" in [the layer guide](x64-vulkan-layer.md).
+**Done**, 30 November 2026. See "Effect host" in [the layer guide](../x64-vulkan-layer.md).
 Contact AO, the depth inset and the world grid run through
 `src/vklayer/effect_host.inl`. Contact AO reads its constants from the `Regs`
 block and gives the same frame, byte for byte, as before; the GPU test still
@@ -154,8 +153,15 @@ pass compatibility.
 that must sit under transparent draws then replays those draws on top of its
 output, instead of masking them out.
 
-**Done when** the log shows, per frame, the index of the first secondary
-that contains transparent draws.
+**Water.** `NORTHLIGHT_VKLAYER_WATER_SNAPSHOT=1` enables the pre-liquid
+snapshot on supported legacy world passes. If the first liquid draw shares a
+secondary with earlier draws, the layer records that secondary's two halves
+inline around the snapshot. It restores the state established by the first
+half before drawing the second. Other secondaries keep their native execution.
+Both snapshot images belong to the primary command buffer. The original pass
+continues when a compatible LOAD pass or the required replay state is missing.
+This boundary can include transparent geometry. Spell fog still needs a
+separate solution for transparent draw order.
 
 ### G4. Settings, overlay and input
 
@@ -212,40 +218,42 @@ Columns:
 | Feature | Keys | Route | Uses |
 | --- | --- | --- | --- |
 | Contact AO | `ContactAO`, `AOStrength`, `AORadius` | **Done** | L1, L2 |
-| AO methods and quality | `AOMethod`, `AOQuality` | Port | L9, G2 |
-| Actor silhouette correction | (HBAO+ and GTAO at High) | Port after groundwork | L2, L9, G2 |
+| AO methods and quality | `aomethod`, `aoquality` | Contact plus HDAO, HBAO+, GTAO and ASSAO. Alternate kernels have High, Medium and Low variants. | L9, G2 |
+| Actor silhouette correction | `aoactor` (HBAO+ and GTAO at High) | Shared actor kernels and a depth-equal mask for direct and compatible indirect skinned models | L2, L9, G2 |
 | Colour bounce | (none) | Belongs to GI, below | |
 
 **AO methods.** `build_vulkan_effects.py` already emits HDAO, HBAO+, GTAO
 and ASSAO at three qualities. Compile them into the layer and pick one
 through the host.
 
-**Actor correction.** It needs a mask of skinned-actor pixels. Replay draws
-with a non-zero `boneBaseOffset` into a stencil-like R8 target, like the
-masks do. Then run `AOActorPrepare` and `HBAOActorOnly` or `GTAOActorOnly`
-from the translator.
+**Actor correction.** Replay depth-writing skinned models into an R8 mask.
+Depth equality ties the mask to the final surface and the native fragment
+shader retains material coverage. With compatible stock shader pairs the
+mask reads each instance's bone offset on the GPU, including in an indirect
+batch. The layer keeps the original indirect buffer, count and stride.
+Direct draws can also use a mapped set-3 record when a shader pair lacks the
+GPU inputs. The shared `AOActorPrepare` and `HBAOActorOnly` or `GTAOActorOnly`
+kernels then run before AO filtering.
 
 ### Sky, haze, celestial objects and colour
 
 | Feature | Keys | Route | Uses |
 | --- | --- | --- | --- |
-| Horizon haze | `HorizonHaze`, `HorizonHazeStart`, `HorizonHazeBand`, `HorizonHazeTerrain` | Port after groundwork | L1, L9, G1, G2, G3 |
+| Horizon haze | `haze`, `hazestart`, `hazeband`, `hazeterrain`, `hazeedge`, `hazesolar` | Masked pass with configurable shape, cached horizon height, solar lift and weather scaling | L1, L9, G1, G2; G3 needed for transparent-surface parity |
 | Sun and moon discs, glare, solar veil | `CelestialEffects`, `CelestialStyle` | Port after groundwork | L1, L9, G1 |
-| Aurora | `AuroraStrength` | Port after groundwork | L1, G1 |
-| Sky clouds | `SkyClouds`, `SkyCloudCoverage` | Port after groundwork | L1, G1 |
-| Night brightness | `NightBrightness` | Rewrite | L1, G1 |
-| Appearance palettes and per-zone profiles | `Appearance/Palette`, the celestial profile file | Rewrite | G1, L10 or L1 |
+| Aurora | `aurora` | Shared emission transfer on verified stock sky draws. Icecrown can load the original local BC3 mask when the stock decoder rejects it. | L4, G1 |
+| Sky clouds | `skyclouds`, `skycloudcoverage`, `celestialstyle` | Shared moving cloud artwork on clear sky. Cloud shadows require an outdoor directional-light pass. | L1, G1, G2 |
+| Night brightness | `nightbrightness` | Shared ambient policy with native orbit, depth-derived normals and conservative water/effect masks | L1, G1, G6 |
+| Appearance palettes and per-zone profiles | `NORTHLIGHT_VKLAYER_REGIONAL_APPEARANCE=1`, `Appearance/Palette` in `celestial-profiles.ini` | Opt-in Native SDR grade on verified outdoor world passes. The GPU fixture covers map defaults, cached ADT profiles, game time weights, and alpha. Stock gameplay comparison remains open. | G1, G2, L8 |
 | Godrays | `Godrays` | Port after groundwork | G1, the directional shadows below |
-| Bloom | `ContactBloom` | Port | L9, G2 |
+| Contact bloom | `bloom` | SDR pass implemented on the completed world colour before stock bloom and UI | L1, L9, G2 |
 
-**Haze.** `HORIZON_HAZE` in `build_vulkan_effects.py` is already GLSL. It
-needs:
-- the view basis (rows c3..c5), which comes from G1;
-- the native fog colour and range, which the layer reads live;
-- the sun lobe.
-
-Before G3, haze over particles needs the effect mask: the composite must
-skip effect coverage, as AO does.
+The layer and source-linked client compile the shared
+`scripts/integrations/wowdecomp/shaders/HorizonHaze.frag`. The layer supplies
+the live view basis in c3..c5 and native fog colour and range. Its shader
+variant skips water and effect coverage. The solar lobe uses the shared native
+disc visibility policy and default warm hue. G3 would allow fogging transparent surfaces while
+preserving their original blend order.
 
 **Celestial objects.** Sun and moon positions come from the sky direction
 (G1), or from the Forever tables in `src/generated/forever_celestial_tables.h`
@@ -256,30 +264,55 @@ patch, and `celestial_disc_effects.hlsl` in `shaders/`.
 **Sky draws.** Sky draws are not a draw class yet. Add one: the sky dome
 carries a flat fog ramp, which is how fog reading tells it apart.
 
-**Night brightness and palettes.** In the source-linked build these change
-the engine's light and fog colours before Gx uses them. The layer cannot
-change those colours at their source. There are two ways to rewrite them:
-1. **Change the colours in the rows (L10).** Before each submit, rewrite the
-   ambient, diffuse and fog-colour rows of the draws in the world pass with
-   the profile's colours. This is exact for model draws, whose row mapping
-   is known. Terrain and WMO rows must be mapped first: terrain records are
-   indirect, and the static draws' vertex base is unknown.
-2. **Grade the image.** A fullscreen grade after the world pass maps the
-   native sky colours to the profile's (L1, G1). It works everywhere but is
-   less exact in mixed light.
+**Regional appearance.** The opt-in loads `celestial-profiles.ini` beside
+the game executable and applies the selected preset from `appearance-presets`.
+It starts with the current map default and samples the cached ADT profiles
+when they cover the camera. The shared `NorthlightGradeLut::Worker` bakes the
+current profile's 32³ RGBA16 tables. Native's `RegionalAppearance.frag` applies
+the day, dusk and night stops to a copy of the completed SDR world colour
+before the stock UI stage. The apply pass preserves source alpha.
 
-Start with option 2, and move to option 1 per draw class once its rows are
-known.
+A current one-time primary owns the staging buffer and textures. Unsupported
+attachments, unverified frame ownership, missing profiles and unavailable
+current tables preserve the stock result. Interior/subzone discovery, the
+in-world name mask and HDR grading remain open.
 
 ### Fog and atmosphere
 
 | Feature | Keys | Route | Uses |
 | --- | --- | --- | --- |
-| World fog (atmosphere volume) | `WorldFog`, `FogClouds`, `FogCloudDensity` | Port after groundwork | L8, L9, G1, G2, G3 |
-| Regional fog | (regional tables) | Port after groundwork | L8, G1 |
-| Rain fog | `RainFog` | Port after groundwork | the weather state (G1) |
+| World fog (atmosphere volume) | `worldfog`, `fogterrain`, `fognoise` | Imported SDR volume, terrain field, animated 3D noise and depth-aware composite implemented for covered outdoor regions | L8, L9, G1, G2. G3 for transparent-surface parity |
+| Regional fog | `regionalfog` | Cached unshadowed density and depth-aware SDR composite. The imported profile takes priority. | L8, G1, G2 |
+| Rain fog | `rainfog` | Validated rain and snow draws drive a smoothed weather factor for haze and regional air extinction | L1, G1, G2 |
+| Moving ground fog banks | `fogclouds`, `fogclouddensity` | Shared terrain-relative noise and wind. Uses unshadowed lighting when the imported profile is inactive. | L8, L9, G1, G2 |
 | Lamp fog | (follows local lights) | Port after groundwork | local lights |
-| Spell fog | `SpellFog`, `SpellLayer`, `SpellLayerClasses` | Rewrite | G3, L4 |
+| Spell fog | `NORTHLIGHT_VKLAYER_SPELL_FOG=1` | Opt-in for the verified stock additive class in covered imported atmosphere profiles. The matched stock Ratchet runs confirmed exact additive draw leases and publication of the current Native curve before execution. The offscreen fixture verified the resulting pixels and the original fallback. | L4, L5 |
+
+The additive path uses the inspected stock `CDiffuse_T1:0/1/5/7/9` and
+`Combiners_Mod:0/4` SPIR-V identities, read-only `LessOrEqual` depth and
+`SrcAlpha + One` blending. It compiles the Native SpellFog shader equations
+and preserves the combiner's alpha test. The layer retains all four stock
+material sets and appends a storage-buffer descriptor. Each eligible one-time
+secondary starts with its own zero-filled curve. The owning primary copies
+the Native curve before executing the original mixed world batch. Missing
+inputs leave the zero-filled curve intact and preserve the original shader
+output. Secondaries with simultaneous-use permission keep the original
+pipeline. The GPU fixture uses the installed stock fragment and verifies
+the additive RGB change, earlier opaque depth, later opaque colour, alpha,
+and byte-identical fallback on a reused recording.
+
+`NORTHLIGHT_VKLAYER_SPELL_FOG_CURVE=1` records Native's 64-sample logarithmic
+curve after the world pass, with the current atmosphere's shadow inputs.
+Mode `3` records it before the first matching world secondary batch. It
+requires the same verified open stock frame for the primary and its
+secondaries, current opaque register evidence, and a compatible LOAD pass.
+This curve samples the center ray without reading the opaque depth image.
+It requires the configured terrain and noise and skips profiles that may
+use the later static sun maps. The fixture verifies that a later opaque
+draw in the same secondary still covers an early sample of the curve and
+that the diagnostic producer alone leaves the world image byte-identical.
+Other `SpellLayerClasses`, non-imported profiles, and profiles that depend on
+the later static sun maps remain open.
 
 **Shaders.** The atmosphere shaders exist as Vulkan GLSL:
 `AtmosphereVolume.frag`, `AtmosphereFroxelHistory.comp`,
@@ -287,6 +320,16 @@ known.
 `AtmosphereShadows.glsl`. So do `RegionalFog*` and `LocalFog*`. The data
 comes from the world cache (L8). Shadowed shafts need the directional
 shadow maps; until those exist, run the volume unshadowed.
+
+The layer compiles the imported-profile ray march and composite from the
+source-linked shader sources. It samples the local atmosphere table by map,
+camera, day fraction and native weather. It samples the same regional height
+field as the source-linked renderer when the local cache covers the camera.
+The client's light reference height supplies the fallback when the field is
+unavailable. The imported profile supplies the two world-space scales and
+wind velocities for the shared, repeating 3D noise volume. The volume uses
+direct and ambient scattering. The froxel history remains part of the full
+implementation.
 
 **Native fog.** The client applies its own fog inside every shader. The
 proxy replaces it. In the layer there are two choices:
@@ -368,9 +411,14 @@ in screen space. The proxy does it the same way: `local_light_effects.hlsl`
 lights the baseline scene with reconstructed normals. `PointLighting.frag`
 and `PointTransmission.frag` are the Vulkan versions.
 
-**Point shadows.** For static casters, render cube faces from the world
-cache (`PointShadow.vert`, `PointShadowFaces.glsl`, `NativePointShadow.glsl`).
-Add replayed characters (G5) only within `PointShadowDistance`.
+**Point shadows.** The GPU fixture renders the pinned static cache into six
+128-pixel tiles using the Native face transforms and reverse-depth sampler.
+It binds one atlas bank to an authored light from the same ordered selection
+as the receiver. The stock opt-in prepares a separate caster snapshot
+cropped to that lamp's range. It requires all intersecting tiles and bounds
+the snapshot to 16,384 triangles and 8 MiB. The immutable snapshot survives
+across recordings while each primary owns its completed six-face atlas.
+Stock client validation and replayed characters (G5) remain open.
 
 **Equipment and spell lights.** The source-linked build reads particle
 emitters inside the engine (`VulkanParticleLights.cpp`); the layer cannot.
@@ -445,8 +493,9 @@ pipeline variants. Treat it as the last and optional part.
 
 | Feature | Keys | Route | Uses |
 | --- | --- | --- | --- |
-| Rain, snow and sand on the lens | `RainLens`, `SnowLens`, `SandLens`, their `Strength` and `Size` keys, `RainDropSize`, `SnowFlakeSize`, `RainRivulets` | Port after groundwork | L1, L9, G1, G2 |
-| Frost | `SnowFrost`, `SnowFrostStrength` | Port after groundwork | L1, G1 |
+| Rain on the lens | `rainlens`, `rainlensstrength`, `rainlenssize`, `rainrivulets` | Shared droplet simulation and optics, driven by rain draws in the world pass | L1, L9, G1, G2 |
+| Snow and sand on the lens | `snowlens`, `sandlens`, `snowlensstrength`, `sandlensstrength` | Shared simulation, snow refraction and sand coating, with camera shelter from cached geometry | L1, L8, L9, G1, G2 |
+| Frost | `snowfrost`, `snowfroststrength` | Shared buildup and frost art. Visible catalogue fires melt snow and frost. | L1, L8, G1 |
 | Wind and camera motion | `WeatherWindDirection`, `WeatherWindStrength`, `WeatherCameraMotion` | Port after groundwork | G1 |
 | Rain mask | (internal) | Port | L2 |
 
@@ -463,28 +512,44 @@ does.
 
 | Feature | Settings | Route | Uses |
 | --- | --- | --- | --- |
-| Water surface shading | the water settings file | Rewrite | L2, L4, L7, G1, G3 |
-| Reflections and transports | the same | Rewrite | G5, L7, L8 |
-| Seabed, wakes, rain rings, underwater | the same | Port after groundwork | L1, L7, L9 |
+| Water surface shading | `tideglasssurface`, `water.ini` | Deferred shared composite for verified ordinary water with pre-liquid color and depth and an exact-depth native coverage pass | L2, L4, L7, G1, G3 |
+| Reflections | `tideglassreflections`, `staticmirror`, `tideglassactormirror`, `water.ini` | Screen-space scenery, static world-cache traversal, and opt-in direct skinned M2 replay on a verified flat water plane | G5, L7, L8 |
+| Underwater water and slime | `tideglassunderwater` | Shared optics with the verified camera-liquid plane or the local liquid archive | L1, L7, L9 |
+| Magma surface | `tideglassmagma`, `tideglassmagmashade` | Verified opaque magma shader pair and shared quarter-resolution halo. The shaded mode uses Native Tideglass patterns with mipmaps and measured screen shorelines. World shore data, temporal stirring, and scene glow remain pending. | L2, L4, G3 |
+| Rain rings | `RainRingStrength` in `water.ini` | Shared analytic rain rings driven by validated weather draws | L1, L7, L9 |
+| Seabed and wakes | `water.ini` | Port after groundwork | L1, L7, L9 |
 
 **What exists.** The Vulkan shaders are in the source-linked patch
 (`Tideglass*.vert`/`.frag`), and `build_vulkan_effects.py` translates the
 liquid effects (`LiquidEmitter`). The layer already finds every liquid
 pipeline (class `liquid`) and makes a variant of it for the water mask.
 
-**Surface.** Give the liquid variants the Tideglass pixel shaders (L4).
-Their inputs are:
+**Surface.** Replay verified liquid pipelines with their native shader and an
+exact-depth coverage target. The deferred Tideglass passes use:
 - a copy of the opaque scene for refraction, which needs G3, or at least a
   split at the first liquid draw;
 - the depth;
-- liquid type, depth and transports from the Tideglass reader (L7).
+- ordinary water inferred from the verified stock shader pair, and camera
+  immersion from the Tideglass reader (L7).
+
+`capture.request` reports `NORTHLIGHT_WATER_CAPTURE_PLAN` for a recognized
+legacy world pass. A ready plan gives the number of whole secondary command
+buffers to execute before the first liquid draw. `mixed-secondary` identifies
+a liquid draw preceded by other drawing in the same secondary. The `resume`
+field gives a matching stock LOAD/LOAD pass when one is available. The scene
+prefix can already include blended world draws, as observed in Ratchet.
+
+With snapshots enabled, `WATERSCENE captured` confirms that the layer
+captured both attachments and resumed native drawing. The split path checks
+the command history, render pass compatibility and stencil state before using
+the snapshot.
 
 **Reflections, in stages:**
-1. Screen-space reflections from the scene copy: no new geometry.
-2. A mirror pass: static scenery from the world cache (L8), plus replayed
-   models with a mirrored view-projection (G5).
+1. Screen-space reflections from the scene copy.
+2. Static geometry traversal from the local world cache (L8).
+3. Supported direct skinned M2 draws replay into reflected color and depth. The layer admits pixels that match the archive plane and accepts the actor only where its depth is nearer than the screen and cached scenery hits. Indirect and transported reflection casters remain pending.
 
-**Seabed, wakes, rain rings and underwater** are screen or projected passes
+**Seabed and wakes** are screen or projected passes
 that port once the surface works.
 
 ### HDR output
@@ -493,23 +558,34 @@ that port once the surface works.
 | --- | --- | --- | --- |
 | HDR10 or scRGB output | `ExperimentalHDR`, `HDRPaperWhite`, `HDRUIWhite`, `HDRMaxNits`, `HDRContrast`, `HDRExposure` and the other `HDR*` keys | Rewrite | L6, L9, G2 |
 
-The HDR shaders exist (the `HDR` list in the translator;
-`HdrInterfaceComposite.frag`, `HdrLegacyOpaque.frag` and
-`HdrLegacyTranslucency.frag` in the patch). The presentation must be
-rewritten:
+The offscreen Vulkan GPU fixture takes the stock `B8G8R8A8_UNORM` world
+attachment and a separate BGRA interface capture with transmission in alpha.
+It runs the Native `HdrDecodeWorld`, `HdrWorldLinearOnly`, and
+`HdrInterfaceComposite` shader code. An actual Vulkan geometry draw adds
+linear emission to the FP16 world before grading. The readback checks
+unclipped headroom, independent scene and UI white, and 50% interface
+coverage. Linear scRGB uses 80 nits per 1.0. This verifies the transform and
+the tested blend mode offscreen. Stock client HDR presentation remains open.
 
-**Swapchain.** Intercept `vkCreateSwapchainKHR`:
-- request a 10-bit or FP16 format with the HDR10 or scRGB colour space;
-- keep an 8-bit image of the client's own format for the client to render
-  into.
-
-**Separating the interface.** The UI pass uses dynamic rendering on the
-same target. Redirect its colour attachment to a transparent RGBA16F image
-of the layer's (`vkCmdBeginRendering` is intercepted). UI pipelines need
-variants for that format, because their rendering-info formats must match.
-
-**Composite.** At present, combine the decoded world and the interface image
-into the HDR swapchain image at the paper-white and UI-white levels.
+1. Capture the stock world before interface rendering and preserve any
+   world/UI render-pass restarts and intervening copies. Route HDR-capable
+   world draws to FP16 before their highlights clamp to 8 bits. Keep stock
+   intermediate copies in their expected format and select compatible
+   pipeline variants where attachment formats change.
+2. Locate the stock interface rendering scope and its blend variants. Keep
+   the original encoded world input and a separate encoded after-interface
+   capture. Preserve transmission per draw, including stock source-over,
+   additive, and destination-dependent blend modes, and verify that no
+   intervening draw or clear reuses its alpha channel.
+3. Use a reported surface-format/color-space pair. For scRGB the candidate
+   is `R16G16B16A16_SFLOAT` with `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT`.
+   HDR10 requires its own PQ/BT.2020 output and supported WSI pair. Composite
+   with the required acquire, render, and present synchronization. Retire
+   per-image resources after GPU completion and recreate them on resize or
+   surface change.
+4. On an HDR display, verify the live world and interface boundaries and
+   inspect a presented frame with measured scene headroom and independent
+   UI white. Verify SDR output on unsupported surfaces.
 
 ### Overlay, diagnostics and the proxy's plumbing
 
@@ -558,10 +634,9 @@ in-game A/B pair through `shot.request`, as contact AO did.
 7. **Water.** Tideglass surface variants, screen-space reflections, the
    mirror pass, the seabed and wakes.
 8. **HDR.** Swapchain interception and UI separation.
-9. **Retire the source-linked build.** Once every feature the layer can
-   carry is ported and checked against it, remove the wowdecomp patch, its
-   build and install scripts, and its tests, and move any helpers only it
-   still uses into the layer or `src/core`.
+9. **Maintain both Vulkan backends.** Check new shared rendering changes
+   through the source-linked executable and the standalone layer. Keep
+   engine hooks and stock-client capture code in their respective adapters.
 
 Phases 2 to 4 need nothing from the client beyond what the layer reads
 today plus G1. Phases 6 and 7 depend on shader substitution, the largest new

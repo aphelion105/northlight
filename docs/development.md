@@ -289,9 +289,9 @@ This variant uses direct submission with native HDR. Its device smoke test is
 
 `src/vklayer/` is a Vulkan layer that injects Northlight into an unmodified
 `WowClient64.exe -vulkan`. The Vulkan loader loads it for one process through
-environment variables, so nothing in the client folder changes. It is an
-experiment: it captures frames, injects passes after the world render pass, and
-runs a port of contact AO. Build and start it with:
+environment variables or the packaged `version.dll` stub. It captures the
+world target and runs masked Contact AO and Horizon Haze after the world pass.
+Build and start the development layer with the following commands.
 
 ```powershell
 python scripts/build_vulkan_layer.py

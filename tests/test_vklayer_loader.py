@@ -64,6 +64,8 @@ shutil.copy2(stub, pkg / 'version.dll')
 for name in package.LAYER_FILES:
     (pkg / 'northlight' / name).write_text(name, encoding='ascii')
 (pkg / 'northlight' / 'ao.ini').write_text('strength = 100\n', encoding='ascii')
+notice = package.MINIZ_NOTICE
+shutil.copy2(fp.REPO / 'licenses' / 'miniz.txt', pkg / 'northlight' / notice)
 client = folder / 'client'
 client.mkdir()
 (client / 'WowClient64.exe').write_bytes(b'')
@@ -98,6 +100,10 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
             pass
     assert archive.read_bytes() == old_zip
     assert (published / 'northlight' / package.LAYER_FILES[0]).read_bytes() == old_dll
+    (published / 'northlight' / notice).unlink()
+    with zipfile.ZipFile(archive, 'w') as legacy:
+        for path in package.LEGACY_PACKAGE_FILES:
+            legacy.write(published / path, path.as_posix())
     package.build(published)
     with zipfile.ZipFile(archive) as built:
         assert set(built.namelist()) == {p.as_posix() for p in package.PACKAGE_FILES}
@@ -116,12 +122,14 @@ except SystemExit as e:
 package.install(pkg, client)
 assert package.is_stub(client / 'version.dll')
 assert all((client / 'northlight' / name).is_file() for name in package.LAYER_FILES)
+assert (client / 'northlight' / notice).read_bytes() == (pkg / 'northlight' / notice).read_bytes()
 (client / 'northlight' / 'ao.ini').write_text('strength = 50\n', encoding='ascii')
 package.install(pkg, client)   # an update keeps the player's settings
 assert (client / 'northlight' / 'ao.ini').read_text(encoding='ascii') == 'strength = 50\n'
 package.uninstall(client)
 assert not (client / 'version.dll').exists()
 assert not any((client / 'northlight' / name).exists() for name in package.LAYER_FILES)
+assert not (client / 'northlight' / notice).exists()
 assert (client / 'northlight' / 'ao.ini').exists()
 
 shutil.copy2(foreign, client / 'version.dll')

@@ -53,7 +53,8 @@ size during the sample and reports the observed values.
 | `stock-x86`, `stock-x64` | Stock system D3D9. No `--runtime` needed. |
 | `stock-d3d11` | Runs the x64 client with its Direct3D 11 backend. |
 | `x64-d3d11` | Loads the Northlight add-on from the staged ReShade runtime. See [the D3D11 guide](../x64-d3d11.md) for rain, reflection and capture fixtures. |
-| `stock-vulkan` | The stock `WowClient64.exe` runs its Vulkan backend in SDR. It uses the original `Wow.exe` companion and reads the matching manifest from `--vulkan-shaders` or the client's `VulkanShaders` directory. |
+| `stock-vulkan` | The stock `WowClient64.exe` runs its Vulkan backend in SDR. The runner stages its supplied companion files and selects the matching `--vulkan-shaders` or the client's `VulkanShaders` directory. The loader disables Northlight for this control. |
+| `x64-vklayer` | The same stock EXE and shader set run with the unpacked Vulkan player package supplied by `--runtime`. Its `version.dll` loads the layer from `northlight/`. The report records Contact AO, Horizon Haze, Contact Bloom, World Fog and the rain lens separately. The runner stages the optional `forever-atmosphere.bin` and installed regional tiles. The report records the terrain field and the authored noise when the layer uses them. |
 | `x86-dxvk`, `x64-dxvk` | `--runtime` points to an unpacked proxy payload containing `d3d9.dll` and matching `northlight-assets.bin`. `--backend` points to the matching DXVK D3D9 DLL. The runner requires SDR effects and CommandStream with frame skipping off. |
 | `native-d3d9ex` | `--runtime` points to the source-linked `WowClientNorthlight64.exe` and matching assets. The private desktop uses the D3D9Ex factory. The receipt records whether the effects device wrapped the backend or fell back to passthrough. |
 | `native-d3d9ex-hdr` | Same source-linked runtime with Windows HDR enabled on the GPU display. The private desktop uses the D3D9On12Ex factory. The log must confirm scRGB presentation through D3D9On12 GPU transfer. |
@@ -64,6 +65,10 @@ Keep the runtime profiles and optional Tideglass files beside their DLLs.
 The runner loads them from `--runtime` when supplied. See the
 [build instructions](development.md) for production x86 and experimental
 x64 D3D9 builds. Provide the source-linked runtime for the native cases.
+The stock Vulkan layer fixture can use `--private-adapter-probe PATH` on the inactive desktop. The runner stages the supplied x64 DXVK `d3d9.dll` inside the fixture only. It supports the client's legacy adapter query at startup. The run must still report the native Vulkan window, a successful Vulkan Present and a layer world snapshot. The receipt includes the temporary probe hash.
+
+For a reproducible translucent test, `--spell-visual-kit ID` plays an installed `SpellVisualKit` on fixture actors during the timed route. The runner records whether the local server sent it. The stock `--stock-spell-fog 0` and `--stock-spell-fog 1` controls use the same scene and record additive draw admission and medium publication separately.
+
 On the private Ex path, the renderer allocates formerly managed buffers in
 the default pool and uses lockable default-pool textures. Compare performance
 with another run in the same desktop and factory mode.
@@ -75,6 +80,7 @@ $env:NORTHLIGHT_CLIENT = 'D:\Games\WoW-335a'
 $out = '.local/out/gameplay-run-01'
 python scripts/benchmark_gameplay.py --case stock-x86 --desktop interactive --output "$out/stock-x86"
 python scripts/benchmark_gameplay.py --case stock-vulkan --scene crowd512 --desktop interactive --output "$out/stock-vulkan"
+python scripts/benchmark_gameplay.py --case x64-vklayer --scene harbour --runtime <vklayer-package> --desktop interactive --output "$out/x64-vklayer"
 python scripts/benchmark_gameplay.py --case x64-dxvk --runtime <x64-payload> --backend <DXVK-x64-d3d9.dll> --desktop interactive --output "$out/x64-dxvk"
 python scripts/benchmark_gameplay.py --case native-vulkan --runtime <native-x64-runtime> --vulkan-shaders <vulkan-shaders> --desktop interactive --output "$out/native-vulkan"
 ```
@@ -109,6 +115,54 @@ configured in the quality profile. Both values require a wrapped D3D9 device
 and confirmation in `northlight-renderer.log` before the run can pass. Omit
 the flag to use the supplied quality profile's effects setting.
 
+For a matched `x64-vklayer` comparison, `--effects 0` disables Contact AO, Contact Bloom, World Fog,
+Horizon Haze, regional fog, moving ground fog banks, NightBrightness and lens weather. The runner requires the layer’s disabled message and
+checks the log for unexpected effect passes. With `--effects 1`, it sets AO to
+100 percent and haze to 50 percent, enables the rain lens, and requires a recorded
+AO pass. The report records when the scene supplied the inputs for haze or rain. Both overrides apply
+to the staged copy of `northlight/ao.ini`.
+
+Use `--horizon-haze 0` and `--horizon-haze 100` in separate runs to isolate
+Horizon Haze on either `native-vulkan` or `x64-vklayer`. Keep the scene,
+world minute, resolution and runtime fixed within each pair. The runner
+records the reported pass state in `backend.horizon_haze`. Native Vulkan
+uses the scene fixture's in-game status and omits the imported atmosphere
+file in both runs so the standalone haze pass is eligible. The layer checks
+its effective settings, pass marker and completed world snapshot. It stages
+an explicit `northlight-quality.ini` from the layer runtime if present and
+applies the haze override there. Layer runtimes with only `northlight/ao.ini`
+receive the override in that file. Use `--capture-frame` to save a game
+screenshot on either backend.
+
+Run the offline verifier with the four result files in off, on order per
+backend. It checks the requested strengths, reported effect states, runtime
+hashes and captured images. Its result covers Horizon Haze activation.
+
+```powershell
+python scripts/compare_vulkan_haze.py "$nativeOff" "$nativeOn" "$layerOff" "$layerOn"
+```
+
+Use `--weather snow` or `--weather sand` to run a heavy precipitation fixture.
+The stock Vulkan report records the selected AO method and quality, actor correction,
+Horizon Haze's regional and solar contributions, rain fog, ground fog banks,
+Regional Fog, NightBrightness and the lens effects.
+
+On `x64-vklayer`, `--water-snapshot` also requires a completed pre-liquid color
+and depth capture. The report lists each observed split type.
+`--require-water-surface` requires a recorded Tideglass surface composite.
+`--require-water-reflections` on this backend captures its diagnostic hit view
+and requires visible scenery hit pixels. The ordinary screenshot uses the
+normal reflected color when this option is omitted.
+`--require-static-mirror` selects the offscreen-only hit count and requires
+the loaded world-cache geometry and at least one reflected scenery pixel.
+Run `--scene aurora --world-minute 1260 --require-aurora` on `x64-vklayer` to
+require a proven draw and exact texture identities in the stationary Icecrown
+scene. Stage the local `northlight/aurora-mask.blp` in the runtime when the
+stock client rejects that authored mask.
+For `underwater`, check the `backend.tideglass_underwater` entries for the
+active medium, immersion depth and data source. The runner stages and hashes
+the optional `northlight-liquids-d3d11.bin` when the runtime or client supplies it.
+
 Add `--render-profile` to a Northlight run to collect per-pass timings for every
 selected scene. The runner enables `Diagnostics` and `RenderProfile` in the
 private quality file and disables the extra `DiagReplayProbe` replay. A profiled
@@ -133,6 +187,8 @@ samples, client size, and backend evidence before marking the run `PASS`.
 - `<case>/<scene>/result.json` gives the roster hash, runtime and graphics hashes, observed backend, focus mode, camera route and FPS results. Ratchet and Valgarde report each sweep separately.
 - `client-runtime.log` records the verified client executable bitness, observed D3D9, D3D9Ex or Vulkan path, DXVK version, D3D9On12 status, output mode, and Northlight effects. The same data appears under `runtime` in the JSON reports.
 - `frame-times.csv` contains the raw add-on update intervals in milliseconds. The client can call the add-on less often than it renders.
+- For SDR Vulkan, `game-screenshot.png` shows the game’s own screenshot with the HUD. The staged add-on requests it after timing, and the runner uses Pillow to convert the completed, full-resolution TGA to PNG. The `x64-vklayer` case captures it by default. Pass `--capture-frame` to capture it on `stock-vulkan` or `native-vulkan`.
+- The `x64-vklayer` case also requires `world.bmp`, the layer’s world target before bloom and UI. It verifies the completed readback against `northlight-vklayer.log` even with `--no-capture-frame`, which skips the game screenshot. The JSON records each image’s dimensions, hash and central terrain luminance. Those measurements establish that the terrain band contains visible detail. Inspect the images for correct geometry, materials, and HUD placement.
 - `vulkan_effect_profile` contains the number of sampled frames and the mean and maximum CPU submission and GPU time for each profiled Northlight pass. Its totals cover these effect scopes.
 - `present-frame-times.csv` and `present_timing` measure complete CPU Present intervals inside the same ten-second span when D3D9 diagnostics report QPC anchors. This evidence is required once the runner observes an anchor, with or without `--render-profile`. Use these results to assess renderer FPS.
 - `avg_fps` is the frame or callback count divided by elapsed seconds. `low_0_1_fps` is 1000 divided by the mean duration of the slowest `ceil(frames / 1000)` intervals. `worst_ms` records the longest measured interval.

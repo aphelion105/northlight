@@ -1,0 +1,173 @@
+bool actorShadowResources(Device* dev){
+    auto& state=dev->actorSun;
+    if(state.constants&&state.pool&&(!state.shadows||state.pass)&&(!state.mirror||state.mirrorPass))return true;
+    if(!state.constants){
+        const VkDescriptorSetLayoutBinding binding{0,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr};
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount=1;info.pBindings=&binding;
+        if(dev->CreateDescriptorSetLayout(dev->handle,&info,nullptr,&state.constants)!=VK_SUCCESS)return false;
+    }
+    if(!state.pool){
+        constexpr unsigned SetCount=128;
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,SetCount};
+        VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pool.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        pool.maxSets=SetCount;pool.poolSizeCount=1;pool.pPoolSizes=&size;
+        if(dev->CreateDescriptorPool(dev->handle,&pool,nullptr,&state.pool)!=VK_SUCCESS)return false;
+    }
+    const auto createPass=[&](VkRenderPass& handle,bool colour){
+        const VkAttachmentDescription attachments[]{
+            {0,VK_FORMAT_D32_SFLOAT,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_CLEAR,VK_ATTACHMENT_STORE_OP_STORE,
+             VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
+             VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+            {0,VK_FORMAT_B8G8R8A8_UNORM,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_CLEAR,VK_ATTACHMENT_STORE_OP_STORE,
+             VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
+             VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+        const VkAttachmentReference depth{0,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        const VkAttachmentReference rgb{1,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;subpass.pDepthStencilAttachment=&depth;
+        if(colour){subpass.colorAttachmentCount=1;subpass.pColorAttachments=&rgb;}
+        constexpr auto writes=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|
+                              VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        constexpr auto access=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        const VkSubpassDependency deps[]{
+            {VK_SUBPASS_EXTERNAL,0,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|writes,writes,0,access,0},
+            {0,VK_SUBPASS_EXTERNAL,writes,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,access,VK_ACCESS_SHADER_READ_BIT,0}};
+        VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        info.attachmentCount=colour?2:1;info.pAttachments=attachments;info.subpassCount=1;info.pSubpasses=&subpass;
+        info.dependencyCount=uint32_t(std::size(deps));info.pDependencies=deps;
+        return dev->CreateRenderPass(dev->handle,&info,nullptr,&handle)==VK_SUCCESS;
+    };
+    if(state.shadows&&!state.pass&&!createPass(state.pass,false))return false;
+    return !state.mirror||state.mirrorPass||createPass(state.mirrorPass,true);
+}
+
+void actorShadowLayout(Device* dev,VkPipelineLayout original,const VkPipelineLayoutCreateInfo& info){
+    if(!dev->actorSun.enabled||info.setLayoutCount!=4||info.pNext||info.flags)return;
+    std::lock_guard<std::mutex> guard(objectLock);
+    if(!actorShadowResources(dev))return;
+    const VkDescriptorSetLayout sets[]{info.pSetLayouts[0],info.pSetLayouts[1],info.pSetLayouts[2],
+                                        info.pSetLayouts[3],dev->actorSun.constants};
+    auto extended=info;
+    extended.setLayoutCount=uint32_t(std::size(sets));extended.pSetLayouts=sets;
+    VkPipelineLayout layout=VK_NULL_HANDLE;
+    if(dev->CreatePipelineLayout(dev->handle,&extended,nullptr,&layout)==VK_SUCCESS)
+        dev->actorSun.layouts.emplace(original,layout);
+}
+
+void actorShadowVertex(Device* dev,VkShaderModule original,const nlvk::actor_spirv::Module& code){
+    if(!dev->actorSun.enabled)return;
+    const auto make=[&](auto& store,const std::vector<uint32_t>& words){
+        if(words.empty())return false;
+        VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        info.codeSize=words.size()*sizeof(uint32_t);info.pCode=words.data();
+        VkShaderModule shader=VK_NULL_HANDLE;
+        if(dev->CreateShaderModule(dev->handle,&info,nullptr,&shader)!=VK_SUCCESS)return false;
+        std::lock_guard<std::mutex> guard(objectLock);
+        store.emplace(original,shader);
+        return true;
+    };
+    if(make(dev->actorSun.vertex,nlvk::actor_shadow_spirv::vertex(code))&&dev->actorSun.shadows){
+        bool guardsProjection=false;
+        const auto guarded=nlvk::actor_shadow_spirv::vertex(code,&guardsProjection);
+        if(guardsProjection)make(dev->actorSun.guardedVertex,guarded);
+    }
+}
+
+void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info){
+    if(!dev->actorSun.enabled||info.pNext||info.stageCount!=2||!info.renderPass||info.subpass||
+       (info.flags&VK_PIPELINE_CREATE_LIBRARY_BIT_KHR)||!info.pRasterizationState||!info.pViewportState||
+       !info.pMultisampleState||info.pMultisampleState->rasterizationSamples!=VK_SAMPLE_COUNT_1_BIT||
+       !info.pDepthStencilState||!info.pDepthStencilState->depthTestEnable||!info.pDepthStencilState->depthWriteEnable||
+       info.pDepthStencilState->stencilTestEnable||info.pDepthStencilState->depthBoundsTestEnable||
+       !info.pColorBlendState||info.pColorBlendState->attachmentCount!=1||!info.pColorBlendState->pAttachments||
+       info.pColorBlendState->pAttachments[0].blendEnable||
+       !info.pDynamicState||info.pDynamicState->dynamicStateCount<2||info.pViewportState->viewportCount!=1||
+       info.pViewportState->scissorCount!=1)return;
+    const auto compare=info.pDepthStencilState->depthCompareOp;
+    if(compare!=VK_COMPARE_OP_LESS&&compare!=VK_COMPARE_OP_LESS_OR_EQUAL)return;
+    const auto* dynamic=info.pDynamicState->pDynamicStates;
+    const auto* end=dynamic+info.pDynamicState->dynamicStateCount;
+    if(std::find(dynamic,end,VK_DYNAMIC_STATE_VIEWPORT)==end||std::find(dynamic,end,VK_DYNAMIC_STATE_SCISSOR)==end||
+       !std::all_of(dynamic,end,replayableDynamic))return;
+
+    std::lock_guard<std::mutex> guard(objectLock);
+    auto& state=dev->actorSun;
+    const auto layout=state.layouts.find(info.layout);
+    const auto shape=dev->passShapes.find(info.renderPass);
+    if(layout==state.layouts.end()||shape==dev->passShapes.end()||!shape->second.simple||shape->second.depth<0)return;
+    VkPipelineShaderStageCreateInfo stages[]{info.pStages[0],info.pStages[1]};
+    VkPipelineShaderStageCreateInfo* vertexStage=nullptr;
+    VkShaderModule guardedVertex=VK_NULL_HANDLE;
+    for(auto& stage:stages){
+        if(stage.pNext||std::strcmp(stage.pName,"main"))return;
+        const auto& modules=stage.stage==VK_SHADER_STAGE_VERTEX_BIT?state.vertex:dev->actorFragments;
+        const auto module=modules.find(stage.module);
+        if(module==modules.end())return;
+        if(stage.stage==VK_SHADER_STAGE_VERTEX_BIT){
+            vertexStage=&stage;
+            const auto guarded=state.guardedVertex.find(stage.module);
+            if(guarded!=state.guardedVertex.end())guardedVertex=guarded->second;
+        }
+        stage.module=module->second;
+    }
+    auto depth=*info.pDepthStencilState;
+    depth.depthCompareOp=VK_COMPARE_OP_LESS;
+    auto raster=*info.pRasterizationState;
+    raster.depthBiasEnable=VK_FALSE;
+    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    auto variant=info;
+    variant.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;variant.basePipelineHandle=VK_NULL_HANDLE;variant.basePipelineIndex=-1;
+    variant.pStages=stages;variant.layout=layout->second;variant.renderPass=state.pass;
+    variant.pDepthStencilState=&depth;variant.pColorBlendState=&blend;variant.pRasterizationState=&raster;
+    const auto make=[&](){
+        VkPipeline pipeline=VK_NULL_HANDLE;
+        return dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&variant,nullptr,&pipeline)==VK_SUCCESS?pipeline:VK_NULL_HANDLE;
+    };
+    if(state.pass)if(const auto depthPipeline=make()){
+        VkPipeline indirect=VK_NULL_HANDLE;
+        if(guardedVertex&&vertexStage){
+            const auto ordinary=vertexStage->module;
+            vertexStage->module=guardedVertex;
+            indirect=make();
+            vertexStage->module=ordinary;
+        }
+        state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect});
+    }
+    if(state.mirrorPass&&std::none_of(dynamic,end,[](VkDynamicState value){
+           return value==VK_DYNAMIC_STATE_FRONT_FACE||value==VK_DYNAMIC_STATE_CULL_MODE;
+       })){
+        auto attachment=info.pColorBlendState->pAttachments[0];
+        blend.attachmentCount=1;blend.pAttachments=&attachment;
+        raster.frontFace=raster.frontFace==VK_FRONT_FACE_CLOCKWISE?VK_FRONT_FACE_COUNTER_CLOCKWISE:VK_FRONT_FACE_CLOCKWISE;
+        variant.renderPass=state.mirrorPass;
+        if(const auto colourPipeline=make())
+            state.mirrorVariants.emplace(original,nlvk::actor_shadow::Variant{colourPipeline,layout->second});
+    }
+}
+
+template<class Map,class Key,class Destroy> void forgetActorShadow(Map& map,Key key,Destroy&& destroy){
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto found=map.find(key);
+    if(found==map.end())return;
+    destroy(found->second);
+    map.erase(found);
+}
+
+void actorShadowDeviceGone(Device* dev){
+    auto& state=dev->actorSun;
+    for(const auto& item:state.variants){
+        dev->DestroyPipeline(dev->handle,item.second.pipeline,nullptr);
+        if(item.second.indirect)dev->DestroyPipeline(dev->handle,item.second.indirect,nullptr);
+    }
+    for(const auto& item:state.mirrorVariants)dev->DestroyPipeline(dev->handle,item.second.pipeline,nullptr);
+    for(const auto& item:state.layouts)dev->DestroyPipelineLayout(dev->handle,item.second,nullptr);
+    for(const auto layout:state.retiredLayouts)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
+    for(const auto& item:state.vertex)dev->DestroyShaderModule(dev->handle,item.second,nullptr);
+    for(const auto& item:state.guardedVertex)dev->DestroyShaderModule(dev->handle,item.second,nullptr);
+    dev->DestroyDescriptorPool(dev->handle,state.pool,nullptr);
+    dev->DestroyDescriptorSetLayout(dev->handle,state.constants,nullptr);
+    dev->DestroyRenderPass(dev->handle,state.pass,nullptr);
+    dev->DestroyRenderPass(dev->handle,state.mirrorPass,nullptr);
+}

@@ -1,0 +1,286 @@
+// Offscreen stock HDR boundary proof. Included by vklayer_gpu.cpp after its Vulkan dispatch.
+struct StockHdrFixture {
+    enum Target { Linear, Graded, Interface, Present, TargetCount };
+    enum Draw { Decode, Emission, Grade, Copy, Transmission, Ui, Composite, DrawCount };
+    struct Image {
+        VkImage image{};
+        VkImageView view{};
+        VkDeviceMemory memory{};
+        VkFramebuffer framebuffer{};
+    } targets[TargetCount];
+    struct Buffer { VkBuffer buffer{}; VkDeviceMemory memory{}; };
+
+    VkDevice device{};
+    VkRenderPass fp16{}, bgra{};
+    VkSampler sampler{};
+    VkDescriptorSetLayout bindings{};
+    VkDescriptorPool pool{};
+    VkDescriptorSet sets[4]{};
+    VkPipelineLayout layout{};
+    VkPipeline pipelines[DrawCount]{};
+    Buffer uniforms[4]{}, readback;
+    struct Quad { float rect[4], colour[4], depth; };
+
+    int buffer(Buffer& out, VkDeviceSize size, VkBufferUsageFlags usage, const void* data = nullptr) const {
+        const VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, size, usage};
+        VKCHECK(vkCreateBuffer(device, &info, nullptr, &out.buffer));
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(device, out.buffer, &req);
+        const auto type = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (type == ~0u) FAIL("HDR fixture needs mapped buffer memory");
+        const VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, req.size, type};
+        VKCHECK(vkAllocateMemory(device, &alloc, nullptr, &out.memory));
+        VKCHECK(vkBindBufferMemory(device, out.buffer, out.memory, 0));
+        if (data) {
+            void* mapped;
+            VKCHECK(vkMapMemory(device, out.memory, 0, size, 0, &mapped));
+            std::memcpy(mapped, data, size_t(size));
+            vkUnmapMemory(device, out.memory);
+        }
+        return 0;
+    }
+
+    int renderPass(VkRenderPass& pass, VkFormat format) const {
+        const VkAttachmentDescription colour{0, format, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        const VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription sub{};
+        sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        sub.colorAttachmentCount = 1;
+        sub.pColorAttachments = &ref;
+        const VkSubpassDependency visible{0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, 0};
+        const VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, nullptr, 0, 1, &colour,
+                                          1, &sub, 1, &visible};
+        VKCHECK(vkCreateRenderPass(device, &info, nullptr, &pass));
+        return 0;
+    }
+
+    int shader(const char* directory, const char* name, VkShaderModule& out) const {
+        const auto path = std::string(directory) + "\\" + name;
+        FILE* file = std::fopen(path.c_str(), "rb");
+        if (!file) FAIL("missing HDR fixture shader %s", name);
+        std::vector<uint32_t> words;
+        for (uint32_t word; std::fread(&word, sizeof word, 1, file) == 1;) words.push_back(word);
+        std::fclose(file);
+        VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        info.codeSize = words.size() * sizeof(uint32_t);
+        info.pCode = words.data();
+        VKCHECK(vkCreateShaderModule(device, &info, nullptr, &out));
+        return 0;
+    }
+
+    int pipeline(Draw draw, const char* directory, const char* fragment, bool geometry,
+                 VkRenderPass pass, VkPipelineColorBlendAttachmentState blend) {
+        VkShaderModule vertex = VK_NULL_HANDLE, pixel = VK_NULL_HANDLE;
+        if (shader(directory, geometry ? "quad.vert.spv" : "hdr_fullscreen.vert.spv", vertex)) return 1;
+        if (shader(directory, fragment, pixel)) {
+            vkDestroyShaderModule(device, vertex, nullptr);
+            return 1;
+        }
+        const VkPipelineShaderStageCreateInfo stages[] = {
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vertex, "main"},
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, pixel, "main"},
+        };
+        const VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        const VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            nullptr, 0, geometry ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+        const VkViewport viewport{0, 0, float(W), float(H), 0, 1};
+        const VkRect2D area{{0, 0}, {W, H}};
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        vp.viewportCount = vp.scissorCount = 1;
+        vp.pViewports = &viewport;
+        vp.pScissors = &area;
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.cullMode = VK_CULL_MODE_NONE;
+        rs.lineWidth = 1.f;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        cb.attachmentCount = 1;
+        cb.pAttachments = &blend;
+        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.stageCount = 2; info.pStages = stages; info.pVertexInputState = &vi; info.pInputAssemblyState = &ia;
+        info.pViewportState = &vp; info.pRasterizationState = &rs; info.pMultisampleState = &ms;
+        info.pColorBlendState = &cb; info.layout = layout; info.renderPass = pass;
+        const auto result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipelines[draw]);
+        vkDestroyShaderModule(device, pixel, nullptr);
+        vkDestroyShaderModule(device, vertex, nullptr);
+        VKCHECK(result);
+        return 0;
+    }
+
+    template<class MakeImage>
+    int create(VkDevice vk, const char* directory, VkImageView stock, MakeImage image, const char* reference) {
+        device = vk;
+        if (renderPass(fp16, VK_FORMAT_R16G16B16A16_SFLOAT) || renderPass(bgra, VK_FORMAT_B8G8R8A8_UNORM)) return 1;
+        for (unsigned i = 0; i < TargetCount; ++i) {
+            auto& target = targets[i];
+            const auto format = i == Interface ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+            if (!image(format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                       target.image, target.view, target.memory)) FAIL("HDR fixture image");
+            const VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, nullptr, 0,
+                i == Interface ? bgra : fp16, 1, &target.view, W, H, 1};
+            VKCHECK(vkCreateFramebuffer(device, &info, nullptr, &target.framebuffer));
+        }
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = si.minFilter = VK_FILTER_NEAREST;
+        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        VKCHECK(vkCreateSampler(device, &si, nullptr, &sampler));
+
+        constexpr unsigned sampled[] = {0, 1, 2, 16};
+        VkDescriptorSetLayoutBinding entries[4]{};
+        for (unsigned i = 0; i < 4; ++i)
+            entries[i] = {sampled[i], i == 3 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER :
+                                              VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                          1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        const VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0, 4, entries};
+        VKCHECK(vkCreateDescriptorSetLayout(device, &li, nullptr, &bindings));
+        const VkDescriptorPoolSize counts[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 12},
+                                               {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4}};
+        const VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 4, 2, counts};
+        VKCHECK(vkCreateDescriptorPool(device, &pi, nullptr, &pool));
+        const VkDescriptorSetLayout layouts[] = {bindings, bindings, bindings, bindings};
+        const VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, pool, 4, layouts};
+        VKCHECK(vkAllocateDescriptorSets(device, &ai, sets));
+
+        const VkImageView views[][3] = {{stock, stock, stock},
+            {targets[Linear].view, stock, stock}, {stock, stock, stock},
+            {targets[Graded].view, stock, targets[Interface].view}};
+        for (unsigned i = 0; i < 4; ++i) {
+            float rows[256][4]{};
+            if (i == 1) {
+                const float worldWhite = !std::strcmp(reference, "world") ? 3.f : 2.f;
+                rows[0][0] = rows[0][1] = rows[0][2] = worldWhite;
+                rows[0][3] = 1000.f / 80.f;
+                rows[1][0] = rows[1][1] = 1.f;
+            }
+            if (i == 3) rows[0][0] = !std::strcmp(reference, "ui") ? 2.f : 1.f;
+            if (buffer(uniforms[i], sizeof rows, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rows)) return 1;
+            const VkDescriptorBufferInfo uniform{uniforms[i].buffer, 0, sizeof rows};
+            VkDescriptorImageInfo textures[3];
+            VkWriteDescriptorSet writes[4];
+            for (unsigned j = 0; j < 3; ++j) {
+                textures[j] = {sampler, views[i][j], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+                writes[j] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], j, 0, 1,
+                             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &textures[j], nullptr, nullptr};
+            }
+            writes[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, sets[i], 16, 0, 1,
+                         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &uniform, nullptr};
+            vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
+        }
+        constexpr auto both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+        const VkPushConstantRange range{both, 0, sizeof(Quad)};
+        const VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0,
+                                            1, &bindings, 1, &range};
+        VKCHECK(vkCreatePipelineLayout(device, &pl, nullptr, &layout));
+        const VkPipelineColorBlendAttachmentState replace{VK_FALSE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO,
+            VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_OP_ADD, 0xf};
+        const VkPipelineColorBlendAttachmentState emission{VK_TRUE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE,
+            VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
+        auto transmission = replace;
+        transmission.colorWriteMask = VK_COLOR_COMPONENT_A_BIT;
+        const VkPipelineColorBlendAttachmentState ui{VK_TRUE, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, 0xf};
+        return pipeline(Decode, directory, "hdr_decode.frag.spv", false, fp16, replace) ||
+               pipeline(Emission, directory, "quad.frag.spv", true, fp16, emission) ||
+               pipeline(Grade, directory, "hdr_grade.frag.spv", false, fp16, replace) ||
+               pipeline(Copy, directory, "hdr_copy.frag.spv", false, bgra, replace) ||
+               pipeline(Transmission, directory, "hdr_transmission.frag.spv", false, bgra, transmission) ||
+               pipeline(Ui, directory, "quad.frag.spv", true, bgra, ui) ||
+               pipeline(Composite, directory, "hdr_composite.frag.spv", false, fp16, replace) ||
+               buffer(readback, W * H * 8, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+
+    void begin(VkCommandBuffer cb, Target target) const {
+        const VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, nullptr,
+            target == Interface ? bgra : fp16, targets[target].framebuffer, {{0, 0}, {W, H}}, 0, nullptr};
+        vkCmdBeginRenderPass(cb, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    }
+
+    void fullscreen(VkCommandBuffer cb, Draw draw, unsigned set) const {
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[draw]);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &sets[set], 0, nullptr);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+    }
+
+    void geometry(VkCommandBuffer cb, Draw draw, const Quad& quad) const {
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines[draw]);
+        vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof quad, &quad);
+        vkCmdDraw(cb, 4, 1, 0, 0);
+    }
+
+    void record(VkCommandBuffer cb) const {
+        const VkMemoryBarrier stock{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                    VK_ACCESS_SHADER_READ_BIT};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0, 1, &stock, 0, nullptr, 0, nullptr);
+        begin(cb, Linear);
+        fullscreen(cb, Decode, 0);
+        geometry(cb, Emission, {{-.4f, -.6f, .4f, .65f}, {1.8f, .55f, .22f, 0.f}, 0.f});
+        vkCmdEndRenderPass(cb);
+        begin(cb, Graded);
+        fullscreen(cb, Grade, 1);
+        vkCmdEndRenderPass(cb);
+        begin(cb, Interface);
+        fullscreen(cb, Copy, 2);
+        fullscreen(cb, Transmission, 2);
+        geometry(cb, Ui, {{-.88f, -.5f, -.55f, .5f}, {1.f, 1.f, 1.f, 1.f}, 0.f});
+        geometry(cb, Ui, {{-.2f, -.25f, .20f, .25f}, {1.f, 1.f, 1.f, .5f}, 0.f});
+        vkCmdEndRenderPass(cb);
+        begin(cb, Present);
+        fullscreen(cb, Composite, 3);
+        vkCmdEndRenderPass(cb);
+
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        const VkImageMemoryBarrier copy{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, targets[Present].image, range};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &copy);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {W, H, 1};
+        vkCmdCopyImageToBuffer(cb, targets[Present].image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
+    }
+
+    int save(const char* output) const {
+        const std::string path = std::string(output) + ".fp16";
+        void* mapped;
+        VKCHECK(vkMapMemory(device, readback.memory, 0, W * H * 8, 0, &mapped));
+        FILE* file = std::fopen(path.c_str(), "wb");
+        const size_t written = file ? std::fwrite(mapped, 1, W * H * 8, file) : 0;
+        if (file) std::fclose(file);
+        vkUnmapMemory(device, readback.memory);
+        if (written != W * H * 8) FAIL("cannot write %s", path.c_str());
+        return 0;
+    }
+
+    ~StockHdrFixture() {
+        if (!device) return;
+        for (auto pipeline : pipelines) vkDestroyPipeline(device, pipeline, nullptr);
+        vkDestroyPipelineLayout(device, layout, nullptr);
+        vkDestroyDescriptorPool(device, pool, nullptr);
+        vkDestroyDescriptorSetLayout(device, bindings, nullptr);
+        vkDestroySampler(device, sampler, nullptr);
+        for (auto& target : targets) {
+            vkDestroyFramebuffer(device, target.framebuffer, nullptr);
+            vkDestroyImageView(device, target.view, nullptr);
+            vkDestroyImage(device, target.image, nullptr);
+            vkFreeMemory(device, target.memory, nullptr);
+        }
+        vkDestroyRenderPass(device, bgra, nullptr);
+        vkDestroyRenderPass(device, fp16, nullptr);
+        for (auto& uniform : uniforms) {
+            vkDestroyBuffer(device, uniform.buffer, nullptr);
+            vkFreeMemory(device, uniform.memory, nullptr);
+        }
+        vkDestroyBuffer(device, readback.buffer, nullptr);
+        vkFreeMemory(device, readback.memory, nullptr);
+    }
+};

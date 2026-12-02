@@ -15,6 +15,7 @@
 #define VK_NO_PROTOTYPES
 #include <windows.h>
 #include <vulkan/vulkan.h>
+#include "../src/vklayer/spell_fog_admission.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,12 +24,13 @@
 
 constexpr uint32_t W=320,H=180;
 constexpr float Background=.9f,Box=.886f,Sky=1.f;
+constexpr float LiquidPrefixDepth=.8f;
 
 #define FAIL(...) do{std::fprintf(stderr,__VA_ARGS__);std::fprintf(stderr,"\n");return 1;}while(0)
 #define VKCHECK(call) do{const VkResult r_=(call);if(r_!=VK_SUCCESS)FAIL("%s failed: %d",#call,int(r_));}while(0)
 
 PFN_vkGetInstanceProcAddr gipa;
-#define INSTANCE_FUNCS(X) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceProperties) \
+#define INSTANCE_FUNCS(X) X(EnumeratePhysicalDevices) X(GetPhysicalDeviceQueueFamilyProperties) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceFeatures2) \
     X(GetPhysicalDeviceMemoryProperties) X(GetPhysicalDeviceFormatProperties) X(CreateDevice) X(GetDeviceProcAddr) X(DestroyInstance)
 #define DEVICE_FUNCS(X) X(GetDeviceQueue) X(CreateImage) X(GetImageMemoryRequirements) X(AllocateMemory) X(BindImageMemory) \
     X(CreateImageView) X(CreateRenderPass) X(CreateFramebuffer) X(CreateCommandPool) X(AllocateCommandBuffers) \
@@ -36,11 +38,15 @@ PFN_vkGetInstanceProcAddr gipa;
     X(CmdClearAttachments) X(CmdPipelineBarrier) X(CmdCopyImageToBuffer) X(CreateBuffer) X(GetBufferMemoryRequirements) \
     X(BindBufferMemory) X(MapMemory) X(QueueSubmit) X(QueueWaitIdle) X(DeviceWaitIdle) X(DestroyDevice)     X(CreateShaderModule) X(CreatePipelineLayout) X(CreateGraphicsPipelines) X(CmdBindPipeline) X(CmdPushConstants)     X(CmdSetViewport) X(CmdSetScissor) X(CmdDraw) X(DestroyFramebuffer) X(DestroyImageView) X(DestroyImage) \
     X(DestroyCommandPool) X(DestroyBuffer) X(UnmapMemory) X(FreeMemory) X(DestroyRenderPass) \
-    X(DestroyShaderModule) X(DestroyPipelineLayout) X(DestroyPipeline)
+    X(DestroyShaderModule) X(DestroyPipelineLayout) X(DestroyPipeline) X(CreateSampler) X(DestroySampler) X(CmdCopyBufferToImage) X(CmdClearColorImage)
+#define MODEL_FUNCS(X) X(CreateDescriptorPool) X(DestroyDescriptorPool) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) \
+    X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) X(CmdBindIndexBuffer) X(CmdDrawIndexed) \
+    X(CmdDrawIndexedIndirectCount) X(CmdDrawIndirect) X(CmdUpdateBuffer) X(CmdBindVertexBuffers)
 #define DECLARE(fn) PFN_vk##fn vk##fn;
 INSTANCE_FUNCS(DECLARE)
 DECLARE(CreateInstance)
 DEVICE_FUNCS(DECLARE)
+MODEL_FUNCS(DECLARE)
 
 VkPhysicalDeviceMemoryProperties memoryProperties;
 uint32_t memoryType(uint32_t bits,VkMemoryPropertyFlags want){
@@ -49,10 +55,131 @@ uint32_t memoryType(uint32_t bits,VkMemoryPropertyFlags want){
     return ~0u;
 }
 
-int render(VkDevice device,uint32_t family,const char* output,const char* shaderDir,bool colorOnly){
+// Model record 1 and its register block use the stock set-3 ABI. Keep them mapped
+// until submission so the layer reads the same storage bound by the executed draw.
+struct ModelData {
+    VkPipeline pipeline{};VkPipelineLayout layout{};
+    VkDescriptorSetLayout emptyLayout{},dataLayout{};VkDescriptorPool pool{};VkDescriptorSet set{};
+    VkBuffer buffer{};VkDeviceMemory memory{};
+    static constexpr VkDeviceSize RowOffset=768,IndexOffset=1664,IndirectOffset=1728,CountOffset=1824;
+
+    int create(VkDevice device,bool actor,bool indirect,int mirrorPose=0,bool indirectShadow=false){
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size=2048;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        if(indirect)bi.usage|=VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VKCHECK(vkCreateBuffer(device,&bi,nullptr,&buffer));
+        VkMemoryRequirements req;vkGetBufferMemoryRequirements(device,buffer,&req);
+        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        alloc.allocationSize=req.size;alloc.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if(alloc.memoryTypeIndex==~0u)FAIL("no mapped model storage");
+        VKCHECK(vkAllocateMemory(device,&alloc,nullptr,&memory));
+        VKCHECK(vkBindBufferMemory(device,buffer,memory,0));
+        void* mapped;VKCHECK(vkMapMemory(device,memory,0,VK_WHOLE_SIZE,0,&mapped));
+        auto* bytes=static_cast<unsigned char*>(mapped);std::memset(bytes,0,size_t(bi.size));
+        const uint32_t block=1;
+        if(actor){
+            // Instance zero uses inline registers even when record zero contains stale data.
+            std::memcpy(bytes+148,&block,sizeof block);
+            std::memcpy(bytes+160+148,&block,sizeof block);
+        }
+        if(indirect){
+            const float actorRect[]={.415f,0.f,.465f,.55f},rigidRect[]={-.725f,0.f,-.675f,.55f},
+                        extraRect[]={.725f,0.f,.775f,.55f},mirrorLeft[]={-.55f,-.5f,-.25f,-.25f},
+                        mirrorRight[]={.25f,-.5f,.55f,-.25f};
+            const float directShadow[]={-.55f,-.5f,-.25f,-.25f};
+            std::memcpy(bytes+160,mirrorPose==2?mirrorRight:mirrorPose?mirrorLeft:indirectShadow?directShadow:actorRect,sizeof actorRect);
+            std::memcpy(bytes+320,rigidRect,sizeof rigidRect);
+            std::memcpy(bytes+480,extraRect,sizeof extraRect);
+            std::memcpy(bytes+480+148,&block,sizeof block);
+        }
+        std::memcpy(bytes+160+152,&block,sizeof block);
+        const float scale=2500.f/(2500.f-.2f);
+        const float projection[16]={1.1f,0,0,0, 0,1.96f,0,0, 0,0,scale,-.2f*scale, 0,0,1,0};
+        const float fog[]={-.005f,1.5f,1.f,0},rgb[]={.2f,.4f,.65f,1};
+        static_assert(RowOffset+16*(block+47)+sizeof fog<=IndexOffset);
+        std::memcpy(bytes+RowOffset+16*(block+19),projection,sizeof projection);
+        std::memcpy(bytes+RowOffset+16*(block+47),fog,sizeof fog);
+        std::memcpy(bytes+RowOffset+16*(block+2),rgb,sizeof rgb);
+        if(const char* equipment=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK")){
+            // Fixture view is +world X with right +Y and up +Z.
+            const float color[]={1.f,.25f,.1f,std::strcmp(equipment,"invalid")?1.f:0.f};
+            const float point[]={std::strcmp(equipment,"duplicate")?-11.f:0.f,-4.f,24.f,1.f};
+            const float falloff[]={.5f,0,0,0, .7f,0,0,0, .03f,0,0,0};
+            std::memcpy(bytes+RowOffset+16*(block+34),color,sizeof color);
+            std::memcpy(bytes+RowOffset+16*(block+38),point,sizeof point);
+            std::memcpy(bytes+RowOffset+16*(block+42),falloff,sizeof falloff);
+        }
+        if(indirectShadow){
+            const uint32_t foreignBlock=12;
+            float foreign[16];std::memcpy(foreign,projection,sizeof foreign);
+            foreign[0]=1.72f;
+            std::memcpy(bytes+320+152,&block,sizeof block);
+            std::memcpy(bytes+480+152,&foreignBlock,sizeof foreignBlock);
+            std::memcpy(bytes+RowOffset+16*(foreignBlock+19),foreign,sizeof foreign);
+        }
+        const uint16_t indices[]={0,1,2,3};
+        std::memcpy(bytes+IndexOffset,indices,sizeof indices);
+
+        VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        VKCHECK(vkCreateDescriptorSetLayout(device,&sl,nullptr,&emptyLayout));
+        VkDescriptorSetLayoutBinding bindings[2]{};
+        for(uint32_t i=0;i<2;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr};
+        if(indirect)bindings[0].stageFlags|=VK_SHADER_STAGE_FRAGMENT_BIT;
+        sl.bindingCount=2;sl.pBindings=bindings;
+        VKCHECK(vkCreateDescriptorSetLayout(device,&sl,nullptr,&dataLayout));
+        const VkDescriptorPoolSize buffers{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2};
+        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pc.maxSets=1;pc.poolSizeCount=1;pc.pPoolSizes=&buffers;
+        VKCHECK(vkCreateDescriptorPool(device,&pc,nullptr,&pool));
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool=pool;ai.descriptorSetCount=1;ai.pSetLayouts=&dataLayout;
+        VKCHECK(vkAllocateDescriptorSets(device,&ai,&set));
+        VkDescriptorBufferInfo ranges[2]={{buffer,0,indirect?640u:320u},{buffer,RowOffset,IndexOffset-RowOffset}};
+        VkWriteDescriptorSet writes[2]{};
+        for(uint32_t i=0;i<2;++i){
+            writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet=set;writes[i].dstBinding=i;writes[i].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].descriptorCount=1;writes[i].pBufferInfo=&ranges[i];
+        }
+        vkUpdateDescriptorSets(device,2,writes,0,nullptr);
+        return 0;
+    }
+
+    void destroy(VkDevice device){
+        vkDestroyPipeline(device,pipeline,nullptr);vkDestroyPipelineLayout(device,layout,nullptr);
+        vkDestroyDescriptorPool(device,pool,nullptr);
+        vkDestroyDescriptorSetLayout(device,emptyLayout,nullptr);vkDestroyDescriptorSetLayout(device,dataLayout,nullptr);
+        vkUnmapMemory(device,memory);vkDestroyBuffer(device,buffer,nullptr);vkFreeMemory(device,memory,nullptr);
+    }
+};
+
+#include "vklayer_wmo_gpu.inl"
+#include "vklayer_hdr_gpu.inl"
+#include "vklayer_spell_fog_consumer.inl"
+
+bool indirectActorFixture(){
+    const char* scene=std::getenv("NORTHLIGHT_TEST_ACTOR_SCENE");
+    const char* shadow=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
+    return (scene&&!std::strcmp(scene,"indirect"))||(shadow&&!std::strncmp(shadow,"static-sun-actor-indirect",25));
+}
+
+int render(VkDevice device,uint32_t family,const char* output,const char* shaderDir,bool colorOnly,bool submit=true,uint32_t queueIndex=0,
+           bool skipSpellResume=false){
+    const char* hdrReference=std::getenv("NORTHLIGHT_TEST_HDR_PRESENTATION");
+    const bool frostWarmup=std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")!=nullptr;
+    const char* waterScene=std::getenv("NORTHLIGHT_TEST_WATER_SCENE");
+    const bool magmaScene=waterScene&&std::strncmp(waterScene,"magma-receiver",14)==0;
+    const bool surface=magmaScene||(waterScene&&std::strncmp(waterScene,"surface",7)==0);
+    const bool receiverPools=waterScene&&!std::strncmp(waterScene,"reflection-pools",16);
+    const bool biasedViewport=(surface||receiverPools)&&std::strstr(waterScene,"subpixel");
+    const bool reflectionFullOccluder=receiverPools&&std::strstr(waterScene,"-screen");
+    const bool reflectionScene=receiverPools||(waterScene&&std::strcmp(waterScene,"reflection")==0);
+    const bool missingResume=waterScene&&std::strstr(waterScene,"no-resume");
+    const bool mixedWater=missingResume||(waterScene&&std::strstr(waterScene,"mixed"));
 #define LOAD_DEVICE(fn) vk##fn=reinterpret_cast<PFN_vk##fn>(vkGetDeviceProcAddr(device,"vk" #fn));if(!vk##fn)FAIL("missing vk" #fn);
     DEVICE_FUNCS(LOAD_DEVICE)
-    VkQueue queue;vkGetDeviceQueue(device,family,0,&queue);
+    MODEL_FUNCS(LOAD_DEVICE)
+    VkQueue queue;vkGetDeviceQueue(device,family,queueIndex,&queue);
 
     auto image=[&](VkFormat format,VkImageUsageFlags usage,VkImageAspectFlags aspect,VkImage& img,VkImageView& view,VkDeviceMemory& mem){
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -73,6 +200,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
               VK_IMAGE_ASPECT_COLOR_BIT,color,colorView,colorMemory))FAIL("colour target");
     if(!image(VK_FORMAT_D32_SFLOAT_S8_UINT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
               VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,depth,depthView,depthMemory))FAIL("depth target");
+    StockHdrFixture hdr;
+    if(hdrReference&&(!shaderDir||hdr.create(device,shaderDir,colorView,image,hdrReference)))
+        FAIL("cannot initialize the offscreen HDR presentation fixture");
 
     // The stock client's world pass: colour final layout 5, depth final layout 3.
     VkAttachmentDescription att[2]{};
@@ -88,6 +218,23 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkRenderPassCreateInfo rpi{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
     rpi.attachmentCount=colorOnly?1:2;rpi.pAttachments=att;rpi.subpassCount=1;rpi.pSubpasses=&sub;
     VkRenderPass pass;VKCHECK(vkCreateRenderPass(device,&rpi,nullptr,&pass));
+    VkRenderPass resumedPass=VK_NULL_HANDLE;
+    const char* curveMode=std::getenv("NORTHLIGHT_VKLAYER_SPELL_FOG_CURVE");
+    const char* useSpellFog=std::getenv("NORTHLIGHT_VKLAYER_SPELL_FOG");
+    const char* curvePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
+    const bool earlyCurve=(curveMode&&std::atoi(curveMode)>=3)||(useSpellFog&&!std::strcmp(useSpellFog,"1"));
+    const bool noCurveResume=skipSpellResume||(curvePose&&!std::strcmp(curvePose,"spell-fog-no-resume"));
+    if((waterScene||earlyCurve)&&!colorOnly&&!missingResume&&!noCurveResume){
+        VkAttachmentDescription loaded[2]={att[0],att[1]};
+        for(auto& attachment:loaded){
+            attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+            attachment.initialLayout=attachment.finalLayout;
+        }
+        loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        auto resumed=rpi;
+        resumed.pAttachments=loaded;
+        VKCHECK(vkCreateRenderPass(device,&resumed,nullptr,&resumedPass));
+    }
     const VkImageView views[2]={colorView,depthView};
     VkFramebufferCreateInfo fbi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fbi.renderPass=pass;fbi.attachmentCount=rpi.attachmentCount;fbi.pAttachments=views;fbi.width=W;fbi.height=H;fbi.layers=1;
@@ -108,14 +255,38 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     cai.commandPool=pool;cai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;cai.commandBufferCount=1;
     VkCommandBuffer cb;VKCHECK(vkAllocateCommandBuffers(device,&cai,&cb));
-    VkCommandBuffer secondaries[5];
-    cai.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;cai.commandBufferCount=5;
+    const char* hazePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
+    const bool shadowActor=hazePose&&!std::strncmp(hazePose,"static-sun-actor",16);
+    const bool shadowIndirect=hazePose&&!std::strncmp(hazePose,"static-sun-actor-indirect",25);
+    const bool shadowNonIndexed=shadowIndirect&&std::strstr(hazePose,"-nonindexed");
+    const bool shadowRejected=shadowIndirect&&std::strstr(hazePose,"-rejected");
+    const bool mirrorActor=hazePose&&!std::strncmp(hazePose,"static-sun-actor-mirror",23);
+    const bool shadowRigid=shadowActor&&(!std::strcmp(hazePose,"static-sun-actor-rigid")||
+        !std::strcmp(hazePose,"static-sun-actor-mirror-rigid"));
+    const int mirrorPose=mirrorActor?(!std::strcmp(hazePose,"static-sun-actor-mirror-moved")?2:1):0;
+    const bool bloomScene=std::getenv("NORTHLIGHT_TEST_BLOOM_SCENE")!=nullptr;
+    const bool actorScene=std::getenv("NORTHLIGHT_TEST_ACTOR_SCENE")!=nullptr;
+    const char* spellFog=std::getenv("NORTHLIGHT_TEST_SPELL_FOG");
+    const bool spellFogConsumer=spellFog&&!std::strncmp(spellFog,"consumer-",9);
+    const char* terrainShader=std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER");
+    const char* materialShader=terrainShader?terrainShader:std::getenv("NORTHLIGHT_TEST_WMO_CAVITY");
+    const bool indirectActor=indirectActorFixture();
+    const bool quads=shaderDir&&!hdrReference&&!actorScene&&!spellFog&&!materialShader&&(!hazePose||std::getenv("NORTHLIGHT_TEST_HAZE_QUADS"));
+    const unsigned secondaryCount=hazePose||actorScene?6:5;
+    VkCommandBuffer secondaries[6];
+    cai.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;cai.commandBufferCount=secondaryCount;
     VKCHECK(vkAllocateCommandBuffers(device,&cai,secondaries));
 
-    // The quads' pipelines: like the client's effect and liquid pipelines, alpha blended, depth tested, no depth writes.
+    // The quads use the client's depth-tested alpha blending. Water scenes also exercise depth writers.
     struct Quad {float rect[4],color[4],depth;};
     VkPipelineLayout quadLayout=VK_NULL_HANDLE;VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
-    if(shaderDir){
+    VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE;
+    ModelData model;
+    StockMaterialData material;
+    SpellFogConsumerFixture fogConsumer;
+    if(waterScene&&!hazePose&&model.create(device,false,true))return 1;
+    if(materialShader&&(!shaderDir||material.create(device,terrainShader!=nullptr)))return 1;
+    if(shaderDir&&!hdrReference){
         auto module=[&](const char* name,VkShaderModule& m){
             const std::string path=std::string(shaderDir)+"\\"+name;
             FILE* f=std::fopen(path.c_str(),"rb");if(!f)return false;
@@ -125,22 +296,38 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};mi.codeSize=code.size()*4;mi.pCode=code.data();
             return !code.empty()&&vkCreateShaderModule(device,&mi,nullptr,&m)==VK_SUCCESS;
         };
-        VkShaderModule vs,effectFs,liquidFs;
-        if(!module("quad.vert.spv",vs)||!module("quad.frag.spv",effectFs)||!module("liquid.frag.spv",liquidFs))FAIL("quad shaders in %s",shaderDir);
+        VkShaderModule vs,effectFs,liquidFs{};
+        const char* effect=materialShader?materialShader:spellFog&&!std::strcmp(spellFog,"on")?"SpellFogFixture.spv":
+                           waterScene?"detail.frag.spv":"quad.frag.spv";
+        const char* terrainVertex=std::getenv("NORTHLIGHT_TEST_TERRAIN_VERTEX");
+        const char* vertex=terrainShader?(terrainVertex?terrainVertex:"terrain.vert.spv"):materialShader?"wmo.vert.spv":"quad.vert.spv";
+        if(!module(vertex,vs)||!module(effect,effectFs)||
+           (!materialShader&&!module(surface?"liquid_surface.frag.spv":"liquid.frag.spv",liquidFs)))FAIL("fixture shaders in %s",shaderDir);
         VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(Quad)};
         VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pli.pushConstantRangeCount=1;pli.pPushConstantRanges=&range;
+        if(materialShader){
+            range.size=128;
+            pli.setLayoutCount=4;pli.pSetLayouts=material.layouts;
+        }
         VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&quadLayout));
         VkPipelineShaderStageCreateInfo stages[2]={
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vs,"main",nullptr},
             {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,effectFs,"main",nullptr}};
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        const VkVertexInputBindingDescription terrainBinding{0,8*sizeof(float),VK_VERTEX_INPUT_RATE_VERTEX};
+        const VkVertexInputAttributeDescription terrainAttributes[]={{0,0,VK_FORMAT_R32G32B32A32_SFLOAT,0},
+                                                                    {1,0,VK_FORMAT_R32G32B32A32_SFLOAT,4*sizeof(float)}};
+        if(terrainShader){
+            vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&terrainBinding;
+            vi.vertexAttributeDescriptionCount=2;vi.pVertexAttributeDescriptions=terrainAttributes;
+        }
         VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
         VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.scissorCount=1;
         VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.lineWidth=1.f;
         VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
         VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-        ds.depthTestEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;ds.depthCompareOp=VK_COMPARE_OP_LESS;
+        ds.depthTestEnable=VK_TRUE;ds.depthWriteEnable=waterScene!=nullptr;ds.depthCompareOp=VK_COMPARE_OP_LESS;
         VkPipelineColorBlendAttachmentState blend{VK_TRUE,VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,
                                                   VK_BLEND_FACTOR_SRC_ALPHA,VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,VK_BLEND_OP_ADD,0xf};
         VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=1;cbs.pAttachments=&blend;
@@ -149,9 +336,90 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
         gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cbs;gp.pDynamicState=&dsi;gp.layout=quadLayout;gp.renderPass=pass;
+        if(spellFog){
+            blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+            ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            using namespace nlvk;
+            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment)!=3||
+               spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment^1u))
+                FAIL("SpellFog admitted the wrong shader identity");
+            ds.depthWriteEnable=VK_TRUE;
+            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment))
+                FAIL("SpellFog admitted a depth-writing draw");
+            ds.depthWriteEnable=VK_FALSE;
+            blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment))
+                FAIL("SpellFog admitted mismatched blend factors");
+            blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE;
+            if(const char* override=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND")){
+                const unsigned mode=std::atoi(override);
+                if(mode==2)blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                if(mode==4||mode==5){
+                    blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_DST_COLOR;
+                    blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=mode==4?VK_BLEND_FACTOR_ZERO:VK_BLEND_FACTOR_SRC_COLOR;
+                }
+                if(spellFogBlend(gp,SpellAdditiveVertex,SpellAdditiveFragment)!=mode)FAIL("wrong SpellFog blend");
+            }
+        }
+        if(spellFogConsumer&&fogConsumer.create(device,cb,secondaries[0],spellFog,gp,module))return 1;
+        if(materialShader){
+            const bool blended=std::getenv("NORTHLIGHT_TEST_WMO_BLEND")!=nullptr;
+            blend.blendEnable=blended;
+            ds.depthWriteEnable=!blended;
+        }
         VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&effectPipe));
         stages[1].module=liquidFs;
-        VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&liquidPipe));
+        VkShaderModule reflectionWater=VK_NULL_HANDLE;
+        if(reflectionScene){
+            if(!module("reflection_water.vert.spv",reflectionWater))FAIL("reflection water shader in %s",shaderDir);
+            stages[0].module=reflectionWater;
+        }
+        if(!materialShader)VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&liquidPipe));
+        if(reflectionWater)vkDestroyShaderModule(device,reflectionWater,nullptr);
+        if(magmaScene){
+            VkShaderModule magmaVs,magmaFs;
+            if(!module("magma.vert.spv",magmaVs)||!module("magma.frag.spv",magmaFs))FAIL("magma fixture shaders");
+            stages[0].module=magmaVs;stages[1].module=magmaFs;
+            const auto priorBlend=blend.blendEnable;
+            const auto priorCompare=ds.depthCompareOp;
+            if(std::strstr(waterScene,"equal-colour"))ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            blend.blendEnable=VK_FALSE;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&magmaPipe));
+            blend.blendEnable=priorBlend;
+            ds.depthCompareOp=priorCompare;
+            vkDestroyShaderModule(device,magmaFs,nullptr);vkDestroyShaderModule(device,magmaVs,nullptr);
+        }
+        stages[0].module=vs;
+        if(surface){
+            VkShaderModule stockQuad;
+            if(!module("quad.frag.spv",stockQuad))FAIL("fixed-function fixture shader in %s",shaderDir);
+            stages[1].module=stockQuad;ds.depthWriteEnable=VK_FALSE;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&overlayPipe));
+            ds.depthWriteEnable=VK_TRUE;blend.blendEnable=VK_FALSE;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&opaquePipe));
+            vkDestroyShaderModule(device,stockQuad,nullptr);
+        }
+        if(hazePose||actorScene){
+            if(model.create(device,actorScene||(shadowActor&&!shadowRigid),indirectActor||waterScene||shadowActor,
+                            mirrorPose,shadowIndirect))return 1;
+            const VkDescriptorSetLayout layouts[]={model.emptyLayout,model.emptyLayout,model.emptyLayout,model.dataLayout};
+            pli.setLayoutCount=4;pli.pSetLayouts=layouts;
+            VKCHECK(vkCreatePipelineLayout(device,&pli,nullptr,&model.layout));
+            VkShaderModule modelVs;
+            if(!module(shadowActor?"actor-shadow.vert.spv":indirectActor?"indirect.vert.spv":"model.vert.spv",modelVs))
+                FAIL("model shader in %s",shaderDir);
+            stages[0].module=modelVs;stages[1].module=effectFs;
+            VkShaderModule actorFs{};
+            if(actorScene||shadowActor){
+                if(!module(indirectActor||shadowActor?"indirect.frag.spv":"actor.frag.spv",actorFs))FAIL("actor shader in %s",shaderDir);
+                stages[1].module=actorFs;
+            }
+            gp.layout=model.layout;ds.depthWriteEnable=VK_TRUE;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+            blend.blendEnable=VK_FALSE;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&model.pipeline));
+            vkDestroyShaderModule(device,modelVs,nullptr);
+            if(actorFs)vkDestroyShaderModule(device,actorFs,nullptr);
+        }
         vkDestroyShaderModule(device,vs,nullptr);
         vkDestroyShaderModule(device,effectFs,nullptr);
         vkDestroyShaderModule(device,liquidFs,nullptr);
@@ -162,41 +430,272 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
     VkCommandBufferBeginInfo sbi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT|VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;sbi.pInheritanceInfo=&inherit;
-    for(int i=0;i<5;++i){
+    if(terrainShader&&std::getenv("NORTHLIGHT_TEST_TERRAIN_REUSABLE"))sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+    if(spellFogConsumer&&!std::strcmp(spellFog,"consumer-layer-simultaneous"))
+        sbi.flags=VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT|VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
+    for(unsigned i=0;i<secondaryCount;++i){
         VKCHECK(vkBeginCommandBuffer(secondaries[i],&sbi));
-        if(!colorOnly&&i==0){
+        if(materialShader&&i==1){
+            vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+            vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,quadLayout,0,4,material.sets,0,nullptr);
+            if(terrainShader){
+                vkCmdBindVertexBuffers(secondaries[i],0,1,&material.buffer,&StockMaterialData::VertexOffset);
+                vkCmdBindIndexBuffer(secondaries[i],material.buffer,StockMaterialData::IndexOffset,VK_INDEX_TYPE_UINT16);
+            }
+            for(unsigned draw=0;draw<2;++draw){
+                const VkViewport viewport{float(draw*W/2),0,float(W/2),float(H),0,1};
+                const VkRect2D scissor{{int32_t(draw*W/2),0},{W/2,H}};
+                vkCmdSetViewport(secondaries[i],0,1,&viewport);
+                vkCmdSetScissor(secondaries[i],0,1,&scissor);
+                if(terrainShader)
+                    vkCmdDrawIndexedIndirectCount(secondaries[i],material.buffer,
+                        StockMaterialData::IndirectOffset+draw*sizeof(VkDrawIndexedIndirectCommand),
+                        material.buffer,StockMaterialData::CountOffset,1,sizeof(VkDrawIndexedIndirectCommand));
+                else vkCmdDraw(secondaries[i],4,1,0,draw);
+            }
+        }
+        if(!colorOnly&&i==0&&!reflectionScene){
             VkClearAttachment clear{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}};
             clear.clearValue.depthStencil={Box,0};
             VkClearRect box{{{W*3/8,H*3/8},{W/4,H/3}},0,1};
-            vkCmdClearAttachments(secondaries[i],1,&clear,1,&box);
+            const bool flatShadowPlane=shadowActor||(hazePose&&
+                (!std::strcmp(hazePose,"static-sun-far")||!std::strcmp(hazePose,"static-sun-blend")));
+            if(!flatShadowPlane)vkCmdClearAttachments(secondaries[i],1,&clear,1,&box);
+            if(std::getenv("NORTHLIGHT_TEST_AO_GROOVE")){
+                clear.clearValue.depthStencil={Background,0};
+                VkClearRect groove{{{W/2-6,H*3/8},{12,H/3}},0,1};
+                vkCmdClearAttachments(secondaries[i],1,&clear,1,&groove);
+            }
             clear.clearValue.depthStencil={Sky,0};
             VkClearRect sky{{{0,0},{W,H/4}},0,1};
             vkCmdClearAttachments(secondaries[i],1,&clear,1,&sky);
         }
-        if(shaderDir&&(i==1||i==2)){
+        if(bloomScene&&i==0){
+            VkClearAttachment light{VK_IMAGE_ASPECT_COLOR_BIT,0,{}};
+            light.clearValue.color={{1.f,1.f,1.f,.375f}};
+            VkClearRect emitter{{{112,80},{16,16}},0,1};
+            vkCmdClearAttachments(secondaries[i],1,&light,1,&emitter);
+            light.clearValue.color={{.6f,.6f,.6f,.375f}};
+            emitter.rect.offset.x=208;
+            vkCmdClearAttachments(secondaries[i],1,&light,1,&emitter);
+        }
+        if(spellFog&&i==1){
+            const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+            vkCmdSetViewport(secondaries[i],0,1,&viewport);
+            vkCmdSetScissor(secondaries[i],0,1,&scissor);
+            if(spellFogConsumer)fogConsumer.draw(secondaries[i]);
+            else{
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                const Quad glow{{-.9f,-.6f,.9f,.6f},{.6f,.4f,.25f,.5f},.895f};
+                vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof glow,&glow);
+                vkCmdDraw(secondaries[i],4,1,0,0);
+            }
+            VkClearAttachment late{VK_IMAGE_ASPECT_COLOR_BIT,0,{}};
+            late.clearValue.color={{.7f,.2f,.3f,.5f}};
+            const VkClearRect receiver{{{W/8,H/3},{W/8,H/3}},0,1};
+            vkCmdClearAttachments(secondaries[i],1,&late,1,&receiver);
+        }
+        if(quads&&(i==1||i==2)&&!waterScene){
             // Below the sky (NDC y from -.5), in front of everything (depth .5); 1: effect, left half; 2: water, right half.
-            const Quad q{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,1.f},.5f};
+            const bool coverSky=hazePose&&!std::strcmp(hazePose,"sky-clouds-covered");
+            const Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:
+                Quad{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,1.f},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
-            const bool storm=i==1&&std::getenv("NORTHLIGHT_TEST_FROST_FRAMES");
-            if(storm)scissor.extent={1,1}; // Count a heavy snow draw without redrawing the test quad thousands of times.
+            // The layer uses primitive count for intensity. Keep the heavy
+            // weather draw off the visible scene so frost has an isolated witness.
+            if(frostWarmup)scissor.extent={1,1};
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,i==1?effectPipe:liquidPipe);
             vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
-            vkCmdDraw(secondaries[i],4,storm?8192:1,0,0);
+            vkCmdDraw(secondaries[i],4,frostWarmup?10000:1,0,0);
+        }
+        const bool prefix=waterScene&&i==(mixedWater?2u:1u);
+        const bool water=waterScene&&i==2;
+        const bool afterWater=waterScene&&i==3&&!reflectionScene;
+        if(prefix||water||afterWater){
+            const VkViewport viewport{0,0,float(W),float(H),0,1};const VkRect2D scissor{{0,0},{W,H}};
+            vkCmdSetViewport(secondaries[i],0,1,&viewport);
+            vkCmdSetScissor(secondaries[i],0,1,&scissor);
+            if(prefix){
+                const Quad q=reflectionScene?Quad{{reflectionFullOccluder?-.95f:-.48f,-.75f,
+                                                   reflectionFullOccluder?.95f:.48f,.32f},{.97f,.17f,.08f,1.f},.98008f}
+                                            :Quad{{-1.f,-.5f,1.f,1.f},{.25f,.5f,.75f,1.f},LiquidPrefixDepth};
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+                vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
+                vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
+                                               model.buffer,ModelData::CountOffset,1,sizeof(VkDrawIndexedIndirectCommand));
+            }
+            if(water){
+                if(biasedViewport){
+                    const VkViewport liquidViewport{.4921875f,.4921875f,float(W),float(H),0,1};
+                    vkCmdSetViewport(secondaries[i],0,1,&liquidViewport);
+                }
+                const Quad q=reflectionScene?Quad{{-.94f,.18f,receiverPools?-.08f:.94f,.98f},{.12f,.4f,.42f,.625f},1.f}
+                                            :Quad{{0.f,-.5f,1.f,1.f},{.75f,.25f,.5f,surface?.625f:1.f},.35f};
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,liquidPipe);
+                if(!mixedWater)vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+                vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
+                vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+                if(receiverPools){
+                    const Quad lower{{.08f,.18f,.94f,.98f},{.12f,.4f,.42f,.625f},3.f};
+                    vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof lower,&lower);
+                    vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+                }
+                if(magmaScene){
+                    const bool equalDepth=std::strstr(waterScene,"equal-colour")!=nullptr;
+                    // The fixture magma vertex program adds .0001 to clip depth.
+                    const Quad lava{{-.94f,-.5f,.22f,.98f},{.9f,.12f,.03f,.625f},equalDepth?LiquidPrefixDepth-.0001f:.45f};
+                    vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,magmaPipe);
+                    vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof lava,&lava);
+                    vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+                }
+            }
+            if(afterWater){
+                const Quad q{{-.8f,0.f,.8f,.25f},{.1f,.9f,.3f,1.f},.6f};
+                vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+                vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
+                vkCmdDraw(secondaries[i],4,1,0,0);
+                if(surface){
+                    // This opaque draw writes the liquid depth inside the liquid shader's discard region.
+                    const Quad hole{{.35f,.35f,.42f,.55f},{.9f,.2f,.15f,.31f},.35f};
+                    const Quad foreground{{.22f,.58f,.33f,.72f},{.7f,.8f,.14f,.4f},.25f};
+                    vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,opaquePipe);
+                    for(const auto& item:{hole,foreground}){
+                        vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof item,&item);
+                        vkCmdDraw(secondaries[i],4,1,0,0);
+                    }
+                    const Quad overlay{{.60f,.48f,.80f,.62f},{.12f,.8f,.1f,.45f},.25f};
+                    vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,overlayPipe);
+                    vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof overlay,&overlay);
+                    vkCmdDraw(secondaries[i],4,1,0,0);
+                    if(magmaScene){
+                        const Quad translucent{{-.82f,.46f,-.6f,.63f},{.12f,.8f,.1f,.45f},.25f};
+                        vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof translucent,&translucent);
+                        vkCmdDraw(secondaries[i],4,1,0,0);
+                    }
+                }
+            }
+        }
+        if(i==5){
+            const Quad q=indirectActor?Quad{{-.325f,0.f,-.275f,.55f},{1,1,1,.375f},Box}
+                :actorScene?Quad{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box}
+                                   :Quad{{-.1f,-.1f,.1f,.1f},{1,1,1,.375f},Box};
+            const VkViewport viewport{0,0,float(W),float(H),0,shadowActor&&!reflectionScene?.94f:1.f};const VkRect2D scissor{{0,0},{W,H}};
+            vkCmdSetViewport(secondaries[i],0,1,&viewport);
+            vkCmdSetScissor(secondaries[i],0,1,&scissor);
+            vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.pipeline);
+            vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
+            vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+            vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
+            if(shadowIndirect){
+                // Establish the exact world projection from a rigid, non-rasterizing indexed draw.
+                vkCmdDrawIndexed(secondaries[i],1,1,0,0,2);
+                if(shadowNonIndexed)
+                    vkCmdDrawIndirect(secondaries[i],model.buffer,ModelData::IndirectOffset,4,sizeof(VkDrawIndirectCommand));
+                else vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
+                                                   model.buffer,ModelData::CountOffset,4,sizeof(VkDrawIndexedIndirectCommand));
+            }else if(indirectActor)
+                vkCmdDrawIndexedIndirectCount(secondaries[i],model.buffer,ModelData::IndirectOffset,
+                                               model.buffer,ModelData::CountOffset,4,sizeof(VkDrawIndexedIndirectCommand));
+            else vkCmdDrawIndexed(secondaries[i],4,1,0,0,1);
+            if(actorScene&&!indirectActor){
+                const Quad rigid{{-.725f,0.f,-.675f,.55f},{1,1,1,1},Box};
+                vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof rigid,&rigid);
+                vkCmdDrawIndexed(secondaries[i],4,1,0,0,0);
+            }
+            if(actorScene){
+                VkClearAttachment clear{VK_IMAGE_ASPECT_DEPTH_BIT,0,{}};
+                clear.clearValue.depthStencil={Background,0};
+                const VkClearRect gap{{{228,111},{5,3}},0,1};
+                vkCmdClearAttachments(secondaries[i],1,&clear,1,&gap);
+            }
         }
         VKCHECK(vkEndCommandBuffer(secondaries[i]));
     }
 
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    if(std::getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_REUSABLE"))bi.flags=0;
     VKCHECK(vkBeginCommandBuffer(cb,&bi));
+    if(materialShader)material.upload(cb);
+    if(spellFogConsumer)fogConsumer.produce(cb);
+    if(indirectActor||waterScene){
+        const uint32_t count=shadowIndirect?4:waterScene?1:3;
+        const uint32_t validCount=shadowRejected?0:4;
+        if(shadowNonIndexed){
+            const VkDrawIndirectCommand draws[]={{validCount,1,0,1},{4,1,0,2},{4,1,0,0},{4,1,0,3}};
+            vkCmdUpdateBuffer(cb,model.buffer,ModelData::IndirectOffset,sizeof draws,draws);
+        }else{
+            const VkDrawIndexedIndirectCommand draws[]={{validCount,1,0,0,1},{4,1,0,0,2},{4,1,0,0,0},{4,1,0,0,3}};
+            vkCmdUpdateBuffer(cb,model.buffer,ModelData::IndirectOffset,sizeof draws,draws);
+        }
+        vkCmdUpdateBuffer(cb,model.buffer,ModelData::CountOffset,sizeof count,&count);
+        VkBufferMemoryBarrier ready{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        ready.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;ready.dstAccessMask=VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+        ready.srcQueueFamilyIndex=ready.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        ready.buffer=model.buffer;ready.offset=ModelData::IndirectOffset;ready.size=VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,0,nullptr,1,&ready,0,nullptr);
+    }
     VkClearValue clears[2];
-    clears[0].color={{1.f,1.f,1.f,1.f}};clears[1].depthStencil={Background,0};
+    clears[0].color={{1.f,1.f,1.f,hazePose ? .375f : 1.f}};
+    if(bloomScene||spellFog||(hazePose&&(!std::strncmp(hazePose,"night-",6)||!std::strncmp(hazePose,"solar-",6)||
+                              !std::strncmp(hazePose,"lunar-",6))))
+        clears[0].color={{.25f,.25f,.25f,.375f}};
+    // ~500 yards on the distant plane, with the original 3.5-yard box in front.
+    clears[1].depthStencil={reflectionScene?1.f:hazePose?.9397f:Background,0};
+    if(hazePose&&!std::strcmp(hazePose,"haze-ramp"))clears[1].depthStencil.depth=.93938f;
+    if(hazePose&&(!std::strcmp(hazePose,"static-sun")||!std::strcmp(hazePose,"static-sun-fog")))clears[1].depthStencil.depth=.9334f;
+    if(hazePose&&!std::strcmp(hazePose,"static-sun-far"))clears[1].depthStencil.depth=.9388f;
+    if(shadowActor&&!reflectionScene)clears[1].depthStencil.depth=.9334f;
+    if(hazePose&&!std::strcmp(hazePose,"static-sun-blend"))clears[1].depthStencil.depth=.9380f;
+    if(hazePose&&!std::strncmp(hazePose,"catalogue-",10)){
+        clears[0].color={{.24f,.24f,.24f,.375f}};
+        clears[1].depthStencil.depth=.9334f;
+    }
+    if(hazePose&&!std::strcmp(hazePose,"local-probe-gi")){
+        clears[0].color={{.24f,.24f,.24f,.375f}};
+        clears[1].depthStencil.depth=.918f;
+    }
+    if(hdrReference)clears[0].color={{.45f,.55f,.65f,.375f}};
+    if(std::getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE_HOUR"))clears[0].color={{.45f,.55f,.65f,.375f}};
     VkRenderPassBeginInfo rbi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rbi.renderPass=pass;rbi.framebuffer=framebuffer;rbi.renderArea={{0,0},{W,H}};rbi.clearValueCount=rpi.attachmentCount;rbi.pClearValues=clears;
+    // Prime the host using the exact same image views and a compatible framebuffer.
+    // The measured pass below clears the full scene and must use its own layouts and area.
+    VkRenderPass earlierPass=VK_NULL_HANDLE;
+    if(const char* reuse=std::getenv("NORTHLIGHT_TEST_REUSE_WORLD")){
+        VkRenderPassBeginInfo earlier=rbi;
+        if(!std::strcmp(reuse,"layouts")){
+            att[0].finalLayout=att[1].finalLayout=VK_IMAGE_LAYOUT_GENERAL;
+            VKCHECK(vkCreateRenderPass(device,&rpi,nullptr,&earlierPass));
+            earlier.renderPass=earlierPass;
+        }else if(!std::strcmp(reuse,"area")){
+            earlier.renderArea={{int32_t(W/2),0},{W/2,H}};
+        }else FAIL("unknown world reuse mode: %s",reuse);
+        VkCommandBuffer empty[5];
+        cai.commandBufferCount=5;
+        VKCHECK(vkAllocateCommandBuffers(device,&cai,empty));
+        inherit.renderPass=earlier.renderPass;
+        for(auto secondary:empty){
+            VKCHECK(vkBeginCommandBuffer(secondary,&sbi));
+            VKCHECK(vkEndCommandBuffer(secondary));
+        }
+        vkCmdBeginRenderPass(cb,&earlier,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+        vkCmdExecuteCommands(cb,5,empty);
+        vkCmdEndRenderPass(cb);
+        VkMemoryBarrier finished{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,
+            VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT};
+        vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&finished,0,nullptr,0,nullptr);
+    }
     vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-    vkCmdExecuteCommands(cb,5,secondaries);
+    // The stale control records the model and valid rows but never executes its command buffer.
+    const auto* equipmentBank=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK");
+    const bool stale=(hazePose&&!std::strcmp(hazePose,"stale-rows"))||
+                     (equipmentBank&&!std::strcmp(equipmentBank,"unexecuted"));
+    vkCmdExecuteCommands(cb,stale?5:secondaryCount,secondaries);
     vkCmdEndRenderPass(cb);   // the layer injects its pass here
+    if(hdrReference)hdr.record(cb);
 
     VkImageMemoryBarrier toCopy{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     toCopy.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;toCopy.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -209,20 +708,30 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkCmdCopyImageToBuffer(cb,color,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback,1,&region);
     VKCHECK(vkEndCommandBuffer(cb));
 
-    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
-    VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
-    VKCHECK(vkQueueWaitIdle(queue));
-    void* mapped;VKCHECK(vkMapMemory(device,readbackMemory,0,W*H*4,0,&mapped));
-    FILE* f=std::fopen(output,"wb");
-    if(!f||std::fwrite(mapped,1,W*H*4,f)!=W*H*4)FAIL("cannot write %s",output);
-    std::fclose(f);
-    std::printf("wrote %ux%u BGRA to %s\n",W,H,output);
-    vkUnmapMemory(device,readbackMemory);
+    if(submit){
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
+        VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
+        VKCHECK(vkQueueWaitIdle(queue));
+        if(hdrReference&&hdr.save(output))return 1;
+        void* mapped;VKCHECK(vkMapMemory(device,readbackMemory,0,W*H*4,0,&mapped));
+        FILE* f=std::fopen(output,"wb");
+        if(!f||std::fwrite(mapped,1,W*H*4,f)!=W*H*4)FAIL("cannot write %s",output);
+        std::fclose(f);
+        std::printf("wrote %ux%u BGRA to %s\n",W,H,output);
+        vkUnmapMemory(device,readbackMemory);
+    }
     vkDestroyCommandPool(device,pool,nullptr);
+    if(hazePose||actorScene||waterScene)model.destroy(device);
     vkDestroyPipeline(device,effectPipe,nullptr);
     vkDestroyPipeline(device,liquidPipe,nullptr);
+    vkDestroyPipeline(device,overlayPipe,nullptr);
+    vkDestroyPipeline(device,magmaPipe,nullptr);
+    vkDestroyPipeline(device,opaquePipe,nullptr);
     vkDestroyPipelineLayout(device,quadLayout,nullptr);
+    if(materialShader)material.destroy(device);
     vkDestroyFramebuffer(device,framebuffer,nullptr);
+    if(earlierPass)vkDestroyRenderPass(device,earlierPass,nullptr);
+    if(resumedPass)vkDestroyRenderPass(device,resumedPass,nullptr);
     vkDestroyRenderPass(device,pass,nullptr);
     vkDestroyImageView(device,colorView,nullptr);
     vkDestroyImageView(device,depthView,nullptr);
@@ -259,7 +768,7 @@ int main(int argc,char** argv){
     VKCHECK(vkEnumeratePhysicalDevices(instance,&count,nullptr));
     std::vector<VkPhysicalDevice> physicals(count);
     if(count)VKCHECK(vkEnumeratePhysicalDevices(instance,&count,physicals.data()));
-    VkPhysicalDevice physical=VK_NULL_HANDLE;uint32_t family=0;int best=-1;
+    VkPhysicalDevice physical=VK_NULL_HANDLE;uint32_t family=0,graphicsQueues=0;int best=-1;
     for(VkPhysicalDevice p:physicals){
         VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(p,&props);
         VkFormatProperties depth;vkGetPhysicalDeviceFormatProperties(p,VK_FORMAT_D32_SFLOAT_S8_UINT,&depth);
@@ -270,7 +779,7 @@ int main(int argc,char** argv){
         for(uint32_t f=0;f<n;++f){
             if(!(families[f].queueFlags&VK_QUEUE_GRAPHICS_BIT))continue;
             const int score=props.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU?2:props.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU?1:0;
-            if(score>best){best=score;physical=p;family=f;}
+            if(score>best){best=score;physical=p;family=f;graphicsQueues=families[f].queueCount;}
             break;
         }
     }
@@ -278,16 +787,67 @@ int main(int argc,char** argv){
     {VkPhysicalDeviceProperties props;vkGetPhysicalDeviceProperties(physical,&props);std::printf("device: %s\n",props.deviceName);}
     vkGetPhysicalDeviceMemoryProperties(physical,&memoryProperties);
 
-    const float priority=1.f;
+    const float priority[]{1.f,1.f};
+    const char* magmaSequence=std::getenv("NORTHLIGHT_VKLAYER_MAGMA_SHADE_SEQUENCE");
+    bool magmaQueues=magmaSequence&&!std::strcmp(magmaSequence,"3")&&graphicsQueues>=2;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    qci.queueFamilyIndex=family;qci.queueCount=1;qci.pQueuePriorities=&priority;
+    qci.queueFamilyIndex=family;qci.queueCount=1;qci.pQueuePriorities=priority;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.queueCreateInfoCount=1;dci.pQueueCreateInfos=&qci;
+    VkPhysicalDeviceFeatures core{};
+    VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    const bool indirect=indirectActorFixture()||std::getenv("NORTHLIGHT_TEST_WATER_SCENE")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER");
+    const char* spellFogMode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG");
+    const bool stockMaterial=std::getenv("NORTHLIGHT_TEST_WMO_CAVITY")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER")||
+                             (spellFogMode&&!std::strncmp(spellFogMode,"consumer-",9));
+    if(indirect||stockMaterial||magmaQueues){
+        VkPhysicalDeviceVulkan12Features supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&supported};
+        vkGetPhysicalDeviceFeatures2(physical,&features);
+        magmaQueues=magmaQueues&&supported.timelineSemaphore;
+        if(magmaQueues){qci.queueCount=2;v12.timelineSemaphore=VK_TRUE;}
+        if(indirect){
+            if(!features.features.multiDrawIndirect||!features.features.drawIndirectFirstInstance||!supported.drawIndirectCount)
+                FAIL("device has no indexed indirect-count drawing with first instance");
+            v12.drawIndirectCount=VK_TRUE;
+            core.multiDrawIndirect=core.drawIndirectFirstInstance=VK_TRUE;
+        }
+        if(stockMaterial){
+            if(!supported.runtimeDescriptorArray||!supported.shaderSampledImageArrayNonUniformIndexing)
+                FAIL("device has no bindless sampled-image indexing for the stock material fixture");
+            v12.runtimeDescriptorArray=v12.shaderSampledImageArrayNonUniformIndexing=VK_TRUE;
+        }
+        dci.pEnabledFeatures=&core;dci.pNext=&v12;
+    }
     VkDevice device;
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));
+    if(const char* mode=std::getenv("NORTHLIGHT_VKLAYER_MAGMA_SHADE_SEQUENCE");mode&&!std::strcmp(mode,"2"))
+        if(render(device,family,argv[1],shaders,colorOnly,false))return 1;
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
-    if(std::getenv("NORTHLIGHT_TEST_FROST_FRAMES")){
-        for(unsigned i=0;i<8;++i){Sleep(70);if(render(device,family,argv[1],shaders,colorOnly))return 1;}
+    if(spellFogMode&&!std::strcmp(spellFogMode,"consumer-layer-reuse")){
+        const auto second=std::string(argv[1])+".neutral";
+        if(render(device,family,second.c_str(),shaders,colorOnly,true,0,true))return 1;
+    }
+    if(magmaSequence){
+        const auto repeated=std::string(argv[1])+".magma-reuse";
+        if(render(device,family,repeated.c_str(),shaders,colorOnly,true,magmaQueues?1u:0u))return 1;
+    }
+    if(const char* mode=std::getenv("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW");mode&&!std::strcmp(mode,"repeat")){
+        const auto repeated=std::string(argv[1])+".repeat";
+        if(render(device,family,repeated.c_str(),shaders,colorOnly))return 1;
+    }
+    if(std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")){
+        for(unsigned frame=0;frame<30;++frame){
+            Sleep(50);
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
+        }
+    }
+    if(std::getenv("NORTHLIGHT_TEST_TIDEGLASS_RECEIVER_PLANE")||std::getenv("NORTHLIGHT_TEST_TIDEGLASS_ACTOR_OCCLUSION")){
+        // The archive index and then its current tile window load asynchronously.
+        for(unsigned frame=0;frame<8;++frame){
+            Sleep(45);
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
+        }
     }
     if(std::getenv("NORTHLIGHT_TEST_RECREATE_DEVICE")){
         VkDevice second;

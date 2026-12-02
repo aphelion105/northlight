@@ -1,0 +1,191 @@
+using nlvk::static_mirror::Arena;
+using nlvk::static_mirror::ArenaBudget;
+using nlvk::static_mirror::CoverageRadius;
+using nlvk::static_mirror::DeviceArena;
+using nlvk::static_mirror::Location;
+using nlvk::static_mirror::ResidentBudget;
+
+struct MirrorArenaHeader {uint32_t nodes,faces,vertices,materials,texels,nodeCount,faceCount,version;};
+struct MirrorArenaMaterial {
+    NorthlightGI::Vec3 albedo;
+    float cutoff;
+    uint32_t offset,width,height,address;
+    NorthlightGI::Vec3 room;
+};
+static_assert(sizeof(MirrorArenaHeader)==32&&sizeof(MirrorArenaMaterial)==44&&sizeof(NorthlightGI::BVH::RayNode)==36&&
+              sizeof(NorthlightGI::WorldVertex)==32&&sizeof(NorthlightGI::WorldTriangle)==16);
+
+std::vector<std::string> casterTileFiles(const std::filesystem::path& root,const Location& here,
+                                         NorthlightGI::Vec3 low,NorthlightGI::Vec3 high,bool complete=false){
+    auto tile=[](float v){return int(std::floor((NorthlightRegionalFog::WorldZero-v)/NorthlightRegionalFog::TileSize));};
+    std::vector<std::string> files;
+    bool center=false;
+    for(int y=tile(high.x);y<=tile(low.x);++y)for(int x=tile(high.y);x<=tile(low.y);++x){
+        const auto path=root/here.map/(std::to_string(x)+"_"+std::to_string(y)+".fg3");
+        std::error_code error;
+        if(!std::filesystem::is_regular_file(path,error)){
+            if(complete)return {};
+            continue;
+        }
+        center|=x==tile(here.eye.y)&&y==tile(here.eye.x);
+        files.push_back(NorthlightFiles::pathUtf8(path));
+    }
+    if(!center)files.clear();
+    return files;
+}
+
+Arena buildStaticMirror(std::filesystem::path root,Location here,NorthlightGI::LocalSceneCache& cache,
+                        NorthlightGI::Vec3 extent={CoverageRadius,CoverageRadius,220.f},bool complete=false,
+                        uint32_t faceLimit=UINT32_MAX,uint64_t arenaBudget=ArenaBudget,std::string* rejection=nullptr){
+    using namespace NorthlightGI;
+    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+    const Vec3 low=here.eye-extent,high=here.eye+extent;
+    const auto files=casterTileFiles(root,here,low,high,complete);
+    auto reject=[&](const std::string& reason)->Arena{if(rejection)*rejection=reason;return {};};
+    if(files.empty())return reject("missing required tiles");
+    BVH tree;
+    std::string error;
+    if(!cache.build(files,NorthlightFiles::pathUtf8(root/"models"),here.map,low,high,tree,error,
+                            [arenaBudget](uint64_t bytes){return bytes<=2*arenaBudget;}))return reject(error);
+
+    const auto& scene=tree.scene();
+    if(scene.triangles.size()>faceLimit)return reject("triangle limit exceeded");
+    std::vector<BVH::RayNode> nodes;
+    std::vector<uint32_t> order;
+    tree.exportRayTree(nodes,order);
+    const uint64_t fixed=sizeof(MirrorArenaHeader)+nodes.size()*sizeof(BVH::RayNode)+order.size()*sizeof(WorldTriangle)+
+                         scene.vertices.size()*sizeof(WorldVertex)+scene.materials.size()*sizeof(MirrorArenaMaterial);
+    if(nodes.empty()||order.empty())return reject("no casters in range");
+    if(fixed+sizeof(uint32_t)>arenaBudget)return reject("arena byte limit exceeded");
+
+    Arena result{std::move(here),{},uint32_t(nodes.size())};
+    auto& words=result.words;
+    words.reserve(size_t(fixed/4));
+    words.resize(sizeof(MirrorArenaHeader)/4);
+    auto append=[&](const auto& value){
+        const auto start=words.size();
+        words.resize(start+sizeof value/4);
+        std::memcpy(words.data()+start,&value,sizeof value);
+    };
+    MirrorArenaHeader head{};
+    head.nodes=uint32_t(words.size());for(const auto& n:nodes)append(n);
+    head.faces=uint32_t(words.size());for(auto i:order)append(scene.triangles[i]);
+    head.vertices=uint32_t(words.size());for(const auto& v:scene.vertices)append(v);
+    head.materials=uint32_t(words.size());
+
+    std::vector<uint32_t> texels{0xffffffffu};
+    std::unordered_map<const uint8_t*,uint32_t> textureOffsets;
+    for(size_t i=0;i<scene.materials.size();++i){
+        const auto& material=tree.material(i);
+        MirrorArenaMaterial value{material.albedo,material.alphaCutoff,0,1,1,
+                                  material.addressU|(material.addressV<<4),material.roomDiffuse};
+        const auto bytes=material.texels();
+        if(material.width&&material.height&&bytes.size()==uint64_t(material.width)*material.height*4){
+            value.width=material.width;value.height=material.height;
+            const auto prior=textureOffsets.emplace(bytes.data(),uint32_t(texels.size()));
+            value.offset=prior.first->second;
+            if(prior.second){
+                if(bytes.size()>arenaBudget-fixed-texels.size()*4)return reject("arena byte limit exceeded");
+                texels.resize(texels.size()+bytes.size()/4);
+                std::memcpy(texels.data()+value.offset,bytes.data(),bytes.size());
+            }
+        }
+        append(value);
+    }
+    head.texels=uint32_t(words.size());words.insert(words.end(),texels.begin(),texels.end());
+    head.nodeCount=result.nodes;head.faceCount=uint32_t(order.size());head.version=1;
+    std::memcpy(words.data(),&head,sizeof head);
+    return result;
+}
+
+// Set zero stays the ordinary effect host ABI. Only the static variant has set one.
+bool staticMirrorLayout(Device* dev){
+    auto& state=dev->host.staticMirror;
+    if(state.pipelineLayout)return true;
+    if(!state.setLayout){
+        const VkDescriptorSetLayoutBinding storage{0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,
+                                                   VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount=1;info.pBindings=&storage;
+        if(dev->CreateDescriptorSetLayout(dev->handle,&info,nullptr,&state.setLayout)!=VK_SUCCESS)return false;
+    }
+    const VkDescriptorSetLayout layouts[]={dev->host.setLayout,state.setLayout};
+    VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    info.setLayoutCount=2;info.pSetLayouts=layouts;
+    return dev->CreatePipelineLayout(dev->handle,&info,nullptr,&state.pipelineLayout)==VK_SUCCESS;
+}
+
+std::shared_ptr<const DeviceArena> uploadStaticMirror(Device* dev,const Arena& source){
+    const VkDeviceSize bytes=source.words.size()*4;
+    if(!bytes||bytes>ArenaBudget||bytes>dev->host.staticMirror.maxRange||!staticMirrorLayout(dev))return {};
+
+    auto result=std::make_shared<DeviceArena>();
+    result->location=source.location;result->device=dev->handle;
+    result->destroyBuffer=dev->DestroyBuffer;result->freeMemory=dev->FreeMemory;result->destroyPool=dev->DestroyDescriptorPool;
+    VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    buffer.size=bytes;buffer.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if(dev->CreateBuffer(dev->handle,&buffer,nullptr,&result->buffer)!=VK_SUCCESS)return {};
+    VkMemoryRequirements req{};
+    dev->GetBufferMemoryRequirements(dev->handle,result->buffer,&req);
+    if(req.size>ArenaBudget)return {};
+    constexpr VkMemoryPropertyFlags coherent=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    uint32_t type=deviceMemoryType(dev,req.memoryTypeBits,coherent|VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if(type==~0u)type=deviceMemoryType(dev,req.memoryTypeBits,coherent);
+    if(type==~0u)return {};
+    VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    memory.allocationSize=req.size;memory.memoryTypeIndex=type;
+    if(dev->AllocateMemory(dev->handle,&memory,nullptr,&result->memory)!=VK_SUCCESS||
+       dev->BindBufferMemory(dev->handle,result->buffer,result->memory,0)!=VK_SUCCESS)return {};
+    void* mapped=nullptr;
+    if(dev->MapMemory(dev->handle,result->memory,0,bytes,0,&mapped)!=VK_SUCCESS)return {};
+    // The generation is immutable before it can enter any application queue submission.
+    std::memcpy(mapped,source.words.data(),size_t(bytes));
+    dev->UnmapMemory(dev->handle,result->memory);
+
+    const VkDescriptorPoolSize storage{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1};
+    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool.maxSets=1;pool.poolSizeCount=1;pool.pPoolSizes=&storage;
+    if(dev->CreateDescriptorPool(dev->handle,&pool,nullptr,&result->pool)!=VK_SUCCESS)return {};
+    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    alloc.descriptorPool=result->pool;alloc.descriptorSetCount=1;alloc.pSetLayouts=&dev->host.staticMirror.setLayout;
+    if(dev->AllocateDescriptorSets(dev->handle,&alloc,&result->set)!=VK_SUCCESS)return {};
+    const VkDescriptorBufferInfo range{result->buffer,0,bytes};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet=result->set;write.descriptorCount=1;write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;write.pBufferInfo=&range;
+    dev->UpdateDescriptorSets(dev->handle,1,&write,0,nullptr);
+    result->bytes=req.size;
+    MirrorArenaHeader header{};
+    std::memcpy(&header,source.words.data(),sizeof header);
+    result->faceCount=header.faceCount;
+    return result;
+}
+
+std::shared_ptr<const DeviceArena> staticMirrorScene(Device* dev,const nlvk::FrameState& frame){
+    if(!NorthlightLocalLights::safeMap(frame.map)||!std::all_of(frame.position,frame.position+3,[](float v){return std::isfinite(v)&&std::abs(v)<100000.f;}))return {};
+    const Location here{frame.map,{frame.position[0],frame.position[1],frame.position[2]}};
+    std::lock_guard<std::mutex> g(hostLock);
+    auto& state=dev->host.staticMirror;
+    const auto now=GetTickCount64();
+    if(state.pending.valid()&&state.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        try {
+            auto source=state.pending.get();
+            if(source.location.covers(here)&&state.retiring.expired()){
+                if(auto next=uploadStaticMirror(dev,source)){
+                    state.retiring=state.active;state.active=std::move(next);
+                    state.used.store(true,std::memory_order_relaxed);
+                    logf("TIDEGLASS static mirror ready map=%s nodes=%u bytes=%llu radius=%.0f",here.map.c_str(),source.nodes,
+                         static_cast<unsigned long long>(state.active->bytes),CoverageRadius);
+                }else state.retryAt=now+3000;
+            }else if(source.words.empty())state.retryAt=now+3000;
+        }catch(const std::exception&){state.retryAt=now+3000;}
+    }
+    if(state.active&&state.active->location.covers(here))return state.active;
+    if(!state.pending.valid()&&state.retiring.expired()&&now>=state.retryAt){
+        try {
+            if(!state.cache)state.cache=std::make_shared<NorthlightGI::LocalSceneCache>();
+            const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
+            state.pending=std::async(std::launch::async,[root,here,cache=state.cache]{return buildStaticMirror(root,here,*cache);});
+        }catch(const std::exception&){state.retryAt=now+3000;}
+    }
+    return {};
+}
