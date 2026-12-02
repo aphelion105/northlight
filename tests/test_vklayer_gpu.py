@@ -78,7 +78,7 @@ subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.0', '-D
                                       'name Combiners_Mod:0\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_dir, haze_scene=None, reuse_world=None, bloom_scene=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_dir, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -125,6 +125,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_
         env['NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOW'] = catalogue_point_shadow
     if frost_warmup:
         env['NORTHLIGHT_TEST_FROST_WARMUP'] = '1'
+    if attachment_only_view:
+        env['NORTHLIGHT_TEST_ATTACHMENT_ONLY_VIEW'] = '1'
     if color_only:
         env['NORTHLIGHT_TEST_COLOR_ONLY'] = '1'
     if recreate:
@@ -1129,6 +1131,8 @@ try:
     weather_record('vertex', 'sand')
     frame, log = run(3, **weather_options)
     assert weather_pixels(frame) > W*H//100 and 'SANDLENS active' in log and 'sand veil' in log and 'sand grains' in log
+    attachment, _ = run(3, attachment_only_view=True, **weather_options)
+    assert weather_pixels(attachment) > W*H//100, 'sand must work without sampling the world attachment'
     dry, dry_log = run(3, sand_lens=0, **weather_options)
     assert weather_pixels(dry) == 0 and 'SANDLENS active' not in dry_log
 finally:

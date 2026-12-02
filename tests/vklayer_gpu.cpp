@@ -192,6 +192,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(ai.memoryTypeIndex==~0u||vkAllocateMemory(device,&ai,nullptr,&mem)||vkBindImageMemory(device,img,mem,0))return false;
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image=img;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=format;vi.subresourceRange={aspect,0,1,0,1};
+        VkImageViewUsageCreateInfo colorUsage{VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
+        if(aspect==VK_IMAGE_ASPECT_COLOR_BIT&&std::getenv("NORTHLIGHT_TEST_ATTACHMENT_ONLY_VIEW")){
+            colorUsage.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            vi.pNext=&colorUsage;
+        }
         return vkCreateImageView(device,&vi,nullptr,&view)==VK_SUCCESS;
     };
     VkDeviceMemory colorMemory,depthMemory;

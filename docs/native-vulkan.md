@@ -6,8 +6,8 @@ matching Northlight assets and Vulkan shaders.
 
 ## Use an existing installation
 
-If your game directory contains `Launch-Northlight-Vulkan.cmd`, run it from
-there. The launcher opens the dedicated Northlight Vulkan client and sets
+Run the supplied `Launch-Native-Vulkan.cmd` or `Launch-Northlight-Vulkan.cmd`
+from the game directory. The launcher opens the dedicated Northlight Vulkan client and sets
 `GX_VULKAN_SHADERS` to its matching shader package. The client uses its own
 `WTF` directory for settings. Use the launcher as supplied with that
 installation so the executable and shader package stay paired.
@@ -46,6 +46,8 @@ $baseClient = 'D:\Games\335_engb_mod'
 $glslang = 'C:\path\to\glslang.exe'
 
 git -C $engine checkout --detach dc9d0a529a98ae61cc624da5eba9d12371852a33
+# The upstream M3 generator checks these two inputs against their LF byte hashes.
+git -C $engine -c core.eol=lf checkout-index --force -- Extensions/ASECM3/data/animation_id_overrides.json Extensions/ASECM3/shaders/StandardSurface.hlsl
 $patch = Join-Path $northlight 'scripts/integrations/wowdecomp/northlight-x64.patch'
 git -C $engine apply --check $patch
 git -C $engine apply $patch

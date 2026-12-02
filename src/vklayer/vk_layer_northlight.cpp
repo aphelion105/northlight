@@ -2794,7 +2794,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(!hostWorld(dev,pass,world))return;
     const uint32_t w=world.key.w,h=world.key.h;
     const bool ao=s.strength>0.f||s.debug;
-    const LensWeather weather=!s.debug&&world.sampledColor?worldWeather(dev,pass):LensWeather{};
+    LensWeather weather;
+    if(!s.debug&&(world.sampledColor||s.sandLens)){
+        weather=worldWeather(dev,pass);
+        // Sand blends onto the attachment directly. Rain and snow refract a copy of the scene.
+        if(!world.sampledColor){weather.rain=0;weather.snow=0;}
+    }
     const float rain=s.rainLens&&s.rainLensStrength>0?weather.rain:0;
     const float snow=((s.snowLens&&s.snowLensStrength>0)||(s.snowFrost&&s.snowFrostStrength>0))?weather.snow:0;
     const float sand=s.sandLens&&s.sandLensStrength>0?weather.sand:0;
