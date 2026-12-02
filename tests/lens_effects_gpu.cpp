@@ -133,6 +133,28 @@ int main(int argc,char** argv){
      std::printf("PASS moving bead width %u -> %u pixels while depositing a refracting trail\n",firstWidth,width);}
    }
    drainPanel->Release();
+   // Sample at the same point inside three equal footprints on a vertical
+   // intensity ramp. A flatter cap must sample closer to the clean background.
+   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    auto* c=&panels.pixels[(size_t(y)*w+x)*4];
+    c[0]=c[1]=c[2]=static_cast<unsigned char>(std::clamp(int(y)-int(h/2)+128,0,255));
+   }
+   auto ramp=texture(d,panels);background(ramp);
+   const unsigned probeY=h/2+unsigned(.024f*h*.55f);
+   const size_t probe=(size_t(probeY)*w+w/2)*4;
+   const int cleanLevel=read()[probe];
+   int shifts[3]={};unsigned level=0;
+   for(float fill:{1.f,.72f,.50f}){
+    lens.reset();draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
+    auto& cap=draining.drops[0];cap.x=cap.previousX=draining.aspect*.5f;cap.y=cap.previousY=.5f;
+    cap.water=.024f*.024f;cap.wetRadius=NorthlightWeatherLens::Drop::depositedWidthRatio*.024f/fill;
+    cap.runLength=.08f;cap.age=1;cap.life=100;
+    background(ramp);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,0,1,nullptr,0);ok(d->EndScene());
+    shifts[level++]=cleanLevel-int(read()[probe]);
+   }
+   ramp->Release();
+   std::printf("Cap refraction on a unit ramp: %d, %d, %d levels at equal footprint\n",shifts[0],shifts[1],shifts[2]);
+   assert(shifts[0]>shifts[1] && shifts[1]>shifts[2] && shifts[2]>=0);
    lens.reset();draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
    auto& small=draining.drops[0];small.x=small.previousX=draining.aspect*.5f;
    small.y=small.previousY=.35f;small.water=.007f*.007f;small.seed=.21f;small.age=1;small.life=100;

@@ -28,6 +28,17 @@ struct Drop {
         const float u=std::max(0.f,1.f-age/settleTime);
         return u*u*(2.6f-1.6f*u);
     }
+    // A wet head has a spherical cap. As it drains, its height / footprint
+    // radius falls with the remaining fraction of its original area. For a
+    // spherical cap with aspect h, the lateral rim normal is 2h/(1+h*h).
+    static constexpr float depositedWidthRatio=.68f;
+    float lensShape(float phase,float radius)const{
+        if(phase>=0)return shape; // The same vertex component animates ice crystals.
+        const float head=radius*(phase+2.f);
+        const float fill=std::min(1.f,depositedWidthRatio*head/wetRadius);
+        const float h=fill*fill;
+        return 2.f*h/(1.f+h*h);
+    }
     float dryingTime()const{return 1.8f+1.4f*seed;}
     float filmRate()const{return .074f+.038f*seed;}
     float headMass()const{return water+snow;}
@@ -38,7 +49,7 @@ struct Drop {
         // Mass is measured as radius squared. A strip swept along the glass
         // takes more water from a broad head than from a narrow one.
         const float r=std::sqrt(water);
-        wetRadius=std::max(wetRadius,.68f*r);
+        wetRadius=std::max(wetRadius,depositedWidthRatio*r);
         const float retreat=std::min(r,distance*size*filmRate());
         const float deposited=std::min(water,retreat*(2*r-retreat));
         water-=deposited;filmWater+=deposited;
@@ -128,7 +139,7 @@ struct State {
             // it already spent on this pre-existing section of wet glass.
             p.runLength=std::min(p.runLength,.65f*rainRadius/p.filmRate());
             const float earlierRadius=radius+p.runLength*size*p.filmRate();
-            p.wetRadius=.68f*earlierRadius;p.filmWater=earlierRadius*earlierRadius-p.water;
+            p.wetRadius=Drop::depositedWidthRatio*earlierRadius;p.filmWater=earlierRadius*earlierRadius-p.water;
         }
         p.primeVisual();
     }
@@ -340,6 +351,7 @@ struct State {
     unsigned vertices(Vertex* output,unsigned height,bool rivulets=true)const{
         unsigned used=0;
         visibleParticles([&](const Drop& p,float x,float y,float r,float fraction,float opacity){
+            const float shape=p.lensShape(fraction,r);
             r=std::clamp(r,.001f,.05f);
             const float tail=rivulets?p.tail():0;
             const float bend=p.bend(tail),angle=p.angle(),ux=std::sin(angle),uy=std::cos(angle);
@@ -350,7 +362,7 @@ struct State {
                 const float across=c[0]?width:-width,along=c[1]?extent:-tail-extent;
                 const float dx=across*uy+along*ux,dy=along*uy-across*ux;
                 output[used++]={(x+dx)*height-.5f,(y+dy)*height-.5f,0,1,(x+dx)/aspect,y+dy,
-                                dx,dy,r,tail,bend,fraction,opacity,p.seed,p.shape,angle};
+                                dx,dy,r,tail,bend,fraction,opacity,p.seed,shape,angle};
             }
         });
         return used;

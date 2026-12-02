@@ -1555,7 +1555,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         if(row+3>NorthlightEffectRegisters::Rows)flush();
         rows[row][0]=x;rows[row][1]=y;
         float* flow=rows[row+1];flow[0]=std::clamp(radius,.001f,.05f);flow[1]=channels?drop.tail():0;flow[2]=drop.bend(flow[1]);flow[3]=ice;
-        float* shape=rows[row+2];shape[0]=opacity;shape[1]=drop.seed;shape[2]=drop.shape;shape[3]=drop.angle();
+        float* shape=rows[row+2];shape[0]=opacity;shape[1]=drop.seed;shape[2]=drop.lensShape(ice,radius);shape[3]=drop.angle();
         row+=3;
     });
     flush();

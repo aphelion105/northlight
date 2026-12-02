@@ -6,7 +6,7 @@ float rainChannel(float phaseWave) {
 }
 
 float4 rainGlass(float2 uv, float2 delta, float radius, float tail, float bend,
-                 float seed, float angle, float aspect, float pixel, float headScale) {
+                 float seed, float angle, float aspect, float pixel, float headScale, float rimNormal) {
     float beadRadius = radius * headScale;
     float2 down = float2(sin(angle), cos(angle)), side = float2(down.y, -down.x);
     float along = dot(delta, down), across = dot(delta, side);
@@ -37,9 +37,10 @@ float4 rainGlass(float2 uv, float2 delta, float radius, float tail, float bend,
     float slope = bend * frequency * 12.0 * phaseWave * (1.0 - abs(phaseWave));
     float2 wall = float2(1.0, -slope) * rsqrt(1.0 + slope * slope);
     float2 strandNormal = (wall * strand.x + float2(-wall.y, wall.x) * strand.y) / max(width,.00001);
-    float2 section = lerp(strandNormal, bead / max(beadRadius,.00001), head);
-    // As the raised head drains, its thin film bends the scene more gently.
-    section *= lerp(.68 + .32 * headScale, 1.0, head);
+    // The projected normal of a spherical cap grows linearly from its apex.
+    // Lower caps displace the background less and lose the steep reflecting rim.
+    float2 beadNormal = bead * (rimNormal / max(beadRadius,.00001));
+    float2 section = lerp(strandNormal * (.68 + .32 * headScale), beadNormal, head);
     float2 n = side * section.x + down * section.y;
     float steepness = saturate(dot(n,n));
     float nz = sqrt(max(1.0 - steepness, .001));

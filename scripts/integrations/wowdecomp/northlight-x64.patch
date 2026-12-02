@@ -20234,7 +20234,7 @@ index 0000000..eb24907
 +            data[1][3] = snowFraction;
 +            data[2][0] = opacity;
 +            data[2][1] = drop.seed;
-+            data[2][2] = drop.shape;
++            data[2][2] = drop.lensShape(snowFraction, radius);
 +            data[2][3] = drop.angle();
 +        });
 +    }

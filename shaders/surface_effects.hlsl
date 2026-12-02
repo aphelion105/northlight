@@ -114,7 +114,7 @@ float4 RainLens(float2 uv:TEXCOORD0):COLOR0 {
     float2 scale=float2(13*Lens.z,13),grid=uv*scale,cell=floor(grid),local=frac(grid)-.5;
     float4 pattern=lensPattern(cell,false);float life=pattern.w;
     float4 base=tex2D(LensScene,uv);
-    float4 glass=rainGlass(uv,(local-pattern.xy)/13.0,pattern.z/13.0,.16/13.0,0,0,0,Lens.z,abs(ddy(uv.y)),1.0);
+    float4 glass=rainGlass(uv,(local-pattern.xy)/13.0,pattern.z/13.0,.16/13.0,0,0,0,Lens.z,abs(ddy(uv.y)),1.0,1.0);
     base.rgb=lerp(base.rgb,glass.rgb,saturate(glass.a*life*Lens.y));
     return base;
 }

@@ -1,8 +1,8 @@
 {
-  "source_sha256": "78c28f1b3516d411a23fd24df9fc3442ccce06035171fea252c41b320a533a44",
+  "source_sha256": "69b1a914218fbacd01b2f8d32e027ed8c05430cbb50e09fe9cf3825933d4edba",
   "target": "ps_3_0",
-  "snow_lens_sha256": "f67746a0365dfd42873151cc93386c3888acf5ae3b471a2e41478355744f47fc",
-  "rain_lens_sha256": "91de9ef31d9444ce30e7ae8e604354dead04eb53f981b14026bc1ca9270136d1",
+  "snow_lens_sha256": "d06be5f9a4d4068447bdbf78e6fe45d2f7eef6fb6f8ce933c12b2c6f11f74646",
+  "rain_lens_sha256": "3df8612f1d438d582871586f2e2c5374e6aae7a4ede7bd6addef77356120e328",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -170,7 +170,7 @@
     },
     "WeatherLensParticle": {
       "bytes": 6208,
-      "sha256": "ac603c71708edfc16e3edea74d37b36728981958abfe5af3dc83bb7ee3d90087",
+      "sha256": "cbba883d24ec62630006627a27b2eaac74259cbe2b56183d08e99a954e12db6b",
       "static_instruction_slots": 405,
       "temporary_registers": 9,
       "samplers": [
@@ -179,13 +179,13 @@
       ],
       "instructions": {
         "dsy": 1,
-        "mov": 20,
+        "mov": 21,
         "if": 6,
         "rcp": 21,
         "mul": 124,
         "log": 1,
-        "add": 105,
-        "cmp": 12,
+        "add": 103,
+        "cmp": 13,
         "texldl": 4,
         "dp2add": 15,
         "rsq": 8,

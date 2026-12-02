@@ -6,8 +6,9 @@ float4 snowGlass(float2 uv, float2 delta, float radius, float tail, float bend,
     // Negative phase carries the remaining bead radius relative to its wet track.
     float liquid = 1.0 - max(ice, 0.0);
     float headScale = saturate(ice + 2.0);
+    float rimNormal = ice < 0.0 ? shape : 1.0;
     LENS_BRANCH if (liquid > .01)
-        water = rainGlass(uv, delta, radius * sqrt(liquid), tail, bend, seed, angle, aspect, pixel, headScale);
+        water = rainGlass(uv, delta, radius * sqrt(liquid), tail, bend, seed, angle, aspect, pixel, headScale, rimNormal);
 
     LENS_BRANCH if (ice <= .002) return water;
     float reach = radius * sqrt(ice) * (1.20 + .32 * seed);

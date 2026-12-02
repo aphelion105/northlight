@@ -107,6 +107,9 @@ int main(){
         };
         const auto anchor=rear();
         const float initialFilmWidth=p.wetRadius;
+        s.vertices(vertices.data(),1080);
+        float previousRim=vertices[0].shape;
+        assert(previousRim>0 && previousRim<1);
         float speed=entrySpeed,previousAlpha=1,previousHead=p.visualRadius,lastWater=p.water,filmWidth=p.wetRadius;
         bool first=true,sawFilm=false;
         NorthlightWeatherMotion::Flow turn;turn.x=-2;turn.y=-1;turn.turnX=2;
@@ -129,9 +132,11 @@ int main(){
             const float head=vertices[0].radius*(2+vertices[0].snow);
             assert(head<=previousHead+1e-8f && p.visualY<1 && p.visualY-startY<.075f);previousHead=head;
             assert(vertices[0].opacity<=previousAlpha && vertices[0].opacity>0);
+            assert(vertices[0].shape<=previousRim+1e-6f && vertices[0].shape>=0);
+            previousRim=vertices[0].shape;
             previousAlpha=vertices[0].opacity;
             if(p.dryAge>=Drop::settleTime){
-                assert(p.water==0 && head==0 && speed<.00012f);
+                assert(p.water==0 && head==0 && vertices[0].shape==0 && speed<.00012f);
                 assert(vertices[0].radius<=filmWidth);filmWidth=vertices[0].radius;
                 if(oldAge>=Drop::settleTime){assert(p.visualX==oldX && p.visualY==oldY);sawFilm=true;}
             }
