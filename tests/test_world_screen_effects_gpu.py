@@ -29,7 +29,8 @@ inputs[str(directional_visibility)]=sha(directional_visibility)
 for name in ('world_flash_shadows.h','world_flash_rendering.inl','world_atmosphere_commands.h','world_moon_floor_fog.h','material_pixel_audit.h'):
     flash_source=fp.src(name)
     inputs[str(flash_source)]=sha(flash_source)
-for name in ('screen_quad.h','screen_quad.inl','world_local_scissor.h','world_probe_atlas.h','world_shadow_programs.h','world_shadow_transition.h','world_shadow_transition.inl',
+for name in ('world_update_profile.h','world_publication.h','world_mesh_stage.h','world_mesh_publication.inl','world_build_pipeline.inl','world_point_rendering.inl',
+             'screen_quad.h','screen_quad.inl','world_local_scissor.h','world_probe_atlas.h','world_shadow_programs.h','world_shadow_transition.h','world_shadow_transition.inl',
              'world_near_environment.inl','point_shadow_face_pass.h','world_mesh_pool.h','world_render_target.h','gpu_scene.h'):
     source=fp.src(name)
     inputs[str(source)]=sha(source)

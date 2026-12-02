@@ -51,6 +51,19 @@ static std::vector<std::string> tiles(const fs::path& root,const std::string& ma
 static void run(LocalSceneCache& cache,const std::vector<std::string>& files,const std::string& models,const std::string& map,Vec3 center,const char* label,unsigned rayCount){
     Vec3 low=center-Vec3(288,288,320),high=center+Vec3(288,288,320);std::string error;WorldScene scene;auto start=Clock::now();assert(loadInstancedScenes(files,models,low,high,scene,error));double load=ms(start);BVH old;start=Clock::now();assert(old.build(std::move(scene),error));double build=ms(start);
     BVH incremental;if(!cache.build(files,models,map,low,high,incremental,error)){fprintf(stderr,"cache failure: %s\n",error.c_str());abort();}sceneEqual(old.scene(),incremental.scene());assert(old.triangleCount()==incremental.triangleCount());const auto& s=cache.stats();
+    std::vector<BVH::RayNode> boxes;
+    std::vector<uint32_t> flat,shared;
+    old.exportRayTree(boxes,flat);
+    incremental.exportRayTree(boxes,shared);
+    size_t leaves=0;
+    for(size_t i=0;i<boxes.size();++i){
+        const auto& box=boxes[i];
+        assert(i<box.end&&box.end<=boxes.size());
+        if(box.count){assert(box.first==leaves&&box.end==i+1);leaves+=box.count;}
+    }
+    assert(leaves==shared.size()&&shared.size()==incremental.triangleCount());
+    std::sort(flat.begin(),flat.end());std::sort(shared.begin(),shared.end());
+    assert(shared==flat&&std::adjacent_find(shared.begin(),shared.end())==shared.end());
     printf("%s tris=%zu pieces=%zu reads=%llu reused=%llu/%llu reusedTris=%llu old=%.1f+%.1fms incremental=%.1fms(load%.1f piece%.1f flat%.1f bvh%.1f) retain=%.2fMiB flat=%.2f bvhReserve=%.2f peak=%.2f",label,old.triangleCount(),size_t(s.pieceBuilds+s.pieceReuses),(unsigned long long)s.modelReads,(unsigned long long)s.pieceReuses,(unsigned long long)(s.pieceReuses+s.pieceBuilds),(unsigned long long)s.reusedTriangles,load,build,s.totalMs,s.loadMs,s.pieceMs,s.assembleMs,s.bvhMs,s.retainedBytes/1048576.,s.flatBytes/1048576.,s.bvhBytes/1048576.,s.peakBytes/1048576.);compareRays(old,incremental,center,rayCount);puts("");fflush(stdout);
 }
 static void fixtures(const fs::path& root){

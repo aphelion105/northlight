@@ -37,15 +37,90 @@ STUB_SOURCE = northlight_paths.SRC / 'vklayer' / 'version_stub.cpp'
 STUB_MARK = 'NorthlightLoaderVersion'
 LAYER_FILES = ('VkLayer_northlight.dll', 'VkLayer_northlight.json')
 DEFAULT_INI = """\
-# Northlight contact AO. This file is re-read about twice a second while the game runs.
-# strength: percent (0 turns the effect off, 100 is Northlight's default, up to 200)
+# Northlight Vulkan effects. Changes take effect while the game runs.
+# strength: contact AO percent (0 to 200, default 100)
 # radius:   yards
 # masks:    1 keeps AO off water and spell effects
 # fog:      1 fades AO with the game's fog
+# haze:     horizon haze strength (0 to 100, default 50). Set to 0 to disable haze.
 strength = 100
+# AO method: 0 Contact, 1 HDAO, 2 HBAO+, 3 GTAO, 4 ASSAO. Quality: 0 High, 1 Medium, 2 Low.
+aomethod = 0
+aoquality = 0
+# Preserve contact AO around skinned actors in High HBAO+ and GTAO.
+aoactor = 1
 radius = 2
 masks = 1
 fog = 1
+haze = 50
+# Start as a percentage of native fog distance, band in degrees.
+hazestart = 75
+hazeband = 6
+hazeterrain = 1
+hazeedge = 1
+hazesolar = 1
+# Rain and snow influence on horizon haze and regional fog (0 to 2).
+rainfog = 1
+bloom = 1
+# Restore this share of the art layer's reduced nighttime ambient light.
+nightbrightness = 50
+# Imported outdoor atmosphere. Requires forever-atmosphere.bin beside the game executable.
+worldfog = 1
+# Use cached regional fog when the imported profile is inactive.
+regionalfog = 0
+# Use the local world-cache for terrain heights when available.
+fogterrain = 1
+# Animate the 3D noise in authored atmosphere profiles.
+fognoise = 1
+# Moving ground-level fog banks when the imported profile is inactive.
+fogclouds = 1
+fogclouddensity = 100
+# Scatter one verified stock model point light through the active outdoor fog.
+equipmentfog = 0
+# Sky cloud artwork. Coverage is 0 to 100. Celestial style 1 uses the Forever orbit.
+skyclouds = 0
+skycloudvolume = 0
+tideglassunderwater = 0
+# Enables the Tideglass surface on supported ordinary-water draws. Restart after enabling.
+tideglasssurface = 0
+# Reflect visible scenery on the Tideglass surface.
+tideglassreflections = 0
+# Include nearby static world-cache scenery beyond the captured view.
+staticmirror = 0
+# Replay supported moving actors in full-resolution flat water reflections. Restart after enabling.
+tideglassactormirror = 0
+# Capture verified magma depth and prepare the Native halo. Restart after enabling.
+tideglassmagma = 0
+# Shade verified magma using the authored Tideglass patterns. Restart after enabling.
+tideglassmagmashade = 0
+# Apply the Native screen-space glow where typed magma coverage is available.
+tideglassmagmaglow = 0
+# Capture depth on both sides of a verified native magma draw block. Restart after enabling.
+tideglassmagmabracket = 0
+# Use the live routes of verified transports to draw analytic ship wakes.
+tideglasswakes = 0
+# Texture cavity for supported opaque WMO materials. Restart after changing this setting.
+wmocavity = 0
+# Terrain sheen for supported draws: none, auto, rain, or snow. Restart after changing this setting.
+terrainweather = none
+# Trace native precipitation on the supported terrain draw during a requested command capture. Restart after changing.
+terrainweathertrace = 0
+# Aurora strength, from 0 to 200 percent.
+aurora = 0
+skycloudcoverage = 32
+celestialstyle = 0
+# Supplemental SDR solar glare and veil, and lunar glare with verified local moon art.
+celestialeffects = 0
+rainlens = 1
+rainlensstrength = 60
+rainlenssize = 100
+rainrivulets = 1
+snowlens = 1
+snowlensstrength = 60
+snowfrost = 1
+snowfroststrength = 70
+sandlens = 1
+sandlensstrength = 60
 """
 
 
@@ -99,7 +174,9 @@ def build_stub(out):
     return dll
 
 
-PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for name in (*LAYER_FILES, 'ao.ini')))
+MINIZ_NOTICE = 'miniz-license.txt'
+LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for name in (*LAYER_FILES, 'ao.ini')))
+PACKAGE_FILES = (*LEGACY_PACKAGE_FILES, Path('northlight') / MINIZ_NOTICE)
 
 
 def check_package_output(folder):
@@ -111,9 +188,10 @@ def check_package_output(folder):
     if not entries:
         return
     layer = folder / 'northlight'
-    if (entries != {'version.dll', 'northlight'} or layer.resolve() != layer or not layer.is_dir()
-            or {p.name for p in layer.iterdir()} != {p.name for p in PACKAGE_FILES[1:]}
-            or any((folder / p).resolve() != folder / p or not (folder / p).is_file() for p in PACKAGE_FILES)
+    actual = {Path('version.dll'), *(Path('northlight') / p.name for p in layer.iterdir())} if layer.is_dir() else set()
+    if (entries != {'version.dll', 'northlight'} or layer.resolve() != layer
+            or actual not in (set(PACKAGE_FILES), set(LEGACY_PACKAGE_FILES))
+            or any((folder / p).resolve() != folder / p or not (folder / p).is_file() for p in actual)
             or not is_stub(folder / 'version.dll')):
         raise SystemExit(f'{folder} is not a Northlight package folder.')
 
@@ -138,6 +216,7 @@ def build(out):
         for name in LAYER_FILES:
             shutil.copy2(compiled / name, layer / name)
         (layer / 'ao.ini').write_bytes(DEFAULT_INI.encode('ascii'))
+        shutil.copy2(northlight_paths.REPO / 'licenses' / 'miniz.txt', layer / MINIZ_NOTICE)
         staged_zip = stage / 'package.zip'
         with zipfile.ZipFile(staged_zip, 'w', zipfile.ZIP_DEFLATED) as z:
             for path in PACKAGE_FILES:
@@ -152,7 +231,8 @@ def build(out):
             if archive.exists():
                 try:
                     with zipfile.ZipFile(archive) as existing:
-                        owned = set(existing.namelist()) == {p.as_posix() for p in PACKAGE_FILES}
+                        owned = set(existing.namelist()) in ({p.as_posix() for p in PACKAGE_FILES},
+                                                            {p.as_posix() for p in LEGACY_PACKAGE_FILES})
                 except zipfile.BadZipFile:
                     owned = False
                 if not owned:
@@ -199,6 +279,9 @@ def install(package, folder):
     layer.mkdir(exist_ok=True)
     for name in LAYER_FILES:
         shutil.copy2(package / 'northlight' / name, layer / name)
+    notice = package / 'northlight' / MINIZ_NOTICE
+    if notice.is_file():
+        shutil.copy2(notice, layer / MINIZ_NOTICE)
     if not (layer / 'ao.ini').exists():
         shutil.copy2(package / 'northlight' / 'ao.ini', layer / 'ao.ini')
     shutil.copy2(package / 'version.dll', target)
@@ -212,7 +295,7 @@ def uninstall(folder):
             raise SystemExit(f'{target} is not the Northlight loader stub; not removing it.')
         target.unlink()
     layer = folder / 'northlight'
-    for name in LAYER_FILES + ('northlight-vklayer.log',):
+    for name in LAYER_FILES + (MINIZ_NOTICE, 'northlight-vklayer.log'):
         (layer / name).unlink(missing_ok=True)
     print(f'Removed Northlight from {folder} (kept {layer / "ao.ini"} if present).')
 

@@ -6,6 +6,8 @@
 #include "../world/world_context_x64_image.h"
 #include "../world/world_camera_decode.h"
 #include "../world/sky_lighting_decode.h"
+#include "../world/stock_precipitation_x64.h"
+#include "../world/stock_sky_cloud_x64.h"
 #include "vklayer_logic.h"
 
 namespace nlvk {
@@ -21,9 +23,15 @@ struct FrameState {
     // The outdoor light: direction towards the light (world space), direct and ambient colours, day fraction.
     bool sky=false;
     float lightDirection[3]={},direct[3]={},ambient[3]={},dayFraction=0;
+    bool outdoorFog=false;
+    float fogGround=0,storm=0;
+    NorthlightX64World::StockSkyCloudBands cloudBands;
+    NorthlightX64World::StockPrecipitationSample cloudWeather;
     // From the draw rows (vk_layer_northlight.cpp).
     bool projectionLive=false;Projection projection;
+    float projectionRows[16]={};
     Fog fog;
+    bool hazeInputs=false;  // projection and fog from one opaque draw executed in this world pass
 };
 
 enum class WorldRead {Ok,NoClient,NoVulkanDevice,Scene,AttachedCamera,View};
@@ -44,9 +52,10 @@ inline const char* worldReadName(WorldRead r){
 // sky, a portrait) it is rebuilt from the camera's basis, with the side axis's sign learned from a stack read.
 // reject receives decode()'s reason when both fail.
 template<class Reader> WorldRead readWorldWith(Reader&& get,const NorthlightX64World::WorldImage& image,uintptr_t vulkanDeviceVtable,
-                                               FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr){
+                                               FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr,bool stockCloudBands=false){
     using namespace NorthlightX64World;
-    out.camera=out.sky=false;out.source=FrameState::Source::None;
+    out.camera=out.sky=out.outdoorFog=false;out.source=FrameState::Source::None;
+    out.cloudBands={};out.cloudWeather={};
     if(!image.base)return WorldRead::NoClient;
     if(!vulkanDeviceVtable)return WorldRead::NoVulkanDevice;
     Scene scene;
@@ -64,7 +73,7 @@ template<class Reader> WorldRead readWorldWith(Reader&& get,const NorthlightX64W
     std::memcpy(out.inverseView,camera.inverseView,sizeof out.inverseView);
     std::memcpy(out.position,camera.camera,sizeof out.position);
     std::memcpy(out.map,scene.map,sizeof out.map);
-    unsigned char bytes[SkySize];
+    unsigned char bytes[SkyVisible+sizeof(uint32_t)];
     NorthlightWmoContext::Lighting light;
     if(readSkyWith(get,image,bytes)&&
        NorthlightWmoContext::decodeSkyLighting(bytes,sizeof bytes,out.position,SkyDirection,SkyDirect,SkyAmbient,light)){
@@ -73,14 +82,47 @@ template<class Reader> WorldRead readWorldWith(Reader&& get,const NorthlightX64W
         std::memcpy(out.direct,light.direct,sizeof out.direct);
         std::memcpy(out.ambient,light.ambient,sizeof out.ambient);
         out.dayFraction=light.dayFraction;
+        using NorthlightWmoContext::scalar;
+        const float dx=scalar(bytes,SkyLightReference)-out.position[0];
+        const float dy=scalar(bytes,SkyLightReference+4)-out.position[1];
+        const float ground=scalar(bytes,SkyLightReference+8);
+        const float weather=scalar(bytes,SkyWeatherIntensity);
+        out.outdoorFog=NorthlightWmoContext::packed(bytes,SkyVisible)==1&&dx*dx+dy*dy<=160000.f&&
+            std::abs(ground)<=100000.f&&weather>=0.f&&weather<=1.f;
+        if(out.outdoorFog){
+            out.fogGround=ground;out.storm=weather;
+            if(stockCloudBands)out.cloudBands=decodeStockSkyCloudBands(bytes,sizeof bytes);
+        }
     }
     return WorldRead::Ok;
 }
 
-// This process's client.
-inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr){
-    const auto& image=NorthlightX64World::verifiedImage();
-    return readWorldWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::read),image.world,image.vulkanDeviceVtable,out,reject);
+inline NorthlightX64World::StockPrecipitationStatus readStockWeather(NorthlightX64World::StockPrecipitationSample& sample){
+    using namespace NorthlightX64World;
+    const auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(read);
+    static const auto source=[get]{
+        const auto& image=verifiedImage();
+        if(!image.vulkanDeviceVtable)return StockPrecipitationSource{};
+        return verifyStockPrecipitation(get,image.world.base,image.text,image.data,image.readOnly,image.world.layout);
+    }();
+    return probeStockPrecipitation(get,source,sample);
+}
+
+// Cloud bands and weather come from one open renderer frame and one game update.
+inline WorldRead readWorld(FrameState& out,NorthlightWorldCamera::Reject* reject=nullptr,bool cloudInputs=false){
+    using namespace NorthlightX64World;
+    const auto& image=verifiedImage();
+    const auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(read);
+    bool cloudBands=false;
+    StockPrecipitationSample early,current;
+    if(cloudInputs){
+        static const bool verified=verifyStockSkyClouds(get,image.world.base,image.text,image.data,image.world.layout);
+        cloudBands=verified&&readStockWeather(early)==StockPrecipitationStatus::Ready;
+    }
+    const auto result=readWorldWith(get,image.world,image.vulkanDeviceVtable,out,reject,cloudBands);
+    if(out.cloudBands.valid&&readStockWeather(current)==StockPrecipitationStatus::Ready&&
+       admitStockPrecipitation(early,current,early.frameSerial))out.cloudWeather=current;
+    return result;
 }
 
 // The world grid debug view's Regs rows (world_grid.frag): src/core/effect_registers.h's camera rows (the

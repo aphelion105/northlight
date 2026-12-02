@@ -38,9 +38,9 @@ public:
     void currentUploaded(){currentDirty_=false;}
     void previousUploaded(){previousDirty_=false;}
     void invalidateUploads(){currentDirty_=previousDirty_=true;}
-    void reset(){slots.assign(NorthlightGI::probeLayout().atlasSize(),Slot{});map.clear();invalidateUploads();}
+    void reset(size_t count=NorthlightGI::probeLayout().atlasSize()){slots.assign(count,Slot{});map.clear();invalidateUploads();}
     // Sized by the process probe layout (fixed before the first upload), like NorthlightProbeActivation.
-    void begin(const std::string& next){if(map!=next||slots.size()!=NorthlightGI::probeLayout().atlasSize()){reset();map=next;}}
+    void begin(const std::string& next,size_t count=NorthlightGI::probeLayout().atlasSize()){if(map!=next||slots.size()!=count){reset(count);map=next;}}
     // One pass over the published atlas; returns how many slots started or restarted a blend.
     unsigned publish(const std::vector<NorthlightGI::ProbeAtlasEntry>& atlas,float now){
         if(atlas.size()!=slots.size()){for(auto& slot:slots){slot.valid=false;slot.start=None;}return 0;}

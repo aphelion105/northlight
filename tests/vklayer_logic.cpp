@@ -1,10 +1,15 @@
 // Checks src/vklayer/vklayer_logic.h: the camera projection decode, the fallback projection, mapped
 // sizes, ao.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
+#include "shared_quality.h"
+#include "water_capture_plan.h"
+#include "../src/world/water_liquid_tiles.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 static int failures=0;
@@ -78,7 +83,7 @@ static void mapped(){
 
 static bool same(const nlvk::AoSettings& a,const nlvk::AoSettings& b){
     return a.nearZ==b.nearZ&&a.farZ==b.farZ&&a.fov==b.fov&&a.depthMax==b.depthMax&&a.radius==b.radius&&
-           a.strength==b.strength&&a.debug==b.debug&&a.live==b.live&&a.hideClasses==b.hideClasses&&a.masks==b.masks&&a.fog==b.fog;
+           a.strength==b.strength&&a.debug==b.debug&&a.live==b.live&&a.hideClasses==b.hideClasses&&a.masks==b.masks&&a.fog==b.fog&&a.haze==b.haze;
 }
 
 static void aoLines(){
@@ -97,6 +102,18 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"masks = 1")&&s.masks);
     CHECK(nlvk::applyAoLine(s,"fog=0")&&!s.fog);
     CHECK(nlvk::applyAoLine(s,"fog=1")&&s.fog);
+    CHECK(s.haze==50);
+    CHECK(nlvk::applyAoLine(s,"haze=33")&&s.haze==33);
+    CHECK(nlvk::applyAoLine(s,"haze=-1")&&s.haze==0);
+    CHECK(nlvk::applyAoLine(s,"haze=101")&&s.haze==100);
+    CHECK(nlvk::applyAoLine(s,"hazestart=48")&&s.hazeStart==50);
+    CHECK(nlvk::applyAoLine(s,"hazeband=18")&&s.hazeBand==15);
+    CHECK(nlvk::applyAoLine(s,"hazeterrain=0")&&!s.hazeTerrain);
+    CHECK(nlvk::applyAoLine(s,"hazeedge=0")&&!s.hazeEdge);
+    CHECK(nlvk::applyAoLine(s,"hazesolar=0")&&!s.hazeSolar);
+    CHECK(nlvk::applyAoLine(s,"rainfog=3")&&s.rainFog==2);
+    CHECK(nlvk::applyAoLine(s,"fogclouds=0")&&!s.fogClouds);
+    CHECK(nlvk::applyAoLine(s,"fogclouddensity=215")&&s.fogCloudDensity==200);
     CHECK(nlvk::applyAoLine(s,"debug=6")&&s.debug==6);
     // Clamped to the same ranges as the environment variables (near allows .001).
     CHECK(nlvk::applyAoLine(s,"near=0")&&s.nearZ==.001f);
@@ -105,7 +122,19 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"depthmax=2")&&s.depthMax==1.f);
     CHECK(nlvk::applyAoLine(s,"radius=-1")&&s.radius==.1f);
     CHECK(nlvk::applyAoLine(s,"strength=1000")&&near(s.strength,1.2f,1e-6f));
-    CHECK(nlvk::applyAoLine(s,"debug=9")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::SceneCopyView);
+    CHECK(nlvk::applyAoLine(s,"debug=8")&&s.debug==nlvk::SceneCopyView);
+    CHECK(nlvk::applyAoLine(s,"debug=10")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::ActorMaskView);
+    CHECK(!s.tideglassUnderwater&&nlvk::applyAoLine(s,"tideglassunderwater=1")&&s.tideglassUnderwater);
+    CHECK(nlvk::applyAoLine(s,"tideglassunderwater=0")&&!s.tideglassUnderwater);
+    CHECK(!s.tideglassStaticMirror&&nlvk::applyAoLine(s,"staticmirror=1")&&s.tideglassStaticMirror);
+    CHECK(nlvk::applyAoLine(s,"staticmirror=0")&&!s.tideglassStaticMirror);
+    CHECK(!s.tideglassActorMirror&&nlvk::applyAoLine(s,"tideglassactormirror=1")&&s.tideglassActorMirror);
+    CHECK(nlvk::applyAoLine(s,"tideglassactormirror=0")&&!s.tideglassActorMirror);
+    CHECK(nlvk::applyAoLine(s,"tideglassmagma=1")&&s.tideglassMagma);
+    CHECK(nlvk::applyAoLine(s,"tideglassmagma=0")&&!s.wantsMagmaReceiver());
+    CHECK(nlvk::applyAoLine(s,"tideglassmagmashade=1")&&s.tideglassMagmaShade&&s.wantsMagmaReceiver());
+    CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Magma);
+    CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Unknown);
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
     // Ignored lines change nothing.
     const nlvk::AoSettings before=s;
@@ -296,9 +325,86 @@ static void manifest(const char* path){
     std::printf("\n");
 }
 
+static void waterCaptureOrder(){
+    using nlvk::DrawClass;
+    using nlvk::LiquidOrder;
+    using nlvk::WaterCaptureStatus;
+    auto plan=[](std::initializer_list<LiquidOrder> orders){
+        return nlvk::planWaterCapture(orders.size(),[&](size_t i){return orders.begin()[i];});
+    };
+    LiquidOrder opaque=LiquidOrder::Empty, blend=LiquidOrder::Empty, liquid=LiquidOrder::Empty;
+    nlvk::noteLiquidOrder(opaque,DrawClass::Terrain);
+    nlvk::noteLiquidOrder(blend,DrawClass::Particle);
+    nlvk::noteLiquidOrder(liquid,DrawClass::Liquid);
+    nlvk::noteLiquidOrder(liquid,DrawClass::Model); // draws after the boundary stay in place
+    nlvk::noteLiquidOrder(liquid,DrawClass::Ripples);
+    const auto ready=plan({opaque,blend,LiquidOrder::Empty,liquid});
+    CHECK(ready.status==WaterCaptureStatus::Ready&&ready.before==3);
+    CHECK(plan({opaque,blend}).status==WaterCaptureStatus::NoLiquid);
+    CHECK(plan({LiquidOrder::Empty,liquid}).status==WaterCaptureStatus::NoPrefix);
+    CHECK(plan({opaque,liquid,LiquidOrder::Unclassified}).status==WaterCaptureStatus::Ready);
+
+    nlvk::noteLiquidOrder(blend,DrawClass::Liquid);
+    const auto mixed=plan({opaque,blend,liquid});
+    CHECK(mixed.status==WaterCaptureStatus::MixedSecondary&&mixed.before==1);
+    for(DrawClass draw:{DrawClass::Unknown,DrawClass::Ripples}){
+        LiquidOrder unclassified=LiquidOrder::Empty;
+        nlvk::noteLiquidOrder(unclassified,draw);
+        nlvk::noteLiquidOrder(unclassified,DrawClass::Liquid);
+        const auto rejected=plan({opaque,unclassified,liquid});
+        CHECK(rejected.status==WaterCaptureStatus::Unclassified&&rejected.before==1);
+    }
+}
+
+static void liquidArchive(const char* path,bool indoors){
+    NorthlightLiquidArchive::LiquidTiles archive;
+    CHECK(archive.open(path));
+    float eye[]={-2,-2,3},depth=0;
+    unsigned kind=0;
+    for(unsigned attempt=0;attempt<1000&&!kind;++attempt){
+        kind=archive.sample("Kalimdor",eye,depth);
+        if(!kind)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(kind==1&&depth==5);
+    eye[2]=9;
+    CHECK(!archive.sample("Kalimdor",eye,depth)&&depth==0);
+    eye[2]=.5f;
+    CHECK(!archive.sample("Kalimdor",eye,depth)&&depth==0);
+    const float wmo[]={-11,-11,4};
+    CHECK(archive.sample("Kalimdor",wmo,depth)==(indoors?3u:0u));
+    CHECK(depth==(indoors?3.f:0.f));
+}
+
+static void sharedQuality(){
+    std::istringstream input("[Quality]\nPreset=Balanced\nAOMethod=GTAO\nAORadius=275\nAOStrength=150\n"
+                             "HorizonHaze=20\nWorldFog=1\nWeather=0\n"
+                             "WeatherWindDirection=127\nWeatherWindStrength=175\nWeatherCameraMotion=0\n"
+                             "SnowLensSize=225\nSandLensSize=175\nAutoCavity=1\n");
+    std::vector<std::string> problems;
+    auto quality=NorthlightQuality::load(&input,nullptr,problems);
+    CHECK(problems.empty());
+    nlvk::AoSettings settings;
+    settings.debug=4;
+    settings.tideglassSurface=true;
+    settings.wmoCavity=true;
+    nlvk::applySharedQuality(settings,quality);
+    CHECK(settings.method==quality.aoMethod&&settings.method==3);
+    CHECK(near(settings.radius,2.75f,1e-6f)&&near(settings.strength,.9f,1e-6f));
+    CHECK(settings.haze==20&&settings.worldFog&&settings.rainFog==0&&!settings.rainLens&&!settings.snowLens);
+    CHECK(settings.weatherWindDirection==127&&settings.weatherWindStrength==175&&!settings.weatherCameraMotion);
+    CHECK(near(settings.snowLensSize,2.25f,1e-6f)&&near(settings.sandLensSize,1.75f,1e-6f));
+    CHECK(settings.debug==4&&settings.tideglassSurface&&settings.wmoCavity);
+    quality.effects=0;
+    nlvk::applySharedQuality(settings,quality);
+    CHECK(settings.strength==0&&settings.haze==0&&!settings.worldFog&&!settings.fogClouds&&!settings.bloom);
+    CHECK(settings.aurora==0&&settings.nightBrightness==0);
+    CHECK(!settings.wmoCavity);
+}
+
 int main(int argc,char** argv){
-    projection();fallback();mapped();aoLines();rows();fog();classes();hide();masks();
-    if(argc>1)manifest(argv[1]);
+    projection();fallback();mapped();aoLines();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();
+    if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
+    else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
     return failures?1:0;
 }

@@ -620,7 +620,12 @@ uint32_t BVH::partition(uint32_t start,uint32_t count,Vec3& low,Vec3& high) {
     return mid;
 }
 // Triangle and centroid bounds of order_[start,start+count).
-__attribute__((always_inline)) inline BVH::TriangleBox BVH::triangleBox(uint32_t index,const TriangleBox* cached)const{
+#ifdef _MSC_VER
+__forceinline
+#else
+__attribute__((always_inline)) inline
+#endif
+BVH::TriangleBox BVH::triangleBox(uint32_t index,const TriangleBox* cached)const{
     if(cached)return cached[index];const auto& t=scene_.triangles[index];
     const Vec3 a=scene_.vertices[t.v0].position,b=scene_.vertices[t.v1].position,c=scene_.vertices[t.v2].position;
     return {minimum(a,minimum(b,c)),maximum(a,maximum(b,c))};
@@ -952,6 +957,52 @@ RayHit BVH::traceImpl(Vec3 origin,Vec3 direction,float minT,float maxT,bool norm
     return hit;
 }
 const WorldMaterial& BVH::material(size_t index)const{return materialBank_?materialBank_->values[materialSources_[index]]:scene_.materials[index];}
+void BVH::exportRayTree(std::vector<RayNode>& boxes,std::vector<uint32_t>& triangles)const{
+    boxes.clear();
+    triangles.clear();
+    triangles.reserve(triangleCount());
+    const auto visit=[&](auto&& self,const BVH& tree,bool region,uint32_t ref,Vec3 lo,Vec3 hi,uint32_t base)->void{
+        const auto index=boxes.size();
+        boxes.push_back({lo,0,hi,0,0});
+        if(ref&LeafBit){
+            const auto first=(ref&~LeafBit)>>3,count=ref&7;
+            if(region){
+                for(uint32_t i=0;i<count;++i){
+                    const auto& piece=tree.pieces_[tree.regionOrder_[first+i]];
+                    const BVH& part=*piece.geometry;
+                    self(self,part,false,part.root_,part.rootLow_,part.rootHigh_,piece.triangleBase);
+                }
+            }else{
+                boxes[index].first=uint32_t(triangles.size());
+                boxes[index].count=count;
+                for(uint32_t i=0;i<count;++i)triangles.push_back(base+tree.order_[first+i]);
+            }
+        }else{
+            const Pair& pair=region?tree.regionPairs_[ref]:tree.pairs_[ref];
+            for(unsigned s=0;s<2;++s){
+                const Vec3 low(pair.axis[0][s],pair.axis[1][s],pair.axis[2][s]);
+                const Vec3 high(pair.axis[0][2+s],pair.axis[1][2+s],pair.axis[2][2+s]);
+                self(self,tree,region,pair.child[s],low,high,base);
+            }
+        }
+        boxes[index].end=uint32_t(boxes.size());
+    };
+    if(!regionOrder_.empty())visit(visit,*this,true,regionRoot_,regionLow_,regionHigh_,0);
+    if(order_.empty())return;
+    if constexpr(TracePairNodes){
+        visit(visit,*this,false,root_,rootLow_,rootHigh_,0);
+    }else{
+        const auto append=[&](auto&& self,uint32_t ref)->void{
+            const auto& n=nodes_[ref];
+            const auto i=boxes.size();
+            boxes.push_back({n.low,0,n.high,uint32_t(triangles.size()),n.count});
+            if(n.count)for(uint32_t j=0;j<n.count;++j)triangles.push_back(order_[n.start+j]);
+            else{self(self,n.left);self(self,n.right);}
+            boxes[i].end=uint32_t(boxes.size());
+        };
+        append(append,0);
+    }
+}
 uint64_t BVH::buildScratchBytes(size_t triangles){return uint64_t(triangles)*sizeof(Vec3);}
 size_t BVH::ownBytes()const{
     size_t bytes=sizeof(*this)+scene_.retainedBytes()+nodes_.capacity()*sizeof(Node)+pairs_.capacity()*sizeof(Pair)+order_.capacity()*sizeof(uint32_t)+opaque_.capacity()+

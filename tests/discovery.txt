@@ -605,6 +605,7 @@ test_static_shadow_coverage.py
 test_static_shadow_grouping.py
 test_static_shadow_selection.py
 test_static_shadow_transform_bounds.py
+test_stock_vulkan_shaders.py
 test_storm_bands.py
 test_stormlib_build.py
 test_stream_idle_attribution.py

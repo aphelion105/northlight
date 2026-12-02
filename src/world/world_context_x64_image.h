@@ -137,9 +137,9 @@ template<class Reader> bool readViewWith(Reader&& get,const WorldImage& image,ui
         at(base+layout.gxDevice,after)&&after==device&&at(device+layout.viewSlot,slotAfter)&&slotAfter==slot;
 }
 
-template<class Reader> bool readSkyWith(Reader&& get,const WorldImage& image,unsigned char (&sky)[SkySize]){
+template<class Reader,size_t N> bool readSkyWith(Reader&& get,const WorldImage& image,unsigned char (&sky)[N]){
     const auto& [base,layout]=image;
-    unsigned char after[SkySize];
+    unsigned char after[N];
     return base&&layout.sky&&get(base+layout.sky,static_cast<void*>(sky),sizeof sky)&&
         get(base+layout.sky,static_cast<void*>(after),sizeof after)&&!std::memcmp(sky,after,sizeof sky);
 }

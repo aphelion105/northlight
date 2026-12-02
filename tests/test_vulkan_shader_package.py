@@ -88,6 +88,22 @@ assert "std::copy(sun.begin(), sun.end(), rows[107]);" in engine_patch
 assert "primaryMoon ? moonNdotL : sunNdotL" in shadow_shader
 
 effects = (integration / "build_vulkan_effects.py").read_text(encoding="utf-8")
+opaque = engine_patch.split("void NorthlightVulkan::DrawOpaqueEffects(", 1)[1].split("bool NorthlightVulkan::DrawWorldInspection", 1)[0]
+passes = ("DrawAtmosphereVolume(*volumeDevice, map, true", "if (!importedDraw.drawn) depthReady |= DrawHorizonHaze",
+          "DrawRegionalFog(*device, map", "DrawAtmosphereVolume(*volumeDevice, map, false", "DrawLocalFog(*lightingDevice")
+indices = [opaque.index(call) for call in passes]
+assert indices == sorted(indices)
+haze = engine_patch.split("bool DrawHorizonHaze(", 1)[1].split("return copied;", 1)[0]
+assert haze.index("if (!(haze.haze[3] > 0.0f))") < haze.index("CopyWorld(*device, depthReady)")
+assert "if (amount <= 0.0) discard;" in (integration / "shaders/HorizonHaze.frag").read_text(encoding="utf-8")
+# Packed mirror vertices and HDR lookup tables use four 16-bit normalized channels.
+assert re.search(r'case VK_FORMAT_R16G16B16A16_UNORM:\s+return \{ 8,\s+false, "R16G16B16A16_UNORM" \}', engine_patch)
+# A cascade matrix occupies rows 20–22. Late water sampling also needs the original air densities in row 32.
+fog_row = int(re.search(r"constexpr unsigned FogMediumRow = (\d+);", engine_patch)[1])
+assert fog_row == 111 and "constants[FogMediumRow][0] = (0.0035f" in engine_patch
+assert "medium.forestAir = constants[FogMediumRow][0];" in engine_patch and "rows[FogMediumRow][1] = 1.0f;" in engine_patch
+assert f"regs.c[{fog_row}].x, generalForest" in (integration / "shaders/RegionalField.glsl").read_text(encoding="utf-8")
+assert f"regs.c[{fog_row}].y < 0.5" in (integration / "shaders/FogReceiverDepth.glsl").read_text(encoding="utf-8")
 for module, source in (
     ("TideglassMagmaContact", "ps_contact"),
     ("TideglassMagmaContactSpread", "ps_contact_spread"),

@@ -52,6 +52,32 @@ int main(int argc,char** argv){
    assert(model.count==1&&model.merges==1);auto stream=read();writePixels("rivulet.raw",stream);
    unsigned streamPixels=0;for(unsigned y=unsigned(h*.46f);y<unsigned(h*.485f);++y)for(unsigned x=w/2-6;x<w/2+6;++x){const auto offset=(size_t(y)*w+x)*4;streamPixels+=std::memcmp(stream.data()+offset,base.data()+offset,3)!=0;}
    assert(streamPixels>20);
+   // Only the rim's returned ray can reach the distant red panels. The direct
+   // transmission footprint stays inside the central grey band at this radius.
+   Image panels=src;
+   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    auto* c=&panels.pixels[(size_t(y)*w+x)*4];c[0]=c[1]=64;c[2]=(x<w/4||x>=3*w/4)?255:64;c[3]=255;
+   }
+   auto panelTexture=texture(d,panels);
+   lens.reset();auto& optics=NorthlightWeatherLensTestAccess::state(lens);optics.primed=true;optics.aspect=float(w)/h;optics.count=1;
+   auto& bead=optics.drops[0];bead.x=bead.previousX=optics.aspect*.5f;bead.y=bead.previousY=.6f;
+   bead.water=.000625f;bead.runLength=.32f;bead.age=1;bead.life=100;
+   background(panelTexture);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,0,1,nullptr,0);ok(d->EndScene());
+   const auto returned=read();panelTexture->Release();
+   unsigned reflectedRows=0;
+   for(unsigned y=unsigned(h*.32f);y<unsigned(h*.58f);++y){
+    bool red=false;
+    for(int x=int(w/2)-16;x<=int(w/2)+16;++x){const auto at=(size_t(y)*w+x)*4;red|=returned[at+2]>returned[at+1]+22;}
+    reflectedRows+=red;
+   }
+   const size_t center=(size_t(h*.6f)*w+w/2)*4;
+   assert(reflectedRows>h*.22f&&std::abs(int(returned[center+2])-int(returned[center+1]))<8);
+   std::printf("PASS distant scene colour returned along %u rivulet rows; centre transmits grey\n",reflectedRows);
+   lens.reset();
+   for(unsigned frame=0;frame<=144;++frame){
+    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,frame/60.,1,nullptr);ok(d->EndScene());
+    if(frame>=48&&frame%4==0)writePixels((std::string("rainfall-")+std::to_string((frame-48)/4)+".raw").c_str(),read());
+   }
    lens.reset();auto& frozen=NorthlightWeatherLensTestAccess::state(lens);frozen.primed=true;frozen.aspect=float(w)/h;frozen.count=1;
    auto& flake=frozen.drops[0];flake.x=flake.previousX=frozen.aspect*.5f;flake.y=flake.previousY=.5f;flake.snow=.000324f;flake.age=1;flake.life=100;
    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,true,0,1,nullptr,0,0);ok(d->EndScene());auto cold=read();writePixels("snow-cold.raw",cold);

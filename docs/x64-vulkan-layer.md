@@ -16,9 +16,10 @@ Do not confuse it with the other x64 Vulkan work:
 | Source-linked Native Vulkan | Northlight compiled into our own client build, `WowClientNorthlight64.exe`, through a patch to wowdecomp | `scripts/integrations/wowdecomp/`, `docs/native-vulkan.md` on branch `feat/native-vulkan` |
 | x64 D3D9 proxy | The D3D9 renderer DLL used by the x64 client's D3D9 mode | `src/proxy/`, `docs/development.md` |
 
-The user requires the injected route: no custom-built client exe.
+Both the stock-client layer and the source-linked client are supported development
+routes. They have separate runtime capabilities and verification requirements.
 
-## Status (30 November 2026)
+## Status (1 December 2026)
 
 Working:
 
@@ -32,6 +33,13 @@ Working:
 - **Contact AO.** A port of Northlight's default contact AO renders correctly
   (mode 3). It darkens creases, step edges and the ground under characters and
   props.
+- **AO methods.** In `ao.ini`, use `aomethod = 0` for Contact, `1` for HDAO,
+  `2` for HBAO+, `3` for GTAO or `4` for ASSAO. The alternate kernels use the
+  same masks, depth-aware filter and composite as Contact. `aoquality` selects
+  High (0), Medium (1) or Low (2). High HBAO+ and GTAO can correct silhouettes
+  for skinned models with matching scene depth. Compatible stock shaders
+  also identify skinned instances inside indirect draw batches. Use
+  `aoactor = 0` for an A/B control and `debug = 9` to inspect actor coverage.
 - **Live camera projection.** The layer reads the client's projection every frame
   from the per-draw constant rows (see "Camera projection" below). Reads succeed
   on more than 99.7 % of frames; on a miss it keeps the last value read.
@@ -55,6 +63,159 @@ Working:
   copy, a `Regs { vec4 c[256]; }` uniform block in the translated effects'
   layout, and GPU timestamps per pass (see "Effect host" below). Contact AO
   through the host gives the same frame, byte for byte, as before it.
+- **Horizon Haze.** The layer uses the source-linked client's GLSL and the
+  shared horizon constants. It refreshes the scene copy after Contact AO and
+  applies haze using the current world camera, projection and native fog.
+  Water and transparent effect coverage retain their captured colour. Hardware
+  tests cover distant geometry, the near box, world elevation, camera roll,
+  alpha preservation and unavailable frame inputs.
+- **Contact Bloom.** Bright pixels on the composed SDR world feed a half-resolution
+  bloom target. The layer uses the same sampling weights and composite as the
+  source-linked client, preserves target alpha, and runs before rain refraction,
+  stock bloom and UI. Set `bloom = 0` in `ao.ini` to disable the pass.
+- **Presentation diagnostics.** The log records the formats exposed to the
+  stock Vulkan instance and each swapchain's first successful Present. The
+  `scrgb` field requires both an FP16 image format and extended linear sRGB
+  colour space. The stock client's chosen swapchain settings pass through.
+- **WMO texture cavity.** Set `wmocavity = 1` before launch for verified opaque
+  `MapObjDiffuse:0` and `MapObjDiffuse:3` pipelines. If a shared quality file is
+  present, enable `Effects` and `AutoCavity` there before launch. The setting is
+  read when the layer creates the game's graphics pipelines.
+- **Static sun shadows.** Set `staticshadows = 125` in `ao.ini` to enable
+  the near and far cascades in supported daytime SDR scenes. The layer loads
+  world-cache casters and cutouts asynchronously. Its independent far caster
+  crop covers 512 yards around the camera, with opaque receivers fading out
+  from 240 to 288 yards. The near and far projections snap to their texel
+  grids and share Native Vulkan's coverage blend. Water, effects and sky keep
+  their captured colour. Set `staticshadowfar = 0` for near-only shadows or
+  `staticshadows = 0` to disable both. Regional maps and replacement of native
+  baked shadows remain pending.
+- **Animated caster shadows.** Set `actorshadows = 1` before launch and enable
+  static sun shadows. Compatible direct and indirect M2 draws keep their stock
+  skinning and alpha tests. The layer checks the projection against the current
+  world view before reprojecting into the near caster depth map. The indirect
+  vertex shader checks each instance using its live draw record. Rigid models,
+  mismatched projections and unverified layouts skip the caster map.
+- **World Fog.** The layer loads the optional local `forever-atmosphere.bin` from
+  beside the game executable. In covered outdoor regions, the source-linked
+  atmosphere shader integrates the authored layers against world depth at
+  half resolution. The depth-aware composite preserves water, transparent
+  effect coverage and target alpha. With local `world-cache` geometry and
+  fog tiles, a CPU worker builds the source-linked client's height field and
+  the volume samples it along each ray. The native light reference height
+  works as the fallback while the field loads or when tiles are unavailable.
+  Set `fogterrain = 0` in `ao.ini` to use that fallback. Authored noisy
+  layers advect the source-linked renderer's repeating 3D volume in world
+  space. The fog stays smooth while the volume is built on a worker and
+  when the selected profile has no noise. Set `fognoise = 0` to keep smooth
+  fog or `worldfog = 0` to disable the pass. Shaft shadows remain pending.
+- **Rain on the lens.** Rain draws in the world pass feed the shared droplet
+  simulation. Beads coalesce and moving drops leave winding rivulets. Both
+  refract and internally reflect the scene after AO and haze. In `ao.ini`,
+  `rainlens` enables the effect and `rainrivulets` enables the trails.
+  `rainlensstrength` defaults to 60 percent and `rainlenssize` to 100 percent.
+- **Regional Fog.** Set `regionalfog = 1` to use the cached density field
+  where the imported atmosphere is inactive. Set `worldfog = 0` to select
+  the regional path in a scene with both inputs. Light shafts need shadow maps.
+- **NightBrightness.** The native solar orbit ramps in the shared ambient
+  lift at dusk. Half-resolution world normals come from the captured depth.
+  `nightbrightness` defaults to 50 percent and treats sky, water and transparent
+  coverage as protected.
+- **Sky clouds.** Set `skyclouds = 1` for the shared moving cloud layer over
+  clear outdoor sky. `skycloudcoverage` sets coverage in percent and defaults
+  to 32. `celestialstyle = 1` lights the clouds using the Forever orbit.
+- **Solar glare and veil.** Set `celestialeffects = 1` to enable the SDR
+  passes. The shared celestial shader samples the live depth and coverage at
+  the clock-driven sun, then applies glare to sky pixels and the veil to
+  geometry. Water and effect coverage keep their original colour and alpha.
+  The stock client draws the discs. The layer records `SOLARGLARE` when it
+  submits both passes. With a verified local `world-cache/celestial/moon.fct`
+  from `renderer/build_celestial_disc_assets.py`, the setting also adds
+  depth-aware SDR lunar glare. The layer uses the stock orbit and the
+  original moon coverage so the native disc stays visible through the glare.
+  `LUNARGLARE` records the successful artwork check and pass submission.
+- **Tideglass underwater.** Set `tideglassunderwater = 1` for the shared
+  absorption and underside optics in water and slime. The layer uses the
+  verified camera immersion depth to place the water plane and keeps world
+  alpha and effect coverage. When the client cannot classify the liquid, the
+  layer can read the optional `northlight-liquids-d3d11.bin` from the directory
+  containing `WowClient64.exe`. The player package omits this game data. With
+  neither source available, the layer skips the effect.
+- **Tideglass surface.** Set `tideglasssurface = 1` and restart the client.
+  The shared water shader uses the color and depth captured before the first
+  liquid draw. It applies to verified ordinary-water draws seen from above
+  and preserves later effects, dry pixels, and destination alpha. Set
+  `tideglassreflections = 1` for screen-space reflections of visible scenery.
+  Set `staticmirror = 1` to also reflect nearby static scenery from the
+  installed world cache. The layer prepares a 160-yard region asynchronously
+  and falls back to the shared sky reflection when it cannot find scenery.
+  The optional `water.ini` beside `WowClient64.exe` supplies Tideglass settings.
+  The experimental `tideglassactormirror = 1` setting also replays supported
+  moving skinned M2 draws. Enable it before launch together with all three
+  surface and reflection options above. Set `ReflectionSurfaceFlat = 1` and
+  `ReflectionResolution = 100` in `water.ini`. A matching water plane from
+  `northlight-liquids-d3d11.bin` and the current static world cache are required.
+  The actor pass contributes only where its reflected depth is nearer than
+  the screen-space and static hits. This option defaults to off.
+- **Tideglass magma.** Set `tideglassmagmashade = 1` before launch to shade the
+  verified ordinary-magma receiver with the Native patterns and screen-space
+  shorelines. Patterns bake once and are reused across frames on devices with
+  one graphics queue family. Multiple graphics queues share the patterns when
+  timeline semaphores are enabled. The magma shader preserves water, transparent
+  coverage and destination alpha. Set `tideglassmagmaglow = 1` before launch to
+  use the Native screen-space glow on nearby opaque surfaces with a mipmapped
+  quarter-resolution halo. The `tideglassmagmabracket = 1` startup option tests
+  ownership using depth captured immediately before and after the stock magma
+  draws. It is limited to a contiguous verified magma block in a compatible
+  mixed secondary command buffer. Ground-mapped shores and temporal stirring remain
+  pending. `tideglassmagma = 1` enables receiver and halo preparation alone.
+  These options default to off.
+- **Tideglass ship wakes.** Set `tideglasswakes = 1` with the surface enabled
+  to use verified ship motion and the shared analytic wake shader. The stock
+  layer retains recent paths per device and clears them when the map changes.
+  Validated rain draws drive the shared surface rain rings, with their strength
+  controlled by `RainRingStrength` in `[Water]`.
+- **Aurora.** Set `aurora = 100` for the shared native-strength ribbons.
+  The layer identifies the authored stock sky draws. The local mask path
+  blends the ribbons after the world pass, against the final depth and
+  with destination alpha preserved.
+  On client builds that reject the incomplete Icecrown mip chain, prepare the
+  original mask from the installed game data next to the layer DLL. The player
+  ZIP contains the integration code and leaves game artwork in the local client.
+
+  ```powershell
+  python scripts/build_aurora_catalog.py --client D:\Games\wow64 --stock-mask-out D:\Games\wow64\northlight\aurora-mask.blp
+  ```
+- **Snow, frost and sand on the lens.** Recognized precipitation draws drive
+  the shared snow and sand simulation and the original weather artwork.
+  `snowlens`, `snowfrost` and `sandlens` can be switched independently.
+  The strength keys end in `strength` and accept 0 to 100 percent.
+  With the world cache installed, the layer checks static shelters above the
+  camera and tests line of sight to nearby catalogue fires. An exposed fire
+  converts snow on the lens to water and reduces frost. If geometry is absent
+  for the current region, the weather draw still drives the lens effect.
+- **Catalogue lamps in fog.** Set `cataloguefog = 1` in `ao.ini` or
+  `NORTHLIGHT_VKLAYER_CATALOGUE_FOG=1` to scatter light from authored catalogue
+  emitters. It uses the current exterior imported or regional atmosphere and
+  its terrain field. `cataloguelamplimit` bounds both the surface and volume
+  paths. The half-resolution pass clips light at opaque depth. The composite
+  preserves protected water, transparent effects and the destination alpha.
+- **Stock M2 point lights in fog.** Set `equipmentfog = 1` before launch to
+  scatter one point light from the current opaque world draw in the same
+  atmosphere as the catalogue lamps. The stock layer accepts a verified
+  single-point permutation of the Diffuse M2 vertex shader. Authored catalogue
+  lights keep their existing slots, and a matching authored light takes
+  precedence over the captured point light. The game's direct lighting is
+  left intact. This option defaults to off.
+- **Catalogue point shadows.** With catalogue lamps enabled, set
+  `cataloguepointshadows = 1` or `NORTHLIGHT_VKLAYER_CATALOGUE_POINT_SHADOWS=1`.
+  The opt-in resolves one authored lamp against an immutable static caster
+  snapshot covering the lamp's radius. Without a matching complete snapshot
+  within budget, the layer draws the lamp unshadowed.
+- **Local probe GI.** Set `probegi = 1` to enable the layer's 27-probe grid
+  using native probe lighting and visibility math. Enable `cataloguelamps`
+  to include authored local lights in the probe solve. It builds from the
+  same map's static world cache and leaves the fog and liquid paths separate.
 - **Freeing.** The host's targets, framebuffers and descriptor sets are freed
   when the client destroys the views or images they were built over.
 - **Player install.** The layer is `VK_LAYER_NORTHLIGHT` and runs contact
@@ -64,14 +225,9 @@ Working:
   `--install` and the client started normally, the layer loaded through the
   stub, read the fog and ran contact AO from the first world frame.
 
-Not done:
-
-- Contact AO has no colour bounce, by design. Bounce light belongs to
-  dedicated GI code, not yet written (next step 4), not to AO or fog.
-- No other Northlight effect is ported. There is no in-game settings panel;
-  players edit `northlight\ao.ini`.
-- Terrain draws are indirect, so their per-draw records are not decoded.
-- Static (WMO) draws' vertex-register base is unknown.
+The [Vulkan parity tracker](x64-vulkan-parity.md) records remaining effects
+and gameplay coverage. Players edit `northlight\ao.ini` for layer-specific
+controls and can share `northlight-quality.ini` with Native Vulkan.
 
 ## Build
 
@@ -82,8 +238,8 @@ python scripts/build_vulkan_layer.py
 - It writes `out/vklayer/VkLayer_northlight.dll` and its loader manifest
   `VkLayer_northlight.json`. `out/` is the path `northlight_paths.out()` returns.
 - Compiler: Zig 0.15.2 (`zig c++ -target x86_64-windows-gnu -std=c++17 -O2`).
-  The whole layer is one translation unit, `src/vklayer/vk_layer_northlight.cpp`,
-  plus `vklayer_logic.h`, its pure helpers.
+  The layer is built from `src/vklayer/vk_layer_northlight.cpp` and the shared
+  cache geometry reader in `src/gi/world_gi.cpp`.
   `AGENTS.md` describes running Zig outside the restricted sandbox.
 - Vulkan headers: `--vulkan-headers`, then `VULKAN_SDK`, then
   `tools/Vulkan-Headers-*/include`. v1.4.369 from KhronosGroup/Vulkan-Headers is
@@ -197,16 +353,76 @@ comes from `[paths] client` in `northlight.local.ini`; on this machine it is
 
 Environment variables read by the layer: `NORTHLIGHT_VKLAYER_MARKER` (mode),
 `NORTHLIGHT_VKLAYER_CAPTURE_AT`, `NORTHLIGHT_VKLAYER_NEAR`, `_FAR`, `_FOV`,
-`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`, `_MASKS`, `_FOG`,
+`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`, `_MASKS`, `_FOG`, `_HAZE`,
 `NORTHLIGHT_VKLAYER_LIVE_PROJECTION` (0 turns the live read off) and
 `NORTHLIGHT_VKLAYER_SCAN_PROJECTION` and `NORTHLIGHT_VKLAYER_HIDE` (draw classes
 to drop). The near, far and field-of-view values
 apply only until the first live read succeeds, or when the live read is off.
 
-**Client build.** Tested on the 26 November `WowClient64.exe`, SHA256
-`d2d45cda…`. The 29 November build crashes at start-up at
-`WowClient64.exe+0x2745` with or without the layer, so it was rolled back.
-Check the exe hash before you blame the layer for a start-up crash.
+`haze = 50` in `ao.ini` enables Horizon Haze at the default strength.
+When `northlight-quality.ini` exists beside the game's `northlight` directory,
+the layer reads its `[Quality]` preset and settings using the same
+parser as Native Vulkan. It takes precedence over `ao.ini` for Contact AO,
+Horizon Haze, the world fog toggle and fog banks, night brightness, Aurora,
+sky clouds and supported lens controls. The layer checks for saved profile
+changes during the next half-second of presentation. Layer diagnostics, masks
+and Tideglass controls use `ao.ini`. Removing the shared file restores the
+layer's settings from `ao.ini` and its environment defaults.
+The supported range is 0 to 100, with 0 disabling the pass. `strength = 0`
+disables Contact AO independently. Haze requires live current-pass projection
+and fog rows together with a validated world camera and sky. `hazestart`
+sets the start as 50–95 percent of native fog distance, and `hazeband` sets the
+band to 2–15 degrees. `hazeterrain` includes distant geometry. `hazeedge` uses
+cached ground height to lower the apparent horizon where supported. `hazesolar`
+uses the native solar orbit to lift haze colour on Azeroth, Kalimdor and Northrend.
+Debug views and `masks = 0` suspend haze. Haze requires mask evidence to protect
+already-composited water, particles and world text.
+
+`rainfog` controls the rain and snow contribution to haze and regional fog
+from 0 to 2. `fogclouds` enables moving ground fog banks when the imported
+atmosphere is inactive. The banks use the local terrain field, shared wind
+and 3D noise. `fogclouddensity` sets coverage from 0 to 200 percent.
+
+The 1 December harbour fixtures exercised the 26 November `WowClient64.exe`
+(`d2d45cda…`) with its matching shader distribution, and the installed
+30 November client (`da1acf00…`) with its own shaders. Both rendered the
+harbour, water, actors and English HUD using clean enGB archives. The log
+confirmed Contact AO and Horizon Haze.
+
+The installed `patch-E.mpq` adds vertex programs absent from the stock shader
+distribution. Those missing translations produced distorted geometry on the
+newer client, including the layer-disabled control. Prepare a compatible local
+package from the effective client archives and select it for the process.
+
+```powershell
+python scripts/prepare_stock_vulkan_shaders.py --client <installed-client> --engine <wowdecomp-source> --glslang <glslang.exe> --output <new-VulkanShaders-directory>
+```
+
+This producer targets the distributed November 30 storage-buffer ABI and
+preserves the stock manifest records. It translates the authored vertex
+programs and requires the pinned `dc9d0a5` upstream translator sources. Its
+MoreLight policy recognizes the existing augmentation before disabling the
+extra light bank that the stock Vulkan client does not populate. Native light,
+bone transforms and the remaining authored instructions stay active. The
+extended MoreLight bank requires its own Vulkan producer for parity.
+
+Use the gameplay runner to exercise the actual player package and preserve
+both the world target and the game's completed SDR screenshot with HUD.
+
+```powershell
+python scripts/benchmark_gameplay.py --case x64-vklayer --scene harbour --client <stock-client> --data <Data> --runtime <vklayer-package> --vulkan-shaders <matching-VulkanShaders> --resolution 1280x720 --desktop interactive --output <new-directory>
+```
+
+`--water-snapshot` verifies that the layer recorded a color and depth capture
+before the first liquid draw. It reports whether that boundary fell between
+secondaries or inside one. The game still uses its native liquid surface shading.
+
+The runner checks image completeness, size and visible detail. Inspect the
+saved images to confirm correct geometry and the intended visual change.
+`--effects 0` provides an all-effects-disabled control. The paired
+`stock-vulkan --capture-frame` case verifies the client without the player
+layer. The older clean `dc9d0a5` backend records inline commands, while this
+layer currently recognizes the later worker-secondary world pass.
 
 The launcher sets `NORTHLIGHT_DISABLE=1`, so an installed `version.dll` stub
 stays out and only the build in `out/vklayer` loads.
@@ -229,7 +445,9 @@ package holds:
 | --- | --- |
 | `version.dll` | Loader stub, `src/vklayer/version_stub.cpp` |
 | `northlight/VkLayer_northlight.dll`, `.json` | The layer and its loader manifest |
-| `northlight/ao.ini` | Settings with comments; the layer re-reads it while the game runs |
+| `northlight/ao.ini` | Layer settings with comments; the layer re-reads them while the game runs |
+| `northlight-quality.ini` | Optional shared quality profile beside the game executable, read at startup |
+| `northlight/miniz-license.txt` | License for the bundled liquid archive decompressor |
 
 The client imports `VERSION.dll` statically, and `version.dll` is not a
 KnownDLL, so the copy in the client folder loads before the client's code
@@ -264,7 +482,7 @@ files beside the DLL, in `out/vklayer/`:
 | `northlight-vklayer.log` | The layer's log, rewritten at each start |
 | `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `fog` (0 turns fog preservation off), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
-| `capture.request` | Create it: the next two frames' command streams are dumped into the log (Ctrl+Shift+F9 in game does the same) |
+| `capture.request` | Create it: the next two frames' command streams are dumped into the log, including the pre-water secondary boundary when available. Ctrl+Shift+F9 in game does the same. |
 
 `debug` views: 0 AO on the scene, 1 the AO term after the masks, 2 depth (red:
 log view distance, green: sky, blue: raw depth above 0.94), 3 normals, 4
@@ -748,8 +966,9 @@ In rough priority order:
    place of editing `ao.ini`, and a quieter log for players. Keep the debug views (modes 1, 2 and 4, the
    AO `debug` views and the `FRAMESTATE` diagnostics): the panel should
    offer them.
-4. **Write GI.** Colour bounce comes from dedicated GI code, written later.
-   Contact AO stays occlusion only, and fog stays fog.
+4. **Complete GI coverage.** Extend the current local static probe grid with
+   coarse and dynamic contributions, and validate both interiors and outdoor
+   routes against Native Vulkan.
 
 Before committing changes, run `python scripts/run_tests.py --suite source --strict`
 as `AGENTS.md` requires, and `--suite vklayer --strict` for layer changes. In-game
