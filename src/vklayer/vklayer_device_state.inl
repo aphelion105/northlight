@@ -34,7 +34,7 @@ struct Recording {
 };
 struct OpenPass {VkRenderPass rp=VK_NULL_HANDLE;VkFramebuffer fb=VK_NULL_HANDLE;VkRect2D area{};unsigned executes=0;
                 std::vector<VkCommandBuffer> secondaries;bool legacySecondary=false,waterCaptured=false,waterBlocked=false;
-                uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;};
+                uint64_t earlySpellStamp=0;bool earlySpellSplit=false,magmaBracket=false,magmaColourBracket=false;int stockUiPrefix=-1;};
 struct LiveProjection {
     nlvk::Projection value,logged;
     unsigned long long frames=0,hits=0,misses=0;
@@ -72,7 +72,9 @@ struct LiquidMaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;nlvk::LiquidSurface
                           VkPipeline projected=VK_NULL_HANDLE;};
 // Reusable readback for shot.request on this device.
 struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
-               void* mapped=nullptr;VkDeviceSize size=0;uint32_t w=0,h=0;bool rgba=false;};
+               void* mapped=nullptr;VkDeviceSize size=0;uint32_t w=0,h=0;bool rgba=false;
+               bool stockUi=false,stockUiAfter=false,stockUiSubmitted=false;
+               VkCommandBuffer stockUiOwner=VK_NULL_HANDLE;VkImage stockUiColour=VK_NULL_HANDLE;};
 
 constexpr uint32_t HostTextures=16,RegsBinding=16;
 constexpr VkDeviceSize RegsBytes=VkDeviceSize(NorthlightEffectRegisters::Rows)*16;

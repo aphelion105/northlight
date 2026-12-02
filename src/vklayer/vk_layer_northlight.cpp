@@ -38,6 +38,7 @@
 #include "contact_ao_frag.h"
 #include "contact_ao_blur_frag.h"
 #include "contact_ao_apply_frag.h"
+#include "stock_present_scrgb_frag.h"
 #include "alternate_ao.h"
 #include "actor_AOActorPrepare.h"
 #include "actor_HBAOActorOnly.h"
@@ -184,6 +185,7 @@ struct Instance {
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties=nullptr;
     PFN_vkGetPhysicalDeviceSurfaceFormatsKHR GetPhysicalDeviceSurfaceFormatsKHR=nullptr;
     bool swapchainColorSpace=false;
+    bool stockScrgb=false;
 };
 
 bool waterSnapshotEnabled=false;
@@ -237,9 +239,13 @@ struct Device {
     VkDevice handle=VK_NULL_HANDLE;
     VkPhysicalDevice physical=VK_NULL_HANDLE;
     PFN_vkGetPhysicalDeviceSurfaceFormatsKHR getSurfaceFormats=nullptr;
+    PFN_vkGetSwapchainImagesKHR getSwapchainImages=nullptr;
     bool swapchainColorSpace=false;
+    bool stockScrgb=false;
     std::mutex presentationLock;
     std::unordered_map<VkSwapchainKHR, VkSurfaceFormatKHR> firstPresents;
+    std::unordered_map<VkSwapchainKHR, std::vector<VkImage>> stockScrgbImages;
+    std::unordered_set<VkRenderPass> stockScrgbPasses;
     PFN_vkGetDeviceProcAddr gdpa=nullptr;
 #define NL_MEMBER(name) PFN_vk##name name=nullptr;
     NL_DEVICE_FUNCS(NL_MEMBER)
@@ -252,6 +258,7 @@ struct Device {
     SpellFogConsumerState spellConsumer;
     StockAppearance appearance;
     AoShot aoShot;
+    std::atomic<bool> stockUiArmed{false};
     LiveProjection liveProjection;
     LiveFog liveFog;
     FrameStats frameStats;
@@ -526,6 +533,7 @@ std::string constants(Device* dev,const SetBinding& b,uint32_t dynamicOffset,std
 }
 
 // ---- instance -------------------------------------------------------------------------------------
+#include "stock_hdr_transport.inl"
 VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,const VkAllocationCallbacks* alloc,VkInstance* out){
     auto* link=static_cast<VkLayerInstanceCreateInfo*>(const_cast<void*>(info->pNext));
     while(link&&!(link->sType==VK_STRUCTURE_TYPE_LOADER_INSTANCE_CREATE_INFO&&link->function==VK_LAYER_LINK_INFO))
@@ -534,9 +542,28 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,c
     const PFN_vkGetInstanceProcAddr next=link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     link->u.pLayerInfo=link->u.pLayerInfo->pNext;
     auto create=reinterpret_cast<PFN_vkCreateInstance>(next(VK_NULL_HANDLE,"vkCreateInstance"));
-    const VkResult r=create(info,alloc,out);
+    VkInstanceCreateInfo changed=*info;
+    std::vector<const char*> extensions;
+    const auto contains=[&](const char* name){
+        for(uint32_t i=0;i<info->enabledExtensionCount;++i)
+            if(strcmp(info->ppEnabledExtensionNames[i],name)==0)return true;
+        return false;
+    };
+    const bool stockHdrApp=stockScrgbApp(info->pApplicationInfo);
+    const bool addColourSpace=stockHdrApp&&contains(VK_KHR_SURFACE_EXTENSION_NAME)&&
+        !contains(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)&&stockColorSpaceAvailable(next);
+    if(addColourSpace){
+        extensions.assign(info->ppEnabledExtensionNames,info->ppEnabledExtensionNames+info->enabledExtensionCount);
+        extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+        changed.enabledExtensionCount=uint32_t(extensions.size());
+        changed.ppEnabledExtensionNames=extensions.data();
+    }
+    const VkResult r=create(addColourSpace?&changed:info,alloc,out);
     if(r!=VK_SUCCESS)return r;
     auto* inst=new Instance;
+    inst->swapchainColorSpace=addColourSpace;
+    inst->stockScrgb=stockHdrApp;
+    if(addColourSpace)logf("WSI stock scRGB diagnostic enabled the instance colour-space extension");
     inst->handle=*out;inst->gipa=next;
     inst->DestroyInstance=reinterpret_cast<PFN_vkDestroyInstance>(next(*out,"vkDestroyInstance"));
     inst->GetPhysicalDeviceProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(next(*out,"vkGetPhysicalDeviceProperties"));
@@ -593,7 +620,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     dev->handle=*out;dev->gdpa=nextD;
     dev->physical=physical;
     dev->getSurfaceFormats=inst->GetPhysicalDeviceSurfaceFormatsKHR;
+    dev->getSwapchainImages=reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(nextD(*out,"vkGetSwapchainImagesKHR"));
     dev->swapchainColorSpace=inst->swapchainColorSpace;
+    dev->stockScrgb=inst->stockScrgb;
     dev->waterSceneDevice=waterSnapshotEnabled;
     // These extensions can issue draws or bind draw state outside the legacy graphics journal.
     for(uint32_t i=0;dev->waterSceneDevice&&i<info->enabledExtensionCount;++i){
@@ -725,14 +754,49 @@ void logSurfaceFormats(Device* dev,VkSurfaceKHR surface){
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device,const VkSwapchainCreateInfoKHR* info,const VkAllocationCallbacks* alloc,VkSwapchainKHR* out){
     Device* dev=deviceOf(device);
-    const VkResult r=dev->CreateSwapchainKHR(device,info,alloc,out);
+    bool converted=useStockScrgb(dev,*info);
+    if(info->oldSwapchain&&dev->stockScrgb){
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        const bool previous=dev->stockScrgbImages.count(info->oldSwapchain)!=0;
+        if(previous!=converted){
+            logf("WSI stock scRGB diagnostic surface format changed after swapchain creation");
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+        }
+    }
+    VkSwapchainCreateInfoKHR changed=*info;
+    std::vector<VkImage> images;
+    if(converted){
+        changed.imageFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
+        changed.imageColorSpace=VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT;
+    }
+    VkResult r=dev->CreateSwapchainKHR(device,&changed,alloc,out);
+    if(converted&&r==VK_SUCCESS){
+        uint32_t count=0;
+        if(dev->getSwapchainImages(device,*out,&count,nullptr)==VK_SUCCESS&&count&&count<=32){
+            images.resize(count);
+            const auto listed=dev->getSwapchainImages(device,*out,&count,images.data());
+            if(listed==VK_SUCCESS&&count)images.resize(count);
+            else images.clear();
+        }
+        if(images.empty()){
+            dev->DestroySwapchainKHR(device,*out,alloc);
+            r=VK_ERROR_INITIALIZATION_FAILED;
+        }
+    }
+    if(converted&&r!=VK_SUCCESS&&!info->oldSwapchain){
+        logf("WSI stock scRGB diagnostic unavailable result=%d, using the requested surface",int(r));
+        converted=false;
+        changed=*info;
+        r=dev->CreateSwapchainKHR(device,info,alloc,out);
+    }
     logf("SWAPCHAIN %llx r=%d %ux%u format=%d colorSpace=%d images>=%u usage=%x present=%d old=%llx",r==VK_SUCCESS?hid(*out):0ull,int(r),
-         info->imageExtent.width,info->imageExtent.height,int(info->imageFormat),int(info->imageColorSpace),info->minImageCount,
+         info->imageExtent.width,info->imageExtent.height,int(changed.imageFormat),int(changed.imageColorSpace),info->minImageCount,
          info->imageUsage,int(info->presentMode),hid(info->oldSwapchain));
     if(r==VK_SUCCESS){
         {
             std::lock_guard<std::mutex> guard(dev->presentationLock);
-            dev->firstPresents.insert_or_assign(*out,VkSurfaceFormatKHR{info->imageFormat,info->imageColorSpace});
+            dev->firstPresents.insert_or_assign(*out,VkSurfaceFormatKHR{changed.imageFormat,changed.imageColorSpace});
+            if(converted)dev->stockScrgbImages.emplace(*out,std::move(images));
         }
         logSurfaceFormats(dev,info->surface);
     }
@@ -744,6 +808,7 @@ VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device,VkSwapchainKHR sw
     {
         std::lock_guard<std::mutex> guard(dev->presentationLock);
         dev->firstPresents.erase(swapchain);
+        dev->stockScrgbImages.erase(swapchain);
     }
     dev->DestroySwapchainKHR(device,swapchain,alloc);
 }
@@ -828,7 +893,23 @@ bool stockEquipmentBank(uint64_t hash){
 VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelineCache cache,uint32_t count,const VkGraphicsPipelineCreateInfo* infos,
                                                       const VkAllocationCallbacks* alloc,VkPipeline* out){
     Device* dev=deviceOf(device);
-    const VkResult r=createStockSurfacePipeline(dev,cache,count,infos,alloc,out);
+    VkResult r;
+    const int fragment=count==1&&dev->stockScrgb?stockPresentFragment(dev,infos[0]):-1;
+    if(fragment>=0){
+        VkShaderModule shader=VK_NULL_HANDLE;
+        VkShaderModuleCreateInfo module{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        module.codeSize=sizeof stock_present_scrgb_frag_spv;
+        module.pCode=stock_present_scrgb_frag_spv;
+        r=dev->CreateShaderModule(device,&module,nullptr,&shader);
+        if(r!=VK_SUCCESS)return r;
+        VkPipelineShaderStageCreateInfo stages[2]={infos[0].pStages[0],infos[0].pStages[1]};
+        stages[fragment].module=shader;
+        VkGraphicsPipelineCreateInfo converted=infos[0];
+        converted.pStages=stages;
+        r=dev->CreateGraphicsPipelines(device,cache,count,&converted,alloc,out);
+        dev->DestroyShaderModule(device,shader,nullptr);
+        if(r==VK_SUCCESS)logf("WSI stock scRGB diagnostic replaced the final SDR transfer");
+    }else r=createStockSurfacePipeline(dev,cache,count,infos,alloc,out);
     static std::atomic<unsigned> logged{0};
     std::vector<nlvk::DrawClass> classes(count,nlvk::DrawClass::Unknown);
     {
@@ -938,7 +1019,21 @@ std::string attachmentText(VkFormat format,VkSampleCountFlagBits samples,VkAttac
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPassCreateInfo* info,const VkAllocationCallbacks* alloc,VkRenderPass* out){
     Device* dev=deviceOf(device);
+    VkRenderPassCreateInfo changed=*info;
+    VkAttachmentDescription colour{};
+    bool converted=false;
+    if(stockPresentPass(*info)){
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        converted=!dev->stockScrgbImages.empty();
+    }
+    if(converted){
+        colour=info->pAttachments[0];
+        colour.format=VK_FORMAT_R16G16B16A16_SFLOAT;
+        changed.pAttachments=&colour;
+        info=&changed;
+    }
     const VkResult r=dev->CreateRenderPass(device,info,alloc,out);
+    if(r!=VK_SUCCESS)return r;
     std::string s;
     for(uint32_t i=0;i<info->attachmentCount;++i){const auto& a=info->pAttachments[i];s+=attachmentText(a.format,a.samples,a.loadOp,a.storeOp,a.initialLayout,a.finalLayout);}
     s+=fmt(" subpasses=%u",info->subpassCount);
@@ -947,6 +1042,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device,const VkRenderPa
                info->pSubpasses[i].pResolveAttachments?1:0);
     {
         std::lock_guard<std::mutex> g(objectLock);
+        if(converted)dev->stockScrgbPasses.emplace(*out);
         dev->renderPasses[*out]=s;
         PassShape shape;
         shape.attachments.assign(info->pAttachments,info->pAttachments+info->attachmentCount);
@@ -973,6 +1069,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device,VkRenderPass pass,c
     {
         std::lock_guard<std::mutex> g(objectLock);
         dev->passShapes.erase(pass);
+        dev->stockScrgbPasses.erase(pass);
         dev->renderPasses.erase(pass);
         auto marker=dev->markerPasses.find(pass);
         if(marker!=dev->markerPasses.end()){
@@ -1023,6 +1120,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device,const VkImageViewCreateInfo* info,const VkAllocationCallbacks* alloc,VkImageView* out){
     Device* dev=deviceOf(device);
+    VkImageViewCreateInfo changed=*info;
+    if(info->format==VK_FORMAT_B8G8R8A8_UNORM){
+        std::lock_guard<std::mutex> guard(dev->presentationLock);
+        for(const auto& [swapchain,images]:dev->stockScrgbImages)
+            if(std::find(images.begin(),images.end(),info->image)!=images.end()){
+                changed.format=VK_FORMAT_R16G16B16A16_SFLOAT;
+                info=&changed;
+                break;
+            }
+    }
     const VkResult r=dev->CreateImageView(device,info,alloc,out);
     if(r==VK_SUCCESS){
         bool viewAllowsSampling=true;
@@ -1411,6 +1518,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
 // ao.ini, or NORTHLIGHT_VKLAYER_HIDE, so the classification can be checked on screen. Indirect draws
 // count once per call.
 thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
+thread_local VkPipeline boundGraphicsPipeline=VK_NULL_HANDLE;
 thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
 thread_local bool boundFogSource=false,boundEquipmentBank=false;
 thread_local NorthlightWeather::Kind boundWeather=NorthlightWeather::Kind::None;
@@ -1426,7 +1534,7 @@ void bindClass(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
      fog=source!=dev->fogSources.end();boundEquipmentBank=fog&&source->second;
      const auto weather=dev->weatherPipelines.find(pipeline);
      boundWeather=c==nlvk::DrawClass::Weather&&weather!=dev->weatherPipelines.end()?weather->second:NorthlightWeather::Kind::None;}
-    boundCb=cb;boundClass=c;boundFogSource=fog;
+    boundCb=cb;boundGraphicsPipeline=pipeline;boundClass=c;boundFogSource=fog;
     if(boundEquipmentBank&&equipmentFogTraceWanted.load(std::memory_order_relaxed))
         dev->equipmentFogTrace.binds.fetch_add(1,std::memory_order_relaxed);
 }
@@ -2194,17 +2302,31 @@ void freeShot(Device* dev){
     shot=AoShot{};
 }
 
-void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
+void copyShot(VkCommandBuffer cb,Device* dev,const HostWorld& world,VkBuffer buffer,VkDeviceSize at){
+    VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    barrier.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.oldLayout=world.colorLayout;barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    barrier.image=world.colorImage;barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+    VkBufferImageCopy region{};region.bufferOffset=at;region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    region.imageExtent={world.key.w,world.key.h,1};
+    dev->CmdCopyImageToBuffer(cb,world.colorImage,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,buffer,1,&region);
+    barrier.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;barrier.newLayout=world.colorLayout;
+    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+}
+
+void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world,bool paired=false){
     auto& t=dev->aoShot;
     if(!world.transferColor||(world.colorFormat!=VK_FORMAT_B8G8R8A8_UNORM&&world.colorFormat!=VK_FORMAT_R8G8B8A8_UNORM)){
         logf("SHOT unsupported world target format=%d transferSource=%d",int(world.colorFormat),int(world.transferColor));
         t.requested=false;
         return;
     }
-    const auto image=world.colorImage;
-    const auto layout=world.colorLayout;
     const auto w=world.key.w,h=world.key.h;
-    const VkDeviceSize size=VkDeviceSize(w)*h*4;
+    const VkDeviceSize size=VkDeviceSize(w)*h*(paired?8:4);
     if(t.size!=size){
         freeShot(dev);
         t.requested=true;
@@ -2221,35 +2343,22 @@ void recordShot(VkCommandBuffer cb,Device* dev,const HostWorld& world){
            dev->MapMemory(dev->handle,t.memory,0,VK_WHOLE_SIZE,0,&t.mapped)!=VK_SUCCESS){logf("SHOT buffer failed");freeShot(dev);return;}
         t.size=size;
     }
-    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.srcAccessMask=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
-    b.oldLayout=layout;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
-    VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={w,h,1};
-    dev->CmdCopyImageToBuffer(cb,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,t.buffer,1,&region);
-    VkImageMemoryBarrier back=b;back.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
-    back.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    back.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;back.newLayout=layout;
-    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&back);
+    copyShot(cb,dev,world,t.buffer,0);
     t.recorded=true;t.at=presents.load();t.w=w;t.h=h;t.rgba=world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM;
+    t.stockUi=paired;t.stockUiAfter=false;t.stockUiSubmitted=false;
+    t.stockUiOwner=paired?cb:VK_NULL_HANDLE;t.stockUiColour=paired?world.colorImage:VK_NULL_HANDLE;
 }
 
-// Called after a present: two presents after the copy was recorded, wait for the GPU and write shot.bmp.
-void dumpShot(Device* dev){
-    std::lock_guard<std::mutex> g(aoLock);
-    auto& t=dev->aoShot;
-    if(!t.recorded||presents.load()<t.at+2)return;
-    dev->DeviceWaitIdle(dev->handle);
-    const std::wstring path=layerDir+L"\\shot.bmp";
+bool writeShot(const AoShot& t,const wchar_t* name,size_t at){
+    const std::wstring path=layerDir+name;
     if(FILE* f=_wfopen(path.c_str(),L"wb")){
         BITMAPFILEHEADER fh{};BITMAPINFOHEADER ih{};
         ih.biSize=sizeof ih;ih.biWidth=LONG(t.w);ih.biHeight=-LONG(t.h);ih.biPlanes=1;ih.biBitCount=32;ih.biCompression=BI_RGB;
-        fh.bfType=0x4d42;fh.bfOffBits=sizeof fh+sizeof ih;fh.bfSize=DWORD(fh.bfOffBits+t.size);
+        fh.bfType=0x4d42;fh.bfOffBits=sizeof fh+sizeof ih;fh.bfSize=DWORD(fh.bfOffBits+size_t(t.w)*t.h*4);
         fwrite(&fh,sizeof fh,1,f);fwrite(&ih,sizeof ih,1,f);
         std::vector<unsigned char> row(size_t(t.w)*4);
         for(uint32_t y=0;y<t.h;++y){
-            std::memcpy(row.data(),static_cast<const unsigned char*>(t.mapped)+size_t(y)*row.size(),row.size());
+            std::memcpy(row.data(),static_cast<const unsigned char*>(t.mapped)+at+size_t(y)*row.size(),row.size());
             for(uint32_t x=0;x<t.w;++x){
                 if(t.rgba)std::swap(row[size_t(x)*4],row[size_t(x)*4+2]);
                 row[size_t(x)*4+3]=255;
@@ -2257,8 +2366,21 @@ void dumpShot(Device* dev){
             fwrite(row.data(),1,row.size(),f);
         }
         fclose(f);
-        logf("SHOT wrote %ux%u world target",t.w,t.h);
+        return true;
     }
+    return false;
+}
+
+// After the known successful submit and two presents, wait for the GPU and write the readback.
+void dumpShot(Device* dev){
+    std::lock_guard<std::mutex> g(aoLock);
+    auto& t=dev->aoShot;
+    if(!t.recorded||presents.load()<t.at+2)return;
+    if(t.stockUi&&(!t.stockUiSubmitted||!t.stockUiAfter))return;
+    if(dev->DeviceWaitIdle(dev->handle)!=VK_SUCCESS)return;
+    const bool saved=t.stockUi?(writeShot(t,L"\\pre-ui.bmp",0)&&writeShot(t,L"\\post-ui.bmp",size_t(t.w)*t.h*4)):
+        writeShot(t,L"\\shot.bmp",0);
+    if(saved)logf("SHOT wrote %ux%u %s",t.w,t.h,t.stockUi?"stock interface pair":"world target");
     t.recorded=false;t.requested=false;
 }
 
@@ -3302,9 +3424,12 @@ std::string passBegin(Device* dev,const VkRenderPassBeginInfo* b){
     if(i!=dev->renderPasses.end())s+=i->second;
     return s;
 }
+#include "stock_pre_ui_study.inl"
+
 VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass(VkCommandBuffer cb,const VkRenderPassBeginInfo* b,VkSubpassContents c){
     Device* dev=deviceOf(cb);
     passBegun(dev,cb,b,c==VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+    stockUiOpen(dev,cb,b,c);
     if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(dev,b));
     dev->CmdBeginRenderPass(cb,b,c);
 }
@@ -3320,7 +3445,11 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass2KHR(VkCommandBuffer cb,const VkRen
     if(capturing.load(std::memory_order_relaxed))record(cb,passBegin(dev,b));
     dev->CmdBeginRenderPass2KHR(cb,b,s);
 }
-VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass(VkCommandBuffer cb){Device* dev=deviceOf(cb);record(cb,"END_PASS");dev->CmdEndRenderPass(cb);passEnded(dev,cb);}
+VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass(VkCommandBuffer cb){
+    Device* dev=deviceOf(cb);
+    record(cb,"END_PASS");dev->CmdEndRenderPass(cb);
+    stockUiClosed(dev,cb);passEnded(dev,cb);
+}
 VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass2(VkCommandBuffer cb,const VkSubpassEndInfo* e){Device* dev=deviceOf(cb);record(cb,"END_PASS");dev->CmdEndRenderPass2(cb,e);passEnded(dev,cb);}
 VKAPI_ATTR void VKAPI_CALL CmdEndRenderPass2KHR(VkCommandBuffer cb,const VkSubpassEndInfo* e){Device* dev=deviceOf(cb);record(cb,"END_PASS");dev->CmdEndRenderPass2KHR(cb,e);passEnded(dev,cb);}
 VKAPI_ATTR void VKAPI_CALL CmdNextSubpass(VkCommandBuffer cb,VkSubpassContents c){record(cb,"NEXT_SUBPASS");deviceOf(cb)->CmdNextSubpass(cb,c);}
@@ -3492,6 +3621,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
     if(keep){
+        if(n&&inst)stockUiDraw(dev,cb,false);
         drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
@@ -3527,6 +3657,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
     if(keep){
+        if(max)stockUiDraw(deviceOf(cb),cb,true);
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCount(c,b,o,cbuf,co,max,s);};
         auto* dev=deviceOf(cb);
         const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb):VK_NULL_HANDLE;
@@ -3539,6 +3670,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
     if(keep){
+        if(max)stockUiDraw(deviceOf(cb),cb,true);
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirectCountKHR(c,b,o,cbuf,co,max,s);};
         auto* dev=deviceOf(cb);
         const auto restore=cls==nlvk::DrawClass::Terrain&&max?terrainAutoDraw(dev,cb):VK_NULL_HANDLE;
@@ -3695,7 +3827,12 @@ NL_WATER_GUARD(CmdWaitEvents,false,true,(,uint32_t count,const VkEvent* events,V
     (,count,events,before,after,memCount,mem,bufCount,buf,imgCount,img))
 NL_WATER_GUARD(CmdWaitEvents2,false,true,(,uint32_t count,const VkEvent* events,const VkDependencyInfo* infos),(,count,events,infos))
 NL_WATER_GUARD(CmdWaitEvents2KHR,false,true,(,uint32_t count,const VkEvent* events,const VkDependencyInfo* infos),(,count,events,infos))
-NL_WATER_GUARD(CmdWriteTimestamp,false,false,(,VkPipelineStageFlagBits stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
+#include "stock_hdr_ui_timestamps.inl"
+VKAPI_ATTR void VKAPI_CALL CmdWriteTimestamp(VkCommandBuffer cb,VkPipelineStageFlagBits stage,VkQueryPool pool,uint32_t query){
+    blockWaterScene(cb,false,false);
+    traceStockHdrUiTimestamp(cb,stage,pool,query);
+    deviceOf(cb)->CmdWriteTimestamp(cb,stage,pool,query);
+}
 NL_WATER_GUARD(CmdWriteTimestamp2,false,false,(,VkPipelineStageFlags2 stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
 NL_WATER_GUARD(CmdWriteTimestamp2KHR,false,false,(,VkPipelineStageFlags2 stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
 NL_WATER_GUARD(CmdPushDescriptorSetWithTemplate,false,false,(,VkDescriptorUpdateTemplate t,VkPipelineLayout layout,uint32_t set,const void* data),(,t,layout,set,data))
@@ -3956,7 +4093,9 @@ VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const Vk
         terrainAutoSubmitResult(dev,activated,result);
         return result;
     };
-    return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
+    const auto result=submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
+    if(result==VK_SUCCESS)stockUiSubmit(dev,hasCommand);
+    return result;
 }
 VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSubmitInfo2* submits,VkFence fence){
     Device* dev=deviceOf(queue);
@@ -3980,7 +4119,9 @@ VkResult submit2(PFN_vkQueueSubmit2 next,VkQueue queue,uint32_t count,const VkSu
         terrainAutoSubmitResult(dev,activated,result);
         return result;
     };
-    return submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
+    const auto result=submitMagmaPatterns(dev,queue,hasCommand,[&]{return auroraMaskSubmit(dev,queue,hasCommand,submit);});
+    if(result==VK_SUCCESS)stockUiSubmit(dev,hasCommand);
+    return result;
 }
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue q,uint32_t n,const VkSubmitInfo2* s,VkFence f){return submit2(deviceOf(q)->QueueSubmit2,q,n,s,f);}
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue q,uint32_t n,const VkSubmitInfo2* s,VkFence f){return submit2(deviceOf(q)->QueueSubmit2KHR,q,n,s,f);}
@@ -4032,7 +4173,11 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
             dev->firstPresents.erase(recorded);
         }
     }
-    if(markerMode==3)dumpShot(dev);
+    if(stockUiStudyMode()&&frame%60==0){
+        const auto marker=layerDir+L"\\pre-ui.request";
+        if(DeleteFileW(marker.c_str()))dev->stockUiArmed.store(true,std::memory_order_relaxed);
+    }
+    if(markerMode==3||stockUiStudyMode())dumpShot(dev);
     auroraReadEvidence(dev);
     return result;
 }
