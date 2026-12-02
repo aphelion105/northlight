@@ -7,6 +7,9 @@
 #include "displacement_shader_patch.h"
 #include "hdr_sky_foreground.h"
 #include "native_material_capture_patch.h"
+#if defined(NORTHLIGHT_TEST_CROWD_MRT) || defined(NORTHLIGHT_TEST_MATERIAL_OWNERSHIP)
+#include "effect_coverage.h"
+#endif
 
 struct ModelNormalPacketTestAccess {
     // A frozen reference renderer can still run the pre-existing MRT cases.
@@ -68,7 +71,11 @@ int main(int argc,char** argv){
     auto module=LoadLibraryA(argv[1]);assert(module);auto create=(IDirect3D9*(WINAPI*)(UINT))GetProcAddress(module,"Direct3DCreate9");assert(create);auto api=create(D3D_SDK_VERSION);assert(api);
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* raw=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&raw));
-    NativeCalls calls(raw);DeviceMirror mirror;ExtensionDevice extension(&calls,&mirror);MirrorGuard held(mirror.gate);d=&extension;
+    NativeCalls calls(raw);DeviceMirror mirror;ExtensionDevice extension(&calls,&mirror);
+#ifdef NORTHLIGHT_TEST_MATERIAL_OWNERSHIP
+    assert(mirror.gate.setExclusive(true));
+#endif
+    MirrorGuard held(mirror.gate);d=&extension;
     const unsigned W=timing?3840:oddGrid?257:256,H=timing?2160:oddGrid?259:256;IDirect3DSurface9* depth=nullptr;ok(d->CreateDepthStencilSurface(W,H,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&depth,nullptr));
     D3DVERTEXELEMENT9 elements[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},{0,12,D3DDECLTYPE_UBYTE4N,0,D3DDECLUSAGE_BLENDWEIGHT,0},{0,16,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},{0,20,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_NORMAL,0},{0,32,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,0},{0,48,D3DDECLTYPE_D3DCOLOR,0,D3DDECLUSAGE_COLOR,0},{0,52,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_TEXCOORD,7},{0,64,D3DDECLTYPE_FLOAT2,0,D3DDECLUSAGE_TEXCOORD,6},D3DDECL_END()};IDirect3DVertexDeclaration9* decl=nullptr;ok(d->CreateVertexDeclaration(elements,&decl));
     auto bytes=read(dir+"human-0.mesh");unsigned nv,ni;std::memcpy(&nv,bytes.data()+4,4);std::memcpy(&ni,bytes.data()+8,4);assert(bytes.size()==12+nv*48+ni*4);auto* originalVertices=bytes.data()+12;auto* indices=originalVertices+nv*48;
@@ -100,6 +107,11 @@ int main(int argc,char** argv){
     auto state=[&](Target& color){for(unsigned i=1;i<4;++i)ok(d->SetRenderTarget(i,nullptr));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,color.s));ok(d->SetDepthStencilSurface(depth));viewport(color);
         for(auto key:{D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_FOGENABLE})ok(d->SetRenderState(key,FALSE));
         ok(d->SetRenderState(D3DRS_ZENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));ok(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,timing?15:7));ok(d->SetRenderState(D3DRS_CLIPPING,TRUE));ok(d->SetRenderState(D3DRS_DEPTHBIAS,0));ok(d->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS,0));ok(d->SetVertexDeclaration(decl));bind(0,checker);};
+#ifdef NORTHLIGHT_TEST_CROWD_MRT
+#include "crowd_material_instancing.inc"
+#elif defined(NORTHLIGHT_TEST_MATERIAL_OWNERSHIP)
+#include "material_ownership_gpu.inc"
+#endif
     unsigned cases=0,commits=0;
     std::vector<std::string> files={"model-vs3-rigid.bin","model-vs3-skinned.bin","model-vs3-weighted.bin","model-vs3-weighted4.bin"};
     if(std::ifstream(dir+"model-vs3-local.bin").good())files.push_back("model-vs3-local.bin");

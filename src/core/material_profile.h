@@ -24,7 +24,15 @@ private:
     struct CPU {uint64_t exclusive=0,inclusive=0,items=0,bytes=0;unsigned calls=0;};
     using Census=NorthlightShaderDrawCensus;
     static constexpr unsigned ShaderBins=Census::Classes*Census::Routes;
-    struct Pair {IDirect3DQuery9* first=nullptr,*last=nullptr;Stage stage=Admission;unsigned tag=0,shaderBin=ShaderBins;uint64_t items=0;};
+    struct Pair {IDirect3DQuery9* first=nullptr,*last=nullptr;Stage stage=Admission;unsigned tag=0,shaderBin=ShaderBins;uint64_t items=0;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        IDirect3DQuery9 *submitBegin=nullptr,*submitEnd=nullptr,*occlusion=nullptr;
+        bool havePixels=false;
+        DWORD pixels=0;
+        unsigned submits=0,ordinal=0,vertices=0,startIndex=0;
+        uint64_t before=0,inside=0,after=0,submitTick=0,submitCpuStart=0,submitCpuNs=0;
+#endif
+    };
     struct Slot {std::vector<Pair> pairs;IDirect3DQuery9* frequency=nullptr,*disjoint=nullptr;uint64_t frame=0;unsigned used=0,attempted=0,targetCalls=0;std::array<unsigned,Tags> nativeVisits{};bool pending=false,sceneClosed=false;};
     IDirect3DDevice9* d;Clock clock;
     std::array<CPU,StageCount*Tags> cpu{};std::array<uint64_t,CounterCount> counts{};Slot slots[Ring];Scope* parent=nullptr;
@@ -34,6 +42,10 @@ private:
     std::unique_ptr<Census> census=Census::configured();
     const unsigned spanLimit=fullScene?Census::MaxGpuSpans:census?census->gpuSpans:Census::DefaultGpuSpans;
     bool collectShaders=false;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    const bool countPixels=[] {const char* v=std::getenv("NORTHLIGHT_PROFILE_SHADER_PIXELS");return v&&v[0]=='1'&&!v[1];}();
+    bool gameOwnsOcclusion=false;
+#endif
     uint64_t submissionFrame=0,sceneStart=0,sceneEnd=0,effectsEnd=0;
     static uint64_t now(){return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
     uint64_t tick(){++reads;return clock();}
@@ -42,7 +54,11 @@ private:
         if(census&&census->targeting)logf("SCENE_SHADER_GPU_COVERAGE frame=%llu attempted=%u measured=0 complete=0 status=%s",
             (unsigned long long)s.frame,s.targetCalls,reason);
     }
-    void releaseGPU(){gpu=-1;gpuOpen=false;for(auto& s:slots){for(auto& p:s.pairs){dropQuery(p.first);dropQuery(p.last);}s.pairs.clear();dropQuery(s.frequency);dropQuery(s.disjoint);s.pending=false;s.used=s.attempted=0;}}
+    void releaseGPU(){gpu=-1;gpuOpen=false;for(auto& s:slots){for(auto& p:s.pairs){dropQuery(p.first);dropQuery(p.last);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        dropQuery(p.submitBegin);dropQuery(p.submitEnd);dropQuery(p.occlusion);
+#endif
+    }s.pairs.clear();dropQuery(s.frequency);dropQuery(s.disjoint);s.pending=false;s.used=s.attempted=0;}}
     void fail(const char* operation,HRESULT hr){if(!gpuDisabled)logf("MATERIAL_GPU disabled operation=%s hr=%08lx CPU_profiling_retained=1",operation,(unsigned long)uint32_t(hr));for(const auto& s:slots)if(s.pending)missingShaderGPU(s,"query-error");gpuDisabled=true;releaseGPU();}
     bool create(D3DQUERYTYPE type,IDirect3DQuery9*& q){if(q)return true;HRESULT hr=d->CreateQuery(type,&q);++queryCreates;if(FAILED(hr)||!q){fail("create",FAILED(hr)?hr:E_FAIL);return false;}return true;}
     bool issue(IDirect3DQuery9* q,DWORD flags){HRESULT hr=q->Issue(flags);if(FAILED(hr)){fail("issue",hr);return false;}return true;}
@@ -51,6 +67,9 @@ private:
         if(gpuOpen||s.used>=spanLimit)return -1;
         try{if(s.pairs.size()==s.used)s.pairs.emplace_back();}catch(...){fail("allocation",E_FAIL);return -1;}
         const unsigned i=s.used;auto& p=s.pairs[i];
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        p.submits=0;p.havePixels=false;p.pixels=0;
+#endif
         if(!create(D3DQUERYTYPE_TIMESTAMP,p.first)||!create(D3DQUERYTYPE_TIMESTAMP,p.last))return -1;
         p.stage=stage;p.tag=tag;p.items=0;p.shaderBin=ShaderBins;if(!issue(p.first,D3DISSUE_END))return -1;++s.used;gpuOpen=true;return int(i);
     }
@@ -93,6 +112,28 @@ public:
     bool recording()const{return active;}
     uint64_t frameNumber()const{return frame;}
     Census* shaderCensus(){return collectShaders?census.get():nullptr;}
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    void observeGameOcclusion(){gameOwnsOcclusion=true;}
+    template<class Draw> HRESULT measureIndexedSubmit(unsigned vertices,unsigned startIndex,Draw&& draw){
+        if(!gpuOpen||fullScene||!collectShaders||!census->matches())return draw();
+        if(census->draw.route!=Census::Native&&census->draw.route!=Census::Immediate)return draw();
+        auto& slot=slots[gpu];auto& p=slot.pairs[slot.used-1];
+        if(p.stage!=NativeDraw||++p.submits!=1)return draw();
+        if(!create(D3DQUERYTYPE_TIMESTAMP,p.submitBegin)||!create(D3DQUERYTYPE_TIMESTAMP,p.submitEnd)
+            ||!issue(p.submitBegin,D3DISSUE_END))return draw();
+        p.ordinal=census->eligible;p.vertices=vertices;p.startIndex=startIndex;
+        // A game-owned occlusion query can span arbitrary draws. Only issue
+        // the optional counter on devices where the game never acquired one.
+        if(countPixels&&!gameOwnsOcclusion){
+            if(!p.occlusion){d->CreateQuery(D3DQUERYTYPE_OCCLUSION,&p.occlusion);++queryCreates;}
+            p.havePixels=p.occlusion&&!FAILED(p.occlusion->Issue(D3DISSUE_BEGIN));
+        }
+        p.submitCpuStart=now();const HRESULT hr=draw();p.submitCpuNs=now()-p.submitCpuStart;
+        if(p.havePixels)p.havePixels=!FAILED(p.occlusion->Issue(D3DISSUE_END));
+        issue(p.submitEnd,D3DISSUE_END);
+        return hr;
+    }
+#endif
     void shaderSubmitted(int span,bool success){
         if(!collectShaders||!census->haveDraw)return;
         census->submit(success);
@@ -109,6 +150,11 @@ public:
     void count(Counter c,uint64_t amount=1){if(active)counts[c]+=amount;}
     void beginFrame(uint64_t number,bool sample,bool timeline=true){
         endFrame();if(fullScene&&timeline){submissionFrame=number;sceneStart=now();sceneEnd=effectsEnd=0;}
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        // The separate coverage experiment needs several samples in a ten-second
+        // marker. Keep the production frame profiler's own cadence unchanged.
+        if(timeline&&countPixels&&census&&census->targeting&&!fullScene&&number%31==0)sample=true;
+#endif
         if(!sample)return;active=true;frame=number;++epoch;cpu={};counts={};parent=nullptr;reads=queryNs=queryCreates=0;nativeCpuVisits=nativeCpuSkipped=0;gpuSample=false;
         collectShaders=bool(census);if(census)census->reset();
         if(gpuDisabled)return;uint64_t began=tick();
@@ -146,6 +192,20 @@ public:
             for(unsigned i=0;i<s.used;++i){auto& p=s.pairs[i];uint64_t a=0,b=0;
                 hr=p.first->GetData(&a,sizeof a,0);if(hr==S_FALSE){ready=false;break;}if(FAILED(hr)){fail("start",hr);return;}
                 hr=p.last->GetData(&b,sizeof b,0);if(hr==S_FALSE){ready=false;break;}if(FAILED(hr)){fail("end",hr);return;}
+#ifdef NORTHLIGHT_PROFILE_BUILD
+                if(p.submits==1){
+                    uint64_t first=0,last=0;
+                    hr=p.submitBegin->GetData(&first,sizeof first,0);if(hr==S_FALSE){ready=false;break;}if(FAILED(hr)){fail("submit-start",hr);return;}
+                    hr=p.submitEnd->GetData(&last,sizeof last,0);if(hr==S_FALSE){ready=false;break;}if(FAILED(hr)){fail("submit-end",hr);return;}
+                    if(first<a||last<first||b<last){valid=false;break;}
+                    p.submitTick=first;p.before=first-a;p.inside=last-first;p.after=b-last;
+                    if(p.havePixels){
+                        hr=p.occlusion->GetData(&p.pixels,sizeof p.pixels,0);
+                        if(hr==S_FALSE){ready=false;break;}
+                        if(FAILED(hr))p.havePixels=false;
+                    }
+                }
+#endif
                 if(b<a){valid=false;break;}auto& r=results[unsigned(p.stage)*Tags+p.tag];const double ms=double(b-a)*1000/double(hz);r.ms+=ms;r.items+=p.items;++r.calls;
                 if(p.shaderBin<ShaderBins){auto& shader=shaderResults[p.shaderBin];shader.ms+=ms;shader.items+=p.items;++shader.calls;}}
             if(!ready)continue;s.pending=false;
@@ -154,6 +214,18 @@ public:
                 logf("%s frame=%llu stage=%s domain=%u mode=%u spans=%u ms=%.6f items=%llu",fullScene?"SCENE_GPU":"MATERIAL_GPU",(unsigned long long)s.frame,name(Stage(i/Tags)),(i%Tags)/4,i%4,r.calls,r.ms,(unsigned long long)r.items);}
             logf("%s frame=%llu attempted=%u measured=%u complete=%u sumIntervalsMs=%.6f",fullScene?"SCENE_GPU_COVERAGE":"MATERIAL_GPU_COVERAGE",(unsigned long long)s.frame,s.attempted,s.used,unsigned(s.used==s.attempted&&(!fullScene||s.sceneClosed)&&(!census||!census->targeting||fullScene)),total);
             if(census&&census->targeting){
+#ifdef NORTHLIGHT_PROFILE_BUILD
+                for(unsigned i=0;i<s.used;++i){const auto& p=s.pairs[i];
+                    if(p.shaderBin>=ShaderBins)continue;
+                    const auto route=p.shaderBin%Census::Routes;
+                    if(route!=Census::Native&&route!=Census::Immediate)continue;
+                    if(p.submits!=1){logf("SCENE_SHADER_SUBMIT frame=%llu span=%u submits=%u route=%s",(unsigned long long)s.frame,i,p.submits,Census::routeName(route));continue;}
+                    const double ms=1000.0/double(hz);
+                    logf("SCENE_SHADER_SUBMIT frame=%llu span=%u submits=1 ordinal=%u vertices=%u startIndex=%u primitives=%llu beforeMs=%.6f physicalMs=%.6f afterMs=%.6f physicalCpuMs=%.6f route=%s samplesKnown=%u passingSamples=%lu gpuSubmitTicks=%llu gpuHz=%llu cpuSubmitStartNs=%llu",
+                        (unsigned long long)s.frame,i,p.ordinal,p.vertices,p.startIndex,(unsigned long long)p.items,p.before*ms,p.inside*ms,p.after*ms,p.submitCpuNs*1e-6,Census::routeName(route),unsigned(p.havePixels),(unsigned long)p.pixels,
+                        (unsigned long long)p.submitTick,(unsigned long long)hz,(unsigned long long)p.submitCpuStart);
+                }
+#endif
                 unsigned measured=0;
                 for(unsigned i=0;i<ShaderBins;++i){const auto& r=shaderResults[i];if(!r.calls)continue;
                     measured+=r.calls;

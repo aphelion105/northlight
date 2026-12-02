@@ -16,7 +16,7 @@ sys.path.insert(0,str(ROOT))
 import northlight_paths as fp
 fp.use_source_modules()
 from world_scene_builder import Assets
-from extract_signatures import variants
+from extract_signatures import fnv1a64, variants
 from extract_m2_shader_families import collect
 import windows_gpu_guard
 
@@ -38,7 +38,13 @@ timing_state.add_argument('--timing-blend',action='store_true',help='Include a s
 timing_state.add_argument('--timing-srgb',action='store_true',help='Keep native sRGB writes enabled throughout the receiver draws')
 timing_state.add_argument('--timing-fixed-pixel',action='store_true',help='Finish each frame with an unsupported fixed-function scene-depth writer')
 timing_state.add_argument('--timing-capture-hazard',action='store_true',help='Finish the immutable queue early after the native MRT audit')
+crowd=parser.add_mutually_exclusive_group()
+crowd.add_argument('--material-ownership',action='store_true',help='Verify retained pixel constants, sampler state and a mid-run observer on the two crowd shaders')
+crowd.add_argument('--crowd-mrt',action='store_true',help='Compare four scalar and instanced actor poses using the measured crowd shader pairs')
 args=parser.parse_args()
+crowd_fixture=args.crowd_mrt or args.material_ownership
+if crowd_fixture and (args.reference_native or args.reference_packet_layout or args.timing_draws):
+    parser.error('Crowd fixtures require the current renderer and a correctness run')
 if args.hybrid and (args.reference_native or args.reference_packet_layout):
     parser.error('--hybrid requires the current normal renderer')
 if args.x64 and args.reference_native:
@@ -52,8 +58,17 @@ try:
     for name,index in [('rigid',1),('skinned',11),('weighted',21),('weighted4',51)]:
         (fixture/('model-vs3-'+name+'.bin')).write_bytes(programs[index])
     (fixture/'ModelAlphaPS.bin').write_bytes(next(variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_mod.bls')))[2])
+    if crowd_fixture:
+        for name,expected in [('combiners_opaque',0x777239a63edea3a1),('combiners_opaque_mod2xna_alpha',0xd8a9f0acf8d263d3)]:
+            code=next(code for _,_,code in variants(assets.read(f'shaders\\pixel\\ps_3_0\\{name}.bls')) if fnv1a64(code)==expected)
+            (fixture/f'{expected:016x}.bin').write_bytes(code)
 finally:assets.close()
-local=collect(fp.client_root())[0][0xe8d455338d8ae2ff][1]
+records=collect(fp.client_root())[0]
+local=records[0xe8d455338d8ae2ff][1]
+if crowd_fixture:
+    crowd_keys=(0xd26558bb3994fc81 if args.material_ownership else 0x9fc660afba57ebef,0xbc62083b7435826c)
+    for key in crowd_keys:
+        (fixture/f'{key:016x}.bin').write_bytes(records[key][1])
 (fixture/'model-vs3-local.bin').write_bytes(local)
 env={**fp.zig_env(),'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1'}
 if args.capture_source:env['NORTHLIGHT_TEST_NORMAL_SOURCE']='1'
@@ -70,6 +85,8 @@ def run(tag,command):
 
 exe=out/'native-models.exe'
 includes=['-DNORTHLIGHT_TEST_NORMAL_HYBRID'] if args.hybrid else []
+if args.material_ownership:includes.append('-DNORTHLIGHT_TEST_MATERIAL_OWNERSHIP')
+if args.crowd_mrt:includes.append('-DNORTHLIGHT_TEST_CROWD_MRT')
 packet_reference_scope=None
 if args.reference_native:
     overlay=out/'native-reference';overlay.mkdir();(overlay/'model_normal_renderer.h').write_bytes(fp.src('model_normal_renderer.h').read_bytes())
@@ -96,9 +113,18 @@ if args.reference_packet_layout:
     includes=['-I'+str(overlay)]
 sample_grid=not (args.reference_packet_layout or args.reference_native)
 if sample_grid: includes.append('-DNORTHLIGHT_TEST_NORMAL_SAMPLE_GRID')
-run('compile',[fp.zig(),'c++','-target','x86_64-windows-gnu' if args.x64 else 'x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-Wno-return-type',*includes,*fp.test_include_flags(),ROOT/'tests/model_normal_native_gpu.cpp',fp.src('world_gi.cpp'),'-luser32','-o',exe])
+run('compile',[fp.zig(),'c++','-target','x86_64-windows-gnu' if args.x64 else 'x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-Wno-return-type',*includes,*fp.test_include_flags(),ROOT/'tests/model_normal_native_gpu.cpp',fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe])
 data=bytearray(exe.read_bytes());at=struct.unpack_from('<I',data,0x3c)[0]+22;struct.pack_into('<H',data,at,struct.unpack_from('<H',data,at)[0]|0x20);exe.write_bytes(data)
 backends=[]
+if crowd_fixture:
+    marker='MATERIAL_OWNERSHIP_GPU_PASS' if args.material_ownership else 'CROWD_MRT_PAIR_PASS'
+    for i,path in enumerate(args.backend):
+        windows_gpu_guard.processes()
+        text=run('gpu-'+str(i),[exe,path.resolve(),str(fixture)+'/'])
+        for key in crowd_keys:
+            assert f'{marker} vs={key:016x}.bin' in text
+        print(text,flush=True)
+    sys.exit(0)
 for i,path in enumerate(args.backend):
     windows_gpu_guard.processes();path=path.resolve();text=run('gpu-'+str(i),[exe,path,str(fixture)+'/'])
     assert 'MODEL_NORMAL_NATIVE_GPU_PASS' in text

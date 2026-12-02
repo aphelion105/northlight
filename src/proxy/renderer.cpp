@@ -3759,7 +3759,11 @@ public:
     HRESULT STDMETHODCALLTYPE GetVertexShader(IDirect3DVertexShader9** ppShader) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->GetVertexShader(ppShader);if(SUCCEEDED(hr)){mirrorResources.wrap(ppShader);}return hr;}
     HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* pShader) override{Guard mirrorLock(mirrorState.gate);return ext->SetPixelShader(mirrorResources.unwrap(pShader));}
     HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9** ppShader) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->GetPixelShader(ppShader);if(SUCCEEDED(hr)){mirrorResources.wrap(ppShader);}return hr;}
-    HRESULT STDMETHODCALLTYPE CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateQuery(Type, ppQuery);if(SUCCEEDED(hr)){mirrorResources.wrap(ppQuery);}return hr;}
+    HRESULT STDMETHODCALLTYPE CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9** ppQuery) override{Guard mirrorLock(mirrorState.gate);HRESULT hr=ext->CreateQuery(Type, ppQuery);if(SUCCEEDED(hr)){
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(Type==D3DQUERYTYPE_OCCLUSION&&ppQuery&&*ppQuery&&materialProfile)materialProfile->observeGameOcclusion();
+#endif
+        mirrorResources.wrap(ppQuery);}return hr;}
     // 0.3.192 (MEMMAP): address-space snapshot at a device lifecycle point (see address_space_snapshot.h). Always on, never throws.
     // task 42: the in-world points (world-entry, memory-deferred, periodic) are queued to the async memory sampler's thread (memmapAsync):
     // the render thread only formats the label and the tally and copies them into the sampler's job slot.
@@ -5197,6 +5201,12 @@ public:
         hybridNormalDraw=hybrid?&*hybrid:nullptr;
 #ifdef NORTHLIGHT_PROFILE_BUILD
         NorthlightStream::ReplayFrameProfile::IndexedDraw* timing=nullptr;
+        if(auto* row=NorthlightMrtRuns::active){
+            const auto vi=vsHashes.find(mirrorState.vertexShader);
+            const auto pi=psHashes.find(mirrorState.pixelShader);
+            if(vi!=vsHashes.end())row->vs=vi->second;
+            if(pi!=psHashes.end())row->ps=pi->second;
+        }
         if(auto* profile=NorthlightStream::sampledIndexedReplay){
             const auto& shader=classifyVs(mirrorState.vertexShader);
             timing=&profile->indexed[shader.terrain?8:shader.wmo?9:shader.family];
@@ -5215,14 +5225,18 @@ public:
         auto serial=[&]{
             if(hybrid)hybrid->submitted=true;
 #ifdef NORTHLIGHT_PROFILE_BUILD
+            auto physical=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
+            auto measured=[&]{return materialProfile?materialProfile->measureIndexedSubmit(vertices,start,physical):physical();};
             if(timing){
                 const auto submitStart=NorthlightStream::nowNs();
-                const auto result=ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
+                const auto result=measured();
                 timing->submitNs+=NorthlightStream::nowNs()-submitStart;++timing->submits;
                 return result;
             }
-#endif
+            return measured();
+#else
             return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
+#endif
         };
         auto coveredSerial=[&]{
             if(!indexedCoverageDraw)return serial();

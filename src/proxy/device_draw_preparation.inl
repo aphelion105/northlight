@@ -64,7 +64,11 @@
                 auto rs=[&](D3DRENDERSTATETYPE type){return NorthlightDrawPreparation::lazyState(readState,type);};
                 auto zw=rs(D3DRS_ZWRITEENABLE);auto ab=rs(D3DRS_ALPHABLENDENABLE);auto sb=rs(D3DRS_SRCBLEND);auto db=rs(D3DRS_DESTBLEND);auto cw=rs(D3DRS_COLORWRITEENABLE);
                 const auto& receiver=classifyVs(vs);
-                if(gateFrame&&materialProfile&&(receiver.wmo||receiver.family==3)){
+                bool collectPair=gateFrame;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+                collectPair=materialProfile&&materialProfile->shaderCensus();
+#endif
+                if(collectPair&&materialProfile&&(receiver.wmo||receiver.family==3)){
                     if(auto* census=materialProfile->shaderCensus()){
                         using C=NorthlightShaderDrawCensus;
                         const auto kind=receiver.wmo?C::Wmo:receiver.skinned?C::Skinned:world->isRigidShader(vs)?C::Rigid:C::ModelUnknown;

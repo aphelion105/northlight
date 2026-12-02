@@ -51,7 +51,10 @@ inline bool allKnown(const bool* known,unsigned count){
 #endif
 }
 
+#include "material_run_state.h"
+
 struct DeviceMirror {
+    MaterialRunState materialRun;
     static constexpr unsigned Streams=16,Textures=16,RenderStates=256,SamplerTypes=16,VsFloat=256,PsFloat=224,Ints=16,Bools=16,Targets=4;
     MirrorGate gate; /* 0.3.180 (D0): the recursive mutex plus the owner thread and the census */
     NorthlightConstantEpoch::Clock constantEpoch;
@@ -192,7 +195,9 @@ struct DeviceMirror {
         if(!ok)++unmarkRestoreFailures;
         return ok;
     }
-    bool finishDeferredTargets(){
+    bool finishDeferredTargets(MaterialRunState::Reason reason=MaterialRunState::Boundary,bool preserveMaterial=false){
+        if(materialRun.busy&&!preserveMaterial)return false;
+        if(!preserveMaterial&&materialRun.backend&&!materialRun.drain(*this,reason))return false;
         if(!finishDeferredUnmark()){invalidate();return false;}
         if(!deferredTargetMask)return true;
         TargetWrite write(this);
@@ -250,6 +255,7 @@ struct DeviceMirror {
     }
     // Callers hold gate, including ALL block Apply, Reset, and disable paths.
     void invalidate(EpochReset reason=EpochReset::Other){
+        if(materialRun.backend)materialRun.drain(*this,MaterialRunState::Invalidated);
         finishDeferredUnmark();
         resetConstantEpoch(reason);if(synced)synced->clearAll();
         particleDraw.invalidate();
@@ -292,10 +298,10 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override{return InterlockedIncrement(&refs);}
     ULONG STDMETHODCALLTYPE Release() override{auto n=InterlockedDecrement(&refs);if(!n)delete this;return n;}
     HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** out) override{if(!out)return D3DERR_INVALIDCALL;*out=owner;owner->AddRef();return D3D_OK;}
-    HRESULT STDMETHODCALLTYPE Capture() override{MirrorGuard lock(mirror->gate,MirrorSite::StateBlock);return mirror->finishDeferredTargets()?real->Capture():E_FAIL;}
+    HRESULT STDMETHODCALLTYPE Capture() override{MirrorGuard lock(mirror->gate,MirrorSite::StateBlock);return mirror->finishDeferredTargets(MaterialRunState::Block)?real->Capture():E_FAIL;}
     HRESULT STDMETHODCALLTYPE Apply() override{
         MirrorGuard lock(mirror->gate,MirrorSite::StateBlock);
-        if(!mirror->finishDeferredTargets())return E_FAIL;
+        if(!mirror->finishDeferredTargets(MaterialRunState::Block))return E_FAIL;
         DeviceMirror::TargetWrite write(mirror);
         // Also invalidate failures: a backend may have changed part of the state.
         HRESULT hr=real->Apply();mirror->invalidate(DeviceMirror::EpochReset::StateBlock);return hr;
@@ -436,13 +442,16 @@ public:
         if(valid&&m->active()){m->observed(DeviceMirror::TextureSlot+stage,SUCCEEDED(hr)&&*out==m->textures[stage]);if(SUCCEEDED(hr)){m->textures[stage]=*out;m->textureKnown[stage]=true;}}return hr;
     }
     HRESULT STDMETHODCALLTYPE SetSamplerState(DWORD n,D3DSAMPLERSTATETYPE type,DWORD value) override{
-        Guard lock(m->gate);if(m->synced)m->synced->sampler(n,unsigned(type));const std::uint64_t serial=m->mutations+1;HRESULT hr=real->SetSamplerState(n,type,value);const bool slot=n<DeviceMirror::Textures&&unsigned(type)<DeviceMirror::SamplerTypes;
+        Guard lock(m->gate);
+        if(m->materialRun.touches(n,type)&&!m->materialRun.drain(*m,MaterialRunState::SamplerWrite))return E_FAIL;
+        if(m->synced)m->synced->sampler(n,unsigned(type));const std::uint64_t serial=m->mutations+1;HRESULT hr=real->SetSamplerState(n,type,value);const bool slot=n<DeviceMirror::Textures&&unsigned(type)<DeviceMirror::SamplerTypes;
         if(slot)m->samplerKnown[n][type]=false;const unsigned id=slot?DeviceMirror::SamplerSlot+n*DeviceMirror::SamplerTypes+unsigned(type):0;
         if(accepted(hr)&&slot){m->samplers[n][type]=value;m->samplerKnown[n][type]=m->written(id,serial,m->isProven(DeviceMirror::pair(id,value)));}else if(slot)m->forget(id);return hr;
     }
     HRESULT STDMETHODCALLTYPE GetSamplerState(DWORD n,D3DSAMPLERSTATETYPE type,DWORD* out) override{
         Guard lock(m->gate);bool valid=n<DeviceMirror::Textures&&unsigned(type)<DeviceMirror::SamplerTypes&&out;
         if(valid&&m->active()&&m->samplerKnown[n][type]){++m->answered;*out=m->samplers[n][type];return D3D_OK;}
+        if(m->materialRun.touches(n,type)&&!m->materialRun.drain(*m,MaterialRunState::SamplerRead))return E_FAIL;
         ++m->forwarded;HRESULT hr=real->GetSamplerState(n,type,out);
         if(valid&&m->active()){const unsigned id=DeviceMirror::SamplerSlot+n*DeviceMirror::SamplerTypes+unsigned(type);const bool same=SUCCEEDED(hr)&&*out==m->samplers[n][type];
             if(same&&m->pending[id])m->prove(DeviceMirror::pair(id,*out));m->observed(id,same);
@@ -493,7 +502,7 @@ public:
             m->deferredTargetMask&=~(1u<<n);m->deferredTargets[n]=nullptr;
             ++(m->deferredModelNormal[n]?m->modelNormalTargetReuses:m->coverageTargetReuses);
         }
-        else if(!m->finishDeferredTargets())return E_FAIL;
+        else if(!m->finishDeferredTargets(MaterialRunState::Boundary,true))return E_FAIL;
         DeviceMirror::TargetWrite write(m,n);
         if(n==0&&m->synced)m->synced->viewport(); /* target 0 resets the viewport */const std::uint64_t serial=m->mutations+1;HRESULT hr=reuse?D3D_OK:real->SetRenderTarget(n,value);const bool slot=n<DeviceMirror::Targets;if(slot)m->targetKnown[n]=false;
         if(n==0){m->viewportKnown=false;m->forget(DeviceMirror::ViewportSlot);}
@@ -507,7 +516,7 @@ public:
         if(valid&&m->active()&&!m->targetWrites&&m->mutations==serial){m->observed(DeviceMirror::TargetSlot+n,SUCCEEDED(hr)&&*out==m->targets[n]);if(SUCCEEDED(hr)&&*out){m->targets[n]=*out;m->targetKnown[n]=true;}}return hr;
     }
     HRESULT STDMETHODCALLTYPE SetDepthStencilSurface(IDirect3DSurface9* value) override{
-        Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;const std::uint64_t serial=m->mutations+1;HRESULT hr=real->SetDepthStencilSurface(value);m->depthKnown=false;
+        Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Boundary,true))return E_FAIL;const std::uint64_t serial=m->mutations+1;HRESULT hr=real->SetDepthStencilSurface(value);m->depthKnown=false;
         if(accepted(hr)&&value){m->depth=value;m->depthKnown=m->written(DeviceMirror::DepthSlot,serial);}else m->forget(DeviceMirror::DepthSlot);return hr;
     }
     HRESULT STDMETHODCALLTYPE GetDepthStencilSurface(IDirect3DSurface9** out) override{
@@ -601,13 +610,17 @@ public:
         return hr;
     }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT start,const float* data,UINT count) override{
-        Guard lock(m->gate);if(m->synced)m->synced->psFloat(start,count);HRESULT hr=real->SetPixelShaderConstantF(start,data,count);
-        if(accepted(hr)&&data&&start<DeviceMirror::PsFloat){const UINT copied=count<DeviceMirror::PsFloat-start?count:DeviceMirror::PsFloat-start;std::memcpy(m->psFloat[start],data,size_t(copied)*4*sizeof(float));}return hr;
+        Guard lock(m->gate);
+        if(m->materialRun.overlaps(start,count)&&!m->materialRun.drain(*m,MaterialRunState::BankWrite))return E_FAIL;
+        const auto serial=m->mutations+1;
+        if(m->synced)m->synced->psFloat(start,count);HRESULT hr=real->SetPixelShaderConstantF(start,data,count);
+        if(accepted(hr)&&data&&start<DeviceMirror::PsFloat){const UINT copied=count<DeviceMirror::PsFloat-start?count:DeviceMirror::PsFloat-start;if(m->mutations==serial)std::memcpy(m->psFloat[start],data,size_t(copied)*4*sizeof(float));else std::memset(m->psFloatKnown+start,0,copied);}return hr;
     }
     HRESULT STDMETHODCALLTYPE GetPixelShaderConstantF(UINT start,float* out,UINT count) override{
         Guard lock(m->gate);bool valid=out&&count&&start<DeviceMirror::PsFloat&&count<=DeviceMirror::PsFloat-start;
         const bool known=valid&&m->active()&&allKnown(m->psFloatKnown+start,count);
         if(known){++m->answered;std::memcpy(out,m->psFloat[start],size_t(count)*4*sizeof(float));return D3D_OK;}
+        if(m->materialRun.overlaps(start,count)&&!m->materialRun.drain(*m,MaterialRunState::BankRead))return E_FAIL;
         ++m->forwarded;const auto serial=m->mutations;HRESULT hr=real->GetPixelShaderConstantF(start,out,count);
         if(valid&&SUCCEEDED(hr)&&m->active()&&m->mutations==serial){
             std::memcpy(m->psFloat[start],out,size_t(count)*4*sizeof(float));
@@ -630,6 +643,7 @@ public:
     // Called at a bounded cadence under the same gate as all intercepted writes.
     const char* audit(){
         Guard lock(m->gate);if(!m->active())return nullptr;++m->checks;
+        if(!m->materialRun.drain(*m,MaterialRunState::Audit))return "material-restore";
         if(!m->finishDeferredUnmark()){m->disable("stencil-restore");return "stencil-restore";}
         struct Coverage {DeviceMirror* mirror;std::uint64_t before;
             ~Coverage(){if(mirror->checkedFields==before)++mirror->emptyChecks;}
@@ -676,7 +690,7 @@ public:
         return nullptr;
     }
     HRESULT STDMETHODCALLTYPE BeginStateBlock() override{
-        Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;HRESULT hr=real->BeginStateBlock();m->invalidate(DeviceMirror::EpochReset::StateBlock);if(SUCCEEDED(hr))m->recording=true;else m->disable("state-block-begin-failed");return hr;
+        Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Block))return E_FAIL;HRESULT hr=real->BeginStateBlock();m->invalidate(DeviceMirror::EpochReset::StateBlock);if(SUCCEEDED(hr))m->recording=true;else m->disable("state-block-begin-failed");return hr;
     }
     HRESULT STDMETHODCALLTYPE EndStateBlock(IDirect3DStateBlock9** out) override{
         Guard lock(m->gate);if(!out){HRESULT hr=real->EndStateBlock(out);m->disable("state-block-end-null");return hr;}
@@ -685,17 +699,17 @@ public:
         return wrapBlock(hr,block,out);
     }
     HRESULT STDMETHODCALLTYPE CreateStateBlock(D3DSTATEBLOCKTYPE type,IDirect3DStateBlock9** out) override{
-        Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;if(!out)return real->CreateStateBlock(type,out);
+        Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Block))return E_FAIL;if(!out)return real->CreateStateBlock(type,out);
         IDirect3DStateBlock9* block=nullptr;HRESULT hr=real->CreateStateBlock(type,&block);return wrapBlock(hr,block,out);
     }
     HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE type,UINT count,const void* data,UINT stride) override{
-        Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawPrimitiveUP(type,count,data,stride);m->afterDraw(fixed,m->mutations!=serial);m->streams[0].known=false;m->forget(DeviceMirror::StreamSlot);accepted(hr);return hr;
+        Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawPrimitiveUP(type,count,data,stride);m->afterDraw(fixed,m->mutations!=serial);m->streams[0].known=false;m->forget(DeviceMirror::StreamSlot);accepted(hr);return hr;
     }
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE type,UINT minimum,UINT vertices,UINT count,const void* indices,D3DFORMAT format,const void* data,UINT stride) override{
-        Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitiveUP(type,minimum,vertices,count,indices,format,data,stride);m->afterDraw(fixed,m->mutations!=serial);m->streams[0].known=false;m->indicesKnown=false;m->forget(DeviceMirror::StreamSlot);m->forget(DeviceMirror::IndicesSlot);accepted(hr);return hr;
+        Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitiveUP(type,minimum,vertices,count,indices,format,data,stride);m->afterDraw(fixed,m->mutations!=serial);m->streams[0].known=false;m->indicesKnown=false;m->forget(DeviceMirror::StreamSlot);m->forget(DeviceMirror::IndicesSlot);accepted(hr);return hr;
     }
-    HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE type,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawPrimitive(type,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
-    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets())return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
+    HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE type,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawPrimitive(type,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
+    HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE ProcessVertices(UINT source,UINT destination,UINT count,IDirect3DVertexBuffer9* buffer,IDirect3DVertexDeclaration9* decl,DWORD flags) override{Guard lock(m->gate);HRESULT hr=real->ProcessVertices(source,destination,count,buffer,decl,flags);m->afterDraw(true,false,DeviceMirror::EpochReset::ProcessVertices);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* params) override{
         Guard lock(m->gate);
@@ -745,7 +759,9 @@ public:
         return value;
     }
     HRESULT STDMETHODCALLTYPE SetSoftwareVertexProcessing(WINBOOL value) override{
-        Guard lock(m->gate);HRESULT hr=real->SetSoftwareVertexProcessing(value);m->invalidate();return hr;
+        Guard lock(m->gate);
+        if(m->materialRun.backend&&!m->materialRun.drain(*m,MaterialRunState::Boundary))return E_FAIL;
+        HRESULT hr=real->SetSoftwareVertexProcessing(value);m->invalidate();return hr;
     }
 };
 
@@ -845,7 +861,7 @@ public:
         explicit RawScope(ExtensionDevice& owner,const char* file=__builtin_FILE(),unsigned line=__builtin_LINE())
             :device(&owner),lock(owner.m->gate,MirrorSite::Raw),previous(currentRaw){
             owner.indexedBarrier(file,line);
-            owner.m->finishDeferredTargets();
+            owner.m->finishDeferredTargets(MaterialRunState::Raw);
             owner.m->countRawSite(file,line);
             owner.m->invalidate(DeviceMirror::EpochReset::RawEnter);++owner.m->rawDepth;++owner.m->rawScopes;
             currentRaw=this;
@@ -903,6 +919,17 @@ public:
         ++m->mutations;
         return true;
     }
+    bool claimMaterialRun(const MaterialRunState::Bindings& bindings,unsigned& length,bool& reused){
+        reused=false;length=1;
+        if(!m->materialRun.backend)return true;
+        reused=m->materialRun.claim(*m,bindings,length);
+        if(reused)return true;
+        return m->materialRun.drain(*m,MaterialRunState::DifferentMaterial);
+    }
+    bool parkMaterialRun(const MaterialRunState::Bindings& bindings,unsigned length){
+        return indexedPairOwner!=this&&m->gate.exclusive.load(std::memory_order_relaxed)&&
+            m->materialRun.park(*m,real,bindings,length);
+    }
     HRESULT releaseAuxiliaryTarget(unsigned slot,IDirect3DSurface9* surface,bool modelNormal){
         // Only the owner of the just-submitted private draw may hide this
         // attachment. In raw/recording mode the backend remains authoritative.
@@ -918,6 +945,13 @@ public:
         return D3D_OK;
     }
     void releaseCoverageTarget(unsigned slot,IDirect3DSurface9* surface){releaseAuxiliaryTarget(slot,surface,false);}
+    // The enclosing draw owns the gate. A pending indexed batch must see the
+    // ordinary setter barrier, even when its current viewport matches.
+    bool hasDrawViewport(const D3DVIEWPORT9& viewport)const{
+        return m->heldByThisThread()&&m->active()&&indexedPairOwner!=this&&
+            !m->targetWrites&&!m->viewportWrites&&m->viewportKnown&&
+            std::memcmp(&m->viewport,&viewport,sizeof viewport)==0;
+    }
     const DeviceMirror* constantMirror()const{return m;}
     NorthlightConstantEpoch::TrustedSource trustedConstantSource(){
         return NorthlightConstantEpoch::TrustedSource(static_cast<IDirect3DDevice9*>(this),[](void* context,NorthlightConstantEpoch::Stamp& stamp){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->constantStamp(stamp);},[](void* context,unsigned first,unsigned count,float* out,NorthlightConstantEpoch::Stamp& stamp){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownVertexConstantSpan(first,count,out,stamp);},

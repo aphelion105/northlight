@@ -1260,6 +1260,17 @@ static void captureDrawState(){
  auto observe=[&]{IDirect3DSurface9* current=nullptr;assert(SUCCEEDED(view.GetRenderTarget(0,&current)));current->Release();assert(SUCCEEDED(view.GetViewport(&out)));};
  assert(SUCCEEDED(view.SetRenderTarget(0,a))&&SUCCEEDED(view.SetViewport(&vp)));observe();
  assert(view.knownFrameViewport(a,same,out)&&same&&out.X==1&&out.Width==30);
+ assert(!view.hasDrawViewport(vp));
+ {
+  MirrorGuard held(other.gate);
+  assert(view.hasDrawViewport(vp));
+  auto different=vp;different.MinZ=0.25f;assert(!view.hasDrawViewport(different));
+  view.setIndexedPair(nullptr,[](void*,const char*,unsigned){},nullptr);
+  assert(!view.hasDrawViewport(vp));view.setIndexedPair(nullptr,nullptr,nullptr);
+  IDirect3DStateBlock9* recorded=nullptr;assert(SUCCEEDED(view.BeginStateBlock()));
+  assert(!view.hasDrawViewport(vp));assert(SUCCEEDED(view.EndStateBlock(&recorded)));recorded->Release();
+  observe();
+ }
  assert(view.knownFrameViewport(b,same,out)&&!same);
  assert(!view.knownFrameViewport(a,same,out,b));
  assert(SUCCEEDED(view.SetDepthStencilSurface(b)));
@@ -1273,6 +1284,7 @@ static void captureDrawState(){
  Probe probe{view,b,ps};backend.callbackContext=&probe;
  backend.onSetTarget=[](void* ctx){
   auto& p=*static_cast<Probe*>(ctx);bool same;D3DVIEWPORT9 viewport;IDirect3DSurface9* actual=nullptr;
+  assert(!p.device.hasDrawViewport(D3DVIEWPORT9{1,2,30,40,0,1}));
   assert(!p.device.knownFrameViewport(p.target,same,viewport));
   assert(SUCCEEDED(p.device.GetRenderTarget(0,&actual))&&actual==p.target);actual->Release();
   assert(SUCCEEDED(p.device.GetViewport(&viewport))&&viewport.Width==800);
@@ -1280,13 +1292,14 @@ static void captureDrawState(){
  assert(SUCCEEDED(view.SetRenderTarget(0,b)));assert(!view.knownFrameViewport(a,same,out));observe();
  assert(view.knownFrameViewport(b,same,out)&&same);
  backend.onSetViewport=[](void* ctx){auto& p=*static_cast<Probe*>(ctx);D3DVIEWPORT9 vp;bool same;
+  assert(!p.device.hasDrawViewport(D3DVIEWPORT9{1,2,30,40,0,1}));
   assert(!p.device.knownFrameViewport(p.target,same,vp));assert(SUCCEEDED(p.device.GetViewport(&vp))&&vp.Width==30);};
  assert(SUCCEEDED(view.SetViewport(&vp)));
  IDirect3DPixelShader9* previous=nullptr;assert(SUCCEEDED(view.GetPixelShader(&previous))&&!previous);
  backend.onSetPS=[](void* ctx){auto& p=*static_cast<Probe*>(ctx);IDirect3DPixelShader9* actual=nullptr;
   assert(!p.device.peekPixelShader(actual));assert(SUCCEEDED(p.device.GetPixelShader(&actual))&&actual==p.pixel);actual->Release();};
  assert(SUCCEEDED(view.SetPixelShader(ps)));ps->Release();
- {ExtensionDevice::RawScope raw(view);assert(!view.knownFrameViewport(b,same,out));}
+ {ExtensionDevice::RawScope raw(view);assert(!view.knownFrameViewport(b,same,out));assert(!view.hasDrawViewport(vp));}
  assert(!view.knownFrameViewport(b,same,out));a->Release();b->Release();
 }
 static void materialCaptureState(){
@@ -1378,11 +1391,53 @@ static void deferredUnmarkStates(){
  assert(SUCCEEDED(game.GetRenderState(D3DRS_STENCILENABLE,&value))&&value==FALSE);
  std::puts("PASS deferred unmark: no repeated writes, logical state, ordinary draw, raw scope, stencil transition, failed restore");
 }
+static void materialRunBoundaries(){
+ Backend b;DeviceMirror m;MirrorDevice game(&b,&m);ExtensionDevice ext(&b,&m);
+ assert(m.gate.setExclusive(true));MirrorGuard guard(m.gate);
+ MaterialRunState::Bindings v;v.base=40;v.mask=1;v.keys[0]=D3DSAMP_ADDRESSU;
+ v.material.fill(2);v.original.fill(1);v.newSampler[0]=2;v.oldSampler[0]=1;
+ float observed[40]={};DWORD sampler=0;
+ auto prepare=[&]{
+  assert(SUCCEEDED(ext.SetPixelShaderConstantF(v.base,v.material.data(),9)));
+  assert(SUCCEEDED(ext.GetPixelShaderConstantF(v.base,observed,9)));
+  assert(SUCCEEDED(ext.SetSamplerState(14,v.keys[0],2)));
+ };
+ auto park=[&]{prepare();assert(ext.parkMaterialRun(v,1));};
+ auto logical=[&]{
+  assert(SUCCEEDED(game.GetPixelShaderConstantF(v.base,observed,9))&&!std::memcmp(observed,v.original.data(),144));
+  assert(SUCCEEDED(game.GetSamplerState(14,v.keys[0],&sampler))&&sampler==1);
+  assert(b.state.pf[40][0]==2&&b.state.sampler[14][v.keys[0]]==2);
+ };
+ auto restored=[&]{assert(!m.materialRun.backend&&b.state.pf[40][0]==1&&b.state.sampler[14][v.keys[0]]==1);};
+ unsigned length=0;bool reused=false;
+ park();logical();
+ assert(SUCCEEDED(ext.SetRenderTarget(1,nullptr)));
+ for(unsigned i=2;i<=12;++i){
+  auto writes=b.sets;assert(ext.claimMaterialRun(v,length,reused)&&reused&&length==i&&b.sets==writes);
+  assert(SUCCEEDED(ext.DrawIndexedPrimitive(0,0,0,3,0,1)));assert(ext.parkMaterialRun(v,length));logical();
+ }
+ assert(m.materialRun.longest==12);
+ assert(SUCCEEDED(game.DrawPrimitive(0,0,1)));restored();
+ park();auto other=v;other.material[1]+=1;assert(ext.claimMaterialRun(other,length,reused)&&!reused);restored();
+ park();assert(SUCCEEDED(game.GetPixelShaderConstantF(39,observed,10)));assert(observed[4]==1);restored();
+ park();assert(SUCCEEDED(game.SetSamplerState(13,v.keys[0],4)));logical();
+ assert(SUCCEEDED(game.SetSamplerState(14,v.keys[0],3))&&b.state.sampler[14][v.keys[0]]==3&&b.state.pf[40][0]==1);
+ park();float change[4]={3,3,3,3};assert(SUCCEEDED(game.SetPixelShaderConstantF(44,change,1))&&b.state.pf[44][0]==3&&b.state.pf[45][0]==1);
+ park();assert(SUCCEEDED(game.DrawPrimitiveUP(0,0,nullptr,4)));restored();
+ park();{ExtensionDevice::RawScope raw(ext);restored();}
+ park();assert(SUCCEEDED(game.BeginStateBlock()));restored();IDirect3DStateBlock9* block=nullptr;
+ assert(SUCCEEDED(game.EndStateBlock(&block)));park();assert(SUCCEEDED(block->Capture()));restored();
+ park();assert(SUCCEEDED(block->Apply()));restored();block->Release();
+ park();b.failNext=true;assert(FAILED(game.DrawPrimitive(0,0,1))&&m.materialRun.failures==1);
+ assert(m.materialRun.backend&&SUCCEEDED(game.DrawPrimitive(0,0,1)));restored();
+ assert(!ext.parkMaterialRun(v,1));
+ std::puts("PASS material runs: exact bank, logical sampler, twelve draws, changed material, overlapping reads/writes, raw and state blocks, failed restore");
+}
 int main(int argc,char** argv){
  const auto mode=[&](const char* name){return argc>1&&!std::strcmp(argv[1],name);};
  const unsigned rounds=argc>2?unsigned(std::atoi(argv[2])):10000;
  if(mode("census")){gateCensus();return 0;}
- if(mode("auxiliary")){auxiliaryTargetProofs();materialCaptureState();deferredCoverageTargets();deferredUnmarkStates();assert(!liveObjects);return 0;}
+ if(mode("auxiliary")){auxiliaryTargetProofs();materialCaptureState();deferredCoverageTargets();deferredUnmarkStates();materialRunBoundaries();assert(!liveObjects);return 0;}
  if(mode("local-lights")){diagnosticConstantWrites();assert(!liveObjects);return 0;}
  if(mode("nesting")){ownerNesting();return 0;}
  if(mode("waits")){foreignWaits();return 0;}
@@ -1390,5 +1445,5 @@ int main(int argc,char** argv){
  if(mode("exclusive")){ownerNesting(true);foreignWaits(true);ownerStress(rounds,true);std::puts("PASS exclusive owner mode");return 0;}
  if(mode("owner")){ownerIdentity();ownerNesting();foreignWaits();ownerStress(rounds);ownerNesting(true);foreignWaits(true);ownerStress(rounds,true);assert(!liveObjects);return 0;}
  if(mode("threads")){singleGate();gateCensus();rawScopeConcurrency();concurrency();ownerNesting();foreignWaits();ownerStress(rounds);ownerNesting(true);foreignWaits(true);ownerStress(rounds,true);std::puts("PASS threads");return 0;}
- auxiliaryTargetProofs();materialCaptureState();deferredCoverageTargets();deferredUnmarkStates();assert(!liveObjects);
+ auxiliaryTargetProofs();materialCaptureState();deferredCoverageTargets();deferredUnmarkStates();materialRunBoundaries();assert(!liveObjects);
  ownerIdentity();assert(!liveObjects);ownerNesting();assert(!liveObjects);foreignWaits();assert(!liveObjects);ownerStress(rounds);assert(!liveObjects);ownerNesting(true);foreignWaits(true);ownerStress(rounds,true);assert(!liveObjects);gateCensus();assert(!liveObjects);knownScan();assert(!liveObjects);singleGate();writeThroughLearning();assert(!liveObjects);writeThroughImplicitState();assert(!liveObjects);writeThroughDifferential();assert(!liveObjects);rawScopeDispatchArguments();assert(!liveObjects);rawScopeBanksAndReentry();assert(!liveObjects);rawScopeRestoreAndControls();assert(!liveObjects);rawScopeConcurrency();assert(!liveObjects);rawScopeShadowWorkload();assert(!liveObjects);implicitConstantBanks();assert(!liveObjects);constantCertificates();assert(!liveObjects);auditCoverageAndSchedule();assert(!liveObjects);captureDrawState();assert(!liveObjects);static_assert(!std::is_copy_constructible<DeviceMirror>::value,"mirror cannot copy mutex/state");bindingsAndScalars();assert(!liveObjects);constantBanks();assert(!liveObjects);diagnosticConstantWrites();assert(!liveObjects);constantCapabilities();assert(!liveObjects);recordingFailures();assert(!liveObjects);savedStateIntegration();assert(!liveObjects);crowdedWorkload();assert(!liveObjects);stateBlocks();assert(!liveObjects);implicitAndDisabled();assert(!liveObjects);auditChecks();assert(!liveObjects);auditEveryField();assert(!liveObjects);concurrency();assert(!liveObjects);std::puts("PASS actual device_mirror.h: authoritative cached queries; COM refs; normalized/failed setters; partial exact-bit banks; ALL/partial/recorded stateblocks including failed Apply; UP and Reset failures; target/FVF implicit changes; two proxies; disabled raw bypass; 30000 randomized banks; 8 threads x5000 iterations, serialized backend calls (80072 with learned write-through, 120008 read-through).");}

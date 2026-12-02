@@ -21,6 +21,7 @@
 #include "snapshot_store.h"
 #include "stream_hooks.h"
 #include "unlock_source.h"
+#include "../core/mrt_run_profile.h"
 #include "../proxy/ordered_particle_indices.h"
 #ifdef NORTHLIGHT_REPLAY_STAND
 #include "stand_inputs.h"
@@ -263,6 +264,36 @@ private:
     bool frameOpen_=false,skipping_=false;unsigned skipRun_=0;   // 0.3.200 (frame skip): replay thread only, see frameSkip
     bool diag_=false;Counter auditSets_{0};   // diag_: diagnostics() as of the last frame boundary (asked once per frame, not per command)
     ReplayFrameProfile replayProfile_;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    NorthlightMrtRuns::Census mrtRuns_;
+    void recordMrtCommand(const CommandHeader* h){
+        using namespace NorthlightMrtRuns;
+        switch(Cmd(h->id)){
+        case Cmd::Device_DrawIndexedPrimitive:{
+            Draw draw;
+            active=&draw;
+            const auto start=nowNs();
+            execute(h);
+            const auto elapsed=nowNs()-start;
+            active=nullptr;
+            mrtRuns_.finishDraw(*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(h+1),draw,elapsed);
+            return;
+        }
+        case Cmd::Device_SetVertexShaderConstantF:
+            mrtRuns_.gap|=reinterpret_cast<const Args_Device_SetVertexShaderConstantF*>(h+1)->reg_idx<31?Fixed:Pose;break;
+        case Cmd::Device_SetTexture:mrtRuns_.gap|=Texture;break;
+        case Cmd::Device_SetVertexShader:case Cmd::Device_SetPixelShader:mrtRuns_.gap|=Shader;break;
+        case Cmd::Device_SetStreamSource:case Cmd::Device_SetIndices:case Cmd::Device_SetVertexDeclaration:
+        case Cmd::Device_SetFVF:case Cmd::Device_SetStreamSourceFreq:mrtRuns_.gap|=Geometry;break;
+        case Cmd::Device_SetPixelShaderConstantF:mrtRuns_.gap|=PixelConstants;break;
+        case Cmd::Device_SetRenderState:case Cmd::Device_SetTextureStageState:case Cmd::Device_SetSamplerState:mrtRuns_.gap|=Raster;break;
+        case Cmd::Device_SetRenderTarget:case Cmd::Device_SetDepthStencilSurface:mrtRuns_.gap|=Target;break;
+        case Cmd::Present:case Cmd::SwapPresent:mrtRuns_.present();break;
+        default:mrtRuns_.gap|=Other;break;
+        }
+        execute(h);
+    }
+#endif
     bool idleTracking_=false;IdleGapProfile idleProfile_;IdleProducerCpu producerCpu_;
     // audit: the values the game last set this frame, replay side
     DWORD auditRS_[StreamState::kRS]={},auditSamp_[StreamState::kSamplers][StreamState::kSampTypes]={},auditTss_[StreamState::kTSStages][StreamState::kTSTypes]={};
@@ -445,6 +476,9 @@ private:
     void beginFrame(){
         frameOpen_=true;skipping_=false;
         replayProfile_.begin(diag_,core.framesReplayed.load(std::memory_order_relaxed)+1);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        mrtRuns_.begin(core.framesReplayed.load(std::memory_order_relaxed)+1);
+#endif
         if(!frameSkip||skipRun_>=kMaxSkipRun)return;
         const std::uint64_t k=core.framesReplayed.load(std::memory_order_relaxed);
         if(core.presentsRecorded.load(std::memory_order_acquire)<k+2)return;
@@ -857,6 +891,9 @@ private:
         const CommandHeader* indexedTail=nullptr;
         const CommandHeader* particleTail=nullptr;
         const auto endPair=[&]{
+#ifdef NORTHLIGHT_PROFILE_BUILD
+            if(mrtRuns_.sampled)mrtRuns_.gap|=NorthlightMrtRuns::Publication;
+#endif
             if(indexedTail){indexedPair(false,false,false);indexedTail=nullptr;}
             if(particleTail){particlePair(nullptr);particleTail=nullptr;}
         };
@@ -947,6 +984,7 @@ private:
             const auto started=timed?nowNs():0;
 #ifdef NORTHLIGHT_PROFILE_BUILD
             if(timed&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive)sampledIndexedReplay=&replayProfile_;
+            if(mrtRuns_.sampled)recordMrtCommand(h);else
 #endif
             execute(h);
 #ifdef NORTHLIGHT_PROFILE_BUILD

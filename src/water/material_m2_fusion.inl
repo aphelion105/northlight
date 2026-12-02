@@ -2,6 +2,7 @@
         NorthlightAutoNormalCache::Lease normal;
         NorthlightDrawSnapshot::Ref<IDirect3DSurface9> color,depth;
         IDirect3DVertexShader9* originalVertex=nullptr;
+        std::uint64_t originalHash=0;
         IDirect3DVertexShader9* vertex=nullptr;
         const NativeCapture* replay=nullptr;
         D3DVIEWPORT9 viewport{};
@@ -14,8 +15,10 @@
     FusedM2Draw fusedM2;
     std::unordered_map<IDirect3DPixelShader9*,NativeCapture> fusedM2Pixels[2][3];
     bool allowFusedM2=false,fusedM2Warmup=false,checkedFusedM2Caps=false,fusedM2Caps=false;
-    bool retainFusedM2Target=false;
+    bool retainFusedM2Target=false,allowMaterialRuns=false;
+    unsigned materialClaims19=0,materialClaims29=0;
     unsigned fusedM2Draws=0,fusedM2Fallbacks=0,fusedM2Candidates=0;
+    unsigned fusedM2SkippedViewports=0;
     unsigned fusedM2Rejections[5]={};
     IDirect3DSurface9 *fusedM2Samples=nullptr,*fusedM2ResolvedSurface=nullptr,*fusedM2MergedSurface=nullptr;
     IDirect3DTexture9 *fusedM2Resolved=nullptr,*fusedM2Merged=nullptr;
@@ -164,6 +167,7 @@ private:
         fusedM2.color.p=saved.target;saved.target->AddRef();
         fusedM2.depth.p=saved.depth;saved.depth->AddRef();
         fusedM2.originalVertex=saved.vertex;
+        fusedM2.originalHash=shader.pendingHash;
         fusedM2.vertex=shader.patched;
         fusedM2.replay=&model;
         fusedM2.viewport=saved.viewport;
@@ -349,20 +353,52 @@ private:
         bool ok=true;
         auto set=[&](HRESULT hr){ok=SUCCEEDED(hr)&&ok;};
         auto* attachment=m.multisampled?fusedM2Samples:target;
+        // The Windows DXVK stream changes only an auxiliary attachment here.
+        // Recheck after the draw because its callback can change the viewport.
+        auto ensureViewport=[&]{
+            if(!ok||!retainFusedM2Target||m.multisampled||!drawStateSource||
+               !drawStateSource->hasDrawViewport(viewport))set(d->SetViewport(&viewport));
+            else ++fusedM2SkippedViewports;
+        };
         set(d->SetRenderTarget(slot,attachment));
-        set(d->SetViewport(&viewport));
+        ensureViewport();
         if(mask!=15)set(d->SetRenderState(maskKey,15));
         set(d->SetVertexShader(materialVertex));
         set(d->SetPixelShader(shader->shader));
         set(d->SetTexture(14,m.normal.get()));
-        unsigned changed=0;
-        for(unsigned i=0;i<8;++i){
-            const auto value=m2Sampler(i,m.addressU,m.addressV);
-            if(samplers[i]!=value){changed|=1u<<i;set(d->SetSamplerState(14,ReplayState::samplerKeys[i],value));}
-        }
         const float captureAlpha=m.bank[3];
         if(m.multisampled&&fusedM2DepthBase)m.bank[3]=float(fusedM2DepthBase);
-        set(d->SetPixelShaderConstantF(base,m.bank,9));
+        std::optional<MaterialRunState::Bindings> bindings;
+        if(allowMaterialRuns&&drawStateSource&&!m.multisampled&&ok){
+            auto& v=bindings.emplace();
+            v.base=base;
+            std::copy_n(m.bank,36,v.material.begin());
+            std::copy_n(constants,36,v.original.begin());
+        }
+        unsigned changed=0,runLength=1;
+        for(unsigned i=0;i<8;++i){
+            const auto value=m2Sampler(i,m.addressU,m.addressV);
+            if(samplers[i]!=value)changed|=1u<<i;
+            if(bindings){
+                bindings->keys[i]=ReplayState::samplerKeys[i];
+                bindings->oldSampler[i]=samplers[i];bindings->newSampler[i]=value;
+            }
+        }
+        bool reused=false,materialReady=true;
+        if(bindings){
+            bindings->mask=changed;
+            materialReady=drawStateSource->claimMaterialRun(*bindings,runLength,reused);
+            if(reused){
+                materialClaims19+=m.originalHash==0xbc62083b7435826cull;
+                materialClaims29+=m.originalHash==0xd26558bb3994fc81ull;
+            }
+            ok=ok&&materialReady;
+        }
+        if(!reused){
+            for(unsigned i=0;i<8;++i)if(changed&(1u<<i))
+                set(d->SetSamplerState(14,ReplayState::samplerKeys[i],m2Sampler(i,m.addressU,m.addressV)));
+            set(d->SetPixelShaderConstantF(base,m.bank,9));
+        }
         m.bank[3]=captureAlpha;
         const bool bound=ok;
         HRESULT hr=E_FAIL;
@@ -371,14 +407,28 @@ private:
         set(d->SetVertexShader(vertex.p));
         set(d->SetPixelShader(pixel.p));
         set(d->SetTexture(14,texture.p));
-        for(unsigned i=0;i<8;++i)if(changed&(1u<<i))set(d->SetSamplerState(14,ReplayState::samplerKeys[i],samplers[i]));
-        set(d->SetPixelShaderConstantF(base,constants,9));
+        if(!(bindings&&ok&&bound&&SUCCEEDED(hr)&&drawStateSource->parkMaterialRun(*bindings,runLength))){
+            for(unsigned i=0;i<8;++i)if(changed&(1u<<i))set(d->SetSamplerState(14,ReplayState::samplerKeys[i],samplers[i]));
+            set(d->SetPixelShaderConstantF(base,constants,9));
+        }
         const bool retain=retainFusedM2Target&&drawStateSource&&!m.multisampled&&bound&&SUCCEEDED(hr)&&ok;
         set(retain?drawStateSource->releaseAuxiliaryTarget(slot,attachment,false):d->SetRenderTarget(slot,nullptr));
         if(mask!=15)set(d->SetRenderState(maskKey,mask));
-        set(d->SetViewport(&viewport));
-        if(ok&&!bound)return fallback(4);
+        ensureViewport();
+        if(ok&&!bound&&materialReady)return fallback(4);
         if(SUCCEEDED(hr)&&ok)countFusedM2(true);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(auto* row=NorthlightMrtRuns::active;row&&bound&&SUCCEEDED(hr)&&ok&&!m.multisampled){
+            row->fused=true;
+            auto& key=row->material;
+            key.objects={m.color.p,m.depth.p,materialVertex,shader->shader,m.normal.get(),attachment,pixel.p};
+            key.state={slot,base,m.addressU,m.addressV,DWORD(m.auxiliary)};
+            std::copy(raster,raster+10,key.state.begin()+5);
+            key.viewport=viewport;
+            if(m.scissorEnabled)key.scissor=m.scissor;
+            std::memcpy(key.bank,m.bank,sizeof key.bank);
+        }
+#endif
         endNativeMaterialDraw();
         return FAILED(hr)?hr:ok?D3D_OK:E_FAIL;
     }

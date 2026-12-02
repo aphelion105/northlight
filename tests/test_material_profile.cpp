@@ -5,6 +5,7 @@
 #include "test_gpu_profile.cpp"
 #pragma clang diagnostic pop
 #undef main
+#define NORTHLIGHT_PROFILE_BUILD 1
 #include "material_profile.h"
 static uint64_t nanos=0,clockReads=0;
 static uint64_t clockNow(){++clockReads;return nanos;}
@@ -66,6 +67,49 @@ static void shaderCensusTest(IDirect3DDevice9& d){
     findLog("gpuSpanLimit=2048");
     findLog("SCENE_SHADER_GPU_COVERAGE frame=508 attempted=1713 measured=1713 complete=1");
     targeted.reset();assert(!d.live);option("NORTHLIGHT_PROFILE_SHADER_SPANS","");
+    logs.clear();targeted.beginFrame(635,true);
+    auto* census=targeted.shaderCensus();
+    unsigned draws=0;
+    for(unsigned n:{1u,2u}){
+        census->observe(0x12,0x34,3,C::Skinned,60);
+        int span;
+        {
+            P::Scope native(&targeted,P::NativeDraw,17,true);span=native.span;native.work(60);
+            for(unsigned i=0;i<n;++i)
+                assert(targeted.measureIndexedSubmit(42,0,[&]{++draws;return S_OK;})==S_OK);
+        }
+        targeted.shaderSubmitted(span,true);
+    }
+    targeted.sceneBoundary();targeted.endFrame();d.ready=false;targeted.poll();
+    for(const auto& line:logs)assert(line.find("SCENE_SHADER_SUBMIT")==std::string::npos);
+    d.ready=true;targeted.poll();
+    findLog("submits=1 ordinal=1 vertices=42 startIndex=0 primitives=60 beforeMs=1.000000 physicalMs=1.000000 afterMs=1.000000");
+    findLog("SCENE_SHADER_SUBMIT frame=635 span=1 submits=2");assert(draws==3);
+    targeted.reset();assert(!d.live);
+    targeted.beginFrame(762,true);targeted.shaderCensus()->observe(0x12,0x34,3,C::Skinned,60);
+    {
+        P::Scope native(&targeted,P::NativeDraw,17,true);assert(native.span>=0);
+        d.failCreate=true;
+        assert(targeted.measureIndexedSubmit(42,0,[&]{++draws;return E_FAIL;})==E_FAIL);
+        d.failCreate=false;
+    }
+    assert(draws==4&&!d.live);
+    option("NORTHLIGHT_PROFILE_SHADER_PIXELS","1");
+    P pixels(&d,clockNow);
+    for(unsigned frame:{889u,1016u}){
+        if(frame==1016)pixels.observeGameOcclusion();
+        logs.clear();pixels.beginFrame(frame,true);
+        pixels.shaderCensus()->observe(0x12,0x34,3,C::Skinned,60);
+        int span;
+        {
+            P::Scope native(&pixels,P::NativeDraw,17,true);span=native.span;
+            pixels.shaderCensus()->draw.route=C::Immediate;
+            pixels.measureIndexedSubmit(42,0,[&]{++draws;return S_OK;});
+        }
+        pixels.shaderSubmitted(span,true);pixels.sceneBoundary();pixels.endFrame();pixels.poll();
+        findLog(frame==889?"route=immediate samplesKnown=1 passingSamples=19":"route=immediate samplesKnown=0 passingSamples=0");
+    }
+    pixels.reset();assert(draws==6&&!d.live);option("NORTHLIGHT_PROFILE_SHADER_PIXELS","");
 }
 int main(){
     using P=NorthlightMaterialProfile;IDirect3DDevice9 d;

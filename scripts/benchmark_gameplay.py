@@ -628,12 +628,18 @@ def measure(args, scene, output, client, report):
     for option, variable in (('profile_updates', 'NORTHLIGHT_PROFILE_UPDATES'),
                              ('shader_top', 'NORTHLIGHT_PROFILE_SHADER_TOP'), ('shader_pair', 'NORTHLIGHT_PROFILE_SHADER_PAIR'),
                              ('shader_spans', 'NORTHLIGHT_PROFILE_SHADER_SPANS'),
+                             ('shader_pixels', 'NORTHLIGHT_PROFILE_SHADER_PIXELS'),
                              ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE')):
         if value := getattr(args, option, None):
             env[variable] = '1' if value is True else str(value)
             report.setdefault('profile_options', {})[variable] = env[variable]
     private = args.desktop == 'private'
-    if getattr(args, 'present_intervals', False) and args.case in ('x86-dxvk', 'x64-dxvk'):
+    if getattr(args, 'm2_material_runs', False):
+        env['NORTHLIGHT_M2_MATERIAL_RUNS'] = '1'
+        report['m2_material_runs'] = True
+    if getattr(args, 'profile_mrt_runs', False):
+        env['NORTHLIGHT_PROFILE_MRT_RUNS'] = str((output / 'mrt-runs.csv').resolve())
+    if (getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in ('x86-dxvk', 'x64-dxvk'):
         env['NORTHLIGHT_FRAME_INTERVALS'] = '1'
     private_native = private and args.case.startswith('native-')
     scripted_login = private_native and launch_flag == '-d3d9ex'
@@ -815,8 +821,10 @@ def measure(args, scene, output, client, report):
         if args.case in NORTHLIGHT_D3D9_CASES:
             renderer_lines = live.log_lines(client / live.LOG)
             anchored = any(line.startswith('FRAME interval ') and ' lastQpc=' in line for line in renderer_lines)
-            require_present_timing = anchored or getattr(args, 'present_intervals', False)
-            deadline = time.monotonic() + (5 if require_present_timing else 0)
+            require_present_timing = anchored or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)
+            # A complete block holds 120 Presents. A slow crowd can take over
+            # five seconds to publish the block containing the final marker.
+            deadline = time.monotonic() + (20 if require_present_timing else 0)
             while True:
                 presents = present_timing(renderer_lines, ticks, foreground=foreground)
                 if presents or time.monotonic() >= deadline or process.poll() is not None:
@@ -833,6 +841,15 @@ def measure(args, scene, output, client, report):
                     rows = csv.writer(file)
                     rows.writerow(('present', 'interval_ms'))
                     rows.writerows(intervals)
+                if getattr(args, 'profile_mrt_runs', False):
+                    import analyze_mrt_runs
+                    capture = output / 'mrt-runs.csv'
+                    if not capture.is_file():
+                        raise ValueError('MRT run census unavailable. Use a --profile-symbols D3D9 proxy.')
+                    window = report['present_timing']
+                    frames = analyze_mrt_runs.analyze(capture, window['first_present'] + 1, window['last_present'] - 1)
+                    (output / 'mrt-run-summary.json').write_text(json.dumps(frames, indent=2), encoding='utf-8')
+                    report['mrt_run_samples'] = len(frames)
 
 
 def write_runtime(output, report):
@@ -968,12 +985,17 @@ def main():
     parser.add_argument('--timeout', type=int, default=180, help='Maximum client time per scene in seconds')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
+    parser.add_argument('--profile-mrt-runs', action='store_true',
+                        help='Record indexed draw order and successful material MRT bindings (profiling DLL)')
     parser.add_argument('--shader-top', type=int, choices=range(1, 65), metavar='1..64', help='Report the top original DX9 shader pairs')
     parser.add_argument('--shader-pair', metavar='VS:PS', help='Time one pair of 16-digit hexadecimal DX9 hashes')
+    parser.add_argument('--shader-pixels', action='store_true', help='Count passing samples on targeted physical draws in a profiling DLL')
     parser.add_argument('--shader-spans', type=int, metavar='1..8192',
                         help='Timestamp budget for a targeted shader pair (default 256)')
     parser.add_argument('--present-intervals', action='store_true',
                         help='Record D3D9 proxy Present intervals with diagnostics disabled')
+    parser.add_argument('--m2-material-runs', action='store_true',
+                        help='Retain compatible M2 pixel material settings in the x64 DXVK proxy')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
     parser.add_argument('--keep-client', action='store_true', help='Retain private clients for investigation')
@@ -1004,7 +1026,9 @@ def main():
             parser.error('--shader-spans must be between 1 and 8192')
         if not args.shader_pair or args.profile_game_scene:
             parser.error('--shader-spans requires --shader-pair in pair-only mode')
-    if (args.profile_updates or args.profile_game_scene or args.shader_top or args.shader_pair) and (
+    if args.shader_pixels and (not args.shader_pair or args.profile_game_scene):
+        parser.error('--shader-pixels requires --shader-pair in pair-only mode')
+    if (args.profile_updates or args.profile_game_scene or args.profile_mrt_runs or args.shader_top or args.shader_pair) and (
             not args.render_profile or args.case not in ('x86-dxvk', 'x64-dxvk')):
         parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')
     if args.require_native_rain and (args.case != 'x64-d3d11' or not args.rain or 'harbour' not in args.scene or args.effects == 0):
@@ -1021,6 +1045,8 @@ def main():
         args.capture_frame = args.case == 'x64-d3d11'
     if args.capture_frame and args.case not in (*GAME_SCREENSHOT_CASES, 'x64-d3d11'):
         parser.error('--capture-frame requires the x64-d3d11 add-on, x64-dxvk or an SDR Vulkan case')
+    if args.m2_material_runs and args.case!='x64-dxvk':
+        parser.error('--m2-material-runs requires --case x64-dxvk')
     if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES and args.case not in ('native-vulkan', 'native-vulkan-hdr'):
         parser.error('--render-profile requires a Northlight case')
     if args.effects is not None and args.case not in (*NORTHLIGHT_D3D9_CASES, 'x64-d3d11'):

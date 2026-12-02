@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import benchmark_gameplay as bench
+import analyze_mrt_runs
 import gameplay_runtime as runtime
 import northrend_fixture_server as fixture
 
@@ -33,6 +34,23 @@ def events(scene):
 
 
 class GameplayBenchmarkTests(unittest.TestCase):
+    def test_mrt_census_counts_only_consecutive_draws_and_requires_frame_trailers(self):
+        def draw(ordinal, gap=0, fused=1, same=1, start=0):
+            return f'D,64,{ordinal},{gap:x},a,b,4,0,0,3,{start},1,{fused},{same},100\n'
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'mrt.csv'
+            rows = draw(1, same=0) + draw(2, gap=1) + draw(3, gap=4) + draw(4, start=3) + draw(5, fused=0) + draw(6)
+            path.write_text(rows + 'E,64,6\n')
+            frame = analyze_mrt_runs.analyze(path, 64, 64)[64]
+            self.assertEqual(frame['indexed'], 6)
+            pair = frame['pairs']['a:b']
+            self.assertEqual((pair['fused'], pair['runs'], pair['potential_saved'], pair['candidate_group_ns']), (5, 1, 1, 200))
+            self.assertEqual((pair['texture'], pair['contiguous index neighbors']), (1, 1))
+            for invalid in [rows, rows + 'E,64,7\n', draw(2) + 'E,64,1\n']:
+                path.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    analyze_mrt_runs.analyze(path, 64, 64)
+
     def test_asset_staging_copies_files_at_the_windows_hard_link_limit(self):
         symlink = OSError()
         symlink.winerror = 1314

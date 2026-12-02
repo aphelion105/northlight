@@ -16,9 +16,10 @@
 #include "device_mirror.h"
 #include "model_normal_palette.h"
 #include "effect_coverage.h"
-#ifdef NORTHLIGHT_PROFILE_BUILD
+#include "../core/mrt_run_profile.h"
+#include "material_refusal_profile.h"
+#include <optional>
 #include <cstdlib>
-#endif
 
 // Prototype: one material-height replay per recognised draw; source textures remain intact.
 // Included after drop and logf. Original resources stay intact; displacement draws use private subdivided buffers.
@@ -34,6 +35,9 @@ class NorthlightAutoBump {
     void* samplerContext=nullptr;bool(*samplerReader)(void*,DWORD,unsigned,DWORD*)=nullptr;
     NorthlightMaterialProfile* profile=nullptr;unsigned profileTag=0,profilePrimitives=0;uint64_t profileConfigFrame=~uint64_t(0);
     NorthlightAutoNormalCache& normals;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+    MaterialRefusalProfile refusalProfile;
+#endif
     NorthlightSharedPOM sharedPOM;
     NorthlightAutoNormalCache::Lease sharedMaps[2];
     NorthlightAutoParallax parallax;
@@ -803,7 +807,11 @@ public:
     unsigned geometryPrimitives()const{return displacement.preparedPrimitives();}
     bool geometryHeightGPU()const{return displacement.preparedHeightGPU();}
     void allowNativeM2Fusion(bool allow,IDirect3DSurface9* worldDepth,float nearZ,bool warmup=false){allowFusedM2=allow;fusedM2Warmup=warmup;fusedM2WorldDepth=worldDepth;fusedM2Near=nearZ;}
-    void retainNativeM2Target(bool retain){retainFusedM2Target=retain;}
+    void retainNativeM2Target(bool retain){
+        retainFusedM2Target=retain;
+        const auto* flag=std::getenv("NORTHLIGHT_M2_MATERIAL_RUNS");
+        allowMaterialRuns=sizeof(void*)==8&&retain&&flag&&std::strcmp(flag,"1")==0;
+    }
     bool nativeMaterialPending()const{return bool(fusedM2.normal);}
     template<class Draw,class Expand,class Fused> HRESULT submitNativeMaterial(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial,Fused fused){
         return submitFusedM2(draw,coverage,expandedMaterial,fused);
@@ -874,6 +882,19 @@ public:
     ~NorthlightAutoBump(){reset();drop(fusedM2ClearPS);drop(fusedM2MergePS);drop(fusedM2PackedMergePS);for(auto& v:vertices){drop(v.second.patched);drop(v.second.shared);drop(v.second.pending);}for(auto*& p:shaders)drop(p);for(auto*& p:sharedShaders)drop(p);for(auto*& p:normalShaders)drop(p);for(auto& groups:nativeCaptures)for(auto& variants:groups)for(auto& n:variants){drop(n.second.shader);drop(n.second.source);}for(auto& formats:fusedM2Pixels)for(auto& variants:formats)for(auto& n:variants){drop(n.second.shader);drop(n.second.source);}}
     void reset(NorthlightStreaming::CpuRetirementBatch* batch=nullptr,bool preserveCaptureSources=false){endNativeMaterialDraw();resetFusedM2Msaa();fusedM2PackedUnavailable=false;worldLightStamp=~std::uint64_t(0);depthScratch=nullptr;drop(sceneColor.owner);drop(sceneDepth.owner);drop(singleDepthSurface);drop(singleDepth);captureStates.clear();clearDeferred();sparePackets.clear();deferredSnapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);deferredDeclarations.clear();materialPalette.reset();deferredGPU.clear();sharedMaps[0]={};sharedMaps[1]={};sharedPOM.reset(batch);displacement.reset(batch,preserveCaptureSources);normals.reset();drop(captureDepth);drop(target);drop(height);drop(occlusionTarget);drop(occlusionMap);occlusionUnavailable=false;occlusionRetry=0;singleDepthRetry=0;width=heightPixels=0;cleared=privateDepthCleared=drawn=failed=occlusionCleared=occlusionDrawn=false;}
     void endFrame(){
+        if(allowMaterialRuns&&drawStateSource&&frames%31==7){
+            const auto& r=drawStateSource->constantMirror()->materialRun;
+            using R=MaterialRunState;
+            logf("MATERIAL_RUN frame=%llu cumulative=1 parked=%u reused=%u samplerReuses=%u unproven=%u failures=%u draw=%u raw=%u block=%u bankWrite=%u bankRead=%u samplerWrite=%u samplerRead=%u different=%u boundary=%u audit=%u invalidated=%u variant19=%u variant29=%u longest=%u movedBank=%u changedValues=%u changedOriginal=%u changedSampler=%u qpc=%lld",
+                (unsigned long long)frames,r.parked,r.reused,r.samplerReuses,r.unproven,r.failures,
+                r.drains[R::Draw],r.drains[R::Raw],r.drains[R::Block],r.drains[R::BankWrite],r.drains[R::BankRead],
+                r.drains[R::SamplerWrite],r.drains[R::SamplerRead],r.drains[R::DifferentMaterial],r.drains[R::Boundary],
+                r.drains[R::Audit],r.drains[R::Invalidated],materialClaims19,materialClaims29,r.longest,
+                r.movedBank,r.changedValues,r.changedOriginal,r.changedSampler,materialProfileQpc());
+        }
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+        refusalProfile.finish(frames);
+#endif
         drop(sceneColor.owner);drop(sceneDepth.owner);
         deferredDiscarded+=unsigned(deferred.size());clearDeferred();
         // Reuse within a frame, without retaining captured game resources
@@ -925,10 +946,11 @@ public:
         if(frames%600==0&&(displacementLodSmall||displacementLodFar||displacementLodSide))
             logf("DISPLACEMENT_LOD earlySmall=%u earlyFar=%u earlySide=%u",displacementLodSmall,displacementLodFar,displacementLodSide);
         if((fusedM2Candidates||fusedM2Draws||fusedM2Fallbacks)&&frames%120==0)
-            logf("MATERIAL_M2_FUSION frame=%u candidates=%u fused=%u fallback=%u provenance=%u targets=%u shader=%u state=%u bind=%u ms=%u merged=%u packed=%u",
-                frames,fusedM2Candidates,fusedM2Draws,fusedM2Fallbacks,fusedM2Rejections[0],fusedM2Rejections[1],fusedM2Rejections[2],fusedM2Rejections[3],fusedM2Rejections[4],fusedM2MsaaDrawn?fusedM2SampleCount:1,unsigned(fusedM2MsaaComplete),unsigned(fusedM2MsaaComplete&&fusedM2DepthBase));
+            logf("MATERIAL_M2_FUSION frame=%u candidates=%u fused=%u fallback=%u provenance=%u targets=%u shader=%u state=%u bind=%u ms=%u merged=%u packed=%u viewportWritesSkipped=%u",
+                frames,fusedM2Candidates,fusedM2Draws,fusedM2Fallbacks,fusedM2Rejections[0],fusedM2Rejections[1],fusedM2Rejections[2],fusedM2Rejections[3],fusedM2Rejections[4],fusedM2MsaaDrawn?fusedM2SampleCount:1,unsigned(fusedM2MsaaComplete),unsigned(fusedM2MsaaComplete&&fusedM2DepthBase),fusedM2SkippedViewports);
         if(memoryPressure)resetFusedM2Msaa();else endFusedM2MsaaFrame();
         fusedM2Candidates=fusedM2Draws=fusedM2Fallbacks=0;
+        fusedM2SkippedViewports=0;
         std::fill_n(fusedM2Rejections,5,0);
         for(auto& n:draws)n=0;rejected=rangeTests=rangeRejected=pomRangeRejected=invisibleRejected=noCaptureRequired=0;cleared=privateDepthCleared=drawn=occlusionCleared=occlusionDrawn=false;pomInRange=true;if(singleDepthRetry)--singleDepthRetry;++frames;
     }
@@ -1000,6 +1022,9 @@ public:
     }
     template<class Draw> void capture(IDirect3DVertexShader9* original,Draw draw,bool userMemory=false,const NorthlightAutoDisplacement::Args* geometry=nullptr,const NorthlightCaptureMetadata::PositionBounds* positions=nullptr,NorthlightAutoDisplacement::CaptureSource* source=nullptr,
                                      const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* sourceHint=nullptr){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+        auto refusalPath=refusalProfile.begin(frames);
+#endif
         if(source)source->clear();
         pomInRange=true;
         if(!active())return;
@@ -1056,6 +1081,19 @@ public:
             if((domain==1&&material>2)||(domain==2&&material!=3&&material!=5&&material!=6)||(domain==3&&material!=4)){rejected();return;}
         }
         if(!ensureVertex(original,v->second))return;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+        if(refusalPath.sampled&&domain==4&&!geometryMode){
+            refusalPath.proof=MaterialRefusalProfile::stamp();
+            IDirect3DBaseTexture9* diffuse=nullptr;D3DVIEWPORT9 vp{};bool same=false;
+            refusalPath.early=drawStateSource&&sceneColor.owner&&drawStateSource->peekTexture(0,diffuse)&&
+                normals.cannotAdmit(diffuse,true)&&drawStateSource->knownFrameViewport(sceneColor.owner,same,vp)&&same&&
+                width==vp.Width&&heightPixels==vp.Height&&width==sceneColor.desc.Width&&heightPixels==sceneColor.desc.Height;
+            refusalProfile.predicted+=refusalPath.early;
+            refusalPath.independent=refusalPath.early&&modes[3]==1&&!modelMinPixels&&
+                (!source||!geometry||displacement.rangeCannotPublish(original,*geometry,sourceMirror));
+            refusalPath.range=MaterialRefusalProfile::stamp();
+        }
+#endif
         if(geometry&&(!geometryMode||domain==4||!displacement.skinned(original))){float nearest=0;
             NorthlightMaterialViewBounds::DisplacementLod lod{geometryRange};
             const bool coarseOnly=domain==4&&geometryMode&&displacement.skinned(original);
@@ -1105,6 +1143,9 @@ public:
                width==viewport.Width&&heightPixels==viewport.Height&&
                width==sceneColor.desc.Width&&heightPixels==sceneColor.desc.Height){
                 if(profile)profile->count(P::EarlyNormalRefused);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+                refusalProfile.reject(frames,refusalPath,source);
+#endif
                 return;
             }
         }
@@ -1174,6 +1215,9 @@ public:
             domain==4&&drawStateSource&&drawStateSource->peekTexture(0,knownDiffuse)&&normals.cannotAdmit(knownDiffuse,true);
         if(rejectMap){
             if(profile)profile->count(P::EarlyNormalRefused);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+            refusalProfile.reject(frames,refusalPath,source);
+#endif
             return;
         }
         const bool occlusionInRange=nearestDepth<occlusionDistance();

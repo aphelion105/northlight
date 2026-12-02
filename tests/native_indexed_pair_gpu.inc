@@ -10,9 +10,10 @@ static void nativeIndexedPairs(PaletteDevice& d){
     const WORD indices[]={0,1,2};
     Ref<IDirect3DVertexDeclaration9> decl;Ref<IDirect3DVertexBuffer9> vb;Ref<IDirect3DIndexBuffer9> ib;
     Ref<IDirect3DVertexShader9> vs,mixedVs;Ref<IDirect3DPixelShader9> ps,probe,coveragePs;
-    Ref<IDirect3DSurface9> target,depth,readback,coverageTarget;
+    Ref<IDirect3DSurface9> target,depth,readback,coverageTarget,normalTarget;
     must(d.CreateRenderTarget(size,size,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,target.out(),nullptr));
     must(d.CreateRenderTarget(size,size,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,coverageTarget.out(),nullptr));
+    must(d.CreateRenderTarget(size,size,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,normalTarget.out(),nullptr));
     must(d.CreateDepthStencilSurface(size,size,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,depth.out(),nullptr));
     must(d.CreateOffscreenPlainSurface(size,size,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,readback.out(),nullptr));
     must(d.CreateVertexDeclaration(layout,decl.out()));
@@ -32,8 +33,12 @@ static void nativeIndexedPairs(PaletteDevice& d){
     const DWORD mask[]={0xffff0300,0x05000051,dst(2,0),0x3f800000,0x3f800000,0x3f800000,0x3f800000,
         0x02000001,dst(8,0),src(2,0),65535};
     must(d.CreatePixelShader(pixel,ps.out()));must(d.CreatePixelShader(mask,probe.out()));
-    const DWORD coveredPixel[]={0xffff0300,0x0200001f,0x8000000a,dst(1,0),0x02000001,dst(8,0),src(1,0),
-        0x02000001,dst(8,1),src(1,0),65535};
+    // The pose selects an axis. RT2 permutes that axis so binding the color
+    // texture in its place cannot pass the scalar comparison. RT1 is occupancy.
+    const DWORD coveredPixel[]={0xffff0300,0x0200001f,0x8000000a,dst(1,0),
+        0x05000051,dst(2,0),0x3f800000,0x3f800000,0x3f800000,0x3f800000,
+        0x02000001,dst(8,0),src(1,0),0x02000001,dst(8,1),src(2,0),
+        0x02000001,dst(8,2),src(1,0,0xc9),65535};
     must(d.CreatePixelShader(coveredPixel,coveragePs.out()));
     must(d.SetStreamSource(0,vb.p,0,sizeof(Vertex)));must(d.SetIndices(ib.p));must(d.SetVertexDeclaration(decl.p));
     NorthlightDrawSnapshot::Frame capture;
@@ -82,7 +87,7 @@ static void nativeIndexedPairs(PaletteDevice& d){
         struct Coverage {
             ExtensionDevice& device;
             IDirect3DPixelShader9 *original,*shader;
-            IDirect3DSurface9* target;
+            IDirect3DSurface9 *target,*normals;
             unsigned binds=0;
             static HRESULT paint(void* context,void* call,HRESULT(*draw)(void*)){
                 auto& coverage=*static_cast<Coverage*>(context);
@@ -90,15 +95,19 @@ static void nativeIndexedPairs(PaletteDevice& d){
                 return device.indexedPairBindings([&]{
                     ++coverage.binds;
                     must(device.SetRenderTarget(1,coverage.target));must(device.SetPixelShader(coverage.shader));
+                    must(device.SetRenderTarget(2,coverage.normals));
                     const HRESULT hr=draw(call);
+                    must(device.SetRenderTarget(2,nullptr));
                     must(device.SetPixelShader(coverage.original));must(device.SetRenderTarget(1,nullptr));
                     return hr;
                 });
             }
-        } coverage{mirror,ps.p,coveragePs.p,coverageTarget.p};
+        } coverage{mirror,ps.p,coveragePs.p,coverageTarget.p,normalTarget.p};
         if(withCoverage){
             must(d.ColorFill(coverageTarget.p,nullptr,0));
+            must(d.ColorFill(normalTarget.p,nullptr,0));
             must(logical->SetRenderState(D3DRS_COLORWRITEENABLE1,15));
+            must(logical->SetRenderState(D3DRS_COLORWRITEENABLE2,15));
             pair.setCoveragePainter(&coverage,&Coverage::paint);
         }
         pair.setMixedConstants(mixed);
@@ -128,6 +137,7 @@ static void nativeIndexedPairs(PaletteDevice& d){
         for(unsigned i=0;i<instances;++i){
             float pose[12]={};pose[0]=.2f*float(int(i%4)-2);pose[4+i%3]=pose[7]=1;
             if(i+1==instances)pose[0]=.2f;
+            if(withCoverage)pose[2]=float(i)*.0625f;
             if(alphaTest&&(i%2))pose[7]=.25f;
             if(mixed){
                 constexpr unsigned first=2,count=243-first+1;
@@ -218,8 +228,16 @@ static void nativeIndexedPairs(PaletteDevice& d){
             assert(pair.coverageDrained==(combine&&fault!=PaletteDevice::Fault::None?instances:0));
             Ref<IDirect3DPixelShader9> restored;must(logical->GetPixelShader(restored.out()));assert(restored.p==ps.p);
             Ref<IDirect3DSurface9> detached;assert(logical->GetRenderTarget(1,detached.out())==D3DERR_NOTFOUND&&!detached.p);
-            const auto covered=pixels(coverageTarget.p);assert(covered==result);
+            assert(logical->GetRenderTarget(2,detached.out())==D3DERR_NOTFOUND&&!detached.p);
+            const auto covered=pixels(coverageTarget.p);
+            const auto normals=pixels(normalTarget.p);
+            assert(normals!=result&&covered!=result);
+            for(size_t p=0;p<result.size();++p){
+                assert(covered[p]==(result[p]?0xffffffffu:0u));
+                assert((normals[p]!=0)==(result[p]!=0));
+            }
             result.insert(result.end(),covered.begin(),covered.end());
+            result.insert(result.end(),normals.begin(),normals.end());
         }
         must(d.SetVertexShader(nullptr));must(d.SetFVF(D3DFVF_XYZRHW));must(d.SetPixelShader(probe.p));
         must(d.SetRenderState(D3DRS_ZENABLE,FALSE));must(d.SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
@@ -241,7 +259,19 @@ static void nativeIndexedPairs(PaletteDevice& d){
         const auto depthPixels=pixels();
         assert(std::count(depthPixels.begin(),depthPixels.end(),0xffffffffu)>256);
         assert(std::count(depthPixels.begin(),depthPixels.end(),0xffffffffu)<int(depthPixels.size()));
-        result.insert(result.end(),depthPixels.begin(),depthPixels.end());return result;
+        result.insert(result.end(),depthPixels.begin(),depthPixels.end());
+        if(withCoverage){
+            float layer[16];std::copy_n(quad,16,layer);
+            for(unsigned i=1;i<instances;++i){
+                for(unsigned v=0;v<4;++v)layer[v*4+2]=.5f+float(i)*.0625f;
+                must(d.Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));
+                must(d.BeginScene());must(d.DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,layer,sizeof(float)*4));must(d.EndScene());
+                const auto slice=pixels();
+                assert(std::count(slice.begin(),slice.end(),0xffffffffu)>0);
+                result.insert(result.end(),slice.begin(),slice.end());
+            }
+        }
+        return result;
     };
     using Fault=PaletteDevice::Fault;
     const auto serial=render(false,false,Split::None,Fault::None);
@@ -251,6 +281,7 @@ static void nativeIndexedPairs(PaletteDevice& d){
     const auto coveredSerial=render(false,true,Split::None,Fault::None,false,4,true,false,false,false,true);
     assert(render(true,true,Split::None,Fault::None,false,4,true,false,true,false,true)==coveredSerial);
     assert(render(true,true,Split::None,Fault::Bind,false,4,true,false,true,false,true)==coveredSerial);
+    std::puts("INDEXED_MRT_FIXTURE_PASS logical=4 physical=1 color=exact normal=exact mask=exact depth_probe=exact stencil_probe=exact bind_failure=scalar");
     assert(render(true,false,Split::None,Fault::Bind)==serial);
     assert(render(true,true,Split::None,Fault::None)==render(false,true,Split::None,Fault::None));
     assert(render(true,true,Split::Stencil,Fault::None)==render(false,true,Split::Stencil,Fault::None));
