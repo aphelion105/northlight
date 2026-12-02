@@ -627,6 +627,7 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_D3D11_REGIONAL_SLIME_WITNESS'] = '1'
     for option, variable in (('profile_updates', 'NORTHLIGHT_PROFILE_UPDATES'),
                              ('shader_top', 'NORTHLIGHT_PROFILE_SHADER_TOP'), ('shader_pair', 'NORTHLIGHT_PROFILE_SHADER_PAIR'),
+                             ('shader_spans', 'NORTHLIGHT_PROFILE_SHADER_SPANS'),
                              ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE')):
         if value := getattr(args, option, None):
             env[variable] = '1' if value is True else str(value)
@@ -969,6 +970,8 @@ def main():
     parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
     parser.add_argument('--shader-top', type=int, choices=range(1, 65), metavar='1..64', help='Report the top original DX9 shader pairs')
     parser.add_argument('--shader-pair', metavar='VS:PS', help='Time one pair of 16-digit hexadecimal DX9 hashes')
+    parser.add_argument('--shader-spans', type=int, metavar='1..8192',
+                        help='Timestamp budget for a targeted shader pair (default 256)')
     parser.add_argument('--present-intervals', action='store_true',
                         help='Record D3D9 proxy Present intervals with diagnostics disabled')
     parser.add_argument('--render-profile', action='store_true',
@@ -996,6 +999,11 @@ def main():
     args = parser.parse_args()
     if args.shader_pair and not re.fullmatch(r'[0-9a-fA-F]{16}:[0-9a-fA-F]{16}', args.shader_pair):
         parser.error('--shader-pair requires two 16-digit hexadecimal hashes separated by a colon')
+    if args.shader_spans is not None:
+        if not 1 <= args.shader_spans <= 8192:
+            parser.error('--shader-spans must be between 1 and 8192')
+        if not args.shader_pair or args.profile_game_scene:
+            parser.error('--shader-spans requires --shader-pair in pair-only mode')
     if (args.profile_updates or args.profile_game_scene or args.shader_top or args.shader_pair) and (
             not args.render_profile or args.case not in ('x86-dxvk', 'x64-dxvk')):
         parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')

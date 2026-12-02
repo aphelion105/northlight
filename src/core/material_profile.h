@@ -20,7 +20,7 @@ public:
         GeometryHit,GeometryBuilt,OcclusionDraw,OcclusionFarSkipped,KnownCaptureState,AdmissionRasterBatch,EarlyNormalRefused,CounterCount};
     struct Scope;
 private:
-    static constexpr unsigned Tags=20,Ring=3,MaxSpans=256,NativeStride=16;
+    static constexpr unsigned Tags=20,Ring=3,NativeStride=16;
     struct CPU {uint64_t exclusive=0,inclusive=0,items=0,bytes=0;unsigned calls=0;};
     using Census=NorthlightShaderDrawCensus;
     static constexpr unsigned ShaderBins=Census::Classes*Census::Routes;
@@ -32,6 +32,7 @@ private:
     bool active=false,gpuDisabled=false,gpuOpen=false,gpuSample=false;
     const bool fullScene=[] {const char* v=std::getenv("NORTHLIGHT_PROFILE_GAME_SCENE");return v&&v[0]=='1'&&!v[1];}();
     std::unique_ptr<Census> census=Census::configured();
+    const unsigned spanLimit=fullScene?Census::MaxGpuSpans:census?census->gpuSpans:Census::DefaultGpuSpans;
     bool collectShaders=false;
     uint64_t submissionFrame=0,sceneStart=0,sceneEnd=0,effectsEnd=0;
     static uint64_t now(){return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
@@ -47,7 +48,7 @@ private:
     bool issue(IDirect3DQuery9* q,DWORD flags){HRESULT hr=q->Issue(flags);if(FAILED(hr)){fail("issue",hr);return false;}return true;}
     int beginGPU(Stage stage,unsigned tag){
         if(gpu<0||gpuDisabled||(fullScene&&sceneEnd))return -1;auto& s=slots[gpu];++s.attempted;
-        if(gpuOpen||s.used==(fullScene?8192u:MaxSpans))return -1;
+        if(gpuOpen||s.used>=spanLimit)return -1;
         try{if(s.pairs.size()==s.used)s.pairs.emplace_back();}catch(...){fail("allocation",E_FAIL);return -1;}
         const unsigned i=s.used;auto& p=s.pairs[i];
         if(!create(D3DQUERYTYPE_TIMESTAMP,p.first)||!create(D3DQUERYTYPE_TIMESTAMP,p.last))return -1;
@@ -61,8 +62,7 @@ public:
         Scope(NorthlightMaterialProfile* profile,Stage s,unsigned context=0,bool onGPU=false):stage(s){
             if(!profile||!profile->active)return;
             tag=context?context:profile->parent?profile->parent->tag:0;if(tag>=Tags)tag=0;
-            // The targeted run spends its ordinary 256-span allowance on the
-            // selected pair. Deep mode preserves its original coverage contract.
+            // A targeted recording reserves its span budget for this pair.
             const bool targetOnly=profile->census&&profile->census->targeting&&!profile->fullScene;
             if(targetOnly)onGPU=s==NativeDraw&&profile->collectShaders&&profile->census->matches();
             // Sample CPU and GPU native-draw scopes together. Rejected visits
@@ -132,7 +132,7 @@ public:
             logf("MATERIAL_CPU frame=%llu stage=%s domain=%u mode=%u calls=%u exclusiveMs=%.6f inclusiveMs=%.6f items=%llu bytes=%llu",(unsigned long long)frame,name(Stage(i/Tags)),(i%Tags)/4,i%4,c.calls,c.exclusive*1e-6,c.inclusive*1e-6,(unsigned long long)c.items,(unsigned long long)c.bytes);}
         for(unsigned stage=0;stage<StageCount;++stage){CPU total{};for(unsigned tag=0;tag<Tags;++tag){const auto& c=cpu[stage*Tags+tag];total.calls+=c.calls;total.exclusive+=c.exclusive;total.items+=c.items;total.bytes+=c.bytes;}
             logf("MATERIAL_STAGE frame=%llu stage=%s calls=%u cpuMs=%.6f items=%llu bytes=%llu nativeStride=%u",(unsigned long long)frame,name(Stage(stage)),total.calls,total.exclusive*1e-6,(unsigned long long)total.items,(unsigned long long)total.bytes,stage==NativeDraw&&gpuSample&&!fullScene&&!(census&&census->targeting)?NativeStride:1u);}
-        logf("MATERIAL_PROFILE frame=%llu cpuExclusiveMs=%.6f clockReads=%llu queryCpuMs=%.6f newQueries=%u gpuRecording=%u nativeCpuVisits=%u nativeCpuSkipped=%u",(unsigned long long)frame,sum*1e-6,(unsigned long long)reads,queryNs*1e-6,queryCreates,unsigned(gpuSample&&!gpuDisabled),nativeCpuVisits,nativeCpuSkipped);
+        logf("MATERIAL_PROFILE frame=%llu cpuExclusiveMs=%.6f clockReads=%llu queryCpuMs=%.6f newQueries=%u gpuRecording=%u nativeCpuVisits=%u nativeCpuSkipped=%u gpuSpanLimit=%u",(unsigned long long)frame,sum*1e-6,(unsigned long long)reads,queryNs*1e-6,queryCreates,unsigned(gpuSample&&!gpuDisabled),nativeCpuVisits,nativeCpuSkipped,spanLimit);
         static const char* counterNames[]={"candidates","rangeRejected","noContribution","normalHit","normalMiss","boundsVertices","poseVertices","poseBudget","geometryHit","geometryBuilt","occlusionDraw","occlusionFarSkipped","knownCaptureState","admissionRasterBatch","earlyNormalRefused"};
         for(unsigned i=0;i<counts.size();++i)if(counts[i])logf("MATERIAL_WORK frame=%llu counter=%s count=%llu",(unsigned long long)frame,counterNames[i],(unsigned long long)counts[i]);active=false;parent=nullptr;
     }

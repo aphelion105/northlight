@@ -68,7 +68,7 @@ Both production binaries were built from 0.4.1 commit `7e7fa6bb` with the DX9 pr
 
 ## Next experiments
 
-1. Replay the same M2 variant 89 / opaque variant 7 at the same pose and camera. Compare fused MRT and the equivalent split path, including total GameScene, time to produce material outputs, native color, normals and depth. The measured 5.304 ms is the entire draw group's current cost. Savings require an A/B measurement.
+1. Replay the same M2 variant 89 / opaque variant 7 at the same pose and camera. Compare fused MRT and the equivalent split path, including total GameScene, time to produce material outputs, native color, normals and depth. The measured 5.304 ms is the entire draw group's current cost. A [follow-up census and pair-only capture](dx9-material-reuse-20261202.md#gpu-cost-of-the-selected-skinned-draws) measured the skinned variant active in a later replay.
 2. The follow-up [x86 and x64 material reuse experiment](dx9-material-reuse-20261202.md) measured the 96-yard round trip with resident texture reuse and recorded the remaining worker cost.
 3. For the GI workload, compare partial and complete serials from the same request, including which atlas channels actually changed. Measure upload bytes and first-use latency together. For the interior fixture, compare fixed-light and fixed-caster replays and use a face-by-face image check before changing point or fog refresh policy.
 4. If the long quiet outlier recurs, capture the same run with thread scheduling and GPU queues around its QPC interval. The external recording here provides a reproducible frame/display measurement and the exact clocks for that experiment.

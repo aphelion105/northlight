@@ -31,27 +31,31 @@ struct NorthlightShaderDrawCensus {
     };
     struct Bin {Key key;unsigned calls=0;uint64_t primitives=0;};
     static constexpr unsigned Capacity=256;
+    static constexpr unsigned DefaultGpuSpans=256,MaxGpuSpans=8192;
     std::array<Bin,Capacity> bins{};
     Key draw{};
     unsigned top=0,used=0,eligible=0,submitted=0,overflow=0,targetCalls=0,primitives=0;
+    unsigned gpuSpans=DefaultGpuSpans;
     uint64_t totalPrimitives=0,targetVs=0,targetPs=0;
     bool targeting=false,haveDraw=false;
     static std::unique_ptr<NorthlightShaderDrawCensus> configured(){
         const char* limit=std::getenv("NORTHLIGHT_PROFILE_SHADER_TOP");
         const char* pair=std::getenv("NORTHLIGHT_PROFILE_SHADER_PAIR");
         if(!limit&&!pair)return {};
-        unsigned topCount=8;
+        const char* spans=pair?std::getenv("NORTHLIGHT_PROFILE_SHADER_SPANS"):nullptr;
+        unsigned topCount=8,gpuSpans=DefaultGpuSpans;
         auto parse=[](const char* a,const char* b,auto& out,int base){
             const auto result=std::from_chars(a,b,out,base);
             return result.ec==std::errc{}&&result.ptr==b;
         };
         uint64_t vs=0,ps=0;
         if((limit&&(!parse(limit,limit+std::strlen(limit),topCount,10)||!topCount||topCount>64))||
+           (spans&&(!parse(spans,spans+std::strlen(spans),gpuSpans,10)||!gpuSpans||gpuSpans>MaxGpuSpans))||
            (pair&&(std::strlen(pair)!=33||pair[16]!=':'||!parse(pair,pair+16,vs,16)||!parse(pair+17,pair+33,ps,16)))){
             logf("SCENE_SHADER_CONFIG disabled=1 reason=invalid-option");return {};
         }
         auto result=std::unique_ptr<NorthlightShaderDrawCensus>(new(std::nothrow) NorthlightShaderDrawCensus);
-        if(result){result->top=topCount;result->targeting=pair!=nullptr;result->targetVs=vs;result->targetPs=ps;}
+        if(result){result->top=topCount;result->gpuSpans=gpuSpans;result->targeting=pair!=nullptr;result->targetVs=vs;result->targetPs=ps;}
         return result;
     }
     void reset(){used=eligible=submitted=overflow=targetCalls=0;totalPrimitives=0;haveDraw=false;}

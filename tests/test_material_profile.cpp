@@ -50,6 +50,22 @@ static void shaderCensusTest(IDirect3DDevice9& d){
     logs.clear();profile.beginFrame(381,true);draw(0x12,0x34,3,C::Skinned,C::Fallback,true);profile.sceneBoundary();profile.endFrame();
     d.disjoint=true;profile.poll();findLog("attempted=1 measured=0 complete=0 status=disjoint");d.disjoint=false;
     profile.reset();assert(!d.live);
+    for(const char* invalid:{"0","8193","256x"}){
+        option("NORTHLIGHT_PROFILE_SHADER_SPANS",invalid);assert(!C::configured());
+    }
+    option("NORTHLIGHT_PROFILE_SHADER_SPANS","2048");
+    P targeted(&d,clockNow);logs.clear();targeted.beginFrame(508,true);
+    for(unsigned i=0;i<1713;++i){
+        {P::Scope other(&targeted,P::CaptureDraw,17,true);assert(other.span<0);}
+        targeted.shaderCensus()->observe(0x12,0x34,3,C::Skinned,3);
+        int span;
+        {P::Scope native(&targeted,P::NativeDraw,17,true);span=native.span;assert(span>=0);}
+        targeted.shaderSubmitted(span,true);
+    }
+    targeted.sceneBoundary();targeted.endFrame();targeted.poll();
+    findLog("gpuSpanLimit=2048");
+    findLog("SCENE_SHADER_GPU_COVERAGE frame=508 attempted=1713 measured=1713 complete=1");
+    targeted.reset();assert(!d.live);option("NORTHLIGHT_PROFILE_SHADER_SPANS","");
 }
 int main(){
     using P=NorthlightMaterialProfile;IDirect3DDevice9 d;

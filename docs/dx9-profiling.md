@@ -26,11 +26,13 @@ python scripts/run_northrend_baseline.py run --stage $stage --output "$stage/cro
 python scripts/analyze_scene_profile.py "$stage/crowd-census" > crowd-census.json
 ```
 
-Choose a VS/PS pair from `SCENE_SHADER` on warm renderer frames, retaining both leading zeroes and the complete 16 hexadecimal digits per hash. For instance, the measured Dalaran skinned/native pair uses the setting below. Run the same command with a fresh output path. The sampled frame period is 127. The ordinary targeted mode reserves up to 256 timestamp spans for the pair. For a higher-volume pair, `NORTHLIGHT_PROFILE_GAME_SCENE=1` enables the existing full scene probe with up to 8,192 spans. Inspect the reported query CPU cost and measured/attempted coverage in each run.
+Choose a VS/PS pair from `SCENE_SHADER` on warm renderer frames. Keep all 16 hexadecimal digits of each hash, including leading zeroes. The setting below selects a skinned/native pair seen in Dalaran. Run the same command with a fresh output path. The profiler samples every 127th frame and reserves 256 timestamp spans for the selected pair by default.
 
 ```powershell
 $env:NORTHLIGHT_PROFILE_SHADER_PAIR = 'ff32338728131932:ac008ac06cd451a9'
 ```
+
+For a frequent pair, set `NORTHLIGHT_PROFILE_SHADER_SPANS` (or `--shader-spans` in the gameplay benchmark) to a value from 1 to 8,192. For example, 2,048 spans cover a pair seen 1,713 times per sampled frame. Leave `NORTHLIGHT_PROFILE_GAME_SCENE` unset for this run. Check `gpuSpanLimit`, query CPU time and the pair's measured/attempted counts. The separate `GPU frame` timestamps still give elapsed GameScene and total GPU time. For a breakdown of the other draws and stages, make a separate recording with `NORTHLIGHT_PROFILE_GAME_SCENE=1`. Its 8,192 spans are shared across the scene.
 
 The gameplay benchmark also accepts `--render-profile --profile-updates --shader-top 16`, an optional `--shader-pair VS:PS` and `--profile-game-scene` for the DXVK proxy cases. It records the selected options. For quiet foreground comparisons, use a fresh launch with `--present-intervals --desktop foreground`, the same runtime profile, and continuous foreground ownership throughout the add-on measurement. Keep the resolution, HDR mode, backend version, scene roster, camera and effects identical within a comparison.
 
