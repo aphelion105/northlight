@@ -83,19 +83,6 @@ inline const VerifiedImage& verifiedImage(){
 }
 inline const WorldImage& worldImage(){return verifiedImage().world;}
 
-// Native shadow control still has its own fixed RVAs and code proofs.
-inline uintptr_t legacyImageBase(){
-    static const uintptr_t legacy=[]()->uintptr_t{
-        const auto base=worldImage().base;
-        IMAGE_DOS_HEADER dos{};
-        IMAGE_NT_HEADERS64 nt{};
-        const auto legacy=base&&read(base,dos)&&read(base+dos.e_lfanew,nt)&&
-                          nt.FileHeader.TimeDateStamp==0x6b05ba65&&nt.OptionalHeader.SizeOfImage==0x1edf000;
-        return legacy?base:0;
-    }();
-    return legacy;
-}
-
 struct Scene {
     char map[64]={};
     float pose[12]={}; // world position, forward, side, up

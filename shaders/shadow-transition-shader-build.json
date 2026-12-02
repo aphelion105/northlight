@@ -1,6 +1,6 @@
 {
   "sources": {
-    "shadow_transition.hlsl": "760cdd9a9167bcbb0c552d7143cf5f7b421d36754a638be13cb2f716fa5fec8e",
+    "shadow_transition.hlsl": "e960ec24bcca5a0f49149afe1f49fdc6fcfaecd983b72f712782a4fd0386833f",
     "world_effects.hlsl": "1fc010e15cadbd09dd529c66a285266c93544c13155e9774e0709d47216a632a",
     "world_effects_fog_entries.hlsl": "a9a668904fc27d20445b3094578e4f272b9dc726b80c702b06a37bd74325dc55",
     "world_effects_shadow_casters.hlsl": "1010ce53aa18acfa30f67ba59f4e68613b2223de21b4242ac551cfc37be538b9",
@@ -11,7 +11,7 @@
     "world_effects_local_lighting.hlsl": "1712b5f9c043768a81db27f5fcdc52b7131ac20abf86cce5fa21a8c92bbfcbe3",
     "world_effects_actor_shadows.hlsl": "4de52a0ed737310b5f0f12790a8af29a58e4a86731ef623f595df484fffd27c1",
     "world_effects_lighting.hlsl": "fa7edacdf37bf45e70a4470beb31c78bb75ad266fef8ff25eff511ffd942c8da",
-    "world_effects_shadow_sampling.hlsl": "dbe10dc57dfa20988b6775496ab0ed1763681bb606a853f08839eeac0cefae64",
+    "world_effects_shadow_sampling.hlsl": "b491c584c133675202825cdaa8bb55b0b318b33f37381449e7b82398b82c2766",
     "world_effects_geometry.hlsl": "684cfc132e2082e2fb54ad58233dce36818f7e510a10667974560bdf501cdd08",
     "auto_bump_normal.hlsl": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",
     "world_view.hlsl": "bbcbc95ee157a8b196befc2ec01ff9d890b6ed349447c5aba582ac7aed919ce8"
@@ -178,10 +178,10 @@
     },
     "DirectionalShadowTransitionCurrent": {
       "target": "ps_3_0",
-      "bytes": 8332,
-      "sha256": "ee0e9822e4e1a663fbb7f8458d4aa67185840a997cb542313c346275b8533b62",
-      "static_instruction_slots": 546,
-      "temporary_registers": 19,
+      "bytes": 8260,
+      "sha256": "f4b442bbc4202fe0795500584b00d20d748a653ea311eafec8d35b4a1fd48b73",
+      "static_instruction_slots": 542,
+      "temporary_registers": 20,
       "samplers": [
         1,
         2,
@@ -193,7 +193,7 @@
         "mul": 101,
         "frc": 6,
         "add": 140,
-        "mov": 63,
+        "mov": 59,
         "max": 14,
         "min": 4,
         "mad": 1,
@@ -214,10 +214,10 @@
     },
     "DirectionalShadowTransitionPrevious": {
       "target": "ps_3_0",
-      "bytes": 11060,
-      "sha256": "fc1bdb337aa8ba6ae85db91f667e7d12e40f2a549c5a180b7f813e6313895cfb",
-      "static_instruction_slots": 734,
-      "temporary_registers": 29,
+      "bytes": 11108,
+      "sha256": "02da37ddb7ccd1c541c0e8113ae3bd5e07e02a3091b7d24b217378a209b21a2a",
+      "static_instruction_slots": 738,
+      "temporary_registers": 30,
       "samplers": [
         1,
         2,
@@ -233,7 +233,7 @@
         "mul": 137,
         "frc": 6,
         "add": 189,
-        "mov": 65,
+        "mov": 69,
         "max": 13,
         "min": 12,
         "mad": 1,

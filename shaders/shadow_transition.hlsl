@@ -62,7 +62,9 @@ float transitionShadowMap(float3 lp,bool useNear,bool previous,float2 gradient,b
     // map. The far map has a fixed sample budget regardless of world reach.
     float reach=shadowParameters().z;
     float2 pixel=uv/DepthParams.w-.5;
-    float2 base=floor(pixel-reach)+1,fraction=pixel-base;
+    float2 base=floor(pixel-reach)+1;
+    // At half a texel only the nearest sample contributes, even on an exact tie.
+    float2 fraction=reach<=.5?0:pixel-base;
     float size=ceil(2*reach),start=0;
     float visibility=0,total=0,gaps=0,blockers=0;
     const float widest=4.25;
@@ -111,7 +113,7 @@ float transitionShadowMap(float3 lp,bool useNear,bool previous,float2 gradient,b
         }
     }
     float edge=saturate((1-max(abs(lp.x),abs(lp.y)))/.12);
-    return lerp(1,visibility/max(total,.0001),edge);
+    return lerp(1,visibility/total,edge);
 }
 row_major float4x4 CurrentNearMatrix : register(c105);
 row_major float4x4 CurrentFarMatrix : register(c109);

@@ -11,11 +11,11 @@
     "world_effects_local_lighting.hlsl": "1712b5f9c043768a81db27f5fcdc52b7131ac20abf86cce5fa21a8c92bbfcbe3",
     "world_effects_actor_shadows.hlsl": "4de52a0ed737310b5f0f12790a8af29a58e4a86731ef623f595df484fffd27c1",
     "world_effects_lighting.hlsl": "fa7edacdf37bf45e70a4470beb31c78bb75ad266fef8ff25eff511ffd942c8da",
-    "world_effects_shadow_sampling.hlsl": "dbe10dc57dfa20988b6775496ab0ed1763681bb606a853f08839eeac0cefae64",
+    "world_effects_shadow_sampling.hlsl": "b491c584c133675202825cdaa8bb55b0b318b33f37381449e7b82398b82c2766",
     "world_effects_geometry.hlsl": "684cfc132e2082e2fb54ad58233dce36818f7e510a10667974560bdf501cdd08",
     "auto_bump_normal.hlsl": "98ac7cb40315531dce77643d808aac216e0b432a83360b2d1cb60b5011c9e4e0",
     "world_view.hlsl": "bbcbc95ee157a8b196befc2ec01ff9d890b6ed349447c5aba582ac7aed919ce8",
-    "shadow_transition.hlsl": "760cdd9a9167bcbb0c552d7143cf5f7b421d36754a638be13cb2f716fa5fec8e"
+    "shadow_transition.hlsl": "e960ec24bcca5a0f49149afe1f49fdc6fcfaecd983b72f712782a4fd0386833f"
   },
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",

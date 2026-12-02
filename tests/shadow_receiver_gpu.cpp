@@ -55,5 +55,15 @@ int main(int argc,char** argv){
         auto rear=gpu.capture(current,c,64,4),leak=gpu.capture(negative,c,64,4);
         for(unsigned i=0;i<rear.size();i+=4){assert(rear[i]==0);assert(leak[i]>.999f);}
     }
+    // Place every receiver exactly halfway between four texels of the far map.
+    c[115][2]=.5f;
+    c[11]={};c[12]={};c[13]={};c[14]={1.f/1024,-1.f/1024,.5f,1};
+    gpu.bind(14,gpu.tex(rgbaImage(1,1,[](unsigned,unsigned){return std::array<float,4>{0,0,1,1};})));
+    for(float stored:{1.f,0.f}){
+        auto depthMap=Map([&](float,float){return stored;});
+        gpu.bind(3,gpu.tex(depthMap.image()));
+        auto boundary=gpu.capture(current,c,64,4);
+        for(unsigned i=0;i<boundary.size();i+=4)assert(boundary[i]==stored);
+    }
     std::puts("SHADOW_RECEIVER_PASS shadingConfidenceIndependent=1 flatEdgesExact=1 blockersRetained=1");
 }

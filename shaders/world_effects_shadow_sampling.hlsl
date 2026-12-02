@@ -65,7 +65,9 @@ float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool
     // map. The far map has a fixed sample budget regardless of world reach.
     float reach=shadowParameters().z;
     float2 pixel=uv/DepthParams.w-.5;
-    float2 base=floor(pixel-reach)+1,fraction=pixel-base;
+    float2 base=floor(pixel-reach)+1;
+    // At half a texel only the nearest sample contributes, even on an exact tie.
+    float2 fraction=reach<=.5?0:pixel-base;
     float size=ceil(2*reach),start=0;
     float visibility=0,total=0,gaps=0,blockers=0;
     // The exit lives in the loop condition: Microsoft's compiler turned the nested bare break into break_ne with identical operands.
@@ -113,7 +115,7 @@ float shadowMapFiltered(float3 lp,bool useNear,float radius,float2 gradient,bool
         }
     }
     float edge=saturate((1-max(abs(lp.x),abs(lp.y)))/.12);
-    return lerp(1,visibility/max(total,.0001),edge);
+    return lerp(1,visibility/total,edge);
 }
 float shadowMap(float3 lp,bool useNear,float radius,float2 gradient){return shadowMapFiltered(lp,useNear,radius,gradient,false);}
 float shadowNearBlend(float3 q){return q.z<=0||q.z>=1?1:saturate((max(abs(q.x),abs(q.y))-.72)/.18);}

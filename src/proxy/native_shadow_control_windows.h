@@ -8,7 +8,39 @@
 
 namespace NorthlightNativeShadowControl {
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-inline constexpr std::uintptr_t X64Quality=0x1926bcc,X64Dirty=0xe22474,X64CVar=0x1b73450;
+struct X64ShadowFields {std::uintptr_t quality=0,dirty=0,cvar=0;};
+inline const X64ShadowFields& x64Fields(){
+    static const X64ShadowFields fields=[]()->X64ShadowFields{
+        const auto& image=NorthlightX64World::verifiedImage();
+        const auto base=image.world.base;
+        IMAGE_DOS_HEADER dos{};
+        IMAGE_NT_HEADERS64 nt{};
+        if(!base||!NorthlightX64World::read(base,dos)||!NorthlightX64World::read(base+dos.e_lfanew,nt))return {};
+        using NorthlightX64World::CodeProof;
+        // extShadowQuality registration, mode setter, dirty processing and
+        // the producer's level-zero exit. The newer build inlines map cleanup.
+        constexpr CodeProof original[]={
+            {0x6bc148,72,UINT64_C(0x7ba88348f7a86cf1)}, {0x2675c7,21,UINT64_C(0x8b87c2c14c525390)},
+            {0x267638,39,UINT64_C(0x75413e981bf90592)}, {0x26769b,24,UINT64_C(0x91a001b43a5c8ebf)}};
+        constexpr CodeProof updated[]={
+            {0x87e4d8,72,UINT64_C(0x89bd7b744714a9e6)}, {0x87d8b0,65,UINT64_C(0x16fc725dbcc61496)},
+            {0x307bae,21,UINT64_C(0x997a5ad74cf21b1d)}, {0x307c48,23,UINT64_C(0x92cd1ffaafc94b0b)},
+            {0x307d4e,15,UINT64_C(0x7df0f2349ffbc5b5)}, {0x307d99,23,UINT64_C(0x55ba0af536e67504)}};
+        const auto match=[&](const auto& proof,X64ShadowFields rva)->X64ShadowFields{
+            if(!image.data.contains(rva.quality,4)||!image.data.contains(rva.dirty,4)||
+               !image.data.contains(rva.cvar,sizeof(uintptr_t)))return {};
+            for(const auto& part:proof)if(!image.text.contains(part.rva,part.size))return {};
+            if(!NorthlightX64World::verifyCode(base,proof))return {};
+            return {base+rva.quality,base+rva.dirty,base+rva.cvar};
+        };
+        if(nt.FileHeader.TimeDateStamp==0x6b05ba65&&nt.OptionalHeader.SizeOfImage==0x1edf000)
+            return match(original,{0x1926bcc,0xe22474,0x1b73450});
+        if(nt.FileHeader.TimeDateStamp==0x6b0dd6ba&&nt.OptionalHeader.SizeOfImage==0x21a7000)
+            return match(updated,{0x1c0d764,0x10ff8cc,0x1e58110});
+        return {};
+    }();
+    return fields;
+}
 #endif
 template<class Read> bool verifyCode(Read read){
     struct Proof {std::uintptr_t address;unsigned size;const char* sha;};
@@ -38,16 +70,7 @@ inline bool verified(){
     }
     return supported;
 #elif defined(_WIN64)
-    // The extShadowQuality callback writes the runtime level and dirty bit.
-    // The producer consumes the dirty bit and skips its maps at runtime level 0.
-    static const bool supported=[]{
-        constexpr NorthlightX64World::CodeProof proof[]={
-            {0x6bc148,72,UINT64_C(0x7ba88348f7a86cf1)}, {0x2675c7,21,UINT64_C(0x8b87c2c14c525390)},
-            {0x267638,39,UINT64_C(0x75413e981bf90592)}, {0x26769b,24,UINT64_C(0x91a001b43a5c8ebf)},
-        };
-        return NorthlightX64World::verifyCode(NorthlightX64World::legacyImageBase(),proof);
-    }();
-    return supported;
+    return x64Fields().quality!=0;
 #else
     static const bool supported=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))==0x400000&&
         verifyCode(NorthlightWorldContext::readSelfLive);
@@ -56,14 +79,14 @@ inline bool verified(){
 }
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
 template<class Read> State sampleX64(Read read){
-    const auto base=NorthlightX64World::legacyImageBase();
+    const auto& fields=x64Fields();
     State result;
     uintptr_t cvar=0;
     constexpr uintptr_t NumericValue=0x54;
-    if(!verified()||!read(base+X64CVar,&cvar,sizeof cvar)||cvar<0x10000||cvar>UINTPTR_MAX-NumericValue-4||(cvar&7)||
+    if(!fields.quality||!read(fields.cvar,&cvar,sizeof cvar)||cvar<0x10000||cvar>UINTPTR_MAX-NumericValue-4||(cvar&7)||
        !read(cvar+NumericValue,&result.configured,sizeof result.configured)||result.configured>5||
-       !read(base+X64Quality,&result.runtime,sizeof result.runtime)||result.runtime>5||
-       !read(base+X64Dirty,&result.pending,sizeof result.pending)||result.pending>1)return {};
+       !read(fields.quality,&result.runtime,sizeof result.runtime)||result.runtime>5||
+       !read(fields.dirty,&result.pending,sizeof result.pending)||result.pending>1)return {};
     result.readable=true;return result;
 }
 #endif
@@ -102,9 +125,9 @@ inline void producerPresent(){
     if((!replace&&!controller.leased())||!verified())return;
 #ifdef _WIN64
     const State state=sampleX64(static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::read));
-    const auto base=NorthlightX64World::legacyImageBase();
+    const auto& fields=x64Fields();
     controller.update(state,replace,[&](std::uintptr_t slot,unsigned value){
-        const auto address=base+(slot==Quality?X64Quality:X64Dirty);
+        const auto address=slot==Quality?fields.quality:fields.dirty;
         SIZE_T written=0;
         return WriteProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(address),&value,sizeof value,&written)&&written==sizeof value;
     });
