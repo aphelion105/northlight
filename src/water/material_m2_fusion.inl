@@ -221,8 +221,6 @@ private:
         }
     }
     void countFusedM2(bool fused){
-        if(profile)if(auto* census=profile->shaderCensus())
-            census->draw.route=fused?NorthlightShaderDrawCensus::Fused:NorthlightShaderDrawCensus::Fallback;
         if(fused&&fusedM2.multisampled){
             fusedM2MsaaDrawn=true;fusedM2MsaaOcclusion|=fusedM2.auxiliary;
             ++draws[3];++fusedM2Draws;return;

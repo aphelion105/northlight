@@ -43,7 +43,6 @@
         uint64_t key;
         const char* reason;
         unsigned variants[2];
-        Updates::FogKeys groupKeys;
     };
 
     // Admit both source variants before touching the atlas. The cache key
@@ -68,23 +67,14 @@
             volumeFog=fogVolume.injectShader(d,volumeVariant[source])!=nullptr;
         }
         if(volumeFog)volumeFog=fogVolumeResources(w,h);
-        Updates::U volumeKey=Updates::HashSeed;
-        Updates::FogKeys groupKeys{};
-        if(updateFrame)groupKeys.fill(Updates::HashSeed);
-        auto group=Updates::Medium;
-        auto volumeHash=[&](const void* p,size_t n){
-            Updates::hash(volumeKey,p,n);
-            if(updateFrame)Updates::hash(groupKeys[group],p,n);
-        };
+        uint64_t volumeKey=14695981039346656037ull;
+        auto volumeHash=[&](const void* p,size_t n){const auto* bytes=static_cast<const unsigned char*>(p);for(size_t i=0;i<n;++i){volumeKey^=bytes[i];volumeKey*=1099511628211ull;}};
         bool volumeMoving=false;
         if(volumeFog){
             volumeHash(c[31],sizeof(float)*3); // The imported medium does not read regional night fraction.
-            volumeHash(in.imported.layer,sizeof in.imported.layer);
-            group=Updates::Lighting;volumeHash(in.imported.direct,sizeof in.imported.direct);volumeHash(in.imported.ambient,sizeof in.imported.ambient);
-            group=Updates::Medium;
+            volumeHash(in.imported.layer,sizeof in.imported.layer);volumeHash(in.imported.direct,sizeof in.imported.direct);volumeHash(in.imported.ambient,sizeof in.imported.ambient);
             volumeHash(&in.weather.rain,sizeof in.weather.rain);
-            group=Updates::Variant;volumeHash(&quality.godrays,sizeof quality.godrays);
-            group=Updates::Lighting;
+            volumeHash(&quality.godrays,sizeof quality.godrays);
             volumeHash(&celestial.clockOnly,sizeof celestial.clockOnly);
             const auto& palette=paletteFrameValid?framePalette:celestialProfiles.fallback;
             volumeHash(palette.fogGain,sizeof palette.fogGain);
@@ -93,16 +83,14 @@
             volumeHash(palette.glow,sizeof palette.glow);
             if(quality.godrays)for(unsigned source=0;source<2;++source){const V dir=volumeDirection(source);const float xyz[]={dir.x,dir.y,dir.z};volumeHash(xyz,sizeof xyz);}
             if(quality.godrays){volumeHash(sourceWeights,sizeof sourceWeights);
-            group=Updates::Medium;volumeHash(&in.weather.fog,sizeof in.weather.fog);
-            group=Updates::Shadow;volumeHash(&geometryReady,sizeof geometryReady);
+            volumeHash(&in.weather.fog,sizeof in.weather.fog);volumeHash(&geometryReady,sizeof geometryReady);
             volumeHash(sourceActive,sizeof sourceActive);volumeHash(&applyDirectionalShadows,sizeof applyDirectionalShadows);
-            group=Updates::Lighting;volumeHash(&moonClouds,sizeof moonClouds);
+            volumeHash(&moonClouds,sizeof moonClouds);
             for(unsigned source=0;source<2;++source)if(sourceActive[source]){
                 const float gain=nativeSkyVisibility[source].gain();volumeHash(&gain,sizeof gain);
             }
             const float fade=underwaterFade.scale();volumeHash(&fade,sizeof fade);}
-            group=Updates::Field;auto* field=regionalFog.field().get();volumeHash(&field,sizeof field);
-            group=Updates::Camera;
+            auto* field=regionalFog.field().get();volumeHash(&field,sizeof field);
             volumeHash(c[0],sizeof(float)*4*7);volumeHash(c[15],sizeof c[15]);
             bool shadowed=false;
             for(const auto& layer:in.imported.layer)if(layer.flag[3]>0&&layer.p[1]>0){
@@ -114,9 +102,9 @@
             }
             // A cached quiet fallback must wake when the asynchronous noise
             // becomes available, including on a stationary windless frame.
-            group=Updates::Variant;volumeHash(volumeVariant,sizeof volumeVariant);
+            volumeHash(volumeVariant,sizeof volumeVariant);
             if(shadowed&&quality.godrays){
-                group=Updates::Shadow;volumeHash(&fogShadowRevision,sizeof fogShadowRevision);
+                volumeHash(&fogShadowRevision,sizeof fogShadowRevision);
                 for(unsigned source=0;source<2;++source)volumeMoving|=sourceActive[source]&&
                     ((geometryReady&&applyDirectionalShadows&&quality.actorShadows&&quality.actorShadowDetail&&actorValid[source]&&actorCasterCount[source])||shadowVolumeTransitionActive(source));
             }
@@ -124,7 +112,7 @@
         }else fogVolume.valid=false;
         const bool volumeReuse=volumeFog&&fogVolume.valid&&fogVolume.cacheReady&&useHistory&&!volumeMoving&&volumeKey==fogVolumeKey;
         const char* volumeReason=volumeReuse?"reuse":!fogVolume.valid?"cold":!useHistory?"history-reset":volumeMoving?"moving":volumeKey!=fogVolumeKey?"inputs":"settle";
-        return {volumeFog,importedNoise,volumeReuse,volumeMoving,volumeKey,volumeReason,{volumeVariant[0],volumeVariant[1]},groupKeys};
+        return {volumeFog,importedNoise,volumeReuse,volumeMoving,volumeKey,volumeReason,{volumeVariant[0],volumeVariant[1]}};
     }
 
     // Draw the base medium and clouds, then restore the samplers and constant
@@ -143,7 +131,7 @@
         const bool& fogActorCurrent=sourceState.actor;
         const bool& fogActorTiledCurrent=sourceState.tiledActor;
         const bool& fogAmbientOnlyCurrent=sourceState.ambientOnly;
-        const auto& [volumeFog,importedNoise,volumeReuse,volumeMoving,volumeKey,volumeReason,volumeVariant,groupKeys]=volume;
+        const auto& [volumeFog,importedNoise,volumeReuse,volumeMoving,volumeKey,volumeReason,volumeVariant]=volume;
         fogScreen.beginRawWrite();
         regionalFog.bindVolumeInputs(d);
         if(moonClouds.layer[0]>0)bindMoonCloudAtlas(10);
@@ -226,7 +214,6 @@
                 if(!fogVolume.integrate(d,std::clamp(farZ,128.f,4000.f),c[1],history))return false;
                 fogVolumeKey=volumeKey;fogVolumeField=regionalFog.field();
             }else ++fogVolume.reuses;
-            if(updateFrame)updateProfile->fog(*updateFrame,groupKeys,volumeReuse);
             if(!fogVolume.composite(d,fogScreen.raw().surface,w/2,h/2))return false;
             if(profileSampled())logf("FOG_VOLUME frame=%u grid=%ux%ux64 cached=%u updates=%u reuses=%u reason=%s",frames,fogVolume.cellWidth,fogVolume.cellHeight,unsigned(volumeReuse),fogVolume.updates,fogVolume.reuses,volumeReason);
             commands.afterAtlasResolve(textures[0],textures[2]);
