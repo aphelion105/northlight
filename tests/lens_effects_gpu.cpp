@@ -133,6 +133,31 @@ int main(int argc,char** argv){
      std::printf("PASS moving bead width %u -> %u pixels while depositing a refracting trail\n",firstWidth,width);}
    }
    drainPanel->Release();
+   lens.reset();draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
+   auto& small=draining.drops[0];small.x=small.previousX=draining.aspect*.5f;
+   small.y=small.previousY=.35f;small.water=.007f*.007f;small.seed=.21f;small.age=1;small.life=100;
+   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    auto* c=&panels.pixels[(size_t(y)*w+x)*4];
+    c[0]=unsigned((x*13+y*3)%256);c[1]=unsigned((x*7+y*5)%256);c[2]=unsigned((x*3+y*11)%256);
+   }
+   auto striped=texture(d,panels);background(striped);const auto clean=read();
+   unsigned wetContrast=0,fadingContrast=0;
+   for(unsigned f=0;f<=300;++f){
+    background(striped);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/60.,1,nullptr,0);ok(d->EndScene());
+    if(!draining.count){assert(read()==clean);break;}
+    if(small.dryAge<.32f || (wetContrast && (small.dryAge<1.4f || fadingContrast)))continue;
+    const auto pixels=read();unsigned contrast=0;
+    const int top=int((small.y-small.tail())*h)-6,bottom=int(small.y*h)+6;
+    for(int y=top;y<=bottom;++y)for(int x=int(small.x*h)-12;x<=int(small.x*h)+12;++x){
+     const auto at=(size_t(y)*w+x)*4;
+     for(unsigned k=0;k<3;++k)contrast+=std::abs(int(pixels[at+k])-int(clean[at+k]));
+    }
+    if(!wetContrast){assert(contrast>300);wetContrast=contrast;}
+    else fadingContrast=contrast;
+   }
+   assert(draining.count==0 && fadingContrast>0 && fadingContrast<wetContrast*2/3);
+   std::printf("PASS stationary wet film contrast %u -> %u -> 0 after head exhaustion\n",wetContrast,fadingContrast);
+   striped->Release();
    lens.reset();
    for(unsigned frame=0;frame<=144;++frame){
     background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,frame/60.,1,nullptr);ok(d->EndScene());

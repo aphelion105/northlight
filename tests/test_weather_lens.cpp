@@ -86,6 +86,28 @@ int main(){
     run.advance(3,0,false,0,1,2);
     assert(head.filmWater==lastFilm*4);
     assert(cold.drops[0].filmWater==0 && thawing.drops[0].filmWater==0);
+    // A small released bead spends its head inside the frame. The same quad
+    // stays registered to the glass through a camera turn and fades to zero.
+    for(float startY:{.35f,.987f}){
+        State s;s.primed=true;s.count=1;
+        auto& p=s.drops[0];p=drop(.5f,startY);p.water=.007f*.007f;p.seed=.21f;
+        unsigned frame=0;
+        while(p.dryAge<0 && frame<240)s.advance(frame++/60.,0,false,0,1);
+        assert(s.count==1 && p.dryAge==0 && p.water==0 && p.filmWater>0);
+        const float stopX=p.x,stopY=p.y,length=p.tail(),angle=p.angle();
+        assert(stopY>startY && stopY<1 && stopY-startY<.075f && length>0);
+        float previousAlpha=1;bool sawFilm=false;
+        NorthlightWeatherMotion::Flow turn;turn.x=-2;turn.y=-1;turn.turnX=2;
+        for(;frame<360 && s.count;++frame){
+            s.advance(frame/60.,0,false,0,1,1,true,turn);
+            if(!s.count)break;
+            assert(s.vertices(vertices.data(),1080)==6 && p.x==stopX && p.y==stopY && p.angle()==angle && p.tail()==length);
+            assert(vertices[0].opacity<=previousAlpha && vertices[0].opacity>0);
+            previousAlpha=vertices[0].opacity;
+            if(p.dryAge>.3f){assert(vertices[0].snow==-2.f);sawFilm=true;}
+        }
+        assert(sawFilm && previousAlpha<.005f && s.count==0 && s.vertices(vertices.data(),1080)==0);
+    }
     float finalY=0;
     for(unsigned fps:{30u,60u,120u,240u}){State s;s.primed=true;s.count=1;s.drops[0]=drop(.5f,.1f);
         for(unsigned f=0;f<=fps;++f)s.advance(float(f)/fps,0,false,0,1);
@@ -122,6 +144,13 @@ int main(){
     }
     std::printf("Settled rain: %u small round beads, %u larger round beads, %u channels\n",smallRound,largeRound,channels);
     assert(smallRound>=20&&largeRound>=5&&channels>=2);
+    State impacts;unsigned fineImpacts=0;float biggestImpact=0;
+    for(unsigned i=0;i<1000;++i){
+        impacts.count=0;impacts.spawn(false);
+        const float radius=impacts.drops[0].radius();
+        fineImpacts+=radius<.0041f;biggestImpact=std::max(biggestImpact,radius);
+    }
+    assert(fineImpacts>530 && biggestImpact>.012f && biggestImpact<.014f);
     State otherStorm;otherStorm.advance(1234.125,1,false,0,16.f/9);
     assert(otherStorm.drops[0].x!=pattern.drops[0].x);
     {
