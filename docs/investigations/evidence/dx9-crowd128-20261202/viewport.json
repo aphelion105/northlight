@@ -1,0 +1,373 @@
+{
+  "diagnostic_launches": [
+    {
+      "launch": "diagnostic-x64-candidate-initial",
+      "case": "x64-dxvk",
+      "first": 1920,
+      "last": 2136,
+      "frames": [
+        {
+          "frame": 2040,
+          "fused": 2791,
+          "fallback": 0,
+          "viewportWritesSkipped": 5582
+        }
+      ],
+      "dll": "b4c77e9f41d359e14b0d35a73f4d804d83d998d4e18b1e95ed7735fe1ec23338",
+      "graphics": "bd3f4ad89d558db4df1d7e952959745b6cb73afa505ded1210edb94109bb45f9",
+      "roster": "1e7e28d934500027709815b50325263a20d6e9f0f55cc53069ff963aee976ea8"
+    },
+    {
+      "launch": "diagnostic-x64-candidate-repeat",
+      "case": "x64-dxvk",
+      "first": 1356,
+      "last": 1580,
+      "frames": [
+        {
+          "frame": 1440,
+          "fused": 2791,
+          "fallback": 0,
+          "viewportWritesSkipped": 5582
+        },
+        {
+          "frame": 1560,
+          "fused": 2791,
+          "fallback": 0,
+          "viewportWritesSkipped": 5582
+        }
+      ],
+      "dll": "b4c77e9f41d359e14b0d35a73f4d804d83d998d4e18b1e95ed7735fe1ec23338",
+      "graphics": "bd3f4ad89d558db4df1d7e952959745b6cb73afa505ded1210edb94109bb45f9",
+      "roster": "1e7e28d934500027709815b50325263a20d6e9f0f55cc53069ff963aee976ea8"
+    },
+    {
+      "launch": "diagnostic-x86-candidate-initial",
+      "case": "x86-dxvk",
+      "first": 701,
+      "last": 876,
+      "frames": [
+        {
+          "frame": 720,
+          "fused": 288,
+          "fallback": 0,
+          "viewportWritesSkipped": 576
+        },
+        {
+          "frame": 840,
+          "fused": 278,
+          "fallback": 0,
+          "viewportWritesSkipped": 556
+        }
+      ],
+      "dll": "c408aae9083e208ce6e986e02c5fe81ac9725673b7eb19b3be14dd61f99069ad",
+      "graphics": "bd3f4ad89d558db4df1d7e952959745b6cb73afa505ded1210edb94109bb45f9",
+      "roster": "1e7e28d934500027709815b50325263a20d6e9f0f55cc53069ff963aee976ea8"
+    },
+    {
+      "launch": "diagnostic-x86-candidate-repeat",
+      "case": "x86-dxvk",
+      "first": 649,
+      "last": 821,
+      "frames": [
+        {
+          "frame": 720,
+          "fused": 732,
+          "fallback": 0,
+          "viewportWritesSkipped": 1464
+        }
+      ],
+      "dll": "c408aae9083e208ce6e986e02c5fe81ac9725673b7eb19b3be14dd61f99069ad",
+      "graphics": "bd3f4ad89d558db4df1d7e952959745b6cb73afa505ded1210edb94109bb45f9",
+      "roster": "1e7e28d934500027709815b50325263a20d6e9f0f55cc53069ff963aee976ea8"
+    }
+  ],
+  "neighbors": {
+    "x64": [
+      {
+        "launch": "profile-run-x64",
+        "frame": 2112,
+        "pairs": 1202,
+        "different_range": 1104,
+        "zero_gap": 114,
+        "register_changes": 1088,
+        "saves_at_cap4": 1116,
+        "max_run": 16,
+        "variant29": 1075
+      },
+      {
+        "launch": "profile-run-x64",
+        "frame": 2176,
+        "pairs": 1203,
+        "different_range": 1104,
+        "zero_gap": 114,
+        "register_changes": 1089,
+        "saves_at_cap4": 1117,
+        "max_run": 16,
+        "variant29": 1075
+      },
+      {
+        "launch": "profile-run-x64",
+        "frame": 2240,
+        "pairs": 1203,
+        "different_range": 1104,
+        "zero_gap": 114,
+        "register_changes": 1089,
+        "saves_at_cap4": 1117,
+        "max_run": 16,
+        "variant29": 1075
+      },
+      {
+        "launch": "profile-run-x64",
+        "frame": 2304,
+        "pairs": 1203,
+        "different_range": 1104,
+        "zero_gap": 114,
+        "register_changes": 1089,
+        "saves_at_cap4": 1117,
+        "max_run": 16,
+        "variant29": 1075
+      },
+      {
+        "launch": "profile-run-x64",
+        "frame": 2368,
+        "pairs": 1203,
+        "different_range": 1104,
+        "zero_gap": 114,
+        "register_changes": 1089,
+        "saves_at_cap4": 1117,
+        "max_run": 16,
+        "variant29": 1075
+      },
+      {
+        "launch": "target-x64-9fc660-0",
+        "frame": 1472,
+        "pairs": 1226,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1112,
+        "saves_at_cap4": 1134,
+        "max_run": 18,
+        "variant29": 1073
+      },
+      {
+        "launch": "target-x64-9fc660-0",
+        "frame": 1536,
+        "pairs": 1226,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1112,
+        "saves_at_cap4": 1134,
+        "max_run": 18,
+        "variant29": 1073
+      },
+      {
+        "launch": "target-x64-9fc660-0",
+        "frame": 1600,
+        "pairs": 1226,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1112,
+        "saves_at_cap4": 1134,
+        "max_run": 18,
+        "variant29": 1073
+      },
+      {
+        "launch": "target-x64-9fc660-0",
+        "frame": 1664,
+        "pairs": 1226,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1112,
+        "saves_at_cap4": 1134,
+        "max_run": 18,
+        "variant29": 1073
+      },
+      {
+        "launch": "target-x64-bc6208-0",
+        "frame": 1984,
+        "pairs": 1216,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1102,
+        "saves_at_cap4": 1129,
+        "max_run": 18,
+        "variant29": 1073
+      },
+      {
+        "launch": "target-x64-bc6208-0",
+        "frame": 2048,
+        "pairs": 1216,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1102,
+        "saves_at_cap4": 1129,
+        "max_run": 18,
+        "variant29": 1073
+      },
+      {
+        "launch": "target-x64-bc6208-0",
+        "frame": 2112,
+        "pairs": 1216,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1102,
+        "saves_at_cap4": 1129,
+        "max_run": 18,
+        "variant29": 1073
+      },
+      {
+        "launch": "target-x64-bc6208-0",
+        "frame": 2176,
+        "pairs": 1216,
+        "different_range": 1103,
+        "zero_gap": 114,
+        "register_changes": 1102,
+        "saves_at_cap4": 1129,
+        "max_run": 18,
+        "variant29": 1073
+      }
+    ],
+    "x86": [
+      {
+        "launch": "profile-run-x86",
+        "frame": 1344,
+        "pairs": 175,
+        "different_range": 7,
+        "zero_gap": 6,
+        "register_changes": 169,
+        "variant29": 7,
+        "saves_at_cap4": 138,
+        "max_run": 17
+      },
+      {
+        "launch": "profile-run-x86",
+        "frame": 1408,
+        "pairs": 175,
+        "different_range": 7,
+        "zero_gap": 6,
+        "register_changes": 169,
+        "variant29": 7,
+        "saves_at_cap4": 138,
+        "max_run": 17
+      },
+      {
+        "launch": "profile-run-x86",
+        "frame": 1472,
+        "pairs": 175,
+        "different_range": 7,
+        "zero_gap": 6,
+        "register_changes": 169,
+        "variant29": 7,
+        "saves_at_cap4": 138,
+        "max_run": 17
+      },
+      {
+        "launch": "profile-run-x86",
+        "frame": 1536,
+        "pairs": 175,
+        "different_range": 7,
+        "zero_gap": 6,
+        "register_changes": 169,
+        "variant29": 7,
+        "saves_at_cap4": 138,
+        "max_run": 17
+      },
+      {
+        "launch": "target-x86-9fc660-0",
+        "frame": 896,
+        "pairs": 157,
+        "different_range": 5,
+        "zero_gap": 5,
+        "register_changes": 152,
+        "saves_at_cap4": 126,
+        "max_run": 17,
+        "variant29": 5
+      },
+      {
+        "launch": "target-x86-9fc660-0",
+        "frame": 960,
+        "pairs": 141,
+        "different_range": 5,
+        "zero_gap": 5,
+        "register_changes": 136,
+        "saves_at_cap4": 113,
+        "max_run": 17,
+        "variant29": 5
+      },
+      {
+        "launch": "target-x86-9fc660-0",
+        "frame": 1024,
+        "pairs": 141,
+        "different_range": 5,
+        "zero_gap": 5,
+        "register_changes": 136,
+        "saves_at_cap4": 113,
+        "max_run": 17,
+        "variant29": 5
+      }
+    ]
+  },
+  "viewport_micro": {
+    "x64": "VIEWPORT_CPU_MICRO pairs=10 callsPerArm=200000 baselineNs=8.71 candidateNs=1.24 pairedDeltaNs=7.46\nVIEWPORT_GPU_PASS cases=24 outputs=2 pixelsPerOutput=4096 beforeWrites=48 afterWrites=18 guardedFallbacks=18 skipped=30\n",
+    "x86": "VIEWPORT_CPU_MICRO pairs=10 callsPerArm=200000 baselineNs=13.90 candidateNs=1.40 pairedDeltaNs=12.45\nVIEWPORT_GPU_PASS cases=24 outputs=2 pixelsPerOutput=4096 beforeWrites=48 afterWrites=18 guardedFallbacks=18 skipped=30\n"
+  },
+  "stand_revision": "515d9f0a6cec2b7950c0465e9081ff56f098cb00",
+  "material_micro": {
+    "x64": [
+      "MATERIAL_RUN_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 transactionsBefore=4 transactionsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=1 scalarUs=11.634 heldUs=11.080",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=2 scalarUs=11.956 heldUs=11.434",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=3 scalarUs=12.075 heldUs=11.308",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=4 scalarUs=11.981 heldUs=11.291",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=5 scalarUs=12.755 heldUs=11.609",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=6 scalarUs=11.734 heldUs=11.384",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=7 scalarUs=13.988 heldUs=11.342",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=8 scalarUs=12.756 heldUs=11.713",
+      "MATERIAL_RUN_CPU_MICRO vs=d26558bb3994fc81.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=12.028 heldUs=11.363 pairedDeltaUs=0.729 fasterPairs=8",
+      "MATERIAL_RUN_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 transactionsBefore=4 transactionsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=1 scalarUs=11.742 heldUs=11.483",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=2 scalarUs=12.484 heldUs=11.459",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=3 scalarUs=12.909 heldUs=12.402",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=4 scalarUs=13.572 heldUs=12.217",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=5 scalarUs=11.897 heldUs=11.258",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=6 scalarUs=11.809 heldUs=11.627",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=7 scalarUs=12.797 heldUs=11.594",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=8 scalarUs=11.797 heldUs=11.606",
+      "MATERIAL_RUN_CPU_MICRO vs=bc62083b7435826c.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=12.191 heldUs=11.600 pairedDeltaUs=0.573 fasterPairs=8"
+    ],
+    "x86": [
+      "MATERIAL_RUN_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 transactionsBefore=4 transactionsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=1 scalarUs=12.213 heldUs=12.300",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=2 scalarUs=13.353 heldUs=11.866",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=3 scalarUs=12.972 heldUs=10.006",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=4 scalarUs=12.238 heldUs=11.739",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=5 scalarUs=11.936 heldUs=11.719",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=6 scalarUs=12.483 heldUs=11.609",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=7 scalarUs=12.762 heldUs=9.938",
+      "MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=8 scalarUs=11.956 heldUs=11.436",
+      "MATERIAL_RUN_CPU_MICRO vs=d26558bb3994fc81.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=12.360 heldUs=11.664 pairedDeltaUs=0.697 fasterPairs=7",
+      "MATERIAL_RUN_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 transactionsBefore=4 transactionsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=1 scalarUs=12.172 heldUs=10.277",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=2 scalarUs=12.309 heldUs=11.758",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=3 scalarUs=12.686 heldUs=11.778",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=4 scalarUs=12.442 heldUs=11.762",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=5 scalarUs=12.548 heldUs=11.767",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=6 scalarUs=12.050 heldUs=11.944",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=7 scalarUs=12.792 heldUs=11.752",
+      "MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=8 scalarUs=13.213 heldUs=11.647",
+      "MATERIAL_RUN_CPU_MICRO vs=bc62083b7435826c.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=12.495 heldUs=11.760 pairedDeltaUs=0.845 fasterPairs=8"
+    ]
+  },
+  "runtime_payloads": {
+    "x64": {
+      "d3d9.dll": "b4c77e9f41d359e14b0d35a73f4d804d83d998d4e18b1e95ed7735fe1ec23338",
+      "northlight-assets.bin": "6696d91a6ecf0e9e0e708139e42d5acab0c987bfd41ffc74425dbedfea72a770",
+      "northlight-quality.ini": "e3f9bb332899351606b1940e3686128f52582851dbbbaa81b137386363f02ad1"
+    },
+    "x86": {
+      "d3d9.dll": "c408aae9083e208ce6e986e02c5fe81ac9725673b7eb19b3be14dd61f99069ad",
+      "northlight-assets.bin": "6696d91a6ecf0e9e0e708139e42d5acab0c987bfd41ffc74425dbedfea72a770",
+      "northlight-quality.ini": "e3f9bb332899351606b1940e3686128f52582851dbbbaa81b137386363f02ad1"
+    }
+  }
+}

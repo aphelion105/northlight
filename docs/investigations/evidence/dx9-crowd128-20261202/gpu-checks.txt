@@ -1,0 +1,59 @@
+# viewport/checks/oracle-x64.log
+VIEWPORT_CPU_MICRO pairs=10 callsPerArm=200000 baselineNs=8.71 candidateNs=1.24 pairedDeltaNs=7.46
+VIEWPORT_GPU_PASS cases=24 outputs=2 pixelsPerOutput=4096 beforeWrites=48 afterWrites=18 guardedFallbacks=18 skipped=30
+
+# viewport/checks/oracle-x86.log
+VIEWPORT_CPU_MICRO pairs=10 callsPerArm=200000 baselineNs=13.90 candidateNs=1.40 pairedDeltaNs=12.45
+VIEWPORT_GPU_PASS cases=24 outputs=2 pixelsPerOutput=4096 beforeWrites=48 afterWrites=18 guardedFallbacks=18 skipped=30
+
+# ownership/ownership-gpu-x64/gpu.log
+MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+
+# ownership/ownership-gpu-x64/micro.log
+MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=1 scalarUs=11.614 heldUs=11.361
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=2 scalarUs=11.675 heldUs=11.427
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=3 scalarUs=11.630 heldUs=11.400
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=4 scalarUs=11.688 heldUs=11.536
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=5 scalarUs=11.673 heldUs=11.403
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=6 scalarUs=11.588 heldUs=11.289
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=7 scalarUs=11.517 heldUs=11.434
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=8 scalarUs=11.500 heldUs=11.384
+MATERIAL_RUN_CPU_MICRO vs=d26558bb3994fc81.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=11.622 heldUs=11.402 pairedDeltaUs=0.239 fasterPairs=8
+MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=1 scalarUs=11.541 heldUs=11.477
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=2 scalarUs=11.959 heldUs=11.464
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=3 scalarUs=11.847 heldUs=11.897
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=4 scalarUs=11.711 heldUs=11.619
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=5 scalarUs=11.806 heldUs=11.617
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=6 scalarUs=11.725 heldUs=11.502
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=7 scalarUs=11.875 heldUs=11.533
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=8 scalarUs=11.805 heldUs=11.630
+MATERIAL_RUN_CPU_MICRO vs=bc62083b7435826c.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=11.805 heldUs=11.575 pairedDeltaUs=0.182 fasterPairs=7
+
+# ownership/ownership-gpu-x86/gpu.log
+MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+
+# ownership/ownership-gpu-x86/micro.log
+MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=1 scalarUs=11.761 heldUs=11.736
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=2 scalarUs=11.625 heldUs=11.948
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=3 scalarUs=11.739 heldUs=11.683
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=4 scalarUs=11.845 heldUs=11.595
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=5 scalarUs=11.650 heldUs=11.628
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=6 scalarUs=11.628 heldUs=11.695
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=7 scalarUs=11.744 heldUs=11.611
+MATERIAL_RUN_SAMPLE vs=d26558bb3994fc81.bin pair=8 scalarUs=11.783 heldUs=11.648
+MATERIAL_RUN_CPU_MICRO vs=d26558bb3994fc81.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=11.741 heldUs=11.666 pairedDeltaUs=0.041 fasterPairs=6
+MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=1 scalarUs=12.075 heldUs=11.819
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=2 scalarUs=11.689 heldUs=12.414
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=3 scalarUs=11.637 heldUs=11.853
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=4 scalarUs=11.880 heldUs=11.784
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=5 scalarUs=11.772 heldUs=11.741
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=6 scalarUs=11.616 heldUs=11.584
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=7 scalarUs=11.675 heldUs=11.606
+MATERIAL_RUN_SAMPLE vs=bc62083b7435826c.bin pair=8 scalarUs=11.491 heldUs=11.700
+MATERIAL_RUN_CPU_MICRO vs=bc62083b7435826c.bin pairs=8 groupsPerArm=64 drawsPerGroup=4 scalarUs=11.682 heldUs=11.762 pairedDeltaUs=0.031 fasterPairs=5

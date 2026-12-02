@@ -1,0 +1,101 @@
+{
+  "code_revision": "d356493155b4bfedbd9cc135bf1fe86fbd1a7a26",
+  "parent": "bd9ff3b8432543e7a65b2ce6dbf25babf914d07d",
+  "scope": "Private-desktop integration and GPU correctness. Game timings were collected with concurrent host work.",
+  "games": {
+    "x64": {
+      "mode": "release material retention",
+      "actors": 128,
+      "desktop": "private",
+      "foreground_samples": 0,
+      "resolution": "3840x2160",
+      "graphics_sha256": "bd3f4ad89d558db4df1d7e952959745b6cb73afa505ded1210edb94109bb45f9",
+      "roster_sha256": "1e7e28d934500027709815b50325263a20d6e9f0f55cc53069ff963aee976ea8",
+      "proxy_sha256": "8fdda9af5d32073c8d474fe8d43bd2c94644be8595ff48bde56c8452b238d9af",
+      "complete_presents": 217,
+      "first_present": 1635,
+      "last_present": 1851,
+      "in_window_records": 7,
+      "counter_frames": 186,
+      "counter_deltas": {
+        "parked": 519126,
+        "reused": 471882,
+        "different": 44826,
+        "changedSampler": 44826,
+        "draw": 2358,
+        "failures": 0,
+        "variant19": 34968,
+        "variant29": 283836
+      },
+      "reused_per_frame": 2537.0
+    },
+    "x86": {
+      "mode": "profiling, normal refusal and MRT census",
+      "actors": 128,
+      "desktop": "private",
+      "foreground_samples": 0,
+      "resolution": "3840x2160",
+      "graphics_sha256": "bd3f4ad89d558db4df1d7e952959745b6cb73afa505ded1210edb94109bb45f9",
+      "roster_sha256": "1e7e28d934500027709815b50325263a20d6e9f0f55cc53069ff963aee976ea8",
+      "proxy_sha256": "5adee905d81586aae9eb6b4dfb4fdcd59cce115b18049212e1defd2865787e56",
+      "complete_presents": 173,
+      "first_present": 693,
+      "last_present": 865,
+      "in_window_records": 9,
+      "counter_totals": {
+        "refused": 22734,
+        "samples": 2849,
+        "early": 2844,
+        "predicted": 2978,
+        "independent": 2486,
+        "handoffConflicts": 0
+      },
+      "mrt_census_frames": 3
+    }
+  },
+  "gpu": {
+    "x64": [
+      "MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "VIEWPORT_GPU_PASS cases=24 outputs=2 pixelsPerOutput=4096 beforeWrites=48 afterWrites=18 guardedFallbacks=18 skipped=30"
+    ],
+    "x86": [
+      "MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1",
+      "VIEWPORT_GPU_PASS cases=24 outputs=2 pixelsPerOutput=4096 beforeWrites=48 afterWrites=18 guardedFallbacks=18 skipped=30"
+    ]
+  },
+  "suites": {
+    "source-final": {
+      "PASS": 38
+    },
+    "focused": {
+      "PASS": 4
+    },
+    "architecture": {
+      "PASS": 80
+    }
+  },
+  "builds": {
+    "release-x64": {
+      "pe_machine": "0x8664",
+      "dll_sha256": "8fdda9af5d32073c8d474fe8d43bd2c94644be8595ff48bde56c8452b238d9af",
+      "source_sha256": "6ad8f85e9ed923748e89790e202771fcae7b9b068cb7c32fb6ce7814cab0204b"
+    },
+    "profile-x64": {
+      "pe_machine": "0x8664",
+      "dll_sha256": "cf7507c52b71af98ee4c666743037988543abc488bbf8648e63d802cc3475b72",
+      "source_sha256": "6ad8f85e9ed923748e89790e202771fcae7b9b068cb7c32fb6ce7814cab0204b"
+    },
+    "release-x86": {
+      "pe_machine": "0x14c",
+      "dll_sha256": "0048772b91bd9cc7f750411838e79c4488002e9177f369fda478d6c2f37af99a",
+      "source_sha256": "6ad8f85e9ed923748e89790e202771fcae7b9b068cb7c32fb6ce7814cab0204b"
+    },
+    "profile-x86": {
+      "pe_machine": "0x14c",
+      "dll_sha256": "5adee905d81586aae9eb6b4dfb4fdcd59cce115b18049212e1defd2865787e56",
+      "source_sha256": "6ad8f85e9ed923748e89790e202771fcae7b9b068cb7c32fb6ce7814cab0204b"
+    }
+  }
+}

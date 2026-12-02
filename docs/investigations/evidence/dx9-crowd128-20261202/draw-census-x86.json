@@ -1,0 +1,218 @@
+{
+  "1344": {
+    "indexed": 5978,
+    "pairs": {
+      "d26558bb3994fc81:777239a63edea3a1": {
+        "fused": 44,
+        "fused_ns": 312000,
+        "after different draw or pair": 32,
+        "texture": 5,
+        "pixel constants": 1,
+        "material bindings or constants": 5,
+        "topology or index range": 12,
+        "same-state different-range neighbors": 6,
+        "raster or sampler": 2,
+        "geometry binding": 1
+      },
+      "2e3dc5694f4a01af:777239a63edea3a1": {
+        "fused": 7,
+        "fused_ns": 25200,
+        "after different draw or pair": 5,
+        "geometry binding": 2,
+        "topology or index range": 2
+      },
+      "fea6cbbc4c094ad8:98183acbc5b9f7fd": {
+        "fused": 1,
+        "fused_ns": 7300,
+        "after different draw or pair": 1
+      },
+      "9fc660afba57ebef:d8a9f0acf8d263d3": {
+        "fused": 147,
+        "fused_ns": 496700,
+        "after different draw or pair": 7,
+        "runs": 9,
+        "candidate_group_ns": 496700,
+        "potential_saved": 138,
+        "peak": 17,
+        "requires fixed-register proof": 138,
+        "texture": 2,
+        "geometry binding": 2,
+        "material bindings or constants": 2,
+        "topology or index range": 2
+      },
+      "3a867d3fdafb5aba:d8a9f0acf8d263d3": {
+        "fused": 32,
+        "fused_ns": 84200,
+        "after different draw or pair": 1,
+        "runs": 2,
+        "candidate_group_ns": 84200,
+        "potential_saved": 30,
+        "peak": 16,
+        "requires fixed-register proof": 30,
+        "geometry binding": 1
+      }
+    }
+  },
+  "1408": {
+    "indexed": 5984,
+    "pairs": {
+      "d26558bb3994fc81:777239a63edea3a1": {
+        "fused": 44,
+        "fused_ns": 353100,
+        "after different draw or pair": 32,
+        "texture": 5,
+        "pixel constants": 1,
+        "material bindings or constants": 5,
+        "topology or index range": 12,
+        "same-state different-range neighbors": 6,
+        "raster or sampler": 2,
+        "geometry binding": 1
+      },
+      "2e3dc5694f4a01af:777239a63edea3a1": {
+        "fused": 7,
+        "fused_ns": 23400,
+        "after different draw or pair": 5,
+        "geometry binding": 2,
+        "topology or index range": 2
+      },
+      "fea6cbbc4c094ad8:98183acbc5b9f7fd": {
+        "fused": 1,
+        "fused_ns": 8000,
+        "after different draw or pair": 1
+      },
+      "9fc660afba57ebef:d8a9f0acf8d263d3": {
+        "fused": 147,
+        "fused_ns": 511600,
+        "after different draw or pair": 7,
+        "runs": 9,
+        "candidate_group_ns": 511600,
+        "potential_saved": 138,
+        "peak": 17,
+        "requires fixed-register proof": 138,
+        "texture": 2,
+        "geometry binding": 2,
+        "material bindings or constants": 2,
+        "topology or index range": 2
+      },
+      "3a867d3fdafb5aba:d8a9f0acf8d263d3": {
+        "fused": 32,
+        "fused_ns": 85500,
+        "after different draw or pair": 1,
+        "runs": 2,
+        "candidate_group_ns": 85500,
+        "potential_saved": 30,
+        "peak": 16,
+        "requires fixed-register proof": 30,
+        "geometry binding": 1
+      }
+    }
+  },
+  "1472": {
+    "indexed": 5978,
+    "pairs": {
+      "d26558bb3994fc81:777239a63edea3a1": {
+        "fused": 44,
+        "fused_ns": 393100,
+        "after different draw or pair": 32,
+        "texture": 5,
+        "pixel constants": 1,
+        "material bindings or constants": 5,
+        "topology or index range": 12,
+        "same-state different-range neighbors": 6,
+        "raster or sampler": 2,
+        "geometry binding": 1
+      },
+      "2e3dc5694f4a01af:777239a63edea3a1": {
+        "fused": 7,
+        "fused_ns": 26300,
+        "after different draw or pair": 5,
+        "geometry binding": 2,
+        "topology or index range": 2
+      },
+      "fea6cbbc4c094ad8:98183acbc5b9f7fd": {
+        "fused": 1,
+        "fused_ns": 7000,
+        "after different draw or pair": 1
+      },
+      "9fc660afba57ebef:d8a9f0acf8d263d3": {
+        "fused": 147,
+        "fused_ns": 496400,
+        "after different draw or pair": 7,
+        "runs": 9,
+        "candidate_group_ns": 496400,
+        "potential_saved": 138,
+        "peak": 17,
+        "requires fixed-register proof": 138,
+        "texture": 2,
+        "geometry binding": 2,
+        "material bindings or constants": 2,
+        "topology or index range": 2
+      },
+      "3a867d3fdafb5aba:d8a9f0acf8d263d3": {
+        "fused": 32,
+        "fused_ns": 83800,
+        "after different draw or pair": 1,
+        "runs": 2,
+        "candidate_group_ns": 83800,
+        "potential_saved": 30,
+        "peak": 16,
+        "requires fixed-register proof": 30,
+        "geometry binding": 1
+      }
+    }
+  },
+  "1536": {
+    "indexed": 5979,
+    "pairs": {
+      "d26558bb3994fc81:777239a63edea3a1": {
+        "fused": 44,
+        "fused_ns": 318000,
+        "after different draw or pair": 32,
+        "texture": 5,
+        "pixel constants": 1,
+        "material bindings or constants": 5,
+        "topology or index range": 12,
+        "same-state different-range neighbors": 6,
+        "raster or sampler": 2,
+        "geometry binding": 1
+      },
+      "2e3dc5694f4a01af:777239a63edea3a1": {
+        "fused": 7,
+        "fused_ns": 23300,
+        "after different draw or pair": 5,
+        "geometry binding": 2,
+        "topology or index range": 2
+      },
+      "fea6cbbc4c094ad8:98183acbc5b9f7fd": {
+        "fused": 1,
+        "fused_ns": 7400,
+        "after different draw or pair": 1
+      },
+      "9fc660afba57ebef:d8a9f0acf8d263d3": {
+        "fused": 147,
+        "fused_ns": 505400,
+        "after different draw or pair": 7,
+        "runs": 9,
+        "candidate_group_ns": 505400,
+        "potential_saved": 138,
+        "peak": 17,
+        "requires fixed-register proof": 138,
+        "texture": 2,
+        "geometry binding": 2,
+        "material bindings or constants": 2,
+        "topology or index range": 2
+      },
+      "3a867d3fdafb5aba:d8a9f0acf8d263d3": {
+        "fused": 32,
+        "fused_ns": 88600,
+        "after different draw or pair": 1,
+        "runs": 2,
+        "candidate_group_ns": 88600,
+        "potential_saved": 30,
+        "peak": 16,
+        "requires fixed-register proof": 30,
+        "geometry binding": 1
+      }
+    }
+  }
+}

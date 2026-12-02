@@ -1,0 +1,416 @@
+# phases/split-x64-1/gpu-records.txt
+SCENE_SHADER_GPU_COVERAGE frame=0 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=127 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=254 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=381 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=508 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=635 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=762 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=889 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1016 span=236 submits=1 ordinal=4307 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1016 span=237 submits=1 ordinal=4378 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1016 span=238 submits=1 ordinal=4379 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=239 submits=1 ordinal=4479 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=1016 span=240 submits=1 ordinal=4480 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=241 submits=1 ordinal=4610 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=1016 span=242 submits=1 ordinal=4611 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=243 submits=1 ordinal=4662 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.002500
+SCENE_SHADER_SUBMIT frame=1016 span=244 submits=1 ordinal=4663 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1016 span=245 submits=1 ordinal=4701 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1016 span=246 submits=1 ordinal=4702 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=247 submits=1 ordinal=4822 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1016 span=248 submits=1 ordinal=4823 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=249 submits=1 ordinal=4967 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=1016 span=250 submits=1 ordinal=4968 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=251 submits=1 ordinal=5036 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=1016 span=252 submits=1 ordinal=5037 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=253 submits=1 ordinal=5046 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1016 span=254 submits=1 ordinal=5047 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000200
+SCENE_SHADER_SUBMIT frame=1016 span=255 submits=1 ordinal=5189 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.507328 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1016 span=256 submits=1 ordinal=5190 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000300
+SCENE_SHADER_SUBMIT frame=1016 span=257 submits=1 ordinal=5252 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1016 span=258 submits=1 ordinal=5253 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000200
+SCENE_SHADER_SUBMIT frame=1016 span=259 submits=1 ordinal=5302 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1016 span=260 submits=1 ordinal=5303 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000200
+SCENE_SHADER_SUBMIT frame=1016 span=261 submits=1 ordinal=5352 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1016 span=262 submits=1 ordinal=5353 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000200
+SCENE_SHADER_SUBMIT frame=1016 span=263 submits=1 ordinal=5475 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1016 span=264 submits=1 ordinal=5476 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000100
+SCENE_SHADER_SUBMIT frame=1016 span=265 submits=1 ordinal=5605 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1016 span=266 submits=1 ordinal=5606 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000100
+SCENE_SHADER_GPU frame=1016 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=31 ms=1.599488 primitives=1860
+SCENE_SHADER_GPU frame=1016 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.090112 primitives=84566
+SCENE_SHADER_GPU_COVERAGE frame=1016 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1143 span=236 submits=1 ordinal=4309 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=1143 span=237 submits=1 ordinal=4382 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1143 span=239 submits=1 ordinal=4415 vertices=8 startIndex=2898 primitives=4 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=1143 span=241 submits=1 ordinal=4485 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1143 span=243 submits=1 ordinal=4616 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1143 span=245 submits=1 ordinal=4669 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1143 span=247 submits=1 ordinal=4707 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=1143 span=249 submits=1 ordinal=4830 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1143 span=251 submits=1 ordinal=4976 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1143 span=253 submits=1 ordinal=5046 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.013312 afterMs=0.000000 physicalCpuMs=0.001600
+SCENE_SHADER_SUBMIT frame=1143 span=255 submits=1 ordinal=5055 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1143 span=257 submits=1 ordinal=5203 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.002200
+SCENE_SHADER_SUBMIT frame=1143 span=259 submits=1 ordinal=5264 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.011264 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=1143 span=261 submits=1 ordinal=5315 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=1143 span=263 submits=1 ordinal=5363 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1143 span=265 submits=1 ordinal=5489 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.017200
+SCENE_SHADER_SUBMIT frame=1143 span=267 submits=1 ordinal=5619 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_GPU frame=1143 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=17 ms=0.070656 primitives=964
+SCENE_SHADER_GPU frame=1143 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.101376 primitives=84566
+SCENE_SHADER_GPU frame=1143 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.047104 primitives=904
+SCENE_SHADER_GPU_COVERAGE frame=1143 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1270 span=236 submits=1 ordinal=4316 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001100
+SCENE_SHADER_SUBMIT frame=1270 span=237 submits=1 ordinal=4386 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=1270 span=239 submits=1 ordinal=4485 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1270 span=241 submits=1 ordinal=4615 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1270 span=243 submits=1 ordinal=4668 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1270 span=245 submits=1 ordinal=4707 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1270 span=247 submits=1 ordinal=4834 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1270 span=249 submits=1 ordinal=4981 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1270 span=251 submits=1 ordinal=5049 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.012288 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1270 span=253 submits=1 ordinal=5062 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1270 span=255 submits=1 ordinal=5080 vertices=8 startIndex=192 primitives=4 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1270 span=257 submits=1 ordinal=5207 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1270 span=259 submits=1 ordinal=5277 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1270 span=261 submits=1 ordinal=5328 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1270 span=263 submits=1 ordinal=5378 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1270 span=265 submits=1 ordinal=5499 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.003900
+SCENE_SHADER_SUBMIT frame=1270 span=267 submits=1 ordinal=5631 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_GPU frame=1270 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=17 ms=0.065536 primitives=964
+SCENE_SHADER_GPU frame=1270 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.091136 primitives=84566
+SCENE_SHADER_GPU frame=1270 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.048128 primitives=904
+SCENE_SHADER_GPU_COVERAGE frame=1270 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1397 span=236 submits=1 ordinal=4309 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001600
+SCENE_SHADER_SUBMIT frame=1397 span=237 submits=1 ordinal=4379 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1397 span=239 submits=1 ordinal=4480 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001100
+SCENE_SHADER_SUBMIT frame=1397 span=241 submits=1 ordinal=4610 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1397 span=243 submits=1 ordinal=4664 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.001200
+SCENE_SHADER_SUBMIT frame=1397 span=245 submits=1 ordinal=4704 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1397 span=247 submits=1 ordinal=4829 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1397 span=249 submits=1 ordinal=4976 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1397 span=251 submits=1 ordinal=5046 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1397 span=253 submits=1 ordinal=5058 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1397 span=255 submits=1 ordinal=5203 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1397 span=257 submits=1 ordinal=5269 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.009216 afterMs=0.001024 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1397 span=259 submits=1 ordinal=5321 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1397 span=261 submits=1 ordinal=5372 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1397 span=263 submits=1 ordinal=5494 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1397 span=265 submits=1 ordinal=5627 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_GPU frame=1397 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.056320 primitives=960
+SCENE_SHADER_GPU frame=1397 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=1.340416 primitives=84566
+SCENE_SHADER_GPU frame=1397 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.046080 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=1397 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1524 span=236 submits=1 ordinal=4307 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.005120 afterMs=0.000000 physicalCpuMs=0.002300
+SCENE_SHADER_SUBMIT frame=1524 span=237 submits=1 ordinal=4377 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001300
+SCENE_SHADER_SUBMIT frame=1524 span=239 submits=1 ordinal=4477 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001600
+SCENE_SHADER_SUBMIT frame=1524 span=241 submits=1 ordinal=4609 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.011264 afterMs=0.000000 physicalCpuMs=0.008600
+SCENE_SHADER_SUBMIT frame=1524 span=243 submits=1 ordinal=4661 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=1524 span=245 submits=1 ordinal=4700 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1524 span=247 submits=1 ordinal=4824 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.003700
+SCENE_SHADER_SUBMIT frame=1524 span=249 submits=1 ordinal=4969 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=1524 span=251 submits=1 ordinal=5037 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.002600
+SCENE_SHADER_SUBMIT frame=1524 span=253 submits=1 ordinal=5047 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.013312 afterMs=0.000000 physicalCpuMs=0.001100
+SCENE_SHADER_SUBMIT frame=1524 span=255 submits=1 ordinal=5191 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.002500
+SCENE_SHADER_SUBMIT frame=1524 span=257 submits=1 ordinal=5256 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=1524 span=259 submits=1 ordinal=5308 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1524 span=261 submits=1 ordinal=5358 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1524 span=263 submits=1 ordinal=5483 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1524 span=265 submits=1 ordinal=5612 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.006300
+SCENE_SHADER_GPU frame=1524 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.074752 primitives=960
+SCENE_SHADER_GPU frame=1524 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.107520 primitives=84566
+SCENE_SHADER_GPU frame=1524 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.049152 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=1524 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+
+# phases/split-x64-2/gpu-records.txt
+SCENE_SHADER_GPU_COVERAGE frame=0 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=127 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=254 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=381 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=508 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=635 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=762 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=889 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1016 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1143 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1270 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1397 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1524 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1651 span=236 submits=1 ordinal=4306 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.005120 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1651 span=237 submits=1 ordinal=4376 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=239 submits=1 ordinal=4476 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=241 submits=1 ordinal=4610 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=243 submits=1 ordinal=4664 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1651 span=245 submits=1 ordinal=4702 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=247 submits=1 ordinal=4829 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=249 submits=1 ordinal=4976 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1651 span=251 submits=1 ordinal=5052 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=253 submits=1 ordinal=5063 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=255 submits=1 ordinal=5210 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1651 span=257 submits=1 ordinal=5276 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=259 submits=1 ordinal=5327 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=261 submits=1 ordinal=5378 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1651 span=263 submits=1 ordinal=5514 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1651 span=265 submits=1 ordinal=5649 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_GPU frame=1651 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.048128 primitives=960
+SCENE_SHADER_GPU frame=1651 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.079872 primitives=84566
+SCENE_SHADER_GPU frame=1651 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.045056 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=1651 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1778 span=236 submits=1 ordinal=4313 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=1778 span=237 submits=1 ordinal=4384 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.874944 afterMs=0.000000 physicalCpuMs=0.003400
+SCENE_SHADER_SUBMIT frame=1778 span=239 submits=1 ordinal=4483 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001500
+SCENE_SHADER_SUBMIT frame=1778 span=241 submits=1 ordinal=4614 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.004300
+SCENE_SHADER_SUBMIT frame=1778 span=243 submits=1 ordinal=4667 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=1778 span=245 submits=1 ordinal=4705 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1778 span=247 submits=1 ordinal=4829 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1778 span=249 submits=1 ordinal=4974 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=1778 span=251 submits=1 ordinal=5044 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=1778 span=253 submits=1 ordinal=5055 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.005500
+SCENE_SHADER_SUBMIT frame=1778 span=255 submits=1 ordinal=5197 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1778 span=257 submits=1 ordinal=5257 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001100
+SCENE_SHADER_SUBMIT frame=1778 span=259 submits=1 ordinal=5310 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.880064 afterMs=0.000000 physicalCpuMs=0.003100
+SCENE_SHADER_SUBMIT frame=1778 span=261 submits=1 ordinal=5359 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1778 span=263 submits=1 ordinal=5482 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1778 span=265 submits=1 ordinal=5613 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.018432 afterMs=0.000000 physicalCpuMs=0.003000
+SCENE_SHADER_GPU frame=1778 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=3.818496 primitives=960
+SCENE_SHADER_GPU frame=1778 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.128000 primitives=84566
+SCENE_SHADER_GPU frame=1778 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.051200 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=1778 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1905 span=236 submits=1 ordinal=4306 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.005120 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=1905 span=237 submits=1 ordinal=4380 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.624064 afterMs=0.000000 physicalCpuMs=0.002800
+SCENE_SHADER_SUBMIT frame=1905 span=239 submits=1 ordinal=4484 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=1905 span=241 submits=1 ordinal=4622 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.006600
+SCENE_SHADER_SUBMIT frame=1905 span=243 submits=1 ordinal=4674 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1905 span=245 submits=1 ordinal=4713 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1905 span=247 submits=1 ordinal=4842 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1905 span=249 submits=1 ordinal=4988 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=1905 span=251 submits=1 ordinal=5059 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1905 span=253 submits=1 ordinal=5069 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.003100
+SCENE_SHADER_SUBMIT frame=1905 span=255 submits=1 ordinal=5218 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1905 span=257 submits=1 ordinal=5281 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=1905 span=259 submits=1 ordinal=5332 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.011264 afterMs=0.000000 physicalCpuMs=0.002900
+SCENE_SHADER_SUBMIT frame=1905 span=261 submits=1 ordinal=5379 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=263 submits=1 ordinal=5504 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=1905 span=265 submits=1 ordinal=5638 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.010240 afterMs=0.000000 physicalCpuMs=0.003300
+SCENE_SHADER_GPU frame=1905 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=1.690624 primitives=960
+SCENE_SHADER_GPU frame=1905 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.070656 primitives=84566
+SCENE_SHADER_GPU frame=1905 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.047104 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=1905 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=2032 span=236 submits=1 ordinal=4310 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=2032 span=237 submits=1 ordinal=4381 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=239 submits=1 ordinal=4483 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2032 span=241 submits=1 ordinal=4615 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=2032 span=243 submits=1 ordinal=4668 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=245 submits=1 ordinal=4707 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2032 span=247 submits=1 ordinal=4833 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=2032 span=249 submits=1 ordinal=4979 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=2032 span=251 submits=1 ordinal=5022 vertices=8 startIndex=192 primitives=4 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=2032 span=253 submits=1 ordinal=5049 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=255 submits=1 ordinal=5061 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=257 submits=1 ordinal=5208 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=259 submits=1 ordinal=5275 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=2032 span=261 submits=1 ordinal=5326 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=263 submits=1 ordinal=5376 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=265 submits=1 ordinal=5499 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2032 span=267 submits=1 ordinal=5632 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_GPU frame=2032 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=17 ms=0.058368 primitives=964
+SCENE_SHADER_GPU frame=2032 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.068608 primitives=84566
+SCENE_SHADER_GPU frame=2032 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=2.210816 primitives=904
+SCENE_SHADER_GPU_COVERAGE frame=2032 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=2159 span=236 submits=1 ordinal=4310 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001200
+SCENE_SHADER_SUBMIT frame=2159 span=237 submits=1 ordinal=4380 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.013312 afterMs=0.000000 physicalCpuMs=0.010100
+SCENE_SHADER_SUBMIT frame=2159 span=239 submits=1 ordinal=4484 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001800
+SCENE_SHADER_SUBMIT frame=2159 span=241 submits=1 ordinal=4615 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.008200
+SCENE_SHADER_SUBMIT frame=2159 span=243 submits=1 ordinal=4669 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=2159 span=245 submits=1 ordinal=4708 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=2159 span=247 submits=1 ordinal=4826 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001300
+SCENE_SHADER_SUBMIT frame=2159 span=249 submits=1 ordinal=4971 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001300
+SCENE_SHADER_SUBMIT frame=2159 span=251 submits=1 ordinal=5041 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=2159 span=253 submits=1 ordinal=5053 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.005200
+SCENE_SHADER_SUBMIT frame=2159 span=255 submits=1 ordinal=5139 vertices=8 startIndex=192 primitives=4 beforeMs=0.000000 physicalMs=0.005120 afterMs=0.000000 physicalCpuMs=0.001800
+SCENE_SHADER_SUBMIT frame=2159 span=257 submits=1 ordinal=5201 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=2159 span=259 submits=1 ordinal=5265 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.011264 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=2159 span=261 submits=1 ordinal=5318 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001800
+SCENE_SHADER_SUBMIT frame=2159 span=263 submits=1 ordinal=5368 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=2159 span=265 submits=1 ordinal=5490 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.631808 afterMs=0.000000 physicalCpuMs=0.002000
+SCENE_SHADER_SUBMIT frame=2159 span=267 submits=1 ordinal=5623 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.002800
+SCENE_SHADER_GPU frame=2159 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=17 ms=0.709632 primitives=964
+SCENE_SHADER_GPU frame=2159 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.126976 primitives=84566
+SCENE_SHADER_GPU frame=2159 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.054272 primitives=904
+SCENE_SHADER_GPU_COVERAGE frame=2159 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=2286 span=236 submits=1 ordinal=4310 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2286 span=237 submits=1 ordinal=4380 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=2.289664 afterMs=0.000000 physicalCpuMs=0.003100
+SCENE_SHADER_SUBMIT frame=2286 span=239 submits=1 ordinal=4482 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=241 submits=1 ordinal=4616 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.002900
+SCENE_SHADER_SUBMIT frame=2286 span=243 submits=1 ordinal=4669 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2286 span=245 submits=1 ordinal=4706 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=2286 span=247 submits=1 ordinal=4836 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=249 submits=1 ordinal=4982 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001300
+SCENE_SHADER_SUBMIT frame=2286 span=251 submits=1 ordinal=5051 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=2286 span=253 submits=1 ordinal=5062 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.002700
+SCENE_SHADER_SUBMIT frame=2286 span=255 submits=1 ordinal=5213 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=257 submits=1 ordinal=5279 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2286 span=259 submits=1 ordinal=5332 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.953792 afterMs=0.000000 physicalCpuMs=0.002400
+SCENE_SHADER_SUBMIT frame=2286 span=261 submits=1 ordinal=5381 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2286 span=263 submits=1 ordinal=5513 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=265 submits=1 ordinal=5643 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.011264 afterMs=0.000000 physicalCpuMs=0.007000
+SCENE_SHADER_GPU frame=2286 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=4.297728 primitives=960
+SCENE_SHADER_GPU frame=2286 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.069632 primitives=84566
+SCENE_SHADER_GPU frame=2286 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.049152 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=2286 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+
+# phases/split-x64-3/gpu-records.txt
+SCENE_SHADER_GPU_COVERAGE frame=0 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=127 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=254 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=381 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=508 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=635 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=762 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=889 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1016 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1143 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1270 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1397 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1524 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1651 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1778 span=236 submits=1 ordinal=4309 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.005120 afterMs=0.000000 physicalCpuMs=0.002100
+SCENE_SHADER_SUBMIT frame=1778 span=237 submits=1 ordinal=4379 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=1778 span=239 submits=1 ordinal=4478 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001300
+SCENE_SHADER_SUBMIT frame=1778 span=241 submits=1 ordinal=4609 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.010240 afterMs=0.000000 physicalCpuMs=0.003300
+SCENE_SHADER_SUBMIT frame=1778 span=243 submits=1 ordinal=4663 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1778 span=245 submits=1 ordinal=4702 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1778 span=247 submits=1 ordinal=4827 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.002900
+SCENE_SHADER_SUBMIT frame=1778 span=249 submits=1 ordinal=4949 vertices=8 startIndex=2898 primitives=4 beforeMs=0.000000 physicalMs=0.005120 afterMs=0.000000 physicalCpuMs=0.003000
+SCENE_SHADER_SUBMIT frame=1778 span=251 submits=1 ordinal=4978 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1778 span=253 submits=1 ordinal=5051 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.003300
+SCENE_SHADER_SUBMIT frame=1778 span=255 submits=1 ordinal=5062 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1778 span=257 submits=1 ordinal=5208 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1778 span=259 submits=1 ordinal=5273 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.010240 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1778 span=261 submits=1 ordinal=5325 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1778 span=263 submits=1 ordinal=5375 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1778 span=265 submits=1 ordinal=5497 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.334272 afterMs=0.000000 physicalCpuMs=0.001600
+SCENE_SHADER_SUBMIT frame=1778 span=267 submits=1 ordinal=5628 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_GPU frame=1778 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=17 ms=1.409024 primitives=964
+SCENE_SHADER_GPU frame=1778 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.084992 primitives=84566
+SCENE_SHADER_GPU frame=1778 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.054272 primitives=904
+SCENE_SHADER_GPU_COVERAGE frame=1778 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=1905 span=236 submits=1 ordinal=4308 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=1905 span=237 submits=1 ordinal=4378 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1905 span=239 submits=1 ordinal=4481 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1905 span=241 submits=1 ordinal=4612 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1905 span=243 submits=1 ordinal=4664 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=245 submits=1 ordinal=4702 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1905 span=247 submits=1 ordinal=4830 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=249 submits=1 ordinal=4977 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=251 submits=1 ordinal=5052 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=253 submits=1 ordinal=5064 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=255 submits=1 ordinal=5208 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000400
+SCENE_SHADER_SUBMIT frame=1905 span=257 submits=1 ordinal=5276 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=259 submits=1 ordinal=5327 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=1905 span=261 submits=1 ordinal=5377 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=1905 span=263 submits=1 ordinal=5496 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=1905 span=265 submits=1 ordinal=5626 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_GPU frame=1905 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.050176 primitives=960
+SCENE_SHADER_GPU frame=1905 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.087040 primitives=84566
+SCENE_SHADER_GPU frame=1905 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.043008 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=1905 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=2032 span=236 submits=1 ordinal=4308 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2032 span=237 submits=1 ordinal=4380 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2032 span=239 submits=1 ordinal=4480 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2032 span=241 submits=1 ordinal=4612 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.504832 afterMs=0.000000 physicalCpuMs=0.003300
+SCENE_SHADER_SUBMIT frame=2032 span=243 submits=1 ordinal=4665 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_SUBMIT frame=2032 span=245 submits=1 ordinal=4703 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=247 submits=1 ordinal=4824 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.003000
+SCENE_SHADER_SUBMIT frame=2032 span=249 submits=1 ordinal=4971 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2032 span=251 submits=1 ordinal=5041 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2032 span=253 submits=1 ordinal=5051 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.563200 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2032 span=255 submits=1 ordinal=5192 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.002048 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2032 span=257 submits=1 ordinal=5254 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=259 submits=1 ordinal=5306 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2032 span=261 submits=1 ordinal=5356 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001200
+SCENE_SHADER_SUBMIT frame=2032 span=263 submits=1 ordinal=5476 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=2032 span=265 submits=1 ordinal=5607 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001000
+SCENE_SHADER_GPU frame=2032 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=1.111040 primitives=960
+SCENE_SHADER_GPU frame=2032 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.076800 primitives=84566
+SCENE_SHADER_GPU frame=2032 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.053248 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=2032 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=2159 span=236 submits=1 ordinal=4313 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.005120 afterMs=0.000000 physicalCpuMs=0.002200
+SCENE_SHADER_SUBMIT frame=2159 span=237 submits=1 ordinal=4385 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001300
+SCENE_SHADER_SUBMIT frame=2159 span=239 submits=1 ordinal=4485 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.011264 afterMs=0.000000 physicalCpuMs=0.006700
+SCENE_SHADER_SUBMIT frame=2159 span=241 submits=1 ordinal=4615 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001600
+SCENE_SHADER_SUBMIT frame=2159 span=243 submits=1 ordinal=4671 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2159 span=245 submits=1 ordinal=4709 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.247232 afterMs=0.000000 physicalCpuMs=0.002700
+SCENE_SHADER_SUBMIT frame=2159 span=247 submits=1 ordinal=4832 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=2159 span=249 submits=1 ordinal=4977 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.857088 afterMs=0.000000 physicalCpuMs=0.002800
+SCENE_SHADER_SUBMIT frame=2159 span=251 submits=1 ordinal=5047 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001200
+SCENE_SHADER_SUBMIT frame=2159 span=253 submits=1 ordinal=5056 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001400
+SCENE_SHADER_SUBMIT frame=2159 span=255 submits=1 ordinal=5205 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.306176 afterMs=0.000000 physicalCpuMs=0.002700
+SCENE_SHADER_SUBMIT frame=2159 span=257 submits=1 ordinal=5274 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.001024 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2159 span=259 submits=1 ordinal=5326 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000500
+SCENE_SHADER_SUBMIT frame=2159 span=261 submits=1 ordinal=5375 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2159 span=263 submits=1 ordinal=5497 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.376832 afterMs=0.000000 physicalCpuMs=0.004000
+SCENE_SHADER_SUBMIT frame=2159 span=265 submits=1 ordinal=5628 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_GPU frame=2159 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=2.838528 primitives=960
+SCENE_SHADER_GPU frame=2159 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.075776 primitives=84566
+SCENE_SHADER_GPU frame=2159 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=15 ms=0.047104 primitives=900
+SCENE_SHADER_GPU_COVERAGE frame=2159 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_SUBMIT frame=2286 span=236 submits=1 ordinal=4313 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000900
+SCENE_SHADER_SUBMIT frame=2286 span=237 submits=1 ordinal=4384 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001100
+SCENE_SHADER_SUBMIT frame=2286 span=239 submits=1 ordinal=4470 vertices=8 startIndex=192 primitives=4 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001300
+SCENE_SHADER_SUBMIT frame=2286 span=241 submits=1 ordinal=4487 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.001700
+SCENE_SHADER_SUBMIT frame=2286 span=243 submits=1 ordinal=4619 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=1.253376 afterMs=0.000000 physicalCpuMs=0.003400
+SCENE_SHADER_SUBMIT frame=2286 span=245 submits=1 ordinal=4672 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001100
+SCENE_SHADER_SUBMIT frame=2286 span=247 submits=1 ordinal=4711 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=249 submits=1 ordinal=4837 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.003200
+SCENE_SHADER_SUBMIT frame=2286 span=251 submits=1 ordinal=4984 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=253 submits=1 ordinal=5053 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.001200
+SCENE_SHADER_SUBMIT frame=2286 span=255 submits=1 ordinal=5065 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.824320 afterMs=0.000000 physicalCpuMs=0.001100
+SCENE_SHADER_SUBMIT frame=2286 span=257 submits=1 ordinal=5208 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000800
+SCENE_SHADER_SUBMIT frame=2286 span=259 submits=1 ordinal=5274 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=261 submits=1 ordinal=5327 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.004096 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_SUBMIT frame=2286 span=263 submits=1 ordinal=5378 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=265 submits=1 ordinal=5504 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000600
+SCENE_SHADER_SUBMIT frame=2286 span=267 submits=1 ordinal=5637 vertices=42 startIndex=0 primitives=60 beforeMs=0.000000 physicalMs=0.003072 afterMs=0.000000 physicalCpuMs=0.000700
+SCENE_SHADER_GPU frame=2286 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=17 ms=2.129920 primitives=964
+SCENE_SHADER_GPU frame=2286 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.065536 primitives=84566
+SCENE_SHADER_GPU frame=2286 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=16 ms=0.053248 primitives=904
+SCENE_SHADER_GPU_COVERAGE frame=2286 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+
+# phases/target-x64-bc6208-0/gpu-records.txt
+SCENE_SHADER_GPU_COVERAGE frame=0 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=127 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=254 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=381 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=508 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=635 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=762 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=889 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1016 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1143 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1270 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1397 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU_COVERAGE frame=1524 attempted=0 measured=0 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU frame=1651 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=32 ms=2.427904 primitives=1864
+SCENE_SHADER_GPU frame=1651 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.046080 primitives=84566
+SCENE_SHADER_GPU frame=1651 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=1 ms=0.003072 primitives=4
+SCENE_SHADER_GPU_COVERAGE frame=1651 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU frame=1778 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=31 ms=0.097280 primitives=1860
+SCENE_SHADER_GPU frame=1778 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.096256 primitives=84566
+SCENE_SHADER_GPU_COVERAGE frame=1778 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU frame=1905 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=31 ms=4.043776 primitives=1860
+SCENE_SHADER_GPU frame=1905 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.045056 primitives=84566
+SCENE_SHADER_GPU_COVERAGE frame=1905 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU frame=2032 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=33 ms=2.530304 primitives=1868
+SCENE_SHADER_GPU frame=2032 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.048128 primitives=84566
+SCENE_SHADER_GPU frame=2032 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=2 ms=0.005120 primitives=8
+SCENE_SHADER_GPU_COVERAGE frame=2032 attempted=271 measured=271 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU frame=2159 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=32 ms=2.106368 primitives=1864
+SCENE_SHADER_GPU frame=2159 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.047104 primitives=84566
+SCENE_SHADER_GPU frame=2159 class=skinned route=immediate vs=bc62083b7435826c ps=777239a63edea3a1 spans=1 ms=0.003072 primitives=4
+SCENE_SHADER_GPU_COVERAGE frame=2159 attempted=269 measured=269 complete=1 status=resolved sceneClosed=1
+SCENE_SHADER_GPU frame=2286 class=skinned route=native vs=bc62083b7435826c ps=777239a63edea3a1 spans=31 ms=0.128000 primitives=1860
+SCENE_SHADER_GPU frame=2286 class=skinned route=fused vs=bc62083b7435826c ps=777239a63edea3a1 spans=236 ms=0.049152 primitives=84566
+SCENE_SHADER_GPU_COVERAGE frame=2286 attempted=267 measured=267 complete=1 status=resolved sceneClosed=1

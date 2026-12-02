@@ -1,5 +1,7 @@
 # Profiling the DX9 proxy
 
+For material instancing, the gameplay benchmark accepts `--profile-mrt-runs` with a `--profile-symbols` DLL and `--render-profile`. Its frame census records indexed draw order, compatibility breaks and replay time. The [Dalaran crowd study](investigations/dx9-mrt-runs-20261202.md) includes the command, both architectures and the GPU image oracle.
+
 ## Capture a player log
 
 Enable `Diagnostics=1` and `RenderProfile=1` under `[Quality]` in the active profile. Keep `DiagReplayProbe=0` for the shader and update measurements below. Launch the matching x86 or x64 proxy with its paired `northlight-assets.bin`. These PowerShell variables apply to child processes started from that shell.
@@ -66,3 +68,14 @@ Set both `NORTHLIGHT_PROFILE_UPDATES=1` and `NORTHLIGHT_PROFILE_GI_CHANNELS=1` b
 Run `python tests/test_gi_residency_gpu.py --arch x64` or `--arch x86` for the device sampling comparison. `--backend-root` selects the directory with the matching dxvk and dxvk2 binaries. Each run also checks the native D3D9 runtime.
 
 Remove the profiling environment variables when returning to ordinary play. Use separate processes for foreground performance comparisons and diagnostic captures.
+
+## Dalaran crowd128 material and submission measurements
+
+The x64 DXVK proxy can retain the M2 pixel constant bank and changed stage-14 sampler settings between compatible draws. Enable the experiment with `--m2-material-runs` in the gameplay benchmark. A profiling build on stock x86 samples normal-map rejection cost and records whether the draw has a geometry or pose handoff. The x86 probe leaves draw admission unchanged.
+
+- [Material state ownership, release timings and GPU readback](dx9-crowd128-material-ownership-20261202.md)
+- [Viewport and material submission experiments](dx9-crowd128-material-experiments-20261202.md)
+- [Physical draw timing and engine phases](investigations/dx9-crowd-phases-20261202.md)
+- [Draw-order census and shader pairs](investigations/dx9-mrt-runs-20261202.md)
+- [Idle-host comparison checklist](dx9-crowd128-idle-checklist.md)
+- [Measurement data](investigations/evidence/dx9-crowd128-20261202)

@@ -1,0 +1,358 @@
+{
+  "x64-hd": {
+    "n": 9,
+    "medians": {
+      "calls": 34472,
+      "outer_ms": 17.2842,
+      "outer_adjusted_ms": 10.4072,
+      "inside_fraction": 0.3424,
+      "cycle_share_outside_adjusted": 0.8797,
+      "calibration_qpc": 2,
+      "calibration_cycles": 858
+    },
+    "samples": [
+      {
+        "frame": 2720,
+        "calls": 34536,
+        "outer_ms": 20.6716,
+        "outer_adjusted_ms": 13.7644,
+        "inside_fraction": 0.3347480342099228,
+        "cycle_share_outside_adjusted": 0.839826081429039,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2752,
+        "calls": 34366,
+        "outer_ms": 19.7394,
+        "outer_adjusted_ms": 12.8662,
+        "inside_fraction": 0.32852698975563543,
+        "cycle_share_outside_adjusted": 0.8736610420102202,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2784,
+        "calls": 34318,
+        "outer_ms": 16.4846,
+        "outer_adjusted_ms": 9.621,
+        "inside_fraction": 0.35397958194207224,
+        "cycle_share_outside_adjusted": 0.8934048188235343,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2816,
+        "calls": 34482,
+        "outer_ms": 16.362,
+        "outer_adjusted_ms": 9.4656,
+        "inside_fraction": 0.35118837038432194,
+        "cycle_share_outside_adjusted": 0.8979269898321399,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2848,
+        "calls": 34196,
+        "outer_ms": 15.1834,
+        "outer_adjusted_ms": 8.3442,
+        "inside_fraction": 0.3598432249024486,
+        "cycle_share_outside_adjusted": 0.9096651144235723,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2880,
+        "calls": 34385,
+        "outer_ms": 17.2842,
+        "outer_adjusted_ms": 10.4072,
+        "inside_fraction": 0.3435099217139133,
+        "cycle_share_outside_adjusted": 0.8709269473611264,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2912,
+        "calls": 34472,
+        "outer_ms": 16.5505,
+        "outer_adjusted_ms": 9.6561,
+        "inside_fraction": 0.32378076411891527,
+        "cycle_share_outside_adjusted": 0.9524100961763037,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2944,
+        "calls": 34532,
+        "outer_ms": 18.3053,
+        "outer_adjusted_ms": 11.3989,
+        "inside_fraction": 0.3423736177552658,
+        "cycle_share_outside_adjusted": 0.8796732417878974,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 2976,
+        "calls": 34582,
+        "outer_ms": 19.1752,
+        "outer_adjusted_ms": 12.2588,
+        "inside_fraction": 0.3379084933691564,
+        "cycle_share_outside_adjusted": 0.8619188758952522,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      }
+    ]
+  },
+  "x64-4k": {
+    "n": 7,
+    "medians": {
+      "calls": 34226,
+      "outer_ms": 18.1257,
+      "outer_adjusted_ms": 11.2709,
+      "inside_fraction": 0.3353,
+      "cycle_share_outside_adjusted": 0.8756,
+      "calibration_qpc": 2,
+      "calibration_cycles": 858
+    },
+    "samples": [
+      {
+        "frame": 1408,
+        "calls": 34284,
+        "outer_ms": 17.0231,
+        "outer_adjusted_ms": 10.1663,
+        "inside_fraction": 0.3484100676286331,
+        "cycle_share_outside_adjusted": 0.8796350302436754,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 1440,
+        "calls": 34155,
+        "outer_ms": 15.8582,
+        "outer_adjusted_ms": 9.0272,
+        "inside_fraction": 0.354719293868225,
+        "cycle_share_outside_adjusted": 0.8968822666876893,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 1472,
+        "calls": 34274,
+        "outer_ms": 18.1257,
+        "outer_adjusted_ms": 11.2709,
+        "inside_fraction": 0.3352805973761619,
+        "cycle_share_outside_adjusted": 0.8895411748685137,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 1504,
+        "calls": 34205,
+        "outer_ms": 17.7247,
+        "outer_adjusted_ms": 10.8837,
+        "inside_fraction": 0.3444183924282379,
+        "cycle_share_outside_adjusted": 0.8701866387920902,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 1536,
+        "calls": 34198,
+        "outer_ms": 27.5977,
+        "outer_adjusted_ms": 20.7581,
+        "inside_fraction": 0.30959489502649,
+        "cycle_share_outside_adjusted": 0.8648849376225045,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 1568,
+        "calls": 34226,
+        "outer_ms": 20.5323,
+        "outer_adjusted_ms": 13.6871,
+        "inside_fraction": 0.3235016984495002,
+        "cycle_share_outside_adjusted": 0.8754613924034355,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      },
+      {
+        "frame": 1600,
+        "calls": 34313,
+        "outer_ms": 21.6299,
+        "outer_adjusted_ms": 14.7673,
+        "inside_fraction": 0.32108790302579454,
+        "cycle_share_outside_adjusted": 0.8755848819101795,
+        "calibration_qpc": 2,
+        "calibration_cycles": 858
+      }
+    ]
+  },
+  "x86-hd": {
+    "n": 8,
+    "medians": {
+      "calls": 27192.0,
+      "outer_ms": 30.1279,
+      "outer_adjusted_ms": 21.9685,
+      "inside_fraction": 0.2682,
+      "cycle_share_outside_adjusted": 0.8969,
+      "calibration_qpc": 3.0,
+      "calibration_cycles": 1287.0
+    },
+    "samples": [
+      {
+        "frame": 1280,
+        "calls": 27289,
+        "outer_ms": 36.9619,
+        "outer_adjusted_ms": 28.7752,
+        "inside_fraction": 0.25512304556208687,
+        "cycle_share_outside_adjusted": 0.8762287807426093,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 1312,
+        "calls": 27085,
+        "outer_ms": 26.9653,
+        "outer_adjusted_ms": 18.8398,
+        "inside_fraction": 0.27498888019091644,
+        "cycle_share_outside_adjusted": 0.9090916537015516,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 1344,
+        "calls": 27214,
+        "outer_ms": 29.0134,
+        "outer_adjusted_ms": 20.8492,
+        "inside_fraction": 0.2755835897741741,
+        "cycle_share_outside_adjusted": 0.8875707657680981,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 1376,
+        "calls": 27036,
+        "outer_ms": 30.904,
+        "outer_adjusted_ms": 22.7932,
+        "inside_fraction": 0.2714296830278039,
+        "cycle_share_outside_adjusted": 0.8783225970302383,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 1408,
+        "calls": 27123,
+        "outer_ms": 29.9195,
+        "outer_adjusted_ms": 21.7826,
+        "inside_fraction": 0.26426121952128134,
+        "cycle_share_outside_adjusted": 0.902069164800504,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 1440,
+        "calls": 27237,
+        "outer_ms": 28.3706,
+        "outer_adjusted_ms": 20.1995,
+        "inside_fraction": 0.27548867637125307,
+        "cycle_share_outside_adjusted": 0.8960919589146091,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 1472,
+        "calls": 27170,
+        "outer_ms": 33.266,
+        "outer_adjusted_ms": 25.115,
+        "inside_fraction": 0.254583219837189,
+        "cycle_share_outside_adjusted": 0.8978047988357991,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 1504,
+        "calls": 27273,
+        "outer_ms": 30.3363,
+        "outer_adjusted_ms": 22.1544,
+        "inside_fraction": 0.2649941160622914,
+        "cycle_share_outside_adjusted": 0.8987047573331837,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      }
+    ]
+  },
+  "x86-4k": {
+    "n": 6,
+    "medians": {
+      "calls": 27196.0,
+      "outer_ms": 33.9218,
+      "outer_adjusted_ms": 25.7383,
+      "inside_fraction": 0.2585,
+      "cycle_share_outside_adjusted": 0.8786,
+      "calibration_qpc": 3.0,
+      "calibration_cycles": 1287.0
+    },
+    "samples": [
+      {
+        "frame": 832,
+        "calls": 27327,
+        "outer_ms": 34.1042,
+        "outer_adjusted_ms": 25.9061,
+        "inside_fraction": 0.25537363348738135,
+        "cycle_share_outside_adjusted": 0.8890676196926734,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 864,
+        "calls": 27055,
+        "outer_ms": 32.8765,
+        "outer_adjusted_ms": 24.76,
+        "inside_fraction": 0.2569027803756391,
+        "cycle_share_outside_adjusted": 0.9057239374861267,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 896,
+        "calls": 27205,
+        "outer_ms": 34.4857,
+        "outer_adjusted_ms": 26.3242,
+        "inside_fraction": 0.260771418215567,
+        "cycle_share_outside_adjusted": 0.8743824449719191,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 928,
+        "calls": 27187,
+        "outer_ms": 33.1992,
+        "outer_adjusted_ms": 25.0431,
+        "inside_fraction": 0.2670534782497227,
+        "cycle_share_outside_adjusted": 0.8715703141579038,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 960,
+        "calls": 27230,
+        "outer_ms": 33.7395,
+        "outer_adjusted_ms": 25.5705,
+        "inside_fraction": 0.2601005350450786,
+        "cycle_share_outside_adjusted": 0.882749001927861,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      },
+      {
+        "frame": 992,
+        "calls": 27141,
+        "outer_ms": 38.1273,
+        "outer_adjusted_ms": 29.985,
+        "inside_fraction": 0.25068015204744887,
+        "cycle_share_outside_adjusted": 0.8723376149903359,
+        "calibration_qpc": 3,
+        "calibration_cycles": 1287
+      }
+    ]
+  }
+}
