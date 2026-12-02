@@ -101,6 +101,7 @@ bool prepareMaterials(const std::vector<NorthlightGI::WorldMaterial>& materials,
                 break;
             }
             if(dest.textureOwner!=UINT32_MAX)continue;
+            dest.sourceTexels=source.sharedTexels;
             candidates.push_back(uint32_t(i));
             if(alphaOnly){
                 if(spooled){

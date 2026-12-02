@@ -48,4 +48,11 @@ For a cold entry and two warm mesh publications, run the private solo fixture wi
 
 Use `python scripts/analyze_scene_profile.py "$stage/mesh-travel" --mesh-updates` to report whole-log builds, stage totals, per-frame costs, drops and both stop receipts. This mode also accepts raw player logs and preserves builds that ended before publication.
 
+To check texture reuse independently of camera movement, run the GPU readback with a D3D9 backend of the indicated architecture. The stand publishes 900 material slots, changes one alpha texel in the next generation, verifies GPU texture identity and reads back the pixels before and after a device Reset. It exercises resident and file-backed staging. The x86 stand also constrains available virtual address space to 512–528 MiB.
+
+```powershell
+python tests/validate_world_cold_upload_gpu.py --arch x86 --storage texture-aliases --backend $dxvk32
+python tests/validate_world_cold_upload_gpu.py --arch x64 --storage texture-aliases --backend $dxvk64
+```
+
 Remove the profiling environment variables when returning to ordinary play. Use separate processes for foreground performance comparisons and diagnostic captures.

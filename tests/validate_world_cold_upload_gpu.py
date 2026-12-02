@@ -57,12 +57,14 @@ def cache_inputs(root, center=(5139.84, -56.93, 380.31)):
     return {p.relative_to(root).as_posix(): {'bytes': p.stat().st_size, 'sha256': sha(p)} for p in sorted(paths)}
 
 
-def pe_stack(path):
+def pe_stack(path, arch='x86'):
     data=path.read_bytes()
     assert data[:2]==b'MZ',path
     nt=struct.unpack_from('<I',data,0x3c)[0]
-    assert data[nt:nt+4]==b'PE\0\0' and struct.unpack_from('<H',data,nt+24)[0]==0x10b,'An x86 PE32 host is required'
-    reserve,commit=struct.unpack_from('<II',data,nt+24+72)
+    machine, magic, layout = (0x14c, 0x10b, '<II') if arch=='x86' else (0x8664, 0x20b, '<QQ')
+    assert data[nt:nt+4]==b'PE\0\0' and struct.unpack_from('<H',data,nt+4)[0]==machine,f'Expected {arch} machine type'
+    assert struct.unpack_from('<H',data,nt+24)[0]==magic,f'Unexpected {arch} optional header'
+    reserve,commit=struct.unpack_from(layout,data,nt+24+72)
     assert reserve>=commit>0
     return {'path':str(path),'sha256':sha(path),'reserve':reserve,'commit':commit}
 
@@ -79,9 +81,10 @@ def host_stack(explicit):
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('--compile-only', action='store_true')
+    parser.add_argument('--arch', choices=('x86','x64'), default='x86', help='Use x64 for the texture-aliases GPU readback')
     parser.add_argument('--backend', type=Path)
     parser.add_argument('--prebuilt', type=Path)
-    parser.add_argument('--host-exe', type=Path, help='Read x86 stack reserve/commit from this game executable; never execute or modify it')
+    parser.add_argument('--host-exe', type=Path, help='Read stack reserve/commit from a matching game executable')
     parser.add_argument('--storage', choices=['spooled', 'resident', 'transitions', 'actual', 'fence-faults', 'probe-reuse', 'recovery-policy', 'texture-aliases', 'actual-device-local', 'actual-default', 'actual-worker-entry', 'actual-worker-reset', 'actual-worker-move'], default='spooled')
     parser.add_argument('--available', nargs='+', type=int)
     parser.add_argument('--center', nargs=3, type=float, default=[5139.84, -56.93, 380.31], help='Actual world-cache fixture camera')
@@ -89,22 +92,26 @@ def main():
     args = parser.parse_args()
     if args.natural_entry_layout and args.storage != 'actual-worker-entry':
         parser.error('--natural-entry-layout requires --storage actual-worker-entry')
-    out = fp.output_dir() / 'cold-upload'
+    if args.arch=='x64' and not args.compile_only and args.storage!='texture-aliases':
+        parser.error('x64 supports --storage texture-aliases')
+    out = fp.output_dir() / ('cold-upload' if args.arch=='x86' else 'cold-upload-x64')
     out.mkdir(parents=True, exist_ok=True)
     env = fp.zig_env()
     flags = {'creationflags': subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW}
     exe = out / 'cold-upload.exe'
     provenance_path = exe.with_suffix('.exe.provenance.json')
-    stack = host_stack(args.host_exe)
     initial = inputs()
     runner_hash = sha(Path(__file__))
     sources = ['world_gi.cpp', 'world_mesh_plan.cpp', 'static_shadow_scene.cpp', 'settings_overlay.cpp', 'settings_panel.cpp',
                'imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp']
-    cmd = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-Wno-return-type',
+    target='x86-windows-gnu' if args.arch=='x86' else 'x86_64-windows-gnu'
+    graphics=[] if args.arch=='x86' else ['-ldxgi','-ld3d11']
+    cmd = [str(fp.zig()), 'c++', '-target', target, '-std=c++17', '-O2', '-UNDEBUG', '-Wno-return-type',
            '-DIMGUI_USER_CONFIG="northlight_imconfig.h"', *fp.include_flags(), str(fp.TESTS / 'world_cold_upload_gpu.cpp'),
-           *[str(fp.src(n)) for n in sources], '-luser32', '-luuid', '-o', str(exe)]
+           *[str(fp.src(n)) for n in sources], '-luser32', '-luuid', *graphics, '-o', str(exe)]
     if args.prebuilt:
         origin = json.loads(args.prebuilt.with_suffix('.exe.provenance.json').read_text(encoding='utf-8'))
+        assert origin.get('arch','x86')==args.arch, 'Prebuilt architecture mismatch'
         assert origin['inputs'] == initial, 'Prebuilt compilation inputs differ from current sources; rebuild'
         assert origin['binary_sha256'] == sha(args.prebuilt), 'Prebuilt binary provenance mismatch'
         if args.prebuilt.resolve() != exe.resolve():
@@ -115,21 +122,30 @@ def main():
             subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, **flags)
         build = {'command': cmd, 'compiler_sha256': sha(fp.zig()), 'source_root': str(fp.REPO)}
     assert inputs() == initial and sha(Path(__file__)) == runner_hash, 'Source changed during compilation'
+    built_stack=pe_stack(exe,args.arch)
+    if args.arch=='x86':
+        stack=host_stack(args.host_exe)
+    elif args.host_exe:
+        stack=pe_stack(args.host_exe,args.arch)
+    else:
+        stack=dict(built_stack,path=None,sha256=None,source='x64 linker defaults')
     original_data = exe.read_bytes()
     data = bytearray(original_data)
     nt = struct.unpack_from('<I', data, 0x3c)[0]
     struct.pack_into('<H', data, nt + 22, struct.unpack_from('<H', data, nt + 22)[0] | 0x20)
     optional=nt+24
-    old_stack=struct.unpack_from('<II',data,optional+72)
-    struct.pack_into('<II',data,optional+72,stack['reserve'],stack['commit'])
-    permitted={nt+22,nt+23,*range(optional+72,optional+80)}
+    layout='<II' if args.arch=='x86' else '<QQ'
+    old_stack=struct.unpack_from(layout,data,optional+72)
+    struct.pack_into(layout,data,optional+72,stack['reserve'],stack['commit'])
+    permitted={nt+22,nt+23,*range(optional+72,optional+72+struct.calcsize(layout))}
     changed=[i for i,(old,new) in enumerate(zip(original_data,data)) if old!=new]
     assert set(changed)<=permitted,'Unexpected executable mutation'
     if args.prebuilt and args.prebuilt.resolve()==exe.resolve() and changed:
         raise RuntimeError('Use a fresh output directory to preserve the unmatched prebuilt control')
     exe.write_bytes(data)
-    assert pe_stack(exe)['reserve']==stack['reserve'] and pe_stack(exe)['commit']==stack['commit']
-    provenance = {'inputs': initial, 'binary_sha256': sha(exe), 'build': build,
+    result_stack=pe_stack(exe,args.arch)
+    assert result_stack['reserve']==stack['reserve'] and result_stack['commit']==stack['commit']
+    provenance = {'arch':args.arch,'inputs': initial, 'binary_sha256': sha(exe), 'build': build,
                   'host_stack':stack,'pe_patch':{'original_stack_reserve':old_stack[0],'original_stack_commit':old_stack[1],'changed_offsets':changed,'code_bytes_unchanged':True}}
     provenance_path.write_text(json.dumps(provenance, indent=2) + '\n', encoding='utf-8')
     if args.compile_only:
@@ -178,7 +194,7 @@ def main():
     assert unchanged and cache_unchanged, 'Source/backend/cache changed during validation'
     host_unchanged=not stack['path'] or sha(Path(stack['path']))==stack['sha256']
     assert host_unchanged,'Host executable changed during validation'
-    (out / 'validation.json').write_text(json.dumps({'pass': True, 'game_launched': False, 'actual_x86_va_pressure': True,
+    (out / 'validation.json').write_text(json.dumps({'pass': True, 'game_launched': False, 'actual_x86_va_pressure': args.arch=='x86',
         'backend': str(args.backend), 'backend_sha256': backend_hash, 'runner_sha256': runner_hash,
         'binary': provenance, 'inputs_unchanged': unchanged, 'host_stack_unchanged':host_unchanged, 'cache_root': str(root) if root else None,
         'entry_config': entry_config,

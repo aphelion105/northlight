@@ -73,6 +73,9 @@ struct MaterialUpload {
     bool alphaOnly=false;
     std::vector<uint8_t> bgra;
     std::shared_ptr<const std::vector<uint8_t>> sharedBgra;
+    // The scene owns the immutable RGBA input. A weak reference lets the next
+    // generation recognize the exact same texels without pinning scene data.
+    std::weak_ptr<const uint8_t> sourceTexels;
     // Earlier canonical material with identical pixels; draw metadata stays local.
     uint32_t textureOwner=UINT32_MAX;
     const std::vector<uint8_t>& pixels()const{return sharedBgra?*sharedBgra:bgra;}
@@ -85,6 +88,14 @@ struct MaterialUpload {
     // Packed image identity, prepared on the worker. A hash match is only a
     // lookup shortcut; reuse also requires equal dimensions and exact bytes.
     NorthlightLocalShadowSignature::Digest textureIdentity;
+    bool matchesUpload(const MaterialUpload& next)const{
+        if(width!=next.width||height!=next.height||alphaOnly!=next.alphaOnly||!(textureIdentity==next.textureIdentity))return false;
+        if(!sourceTexels.owner_before(next.sourceTexels)&&!next.sourceTexels.owner_before(sourceTexels)){
+            auto source=sourceTexels.lock();
+            if(source&&source==next.sourceTexels.lock())return true;
+        }
+        return !next.spooled&&!pixels().empty()&&pixels()==next.pixels();
+    }
     float alphaCutoff=0;
     bool terrain=false;
 };

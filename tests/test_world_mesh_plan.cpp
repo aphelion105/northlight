@@ -36,6 +36,15 @@ static void testSharedCutoutPixels(){
     assert(buildUploadPlan(scene,plan,error,admission));
     assert(prepared==2*pixels->size()&&plan.textureBytes==prepared);
     assert(plan.materials[0].textureOwner==UINT32_MAX&&plan.materials[899].textureOwner==UINT32_MAX);
+    auto old=plan.materials[0], candidate=old;
+    old.sharedBgra.reset();old.bgra.clear();candidate.spooled=true;
+    assert(old.matchesUpload(candidate)&&!old.matchesUpload(plan.materials[899]));
+    candidate.sourceTexels=std::shared_ptr<const uint8_t>(pixels,pixels->data()+4);
+    assert(!old.matchesUpload(candidate)); // Same control block, different source slice.
+    candidate.sourceTexels=old.sourceTexels;candidate.alphaOnly=!old.alphaOnly;
+    assert(!old.matchesUpload(candidate));
+    {auto temporary=std::make_shared<const uint8_t>(127);old.sourceTexels=candidate.sourceTexels=temporary;}
+    candidate.alphaOnly=old.alphaOnly;assert(!old.matchesUpload(candidate));
     for(unsigned i=0;i<899;++i){const auto& m=plan.materials[i];
         assert(m.pixels()==*pixels&&m.alphaCutoff==scene.materials[i].alphaCutoff);
         assert(m.sharedBgra==plan.materials[0].sharedBgra);

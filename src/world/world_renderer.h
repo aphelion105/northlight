@@ -761,7 +761,7 @@ private:
     std::shared_ptr<MaterialPixels> uploadedMaterialPixels;
     static constexpr size_t MaterialReuseBytes=4u<<20;
     size_t materialReuseBytes=0;
-    IDirect3DTexture9* reusableMaterial(const NorthlightWorldMesh::MaterialUpload& material,size_t materialIndex)const{
+    IDirect3DTexture9* reusableMaterial(const NorthlightWorldMesh::MaterialUpload& material,size_t materialIndex,bool deviceLocal)const{
         // MANAGED cutouts survive Reset. Exact plan/index identity avoids both
         // a BGRA duplicate and replay-time texture staging allocations.
         if(resetReplayScoped&&active&&active->bvh==resetReplaySource.lock()&&active->meshPlan==resetReplayPlan.lock()&&materialIndex<materials.size()&&materials[materialIndex]){
@@ -773,8 +773,11 @@ private:
         if(!uploadedMaterialPixels)return nullptr;
         for(size_t i=0;i<uploadedMaterialPixels->size()&&i<materials.size();++i){
             const auto& old=(*uploadedMaterialPixels)[i];
-            if(!material.spooled&&!old.pixels().empty()&&old.alphaOnly==material.alphaOnly&&old.textureIdentity==material.textureIdentity&&
-               old.width==material.width&&old.height==material.height&&old.pixels()==material.pixels())return materials[i];
+            auto* texture=materials[i];
+            if(!texture||!old.matchesUpload(material))continue;
+            D3DSURFACE_DESC desc{};
+            if(SUCCEEDED(texture->GetLevelDesc(0,&desc))&&desc.Format==shadowTextureFormat.value&&
+               desc.Pool==(deviceLocal?D3DPOOL_DEFAULT:D3DPOOL_MANAGED))return texture;
         }
         return nullptr;
     }

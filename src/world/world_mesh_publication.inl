@@ -120,7 +120,7 @@
             const bool white=m.whiteMask();
             if(white&&next.white){next.white->AddRef();next.textures.push_back(next.white);++next.material;continue;}
             if(!next.materialUpload.texture()){
-                if(auto* reused=reusableMaterial(m,next.material)){
+                if(auto* reused=reusableMaterial(m,next.material,payload.pages->defaultPool())){
                     if(resetReplayScoped)NorthlightWorldMeshPublication::MaterialUpload::preload(reused);
                     reused->AddRef();next.textures.push_back(reused);++next.material;++next.textureReuses;
                     if(white){next.white=reused;reused->AddRef();}
@@ -179,8 +179,14 @@
         size_t elidedAtCommit=0;for(const auto& page:payload.pages->pages)elidedAtCommit+=page.elided;
         for(size_t i=0;i<next.payload->materials.size();++i){
             auto& material=next.payload->materials[i];
-            if(payload.pages->temporary||material.textureOwner!=UINT32_MAX||material.retainedPixelBytes()>MaterialReuseBytes-retainedPixels)continue;
-            retainedPixels+=size_t(material.retainedPixelBytes());(*committedPixels)[i]=std::move(material);
+            if(material.textureOwner!=UINT32_MAX)continue;
+            auto& saved=(*committedPixels)[i];
+            if(!payload.pages->temporary&&material.retainedPixelBytes()<=MaterialReuseBytes-retainedPixels){
+                retainedPixels+=size_t(material.retainedPixelBytes());saved=std::move(material);
+            }else if(!material.sourceTexels.expired()){
+                saved.width=material.width;saved.height=material.height;saved.alphaOnly=material.alphaOnly;
+                saved.textureIdentity=material.textureIdentity;saved.sourceTexels=material.sourceTexels;
+            }
         }
         auto previousPixels=std::move(uploadedMaterialPixels);
         const size_t previousPixelBytes=materialReuseBytes;
