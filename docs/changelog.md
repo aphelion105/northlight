@@ -2,6 +2,29 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### Windows x64 Vulkan and weather on the lens (2026-12-03)
+
+- Native Vulkan runs in the source-linked `WowClientNorthlight64.exe -vulkan`.
+  The Windows x64 Native Vulkan build kit supplies the Northlight static library,
+  its matching renderer assets and the patch for the pinned wowdecomp revision.
+  Build the client and generate its shaders from your original 3.3.5a archives.
+  [Native Vulkan build and launch guide](native-vulkan.md)
+- For the stock `WowClient64.exe -vulkan`, the separate Vulkan layer ZIP adds
+  rain, snow, frost and sand on the lens. Droplets refract the scene and merge
+  as they run. The layer checks overhead shelter and nearby fire for snowmelt
+  when local world-cache data is available. Sand can cover the screen even
+  when the layer cannot sample the scene colour. The layer also supports
+  Horizon Haze, contact shadows and optional regional atmosphere.
+  [Stock Vulkan layer setup](x64-vulkan-layer.md)
+- On D3D9, rain and snow share the lens simulation. Hoarfrost, rime and
+  windblown sand add distinct coatings. The optional **Held light shadows**
+  setting lets equipment lights such as torches cast shadows. The x64 D3D11
+  development add-on has its own build and setup. [D3D11 guide](x64-d3d11.md)
+- Both Vulkan clients rendered Ratchet Harbour at 1280 × 720 in SDR on an
+  NVIDIA GeForce RTX 4090 with Horizon Haze at 100. The stock layer completed
+  a Vulkan Present. The source-linked client entered the world with original
+  enGB archives.
+
 ### D3D9 model rendering and detailed shadows (2026-12-01)
 
 - Model materials skip the normal-map lookup and encoding for fragments beyond

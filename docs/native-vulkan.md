@@ -18,6 +18,15 @@ presentation mode.
 
 ## Build from source
 
+The **Windows x64 Native Vulkan Build Kit** in the [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
+contains the prebuilt Northlight static library, its matching renderer assets
+and the wowdecomp patch. When using the kit, check out Northlight at the
+source commit recorded in its `BUILD-INFO.json`. Follow step 1 with that
+checkout. In step 2, replace the renderer build and the `$nativeOut`
+assignment with `$nativeOut = (Resolve-Path 'C:\path\to\extracted-kit').Path`,
+then continue from `$nativeLib`. The client build and shader generation
+still use the pinned engine and your local game data.
+
 ### Prerequisites
 
 - A Windows x64 machine with a GPU driver that supports Vulkan.
