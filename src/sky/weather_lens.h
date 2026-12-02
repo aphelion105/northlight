@@ -13,8 +13,20 @@ constexpr unsigned MergeCapacity=32,MaxVertices=(Capacity+MergeCapacity)*6;
 struct Drop {
     float x=0,y=0,water=0,snow=0,vx=0,vy=0,age=0,life=8,seed=0,joins=0,previousX=0,previousY=0,runLength=0;
     float visualX=0,visualY=0,visualRadius=0,visualSnow=0,shape=0,shapeTarget=0;
-    float mass()const{return water+snow;}
-    float radius()const{return std::sqrt(std::max(mass(),0.f));}
+    // Keep deposited film separate from the water and ice carried by the head.
+    float filmWater=0;
+    float headMass()const{return water+snow;}
+    float mass()const{return headMass()+filmWater;}
+    float radius()const{return std::sqrt(std::max(headMass(),0.f));}
+    float iceFraction()const{return snow/std::max(headMass(),1e-12f);}
+    void leaveFilm(float distance,float size){
+        // Mass is measured as radius squared. A strip swept along the glass
+        // takes more water from a broad head than from a narrow one.
+        const float r=std::sqrt(water);
+        const float retreat=std::min(r,distance*size*(.020f+.014f*seed));
+        const float deposited=std::min(water,retreat*(2*r-retreat));
+        water-=deposited;filmWater+=deposited;
+    }
     // Contact-line adhesion varies across the glass. Some wet spots can hold
     // a visible dome until another impact adds enough water to release it.
     float pinRadius()const{return .0038f+.004f*seed+.042f*std::max(0.f,seed-.47f);}
@@ -22,7 +34,7 @@ struct Drop {
         return std::clamp((.04f+relativeRadius*19.f)*(.48f+seed),.025f,.58f);
     }
     float tailForSpeed(float speed)const{
-        return water/std::max(mass(),1e-12f)*std::max(runLength,std::min(.54f,speed*.30f*joins));
+        return water/std::max(headMass(),1e-12f)*std::max(runLength,std::min(.54f,speed*.30f*joins));
     }
     float tail()const{return tailForSpeed(std::sqrt(vx*vx+vy*vy));}
     float angle()const{return std::atan2(vx,vy);}
@@ -33,7 +45,7 @@ struct Drop {
         const float wave=std::abs((phase-std::floor(phase))*2.f-1.f);
         return wave*wave*(3.f-2.f*wave);
     }
-    void primeVisual(){if(visualRadius>0)return;visualX=x;visualY=y;visualRadius=radius();visualSnow=snow/std::max(mass(),1e-12f);shape=shapeTarget=seed*16;}
+    void primeVisual(){if(visualRadius>0)return;visualX=x;visualY=y;visualRadius=radius();visualSnow=iceFraction();shape=shapeTarget=seed*16;}
 };
 struct Vertex {float x,y,z,w,u,v,dx,dy,radius,tail,bend,snow,opacity,seed,shape,angle;};
 static_assert(sizeof(Vertex)==64,"Lens FVF layout");
@@ -64,6 +76,7 @@ struct State {
             float dx,dy;forces.rainAt(p.x,p.y,aspect,dx,dy);
             p.vx=.13f*dx;p.vy=.13f*dy;
             p.runLength=p.trailLimit(rainRadius)*(.15f+.85f*noise())*std::min(1.f,std::hypot(dx,dy));
+            p.leaveFilm(p.runLength,size);
         }
         p.primeVisual();
     }
@@ -100,7 +113,7 @@ struct State {
                 const float cx=dx+t*vx,cy=dy+t*vy;headHit=cx*cx+cy*cy<r*r;}
             const bool trailA=!headHit&&inTrail(i,j),trailB=!headHit&&!trailA&&inTrail(j,i);
             if(!headHit&&!trailA&&!trailB){++j;continue;}
-            const float ma=a.mass(),mb=b.mass(),total=ma+mb;
+            const float ma=a.headMass(),mb=b.headMass(),total=ma+mb;
             if(!(total>0)){++j;continue;}
             // A running head collects beads along its wet path without jumping backwards.
             if(headHit){a.x=(a.x*ma+b.x*mb)/total;a.y=(a.y*ma+b.y*mb)/total;}
@@ -109,7 +122,7 @@ struct State {
             if(a.snow+b.snow>0)a.shapeTarget+=.5f+.7f*mb/total;
             a.previousX=a.x;a.previousY=a.y;
             a.vx=(a.vx*ma+b.vx*mb)/total;a.vy=(a.vy*ma+b.vy*mb)/total;
-            a.water+=b.water;a.snow+=b.snow;a.age=std::min(a.age,b.age);
+            a.water+=b.water;a.filmWater+=b.filmWater;a.snow+=b.snow;a.age=std::min(a.age,b.age);
             a.life=std::max(a.life,b.life);a.joins=std::min(4.f,a.joins+b.joins+1);
             a.runLength=std::max(a.runLength,b.runLength);
             measure(i);
@@ -124,7 +137,7 @@ struct State {
         heat=std::isfinite(heat)?std::clamp(heat,0.f,1.f):0;
         sizeScale=std::isfinite(sizeScale)?std::clamp(sizeScale,.25f,3.f):1.f;
         if(size!=sizeScale){const float scale=sizeScale/size,gain=scale*scale;
-            for(unsigned i=0;i<count;++i){drops[i].water*=gain;drops[i].snow*=gain;drops[i].visualRadius*=scale;}
+            for(unsigned i=0;i<count;++i){drops[i].water*=gain;drops[i].filmWater*=gain;drops[i].snow*=gain;drops[i].visualRadius*=scale;}
             for(unsigned i=0;i<fadeCount;++i)mergeFades[i].drop.visualRadius*=scale;size=sizeScale;}
         if(aspect!=imageAspect){const float gain=imageAspect/aspect;
             for(unsigned i=0;i<count;++i){drops[i].x*=gain;drops[i].visualX*=gain;}
@@ -154,7 +167,7 @@ struct State {
                 const float solid=std::min(p.snow,core*core);
                 p.water+=p.snow-solid;p.snow=solid;
             }
-            const float fraction=p.snow/std::max(p.mass(),1e-12f),radius=p.radius();
+            float fraction=p.iceFraction(),radius=p.radius();
             // Surface tension holds the small beads. A larger mass depins and drains.
             const float pin=p.pinRadius();
             const float mobile=std::clamp((radius/size-pin)*250.f+.17f*p.joins,0.f,1.f);
@@ -176,15 +189,19 @@ struct State {
             p.previousX=p.x;p.previousY=p.y;
             p.x+=(targetX*dt+(p.vx-targetX)*relax*.2f)*speedGain;p.vx+=(targetX-p.vx)*relax;
             p.y+=(target*dt+(p.vy-target)*relax*.2f)*speedGain;p.vy+=(target-p.vy)*relax;
-            if(rivulets&&mobile>.10f&&p.water>p.snow){
+            if(rivulets&&(mobile>0||p.runLength>0)&&p.water>p.snow){
                 const float dx=p.x-p.previousX,dy=p.y-p.previousY,distance=std::hypot(dx,dy);
                 if(distance>0){
                     const float ux=dx/distance,uy=dy/distance,along=p.previousX*ux+p.previousY*uy;
                     // Retire the straight part of the old trace as the head changes direction.
                     const float turn=std::abs(oldVx*p.vy-oldVy*p.vx)/std::max(.0001f,oldVx*p.vx+oldVy*p.vy);
-                    p.runLength=std::min(p.trailLimit(radius/size),p.runLength/(1.f+2.f*turn)+distance);
+                    // Retain the length already wetted by a larger head.
+                    const float remaining=p.runLength/(1.f+2.f*turn);
+                    p.runLength=std::max(remaining,std::min(p.trailLimit(radius/size),remaining+distance));
                     const float cross=p.bend(p.runLength)*(p.channel(along+distance)-p.channel(along));
                     p.x+=uy*cross;p.y-=ux*cross;
+                    p.leaveFilm(std::hypot(distance,cross),size);
+                    radius=p.radius();fraction=p.iceFraction();
                 }
             }
             if(!rivulets)p.runLength=0;
@@ -206,7 +223,7 @@ struct State {
     template<class Emit> void visibleParticles(Emit&& emit)const{
         for(unsigned i=0;i<count;++i){const auto& p=drops[i];
             const float opacity=std::min(1.f,p.age*4)*std::clamp((p.life-p.age)*1.5f,0.f,1.f);
-            emit(p,p.visualRadius>0?p.visualX:p.x,p.visualRadius>0?p.visualY:p.y,p.visualRadius>0?p.visualRadius:p.radius(),p.visualRadius>0?p.visualSnow:p.snow/std::max(p.mass(),1e-12f),opacity);
+            emit(p,p.visualRadius>0?p.visualX:p.x,p.visualRadius>0?p.visualY:p.y,p.visualRadius>0?p.visualRadius:p.radius(),p.visualRadius>0?p.visualSnow:p.iceFraction(),opacity);
         }
         for(unsigned i=0;i<fadeCount;++i){const auto& f=mergeFades[i];const float t=std::clamp(f.age/.35f,0.f,1.f),ease=t*t*(3-2*t);
             const float opacity=std::min(1.f,f.drop.age*4)*std::clamp((f.drop.life-f.drop.age)*1.5f,0.f,1.f);

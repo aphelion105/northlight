@@ -111,6 +111,28 @@ int main(int argc,char** argv){
     std::printf("PASS %s: bright rim follows panel (%u / %u pixels), interior refracts the edge\n",channel?"rivulet":"bead",left,right);
    }
    writePixels("light-left.raw",leftLit);writePixels("light-right.raw",rightLit);
+   // Measure the refracted silhouette across the head as the same drop drains.
+   lens.reset();auto& draining=NorthlightWeatherLensTestAccess::state(lens);
+   draining.primed=true;draining.count=1;draining.aspect=float(w)/h;
+   auto& runner=draining.drops[0];runner.x=runner.previousX=draining.aspect*.5f;
+   runner.y=runner.previousY=.23f;runner.water=.0004f;runner.seed=.21f;runner.age=1;runner.life=100;
+   for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+    auto* c=&panels.pixels[(size_t(y)*w+x)*4];c[0]=c[1]=64;c[2]=(x<w/4||x>=w*3/4)?255:64;c[3]=255;
+   }
+   auto drainPanel=texture(d,panels);unsigned firstWidth=0;
+   for(unsigned f=0;f<=180;++f){
+    background(drainPanel);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,f/60.,1,nullptr,0);ok(d->EndScene());
+    if(f!=0&&f!=180)continue;
+    auto pixels=read();int left=int(w),right=-1;unsigned y=unsigned(runner.visualY*h);
+    for(int x=int(runner.visualX*h)-24;x<=int(runner.visualX*h)+24;++x){
+     const auto at=(size_t(y)*w+x)*4;if(pixels[at+2]>pixels[at+1]+15){left=std::min(left,x);right=std::max(right,x);}
+    }
+    assert(right>left);const unsigned width=unsigned(right-left+1);
+    if(!f)firstWidth=width;
+    else {assert(firstWidth>=width+3 && runner.tail()>.1f);
+     std::printf("PASS moving bead width %u -> %u pixels while depositing a refracting trail\n",firstWidth,width);}
+   }
+   drainPanel->Release();
    lens.reset();
    for(unsigned frame=0;frame<=144;++frame){
     background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,frame/60.,1,nullptr);ok(d->EndScene());
@@ -132,7 +154,7 @@ int main(int argc,char** argv){
     if(std::getenv("NORTHLIGHT_TEST_SNOW_FRAMES"))writePixels(("thaw-"+std::to_string(f)+".raw").c_str(),read());
    }
    assert(flake.tail()>.08f);
-   auto melted=read();writePixels("snow-melted.raw",melted);assert(frozen.count==1&&frozen.drops[0].snow<.0000004f&&frozen.drops[0].water>.000323f&&cold!=melted);
+   auto melted=read();writePixels("snow-melted.raw",melted);assert(frozen.count==1&&flake.snow<.0000004f&&flake.filmWater>.00001f&&std::abs(flake.mass()-.000324f)<1e-8f&&cold!=melted);
    std::printf("PASS rivulet pixels=%u; fire melts existing snow into a moving water bead, mass conserved\n",streamPixels);
    // Hold the pose fixed as the crystal shape changes during a merge.
    lens.reset();auto& morph=NorthlightWeatherLensTestAccess::state(lens);morph.primed=true;morph.aspect=float(w)/h;morph.count=1;

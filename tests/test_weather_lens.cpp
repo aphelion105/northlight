@@ -47,7 +47,7 @@ int main(){
     State cold,hot;cold.primed=hot.primed=true;cold.count=hot.count=1;cold.drops[0]=hot.drops[0]=drop(.5f,.2f,true);
     for(unsigned f=0;f<=360;++f){cold.advance(float(f)/120,0,true,0,1);hot.advance(float(f)/120,0,true,1,1);}
     assert(cold.count==1&&hot.count==1&&cold.drops[0].snow>.000095f&&hot.drops[0].snow<.0000001f);
-    assert(std::abs(mass(hot)-.0001)<1e-9&&hot.drops[0].water>.000099f);
+    assert(std::abs(mass(hot)-.0001)<1e-9&&hot.drops[0].filmWater>0&&hot.drops[0].water>0);
     hot.vertices(vertices.data(),1080);assert(vertices[0].snow<.001f&&vertices[0].tail>0);
     // Put two crystals of different sizes at the same distance from a flame.
     // The smaller one becomes water first; leaving the fire preserves the remaining core.
@@ -63,6 +63,29 @@ int main(){
     for(unsigned f=61;f<=240;++f)thawing.advance(f/60.,0,true,1,1);
     assert(thawing.drops[0].tail()==0 && thawing.drops[1].snow==0 && thawing.drops[1].tail()>.08f);
     assert(std::abs(mass(thawing)-initialMass)<1e-9);
+    // A rivulet spends liquid in proportion to travel. Watch the same head in
+    // vertex data, then let it absorb another bead without reclaiming its film.
+    State run;run.primed=true;run.count=1;
+    auto& head=run.drops[0];head=drop(.5f,.15f);head.water=.0004f;
+    State noTrail=run;
+    float lastRadius=head.radius(),lastFilm=0;
+    for(unsigned frame=0;frame<=180;++frame){
+        run.advance(frame/60.,0,false,0,1);
+        noTrail.advance(frame/60.,0,false,0,1,1,false);
+        assert(head.radius()<=lastRadius && head.filmWater>=lastFilm);
+        assert(std::abs(head.mass()-.0004f)<1e-9f);
+        lastRadius=head.radius();lastFilm=head.filmWater;
+    }
+    run.vertices(vertices.data(),1080);
+    assert(head.tail()>.1f && vertices[0].radius<.016f && vertices[0].radius>=head.radius());
+    assert(noTrail.drops[0].y>head.y && noTrail.drops[0].filmWater==0 && noTrail.drops[0].radius()==.02f);
+    run.drops[run.count++]=drop(head.x,head.y);
+    const float carried=head.water;
+    run.merge();
+    assert(run.count==1 && std::abs(head.water-carried-.0001f)<1e-9f && head.filmWater==lastFilm);
+    run.advance(3,0,false,0,1,2);
+    assert(head.filmWater==lastFilm*4);
+    assert(cold.drops[0].filmWater==0 && thawing.drops[0].filmWater==0);
     float finalY=0;
     for(unsigned fps:{30u,60u,120u,240u}){State s;s.primed=true;s.count=1;s.drops[0]=drop(.5f,.1f);
         for(unsigned f=0;f<=fps;++f)s.advance(float(f)/fps,0,false,0,1);
