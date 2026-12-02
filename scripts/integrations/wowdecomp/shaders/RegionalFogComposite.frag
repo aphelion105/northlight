@@ -1,4 +1,9 @@
 #version 450
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#extension GL_GOOGLE_include_directive : require
+layout(set = 0, binding = 3) uniform sampler2D waterMask;
+layout(set = 0, binding = 5) uniform sampler2D effectMask;
+#endif
 layout(location = 0) in vec2 uv;
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D depth;
@@ -17,6 +22,9 @@ vec3 encodeSrgb(vec3 linear) {
 }
 
 void main() {
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
+#endif
     vec2 clip = regs.c[0].zw;
     float raw = fogReceiverDepth(uv, false);
     if (raw < 0.0) discard;

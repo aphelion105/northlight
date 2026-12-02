@@ -1,5 +1,5 @@
 #pragma once
-#include "world_local_lights.h"
+#include "../lights/world_local_lights.h"
 #include <array>
 #include <algorithm>
 #include <cmath>

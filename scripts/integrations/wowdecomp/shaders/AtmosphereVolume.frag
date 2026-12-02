@@ -1,4 +1,7 @@
 #version 450
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
+#extension GL_GOOGLE_include_directive : require
+#endif
 #ifdef ATMOSPHERE_FROXEL
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 17, rgba16f) uniform writeonly image2D froxels;
@@ -6,21 +9,38 @@ layout(set = 0, binding = 17, rgba16f) uniform writeonly image2D froxels;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 volume;
 #endif
+#ifndef SPELL_FOG_CURVE
 layout(set = 0, binding = 1) uniform sampler2D depth;
-layout(set = 0, binding = 4) uniform sampler2D engineSun;
+#endif
+#ifndef NORTHLIGHT_VKLAYER_EARLY_SPELL_FOG
 layout(set = 0, binding = 5) uniform sampler2D staticSun;
-layout(set = 0, binding = 6) uniform sampler2D modelSun;
 layout(set = 0, binding = 7) uniform sampler2D farSun;
+#endif
+#ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
+layout(set = 0, binding = 4) uniform sampler2D engineSun;
+layout(set = 0, binding = 6) uniform sampler2D modelSun;
 layout(set = 0, binding = 8) uniform sampler2D regionalSun;
+#endif
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_TERRAIN)
 layout(set = 0, binding = 13) uniform sampler2D region;
+#endif
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_NOISE)
 layout(set = 0, binding = 14) uniform sampler3D noiseVolume;
+#endif
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_TERRAIN)
 #include "RegionalField.glsl"
+#endif
+#ifndef SPELL_FOG_CURVE
 #include "FogReceiverDepth.glsl"
+#endif
+#ifndef NORTHLIGHT_VKLAYER_EARLY_SPELL_FOG
 #include "DirectionalCascade.glsl"
 #include "AtmosphereShadows.glsl"
+#endif
 
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_TERRAIN)
 vec4 regionalField(vec3 p, out float valid, out bool inside) {
     vec2 grid = (p.xy - regs.c[31].xy) / regs.c[31].z;
     ivec2 size = textureSize(region, 0);
@@ -28,7 +48,9 @@ vec4 regionalField(vec3 p, out float valid, out bool inside) {
     valid = 0.0;
     return inside ? fieldAt(grid, valid) : vec4(regs.c[40].w, 0.0, 0.0, 0.0);
 }
+#endif
 
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_NOISE)
 vec3 importedNoise(vec3 p, vec3 density) {
     vec3 scale = vec3(1.0);
     for (int i = 0; i < 3; ++i) {
@@ -40,6 +62,7 @@ vec3 importedNoise(vec3 p, vec3 density) {
     }
     return scale;
 }
+#endif
 
 vec3 importedPhase(vec3 g, float cosine) {
     return 0.07957747 * (1.0 - g * g) * pow(max(1.0 + g * g - 2.0 * g * cosine, 1e-6), vec3(-1.5));
@@ -64,6 +87,10 @@ ImportedLighting importedLighting(vec3 ray) {
 vec4 importedCoefficients(vec3 ray, vec3 viewRay, vec3 eye, float t, ImportedLighting lighting) {
     if (t < regs.c[74].w) return vec4(0.0);
     vec3 p = eye + ray * t;
+#if defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) && !defined(NORTHLIGHT_VKLAYER_TERRAIN)
+    float ground = regs.c[40].w, coverage = 1.0;
+    bool inside = false;
+#else
     float coverage;
     bool inside;
     vec4 field = regionalField(p, coverage, inside);
@@ -72,18 +99,31 @@ vec4 importedCoefficients(vec3 ray, vec3 viewRay, vec3 eye, float t, ImportedLig
 #ifdef WATER_FOG_DEPTH
     if ((regs.c[7].y > 0.5 && !inside) || p.z < ground) return vec4(0.0);
 #endif
+#endif
     vec3 height = p.z - ground * regs.c[50].xyz;
     vec3 shape = exp(min(vec3(0.0), (regs.c[42].xyz - height) * regs.c[43].xyz) +
                      min(vec3(0.0), (height - regs.c[44].xyz) * regs.c[45].xyz));
     vec3 curve = 1.0 + regs.c[47].xyz * pow(max(clamp((t - regs.c[41].xyz) * 0.001, 0.0, 1.0), 1e-8), regs.c[48].xyz);
     vec3 density = regs.c[40].xyz * shape * curve * step(regs.c[41].xyz, vec3(t)) * (inside ? coverage : 1.0);
     if (dot(density, vec3(1.0)) < 1e-8) return vec4(0.0);
+#if defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) && !defined(NORTHLIGHT_VKLAYER_NOISE)
+    vec3 noise = vec3(1.0);
+#else
     vec3 noise = importedNoise(p, density);
     density *= noise;
+#endif
     vec3 incoming = vec3(0.0);
 #ifndef WATER_FOG_DEPTH
+#if defined(NORTHLIGHT_VKLAYER_EARLY_SPELL_FOG)
+    float visible = 1.0, otherVisible = 1.0;
+#elif defined(NORTHLIGHT_VKLAYER_ATMOSPHERE)
+    float visible = lighting.castShadow && regs.c[28].y > 0.5 ?
+        mix(atmosphereStaticVisibility(ray * t), 1.0, regs.c[28].w) : 1.0;
+    float otherVisible = 1.0;
+#else
     float visible = lighting.castShadow ? sunVisibility(ray * t, viewRay * t) : 1.0;
     float otherVisible = lighting.twoLights && lighting.castShadow ? alternateVisibility(ray * t) : 1.0;
+#endif
     vec3 lit = mix(vec3(1.0), vec3(visible), regs.c[49].xyz);
     vec3 otherLit = mix(vec3(1.0), vec3(otherVisible), regs.c[49].xyz);
     // The reference injects ambient once on the first active source, the sun when both are active.
@@ -122,6 +162,7 @@ vec4 importedFog(vec3 ray, vec3 viewRay, vec3 eye, float end) {
     return vec4(scatter, 1.0 - transmission);
 }
 
+#if !defined(NORTHLIGHT_VKLAYER_ATMOSPHERE) || defined(NORTHLIGHT_VKLAYER_FOG_CLOUDS)
 vec4 movingClouds(vec3 ray, vec3 viewRay, vec3 eye, float surface) {
     vec2 origin = regs.c[31].xy;
     vec2 extent = vec2(textureSize(region, 0) - 1) * regs.c[31].z;
@@ -165,8 +206,12 @@ vec4 movingClouds(vec3 ray, vec3 viewRay, vec3 eye, float surface) {
 #ifndef WATER_FOG_DEPTH
                     if (absorbed > 0.0 && regs.c[16].w > 0.0) {
                         float scatter = exp(-tauBase) * transmission * absorbed;
+#ifdef NORTHLIGHT_VKLAYER_FOG_CLOUDS
+                        sunlight += scatter;
+#else
                         sunlight += scatter * sunVisibility(relative, viewRay * t);
                         if (twoLights) alternateLight += scatter * alternateVisibility(relative);
+#endif
                     }
 #endif
                     transmission *= 1.0 - absorbed;
@@ -184,6 +229,7 @@ vec4 movingClouds(vec3 ray, vec3 viewRay, vec3 eye, float surface) {
     direct *= cap / (cap + max(direct.r, max(direct.g, direct.b)));
     return vec4(regs.c[18].rgb * (1.0 - transmission) + direct, 1.0 - transmission);
 }
+#endif
 
 void main() {
 #if defined(ATMOSPHERE_FROXEL)
@@ -249,7 +295,13 @@ void main() {
     vec3 ray = viewRay.x * regs.c[3].xyz + viewRay.y * regs.c[4].xyz + viewRay.z * regs.c[5].xyz;
     vec3 eye = regs.c[6].xyz;
     float distance = z * length(view);
+#if defined(NORTHLIGHT_VKLAYER_FOG_CLOUDS)
+    volume = movingClouds(ray, viewRay, eye, min(distance, 128.0));
+#elif defined(NORTHLIGHT_VKLAYER_ATMOSPHERE)
+    volume = importedFog(ray, viewRay, eye, min(distance, regs.c[41].w));
+#else
     volume = regs.c[7].x > 0.5 ? importedFog(ray, viewRay, eye, min(distance, regs.c[41].w)) :
         movingClouds(ray, viewRay, eye, min(distance, 128.0));
+#endif
 #endif
 }

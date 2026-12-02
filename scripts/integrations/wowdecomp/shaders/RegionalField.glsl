@@ -52,7 +52,7 @@ float regionalDensity(vec4 field, float altitude) {
     vec4 air = regs.c[32];
     float airHeight = mix(air.w, air.z, profile);
     float airVertical = clamp(1.0 - altitude / airHeight, 0.0, 1.0);
-    float dryAir = mix(mix(air.y, air.x, profile), regs.c[22].w, generalForest);
+    float dryAir = mix(mix(air.y, air.x, profile), regs.c[111].x, generalForest);
     float airSigma = regs.c[59].w + dryAir * clamp(field.w * 1.6 - 1.0, 0.0, 1.0);
     return regionalGroundDensity(field, altitude) + airSigma * airVertical * airVertical;
 }

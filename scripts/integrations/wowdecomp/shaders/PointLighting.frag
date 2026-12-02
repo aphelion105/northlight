@@ -1,7 +1,17 @@
 #version 450
+#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS
+#extension GL_GOOGLE_include_directive : require
+#endif
 layout(location = 0) in vec2 uv;
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D depth;
+#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS
+layout(set = 0, binding = 2) uniform sampler2D waterMask;
+layout(set = 0, binding = 3) uniform sampler2D effectMask;
+#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS
+layout(set = 0, binding = 5) uniform sampler2D shadowAtlas;
+#endif
+#else
 #ifdef MATERIAL_REFLECTION
 layout(set = 0, binding = 2) uniform usampler2D receiverStencil;
 #endif
@@ -16,10 +26,13 @@ layout(set = 0, binding = 8) uniform sampler2D flashFar0;
 layout(set = 0, binding = 9) uniform sampler2D flashNear1;
 layout(set = 0, binding = 10) uniform sampler2D flashFar1;
 #endif
+#endif
 layout(set = 0, binding = 14) uniform sampler2D normals;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
+#if !defined(NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS) || defined(NORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS)
 #include "PointShadowFaces.glsl"
+#endif
 #ifdef MATERIAL_REFLECTION
 #include "MaterialNormals.glsl"
 #endif
@@ -85,6 +98,11 @@ float flashVisibility(sampler2D nearMap, sampler2D farMap, vec3 p, vec3 normal, 
 #endif
 
 void main() {
+#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS
+    vec2 sampleUV = (floor(uv * regs.c[33].xy) + 0.5) * regs.c[0].xy;
+    if (textureLod(waterMask, sampleUV, 0.0).r > 0.0 ||
+        any(greaterThan(textureLod(effectMask, sampleUV, 0.0), vec4(0.0)))) discard;
+#endif
     float d = clamp((textureLod(depth, uv, 0.0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
     if (d >= 0.99999) discard;
     vec2 clip = regs.c[0].zw;
@@ -116,6 +134,10 @@ void main() {
     }
 #endif
     for (int i = 0; i < int(regs.c[7].x); ++i) {
+#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS
+        float pulse = 1.0; // Baked into the selected colour by the layer.
+        vec4 lamp = regs.c[128 + i];
+#else
         // The CPU already attaches a selected stock light to its native draws.
         // A negative pulse is a source bit admitted only by the receiver pass.
         float pulse = regs.c[40 + i / 4][i % 4];
@@ -128,6 +150,7 @@ void main() {
 #endif
         }
         vec4 lamp = texelFetch(pointLights, ivec2(i, 0), 0);
+#endif
         vec3 delta = (lamp.xyz - regs.c[6].xyz) - p;
         float distance2 = dot(delta, delta);
         if (distance2 >= lamp.w * lamp.w) continue;
@@ -138,15 +161,24 @@ void main() {
 #else
         if (cosine <= 0.0) continue;
 #endif
+#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS
+        vec4 light = regs.c[192 + i];
+#else
         vec4 light = texelFetch(pointLights, ivec2(i, 1), 0);
+#endif
         float reach = clamp((lamp.w - 1.0 / inverse) * light.w, 0.0, 1.0);
         float energy = reach * reach;
         if (light.w < 0.0) {
             float edge = max(0.0, 1.0 - distance2 / (lamp.w * lamp.w));
             energy = edge * edge * (-light.w) / (distance2 - light.w);
         }
-        float shadow = regs.c[8 + i / 4][i % 4];
         float lit = 1.0;
+#if defined(NORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS)
+        float shadow = regs.c[40 + i / 4][i % 4];
+        if (shadow >= 0.0)
+            lit = pointVisibility(shadowAtlas, shadowAtlas, -delta + normal * 0.065, lamp.w, int(shadow), false);
+#elif !defined(NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS)
+        float shadow = regs.c[8 + i / 4][i % 4];
         if (shadow >= 128.0) {
             int bank = int(shadow) - 128;
             vec4 pose = regs.c[127 + bank];
@@ -164,6 +196,7 @@ void main() {
         if (shadow == -2.0) lit = flashVisibility(flashNear0, flashFar0, p, normal, 73);
         if (shadow == -3.0) lit = flashVisibility(flashNear1, flashFar1, p, normal, 79);
 #endif
+#endif
         sum += light.rgb * (energy * cosine * lit * pulse);
 #ifdef MATERIAL_REFLECTION
         if (i == reflectingLamp) {
@@ -178,6 +211,11 @@ void main() {
         }
 #endif
     }
+#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_LIGHTS
+    // Keep an outdoor receiver's authored fog from inheriting direct lamp light.
+    float fogBase = clamp(z * regs.c[23].x + regs.c[23].y, 0.0, 1.0);
+    if (regs.c[23].z > 0.0) sum *= pow(fogBase, regs.c[23].z);
+#endif
 #ifdef MATERIAL_REFLECTION
     if (!any(greaterThan(sum + specular, vec3(0.0001)))) discard;
 #else
