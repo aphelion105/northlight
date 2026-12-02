@@ -1250,6 +1250,13 @@ if __name__ == '__main__':
     menu_return()
     rain_readiness()
     cold_camera_turn()
+    assert server.mesh_travel_stop(server.SPAWN, 2)[0] == server.SPAWN[0] + 96
+    assert server.mesh_travel_stop(server.SPAWN, 3) == server.SPAWN
+    rows = ['MESH_UPDATE event=worker-start device=1 epoch=1 buildId=2 monotonicNs=30',
+            'MESH_UPDATE event=commit device=1 epoch=2 buildId=2 generation=2 rendererFrame=75 monotonicNs=40',
+            'MESH_UPDATE event=commit device=1 epoch=1 buildId=2 generation=2 rendererFrame=79 monotonicNs=50']
+    assert runner.observed_mesh_commit(rows, 31) is None
+    assert runner.observed_mesh_commit(rows, 29)['rendererFrame'] == 79
     interior_refresh()
     terrain_capture()
     dxvk_adapter_evidence()

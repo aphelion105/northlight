@@ -108,6 +108,7 @@
       "test_progressive_gi_worker.py",
       "test_concurrent_geometry_build.py",
       "test_geometry_handoff.py",
+      "test_world_update_profile.py",
       "test_expired_world_geometry.py",
       "test_pending_release_wiring.py",
       "test_mesh_buffer_store.py",

@@ -4,14 +4,14 @@ The latest recorded session spent 18.43 ms per frame at the median and 22.32 ms 
 
 ## Installed client
 
-Both rotating logs identify the same Northlight 0.4.1 x64 renderer, DXVK 3.2 and source identity `2c8ccb522e29f95b72acbff64a3032c8aad910044338ff363c3b4d83fb96b60f`. Both used the Quality diagnostics profile. The latest client rendered at 3840 × 2160 with HDR and 1920 × 1080 AO. Frame intervals come from raw QPC deltas in complete, focused windows starting after 600 Presents. CPU and GPU rows are medians of sampled profile records at frame 600 and later, irrespective of focus. Their sample populations differ. The two play sessions contain different workloads.
+Both rotating logs identify the same Northlight 0.4.1 x64 renderer, DXVK 3.2 and source identity `2c8ccb522e29f95b72acbff64a3032c8aad910044338ff363c3b4d83fb96b60f`. Both used the Quality diagnostics profile. The latest client rendered at 3840 × 2160 with HDR and 1920 × 1080 AO. Frame intervals come from raw QPC deltas in complete, focused windows starting after 600 Presents. CPU and GPU rows are medians of sampled profile records at frame 600 and later, irrespective of focus. The earlier session excludes two partial capture windows of 14 and 34 intervals. The two play sessions contain different workloads.
 
 | Metric | Latest | Previous |
 |---|---:|---:|
-| Focused Present samples | 4,200 | 1,128 |
-| Frame interval p50 / p95 / p99 / max, ms | 18.434 / 22.323 / 24.003 / 53.188 | 13.866 / 16.679 / 18.353 / 19.962 |
-| Frames over 16.67 ms (60 Hz) / 33.33 ms (30 Hz) | 3,215 / 6 | 58 / 0 |
-| FPS from mean focused interval | 54.11 | 71.13 |
+| Focused Present samples | 4,200 | 1,080 |
+| Frame interval p50 / p95 / p99 / max, ms | 18.434 / 22.323 / 24.003 / 53.188 | 13.924 / 16.679 / 18.400 / 19.962 |
+| Frames over 16.67 ms (60 Hz) / 33.33 ms (30 Hz) | 3,215 / 6 | 55 / 0 |
+| FPS from mean focused interval | 54.11 | 71.03 |
 | Northlight sampled CPU total, ms | 8.855 | 7.016 |
 | CPU capture / world portion, ms | 3.572 / 3.428 | 2.603 / 2.479 |
 | CPU draw hooks / effects / cleanup, ms | 2.006 / 2.010 / 0.750 | 2.038 / 1.605 / 0.439 |

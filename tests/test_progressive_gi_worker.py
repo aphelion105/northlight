@@ -84,6 +84,7 @@ PUBLISH_METHOD
  NorthlightGI::ProbePublicationCadence publicationCadence;
  NorthlightGI::MovingSolveStats movingStats;unsigned superseded=0,retargeted=0;uint64_t serial=0,lightingGeneration=0,solvedActorHash=7,completedActorHash=0,completedBaseId=0;
  bool stopping=false,pending=true;std::mutex mutex;
+ void workerGiEvent(const char*,const Request&,uint64_t){}
  std::unique_ptr<int> builtGeometry;bool concurrent=false;unsigned concurrentSolves=0; /* 0.3.153 builder handoff */
  struct Observed {std::shared_ptr<const Snapshot> value;DWORD at;uint64_t hash;};std::vector<Observed> observed;
  static uint64_t hash(const Snapshot& s){uint64_t h=1469598103934665603ull;for(const auto& e:s.atlas){auto add=[&](uint32_t v){h^=v;h*=1099511628211ull;};add(e.occupied);if(e.occupied){add(e.key.x);add(e.key.y);add(e.key.z);add(e.probe.valid);add(e.probe.samples);for(const auto& v:e.probe.sh){uint32_t bits[3];std::memcpy(bits,&v,12);for(auto x:bits)add(x);}}}return h;}

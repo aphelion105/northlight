@@ -36,7 +36,7 @@ public:
 
     template<class Trace>
     bool copy(uint32_t id,bool vertex,const NorthlightWorldMeshPages::Plan& source,
-              const NorthlightWorldMeshPages::Page& cpu,size_t offset,size_t bytes,const Trace& trace){
+              const NorthlightWorldMeshPages::Page& cpu,size_t offset,size_t bytes,const Trace& trace,size_t* written=nullptr){
         auto& page=buffers[id];
         const D3DPOOL pool=vertex?page.vbPool:page.ibPool;
         const bool compact=vertex&&pool==D3DPOOL_DEFAULT;
@@ -68,6 +68,7 @@ public:
             }
         }else if(copied)copied=source.copy(cpu,vertex,offset,bytes,data);
         hr=vertex?page.vb->Unlock():page.ib->Unlock();
+        if(written&&copied&&SUCCEEDED(hr))*written=gpuBytes;
         return copied&&SUCCEEDED(hr);
     }
 

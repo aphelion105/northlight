@@ -648,6 +648,15 @@
             if(staticOnly)pointSlot().staticOnlyFaces|=bit;
             if(geometryOnly){pointSlot().geometryOnlyFaces|=bit;pointSlot().geometrySerial[face]=meshGeneration;pointSlot().terrainSerial[face]=liveTerrainRevision;}
             facePass.finishFace();
+            if(updateFrame){
+                auto reason=Updates::DynamicFaces;
+                if(rebuildMask&bit){
+                    if(!pointSlot().cacheValid||pointSlot().cacheSource!=light.sourceId)reason=Updates::ColdFaces;
+                    else if(pointSlot().schedule.light.attenuationEnd!=light.attenuationEnd)reason=Updates::ResizedFaces;
+                    else reason=lightChanged?Updates::MovedFaces:Updates::MeshFaces;
+                }
+                ++updateFrame->n[reason];
+            }
             // A failed static copy falls back to a shader union and turns off
             // MIN blending. Certify only direct or successfully copied faces.
             if(proveOpaque&&(!staticFace||pointMinBlend)){

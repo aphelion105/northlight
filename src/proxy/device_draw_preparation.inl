@@ -64,6 +64,18 @@
                 auto rs=[&](D3DRENDERSTATETYPE type){return NorthlightDrawPreparation::lazyState(readState,type);};
                 auto zw=rs(D3DRS_ZWRITEENABLE);auto ab=rs(D3DRS_ALPHABLENDENABLE);auto sb=rs(D3DRS_SRCBLEND);auto db=rs(D3DRS_DESTBLEND);auto cw=rs(D3DRS_COLORWRITEENABLE);
                 const auto& receiver=classifyVs(vs);
+                if(gateFrame&&materialProfile&&(receiver.wmo||receiver.family==3)){
+                    if(auto* census=materialProfile->shaderCensus()){
+                        using C=NorthlightShaderDrawCensus;
+                        const auto kind=receiver.wmo?C::Wmo:receiver.skinned?C::Skinned:world->isRigidShader(vs)?C::Rigid:C::ModelUnknown;
+                        IDirect3DPixelShader9* ps=nullptr;
+                        const bool pixelKnown=ext->peekPixelShader(ps);
+                        const auto vertex=vsHashes.find(vs);const auto pixel=psHashes.find(ps);
+                        const bool haveVs=vertex!=vsHashes.end(),havePs=pixelKnown&&(!ps||pixel!=psHashes.end());
+                        census->observe(haveVs?vertex->second:0,pixelKnown&&pixel!=psHashes.end()?pixel->second:0,
+                                        unsigned(haveVs)|(unsigned(havePs)<<1),kind,count);
+                    }
+                }
                 if(aoActorOn){aoActorDrawKnown=true;aoActorDrawSkin=receiver.skinned;aoActorDepthWrite=zw()!=FALSE;}
                 // Alpha-tested detail draws own depth for their surviving blades
                 // even though their colour still uses straight alpha.

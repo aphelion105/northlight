@@ -10,6 +10,7 @@ struct Pending {
     std::shared_ptr<const PreparedCommit> prepared; /* from the same snapshot as plan; may be null */
     std::shared_ptr<NorthlightWorldMesh::UploadPayload> payload; /* 0.3.214 (task 42): pages + cutout textures for the whole staging */
     std::string map;
+    uint64_t buildId=0;
     NorthlightWorldMeshPages::Upload upload;
     IDirect3DTexture9* white=nullptr;
     std::vector<IDirect3DTexture9*> textures;

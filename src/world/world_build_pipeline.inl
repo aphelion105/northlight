@@ -247,6 +247,7 @@
                 entryLift.clear();chunkLift.clear();coldLift.clear();terrainSizeHint={};
             }
             auto built=std::make_unique<Built>();
+            workerMeshEvent("worker-start",r.id,0,r.reason,started-r.queuedAt);
 #if NORTHLIGHT_DEV_TUNING
             const auto tuning=devSnapshot(); // ONE snapshot per build: the terrain reach and the ground fog scales both use it
 #endif
@@ -258,7 +259,9 @@
             // The replaced build (tens of MB) is freed after unlocking, never under the mutex.
             {std::lock_guard<std::mutex> lock(mutex);if(stopping||builderExit)return;
              if(!request.enabled){++superseded;continue;}
-             std::swap(builtGeometry,built);geometryWanted=false;if(restore&&payloadRebuildSource==restore)payloadRebuildSource.reset();}
+             std::swap(builtGeometry,built);geometryWanted=false;if(restore&&payloadRebuildSource==restore)payloadRebuildSource.reset();
+             workerMeshEvent("worker-ready",r.id,0,r.reason,builtGeometry->ms);
+             if(built)workerMeshEvent("worker-superseded",built->id,r.id,0,0);}
 #if NORTHLIGHT_DEV_TUNING
             {std::lock_guard<std::mutex> lock(devMutex);devBuilt=tuning;} // what the last published build used
             devBuilds.fetch_add(1,std::memory_order_relaxed);
@@ -404,7 +407,7 @@
                  else if(previousLighting&&previousLighting->map==sceneMap)*geometry=*previousLighting;
                  geometry->bvh=bvh;geometry->meshPlan=scenePlan;geometry->prepared=scenePrepared;geometry->retirementBytes=bvh->retainedBytes()+scenePlan->cpuBytes()+sizeof(Snapshot);
                  geometry->map=sceneMap;geometry->center=sceneCenter;geometry->fogField=sceneFog;geometry->localLights=rawSceneLights;geometry->lightAttachments=sceneLightAttachments;
-                 geometry->localLightIndex=sceneLightIndex;
+                 geometry->localLightIndex=sceneLightIndex;geometry->buildId=sceneBuild;
                  published=geometry;previousLighting.reset();
                  if(NorthlightDiagnostics::enabled())logf("WORLD geometry published buildId=%llu latestId=%llu buildMs=%lu cameraLag=%.2f retainedGI=%u refreshDistance=32 coverageDistance=96 concurrentSolves=%u stallMs=%lu",
                      (unsigned long long)sceneBuild,(unsigned long long)request.id,(unsigned long)result->geometryMs,
@@ -423,8 +426,9 @@
              if(!NorthlightWorldStreaming::within(sceneCenter,request.camera,64)){
                  pending=NorthlightWorldStreaming::needsGeometry(sceneMap,sceneCenter,request.map,request.geometryCenter);continue;
              }
-             if(request.id!=r.id){++retargeted;r=request;pending=false;}
+             if(request.id!=r.id){workerGiEvent("retargeted",r,request.id);++retargeted;r=request;pending=false;}
              result->map=sceneMap;result->center=sceneCenter;result->requestId=r.id;result->requestedAt=r.queuedAt;
+             result->buildId=sceneBuild;
             }
             // END GEOMETRY HANDOFF
             if(!r.giEnabled)continue; /* GI=0: geometry for shadows only; no actor, probe or atlas work */
@@ -460,7 +464,9 @@
             // An unchanged actor packet must not republish/upload an identical
             // 4096-entry probe atlas every capture interval. Only skip after a
             // complete solve for this actor generation has actually published.
-            if(r.reason==64&&!actorsChanged&&completedActorHash==solvedActorHash&&completedBaseId==r.baseId&&r.baseId!=0&&probeCacheGeometry==bvh&&coarseProbes.completeFor(r.probeCenter))continue;
+            if(r.reason==64&&!actorsChanged&&completedActorHash==solvedActorHash&&completedBaseId==r.baseId&&r.baseId!=0&&probeCacheGeometry==bvh&&coarseProbes.completeFor(r.probeCenter)){
+                workerGiEvent("actor-unchanged",r,r.baseId);continue;
+            }
             r.light.points=sceneLights;r.light.movingGeometry=nullptr;
             // A probe belongs to a fixed world point and a geometry/lighting
             // generation. Camera motion alone must not recompute that point.
@@ -537,7 +543,9 @@
             };
             auto noteSuperseded=[&](){
                 std::lock_guard<std::mutex> lock(mutex);
-                if(!stopping&&request.reason==2&&compatiblePublication())++retargeted;else ++superseded;
+                const bool retarget=!stopping&&request.reason==2&&compatiblePublication();
+                if(retarget)++retargeted;else ++superseded;
+                workerGiEvent(retarget?"retargeted":"superseded",r,request.id);
             };
             const auto order=NorthlightGI::probeSolveOrder(r.probeCenter);
             std::array<NorthlightGI::Probe,8> prefetched;unsigned prefetchedMask=0;

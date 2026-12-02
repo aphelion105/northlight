@@ -384,8 +384,16 @@ def turn_packet(spawn, move_time, *, flying=False):
     return teleport_packet(position, move_time, 1, flying=flying)
 
 
+def mesh_travel_stop(spawn, sequence):
+    if sequence == 2:
+        return (spawn[0] + 96.0, *spawn[1:])
+    if sequence == 3:
+        return spawn
+    raise ValueError('Unexpected mesh travel sequence')
+
+
 def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=None, camera_turn=None, *,
-          flying=False, camera_route=None, camera_updates=None, gameplay_benchmark=False):
+          flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False):
     roster = scene_roster(scene, crowd_size)
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
@@ -459,7 +467,7 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
             benchmark_requested = benchmark_armed = False
             print('PLAYER_LOGOUT', flush=True)
         while True:
-            if in_world and (return_to_menu is not None or camera_turn is not None or camera_route is not None):
+            if in_world and (return_to_menu is not None or camera_turn is not None or camera_route is not None or mesh_travel is not None):
                 if return_to_menu is not None and return_to_menu.is_file():
                     return_to_menu.unlink()
                     return_to_menu = None
@@ -473,9 +481,14 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                     send(0x0C7, turn_packet(spawn, now, flying=flying))
                     pending_camera = 1
                     print('CAMERA_TURN_SENT sequence=1', flush=True)
-                if camera_route is not None and pending_camera is None and not camera_route.empty():
+                travel_ready = mesh_travel is not None and mesh_travel.is_file()
+                if pending_camera is None and (travel_ready or (camera_route is not None and not camera_route.empty())):
                     route_sequence += 1
-                    position = camera_route.get_nowait()
+                    if travel_ready:
+                        mesh_travel.unlink()
+                        position = mesh_travel_stop(spawn, route_sequence)
+                    else:
+                        position = camera_route.get_nowait()
                     now = (time.monotonic_ns() // 1_000_000) & 0xFFFFFFFF
                     send(0x0C7, teleport_packet(position, now, route_sequence, flying=flying))
                     send_camera_updates(route_sequence)
@@ -574,6 +587,7 @@ def main():
     parser.add_argument('--auth-port', type=int, default=3724)
     parser.add_argument('--scene', choices=SCENES, default='solo')
     parser.add_argument('--return-to-menu', type=Path, help='Private runner marker for a server-initiated logout')
+    parser.add_argument('--mesh-travel', type=Path, help='Private marker for two fixed mesh streaming stops')
     parser.add_argument('--camera-turn', type=Path, help='Private runner marker for a same-position heading change')
     parser.add_argument('--flying', action='store_true', help='Spawn the local player in flight with gravity disabled')
     parser.add_argument('--crowd-size', type=int, choices=(SMALL_BENCHMARK_CROWD, *CROWD_SIZES),
@@ -589,7 +603,7 @@ def main():
         thread.start()
         print(f'READY auth={auth.getsockname()[1]} world={port}', flush=True)
         serve(game, lambda sock: world(sock, session, args.scene, args.crowd_size, args.return_to_menu,
-                                       args.camera_turn, flying=args.flying, gameplay_benchmark=args.gameplay_benchmark))
+                                       args.camera_turn, flying=args.flying, mesh_travel=args.mesh_travel, gameplay_benchmark=args.gameplay_benchmark))
 
 
 if __name__ == '__main__':

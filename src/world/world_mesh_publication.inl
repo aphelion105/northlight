@@ -6,6 +6,8 @@
         const auto& plan=*active->meshPlan;
         auto payload=plan.payload.share();
         if(!payload){requestPayloadRebuild();return uploadedMap==active->map&&vertices&&indices;} /* 0.3.214 (task 42) */
+        Updates::Timer timer(updateFrame?&updateFrame->n[Updates::MeshNs]:nullptr);
+        if(updateFrame){updateFrame->n[Updates::Stage]=1;updateFrame->build=active->buildId;}
         uint64_t largestTexture=0;for(const auto& material:payload->materials)largestTexture=std::max(largestTexture,shadowTextureFormat.bytes(material.bgraBytes()));
         const char* invalid=NorthlightWorldMeshPages::validateSealed(plan);
         if(invalid||!payload->pages||payload->pages->pages.empty())return streamingFailure(D3DERR_INVALIDCALL,"validate pages",invalid?invalid:"missing pages");
@@ -42,7 +44,11 @@
         {auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Admission);memory=geometryAdmission(budget,&exact);}
         if(NorthlightDiagnostics::enabled())logGeometryMemory("before-upload",memory,0,exact,&budget);
         if(!NorthlightGeometryMemory::admits(memory,budget))return streamingFailure(E_OUTOFMEMORY,"upload-admission","address-space reserve or contiguous block");
-        pendingMesh=std::make_unique<PendingMesh>();pendingMesh->bvh=active->bvh;
+        pendingMesh=std::make_unique<PendingMesh>();pendingMesh->bvh=active->bvh;pendingMesh->buildId=active->buildId;
+        if(updateFrame){
+            updateFrame->n[Updates::PagesReused]+=staged.stats.reusedPages;
+            updateProfile->event({"MESH","begin",0,0,pendingMesh->buildId,meshGeneration},updateFrame);
+        }
         pendingMesh->plan=active->meshPlan;pendingMesh->prepared=active->prepared;pendingMesh->map=active->map;pendingMesh->payload=payload;
         auto& next=*pendingMesh;next.textures.reserve(payload->materials.size());
         // The upload cursor runs over the miss list only; its page index maps to a payload page and a claimed buffer in perform().
@@ -80,11 +86,18 @@
             if(step==S::PreloadVertices||step==S::PreloadIndices){
                 auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Preload);
                 gpuScene->meshPages.preload(id,step==S::PreloadVertices);
+                if(updateFrame&&step==S::PreloadIndices)++updateFrame->n[Updates::PagesCompleted];
                 return true;
             }
             auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Copies);
-            return gpuScene->meshPages.copy(id,step==S::CopyVertices,*payload.pages,cpu,offset,bytes,
-                [&](const char* operation,DWORD flags){traceUpload(operation,flags);});
+            size_t written=0;
+            const bool copied=gpuScene->meshPages.copy(id,step==S::CopyVertices,*payload.pages,cpu,offset,bytes,
+                [&](const char* operation,DWORD flags){traceUpload(operation,flags);},updateFrame?&written:nullptr);
+            if(updateFrame&&copied){
+                updateFrame->n[Updates::PageBytes]+=written;
+                if(updateFrame->lastPage!=cursor){++updateFrame->n[Updates::PagesTouched];updateFrame->lastPage=cursor;}
+            }
+            return copied;
         };
         if(next.upload.advanceAvailable(perform,pageBudget)==NorthlightWorldMeshPages::Result::Failed)
             return streamingFailure(E_FAIL,"mesh page upload");
@@ -124,6 +137,7 @@
             });
             if(FAILED(copied.hr))return streamingFailure(copied.hr,copied.stage);
             if(!copied.bytes)break;
+            if(updateFrame)updateFrame->n[Updates::MaterialBytes]+=copied.bytes;
             budget-=copied.bytes;streamBudget.consume(copied.bytes);
             if(next.materialUpload.rowsWritten()==m.height){
                 const auto finished=next.materialUpload.finish(d);
@@ -186,6 +200,11 @@
         uploaded=next.bvh;uploadedMeshPlan=next.plan;uploadedMap=std::move(committedMap);
         publishResidentPages(uploadedMap);
         ++meshGeneration;rebuildTerrainLists();
+        committedBuildId=next.buildId;
+        if(updateFrame){
+            ++updateFrame->n[Updates::Commits];
+            updateProfile->event({"MESH","commit",0,0,next.buildId,meshGeneration,0,0,0,GetTickCount()-next.started},updateFrame);
+        }
         // Resident staging is freed after publication for both pools.
         // File-backed pressure generations retain their small Reset source.
         const uint64_t payloadBytes=payload.pages->temporary?0:plan.payload.discard();const uint64_t releasedBytes=payloadBytes>retainedPixels?payloadBytes-retainedPixels:0;
@@ -209,6 +228,8 @@
             if(const auto outcome=beginMeshStaging())return *outcome;
         }
         if(pendingMesh){
+            Updates::Timer timer(updateFrame?&updateFrame->n[Updates::MeshNs]:nullptr);
+            if(updateFrame){updateFrame->n[Updates::Stage]=1;updateFrame->build=pendingMesh->buildId;}
             frameStaging=true;
             auto& next=*pendingMesh;
             ++next.frames;
@@ -242,6 +263,7 @@
         // may render immediately; GridInfo.w prevents reading the old atlas.
         if(active->serial==0)uploadedSerial=0;
         if(giWorkEnabled()&&(geometryGroups&2u)&&active->serial&&(uploadedSerial!=active->serial||uploadedProbeMap!=active->map)){
+            Updates::Timer timer(updateFrame?&updateFrame->n[Updates::AtlasNs]:nullptr);
             const bool first=!uploadedSerial||uploadedProbeMap!=active->map;
             uploadedSerial=0; // A partially written atlas cannot certify any snapshot.
             auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Probes);frameProbeUpload=true; /* 0.3.176 (D3) */
@@ -249,8 +271,15 @@
             traceUpload("probe-enter");
             const float activationNow=visualAnimationSeconds(GetTickCount());
             NorthlightWorldProbeAtlas::UploadWork work;
-            if(!probeAtlas.upload(active->map,active->atlas,active->coarseAtlas.get(),activationNow,work,
-                [&](HRESULT hr,const char* name){return check(hr,name);}))return false;
+            const bool complete=probeAtlas.upload(active->map,active->atlas,active->coarseAtlas.get(),activationNow,work,
+                [&](HRESULT hr,const char* name){return check(hr,name);},updateFrame!=nullptr);
+            if(updateFrame){
+                updateFrame->n[Updates::Uploads]+=complete;
+                updateFrame->n[Updates::AtlasBytes]+=work.uploadBytes;
+                updateProfile->event({"GI",complete?"upload":"upload-failed",active->requestId,active->serial,active->buildId,
+                    active->lightingGeneration,work.uploadBytes,active->requestActorSerial,0,GetTickCount()-active->requestedAt,unsigned(active->partial)},updateFrame);
+            }
+            if(!complete)return false;
             ++probeBlendPublishes;probeBlendSlots+=work.blendedSlots;
             uploadedProbeMap=active->map;uploadedSerial=active->serial;
             if(NorthlightFrameParityClock::enabled()&&NorthlightDiagnostics::enabled())

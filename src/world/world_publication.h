@@ -27,7 +27,7 @@ protected:
         std::shared_ptr<const NorthlightLightAttachments::Records> lightAttachments;
         V origin, center;
         std::string map, message;
-        uint64_t serial=0;
+        uint64_t serial=0,buildId=0;
         std::shared_ptr<const NorthlightRegionalFog::Field> fogField;
         unsigned validProbes=0;
         uint64_t requestId=0,requestActorSerial=0;

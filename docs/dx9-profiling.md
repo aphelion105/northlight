@@ -1,0 +1,51 @@
+# Profiling the DX9 proxy
+
+## Capture a player log
+
+Enable `Diagnostics=1` and `RenderProfile=1` under `[Quality]` in the active profile. Keep `DiagReplayProbe=0` for the shader and update measurements below. Launch the matching x86 or x64 proxy with its paired `northlight-assets.bin`. These PowerShell variables apply to child processes started from that shell.
+
+```powershell
+$env:NORTHLIGHT_PROFILE_UPDATES = '1'
+$env:NORTHLIGHT_PROFILE_SHADER_TOP = '16'
+```
+
+Record a repeatable scene and close the client normally to flush pending windows. Copy `northlight-renderer.log` before the next launch rotates it. Analyze a focused player session after the first 600 Presents with the following command. Add `--background` to select background windows.
+
+```powershell
+python scripts/analyze_scene_profile.py path/to/northlight-renderer.log --minimum-frame 600 > player-profile.json
+```
+
+The analyzer checks the 120 raw QPC deltas, window summaries, focus, effects state and device identity. It lists rejected windows and preserves absent observations as JSON null. A Present interval is keyed by its ending renderer frame. The retained slow-frame phase timer spans two completed Presents. Worker events have an independent timestamp. An `observed_interval` reports coincidence on the CPU clock. GPU completion and worker causality require their own evidence. A valid interval stream with a single logged device is required.
+
+## Reproduce a fixture capture
+
+The Northrend harness uses a prepared loopback stage. Supply a fresh output directory under the stage. Its accepted receipt records the binary, assets, configuration, scene and backend. Both profile switches below require the active diagnostics profile. A directory input to the analyzer selects the receipt's accepted windows and checks the renderer log digest.
+
+```powershell
+python scripts/run_northrend_baseline.py run --stage $stage --output "$stage/crowd-census" --target world --scene crowd --crowd-size 128 --windows 4 --background --live-dll $dll --live-assets $assets
+python scripts/analyze_scene_profile.py "$stage/crowd-census" > crowd-census.json
+```
+
+Choose a VS/PS pair from `SCENE_SHADER` on warm renderer frames, retaining both leading zeroes and the complete 16 hexadecimal digits per hash. For instance, the measured Dalaran skinned/native pair uses the setting below. Run the same command with a fresh output path. The sampled frame period is 127. The ordinary targeted mode reserves up to 256 timestamp spans for the pair. For a higher-volume pair, `NORTHLIGHT_PROFILE_GAME_SCENE=1` enables the existing full scene probe with up to 8,192 spans. Inspect the reported query CPU cost and measured/attempted coverage in each run.
+
+```powershell
+$env:NORTHLIGHT_PROFILE_SHADER_PAIR = 'ff32338728131932:ac008ac06cd451a9'
+```
+
+The gameplay benchmark also accepts `--render-profile --profile-updates --shader-top 16`, an optional `--shader-pair VS:PS` and `--profile-game-scene` for the DXVK proxy cases. It records the selected options. For quiet foreground comparisons, use a fresh launch with `--present-intervals --desktop foreground`, the same runtime profile, and continuous foreground ownership throughout the add-on measurement. Keep the resolution, HDR mode, backend version, scene roster, camera and effects identical within a comparison.
+
+## Read the evidence
+
+| Question | Measurement |
+| --- | --- |
+| Which logical draws dominate? | Group `SCENE_SHADER` by original VS, PS, class and route. The top list is bounded to 1–64 output keys and 256 tracked keys per sampled frame. `eligible`, `submitted`, `otherCalls` and `overflowCalls` describe the denominator. The scope is the world material/native draw hook. |
+| How much GPU time did one pair use? | Sum the pair's route/class bins for one frame. `SCENE_SHADER_GPU_COVERAGE` records attempted, measured, status and completeness. `material_instrumentation` gives query CPU ms and new query count. Ordinary targeted mode measures the selected native draw scopes. Deferred replay, scene residual and separately timed GPU stages have different scopes. |
+| Did new world geometry reach the device? | Follow `MESH_UPDATE` from worker start/ready to begin, stage and commit by build ID and epoch. Retain the committed generation. Stage rows report pages touched/completed/reused, page and material bytes, and device-thread elapsed CPU ns. |
+| How long until new GI was consumed? | `gi_first_uses` joins each first-use in a selected window to request, partial/complete worker publication, activation and upload by epoch/request/serial. A request can produce several serials. First-use means the first successful eligible celestial lighting submission, measured on the device thread. |
+| What changed during a long frame? | `slow_frames` joins the longest Present intervals and retained slow records to their frame plus two predecessors. `WORLD_UPDATE` reports point-face refresh reasons, changes to fog keys, atlas bytes, update CPU ns, dropped records and skipped world calls. Counters can overlap. A 120-frame update window intersecting a Present selection can include frames outside it. |
+
+For a cold entry and two warm mesh publications, run the private solo fixture with `--target world --scene solo --mesh-travel --windows 0` and the candidate DLL/assets. The camera moves 96 yards from the settled spawn and returns. Each leg requires a fixture acknowledgement, a camera near the expected stop and a new worker-start/commit pair since the move. The receipt contains both stops. A `--camera-turn` smoke checks a heading change. The `--scene interior` fixture checks multiple point-shadow publications.
+
+Use `python scripts/analyze_scene_profile.py "$stage/mesh-travel" --mesh-updates` to report whole-log builds, stage totals, per-frame costs, drops and both stop receipts. This mode also accepts raw player logs and preserves builds that ended before publication.
+
+Remove the profiling environment variables when returning to ordinary play. Use separate processes for foreground performance comparisons and diagnostic captures.

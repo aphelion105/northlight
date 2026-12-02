@@ -36,6 +36,7 @@ struct Fixture {
 SNAPSHOT
  struct Request {std::string map="Azeroth";V camera,geometryCenter;uint64_t id=1;DWORD queuedAt=1;int actorJob=1;bool enabled=true;};
  Request request,original,consumed;
+ void workerGiEvent(const char*,const Request&,uint64_t){}
  std::mutex mutex;bool stopping=false,pending=false;
  unsigned superseded=0,retargeted=0,enteredGI=0;
  unsigned concurrentSolves=0;DWORD stallMs=0;uint64_t sceneBuild=0; /* 0.3.153 swap diagnostics, reset at publication */
@@ -68,17 +69,18 @@ int main(){
  assert(!within({}, {std::numeric_limits<float>::quiet_NaN(),0,0},96));
  // The build was requested at zero. Camera moved before it completed.
  for(float distance:{0.f,32.f,64.f,64.01f,96.f}){
-  Fixture f;f.request.id=9;f.request.queuedAt=200;f.request.camera={distance,0,0};f.request.actorJob=19;f.pending=true;
+  Fixture f;f.sceneBuild=7;f.request.id=9;f.request.queuedAt=200;f.request.camera={distance,0,0};f.request.actorJob=19;f.pending=true;
   auto old=std::make_shared<Fixture::Snapshot>();old->map="Azeroth";old->serial=17;old->atlas.resize(2);old->bvh=std::make_shared<NorthlightGI::BVH>();
   f.request.geometryCenter=f.request.camera;f.concurrentSolves=5;f.stallMs=40;f.published=old;f.run();
   assert(f.published!=old&&f.published->bvh==f.bvh&&f.published->meshPlan==f.scenePlan);
+  assert(f.published->buildId==7);
   assert(!f.concurrentSolves&&!f.stallMs);
   assert(f.published->center.x==0&&f.published->map=="Azeroth"&&f.published->serial==17&&f.published->atlas.size()==2);
   assert(old->bvh!=f.bvh&&old->center.x==0&&old->serial==17); // immutable fallback
   assert(f.published->fogField==f.sceneFog&&f.published->prepared==f.scenePrepared); // paired with meshPlan
   assert(f.published->lightAttachments==f.sceneLightAttachments&&f.published->localLightIndex==f.sceneLightIndex&&!old->localLightIndex);
   if(distance<=64){assert(f.enteredGI==1&&f.retargeted==1&&!f.pending&&f.consumed.actorJob==19&&f.consumed.id==9);
-   assert(f.result->center.x==0&&f.result->requestedAt==200&&f.result->requestId==9);}
+   assert(f.result->center.x==0&&f.result->requestedAt==200&&f.result->requestId==9&&f.result->buildId==7);}
   else assert(!f.enteredGI&&f.pending&&f.retargeted==0); // geometry useful, GI needs a newer build
  }
  for(unsigned kind=0;kind<4;++kind){

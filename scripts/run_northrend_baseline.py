@@ -879,6 +879,22 @@ def press_key(hwnd, key):
     user.PostMessageW(hwnd, 0x0101, key, 0xc0000001 | scan_code)
 
 
+def observed_mesh_commit(lines, after_ns):
+    started = set()
+    for line in lines:
+        if not line.startswith(('MESH_UPDATE event=worker-start ', 'MESH_UPDATE event=commit ')):
+            continue
+        row = dict(re.findall(r'(\w+)=([^\s]+)', line))
+        if int(row['monotonicNs']) < after_ns:
+            continue
+        key = (row['device'], row['epoch'], row['buildId'])
+        if row['event'] == 'worker-start':
+            started.add(key)
+        elif key in started:
+            return {k: int(row[k]) for k in ('device', 'epoch', 'buildId', 'generation', 'rendererFrame', 'monotonicNs')}
+    return None
+
+
 def observed_camera_turn(before, after):
     return bool(before and after and after['tick'] > before['tick'] and
                 math.dist(before['eye'], after['eye']) <= 16 and
@@ -1044,6 +1060,10 @@ def run_client(args):
     if camera_turn and (args.windows or args.target != 'world' or args.manual or qa_realm):
         raise ValueError('--camera-turn requires an automated World run with --windows 0')
     return_to_menu = getattr(args, 'return_to_menu', False)
+    mesh_travel = getattr(args, 'mesh_travel', False)
+    if mesh_travel and (scene != 'solo' or args.windows or args.target != 'world' or args.manual or
+                        qa_realm or wrapper or camera_turn or return_to_menu):
+        raise ValueError('--mesh-travel requires a private solo World run with --windows 0')
     if ratchet and (args.windows or args.target != 'world' or args.manual or wrapper or camera_turn or return_to_menu):
         raise ValueError('Ratchet requires an automated, untraced World run with --windows 0')
     if return_to_menu and (args.windows or args.target != 'world' or args.manual or
@@ -1154,6 +1174,8 @@ def run_client(args):
     original = run / 'staged-d3d9.dll'
     original_assets = run / 'staged-northlight-assets.bin'
     env = child_environment(run)
+    if mesh_travel:
+        env['NORTHLIGHT_PROFILE_UPDATES'] = '1'
     qa_arm = run / 'qa-save'
     if qa:
         env['NORTHLIGHT_QA_SCENE_ARM'] = str(qa_arm)
@@ -1212,6 +1234,9 @@ def run_client(args):
                        '--auth-port', '0', '--scene', scene]
         if return_to_menu:
             server_args.extend(('--return-to-menu', str(logout_signal)))
+        if mesh_travel:
+            travel_signal = (run / 'mesh-travel').resolve()
+            server_args.extend(('--mesh-travel', str(travel_signal), '--flying'))
         if camera_turn:
             server_args.extend(('--camera-turn', str(turn_signal)))
         if scene == 'crowd':
@@ -1359,6 +1384,8 @@ def run_client(args):
         world_ready = False
         stress_skip_intervals = 0
         logout_line = None
+        travel_stops = []
+        travel_sent_ns = None
         before_turn = None
         turn_sent = False
         qa_turn_at = None
@@ -1426,6 +1453,20 @@ def run_client(args):
             if native_m2_samples:
                 report['native_m2'] = observe_native_m2(lines, native_m2_samples, require_grouped_m2, require_world_batches)
                 world_ready = world_ready and report['native_m2']['ready']
+            if mesh_travel:
+                sequence = 2 + len(travel_stops)
+                if travel_sent_ns is None and ((world_ready and observed_mesh_commit(lines, 0)) or travel_stops):
+                    travel_sent_ns = time.perf_counter_ns()
+                    travel_signal.touch(exist_ok=False)
+                destination = fixture.mesh_travel_stop(spawn, sequence)
+                commit = observed_mesh_commit(lines, travel_sent_ns) if travel_sent_ns is not None else None
+                if (commit and f'CAMERA_ROUTE_ACK sequence={sequence}' in events and sample and
+                        math.dist(sample['eye'], destination[:3]) <= 32):
+                    travel_stops.append(dict(sequence=sequence, sent_ns=travel_sent_ns, destination=destination,
+                                             camera=sample, commit=commit))
+                    travel_sent_ns = None
+                    report['mesh_travel'] = travel_stops
+                world_ready = len(travel_stops) == 2
             if camera_turn and world_ready:
                 if qa and qa_turn_at is None:
                     qa_turn_at = time.monotonic() + 15
@@ -1509,6 +1550,8 @@ def run_client(args):
                 raise ValueError('Interior did not publish multiple point shadow maps across refresh intervals')
             if scene == 'terrain' and not report.get('terrain_capture', {}).get('ready'):
                 raise ValueError('Terrain did not submit a sample of material capture without D3D errors')
+            if mesh_travel:
+                raise ValueError(f'Mesh travel verified {len(travel_stops)} of two post-move publications')
             if camera_turn and 'camera_turn' not in report:
                 raise ValueError('The live renderer did not observe the requested camera turn')
             if ratchet:
@@ -3309,6 +3352,7 @@ def main():
                      help='Copy a DXVK shader cache and its .lut into the private run and verify DXVK reused it')
     run.add_argument('--return-to-menu', action='store_true',
                      help='After World readiness, require a completed logout and a fresh character menu')
+    run.add_argument('--mesh-travel', action='store_true', help='Verify mesh publications 96 yards from spawn and on return')
     run.add_argument('--camera-turn', action='store_true', help='Require a confirmed heading change after cold World entry')
     run.add_argument('--native-m2-audit-samples', type=int, default=0, choices=range(11), metavar='COUNT',
                      help='Require this many warm M2 section and normal-palette comparisons with --windows 0')

@@ -233,6 +233,7 @@
 // Included after SavedState. Worker never accesses D3D or game memory.
 #include "world_publication.h"
 #include "world_mesh_stage.h"
+#include "world_update_profile.h"
 class WorldRenderer : private NorthlightWorldPublication::State {
     NorthlightWorldComposite composite;
     friend struct WorldScreenEffectsTest;
@@ -271,7 +272,36 @@ class WorldRenderer : private NorthlightWorldPublication::State {
     DWORD actorRequestTick=0;
     std::atomic<unsigned> geometryBuildEstimateMs{1000}; /* 0.3.169: builder's smoothed build time, read by the render thread's lead */
     bool settingsRequestDirty=false,pipelineActive=true;
+    using Updates=NorthlightWorldUpdateProfile;
+    const std::unique_ptr<Updates> updateProfile=Updates::requested()?std::make_unique<Updates>():nullptr;
+    Updates::Frame* updateFrame=nullptr;
+    uint64_t committedBuildId=0;
+    void queueRequestLocked(Request& next,DWORD now,bool newBase){
+        const auto replaced=pending?request.id:0;
+        State::queueRequestLocked(next,now,newBase);
+        if(updateFrame){
+            ++updateFrame->n[Updates::Requests];
+            updateFrame->n[Updates::ActorRequests]+=next.reason==64;
+            if(replaced)updateProfile->event({"GI","coalesced",replaced,0,0,0,0,next.id},updateFrame);
+            updateProfile->event({"GI","request",next.id,0,0,0,0,next.baseId,next.reason},updateFrame);
+        }
+    }
+    void publishProbesLocked(std::shared_ptr<Snapshot> next,uint64_t& serial){
+        State::publishProbesLocked(std::move(next),serial);
+        if(updateProfile)updateProfile->event({"GI",published->partial?"partial":"complete",published->requestId,serial,
+            published->buildId,published->lightingGeneration,0,published->requestActorSerial,0,GetTickCount()-published->requestedAt,unsigned(published->partial)});
+    }
+    void workerGiEvent(const char* event,const Request& r,uint64_t related){
+        if(updateProfile)updateProfile->event({"GI",event,r.id,0,0,0,0,related,r.reason,GetTickCount()-r.queuedAt});
+    }
+    void workerMeshEvent(const char* event,uint64_t id,uint64_t related,unsigned reason,DWORD elapsed){
+        if(updateProfile)updateProfile->event({"MESH",event,id,0,id,0,0,related,reason,elapsed});
+    }
 public:
+    void beginUpdateProfileFrame(unsigned rendererFrame,uint64_t device){
+        if(updateProfile)updateFrame=updateProfile->begin(rendererFrame,device,NorthlightQuality::renderProfile(quality));
+    }
+    void reportUpdateProfile(unsigned rendererFrame){if(updateProfile)updateProfile->report(rendererFrame);}
     void applyLiveSettings(const NorthlightSettings::Config& next){
         // Frame cleanup has joined D3D-free jobs. Worker solver keys stay immutable;
         // GI enable and bounce count travel in each Request.
@@ -1273,7 +1303,7 @@ private:
     bool buildingScreenResources=false,screenResourceOom=false,screenResourceRetry=false,screenResourceReported=false;DWORD screenResourceRetryAt=0,screenResourceReportAt=0;
     bool check(HRESULT h,const char* s){if(SUCCEEDED(h))return true;if(buildingScreenResources&&(h==E_OUTOFMEMORY||h==D3DERR_OUTOFVIDEOMEMORY)){screenResourceOom=true;return false;}if(!failed)logf("WORLD DISABLED: %s HRESULT=%08lx",s,(unsigned long)h);failed=true;return false;}
     void clearMaterials(){for(auto& m:materials)drop(m);materials.clear();uploadedTextureBytes=0;uploadedMaterialPixels.reset();materialReuseBytes=0;}
-    void clearMesh(bool keepMaterials=false){staticCasters.settle();dropStaticDirtyJobs();vertices=nullptr;indices=nullptr;if(!keepMaterials)clearMaterials();directionalCacheMesh.invalidate();batches.clear();pointSubBatches.clear();pointSubRanges.clear();pointTree.reset();pointMeshBounds.release();pointStaticList.clear();terrainBatchList.clear();shadowTerrainList.clear();terrainBatchListGeneration=UINT64_MAX;uploadedAlphaCutoffs.clear();uploadedLocalShadowRecords.reset();uploaded.reset();uploadedMeshPlan.reset();}
+    void clearMesh(bool keepMaterials=false){committedBuildId=0;staticCasters.settle();dropStaticDirtyJobs();vertices=nullptr;indices=nullptr;if(!keepMaterials)clearMaterials();directionalCacheMesh.invalidate();batches.clear();pointSubBatches.clear();pointSubRanges.clear();pointTree.reset();pointMeshBounds.release();pointStaticList.clear();terrainBatchList.clear();shadowTerrainList.clear();terrainBatchListGeneration=UINT64_MAX;uploadedAlphaCutoffs.clear();uploadedLocalShadowRecords.reset();uploaded.reset();uploadedMeshPlan.reset();}
     void prepareActorShaders(const D3DCAPS9& caps){
         if(!actorMaps.createShaders(d,caps,quality.actorShadows&&quality.actorShadowDetail,regionalFogGpu.actorVariants()))
             logf("WORLD actor shadow map disabled: shader creation failed");
@@ -1324,6 +1354,7 @@ private:
     // while effects are off (F10): recovery then happens on the first frame after re-enabling.
     void releaseOrphanedPending(const char* site){
         if(!pendingOrphaned(pendingMesh.get(),active.get()))return;
+        if(updateFrame)updateProfile->event({"MESH","superseded",0,0,pendingMesh->buildId,meshGeneration},updateFrame);
         logf("WORLD pending mesh released orphan=%s site=%s map=\"%s\"",!active?"inactive":pendingMesh->map!=active->map?"map":"replaced",site,pendingMesh->map.c_str());
         if(active&&pendingMesh->plan&&pendingMesh->plan!=active->meshPlan)pendingMesh->plan->payload.discard(); /* 0.3.214 (task 42): a superseded plan is never uploaded */
         meshStore.cancel(); /* 0.3.216: claimed buffers return to idle; the written ones already have an invalid key */
@@ -1360,6 +1391,7 @@ private:
         enqueuePayloadRebuild();
     }
     bool streamingFailure(HRESULT hr,const char* stage,const char* detail=""){
+        if(updateFrame)updateProfile->event({"MESH","failed",0,0,pendingMesh?pendingMesh->buildId:active?active->buildId:0,meshGeneration,0,0,unsigned(hr)},updateFrame);
         const auto* plan=pendingMesh?pendingMesh->plan.get():(active?active->meshPlan.get():nullptr);
         if(streamingReports++<12)logf("WORLD streaming retry: stage=%s hr=%08lx detail=%s vertexBytes=%llu indexBytes=%llu vertices=%u triangles=%u sourceMatch=%d oldMesh=%d retryMs=1000",stage,(unsigned long)hr,detail,
             (unsigned long long)(plan?plan->vertexBytes:0),(unsigned long long)(plan?plan->indexBytes:0),plan?plan->vertexCount:0,plan?plan->triangleCount:0,
@@ -1608,7 +1640,7 @@ public:
         staticCasters.setAdmission([this](size_t bytes){return admitStaticAllocation(bytes);});
         worker=std::thread([this]{work();});}
     ~WorldRenderer(){prepareWorker.join(); /* 0.3.179: first: an abandoned worker may still be inside a record */
-        stopWorker();std::atomic_store(&gpuScene->workerPreparation,std::shared_ptr<void>{});releaseGPU();for(auto& p:captureShaders)drop(p.second.replacement);}
+        stopWorker();if(updateProfile)updateProfile->reset("shutdown");std::atomic_store(&gpuScene->workerPreparation,std::shared_ptr<void>{});releaseGPU();for(auto& p:captureShaders)drop(p.second.replacement);}
     void actorSettingsChanged(){
         // Actor controls change dynamic caster coverage, not the shared scene,
         // static maps, GI, terrain/replay buffers or world/fog shader programs.
@@ -1776,7 +1808,9 @@ public:
     // were discarded, or a second Reset interrupts their reconstruction.
     // Reuse storage, invalidate history/serial and rewrite current probe data.
     // The new mesh plan still uses the normal 256 MiB admission reserve.
-    void reset(bool preserveCaptureSources=false){keepPressureProbes=true;auroraSource.reset();auroraSourceMap.clear();drop(resetReplayQuery);resetReplayFence.drop();releaseDefaultMesh();weatherShelter.reset();weatherShelterUnavailable=false;lightAttachments.reset();smallShadowBones.clear();equipmentLights.reset();equipmentMap.clear();particleLights.reset();particleMap.clear();shadowsComposited=false;resetShadowPivot();endFrame();replaySnapshots.clearIndexCache(nullptr,nullptr,preserveCaptureSources);actorJobComplete.reset();actorJobSerial_=0;actorSceneMap_.clear();lastActorCapture=0;terrainBoundsCache.clearPersistent();previousCacheHits=0;freeReplays.clear();pooledSnapshotBytes=0;valid=false;failed=false;releaseGPU(true); /* task 42: the committed MANAGED mesh survives any Reset, failed or not */}
+    void reset(bool preserveCaptureSources=false){
+        if(updateProfile){updateProfile->reset("device-reset");updateFrame=nullptr;}
+        keepPressureProbes=true;auroraSource.reset();auroraSourceMap.clear();drop(resetReplayQuery);resetReplayFence.drop();releaseDefaultMesh();weatherShelter.reset();weatherShelterUnavailable=false;lightAttachments.reset();smallShadowBones.clear();equipmentLights.reset();equipmentMap.clear();particleLights.reset();particleMap.clear();shadowsComposited=false;resetShadowPivot();endFrame();replaySnapshots.clearIndexCache(nullptr,nullptr,preserveCaptureSources);actorJobComplete.reset();actorJobSerial_=0;actorSceneMap_.clear();lastActorCapture=0;terrainBoundsCache.clearPersistent();previousCacheHits=0;freeReplays.clear();pooledSnapshotBytes=0;valid=false;failed=false;releaseGPU(true); /* task 42: the committed MANAGED mesh survives any Reset, failed or not */}
     // 0.3.176 (U0/S0): the sample-frame lines of the selection and upload spans (and the RIGID event
     // lines) are formatted where they are today and written here, from endFrame, so no log write (a
     // vfprintf and fflush under the log lock) is inside a bucketed span. The text is the same.
@@ -1805,6 +1839,12 @@ public:
         logf("REPLAY COPIES refused budget=%llu tooLarge=%llu backoff=%llu unsafe=%llu locked=%llu pressure=%llu allocation=%llu largestBufferKiB=%.0f largeCapMiB=%.0f maxLargeMiB=%.0f",(unsigned long long)r.budget,(unsigned long long)r.tooLarge,(unsigned long long)r.backoff,(unsigned long long)r.unsafe,(unsigned long long)r.locked,(unsigned long long)r.pressure,(unsigned long long)r.allocation,double(r.largestBuffer)/kib,double(NorthlightReplayCopies::kLargeCapBytes)/1048576,double(NorthlightReplayCopies::kLargeCopyBytes)/1048576);
     }
     void endFrame(bool retainPool=true,unsigned rendererFrame=0){
+        if(updateFrame){
+            if(!updateFrame->n[Updates::Stage])updateFrame->build=committedBuildId;
+            updateFrame->generation=meshGeneration;
+            updateFrame->request=active?active->requestId:0;updateFrame->serial=uploadedSerial;
+            updateProfile->finish();updateFrame=nullptr;
+        }
         gpuDiagnosticFrame=false;
         equipmentBankAudit={};equipmentDrawAudit={};
         if(equipmentLightsOn()){equipmentLights.nextFrame();equipmentCapture.nextFrame();particleLights.nextFrame();NorthlightParticleUploads::cache().nextFrame();}
@@ -2776,6 +2816,7 @@ public:
     bool recognizesWmo(IDirect3DVertexShader9* shader)const{return wmoShaders.count(shader)!=0;}
     bool isWorldShader(IDirect3DVertexShader9* shader)const{return terrainShaders.count(shader)||captureShaders.count(shader)||wmoShaders.count(shader);}
     bool isSkinnedShader(IDirect3DVertexShader9* shader)const{auto it=actorPrograms.find(shader);return it!=actorPrograms.end()&&it->second->skinned;}
+    bool isRigidShader(IDirect3DVertexShader9* shader)const{auto it=actorPrograms.find(shader);return it!=actorPrograms.end()&&!it->second->skinned;}
     // A main-world actor can be the only visible geometry while looking up.
     // Read this frame's camera/light; never carry the last terrain view forward.
     bool menuContext(IDirect3DVertexShader9* shader){
@@ -3126,6 +3167,11 @@ public:
             }
             if(admitScene&&published&&published!=active&&NorthlightWorldStreaming::adopts(published->map,published->center,bool(published->bvh),active&&active->bvh,r.map,r.camera)){
                 bool newGI=published->serial&&(!active||active->serial!=published->serial);retiredSnapshot=std::move(active);active=published;
+                if(newGI&&updateFrame){
+                    ++updateFrame->n[Updates::Activations];
+                    updateProfile->event({"GI","activated",active->requestId,active->serial,active->buildId,active->lightingGeneration,
+                        0,active->requestActorSerial,0,GetTickCount()-active->requestedAt,unsigned(active->partial)},updateFrame);
+                }
                 if(newGI&&NorthlightDiagnostics::enabled())logf("GI activated tick=%lu id=%llu ageMs=%lu queueMs=%lu geometryMs=%lu actorMs=%lu solveMs=%lu reused=%u solved=%u cancelled=%u origin=(%.1f %.1f %.1f) dynamicReused=%u dynamicSolved=%u staticOnly=%u partial=%u processed=%u generation=%llu retargeted=%u actorTextureDecode=worker actorTextures=%u actorTextureBytes=%zu pathRecorded=%llu pathReplayedRays=%llu pathRetracedRays=%llu pathRecordKB=%zu actorWorkMs=%.3f solveWorkMs=%.3f actorDecodeMs=%.3f actorPoseMs=%.3f actorHashMs=%.3f actorBvhMs=%.3f",(unsigned long)GetTickCount(),(unsigned long long)active->requestId,(unsigned long)(GetTickCount()-active->requestedAt),(unsigned long)active->queueMs,(unsigned long)active->geometryMs,(unsigned long)active->actorMs,(unsigned long)active->solveMs,active->reusedProbes,active->solvedProbes,active->superseded,active->origin.x,active->origin.y,active->origin.z,active->dynamicReused,active->dynamicSolved,unsigned(active->staticOnly),unsigned(active->partial),active->processedProbes,(unsigned long long)active->lightingGeneration,active->retargeted,active->actorTexturesDecoded,active->actorTextureEncodedBytes,(unsigned long long)active->movingStats.recorded,(unsigned long long)active->movingStats.replayed,(unsigned long long)active->movingStats.retraced,active->pathRecordBytes/1024,active->actorWorkMs,active->solveWorkMs,active->actorDecodeMs,active->actorPoseMs,active->actorHashMs,active->actorBvhMs);
             }
             r.reason=(settingsRequestDirty?256u:0u)|(lastRequest.map!=r.map?1u:0u)|(menu&&lastRequest.actorSerial!=r.actorSerial?64u:0u)|(different(quantize(lastRequest.probeCenter,float(quality.giProbeMoveStep)),quantize(r.probeCenter,float(quality.giProbeMoveStep)),.1f)?2u:0u)|
@@ -4053,6 +4099,7 @@ public:
     // copy, and its AOContactBloom target (bloom rgb, AO alpha) is applied by TemporalLight's
     // removal smoothing and WorldComposite. Null: the proxy composited already (neutral s10).
     bool render(IDirect3DSurface9* targetSurface,IDirect3DTexture9* depth,UINT w,UINT h,D3DFORMAT fmt,float nearZ,float farZ,float minZ,float maxZ,int debug,NorthlightGpuProfile* profile,IDirect3DTexture9* waterMask,IDirect3DTexture9* foldScene=nullptr,IDirect3DTexture9* foldAO=nullptr,unsigned rendererFrame=0,IDirect3DTexture9* hdrBase=nullptr,bool hdrBaseEncoded=false,bool hdrCombineAllowed=true,bool hdrSkyBase=false,bool foldAOAlphaNeutral=false,const SavedState* enclosingState=nullptr,const std::string* lightHistoryAudit=nullptr){
+        if(updateFrame)++updateFrame->n[Updates::WorldCalls];
         if(debug==NorthlightEffectSwitches::NormalsView||debug==NorthlightEffectSwitches::SsaoView){
             lastRenderDebug=debug;shadowsComposited=false;fogGeometryReady=false;gpuDiagnosticFrame=false;
             history.invalidate();fogScreen.invalidateHistory();
@@ -4462,6 +4509,12 @@ public:
         };
         if(moonClouds.layer[0]>0)bindMoonCloudAtlas(0);
         if(!renderCelestialLighting(celestialInputs,visibility,profile,lightingCapture?&*lightingCapture:nullptr,setSource,lightHistoryAudit))return false;
+        if(updateFrame&&celestialInputs.probes&&celestialInputs.probeGridActive>.5f&&active&&uploadedSerial&&updateProfile->usedSerial!=uploadedSerial){
+            updateProfile->usedSerial=uploadedSerial;
+            ++updateFrame->n[Updates::FirstUses];
+            updateProfile->event({"GI","first-use",active->requestId,uploadedSerial,active->buildId,active->lightingGeneration,
+                0,active->requestActorSerial,0,GetTickCount()-active->requestedAt,unsigned(active->partial)},updateFrame);
+        }
         if(moonClouds.layer[0]>0){
             d->SetTexture(0,textures[0]);
             d->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);

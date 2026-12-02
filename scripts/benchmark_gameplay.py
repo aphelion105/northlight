@@ -243,6 +243,8 @@ def stage(args, scene, client, report):
             settings['Effects'] = args.effects
         if args.render_profile:
             settings.update(Diagnostics=1, DiagReplayProbe=0)
+        elif getattr(args, 'present_intervals', False):
+            settings.update(Diagnostics=0, DiagReplayProbe=0)
         for key in settings:
             profile = re.sub(rf'(?im)^[;#]?[ \t]*{key}[ \t]*=[^\r\n]*(?:\r?\n|$)', '', profile)
         profile, count = re.subn(r'(?im)^\[Quality\][ \t]*$',
@@ -457,6 +459,12 @@ def measure(args, scene, output, client, report):
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
+    for option, variable in (('profile_updates', 'NORTHLIGHT_PROFILE_UPDATES'),
+                             ('shader_top', 'NORTHLIGHT_PROFILE_SHADER_TOP'), ('shader_pair', 'NORTHLIGHT_PROFILE_SHADER_PAIR'),
+                             ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE')):
+        if value := getattr(args, option, None):
+            env[variable] = '1' if value is True else str(value)
+            report.setdefault('profile_options', {})[variable] = env[variable]
     private = args.desktop == 'private'
     if getattr(args, 'present_intervals', False) and args.case in ('x86-dxvk', 'x64-dxvk'):
         env['NORTHLIGHT_FRAME_INTERVALS'] = '1'
@@ -705,6 +713,10 @@ def main():
     parser.add_argument('--desktop', choices=('private', 'interactive', 'foreground'), default='private',
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, default=180, help='Maximum client time per scene in seconds')
+    parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
+    parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
+    parser.add_argument('--shader-top', type=int, choices=range(1, 65), metavar='1..64', help='Report the top original DX9 shader pairs')
+    parser.add_argument('--shader-pair', metavar='VS:PS', help='Time one pair of 16-digit hexadecimal DX9 hashes')
     parser.add_argument('--present-intervals', action='store_true',
                         help='Record D3D9 proxy Present intervals with diagnostics disabled')
     parser.add_argument('--render-profile', action='store_true',
@@ -713,6 +725,11 @@ def main():
     parser.add_argument('--effects', type=int, choices=(0, 1),
                         help='Override and verify Effects for a Northlight D3D9 case (0 bypasses scene effects)')
     args = parser.parse_args()
+    if args.shader_pair and not re.fullmatch(r'[0-9a-fA-F]{16}:[0-9a-fA-F]{16}', args.shader_pair):
+        parser.error('--shader-pair requires two 16-digit hexadecimal hashes separated by a colon')
+    if (args.profile_updates or args.profile_game_scene or args.shader_top or args.shader_pair) and (
+            not args.render_profile or args.case not in ('x86-dxvk', 'x64-dxvk')):
+        parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')
     if args.present_intervals and args.case not in ('x86-dxvk', 'x64-dxvk'):
         parser.error('--present-intervals requires a D3D9 proxy case')
     if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES and args.case not in ('native-vulkan', 'native-vulkan-hdr'):

@@ -16,6 +16,8 @@ its own account and never connects to a realm outside localhost.
 | `ratchet` | Waterfront road with 32 characters around the player. Half carry enchanted weapons. The add-on rotates left for five seconds, then right for five seconds, bringing different geometry, water, and characters into view. |
 | `valgarde` | Starts beside the Valgarde inn, facing the cliffs across Daggercap Bay in Howling Fjord. Two rings of 16 characters follow the terrain around the player. Half carry enchanted weapons. The camera follows the same five-second left and right sweeps as Ratchet. |
 
+The [DX9 profiling guide](../dx9-profiling.md) covers shader-pair timing, mesh publication and GI update latency.
+
 ## Run on Windows
 
 Use a 3.3.5a client of any locale with `Wow.exe`. The runner uses the locale

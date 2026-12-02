@@ -42,7 +42,7 @@ select=body(x,'    void selectShadowReplays(){')
 assert w.count('void endFrame(')==1
 end=body(w,'    void endFrame(')
 release=w[w.index('    void releaseGPU(bool keepMesh=false){'):];release=release[:release.index('\n    }\n')]
-reset=w[w.index('    void reset(bool preserveCaptureSources=false){'):];reset=reset[:reset.index('\n')]
+reset=body(w,'    void reset(bool preserveCaptureSources=false){')
 trim=body(g,'    MemoryTrim trimMemory(')
 register=body(w,'    void registerShader(IDirect3DVertexShader9* shader,uint64_t hash){')
 checks.update({

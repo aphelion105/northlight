@@ -29,7 +29,8 @@ work=work[:begin]+'''            // FIXTURE REGION BUILD
                 if(!generations.track(replacement))throw std::runtime_error("Geometry generation admission invariant");
                 {std::lock_guard<std::mutex> lock(mutex);building=true;++buildsStarted;}
                 std::this_thread::sleep_for(std::chrono::milliseconds(fixtureBuildMs.load()));
-                {std::lock_guard<std::mutex> lock(mutex);building=false;}
+                {std::unique_lock<std::mutex> lock(mutex);
+                 fixtureBuildGate.wait(lock,[&]{return !holdBuild||stopping||builderExit;});building=false;}
                 if(fixtureThrow.exchange(false))throw std::bad_alloc();
                 if(fixtureFail.exchange(false)){result->message="fixture build failure";publishError();continue;}
                 if(!currentGeometry()){++superseded;continue;}
@@ -126,6 +127,8 @@ PALETTE
 FOG_REGION
 ORPHANED
 WORKER_METHODS
+ void workerGiEvent(const char*,const Request&,uint64_t){}
+ void workerMeshEvent(const char*,uint64_t,uint64_t,unsigned,DWORD){}
  NorthlightGeometryMemory::StallWatch generationStall;
  NorthlightQuality::Settings quality;std::string root="fixture/";
  std::shared_ptr<NorthlightGI::SceneSourceCache> sharedSceneSources=std::make_shared<NorthlightGI::SceneSourceCache>();
@@ -135,6 +138,7 @@ WORKER_METHODS
  std::shared_ptr<const FogRegion> publishedFogRegion;
  // Fixture build controls and observations (guarded by mutex unless atomic).
  std::atomic<unsigned> fixtureBuildMs{60},fixtureDefers{0};std::atomic<bool> fixtureThrow{false},fixtureFail{false};
+ std::condition_variable fixtureBuildGate;bool holdBuild=false;
  // Issue #40: maps without world-cache tiles; cacheChecks counts the builder's per-entry probes.
  std::set<std::string> fixtureUncachedMaps;std::atomic<unsigned> cacheChecks{0};
  bool worldCacheHasTiles(const std::string& m){++cacheChecks;std::lock_guard<std::mutex> l(mutex);return !fixtureUncachedMaps.count(m);}
@@ -154,8 +158,10 @@ struct Harness {
   {std::lock_guard<std::mutex> lock(f.mutex);auto r=f.request;r.map=map;r.camera=r.probeCenter=camera;r.geometryCenter=V(camera.x+lead,camera.y,camera.z);r.light=fixtureLight();r.actorJob=job;
    r.reason=f.request.id?2u:1u;r.id=f.request.id+1;r.baseId=r.id;r.queuedAt=GetTickCount();f.request=r;f.pending=true;cameras[r.id]=camera;}
   f.wake.notify_one();}
+ void holdBuild(bool hold){{std::lock_guard<std::mutex> lock(f.mutex);f.holdBuild=hold;}f.fixtureBuildGate.notify_one();}
+ bool servedWhileBuilding(){return waitFor([&]{auto p=f.published;return f.building&&p&&p->serial&&p->requestId==f.request.id&&!p->partial;},30000);}
  // The WorldRenderer destructor sequence.
- double stop(){const auto t=std::chrono::steady_clock::now();{std::lock_guard<std::mutex> lock(f.mutex);f.stopping=true;}f.wake.notify_one();thread.join();
+ double stop(){const auto t=std::chrono::steady_clock::now();{std::lock_guard<std::mutex> lock(f.mutex);f.stopping=true;}f.wake.notify_one();f.fixtureBuildGate.notify_one();thread.join();
   return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();}
  template<class P> bool waitFor(P predicate,unsigned ms){for(unsigned t=0;t<ms;t+=5){{std::lock_guard<std::mutex> lock(f.mutex);if(predicate())return true;}std::this_thread::sleep_for(std::chrono::milliseconds(5));}return false;}
  // The worker must also be idle: a geometry publication at adoption copies the previous
@@ -197,8 +203,11 @@ int main(){
   auto observe=[&]{std::lock_guard<std::mutex> lock(h.f.mutex);auto p=h.f.published;if(!p||!p->serial||p->serial==lastSerial)return;lastSerial=p->serial;++observed;
    const V c=h.f.centers.at(p->bvh.get()),q=h.cameras.at(p->requestId),d=q-c;if(NorthlightGI::dot(d,d)>32.f*32.f)++servedDuringBuild;};
   for(unsigned leg=0;leg<8;++leg){
+   h.holdBuild(true);
    for(unsigned step=0;step<4;++step){camera.x+=9;h.issue(camera);for(unsigned t=0;t<5;++t){observe();std::this_thread::sleep_for(std::chrono::milliseconds(5));}}
-   for(unsigned t=0;t<40;++t){observe();std::this_thread::sleep_for(std::chrono::milliseconds(5));}
+   // Keep the replacement private until the old region serves the moving camera.
+   assert(h.servedWhileBuilding());observe();h.holdBuild(false);
+   assert(h.waitFor([&]{return h.f.buildsDone>=leg+2;},30000)&&h.settled());
   }
   {std::lock_guard<std::mutex> lock(h.f.mutex);auto p=h.f.published;assert(p&&p->bvh);}
   assert(h.settled());
@@ -214,8 +223,8 @@ int main(){
   Harness h(1,400,0);h.issue({3,5,4});assert(h.waitFor([&]{return h.f.building;},10000));
   const double ms=h.stop();assert(ms<2000);assert(!h.f.published||!h.f.published->bvh);std::printf("stop during first build: joined in %.1f ms\n",ms);}
  {// Stop while the worker serves the previous generation and the builder runs.
-  Harness h(2,400,0);h.issue({3,5,4});assert(h.settled());h.issue({43,5,4});
-  assert(h.waitFor([&]{return h.f.building&&h.f.published&&h.f.published->serial&&h.f.published->requestId==h.f.request.id&&!h.f.published->partial;},30000));
+  Harness h(2,400,0);h.issue({3,5,4});assert(h.settled());h.holdBuild(true);h.issue({43,5,4});
+  assert(h.servedWhileBuilding());
   const double ms=h.stop();assert(ms<2000);std::printf("stop during concurrent solve and build: joined in %.1f ms\n",ms);}
  {// Builder fault: reported through workerFaultCode; shutdown still joins.
   Harness h(1,50,0);h.f.fixtureThrow=true;h.issue({3,5,4});assert(h.waitFor([&]{return h.f.workerFaultCode.load()==1;},10000));

@@ -8,6 +8,49 @@
 #include "material_profile.h"
 static uint64_t nanos=0,clockReads=0;
 static uint64_t clockNow(){++clockReads;return nanos;}
+static void option(const char* key,const char* value){
+#ifdef _WIN32
+    _putenv_s(key,value);
+#else
+    if(*value)setenv(key,value,1);else unsetenv(key);
+#endif
+}
+static void shaderCensusTest(IDirect3DDevice9& d){
+    using C=NorthlightShaderDrawCensus;
+    using P=NorthlightMaterialProfile;
+    option("NORTHLIGHT_PROFILE_GAME_SCENE","");
+    option("NORTHLIGHT_PROFILE_SHADER_TOP","2");
+    option("NORTHLIGHT_PROFILE_SHADER_PAIR","0000000000000012:0000000000000034");
+    P profile(&d,clockNow);
+    profile.beginFrame(100,false);assert(!profile.shaderCensus());
+    const auto draw=[&](uint64_t vs,uint64_t ps,unsigned known,C::Class kind,C::Route route,bool success){
+        auto* census=profile.shaderCensus();assert(census);
+        census->observe(vs,ps,known,kind,3);
+        int span;
+        {
+            P::Scope native(&profile,P::NativeDraw,17,true);span=native.span;native.work(3);
+            // Fusion is confirmed only after the underlying submit returns.
+            census->draw.route=route;
+        }
+        profile.shaderSubmitted(span,success);
+    };
+    logs.clear();d.ready=false;profile.beginFrame(127,true);
+    for(unsigned i=0;i<258;++i)draw(0x12,0x34,3,C::Skinned,C::Fused,true);
+    draw(0x12,0,1,C::ModelUnknown,C::Deferred,true);
+    draw(9,15,3,C::Wmo,C::Immediate,false);
+    profile.sceneBoundary();assert(!profile.shaderCensus());profile.endFrame();profile.poll();
+    findLog("class=skinned route=fused vs=0000000000000012 ps=0000000000000034 vsKnown=1 psKnown=1 calls=258 primitives=774");
+    findLog("eligible=260 submitted=260 otherCalls=1 otherPrimitives=3 overflowCalls=0 keys=3 keyLimit=256 top=2 targetCalls=258");
+    d.ready=true;profile.poll();
+    findLog("SCENE_SHADER_GPU frame=127 class=skinned route=fused vs=0000000000000012 ps=0000000000000034 spans=256 ms=256.000000 primitives=768");
+    findLog("SCENE_SHADER_GPU_COVERAGE frame=127 attempted=258 measured=256 complete=0 status=resolved");
+    logs.clear();profile.beginFrame(254,true);
+    for(unsigned i=0;i<258;++i)draw(i,0,1,C::Rigid,C::Native,true);
+    profile.sceneBoundary();profile.endFrame();profile.poll();findLog("overflowCalls=2 keys=256");
+    logs.clear();profile.beginFrame(381,true);draw(0x12,0x34,3,C::Skinned,C::Fallback,true);profile.sceneBoundary();profile.endFrame();
+    d.disjoint=true;profile.poll();findLog("attempted=1 measured=0 complete=0 status=disjoint");d.disjoint=false;
+    profile.reset();assert(!d.live);
+}
 int main(){
     using P=NorthlightMaterialProfile;IDirect3DDevice9 d;
     {P p(&d,clockNow);p.beginFrame(1,false);{P::Scope off(&p,P::CaptureDraw,17,true);off.work(4,64);off.next(P::CaptureSetup);}{P::Scope off(&p,P::PoseLocal);}p.endFrame();assert(!d.creates&&!clockReads);
@@ -71,5 +114,6 @@ int main(){
      findLog("SCENE_SUBMISSION frame=127");logs.clear();deep.beginFrame(254,true);deep.endFrame();deep.poll();
      findLog("SCENE_GPU_COVERAGE frame=254 attempted=0 measured=0 complete=0");
      logs.clear();deep.beginFrame(255,false,false);deep.endFrame();assert(logs.empty());}
-    std::puts("MATERIAL_PROFILE_PASS disabled_zero_work exclusive_nested_cpu domains_modes nonblocking_gpu saturation coverage failure_reset");
+    shaderCensusTest(d);
+    std::puts("MATERIAL_PROFILE_PASS disabled_zero_work exclusive_nested_cpu domains_modes nonblocking_gpu saturation coverage failure_reset bounded_shader_routes");
 }

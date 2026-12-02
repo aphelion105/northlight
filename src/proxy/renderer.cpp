@@ -4010,6 +4010,7 @@ public:
         parent->AddRef();
         startupHooks.pending=false;
         diagnosticId=InterlockedIncrement(&deviceSerial);
+        if(world)world->beginUpdateProfileFrame(frame,diagnosticId);
         logf("DEVICE lifetime event=create id=%ld live=%ld tick=%lu",diagnosticId,InterlockedIncrement(&liveDevices),(unsigned long)GetTickCount());
         memmap("create");
     }
@@ -4174,7 +4175,7 @@ public:
 #ifdef NORTHLIGHT_WATER
         if(SUCCEEDED(hr))cooperativeWater.Restored();
 #endif
-        if(SUCCEEDED(hr)){frameParity.discardUnfinishedPair();if(nativeMoreLights)nativeMoreLights->deviceReset();hdr.logical=*pp;initNativeDepth();refreshWindowSize();hr=initHdrTargets();refreshPipeline();latchDrawGates();}resetMark(9);
+        if(SUCCEEDED(hr)){if(world)world->beginUpdateProfileFrame(frame,diagnosticId);frameParity.discardUnfinishedPair();if(nativeMoreLights)nativeMoreLights->deviceReset();hdr.logical=*pp;initNativeDepth();refreshWindowSize();hr=initHdrTargets();refreshPipeline();latchDrawGates();}resetMark(9);
         if(resetProfile){auto ms=[&](unsigned a,unsigned b){return 1000.*double(resetTicks[b].QuadPart-resetTicks[a].QuadPart)/double(cpuFrequency.QuadPart);};
             logf("RESET stages frame=%llu prepareMs=%.3f cachesMs=%.3f resourcesMs=%.3f worldMs=%.3f auxiliaryMs=%.3f overlayMs=%.3f hdrReleaseMs=%.3f backendMs=%.3f hdrTargetsMs=%.3f totalMs=%.3f",(unsigned long long)frame,ms(0,1),ms(1,2),ms(2,3),ms(3,4),ms(4,5),ms(5,6),ms(6,7),ms(7,8),ms(8,9),ms(0,9));}
         if(diagnostics()&&world)logf("RESET capture sources entries=%zu bytes=%zu limit=%zu retainedCPU=1 currentRevisionChecks=1",world->captureSources().snapshotCacheEntries(),world->captureSources().sharedSourceBytes(),world->captureSources().sharedSourceLimit());
@@ -4813,6 +4814,7 @@ public:
         mirrorState.gate.counting.store(gateFrame,std::memory_order_relaxed);perfCounting.store(gateFrame,std::memory_order_relaxed);
         if(gateFrame){gateCounts={};effectCoverageShaderSkips=0;gateStart={missingVS,terrainDraws,uiDraws,terrainShadowDraws,NorthlightTrackedBuffers::clock.load(std::memory_order_relaxed),vsCacheHits,vsCacheMisses};
             gateSceneEnd={};gateSceneDraws=0;gateSceneReads=0;for(unsigned s=0;s<MirrorGate::Sites;++s)mirrorState.gate.takeAcquired(MirrorSite(s));perfCalls.store(0,std::memory_order_relaxed);}
+        if(world)world->beginUpdateProfileFrame(frame,diagnosticId);
         latchDrawGates(); /* 0.3.187: the next frame's draw gates, after every input above */
     }
     HRESULT STDMETHODCALLTYPE EndScene() override { Guard mirrorLock(mirrorState.gate);nameMaskRunEnd();rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */if(spellOn)spellFlush(NorthlightSpellLayer::Reason::Frame,false,NorthlightSpellLayer::InPlaceKind::None,"endscene");return GuardedMirrorDevice::EndScene(); }
@@ -4847,6 +4849,10 @@ public:
                 const auto report=stallFrames.take();
                 if(report.slow)logf("FRAME slow window end=%u frames=%u slow=%u retained=%u",stallFrame.id,report.frames,report.slow,report.count);
                 for(unsigned i=0;i<report.count;++i){const auto& f=report.worst[i];const auto& q=f.queries;
+                    if(world){
+                        const unsigned first=f.id>1?f.id-2:0;
+                        for(unsigned offset=0;offset<=f.id-first;++offset)world->reportUpdateProfile(first+offset);
+                    }
                     const auto gpu=gpuTimer?gpuTimer->sample(f.id):NorthlightGpuFrameTimer::Sample{};
                     logf("FRAME slow frame=%u kind=%s applied=%u focus=%u sampled=%u logged=%u phases=%u totalMs=%.3f sceneMs=%.3f effectsMs=%.3f tailMs=%.3f finishMs=%.3f presentMs=%.3f queryCalls=%u queryEvent=%u queryOcclusion=%u queryFlush=%u queryPending=%u queryErrors=%u queryWallMs=%.3f queryMaxMs=%.3f querySpans=%u querySpanMs=%.3f sceneQueueIdleMs=%.3f frameQueueIdleMs=%.3f gpuEffectsMs=%.3f gpuEffectsStatus=%s observationStartNs=%llu observationEndNs=%llu observationScope=present-boundary-read",
                         f.id,NorthlightRenderThreadProbe::kindName(f.kind),unsigned(f.applied),unsigned(f.focus),unsigned(f.sampled),unsigned(f.logged),unsigned(f.phases),f.totalMs,f.sceneMs,f.effectsMs,f.tailMs,f.finishMs,f.presentMs,

@@ -11,6 +11,7 @@ public:
     struct UploadWork {
         unsigned blendedSlots=0;
         bool current=false,previous=false;
+        uint64_t uploadBytes=0;
     };
 
     NorthlightWorldProbeAtlas()=default;
@@ -84,11 +85,11 @@ public:
     }
 
     template<class Check>
-    bool upload(const std::string& map,const Atlas& fine,const Atlas* coarseBank,float now,UploadWork& work,const Check& check){
+    bool upload(const std::string& map,const Atlas& fine,const Atlas* coarseBank,float now,UploadWork& work,const Check& check,bool countBytes=false){
         const unsigned n=NorthlightGI::probeLayout().atlas;
         const Atlas empty(coarseBank?0:fine.size());
         const auto& coarse=coarseBank?*coarseBank:empty;
-        if(coarse.size()!=fine.size()||!uploadVisibility(n,fine,coarse,check))return false;
+        if(coarse.size()!=fine.size()||!uploadVisibility(n,fine,coarse,check,countBytes?&work.uploadBytes:nullptr))return false;
         activation_.begin(map);
         coarseActivation_.begin(map);
         blend_.begin(map);
@@ -105,6 +106,7 @@ public:
                     level?coarseBlend_:blend_,level?coarseActivation_:activation_,now,previous_!=nullptr,true);
             }
             if(!check(current_[i]->UnlockRect(0),"probe unlock"))return false;
+            if(countBytes)work.uploadBytes+=uint64_t(n)*n*channelHeight(n,i)*16;
         }
         if(work.current&&previous_){blend_.currentUploaded();coarseBlend_.currentUploaded();}
         if(work.previous){
@@ -113,6 +115,7 @@ public:
             NorthlightProbeUpload::previous(lock.pBits,size_t(lock.Pitch),n,blend_);
             NorthlightProbeUpload::previous(static_cast<char*>(lock.pBits)+size_t(n)*lock.Pitch,size_t(lock.Pitch),n,coarseBlend_);
             if(!check(previous_->UnlockRect(0),"probe blend unlock"))return false;
+            if(countBytes)work.uploadBytes+=uint64_t(n)*n*3*n*Layers*16;
             blend_.previousUploaded();
             coarseBlend_.previousUploaded();
         }
@@ -134,14 +137,17 @@ private:
     }
     void invalidateCoefficientUploads(){blend_.invalidateUploads();coarseBlend_.invalidateUploads();}
 
-    template<class Check> bool uploadVisibility(unsigned n,const Atlas& fine,const Atlas& coarse,const Check& check){
+    template<class Check> bool uploadVisibility(unsigned n,const Atlas& fine,const Atlas& coarse,const Check& check,uint64_t* bytes){
         if(!localMirror_.changed(fine,coarse))return true;
         if(!local_||!localMirror_.prepare(fine.size()+coarse.size()))return false;
         D3DLOCKED_RECT lock{};
         if(!check(local_->LockRect(0,&lock,nullptr,D3DLOCK_NO_DIRTY_UPDATE),"probe local visibility upload"))return false;
         const auto dirty=localMirror_.write(lock.pBits,size_t(lock.Pitch),n,fine,Layers,coarse);
         const RECT rect={LONG(dirty.left),LONG(dirty.top),LONG(dirty.right),LONG(dirty.bottom)};
-        if(check(local_->UnlockRect(0),"probe local visibility unlock")&&check(local_->AddDirtyRect(&rect),"probe local visibility dirty"))return true;
+        if(check(local_->UnlockRect(0),"probe local visibility unlock")&&check(local_->AddDirtyRect(&rect),"probe local visibility dirty")){
+            if(bytes)*bytes+=uint64_t(dirty.right-dirty.left)*(dirty.bottom-dirty.top)*8;
+            return true;
+        }
         resetVisibility();
         return false;
     }
