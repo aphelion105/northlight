@@ -519,7 +519,6 @@ class NorthlightAutoBump {
             if(!mesh)++guardedSourcePackets;
             else if(!pinned)deferredMeshes.insert(deferredMeshes.begin()+slotIndex,deferred.back().get());
             else{++sharedMeshPackets;sharedMeshBytes+=meshBytes;}
-            if(profile)if(auto* census=profile->shaderCensus())census->draw.route=NorthlightShaderDrawCensus::Deferred;
             singleSampleBatch=singleSample;drawDeferred=true;singleSampleQueued+=singleSample;equalDepthQueued+=singleSample&&deferred.back()->raster[2]==D3DCMP_EQUAL;deferred.back()->normal=std::move(normal);deferredBytes+=cost;++queued;++queuedDomain[profileTag/4-1];deferredTextureDraws+=model.samplers!=0;if(pendingChanged)pendingChanged(pendingContext);timing.work(mesh?mesh->vertexCount:args.draw.vertices,mesh?mesh->byteSize():0);return true;
         }catch(...){return false;}
     }
@@ -811,10 +810,7 @@ public:
     void beginDraw(){if(drawDeferred&&!nativeSubmitted)beforeDepthChange();drawDeferred=nativeSubmitted=false;displacement.beginDraw();sharedMaps[0]={};sharedMaps[1]={};sharedPOM.beginDraw();pomInRange=true;profileTag=profilePrimitives=0;
         if(fusedM2.normal){fusedM2.normal={};drop(fusedM2.color.p);drop(fusedM2.depth.p);}
         allowFusedM2=false;fusedM2WorldDepth=nullptr;
-        if(profile&&profile->recording()){
-            deferredReport=true;deferredReportFrame=profile->frameNumber();
-            if(auto* census=profile->shaderCensus())census->haveDraw=false;
-        }
+        if(profile&&profile->recording()){deferredReport=true;deferredReportFrame=profile->frameNumber();}
         if(profile&&profile->recording()&&profileConfigFrame!=profile->frameNumber()){
             profileConfigFrame=profile->frameNumber();logf("MATERIAL_CONFIG frame=%llu enabled=%u modes=%u/%u/%u/%u normalGain=%.3f normalRange=%.1f pomDepth=%.6f pomRange=%.1f pomSteps=%.0f occlusionRange=%.1f cavity=%.3f selfShadow=%.3f shadowSteps=%.0f lightActive=%.3f sharedPOM=%u nativeGpuEnabled=%u",(unsigned long long)profileConfigFrame,unsigned(enabled),modes[0],modes[1],modes[2],modes[3],strength,range,pomControl[0],pomControl[1],pomControl[2],occlusionDistance(),occlusionControl[2],occlusionControl[0],occlusionControl[1],occlusionLight[3],unsigned(sharedPOM.canTry()),unsigned(active()));}}
     void setGeometryTracking(uint64_t(*identity)(void*,bool),uint64_t(*version)(void*,bool),NorthlightCaptureMetadata::Read metadata){displacement.tracking(identity,version,metadata);sharedPOM.tracking(identity,version,metadata);deferredSnapshots.setIdentityProvider(identity);deferredSnapshots.setVersionProvider(version);deferredSnapshots.setMetadataProvider(metadata);}
@@ -950,20 +946,7 @@ public:
         beforeNativeDraw();
         using P=NorthlightMaterialProfile;
         const bool materialActive=active();
-        auto native=[&]{
-            auto* census=profile?profile->shaderCensus():nullptr;
-            const bool observed=census&&census->haveDraw;
-            const unsigned tag=profileTag?profileTag:observed?(census->draw.kind==NorthlightShaderDrawCensus::Wmo?8:16):0;
-            HRESULT result;
-            int span;
-            {
-                P::Scope timing(tag?profile:nullptr,P::NativeDraw,tag,materialActive);
-                timing.work(displacement.prepared()?displacement.preparedPrimitives():observed?census->primitives:profilePrimitives);
-                result=draw();span=timing.span;
-            }
-            if(observed)profile->shaderSubmitted(span,SUCCEEDED(result));
-            return result;
-        };
+        auto native=[&]{P::Scope timing(profileTag?profile:nullptr,P::NativeDraw,profileTag,materialActive);timing.work(displacement.prepared()?displacement.preparedPrimitives():profilePrimitives);return draw();};
         if(!materialActive||!pomInRange||pomControl[0]<=0||(modes[0]!=2&&modes[1]!=2&&modes[1]!=3&&modes[2]!=2&&modes[3]!=2))return native();
         struct BoundShaders {IDirect3DVertexShader9* vs=nullptr;IDirect3DPixelShader9* ps=nullptr;~BoundShaders(){drop(vs);drop(ps);}} bound;
         auto* source=provenVS;
@@ -1337,8 +1320,6 @@ public:
            !check(d->SetPixelShaderConstantF(saved.constantBase,bank,saved.constantCount),"capture constants"))return;
         }
         P::Scope replay(profile,P::CaptureDraw,0,true);replay.work(displacement.prepared()?displacement.preparedPrimitives():profilePrimitives);
-        if(check(sharing?sharedPOM.drawBound(false):displacement.draw(draw),"material replay")){
-            if(profile)if(auto* census=profile->shaderCensus())census->draw.route=NorthlightShaderDrawCensus::Immediate;
-            drawn=true;++draws[domain-1];if(saved.auxiliary){occlusionDrawn=true;if(profile)profile->count(P::OcclusionDraw);}if(cacheBound){sharedMaps[0]=std::move(normal);sharedMaps[1]=std::move(normal1);for(unsigned i=0;i<2;++i){sharedPOM.maps[i]=sharedMaps[i].get();sharedPOM.addressU[i]=addressU;sharedPOM.addressV[i]=addressV;}sharedPOM.producedDraw();}}
+        if(check(sharing?sharedPOM.drawBound(false):displacement.draw(draw),"material replay")){drawn=true;++draws[domain-1];if(saved.auxiliary){occlusionDrawn=true;if(profile)profile->count(P::OcclusionDraw);}if(cacheBound){sharedMaps[0]=std::move(normal);sharedMaps[1]=std::move(normal1);for(unsigned i=0;i<2;++i){sharedPOM.maps[i]=sharedMaps[i].get();sharedPOM.addressU[i]=addressU;sharedPOM.addressV[i]=addressV;}sharedPOM.producedDraw();}}
     }
 };
