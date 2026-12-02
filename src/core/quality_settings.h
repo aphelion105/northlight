@@ -98,7 +98,7 @@ struct Settings {
     unsigned rainLens=1,snowLens=1,rainLensStrength=60,snowLensStrength=60;
     unsigned rainDropSize=100,snowFlakeSize=100,rainLensSize=100,snowLensSize=100;
     unsigned rainRivulets=1,snowFrost=1,snowFrostStrength=70,sandLens=1,sandLensStrength=60,sandLensSize=100;
-    unsigned weatherWindDirection=45,weatherWindStrength=100,weatherCameraMotion=1;
+    unsigned weatherWindDirection=360,weatherWindStrength=100,weatherCameraMotion=1;
     // 0.3.199 (fog clouds): FogClouds 1 = low fog banks that drift with the wind (own half-resolution raymarch pass, sky/fog_clouds.h);
     // 0 = none. FogCloudDensity 0..200 percent scales how much of the ground they cover (100 = the tuned look; thicker and faster in rain).
     unsigned fogClouds=1,fogCloudDensity=100;
@@ -287,7 +287,7 @@ inline const Key Keys[]={
     {"SandLens",&Settings::sandLens,0,1,{1,1,1}},
     {"SandLensStrength",&Settings::sandLensStrength,0,100,{60,60,60}},
     {"SandLensSize",&Settings::sandLensSize,25,300,{100,100,100}},
-    {"WeatherWindDirection",&Settings::weatherWindDirection,0,359,{45,45,45}},
+    {"WeatherWindDirection",&Settings::weatherWindDirection,0,360,{360,360,360}},
     {"WeatherWindStrength",&Settings::weatherWindStrength,0,300,{100,100,100}},
     {"WeatherCameraMotion",&Settings::weatherCameraMotion,0,1,{1,1,1}},
     {"PointShadowDistance",&Settings::pointShadowDistance,8,192,{48,48,48}},

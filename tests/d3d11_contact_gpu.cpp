@@ -1,0 +1,1198 @@
+#include "d3d11_contact.h"
+#include "effect_registers.h"
+#include <cstdio>
+#include <stdexcept>
+#include <vector>
+#include <filesystem>
+#include <DirectXPackedVector.h>
+#include "d3d11_hdr.h"
+#include "d3d11_spell_fog.h"
+#include "SpellFogFixture.h"
+#include "d3d11_material_cache.h"
+#include "d3d11_water_program.h"
+#include "d3d11_liquid_surface.h"
+#include "d3d11_water_mirror.h"
+#include "d3d11_water_ground.h"
+#include "WaterMirror.h"
+#include "RegionalSlime.h"
+#include "TideglassSkyMemory.h"
+#include "d3d11_native_lights.h"
+#include "d3d11_particle_lights.h"
+#include "PointProject.h"
+#include "ProjectCaster.h"
+#include "PointCutout.h"
+#include "StaticCasterPS.h"
+#include "StaticCasterOpaquePS.h"
+#include "d3d11_actor.h"
+#include "d3d11_displacement.h"
+#include "d3d11_weather.h"
+#include "d3d11_native_shadows.h"
+
+using namespace nl11;
+static void check(bool valid,const char *message) { if (!valid) throw std::runtime_error(message); }
+#include "d3d11_lighting_cases.inl"
+#include "d3d11_water_contact_cases.inl"
+#include "d3d11_displacement_case.inl"
+#include "d3d11_sky_cases.inl"
+#include "d3d11_native_shadow_case.inl"
+static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,UINT samples,UINT w,UINT h) {
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=w; desc.Height=h; desc.ArraySize=desc.MipLevels=1; desc.SampleDesc.Count=samples;
+    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM; desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> color,depth,resolved,readback;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&color)) &&
+          SUCCEEDED(dev->CreateRenderTargetView(color.Get(),nullptr,&rtv)),"Color target");
+    desc.Format=DXGI_FORMAT_D24_UNORM_S8_UINT; desc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&depth)) &&
+          SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&dsv)),"Stock depth target");
+    const float white[]={1,1,1,.6f};
+    ctx->ClearRenderTargetView(rtv.Get(),white);
+    ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+    const char shader[]="float main(float4 p:SV_Position):SV_Depth {float z=(p.x>40 && p.x<70 && p.y>20 && p.y<55)?4.5:5;return .94*(100.-10./z)/99.9;}";
+    ComPtr<ID3DBlob> blob;
+    ComPtr<ID3D11PixelShader> ps;
+    check(SUCCEEDED(D3DCompile(shader,sizeof shader,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,&blob,nullptr)) &&
+          SUCCEEDED(dev->CreatePixelShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,&ps)),"Fixture shader");
+    D3D11_VIEWPORT vp{0,0,float(w),float(h),0,1};
+    ctx->RSSetViewports(1,&vp);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+    ctx->PSSetShader(ps.Get(),nullptr,0);
+    ctx->OMSetRenderTargets(0,nullptr,dsv.Get());
+    ctx->Draw(3,0);
+    ctx->OMSetRenderTargets(1,rtv.GetAddressOf(),dsv.Get());
+    float rows[256][4]{};
+    NorthlightEffectRegisters::contactRows({w,h,1,1,.1f,100,0,.94f},1,0,2,rows);
+    check(contact.render(dev,ctx,rtv.Get(),dsv.Get(),rows),"Contact render");
+    ComPtr<ID3D11DepthStencilView> restored;
+    ComPtr<ID3D11RenderTargetView> restoredColor;
+    ComPtr<ID3D11PixelShader> restoredShader;
+    ctx->OMGetRenderTargets(1,&restoredColor,&restored);
+    ctx->PSGetShader(&restoredShader,nullptr,nullptr);
+    check(restored.Get()==dsv.Get() && restoredColor.Get()==rtv.Get() && restoredShader.Get()==ps.Get(),"Game state restoration");
+    ctx->ClearState();
+    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM; desc.SampleDesc.Count=1; desc.BindFlags=0;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&resolved)),"Color resolve");
+    if (samples>1) ctx->ResolveSubresource(resolved.Get(),0,color.Get(),0,desc.Format);
+    else ctx->CopyResource(resolved.Get(),color.Get());
+    desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&readback)),"Readback allocation");
+    ctx->CopyResource(readback.Get(),resolved.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    check(SUCCEEDED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&mapped)),"Readback map");
+    unsigned shaded=0, flat=0,alphaErrors=0,minimum=255;
+    for (UINT y=0;y<h;++y) for (UINT x=0;x<w;++x) {
+        const auto *p=static_cast<const BYTE *>(mapped.pData)+mapped.RowPitch*y+4*x;
+        minimum=std::min(minimum,unsigned(p[0]));
+        if (p[0]<251 && x>25 && x<82 && y>8 && y<68) ++shaded;
+        if (x<10 && p[0]!=255) ++flat;
+        if (p[3]!=153) ++alphaErrors;
+    }
+    ctx->Unmap(readback.Get(),0);
+    printf("%ux%u MSAA x%u: %u shaded pixels, minimum %u, %u flat-field errors, %u alpha errors\n",w,h,samples,shaded,minimum,flat,alphaErrors);
+    if (!shaded && samples==1) {
+        for (auto *texture : {&contact.targets.depth,&contact.targets.raw,&contact.targets.blurred}) {
+            D3D11_TEXTURE2D_DESC t{}; texture->texture->GetDesc(&t);
+            t.Usage=D3D11_USAGE_STAGING; t.BindFlags=0; t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            ComPtr<ID3D11Texture2D> staging;
+            check(SUCCEEDED(dev->CreateTexture2D(&t,nullptr,&staging)),"Diagnostic staging");
+            ctx->CopyResource(staging.Get(),texture->texture.Get());
+            check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Diagnostic map");
+            UINT low=~0u,high=0;
+            for(UINT y=0;y<t.Height;++y) for(UINT x=0;x<t.Width;++x) {
+                auto row=static_cast<BYTE *>(mapped.pData)+y*mapped.RowPitch;
+                UINT value=t.Format==DXGI_FORMAT_R24G8_TYPELESS ? reinterpret_cast<UINT *>(row)[x]&0xffffff : reinterpret_cast<uint16_t *>(row)[4*x+3];
+                low=std::min(low,value); high=std::max(high,value);
+            }
+            printf("format %u: %#x..%#x\n",unsigned(t.Format),low,high);
+            ctx->Unmap(staging.Get(),0);
+        }
+    }
+    check(shaded>10 && flat==0 && alphaErrors==0,"Contact image parity");
+}
+static void testWaterGround(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    auto cells=std::make_shared<LiquidTiles::Region>();
+    LiquidTiles::Cell bank{};bank.w=4;bank.h=8;bank.n=1;bank.kind=2;bank.mask=UINT32_MAX;bank.surface[0]=5;
+    for (unsigned row=0;row<9;++row) for (unsigned col=0;col<9;++col) {
+        bank.floor[row*17+col]=2.f*col;
+        if (row<8 && col<8) bank.floor[row*17+9+col]=2.f*col+1;
+    }
+    (*cells)[32*64+32][0].terrain.push_back(bank);
+    LiquidTiles::Window window{cells};
+    const auto wet=window.sample(-16,-4,3,true),dry=window.sample(-16,-24,10);
+    check(wet.kind==2 && wet.surface==5 && std::abs(wet.floor-1.92f)<.01f &&
+          !dry.kind && dry.floorKnown && dry.floor>11,"Triangulated lake floor and authored coverage");
+    WaterGround ground;
+    const float camera[]={-16.f,-12.f,8.f};
+    float c[256][4]{};
+    const auto until=GetTickCount64()+5000;
+    while (!ground.update(dev,ctx,"shore",camera,window,{},c) && GetTickCount64()<until) Sleep(1);
+    check(c[31][2]==1,"Shore and seabed texture publication");
+    auto read=[&](Texture &texture,float y,unsigned channel,unsigned stride,bool coarse=false) {
+        D3D11_TEXTURE2D_DESC desc{};texture.texture->GetDesc(&desc);
+        desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Shore staging");
+        ctx->CopyResource(staging.Get(),texture.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Shore readback");
+        const auto *origin=c[coarse?90:26];
+        const float spacing=GroundMap::kCellSize*(coarse?4:1);
+        const UINT x=UINT((-16-origin[0])/spacing),row=UINT((y-origin[1])/spacing);
+        const float value=reinterpret_cast<const float*>(static_cast<const BYTE*>(mapped.pData)+row*mapped.RowPitch)[x*stride+channel];
+        ctx->Unmap(staging.Get(),0);return value;
+    };
+    const float floor=read(ground.bed,-4,0,4),level=read(ground.bed,-4,2,4);
+    const float wetDistance=read(ground.shore,-4,0,2),dryDistance=read(ground.shore,-24,0,2),hotShore=read(ground.shore,-24,1,2);
+    printf("Terrain shoreline: wet floor %.2f, liquid %.2f, wet and dry shore distances %.2f / %.2f, dry hot-shore distance %.2f\n",
+        floor,level,wetDistance,dryDistance,hotShore);
+    check(floor>1 && floor<3 && level==5 && wetDistance>4 && dryDistance<.2f && hotShore>4,"GPU seabed, wet shore and lava bank distances");
+    WaterGround distantGround;
+    const auto farUntil=GetTickCount64()+5000;
+    while (!distantGround.update(dev,ctx,"shore",camera,window,{},c,true) && GetTickCount64()<farUntil) Sleep(1);
+    check(c[90][2]>0 && read(distantGround.bed,-24,1,4,true)>.99f && read(distantGround.bed,-24,3,4,true)>4,"Coarse lava-bank field");
+}
+static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    using namespace NorthlightGI;
+    constexpr UINT n=33;
+    // The camera is above the water and looks straight down. Both reflectors
+    // are behind the camera. The nearer one has an alpha cutout on its right.
+    WorldScene scene;
+    auto panel=[&](float lo,float hi,float z,std::vector<uint8_t> pixels) {
+        WorldMaterial material;
+        material.albedo={1,1,1}; material.width=UINT(pixels.size()/4); material.height=1;
+        material.rgba=std::move(pixels); material.addressU=3;
+        UINT start=UINT(scene.vertices.size()),m=UINT(scene.materials.size());
+        scene.materials.push_back(std::move(material));
+        scene.vertices.push_back({{lo,-30,z},{0,0,-1},0,0}); scene.vertices.push_back({{hi,-30,z},{0,0,-1},1,0});
+        scene.vertices.push_back({{hi,30,z},{0,0,-1},1,1}); scene.vertices.push_back({{lo,30,z},{0,0,-1},0,1});
+        scene.triangles.push_back({start,start+1,start+2,m}); scene.triangles.push_back({start,start+2,start+3,m});
+    };
+    panel(-8,8,3,{255,0,0,255,255,0,0,0}); panel(0,5,5,{0,255,0,255});
+    auto mesh=std::make_shared<BVH>(); std::string error;
+    check(mesh->build(std::move(scene),error),"Reflection test geometry");
+    auto upload=[&](const auto &tree,ComPtr<ID3D11ShaderResourceView> (&buffers)[5]) {
+        const auto data=WaterMirrorScene::pack(tree);
+        check(WaterMirrorScene::upload(dev,data.nodes,buffers[0]) && WaterMirrorScene::upload(dev,data.triangles,buffers[1]) &&
+              WaterMirrorScene::upload(dev,data.vertices,buffers[2]) && WaterMirrorScene::upload(dev,data.materials,buffers[3]) &&
+              WaterMirrorScene::upload(dev,data.texels,buffers[4]),"Reflection geometry upload");
+        return float(data.nodes.size());
+    };
+    ComPtr<ID3D11ShaderResourceView> buffers[5];
+    const float staticCount=upload(mesh,buffers);
+    WaterProgram shader; check(shader.init(dev,bytes_WaterMirror),"Reflection shader");
+    Texture water,opaque,output;
+    for (auto *texture:{&water,&opaque}) check(texture->create(dev,n,n,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},false),"Mirror depth");
+    std::vector<float> depths(n*n,1.f-1.f/2.f);
+    ctx->UpdateSubresource(water.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    for (UINT y=0;y<n;++y) for (UINT x=0;x<n;++x) depths[y*n+x]=y==0?.25f:.98f;
+    ctx->UpdateSubresource(opaque.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    check(output.create(dev,n,n,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},true),"Mirror target");
+    float c[256][4]{};
+    c[0][2]=c[0][3]=c[46][0]=c[46][1]=float(n); c[1][0]=c[1][1]=1.f/n;
+    c[2][0]=c[2][1]=c[3][0]=c[3][2]=c[3][3]=1; c[3][1]=-1;
+    c[4][0]=c[5][1]=c[16][0]=c[17][1]=1; c[6][2]=c[18][2]=-1; c[7][2]=c[19][2]=2;
+    c[8][3]=c[48][1]=1; std::fill_n(c[13],3,1.f); c[15][0]=100; c[15][1]=101;
+    c[100][0]=staticCount; c[100][1]=50;
+    ctx->ClearState(); ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+    ID3D11ShaderResourceView *inputs[18]={water.srv.Get(),opaque.srv.Get()};
+    ID3D11ShaderResourceView *sceneViews[5];
+    for (unsigned i=0;i<5;++i) sceneViews[i]=buffers[i].Get();
+    ctx->PSSetShaderResources(20,5,sceneViews);
+    ID3D11SamplerState *samplers[16]; std::fill_n(samplers,16,renderer.point.Get()); ctx->PSSetSamplers(0,16,samplers);
+    ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); shader.bind(ctx,inputs);
+    ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    D3D11_VIEWPORT vp{0,0,float(n),float(n),0,1}; ctx->RSSetViewports(1,&vp);
+    const float clear[4]{}; ctx->ClearRenderTargetView(output.rtv.Get(),clear);
+    ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr); ctx->Draw(3,0); ctx->ClearState();
+    D3D11_TEXTURE2D_DESC desc; output.texture->GetDesc(&desc);
+    desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging; check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Mirror staging");
+    ctx->CopyResource(staging.Get(),output.texture.Get());
+    D3D11_MAPPED_SUBRESOURCE read{}; check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Mirror readback");
+    auto pixel=[&](UINT x,UINT y){return static_cast<const BYTE*>(read.pData)+y*read.RowPitch+4*x;};
+    bool correct=pixel(8,16)[0]==255 && pixel(8,16)[3]==255 && pixel(22,16)[1]==255 &&
+                 pixel(22,16)[0]==0 && pixel(32,16)[3]==0 && pixel(8,0)[3]==0;
+    printf("Water mirror: opaque red %u, green behind cutout %u, miss alpha %u, dry alpha %u\n",
+           pixel(8,16)[0],pixel(22,16)[1],pixel(32,16)[3],pixel(8,0)[3]);
+    ctx->Unmap(staging.Get(),0); check(correct,"Off-camera reflected geometry, cutout, miss and dry coverage");
+    for (bool left:{true,false}) {
+        scene={};
+        panel(left?-8.f:0.f,left?0.f:8.f,2.75f,{0,0,255,255});
+        auto posed=std::make_shared<BVH>();
+        check(posed->build(std::move(scene),error),"Posed reflection test scene");
+        ComPtr<ID3D11ShaderResourceView> posedBuffers[5];c[100][2]=upload(posed,posedBuffers);
+        ID3D11ShaderResourceView *posedViews[5];
+        for (unsigned i=0;i<5;++i) posedViews[i]=posedBuffers[i].Get();
+        ctx->PSSetShaderResources(20,5,sceneViews); ctx->PSSetShaderResources(25,5,posedViews);
+        ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); shader.bind(ctx,inputs);
+        ctx->PSSetSamplers(0,16,samplers); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->RSSetViewports(1,&vp);
+        ctx->ClearRenderTargetView(output.rtv.Get(),clear); ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
+        ctx->Draw(3,0); ctx->ClearState(); ctx->CopyResource(staging.Get(),output.texture.Get());
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Posed reflection readback");
+        const unsigned blue=pixel(left?8:22,16)[2],exposed=pixel(left?22:8,16)[left?1:0];
+        const bool dry=pixel(8,0)[3]==0;
+        ctx->Unmap(staging.Get(),0);
+        printf("Offscreen posed reflection: %s blue %u, exposed static channel %u\n",left?"left":"right",blue,exposed);
+        check(blue==255 && exposed==255 && dry,"Water must follow an offscreen posed surface ahead of the static scene");
+    }
+    c[100][2]=0;
+    Texture native;
+    const auto format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    check(native.create(dev,n,n,format,format,{1,0},false),"Native reflection source");
+    inputs[2]=native.srv.Get();
+    c[100][0]=0; // No cached scene. Only the moving opaque draw can supply a reflection.
+    for (int side:{1,-1}) {
+        std::vector<uint32_t> pixels(n*n,0);
+        std::fill(depths.begin(),depths.end(),.98f);
+        for (UINT y=14;y<=18;++y) for (int dx=4;dx<=6;++dx) {
+            const auto index=y*n+16+side*dx;
+            depths[index]=1-1.f/1.2f; pixels[index]=0xffff5500u;
+        }
+        ctx->UpdateSubresource(native.texture.Get(),0,nullptr,pixels.data(),n*4,0);
+        ctx->UpdateSubresource(opaque.texture.Get(),0,nullptr,depths.data(),n*4,0);
+        ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); shader.bind(ctx,inputs);
+        ctx->PSSetSamplers(0,16,samplers); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->RSSetViewports(1,&vp);
+        ctx->ClearRenderTargetView(output.rtv.Get(),clear); ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
+        ctx->Draw(3,0); ctx->ClearState(); ctx->CopyResource(staging.Get(),output.texture.Get());
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Moving reflection readback");
+        bool followed=pixel(16+side*2,16)[2]==255 && pixel(16-side*2,16)[3]==0;
+        ctx->Unmap(staging.Get(),0); check(followed,"Reflection must follow moving geometry without a cached mesh");
+    }
+    WaterProgram lava,slime;LavaPatterns patterns;
+    check(lava.init(dev,bytes_TideglassLava) && slime.init(dev,bytes_TideglassSlime),"Liquid surface shader creation");
+    ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    check(patterns.prepare(dev,ctx,renderer),"Tideglass lava pattern bakes");
+    ID3D11ShaderResourceView *surfaceInputs[29]={water.srv.Get(),opaque.srv.Get(),native.srv.Get(),native.srv.Get()};
+    for (unsigned i=0;i<5;++i) surfaceInputs[19+i]=patterns.layers[i].srv.Get();
+    std::fill(depths.begin(),depths.end(),.98f);std::fill_n(depths.begin(),n,.25f);
+    std::fill_n(depths.begin()+n,n,.5f); // An opaque draw at the liquid depth owns the samples.
+    ctx->UpdateSubresource(opaque.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    c[9][0]=16;c[9][1]=.45f;c[9][3]=.7f;c[11][2]=c[11][3]=1;c[15][3]=1;
+    c[21][0]=.42f;c[21][1]=.70f;c[21][2]=.12f;c[21][3]=100;c[22][0]=.10f;c[22][1]=.28f;c[22][2]=.03f;c[22][3]=2.5f;
+    c[23][0]=32;c[23][1]=1;c[25][1]=1;c[28][1]=.28f;c[28][3]=8;c[32][0]=1;c[33][3]=.70f;
+    for (unsigned pass=0;pass<3;++pass) {
+        c[101][0]=float(pass==1); ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->PSSetSamplers(0,16,samplers);ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+        if (pass<2) patterns.bindSamplers(ctx);
+        (pass==2?slime:lava).bind(ctx,surfaceInputs);ctx->RSSetViewports(1,&vp);
+        ctx->ClearRenderTargetView(output.rtv.Get(),clear);ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
+        ctx->Draw(3,0);ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->CopyResource(staging.Get(),output.texture.Get());
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Liquid pigment readback");
+        unsigned warm=0,green=0,dry=0;
+        for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) {
+            const BYTE *p=pixel(x,y);
+            if (y==0 || (pass<2 && y==1)) dry+=p[3]!=0;
+            else {warm+=p[0]>p[1]+8;green+=p[1]>p[0]+8;}
+        }
+        ctx->Unmap(staging.Get(),0);printf("Liquid surface %s: %u warm pixels, %u green pixels, %u dry coverage errors\n",
+            pass==0?"magma":pass==1?"fel lava":"slime",warm,green,dry);
+        check(!dry && (pass==0?warm:green)>n*n/2,"Original liquid pigment and dry coverage");
+    }
+    WaterProgram regional;Texture cells;
+    const auto rgba32=DXGI_FORMAT_R32G32B32A32_FLOAT;
+    check(regional.init(dev,bytes_RegionalSlime) && cells.create(dev,4,4,rgba32,rgba32,{1,0},false),"Regional slime shader and terrain cells");
+    float ranges[4][4][4];
+    for (unsigned y=0;y<4;++y) for (unsigned x=0;x<4;++x) {
+        ranges[y][x][0]=ranges[y][x][1]=y<2?5:0;
+        ranges[y][x][2]=ranges[y][x][3]=y<2?0:5;
+    }
+    ctx->UpdateSubresource(cells.texture.Get(),0,nullptr,ranges,64,0);
+    c[146][0]=2;c[146][1]=1;
+    c[96][0]=c[96][1]=c[96][2]=.12f;
+    c[97][0]=c[97][2]=.1f;c[97][1]=.35f;
+    surfaceInputs[28]=cells.srv.Get();
+    const auto fade=[&] {
+        ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->ClearRenderTargetView(output.rtv.Get(),clear);ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
+        regional.bind(ctx,surfaceInputs);ctx->Draw(3,0);
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->CopyResource(staging.Get(),output.texture.Get());
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Regional slime strength readback");
+        const std::array<unsigned,3> samples={pixel(8,16)[3],pixel(24,16)[3],pixel(24,0)[3]};
+        ctx->Unmap(staging.Get(),0);return samples;
+    };
+    const auto half=fade();
+    c[96][3]=1;c[98][3]=10;c[130][0]=c[130][2]=.05f;c[130][1]=.5f;c[130][3]=1;
+    const auto full=fade();
+    printf("Regional slime ocean %u, river transition %u, river in green light %u, dry %u\n",half[0],half[1],full[1],full[2]);
+    check(half[0]==0 && half[1]>=126 && half[1]<=129 && full[0]==0 && full[1]==255 && half[2]==0 && full[2]==0,
+          "Ocean remains water next to a graded or fully green river while foreground occluders stay unchanged");
+    WaterProgram lamps,halo,glow;Texture heat;
+    check(lamps.init(dev,bytes_TideglassLamps) && halo.init(dev,bytes_TideglassHalo) && glow.init(dev,bytes_TideglassGlow) &&
+          LavaPatterns::prepareHalo(dev,n,n,heat),"Water lamp and lava halo shaders and targets");
+    c[10][1]=1;c[91][0]=0;c[91][2]=2;c[91][3]=8;c[95][0]=1;c[95][3]=1;
+    ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+    ctx->ClearRenderTargetView(output.rtv.Get(),clear);ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
+    lamps.bind(ctx,surfaceInputs);ctx->Draw(3,0);ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    ctx->CopyResource(staging.Get(),output.texture.Get());
+    check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Lamp reflection readback");
+    const unsigned red=pixel(16,16)[0],off=pixel(0,0)[0];
+    ctx->Unmap(staging.Get(),0);
+    printf("Water lamp highlight: centre %u, dry corner %u\n",red,off);
+    check(red>40 && !off,"Local-light water highlight and dry coverage");
+    for (UINT y=0;y<n;++y) for (UINT x=0;x<n;++x) depths[y*n+x]=x<16?.5f:1.f;
+    ctx->UpdateSubresource(water.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    for (UINT y=0;y<n;++y) for (UINT x=0;x<n;++x) depths[y*n+x]=x<16?.68f:.475f;
+    ctx->UpdateSubresource(opaque.texture.Get(),0,nullptr,depths.data(),n*4,0);
+    std::vector<uint32_t> grey(n*n,0xff505050);
+    ctx->UpdateSubresource(native.texture.Get(),0,nullptr,grey.data(),n*4,0);
+    c[9][0]=1.f/(n/4);c[9][1]=4;
+    ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+    D3D11_VIEWPORT quarter{0,0,float(n/4),float(n/4),0,1};ctx->RSSetViewports(1,&quarter);
+    ctx->OMSetRenderTargets(1,heat.rtv.GetAddressOf(),nullptr);halo.bind(ctx,surfaceInputs);ctx->Draw(3,0);
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->GenerateMips(heat.srv.Get());surfaceInputs[24]=heat.srv.Get();
+    ctx->RSSetViewports(1,&vp);ctx->PSSetSamplers(3,1,renderer.linear.GetAddressOf());
+    c[9][1]=c[9][0];c[9][2]=4;c[9][3]=.5f*n;
+    for (unsigned fel:{0u,1u}) {
+        c[91][0]=float(fel);c[91][1]=0;
+        ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+        ctx->ClearRenderTargetView(output.rtv.Get(),clear);ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
+        glow.bind(ctx,surfaceInputs);ctx->Draw(3,0);ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        ctx->CopyResource(staging.Get(),output.texture.Get());
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Lava receiver readback");
+        unsigned r=pixel(19,16)[0],g=pixel(19,16)[1],lavaPixel=pixel(8,16)[3];
+        ctx->Unmap(staging.Get(),0);
+        printf("Lava bank glow: fel %u, red %u, green %u, liquid coverage %u\n",fel,r,g,lavaPixel);
+        check(!lavaPixel && (fel?g>r+4:r>g+4),"Lava heats a nearby receiver with its own colour");
+    }
+    ctx->ClearState();
+}
+static void testWeather(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    Weather weather;
+    check(weather.init(dev),"Weather shader initialization");
+    constexpr UINT w=384,h=256;
+    Texture target;
+    constexpr auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
+    check(target.create(dev,w,h,fmt,fmt,{1,0},true),"Weather target");
+    D3D11_TEXTURE2D_DESC desc{}; target.texture->GetDesc(&desc);
+    auto depth=desc; depth.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
+    check(renderer.targets.prepare(dev,desc,fmt,depth),"Weather snapshot");
+    desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Weather image staging");
+    float background[]={.125f,.125f,.125f,.6f};
+    NorthlightWeather::State climate{NorthlightWeather::Kind::Snow,1,1};
+    UINT left,right,top,bottom;
+    auto capture=[&](double seconds,bool centerClear) {
+        ctx->ClearRenderTargetView(target.rtv.Get(),background);
+        check(weather.drawLens(dev,ctx,renderer,target.rtv.Get(),climate,0,seconds),"Weather lens draw");
+        ctx->CopyResource(staging.Get(),target.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{}; check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Weather readback");
+        unsigned changed=0,badAlpha=0,center=0;
+        const int baseRed=int(background[0]*255+.5f);
+        left=w;right=0;top=h;bottom=0;
+        for (UINT y=0;y<h;++y) for (UINT x=0;x<w;++x) {
+            auto *p=static_cast<const uint8_t*>(read.pData)+size_t(y)*read.RowPitch+x*4;
+            if (std::abs(int(p[0])-baseRed)>2) {
+                ++changed;
+                left=std::min(left,x);right=std::max(right,x);
+                top=std::min(top,y);bottom=std::max(bottom,y);
+                if (x>w*2/5 && x<w*3/5 && y>h*2/5 && y<h*3/5) ++center;
+            }
+            badAlpha+=p[3]!=153;
+        }
+        ctx->Unmap(staging.Get(),0);
+        check(!badAlpha && !(centerClear && center),"Weather changed scene alpha or frosted the lens center");
+        return changed;
+    };
+    weather.frostStrength=0; const unsigned flakes=capture(1,false);
+    weather.strength[1]=0; weather.frostStrength=1;
+    for (int i=1;i<=25;++i) weather.lens.advance(1+i*.1,1,true,0,float(w)/h);
+    const unsigned frost=capture(3.6,true);
+    const float cold=weather.lens.frost;
+    for (int i=1;i<=45;++i) weather.lens.advance(3.6+i*.1,1,true,1,float(w)/h);
+    const unsigned thawed=capture(8.2,true);
+    climate.kind=NorthlightWeather::Kind::Sand;
+    const unsigned grains=capture(9,false);
+    printf("Weather pixels: snow %u, frost %u, after heating %u, sand %u\n",flakes,frost,thawed,grains);
+    check(flakes>35 && frost>100 && weather.lens.frost<cold*.7f && thawed<frost && grains>35,"Weather optics image response");
+    weather.lens={};climate.kind=NorthlightWeather::Kind::Rain;
+    // A neutral midtone resolves the thin grazing rim above 8-bit quantization.
+    background[0]=background[1]=background[2]=.5f;
+    auto& lens=weather.lens;lens.primed=true;lens.aspect=float(w)/h;lens.count=1;
+    auto& drop=lens.drops[0];drop.x=drop.previousX=lens.aspect*.5f;drop.y=drop.previousY=.65f;
+    drop.water=.000625f;drop.runLength=.38f;drop.age=1;drop.life=100;
+    weather.strength[0]=1;weather.rivulets=true;
+    const unsigned stream=capture(10,false);
+    const UINT streamTop=top;
+    weather.rivulets=false;
+    const unsigned bead=capture(10,false);
+    printf("Rain footprint: channel %u pixels from row %u, bead %u from row %u\n",stream,streamTop,bead,top);
+    check(bead>0 && stream>bead && streamTop+h/4<top,"Rain channel must extend above the bead");
+    const UINT beadWidth=right-left+1,beadHeight=bottom-top+1;
+    check(beadWidth>=10 && beadHeight>=10 && std::abs(int(beadWidth)-int(beadHeight))<=2,"Resting bead must have a near-circular footprint");
+    printf("Rain lens pixels: channel %u, bead %u (%u x %u)\n",stream,bead,beadWidth,beadHeight);
+    Weather backdrop;
+    check(backdrop.init(dev),"Backdrop weather shaders");
+    backdrop.setBackdrop(true);
+    NorthlightWeather::Sample snow;
+    snow.memory=true; snow.memoryKind=NorthlightWeather::Kind::Snow; snow.memoryIntensity=.3f;
+    for (int i=0;i<60;++i) backdrop.tracker.frame(snow,.1f);
+    ctx->ClearRenderTargetView(target.rtv.Get(),background);
+    check(backdrop.renderBackdrop(dev,ctx,renderer,target.rtv.Get()),"Camera-independent native backdrop lens");
+    check(backdrop.backdrop && renderer.targets.w==w && renderer.targets.h==h,"Backdrop weather uses the native target dimensions");
+    backdrop.lens.frost=1;
+    backdrop.setBackdrop(false);
+    check(backdrop.tracker.state().kind==NorthlightWeather::Kind::None && backdrop.lens.frost==0 &&
+          backdrop.lens.count==0 && backdrop.sandPoints==0,"World and backdrop weather histories are independent");
+}
+static void testWaterSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    WaterProgram shader; check(shader.init(dev,bytes_TideglassSkyMemory),"Sky memory shader");
+    Texture scene,water,opaque,history;
+    const auto fmt=DXGI_FORMAT_R8G8B8A8_UNORM;
+    check(scene.create(dev,1,1,fmt,fmt,{1,0},false) && history.create(dev,2,8,fmt,fmt,{1,0},true),"Sky history targets");
+    for (Texture *d:{&water,&opaque}) check(d->create(dev,1,1,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},false),"Sky depth input");
+    const BYTE color[]={80,128,200,255}; ctx->UpdateSubresource(scene.texture.Get(),0,nullptr,color,4,0);
+    D3D11_TEXTURE2D_DESC desc; history.texture->GetDesc(&desc);
+    desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging; check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Sky observation staging");
+    float c[256][4]{};
+    c[0][2]=c[0][3]=32;c[1][0]=c[1][1]=1.f/32;c[2][0]=c[2][1]=1;
+    c[3][0]=1.01f;c[3][1]=-1;c[3][2]=c[3][3]=1;
+    c[4][0]=c[5][2]=c[6][1]=c[11][0]=1;
+    ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+    auto sample=[&](float wet,float depth) {
+        ctx->UpdateSubresource(water.texture.Get(),0,nullptr,&wet,4,0);
+        ctx->UpdateSubresource(opaque.texture.Get(),0,nullptr,&depth,4,0);
+        ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+        ID3D11ShaderResourceView *inputs[19]={water.srv.Get(),opaque.srv.Get(),scene.srv.Get()}; shader.bind(ctx,inputs);
+        ID3D11SamplerState *samplers[16]; std::fill_n(samplers,16,renderer.point.Get());ctx->PSSetSamplers(0,16,samplers);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        D3D11_VIEWPORT vp{0,0,2,8,0,1};ctx->RSSetViewports(1,&vp);ctx->OMSetRenderTargets(1,history.rtv.GetAddressOf(),nullptr);
+        ctx->Draw(3,0);ctx->ClearState();ctx->CopyResource(staging.Get(),history.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Sky observation readback");
+        int observed=0;bool matches=true;
+        for (int y=0;y<8;++y) for (int x=0;x<2;++x) {
+            const auto *p=static_cast<const BYTE*>(read.pData)+y*read.RowPitch+x*4;
+            if (p[3]) { ++observed;matches&=std::memcmp(p,color,4)==0; }
+        }
+        ctx->Unmap(staging.Get(),0);check(matches,"Observed sky color");return observed;
+    };
+    const int sky=sample(1,1),liquid=sample(.5f,1),land=sample(1,.5f);
+    printf("Water sky memory: %d sky cells, %d from water, %d from land\n",sky,liquid,land);
+    check(sky>0 && liquid==0 && land==0,"Water sky observations must exclude liquid and opaque foreground");
+}
+static void testClouds(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    CloudLayer clouds;
+    check(clouds.init(dev),"Cloud noise atlas");
+    const UINT n=32;
+    Texture scene;
+    check(scene.create(dev,n,n,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},true),"Cloud test target");
+    D3D11_TEXTURE2D_DESC desc; scene.texture->GetDesc(&desc);
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ; desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0;
+    ComPtr<ID3D11Texture2D> staging,depth;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Cloud test readback");
+    desc.Usage=D3D11_USAGE_DEFAULT; desc.CPUAccessFlags=0; desc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    desc.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&depth)) && SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&dsv)),"Cloud test depth");
+    auto sample=[&](bool sky,bool art,float coverage,float cameraZ,bool moon) {
+        float rows[256][4]{},world[256][4]{};
+        const float identity[]={1,0,0,0, 0,1,0,0, 0,0,sky?1.f:-1.f,0, 0,0,cameraZ,1};
+        NorthlightEffectRegisters::Screen screen{n,n,1,1,.1f,100,0,1};
+        NorthlightEffectRegisters::contactRows(screen,0,0,0,rows);
+        NorthlightEffectRegisters::cameraRows(screen,identity,world);
+        world[16][2]=1; world[16][3]=float(moon); world[165][2]=moon?-1.f:1.f;
+        world[161][2]=moon?1.f:-1.f; world[165][3]=float(!moon);
+        world[160][0]=coverage; world[160][1]=520;
+        std::fill_n(world[17],3,1.f); std::fill_n(world[18],3,.25f);
+        const float rgba[]={.75f,.75f,.75f,.6f};
+        ctx->ClearRenderTargetView(scene.rtv.Get(),rgba); ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,sky?1.f:.5f,0);
+        clouds.artwork=art;
+        check(renderer.render(dev,ctx,scene.rtv.Get(),dsv.Get(),rows,world,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+                              nullptr,nullptr,nullptr,coverage?&clouds:nullptr),"Cloud world pass");
+        ctx->CopyResource(staging.Get(),scene.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Cloud test map");
+        auto *pixel=static_cast<const uint8_t*>(read.pData)+(n/2)*read.RowPitch+(n/2)*4;
+        int red=pixel[0],alpha=pixel[3]; ctx->Unmap(staging.Get(),0); check(alpha==153,"Cloud pass changed alpha");
+        return red;
+    };
+    const int clear=sample(false,false,0,0,false);
+    const int sun=sample(false,false,1,0,false),moon=sample(false,false,1,0,true);
+    const int hidden=sample(true,false,1,0,false),sky=sample(true,true,1,0,false);
+    printf("Cloud readback: clear %d, sun-shadow %d, moon-shadow %d, sky off %d, sky on %d\n",clear,sun,moon,hidden,sky);
+    check(clear>180 && sun<clear-15 && moon<clear-15 && std::abs(hidden-clear)<=1 && sky<hidden-15 &&
+          std::abs(sample(false,true,1,700,false)-clear)<=1 && sample(false,true,1,0,false)==sun,"Cloud shadow, sky mask and altitude");
+
+    // A uniform noise volume isolates the raymarch and its blend with the base fog.
+    Texture field;
+    check(field.create(dev,1,1,DXGI_FORMAT_R32G32B32A32_FLOAT,DXGI_FORMAT_R32G32B32A32_FLOAT,{1,0},false),"Fog field");
+    D3D11_TEXTURE3D_DESC volume{1,1,1,1,DXGI_FORMAT_R8_UNORM,D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE,0,0};
+    uint8_t full=255;
+    D3D11_SUBRESOURCE_DATA noiseData{&full,1,1};
+    ComPtr<ID3D11Texture3D> noise;
+    ComPtr<ID3D11ShaderResourceView> noiseView;
+    check(SUCCEEDED(dev->CreateTexture3D(&volume,&noiseData,&noise)) && SUCCEEDED(dev->CreateShaderResourceView(noise.Get(),nullptr,&noiseView)),"Fog noise");
+    auto bankPixel=[&](bool enabled,float height,float tag) {
+        float rows[256][4]{},world[256][4]{};
+        const float basis[]={0,1,0,0, 0,0,1,0, 1,0,0,0, 0,0,height,1};
+        NorthlightEffectRegisters::Screen screen{n,n,1,1,.1f,100,0,1};
+        NorthlightEffectRegisters::cameraRows(screen,basis,world);
+        NorthlightEffectRegisters::contactRows(screen,0,0,0,rows);
+        world[15][2]=height; world[21][0]=1; world[21][3]=100;
+        world[27][0]=1; world[31][0]=world[31][1]=-256; world[31][2]=1.f/512;
+        world[58][1]=1; world[59][3]=.002f;
+        NorthlightFogClouds::Frame bank{};
+        bank.height=12; bank.sigmaMax=.08f; bank.sharpness=4; bank.threshold=.25f;
+        bank.invLarge=1/192.f; bank.invSmall=1/48.f;
+        NorthlightFogClouds::shaderConstants(bank,world+59);
+        const float node[]={0,0,0,tag}; ctx->UpdateSubresource(field.texture.Get(),0,nullptr,node,sizeof node,0);
+        const float white[]={1,1,1,.6f}; ctx->ClearRenderTargetView(scene.rtv.Get(),white);
+        ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+        check(renderer.render(dev,ctx,scene.rtv.Get(),dsv.Get(),rows,world,nullptr,nullptr,nullptr,nullptr,nullptr,
+                              field.srv.Get(),nullptr,nullptr,nullptr,nullptr,enabled?noiseView.Get():nullptr),"Fog bank pass");
+        ctx->CopyResource(staging.Get(),scene.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Fog bank map");
+        auto *pixel=static_cast<const uint8_t*>(read.pData)+(n/2)*read.RowPitch+(n/2)*4;
+        int red=pixel[0],alpha=pixel[3]; ctx->Unmap(staging.Get(),0);
+        check(alpha==153,"Fog bank changed alpha");
+        return red;
+    };
+    int base=bankPixel(false,4,1.25f),ground=bankPixel(true,4,1.25f);
+    printf("Fog bank readback: base %d, ground %d\n",base,ground);
+    check(ground<base-15 && bankPixel(true,90,1.25f)==bankPixel(false,90,1.25f) &&
+          bankPixel(true,4,0)==bankPixel(false,4,0),"Fog bank altitude, coverage and attenuation");
+}
+static void testStaticCutouts(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    const float vertices[][5]={{-1,1,.5f,0,0},{3,1,.5f,2,0},{-1,-3,.5f,0,2}};
+    D3D11_BUFFER_DESC bd{}; bd.ByteWidth=sizeof vertices; bd.BindFlags=D3D11_BIND_VERTEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA data{vertices,0,0};
+    ComPtr<ID3D11Buffer> vertex,vsConstants,psConstants;
+    check(SUCCEEDED(dev->CreateBuffer(&bd,&data,&vertex)),"Static cutout triangle");
+    bd.ByteWidth=7*16; bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    float transforms[7][4]{};
+    for (unsigned i=0;i<4;++i) transforms[i][i]=1;
+    for (unsigned i=0;i<3;++i) transforms[4+i][i]=1;
+    data.pSysMem=transforms;
+    check(SUCCEEDED(dev->CreateBuffer(&bd,&data,&vsConstants)),"Static cutout projection");
+    bd.ByteWidth=16;
+    float material[]={0,0,0,.5f}; data.pSysMem=material;
+    check(SUCCEEDED(dev->CreateBuffer(&bd,&data,&psConstants)),"Static cutout material");
+    Texture alpha;
+    check(alpha.create(dev,2,1,DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},false),"Static alpha art");
+    const uint32_t pixels[]={0x00ffffff,0xffffffff};
+    ctx->UpdateSubresource(alpha.texture.Get(),0,nullptr,pixels,8,0);
+    D3D11_TEXTURE2D_DESC td{}; td.Width=td.Height=8; td.ArraySize=td.MipLevels=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_D32_FLOAT; td.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    ComPtr<ID3D11Texture2D> depth,staging;
+    ComPtr<ID3D11DepthStencilView> dsv;
+    check(SUCCEEDED(dev->CreateTexture2D(&td,nullptr,&depth)) &&
+          SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&dsv)),"Static cutout depth");
+    td.BindFlags=0; td.Usage=D3D11_USAGE_STAGING; td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    check(SUCCEEDED(dev->CreateTexture2D(&td,nullptr,&staging)),"Static depth readback");
+    for (unsigned mode=0;mode<3;++mode) {
+        const auto *vsBytes=mode?bytes_ProjectCaster:bytes_PointProject;
+        const size_t vsSize=mode?sizeof bytes_ProjectCaster:sizeof bytes_PointProject;
+        const auto *psBytes=mode==0?bytes_PointCutout:mode==1?bytes_StaticCasterPS:bytes_StaticCasterOpaquePS;
+        const size_t psSize=mode==0?sizeof bytes_PointCutout:mode==1?sizeof bytes_StaticCasterPS:sizeof bytes_StaticCasterOpaquePS;
+        ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps; ComPtr<ID3D11InputLayout> layout;
+        D3D11_INPUT_ELEMENT_DESC fields[]={{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0}};
+        check(SUCCEEDED(dev->CreateVertexShader(vsBytes,vsSize,nullptr,&vs)) &&
+              SUCCEEDED(dev->CreatePixelShader(psBytes,psSize,nullptr,&ps)) &&
+              SUCCEEDED(dev->CreateInputLayout(fields,2,vsBytes,vsSize,&layout)),"Static cutout shader linkage");
+        ctx->ClearState(); ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+        D3D11_VIEWPORT vp{0,0,8,8,0,1}; ctx->RSSetViewports(1,&vp);
+        UINT stride=20,offset=0;
+        ctx->IASetInputLayout(layout.Get()); ctx->IASetVertexBuffers(0,1,vertex.GetAddressOf(),&stride,&offset);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(vs.Get(),nullptr,0); ctx->VSSetConstantBuffers(0,1,vsConstants.GetAddressOf());
+        ctx->PSSetShader(ps.Get(),nullptr,0); ctx->PSSetConstantBuffers(0,1,psConstants.GetAddressOf());
+        ctx->PSSetShaderResources(0,1,alpha.srv.GetAddressOf()); ctx->PSSetSamplers(0,1,renderer.point.GetAddressOf());
+        ctx->OMSetRenderTargets(0,nullptr,dsv.Get()); ctx->Draw(3,0); ctx->ClearState();
+        ctx->CopyResource(staging.Get(),depth.Get());
+        D3D11_MAPPED_SUBRESOURCE map{}; check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)),"Static cutout readback");
+        auto row=reinterpret_cast<const float *>(static_cast<const uint8_t *>(map.pData)+4*map.RowPitch);
+        const float left=row[2],right=row[6]; ctx->Unmap(staging.Get(),0);
+        check(left==(mode==2?.5f:1.f) && right==.5f,"Static point/directional alpha cutout and opaque depth linkage");
+    }
+    std::printf("Static caster linkage: point and directional alpha cutouts, opaque depth passed\n");
+}
+static void testNativeLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    NativeLighting native;
+    native.init(dev);
+    check(native.partial,"D3D11 partial constant buffer updates");
+    struct Rows { float c[31][4]{}; } rows;
+    rows.c[17][0]=.8f; rows.c[17][1]=.4f; rows.c[17][2]=.2f;
+    rows.c[21][0]=2; rows.c[21][1]=3; rows.c[21][2]=4;
+    rows.c[25][0]=1; rows.c[26][0]=.7f; rows.c[27][0]=.03f;
+    float world[256][4]{};
+    for (int i=0;i<4;++i) world[3+i][i]=1;
+    native.begin("Test");
+    native.observe(rows,1,world,{});
+    check(native.tracker.count==1,"Native light bank decode");
+    const auto light=NorthlightEquipmentLights::light(native.tracker.entries[0].source,1,.5f);
+    float constants[256][4]{};
+    std::copy_n(rows.c[0],31*4,constants[0]); constants[128][2]=37;
+    D3D11_BUFFER_DESC desc{}; desc.ByteWidth=sizeof constants; desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA data{constants,0,0};
+    ComPtr<ID3D11Buffer> buffer;
+    check(SUCCEEDED(dev->CreateBuffer(&desc,&data,&buffer)),"Native lighting fixture constants");
+    const UINT firstConstant=0,constantCount=256;
+    ctx->VSSetConstantBuffers1(0,1,buffer.GetAddressOf(),&firstConstant,&constantCount);
+    auto restore=native.bind(dev,ctx,buffer.Get(),rows,1,world,&light,1,constantCount);
+    check(restore==buffer,"Native light ownership binding");
+    ComPtr<ID3D11Buffer> bound; UINT actualFirst=0,actualCount=0;
+    ctx->VSGetConstantBuffers1(0,1,&bound,&actualFirst,&actualCount);
+    check(bound==native.replacement && actualFirst==firstConstant && actualCount==constantCount,"Native light replacement constant range");
+    desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Buffer> staging;
+    check(SUCCEEDED(dev->CreateBuffer(&desc,nullptr,&staging)),"Native constants readback");
+    ctx->CopyResource(staging.Get(),native.replacement.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Native constants map");
+    const auto *pixels=static_cast<const float *>(mapped.pData);
+    std::printf("Native ownership readback RGB %.4f, unrelated %.4f\n",pixels[17*4],pixels[128*4+2]);
+    check(std::abs(pixels[17*4]-.4f)<.0001f && pixels[128*4+2]==37,"Native ownership preserves unrelated constants");
+    ctx->Unmap(staging.Get(),0);
+    ctx->VSSetConstantBuffers1(0,1,restore.GetAddressOf(),&firstConstant,&constantCount);
+    ctx->CopyResource(staging.Get(),buffer.Get());
+    check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Native original constants map");
+    check(std::memcmp(mapped.pData,constants,sizeof constants)==0,"Native source constants preserved");
+    ctx->Unmap(staging.Get(),0); ctx->ClearState();
+    std::printf("Native light ownership: 50%% transferred, source and unrelated rows preserved\n");
+}
+static void testHud(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    HdrHud hud;
+    check(hud.init(dev),"Linear HUD shaders");
+    const char vertex[]=R"(struct V { float4 p:SV_Position; float4 tint:COLOR0; float4 secondary:COLOR1; float4 uv:TEXCOORD0; };
+        V main(uint i:SV_VertexID) { V v; v.uv=float4(float2((i<<1)&2,i&2),0,0); v.p=float4(v.uv.xy*float2(2,-2)+float2(-1,1),.5,1);
+        v.tint=v.secondary=1; return v; })";
+    ComPtr<ID3DBlob> blob;
+    ComPtr<ID3D11VertexShader> vs;
+    check(SUCCEEDED(D3DCompile(vertex,sizeof vertex,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,&blob,nullptr)) &&
+          SUCCEEDED(dev->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,&vs)),"HUD test vertex shader");
+    constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    Texture art,resolve;
+    check(art.create(dev,1,1,fmt,fmt,{1,0},true) && resolve.create(dev,4,4,fmt,fmt,{1,0},false),"HUD test textures");
+    D3D11_TEXTURE2D_DESC desc; resolve.texture->GetDesc(&desc);
+    desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> readback;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&readback)),"HUD test readback");
+    for (UINT samples:{1u,4u}) for (auto source:{D3D11_BLEND_SRC_ALPHA,D3D11_BLEND_ONE}) for (bool occluded:{false,true}) {
+        Texture frame;
+        check(frame.create(dev,4,4,fmt,fmt,{samples,0},true),"HUD framebuffer");
+        D3D11_TEXTURE2D_DESC depthDesc{}; frame.texture->GetDesc(&depthDesc);
+        depthDesc.Format=DXGI_FORMAT_D24_UNORM_S8_UINT; depthDesc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+        ComPtr<ID3D11Texture2D> depth;
+        ComPtr<ID3D11DepthStencilView> worldDepth;
+        check(SUCCEEDED(dev->CreateTexture2D(&depthDesc,nullptr,&depth)) &&
+              SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&worldDepth)),"World text depth");
+        const float bg[]={.25f,.25f,.25f,.375f},ink=source==D3D11_BLEND_ONE?.4f:.8f,rgba[]={ink,ink,ink,.5f};
+        ctx->ClearRenderTargetView(frame.rtv.Get(),bg); ctx->ClearRenderTargetView(art.rtv.Get(),rgba);
+        ctx->ClearDepthStencilView(worldDepth.Get(),D3D11_CLEAR_DEPTH,occluded?.25f:1.f,0);
+        D3D11_BLEND_DESC bs{}; auto &rt=bs.RenderTarget[0];
+        rt.BlendEnable=TRUE; rt.SrcBlend=source; rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+        rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD; rt.SrcBlendAlpha=D3D11_BLEND_ZERO; rt.DestBlendAlpha=D3D11_BLEND_ONE;
+        rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> blend;
+        check(SUCCEEDED(dev->CreateBlendState(&bs,&blend)),"HUD blend state");
+        ctx->ClearState(); ctx->OMSetBlendState(blend.Get(),nullptr,5);
+        ctx->OMSetRenderTargets(1,frame.rtv.GetAddressOf(),worldDepth.Get()); ctx->VSSetShader(vs.Get(),nullptr,0);
+        D3D11_VIEWPORT vp{0,0,4,4,0,1}; ctx->RSSetViewports(1,&vp);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->PSSetShaderResources(0,1,art.srv.GetAddressOf()); ctx->PSSetSamplers(0,1,renderer.point.GetAddressOf());
+        struct Triangle { void submit(ID3D11DeviceContext *ctx) const { ctx->Draw(3,0); } };
+        check(hud.draw(dev,ctx,renderer,frame.rtv.Get(),nullptr,Triangle{}),"Native HUD draw");
+        hud.finish(ctx,renderer);
+        ComPtr<ID3D11BlendState> restored; UINT mask=0; ctx->OMGetBlendState(&restored,nullptr,&mask);
+        ComPtr<ID3D11DepthStencilView> restoredDepth; ctx->OMGetRenderTargets(0,nullptr,&restoredDepth);
+        check(restored==blend && mask==5 && restoredDepth==worldDepth,"World text depth, sample mask and blend state restoration");
+        ctx->ClearState();
+        if (samples>1) ctx->ResolveSubresource(resolve.texture.Get(),0,frame.texture.Get(),0,fmt);
+        else ctx->CopyResource(resolve.texture.Get(),frame.texture.Get());
+        ctx->CopyResource(readback.Get(),resolve.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(SUCCEEDED(ctx->Map(readback.Get(),0,D3D11_MAP_READ,0,&mapped)),"HUD image readback");
+        auto *p=static_cast<const uint16_t *>(mapped.pData);
+        const float rgb=DirectX::PackedVector::XMConvertHalfToFloat(p[0]),alpha=DirectX::PackedVector::XMConvertHalfToFloat(p[3]);
+        ctx->Unmap(readback.Get(),0);
+        const float linear=(std::pow((.25f+.055f)/1.055f,2.4f)+std::pow((.8f+.055f)/1.055f,2.4f))*.5f;
+        float expected=1.055f*std::pow(linear,1/2.4f)-.055f;
+        if (samples==4) expected=(expected+.25f)*.5f;
+        if (occluded) expected=.25f;
+        std::printf("World text %s alpha at %ux MSAA, %s: %.4f alpha %.4f (reference %.4f)\n",
+                    source==D3D11_BLEND_ONE?"premultiplied":"straight",samples,occluded?"occluded":"visible",rgb,alpha,expected);
+        check(std::abs(rgb-expected)<.002f && alpha==.375f,"Linear world text colour, depth, alpha and per-sample coverage");
+    }
+}
+static void testWorldEmission(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    WorldEmission emission;
+    check(emission.init(dev),"World emission shaders");
+    const char fixture[]=R"(
+        float4 main(float4 p:SV_Position):SV_Target {clip(p.x-4);return float4(.5,.25,.125,.5);}
+        struct Layers {float4 color:SV_Target0; float4 opacity:SV_Target1;};
+        Layers mrt(float4 p:SV_Position) {Layers o; o.color=main(p); o.opacity=o.color; return o;}
+    )";
+    ComPtr<ID3DBlob> code;
+    ComPtr<ID3D11PixelShader> native;
+    check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,&code,nullptr)) &&
+          SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&native)),"World emitter fixture shader");
+    ComPtr<ID3D11PixelShader> withOpacity;
+    code.Reset();
+    check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"mrt","ps_5_0",0,0,&code,nullptr)) &&
+          SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&withOpacity)),"World emitter opacity fixture shader");
+    Texture art;
+    constexpr auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    constexpr auto artFormat=DXGI_FORMAT_B8G8R8A8_UNORM;
+    check(art.create(dev,1,1,artFormat,artFormat,{1,0},false),"World emitter fixture texture");
+    const uint8_t bytes[]={64,128,255,255};
+    ctx->UpdateSubresource(art.texture.Get(),0,nullptr,bytes,sizeof bytes,0);
+    uint64_t hash=14695981039346656037ull;
+    for (auto index:{2,1,0,3}) hash=(hash^bytes[index])*1099511628211ull;
+    const NorthlightEmission::Entry entry{hash,1,1,0,NorthlightEmission::Glow};
+    const unsigned header[]={0x31454c4e,1,sizeof entry,1};
+    wchar_t temporary[MAX_PATH]{},file[MAX_PATH]{};
+    check(GetTempPathW(MAX_PATH,temporary) && GetTempFileNameW(temporary,L"nle",0,file),"World emitter fixture catalog path");
+    {
+        std::ofstream out(std::filesystem::path(file),std::ios::binary);
+        out.write(reinterpret_cast<const char *>(header),sizeof header);
+        out.write(reinterpret_cast<const char *>(&entry),sizeof entry);
+    }
+    SkyEmission identity;
+    const bool loaded=identity.catalog.read(file);
+    DeleteFileW(file);
+    check(loaded,"World emitter fixture catalog");
+    for (UINT samples:{1u,4u}) for (unsigned mode:{0u,1u,2u,3u,4u}) {
+        Texture color,resolve;
+        check(color.create(dev,8,8,fmt,fmt,{samples,0},true) && resolve.create(dev,8,8,fmt,fmt,{1,0},false),"HDR emitter targets");
+        D3D11_TEXTURE2D_DESC desc{}; color.texture->GetDesc(&desc);
+        desc.Format=DXGI_FORMAT_D24_UNORM_S8_UINT; desc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+        ComPtr<ID3D11Texture2D> depth;
+        ComPtr<ID3D11DepthStencilView> dsv;
+        check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&depth)) && SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),nullptr,&dsv)),"HDR emitter depth");
+        resolve.texture->GetDesc(&desc); desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"HDR emitter readback texture");
+        D3D11_BLEND_DESC bs{}; auto &rt=bs.RenderTarget[0];
+        rt.BlendEnable=TRUE; rt.SrcBlend=mode==2?D3D11_BLEND_ONE:D3D11_BLEND_SRC_ALPHA;
+        rt.DestBlend=mode?D3D11_BLEND_INV_SRC_ALPHA:D3D11_BLEND_ONE;
+        rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        rt.SrcBlendAlpha=mode>=3?D3D11_BLEND_SRC_ALPHA:D3D11_BLEND_ONE;
+        rt.DestBlendAlpha=mode?D3D11_BLEND_INV_SRC_ALPHA:D3D11_BLEND_ZERO;
+        rt.RenderTargetWriteMask=mode==3?7:D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> blend;
+        check(SUCCEEDED(dev->CreateBlendState(&bs,&blend)),"HDR emitter native blend state");
+        D3D11_DEPTH_STENCIL_DESC depthState{};
+        depthState.DepthEnable=TRUE; depthState.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO; depthState.DepthFunc=D3D11_COMPARISON_LESS;
+        ComPtr<ID3D11DepthStencilState> readOnly;
+        check(SUCCEEDED(dev->CreateDepthStencilState(&depthState,&readOnly)),"HDR emitter read-only scene depth");
+        const float background[]={.125f,.125f,.125f,.375f};
+        ctx->ClearRenderTargetView(color.rtv.Get(),background); ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetShader(native.Get(),nullptr,0);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        D3D11_VIEWPORT viewport{0,0,8,8,0,1}; ctx->RSSetViewports(1,&viewport);
+        ctx->OMSetRenderTargets(1,color.rtv.GetAddressOf(),dsv.Get()); ctx->OMSetBlendState(blend.Get(),nullptr,5);
+        ctx->OMSetDepthStencilState(readOnly.Get(),0);
+        const DrawCall triangle{3,mode?2u:1u,0,0,0,false};
+        check(!emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle),"Uncatalogued world draw stays native");
+        ctx->PSSetShaderResources(0,1,art.srv.GetAddressOf());
+        if (mode==4) {
+            check(!emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle),"HDR squared alpha requires exact opacity program");
+            ctx->PSSetConstantBuffers(13,1,renderer.constants.GetAddressOf());
+        }
+        const auto opacity=[&] { return withOpacity.Get(); };
+        check(emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle,opacity),"Catalogued world emission capture");
+        ComPtr<ID3D11PixelShader> restored; ComPtr<ID3D11BlendState> restoredBlend; UINT mask=0;
+        ctx->PSGetShader(&restored,nullptr,nullptr); ctx->OMGetBlendState(&restoredBlend,nullptr,&mask);
+        check(restored==native && restoredBlend==blend && mask==5,"HDR emitter native state restoration");
+        if (mode==4) {
+            ComPtr<ID3D11Buffer> restoredFog; ctx->PSGetConstantBuffers(13,1,&restoredFog);
+            check(restoredFog==renderer.constants,"HDR emitter restores native pixel constants");
+        }
+        ctx->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0,0);
+        check(emission.draw(dev,ctx,renderer,color.rtv.Get(),dsv.Get(),identity,triangle,opacity),"Occluded world emitter submission");
+        ctx->ClearState();
+        if (samples>1) ctx->ResolveSubresource(resolve.texture.Get(),0,color.texture.Get(),0,fmt);
+        else ctx->CopyResource(resolve.texture.Get(),color.texture.Get());
+        ctx->CopyResource(staging.Get(),resolve.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)),"HDR emitter readback");
+        const auto *pixels=static_cast<const uint16_t *>(map.pData);
+        auto channel=[&](unsigned x,unsigned channel){return DirectX::PackedVector::XMConvertHalfToFloat(pixels[x*4+channel]);};
+        const float measured=channel(6,0), alpha=channel(6,3), cutout=channel(2,0);
+        ctx->Unmap(staging.Get(),0);
+        const float weighted=mode==2?.75f:mode?.375f:.25f;
+        const float linear=std::pow((.125f+.055f)/1.055f,2.4f)*(mode?.25f:1)+weighted;
+        const float encoded=1.055f*std::pow(linear,1/2.4f)-.055f;
+        const float expected=samples==4?(encoded+.125f)*.5f:encoded;
+        const float coveredAlpha=mode==4?.46875f:mode==3?.375f:mode?.84375f:.5f;
+        const float expectedAlpha=samples==4?(coveredAlpha+.375f)*.5f:coveredAlpha;
+        const char *names[]={"additive","straight alpha","premultiplied","RGB-only straight alpha","stock straight alpha"};
+        std::printf("World HDR %s emission %ux MSAA: %.4f, alpha %.4f, cutout %.4f\n",names[mode],samples,measured,alpha,cutout);
+        check(std::abs(measured-expected)<.002f && alpha==expectedAlpha && cutout==.125f,
+              "HDR emitter linear transfer, depth, cutout, sample mask and native alpha");
+    }
+}
+static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    LightingFixture f(dev,ctx,4,4);
+    SpellFog fog;
+    fog.classes=7;
+    check(fog.init(dev),"SpellFog constants");
+    fog.projection(f.world);
+    fog.active=true;
+    for (unsigned i=0;i<6;++i) fog.data[1+i/4][i%4]=i*.3f;
+    fog.data[0][1]=.3f;
+    SpellFog::Variant variant;
+    variant.code.assign(std::begin(bytes_SpellFogFixture),std::end(bytes_SpellFogFixture));
+    const char vertex[]=R"(cbuffer TestConstants:register(b0) {float4 ray;}
+        float4 main(uint id:SV_VertexID):SV_Position {
+            float2 uv=float2((id<<1)&2,id&2);
+            return float4(uv*float2(2,-2)+float2(-1,1),ray.y,1)*ray.x;
+        })";
+    ComPtr<ID3DBlob> code;
+    ComPtr<ID3D11VertexShader> vs;
+    check(SUCCEEDED(D3DCompile(vertex,sizeof vertex,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,&code,nullptr)) &&
+          SUCCEEDED(dev->CreateVertexShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&vs)),"SpellFog perspective fixture");
+    D3D11_BLEND_DESC bs{}; auto &rt=bs.RenderTarget[0];
+    rt.BlendEnable=TRUE; rt.SrcBlend=D3D11_BLEND_SRC_ALPHA; rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+    rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD; rt.SrcBlendAlpha=D3D11_BLEND_ZERO; rt.DestBlendAlpha=D3D11_BLEND_ONE;
+    rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    ComPtr<ID3D11BlendState> blend;
+    check(SUCCEEDED(dev->CreateBlendState(&bs,&blend)),"SpellFog alpha blend");
+    D3D11_DEPTH_STENCIL_DESC zs{}; zs.DepthEnable=TRUE; zs.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO; zs.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
+    ComPtr<ID3D11DepthStencilState> readOnly;
+    check(SUCCEEDED(dev->CreateDepthStencilState(&zs,&readOnly)),"SpellFog read-only depth state");
+    D3D11_BUFFER_DESC cb{}; cb.ByteWidth=16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> ray;
+    check(SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&ray)),"SpellFog fixture depth constants");
+    auto measure=[&](float distance,float opaqueDepth) {
+        ctx->ClearState(); f.clear();
+        const auto clear=f.pixel(0,2);
+        ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,opaqueDepth,0);
+        ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get()); ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
+        D3D11_VIEWPORT vp{0,0,4,4,0,1}; ctx->RSSetViewports(1,&vp);
+        check(!fog.admission(ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen[3]),"SpellFog rejects writable depth");
+        ctx->OMSetDepthStencilState(readOnly.Get(),0);
+        const auto mode=fog.admission(ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen[3]);
+        const float input[4]={distance,(1.f/distance-fog.data[2][2])/fog.data[2][3]};
+        ctx->UpdateSubresource(ray.Get(),0,nullptr,input,0,0);
+        ctx->VSSetShader(vs.Get(),nullptr,0); ctx->VSSetConstantBuffers(0,1,ray.GetAddressOf());
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        {
+            SpellFog::Binding binding;
+            check(mode==2 && fog.bind(dev,ctx,variant,mode,binding),"SpellFog admitted straight-alpha draw");
+            ctx->Draw(3,0);
+        }
+        ComPtr<ID3D11PixelShader> restored; ctx->PSGetShader(&restored,nullptr,nullptr);
+        check(!restored,"SpellFog native pixel shader restored");
+        ctx->ClearState();
+        check(f.pixel(0,2)==clear,"SpellFog retains native clip");
+        return f.pixel(2,2);
+    };
+    const auto nearby=measure(6,1),distant=measure(96,1),occluded=measure(96,.25f);
+    std::printf("SpellFog native straight alpha: near RGB %d/%d/%d, far RGB %d/%d/%d\n",
+                nearby[0],nearby[1],nearby[2],distant[0],distant[1],distant[2]);
+    check(nearby[0]>150 && distant[0]<nearby[0]-24 && distant[1]>nearby[1]+11 && std::abs(occluded[0]-128)<=1,
+          "SpellFog fragment depth, in-scatter and opaque occlusion");
+
+    NorthlightRegionalFog::Field field;
+    field.originX=field.originY=-64;
+    field.texels.fill({0,.018f,0,6});
+    const float eye[]={0,0,3,1,0},ambient[]={.1f,.1f,.1f};
+    f.world[25][3]=1;
+    f.world[26][1]=.4f;
+    f.world[58][0]=3.5f; f.world[58][1]=1.f/12;
+    f.world[59][3]=.0017f;
+    const auto clearAir= [&] {
+        fog.frame();
+        fog.sample(field,f.world,eye,ambient,{},nullptr);
+        check(fog.active && !fog.bankContribution,"SpellFog clear regional medium");
+        return measure(96,1);
+    }();
+    NorthlightFogClouds::Frame bank;
+    bank.active=true; bank.height=8; bank.sigmaMax=.08f; bank.sharpness=1;
+    constexpr size_t n=NorthlightFogClouds::N;
+    std::vector<uint8_t> volume(n*n*n,255);
+    fog.frame();
+    fog.sample(field,f.world,eye,ambient,bank,volume.data());
+    check(fog.active && fog.bankContribution,"SpellFog integrates the active world bank");
+    const auto inBank=measure(96,1);
+    std::printf("SpellFog ground bank: clear RGB %d/%d/%d, bank RGB %d/%d/%d\n",
+                clearAir[0],clearAir[1],clearAir[2],inBank[0],inBank[1],inBank[2]);
+    check(inBank[0]+15<clearAir[0] && inBank[1]>clearAir[1]+15 && inBank[3]==clearAir[3],
+          "SpellFog ground bank adds extinction and bank colour with native alpha");
+    fog.frame();
+    fog.sample(field,f.world,eye,ambient,{},nullptr);
+    check(!fog.bankContribution && measure(96,1)==clearAir,"SpellFog bank retires without stale data");
+    NorthlightForever::Frame authored;
+    authored.valid=true; authored.layer[0].flag[3]=1; authored.layer[0].p[1]=10;
+    fog.frame();
+    fog.sample(field,f.world,eye,ambient,bank,volume.data(),&authored);
+    const auto inAuthored=measure(96,1);
+    check(fog.active && !fog.bankContribution && inAuthored[0]<inBank[0] && inAuthored[3]==clearAir[3],
+          "SpellFog uses authored extinction in place of regional banks");
+}
+static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    MovingParticleLights capture;
+    check(capture.init(dev),"Moving particle capture initialization");
+    const char fixture[]=R"(
+        struct V {float4 p:SV_Position;float4 c[2]:COLOR0;float4 uv[8]:TEXCOORD0;float4 fog:FOG0;
+                  float4 clip0:SV_ClipDistance0;float2 clip1:SV_ClipDistance1;};
+        cbuffer Pose:register(b0) {float4 centre;float4 tint;};
+        V VS(uint id:SV_VertexID) {
+            uint corners[6]={0,1,2,2,1,3};
+            uint corner=centre.z>0?id:corners[id];
+            V o=(V)0;
+            o.p=float4(centre.xy+.1*float2(corner&1,corner>>1),10.99,11);
+            o.c[0]=tint; o.uv[0].x=centre.w; o.fog=0; o.clip0=1; o.clip1=1; return o;
+        }
+        Texture2D<float4> art:register(t0);
+        float4 PS(V v):SV_Target {clip(v.uv[0].x); return v.c[0]*art.Load(int3(0,0,0))*v.fog.x;}
+    )";
+    ComPtr<ID3DBlob> vsCode,psCode;
+    ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps;
+    check(SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"VS","vs_5_0",0,0,&vsCode,nullptr)) &&
+          SUCCEEDED(D3DCompile(fixture,sizeof fixture,nullptr,nullptr,nullptr,"PS","ps_5_0",0,0,&psCode,nullptr)) &&
+          SUCCEEDED(dev->CreateVertexShader(vsCode->GetBufferPointer(),vsCode->GetBufferSize(),nullptr,&vs)) &&
+          SUCCEEDED(dev->CreatePixelShader(psCode->GetBufferPointer(),psCode->GetBufferSize(),nullptr,&ps)),"Native particle fixture shaders");
+    const auto *code=static_cast<const char *>(psCode->GetBufferPointer());
+    const std::vector<char> native(code,code+psCode->GetBufferSize());
+    Texture art;
+    constexpr auto fmt=DXGI_FORMAT_B8G8R8A8_UNORM;
+    check(art.create(dev,1,1,fmt,fmt,{1,0},false),"Particle emission fixture texture");
+    const uint8_t bytes[]={224,208,240,255};
+    ctx->UpdateSubresource(art.texture.Get(),0,nullptr,bytes,sizeof bytes,0);
+    uint64_t hash=14695981039346656037ull;
+    for (auto channel:{2,1,0,3}) hash=(hash^bytes[channel])*1099511628211ull;
+    const NorthlightEmission::Entry entry{hash,1,1,0,NorthlightEmission::Glow};
+    const uint32_t header[]={0x31454c4e,1,sizeof entry,1};
+    wchar_t temporary[MAX_PATH]{},file[MAX_PATH]{};
+    check(GetTempPathW(MAX_PATH,temporary) && GetTempFileNameW(temporary,L"nlp",0,file),"Particle emission catalog path");
+    {
+        std::ofstream out(std::filesystem::path(file),std::ios::binary);
+        out.write(reinterpret_cast<const char *>(header),sizeof header);
+        out.write(reinterpret_cast<const char *>(&entry),sizeof entry);
+    }
+    SkyEmission identity;
+    const bool loaded=identity.catalog.read(file);
+    DeleteFileW(file);
+    check(loaded,"Particle emission catalog");
+    LightingFixture f(dev,ctx);
+    D3D11_BLEND_DESC bs{}; auto &rt=bs.RenderTarget[0];
+    rt.BlendEnable=TRUE; rt.SrcBlend=D3D11_BLEND_SRC_ALPHA; rt.DestBlend=D3D11_BLEND_ONE;
+    rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD; rt.SrcBlendAlpha=D3D11_BLEND_ZERO; rt.DestBlendAlpha=D3D11_BLEND_ONE;
+    rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    ComPtr<ID3D11BlendState> blend;
+    check(SUCCEEDED(dev->CreateBlendState(&bs,&blend)),"Particle fixture blend");
+    D3D11_DEPTH_STENCIL_DESC depth{}; depth.DepthEnable=TRUE; depth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+    depth.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
+    ComPtr<ID3D11DepthStencilState> readOnly;
+    check(SUCCEEDED(dev->CreateDepthStencilState(&depth,&readOnly)),"Particle read-only depth");
+    D3D11_BUFFER_DESC cb{}; cb.ByteWidth=32; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> pose;
+    check(SUCCEEDED(dev->CreateBuffer(&cb,nullptr,&pose)),"Particle pose constants");
+    const std::vector<NorthlightLocalLights::Light> empty;
+    NorthlightLocalLightSelection::Tracker tracker;
+    const auto *eye=f.world[6];
+    auto measure=[&](float x,bool strip,bool blue,bool visible) {
+        ctx->ClearState();
+        const float input[8]={x,0,strip?1.f:0.f,visible?1.f:-1.f,blue?.05f:1,0,blue?1.f:.05f,.75f};
+        ctx->UpdateSubresource(pose.Get(),0,nullptr,input,0,0);
+        ctx->VSSetShader(vs.Get(),nullptr,0); ctx->VSSetConstantBuffers(0,1,pose.GetAddressOf());
+        ctx->PSSetShader(ps.Get(),nullptr,0);
+        ctx->IASetPrimitiveTopology(strip?D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP:D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        D3D11_VIEWPORT viewport{0,0,64,64,0,1}; ctx->RSSetViewports(1,&viewport);
+        ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
+        ctx->OMSetDepthStencilState(readOnly.Get(),0); ctx->OMSetBlendState(blend.Get(),nullptr,~0u);
+        const DrawCall draw{strip?4u:6u,1,0,0,0,false};
+        check(!capture.capture(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),draw,f.world,1,"Fixture",native,identity),"Uncatalogued particle remains native");
+        ctx->PSSetShaderResources(0,1,art.srv.GetAddressOf());
+        check(capture.capture(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),draw,f.world,1,"Fixture",native,identity),"Capturing translated particle geometry");
+        ComPtr<ID3D11RenderTargetView> restored; ComPtr<ID3D11DepthStencilView> restoredDepth;
+        ctx->OMGetRenderTargets(1,&restored,&restoredDepth);
+        check(restored==f.scene.rtv && restoredDepth==f.depth,"Particle capture restores native targets");
+        capture.finish(ctx); ctx->Flush();
+        bool ready=false;
+        for (unsigned attempt=0;attempt<500 && !ready;++attempt) {
+            ready=capture.publish(ctx,"Fixture",eye,empty,nullptr,0,tracker);
+            if (!ready) Sleep(1);
+        }
+        check(ready,"Particle GPU signal and asynchronous readback");
+    };
+    measure(0,false,false,true);
+    check(capture.lights.outputCount==1,"Native particle clusters to one local light");
+    const auto red=capture.lights.output[0];
+    measure(1,true,true,true);
+    check(capture.lights.outputCount==1,"Native ribbon strip clusters to one local light");
+    const auto blue=capture.lights.output[0];
+    std::printf("Particle positions %.3f to %.3f, colors %.3f/%.3f and %.3f/%.3f, tracking %u\n",
+                red.position[0],blue.position[0],red.diffuse[0],red.diffuse[2],blue.diffuse[0],blue.diffuse[2],
+                unsigned(red.sourceId==blue.sourceId));
+    check(red.sourceId==blue.sourceId && blue.position[0]>red.position[0]+.9f &&
+          red.diffuse[0]>red.diffuse[2]*4 && blue.diffuse[2]>blue.diffuse[0]*4,
+          "Native particle position and emitted texture colour follow the animation");
+    auto receiver=[&](const NorthlightLocalLights::Light *light) {
+        LampConstants lamps;
+        if (light) {
+            std::copy_n(light->position,3,lamps.position[0]); lamps.position[0][3]=light->attenuationEnd;
+            std::copy_n(light->diffuse,3,lamps.colour[0]); lamps.colour[0][3]=NorthlightLocalLightSelection::transport(*light);
+        }
+        ctx->ClearState(); f.clear();
+        f.world[52][0]=light?1.f:0.f; f.world[52][1]=1;
+        check(renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,f.world,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+                              light?&lamps:nullptr),"Particle light reaches the world receiver");
+        return f.pixel(35,32);
+    };
+    const auto lit=receiver(&blue),emptyPixel=receiver(nullptr);
+    check(lit[2]>emptyPixel[2]+3,"Blue particle illuminates nearby geometry");
+    measure(1,true,true,false);
+    check(!capture.lights.outputCount,"Native particle cutout removes light with no release tail");
+    std::printf("Moving particle lights: red %.3f, moved blue %.3f, receiver blue %d vs %d\n",
+                red.diffuse[0],blue.diffuse[2],lit[2],emptyPixel[2]);
+}
+static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    testHud(dev,ctx,renderer);
+    using namespace NorthlightHdrSettingsContract;
+    Hdr hdr;
+    hdr.settings[ExposureMode]=0; hdr.settings[BloomStrength]=0;
+    hdr.settings[PaperWhite]=200; hdr.settings[UIWhite]=120; hdr.settings[PeakMode]=0; hdr.settings[MaxNits]=800;
+    check(hdr.init(dev),"HDR shader initialization");
+    Texture scene;
+    check(scene.create(dev,8,8,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},true),"HDR target");
+    D3D11_TEXTURE2D_DESC desc{}; scene.texture->GetDesc(&desc);
+    desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging; check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"HDR readback");
+    auto measure=[&](float input,bool world) {
+        const float rgba[]={input,input,input,.375f};
+        ctx->ClearRenderTargetView(scene.rtv.Get(),rgba);
+        if (world) check(hdr.process(dev,ctx,renderer,scene.rtv.Get(),true),"HDR world pass");
+        check(hdr.process(dev,ctx,renderer,scene.rtv.Get(),false),"HDR display pass");
+        ctx->CopyResource(staging.Get(),scene.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{}; check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"HDR map");
+        auto *pixel=static_cast<const uint16_t *>(mapped.pData);
+        float value=DirectX::PackedVector::XMConvertHalfToFloat(pixel[0]),alpha=DirectX::PackedVector::XMConvertHalfToFloat(pixel[3]);
+        ctx->Unmap(staging.Get(),0);
+        check(alpha==.375f,"HDR alpha");
+        return value*80;
+    };
+    float paper=measure(1,true),ui=measure(1,false),high=measure(2,true);
+    printf("scRGB readback: world white %.2f nits, UI white %.2f nits, highlight %.2f nits\n",paper,ui,high);
+    check(std::abs(paper-200)<1 && std::abs(ui-120)<1 && high>paper && high<=800,"HDR reference white and headroom");
+    hdr.settings[BloomStrength]=1;
+    for (float wide:{0.f,1.f}) {
+        hdr.settings[WideBloom]=wide;
+        check(measure(2,true)>high+1,"HDR bloom energy");
+    }
+    // The client copies the world into a larger BGRA texture before drawing the HUD.
+    // Check an offset rectangle and its unchanged border on the actual device.
+    const float color[]={.25f,.5f,.75f,.375f};
+    ctx->ClearRenderTargetView(scene.rtv.Get(),color);
+    desc.Width=16; desc.Height=12; desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    std::vector<uint32_t> zeros(desc.Width*desc.Height);
+    D3D11_SUBRESOURCE_DATA initial{zeros.data(),desc.Width*4,0};
+    ComPtr<ID3D11Texture2D> legacy;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,&initial,&legacy)),"Client copy target");
+    const D3D11_BOX rectangle={2,1,0,6,4,1};
+    check(hdr.copyLegacy(dev,ctx,renderer,scene.texture.Get(),legacy.Get(),0,&rectangle,5,3),"Client FP16 rectangle copy");
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    check(SUCCEEDED(ctx->Map(legacy.Get(),0,D3D11_MAP_READ,0,&mapped)),"Client rectangle readback");
+    bool matches=true;
+    for (UINT y=0;y<desc.Height;++y) for (UINT x=0;x<desc.Width;++x) {
+        const auto *p=static_cast<const uint8_t*>(mapped.pData)+y*mapped.RowPitch+4*x;
+        if (x>=5 && x<9 && y>=3 && y<6) matches&=p[0]==191 && (p[1]==127 || p[1]==128) && p[2]==64 && p[3]==96;
+        else matches&=(p[0]|p[1]|p[2]|p[3])==0;
+    }
+    ctx->Unmap(legacy.Get(),0);
+    check(matches,"Client BGRA scene copy channel order, alpha and rectangle bounds");
+}
+int wmain(int argc,wchar_t **argv) try {
+    ComPtr<ID3D11Device> device;
+    check(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,nullptr)),"Hardware D3D11 device");
+    ComPtr<ID3D11Device1> dev;
+    ComPtr<ID3D11DeviceContext1> ctx;
+    check(SUCCEEDED(device.As(&dev)),"Device 11.1 interface");
+    dev->GetImmediateContext1(&ctx);
+    for (int i=1;i<argc;++i) {
+        if (std::wstring_view(argv[i])==L"--spell-fog") {
+            SpellFog fog;
+            check(++i<argc && fog.load(argv[i]),"Invalid native SpellFog cache");
+            for (const auto &item:fog.pixels) {
+                const auto &code=item.second.code;
+                ComPtr<ID3D11PixelShader> ps;
+                check(SUCCEEDED(dev->CreatePixelShader(code.data(),code.size(),nullptr,&ps)),"Unsupported native SpellFog shader");
+            }
+            printf("%zu native SpellFog shaders accepted by the hardware driver\n",fog.pixels.size());
+            continue;
+        }
+        if (std::wstring_view(argv[i])==L"--materials") {
+            unsigned accepted=0,neutralAccepted=0;
+            check(++i<argc && readMaterialCache(argv[i],[&](uint64_t,unsigned,MaterialLayout,const std::vector<char> &code,
+                                                          const NeutralTerrainCode &neutral){
+                ComPtr<ID3D11PixelShader> ps;
+                if (FAILED(dev->CreatePixelShader(code.data(),code.size(),nullptr,&ps))) return false;
+                ++accepted;
+                if (!neutral.material.empty()) {
+                    ps.Reset();
+                    if (FAILED(dev->CreatePixelShader(neutral.material.data(),neutral.material.size(),nullptr,&ps))) return false;
+                    ps.Reset();
+                    if (FAILED(dev->CreatePixelShader(neutral.stock.data(),neutral.stock.size(),nullptr,&ps))) return false;
+                    ++neutralAccepted;
+                }
+                return true;
+            }),"Invalid native material cache or unsupported material shader");
+            printf("%u native material shaders, %u terrain-shadow derivatives accepted by the hardware driver\n",accepted,neutralAccepted);
+            continue;
+        }
+        unsigned accepted=0;
+        for (const auto &entry:std::filesystem::recursive_directory_iterator(argv[i])) {
+            if (entry.path().extension()!=L".cso") continue;
+            ComPtr<ID3DBlob> code;
+            check(SUCCEEDED(D3DReadFileToBlob(entry.path().c_str(),&code)),"Read shader binary");
+            auto *data=code->GetBufferPointer(); auto size=code->GetBufferSize();
+            ComPtr<ID3D11ShaderReflection> reflection;
+            D3D11_SHADER_DESC desc{};
+            check(SUCCEEDED(D3DReflect(data,size,IID_PPV_ARGS(&reflection))) && SUCCEEDED(reflection->GetDesc(&desc)),"Reflect shader");
+            ComPtr<ID3D11VertexShader> vs;
+            ComPtr<ID3D11PixelShader> ps;
+            HRESULT hr=E_INVALIDARG;
+            switch (D3D11_SHVER_GET_TYPE(desc.Version)) {
+            case D3D11_SHVER_VERTEX_SHADER: hr=dev->CreateVertexShader(data,size,nullptr,&vs); break;
+            case D3D11_SHVER_PIXEL_SHADER: hr=dev->CreatePixelShader(data,size,nullptr,&ps); break;
+            }
+            if (FAILED(hr)) { fwprintf(stderr,L"Rejected %ls (%#lx)\n",entry.path().c_str(),hr); return 1; }
+            ++accepted;
+        }
+        check(accepted>0,"Empty shader pack");
+        printf("%u shader binaries accepted by the hardware driver\n",accepted);
+    }
+    Contact contact;
+    check(contact.init(dev.Get()),"Contact initialization");
+    unsigned failed=0;
+    auto run=[&](auto fixture,auto&&... args) {
+        try { fixture(dev.Get(),ctx.Get(),args...); }
+        catch (const std::exception &e) { fprintf(stderr,"GPU check failed: %s\n",e.what()); ++failed; ctx->ClearState(); }
+    };
+    run(testStaticCutouts,contact);
+    run(testNativeLights);
+    run(testMovingParticleLights,contact);
+    run(testWorldEmission,contact);
+    run(testSpellFog);
+    run(testHdr,contact);
+    run(testAuthoredFog,contact);
+    run(testActorLighting,contact);
+    run(testWaterInteractions,contact);
+    run(testProbeLighting,contact);
+    run(testDisplacement,contact);
+    run(test,contact,1,128,80);
+    run(test,contact,4,125,81);
+    run(testClouds,contact);
+    run(testWaterGround);
+    run(testNativeBlobShadow,contact);
+    run(testMirror,contact);
+    run(testWaterSky,contact);
+    run(testWeather,contact);
+    run(testSkyEmission,contact);
+    run(testNativeGlare,contact);
+    run(testAngularSky,contact);
+    run(test,contact,1,128,80);
+    return failed?1:0;
+} catch (const std::exception &e) {
+    fprintf(stderr,"%s\n",e.what()); return 1;
+}

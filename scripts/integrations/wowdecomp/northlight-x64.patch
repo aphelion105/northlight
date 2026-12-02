@@ -9946,7 +9946,7 @@ index c2e877f..b7a4458 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..a2896b5 100644
+index e92fb9f..9f69c97 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
 @@ -13,3 +13,155 @@ target_link_libraries(WorldClient
@@ -10017,7 +10017,7 @@ index e92fb9f..a2896b5 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/ao_actor.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
@@ -14062,7 +14062,7 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..55f0216
+index 0000000..7d27be0
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 @@ -0,0 +1,6323 @@
@@ -20324,9 +20324,9 @@ index 0000000..55f0216
 +    if (WorldCamera(camera)) {
 +        NorthlightSurfaceFrame surface;
 +        std::memcpy(surface.c[1], camera[1], sizeof(surface.c[1]));
-+        std::memcpy(surface.c[4], camera[3], 3 * sizeof(surface.c[4]));
++        std::memcpy(surface.c[4], camera[3], 4 * sizeof(surface.c[4]));
 +        lensMotion.update(surface, unsigned(weather.kind), quality.weatherWindDirection, quality.weatherWindStrength,
-+                          quality.weatherCameraMotion != 0, now);
++                          quality.weatherCameraMotion != 0, now, weather.intensity);
 +    }
 +    const float heat = weather.kind == NorthlightWeather::Kind::Snow && quality.localLights
 +        ? WeatherLensHeat(CMap::mapName, day.m_cameraPos, day.m_playerPos) : 0.0f;
@@ -20351,7 +20351,7 @@ index 0000000..55f0216
 +        gate = 0.0f;
 +    }
 +    motion.update(frame->camera, unsigned(frame->weather.kind), quality.weatherWindDirection,
-+                  quality.weatherWindStrength, quality.weatherCameraMotion != 0, now);
++                  quality.weatherWindStrength, quality.weatherCameraMotion != 0, now, frame->weather.intensity);
 +    gate += (1.0f - gate) * 0.1f;
 +    GxEffects::CaptureDiagnosticScene(Diagnostic::Weather, "menu-before-lens");
 +    DrawLens(frame->weather, LensStrengthFor(frame->weather.kind), lens, motion.flow, gate, 0.0f, now);

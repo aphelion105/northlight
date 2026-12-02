@@ -129,6 +129,7 @@ public:
             const float since=float(now-track.lastSailing)*.001f;
             const float fade=track.seen==now?4.f:1.f;
             auto& boat=output.boats[output.boatCount++];
+            boat.trailCount=0;
             std::copy_n(ship.position,3,boat.position);
             std::copy_n(track.heading,2,boat.direction);
             boat.speed=sailing?ship.speed:track.sailingSpeed*std::max(0.f,1.f-since/fade);

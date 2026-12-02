@@ -48,9 +48,14 @@ def glslang(explicit):
 def compile_shaders(tool, generated):
     """src/vklayer/*.vert|*.frag -> <generated>/<name>_<stage>.h, a uint32_t array named like the file."""
     generated.mkdir(parents=True, exist_ok=True)
-    for source in sorted((northlight_paths.SRC / 'vklayer').glob('*.vert')) + sorted((northlight_paths.SRC / 'vklayer').glob('*.frag')):
+    layer = northlight_paths.SRC / 'vklayer'
+    lens = Path(__file__).resolve().parent / 'integrations/wowdecomp/shaders/WeatherLens.vert'
+    for source in [*sorted(layer.glob('*.vert')), *sorted(layer.glob('*.frag')), lens]:
         name = source.stem + '_' + source.suffix[1:]
-        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', '--vn', name + '_spv',
+        flags = ['-DNORTHLIGHT_LAYER_RAIN=1'] if source == lens else []
+        if source.name == 'lens_rain.frag':
+            flags.append('-I' + str(northlight_paths.SHADERS))
+        result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', *flags, '--vn', name + '_spv',
                                  '-o', str(generated / (name + '.h')), str(source)], capture_output=True, text=True)
         if result.returncode:
             raise SystemExit(f'glslang failed on {source.name}: {result.stdout}{result.stderr}')
@@ -69,7 +74,7 @@ def main():
     compile_shaders(glslang(args.glslang), generated)
     dll = out / 'VkLayer_northlight.dll'
     command = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', '-shared',
-               '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated), str(SOURCE), '-o', str(dll), '-luser32']
+               '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated), '-I', str(northlight_paths.SRC / 'water'), str(SOURCE), '-o', str(dll), '-luser32']
     result = subprocess.run(command, env=northlight_paths.zig_env())
     if result.returncode:
         raise SystemExit(result.returncode)

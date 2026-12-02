@@ -49,6 +49,30 @@ TERRAIN_SPAWN = (6132.55, -2047.18, 416.50, 3.741)
 # Ratchet (AreaTable 392), on the road above the harbor in Kalimdor_39_33.
 RATCHET_SPAWN = (-948.0, -3749.0, 6.2, 1.5 * math.pi)
 RATCHET_PAN = 'ratchet-pan'
+SUBMERGED = 'ratchet-underwater'
+SUBMERGED_SPAWN = (-994.0, -4050.0, -32.0, math.pi)
+SEWERS = 'dalaran-sewers-underwater'
+# Inside the Underbelly's authored WMO pool, whose surface is at 561.23 yards.
+SEWERS_SPAWN = (5781.23, 603.11, 552.0, 0.0)
+SEWERS_TILE = '30_21'
+HARBOUR = 'ratchet-harbour'
+# Fixed above the bay, facing the Ratchet waterfront.
+HARBOUR_SPAWN = (-971.0, -3834.0, 12.0, 1.4)
+MAGMA = 'searing-gorge-magma'
+# Over the broad 129.3-yard lava bed in Searing Gorge.
+MAGMA_SPAWN = (-7806.25, -1281.25, 143.0, 0.0)
+AURORA = 'icecrown-aurora'
+# In the Icecrown Citadel sky volume with open sky above the valley.
+AURORA_SPAWN = (6265.0, 2345.0, 760.0, 0.3)
+AURORA_TILE = '27_20'
+CANOPY = 'elwynn-canopy'
+# Facing a stand of Elwynn trees with the reviewed native canopy texture.
+CANOPY_SPAWN = (-9444.0, 75.0, 69.0, 3.05)
+CANOPY_TILE = '31_49'
+FELWOOD = 'felwood-river-transition'
+# Twilight Vale holds both ordinary water and the fading Felwood river style.
+FELWOOD_SPAWN = (5120.0, -202.0, 251.0, 0.02)
+FELWOOD_TILE = '32_22'
 RATCHET_CROWD_SIZE = 32
 RATCHET_PHASES = ('idle', 'left', 'right', 'done')
 # Valgarde (AreaTable 3981), beside the inn facing the cliffs across Daggercap Bay.
@@ -64,7 +88,8 @@ PRIME = 0x894B645E89E1535BBDAD5B8B290650530801B18EBFBF5E8FAB3C82872A3E9BB7
 GENERATOR = 7
 SERVER_KEY = bytes.fromhex('cc98ae04e897eaca12ddc09342915357')
 CLIENT_KEY = bytes.fromhex('c2b3723cc6aed9b5343c53ee2f4367ce')
-SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrain', RATCHET_PAN, VALGARDE)
+SCENES = ('solo', 'crowd', 'm2-stress', 'rain', 'shoreline', 'interior', 'terrain', RATCHET_PAN, VALGARDE,
+          SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD)
 RAIN_STATE = 5  # Heavy rain in the 3.3.5 SMSG_WEATHER state table.
 CROWD_SIZES = range(50, 129)
 SMALL_BENCHMARK_CROWD = 8
@@ -115,6 +140,13 @@ def crowd_roster(count=DEFAULT_CROWD_SIZE, *, stress=False):
 
 
 def scene_roster(scene, crowd_size=DEFAULT_CROWD_SIZE):
+    if scene in (SUBMERGED, SEWERS, HARBOUR, MAGMA, AURORA, CANOPY, FELWOOD):
+        roster = crowd_roster(SMALL_BENCHMARK_CROWD)
+        spawn = spawn_for(scene)
+        for guid, (name, pos, appearance, equipment) in roster.items():
+            shifted = tuple(pos[i] - SPAWN[i] + spawn[i] for i in range(3)) + (pos[3],)
+            roster[guid] = name, shifted, appearance, equipment
+        return roster
     if scene in (RATCHET_PAN, VALGARDE):
         # Ground heights sampled from the stock ADTs. Each ring alternates an
         # enchanted character and one without a weapon or enchant.
@@ -154,8 +186,10 @@ def rain_packet():
     return struct.pack('<IfB', RAIN_STATE, .85, 1)
 
 
-def login_clock():
-    hour, minute = divmod(WORLD_MINUTE, 60)
+def login_clock(world_minute=WORLD_MINUTE):
+    if not 0 <= world_minute < 24 * 60:
+        raise ValueError('World minute must be between 0 and 1439')
+    hour, minute = divmod(world_minute, 60)
     return struct.pack('<IfI', (26 << 24) | (10 << 20) | (18 << 14) | (3 << 11) | (hour << 6) | minute, 0, 0)
 
 
@@ -256,13 +290,25 @@ def send_realm_lists(incoming, sock, world_port):
 
 def spawn_for(scene):
     return {'shoreline': SHORELINE_SPAWN, 'interior': INTERIOR_SPAWN,
-            'terrain': TERRAIN_SPAWN, RATCHET_PAN: RATCHET_SPAWN, VALGARDE: VALGARDE_SPAWN}.get(scene, SPAWN)
+            'terrain': TERRAIN_SPAWN, RATCHET_PAN: RATCHET_SPAWN, SUBMERGED: SUBMERGED_SPAWN,
+            HARBOUR: HARBOUR_SPAWN, MAGMA: MAGMA_SPAWN, VALGARDE: VALGARDE_SPAWN,
+            AURORA: AURORA_SPAWN, SEWERS: SEWERS_SPAWN, CANOPY: CANOPY_SPAWN, FELWOOD: FELWOOD_SPAWN}.get(scene, SPAWN)
 
 
 def map_for(scene):
+    if scene == MAGMA:
+        return (0, 51, 'Azeroth')
     if scene == VALGARDE:
         return (MAP, 495, 'Northrend')
-    return (1, 392, 'Kalimdor') if scene == RATCHET_PAN else (MAP, ZONE, 'Northrend')
+    if scene == SEWERS:
+        return (MAP, 4560, 'Northrend')
+    if scene == AURORA:
+        return (MAP, 210, 'Northrend')
+    if scene == CANOPY:
+        return (0, 12, 'Azeroth')
+    if scene == FELWOOD:
+        return (1, 2077, 'Kalimdor')
+    return (1, 392, 'Kalimdor') if scene in (RATCHET_PAN, SUBMERGED, HARBOUR) else (MAP, ZONE, 'Northrend')
 
 
 def ratchet_camera_marker(body):
@@ -284,8 +330,8 @@ def gameplay_message(body):
     return None
 
 
-def character_list(spawn=SPAWN, *, map_id=MAP, zone=ZONE):
-    appearance = bytes([1, 1, 0, 0, 0, 0, 0, 0, 80])  # Human male warrior.
+def character_list(spawn=SPAWN, *, map_id=MAP, zone=ZONE, race=1):
+    appearance = bytes([race, 1, 0, 0, 0, 0, 0, 0, 80])
     position = struct.pack('<II3f', zone, map_id, *spawn[:3])
     return b'\x01' + struct.pack('<Q', 1) + PLAYER + appearance + position + bytes(25 + 23 * 9)
 
@@ -393,7 +439,8 @@ def mesh_travel_stop(spawn, sequence):
 
 
 def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=None, camera_turn=None, *,
-          flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False):
+          flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False, rain=False,
+          world_minute=WORLD_MINUTE, menu_race=1):
     roster = scene_roster(scene, crowd_size)
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
@@ -500,11 +547,11 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
             if opcode is None:
                 return
             if opcode == 0x037:
-                send(0x03B, character_list(spawn, map_id=map_id, zone=zone))
+                send(0x03B, character_list(spawn, map_id=map_id, zone=zone, race=menu_race))
                 print('CHAR_LIST', flush=True)
             elif opcode == 0x03D and body == struct.pack('<Q', 1) and not in_world:
                 send(0x236, struct.pack('<I4f', map_id, *spawn))
-                send(0x042, login_clock())
+                send(0x042, login_clock(world_minute))
                 send(0x12A, bytes(5))  # Initial spell and cooldown counts.
                 send(0x0A9, player_create(spawn, flying=flying))
                 send_camera_updates(1)
@@ -544,7 +591,7 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 label = 'CAMERA_TURN_ACK' if pending_camera == 1 else 'CAMERA_ROUTE_ACK'
                 print(f'{label} sequence={pending_camera}', flush=True)
                 pending_camera = None
-            elif scene in ('rain', 'shoreline') and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
+            elif (rain or scene in ('rain', 'shoreline')) and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
                 if opcode not in weather_triggered:
                     body = rain_packet()
                     send(0x2F4, body)
@@ -579,7 +626,9 @@ def serve(server, handler):
             try:
                 handler(connection)
             except (ValueError, OSError) as error:
-                print(f'CONNECTION_ENDED {error}', flush=True)
+                detail = (f'{type(error).__name__} errno={error.errno} winerror={getattr(error, "winerror", None)}'
+                          if isinstance(error, OSError) else str(error))
+                print(f'CONNECTION_ENDED {detail}', flush=True)
 
 
 def main():
@@ -593,6 +642,11 @@ def main():
     parser.add_argument('--crowd-size', type=int, choices=(SMALL_BENCHMARK_CROWD, *CROWD_SIZES),
                         default=DEFAULT_CROWD_SIZE, metavar='8,50..128')
     parser.add_argument('--gameplay-benchmark', action='store_true', help='Authorize the in-world timing add-on')
+    parser.add_argument('--rain', action='store_true', help='Send the heavy rain fixture in this scene')
+    parser.add_argument('--world-minute', type=int, choices=range(1440), default=WORLD_MINUTE,
+                        metavar='0..1439', help='Frozen world clock, in minutes after midnight')
+    parser.add_argument('--menu-race', type=int, choices=(1, 3), default=1,
+                        help='Human or dwarf character-menu backdrop, before entering the human gameplay fixture')
     args = parser.parse_args()
     if args.crowd_size == SMALL_BENCHMARK_CROWD and not args.gameplay_benchmark:
         parser.error('The 8-player crowd requires --gameplay-benchmark')
@@ -603,7 +657,8 @@ def main():
         thread.start()
         print(f'READY auth={auth.getsockname()[1]} world={port}', flush=True)
         serve(game, lambda sock: world(sock, session, args.scene, args.crowd_size, args.return_to_menu,
-                                       args.camera_turn, flying=args.flying, mesh_travel=args.mesh_travel, gameplay_benchmark=args.gameplay_benchmark))
+                                       args.camera_turn, flying=args.flying, mesh_travel=args.mesh_travel, gameplay_benchmark=args.gameplay_benchmark,
+                                       rain=args.rain, world_minute=args.world_minute, menu_race=args.menu_race))
 
 
 if __name__ == '__main__':

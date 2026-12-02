@@ -394,6 +394,38 @@ class GameplayBenchmarkTests(unittest.TestCase):
             log.write_text(hdr_startup + submission + '\n', encoding='ascii')
             self.assertEqual(bench.backend_evidence(hdr, output)['swapchain'], hdr_startup.splitlines()[0])
 
+    def test_game_screenshot_requires_fresh_complete_detailed_pixels_at_requested_size(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            directory = Path(temporary)
+            path = directory / 'WoWScrnShot_fixture.tga'
+            png = directory / 'game-screenshot.png'
+            width, height = 64, 40
+            header = struct.pack('<BBB9xHHBB', 0, 0, 2, width, height, 24, 0x20)
+            footer = bytes(8) + b'TRUEVISION-XFILE.\0'
+            flat = bytes(width * height * 3)
+            gradient = bytes(value for x in range(width) for value in [x * 4] * 3) * height
+
+            with self.assertRaisesRegex(ValueError, 'one fresh'):
+                bench.game_screenshot(directory, png, '64x40', 0)
+            path.write_bytes(header + gradient + footer)
+            with self.assertRaisesRegex(ValueError, 'one fresh'):
+                bench.game_screenshot(directory, png, '64x40', path.stat().st_mtime_ns + 1)
+            with self.assertRaisesRegex(ValueError, 'received 64x40'):
+                bench.game_screenshot(directory, png, '128x80', 0)
+            path.write_bytes(header + gradient)
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                bench.game_screenshot(directory, png, '64x40', 0)
+            path.write_bytes(header + flat + footer)
+            with self.assertRaisesRegex(ValueError, 'insufficient visible detail'):
+                bench.game_screenshot(directory, png, '64x40', 0)
+
+            path.write_bytes(header + gradient + footer)
+            image = bench.game_screenshot(directory, png, '64x40', 0)
+            self.assertEqual(image['stage'], 'in-game SDR screenshot with HUD')
+            self.assertEqual(image['sha256'], bench.live.digest(png))
+            self.assertEqual(png.read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+            self.assertEqual(image['terrain_nonblack'], 1.)
+
     def test_vulkan_effect_profile_uses_retirement_window_and_accounts_for_sparse_passes(self):
         lines = [
             'VULKAN_PROFILE effectsFrame=31 totalCpuMs=9 totalGpuMs=19 cpuGpuAdditive=0 observedQpc=999 qpcHz=1000',

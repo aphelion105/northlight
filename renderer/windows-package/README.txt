@@ -236,7 +236,7 @@ Individual settings (Quality / Balanced / Performance):
   SandLens               1 / 1 / 1       Camera grains and deposits during sandstorms (0 = off, 1 = on). (0..1)
   SandLensStrength       60 / 60 / 60    Camera sand strength, in percent. (0..100)
   SandLensSize           100 / 100 / 100 Camera sand grain size, in percent (100 = standard). (25..300)
-  WeatherWindDirection   45 / 45 / 45    Weather wind direction, in degrees. (0..359)
+  WeatherWindDirection   360 / 360 / 360  Native precipitation heading (360) or world degrees (0..359).
   WeatherWindStrength    100 / 100 / 100 Weather wind strength, in percent (100 = standard). (0..300)
   WeatherCameraMotion    1 / 1 / 1       Weather particles react to camera motion (0 = off, 1 = on). (0..1)
   FogClouds             1 / 1 / 0      low fog banks that drift with the wind, thicker and faster in rain, few and faint in clear weather and then only in forest and grass zones (0 = none; its own half-resolution pass; Ctrl+Shift+F7 and F10 turn them off with the rest)

@@ -4,9 +4,9 @@ struct Device;
 struct Memory {void* mapped=nullptr;VkDeviceSize mapOffset=0,size=0,allocation=0;uint32_t type=0;VkMemoryPropertyFlags flags=0;};
 struct Buffer {VkDeviceMemory memory=VK_NULL_HANDLE;VkDeviceSize memoryOffset=0,size=0;VkBufferUsageFlags usage=0;};
 struct SetBinding {uint32_t binding;VkDescriptorType type;VkBuffer buffer;VkDeviceSize offset,range;};
-struct ModuleClass {nlvk::DrawClass value=nlvk::DrawClass::Unknown;bool listed=false;};
+struct ModuleClass {nlvk::DrawClass value=nlvk::DrawClass::Unknown;bool listed=false,rain=false;};
 struct PassShape {std::vector<VkAttachmentDescription> attachments;std::vector<VkAttachmentReference> colors;int depth=-1;bool simple=false;};
-struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;};
+struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;bool sampled=false,transferSource=false;};
 struct FramebufferInfo {std::vector<VkImageView> views;uint32_t width,height;};
 // The client can finish writing uniform data between recording and submission.
 struct PendingRead {const float* ptr;bool full;int kind=0;const float* rows=nullptr;size_t rowCount=0;};
@@ -21,7 +21,7 @@ struct LiveProjection {
 struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;};
 struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
 struct ReplayOp {enum Kind:uint8_t {State,Pipeline,Draw} kind;VkPipeline pipeline;std::function<void(Device*,VkCommandBuffer)> run;};
-struct ReplayList {bool active=false,broken=false;std::vector<ReplayOp> ops;};
+struct ReplayList {bool active=false,broken=false;unsigned rainPrimitives=0;std::vector<ReplayOp> ops;};
 struct MaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;bool water=false;};
 // Reusable readback for shot.request on this device.
 struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
@@ -36,12 +36,19 @@ struct HostTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HA
 struct HostTexture {VkImageView view=VK_NULL_HANDLE;bool linear=false;VkImageLayout layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                     bool operator==(const HostTexture& o)const{return view==o.view&&linear==o.linear&&layout==o.layout;}};
 struct HostKey {VkImageView color,depth;VkImage depthImage;uint32_t w,h;
-                bool operator==(const HostKey& o)const{return color==o.color&&depth==o.depth&&depthImage==o.depthImage&&w==o.w&&h==o.h;}};
+                VkImageLayout colorLayout,depthLayout;VkRect2D area;
+                bool operator==(const HostKey& o)const{
+                    return color==o.color&&depth==o.depth&&depthImage==o.depthImage&&w==o.w&&h==o.h&&
+                           colorLayout==o.colorLayout&&depthLayout==o.depthLayout&&
+                           area.offset.x==o.area.offset.x&&area.offset.y==o.area.offset.y&&
+                           area.extent.width==o.area.extent.width&&area.extent.height==o.area.extent.height;
+                }};
 struct HostKeyHash {size_t operator()(const HostKey& k)const{return std::hash<void*>()((void*)k.color)^(std::hash<void*>()((void*)k.depth)<<1)^(size_t(k.w)<<20)^k.h;}};
 
 // The world pass's attachments, from its render pass and framebuffer (hostWorld).
 struct HostWorld {HostKey key{};VkImage colorImage=VK_NULL_HANDLE;VkFormat colorFormat=VK_FORMAT_UNDEFINED,depthFormat=VK_FORMAT_UNDEFINED;
-                  VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED,depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;VkRect2D area{};};
+                  VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED,depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;VkRect2D area{};
+                  bool sampledColor=false,transferColor=false;};
 
 struct HostFrame {
     bool ok=false;HostWorld world;
@@ -57,6 +64,7 @@ struct HostFrame {
 struct HostPass {
     const char* name="pass";                         // the timing stage (and the log)
     const uint32_t* code=nullptr;size_t bytes=0;     // fragment SPIR-V
+    const uint32_t* vertexCode=nullptr;size_t vertexBytes=0;uint32_t vertexCount=3;
     const HostTarget* target=nullptr;                // null: the world colour, loaded and kept in its layout
     VkRect2D viewport{};                             // zero extent: the whole target; the world colour is clipped to the pass's area
     HostTexture textures[HostTextures]{};
@@ -97,7 +105,7 @@ struct HostState {
     VkBuffer regs=VK_NULL_HANDLE;VkDeviceMemory regsMemory=VK_NULL_HANDLE;
     struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
     std::vector<PassKey> passes;
-    struct Pipe {const uint32_t* code;VkRenderPass pass;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;};
+    struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkRenderPass pass;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;};
     std::vector<Pipe> pipelines;
     std::unordered_map<const uint32_t*,VkShaderModule> modules;
     std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;

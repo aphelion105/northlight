@@ -2,6 +2,8 @@
 
 Run commands from the repository root. Start with [the architecture map](architecture.md) when changing runtime ownership or pass dependencies.
 
+The [x64 Direct3D 11 guide](x64-d3d11.md) covers the add-on build, package, hardware image test and stock client fixture.
+
 ## In-game inspection
 
 **Ctrl+Shift+F12** cycles through shadows, GI, fog volume, normals, SSAO, and

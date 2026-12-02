@@ -30,7 +30,7 @@ override the user's lens-only requirement. No game or mod assets are copied.
 
 ## Interaction and scope
 
-- `WeatherWindDirection`: world +X at 0 degrees, +Y at 90, range 0..359, default 45.
+- `WeatherWindDirection`: 360 follows the native heading (default). World headings 0..359 use +X at 0 degrees and +Y at 90.
 - `WeatherWindStrength`: 0..300 percent, default 100.
 - `WeatherCameraMotion`: optional lens inertia, 0/1, default 1.
 - Drag the preview to yaw/pitch; provide numeric controls, automatic rotation and

@@ -78,7 +78,8 @@ static void mapped(){
 
 static bool same(const nlvk::AoSettings& a,const nlvk::AoSettings& b){
     return a.nearZ==b.nearZ&&a.farZ==b.farZ&&a.fov==b.fov&&a.depthMax==b.depthMax&&a.radius==b.radius&&
-           a.strength==b.strength&&a.debug==b.debug&&a.live==b.live&&a.hideClasses==b.hideClasses&&a.masks==b.masks&&a.fog==b.fog;
+           a.strength==b.strength&&a.debug==b.debug&&a.live==b.live&&a.hideClasses==b.hideClasses&&a.masks==b.masks&&a.fog==b.fog&&
+           a.rainLens==b.rainLens&&a.rainRivulets==b.rainRivulets&&a.rainLensSize==b.rainLensSize&&a.rainLensStrength==b.rainLensStrength;
 }
 
 static void aoLines(){
@@ -97,6 +98,10 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"masks = 1")&&s.masks);
     CHECK(nlvk::applyAoLine(s,"fog=0")&&!s.fog);
     CHECK(nlvk::applyAoLine(s,"fog=1")&&s.fog);
+    CHECK(nlvk::applyAoLine(s,"rainlens=0")&&!s.rainLens);
+    CHECK(nlvk::applyAoLine(s,"rainrivulets=0")&&!s.rainRivulets);
+    CHECK(nlvk::applyAoLine(s,"rainlensstrength=160")&&s.rainLensStrength==1.f);
+    CHECK(nlvk::applyAoLine(s,"rainlenssize=5")&&s.rainLensSize==.25f);
     CHECK(nlvk::applyAoLine(s,"debug=6")&&s.debug==6);
     // Clamped to the same ranges as the environment variables (near allows .001).
     CHECK(nlvk::applyAoLine(s,"near=0")&&s.nearZ==.001f);

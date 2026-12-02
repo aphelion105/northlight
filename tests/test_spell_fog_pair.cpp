@@ -62,22 +62,30 @@ int main(){
         layer.p[0]=float(i)*3;layer.p[1]=2+float(i);layer.p[3]=25;layer.p[5]=40;
         layer.p[6]=15;layer.p[7]=0;layer.p[18]=.2f;layer.p[19]=1.1f;
     }
-    unsigned nonzero=0;
     for(unsigned i=0;i<2400;++i){
         const float reach=float(6+rng()%123);
         const float eye[]={float(int(rng()%512)-256),float(int(rng()%512)-256),float(int(rng()%62)-12)};
         const float to[]={eye[0]+reach*.8f,eye[1]-reach*.4f,eye[2]+float(int(rng()%38)-19)};
-        // Freeze the original production imported loop and its operation order.
+        // Mirror the authored shader's in-window mask and out-of-window fallback.
+        const float ground=fieldAt(field,eye[0],eye[1]).ground;
         float expected=0;
         for(unsigned j=0;j<48;++j){
             const float aa=reach*float(j*j)/2304.f,bb=reach*float((j+1)*(j+1))/2304.f,t=(aa+bb)*.5f;
             const float px=eye[0]+(to[0]-eye[0])*t/reach,py=eye[1]+(to[1]-eye[1])*t/reach,pz=eye[2]+(to[2]-eye[2])*t/reach;
             const auto fs=fieldAt(field,px,py);
-            if(fs.coverage>0&&pz>=fs.ground)expected+=NorthlightForever::sigma(imported,t,pz,fs.ground)*fs.coverage*(bb-aa);
+            const float fx=(px-field.originX)/NorthlightRegionalFog::Spacing,fy=(py-field.originY)/NorthlightRegionalFog::Spacing;
+            const bool inside=fx>=0&&fx<=NorthlightRegionalFog::N-1&&fy>=0&&fy<=NorthlightRegionalFog::N-1;
+            const float coverage=inside?fs.coverage:1.f;
+            if(coverage>0)expected+=NorthlightForever::sigma(imported,t,pz,fs.coverage>0?fs.ground:ground)*coverage*(bb-aa);
         }
         const float actual=importedOpticalDepth(field,imported,eye,to,reach);
         assert(!std::memcmp(&expected,&actual,sizeof actual));
-        nonzero+=actual>0;
     }
-    assert(nonzero>0&&nonzero<2400);
+    field.texels.fill({20,0,0,1});
+    const float roomEye[]={field.originX+30,field.originY+30,0},roomEnd[]={roomEye[0]+20,roomEye[1],0};
+    const float outsideEye[]={field.originX-40,field.originY-40,0},outsideEnd[]={outsideEye[0]+20,outsideEye[1],0};
+    assert(importedOpticalDepth(field,imported,roomEye,roomEnd,20)>0);
+    assert(importedOpticalDepth(field,imported,outsideEye,outsideEnd,20)>0);
+    field.texels.fill({});
+    assert(importedOpticalDepth(field,imported,roomEye,roomEnd,20)==0);
 }

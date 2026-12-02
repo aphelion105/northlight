@@ -46,6 +46,10 @@ strength = 100
 radius = 2
 masks = 1
 fog = 1
+rainlens = 1
+rainlensstrength = 60
+rainlenssize = 100
+rainrivulets = 1
 """
 
 

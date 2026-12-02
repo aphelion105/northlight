@@ -1513,7 +1513,7 @@ private:
         const bool cameraWanted=sand?(q.sandLens&&q.sandLensStrength):((lensOn&&strength)||frost>0);
         const bool menuWeather=menuScene&&world->isMenu()&&!sand;
         if(!cameraWanted&&!menuWeather&&!diagnostic){skip("supplemental-weather-disabled");return;}
-        surface->setMotion(context,unsigned(weather.kind),q,surfaceTime);
+        surface->setMotion(context,unsigned(weather.kind),q,surfaceTime,weather.intensity);
         const bool exposed=(cameraWanted||menuWeather)&&world->supplementalWeatherOutdoors();
         const bool cameraExposed=cameraWanted&&exposed;
         if(!exposed&&!diagnostic){skip("camera-sheltered");return;}

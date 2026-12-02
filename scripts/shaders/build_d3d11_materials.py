@@ -1,0 +1,166 @@
+"""Build native material derivatives from the installed client's own shader archive."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+import northlight_paths as fp
+fp.use_source_modules()
+sys.path.insert(0,str(fp.REPO/'scripts'))
+from d3d11_shader_catalog import instruction_hash
+from extract_signatures import fnv1a64, variants
+from world_scene_builder import Assets
+
+
+TERRAIN_SHADOW_FAMILIES = {'terrain2', 'terrain2_pcf', 'terrain3', 'terrain3_pcf'}
+
+
+def layer_layout(name, permutation, kind):
+    if kind == 1:
+        count = 1 + permutation % 8 // 2
+        bank = permutation // (24 if name.startswith('terrain3') else 8) % 2
+        return count, (1 + bank if count > 1 else 0)
+    if kind == 6:
+        return 2, 3
+    if kind == 7 and re.fullmatch(r'combiners_(?:opaque|mod|mod2x|decal|fade)_(?:opaque|mod|mod2x|mod2xna)', name):
+        return 2, 0
+    return 1, 0
+
+
+def material_shader(source, count, blend, canopy=False):
+    registers = {reg: int(index) - 2 for reg, index in re.findall(r'float4 (\w+) = IN.gx_i(\d+);', source)}
+    routes = [0] * 5
+    active = 0
+    mask_uv = False
+    for slot in range(count + (blend in (1, 2))):
+        lookup = rf'tex{slot}\.Sample\(smp{slot}, \((\w+)\.([xyzw]{{4}})\)\.xy\)'
+        matches = list(re.finditer(lookup, source))
+        if len(matches) != 1 or source.count(f'tex{slot}.Sample') != 1:
+            continue
+        match, = matches
+        register, channels = match.groups()
+        coord = registers.get(register, -1)
+        if not 0 <= coord < 8 or channels[:2] not in ('xy', 'wz'):
+            continue
+        routes[slot] = 2 * coord + (channels[:2] == 'wz')
+        if slot == count:
+            # The blend-map coordinates are used only by the domain shader.
+            mask_uv = True
+            continue
+        if f'Texture2D tex{slot} : register(t{slot});' not in source:
+            continue
+        call = f'nlDiffuse(tex{slot}, smp{slot}, nlHeight{slot}, {register}.{channels[:2]}, IN.pos, {slot})'
+        source = source[:match.start()] + call + source[match.end():]
+        active |= 1 << slot
+    if not active:
+        return None
+    # Missing mask data keeps this permutation on its ordinary material pass.
+    if blend in (1, 2) and not mask_uv:
+        blend = 4
+    source = source.replace('PSOut main(PSIn IN)', '#include "d3d11_material_variant.hlsl"\nPSOut main(PSIn IN)')
+    if canopy:
+        if source.count('  return OUT;') != 1:
+            return None
+        source = source.replace('  return OUT;', '  OUT.oC0 = nlCanopy(OUT.oC0, IN.pos);\n  return OUT;')
+    return bytes([count, blend, active, *routes]), source
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--client',required=True,type=Path)
+    parser.add_argument('--translator',required=True,type=Path)
+    parser.add_argument('--fxc',default='fxc')
+    parser.add_argument('--output',required=True,type=Path)
+    args = parser.parse_args()
+    header = (fp.SRC/'gamedata/auto_bump_identities.h').read_text().split('kAutoBumpPixel[]',1)[1]
+    allowed = {int(h,16): int(k) for h,k in re.findall(r'UINT64_C\(0x([0-9a-f]+)\),(\d+)',header)}
+    assets = Assets(client=args.client, archives='stock')
+    programs = {}
+    try:
+        for path in sorted(assets.providers):
+            if not re.fullmatch(r'shaders\\pixel\\ps_[23]_0\\[^\\]+\.bls', path):
+                continue
+            name = path.rsplit('\\', 1)[-1][:-4]
+            for permutation,_,code in variants(assets.read(path)):
+                key = fnv1a64(code)
+                if key in allowed:
+                    kind = allowed[key]
+                    neutral = name in TERRAIN_SHADOW_FAMILIES or (key in programs and programs[key][-1])
+                    programs[key] = (code,kind,*layer_layout(name, permutation, kind),neutral)
+    finally:
+        assets.close()
+    source = fp.SRC/'d3d11/d3d11_material_variant.hlsl'
+    args.output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        parallax = (fp.SHADERS/'auto_parallax.hlsl').read_text()
+        (Path(tmp)/'d3d11_parallax.hlsl').write_text(
+            parallax.replace('sampler2D heightMap', 'Texture2D heightMap,SamplerState heightSampler')
+                    .replace('parallaxUVFrame(heightMap,', 'parallaxUVFrame(heightMap,heightSampler,'))
+        def compile_one(item):
+            key,(code,kind,count,blend,neutral) = item
+            base = Path(tmp)/f'{key:016x}'
+            binary,hlsl,dxbc = (base.with_suffix(ext) for ext in ('.bin','.hlsl','.cso'))
+            binary.write_bytes(code)
+            if subprocess.run([args.translator,binary,hlsl],capture_output=True).returncode:
+                return None
+            text = hlsl.read_text()
+            if 'SV_Target1' in text or 'SV_Depth' in text:
+                return None
+            variant = material_shader(text,count,blend,kind==7)
+            if not variant:
+                return None
+            layout, modified = variant
+            def fxc(source, extra):
+                subprocess.run([args.fxc,'/nologo','/O1','/T','ps_5_0','/E','main','/Fo',dxbc,*extra,source],
+                               check=True,stdout=subprocess.DEVNULL)
+            fxc(hlsl,[])
+            native = instruction_hash(dxbc.read_bytes())
+            hlsl.write_text(modified)
+            fxc(hlsl,['/I',source.parent,'/I',tmp])
+            material = dxbc.read_bytes()
+            neutral_material = b''
+            neutral_stock = b''
+            if neutral:
+                patched = subprocess.run([args.translator,binary,hlsl,'--neutral-terrain'],capture_output=True)
+                if patched.returncode not in (0, 3):
+                    raise ValueError(f'Terrain-shadow shader translation failed for {key:016x}')
+                if patched.returncode == 0:
+                    neutral_variant = material_shader(hlsl.read_text(),count,blend)
+                    if not neutral_variant or neutral_variant[0] != layout:
+                        raise ValueError(f'Terrain shadow changed material layout for {key:016x}')
+                    fxc(hlsl,[])
+                    neutral_stock = dxbc.read_bytes()
+                    hlsl.write_text(neutral_variant[1])
+                    fxc(hlsl,['/I',source.parent,'/I',tmp])
+                    neutral_material = dxbc.read_bytes()
+            return native,kind,layout,material,neutral_material,neutral_stock
+        records = {}
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for result in pool.map(compile_one,programs.items()):
+                if result:
+                    key,kind,layout,data,neutral,stock = result
+                    original = records.setdefault(key,(kind,layout,data,neutral,stock))
+                    if not original[3] and neutral:
+                        records[key]=(kind,layout,data,neutral,stock)
+        if not records:
+            raise ValueError('No supported native materials in the supplied client archives')
+        out = Path(tmp)/'materials.bin'
+        with out.open('wb') as stream:
+            stream.write(b'NLMAT14\0'+struct.pack('<I',len(records)))
+            for key,(kind,layout,data,neutral,stock) in sorted(records.items()):
+                stream.write(struct.pack('<QII',key,kind,len(data))+layout)
+                stream.write(data)
+                stream.write(struct.pack('<II',len(neutral),len(stock))+neutral+stock)
+        out.replace(args.output)
+    neutral_count = sum(bool(record[3]) for record in records.values())
+    print(f'{len(records)} unique native D3D11 material shaders from {len(programs)} recognized game programs, '
+          f'{neutral_count} terrain-shadow derivatives')
+
+
+if __name__ == '__main__':
+    main()

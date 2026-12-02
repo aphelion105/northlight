@@ -169,7 +169,8 @@ inline bool effectSurface(DrawClass cls,const Blend& n,bool depthWrite){
 // Contact AO settings. strength is the shader value: 0.6 at 100 percent. hideClasses (a DrawClass bit
 // mask) drops those draws from the frame, to check the classification by eye. masks: replay the water and
 // effect masks (0 leaves them empty, for comparison).
-struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;};
+struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.f,strength=.6f;int debug=0;bool live=true;uint32_t hideClasses=0;bool masks=true;bool fog=true;
+    bool rainLens=true,rainRivulets=true;float rainLensStrength=.60f,rainLensSize=1.f;};
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
@@ -199,6 +200,10 @@ inline bool applyAoLine(AoSettings& s,const char* line){
     else if(key=="live")s.live=v!=0.f;
     else if(key=="masks")s.masks=v!=0.f;
     else if(key=="fog")s.fog=v!=0.f;
+    else if(key=="rainlens")s.rainLens=v!=0;
+    else if(key=="rainlensstrength")s.rainLensStrength=.01f*std::clamp(v,0.f,100.f);
+    else if(key=="rainlenssize")s.rainLensSize=.01f*std::clamp(v,25.f,300.f);
+    else if(key=="rainrivulets")s.rainRivulets=v!=0;
     else return false;
     return true;
 }

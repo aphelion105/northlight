@@ -72,7 +72,7 @@ struct World {
 struct Surface {
     using Audit=NorthlightSurfaceRenderer::BindingAudit;
     unsigned particles=0,lenses=0,sand=0;bool snow=false,rivulets=false;float particleAmount=0,particleSize=0,lensSize=0,frost=0,lensVisibility=0;
-    void setMotion(const NorthlightSurfaceFrame&,unsigned,const NorthlightQuality::Settings&,double){}
+    void setMotion(const NorthlightSurfaceFrame&,unsigned,const NorthlightQuality::Settings&,double,float=1.f){}
     void precipitation(IDirect3DSurface9*,Texture*,unsigned,unsigned,const NorthlightSurfaceFrame& context,NorthlightQuality::Preset,IDirect3DSurface9*,const SavedState* saved,std::shared_ptr<const NorthlightWeatherShelter::Roof>,Audit audit){assert(saved&&saved->ok);++particles;particleAmount=context.c[3][0];snow=context.c[3][1]>0;particleSize=context.c[3][2];audit("Precipitation",8);}
     void lens(IDirect3DSurface9*,Texture*,IDirect3DSurface9*,unsigned,unsigned,bool,double,float visibility,IDirect3DSurface9*,float,float,float size,bool streams,float edge,const SavedState* saved,Audit audit){assert(saved&&saved->ok);++lenses;lensSize=size;rivulets=streams;frost=edge;lensVisibility=visibility;audit("Lens",1);}
     void sandLens(IDirect3DSurface9*,unsigned,unsigned,double,float visibility,IDirect3DSurface9*,float,float,const SavedState* saved,Audit audit){assert(saved&&saved->ok&&visibility>0);++sand;audit("SandLens",16);}

@@ -499,7 +499,8 @@ void main()
         "#version 450", "#version 450\n#define PROTECT_NAME_MASK 1", 1)
     surface_manifest = json.loads((shader_root / "surface-shader-build.json").read_text(encoding="utf-8"))
     surface_source = shader_root / "surface_effects.hlsl"
-    if hashlib.sha256(surface_source.read_bytes()).hexdigest() != surface_manifest["source_sha256"]:
+    if (hashlib.sha256(surface_source.read_bytes()).hexdigest() != surface_manifest["source_sha256"] or
+            hashlib.sha256((shader_root / "rain_lens.hlsli").read_bytes()).hexdigest() != surface_manifest.get("rain_lens_sha256")):
         raise ValueError(f"{surface_source}: rebuild the surface-effect shaders before translating them")
     entries = [(name, manifest) for name in (*EFFECTS, *ACTOR_AO)] + [(name, world_manifest) for name in WORLD_NORMALS]
     entries.extend((name, hdr_manifest) for name in HDR)

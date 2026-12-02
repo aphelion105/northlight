@@ -34,7 +34,7 @@ bool hostInit(Device* dev){
     VkSamplerCreateInfo lc=sc;lc.magFilter=lc.minFilter=VK_FILTER_LINEAR;
     VkDescriptorSetLayoutBinding bindings[HostTextures+1];
     for(uint32_t i=0;i<HostTextures;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
-    bindings[HostTextures]={RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+    bindings[HostTextures]={RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+1;dl.pBindings=bindings;
     constexpr uint32_t MaxSets=256;
     VkDescriptorPoolSize sizes[2]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets}};
@@ -95,14 +95,19 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
 // Under hostLock.
 VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass){
     for(const auto& e:dev->host.pipelines)
-        if(e.code==p.code&&e.pass==pass&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend))return e.pipeline;
-    VkShaderModule& fs=dev->host.modules[p.code];
-    if(!fs){
-        VkShaderModuleCreateInfo fm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};fm.codeSize=p.bytes;fm.pCode=p.code;
-        if(dev->CreateShaderModule(dev->handle,&fm,nullptr,&fs)!=VK_SUCCESS){fs=VK_NULL_HANDLE;logf("EFFECTHOST %s: shader module failed",p.name);return VK_NULL_HANDLE;}
-    }
+        if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.pass==pass&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend))return e.pipeline;
+    auto module=[&](const uint32_t* code,size_t bytes){
+        auto& shader=dev->host.modules[code];
+        if(!shader){
+            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=bytes;ci.pCode=code;
+            if(dev->CreateShaderModule(dev->handle,&ci,nullptr,&shader)!=VK_SUCCESS){shader=VK_NULL_HANDLE;logf("EFFECTHOST %s: shader module failed",p.name);}
+        }
+        return shader;
+    };
+    VkShaderModule vs=p.vertexCode?module(p.vertexCode,p.vertexBytes):dev->host.vertex, fs=module(p.code,p.bytes);
+    if(!vs||!fs)return VK_NULL_HANDLE;
     VkPipelineShaderStageCreateInfo stages[2]={
-        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,dev->host.vertex,"main",nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vs,"main",nullptr},
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main",nullptr}};
     VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -119,7 +124,7 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass){
     VkPipeline out=VK_NULL_HANDLE;
     const VkResult r=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&gp,nullptr,&out);
     if(r!=VK_SUCCESS){logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));out=VK_NULL_HANDLE;}
-    dev->host.pipelines.push_back({p.code,pass,p.blend,out});
+    dev->host.pipelines.push_back({p.code,p.vertexCode,pass,p.blend,out});
     return out;
 }
 
@@ -157,9 +162,12 @@ bool hostWorld(Device* dev,const OpenPass& pass,HostWorld& out){
     if(cv==dev->views.end()||zv==dev->views.end())return false;
     const auto& colorDesc=shape.attachments[c];const auto& depthDesc=shape.attachments[z];
     if(colorDesc.samples!=VK_SAMPLE_COUNT_1_BIT||depthDesc.samples!=VK_SAMPLE_COUNT_1_BIT)return false;
-    out.key={fb.views[c],fb.views[z],zv->second.image,fb.width,fb.height};
+    if(!zv->second.sampled||depthDesc.storeOp!=VK_ATTACHMENT_STORE_OP_STORE||colorDesc.storeOp!=VK_ATTACHMENT_STORE_OP_STORE)return false;
+    out.key={fb.views[c],fb.views[z],zv->second.image,fb.width,fb.height,
+             colorDesc.finalLayout,depthDesc.finalLayout,pass.area};
     out.colorImage=cv->second.image;out.colorFormat=colorDesc.format;out.depthFormat=zv->second.format;
-    out.colorLayout=colorDesc.finalLayout;out.depthLayout=depthDesc.finalLayout;out.area=pass.area;
+    out.colorLayout=colorDesc.finalLayout;out.depthLayout=depthDesc.finalLayout;out.area=pass.area;out.sampledColor=cv->second.sampled;
+    out.transferColor=cv->second.transferSource;
     return true;
 }
 
@@ -315,10 +323,11 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
     if(p.rows&&p.rowCount){
         // Earlier passes' reads finish before the rows change; the new rows are visible to this pass.
         VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
-        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
+        constexpr auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dev->CmdPipelineBarrier(cb,readers,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
         dev->CmdUpdateBuffer(cb,dev->host.regs,0,VkDeviceSize(std::min(p.rowCount,NorthlightEffectRegisters::Rows))*16,p.rows);
         VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_UNIFORM_READ_BIT};
-        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,1,&after,0,nullptr,0,nullptr);
+        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,readers,0,1,&after,0,nullptr,0,nullptr);
     }
     VkRect2D view=p.viewport;
     if(!view.extent.width||!view.extent.height)view={{0,0},{tw,th}};
@@ -337,7 +346,7 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
     const VkViewport viewport{float(view.offset.x),float(view.offset.y),float(view.extent.width),float(view.extent.height),0.f,1.f};
     dev->CmdSetViewport(cb,0,1,&viewport);
     dev->CmdSetScissor(cb,0,1,&scissor);
-    dev->CmdDraw(cb,3,1,0,0);
+    dev->CmdDraw(cb,p.vertexCount,1,0,0);
     dev->CmdEndRenderPass(cb);
     hostStageEnd(dev,cb,q);
     return true;
@@ -347,6 +356,7 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
 // that read the scene while they write the world colour. Null when it cannot.
 const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f){
     const HostWorld& w=f.world;
+    if(!w.sampledColor)return nullptr;
     const HostTarget* scene;
     {std::lock_guard<std::mutex> g(hostLock);scene=hostTarget(dev,f,"scene",w.key.w,w.key.h,w.colorFormat);}
     if(!scene)return nullptr;

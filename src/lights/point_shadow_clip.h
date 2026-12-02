@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
 
 namespace NorthlightPointShadow {
 // True only when an entire world AABB is outside one homogeneous D3D clip
@@ -11,7 +14,12 @@ namespace NorthlightPointShadow {
 // Unknown/invalid inputs fail open. Double CPU arithmetic plus a conservative
 // float dot-product cancellation bound covers the GPU's float clip transform.
 namespace detail {
-inline __attribute__((always_inline)) bool clipRejectBounds(const float* lo,const float* hi,const double* extent,const float* matrix) {
+#ifdef _MSC_VER
+__forceinline
+#else
+inline __attribute__((always_inline))
+#endif
+bool clipRejectBounds(const float* lo,const float* hi,const double* extent,const float* matrix) {
     if(!matrix)return false;
     for(int i=0;i<16;++i)if(!std::isfinite(matrix[i]))return false;
     // Check every clip component before an early rejection, so a different
@@ -180,7 +188,12 @@ class FaceClip {
         const float corners[]={lo[0],hi[0],lo[1],hi[1],lo[2],hi[2]};
         unsigned mask=requested;
         for(unsigned remaining=requested;remaining;remaining&=remaining-1){
+#ifdef _MSC_VER
+            unsigned long index;
+            _BitScanForward(&index,remaining);
+#else
             const unsigned index=unsigned(__builtin_ctz(remaining));
+#endif
             const auto& face=faces[index];
             const bool outside=bounded&&face.sparseReady
                 ?face.rejectSparse(corners,maxExtent,lo,hi,extent)

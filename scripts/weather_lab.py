@@ -89,7 +89,7 @@ def prepare_capture(metadata_path, output):
               ('RainLensSize', 100, 25, 300), ('SnowLensSize', 100, 25, 300), ('RainFog', 1, 0, 2),
               ('RainRivulets', 1, 0, 1), ('SnowFrost', 1, 0, 1), ('SnowFrostStrength', 70, 0, 100),
               ('SandLens', 1, 0, 1), ('SandLensStrength', 60, 0, 100), ('SandLensSize', 100, 25, 300),
-              ('WeatherWindDirection', 45, 0, 359), ('WeatherWindStrength', 100, 0, 300), ('WeatherCameraMotion', 1, 0, 1)]
+              ('WeatherWindDirection', 360, 0, 360), ('WeatherWindStrength', 100, 0, 300), ('WeatherCameraMotion', 1, 0, 1)]
     settings = []
     for key, default, low, high in fields:
         value = tuning.get(key, default)

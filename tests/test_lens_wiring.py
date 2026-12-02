@@ -20,7 +20,7 @@ assert 'const bool exposed=(cameraWanted||menuWeather)&&world->supplementalWeath
 assert 'const bool cameraExposed=cameraWanted&&exposed;' in surface and 'nameDepth' in surface
 assert 'nameDepth,weather.intensity,snow?world->weatherLensHeat():0.f,float(snow?q.snowLensSize:q.rainLensSize)*.01f,snow||q.rainRivulets!=0,frost,&saved,weatherAudit)' in surface
 assert 'if(sand)surface->sandLens(' in surface and 'menuScene&&world->isMenu()&&!sand' in surface
-assert 'surface->setMotion(context,unsigned(weather.kind),q,surfaceTime)' in surface
+assert 'surface->setMotion(context,unsigned(weather.kind),q,surfaceTime,weather.intensity)' in surface
 assert 'snow&&q.snowFrost' in surface and 'q.snowFrostStrength' in surface
 assert 'lensState.advance(time,intensity,snow,heat' in s
 replay=r[r.index('    void spellReplay(){'):r.index('    // Frame end (finishFrameImpl')]

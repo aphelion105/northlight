@@ -42,13 +42,17 @@ inline FieldSample fieldAt(const NorthlightRegionalFog::Field& f,float x,float y
 inline float importedOpticalDepth(const NorthlightRegionalFog::Field& field,const NorthlightForever::Frame& medium,
                                   const float eye[3],const float to[3],float distance){
     constexpr float denominator=float(ImportedRaySteps*ImportedRaySteps);
+    constexpr float extent=(NorthlightRegionalFog::N-1)*NorthlightRegionalFog::Spacing;
+    const float fallbackGround=fieldAt(field,eye[0],eye[1]).ground;
     float depth=0;
     for(unsigned j=0;j<ImportedRaySteps;++j){
         const float a=distance*float(j*j)/denominator,b=distance*float((j+1)*(j+1))/denominator,t=(a+b)*.5f;
         const float x=eye[0]+(to[0]-eye[0])*t/distance,y=eye[1]+(to[1]-eye[1])*t/distance,z=eye[2]+(to[2]-eye[2])*t/distance;
-        const auto sample=fieldAt(field,x,y);
-        if(sample.coverage>0&&z>=sample.ground)
-            depth+=NorthlightForever::sigma(medium,t,z,sample.ground)*sample.coverage*(b-a);
+        const bool inside=x>=field.originX&&x<=field.originX+extent&&y>=field.originY&&y<=field.originY+extent;
+        const auto sample=inside?fieldAt(field,x,y):FieldSample{};
+        const float coverage=inside?sample.coverage:1.f;
+        // The field's top surface can be a WMO roof. The authored layers place the medium below it.
+        if(coverage>0)depth+=NorthlightForever::sigma(medium,t,z,sample.coverage>0?sample.ground:fallbackGround)*coverage*(b-a);
     }
     return depth;
 }

@@ -22,6 +22,8 @@ The user requires the injected route: no custom-built client exe.
 
 Working:
 
+- **Rain on the lens.** Native rain draws in the world pass drive individual beads and rivulets. The layer samples the current scene through the water before the HUD. In `northlight/ao.ini`, `rainlens` enables the effect, `rainlensstrength` sets its opacity (0–100), `rainlenssize` scales the drops (25–300 percent), and `rainrivulets` enables flowing trails.
+
 - **Loading.** The loader inserts the layer for one process, alongside the
   ReShade 6.8 implicit layer. The client runs from login to in-world.
 - **Inspection.** Every shader module is named by its D3D9 shader. A frame

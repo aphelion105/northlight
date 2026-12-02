@@ -32,19 +32,26 @@ float2 snowCoordinates(float2 p,float seed) {
     p*=float2(lerp(.75,1.65,frac(seed*7.3)),lerp(.7,1.25,frac(seed*3.7)));
     return p*.25+.5;
 }
-float snowAtlas(float2 uv,float index) {
+float2 snowTile(float2 uv,float index) {
     index=frac(index/16)*16;float row=floor(index*.25);
     float2 tile=float2(index-row*4,row);
+    return (tile+clamp(uv,.01,.99))*.25;
+}
+float snowBorder(float2 uv) {
     float2 edge=min(uv,1-uv);
-    return tex2D(SnowMaterial,(tile+clamp(uv,.01,.99))*.25).r*smoothstep(0,.035,min(edge.x,edge.y));
+    return smoothstep(0,.035,min(edge.x,edge.y));
 }
 float snowFloc(float2 p,float seed) {
-    float ice=snowAtlas(snowCoordinates(p,seed),floor(seed*15.999));
+    float2 uv=snowCoordinates(p,seed);
+    float ice=tex2D(SnowMaterial,snowTile(uv,floor(seed*15.999))).r*snowBorder(uv);
     return ice*ice*1.4;
 }
-float snowMorph(float2 p,float seed,float phase) {
+float snowMorph(float2 p,float seed,float phase,float pixel) {
     float2 uv=snowCoordinates(p,seed);float index=floor(phase),blend=smoothstep(0,1,frac(phase));
-    float ice=lerp(snowAtlas(uv,index),snowAtlas(uv,index+1),blend);
+    float lod=max(0,log2(32*pixel*max(lerp(.75,1.65,frac(seed*7.3)),lerp(.7,1.25,frac(seed*3.7)))));
+    float a=tex2Dlod(SnowMaterial,float4(snowTile(uv,index),0,lod)).r;
+    float b=tex2Dlod(SnowMaterial,float4(snowTile(uv,index+1),0,lod)).r;
+    float ice=lerp(a,b,blend)*snowBorder(uv);
     return ice*ice*1.4;
 }
 float4 precipitation(float2 uv,int layers,bool snow) {
@@ -106,17 +113,16 @@ float4 lensPattern(float2 cell,bool snow) {
     float radius=snow?.07+.075*random.z:.045+.04*random.y;
     return float4(center,radius,life);
 }
+float3 rainScene(float2 uv) {return tex2Dlod(LensScene,float4(uv,0,0)).rgb;}
+#include "rain_lens.hlsli"
+
 float4 RainLens(float2 uv:TEXCOORD0):COLOR0 {
     float2 scale=float2(13*Lens.z,13),grid=uv*scale,cell=floor(grid),local=frac(grid)-.5;
     float4 pattern=lensPattern(cell,false);float life=pattern.w;
-    float2 d=local-pattern.xy;float radius=pattern.z;float distance=length(d);
-    float body=(1-smoothstep(radius*.82,radius,distance))*life;
-    float trail=(1-smoothstep(.005,.012,abs(d.x)))*(1-smoothstep(.02,.16,-d.y))*step(d.y,0)*life;
-    // Bend rays toward the droplet center; the lens strength fades with weather.
-    float2 normal=d/(distance+.0001);float4 base=tex2D(LensScene,uv),bent=tex2D(LensScene,uv-normal*(.022*body*Lens.y));
-    float rim=(smoothstep(radius*.45,radius*.76,distance)-smoothstep(radius*.76,radius,distance))*life;
-    float highlight=pow(saturate(normal.x*.35-normal.y*.65),5)*body*.36;
-    base.rgb=lerp(base.rgb,bent.rgb,body);base.rgb+=(rim*.025+trail*.018+highlight)*Lens.y;return base;
+    float4 base=tex2D(LensScene,uv);
+    float4 glass=rainGlass(uv,(local-pattern.xy)/13.0,pattern.z/13.0,.16/13.0,0,0,0,Lens.z,abs(ddy(uv.y)));
+    base.rgb=lerp(base.rgb,glass.rgb,saturate(glass.a*life*Lens.y));
+    return base;
 }
 float4 SnowLens(float2 uv:TEXCOORD0):COLOR0 {
     float2 grid=uv*float2(6*Lens.z,6),cell=floor(grid),local=frac(grid)-.5;
@@ -129,36 +135,29 @@ float4 SnowLens(float2 uv:TEXCOORD0):COLOR0 {
     float4 color=tex2D(LensScene,uv);color.rgb=lerp(color.rgb,float3(.68,.72,.76),alpha);return color;
 }
 
+
 // Sparse, persistent beads and snow clumps. The CPU conserves their masses;
 // TEXCOORD2 describes the merged head and its curved, gravity-driven rivulet.
 float4 WeatherLensParticle(float2 uv:TEXCOORD0,float2 d:TEXCOORD1,float4 flow:TEXCOORD2,float4 state:TEXCOORD3):COLOR0 {
     float radius=flow.x,tail=flow.y,bend=flow.z,snow=flow.w;
-    if(Lens.x>1.5){
+    float pixel=abs(ddy(d.y));
+    [branch] if(Lens.x>1.5){
         float2 local=d/max(radius,.0001),sampleUV=local*.03+float2(state.y,state.y*.73);
-        float grain=tex2D(WeatherNoise,sampleUV).r;
+        float grain=tex2Dlod(WeatherNoise,float4(sampleUV,0,log2(max(1,3.84*pixel/radius)))).r;
         float shape=1-smoothstep(.20,1,length(local*float2(.8+.4*state.y,1)));
         float alpha=shape*(.25+.55*grain)*state.x*Lens.y;
         return float4(lerp(float3(.19,.14,.08),float3(.58,.46,.29),grain),alpha);
+    } else {
+        float4 glass=rainGlass(uv,d,radius,tail,bend,state.y,state.w,Lens.z,pixel);
+        [branch] if(snow>0){
+            float water=glass.a*(1-snow);
+            float frost=snowMorph(d/radius,state.y,state.z,pixel/radius)*snow;
+            float light=.58+.42*saturate(dot(rainScene(uv),float3(.2126,.7152,.0722))*1.4);
+            glass.rgb=lerp(glass.rgb,float3(.88,.92,.96)*light,saturate(frost/max(water+frost,.0001)));
+            glass.a=water+frost*.72;
+        }
+        return float4(glass.rgb,saturate(glass.a*state.x*Lens.y));
     }
-    float distance=length(d),body=1-smoothstep(radius*.75,radius,distance);
-    float2 axis=float2(sin(state.w),cos(state.w)),cross=float2(axis.y,-axis.x);
-    float2 trailD=float2(dot(d,cross),dot(d,axis));
-    float t=saturate(-trailD.y/max(tail,.00001));
-    float streamX=trailD.x-bend*t*t;
-    float width=radius*lerp(.40,.15,t);
-    float stream=(1-smoothstep(width*.5,width,abs(streamX)))*step(trailD.y,0)*(1-smoothstep(tail*.85,tail+.00001,-trailD.y));
-    float water=max(body,stream*.95)*(1-snow);
-    float frost=snowMorph(d/max(radius,.0001),state.y,state.z)*snow;
-    float2 normal=d/max(distance,.0001);
-    normal=lerp(cross*(streamX/max(width,.0001)),normal,body);
-    float3 refracted=tex2D(LensScene,uv-normal*float2(.012/Lens.z,.012)*water).rgb;
-    float rim=(smoothstep(radius*.45,radius*.76,distance)-smoothstep(radius*.76,radius,distance));
-    float shine=pow(saturate(normal.x*.35-normal.y*.65),5)*body;
-    refracted+=(rim*.035+shine*.18)*(1-snow);
-    float opacity=saturate((water*.92+frost*.72)*state.x*Lens.y);
-    float light=.58+.42*saturate(dot(refracted,float3(.2126,.7152,.0722))*1.4);
-    float3 color=lerp(refracted,float3(.88,.92,.96)*light,saturate(frost/max(water+frost,.0001)));
-    return float4(color,opacity);
 }
 
 float coatingHash(float2 p) {

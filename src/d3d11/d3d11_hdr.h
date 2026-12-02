@@ -1,0 +1,191 @@
+#pragma once
+#include <dxgi1_6.h>
+#include "hdr_settings_contract.h"
+#include "HdrMeter.h"
+#include "HdrReduceLinear.h"
+#include "HdrAdapt.h"
+#include "HdrDecodeWorld.h"
+#include "HdrBloomHorizontal.h"
+#include "HdrBloomVertical.h"
+#include "HdrBloomWideHorizontal.h"
+#include "HdrBloomWideVertical.h"
+#include "HdrBloomWideResolve.h"
+#include "HdrWorldForUI.h"
+#include "HdrDisplay.h"
+#include "HdrCopy.h"
+#include "d3d11_hud.h"
+#include "d3d11_hdr_emission.h"
+
+namespace nl11 {
+inline bool advancedOutput(HWND window,float &peak) {
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+    const auto monitor=MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST);
+    for (UINT a=0;;++a) {
+        ComPtr<IDXGIAdapter1> adapter;
+        if (FAILED(factory->EnumAdapters1(a,&adapter))) return false;
+        for (UINT i=0;;++i) {
+            ComPtr<IDXGIOutput> out; ComPtr<IDXGIOutput6> output;
+            if (FAILED(adapter->EnumOutputs(i,&out))) break;
+            DXGI_OUTPUT_DESC1 desc{};
+            if (SUCCEEDED(out.As(&output)) && SUCCEEDED(output->GetDesc1(&desc)) && desc.Monitor==monitor) {
+                peak=desc.MaxLuminance;
+                return desc.ColorSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            }
+        }
+    }
+}
+struct Hdr {
+    HdrHud hud;
+    WorldEmission emission;
+    using Values=std::array<float,NorthlightHdrSettingsContract::Count>;
+    Values settings=NorthlightHdrSettingsContract::defaults();
+    float peak=0;
+    Pass meter,reduce,adapt,decode,horizontal,vertical,world,display;
+    Pass wideHorizontal,wideVertical,wideResolve;
+    Pass nativeCopy;
+    Texture converted;
+    DXGI_FORMAT convertedFormat=DXGI_FORMAT_UNKNOWN;
+    Texture wide[3];
+    Texture snapshot,linear,meter64,meter8,stats,history[2],bloom[2];
+    UINT width=0,height=0,index=0;
+    ULONGLONG updated=0;
+    void load(const std::filesystem::path &root) {
+        using namespace NorthlightHdrSettingsContract;
+        const auto ini=root/L"northlight-renderer.ini";
+        for (unsigned i=0;i<Count;++i) {
+            std::string name=Keys[i].name; std::wstring key(name.begin(),name.end()); wchar_t value[64]{};
+            GetPrivateProfileStringW(L"Renderer",key.c_str(),L"",value,64,ini.c_str());
+            char text[256]{};
+            WideCharToMultiByte(CP_UTF8,0,value,-1,text,sizeof text,nullptr,nullptr);
+            settings[i]=read(Keys[i],text);
+        }
+    }
+    bool init(ID3D11Device *d) {
+        emission.init(d);
+        return hud.init(d) && nativeCopy.create(d,bytes_HdrCopy) && meter.create(d,bytes_HdrMeter) && reduce.create(d,bytes_HdrReduceLinear) &&
+            adapt.create(d,bytes_HdrAdapt) && decode.create(d,bytes_HdrDecodeWorld) &&
+            horizontal.create(d,bytes_HdrBloomHorizontal) && vertical.create(d,bytes_HdrBloomVertical) &&
+            wideHorizontal.create(d,bytes_HdrBloomWideHorizontal) && wideVertical.create(d,bytes_HdrBloomWideVertical) &&
+            wideResolve.create(d,bytes_HdrBloomWideResolve) &&
+            world.create(d,bytes_HdrWorldForUI) && display.create(d,bytes_HdrDisplay);
+    }
+    bool prepare(ID3D11Device *d,UINT w,UINT h) {
+        if (width==w && height==h) return true;
+        auto create=[&](Texture &target,UINT tw,UINT th,bool output=true) {
+            Texture next;
+            if (!next.create(d,tw,th,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},output)) return false;
+            target=std::move(next); return true;
+        };
+        width=height=0; updated=0; converted={}; convertedFormat=DXGI_FORMAT_UNKNOWN;
+        for (auto &t:wide) t={};
+        if (!create(snapshot,w,h,false) || !create(linear,w,h) || !create(meter64,64,64) || !create(meter8,8,8) ||
+            !create(stats,1,1) || !create(history[0],1,1) || !create(history[1],1,1)) return false;
+        for (auto &t:bloom) if (!create(t,std::max(1u,w/2),std::max(1u,h/2))) return false;
+        width=w; height=h; return true;
+    }
+    // TexCopy uses the original 8-bit swap-chain format when copying a rectangle
+    // into the client's screen texture. D3D11 raw copies cannot convert FP16.
+    bool copyLegacy(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11Texture2D *source,
+                    ID3D11Texture2D *dest,UINT sub,const D3D11_BOX *box,UINT x,UINT y) {
+        D3D11_TEXTURE2D_DESC src{},dst{}; source->GetDesc(&src); dest->GetDesc(&dst);
+        DXGI_FORMAT output;
+        switch (dst.Format) {
+        case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+            output=DXGI_FORMAT_R8G8B8A8_UNORM; break;
+        case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+            output=DXGI_FORMAT_B8G8R8A8_UNORM; break;
+        case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_B8G8R8X8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+            output=DXGI_FORMAT_B8G8R8X8_UNORM; break;
+        default: return false;
+        }
+        if (src.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT || src.SampleDesc.Count!=1 || dst.SampleDesc.Count!=1 ||
+            sub>=dst.MipLevels*dst.ArraySize || !prepare(dev,src.Width,src.Height)) return false;
+        if (convertedFormat!=output) {
+            Texture next;
+            if (!next.create(dev,width,height,output,output,{1,0},true)) return false;
+            converted=std::move(next); convertedFormat=output;
+        }
+        ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
+        ctx->CopyResource(snapshot.texture.Get(),source);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetSamplers(0,1,renderer.point.GetAddressOf());
+        nativeCopy.draw(ctx,converted.rtv.Get(),width,height,snapshot.srv.Get(),nullptr,nullptr);
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        ctx->CopySubresourceRegion(dest,sub,x,y,0,converted.texture.Get(),0,box);
+        ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr); return true;
+    }
+    bool process(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *target,
+                 bool beforeUI,ID3D11ShaderResourceView *depth=nullptr,const float *depthRange=nullptr) {
+        using namespace NorthlightHdrSettingsContract;
+        ComPtr<ID3D11Resource> res; ComPtr<ID3D11Texture2D> tex;
+        target->GetResource(&res); if (FAILED(res.As(&tex))) return false;
+        D3D11_TEXTURE2D_DESC desc{}; tex->GetDesc(&desc);
+        if (desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT || !prepare(dev,desc.Width,desc.Height)) return false;
+        ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
+        if (desc.SampleDesc.Count>1) ctx->ResolveSubresource(snapshot.texture.Get(),0,tex.Get(),0,desc.Format);
+        else ctx->CopyResource(snapshot.texture.Get(),tex.Get());
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+        ID3D11SamplerState *samplers[]={renderer.linear.Get(),renderer.linear.Get(),renderer.linear.Get()};
+        ctx->PSSetSamplers(0,3,samplers);
+        float c[256][4]{};
+        auto upload=[&]{ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);};
+        const auto output=outputNits(settings,peak); c[8][0]=output.uiWhite/80;
+        if (beforeUI) {
+            c[2][2]=1; upload(); meter.draw(ctx,meter64.rtv.Get(),64,64,snapshot.srv.Get(),nullptr,nullptr);
+            c[2][0]=c[2][1]=1.f/64; upload(); reduce.draw(ctx,meter8.rtv.Get(),8,8,meter64.srv.Get(),nullptr,nullptr);
+            c[2][0]=c[2][1]=1.f/8; upload(); reduce.draw(ctx,stats.rtv.Get(),1,1,meter8.srv.Get(),nullptr,nullptr);
+            const auto now=GetTickCount64();
+            c[3][0]=updated?std::min(.25f,float(now-updated)*.001f):0;
+            c[3][1]=settings[LightAdaptation]; c[3][2]=settings[DarkAdaptation]; c[3][3]=.18f;
+            c[4][0]=settings[AutoMinEV]; c[4][1]=settings[AutoMaxEV]; c[4][2]=updated?0.f:1.f;
+            upload(); adapt.draw(ctx,history[index^1].rtv.Get(),1,1,stats.srv.Get(),history[index].srv.Get(),nullptr);
+            index^=1; updated=now;
+            c[2][0]=depthRange?depthRange[0]:0; c[2][1]=depthRange?depthRange[1]:1;
+            c[2][2]=0; c[2][3]=settings[LegacyExpansion]; c[7][0]=1.f/width; c[7][1]=1.f/height;
+            upload(); decode.draw(ctx,linear.rtv.Get(),width,height,snapshot.srv.Get(),depth,stats.srv.Get());
+            const UINT bw=std::max(1u,width/2),bh=std::max(1u,height/2);
+            ID3D11ShaderResourceView *bloomView=nullptr;
+            if (settings[BloomStrength]>0 && settings[WideBloom]>0) {
+                const UINT sw=(width+15)/16,sh=(height+15)/16;
+                if (!wide[2].srv) {
+                    Texture next[3]; bool ready=true;
+                    for (int i=0;i<3 && ready;++i)
+                        ready=next[i].create(dev,sw,i?sh:height,desc.Format,desc.Format,{1,0},true);
+                    if (ready) std::move(std::begin(next),std::end(next),std::begin(wide));
+                }
+                if (wide[2].srv) {
+                    c[2][0]=1.f/width; c[2][1]=1.f/height; c[2][2]=float(width)/sw; c[2][3]=float(height)/sh;
+                    upload(); wideHorizontal.draw(ctx,wide[0].rtv.Get(),sw,height,linear.srv.Get(),nullptr,nullptr);
+                    wideVertical.draw(ctx,wide[1].rtv.Get(),sw,sh,wide[0].srv.Get(),nullptr,nullptr);
+                    c[2][0]=1.f/sw; c[2][1]=1.f/sh; upload();
+                    wideResolve.draw(ctx,wide[2].rtv.Get(),sw,sh,wide[1].srv.Get(),nullptr,nullptr);
+                    bloomView=wide[2].srv.Get();
+                }
+            }
+            if (settings[BloomStrength]>0 && !bloomView) {
+                c[2][0]=2.f/width; c[2][1]=0; upload();
+                horizontal.draw(ctx,bloom[0].rtv.Get(),bw,bh,linear.srv.Get(),nullptr,nullptr);
+                c[2][0]=0; c[2][1]=1.f/bh; upload();
+                vertical.draw(ctx,bloom[1].rtv.Get(),bw,bh,bloom[0].srv.Get(),nullptr,nullptr);
+                bloomView=bloom[1].srv.Get();
+            }
+            std::fill_n(c[0],3,output.paperWhite/80); c[0][3]=output.peak/80;
+            c[1][0]=settings[Contrast]; c[1][1]=std::exp2(settings[Exposure]); c[1][2]=settings[ExposureMode]; c[1][3]=settings[BloomStrength];
+            c[2][1]=c[0][3]-c[0][0]; c[2][0]=c[2][1]>1.e-6f?-1.44269504f/c[2][1]:0;
+            const bool msaa=desc.SampleDesc.Count>1 && renderer.targets.processed.rtv;
+            if (msaa) ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),tex.Get());
+            upload(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);
+            if (msaa) {
+                ctx->OMSetRenderTargets(1,&target,nullptr);
+                ID3D11ShaderResourceView *src[]={renderer.targets.originalSamples.srv.Get(),renderer.targets.processed.srv.Get()};
+                ctx->PSSetShaderResources(1,2,src); ctx->PSSetShader(renderer.msColor.Get(),nullptr,0); ctx->Draw(3,0);
+            }
+        } else {
+            upload(); display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
+        }
+        ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr); return true;
+    }
+};
+}

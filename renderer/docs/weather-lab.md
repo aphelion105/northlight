@@ -142,7 +142,7 @@ The shared settings schema and in-game menu now also support:
 | `SandLens` | Lens sand and sparse storm deposits | 0-1 / 1 |
 | `SandLensStrength` | Grain and thin-film visibility | 0-100% / 60% |
 | `SandLensSize` | Sand grain size | 25-300% / 100% |
-| `WeatherWindDirection` | World heading: +X = 0 degrees, +Y = 90 | 0-359 / 45 |
+| `WeatherWindDirection` | Native heading at 360, or world heading (+X = 0 degrees, +Y = 90) | 0-360 / 360 |
 | `WeatherWindStrength` | Wind force on lens particles | 0-300% / 100% |
 | `WeatherCameraMotion` | Additional camera-turn inertia | 0-1 / 1 |
 

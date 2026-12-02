@@ -76,8 +76,18 @@ benchmark:SetScript("OnEvent", function(self, event, message)
             send(("data:%d:%s"):format(first, table.concat(payload, ",")))
             first = first + #payload
             if first > #samples then
-                send("complete")
                 self:SetScript("OnUpdate", nil)
+                if NorthlightBenchmarkScreenshot then
+                    self:RegisterEvent("SCREENSHOT_SUCCEEDED")
+                    self:RegisterEvent("SCREENSHOT_FAILED")
+                    self:SetScript("OnEvent", function(self)
+                        self:UnregisterAllEvents()
+                        send("complete")
+                    end)
+                    Screenshot()
+                else
+                    send("complete")
+                end
             end
         end)
     end)

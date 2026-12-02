@@ -64,6 +64,15 @@ def packets():
     packed, speed, holiday = struct.unpack('<IfI', server.login_clock())
     assert ((packed >> 6) & 31) * 60 + (packed & 63) == server.WORLD_MINUTE == 720
     assert speed == holiday == 0
+    human, dwarf = server.character_list(), server.character_list(race=3)
+    race_offset = 9 + len(server.PLAYER)
+    assert human[:race_offset] == dwarf[:race_offset]
+    assert human[race_offset] == 1 and dwarf[race_offset] == 3
+    assert human[race_offset + 1:] == dwarf[race_offset + 1:]
+    for minute in (0, 21 * 60, 1439):
+        packed, speed, holiday = struct.unpack('<IfI', server.login_clock(minute))
+        assert ((packed >> 6) & 31) * 60 + (packed & 63) == minute
+        assert speed == holiday == 0
     requests = BytesIO(b'\x10\0\0\0\0\x10\x01\x02\x03\x04')
     connection = Mock()
     with patch('builtins.print'):

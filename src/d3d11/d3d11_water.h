@@ -1,0 +1,513 @@
+#pragma once
+#include "settings/config.h"
+#include "WaterDepth.h"
+#include "WaterSamples.h"
+#include "TideglassDetail.h"
+#include "TideglassSurface.h"
+#include "TideglassUnderwater.h"
+#include "TideglassSkyMemory.h"
+#include "tideglass_x64_liquid.h"
+#include "d3d11_liquid_tiles.h"
+#include "d3d11_water_ground.h"
+#include "d3d11_water_mirror.h"
+#include "d3d11_water_program.h"
+#include "d3d11_water_contacts.h"
+#include "d3d11_water_wakes.h"
+#include "d3d11_liquid_surface.h"
+#include "WaterMirror.h"
+#include "RegionalSlime.h"
+#include "d3d11_water_styles.h"
+#include "../sky/celestial_context.h"
+#include "../sky/weather_state.h"
+#include "water_environment.h"
+#include "world/owned_world_streaming.h"
+
+namespace nl11 {
+struct LiquidTargets {
+    Texture coverage,nearest,before,after,detail,slopes,shaded;
+    Texture reflection,hit;
+    Texture halo;
+    UINT mirrorWidth=0,mirrorHeight=0;
+    bool prepareMirror(ID3D11Device *d,unsigned percent) {
+        const auto width=std::max(1u,(w*percent+99)/100),height=std::max(1u,(h*percent+99)/100);
+        if (width==mirrorWidth && height==mirrorHeight) return true;
+        Texture color,metadata;
+        const auto fmt=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if (!color.create(d,width,height,fmt,fmt,{1,0},true) || !metadata.create(d,width,height,fmt,fmt,{1,0},true)) return false;
+        reflection=std::move(color); hit=std::move(metadata); mirrorWidth=width; mirrorHeight=height;
+        return true;
+    }
+    UINT w=0,h=0;
+    DXGI_FORMAT format{};
+    DXGI_SAMPLE_DESC samples{};
+    bool prepare(ID3D11Device *device,const Targets &world) {
+        if (w==world.w && h==world.h && format==world.colorFormat &&
+            samples.Count==world.samples.Count && samples.Quality==world.samples.Quality) return true;
+        LiquidTargets next;
+        next.w=world.w; next.h=world.h; next.format=world.colorFormat; next.samples=world.samples;
+        auto create=[&](Texture &t,DXGI_FORMAT f,bool rtv,DXGI_SAMPLE_DESC sample={1,0}) {
+            return t.create(device,next.w,next.h,f,f,sample,rtv);
+        };
+        const bool ms=next.samples.Count>1;
+        if (!create(next.coverage,DXGI_FORMAT_R32_FLOAT,true,next.samples) ||
+            !create(next.before,next.format,false) || !create(next.after,next.format,false) ||
+            !create(next.detail,DXGI_FORMAT_R16G16B16A16_FLOAT,true) || !create(next.slopes,DXGI_FORMAT_R16G16B16A16_FLOAT,true) ||
+            (ms && (!create(next.nearest,DXGI_FORMAT_R32_FLOAT,true) || !create(next.shaded,next.format,true)))) return false;
+        *this=std::move(next); return true;
+    }
+};
+
+struct Water {
+    WaterProgram detail,surface,underwater,mirror,skyMemory;
+    WaterProgram slimeProgram,lavaProgram,lamps,halo,glow,regionalSlime;
+    LiquidTextures textures;
+    LavaPatterns lava;
+    LiquidSurface material=LiquidSurface::Water;
+    unsigned reportedSurfaces=0;
+    bool groundActive=false,reportedGround=false;
+    Texture skyHistory[2];
+    int skyRead=-1;
+    WaterMirrorScene scenery,actors;
+    ComPtr<ID3D11Query> mirrorQuery;
+    UINT64 mirrorHits=0;
+    bool mirrorPending=false,mirroredFrame=false;
+    ULONGLONG lastWaterDraw=0;
+    ULONGLONG startedAt=GetTickCount64();
+    bool foreverCelestial=false;
+    bool wantsMirror() const {
+        const auto &cfg=settings.Get();
+        return cfg.enable && cfg.surface && cfg.screenReflections && cfg.reflectionScenery && cfg.reflectionProducer!=2;
+    }
+    NorthlightTideglassX64::Wakes wakes;
+    LiquidTiles liquids;
+    WaterStyles styles;
+    bool regionalStyle=false;
+    WaterGround ground,farGround;
+    WaterContacts contacts;
+    WaterSplashes splashes;
+    bool reportedSplash=false;
+    WaterFrameValues transport{};
+    WaterHostLiquidKind cameraKind=WaterHostLiquidUnknown;
+    unsigned zone=0;
+    float cameraDepth=0;
+    std::string map;
+    Texture path,level;
+    ConfigFile settings;
+    LiquidTargets targets;
+    ComPtr<ID3D11PixelShader> depth,samples;
+    ComPtr<ID3D11BlendState> nearest,rgb,add,slimeBlend;
+    struct Coverage {ComPtr<ID3D11Query> query;bool waiting=false;UINT64 visible=0;};
+    Coverage coverage[unsigned(LiquidSurface::Fel)+1];
+    Coverage regionalCoverage;
+    bool reportedRegional=false,regionalWitness=false;
+    bool init(ID3D11Device *device,const std::string &config) {
+        settings.Load(config);
+        contacts.init(device);
+        splashes.init(device);
+        slimeProgram.init(device,bytes_TideglassSlime);
+        lavaProgram.init(device,bytes_TideglassLava);
+        const auto root=std::filesystem::path(config).parent_path();
+        liquids.open(root/"northlight-liquids-d3d11.bin");
+        styles.open(root/"northlight-liquid-styles-d3d11.bin");
+        regionalSlime.init(device,bytes_RegionalSlime);
+        wchar_t witness[2]{};
+        regionalWitness=GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_REGIONAL_SLIME_WITNESS",witness,2)==1 && witness[0]==L'1';
+        D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
+        for (auto &kind:coverage) device->CreateQuery(&query,&kind.query);
+        device->CreateQuery(&query,&regionalCoverage.query);
+        device->CreateQuery(&query,&mirrorQuery);
+        D3D11_BLEND_DESC blend{};
+        auto &rt=blend.RenderTarget[0]; rt.BlendEnable=TRUE;
+        rt.SrcBlend=rt.DestBlend=rt.SrcBlendAlpha=rt.DestBlendAlpha=D3D11_BLEND_ONE;
+        rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_MIN; rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
+        if (FAILED(device->CreateBlendState(&blend,&nearest))) return false;
+        rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=7;
+        if (FAILED(device->CreateBlendState(&blend,&add))) return false;
+        rt.SrcBlend=D3D11_BLEND_SRC_ALPHA;rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+        if (FAILED(device->CreateBlendState(&blend,&slimeBlend))) return false;
+        rt.BlendEnable=FALSE; rt.RenderTargetWriteMask=7;
+        return SUCCEEDED(device->CreateBlendState(&blend,&rgb)) && detail.init(device,bytes_TideglassDetail) &&
+            surface.init(device,bytes_TideglassSurface) && mirror.init(device,bytes_WaterMirror) && skyMemory.init(device,bytes_TideglassSkyMemory) &&
+            underwater.init(device,bytes_TideglassUnderwater) && lamps.init(device,bytes_TideglassLamps) &&
+            halo.init(device,bytes_TideglassHalo) && glow.init(device,bytes_TideglassGlow) &&
+            level.create(device,1,1,DXGI_FORMAT_R32G32B32A32_FLOAT,DXGI_FORMAT_R32G32B32A32_FLOAT,{1,0},false) &&
+            path.create(device,kWaterBoatTrailPoints,kWaterMaxBoats,DXGI_FORMAT_R32G32B32A32_FLOAT,DXGI_FORMAT_R32G32B32A32_FLOAT,{1,0},false) &&
+            SUCCEEDED(device->CreatePixelShader(bytes_WaterDepth,sizeof bytes_WaterDepth,nullptr,&depth)) &&
+            SUCCEEDED(device->CreatePixelShader(bytes_WaterSamples,sizeof bytes_WaterSamples,nullptr,&samples));
+    }
+    void observe(const char *world,const float *eye) {
+        using namespace NorthlightTideglassX64;
+        if (map!=world) { wakes.reset(); contacts.reset();splashes.packets.clear(); scenery.reset(); actors.reset(); skyRead=-1; lastWaterDraw=0; map=world; }
+        const auto now=GetTickCount64();
+        splashes.expire(now*.001);
+        if (lastWaterDraw && now-lastWaterDraw>5000) {
+            scenery.reset();actors.reset();contacts.reset();splashes.rings={};skyRead=-1;lastWaterDraw=0;
+        }
+        // An old region may finish packing after the camera leaves the water.
+        if (!scenery.submitted && scenery.pending.valid() && scenery.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready)
+            scenery.pending={};
+        transport.boatCount=0; cameraDepth=0; cameraKind=WaterHostLiquidUnknown;regionalStyle=false;
+        if (!settings.Get().enable) return;
+        float archiveDepth=0;
+        const auto archiveKind=WaterHostLiquidKind(liquids.sample(map,eye,archiveDepth));
+        if (settings.Get().underwater) {cameraKind=archiveKind;cameraDepth=archiveDepth;}
+        if (settings.Get().slime && regionalSlime.shader && liquids.window.cells) {
+            styles.select(map,eye);regionalStyle=styles.possible(eye);
+        }
+        const auto base=NorthlightX64World::worldImage().base;
+        if (base) {
+            const auto &layout=waterLayout();
+            Inputs input;
+            if (layout.liquid && settings.Get().underwater) {
+                unsigned id=0;
+                if (read(base+layout.cameraType,id) && id) readCameraLiquid(base,layout,liquidTypes(base,layout),input);
+            }
+            if (layout.liquid && input.camera!=WaterHostLiquidUnknown) {cameraDepth=input.depth;cameraKind=input.camera;}
+            if (layout.ships) {
+                readShips(base,layout,input);
+                std::copy_n(eye,3,transport.cameraPosition);
+                wakes.sample(input,GetTickCount(),transport);
+            }
+        }
+        if (regionalStyle && cameraKind==WaterHostLiquidWater && cameraDepth>0 && archiveKind==WaterHostLiquidWater) {
+            const auto bath=liquids.window.sample(eye[0],eye[1],eye[2],true);
+            if (bath.style && styles.frame.ShareAt(eye,bath.style-1)>=.5) cameraKind=WaterHostLiquidSlime;
+        }
+    }
+    bool submerged() const {
+        return cameraDepth>0 && (cameraKind==WaterHostLiquidWater || cameraKind==WaterHostLiquidSlime);
+    }
+    void copyColor(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *color,Texture &out) {
+        ComPtr<ID3D11Resource> src; color->GetResource(&src);
+        if (targets.samples.Count>1) ctx->ResolveSubresource(out.texture.Get(),0,src.Get(),0,targets.format);
+        else ctx->CopyResource(out.texture.Get(),src.Get());
+    }
+    static LiquidStyle weathered(LiquidStyle style,const float *fog,float amount) {
+        const auto luma=[](const float *rgb){return .2126f*rgb[0]+.7152f*rgb[1]+.0722f*rgb[2];};
+        const float fogLuma=std::max(luma(fog),.001f);
+        for (auto *rgb:{style.shallowColor,style.deepColor,style.abyssColor}) {
+            const float light=luma(rgb);
+            for (unsigned i=0;i<3;++i) {
+                const float muted=light+(fog[i]/fogLuma*light-light)*.35f;
+                rgb[i]=(rgb[i]+(muted-rgb[i])*amount)*(1-.15f*amount);
+            }
+        }
+        return style;
+    }
+    bool capture(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *color,
+                 ID3D11DepthStencilView *worldDepth,const DrawCall &draw,bool first) {
+        const auto &cfg=settings.Get();
+        if (!cfg.enable || !renderer.targets.w || (material==LiquidSurface::Water && !cfg.surface && !submerged() && !regionalStyle) ||
+            (material==LiquidSurface::Slime && (!cfg.slime || !slimeProgram.shader)) ||
+            ((material==LiquidSurface::Lava || material==LiquidSurface::Fel) && (!cfg.lava || !lavaProgram.shader))) return false;
+        ID3D11RenderTargetView *bound[8]{}; ComPtr<ID3D11DepthStencilView> z;
+        ctx->OMGetRenderTargets(8,bound,&z);
+        bool matches=bound[0]==color && z.Get()==worldDepth;
+        for (unsigned i=0;i<8;++i) {
+            if (i && bound[i]) matches=false;
+            if (bound[i]) bound[i]->Release();
+        }
+        if (!matches || !targets.prepare(dev,renderer.targets)) return false;
+        ComPtr<ID3D11PixelShader> ps; ctx->PSGetShader(&ps,nullptr,nullptr);
+        ComPtr<ID3D11BlendState> blend;
+        float factor[4]; UINT mask; ctx->OMGetBlendState(&blend,factor,&mask);
+        ctx->OMSetRenderTargets(1,targets.coverage.rtv.GetAddressOf(),nullptr);
+        if (first) {
+            copyColor(ctx,color,targets.before);
+            const float farPlane[]={1,1,1,1}; ctx->ClearRenderTargetView(targets.coverage.rtv.Get(),farPlane);
+        }
+        ctx->OMSetBlendState(nearest.Get(),nullptr,mask); ctx->PSSetShader(depth.Get(),nullptr,0);
+        draw.submit(ctx);
+        ctx->PSSetShader(ps.Get(),nullptr,0); ctx->OMSetBlendState(blend.Get(),factor,mask);
+        ctx->OMSetRenderTargets(1,&color,worldDepth);
+        return true;
+    }
+    bool compose(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *color,
+                 const float (*world)[4],const NorthlightWmoContext::Lighting &sky,bool under=false,bool hasSurface=true,
+                 const std::shared_ptr<const NorthlightGI::BVH> &geometry={},const float (*skyPalette)[3]=nullptr,
+                 const NorthlightWeather::State &weather={},
+                 const std::shared_ptr<const NorthlightGI::BVH> &moving={},const LampConstants *selected=nullptr) {
+        const auto &cfg=settings.Get();
+        mirroredFrame=false;
+        if (!targets.prepare(dev,renderer.targets)) return false;
+        const bool magma=!under && (material==LiquidSurface::Lava || material==LiquidSurface::Fel);
+        const bool reflect=!under && !magma && wantsMirror() && targets.prepareMirror(dev,cfg.reflectionResolution);
+        const bool cached=reflect && scenery.acquire(dev,geometry);
+        const bool animated=reflect && actors.acquire(dev,moving);
+        const bool slime=under?cameraKind==WaterHostLiquidSlime:material==LiquidSurface::Slime;
+        const bool regular=!magma && !slime;
+        const bool shadeBase=!regular || cfg.surface;
+        float c[256][4]{};
+        auto set=[&](unsigned slot,float x,float y,float z,float w) {c[slot][0]=x;c[slot][1]=y;c[slot][2]=z;c[slot][3]=w;};
+        auto colorRow=[&](unsigned slot,const float *src,float w) {std::copy_n(src,3,c[slot]);c[slot][3]=w;};
+        const float n=world[0][2],f=world[0][3],span=1/world[2][0],minZ=world[1][3];
+        set(0,0,0,float(targets.w),float(targets.h)); set(1,world[0][0],world[0][1],0,0);
+        set(2,world[1][0],world[1][1],0,0); set(3,minZ+span*f/(f-n),-n*span*f/(f-n),minZ+span,1);
+        std::memcpy(c[4],world[3],64); c[8][3]=1;
+        for (int i=0;i<3;++i) for (int j=0;j<3;++j) {
+            c[16+i][j]=world[3+j][i]; c[19][j]-=world[6][i]*c[16+i][j];
+        }
+        c[19][3]=1;
+        const float time=cfg.testSeconds>=0?cfg.testSeconds:float((GetTickCount64()-startedAt)%3600000)*.001f;
+        const float rain=cfg.testRain>=0?cfg.testRain:(weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f);
+        const float storm=std::clamp(NorthlightWeather::stormWeight(weather,true),0.f,1.f);
+        colorRow(12,sky.direct,1); colorRow(13,sky.ambient,1); colorRow(14,world[26],1);
+        float start=f,end=f*2;
+        if (world[25][0]<0) { start=(1-world[25][1])/world[25][0]; end=-world[25][1]/world[25][0]; }
+        const auto daylight=1-NorthlightRegionalFog::nightFactor(sky.dayFraction);
+        const bool palette=!under && cfg.waterAtmosphere && skyPalette;
+        NorthlightCelestial::Context orbit;
+        const float *direction=sky.lightDirection;
+        bool moon=false;
+        if (NorthlightCelestial::fromWorldClock(sky.dayFraction,map.c_str(),orbit)) {
+            NorthlightCelestial::resolveRendererSky(orbit,sky.direct,foreverCelestial,map.c_str());
+            moon=orbit.moonWeight>orbit.sunWeight;
+            if (moon) direction=orbit.moon.direction;
+            else if (foreverCelestial) direction=orbit.sun.direction;
+        }
+        const auto light=water::NativeWaterLight(direction,sky.packedDirect,moon,palette?1-storm:1.f);
+        colorRow(11,light.direction,light.visibility);
+        colorRow(30,cfg.twilightShallowColor,NorthlightTideglassX64::goldenHour(sky.dayFraction));
+        const float overcast=(1-(1-storm)*std::clamp((end-200.f)/600.f,0.f,1.f))*cfg.overcastWater;
+        c[31][0]=float(cfg.seabedDebug);c[31][3]=overcast;
+        const auto style=magma?cfg.slimeStyle:slime?ConfigFile::SlimeStyle(cfg,zone):weathered(ConfigFile::WaterStyle(cfg),c[14],overcast);
+        auto surfaceStyle=[&](const LiquidStyle &s,bool isSlime,bool groundReady) {
+            set(9,time,s.waveStrength,s.foamStrength,s.clarity);set(10,s.reflection,cfg.specular,s.stockTint,float(cfg.screenReflections));
+            set(15,start,end,palette?1.f:1-storm,s.waveSpeed);colorRow(20,light.colour,1);
+            colorRow(21,s.shallowColor,f);colorRow(22,s.deepColor,s.gradientDepth);
+            set(23,cfg.underwaterVisibility,s.foamDepth,s.stockRelief,daylight);
+            colorRow(24,s.foamColor,s.foamGlow);set(25,s.surfaceTransmission,s.insideBrightness,s.nearReflection,cfg.reflectionRamp);
+            c[27][2]=cfg.scatter*s.rippleResponse;c[27][3]=s.waveCrestShape;colorRow(28,s.abyssColor,s.abyssDepth);
+            set(32,s.surfaceDeepness,float(light.moon),rain,cfg.rainRingStrength);
+            set(33,cfg.surfaceBlur,cfg.surfaceVeil,isSlime?(groundReady?cfg.slimeShoreWaves:0):s.waveCrestSharpness,
+                isSlime?s.bodyGlow:cfg.openWaterFoam);
+            if (isSlime) for (int i=0;i<3;++i) c[20][i]*=s.shallowColor[i];
+        };
+        c[27][0]=c[27][1]=1;
+        const bool groundReady=ground.update(dev,ctx,map,world[6],liquids.window,geometry,c);
+        const bool farReady=magma && farGround.update(dev,ctx,map,world[6],liquids.window,geometry,c,true);
+        groundActive=groundReady;
+        surfaceStyle(style,slime && !under,groundReady);
+        const bool regional=!under && regular && regionalStyle && styles.bind(dev,ctx,liquids.window,c);
+        if (!under && !shadeBase && !regional) return false;
+        if (under) {
+            const float height=world[6][2]+cameraDepth;
+            const float row[]={height,1,0,0};
+            ctx->UpdateSubresource(level.texture.Get(),0,nullptr,row,sizeof row,0);
+            set(29,slime?cfg.slimeWindow:cfg.underwaterWindow,float(cfg.underwaterDebug),
+                   slime?cfg.slimeGlancingMirror:cfg.underwaterGlancingMirror,slime?1.f:0.f);
+            set(67,1,height,hasSurface && !slime?2.f:0.f,0);
+            const float shallow=slime?0.f:std::clamp(1-cameraDepth/(2*std::max(.01f,style.gradientDepth)),0.f,1.f);
+            set(66,0,0,cfg.underwaterDaylight?.45f*shallow*c[23][3]:0.f,.5f-.35f*shallow);
+            if (slime) {
+                c[23][0]=cfg.slimeVisibility;
+                colorRow(30,cfg.slimeInsideColor,1); colorRow(28,cfg.slimeInsideDeepColor,style.abyssDepth);
+            }
+        }
+        c[101][0]=float(material==LiquidSurface::Fel);
+        c[45][3]=-1; set(47,float(cfg.refractionDebug),cfg.waterSceneExposure,0,1+cfg.openWaterCrestFoam);
+        set(48,0,float(cfg.reflectionSurfaceFlat),float(cfg.reflectionView),0);
+        set(55,0,0,float(cfg.reflectionScenery),0); set(56,0,cfg.reflectionWarp,cfg.reflectionBendReach,0);
+        c[46][3]=float(cfg.reflectionDebug);
+        c[88][0]=float(cfg.waterAtmosphere==2 && cfg.waterGameFog);
+        if (palette) {
+            skyRead=-1;
+            c[45][0]=2;
+            set(80,float(cfg.waterAtmosphere==1),0,std::max(f,1.f),std::log(.35f));
+            const float rayStep=2*(std::abs(c[4][2]/(c[0][2]*c[2][0]))+std::abs(c[5][2]/(c[0][3]*c[2][1])));
+            set(81,light.angularRadius,rayStep,0,float(cfg.waterHorizonBlend));
+            for (int i=0;i<6;++i) colorRow(82+i,skyPalette[i],1);
+        }
+        if (reflect) {
+            using Reach=water::world::OwnedWorldRegion;
+            const auto distance=cfg.reflectionDistance;
+            set(100,cached?float(scenery.nodes):0,distance==water::ReflectionDistance::Far?Reach::ExtendedWaterReach:
+                distance==water::ReflectionDistance::Short?Reach::ShortWaterFarReach:Reach::WaterFarReach,animated?float(actors.nodes):0,0);
+            set(46,float(targets.mirrorWidth),float(targets.mirrorHeight),1,float(cfg.reflectionDebug));
+        }
+        ComPtr<ID3DDeviceContextState> saved;
+        ctx->SwapDeviceContextState(renderer.state.Get(),&saved); ctx->ClearState();
+        copyColor(ctx,color,targets.after);
+        D3D11_VIEWPORT vp{0,0,float(targets.w),float(targets.h),0,1};
+        ctx->RSSetViewports(1,&vp); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(renderer.vs.Get(),nullptr,0);
+        if (magma) {
+            if (!lava.prepare(dev,ctx,renderer)) {ctx->ClearState();ctx->SwapDeviceContextState(saved.Get(),nullptr);return false;}
+            ctx->RSSetViewports(1,&vp);
+        }
+        auto *waterDepth=targets.coverage.srv.Get(); const bool ms=targets.samples.Count>1;
+        if (ms && hasSurface) {
+            ctx->OMSetRenderTargets(1,targets.nearest.rtv.GetAddressOf(),nullptr); ctx->PSSetShader(renderer.msDepth.Get(),nullptr,0);
+            ctx->PSSetShaderResources(0,1,&waterDepth); ctx->Draw(3,0);
+            waterDepth=targets.nearest.srv.Get();
+        }
+        uploadBoatPaths(ctx,path,transport,c);
+        ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
+        ID3D11SamplerState *samplers[16]; std::fill_n(samplers,16,renderer.point.Get()); samplers[2]=renderer.linear.Get();
+        samplers[7]=samplers[8]=renderer.linear.Get();
+        ctx->PSSetSamplers(0,16,samplers);
+        ID3D11ShaderResourceView *inputs[29]={waterDepth,ms?renderer.targets.resolved.srv.Get():renderer.targets.depth.srv.Get(),
+                                             targets.before.srv.Get(),targets.after.srv.Get()};
+        inputs[16]=transport.boatCount?path.srv.Get():nullptr;
+        if (groundReady) {inputs[7]=ground.bed.srv.Get();inputs[8]=ground.shore.srv.Get();}
+        if (farReady) {inputs[25]=farGround.bed.srv.Get();ctx->PSSetSamplers(4,1,renderer.linear.GetAddressOf());}
+        if (hasSurface && (cfg.ripples || magma || (!under && !slime && !splashes.packets.empty()))) {
+            const double now=GetTickCount64()*.001;
+            const auto medium=magma?2u:slime?1u:0u;
+            const bool field=contacts.update(dev,ctx,renderer,c,inputs,medium,now,cfg.ripples?cfg.rippleStrength*style.rippleResponse:0.f,
+                                             slime?cfg.slimeRippleSpeed:2.8f,medium?0.f:cfg.shoreWaves);
+            if (!under && !medium && splashes.draw(dev,ctx,renderer,c,now,cfg.rainRings,inputs[7],inputs[4])) inputs[9]=splashes.rings.srv.Get();
+            if (field || inputs[9]) {
+                ctx->RSSetViewports(1,&vp);
+                ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+                samplers[6]=samplers[9]=renderer.linear.Get();ctx->PSSetSamplers(0,16,samplers);
+            }
+        }
+        const bool lavaHalo=magma && LavaPatterns::prepareHalo(dev,targets.w,targets.h,targets.halo);
+        const D3D11_VIEWPORT haloView{0,0,float(std::max(1u,targets.w/4)),float(std::max(1u,targets.h/4)),0,1};
+        if (lavaHalo) {
+            float original[4];std::copy_n(c[9],4,original);
+            set(9,1.f/haloView.Width,4,0,0);ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+            ctx->RSSetViewports(1,&haloView);ctx->OMSetRenderTargets(1,targets.halo.rtv.GetAddressOf(),nullptr);
+            halo.bind(ctx,inputs);ctx->Draw(3,0);ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            ctx->GenerateMips(targets.halo.srv.Get());inputs[24]=targets.halo.srv.Get();
+            std::copy_n(original,4,c[9]);ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);ctx->RSSetViewports(1,&vp);
+        }
+        if (!under && !magma && !palette) {
+            const int next=skyRead==0?1:0;
+            auto &target=skyHistory[next];
+            const auto format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+            if (target.rtv || target.create(dev,2,8,format,format,{1,0},true)) {
+                D3D11_VIEWPORT skyView{0,0,2,8,0,1};
+                ctx->RSSetViewports(1,&skyView); ctx->OMSetRenderTargets(1,target.rtv.GetAddressOf(),nullptr);
+                inputs[18]=skyRead>=0?skyHistory[skyRead].srv.Get():nullptr;
+                skyMemory.bind(ctx,inputs); ctx->Draw(3,0);
+                skyRead=next; c[45][3]=0; inputs[5]=target.srv.Get();
+                ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+                ctx->RSSetViewports(1,&vp);
+            }
+        }
+        if (under) {
+            inputs[0]=inputs[1]; inputs[4]=level.srv.Get(); inputs[17]=hasSurface?waterDepth:nullptr;
+            if (!hasSurface) inputs[2]=inputs[3];
+            if (ms) {
+                ComPtr<ID3D11Resource> src; color->GetResource(&src);
+                ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),src.Get());
+            }
+            auto *out=ms?renderer.targets.processed.rtv.Get():color;
+            ctx->OMSetRenderTargets(1,&out,nullptr); ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);
+            underwater.bind(ctx,inputs); ctx->Draw(3,0);
+            if (ms) {
+                ctx->OMSetRenderTargets(1,&color,nullptr);
+                ID3D11ShaderResourceView *views[]={renderer.targets.originalSamples.srv.Get(),renderer.targets.processed.srv.Get()};
+                ctx->PSSetShaderResources(1,2,views); ctx->PSSetShader(renderer.msColor.Get(),nullptr,0); ctx->Draw(3,0);
+            }
+            ctx->ClearState(); ctx->SwapDeviceContextState(saved.Get(),nullptr);
+            return true;
+        }
+        ID3D11RenderTargetView *details[]={targets.detail.rtv.Get(),targets.slopes.rtv.Get()};
+        if (regular && shadeBase) {
+            ctx->OMSetRenderTargets(2,details,nullptr); detail.bind(ctx,inputs); ctx->Draw(3,0);
+            inputs[10]=targets.detail.srv.Get(); inputs[11]=targets.slopes.srv.Get();
+        }
+        if (reflect) {
+            D3D11_VIEWPORT reduced{0,0,float(targets.mirrorWidth),float(targets.mirrorHeight),0,1};
+            ctx->RSSetViewports(1,&reduced);
+            ID3D11RenderTargetView *outputs[]={targets.reflection.rtv.Get(),targets.hit.rtv.Get()};
+            const float clear[4]{};
+            for (auto *target:outputs) ctx->ClearRenderTargetView(target,clear);
+            ctx->OMSetRenderTargets(2,outputs,nullptr);
+            ID3D11ShaderResourceView *sceneViews[10];
+            for (unsigned i=0;i<5;++i) {sceneViews[i]=scenery.buffers[i].Get();sceneViews[5+i]=actors.buffers[i].Get();}
+            ctx->PSSetShaderResources(20,10,sceneViews);
+            mirror.bind(ctx,inputs);
+            if (mirrorPending && ctx->GetData(mirrorQuery.Get(),&mirrorHits,sizeof mirrorHits,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
+                mirrorPending=false;
+            const bool measure=mirrorQuery && !mirrorPending && !mirrorHits;
+            if (measure) ctx->Begin(mirrorQuery.Get());
+            ctx->Draw(3,0);
+            if (measure) { ctx->End(mirrorQuery.Get()); mirrorPending=true; }
+            mirroredFrame=true;
+            inputs[12]=targets.reflection.srv.Get(); inputs[13]=targets.hit.srv.Get();
+            ctx->RSSetViewports(1,&vp);
+        }
+        auto *output=ms?targets.shaded.rtv.Get():color;
+        if (ms) ctx->CopyResource(targets.shaded.texture.Get(),targets.after.texture.Get());
+        ctx->OMSetRenderTargets(1,&output,nullptr); ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);
+        if (magma) {
+            for (int i=0;i<5;++i) inputs[19+i]=lava.layers[i].srv.Get();
+            lava.bindSamplers(ctx);
+            lavaProgram.bind(ctx,inputs);
+        } else (slime?slimeProgram:surface).bind(ctx,inputs);
+        auto &visible=coverage[unsigned(material)];
+        if (visible.waiting && ctx->GetData(visible.query.Get(),&visible.visible,sizeof visible.visible,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
+            visible.waiting=false;
+        const bool measure=shadeBase && visible.query && !visible.visible && !visible.waiting;
+        if (measure) ctx->Begin(visible.query.Get());
+        if (shadeBase) ctx->Draw(3,0);
+        if (measure) { ctx->End(visible.query.Get()); visible.waiting=true; }
+        if (shadeBase && regular && cfg.fineHighlights && cfg.specular>0 && selected && selected->position[0][3]>0 &&
+            !cfg.reflectionView && !cfg.refractionDebug && !cfg.seabedDebug && !cfg.reflectionDebug) {
+            for (unsigned i=0;i<4;++i) {
+                std::copy_n(selected->position[i],4,c[91+i]);std::copy_n(selected->colour[i],4,c[95+i]);
+            }
+            ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);ctx->OMSetBlendState(add.Get(),nullptr,~0u);
+            lamps.bind(ctx,inputs);ctx->Draw(3,0);ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);
+        }
+        if (regional) {
+            const auto s=ConfigFile::SlimeStyle(cfg,zone);
+            surfaceStyle(s,true,groundReady);
+            // Lamp colours share the same rows as the first regional light.
+            styles.bind(dev,ctx,liquids.window,c);
+            inputs[4]=inputs[6]=nullptr;
+            c[26][3]=0;
+            if (cfg.ripples && contacts.update(dev,ctx,renderer,c,inputs,1,GetTickCount64()*.001,
+                                               cfg.rippleStrength*s.rippleResponse,cfg.slimeRippleSpeed,0)) {
+                ctx->RSSetViewports(1,&vp);ctx->PSSetSamplers(0,16,samplers);
+            }
+            inputs[28]=styles.regions.srv.Get();
+            ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+            ctx->OMSetRenderTargets(1,&output,nullptr);ctx->OMSetBlendState(slimeBlend.Get(),nullptr,~0u);
+            regionalSlime.bind(ctx,inputs);
+            auto &q=regionalCoverage;
+            if (q.waiting && ctx->GetData(q.query.Get(),&q.visible,sizeof q.visible,D3D11_ASYNC_GETDATA_DONOTFLUSH)==S_OK)
+                q.waiting=false;
+            const bool measure=q.query && !q.visible && !q.waiting;
+            if (measure && regionalWitness) {
+                c[147][0]=1;ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+                ctx->Begin(q.query.Get());ctx->Draw(3,0);ctx->End(q.query.Get());q.waiting=true;
+                c[147][0]=0;ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+            }
+            if (measure && !regionalWitness) ctx->Begin(q.query.Get());
+            ctx->Draw(3,0);
+            if (measure && !regionalWitness) {ctx->End(q.query.Get());q.waiting=true;}
+            ctx->OMSetBlendState(rgb.Get(),nullptr,~0u);
+        }
+        if (ms) {
+            ctx->OMSetRenderTargets(1,&color,nullptr);
+            ID3D11ShaderResourceView *coverage[]={targets.shaded.srv.Get(),targets.coverage.srv.Get(),renderer.targets.depth.srv.Get()};
+            ctx->PSSetShaderResources(2,3,coverage); ctx->PSSetShader(samples.Get(),nullptr,0); ctx->Draw(3,0);
+        }
+        if (lavaHalo) {
+            set(9,1.f/haloView.Width,1.f/haloView.Height,4,.5f*vp.Height*world[1][1]);
+            set(91,c[101][0],0,0,0);ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
+            ctx->PSSetSamplers(3,1,lava.haloFilter.GetAddressOf());
+            ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            if (ms) {
+                ComPtr<ID3D11Resource> source;color->GetResource(&source);
+                ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),source.Get());
+                ctx->ResolveSubresource(renderer.targets.processed.texture.Get(),0,source.Get(),0,targets.format);
+            }
+            auto *target=ms?renderer.targets.processed.rtv.Get():color;ctx->OMSetRenderTargets(1,&target,nullptr);
+            glow.bind(ctx,inputs);ctx->Draw(3,0);
+            if (ms) {
+                ctx->OMSetRenderTargets(1,&color,nullptr);
+                ID3D11ShaderResourceView *blend[]={renderer.targets.originalSamples.srv.Get(),renderer.targets.processed.srv.Get()};
+                ctx->PSSetShaderResources(1,2,blend);ctx->PSSetShader(renderer.msColor.Get(),nullptr,0);ctx->Draw(3,0);
+            }
+        }
+        ctx->ClearState(); ctx->SwapDeviceContextState(saved.Get(),nullptr);
+        return true;
+    }
+};
+}

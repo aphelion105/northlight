@@ -1,0 +1,86 @@
+#pragma once
+#include "equipment_lights.h"
+#include "native_direct_ownership.h"
+#include <d3dcompiler.h>
+#include <string_view>
+
+namespace nl11 {
+struct NativeLighting {
+    NorthlightEquipmentLights::Tracker tracker;
+    std::string map;
+    ComPtr<ID3D11Buffer> replacement,patch;
+    UINT bytes=0;
+    bool partial=false;
+    void init(ID3D11Device *d) {
+        D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+        partial=SUCCEEDED(d->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof options)) && options.ConstantBufferPartialUpdate;
+    }
+    // These are the engine's LocalLights registers. Only shaders in the known
+    // model family that consume both the positions and denominator are admitted.
+    static unsigned slots(const void *code,size_t size) {
+        ComPtr<ID3DBlob> assembly;
+        if (FAILED(D3DDisassemble(code,size,0,nullptr,&assembly))) return 0;
+        std::string_view source(static_cast<const char *>(assembly->GetBufferPointer()),assembly->GetBufferSize());
+        for (unsigned row:{25u,26u,27u})
+            if (source.find("cb0["+std::to_string(row)+"]")==source.npos) return 0;
+        unsigned count=0;
+        for (;count<4;++count)
+            if (source.find("cb0["+std::to_string(17+count)+"]")==source.npos ||
+                source.find("cb0["+std::to_string(21+count)+"]")==source.npos) break;
+        return count;
+    }
+    void begin(const char *world) {
+        if (map!=world) { map=world; tracker.reset(); }
+        tracker.nextFrame();
+    }
+    template<class Rows> void observe(const Rows &rows,unsigned count,const float (*world)[4],const std::vector<NorthlightLocalLights::Light> &fixed) {
+        if (!partial || !tracker.admit(rows.c[17],count)) return;
+        NorthlightEquipmentLights::Native values[4]; bool valid[4];
+        NorthlightEquipmentLights::decodeBank(rows.c[17],count,world[3],world[6],values,valid);
+        const auto now=GetTickCount();
+        for (unsigned i=0;i<count;++i) if (valid[i])
+            tracker.observe(values[i],now,fixed,world[6],0,NorthlightLocalLights::CastShadow);
+    }
+    template<class Rows> ComPtr<ID3D11Buffer> bind(ID3D11Device1 *d,ID3D11DeviceContext1 *ctx,ID3D11Buffer *native,
+            const Rows &rows,unsigned count,const float (*world)[4],const NorthlightLocalLights::Light *lights,unsigned lightCount,
+            UINT constantCount=4096) {
+        if (!partial) return {};
+        float rgb[4][4]; std::memcpy(rgb,rows.c[17],sizeof rgb);
+        bool changed=false;
+        for (unsigned slot=0;slot<count;++slot) {
+            NorthlightEquipmentLights::Native value;
+            if (!NorthlightEquipmentLights::decode(rows.c[17],slot,world[3],world[6],value)) continue;
+            for (unsigned i=0;i<lightCount;++i) {
+                if ((lights[i].sourceId>>52)!=0xfec) continue;
+                const float gain=NorthlightNativeDirect::ownershipGain(lights[i],value);
+                if (gain>0) {
+                    for (unsigned k=0;k<3;++k) rgb[slot][k]*=1-gain;
+                    changed=true; break;
+                }
+            }
+        }
+        if (!changed) return {};
+        if (!patch) {
+            D3D11_BUFFER_DESC upload{}; upload.ByteWidth=sizeof rgb; upload.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+            if (FAILED(d->CreateBuffer(&upload,nullptr,&patch))) return {};
+        }
+        D3D11_BUFFER_DESC desc; native->GetDesc(&desc);
+        if (desc.ByteWidth!=bytes) {
+            desc.Usage=D3D11_USAGE_DEFAULT; desc.CPUAccessFlags=desc.MiscFlags=desc.StructureByteStride=0;
+            desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+            ComPtr<ID3D11Buffer> next;
+            if (FAILED(d->CreateBuffer(&desc,nullptr,&next))) return {};
+            replacement=std::move(next); bytes=desc.ByteWidth;
+        }
+        ctx->UpdateSubresource(patch.Get(),0,nullptr,rgb,0,0);
+        // Queue both copies on the GPU. A NO_OVERWRITE CPU update can race
+        // the preceding copy of skinning and projection constants.
+        ctx->CopyResource(replacement.Get(),native);
+        const D3D11_BOX box{0,0,0,sizeof rgb,1,1};
+        ctx->CopySubresourceRegion1(replacement.Get(),0,17*16,0,0,patch.Get(),0,&box,0);
+        const UINT first=0;
+        ctx->VSSetConstantBuffers1(0,1,replacement.GetAddressOf(),&first,&constantCount);
+        return ComPtr<ID3D11Buffer>(native);
+    }
+};
+}

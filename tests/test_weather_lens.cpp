@@ -62,6 +62,61 @@ int main(){
         const float x=drift.drops[0].x;drift.advance(2,0,snow,0,1);assert(drift.drops[0].x==x);
     }
     State pattern;pattern.advance(0,1,false,0,16.f/9);assert(pattern.count>80);
+    unsigned beads=0,fine=0,heavy=0;
+    for(unsigned i=0;i<pattern.count;++i){
+        const Drop& p=pattern.drops[i];
+        if(p.tail()==0)++beads;
+        else if(p.tail()>.025f&&p.radius()<.010f)++fine;
+        else if(p.tail()>.08f&&p.radius()>.010f)++heavy;
+    }
+    assert(beads>20&&fine>=2&&heavy>=2);
+    // Count round beads in settled rain, when the initial population has been swept repeatedly.
+    State settled;
+    NorthlightWeatherMotion::Flow shower;shower.x=.28f;
+    for(unsigned frame=0;frame<=720;++frame)settled.advance(frame/60.,1,false,0,16.f/9,1,true,shower);
+    unsigned smallRound=0,largeRound=0,channels=0;
+    for(unsigned i=0;i<settled.count;++i){
+        const auto& p=settled.drops[i];
+        if(p.tail()==0&&p.vx==0&&p.vy==0){
+            if(p.radius()<.0065f)++smallRound;
+            if(p.radius()>=.008f)++largeRound;
+        }
+        if(p.tail()>.04f)++channels;
+    }
+    std::printf("Settled rain: %u small round beads, %u larger round beads, %u channels\n",smallRound,largeRound,channels);
+    assert(smallRound>=20&&largeRound>=5&&channels>=2);
+    State otherStorm;otherStorm.advance(1234.125,1,false,0,16.f/9);
+    assert(otherStorm.drops[0].x!=pattern.drops[0].x);
+    {
+        NorthlightSurfaceFrame view{};view.c[1][0]=1;view.c[1][1]=2;view.c[1][2]=1;
+        view.c[4][0]=1;view.c[5][2]=1;view.c[6][1]=1;
+        NorthlightWeatherMotion::Tracker camera;camera.update(view,1,360,100,true,0);
+        float dx,dy;camera.flow.rainAt(1,.5f,2,dx,dy);
+        assert(std::abs(dx+9.5f/33.f)<.00001f&&dy==1);
+        view.c[4][0]=-1;view.c[6][1]=-1;
+        camera.update(view,1,360,100,true,.016);camera.flow.rainAt(1,.5f,2,dx,dy);
+        assert(dx>0&&dy==1&&camera.flow.turnX==0); // Opposite heading, cut rebased.
+        view.c[4][0]=1;view.c[5][2]=0;view.c[5][1]=1;view.c[6][1]=0;view.c[6][2]=-1;
+        camera.update(view,1,360,0,true,.032);camera.flow.rainAt(.3f,.5f,2,dx,dy);
+        assert(dx>0&&dy==0);camera.flow.rainAt(1.7f,.5f,2,dx,dy);assert(dx<0);
+        // Looking straight down, parallel rain streaks converge towards the centre.
+        for(int direction:{-1,1}){
+            State water;water.primed=true;water.aspect=2;water.count=2;water.drops[0]=drop(.4f,.3f);
+            water.drops[1]=drop(.8f,.3f);water.drops[1].water=.000004f;
+            NorthlightWeatherMotion::Tracker turning;
+            for(unsigned frame=0;frame<=24;++frame){
+                const float a=direction*(frame/60.f);
+                view.c[4][0]=std::cos(a);view.c[4][1]=-std::sin(a);
+                view.c[5][1]=0;view.c[5][2]=1;view.c[6][0]=std::sin(a);view.c[6][1]=std::cos(a);view.c[6][2]=0;
+                turning.update(view,1,360,0,true,frame/60.);
+                water.advance(frame/60.,0,false,0,2,1,true,turning.flow);
+            }
+            std::printf("Yaw %d: moving drop %.4f, pinned bead %.4f\n",direction,water.drops[0].x,water.drops[1].x);
+            assert(water.count==2&&(water.drops[0].x-.4f)*direction<-.03f);
+            assert(water.drops[1].x==.8f&&water.drops[1].y==.3f&&water.drops[1].tail()==0);
+            turning.update(view,1,360,0,false,.42);assert(turning.flow.turnX==0);
+        }
+    }
     // Live size tuning rescales both phases of an existing mass and future spawns.
     State sized;sized.primed=true;sized.count=1;sized.drops[0]=drop(.5f,.2f,true);
     sized.advance(0,0,true,0,1,2);assert(std::abs(sized.drops[0].radius()-.02f)<1e-6f);
@@ -79,7 +134,7 @@ int main(){
     assert(blizzard.frost<frozenEdge*.3f); // Fire melts the accumulated edge as well as individual flakes.
     using L=NorthlightLocalLights::Light;std::array<L,128> lights{};float eye[3]={0,0,0};unsigned rays=0;
     {NorthlightSurfaceFrame view{};view.c[1][0]=1.3f;view.c[1][1]=1.95f;view.c[1][2]=-1;view.c[4][1]=1;view.c[5][2]=1;view.c[6][0]=-1;
-     NorthlightWeatherMotion::Tracker wind;wind.update(view,1,90,100,true,0);assert(wind.flow.x>.39f&&std::abs(wind.flow.z)<1e-5f&&wind.flow.y==1);
+     NorthlightWeatherMotion::Tracker wind;wind.update(view,1,90,100,true,0);assert(std::abs(wind.flow.x-9.5f/33.f)<.00001f&&std::abs(wind.flow.z)<1e-5f&&wind.flow.y==1);
      wind.update(view,1,90,100,true,.1);wind.update(view,1,270,100,true,.1);assert(wind.flow.shiftX==0);
      const float angle=.15f;view.c[4][0]=-std::sin(angle);view.c[4][1]=std::cos(angle);view.c[6][0]=-std::cos(angle);view.c[6][1]=-std::sin(angle);
      wind.update(view,1,90,100,true,.116);assert(wind.flow.shiftX<0&&wind.flow.z>0);

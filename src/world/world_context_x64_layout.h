@@ -10,7 +10,7 @@ inline constexpr unsigned SkyDirection=0x1c0, SkyDirect=0x1cc, SkyAmbient=0x1d0,
 struct Layout {
     uintptr_t worldFrame{}, mapName{}, mapLoaded{}, gxDevice{}, sky{};
     uintptr_t cameraField{}, cameraPose{}, cameraTransform{}, viewSlot{}, viewStack{};
-    uintptr_t worldFrameVtable{}, cameraVtable{}, d3dVtable{}, d3dExVtable{}, vulkanVtable{};
+    uintptr_t worldFrameVtable{}, cameraVtable{}, d3dVtable{}, d3dExVtable{}, vulkanVtable{}, d3d11Vtable{};
 };
 
 struct ImageRange {
@@ -52,7 +52,7 @@ inline void resolveTypes(std::string_view ro,uintptr_t roRva,std::string_view in
     struct Type {std::string_view name;uintptr_t& vtable;bool seen=false;};
     Type types[]={{".?AVCGWorldFrame@@",out.worldFrameVtable},{".?AVCGCamera@@",out.cameraVtable},
                   {".?AVCGxDeviceD3d@@",out.d3dVtable},{".?AVCGxDeviceD3d9Ex@@",out.d3dExVtable},
-                  {".?AVCGxDeviceVulkan@@",out.vulkanVtable}};
+                  {".?AVCGxDeviceVulkan@@",out.vulkanVtable},{".?AVCGxDeviceD3d11@@",out.d3d11Vtable}};
     const ImageRange descriptors{dataRva,initializedData.size()};
     const ImageRange readOnly{roRva,ro.size()};
     for(size_t i=0;i+16<=ro.size();i+=8){

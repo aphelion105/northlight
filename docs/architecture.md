@@ -1,8 +1,15 @@
 # Architecture and ownership
 
-Northlight runs as a D3D9 proxy in the client process on x86 and x64. This map describes
+Northlight runs as a D3D9 proxy on x86 and x64, a Direct3D 11 add-on on x64,
+a Vulkan layer for the stock x64 client, and a source-linked x64 client. This map describes
 the implemented boundaries. Historical investigations and release reports remain
 in `renderer/docs/`; they do not replace the current contracts or prove current performance.
+
+## x64 Direct3D 11
+
+The stock x64 Direct3D 11 client uses a separate add-on in `src/d3d11`. It owns its GPU resources and observes the immediate graphics context through ReShade. It shares world geometry, the GI solver, weather and appearance logic, and shader sources with the D3D9 renderer. See [the D3D11 coverage table](x64-d3d11.md#coverage) for the implemented families.
+
+On compatible x64 clients the add-on can start the world composite at the first verified early M2 SpellFog draw. The resolver identifies the pre- and post-liquid calls from the native code and matches the current unwind return address. Water retains its native submission order. SpellFog consumes the published world fog medium after the composite. Menu contact effects use a separate full-viewport model projection and a verified backdrop texture on the same render targets. The menu inputs expire at the frame boundary.
 
 ## Tideglass
 

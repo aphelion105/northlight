@@ -51,6 +51,8 @@ size during the sample and reports the observed values.
 | Case | Runtime arguments and expected backend |
 | --- | --- |
 | `stock-x86`, `stock-x64` | Stock system D3D9. No `--runtime` needed. |
+| `stock-d3d11` | Runs the x64 client with its Direct3D 11 backend. |
+| `x64-d3d11` | Loads the Northlight add-on from the staged ReShade runtime. See [the D3D11 guide](../x64-d3d11.md) for rain, reflection and capture fixtures. |
 | `stock-vulkan` | The stock `WowClient64.exe` runs its Vulkan backend in SDR. It uses the original `Wow.exe` companion and reads the matching manifest from `--vulkan-shaders` or the client's `VulkanShaders` directory. |
 | `x86-dxvk`, `x64-dxvk` | `--runtime` points to an unpacked proxy payload containing `d3d9.dll` and matching `northlight-assets.bin`. `--backend` points to the matching DXVK D3D9 DLL. The runner requires SDR effects and CommandStream with frame skipping off. |
 | `native-d3d9ex` | `--runtime` points to the source-linked `WowClientNorthlight64.exe` and matching assets. The private desktop uses the D3D9Ex factory. The receipt records whether the effects device wrapped the backend or fell back to passthrough. |

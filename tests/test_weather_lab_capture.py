@@ -40,7 +40,7 @@ class WeatherCapture(unittest.TestCase):
             self.assertEqual(len(data), 276 + 12 * 12)
             settings = struct.unpack_from('<19I', data, 184)
             self.assertEqual(settings[5], 125)
-            self.assertEqual(settings[10:], (1, 1, 70, 1, 60, 100, 45, 100, 1))
+            self.assertEqual(settings[10:], (1, 1, 70, 1, 60, 100, 360, 100, 1))
             self.assertEqual(data[276 + 96 + 3], 255)
             self.assertEqual(data[276 + 96 + 7], 0)
             metadata['scene_precipitation'] = 'native'

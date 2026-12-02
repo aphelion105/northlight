@@ -267,6 +267,10 @@ public:
     const WorldMaterial& material(size_t index)const;
     size_t triangleCount() const { return region_?regionTriangles_:order_.size(); }
     size_t fallbackTriangleCount()const{return region_?order_.size():0;}
+    // Preorder boxes skip to 'end' on a miss. Leaves index global scene triangles,
+    // including the shared placement trees and the region's remaining triangles.
+    struct RayNode { Vec3 low; uint32_t end; Vec3 high; uint32_t first,count; };
+    void exportRayTree(std::vector<RayNode>& boxes,std::vector<uint32_t>& triangles) const;
     // Call only on a completed pressure candidate before publication.
     void shareMaterialTexels();
     size_t ownBytes()const;

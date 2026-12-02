@@ -6,7 +6,7 @@ import re
 
 
 WINDOW_RENDERERS = {'GxWindowClassD3d': 'D3D9', 'GxWindowClassD3d9Ex': 'D3D9Ex',
-                    'GxWindowClassVulkan': 'Vulkan'}
+                    'GxWindowClassD3d11': 'D3D11', 'GxWindowClassVulkan': 'Vulkan'}
 D3D9_EFFECTS = ('GI', 'WorldShadows', 'ActorShadows', 'PointShadows', 'WorldFog', 'FogClouds',
                 'LocalLights', 'EquipmentLights', 'ContactAO', 'AutoBump', 'Weather', 'RainFog',
                 'CelestialEffects', 'Godrays', 'RainLens', 'SnowLens', 'SandLens')
@@ -155,6 +155,6 @@ def evidence(observed, northlight_log, gx_log, vulkan_log, dxvk_log, fixture_log
     else:
         passthrough = any(line.startswith(('X64 D3D9 passthrough:', 'Northlight effects disabled:')) for line in northlight_log)
         stock = runtime.get('case', '').startswith('stock-')
-        runtime['northlight'] = 'passthrough' if passthrough else 'off' if stock and renderer == 'D3D9' else 'unknown'
+        runtime['northlight'] = 'passthrough' if passthrough else 'off' if stock and renderer in ('D3D9', 'D3D11') else 'unknown'
         runtime['effects'] = {}
     return runtime

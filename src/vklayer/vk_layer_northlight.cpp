@@ -36,6 +36,10 @@
 #include "contact_ao_apply_frag.h"
 #include "mask_water_frag.h"
 #include "world_grid_frag.h"
+#include "WeatherLens_vert.h"
+#include "lens_rain_frag.h"
+#include "../sky/weather_lens.h"
+#include "../sky/weather_state.h"
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include <cmath>
@@ -150,6 +154,12 @@ struct Device {
     LiveProjection liveProjection;
     LiveFog liveFog;
     FrameStats frameStats;
+    NorthlightWeatherLens::State rainLens;
+    bool rainLogged=false;  // protected by rainLock
+    NorthlightWeatherMotion::Tracker rainMotion;
+    std::mutex rainLock;
+    std::unordered_set<VkPipeline> rainPipelines;
+
     std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
     std::unordered_set<VkPipeline> fogSources;  // depth-writing model pipelines
@@ -162,6 +172,7 @@ struct Device {
     std::unordered_map<VkRenderPass,PassShape> passShapes;
     std::unordered_map<VkRenderPass,VkRenderPass> markerPasses;
     std::unordered_map<VkImageView,ViewInfo> views;
+    std::unordered_map<VkImage,VkImageUsageFlags> targetUsage;
     std::unordered_map<VkFramebuffer,FramebufferInfo> framebuffers;
     std::unordered_map<VkCommandBuffer,Recording> recordings;
     std::unordered_map<VkCommandBuffer,OpenPass> openPasses;
@@ -189,7 +200,7 @@ Device* deviceOf(const void* h){std::lock_guard<std::mutex> g(dispatchLock);auto
 
 std::mutex objectLock;
 std::unordered_map<uint64_t,std::string> spirvLabels;      // FNV of SPIR-V bytes -> manifest label
-std::unordered_map<uint64_t,nlvk::DrawClass> spirvClasses; // FNV of SPIR-V bytes -> class of its record's names
+std::unordered_map<uint64_t,ModuleClass> spirvClasses;
 std::shared_mutex classLock;                                   // guards pipelineClasses (read at every bind)
 bool manifestLoaded=false;
 std::atomic<unsigned long long> descriptorWrites{0};
@@ -239,7 +250,11 @@ void loadManifest(){
             label+=" md5="+record.substr(0,8);
             const uint64_t h=fnv(spv.data(),spv.size());
             spirvLabels[h]=label;
-            spirvClasses[h]=nlvk::shaderRecordClass(names);
+            // Fixed-function pixel records can be shared with snow and sand.
+            const bool rain=!names.empty()&&std::all_of(names.begin(),names.end(),[](const std::string& n){
+                return n.substr(0,n.find_first_of(":@"))=="rain";
+            });
+            spirvClasses[h]={nlvk::shaderRecordClass(names),true,rain};
             ++read;
         }
         ++records;path.clear();names.clear();
@@ -466,7 +481,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
         auto i=spirvLabels.find(h);
         dev->modules[*out]=i!=spirvLabels.end()?i->second:fmt("unmatched:%016llx/%zu",(unsigned long long)h,info->codeSize);
         auto c=spirvClasses.find(h);
-        dev->moduleClasses[*out]=c!=spirvClasses.end()?ModuleClass{c->second,true}:ModuleClass{};
+        dev->moduleClasses[*out]=c!=spirvClasses.end()?c->second:ModuleClass{};
     }
     return r;
 }
@@ -495,6 +510,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         const nlvk::DrawClass cls=nlvk::pipelineClass(vertex.value,vertex.listed,pixel.value,pixel.listed);
         classes[i]=cls;
         {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
+         if(vertex.rain||pixel.rain)dev->rainPipelines.insert(out[i]);
          if(cls==nlvk::DrawClass::Model&&c.pDepthStencilState&&c.pDepthStencilState->depthTestEnable&&c.pDepthStencilState->depthWriteEnable)
              dev->fogSources.insert(out[i]);}
         label+=" class=";label+=nlvk::drawClassName(cls);
@@ -605,17 +621,30 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateFramebuffer(VkDevice device,const VkFramebu
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateInfo* info,const VkAllocationCallbacks* alloc,VkImage* out){
-    const VkResult r=deviceOf(device)->CreateImage(device,info,alloc,out);
-    if(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))
+    Device* dev=deviceOf(device);
+    const VkResult r=dev->CreateImage(device,info,alloc,out);
+    if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
+        {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
         logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
              int(info->format),int(info->samples),info->mipLevels,info->usage);
+    }
     return r;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateImageView(VkDevice device,const VkImageViewCreateInfo* info,const VkAllocationCallbacks* alloc,VkImageView* out){
     Device* dev=deviceOf(device);
     const VkResult r=dev->CreateImageView(device,info,alloc,out);
-    if(r==VK_SUCCESS){std::lock_guard<std::mutex> g(objectLock);dev->views[*out]=ViewInfo{info->image,info->format,info->subresourceRange.aspectMask};}
+    if(r==VK_SUCCESS){
+        bool viewAllowsSampling=true;
+        for(auto* p=static_cast<const VkBaseInStructure*>(info->pNext);p;p=p->pNext)
+            if(p->sType==VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO)
+                viewAllowsSampling=(reinterpret_cast<const VkImageViewUsageCreateInfo*>(p)->usage&VK_IMAGE_USAGE_SAMPLED_BIT)!=0;
+        std::lock_guard<std::mutex> g(objectLock);
+        const auto target=dev->targetUsage.find(info->image);
+        const auto usage=target==dev->targetUsage.end()?0:target->second;
+        dev->views[*out]={info->image,info->format,info->subresourceRange.aspectMask,
+                         viewAllowsSampling&&(usage&VK_IMAGE_USAGE_SAMPLED_BIT)!=0,(usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0};
+    }
     return r;
 }
 
@@ -916,7 +945,7 @@ void logViewDiagnostics(){
         logf("  stack[%d] %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",i,
              m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]);}
 }
-void updateFrameState(Device* dev){
+nlvk::FrameState updateFrameState(Device* dev){
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
     const nlvk::WorldRead r=nlvk::readWorld(next,&reject);
@@ -950,6 +979,7 @@ void updateFrameState(Device* dev){
     if(next.serial%3600==0)
         logf("FRAMESTATE stats passes=%llu viewStack=%llu cameraBasis=%llu failed=%llu sky=%llu",next.serial,st.stack,st.basis,st.failed,st.sky);
     dev->frameState=next;
+    return next;
 }
 
 // ---- draw classes ----------------------------------------------------------------------------------
@@ -962,6 +992,7 @@ void updateFrameState(Device* dev){
 thread_local VkCommandBuffer boundCb=VK_NULL_HANDLE;
 thread_local nlvk::DrawClass boundClass=nlvk::DrawClass::Unknown;
 thread_local bool boundFogSource=false;
+thread_local bool boundRain=false;
 std::atomic<uint32_t> hiddenClasses{0};
 std::atomic<unsigned long long> classCalls[nlvk::DrawClassCount];
 unsigned long long lastFrameCalls[nlvk::DrawClassCount];
@@ -970,7 +1001,8 @@ void bindClass(Device* dev,VkCommandBuffer cb,VkPipeline pipeline){
     nlvk::DrawClass c=nlvk::DrawClass::Unknown;
     bool fog=false;
     {std::shared_lock<std::shared_mutex> r(classLock);auto i=dev->pipelineClasses.find(pipeline);if(i!=dev->pipelineClasses.end())c=i->second;
-     fog=dev->fogSources.count(pipeline)!=0;}
+     fog=dev->fogSources.count(pipeline)!=0;
+     boundRain=c==nlvk::DrawClass::Weather&&dev->rainPipelines.count(pipeline)!=0;}
     boundCb=cb;boundClass=c;boundFogSource=fog;
 }
 // Counts the draw; false when its class is hidden and the draw must be dropped.
@@ -1036,7 +1068,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     auto& l=dev->replayLists[cb];
     if(!l)l=std::make_unique<ReplayList>();
     replayCb=cb;replayCached=l.get();replayEpoch=deviceEpoch.load(std::memory_order_acquire);
-    l->ops.clear();l->broken=false;
+    l->ops.clear();l->broken=false;l->rainPrimitives=0;
     l->active=(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)&&info->pInheritanceInfo;
 }
 template<class F> void replayState(VkCommandBuffer cb,F&& f){
@@ -1045,9 +1077,12 @@ template<class F> void replayState(VkCommandBuffer cb,F&& f){
 void replayPipeline(VkCommandBuffer cb,VkPipeline p){
     if(ReplayList* l=replayOf(cb))l->ops.push_back({ReplayOp::Pipeline,p,{}});
 }
-template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f){
+template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uint64_t primitives=1){
     if(!(MaskClasses&nlvk::drawClassBit(c)))return;
-    if(ReplayList* l=replayOf(cb))l->ops.push_back({ReplayOp::Draw,VK_NULL_HANDLE,std::forward<F>(f)});
+    if(ReplayList* l=replayOf(cb)){
+        if(boundRain&&boundCb==cb)l->rainPrimitives=unsigned(std::min<uint64_t>(42000,l->rainPrimitives+primitives));
+        l->ops.push_back({ReplayOp::Draw,VK_NULL_HANDLE,std::forward<F>(f)});
+    }
 }
 // A command the replay cannot repeat: the secondary's mask draws are left out.
 void replayBroken(VkCommandBuffer cb,const char* why){
@@ -1229,7 +1264,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
     VkPipeline variant=VK_NULL_HANDLE;
     {
         std::unique_lock<std::shared_mutex> w(classLock);
-        dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);
+        dev->pipelineClasses.erase(pipeline);dev->fogSources.erase(pipeline);dev->rainPipelines.erase(pipeline);
         auto i=dev->maskVariants.find(pipeline);
         if(i!=dev->maskVariants.end()){variant=i->second.pipeline;dev->maskVariants.erase(i);}
     }
@@ -1295,6 +1330,7 @@ void readAoSettings(){
     s.depthMax=envFloat("NORTHLIGHT_VKLAYER_DEPTH_MAX",s.depthMax,.1f,1.f);
     s.radius=envFloat("NORTHLIGHT_VKLAYER_AO_RADIUS",s.radius,.1f,10.f);
     s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_RAIN_LENS"))s.rainLens=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_MASKS"))s.masks=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOG"))s.fog=atoi(v)!=0;
@@ -1342,7 +1378,10 @@ VKAPI_ATTR void VKAPI_CALL DestroyImageView(VkDevice device,VkImageView view,con
 }
 VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device,VkImage image,const VkAllocationCallbacks* alloc){
     Device* dev=deviceOf(device);
-    if(image)if(const unsigned n=hostForget(dev,VK_NULL_HANDLE,image))logf("EFFECTHOST freed %u frame(s) with image %llx",n,hid(image));
+    if(image){
+        if(const unsigned n=hostForget(dev,VK_NULL_HANDLE,image))logf("EFFECTHOST freed %u frame(s) with image %llx",n,hid(image));
+        std::lock_guard<std::mutex> g(objectLock);dev->targetUsage.erase(image);
+    }
     dev->DestroyImage(device,image,alloc);
 }
 VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice device,VkFramebuffer fb,const VkAllocationCallbacks* alloc){
@@ -1416,81 +1455,144 @@ void dumpShot(Device* dev){
     t.recorded=false;t.requested=false;
 }
 
-// Returns false when the pass cannot run.
-bool contactAoPass(VkCommandBuffer cb,Device* dev,const OpenPass& pass){
-    HostWorld world;
-    if(!hostWorld(dev,pass,world))return false;
-    const VkRenderPass maskRp=maskPass(dev,world.depthFormat);   // before hostLock: maskPass takes maskLock
-    if(!maskRp)return false;
-    HostFrame* f=hostOpen(dev,cb,pass);
-    if(!f)return false;
-    const uint32_t w=world.key.w,h=world.key.h,halfW=std::max(1u,w/2),halfH=std::max(1u,h/2);
-    const HostTarget *raw,*blur,*effect,*water;VkFramebuffer maskFb;
+bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
+                   const HostTarget& water,const HostTarget& effect){
+    const auto w=f.world.key.w,h=f.world.key.h;
+    const HostTarget *raw,*blur;
     {
         std::lock_guard<std::mutex> g(hostLock);
-        raw=hostTarget(dev,*f,"ao raw",halfW,halfH,AoFormat);
-        blur=hostTarget(dev,*f,"ao filtered",halfW,halfH,AoFormat);
-        effect=hostTarget(dev,*f,"effect mask",w,h,EffectMaskFormat);
-        water=hostTarget(dev,*f,"water mask",w,h,WaterMaskFormat);
-        if(!raw||!blur||!effect||!water)return false;
-        maskFb=hostFramebuffer(dev,*f,maskRp,{effect->view,water->view,world.key.depth},w,h);   // over the world's own depth view
-        if(!maskFb)return false;
+        const uint32_t halfW=std::max(1u,w/2),halfH=std::max(1u,h/2);
+        raw=hostTarget(dev,f,"ao raw",halfW,halfH,AoFormat);
+        blur=hostTarget(dev,f,"ao filtered",halfW,halfH,AoFormat);
     }
-    nlvk::FrameState state;
-    {std::lock_guard<std::mutex> g(frameLock);state=dev->frameState;}
-    nlvk::AoSettings s;
-    {std::lock_guard<std::mutex> g(aoLock);s=aoSettings;}
-    const bool sceneCheck=s.debug==nlvk::SceneCopyView;   // the host's scene copy check: AO, then the copy put back
+    if(!raw||!blur)return false;
+    const bool sceneCheck=s.debug==nlvk::SceneCopyView;
     if(sceneCheck)s.debug=0;
-    // The live projection when it is found; otherwise near/far/fov from the settings.
     const Projection proj=s.live&&state.projectionLive?state.projection:nlvk::fallbackProjection(s.fov,float(w)/float(h),s.nearZ,s.farZ);
     float rows[nlvk::AoRows][4];
-    nlvk::aoRows(s,proj,state.fog,w,h,rows);   // the fog only with fog=1
-    const HostTarget* scene=sceneCheck?hostSceneCopy(dev,cb,*f):nullptr;
+    nlvk::aoRows(s,proj,state.fog,w,h,rows);
+    const HostTarget* scene=sceneCheck?hostSceneCopy(dev,cb,f):nullptr;
+    // Bindings (contact_ao_common.glsl): 0 depth, 1 AO (nearest), 2 the same AO (linear), 3 water mask, 4 effect mask.
+    HostPass p;
+    p.rows=rows;p.rowCount=nlvk::AoRows;
+    p.textures[0]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    p.textures[3]={water.view};p.textures[4]={effect.view};
+    auto ambient=[&](const HostTarget* t){p.textures[1]={t->view,false};p.textures[2]={t->view,true};};
+    p.name="ao";p.code=contact_ao_frag_spv;p.bytes=sizeof contact_ao_frag_spv;p.target=raw;ambient(blur);   // 1/2 unused here
+    bool ok=hostDraw(dev,cb,f,p);
+    p.name="ao filter";p.code=contact_ao_blur_frag_spv;p.bytes=sizeof contact_ao_blur_frag_spv;p.target=blur;ambient(raw);
+    ok=ok&&hostDraw(dev,cb,f,p);
+    p.name="ao composite";p.code=contact_ao_apply_frag_spv;p.bytes=sizeof contact_ao_apply_frag_spv;p.target=nullptr;
+    ambient(s.debug==5?raw:blur);
+    if(!s.debug)p.blend=hostBlendScaleDestination();   // a debug view replaces the colour
+    ok=ok&&hostDraw(dev,cb,f,p);
+    if(scene){
+        HostPass back;
+        back.name="scene copy back";back.code=effect_copy_frag_spv;back.bytes=sizeof effect_copy_frag_spv;back.textures[0]={scene->view};
+        ok=ok&&hostDraw(dev,cb,f,back);
+    }
+    static std::atomic<bool> failed{false};
+    if(!ok&&!failed.exchange(true))logf("CONTACTAO a pass could not be recorded (see EFFECTHOST lines)");
+    return ok;
+}
 
+float worldRain(Device* dev,const OpenPass& pass){
+    std::lock_guard<std::mutex> guard(replayLock);
+    uint64_t primitives=0;
+    for(auto cb:pass.secondaries){
+        auto it=dev->replayLists.find(cb);
+        if(it!=dev->replayLists.end()&&it->second->active)primitives+=it->second->rainPrimitives;
+    }
+    return std::min(1.f,float(primitives)/NorthlightWeather::kFullPrimitives);
+}
+
+bool drawRainLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
+                  const nlvk::AoSettings& settings,float intensity,const HostTarget& mask){
+    const HostTarget* scene=hostSceneCopy(dev,cb,f);
+    if(!scene)return false;
+    const float aspect=float(f.world.key.w)/f.world.key.h;
+    const double now=GetTickCount64()*.001;
+    std::lock_guard<std::mutex> guard(dev->rainLock);
+    auto& lens=dev->rainLens;
+    if(lens.clock.started&&now-lens.clock.previous>NorthlightWeather::kHoldSeconds){lens={};dev->rainMotion={};}
+    if(state.camera){
+        NorthlightSurfaceFrame view{};
+        view.c[1][0]=state.projection.px;view.c[1][1]=state.projection.py;view.c[1][2]=1;
+        std::memcpy(view.c[4],state.inverseView,sizeof state.inverseView);
+        dev->rainMotion.update(view,1,360,100,true,now,intensity);
+    }
+    lens.advance(now,intensity,false,0,aspect,settings.rainLensSize,settings.rainRivulets,dev->rainMotion.flow);
+    float rows[NorthlightEffectRegisters::Rows][4]{};
+    rows[10][1]=settings.rainLensStrength*(.35f+.65f*intensity);rows[10][2]=aspect;
+    HostPass p;
+    p.name="rain lens";p.code=lens_rain_frag_spv;p.bytes=sizeof lens_rain_frag_spv;
+    p.vertexCode=WeatherLens_vert_spv;p.vertexBytes=sizeof WeatherLens_vert_spv;
+    p.rows=rows;p.textures[0]={scene->view,true};p.textures[4]={mask.view};p.blend=hostBlendAlpha();
+    // Each batch is embedded in the command buffer in the same three-row layout as native Vulkan.
+    unsigned row=11,batches=0;
+    bool ok=true;
+    auto flush=[&]{
+        p.rowCount=row;p.vertexCount=(row-11)*2;
+        if(ok&&p.vertexCount){ok=hostDraw(dev,cb,f,p);if(ok)++batches;}
+        row=11;
+    };
+    lens.visibleParticles([&](const NorthlightWeatherLens::Drop& drop,float x,float y,float radius,float,float opacity){
+        if(row+3>NorthlightEffectRegisters::Rows)flush();
+        rows[row][0]=x;rows[row][1]=y;
+        float* flow=rows[row+1];flow[0]=std::clamp(radius,.001f,.05f);flow[1]=settings.rainRivulets?drop.tail():0;flow[2]=drop.bend(flow[1]);
+        float* shape=rows[row+2];shape[0]=opacity;shape[1]=drop.seed;shape[3]=drop.angle();
+        row+=3;
+    });
+    flush();
+    if(ok&&batches&&!dev->rainLogged){logf("RAINLENS active intensity=%.3f batches=%u",intensity,batches);dev->rainLogged=true;}
+    return ok;
+}
+
+void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
+    HostWorld world;
+    if(!hostWorld(dev,pass,world))return;
+    const uint32_t w=world.key.w,h=world.key.h;
+    const bool ao=s.strength>0.f||s.debug;
+    const float rain=s.rainLens&&s.rainLensStrength>0&&!s.debug&&world.sampledColor?worldRain(dev,pass):0;
+    auto capture=[&]{
+        std::lock_guard<std::mutex> g(aoLock);
+        if(world.transferColor&&dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,world.colorImage,world.colorLayout,w,h);
+    };
+    if(!ao&&!rain){capture();return;}
+    const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
+    HostFrame* f=maskRp?hostOpen(dev,cb,pass):nullptr;
+    if(!f)return;
+    const HostTarget *effect,*water;
+    VkFramebuffer maskFb;
+    {
+        std::lock_guard<std::mutex> g(hostLock);
+        effect=hostTarget(dev,*f,"effect mask",w,h,EffectMaskFormat);
+        water=hostTarget(dev,*f,"water mask",w,h,WaterMaskFormat);
+        if(!effect||!water)return;
+        maskFb=hostFramebuffer(dev,*f,maskRp,{effect->view,water->view,world.key.depth},w,h);
+        if(!maskFb)return;
+    }
     hostDepthBarrier(dev,cb,world,true);
-    // The masks: the world pass's water and effect draws again, against its finished depth.
+    ReplayStats r;
     {
         HostStage timing(dev,cb,"ao masks");
         VkClearValue clears[3]={};
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         bi.renderPass=maskRp;bi.framebuffer=maskFb;bi.renderArea={{0,0},{w,h}};bi.clearValueCount=3;bi.pClearValues=clears;
         dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
-        ReplayStats r;
         if(s.masks)r=replayMasks(dev,cb,pass.secondaries);
         dev->CmdEndRenderPass(cb);
-        static unsigned long long maskFrames=0;
-        if(s.masks&&maskFrames++%3600==0)
+        if(s.masks&&state.serial%3600==1)
             logf("MASKS frame %llu: secondaries=%zu replayed=%u leftOut=%u ops=%u water=%u effect=%u noVariant=%u variants=%u skipped=%u",
-                 maskFrames,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,r.missing,variantsMade.load(),variantsSkipped.load());
+                 state.serial,pass.secondaries.size(),r.secondaries,r.broken,r.ops,r.water,r.effect,r.missing,variantsMade.load(),variantsSkipped.load());
     }
-    // Bindings (contact_ao_common.glsl): 0 depth, 1 AO (nearest), 2 the same AO (linear), 3 water mask, 4 effect mask.
-    HostPass p;
-    p.rows=rows;p.rowCount=nlvk::AoRows;
-    p.textures[0]={f->depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    p.textures[3]={water->view};p.textures[4]={effect->view};
-    auto ambient=[&](const HostTarget* t){p.textures[1]={t->view,false};p.textures[2]={t->view,true};};
-    p.name="ao";p.code=contact_ao_frag_spv;p.bytes=sizeof contact_ao_frag_spv;p.target=raw;ambient(blur);   // 1/2 unused here
-    bool ok=hostDraw(dev,cb,*f,p);
-    p.name="ao filter";p.code=contact_ao_blur_frag_spv;p.bytes=sizeof contact_ao_blur_frag_spv;p.target=blur;ambient(raw);
-    ok=ok&&hostDraw(dev,cb,*f,p);
-    p.name="ao composite";p.code=contact_ao_apply_frag_spv;p.bytes=sizeof contact_ao_apply_frag_spv;p.target=nullptr;
-    ambient(s.debug==5?raw:blur);
-    if(!s.debug)p.blend=hostBlendScaleDestination();   // a debug view replaces the colour
-    ok=ok&&hostDraw(dev,cb,*f,p);
-    if(scene){
-        HostPass back;
-        back.name="scene copy back";back.code=effect_copy_frag_spv;back.bytes=sizeof effect_copy_frag_spv;back.textures[0]={scene->view};
-        ok=ok&&hostDraw(dev,cb,*f,back);
+    if(ao&&drawContactAo(cb,dev,*f,state,s,*water,*effect)){
+        if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
+        record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }
-    static std::atomic<bool> failed{false};
-    if(!ok&&!failed.exchange(true))logf("CONTACTAO a pass could not be recorded (see EFFECTHOST lines)");
-    {
-        std::lock_guard<std::mutex> g(aoLock);
-        if(dev->aoShot.requested&&!dev->aoShot.recorded)recordShot(cb,dev,world.colorImage,world.colorLayout,w,h);
-    }
+    if(rain&&drawRainLens(dev,cb,*f,state,s,rain,*effect))record(cb,"NORTHLIGHT_RAIN_LENS_PASS");
     hostDepthBarrier(dev,cb,world,false);
-    return true;
+    capture();
 }
 
 void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b){
@@ -1511,10 +1613,11 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         dev->openPasses.erase(i);
     }
     if(pass.executes<4)return;   // not the world pass
-    updateFrameState(dev);
-    if(markerMode==3&&contactAoPass(cb,dev,pass)){
-        if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
-        record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
+    nlvk::AoSettings settings;
+    {std::lock_guard<std::mutex> g(aoLock);settings=aoSettings;}
+    const auto state=updateFrameState(dev);
+    if(markerMode==3){
+        drawWorldEffects(cb,dev,pass,state,settings);
         return;
     }
     if(markerMode==4&&depthViewPass(cb,dev,pass,true)){
@@ -1721,7 +1824,7 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
-    if(keep){deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);});}
+    if(keep){deviceOf(cb)->CmdDraw(cb,v,inst,fv,fi);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);},uint64_t(v/3)*inst);}
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t inst,uint32_t fi,int32_t vo,uint32_t finst){
     Device* dev=deviceOf(cb);
@@ -1730,7 +1833,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     if(boundFogSource&&boundCb==cb)noteFogDraw(dev,finst);
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
-    if(keep){dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);});}
+    if(keep){dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);replayDraw(cb,cls,[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);},uint64_t(n/3)*inst);}
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
     NL_DRAW_GATE(cb);

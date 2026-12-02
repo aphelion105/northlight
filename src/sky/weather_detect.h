@@ -22,6 +22,7 @@
 // Table: kMistSlots, a full table evicts its oldest entry that never matched a mist draw (proven mists stay).
 #include <cstdint>
 #include <cstdio>
+#include <cstdarg>
 #include "weather_state.h"
 
 namespace NorthlightWeatherDetect {
@@ -111,8 +112,11 @@ public:
         hot=table[next].raw;hotKind=table[next].kind;
     }
 private:
-    void say(const char* fmt,...)const __attribute__((format(printf,2,3))){
-        if(!sink)return;char line[200];__builtin_va_list a;__builtin_va_start(a,fmt);std::vsnprintf(line,sizeof line,fmt,a);__builtin_va_end(a);sink(line);
+#ifdef __GNUC__
+    __attribute__((format(printf,2,3)))
+#endif
+    void say(const char* fmt,...)const {
+        if(!sink)return;char line[200];va_list a;va_start(a,fmt);std::vsnprintf(line,sizeof line,fmt,a);va_end(a);sink(line);
     }
     void remove(const void* raw){
         for(unsigned i=0;i<mists;++i)if(mist[i]==raw){dropMist(i);break;}

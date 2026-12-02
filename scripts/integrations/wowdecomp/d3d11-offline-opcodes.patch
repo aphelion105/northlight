@@ -1,0 +1,42 @@
+--- a/ShaderTranslator.cpp
++++ b/ShaderTranslator.cpp
+@@ -485,6 +485,7 @@
+                 break;
+             }
+ 
++            case 91: case 92: // dsx, dsy
+             case OP_MOV: case OP_RCP: case OP_RSQ: case OP_EXP: case OP_LOG: case OP_FRC: case OP_ABS: case OP_NRM:
+             case OP_EXPP: case OP_LOGP: case OP_MOVA: case OP_SINCOS: case OP_LIT: {
+                 std::string t, m;
+@@ -496,6 +497,8 @@
+                 bool scalar = false;
+ 
+                 switch (op) {
++                    case 91: e = "ddx(" + a + ")"; break;
++                    case 92: e = "ddy(" + a + ")"; break;
+                     case OP_MOV: e = a; break;
+                     case OP_RCP: e = "(1.0 / " + a + ".x)"; scalar = true; break;
+                     case OP_RSQ: e = "rsqrt(abs(" + a + ".x))"; scalar = true; break;
+@@ -653,6 +656,14 @@
+                 Line("break;");
+                 break;
+ 
++            case 38: { // rep i#.x
++                Reg ir = DecodeReg(*p++);
++                uint32_t id = m_loopId++;
++                Line(Fmt("[loop] for (int rep%u = 0; rep%u < %s.x; ++rep%u) {", id, id, RegName(ir, false).c_str(), id));
++                m_indent++;
++                break;
++            }
++
+             case OP_LOOP: {
+                 p++;  // aL
+                 Reg ir = DecodeReg(*p++);
+@@ -666,6 +677,7 @@
+                 break;
+             }
+ 
++            case 39: // endrep
+             case OP_ENDLOOP:
+                 m_indent--;
+                 Line("}");
