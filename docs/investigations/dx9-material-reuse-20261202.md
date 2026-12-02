@@ -25,6 +25,8 @@ The [capture and readback commands](../dx9-profiling.md) exercise this path on b
 
 ## Remaining worker cost
 
+The [16 MiB BVH cache comparison](dx9-bvh-cache-20261202.md) tests which geometry to retain and measures the resulting rebuild times on the same x64 and x86 route.
+
 In the first baseline x64 return, local geometry took 984 ms, including 548 ms building the BVH. Terrain loading took 386 ms, shadow-plan preparation 555 ms and page preparation 194 ms. In one candidate x86 return the corresponding times were 1,675 ms for local geometry (857 ms BVH), 631 ms for terrain, 927 ms for the shadow plan and 394 ms for pages. These are elapsed worker phases.
 
 A separate CPU experiment folded the root bounds pass into centroid generation in the SAH builder. On a 273,596-triangle Dalaran crop the median of six builds per arm was 132.08 → 128.40 ms on x86 and 108.51 → 109.65 ms on x64. On a 350,873-triangle synthetic scene it was 180.34 → 175.69 ms and 153.94 → 143.96 ms, respectively. The full tree and 12,000 ray/occlusion results matched for each case, including scratch-allocation refusal. The live rendering workload overlapped parts of this experiment. The production renderer keeps its existing BVH builder.

@@ -22,6 +22,32 @@ prefix=prefix.replace('sceneEqual(old.scene(),incremental.scene());', 'sceneEqua
 body=r'''
 #include <map>
 #include <fstream>
+static void checkMaterialBankAdmission(const fs::path& root){
+    const auto models=(root/"models").string();
+    const std::string original(64,'0'),textured="01"+std::string(62,'0');
+    std::string error;auto plain=std::make_shared<WorldScene>();
+    assert(loadScene((root/"models"/(original+".fgs")).string().c_str(),*plain,error));
+    plain->sourceIdentity=1;auto large=std::make_shared<WorldScene>(*plain);large->sourceIdentity=2;
+    auto& m=large->materials.front();m.width=m.height=128;m.rgba.assign(128*128*4,255);
+    SceneSourceProvider source=[&](const std::string& path,std::string&,const AllocationAdmission&){
+        return fs::path(path).stem().string()==textured?large:plain;
+    };
+    for(unsigned copies:{1u,19u}){
+        std::ifstream input(root/"warm.fg3",std::ios::binary);
+        std::vector<char> tile((std::istreambuf_iterator<char>(input)),{});
+        for(unsigned i=0;i<copies;++i)tile.at(12+116*i)=1;
+        const auto path=root/"banks.fg3";
+        {std::ofstream file(path,std::ios::binary);file.write(tile.data(),tile.size());}
+        constexpr unsigned budget=512*1024;
+        LocalSceneCache bounded({budget}),flat({0});BVH selected,reference;
+        for(auto pair:{std::make_pair(&bounded,&selected),std::make_pair(&flat,&reference)})
+            assert(pair.first->build({path.string()},models,"test",{-288,-288,-320},{288,288,320},*pair.second,error,{},true,source));
+        unsigned kept=0;
+        for(const auto& part:selected.pieces())kept+=part.placement.modelKey==textured;
+        assert(kept==(copies==1?0u:copies)&&bounded.stats().sharedLiveBytes<=budget);
+        sceneEqual(reference.scene(),selected.scene());compareRays(reference,selected,{0,0,0},500);
+    }
+}
 int main(int argc,char** argv){std::setvbuf(stdout,nullptr,_IONBF,0);
  auto root=fs::temp_directory_path()/("fr-shared-scene-"+std::to_string(Clock::now().time_since_epoch().count()));fixtures(root);
  std::map<std::string,std::shared_ptr<const WorldScene>> sources;uint64_t revision=1;unsigned providerCalls=0;revisionProvider=[&](const std::string&){return revision;};
@@ -29,6 +55,7 @@ int main(int argc,char** argv){std::setvbuf(stdout,nullptr,_IONBF,0);
  std::vector<std::string> files={(root/"tile.fg3").string()};LocalSceneCache cache({16u*1024u*1024u});
  for(unsigned step=0;step<8;++step){const unsigned sector=step<4?step:7-step;char name[32];snprintf(name,sizeof name,"shared synthetic%u",step);run(cache,files,(root/"models").string(),"test",{float(sector)*32,0,0},name,2000);assert(!cache.stats().legacyFallbacks&&cache.stats().tlasPieces>0&&cache.stats().sharedLiveBytes<=16u*1024u*1024u);if(step)assert(cache.stats().blasReuses>0);}
  std::string error;auto warmFile=root/"warm.fg3";{std::ifstream in(root/"tile.fg3",std::ios::binary);std::vector<char> bytes((std::istreambuf_iterator<char>(in)),{});for(size_t i=0;i<20;++i)bytes[12+i*116+40]=1;std::ofstream out(warmFile,std::ios::binary);out.write(bytes.data(),bytes.size());}std::vector<std::string> warmFiles={warmFile.string()};LocalSceneCache warm({16u*1024u*1024u});BVH warmA,warmB;assert(warm.build(warmFiles,(root/"models").string(),"test",{-288,-288,-320},{288,288,320},warmA,error,{},true,provider,revisionProvider));const auto warmCalls=providerCalls;sources.clear();assert(warm.build(warmFiles,(root/"models").string(),"test",{-288,-288,-320},{288,288,320},warmB,error,{},true,provider,revisionProvider));assert(providerCalls==warmCalls&&warm.stats().blasBuilds==0&&warm.stats().blasReuses==20&&warm.stats().modelReads==0);sceneEqual(warmA.scene(),warmB.scene());
+ checkMaterialBankAdmission(root);
  BVH held;assert(cache.build(files,(root/"models").string(),"test",{-288,-288,-320},{288,288,320},held,error,{},true,provider));assert(!held.pieces().empty());
  const auto piece=held.pieces().front().geometry;const auto before=piece->trace({0,0,100},{0,0,-1},0,700);cache.reset();assert(piece->trace({0,0,100},{0,0,-1},0,700).hit==before.hit);
  // Same map/crop after provider revision changes cannot alias an old BLAS.

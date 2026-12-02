@@ -1282,7 +1282,15 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
             if(accelerate&&sourceIdentity&&!bank){
                 for(auto it=cache.chunks.begin();it!=cache.chunks.end();){const auto& p=*it->second;if(p.parentKey.compare(0,group.first.size(),group.first)==0){if(p.sourceIdentity!=sourceIdentity){it=cache.chunks.erase(it);continue;}if(!bank)bank=p.geometry->materialBank_;}++it;}
                 for(const auto& instance:group.second){auto old=cache.pieces.find(pieceKey(group.first,instance));if(old!=cache.pieces.end()&&old->second->sourceIdentity==sourceIdentity&&old->second->geometry){bank=old->second->geometry->materialBank_;break;}}
-                if(!bank){uint64_t required=uint64_t(materials.size())*sizeof(WorldMaterial);for(const auto& material:materials)required+=material.texels().size();if(allowed(required)&&required<=cache.budget->limit-cache.budget->used.load(std::memory_order_relaxed)){
+                if(!bank){
+                    uint64_t required=uint64_t(materials.size())*sizeof(WorldMaterial);
+                    for(const auto& material:materials)required+=material.texels().size();
+                    // A bank is shared by this model's placements. In dense regions
+                    // reserve space for groups covering more triangles per byte.
+                    const uint64_t perPlacement=cache.budget->limit/wanted.size();
+                    const uint64_t triangleBytes=uint64_t(source.triangles.size())*sizeof(WorldTriangle);
+                    const uint64_t allowance=std::max(perPlacement,triangleBytes)*group.second.size();
+                    if(required<=allowance&&required<=cache.budget->limit-cache.budget->used.load(std::memory_order_relaxed)&&allowed(required)){
                     auto nextBank=std::make_shared<BVH::MaterialBank>();nextBank->values=materials;uint64_t bytes=sizeof(BVH::MaterialBank)+sizeof(SceneMemoryCharge)+64+nextBank->values.capacity()*sizeof(WorldMaterial);
                     for(auto& material:nextBank->values){material.albedo=reflectance(material.albedo);bytes+=material.texelCapacity();}
                     nextBank->charge=SceneMemoryCharge::acquire(cache.budget,bytes);if(nextBank->charge)bank=std::move(nextBank);
