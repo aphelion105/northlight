@@ -20204,7 +20204,7 @@ index 0000000..eb24907
 +    const float aspect = static_cast<float>(state.width) / state.height;
 +    const float size = 0.01f * (sand ? quality.sandLensSize : snow ? quality.snowLensSize : quality.rainLensSize);
 +    const bool rivulets = snow || quality.rainRivulets;
-+    constexpr unsigned slots = NorthlightWeatherLens::Capacity + NorthlightWeatherLens::MergeCapacity;
++    constexpr unsigned slots = NorthlightWeatherLens::VisibleCapacity;
 +    static_assert(slots >= NorthlightWeatherSand::Capacity);
 +    float particles[slots][3][4] = {};
 +    unsigned count = 0;

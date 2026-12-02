@@ -179,6 +179,38 @@ int main(int argc,char** argv){
    }
    assert(draining.count==0 && fadingContrast>0 && fadingContrast<wetContrast*2/3);
    std::printf("PASS stationary wet film contrast %u -> %u -> 0 after head exhaustion\n",wetContrast,fadingContrast);
+   // Measure both incoming paths in the actual framebuffer, away from the heads.
+   lens.reset();draining.primed=true;draining.count=2;draining.aspect=float(w)/h;
+   draining.clock.started=true;draining.clock.previous=0;
+   int branchX[2],branchY[2];unsigned initial[2]={},retained[2]={};
+   for(unsigned k=0;k<2;++k){
+    auto& p=draining.drops[k];p.x=p.previousX=draining.aspect*.5f+(k?.011f:-.011f);
+    p.y=p.previousY=.42f;p.vx=k?-.10f:.10f;p.vy=.15f;p.seed=.20f+.15f*k;
+    p.water=.012f*.012f;p.filmWater=.000045f;p.wetRadius=.011f;p.runLength=.085f;p.age=1;p.life=100;p.primeVisual();
+    const float norm=std::hypot(p.vx,p.vy),ux=p.vx/norm,uy=p.vy/norm;
+    const float up=.70f*p.tail(),along=p.x*ux+p.y*uy;
+    const float cross=p.bend(p.tail())*(p.channel(along-up)-p.channel(along));
+    branchX[k]=int((p.x-up*ux+cross*uy)*h);branchY[k]=int((p.y-up*uy-cross*ux)*h);
+   }
+   for(int f=-1;f<=190;++f){
+    if(f==0){draining.merge();assert(draining.count==1 && draining.merges==1);}
+    background(striped);ok(d->BeginScene());
+    lens.lens(target,scratch,scratchSurface,w,h,false,std::max(0,f)/60.,1,nullptr,0);
+    ok(d->EndScene());
+    if(f!=-1&&f!=0&&f!=30&&f!=190)continue;
+    const auto pixels=read();
+    for(unsigned k=0;k<2;++k){
+     unsigned energy=0;
+     for(int y=branchY[k]-4;y<=branchY[k]+4;++y)for(int x=branchX[k]-4;x<=branchX[k]+4;++x){
+      const size_t at=(size_t(y)*w+x)*4;
+      for(unsigned c=0;c<3;++c)energy+=std::abs(int(pixels[at+c])-int(clean[at+c]));
+     }
+     if(f==-1){initial[k]=energy;assert(energy>250);}
+     if(f==0||f==30){assert(energy>initial[k]/8);retained[k]=energy;}
+     if(f==190)assert(energy==0);
+    }
+   }
+   std::printf("PASS both incoming branches still refract after the heads join: %u and %u, then dry to zero\n",retained[0],retained[1]);
    striped->Release();
    lens.reset();
    for(unsigned frame=0;frame<=144;++frame){

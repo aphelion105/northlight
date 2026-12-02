@@ -30,8 +30,48 @@ int main(){
     paused.advance(0,0,false,0,1);assert(paused.count==2); // A paused frame must not continue a merge cascade.
     paused.advance(1.f/60,0,false,0,1);assert(paused.count==1);
     State swept;swept.count=2;swept.drops[0]=drop(.5f,.4f);swept.drops[0].y=.6f;swept.drops[0].vy=.2f;swept.drops[1]=drop(.5f,.5f);
-    swept.merge();assert(swept.count==1);std::array<Vertex,MaxVertices> vertices{};assert(swept.vertices(vertices.data(),1080)==6);
+    swept.merge();assert(swept.count==1);std::array<Vertex,MaxVertices> vertices{};assert(swept.vertices(vertices.data(),1080)==12);
     assert(vertices[0].tail>.02f&&vertices[0].snow==0); // A fast collision forms a continuous rivulet.
+    // Opposing wet paths retain their original anchors after the live masses join.
+    State fork;fork.primed=true;fork.count=2;
+    for(unsigned i=0;i<2;++i){
+        auto& p=fork.drops[i];p=drop(.49f+.018f*i,.4f);p.vx=i?-.10f:.10f;p.vy=.15f;
+        p.seed=.20f+.15f*i;p.runLength=.055f;p.wetRadius=.008f;p.filmWater=.000035f;
+    }
+    const double forkMass=mass(fork);fork.merge();
+    assert(fork.count==1 && fork.merges==1 && fork.fadeCount==5 && std::abs(mass(fork)-forkMass)<1e-10);
+    const auto right=fork.mergeFades[1];
+    auto contactHead=[&](){
+        std::array<float,3> head{};
+        fork.visibleParticles([&](const Drop& p,float x,float y,float radius,float phase,float){
+            if(p.tail()==0 && phase==-1 && p.seed==right.seed)head={x,y,radius};
+        });return head;
+    };
+    const auto contact=contactHead();
+    assert(std::abs(contact[0]-.508f)<1e-6f && contact[2]==.01f);
+    unsigned films=0;
+    for(unsigned frame=0;frame<=420;++frame){
+        fork.advance(double(frame)/120,0,false,0,1);
+        if(frame==15){
+            const auto contracting=contactHead();
+            assert(contracting[0]<contact[0] && contracting[1]>contact[1] && contracting[2]>0 && contracting[2]<contact[2]);
+        }
+        if(frame==80){
+            fork.visibleParticles([&](const Drop& p,float x,float y,float,float phase,float opacity){
+                if(phase!=-2||p.tail()!=.055f)return;
+                assert(y==.4f && opacity>.6f && (x==.49f||x==right.x));++films;
+            });
+            assert(films==2 && contactHead()[2]==0);
+        }
+    }
+    assert(fork.fadeCount==0);
+    // Saturation defers the contact, preserving both inputs until a complete
+    // set of optical parts can be reserved. Retrying transfers mass only once.
+    State busy;busy.count=2;busy.drops[0]=drop(.4f,.4f);busy.drops[1]=drop(.41f,.4f);
+    busy.fadeCount=MergeCapacity;const double busyMass=mass(busy);busy.merge();
+    assert(busy.count==2 && busy.merges==0 && mass(busy)==busyMass);
+    --busy.fadeCount;busy.merge();busy.merge();
+    assert(busy.count==1 && busy.merges==1 && busy.fadeCount==MergeCapacity && mass(busy)==busyMass);
     State clump;clump.count=2;clump.drops[0]=drop(.5f,.5f,true);clump.drops[1]=drop(.51f,.5f,true);clump.merge();
     assert(clump.count==1&&clump.drops[0].snow>.00019f);clump.vertices(vertices.data(),1080);assert(vertices[0].snow==1&&vertices[0].tail==0);
     assert(clump.fadeCount==1&&clump.vertices(vertices.data(),1080)==12);
@@ -157,12 +197,12 @@ int main(){
     }
     State pattern;pattern.advance(0,1,false,0,16.f/9);assert(pattern.count>80);
     unsigned beads=0,fine=0,heavy=0;
-    for(unsigned i=0;i<pattern.count;++i){
-        const Drop& p=pattern.drops[i];
+    pattern.visibleParticles([&](const Drop& p,float,float,float width,float,float opacity){
+        if(opacity<=0)return;
         if(p.tail()==0)++beads;
-        else if(p.tail()>.025f&&p.radius()<.010f)++fine;
-        else if(p.tail()>.08f&&p.radius()>.010f)++heavy;
-    }
+        else if(p.tail()>.025f&&width<.010f)++fine;
+        else if(p.tail()>.08f&&width>.010f)++heavy;
+    });
     assert(beads>20&&fine>=2&&heavy>=2);
     // Count round beads in settled rain, when the initial population has been swept repeatedly.
     State settled;

@@ -9,7 +9,7 @@
 // Bounded lens-space water/snow masses. No heap, GPU history or game particles.
 namespace NorthlightWeatherLens {
 constexpr unsigned Capacity=192;
-constexpr unsigned MergeCapacity=32,MaxVertices=(Capacity+MergeCapacity)*6;
+constexpr unsigned MergeCapacity=56,VisibleCapacity=224,MaxVertices=VisibleCapacity*6;
 struct Drop {
     float x=0,y=0,water=0,snow=0,vx=0,vy=0,age=0,life=8,seed=0,previousX=0,previousY=0,runLength=0;
     // A drying stroke no longer collects beads. Reuse its merge count slot.
@@ -62,7 +62,8 @@ struct Drop {
     }
     float tailForSpeed(float speed)const{
         if(dryAge>=0)return runLength+glideSpeed*glideTime(dryAge);
-        return water/std::max(headMass(),1e-12f)*std::max(runLength,std::min(.54f,speed*.30f*joins));
+        const float length=filmWater>0?runLength:std::max(runLength,std::min(.54f,speed*.30f*joins));
+        return water/std::max(headMass(),1e-12f)*length;
     }
     float tail()const{return tailForSpeed(std::sqrt(vx*vx+vy*vy));}
     float angle()const{return std::atan2(vx,vy);}
@@ -104,13 +105,21 @@ struct Drop {
         const float left=water*ratio*ratio;
         filmWater+=water-left;water=left;
     }
+    float opacity()const{return std::min(1.f,age*4)*std::clamp((life-age)*1.5f,0.f,1.f);}
     void primeVisual(){if(visualRadius>0||dryAge>=0)return;visualX=x;visualY=y;visualRadius=radius();visualSnow=iceFraction();shape=shapeTarget=seed*16;}
 };
 struct Vertex {float x,y,z,w,u,v,dx,dy,radius,tail,bend,snow,opacity,seed,shape,angle;};
 static_assert(sizeof(Vertex)==64,"Lens FVF layout");
 struct State {
     std::array<Drop,Capacity> drops{};
-    struct MergeFade {Drop drop;float age=0,targetX=0,targetY=0;};
+    // These are optical copies. The combined live head owns all physical mass.
+    enum class Part { Film, Neck, WaterHead, IceHead };
+    struct MergeFade {
+        Part kind;
+        float x,y,targetX,targetY,radius,wetRadius,tail,vx,vy,seed,shape,phase,opacity,age;
+        bool film()const{return kind==Part::Film||kind==Part::Neck;}
+        float lifetime()const{return film()?1.8f+1.4f*seed:kind==Part::IceHead?.35f:.28f;}
+    };
     std::array<MergeFade,MergeCapacity> mergeFades{};
     unsigned fadeCount=0;
     unsigned count=0,merges=0;
@@ -120,7 +129,7 @@ struct State {
     bool primed=false;
     float noise(){random^=random<<13;random^=random>>17;random^=random<<5;return float(random>>8)*(1.f/16777216);}
     void spawn(bool snowing,bool wetStart=false,const NorthlightWeatherMotion::Flow& forces={}){
-        if(count==Capacity)return;
+        if(count==Capacity||count+fadeCount>=VisibleCapacity)return;
         auto& p=drops[count++];p={};p.x=noise()*aspect;p.y=noise();p.seed=noise();
         p.previousX=p.x;p.previousY=p.y;
         const float q=noise(),spread=noise();
@@ -142,6 +151,56 @@ struct State {
             p.wetRadius=Drop::depositedWidthRatio*earlierRadius;p.filmWater=earlierRadius*earlierRadius-p.water;
         }
         p.primeVisual();
+    }
+    // Freeze incoming channels on the glass. The neck connects their tips
+    // (or a tip to the side wall) while the incoming dome contracts into it.
+    bool keepContact(const Drop& host,const Drop& donor,float hostTail,float donorTail,
+                     bool headHit,float jointX,float jointY,bool liquid){
+        float joinX=host.visualX,joinY=host.visualY;
+        if(!headHit && hostTail>0){
+            const float angle=host.angle(),ux=std::sin(angle),uy=std::cos(angle);
+            const float up=std::clamp((joinX-donor.visualX)*ux+(joinY-donor.visualY)*uy,0.f,hostTail);
+            const float along=joinX*ux+joinY*uy;
+            const float side=host.bend(hostTail)*(host.channel(along-up)-host.channel(along));
+            joinX+=side*uy-up*ux;joinY-=side*ux+up*uy;
+        }
+        const float dx=joinX-donor.visualX,dy=joinY-donor.visualY,distance=std::hypot(dx,dy);
+        const bool neck=liquid&&(hostTail>0||donorTail>0)&&distance>.25f*std::min(host.visualRadius,donor.visualRadius);
+        const bool fork=neck && headHit && hostTail>host.visualRadius && donorTail>donor.visualRadius;
+        const unsigned needed=1+unsigned(liquid&&headHit&&hostTail>0)+unsigned(liquid&&donorTail>0)+unsigned(neck)+unsigned(fork);
+        // Keep both inputs alive if their complete contact cannot be drawn yet.
+        if(fadeCount+needed>MergeCapacity||count-1+fadeCount+needed>VisibleCapacity)return false;
+        auto capture=[&](Part kind,const Drop& p,float tail)->MergeFade&{
+            auto& f=mergeFades[fadeCount++];
+            f={kind,p.visualX,p.visualY,p.visualX,p.visualY,p.visualRadius,p.wetRadius,tail,
+               p.vx,p.vy,p.seed,p.shape,p.visualSnow,p.opacity(),0};
+            return f;
+        };
+        if(liquid&&headHit&&hostTail>0)capture(Part::Film,host,hostTail);
+        if(liquid&&donorTail>0)capture(Part::Film,donor,donorTail);
+        if(neck){
+            auto connect=[&](const Drop& from,float x,float y){
+                const float vx=x-from.visualX,vy=y-from.visualY;
+                auto& f=capture(Part::Neck,from,std::hypot(vx,vy));
+                f.x=x;f.y=y;f.vx=vx;f.vy=vy;f.seed=0; // A short, straight splice.
+                f.radius=std::min(host.visualRadius,donor.visualRadius);f.wetRadius=f.radius;
+                f.opacity=std::min(host.opacity(),donor.opacity());
+            };
+            if(fork){
+                // Meet slightly downstream, where the two incoming menisci
+                // feed the outgoing channel. Both upstream anchors stay fixed.
+                const float vx=host.vx*host.headMass()+donor.vx*donor.headMass();
+                const float vy=host.vy*host.headMass()+donor.vy*donor.headMass();
+                const float reach=std::min(distance*.55f,std::min(host.visualRadius,donor.visualRadius));
+                const float advance=reach/std::max(std::hypot(vx,vy),1e-12f);
+                joinX=jointX+vx*advance;joinY=jointY+vy*advance;
+                connect(host,joinX,joinY);
+            }
+            connect(donor,joinX,joinY);
+        }
+        auto& f=capture(donor.visualSnow>.002f?Part::IceHead:Part::WaterHead,donor,0);
+        f.targetX=headHit&&!fork?jointX:joinX;f.targetY=headHit&&!fork?jointY:joinY;
+        return true;
     }
     void merge(bool rivulets=true){
         if(count<2){if(count)drops[0].primeVisual();return;}
@@ -166,7 +225,7 @@ struct State {
             return std::abs(cross-bends[head]*(wave-a.channel(start)))<width+radii[bead];
         };
         for(unsigned i=0;i<count;++i)for(unsigned j=i+1;j<count;){
-            auto& a=drops[i];const auto& b=drops[j];
+            auto& a=drops[i];auto& b=drops[j];
             if(a.dryAge>=0||b.dryAge>=0){++j;continue;}
             const float dx=a.previousX-b.previousX,dy=a.previousY-b.previousY,r=radii[i]+radii[j];
             const float vx=a.x-b.x-dx,vy=a.y-b.y-dy;
@@ -178,18 +237,28 @@ struct State {
                 const float cx=dx+t*vx,cy=dy+t*vy;headHit=cx*cx+cy*cy<r*r;}
             const bool trailA=!headHit&&inTrail(i,j),trailB=!headHit&&!trailA&&inTrail(j,i);
             if(!headHit&&!trailA&&!trailB){++j;continue;}
-            const float ma=a.headMass(),mb=b.headMass(),total=ma+mb;
+            const bool liquid=a.snow+b.snow==0 && a.visualSnow<=.002f && b.visualSnow<=.002f;
+            // Keep the downstream head for a side pickup, regardless of array order.
+            const bool reverse=trailB||(headHit&&liquid&&
+                 ((tails[j]>0&&tails[i]==0)||((tails[j]>0)==(tails[i]>0)&&b.headMass()>a.headMass())));
+            const Drop& host=reverse?b:a;const Drop& donor=reverse?a:b;
+            const float ma=host.headMass(),mb=donor.headMass(),total=ma+mb;
             if(!(total>0)){++j;continue;}
-            // A running head collects beads along its wet path without jumping backwards.
-            if(headHit){a.x=(a.x*ma+b.x*mb)/total;a.y=(a.y*ma+b.y*mb)/total;}
-            else if(trailB){a.x=b.x;a.y=b.y;if(a.snow+b.snow==0){a.seed=b.seed;a.visualX=b.visualX;a.visualY=b.visualY;}}
-            if(b.snow>0&&fadeCount<MergeCapacity)mergeFades[fadeCount++]={b,0,a.x,a.y};
+            const float jointX=headHit?(host.x*ma+donor.x*mb)/total:host.x;
+            const float jointY=headHit?(host.y*ma+donor.y*mb)/total:host.y;
+            if(!keepContact(host,donor,tails[reverse?j:i],tails[reverse?i:j],headHit,jointX,jointY,liquid)){++j;continue;}
+            if(reverse)std::swap(a,b);
+            a.x=jointX;a.y=jointY;
             if(a.snow+b.snow>0)a.shapeTarget+=.5f+.7f*mb/total;
             a.previousX=a.x;a.previousY=a.y;
-            a.vx=(a.vx*ma+b.vx*mb)/total;a.vy=(a.vy*ma+b.vy*mb)/total;
+            if(headHit||!liquid){
+                a.vx=(a.vx*ma+b.vx*mb)/total;a.vy=(a.vy*ma+b.vy*mb)/total;
+            }
             a.water+=b.water;a.filmWater+=b.filmWater;a.snow+=b.snow;a.age=std::min(a.age,b.age);
             a.life=std::max(a.life,b.life);a.joins=std::min(4.f,a.joins+b.joins+1);
-            a.runLength=std::max(a.runLength,b.runLength);a.wetRadius=std::max(a.wetRadius,b.wetRadius);
+            if(!liquid){a.runLength=std::max(a.runLength,b.runLength);a.wetRadius=std::max(a.wetRadius,b.wetRadius);}
+            else if(headHit)a.runLength=0; // Start a new outlet at the junction.
+            // A side pickup feeds the existing channel without swinging it sideways.
             measure(i);
             drops[j]=drops[--count];radii[j]=radii[count];tails[j]=tails[count];
             if(rivulets){bends[j]=bends[count];axisX[j]=axisX[count];axisY[j]=axisY[count];}++merges;
@@ -203,10 +272,10 @@ struct State {
         sizeScale=std::isfinite(sizeScale)?std::clamp(sizeScale,.25f,3.f):1.f;
         if(size!=sizeScale){const float scale=sizeScale/size,gain=scale*scale;
             for(unsigned i=0;i<count;++i){drops[i].water*=gain;drops[i].filmWater*=gain;drops[i].snow*=gain;drops[i].visualRadius*=scale;drops[i].wetRadius*=scale;}
-            for(unsigned i=0;i<fadeCount;++i)mergeFades[i].drop.visualRadius*=scale;size=sizeScale;}
+            for(unsigned i=0;i<fadeCount;++i){mergeFades[i].radius*=scale;mergeFades[i].wetRadius*=scale;}size=sizeScale;}
         if(aspect!=imageAspect){const float gain=imageAspect/aspect;
             for(unsigned i=0;i<count;++i){drops[i].x*=gain;drops[i].visualX*=gain;drops[i].previousX*=gain;}
-            for(unsigned i=0;i<fadeCount;++i){mergeFades[i].drop.visualX*=gain;mergeFades[i].targetX*=gain;}
+            for(unsigned i=0;i<fadeCount;++i){mergeFades[i].x*=gain;mergeFades[i].targetX*=gain;}
             aspect=imageAspect;}
         if(clock.started&&seconds==clock.previous)return;
         const double before=clock.elapsed,oldTime=clock.previous;const bool started=clock.started;
@@ -224,7 +293,10 @@ struct State {
         // disappear first, while larger clusters retain an icy core.
         const float meltDepth=dt*heat*(.006f+.008f*heat)*size;
         const float relax=1-std::exp(-dt*5),visualEase=1-std::exp(-dt*9),speedGain=dt>0?motion/dt:0;
-        for(unsigned i=0;i<fadeCount;){mergeFades[i].age+=dt;if(mergeFades[i].age>=.35f)mergeFades[i]=mergeFades[--fadeCount];else ++i;}
+        for(unsigned i=0;i<fadeCount;){
+            auto& f=mergeFades[i];f.age+=dt;
+            if(f.age>=f.lifetime()||(!rivulets&&f.film()))f=mergeFades[--fadeCount];else ++i;
+        }
         for(unsigned i=0;i<count;){
             auto& p=drops[i];
             if(p.dryAge>=0){
@@ -321,9 +393,32 @@ struct State {
         const float frostRate=targetFrost>frost?.8f:.5f+heat*3.f;
         frost+=(targetFrost-frost)*(1-std::exp(-dt*frostRate));
     }
+    template<class Emit> void drawContact(const MergeFade& f,Emit& emit)const{
+        const float t=std::min(1.f,f.age/f.lifetime()),ease=t*t*(3.f-2.f*t);
+        Drop material;material.seed=f.seed;material.shape=f.shape;material.vx=f.vx;material.vy=f.vy;
+        if(f.film()){
+            material.dryAge=0;material.glideSpeed=0;material.runLength=f.tail;
+            // At contact the stripe still has its incoming width. Its edges
+            // recede on the same drying curve as a naturally exhausted drop.
+            const float width=std::max(f.radius,f.wetRadius)*(1.f-.55f*ease);
+            material.wetRadius=width;
+            const float growth=std::min(1.f,f.age/.14f);
+            const float neck=f.kind==Part::Neck?growth*growth*(3.f-2.f*growth):1.f;
+            emit(material,f.x,f.y,width,-2.f,f.opacity*(1.f-ease)*neck);
+            return;
+        }
+        const bool ice=f.kind==Part::IceHead;
+        const float radius=ice?f.radius:f.radius*(1.f-ease);
+        material.wetRadius=f.wetRadius>0?f.wetRadius:Drop::depositedWidthRatio*f.radius;
+        const float opacity=ice?1.f-ease:std::min(1.f,(1.f-ease)*8.f);
+        emit(material,f.x+(f.targetX-f.x)*ease,f.y+(f.targetY-f.y)*ease,radius,
+             ice?f.phase:-1.f,f.opacity*opacity);
+    }
     template<class Emit> void visibleParticles(Emit&& emit)const{
+        // Film underneath moving water, contracting heads above their junction.
+        for(unsigned i=0;i<fadeCount;++i)if(mergeFades[i].film())drawContact(mergeFades[i],emit);
         for(unsigned i=0;i<count;++i){const auto& p=drops[i];
-            float opacity=std::min(1.f,p.age*4)*std::clamp((p.life-p.age)*1.5f,0.f,1.f);
+            float opacity=p.opacity();
             float radius=p.visualRadius>0?p.visualRadius:p.radius();
             float phase=p.visualRadius>0?p.visualSnow:p.iceFraction();
             if(p.wetRadius>0 && phase<=.002f){
@@ -344,9 +439,7 @@ struct State {
             }
             emit(p,p.visualRadius>0?p.visualX:p.x,p.visualRadius>0?p.visualY:p.y,radius,phase,opacity);
         }
-        for(unsigned i=0;i<fadeCount;++i){const auto& f=mergeFades[i];const float t=std::clamp(f.age/.35f,0.f,1.f),ease=t*t*(3-2*t);
-            const float opacity=std::min(1.f,f.drop.age*4)*std::clamp((f.drop.life-f.drop.age)*1.5f,0.f,1.f);
-            emit(f.drop,f.drop.visualX+(f.targetX-f.drop.visualX)*ease,f.drop.visualY+(f.targetY-f.drop.visualY)*ease,f.drop.visualRadius,f.drop.visualSnow,(1-ease)*opacity);}
+        for(unsigned i=0;i<fadeCount;++i)if(!mergeFades[i].film())drawContact(mergeFades[i],emit);
     }
     unsigned vertices(Vertex* output,unsigned height,bool rivulets=true)const{
         unsigned used=0;
