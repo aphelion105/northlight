@@ -21,7 +21,10 @@ presentation mode.
 ### Prerequisites
 
 - A Windows x64 machine with a GPU driver that supports Vulkan.
-- A WoW 3.3.5a client with its `Data` directory and matching runtime files.
+- A WoW 3.3.5a client with its original `Data` archives and matching runtime files.
+  The default engine build checks the interface signature at startup. If
+  `Logs\GlueXML.log` reports `GlueXML is modified or corrupt`, stage the
+  original archives for the same client locale.
 - Git, Python 3.9 or newer, Zig **0.15.2**, CMake, Visual Studio 18 2026
   with C++ build tools, and LLVM `clang++`. Run the build in an x64 Visual
   Studio Developer PowerShell. Set `NORTHLIGHT_ZIG` or
@@ -42,7 +45,7 @@ $northlight = (Resolve-Path .\Northlight).Path
 $engine = (Resolve-Path .\wowdecomp).Path
 $engineBuild = Join-Path $PWD 'wowdecomp-build'
 $stage = Join-Path $PWD 'Northlight-Vulkan'
-$baseClient = 'D:\Games\335_engb_mod'
+$baseClient = 'D:\Games\World of Warcraft 335a enGB Clean'
 $glslang = 'C:\path\to\glslang.exe'
 
 git -C $engine checkout --detach dc9d0a529a98ae61cc624da5eba9d12371852a33
