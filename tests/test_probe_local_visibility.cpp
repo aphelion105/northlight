@@ -88,6 +88,11 @@ int main(){
     auto dirty=mirror.write(pixels.data(),pitch,4,atlas);assert(dirty.left==0&&dirty.top==0&&dirty.right==layout.width&&dirty.bottom==layout.height);
     assert(!mirror.changed(atlas));atlas[13].probe.sh[0]={8,4,2};assert(!mirror.changed(atlas));
     const unsigned tx=13%layout.columns*9,ty=13/layout.columns*9;
+    const auto originalPixels=pixels;
+    atlas[13].probe.localVisibility=std::make_shared<ProbeLocalVisibility>(*map);
+    assert(mirror.changed(atlas));
+    dirty=mirror.write(pixels.data(),pitch,4,atlas);
+    assert(!dirty.right&&!mirror.changed(atlas)&&pixels==originalPixels);
     for(unsigned y=0;y<layout.height;++y){for(unsigned x=0;x<layout.width;++x){std::array<uint16_t,4> p;std::memcpy(p.data(),pixels.data()+y*pitch+x*8,8);
         if(x>=tx&&x<tx+9&&y>=ty&&y<ty+9)assert(p==map->texels[(y-ty)*9+x-tx]);else assert((p==std::array<uint16_t,4>{0,0,0,0xbc00}));}
         for(size_t x=layout.width*8;x<pitch;++x)assert(pixels[y*pitch+x]==0x73);}

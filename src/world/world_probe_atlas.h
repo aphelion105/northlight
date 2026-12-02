@@ -1,6 +1,7 @@
 #pragma once
 #include <d3d9.h>
 #include "probe_texture_upload.h"
+#include "world_probe_atlas_profile.h"
 
 class NorthlightWorldProbeAtlas {
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
@@ -12,6 +13,7 @@ public:
         unsigned blendedSlots=0;
         bool current=false,previous=false;
         uint64_t uploadBytes=0;
+        std::array<uint64_t,7> channelBytes{};
     };
 
     NorthlightWorldProbeAtlas()=default;
@@ -29,15 +31,29 @@ public:
         visit(local_);
     }
 
-    void accountMirror(NorthlightMemoryFootprint::Counter& cpu)const{localMirror_.accountMemory(cpu);}
+    void accountMirror(NorthlightMemoryFootprint::Counter& cpu)const{
+        localMirror_.accountMemory(cpu);
+        cpu.vector(NorthlightMemoryFootprint::Probes,metadataScratch_);
+        channelProfile_.accountMemory(cpu);
+    }
 
     void releaseTextures(){
+        channelProfile_.reset();
+        std::vector<float>().swap(metadataScratch_);
         for(auto*& texture:current_)drop(texture);
         drop(previous_);
         drop(local_);
         invalidateCoefficientUploads();
         resetVisibility();
     }
+
+    template<class Log> void profileChannels(const UploadWork& work,const Log& log){
+        const unsigned n=NorthlightGI::probeLayout().atlas;
+        for(unsigned i=0;i<Channels;++i)channelProfile_.record(i,current_[i],n,work.channelBytes[i],log);
+        channelProfile_.record(5,previous_,n,work.channelBytes[5],log);
+        channelProfile_.record(6,local_,n,work.channelBytes[6],log);
+    }
+    void resetChannelProfile(){channelProfile_.reset();}
 
     void resetVisibility(){localMirror_.reset();}
     void resetHistory(){
@@ -66,6 +82,7 @@ public:
             const UINT height=channelHeight(n,i);
             if(!permit(uint64_t(n)*n*height*16)||!required(allocate(d,n*n,height,D3DFMT_A32B32G32R32F,current_[i]),"GI probe texture"))return false;
             if(i<3)invalidateCoefficientUploads();
+            else metadataReady_[i-3]=false;
         }
         if(!local_){
             const auto layout=NorthlightGI::LocalProbeVisibility::atlas(n,Layers);
@@ -89,7 +106,8 @@ public:
         const unsigned n=NorthlightGI::probeLayout().atlas;
         const Atlas empty(coarseBank?0:fine.size());
         const auto& coarse=coarseBank?*coarseBank:empty;
-        if(coarse.size()!=fine.size()||!uploadVisibility(n,fine,coarse,check,countBytes?&work.uploadBytes:nullptr))return false;
+        if(coarse.size()!=fine.size()||!uploadVisibility(n,fine,coarse,check,countBytes?&work.channelBytes[6]:nullptr))return false;
+        work.uploadBytes+=work.channelBytes[6];
         activation_.begin(map);
         coarseActivation_.begin(map);
         blend_.begin(map);
@@ -98,24 +116,23 @@ public:
         work.current=!previous_||blend_.currentDirty()||coarseBlend_.currentDirty();
         work.previous=previous_&&(blend_.previousDirty()||coarseBlend_.previousDirty());
         for(unsigned i=work.current?0:3;i<Channels;++i){
-            D3DLOCKED_RECT lock{};
-            if(!check(current_[i]->LockRect(0,&lock,nullptr,0),"probe upload"))return false;
-            for(unsigned level=0;level<Layers;++level){
-                auto* bits=static_cast<char*>(lock.pBits)+size_t(level)*n*(i==3?6:1)*lock.Pitch;
-                NorthlightProbeUpload::write(i,bits,size_t(lock.Pitch),n,level?coarse:fine,
+            auto write=[&](unsigned level,void* bits,size_t pitch){
+                NorthlightProbeUpload::write(i,bits,pitch,n,level?coarse:fine,
                     level?coarseBlend_:blend_,level?coarseActivation_:activation_,now,previous_!=nullptr,true);
-            }
-            if(!check(current_[i]->UnlockRect(0),"probe unlock"))return false;
-            if(countBytes)work.uploadBytes+=uint64_t(n)*n*channelHeight(n,i)*16;
+            };
+            const unsigned width=n*n,rows=channelHeight(n,i)/Layers;
+            uint64_t bytes=0;
+            if(i<3){
+                if(!uploadLayers(current_[i],width,rows,!previous_||blend_.currentDirty(),!previous_||coarseBlend_.currentDirty(),write,check,bytes))return false;
+            }else if(!uploadMetadata(i,width,rows,write,check,bytes))return false;
+            if(countBytes){work.channelBytes[i]=bytes;work.uploadBytes+=bytes;}
         }
         if(work.current&&previous_){blend_.currentUploaded();coarseBlend_.currentUploaded();}
         if(work.previous){
-            D3DLOCKED_RECT lock{};
-            if(!check(previous_->LockRect(0,&lock,nullptr,0),"probe blend upload"))return false;
-            NorthlightProbeUpload::previous(lock.pBits,size_t(lock.Pitch),n,blend_);
-            NorthlightProbeUpload::previous(static_cast<char*>(lock.pBits)+size_t(n)*lock.Pitch,size_t(lock.Pitch),n,coarseBlend_);
-            if(!check(previous_->UnlockRect(0),"probe blend unlock"))return false;
-            if(countBytes)work.uploadBytes+=uint64_t(n)*n*3*n*Layers*16;
+            auto write=[&](unsigned level,void* bits,size_t pitch){NorthlightProbeUpload::previous(bits,pitch,n,level?coarseBlend_:blend_);};
+            uint64_t bytes=0;
+            if(!uploadLayers(previous_,n*n*3,n,blend_.previousDirty(),coarseBlend_.previousDirty(),write,check,bytes))return false;
+            if(countBytes){work.channelBytes[5]=bytes;work.uploadBytes+=bytes;}
             blend_.previousUploaded();
             coarseBlend_.previousUploaded();
         }
@@ -137,6 +154,64 @@ private:
     }
     void invalidateCoefficientUploads(){blend_.invalidateUploads();coarseBlend_.invalidateUploads();}
 
+    template<class Write,class Check>
+    static bool uploadLayers(IDirect3DTexture9* texture,unsigned width,unsigned rows,bool fine,bool coarse,
+                             const Write& write,const Check& check,uint64_t& bytes){
+        const unsigned begin=fine?0:1,end=coarse?2:1;
+        const RECT rect={0,LONG(begin*rows),LONG(width),LONG(end*rows)};
+        D3DLOCKED_RECT lock{};
+        if(!check(texture->LockRect(0,&lock,&rect,0),"probe upload"))return false;
+        for(unsigned level=begin;level<end;++level)
+            write(level,static_cast<char*>(lock.pBits)+size_t(level-begin)*rows*lock.Pitch,size_t(lock.Pitch));
+        if(!check(texture->UnlockRect(0),"probe unlock"))return false;
+        bytes=uint64_t(end-begin)*rows*width*16;
+        return true;
+    }
+
+    // Managed locks expose the previous packed texels. Compare one cascade at a
+    // time and dirty only the enclosing rectangle, with no second persistent atlas.
+    template<class Write,class Check>
+    bool uploadMetadata(unsigned channel,unsigned width,unsigned rows,const Write& write,const Check& check,uint64_t& bytes){
+        bool& ready=metadataReady_[channel-3];
+        auto* texture=current_[channel];
+        const size_t rowBytes=size_t(width)*16;
+        if(ready){
+            const size_t required=size_t(width)*rows*4;
+            try{if(metadataScratch_.size()<required)metadataScratch_.resize(required);}
+            catch(const std::bad_alloc&){ready=false;}
+        }
+        if(!ready){
+            ready=uploadLayers(texture,width,rows,true,true,write,check,bytes);
+            return ready;
+        }
+        ready=false; // A failed unlock or dirty notification requires full initialization on retry.
+        D3DLOCKED_RECT lock{};
+        if(!check(texture->LockRect(0,&lock,nullptr,D3DLOCK_NO_DIRTY_UPDATE),"probe metadata upload"))return false;
+        RECT dirty={LONG(width),LONG(rows*Layers),0,0};
+        for(unsigned level=0;level<Layers;++level){
+            write(level,metadataScratch_.data(),rowBytes);
+            for(unsigned y=0;y<rows;++y){
+                const LONG atlasRow=LONG(level*rows+y);
+                auto* target=static_cast<char*>(lock.pBits)+size_t(atlasRow)*lock.Pitch;
+                const auto* source=reinterpret_cast<const char*>(metadataScratch_.data())+size_t(y)*rowBytes;
+                if(!std::memcmp(target,source,rowBytes))continue;
+                unsigned left=0,right=width;
+                while(!std::memcmp(target+size_t(left)*16,source+size_t(left)*16,16))++left;
+                while(right>left+1&&!std::memcmp(target+size_t(right-1)*16,source+size_t(right-1)*16,16))--right;
+                std::memcpy(target+size_t(left)*16,source+size_t(left)*16,size_t(right-left)*16);
+                dirty.left=std::min(dirty.left,LONG(left));dirty.right=std::max(dirty.right,LONG(right));
+                dirty.top=std::min(dirty.top,atlasRow);dirty.bottom=std::max(dirty.bottom,atlasRow+1);
+            }
+        }
+        if(!check(texture->UnlockRect(0),"probe metadata unlock"))return false;
+        if(dirty.right){
+            if(!check(texture->AddDirtyRect(&dirty),"probe metadata dirty"))return false;
+            bytes=uint64_t(dirty.right-dirty.left)*(dirty.bottom-dirty.top)*16;
+        }
+        ready=true;
+        return true;
+    }
+
     template<class Check> bool uploadVisibility(unsigned n,const Atlas& fine,const Atlas& coarse,const Check& check,uint64_t* bytes){
         if(!localMirror_.changed(fine,coarse))return true;
         if(!local_||!localMirror_.prepare(fine.size()+coarse.size()))return false;
@@ -144,8 +219,9 @@ private:
         if(!check(local_->LockRect(0,&lock,nullptr,D3DLOCK_NO_DIRTY_UPDATE),"probe local visibility upload"))return false;
         const auto dirty=localMirror_.write(lock.pBits,size_t(lock.Pitch),n,fine,Layers,coarse);
         const RECT rect={LONG(dirty.left),LONG(dirty.top),LONG(dirty.right),LONG(dirty.bottom)};
-        if(check(local_->UnlockRect(0),"probe local visibility unlock")&&check(local_->AddDirtyRect(&rect),"probe local visibility dirty")){
-            if(bytes)*bytes+=uint64_t(dirty.right-dirty.left)*(dirty.bottom-dirty.top)*8;
+        if(check(local_->UnlockRect(0),"probe local visibility unlock")&&
+           (!dirty.right||check(local_->AddDirtyRect(&rect),"probe local visibility dirty"))){
+            if(bytes&&dirty.right)*bytes+=uint64_t(dirty.right-dirty.left)*(dirty.bottom-dirty.top)*8;
             return true;
         }
         resetVisibility();
@@ -157,4 +233,7 @@ private:
     NorthlightProbeActivation activation_,coarseActivation_;
     NorthlightProbeBlend::Mirror blend_,coarseBlend_;
     NorthlightProbeUpload::LocalVisibilityMirror localMirror_;
+    NorthlightProbeAtlasProfile channelProfile_;
+    bool metadataReady_[2]{};
+    std::vector<float> metadataScratch_;
 };

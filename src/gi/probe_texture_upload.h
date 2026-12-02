@@ -35,10 +35,14 @@ public:
     Dirty write(void* bits,size_t pitch,unsigned n,const Atlas& primary,unsigned layers=1,const Atlas& secondary={}){
         const auto layout=NorthlightGI::LocalProbeVisibility::atlas(n,layers);
         Dirty dirty{layout.width,layout.height,0,0};
-        const std::array<uint16_t,4> missing={0,0,0,0xbc00}; // w=-1: fail closed
+        static const NorthlightGI::ProbeLocalVisibility missing=[]{
+            NorthlightGI::ProbeLocalVisibility tile;
+            tile.texels.fill({0,0,0,0xbc00}); // w=-1: fail closed
+            return tile;
+        }();
         if(!ready_){
             for(unsigned y=0;y<layout.height;++y)for(unsigned x=0;x<layout.width;++x)
-                std::memcpy(static_cast<char*>(bits)+y*pitch+x*8,missing.data(),8);
+                std::memcpy(static_cast<char*>(bits)+y*pitch+x*8,missing.texels[0].data(),8);
             dirty={0,0,layout.width,layout.height};
         }
         size_t slot=0;
@@ -46,10 +50,16 @@ public:
             const size_t i=slot++;
             const auto& p=payload(entry);
             if((ready_&&p==values_[i])||(!ready_&&!p))continue;
+            // The solver can replace an immutable tile with identical packed planes.
+            const auto& next=p?*p:missing;
+            const auto& old=values_[i]?*values_[i]:missing;
+            if(ready_&&!std::memcmp(next.texels.data(),old.texels.data(),sizeof(next.texels))){
+                values_[i]=p;
+                continue;
+            }
             const unsigned x=unsigned(i%layout.columns)*9,y=unsigned(i/layout.columns)*9;
-            for(unsigned row=0;row<9;++row){auto* dst=static_cast<char*>(bits)+(y+row)*pitch+x*8;
-                if(p)std::memcpy(dst,p->texels.data()+row*9,9*8);
-                else for(unsigned col=0;col<9;++col)std::memcpy(dst+col*8,missing.data(),8);}
+            for(unsigned row=0;row<9;++row)
+                std::memcpy(static_cast<char*>(bits)+(y+row)*pitch+x*8,next.texels.data()+row*9,9*8);
             dirty.left=std::min(dirty.left,x);dirty.top=std::min(dirty.top,y);
             dirty.right=std::max(dirty.right,x+9);dirty.bottom=std::max(dirty.bottom,y+9);values_[i]=p;
         }

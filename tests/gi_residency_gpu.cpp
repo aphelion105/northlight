@@ -1,5 +1,81 @@
 // GPU helpers are prepended by test_gi_residency_gpu.py.
 #include "probe_texture_upload.h"
+#include "world_probe_atlas.h"
+
+// Sample every texel on the device after successive partial writes. A CPU
+// read of managed storage alone cannot detect a missing dirty notification.
+static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
+    using namespace NorthlightGI;
+    assert(configureProbeLayout({2,2,4}));
+    const unsigned n=probeLayout().atlas,slots=n*n*n;
+    const auto local=LocalProbeVisibility::atlas(n,2);
+    std::vector<ProbeAtlasEntry> banks[2]={std::vector<ProbeAtlasEntry>(slots),std::vector<ProbeAtlasEntry>(slots)};
+    NorthlightWorldProbeAtlas atlas;
+    NorthlightProbeActivation activation[2];
+    NorthlightProbeBlend::Mirror blend[2];
+    auto create=[&]{assert(atlas.create(gpu.d,[](uint64_t){return true;},[](HRESULT hr,const char*){return SUCCEEDED(hr);},[](const char*,auto...){}));};
+    create();
+    auto visibility=std::make_shared<ProbeLocalVisibility>();
+    visibility->texels[2]={0,0x3c00,0,0x4000};
+    for(unsigned level=0;level<2;++level){
+        auto& e=banks[level][slots-1-level];
+        e.occupied=e.probe.valid=true;e.key={int(level)+1,-2,3};e.probe.localVisibility=visibility;
+        e.probe.sh[1]={1,2,3};e.probe.moments[2]={2,4};
+    }
+    size_t checked=0;
+    for(unsigned step=0;step<9;++step){
+        auto& fine=banks[0].back();auto& coarse=banks[1][slots-2];
+        if(step==1)fine.probe.localVisibility=std::make_shared<ProbeLocalVisibility>(*visibility);
+        if(step==2){
+            fine.probe.sh[0]={3,5,7};fine.probe.moments[5]={4,16};
+            auto changed=std::make_shared<ProbeLocalVisibility>(*visibility);
+            changed->texels[1][0]=0x3c00;fine.probe.localVisibility=changed;
+        }
+        if(step==3){coarse.probe.sh[0]={6,4,2};coarse.probe.moments[0]={7,49};}
+        if(step==4){fine.key.x+=int(n);fine.probe.localVisibility.reset();}
+        if(step==5)coarse.probe.valid=false;
+        if(step==6){fine.probe.moments[1]={5,25};}
+        const char* map=step>=7?"second":"first";
+        const float now=step*.125f;
+        if(step==8){atlas.releaseTextures();create();}
+        if(step==6){
+            NorthlightWorldProbeAtlas::UploadWork failed;
+            assert(!atlas.upload(map,banks[0],&banks[1],now,failed,[](HRESULT hr,const char* stage){
+                return SUCCEEDED(hr)&&std::strcmp(stage,"probe metadata dirty")!=0;
+            },true));
+        }
+        NorthlightWorldProbeAtlas::UploadWork work;
+        assert(atlas.upload(map,banks[0],&banks[1],now,work,[](HRESULT hr,const char*){return SUCCEEDED(hr);},true));
+        if(step==1)assert(work.uploadBytes==0);
+        if(step==2)assert(work.channelBytes[6]==9*9*8);
+        if(step==2||step==3)assert(work.channelBytes[0]==slots*16&&work.channelBytes[4]==0);
+        for(unsigned l=0;l<2;++l){activation[l].begin(map);blend[l].begin(map);blend[l].publish(banks[l],now);}
+        for(unsigned channel=0;channel<7;++channel){
+            const unsigned width=channel==6?local.width:n*n*(channel==5?3:1);
+            const unsigned rows=n*(channel==3?6:1),height=channel==6?local.height:rows*2;
+            std::vector<float> expected(size_t(width)*height*4);
+            if(channel==6){
+                std::vector<uint16_t> packed(expected.size());
+                NorthlightProbeUpload::LocalVisibilityMirror fresh;assert(fresh.prepare(slots*2));
+                fresh.write(packed.data(),width*8,n,banks[0],2,banks[1]);
+                std::transform(packed.begin(),packed.end(),expected.begin(),LocalProbeVisibility::scalar);
+                gpu.bind(0,atlas.localVisibility());
+            }else{
+                for(unsigned l=0;l<2;++l){
+                    auto* dest=expected.data()+size_t(l)*rows*width*4;
+                    if(channel==5)NorthlightProbeUpload::previous(dest,width*16,n,blend[l]);
+                    else NorthlightProbeUpload::write(channel,dest,width*16,n,banks[l],blend[l],activation[l],now,true);
+                }
+                gpu.bind(0,channel==5?atlas.previous():atlas.channel(channel));
+            }
+            auto actual=gpu.capture(copy,Constants{},width,height);
+            assert(actual.size()==expected.size()&&!std::memcmp(actual.data(),expected.data(),actual.size()*sizeof(float)));
+            checked+=actual.size()/4;
+        }
+    }
+    gpu.bind(0,nullptr);
+    std::printf("GI_ATLAS_UPLOAD_PASS texels=%zu publications=9 channels=7\n",checked);
+}
 
 int main(int argc,char** argv){
     assert(argc==3);GPU gpu(argv[1]);const std::string dir=argv[2];
@@ -88,4 +164,5 @@ int main(int argc,char** argv){
     }
     std::printf("GI_CASCADE_PASS checks=%u nearBlockersPreserved=1 missingFarFallback=1 independentActivation=1\n",cascadeChecks);
     std::printf("GI_RESIDENCY_PASS cases=%u maxError=%g oldCoverageFailures=%u oldSeamFailures=%u uploader=production\n",cases,maxError,negativeCoverage,negativeSeams);
+    checkAtlasUploads(gpu,gpu.shader(dir+"/copy.bin"));
 }

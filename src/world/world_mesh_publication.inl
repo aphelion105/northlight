@@ -285,6 +285,12 @@
                 updateProfile->event({"GI",complete?"upload":"upload-failed",active->requestId,active->serial,active->buildId,
                     active->lightingGeneration,work.uploadBytes,active->requestActorSerial,0,GetTickCount()-active->requestedAt,unsigned(active->partial)},updateFrame);
             }
+            if(NorthlightProbeAtlasProfile::requested()){
+                if(complete&&updateFrame)probeAtlas.profileChannels(work,[&](const char* channel,bool available,bool comparable,uint64_t written,uint64_t fine,uint64_t coarse){
+                    updateProfile->atlasChannel(*updateFrame,active->requestId,active->serial,active->partial,channel,available,comparable,written,fine,coarse);
+                });
+                else probeAtlas.resetChannelProfile();
+            }
             if(!complete)return false;
             ++probeBlendPublishes;probeBlendSlots+=work.blendedSlots;
             uploadedProbeMap=active->map;uploadedSerial=active->serial;

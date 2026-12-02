@@ -22,6 +22,10 @@ GI_UPDATE event=complete rendererFrameKnown=0 rendererFrame=0 device=1 epoch=2 m
 GI_UPDATE event=request rendererFrameKnown=1 rendererFrame=10 device=1 epoch=1 monotonicNs=1000000 requestId=8
 GI_UPDATE event=upload rendererFrameKnown=1 rendererFrame=12 device=1 epoch=2 monotonicNs=6000000 requestId=8 serial=0
 GI_UPDATE event=first-use rendererFrameKnown=1 rendererFrame=12 device=1 epoch=2 monotonicNs=7500000 requestId=8 serial=0 partial=0
+GI_ATLAS_CHANNEL rendererFrame=9 device=1 epoch=2 channel=keys comparable=1
+GI_ATLAS_CHANNEL rendererFrame=12 device=2 epoch=2 channel=keys comparable=1
+GI_ATLAS_CHANNEL rendererFrame=12 device=1 epoch=2 requestId=8 serial=0 partial=0 channel=keys available=1 comparable=0 writtenBytes=16 fineChangedTexelBytes=0 coarseChangedTexelBytes=0
+GI_ATLAS_CHANNEL rendererFrame=12 device=1 epoch=2 requestId=8 serial=0 partial=0 channel=moments available=1 comparable=1 writtenBytes=96 fineChangedTexelBytes=16 coarseChangedTexelBytes=0
 MATERIAL_PROFILE frame=12 queryCpuMs=0.25 newQueries=2
 MESH_UPDATE event=stage rendererFrameKnown=1 rendererFrame=12 device=1 epoch=2 monotonicNs=8950000 buildId=19
 WORLD_UPDATE event=frame device=1 epoch=2 rendererFrame=12 monotonicNs=9000000 pageBytes=32
@@ -49,6 +53,12 @@ CSTREAM EVENT_QUEUE gameFrame=500 samples=2 queuedCommands=20 retiredCommands=17
     assert worker['rendererFrame'] is None and worker['observed_interval'] == 12
     first, = report['gi_first_uses']
     assert first['from_request_ms'] is None and first['from_upload_ms'] == 1.5
+    cold, moments = report['gi_atlas_channels']
+    assert cold['fineChangedTexelBytes'] is None and cold['coarseChangedTexelBytes'] is None
+    assert moments['channel'] == 'moments' and moments['fineChangedTexelBytes'] == 16 and moments['coarseChangedTexelBytes'] == 0
+    totals = report['gi_atlas_channel_totals']['complete']
+    assert totals['keys']['comparable'] == 0 and totals['keys']['fine_changed_texel_bytes'] is None
+    assert totals['moments']['written_bytes'] == 96 and totals['moments']['coarse_changed_texel_bytes'] == 0
     assert report['material_instrumentation'][12]['queryCpuMs'] == .25
     assert report['shader_rows'][0]['vs'] == '0000000000001234'
     row = report['scene_rows'][0]

@@ -108,6 +108,10 @@ public:
         missing_.fill(0);fogKnown_=false;usedSerial=0;
     }
     U usedSerial=0;
+    void atlasChannel(const Frame& frame,U request,U serial,bool partial,const char* channel,bool available,bool comparable,U written,U fine,U coarse)const{
+        logf("GI_ATLAS_CHANNEL device=%llu epoch=%u rendererFrame=%u requestId=%llu serial=%llu partial=%u channel=%s available=%u comparable=%u writtenBytes=%llu fineChangedTexelBytes=%llu coarseChangedTexelBytes=%llu",
+             device_,epoch_,frame.number,request,serial,unsigned(partial),channel,unsigned(available),unsigned(comparable),written,fine,coarse);
+    }
 private:
     struct Timed {Event e{};U ns=0;unsigned frame=0;bool frameKnown=false;};
     static constexpr unsigned History=256;

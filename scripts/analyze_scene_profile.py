@@ -41,6 +41,23 @@ def field_values(fields):
     return result
 
 
+def atlas_channel_totals(rows):
+    """Keep unknown readbacks distinct from measured zero changes."""
+    totals = {}
+    for row in rows:
+        group = totals.setdefault('partial' if row['partial'] else 'complete', {})
+        values = group.setdefault(row['channel'], dict(observations=0, comparable=0, written_bytes=0,
+                                                        fine_changed_texel_bytes=None, coarse_changed_texel_bytes=None))
+        values['observations'] += 1
+        values['written_bytes'] += row['writtenBytes']
+        if row['comparable']:
+            values['comparable'] += 1
+            for name, field in (('fine_changed_texel_bytes', 'fineChangedTexelBytes'),
+                                ('coarse_changed_texel_bytes', 'coarseChangedTexelBytes')):
+                values[name] = (values[name] or 0) + row[field]
+    return totals
+
+
 def player_windows(path, minimum_frame, background):
     selected, rejected = [], []
     with path.open(encoding='utf-8', errors='replace') as source:
@@ -160,13 +177,13 @@ def analyze(directory, *, minimum_frame=0, background=False):
     capture, states, consumers = {}, {}, {}
     devices, shader_rows, updates, slow, material_bins = set(), [], [], {}, defaultdict(list)
     worlds, epochs, probe_requests, probe_serials = {}, [], {}, {}
-    lifecycle, instrumentation = [], {}
+    lifecycle, instrumentation, atlas_channels = [], {}, []
     shader_prefixes = ('SCENE_SHADER ', 'SCENE_SHADER_COVERAGE ', 'SCENE_SHADER_GPU ', 'SCENE_SHADER_GPU_COVERAGE ')
     with path.open(encoding='utf-8', errors='replace') as source:
         for line in source:
             if not line.startswith(('GPU frame ', 'SCENE_', 'EFFECT_SUBMISSION ', 'CSTREAM EVENT_QUEUE ', 'CPU capture split ',
                                     'MODEL capture state ', 'REPLAY_CONSUMERS ', 'FRAME slow frame=', 'WORLD_UPDATE ',
-                                    'MESH_UPDATE ', 'GI_UPDATE ', 'DEVICE lifetime event=create ', 'FRAME interval ', 'MATERIAL_PROFILE ')):
+                                    'MESH_UPDATE ', 'GI_UPDATE ', 'GI_ATLAS_CHANNEL ', 'DEVICE lifetime event=create ', 'FRAME interval ', 'MATERIAL_PROFILE ')):
                 continue
             fields = dict(FIELDS.findall(line))
             frame = int(fields.get('frame', fields.get('rendererFrame', -1)))
@@ -209,6 +226,12 @@ def analyze(directory, *, minimum_frame=0, background=False):
                     worlds[row['epoch'], frame] = row
                 if eligible:
                     updates.append(row)
+            elif line.startswith('GI_ATLAS_CHANNEL ') and frame in warm:
+                row = field_values(fields)
+                if row['device'] == timing.get('device', row['device']):
+                    if not row['comparable']:
+                        row['fineChangedTexelBytes'] = row['coarseChangedTexelBytes'] = None
+                    atlas_channels.append(row)
             elif line.startswith(shader_prefixes) and frame in warm:
                 shader_rows.append(dict(record=line.split()[0], **field_values(fields)))
             elif line.startswith('MATERIAL_PROFILE ') and frame in warm:
@@ -283,7 +306,8 @@ def analyze(directory, *, minimum_frame=0, background=False):
                 present_summary={k:v for k,v in timing.items() if k != 'windows'},
                 selected_windows=[(w['first_present'], w['last_present']) for w in windows], rejected_windows=rejected,
                 slow_frames=slow_frames, shader_rows=shader_rows, updates=updates,
-                gi_first_uses=lifecycle, material_instrumentation=instrumentation,
+                gi_first_uses=lifecycle, gi_atlas_channels=atlas_channels, gi_atlas_channel_totals=atlas_channel_totals(atlas_channels),
+                material_instrumentation=instrumentation,
                 coverage_samples=len(coverage), scene_rows=scene_rows, capture_world_ms=capture,
                 capture_world_median_ms=median(capture.values()) if capture else None,
                 state_reads=states, replay_consumers=consumers,

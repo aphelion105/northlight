@@ -57,4 +57,12 @@ python tests/validate_world_cold_upload_gpu.py --arch x86 --storage texture-alia
 python tests/validate_world_cold_upload_gpu.py --arch x64 --storage texture-aliases --backend $dxvk64
 ```
 
+## Measure changes to GI atlas channels
+
+Set both `NORTHLIGHT_PROFILE_UPDATES=1` and `NORTHLIGHT_PROFILE_GI_CHANNELS=1` before launching a diagnostic session. The analyzer returns `gi_atlas_channels` for the selected Present windows and `gi_atlas_channel_totals` for complete and partial publications. Join a channel row to its successful `GI_UPDATE event=upload` by device, epoch, request ID and serial. The seven resources are current red, green and blue SH, moments/validity/blend start, grid keys/activation time, previous SH, and local visibility.
+
+`writtenBytes` counts the marked area of each managed texture in bytes. `fineChangedTexelBytes` and `coarseChangedTexelBytes` count whole texels whose packed contents differ from the previous observed publication. The analyzer reports null for a first observation or failed read. A comparable zero means every texel in that cascade matched. An equal replacement visibility tile can therefore have zero changed bytes even when its source allocation changed. The profile reads managed resources after upload and holds a copy of their logical rows. Disable `NORTHLIGHT_PROFILE_GI_CHANNELS` for device-thread and first-use timings. Driver transfer volume is a separate measurement.
+
+Run `python tests/test_gi_residency_gpu.py --arch x64` or `--arch x86` for the device sampling comparison. `--backend-root` selects the directory with the matching dxvk and dxvk2 binaries. Each run also checks the native D3D9 runtime.
+
 Remove the profiling environment variables when returning to ordinary play. Use separate processes for foreground performance comparisons and diagnostic captures.
