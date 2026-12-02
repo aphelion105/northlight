@@ -32,11 +32,10 @@ affect neither that pass nor the client's native particles.
   forms with varied rotation, stretch and opacity. Camera variants blend continuously.
   Merge centers and radii ease toward their targets; the absorbed flake moves toward
   its neighbor and fades over 0.35 seconds while preserving its initial opacity.
-- Asymmetric textured frost with translucent facets and mild local refraction.
-  Snow mass and storm intensity reveal density and detail in a fixed pattern, without
-  texture zoom. The center stays clear.
-- Persistent irregular sand grains, occasional soft marks and a sparse thin film on
-  glass, with gradual force-driven sliding.
+- Granular rime and branching hoarfrost grow along the glass edges during snowfall.
+  Ice refracts the scene locally, and strong fire heat clears it during sustained snow.
+- Wind carries a veil of dust across the glass. Fine grit adheres in patches while
+  gusts dislodge loose, faceted grains.
 - World wind projected into lens forces and arrival rates, plus optional camera-turn inertia.
 - Snow melting from `Fire heat` (0 to 1). This is a simulation input, not a test of
   in-game fire discovery or obstacle checks.
@@ -160,14 +159,15 @@ the lab does not install it.
 
 `weather_memory.h` recognizes native sand, and the tracker retains its intensity.
 `SandLens` supports up to 128 persistent 2D grains on glass with varied adhesion, age
-and softness. Wind gradually changes their sliding; camera response supplies velocity
-impulses. Occasional soft marks and sparse fixed film preserve background readability.
+and mineral colour. Fine dust collects in fixed patches. Loose grains slip in gusts,
+and a separate translucent veil travels with the projected wind. Camera movement
+imparts velocity to loose grains.
 Scene depth does not clip them, and camera orientation alone does not rotate or
 reproject sand positions. Shelter disables the camera effect. The lab does not
 reproduce native particles, storm fog or the client's volumetric engine.
 BF1/Origins provide grain and material references rather than a world-fog model.
 
-Frost accumulates over several seconds and melts with `Fire heat`. Lens crystals shed their fine branches first. Small crystals become pinned beads while larger wet clumps release into the same refracting channels used by rain. Unpause captured
+Granular rime builds up around the edges of the glass. Thin, branching hoarfrost grows through the deposits as coverage increases. The centre stays clear. Fire heat reduces the amount of ice the glass can retain even during continued snowfall. Lens crystals shed their fine branches first. Small crystals become pinned beads while larger wet clumps release into the same refracting channels used by rain. Unpause captured
 replay to let snow masses and frost accumulate again. `SnowLens=0` hides individual
 camera flakes while retaining independent `SnowFrost`. Up to 32 fading merge
 silhouettes exist only for visual continuity: they add neither physical snow mass nor

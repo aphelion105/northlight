@@ -165,7 +165,7 @@ struct Weather {
         float c[256][4]{};
         c[10][0]=sandy?2.f:0.f; c[10][1]=strength[kind]*amount; c[10][2]=aspect; c[10][3]=weather.intensity;
         c[11][0]=coating; c[11][1]=sandy?std::clamp(c[10][1],0.f,1.f):0;
-        c[11][2]=float(sandy?sand.clock.elapsed:lens.clock.elapsed); c[11][3]=size[kind];
+        c[11][2]=sand.driftX; c[11][3]=sand.driftY;
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
         if (!sandy) {
             ComPtr<ID3D11Resource> src; color->GetResource(&src);

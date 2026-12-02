@@ -1,6 +1,7 @@
 {
-  "source_sha256": "69b1a914218fbacd01b2f8d32e027ed8c05430cbb50e09fe9cf3825933d4edba",
+  "source_sha256": "b4aa6bf662fd40891fcdd68c24d9e349aecfa4a039c01ebd7717692651d2dccc",
   "target": "ps_3_0",
+  "lens_coatings_sha256": "d39d00da7afd7af26419418164894cac00774e57f2cf7369641f910831b6f695",
   "snow_lens_sha256": "d06be5f9a4d4068447bdbf78e6fe45d2f7eef6fb6f8ce933c12b2c6f11f74646",
   "rain_lens_sha256": "3df8612f1d438d582871586f2e2c5374e6aae7a4ede7bd6addef77356120e328",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
@@ -169,9 +170,9 @@
       }
     },
     "WeatherLensParticle": {
-      "bytes": 6208,
-      "sha256": "cbba883d24ec62630006627a27b2eaac74259cbe2b56183d08e99a954e12db6b",
-      "static_instruction_slots": 405,
+      "bytes": 6936,
+      "sha256": "b387db6225d9d424367ecb34a834d47236650f4743c8587e07d8542283c905d8",
+      "static_instruction_slots": 446,
       "temporary_registers": 9,
       "samplers": [
         0,
@@ -181,18 +182,17 @@
         "dsy": 1,
         "mov": 21,
         "if": 6,
+        "add": 115,
         "rcp": 21,
-        "mul": 124,
-        "log": 1,
-        "add": 103,
-        "cmp": 13,
-        "texldl": 4,
-        "dp2add": 15,
+        "cmp": 14,
+        "mul": 140,
+        "max": 7,
+        "frc": 9,
+        "dp2add": 19,
         "rsq": 8,
+        "texldl": 4,
         "else": 6,
-        "frc": 7,
         "sincos": 3,
-        "max": 4,
         "min": 7,
         "endif": 6,
         "abs": 1,
@@ -200,45 +200,49 @@
       }
     },
     "FrostVignette": {
-      "bytes": 1260,
-      "sha256": "7a1fe02742a682ef36b8729b1a9285e419f9b8c78fb05f669efecac980fb7b40",
-      "static_instruction_slots": 55,
+      "bytes": 3836,
+      "sha256": "aa930aa3dc462f8a5e3bfb928dde7d143529f1f1f4dbbe239685662adcb51109",
+      "static_instruction_slots": 204,
       "temporary_registers": 4,
       "samplers": [
         0,
         1
       ],
       "instructions": {
-        "add": 16,
-        "min": 3,
-        "mul": 18,
-        "texkill": 2,
-        "mov": 3,
-        "rcp": 3,
-        "texld": 4,
-        "cmp": 1,
-        "dp2add": 1,
-        "rsq": 1
+        "add": 63,
+        "min": 2,
+        "mul": 86,
+        "texkill": 1,
+        "mov": 6,
+        "frc": 7,
+        "dp2add": 6,
+        "rsq": 2,
+        "cmp": 4,
+        "max": 5,
+        "dsy": 1,
+        "rcp": 7,
+        "texld": 3,
+        "texldl": 1,
+        "dp3": 1
       }
     },
     "SandLens": {
-      "bytes": 1012,
-      "sha256": "9d7f559fdc18f00db7425cac527fed1f8e29c076e7169ef4b598ca469c07dc7f",
-      "static_instruction_slots": 47,
+      "bytes": 1708,
+      "sha256": "83eb1b8affd9eb8a62eccc9cfad57c6bd455112091ae2306b36b357a09bb9897",
+      "static_instruction_slots": 79,
       "temporary_registers": 4,
       "samplers": [
         4
       ],
       "instructions": {
-        "mov": 5,
-        "mul": 21,
-        "add": 11,
-        "texld": 1,
-        "if": 1,
-        "else": 1,
-        "texldl": 1,
+        "add": 23,
         "min": 2,
-        "endif": 1
+        "mul": 40,
+        "mov": 2,
+        "frc": 2,
+        "texldl": 4,
+        "rcp": 1,
+        "cmp": 1
       }
     }
   }

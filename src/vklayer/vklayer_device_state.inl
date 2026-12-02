@@ -4,7 +4,7 @@ struct Device;
 struct Memory {void* mapped=nullptr;VkDeviceSize mapOffset=0,size=0,allocation=0;uint32_t type=0;VkMemoryPropertyFlags flags=0;};
 struct Buffer {VkDeviceMemory memory=VK_NULL_HANDLE;VkDeviceSize memoryOffset=0,size=0;VkBufferUsageFlags usage=0;};
 struct SetBinding {uint32_t binding;VkDescriptorType type;VkBuffer buffer;VkDeviceSize offset,range;};
-struct ModuleClass {nlvk::DrawClass value=nlvk::DrawClass::Unknown;bool listed=false,rain=false,snow=false;};
+struct ModuleClass {nlvk::DrawClass value=nlvk::DrawClass::Unknown;bool listed=false,rain=false,snow=false,sand=false;};
 struct PassShape {std::vector<VkAttachmentDescription> attachments;std::vector<VkAttachmentReference> colors;int depth=-1;bool simple=false;};
 struct ViewInfo {VkImage image;VkFormat format;VkImageAspectFlags aspect;bool sampled=false,transferSource=false;};
 struct FramebufferInfo {std::vector<VkImageView> views;uint32_t width,height;};
@@ -21,13 +21,13 @@ struct LiveProjection {
 struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;};
 struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
 struct ReplayOp {enum Kind:uint8_t {State,Pipeline,Draw} kind;VkPipeline pipeline;std::function<void(Device*,VkCommandBuffer)> run;};
-struct ReplayList {bool active=false,broken=false;unsigned rainPrimitives=0,snowPrimitives=0;std::vector<ReplayOp> ops;};
+struct ReplayList {bool active=false,broken=false;unsigned rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;std::vector<ReplayOp> ops;};
 struct MaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;bool water=false;};
 // Reusable readback for shot.request on this device.
 struct AoShot {bool requested=false,recorded=false;unsigned long long at=0;VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
                void* mapped=nullptr;VkDeviceSize size=0;uint32_t w=0,h=0;};
 
-constexpr uint32_t HostTextures=16,RegsBinding=16;
+constexpr uint32_t HostTextures=16,RegsBinding=16,WeatherArtBinding=17;
 constexpr VkDeviceSize RegsBytes=VkDeviceSize(NorthlightEffectRegisters::Rows)*16;
 
 struct HostTarget {VkImage image=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;VkImageView view=VK_NULL_HANDLE;
@@ -56,7 +56,7 @@ struct HostFrame {
     std::list<std::pair<const char*,HostTarget>> targets;   // a list: hostTarget hands out pointers
     struct Fb {VkRenderPass pass;std::vector<VkImageView> views;VkFramebuffer fb;};
     std::vector<Fb> framebuffers;
-    struct Set {HostTexture t[HostTextures];VkDescriptorSet set;};
+    struct Set {HostTexture t[HostTextures];VkDescriptorSet set;bool weatherArt;};
     std::vector<Set> sets;
 };
 
@@ -67,7 +67,7 @@ struct HostPass {
     const uint32_t* vertexCode=nullptr;size_t vertexBytes=0;uint32_t vertexCount=3;
     const HostTarget* target=nullptr;                // null: the world colour, loaded and kept in its layout
     VkRect2D viewport{};                             // zero extent: the whole target; the world colour is clipped to the pass's area
-    HostTexture textures[HostTextures]{};
+    HostTexture textures[HostTextures]{};bool weatherArt=false;
     const float (*rows)[4]=nullptr;uint32_t rowCount=0;   // Regs c[0 .. rowCount-1]; the rest keep what an earlier pass wrote
     VkPipelineColorBlendAttachmentState blend{VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,
                                               VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf};
@@ -102,6 +102,7 @@ struct HostState {
     VkPipelineLayout layout=VK_NULL_HANDLE;
     VkDescriptorPool pool=VK_NULL_HANDLE;
     VkShaderModule vertex=VK_NULL_HANDLE;
+    VkBuffer weatherArt=VK_NULL_HANDLE;VkDeviceMemory weatherArtMemory=VK_NULL_HANDLE;
     VkBuffer regs=VK_NULL_HANDLE;VkDeviceMemory regsMemory=VK_NULL_HANDLE;
     struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
     std::vector<PassKey> passes;

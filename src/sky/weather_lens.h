@@ -455,8 +455,9 @@ struct State {
         updateContacts();
         float snowMass=0;if(snowing)for(unsigned i=0;i<count;++i)if(drops[i].y<1)snowMass+=drops[i].snow;
         const float targetFrost=snowing?std::clamp(snowMass/(aspect*.0035f),0.f,1.f)*(.15f+.85f*intensity):0;
-        const float frostRate=targetFrost>frost?.8f:.5f+heat*3.f;
-        frost+=(targetFrost-frost)*(1-std::exp(-dt*frostRate));
+        const float coldLoad=targetFrost*(1.f-heat)*(1.f-heat);
+        const float frostRate=coldLoad>frost?.8f:.5f+heat*3.f;
+        frost+=(coldLoad-frost)*(1-std::exp(-dt*frostRate));
     }
     template<class Emit> void drawContact(const MergeFade& f,Emit& emit)const{
         const float t=std::min(1.f,f.age/f.lifetime()),ease=t*t*(3.f-2.f*t);

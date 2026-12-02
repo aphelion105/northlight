@@ -140,7 +140,7 @@ public:
         if(!coatingPS[1]&&FAILED(d->CreatePixelShader(kSandLensShader,&coatingPS[1]))){coatingFailed[1]=true;logf("SURFACE sand shader unavailable");return;}
         if(FAILED(d->SetRenderTarget(0,target)))return;weatherUsed=true;
         const float lens[4]={2,visibility,float(w)/h,std::clamp(intensity,0.f,1.f)};
-        const float coating[4]={0,std::clamp(visibility,0.f,1.f),float(sandState.clock.elapsed),std::clamp(size,.25f,3.f)};
+        const float coating[4]={0,std::clamp(visibility,0.f,1.f),sandState.driftX,sandState.driftY};
         d->SetPixelShaderConstantF(10,lens,1);d->SetPixelShaderConstantF(11,coating,1);d->SetPixelShader(coatingPS[1]);
         bindArt(2,4);d->SetSamplerState(4,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);d->SetSamplerState(4,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
         d->SetRenderState(D3DRS_COLORWRITEENABLE,7);d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);

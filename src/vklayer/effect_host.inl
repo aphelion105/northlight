@@ -32,14 +32,15 @@ bool hostInit(Device* dev){
     sc.magFilter=sc.minFilter=VK_FILTER_NEAREST;sc.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
     sc.addressModeU=sc.addressModeV=sc.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;sc.maxLod=0.f;
     VkSamplerCreateInfo lc=sc;lc.magFilter=lc.minFilter=VK_FILTER_LINEAR;
-    VkDescriptorSetLayoutBinding bindings[HostTextures+1];
+    VkDescriptorSetLayoutBinding bindings[HostTextures+2];
     for(uint32_t i=0;i<HostTextures;++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
     bindings[HostTextures]={RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
-    VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+1;dl.pBindings=bindings;
+    bindings[HostTextures+1]={WeatherArtBinding,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+    VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=HostTextures+2;dl.pBindings=bindings;
     constexpr uint32_t MaxSets=256;
-    VkDescriptorPoolSize sizes[2]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets}};
+    VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,MaxSets*HostTextures},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,MaxSets},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,MaxSets}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=2;pc.pPoolSizes=sizes;
+    pc.flags=VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;pc.maxSets=MaxSets;pc.poolSizeCount=3;pc.pPoolSizes=sizes;
     if(dev->CreateSampler(h,&sc,nullptr,&s.nearest)!=VK_SUCCESS||dev->CreateSampler(h,&lc,nullptr,&s.linear)!=VK_SUCCESS||
        dev->CreateDescriptorSetLayout(h,&dl,nullptr,&s.setLayout)!=VK_SUCCESS||dev->CreateDescriptorPool(h,&pc,nullptr,&s.pool)!=VK_SUCCESS){
         logf("EFFECTHOST descriptor objects failed");return false;}
@@ -208,12 +209,47 @@ VkFramebuffer hostFramebuffer(Device* dev,HostFrame& f,VkRenderPass pass,std::in
 }
 
 // A descriptor set of the frame with these textures and the Regs buffer, made on first use. Under hostLock.
-VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures]){
-    for(const auto& e:f.sets)if(std::equal(t,t+HostTextures,e.t))return e.set;
+// Upload the two immutable R8 base levels once, before queue submission. The
+// packed buffer can be populated while recording on any command pool without
+// a transfer queue, an image transition, or an extra per-frame upload.
+bool hostWeatherArt(Device* dev){
+    using namespace NorthlightWeatherArt;
+    auto& host=dev->host;
+    if(host.weatherArt)return true;
+    static_assert(kFrostWidth==1024 && kFrostHeight==576 && kNoiseWidth==128 && kNoiseHeight==128);
+    constexpr size_t ice=kFrostWidth*kFrostHeight,noise=kNoiseWidth*kNoiseHeight;
+    VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    info.size=ice+noise;info.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
+    if(dev->CreateBuffer(dev->handle,&info,nullptr,&buffer)!=VK_SUCCESS)return false;
+    VkMemoryRequirements req{};dev->GetBufferMemoryRequirements(dev->handle,buffer,&req);
+    constexpr auto visible=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    uint32_t type=~0u;
+    for(uint32_t i=0;i<dev->memory.memoryTypeCount;++i){
+        const auto flags=dev->memory.memoryTypes[i].propertyFlags;
+        if(!(req.memoryTypeBits&(1u<<i))||(flags&visible)!=visible)continue;
+        type=i;if(flags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)break;
+    }
+    VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    alloc.memoryTypeIndex=type;alloc.allocationSize=req.size;
+    void* data=nullptr;
+    if(type==~0u||dev->AllocateMemory(dev->handle,&alloc,nullptr,&memory)!=VK_SUCCESS||
+       dev->BindBufferMemory(dev->handle,buffer,memory,0)!=VK_SUCCESS||
+       dev->MapMemory(dev->handle,memory,0,VK_WHOLE_SIZE,0,&data)!=VK_SUCCESS){
+        dev->DestroyBuffer(dev->handle,buffer,nullptr);dev->FreeMemory(dev->handle,memory,nullptr);return false;
+    }
+    std::memcpy(data,kFrostTexels,ice);std::memcpy(static_cast<char*>(data)+ice,kNoiseTexels,noise);
+    dev->UnmapMemory(dev->handle,memory);
+    host.weatherArt=buffer;host.weatherArtMemory=memory;return true;
+}
+
+VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostTextures],bool weatherArt){
+    for(const auto& e:f.sets)if(e.weatherArt==weatherArt&&std::equal(t,t+HostTextures,e.t))return e.set;
+    if(weatherArt&&!hostWeatherArt(dev))return VK_NULL_HANDLE;
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=dev->host.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&dev->host.setLayout;
     VkDescriptorSet set=VK_NULL_HANDLE;
     if(dev->AllocateDescriptorSets(dev->handle,&ai,&set)!=VK_SUCCESS){logf("EFFECTHOST descriptor set failed (pool full?)");return VK_NULL_HANDLE;}
-    VkDescriptorImageInfo ii[HostTextures];VkWriteDescriptorSet w[HostTextures+1];uint32_t n=0;
+    VkDescriptorImageInfo ii[HostTextures];VkWriteDescriptorSet w[HostTextures+2];uint32_t n=0;
     for(uint32_t i=0;i<HostTextures;++i){
         if(!t[i].view)continue;   // a binding the shader does not use may stay unwritten
         ii[n]={t[i].linear?dev->host.linear:dev->host.nearest,t[i].view,t[i].layout};
@@ -224,9 +260,16 @@ VkDescriptorSet hostSet(Device* dev,HostFrame& f,const HostTexture (&t)[HostText
     const VkDescriptorBufferInfo regs{dev->host.regs,0,RegsBytes};
     w[n]=VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     w[n].dstSet=set;w[n].dstBinding=RegsBinding;w[n].descriptorCount=1;w[n].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;w[n].pBufferInfo=&regs;
-    dev->UpdateDescriptorSets(dev->handle,n+1,w,0,nullptr);
+    ++n;
+    const VkDescriptorBufferInfo art{dev->host.weatherArt,0,VK_WHOLE_SIZE};
+    if(weatherArt){
+        w[n]=VkWriteDescriptorSet{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w[n].dstSet=set;w[n].dstBinding=WeatherArtBinding;w[n].descriptorCount=1;
+        w[n].descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;w[n].pBufferInfo=&art;++n;
+    }
+    dev->UpdateDescriptorSets(dev->handle,n,w,0,nullptr);
     f.sets.push_back({});
-    std::copy(t,t+HostTextures,f.sets.back().t);f.sets.back().set=set;
+    std::copy(t,t+HostTextures,f.sets.back().t);f.sets.back().set=set;f.sets.back().weatherArt=weatherArt;
     return set;
 }
 
@@ -316,7 +359,7 @@ bool hostDraw(Device* dev,VkCommandBuffer cb,HostFrame& f,const HostPass& p){
                 :hostRenderPass(dev,p.target->format,VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         fb=rp?hostFramebuffer(dev,f,rp,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
         pipe=fb?hostPipeline(dev,p,rp):VK_NULL_HANDLE;
-        set=pipe?hostSet(dev,f,p.textures):VK_NULL_HANDLE;
+        set=pipe?hostSet(dev,f,p.textures,p.weatherArt):VK_NULL_HANDLE;
         if(!set)return false;
         q=hostStageBegin(dev,cb,p.name);
     }
@@ -436,6 +479,7 @@ void hostDeviceGone(Device* dev){
     dev->DestroyDescriptorSetLayout(device,host.setLayout,nullptr);
     dev->DestroySampler(device,host.nearest,nullptr);
     dev->DestroySampler(device,host.linear,nullptr);
+    dev->DestroyBuffer(device,host.weatherArt,nullptr);dev->FreeMemory(device,host.weatherArtMemory,nullptr);
     dev->DestroyBuffer(device,host.regs,nullptr);
     dev->FreeMemory(device,host.regsMemory,nullptr);
     freeShot(dev);

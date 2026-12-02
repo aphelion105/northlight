@@ -13,6 +13,7 @@ compiler = Compiler(allow_compatible_binary='--compatible-compiler' in sys.argv)
 source = fp.SHADERS / 'surface_effects.hlsl'
 entries = ('RainQuality', 'SnowQuality', 'RainPerformance', 'SnowPerformance', 'RainLens', 'SnowLens', 'WeatherLensParticle', 'FrostVignette', 'SandLens')
 manifest = {'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'target': 'ps_3_0',
+            'lens_coatings_sha256': hashlib.sha256((fp.SHADERS / 'lens_coatings.hlsli').read_bytes()).hexdigest(),
             'snow_lens_sha256': hashlib.sha256((fp.SHADERS / 'snow_lens.hlsli').read_bytes()).hexdigest(),
             'rain_lens_sha256': hashlib.sha256((fp.SHADERS / 'rain_lens.hlsli').read_bytes()).hexdigest(),
             **compiler.provenance, 'game_launched': False, 'shaders': {}}

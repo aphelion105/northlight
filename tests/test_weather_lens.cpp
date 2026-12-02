@@ -357,6 +357,9 @@ int main(){
     State drizzle,blizzard;
     for(unsigned f=0;f<=360;++f){drizzle.advance(float(f)/60,.1f,true,0,16.f/9);blizzard.advance(float(f)/60,1,true,0,16.f/9);}
     assert(blizzard.frost>.15f&&blizzard.frost>drizzle.frost*2);
+    State nearFire=blizzard;
+    for(unsigned f=1;f<=120;++f)nearFire.advance(6+f/60.,1,true,1,16.f/9);
+    assert(nearFire.frost<blizzard.frost*.01f); // Sustained heat clears wall frost even during snowfall.
     const float frozenEdge=blizzard.frost;
     for(unsigned f=1;f<=180;++f)blizzard.advance(6+float(f)/60,0,true,1,16.f/9);
     assert(blizzard.frost<frozenEdge*.3f); // Fire melts the accumulated edge as well as individual flakes.
@@ -383,6 +386,16 @@ int main(){
      const float radius=incoming.specks[0].radius,x=incoming.specks[0].x;incoming.advance(0,1,1,2,back);assert(incoming.specks[0].radius==radius*2&&incoming.specks[0].x==x);
      for(float direction:{-1.f,1.f}){NorthlightWeatherSand::State sand;sand.primed=true;sand.count=1;sand.specks[0]={.5f,.5f,0,0,.004f,1,100,.9f};NorthlightWeatherMotion::Flow f;f.x=direction;f.y=0;
       for(unsigned i=0;i<=60;++i)sand.advance(i/60.,0,1,1,f);assert((sand.specks[0].x-.5f)*direction>.01f);}}
+    for(float side:{-1.f,1.f}){
+        NorthlightWeatherSand::State sand;sand.primed=true;sand.count=2;
+        sand.specks[0]={.4f,.3f,0,0,.002f,1,20,.20f};sand.specks[1]={.6f,.3f,0,0,.007f,1,20,.94f};
+        NorthlightWeatherMotion::Flow wind;wind.x=side;wind.y=0;
+        for(unsigned f=0;f<=60;++f)sand.advance(f/60.,1,1,1,wind);
+        assert(sand.specks[0].x==.4f && sand.specks[0].y==.3f);
+        assert((sand.specks[1].x-.6f)*side>.04f && sand.driftX*side>.1f);
+        const float x=sand.driftX,grit=sand.specks[1].x;wind.x=-side;
+        sand.advance(1,1,1,1,wind);assert(sand.driftX==x && sand.specks[1].x==grit);
+    }
     for(unsigned f=0;f<12000;++f){stress.advance(float(f)/120,1,f%2400<1200,f%2400>1000?1.f:0.f,16.f/9);assert(stress.count<=Capacity);
         const unsigned n=stress.vertices(vertices.data(),1080);assert(n==(stress.count+stress.fadeCount)*6&&n<=MaxVertices);
         for(unsigned i=0;i<stress.count;++i){const auto& p=stress.drops[i];assert(std::isfinite(p.x+p.y+p.water+p.snow+p.vy)&&p.mass()>0&&p.water>=0&&p.snow>=0);}

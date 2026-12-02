@@ -53,7 +53,7 @@ def compile_shaders(tool, generated):
     for source in [*sorted(layer.glob('*.vert')), *sorted(layer.glob('*.frag')), lens]:
         name = source.stem + '_' + source.suffix[1:]
         flags = ['-DNORTHLIGHT_LAYER_RAIN=1'] if source == lens else []
-        if source.name == 'lens_rain.frag':
+        if source.name in ('lens_rain.frag', 'lens_deposit.frag', 'lens_grit.frag'):
             flags.append('-I' + str(northlight_paths.SHADERS))
         result = subprocess.run([str(tool), '-V', '--target-env', 'vulkan1.2', *flags, '--vn', name + '_spv',
                                  '-o', str(generated / (name + '.h')), str(source)], capture_output=True, text=True)

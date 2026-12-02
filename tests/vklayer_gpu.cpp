@@ -177,11 +177,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             // Below the sky (NDC y from -.5), in front of everything (depth .5); 1: effect, left half; 2: water, right half.
             const Quad q{{i==1?-1.f:0.f,-.5f,i==1?0.f:1.f,1.f},{1.f,1.f,1.f,1.f},.5f};
             VkViewport viewport{0,0,float(W),float(H),0.f,1.f};VkRect2D scissor{{0,0},{W,H}};
+            const bool storm=i==1&&std::getenv("NORTHLIGHT_TEST_FROST_FRAMES");
+            if(storm)scissor.extent={1,1}; // Count a heavy snow draw without redrawing the test quad thousands of times.
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,i==1?effectPipe:liquidPipe);
             vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
-            vkCmdDraw(secondaries[i],4,1,0,0);
+            vkCmdDraw(secondaries[i],4,storm?8192:1,0,0);
         }
         VKCHECK(vkEndCommandBuffer(secondaries[i]));
     }
@@ -284,6 +286,9 @@ int main(int argc,char** argv){
     VkDevice device;
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
+    if(std::getenv("NORTHLIGHT_TEST_FROST_FRAMES")){
+        for(unsigned i=0;i<8;++i){Sleep(70);if(render(device,family,argv[1],shaders,colorOnly))return 1;}
+    }
     if(std::getenv("NORTHLIGHT_TEST_RECREATE_DEVICE")){
         VkDevice second;
         VKCHECK(vkCreateDevice(physical,&dci,nullptr,&second));
