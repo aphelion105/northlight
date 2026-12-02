@@ -48,7 +48,8 @@ int main(int argc,char** argv){
   lens.reset();background(movedInput);const auto movedBase=read();assert(movedBase!=base);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,1.f,.6f,nullptr);ok(d->EndScene());assert(read()!=movedBase);std::printf("PASS lens on moved scene samples=%u\n",samples);
   if(format==D3DFMT_A8R8G8B8&&samples==0){
    lens.reset();auto& model=NorthlightWeatherLensTestAccess::state(lens);model.primed=true;model.aspect=float(w)/h;model.count=2;
-   for(unsigned i=0;i<2;++i){auto& p=model.drops[i];p.x=p.previousX=model.aspect*.5f+(i?-.008f:.008f);p.y=p.previousY=.5f;p.water=.000144f;p.vy=.18f;p.age=1;p.life=100;}
+   for(unsigned i=0;i<2;++i){auto& p=model.drops[i];p.x=p.previousX=model.aspect*.5f+(i?-.008f:.008f);p.y=p.previousY=.5f;p.water=.000144f;p.vy=.18f;p.age=1;p.life=100;
+    p.runLength=.055f;p.wetRadius=.01f;p.filmWater=.000035f;}
    background();ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,false,0,1,nullptr,0);ok(d->EndScene());
    assert(model.count==1&&model.merges==1);auto stream=read();writePixels("rivulet.raw",stream);
    unsigned streamPixels=0;for(unsigned y=unsigned(h*.46f);y<unsigned(h*.485f);++y)for(unsigned x=w/2-6;x<w/2+6;++x){const auto offset=(size_t(y)*w+x)*4;streamPixels+=std::memcmp(stream.data()+offset,base.data()+offset,3)!=0;}
