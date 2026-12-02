@@ -41,3 +41,14 @@ Across both game moves, the median number of triangles served by reused accelera
 All 16 live receipts passed, with three committed mesh generations each and zero dropped update records. The DLL architecture, input hashes, renderer assets and source log hashes were checked against the receipts. Camera movement during entry varies slightly in game. Some live warm builds also overlapped another game process. Three of the four adjacent live comparisons favored the candidate on each architecture. The fixed-coordinate replay controls the crop and scene contents. These measurements describe the geometry worker, with steady-state frame rate outside the scope of the experiment.
 
 Run `python scripts/run_tests.py test_shared_scene test_shared_scene_chunks test_shared_scene_memory test_shared_scene_ties --strict` to exercise material-bank admission, scene and ray equivalence, chunk ownership, global triangle ties and retained generations under allocation pressure. The material-bank fixture uses the same textured model once and then 19 times alongside a cheaper model, and checks its admission and the resulting scene against a flat reference.
+
+## Live runs with a single game client
+
+The same build and route ran additional old/new pairs. Across the original and additional runs, 36 launches passed the route and input checks. A pair qualified for this comparison when every process sample from worker start to ready on both warm legs of both launches showed only the fixture client. Samples were taken every 500 ms. One original x64 pair also qualified, so the two live tables overlap.
+
+| Architecture | Qualified pairs | Warm BVH round trip, before → after | Median time reduction | Pairs faster |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 3 | 1,253 → 1,175 ms | 6.3% | 2 of 3 |
+| x86 | 4 | 1,462 → 1,356 ms | 7.3% | 2 of 4 |
+
+Other host tasks could still affect elapsed time. The slowest x86 baseline took 4,130 ms and recorded 100% median system CPU utilization on both legs. Its candidate took 1,299 ms at about 20% utilization. Removing this pair yields 1,455 → 1,386 ms across the remaining three pairs (4.7% lower), with one individually faster candidate. The fixed-coordinate replay above gives the most consistent estimate of the change in BVH build cost.
