@@ -1,28 +1,140 @@
 #include "world_effects.hlsl"
+#include "d3d11_surface_specular.hlsl"
 cbuffer NorthlightLamps : register(b1) {
     float4 LampPosition[128]; float4 LampColour[128]; int4 LampCubes[32]; int4 ActorLampCubes[32];
 };
 TextureCubeArray<float> LampShadow : register(t17);
 TextureCubeArray<float> ActorLampShadow : register(t18);
 Texture2D<float> FineActorVisibility : register(t19);
-Texture2D<float> PrelitReceiver : register(t20);
-Texture2DMS<float> PrelitReceiverSamples : register(t21);
-SamplerComparisonState LampCompare : register(s11);
+Texture2D<float4> PrelitReceiver : register(t20);
+Texture2DMS<float4> PrelitReceiverSamples : register(t21);
+Texture2D<float4> RigidReceiver : register(t22);
+Texture2DMS<float4> RigidReceiverSamples : register(t23);
+Texture2D<float4> ReceiverNormals : register(t26);
+Texture2DMS<float4> ReceiverNormalSamples : register(t27);
+Texture2DArray<float4> MenuPointDelta : register(t28);
+Texture2DMSArray<float4> MenuPointDeltaSamples : register(t29);
+Texture2DMS<float> MenuDepthSamples : register(t30);
+SamplerState ShadowPoint : register(s11);
 Texture2D<float4> FogResult : register(t16);
 SamplerState SmoothFog : register(s15);
 sampler2D SurfaceCloudField : register(s12);
+bool softShadowFilter() { return ShadowTuning.w<.5 || ShadowTuning.w>1.5; }
+float casterCubeDepth(float3 ray,int2 slots) {
+    float depth=1;
+    if (slots.x>0) depth=LampShadow.SampleLevel(ShadowPoint,float4(ray,slots.x-1),0);
+    if (slots.y>0) depth=min(depth,ActorLampShadow.SampleLevel(ShadowPoint,float4(ray,slots.y-1),0));
+    return depth;
+}
+#include "d3d11_cube_filter.hlsli"
+#include "d3d11_cascade_filter.hlsli"
+#include "d3d11_dual_surface.hlsl"
 
-bool protectedReceiver(float2 uv) {
-    // D3D11 receiver mask and diagnostic mode share c255. The actor map owns c72.
-    const uint mode=uint(nlRegisters[255].x);
+bool protectedReceiver(float2 uv,bool rigid=false) {
+    const uint mode=uint(nlRegisters[195].x);
+    if (!mode) return false;
     int2 pixel=int2(floor(uv/ImageClip.xy));
-    if (mode==1) return PrelitReceiver.Load(int3(pixel,0))>.5;
-    if (mode>1) {
-        [loop] for (uint sample=0;sample<mode;++sample)
-            if (PrelitReceiverSamples.Load(pixel,sample)<=.5) return false;
-        return true;
+    if (rigid && nlRegisters[195].z<.5) return false;
+    if (mode==1) {
+        const float4 value=rigid?RigidReceiver.Load(int3(pixel,0)):PrelitReceiver.Load(int3(pixel,0));
+        return value.a>=0 && any(value!=0);
     }
-    return false;
+    bool covered=true;
+    [loop] for (uint sample=0;sample<mode;++sample) {
+        const float4 value=rigid?RigidReceiverSamples.Load(pixel,sample):PrelitReceiverSamples.Load(pixel,sample);
+        covered=covered && value.a>=0 && any(value!=0);
+    }
+    return covered;
+}
+
+float3 menuPointDelta(float2 uv,uint light) {
+    int2 pixel=int2(floor(uv/ImageClip.xy));
+    uint samples=uint(nlRegisters[197].x);
+    if (samples==1) return max(MenuPointDelta.Load(int4(pixel,light,0)).rgb,0);
+    float3 first=MenuPointDeltaSamples.Load(int3(pixel,light),0).rgb,sum=first;
+    // At mixed-coverage edges a single reconstructed receiver cannot own all samples.
+    [loop] for (uint sample=1;sample<samples;++sample) {
+        float3 next=MenuPointDeltaSamples.Load(int3(pixel,light),sample).rgb;
+        if (any(abs(next-first)>.015)) return 0;
+        sum+=next;
+    }
+    return max(sum/samples,0);
+}
+
+float4 capturedNormal(float2 uv,float distance,out float2 material) {
+    uint samples=uint(nlRegisters[196].x);
+    int2 pixel=int2(floor(uv/ImageClip.xy));
+    float4 sum=0;
+    material=0;
+    const bool deviceDepth=nlRegisters[196].z>.5;
+    const float complement=deviceDepth?1-tex2Dlod(Depth,float4(uv,0,0)).r:distance;
+    float type=0,shadow=0;
+    [loop] for (uint sample=0;sample<samples;++sample) {
+        float4 value=samples==1?ReceiverNormals.Load(int3(pixel,0)):ReceiverNormalSamples.Load(pixel,sample);
+        float length2=dot(value.xyz,value.xyz);
+        const float tolerance=deviceDepth?max(3e-7,complement*.0015):max(.006,distance*.0015);
+        if (abs(abs(value.w)-complement)>=tolerance || length2<=.5 || length2>1.5 || value.w*sum.w<0) return 0;
+        if (deviceDepth && value.w<0) {
+            float scale=sqrt(length2);
+            float next=scale<.9?1:scale>1.05?2:0;
+            if (sample && type!=next) return 0;
+            type=next;
+            shadow+=saturate((scale-(type==1?.77:1.10))*20);
+        }
+        sum+=value;
+    }
+    if (dot(sum.xyz,sum.xyz)<.5) return 0;
+    float3 n=normalize(sum.xyz);
+    if (type) material=float2(type,shadow/samples);
+    return float4(n.x*InverseView[0].xyz+n.y*InverseView[1].xyz+n.z*InverseView[2].xyz,sign(sum.w));
+}
+
+float menuGIConfidence(float2 uv,float distance) {
+    if (nlRegisters[198].x<=0) return 1;
+    if (nlRegisters[198].y>0) {
+        uint width,height,samples;
+        MenuDepthSamples.GetDimensions(width,height,samples);
+        int2 pixel=int2(floor(uv/ImageClip.xy));
+        [loop] for (uint sample=0;sample<samples;++sample) {
+            float depth=saturate((MenuDepthSamples.Load(pixel,sample)-Projection.w)*DepthParams.x);
+            if (depth>=.99999 || abs(viewDistance(depth)-distance)>max(.025,distance*.0015)) return 0;
+        }
+    }
+    // Thin cutouts can fully cover one pixel while bordering an unrelated depth.
+    float2 step=ImageClip.xy;
+    float nearJump=max(abs(viewDistance(normalizedDepth(uv-float2(step.x,0)))-distance),
+                       abs(viewDistance(normalizedDepth(uv+float2(step.x,0)))-distance));
+    nearJump=max(nearJump,max(abs(viewDistance(normalizedDepth(uv-float2(0,step.y)))-distance),
+                             abs(viewDistance(normalizedDepth(uv+float2(0,step.y)))-distance)));
+    float limit=max(.05,distance*.015);
+    return 1-smoothstep(limit,3*limit,nearJump);
+}
+
+float4 fogAtReceiver(float2 uv,float distance,bool sky) {
+    float2 grid=uv*ScreenSize.zw-.5;
+    int2 base=int2(floor(grid)),limit=int2(ScreenSize.zw)-1;
+    float2 fraction=frac(grid);
+    float invTolerance=rcp(max(.2,distance*.02));
+    float4 sum=0;
+    float total=0,closest=1e20;
+    int2 fallback=0;
+    // A sky hole between branches may have no matching depth in the bilinear footprint.
+    // The D3D9 world composite then chooses the closest depth in two wider rings.
+    [loop] for (int i=0;i<4 || (sky && total<=.00001 && i<12);++i) {
+        int ring=i/4;
+        int2 bit=int2(i&1,(i>>1)&1);
+        int2 cell=clamp(base+bit*(1+2*ring)-ring,0,limit);
+        float sampleZ=viewDistance(normalizedDepth(halfDepthTexelUV(cell)));
+        float delta=abs(sampleZ-distance);
+        if (delta<closest) {closest=delta;fallback=cell;}
+        if (!ring) {
+            float2 blend=lerp(1-fraction,fraction,bit);
+            float weight=blend.x*blend.y*exp(-delta*invTolerance);
+            sum+=FogResult.Load(int3(cell,0))*weight;
+            total+=weight;
+        }
+    }
+    return total>.00001?sum/total:FogResult.Load(int3(fallback,0));
 }
 
 float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
@@ -33,37 +145,101 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     float3 lit=worldHdrDecode(color.rgb);
     float visibility=1;
     const bool prelit=protectedReceiver(uv);
-    if (nlRegisters[255].y>.5) {
+    if (nlRegisters[195].y>.5) {
         if (!prelit) discard;
         return 0;
     }
-    if (!prelit && GridInfo.w>.5 && d<.99999) {
-        float4 n=tex2Dlod(NormalBuffer,float4(uv,0,0));
-        float3 position=worldPosition(center,d);
-        float4 probe=probeIrradiance(position+n.xyz*.25,n.xyz,false);
-        float3 ambient=max(AmbientLight.rgb,0);
-        float3 delta=probe.rgb*(max(1+GIResponse.y,0)/3.14159265)-ambient;
-        delta=min(delta,0)+max(delta,0)*saturate(n.w);
-        float3 baseline=max(.15,ambient+DirectLight.rgb*saturate(dot(n.xyz,SunDirection.xyz)));
-        float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
-        lit*=1+clamp(delta*GridInfo.y/baseline,-1,4)*probe.a*fog;
+    float4 normal=tex2Dlod(NormalBuffer,float4(uv,0,0));
+    float2 materialResponse=0;
+    const float distance=viewDistance(d);
+    float4 captured=d<.99999?capturedNormal(uv,distance,materialResponse):0;
+    if (nlRegisters[196].y>0) {
+        if (nlRegisters[196].y==1?captured.w<=0:captured.w>=0) discard;
+        return 0;
     }
-    if (!prelit && (DirectLight.w>.5 || MoonCloudLayer.x>0) && d<.99999) {
-        float4 normal=tex2Dlod(NormalBuffer,float4(uv,0,0));
+    if (captured.w>0) normal=float4(captured.xyz,1);
+    float3 detail=captured.w<0?captured.xyz:normal.xyz;
+    bool rigid=prelit && protectedReceiver(uv,true);
+    const bool dual=nlRegisters[205].x>.5 && d<.99999;
+    float2 bodyVisibility=1;
+    float3 dualIrradiance=0;
+    if (dual) {
+        float2 known,cloud;
+        const float2 geometry=dualSurfaceVisibility(worldPosition(center,d),normal.xyz,uv,known,cloud);
+        bodyVisibility=geometry*cloud;
+        visibility=bodyVisibility.x;
+        float2 shadow=1-saturate((1-geometry)*shadowParameters().x);
+        dualIrradiance=dualSurfaceIrradiance(detail,cloud*(prelit?shadow*known:lerp(1,shadow,GridInfo.z*(1-saturate(WeatherInfo.z)))));
+    }
+    if (prelit && d<.99999 && (GridInfo.w>.5 || DirectLight.w>.5)) {
         float3 position=worldPosition(center,d);
-        float facing=saturate(dot(normal.xyz,SunDirection.xyz));
-        float geometry=DirectLight.w>.5?directionalShadowFiltered(position+.08*normal.xyz,normal.xyz,1,true):1;
+        float4 response=0;
+        if (GridInfo.w>.5 && GIResponse.x>0) worldGIValue(position,normal,false,response);
+        if (dual) response.rgb+=dualIrradiance;
+        else if (DirectLight.w>.5) {
+            // Same eligibility as worldLightingValue's separate prelit daylight.
+            float3 cover=affinePoint(position,FarMatrix);
+            if (max(abs(cover.x),abs(cover.y))<=1 && cover.z>=0 && cover.z<=1) {
+                float shadow=mainDirectionalVisibility(position,normal.xyz);
+                if (nlRegisters[72].x>.5) shadow=min(shadow,FineActorVisibility.SampleLevel(SmoothFog,uv,0));
+                visibility=shadow*moonCloudVisibility(position,SurfaceCloudField);
+                shadow=1-saturate((1-shadow)*shadowParameters().x);
+                response.rgb+=DirectLight.rgb*saturate(dot(detail,SunDirection.xyz))*shadow*moonCloudVisibility(position,SurfaceCloudField);
+            }
+        }
+        float3 ambient=max(AmbientLight.rgb,0);
+        float3 baseline=max(.15,ambient+DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz)));
+        float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
+        float3 transported=worldHdrDecode(max(color.rgb-(1-fog)*LegacyFogColor.rgb,0));
+        float3 material=boundedAlbedo(transported,rigid?max(.15,ambient):baseline,fog);
+        float3 luma=float3(.2126,.7152,.0722);
+        float ambientShare=saturate(dot(ambient,luma)/dot(baseline,luma));
+        lit=mad(material,response.rgb,lit);
+        if (!rigid) lit-=.8*saturate(response.a)*ambientShare*transported;
+    }
+    if (!prelit && GridInfo.w>.5 && d<.99999) {
+        float3 position=worldPosition(center,d);
+        float4 probe=probeIrradiance(position+normal.xyz*.25,normal.xyz,false);
+        float3 ambient=max(AmbientLight.rgb,0);
+        float3 delta=max((probe.rgb*(max(1+GIResponse.y,0)/3.14159265)-ambient)*GridInfo.y,-ambient);
+        delta=min(delta,0)+max(delta,0)*saturate(normal.w);
+        delta+=max(ambient+delta,0)*AmbientLight.w;
+        float3 baseline=max(.15,ambient+DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz)));
+        float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
+        const float confidence=menuGIConfidence(uv,viewDistance(d));
+        lit*=1+clamp(delta/baseline,-1,4)*probe.a*fog*confidence;
+    }
+    if (!prelit && dual) {
+        // The native framebuffer owns the original direct light. Replace it
+        // once with both independently shadowed sources in linear RGB.
+        float3 native=max(DirectLight.rgb,0)*saturate(dot(detail,SunDirection.xyz));
+        float3 baseline=max(.15,AmbientLight.rgb+native);
+        float fog=LegacyFog.w>0?pow(saturate(distance*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
+        float3 transported=worldHdrDecode(max(color.rgb-(1-fog)*LegacyFogColor.rgb,0));
+        float3 correction=boundedAlbedo(transported,baseline,fog)*(dualIrradiance-native);
+        lit+=max(correction,-transported*directRemovalLimit());
+    } else if (!prelit && (DirectLight.w>.5 || MoonCloudLayer.x>0) && d<.99999) {
+        float3 position=worldPosition(center,d);
+        float geometry=DirectLight.w>.5?mainDirectionalVisibility(position,normal.xyz):1;
         if (nlRegisters[72].x>.5) geometry=min(geometry,FineActorVisibility.SampleLevel(SmoothFog,uv,0));
         float cloud=moonCloudVisibility(position,SurfaceCloudField);
         visibility=geometry*cloud;
-        float3 direct=max(DirectLight.rgb,0)*facing;
+        float3 direct=max(DirectLight.rgb,0)*saturate(dot(detail,SunDirection.xyz));
         float3 share=direct/max(direct+AmbientLight.rgb,.15);
         float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
-        float occlusion=1-(1-GridInfo.z*(1-geometry))*cloud;
+        float occlusion=1-(1-GridInfo.z*(1-saturate(WeatherInfo.z))*saturate((1-geometry)*shadowParameters().x))*cloud;
         lit*=1-min(directRemovalLimit(),share*occlusion)*fog;
     }
+    float3 glint=0,glintEye=0;
+    if (materialResponse.x) {
+        float3 offset=viewPosition(center,d);
+        float3 relative=offset.x*InverseView[0].xyz+offset.y*InverseView[1].xyz+offset.z*InverseView[2].xyz;
+        glintEye=-normalize(relative);
+        float reflectedVisibility=dual?(nlRegisters[199].w>0?bodyVisibility.x:bodyVisibility.y):visibility;
+        glint=celestialSurfaceSpecular(distance,relative,normal.xyz,detail,materialResponse)*reflectedVisibility;
+    }
     if (LocalLightInfo.x>0 && d<.99999) {
-        float3 position=worldPosition(center,d),n=tex2Dlod(NormalBuffer,float4(uv,0,0)).xyz;
+        float3 position=worldPosition(center,d),n=detail;
         float3 incident=0;
         [loop] for (int i=0;i<int(LocalLightInfo.x);++i) {
             float3 delta=LampPosition[i].xyz-position;
@@ -76,35 +252,65 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
                 energy=edge*edge*core2/(d2+core2);
             }
             float attenuation=energy*saturate(dot(n,delta)*inv);
+            const bool reflects=materialResponse.x && i+1==int(nlRegisters[204].x);
             int cube=LampCubes[uint(i)>>2][uint(i)&3];
             int actorCube=ActorLampCubes[uint(i)>>2][uint(i)&3];
-            if ((cube>0 || actorCube>0) && attenuation>0) {
-                float3 ray=-delta+n*.05;
-                float major=max(abs(ray.x),max(abs(ray.y),abs(ray.z)));
-                if (major>.1) {
-                    float farZ=LampPosition[i].w;
-                    float reference=farZ/(farZ-.1)*(1-.1/major);
-                    float visible=cube>0?LampShadow.SampleCmpLevelZero(LampCompare,float4(ray,cube-1),reference):1;
-                    if (actorCube>0) visible=min(visible,ActorLampShadow.SampleCmpLevelZero(LampCompare,float4(ray,actorCube-1),reference));
-                    attenuation*=visible;
-                }
+            float pointVisibility=1;
+            if ((cube>0 || actorCube>0) && (attenuation>0 || reflects)) {
+                float distance=1/inv;
+                if (distance>.1 && distance<LampPosition[i].w)
+                    pointVisibility=localVisibilityInRange(int2(cube,actorCube),LampPosition[i].w,-delta,normal.xyz,distance,softShadowFilter());
             }
-            incident+=LampColour[i].rgb*attenuation*(LampColour[i].w<0?1:1-LocalLightInfo.z*visibility);
+            float lampScale=LampColour[i].w<0?1:1-LocalLightInfo.z*visibility;
+            incident+=LampColour[i].rgb*(attenuation*pointVisibility*lampScale);
+            if (reflects) {
+                const bool rim=nlRegisters[204].y>.5 && materialResponse.x==2 && !cube;
+                float lobe=lampSurfaceSpecular(distance,glintEye,n,delta*inv,rim);
+                glint+=LampColour[i].rgb*(energy*lobe*pointVisibility*lampScale*LocalLightInfo.y);
+            }
         }
-        float3 baseline=max(.15,AmbientLight.rgb+DirectLight.rgb*saturate(dot(n,SunDirection.xyz)));
+        float3 baseline=max(.15,AmbientLight.rgb+(rigid?0:DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz))));
         float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
         lit+=worldHdrDecode(color.rgb)*incident*(LocalLightInfo.y*fog)/baseline;
     }
+    if (nlRegisters[204].z>.5) {
+        if (max(glint.r,max(glint.g,glint.b))<=.001) discard;
+        return 0;
+    }
+    if (materialResponse.x) {
+        float legacy=LegacyFog.w>0?pow(saturate(distance*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
+        lit+=glint*legacy;
+    }
     if (!prelit && d<.99999 && any(GridOrigin.rgb>0)) {
-        float3 n=tex2Dlod(NormalBuffer,float4(uv,0,0)).xyz;
-        float3 baseline=max(.15,AmbientLight.rgb+DirectLight.rgb*saturate(dot(n,SunDirection.xyz)));
+        float3 baseline=max(.15,AmbientLight.rgb+DirectLight.rgb*saturate(dot(normal.xyz,SunDirection.xyz)));
         float fog=LegacyFog.w>0?pow(saturate(viewDistance(d)*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z)):1;
         lit=mad(boundedAlbedo(worldHdrDecode(color.rgb),baseline,fog),GridOrigin.rgb,lit);
     }
+    const bool menuPointWitness=nlRegisters[197].w>0;
+    if (nlRegisters[197].x>0 && d<.99999) {
+        float3 receiver=worldPosition(center,d),pointDelta=0;
+        [loop] for (uint i=0;i<uint(nlRegisters[197].z);++i) {
+            float4 lamp=LampPosition[i];
+            float3 ray=receiver-lamp.xyz;
+            float distance=length(ray),major=max(abs(ray.x),max(abs(ray.y),abs(ray.z)));
+            if (major>.1 && distance<lamp.w) {
+                float visibility=localVisibilityInRange(int2(0,i+1),lamp.w,ray,normal.xyz,distance,softShadowFilter());
+                pointDelta+=menuPointDelta(uv,i)*(1-visibility);
+            }
+        }
+        const float3 correction=worldHdrDecode(max(color.rgb-pointDelta*nlRegisters[197].y,0))-worldHdrDecode(color.rgb);
+        if (menuPointWitness) {
+            if (max(abs(correction.r),max(abs(correction.g),abs(correction.b)))<=.001) discard;
+            return 0;
+        }
+        lit+=correction;
+    }
+    if (menuPointWitness) discard;
+    // The local medium lies between the camera and the hazed horizon.
+    lit=horizonHaze(lit,center,distance,d>=.99999,true,1);
     if (FogInfo.x>.5) {
-        float4 medium=FogResult.SampleLevel(SmoothFog,uv,0);
+        float4 medium=fogAtReceiver(uv,distance,d>=.99999);
         lit=lit*medium.a+medium.rgb;
     }
-    lit=horizonHaze(lit,center,viewDistance(d),d>=.99999,true,1);
     return float4(worldHdrEncode(lit), color.a);
 }

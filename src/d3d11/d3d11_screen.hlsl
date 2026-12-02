@@ -28,8 +28,12 @@ float4 CompositeSamples(ScreenVertex v,uint sampleIndex:SV_SampleIndex):SV_Targe
     float3 average=0;
     for (uint i=0;i<count;++i) average+=OriginalSamples.Load(pixel,i).rgb;
     float4 original=OriginalSamples.Load(pixel,sampleIndex);
-    float3 delta=Processed.Load(int3(pixel,0)).rgb-average/count;
-    return float4(original.rgb+delta,original.a);
+    average/=count;
+    float3 delta=Processed.Load(int3(pixel,0)).rgb-average;
+    // Scale darkening so an MSAA edge's dark samples cannot go negative.
+    // The sample mean still equals the composited single-sample colour.
+    float3 retained=saturate(1+min(delta,0)/max(average,1.e-6));
+    return float4(original.rgb*retained+max(delta,0),original.a);
 }
 float WaterDepth(float4 position:SV_Position):SV_Target { return position.z; }
 struct LensVertex {

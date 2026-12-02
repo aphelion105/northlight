@@ -28,8 +28,9 @@ struct SpellFog {
     std::unordered_map<uint64_t,Variant> pixels;
     ComPtr<ID3D11Buffer> buffer;
     float data[6][4]{};
-    unsigned classes=0,uploaded=0;
-    bool sampled=false,active=false,reported=false,hasOpacity=false;
+    unsigned classes=0;
+    int uploaded=0;
+    bool sampled=false,active=false,reported=false,hasOpacity=false,hasQuest=false;
     bool bankContribution=false,reportedBanks=false,reportedEarly=false;
 
     bool init(ID3D11Device *dev) {
@@ -40,7 +41,8 @@ struct SpellFog {
         std::ifstream file(path,std::ios::binary);
         auto read=[&](auto &value){return bool(file.read(reinterpret_cast<char*>(&value),sizeof value));};
         char magic[8]; uint32_t nv=0,np=0;
-        if (!read(magic) || (std::memcmp(magic,"NLSPELL1",8) && std::memcmp(magic,"NLSPELL2",8)) || !read(nv) || !read(np) ||
+        if (!read(magic) || (std::memcmp(magic,"NLSPELL1",8) && std::memcmp(magic,"NLSPELL2",8) &&
+            std::memcmp(magic,"NLSPELL3",8)) || !read(nv) || !read(np) ||
             !nv || nv>8192 || !np || np>8192) return false;
         for (uint32_t i=0;i<nv;++i) {
             uint64_t key=0; if (!read(key) || !key || !vertices.insert(key).second) return false;
@@ -53,7 +55,8 @@ struct SpellFog {
             if (!file.read(variant.code.data(),size) || std::memcmp(variant.code.data(),"DXBC",4) ||
                 !pixels.emplace(key,std::move(variant)).second) return false;
         }
-        hasOpacity=!std::memcmp(magic,"NLSPELL2",8);
+        hasQuest=!std::memcmp(magic,"NLSPELL3",8);
+        hasOpacity=hasQuest || !std::memcmp(magic,"NLSPELL2",8);
         return file.peek()==std::char_traits<char>::eof() && !file.bad();
     }
     void frame() { sampled=active=bankContribution=false; uploaded=0; }
@@ -153,8 +156,8 @@ struct SpellFog {
             FAILED(dev->CreatePixelShader(variant.code.data(),variant.code.size(),nullptr,&variant.shader)))) return nullptr;
         return variant.shader.Get();
     }
-    bool bind(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Variant &variant,unsigned transfer,Binding &saved) {
-        if (!active || !transfer || !pixel(dev,variant)) return false;
+    bool bind(ID3D11Device *dev,ID3D11DeviceContext1 *ctx,Variant &variant,int transfer,Binding &saved) {
+        if (!transfer || (transfer<0?!hasQuest:!active) || !pixel(dev,variant)) return false;
         if (uploaded!=transfer) {
             data[0][3]=float(transfer); uploaded=transfer;
             ctx->UpdateSubresource(buffer.Get(),0,nullptr,data,0,0);

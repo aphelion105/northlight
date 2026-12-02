@@ -13,8 +13,7 @@ struct WaterProgram {
             "sUnderwaterScene","sUnderwaterThickness","sBoatPaths","sNativeLiquid","sPreviousSky","sLavaCells","sLavaNoise",
             "sLavaFoam","sLavaRand","sLavaFlow","sLavaHalo","sBakeInput","sBakeTable","sPreviousLevel","regionalLiquidCells"};
         ComPtr<ID3D11ShaderReflection> reflection;
-        if (FAILED(device->CreatePixelShader(bytes,N,nullptr,&shader)) ||
-            FAILED(D3DReflect(bytes,N,IID_PPV_ARGS(&reflection)))) return false;
+        if (FAILED(D3DReflect(bytes,N,IID_PPV_ARGS(&reflection)))) return false;
         D3D11_SHADER_DESC desc{}; reflection->GetDesc(&desc);
         for (UINT i=0;i<desc.BoundResources;++i) {
             D3D11_SHADER_INPUT_BIND_DESC binding{}; reflection->GetResourceBindingDesc(i,&binding);
@@ -22,9 +21,17 @@ struct WaterProgram {
             if (binding.BindPoint>=16) return false;
             if (!strcmp(binding.Name,"sLavaScene")) materials[binding.BindPoint]=2;
             if (!strcmp(binding.Name,"sFarGround")) materials[binding.BindPoint]=25;
+            if (!strcmp(binding.Name,"sUpdatedSky")) materials[binding.BindPoint]=18;
+            if (!strcmp(binding.Name,"sNoiseLattice")) materials[binding.BindPoint]=14;
+            if (!strcmp(binding.Name,"sFoamPoints")) materials[binding.BindPoint]=15;
+            if (!strcmp(binding.Name,"sUnderwaterFoam")) materials[binding.BindPoint]=10;
+            if (!strcmp(binding.Name,"sUnderwaterScenery")) materials[binding.BindPoint]=12;
+            if (!strcmp(binding.Name,"sUnderwaterSceneryDepth")) materials[binding.BindPoint]=13;
+            const char *fill[]={"sColour","sHit","sCoarserColour","sCoarserHit"};
+            for (int j=0;j<int(std::size(fill));++j) if (!strcmp(binding.Name,fill[j])) materials[binding.BindPoint]=j;
             for (int j=0;j<int(std::size(names));++j) if (!strcmp(binding.Name,names[j])) materials[binding.BindPoint]=j;
         }
-        return true;
+        return SUCCEEDED(device->CreatePixelShader(bytes,N,nullptr,&shader));
     }
     void bind(ID3D11DeviceContext *ctx,ID3D11ShaderResourceView *const *inputs) const {
         ID3D11ShaderResourceView *views[16]{};

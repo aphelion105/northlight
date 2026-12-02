@@ -1,5 +1,185 @@
 #include "d3d11_sky_emission.h"
 #include "d3d11_glare.h"
+#include "d3d11_menu_lighting.h"
+
+static void testMenuLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,UINT samples) {
+    LightingFixture f(dev,ctx,64,64,samples);
+    MenuLighting lighting;
+    check(lighting.init(dev,true,true,true) && lighting.shadows && lighting.sky && lighting.neutralField,
+          "Menu shadow and atmosphere resources");
+    MenuFrame backdrop;
+    backdrop.color=f.scene.rtv; backdrop.depth=f.depth; backdrop.camera={64,64,1,1,.1f,100,0,1};
+    backdrop.mood=NorthlightMenu::Mood::Snow; backdrop.key="ui_dwarf";
+    backdrop.projection();
+    const auto snow=NorthlightMenu::backdropMatch(0x0358a587a900d792ull,827611204u,8,4);
+    check(snow.kind==NorthlightMenu::Texture::Snow && snow.mood==NorthlightMenu::Mood::Snow &&
+          NorthlightMenu::backdropMatch(0x0358a587a900d792ull,827611204u,4,8).kind==NorthlightMenu::Texture::Other,
+          "Menu mood and ownership require the entire stock texture fingerprint");
+    const char shader[]=R"(
+        struct Model {float4 p:SV_Position;float4 c[2]:COLOR0;float4 uv[8]:TEXCOORD0;
+            float4 fog:FOG0;float4 clip0:SV_ClipDistance0;float2 clip1:SV_ClipDistance1;};
+        Model ModelVS(uint i:SV_VertexID) {
+            float2 corners[6]={float2(-3,-3),float2(3,3),float2(-3,3),float2(-3,-3),float2(3,-3),float2(3,3)};
+            float2 v=corners[i]; Model o=(Model)0; o.p=float4(v,9.99,10);o.uv[0].x=v.x;
+            o.clip0=1;o.clip1=1;return o;
+        }
+        float4 CasterPS(Model v):SV_Target {clip(v.uv[0].x);return 1;}
+        float DepthPS(float4 p:SV_Position):SV_Depth {clip(32-p.x);return .9997;}
+    )";
+    auto compile=[&](const char *entry,const char *target) {
+        ComPtr<ID3DBlob> code;
+        check(SUCCEEDED(D3DCompile(shader,sizeof shader,nullptr,nullptr,nullptr,entry,target,0,0,&code,nullptr)),
+              "Menu fixture shader bytecode");
+        return code;
+    };
+    auto pixel=[&](const char *entry) {
+        auto code=compile(entry,"ps_5_0"); ComPtr<ID3D11PixelShader> ps;
+        check(SUCCEEDED(dev->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&ps)),"Menu fixture pixel shader");
+        return ps;
+    };
+    const auto depthOnly=pixel("DepthPS");
+    D3D11_VIEWPORT viewport{0,0,64,64,0,1}; ctx->ClearState(); f.clear();
+    ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+    ctx->RSSetViewports(1,&viewport); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(renderer.vs.Get(),nullptr,0); ctx->PSSetShader(depthOnly.Get(),nullptr,0);
+    ctx->OMSetRenderTargets(0,nullptr,f.depth.Get()); ctx->Draw(3,0);
+    check(!lighting.seedSky(ctx,renderer,backdrop),"Menu sky rejects a different bound target");
+    ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
+    check(lighting.seedSky(ctx,renderer,backdrop),"Menu sky pass");
+    ComPtr<ID3D11PixelShader> restored;
+    ctx->PSGetShader(&restored,nullptr,nullptr);
+    check(restored==depthOnly,"Menu sky restores the native shader");
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    const auto covered=f.pixel(16,32),sky=f.pixel(48,32);
+    printf("Menu sky MSAA x%u: covered %d/%d/%d, clear %d/%d/%d\n",
+           samples,covered[0],covered[1],covered[2],sky[0],sky[1],sky[2]);
+    const bool nativeColor=std::all_of(covered.begin(),covered.end(),[](int c){return std::abs(c-128)<=1;});
+    check(nativeColor && sky[2]>sky[0]+30,"Menu sky fills only clear depth and preserves alpha");
+    const auto fog=lighting.prepare(ctx,renderer,backdrop,false,0);
+    check(fog.authored && fog.field && !fog.nearMap &&
+          renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,backdrop.world,nullptr,nullptr,
+                           nullptr,nullptr,nullptr,fog.field) && renderer.fogRendered,"Menu authored fog draws with no terrain atlas");
+    const auto fogged=f.pixel(16,32);
+    check(fogged!=covered,"Menu authored fog changes the covered surface");
+
+    // Keep an overhead light and a planar receiver so the moving shadow's alpha cutout can be sampled directly.
+    ctx->ClearState(); f.clear();
+    ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,(100.f-10.f/12.f)/99.9f,0);
+    std::memcpy(backdrop.world,f.world,sizeof backdrop.world);
+    backdrop.mood=NorthlightMenu::Mood::Unknown; backdrop.lit=true; backdrop.light.lightDirection[2]=1;
+    std::fill_n(backdrop.light.direct,3,1.f); std::fill_n(backdrop.light.ambient,3,.2f);
+    auto vsCode=compile("ModelVS","vs_5_0"); ComPtr<ID3D11VertexShader> vs;
+    check(SUCCEEDED(dev->CreateVertexShader(vsCode->GetBufferPointer(),vsCode->GetBufferSize(),nullptr,&vs)),"Menu caster native vertex shader");
+    const auto caster=pixel("CasterPS");
+    ctx->RSSetViewports(1,&viewport); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs.Get(),nullptr,0); ctx->PSSetShader(caster.Get(),nullptr,0);
+    ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
+    check(lighting.capture(ctx,backdrop,{6,1,0,0,0,false},true),"Menu native opaque/cutout caster replay");
+    const auto shadows=lighting.prepare(ctx,renderer,backdrop,true,1);
+    check(shadows.nearMap && shadows.farMap && !shadows.field &&
+          renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,backdrop.world,nullptr,nullptr,
+                           shadows.nearMap,shadows.farMap),"Menu directional shadow receiver draw");
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    const int cutout=f.pixel(28,32)[0],shadowed=f.pixel(36,32)[0];
+    printf("Menu atmosphere MSAA x%u: sky %d/%d/%d, fogged %d/%d/%d, shadow cutout %d vs. opaque %d\n",
+           samples,sky[0],sky[1],sky[2],fogged[0],fogged[1],fogged[2],cutout,shadowed);
+    check(cutout>shadowed+12,"Menu directional shadow preserves native alpha cutout");
+    check(!lighting.prepare(ctx,renderer,backdrop,false,1).nearMap,"Menu shadow expires when no caster was admitted");
+    ctx->ClearState();
+}
+
+static void testMenuPointShadow(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,UINT samples) {
+    LightingFixture f(dev,ctx,64,64,samples);
+    MenuLighting lighting;
+    check(lighting.init(dev,true,false,false,true) && lighting.point,"Menu point resources");
+    MenuFrame backdrop;
+    backdrop.color=f.scene.rtv; backdrop.depth=f.depth; backdrop.camera={64,64,1,1,.1f,100,0,1};
+    backdrop.key="Menu:ui_dwarf"; backdrop.light.lightDirection[2]=1; backdrop.lit=true;
+    std::memcpy(backdrop.world,f.world,sizeof backdrop.world);
+    struct Rows { float c[32][4]{}; } rows;
+    rows.c[17][0]=.4f; rows.c[21][2]=2; rows.c[25][0]=1;
+    rows.c[18][1]=.3f; rows.c[22][2]=2; rows.c[25][1]=1;
+    D3D11_BUFFER_DESC cb{}; cb.ByteWidth=sizeof rows; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA data{&rows,0,0}; ComPtr<ID3D11Buffer> native;
+    check(SUCCEEDED(dev->CreateBuffer(&cb,&data,&native)),"Menu native point bank");
+    const char shader[]=R"(
+        cbuffer Native : register(b0) {float4 bank[32];}
+        struct Model {float4 p:SV_Position;float4 c[2]:COLOR0;float4 uv[8]:TEXCOORD0;
+            float4 fog:FOG0;float4 clip0:SV_ClipDistance0;float2 clip1:SV_ClipDistance1;};
+        Model CasterVS(uint i:SV_VertexID) {
+            float2 corners[6]={float2(-3,-3),float2(3,3),float2(-3,3),float2(-3,-3),float2(3,-3),float2(3,3)};
+            float2 v=corners[i]; Model o=(Model)0; o.p=float4(v,9.99,10);o.uv[0].x=v.x;
+            o.clip0=1;o.clip1=1;return o;
+        }
+        Model ReceiverVS(uint i:SV_VertexID) {
+            float2 uv=float2((i<<1)&2,i&2); Model o=(Model)0;
+            o.p=float4((uv*float2(2,-2)+float2(-1,1))*12,(100.-10./12.)/99.9*12,12);
+            o.c[0]=float4(.4+bank[17].x,.4+bank[18].y,.4,.6);o.clip0=1;o.clip1=1;return o;
+        }
+        float4 CasterPS(Model o):SV_Target {clip(o.uv[0].x);return 1;}
+        float4 ReceiverPS(Model o):SV_Target {return o.c[0];}
+        float4 OverwritePS(Model o):SV_Target {clip(o.p.y-32);return o.c[0];}
+    )";
+    auto compile=[&](const char *entry,const char *target) {
+        ComPtr<ID3DBlob> code;
+        check(SUCCEEDED(D3DCompile(shader,sizeof shader,nullptr,nullptr,nullptr,entry,target,0,0,&code,nullptr)),
+              "Menu point fixture shaders");
+        return code;
+    };
+    ctx->ClearState(); f.clear(); ctx->ClearDepthStencilView(f.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+    D3D11_VIEWPORT viewport{0,0,64,64,0,1}; ctx->RSSetViewports(1,&viewport);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->OMSetRenderTargets(1,f.scene.rtv.GetAddressOf(),f.depth.Get());
+    ctx->VSSetConstantBuffers(0,1,native.GetAddressOf());
+    for (bool receiver:{false,true}) {
+        auto vsCode=compile(receiver?"ReceiverVS":"CasterVS","vs_5_0"); ComPtr<ID3D11VertexShader> vs;
+        auto psCode=compile(receiver?"ReceiverPS":"CasterPS","ps_5_0"); ComPtr<ID3D11PixelShader> ps;
+        check(SUCCEEDED(dev->CreateVertexShader(vsCode->GetBufferPointer(),vsCode->GetBufferSize(),nullptr,&vs)) &&
+              SUCCEEDED(dev->CreatePixelShader(psCode->GetBufferPointer(),psCode->GetBufferSize(),nullptr,&ps)),"Menu point fixture pipeline");
+        ctx->VSSetShader(vs.Get(),nullptr,0); ctx->PSSetShader(ps.Get(),nullptr,0);
+        const DrawCall draw{receiver?3u:6u,1,0,0,0,false};
+        check(lighting.capture(dev,ctx,backdrop,draw,!receiver,native.Get(),rows,2,32),"Menu point replay and bank delta");
+        if (receiver) draw.submitNative(ctx);
+        ComPtr<ID3D11Buffer> restored; ctx->VSGetConstantBuffers(0,1,&restored);
+        check(restored==native,"Menu point replay never changes the ordinary native RGB bank");
+    }
+    auto overwriteCode=compile("OverwritePS","ps_5_0"); ComPtr<ID3D11PixelShader> overwriteShader;
+    check(SUCCEEDED(dev->CreatePixelShader(overwriteCode->GetBufferPointer(),overwriteCode->GetBufferSize(),nullptr,&overwriteShader)),
+          "Menu point overwrite fixture shader");
+    D3D11_DEPTH_STENCIL_DESC depth{};
+    depth.DepthEnable=TRUE; depth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL; depth.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
+    ComPtr<ID3D11DepthStencilState> overwriteDepth;
+    check(SUCCEEDED(dev->CreateDepthStencilState(&depth,&overwriteDepth)),"Menu point overwrite depth state");
+    ctx->PSSetShader(overwriteShader.Get(),nullptr,0); ctx->OMSetDepthStencilState(overwriteDepth.Get(),0);
+    const DrawCall overwrite{3,1,0,0,0,false};
+    lighting.unprovenReceiver(dev,ctx,backdrop,overwrite,true);
+    ComPtr<ID3D11DepthStencilState> restoredDepth; ctx->OMGetDepthStencilState(&restoredDepth,nullptr);
+    check(lighting.point->erasedDraws==1 && !lighting.point->rejection && restoredDepth==overwriteDepth,
+          "A safe later menu draw erases only its native cutout coverage and restores the depth state");
+    overwrite.submitNative(ctx);
+    ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    const auto unmodified=f.pixel(36,32);
+    auto resolved=lighting.prepare(ctx,renderer,backdrop,true,1);
+    renderer.menuPointSamples=0; renderer.menuPointPending=false;
+    check(resolved.lamps && resolved.actor.menuPoint && resolved.actor.cubes && lighting.casters.cubeCount==2 &&
+          renderer.render(dev,ctx,f.scene.rtv.Get(),f.depth.Get(),f.screen,backdrop.world,nullptr,nullptr,
+              resolved.nearMap,resolved.farMap,nullptr,nullptr,resolved.lamps,nullptr,resolved.pointCompare,nullptr,nullptr,&resolved.actor),
+          "Menu point shadow receiver composite");
+    const auto lit=f.pixel(28,28),shadow=f.pixel(36,28),overwritten=f.pixel(36,36);
+    UINT64 visible=0;
+    check(renderer.menuPointQuery && ctx->GetData(renderer.menuPointQuery.Get(),&visible,sizeof visible,0)==S_OK && visible,
+          "Menu point witness only counts pixels with actual native-light shadow contribution");
+    printf("Menu native point MSAA x%u: original %d/%d/%d, lit %d/%d/%d, blocked %d/%d/%d, later draw %d/%d/%d, witness %llu\n",
+           samples,unmodified[0],unmodified[1],unmodified[2],lit[0],lit[1],lit[2],shadow[0],shadow[1],shadow[2],
+           overwritten[0],overwritten[1],overwritten[2],static_cast<unsigned long long>(visible));
+    check(lit==unmodified && overwritten==unmodified && shadow[0]+35<lit[0] && shadow[1]+35<lit[1] && shadow[2]==unmodified[2],
+          "Menu point shadows preserve the lit cutout and the later same-depth writer");
+    ctx->OMSetRenderTargets(1,backdrop.color.GetAddressOf(),backdrop.depth.Get());
+    lighting.unprovenReceiver(dev,ctx,backdrop,overwrite,false);
+    check(lighting.point->rejection && !lighting.prepare(ctx,renderer,backdrop,true,1).lamps,
+          "An unproved later writer discards private point shadow samples");
+    ctx->ClearState();
+}
 
 static void testAngularSky(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     AngularSky sky;check(sky.init(dev),"Angular sky initialization");

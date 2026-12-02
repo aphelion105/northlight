@@ -73,3 +73,49 @@ static void testDisplacement(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contac
     check(!ds && !hs && topology==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,"Material tessellation state restoration");
     ctx->ClearState();
 }
+#include "d3d11_materials.h"
+
+static void testMaterialHeightProfile(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    constexpr UINT width=16,height=8;
+    constexpr auto format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    using Pixel=std::array<BYTE,4>;
+    using Image=std::array<Pixel,width*height>;
+    Image painted;
+    for (unsigned y=0;y<height;++y) for (unsigned x=0;x<width;++x)
+        painted[y*width+x]=x>=4 && x<8?Pixel{204,95,20,255}:Pixel{40,40,40,255};
+    Texture diffuse;
+    check(diffuse.create(dev,width,height,format,format,{1,0},false),"Material height input");
+    ctx->UpdateSubresource(diffuse.texture.Get(),0,nullptr,painted.data(),width*sizeof(Pixel),0);
+    D3D11_TEXTURE2D_DESC desc{};
+    diffuse.texture->GetDesc(&desc);
+    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Material height readback");
+    Materials materials;
+    check(materials.initNormals(dev),"Material height shaders");
+    const auto sample=[&](unsigned polarity,unsigned details,unsigned balance,bool filter) {
+        materials.maps.clear();
+        materials.generated=0;
+        materials.heightPolarity=polarity;materials.heightDetails=details;
+        materials.heightBalance=balance;materials.normalFilter=filter;
+        auto *normal=materials.normal(dev,ctx,renderer,diffuse.srv.Get(),false);
+        check(normal,"Generate material height and normals");
+        ComPtr<ID3D11Resource> result;normal->GetResource(&result);
+        ctx->CopySubresourceRegion(staging.Get(),0,0,0,0,result.Get(),0,nullptr);
+        D3D11_MAPPED_SUBRESOURCE read{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Map material profile result");
+        Image image;
+        for (unsigned y=0;y<height;++y)
+            std::memcpy(image.data()+y*width,static_cast<const BYTE*>(read.pData)+y*read.RowPitch,width*sizeof(Pixel));
+        ctx->Unmap(staging.Get(),0);
+        return image;
+    };
+    const auto raised=sample(1,0,50,true),recessed=sample(2,0,50,true);
+    const auto balanced=sample(1,0,75,true),unfiltered=sample(1,0,50,false);
+    const auto detailBase=sample(0,0,50,true),accented=sample(0,100,50,true);
+    check(raised[3][0]<120 && recessed[3][0]>135 && raised[5][2]>recessed[5][2],"Material height polarity flips slope and relief");
+    check(balanced[12][2]>raised[12][2]+25 && accented[5][2]>detailBase[5][2]+8 && raised!=unfiltered,
+          "Material height balance, sampled colour details and normal filtering are independent");
+    printf("Material height controls: slope %u/%u, base/balanced %u/%u, plain/detailed %u/%u\n",
+           raised[3][0],recessed[3][0],raised[12][2],balanced[12][2],detailBase[5][2],accented[5][2]);
+}

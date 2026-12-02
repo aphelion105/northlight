@@ -11,6 +11,8 @@ The stock x64 Direct3D 11 client uses a separate add-on in `src/d3d11`. It owns 
 
 On compatible x64 clients the add-on can start the world composite at the first verified early M2 SpellFog draw. The resolver identifies the pre- and post-liquid calls from the native code and matches the current unwind return address. Water retains its native submission order. SpellFog consumes the published world fog medium after the composite. Menu contact effects use a separate full-viewport model projection and a verified backdrop texture on the same render targets. The menu inputs expire at the frame boundary.
 
+The world fog pass owns its history at the primary swap chain. Resizing the targets or missing a world frame drops that history. The primary world camera and its opaque distance validate the next fog resolve. The optional authored fog atlas publishes through the same screen target before local lamp scattering, with its own lifetime and input validation.
+
 ## Tideglass
 
 The producer captures Tideglass inputs at the World snapshot and shares them

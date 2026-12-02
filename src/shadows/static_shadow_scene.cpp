@@ -93,7 +93,7 @@ float distance2(Vec3 a,Vec3 b){return NorthlightGI::dot(a-b,a-b);}
 class SelectionVolume {
     const Request& request;
     struct Axes {Vec3 direction,right,up;bool prepared=false,valid=false;};
-    Axes axes[2];
+    Axes axes[Request::MaxDirections];
 public:
     explicit SelectionVolume(const Request& r):request(r){}
     bool contains(Vec3 low,Vec3 high,float margin=96.f){
@@ -101,7 +101,7 @@ public:
         // Retain near fallback geometry and nearby unlit street surfaces.
         if(std::fabs(delta.x)<=288+margin+extent.x&&std::fabs(delta.y)<=288+margin+extent.y&&std::fabs(delta.z)<=320+margin+extent.z)return true;
         delta.z+=request.groundOffset;
-        for(unsigned i=0;i<2;++i)if(request.active[i]){
+        for(unsigned i=0;i<Request::MaxDirections;++i)if(request.active[i]){
             auto& a=axes[i];
             if(!a.prepared){
                 a.prepared=true;a.direction=NorthlightGI::normalized(request.directions[i]);
@@ -307,6 +307,7 @@ struct Streamer::State {
     }
     void publish(const Request& r,const std::vector<Placement>& selectedPlacements,uint64_t gen,Stamp start,bool complete){
         auto next=std::make_shared<Snapshot>();next->mapGeneration=gen;next->revision=++revision;next->map=r.map;
+        if(r.recordCoverage)for(unsigned i=0;i<Request::MaxDirections;++i)if(r.active[i])next->coverage[i]=NorthlightGI::normalized(r.directions[i]);
         for(const auto& p:selectedPlacements){auto found=models.find(p.modelKey);if(found==models.end())continue;next->placements.push_back(p);next->models.emplace(p.modelKey,found->second.model);}
         for(size_t i=0;i<next->placements.size();++i)next->placementGroups[next->placements[i].modelKey].push_back(i);next->preparedIdentity=next.get();next->retirementBytes=next->placements.capacity()*sizeof(Placement);for(const auto& kv:next->models)next->retirementBytes+=kv.second->bytes;
         stats.metadataBytes=metadataSize()+indexSize();stats.metadataPeak=std::max(stats.metadataPeak,stats.metadataBytes);stats.cpuBytes=residentBytes;stats.cpuPeak=std::max(stats.cpuPeak,stats.cpuBytes);stats.tiles=uint32_t(tiles.size());stats.cells=uint32_t(cells.size());stats.placements=uint32_t(next->placements.size());stats.models=uint32_t(next->models.size());stats.complete=complete;stats.latencyMs=ms(start);++stats.publications;next->stats=stats;
@@ -318,7 +319,8 @@ struct Streamer::State {
         bool sameGeometry=previous&&previous->mapGeneration==next->mapGeneration&&previous->models==next->models&&previous->placements.size()==next->placements.size();
         if(sameGeometry)for(size_t i=0;i<next->placements.size();++i){const auto& a=previous->placements[i];const auto& b=next->placements[i];if(a.uid!=b.uid||a.category!=b.category||a.modelKey!=b.modelKey||std::memcmp(a.matrix,b.matrix,sizeof(a.matrix))||std::memcmp(&a.translation,&b.translation,sizeof(Vec3))||std::memcmp(&a.low,&b.low,sizeof(Vec3))||std::memcmp(&a.high,&b.high,sizeof(Vec3))){sameGeometry=false;break;}}
         next->geometryRevision=sameGeometry?previous->geometryRevision:next->revision;
-        bool same=sameGeometry&&previous->stats.complete==next->stats.complete&&previous->stats.pendingModels==next->stats.pendingModels&&previous->stats.pendingTiles==next->stats.pendingTiles&&previous->stats.failures==next->stats.failures&&previous->stats.deferred==next->stats.deferred&&previous->stats.metadataReads==next->stats.metadataReads;
+        bool same=sameGeometry&&previous->stats.complete==next->stats.complete&&previous->stats.pendingModels==next->stats.pendingModels&&previous->stats.pendingTiles==next->stats.pendingTiles&&previous->stats.failures==next->stats.failures&&previous->stats.deferred==next->stats.deferred&&previous->stats.metadataReads==next->stats.metadataReads&&
+            !std::memcmp(previous->coverage,next->coverage,sizeof next->coverage);
         {std::lock_guard<std::mutex> lock(mutex);if(stop||generation!=gen)return;
          if(same){--stats.publications;return;}
          // previous pins the old snapshot until this lock has been released.
@@ -414,11 +416,11 @@ Streamer::~Streamer()=default;
 void Streamer::request(const Request& r){
     if(r.map.empty()||r.map.find("..")!=std::string::npos||r.map.find_first_of("/\\")!=std::string::npos||!finite(r.center)||std::fabs(r.center.x)>100000||std::fabs(r.center.y)>100000||std::fabs(r.center.z)>100000)return;
     if(!std::isfinite(r.groundOffset)||r.groundOffset<0||r.groundOffset>200000||!std::isfinite(r.farRadius)||r.farRadius<NorthlightShadowCascades::FarRadius||r.farRadius>768)return;
-    for(unsigned i=0;i<2;++i)if(r.active[i]&&!finite(r.directions[i]))return;
+    for(unsigned i=0;i<Request::MaxDirections;++i)if(r.active[i]&&!finite(r.directions[i]))return;
     auto& s=*state_;std::shared_ptr<const Snapshot> retired;
     {std::lock_guard<std::mutex> lock(s.mutex);bool mapChanged=!s.hasRequest||s.requested.map!=r.map;bool changed=mapChanged||distance2(s.requested.center,r.center)>=32*32||s.requested.allowLoads!=r.allowLoads;
-    changed=changed||std::fabs(s.requested.groundOffset-r.groundOffset)>=32||s.requested.farRadius!=r.farRadius;
-    for(unsigned i=0;i<2;++i)if(r.active[i]!=s.requested.active[i]||(r.active[i]&&NorthlightGI::dot(NorthlightGI::normalized(r.directions[i]),NorthlightGI::normalized(s.requested.directions[i]))<.999847695f))changed=true;
+    changed=changed||std::fabs(s.requested.groundOffset-r.groundOffset)>=32||s.requested.farRadius!=r.farRadius||s.requested.recordCoverage!=r.recordCoverage;
+    for(unsigned i=0;i<Request::MaxDirections;++i)if(r.active[i]!=s.requested.active[i]||(r.active[i]&&NorthlightGI::dot(NorthlightGI::normalized(r.directions[i]),NorthlightGI::normalized(s.requested.directions[i]))<.999847695f))changed=true;
     if(!changed&&s.published&&(s.published->stats.pendingModels||s.published->stats.pendingTiles)&&s.doneSerial==s.requestSerial){
         changed=r.diagnosticTick?uint32_t(r.diagnosticTick-s.requested.diagnosticTick)>=500:Clock::now()>=s.retryAfter;
     }

@@ -37,6 +37,7 @@ def material_shader(source, count, blend, canopy=False):
     routes = [0] * 5
     active = 0
     mask_uv = False
+    mask_coord = ''
     for slot in range(count + (blend in (1, 2))):
         lookup = rf'tex{slot}\.Sample\(smp{slot}, \((\w+)\.([xyzw]{{4}})\)\.xy\)'
         matches = list(re.finditer(lookup, source))
@@ -51,10 +52,11 @@ def material_shader(source, count, blend, canopy=False):
         if slot == count:
             # The blend-map coordinates are used only by the domain shader.
             mask_uv = True
+            mask_coord = f'tex{slot}.Sample(smp{slot},{register}.{channels[:2]}).rgb'
             continue
         if f'Texture2D tex{slot} : register(t{slot});' not in source:
             continue
-        call = f'nlDiffuse(tex{slot}, smp{slot}, nlHeight{slot}, {register}.{channels[:2]}, IN.pos, {slot})'
+        call = f'nlDiffuse(tex{slot}, smp{slot}, nlHeight{slot}, {register}.{channels[:2]}, IN.pos, {slot}, nlNormal{slot})'
         source = source[:match.start()] + call + source[match.end():]
         active |= 1 << slot
     if not active:
@@ -62,12 +64,34 @@ def material_shader(source, count, blend, canopy=False):
     # Missing mask data keeps this permutation on its ordinary material pass.
     if blend in (1, 2) and not mask_uv:
         blend = 4
-    source = source.replace('PSOut main(PSIn IN)', '#include "d3d11_material_variant.hlsl"\nPSOut main(PSIn IN)')
-    if canopy:
-        if source.count('  return OUT;') != 1:
-            return None
-        source = source.replace('  return OUT;', '  OUT.oC0 = nlCanopy(OUT.oC0, IN.pos);\n  return OUT;')
+    if source.count('  return OUT;') != 1 or source.count('PSOut main(PSIn IN) {') != 1:
+        return None
+    source = add_receiver_output(source)
+    source = source.replace('PSOut main(PSIn IN) {', '#include "d3d11_material_variant.hlsl"\nPSOut main(PSIn IN) {\n'
+                            '  float4 nlNormal0=0,nlNormal1=0,nlNormal2=0,nlNormal3=0;')
+    weight = 'float4(1,0,0,0)' if count == 1 else '0'
+    if blend in (1, 2):
+        weight = f'nlReceiverWeights({mask_coord}, {count}, {blend})'
+    elif blend == 3:
+        weight = 'float4(saturate(IN.gx_i1.w),1-saturate(IN.gx_i1.w),0,0)'
+    canopy_apply = '  OUT.oC0 = nlCanopy(OUT.oC0, IN.pos);\n' if canopy else ''
+    final = f'  OUT.nlReceiver = nlMaterialReceiver(IN.pos,{weight},nlNormal0,nlNormal1,nlNormal2,nlNormal3);\n'
+    source = source.replace('  return OUT;', canopy_apply + final + '  return OUT;')
     return bytes([count, blend, active, *routes]), source
+
+
+def native_receiver_shader(source):
+    if source.count('  return OUT;') != 1 or source.count('struct PSIn {') != 1:
+        return None
+    close = source.index('};', source.index('struct PSIn {'))
+    source = source[:close] + '  float4 nlNormal : NLRECEIVERNORMAL0;\n' + source[close:]
+    source = add_receiver_output(source)
+    return source.replace('  return OUT;', '  OUT.nlReceiver = float4(IN.nlNormal.xyz, 1-IN.pos.z);\n  return OUT;')
+
+
+def add_receiver_output(source):
+    close = source.index('};', source.index('struct PSOut {'))
+    return source[:close] + '  float4 nlReceiver : SV_Target1;\n' + source[close:]
 
 
 def main():
@@ -81,8 +105,12 @@ def main():
     allowed = {int(h,16): int(k) for h,k in re.findall(r'UINT64_C\(0x([0-9a-f]+)\),(\d+)',header)}
     assets = Assets(client=args.client, archives='stock')
     programs = {}
+    vertices = {}
     try:
         for path in sorted(assets.providers):
+            if re.fullmatch(r'shaders\\vertex\\vs_3_0\\(?:terrain|mapobj\w*|diffuse_\w+)\.bls', path):
+                for _,_,code in variants(assets.read(path)):
+                    vertices[fnv1a64(code)] = (code,path.endswith('\\terrain.bls'))
             if not re.fullmatch(r'shaders\\pixel\\ps_[23]_0\\[^\\]+\.bls', path):
                 continue
             name = path.rsplit('\\', 1)[-1][:-4]
@@ -120,6 +148,12 @@ def main():
                                check=True,stdout=subprocess.DEVNULL)
             fxc(hlsl,[])
             native = instruction_hash(dxbc.read_bytes())
+            receiver = b''
+            receiver_source = native_receiver_shader(text)
+            if receiver_source:
+                hlsl.write_text(receiver_source)
+                fxc(hlsl,[])
+                receiver = dxbc.read_bytes()
             hlsl.write_text(modified)
             fxc(hlsl,['/I',source.parent,'/I',tmp])
             material = dxbc.read_bytes()
@@ -138,28 +172,50 @@ def main():
                     hlsl.write_text(neutral_variant[1])
                     fxc(hlsl,['/I',source.parent,'/I',tmp])
                     neutral_material = dxbc.read_bytes()
-            return native,kind,layout,material,neutral_material,neutral_stock
+            return native,kind,layout,material,neutral_material,neutral_stock,receiver
+
+        def compile_vertex(item):
+            key,(code,terrain) = item
+            base = Path(tmp)/f'vertex-{key:016x}'
+            binary,hlsl,dxbc = (base.with_suffix(ext) for ext in ('.bin','.hlsl','.cso'))
+            binary.write_bytes(code)
+            patched = subprocess.run([args.translator,binary,hlsl,'--normal-terrain' if terrain else '--normal-model'],capture_output=True)
+            if patched.returncode == 3:
+                return None
+            patched.check_returncode()
+            def compile_hlsl():
+                subprocess.run([args.fxc,'/nologo','/O1','/T','vs_5_0','/E','main','/Fo',dxbc,hlsl],
+                               check=True,stdout=subprocess.DEVNULL)
+                return dxbc.read_bytes()
+            receiver = compile_hlsl()
+            subprocess.run([args.translator,binary,hlsl],check=True)
+            return instruction_hash(compile_hlsl()),receiver
         records = {}
         with ThreadPoolExecutor(max_workers=4) as pool:
             for result in pool.map(compile_one,programs.items()):
                 if result:
-                    key,kind,layout,data,neutral,stock = result
-                    original = records.setdefault(key,(kind,layout,data,neutral,stock))
+                    key,kind,layout,data,neutral,stock,receiver = result
+                    original = records.setdefault(key,(kind,layout,data,neutral,stock,receiver))
                     if not original[3] and neutral:
-                        records[key]=(kind,layout,data,neutral,stock)
+                        records[key]=(kind,layout,data,neutral,stock,receiver)
+            receiver_vertices = dict(result for result in pool.map(compile_vertex,vertices.items()) if result)
         if not records:
             raise ValueError('No supported native materials in the supplied client archives')
         out = Path(tmp)/'materials.bin'
         with out.open('wb') as stream:
-            stream.write(b'NLMAT14\0'+struct.pack('<I',len(records)))
-            for key,(kind,layout,data,neutral,stock) in sorted(records.items()):
+            stream.write(b'NLMAT16\0'+struct.pack('<I',len(records)))
+            for key,(kind,layout,data,neutral,stock,receiver) in sorted(records.items()):
                 stream.write(struct.pack('<QII',key,kind,len(data))+layout)
                 stream.write(data)
                 stream.write(struct.pack('<II',len(neutral),len(stock))+neutral+stock)
+                stream.write(struct.pack('<I',len(receiver))+receiver)
+            stream.write(struct.pack('<I',len(receiver_vertices)))
+            for key,bytecode in sorted(receiver_vertices.items()):
+                stream.write(struct.pack('<QI',key,len(bytecode))+bytecode)
         out.replace(args.output)
     neutral_count = sum(bool(record[3]) for record in records.values())
     print(f'{len(records)} unique native D3D11 material shaders from {len(programs)} recognized game programs, '
-          f'{neutral_count} terrain-shadow derivatives')
+          f'{neutral_count} terrain-shadow and {len(receiver_vertices)} receiver-normal vertex derivatives')
 
 
 if __name__ == '__main__':

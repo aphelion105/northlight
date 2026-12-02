@@ -3,16 +3,24 @@ from pathlib import Path
 import struct
 
 
+def captured_pixels(path: Path):
+    import numpy as np
+
+    data = path.read_bytes()
+    width, height, fmt = struct.unpack_from('<3I', data)
+    if fmt not in (10, 28, 29, 87, 91) or not (width and height):
+        raise ValueError(f'Unsupported captured frame {path.name}')
+    image = np.frombuffer(data, dtype='<f2' if fmt == 10 else np.uint8, offset=12).reshape(height, width, 4)
+    return image, fmt
+
+
 def inspect(path: Path):
     import numpy as np
     from PIL import Image
 
-    data = path.read_bytes()
-    width, height, fmt = struct.unpack_from('<3I', data)
+    image, fmt = captured_pixels(path)
+    height, width = image.shape[:2]
     fp16 = fmt == 10
-    if fmt not in (10, 28, 29, 87, 91) or not (width and height):
-        raise ValueError(f'Unsupported captured frame {path.name}')
-    image = np.frombuffer(data, dtype='<f2' if fp16 else np.uint8, offset=12).reshape(height, width, 4)
     rgb = image[:, :, :3].astype(np.float32)
     if fmt in (87, 91):
         rgb = rgb[:, :, ::-1]
@@ -38,23 +46,69 @@ def inspect(path: Path):
             'terrain_nonblack': round(float(np.mean(luma > 5)), 4)}
 
 
+def quest_marker_present(directory: Path):
+    import numpy as np
+
+    image, fmt = captured_pixels(directory / 'present.frame')
+    height, width = image.shape[:2]
+    # The incomplete quest belongs to the right-hand NPC in the fixed Dalaran camera.
+    x, y = round(.517 * width), round(.335 * height)
+    radius = max(1, round(.006 * height))
+    patch = image[y-radius:y+radius+1, x-radius:x+radius+1, :3].astype(np.float32)
+    if fmt != 10:
+        patch /= 255
+        patch = np.where(patch <= .04045, patch / 12.92, ((patch + .055) / 1.055) ** 2.4)
+    medians = np.median(patch, axis=(0, 1))
+    brightest, darkest = float(max(medians)), float(min(medians))
+    measured = [round(float(value), 4) for value in medians]
+    if darkest < .06 or brightest-darkest > max(.02, .12*brightest):
+        raise ValueError(f'The gray quest marker did not survive presentation (linear RGB {measured})')
+    return {'linear_rgb': measured}
+
+
 def verify(directory: Path, enabled: bool):
     names = ('opaque', 'world', 'pre-ui', 'present') if enabled else ('present',)
     report = {}
     if enabled and (directory / 'water-reflection.frame').exists():
         names = (*names, 'water-reflection')
+    if enabled and (directory / 'puddles.frame').exists():
+        names = (*names, 'puddles')
     if enabled and (directory / 'menu-contact.frame').exists():
         names = (*names, 'menu-opaque', 'menu-contact')
+    if enabled and (directory / 'menu-gi-after.frame').exists():
+        names = (*names, 'menu-gi-before', 'menu-gi-after')
+    if enabled and (directory / 'menu-lighting-after.frame').exists():
+        names = (*names, 'menu-lighting-before', 'menu-lighting-after')
+    if enabled and (directory / 'menu-point-after.frame').exists():
+        names = (*names, 'menu-point-before', 'menu-point-after')
+    if enabled and (directory / 'menu-precipitation.frame').exists():
+        names = (*names, 'menu-precipitation-before', 'menu-precipitation')
+    if enabled and (directory / 'rain-streaks.frame').exists():
+        names = (*names, 'rain-streaks-before', 'rain-streaks')
+    if enabled and (directory / 'world-snow.frame').exists():
+        names = (*names, 'world-snow-before', 'world-snow')
     for name in names:
         path = directory / (name + '.frame')
         report[name] = inspect(path)
-    if 'menu-contact' in report:
+    for before_name,after_name in (('opaque','puddles'),('menu-opaque','menu-contact'),('menu-gi-before','menu-gi-after'),
+                                   ('menu-lighting-before','menu-lighting-after'),('menu-point-before','menu-point-after'),
+                                   ('menu-precipitation-before','menu-precipitation'),('rain-streaks-before','rain-streaks'),
+                                   ('world-snow-before','world-snow')):
+        if after_name not in report:
+            continue
         import numpy as np
         from PIL import Image
 
-        with Image.open(directory / 'menu-opaque.png') as before, Image.open(directory / 'menu-contact.png') as after:
+        with Image.open(directory / (before_name + '.png')) as before, Image.open(directory / (after_name + '.png')) as after:
             delta = np.abs(np.asarray(before, dtype=np.int16) - np.asarray(after, dtype=np.int16))
-        report['menu-contact']['changed_pixels'] = int(np.any(delta > 2, axis=2).sum())
+        report[after_name]['changed_pixels'] = int(np.any(delta > 2, axis=2).sum())
+        before, before_fmt = captured_pixels(directory / (before_name + '.frame'))
+        after, after_fmt = captured_pixels(directory / (after_name + '.frame'))
+        if before.shape != after.shape or before_fmt != after_fmt:
+            raise ValueError(f'The {after_name} capture changed the target layout')
+        delta = np.abs(before[..., :3].astype(np.float32) - after[..., :3].astype(np.float32))
+        report[after_name]['changed_raw_pixels'] = int(np.any(delta > (.002 if after_fmt == 10 else 1), axis=2).sum())
+        report[after_name]['changed_alpha_pixels'] = int(np.count_nonzero(before[..., 3] != after[..., 3]))
     for name in ('pre-ui', 'present') if enabled else ('present',):
         r = report[name]
         if r['terrain_nonblack'] < .25 or r['terrain_luma_p90'] - r['terrain_luma_p10'] < 5:

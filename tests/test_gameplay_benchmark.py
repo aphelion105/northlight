@@ -4,6 +4,7 @@
 from argparse import Namespace
 import ctypes
 from io import StringIO
+import json
 import math
 from pathlib import Path
 import struct
@@ -21,8 +22,10 @@ import northrend_fixture_server as fixture
 def events(scene):
     world, count = bench.SCENES[scene]
     players = fixture.scene_roster(world, count)
-    spawn = fixture.spawn_record(players, b''.join(fixture.crowd_packets(players)))
-    lines = [spawn, f'BENCH_ARM actors={count}', 'BENCH phase=start tick_ns=1000000000']
+    quests = fixture.QUEST_STATUS if world == fixture.QUEST else {}
+    spawn = fixture.spawn_record(players, b''.join(fixture.crowd_packets(players, quests)))
+    lines = [spawn, *(f'QUEST_GIVER_STATUS guid={guid} status={status}' for guid, status in quests.items()),
+             f'BENCH_ARM actors={count}', 'BENCH phase=start tick_ns=1000000000']
     if scene in bench.ROTATING_SCENES:
         lines.append('BENCH phase=right tick_ns=6000000000')
     lines += ['BENCH phase=done tick_ns=11000000000',
