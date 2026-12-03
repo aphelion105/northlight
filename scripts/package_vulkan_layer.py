@@ -12,7 +12,7 @@ With these in the client folder, starting WowClient64.exe -vulkan in any way (th
 shortcut) runs Northlight. Nothing is written outside the client folder and no registry key is set.
 Removing version.dll (or setting NORTHLIGHT_DISABLE=1) turns it off.
 
-    python scripts/package_vulkan_layer.py                     build <out>/vklayer-package and its zip
+    python scripts/package_vulkan_layer.py                     build <out>/vklayer-package and its zip inside it
     python scripts/package_vulkan_layer.py --install DIR       also install into the client folder DIR
     python scripts/package_vulkan_layer.py --uninstall DIR     remove it from the client folder DIR
 
@@ -181,7 +181,7 @@ LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for nam
 PACKAGE_FILES = (*LEGACY_PACKAGE_FILES, Path('northlight') / MINIZ_NOTICE)
 
 
-def check_package_output(folder):
+def check_package_output(folder, archive_name=None):
     if not folder.exists():
         return
     if folder.resolve() != folder or not folder.is_dir():
@@ -189,9 +189,15 @@ def check_package_output(folder):
     entries = {p.name for p in folder.iterdir()}
     if not entries:
         return
+    allowed_entries = {'version.dll', 'northlight'}
+    if archive_name and archive_name in entries:
+        archive_path = folder / archive_name
+        if archive_path.resolve() != archive_path or not archive_path.is_file():
+            raise SystemExit(f'{folder} is not a Northlight package folder.')
+        allowed_entries.add(archive_name)
     layer = folder / 'northlight'
     actual = {Path('version.dll'), *(Path('northlight') / p.name for p in layer.iterdir())} if layer.is_dir() else set()
-    if (entries != {'version.dll', 'northlight'} or layer.resolve() != layer
+    if (entries != allowed_entries or layer.resolve() != layer
             or actual not in (set(PACKAGE_FILES), set(LEGACY_PACKAGE_FILES))
             or any((folder / p).resolve() != folder / p or not (folder / p).is_file() for p in actual)
             or not is_stub(folder / 'version.dll')):
@@ -202,10 +208,8 @@ def build(out):
     """Build both outputs privately, then publish the package directory and its ZIP together."""
     out = out.parent.resolve() / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
-    check_package_output(out)
-    archive = out.with_suffix('.zip')
-    if archive == out:
-        raise SystemExit(f'The package folder and ZIP would use the same path: {out}')
+    archive = out / f'{out.name}.zip'
+    check_package_output(out, archive.name)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp)
         compiled = stage / 'compiled'
@@ -219,17 +223,17 @@ def build(out):
             shutil.copy2(compiled / name, layer / name)
         (layer / 'ao.ini').write_bytes(DEFAULT_INI.encode('ascii'))
         shutil.copy2(northlight_paths.REPO / 'licenses' / 'miniz.txt', layer / MINIZ_NOTICE)
-        staged_zip = stage / 'package.zip'
+        staged_zip = stage / archive.name
         with zipfile.ZipFile(staged_zip, 'w', zipfile.ZIP_DEFLATED) as z:
             for path in PACKAGE_FILES:
                 z.write(package / path, path.as_posix())
 
         # Reserve the archive name across publishers. Keep the original folder here until both renames succeed.
-        publish = archive.with_name(archive.name + '.publishing')
+        publish = out.with_name(out.name + '.publishing')
         publish.mkdir()
         previous = publish / 'previous'
         try:
-            check_package_output(out)
+            check_package_output(out, archive.name)
             if archive.exists():
                 try:
                     with zipfile.ZipFile(archive) as existing:
@@ -248,6 +252,7 @@ def build(out):
                 staged_zip.replace(archive)
                 rollback.pop_all()
             if previous.exists():
+                (previous / archive.name).unlink(missing_ok=True)
                 for path in PACKAGE_FILES:
                     (previous / path).unlink(missing_ok=True)
                 if (previous / 'northlight').exists():
