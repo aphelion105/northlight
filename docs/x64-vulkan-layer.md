@@ -233,31 +233,6 @@ The [Vulkan parity tracker](x64-vulkan-parity.md) records remaining effects
 and gameplay coverage. Players edit `northlight\ao.ini` for layer-specific
 controls and can share `northlight-quality.ini` with Native Vulkan.
 
-## Build
-
-```powershell
-python scripts/build_vulkan_layer.py
-```
-
-- It writes `out/vklayer/VkLayer_northlight.dll` and its loader manifest
-  `VkLayer_northlight.json`. `out/` is the path `northlight_paths.out()` returns.
-- Compiler: Zig 0.15.2 (`zig c++ -target x86_64-windows-gnu -std=c++17 -O2`).
-  The layer is built from `src/vklayer/vk_layer_northlight.cpp` and the shared
-  cache geometry reader in `src/gi/world_gi.cpp`.
-  `AGENTS.md` describes running Zig outside the restricted sandbox.
-- Vulkan headers: `--vulkan-headers`, then `VULKAN_SDK`, then
-  `tools/Vulkan-Headers-*/include`. v1.4.369 from KhronosGroup/Vulkan-Headers is
-  in use.
-- glslang: `--glslang`, then `VULKAN_SDK`, then `tools/glslang-*/bin`. The
-  release build of glslang 16.6.0 is in use.
-- Shaders: every `src/vklayer/*.vert` and `*.frag` is compiled with
-  `--target-env vulkan1.2` to `out/vklayer/generated/<stem>_<stage>.h`. That
-  header holds a `uint32_t` array named `<stem>_<stage>_spv`. `#include`
-  works, as `contact_ao_common.glsl` shows.
-- The running client locks the DLL. Close the test client first; the user has
-  said it may be stopped by PID without asking. `--out <dir>` builds elsewhere;
-  the tests use it, so they run while the client is open.
-
 ## Tests
 
 ```powershell
@@ -431,7 +406,7 @@ layer currently recognizes the later worker-secondary world pass.
 The launcher sets `NORTHLIGHT_DISABLE=1`, so an installed `version.dll` stub
 stays out and only the build in `out/vklayer` loads.
 
-## Player package
+## Build
 
 ```powershell
 python scripts/package_vulkan_layer.py
@@ -450,8 +425,8 @@ package holds:
 | `version.dll` | Loader stub, `src/vklayer/version_stub.cpp` |
 | `northlight/VkLayer_northlight.dll`, `.json` | The layer and its loader manifest |
 | `northlight/ao.ini` | Layer settings with comments; the layer re-reads them while the game runs |
-| `northlight-quality.ini` | Optional shared quality profile beside the game executable, read at startup |
 | `northlight/miniz-license.txt` | License for the bundled liquid archive decompressor |
+| `vklayer-package.zip` | A player-friendly collection of the DLLs and config ready to extract into their game directory
 
 The client imports `VERSION.dll` statically, and `version.dll` is not a
 KnownDLL, so the copy in the client folder loads before the client's code
