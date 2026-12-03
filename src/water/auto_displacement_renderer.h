@@ -779,7 +779,6 @@ public:
     }
     // Rigid affine bounds and cached skin envelopes. Unknown/budget-limited
     // draws retain per-pixel checks. UP skin draws have no reusable source owner.
-#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
     // Classification for model normal-only draws before the range query.
     // Rigid bounds never publish a mesh. These skinned exits precede publication.
     bool rangeCannotPublish(IDirect3DVertexShader9* original,const Args& args,const DeviceMirror* mirror)const{
@@ -789,7 +788,6 @@ public:
         return !shader.skinned||args.vertices||!shader.view.skinned||
             (!poseEnvelopes.canReady()&&(shader.rangeKind!=NorthlightModelNormalRange::Single||!mirror||!args.draw.indexed));
     }
-#endif
     bool nearestMaterialDepth(IDirect3DVertexShader9* original,const Args& args,float& nearest,bool geometrySource=false,const NorthlightCaptureMetadata::PositionBounds* captured=nullptr,float* farthest=nullptr,CaptureSource* captureSource=nullptr,bool coarseOnly=false,
                               const std::shared_ptr<const Mesh>* sourceHint=nullptr,const DeviceMirror* mirror=nullptr,DisplacementLod* lod=nullptr,
                               double singleBoneLimit=NorthlightModelNormalRange::FarDepth){

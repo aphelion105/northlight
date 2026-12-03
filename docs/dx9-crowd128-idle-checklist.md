@@ -6,8 +6,8 @@ Use this list to decide which D3D9 changes to enable by default on x64 and x86. 
 
 The x64 material-retention path is available through `--m2-material-runs`. Its independent GPU oracle passed on x64 and x86 for both stock shader pairs. The live x64 comparison recorded genuine reuse and sampler transitions. The x86 diagnostic measured actual CPU cycles and checked which refusals can move before geometry publication. Use the private Windows desktop for future game runs and give each A/B block a control on that same desktop. The release timing gates below remain open until the host is quiet. [Game results and validation](dx9-crowd128-material-ownership-20261202.md)
 
-- [ ] Repeat uncapped material retention, off/on/on/off, on a quiet private desktop using the same staged x64 release DLL. Record p50/p95, both material variants, changed sampler tuples, ordinary draws and restore failures.
-- [ ] If advancing an x86 early-return candidate, restrict the return to normal-only, stable-size, independently empty handoffs. Compare release off/on with identical positive draws, mesh and constant-bank handoffs, image/depth output, Present timing and cost on successful calls. The current x86 benchmark used a read-only probe.
+- [ ] Repeat x64 material retention with `--m2-material-runs` as A and `--m2-sampler-deltas` as B. Use the same release DLL and alternate A B B A with B A A B on RTX 4090. Record p50/p95, both material variants, changed sampler tuples, ordinary draws and restore failures.
+- [ ] Repeat the x86 comparison with `--m2-early-normal-refusal` as B. Verify identical positive draws, mesh and constant-bank handoffs, image/depth output, Present timing and cost on successful calls. Repeat the resident-source and equal-depth fixtures once their Vulkan instance initializes. [RTX 4090 measurements](investigations/dx9-material-rtx4090-20261203.md)
 
 ## Before the first measurement
 

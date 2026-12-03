@@ -919,10 +919,11 @@ public:
         ++m->mutations;
         return true;
     }
-    bool claimMaterialRun(const MaterialRunState::Bindings& bindings,unsigned& length,bool& reused){
+    bool claimMaterialRun(const MaterialRunState::Bindings& bindings,unsigned& length,bool& reused,
+                          unsigned* samplerWrites=nullptr,unsigned* rollbackMask=nullptr){
         reused=false;length=1;
         if(!m->materialRun.backend)return true;
-        reused=m->materialRun.claim(*m,bindings,length);
+        reused=m->materialRun.claim(*m,bindings,length,samplerWrites,rollbackMask);
         if(reused)return true;
         return m->materialRun.drain(*m,MaterialRunState::DifferentMaterial);
     }

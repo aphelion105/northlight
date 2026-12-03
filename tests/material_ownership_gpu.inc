@@ -27,7 +27,7 @@
             ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(finalPS.data()),fusedPS.out()));
             float previous[36]={};previous[0]=.25f;
             double usPerGroup=0;
-            auto render=[&](unsigned mode,unsigned groups=1){
+            auto render=[&](unsigned mode,unsigned groups=1,bool varySampler=false){
                 auto color=target(W,H,D3DFMT_A8R8G8B8,4),mask=target(W,H,D3DFMT_A8R8G8B8,4);
                 auto normal=target(W,H,D3DFMT_A16B16G16R16F,8),material=target(W,H,D3DFMT_A16B16G16R16F,8);
                 state(color);
@@ -48,12 +48,17 @@
                     ok(d->SetTexture(14,on?checker:nullptr));
                     if(on){
                         bool reused=false;run=1;
-                        if(retained)assert(extension.claimMaterialRun(saved,run,reused));
-                        if(reused)return false;
+                        unsigned writes=saved.mask,rollback=saved.mask;
+                        if(retained)assert(extension.claimMaterialRun(saved,run,reused,
+                            varySampler?&writes:nullptr,varySampler?&rollback:nullptr));
+                        if(reused&&!varySampler)writes=0;
+                        if(writes&1)ok(d->SetSamplerState(14,D3DSAMP_ADDRESSU,saved.newSampler[0]));
+                        if(!reused)ok(d->SetPixelShaderConstantF(control,settings[0],9));
+                        return !reused;
                     }else if(retained&&extension.parkMaterialRun(saved,run))return false;
-                    ok(d->SetPixelShaderConstantF(control,on?settings[0]:previous,9));
-                    ok(d->SetSamplerState(14,D3DSAMP_ADDRESSU,on?saved.newSampler[0]:saved.oldSampler[0]));
-                    return on;
+                    ok(d->SetPixelShaderConstantF(control,previous,9));
+                    ok(d->SetSamplerState(14,D3DSAMP_ADDRESSU,saved.oldSampler[0]));
+                    return false;
                 };
                 auto actor=[&](unsigned i){pose(3+.5f*i,-.65f+.4f*i);};
                 auto section=[&](unsigned i){
@@ -67,6 +72,10 @@
                 const auto start=std::chrono::steady_clock::now();
                 for(unsigned g=0;g<groups;++g)for(unsigned i=0;i<4;++i){
                     actor(mode==2?0:i);
+                    if(varySampler){
+                        saved.newSampler[0]=i&1?D3DTADDRESS_WRAP:D3DTADDRESS_CLAMP;
+                        saved.mask=i&1?0:1;
+                    }
                     transactions+=bindings(true,mode!=0);
                     section(i);
                     bindings(false,mode!=0);
@@ -100,6 +109,13 @@
             };
             const auto scalar=render(0),held=render(1),collapsed=render(2),observed=render(3);
             assert(scalar==held&&scalar==observed&&scalar[1]!=collapsed[1]);
+            const auto changedScalar=render(0,1,true);
+            const auto previousTransitions=mirror.materialRun.samplerTransitions;
+            const auto previousWrites=mirror.materialRun.transitionWrites;
+            assert(changedScalar==render(1,1,true)&&changedScalar==render(3,1,true));
+            assert(mirror.materialRun.samplerTransitions-previousTransitions==5);
+            assert(mirror.materialRun.transitionWrites-previousWrites==5);
+            std::printf("MATERIAL_SAMPLER_DELTA_GPU_PASS vs=%s transitions=5 samplerWrites=5 targets=4 depthProbes=4 stateRestored=1\n",name);
             for(const auto& img:scalar)assert(std::any_of(img.begin(),img.end(),[](auto byte){return byte!=0;}));
             std::printf("MATERIAL_OWNERSHIP_GPU_PASS vs=%s draws=4 ranges=2 trianglesPerDraw=%u pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1\n",name,half);
             if(std::getenv("STUDY_MATERIAL_MICRO")){

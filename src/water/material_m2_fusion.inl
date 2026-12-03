@@ -15,7 +15,7 @@
     FusedM2Draw fusedM2;
     std::unordered_map<IDirect3DPixelShader9*,NativeCapture> fusedM2Pixels[2][3];
     bool allowFusedM2=false,fusedM2Warmup=false,checkedFusedM2Caps=false,fusedM2Caps=false;
-    bool retainFusedM2Target=false,allowMaterialRuns=false;
+    bool retainFusedM2Target=false,allowMaterialRuns=false,allowSamplerDeltas=false;
     unsigned materialClaims19=0,materialClaims29=0;
     unsigned fusedM2Draws=0,fusedM2Fallbacks=0,fusedM2Candidates=0;
     unsigned fusedM2SkippedViewports=0;
@@ -384,20 +384,23 @@ private:
                 bindings->oldSampler[i]=samplers[i];bindings->newSampler[i]=value;
             }
         }
+        unsigned samplerWrites=changed,rollbackMask=changed;
         bool reused=false,materialReady=true;
         if(bindings){
             bindings->mask=changed;
-            materialReady=drawStateSource->claimMaterialRun(*bindings,runLength,reused);
+            materialReady=drawStateSource->claimMaterialRun(*bindings,runLength,reused,
+                allowSamplerDeltas?&samplerWrites:nullptr,allowSamplerDeltas?&rollbackMask:nullptr);
             if(reused){
                 materialClaims19+=m.originalHash==0xbc62083b7435826cull;
                 materialClaims29+=m.originalHash==0xd26558bb3994fc81ull;
             }
             ok=ok&&materialReady;
         }
-        if(!reused){
-            for(unsigned i=0;i<8;++i)if(changed&(1u<<i))
+        if(materialReady){
+            if(reused&&!allowSamplerDeltas)samplerWrites=0;
+            for(unsigned i=0;i<8;++i)if(samplerWrites&(1u<<i))
                 set(d->SetSamplerState(14,ReplayState::samplerKeys[i],m2Sampler(i,m.addressU,m.addressV)));
-            set(d->SetPixelShaderConstantF(base,m.bank,9));
+            if(!reused)set(d->SetPixelShaderConstantF(base,m.bank,9));
         }
         m.bank[3]=captureAlpha;
         const bool bound=ok;
@@ -408,8 +411,11 @@ private:
         set(d->SetPixelShader(pixel.p));
         set(d->SetTexture(14,texture.p));
         if(!(bindings&&ok&&bound&&SUCCEEDED(hr)&&drawStateSource->parkMaterialRun(*bindings,runLength))){
-            for(unsigned i=0;i<8;++i)if(changed&(1u<<i))set(d->SetSamplerState(14,ReplayState::samplerKeys[i],samplers[i]));
-            set(d->SetPixelShaderConstantF(base,constants,9));
+            const unsigned restoreMask=bound?changed:rollbackMask;
+            if(materialReady){
+                for(unsigned i=0;i<8;++i)if(restoreMask&(1u<<i))set(d->SetSamplerState(14,ReplayState::samplerKeys[i],samplers[i]));
+                set(d->SetPixelShaderConstantF(base,constants,9));
+            }
         }
         const bool retain=retainFusedM2Target&&drawStateSource&&!m.multisampled&&bound&&SUCCEEDED(hr)&&ok;
         set(retain?drawStateSource->releaseAuxiliaryTarget(slot,attachment,false):d->SetRenderTarget(slot,nullptr));

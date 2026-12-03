@@ -1418,6 +1418,25 @@ static void materialRunBoundaries(){
  }
  assert(m.materialRun.longest==12);
  assert(SUCCEEDED(game.DrawPrimitive(0,0,1)));restored();
+ auto changed=v;
+ changed.keys[1]=D3DSAMP_ADDRESSV;changed.oldSampler[1]=4;changed.newSampler[1]=5;
+ changed.mask=2;changed.newSampler[0]=1;
+ unsigned writes=0,rollback=0;
+ assert(SUCCEEDED(ext.SetSamplerState(14,changed.keys[1],4)));
+ park();
+ const auto before=b.sets;
+ assert(ext.claimMaterialRun(changed,length,reused,&writes,&rollback)&&reused&&length==2);
+ assert(writes==3&&rollback==3&&b.sets==before&&b.state.pf[40][0]==2);
+ assert(SUCCEEDED(ext.GetSamplerState(14,v.keys[0],&sampler))&&sampler==2);
+ assert(SUCCEEDED(ext.SetSamplerState(14,v.keys[0],1)));
+ assert(SUCCEEDED(ext.SetSamplerState(14,changed.keys[1],5)));
+ assert(ext.parkMaterialRun(changed,length));
+ assert(SUCCEEDED(game.GetSamplerState(14,changed.keys[1],&sampler))&&sampler==4);
+ assert(b.state.sampler[14][changed.keys[1]]==5);
+ assert(SUCCEEDED(game.DrawPrimitive(0,0,1)));
+ restored();
+ assert(b.state.sampler[14][changed.keys[1]]==4);
+ assert(m.materialRun.samplerTransitions==1&&m.materialRun.transitionWrites==2);
  park();auto other=v;other.material[1]+=1;assert(ext.claimMaterialRun(other,length,reused)&&!reused);restored();
  park();assert(SUCCEEDED(game.GetPixelShaderConstantF(39,observed,10)));assert(observed[4]==1);restored();
  park();assert(SUCCEEDED(game.SetSamplerState(13,v.keys[0],4)));logical();

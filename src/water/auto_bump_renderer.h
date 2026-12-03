@@ -38,6 +38,10 @@ class NorthlightAutoBump {
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
     MaterialRefusalProfile refusalProfile;
 #endif
+#if defined(_WIN32) && !defined(_WIN64)
+    bool earlyModelRefusal=false;
+    unsigned skippedModelRefusals=0;
+#endif
     NorthlightSharedPOM sharedPOM;
     NorthlightAutoNormalCache::Lease sharedMaps[2];
     NorthlightAutoParallax parallax;
@@ -810,7 +814,13 @@ public:
     void retainNativeM2Target(bool retain){
         retainFusedM2Target=retain;
         const auto* flag=std::getenv("NORTHLIGHT_M2_MATERIAL_RUNS");
-        allowMaterialRuns=sizeof(void*)==8&&retain&&flag&&std::strcmp(flag,"1")==0;
+        const bool deltas=flag&&std::strcmp(flag,"2")==0;
+        allowMaterialRuns=sizeof(void*)==8&&retain&&flag&&(deltas||std::strcmp(flag,"1")==0);
+        allowSamplerDeltas=allowMaterialRuns&&deltas;
+#if defined(_WIN32) && !defined(_WIN64)
+        const auto* early=std::getenv("NORTHLIGHT_M2_EARLY_NORMAL_REFUSAL");
+        earlyModelRefusal=early&&std::strcmp(early,"1")==0;
+#endif
     }
     bool nativeMaterialPending()const{return bool(fusedM2.normal);}
     template<class Draw,class Expand,class Fused> HRESULT submitNativeMaterial(Draw draw,const NorthlightEffectCoverage::NativePixel* coverage,Expand expandedMaterial,Fused fused){
@@ -885,13 +895,17 @@ public:
         if(allowMaterialRuns&&drawStateSource&&frames%31==7){
             const auto& r=drawStateSource->constantMirror()->materialRun;
             using R=MaterialRunState;
-            logf("MATERIAL_RUN frame=%llu cumulative=1 parked=%u reused=%u samplerReuses=%u unproven=%u failures=%u draw=%u raw=%u block=%u bankWrite=%u bankRead=%u samplerWrite=%u samplerRead=%u different=%u boundary=%u audit=%u invalidated=%u variant19=%u variant29=%u longest=%u movedBank=%u changedValues=%u changedOriginal=%u changedSampler=%u qpc=%lld",
+            logf("MATERIAL_RUN frame=%llu cumulative=1 parked=%u reused=%u samplerReuses=%u unproven=%u failures=%u draw=%u raw=%u block=%u bankWrite=%u bankRead=%u samplerWrite=%u samplerRead=%u different=%u boundary=%u audit=%u invalidated=%u variant19=%u variant29=%u longest=%u movedBank=%u changedValues=%u changedOriginal=%u changedSampler=%u samplerTransitions=%u transitionWrites=%u qpc=%lld",
                 (unsigned long long)frames,r.parked,r.reused,r.samplerReuses,r.unproven,r.failures,
                 r.drains[R::Draw],r.drains[R::Raw],r.drains[R::Block],r.drains[R::BankWrite],r.drains[R::BankRead],
                 r.drains[R::SamplerWrite],r.drains[R::SamplerRead],r.drains[R::DifferentMaterial],r.drains[R::Boundary],
                 r.drains[R::Audit],r.drains[R::Invalidated],materialClaims19,materialClaims29,r.longest,
-                r.movedBank,r.changedValues,r.changedOriginal,r.changedSampler,materialProfileQpc());
+                r.movedBank,r.changedValues,r.changedOriginal,r.changedSampler,r.samplerTransitions,r.transitionWrites,materialProfileQpc());
         }
+#if defined(_WIN32) && !defined(_WIN64)
+        if(earlyModelRefusal&&frames%31==7)
+            logf("MATERIAL_REFUSAL_EARLY frame=%u skipped=%u qpc=%lld",frames,skippedModelRefusals,materialProfileQpc());
+#endif
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
         refusalProfile.finish(frames);
 #endif
@@ -1081,16 +1095,36 @@ public:
             if((domain==1&&material>2)||(domain==2&&material!=3&&material!=5&&material!=6)||(domain==3&&material!=4)){rejected();return;}
         }
         if(!ensureVertex(original,v->second))return;
+        const auto stableRefusal=[&]{
+            D3DVIEWPORT9 viewport{};bool sameTarget=false;
+            return sceneColor.owner&&drawStateSource->knownFrameViewport(sceneColor.owner,sameTarget,viewport)&&sameTarget&&
+                width==viewport.Width&&heightPixels==viewport.Height&&width==sceneColor.desc.Width&&heightPixels==sceneColor.desc.Height;
+        };
+        const auto readMapRefusal=[&](IDirect3DBaseTexture9*& diffuse){
+            return domain==4&&!geometryMode&&drawStateSource&&drawStateSource->peekTexture(0,diffuse);
+        };
+#if defined(_WIN32) && !defined(_WIN64)
+        const auto noRangeHandoff=[&]{
+            return !source||!geometry||displacement.rangeCannotPublish(original,*geometry,sourceMirror);
+        };
+        if(earlyModelRefusal&&domain==4&&modes[3]==1&&!modelMinPixels&&needsCapture){
+            IDirect3DBaseTexture9* diffuse=nullptr;
+            // A stable target keeps the exhausted budget valid. Preserve the
+            // original path whenever this draw can publish a mesh, pose or bank.
+            if(readMapRefusal(diffuse)&&normals.cannotAdmit(diffuse,true)&&stableRefusal()&&noRangeHandoff()){
+                ++skippedModelRefusals;
+                if(profile)profile->count(P::EarlyNormalRefused);
+                return;
+            }
+        }
+#endif
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
         if(refusalPath.sampled&&domain==4&&!geometryMode){
             refusalPath.proof=MaterialRefusalProfile::stamp();
-            IDirect3DBaseTexture9* diffuse=nullptr;D3DVIEWPORT9 vp{};bool same=false;
-            refusalPath.early=drawStateSource&&sceneColor.owner&&drawStateSource->peekTexture(0,diffuse)&&
-                normals.cannotAdmit(diffuse,true)&&drawStateSource->knownFrameViewport(sceneColor.owner,same,vp)&&same&&
-                width==vp.Width&&heightPixels==vp.Height&&width==sceneColor.desc.Width&&heightPixels==sceneColor.desc.Height;
+            IDirect3DBaseTexture9* diffuse=nullptr;
+            refusalPath.early=readMapRefusal(diffuse)&&normals.cannotAdmit(diffuse,true)&&stableRefusal();
             refusalProfile.predicted+=refusalPath.early;
-            refusalPath.independent=refusalPath.early&&modes[3]==1&&!modelMinPixels&&
-                (!source||!geometry||displacement.rangeCannotPublish(original,*geometry,sourceMirror));
+            refusalPath.independent=refusalPath.early&&modes[3]==1&&!modelMinPixels&&noRangeHandoff();
             refusalPath.range=MaterialRefusalProfile::stamp();
         }
 #endif
@@ -1132,22 +1166,15 @@ public:
         }
         if(!needsCapture&&(!geometryMode||skipGeometry)){++noCaptureRequired;if(profile)profile->count(P::NoContribution);return;}
         IDirect3DBaseTexture9* knownDiffuse=nullptr;
-        const bool stableMap=domain==4&&!geometryMode&&drawStateSource&&
-            drawStateSource->peekTexture(0,knownDiffuse);
+        const bool stableMap=readMapRefusal(knownDiffuse);
         const bool mapRefused=stableMap&&normals.cannotAdmit(knownDiffuse,true);
-        if(mapRefused&&sceneColor.owner){
-            D3DVIEWPORT9 viewport{};bool sameTarget=false;
-            // A target resize can reset the cache and free its build budget.
-            // Keep that path and the geometry handoff above even on a miss.
-            if(drawStateSource->knownFrameViewport(sceneColor.owner,sameTarget,viewport)&&sameTarget&&
-               width==viewport.Width&&heightPixels==viewport.Height&&
-               width==sceneColor.desc.Width&&heightPixels==sceneColor.desc.Height){
-                if(profile)profile->count(P::EarlyNormalRefused);
+        // A target resize can reset the cache and free its build budget.
+        if(mapRefused&&stableRefusal()){
+            if(profile)profile->count(P::EarlyNormalRefused);
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
-                refusalProfile.reject(frames,refusalPath,source);
+            refusalProfile.reject(frames,refusalPath,source);
 #endif
-                return;
-            }
+            return;
         }
         timing.next(P::CaptureSetup);
         // Admission above reads state and may create resources. The first

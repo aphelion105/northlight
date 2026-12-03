@@ -19,6 +19,7 @@ struct MaterialRunState {
     unsigned length=0,parked=0,reused=0,samplerReuses=0,unproven=0,failures=0,longest=0;
     unsigned drains[ReasonCount]={};
     unsigned movedBank=0,changedValues=0,changedOriginal=0,changedSampler=0;
+    unsigned samplerTransitions=0,transitionWrites=0;
     bool busy=false,disabled=false;
     bool overlaps(unsigned first,unsigned count)const{
         return backend&&count&&first<values.base+Rows&&(first>=values.base||count>values.base-first);
@@ -60,7 +61,8 @@ struct MaterialRunState {
         }
         return true;
     }
-    template<class Mirror> bool claim(Mirror& m,const Bindings& next,unsigned& run){
+    template<class Mirror> bool claim(Mirror& m,const Bindings& next,unsigned& run,
+                                     unsigned* samplerWrites,unsigned* rollbackMask){
         run=1;
         if(!backend)return false;
         const auto& v=values;
@@ -68,12 +70,31 @@ struct MaterialRunState {
         if(v.base!=next.base){++movedBank;return false;}
         if(std::memcmp(v.material.data(),next.material.data(),Rows*16)){++changedValues;return false;}
         if(std::memcmp(v.original.data(),next.original.data(),Rows*16)){++changedOriginal;return false;}
-        if(v.mask!=next.mask){++changedSampler;return false;}
-        for(unsigned i=0;i<v.keys.size();++i)if((v.mask&(1u<<i))&&
-           (v.keys[i]!=next.keys[i]||v.oldSampler[i]!=next.oldSampler[i]||v.newSampler[i]!=next.newSampler[i])){
-            ++changedSampler;return false;
+        const unsigned combined=v.mask|next.mask;
+        unsigned writes=0;
+        for(unsigned i=0;i<v.keys.size();++i){
+            const unsigned bit=1u<<i;
+            if(!(combined&bit))continue;
+            // Prior overrides must refer to the same slot and logical game value.
+            if((v.mask&bit)&&(v.keys[i]!=next.keys[i]||v.oldSampler[i]!=next.oldSampler[i])){
+                ++changedSampler;return false;
+            }
+            const DWORD current=v.mask&bit?v.newSampler[i]:next.oldSampler[i];
+            const DWORD wanted=next.mask&bit?next.newSampler[i]:next.oldSampler[i];
+            if(current!=wanted)writes|=bit;
         }
-        run=length+1;backend=nullptr;length=0;++reused;samplerReuses+=unsigned(__builtin_popcount(v.mask));publish(m,false);return true;
+        if(writes){
+            ++changedSampler;
+            if(!samplerWrites||!rollbackMask)return false;
+            ++samplerTransitions;
+            transitionWrites+=unsigned(__builtin_popcount(writes));
+        }
+        if(samplerWrites)*samplerWrites=writes;
+        if(rollbackMask)*rollbackMask=combined;
+        run=length+1;backend=nullptr;length=0;++reused;
+        samplerReuses+=unsigned(__builtin_popcount(v.mask&next.mask&~writes));
+        publish(m,false);
+        return true;
     }
     template<class Mirror> bool park(Mirror& m,IDirect3DDevice9* device,const Bindings& current,unsigned run){
         if(backend||busy||disabled||current.base>Mirror::PsFloat-Rows||!m.active()||!m.heldByThisThread())return false;

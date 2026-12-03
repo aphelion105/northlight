@@ -1103,9 +1103,13 @@ def measure(args, scene, output, client, report):
             env[variable] = '1' if value is True else str(value)
             report.setdefault('profile_options', {})[variable] = env[variable]
     private = args.desktop == 'private'
-    if getattr(args, 'm2_material_runs', False):
-        env['NORTHLIGHT_M2_MATERIAL_RUNS'] = '1'
+    if getattr(args, 'm2_material_runs', False) or getattr(args, 'm2_sampler_deltas', False):
+        env['NORTHLIGHT_M2_MATERIAL_RUNS'] = '2' if getattr(args, 'm2_sampler_deltas', False) else '1'
         report['m2_material_runs'] = True
+        report['m2_sampler_deltas'] = env['NORTHLIGHT_M2_MATERIAL_RUNS'] == '2'
+    if getattr(args, 'm2_early_normal_refusal', False):
+        env['NORTHLIGHT_M2_EARLY_NORMAL_REFUSAL'] = '1'
+        report['m2_early_normal_refusal'] = True
     if getattr(args, 'profile_mrt_runs', False):
         env['NORTHLIGHT_PROFILE_MRT_RUNS'] = str((output / 'mrt-runs.csv').resolve())
     if (getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in ('x86-dxvk', 'x64-dxvk'):
@@ -1607,6 +1611,10 @@ def main():
                         help='Record D3D9 proxy Present intervals with diagnostics disabled')
     parser.add_argument('--m2-material-runs', action='store_true',
                         help='Retain compatible M2 pixel material settings in the x64 DXVK proxy')
+    parser.add_argument('--m2-sampler-deltas', action='store_true',
+                        help='Keep the M2 pixel constant bank through compatible sampler changes on x64 DXVK')
+    parser.add_argument('--m2-early-normal-refusal', action='store_true',
+                        help='Skip independent normal-map refusals before range capture on x86 DXVK')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
     parser.add_argument('--keep-client', action='store_true', help='Retain private clients for investigation')
@@ -1717,6 +1725,10 @@ def main():
         parser.error('--capture-frame requires the x64-d3d11 add-on, x64-dxvk or an SDR Vulkan case')
     if args.m2_material_runs and args.case!='x64-dxvk':
         parser.error('--m2-material-runs requires --case x64-dxvk')
+    if args.m2_sampler_deltas and args.case!='x64-dxvk':
+        parser.error('--m2-sampler-deltas requires --case x64-dxvk')
+    if args.m2_early_normal_refusal and args.case!='x86-dxvk':
+        parser.error('--m2-early-normal-refusal requires --case x86-dxvk')
     if args.render_profile and args.case not in NORTHLIGHT_D3D9_CASES and args.case not in ('native-vulkan', 'native-vulkan-hdr'):
         parser.error('--render-profile requires a Northlight case')
     if args.effects is not None and args.case not in (*NORTHLIGHT_D3D9_CASES, 'x64-d3d11', 'x64-vklayer'):

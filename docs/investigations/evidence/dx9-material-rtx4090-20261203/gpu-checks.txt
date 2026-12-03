@@ -1,0 +1,11 @@
+# x64 NVIDIA GeForce RTX 4090
+MATERIAL_SAMPLER_DELTA_GPU_PASS vs=d26558bb3994fc81.bin transitions=5 samplerWrites=5 targets=4 depthProbes=4 stateRestored=1
+MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_SAMPLER_DELTA_GPU_PASS vs=bc62083b7435826c.bin transitions=5 samplerWrites=5 targets=4 depthProbes=4 stateRestored=1
+MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+
+# x86 NVIDIA GeForce RTX 4090
+MATERIAL_SAMPLER_DELTA_GPU_PASS vs=d26558bb3994fc81.bin transitions=5 samplerWrites=5 targets=4 depthProbes=4 stateRestored=1
+MATERIAL_OWNERSHIP_GPU_PASS vs=d26558bb3994fc81.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
+MATERIAL_SAMPLER_DELTA_GPU_PASS vs=bc62083b7435826c.bin transitions=5 samplerWrites=5 targets=4 depthProbes=4 stateRestored=1
+MATERIAL_OWNERSHIP_GPU_PASS vs=bc62083b7435826c.bin draws=4 ranges=2 trianglesPerDraw=64 pixelBankBindsBefore=4 pixelBankBindsAfter=1 withMidpointObserver=2 targets=4 depthProbes=4 stateRestored=1 distinctPoses=1
