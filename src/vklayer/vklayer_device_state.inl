@@ -181,6 +181,9 @@ struct HostTimer {
     const char* names[Slots][Stages]={};
     struct Total {const char* name;double ms;unsigned long long n;};
     std::vector<Total> totals;unsigned long long frames=0;
+    // GpuBudgetMs: pass times harvested since the last present (pendingMs, valid when harvested), under hostLock.
+    double pendingMs=0;bool harvested=false;
+    NorthlightGpuBudget::Controller budget;unsigned long long lastQpc=0,budgetChanges=0,budgetPresents=0;double budgetMsSum=0;unsigned budgetSamples=0;
 };
 
 struct HostState {

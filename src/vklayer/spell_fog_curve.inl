@@ -35,7 +35,7 @@ void fogVolumeCamera(const HostFrame& frame,const nlvk::FrameState& state,float 
     NorthlightEffectRegisters::cameraRows({frame.world.key.w,frame.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,depthMax},
                                           state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
-    rows[7][3]=40.f;
+    rows[7][3]=nlvk::fogStepsRegister(gpuBudgetLevel.load(std::memory_order_relaxed));
     std::copy_n(state.lightDirection,3,rows[16]);
 }
 

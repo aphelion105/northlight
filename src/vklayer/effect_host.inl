@@ -298,6 +298,7 @@ void hostHarvest(Device* dev,unsigned slot){
     for(unsigned i=0;i<t.used[slot];++i){
         if(!q[2*i][1]||!q[2*i+1][1])continue;
         const double ms=double((q[2*i+1][0]-q[2*i][0])&t.mask)*t.msPerTick;
+        t.pendingMs+=ms;t.harvested=true;
         const char* name=t.names[slot][i];
         auto e=std::find_if(t.totals.begin(),t.totals.end(),[&](const HostTimer::Total& x){return !strcmp(x.name,name);});
         if(e==t.totals.end())t.totals.push_back({name,ms,1});else{e->ms+=ms;++e->n;}
@@ -311,6 +312,36 @@ void hostLogTiming(Device* dev,const char* when){
     for(const auto& e:t.totals){snprintf(item,sizeof item,"%s%s %.3f",line.empty()?"":", ",e.name,e.ms/double(e.n));line+=item;}
     logf("EFFECTS gpu ms per pass (%s, %llu world passes): %s",when,t.frames,line.c_str());
     t.totals.clear();t.frames=0;
+}
+// GpuBudgetMs level the layer's passes currently run at (0 = full image). Written once per present, read when rows are filled.
+std::atomic<unsigned> gpuBudgetLevel{0};
+// Once per present: feeds the D3D9 budget controller (core/gpu_budget.h) with the layer's own GPU time since the last present.
+// Same shape as the D3D9 proxy's gpuBudgetFrame, except there is no GPU-bound measurement, so lighten stays true.
+void gpuBudgetFrame(Device* dev,unsigned budgetMs,bool profile,bool diagnostics){
+    std::lock_guard<std::mutex> guard(hostLock);
+    auto& t=dev->host.timer;
+    LARGE_INTEGER now,freq;QueryPerformanceCounter(&now);QueryPerformanceFrequency(&freq);
+    const float dt=t.lastQpc&&freq.QuadPart?float(double(static_cast<unsigned long long>(now.QuadPart)-t.lastQpc)/double(freq.QuadPart)):0.f;
+    t.lastQpc=static_cast<unsigned long long>(now.QuadPart);
+    const float ms=t.harvested?float(t.pendingMs):-1.f;
+    t.pendingMs=0;t.harvested=false;
+    const unsigned before=t.budget.level;
+    if(budgetMs==0){t.budget.reset();}
+    else if(ms>=0)t.budget.update(float(budgetMs),ms,dt);
+    const unsigned level=t.budget.level;
+    gpuBudgetLevel.store(level,std::memory_order_relaxed);
+    if(level!=before){
+        ++t.budgetChanges;
+        if(t.budgetChanges<=32||diagnostics)
+            logf("GPUBUDGET level %u -> %u (layer gpu %.2f ms, budget %u ms)",before,level,ms<0?0.f:ms,budgetMs);
+    }
+    if(profile&&budgetMs>0&&ms>=0){
+        t.budgetMsSum+=ms;++t.budgetSamples;
+        if(++t.budgetPresents%600==0){
+            logf("GPUBUDGET sample level %u layer gpu avg %.2f ms over %u frames (smoothed %.2f ms, budget %u ms)",level,t.budgetMsSum/t.budgetSamples,t.budgetSamples,t.budget.smoothed,budgetMs);
+            t.budgetMsSum=0;t.budgetSamples=0;
+        }
+    }
 }
 // Starts a world pass's passes: reads the slot's last results and resets its queries. Under hostLock.
 void hostBeginFrame(Device* dev,VkCommandBuffer cb){

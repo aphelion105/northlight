@@ -2538,7 +2538,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     float rows[112][4]{};
     NorthlightEffectRegisters::cameraRows({w,h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
-    rows[7][3]=40.f;
+    rows[7][3]=nlvk::fogStepsRegister(gpuBudgetLevel.load(std::memory_order_relaxed));
     std::copy_n(state.ambient,3,rows[18]);
     const float night=NorthlightRegionalFog::nightFactor(state.dayFraction);
     rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=NorthlightRegionalFog::Spacing;rows[31][3]=night;
@@ -3915,6 +3915,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
     }
     endFrameClasses(frame);
     {std::lock_guard<std::mutex> g(aoLock);readAoFile(dev);}
+    {const auto& q=layerSettings.quality;gpuBudgetFrame(dev,q.gpuBudgetMs,NorthlightQuality::renderProfile(q),q.diagnostics!=0);}
     const int phase=capturing.load();
     if(phase&&frame>=captureStart+2){
         capturing.store(0);

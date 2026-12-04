@@ -287,7 +287,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1
 
-- [ ] **3.1 Bound layer GPU passes with the D3D9 budget controller** — step 6
+- [x] **3.1 Bound layer GPU passes with the D3D9 budget controller** — step 6
   - *Done when* logic tests for the level → fog-step mapping (levels 0–2 → 48, level 3 → 40) pass in `--suite vklayer --strict`, and a run with `GpuBudgetMs` set logs `GPUBUDGET` lines
   - *Satisfies* AC-13, AC-17, AC-18
   - *Commit* `Apply GpuBudgetMs to Vulkan layer passes`

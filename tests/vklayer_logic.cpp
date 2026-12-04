@@ -356,6 +356,12 @@ static void liquidArchive(const char* path,bool indoors){
     CHECK(depth==(indoors?3.f:0.f));
 }
 
+static void gpuBudgetFogSteps(){
+    for(unsigned level=0;level<=2;++level)CHECK(nlvk::fogStepsRegister(level)==48.f);
+    CHECK(nlvk::fogStepsRegister(3)==40.f);
+    CHECK(nlvk::fogStepsRegister(NorthlightGpuBudget::MaxLevel)==40.f);
+}
+
 static void sharedQuality(){
     std::istringstream input("[Quality]\nPreset=Balanced\nAOMethod=GTAO\nAORadius=275\nAOStrength=150\n"
                              "HorizonHaze=20\nWorldFog=1\nWeather=0\n"
@@ -405,7 +411,7 @@ static void sharedQuality(){
 }
 
 int main(int argc,char** argv){
-    projection();fallback();mapped();aoLines();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
