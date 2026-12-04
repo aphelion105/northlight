@@ -66,7 +66,7 @@ class ProjectHarness(unittest.TestCase):
     def test_unexpected_runner_error_fails_only_that_test(self):
         self.add_test('test_other.py')
         def run(command,**kwargs):
-            if command[-1]==str(self.test):raise ValueError('boom')
+            if Path(command[-1]).name==self.test.name:raise ValueError('boom')
             return subprocess.CompletedProcess([],0)
         self.run.side_effect=run
         self.assertEqual(self.invoke('--suite','source'),1)
@@ -77,7 +77,7 @@ class ProjectHarness(unittest.TestCase):
     def test_progress_is_reported_as_tests_finish(self):
         self.add_test('test_other.py');other_done=threading.Event()
         def run(command,**kwargs):
-            if command[-1]==str(self.test):other_done.wait(5)
+            if Path(command[-1]).name==self.test.name:other_done.wait(5)
             else:other_done.set()
             return subprocess.CompletedProcess([],0)
         self.run.side_effect=run
