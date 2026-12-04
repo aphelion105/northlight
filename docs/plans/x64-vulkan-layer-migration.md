@@ -1,5 +1,8 @@
 # Migrating Northlight's features to the Vulkan layer
 
+This document is superseded by [plan](\vulkan-layer-d3d9-parity\vulkan-layer-d3d9-parity.PLAN.md)
+and [requirements](\vulkan-layer-d3d9-parity\vulkan-layer-d3d9-parity.REQUIREMENTS.md)
+
 This is the plan for bringing every Northlight effect and feature to the
 stock `WowClient64.exe -vulkan` through the injected layer
 (`VK_LAYER_NORTHLIGHT`, [the layer guide](../x64-vulkan-layer.md)). It expands

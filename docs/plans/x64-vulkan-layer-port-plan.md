@@ -1,5 +1,8 @@
 # Stock x64 Vulkan layer port plan
 
+This document is superseded by [plan](\vulkan-layer-d3d9-parity\vulkan-layer-d3d9-parity.PLAN.md)
+and [requirements](\vulkan-layer-d3d9-parity\vulkan-layer-d3d9-parity.REQUIREMENTS.md)
+
 Target Chomp's [Vulkan layer at 6c348fc](https://github.com/chompDev/northlight/tree/6c348fc5427c2f301e36ccd20bc7089dccc4c8bb) and the unmodified 26 November `WowClient64.exe` (`d2d45cdac9820ec6…`). The first milestone is fog-preserving Contact AO on verified outdoor opaque geometry. The second is a Horizon Haze pass that follows the live camera pitch and roll. Both run after the world pass and before the client's bloom and UI. The 29 November executable crashed at startup in Chomp's baseline runs with and without the layer. [Layer guide](https://github.com/chompDev/northlight/blob/6c348fc5427c2f301e36ccd20bc7089dccc4c8bb/docs/x64-vulkan-layer.md)
 
 ## 1. Preserve the native fog contribution in Contact AO
