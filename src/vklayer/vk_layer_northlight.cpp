@@ -40,6 +40,9 @@
 #include "contact_ao_blur_frag.h"
 #include "contact_ao_apply_frag.h"
 #include "alternate_ao.h"
+#include "settings_ui_vert.h"
+#include "settings_ui_frag.h"
+#include "../overlay/vulkan_settings_host.h"
 #include "actor_AOActorPrepare.h"
 #include "actor_HBAOActorOnly.h"
 #include "actor_GTAOActorOnly.h"
@@ -205,6 +208,9 @@ struct Instance {
     PFN_vkGetPhysicalDeviceMemoryProperties GetPhysicalDeviceMemoryProperties=nullptr;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties=nullptr;
     PFN_vkGetPhysicalDeviceSurfaceFormatsKHR GetPhysicalDeviceSurfaceFormatsKHR=nullptr;
+    PFN_vkCreateWin32SurfaceKHR CreateWin32SurfaceKHR=nullptr;          // intercepted: the window behind each surface
+    PFN_vkGetPhysicalDeviceProperties2 GetPhysicalDeviceProperties2=nullptr;
+    uint32_t apiVersion=0;
     bool swapchainColorSpace=false;
 };
 
@@ -249,12 +255,16 @@ std::atomic<bool> equipmentFogTraceWanted{false};
 #define NL_DEVICE_EXTRA(X) X(CreateSampler) X(CreateDescriptorPool) X(AllocateDescriptorSets) X(GetImageMemoryRequirements) X(BindImageMemory) X(GetBufferMemoryRequirements) X(DeviceWaitIdle) X(FreeDescriptorSets) \
     X(DestroySampler) X(DestroyDescriptorPool) X(DestroyDescriptorSetLayout) X(DestroyQueryPool) X(DestroyBuffer) \
     X(CreateQueryPool) X(CmdResetQueryPool) X(GetQueryPoolResults) \
-    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(CreateSemaphore) X(DestroySemaphore)
+    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(CreateSemaphore) X(DestroySemaphore) \
+    X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(CreateCommandPool) X(EndCommandBuffer) X(GetSwapchainImagesKHR)
 
 #include "vklayer_device_state.inl"
 #include "lens_weather_state.h"
 
+struct OverlayDevice;   // the settings overlay's state (settings_overlay.inl)
+
 struct Device {
+    OverlayDevice* overlay=nullptr;
     nlvk::actor_shadow::State actorSun;
     VkDevice handle=VK_NULL_HANDLE;
     VkPhysicalDevice physical=VK_NULL_HANDLE;
@@ -561,6 +571,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,c
     inst->GetPhysicalDeviceMemoryProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(next(*out,"vkGetPhysicalDeviceMemoryProperties"));
     inst->GetPhysicalDeviceQueueFamilyProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(next(*out,"vkGetPhysicalDeviceQueueFamilyProperties"));
     inst->GetPhysicalDeviceSurfaceFormatsKHR=reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(next(*out,"vkGetPhysicalDeviceSurfaceFormatsKHR"));
+    inst->CreateWin32SurfaceKHR=reinterpret_cast<PFN_vkCreateWin32SurfaceKHR>(next(*out,"vkCreateWin32SurfaceKHR"));
+    inst->apiVersion=info->pApplicationInfo?info->pApplicationInfo->apiVersion:0;
+    if(inst->apiVersion>=VK_API_VERSION_1_1)
+        inst->GetPhysicalDeviceProperties2=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(next(*out,"vkGetPhysicalDeviceProperties2"));
     {std::lock_guard<std::mutex> g(dispatchLock);instances[key(*out)]=inst;}
     layerSettingsCreateService();
     const auto* app=info->pApplicationInfo;
@@ -592,6 +606,13 @@ void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect hos
 void hostDeviceGone(Device* dev);
 void terrainAutoFree(Device* dev);
 void spellConsumerFree(Device* dev);
+// The settings overlay (settings_overlay.inl).
+void overlayDeviceNew(Device* dev,const std::vector<VkQueueFamilyProperties>& families);
+void overlayDeviceGone(Device* dev);
+void overlayQueue(Device* dev,VkQueue queue,uint32_t family);
+void overlaySurfaceWindow(VkSurfaceKHR surface,HWND window);
+void overlaySwapchainNew(Device* dev,const VkSwapchainCreateInfoKHR* info,VkSwapchainKHR swapchain);
+void overlaySwapchainGone(Device* dev,VkSwapchainKHR swapchain);
 bool replayableDynamic(VkDynamicState s);
 #include "actor_shadow_device.inl"
 
@@ -699,6 +720,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDe
     for(auto* s=static_cast<const VkBaseInStructure*>(info->pNext);s;s=s->pNext)logf("  device pNext sType=%d",int(s->sType));
     for(uint32_t i=0;i<dev->memory.memoryTypeCount;++i)
         logf("  memory type %u heap=%u flags=%x",i,dev->memory.memoryTypes[i].heapIndex,dev->memory.memoryTypes[i].propertyFlags);
+    overlayDeviceNew(dev,family);
     loadManifest();
     return r;
 }
@@ -707,15 +729,19 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);spellConsumerFree(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);spellConsumerFree(dev);overlayDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
-    deviceOf(device)->GetDeviceQueue(device,family,index,queue);
+    Device* dev=deviceOf(device);
+    dev->GetDeviceQueue(device,family,index,queue);
+    overlayQueue(dev,*queue,family);
     logf("QUEUE %llx family=%u index=%u",hid(*queue),family,index);
 }
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device,const VkDeviceQueueInfo2* info,VkQueue* queue){
-    deviceOf(device)->GetDeviceQueue2(device,info,queue);
+    Device* dev=deviceOf(device);
+    dev->GetDeviceQueue2(device,info,queue);
+    overlayQueue(dev,*queue,info->queueFamilyIndex);
     logf("QUEUE %llx family=%u index=%u (2)",hid(*queue),info->queueFamilyIndex,info->queueIndex);
 }
 
@@ -744,11 +770,16 @@ void logSurfaceFormats(Device* dev,VkSurfaceKHR surface){
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device,const VkSwapchainCreateInfoKHR* info,const VkAllocationCallbacks* alloc,VkSwapchainKHR* out){
     Device* dev=deviceOf(device);
-    const VkResult r=dev->CreateSwapchainKHR(device,info,alloc,out);
-    logf("SWAPCHAIN %llx r=%d %ux%u format=%d colorSpace=%d images>=%u usage=%x present=%d old=%llx",r==VK_SUCCESS?hid(*out):0ull,int(r),
+    // The settings overlay draws into the presented image; the spec guarantees every surface supports the bit.
+    const bool addUsage=!(info->imageUsage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    VkSwapchainCreateInfoKHR patched=*info;
+    patched.imageUsage|=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    const VkResult r=dev->CreateSwapchainKHR(device,addUsage?&patched:info,alloc,out);
+    logf("SWAPCHAIN %llx r=%d %ux%u format=%d colorSpace=%d images>=%u usage=%x present=%d old=%llx%s",r==VK_SUCCESS?hid(*out):0ull,int(r),
          info->imageExtent.width,info->imageExtent.height,int(info->imageFormat),int(info->imageColorSpace),info->minImageCount,
-         info->imageUsage,int(info->presentMode),hid(info->oldSwapchain));
+         info->imageUsage,int(info->presentMode),hid(info->oldSwapchain),addUsage?" +COLOR_ATTACHMENT (layer overlay)":"");
     if(r==VK_SUCCESS){
+        overlaySwapchainNew(dev,info,*out);
         {
             std::lock_guard<std::mutex> guard(dev->presentationLock);
             dev->firstPresents.insert_or_assign(*out,VkSurfaceFormatKHR{info->imageFormat,info->imageColorSpace});
@@ -764,6 +795,7 @@ VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device,VkSwapchainKHR sw
         std::lock_guard<std::mutex> guard(dev->presentationLock);
         dev->firstPresents.erase(swapchain);
     }
+    overlaySwapchainGone(dev,swapchain);
     dev->DestroySwapchainKHR(device,swapchain,alloc);
 }
 
@@ -1148,6 +1180,7 @@ nlvk::AoSettings aoSettings;     // ao.ini (see the contact AO section)
 std::mutex frameLock;            // guards frameState (see the frame state section)
 
 #include "effect_host.inl"       // the effect host (groundwork G2): targets, Regs, pipelines, freeing, timing
+#include "settings_overlay.inl"  // the settings panel drawn at present time
 #include "water_scene_copy.inl"
 #include "tideglass_static_mirror.inl"
 #include "static_sun.inl"
@@ -3927,7 +3960,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("CAPTURE begin at present %llu (dumping submits until present %llu)",frame,frame+2);
         logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
-    const VkResult result=dev->QueuePresentKHR(queue,info);
+    const VkResult result=overlayPresent(dev,queue,info);
     if(result==VK_SUCCESS||result==VK_SUBOPTIMAL_KHR){
         std::lock_guard<std::mutex> guard(dev->presentationLock);
         for(uint32_t i=0;i<info->swapchainCount;++i){
@@ -3954,7 +3987,22 @@ PFN_vkVoidFunction deviceIntercept(const char* name){
     return nullptr;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL CreateWin32SurfaceKHR(VkInstance instance,const VkWin32SurfaceCreateInfoKHR* info,const VkAllocationCallbacks* alloc,VkSurfaceKHR* out){
+    Instance* inst=instanceOf(instance);
+    if(!inst||!inst->CreateWin32SurfaceKHR)return VK_ERROR_EXTENSION_NOT_PRESENT;
+    const VkResult r=inst->CreateWin32SurfaceKHR(instance,info,alloc,out);
+    if(r==VK_SUCCESS)overlaySurfaceWindow(*out,info->hwnd);
+    return r;
+}
+
 } // namespace
+
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+// Draws a clipped quad list onto an offscreen image through the overlay's recording path (tests/vklayer_gpu.cpp).
+NL_EXPORT int nlvk_overlay_selftest(VkDevice device,VkQueue queue,uint32_t family,uint32_t* covered,uint32_t* uncovered,uint32_t* clippedOut){
+    return overlaySelftest(device,queue,family,covered,uncovered,clippedOut);
+}
+#endif
 
 NL_EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device,const char* name){
     if(!strcmp(name,"vkGetDeviceProcAddr"))return reinterpret_cast<PFN_vkVoidFunction>(&vkGetDeviceProcAddr);
@@ -3976,6 +4024,7 @@ NL_EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInsta
     if(!inst)return nullptr;
     const PFN_vkVoidFunction next=inst->gipa(instance,name);
     if(!next)return nullptr;
+    if(!strcmp(name,"vkCreateWin32SurfaceKHR"))return reinterpret_cast<PFN_vkVoidFunction>(&CreateWin32SurfaceKHR);
     const PFN_vkVoidFunction ours=deviceIntercept(name);
     return ours?ours:next;
 }

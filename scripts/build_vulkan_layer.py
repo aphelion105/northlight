@@ -20,6 +20,8 @@ import northlight_paths  # noqa: E402
 
 LAYER = 'VK_LAYER_NORTHLIGHT'
 SOURCE = northlight_paths.SRC / 'vklayer' / 'vk_layer_northlight.cpp'
+OVERLAY_SOURCES = (('overlay', 'settings_overlay.cpp'), ('overlay', 'settings_panel.cpp'),
+                   *(('imgui', name + '.cpp') for name in ('imgui', 'imgui_draw', 'imgui_tables', 'imgui_widgets', 'imgui_impl_dx9')))
 
 
 def headers(explicit):
@@ -568,10 +570,13 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=()):
                  '-I', str(northlight_paths.SRC / 'gamedata'),
                '-I', str(northlight_paths.SRC / 'sky'), '-I', str(northlight_paths.SRC / 'shadows'),
                '-I', str(northlight_paths.REPO / 'tideglass' / 'src'),
-               *cxx_flags, str(SOURCE), str(northlight_paths.SRC / 'gi' / 'world_gi.cpp'),
+               '-I', str(northlight_paths.SRC / 'overlay'), '-I', str(northlight_paths.SRC / 'imgui'),
+               '-DNORTHLIGHT_OVERLAY_VULKAN=1', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
+               *cxx_flags, str(SOURCE),
+               *(str(northlight_paths.SRC / folder / name) for folder, name in OVERLAY_SOURCES), str(northlight_paths.SRC / 'gi' / 'world_gi.cpp'),
                str(northlight_paths.REPO / 'tideglass' / 'src' / 'settings' / 'config.cpp'),
                str(northlight_paths.REPO / 'tideglass' / 'src' / 'base' / 'log.cpp'),
-               '-x', 'c++', str(northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c'), '-o', str(dll), '-luser32']
+               '-x', 'c++', str(northlight_paths.SRC / 'miniz' / 'miniz_tinfl.c'), '-o', str(dll), '-luser32', '-luuid']
     result = subprocess.run(command, env=northlight_paths.zig_env())
     if result.returncode:
         raise SystemExit(result.returncode)

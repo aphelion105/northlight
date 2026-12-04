@@ -829,6 +829,17 @@ int main(int argc,char** argv){
     if(const char* mode=std::getenv("NORTHLIGHT_TEST_MAGMA_SHADE_SEQUENCE");mode&&!std::strcmp(mode,"2"))
         if(render(device,family,argv[1],shaders,colorOnly,false))return 1;
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
+    if(std::getenv("NORTHLIGHT_TEST_OVERLAY_DRAW")){
+        // The layer draws a clipped settings-panel quad list onto its own offscreen image (settings_overlay.inl).
+        using Selftest=int(*)(VkDevice,VkQueue,uint32_t,uint32_t*,uint32_t*,uint32_t*);
+        const auto selftest=reinterpret_cast<Selftest>(GetProcAddress(GetModuleHandleA("VkLayer_northlight.dll"),"nlvk_overlay_selftest"));
+        if(!selftest)FAIL("the layer exports no nlvk_overlay_selftest");
+        VkQueue overlayQueue;vkGetDeviceQueue(device,family,0,&overlayQueue);
+        uint32_t covered=0,uncovered=0,clippedOut=0;
+        const int bad=selftest(device,overlayQueue,family,&covered,&uncovered,&clippedOut);
+        std::printf("overlay selftest: bad=%d covered=%u uncovered=%u clippedOut=%u\n",bad,covered,uncovered,clippedOut);
+        if(bad||covered!=512||uncovered!=128*64-512||clippedOut)FAIL("overlay selftest mismatch");
+    }
     if(spellFogMode&&!std::strcmp(spellFogMode,"consumer-layer-reuse")){
         const auto second=std::string(argv[1])+".neutral";
         if(render(device,family,second.c_str(),shaders,colorOnly,true,0,true))return 1;

@@ -228,7 +228,7 @@ The stock-client Vulkan layer (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) stops taki
 
 ACs marked *(later family plans)* belong to the umbrella and cannot be met by this slice; leave them unticked and report them as pending for later plans.
 
-- [ ] AC-1 No new backend module exists; code changes other than tools, tests and docs are in `src/vklayer/` and shared modules; `python scripts/package_vulkan_layer.py` still produces `version.dll`, `northlight/VkLayer_northlight.dll|.json` (and `northlight/ao.ini`), and the layer loads through the stub with no launcher. → steps 2, 4, 8 (loader test `tests/test_vklayer_loader.py`).
+- [x] AC-1 No new backend module exists; code changes other than tools, tests and docs are in `src/vklayer/` and shared modules; `python scripts/package_vulkan_layer.py` still produces `version.dll`, `northlight/VkLayer_northlight.dll|.json` (and `northlight/ao.ini`), and the layer loads through the stub with no launcher. → steps 2, 4, 8 (loader test `tests/test_vklayer_loader.py`).
 - [ ] AC-2 For every key in the D3D9 inventory and each layer extra, and for each keyless family, the parity tracker has a row naming its family and a status (Matched, Approximated or Dropped (signed off) at the end of the umbrella; `Pending` allowed while a family is not accepted). → step 10 (enforced by `tests/test_vklayer_parity_inventory.py`).
 - [ ] AC-3 Every Dropped entry carries a written reason and the user's sign-off. → step 10 (test checks the reason; none dropped in this slice).
 - [ ] AC-4 The requirement-6 keys are listed in the tracker as "out of scope, revisit later" with their alternatives. → step 10.
@@ -301,7 +301,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Satisfies* AC-17, AC-18
   - *Commit* `Add optional layer host hooks to shared settings overlay`
 
-- [ ] **4.2 Draw the overlay at present time in the layer** — step 8
+- [x] **4.2 Draw the overlay at present time in the layer** — step 8
   - *Done when* the offscreen overlay draw GPU test passes in `--suite vklayer --strict` and the layer builds with the overlay sources linked
   - *Satisfies* AC-1, AC-10, AC-14, AC-18
   - *Commit* `Add present-time settings overlay renderer to Vulkan layer`

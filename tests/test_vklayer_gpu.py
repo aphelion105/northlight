@@ -165,7 +165,7 @@ def write_quality_ini(root, keys):
     (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, quality=None, write_quality=True, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, quality=None, write_quality=True, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -195,6 +195,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
     if bloom_scene:
         env['NORTHLIGHT_TEST_BLOOM_SCENE'] = '1'
+    if overlay_draw:
+        env['NORTHLIGHT_TEST_OVERLAY_DRAW'] = '1'
     if ao_groove:
         env['NORTHLIGHT_TEST_AO_GROOVE'] = '1'
     if actor_scene:
@@ -327,6 +329,15 @@ assert all(p == WHITE for row in pixels for p in row), 'shared Effects=0 changed
 pixels, log = run(1)
 assert 'MARKER first injection after world pass' in log and 'executes=5' in log, log[-600:]
 assert pixels[100][100] == MAGENTA and pixels[48][48] == MAGENTA and pixels[H - 1][207] == MAGENTA
+
+# Settings overlay: the layer records one clipped quad list onto an offscreen "swapchain" image through the
+# present-time recording path (settings_overlay.inl); the fixture exe checks the read-back and the layer logs it.
+# The app's own frame stays untouched.
+pixels, log = run(0, overlay_draw=True)
+selftest = re.search(r'OVERLAY selftest covered=(\d+) uncovered=(\d+) clippedOut=(\d+)', log)
+assert selftest, log[-800:]
+assert tuple(map(int, selftest.groups())) == (512, 128 * 64 - 512, 0), selftest.group(0)
+assert all(p == WHITE for row in pixels for p in row), 'the overlay selftest changed the frame'
 
 # First run: the shared settings files are created beside the (test) settings root, with D3D9 factory content.
 fresh_root = out / 'fresh-settings-root'
