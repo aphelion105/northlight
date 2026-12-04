@@ -669,7 +669,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
             ao = 'CONTACTAO first injection after world pass\n'
             bloom = 'CONTACTBLOOM active\n'
             args.horizon_haze = 100
-            body = header + ao + shot + 'CONTACTAO ao.ini: strength=0.600 haze=100\n'
+            body = header + ao + shot + 'CONTACTAO settings: strength=0.600 haze=100\n'
             log.write_text(body, encoding='ascii')
             with self.assertRaisesRegex(ValueError, 'did not render the requested Horizon Haze'):
                 bench.backend_evidence(args, root)
@@ -683,12 +683,12 @@ class GameplayBenchmarkTests(unittest.TestCase):
             args.horizon_haze = None
             for effects in (0, 1):
                 args.effects = effects
-                settings = (f'CONTACTAO ao.ini: strength={.6 * effects:.3f} debug=0 masks=1 '
+                settings = (f'CONTACTAO settings: strength={.6 * effects:.3f} debug=0 masks=1 '
                             f'haze={50 * effects} bloom={effects} worldfog={effects} regionalfog={effects} '
                             f'nightbrightness={50 * effects} rainlens={effects} snowlens={effects} snowfrost={effects} sandlens={effects} hide=none\n'
-                            f'OUTDOOR ao.ini: fogclouds={effects}\n'
-                            f'SKYCLOUDS ao.ini: skyclouds={effects}\n'
-                            f'TIDEGLASS ao.ini: tideglassunderwater={effects}\n')
+                            f'OUTDOOR settings: fogclouds={effects}\n'
+                            f'SKYCLOUDS settings: skyclouds={effects}\n'
+                            f'TIDEGLASS settings: tideglassunderwater={effects}\n')
                 evidence = (header + ao + bloom if effects else start + off) + shot
                 log.write_text(evidence)
                 with self.assertRaisesRegex(ValueError, 'staged Effects='):

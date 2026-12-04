@@ -1,12 +1,7 @@
 #include "RegionalAppearance_frag.h"
 
 bool stockAppearanceEnabled(){
-    static const bool enabled=[] {
-        const char* value=getenv("NORTHLIGHT_VKLAYER_REGIONAL_APPEARANCE");
-        return value&&std::strcmp(value,"1")==0;
-    }();
-    // Transitional env override (removed in step 5), else the gated shared setting.
-    return enabled||gatedRegionalAppearance.load(std::memory_order_relaxed);
+    return gatedRegionalAppearance.load(std::memory_order_relaxed);
 }
 
 void stockAppearanceAllocate(Device* dev,const VkCommandBufferAllocateInfo& info,const VkCommandBuffer* buffers){

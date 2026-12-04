@@ -59,9 +59,7 @@ std::optional<TerrainWeather> parseTerrainWeather(std::string_view value){
 }
 
 void configureTerrainWeatherStartup(TerrainWeatherOptions options){
-    TerrainWeather mode=options.mode;
-    if(const char* override=getenv("NORTHLIGHT_VKLAYER_TERRAIN_WEATHER"))
-        mode=parseTerrainWeather(override).value_or(TerrainWeather::None);
+    const TerrainWeather mode=options.mode;
     const auto* program=mode==TerrainWeather::Rain?&terrainRain:mode==TerrainWeather::Snow?&terrainSnow:nullptr;
     terrainWeatherStartup.store(program,std::memory_order_relaxed);
     terrainWeatherTrace.store(options.trace,std::memory_order_relaxed);

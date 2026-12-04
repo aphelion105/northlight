@@ -339,6 +339,21 @@ assert (fresh_root / 'northlight-renderer.ini').is_file()
 assert 'GATE evidence=0 accepted=none' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
+# An old ao.ini with feature keys, and no shared files: the files are created, the old values do nothing.
+old_root = out / 'old-ao-ini'
+if old_root.exists():
+    shutil.rmtree(old_root)
+old_layer = old_root / 'northlight'
+old_layer.mkdir(parents=True)
+for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+    copy2(fixture_dir / name, old_layer / name)
+(old_layer / 'ao.ini').write_text('aomethod = 3\nstaticshadows = 125\n', encoding='ascii')
+_, log = run(3, directory=old_layer, settings_root=old_root, write_quality=False)
+assert (old_root / 'northlight-quality.ini').is_file() and (old_root / 'northlight-renderer.ini').is_file(), log[-800:]
+assert 'ao.ini: ignored (not a diagnostic setting): aomethod' in log, log[-800:]
+assert 'ao.ini: ignored (not a diagnostic setting): staticshadows' in log, log[-800:]
+assert re.search(r'CONTACTAO settings:.* aomethod=(?!3\b)\d', log) and 'STATICSUN active' not in log, log[-1600:]
+
 
 # Contact AO with the fallback projection (no per-draw data here): darkens the background around the
 # nearer box, leaves open background, the box face and the sky alone.

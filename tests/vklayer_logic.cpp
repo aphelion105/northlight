@@ -94,53 +94,29 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"  far = 3000  \n")&&s.farZ==3000.f);
     CHECK(nlvk::applyAoLine(s,"fov=70")&&s.fov==70.f);
     CHECK(nlvk::applyAoLine(s,"depthmax=0.9")&&s.depthMax==.9f);
-    CHECK(nlvk::applyAoLine(s,"radius=3")&&s.radius==3.f);
-    CHECK(nlvk::applyAoLine(s,"strength=50")&&near(s.strength,.3f,1e-6f));   // percent of 0.6
     CHECK(nlvk::applyAoLine(s,"debug=4")&&s.debug==4);
     CHECK(nlvk::applyAoLine(s,"live=0")&&!s.live);
     CHECK(nlvk::applyAoLine(s,"live=1")&&s.live);
     CHECK(nlvk::applyAoLine(s,"masks=0")&&!s.masks);
     CHECK(nlvk::applyAoLine(s,"masks = 1")&&s.masks);
-    CHECK(nlvk::applyAoLine(s,"fog=0")&&!s.fog);
-    CHECK(nlvk::applyAoLine(s,"fog=1")&&s.fog);
-    CHECK(nlvk::applyAoLine(s,"rainlens=0")&&!s.rainLens);
-    CHECK(nlvk::applyAoLine(s,"rainrivulets=0")&&!s.rainRivulets);
-    CHECK(nlvk::applyAoLine(s,"rainlensstrength=160")&&s.rainLensStrength==1.f);
-    CHECK(nlvk::applyAoLine(s,"rainlenssize=5")&&s.rainLensSize==.25f);
-    CHECK(s.haze==50);
-    CHECK(nlvk::applyAoLine(s,"haze=33")&&s.haze==33);
-    CHECK(nlvk::applyAoLine(s,"haze=-1")&&s.haze==0);
-    CHECK(nlvk::applyAoLine(s,"haze=101")&&s.haze==100);
-    CHECK(nlvk::applyAoLine(s,"hazestart=48")&&s.hazeStart==50);
-    CHECK(nlvk::applyAoLine(s,"hazeband=18")&&s.hazeBand==15);
-    CHECK(nlvk::applyAoLine(s,"hazeterrain=0")&&!s.hazeTerrain);
-    CHECK(nlvk::applyAoLine(s,"hazeedge=0")&&!s.hazeEdge);
-    CHECK(nlvk::applyAoLine(s,"hazesolar=0")&&!s.hazeSolar);
-    CHECK(nlvk::applyAoLine(s,"rainfog=3")&&s.rainFog==2);
-    CHECK(nlvk::applyAoLine(s,"fogclouds=0")&&!s.fogClouds);
-    CHECK(nlvk::applyAoLine(s,"fogclouddensity=215")&&s.fogCloudDensity==200);
     CHECK(nlvk::applyAoLine(s,"debug=6")&&s.debug==6);
     // Clamped to the same ranges as the environment variables (near allows .001).
     CHECK(nlvk::applyAoLine(s,"near=0")&&s.nearZ==.001f);
     CHECK(nlvk::applyAoLine(s,"far=1")&&s.farZ==50.f);
     CHECK(nlvk::applyAoLine(s,"fov=500")&&s.fov==160.f);
     CHECK(nlvk::applyAoLine(s,"depthmax=2")&&s.depthMax==1.f);
-    CHECK(nlvk::applyAoLine(s,"radius=-1")&&s.radius==.1f);
-    CHECK(nlvk::applyAoLine(s,"strength=1000")&&near(s.strength,1.2f,1e-6f));
     CHECK(nlvk::applyAoLine(s,"debug=8")&&s.debug==nlvk::SceneCopyView);
     CHECK(nlvk::applyAoLine(s,"debug=10")&&s.debug==nlvk::DebugViews&&nlvk::DebugViews==nlvk::ActorMaskView);
-    CHECK(!s.tideglassUnderwater&&nlvk::applyAoLine(s,"tideglassunderwater=1")&&s.tideglassUnderwater);
-    CHECK(nlvk::applyAoLine(s,"tideglassunderwater=0")&&!s.tideglassUnderwater);
-    CHECK(!s.tideglassStaticMirror&&nlvk::applyAoLine(s,"staticmirror=1")&&s.tideglassStaticMirror);
-    CHECK(nlvk::applyAoLine(s,"staticmirror=0")&&!s.tideglassStaticMirror);
-    CHECK(!s.tideglassActorMirror&&nlvk::applyAoLine(s,"tideglassactormirror=1")&&s.tideglassActorMirror);
-    CHECK(nlvk::applyAoLine(s,"tideglassactormirror=0")&&!s.tideglassActorMirror);
-    CHECK(nlvk::applyAoLine(s,"tideglassmagma=1")&&s.tideglassMagma);
-    CHECK(nlvk::applyAoLine(s,"tideglassmagma=0")&&!s.wantsMagmaReceiver());
-    CHECK(nlvk::applyAoLine(s,"tideglassmagmashade=1")&&s.tideglassMagmaShade&&s.wantsMagmaReceiver());
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0x484a65c5de9728c7))==nlvk::LiquidSurface::Magma);
     CHECK(nlvk::stockLiquidSurface(UINT64_C(0x5bb2e262dd748726),UINT64_C(0xa93f9a1a58f20e26))==nlvk::LiquidSurface::Unknown);
     CHECK(nlvk::applyAoLine(s,"debug=-3")&&s.debug==0);
+    CHECK(nlvk::applyAoLine(s,"equipmentfogtrace=1")&&s.equipmentFogTrace);
+    CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=1")&&s.tideglassMagmaBracket&&s.wantsMagmaReceiver());
+    CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=0")&&!s.tideglassMagmaBracket);
+    // Feature keys are not ao.ini settings any more: rejected, and the settings stay as they were.
+    for(const char* line:{"aomethod = 3","staticshadows = 125","radius=3","strength=50","haze=33","fog=0","tideglasssurface=1","bloom=0"})
+        CHECK(!nlvk::applyAoLine(s,line)&&!nlvk::diagnosticAoKey(std::string(line,std::strcspn(line," ="))));
+    CHECK(nlvk::diagnosticAoKey("near")&&nlvk::diagnosticAoKey("hide")&&nlvk::diagnosticAoKey("depthmax"));
     // Ignored lines change nothing.
     const nlvk::AoSettings before=s;
     for(const char* line:{"","# comment","radius","radius=","radius=abc","RADIUS=4","unknown=1","radius=nan","=3"})
@@ -249,7 +225,7 @@ static void hide(){
     CHECK(!nlvk::applyAoLine(s,"hide = trees")&&s.hideClasses==(nlvk::drawClassBit(DrawClass::Wmo)|nlvk::drawClassBit(DrawClass::Model)));
     CHECK(nlvk::applyAoLine(s,"hide=")&&s.hideClasses==0);
     CHECK(nlvk::applyAoLine(s,"  hide =terrain")&&s.hideClasses==nlvk::drawClassBit(DrawClass::Terrain));
-    CHECK(nlvk::applyAoLine(s,"radius=3")&&s.hideClasses==nlvk::drawClassBit(DrawClass::Terrain));   // other keys leave it
+    CHECK(nlvk::applyAoLine(s,"near=3")&&s.hideClasses==nlvk::drawClassBit(DrawClass::Terrain));   // other keys leave it
 }
 
 // The mask classes and the effect mask's blend for each native blend (after the D3D9 proxy's classify).

@@ -773,20 +773,20 @@ def backend_evidence(args, output):
             frost = any('FROST active' in line for line in layer)
             sand = any('SANDLENS active' in line for line in layer)
             if effects is not None:
-                settings = [line for line in layer if re.search(r'CONTACTAO (?:settings|ao\.ini):', line)]
+                settings = [line for line in layer if re.search(r'CONTACTAO settings:', line)]
                 # Effects=0 zeroes every mapped value; Effects=1 leaves them to the D3D9 defaults, so only the switches are pinned.
                 expected = {'debug=0', f'bloom={effects}', f'worldfog={effects}', f'regionalfog={effects}', 'hide=none'}
                 if effects == 0:
                     expected |= {'strength=0.000', 'haze=0', 'nightbrightness=0', 'rainlens=0', 'snowlens=0', 'snowfrost=0', 'sandlens=0'}
                 if not settings or not all(expected.issubset(line.split()) for line in settings):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} settings')
-                outdoor = [line for line in layer if re.search(r'OUTDOOR (?:settings|ao\.ini):', line)]
+                outdoor = [line for line in layer if re.search(r'OUTDOOR settings:', line)]
                 if not outdoor or (effects == 0 and not all('fogclouds=0' in line.split() for line in outdoor)):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} fog banks setting')
-                sky = [line for line in layer if re.search(r'SKYCLOUDS (?:settings|ao\.ini):', line)]
+                sky = [line for line in layer if re.search(r'SKYCLOUDS settings:', line)]
                 if not sky or (effects == 0 and not all('skyclouds=0' in line.split() for line in sky)):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} sky clouds setting')
-                water = [line for line in layer if re.search(r'TIDEGLASS (?:settings|ao\.ini):', line)]
+                water = [line for line in layer if re.search(r'TIDEGLASS settings:', line)]
                 if not water or (effects == 0 and not all('tideglassunderwater=0' in line.split() for line in water)):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} underwater setting')
                 if effects == 0 and (not disabled or any((contact, haze, bloom, world_fog, regional_fog, fog_terrain,
@@ -807,7 +807,7 @@ def backend_evidence(args, output):
             if not any(f'SHOT wrote {args.resolution} world target' in line for line in layer):
                 raise ValueError('Missing completed Vulkan world snapshot in the layer log')
             if haze_strength is not None:
-                profiles = [line.split() for line in layer if re.search(r'CONTACTAO (?:settings|ao\.ini):', line)]
+                profiles = [line.split() for line in layer if re.search(r'CONTACTAO settings:', line)]
                 if not profiles or any(f'haze={haze_strength}' not in profile for profile in profiles):
                     raise ValueError(f'The Vulkan layer did not confirm staged Horizon Haze strength {haze_strength}')
                 if haze != bool(haze_strength):

@@ -223,8 +223,15 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
 // shows no AO when the copy works), 9 the actor ownership mask.
 constexpr int DebugViews=9,SceneCopyView=8,ActorMaskView=9;
 
-// One ao.ini line ("key = value"; "hide = liquid, particle" takes class names). Returns false for a
-// malformed line or an unknown key.
+// ao.ini keys that remain: diagnostics only.
+inline bool diagnosticAoKey(const std::string& key){
+    for(const char* k:{"near","far","fov","depthmax","live","debug","masks","hide","equipmentfogtrace","tideglassmagmabracket"})
+        if(key==k)return true;
+    return false;
+}
+
+// One ao.ini line ("key = value"; "hide = liquid, particle" takes class names). ao.ini holds diagnostics only
+// (features come from the shared settings files). Returns false for a malformed line or any other key.
 inline bool applyAoLine(AoSettings& s,const char* line){
     char k[64]={};float v=0;
     int at=0;
@@ -240,76 +247,11 @@ inline bool applyAoLine(AoSettings& s,const char* line){
     else if(key=="far")s.farZ=std::clamp(v,50.f,100000.f);
     else if(key=="fov")s.fov=std::clamp(v,20.f,160.f);
     else if(key=="depthmax")s.depthMax=std::clamp(v,.1f,1.f);
-    else if(key=="radius")s.radius=std::clamp(v,.1f,10.f);
-    else if(key=="strength")s.strength=.6f*std::clamp(v,0.f,200.f)/100.f;
     else if(key=="debug")s.debug=std::clamp(int(v),0,DebugViews);
-    else if(key=="aomethod")s.method=unsigned(std::clamp(v,0.f,4.f));
-    else if(key=="aoactor")s.actorAo=v!=0.f;
-    else if(key=="aoquality")s.quality=unsigned(std::clamp(v,0.f,2.f));
-    else if(key=="nightbrightness")s.nightBrightness=unsigned(std::clamp(v,0.f,100.f));
-    else if(key=="aurora")s.aurora=unsigned(std::clamp(v,0.f,200.f));
-    else if(key=="staticshadows")s.staticShadows=unsigned(std::clamp(v,0.f,200.f));
-    else if(key=="staticshadowfar")s.staticShadowFar=v!=0.f;
-    else if(key=="actorshadows")s.actorShadows=v!=0.f;
-    else if(key=="wmocavity")s.wmoCavity=v==1.f;
-    else if(key=="shadowsoftness")s.staticShadowSoftness=unsigned(std::clamp(v,0.f,200.f));
-    else if(key=="shadowcontactradius")s.staticShadowContactRadius=unsigned(std::clamp(v,50.f,250.f));
-    else if(key=="cataloguelamps")s.catalogueLamps=v!=0.f;
-    else if(key=="cataloguefog")s.catalogueFog=v!=0.f;
-    else if(key=="equipmentfog")s.equipmentFog=v!=0.f;
     else if(key=="equipmentfogtrace")s.equipmentFogTrace=v!=0.f;
-    else if(key=="cataloguepointshadows")s.cataloguePointShadows=v!=0.f;
-    else if(key=="cataloguelamplimit")s.catalogueLampLimit=unsigned(std::clamp(v,0.f,64.f));
-    else if(key=="probegi")s.probeGi=v!=0.f;
-    else if(key=="probegistrength")s.probeGiStrength=unsigned(std::clamp(v,0.f,240.f));
-    else if(key=="tideglassunderwater")s.tideglassUnderwater=v!=0.f;
-    else if(key=="tideglasssurface")s.tideglassSurface=v!=0.f;
-    else if(key=="tideglassreflections")s.tideglassReflections=v!=0.f;
-    else if(key=="staticmirror")s.tideglassStaticMirror=v!=0.f;
-    else if(key=="tideglassactormirror")s.tideglassActorMirror=v!=0.f;
-    else if(key=="tideglassmagma")s.tideglassMagma=v!=0.f;
-    else if(key=="tideglassmagmashade")s.tideglassMagmaShade=v!=0.f;
-    else if(key=="tideglassmagmaglow")s.tideglassMagmaGlow=v!=0.f;
     else if(key=="tideglassmagmabracket")s.tideglassMagmaBracket=v!=0.f;
-    else if(key=="tideglasswakes")s.tideglassWakes=v!=0.f;
     else if(key=="live")s.live=v!=0.f;
     else if(key=="masks")s.masks=v!=0.f;
-    else if(key=="fog")s.fog=v!=0.f;
-    else if(key=="haze")s.haze=unsigned(std::clamp(v,0.f,100.f));
-    else if(key=="hazestart")s.hazeStart=unsigned(std::clamp(v,50.f,95.f));
-    else if(key=="hazeband")s.hazeBand=unsigned(std::clamp(v,2.f,15.f));
-    else if(key=="hazeterrain")s.hazeTerrain=v!=0.f;
-    else if(key=="hazeedge")s.hazeEdge=v!=0.f;
-    else if(key=="hazesolar")s.hazeSolar=v!=0.f;
-    else if(key=="rainfog")s.rainFog=unsigned(std::clamp(v,0.f,2.f));
-    else if(key=="bloom")s.bloom=v!=0;
-    else if(key=="worldfog")s.worldFog=v!=0;
-    else if(key=="regionalfog")s.regionalFog=v!=0;
-    else if(key=="fogterrain")s.fogTerrain=v!=0;
-    else if(key=="fognoise")s.fogNoise=v!=0;
-    else if(key=="fogclouds")s.fogClouds=v!=0;
-    else if(key=="fogclouddensity")s.fogCloudDensity=unsigned(std::clamp(v,0.f,200.f));
-    else if(key=="skyclouds")s.skyClouds=v!=0.f;
-    else if(key=="skycloudvolume")s.skyCloudVolume=v!=0.f;
-    else if(key=="skycloudcoverage")s.skyCloudCoverage=unsigned(std::clamp(v,0.f,100.f));
-    else if(key=="celestialstyle")s.foreverCelestial=v>=1.f;
-    else if(key=="celestialeffects")s.celestialEffects=v!=0.f;
-    else if(key=="rainlens")s.rainLens=v!=0;
-    else if(key=="rainlensstrength")s.rainLensStrength=.01f*std::clamp(v,0.f,100.f);
-    else if(key=="rainlenssize")s.rainLensSize=.01f*std::clamp(v,25.f,300.f);
-    else if(key=="rainrivulets")s.rainRivulets=v!=0;
-    else if(key=="snowlens")s.snowLens=v!=0;
-    else if(key=="snowfrost")s.snowFrost=v!=0;
-    else if(key=="sandlens")s.sandLens=v!=0;
-    else if(key=="snowlensstrength")s.snowLensStrength=.01f*std::clamp(v,0.f,100.f);
-    else if(key=="snowfroststrength")s.snowFrostStrength=.01f*std::clamp(v,0.f,100.f);
-    else if(key=="sandlensstrength")s.sandLensStrength=.01f*std::clamp(v,0.f,100.f);
-    else if(key=="snowlenssize")s.snowLensSize=.01f*std::clamp(v,25.f,300.f);
-    else if(key=="sandlenssize")s.sandLensSize=.01f*std::clamp(v,25.f,300.f);
-    else if(key=="weatherwinddirection")s.weatherWindDirection=unsigned(std::clamp(v,0.f,359.f));
-    else if(key=="weatherwindstrength")s.weatherWindStrength=unsigned(std::clamp(v,0.f,300.f));
-    else if(key=="weathercameramotion")s.weatherCameraMotion=v!=0;
-    else if(key=="godrays")s.godrays=v!=0;
     else return false;
     return true;
 }

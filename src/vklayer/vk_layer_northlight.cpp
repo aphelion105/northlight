@@ -27,6 +27,7 @@
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -2023,61 +2024,10 @@ void readAoSettings(nlvk::AoSettings& s){
     s.farZ=envFloat("NORTHLIGHT_VKLAYER_FAR",s.farZ,50.f,100000.f);
     s.fov=envFloat("NORTHLIGHT_VKLAYER_FOV",s.fov,20.f,160.f);
     s.depthMax=envFloat("NORTHLIGHT_VKLAYER_DEPTH_MAX",s.depthMax,.1f,1.f);
-    s.radius=envFloat("NORTHLIGHT_VKLAYER_AO_RADIUS",s.radius,.1f,10.f);
-    if(getenv("NORTHLIGHT_VKLAYER_AO_STRENGTH"))s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
-    s.method=unsigned(envFloat("NORTHLIGHT_VKLAYER_AO_METHOD",float(s.method),0.f,4.f));
-    s.quality=unsigned(envFloat("NORTHLIGHT_VKLAYER_AO_QUALITY",float(s.quality),0.f,2.f));
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_AO_ACTOR"))s.actorAo=atoi(v)!=0;
-    s.nightBrightness=unsigned(envFloat("NORTHLIGHT_VKLAYER_NIGHT_BRIGHTNESS",float(s.nightBrightness),0.f,100.f));
-    s.aurora=unsigned(envFloat("NORTHLIGHT_VKLAYER_AURORA",float(s.aurora),0.f,200.f));
-    s.staticShadows=unsigned(envFloat("NORTHLIGHT_VKLAYER_STATIC_SHADOWS",float(s.staticShadows),0.f,200.f));
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_ACTOR_SHADOWS"))s.actorShadows=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_STATIC_SHADOW_FAR"))s.staticShadowFar=atoi(v)!=0;
-    s.catalogueLamps=envFloat("NORTHLIGHT_VKLAYER_CATALOGUE_LAMPS",float(s.catalogueLamps),0.f,1.f)>0.f;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CATALOGUE_FOG"))s.catalogueFog=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_EQUIPMENT_FOG"))s.equipmentFog=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_EQUIPMENT_FOG_TRACE"))s.equipmentFogTrace=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CATALOGUE_POINT_SHADOWS"))s.cataloguePointShadows=atoi(v)!=0;
-    s.catalogueLampLimit=unsigned(envFloat("NORTHLIGHT_VKLAYER_CATALOGUE_LAMP_LIMIT",float(s.catalogueLampLimit),0.f,64.f));
-    s.probeGi=envFloat("NORTHLIGHT_VKLAYER_PROBE_GI",float(s.probeGi),0.f,1.f)>0.f;
-    s.probeGiStrength=unsigned(envFloat("NORTHLIGHT_VKLAYER_PROBE_GI_STRENGTH",float(s.probeGiStrength),0.f,240.f));
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_UNDERWATER"))s.tideglassUnderwater=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_SURFACE"))s.tideglassSurface=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA"))s.tideglassMagma=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_SHADE"))s.tideglassMagmaShade=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_GLOW"))s.tideglassMagmaGlow=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_BRACKET"))s.tideglassMagmaBracket=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_REFLECTIONS"))s.tideglassReflections=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_STATIC_MIRROR"))s.tideglassStaticMirror=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_ACTOR_MIRROR"))s.tideglassActorMirror=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_WAKES"))s.tideglassWakes=atoi(v)!=0;
-    s.haze=unsigned(envFloat("NORTHLIGHT_VKLAYER_HAZE",float(s.haze),0.f,100.f));
-    s.hazeStart=unsigned(envFloat("NORTHLIGHT_VKLAYER_HAZESTART",float(s.hazeStart),50.f,95.f));
-    s.hazeBand=unsigned(envFloat("NORTHLIGHT_VKLAYER_HAZEBAND",float(s.hazeBand),2.f,15.f));
-    s.rainFog=unsigned(envFloat("NORTHLIGHT_VKLAYER_RAINFOG",float(s.rainFog),0.f,2.f));
-    s.fogCloudDensity=unsigned(envFloat("NORTHLIGHT_VKLAYER_FOGCLOUDDENSITY",float(s.fogCloudDensity),0.f,200.f));
-    s.skyCloudCoverage=unsigned(envFloat("NORTHLIGHT_VKLAYER_SKYCLOUDCOVERAGE",float(s.skyCloudCoverage),0.f,100.f));
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SKYCLOUDS"))s.skyClouds=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SKYCLOUDVOLUME"))s.skyCloudVolume=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CELESTIALSTYLE"))s.foreverCelestial=atoi(v)>=1;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_CELESTIALEFFECTS"))s.celestialEffects=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_HAZETERRAIN"))s.hazeTerrain=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_HAZEEDGE"))s.hazeEdge=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_HAZESOLAR"))s.hazeSolar=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_BLOOM"))s.bloom=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_WORLDFOG"))s.worldFog=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_GODRAYS"))s.godrays=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_REGIONALFOG"))s.regionalFog=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOGTERRAIN"))s.fogTerrain=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOGNOISE"))s.fogNoise=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOGCLOUDS"))s.fogClouds=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_RAIN_LENS"))s.rainLens=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SNOW_LENS"))s.snowLens=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SNOW_FROST"))s.snowFrost=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_SAND_LENS"))s.sandLens=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_MASKS"))s.masks=atoi(v)!=0;
-    if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOG"))s.fog=atoi(v)!=0;
     if(const char* d=getenv("NORTHLIGHT_VKLAYER_AO_DEBUG"))s.debug=std::clamp(atoi(d),0,nlvk::DebugViews);
     if(const char* h=getenv("NORTHLIGHT_VKLAYER_HIDE")){
         uint32_t mask;
@@ -2091,38 +2041,44 @@ void readAoSettings(nlvk::AoSettings& s){
 }
 nlvk::AoSettings localAoSettings;
 
-bool readAoIni(const std::wstring& path,nlvk::AoSettings& settings,TerrainWeatherOptions* startupWeather=nullptr){
+bool readAoIni(const std::wstring& path,nlvk::AoSettings& settings){
     FILE* f=_wfopen(path.c_str(),L"r");
     if(!f)return false;
+    static std::set<std::string> reported;
     char line[256];
     while(fgets(line,sizeof line,f)){
         if(line[strspn(line," \t")] =='#'||!line[strspn(line," \t\r\n")])continue;
-        int at=0;
-        if(std::sscanf(line," terrainweather = %n",&at)==0&&at>0){
-            if(const auto mode=parseTerrainWeather(line+at)){
-                if(startupWeather)startupWeather->mode=*mode;
-                continue;
-            }
-        }
-        int enabled=0;
-        at=0;
-        if(std::sscanf(line," terrainweathertrace = %d %n",&enabled,&at)==1&&at>0&&!line[at]&&(enabled==0||enabled==1)){
-            if(startupWeather)startupWeather->trace=enabled!=0;
-            continue;
-        }
-        if(!nlvk::applyAoLine(settings,line))logf("ao.ini: ignored line: %s",line);
+        if(nlvk::applyAoLine(settings,line))continue;
+        char key[64]={};
+        if(std::sscanf(line," %63[a-z] =",key)==1&&!nlvk::diagnosticAoKey(key)){
+            if(reported.insert(key).second)logf("ao.ini: ignored (not a diagnostic setting): %s",key);
+        }else logf("ao.ini: ignored line: %s",line);
     }
     fclose(f);
     return true;
 }
-// Transitional: the ao.ini feature keys and NORTHLIGHT_VKLAYER_* feature variables are applied after the
-// shared mapping; removed in step 5.
+// Features come from the shared mapping; ao.ini and the allow-listed variables only add diagnostics.
 void rebuildAoSettings(){
     nlvk::AoSettings s=localAoSettings;
     applyLayerSettings(s);
     readAoIni(layerDir+L"\\ao.ini",s);
     readAoSettings(s);
     aoSettings=s;
+}
+void logAoSettings(){
+    const auto& s=aoSettings;
+    logf("CONTACTAO settings: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f aomethod=%u aoquality=%u "
+         "debug=%d live=%d masks=%d fog=%d haze=%u bloom=%d nightbrightness=%u worldfog=%d regionalfog=%d fogterrain=%d fognoise=%d "
+         "rainlens=%d snowlens=%d snowfrost=%d sandlens=%d hide=%s",
+         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.method,s.quality,s.debug,int(s.live),int(s.masks),int(s.fog),s.haze,
+         int(s.bloom),s.nightBrightness,int(s.worldFog),int(s.regionalFog),int(s.fogTerrain),int(s.fogNoise),
+         int(s.rainLens),int(s.snowLens),int(s.snowFrost),int(s.sandLens),hiddenText(s.hideClasses).c_str());
+    logf("OUTDOOR settings: hazestart=%u hazeband=%u hazeterrain=%d hazeedge=%d hazesolar=%d rainfog=%u fogclouds=%d fogclouddensity=%u",
+         s.hazeStart,s.hazeBand,int(s.hazeTerrain),int(s.hazeEdge),int(s.hazeSolar),s.rainFog,int(s.fogClouds),s.fogCloudDensity);
+    logf("SKYCLOUDS settings: skyclouds=%d skycloudcoverage=%u celestialstyle=%d",int(s.skyClouds),s.skyCloudCoverage,int(s.foreverCelestial));
+    logf("TIDEGLASS settings: tideglassunderwater=%d tideglasssurface=%d tideglassreflections=%d staticmirror=%d tideglassactormirror=%d",
+         int(s.tideglassUnderwater),int(s.tideglassSurface),int(s.tideglassReflections),int(s.tideglassStaticMirror),int(s.tideglassActorMirror));
+    logf("AURORA settings: aurora=%u",s.aurora);
 }
 void readAoFile(Device* dev){
     static ULONGLONG last=0;static FILETIME stamp{};
@@ -2150,18 +2106,7 @@ void readAoFile(Device* dev){
     actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup,std::memory_order_relaxed);
     equipmentFogWanted.store(s.equipmentFog,std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
-    logf("CONTACTAO ao.ini: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f aomethod=%u aoquality=%u "
-         "debug=%d live=%d masks=%d fog=%d haze=%u bloom=%d nightbrightness=%u worldfog=%d regionalfog=%d fogterrain=%d fognoise=%d "
-         "rainlens=%d snowlens=%d snowfrost=%d sandlens=%d hide=%s",
-         s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.method,s.quality,s.debug,int(s.live),int(s.masks),int(s.fog),s.haze,
-         int(s.bloom),s.nightBrightness,int(s.worldFog),int(s.regionalFog),int(s.fogTerrain),int(s.fogNoise),
-         int(s.rainLens),int(s.snowLens),int(s.snowFrost),int(s.sandLens),hiddenText(s.hideClasses).c_str());
-    logf("OUTDOOR ao.ini: hazestart=%u hazeband=%u hazeterrain=%d hazeedge=%d hazesolar=%d rainfog=%u fogclouds=%d fogclouddensity=%u",
-         s.hazeStart,s.hazeBand,int(s.hazeTerrain),int(s.hazeEdge),int(s.hazeSolar),s.rainFog,int(s.fogClouds),s.fogCloudDensity);
-    logf("SKYCLOUDS ao.ini: skyclouds=%d skycloudcoverage=%u celestialstyle=%d",int(s.skyClouds),s.skyCloudCoverage,int(s.foreverCelestial));
-    logf("TIDEGLASS ao.ini: tideglassunderwater=%d tideglasssurface=%d tideglassreflections=%d staticmirror=%d tideglassactormirror=%d",
-         int(s.tideglassUnderwater),int(s.tideglassSurface),int(s.tideglassReflections),int(s.tideglassStaticMirror),int(s.tideglassActorMirror));
-    logf("AURORA ao.ini: aurora=%u",s.aurora);
+    logAoSettings();
 }
 
 // ---- freeing per-target objects ----------------------------------------------------------------------
@@ -4051,17 +3996,16 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
     localAoSettings=aoSettings;
     TerrainWeatherOptions startupWeather=layerTerrainWeather();
     if(replayEnabled){
-        readAoIni(layerDir+L"\\ao.ini",localAoSettings,&startupWeather);
+        readAoIni(layerDir+L"\\ao.ini",localAoSettings);
         rebuildAoSettings();
     }
     layerTerrainWeatherFixture(startupWeather);
+    logAoSettings();
     hiddenClasses.store(aoSettings.hideClasses);
     actorSunStartup=replayEnabled&&aoSettings.actorShadows;
     actorMirrorStartup=replayEnabled&&aoSettings.tideglassActorMirror;
     std::call_once(stockSurfaceStartupOnce,[startupWeather]{
-        const char* override=getenv("NORTHLIGHT_VKLAYER_WMO_CAVITY");
-        wmoCavityStartup.store(override?!std::strcmp(override,"1"):replayEnabled&&aoSettings.wmoCavity,
-                              std::memory_order_relaxed);
+        wmoCavityStartup.store(replayEnabled&&aoSettings.wmoCavity,std::memory_order_relaxed);
         configureTerrainWeatherStartup(startupWeather);
     });
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
