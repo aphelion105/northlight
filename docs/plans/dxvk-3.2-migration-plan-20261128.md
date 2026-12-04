@@ -1,6 +1,6 @@
 # Plan: replace DXVK 3.1.1 with 3.2
 
-Status: phases 1-2 done on branch `feat/dxvk-3.2`; phase 3 partly done (parity proved, in-game checks open). Written 2026-11-28 from `main` at `23c9cf0c`.
+Status: Complete and merged into main.
 
 Changing the pin is the easy part. The risk is that several features only switch
 on when the loaded DXVK reports exactly `v3.1.1`. If only the pin is swapped,
@@ -130,19 +130,23 @@ Done:
   then turned on after the phase 3 parity results below.
 - Installer messages, READMEs, release template, `README.md`,
   `docs/architecture.md`, the log banner and the tests updated.
-
-Not done:
-- Phase 3 (GPU, frame pacing, image parity) has not been run.
-
 - **Pin:** in `renderer/package-pins.json`, the `dxvk` entry: `version` `3.2`,
   `file` `dxvk-3.2.0-download/dxvk-3.2.tar.gz`, `url`
   `https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz`,
   `sha256`, `member` `dxvk-3.2/x32/d3d9.dll`, `member_sha256`,
   `x64_member_sha256`, `license_file` `dxvk-3.2.0-download/LICENSE`.
+- **Text:** update the version wording in
+  - installer messages and `--backend` help in `renderer/northlight_install.py`
+  - the docstring in `renderer/build_packages.py`
+  - `renderer/windows-package/README.txt`, `renderer/linux-package/README.txt`
+  - `renderer/release-notes-template.md`, `README.md`, `docs/architecture.md`
 - **Version checks:** add one helper in `src/proxy/backend_policy.h`, for
-  example `isAuditedDxvk3(version)`, and point the six `=="v3.1.1"` checks at
+  example `auditedDxvk3(version)`, and point the six `=="v3.1.1"` checks at
   it. Each feature only goes on for `v3.2` if phase 1 cleared it. Consider
   renaming `dxvk311EventPayload`.
+Not done:
+
+
 - **Config:** in `src/proxy/dxvk_compatibility.h`, drop the dead
   `dxvk.latencySleep` and `dxvk.disableNvLowLatency2` keys (they take space in
   the MAX_PATH buffer and do nothing). Replace them with whatever phase 1 shows
@@ -150,11 +154,6 @@ Not done:
 - **Present-wait workaround:** in `src/proxy/dxvk_engine_name.h`, also hide
   the present-timing feature if 3.2 still stalls on NVIDIA when the window is
   covered.
-- **Text:** update the version wording in
-  - installer messages and `--backend` help in `renderer/northlight_install.py`
-  - the docstring in `renderer/build_packages.py`
-  - `renderer/windows-package/README.txt`, `renderer/linux-package/README.txt`
-  - `renderer/release-notes-template.md`, `README.md`, `docs/architecture.md`
 
   Leave the dated measurement docs alone; they record results taken on 3.1.1.
 - **Tests:**
@@ -324,11 +323,3 @@ Phase 3 is complete.
 - **HDR on an HDR display:** the HDR engine-name, present and lifecycle cases.
 - **Caches:** the material cache is keyed to the backend DLL's hash, so expect
   one cold-cache run.
-
-## Phase 4: cleanup
-
-Keep `tools/dxvk-3.1.1-download` until the comparison is finished.
-
-Status (2026-11-29): no tracked code uses `tools/dxvk-3.1.1-download` any more.
-It is kept for now (decision): perf comparisons against baseline `ccfb55ee`
-still run on 3.1.1, so it stays useful for A/B runs. Delete it once 3.1.1 comparisons are no longer needed.

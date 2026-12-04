@@ -2,12 +2,11 @@
 #include <string>
 
 namespace NorthlightDxvkCompatibility {
-// RESZ is exposed AND executed only with the AMD D3D9 identity (still true in DXVK 3.1.1 and 3.2).
+// RESZ is exposed AND executed only with the AMD D3D9 identity (still true in DXVK 3.2).
 // Captures read game buffers on the CPU; their mappings must be CPU-cached on
 // discrete GPUs. 0.3.189: DXVK 2.x reads d3d9.cachedDynamicBuffers, >=3.0 renamed it
 // d3d9.cachedWriteOnlyBuffers (it applies to DYNAMIC directly-mapped buffers, which captures
 // read on the CPU); each version ignores the other's unknown key, so both are set.
-// DXVK 3.1.1's descriptor heap produces blank autogen mips on NVIDIA 621.1.0;
 // the descriptor-buffer path preserves fresh and restored material maps (kept for 3.2: not shown fixed).
 // DXVK_CONFIG is process-local. Explicit inline overrides follow these defaults.
 inline std::string config(const std::string& existing,bool disableFse=false,bool latencyX86=false,bool latencySleep=true){

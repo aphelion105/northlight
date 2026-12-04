@@ -79,8 +79,8 @@ struct Win32BackendSys {
         presentWaitWorkaround=presentWaitRequested&&NorthlightBackend::isPackagedDxvk(kind)&&info.dxvk&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine;
         if(requested)logf("DXVK3 engine-name requested=1 eligible=%u wine=%u backend=%s version=%s",unsigned(engineNameWorkaround),unsigned(wine),NorthlightBackend::name(kind),info.dxvkVersion.c_str());
         const bool latencyX86=sizeof(void*)==4&&NorthlightBackend::auditedDxvk3(info.dxvkVersion)&&!wine;
-        // DXVK 3.2 removed dxvk.latencySleep (and its frame limiter); only 3.1.1 reads it.
-        const bool latencySleep=info.dxvkVersion=="v3.1.1";
+        // DXVK 3.2 removed dxvk.latencySleep (and its frame limiter);
+        const bool latencySleep=false;
         if(NorthlightBackend::isPackagedDxvk(kind))configureDxvkCompatibility(info,engineNameWorkaround,latencyX86,latencySleep);
     }
     HMODULE load(const std::wstring& path,unsigned long& error){

@@ -169,7 +169,7 @@ private:
             mergeTried_=true;
             D3DCAPS9 caps{};
             if(FAILED(d->GetDeviceCaps(&caps)))return false;
-            // DXVK 3.1.1 benefits from skipping zero-weight reads. Other backends
+            // DXVK 3.1.1 benefited from skipping zero-weight reads (Unknown if 3.2 does). Other backends
             // retain the measured predicated shader; only one variant is executed.
             if(zeroWeightAllowed_&&caps.MaxPixelShader30InstructionSlots>=kTemporalLightMergedZeroWeightShaderSlots){
                 if(SUCCEEDED(d->CreatePixelShader(kTemporalLightMergedZeroWeightShader,&mergedShader_)))zeroWeightActive_=true;
