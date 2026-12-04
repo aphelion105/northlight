@@ -35,6 +35,7 @@
 #include "stream_hooks.h"
 #include "settings_service.h"
 #include "settings_overlay.h"
+#include "vulkan_panel_session.h"
 #include "build_identity.h"
 #ifdef NORTHLIGHT_NATIVE_GX
 #include "vulkan_settings_fields.h"
@@ -5647,8 +5648,8 @@ struct VulkanSettingsSession {
     bool statusDirty=true;
     bool initialized=false;
     bool masterEnabled=true;
-    bool masterKeyHeld=false;
-    bool debugKeyHeld=false;
+    KeyEdge masterKey;
+    KeyEdge debugKey;
     bool inspectionDrawn=false;
     NorthlightEffectSwitches::WorldView worldView=NorthlightEffectSwitches::SceneView;
     NorthlightEffectSwitches::Hotkeys effectKeys;
@@ -5890,37 +5891,26 @@ bool renderVulkanSettings(void* window,const VulkanSettingsHost& host,unsigned w
                 },NorthlightSettings::WaterSettings::Embedded,true);
             session.revision=session.service->revision();
             session.monitor=std::make_unique<NorthlightHdr::OutputMonitor>();
-            if(GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay",1,rendererIni.c_str())){
-                wchar_t key[64]={};
-                char hotkey[64]={};
-                if(GetPrivateProfileStringW(L"Renderer",L"SettingsOverlayKey",L"",key,64,rendererIni.c_str()))
-                    WideCharToMultiByte(CP_UTF8,0,key,-1,hotkey,sizeof hotkey,nullptr,nullptr);
-                session.overlay=NorthlightOverlay::createVulkan(static_cast<HWND>(window),host,hotkey,session.service,
+            const auto panel=NorthlightOverlay::readPanelConfig(rendererIni);
+            if(panel.enabled){
+                session.overlay=NorthlightOverlay::createVulkan(static_cast<HWND>(window),host,panel.hotkey,session.service,
                     [](const char* line){logf("%s",line);});
             }
         }
         const auto hwnd=static_cast<HWND>(window);
         const bool foreground=hwnd&&GetForegroundWindow()==hwnd;
-        const auto down=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
-        const bool modifiers=down(VK_CONTROL)&&down(VK_SHIFT)&&!down(VK_MENU);
+        const bool modifiers=NorthlightOverlay::chordModifiersDown();
         if(session.effectKeys.poll(foreground,modifiers,componentKeysDown())){
             const auto& switches=session.effectKeys.settings;
             logf("NORTHLIGHT Vulkan components GI=%s shadows=%s fog=%s",
                 switches.gi?"ON":"OFF",switches.shadows?"ON":"OFF",switches.fog?"ON":"OFF");
         }
-        bool pressed=false;
-        if(!session.overlay||!session.overlay->masterHotkey(foreground,pressed)){
-            const bool held=foreground&&modifiers&&down(VK_F10);
-            pressed=held&&!session.masterKeyHeld;
-            session.masterKeyHeld=held;
-        }else session.masterKeyHeld=false;
-        const bool debugHeld=foreground&&modifiers&&down(VK_F12);
-        if(debugHeld&&!session.debugKeyHeld){
+        const bool pressed=NorthlightOverlay::masterHotkeyPressed(session.overlay.get(),session.masterKey,foreground,modifiers);
+        if(session.debugKey.press(foreground&&modifiers&&NorthlightOverlay::keyDown(VK_F12))){
             session.worldView=NorthlightEffectSwitches::nextWorldView(session.worldView);
             logf("World debug %u (%s) backend=Vulkan",unsigned(session.worldView),
                 NorthlightEffectSwitches::worldViewName(session.worldView));
         }
-        session.debugKeyHeld=debugHeld;
         if(pressed){
             session.masterEnabled=!session.masterEnabled;
             logf("NORTHLIGHT Vulkan effects %s (Ctrl+Shift+F10)",session.masterEnabled?"ON":"OFF");

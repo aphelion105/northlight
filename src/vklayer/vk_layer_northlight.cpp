@@ -43,6 +43,10 @@
 #include "settings_ui_vert.h"
 #include "settings_ui_frag.h"
 #include "../overlay/vulkan_settings_host.h"
+#include "../overlay/settings_overlay.h"
+#include "../overlay/vulkan_panel_session.h"
+#include "../core/performance_monitor.h"
+#include "imgui.h"
 #include "actor_AOActorPrepare.h"
 #include "actor_HBAOActorOnly.h"
 #include "actor_GTAOActorOnly.h"
@@ -1180,6 +1184,7 @@ nlvk::AoSettings aoSettings;     // ao.ini (see the contact AO section)
 std::mutex frameLock;            // guards frameState (see the frame state section)
 
 #include "effect_host.inl"       // the effect host (groundwork G2): targets, Regs, pipelines, freeing, timing
+void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel session (window null: any)
 #include "settings_overlay.inl"  // the settings panel drawn at present time
 #include "water_scene_copy.inl"
 #include "tideglass_static_mirror.inl"
@@ -2096,6 +2101,7 @@ void rebuildAoSettings(){
     applyLayerSettings(s);
     readAoIni(layerDir+L"\\ao.ini",s);
     readAoSettings(s);
+    layerDiagApply(s);
     aoSettings=s;
 }
 void logAoSettings(){
@@ -2127,6 +2133,7 @@ void readAoFile(Device* dev){
         if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)&&CompareFileTime(&a.ftLastWriteTime,&stamp)!=0&&
            readAoIni(path,localAoSettings)){
             stamp=a.ftLastWriteTime;
+            layerDiagReset();   // a later ao.ini change overrides the panel's live diagnostics
             changed=true;
         }
     }
@@ -3960,7 +3967,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue,const VkPresentInfo
         logf("CAPTURE begin at present %llu (dumping submits until present %llu)",frame,frame+2);
         logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
     }
-    const VkResult result=overlayPresent(dev,queue,info);
+    const OverlayDrawFn panelDraw=layerPanelFrame(dev,info);
+    const VkResult result=overlayPresent(dev,queue,info,panelDraw);
     if(result==VK_SUCCESS||result==VK_SUBOPTIMAL_KHR){
         std::lock_guard<std::mutex> guard(dev->presentationLock);
         for(uint32_t i=0;i<info->swapchainCount;++i){

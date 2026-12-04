@@ -447,13 +447,17 @@ void overlaySwapchainGone(Device* dev,VkSwapchainKHR swapchain){
     if(!o)return;
     std::lock_guard<std::mutex> frame(o->frameLock);
     std::unique_ptr<OverlaySwap> swap;
+    std::vector<std::uintptr_t> remaining;
     {
         std::lock_guard<std::mutex> g(o->lock);
         const auto i=o->swaps.find(swapchain);
         if(i==o->swaps.end())return;
         swap=std::move(i->second);
         o->swaps.erase(i);
+        for(const auto& entry:o->swaps)remaining.push_back(reinterpret_cast<std::uintptr_t>(entry.second->hwnd));
     }
+    // The panel goes with the window's last swapchain; a recreate (resize, fullscreen, vsync) keeps it open.
+    if(swap->hwnd&&!nlvk::windowStillShown(remaining,reinterpret_cast<std::uintptr_t>(swap->hwnd)))layerPanelGone(swap->hwnd);   // restores the window procedure
     overlayTargetFree(dev,swap->target);
 }
 
@@ -461,6 +465,7 @@ void overlayDeviceGone(Device* dev){
     auto* o=dev->overlay;
     if(!o)return;
     const VkDevice h=dev->handle;
+    layerPanelGone(nullptr);
     dev->DeviceWaitIdle(h);
     for(auto& entry:o->swaps)overlayTargetFree(dev,entry.second->target);
     o->swaps.clear();
@@ -474,6 +479,23 @@ void overlayDeviceGone(Device* dev){
     if(o->sampler)dev->DestroySampler(h,o->sampler,nullptr);
     dev->overlay=nullptr;
     delete o;
+}
+
+// The window and size of the first overlay-capable swapchain of a present (false: none).
+// `drawable` is false for a swapchain the panel cannot be drawn into (format); its window still serves the hotkeys.
+bool overlayWindowOf(Device* dev,const VkPresentInfoKHR* info,HWND& hwnd,VkExtent2D& extent,bool& drawable){
+    auto* o=dev->overlay;
+    if(!o)return false;
+    std::lock_guard<std::mutex> g(o->lock);
+    bool found=false;
+    for(uint32_t i=0;i<info->swapchainCount;++i){
+        const auto s=o->swaps.find(info->pSwapchains[i]);
+        if(s==o->swaps.end()||!s->second->hwnd)continue;
+        if(found&&s->second->refused)continue;
+        hwnd=s->second->hwnd;extent=s->second->extent;drawable=!s->second->refused&&!o->disabled;found=true;
+        if(drawable)break;
+    }
+    return found;
 }
 
 // QueuePresentKHR. `draw` (the panel session, step 9) calls the host callbacks for the first overlay-capable

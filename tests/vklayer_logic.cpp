@@ -4,6 +4,7 @@
 #include "shared_quality.h"
 #include "water_capture_plan.h"
 #include "../src/world/water_liquid_tiles.h"
+#include "../src/core/key_edge.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -410,7 +411,38 @@ static void sharedQuality(){
     CHECK(!nlvk::familyOn(nlvk::Family::Sky,false)&&nlvk::familyOn(nlvk::Family::Sky,true));
 }
 
+// Panel session rules: the Ctrl+Shift+F12 debug-view cycle (polled with or without the panel), when the panel exists, polled hotkeys.
+static void panelLogic(){
+    using namespace nlvk;
+    CHECK(nextDebugView(0)==1);
+    CHECK(nextDebugView(DebugViews-1)==DebugViews);
+    CHECK(nextDebugView(DebugViews)==0);   // wraps back to off
+    CHECK(nextDebugView(-3)==0&&nextDebugView(DebugViews+5)==0);
+    int view=0;for(int i=0;i<DebugViews+1;++i)view=nextDebugView(view);
+    CHECK(view==0);                        // a full cycle returns to the start
+    CHECK(panelWanted(true,true));
+    CHECK(!panelWanted(false,true));       // [Renderer] SettingsOverlay=0: no panel
+    CHECK(!panelWanted(true,false));
+    // A swapchain recreate (resize, fullscreen, vsync) creates the new swapchain before the old one is destroyed:
+    // the panel's window is still shown by the survivor, so its session must stay.
+    CHECK(windowStillShown({7,9},7));
+    CHECK(!windowStillShown({9},7));
+    CHECK(!windowStillShown({},7));
+    CHECK(!windowStillShown({0},0));       // a swapchain without a window never keeps a session alive
+    CHECK(freshGpuMs(3.2f,1000,1500)==3.2f);   // a reading is reported while it is under a second old
+    CHECK(freshGpuMs(3.2f,1000,2000)<0);       // older (effects off, loading screen): no reading
+    CHECK(freshGpuMs(3.2f,0,10)<0);            // never measured
+    CHECK(freshGpuMs(-1.f,1000,1100)<0);
+    KeyEdge key;                           // polled hotkeys (Ctrl+Shift+F10 / F12): one press per hold
+    CHECK(!key.press(false));
+    CHECK(key.press(true));
+    CHECK(!key.press(true)&&!key.press(true));
+    CHECK(!key.press(false));
+    CHECK(key.press(true));                // released and pressed again
+}
+
 int main(int argc,char** argv){
+    panelLogic();
     projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);

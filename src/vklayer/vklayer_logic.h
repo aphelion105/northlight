@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 #include "../core/effect_registers.h"
 
 namespace nlvk {
@@ -222,6 +223,20 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
 // shows no AO when the copy works), 9 the actor ownership mask.
 constexpr int DebugViews=9,SceneCopyView=8,ActorMaskView=9;
+// Ctrl+Shift+F12: the next debug view, wrapping from the last back to 0 (off); an out-of-range value restarts at 0.
+inline int nextDebugView(int view){return view<0||view>=DebugViews?0:view+1;}
+// The panel session exists only with [Renderer] SettingsOverlay on and a settings service (the window is known by then).
+inline bool panelWanted(bool settingsOverlay,bool haveService){return settingsOverlay&&haveService;}
+// A swapchain recreate creates the new swapchain before it destroys the old one: the panel session of a window goes
+// only when no remaining swapchain (`windows`, one entry per swapchain, 0 = none) still shows that window.
+inline bool windowStillShown(const std::vector<std::uintptr_t>& windows,std::uintptr_t window){
+    return window&&std::find(windows.begin(),windows.end(),window)!=windows.end();
+}
+// The layer GPU time to show: the last reading while it is under a second old (`at`/`now` in ms, 0 = never measured),
+// else -1. Effects off or a loading screen run no layer pass, so an old reading must not look current.
+inline float freshGpuMs(float ms,unsigned long long at,unsigned long long now){
+    return ms>=0&&at&&now>=at&&now-at<1000?ms:-1.f;
+}
 
 // ao.ini keys that remain: diagnostics only.
 inline bool diagnosticAoKey(const std::string& key){

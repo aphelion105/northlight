@@ -22,6 +22,14 @@ nlvk::SharedWater readSharedWater() {
     return w;
 }
 
+// The families whose evidence gate is open, comma separated (empty: none).
+std::string layerAcceptedFamilies() {
+    std::string accepted;
+    for (unsigned i = 0; i < unsigned(nlvk::Family::Count); ++i)
+        if (nlvk::familyAccepted[i]) accepted += (accepted.empty() ? "" : ", ") + std::string(nlvk::familyName(nlvk::Family(i)));
+    return accepted;
+}
+
 // Once per process after layerDir is known: the D3D9 proxy's startup sequence, file creation, first read.
 void layerSettingsStartup() {
     namespace S = NorthlightSettings;
@@ -58,9 +66,7 @@ void layerSettingsStartup() {
         logf("SETTINGS failed, using built-in defaults");
     }
     L.water = readSharedWater();
-    std::string accepted;
-    for (unsigned i = 0; i < unsigned(nlvk::Family::Count); ++i)
-        if (nlvk::familyAccepted[i]) accepted += (accepted.empty() ? "" : ", ") + std::string(nlvk::familyName(nlvk::Family(i)));
+    const std::string accepted = layerAcceptedFamilies();
     logf("GATE evidence=%d accepted=%s", int(L.evidence), accepted.empty() ? "none" : accepted.c_str());
 }
 
@@ -86,13 +92,16 @@ void layerSettingsReleaseService() {
     L.service.reset();
 }
 
+// Live panel session state (Ctrl+Shift+F10 master toggle, diagnostics edits); changes ask for a rebuild.
+std::atomic<bool> layerMasterOff{false}, layerSettingsDirty{false};
 // Once per present: panel changes reach the layer through the Service, never by polling the files.
 bool layerSettingsPoll() {
     auto& L = layerSettings;
-    if (!L.service) return false;
+    const bool dirty = layerSettingsDirty.exchange(false);
+    if (!L.service) return dirty;
     try {
         const auto update = L.service->after(L.revision);
-        if (!update) return false;
+        if (!update) return dirty;
         L.quality = update->runtime->quality;
         L.revision = update->revision;
         L.service->acknowledge(*update);
@@ -100,15 +109,17 @@ bool layerSettingsPoll() {
         logf("SETTINGS applied preset=%s", NorthlightQuality::name(L.quality.preset));
         return true;
     } catch (...) {
-        return false;
+        return dirty;
     }
 }
 
 // Features from the shared settings; diagnostic fields of s stay as they are.
 void applyLayerSettings(nlvk::AoSettings& s) {
     const auto& L = layerSettings;
-    nlvk::applySharedQuality(s, L.quality, L.water, L.evidence);
-    const auto extras = nlvk::gatedExtras(L.quality, L.evidence);
+    NorthlightQuality::Settings quality = L.quality;
+    if (layerMasterOff.load(std::memory_order_relaxed)) quality.effects = 0;   // Ctrl+Shift+F10: Effects=0 on top
+    nlvk::applySharedQuality(s, quality, L.water, L.evidence);
+    const auto extras = nlvk::gatedExtras(quality, L.evidence);
     gatedSpellFog.store(extras.spellFog, std::memory_order_relaxed);
     gatedRegionalAppearance.store(extras.regionalAppearance, std::memory_order_relaxed);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -142,6 +153,154 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_TIDEGLASS_WAKES", s.tideglassWakes);
     if (const char* v = getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE")) gatedRegionalAppearance.store(atoi(v) != 0);
 #endif
+}
+
+// ---- panel session (the shared ImGui settings panel, drawn by settings_overlay.inl) ------------------------------
+// Live-only diagnostics edits from the panel's "Vulkan layer" section (-1: not edited). A later ao.ini change resets
+// them. Trivial members only: no static destructor runs at unload.
+struct LayerDiag {
+    std::atomic<int> debug{-1}, masks{-1};
+    std::atomic<long long> hide{-1};
+    std::atomic<int> debugApplied{0}, masksApplied{1};
+    std::atomic<long long> hideApplied{0};
+};
+LayerDiag layerDiag;
+void layerDiagReset() {
+    layerDiag.debug = -1;
+    layerDiag.masks = -1;
+    layerDiag.hide = -1;   // the caller (readAoFile) is already rebuilding: no dirty flag, or the next present rebuilds again
+}
+void layerDiagApply(nlvk::AoSettings& s) {
+    if (layerDiag.debug >= 0) s.debug = layerDiag.debug;
+    if (layerDiag.masks >= 0) s.masks = layerDiag.masks != 0;
+    if (layerDiag.hide >= 0) s.hideClasses = uint32_t(layerDiag.hide);
+    layerDiag.debugApplied = s.debug;
+    layerDiag.masksApplied = s.masks ? 1 : 0;
+    layerDiag.hideApplied = s.hideClasses;
+}
+
+struct PanelSession {   // trivial: the overlay is deleted by layerPanelGone (swapchain / device teardown), never statically
+    NorthlightOverlay::Overlay* overlay = nullptr;
+    HWND hwnd = nullptr;
+    bool tried = false;
+    KeyEdge masterKey, debugKey;
+};
+PanelSession panelSession;
+bool panelPinned = false;
+
+void layerPanelGone(HWND window) {
+    auto& p = panelSession;
+    if (window && p.hwnd != window) return;
+    if (p.overlay) {
+        delete p.overlay;   // restores the window procedure
+        logf("OVERLAY panel closed");
+    }
+    p = PanelSession{};
+}
+
+// The panel's "Vulkan layer" section of the Diagnostics page (called inside the panel's ImGui frame).
+void layerDiagnostics(float) {
+    static const char* const views[] = {"0 off", "1", "2", "3", "4", "5", "6", "7", "8 scene copy", "9 actor mask"};
+    static_assert(std::size(views) == size_t(nlvk::DebugViews) + 1, "one name per debug view");
+    int view = layerDiag.debugApplied;
+    if (ImGui::Combo("Debug view", &view, views, int(std::size(views)))) {
+        layerDiag.debug = view;
+        layerSettingsDirty = true;
+        logf("LAYER debug view %d", view);
+    }
+    bool masks = layerDiag.masksApplied != 0;
+    if (ImGui::Checkbox("Actor masks", &masks)) {
+        layerDiag.masks = masks ? 1 : 0;
+        layerSettingsDirty = true;
+    }
+    static char hide[128] = {};
+    if (ImGui::InputText("Hide classes", hide, sizeof hide, ImGuiInputTextFlags_EnterReturnsTrue)) {
+        uint32_t mask = 0;
+        if (nlvk::parseDrawClasses(hide, mask)) {
+            layerDiag.hide = mask;
+            layerSettingsDirty = true;
+        } else logf("DRAWCLASS panel hide=%s has an unknown class", hide);
+    }
+    ImGui::Text("Hidden class mask: 0x%llx", (unsigned long long)layerDiag.hideApplied.load());
+    ImGui::TextDisabled("Edits here last until ao.ini changes.");
+    const std::string accepted = layerAcceptedFamilies();
+    ImGui::Text("Evidence switch: %s", layerSettings.evidence ? "on" : "off");
+    ImGui::Text("Accepted families: %s", accepted.empty() ? "none" : accepted.c_str());
+    ImGui::Text("GPU budget level: %u", gpuBudgetLevel.load());
+    const float ms = gpuBudgetReadingMs();
+    if (ms >= 0) ImGui::Text("Layer GPU time: %.2f ms", ms);
+    else ImGui::Text("Layer GPU time: n/a");
+    if (layerMasterOff.load()) ImGui::TextColored(ImVec4(1.f, .6f, .2f, 1.f), "Layer effects are OFF (Ctrl+Shift+F10)");
+}
+
+// Once per present, before overlayPresent: creates the panel session, polls the hotkeys, feeds the performance monitor.
+// Returns the draw callback when the panel is open (an empty one leaves the present untouched).
+OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info) {
+    OverlayDrawFn draw;
+    if (!dev->overlay) return draw;
+    HWND hwnd = nullptr;
+    VkExtent2D extent{};
+    bool drawable = false;
+    if (!overlayWindowOf(dev, info, hwnd, extent, drawable)) return draw;
+    std::lock_guard<std::mutex> frame(dev->overlay->frameLock);
+    auto& p = panelSession;
+    const bool foreground = GetForegroundWindow() == hwnd;
+    if (!p.overlay && !p.tried && drawable) {
+        p.tried = true;
+        p.hwnd = hwnd;
+        const auto config = NorthlightOverlay::readPanelConfig(settingsRoot() / L"northlight-renderer.ini");
+        if (nlvk::panelWanted(config.enabled, layerSettings.service != nullptr)) {
+            auto host = overlayHost(dev);
+            host.unavailableReason = "Not active on the Vulkan layer yet.";
+            host.diagnostics = &layerDiagnostics;
+            try {
+                p.overlay = NorthlightOverlay::createVulkan(hwnd, host, config.hotkey, layerSettings.service,
+                                                            [](const char* line) { logf("%s", line); }).release();
+            } catch (...) {
+                logf("OVERLAY disabled: panel creation failed");
+            }
+            if (p.overlay && !panelPinned) {   // a still-chained window procedure must never point into unloaded code
+                HMODULE self = nullptr;
+                panelPinned = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                                 reinterpret_cast<LPCWSTR>(&layerPanelGone), &self) != 0;
+            }
+            logf(p.overlay ? "OVERLAY panel ready" : "OVERLAY panel not created");
+        } else logf("OVERLAY panel off (SettingsOverlay=0 or no settings service)");
+    }
+    const bool modifiers = NorthlightOverlay::chordModifiersDown();
+    if (NorthlightOverlay::masterHotkeyPressed(p.overlay, p.masterKey, foreground, modifiers)) {
+        const bool off = !layerMasterOff.load();
+        layerMasterOff = off;
+        layerSettingsDirty = true;
+        logf("NORTHLIGHT Vulkan layer effects %s (Ctrl+Shift+F10)", off ? "OFF" : "ON");
+    }
+    if (p.debugKey.press(foreground && modifiers && NorthlightOverlay::keyDown(VK_F12))) {
+        const int current = layerDiag.debug >= 0 ? layerDiag.debug.load() : layerDiag.debugApplied.load();
+        const int next = nlvk::nextDebugView(current);
+        layerDiag.debug = next;
+        layerSettingsDirty = true;
+        logf("LAYER debug view %d", next);
+    }
+
+    auto& monitor = NorthlightPerformance::store();
+    const auto owner = reinterpret_cast<std::uintptr_t>(hwnd);
+    if (monitor.wanted(owner)) {
+        LARGE_INTEGER now{}, frequency{};
+        QueryPerformanceCounter(&now);
+        QueryPerformanceFrequency(&frequency);
+        NorthlightPerformance::Frame sample;
+        sample.at = NorthlightPerformance::nowMs();
+        sample.sceneWidth = extent.width;
+        sample.sceneHeight = extent.height;
+        const float ms = gpuBudgetReadingMs();
+        if (ms >= 0) sample.effectsGpuMs = ms;
+        monitor.publish(owner, now.QuadPart, frequency.QuadPart, foreground, sample);
+    }
+    if (p.overlay && p.hwnd == hwnd && p.overlay->visible())
+        draw = [](HWND window, uint32_t width, uint32_t height) {
+            if (panelSession.overlay) panelSession.overlay->drawVulkan(window, width, height);
+        };
+    return draw;
 }
 
 // Startup terrain-weather options from the mapping (and the fixture-only overrides).

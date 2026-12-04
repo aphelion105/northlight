@@ -315,6 +315,13 @@ void hostLogTiming(Device* dev,const char* when){
 }
 // GpuBudgetMs level the layer's passes currently run at (0 = full image). Written once per present, read when rows are filled.
 std::atomic<unsigned> gpuBudgetLevel{0};
+// The layer's GPU ms of the last present interval that had a reading (-1 until one exists) and its GetTickCount64 time;
+// panel diagnostics and performance monitor read it through gpuBudgetReadingMs, which drops a reading over a second old.
+std::atomic<float> gpuBudgetLastMs{-1.f};
+std::atomic<unsigned long long> gpuBudgetLastTick{0};
+float gpuBudgetReadingMs(){
+    return nlvk::freshGpuMs(gpuBudgetLastMs.load(std::memory_order_relaxed),gpuBudgetLastTick.load(std::memory_order_relaxed),GetTickCount64());
+}
 // Once per present: feeds the D3D9 budget controller (core/gpu_budget.h) with the layer's own GPU time since the last present.
 // Same shape as the D3D9 proxy's gpuBudgetFrame, except there is no GPU-bound measurement, so lighten stays true.
 void gpuBudgetFrame(Device* dev,unsigned budgetMs,bool profile,bool diagnostics){
@@ -330,6 +337,10 @@ void gpuBudgetFrame(Device* dev,unsigned budgetMs,bool profile,bool diagnostics)
     else if(ms>=0)t.budget.update(float(budgetMs),ms,dt);
     const unsigned level=t.budget.level;
     gpuBudgetLevel.store(level,std::memory_order_relaxed);
+    if(ms>=0){
+        gpuBudgetLastMs.store(ms,std::memory_order_relaxed);
+        gpuBudgetLastTick.store(GetTickCount64(),std::memory_order_relaxed);
+    }
     if(level!=before){
         ++t.budgetChanges;
         if(t.budgetChanges<=32||diagnostics)

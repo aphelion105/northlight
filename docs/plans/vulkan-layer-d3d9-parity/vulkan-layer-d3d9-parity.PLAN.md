@@ -245,7 +245,7 @@ ACs marked *(later family plans)* belong to the umbrella and cannot be met by th
 - [ ] AC-15 Every client code patch is listed in the tracker with purpose, measured benefit, signature and verified build, and is skipped when its signature is absent. → step 10 (empty table; no patch in this slice).
 - [ ] AC-16 Every acceptance receipt records client SHA-256, layer DLL hash, shader manifest hash, GPU/driver, scene, resolution and settings. → step 10 (receipt template); receipts themselves *(later family plans)*.
 - [ ] AC-17 `python scripts/run_tests.py --suite vklayer --strict`, `--suite source --strict`, `--suite architecture --strict` and `--suite gpu --strict` pass, including after every change to shared code; `python scripts/build_renderer.py --native-static` still builds. → every step.
-- [ ] AC-18 No layer file copies logic or shader source that exists in a shared module or another backend; reused code (settings `Service`, schema, overlay/panel, ImGui, `NorthlightGpuBudget::Controller`, `NorthlightPerformance::store`) is included from the shared module. → steps 2, 6, 7, 8, 9.
+- [x] AC-18 No layer file copies logic or shader source that exists in a shared module or another backend; reused code (settings `Service`, schema, overlay/panel, ImGui, `NorthlightGpuBudget::Controller`, `NorthlightPerformance::store`) is included from the shared module. → steps 2, 6, 7, 8, 9.
 - [ ] AC-19 `docs/x64-vulkan-parity.md` uses the D3D9 proxy as its reference column; `grep -niE "serves as the reference|supplies the comparison contract" docs/x64-vulkan-parity.md docs/plans/x64-vulkan-layer-migration.md docs/x64-vulkan-layer.md` returns no hit naming Native Vulkan or the source-linked implementation (today: `docs/x64-vulkan-parity.md:3`, `docs/plans/x64-vulkan-layer-migration.md:15`); `grep -niE "against Native Vulkan" docs/x64-vulkan-layer.md` returns no hit (today: line 937). Allowed hits: sentences naming the x64 D3D9 proxy, or Native Vulkan only as the reference for the four layer extras. → steps 10, 11.
 
 ## 5. Decisions log
@@ -306,7 +306,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Satisfies* AC-1, AC-10, AC-14, AC-18
   - *Commit* `Add present-time settings overlay renderer to Vulkan layer`
 
-- [ ] **4.3 Wire the panel session, hotkeys and diagnostics** — step 9
+- [x] **4.3 Wire the panel session, hotkeys and diagnostics** — step 9
   - *Done when* the source/logic test (overlay only with `SettingsOverlay` on, F12 cycle wraps) passes; in game Ctrl+Shift+F11 opens the panel, Ctrl+Shift+F10 toggles effects, Ctrl+Shift+F12 cycles debug views (manual, AC-10)
   - *Satisfies* AC-5, AC-10, AC-18
   - *Commit* `Host the shared settings panel in the Vulkan layer`
