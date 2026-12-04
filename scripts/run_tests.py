@@ -14,8 +14,9 @@ in tests/KNOWN_FAILURES.md: it still runs, a failure is reported XFAIL and does 
 a pass is reported XPASS (remove the tag).
 Named suites live in tests/suites.json. --strict requires PASS for every selection;
 --list never probes tools. Every run records input hashes and rejects source drift.
-Tests run under `nice -n 15`, 4 at a time, slow ones first; GPU/`timing` tests run alone
-at the end. Reports go to out/test-output/<unique-run>/<test>/ unless --record is given.
+Tests run under `nice -n 15`, max(4, cpus/2) at a time (-j to change), longest first (durations from
+the last run in out/test-durations.json, else `slow` tests first); GPU/`timing` tests run alone
+at the end (an explicit -j N > 1 lets GPU tests overlap; `timing` tests still run alone). A timeout kills the test's whole process tree. Reports go to out/test-output/<unique-run>/<test>/ unless --record is given.
 """
 import argparse
 import concurrent.futures as cf
@@ -133,7 +134,7 @@ def execute(command, *, timeout, **kwargs):
 
 
 def default_jobs(suite):
-    return 1 if suite in ('architecture', 'gpu') else max(4, (os.cpu_count() or 4) // 2)
+    return 1 if suite == 'gpu' else max(4, (os.cpu_count() or 4) // 2)
 
 
 def load_durations():
@@ -279,7 +280,7 @@ def discover(patterns, everything=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: tests/test_*.py)')
-    ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default 4; architecture/GPU suites 1)')
+    ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default max(4, cpus/2); gpu suite 1). An explicit N > 1 also lets GPU tests overlap; timing tests always run alone')
     ap.add_argument('--suite', help='named test suite from tests/suites.json')
     ap.add_argument('--list', action='store_true', help='list the selection without probing tools or running tests')
     ap.add_argument('--strict', action='store_true', help='require PASS for every selected test; no skips or known failures')
@@ -422,9 +423,10 @@ def main(argv=None):
             last = f'known-fail: {known_fail.get(t.name, "")} | {last}' if status == 'XFAIL' else 'passes now: remove known-fail'
         return t.name, (status, time.perf_counter() - start, last[:300])
 
-    # Device tests and timing tests never compete within this runner.
+    # Timing tests never compete within this runner. Device tests do not either, unless -j N asks for N.
     def exclusive(item):
-        return 'timing' in item[1] or {'windows-gpu', 'vulkan'} & set(info[item[0]][0])
+        device = {'windows-gpu', 'vulkan'} & set(info[item[0]][0])
+        return 'timing' in item[1] or bool(device) and not (args.jobs and args.jobs > 1)
     parallel = [i for i in plan if not exclusive(i)]
     history = load_durations()
     # Longest first keeps every worker busy to the end; unknown 'slow' tests count as longest.

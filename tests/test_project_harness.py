@@ -118,9 +118,9 @@ class ProjectHarness(unittest.TestCase):
             self.assertEqual(self.invoke('--suite','source'),0)
         self.assertEqual(listing.call_count,1)
 
-    def test_default_jobs_scale_with_cpus_but_device_suites_stay_serial(self):
+    def test_default_jobs_scale_with_cpus_but_the_gpu_suite_stays_serial(self):
         with mock.patch.object(runner.os,'cpu_count',return_value=16):
-            self.assertEqual(runner.default_jobs(None),8);self.assertEqual(runner.default_jobs('gpu'),1)
+            self.assertEqual(runner.default_jobs(None),8);self.assertEqual(runner.default_jobs('architecture'),8);self.assertEqual(runner.default_jobs('gpu'),1)
         with mock.patch.object(runner.os,'cpu_count',return_value=2):self.assertEqual(runner.default_jobs(None),4)
         with mock.patch.object(runner.os,'cpu_count',return_value=None):self.assertEqual(runner.default_jobs(None),4)
 
@@ -144,6 +144,28 @@ class ProjectHarness(unittest.TestCase):
                          stdout=subprocess.DEVNULL,stderr=subprocess.STDOUT)
         time.sleep(.5);size=beat.stat().st_size;time.sleep(1)
         self.assertEqual(beat.stat().st_size,size,'a grandchild outlived the timeout')
+
+    def concurrency(self,tag,*arguments):
+        """Highest number of tests running at once for two tests carrying `tag`."""
+        self.test.write_text(tag);self.add_test('test_other.py',tag)
+        lock=threading.Lock();state={'now':0,'peak':0}
+        def run(command,**kwargs):
+            with lock:state['now']+=1;state['peak']=max(state['peak'],state['now'])
+            time.sleep(.3)
+            with lock:state['now']-=1
+            return subprocess.CompletedProcess([],0)
+        self.run.side_effect=run
+        self.assertEqual(self.invoke('--suite','source',*arguments),0)
+        return state['peak']
+
+    def test_device_tests_run_one_at_a_time_by_default(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n'),1)
+
+    def test_explicit_jobs_let_device_tests_overlap(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n','-j','2'),2)
+
+    def test_timing_tests_stay_alone_whatever_the_job_count(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu timing\n','-j','2'),1)
 
     def test_pass_report_binds_selection_commands_and_inputs(self):
         self.assertEqual(self.invoke('--suite','source','--strict'),0)
