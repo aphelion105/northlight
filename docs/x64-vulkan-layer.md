@@ -305,18 +305,6 @@ before you relaunch the client.
 Move new pure logic into `vklayer_logic.h` and test it there. Check a new
 injected pass in `vklayer_gpu.cpp`'s scene.
 
-## Run
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -ContactAO
-```
-
-The launcher sets `VK_ADD_LAYER_PATH`, `VK_LOADER_LAYERS_ENABLE` and
-`VK_INSTANCE_LAYERS` for the child process only, then starts
-`<client>\WowClient64.exe -vulkan` from the client folder. The client folder
-comes from `[paths] client` in `northlight.local.ini`; on this machine it is
-`D:\Games\wow64`.
-
 | Switch | Effect |
 | --- | --- |
 | *(none)* | Pass-through logging only (the launcher sets mode 0; without it the layer defaults to mode 3) |
@@ -414,8 +402,7 @@ python scripts/package_vulkan_layer.py --install D:\Games\wow64
 python scripts/package_vulkan_layer.py --uninstall D:\Games\wow64
 ```
 
-By default the script writes only to the out folder: `out/vklayer-package`
-and `out/vklayer-package.zip`. Installing is optional and needs the client
+By default the script writes only to the out folder: `out/vklayer-package`. Installing is optional and needs the client
 folder named: `--install DIR` builds and then copies the package into `DIR`,
 and `--uninstall DIR` removes it. There is no default game folder. The
 package holds:
