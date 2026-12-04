@@ -44,13 +44,15 @@ The selection errs towards too many tests, never too few. The heuristic is docum
 ## The full suite
 
 ```sh
-python3 scripts/run_tests.py                     # all tests/test_*.py, 4 at a time, nice 15
+python3 scripts/run_tests.py                     # all tests/test_*.py, in parallel (max(4, cpus/2) jobs; -j N to change), nice 15
 python3 scripts/run_tests.py --require client    # a missing client FAILs instead of SKIPping
 python3 scripts/run_tests.py --record 0.3.158    # unique runs under renderer/records/validation-0.3.158/
 ```
 
 Reports go to `out/test-output/<run>/<test>/` (logs in `out/test-output/<run>/logs/`). Nothing is
-written into the tree unless you pass `--record`. `validate_*.py` and `verify_*.py` run only when
+written into the tree unless you pass `--record`. Each run saves per-test durations to
+`out/test-durations.json`; the next run starts the longest tests first. A timed-out test is killed
+with everything it started, and an unexpected runner error fails only that test. `validate_*.py` and `verify_*.py` run only when
 named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
 
 ## Tags
@@ -70,13 +72,16 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=stormlib-src` | the pinned StormLib source tree in `tools/StormLib-master` (`scripts/build_stormlib.py`) |
 | `requires=world-cache` | the client's world cache, `<client>/world-cache` (`scripts/install_world_cache.py`) |
 | `requires=dll` | a built `renderer/frd9.dll` (build first) |
-| `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; runs alone like a GPU test |
+| `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; runs alone like a GPU test unless you pass `-j N` |
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |
 | `requires=base` | `BASE=<pristine older renderer tree>` for a release gate |
-| `timing` | CPU-time budgets: the test runs alone after the others |
-| `slow` | started first |
+| `timing` | CPU-time budgets: the test runs alone after the others, whatever `-j` says |
+| `slow` | started first until the runner has a recorded duration for it |
 | `manual` | needs arguments; runs only when named (`affected_tests.py --run` leaves it out) |
 | `known-fail=<reason>` | last on the line; fails at the current version for a known reason (listed in [KNOWN_FAILURES.md](KNOWN_FAILURES.md)): still runs, reported XFAIL (XPASS if it passes, then remove the tag), does not fail the run |
+
+GPU tests (`windows-gpu`, `vulkan`) run one at a time after the others; the `gpu` suite defaults to one job.
+Pass `-j N` (N > 1) to let them overlap, if the machine and driver can take it. Timing tests never do.
 
 A test whose requirement is missing is reported SKIP with the reason; `--require <name>` turns that
 into a FAIL.
