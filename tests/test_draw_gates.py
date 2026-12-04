@@ -93,7 +93,7 @@ def member(text,signature):
 # This historical oracle models the gate/claim machinery with material and
 # normal capture disabled. Keep its r104 adapters; test_draw_orchestration
 # compares the actual four adapters and their full handoff against r104.
-legacy=subprocess.check_output(['git','show','3fc6b718:src/proxy/renderer.cpp'],cwd=fp.REPO,text=True)
+legacy=subprocess.check_output(['git','show','3fc6b718:src/proxy/renderer.cpp'],cwd=fp.REPO,encoding='utf-8')
 legacy=legacy.replace('},false,nativeSky,&skyCaptured);','});').replace('},draw,&nativeSky,&skyCaptured);}','},draw);}')
 legacy=legacy.replace('NorthlightAutoDisplacement::CaptureSource normalSource;','').replace(',&normalSource);',');')
 legacy=legacy.replace(',nullptr,&normalSource.mesh,normalSource.declaration)',')').replace(',&normalSource.mesh,normalSource.declaration)',')')
