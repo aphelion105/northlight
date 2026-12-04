@@ -17,15 +17,19 @@ void tideglassViewRows(float (*rows)[4],const nlvk::FrameState& state,const VkVi
     rows[8][3]=1;
 }
 
-const Config& tideglassSurfaceConfig(){
-    static const Config config=[] {
-        ConfigFile file;
-        try{file.Load((std::filesystem::path(layerDir).parent_path()/"water.ini").string());}
-        catch(const std::filesystem::filesystem_error&){}
-        return file.Get();
-    }();
+Config loadTideglassSurfaceConfig(){
+    ConfigFile file;
+    try{file.Load((settingsRoot()/"water.ini").string());}
+    catch(const std::filesystem::filesystem_error&){}
+    return file.Get();
+}
+Config& tideglassSurfaceConfigStore(){
+    static Config config=loadTideglassSurfaceConfig();
     return config;
 }
+const Config& tideglassSurfaceConfig(){return tideglassSurfaceConfigStore();}
+// water.ini is re-read when the panel changes settings.
+void tideglassSurfaceConfigReload(){tideglassSurfaceConfigStore()=loadTideglassSurfaceConfig();}
 
 bool drawTideglassSurface(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& journal,const nlvk::FrameState& state,
                          const nlvk::AoSettings& settings,const HostTarget& strictWater,const HostTarget& effect,

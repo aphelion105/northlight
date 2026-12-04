@@ -4,61 +4,105 @@
 #include "../core/quality_settings.h"
 
 namespace nlvk {
-inline void applySharedQuality(AoSettings& settings, const NorthlightQuality::Settings& quality) {
-    const bool active = quality.effects != 0;
-    const bool worldFog = active && quality.worldFog;
-    const bool weather = active && quality.weather;
-    settings.radius = quality.aoRadius * .01f;
-    settings.strength = active && quality.contactAO ? .6f * quality.aoStrength / 100.f : 0.f;
-    settings.method = quality.aoMethod;
-    settings.quality = quality.aoQuality;
-    settings.haze = worldFog ? quality.horizonHaze : 0;
-    settings.hazeStart = quality.horizonHazeStart;
-    settings.hazeBand = quality.horizonHazeBand;
-    settings.hazeTerrain = quality.horizonHazeTerrain != 0;
-    settings.worldFog = worldFog;
-    settings.regionalFog = worldFog && settings.regionalFog;
-    settings.wmoCavity = active && quality.autoCavity && settings.wmoCavity;
-    if (!active || !quality.worldShadows) settings.staticShadows = 0;
-    settings.staticShadowSoftness = quality.shadowSoftness;
-    settings.staticShadowContactRadius = quality.shadowContactRadius;
-    settings.catalogueLamps = active && quality.localLights && settings.catalogueLamps;
-    settings.catalogueFog = worldFog && quality.localLights && settings.catalogueFog;
-    settings.equipmentFog = worldFog && quality.localLights && quality.equipmentLights && settings.equipmentFog;
-    settings.cataloguePointShadows = active && quality.localLights && quality.worldShadows && quality.pointShadows &&
-                                     quality.pointShadowLimit && settings.cataloguePointShadows;
-    settings.cataloguePointShadowDistance = quality.pointShadowDistance;
-    settings.catalogueLampLimit = std::min(settings.catalogueLampLimit, quality.localLightLimit);
-    settings.probeGi = active && quality.gi && settings.probeGi;
-    settings.probeGiStrength = quality.giStrength;
-    settings.probeGiRays = quality.giRays;
-    settings.probeGiBounces = quality.giBounces;
-    settings.probeGiFast = quality.giFastBVH != 0;
-    settings.fogClouds = worldFog && quality.fogClouds;
-    settings.fogCloudDensity = quality.fogCloudDensity;
-    settings.godrays = worldFog && quality.godrays;
-    settings.rainFog = weather ? quality.rainFog : 0;
-    settings.nightBrightness = active ? quality.nightBrightness : 0;
-    settings.aurora = active ? quality.auroraStrength : 0;
-    settings.skyClouds = active && quality.skyClouds;
-    settings.skyCloudCoverage = quality.skyCloudCoverage;
-    settings.foreverCelestial = NorthlightQuality::foreverCelestial(quality);
-    settings.celestialEffects = active && quality.celestialEffects;
-    settings.rainLens = weather && quality.rainLens;
-    settings.rainRivulets = quality.rainRivulets != 0;
-    settings.rainLensStrength = quality.rainLensStrength * .01f;
-    settings.rainLensSize = quality.rainLensSize * .01f;
-    settings.snowLens = weather && quality.snowLens;
-    settings.snowLensStrength = quality.snowLensStrength * .01f;
-    settings.snowLensSize = quality.snowLensSize * .01f;
-    settings.snowFrost = weather && quality.snowFrost;
-    settings.snowFrostStrength = quality.snowFrostStrength * .01f;
-    settings.sandLens = weather && quality.sandLens;
-    settings.sandLensStrength = quality.sandLensStrength * .01f;
-    settings.sandLensSize = quality.sandLensSize * .01f;
-    settings.weatherWindDirection = quality.weatherWindDirection;
-    settings.weatherWindStrength = quality.weatherWindStrength;
-    settings.weatherCameraMotion = quality.weatherCameraMotion != 0;
-    settings.bloom = active && settings.bloom;
+// The three water.ini [Water] controls the gated Tideglass switches need (defaults: settings_schema.h).
+struct SharedWater {bool underwater=true,lava=true;float reflection=.7f;};
+
+enum class TerrainSheen {None,Auto};
+// Gated features that are not AoSettings fields.
+struct GatedExtras {TerrainSheen terrainWeather=TerrainSheen::None;bool spellFog=false,regionalAppearance=false;};
+inline GatedExtras gatedExtras(const NorthlightQuality::Settings& q,bool evidence){
+    const bool active=q.effects!=0;
+    GatedExtras e;
+    if(familyOn(Family::Materials,evidence)&&active&&q.weather)e.terrainWeather=TerrainSheen::Auto;
+    e.spellFog=familyOn(Family::Fog,evidence)&&active&&q.spellLayer&&q.spellFog;
+    e.regionalAppearance=familyOn(Family::Sky,evidence)&&active;
+    return e;
+}
+
+// Derives every feature field of AoSettings from the shared settings. The incoming value of a feature field is
+// never read; the diagnostic fields (nearZ, farZ, fov, depthMax, live, debug, hideClasses, masks,
+// equipmentFogTrace, tideglassMagmaBracket) are left alone. Gated rows need their family accepted or evidence.
+inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& q,const SharedWater& w,bool evidence){
+    const bool active=q.effects!=0;
+    const bool worldFog=active&&q.worldFog;
+    const bool weather=active&&q.weather;
+    auto on=[&](Family f){return active&&familyOn(f,evidence);};
+    s.radius=q.aoRadius*.01f;
+    s.strength=active&&q.contactAO?.6f*q.aoStrength/100.f:0.f;
+    s.method=q.aoMethod;
+    s.quality=q.aoQuality;
+    s.actorAo=true;
+    s.fog=true;
+    s.bloom=active;
+    s.haze=worldFog?q.horizonHaze:0;
+    s.hazeStart=q.horizonHazeStart;
+    s.hazeBand=q.horizonHazeBand;
+    s.hazeTerrain=q.horizonHazeTerrain!=0;
+    s.hazeEdge=true;
+    s.hazeSolar=true;
+    s.worldFog=worldFog;
+    s.fogTerrain=true;
+    s.fogNoise=true;
+    s.fogClouds=worldFog&&q.fogClouds;
+    s.fogCloudDensity=q.fogCloudDensity;
+    s.godrays=worldFog&&q.godrays;
+    s.rainFog=weather?q.rainFog:0;
+    s.nightBrightness=active?q.nightBrightness:0;
+    s.rainLens=weather&&q.rainLens;
+    s.rainRivulets=q.rainRivulets!=0;
+    s.rainLensStrength=q.rainLensStrength*.01f;
+    s.rainLensSize=q.rainLensSize*.01f;
+    s.snowLens=weather&&q.snowLens;
+    s.snowLensStrength=q.snowLensStrength*.01f;
+    s.snowLensSize=q.snowLensSize*.01f;
+    s.snowFrost=weather&&q.snowFrost;
+    s.snowFrostStrength=q.snowFrostStrength*.01f;
+    s.sandLens=weather&&q.sandLens;
+    s.sandLensStrength=q.sandLensStrength*.01f;
+    s.sandLensSize=q.sandLensSize*.01f;
+    s.weatherWindDirection=q.weatherWindDirection;
+    s.weatherWindStrength=q.weatherWindStrength;
+    s.weatherCameraMotion=q.weatherCameraMotion!=0;
+    // Gated: Fog
+    s.regionalFog=on(Family::Fog)&&q.worldFog;
+    // Gated: Sky
+    s.skyClouds=on(Family::Sky)&&q.skyClouds;
+    s.skyCloudCoverage=q.skyCloudCoverage;
+    s.skyCloudVolume=s.skyClouds;
+    s.celestialEffects=on(Family::Sky)&&q.celestialEffects;
+    s.foreverCelestial=NorthlightQuality::foreverCelestial(q);
+    s.aurora=on(Family::Sky)?q.auroraStrength:0;
+    // Gated: Shadows
+    s.staticShadows=on(Family::Shadows)&&q.worldShadows?q.shadowStrength:0;
+    s.staticShadowSoftness=q.shadowSoftness;
+    s.staticShadowContactRadius=q.shadowContactRadius;
+    s.staticShadowFar=true;
+    s.actorShadows=on(Family::Shadows)&&q.worldShadows&&q.actorShadows;
+    // Gated: LightsGi
+    const bool lights=on(Family::LightsGi)&&q.localLights;
+    s.catalogueLamps=lights;
+    s.catalogueLampLimit=std::min(q.localLightLimit,64u);
+    s.catalogueFog=lights&&worldFog;
+    s.equipmentFog=lights&&worldFog&&q.equipmentLights;
+    s.cataloguePointShadows=lights&&q.worldShadows&&q.pointShadows&&q.pointShadowLimit;
+    s.cataloguePointShadowDistance=q.pointShadowDistance;
+    s.probeGi=on(Family::LightsGi)&&q.gi;
+    s.probeGiStrength=q.giStrength;
+    s.probeGiRays=q.giRays;
+    s.probeGiBounces=q.giBounces;
+    s.probeGiFast=q.giFastBVH!=0;
+    // Gated: Materials
+    s.wmoCavity=on(Family::Materials)&&q.autoCavity;
+    // Gated: Tideglass
+    const bool tg=on(Family::Tideglass);
+    s.tideglassSurface=tg;
+    s.tideglassReflections=tg&&w.reflection>0;
+    s.tideglassStaticMirror=tg&&w.reflection>0;
+    s.tideglassActorMirror=tg&&w.reflection>0;
+    s.tideglassWakes=tg;
+    s.tideglassUnderwater=tg&&w.underwater;
+    s.tideglassMagma=tg&&w.lava;
+    s.tideglassMagmaShade=tg&&w.lava;
+    s.tideglassMagmaGlow=tg&&w.lava;
 }
 } // namespace nlvk

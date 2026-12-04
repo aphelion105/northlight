@@ -100,6 +100,8 @@
 #include "lens_weather_world.h"
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
 #include "shared_quality.h"
+#include "../settings/settings_service.h"
+#include "layer_settings_fields.h"
 #include "regional_appearance_state.h"
 #include "water_capture_plan.h"
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
@@ -124,6 +126,9 @@ namespace {
 std::mutex logLock;
 FILE* logFile=nullptr;
 std::wstring layerDir;
+std::atomic<bool> gatedSpellFog{false},gatedRegionalAppearance{false}; // gated extras of the shared settings
+void layerSettingsCreateService();
+void layerSettingsReleaseService();
 
 std::wstring moduleDir(){
     HMODULE self=nullptr;
@@ -147,6 +152,19 @@ void logRaw(const char* text){
     fflush(logFile);
 }
 
+// Where the shared settings files live: the host executable's folder, as the D3D9 proxy's rootPath.
+std::filesystem::path settingsRoot(){
+    static const std::filesystem::path root=[]()->std::filesystem::path{
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        if(const char* t=getenv("NORTHLIGHT_TEST_SETTINGS_ROOT"))if(*t)return std::filesystem::path(t);
+#endif
+        wchar_t exe[MAX_PATH*2]={};
+        const DWORD n=GetModuleFileNameW(nullptr,exe,MAX_PATH*2);
+        if(!n||n>=MAX_PATH*2)return std::filesystem::path(layerDir).parent_path();
+        return std::filesystem::path(exe).parent_path();
+    }();
+    return root;
+}
 void logf(const char* format,...){
     char line[2048];
     SYSTEMTIME t;GetLocalTime(&t);
@@ -543,6 +561,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info,c
     inst->GetPhysicalDeviceQueueFamilyProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(next(*out,"vkGetPhysicalDeviceQueueFamilyProperties"));
     inst->GetPhysicalDeviceSurfaceFormatsKHR=reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(next(*out,"vkGetPhysicalDeviceSurfaceFormatsKHR"));
     {std::lock_guard<std::mutex> g(dispatchLock);instances[key(*out)]=inst;}
+    layerSettingsCreateService();
     const auto* app=info->pApplicationInfo;
     logf("INSTANCE %llx app=\"%s\" engine=\"%s\" api=%u.%u.%u",hid(*out),app&&app->pApplicationName?app->pApplicationName:"",
          app&&app->pEngineName?app->pEngineName:"",app?VK_API_VERSION_MAJOR(app->apiVersion):0,
@@ -560,7 +579,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance,const VkAllocatio
     Instance* inst=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=instances.find(key(instance));if(i!=instances.end()){inst=i->second;instances.erase(i);}}
     logf("INSTANCE destroy %llx",hid(instance));
-    if(inst){inst->DestroyInstance(instance,alloc);delete inst;}
+    if(inst){inst->DestroyInstance(instance,alloc);delete inst;layerSettingsReleaseService();}
 }
 
 // ---- device ---------------------------------------------------------------------------------------
@@ -1998,14 +2017,14 @@ bool wantsActorMask(const nlvk::AoSettings& s){
     return s.masks&&(s.debug==nlvk::ActorMaskView||
         (!s.debug&&s.actorAo&&s.quality==0&&NorthlightAOActorPolicy::enabled(true,true,s.method,s.strength,s.radius)));
 }
-void readAoSettings(){
-    auto& s=aoSettings;
+#include "layer_settings.inl"
+void readAoSettings(nlvk::AoSettings& s){
     s.nearZ=envFloat("NORTHLIGHT_VKLAYER_NEAR",s.nearZ,.01f,10.f);
     s.farZ=envFloat("NORTHLIGHT_VKLAYER_FAR",s.farZ,50.f,100000.f);
     s.fov=envFloat("NORTHLIGHT_VKLAYER_FOV",s.fov,20.f,160.f);
     s.depthMax=envFloat("NORTHLIGHT_VKLAYER_DEPTH_MAX",s.depthMax,.1f,1.f);
     s.radius=envFloat("NORTHLIGHT_VKLAYER_AO_RADIUS",s.radius,.1f,10.f);
-    s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
+    if(getenv("NORTHLIGHT_VKLAYER_AO_STRENGTH"))s.strength=.6f*envFloat("NORTHLIGHT_VKLAYER_AO_STRENGTH",100.f,0.f,200.f)/100.f;
     s.method=unsigned(envFloat("NORTHLIGHT_VKLAYER_AO_METHOD",float(s.method),0.f,4.f));
     s.quality=unsigned(envFloat("NORTHLIGHT_VKLAYER_AO_QUALITY",float(s.quality),0.f,2.f));
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_AO_ACTOR"))s.actorAo=atoi(v)!=0;
@@ -2059,7 +2078,7 @@ void readAoSettings(){
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_MASKS"))s.masks=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_FOG"))s.fog=atoi(v)!=0;
-    const char* d=getenv("NORTHLIGHT_VKLAYER_AO_DEBUG");s.debug=d?std::clamp(atoi(d),0,nlvk::DebugViews):0;
+    if(const char* d=getenv("NORTHLIGHT_VKLAYER_AO_DEBUG"))s.debug=std::clamp(atoi(d),0,nlvk::DebugViews);
     if(const char* h=getenv("NORTHLIGHT_VKLAYER_HIDE")){
         uint32_t mask;
         if(nlvk::parseDrawClasses(h,mask))s.hideClasses=mask;
@@ -2070,31 +2089,7 @@ void readAoSettings(){
     equipmentFogWanted.store(s.equipmentFog,std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
-std::optional<NorthlightQuality::Settings> sharedQuality;
 nlvk::AoSettings localAoSettings;
-FILETIME sharedQualityStamp{};
-
-bool refreshSharedQuality(){
-    const auto path=std::filesystem::path(layerDir).parent_path()/L"northlight-quality.ini";
-    WIN32_FILE_ATTRIBUTE_DATA attrs{};
-    if(!GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&attrs)){
-        const DWORD error=GetLastError();
-        if(!sharedQuality||(error!=ERROR_FILE_NOT_FOUND&&error!=ERROR_PATH_NOT_FOUND))return false;
-        sharedQuality.reset();
-        sharedQualityStamp={};
-        logf("QUALITY shared profile removed");
-        return true;
-    }
-    if(sharedQuality&&CompareFileTime(&attrs.ftLastWriteTime,&sharedQualityStamp)==0)return false;
-    std::ifstream input(path);
-    if(!input)return false;
-    std::vector<std::string> problems;
-    sharedQuality=NorthlightQuality::load(&input,nullptr,problems);
-    sharedQualityStamp=attrs.ftLastWriteTime;
-    for(const auto& problem:problems)logf("QUALITY %s",problem.c_str());
-    logf("QUALITY shared profile preset=%s",NorthlightQuality::name(sharedQuality->preset));
-    return true;
-}
 
 bool readAoIni(const std::wstring& path,nlvk::AoSettings& settings,TerrainWeatherOptions* startupWeather=nullptr){
     FILE* f=_wfopen(path.c_str(),L"r");
@@ -2120,24 +2115,34 @@ bool readAoIni(const std::wstring& path,nlvk::AoSettings& settings,TerrainWeathe
     fclose(f);
     return true;
 }
+// Transitional: the ao.ini feature keys and NORTHLIGHT_VKLAYER_* feature variables are applied after the
+// shared mapping; removed in step 5.
+void rebuildAoSettings(){
+    nlvk::AoSettings s=localAoSettings;
+    applyLayerSettings(s);
+    readAoIni(layerDir+L"\\ao.ini",s);
+    readAoSettings(s);
+    aoSettings=s;
+}
 void readAoFile(Device* dev){
     static ULONGLONG last=0;static FILETIME stamp{};
+    bool changed=layerSettingsPoll();
     const ULONGLONG now=GetTickCount64();
-    if(now-last<500)return;
-    last=now;
-    const std::wstring request=layerDir+L"\\shot.request";
-    if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str()))dev->aoShot.requested=true;
-    const std::wstring path=layerDir+L"\\ao.ini";
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    bool changed=refreshSharedQuality();
-    if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)&&CompareFileTime(&a.ftLastWriteTime,&stamp)!=0&&
-       readAoIni(path,localAoSettings)){
-        stamp=a.ftLastWriteTime;
-        changed=true;
+    if(now-last<500&&!changed)return;
+    if(now-last>=500){
+        last=now;
+        const std::wstring request=layerDir+L"\\shot.request";
+        if(GetFileAttributesW(request.c_str())!=INVALID_FILE_ATTRIBUTES&&DeleteFileW(request.c_str()))dev->aoShot.requested=true;
+        const std::wstring path=layerDir+L"\\ao.ini";
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&a)&&CompareFileTime(&a.ftLastWriteTime,&stamp)!=0&&
+           readAoIni(path,localAoSettings)){
+            stamp=a.ftLastWriteTime;
+            changed=true;
+        }
     }
     if(!changed)return;
-    aoSettings=localAoSettings;
-    if(sharedQuality)nlvk::applySharedQuality(aoSettings,*sharedQuality);
+    rebuildAoSettings();
     const auto& s=aoSettings;
     waterSurfaceWanted.store(s.tideglassSurface||s.wantsMagmaReceiver(),std::memory_order_relaxed);
     magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
@@ -4041,15 +4046,15 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
     if(const char* aurora=getenv("NORTHLIGHT_VKLAYER_AURORA_CAPTURE"))auroraCaptureEnabled=replayEnabled&&atoi(aurora)!=0;
     if(const char* water=getenv("NORTHLIGHT_VKLAYER_WATER_SNAPSHOT"))waterSnapshotForced=atoi(water)!=0;
     layerDir=moduleDir();
-    readAoSettings();
+    layerSettingsStartup();
+    readAoSettings(aoSettings);
     localAoSettings=aoSettings;
-    TerrainWeatherOptions startupWeather;
+    TerrainWeatherOptions startupWeather=layerTerrainWeather();
     if(replayEnabled){
         readAoIni(layerDir+L"\\ao.ini",localAoSettings,&startupWeather);
-        aoSettings=localAoSettings;
-        refreshSharedQuality();
-        if(sharedQuality)nlvk::applySharedQuality(aoSettings,*sharedQuality);
+        rebuildAoSettings();
     }
+    layerTerrainWeatherFixture(startupWeather);
     hiddenClasses.store(aoSettings.hideClasses);
     actorSunStartup=replayEnabled&&aoSettings.actorShadows;
     actorMirrorStartup=replayEnabled&&aoSettings.tideglassActorMirror;

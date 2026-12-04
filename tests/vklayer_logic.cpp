@@ -388,22 +388,44 @@ static void sharedQuality(){
     std::vector<std::string> problems;
     auto quality=NorthlightQuality::load(&input,nullptr,problems);
     CHECK(problems.empty());
+    const nlvk::SharedWater water;
     nlvk::AoSettings settings;
     settings.debug=4;
-    settings.tideglassSurface=true;
-    settings.wmoCavity=true;
-    nlvk::applySharedQuality(settings,quality);
+    // (e) pre-set gated fields never survive the call: ao.ini opt-ins are ignored.
+    settings.tideglassSurface=true;settings.wmoCavity=true;settings.staticShadows=125;settings.probeGi=true;
+    nlvk::applySharedQuality(settings,quality,water,false);
     CHECK(settings.method==quality.aoMethod&&settings.method==3);
     CHECK(near(settings.radius,2.75f,1e-6f)&&near(settings.strength,.9f,1e-6f));
     CHECK(settings.haze==20&&settings.worldFog&&settings.rainFog==0&&!settings.rainLens&&!settings.snowLens);
     CHECK(settings.weatherWindDirection==127&&settings.weatherWindStrength==175&&!settings.weatherCameraMotion);
     CHECK(near(settings.snowLensSize,2.25f,1e-6f)&&near(settings.sandLensSize,1.75f,1e-6f));
-    CHECK(settings.debug==4&&settings.tideglassSurface&&settings.wmoCavity);
+    // (a) running features on, gated off, diagnostics kept (d)
+    CHECK(settings.debug==4&&settings.bloom&&settings.actorAo&&settings.hazeEdge&&settings.fogTerrain);
+    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.probeGi);
+    CHECK(!settings.catalogueLamps&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
+    CHECK(!settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
+    CHECK(!nlvk::gatedExtras(quality,false).spellFog&&!nlvk::gatedExtras(quality,false).regionalAppearance);
+    CHECK(nlvk::gatedExtras(quality,false).terrainWeather==nlvk::TerrainSheen::None);
+    // (b) evidence: gated features follow the keys
+    quality.weather=1;
+    nlvk::applySharedQuality(settings,quality,water,true);
+    CHECK(settings.staticShadows==125&&settings.probeGi&&settings.tideglassSurface&&settings.wmoCavity);
+    CHECK(settings.catalogueLamps&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
+    CHECK(settings.catalogueLampLimit==std::min(quality.localLightLimit,64u));
+    CHECK(settings.tideglassUnderwater&&settings.tideglassMagma&&settings.tideglassReflections);
+    CHECK(nlvk::gatedExtras(quality,true).terrainWeather==nlvk::TerrainSheen::Auto&&nlvk::gatedExtras(quality,true).regionalAppearance);
+    nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.reflection=0;
+    nlvk::applySharedQuality(settings,quality,dry,true);
+    CHECK(settings.tideglassSurface&&!settings.tideglassUnderwater&&!settings.tideglassMagma&&!settings.tideglassReflections&&!settings.tideglassStaticMirror);
+    // (c) Effects=0 turns everything off, evidence or not
     quality.effects=0;
-    nlvk::applySharedQuality(settings,quality);
+    nlvk::applySharedQuality(settings,quality,water,true);
     CHECK(settings.strength==0&&settings.haze==0&&!settings.worldFog&&!settings.fogClouds&&!settings.bloom);
-    CHECK(settings.aurora==0&&settings.nightBrightness==0);
-    CHECK(!settings.wmoCavity);
+    CHECK(settings.aurora==0&&settings.nightBrightness==0&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.probeGi&&!settings.tideglassSurface);
+    CHECK(!nlvk::gatedExtras(quality,true).spellFog&&!nlvk::gatedExtras(quality,true).regionalAppearance);
+    // Family gate
+    CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
+    CHECK(!nlvk::familyOn(nlvk::Family::Sky,false)&&nlvk::familyOn(nlvk::Family::Sky,true));
 }
 
 int main(int argc,char** argv){

@@ -5,7 +5,8 @@ bool stockAppearanceEnabled(){
         const char* value=getenv("NORTHLIGHT_VKLAYER_REGIONAL_APPEARANCE");
         return value&&std::strcmp(value,"1")==0;
     }();
-    return enabled;
+    // Transitional env override (removed in step 5), else the gated shared setting.
+    return enabled||gatedRegionalAppearance.load(std::memory_order_relaxed);
 }
 
 void stockAppearanceAllocate(Device* dev,const VkCommandBufferAllocateInfo& info,const VkCommandBuffer* buffers){
@@ -54,7 +55,7 @@ StockAppearanceLook stockAppearanceLook(Device* dev,VkCommandBuffer cb,const nlv
     const auto recording=appearance.recording.find(cb);
     if(recording==appearance.recording.end()||!recording->second)return {};
     recording->second=false;
-    const auto root=std::filesystem::path(layerDir).parent_path();
+    const auto root=settingsRoot();
     if(!appearance.profilesRequested){
         appearance.profilesRequested=true;
         try {appearance.profileLoad=std::async(std::launch::async,loadStockAppearance,root);}

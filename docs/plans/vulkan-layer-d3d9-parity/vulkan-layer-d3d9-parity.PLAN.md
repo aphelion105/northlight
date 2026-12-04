@@ -259,7 +259,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 - *Depends on* nothing
 - *Try it* `python scripts/build_vulkan_layer.py` and `python scripts/package_vulkan_layer.py`, install the package, start the stock client with no `northlight-quality.ini` beside the exe: it is created (`SETTINGS created` in the layer log); change `AOStrength` or `Preset` and restart to see the layer follow it; set `NORTHLIGHT_VKLAYER_EVIDENCE=1` to turn on gated families (`GATE evidence=1` log line).
 
-- [ ] **1.1 Derive layer features from the shared settings Service** — steps 1–2
+- [x] **1.1 Derive layer features from the shared settings Service** — steps 1–2
   - *Done when* `python scripts/run_tests.py --suite vklayer --strict` passes (new `applySharedQuality` cases a–e and `test_vklayer_settings_fields.py` included), `python scripts/build_vulkan_layer.py` builds, and a fixture run creates `northlight-quality.ini`/`northlight-renderer.ini` under `NORTHLIGHT_TEST_SETTINGS_ROOT`
   - *Satisfies* AC-1, AC-5, AC-7, AC-8, AC-14, AC-17, AC-18
   - *Commit* `Drive Vulkan layer features from shared D3D9 settings`

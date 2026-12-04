@@ -670,6 +670,7 @@ test_vklayer_gpu.py
 test_vklayer_loader.py
 test_vklayer_logic.py
 test_vklayer_manifest.py
+test_vklayer_settings_fields.py
 test_vs_class_cache.py
 test_vulkan_shader_package.py
 test_water_distance_gpu.py

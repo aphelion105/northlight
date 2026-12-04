@@ -173,6 +173,18 @@ inline bool effectSurface(DrawClass cls,const Blend& n,bool depthWrite){
     return depthWrite&&!(cls==DrawClass::FixedFunction&&n.enable);
 }
 
+// Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
+// players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
+enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,LightsGi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={};
+inline const char* familyName(Family f){
+    static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
+        "Directional shadows","Local lights and GI","Materials and surface weather","Screen weather","Tideglass",
+        "HDR and presentation","Settings, overlay and diagnostics"};
+    return names[unsigned(f)];
+}
+inline bool familyOn(Family f,bool evidence){return familyAccepted[unsigned(f)]||evidence;}
+
 // Contact AO settings. strength is the shader value: 0.6 at 100 percent. hideClasses (a DrawClass bit
 // mask) drops those draws from the frame, to check the classification by eye. masks: replay the water and
 // effect masks (0 leaves them empty, for comparison).

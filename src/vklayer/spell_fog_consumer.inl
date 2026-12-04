@@ -7,7 +7,8 @@ bool spellFogConsumerEnabled(){
         const char* setting=getenv("NORTHLIGHT_VKLAYER_SPELL_FOG");
         return setting&&std::strcmp(setting,"1")==0;
     }();
-    return enabled;
+    // Transitional env override (removed in step 5), else the gated shared setting.
+    return enabled||gatedSpellFog.load(std::memory_order_relaxed);
 }
 
 bool spellConsumerTrace(){

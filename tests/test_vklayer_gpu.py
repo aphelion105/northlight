@@ -6,6 +6,7 @@ pass timing, the water and effect masks on a synthetic world pass, and the\nvers
 See tests/vklayer_gpu.cpp."""
 from pathlib import Path
 from shutil import copy2
+import shutil
 import os
 import re
 import struct
@@ -28,6 +29,9 @@ SKY_ROWS = H // 4
 out = fp.output_dir()
 layer_dir = out / 'layer'
 subprocess.run([sys.executable, str(fp.REPO / 'scripts' / 'build_vulkan_layer.py'), '--out', str(layer_dir)], check=True)
+# The fixture build also reads the NORTHLIGHT_TEST_* knobs, including the settings root.
+fixture_dir = out / 'haze-layer'
+layer.build(fixture_dir, cxx_flags=('-DNORTHLIGHT_VKLAYER_GPU_FIXTURE', '-I', str(fp.TESTS)))
 exe = out / 'vklayer-gpu.exe'
 subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O1', '-Wall', '-Werror',
                 '-I', str(layer.headers(None)), str(fp.TESTS / 'vklayer_gpu.cpp'), '-o', str(exe), '-lversion'],
@@ -78,7 +82,7 @@ subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.0', '-D
                                       'name Combiners_Mod:0\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_dir, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -86,6 +90,9 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_
     env.update(VK_ADD_LAYER_PATH=str(directory), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                VK_LOADER_LAYERS_DISABLE='~implicit~',   # ReShade and other implicit layers stay out
                NORTHLIGHT_VKLAYER_MARKER=str(mode), GX_VULKAN_SHADERS=str(shaders))
+    root = Path(settings_root) if settings_root else directory.parent
+    root.mkdir(parents=True, exist_ok=True)
+    env['NORTHLIGHT_TEST_SETTINGS_ROOT'] = str(root)
     settings.setdefault('bloom', 0)
     settings.setdefault('worldfog', 0)
     settings.setdefault('night_brightness', 0)
@@ -222,10 +229,9 @@ profile_root = out / 'shared-quality'
 profile_layer = profile_root / 'northlight'
 profile_layer.mkdir(parents=True, exist_ok=True)
 for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
-    copy2(layer_dir / name, profile_layer / name)
+    copy2(fixture_dir / name, profile_layer / name)
 (profile_root / 'northlight-quality.ini').write_text('[Quality]\nEffects=0\n', encoding='ascii')
-(profile_layer / 'ao.ini').write_text('strength=200\nhaze=100\nbloom=1\n', encoding='ascii')
-pixels, log = run(3, directory=profile_layer)
+pixels, log = run(3, directory=profile_layer, settings_root=profile_root)
 assert 'QUALITY shared profile preset=Quality' in log and 'VULKAN world effects disabled' in log, log[-1200:]
 assert all(p == WHITE for row in pixels for p in row), 'shared Effects=0 changed the frame'
 
@@ -233,6 +239,16 @@ assert all(p == WHITE for row in pixels for p in row), 'shared Effects=0 changed
 pixels, log = run(1)
 assert 'MARKER first injection after world pass' in log and 'executes=5' in log, log[-600:]
 assert pixels[100][100] == MAGENTA and pixels[48][48] == MAGENTA and pixels[H - 1][207] == MAGENTA
+
+# First run: the shared settings files are created beside the (test) settings root, with D3D9 factory content.
+fresh_root = out / 'fresh-settings-root'
+if fresh_root.exists():
+    shutil.rmtree(fresh_root)
+_, log = run(1, directory=fixture_dir, settings_root=fresh_root)
+assert 'SETTINGS created northlight-quality.ini' in log and 'SETTINGS created northlight-renderer.ini' in log, log[-800:]
+assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count('Preset=Quality') == 1
+assert (fresh_root / 'northlight-renderer.ini').is_file()
+assert 'GATE evidence=0 accepted=none' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
 
@@ -361,8 +377,6 @@ for scene in ('direct', 'indirect'):
 
 # Exercise the player pass on the GPU with a known camera, fog colour and range.
 # Only this second build can supply the frame inputs normally read from the game.
-fixture_dir = out / 'haze-layer'
-layer.build(fixture_dir, cxx_flags=('-DNORTHLIGHT_VKLAYER_GPU_FIXTURE', '-I', str(fp.TESTS)))
 check_wmo_cavity(out, exe, fixture_dir)
 check_wmo_cavity(out / 'wmo-shadowed', exe, fixture_dir, shadowed=True)
 if stock_terrain := os.environ.get('NORTHLIGHT_TEST_STOCK_TERRAIN_SHADERS'):
@@ -1108,7 +1122,11 @@ try:
     assert all(p == WHITE for row in frost[H*2//5:H*3//5] for p in row[W*2//5:W*3//5])
     assert any(p != WHITE for row in frost[:12] for p in row)
 
-    lens_options = dict(**weather_options, directory=fixture_dir, haze_scene='lens', snow_lens=0)
+    # D3D9's WeatherWindDirection default (360) follows the game's wind; the fixture has none, so pin a heading.
+    lens_root = out / 'lens-settings-root'
+    lens_root.mkdir(parents=True, exist_ok=True)
+    (lens_root / 'northlight-quality.ini').write_text('[Quality]\nWeatherWindDirection=0\n', encoding='ascii')
+    lens_options = dict(**weather_options, directory=fixture_dir, settings_root=lens_root, haze_scene='lens', snow_lens=0)
     lens_environment()
     cold, cold_log = run(3, frost_warmup=True, **lens_options)
     lens_environment(fire=True)
