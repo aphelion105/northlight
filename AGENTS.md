@@ -104,6 +104,9 @@ the renderer keeps running. Before debugging a missing x64 effect, check
   replay time per draw.
 - A single A/B pair that differs by less than about 1 ms is noise. Repeat it.
 
+## Tests
+- After adding a test in /tests, run `--update-discovery` to add it to test suite
+
 ## Documentation layout
 
 - `docs/` root: current reference documents (architecture, development,
