@@ -21,12 +21,15 @@ import argparse
 import concurrent.futures as cf
 import fnmatch
 import hashlib
+import itertools
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import tempfile
 import time
 import uuid
@@ -52,27 +55,38 @@ def suites():
     return data
 
 
-def input_snapshot():
-    """Versioned and new non-ignored inputs, including the test/harness itself."""
-    inputs = {}
-    for name in sorted(set(check_layout.git_files())):
-        path = fp.REPO / name
-        try:
-            inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-        except FileNotFoundError:
-            inputs[name] = None  # A tracked deletion is part of the working tree too.
-    return inputs
+def hash_input(name):
+    try:
+        return hashlib.sha256((fp.REPO / name).read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None  # A tracked deletion is part of the working tree too.
+
+
+def input_snapshot(files=None):
+    """Versioned and new non-ignored inputs, including the test/harness itself.
+
+    Pass `files` only to reuse a listing taken moments ago; the default lists the checkout now.
+    """
+    names = sorted(set(check_layout.git_files() if files is None else files))
+    with cf.ThreadPoolExecutor(max_workers=min(32, (os.cpu_count() or 4) + 4)) as ex:
+        return dict(zip(names, ex.map(hash_input, names)))
 
 
 def input_identity(inputs):
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def git_read(*args):
+    return subprocess.check_output(['git', *args], cwd=fp.REPO).decode('utf-8', 'replace').strip()
+
+
+def git_head():
+    return git_read('rev-parse', 'HEAD')
+
+
 def git_state():
-    def read(*args):
-        return subprocess.check_output(['git', *args], cwd=fp.REPO).decode('utf-8', 'replace').strip()
-    return dict(commit=read('rev-parse', 'HEAD'), branch=read('branch', '--show-current'),
-                status=read('status', '--porcelain=v1').splitlines())
+    return dict(commit=git_head(), branch=git_read('branch', '--show-current'),
+                status=git_read('status', '--porcelain=v1').splitlines())
 
 
 def verify_report(path):
@@ -81,9 +95,65 @@ def verify_report(path):
     valid = (report['status'] == 'PASS' and report['all_passed'] and report['tests']
              and all(test['status'] == 'PASS' for test in report['tests'].values())
              and report['input_identity'] == report['input_identity_after'] == current
-             and report['git']['commit'] == git_state()['commit'])
+             and report['git']['commit'] == git_head())
     print(f'{"PASS" if valid else "REJECTED"}: {path}')
     return 0 if valid else 1
+
+
+live = set()   # test processes currently running, so an interrupt can stop their trees
+
+
+def kill_tree(process):
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    process.kill()
+
+
+def execute(command, *, timeout, **kwargs):
+    """Run one test in its own process group; on timeout kill the test and everything it started.
+
+    Stubbed by tests/test_project_harness.py.
+    """
+    group = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
+    with subprocess.Popen(command, **group, **kwargs) as process:
+        live.add(process)
+        try:
+            returncode = process.wait(timeout=timeout)
+        except BaseException:
+            kill_tree(process)
+            raise
+        finally:
+            live.discard(process)
+    return subprocess.CompletedProcess(command, returncode)
+
+
+def default_jobs(suite):
+    return 1 if suite in ('architecture', 'gpu') else max(4, (os.cpu_count() or 4) // 2)
+
+
+def load_durations():
+    """Seconds each test took last time, used to start the longest first; {} if unreadable."""
+    try:
+        data = json.loads((fp.out() / 'test-durations.json').read_text(encoding='utf-8'))
+        return {name: float(seconds) for name, seconds in data.items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def save_durations(history):
+    try:
+        path = fp.out() / 'test-durations.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        scratch = path.with_name(f'{path.name}.{uuid.uuid4().hex}.tmp')
+        scratch.write_text(json.dumps(history, indent=1, sort_keys=True), encoding='utf-8')
+        os.replace(scratch, path)
+    except OSError:
+        pass   # a timing hint is never worth failing a run
 
 
 def probe(name):
@@ -177,7 +247,8 @@ def probe(name):
 
 def tags(path):
     """(requires, flags) from the '# northlight-test:' line in the first 30 lines."""
-    head = ''.join(path.open(encoding='utf-8', errors='replace').readlines()[:30])
+    with path.open(encoding='utf-8', errors='replace') as f:
+        head = ''.join(itertools.islice(f, 30))
     m = TAG_LINE.search(head)
     requires, flags = [], set()
     line = m.group(1) if m else ''
@@ -193,8 +264,12 @@ def tags(path):
     return requires, flags
 
 
-def discover(patterns):
-    everything = sorted(p for g in ('test_*.py', 'validate_*.py', 'verify_*.py') for p in fp.TESTS.glob(g))
+def all_tests():
+    return sorted(p for g in ('test_*.py', 'validate_*.py', 'verify_*.py') for p in fp.TESTS.glob(g))
+
+
+def discover(patterns, everything=None):
+    everything = all_tests() if everything is None else everything
     if not patterns:
         return [p for p in everything if p.name.startswith('test_')]
     names = [n if n.endswith('.py') or '*' in n else n + '.py' for n in patterns]
@@ -230,7 +305,8 @@ def main(argv=None):
     if args.record and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.record):
         ap.error('--record must be a version name, not a path.')
 
-    problems = check_layout.check()
+    files = check_layout.git_files()
+    problems = check_layout.check(files)
     if problems:
         print('\n'.join(['check_layout failed:', *problems]), file=sys.stderr)
         return 2
@@ -239,7 +315,8 @@ def main(argv=None):
             return verify_report(args.verify_report)
         except (OSError, ValueError, KeyError, TypeError) as e:
             ap.error(f'Invalid report: {e}')
-    names = [t.name for t in discover([])]
+    everything = all_tests()
+    names = [t.name for t in discover([], everything)]
     if args.update_discovery:
         DISCOVERY.write_bytes(''.join(n + '\n' for n in names).encode('utf-8'))
         print(f'Updated {DISCOVERY.name}: {len(names)} tests; nothing executed.')
@@ -262,15 +339,16 @@ def main(argv=None):
         ap.error(str(e))
     patterns = definitions[args.suite]['tests'] if args.suite else args.patterns
     for pattern in patterns:
-        if not discover([pattern]):
+        if not discover([pattern], everything):
             ap.error(f'No tests match {pattern!r}.')
-    tests = discover(patterns)
+    tests = discover(patterns, everything)
     if not tests:
         print('No tests match.', file=sys.stderr)
         return 2
+    info = {t: tags(t) for t in tests}
     if args.list:
         for t in tests:
-            requires, flags = tags(t)
+            requires, flags = info[t]
             print(f'{t.name}\trequires={",".join(requires) or "none"}\t{" ".join(sorted(flags))}')
         return 0
 
@@ -288,18 +366,20 @@ def main(argv=None):
     except FileExistsError:
         ap.error(f'Run directory already exists: {out_root}; choose a new path.')
     prefix = [] if args.no_nice or not shutil.which('nice') else ['nice', '-n', '15']
-    before = input_snapshot()
+    before = input_snapshot(files)
     git_before = git_state()
-    probes = {}
+
+    def safe_probe(requirement):
+        try:
+            return probe(requirement)
+        except (OSError, subprocess.SubprocessError) as e:
+            return f'prerequisite probe failed: {e}'
+    wanted = list(dict.fromkeys(r for t in tests for r in info[t][0]))
+    with cf.ThreadPoolExecutor(max_workers=max(1, len(wanted))) as ex:
+        probes = dict(zip(wanted, ex.map(safe_probe, wanted)))
     plan, results = [], {}
     for t in tests:
-        requires, flags = tags(t)
-        for requirement in requires:
-            if requirement not in probes:
-                try:
-                    probes[requirement] = probe(requirement)
-                except (OSError, subprocess.SubprocessError) as e:
-                    probes[requirement] = f'prerequisite probe failed: {e}'
+        requires, flags = info[t]
         missing = [(r, probes[r]) for r in requires]
         missing = [(r, why) for r, why in missing if why]
         if 'manual' in flags and not patterns:
@@ -320,15 +400,15 @@ def main(argv=None):
             try:
                 with tempfile.TemporaryDirectory(dir=out_root, prefix='.work-') as scratch:
                     env.update(TEMP=scratch, TMP=scratch, TMPDIR=scratch)
-                    r = subprocess.run(prefix + [sys.executable, '-u', str(t)], cwd=fp.TESTS, env=env,
+                    r = execute(prefix + [sys.executable, '-u', str(t)], cwd=fp.TESTS, env=env,
                                        stdout=output, stderr=subprocess.STDOUT, timeout=args.timeout)
                 status = 'PASS' if r.returncode == 0 else 'FAIL'
             except subprocess.TimeoutExpired:
                 status = 'TIMEOUT'
                 output.write(b'\nTest timed out.\n')
-            except OSError as e:
+            except Exception as e:   # one broken test must not cancel the rest of the run
                 status = 'FAIL'
-                output.write((str(e) + '\n').encode('utf-8', errors='replace'))
+                output.write((f'{type(e).__name__}: {e}\n').encode('utf-8', errors='replace'))
         if 'known-fail' in flags and status != 'TIMEOUT':
             status = {'FAIL': 'XFAIL', 'PASS': 'XPASS'}[status]   # XPASS: remove the tag
         last = ''
@@ -344,22 +424,32 @@ def main(argv=None):
 
     # Device tests and timing tests never compete within this runner.
     def exclusive(item):
-        return 'timing' in item[1] or {'windows-gpu', 'vulkan'} & set(tags(item[0])[0])
+        return 'timing' in item[1] or {'windows-gpu', 'vulkan'} & set(info[item[0]][0])
     parallel = [i for i in plan if not exclusive(i)]
-    parallel.sort(key=lambda i: ('slow' not in i[1], i[0].name))
+    history = load_durations()
+    # Longest first keeps every worker busy to the end; unknown 'slow' tests count as longest.
+    parallel.sort(key=lambda i: (-history.get(i[0].name, 1e9 if 'slow' in i[1] else 0.0), i[0].name))
     serial = [i for i in plan if exclusive(i)]
     print(f'{len(plan)} to run ({len(serial)} GPU/timing tests serially at the end), '
           f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
-    jobs = args.jobs or (1 if args.suite in ('architecture', 'gpu') else 4)
+    jobs = args.jobs or default_jobs(args.suite)
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
-        for name, res in ex.map(run, parallel):
-            results[name] = res
-            print(f'{res[0]:7} {name}', flush=True)
+        try:
+            for future in cf.as_completed([ex.submit(run, item) for item in parallel]):
+                name, res = future.result()
+                results[name] = res
+                print(f'{res[0]:7} {name}', flush=True)
+        except KeyboardInterrupt:
+            ex.shutdown(wait=False, cancel_futures=True)
+            for process in list(live):
+                kill_tree(process)
+            raise
     for item in serial:
         name, res = run(item)
         results[name] = res
         print(f'{res[0]:7} {name}', flush=True)
 
+    save_durations({**history, **{t.name: round(results[t.name][1], 2) for t, _ in plan}})
     out_root.mkdir(parents=True, exist_ok=True)
     with open(out_root / 'results.tsv', 'w', encoding='utf-8') as f:
         for name in sorted(results):
