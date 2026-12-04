@@ -4,6 +4,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -CaptureAt 600 -LoaderDebug
 # Nothing in the client folder is changed: the layer is enabled for this process only, through the
 # Vulkan loader's environment variables. The log is <out>\vklayer\northlight-vklayer.log.
+# Effects come from northlight-quality.ini and the other shared settings files beside the client exe (Ctrl+Shift+F11 in game);
+# -Evidence also runs the effect families that are not accepted yet. This script sets diagnostics only.
 # Capture one frame in game with Ctrl+Shift+F9, or create <out>\vklayer\capture.request.
 param(
     [string]$Client,                 # default: [paths] client from northlight.local.ini
@@ -15,8 +17,7 @@ param(
     [switch]$ContactAO,              # Northlight contact AO after the world pass
     [switch]$WorldGrid,              # world-space grid lines from the depth and the camera read from memory (G1 check)
     [switch]$AoDebug,                # show the AO term alone instead of multiplying the scene
-    [double]$AoRadius = 0,           # yards (0: 2)
-    [double]$AoStrength = -1,        # percent (-1: 100)
+    [switch]$Evidence,               # NORTHLIGHT_VKLAYER_EVIDENCE=1: also run effect families that are not accepted yet
     [double]$Fov = 0,                # diagonal field of view in degrees (0: 92.2, from the captured projection)
     [double]$Near = 0,               # near plane in yards (0: 0.2)
     [string]$Hide                    # draw classes to drop, e.g. 'liquid,particle' (ao.ini 'hide =' changes it live)
@@ -40,8 +41,7 @@ if ($CaptureAt) { $env:NORTHLIGHT_VKLAYER_CAPTURE_AT = "$CaptureAt" } else { Rem
 if ($Shaders) { $env:GX_VULKAN_SHADERS = $Shaders }
 $env:NORTHLIGHT_VKLAYER_MARKER = if ($WorldGrid) { '4' } elseif ($ContactAO) { '3' } elseif ($DepthView) { '2' } elseif ($Marker) { '1' } else { '0' }
 $aoEnv = @{ NORTHLIGHT_VKLAYER_AO_DEBUG = $(if ($AoDebug) { '1' } else { $null });
-            NORTHLIGHT_VKLAYER_AO_RADIUS = $(if ($AoRadius -gt 0) { "$AoRadius" } else { $null });
-            NORTHLIGHT_VKLAYER_AO_STRENGTH = $(if ($AoStrength -ge 0) { "$AoStrength" } else { $null });
+            NORTHLIGHT_VKLAYER_EVIDENCE = $(if ($Evidence) { '1' } else { $null });
             NORTHLIGHT_VKLAYER_FOV = $(if ($Fov -gt 0) { "$Fov" } else { $null });
             NORTHLIGHT_VKLAYER_NEAR = $(if ($Near -gt 0) { "$Near" } else { $null });
             NORTHLIGHT_VKLAYER_HIDE = $(if ($Hide) { $Hide } else { $null }) }

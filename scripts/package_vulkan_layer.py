@@ -6,7 +6,7 @@ The package holds the version.dll loader stub (src/vklayer/version_stub.cpp) and
     version.dll                        loader stub: enables the layer when the client starts
     northlight/VkLayer_northlight.dll  the layer (scripts/build_vulkan_layer.py)
     northlight/VkLayer_northlight.json its loader manifest
-    northlight/ao.ini                  settings, re-read while the game runs
+    northlight/ao.ini                  diagnostics only (effects live in northlight-quality.ini)
 
 With these in the client folder, starting WowClient64.exe -vulkan in any way (the game's launcher, a
 shortcut) runs Northlight. Nothing is written outside the client folder and no registry key is set.
@@ -36,93 +36,24 @@ import northlight_paths  # noqa: E402
 STUB_SOURCE = northlight_paths.SRC / 'vklayer' / 'version_stub.cpp'
 STUB_MARK = 'NorthlightLoaderVersion'
 LAYER_FILES = ('VkLayer_northlight.dll', 'VkLayer_northlight.json')
-DEFAULT_INI = """\
-# Northlight Vulkan effects. Changes take effect while the game runs.
-# strength: contact AO percent (0 to 200, default 100)
-# radius:   yards
-# masks:    1 keeps AO off water and spell effects
-# fog:      1 fades AO with the game's fog
-# haze:     horizon haze strength (0 to 100, default 50). Set to 0 to disable haze.
-strength = 100
-# AO method: 0 Contact, 1 HDAO, 2 HBAO+, 3 GTAO, 4 ASSAO. Quality: 0 High, 1 Medium, 2 Low.
-aomethod = 0
-aoquality = 0
-# Preserve contact AO around skinned actors in High HBAO+ and GTAO.
-aoactor = 1
-radius = 2
+DEFAULT_INI = """# Diagnostics only. Northlight effects are set in northlight-quality.ini, northlight-renderer.ini and water.ini (or in game with Ctrl+Shift+F11).
+# Changes take effect while the game runs. Any other key here is ignored.
+# near, far: projection planes in yards. fov: diagonal field of view in degrees. depthmax: viewport depth range (0.1 to 1).
+# live: 1 reads the projection from the game, 0 uses the fallback near/far/fov.
+# debug: 0 off, 1 or more shows a layer debug view. masks: 1 replays the water and effect masks.
+# hide: draw classes to drop, e.g. liquid,particle (none shows all).
+near = 0.2
+far = 2500
+fov = 92.2
+depthmax = 0.94
+live = 1
+debug = 0
 masks = 1
-fog = 1
-haze = 50
-# Start as a percentage of native fog distance, band in degrees.
-hazestart = 75
-hazeband = 6
-hazeterrain = 1
-hazeedge = 1
-hazesolar = 1
-# Rain and snow influence on horizon haze and regional fog (0 to 2).
-rainfog = 1
-bloom = 1
-# Restore this share of the art layer's reduced nighttime ambient light.
-nightbrightness = 50
-# Imported outdoor atmosphere. Requires forever-atmosphere.bin beside the game executable.
-worldfog = 1
-# Use cached regional fog when the imported profile is inactive.
-regionalfog = 0
-# Use the local world-cache for terrain heights when available.
-fogterrain = 1
-# Animate the 3D noise in authored atmosphere profiles.
-fognoise = 1
-# Moving ground-level fog banks when the imported profile is inactive.
-fogclouds = 1
-fogclouddensity = 100
-# Scatter one verified stock model point light through the active outdoor fog.
-equipmentfog = 0
-# Sky cloud artwork. Coverage is 0 to 100. Celestial style 1 uses the Forever orbit.
-skyclouds = 0
-skycloudvolume = 0
-tideglassunderwater = 0
-# Enables the Tideglass surface on supported ordinary-water draws. Restart after enabling.
-tideglasssurface = 0
-# Reflect visible scenery on the Tideglass surface.
-tideglassreflections = 0
-# Include nearby static world-cache scenery beyond the captured view.
-staticmirror = 0
-# Replay supported moving actors in full-resolution flat water reflections. Restart after enabling.
-tideglassactormirror = 0
-# Capture verified magma depth and prepare the Native halo. Restart after enabling.
-tideglassmagma = 0
-# Shade verified magma using the authored Tideglass patterns. Restart after enabling.
-tideglassmagmashade = 0
-# Apply the Native screen-space glow where typed magma coverage is available.
-tideglassmagmaglow = 0
+hide = none
+# Trace the equipment fog source.
+equipmentfogtrace = 0
 # Capture depth on both sides of a verified native magma draw block. Restart after enabling.
 tideglassmagmabracket = 0
-# Use the live routes of verified transports to draw analytic ship wakes.
-tideglasswakes = 0
-# Texture cavity for supported opaque WMO materials. Restart after changing this setting.
-wmocavity = 0
-# Terrain sheen for supported draws: none, auto, rain, or snow. Restart after changing this setting.
-terrainweather = none
-# Trace native precipitation on the supported terrain draw during a requested command capture. Restart after changing.
-terrainweathertrace = 0
-# Aurora strength, from 0 to 200 percent.
-aurora = 0
-skycloudcoverage = 32
-celestialstyle = 0
-# Supplemental SDR solar glare and veil, and lunar glare with verified local moon art.
-celestialeffects = 0
-rainlens = 1
-rainlensstrength = 60
-rainlenssize = 100
-rainrivulets = 1
-snowlens = 1
-snowlensstrength = 60
-snowlenssize = 100
-snowfrost = 1
-snowfroststrength = 70
-sandlens = 1
-sandlensstrength = 60
-sandlenssize = 100
 """
 
 

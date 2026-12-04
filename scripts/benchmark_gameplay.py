@@ -299,35 +299,15 @@ def stage(args, scene, client, report):
             shutil.copyfile(source, target)
             inputs[relative.as_posix()] = live.digest(target)
 
-    if args.case == 'x64-vklayer' and getattr(args, 'effects', None) is not None:
-        profile = client / 'northlight' / 'ao.ini'
-        static_mirror = int(bool(args.effects and getattr(args, 'require_static_mirror', False)))
-        text = re.sub(r'(?m)^[ \t]*(?:strength|haze|bloom|nightbrightness|worldfog|regionalfog|fogclouds|skyclouds|tideglassunderwater|tideglasssurface|tideglassreflections|staticmirror|aurora|rainlens|snowlens|snowfrost|sandlens|debug|hide)[ \t]*=[^\r\n]*', '',
-                      profile.read_text(encoding='utf-8-sig'))
-        if args.effects == 0:
-            extra = dict.fromkeys(('cataloguelamps', 'cataloguefog', 'cataloguepointshadows', 'probegi',
-                                   'staticshadows', 'actorshadows', 'celestialeffects', 'tideglasswakes',
-                                   'tideglassactormirror', 'tideglassmagma', 'tideglassmagmashade',
-                                   'tideglassmagmaglow', 'tideglassmagmabracket', 'equipmentfog', 'wmocavity'), '0')
-            extra['terrainweather'] = 'none'
-            text = re.sub(rf'(?im)^[ \t]*(?:{"|".join(extra)})[ \t]*=[^\r\n]*', '', text).rstrip()
-            text += '\n' + '\n'.join(f'{key} = {value}' for key, value in extra.items()) + '\n'
-        profile.write_text(text.rstrip() + f'\nstrength = {100 * args.effects}\nhaze = {50 * args.effects}\n'
-                           f'bloom = {args.effects}\nworldfog = {args.effects}\nregionalfog = {args.effects}\n'
-                           f'nightbrightness = {50 * args.effects}\nfogclouds = {args.effects}\nskyclouds = {args.effects}\n'
-                           f'tideglassunderwater = {args.effects}\ntideglasssurface = {args.effects}\n'
-                           f'tideglassreflections = {args.effects}\nstaticmirror = {static_mirror}\n'
-                           f'aurora = {100 * args.effects}\nrainlens = {args.effects}\n'
-                           f'snowlens = {args.effects}\nsnowfrost = {args.effects}\nsandlens = {args.effects}\ndebug = 0\nhide = none\n',
-                           encoding='utf-8')
-        inputs['northlight/ao.ini'] = live.digest(profile)
     quality_file = Path('northlight-quality.ini')
-    shared_layer_haze = args.case == 'x64-vklayer' and haze_strength is not None and quality_file in files
-    if args.case == 'x64-vklayer' and haze_strength is not None and not shared_layer_haze:
+    spell_fog = getattr(args, 'stock_spell_fog', None) if args.case == 'x64-vklayer' else None
+    shared_layer = args.case == 'x64-vklayer' and (
+        getattr(args, 'effects', None) is not None or haze_strength is not None or spell_fog is not None)
+    if args.case == 'x64-vklayer' and getattr(args, 'effects', None) is not None:
+        # ao.ini holds diagnostics only; the effects are set through the shared northlight-quality.ini.
         profile = client / 'northlight' / 'ao.ini'
-        text = re.sub(r'(?im)^[ \t]*haze[ \t]*=[^\r\n]*(?:\r?\n|$)', '',
-                      profile.read_text(encoding='utf-8-sig'))
-        profile.write_text(text.rstrip() + f'\nhaze = {haze_strength}\n', encoding='utf-8')
+        text = re.sub(r'(?im)^[ \t]*(?:debug|hide)[ \t]*=[^\r\n]*(?:\r?\n|$)', '', profile.read_text(encoding='utf-8-sig'))
+        profile.write_text(text.rstrip() + '\ndebug = 0\nhide = none\n', encoding='utf-8')
         inputs['northlight/ao.ini'] = live.digest(profile)
 
     if (client / 'water-core.dll').is_file():
@@ -351,18 +331,19 @@ def stage(args, scene, client, report):
         renderer = client / 'northlight-renderer.ini'
         renderer.write_text(config, encoding='ascii')
         inputs[renderer.name] = live.digest(renderer)
-    shared_layer_off = args.case == 'x64-vklayer' and getattr(args, 'effects', None) == 0 and quality_file in files
-    if not stock or shared_layer_haze or shared_layer_off or (args.case == 'x64-d3d11' and getattr(args, 'effects', None) is not None):
+    if not stock or shared_layer or (args.case == 'x64-d3d11' and getattr(args, 'effects', None) is not None):
         quality = client / quality_file
         template = quality if quality.is_file() else live.fp.RENDERER / 'windows-package' / quality.name
         profile = template.read_text(encoding='utf-8-sig')
-        settings = {} if shared_layer_haze or shared_layer_off else {
+        settings = {} if shared_layer else {
             'CommandStream': int(proxy or launch_flag == '-vulkan'), 'StreamFrameSkip': 0, 'RenderProfile': int(args.render_profile)}
         if getattr(args, 'effects', None) is not None:
             settings['Effects'] = args.effects
-        if haze_strength is not None and (args.case == 'native-vulkan' or shared_layer_haze):
+        if haze_strength is not None and (args.case == 'native-vulkan' or shared_layer):
             settings.update(WorldFog=1, HorizonHaze=haze_strength)
-        if not (shared_layer_haze or shared_layer_off) and args.render_profile:
+        if spell_fog is not None:
+            settings.update(SpellFog=spell_fog, **({'SpellLayer': 1} if spell_fog else {}))
+        if not shared_layer and args.render_profile:
             settings.update(Diagnostics=1, DiagReplayProbe=0)
         elif getattr(args, 'present_intervals', False):
             settings.update(Diagnostics=0, DiagReplayProbe=0)
@@ -792,20 +773,21 @@ def backend_evidence(args, output):
             frost = any('FROST active' in line for line in layer)
             sand = any('SANDLENS active' in line for line in layer)
             if effects is not None:
-                settings = [line for line in layer if 'CONTACTAO ao.ini:' in line]
-                expected = {f'strength={.6 * effects:.3f}', 'debug=0', f'haze={50 * effects}', f'bloom={effects}',
-                            f'worldfog={effects}', f'regionalfog={effects}', f'nightbrightness={50 * effects}',
-                            f'rainlens={effects}', f'snowlens={effects}', f'snowfrost={effects}', f'sandlens={effects}', 'hide=none'}
+                settings = [line for line in layer if re.search(r'CONTACTAO (?:settings|ao\.ini):', line)]
+                # Effects=0 zeroes every mapped value; Effects=1 leaves them to the D3D9 defaults, so only the switches are pinned.
+                expected = {'debug=0', f'bloom={effects}', f'worldfog={effects}', f'regionalfog={effects}', 'hide=none'}
+                if effects == 0:
+                    expected |= {'strength=0.000', 'haze=0', 'nightbrightness=0', 'rainlens=0', 'snowlens=0', 'snowfrost=0', 'sandlens=0'}
                 if not settings or not all(expected.issubset(line.split()) for line in settings):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} settings')
-                outdoor = [line for line in layer if 'OUTDOOR ao.ini:' in line]
-                if not outdoor or not all(f'fogclouds={effects}' in line.split() for line in outdoor):
+                outdoor = [line for line in layer if re.search(r'OUTDOOR (?:settings|ao\.ini):', line)]
+                if not outdoor or (effects == 0 and not all('fogclouds=0' in line.split() for line in outdoor)):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} fog banks setting')
-                sky = [line for line in layer if 'SKYCLOUDS ao.ini:' in line]
-                if not sky or not all(f'skyclouds={effects}' in line.split() for line in sky):
+                sky = [line for line in layer if re.search(r'SKYCLOUDS (?:settings|ao\.ini):', line)]
+                if not sky or (effects == 0 and not all('skyclouds=0' in line.split() for line in sky)):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} sky clouds setting')
-                water = [line for line in layer if 'TIDEGLASS ao.ini:' in line]
-                if not water or not all(f'tideglassunderwater={effects}' in line.split() for line in water):
+                water = [line for line in layer if re.search(r'TIDEGLASS (?:settings|ao\.ini):', line)]
+                if not water or (effects == 0 and not all('tideglassunderwater=0' in line.split() for line in water)):
                     raise ValueError(f'The Vulkan layer did not confirm its staged Effects={effects} underwater setting')
                 if effects == 0 and (not disabled or any((contact, haze, bloom, world_fog, regional_fog, fog_terrain,
                                                           fog_noise, fog_clouds, sky_clouds, haze_edge, haze_solar, rain_fog,
@@ -825,7 +807,7 @@ def backend_evidence(args, output):
             if not any(f'SHOT wrote {args.resolution} world target' in line for line in layer):
                 raise ValueError('Missing completed Vulkan world snapshot in the layer log')
             if haze_strength is not None:
-                profiles = [line.split() for line in layer if 'CONTACTAO ao.ini:' in line]
+                profiles = [line.split() for line in layer if re.search(r'CONTACTAO (?:settings|ao\.ini):', line)]
                 if not profiles or any(f'haze={haze_strength}' not in profile for profile in profiles):
                     raise ValueError(f'The Vulkan layer did not confirm staged Horizon Haze strength {haze_strength}')
                 if haze != bool(haze_strength):
@@ -1134,7 +1116,6 @@ def measure(args, scene, output, client, report):
             env['NORTHLIGHT_VKLAYER_WATER_SNAPSHOT'] = '1'
         if args.case == 'x64-vklayer':
             if getattr(args, 'stock_spell_fog', None) is not None:
-                env['NORTHLIGHT_VKLAYER_SPELL_FOG'] = str(args.stock_spell_fog)
                 if getattr(args, 'spell_visual_kit', None) is not None:
                     env['NORTHLIGHT_VKLAYER_SPELL_FOG_TRACE'] = str(args.stock_spell_fog)
             if getattr(args, 'require_water_reflections', False):
@@ -1143,23 +1124,9 @@ def measure(args, scene, output, client, report):
                 env['NORTHLIGHT_VKLAYER_TIDEGLASS_REFLECTION_VIEW'] = '6'
         if args.case == 'x64-vklayer' and scene == 'aurora':
             env['NORTHLIGHT_VKLAYER_AURORA_CAPTURE'] = '1'
-        if args.case == 'x64-vklayer' and args.effects is not None:
-            # The layer reads its INI on Present. Match it on the first frame as well.
-            env.update(NORTHLIGHT_VKLAYER_AO_STRENGTH=str(100 * args.effects),
-                       NORTHLIGHT_VKLAYER_HAZE=str(50 * args.effects), NORTHLIGHT_VKLAYER_BLOOM=str(args.effects),
-                       NORTHLIGHT_VKLAYER_WORLDFOG=str(args.effects), NORTHLIGHT_VKLAYER_REGIONALFOG=str(args.effects),
-                       NORTHLIGHT_VKLAYER_FOGCLOUDS=str(args.effects), NORTHLIGHT_VKLAYER_SKYCLOUDS=str(args.effects),
-                       NORTHLIGHT_VKLAYER_NIGHT_BRIGHTNESS=str(50 * args.effects), NORTHLIGHT_VKLAYER_RAIN_LENS=str(args.effects),
-                       NORTHLIGHT_VKLAYER_TIDEGLASS_UNDERWATER=str(args.effects),
-                       NORTHLIGHT_VKLAYER_SNOW_LENS=str(args.effects), NORTHLIGHT_VKLAYER_SNOW_FROST=str(args.effects),
-                       NORTHLIGHT_VKLAYER_SAND_LENS=str(args.effects))
-            if args.effects == 0:
-                env.update(NORTHLIGHT_VKLAYER_CATALOGUE_LAMPS='0', NORTHLIGHT_VKLAYER_CATALOGUE_FOG='0',
-                           NORTHLIGHT_VKLAYER_PROBE_GI='0', NORTHLIGHT_VKLAYER_WMO_CAVITY='0',
-                           NORTHLIGHT_VKLAYER_STATIC_SHADOWS='0', NORTHLIGHT_VKLAYER_ACTOR_SHADOWS='0',
-                           NORTHLIGHT_VKLAYER_CELESTIALEFFECTS='0', NORTHLIGHT_VKLAYER_TIDEGLASS_WAKES='0')
-        if args.case == 'x64-vklayer' and getattr(args, 'horizon_haze', None) is not None:
-            env['NORTHLIGHT_VKLAYER_HAZE'] = str(args.horizon_haze)
+        if args.case == 'x64-vklayer' and (args.effects == 1 or getattr(args, 'stock_spell_fog', None) == 1):
+            # Gated families run only in evidence captures (Effects=0 still turns every layer feature off).
+            env['NORTHLIGHT_VKLAYER_EVIDENCE'] = '1'
         env.update(GX_VULKAN_SHADERS=str(args.vulkan_shaders),
                    NORTHLIGHT_VULKAN_SCRGB=str(int(args.case == 'native-vulkan-hdr')))
         if args.render_profile:

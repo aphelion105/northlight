@@ -273,7 +273,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Satisfies* AC-6, AC-9, AC-17
   - *Commit* `Move Vulkan layer tests to shared settings keys`
 
-- [ ] **2.2 Move benchmark, launcher and package to shared keys** — step 4
+- [x] **2.2 Move benchmark, launcher and package to shared keys** — step 4
   - *Done when* `python scripts/run_tests.py --suite source --strict` and `tests/test_gameplay_benchmark.py` pass; `python scripts/package_vulkan_layer.py` output holds exactly `version.dll`, `northlight/VkLayer_northlight.dll|.json`, `northlight/ao.ini` with the diagnostics-only `ao.ini`
   - *Satisfies* AC-1, AC-9, AC-17
   - *Commit* `Move Vulkan layer tools to shared settings and evidence switch`

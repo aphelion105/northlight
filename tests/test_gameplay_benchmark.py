@@ -576,9 +576,9 @@ class GameplayBenchmarkTests(unittest.TestCase):
             client = root / 'layer-haze'
             receipt = {'runtime': {}}
             bench.stage(args, 'ratchet', client, receipt)
-            self.assertEqual((client / profile).read_text().split(),
-                             'radius = 3 strength = 21 debug = 2 hide = model haze = 100'.split())
-            self.assertEqual(receipt['runtime_sha256'][profile.as_posix()], bench.live.digest(client / profile))
+            self.assertEqual((client / profile).read_bytes(), (package / profile).read_bytes())
+            self.assertTrue({'WorldFog=1', 'HorizonHaze=100'} <= set((client / quality).read_text().split()))
+            self.assertEqual(receipt['runtime_sha256'][quality], bench.live.digest(client / quality))
             args.horizon_haze = None
             with (package / profile).open('a', encoding='utf-8') as stream:
                 stream.write('CatalogueLamps = 1\nProbeGi = 1\nActorshadows = 1\n'
@@ -589,19 +589,10 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 receipt = {'runtime': {}}
                 bench.stage(args, 'ratchet', client, receipt)
                 staged = (client / profile).read_text()
-                lighting = ('CatalogueLamps = 1 ProbeGi = 1 Actorshadows = 1 '
-                            'tideglassmagmaglow = 1 tideglassmagmabracket = 1 equipmentfog = 1' if effects else
-                            'cataloguelamps = 0 cataloguefog = 0 cataloguepointshadows = 0 probegi = 0 staticshadows = 0 '
-                            'actorshadows = 0 celestialeffects = 0 tideglasswakes = 0 tideglassactormirror = 0 '
-                            'tideglassmagma = 0 tideglassmagmashade = 0 tideglassmagmaglow = 0 '
-                            'tideglassmagmabracket = 0 equipmentfog = 0 wmocavity = 0 '
-                            'terrainweather = none')
-                self.assertEqual(staged.split(), f'radius = 3 {lighting} strength = {100 * effects} '
-                                 f'haze = {50 * effects} bloom = {effects} worldfog = {effects} '
-                                 f'regionalfog = {effects} nightbrightness = {50 * effects} fogclouds = {effects} '
-                                 f'skyclouds = {effects} tideglassunderwater = {effects} tideglasssurface = {effects} '
-                                 f'tideglassreflections = {effects} staticmirror = 0 aurora = {100 * effects} rainlens = {effects} '
-                                 f'snowlens = {effects} snowfrost = {effects} sandlens = {effects} debug = 0 hide = none'.split())
+                # ao.ini keeps its other lines and gets only the diagnostics; effects live in the shared quality file.
+                self.assertTrue(staged.rstrip().endswith('debug = 0\nhide = none'))
+                self.assertNotIn('strength = 100', staged)
+                self.assertIn(f'Effects={effects}', (client / quality).read_text().split())
                 self.assertEqual(receipt['runtime_sha256'][profile.as_posix()], bench.live.digest(client / profile))
             self.assertIn('strength = 21', (package / profile).read_text())
             (package / quality).write_text('[Quality]\nEffects=1\nWorldFog=1\n')
