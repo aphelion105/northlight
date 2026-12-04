@@ -268,7 +268,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1
 
-- [ ] **2.1 Move layer tests and fixtures to shared keys** — step 3
+- [x] **2.1 Move layer tests and fixtures to shared keys** — step 3
   - *Done when* `python scripts/run_tests.py --suite vklayer --strict` passes with every fixture writing shared ini files under `NORTHLIGHT_TEST_SETTINGS_ROOT` and test-only switches renamed to `NORTHLIGHT_TEST_*`
   - *Satisfies* AC-6, AC-9, AC-17
   - *Commit* `Move Vulkan layer tests to shared settings keys`

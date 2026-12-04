@@ -31,9 +31,9 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
     profile_runtime.mkdir(exist_ok=True)
     for binary in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
         copyfile(runtime / binary, profile_runtime / binary)
-    (profile_runtime / 'ao.ini').write_text(
-        'wmocavity = 1\nstrength = 0\nhaze = 0\nbloom = 0\nnightbrightness = 0\nworldfog = 0\n'
-        'regionalfog = 0\nfogclouds = 0\nlive = 0\n', encoding='ascii')
+    (profile_runtime / 'ao.ini').write_text('live = 0\n', encoding='ascii')
+    settings_root = out / 'wmo-settings-root'
+    settings_root.mkdir(exist_ok=True)
 
     def render(enabled, original=True, profile=False, blended=False):
         control = 'profile' if enabled is None else str(int(enabled))
@@ -44,10 +44,16 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
                if not k.startswith(('NORTHLIGHT_VKLAYER_', 'NORTHLIGHT_TEST_', 'VK_LOADER_LAYERS_', 'VK_INSTANCE_LAYERS'))}
         env.update(VK_ADD_LAYER_PATH=str(active_runtime), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                    VK_LOADER_LAYERS_DISABLE='~implicit~', GX_VULKAN_SHADERS=str(shaders),
-                   NORTHLIGHT_VKLAYER_MARKER='3' if profile else '0',
+                   NORTHLIGHT_VKLAYER_MARKER='3',   # the mapped switch only applies with replay on (the old env override did not)
                    NORTHLIGHT_TEST_WMO_CAVITY='wmo-stock.spv' if original else 'wmo-other.spv')
-        if enabled is not None:
-            env['NORTHLIGHT_VKLAYER_WMO_CAVITY'] = str(int(enabled))
+        # wmoCavity is a gated Materials feature: AutoCavity plus the evidence switch; the profile case keeps it on.
+        (settings_root / 'northlight-quality.ini').write_text(
+            '[Quality]\nAutoCavity=%d\nAOStrength=0\nHorizonHaze=0\nNightBrightness=0\nWorldFog=0\nFogClouds=0\n'
+            'WorldShadows=0\nLocalLights=0\nGI=0\nSkyClouds=0\nAuroraStrength=0\nCelestialEffects=0\nSpellFog=0\n'
+            % (1 if enabled is None else int(enabled)), encoding='ascii')
+        env.update(NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0',
+                   NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE='none', NORTHLIGHT_TEST_REGIONAL_APPEARANCE='0',
+                   NORTHLIGHT_VKLAYER_EVIDENCE='1')
         if blended:
             env['NORTHLIGHT_TEST_WMO_BLEND'] = '1'
         run = subprocess.run([str(exe), str(image), str(shaders)], env=env, capture_output=True, text=True, timeout=60)

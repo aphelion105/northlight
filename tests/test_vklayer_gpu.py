@@ -81,8 +81,91 @@ subprocess.run([str(layer.glslang(None)), '-V', '--target-env', 'vulkan1.0', '-D
                                       'record 2233445566778899aabbccddeeff0011 pixel ps_3_0 indirect.frag.spv\n'
                                       'name Combiners_Mod:0\n', encoding='ascii')
 
+# Feature kwargs of run() become shared D3D9 keys in northlight-quality.ini (or fixture-only NORTHLIGHT_TEST_* knobs where
+# no key exists); kwargs left in `settings` afterwards are allow-listed diagnostics (NORTHLIGHT_VKLAYER_*).
+QUALITY_KEYS = {'ao_strength': 'AOStrength', 'ao_method': 'AOMethod', 'ao_quality': 'AOQuality', 'haze': 'HorizonHaze',
+                'hazestart': 'HorizonHazeStart', 'hazeband': 'HorizonHazeBand', 'hazeterrain': 'HorizonHazeTerrain',
+                'rainfog': 'RainFog', 'rain_lens': 'RainLens', 'snow_lens': 'SnowLens', 'snow_frost': 'SnowFrost',
+                'sand_lens': 'SandLens', 'godrays': 'Godrays', 'worldfog': 'WorldFog', 'fogclouds': 'FogClouds',
+                'fogclouddensity': 'FogCloudDensity', 'night_brightness': 'NightBrightness'}
+GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCoverage', 'celestialeffects': 'CelestialEffects',
+                      'actor_shadows': 'ActorShadows', 'catalogue_lamps': 'LocalLights', 'probe_gi': 'GI',
+                      'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit'}
+TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
+              'fognoise': 'FOG_NOISE', 'ao_actor': 'AO_ACTOR', 'static_shadow_far': 'STATIC_SHADOW_FAR',
+              'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
+GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMENT_FOG',
+                    'catalogue_point_shadows': 'CATALOGUE_POINT_SHADOWS', 'regionalfog': 'REGIONAL_FOG',
+                    'tideglass_surface': 'TIDEGLASS_SURFACE', 'tideglass_underwater': 'TIDEGLASS_UNDERWATER',
+                    'tideglass_magma': 'TIDEGLASS_MAGMA', 'tideglass_magma_shade': 'TIDEGLASS_MAGMA_SHADE',
+                    'tideglass_magma_glow': 'TIDEGLASS_MAGMA_GLOW', 'tideglass_reflections': 'TIDEGLASS_REFLECTIONS',
+                    'static_mirror': 'STATIC_MIRROR', 'tideglass_actor_mirror': 'TIDEGLASS_ACTOR_MIRROR',
+                    'tideglass_wakes': 'TIDEGLASS_WAKES'}
+# Gated families switch on with the evidence variable; keep every gated pass off unless a case asks for it.
+GATED_OFF = {'WorldShadows': 0, 'LocalLights': 0, 'GI': 0, 'SkyClouds': 0, 'AuroraStrength': 0, 'CelestialEffects': 0,
+             'AutoCavity': 0, 'SpellFog': 0}
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, **settings):
+
+def shared_settings(settings, env, spell_fog_layer=False):
+    """Pop the feature kwargs out of `settings`; return ([Quality] keys, evidence?) and fill fixture-only env knobs."""
+    quality, evidence = {}, False
+    if 'haze' in settings and not int(settings.get('worldfog', 0)):
+        env['NORTHLIGHT_TEST_HAZE'] = str(settings['haze'])   # D3D9 gates haze on WorldFog; keep the fog pass off
+    if not int(settings.get('worldfog', 0)):   # fog clouds and godrays follow WorldFog on D3D9; isolate them
+        for kwarg, name in (('fogclouds', 'FOG_CLOUDS'), ('godrays', 'GODRAYS')):
+            if kwarg in settings:
+                env[f'NORTHLIGHT_TEST_{name}'] = str(settings[kwarg])
+    for kwarg, key in QUALITY_KEYS.items():
+        if kwarg in settings:
+            quality[key] = settings.pop(kwarg)
+    gated = {}
+    for kwarg, key in GATED_QUALITY_KEYS.items():
+        if kwarg in settings:
+            gated[key] = settings.pop(kwarg)
+    if 'static_shadows' in settings:
+        strength = int(settings.pop('static_shadows'))
+        gated['WorldShadows'] = int(strength > 0)
+        if strength > 0:
+            gated['ShadowStrength'] = strength
+    if 'ActorShadows' in gated or 'catalogue_point_shadows' in settings:
+        gated.setdefault('WorldShadows', 1)
+        gated.setdefault('ShadowStrength', 0)
+    if spell_fog_layer:
+        gated.update(SpellLayer=1, SpellFog=1)
+    for kwarg, name in TEST_FLAGS.items():
+        if kwarg in settings:
+            value = settings.pop(kwarg)
+            env[f'NORTHLIGHT_TEST_{name}'] = str(int(value))
+            evidence = evidence or kwarg == 'regional_appearance'
+    if 'SkyClouds' in gated:   # the mapping ties the volume to SkyClouds; the plain-cloud cases keep it off
+        env.setdefault('NORTHLIGHT_TEST_SKYCLOUD_VOLUME', '0')
+    tideglass = False
+    for kwarg, name in GATED_TEST_FLAGS.items():
+        if kwarg in settings:
+            env[f'NORTHLIGHT_TEST_{name}'] = str(int(settings.pop(kwarg)))
+            evidence = True
+            tideglass = tideglass or kwarg.startswith(('tideglass', 'static_mirror'))
+    if tideglass or 'tideglass_magma_bracket' in settings:
+        for name in ('SURFACE', 'UNDERWATER', 'MAGMA', 'MAGMA_SHADE', 'MAGMA_GLOW', 'REFLECTIONS', 'STATIC_MIRROR',
+                     'ACTOR_MIRROR', 'WAKES'):
+            env.setdefault('NORTHLIGHT_TEST_TIDEGLASS_' + name if name != 'STATIC_MIRROR' else 'NORTHLIGHT_TEST_STATIC_MIRROR', '0')
+    if gated or evidence:
+        evidence = True
+        for key, value in GATED_OFF.items():
+            quality.setdefault(key, value)
+        quality.update(gated)
+        env.setdefault('NORTHLIGHT_TEST_REGIONAL_APPEARANCE', '0')
+        env.setdefault('NORTHLIGHT_TEST_REGIONAL_FOG', '0')
+        env.setdefault('NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE', 'none')
+    return quality, evidence
+
+
+def write_quality_ini(root, keys):
+    lines = ['[Quality]'] + [f'{key}={value}' for key, value in keys.items()]
+    (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
+
+
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, quality=None, write_quality=True, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -98,9 +181,17 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_
     settings.setdefault('night_brightness', 0)
     settings.setdefault('fogclouds', 0)
     for key in ('equipment_fog_hash', 'equipment_fog_bank', 'regional_appearance_hour', 'regional_appearance_reusable',
-                'spell_fog_blend'):
+                'spell_fog_blend', 'skycloud_source', 'magma_shade_sequence', 'spell_fog_curve'):
         if key in settings:
             env[f'NORTHLIGHT_TEST_{key.upper()}'] = str(settings.pop(key))
+    if spell_fog_layer:
+        env['NORTHLIGHT_TEST_SPELL_FOG_LAYER'] = '1'
+    quality_keys, evidence = shared_settings(settings, env, spell_fog_layer)
+    quality_keys.update(quality or {})
+    if write_quality:
+        write_quality_ini(root, quality_keys)
+    if evidence:
+        env['NORTHLIGHT_VKLAYER_EVIDENCE'] = '1'
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
     if bloom_scene:
         env['NORTHLIGHT_TEST_BLOOM_SCENE'] = '1'
@@ -122,8 +213,6 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=layer_
         env['NORTHLIGHT_TEST_UNDERWATER'] = underwater_medium
     if spell_fog:
         env['NORTHLIGHT_TEST_SPELL_FOG'] = spell_fog
-    if spell_fog_layer:
-        env['NORTHLIGHT_VKLAYER_SPELL_FOG'] = '1'
     if spell_fog_hashes:
         env['NORTHLIGHT_TEST_SPELL_FOG_VERTEX_HASH'], env['NORTHLIGHT_TEST_SPELL_FOG_PIXEL_HASH'] = spell_fog_hashes
     if hdr_presentation:
@@ -230,8 +319,7 @@ profile_layer = profile_root / 'northlight'
 profile_layer.mkdir(parents=True, exist_ok=True)
 for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
     copy2(fixture_dir / name, profile_layer / name)
-(profile_root / 'northlight-quality.ini').write_text('[Quality]\nEffects=0\n', encoding='ascii')
-pixels, log = run(3, directory=profile_layer, settings_root=profile_root)
+pixels, log = run(3, directory=profile_layer, settings_root=profile_root, quality={'Effects': 0})
 assert 'QUALITY shared profile preset=Quality' in log and 'VULKAN world effects disabled' in log, log[-1200:]
 assert all(p == WHITE for row in pixels for p in row), 'shared Effects=0 changed the frame'
 
@@ -244,7 +332,7 @@ assert pixels[100][100] == MAGENTA and pixels[48][48] == MAGENTA and pixels[H - 
 fresh_root = out / 'fresh-settings-root'
 if fresh_root.exists():
     shutil.rmtree(fresh_root)
-_, log = run(1, directory=fixture_dir, settings_root=fresh_root)
+_, log = run(1, directory=fixture_dir, settings_root=fresh_root, write_quality=False)
 assert 'SETTINGS created northlight-quality.ini' in log and 'SETTINGS created northlight-renderer.ini' in log, log[-800:]
 assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count('Preset=Quality') == 1
 assert (fresh_root / 'northlight-renderer.ini').is_file()
@@ -1125,8 +1213,8 @@ try:
     # D3D9's WeatherWindDirection default (360) follows the game's wind; the fixture has none, so pin a heading.
     lens_root = out / 'lens-settings-root'
     lens_root.mkdir(parents=True, exist_ok=True)
-    (lens_root / 'northlight-quality.ini').write_text('[Quality]\nWeatherWindDirection=0\n', encoding='ascii')
-    lens_options = dict(**weather_options, directory=fixture_dir, settings_root=lens_root, haze_scene='lens', snow_lens=0)
+    lens_options = dict(**weather_options, directory=fixture_dir, settings_root=lens_root, haze_scene='lens', snow_lens=0,
+                        quality={'WeatherWindDirection': 0})
     lens_environment()
     cold, cold_log = run(3, frost_warmup=True, **lens_options)
     lens_environment(fire=True)

@@ -121,6 +121,25 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_AO_ACTOR", s.actorAo);
     flag("NORTHLIGHT_TEST_STATIC_SHADOW_FAR", s.staticShadowFar);
     flag("NORTHLIGHT_TEST_SKYCLOUD_VOLUME", s.skyCloudVolume);
+    // The mapping gates haze on WorldFog; haze-only fixture cases pin it without the rest of the fog.
+    if (const char* v = getenv("NORTHLIGHT_TEST_HAZE")) s.haze = unsigned(std::max(0, atoi(v)));
+    flag("NORTHLIGHT_TEST_FOG_CLOUDS", s.fogClouds);
+    flag("NORTHLIGHT_TEST_GODRAYS", s.godrays);
+    // Per-pass isolation: the shared keys cannot switch one gated pass off while a sibling stays on.
+    flag("NORTHLIGHT_TEST_CATALOGUE_LAMPS", s.catalogueLamps);
+    flag("NORTHLIGHT_TEST_CATALOGUE_FOG", s.catalogueFog);
+    flag("NORTHLIGHT_TEST_EQUIPMENT_FOG", s.equipmentFog);
+    flag("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOWS", s.cataloguePointShadows);
+    flag("NORTHLIGHT_TEST_REGIONAL_FOG", s.regionalFog);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_SURFACE", s.tideglassSurface);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_UNDERWATER", s.tideglassUnderwater);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_MAGMA", s.tideglassMagma);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_MAGMA_SHADE", s.tideglassMagmaShade);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_MAGMA_GLOW", s.tideglassMagmaGlow);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_REFLECTIONS", s.tideglassReflections);
+    flag("NORTHLIGHT_TEST_STATIC_MIRROR", s.tideglassStaticMirror);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_ACTOR_MIRROR", s.tideglassActorMirror);
+    flag("NORTHLIGHT_TEST_TIDEGLASS_WAKES", s.tideglassWakes);
     if (const char* v = getenv("NORTHLIGHT_TEST_REGIONAL_APPEARANCE")) gatedRegionalAppearance.store(atoi(v) != 0);
 #endif
 }

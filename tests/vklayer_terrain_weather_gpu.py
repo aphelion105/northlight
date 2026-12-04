@@ -45,18 +45,23 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
         active_runtime = runtime
         if profile is not None:
             active_runtime = profile_runtime
-            (active_runtime / 'ao.ini').write_text(
-                f'terrainweather = {profile}\nterrainweathertrace = {int(profile == "auto")}\n'
-                'strength = 0\nhaze = 0\nbloom = 0\nnightbrightness = 0\nworldfog = 0\n'
-                'regionalfog = 0\nfogclouds = 0\nlive = 0\n', encoding='ascii')
+            (active_runtime / 'ao.ini').write_text('live = 0\n', encoding='ascii')
         image = out / (name + '.bgra')
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(('NORTHLIGHT_VKLAYER_', 'NORTHLIGHT_TEST_', 'VK_LOADER_LAYERS_', 'VK_INSTANCE_LAYERS'))}
         env.update(VK_ADD_LAYER_PATH=str(active_runtime), VK_LOADER_LAYERS_ENABLE='VK_LAYER_NORTHLIGHT',
                    VK_LOADER_LAYERS_DISABLE='~implicit~', GX_VULKAN_SHADERS=str(shaders), NORTHLIGHT_VKLAYER_MARKER='0' if profile is None else '3',
                    NORTHLIGHT_TEST_TERRAIN_WEATHER='terrain-neutral.frag.spv' if control == 'neutral' else 'terrain-stock.frag.spv')
+        settings_root = out / 'terrain-settings-root'
+        settings_root.mkdir(exist_ok=True)
+        (settings_root / 'northlight-quality.ini').write_text(
+            '[Quality]\nAOStrength=0\nHorizonHaze=0\nNightBrightness=0\nWorldFog=0\nFogClouds=0\n', encoding='ascii')
+        env.update(NORTHLIGHT_TEST_SETTINGS_ROOT=str(settings_root), NORTHLIGHT_TEST_BLOOM='0')
         if weather is not None:
-            env['NORTHLIGHT_VKLAYER_TERRAIN_WEATHER'] = weather
+            env['NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE'] = weather
+        elif profile is not None:
+            env['NORTHLIGHT_TEST_TERRAIN_WEATHER_MODE'] = profile
+            env['NORTHLIGHT_TEST_TERRAIN_WEATHER_TRACE'] = str(int(profile == 'auto'))
         if auto_sample is not None:
             env['NORTHLIGHT_TEST_TERRAIN_AUTO_SAMPLE'] = auto_sample
         if control == 'other-vertex':

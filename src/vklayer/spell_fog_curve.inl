@@ -12,8 +12,12 @@
 
 int spellFogCurveMode(){
     static const int mode = [] {
-        const char* text = std::getenv("NORTHLIGHT_VKLAYER_SPELL_FOG_CURVE");
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        const char* text = std::getenv("NORTHLIGHT_TEST_SPELL_FOG_CURVE");
         return text ? std::atoi(text) : 0;
+#else
+        return 0;
+#endif
     }();
     return mode;
 }

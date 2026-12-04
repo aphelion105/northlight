@@ -224,8 +224,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     rpi.attachmentCount=colorOnly?1:2;rpi.pAttachments=att;rpi.subpassCount=1;rpi.pSubpasses=&sub;
     VkRenderPass pass;VKCHECK(vkCreateRenderPass(device,&rpi,nullptr,&pass));
     VkRenderPass resumedPass=VK_NULL_HANDLE;
-    const char* curveMode=std::getenv("NORTHLIGHT_VKLAYER_SPELL_FOG_CURVE");
-    const char* useSpellFog=std::getenv("NORTHLIGHT_VKLAYER_SPELL_FOG");
+    const char* curveMode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_CURVE");
+    const char* useSpellFog=std::getenv("NORTHLIGHT_TEST_SPELL_FOG_LAYER");
     const char* curvePose=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
     const bool earlyCurve=(curveMode&&std::atoi(curveMode)>=3)||(useSpellFog&&!std::strcmp(useSpellFog,"1"));
     const bool noCurveResume=skipSpellResume||(curvePose&&!std::strcmp(curvePose,"spell-fog-no-resume"));
@@ -793,7 +793,7 @@ int main(int argc,char** argv){
     vkGetPhysicalDeviceMemoryProperties(physical,&memoryProperties);
 
     const float priority[]{1.f,1.f};
-    const char* magmaSequence=std::getenv("NORTHLIGHT_VKLAYER_MAGMA_SHADE_SEQUENCE");
+    const char* magmaSequence=std::getenv("NORTHLIGHT_TEST_MAGMA_SHADE_SEQUENCE");
     bool magmaQueues=magmaSequence&&!std::strcmp(magmaSequence,"3")&&graphicsQueues>=2;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex=family;qci.queueCount=1;qci.pQueuePriorities=priority;
@@ -826,7 +826,7 @@ int main(int argc,char** argv){
     }
     VkDevice device;
     VKCHECK(vkCreateDevice(physical,&dci,nullptr,&device));
-    if(const char* mode=std::getenv("NORTHLIGHT_VKLAYER_MAGMA_SHADE_SEQUENCE");mode&&!std::strcmp(mode,"2"))
+    if(const char* mode=std::getenv("NORTHLIGHT_TEST_MAGMA_SHADE_SEQUENCE");mode&&!std::strcmp(mode,"2"))
         if(render(device,family,argv[1],shaders,colorOnly,false))return 1;
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
     if(spellFogMode&&!std::strcmp(spellFogMode,"consumer-layer-reuse")){
