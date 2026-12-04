@@ -84,8 +84,8 @@ def layout_problems(files=None):
     return problems
 
 
-def check():
-    files = git_files()
+def check(files=None):
+    files = git_files() if files is None else files
     problems = layout_problems(files)
     for n in files:
         p = fp.REPO / n

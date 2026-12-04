@@ -4,6 +4,8 @@
 import contextlib
 import io
 import json
+import threading
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -18,6 +20,8 @@ import check_layout
 import run_tests as runner
 REAL_GIT_FILES=check_layout.git_files
 REAL_PROBE=runner.probe
+REAL_EXECUTE=runner.execute
+REAL_CHECK=check_layout.check
 
 
 class ProjectHarness(unittest.TestCase):
@@ -40,8 +44,9 @@ class ProjectHarness(unittest.TestCase):
         self.stack.enter_context(mock.patch.object(runner.check_layout,'git_files',return_value=[
             'tests/test_sample.py','tests/discovery.txt','tests/suites.json','src/core/input.h']))
         self.stack.enter_context(mock.patch.object(runner,'git_state',return_value={'commit':'abc','branch':'current','status':[]}))
+        self.stack.enter_context(mock.patch.object(runner,'git_head',return_value='abc'))
         self.probe=self.stack.enter_context(mock.patch.object(runner,'probe',return_value=None))
-        self.run=self.stack.enter_context(mock.patch.object(runner.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'passed','')))
+        self.run=self.stack.enter_context(mock.patch.object(runner,'execute',return_value=subprocess.CompletedProcess([],0,'passed','')))
         self.output=self.root/'out/run'
 
     def invoke(self,*arguments):
@@ -51,6 +56,116 @@ class ProjectHarness(unittest.TestCase):
 
     def report(self):
         return json.loads((self.output/'results.json').read_text())
+
+    def add_test(self,name,tag='# northlight-test:\n'):
+        (self.tests/name).write_text(tag)
+        names=sorted(p.name for p in self.tests.glob('test_*.py'))
+        self.inventory.write_text(''.join(n+'\n' for n in names))
+        self.suites.write_text(json.dumps({'source':{'description':'Fixture contract','tests':names}}))
+
+    def test_unexpected_runner_error_fails_only_that_test(self):
+        self.add_test('test_other.py')
+        def run(command,**kwargs):
+            if command[-1]==str(self.test):raise ValueError('boom')
+            return subprocess.CompletedProcess([],0)
+        self.run.side_effect=run
+        self.assertEqual(self.invoke('--suite','source'),1)
+        tests=self.report()['tests']
+        self.assertEqual(tests[self.test.name]['status'],'FAIL');self.assertEqual(tests['test_other.py']['status'],'PASS')
+        self.assertIn('boom',(self.output/'logs/test_sample.log').read_text())
+
+    def test_progress_is_reported_as_tests_finish(self):
+        self.add_test('test_other.py');other_done=threading.Event()
+        def run(command,**kwargs):
+            if command[-1]==str(self.test):other_done.wait(5)
+            else:other_done.set()
+            return subprocess.CompletedProcess([],0)
+        self.run.side_effect=run
+        self.assertEqual(self.invoke('--suite','source','-j','2'),0)
+        order=[l.split()[1] for l in self.stdout.getvalue().splitlines() if l.startswith('PASS ')]
+        self.assertEqual(order,['test_other.py','test_sample.py'])
+
+    def test_longest_previous_tests_start_first_and_durations_are_recorded(self):
+        self.add_test('test_other.py');started=[]
+        (self.root/'out').mkdir();(self.root/'out/test-durations.json').write_text(json.dumps({'test_sample.py':50,'test_other.py':1}))
+        self.run.side_effect=lambda command,**kwargs:(started.append(Path(command[-1]).name),subprocess.CompletedProcess([],0))[1]
+        self.assertEqual(self.invoke('--suite','source','-j','1'),0)
+        self.assertEqual(started,['test_sample.py','test_other.py'])
+        self.assertEqual(set(json.loads((self.root/'out/test-durations.json').read_text())),{'test_sample.py','test_other.py'})
+
+    def test_corrupt_duration_history_is_ignored(self):
+        (self.root/'out').mkdir();(self.root/'out/test-durations.json').write_text('{broken')
+        self.assertEqual(self.invoke('--strict'),0)
+
+    def test_requirement_probes_run_concurrently(self):
+        self.test.write_text('# northlight-test: requires=zig,client\n')
+        gate=threading.Barrier(2,timeout=5)
+        def probe(name):
+            try:gate.wait()
+            except threading.BrokenBarrierError:return 'probed one at a time'
+        self.probe.side_effect=probe
+        self.assertEqual(self.invoke('--strict'),0)
+        self.assertEqual(self.report()['requirements'],{'zig':None,'client':None})
+
+    def test_each_test_header_is_parsed_once(self):
+        with mock.patch.object(runner,'tags',wraps=runner.tags) as tags:
+            self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertEqual(tags.call_count,1)
+
+    def test_selection_globs_the_test_directory_once(self):
+        self.add_test('test_other.py')
+        with mock.patch.object(runner,'all_tests',wraps=runner.all_tests) as listing:
+            self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertEqual(listing.call_count,1)
+
+    def test_default_jobs_scale_with_cpus_but_the_gpu_suite_stays_serial(self):
+        with mock.patch.object(runner.os,'cpu_count',return_value=16):
+            self.assertEqual(runner.default_jobs(None),8);self.assertEqual(runner.default_jobs('architecture'),8);self.assertEqual(runner.default_jobs('gpu'),1)
+        with mock.patch.object(runner.os,'cpu_count',return_value=2):self.assertEqual(runner.default_jobs(None),4)
+        with mock.patch.object(runner.os,'cpu_count',return_value=None):self.assertEqual(runner.default_jobs(None),4)
+
+    def test_layout_check_accepts_an_inventory_instead_of_listing_git_again(self):
+        with mock.patch.object(check_layout,'git_files',side_effect=AssertionError('listed again')), \
+                mock.patch.object(check_layout,'layout_problems',return_value=[]):
+            self.assertEqual(REAL_CHECK([]),[])
+
+    def test_verifying_a_report_reads_only_the_commit(self):
+        self.assertEqual(self.invoke('--strict'),0)
+        with mock.patch.object(runner,'git_state',side_effect=AssertionError('full state')), \
+                mock.patch.object(runner,'git_head',return_value='abc'), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(runner.verify_report(self.output/'results.json'),0)
+
+    def test_timeout_kills_grandchildren_too(self):
+        beat=self.root/'beat'
+        (self.root/'child.py').write_text('import sys,time\nfor _ in range(150):\n    open(sys.argv[1],"a").write("x");time.sleep(.1)\n')
+        (self.root/'parent.py').write_text('import subprocess,sys,time\nsubprocess.Popen([sys.executable,sys.argv[1],sys.argv[2]]);time.sleep(60)\n')
+        with self.assertRaises(subprocess.TimeoutExpired):
+            REAL_EXECUTE([sys.executable,str(self.root/'parent.py'),str(self.root/'child.py'),str(beat)],timeout=3,
+                         stdout=subprocess.DEVNULL,stderr=subprocess.STDOUT)
+        time.sleep(.5);size=beat.stat().st_size;time.sleep(1)
+        self.assertEqual(beat.stat().st_size,size,'a grandchild outlived the timeout')
+
+    def concurrency(self,tag,*arguments):
+        """Highest number of tests running at once for two tests carrying `tag`."""
+        self.test.write_text(tag);self.add_test('test_other.py',tag)
+        lock=threading.Lock();state={'now':0,'peak':0}
+        def run(command,**kwargs):
+            with lock:state['now']+=1;state['peak']=max(state['peak'],state['now'])
+            time.sleep(.3)
+            with lock:state['now']-=1
+            return subprocess.CompletedProcess([],0)
+        self.run.side_effect=run
+        self.assertEqual(self.invoke('--suite','source',*arguments),0)
+        return state['peak']
+
+    def test_device_tests_run_one_at_a_time_by_default(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n'),1)
+
+    def test_explicit_jobs_let_device_tests_overlap(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n','-j','2'),2)
+
+    def test_timing_tests_stay_alone_whatever_the_job_count(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu timing\n','-j','2'),1)
 
     def test_pass_report_binds_selection_commands_and_inputs(self):
         self.assertEqual(self.invoke('--suite','source','--strict'),0)
@@ -139,8 +254,8 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual(self.report()['status'],'STALE');self.assertEqual(self.report()['changed_inputs'],[])
 
     def test_git_failure_cannot_become_an_empty_inventory(self):
-        self.run.return_value=subprocess.CompletedProcess([],128,b'',b'broken index')
-        with self.assertRaisesRegex(RuntimeError,'Cannot inventory the checkout'):REAL_GIT_FILES()
+        with mock.patch.object(check_layout.subprocess,'run',return_value=subprocess.CompletedProcess([],128,b'',b'broken index')):
+            with self.assertRaisesRegex(RuntimeError,'Cannot inventory the checkout'):REAL_GIT_FILES()
 
     def test_existing_output_is_never_overwritten(self):
         self.output.mkdir(parents=True);sentinel=self.output/'previous.json';sentinel.write_text('old evidence')
