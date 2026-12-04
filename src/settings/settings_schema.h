@@ -161,6 +161,7 @@ struct Field {
     unsigned file=0;std::string section,key,kind="slider",low="0",high="1",step="1",saved,active,factory,inherited,overrideValue="~",factoryOverride="~",options,origin,parentKey,unconfiguredValue;
     ApplyMode apply=ApplyMode::Restart;
     bool available=true;
+    bool hidden=false; // set by a backend filter: the field is not listed at all
     std::map<std::string,std::pair<std::string,bool>> paletteValues;
     std::string id()const{return std::string(1,FileIds[file])+"\t"+section+"\t"+key;}
 };

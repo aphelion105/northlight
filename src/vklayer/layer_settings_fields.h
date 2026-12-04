@@ -41,10 +41,12 @@ inline const std::set<std::string>& hidden() {
 }
 } // namespace layer_fields
 
-// Hidden keys are not listed (until Field::hidden exists, step 7, they are reported unavailable).
+// Hidden keys are not listed in the panel (Field::hidden); they are also reported unavailable.
 inline bool availableLayerSetting(NorthlightSettings::Field& f, bool evidence) {
-    if (f.file == NorthlightSettings::WaterHostFile && f.key == "Enable") return false;
-    if (layer_fields::hidden().count(f.key)) return false;
+    if ((f.file == NorthlightSettings::WaterHostFile && f.key == "Enable") || layer_fields::hidden().count(f.key)) {
+        f.hidden = true;
+        return false;
+    }
     if (layer_fields::running().count(f.key)) return true;
     if (evidence && layer_fields::gated().count(f.key)) return true;
     return false;

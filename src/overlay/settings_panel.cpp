@@ -667,6 +667,8 @@ struct SettingsPanel::State {
     D::Draft draft;
     SettingsPanel::CalibrationDraw calibrationDraw;
     bool vulkan=false;
+    std::string hostUnavailableReason;           // layer host: replaces the generic Vulkan sentence
+    void (*hostDiagnostics)(float scale)=nullptr; // layer host: extra section on the Diagnostics page
     bool calibrationBackendReady=true;
     struct Patch{State* owner;float rect[4],color[4];};std::deque<Patch> calibrationPatches;
     bool calibrationOpen=false,calibrationLarge=false;float calibrationPeak=1000;
@@ -876,7 +878,7 @@ struct SettingsPanel::State {
         if(block==D::Block::Unavailable){
             const char* reason=f.key=="ModelNormalSampleGrid"?"Available in the experimental x64 DXVK proxy.":
                 vulkan&&f.key=="ColdLampBounds"?"Uses the Direct3D 9 caster replay budget.":
-                vulkan?"Requires support from the Vulkan device and the matching Northlight shader package.":"Not available in this installation.";
+                vulkan?(hostUnavailableReason.empty()?"Requires support from the Vulkan device and the matching Northlight shader package.":hostUnavailableReason.c_str()):"Not available in this installation.";
             ImGui::TextColored(Color::Bad,"%s",reason);
         }
         else if(block==D::Block::NeedsHdr)ImGui::TextColored(Color::Bad,"Enable HDR first.");
@@ -1515,7 +1517,9 @@ struct SettingsPanel::State {
         case Page::ShadowRange:shadowRangeTab();break;
         case Page::Renderer:rendererPage();break;
         case Page::Performance:performanceMonitor();break;
-        case Page::Diagnostics:captureDiagnostics();if(const Section* s=qualitySection("diagnostics"))qualityPage(*s,false);break;
+        case Page::Diagnostics:captureDiagnostics();if(const Section* s=qualitySection("diagnostics"))qualityPage(*s,false);
+            if(hostDiagnostics&&ImGui::CollapsingHeader("Vulkan layer"))hostDiagnostics(scale);
+            break;
         default:if(const Section* s=qualitySection(Pages[unsigned(page)].quality))qualityPage(*s,false);break;
         }
     }
@@ -2207,7 +2211,7 @@ struct SettingsPanel::State {
     }
 };
 
-SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration,bool vulkan):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);s->vulkan=vulkan;}
+SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration,bool vulkan,const char* unavailableReason,void (*diagnostics)(float scale)):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);s->vulkan=vulkan;if(unavailableReason)s->hostUnavailableReason=unavailableReason;s->hostDiagnostics=diagnostics;}
 SettingsPanel::~SettingsPanel()=default;
 void SettingsPanel::opened(){s->wantSnapshot=true;}
 void SettingsPanel::poll(){if(s->comparing){s->comparing=false;s->wantPreview=true;}s->poll();}

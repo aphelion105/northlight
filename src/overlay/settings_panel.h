@@ -17,7 +17,7 @@ class SettingsPanel {
 public:
     // hotkey: the toggle's name, for the closed-window reminder.
     using CalibrationDraw=std::function<void(const float* rectangle,const float* color)>;
-    SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration={},bool vulkan=false);
+    SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration={},bool vulkan=false,const char* unavailableReason=nullptr,void (*diagnostics)(float scale)=nullptr);
     ~SettingsPanel();
     SettingsPanel(const SettingsPanel&)=delete;
     SettingsPanel& operator=(const SettingsPanel&)=delete;

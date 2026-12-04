@@ -296,7 +296,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Groups 1, 3
 
-- [ ] **4.1 Add optional Vulkan-host hooks to the shared overlay** — step 7
+- [x] **4.1 Add optional Vulkan-host hooks to the shared overlay** — step 7
   - *Done when* the standalone overlay compile-and-link with `-DNORTHLIGHT_OVERLAY_VULKAN=1` succeeds; `--suite source`, `--suite architecture`, `--suite gpu` pass with `--strict`; `python scripts/build_renderer.py --native-static` builds; `availableLayerSetting` sets `Field::hidden`
   - *Satisfies* AC-17, AC-18
   - *Commit* `Add optional layer host hooks to shared settings overlay`

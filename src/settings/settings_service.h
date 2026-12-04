@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <functional>
@@ -49,7 +50,10 @@ class Service {
     std::vector<Field> fieldsOf(const Documents& docs,const Documents& base,const Config& runtime,const std::string& profile,
                                 const NorthlightAppearancePresets::Catalog& presets)const{
         auto fields=schema(docs,base,runtime,legacy,backends(),profile,store.hasWaterSettings(),embeddedRenderer,directory,waterPuddles,&presets);
-        if(availableOnBackend)for(auto& field:fields)field.available=field.available&&availableOnBackend(field);
+        if(availableOnBackend){
+            for(auto& field:fields)field.available=field.available&&availableOnBackend(field);
+            fields.erase(std::remove_if(fields.begin(),fields.end(),[](const Field& field){return field.hidden;}),fields.end());
+        }
         return fields;
     }
     Loaded load(bool buildFields=true){

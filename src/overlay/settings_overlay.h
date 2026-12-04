@@ -13,7 +13,7 @@ namespace NorthlightNativeClient { struct VulkanSettingsHost; }
 
 namespace NorthlightOverlay {
 using Log=void(*)(const char* line);
-#ifdef NORTHLIGHT_NATIVE_GX
+#if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
 void requestOpen() noexcept;
 #endif
 class Overlay {
@@ -31,7 +31,7 @@ public:
     virtual void draw(float uiWhite=0,IDirect3DSurface9* output=nullptr)=0;
     // Before the device's Reset: releases every D3DPOOL_DEFAULT object (recreated lazily by the next draw).
     virtual void invalidate()=0;
-#ifdef NORTHLIGHT_NATIVE_GX
+#if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
     virtual void drawVulkan(HWND, unsigned, unsigned) {}
 #endif
 };
@@ -40,7 +40,7 @@ public:
 // SettingsOverlayKey text ("Ctrl+Shift+F11"; empty or null = that default; unusable = the default and one log line).
 // service may be null (the window then says the settings are unavailable). device is the real (extension) device; it is AddRef'ed.
 std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* hotkey,std::shared_ptr<NorthlightSettings::Service> service,Log log);
-#ifdef NORTHLIGHT_NATIVE_GX
+#if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
 std::unique_ptr<Overlay> createVulkan(HWND window, const NorthlightNativeClient::VulkanSettingsHost& host,
     const char* hotkey, std::shared_ptr<NorthlightSettings::Service> service, Log log);
 #endif

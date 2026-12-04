@@ -273,6 +273,19 @@ int main(int argc,char** argv){
     }
     // The source-linked Vulkan renderer owns Tideglass without water-core.dll.
     {
+        auto path=root/"hidden-filter";
+        std::filesystem::create_directories(path);
+        writeImage(path/"northlight-quality.ini","[Quality]\nPreset=Quality\n");
+        Service service(path,false,[&](Field& field){if(field.key=="Effects"){field.hidden=true;return false;}return true;});
+        assert(service.requestSnapshot());
+        for(unsigned i=0;i<1500&&!service.snapshot();++i)std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        const auto snap=service.snapshot();
+        assert(snap);
+        bool hasPreset=false;
+        for(const auto& f:snap->fields){assert(f.key!="Effects");hasPreset|=f.key=="Preset";}
+        assert(hasPreset);
+    }
+    {
         auto path=root/"embedded-water";
         std::filesystem::create_directories(path);
         writeImage(path/"water.ini","[Water]\nWaveStrength=1.75\n");

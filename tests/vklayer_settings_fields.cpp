@@ -15,15 +15,19 @@ static NorthlightSettings::Field field(unsigned file, const char* key) {
 int main() {
     auto hiddenKey = field(1, "NativeMoreLights");
     CHECK(!nlvk::availableLayerSetting(hiddenKey, true));
+    CHECK(hiddenKey.hidden);
     auto hostEnable = field(NorthlightSettings::WaterHostFile, "Enable");
     CHECK(!nlvk::availableLayerSetting(hostEnable, true));
+    CHECK(hostEnable.hidden);
     auto running = field(0, "AOStrength");
     CHECK(nlvk::availableLayerSetting(running, false));
+    CHECK(!running.hidden);
     auto gated = field(0, "ShadowStrength");
     CHECK(!nlvk::availableLayerSetting(gated, false));
     CHECK(nlvk::availableLayerSetting(gated, true));
     auto unknown = field(0, "SomethingElse");
     CHECK(!nlvk::availableLayerSetting(unknown, true));
+    CHECK(!unknown.hidden); // greyed, not hidden
     std::printf(failures ? "vklayer settings fields: %d failure(s)\n" : "vklayer settings fields: all checks passed\n", failures);
     return failures ? 1 : 0;
 }
