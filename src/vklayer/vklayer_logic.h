@@ -253,7 +253,8 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     float snowLensSize=1.f,sandLensSize=1.f;
     unsigned weatherWindDirection=0,weatherWindStrength=100;
     bool weatherCameraMotion=true,godrays=true;
-    bool matchedAoBloom=false,nameMask=false,nameMaskDebug=false;};
+    bool matchedAoBloom=false,nameMask=false,nameMaskDebug=false;
+    bool noBloom=false;};   // diagnostic only (NORTHLIGHT_VKLAYER_NO_BLOOM); applySharedQuality leaves it alone
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame

@@ -150,7 +150,8 @@ def shared_settings(settings, env, spell_fog_layer=False):
     for kwarg, name in TEST_FLAGS.items():
         if kwarg in settings:
             value = settings.pop(kwarg)
-            env[f'NORTHLIGHT_TEST_{name}'] = str(int(value))
+            if value is not None:   # None leaves the setting to the shared quality files
+                env[f'NORTHLIGHT_TEST_{name}'] = str(int(value))
             evidence = evidence or kwarg == 'regional_appearance'
     if 'SkyClouds' in gated:   # the mapping ties the volume to SkyClouds; the plain-cloud cases keep it off
         env.setdefault('NORTHLIGHT_TEST_SKYCLOUD_VOLUME', '0')
@@ -1196,17 +1197,26 @@ for change in ('area', 'layouts'):
 
 # Bright-pixel spill from bloom alone on a target with non-opaque alpha.
 bloom_options = dict(bloom_scene=True, ao_strength=0, haze=0, rain_lens=0, masks=0)
-dry_frame, dry_log = run(3, **bloom_options)
-bloom_frame, bloom_log = run(3, bloom=1, **bloom_options)
-assert 'CONTACTBLOOM active' in bloom_log and 'CONTACTBLOOM active' not in dry_log
-assert bloom_frame[88][109][0] > dry_frame[88][109][0] + 1, 'bright emitter did not spill'
-assert bloom_frame[88][120] == dry_frame[88][120], 'white source exceeded SDR white'
-assert bloom_frame[88][205:227] == dry_frame[88][205:227], 'sub-threshold emitter produced bloom'
-assert bloom_frame[20] == dry_frame[20], 'bloom reached distant background'
-assert all(after[3] == before[3] == 96
-           for after_row, before_row in zip(bloom_frame, dry_frame)
-           for after, before in zip(after_row, before_row)), 'bloom changed world alpha'
-assert 'ao masks' not in bloom_log, 'bloom alone must not allocate or render depth masks'
+for families in (None, 'AoBloom'):   # the old path, then the D3D9 matched path
+    path = {'evidence_families': families}
+    dry_frame, dry_log = run(3, **path, **bloom_options)
+    bloom_frame, bloom_log = run(3, bloom=1, **path, **bloom_options)
+    assert 'CONTACTBLOOM active' in bloom_log and 'CONTACTBLOOM active' not in dry_log, (families, bloom_log[-1200:])
+    assert ('CONTACTBLOOM active path=matched' in bloom_log) == (families == 'AoBloom'), (families, bloom_log[-1200:])
+    assert 'path=matched' not in bloom_log or families == 'AoBloom', bloom_log[-1200:]
+    assert bloom_frame[88][109][0] > dry_frame[88][109][0] + 1, (families, 'bright emitter did not spill')
+    assert bloom_frame[88][120] == dry_frame[88][120], (families, 'white source exceeded SDR white')
+    assert bloom_frame[88][205:227] == dry_frame[88][205:227], (families, 'sub-threshold emitter produced bloom')
+    assert bloom_frame[20] == dry_frame[20], (families, 'bloom reached distant background')
+    assert all(after[3] == before[3] == 96
+               for after_row, before_row in zip(bloom_frame, dry_frame)
+               for after, before in zip(after_row, before_row)), (families, 'bloom changed world alpha')
+    assert 'ao masks' not in bloom_log, (families, 'bloom alone must not allocate or render depth masks')
+    # NoBloom and Effects=0 each switch it off: no log line, the dry frame.
+    for off in (dict(bloom=1, no_bloom=1), dict(bloom=None, quality={'Effects': 0})):
+        off_frame, off_log = run(3, **path, **off, **bloom_options)
+        assert 'CONTACTBLOOM' not in off_log, (families, off, off_log[-1200:])
+        assert off_frame == dry_frame, (families, off, 'bloom halo present')
 
 # The version.dll loader stub, as installed in the client folder: the exe beside version.dll and
 # northlight/, nothing in the environment. The layer loads and runs contact AO, its default.

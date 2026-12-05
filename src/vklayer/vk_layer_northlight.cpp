@@ -2067,6 +2067,7 @@ void readAoSettings(nlvk::AoSettings& s){
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_TIDEGLASS_MAGMA_BRACKET"))s.tideglassMagmaBracket=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_LIVE_PROJECTION"))s.live=atoi(v)!=0;
     if(const char* v=getenv("NORTHLIGHT_VKLAYER_MASKS"))s.masks=atoi(v)!=0;
+    if(const char* v=getenv("NORTHLIGHT_VKLAYER_NO_BLOOM"))s.noBloom=atoi(v)!=0;
     if(const char* d=getenv("NORTHLIGHT_VKLAYER_AO_DEBUG"))s.debug=std::clamp(atoi(d),0,nlvk::DebugViews);
     if(const char* h=getenv("NORTHLIGHT_VKLAYER_HIDE")){
         uint32_t mask;
@@ -2802,7 +2803,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool fullSdr=world.sampledColor&&
                        (world.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
                        !world.area.offset.x&&!world.area.offset.y&&world.area.extent.width==w&&world.area.extent.height==h;
-    const bool bloom=s.bloom&&!s.debug&&fullSdr;
+    const bool bloom=s.bloom&&!s.noBloom&&!s.debug&&fullSdr;
     const auto submerged=fullSdr?underwaterCamera(dev,state,s):TideglassCamera{};
     const bool underwater=s.tideglassUnderwater&&submerged.depth>0&&submerged.camera!=WaterHostLiquidUnknown;
     auto rejectSurface=[&](unsigned reason,const char* why){
@@ -2873,7 +2874,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     };
     if(!s.haze&&!s.bloom&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.catalogueLamps&&!s.probeGi&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
     if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand){
-        if(bloom)if(auto* frame=hostOpen(dev,cb,pass))drawContactBloom(dev,cb,*frame);
+        if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
+            if(s.matchedAoBloom)drawContactBloomMatchedAlone(dev,cb,*frame);
+            else drawContactBloom(dev,cb,*frame);
+        }
         regionalAppearance(!bloom);
         capture();
         return;
@@ -2937,7 +2941,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     unsigned actorDraws=0;
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
-    const HostTarget* preAo=s.matchedAoBloom&&fullSdr&&ao&&(!s.debug||s.debug==nlvk::SceneCopyView)?hostSceneCopy(dev,cb,*f,"pre-ao scene"):nullptr;
+    // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
+    const HostTarget* preAo=s.matchedAoBloom&&fullSdr&&(ao||bloom)&&(!s.debug||s.debug==nlvk::SceneCopyView)?hostSceneCopy(dev,cb,*f,"pre-ao scene"):nullptr;
+    const HostTarget* matchedGlow=preAo&&bloom?sampleContactBloomMatched(dev,cb,*f,*preAo):nullptr;
     float indirect=0.f;
     if(preAo){
         const auto& image=NorthlightX64World::verifiedImage();
@@ -3010,7 +3016,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_LUNAR_GLARE_PASS");
         }
     }
-    if(bloom)drawContactBloom(dev,cb,*f);
+    if(bloom){
+        if(!s.matchedAoBloom)drawContactBloom(dev,cb,*f);
+        else if(matchedGlow)compositeContactBloomMatched(dev,cb,*f,*matchedGlow);
+    }
     using NorthlightWeather::Kind;
     if(rain>0 && rain>=snow && rain>=sand){
         if(drawWeatherLens(dev,cb,*f,state,s,Kind::Rain,rain,*effect))record(cb,"NORTHLIGHT_RAIN_LENS_PASS");

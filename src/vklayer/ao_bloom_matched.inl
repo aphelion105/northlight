@@ -2,6 +2,7 @@
 // Every shader is a D3D9 entry compiled from shaders/effects.hlsl and ao_actor.hlsl (ao_bloom_matched.h).
 // Bindings: 0 depth, 1 AO nearest, 2 AO linear, 3 water mask, 4 effect mask, 5 actor mask, 6 scene (linear).
 #include "ao_bloom_matched.h"
+#include "../core/effect_registers.h"
 
 namespace {
 bool matchedPass(HostPass& p,const char* name,nlvk::MatchedShader shader,const HostTarget* target){
@@ -9,6 +10,57 @@ bool matchedPass(HostPass& p,const char* name,nlvk::MatchedShader shader,const H
     p.name=name;p.code=shader.code;p.bytes=shader.bytes;p.target=target;
     return true;
 }
+}
+
+// D3D9's ContactBloom, sampled from the pre-AO scene copy into the half-resolution glow target. D3D9 bloom comes
+// from the scene the AO pass sees, so this runs right after that copy; the composite follows at bloom #2.
+const HostTarget* sampleContactBloomMatched(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& scene){
+    const auto& key=frame.world.key;
+    const HostTarget* glow;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        glow=hostTarget(dev,frame,"contact bloom",std::max(1u,key.w/2),std::max(1u,key.h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    if(!glow)return nullptr;
+    float rows[nlvk::AoRows][4]{};
+    rows[NorthlightEffectRegisters::ImageAndClip][0]=1.f/key.w;
+    rows[NorthlightEffectRegisters::ImageAndClip][1]=1.f/key.h;
+    rows[NorthlightEffectRegisters::Options][0]=.08f;
+    HostPass sample;
+    sample.rows=rows;sample.rowCount=nlvk::AoRows;
+    if(!matchedPass(sample,"bloom sample",nlvk::matchedContactBloom(),glow))return nullptr;
+    sample.textures[6]={scene.view,true};
+    return hostDraw(dev,cb,frame,sample)?glow:nullptr;
+}
+
+// Bloom #2: the shared composite reads the current scene (after fog, sky and celestial) in a fresh copy.
+void compositeContactBloomMatched(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& glow){
+    const auto* scene=hostSceneCopy(dev,cb,frame,"bloom scene");
+    if(!scene)return;
+    HostPass composite;
+    composite.name="bloom composite";composite.code=BloomComposite_frag_spv;composite.bytes=sizeof BloomComposite_frag_spv;
+    composite.textures[0]={scene->view};composite.textures[1]={glow.view,true};
+    composite.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    if(hostDraw(dev,cb,frame,composite)){
+        if(!dev->bloomActive.exchange(true))logf("CONTACTBLOOM active path=matched");
+        record(cb,"NORTHLIGHT_CONTACT_BLOOM_PASS");
+    }
+}
+
+// No other effect runs: sample and composite from one fresh copy.
+void drawContactBloomMatchedAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame){
+    const auto* scene=hostSceneCopy(dev,cb,frame,"bloom scene");
+    if(!scene)return;
+    const auto* glow=sampleContactBloomMatched(dev,cb,frame,*scene);
+    if(!glow)return;
+    HostPass composite;
+    composite.name="bloom composite";composite.code=BloomComposite_frag_spv;composite.bytes=sizeof BloomComposite_frag_spv;
+    composite.textures[0]={scene->view};composite.textures[1]={glow->view,true};
+    composite.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    if(hostDraw(dev,cb,frame,composite)){
+        if(!dev->bloomActive.exchange(true))logf("CONTACTBLOOM active path=matched");
+        record(cb,"NORTHLIGHT_CONTACT_BLOOM_PASS");
+    }
 }
 
 // pre is the scene copy taken right before the AO passes; the apply reads it and writes the lit colour.
