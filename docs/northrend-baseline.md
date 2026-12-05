@@ -5,6 +5,16 @@ For the cross-backend FPS runs in Dalaran, Ratchet and Valgarde, use the
 
 The Windows fixture runs the actual x86 WoW 3.3.5a client against a single Python process on `127.0.0.1`. The server performs login, lists one Human character and places it at `(5846.67, 604.13, 657.0)` on map 571 with fixed orientation and a 12:00 login time. The client uses its own MPQs. The fixture covers the empty square and a crowd of equipped player models. It needs only the local client assets and simulates the rendering workload. The login fixture implements the required packet layouts from [TrinityCore 3.3.5](https://github.com/TrinityCore/TrinityCore/tree/3.3.5/src/server/game/Server) and the [WoW SRP/ARC4 protocol reference](https://docs.rs/wow_srp/0.7.0/wow_srp/wrath_header/index.html).
 
+## Photo Mode
+
+Run the local server from the repository root and point a separate client at `127.0.0.1:13724`.
+
+```powershell
+python scripts/northrend_fixture_server.py --auth-port 13724 --scene ratchet-pan --photo-mode --flying
+```
+
+Sign in with `NORTHLIGHT` as both the account name and password. In Say chat, use `.photo help`, `.photo fly on`, `.photo speed 3`, `.photo time 19:40`, `.photo weather rain 85`, and `.photo spots`. Use `.photo go valgarde` to travel to the named location. Hold Space to ascend or X to descend.
+
 ## Stage and measure
 
 Run from the repository root. Create one private stage and reuse it for subsequent runs. The stage links MPQs and the selected Northrend world-cache inputs to the installed files. On Windows without symbolic-link privileges it uses same-volume NTFS hard links. The executable, DLLs, logs, realm configuration and writable client state live in the private tree. The runner checks the linked input hashes before each live run. The live trace budget starts at 2 GiB and adds 1 GiB per crowd update packet. The frozen live and replay config carries the installed HDR settings, per-display profiles, `DxvkEngineNameWorkaround` and `DxvkPresentWaitWorkaround`. The fixture disables the Northlight settings window and WoW tutorials. Run GPU commands outside the restricted Windows sandbox as described in [AGENTS.md](../AGENTS.md).

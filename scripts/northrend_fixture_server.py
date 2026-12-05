@@ -336,6 +336,31 @@ def map_for(scene):
     return (1, 392, 'Kalimdor') if scene in (RATCHET_PAN, SUBMERGED, HARBOUR) else (MAP, ZONE, 'Northrend')
 
 
+PHOTO_DESTINATIONS = {
+    'ratchet': (1, RATCHET_SPAWN),
+    'valgarde': (MAP, VALGARDE_SPAWN),
+    'wintergarde': (MAP, INTERIOR_SPAWN),
+    'icecrown': (MAP, AURORA_SPAWN),
+    'elwynn': (0, CANOPY_SPAWN),
+    'stormwind': (0, STORMWIND_SPAWN),
+    'tirisfal': (0, (1804.9482, 1605.0103, 104.65, 1.30)),
+    'tanaris': (1, (-7173.26, -3785.6, 12.0, 0.0)),
+    'telredor': (530, (278.582, 6001.27, 149.0, 0.0)),
+}
+PHOTO_WEATHER = {'clear': 0, 'rain': RAIN_STATE, 'snow': SNOW_STATE, 'sand': SAND_STATE}
+PHOTO_HELP = ('Photo mode: .photo fly on|off, .photo speed 1-10, .photo time HH:MM, '
+              '.photo weather clear|rain|snow|sand [0-100], .photo go PLACE, .photo spots')
+
+
+def photo_message(body):
+    if not (9 <= len(body) <= 264 and body[:4] == struct.pack('<I', 1) and body.endswith(b'\0')):
+        return None
+    words = body[8:-1].lower().split()
+    if words and words[0] == b'.photo':
+        return [word.decode('ascii', errors='replace') for word in words[1:]]
+    return None
+
+
 def ratchet_camera_marker(body):
     # CMSG_MESSAGECHAT: 32-bit type and language, followed by the SAY text.
     if body[:4] == struct.pack('<I', 1):
@@ -473,8 +498,8 @@ def mesh_travel_stop(spawn, sequence):
 def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=None, camera_turn=None, *,
           flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False,
           rain=False, snow=False, sand=False,
-          world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None):
-    roster = scene_roster(scene, crowd_size)
+          world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None, photo_mode=False):
+    roster = {} if photo_mode else scene_roster(scene, crowd_size)
     quests = QUEST_STATUS if scene == QUEST else {}
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
@@ -528,11 +553,83 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
         benchmark_requested = benchmark_armed = False
         visual_due = []
 
+        weather_kind = precipitation or 'clear'
+        weather_state = PHOTO_WEATHER[weather_kind]
+        pending_destination = None
+        photo_intensity = .85 if weather_state else 0.
+        flight_speed = 1
+
+        def system_message(text):
+            payload = text.encode('ascii') + b'\0'
+            send(0x096, struct.pack('<BIQIQI', 0, 0, 0, 0, 0, len(payload)) + payload + b'\0')
+
+        def photo_weather():
+            send(0x2F4, struct.pack('<IfB', weather_state, photo_intensity, 1))
+
+        def flight_update():
+            send(0x343 if flying else 0x344, packed_guid(1) + struct.pack('<I', 0))
+            if not flying:
+                send(0x4D0, packed_guid(1) + struct.pack('<I', 0))  # SMSG_MOVE_ENABLE_GRAVITY
+
+        def flight_speed_update():
+            send(0x381, packed_guid(1) + struct.pack('<If', 0, 7. * flight_speed))
+
+        def photo_command(words):
+            nonlocal flying, flight_speed, world_minute, weather_kind, weather_state, photo_intensity
+            nonlocal spawn, pending_destination, pending_camera, route_sequence
+            if words == ['spots']:
+                return 'Photo spots: ' + ', '.join(PHOTO_DESTINATIONS)
+            if not 2 <= len(words) <= 3:
+                return PHOTO_HELP
+            action, value, *extra = words
+            if action == 'weather' and value in PHOTO_WEATHER:
+                intensity = extra[0] if extra else '85'
+                if not (intensity.isascii() and intensity.isdecimal() and 0 <= int(intensity) <= 100):
+                    return 'Weather intensity must be between 0 and 100.'
+                weather_kind = value if int(intensity) else 'clear'
+                weather_state = PHOTO_WEATHER[weather_kind]
+                photo_intensity = int(intensity) / 100 if weather_state else 0.
+                photo_weather()
+                return f'Weather set to {weather_kind} at {photo_intensity:.0%}.'
+            if extra:
+                return PHOTO_HELP
+            if action == 'fly' and value in ('on', 'off'):
+                flying = value == 'on'
+                flight_update()
+                return f'Flight {value}. Space to ascend, X to descend.'
+            if action == 'speed' and value.isascii() and value.isdecimal() and 1 <= int(value) <= 10:
+                flight_speed = int(value)
+                flight_speed_update()
+                return f'Flight speed set to {flight_speed}x.'
+            if action == 'time':
+                parts = value.split(':')
+                if len(parts) != 2 or not all(p.isascii() and p.isdecimal() for p in parts):
+                    return 'Use .photo time HH:MM.'
+                hour, minute = map(int, parts)
+                if not (0 <= hour < 24 and 0 <= minute < 60):
+                    return 'Use a time between 00:00 and 23:59.'
+                world_minute = hour * 60 + minute
+                send(0x042, login_clock(world_minute))
+                return f'Time set to {hour:02}:{minute:02}.'
+            if action == 'go' and value in PHOTO_DESTINATIONS and pending_camera is None:
+                destination_map, position = PHOTO_DESTINATIONS[value]
+                if destination_map != map_id:
+                    pending_destination = destination_map, position
+                    send(0x03F, struct.pack('<I', destination_map))  # SMSG_TRANSFER_PENDING
+                    send(0x03E, struct.pack('<I4f', destination_map, *position))  # SMSG_NEW_WORLD
+                else:
+                    route_sequence += 1
+                    now = (time.monotonic_ns() // 1_000_000) & 0xFFFFFFFF
+                    send(0x0C7, teleport_packet(position, now, route_sequence, flying=flying))
+                    pending_camera = route_sequence
+                    spawn = position
+                return f'Travelling to {value}.'
+            return PHOTO_HELP
+
         def arm_benchmark():
             nonlocal benchmark_armed
             if benchmark_requested and not benchmark_armed and len(named) == len(roster):
-                text = b'NorthlightBenchReady\0'
-                send(0x096, struct.pack('<BIQIQI', 0, 0, 0, 0, 0, len(text)) + text + b'\0')
+                system_message('NorthlightBenchReady')
                 benchmark_armed = True
                 print(f'BENCH_ARM actors={len(named)}', flush=True)
 
@@ -611,6 +708,19 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                         send(0x0A9, packet)
                     print(spawn_record(roster, b''.join(crowd)), flush=True)
                 send(0x390, bytes(4))  # Time sync request.
+                if photo_mode:
+                    system_message('Northlight Photo Mode. Enter .photo help in Say chat.')
+                    flight_speed_update()
+                if roster:
+                    crowd = crowd_packets(roster, quests)
+                    for index, packet in enumerate(crowd):
+                        # Give the client an update interval between bursts while
+                        # the loading UI and first scene resources are active.
+                        if index:
+                            time.sleep(.2)
+                        send(0x0A9, packet)
+                    print(spawn_record(roster, b''.join(crowd)), flush=True)
+                send(0x390, bytes(4))  # Time sync request.
                 print(f'PLAYER_SPAWN map={map_id} position={spawn}', flush=True)
                 in_world = True
             elif opcode == 0x1DC and len(body) == 8:
@@ -639,11 +749,25 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 elif scene == RATCHET_PAN and (phase := ratchet_camera_marker(body)):
                     tick = ctypes.windll.kernel32.GetTickCount() & 0xffffffff
                     print(f'RATCHET_CAMERA phase={phase} tick={tick}', flush=True)
+                elif photo_mode and pending_destination is None and (command := photo_message(body)) is not None:
+                    reply = photo_command(command)
+                    system_message(reply)
+                    print(f'PHOTO_COMMAND {reply}', flush=True)
+            elif photo_mode and opcode == 0x0DC and not body and pending_destination is not None:
+                map_id, spawn = pending_destination
+                pending_destination = None
+                send(0x0A9, player_create(spawn, flying=flying))
+                flight_update()
+                flight_speed_update()
+                photo_weather()
+                print(f'PHOTO_WORLD map={map_id} position={spawn}', flush=True)
             elif (opcode == 0x0C7 and pending_camera is not None and len(body) == 10 and
                   body[:6] == packed_guid(1) + struct.pack('<I', pending_camera)):
                 label = 'CAMERA_TURN_ACK' if pending_camera == 1 else 'CAMERA_ROUTE_ACK'
                 print(f'{label} sequence={pending_camera}', flush=True)
                 pending_camera = None
+            elif photo_mode and in_world and (opcode, len(body)) == (0x1F4, 4):
+                photo_weather()
             elif precipitation and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
                 if opcode not in weather_triggered:
                     body = weather_packet(precipitation)
@@ -698,6 +822,7 @@ def main():
     parser.add_argument('--crowd-size', type=int, choices=(SMALL_BENCHMARK_CROWD, *CROWD_SIZES),
                         default=DEFAULT_CROWD_SIZE, metavar='8,50..128')
     parser.add_argument('--gameplay-benchmark', action='store_true', help='Authorize the in-world timing add-on')
+    parser.add_argument('--photo-mode', action='store_true', help='Enable solo travel and live .photo commands in Say chat')
     parser.add_argument('--spell-visual-kit', type=int, help='Play the selected installed SpellVisualKit on fixture actors')
     weather_fixture = parser.add_mutually_exclusive_group()
     weather_fixture.add_argument('--rain', action='store_true', help='Send the heavy rain fixture in this scene')
@@ -713,6 +838,8 @@ def main():
         parser.error('The 8-player crowd requires --gameplay-benchmark')
     if args.spell_visual_kit is not None and (not args.gameplay_benchmark or not 1 <= args.spell_visual_kit <= 0xFFFFFFFF):
         parser.error('A spell visual kit must be a positive uint32 on the gameplay benchmark')
+    if args.photo_mode and (args.gameplay_benchmark or args.scene == QUEST):
+        parser.error('Photo mode requires a scene without benchmark or quest processing')
     session = {}
     with listen(args.auth_port) as auth, listen(0) as game:
         port = game.getsockname()[1]
@@ -723,7 +850,8 @@ def main():
                                        args.camera_turn, flying=args.flying, mesh_travel=args.mesh_travel, gameplay_benchmark=args.gameplay_benchmark,
                                        rain=args.rain, snow=args.snow, sand=args.sand,
                                        world_minute=args.world_minute, menu_race=args.menu_race,
-                                       weather=args.weather, spell_visual_kit=args.spell_visual_kit))
+                                       weather=args.weather, spell_visual_kit=args.spell_visual_kit,
+                                       photo_mode=args.photo_mode))
 
 
 if __name__ == '__main__':

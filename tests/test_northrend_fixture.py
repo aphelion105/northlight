@@ -20,6 +20,11 @@ from run_northrend_baseline import graphics_profile, renderer_profile, scan, war
 
 
 def packets():
+    say = struct.pack("<II", 1, 0)
+    assert server.photo_message(say + b".photo Weather Snow 85\0") == ["weather", "snow", "85"]
+    assert server.photo_message(say + b".photo time 19:40\0") == ["time", "19:40"]
+    assert server.photo_message(say + b".photo") is None
+    assert server.photo_message(struct.pack("<II", 6, 0) + b".photo spots\0") is None
     assert server.spell_visual_packet(0x0011223344556677, 3770).hex() == '7766554433221100ba0e0000'
     data = server.character_list()
     assert data[:9] == struct.pack('<BQ', 1, 1)
