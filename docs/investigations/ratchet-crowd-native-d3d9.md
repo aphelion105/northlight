@@ -45,6 +45,23 @@ On x86, after nine extra seconds stationary, the first turn delivered 41.8 FPS w
 
 An earlier instrumented x64 run counted 764 driver buffer creations taking 184 ms in the first sweep and 256 taking 5.5 ms on the reverse sweep. Current single-feature tests implicated moving-caster replay and per-model material capture. The experimental shader-binding optimization passed image and state tests on both backends and architectures, then regressed frame times in the live comparison. The measured DLLs use renderer source ID `3ab013c188f08e87b7d6aaec042e598cc4020f825b794b71c133935e0428bd7b`.
 
+## First camera movement in Fast SDR
+
+The x64 profile ran at 3.21× / 2.77× native Quality SDR FPS on the left / right turns. The x86 profile ran at 1.85× / 1.68×. Full Quality and Fast used the same output format, resolution and actor roster. The Fast result includes its selected CPU placement.
+
+On a fresh world entry the installed SDR profiles each recorded one frame over 50 ms on the first turn and none on the return. Windows PresentMon measured 69 ms on x64 and 95 ms on x86 at the start of camera motion. The SDR client without Northlight recorded 41 ms on x64 and 67 ms on x86 with the same CPU placement.
+
+Four additional client runs compared nine extra seconds of idle time with a nine-second sweep of the same view. The camera then stayed still for four seconds before the scored left turn. Each condition ran once per architecture.
+
+| Architecture | Earlier activity | Left FPS | Left p95, ms | Left maximum, ms | Right FPS | Right maximum, ms |
+|---|---|---:|---:|---:|---:|---:|
+| x64 | Stationary | 135.3 | 9.7 | 29.6 | 136.4 | 13.9 |
+| x64 | Previous camera sweep | 132.7 | 9.2 | 27.5 | 135.3 | 32.1 |
+| x86 | Stationary | 79.8 | 15.5 | 104.7 | 89.2 | 22.6 |
+| x86 | Previous camera sweep | 86.1 | 13.2 | 16.2 | 89.9 | 15.2 |
+
+Windows recorded a 93 ms x64 frame and a 103 ms x86 frame during the earlier sweep. Prewarming moved that work into the rehearsal. The installed launchers leave control of the camera to the player.
+
 ## CPU placement on Windows
 
 On the tested 9950X3D, Windows reported two L3 caches of 96 MiB and 32 MiB, each shared by 16 logical processors. Restricting this client to the larger cache improved the full Quality camera test. Limiting the client to the 32 MiB cache produced little benefit. The x64 game reset an affinity applied before its normal startup. The opt-in launcher starts the child in a Windows job with an affinity limit, which remains in effect after the launcher exits. This also applies to the client’s child processes.
