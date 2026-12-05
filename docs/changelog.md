@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added an optional Windows Photo Mode launcher for CPUs with two asymmetric L3 caches. It selects the larger cache for the client and its workers. The [Ratchet crowd benchmark](investigations/ratchet-crowd-native-d3d9.md) compares full Quality and an accelerated profile using the game’s directional shadows on native D3D9 and DXVK.
+
 - Classic D3D9 can draw water color and the distance mask together on single-sample targets. The x86 and x64 renderers use a compact R32F mask when the device supports it. Multisampled native targets retain the separate mask pass.
 
 - On x86 and x64, the command stream caches the mip hashes used to identify sky artwork and quest markers. Writes and texture replacement invalidate the corresponding hash. A known world viewport also lets the renderer skip sky and celestial target queries during world draws.
