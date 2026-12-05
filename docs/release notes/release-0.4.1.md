@@ -1,15 +1,17 @@
 ## Photo Mode on native D3D9 and DXVK, x86 and x64
 
-The refreshed Tideglass installers include the D3D9 water, material-cache and command-stream optimizations. The optional [Windows Photo Mode download](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-Photo-Mode.zip) includes the Ratchet Quality environment profile and both Windows launchers. Use the profile in a separate Photo Mode folder. It keeps Quality environment lighting, terrain, fog and local lights. The game supplies character materials and directional shadows. Northlight moving-caster and dependent grass shadows are disabled.
+The [Windows Photo Mode download](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-Photo-Mode.zip) includes the full Quality profile for native D3D9 and DXVK and both Windows launchers. It keeps Northlight directional, moving-caster and grass shadows and enhanced character materials, and renders every frame. The launcher can also be used with an existing custom setup.
 
-In Ratchet with 128 NPCs at 2560 × 1440 in HDR10 on a Ryzen 9 9950X3D and RTX 4090, the measured camera pans gave the following left / right rates. All configurations used the larger L3 cache.
+If you used the earlier crowd profile, set `Preset=Quality` and `StreamFrameSkip=0` in `[Quality]`. Remove the old `ShadowProvider=0`, `ActorShadows=0` and `AutoBumpModels=0` overrides, then restart the client.
 
-| Client | Full Quality, native D3D9 | Environment profile, native D3D9 | Environment profile, DXVK |
-| --- | ---: | ---: | ---: |
-| x64 | 42.0 / 53.8 FPS | 85.3 / 89.7 FPS | 123.5 / 123.9 FPS |
-| x86 | 51.7 / 50.6 FPS | 72.5 / 76.6 FPS | 82.3 / 81.9 FPS |
+Previous Ratchet runs with 128 NPCs at 2560 × 1440 in HDR10 on a Ryzen 9 9950X3D and RTX 4090 measured the following left / right pan rates at full Quality. The larger-L3 run used the optional CPU placement. The earlier 85–90 FPS native x64 figures used reduced shadows and materials.
 
-With the environment profile on native D3D9, p95 frame time was 15.3 / 13.2 ms on x64 and 17.1 / 15.7 ms on x86. Starting camera motion still produced individual frames of 72–79 ms on x64 and 98–123 ms on x86. [Benchmark conditions and results](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/investigations/ratchet-crowd-native-d3d9.md#quality-environment-profile-in-the-128-character-crowd)
+| Client | Native D3D9, default placement | Native D3D9, larger L3 | DXVK, default placement | DXVK, larger L3 |
+| --- | ---: | ---: | ---: | ---: |
+| x64 | 38.8 / 48.2 FPS | 44.3 / 53.2 FPS | 62.4 / 61.5 FPS | 78.1 / 79.4 FPS |
+| x86 | 43.5 / 45.9 FPS | 51.1 / 52.6 FPS | 59.5 / 57.3 FPS | 67.8 / 69.6 FPS |
+
+The Tideglass installers retain the shared D3D9 water, material-cache and command-stream optimizations. [Benchmark conditions and frame times](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/investigations/ratchet-crowd-native-d3d9.md#camera-results)
 
 The stock x64 Vulkan layer also recognizes clients that draw the world directly into the main pass. The D3D9 contact AO and bloom implementations are available for opt-in comparisons through the layer's evidence settings. [Vulkan layer guide](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/x64-vulkan-layer.md)
 

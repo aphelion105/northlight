@@ -740,6 +740,8 @@ it is ignored by git), then a default. `python3 northlight_paths.py` prints what
 For a private Windows 3.3.5a client run, fixed Northrend baseline and original
 D3D9 trace import, see [Northrend baseline and replay](northrend-baseline.md).
 
+For Photo Mode performance comparisons, keep the same Quality settings, effects, output mode, crowd and camera path on both sides. Compare frame times and matched camera images on x86 and x64. Record runs that remove an effect separately as diagnostic measurements.
+
 ### Windows package live gate
 
 Run the named gate on a trusted Windows GPU runner with the private Northrend

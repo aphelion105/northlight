@@ -21,9 +21,13 @@ Values are left / right. FPS uses the reciprocal of the mean interval. The 95th 
 | Performance with static shadows, DXVK 3.2 | 129.6 / 128.3 | 10.1 / 9.9 | 81.0 / 86.4 | 16.2 / 14.2 |
 | Installed Fast HDR10 validation, native | 106.6 / 112.3 | 11.7 / 10.6 | 84.7 / 89.7 | 15.6 / 13.6 |
 
-## Crowd configuration
+## Photo Mode configuration
 
-Set these values in `[Quality]` in `northlight-quality.ini`, then restart the client. The x86 and x64 renderers accept the same settings.
+The [shipped profile](../../renderer/windows-package/profiles/ratchet-quality-environment/northlight-quality.ini) uses the full Quality preset and renders every frame on x86 and x64. To keep custom graphics settings, the optional CPU launcher can also run the existing profile unchanged.
+
+### Reduced-quality benchmark controls
+
+The historical Fast rows used the following settings to isolate the cost of shadows and materials.
 
 ```ini
 [Quality]
@@ -35,7 +39,7 @@ ShadowProvider=0
 
 This configuration uses the game’s directional shadows and keeps contact AO, weather, local lighting and GI. The Performance preset uses fewer GI rays and bounces and disables automatic bump and parallax, dynamic GI probes, grass shadows, equipment lighting, volumetric fog clouds and soft shadows. Turning actor shadows off also removes renderer shadows from moving objects such as ships.
 
-For classic D3D9, set `Backend=native` and `NativeHDROn12=0` in the `[Renderer]` section of `northlight-renderer.ini`. The HDR10 profile uses `ExperimentalHDR=1` and `HDRColorSpace=1`. The SDR profile uses `ExperimentalHDR=0`. Both installed profiles use the same Performance settings above.
+For classic D3D9, set `Backend=native` and `NativeHDROn12=0` in the `[Renderer]` section of `northlight-renderer.ini`. The HDR10 profile uses `ExperimentalHDR=1` and `HDRColorSpace=1`. The SDR profile uses `ExperimentalHDR=0`. Both historical Fast runs used the Performance settings above.
 
 ## First-turn stalls
 
@@ -91,6 +95,8 @@ Classic D3D9 logged a direct CPU lock of the final 10-bit surface before its D3D
 
 ## Quality environment profile in the 128-character crowd
 
+This historical experiment changed the rendered effects to measure their cost. The released Photo Mode configuration uses full Quality.
+
 | Setting | x64 FPS | x64 p95, ms | x86 FPS | x86 p95, ms |
 |---|---:|---:|---:|---:|
 | Quality, native HDR10 | 42.0 / 53.8 | 42.2 / 22.7 | 51.7 / 50.6 | 24.6 / 22.7 |
@@ -104,5 +110,3 @@ Values are left / right at 2560 × 1440 and HDR10. All five configurations used 
 The environment profile selects `Preset=Quality`, `ShadowProvider=0`, `ActorShadows=0`, `StreamFrameSkip=0` and `AutoBumpModels=0`. The game supplies directional shadows and character materials. Northlight moving-caster shadows, including the dependent grass shadows, are disabled. Leaving `AutoBumpModels=1` keeps the enhanced character materials and gives the second row. Compared with full Quality under the same launcher, the environment profile ran at 2.03× / 1.67× the frame rate on x64 and 1.40× / 1.51× on x86.
 
 In both native runs, the start of camera motion produced a visible hitch. PresentMon recorded a 72–79 ms interval on x64 and a 98–123 ms interval on x86 within the first 147 ms of the camera command.
-
-Use the [ready-to-copy quality settings](../../renderer/windows-package/profiles/ratchet-quality-environment/northlight-quality.ini) in a separate Photo Mode client folder to keep an existing custom setup.

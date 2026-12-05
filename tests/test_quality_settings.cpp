@@ -137,6 +137,15 @@ int main(){
     { /* The shipped default file must be exactly Quality, with no warnings. */
         std::ifstream f("windows-package/northlight-quality.ini");assert(f);std::vector<std::string> problems;
         auto s=load(&f,nullptr,problems);assert(s==d&&s.preset==Preset::Quality&&problems.empty());}
+    {
+        std::ifstream photo("windows-package/profiles/ratchet-quality-environment/northlight-quality.ini");
+        assert(photo);
+        std::vector<std::string> warnings;
+        const auto actual=load(&photo,nullptr,warnings);
+        auto expected=preset(Preset::Quality);
+        expected.streamFrameSkip=0;
+        assert(warnings.empty() && actual.preset==Preset::Quality && actual==expected);
+    }
     /* Presets and case-insensitive names, BOM, CRLF, inline comments. */
     assert(parse("[Quality]\nPreset=Balanced\n")==preset(Preset::Balanced));
     auto perf=parse("\xEF\xBB\xBF; c\r\n[ quality ]\r\npreset = PERFORMANCE ; low end\r\n");

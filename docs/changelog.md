@@ -4,9 +4,8 @@
 
 ### Native D3D9 and Photo Mode on x86 and x64
 
-- Added a measured Ratchet crowd configuration that keeps Quality environment lighting and terrain materials with the game’s character materials and directional shadows. The [matched x86 and x64 runs](investigations/ratchet-crowd-native-d3d9.md#quality-environment-profile-in-the-128-character-crowd) cover native D3D9 and DXVK.
-
-- Added an optional Windows Photo Mode launcher for CPUs with two asymmetric L3 caches. It selects the larger cache for the client and its workers. The [Ratchet crowd benchmark](investigations/ratchet-crowd-native-d3d9.md) compares full Quality and an accelerated profile using the game’s directional shadows on native D3D9 and DXVK.
+- The Windows Photo Mode profile uses the full Quality preset on x86 and x64. Northlight directional, moving-caster and grass shadows and enhanced model materials remain enabled. The profile renders every frame.
+- The optional launcher places the client on the larger L3 cache of supported Windows CPUs. In the 128-NPC Ratchet test on a Ryzen 9 9950X3D, full Quality on native D3D9 went from 38.8 / 48.2 to 44.3 / 53.2 FPS on x64 and from 43.5 / 45.9 to 51.1 / 52.6 FPS on x86 (left / right pans). [Benchmark conditions](investigations/ratchet-crowd-native-d3d9.md#camera-results)
 
 - Classic D3D9 can draw water color and the distance mask together on single-sample targets. The x86 and x64 renderers use a compact R32F mask when the device supports it. Multisampled native targets retain the separate mask pass.
 
@@ -14,8 +13,6 @@
 
 - On native Direct3D 9, Photo Mode prepares normal-map textures and uploads the final group of material meshes after presenting the frame. The renderer can also reuse a completed readback surface when saving another map of the same size.
 - On x86 and x64, the normal-map cache can retain up to 256 MiB when both the process and GPU have headroom. The replay cache now budgets sparse vertex uploads at their allocated size, which avoids rereading recently uploaded geometry from the driver during camera turns.
-
-- On the 128-NPC Ratchet pan at 1440p HDR10, switching from full Quality to the environment profile increased native D3D9 from 42.0 / 53.8 to 85.3 / 89.7 FPS on x64 and from 51.7 / 50.6 to 72.5 / 76.6 FPS on x86 (left / right). Individual frames at the start of the pan still reached 79 ms on x64 and 123 ms on x86.
 
 ### Stock x64 Vulkan layer
 
