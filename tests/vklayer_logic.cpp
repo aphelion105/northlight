@@ -424,16 +424,16 @@ static void evidenceFamilies(){
     CHECK(nlvk::parseEvidence("aobloom, fog",&u).families==(only(Family::AoBloom).families|only(Family::Fog).families)&&u.empty());
     CHECK(nlvk::parseEvidence("0",&u).families==0&&nlvk::parseEvidence("",&u).families==0&&nlvk::parseEvidence(nullptr,&u).families==0);
     CHECK(nlvk::parseEvidence("Bogus,Sky",&u).families==only(Family::Sky).families&&u=="Bogus");
-    // d3d9AoBloom follows the AoBloom family only; the name mask follows its keys only with it
+    // matchedAoBloom follows the AoBloom family only; the name mask follows its keys only with it
     NorthlightQuality::Settings q;q.effects=1;q.nameMask=1;q.nameMaskDebug=1;
     const nlvk::SharedWater w;
     nlvk::AoSettings s;
     nlvk::applySharedQuality(s,q,w,Evidence{});
-    CHECK(!s.d3d9AoBloom&&!s.nameMask&&!s.nameMaskDebug);
+    CHECK(!s.matchedAoBloom&&!s.nameMask&&!s.nameMaskDebug);
     nlvk::applySharedQuality(s,q,w,Evidence::all());
-    CHECK(s.d3d9AoBloom&&s.nameMask&&s.nameMaskDebug);
+    CHECK(s.matchedAoBloom&&s.nameMask&&s.nameMaskDebug);
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
-    CHECK(s.d3d9AoBloom&&s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&s.aurora==0&&!s.celestialEffects&&!s.regionalFog);
+    CHECK(s.matchedAoBloom&&s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&s.aurora==0&&!s.celestialEffects&&!s.regionalFog);
     q.nameMaskDebug=0;
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
     CHECK(s.nameMask&&!s.nameMaskDebug);
@@ -441,13 +441,13 @@ static void evidenceFamilies(){
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
     CHECK(!s.nameMask&&!s.nameMaskDebug);
     nlvk::applySharedQuality(s,q,w,only(Family::Sky));
-    CHECK(!s.d3d9AoBloom);
+    CHECK(!s.matchedAoBloom);
     q.effects=0;
     nlvk::applySharedQuality(s,q,w,Evidence::all());
-    CHECK(!s.d3d9AoBloom&&!s.nameMask);
-    s.d3d9AoBloom=true;
+    CHECK(!s.matchedAoBloom&&!s.nameMask);
+    s.matchedAoBloom=true;
     CHECK(nlvk::aoIndirect(s,true)==.12f&&nlvk::aoIndirect(s,false)==0.f);
-    s.d3d9AoBloom=false;
+    s.matchedAoBloom=false;
     CHECK(nlvk::aoIndirect(s,true)==0.f);
 }
 

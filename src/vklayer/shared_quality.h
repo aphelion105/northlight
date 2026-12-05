@@ -37,8 +37,8 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.actorAo=true;
     s.fog=true;
     s.bloom=active;
-    s.d3d9AoBloom=on(Family::AoBloom);
-    s.nameMask=s.d3d9AoBloom&&q.nameMask;
+    s.matchedAoBloom=on(Family::AoBloom);
+    s.nameMask=s.matchedAoBloom&&q.nameMask;
     s.nameMaskDebug=s.nameMask&&q.nameMaskDebug;
     s.haze=worldFog?q.horizonHaze:0;
     s.hazeStart=q.horizonHazeStart;

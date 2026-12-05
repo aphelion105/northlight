@@ -180,7 +180,7 @@ def write_quality_ini(root, keys):
     (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, quality=None, write_quality=True, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, evidence_families=None, world_ready=None, quality=None, write_quality=True, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -208,6 +208,10 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     families = env.pop('_FAMILIES')
     if evidence:
         env['NORTHLIGHT_VKLAYER_EVIDENCE'] = families or 'Settings'
+    if evidence_families:   # explicit families, e.g. 'AoBloom' for the D3D9 AO path
+        env['NORTHLIGHT_VKLAYER_EVIDENCE'] = evidence_families
+    if world_ready is not None:
+        env['NORTHLIGHT_TEST_WORLD_READY'] = str(world_ready)
     env.setdefault('NORTHLIGHT_TEST_WORLD_READY', '1')
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
     if bloom_scene:
@@ -481,6 +485,62 @@ for method in range(1, 5):
         assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245, (method, quality)
         assert all(p == WHITE for row in edited[:SKY_ROWS - 2] for p in row), (method, quality)
         assert all(p[3] == 255 for row in edited for p in row), (method, quality)
+
+# The D3D9 AO path (AoBloom evidence, verified world: no bounce).
+for method in range(5):
+    for quality in range(3):
+        edited, log = run(3, ao_method=method, ao_quality=quality, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom')
+        assert f'CONTACTAO path=matched method={method} quality={quality}' in log, (method, quality, log[-1200:])
+        assert 'path=matched (see EFFECTHOST' not in log, (method, quality)
+        assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245, (method, quality)
+        assert all(p == WHITE for row in edited[:SKY_ROWS - 2] for p in row), (method, quality)
+        assert all(p[3] == 255 for row in edited for p in row), (method, quality)
+        assert all(p[0] == p[1] == p[2] for row in edited for p in row), f'D3D9 AO tinted the colour {(method, quality)}'
+
+# No verified world: the bounce term is on. The fixture has no coloured neighbour, so only the log, darkening and alpha are checked.
+edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom', world_ready=0)
+assert 'CONTACTAO path=matched method=3 quality=1 bounce=0.12' in log, log[-1200:]
+assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245
+assert all(p[3] == 255 for row in edited for p in row)
+_, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom')
+assert 'bounce=0.00' in log, log[-1200:]
+
+# Actor AO runs for method 3 quality 0, and method 2 quality 0 when radius < 3 (default 2); see src/core/ao_actor_policy.h.
+_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, evidence_families='AoBloom')
+assert 'AOACTOR active path=matched' in log, log[-1200:]
+_, log = run(3, actor_scene=True, ao_method=2, ao_quality=0, ao_strength=200, evidence_families='AoBloom')
+assert 'AOACTOR active path=matched' in log, log[-1200:]
+_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, evidence_families='AoBloom', world_ready=0)
+assert 'AOACTOR active' in log and 'bounce=0.12' in log, log[-1200:]
+for method, quality in ((0, 0), (1, 0), (4, 0), (3, 1)):
+    _, log = run(3, actor_scene=True, ao_method=method, ao_quality=quality, ao_strength=200, evidence_families='AoBloom')
+    assert 'CONTACTAO path=matched' in log and 'AOACTOR active' not in log, (method, quality, log[-1200:])
+
+# Strength scales it; ContactAO 0 is a no-op.
+lumas = {}
+for strength in (100, 200):
+    edited, _ = run(3, ao_method=3, ao_quality=1, ao_strength=strength, ao_groove=True, haze=0, evidence_families='AoBloom')
+    lumas[strength] = min(luma(p) for row in edited[81:112] for p in row[154:166])
+print(f'D3D9 AO groove luma: {lumas}')
+assert lumas[200] < lumas[100], lumas
+edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=0, ao_groove=True, haze=0, evidence_families='AoBloom')
+assert all(p == WHITE for row in edited for p in row), 'D3D9 AO at strength 0 changed the frame'
+assert 'CONTACTAO path=matched' not in log, log[-1200:]
+
+# Masks keep the D3D9 AO off the ring around the box.
+pixels, log = run(3, quads=True, live_projection=0, ao_strength=200, evidence_families='AoBloom')
+assert 'CONTACTAO path=matched' in log and 'water=1 effect=1' in log, log[-1500:]
+assert min(map(luma, ring(pixels, 1, 6))) >= 254, 'D3D9 AO darkened pixels under the effect or water quad'
+assert all(p == WHITE for row in pixels for p in row), 'the quads or the masks changed the frame (matched)'
+
+# Matched debug 8: the scene copy put back leaves the frame unchanged.
+pixels, log = run(3, live_projection=0, ao_strength=200, ao_debug=8, evidence_families='AoBloom')
+assert 'scene copy back ' in log, log[-800:]
+assert all(p == WHITE for row in pixels for p in row), 'the matched scene copy did not restore the frame'
+
+# Attachment-only view (no sampled world colour, not full SDR): AO falls back to the old path, not the matched one.
+edited, log = run(3, attachment_only_view=True, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom')
+assert 'path=matched' not in log and 'CONTACTAO a pass could not be recorded' not in log, log[-1200:]
 
 # Native fragment discard and strict depth equality bound actor ownership.
 mask, log = run(3, actor_scene=True, ao_debug=9, recreate=True)

@@ -253,7 +253,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     float snowLensSize=1.f,sandLensSize=1.f;
     unsigned weatherWindDirection=0,weatherWindStrength=100;
     bool weatherCameraMotion=true,godrays=true;
-    bool d3d9AoBloom=false,nameMask=false,nameMaskDebug=false;};
+    bool matchedAoBloom=false,nameMask=false,nameMaskDebug=false;};
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
@@ -334,7 +334,7 @@ inline float fogVisibility(const Fog& f,float z){
 // water mask's presence in c4.x and the game's fog in c5 and c6 (c5.w = 0: no fog).
 constexpr unsigned AoRows=7;
 // The colour bounce (Lighting.w): D3D9 uses .12 only without a ready world; the layer's analogue is no verified world.
-inline float aoIndirect(const AoSettings& s,bool noVerifiedWorld){return s.d3d9AoBloom&&noVerifiedWorld?.12f:0.f;}
+inline float aoIndirect(const AoSettings& s,bool noVerifiedWorld){return s.matchedAoBloom&&noVerifiedWorld?.12f:0.f;}
 inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;

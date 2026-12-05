@@ -214,7 +214,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `tests/test_vklayer_gpu.py` sets the family tokens each gated case needs instead of `1` and defaults `NORTHLIGHT_TEST_WORLD_READY=1`; the vklayer suite passes unchanged (delete `out/test-output/test_vklayer_gpu` first).
   - *Satisfies* AC-17
   - *Commit* `Set per-family evidence tokens in the Vulkan layer GPU harness`
-- [ ] **1.5 Run D3D9's AO in the layer** — step 4
+- [x] **1.5 Run D3D9's AO in the layer** — step 4
   - *Done when* `drawContactAoD3d9` in `src/vklayer/ao_bloom_d3d9.inl` runs under `s.d3d9AoBloom` with the pre-AO copy, bounce, actor correction, blur and `Composite` apply; the new GPU cases (methods 0–4 × qualities 0–2, no tint with world ready, bounce with `NORTHLIGHT_TEST_WORLD_READY=0`, actor gate, strength 200 vs 100, `ContactAO=0`, effect/water masks) and all existing cases pass in `--suite vklayer --strict`.
   - *Satisfies* AC-1, AC-5, AC-8, AC-11, AC-14
   - *Commit* `Run D3D9 contact AO in the Vulkan layer under evidence`

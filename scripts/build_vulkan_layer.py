@@ -318,10 +318,10 @@ def compile_ao_variants(tool, generated):
     actor_entries = (('AOActorPrepare', 'float4', ''), ('HBAOActorOnly', 'float', '.a'), ('GTAOActorOnly', 'float', '.a'))
     for entry, output_type, swizzle in actor_entries:
         compile_hlsl_fragment(tool, generated, 'actor_' + entry, actor, entry, output_type, swizzle)
-    compile_d3d9_ao_bloom(tool, generated, shared_source, actor_text, methods, tiers)
+    compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods, tiers)
 
 
-def compile_d3d9_ao_bloom(tool, generated, shared_source, actor_text, methods, tiers):
+def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods, tiers):
     """D3D9's own AO, bounce, blur, apply and bloom entries, four-channel, for the layer's new path.
 
     Bindings: 0 depth, 1 AO nearest (Ambient), 2 AO linear (AmbientLinear), 3 water, 4 effect mask
@@ -342,7 +342,7 @@ def compile_d3d9_ao_bloom(tool, generated, shared_source, actor_text, methods, t
             ('sampler2D EffectCoverage : register(s7);', '[[vk::binding(4, 0)]] sampler2D EffectCoverage;',
              'EffectCoverage sampler'),
             ('    float4 EffectCoverageInfo : packoffset(c79);\n',
-             'static const float4 EffectCoverageInfo = float4(1, 0, 0, 0);\n', 'EffectCoverageInfo constant'),
+             '#define EffectCoverageInfo float4(1, 0, 0, 0)\n', 'EffectCoverageInfo constant'),
             ('tex2Dlod(EffectCoverage,float4(uv,0,0)).rg', 'tex2Dlod(EffectCoverage,float4(uv,0,0)).aa',
              'blur coverage read'),
             ('saturate(effect.r)', 'saturate(effect.a)', 'composite coverage weight')):
@@ -351,8 +351,8 @@ def compile_d3d9_ao_bloom(tool, generated, shared_source, actor_text, methods, t
     outputs = []
 
     def build(name, text, entry):
-        compile_hlsl_fragment(tool, generated, 'd3d9_' + name, text, entry, 'float4')
-        outputs.append('d3d9_' + name)
+        compile_hlsl_fragment(tool, generated, 'matched_' + name, text, entry, 'float4')
+        outputs.append('matched_' + name)
 
     kernels = ['AOOnly']
     for method in methods:
@@ -382,38 +382,38 @@ def compile_d3d9_ao_bloom(tool, generated, shared_source, actor_text, methods, t
     def table(names):
         return ', '.join(f'{{{n}_spv, sizeof {n}_spv}}' for n in names)
 
-    method_tables = [[f'd3d9_{m}Only{t}' for t in tiers] for m in methods]
-    bounce_tables = [[f'd3d9_AOBounce_{m}Only{t}' for t in tiers] for m in methods]
-    (generated / 'ao_bloom_d3d9.h').write_text('\n'.join([
+    method_tables = [[f'matched_{m}Only{t}' for t in tiers] for m in methods]
+    bounce_tables = [[f'matched_AOBounce_{m}Only{t}' for t in tiers] for m in methods]
+    (generated / 'ao_bloom_matched.h').write_text('\n'.join([
         '#pragma once', '#include <cstddef>', '#include <cstdint>',
         *(f'#include "{n}.h"' for n in outputs),
         'namespace nlvk {',
-        'struct D3d9Shader { const uint32_t* code; std::size_t bytes; };',
+        'struct MatchedShader { const uint32_t* code; std::size_t bytes; };',
         '// Method 0 (SSAO) has one kernel for every quality; methods 1-4 are HDAO, HBAO+, GTAO, ASSAO.',
-        'inline D3d9Shader d3d9AoKernel(unsigned method, unsigned quality) {',
-        '    static constexpr D3d9Shader shaders[4][3] = {',
+        'inline MatchedShader matchedAoKernel(unsigned method, unsigned quality) {',
+        '    static constexpr MatchedShader shaders[4][3] = {',
         *('        {' + table(row) + '},' for row in method_tables), '    };',
-        '    if (method == 0) return {d3d9_AOOnly_spv, sizeof d3d9_AOOnly_spv};',
+        '    if (method == 0) return {matched_AOOnly_spv, sizeof matched_AOOnly_spv};',
         '    if (method > 4 || quality > 2) return {};',
         '    return shaders[method - 1][quality];', '}',
-        '// Bounce rgb plus the same method kernel\'s alpha in one draw (method 1-4; method 0 uses d3d9Ao).',
-        'inline D3d9Shader d3d9AoBounceKernel(unsigned method, unsigned quality) {',
-        '    static constexpr D3d9Shader shaders[4][3] = {',
+        '// Bounce rgb plus the same method kernel\'s alpha in one draw (method 1-4; method 0 uses matchedAo).',
+        'inline MatchedShader matchedAoBounceKernel(unsigned method, unsigned quality) {',
+        '    static constexpr MatchedShader shaders[4][3] = {',
         *('        {' + table(row) + '},' for row in bounce_tables), '    };',
         '    if (method == 0 || method > 4 || quality > 2) return {};',
         '    return shaders[method - 1][quality];', '}',
-        'inline D3d9Shader d3d9Ao() { return {d3d9_AO_spv, sizeof d3d9_AO_spv}; }',
-        'inline D3d9Shader d3d9AoBlur() { return {d3d9_AOBlur_spv, sizeof d3d9_AOBlur_spv}; }',
-        'inline D3d9Shader d3d9AoBlurNoWater() { return {d3d9_AOBlurNoWater_spv, sizeof d3d9_AOBlurNoWater_spv}; }',
-        'inline D3d9Shader d3d9Composite() { return {d3d9_Composite_spv, sizeof d3d9_Composite_spv}; }',
-        'inline D3d9Shader d3d9ContactBloom() { return {d3d9_ContactBloom_spv, sizeof d3d9_ContactBloom_spv}; }',
-        'inline D3d9Shader d3d9ActorKernel(unsigned method) {',
-        '    if (method == 2) return {d3d9_actor_HBAOActorOnly_spv, sizeof d3d9_actor_HBAOActorOnly_spv};',
-        '    if (method == 3) return {d3d9_actor_GTAOActorOnly_spv, sizeof d3d9_actor_GTAOActorOnly_spv};',
+        'inline MatchedShader matchedAo() { return {matched_AO_spv, sizeof matched_AO_spv}; }',
+        'inline MatchedShader matchedAoBlur() { return {matched_AOBlur_spv, sizeof matched_AOBlur_spv}; }',
+        'inline MatchedShader matchedAoBlurNoWater() { return {matched_AOBlurNoWater_spv, sizeof matched_AOBlurNoWater_spv}; }',
+        'inline MatchedShader matchedComposite() { return {matched_Composite_spv, sizeof matched_Composite_spv}; }',
+        'inline MatchedShader matchedContactBloom() { return {matched_ContactBloom_spv, sizeof matched_ContactBloom_spv}; }',
+        'inline MatchedShader matchedActorKernel(unsigned method) {',
+        '    if (method == 2) return {matched_actor_HBAOActorOnly_spv, sizeof matched_actor_HBAOActorOnly_spv};',
+        '    if (method == 3) return {matched_actor_GTAOActorOnly_spv, sizeof matched_actor_GTAOActorOnly_spv};',
         '    return {};', '}',
-        'inline D3d9Shader d3d9ActorBounceKernel(unsigned method) {',
-        '    if (method == 2) return {d3d9_AOBounce_actor_HBAOActorOnly_spv, sizeof d3d9_AOBounce_actor_HBAOActorOnly_spv};',
-        '    if (method == 3) return {d3d9_AOBounce_actor_GTAOActorOnly_spv, sizeof d3d9_AOBounce_actor_GTAOActorOnly_spv};',
+        'inline MatchedShader matchedActorBounceKernel(unsigned method) {',
+        '    if (method == 2) return {matched_AOBounce_actor_HBAOActorOnly_spv, sizeof matched_AOBounce_actor_HBAOActorOnly_spv};',
+        '    if (method == 3) return {matched_AOBounce_actor_GTAOActorOnly_spv, sizeof matched_AOBounce_actor_GTAOActorOnly_spv};',
         '    return {};', '}',
         '}', '',
     ]), encoding='utf-8')

@@ -80,6 +80,13 @@ inline void applyGpuFixture(FrameState& frame) {
     }
 }
 
+// NORTHLIGHT_TEST_WORLD_READY: 1 = a verified world (no bounce), 0 = none (D3D9's .12 bounce); unset = the real result.
+inline bool fixtureNoVerifiedWorld(bool real) {
+    const char* ready = std::getenv("NORTHLIGHT_TEST_WORLD_READY");
+    if (!ready || !*ready) return real;
+    return std::atoi(ready) == 0;
+}
+
 inline NorthlightForever::Frame gpuAtmosphere(const char* pose) {
     NorthlightForever::Frame profile;
     if (std::strcmp(pose, "no-profile") == 0) return profile;

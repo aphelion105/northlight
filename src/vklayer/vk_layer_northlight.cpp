@@ -40,6 +40,7 @@
 #include "contact_ao_blur_frag.h"
 #include "contact_ao_apply_frag.h"
 #include "alternate_ao.h"
+#include "ao_bloom_matched.h"
 #include "settings_ui_vert.h"
 #include "settings_ui_frag.h"
 #include "../overlay/vulkan_settings_host.h"
@@ -2251,8 +2252,10 @@ void dumpShot(Device* dev){
     t.recorded=false;t.requested=false;
 }
 
+#include "ao_bloom_matched.inl"   // the D3D9-matched AO path (evidence-gated)
 bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
-                   const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws){
+                   const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
+                   float indirect=0.f,const HostTarget* preAo=nullptr){
     if(s.debug==nlvk::ActorMaskView){
         if(!actorMask)return false;
         HostPass view;
@@ -2260,6 +2263,9 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
         view.textures[5]={actorMask->view};
         return hostDraw(dev,cb,f,view);
     }
+    // Matched path needs the pre-AO copy, which exists only on a full SDR frame; otherwise the old path runs.
+    if(preAo&&s.matchedAoBloom&&(!s.debug||s.debug==nlvk::SceneCopyView))
+        return drawContactAoMatched(cb,dev,f,state,s,water,effect,actorMask,actorDraws,indirect,preAo);
     const auto w=f.world.key.w,h=f.world.key.h;
     const HostTarget *raw,*blur;
     {
@@ -2930,7 +2936,18 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_LOCAL_PROBE_GI_PASS");
     unsigned actorDraws=0;
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
-    if(ao&&drawContactAo(cb,dev,*f,state,s,*water,*effect,actor,actorDraws)){
+    // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
+    const HostTarget* preAo=s.matchedAoBloom&&fullSdr&&ao&&(!s.debug||s.debug==nlvk::SceneCopyView)?hostSceneCopy(dev,cb,*f,"pre-ao scene"):nullptr;
+    float indirect=0.f;
+    if(preAo){
+        const auto& image=NorthlightX64World::verifiedImage();
+        bool noVerifiedWorld=!image.world.base||!image.vulkanDeviceVtable;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        noVerifiedWorld=nlvk::fixtureNoVerifiedWorld(noVerifiedWorld);
+#endif
+        indirect=nlvk::aoIndirect(s,noVerifiedWorld);
+    }
+    if(ao&&drawContactAo(cb,dev,*f,state,s,*water,*effect,actor,actorDraws,indirect,preAo)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }

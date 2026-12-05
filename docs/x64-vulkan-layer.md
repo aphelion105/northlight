@@ -124,6 +124,18 @@ Working:
   for skinned models with matching scene depth. Compatible stock shaders
   also identify skinned instances inside indirect draw batches. Actor
   coverage is always on; `debug = 9` in `ao.ini` inspects it.
+- **Matched AO.** When the AoBloom family is enabled by evidence
+  (`NORTHLIGHT_VKLAYER_EVIDENCE=1` or a family list containing AoBloom) and the
+  frame is full SDR with a sampleable world colour, the layer runs the matched
+  path instead. Its kernels, blur (AOBlur) and Composite are compiled from
+  `shaders/effects.hlsl` and `ao_actor.hlsl` (generated header
+  `ao_bloom_matched.h`, code in `src/vklayer/ao_bloom_matched.inl`). It takes a
+  full-resolution `pre-ao scene` copy before the AO passes, and Composite
+  replaces the colour from that copy. Colour bounce is 0.12 only when there is
+  no verified world, else 0. Otherwise (switch off, non-SDR or unsampleable
+  colour, debug views 1-7) the path above runs unchanged. The log lines are
+  `CONTACTAO path=matched method=%u quality=%u bounce=%.2f` and
+  `AOACTOR active path=matched ...`.
 - **Live camera projection.** The layer reads the client's projection every frame
   from the per-draw constant rows (see "Camera projection" below). Reads succeed
   on more than 99.7 % of frames; on a miss it keeps the last value read.
@@ -585,6 +597,7 @@ Settings and overlay files in `src/vklayer/`:
 | --- | --- |
 | `shared_quality.h` | `applySharedQuality`: maps the shared quality settings to the layer's feature fields; `gatedExtras` |
 | `vklayer_logic.h` | `Family`, `familyAccepted` (the gate) and the diagnostic `applyAoLine` |
+| `ao_bloom_matched.inl` | The matched AO path: kernels, AOBlur, Composite and the `pre-ao scene` copy |
 | `layer_settings.inl` | Startup file creation and upgrades, the settings service, live changes, hotkeys, the panel session |
 | `layer_settings_fields.h` | `availableLayerSetting`: which keys the panel hides, greys or enables |
 | `settings_overlay.inl` | Present-time overlay renderer: font texture, draw lists and the submit before present |
