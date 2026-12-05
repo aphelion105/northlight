@@ -118,9 +118,10 @@ struct SettingsOverlay {
                 const char *labels[]={"Enable HDR (restart required)","World white (nits)","HUD white (nits)","Manual peak (nits)",
                     "Contrast","Exposure (EV)","Automatic exposure","Use display peak","Bloom strength","Legacy highlight expansion (EV)",
                     "Minimum automatic exposure (EV)","Maximum automatic exposure (EV)","Light adaptation (seconds)",
-                    "Dark adaptation (seconds)","Wide bloom"};
+                    "Dark adaptation (seconds)","Wide bloom",nullptr}; // D3D11 presents HDR in scRGB.
                 static_assert(std::size(labels)==Count);
                 for (unsigned i=0;i<Count;++i) {
+                    if (!labels[i]) continue;
                     const auto &k=Keys[i];
                     const float initial=i==Enabled && value(1,k.name).empty()?0:NorthlightHdrSettingsContract::read(k,value(1,k.name));
                     control(1,k.name,labels[i],initial,k.low,k.high,k.step==1);
