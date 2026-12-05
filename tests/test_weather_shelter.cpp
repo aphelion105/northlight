@@ -5,6 +5,7 @@
 #include <iostream>
 #include <fstream>
 #include <filesystem>
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 using namespace NorthlightGI;
 static std::shared_ptr<BVH> plane(float z){
     WorldScene s;s.materials.push_back({});

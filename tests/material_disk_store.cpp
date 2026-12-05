@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdio>
 #include <string>
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 using namespace NorthlightMaterialDisk;
 static Store::State wait(const Store::Handle& h){
     assert(h);const auto start=std::chrono::steady_clock::now();

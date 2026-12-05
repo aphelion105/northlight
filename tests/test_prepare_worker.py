@@ -145,7 +145,7 @@ with contextlib.nullcontext(fp.output_dir()/'prepare-worker') as tmp:
     else:
         variants.extend([('asan',['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer'],'full'),
                          ('tsan',['-O1','-g','-fsanitize=thread'],'tsan')])
-    compiler=[str(fp.zig()),'c++','-target','x86_64-windows-gnu','-DNOMINMAX','-lwinmm'] if os.name=='nt' else ['clang++']
+    compiler=[str(fp.zig()),'c++','-target','x86_64-windows-gnu','-DNOMINMAX'] if os.name=='nt' else ['clang++']
     for label,flags,mode in variants:
         exe=p/('test-'+label+('.exe' if os.name=='nt' else ''))
         subprocess.run([*compiler,'-std=c++17','-Wall','-Wextra','-Werror','-UNDEBUG',*flags,'-I',str(p),*fp.test_include_flags(),str(p/'test_prepare_worker.cpp'),str(fp.src('world_gi.cpp')),'-o',str(exe)],env=fp.zig_env() if os.name=='nt' else None,check=True)

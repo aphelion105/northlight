@@ -22,6 +22,7 @@
 #include "command_queue.h"
 #include "command_stream.inl"
 #include "stream_device.h"
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 using namespace NorthlightStream;
 
 // Refuse a specific allocation on the game thread without disturbing the fake replay device.

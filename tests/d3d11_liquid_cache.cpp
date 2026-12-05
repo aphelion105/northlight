@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdio>
 #include <thread>
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 
 using nl11::LiquidTiles;
 
