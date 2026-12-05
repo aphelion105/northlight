@@ -427,7 +427,7 @@ static void wakeStress(World& world,unsigned frames){
         NorthlightActorPrepare::Frame frame;std::memcpy(frame.inverseView,c.inverseView,64);std::memcpy(frame.camera,c.camera,12);
         bool ok=worker.begin(frame,*caches);assert(ok);(void)ok;
         for(std::size_t k=0;k<n;++k){
-            if(rng()%3==0){std::this_thread::sleep_for(std::chrono::microseconds(40+rng()%80));++slept;} /* past the 30 us spin: the worker sleeps */
+            if(rng()%3==0){NorthlightTestTimer::delay(std::chrono::microseconds(40+rng()%80));++slept;} /* past the 30 us spin: the worker sleeps */
             else for(unsigned i=rng()%500;i;--i)NorthlightActorPrepare::pause();
             assert(worker.publish(p.records[k],p.index[k]));}
         const auto waitingSince=std::chrono::steady_clock::now();
@@ -461,7 +461,7 @@ static void batchedWake(){
     for(unsigned round=0;round<rounds;++round){
         assert(worker.begin(Frame{},*caches));
         for(unsigned k=0;k<batches;++k){
-            std::this_thread::sleep_for(std::chrono::microseconds(120));
+            NorthlightTestTimer::delay(std::chrono::microseconds(120));
             for(unsigned i=k*batch;i<(k+1)*batch;++i)assert(worker.publish(&record,i));
             const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
             while(worker.done()<(k+1)*batch&&std::chrono::steady_clock::now()<deadline)std::this_thread::sleep_for(std::chrono::microseconds(50));
@@ -501,7 +501,7 @@ struct Faulty {template<class R> void operator()(State& s,const R& p,std::size_t
     if(index==throwAt.load())throw std::bad_alloc();
     if(index==stallAt.load()){std::this_thread::sleep_for(std::chrono::milliseconds(20));while(stallHold.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));} /* the record is read after it */
     NorthlightActorPrepare::prepareRecord(s,p,index,c,f.inverseView,f.camera,out);}};
-static void delay(std::mt19937& rng){switch(rng()%6){case 0:std::this_thread::sleep_for(std::chrono::microseconds(rng()%80));break;
+static void delay(std::mt19937& rng){switch(rng()%6){case 0:NorthlightTestTimer::delay(std::chrono::microseconds(rng()%80));break;
     case 1:for(unsigned i=rng()%2000;i;--i)NorthlightActorPrepare::pause();break;case 2:std::this_thread::yield();break;default:break;}}
 // The threaded worker against inline, with the renderer's join: stop, then the tail over [done, n) with
 // the frame's frozen camera and the same caches (ownership returned).
@@ -518,7 +518,7 @@ template<class Process> static void threaded(World& world,unsigned frames,unsign
         if(mode!=0||rng()%2){bool ok=worker.begin(frame,*caches);assert(ok);(void)ok;
             for(;k<cut;++k){delay(rng);bool ok=worker.publish(p.records[k],p.index[k]);assert(ok);(void)ok;}}
         context.camera[0]+=1;context.inverseView[12]+=1; /* the context changes after the frame opened */
-        if(rng()%3==0)std::this_thread::sleep_for(std::chrono::microseconds(rng()%300)); /* stop after completion */
+        if(rng()%3==0)NorthlightTestTimer::delay(std::chrono::microseconds(rng()%300)); /* stop after completion */
         const auto r=worker.stop();if(r.timedOut||r.published!=k||r.done>k)std::printf("STOP unexpected: timedOut=%d published=%u k=%zu done=%u failed=%d\n",r.timedOut,r.published,k,r.done,r.failed);assert(!r.timedOut&&r.published==k&&r.done<=k);beforeFirst+=k==0;unpublished+=n-k;failed+=r.failed;
         std::vector<Output> out(n);
         for(std::size_t j=0;j<r.done;++j)out[j]=worker.outputs()[j];
