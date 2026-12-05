@@ -222,7 +222,7 @@ template<class T,class Forward> class Buffer final:public Forward {
     NorthlightReplayCopies::PendingWrite pendingWrite; // 0.3.196 (task 12): this wrapper's outstanding write lock (Lock records, Unlock consumes; touched by the locking thread only)
     uint64_t previousWriteRevision=0,pendingWriteRevision=0;
     uint64_t rangePrevious=0,rangeBegin=0,rangeBytes=0;
-    bool rangeWrite=false,rangeWhole=false;
+    bool rangeWrite=false,rangeWhole=false,nestedUpload=false;
     NorthlightParticleUploads::Pending particleWrite;
 public:
     bool hasCopySlotForTest()const{return record.copy.attached;} // the CPU copy slot exists only for buffers created while the stream is active
@@ -246,7 +246,7 @@ public:
                 discardBytes=desc.Pool==D3DPOOL_DEFAULT&&(desc.Usage&D3DUSAGE_DYNAMIC)?desc.Size:0;
             }
         }
-        if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))NorthlightReplayCopies::attach(record.copy,record.raw,record.exposed,this,record.metadata.size,&record.locks); // size 0 (descriptor unknown): never copied
+        if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))NorthlightReplayCopies::attach(record.copy,record.raw,record.exposed,this,record.metadata.size,&record.locks,(record.metadata.usage&D3DUSAGE_DYNAMIC)!=0,!index); // size 0 (descriptor unknown): never copied
         {std::lock_guard<std::mutex> guard(mutex);
          bool first=false;
          record.materialGuarded.store(materialGuards.count(record.raw)!=0,std::memory_order_relaxed);
@@ -318,7 +318,8 @@ public:
             std::lock_guard<std::mutex> guard(mutex);
             previousRevision=record.revision.load(std::memory_order_relaxed);
             lockedBefore=record.locks.fetch_add(1);
-            if(!lockedBefore){rangePrevious=previousRevision;rangeWrite=rangeWhole=false;}
+            if(!lockedBefore){rangePrevious=previousRevision;rangeWrite=rangeWhole=nestedUpload=false;}
+            else nestedUpload=true;
             if(!(flags&D3DLOCK_READONLY)){
                 record.revision.store(clock.fetch_add(1),std::memory_order_relaxed);
                 rangeWrite=true;rangeBegin=offset;
@@ -410,6 +411,11 @@ public:
             }
         }
         else{record.revision.store(0,std::memory_order_relaxed);if(copies)NorthlightReplayCopies::invalidate(record.copy);} // tracking is unsafe until a subsequent successful write
+        if(record.copy.captureUploads&&rangeWrite){
+            const auto& source=NorthlightReplayCopies::unlockSource;
+            const bool exact=locks==1&&!nestedUpload&&SUCCEEDED(hr)&&source.target==record.exposed&&source.off==rangeBegin&&source.size==rangeBytes;
+            NorthlightReplayCopies::publishUpload(record.copy,rangeBegin,rangeBytes,exact?source.bytes:nullptr,rangeWhole);
+        }
         if(locks)record.locks.fetch_sub(1,std::memory_order_release);
         previousWriteRevision=pendingWriteRevision=0;return hr;
     }

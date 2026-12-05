@@ -243,6 +243,7 @@ static HMODULE backend() {
     logf("BACKEND selected=%ls runtime=%s rules=%s BackendPath=%ls fallback=%u",module?last.path.c_str():L"(none)",
          last.info.dxvk?(last.info.dxvkVersion.empty()?"DXVK (unknown version)":last.info.dxvkVersion.c_str()):"non-DXVK",NorthlightBackend::name(selectedBackend),overridden.empty()?L"(default)":overridden.c_str(),unsigned(result.fallback));
     // 0.3.192 (DXVK3): the NOOVERWRITE read-back flag only for the backend that actually loaded and is DXVK >= 3 (see upload_lock.h).
+    NorthlightReplayCopies::configureNativeReads(module&&!result.fallback&&!last.info.dxvk&&selectedBackend==NorthlightBackend::Kind::Native);
     materialCacheBackendIdentity=last.info.sha256;
     const bool loadedDxvk=module&&!result.fallback&&last.info.dxvk;
     NorthlightUpload::configureFreshBuffers(loadedDxvk);

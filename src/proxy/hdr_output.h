@@ -194,7 +194,7 @@ public:
     }
     const char* nativeTransfer()const{
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
-        if(native)return native->gpuTransfer()?"D3D9On12 GPU":"D3D9 CPU readback";
+        if(native)return native->transferName();
 #endif
         return "unavailable";
     }

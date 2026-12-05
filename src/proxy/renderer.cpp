@@ -3940,8 +3940,17 @@ public:
 #elif !defined(NORTHLIGHT_REPLAY_STAND)
         modelNormals->enableHybridMrt(dxvkX86,std::chrono::milliseconds(dxvkX86?x86ShaderWarmupMs:0));
 #endif
+#ifndef NORTHLIGHT_REPLAY_STAND
+        if(native&&presentation.stream){
+            // Both native process architectures can write eligible opaque
+            // normals with the original indexed draw. The shader/target and
+            // depth proofs in beginHybridMrt/hybridDraw own admission.
+            const char* setting=std::getenv("NORTHLIGHT_NATIVE_MODEL_NORMAL_MRT");
+            modelNormals->enableHybridMrt(setting?std::strcmp(setting,"1")==0:sizeof(void*)==4);
+        }
+#endif
         autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);if(rootPath[0])autoBump->setPersistentCache(std::filesystem::path(rootPath)/L"Cache"/L"Northlight"/L"Materials-v1",NorthlightBackend::name(selectedBackend),materialCacheBackendIdentity.c_str(),materialCacheAsyncReadback);autoBump->setGeometryTracking(&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata);autoBump->configure(world->surfaceSettings());
-        unmarkRunReuse=presentation.dxvk&&presentation.stream;
+        unmarkRunReuse=presentation.stream&&(presentation.dxvk||selectedBackend==NorthlightBackend::Kind::Native);
         modelNormals->setDrawStateSource(*ext);
         modelNormals->setTrustedPoseSource(ext->trustedConstantSource());
         modelNormals->shareCaptureSources(autoBump->captureSources(),&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata);
@@ -4300,7 +4309,8 @@ public:
         const bool parityPending=implicitChain&&frameParity.pending();
         const bool paritySingleSample=worldDepthDescKnown&&worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE;
         const bool parityDepthReadable=depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('I','N','T','Z'))||
-            (paritySingleSample&&depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('D','F','2','4')));
+            (paritySingleSample&&(depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('D','F','2','4'))||
+             (nativeDepthSampling&&depthSnapshotFormat==D3DFMT_R32F&&worldDepthDesc.Format==NorthlightSceneDepth::Intz)));
         const bool parityReady=parityPending&&hdr.active&&terrain&&applied&&!menuScene&&captured&&worldDepthDescKnown&&
             parityDepthReadable&&world&&world->ready()&&
             (!frameParity.requiresWorldGeometry()||world->parityGeometryReady());
@@ -4595,6 +4605,11 @@ public:
         grassReceiverCensus={};
         if(sampled()&&aoActorOn&&aoActorFrame==frame)logf("AO_ACTOR frame=%u draws=%u valid=%u used=%u captureCpuUs=%.1f",frame,aoActorMask->capturedDraws(),unsigned(aoActorMask->valid()),unsigned(aoActorUsed),
             sampledDrawTimers()&&cpuFrequency.QuadPart>0?double(cpuAoActorCapture)*1e6/double(cpuFrequency.QuadPart):-1.0);
+        if(sampled()&&diagnostics()&&selectedBackend==NorthlightBackend::Kind::Native&&streamStats){
+            const auto copies=NorthlightReplayCopies::uploadStats();
+            logf("NATIVE geometry uploads frame=%u hits=%llu servedBytes=%llu residentBytes=%zu",frame,
+                 (unsigned long long)copies.hits,(unsigned long long)copies.served,copies.resident);
+        }
         if(sampled()&&effectCoverage.draws)logf("EFFECT_COVERAGE frame=%u draws=%u binds=%u active=%u pairedDraws=%u resolves=%u reusedResolves=%u maskOverrides=%u shaderLookupsAvoided=%u attachmentsReused=%u",frame,effectCoverage.draws,effectCoverage.bindings,unsigned(effectCoverage.active()),effectCoverage.pairedDraws,effectCoverage.resolveCopies(),effectCoverage.resolveReuses(),effectCoverage.writeMaskOverrides(),gateFrame?effectCoverageShaderSkips:0u,mirrorState.coverageTargetReuses);
         if(gameIndexedPair){
             const auto& pair=*gameIndexedPair;

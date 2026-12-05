@@ -21,7 +21,7 @@ def native_switches(output, target):
     subprocess.run([str(fp.zig()), 'c++', '-target', target, '-std=c++23', '-O2', '-UNDEBUG',
                     '-I', str(implementation.parent), str(host), '-luser32', '-luuid',
                     '-o', str(binary)], check=True, env=fp.zig_env())
-    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
     report = dict(exit_code=run.returncode, stdout=run.stdout, stderr=run.stderr,
                   source_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in (host, implementation)})
@@ -38,7 +38,7 @@ def main():
     parser.add_argument('--dxvk3', type=Path)
     parser.add_argument('--inventory', action='store_true')
     parser.add_argument('--native-switches', action='store_true',
-                        help='Stress native D3D9On12 output on the current primary Windows HDR display.')
+                        help='Stress classic D3D9 and D3D9On12 output on the current primary Windows HDR display.')
     parser.add_argument('--cycle-hdr', action='store_true', help='Temporarily cycle Windows HDR on display 0; restore its original state in finally.')
     parser.add_argument('--proxy', type=Path, help='Use this Northlight DLL for the Windows HDR cycle, with an isolated config.')
     args = parser.parse_args()

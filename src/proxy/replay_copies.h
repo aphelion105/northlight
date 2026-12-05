@@ -11,6 +11,8 @@
 #endif
 #include "lock_meter.h"
 #include "unlock_source.h"
+#include "../stream/buffer_range_shadow.h"
+#include "../core/intrusive_lru.h"
 /* 0.3.192 (CS): REPLAY-side CPU copies of game buffers. With the command stream active, geometry capture (draw_snapshot.h,
    geometry_capture.h, terrain_capture_bounds.h) reads these bytes instead of locking a DXVK buffer READONLY, so it no longer depends on how a
    DXVK version treats a read lock (3.x marks the range dirty, then Unlock stages + GPU-copies it; see upload_lock.h readBackLock()).
@@ -81,6 +83,9 @@ struct Slot {
     std::atomic<unsigned char> state{None};
     std::vector<unsigned char> data;
     bool gpuWritten=false,evicted=false,large=false,dropAtUnpin=false,complete=false;unsigned strikes=0,frames=0,pins=0,listAt=0;std::uint64_t used=0,lastFrame=0,evictedFrame=0,parkUntil=0;   // frames: distinct recent frames with a capture read
+    bool captureUploads=false,nativeDynamic=false,vertex=false,wantUploads=false;
+    NorthlightIntrusiveLRU::Links<Slot> lru;
+    std::unique_ptr<NorthlightStream::BufferRangeShadow> uploads;
     UINT requestedSpan=0; // Partial regular fill demand, capped at one quarter of the buffer.
 };
 // 0.3.196 (task 12): the outstanding write lock of ONE wrapper (a member of the tracked Buffer, no mutex): noteWrite() fills it at Lock, commitWrite() consumes it at Unlock
@@ -92,12 +97,25 @@ struct Store {
     std::uint64_t used=0,clock=0,frame=1,cap=kCapBytes,largeUsed=0,largeBlockUntil=0,lastLargeFillFrame=0;bool pressure=false;
     // 0.3.196 (task 12): the data vector of a slot evicted INSIDE beginFill, held only until that same call sizes the new fill (then freed): at most one vector, never kept across calls.
     std::vector<unsigned char> spare;bool recycling=false;
+    bool native=false;
+    std::size_t uploadBytes=0;
+    NorthlightIntrusiveLRU::List<Slot> uploaded;
+    std::uint64_t uploadHits=0,uploadServed=0;
+    std::uint64_t normalCap()const{return native?(sizeof(void*)==8?96u:32u)<<20:kCapBytes;}
+    std::uint64_t largeCap()const{return native?(sizeof(void*)==8?128u:64u)<<20:kLargeCapBytes;}
     Refusals refusals;
 };
 inline Store& store(){static Store s;return s;}
+inline void configureNativeReads(bool on){
+    auto& s=store();std::lock_guard<std::mutex> guard(s.m);
+    s.native=on;s.cap=s.pressure?kCapBytes/2:s.normalCap();
+}
 inline void pinRef(Slot& c){++c.pins;if(c.owner)c.ref(c.owner,true);}   // a pin holds the wrapper alive (see LIFETIME); store mutex held
 namespace detail {
 namespace M=NorthlightLockMeter;
+inline void clearUploads(Store& s,Slot& c){
+    if(c.uploads){s.uploaded.remove(c);s.uploadBytes-=c.uploads->capacity();c.uploads.reset();}
+}
 inline void gauges(Store& s){auto& m=M::state();m.copyResidentBytes.store(s.used,std::memory_order_relaxed);m.copyResidentBuffers.store(s.list.size(),std::memory_order_relaxed);m.copyCapBytes.store(s.cap,std::memory_order_relaxed);m.copyLargeBytes.store(s.largeUsed,std::memory_order_relaxed);}
 enum class Why{Invalidate,Evict,Silent};
 // Takes the slot out of the byte budget and the list; the bytes are freed unless a Reader still pins them (unpin frees then).
@@ -121,7 +139,7 @@ inline bool evictOne(Store& s){
 }
 // Reclaim only unpinned, Valid holders unread for kLargeRefillFrames.
 inline bool freeLarge(Store& s,const Slot& c){
-    while(s.largeUsed+c.size>kLargeCapBytes){
+    while(s.largeUsed+c.size>s.largeCap()){
         Slot* victim=nullptr;
         for(Slot* o:s.list)if(o->large&&o!=&c&&o->state.load()==Slot::Valid&&!o->pins&&s.frame>=o->lastFrame+kLargeRefillFrames&&(!victim||o->used<victim->used))victim=o;
         if(!victim)return false;
@@ -131,16 +149,16 @@ inline bool freeLarge(Store& s,const Slot& c){
 }
 }
 // ---- wrapper side (tracked_buffers.h, replay thread) ----
-template<class O> void attach(Slot& c,const void* raw,const void* exposed,O* owner,UINT size,const std::atomic<unsigned>* locks){   // owner: the wrapper, AddRef/Release by pins
+template<class O> void attach(Slot& c,const void* raw,const void* exposed,O* owner,UINT size,const std::atomic<unsigned>* locks,bool dynamic=false,bool vertex=false){   // owner: the wrapper, AddRef/Release by pins
     if(!size)return;
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
     try{s.registry[raw]=&c;s.registry[exposed]=&c;}catch(...){s.registry.erase(raw);s.registry.erase(exposed);return;}   // raw: what ext->GetStreamSource/GetIndices return
-    c.attached=true;c.raw=raw;c.exposed=exposed;c.owner=owner;c.ref=[](void* o,bool add){if(add)static_cast<O*>(o)->AddRef();else static_cast<O*>(o)->Release();};c.size=size;c.locks=locks;
+    c.attached=true;c.captureUploads=s.native&&(dynamic||vertex);c.nativeDynamic=s.native&&dynamic;c.vertex=vertex;c.raw=raw;c.exposed=exposed;c.owner=owner;c.ref=[](void* o,bool add){if(add)static_cast<O*>(o)->AddRef();else static_cast<O*>(o)->Release();};c.size=size;c.locks=locks;
 }
 inline void detach(Slot& c){
     if(!c.attached)return;
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
-    detail::drop(s,c,detail::Why::Silent);s.registry.erase(c.raw);s.registry.erase(c.exposed);c.attached=false;
+    detail::clearUploads(s,c);detail::drop(s,c,detail::Why::Silent);s.registry.erase(c.raw);s.registry.erase(c.exposed);c.attached=false;
 }
 // A successful write Lock (not READONLY), no mutex (0.3.196, task 12: the Lock/Unlock pair used to take the store mutex twice). before = locks already outstanding on the buffer.
 // Only records what Unlock needs; a nested write, an offset past the end or a null pointer cannot be mirrored exactly: commitWrite drops the copy. Size 0 = to the end, a
@@ -160,8 +178,9 @@ inline bool unchangedWrite(Slot& c,UINT off,UINT size,const unsigned char* bytes
 }
 // A rejected write Lock, a failed Unlock, a GPU write: the copy no longer mirrors the buffer.
 inline void invalidate(Slot& c,bool gpuWrite=false){
-    if(!c.attached||(!gpuWrite&&c.state.load()==Slot::None))return;
+    if(!c.attached||(!gpuWrite&&!c.captureUploads&&c.state.load()==Slot::None))return;
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
+    detail::clearUploads(s,c);
     if(gpuWrite)c.gpuWritten=true;   // never copied again
     detail::drop(s,c,detail::Why::Invalidate);
 }
@@ -238,8 +257,13 @@ inline void unpin(Slot& c){
 inline bool beginFillLocked(Store& s,Slot& c,UINT requested){
     auto& m=NorthlightLockMeter::state();
     auto refused=[&](std::uint64_t& reason){++reason;if(c.size>s.refusals.largestBuffer)s.refusals.largestBuffer=c.size;m.copyRefused.fetch_add(1,std::memory_order_relaxed);return false;};
-    const bool large=c.size>s.cap/4;   // above the regular per-buffer limit: the large allowance or nothing
+    // Keep multi-megabyte buffers in their own pool even when native has a larger total budget.
+    const bool large=c.size>std::min<std::uint64_t>(s.cap,kCapBytes)/4;   // above the regular per-buffer limit: the large allowance or nothing
     if(c.state.load()!=Slot::None||c.pins)return false;
+    // On classic D3D9, a whole read of a multi-megabyte WRITEONLY ring can
+    // stall a pan for tens of milliseconds. A cold draw needing a small slice
+    // reads just that slice. Replayed upload hits above have no device wait.
+    if(c.nativeDynamic&&large&&requested<c.size/4)return false;
     const bool eager=!large&&(c.size<=kEagerBytes||requested>=c.size);
     if(!eager){
         if(!large&&!legacyPartialFills()){
@@ -254,7 +278,7 @@ inline bool beginFillLocked(Store& s,Slot& c,UINT requested){
     if(c.gpuWritten)return refused(s.refusals.unsafe);
     if(c.locks&&c.locks->load())return refused(s.refusals.locked);
     if(large){
-        if(c.size>kLargeCopyBytes)return refused(s.refusals.tooLarge);
+        if(c.size>(s.native?std::uint64_t(48)<<20:kLargeCopyBytes))return refused(s.refusals.tooLarge);
         if(s.pressure)return refused(s.refusals.pressure);
         if(s.lastLargeFillFrame==s.frame)return false;   // Serve further misses with exact range locks this frame.
         if(s.frame<s.largeBlockUntil||(c.evicted&&s.frame-c.evictedFrame<kLargeRefillFrames))return refused(s.refusals.backoff);
@@ -276,13 +300,56 @@ inline bool beginFillLocked(Store& s,Slot& c,UINT requested){
     return true;
 }
 inline bool beginFill(Slot& c,UINT requested){Store& s=store();std::lock_guard<std::mutex> g(s.m);return beginFillLocked(s,c,requested);}
-// read() plus, on a miss for a tracked buffer whose range fits, beginFill(), in ONE mutex acquisition (0.3.196, task 12: a cache miss used to take it twice). Returns the pinned bytes of a hit;
-// else null, with `fill` true when the slot is now Filling and pinned (the caller reads the buffer into slot->data, then endFill()s) and `slot` set when the buffer is tracked at all.
-inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,Slot*& slot,bool& fill){
+// Only serialized command-stream uploads supply these bytes. A missed range
+// still goes through the ordinary capture path. The caller invalidates unknown
+// or failed writes before making the unlocked buffer visible to readers.
+inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* source,bool discard){
+    if(!c.captureUploads)return;
+    auto& s=store();std::lock_guard<std::mutex> guard(s.m);
+    if(discard||!source)detail::clearUploads(s,c);
+    if(!source||!s.native||s.pressure||(!c.vertex&&!c.wantUploads)||c.gpuWritten||c.state.load()!=Slot::None||
+       !size||size>NorthlightStream::RangeShadowItemBytes||std::uint64_t(offset)+size>c.size){
+        // A write that was not retained may overlap an older span.
+        if(source)detail::clearUploads(s,c);
+        return;
+    }
+    const size_t budget=(sizeof(void*)==8?32u:8u)<<20;
+    if(!c.uploads){
+        c.uploads.reset(new(std::nothrow) NorthlightStream::BufferRangeShadow);
+        if(!c.uploads)return;
+        s.uploaded.append(c);
+    }else s.uploaded.touch(c);
+    // Grass can be drawn immediately after its first upload. Retain the recent
+    // source even before the first bounds query, within the same byte budget.
+    const auto requested=std::max<std::size_t>(size,NorthlightStream::RangeShadowMinAllocation);
+    while(!c.uploads->covers(offset,size)&&budget-s.uploadBytes<requested){
+        auto* victim=s.uploaded.oldest();
+        if(!victim||victim==&c)break;
+        detail::clearUploads(s,*victim);
+    }
+    const auto old=c.uploads->capacity();
+    c.uploads->remember(offset,size,source,budget-s.uploadBytes);
+    s.uploadBytes=s.uploadBytes-old+c.uploads->capacity();
+    if(!c.uploads->capacity())detail::clearUploads(s,c);
+}
+// A hit returns either pinned slot bytes or a snapshot owned by the caller's uploaded vector (slot is null). A miss may reserve a whole-buffer fill.
+inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,Slot*& slot,bool& fill,
+                                            std::vector<unsigned char>* uploaded=nullptr){
     slot=nullptr;fill=false;Store& s=store();std::lock_guard<std::mutex> g(s.m);
     auto it=s.registry.find(key);if(it==s.registry.end())return nullptr;
     Slot& c=*it->second;slot=&c;detail::touch(s,c);
     if(c.state.load()==Slot::Valid&&!(c.locks&&c.locks->load())&&size&&std::uint64_t(off)+size<=c.size){pinRef(c);c.used=++s.clock;return c.data.data()+off;}
+    if(uploaded&&s.native&&c.captureUploads&&!s.pressure&&!c.gpuWritten&&size&&std::uint64_t(off)+size<=c.size&&
+       !(c.locks&&c.locks->load())){
+        c.wantUploads=true;
+        if(c.uploads&&c.uploads->covers(off,size)){
+            try{uploaded->resize(size);}catch(const std::bad_alloc&){return nullptr;}
+            c.uploads->read(uploaded->data(),off,size);s.uploaded.touch(c);
+            ++s.uploadHits;s.uploadServed+=size;
+            slot=nullptr; // The reader owns these bytes independently of later writes.
+            return uploaded->data();
+        }
+    }
     if(size&&std::uint64_t(off)+size<=c.size)fill=beginFillLocked(s,c,size);
     return nullptr;
 }
@@ -290,7 +357,7 @@ inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,S
 inline bool endFill(Slot& c,bool ok){
     void* const owner=c.owner;void(*const ref)(void*,bool)=c.ref;
     {Store& s=store();std::lock_guard<std::mutex> g(s.m);auto& m=NorthlightLockMeter::state();
-     if(ok&&c.data.size()==c.size&&c.state.load()==Slot::Filling){c.complete=true;c.state.store(Slot::Valid);m.copyFills.fetch_add(1,std::memory_order_relaxed);m.copyFillBytes.fetch_add(c.size,std::memory_order_relaxed);return true;}
+     if(ok&&c.data.size()==c.size&&c.state.load()==Slot::Filling){detail::clearUploads(s,c);c.complete=true;c.state.store(Slot::Valid);m.copyFills.fetch_add(1,std::memory_order_relaxed);m.copyFillBytes.fetch_add(c.size,std::memory_order_relaxed);return true;}
      detail::drop(s,c,detail::Why::Silent);if(c.pins)--c.pins;
      if(!c.pins)std::vector<unsigned char>().swap(c.data);}
     if(owner)ref(owner,false);   // the fill's pin; c may be freed from here on
@@ -299,7 +366,8 @@ inline bool endFill(Slot& c,bool ok){
 // The memory guard's decision (replay thread, once per frame): halves the cap and evicts down to it; unpinned copies only.
 inline void setPressure(bool on){
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
-    s.cap=on?kCapBytes/2:kCapBytes;
+    s.cap=on?kCapBytes/2:s.normalCap();
+    if(on&&!s.pressure)while(auto* slot=s.uploaded.oldest())detail::clearUploads(s,*slot);
     if(on!=s.pressure){s.pressure=on;s.largeBlockUntil=s.frame+kLargeBackoffFrames;}   // either edge: no large grant for kLargeBackoffFrames
     if(on){std::vector<Slot*> big;for(Slot* c:s.list)if(c->large)big.push_back(c);   // (drop() edits the list)
            for(Slot* c:big){if(c->pins)c->dropAtUnpin=true;else detail::drop(s,*c,detail::Why::Evict);}}
@@ -308,5 +376,10 @@ inline void setPressure(bool on){
 }
 inline void served(UINT bytes){auto& m=NorthlightLockMeter::state();m.copyServed.fetch_add(1,std::memory_order_relaxed);m.copyServedBytes.fetch_add(bytes,std::memory_order_relaxed);}
 inline void fallback(){NorthlightLockMeter::state().copyFallback.fetch_add(1,std::memory_order_relaxed);}
+struct UploadStats {std::uint64_t hits,served;std::size_t resident;};
+inline UploadStats uploadStats(){
+    auto& s=store();std::lock_guard<std::mutex> guard(s.m);
+    return {s.uploadHits,s.uploadServed,s.uploadBytes};
+}
 inline Refusals takeRefusals(){Store& s=store();std::lock_guard<std::mutex> g(s.m);const auto r=s.refusals;s.refusals={};return r;}
 }

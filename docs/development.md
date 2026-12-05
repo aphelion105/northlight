@@ -248,13 +248,23 @@ proxy leaves the device with the backend. Explicit calls to the D3D9Ex and 9On12
 exports pass through to the backend. Native Vulkan uses its own renderer.
 The x64 DXVK build uses `CommandStream` from `northlight-quality.ini`. Set
 `CommandStream=0` to use direct submission for comparison. Native D3D9 supports the same command-stream switch on both architectures.
-Both native proxies reuse unchanged model-normal replay bindings.
+Both native proxies reuse unchanged model-normal replay bindings. With the
+command stream enabled, geometry capture can read exact ranges from replayed
+buffer uploads, including newly uploaded grass vertices. A small miss in a large
+native dynamic buffer locks only the requested range. Unknown writes, memory
+pressure and Reset invalidate the cached ranges. Native x86 uses the original draw for eligible model-normal
+MRT writes. Set `NORTHLIGHT_NATIVE_MODEL_NORMAL_MRT=1` or `0` to compare this
+path on either architecture.
 The optional `ModelNormalSampleGrid=1` uses private stencil bits to skip the
 normal texels that lighting never reads. Diagnostic views request full coverage.
 The native driver runs Reset and cooperative-level queries on the device creation
 thread. With native HDR, `NativeHDROn12=1` (default, in the `[Renderer]` section)
 requests D3D9On12 and GPU transfer to DXGI. Set `NativeHDROn12=0` to render
 through the classic D3D9 driver and copy the HDR image through system memory.
+Classic output locks the final render target directly when the driver supports
+it and falls back to a staging surface when required. For the Photo Mode camera
+benchmark, `gxFixLag=0` permits frames to overlap. This changes input queuing.
+Use the same value and `CommandStream` setting in both profiles for comparisons.
 Both paths present the selected HDR10 or scRGB format. The driver and the scene
 determine which path has the shorter frame time. The Tideglass combo below supports the verified AMD64 client.
 DXVK CommandStream selects GameScene instancing when Material detail

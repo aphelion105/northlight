@@ -215,7 +215,7 @@ public:
         const bool single=sceneDepth.MultiSampleType==D3DMULTISAMPLE_NONE;
         const auto intz=D3DFORMAT(MAKEFOURCC('I','N','T','Z')),df24=D3DFORMAT(MAKEFOURCC('D','F','2','4'));
         if(!active()||!color||!resolvedDepth||FAILED(color->GetDesc(&desc))||
-           FAILED(resolvedDepth->GetLevelDesc(0,&resolved))||(resolved.Format!=intz&&!(single&&resolved.Format==df24))||
+           FAILED(resolvedDepth->GetLevelDesc(0,&resolved))||(resolved.Format!=intz&&!(single&&(resolved.Format==df24||(sceneDepth.Format==intz&&resolved.Format==D3DFMT_R32F))))||
            resolved.Width!=sceneDepth.Width||resolved.Height!=sceneDepth.Height||
            desc.Format!=D3DFMT_A16B16G16R16F||desc.MultiSampleType!=sceneDepth.MultiSampleType||
            (!single&&(sceneDepth.Format!=D3DFMT_D24S8||sceneDepth.MultiSampleType!=D3DMULTISAMPLE_2_SAMPLES))||
@@ -224,8 +224,12 @@ public:
         }
         std::fprintf(journal_,"{\"event\":\"depth-resolve\",\"source_format\":%u,\"source_samples\":%u,\"sample_quality\":%lu,\"method\":\"%s\"}\n",
                      unsigned(sceneDepth.Format),unsigned(sceneDepth.MultiSampleType),(unsigned long)sceneDepth.MultiSampleQuality,
-                     resolved.Format==df24?"RESZ-DF24":"RESZ-INTZ");
+                     resolved.Format==D3DFMT_R32F?"sample-INTZ-R32F":resolved.Format==df24?"RESZ-DF24":"RESZ-INTZ");
         const bool savedColor=surface("color",color);
+        if(resolved.Format==D3DFMT_R32F){
+            Ref<IDirect3DSurface9> snapshot;
+            return call("GetSurfaceLevel-native-depth",resolvedDepth->GetSurfaceLevel(0,&snapshot.p))&&surface("depth",snapshot.p)&&savedColor;
+        }
         if(!call("BeginScene-frame-parity",device_->BeginScene()))return false;
         const bool savedDepth=depth("depth",resolvedDepth,sceneDepth);
         const bool ended=call("EndScene-frame-parity",device_->EndScene());

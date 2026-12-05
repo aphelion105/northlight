@@ -53,12 +53,12 @@ using ForwardIDirect3DVertexBuffer9=Forward<IDirect3DVertexBuffer9>;using Forwar
 struct Device:IDirect3DDevice9{unsigned refs=1;HRESULT QueryInterface(REFIID,void**)override{return E_NOINTERFACE;}ULONG AddRef()override{return ++refs;}ULONG Release()override{return --refs;}};
 template<class T>struct Raw final:T{
  using Desc=typename Forward<T>::Desc;
- std::vector<unsigned char> mem;unsigned readLocks=0,lockCalls=0,unlockCalls=0;DWORD lastFlags=0; // mem: a byte-backed buffer (replay copy tests); empty = the single int below
+ std::vector<unsigned char> mem;unsigned readLocks=0,lockCalls=0,unlockCalls=0;UINT lastReadSize=0;DWORD lastFlags=0; // mem: a byte-backed buffer (replay copy tests); empty = the single int below
  unsigned refs=1,descGets=0,privateGets=0,privateSets=0;bool failLock=false,failUnlock=false,failDesc=false,failPrivateSet=false,placement=false;int data=42;uint64_t token=0;DWORD tokenSize=8;Desc desc;
  std::mutex privateMutex;
  HRESULT QueryInterface(REFIID,void**)override{return E_NOINTERFACE;}ULONG AddRef()override{return ++refs;}ULONG Release()override{unsigned n=--refs;if(!n){if(placement)this->~Raw();else delete this;}return n;}
  HRESULT GetDevice(IDirect3DDevice9**)override{return E_NOINTERFACE;}
- HRESULT Lock(UINT off,UINT,void** out,DWORD f)override{if(failLock)return D3DERR_INVALIDCALL;++lockCalls;lastFlags=f;if(f&D3DLOCK_READONLY)++readLocks;*out=mem.empty()?static_cast<void*>(&data):static_cast<void*>(mem.data()+off);return S_OK;}
+ HRESULT Lock(UINT off,UINT bytes,void** out,DWORD f)override{if(failLock)return D3DERR_INVALIDCALL;++lockCalls;lastFlags=f;if(f&D3DLOCK_READONLY){++readLocks;lastReadSize=bytes;}*out=mem.empty()?static_cast<void*>(&data):static_cast<void*>(mem.data()+off);return S_OK;}
  HRESULT Unlock()override{++unlockCalls;return failUnlock?D3DERR_INVALIDCALL:S_OK;}
  HRESULT GetDesc(Desc* out)override{++descGets;if(failDesc)return D3DERR_INVALIDCALL;*out=desc;return S_OK;}
  static void checkToken(const GUID& k){const unsigned char tail[]={0x9a,0x55,0x0f,0x7e,0x21,0x66,0x9d,0x4b};assert(k.a==0x6f1d2a4c&&k.b==0x3b7e&&k.c==0x4c21&&!std::memcmp(k.d,tail,8));}
@@ -210,6 +210,76 @@ static void replayWrite(VB b,UINT off,UINT n,DWORD flags,unsigned seed){ // Unlo
  void* p=nullptr;assert(b.vb->Lock(off,n,&p,flags)==S_OK);for(UINT i=0;i<(n?n:b.raw->desc.Size-off);++i)static_cast<unsigned char*>(p)[i]=(unsigned char)(seed*131u+i*7u+off);assert(b.vb->Unlock()==S_OK);}
 // readSame reads through the RAW pointer, exactly what the capture gets from ext->GetStreamSource/GetIndices (the wrapper is only the stream's write path)
 static bool readSame(VB b,UINT off,UINT n){C::Reader<IDirect3DVertexBuffer9> r(b.raw);void* p=nullptr;assert(r.lock(off,n,&p)==S_OK&&p);const bool same=!std::memcmp(p,b.raw->mem.data()+off,n);assert(r.unlock()==S_OK);return same;}
+
+static void nativeUploadRanges(){
+ Device owner;
+ C::configureNativeReads(true);C::enabled.store(true);
+ VB buffer=makeVB(owner,1u<<20,0); // A fresh static grass buffer, before its first draw.
+ auto write=[&](UINT offset,UINT size,DWORD flags,unsigned char value){
+  std::vector<unsigned char> input(size,value);
+  C::UnlockSourceScope source(input.data(),offset,size,buffer.vb);
+  void* mapped=nullptr;
+  assert(buffer.vb->Lock(offset,size,&mapped,flags)==S_OK);
+  std::memcpy(mapped,input.data(),size);assert(buffer.vb->Unlock()==S_OK);
+ };
+ write(128,64,0,17);write(192,64,0,23);
+ auto calls=buffer.raw->lockCalls;
+ assert(readSame(buffer,150,90)&&buffer.raw->lockCalls==calls);
+ C::Reader<IDirect3DVertexBuffer9> held(buffer.raw);void* bytes=nullptr;
+ assert(held.lock(128,64,&bytes)==S_OK);
+ write(128,64,0,91);
+ assert(static_cast<unsigned char*>(bytes)[0]==17&&held.unlock()==S_OK);
+ assert(readSame(buffer,128,64));
+ freeVB(buffer);buffer=makeVB(owner,1u<<20);
+ write(512,32,D3DLOCK_DISCARD,5);calls=buffer.raw->lockCalls;
+ assert(readSame(buffer,128,64)&&buffer.raw->lockCalls==calls+1);
+ calls=buffer.raw->lockCalls;assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls);
+ replayWrite(buffer,512,32,0,1);calls=buffer.raw->lockCalls;
+ assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls+1);
+ write(512,32,0,7);assert(C::store().uploadBytes);
+ C::setPressure(true);assert(!C::store().uploadBytes);
+ C::setPressure(false);write(512,32,0,11);
+ NorthlightTrackedBuffers::written(buffer.raw);calls=buffer.raw->lockCalls;
+ assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls+1);
+ freeVB(buffer);assert(!C::store().uploadBytes);
+ // Reading the first slot makes the second one oldest. A new upload must
+ // evict that slot without allocating beyond the capture budget.
+ constexpr unsigned slots=sizeof(void*)==8?32:8;
+ constexpr unsigned amount=1u<<20;
+ std::vector<VB> cached;
+ std::vector<unsigned char> input(amount,37);
+ auto createUploaded=[&]{
+  cached.push_back(makeVB(owner,amount,0));const auto b=cached.back();
+  C::UnlockSourceScope source(input.data(),0,amount,b.vb);
+  void* data=nullptr;assert(b.vb->Lock(0,amount,&data,0)==S_OK);
+  std::memcpy(data,input.data(),amount);assert(b.vb->Unlock()==S_OK);
+ };
+ for(unsigned i=0;i<slots;++i)createUploaded();
+ assert(C::store().uploadBytes==size_t(slots)*amount);
+ auto& first=cached.front();calls=first.raw->lockCalls;
+ assert(readSame(first,0,64)&&first.raw->lockCalls==calls);
+ createUploaded();assert(C::store().uploadBytes==size_t(slots)*amount);
+ for(unsigned i:{0u,1u,slots}){
+  const auto b=cached[i];calls=b.raw->lockCalls;
+  assert(readSame(b,0,64)&&b.raw->lockCalls==calls+unsigned(i==1));
+ }
+ NorthlightTrackedBuffers::invalidateAll();assert(!C::store().uploadBytes);
+ for(auto b:cached)freeVB(b);
+ // Repeated cold slices of a dynamic grass ring must never promote a full
+ // driver read. A consumer explicitly requesting the whole ring still works.
+ constexpr UINT ringBytes=7667712,spanBytes=80976;
+ for(unsigned i=0;i<=C::kLargeBackoffFrames;++i)C::advanceFrame(); // Earlier pressure tests have ended.
+ auto ring=makeVB(owner,ringBytes);
+ for(unsigned i=0;i<4;++i){
+  C::advanceFrame();
+  assert(readSame(ring,i*147456,spanBytes)&&ring.raw->lastReadSize==spanBytes);
+ }
+ C::advanceFrame();assert(readSame(ring,0,ringBytes));
+ calls=ring.raw->lockCalls;assert(readSame(ring,0,64)&&ring.raw->lockCalls==calls);
+ freeVB(ring);
+ C::configureNativeReads(false);C::enabled.store(false);
+ puts("PASS native geometry upload ranges, held reads, DISCARD, unmapped writes, pressure and GPU invalidation");
+}
 
 static void readerLifetimeTests(){
  Device owner;
@@ -736,7 +806,7 @@ int main(){using namespace NorthlightTrackedBuffers;Device owner;
  raw->AddRef();vb->Release();assert(owner.refs==1&&version(raw,false)==0&&unwrap(raw)==raw);raw->Release();
  auto* ri=new Raw<IDirect3DIndexBuffer9>;IDirect3DIndexBuffer9* ib=ri;wrap<IDirect3DIndexBuffer9,ForwardIDirect3DIndexBuffer9>(&ib,&owner,true);assert(version(ri,true)&&!version(ri,false));ib->Release();assert(owner.refs==1&&records.empty());
  puts("PASS buffer COM ownership, VB/IB identity, normal/DISCARD/NOOVERWRITE writes, READONLY, nested failed lock, failed unlock, ProcessVertices invalidation and reset");
- metadataTests();mirrorExposure();discardMeterTests();copiesTests();readerLifetimeTests();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
+ metadataTests();mirrorExposure();discardMeterTests();copiesTests();readerLifetimeTests();nativeUploadRanges();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
  managedResetTests<IDirect3DVertexBuffer9>();managedResetTests<IDirect3DIndexBuffer9>();
  materialReadLeaseTests<IDirect3DVertexBuffer9>();materialReadLeaseTests<IDirect3DIndexBuffer9>();
  rangeRevisionTests<IDirect3DVertexBuffer9>();rangeRevisionTests<IDirect3DIndexBuffer9>();

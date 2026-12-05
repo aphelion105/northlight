@@ -67,7 +67,7 @@ class NativeOutputChain {
     HWND outputWindow=nullptr;
     LONG outputWidth=0,outputHeight=0;
     UINT interval=1;
-    bool sdr=false;
+    bool sdr=false,lockableOutput=false;
     bool returnedToD3d9=false;
 
     HRESULT wait(UINT64 value,bool immediate=false){
@@ -168,6 +168,10 @@ public:
     }
     bool gpuTransfer()const{return on12!=nullptr;}
     bool isSdr()const{return sdr;}
+    const char* transferName()const{
+        if(gpuTransfer())return "D3D9On12 GPU";
+        return lockableOutput?"D3D9 CPU readback (direct lock)":"D3D9 CPU readback (staging)";
+    }
 
     HRESULT create(IDirect3DDevice9* source,const D3DPRESENT_PARAMETERS& pp,IDirect3DSurface9** back,
                    NativeColorSpace color,NativeOutputQueue& shared){
@@ -195,11 +199,13 @@ public:
             // Older systems can still present classic D3D9 through system memory.
             const auto createDevice=d3d11.lookup<decltype(&D3D11CreateDevice)>(L"d3d11.dll","D3D11CreateDevice");
             if(!createDevice)return E_NOINTERFACE;
-            if(FAILED(hr=source->CreateRenderTarget(desc.Width,desc.Height,format,
-                D3DMULTISAMPLE_NONE,0,FALSE,&renderTarget,nullptr))||
-               FAILED(hr=source->CreateOffscreenPlainSurface(desc.Width,desc.Height,format,
-                D3DPOOL_SYSTEMMEM,&readback,nullptr))||
-               FAILED(hr=createDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,
+            // This surface receives the final output pass only. A lockable
+            // target can expose its pixels without a second D3D9 surface copy.
+            lockableOutput=SUCCEEDED(source->CreateRenderTarget(desc.Width,desc.Height,format,
+                D3DMULTISAMPLE_NONE,0,TRUE,&renderTarget,nullptr));
+            if(!lockableOutput&&FAILED(hr=source->CreateRenderTarget(desc.Width,desc.Height,format,
+                D3DMULTISAMPLE_NONE,0,FALSE,&renderTarget,nullptr)))return hr;
+            if(FAILED(hr=createDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,
                 nullptr,0,D3D11_SDK_VERSION,&device11,nullptr,&context)))return hr;
             swapOwner=device11.Get();
         }
@@ -237,15 +243,31 @@ public:
         return back?renderTarget.CopyTo(back):S_OK;
     }
 
-    HRESULT transferCpu(){
-        HRESULT hr=device->GetRenderTargetData(renderTarget.Get(),readback.Get());
-        if(FAILED(hr))return hr;
+    HRESULT transferCpu(bool immediate){
         Microsoft::WRL::ComPtr<ID3D11Texture2D> back;
-        if(FAILED(hr=chain->GetBuffer(0,IID_PPV_ARGS(&back))))return hr;
+        HRESULT hr=chain->GetBuffer(0,IID_PPV_ARGS(&back));
+        if(FAILED(hr))return hr;
+        auto* source=renderTarget.Get();
         D3DLOCKED_RECT pixels{};
-        if(FAILED(hr=readback->LockRect(&pixels,nullptr,D3DLOCK_READONLY)))return hr;
+        if(lockableOutput){
+            const DWORD flags=D3DLOCK_READONLY|(immediate?D3DLOCK_DONOTWAIT:0);
+            hr=source->LockRect(&pixels,nullptr,flags);
+            if(hr==D3DERR_WASSTILLDRAWING)return DXGI_ERROR_WAS_STILL_DRAWING;
+            if(FAILED(hr)&&hr!=D3DERR_INVALIDCALL&&hr!=D3DERR_NOTAVAILABLE)return hr;
+            if(FAILED(hr))lockableOutput=false;
+        }
+        if(!lockableOutput){
+            if(!readback){
+                D3DSURFACE_DESC desc{};
+                if(FAILED(hr=source->GetDesc(&desc))||FAILED(hr=device->CreateOffscreenPlainSurface(
+                    desc.Width,desc.Height,desc.Format,D3DPOOL_SYSTEMMEM,&readback,nullptr)))return hr;
+            }
+            if(FAILED(hr=device->GetRenderTargetData(source,readback.Get())))return hr;
+            source=readback.Get();
+            if(FAILED(hr=source->LockRect(&pixels,nullptr,D3DLOCK_READONLY)))return hr;
+        }
         context->UpdateSubresource(back.Get(),0,nullptr,pixels.pBits,UINT(pixels.Pitch),0);
-        return readback->UnlockRect();
+        return source->UnlockRect();
     }
 
     HRESULT present(const RECT* source,const RECT* destination,HWND overrideWindow,const RGNDATA*,DWORD flags){
@@ -257,7 +279,7 @@ public:
             if(FAILED(hr))return hr;
         }
         const bool immediate=(flags&D3DPRESENT_DONOTWAIT)!=0;
-        const HRESULT hr=on12?transferGpu(immediate):transferCpu();
+        const HRESULT hr=on12?transferGpu(immediate):transferCpu(immediate);
         if(FAILED(hr))return hr;
         RECT area{};
         if(GetClientRect(window,&area)&&area.right>0&&area.bottom>0&&
