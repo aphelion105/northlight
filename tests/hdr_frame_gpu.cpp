@@ -34,6 +34,44 @@ static IDirect3DTexture9* legacy(IDirect3DDevice9* device,bool spot){
 static IDirect3DTexture9* solid(IDirect3DDevice9* device,float r,float g,float b,float a){
     Image image{1,1,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(16)};float rgba[]={r,g,b,a};std::memcpy(image.pixels.data(),rgba,16);return texture(device,image);
 }
+static unsigned hdr10Oracle(IDirect3DDevice9* device){
+    const float input[][4]={{0,0,0,1},{1,1,1,1},{12.5f,12.5f,12.5f,1},{1,0,0,1},{0,1,0,1},{0,0,1,1},{-1,.5f,2,1}};
+    const int expected[][3]={{0,0,0},{497,497,497},{769,769,769},{451,261,168},{390,489,279},{228,148,486},{0,411,559}};
+    constexpr unsigned width=sizeof input/sizeof input[0];
+    Image image{width,1,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(sizeof input)};
+    std::memcpy(image.pixels.data(),input,sizeof input);
+    auto* linear=texture(device,image);
+    IDirect3DPixelShader9* encoder=nullptr;
+    IDirect3DSurface9 *pq=nullptr,*readback=nullptr;
+    ok(device->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdr10Output),&encoder));
+    ok(device->CreateRenderTarget(width,1,D3DFMT_A2B10G10R10,D3DMULTISAMPLE_NONE,0,FALSE,&pq,nullptr));
+    ok(device->CreateOffscreenPlainSurface(width,1,D3DFMT_A2B10G10R10,D3DPOOL_SYSTEMMEM,&readback,nullptr));
+    {
+        SavedState saved(device);
+        assert(saved.ok);
+        ok(device->BeginScene());
+        ok(NorthlightHdr::quadState(device,pq,width,1));
+        ok(device->SetTexture(0,linear));
+        ok(device->SetPixelShader(encoder));
+        ok(NorthlightHdr::drawQuad(device,width,1));
+        ok(device->EndScene());
+    }
+    ok(device->GetRenderTargetData(pq,readback));
+    D3DLOCKED_RECT pixels{};
+    ok(readback->LockRect(&pixels,nullptr,D3DLOCK_READONLY));
+    for(unsigned i=0;i<width;++i){
+        const auto pixel=static_cast<const DWORD*>(pixels.pBits)[i];
+        for(unsigned c=0;c<3;++c)assert(std::abs(int((pixel>>(10*c))&1023)-expected[i][c])<=1);
+        assert(pixel>>30==3);
+    }
+    ok(readback->UnlockRect());
+    readback->Release();
+    pq->Release();
+    encoder->Release();
+    linear->Release();
+    std::printf("HDR10_OUTPUT_ORACLE cases=%u format=A2B10G10R10 encoding=Rec.2020-PQ\n",width);
+    return width;
+}
 static unsigned decodeOracle(IDirect3DDevice9* d){
     constexpr unsigned w=256,h=4;
     float maximumError=0,transferError=0,alphaError=0;unsigned cases=0;
@@ -381,7 +419,7 @@ int main(int argc,char** argv){
     auto prepare=[&](IDirect3DTexture9* input){ok(device->BeginScene());ok(frame.prepareLegacy(device,input,nullptr,nullptr,W,H,0,1,settings));ok(device->EndScene());};
     auto finish=[&](float dt=1.f/60,bool cut=false,bool validWorld=true){ok(device->BeginScene());ok(frame.finish(device,source,destination,settings,dt,validWorld,cut));ok(device->EndScene());};
     auto exposure=[&]{float value[4];sample(device,frame.exposureSurface(),scalar,value);return value[0];};
-    prepare(white);unsigned cases=decodeOracle(device)+batchStateOracle(device,source,destination,white)+profileOracle(device,source,destination,white)+filterOracle(device)+uiStateOracle(device,destination,constant)+gradeOracle(device,source,destination,readback,constant,white);
+    prepare(white);unsigned cases=hdr10Oracle(device)+decodeOracle(device)+batchStateOracle(device,source,destination,white)+profileOracle(device,source,destination,white)+filterOracle(device)+uiStateOracle(device,destination,constant)+gradeOracle(device,source,destination,readback,constant,white);
     float actual[4],reference[4];
     const float ordinary[]={1,1,1,1};fill(device,source,constant,ordinary);finish();sample(device,destination,readback,actual,W/2,H/2);
     assert(std::fabs(actual[0]*80-203)<.406);++cases;

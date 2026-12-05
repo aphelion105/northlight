@@ -1,5 +1,5 @@
 {
-  "source_sha256": "b73cd8e6dc0fc2a44ca41272f01b36a1cc38bbd4b2b821cb7f61ea602f72c2b4",
+  "source_sha256": "36bb1ffbd015d5d768d383273f7836130ebc8af8032a9a0662a6f93c29b5e481",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -706,6 +706,26 @@
       "target": "ps_3_0",
       "sha256": "acad5be94ddd4be9632e94a96eea806309d68d8b4be33f5045e979aa9e106fa3",
       "bytes": 152
+    },
+    "Hdr10Output": {
+      "static_instruction_slots": 28,
+      "temporary_registers": 3,
+      "samplers": [
+        0
+      ],
+      "instructions": {
+        "texld": 1,
+        "dp3": 3,
+        "mul": 6,
+        "log": 6,
+        "exp": 6,
+        "add": 2,
+        "rcp": 3,
+        "mov": 1
+      },
+      "target": "ps_3_0",
+      "sha256": "c6806c1103a660943e8bb91e09fabe7227859fe4225d4c6cbb5b77007a8d1ab3",
+      "bytes": 644
     },
     "HdrLayer": {
       "static_instruction_slots": 42,

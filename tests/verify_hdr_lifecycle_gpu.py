@@ -14,12 +14,31 @@ import northlight_paths as fp
 from windows_gpu_guard import processes
 
 
+def native_switches(output):
+    host = fp.TESTS / 'hdr_native_switch_gpu.cpp'
+    implementation = fp.src('hdr_output_native.h')
+    binary = output / 'hdr_native_switch_gpu.exe'
+    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++23', '-O2', '-UNDEBUG',
+                    '-I', str(implementation.parent), str(host), '-luser32', '-ld3d11', '-ldxgi', '-luuid',
+                    '-o', str(binary)], check=True, env=fp.zig_env())
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+    report = dict(exit_code=run.returncode, stdout=run.stdout, stderr=run.stderr,
+                  source_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                                 for p in (host, implementation)})
+    (output / 'native-switches.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(run.stdout, end='', flush=True)
+    if run.returncode:
+        raise SystemExit(run.stderr or f'Native HDR switch test exited with {run.returncode}.')
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--dxvk2', type=Path)
     parser.add_argument('--dxvk3', type=Path)
     parser.add_argument('--inventory', action='store_true')
+    parser.add_argument('--native-switches', action='store_true',
+                        help='Stress native D3D9On12 output on the current primary Windows HDR display.')
     parser.add_argument('--cycle-hdr', action='store_true', help='Temporarily cycle Windows HDR on display 0; restore its original state in finally.')
     parser.add_argument('--proxy', type=Path, help='Use this Northlight DLL for the Windows HDR cycle, with an isolated config.')
     args = parser.parse_args()
@@ -28,6 +47,9 @@ def main():
         raise SystemExit('Use an isolated output directory.')
     processes()
     output.mkdir(parents=True, exist_ok=True)
+    if args.native_switches:
+        native_switches(output)
+        return
     binary = output / 'hdr_lifecycle_gpu.exe'
     command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-rtti',
                *fp.include_flags(), str(fp.TESTS / 'hdr_lifecycle_gpu.cpp'), '-luser32', '-ldxgi', '-luuid', '-o', str(binary)]

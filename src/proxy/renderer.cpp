@@ -346,13 +346,14 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     IDirect3DTexture9* nativeSceneDepth=nullptr;
     IDirect3DPixelShader9* nativeDepthCopy=nullptr;
     bool nativeHdrPresented=false,nativeHdrOccluded=false;
+    bool nativeHdrWasActive=false;
     NorthlightHdr::Frame hdrFrame;NorthlightHdr::Settings hdrFrameSettings;
     IDirect3DPixelShader9* hdrNameContrastPS=nullptr;
     bool hdrAtUiBoundary=false,hdrLegacyPrepared=false,hdrSceneReady=false,hdrWorldSeen=false,hdrPresentFallback=false,hdrLegacySynced=false;
     bool hdrSkyValid=false,hdrSkyReplaying=false,hdrSkyRejected=false,hdrSkyEmission=false;
     unsigned hdrSkyZeroSkips=0;
     LONGLONG hdrTick=0;std::string hdrMap;float hdrCamera[3]{};bool hdrCameraValid=false;
-    bool hdrRequestChanged=false;
+    bool hdrRequestChanged=false,hdrFormatChanged=false;
     IDirect3DSurface9* hdrLegacyBack=nullptr;IDirect3DSurface9* hdrPresentBack=nullptr;
     std::vector<IDirect3DSurface9*> hdrLegacyExtra;
     bool hdrUiPhase=false;unsigned hdrFailuresLogged=0,hdrLogicalCopies=0;
@@ -4044,6 +4045,7 @@ public:
         surface.reset();autoBump.reset();modelNormals.reset();gameIndexedPair.reset();gameParticlePair.reset();
         dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
         skyLayers.reset();skyFlash.reset();hdrFrame.reset();hdrColor.reset();hdrSkyForeground.reset();releaseHdrTargets();releaseNativeDepth();stateBlocks.clear();nativeMoreLights.reset();drop(ownedExtension.p);ext=nullptr;
+        hdrOutput.shutdown();
         const ULONG backendReferences=real->Release();parent->Release();
         logf("DEVICE lifetime event=destroy-end id=%ld live=%ld backendReleaseCount=%lu tick=%lu",diagnosticId,InterlockedDecrement(&liveDevices),(unsigned long)backendReferences,(unsigned long)GetTickCount());
         memmap("destroy-end");
@@ -4054,13 +4056,14 @@ public:
         if(settingsService){const auto effective=effectiveHdrSettings();const auto& display=hdrMonitor.info;
             settingsService->selectHdrProfile(display.profile);
             NorthlightSettings::HdrStatus status;status.active=hdr.active;status.code=unsigned(hdr.lastStatus);status.reason=hdr.reason?hdr.reason:"";
+            status.colorSpace=!hdr.active?"SDR (sRGB / Rec.709)":hdrOutput.hdr10()?"HDR10 (Rec.2020 / PQ)":"scRGB (linear Rec.709)";
             status.display=display.name;status.profile=display.profile;status.detectedPeak=display.maximum;status.effectivePeak=effective.maxNits;status.paperWhite=effective.paperWhite;status.uiWhite=effective.uiWhite;
             status.payloadBytes=hdrFrame.payloadBytes()+hdrColor.payloadBytes();
             D3DSURFACE_DESC desc{};if(hdrPresentBack&&SUCCEEDED(hdrPresentBack->GetDesc(&desc)))status.payloadBytes+=std::uint64_t(desc.Width)*desc.Height*8*std::max(1u,unsigned(desc.MultiSampleType))*std::max(1u,hdr.logical.BackBufferCount);
             status.peakSource=!hdr.settings.autoPeak?"Manual":NorthlightHdrSettingsContract::validDisplayPeak(display.maximum)?"Windows calibration / display metadata":"Fallback";
             settingsService->setHdrStatus(std::move(status));}
         if(!writeLog)return;
-        logf("HDR experimental requested=%u active=%u stream=%u windowed=%u status=0x%08lx reason=%s mode=scRGB source=linear-northlight+legacy lifecycle=%s",unsigned(hdr.settings.requested),unsigned(hdr.active),unsigned(hdr.stream),unsigned(hdr.logical.Windowed),(unsigned long)hdr.lastStatus,hdr.reason,hdr.nativeOutput?"native-dxgi":"additional");
+        logf("HDR experimental requested=%u active=%u stream=%u windowed=%u status=0x%08lx reason=%s mode=%s source=linear-northlight+legacy lifecycle=%s",unsigned(hdr.settings.requested),unsigned(hdr.active),unsigned(hdr.stream),unsigned(hdr.logical.Windowed),(unsigned long)hdr.lastStatus,hdr.reason,hdrOutput.hdr10()?"HDR10":"scRGB",hdr.nativeOutput?"native-dxgi":"additional");
         if(!hdr.active){
             IDirect3DSurface9* back=nullptr;
             D3DSURFACE_DESC desc{};
@@ -4086,12 +4089,21 @@ public:
         drop(nativeSceneDepth);drop(nativeDepthCopy);
     }
     HRESULT initHdrTargets(){
-        hdr.active=false;hdrRequestChanged=false;
+        hdr.active=false;hdrRequestChanged=hdrFormatChanged=false;
         hdr.reason=hdr.ineligible();hdr.lastStatus=S_FALSE;
         if(!hdr.reason)hdrMonitor.sample(hdr.logical.hDeviceWindow,true);
         if(!hdr.reason&&!hdrMonitor.info.available)hdr.reason="display-state-unavailable";
         if(!hdr.reason&&!hdrMonitor.info.hdr)hdr.reason="display-sdr";
-        if(hdr.reason){reportHdrStatus();return S_OK;}
+        if(hdr.reason){
+            // The game can keep submitting valid SDR frames to D3D9 while its
+            // original window surface stays blank after a DXGI HDR session.
+            if(nativeHdrWasActive&&hdr.logical.Windowed&&hdr.logical.hDeviceWindow&&
+               hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE){
+                const HRESULT hr=hdrOutput.createNativeSdr(real,hdr.logical);
+                if(FAILED(hr))logf("SDR native DXGI create failed status=0x%08lx",(unsigned long)hr);
+            }
+            reportHdrStatus();return S_OK;
+        }
         HRESULT hr=hdrOutput.create(ext,hdr,&hdrPresentBack,real);D3DSURFACE_DESC desc{};
         if(hr==S_FALSE){reportHdrStatus();return S_OK;}
         if(SUCCEEDED(hr)&&hdrPresentBack)hr=hdrPresentBack->GetDesc(&desc);else if(SUCCEEDED(hr))hr=E_FAIL;
@@ -4100,13 +4112,14 @@ public:
         for(unsigned i=1;SUCCEEDED(hr)&&i<hdr.logical.BackBufferCount;++i){IDirect3DSurface9* target=nullptr;hr=ext->GetBackBuffer(0,i,D3DBACKBUFFER_TYPE_MONO,&target);if(SUCCEEDED(hr))hdrLegacyExtra.push_back(target);}
         if(SUCCEEDED(hr))hr=ext->SetRenderTarget(0,hdrLegacyBack);
         if(FAILED(hr)){releaseHdrTargets();hdr.active=false;hdr.reason="hdr-backbuffer-failed";hdr.lastStatus=hr;}
+        if(hdr.active&&hdr.nativeOutput)nativeHdrWasActive=true;
         reportHdrStatus();
         logf("HDR additional target %ux%u format=%u msaa=%u quality=%lu status=0x%08lx active=%u reason=%s",desc.Width,desc.Height,unsigned(hdr.logical.BackBufferFormat),unsigned(hdr.logical.MultiSampleType),(unsigned long)hdr.logical.MultiSampleQuality,(unsigned long)hr,unsigned(hdr.active),hdr.reason);return S_OK;
     }
     void refreshHdrOutput(){
         const bool changed=hdrMonitor.sample(hdr.logical.hDeviceWindow);
         const bool wanted=hdr.eligible()&&hdrMonitor.info.available&&hdrMonitor.info.hdr;
-        if(hdr.active&&wanted){if(changed||hdrRequestChanged)reportHdrStatus();hdrRequestChanged=false;return;}
+        if(hdr.active&&wanted&&!hdrFormatChanged){if(changed||hdrRequestChanged)reportHdrStatus();hdrRequestChanged=false;return;}
         if(!changed&&!hdrRequestChanged&&wanted==hdr.active)return;
         // A failed allocation is retried on a display/request change, not every frame.
         if(!changed&&!hdrRequestChanged&&wanted&&!hdr.active&&hdr.lastStatus!=S_FALSE)return;
@@ -4114,21 +4127,35 @@ public:
         initHdrTargets();
     }
     bool presentHdr(const RECT* src,const RECT* dst,HWND window,const RGNDATA* dirty,DWORD flags,HRESULT* result){
+        if(!hdr.active&&hdrOutput.nativeSdr()){
+            *result=hdrOutput.present(src,dst,window,dirty,flags);
+            if(*result==DXGI_ERROR_WAS_STILL_DRAWING){*result=D3DERR_WASSTILLDRAWING;return true;}
+            if(FAILED(*result)){
+                logf("SDR native DXGI Present failed status=0x%08lx",(unsigned long)*result);
+                hdrOutput.reset();return false;
+            }
+            if(*result==S_OK&&!nativeHdrPresented){
+                nativeHdrPresented=true;
+                logf("SDR native DXGI Present frame=%u format=B8G8R8A8_UNORM transfer=%s",frame,hdrOutput.nativeTransfer());
+            }
+            return true;
+        }
         if(!hdr.active||!hdrOutput.exists())return false;
-        *result=hdrOutput.present(src,dst,window,dirty,flags);
-        if(hdr.nativeOutput&&FAILED(*result)){
+        const bool hdr10=hdrOutput.hdr10();
+        *result=hdrOutput.present(src,dst,window,dirty,flags,&stateBlocks);
+        if((hdr.nativeOutput||hdr10)&&FAILED(*result)){
             if(*result==DXGI_ERROR_WAS_STILL_DRAWING){*result=D3DERR_WASSTILLDRAWING;return true;}
             stateBlocks.clear();releaseHdrTargets();hdr.active=false;
-            hdr.reason="native-scRGB-present-failed";hdr.lastStatus=*result;reportHdrStatus();
+            hdr.reason=hdr10?"HDR10 Present failed. Using SDR.":"native-scRGB-present-failed";hdr.lastStatus=*result;reportHdrStatus();
             return false;
         }
         if(hdr.nativeOutput&&*result==S_OK&&!nativeHdrPresented){
             nativeHdrPresented=true;
-            logf("HDR native DXGI Present frame=%u format=R16G16B16A16_FLOAT color=scRGB transfer=%s",frame,hdrOutput.nativeTransfer());
+            logf("HDR native DXGI Present frame=%u format=%s color=%s transfer=%s",frame,hdr10?"R10G10B10A2_UNORM":"R16G16B16A16_FLOAT",hdr10?"HDR10":"scRGB",hdrOutput.nativeTransfer());
         }
         if(hdr.nativeOutput&&*result==DXGI_STATUS_OCCLUDED&&!nativeHdrOccluded){
             nativeHdrOccluded=true;
-            logf("HDR native DXGI Occluded frame=%u format=R16G16B16A16_FLOAT color=scRGB transfer=%s",frame,hdrOutput.nativeTransfer());
+            logf("HDR native DXGI Occluded frame=%u format=%s color=%s transfer=%s",frame,hdr10?"R10G10B10A2_UNORM":"R16G16B16A16_FLOAT",hdr10?"HDR10":"scRGB",hdrOutput.nativeTransfer());
         }
         return true;
     }
@@ -4657,6 +4684,8 @@ public:
             if(spellTraceSetting!=world->spellTraceSetting()){spellTraceSetting=world->spellTraceSetting();spellTraceLeft=spellTraceSetting;}
             particleOn=world->equipmentLightsOn();NorthlightParticleUploads::enabled.store(particleOn,std::memory_order_relaxed);NorthlightParticleTextures::enabled.store(true,std::memory_order_relaxed); // Aurora also needs the bounded CPU mip cache.
             if(hdr.settings.requested!=(update->runtime->hdr[0]!=0)){hdr.settings.requested=update->runtime->hdr[0]!=0;hdrRequestChanged=true;}
+            if(hdr.settings.hdr10!=(update->runtime->hdr[NorthlightHdrSettingsContract::ColorSpace]>.5f))
+                hdrRequestChanged=hdrFormatChanged=true;
             hdr.settings.apply(update->runtime->hdr);
             if(nativeMoreLights)nativeMoreLights->limits(update->runtime->nativeLightLimits[0],update->runtime->nativeLightLimits[1]);
             NorthlightNativeViewDistance::request(update->runtime->drawDistanceYards);
@@ -5306,9 +5335,8 @@ static const char* tclCallerModule(void* address){
 }
 class Factory final : public ForwardIDirect3D9 {
     LONG refs=1;
-    const bool embedded;
 public:
-    explicit Factory(IDirect3D9* p,bool sourceLinked=false):ForwardIDirect3D9(p),embedded(sourceLinked){}
+    explicit Factory(IDirect3D9* p):ForwardIDirect3D9(p){}
     ~Factory(){real->Release();}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
         if(!out)return E_POINTER;
@@ -5405,20 +5433,20 @@ public:
 #endif
         NorthlightHdr::Presentation presentation;presentation.settings=NorthlightHdr::Settings::load(rootPath);
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
-        presentation.nativeOutput=presentation.settings.requested&&selectedBackend==NorthlightBackend::Kind::Native&&
+        presentation.nativeOutput=(sizeof(void*)==8||presentation.settings.requested)&&selectedBackend==NorthlightBackend::Kind::Native&&
             pp&&pp->Windowed&&pp->MultiSampleType==D3DMULTISAMPLE_NONE;
 #endif
-        bool directDepth=presentation.nativeOutput;
+        bool directDepth=presentation.nativeOutput&&presentation.settings.requested;
         if(selectedBackend!=NorthlightBackend::Kind::Legacy){
             D3DADAPTER_IDENTIFIER9 id={};
             real->GetAdapterIdentifier(adapter,0,&id);
             const auto caps=NorthlightBackend::queryNativeDeviceCaps(real,adapter,type);
             logf("Backend capabilities: adapter=%u GPU=%s vendor=%04lx device=%04lx INTZ=%d RESZ=%d floatRT=%d SM3=%d MSAA=%u",adapter,id.Description,id.VendorId,id.DeviceId,caps.intz,caps.resz,caps.floatRT,caps.sm3,pp?unsigned(pp->MultiSampleType):0);
-            // The embedded client can sample its single-sample INTZ depth in SDR too.
-            const bool embeddedIntz=embedded&&selectedBackend==NorthlightBackend::Kind::Native&&
+            // Single-sample native D3D9 can bind INTZ directly in SDR.
+            const bool nativeIntz=selectedBackend==NorthlightBackend::Kind::Native&&
                 sizeof(void*)==8&&caps.intz&&!caps.resz&&pp&&pp->EnableAutoDepthStencil&&
                 pp->MultiSampleType==D3DMULTISAMPLE_NONE;
-            directDepth=directDepth||embeddedIntz;
+            directDepth=directDepth||nativeIntz;
             if(!caps.supported()&&!(directDepth&&caps.floatRT&&caps.sm3)){
 #ifdef _WIN64
                 const HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out);
@@ -5439,7 +5467,7 @@ public:
         presentation.dxvk=NorthlightBackend::isPackagedDxvk(selectedBackend);
 #ifdef _WIN64
         const bool stream=streamRequested&&presentation.dxvk;
-        if(streamRequested&&!stream)logf("CSTREAM disabled reason=%s",presentation.nativeOutput?"native-hdr":"x64-backend");
+        if(streamRequested&&!stream)logf("CSTREAM disabled reason=%s",presentation.nativeOutput&&presentation.settings.requested?"native-hdr":"x64-backend");
 #else
         const bool stream=streamRequested&&!presentation.nativeOutput;
         if(streamRequested&&!stream)logf("CSTREAM disabled reason=native-hdr");
@@ -5740,7 +5768,7 @@ IDirect3D9* attachD3D9(IDirect3D9* raw, unsigned sdk, void* d3d9){
             }
         }
     }
-    auto* factory=new(std::nothrow) Factory(raw,true);
+    auto* factory=new(std::nothrow) Factory(raw);
     if(factory)logf("NORTHLIGHT native client: D3D9 factory attached");
     return factory?factory:raw;
 }

@@ -229,6 +229,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         f.saved=number(NorthlightHdrSettingsContract::read(key,explicitValue(savedValues[1],f.section,f.key)));
         f.active=number(active.hdr[hdrIndex]);
         if(NorthlightHdrSettingsContract::mode(key)){f.kind="enum";f.options="Manual,Auto";f.saved=NorthlightHdrSettingsContract::modeName(saved.hdr[hdrIndex]);f.active=NorthlightHdrSettingsContract::modeName(active.hdr[hdrIndex]);f.factory=f.inherited=NorthlightHdrSettingsContract::modeName(key.value);}
+        if(hdrIndex==NorthlightHdrSettingsContract::ColorSpace){f.kind="enum";f.options="0,1";}
         ++hdrIndex;add(f);}
     {
         Field f;f.file=2;f.section="Appearance";f.key="Palette";f.kind="enum";f.apply=ApplyMode::FrameBoundary;

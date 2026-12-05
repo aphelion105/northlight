@@ -36,7 +36,7 @@ inline const std::set<std::string>& hidden() {
         "NativeMoreLights", "NativeModelLightLimit", "NativeTerrainLightLimit", "NativeLightStay", "NativeFarClipOverride",
         "Backend", "CommandStream", "StreamFramesAhead", "StreamFrameSkip", "ReplayJobs", "FrameDrawGates",
         "DepthFuncAware", "StreamOcclusionLocal", "CaptureBudgetMiB", "MemMap", "DiagReplayProbe",
-        "ShadowFateDiagnostics", "NativeGraphicsApi"};
+        "ShadowFateDiagnostics", "NativeGraphicsApi", "HDRColorSpace"};
     return keys;
 }
 } // namespace layer_fields

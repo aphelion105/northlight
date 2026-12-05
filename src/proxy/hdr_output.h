@@ -7,7 +7,11 @@
 #include <vector>
 #include <cstdint>
 #include <sstream>
+#include <wrl/client.h>
 #include "hdr_presentation.h"
+#include "hdr_compiled_shaders.h"
+#include "hdr_quad.h"
+#include "saved_state.h"
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
 #include <optional>
 #include "hdr_output_native.h"
@@ -95,13 +99,71 @@ public:
 class OutputChain {
     IDirect3DSwapChain9* chain=nullptr;
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
+    NativeOutputQueue nativeQueue;
     std::optional<NativeOutputChain> native;
 #endif
+    Microsoft::WRL::ComPtr<IDirect3DTexture9> linearOutput;
+    Microsoft::WRL::ComPtr<IDirect3DSurface9> pqTarget;
+    Microsoft::WRL::ComPtr<IDirect3DPixelShader9> pqShader;
+    D3DSURFACE_DESC pqDesc{};
+    IDirect3DDevice9* pqDevice=nullptr;
+
+    HRESULT createTarget(IDirect3DDevice9* calls,const Presentation& state,IDirect3DSurface9** back,
+                         IDirect3DDevice9* backend,bool hdr10){
+#if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
+        if(state.nativeOutput)
+            return native.emplace().create(backend?backend:calls,state.logical,back,
+                hdr10?NativeColorSpace::Hdr10:NativeColorSpace::ScRgb,nativeQueue);
+#endif
+        auto physical=state.logical;
+        physical.BackBufferFormat=hdr10?D3DFMT_A2B10G10R10:D3DFMT_A16B16G16R16F;
+        physical.EnableAutoDepthStencil=FALSE;
+        HRESULT hr=calls->CreateAdditionalSwapChain(&physical,&chain);
+        Microsoft::WRL::ComPtr<SwapExtension> ext;
+        if(SUCCEEDED(hr))hr=chain->QueryInterface(SwapIid,reinterpret_cast<void**>(ext.GetAddressOf()));
+        if(FAILED(hr))return hr;
+        if(!state.formatsPrepared)ext->UnlockAdditionalFormats();
+        const unsigned encoding=hdr10?Hdr10Pq:ScRgb;
+        if(!ext->CheckColorSpaceSupport(encoding))return D3DERR_NOTAVAILABLE;
+        hr=ext->SetColorSpace(encoding);
+        return FAILED(hr)?hr:chain->GetBackBuffer(0,D3DBACKBUFFER_TYPE_MONO,back);
+    }
+
+    HRESULT createHdr10(IDirect3DDevice9* calls,const Presentation& state,IDirect3DSurface9** back,
+                        IDirect3DDevice9* backend){
+        HRESULT hr=createTarget(calls,state,pqTarget.GetAddressOf(),backend,true);
+        if(SUCCEEDED(hr))hr=pqTarget->GetDesc(&pqDesc);
+        if(SUCCEEDED(hr))hr=calls->CreateTexture(pqDesc.Width,pqDesc.Height,1,D3DUSAGE_RENDERTARGET,
+                                                D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,&linearOutput,nullptr);
+        if(SUCCEEDED(hr))hr=calls->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdr10Output),&pqShader);
+        if(SUCCEEDED(hr))pqDevice=calls;
+        return FAILED(hr)?hr:linearOutput->GetSurfaceLevel(0,back);
+    }
+
+    HRESULT encodeHdr10(NorthlightStateBlockPool* pool){
+        auto* calls=pqDevice;
+        SavedState saved(calls,pool);
+        if(!saved.ok)return E_FAIL;
+        HRESULT hr=calls->BeginScene();
+        if(FAILED(hr))return hr;
+        hr=quadState(calls,pqTarget.Get(),pqDesc.Width,pqDesc.Height);
+        if(SUCCEEDED(hr))hr=calls->SetPixelShader(pqShader.Get());
+        if(SUCCEEDED(hr))hr=calls->SetTexture(0,linearOutput.Get());
+        if(SUCCEEDED(hr))hr=drawQuad(calls,pqDesc.Width,pqDesc.Height);
+        const HRESULT end=calls->EndScene();
+        return FAILED(hr)?hr:end;
+    }
 public:
     OutputChain()=default;OutputChain(const OutputChain&)=delete;
     OutputChain& operator=(const OutputChain&)=delete;
-    ~OutputChain(){reset();}
-    void reset(){if(chain){chain->Release();chain=nullptr;}
+    ~OutputChain(){shutdown();}
+    void shutdown(){
+        reset();
+#if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
+        nativeQueue={};
+#endif
+    }
+    void reset(){linearOutput.Reset();pqTarget.Reset();pqShader.Reset();pqDevice=nullptr;if(chain){chain->Release();chain=nullptr;}
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
         native.reset();
 #endif
@@ -113,6 +175,23 @@ public:
         return chain!=nullptr;
     }
     IDirect3DSwapChain9* get()const{return chain;}
+    bool hdr10()const{return pqShader!=nullptr;}
+    HRESULT createNativeSdr(IDirect3DDevice9* backend,const D3DPRESENT_PARAMETERS& logical){
+#if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
+        const HRESULT hr=native.emplace().create(backend,logical,nullptr,NativeColorSpace::Sdr,nativeQueue);
+        if(FAILED(hr))native.reset();
+        return hr;
+#else
+        return D3DERR_NOTAVAILABLE;
+#endif
+    }
+    bool nativeSdr()const{
+#if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
+        return native&&native->isSdr();
+#else
+        return false;
+#endif
+    }
     const char* nativeTransfer()const{
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
         if(native)return native->gpuTransfer()?"D3D9On12 GPU":"D3D9 CPU readback";
@@ -122,28 +201,25 @@ public:
     HRESULT create(IDirect3DDevice9* calls,Presentation& state,IDirect3DSurface9** back,IDirect3DDevice9* backend=nullptr){
         *back=nullptr;reset();state.active=false;
         state.reason=state.ineligible();if(state.reason)return state.lastStatus=S_FALSE;
-#if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
-        if(state.nativeOutput){
-            const HRESULT hr=native.emplace().create(backend?backend:calls,state.logical,back);
-            state.lastStatus=hr;
-            if(FAILED(hr)){reset();state.reason="native-scRGB-create-failed";return S_FALSE;}
-            state.active=true;state.reason="active";return S_OK;
+        if(state.settings.hdr10){
+            const HRESULT status=createHdr10(calls,state,back,backend);
+            if(SUCCEEDED(status)){state.active=true;state.reason="active";return state.lastStatus=S_OK;}
+            reset();
         }
-#endif
-        auto physical=state.logical;physical.BackBufferFormat=D3DFMT_A16B16G16R16F;physical.EnableAutoDepthStencil=FALSE;
-        HRESULT hr=calls->CreateAdditionalSwapChain(&physical,&chain);
-        SwapExtension* ext=nullptr;
-        if(SUCCEEDED(hr))hr=chain->QueryInterface(SwapIid,reinterpret_cast<void**>(&ext));
-        if(SUCCEEDED(hr)&&ext){
-            if(!state.formatsPrepared)ext->UnlockAdditionalFormats();
-            hr=ext->CheckColorSpaceSupport(ScRgb)?ext->SetColorSpace(ScRgb):D3DERR_NOTAVAILABLE;
-            ext->Release();
-        }else if(SUCCEEDED(hr))hr=E_NOINTERFACE;
-        if(SUCCEEDED(hr))hr=chain->GetBackBuffer(0,D3DBACKBUFFER_TYPE_MONO,back);
-        if(FAILED(hr)){reset();state.reason="hdr-additional-swapchain-failed";state.lastStatus=hr;return S_FALSE;}
-        state.active=true;state.reason="active";state.lastStatus=S_OK;return S_OK;
+        const HRESULT hr=createTarget(calls,state,back,backend,false);
+        if(FAILED(hr)){
+            reset();state.reason=state.nativeOutput?"native-scRGB-create-failed":"hdr-additional-swapchain-failed";
+            state.lastStatus=hr;return S_FALSE;
+        }
+        state.active=true;state.reason=state.settings.hdr10?"HDR10 unavailable. Using scRGB.":"active";
+        return state.lastStatus=S_OK;
     }
-    HRESULT present(const RECT* source,const RECT* destination,HWND window,const RGNDATA* dirty,DWORD flags=0){
+    HRESULT present(const RECT* source,const RECT* destination,HWND window,const RGNDATA* dirty,
+                    DWORD flags=0,NorthlightStateBlockPool* pool=nullptr){
+        if(hdr10()){
+            const HRESULT hr=encodeHdr10(pool);
+            if(FAILED(hr))return hr;
+        }
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
         if(native)return native->present(source,destination,window,dirty,flags);
 #endif

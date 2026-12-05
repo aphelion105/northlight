@@ -87,7 +87,7 @@ const std::map<std::string,const char*> Labels={
     {"Weather","Enhanced weather"},{"WeatherMemory","Read native weather state"},{"RainFog","Weather fog strength"},{"RainLens","Rain on camera"},{"RainLensStrength","Rain on camera strength (%)"},{"SnowLens","Snow on camera"},{"SnowLensStrength","Snow on camera strength (%)"},{"FogClouds","Drifting fog banks"},{"FogCloudDensity","Fog density (%)"},
     {"HorizonHaze","Horizon haze (%)"},{"HorizonHazeStart","Haze start (%)"},{"HorizonHazeBand","Haze height (degrees)"},{"HorizonHazeTerrain","Haze over terrain"},
     {"Backend","Graphics backend"},{"NativeGraphicsApi","Startup graphics backend"},{"ExperimentalHDR","Enable HDR"},{"HDRPaperWhite","White point (nits)"},{"HDRUIWhite","UI brightness (nits)"},{"HDRMaxNits","Manual peak (nits)"},{"HDRContrast","Contrast"},{"HDRExposure","Exposure / compensation (EV)"},
-    {"HDRExposureMode","Exposure mode"},{"HDRPeakMode","Peak mode"},{"HDRWideBloom","Wide soft bloom"},{"HDRBloomStrength","Bloom strength"},{"HDRLegacyExpansion","Legacy highlight expansion (EV)"},
+    {"HDRColorSpace","HDR color space"},{"HDRExposureMode","Exposure mode"},{"HDRPeakMode","Peak mode"},{"HDRWideBloom","Wide soft bloom"},{"HDRBloomStrength","Bloom strength"},{"HDRLegacyExpansion","Legacy highlight expansion (EV)"},
     {"HDRAutoMinEV","Auto exposure minimum (EV)"},{"HDRAutoMaxEV","Auto exposure maximum (EV)"},{"HDRLightAdaptation","Bright adaptation T90 (s)"},{"HDRDarkAdaptation","Dark adaptation T90 (s)"},
     {"NightBrightness","Night brightness (%)"},{"EquipmentLights","Equipment and effect lights"},
     {"GIPreserveRigidRoomLight","Preserve baked room light on static props"},
@@ -162,7 +162,8 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"HDRContrast",{"1.00 is neutral. Adjusts world contrast around middle grey; UI brightness is unchanged."}},
     {"HDRExposure",{"0 EV is neutral. +1 EV doubles world light; -1 EV halves it. UI brightness is unchanged."}},
     {"HDRMaxNits",{"Limits world HDR output. UI brightness remains independent; this does not raise SDR highlights to the chosen peak."}},
-    {"ExperimentalHDR",{"Requires DXVK 2 or 3, the separate render thread, windowed mode and HDR enabled for the current Windows display. MSAA is supported."}},
+    {"ExperimentalHDR",{"HDR requires a windowed game and Windows HDR on this display. Turning it off uses the game's SDR sRGB / Rec.709 output."}},
+    {"HDRColorSpace",{"scRGB uses linear Rec.709 primaries in a floating-point swapchain. HDR10 converts the final frame to Rec.2020 primaries with PQ in a 10-bit swapchain. The renderer uses scRGB when HDR10 presentation is unavailable."}},
     {"HDRLegacyExpansion",{"Up to +2 EV lifts legacy highlights and native aurora emission. At 0, auroras keep their base HDR emission and other legacy details stay unexpanded. UI and Northlight's added twilight emission are excluded. Clipped SDR detail cannot be restored."}},
     {"HDRExposureMode",{"Auto meters the world before bloom and UI. Exposure becomes compensation. Manual uses only the selected EV."}},
     {"HDRPeakMode",{"Auto follows Windows calibration / display metadata, with a 1000 nit fallback. Manual uses your saved per-display peak."}},
@@ -339,7 +340,7 @@ const std::vector<Section> QualitySections={
         {"debug","Additional diagnostics",nullptr,"SpellTrace NameMaskDebug MemMap",""}},false},
 };
 const std::vector<Group> HdrGroups={
-    {"hdr","HDR output","ExperimentalHDR","HDRPaperWhite HDRUIWhite HDRPeakMode HDRMaxNits",""},
+    {"hdr","Output color",nullptr,"ExperimentalHDR HDRColorSpace HDRPaperWhite HDRUIWhite HDRPeakMode HDRMaxNits",""},
     {"hdr-look","World appearance","","HDRExposureMode HDRExposure HDRContrast HDRBloomStrength HDRWideBloom HDRLegacyExpansion","HDRAutoMinEV HDRAutoMaxEV HDRLightAdaptation HDRDarkAdaptation"}};
 const std::vector<Group> CelestialGroups={
     {"sun","Sun",nullptr,"sun_disc sun_disc_size sun_disc_gain sun_light sun_light_strength","sun_light_mix sun_fog_gain sun_fog_height_scale sun_fog_density sun_horizon_haze sun_glow_strength sun_glow sun_glow_mix"},
@@ -611,6 +612,7 @@ std::string optionLabel(const Field& f,const std::string& value){
     if(f.file==D::Quality&&f.key=="AOMethod"&&value=="HBAOPlus")return "HBAO+";
     if(f.file==D::Quality&&f.key=="ShadowProvider")return value=="0"?"Game":"Northlight";
     if(f.file==D::Quality&&f.key=="AutoNormalFilter")return value=="0"?"Legacy":"Filtered";
+    if(f.file==D::Renderer&&f.key=="HDRColorSpace")return value=="1"?"HDR10 (Rec.2020 / PQ)":"scRGB (linear Rec.709)";
     if(D::modeField(f))return value=="0"?"Off":value=="1"?"Normal maps":value=="2"?"Normal maps + POM":"Displacement + normals";
     if(f.file==D::Renderer&&f.key=="Backend"){
         if(value=="dxvk")return "DXVK 3";
@@ -1140,12 +1142,13 @@ struct SettingsPanel::State {
         {std::vector<const Field*> native;for(const auto* key:{"NativeLightStay","NativeMoreLights","NativeModelLightLimit","NativeTerrainLightLimit"})if(auto b=byKey.find(key);b!=byKey.end()){used[key]=true;native.push_back(b->second);}titled("Native lighting",native);}
         if(const Section* s=qualitySection("rendering"))qualityPage(*s,true);
         for(const auto& g:HdrGroups)group(g,byKey,used);
-        if(service){const auto hdr=service->hdrStatus();ImGui::Text("HDR output: %s",hdr.active?"active":"inactive");if(!hdr.reason.empty())ImGui::TextWrapped("%s",hdr.reason.c_str());
+        if(service){const auto hdr=service->hdrStatus();
+            const char* space=hdr.colorSpace.empty()?(hdr.active?"scRGB (linear Rec.709)":"SDR (sRGB / Rec.709)"):hdr.colorSpace.c_str();
+            ImGui::Text("Active color space: %s",space);if(!hdr.reason.empty())ImGui::TextWrapped("%s",hdr.reason.c_str());
             if(!vulkan||!hdr.display.empty())ImGui::TextWrapped("Display: %s",hdr.display.empty()?"Detecting...":hdr.display.c_str());
             if(!vulkan||!hdr.peakSource.empty())ImGui::Text("Peak: %.0f nits (%s)",hdr.effectivePeak,hdr.peakSource.c_str());
             ImGui::Text("Effective white: %.0f nits   UI: %.0f nits",hdr.paperWhite,hdr.uiWhite);
             if(ImGui::TreeNode("Output details")){
-                ImGui::TextUnformatted(hdr.active?"RGBA16F / linear scRGB, Rec.709 primaries":"SDR output");
                 ImGui::TextWrapped("Display profile: %s",hdr.profile.empty()?"Stable identity unavailable":hdr.profile.c_str());
                 ImGui::Text("Reported peak: %.0f nits",hdr.detectedPeak);
                 if(!vulkan){
@@ -1183,7 +1186,7 @@ struct SettingsPanel::State {
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
         if(vulkan)ImGui::TextColored(Color::Muted,"Vulkan HDR output requires Windows HDR on the current display and an scRGB surface.");
-        else ImGui::TextColored(Color::Muted,"HDR needs DXVK 2 or 3, the separate render thread, windowed mode and HDR enabled for the current display in Windows. HDR and its brightness settings apply live.");
+        else ImGui::TextColored(Color::Muted,"HDR requires windowed mode and Windows HDR on this display. System Direct3D 9 HDR uses 1x MSAA. Output color settings apply live.");
         ImGui::PopTextWrapPos();
         std::vector<const Field*> rest;for(auto& k:byKey)if(!used[k.first])rest.push_back(k.second);
         titled("Other",rest);

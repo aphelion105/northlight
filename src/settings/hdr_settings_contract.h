@@ -9,10 +9,10 @@
 namespace NorthlightHdrSettingsContract {
 inline bool displayKey(unsigned index){return index==1||index==2||index==3||index==7;}
 struct Key {const char* name;float value,low,high,step=1;};
-enum Index {Enabled,PaperWhite,UIWhite,MaxNits,Contrast,Exposure,ExposureMode,PeakMode,BloomStrength,LegacyExpansion,AutoMinEV,AutoMaxEV,LightAdaptation,DarkAdaptation,WideBloom,Count};
+enum Index {Enabled,PaperWhite,UIWhite,MaxNits,Contrast,Exposure,ExposureMode,PeakMode,BloomStrength,LegacyExpansion,AutoMinEV,AutoMaxEV,LightAdaptation,DarkAdaptation,WideBloom,ColorSpace,Count};
 inline constexpr Key Keys[]={{"ExperimentalHDR",1,0,1},{"HDRPaperWhite",203,80,400},{"HDRUIWhite",160,40,400},{"HDRMaxNits",1000,80,10000},{"HDRContrast",1,.5f,2,.05f},{"HDRExposure",0,-4,4,.05f},
     {"HDRExposureMode",1,0,1},{"HDRPeakMode",1,0,1},{"HDRBloomStrength",1,0,2,.05f},{"HDRLegacyExpansion",0,0,2,.05f},
-    {"HDRAutoMinEV",-2,-4,0,.05f},{"HDRAutoMaxEV",1,0,4,.05f},{"HDRLightAdaptation",.5f,.05f,10,.05f},{"HDRDarkAdaptation",2,.05f,10,.05f},{"HDRWideBloom",0,0,1}};
+    {"HDRAutoMinEV",-2,-4,0,.05f},{"HDRAutoMaxEV",1,0,4,.05f},{"HDRLightAdaptation",.5f,.05f,10,.05f},{"HDRDarkAdaptation",2,.05f,10,.05f},{"HDRWideBloom",0,0,1},{"HDRColorSpace",0,0,1}};
 static_assert(std::size(Keys)==Count);
 struct OutputNits {float peak,paperWhite,uiWhite;bool measured;};
 inline bool validDisplayPeak(float peak){return peak>=Keys[MaxNits].low&&peak<=Keys[MaxNits].high;}

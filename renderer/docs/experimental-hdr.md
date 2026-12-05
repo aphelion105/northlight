@@ -12,10 +12,19 @@ synchronous readback and a D3D11/DXGI scRGB swapchain. The 1× scene-depth path 
 and samples it into an R32F snapshot. The native HDR path can still present
 when sampleable depth is unavailable.
 
+On x64, system Direct3D 9 also uses its single-sample INTZ path in SDR on
+devices that expose INTZ without RESZ. Start with **Enable HDR** off for
+sRGB / Rec.709 output. With HDR enabled at startup, Direct3D9On12 can
+transfer the output on the GPU. Enabling HDR from a running system D3D9
+SDR session can use the native readback path until the next launch.
+
+After HDR has been active on system D3D9, SDR frames can continue through the DXGI output window in 8-bit Rec.709. Color changes retire the outgoing D3D9On12 transfers before releasing their textures.
+
 On the first launch of this pipeline, one atomic migration resets all earlier HDR tuning, requests HDR output, and selects Auto exposure and Auto peak. It preserves every non-HDR renderer setting. The migration marker is `HDRPipelineVersion=2`; later launches preserve the new values.
 
 Renderer & HDR contains:
 
+- **Output color**. Turn off **Enable HDR** for SDR sRGB / Rec.709 output. With HDR enabled, **HDR color space** selects either linear Rec.709 in FP16 scRGB or Rec.2020 with PQ in a 10-bit HDR10 swapchain. Northlight converts the composed world and UI before HDR10 presentation and uses scRGB if the backend cannot present HDR10. The active color space appears below the controls.
 - **White point**: ordinary scene white, default 203 nits.
 - **UI brightness**: independent interface white, default 160 nits.
 - **Peak mode**: Auto uses current Windows calibration/display metadata; invalid metadata falls back to 1000 nits. Manual uses the saved peak. Effective scene/UI whites cannot exceed the selected peak.

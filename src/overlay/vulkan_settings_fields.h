@@ -7,6 +7,7 @@ namespace NorthlightSettings {
 inline bool availableVulkanSetting(Field& field, const NorthlightNativeClient::VulkanSettingsHost& host){
     const std::string_view key=field.key;
     if(field.file==1){
+        if(key=="HDRColorSpace")return false;
         if(key=="NativeMoreLights")return host.nativeModelLights||host.nativeTerrainLights;
         if(key=="NativeModelLightLimit")return host.nativeModelLights;
         if(key=="NativeTerrainLightLimit")return host.nativeTerrainLights;

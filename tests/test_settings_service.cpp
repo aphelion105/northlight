@@ -336,7 +336,7 @@ int main(int argc,char** argv){
             assert(found!=snap->fields.end()&&found->kind==expected.kind&&found->apply==expected.apply);
             const bool supported=expected.section!="RegionalSlime"&&expected.key!="ReflectionDistance"&&
                 expected.key!="ReflectionSceneryDetails"&&expected.key!="ColdLampBounds"&&expected.key!="ModelNormalSampleGrid"&&
-                expected.key!="SkyClouds"&&expected.key!="SkyCloudCoverage";
+                expected.key!="SkyClouds"&&expected.key!="SkyCloudCoverage"&&expected.key!="HDRColorSpace";
             if(found->available!=supported)std::cerr<<"Unexpected Vulkan setting availability for "<<expected.id()<<"\n";
             assert(found->available==supported);
         }
@@ -578,8 +578,9 @@ int main(int argc,char** argv){
      service.acknowledge(*saved);assert(service.revision()==saved->revision);
      // HDR preview changes the running grading while preserving every saved byte.
      {bool listed=false;for(const auto& f:service.snapshot()->fields)if(f.key=="HDRMaxNits"){listed=true;assert(f.available);}assert(listed);
-      const auto before=store.read();const auto serial=service.status().serial;assert(service.preview({{"R\tRenderer\tHDRMaxNits","600"},{"R\tRenderer\tExperimentalHDR","1"},{"R\tRenderer\tHDRWideBloom","1"}}));
+      const auto before=store.read();const auto serial=service.status().serial;assert(service.preview({{"R\tRenderer\tHDRMaxNits","600"},{"R\tRenderer\tExperimentalHDR","1"},{"R\tRenderer\tHDRWideBloom","1"},{"R\tRenderer\tHDRColorSpace","1"}}));
       assert(waitFor([&]{return idle()&&service.status().serial>serial;}));auto p=service.after(saved->revision);assert(p&&p->preview&&p->runtime->hdr[3]==600&&p->runtime->hdr[0]==1&&p->runtime->hdr[NorthlightHdrSettingsContract::WideBloom]==1&&store.read()==before);
+      assert(p->runtime->hdr[NorthlightHdrSettingsContract::ColorSpace]==1);
       service.acknowledge(*p);assert(service.clearPreview());assert(waitFor([&]{auto v=service.after(p->revision);return idle()&&v&&!v->preview;}));auto restored=service.after(p->revision);assert(restored->runtime->hdr==saved->runtime->hdr&&store.read()==before);service.acknowledge(*restored);
       const auto bad=service.status().serial;assert(service.commit(saved->revision,{{"R\tRenderer\tHDRMaxNits","99999999"}}));assert(waitFor([&]{return idle()&&service.status().serial>bad;}));assert(service.status().state==Status::State::Error&&store.read()==before);
       service.setHdrStatus(true,0,"active scRGB");const auto status=service.hdrStatus();assert(status.active&&status.code==0&&status.reason=="active scRGB");}

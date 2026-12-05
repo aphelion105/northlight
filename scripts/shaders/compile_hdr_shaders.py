@@ -35,7 +35,7 @@ def main():
                ('HdrFixedUi2', 'ps_3_0', 'HdrFixedUi2', 'kHdrFixedUi2'),
                ('HdrFixedSky2', 'ps_3_0', 'HdrFixedSky2', 'kHdrFixedSky2'),
                *[(name, 'ps_3_0', name, 'k'+name) for name in
-                 ('HdrMeter','HdrReduce','HdrReduceLinear','HdrDecodeWorld','HdrCopy','HdrLegacyComposite','HdrAdapt','HdrBloom','HdrBloomHorizontal','HdrBloomVertical','HdrBloomWideHorizontal','HdrBloomWideVertical','HdrBloomWidePairHorizontal','HdrBloomWidePairVertical','HdrBloomWideResolve','HdrWorldLinear','HdrWorldLinearOnly','HdrLegacyEncode','HdrCalibration','HdrLayer','RegionalAppearance')]]
+                 ('HdrMeter','HdrReduce','HdrReduceLinear','HdrDecodeWorld','HdrCopy','HdrLegacyComposite','HdrAdapt','HdrBloom','HdrBloomHorizontal','HdrBloomVertical','HdrBloomWideHorizontal','HdrBloomWideVertical','HdrBloomWidePairHorizontal','HdrBloomWidePairVertical','HdrBloomWideResolve','HdrWorldLinear','HdrWorldLinearOnly','HdrLegacyEncode','HdrCalibration','Hdr10Output','HdrLayer','RegionalAppearance')]]
     for entry, target, name, symbol in entries:
         binary = fp.COMPILED / (name + '.bin')
         data, words = compiler.compile(source, entry, target, binary)

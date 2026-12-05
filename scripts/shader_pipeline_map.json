@@ -166,7 +166,7 @@
     "composite-scratch": {"shape": "Full-resolution scene format or RGBA16F for HDR, single sample", "lifetime": "NorthlightWorldComposite owns the texture and surface. The ordinary composite writes it when a separate material draw follows. The renderer can also use it for the legacy scene copy."},
     "hdr-exposure": {"shape": "1x1 HDR exposure history", "lifetime": "HDR frame owns the metering ping-pong; final output samples the current history index."},
     "hdr-bloom": {"shape": "Reduced-resolution HDR bloom or neutral texture", "lifetime": "HDR frame owns bloom allocations and reads the current selected base, wide or neutral product at finish."},
-    "hdr-present": {"shape": "Full-resolution scRGB RGBA16F, output swap-chain sample count", "lifetime": "Device/OutputChain owns hdrPresentBack. Finish publishes world color before deferred effects and UI. Reset/output change releases the surface."},
+    "hdr-present": {"shape": "Full-resolution scRGB RGBA16F", "lifetime": "Device/OutputChain owns hdrPresentBack. Finish publishes world color before deferred effects and UI. HDR10 reads the completed frame from this target. Reset/output change releases the surface."},
     "terrain-layer-textures": {"shape": "Terrain alpha and generated normal texture inputs", "lifetime": "Material capture chooses textures for the recognized draw. Dynamic patched shaders retain validated original sampler bindings."},
     "native-normal-seed": {"shape": "Scene-depth seed in private D24S8", "lifetime": "Copies resolved current depth for eligible deferred model-normal captures; unsupported seed keeps the normal fallback."}
   },
@@ -822,7 +822,7 @@
     },
     "hdr-output": {
       "owner": "NorthlightHdr::Frame::finish / Device::hdrBegin",
-      "code": {"src/proxy/hdr_frame.h": ["HRESULT finish(", "device->SetPixelShader(legacyDestination?output:outputOnly)"], "src/proxy/renderer.cpp": ["hdrOutput.present(src,dst,window,dirty,flags)"]},
+      "code": {"src/proxy/hdr_frame.h": ["HRESULT finish(", "device->SetPixelShader(legacyDestination?output:outputOnly)"], "src/proxy/renderer.cpp": ["hdrOutput.present(src,dst,window,dirty,flags,&stateBlocks)"]},
       "source": "hdr_effects.hlsl",
       "entries": {"HdrWorldLinear": "Output writer when a legacy destination is retained", "HdrWorldLinearOnly": "Output without legacy destination"},
       "bindings": {"HdrScene": "composite-color", "HdrAux": "hdr-exposure", "HdrExtra": "hdr-bloom"},

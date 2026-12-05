@@ -9,6 +9,7 @@ namespace NorthlightHdr {
 inline constexpr GUID SwapIid={0x13776e93,0x4aa9,0x430a,{0xa4,0xec,0xfe,0x9e,0x28,0x11,0x81,0xd5}};
 inline constexpr GUID FormatsIid={0x65b55086,0xe3e3,0x4c3e,{0xb3,0xa0,0x86,0x81,0x5c,0xce,0x2c,0x4c}};
 inline constexpr unsigned ScRgb=1000104002;
+inline constexpr unsigned Hdr10Pq=1000104008;
 struct OutputDesc {float red[2],green[2],blue[2],white[2],minimum,maximum,fullFrame;};
 struct SwapExtension: IUnknown {
     virtual BOOL STDMETHODCALLTYPE CheckColorSpaceSupport(unsigned)=0;
@@ -33,12 +34,12 @@ inline HRESULT colorSpace(IDirect3DDevice9* d,unsigned space){
 }
 struct Settings {
     bool requested=false;float paperWhite=203,uiWhite=160,maxNits=1000,contrast=1,exposure=0;
-    bool autoExposure=true,autoPeak=true,wideBloom=false;float bloom=1,legacyExpansion=0,minEV=-2,maxEV=1,lightT90=.5f,darkT90=2;
+    bool autoExposure=true,autoPeak=true,wideBloom=false,hdr10=false;float bloom=1,legacyExpansion=0,minEV=-2,maxEV=1,lightT90=.5f,darkT90=2;
     void apply(const std::array<float,NorthlightHdrSettingsContract::Count>& values){
         using namespace NorthlightHdrSettingsContract;
         requested=values[Enabled]>.5f;paperWhite=values[PaperWhite];uiWhite=values[UIWhite];maxNits=values[MaxNits];contrast=values[Contrast];exposure=values[Exposure];
         autoExposure=values[ExposureMode]>.5f;autoPeak=values[PeakMode]>.5f;bloom=values[BloomStrength];wideBloom=values[WideBloom]>.5f;legacyExpansion=values[LegacyExpansion];
-        minEV=values[AutoMinEV];maxEV=values[AutoMaxEV];lightT90=values[LightAdaptation];darkT90=values[DarkAdaptation];
+        minEV=values[AutoMinEV];maxEV=values[AutoMaxEV];lightT90=values[LightAdaptation];darkT90=values[DarkAdaptation];hdr10=values[ColorSpace]>.5f;
     }
     static Settings load(const wchar_t* root){
         const std::wstring ini=std::wstring(root)+L"northlight-renderer.ini";Settings value;

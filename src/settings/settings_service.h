@@ -21,7 +21,7 @@ struct Status{
     uint64_t serial=0;          // increments on every completed job (snapshot, preview, commit)
     bool restartRequired=false; // a saved restart-only field differs from what the running renderer uses
 };
-struct HdrStatus{bool active=false;unsigned code=0;std::string reason,display,profile,peakSource;float detectedPeak=0,effectivePeak=1000,paperWhite=203,uiWhite=160;std::uint64_t payloadBytes=0;};
+struct HdrStatus{bool active=false;unsigned code=0;std::string reason,display,profile,peakSource,colorSpace;float detectedPeak=0,effectivePeak=1000,paperWhite=203,uiWhite=160;std::uint64_t payloadBytes=0;};
 class Service {
     struct Commit{std::string base;std::vector<Change> changes;};
     struct Preview{bool clear=false;std::vector<Change> draft;};

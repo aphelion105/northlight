@@ -257,6 +257,18 @@ HdrPresentationOutput HdrWorldLinear(float2 uv:TEXCOORD0) {
 float4 HdrWorldLinearOnly(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldLinear(uv).hdr;}
 float4 HdrLegacyEncode(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldLinear(uv).legacy;}
 float4 HdrCalibration(float2 uv:TEXCOORD0):COLOR0 {return HdrColor;}
+
+float4 Hdr10Output(float2 uv:TEXCOORD0):COLOR0 {
+    float3 scRgb=tex2D(HdrScene,uv).rgb;
+    const float3x3 Rec709ToRec2020=float3x3(
+        0.627404,0.329283,0.043313,
+        0.069097,0.919540,0.011362,
+        0.016391,0.088013,0.895595);
+    // scRGB uses 80 nits per unit. ST 2084 uses 10,000 nits per unit.
+    float3 luminance=saturate(mul(Rec709ToRec2020,scRgb)*0.008);
+    float3 y=pow(luminance,0.1593017578125);
+    return float4(pow((0.8359375+18.8515625*y)/(1.0+18.6875*y),78.84375),1.0);
+}
 float4 HdrLayer(float2 uv:TEXCOORD0):COLOR0 {
     float4 layer=tex2D(HdrScene,uv);float alpha=saturate(layer.a);
     float3 color=0;

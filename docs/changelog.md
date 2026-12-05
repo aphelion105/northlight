@@ -2,6 +2,11 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### Direct3D 9 output color (2026-12-05)
+
+- **Renderer & HDR** selects HDR10 (Rec.2020 / PQ) or scRGB when HDR is enabled. Turn off **Enable HDR** for SDR (sRGB / Rec.709).
+- On x64 system Direct3D 9, switching HDR off keeps the scene and settings visible. The renderer synchronizes D3D9On12 and DXGI before releasing textures during output changes.
+
 ### D3D9 and D3D11 rendering updates (2026-12-05)
 
 - On x64 D3D9, the last two passes of volumetric fog integration reuse
