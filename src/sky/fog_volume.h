@@ -69,7 +69,12 @@ struct NorthlightFogVolume {
         d->SetTexture(0,nullptr);d->SetTexture(2,nullptr);
         return SUCCEEDED(d->SetRenderTarget(0,surface[i]));
     }
-    HRESULT draw(IDirect3DDevice9* d){D3DVIEWPORT9 vp={0,0,cellWidth*8,cellHeight*8,0,1};d->SetViewport(&vp);return NorthlightScreen::drawQuad(d,vp.Width,vp.Height);}
+    HRESULT draw(IDirect3DDevice9* d,unsigned top=0){
+        const unsigned width=cellWidth*8,height=cellHeight*8;
+        const D3DVIEWPORT9 viewport{0,top,width,height-top,0,1};
+        d->SetViewport(&viewport);
+        return NorthlightScreen::drawQuad(d,width,height);
+    }
     unsigned raw()const{return (history+1)%3;}
     bool injection(IDirect3DDevice9* d,IDirect3DPixelShader9* shader,float range,bool noisy,bool first){
         if(!shader)return false;
@@ -107,7 +112,9 @@ struct NorthlightFogVolume {
             if(!target(d,dest))return false;
             d->SetTexture(0,texture[source]);pass[1]=float(1u<<step);pass[2]=0;
             d->SetPixelShaderConstantF(155,pass,1);d->SetPixelShader(step?prefix:prefixFirst);
-            if(FAILED(draw(d)))return false;source=dest;
+            // These complete rows were already final when this target was last written.
+            const unsigned settledRows=sizeof(void*)==8&&step>=4?(1u<<(step-4))*cellHeight:0;
+            if(FAILED(draw(d,settledRows)))return false;source=dest;
         }
         result=source;valid=true;++updates;return true;
     }
