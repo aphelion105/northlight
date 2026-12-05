@@ -73,7 +73,7 @@
             bool sampleGrid=false;
 #if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
             const bool supportsGrid=selectedBackend==NorthlightBackend::Kind::Native||
-                (sizeof(void*)==8&&NorthlightBackend::isPackagedDxvk(selectedBackend));
+                NorthlightBackend::isPackagedDxvk(selectedBackend);
             sampleGrid=world&&world->surfaceSettings().modelNormalSampleGrid&&supportsGrid&&
                 !debugMode&&!worldDebug&&!gpuDiagnosticFrame&&!nativeCaptureDiagnostic&&!frameParity.pending()&&!world->needsDiagnosticFallback();
 #endif

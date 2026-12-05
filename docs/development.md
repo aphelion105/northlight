@@ -255,7 +255,8 @@ native dynamic buffer locks only the requested range. Unknown writes, memory
 pressure and Reset invalidate the cached ranges. Native x86 uses the original draw for eligible model-normal
 MRT writes. Set `NORTHLIGHT_NATIVE_MODEL_NORMAL_MRT=1` or `0` to compare this
 path on either architecture.
-The optional `ModelNormalSampleGrid=1` uses private stencil bits to skip the
+On x86 and x64, native D3D9 and packaged DXVK support the optional
+`ModelNormalSampleGrid=1`. It uses private stencil bits to skip the
 normal texels that lighting never reads. Diagnostic views request full coverage.
 The native driver runs Reset and cooperative-level queries on the device creation
 thread. With native HDR, `NativeHDROn12=1` (default, in the `[Renderer]` section)

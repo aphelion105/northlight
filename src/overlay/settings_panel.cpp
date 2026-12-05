@@ -255,7 +255,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"StreamFramesAhead",{"Number of buffered frames allowed ahead of rendering. More buffering can smooth uneven CPU work, but adds input latency and queue memory. Does not set an FPS limit."}},
     {"StreamFrameSkip",{"Drops outdated draws when the render thread falls behind, while retaining state changes and uploads. Can reduce accumulated delay, but skipped frames can make motion less smooth."}},
     {"ColdLampBounds",{"Allows more caster geometry to be scanned within the existing frame budget when a crowded view first needs lamp shadows."}},
-    {"ModelNormalSampleGrid",{"Experimental on native D3D9 and x64 DXVK. Skips writes to model-normal pixels that world lighting never samples. The performance effect depends on the GPU and scene."}},
+    {"ModelNormalSampleGrid",{"Experimental on native D3D9 and packaged DXVK. Skips writes to model-normal pixels that world lighting never samples. The performance effect depends on the GPU and scene."}},
     {"StreamOcclusionLocal",{"Uses the latest completed visibility result instead of waiting for a fresh GPU query. Reduces stalls, but some visibility-dependent effects can react later. Disable when troubleshooting those effects."}},
     {"ReplayJobs",{"Prepares effect work on helper CPU threads. Can help with CPU-heavy scenes when spare cores are available; the intended image is unchanged."}},
     {"FrameDrawGates",{"Skips per-draw checks for effects that are inactive in the current frame. Reduces CPU work without changing enabled effects. Leave on unless troubleshooting."}},
@@ -878,7 +878,7 @@ struct SettingsPanel::State {
         else if(f.apply==ApplyMode::OnSave)ImGui::TextColored(Color::Good,"Takes effect when you save.");
         else if(f.apply==ApplyMode::Restart)ImGui::TextColored(Color::Restart,draft.restartPending(f)?"Requires a game restart: the running renderer still uses %s.":"Requires a game restart.%s",draft.restartPending(f)?f.active.c_str():"");
         if(block==D::Block::Unavailable){
-            const char* reason=f.key=="ModelNormalSampleGrid"?"Available with the standalone native D3D9 or x64 DXVK proxy.":
+            const char* reason=f.key=="ModelNormalSampleGrid"?"Available with the standalone native D3D9 or packaged DXVK proxy.":
                 vulkan&&f.key=="ColdLampBounds"?"Uses the Direct3D 9 caster replay budget.":
                 vulkan?(hostUnavailableReason.empty()?"Requires support from the Vulkan device and the matching Northlight shader package.":hostUnavailableReason.c_str()):"Not available in this installation.";
             ImGui::TextColored(Color::Bad,"%s",reason);
