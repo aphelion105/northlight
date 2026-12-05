@@ -206,7 +206,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `--evidence-family` sets `NORTHLIGHT_VKLAYER_EVIDENCE` and appears in the run report; `launch_vulkan_layer.ps1 -Evidence AoBloom` works; `tests/test_gameplay_benchmark.py` passes in its suite.
   - *Satisfies* AC-8
   - *Commit* `Pass an evidence family list from the benchmark and layer launcher`
-- [ ] **1.3 Compile D3D9's AO, bounce, blur, apply and bloom entries for the layer** — step 3
+- [x] **1.3 Compile D3D9's AO, bounce, blur, apply and bloom entries for the layer** — step 3
   - *Done when* `python scripts/build_vulkan_layer.py` writes `generated/ao_bloom_d3d9.h` with `nlvk::d3d9AoKernel` and the named accessors; `alternate_ao.h` and actor outputs are unchanged; `--suite source`, `--suite architecture`, `--suite gpu` (16-test baseline) pass; `python scripts/build_renderer.py --native-static` builds; `git diff --exit-code src/generated/compiled_shaders.h` is clean.
   - *Satisfies* AC-17, AC-18
   - *Commit* `Compile D3D9 AO and bloom entries for the Vulkan layer`

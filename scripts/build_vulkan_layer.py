@@ -279,6 +279,8 @@ def compile_ao_variants(tool, generated):
     if water_count != 1:
         raise SystemExit('effects.hlsl: AO water predicate changed')
 
+    shared_source = source
+    actor_text = (northlight_paths.SHADERS / 'ao_actor.hlsl').read_text(encoding='utf-8')
     methods = ('HDAO', 'HBAOPlus', 'GTAO', 'ASSAO')
     tiers = ('', 'Medium', 'Low')
     includes, entries = [], []
@@ -316,6 +318,105 @@ def compile_ao_variants(tool, generated):
     actor_entries = (('AOActorPrepare', 'float4', ''), ('HBAOActorOnly', 'float', '.a'), ('GTAOActorOnly', 'float', '.a'))
     for entry, output_type, swizzle in actor_entries:
         compile_hlsl_fragment(tool, generated, 'actor_' + entry, actor, entry, output_type, swizzle)
+    compile_d3d9_ao_bloom(tool, generated, shared_source, actor_text, methods, tiers)
+
+
+def compile_d3d9_ao_bloom(tool, generated, shared_source, actor_text, methods, tiers):
+    """D3D9's own AO, bounce, blur, apply and bloom entries, four-channel, for the layer's new path.
+
+    Bindings: 0 depth, 1 AO nearest (Ambient), 2 AO linear (AmbientLinear), 3 water, 4 effect mask
+    (EffectCoverage), 5 actor mask, 6 scene. The layer's effect mask keeps a = coverage of alpha
+    layers (rgb = additive light), so D3D9's r (coverage) and g (lit-alpha share) both read a,
+    which makes AOBlur's coverage term the identity and Composite's weight saturate(a)."""
+    def replace_once(text, old, new, what):
+        if text.count(old) != 1:
+            raise SystemExit(f'effects.hlsl: AO {what} changed')
+        return text.replace(old, new)
+
+    source = shared_source
+    for old, new, what in (
+            ('sampler2D Scene : register(s0);', '[[vk::binding(6, 0)]] sampler2D Scene;', 'Scene sampler'),
+            ('sampler2D Ambient : register(s2);', '[[vk::binding(1, 0)]] sampler2D Ambient;', 'Ambient sampler'),
+            ('sampler2D AmbientLinear : register(s0);', '[[vk::binding(2, 0)]] sampler2D AmbientLinear;',
+             'AmbientLinear sampler'),
+            ('sampler2D EffectCoverage : register(s7);', '[[vk::binding(4, 0)]] sampler2D EffectCoverage;',
+             'EffectCoverage sampler'),
+            ('    float4 EffectCoverageInfo : packoffset(c79);\n',
+             'static const float4 EffectCoverageInfo = float4(1, 0, 0, 0);\n', 'EffectCoverageInfo constant'),
+            ('tex2Dlod(EffectCoverage,float4(uv,0,0)).rg', 'tex2Dlod(EffectCoverage,float4(uv,0,0)).aa',
+             'blur coverage read'),
+            ('saturate(effect.r)', 'saturate(effect.a)', 'composite coverage weight')):
+        source = replace_once(source, old, new, what)
+
+    outputs = []
+
+    def build(name, text, entry):
+        compile_hlsl_fragment(tool, generated, 'd3d9_' + name, text, entry, 'float4')
+        outputs.append('d3d9_' + name)
+
+    kernels = ['AOOnly']
+    for method in methods:
+        kernels += [method + 'Only' + tier for tier in tiers]
+    for kernel in kernels:
+        build(kernel, source, kernel)
+    for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'Composite', 'ContactBloom'):
+        build(entry, source, entry)
+    fused = ''.join(
+        f'float4 FusedBounce_{k}(float2 uv : TEXCOORD0) : COLOR0 {{ return float4(AOImpl(uv, true).rgb, {k}(uv).a); }}\n'
+        for k in kernels[1:])
+    for k in kernels[1:]:
+        build('AOBounce_' + k, source + fused, 'FusedBounce_' + k)
+
+    mask = 'sampler2D AOActorMask : register(s4);'
+    actor = replace_once(actor_text, mask, '[[vk::binding(5, 0)]] sampler2D AOActorMask;', 'actor mask sampler')
+    actor = replace_once(actor, '#include "effects.hlsl"', source, 'actor include')
+    actor = replace_once(actor, 'return tex2Dlod(AOActorMask', 'return 1.0 - tex2Dlod(AOActorMask', 'actor mask sample')
+    actor_kernels = ('HBAOActorOnly', 'GTAOActorOnly')
+    actor += ''.join(
+        f'float4 FusedBounce_{k}(float2 uv : TEXCOORD0) : COLOR0 {{ return float4(AOImpl(uv, true).rgb, {k}(uv).a); }}\n'
+        for k in actor_kernels)
+    for k in actor_kernels:
+        build('actor_' + k, actor, k)
+        build('AOBounce_actor_' + k, actor, 'FusedBounce_' + k)
+
+    def table(names):
+        return ', '.join(f'{{{n}_spv, sizeof {n}_spv}}' for n in names)
+
+    method_tables = [[f'd3d9_{m}Only{t}' for t in tiers] for m in methods]
+    bounce_tables = [[f'd3d9_AOBounce_{m}Only{t}' for t in tiers] for m in methods]
+    (generated / 'ao_bloom_d3d9.h').write_text('\n'.join([
+        '#pragma once', '#include <cstddef>', '#include <cstdint>',
+        *(f'#include "{n}.h"' for n in outputs),
+        'namespace nlvk {',
+        'struct D3d9Shader { const uint32_t* code; std::size_t bytes; };',
+        '// Method 0 (SSAO) has one kernel for every quality; methods 1-4 are HDAO, HBAO+, GTAO, ASSAO.',
+        'inline D3d9Shader d3d9AoKernel(unsigned method, unsigned quality) {',
+        '    static constexpr D3d9Shader shaders[4][3] = {',
+        *('        {' + table(row) + '},' for row in method_tables), '    };',
+        '    if (method == 0) return {d3d9_AOOnly_spv, sizeof d3d9_AOOnly_spv};',
+        '    if (method > 4 || quality > 2) return {};',
+        '    return shaders[method - 1][quality];', '}',
+        '// Bounce rgb plus the same method kernel\'s alpha in one draw (method 1-4; method 0 uses d3d9Ao).',
+        'inline D3d9Shader d3d9AoBounceKernel(unsigned method, unsigned quality) {',
+        '    static constexpr D3d9Shader shaders[4][3] = {',
+        *('        {' + table(row) + '},' for row in bounce_tables), '    };',
+        '    if (method == 0 || method > 4 || quality > 2) return {};',
+        '    return shaders[method - 1][quality];', '}',
+        'inline D3d9Shader d3d9Ao() { return {d3d9_AO_spv, sizeof d3d9_AO_spv}; }',
+        'inline D3d9Shader d3d9AoBlur() { return {d3d9_AOBlur_spv, sizeof d3d9_AOBlur_spv}; }',
+        'inline D3d9Shader d3d9AoBlurNoWater() { return {d3d9_AOBlurNoWater_spv, sizeof d3d9_AOBlurNoWater_spv}; }',
+        'inline D3d9Shader d3d9Composite() { return {d3d9_Composite_spv, sizeof d3d9_Composite_spv}; }',
+        'inline D3d9Shader d3d9ContactBloom() { return {d3d9_ContactBloom_spv, sizeof d3d9_ContactBloom_spv}; }',
+        'inline D3d9Shader d3d9ActorKernel(unsigned method) {',
+        '    if (method == 2) return {d3d9_actor_HBAOActorOnly_spv, sizeof d3d9_actor_HBAOActorOnly_spv};',
+        '    if (method == 3) return {d3d9_actor_GTAOActorOnly_spv, sizeof d3d9_actor_GTAOActorOnly_spv};',
+        '    return {};', '}',
+        'inline D3d9Shader d3d9ActorBounceKernel(unsigned method) {',
+        '    if (method == 2) return {d3d9_AOBounce_actor_HBAOActorOnly_spv, sizeof d3d9_AOBounce_actor_HBAOActorOnly_spv};',
+        '    if (method == 3) return {d3d9_AOBounce_actor_GTAOActorOnly_spv, sizeof d3d9_AOBounce_actor_GTAOActorOnly_spv};',
+        '    return {};', '}',
+        '}', '',
+    ]), encoding='utf-8')
 
 
 def compile_aurora(tool, generated):
