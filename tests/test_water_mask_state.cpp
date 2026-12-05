@@ -411,6 +411,14 @@ struct MrtRun {
 static bool has(const std::vector<std::string>& trace,const std::string& name){for(auto& t:trace)if(t==name)return true;return false;}
 static void mrtPath(){
     {
+        MrtRun m;m.game();m.water.setDistanceBackend(true,true);
+        const auto initial=m.run.b.events.size();
+        assert(!m.begin(D3DMULTISAMPLE_NONMASKABLE));
+        assert(!m.begin(D3DMULTISAMPLE_4_SAMPLES));
+        assert(m.run.b.events.size()==initial&&!m.water.isMrtBound());
+        assert(m.begin(D3DMULTISAMPLE_NONE));m.water.endMrt(true);
+    }
+    {
         MrtRun m;m.game();
         assert(m.begin());m.water.endMrt(true);
         assert(m.water.residentTargets()==3&&m.water.isMrtBound());
