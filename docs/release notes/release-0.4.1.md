@@ -1,3 +1,18 @@
+## Photo Mode on native D3D9 and DXVK, x86 and x64
+
+The refreshed Tideglass installers include the D3D9 water, material-cache and command-stream optimizations. The optional [Windows Photo Mode download](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-Photo-Mode.zip) includes the Ratchet Quality environment profile and both Windows launchers. Use the profile in a separate Photo Mode folder. It keeps Quality environment lighting, terrain, fog and local lights. The game supplies character materials and directional shadows. Northlight moving-caster and dependent grass shadows are disabled.
+
+In Ratchet with 128 NPCs at 2560 × 1440 in HDR10 on a Ryzen 9 9950X3D and RTX 4090, the measured camera pans gave the following left / right rates. All configurations used the larger L3 cache.
+
+| Client | Full Quality, native D3D9 | Environment profile, native D3D9 | Environment profile, DXVK |
+| --- | ---: | ---: | ---: |
+| x64 | 42.0 / 53.8 FPS | 85.3 / 89.7 FPS | 123.5 / 123.9 FPS |
+| x86 | 51.7 / 50.6 FPS | 72.5 / 76.6 FPS | 82.3 / 81.9 FPS |
+
+With the environment profile on native D3D9, p95 frame time was 15.3 / 13.2 ms on x64 and 17.1 / 15.7 ms on x86. Starting camera motion still produced individual frames of 72–79 ms on x64 and 98–123 ms on x86. [Benchmark conditions and results](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/investigations/ratchet-crowd-native-d3d9.md#quality-environment-profile-in-the-128-character-crowd)
+
+The stock x64 Vulkan layer also recognizes clients that draw the world directly into the main pass. The D3D9 contact AO and bloom implementations are available for opt-in comparisons through the layer's evidence settings. [Vulkan layer guide](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/x64-vulkan-layer.md)
+
 ## Photo Mode camera panning on Windows x64, December 5
 
 Use the **Windows-x64 Tideglass installer** for the x64 D3D9 client. If the Photo Mode profile uses native D3D9, set `Backend=dxvk` under `[Renderer]` in `northlight-renderer.ini` and restart the client. The bundled DXVK 3.2 backend supports HDR10.

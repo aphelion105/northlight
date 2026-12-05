@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
+
+### Native D3D9 and Photo Mode on x86 and x64
 
 - Added a measured Ratchet crowd configuration that keeps Quality environment lighting and terrain materials with the game’s character materials and directional shadows. The [matched x86 and x64 runs](investigations/ratchet-crowd-native-d3d9.md#quality-environment-profile-in-the-128-character-crowd) cover native D3D9 and DXVK.
 
@@ -13,7 +15,11 @@
 - On native Direct3D 9, Photo Mode prepares normal-map textures and uploads the final group of material meshes after presenting the frame. The renderer can also reuse a completed readback surface when saving another map of the same size.
 - On x86 and x64, the normal-map cache can retain up to 256 MiB when both the process and GPU have headroom. The replay cache now budgets sparse vertex uploads at their allocated size, which avoids rereading recently uploaded geometry from the driver during camera turns.
 
-## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
+- On the 128-NPC Ratchet pan at 1440p HDR10, switching from full Quality to the environment profile increased native D3D9 from 42.0 / 53.8 to 85.3 / 89.7 FPS on x64 and from 51.7 / 50.6 to 72.5 / 76.6 FPS on x86 (left / right). Individual frames at the start of the pan still reached 79 ms on x64 and 123 ms on x86.
+
+### Stock x64 Vulkan layer
+
+- Updated world-pass detection for clients that draw the world inline. Added opt-in comparisons of D3D9 contact AO and bloom through the Vulkan layer evidence switches.
 
 ### Photo Mode camera panning on Windows x64 (2026-12-05)
 
