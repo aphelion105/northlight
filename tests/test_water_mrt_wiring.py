@@ -85,7 +85,7 @@ checks['the frame latch requests water for enabled consumers, materials and diag
     and cw.index('water->usable()')<cw.index('ext->peekDepthStencilSurface('))
 fx=between(r,'        rainMrtUnbind(); /* 0.3.202 (rain mask MRT) */\n        ExtensionDevice::RawScope rawEffects','        // discs and glare')
 checks['renderEffects: render target 1 unbound, then the water data decoded, then the mask handed out']=(
-    fx.index('rainMrtUnbind();')<fx.index('if(water&&water->maskRequested()&&debugMode==0)')<fx.index('water->resolveMask()')<fx.index('water->maskTextureForDepth(worldMinDepth,worldMaxDepth)'))
+    fx.index('rainMrtUnbind();')<fx.index('if(water&&water->maskRequested()&&debugMode==0&&!normalsView)')<fx.index('water->resolveMask()')<fx.index('water->maskTextureForDepth(worldMinDepth,worldMaxDepth)'))
 resolve=between(w,'    bool resolveMask(','    bool mrtResources(')
 checks['resolveMask: unbinds, resolves the twin once, clears the mask unless a second draw did, one decode draw inside its own SavedState']=(
     resolve.index('unbindMrt()')<resolve.index('StretchRect(twin')<resolve.index('SavedState save')<resolve.index('SetRenderTarget(0,maskSurface)')<resolve.index('SetViewport(&viewport)')<resolve.index('if(SUCCEEDED(hr)&&!captured)hr=d->Clear(')<resolve.index('NorthlightScreen::drawQuad(')
