@@ -71,8 +71,10 @@
             // After this boundary, composition either completes or disables
             // further capture for the frame. Material depth is no longer read.
             bool sampleGrid=false;
-#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
-            sampleGrid=world&&world->surfaceSettings().modelNormalSampleGrid&&NorthlightBackend::isPackagedDxvk(selectedBackend)&&
+#if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+            const bool supportsGrid=selectedBackend==NorthlightBackend::Kind::Native||
+                (sizeof(void*)==8&&NorthlightBackend::isPackagedDxvk(selectedBackend));
+            sampleGrid=world&&world->surfaceSettings().modelNormalSampleGrid&&supportsGrid&&
                 !debugMode&&!worldDebug&&!gpuDiagnosticFrame&&!nativeCaptureDiagnostic&&!frameParity.pending()&&!world->needsDiagnosticFallback();
 #endif
             modelNormals->finishCaptures(true,&seed,materialDepth,sampleGrid);

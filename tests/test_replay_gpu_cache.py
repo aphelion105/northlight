@@ -26,6 +26,7 @@ template<class T,class D>struct Buffer:T{
  HRESULT Unlock()override{return D3D_OK;}
 };
 struct Device:IDirect3DDevice9{
+ Device(){NorthlightUpload::configureFreshBuffers(true);} // This fixture models DXVK fresh-buffer uploads.
  unsigned calls=0,failAt=0;bool lockFail=false;
  HRESULT CreateVertexBuffer(UINT n,DWORD usage,UINT,unsigned,IDirect3DVertexBuffer9** out,void*)override{if(++calls==failAt)return E_POINTER;auto p=new Buffer<IDirect3DVertexBuffer9,D3DVERTEXBUFFER_DESC>(n);p->fail=lockFail;p->dynamic=usage&D3DUSAGE_DYNAMIC;*out=p;return D3D_OK;}
  HRESULT CreateIndexBuffer(UINT n,DWORD usage,D3DFORMAT,unsigned,IDirect3DIndexBuffer9** out,void*)override{if(++calls==failAt)return E_POINTER;auto p=new Buffer<IDirect3DIndexBuffer9,D3DINDEXBUFFER_DESC>(n);p->fail=lockFail;p->dynamic=usage&D3DUSAGE_DYNAMIC;*out=p;return D3D_OK;}

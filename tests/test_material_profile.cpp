@@ -174,6 +174,15 @@ int main(){
      findLog("SCENE_SUBMISSION frame=127");logs.clear();deep.beginFrame(254,true);deep.endFrame();deep.poll();
      findLog("SCENE_GPU_COVERAGE frame=254 attempted=0 measured=0 complete=0");
      logs.clear();deep.beginFrame(255,false,false);deep.endFrame();assert(logs.empty());}
+    {
+        option("NORTHLIGHT_PROFILE_GAME_SCENE","");
+        P budgeted(&d,[]{return nanos+=1000000u;});
+        logs.clear();budgeted.beginFrame(127,true);
+        for(unsigned i=0;i<8;++i){P::Scope draw(&budgeted,P::CaptureDraw,17,true);assert(draw.span<0);}
+        budgeted.endFrame();budgeted.poll();
+        findLog("attempted=8 measured=0 complete=0");
+        budgeted.reset();assert(!d.live);
+    }
     shaderCensusTest(d);
     std::puts("MATERIAL_PROFILE_PASS disabled_zero_work exclusive_nested_cpu domains_modes nonblocking_gpu saturation coverage failure_reset bounded_shader_routes");
 }

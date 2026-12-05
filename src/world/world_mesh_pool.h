@@ -44,7 +44,7 @@ public:
         const size_t gpuBytes=compact?bytes/sizeof(NorthlightGI::WorldVertex)*sizeof(StaticShadow::Vertex):bytes;
         // Fresh DEFAULT pages can use NOOVERWRITE. An idle buffer that was
         // previously drawable must still synchronize before its first write.
-        const DWORD flags=(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?NorthlightUpload::FreshBufferLock:DWORD(0);
+        const DWORD flags=(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0);
         trace(vertex?"page-vertex-lock":"page-index-lock",flags);
         void* data=nullptr;
         HRESULT hr=vertex?page.vb->Lock(UINT(gpuOffset),UINT(gpuBytes),&data,flags):page.ib->Lock(UINT(offset),UINT(bytes),&data,flags);

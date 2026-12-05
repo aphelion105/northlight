@@ -23,6 +23,20 @@ struct On12Device : IUnknown {
     virtual HRESULT STDMETHODCALLTYPE ReturnUnderlyingResource(IDirect3DResource9*,UINT,UINT64*,ID3D12Fence**)=0;
 };
 
+// Keep SDR startup independent of the optional Windows presentation libraries.
+class OutputLibrary {
+    HMODULE handle=nullptr;
+public:
+    OutputLibrary()=default;
+    OutputLibrary(const OutputLibrary&)=delete;
+    OutputLibrary& operator=(const OutputLibrary&)=delete;
+    ~OutputLibrary(){if(handle)FreeLibrary(handle);}
+    template<class T> T lookup(const wchar_t* dll,const char* name){
+        if(!handle)handle=LoadLibraryExW(dll,nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return handle?reinterpret_cast<T>(reinterpret_cast<void*>(GetProcAddress(handle,name))):nullptr;
+    }
+};
+
 enum class NativeColorSpace { Sdr, ScRgb, Hdr10 };
 
 struct NativeOutputQueue {
@@ -32,6 +46,7 @@ struct NativeOutputQueue {
 };
 
 class NativeOutputChain {
+    OutputLibrary dxgi,d3d11; // Outlive the COM interfaces they supply.
     Microsoft::WRL::ComPtr<IDirect3DDevice9> device;
     Microsoft::WRL::ComPtr<IDirect3DSurface9> renderTarget,readback;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
@@ -160,7 +175,9 @@ public:
         sdr=color==NativeColorSpace::Sdr;
         const bool hdr10=color==NativeColorSpace::Hdr10;
         ComPtr<IDXGIFactory4> factory;
-        HRESULT hr=CreateDXGIFactory1(IID_PPV_ARGS(&factory));
+        const auto createFactory=dxgi.lookup<decltype(&CreateDXGIFactory1)>(L"dxgi.dll","CreateDXGIFactory1");
+        if(!createFactory)return E_NOINTERFACE;
+        HRESULT hr=createFactory(IID_PPV_ARGS(&factory));
         if(FAILED(hr))return hr;
 
         ComPtr<IDirect3DSurface9> logicalBack;
@@ -176,11 +193,13 @@ public:
             swapOwner=gpu->queue.Get();
         }else{
             // Older systems can still present classic D3D9 through system memory.
+            const auto createDevice=d3d11.lookup<decltype(&D3D11CreateDevice)>(L"d3d11.dll","D3D11CreateDevice");
+            if(!createDevice)return E_NOINTERFACE;
             if(FAILED(hr=source->CreateRenderTarget(desc.Width,desc.Height,format,
                 D3DMULTISAMPLE_NONE,0,FALSE,&renderTarget,nullptr))||
                FAILED(hr=source->CreateOffscreenPlainSurface(desc.Width,desc.Height,format,
                 D3DPOOL_SYSTEMMEM,&readback,nullptr))||
-               FAILED(hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,
+               FAILED(hr=createDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,
                 nullptr,0,D3D11_SDK_VERSION,&device11,nullptr,&context)))return hr;
             swapOwner=device11.Get();
         }

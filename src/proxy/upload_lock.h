@@ -23,9 +23,12 @@ namespace NorthlightUpload {
    the DEFAULT pool: ineffective but safe there, and still needed for the 2.7.1 (dxvk2) backend.
    Never pass it to re-lock a buffer a draw may have read: that is a silent write race
    (test_upload_locks.py lists every buffer Lock). MANAGED buffers drop the flag.
-   false: flags 0, the 0.3.150 behaviour. */
-inline constexpr bool NoOverwriteFreshBuffers=true;
-inline constexpr DWORD FreshBufferLock=NoOverwriteFreshBuffers?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0);
+   Native drivers may reject NOOVERWRITE on non-DYNAMIC buffers. Use an ordinary
+   lock there, including on D3D9On12. Only a loaded DXVK runtime opts in. */
+inline std::atomic<DWORD> FreshBufferLock{0};
+inline void configureFreshBuffers(bool dxvk){
+    FreshBufferLock.store(dxvk?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0),std::memory_order_relaxed);
+}
 /* 0.3.192 (DXVK3): the Lock flags of our READONLY read-backs of game buffers (draw_snapshot.h,
    geometry_capture.h, terrain_capture_bounds.h).
    DXVK 3.1.1 LockBuffer (d3d9_device.cpp:5493) strips D3DLOCK_READONLY for every non-MANAGED pool.

@@ -237,6 +237,10 @@ struct TargetExt:FakeDevice {
 // The Device fake: like the real Device it forwards the state calls to the extension device after unwrapping; creates, draws, Present,
 // Reset and the rest are its own.
 struct TargetDevice:Counted<FakeDevice> {
+    std::thread::id lifecycleThread{};
+    void checkLifecycleThread()const{
+        CHECK(lifecycleThread==std::thread::id{}||lifecycleThread==std::this_thread::get_id());
+    }
     TargetExt ext;TSwapChain* sc=nullptr;int resets=0;
     unsigned renderTargetCalls=0;std::thread::id renderTargetThread;
     unsigned depthTargetCalls=0;std::thread::id depthTargetThread;TSurface* depthBeforeChange=nullptr;
@@ -246,7 +250,7 @@ struct TargetDevice:Counted<FakeDevice> {
         sc=new TSwapChain;sc->pp.BackBufferWidth=640;sc->pp.BackBufferHeight=480;sc->pp.BackBufferFormat=(D3DFORMAT)22;sc->pp.BackBufferCount=2;sc->rebuild();
         ext.rt0=sc->back[0];ext.rt0->AddRef();ext.ds=new TSurface(640,480,75,D3::kUsageDS,0);
     }
-    ~TargetDevice() override{gDeviceDeletes.fetch_add(1);if(gActiveTarget==this)gActiveTarget=nullptr;sc->Release();}
+    ~TargetDevice() override{checkLifecycleThread();gDeviceDeletes.fetch_add(1);if(gActiveTarget==this)gActiveTarget=nullptr;sc->Release();}
     std::string digest(){return ext.digest();}
     HRESULT GetDeviceCaps(D3DCAPS9* caps) override{*caps={};caps->MaxVertexShaderConst=256;return D3D_OK;}
     // -- state: Device -> unwrap -> ext (a Get reads what ext holds) --
@@ -315,8 +319,9 @@ struct TargetDevice:Counted<FakeDevice> {
         if(gKnobs.coop.load()!=D3D_OK)return D3DERR_DEVICELOST;
         const int n=gKnobs.presents.fetch_add(1);return n%5==4?S_FALSE:D3D_OK;}
     // 0.3.204 (task 21): not traced (the replay thread calls it once per replayed Present, and a skipped run has fewer real Presents than the full run).
-    HRESULT TestCooperativeLevel() override{return gKnobs.coop.load();}
+    HRESULT TestCooperativeLevel() override{checkLifecycleThread();return gKnobs.coop.load();}
     HRESULT Reset(D3DPRESENT_PARAMETERS* p) override{
+        checkLifecycleThread();
         if(gKnobs.coop.load()==D3DERR_DEVICELOST)return D3DERR_DEVICELOST;   // as D3D9: a lost (not yet resettable) device fails Reset
         for(auto* b:sc->back)if(b->refs.load()>1+(b==ext.rt0?1:0))return D3DERR_INVALIDCALL;   // a held back buffer fails Reset, as in D3D9
         if(ext.rt0){ext.rt0->Release();ext.rt0=nullptr;}

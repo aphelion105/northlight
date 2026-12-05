@@ -37,15 +37,20 @@ for text in (batched,cache):
     assert locks and all(flags=='NorthlightUpload::FreshBufferLock' for _,flags in locks),locks
     assert 'D3DLOCK_DISCARD' not in text and 'D3DLOCK_NOOVERWRITE' not in text and text.count('->Lock(')==len(locks)
 assert len(re.findall(r'->Lock\(',batched))==3 and len(re.findall(r'->Lock\(',cache))==2
-assert '#include "upload_lock.h"' in cache and 'inline constexpr DWORD FreshBufferLock=NoOverwriteFreshBuffers?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0);' in fp.src('upload_lock.h').read_text()
+assert '#include "upload_lock.h"' in cache
 # Both consumers submit the checked range through the packet's original vertex page.
 point=fp.src('world_point_replays.inl').read_text()
-submit='p->indexed?d->DrawIndexedPrimitive(p->type,p->base,run.min,run.vertices,run.start,run.count):d->DrawPrimitive(p->type,run.start,run.count);'
-assert submit in world and submit in point
+submit=fp.src('shadow_replay_submit.h').read_text()
+assert 'pass.submit(*p,rows,worldMatrix,split,' in world
+assert 'replayPass.draw(*p,range)' in point
+assert 'return draw(packet,run);' in submit
+assert 'DrawIndexedPrimitive(packet.type,packet.base,run.min,run.vertices,run.start,run.count)' in submit
+assert 'DrawPrimitive(packet.type,run.start,run.count)' in submit
 assert 'shadowReplayIndices.begin(frames);' in world and 'shadowReplayIndices.begin(frames);' not in point
 print('PASS wiring: SelectedCache, bindResident, DEFAULT|WRITEONLY buffers, fresh buffers written once with FreshBufferLock, base/start in both replay loops')
 with tempfile.TemporaryDirectory(prefix='northlight-replay-batches-') as tmp:
     p=Path(tmp);(p/'d3d9.h').write_text(stub)
     for flags in (['-O2'],['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all']):
         subprocess.run(['clang++','-std=c++17','-Wall','-Wextra','-Werror',*flags,'-I'+str(p),*fp.test_include_flags(),str(HERE/'test_replay_gpu_batches.cpp'),'-o',str(p/'test')],check=True)
-        print(' '.join(flags[:1])+(' asan+ubsan' if len(flags)>1 else ''),flush=True);subprocess.run([str(p/'test')],check=True)
+        print(' '.join(flags[:1])+(' asan+ubsan' if len(flags)>1 else ''),flush=True)
+        for options in ([], ['--dxvk']):subprocess.run([str(p/'test'),*options],check=True)

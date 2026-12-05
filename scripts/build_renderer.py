@@ -318,9 +318,7 @@ def main(argv=None):
         *['-I' + str(water / folder) for folder in ('src', 'integrations', 'generated')],
         str(water / 'src/surface_depth.cpp'), str(water / 'src/screen_pass.cpp'),
     ]
-    if x64 or x86_on12:
-        command[command.index('-luser32'):command.index('-luser32')] = ['-ld3d11', '-ldxgi']
-    if x86_on12:
+    if not x64:
         command.insert(command.index('-luser32'), '-DNORTHLIGHT_X86_D3D9ON12=1')
     if profile_symbols:
         command[command.index('-shared'):command.index('-shared')] = ['-g', '-DNORTHLIGHT_PROFILE_BUILD=1']

@@ -14,12 +14,12 @@ import northlight_paths as fp
 from windows_gpu_guard import processes
 
 
-def native_switches(output):
+def native_switches(output, target):
     host = fp.TESTS / 'hdr_native_switch_gpu.cpp'
     implementation = fp.src('hdr_output_native.h')
     binary = output / 'hdr_native_switch_gpu.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++23', '-O2', '-UNDEBUG',
-                    '-I', str(implementation.parent), str(host), '-luser32', '-ld3d11', '-ldxgi', '-luuid',
+    subprocess.run([str(fp.zig()), 'c++', '-target', target, '-std=c++23', '-O2', '-UNDEBUG',
+                    '-I', str(implementation.parent), str(host), '-luser32', '-luuid',
                     '-o', str(binary)], check=True, env=fp.zig_env())
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     report = dict(exit_code=run.returncode, stdout=run.stdout, stderr=run.stderr,
@@ -48,7 +48,10 @@ def main():
     processes()
     output.mkdir(parents=True, exist_ok=True)
     if args.native_switches:
-        native_switches(output)
+        for arch, target in [('x64','x86_64-windows-gnu'), ('x86','x86-windows-gnu')]:
+            folder = output if arch == 'x64' else output / arch
+            folder.mkdir(exist_ok=True)
+            native_switches(folder, target)
         return
     binary = output / 'hdr_lifecycle_gpu.exe'
     command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-rtti',

@@ -50,6 +50,7 @@ template<class T,class D>struct Buffer:T{
 struct FakeQuery:IDirect3DQuery9{unsigned refs=1,issued=~0u;unsigned AddRef()override{return ++refs;}unsigned Release()override{auto n=--refs;if(!n)delete this;return n;}
  HRESULT Issue(DWORD)override{assert(issued==~0u);issued=frameNow;++issues;return D3D_OK;}HRESULT GetData(void* out,DWORD bytes,DWORD flags)override{assert(!out&&!bytes&&!flags);return issued!=~0u&&frameNow>=issued+1+queryLatency?S_OK:S_FALSE;}}; /* 0.3.192: the frame fence is Issued at the END of frame N and completes at frame N+1+queryLatency; never before it was issued */
 struct Device:IDirect3DDevice9{
+ Device(){NorthlightUpload::configureFreshBuffers(true);} // This fixture models DXVK fresh-buffer uploads.
  unsigned calls=0,failAt=0;bool lockFail=false,partialCreate=false;
  HRESULT CreateQuery(D3DQUERYTYPE,IDirect3DQuery9** out)override{*out=new FakeQuery;++creates;return D3D_OK;}
  HRESULT CreateVertexBuffer(UINT n,DWORD usage,UINT,unsigned,IDirect3DVertexBuffer9** out,void*)override{const bool fail=++calls==failAt;if(fail&&!partialCreate)return E_POINTER;auto p=new Buffer<IDirect3DVertexBuffer9,D3DVERTEXBUFFER_DESC>(n);p->fail=lockFail;p->dynamic=usage&D3DUSAGE_DYNAMIC;*out=p;return fail?E_POINTER:D3D_OK;}

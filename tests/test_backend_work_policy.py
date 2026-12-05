@@ -43,7 +43,7 @@ harness = r'''#include "backend_policy.h"
 #include <cstdio>
 using HRESULT=int;
 constexpr int S_OK=0;
-namespace NorthlightUpload {std::atomic<bool> ReadBackNoOverwrite{false};}
+namespace NorthlightUpload {std::atomic<bool> ReadBackNoOverwrite{false};bool fresh=false;void configureFreshBuffers(bool on){fresh=on;}}
 bool materialCacheAsyncReadback=false,backendHdrBaseComposite=false,backendPointPipelinePrewarm=false;
 bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
 template<class... A> void logf(const char*,A...){}
@@ -75,6 +75,7 @@ int main(){
   materialCacheAsyncReadback=backendHdrBaseComposite=backendPointPipelinePrewarm=false;
   load(module,{fallback},{{dxvk,c.version}});
   Device d;d.selectedBackend=NorthlightBackend::Kind(kind);d.setup();const auto hr=d.warmPointPipelinesAtDeviceInit();
+  assert(NorthlightUpload::fresh==loaded);
   assert(d.state.hdr==(loaded&&c.hdr));assert(d.state.warms==unsigned(loaded&&c.warm));
   assert(hr==(loaded&&c.warm?42:S_OK));assert(materialCacheAsyncReadback==(loaded&&c.readback));
   const bool expanded=loaded&&std::string(c.version)=="v3.2";

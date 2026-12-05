@@ -398,6 +398,7 @@ struct StreamCore {
     std::atomic<HRESULT> presentResult{D3D_OK};
     // 0.3.204 (task 21): the cooperative level TestCooperativeLevel reports, written ONLY by the replay thread (after each real Present, in the Reset task and in the
     // sync TestCooperativeLevel task); the game thread answers D3D_OK from it locally and goes synchronous for anything else. Loss shows up at most StreamFramesAhead frames late.
+    bool creatorLifecycle=false;
     std::atomic<HRESULT> coopState{D3D_OK};
     std::atomic<std::uint32_t> queryEpoch{0}; // invalidate cached EVENT completion across Reset
     const char* (*callerModule)(void* address)=nullptr;   // diagnostics: "module+0xoffset" of a TestCooperativeLevel caller and, since 0.3.206 (task 31), of a texture lock caller in the TEXREADBACK lines (renderer.cpp, Windows; logged only with Diagnostics on); null in tests
@@ -444,13 +445,16 @@ template<Cmd C,class... A> typename MethodTraits<C>::Ret ProxyBase::syncCall(Cmd
 
 // Runs fn(StreamCore&) on the replay thread after everything recorded so far; returns once it ran. false when it could
 // not wait (nested in a pumped wait): fn did not run. fn must not throw.
+inline std::uint64_t queueTask(StreamCore& c,Task& task){
+    Task* p=&task;own(c.q.stats.census[(std::size_t)task.diagnosticLabel]);own(c.q.stats.syncCalls);
+    std::memcpy(c.q.reserve((std::uint16_t)Cmd::Quiesce,sizeof p,kFlagWaitTarget),&p,sizeof p);c.q.commit();
+    return c.q.recordedSeq();
+}
 template<class F> inline bool runTask(StreamCore& c,F&& fn,Cmd label=Cmd::Quiesce){   // label: the census name of this sync call
     if(inPumpedWait){add(c.q.stats.nestedSyncs);return false;}
     using Fn=typename std::remove_reference<F>::type;
     Task t{[](void* a,StreamCore& core){(*static_cast<Fn*>(a))(core);},&fn,label};
-    Task* p=&t;own(c.q.stats.census[(std::size_t)label]);own(c.q.stats.syncCalls);
-    std::memcpy(c.q.reserve((std::uint16_t)Cmd::Quiesce,sizeof p,kFlagWaitTarget),&p,sizeof p);c.q.commit();   // 0.3.196 (task 12): flagged, the wait below targets it
-    c.q.waitReplayed(c.q.recordedSeq(),WaitKind::Sync);
+    c.q.waitReplayed(queueTask(c,t),WaitKind::Sync);
     return true;
 }
 

@@ -115,7 +115,7 @@ struct Bump {
  }
 };
 namespace NorthlightBackend {
- enum class Kind{Dxvk};
+ enum class Kind{Dxvk,Native};
  bool isPackagedDxvk(Kind){return true;}
 }
 struct Native {
@@ -138,7 +138,7 @@ struct Route {
  unsigned drawRenderState(unsigned)const{return 0;}
  bool enabled=true,applied=false,failed=false,retainM2MaterialTargets=false;unsigned frame=127;
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;
- struct{bool active=false,dxvk=false,stream=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
+ struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
  bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
  bool indexedPairGate=false,particlePairGate=false;void* worldDepth=nullptr;
  bool standaloneM2Normals=false;

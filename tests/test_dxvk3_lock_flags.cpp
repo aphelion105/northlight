@@ -48,6 +48,10 @@ struct Dxvk311Buffer {
 
 // ---- (a) the read-back flag ------------------------------------------------------------------------------------
 static void readBackFlags(){
+    NorthlightUpload::configureFreshBuffers(true);
+    CHECK(NorthlightUpload::FreshBufferLock.load()==DWORD(D3DLOCK_NOOVERWRITE));
+    NorthlightUpload::configureFreshBuffers(false);
+    CHECK(NorthlightUpload::FreshBufferLock.load()==0);
     struct Kind {const char* name;Pool pool;DWORD usage;};
     const Kind kinds[]={{"DEFAULT|DYNAMIC",Default,UsageDynamic},{"DEFAULT static",Default,0},{"MANAGED",Managed,0},{"MANAGED|DYNAMIC",Managed,UsageDynamic}};
     // Gate on (a loaded DXVK >= 3): READONLY|NOOVERWRITE; no read-back of any buffer class waits and none is charged.

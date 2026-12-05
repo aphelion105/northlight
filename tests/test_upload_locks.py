@@ -99,11 +99,11 @@ assert sorted(creates)==sorted([('scene_native_store.h','&built.vb[s]'),('scene_
     ('replay_gpu_batches.h','&batch->indices'),('replay_gpu_cache.h','&built->vertices[s]'),('replay_gpu_cache.h','&built->indices'),('auto_displacement_renderer.h','&entry->vb'),('auto_displacement_renderer.h','&entry->ib'),('shared_pom.h','&e->vb'),('static_shadow_gpu.h','&r->vb'),('static_shadow_gpu.h','&r->ib'),('shadow_palette_pass.h','ids.out()'),
     ('point_replay_indices.h','buffer.out()'),('model_normal_palette.h','buffer.out()'),('game_indexed_ranges.h','created.out()')]),creates
 print(f'PASS DEFAULT|WRITEONLY creations: {len(creates)}, all fresh write-once sites')
-# The constant and its kill switch; FreshBufferLock appears nowhere else.
+# Only DXVK opts into NOOVERWRITE on non-dynamic DEFAULT buffers.
 upload=fp.src('upload_lock.h').read_text()
-assert 'inline constexpr bool NoOverwriteFreshBuffers=true;' in upload
-assert 'inline constexpr DWORD FreshBufferLock=NoOverwriteFreshBuffers?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0);' in upload
-assert {n for n,t in sources.items() if 'FreshBufferLock' in t}=={'upload_lock.h','replay_gpu_batches.h','replay_gpu_cache.h','scene_native_store.h','auto_displacement_renderer.h','shared_pom.h','world_mesh_pool.h','static_shadow_gpu.h','shadow_palette_pass.h','point_replay_indices.h','model_normal_palette.h','game_indexed_ranges.h'}
+assert 'inline std::atomic<DWORD> FreshBufferLock{0};' in upload
+assert 'NorthlightUpload::configureFreshBuffers(loadedDxvk);' in sources['renderer_backend_windows.h']
+assert {n for n,t in sources.items() if 'FreshBufferLock' in t}=={'upload_lock.h','replay_gpu_batches.h','replay_gpu_cache.h','scene_native_store.h','auto_displacement_renderer.h','shared_pom.h','static_shadow_gpu.h','shadow_palette_pass.h','point_replay_indices.h','model_normal_palette.h','game_indexed_ranges.h'}
 assert '#include "upload_lock.h"' in sources['world_mesh_pool.h']
 # Publication strictly after the last Unlock of each fresh buffer; nothing else reaches an unpublished one.
 def body(text,start,end):i=text.index(start);return text[i:text.index(end,i)]
@@ -198,7 +198,7 @@ assert 'pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0' in page_create
 assert 'store.writable(id)' in page_create
 assert 'payload.pages->defaultPool()?D3DPOOL_DEFAULT:D3DPOOL_MANAGED' in page_stage
 assert 'slot.vbFresh=true;' in page_create and 'slot.ibFresh=true;' in page_create
-assert '(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?NorthlightUpload::FreshBufferLock:DWORD(0)' in page_create
+assert '(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0)' in page_create
 page_commit=page_stage[page_stage.index('const auto stagedPages=meshStore.commit();'):]
 assert 'for(auto id:meshStore.table())if(id<meshBuffers.size())meshBuffers[id].vbFresh=meshBuffers[id].ibFresh=false;' in page_commit
 print('PASS pooled pages: fresh DEFAULT NOOVERWRITE only before first publication; synchronized Lock(0) for drawable reuse')

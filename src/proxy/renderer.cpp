@@ -1928,7 +1928,7 @@ private:
         if constexpr(!userMemory)if(fusedM2Enabled&&autoBump&&autoBump->active()){
             bool canFuse=!hdr.active;
 #ifndef NORTHLIGHT_REPLAY_STAND
-            if(hdr.active&&hdr.dxvk&&hdr.stream&&!hdrUiPhase&&hdrLegacyBack&&
+            if(hdr.active&&((hdr.dxvk&&hdr.stream)||hdr.nativeOutput)&&!hdrUiPhase&&hdrLegacyBack&&
                (sizeof(void*)==8||retainM2MaterialTargets)&&
                hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE){
                 static const bool fuseLegacyHdr=[]{
@@ -1939,7 +1939,7 @@ private:
                 canFuse=fuseLegacyHdr&&ext->peekRenderTarget(0,target)&&target==hdrLegacyBack;
             }
 #endif
-            const bool materialEligible=NorthlightBackend::isPackagedDxvk(selectedBackend)&&
+            const bool materialEligible=(NorthlightBackend::isPackagedDxvk(selectedBackend)||selectedBackend==NorthlightBackend::Kind::Native)&&
                 canFuse&&(!shareM2Depth||retainM2MaterialTargets)&&!particlePairGate;
             if(materialEligible&&indexedPairGate&&scalarIndexed&&vs&&gameIndexedPair->rejectsShader(vs)){
                 // Settle older packets while the game bindings still describe
@@ -3874,7 +3874,7 @@ public:
         if(materialProfile->deepSceneRequested())gpuProfile->setSubmissionClock(NorthlightStream::nowNs);
         bool shareMaterialCapacity=false;
 #ifndef NORTHLIGHT_REPLAY_STAND
-        shareMaterialCapacity=presentation.dxvk&&presentation.stream;
+        shareMaterialCapacity=(presentation.dxvk&&presentation.stream)||selectedBackend==NorthlightBackend::Kind::Native;
 #endif
         bool retainCoverageTargets=shareMaterialCapacity;
 #ifdef NORTHLIGHT_PROFILE_BUILD
@@ -3893,10 +3893,11 @@ public:
             !GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version");
         const bool dxvkX86=sizeof(void*)==4&&dxvkWindowsStream;
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
-        world->setStaggerColdCaptures(dxvkWindowsStream);
+        const bool native=selectedBackend==NorthlightBackend::Kind::Native;
+        world->setStaggerColdCaptures(dxvkWindowsStream||native);
         if(dxvkX64)terrainSubmitDraw=256;
         earlySceneSubmit=dxvkX86||dxvkX64;
-        retainM2MaterialTargets=dxvkWindowsStream;
+        retainM2MaterialTargets=dxvkWindowsStream||native;
         mirrorState.dxvkResolvePointSize=dxvkX86;
         // DXVK's command thread can wait in convertIr() when the first draw
         // uses a shader that its background compiler is still converting.
@@ -3923,12 +3924,13 @@ public:
         world->setHdrBaseCompositeEnabled(backendHdrBaseComposite);
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
         surface=std::make_unique<NorthlightSurfaceRenderer>(ext);
-        bool reuseNormalReplayBindings=false;
-#ifdef _WIN64
-        const char* normalReplayComparison=std::getenv("NORTHLIGHT_TEST_NORMAL_REPLAY_STATE");
-        reuseNormalReplayBindings=presentation.dxvk&&presentation.stream&&
-            (!normalReplayComparison||std::strcmp(normalReplayComparison,"0")!=0);
+        bool reuseNormalReplayBindings=sizeof(void*)==8&&presentation.dxvk&&presentation.stream;
+#if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+        reuseNormalReplayBindings|=selectedBackend==NorthlightBackend::Kind::Native;
 #endif
+        const char* normalReplayComparison=std::getenv("NORTHLIGHT_TEST_NORMAL_REPLAY_STATE");
+        reuseNormalReplayBindings=reuseNormalReplayBindings&&
+            (!normalReplayComparison||std::strcmp(normalReplayComparison,"0")!=0);
         modelNormals=std::make_unique<NorthlightModelNormals>(ext,reuseNormalReplayBindings);modelNormals->enableNativeMrt(true);
 #ifdef _WIN64
         const char* hybridMrt=std::getenv("NORTHLIGHT_X64_M2_NORMAL_MRT");
@@ -4172,6 +4174,10 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pp) override {
         if(NorthlightStream::inPumpedWait)return D3DERR_INVALIDCALL;
+        // Reset can dispatch window messages. Refuse nested stream waits after
+        // admitting this outer call on the native device's creation thread.
+        std::optional<NorthlightStream::PumpScope> inNativeReset;
+        if(hdr.stream&&selectedBackend==NorthlightBackend::Kind::Native)inNativeReset.emplace();
         NorthlightWindowHook::invalidate(ext);Guard mirrorLock(mirrorState.gate);
         if(gameIndexedPair)gameIndexedPair->reset();
         if(gameParticlePair)gameParticlePair->resetAtlas();
@@ -5354,6 +5360,7 @@ public:
     ){
         Device* target=static_cast<Device*>(device);const char* reason="unknown";
         NorthlightStream::StreamDevice::Options options;
+        options.creatorLifecycle=selectedBackend==NorthlightBackend::Kind::Native;
         options.framesAhead=framesAhead;options.budget=NorthlightStream::budgetForFramesAhead(framesAhead); /* 0.3.200 (pipeline): StreamFramesAhead, read with CommandStream; the queue budget grows with it (bounded) */
         options.frameSkip=frameSkip; /* 0.3.200 (frame skip): StreamFrameSkip, read with CommandStream */
         options.occlusionLocal=occlusionLocal; /* StreamOcclusionLocal, read with CommandStream */
@@ -5433,7 +5440,7 @@ public:
 #endif
         NorthlightHdr::Presentation presentation;presentation.settings=NorthlightHdr::Settings::load(rootPath);
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
-        presentation.nativeOutput=(sizeof(void*)==8||presentation.settings.requested)&&selectedBackend==NorthlightBackend::Kind::Native&&
+        presentation.nativeOutput=selectedBackend==NorthlightBackend::Kind::Native&&
             pp&&pp->Windowed&&pp->MultiSampleType==D3DMULTISAMPLE_NONE;
 #endif
         bool directDepth=presentation.nativeOutput&&presentation.settings.requested;
@@ -5444,7 +5451,7 @@ public:
             logf("Backend capabilities: adapter=%u GPU=%s vendor=%04lx device=%04lx INTZ=%d RESZ=%d floatRT=%d SM3=%d MSAA=%u",adapter,id.Description,id.VendorId,id.DeviceId,caps.intz,caps.resz,caps.floatRT,caps.sm3,pp?unsigned(pp->MultiSampleType):0);
             // Single-sample native D3D9 can bind INTZ directly in SDR.
             const bool nativeIntz=selectedBackend==NorthlightBackend::Kind::Native&&
-                sizeof(void*)==8&&caps.intz&&!caps.resz&&pp&&pp->EnableAutoDepthStencil&&
+                caps.intz&&!caps.resz&&pp&&pp->EnableAutoDepthStencil&&
                 pp->MultiSampleType==D3DMULTISAMPLE_NONE;
             directDepth=directDepth||nativeIntz;
             if(!caps.supported()&&!(directDepth&&caps.floatRT&&caps.sm3)){
@@ -5465,18 +5472,13 @@ public:
         unsigned framesAhead=1,frameSkip=0;bool nameMaskWanted=false,occlusionLocal=false,contactAOWanted=false;
         const bool streamRequested=NorthlightStream::commandStreamRequested(rootPath,&framesAhead,&frameSkip,&nameMaskWanted,&occlusionLocal,&contactAOWanted);
         presentation.dxvk=NorthlightBackend::isPackagedDxvk(selectedBackend);
-#ifdef _WIN64
-        const bool stream=streamRequested&&presentation.dxvk;
-        if(streamRequested&&!stream)logf("CSTREAM disabled reason=%s",presentation.nativeOutput&&presentation.settings.requested?"native-hdr":"x64-backend");
-#else
-        const bool stream=streamRequested&&!presentation.nativeOutput;
-        if(streamRequested&&!stream)logf("CSTREAM disabled reason=native-hdr");
-#endif
+        const bool stream=streamRequested&&(presentation.dxvk||selectedBackend==NorthlightBackend::Kind::Native||sizeof(void*)==4);
+        if(streamRequested&&!stream)logf("CSTREAM disabled reason=unsupported-backend");
         upgradeAutoDepth(real,adapter,type,pp,nameMaskWanted||contactAOWanted,"CreateDevice"); // Shared 24-bit depth + reserved stencil; no added bytes over D24X8.
 #ifdef NORTHLIGHT_REPLAY_STAND
         if(stream)logf("REPLAY COPY policy legacy=%u",unsigned(NorthlightReplayCopies::legacyPartialFills()));
 #endif
-        if(stream)flags|=D3DCREATE_MULTITHREADED; /* DXVK's window-proc hook may touch the swap chain on the game thread while the replay thread presents */
+        if(stream)flags|=D3DCREATE_MULTITHREADED; /* The window thread can enter D3D9 while replay submits commands. */
         presentation.stream=stream;
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
         if(stream&&presentation.dxvk&&NorthlightStream::dxvk311EventPayload.load(std::memory_order_relaxed)&&
@@ -6183,7 +6185,8 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdk) {
     if(!rendererAssetsReady())return p;
 #endif
 #if defined(_WIN64) || defined(NORTHLIGHT_X86_D3D9ON12)
-    if(selectedBackend==NorthlightBackend::Kind::Native&&NorthlightHdr::Settings::load(rootPath).requested){
+    if(selectedBackend==NorthlightBackend::Kind::Native&&NorthlightHdr::Settings::load(rootPath).requested&&
+       GetPrivateProfileIntW(L"Renderer",L"NativeHDROn12",1,(std::wstring(rootPath)+L"northlight-renderer.ini").c_str())){
         IDirect3D9* translated=nullptr;
         const auto createOn12=procedure<NorthlightHdr::Create9On12>("Direct3DCreate9On12");
         if(createOn12){

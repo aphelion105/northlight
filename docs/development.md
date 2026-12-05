@@ -237,14 +237,26 @@ and provide an AMD64 `dxvk_d3d9.dll` at the configured backend path. Use
 `--dxvk <path-to-amd64-d3d9.dll>` with the x64 device test to check this backend.
 For native HDR use `Backend=native`, `ExperimentalHDR=1`, and 1× MSAA. On a
 Windows HDR display, `python tests/test_renderer_assets_dll.py --x64 --hdr`
-checks native scRGB presentation across Reset. `python tests/test_settings_overlay_gpu.py --x64`
+checks native scRGB presentation across Reset. The production x86 proxy
+supports the same single-sample native HDR output and direct INTZ depth.
+Run the same test without `--x64` for the 32-bit device. Add
+`--hdr10 --gpu-transfer` to require HDR10 and GPU transfer on either architecture.
+Set `ExperimentalHDR=0` to use the classic system D3D9 presentation path. `python tests/test_settings_overlay_gpu.py --x64`
 checks settings-panel pixels on a private FP16 surface with system D3D9.
 If the active driver lacks the capabilities required by the effects, the x64
 proxy leaves the device with the backend. Explicit calls to the D3D9Ex and 9On12
 exports pass through to the backend. Native Vulkan uses its own renderer.
 The x64 DXVK build uses `CommandStream` from `northlight-quality.ini`. Set
-`CommandStream=0` to use direct submission for comparison. Native D3D9On12 uses
-direct submission. The Tideglass combo below supports the verified AMD64 client.
+`CommandStream=0` to use direct submission for comparison. Native D3D9 supports the same command-stream switch on both architectures.
+Both native proxies reuse unchanged model-normal replay bindings.
+The optional `ModelNormalSampleGrid=1` uses private stencil bits to skip the
+normal texels that lighting never reads. Diagnostic views request full coverage.
+The native driver runs Reset and cooperative-level queries on the device creation
+thread. With native HDR, `NativeHDROn12=1` (default, in the `[Renderer]` section)
+requests D3D9On12 and GPU transfer to DXGI. Set `NativeHDROn12=0` to render
+through the classic D3D9 driver and copy the HDR image through system memory.
+Both paths present the selected HDR10 or scRGB format. The driver and the scene
+determine which path has the shorter frame time. The Tideglass combo below supports the verified AMD64 client.
 DXVK CommandStream selects GameScene instancing when Material detail
 (`AutoBump`) is inactive. When Material detail is active, eligible M2 draws
 use the material MRT path; unsupported draws retain material replay. Live
@@ -282,7 +294,7 @@ and DXVK backends that match the target game's architecture.
 For an isolated 32-bit comparison, `python scripts/build_renderer.py --x86-on12`
 writes a standalone proxy and assets to `out/x86-on12-proxy/`. Use
 `Backend=native`, `ExperimentalHDR=1`, windowed presentation and 1× MSAA.
-This variant uses direct submission with native HDR. Its device smoke test is
+The regular x86 build and this isolated build both honor `CommandStream`. The HDR device test is
 `python tests/test_renderer_assets_dll.py --x86-on12 --hdr --gpu-transfer`.
 
 ## Stock x64 client: Vulkan layer

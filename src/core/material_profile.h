@@ -64,7 +64,10 @@ private:
     bool issue(IDirect3DQuery9* q,DWORD flags){HRESULT hr=q->Issue(flags);if(FAILED(hr)){fail("issue",hr);return false;}return true;}
     int beginGPU(Stage stage,unsigned tag){
         if(gpu<0||gpuDisabled||(fullScene&&sceneEnd))return -1;auto& s=slots[gpu];++s.attempted;
-        if(gpuOpen||s.used>=spanLimit)return -1;
+        // Some native drivers spend milliseconds creating timestamp pairs. Stop
+        // adding spans in a routine sample once the query work has spent 1 ms.
+        // Explicit shader/whole-scene captures keep their requested coverage.
+        if(gpuOpen||s.used>=spanLimit||(!fullScene&&!census&&queryNs>=1000000))return -1;
         try{if(s.pairs.size()==s.used)s.pairs.emplace_back();}catch(...){fail("allocation",E_FAIL);return -1;}
         const unsigned i=s.used;auto& p=s.pairs[i];
 #ifdef NORTHLIGHT_PROFILE_BUILD

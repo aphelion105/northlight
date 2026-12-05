@@ -23,8 +23,8 @@ template<class T,class D>struct Buffer final:T{
     HRESULT GetDesc(D* d)override{*d=desc;return D3D_OK;}
     HRESULT Lock(UINT o,UINT n,void** p,DWORD flags)override{
         if((lockFailure&&*lockFailure>0&&std::uniform_real_distribution<double>(0,1)(lockFaults)<*lockFailure)||size_t(o)+n>data.size())return E_POINTER;
-        // Write-once, fresh: every lock is NOOVERWRITE (upload_lock.h) and never overlaps an earlier region.
-        assert(flags==D3DLOCK_NOOVERWRITE);for(auto r:written)assert(o+n<=r.first||o>=r.end);
+        // Write-once, fresh: every lock follows the selected native or DXVK policy and never overlaps an earlier region.
+        assert(flags==NorthlightUpload::FreshBufferLock.load());for(auto r:written)assert(o+n<=r.first||o>=r.end);
         written.push_back({o,o+n});*p=data.data()+o;return D3D_OK;}
     HRESULT Unlock()override{return D3D_OK;}
 };
@@ -218,7 +218,8 @@ static void indexPairProof(){
     assert(alive==0&&buffersAlive==0);
     std::puts("PASS shared index batches: ordered two to four parts, 16/32-bit software depth and colour, warm reuse, mesh lifetime");
 }
-int main(){
+int main(int argc,char**){
+    NorthlightUpload::configureFreshBuffers(argc>1);
     indexPairProof();
     std::mt19937 rng(20260923);std::uniform_real_distribution<float> unit(0,1);
     // Models: consecutive submesh draws sharing one vertex layout; mostly 48-byte M2-like vertices.

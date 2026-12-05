@@ -26,7 +26,6 @@ int main(){
     assert(LoadLibraryA("d3d9.dll")==module);
     api=create(D3D_SDK_VERSION);assert(api);
 #endif
-#if defined(_WIN64) || defined(NORTHLIGHT_ASSET_TEST_DEVICE)
     HWND window=CreateWindowExW(0,L"STATIC",L"Northlight D3D9 test",WS_POPUP,0,0,64,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     assert(window);
     D3DPRESENT_PARAMETERS pp={};
@@ -58,7 +57,6 @@ int main(){
     managed->Release();
     device->Release();
     DestroyWindow(window);
-#endif
 #ifdef _WIN64
     IDirect3D9Ex* apiEx=nullptr;
     assert(SUCCEEDED(createEx(D3D_SDK_VERSION,&apiEx)));

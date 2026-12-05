@@ -245,6 +245,7 @@ static HMODULE backend() {
     // 0.3.192 (DXVK3): the NOOVERWRITE read-back flag only for the backend that actually loaded and is DXVK >= 3 (see upload_lock.h).
     materialCacheBackendIdentity=last.info.sha256;
     const bool loadedDxvk=module&&!result.fallback&&last.info.dxvk;
+    NorthlightUpload::configureFreshBuffers(loadedDxvk);
     const bool verifiedDxvk1=loadedDxvk&&last.info.dxvkVersion=="v1.10.3";
     const bool verifiedDxvk2=loadedDxvk&&last.info.dxvkVersion=="v2.7.1";
     const bool dxvk3=loadedDxvk&&NorthlightBackend::dxvkMajor(last.info.dxvkVersion)>=3;

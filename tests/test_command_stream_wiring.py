@@ -41,8 +41,7 @@ device=r[r.index('class Device final'):r.index('class Factory final')]
 request='const bool streamRequested=NorthlightStream::commandStreamRequested(rootPath,&framesAhead,&frameSkip,&nameMaskWanted,&occlusionLocal,&contactAOWanted);'
 checks['CreateDevice: stream flag read before the real create, streamActive before the Device, MULTITHREADED added only when streaming']=(
     request in create
-    and 'const bool stream=streamRequested&&presentation.dxvk;' in create
-    and 'const bool stream=streamRequested&&!presentation.nativeOutput;' in create
+    and 'const bool stream=streamRequested&&(presentation.dxvk||selectedBackend==NorthlightBackend::Kind::Native||sizeof(void*)==4);' in create
     and create.index(request)<create.index('if(stream)flags|=D3DCREATE_MULTITHREADED;')
         <create.index('HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out);',create.index(request))
         <create.index('streamSetup(stream&&SUCCEEDED(hr)&&out&&*out)')<create.index('new Device(*out,this,presentation,directDepth)'))

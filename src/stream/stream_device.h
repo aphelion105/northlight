@@ -93,6 +93,7 @@ public:
         std::function<std::shared_ptr<const NorthlightTideglassX64::Inputs>()> captureWater64;
 #endif
 #endif
+        bool creatorLifecycle=false;
         std::size_t budget=BudgetBytes;
         bool (*capture)(GameSnapshot&,Trigger,std::uint64_t)=nullptr;   // game_snapshot.h capture() in the DLL; null = no snapshots
         SnapshotCompleted snapshotCompleted=nullptr;void* snapshotSink=nullptr;
@@ -171,10 +172,41 @@ public:
     template<Cmd C,class... A> typename MethodTraits<C>::Ret syncGet(CmdTag<C> t,A... a){own(core.q.stats.stateSynced);return runSync(streamQueue(),t,a...);}
     // 0.3.204 (task 21): the synchronous TestCooperativeLevel (device not D3D_OK yet). A task, so the replay thread stays the only writer of coopState (a game-side store could
     // overwrite the result of a Present replayed from a pumped wait); census name, syncCalls and the nested fallback as runSync.
+    // D3D9 ties Reset and cooperative-level queries to the CreateDevice thread.
+    // Let replay release and reacquire its references on either side of that call.
+    template<class Replay,class Middle>
+    bool lifecycleTask(Cmd label,Replay replay,Middle middle){
+        if(!core.creatorLifecycle)return runTask(core,[&](StreamCore& c){replay(c,middle);},label);
+        if(inPumpedWait||std::this_thread::get_id()!=gameThread)return false;
+        Event parked,resume;
+        if(!parked.valid()||!resume.valid())return false;
+        auto worker=[&](StreamCore& c){
+            replay(c,[&]{
+                parked.set();
+                while(!resume.waitPumped().signaled){}
+                if(restoreOwner)restoreOwner();
+            });
+        };
+        Task task{[](void* fn,StreamCore& c){(*static_cast<decltype(worker)*>(fn))(c);},&worker,label};
+        const auto seq=queueTask(core,task);
+        core.q.publish();
+        while(!parked.waitPumped().signaled){}
+        bool completed=false;
+        try{
+            if(restoreOwner)restoreOwner();
+            middle();
+            completed=true;
+        }catch(...){}
+        resume.set();
+        core.q.waitReplayed(seq,WaitKind::Sync);
+        return completed;
+    }
     HRESULT syncGet(CmdTag<Cmd::Device_TestCooperativeLevel>){
         own(core.q.stats.stateSynced);HRESULT hr=D3DERR_INVALIDCALL;
         if(inPumpedWait)own(core.q.stats.census[(std::size_t)Cmd::Device_TestCooperativeLevel]);   // runTask counts nestedSyncs; runSync also counted the census
-        const bool ran=runTask(core,[&](StreamCore& c){hr=c.target->TestCooperativeLevel();c.coopState.store(hr);},Cmd::Device_TestCooperativeLevel);
+        const bool ran=lifecycleTask(Cmd::Device_TestCooperativeLevel,
+            [&](StreamCore& c,auto query){query();c.coopState.store(hr);},
+            [&]{PumpScope nested;hr=core.target->TestCooperativeLevel();});
         return ran?hr:D3DERR_INVALIDCALL;}
 
 
@@ -365,7 +397,7 @@ public:
     // its publish every 8th call would wake the replay thread each time and the sync wait it replaces would only move; lost / not reset -> false = the exact synchronous path.
     // always_inline: __builtin_return_address(0) then names the return address of the game-facing TestCooperativeLevel, i.e. the caller (no stack walk: the x86 DLL omits frame pointers).
     inline __attribute__((always_inline)) bool answer(CmdTag<Cmd::Device_TestCooperativeLevel>,HRESULT& r){
-        if(core.coopState.load(std::memory_order_acquire)!=D3D_OK)return false;
+        if(core.creatorLifecycle||core.coopState.load(std::memory_order_acquire)!=D3D_OK)return false;
         r=D3D_OK;own(core.q.stats.coopAnswered);
         if(core.callerModule&&callerLogs<2&&core.frameNo>=callerNextFrame)logCaller(__builtin_return_address(0));
         return true;}
@@ -631,21 +663,24 @@ public:
                 pp.BackBufferWidth,pp.BackBufferHeight,unsigned(pp.BackBufferFormat),unsigned(pp.Windowed),unsigned(pp.MultiSampleType),(unsigned long)pp.MultiSampleQuality,pp.BackBufferCount,pp.PresentationInterval,
                 p->BackBufferWidth,p->BackBufferHeight,unsigned(p->BackBufferFormat),unsigned(p->Windowed),unsigned(p->MultiSampleType),(unsigned long)p->MultiSampleQuality,p->BackBufferCount,p->PresentationInterval,p->FullScreen_RefreshRateInHz,(unsigned long)p->Flags);callerLog(line);
         }
+        if(core.creatorLifecycle&&(inPumpedWait||std::this_thread::get_id()!=gameThread))return D3DERR_INVALIDCALL;
         st.clear();recording=false;core.queryBackendThreads.clear();
         HRESULT hr=D3DERR_INVALIDCALL;
         std::uint64_t replayStart=0,replayEnd=0;
-        const bool ran=runTask(core,[&](StreamCore& c){   // everything recorded so far has run; the game waits, pumped
+        HRESULT cooperative=D3DERR_DEVICELOST;
+        const bool ran=lifecycleTask(Cmd::SyncReset,[&](StreamCore& c,auto reset){
             if(profile)replayStart=nowNs();
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
             replayer.clearFrameSnapshot();
 #endif
             for(ProxyBase* k:sc0->kids)if(k&&k->inner&&k->refs.load()==0){c.reg.unbindInner(k);k->inner->Release();k->inner=nullptr;}   // one the game still holds keeps its object, as in D3D9   // back buffers must not outlive the swap chain's reset
             c.queryEpoch.fetch_add(1); // invalidate EVENT cache across Reset
-            hr=c.target->Reset(p);c.coopState.store(c.target->TestCooperativeLevel());   // 0.3.204 (task 21): the replay thread publishes the new cooperative level; StreamDevice is not an IDirect3DDevice9Ex, so there is no ResetEx
+            reset();c.coopState.store(cooperative);
             replayer.resetAudit(hr);
             if(SUCCEEDED(hr)){IDirect3DSwapChain9* sc=nullptr;if(SUCCEEDED(c.target->GetSwapChain(0,&sc))&&sc){sc->GetPresentParameters(&sc0->pp);sc->Release();}}
             ensureBackBuffers(c);
-            st.loadDefaults(c.target);c.replayFailure.store(false);if(profile)replayEnd=nowNs();},Cmd::SyncReset);
+            st.loadDefaults(c.target);c.replayFailure.store(false);if(profile)replayEnd=nowNs();},
+            [&]{hr=core.target->Reset(p);PumpScope nested;cooperative=core.target->TestCooperativeLevel();});
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
         policy.beginFrame();
 #endif
@@ -844,6 +879,7 @@ private:
         captureWater64 = std::move(opt.captureWater64);
 #endif
 #endif
+        core.creatorLifecycle=opt.creatorLifecycle;
         core.queryThreadLog=opt.log;
         restoreOwner=opt.threadStart;replayer.frameSkip=opt.frameSkip!=0;replayer.threadStart=std::move(opt.threadStart);replayer.log=opt.log;replayer.diagnostics=opt.diagnostics;replayer.idleProfiling=opt.idleProfiling;filter=opt.filterRedundant;
         replayer.indexedPair=std::move(opt.indexedPair);
@@ -885,8 +921,14 @@ private:
     }
     void finalRelease(){
         st.clear();sc0->comRelease();   // binds and the swap chain's own reference go; the Destroys run before the Target's release
-        runTask(core,[&](StreamCore& c){c.target->Release();c.target=nullptr;},Cmd::SyncRelease);   // the Device's final release happens on the replay thread
-        replayer.stop();
+        if(core.creatorLifecycle){
+            replayer.stop();
+            if(restoreOwner)restoreOwner();
+            core.target->Release();core.target=nullptr;
+        }else{
+            runTask(core,[&](StreamCore& c){c.target->Release();c.target=nullptr;},Cmd::SyncRelease);
+            replayer.stop();
+        }
         NorthlightNativeShadowControl::producerPresent();
         innerOf=nullptr;activeCore.store(nullptr,std::memory_order_release);
 #ifdef NORTHLIGHT_REPLAY_STAND

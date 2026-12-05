@@ -92,8 +92,8 @@ struct BumpHandle {
  BumpHandle& operator=(Bump* value){pointer=value;return *this;}
 };
 namespace NorthlightBackend {
- enum class Kind{Dxvk};
- bool isPackagedDxvk(Kind){return true;}
+ enum class Kind{Dxvk,Native};
+ bool isPackagedDxvk(Kind k){return k==Kind::Dxvk;}
 }
 struct Normals {
  void setCaptureProfiling(bool){}
@@ -128,7 +128,7 @@ struct Base {
  void captureUiDraw(){}
  unsigned worldDebug=0,drawCalls=0,frame=120;LONGLONG ticks=0;float worldMinDepth=0,worldMaxDepth=.9f,nearZ=.22f;void* worldDepth=nullptr;
  void* depthTex=nullptr;D3DFORMAT depthSnapshotFormat=D3DFMT_UNKNOWN;bool captured=false;struct{bool valid=false;}waterPending;
- struct{bool active=false,dxvk=false,stream=false;D3DPRESENT_PARAMETERS logical{};}hdr;
+ struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;D3DPRESENT_PARAMETERS logical{};}hdr;
  bool hdrUiPhase=false;IDirect3DSurface9* hdrLegacyBack=nullptr;
  struct WaterState{bool bound=false;bool isMrtBound()const{return bound;}}waterStorage;WaterState* water=&waterStorage;
  struct {bool sky=true,blob=false;}drawGates;struct {Gate gate;bool textureKnown[1]={};const void* textures[1]={};bool viewportKnown=true;struct {float MinZ=0,MaxZ=1;}viewport={};}mirrorState{{&env}};

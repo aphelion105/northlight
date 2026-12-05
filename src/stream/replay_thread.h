@@ -468,7 +468,8 @@ private:
         if(swap){IDirect3DSwapChain9* s=a->swapChain->dead.load()?nullptr:static_cast<IDirect3DSwapChain9*>(a->swapChain->inner);
                  hr=s?s->Present(a->hasSrc?&a->src:nullptr,a->hasDst?&a->dst:nullptr,a->window,dirty,a->flags):D3DERR_INVALIDCALL;}
         else hr=core.target->Present(a->hasSrc?&a->src:nullptr,a->hasDst?&a->dst:nullptr,a->window,dirty);
-        core.coopState.store(hr==D3DERR_DEVICELOST?hr:core.target->TestCooperativeLevel());   // 0.3.204 (task 21): before presentResult/presentRing/endFrame, so a game that read LOST from Present never reads OK from TestCooperativeLevel; skipped frames never get here
+        if(hr==D3DERR_DEVICELOST)core.coopState.store(hr);
+        else if(!core.creatorLifecycle)core.coopState.store(core.target->TestCooperativeLevel());   // 0.3.204 (task 21): before presentResult/presentRing/endFrame, so a game that read LOST from Present never reads OK from TestCooperativeLevel; skipped frames never get here
         core.presentResult.store(hr);{const std::uint64_t seq=core.q.replayedSeq()+1;auto& e=core.presentRing[core.framesReplayed.load(std::memory_order_relaxed)%StreamCore::kRing];e.hr.store(hr);e.seq.store(seq);}   // 0.3.200 (pipeline): by ordinal (endFrame counts it next)
         endFrame();
     }
@@ -491,7 +492,7 @@ private:
         case Cmd::Device_DrawPrimitive:case Cmd::Device_DrawIndexedPrimitive:case Cmd::DrawPrimitiveUP:case Cmd::DrawIndexedPrimitiveUP:
         case Cmd::Device_DrawRectPatch:case Cmd::Device_DrawTriPatch:case Cmd::Device_Clear:own(core.q.stats.skippedCommands);return true;
         case Cmd::Present:case Cmd::SwapPresent:{
-            core.coopState.store(core.target->TestCooperativeLevel());   // 0.3.204: a skipped Present refreshes the cooperative level too (as present() does), before the ring entry, so a loss is not delayed further
+            if(!core.creatorLifecycle)core.coopState.store(core.target->TestCooperativeLevel());   // 0.3.204: a skipped Present refreshes the cooperative level too (as present() does), before the ring entry, so a loss is not delayed further
             {const std::uint64_t seq=core.q.replayedSeq()+1;auto& e=core.presentRing[core.framesReplayed.load(std::memory_order_relaxed)%StreamCore::kRing];e.hr.store(D3D_OK);e.seq.store(seq);}
             own(core.q.stats.skippedFrames);
             if(get(core.q.stats.skippedFrames)==1&&log){char b[200];std::snprintf(b,sizeof b,"CSTREAM frame skip: first skipped frame=%llu (the replay was two frames behind; draws and Present dropped, state and resources applied)",(unsigned long long)core.framesReplayed.load());log(b);}

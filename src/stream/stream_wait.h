@@ -148,6 +148,7 @@ class Event {
     bool take(){if(!flag_)return false;if(!manual_)flag_=false;return true;}
 public:
     explicit Event(bool manualReset=false):manual_(manualReset){}
+    bool valid()const{return true;}
     Event(const Event&)=delete;Event& operator=(const Event&)=delete;
     void set(){{std::lock_guard<std::mutex> l(m_);flag_=true;}cv_.notify_all();}
     void reset(){std::lock_guard<std::mutex> l(m_);flag_=false;}
