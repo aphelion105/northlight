@@ -56,6 +56,7 @@ struct IDirect3DDevice9 {
     HRESULT SetRenderTarget(unsigned slot,IDirect3DSurface9* value){if(!slot){if(value)value->AddRef();drop(target);target=value;}return 0;}
     HRESULT SetTexture(unsigned slot,IDirect3DBaseTexture9* value){if(!slot){if(value)value->AddRef();drop(texture);texture=value;}return 0;}
     HRESULT SetPixelShader(IDirect3DPixelShader9* value){if(value)value->AddRef();drop(shader);shader=value;return 0;}
+    UINT GetAvailableTextureMem(){return 0;} // This fixture models the baseline memory tier.
     HRESULT GetDeviceCaps(D3DCAPS9* c){*c={};return 0;}
     HRESULT GetVertexShaderConstantF(unsigned first,float* p,unsigned count){std::memcpy(p,vertex+first*4,count*16);return 0;}
     HRESULT SetVertexShaderConstantF(unsigned first,const float* p,unsigned count){std::memcpy(vertex+first*4,p,count*16);return 0;}
@@ -101,6 +102,7 @@ struct NorthlightMaterialMapPersistence {
     enum class Status {Skip,Pending,Miss,Hit};struct Probe {Status status=Status::Skip;std::array<float,4> profile{};};
     NorthlightMaterialMapPersistence(IDirect3DDevice9*,const std::filesystem::path&,const char*,const char* =nullptr,bool=false){}
     void reset(){}void endFrame(){}void report(){}void trimUploads(){}
+    void allowReadbackReuse(bool){}
     Probe probe(IDirect3DTexture9*,const D3DSURFACE_DESC&,bool,unsigned,unsigned,unsigned,std::uint64_t=0,bool=true){return {};}
     bool upload(const Probe&,IDirect3DTexture9*,unsigned,unsigned){return false;}
     void capture(const Probe&,IDirect3DTexture9*,unsigned,unsigned){}
