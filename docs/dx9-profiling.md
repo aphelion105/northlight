@@ -48,6 +48,12 @@ The gameplay benchmark also accepts `--render-profile --profile-updates --shader
 | How long until new GI was consumed? | `gi_first_uses` joins each first-use in a selected window to request, partial/complete worker publication, activation and upload by epoch/request/serial. A request can produce several serials. First-use means the first successful eligible celestial lighting submission, measured on the device thread. |
 | What changed during a long frame? | `slow_frames` joins the longest Present intervals and retained slow records to their frame plus two predecessors. `WORLD_UPDATE` reports point-face refresh reasons, changes to fog keys, atlas bytes, update CPU ns, dropped records and skipped world calls. Counters can overlap. A 120-frame update window intersecting a Present selection can include frames outside it. |
 
+For volumetric fog, the sampled `GPU profile` line splits `FogMarch` into
+`FogAtlasInject`, `FogAtlasTemporal`, `FogAtlasPrefix1` through `FogAtlasPrefix6`,
+and `FogAtlasResolve`. A reused atlas emits only the boundary intervals. A
+temporal interval can contain only setup when the history weight is zero.
+The timestamps include any GPU waits between boundaries.
+
 For a cold entry and two warm mesh publications, run the private solo fixture with `--target world --scene solo --mesh-travel --windows 0` and the candidate DLL/assets. The camera moves 96 yards from the settled spawn and returns. Each leg requires a fixture acknowledgement, a camera near the expected stop and a new worker-start/commit pair since the move. The receipt contains both stops. A `--camera-turn` smoke checks a heading change. The `--scene interior` fixture checks multiple point-shadow publications.
 
 Use `python scripts/analyze_scene_profile.py "$stage/mesh-travel" --mesh-updates` to report whole-log builds, stage totals, per-frame costs, drops and both stop receipts. This mode also accepts raw player logs and preserves builds that ended before publication.

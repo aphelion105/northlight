@@ -217,21 +217,23 @@
             lastFogSource=source;lastFogFirst=first;first=false;
         }
         if(volumeFog){
+            if(profile)profile->mark("FogAtlasInject");
             // The atlas temporal resolve temporarily borrows the near shadow on s2.
             commands.beforeAtlasResolve(c[53]);
             if(!volumeReuse){
                 // Once a moving volume stops, compute one exact frame before
                 // caching it; freezing a blended frame would freeze its lag.
                 const bool history=useHistory&&fogVolumeField==regionalFog.field()&&(volumeMoving||volumeKey!=fogVolumeKey);
-                if(!fogVolume.integrate(d,std::clamp(farZ,128.f,4000.f),c[1],history))return false;
+                if(!fogVolume.integrate(d,std::clamp(farZ,128.f,4000.f),c[1],history,
+                        [profile](const char* pass){if(profile)profile->mark(pass);}))return false;
                 fogVolumeKey=volumeKey;fogVolumeField=regionalFog.field();
             }else ++fogVolume.reuses;
             if(updateFrame)updateProfile->fog(*updateFrame,groupKeys,volumeReuse);
             if(!fogVolume.composite(d,fogScreen.raw().surface,w/2,h/2))return false;
             if(profileSampled())logf("FOG_VOLUME frame=%u grid=%ux%ux64 cached=%u updates=%u reuses=%u reason=%s",frames,fogVolume.cellWidth,fogVolume.cellHeight,unsigned(volumeReuse),fogVolume.updates,fogVolume.reuses,volumeReason);
             commands.afterAtlasResolve(textures[0],textures[2]);
-        }
-        if(profile)profile->mark("FogMarch");
+            if(profile)profile->mark("FogAtlasResolve","FogMarch",volumeReuse?2:9);
+        }else if(profile)profile->mark("FogMarch");
         // 0.3.199 (fog clouds): the moving fog banks, a second half-resolution raymarch into the same fog buffer: rgb added (ONE), the fog already
         // there attenuated by the cloud transmittance (alpha, SRCALPHA); alpha out is the old alpha times it. The first source lights it, ambient once
         // (c27.x=1 in setSource). Afterwards every state the later passes read is put back exactly as the loop above left it (the last source's

@@ -17,17 +17,17 @@ class NorthlightGpuProfile {
     // Task 45: PreCelestial (renderer.cpp) closes the rain/water mask preparation before the celestial passes; the worst case still fits 40.
     // AOBlurSetup and FogBlur split existing intervals without adding draws.
     // HDR decode and celestial work must not be billed to WorldSetup.
-    static constexpr unsigned RingSize=6,MaxMarks=48,StampCount=MaxMarks+2;
+    static constexpr unsigned RingSize=6,MaxMarks=56,StampCount=MaxMarks+2;
     static constexpr uint64_t SamplePeriod=120;
+    struct Aggregate { char label[40]={}; unsigned begin=0,end=0; };
     struct Slot {
         IDirect3DQuery9* stamps[StampCount]={};
         IDirect3DQuery9* frequency=nullptr;
         IDirect3DQuery9* disjoint=nullptr;
         char labels[MaxMarks+1][40]={};
-        char aggregateLabel[40]={};
+        Aggregate aggregates[2];
         uint64_t frame=0,submission[StampCount]={};
-        unsigned marks=0;
-        unsigned aggregateBegin=0,aggregateEnd=0;
+        unsigned marks=0,aggregateCount=0;
         bool pending=false,overflow=false;
     };
     IDirect3DDevice9* device_=nullptr;
@@ -95,9 +95,13 @@ class NorthlightGpuProfile {
             used+=static_cast<size_t>(wrote);
             return true;
         };
+        unsigned aggregate=0;
         for(unsigned i=0;i<intervals&&used+1<sizeof line;++i){
             if(!append(s.labels[i],ticks[i+1]-ticks[i]))break;
-            if(i+1==s.aggregateEnd&&!append(s.aggregateLabel,ticks[s.aggregateEnd]-ticks[s.aggregateBegin]))break;
+            if(aggregate<s.aggregateCount && i+1==s.aggregates[aggregate].end){
+                const auto& group=s.aggregates[aggregate++];
+                if(!append(group.label,ticks[group.end]-ticks[group.begin]))break;
+            }
         }
         if(s.overflow&&used+1<sizeof line)std::snprintf(line+used,sizeof line-used," marks_truncated=1");
         logf("%s",line);
@@ -133,7 +137,7 @@ public:
             unsigned index=(next_+offset)%RingSize;Slot& s=slots_[index];
             if(s.pending)continue;
             if(!prepare(s))return false;
-            s.frame=frameNumber;s.marks=0;s.aggregateEnd=0;s.overflow=false;
+            s.frame=frameNumber;s.marks=0;s.aggregateCount=0;s.overflow=false;
             active_=int(index);next_=(index+1)%RingSize;
             if(!issue(s.disjoint,D3DISSUE_BEGIN,"disjoint begin"))return false;
             if(submissionClock_)s.submission[0]=submissionClock_();
@@ -145,7 +149,7 @@ public:
     uint64_t sampledFrame()const {return active_>=0&&!disabled_?slots_[active_].frame:0;}
     // label names the interval ending here (e.g. mark("AO") after the AO draw).
     // An optional aggregate covers the last span intervals, including this one,
-    // using their existing timestamps. A frame can report one such aggregate.
+    // using their existing timestamps. The two aggregates cover fog and world composition.
     void mark(const char* name,const char* aggregate=nullptr,unsigned span=0){
         if(active_<0||disabled_)return;
         Slot& s=slots_[active_];
@@ -154,10 +158,11 @@ public:
         if(!issue(s.stamps[s.marks+1],D3DISSUE_END,"stage timestamp"))return;
         ++s.marks;
         if(submissionClock_)s.submission[s.marks]=submissionClock_();
-        if(aggregate&&span&&span<=s.marks){
-            label(s.aggregateLabel,aggregate);
-            s.aggregateBegin=s.marks-span;
-            s.aggregateEnd=s.marks;
+        if(aggregate&&span&&span<=s.marks&&s.aggregateCount<2){
+            auto& group=s.aggregates[s.aggregateCount++];
+            label(group.label,aggregate);
+            group.begin=s.marks-span;
+            group.end=s.marks;
         }
     }
     void endFrame(){

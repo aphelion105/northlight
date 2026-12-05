@@ -87,7 +87,8 @@ struct NorthlightFogVolume {
         return true;
     }
     // Caller has finished additive source injection into raw().
-    bool integrate(IDirect3DDevice9* d,float range,const float projection[4],bool useHistory){
+    template<class Mark>
+    bool integrate(IDirect3DDevice9* d,float range,const float projection[4],bool useHistory,Mark mark){
         const unsigned input=raw(),next=(history+2)%3;
         float pass[]={range,0,valid&&useHistory?.85f:0.f,0};
         valid=false; // Never cache a partially written temporal/prefix sequence.
@@ -103,9 +104,12 @@ struct NorthlightFogVolume {
             if(FAILED(draw(d)))return false;
             history=next;
         }
+        mark("FogAtlasTemporal");
         previous[0]=projection[0];previous[1]=projection[1];previous[2]=projection[2];previous[3]=range;
         unsigned source=history;
         const unsigned scratch[2]={(history+2)%3,(history+1)%3};
+        static constexpr const char* labels[]={"FogAtlasPrefix1","FogAtlasPrefix2","FogAtlasPrefix3",
+            "FogAtlasPrefix4","FogAtlasPrefix5","FogAtlasPrefix6"};
         // The first draw integrates the coefficients and combines adjacent slices.
         for(unsigned step=0;step<6;++step){
             const unsigned dest=scratch[step&1];
@@ -115,8 +119,12 @@ struct NorthlightFogVolume {
             // These complete rows were already final when this target was last written.
             const unsigned settledRows=sizeof(void*)==8&&step>=4?(1u<<(step-4))*cellHeight:0;
             if(FAILED(draw(d,settledRows)))return false;source=dest;
+            mark(labels[step]);
         }
         result=source;valid=true;++updates;return true;
+    }
+    bool integrate(IDirect3DDevice9* d,float range,const float projection[4],bool useHistory){
+        return integrate(d,range,projection,useHistory,[](const char*){});
     }
     bool composite(IDirect3DDevice9* d,IDirect3DSurface9* output,unsigned w,unsigned h){
         d->SetTexture(0,nullptr);d->SetTexture(2,nullptr);

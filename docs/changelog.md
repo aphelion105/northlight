@@ -2,6 +2,25 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### D3D9 and D3D11 rendering updates (2026-12-05)
+
+- On x64 D3D9, the last two passes of volumetric fog integration reuse
+  atlas rows already finished by earlier passes. GPU readback of the atlas
+  matched the previous output byte for byte.
+- D3D9 GPU diagnostics break out atlas injection, temporal reprojection,
+  each of the six integration passes, and resolve on x86 and x64.
+  [Profiling guide](dx9-profiling.md)
+- The x64 D3D11 add-on removes two full-screen colour copies between contact
+  occlusion, world composition, and grading when MSAA is active. The fog
+  filter reads the temporal resolve directly and uses separate horizontal and
+  vertical shaders with fixed directions. All 921,600 pixels in the 1440p
+  fog-filter comparison matched byte for byte.
+  [D3D11 setup and validation](x64-d3d11.md)
+- The D3D11 add-on can skip detailed character shadow sampling in conservatively
+  classified fog tiles. Set `NORTHLIGHT_D3D11_FOG_TILES=1` to try it. In Ratchet
+  at 1440p with 4× MSAA on an RTX 4090, fog march GPU time improved, while the
+  95th-percentile game frame interval increased.
+
 ### Vulkan layer uses the shared settings (2026-12-05)
 
 - The stock-client Vulkan layer now reads `northlight-quality.ini`,

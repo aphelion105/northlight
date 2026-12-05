@@ -92,11 +92,14 @@ checks['host: blur unchanged when the pass did not run (fog -> fogBlurred -> fog
     and 'SetRenderTarget(0,final(resolved).surface)' in bl and 'SetTexture(9,horizontal.texture)' in bl
     and 'return resolved?scratch_:raw_' in screen)
 profile_sources=profile_units+fp.src('world_light_history.h').read_text()
-checks['host: FogBlur closes both quads inside the active-fog guard, before c34/composite; worst case fits 48 marks']=(
+atlas_marks=set(re.findall(r'"(FogAtlas(?:Temporal|Prefix\d+))"',fp.src('fog_volume.h').read_text()))
+checks['host: FogBlur closes both quads before c34/composite; profiling has room for the atlas intervals']=(
     bl.count('quad(d,width,height)')==2
     and bl.index('if(!active)return true;')<bl.index('"volume blur horizontal"')<bl.index('"volume blur vertical"')
     and g.index('fogScreen.blur(')<g.index('if(fogActive&&profile)profile->mark("FogBlur")')<g.index('result={finalFog,')
-    and maxMarks==48 and len(set(re.findall(r'profile->mark\("(\w+)"\)',profile_sources)))+10+8<=maxMarks)
+    and atlas_marks=={'FogAtlasTemporal',*(f'FogAtlasPrefix{i}' for i in range(1,7))}
+    and 'profile->mark("FogAtlasResolve","FogMarch",volumeReuse?2:9)' in g
+    and len(set(re.findall(r'profile->mark\("(\w+)"\)',profile_sources)))+10+8+len(atlas_marks)+1<=maxMarks)
 products=w[w.index('void captureProducts('):w.index('bool captureSkippedDiagnostic(')]
 checks['host: composite and current-frame diagnostic product read the final buffer']=(
     'fogResult.image.texture?fogResult.image.texture:screenFallbacks.ao()' in w

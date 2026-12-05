@@ -17,12 +17,12 @@ static void findLog(const char* s){bool found=false;for(auto& l:logs)if(l.find(s
 int main(){
     IDirect3DDevice9 d;
     {NorthlightGpuProfile p(&d);assert(!p.beginFrame(1)&&d.creates==0);assert(p.sampledFrame()==0);assert(p.beginFrame(120));assert(p.sampledFrame()==120);char label[]="AO";p.mark(label);label[0]='X';p.mark("worldComposite");p.endFrame();assert(p.sampledFrame()==0);unsigned before=d.reads;p.poll();assert(d.reads-before==1&&logs.empty());d.ready=true;p.poll();findLog("AO=1.000ms");findLog("worldComposite=1.000ms");findLog("total=3.000ms");assert(!p.beginFrame(120));
-     assert(p.beginFrame(240));for(unsigned i=0;i<50;++i)p.mark("stage");p.endFrame();p.poll();findLog("marks_truncated=1"); /* Exceed the 48-mark effects cap. */
+     assert(p.beginFrame(240));for(unsigned i=0;i<58;++i)p.mark("stage");p.endFrame();p.poll();findLog("marks_truncated=1"); /* Exceed the 56-mark effects cap. */
      assert(p.beginFrame(360));d.disjoint=true;p.endFrame();p.poll();findLog("discarded: disjoint");d.disjoint=false;
      assert(p.beginFrame(480));d.frequency=0;p.endFrame();p.poll();findLog("zero timestamp frequency");d.frequency=1000000;
      p.reset();assert(d.live==0);d.ready=false;
      for(unsigned i=1;i<=6;++i){assert(p.beginFrame(i*120));p.mark("pass");p.endFrame();}
-     assert(!p.beginFrame(840));before=d.reads;p.poll();assert(d.reads-before==6);assert(d.live==6*(48+2+2)); /* 6 slots x (MaxMarks+2 stamps + frequency + disjoint) */d.ready=true;p.poll();assert(p.beginFrame(960));p.mark("recovered");p.endFrame();p.poll();findLog("recovered=1.000ms");
+     assert(!p.beginFrame(840));before=d.reads;p.poll();assert(d.reads-before==6);assert(d.live==6*(56+2+2)); /* 6 slots x (MaxMarks+2 stamps + frequency + disjoint) */d.ready=true;p.poll();assert(p.beginFrame(960));p.mark("recovered");p.endFrame();p.poll();findLog("recovered=1.000ms");
      p.reset();assert(d.live==0);d.failCreate=true;assert(!p.beginFrame(1080));findLog("query creation");auto count=d.creates;assert(!p.beginFrame(1200)&&d.creates==count);p.mark("ignored");p.endFrame();p.poll();assert(d.live==0);
      d.failCreate=false;p.reset();assert(p.beginFrame(120));d.failRead=true;p.endFrame();p.poll();assert(d.live==0);findLog("disjoint read");
      d.failRead=false;p.reset();d.failIssue=true;assert(!p.beginFrame(120));assert(d.live==0);findLog("disjoint begin");d.failIssue=false;
@@ -36,14 +36,14 @@ int main(){
         findLog("WorldCompositeMain=1.000ms WorldComposite=1.000ms");
         logs.clear();
         assert(p.beginFrame(240));
-        p.mark("Fog");
+        p.mark("FogAtlasResolve","FogMarch",1);
         p.mark("WorldCompositeMain");
         p.mark("WorldCompositeUnlit");
         const unsigned before=d.issues;
         p.mark("WorldCompositeRooms","WorldComposite",3);
         assert(d.issues==before+1);
         p.mark("MaterialDetail");p.endFrame();p.poll();
-        findLog("total=6.000ms Fog=1.000ms WorldCompositeMain=1.000ms WorldCompositeUnlit=1.000ms "
+        findLog("total=6.000ms FogAtlasResolve=1.000ms FogMarch=1.000ms WorldCompositeMain=1.000ms WorldCompositeUnlit=1.000ms "
                 "WorldCompositeRooms=1.000ms WorldComposite=3.000ms MaterialDetail=1.000ms tail=1.000ms");
         for(unsigned frame=360;frame<=960;frame+=120){
             logs.clear();assert(p.beginFrame(frame));p.mark("stage");p.endFrame();p.poll();
