@@ -82,6 +82,117 @@ static void testCompositeSampleDarkening(ID3D11Device1 *dev,ID3D11DeviceContext1
     check(std::abs(edge-.1f)<.002f && std::abs(average-.25f)<.002f && alpha==.25f && opaque==1,
           "Darkening preserves positive edge coverage, resolved color and individual alpha");
 }
+static void testContactColorChain(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,UINT samples) {
+    Contact contact;
+    check(contact.init(dev),"Color chain initialization");
+    LightingFixture fixture(dev,ctx,64,64,samples);
+    constexpr UINT n=LightingFixture::size;
+    constexpr auto format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    const UINT rowBytes=n*samples*4;
+    constexpr char code[]=R"(
+        Texture2DMS<float4> Samples : register(t0);
+        float4 Source(float4 p:SV_Position,uint sample:SV_SampleIndex,out float depth:SV_Depth):SV_Target {
+            depth=p.x<32 ? .985 : .993;
+            return float4(.15 + p.x / 256, .25 + p.y / 256, .1 + sample * .15, .3 + sample * .2);
+        }
+        float4 Read(float4 p:SV_Position):SV_Target {
+            uint x=(uint)p.x;
+            return Samples.Load(int2(x / 4,(uint)p.y), x % 4);
+        })";
+    auto compile=[&](const char *entry) {
+        ComPtr<ID3DBlob> bytecode;
+        ComPtr<ID3D11PixelShader> shader;
+        check(SUCCEEDED(D3DCompile(code,sizeof code-1,nullptr,nullptr,nullptr,entry,"ps_5_0",0,0,&bytecode,nullptr)) &&
+              SUCCEEDED(dev->CreatePixelShader(bytecode->GetBufferPointer(),bytecode->GetBufferSize(),nullptr,&shader)),
+              "Color chain fixture shader");
+        return shader;
+    };
+    const auto source=compile("Source"),read=compile("Read");
+
+    Texture decoded;
+    if (samples>1)
+        check(decoded.create(dev,n*samples,n,format,format,{1,0},true),"Color chain sample decode target");
+    D3D11_TEXTURE2D_DESC desc{};
+    (samples>1?decoded.texture:fixture.scene.texture)->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Color chain readback");
+
+    D3D11_TEXTURE3D_DESC lutDesc{2,2,2,1,format,D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE,0,0};
+    using Color=std::array<uint8_t,4>;
+    const Color colors[]={{255,0,0,255},{255,0,255,255},{255,255,0,255},{255,255,255,255},
+                          {0,0,0,255},{0,0,255,255},{0,255,0,255},{0,255,255,255}};
+    const D3D11_SUBRESOURCE_DATA lutData{colors,2*sizeof(Color),4*sizeof(Color)};
+    ComPtr<ID3D11Texture3D> lut;
+    ComPtr<ID3D11ShaderResourceView> luts[3];
+    check(SUCCEEDED(dev->CreateTexture3D(&lutDesc,&lutData,&lut)) &&
+          SUCCEEDED(dev->CreateShaderResourceView(lut.Get(),nullptr,&luts[0])),"Color chain grading LUT");
+    luts[1]=luts[2]=luts[0];
+    const float weights[]={1,0,0,0};
+    NorthlightEffectRegisters::contactRows({n,n,1,1,.1f,100,0,1},.4f,0,2,fixture.screen);
+    fixture.world[34][0]=1;
+    fixture.world[34][3]=4;
+    fixture.world[57][2]=.1f;
+    auto draw=[&](ID3D11RenderTargetView *rtv,ID3D11PixelShader *shader,UINT width,ID3D11DepthStencilView *depth=nullptr) {
+        D3D11_VIEWPORT viewport{0,0,float(width),float(n),0,1};
+        ctx->RSSetViewports(1,&viewport);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+        ctx->OMSetRenderTargets(1,&rtv,depth);
+        ctx->PSSetShader(shader,nullptr,0);
+        ctx->Draw(3,0);
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    };
+    auto render=[&](bool direct,bool world,bool grade,bool witness,unsigned copies) {
+        ctx->ClearState();
+        ctx->ClearDepthStencilView(fixture.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+        draw(fixture.scene.rtv.Get(),source.Get(),n,fixture.depth.Get());
+        fixture.world[195][1]=witness?1.f:0.f;
+        contact.reuseMSAAColor=direct;
+        check(contact.render(dev,ctx,fixture.scene.rtv.Get(),fixture.depth.Get(),fixture.screen,
+                             world?fixture.world:nullptr,grade?luts:nullptr,grade?weights:nullptr),
+              "Color chain render");
+        check(contact.intermediateColorCopies==copies,"Color chain intermediate copy count");
+        auto *output=fixture.scene.texture.Get();
+        if (samples>1) {
+            ctx->PSSetShaderResources(0,1,fixture.scene.srv.GetAddressOf());
+            draw(decoded.rtv.Get(),read.Get(),n*samples);
+            output=decoded.texture.Get();
+        }
+        ctx->ClearState();
+        ctx->CopyResource(staging.Get(),output);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read color chain samples");
+        std::vector<uint8_t> bytes(rowBytes*n);
+        auto *pixels=static_cast<const uint8_t *>(mapped.pData);
+        for (UINT y=0;y<n;++y)
+            std::memcpy(bytes.data()+y*rowBytes,pixels+y*mapped.RowPitch,rowBytes);
+        ctx->Unmap(staging.Get(),0);
+        return bytes;
+    };
+    auto compare=[&](bool world,bool grade,bool witness=false) {
+        const unsigned before=unsigned(world)+unsigned(grade);
+        const unsigned after=samples==1?before:unsigned(witness);
+        const auto legacy=render(false,world,grade,witness,before);
+        check(legacy==render(true,world,grade,witness,after),"Color chain differs at native sample level");
+        return legacy;
+    };
+    const auto contactOnly=compare(false,false);
+    const auto worldOnly=compare(true,false);
+    const auto graded=compare(true,true);
+    check(contactOnly!=worldOnly,"World haze must visibly affect the fixture");
+    check(graded!=worldOnly,"Grading must visibly affect the fixture");
+    compare(false,true);
+    if (samples>1) {
+        compare(true,true,true);
+        check(graded[3]<graded[7] && graded[7]<graded[11] && graded[11]<graded[15],
+              "Color chain sample alpha must exercise all four sample values");
+    }
+    printf("Color chain %ux MSAA: %u native RGBA samples match byte for byte, full-chain copies 2 -> %u\n",
+           samples,n*n*samples,samples==1?2:0);
+}
 static void testLocalLampFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
     LightingFixture f(dev,ctx);
     Texture field;
@@ -194,11 +305,48 @@ static void testHorizonFogComposite(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx
     ctx->ClearState();
 }
 
+static void testFogActorTileGuard(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
+    constexpr auto format=DXGI_FORMAT_R32_FLOAT;
+    constexpr int fine=1024,tiles=64;
+    Texture depth;
+    check(depth.create(dev,fine,fine,format,format,{1,0},false),"Fog actor fixture depth");
+    std::vector<float> pixels(fine*fine,1);
+    for (int y=0;y<fine;y+=47) for (int x=0;x<fine;x+=39)
+        pixels[y*fine+x]=float((x*13+y*7)%1024)/1024;
+    ctx->ClearState();
+    ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,pixels.data(),fine*sizeof(float),0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+    check(contact.buildFogActorTiles(dev,ctx,0,depth.srv.Get()),"Fog actor guard tiles");
+    const auto &guard=contact.fogActorTiles[0].guard;
+    ctx->ClearState();
+    D3D11_TEXTURE2D_DESC desc{};
+    guard.texture->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Fog actor guard readback");
+    ctx->CopyResource(staging.Get(),guard.texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read fog actor guard tiles");
+    unsigned wrong=0;
+    for (int y=0;y<tiles;++y) for (int x=0;x<tiles;++x) {
+        float expected=1;
+        for (int sy=std::max(0,16*y-8);sy<std::min(fine,16*y+24);++sy)
+            for (int sx=std::max(0,16*x-8);sx<std::min(fine,16*x+24);++sx)
+                expected=std::min(expected,pixels[sy*fine+sx]);
+        const auto *actual=reinterpret_cast<const float *>(static_cast<const char *>(mapped.pData)+mapped.RowPitch*y);
+        wrong+=expected!=actual[x];
+    }
+    ctx->Unmap(staging.Get(),0);
+    printf("Fog actor guard: %u incorrect minima in %u tiles\n",wrong,tiles*tiles);
+    check(!wrong,"Every fog actor tile conservatively includes its eight-texel guard");
+}
+
 static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact) {
     using DirectX::PackedVector::XMConvertFloatToHalf;
     using DirectX::PackedVector::XMConvertHalfToFloat;
     constexpr auto fogFormat=DXGI_FORMAT_R16G16B16A16_FLOAT,depthFormat=DXGI_FORMAT_R32_FLOAT;
-    Texture fog,depth;
+    Texture fog,depth,filtered;
     check(contact.fogTemporal.shader && fog.create(dev,3,3,fogFormat,fogFormat,{1,0},true) &&
           depth.create(dev,7,7,depthFormat,depthFormat,{1,0},true),"Fog history fixture targets");
     D3D11_TEXTURE2D_DESC desc{};
@@ -206,6 +354,18 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging;
     check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Fog history readback");
+    check(contact.fogSpatial.shader && filtered.create(dev,3,3,fogFormat,fogFormat,{1,0},true),"Fog edge filter target");
+    using Pixels=std::array<std::array<uint16_t,4>,9>;
+    auto readback=[&](const Texture &image) {
+        ctx->CopyResource(staging.Get(),image.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read fog pixels");
+        Pixels pixels{};
+        for (unsigned y=0;y<3;++y)
+            std::memcpy(pixels.data()+3*y,static_cast<const char *>(mapped.pData)+mapped.RowPitch*y,3*sizeof pixels[0]);
+        ctx->Unmap(staging.Get(),0);
+        return pixels;
+    };
     float rows[256][4]{};
     constexpr float identity[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
     NorthlightEffectRegisters::cameraRows({7,7,1,1,.1f,100,0,1},identity,rows);
@@ -217,29 +377,49 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     ctx->PSSetConstantBuffers(0,1,contact.constants.GetAddressOf());
     ctx->PSSetSamplers(1,1,contact.point.GetAddressOf());
     ctx->PSSetSamplers(9,1,contact.point.GetAddressOf());
+    bool comparedFilter=false;
     auto draw=[&](const char *scene,float deviceDepth,bool seed,bool reuse,float red,float alpha,bool asymmetric=false) {
-        uint16_t values[9][4];
+        Pixels values;
         constexpr float priorColumns[]={.4f,.6f,.85f};
         for (unsigned i=0;i<9;++i) {
             const float light=seed?(asymmetric?priorColumns[i%3]:.7f):i==4?.3f:.55f;
-            std::fill_n(values[i],3,XMConvertFloatToHalf(light));
+            std::fill_n(values[i].begin(),3,XMConvertFloatToHalf(light));
             values[i][3]=XMConvertFloatToHalf(seed?.6f:i==4?.8f:.5f);
         }
-        ctx->UpdateSubresource(fog.texture.Get(),0,nullptr,values,3*sizeof values[0],0);
+        ctx->UpdateSubresource(fog.texture.Get(),0,nullptr,values.data(),3*sizeof values[0],0);
         const float clear[]={deviceDepth,0,0,0};
         ctx->ClearRenderTargetView(depth.rtv.Get(),clear);
-        check(history.resolve(dev,ctx,contact.fogTemporal,contact.constants.Get(),contact.point.Get(),
-                              contact.linear.Get(),fog,depth.srv.Get(),3,3,rows,scene,false)==reuse,
-              "Fog history admission");
+        const auto &resolved=history.resolve(dev,ctx,contact.fogTemporal,contact.constants.Get(),contact.point.Get(),
+                                             contact.linear.Get(),fog,depth.srv.Get(),3,3,rows,scene,false);
+        check((&resolved!=&fog)==reuse,"Fog history admission");
         history.endFrame();
-        ctx->CopyResource(staging.Get(),fog.texture.Get());
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read fog history");
-        const auto *center=reinterpret_cast<const uint16_t *>(static_cast<const char *>(mapped.pData)+mapped.RowPitch)+4;
-        const float r=XMConvertHalfToFloat(center[0]),a=XMConvertHalfToFloat(center[3]);
-        ctx->Unmap(staging.Get(),0);
+        const auto historyPixels=readback(resolved);
+        const float r=XMConvertHalfToFloat(historyPixels[4][0]),a=XMConvertHalfToFloat(historyPixels[4][3]);
         printf("Fog history RGB %.4f, transmission %.4f\n",r,a);
         check(std::abs(r-red)<.002f && std::abs(a-alpha)<.002f,"Fog history clamps scattering and validates previous receiver depth");
+        if (reuse && !comparedFilter) {
+            check(readback(fog)==values,"Temporal resolve leaves the raw fog texture intact");
+            Texture copied,scratch;
+            check(copied.create(dev,3,3,fogFormat,fogFormat,{1,0},false) &&
+                  scratch.create(dev,3,3,fogFormat,fogFormat,{1,0},true),"Fog filter comparison targets");
+            ctx->CopyResource(copied.texture.Get(),resolved.texture.Get());
+            auto blur=[&](const Texture &input) {
+                rows[34][0]=2; rows[34][1]=0;
+                ctx->UpdateSubresource(contact.constants.Get(),0,nullptr,rows,0,0);
+                contact.fogSpatial.draw(ctx,scratch.rtv.Get(),3,3,input.srv.Get(),depth.srv.Get(),nullptr);
+                rows[34][0]=0; rows[34][1]=2;
+                ctx->UpdateSubresource(contact.constants.Get(),0,nullptr,rows,0,0);
+                contact.fogSpatial.draw(ctx,filtered.rtv.Get(),3,3,scratch.srv.Get(),depth.srv.Get(),nullptr);
+                ctx->OMSetRenderTargets(0,nullptr,nullptr);
+                return readback(filtered);
+            };
+            const auto withCopy=blur(copied),direct=blur(resolved);
+            rows[34][1]=0;
+            check(direct==withCopy && direct!=historyPixels && readback(resolved)==historyPixels,
+                  "Direct fog filtering matches the copy path and preserves temporal history");
+            comparedFilter=true;
+            puts("Direct fog filtering matches all 36 FP16 values and preserves history");
+        }
     };
     draw("Azeroth",.6f,true,false,.7f,.6f);
     draw("Azeroth",.6f,false,true,.5125f,.63f);
@@ -260,8 +440,6 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
     const float uv=.5f+.5f*(rayX*cosYaw-sinYaw)/(rayX*sinYaw+cosYaw);
     const float reprojected=.4f+.2f*(3*uv-.5f);
     draw("Northrend",.6f,false,true,.3f+.85f*(reprojected-.3f),.63f);
-    Texture filtered;
-    check(contact.fogSpatial.shader && filtered.create(dev,3,3,fogFormat,fogFormat,{1,0},true),"Fog edge filter target");
     uint16_t beam[9][4]{};
     for (unsigned i=0;i<9;++i) beam[i][3]=XMConvertFloatToHalf(1);
     beam[4][0]=XMConvertFloatToHalf(1); beam[4][3]=XMConvertFloatToHalf(.4f);
@@ -274,18 +452,148 @@ static void testFogHistory(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact 
         ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,opaque,sizeof opaque[0],0);
         contact.fogSpatial.draw(ctx,filtered.rtv.Get(),3,3,fog.srv.Get(),depth.srv.Get(),nullptr);
         ctx->OMSetRenderTargets(0,nullptr,nullptr);
-        ctx->CopyResource(staging.Get(),filtered.texture.Get());
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read the filtered fog edge");
-        const auto *center=reinterpret_cast<const uint16_t *>(static_cast<const char *>(mapped.pData)+mapped.RowPitch)+4;
-        const float red=XMConvertHalfToFloat(center[0]),alpha=XMConvertHalfToFloat(center[3]);
-        ctx->Unmap(staging.Get(),0);
+        const auto pixels=readback(filtered);
+        const float red=XMConvertHalfToFloat(pixels[4][0]),alpha=XMConvertHalfToFloat(pixels[4][3]);
         printf("Fog spatial filter %s: scatter %.4f, transmission %.4f\n",edge?"depth edge":"same depth",red,alpha);
         check(std::abs(red-(edge?1.f:.375f))<.002f && std::abs(alpha-(edge?.4f:.775f))<.002f,
               "Fog blur softens beams within their surface and preserves foreground silhouettes");
     }
     ctx->ClearState();
 }
+static void testFogDirections(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,UINT w,UINT h,bool benchmark=false) {
+    using DirectX::PackedVector::XMConvertFloatToHalf;
+    constexpr auto format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    const UINT hw=std::max(1u,w/2),hh=std::max(1u,h/2);
+    check(contact.fogSpatial.shader && contact.fogHorizontal.shader && contact.fogVertical.shader,"Fog blur shaders");
+    Texture input,depth,scratch,reference,specialized;
+    check(input.create(dev,hw,hh,format,format,{1,0},false) &&
+          depth.create(dev,w,h,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},false) &&
+          scratch.create(dev,hw,hh,format,format,{1,0},true) &&
+          reference.create(dev,hw,hh,format,format,{1,0},true) &&
+          specialized.create(dev,hw,hh,format,format,{1,0},true),"Fog blur textures");
+    using Pixel=std::array<uint16_t,4>;
+    std::vector<Pixel> fog(hw*hh);
+    std::vector<float> z(w*h);
+    uint32_t seed=123456789;
+    auto next=[&] {
+        seed=1664525u*seed+1013904223u;
+        return float(seed>>16)/65535.f;
+    };
+    for (auto &p:fog)
+        p={XMConvertFloatToHalf(4*next()),XMConvertFloatToHalf(next()),
+           XMConvertFloatToHalf(.0001f*next()),XMConvertFloatToHalf(next())};
+    for (UINT y=0;y<h;++y) for (UINT x=0;x<w;++x)
+        z[y*w+x]=x<w/3?.8f:((x/21+y/11)%3==0?1.f:.95f+.049f*next());
+    ctx->ClearState();
+    ctx->UpdateSubresource(input.texture.Get(),0,nullptr,fog.data(),hw*sizeof(Pixel),0);
+    ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,z.data(),w*sizeof(float),0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(contact.vs.Get(),nullptr,0);
+    ctx->PSSetConstantBuffers(0,1,contact.constants.GetAddressOf());
+    ctx->PSSetSamplers(1,1,contact.point.GetAddressOf());
+    ctx->PSSetSamplers(9,1,contact.point.GetAddressOf());
+    constexpr float identity[]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    float rows[256][4]{};
+    NorthlightEffectRegisters::cameraRows({w,h,1,1,.1f,100,0,1},identity,rows);
+    auto draw=[&](unsigned mode) {
+        if (mode==1) {
+            contact.fogHorizontal.draw(ctx,scratch.rtv.Get(),hw,hh,input.srv.Get(),depth.srv.Get(),nullptr);
+            contact.fogVertical.draw(ctx,specialized.rtv.Get(),hw,hh,scratch.srv.Get(),depth.srv.Get(),nullptr);
+            return;
+        }
+        rows[34][0]=2; rows[34][1]=0;
+        ctx->UpdateSubresource(contact.constants.Get(),0,nullptr,rows,0,0);
+        contact.fogSpatial.draw(ctx,scratch.rtv.Get(),hw,hh,input.srv.Get(),depth.srv.Get(),nullptr);
+        rows[34][0]=0; rows[34][1]=2;
+        ctx->UpdateSubresource(contact.constants.Get(),0,nullptr,rows,0,0);
+        contact.fogSpatial.draw(ctx,reference.rtv.Get(),hw,hh,scratch.srv.Get(),depth.srv.Get(),nullptr);
+    };
+    draw(0);
+    draw(1);
+    if (benchmark) {
+        constexpr unsigned pairs=12,frames=8,modes=2;
+        struct Sample { ComPtr<ID3D11Query> begin,end; };
+        Sample samples[pairs][modes];
+        ComPtr<ID3D11Query> interval;
+        const D3D11_QUERY_DESC timestamp{D3D11_QUERY_TIMESTAMP,0},disjoint{D3D11_QUERY_TIMESTAMP_DISJOINT,0};
+        check(SUCCEEDED(dev->CreateQuery(&disjoint,&interval)),"Fog benchmark timebase");
+        for (auto &pair:samples) for (auto &sample:pair)
+            check(SUCCEEDED(dev->CreateQuery(&timestamp,&sample.begin)) &&
+                  SUCCEEDED(dev->CreateQuery(&timestamp,&sample.end)),"Fog benchmark timestamps");
+        for (unsigned warm=0;warm<4;++warm) for (unsigned mode=0;mode<modes;++mode) draw(mode);
+        ctx->Begin(interval.Get());
+        for (unsigned i=0;i<pairs;++i) for (unsigned j=0;j<modes;++j) {
+            const unsigned mode=(i+j)%modes;
+            const auto &sample=samples[i][mode];
+            ctx->End(sample.begin.Get());
+            for (unsigned k=0;k<frames;++k) draw(mode);
+            ctx->End(sample.end.Get());
+        }
+        ctx->End(interval.Get());
+        ctx->Flush();
+        const auto deadline=GetTickCount64()+10000;
+        auto result=[&](ID3D11Query *query,void *value,UINT bytes) {
+            HRESULT hr;
+            while ((hr=ctx->GetData(query,value,bytes,D3D11_ASYNC_GETDATA_DONOTFLUSH))==S_FALSE &&
+                   GetTickCount64()<deadline) Sleep(1);
+            check(hr==S_OK,"Fog benchmark timestamp collection");
+        };
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT timing{};
+        result(interval.Get(),&timing,sizeof timing);
+        check(!timing.Disjoint && timing.Frequency,"Disjoint fog benchmark GPU timestamps");
+        double times[modes][pairs]{};
+        for (unsigned i=0;i<pairs;++i) for (unsigned mode=0;mode<modes;++mode) {
+            UINT64 begin=0,end=0;
+            result(samples[i][mode].begin.Get(),&begin,sizeof begin);
+            result(samples[i][mode].end.Get(),&end,sizeof end);
+            times[mode][i]=1000.0*(end-begin)/(timing.Frequency*frames);
+        }
+        const char *names[]={"two draws","fixed-direction draws"};
+        for (unsigned mode=0;mode<modes;++mode) {
+            std::sort(std::begin(times[mode]),std::end(times[mode]));
+            printf("Fog %s at %ux%u: median %.5f ms per filter (range %.5f to %.5f, %u batches of %u)\n",
+                   names[mode],w,h,(times[mode][pairs/2-1]+times[mode][pairs/2])*.5,
+                   times[mode][0],times[mode][pairs-1],pairs,frames);
+        }
+    }
+    ctx->ClearState();
+
+    D3D11_TEXTURE2D_DESC desc{};
+    reference.texture->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Fog tile readback");
+    auto read=[&](const Texture &texture,std::vector<Pixel> &pixels) {
+        ctx->CopyResource(staging.Get(),texture.texture.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"Read fog tile output");
+        for (UINT y=0;y<hh;++y)
+            std::memcpy(pixels.data()+hw*y,static_cast<const char *>(mapped.pData)+mapped.RowPitch*y,hw*sizeof(Pixel));
+        ctx->Unmap(staging.Get(),0);
+    };
+    std::vector<Pixel> expected(hw*hh),actual(hw*hh);
+    read(reference,expected);
+    auto compare=[&](const char *name,const Texture &texture,unsigned allowedPixels) {
+        read(texture,actual);
+        unsigned differences=0;
+        int maxSteps=0;
+        bool alphaMatches=true;
+        for (UINT i=0;i<actual.size();++i) if (expected[i]!=actual[i]) {
+            if (differences++==0)
+                printf("First fog difference at %u,%u: %04x/%04x/%04x/%04x vs %04x/%04x/%04x/%04x\n",i%hw,i/hw,
+                       expected[i][0],expected[i][1],expected[i][2],expected[i][3],
+                       actual[i][0],actual[i][1],actual[i][2],actual[i][3]);
+            for (unsigned c=0;c<4;++c)
+                maxSteps=std::max(maxSteps,std::abs(int(expected[i][c])-int(actual[i][c])));
+            alphaMatches&=expected[i][3]==actual[i][3];
+        }
+        printf("Fog %s %ux%u: %u differing pixels of %u (%u RGBA16F bytes), max %d FP16 steps\n",
+               name,hw,hh,differences,hw*hh,hw*hh*unsigned(sizeof(Pixel)),maxSteps);
+        return differences<=allowedPixels && maxSteps<=1 && alphaMatches;
+    };
+    check(compare("fixed-direction draws",specialized,0),"Fixed-direction blur differs from the reference");
+}
+
 static void test(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &contact,UINT samples,UINT w,UINT h) {
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width=w; desc.Height=h; desc.ArraySize=desc.MipLevels=1; desc.SampleDesc.Count=samples;
@@ -1054,7 +1362,7 @@ static void testDirectWaterFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Cont
     const auto depth=[](float d) {return (100.f-10.f/d)/99.9f;};
     D3D11_TEXTURE2D_DESC sampleDesc{1,1,1,1,DXGI_FORMAT_R16G16B16A16_FLOAT,{1,0},D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ,0};
     ComPtr<ID3D11Texture2D> staging;check(SUCCEEDED(dev->CreateTexture2D(&sampleDesc,nullptr,&staging)),"Water medium sample");
-    const auto sample=[&](Texture &src) {
+    const auto sample=[&](const Texture &src) {
         const D3D11_BOX box{n/4,n/4,0,n/4+1,n/4+1,1};
         ctx->CopySubresourceRegion(staging.Get(),0,0,0,0,src.texture.Get(),0,&box);
         D3D11_MAPPED_SUBRESOURCE read{};
@@ -1719,6 +2027,11 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
 int wmain(int argc,wchar_t **argv) try {
     ComPtr<ID3D11Device> device;
     check(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,nullptr)),"Hardware D3D11 device");
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC adapterDesc{};
+    if (SUCCEEDED(device.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
+        SUCCEEDED(adapter->GetDesc(&adapterDesc))) printf("D3D11 GPU: %ls\n",adapterDesc.Description);
     ComPtr<ID3D11Device1> dev;
     ComPtr<ID3D11DeviceContext1> ctx;
     check(SUCCEEDED(device.As(&dev)),"Device 11.1 interface");
@@ -1842,9 +2155,17 @@ int wmain(int argc,wchar_t **argv) try {
     run(testMaterialHeightProfile,contact);
     run(testDisplacement,contact);
     run(testCompositeSampleDarkening,contact);
+    run(testContactColorChain,1);
+    run(testContactColorChain,4);
     run(testLocalLampFog,contact);
     run(testHorizonFogComposite,contact);
     run(testFogHistory,contact);
+    if (contact.useFogActorTiles) run(testFogActorTileGuard,contact);
+    run(testFogDirections,contact,1,1,false);
+    run(testFogDirections,contact,13,11,false);
+    run(testFogDirections,contact,35,19,false);
+    run(testFogDirections,contact,96,72,false);
+    run(testFogDirections,contact,2560,1440,GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_FOG_BENCH",nullptr,0)>0);
     run(test,contact,1,128,80);
     run(test,contact,4,125,81);
     run(testClouds,contact);

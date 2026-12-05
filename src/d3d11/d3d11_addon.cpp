@@ -51,6 +51,63 @@ constexpr GUID shaderLights={0xc7579096,0xba56,0x4efa,{0x98,0xe4,0x91,0x28,0x8a,
 constexpr GUID receiverShader={0x49ccc441,0x18b6,0x4064,{0x91,0xf5,0xa2,0xdb,0x20,0xad,0x61,0xfc}};
 constexpr GUID receiverPixel={0x70cd4643,0x4a2c,0x49fa,{0x91,0xdd,0xc3,0x0b,0x50,0x71,0xe7,0x94}};
 struct Rows { float c[31][4]; };
+struct ColorChainTimer {
+    struct Sample {
+        ComPtr<ID3D11Query> disjoint,begin,end;
+        LARGE_INTEGER qpc{};
+        unsigned copies=0;
+        bool pending=false,valid=false;
+    };
+    std::array<Sample,8> samples;
+    LARGE_INTEGER frequency{};
+    unsigned frame=0;
+
+    bool init(ID3D11Device *device) {
+        const D3D11_QUERY_DESC span{D3D11_QUERY_TIMESTAMP_DISJOINT,0};
+        const D3D11_QUERY_DESC stamp{D3D11_QUERY_TIMESTAMP,0};
+        if (!QueryPerformanceFrequency(&frequency)) return false;
+        for (auto &sample:samples)
+            if (FAILED(device->CreateQuery(&span,&sample.disjoint)) ||
+                FAILED(device->CreateQuery(&stamp,&sample.begin)) ||
+                FAILED(device->CreateQuery(&stamp,&sample.end))) return false;
+        return true;
+    }
+
+    Sample *begin(ID3D11DeviceContext *context) {
+        Sample *available=nullptr;
+        for (auto &sample:samples) {
+            if (sample.pending) {
+                constexpr auto flags=D3D11_ASYNC_GETDATA_DONOTFLUSH;
+                D3D11_QUERY_DATA_TIMESTAMP_DISJOINT duration{};
+                UINT64 begin=0,end=0;
+                if (context->GetData(sample.disjoint.Get(),&duration,sizeof duration,flags)!=S_OK ||
+                    context->GetData(sample.begin.Get(),&begin,sizeof begin,flags)!=S_OK ||
+                    context->GetData(sample.end.Get(),&end,sizeof end,flags)!=S_OK) continue;
+                sample.pending=false;
+                if (sample.valid && !duration.Disjoint && duration.Frequency && end>begin) {
+                    char message[192];
+                    std::snprintf(message,sizeof message,
+                        "Northlight D3D11 color chain gpuMs=%.6f copies=%u qpc=%lld qpcHz=%lld",
+                        1000.0*(end-begin)/duration.Frequency,sample.copies,sample.qpc.QuadPart,frequency.QuadPart);
+                    log::message(log::level::info,message);
+                }
+            }
+            if (!available) available=&sample;
+        }
+        if (!available || frame++%4!=0) return nullptr;
+        QueryPerformanceCounter(&available->qpc);
+        context->Begin(available->disjoint.Get());
+        context->End(available->begin.Get());
+        return available;
+    }
+    static void end(ID3D11DeviceContext *context,Sample &sample,bool valid,unsigned copies) {
+        context->End(sample.end.Get());
+        context->End(sample.disjoint.Get());
+        sample.pending=true;
+        sample.valid=valid;
+        sample.copies=copies;
+    }
+};
 struct Frame {
     ComPtr<ID3D11RenderTargetView> backdropColor;
     MenuFrame backdropModel,backdropProof;
@@ -83,6 +140,8 @@ struct Frame {
 };
 struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
     Contact contact;
+    std::unique_ptr<ColorChainTimer> colorChainTimer;
+    std::unique_ptr<FogGpuProfile> fogProfile;
     PrelitReceivers prelit;
     ReceiverNormals receiverNormals;
     ReceiverKind receiver=ReceiverKind::Ordinary;
@@ -232,6 +291,14 @@ void onSwapchain(api::swapchain *chain,bool) {
     auto *d=reinterpret_cast<ID3D11Device *>(chain->get_device()->get_native());
     if (FAILED(d->QueryInterface(IID_PPV_ARGS(&s->device)))) return;
     s->device->GetImmediateContext1(&s->context);
+    if (GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_PROFILE_COLOR_CHAIN",nullptr,0)>0) {
+        auto timer=std::make_unique<ColorChainTimer>();
+        if (timer->init(d)) s->colorChainTimer=std::move(timer);
+    }
+    if (GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_PROFILE_FOG",nullptr,0)>0) {
+        auto profile=std::make_unique<FogGpuProfile>();
+        if (profile->init(d)) s->fogProfile=std::move(profile);
+    }
     s->nativeLights.init(d);
     wchar_t exe[32768];
     auto length=GetModuleFileNameW(nullptr,exe,32768);
@@ -1322,14 +1389,27 @@ void apply(Device &s) {
     }
     frame.world[196][0]=actorLighting.receiverNormals?float(s.receiverNormals.dims.SampleDesc.Count):0.f;
     frame.world[196][2]=s.materials && s.materials->deviceDepth?1.f:0.f;
-    if (s.contact.render(s.device.Get(),s.context.Get(),s.frame.color.Get(),s.frame.depth.Get(),s.frame.rows,s.frame.world,
+    auto *fogSample=s.fogProfile?s.fogProfile->begin(s.context.Get(),
+        [](const FogGpuProfile::Sample &sample,double marchMs,double lampMs,LONGLONG hz) {
+            char msg[224];
+            std::snprintf(msg,sizeof msg,
+                "Northlight D3D11 fog GPU marchMs=%.6f lampMs=%.6f mode=%s sources=%u tiled=%u qpc=%lld qpcHz=%lld",
+                marchMs,lampMs,sample.mode,sample.sources,sample.tiledSources,sample.qpc.QuadPart,hz);
+            log::message(log::level::info,msg);
+        }):nullptr;
+    auto *colorSample=s.colorChainTimer?s.colorChainTimer->begin(s.context.Get()):nullptr;
+    const bool colorRendered=s.contact.render(s.device.Get(),s.context.Get(),s.frame.color.Get(),s.frame.depth.Get(),s.frame.rows,s.frame.world,
                          s.frame.graded?s.appearance->volumes:nullptr,s.frame.gradeWeights,
                          nearMap,shadow?s.shadows->view(1):nullptr,probes,
                          frame.fogField.Get(),frame.world[52][0]>0?&frame.lamps:nullptr,
                          pointCount?s.shadows->points():nullptr,(pointCount || actorLighting.cubes)?s.shadows->pointSampler():nullptr,
                          clouds,fogNoise,&actorLighting,prelit,rigid,&frame.fogLighting,
                          frame.hasScene && frame.camera && !s.settings.debug?frame.scene.map:nullptr,
-                         s.capture.active || s.capture.finished)) {
+                         s.capture.active || s.capture.finished,fogSample,&s.capture);
+    if (fogSample) FogGpuProfile::end(s.context.Get(),*fogSample);
+    if (colorSample)
+        ColorChainTimer::end(s.context.Get(),*colorSample,colorRendered,s.contact.intermediateColorCopies);
+    if (colorRendered) {
         frame.worldRendered=true;
         if (shadow) {
             unsigned surfaces=0,fogSources=0;float prior=0;
@@ -1475,6 +1555,8 @@ void apply(Device &s) {
         }
         if (preserveNames) s.names->finish(s.device.Get(),s.context.Get(),s.contact,frame.color.Get(),frame.depth.Get(),false);
         s.capture.save(s.device.Get(),s.context.Get(),frame.color.Get(),"world.frame");
+        if (s.contact.fogRendered)
+            s.capture.save(s.device.Get(),s.context.Get(),s.contact.targets.fog.rtv.Get(),"fog-medium.frame");
         const unsigned movingGI=probes?s.probes->movingProbeCount(frame.scene.map):0;
         if (++s.frames==1 || s.frames==60 || (probes && !s.reportedGI) || (pointCount && !s.reportedPoints) || (movingGI && !s.reportedMovingGI)) {
             if (clouds && s.frames==60) {

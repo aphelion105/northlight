@@ -29,11 +29,17 @@
 #include "LocalLampFog.h"
 #include "ResolveFogHistory.h"
 #include "FilterFogEdges.h"
+#include "FilterFogHorizontal.h"
+#include "FilterFogVertical.h"
 #include "WitnessFogHistory.h"
 #include "ForeverFog.h"
 #include "ForeverFogActor.h"
 #include "ForeverFogNoNoise.h"
 #include "ForeverFogActorNoNoise.h"
+#include "ForeverFogActorTiled.h"
+#include "ForeverFogActorTiledNoNoise.h"
+#include "FogActorMin4.h"
+#include "FogActorMinGuard.h"
 #include "WorldMoonCloudSky.h"
 #include "FogClouds.h"
 #include "FogCloudsActor.h"
@@ -46,6 +52,8 @@
 #include "d3d11_clouds.h"
 #include "d3d11_froxel.h"
 #include "d3d11_water_fog_march.h"
+#include "d3d11_fog_profile.h"
+#include "d3d11_frame_capture.h"
 namespace nl11 {
 struct LampConstants {
     float position[128][4]{},colour[128][4]{};
@@ -121,7 +129,7 @@ struct Pass {
             else if (!strcmp(bind.Name,"ShadowFar")) shadows[1]=bind.BindPoint;
             else if (!strcmp(bind.Name,"NormalBuffer")) shadows[2]=bind.BindPoint;
             else if (!strcmp(bind.Name,"ActorMap") || !strcmp(bind.Name,"FogActorMap")) shadows[3]=bind.BindPoint;
-            else if (!strcmp(bind.Name,"ActorTileMap")) shadows[4]=bind.BindPoint;
+            else if (!strcmp(bind.Name,"ActorTileMap") || !strcmp(bind.Name,"FogActorTiles")) shadows[4]=bind.BindPoint;
             else if (!strcmp(bind.Name,"ProbeR")) probes[0]=bind.BindPoint;
             else if (!strcmp(bind.Name,"ProbeG")) probes[1]=bind.BindPoint;
             else if (!strcmp(bind.Name,"ProbeB")) probes[2]=bind.BindPoint;
@@ -179,18 +187,18 @@ struct FogHistory {
         written=false;
     }
 
-    bool resolve(ID3D11Device *dev,ID3D11DeviceContext *ctx,const Pass &pass,ID3D11Buffer *constants,
-                 ID3D11SamplerState *point,ID3D11SamplerState *linear,Texture &fog,ID3D11ShaderResourceView *depth,
-                 UINT w,UINT h,const float (*world)[4],const char *scene,bool movingBanks,
-                 ID3D11PixelShader *witnessShader=nullptr) {
+    const Texture& resolve(ID3D11Device *dev,ID3D11DeviceContext *ctx,const Pass &pass,ID3D11Buffer *constants,
+                           ID3D11SamplerState *point,ID3D11SamplerState *linear,const Texture &fog,
+                           ID3D11ShaderResourceView *depth,UINT w,UINT h,const float (*world)[4],const char *scene,
+                           bool movingBanks,ID3D11PixelShader *witnessShader=nullptr) {
         if (!pass.shader || pass.scene<0 || pass.depth<0 || pass.previousFog<0 || pass.previousDistance<0 ||
-            !scene || !*scene || written) return false;
+            !scene || !*scene || written) return fog;
         if (!frames[0].fog.srv) {
             Frame created[2];
             for (auto &frame:created) {
                 constexpr auto rgba=DXGI_FORMAT_R16G16B16A16_FLOAT,scalar=DXGI_FORMAT_R32_FLOAT;
                 if (!frame.fog.create(dev,w,h,rgba,rgba,{1,0},true) ||
-                    !frame.distance.create(dev,w,h,scalar,scalar,{1,0},true)) return false;
+                    !frame.distance.create(dev,w,h,scalar,scalar,{1,0},true)) return fog;
             }
             for (unsigned i=0;i<2;++i) frames[i]=std::move(created[i]);
         }
@@ -233,7 +241,6 @@ struct FogHistory {
         ctx->PSSetShaderResources(0,16,inputs);
         if (reuse && witnessShader && !pending && (travel>.000004f || turn>1e-8f) && GetTickCount64()>=nextWitness)
             measure(dev,ctx,witnessShader,fog,target);
-        if (reuse) ctx->CopyResource(fog.texture.Get(),target.fog.texture.Get());
         ID3D11SamplerState *worldSamplers[]={point,linear};
         ctx->PSSetSamplers(14,2,worldSamplers);
         ctx->UpdateSubresource(constants,0,nullptr,world,0,0);
@@ -251,10 +258,10 @@ struct FogHistory {
         std::memcpy(projection,world,sizeof projection);
         depthScale=world[2][0]; mode=world[21][0]; map=scene;
         next^=1; written=true;
-        return reuse;
+        return reuse?target.fog:fog;
     }
 
-    void measure(ID3D11Device *dev,ID3D11DeviceContext *ctx,ID3D11PixelShader *shader,Texture &raw,Frame &resolved) {
+    void measure(ID3D11Device *dev,ID3D11DeviceContext *ctx,ID3D11PixelShader *shader,const Texture &raw,Frame &resolved) {
         nextWitness=GetTickCount64()+400;
         if (!witness) {
             const D3D11_QUERY_DESC query{D3D11_QUERY_OCCLUSION,0};
@@ -285,14 +292,23 @@ struct Targets {
     UINT w=0,h=0;
     DXGI_FORMAT colorFormat{},depthFormat{};
     DXGI_SAMPLE_DESC samples{};
+    bool sceneTargetAttempted=false;
 
     bool prepare(ID3D11Device *d, const D3D11_TEXTURE2D_DESC &color,
-                 DXGI_FORMAT rtvFormat, const D3D11_TEXTURE2D_DESC &z) {
+                 DXGI_FORMAT rtvFormat, const D3D11_TEXTURE2D_DESC &z,bool reuseMSAAColor=false) {
         if (color.Width!=z.Width || color.Height!=z.Height ||
             color.SampleDesc.Count!=z.SampleDesc.Count || color.ArraySize!=1 || z.ArraySize!=1 ||
             color.MipLevels!=1 || z.MipLevels!=1) return false;
         if (w==z.Width && h==z.Height && colorFormat==rtvFormat && depthFormat==z.Format &&
-            samples.Count==z.SampleDesc.Count && samples.Quality==z.SampleDesc.Quality) return true;
+            samples.Count==z.SampleDesc.Count && samples.Quality==z.SampleDesc.Quality) {
+            // A weather or back-buffer copy may have prepared the SRV first.
+            if (reuseMSAAColor && samples.Count>1 && !sceneTargetAttempted) {
+                sceneTargetAttempted=true;
+                Texture bindable;
+                if (bindable.create(d,w,h,rtvFormat,rtvFormat,{1,0},true)) scene=std::move(bindable);
+            }
+            return true;
+        }
         DXGI_FORMAT storage,view;
         switch(z.Format) {
         case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
@@ -306,7 +322,10 @@ struct Targets {
         Targets next;
         const UINT halfW=std::max(1u,z.Width/2),halfH=std::max(1u,z.Height/2);
         constexpr auto ambient=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        if (!next.scene.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},false) ||
+        next.sceneTargetAttempted=reuseMSAAColor && z.SampleDesc.Count>1;
+        if (next.sceneTargetAttempted &&
+            !next.scene.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},true)) next.scene=Texture{};
+        if ((!next.scene.srv && !next.scene.create(d,z.Width,z.Height,rtvFormat,rtvFormat,{1,0},false)) ||
             !next.depth.create(d,z.Width,z.Height,storage,view,z.SampleDesc,false) ||
             (z.SampleDesc.Count>1 && !next.resolved.create(d,z.Width,z.Height,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_FLOAT,{1,0},true)) ||
             (z.SampleDesc.Count>1 && (!next.originalSamples.create(d,z.Width,z.Height,rtvFormat,rtvFormat,z.SampleDesc,false) ||
@@ -369,7 +388,15 @@ struct Contact {
     ComPtr<ID3D11BlendState> writeAlpha,cloudBlend,bankBlend,lampFogBlend;
     Pass cloudSky,banks,banksAmbient,fogActor,banksActor;
     Pass authoredFog,authoredFogActor,authoredFogQuiet,authoredFogActorQuiet;
-    Pass lampFog,fogTemporal,fogSpatial;
+    Pass authoredFogActorTiled,authoredFogActorTiledQuiet;
+    ComPtr<ID3D11PixelShader> fogActorMin4,fogActorMinGuard;
+    struct FogActorTiles { Texture coarse,guard; };
+    FogActorTiles fogActorTiles[2];
+    bool useFogActorTiles=[] {
+        wchar_t value[2]{};
+        return GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_FOG_TILES",value,2)==1 && value[0]==L'1';
+    }();
+    Pass lampFog,fogTemporal,fogSpatial,fogHorizontal,fogVertical;
     Pass moonFloor,moonFloorActor;
     FogFroxels<Pass,Texture> froxels;
     WaterFogMarch<Pass> waterMarch;
@@ -393,6 +420,11 @@ struct Contact {
     bool froxelFogRendered=false,froxelFogReused=false,froxelFogReprojected=false;
     bool waterFogRequested=false,waterFogScene=false;
     bool fogHistoryReused=false;
+    bool reuseMSAAColor=[] {
+        wchar_t value[2]{};
+        return !(GetEnvironmentVariableW(L"NORTHLIGHT_D3D11_DIRECT_COMPOSITE",value,2)==1 && value[0]==L'0');
+    }();
+    unsigned intermediateColorCopies=0;
     unsigned method=0;
     Targets targets;
 
@@ -425,6 +457,14 @@ struct Contact {
         if (!moonFloorActor.create(d,bytes_MoonFloorFogActor)) moonFloorActor.shader.Reset();
         if (!fogTemporal.create(d,bytes_ResolveFogHistory)) fogTemporal.shader.Reset();
         if (!fogSpatial.create(d,bytes_FilterFogEdges)) fogSpatial.shader.Reset();
+        if (!fogHorizontal.create(d,bytes_FilterFogHorizontal)) fogHorizontal.shader.Reset();
+        if (!fogVertical.create(d,bytes_FilterFogVertical)) fogVertical.shader.Reset();
+        if (useFogActorTiles) {
+            if (!authoredFogActorTiled.create(d,bytes_ForeverFogActorTiled)) authoredFogActorTiled.shader.Reset();
+            if (!authoredFogActorTiledQuiet.create(d,bytes_ForeverFogActorTiledNoNoise)) authoredFogActorTiledQuiet.shader.Reset();
+            d->CreatePixelShader(bytes_FogActorMin4,sizeof bytes_FogActorMin4,nullptr,&fogActorMin4);
+            d->CreatePixelShader(bytes_FogActorMinGuard,sizeof bytes_FogActorMinGuard,nullptr,&fogActorMinGuard);
+        }
         d->CreatePixelShader(bytes_WitnessFogHistory,sizeof bytes_WitnessFogHistory,nullptr,&fogHistoryWitness);
         const auto level=d->GetFeatureLevel();
         D3D11_BUFFER_DESC cb{};
@@ -452,6 +492,43 @@ struct Contact {
                normals.create(d,bytes_WorldNormalsNoDistance) && fog.create(d,bytes_WorldFog) && fogAmbient.create(d,bytes_WorldFogAmbient);
     }
 
+    ID3D11ShaderResourceView *buildFogActorTiles(ID3D11Device *dev,ID3D11DeviceContext *ctx,unsigned source,
+                                                ID3D11ShaderResourceView *depth) {
+        if (!fogActorMin4 || !fogActorMinGuard) return nullptr;
+        D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+        depth->GetDesc(&view);
+        if (view.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D || view.Texture2D.MostDetailedMip) return nullptr;
+        ComPtr<ID3D11Resource> resource;
+        ComPtr<ID3D11Texture2D> texture;
+        depth->GetResource(&resource);
+        if (FAILED(resource.As(&texture))) return nullptr;
+        D3D11_TEXTURE2D_DESC desc{};
+        texture->GetDesc(&desc);
+        if (desc.Width!=1024 || desc.Height!=1024 || desc.SampleDesc.Count!=1) return nullptr;
+        auto &tiles=fogActorTiles[source];
+        if (!tiles.guard.rtv) {
+            constexpr auto format=DXGI_FORMAT_R32_FLOAT;
+            FogActorTiles allocated;
+            if (!allocated.coarse.create(dev,256,256,format,format,{1,0},true) ||
+                !allocated.guard.create(dev,64,64,format,format,{1,0},true)) return nullptr;
+            tiles=std::move(allocated);
+        }
+        ctx->OMSetBlendState(nullptr,nullptr,~0u);
+        ID3D11ShaderResourceView *empty[16]{};
+        ctx->PSSetShaderResources(0,16,empty);
+        auto reduce=[&](ID3D11ShaderResourceView *input,const Texture &target,ID3D11PixelShader *shader,float size) {
+            const D3D11_VIEWPORT viewport{0,0,size,size,0,1};
+            ctx->RSSetViewports(1,&viewport);
+            ctx->OMSetRenderTargets(1,target.rtv.GetAddressOf(),nullptr);
+            ctx->PSSetShaderResources(0,1,&input);
+            ctx->PSSetShader(shader,nullptr,0);
+            ctx->Draw(3,0);
+        };
+        reduce(depth,tiles.coarse,fogActorMin4.Get(),256);
+        reduce(tiles.coarse.srv.Get(),tiles.guard,fogActorMinGuard.Get(),64);
+        return tiles.guard.srv.Get();
+    }
+
     bool render(ID3D11Device1 *dev, ID3D11DeviceContext1 *ctx, ID3D11RenderTargetView *rtv,
                 ID3D11DepthStencilView *dsv, const float (&rows)[256][4],const float (*world)[4]=nullptr,
                 const ComPtr<ID3D11ShaderResourceView> *luts=nullptr,const float *weights=nullptr,
@@ -460,13 +537,15 @@ struct Contact {
                 const LampConstants *lampValues=nullptr,ID3D11ShaderResourceView *pointCubes=nullptr,
                 ID3D11SamplerState *pointCompare=nullptr,const CloudLayer *clouds=nullptr,ID3D11ShaderResourceView *fogNoise=nullptr,
                 const ActorLighting *actors=nullptr,ID3D11ShaderResourceView *prelit=nullptr,ID3D11ShaderResourceView *rigid=nullptr,
-                const CelestialFogLighting *celestialFog=nullptr,const char *fogHistoryMap=nullptr,bool witnessFogHistory=false) {
+                const CelestialFogLighting *celestialFog=nullptr,const char *fogHistoryMap=nullptr,bool witnessFogHistory=false,
+                FogGpuProfile::Sample *fogProfile=nullptr,FrameCapture *fogCapture=nullptr) {
         fogRendered=lampFogRendered=dualFogRendered=moonFloorRendered=dualSurfaceRendered=false;
         std::fill_n(fogActorDraws,2,0u);
         froxelFogRendered=froxelFogReused=froxelFogReprojected=false;
         const bool retainWater=waterFogRequested;
         waterFogRequested=waterFogScene=false;
         waterMarch.clear();
+        intermediateColorCopies=0;
         const bool previousFroxels=froxels.valid;
         froxels.valid=false;
         fogHistoryReused=false;
@@ -481,13 +560,15 @@ struct Contact {
         D3D11_TEXTURE2D_DESC cd{},zd{};
         ct->GetDesc(&cd); dt->GetDesc(&zd);
         D3D11_RENDER_TARGET_VIEW_DESC view{}; rtv->GetDesc(&view);
-        if (!targets.prepare(dev,cd,view.Format,zd)) return false;
+        if (!targets.prepare(dev,cd,view.Format,zd,reuseMSAAColor)) return false;
         ComPtr<ID3DDeviceContextState> saved;
         ctx->SwapDeviceContextState(state.Get(),&saved);
         ctx->ClearState();
         ctx->CopyResource(targets.depth.texture.Get(),dt.Get());
         const bool msaa=cd.SampleDesc.Count>1;
-        auto *output=msaa?targets.processed.rtv.Get():rtv;
+        const bool directColor=msaa&&reuseMSAAColor&&targets.scene.rtv;
+        Texture* processed=&targets.processed;
+        auto *output=msaa?processed->rtv.Get():rtv;
         const auto snapshot=[&](bool initial=false) {
             ctx->OMSetRenderTargets(0,nullptr,nullptr);
             ID3D11ShaderResourceView *empty[8]{};
@@ -495,8 +576,14 @@ struct Contact {
             if (msaa && initial) {
                 ctx->CopyResource(targets.originalSamples.texture.Get(),ct.Get());
                 ctx->ResolveSubresource(targets.scene.texture.Get(),0,ct.Get(),0,view.Format);
-            } else if (msaa) ctx->CopyResource(targets.scene.texture.Get(),targets.processed.texture.Get());
-            else ctx->CopyResource(targets.scene.texture.Get(),ct.Get());
+            } else {
+                ctx->CopyResource(targets.scene.texture.Get(),msaa?processed->texture.Get():ct.Get());
+                if (!initial) ++intermediateColorCopies;
+            }
+        };
+        const auto nextColorTarget=[&] {
+            processed=processed==&targets.scene?&targets.processed:&targets.scene;
+            output=processed->rtv.Get();
         };
         snapshot(true);
         if (world && field && (retainWater || (msaa && celestialFog && celestialFog->froxels))) {
@@ -559,7 +646,10 @@ struct Contact {
         const bool specular=world && actors && actors->receiverNormals && (world[199][3]>0 || world[200][3]>0 || world[204][0]>0);
         const bool dualSurface=world && actors && world[205][0]>0;
         if (world && (world[34][3]>0 || nearMap || probes || field || lampValues || clouds || night || specular || dualSurface)) {
-            snapshot();
+            // Witness passes that use discard require the initialized output.
+            const bool directWorld=directColor&&!(world[195][1]>.5f||world[196][1]>0||world[197][3]>0||world[204][2]>.5f);
+            if (!directWorld) snapshot();
+            auto *worldColor=directWorld?processed->srv.Get():targets.scene.srv.Get();
             ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
             const bool needNormals=nearMap || probes || lampValues || clouds || night || specular || dualSurface;
             if (needNormals && !targets.normals.texture) {
@@ -568,7 +658,7 @@ struct Contact {
                     targets.normals=std::move(texture);
             }
             if (needNormals && targets.normals.rtv)
-                normals.draw(ctx,targets.normals.rtv.Get(),hw,hh,targets.scene.srv.Get(),z,nullptr);
+                normals.draw(ctx,targets.normals.rtv.Get(),hw,hh,worldColor,z,nullptr);
             ID3D11ShaderResourceView *maps[]={nearMap,farMap,targets.normals.srv.Get(),actors?actors->depth:nullptr,actors?actors->tiles:nullptr};
             ID3D11SamplerState *worldSamplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
             std::fill_n(worldSamplers,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,point.Get());
@@ -680,6 +770,11 @@ struct Contact {
                     const bool same=consecutive && cacheFroxels && froxels.previousKey==froxelKey;
                     froxelFogReused=same && !froxels.blended;
                     froxelFogReprojected=consecutive && !same && !shadowFading && froxels.tracksCamera(world);
+                    if (fogProfile) {
+                        fogProfile->mode=useFroxels?"froxel":authored?"authored":"regional";
+                        fogProfile->sources=count;
+                        fogProfile->mark(ctx,FogGpuProfile::MarchBegin);
+                    }
                     for (unsigned i=0;!froxelFogReused && i<count;++i) {
                         prepareSource(i,fogMaps);
                         const auto *source=separateSources?&celestialFog->source[i]:nullptr;
@@ -703,12 +798,29 @@ struct Contact {
                             if (fogNoise) ctx->PSSetSamplers(14,1,point.GetAddressOf());
                             continue;
                         }
+                        const auto &tiledPass=fogNoise?authoredFogActorTiled:authoredFogActorTiledQuiet;
+                        ID3D11ShaderResourceView *paddedTiles=nullptr;
+                        if (authored && actorFog && tiledPass.shader && tiledPass.shadows[4]>=0)
+                            paddedTiles=buildFogActorTiles(dev,ctx,i,fogMaps[3]);
+                        if (paddedTiles) {
+                            fogMaps[4]=paddedTiles;
+                            if (fogProfile) ++fogProfile->tiledSources;
+                        }
                         ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
                         if (i) ctx->OMSetBlendState(lampFogBlend.Get(),nullptr,~0u);
                         if (authored) {
                             if (fogNoise) ctx->PSSetSamplers(14,1,wrap.GetAddressOf());
-                            const auto &pass=fogNoise?(authoredActor?authoredFogActor:authoredFog):(authoredActor?authoredFogActorQuiet:authoredFogQuiet);
+                            const auto &reference=fogNoise?(authoredActor?authoredFogActor:authoredFog):(authoredActor?authoredFogActorQuiet:authoredFogQuiet);
+                            const auto &pass=paddedTiles?tiledPass:reference;
+                            Texture witness;
+                            constexpr auto format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+                            if (paddedTiles && i==0 && fogCapture && fogCapture->active &&
+                                witness.create(dev,hw,hh,format,format,{1,0},true)) {
+                                reference.draw(ctx,witness.rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,fogMaps,nullptr,field,nullptr,fogNoise);
+                                fogCapture->save(dev,ctx,witness.rtv.Get(),"fog-march-before.frame");
+                            }
                             pass.draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr,nullptr,fogMaps,nullptr,field,nullptr,fogNoise);
+                            if (witness.rtv) fogCapture->save(dev,ctx,targets.fog.rtv.Get(),"fog-march-after.frame");
                             rememberMarch(pass,fogRows);
                             if (fogNoise) ctx->PSSetSamplers(14,1,point.GetAddressOf());
                         } else {
@@ -742,31 +854,45 @@ struct Contact {
                         rememberMarch(pass,fogRows);
                         ctx->OMSetBlendState(nullptr,nullptr,~0u); ctx->PSSetSamplers(14,1,point.GetAddressOf());
                     }
+                    if (fogProfile) fogProfile->mark(ctx,FogGpuProfile::MarchEnd);
                     ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
                     if (clouds) ctx->PSSetSamplers(10,1,point.GetAddressOf());
+                    const Texture *fogInput=&targets.fog;
                     if (!froxelFogRendered)
-                        fogHistoryReused=targets.fogHistory.resolve(dev,ctx,fogTemporal,constants.Get(),
+                        fogInput=&targets.fogHistory.resolve(dev,ctx,fogTemporal,constants.Get(),
                             point.Get(),linear.Get(),targets.fog,z,hw,hh,world,fogHistoryMap,!authored && fogNoise,
                             witnessFogHistory?fogHistoryWitness.Get():nullptr);
-                    if (fogHistoryMap && fogSpatial.shader) {
-                        // The AO composite consumed its half-resolution scratch before the world pass.
-                        std::memcpy(fogRows,world,sizeof fogRows);
-                        fogRows[34][0]=2; fogRows[34][1]=0;
-                        ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
-                        fogSpatial.draw(ctx,targets.blurred.rtv.Get(),hw,hh,targets.fog.srv.Get(),z,nullptr);
-                        rememberMarch(fogSpatial,fogRows,Filter::Horizontal);
-                        fogRows[34][0]=0; fogRows[34][1]=2;
-                        ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
-                        fogSpatial.draw(ctx,targets.fog.rtv.Get(),hw,hh,targets.blurred.srv.Get(),z,nullptr);
-                        rememberMarch(fogSpatial,fogRows,Filter::Vertical);
-                        ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
+                    fogHistoryReused=fogInput!=&targets.fog;
+                    const bool fixedDirections=fogHorizontal.shader && fogVertical.shader;
+                    if (fogHistoryMap && (fixedDirections || fogSpatial.shader)) {
+                        // Water replays the spatial filters against its own receiver depth.
+                        if (!fixedDirections) std::memcpy(fogRows,world,sizeof fogRows);
+                        const Texture *input=fogInput;
+                        for (bool horizontal:{true,false}) {
+                            const auto &filter=fixedDirections?(horizontal?fogHorizontal:fogVertical):fogSpatial;
+                            if (!fixedDirections) {
+                                fogRows[34][0]=horizontal?2.f:0.f;
+                                fogRows[34][1]=horizontal?0.f:2.f;
+                                ctx->UpdateSubresource(constants.Get(),0,nullptr,fogRows,0,0);
+                            }
+                            auto &target=horizontal?targets.blurred:targets.fog;
+                            filter.draw(ctx,target.rtv.Get(),hw,hh,input->srv.Get(),z,nullptr);
+                            rememberMarch(filter,fixedDirections?world:fogRows,horizontal?Filter::Horizontal:Filter::Vertical);
+                            input=&targets.blurred;
+                        }
+                        if (!fixedDirections) ctx->UpdateSubresource(constants.Get(),0,nullptr,world,0,0);
+                    } else if (fogHistoryReused) {
+                        // Keep the unfiltered fallback writable for scattering from local lamps.
+                        ctx->CopyResource(targets.fog.texture.Get(),fogInput->texture.Get());
                     }
                     if (lampValues && world[58][2]>0 && std::any_of(std::begin(lampValues->fogExtinction),
                         std::end(lampValues->fogExtinction),[](float sigma){return sigma>0;})) {
+                        if (fogProfile) fogProfile->mark(ctx,FogGpuProfile::LampBegin);
                         ctx->OMSetBlendState(lampFogBlend.Get(),nullptr,~0u);
                         lampFog.draw(ctx,targets.fog.rtv.Get(),hw,hh,nullptr,z,nullptr);
                         rememberMarch(lampFog,world);
                         ctx->OMSetBlendState(nullptr,nullptr,~0u);
+                        if (fogProfile) fogProfile->mark(ctx,FogGpuProfile::LampEnd);
                         lampFogRendered=true;
                     }
                     ctx->OMSetRenderTargets(0,nullptr,nullptr);
@@ -788,7 +914,8 @@ struct Contact {
                     ctx->PSSetShaderResources(38+source*3,3,actors->historyMaps[source]);
                 if (actors && actors->menuPoint) ctx->PSSetShaderResources(msaa?29:28,1,&actors->menuPoint);
                 if (msaa && world[198][1]>0) ctx->PSSetShaderResources(30,1,targets.depth.srv.GetAddressOf());
-                horizon.draw(ctx,output,w,h,targets.scene.srv.Get(),z,nullptr,nullptr,maps,probes,nullptr,clouds?clouds->atlas.Get():nullptr);
+                if (directWorld) nextColorTarget();
+                horizon.draw(ctx,output,w,h,worldColor,z,nullptr,nullptr,maps,probes,nullptr,clouds?clouds->atlas.Get():nullptr);
                 dualSurfaceRendered=dualSurface;
                 if (actors && actors->menuPoint && !menuPointSamples) {
                     if (menuPointPending && ctx->GetData(menuPointQuery.Get(),&menuPointSamples,sizeof menuPointSamples,
@@ -879,18 +1006,20 @@ struct Contact {
             }
         }
         if (luts && weights) {
-            snapshot();
+            if (!directColor) snapshot();
+            auto *gradeColor=directColor?processed->srv.Get():targets.scene.srv.Get();
+            if (directColor) nextColorTarget();
             float gradeRows[256][4]{};
             std::memcpy(gradeRows[1],weights,4*sizeof(float));
             ctx->UpdateSubresource(constants.Get(),0,nullptr,gradeRows,0,0);
             ID3D11SamplerState *gradeSamplers[]={linear.Get(),linear.Get(),linear.Get(),linear.Get()};
             ctx->PSSetSamplers(0,4,gradeSamplers);
-            appearance.draw(ctx,output,w,h,targets.scene.srv.Get(),nullptr,nullptr,luts);
+            appearance.draw(ctx,output,w,h,gradeColor,nullptr,nullptr,luts);
         }
         if (msaa) {
             D3D11_VIEWPORT viewport{0,0,float(w),float(h),0,1};
             ctx->RSSetViewports(1,&viewport); ctx->OMSetRenderTargets(1,&rtv,nullptr);
-            ID3D11ShaderResourceView *src[]={targets.originalSamples.srv.Get(),targets.processed.srv.Get()};
+            ID3D11ShaderResourceView *src[]={targets.originalSamples.srv.Get(),processed->srv.Get()};
             ctx->PSSetShaderResources(1,2,src); ctx->PSSetShader(msColor.Get(),nullptr,0); ctx->Draw(3,0);
         }
         if (questSource) {
