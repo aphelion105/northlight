@@ -118,7 +118,7 @@ def patch_mrt(code):
     # K = (.003, 0, 1, 0). spare.x = .003 - alpha is negative exactly when alpha > .003; cmp keeps its
     # second operand where the first is >= 0 (no cover) and its third where it is negative.
     suffix=[0x02000001,dst(8,0),src(0,spare),                                                     # mov oC0, spare
-            0x03000003,dst(0,spare,1),src(2,const,0x00),src(0,spare,0xff),                        # sub spare.x, K.xxxx, spare.wwww
+            0x03000002,dst(0,spare,1),src(2,const,0x00),src(0,spare,0xff)|0x01000000,                        # add spare.x, K.xxxx, -spare.wwww
             0x04000058,dst(8,1,1),src(0,spare,0x00),src(2,const,0x55),src(kind,tex,0xff),         # cmp oC1.x, spare.xxxx, K.yyyy, varying.wwww
             0x04000058,dst(8,1,14),src(0,spare,0x00),src(2,const,0x55),src(2,const,0xaa),         # cmp oC1.yzw, spare.xxxx, K.yyyy, K.zzzz
             65535]

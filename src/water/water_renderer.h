@@ -33,7 +33,7 @@ class NorthlightWaterRenderer {
     IDirect3DSurface9 *maskSurface=nullptr,*depth=nullptr,*rawSurface=nullptr,*twin=nullptr; // raw: the (resolved) render target 1 data; twin: its multisampled twin when the game's target is multisampled
     IDirect3DPixelShader9* resolvePS=nullptr;
     NorthlightWaterDistanceMask compact;
-    bool compactBackend=false,compactSingle=false,compactMS=false,compactFrame=false,coverageBound=false;
+    bool compactBackend=false,singleSampleMrtOnly=false,compactSingle=false,compactMS=false,compactFrame=false,coverageBound=false;
     DWORD previousCoverageWrite=15;
     UINT width=0,height=0;D3DMULTISAMPLE_TYPE twinType=D3DMULTISAMPLE_NONE;DWORD twinQuality=0;
     // 0.3.214 (water MRT)
@@ -78,7 +78,7 @@ public:
     explicit NorthlightWaterRenderer(IDirect3DDevice9* device,const NorthlightWaterShaderIdentity* table=kWaterShaderIdentities,std::size_t tableCount=std::size(kWaterShaderIdentities),bool mrt=true)
         :d(device),identities(table),identityCount(tableCount),stateBlocks(device),compact(device),mrtVariants(mrt){}
     ~NorthlightWaterRenderer(){reset();drop(resolvePS);for(auto& p:vertex)drop(p.second);for(auto& p:pixel)drop(p.second);for(auto& p:pixelMrt){drop(p.second.shader);drop(p.second.coverage);}}
-    void setDistanceBackend(bool enabled){compactBackend=enabled;}
+    void setDistanceBackend(bool enabled,bool singleSampleOnly=false){compactBackend=enabled;singleSampleMrtOnly=singleSampleOnly;}
     void setDistanceCaps(bool single,bool ms){compactSingle=single;compactMS=ms;}
     NorthlightWaterRenderer(const NorthlightWaterRenderer&)=delete;
     void releaseStateCache(){stateBlocks.clear();}
@@ -160,7 +160,7 @@ public:
             if(why){if(mrtShaders++<8)logf("WATER MRT pixel variant skipped hash=%016llx: %s (second draw stays)",(unsigned long long)hash,why);}
             else{
                 IDirect3DPixelShader9* coverage=nullptr;
-                if(compactBackend){
+                if(compactBackend&&!singleSampleMrtOnly){
                     NorthlightWaterShaderPatch::appendCoverageOutput(variant);
                     d->CreatePixelShader(reinterpret_cast<const DWORD*>(variant.data()),&coverage);
                 }
@@ -280,7 +280,9 @@ public:
     // Just before the game's draw. True: render target 1 holds the data target, the draw's shaders are the mask variants and colour write 1 is on (endMrt undoes the
     // swaps; the binding stays until unbindMrt). False: the draw must be made as a second draw (render target 1 may still be bound: the host unbinds it first).
     bool beginMrt(IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps,UINT mainWidth,UINT mainHeight,D3DMULTISAMPLE_TYPE msType,DWORD msQuality,const D3DVIEWPORT9& vp){
-        if(!mrtEnabled()||mrtActive)return false;
+        // Classic D3D9 can accept the shader but lose color with multisampled MRTs.
+        // Leave those draws on the separate depth-mask pass, including NONMASKABLE.
+        if(!mrtEnabled()||mrtActive||(singleSampleMrtOnly&&msType!=D3DMULTISAMPLE_NONE))return false;
         auto vi=vertex.find(vs);auto pi=pixelMrt.find(ps);
         if(vi==vertex.end()||pi==pixelMrt.end())return degrade(1);
         DWORD blend=0,src=0,dst=0,op=0,fog=0,srgb=0;

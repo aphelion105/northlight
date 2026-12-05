@@ -1,5 +1,5 @@
 # northlight-test: requires=windows-gpu,zig,client
-"""Exercise the production water capture on the packaged DXVK device."""
+"""Exercise the production water capture on classic D3D9 and packaged DXVK."""
 import argparse
 import os
 from pathlib import Path
@@ -28,6 +28,10 @@ binary = bytearray(exe.read_bytes())
 flags = struct.unpack_from("<I", binary, 0x3c)[0] + 22
 struct.pack_into("<H", binary, flags, struct.unpack_from("<H", binary, flags)[0] | 0x20)
 exe.write_bytes(binary)
+native = Path(os.environ["WINDIR"]) / "SysWOW64/d3d9.dll"
+with (out / "native-single.log").open("w") as log:
+    subprocess.run([exe, native, fp.SHADERS / "compiled/HdrCopy.bin", "native-single"],
+                   cwd=out, stdout=log, stderr=subprocess.STDOUT, timeout=240, check=True)
 for name in ("dxvk2", "dxvk"):
     backend = fp.client_root() / "renderer-backends" / name / f"{name}_d3d9.dll"
     for option in ([[], ["timing"]] if args.benchmark and name=="dxvk" else [[]]):

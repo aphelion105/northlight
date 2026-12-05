@@ -58,24 +58,20 @@ int main(int argc,char** argv){
     };
     if(!benchmark){
         Target native(d,32,16,D3DFMT_A8R8G8B8,ms),hdr(d,32,16,D3DFMT_A16B16G16R16F,ms),water(d,32,16,D3DFMT_G32R32F,ms),extraA(d,32,16,D3DFMT_A16B16G16R16F,ms),extraB(d,32,16,D3DFMT_A16B16G16R16F,ms);
-        unsigned cases=0,rejected=0;float worst=0;
+        unsigned cases=0;float worst=0;
         for(const auto* original:{&fixture,&client}){
             std::vector<std::uint32_t> derivative;assert(!NorthlightWaterShaderPatch::patchMrt(reinterpret_cast<const std::uint32_t*>(original->data()),original->size(),derivative));
-            if(original==&client)assert(NorthlightWaterShaderPatch::fnv1a64(derivative.data(),derivative.size())==0xe79938975a92b584ULL);
+            if(original==&client)assert(NorthlightWaterShaderPatch::fnv1a64(derivative.data(),derivative.size())==0x9f51d0e5a4127f3eULL);
             if(ms&&!nativeBackend)NorthlightWaterShaderPatch::appendCoverageOutput(derivative);
-            bool authoredNative=false;IDirect3DPixelShader9 *nativeShader=nullptr,*mrt=nullptr;ok(d->CreatePixelShader(original->data(),&nativeShader));const HRESULT admission=d->CreatePixelShader(reinterpret_cast<const DWORD*>(derivative.data()),&mrt);
-            if(FAILED(admission)){
-                assert(nativeBackend&&admission==D3DERR_INVALIDCALL);++rejected;
-                std::printf("HDR_WATER_NATIVE_ADMISSION_REJECTED exact_client=%u HRESULT=%08lx before_hdr_patch=1\n",unsigned(original==&client),(unsigned long)admission);
-                if(original==&client){nativeShader->Release();continue;}
-                const auto authoredMrt=program(argv[7]);ok(d->CreatePixelShader(authoredMrt.data(),&mrt));nativeShader->Release();nativeShader=mrt;nativeShader->AddRef();authoredNative=true;
-            }
+            IDirect3DPixelShader9 *nativeShader=nullptr,*mrt=nullptr;
+            ok(d->CreatePixelShader(original->data(),&nativeShader));
+            ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(derivative.data()),&mrt));
             if(nativeBackend&&ms){
                 setup(hdr,mrt,0,0,1);ok(d->SetRenderTarget(1,water.surface));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->BeginScene());ok(draw(32,16));ok(d->EndScene());const auto p=hdr.pixels(d);std::uint16_t value;std::memcpy(&value,p.data()+(8*32+12)*8,2);
                 std::printf("HDR_WATER_NATIVE_MSAA_BINDING_CONTROL samples=%u unmodified_color=%g expected_source=.56 hdr_patch_exercised=0 admitted_hdr_cases=0\n",unsigned(ms),half(value));return 0;
             }
             for(float fog:{0.f,.35f,1.f})for(float alpha:{0.f,.002f,.01f,.25f,.75f,1.f})for(unsigned blend=0;blend<3;++blend)for(bool occupied:{false,true}){
-                setup(native,nativeShader,blend,fog,alpha);if(authoredNative){ok(d->SetRenderTarget(1,water.surface));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));}ok(d->BeginScene());ok(draw(32,16));ok(d->EndScene());const auto nativeReference=native.pixels(d);
+                setup(native,nativeShader,blend,fog,alpha);ok(d->BeginScene());ok(draw(32,16));ok(d->EndScene());const auto nativeReference=native.pixels(d);
                 setup(native,mrt,blend,fog,alpha);ok(d->SetRenderTarget(1,water.surface));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));
                 ok(d->BeginScene());ok(draw(32,16));ok(d->EndScene());const auto waterReference=water.pixels(d);assert(native.pixels(d)==nativeReference);
                 // The unblended native output supplies an independent UNORM
@@ -99,7 +95,7 @@ int main(int argc,char** argv){
                     // FP16 output adds at most one half-precision ulp here.
                     const float sl=std::max(0.f,s-.5f/255),sh=std::min(1.f,s+.5f/255),al=std::max(0.f,a-.5f/255),ah=std::min(1.f,a+.5f/255);
                     const float lo=std::min({value(sl,al),value(sl,ah),value(sl,std::clamp(sl,al,ah))}),hi=std::max({value(sh,al),value(sh,ah),value(sh,std::clamp(sh,al,ah))});
-                    if(!(std::isfinite(actual)&&actual>=lo-.001f&&actual<=hi+.001f))std::fprintf(stderr,"HDR_ORACLE msaa=%u native=%u fog=%g alpha=%g source=%g,%g blend=%u occupied=%u channel=%u actual=%g lo=%g hi=%g expected=%g\n",unsigned(ms),unsigned(authoredNative),fog,alpha,s,a,blend,unsigned(occupied),c,actual,lo,hi,expected);
+                    if(!(std::isfinite(actual)&&actual>=lo-.001f&&actual<=hi+.001f))std::fprintf(stderr,"HDR_ORACLE msaa=%u native=%u fog=%g alpha=%g source=%g,%g blend=%u occupied=%u channel=%u actual=%g lo=%g hi=%g expected=%g\n",unsigned(ms),unsigned(nativeBackend),fog,alpha,s,a,blend,unsigned(occupied),c,actual,lo,hi,expected);
                     assert(std::isfinite(actual)&&actual>=lo-.001f&&actual<=hi+.001f);worst=std::max(worst,std::fabs(actual-expected));
                 }
                 const float al=std::max(0.f,a-.5f/255),ah=std::min(1.f,a+.5f/255),actualAlpha=half(result[point+3]);
@@ -109,10 +105,10 @@ int main(int argc,char** argv){
             }
             nativeShader->Release();mrt->Release();
         }
-        std::printf("HDR_WATER_TRANSFER_PASS cases=%u samples=%u rejected_before_hdr=%u exact_client_native_rgba_parity=%u native_authored_auxiliary_oracle=%u water_mask_exact=1 alpha_quantization_bounds=1 occupied_targets=4 single_source_draw=1 full_layers=0 max_center_error=%g\n",cases,unsigned(ms),rejected,unsigned(!rejected),unsigned(rejected!=0),worst);
+        std::printf("HDR_WATER_TRANSFER_PASS cases=%u samples=%u exact_client_native_rgba_parity=1 water_mask_exact=1 alpha_quantization_bounds=1 occupied_targets=4 single_source_draw=1 full_layers=0 max_center_error=%g\n",cases,unsigned(ms),worst);
     }else{
         const unsigned W=3840,H=2160,count=332;const bool dense=std::strcmp(argv[9],"dense")==0;Target hdr(d,W,H,D3DFMT_A16B16G16R16F,ms);
-        std::vector<std::uint32_t> derivative;assert(!NorthlightWaterShaderPatch::patchMrt(reinterpret_cast<const std::uint32_t*>(client.data()),client.size(),derivative));IDirect3DPixelShader9* shader=nullptr;if(nativeBackend){auto authoredMrt=program(argv[7]);ok(d->CreatePixelShader(authoredMrt.data(),&shader));}else ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(derivative.data()),&shader));NorthlightHdr::Color transfer;
+        std::vector<std::uint32_t> derivative;assert(!NorthlightWaterShaderPatch::patchMrt(reinterpret_cast<const std::uint32_t*>(client.data()),client.size(),derivative));IDirect3DPixelShader9* shader=nullptr;ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(derivative.data()),&shader));NorthlightHdr::Color transfer;
         auto frame=[&]{setup(hdr,shader,1,.35f,.5f);meter.reset();ok(d->BeginScene());for(unsigned n=0;n<count;++n)ok(transfer.draw(&meter,80,[&]{return draw(W,H,n,dense);},0,&pool));ok(d->EndScene());assert(meter.clears==(baseline?count:0)&&meter.copies==(baseline?count:0)&&meter.draws==count*(baseline?2:1));};
         IDirect3DQuery9 *first=nullptr,*last=nullptr,*frequency=nullptr,*event=nullptr,*disjoint=nullptr;ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMP,&first));ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMP,&last));ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ,&frequency));ok(d->CreateQuery(D3DQUERYTYPE_EVENT,&event));ok(d->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT,&disjoint));
         for(unsigned n=0;n<3;++n)frame();wait(event);

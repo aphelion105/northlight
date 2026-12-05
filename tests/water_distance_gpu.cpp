@@ -153,6 +153,11 @@ static std::vector<Pixel> run(Fixture& f,IDirect3DSurface9* game,IDirect3DSurfac
         ok(d->SetVertexDeclaration(f.decl));ok(d->SetVertexShader(f.vs));ok(d->SetPixelShader(f.ps));
         ok(d->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS,TRUE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE2,5));
         if(scalar&&!timing){
+            if(!frame&&desc.MultiSampleType==D3DMULTISAMPLE_NONE){
+                water.setDistanceBackend(true,true);
+                for(auto samples:{D3DMULTISAMPLE_NONMASKABLE,D3DMULTISAMPLE_2_SAMPLES})
+                    assert(!water.beginMrt(f.vs,f.ps,w,h,samples,0,vp));
+            }
             const unsigned slot=NorthlightWaterDistanceMask::multisampled(desc.MultiSampleType,desc.MultiSampleQuality)?2:1;
             IDirect3DSurface9* foreign=nullptr;
             ok(d->CreateRenderTarget(w,h,desc.Format,desc.MultiSampleType,desc.MultiSampleQuality,FALSE,&foreign,nullptr));
@@ -246,7 +251,10 @@ static std::vector<Pixel> run(Fixture& f,IDirect3DSurface9* game,IDirect3DSurfac
     return output;
 }
 int main(int argc,char** argv){
-    assert(argc==3||argc==4);const bool timing=argc==4;
+    assert(argc==3||argc==4);
+    const bool nativeSingle=argc==4&&std::strcmp(argv[3],"native-single")==0;
+    const bool timing=argc==4&&std::strcmp(argv[3],"timing")==0;
+    assert(argc==3||nativeSingle||timing);
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"WaterDistanceMask";assert(RegisterClassW(&wc));
     HWND hwnd=CreateWindowW(wc.lpszClassName,L"",WS_OVERLAPPED,0,0,64,64,nullptr,nullptr,wc.hInstance,nullptr);assert(hwnd);
     auto library=LoadLibraryA(argv[1]);assert(library);auto create=(IDirect3D9*(WINAPI*)(UINT))GetProcAddress(library,"Direct3DCreate9");assert(create);auto api=create(D3D_SDK_VERSION);assert(api);
@@ -257,7 +265,7 @@ int main(int argc,char** argv){
     Fixture f(d,argv[2]);
     if(!timing)tideglassInputs(f);
     const unsigned w=timing?3840:193,h=timing?2160:129;
-    for(unsigned n=0;n<=16;++n){
+    for(unsigned n=0;n<=(nativeSingle?0u:16u);++n){
         DWORD levels=0;auto ms=D3DMULTISAMPLE_TYPE(n);
         if(FAILED(api->CheckDeviceMultiSampleType(0,D3DDEVTYPE_HAL,D3DFMT_X8R8G8B8,TRUE,ms,&levels)))continue;
         for(DWORD q=0;q<(n==1&&!timing?levels:1u);++q){
@@ -285,5 +293,5 @@ int main(int argc,char** argv){
         }
     }
     }
-    assert(modes>=2);drop(d);drop(api);FreeLibrary(library);DestroyWindow(hwnd);std::puts("WATER_DISTANCE_PASS");
+    assert(nativeSingle?modes==1:modes>=2);drop(d);drop(api);FreeLibrary(library);DestroyWindow(hwnd);std::puts("WATER_DISTANCE_PASS");
 }

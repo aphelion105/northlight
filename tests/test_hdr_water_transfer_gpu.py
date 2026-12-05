@@ -28,7 +28,7 @@ args=parser.parse_args();out=args.output.resolve();out.mkdir(parents=True,exist_
 sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
 inputs=[fp.TESTS/'hdr_water_transfer_gpu.cpp',fp.TESTS/'hdr_water_transfer_fixture.hlsl',Path(__file__),fp.src('hdr_color.h'),fp.src('hdr_ui_patch.h'),fp.src('water_shader_patch.h'),fp.src('hdr_compiled_shaders.h')]
 report={'pass':False,'game_launched':False,'client_modified':False,'controlled_workload_not_client_fps':True,'processes':processes(),'inputs':{str(p.relative_to(fp.REPO)):sha(p) for p in inputs},'runs':[]}
-report['validation_scope']={'native':'Authored compiler-valid dual-output MRT; unchanged auxiliary output and independent HDR/alpha bounds at MSAA0. Production water derivatives are rejected by native CreatePixelShader before HDR. MSAA2 runs an unmodified binding control only.','dxvk2_dxvk3':'Exact client original versus production water derivative native-RGBA parity; bit-exact auxiliary mask plus numeric distance/coverage and independent HDR/alpha bounds at MSAA0/2.'}
+report['validation_scope']={'native':'Exact client original and production derivative have identical RGBA at MSAA0, with exact auxiliary output and independent HDR/alpha bounds. MSAA2 runs an unmodified binding control only.','dxvk2_dxvk3':'Exact client original versus production water derivative native-RGBA parity; bit-exact auxiliary mask plus numeric distance/coverage and independent HDR/alpha bounds at MSAA0/2.'}
 def save(): (out/'validation.json').write_text(json.dumps(report,indent=2)+'\n')
 save();assets=Assets(archives='all')
 try:
@@ -36,7 +36,7 @@ try:
     native=next(code for index,_,code in variants(assets.read(path)) if index==0)
     derived,_=patch_mrt(native)
     report['client_shader']={'path':path,'index':0,'provider':assets.origin(path),'native_fnv':f'{fnv1a64(native):016x}','derived_fnv':f'{fnv1a64(derived):016x}','native_sha256':hashlib.sha256(native).hexdigest(),'derived_sha256':hashlib.sha256(derived).hexdigest()}
-    assert fnv1a64(native)==0x7d4f078fa1876a09 and fnv1a64(derived)==0xe79938975a92b584
+    assert fnv1a64(native)==0x7d4f078fa1876a09 and fnv1a64(derived)==0x9f51d0e5a4127f3e
 finally: assets.close()
 (out/'native.bin').write_bytes(native);(out/'water-mrt.bin').write_bytes(derived)
 compiler=Compiler(allow_compatible_binary=True)

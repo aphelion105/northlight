@@ -189,7 +189,7 @@ inline void mrtDef(unsigned constant,Word* out) {
 }
 inline void mrtSuffix(unsigned spare,unsigned constant,unsigned kind,unsigned tex,Word* out) {
     const Word suffix[kMrtSuffixWords]={0x02000001,dst(8,0),src(0,spare),                                 // mov oC0, spare
-        0x03000003,dst(0,spare,1),src(2,constant,0x00),src(0,spare,0xff),                                 // sub spare.x, K.xxxx, spare.wwww
+        0x03000002,dst(0,spare,1),src(2,constant,0x00),src(0,spare,0xff)|0x01000000u,                                 // add spare.x, K.xxxx, -spare.wwww
         0x04000058,dst(8,1,1),src(0,spare,0x00),src(2,constant,0x55),src(kind,tex,0xff),                  // cmp oC1.x, spare.xxxx, K.yyyy, varying.wwww
         0x04000058,dst(8,1,14),src(0,spare,0x00),src(2,constant,0x55),src(2,constant,0xaa),               // cmp oC1.yzw, spare.xxxx, K.yyyy, K.zzzz
         0x0000ffff};

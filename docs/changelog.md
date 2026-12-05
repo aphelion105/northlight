@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Classic D3D9 can draw water color and the distance mask together on single-sample targets. The x86 and x64 renderers use a compact R32F mask when the device supports it. Multisampled native targets retain the separate mask pass.
+
 - On x86 and x64, the command stream caches the mip hashes used to identify sky artwork and quest markers. Writes and texture replacement invalidate the corresponding hash. A known world viewport also lets the renderer skip sky and celestial target queries during world draws.
 
 - On native Direct3D 9, Photo Mode prepares normal-map textures and uploads the final group of material meshes after presenting the frame. The renderer can also reuse a completed readback surface when saving another map of the same size.
