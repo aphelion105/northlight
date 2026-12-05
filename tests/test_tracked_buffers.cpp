@@ -265,6 +265,23 @@ static void nativeUploadRanges(){
  }
  NorthlightTrackedBuffers::invalidateAll();assert(!C::store().uploadBytes);
  for(auto b:cached)freeVB(b);
+ // Leave 192 KiB free. A real 144 KiB grass upload needs a 256 KiB span.
+ // The cache must evict for the allocation instead of losing the new range.
+ cached.clear();
+ for(unsigned i=0;i<slots-1;++i)createUploaded();
+ VB tail=makeVB(owner,amount,0);
+ auto part=[&](VB b,UINT off,UINT n){
+  C::UnlockSourceScope source(input.data(),off,n,b.vb);
+  void* data=nullptr;assert(b.vb->Lock(off,n,&data,0)==S_OK);
+  std::memcpy(data,input.data(),n);assert(b.vb->Unlock()==S_OK);
+ };
+ part(tail,0,512u<<10);part(tail,512u<<10,256u<<10);part(tail,768u<<10,64u<<10);
+ assert(C::store().uploadBytes==(size_t(slots)<<20)-(192u<<10));
+ auto grass=makeVB(owner,7667712);part(grass,1622016,147456);
+ calls=grass.raw->lockCalls;
+ assert(readSame(grass,1622016,41628)&&grass.raw->lockCalls==calls);
+ assert(C::store().uploadBytes<=(size_t(slots)<<20));
+ freeVB(grass);freeVB(tail);for(auto b:cached)freeVB(b);
  // Repeated cold slices of a dynamic grass ring must never promote a full
  // driver read. A consumer explicitly requesting the whole ring still works.
  constexpr UINT ringBytes=7667712,spanBytes=80976;

@@ -22,6 +22,16 @@ int main(){
     assert(budget(950ull<<20,32ull<<20)==(32ull<<20));
     assert(budget(950ull<<20,warmBudget)==warmBudget);
     assert(budget(1024ull<<20,32ull<<20)==warmBudget);
+    constexpr auto crowd=256ull<<20;
+    assert(budget(1536ull<<20,warmBudget,768ull<<20)==crowd);
+    assert(budget(1535ull<<20,warmBudget,768ull<<20)==warmBudget);
+    assert(budget(1536ull<<20,warmBudget,767ull<<20)==warmBudget);
+    assert(budget(1152ull<<20,crowd,512ull<<20)==crowd);
+    assert(budget(1151ull<<20,crowd,768ull<<20)==(192ull<<20));
+    assert(budget(1536ull<<20,crowd,511ull<<20)==(192ull<<20));
+    assert(budget(1536ull<<20,crowd,383ull<<20)==warmBudget);
+    assert(budget(950ull<<20,crowd,768ull<<20)==warmBudget);
+    assert(budget(895ull<<20,crowd,768ull<<20)==(32ull<<20));
     assert(mipBytes(D3DFMT_DXT1,1,1,1)==8);
     assert(mipBytes(D3DFMT_DXT5,5,7,1)==64);
     assert(mipBytes(D3DFMT_DXT1,4,4,0)==24);

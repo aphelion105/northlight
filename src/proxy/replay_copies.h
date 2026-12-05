@@ -321,7 +321,7 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
     }else s.uploaded.touch(c);
     // Grass can be drawn immediately after its first upload. Retain the recent
     // source even before the first bounds query, within the same byte budget.
-    const auto requested=std::max<std::size_t>(size,NorthlightStream::RangeShadowMinAllocation);
+    const auto requested=NorthlightStream::BufferRangeShadow::allocationBytes(size);
     while(!c.uploads->covers(offset,size)&&budget-s.uploadBytes<requested){
         auto* victim=s.uploaded.oldest();
         if(!victim||victim==&c)break;

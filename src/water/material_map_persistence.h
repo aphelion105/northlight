@@ -23,6 +23,11 @@ class NorthlightMaterialMapPersistence {
         IDirect3DSurface9* surface=nullptr;IDirect3DQuery9* event=nullptr;Key key;unsigned width=0,height=0;std::uint64_t frame=0;Bytes pixels;
         ~Save(){drop(surface);drop(event);}
     };
+    // A native lockable surface and its event can be reissued together only
+    // after GetData, the CPU copy and UnlockRect have all succeeded.
+    Save spareReadback;
+    bool retainReadback=true;
+    void clearReadback(){drop(spareReadback.surface);drop(spareReadback.event);}
     std::vector<std::unique_ptr<Read>> reads;
     std::vector<std::unique_ptr<Save>> saves;
     IDirect3DSurface9* uploadStaging=nullptr;unsigned uploadWidth=0,uploadHeight=0;
@@ -52,7 +57,8 @@ public:
     }
     ~NorthlightMaterialMapPersistence(){reset();}
     void reset(){reads.clear();saves.clear();captured=false;trimUploads();}
-    void trimUploads(){drop(uploadStaging);uploadWidth=uploadHeight=0;}
+    void allowReadbackReuse(bool on){retainReadback=on;if(!on)clearReadback();}
+    void trimUploads(){clearReadback();drop(uploadStaging);uploadWidth=uploadHeight=0;}
     Probe probe(IDirect3DTexture9* source,const D3DSURFACE_DESC& desc,bool model,unsigned polarity,unsigned details,unsigned balance,std::uint64_t revision,bool filtered=true){
         if(!store.available()||(desc.Usage&(D3DUSAGE_DYNAMIC|D3DUSAGE_RENDERTARGET|D3DUSAGE_DEPTHSTENCIL))||desc.Pool!=D3DPOOL_MANAGED)return {};
         if(model){polarity=polarity==2?2u:0u;details=0;balance=50;} // Only the model height sign affects its generator.
@@ -119,8 +125,15 @@ public:
             IDirect3DSurface9* source=nullptr;
             // Verified DXVK 1/2/3 enqueue GetRenderTargetData without waiting.
             // Native D3D9 uses a lockable RT instead; its GetRTData may block.
-            bool ok=SUCCEEDED(queuedReadback?d->CreateOffscreenPlainSurface(width,height,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&save->surface,nullptr):d->CreateRenderTarget(width,height,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,TRUE,&save->surface,nullptr))&&
-                SUCCEEDED(d->CreateQuery(D3DQUERYTYPE_EVENT,&save->event))&&SUCCEEDED(normal->GetSurfaceLevel(0,&source));
+            if(spareReadback.surface){
+                if(spareReadback.width==width&&spareReadback.height==height){
+                    std::swap(save->surface,spareReadback.surface);
+                    std::swap(save->event,spareReadback.event);
+                }else clearReadback();
+            }
+            const bool allocated=save->surface||(SUCCEEDED(queuedReadback?d->CreateOffscreenPlainSurface(width,height,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&save->surface,nullptr):d->CreateRenderTarget(width,height,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,TRUE,&save->surface,nullptr))&&
+                SUCCEEDED(d->CreateQuery(D3DQUERYTYPE_EVENT,&save->event)));
+            bool ok=allocated&&SUCCEEDED(normal->GetSurfaceLevel(0,&source));
             if(ok)ok=SUCCEEDED(queuedReadback?d->GetRenderTargetData(source,save->surface):d->StretchRect(source,nullptr,save->surface,nullptr,D3DTEXF_NONE))&&SUCCEEDED(save->event->Issue(D3DISSUE_END));
             drop(source);if(ok){++copies;saves.push_back(std::move(save));}
         }
@@ -144,6 +157,11 @@ public:
         // A generated tangent normal cannot have both encoded X and Y zero.
         // Refuse broken readback implementations rather than persist blank maps.
         if(valid)for(size_t i=0;i<pixels.size();i+=4)if(!pixels[i+1]&&!pixels[i+2]){valid=false;++unsupported;break;}
+        if(valid&&!queuedReadback&&retainReadback&&!spareReadback.surface){
+            spareReadback.width=save.width;spareReadback.height=save.height;
+            std::swap(save.surface,spareReadback.surface);
+            std::swap(save.event,spareReadback.event);
+        }
         if(valid){save.pixels=std::move(pixels);drop(save.surface);drop(save.event);if(store.save(save.key,save.width,save.height,save.pixels))saves.erase(saves.begin());}
         else saves.erase(saves.begin());
     }

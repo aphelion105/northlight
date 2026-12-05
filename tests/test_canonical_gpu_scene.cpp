@@ -3,6 +3,24 @@
 #undef main
 #include "scene_native_store.h"
 
+static void presentTail(){
+ using namespace NorthlightGpuScene;
+ Device d;NativeStore scene;NativeClient material(scene,Consumer::Material);Binding binding;
+ auto mesh=authored(14);
+ scene.deferMaterialTail(true);scene.setFrame(1);
+ assert(!material.bind(&d,mesh,binding.vb,binding.ib,admit,binding.at));
+ scene.setFrame(2);
+ assert(!material.bind(&d,mesh,binding.vb,binding.ib,admit,binding.at));
+ assert(!material.commitPending()&&!material.resident(mesh));
+ scene.commitAfterPresent();
+ assert(material.bind(&d,mesh,binding.vb,binding.ib,admit,binding.at)&&exact(*mesh,binding));
+ assert(!material.commitPending());
+ auto another=authored(16);material.bind(&d,another,binding.vb,binding.ib,admit,binding.at);
+ scene.setFrame(3);assert(!material.bind(&d,another,binding.vb,binding.ib,admit,binding.at));
+ scene.clearAll();scene.commitAfterPresent();assert(!material.resident(another));
+ std::puts("CANONICAL_PRESENT_TAIL_PASS immutable_bytes=1 partial_group=1 reset_discards_pending=1");
+}
+
 static void indexWidthControls(){
  using namespace NorthlightGpuScene;
  for(unsigned mode=0;mode<5;++mode){
@@ -416,7 +434,7 @@ int main(int argc,char** argv){
  if(argc>2){const auto overlap=argc>3?unsigned(std::stoul(argv[3])):100;const bool canonical=std::string(argv[2])=="canonical";
   auto r=canonical?unified(meshes,false,overlap):run(meshes,true,false,96,overlap);
   std::printf("CANONICAL_SCENE_TIMING canonical=%u overlap=%u cpuMs=%.6f uploads=%zu fallbackBytes=%zu peak=%zu creates=%u digest=%llu\n",canonical,overlap,r.ms,r.uploaded,r.up,r.peak,r.creates,(unsigned long long)r.digest);return 0;}
- indexWidthControls();indexPlacementControls();sceneControls();assert(!alive);faultsAndCollisions();assert(!alive);limitsAndClock();assert(!alive);boundedCommits();reentrantAdmission();reentrantTimeBudget();batchPreservation();retiredBatchMembers();partialTrimOrder();fragmentedBatches();automaticPressure();repeatedOwnerPressure();protectedClock();entryRehashLifetime();countPressureControls();
+ presentTail();assert(!alive);indexWidthControls();indexPlacementControls();sceneControls();assert(!alive);faultsAndCollisions();assert(!alive);limitsAndClock();assert(!alive);boundedCommits();reentrantAdmission();reentrantTimeBudget();batchPreservation();retiredBatchMembers();partialTrimOrder();fragmentedBatches();automaticPressure();repeatedOwnerPressure();protectedClock();entryRehashLifetime();countPressureControls();
  for(unsigned overlap:{0u,50u,100u}){auto reference=run(meshes,true,true,96,overlap),current=unified(meshes,true,overlap),rebuilt=unified(meshes,true,overlap,96,true);
   std::printf("CANONICAL_SCENE_CHECK overlap=%u reference=%llu current=%llu reconstructed=%llu uploads=%zu/%zu fallback=%zu/%zu\n",overlap,(unsigned long long)reference.digest,(unsigned long long)current.digest,(unsigned long long)rebuilt.digest,reference.uploaded,current.uploaded,reference.up,current.up);
   // Earlier residency replaces repeated UP transfers: compare all transferred

@@ -6,8 +6,13 @@
 
 struct DiskMeter:Meter {
     unsigned generated=0,readbacks=0,failedUploads=0,generatorCreates=0;bool queuedReadback=false,denyCapture=false,failUpload=false;
+    bool failTarget=false;
     unsigned stateReads=0,constantReads=0,constantWrites=0,stagingCreates=0;
     explicit DiskMeter(IDirect3DDevice9* d):Meter(d){}
+    HRESULT STDMETHODCALLTYPE CreateTexture(UINT w,UINT h,UINT levels,DWORD usage,D3DFORMAT format,D3DPOOL pool,IDirect3DTexture9** out,HANDLE* shared)override{
+        if(failTarget&&(usage&D3DUSAGE_RENDERTARGET)){failTarget=false;*out=nullptr;return E_OUTOFMEMORY;}
+        return Meter::CreateTexture(w,h,levels,usage,format,pool,out,shared);
+    }
     HRESULT STDMETHODCALLTYPE CreateOffscreenPlainSurface(UINT w,UINT h,D3DFORMAT f,D3DPOOL p,IDirect3DSurface9** out,HANDLE* shared)override{++stagingCreates;return real->CreateOffscreenPlainSurface(w,h,f,p,out,shared);}
     HRESULT STDMETHODCALLTYPE GetRenderTarget(DWORD i,IDirect3DSurface9** out)override{++stateReads;return real->GetRenderTarget(i,out);}
     HRESULT STDMETHODCALLTYPE GetVertexShaderConstantF(UINT first,float* out,UINT count)override{++constantReads;return real->GetVertexShaderConstantF(first,out,count);}
@@ -55,6 +60,68 @@ struct BusySurface:IDirect3DSurface9 {
     HRESULT STDMETHODCALLTYPE GetDC(HDC*)override{return E_NOTIMPL;}HRESULT STDMETHODCALLTYPE ReleaseDC(HDC)override{return E_NOTIMPL;}
 };
 struct MaterialDiskGpuTestAccess {
+    static void preparedTargets(DiskMeter& device){
+        NorthlightAutoNormalCache cache(&device),reference(&device);
+        cache.enableTargetPreparation(true);
+        const auto build=[&](NorthlightAutoNormalCache& owner,IDirect3DTexture9* source){
+            ok(device.real->BeginScene());
+            auto map=owner.acquire(source);
+            ok(device.real->EndScene());assert(map);
+            return pixels(device.real,map.get());
+        };
+        const auto cost=NorthlightAutoNormalMemory::mipBytes(D3DFMT_A8R8G8B8,4,4,0);
+        for(unsigned i=0;i<6;++i){
+            Image image{4,4,D3DFMT_A8R8G8B8,4,std::vector<unsigned char>(64)};
+            for(unsigned j=0;j<64;++j)image.pixels[j]=static_cast<unsigned char>(i*31+j*19);
+            auto* source=texture(device.real,image);
+            const auto prior=device.allocations;
+            const auto actual=build(cache,source);
+            assert(device.allocations==prior+unsigned(i==0));
+            assert(actual==build(reference,source));
+            drop(source);cache.endFrame();reference.endFrame();
+            ok(device.real->Present(nullptr,nullptr,nullptr,nullptr));
+            cache.prepareAfterPresent();
+            assert(cache.spareBytes==cost);
+        }
+        assert(cache.preparedHits==5);
+        cache.setMemoryPressure(true);assert(!cache.spareBytes);
+        cache.setMemoryPressure(false);cache.budget=cache.bytes;
+        cache.requestTarget(4,4);cache.prepareAfterPresent();
+        assert(!cache.spareBytes);
+        cache.refreshBudget();device.failTarget=true;
+        cache.requestTarget(4,4);cache.prepareAfterPresent();
+        assert(!device.failTarget&&!cache.spareBytes&&cache.prepareBackoff);
+        auto* fallback=texture(device.real,{1,1,D3DFMT_A8R8G8B8,4,{20,40,80,255}});
+        assert(build(cache,fallback)==build(reference,fallback)&&!cache.requestCount);
+        drop(fallback);cache.reset();assert(!cache.prepareBackoff);
+        std::puts("MATERIAL_PREPARED_TARGETS_PASS exactPixels=6 drawTimeAllocations=1 preparedHits=5 pressureAndBudget=1");
+    }
+    static void readbacks(DiskMeter& device,const std::filesystem::path& root){
+        using Disk=NorthlightMaterialMapPersistence;
+        Disk disk(&device,root/"readbacks","native");
+        Disk::Probe probe;probe.status=Disk::Status::Miss;
+        probe.ticket=std::make_shared<NorthlightMaterialDisk::Store::Ticket>();
+        IDirect3DTexture9* normal=nullptr;
+        ok(device.real->CreateTexture(32,32,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&normal,nullptr));
+        IDirect3DSurface9* target=nullptr;
+        ok(normal->GetSurfaceLevel(0,&target));
+        ok(device.real->ColorFill(target,nullptr,0xff8080ff));drop(target);
+        IDirect3DSurface9* first=nullptr;
+        for(unsigned i=0;i<3;++i){
+            disk.capture(probe,normal,32,32);assert(disk.saves.size()==1);
+            auto* surface=disk.saves.front()->surface;
+            if(!i){first=surface;first->AddRef();}else assert(surface==first);
+            for(unsigned retry=0;retry<1200&&!disk.saves.empty();++retry){
+                ok(device.real->Present(nullptr,nullptr,nullptr,nullptr));
+                disk.endFrame();std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            assert(disk.saves.empty()&&disk.spareReadback.surface==first);
+        }
+        disk.allowReadbackReuse(false);assert(!disk.spareReadback.surface&&!disk.spareReadback.event);
+        disk.capture(probe,normal,32,32);assert(disk.saves.size()==1&&disk.saves.front()->surface!=first);
+        disk.reset();drop(first);drop(normal);
+        std::puts("MATERIAL_READBACK_REUSE_PASS captures=3 nativeSurfaces=1 pressureRelease=1 resetPending=1");
+    }
     static void readMatching(DiskMeter& device,const std::filesystem::path& root){
         using Disk=NorthlightMaterialMapPersistence;using Store=NorthlightMaterialDisk::Store;
         Disk disk(&device,root/"matching","test");
@@ -162,6 +229,8 @@ int main(int argc,char** argv){
     IDirect3DDevice9* raw=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&raw));
     DiskMeter meter(raw);meter.queuedReadback=std::strstr(argv[1],"dxvk")!=nullptr;const char* backend=meter.queuedReadback?(std::strstr(argv[1],"dxvk2")?"dxvk2":"dxvk"):"native";unsigned checked=0,expectedGenerations=0,expectedFailures=0;
     if(mode=="uploads"){
+        MaterialDiskGpuTestAccess::preparedTargets(meter);
+        if(!meter.queuedReadback)MaterialDiskGpuTestAccess::readbacks(meter,root);
         MaterialDiskGpuTestAccess::readMatching(meter,root);
         MaterialDiskGpuTestAccess::uploads(meter,root);
         drop(raw);drop(api);FreeLibrary(module);DestroyWindow(window);return 0;

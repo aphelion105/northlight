@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- On native Direct3D 9, Photo Mode prepares normal-map textures and uploads the final group of material meshes after presenting the frame. The renderer can also reuse a completed readback surface when saving another map of the same size.
+- On x86 and x64, the normal-map cache can retain up to 256 MiB when both the process and GPU have headroom. The replay cache now budgets sparse vertex uploads at their allocated size, which avoids rereading recently uploaded geometry from the driver during camera turns.
+
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
 ### Photo Mode camera panning on Windows x64 (2026-12-05)

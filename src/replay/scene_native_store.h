@@ -60,6 +60,7 @@ private:
  const size_t materialLimit_;
  size_t limit_[2]={MaterialLimit,ShadowLimit},gpu_[2]={},metadata_[2]={},reserved_[2]={},attempted_[2]={};
  size_t retain_[2]={MaterialLimit,ShadowLimit};size_t totalLimit_;
+ bool deferMaterialTail_=false;
  bool denseNormalCapture_=false,memoryEpisode_=false;
  unsigned attempts_[2]={},groups_[2]={};bool committed_[2]={},ignoreTime_[2]={},timeDeferred_[2]={};
  Stats stats_[2];Counters counters_[2];ClearStats clears_[2];BatchStats batchStats_[2];
@@ -352,7 +353,20 @@ public:
    if(wasResident){++counters_[lane].hits;counters_[lane].reused+=e.bytes;}counters_[lane].crossOwner+=e.owner!=lane;bindReady(e,!mesh->indices.empty(),vb,ib,at);return true;
   }catch(...){return false;}
  }
- bool commitPending(Consumer consumer){const auto lane=index(consumer);commit(lane);return std::exchange(committed_[lane],false);}
+ void deferMaterialTail(bool on){deferMaterialTail_=on;}
+ void commitAfterPresent(){
+  const auto lane=index(Consumer::Material);
+  if(deferMaterialTail_&&!pending_[lane].empty()){commit(lane);committed_[lane]=false;}
+ }
+ bool commitPending(Consumer consumer){
+  const auto lane=index(consumer);
+  // The draw can already use its exact immutable CPU mesh. Avoid a mid-scene
+  // driver allocation for the last partial group. Full groups still publish
+  // immediately, and advance() covers frames without a successful Present.
+  if(!deferMaterialTail_||consumer!=Consumer::Material||!explicitClock_||
+     ignoreTime_[lane]||pending_[lane].size()>=BatchMemberLimit)commit(lane);
+  return std::exchange(committed_[lane],false);
+ }
  bool resident(const Owner& mesh){if(!mesh)return false;auto it=find(mesh);return it!=entries_.end()&&it->second.bytes;}
  void ignoreTime(Consumer consumer,bool on){ignoreTime_[index(consumer)]=on;}
  bool timeDeferred(Consumer consumer)const{return timeDeferred_[index(consumer)];}

@@ -21,8 +21,41 @@ class NorthlightAutoNormalCache {
     size_t recent=0;
     IDirect3DPixelShader9* generators[2][2]={}; // [legacy / filtered][world / model]
     std::uint64_t bytes=0,sourceBytes=0,clock=0,budget=32ull<<20;
-    unsigned generated=0,builds=0,hits=0,evictions=0,allocations=0,reuses=0;
     static constexpr unsigned GenerationLimit=2,AttemptLimit=8;
+    struct SpareTarget { IDirect3DTexture9* texture=nullptr; UINT width=0,height=0; std::uint64_t bytes=0; };
+    std::array<SpareTarget,4> spares{};
+    std::uint64_t spareBytes=0;
+    struct RequestedTarget {UINT width,height;};
+    std::array<RequestedTarget,GenerationLimit> requests{};
+    unsigned requestCount=0;
+    void requestTarget(UINT width,UINT height){
+        if(requestCount<requests.size())requests[requestCount++]={width,height};
+    }
+    unsigned nextSpare=0,preparedHits=0,prepareBackoff=0;
+    bool prepareTargets=false;
+    void releaseSpare(SpareTarget& spare){
+        spareBytes-=spare.bytes;
+        drop(spare.texture);
+        spare={};
+    }
+    void clearSpares(){
+        for(auto& spare:spares)releaseSpare(spare);
+        requestCount=0;
+    }
+    HRESULT createTarget(UINT width,UINT height,IDirect3DTexture9** target){
+        return d->CreateTexture(width,height,0,D3DUSAGE_RENDERTARGET|D3DUSAGE_AUTOGENMIPMAP,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,target,nullptr);
+    }
+    IDirect3DTexture9* takeSpare(UINT width,UINT height){
+        for(auto& spare:spares)if(spare.width==width&&spare.height==height){
+            auto* target=spare.texture;
+            spare.texture=nullptr;
+            releaseSpare(spare);
+            ++preparedHits;
+            return target;
+        }
+        return nullptr;
+    }
+    unsigned generated=0,builds=0,hits=0,evictions=0,allocations=0,reuses=0;
     struct Refusal {IDirect3DTexture9* source=nullptr;std::uint64_t version=0;bool model=false;};
     Refusal refusals[16];unsigned attempts=0,attemptDeferred=0,refusalHits=0;
     void clearRefusals(){for(auto& refusal:refusals)drop(refusal.source);attempts=0;}
@@ -57,6 +90,26 @@ class NorthlightAutoNormalCache {
             const bool same=container==normal;drop(container);drop(target);if(same)return false;}
         return true;
     }
+    // On the classic driver a mid-scene RT allocation can drain prior draws.
+    // Match the two builds allowed in a frame without changing their order.
+    void prepareTarget(UINT width,UINT height){
+        unsigned matching=0;
+        SpareTarget* slot=nullptr;
+        for(auto& spare:spares){
+            if(spare.width==width&&spare.height==height)++matching;
+            if(!spare.texture)slot=&spare;
+        }
+        if(matching>=GenerationLimit||(!slot&&matching))return;
+        if(!slot)slot=&spares[nextSpare++%spares.size()];
+        const auto cost=NorthlightAutoNormalMemory::mipBytes(D3DFMT_A8R8G8B8,width,height,0);
+        if(bytes+spareBytes-slot->bytes+cost>budget)return;
+        releaseSpare(*slot);
+        IDirect3DTexture9* target=nullptr;
+        if(FAILED(createTarget(width,height,&target))){prepareBackoff=60;return;}
+        *slot={target,width,height,cost};
+        spareBytes+=cost;
+        ++allocations;
+    }
 public:
     // Leases must end before the cache owner is destroyed.
     class Lease {
@@ -78,10 +131,15 @@ public:
         explicit operator bool()const{return texture!=nullptr;}
     };
     explicit NorthlightAutoNormalCache(IDirect3DDevice9* device):d(device),states(device){refreshBudget();}
+    void enableTargetPreparation(bool enabled){prepareTargets=enabled;if(!enabled)clearSpares();}
+    void prepareAfterPresent(){
+        for(unsigned i=0;i<requestCount&&!prepareBackoff;++i)prepareTarget(requests[i].width,requests[i].height);
+        requestCount=0;
+    }
     void setProfiler(NorthlightMaterialProfile* p){profile=p;}
-    void setPersistentCache(const std::filesystem::path& path,const char* backend,const char* identity=nullptr,bool asyncReadback=false){try{disk=std::make_unique<NorthlightMaterialMapPersistence>(d,path,backend,identity,asyncReadback);}catch(...){logf("MATERIAL_DISK unavailable; memory cache retained");}}
+    void setPersistentCache(const std::filesystem::path& path,const char* backend,const char* identity=nullptr,bool asyncReadback=false){try{disk=std::make_unique<NorthlightMaterialMapPersistence>(d,path,backend,identity,asyncReadback);disk->allowReadbackReuse(!memoryPressure);}catch(...){logf("MATERIAL_DISK unavailable; memory cache retained");}}
     ~NorthlightAutoNormalCache(){reset();for(auto& mode:generators)for(auto*& generator:mode)drop(generator);}
-    void reset(){clearRefusals();if(disk)disk->reset();states.clear();for(auto& e:entries){drop(e.source);drop(e.normal);}entries.clear();for(auto& index:lookup)index.clear();recent=0;bytes=sourceBytes=0;visibleWorkingSet=false;}
+    void reset(){prepareBackoff=0;clearSpares();clearRefusals();if(disk)disk->reset();states.clear();for(auto& e:entries){drop(e.source);drop(e.normal);}entries.clear();for(auto& index:lookup)index.clear();recent=0;bytes=sourceBytes=0;visibleWorkingSet=false;}
     void configure(const NorthlightQuality::Settings& s){
         const bool nextFiltered=s.autoNormalFilter!=0;
         if(polarity==s.autoHeightPolarity&&details==s.autoHeightDetails&&balance==s.autoHeightBalance&&filtered==nextFiltered)return;
@@ -90,14 +148,16 @@ public:
     void refreshBudget(){
         MEMORYSTATUSEX memory{};memory.dwLength=sizeof memory;
         const auto previous=budget;const bool sampled=!memoryPressure&&GlobalMemoryStatusEx(&memory);
-        budget=memoryPressure?32ull<<20:sampled?NorthlightAutoNormalMemory::budget(memory.ullAvailVirtual,budget):32ull<<20;
+        const auto textureAvailable=sampled&&memory.ullAvailVirtual>=(1024ull<<20)?d->GetAvailableTextureMem():0;
+        budget=sampled?NorthlightAutoNormalMemory::budget(memory.ullAvailVirtual,budget,textureAvailable):32ull<<20;
+        if(bytes+spareBytes>budget)clearSpares();
         while(bytes>budget&&!entries.empty()){auto old=std::min_element(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.used<b.used;});erase(size_t(old-entries.begin()));++evictions;}
         if(previous!=budget)logf("AUTONORMAL_BUDGET frame=%u oldMiB=%llu newMiB=%llu availableVirtualMiB=%llu sampled=%u pressure=%u cached=%zu bytes=%llu",frame,(unsigned long long)(previous>>20),(unsigned long long)(budget>>20),(unsigned long long)(memory.ullAvailVirtual>>20),unsigned(sampled),unsigned(memoryPressure),entries.size(),(unsigned long long)bytes);
     }
-    void setMemoryPressure(bool on){memoryPressure=on;refreshBudget();states.clear();if(on&&disk)disk->trimUploads();}
-    void trimMemory(){refreshBudget();states.clear();if(disk)disk->trimUploads();}
-    void endFrame(){clearRefusals();for(size_t i=entries.size();i--;)if(!entries[i].normal)erase(i);if(disk)disk->endFrame();generated=0;visibleWorkingSet=false;if(memoryPressure)states.clear();if(++frame%60==0)refreshBudget();}
-    void report(){if(disk)disk->report();const size_t pending=std::count_if(entries.begin(),entries.end(),[](const Entry& e){return !e.normal;});logf("AUTONORMAL cached=%zu bytes=%llu generated=%u hits=%u evicted=%u sourceBytes=%llu budgetMiB=%llu allocations=%u reused=%u generationDeferred=%u budgetRejected=%u visibleDeferred=%u diskPending=%u descriptionRejected=%u pendingCache=%zu attemptDeferred=%u refusalHits=%u",entries.size()-pending,(unsigned long long)bytes,builds,hits,evictions,(unsigned long long)sourceBytes,(unsigned long long)(budget>>20),allocations,reuses,generationDeferred,budgetRejected,visibleDeferred,diskPending,descriptionRejected,pending,attemptDeferred,refusalHits);}
+    void setMemoryPressure(bool on){memoryPressure=on;if(on)clearSpares();refreshBudget();states.clear();if(disk){disk->allowReadbackReuse(!on);if(on)disk->trimUploads();}}
+    void trimMemory(){clearSpares();refreshBudget();states.clear();if(disk)disk->trimUploads();}
+    void endFrame(){if(prepareBackoff)--prepareBackoff;clearRefusals();for(size_t i=entries.size();i--;)if(!entries[i].normal)erase(i);if(disk)disk->endFrame();generated=0;visibleWorkingSet=false;if(memoryPressure)states.clear();if(++frame%60==0)refreshBudget();}
+    void report(){if(disk)disk->report();const size_t pending=std::count_if(entries.begin(),entries.end(),[](const Entry& e){return !e.normal;});logf("AUTONORMAL cached=%zu bytes=%llu generated=%u hits=%u evicted=%u sourceBytes=%llu budgetMiB=%llu allocations=%u reused=%u generationDeferred=%u budgetRejected=%u visibleDeferred=%u diskPending=%u descriptionRejected=%u pendingCache=%zu attemptDeferred=%u refusalHits=%u preparedHits=%u spareBytes=%llu",entries.size()-pending,(unsigned long long)bytes,builds,hits,evictions,(unsigned long long)sourceBytes,(unsigned long long)(budget>>20),allocations,reuses,generationDeferred,budgetRejected,visibleDeferred,diskPending,descriptionRejected,pending,attemptDeferred,refusalHits,preparedHits,(unsigned long long)spareBytes);}
     Lease acquire(IDirect3DBaseTexture9* source,bool model=false){return Lease(*this,resolve(source,model));}
     // A miss cannot start a build once either allowance is exhausted. Hits
     // still go through resolve so writes and disk-pending entries are checked.
@@ -149,6 +209,7 @@ public:
             const auto oldest=std::min_element(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.used<b.used;});
             if(protectedOldest(*oldest)){++visibleDeferred;return nullptr;}
         }
+        if(prepareTargets&&!memoryPressure&&!prepareBackoff)requestTarget(width,height);
         NorthlightMaterialMapPersistence::Probe persisted;
         if(disk){try{persisted=disk->probe(source,desc,model,polarity,details,balance,revision,filtered);}catch(...){}}
         if(persisted.status==NorthlightMaterialMapPersistence::Status::Pending){
@@ -183,7 +244,11 @@ public:
         if(!restored&&!selected&&FAILED(d->CreatePixelShader(programs[filtered][model],&selected)))return nullptr;
         IDirect3DTexture9* normal=recycled.texture;recycled.texture=nullptr;IDirect3DSurface9* target=nullptr;
         if(normal)++reuses;
-        else{if(FAILED(d->CreateTexture(width,height,0,D3DUSAGE_RENDERTARGET|D3DUSAGE_AUTOGENMIPMAP,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&normal,nullptr)))return nullptr;++allocations;}
+        else{
+            if(spareBytes)normal=takeSpare(width,height);
+            if(spareBytes&&bytes+spareBytes+cost>budget)clearSpares();
+            if(!normal){if(FAILED(createTarget(width,height,&normal)))return nullptr;++allocations;}
+        }
         if(restored){if(!disk->upload(persisted,normal,width,height)){drop(normal);return nullptr;}}
         else {
         if(FAILED(normal->GetSurfaceLevel(0,&target))){drop(normal);return nullptr;}

@@ -777,6 +777,8 @@ public:
         success=saved.restore()&&success;
         if(success){clearDeferred();result.ok=true;}return success;
     }
+    void enableTargetPreparation(bool enabled){normals.enableTargetPreparation(enabled);}
+    void prepareAfterPresent(){normals.prepareAfterPresent();}
     void setPersistentCache(const std::filesystem::path& path,const char* backend,const char* identity=nullptr,bool asyncReadback=false){normals.setPersistentCache(path,backend,identity,asyncReadback);}
     void setProfiler(NorthlightMaterialProfile* p){profile=p;normals.setProfiler(p);parallax.setProfiler(p);displacement.setProfiler(p);}
     void setMemoryPressure(bool on,size_t pressureReplayLimit=0,NorthlightStreaming::CpuRetirement* retirement=nullptr,NorthlightStreaming::CpuRetirementBatch* batch=nullptr){

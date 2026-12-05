@@ -3832,6 +3832,10 @@ public:
     }
     void windowPresented(HWND window,HRESULT status,bool primary){
         if(!primary){if(status!=D3D_OK)NorthlightWindowHook::invalidate(ext);return;}
+        if(status==D3D_OK){
+            if(autoBump)autoBump->prepareAfterPresent();
+            if(gpuScene)gpuScene->native.commitAfterPresent();
+        }
         NorthlightWindowHook::presented(ext,window?window:sizeGuardWindow,sizeGuardWidth,sizeGuardHeight,sizeGuardWindowed,status);
     }
     Device(IDirect3DDevice9* d,IDirect3D9* p,const NorthlightHdr::Presentation& presentation)
@@ -3894,6 +3898,7 @@ public:
         const bool dxvkX86=sizeof(void*)==4&&dxvkWindowsStream;
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
         const bool native=selectedBackend==NorthlightBackend::Kind::Native;
+        gpuScene->native.deferMaterialTail(native&&presentation.stream&&!presentation.dxvk);
         world->setStaggerColdCaptures(dxvkWindowsStream||native);
         if(dxvkX64)terrainSubmitDraw=256;
         earlySceneSubmit=dxvkX86||dxvkX64;
@@ -3950,6 +3955,7 @@ public:
         }
 #endif
         autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);if(rootPath[0])autoBump->setPersistentCache(std::filesystem::path(rootPath)/L"Cache"/L"Northlight"/L"Materials-v1",NorthlightBackend::name(selectedBackend),materialCacheBackendIdentity.c_str(),materialCacheAsyncReadback);autoBump->setGeometryTracking(&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata);autoBump->configure(world->surfaceSettings());
+        autoBump->enableTargetPreparation(selectedBackend==NorthlightBackend::Kind::Native&&!presentation.dxvk);
         unmarkRunReuse=presentation.stream&&(presentation.dxvk||selectedBackend==NorthlightBackend::Kind::Native);
         modelNormals->setDrawStateSource(*ext);
         modelNormals->setTrustedPoseSource(ext->trustedConstantSource());

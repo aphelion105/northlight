@@ -2,7 +2,7 @@
 #include <cstdint>
 
 namespace NorthlightAutoNormalMemory {
-inline std::uint64_t budget(std::uint64_t available,std::uint64_t current){
+inline std::uint64_t budget(std::uint64_t available,std::uint64_t current,std::uint64_t textureAvailable=0){
     // Leave the world's 768 MiB build floor plus room for native streaming.
     // Separate recovery keeps the cache from growing back into the same stall.
     if(available<(896ull<<20))return 32ull<<20;
@@ -12,7 +12,15 @@ inline std::uint64_t budget(std::uint64_t available,std::uint64_t current){
 #else
     constexpr auto warmBudget=96ull<<20;
 #endif
-    return available>=(1024ull<<20)?warmBudget:current;
+    // A rotating crowd can touch over 200 MiB of maps. Only grow into the
+    // larger tier with headroom in both the process and the graphics driver.
+    // Separate thresholds avoid repeated eviction near the boundary.
+    constexpr auto crowdBudget=256ull<<20;
+    if(available>=(1536ull<<20)&&textureAvailable>=(768ull<<20))return crowdBudget;
+    if(current==crowdBudget&&available>=(1152ull<<20)&&textureAvailable>=(512ull<<20))return crowdBudget;
+    constexpr auto middleBudget=192ull<<20;
+    if(current>warmBudget&&available>=(1024ull<<20)&&textureAvailable>=(384ull<<20))return middleBudget;
+    return available>=(1024ull<<20)||current>warmBudget?warmBudget:current;
 }
 inline std::uint64_t mipBytes(D3DFORMAT format,unsigned width,unsigned height,unsigned levels){
     unsigned block=0,texel=16;
