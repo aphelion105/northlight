@@ -210,7 +210,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `python scripts/build_vulkan_layer.py` writes `generated/ao_bloom_d3d9.h` with `nlvk::d3d9AoKernel` and the named accessors; `alternate_ao.h` and actor outputs are unchanged; `--suite source`, `--suite architecture`, `--suite gpu` (16-test baseline) pass; `python scripts/build_renderer.py --native-static` builds; `git diff --exit-code src/generated/compiled_shaders.h` is clean.
   - *Satisfies* AC-17, AC-18
   - *Commit* `Compile D3D9 AO and bloom entries for the Vulkan layer`
-- [ ] **1.4 GPU harness sets per-case family tokens** — step 4 (harness part)
+- [x] **1.4 GPU harness sets per-case family tokens** — step 4 (harness part)
   - *Done when* `tests/test_vklayer_gpu.py` sets the family tokens each gated case needs instead of `1` and defaults `NORTHLIGHT_TEST_WORLD_READY=1`; the vklayer suite passes unchanged (delete `out/test-output/test_vklayer_gpu` first).
   - *Satisfies* AC-17
   - *Commit* `Set per-family evidence tokens in the Vulkan layer GPU harness`

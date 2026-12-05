@@ -101,6 +101,12 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
                     'tideglass_magma_glow': 'TIDEGLASS_MAGMA_GLOW', 'tideglass_reflections': 'TIDEGLASS_REFLECTIONS',
                     'static_mirror': 'STATIC_MIRROR', 'tideglass_actor_mirror': 'TIDEGLASS_ACTOR_MIRROR',
                     'tideglass_wakes': 'TIDEGLASS_WAKES'}
+# Family token each gated kwarg needs; NORTHLIGHT_VKLAYER_EVIDENCE lists only these so a case never lifts AoBloom by accident.
+KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'actor_shadows': 'Shadows',
+                  'static_shadows': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
+                  'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
+                  'equipment_fog': 'Fog', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
+                  'catalogue_point_shadows': 'LightsGi,Shadows', 'static_mirror': 'Tideglass'}
 # Gated families switch on with the evidence variable; keep every gated pass off unless a case asks for it.
 GATED_OFF = {'WorldShadows': 0, 'LocalLights': 0, 'GI': 0, 'SkyClouds': 0, 'AuroraStrength': 0, 'CelestialEffects': 0,
              'AutoCavity': 0, 'SpellFog': 0}
@@ -109,6 +115,15 @@ GATED_OFF = {'WorldShadows': 0, 'LocalLights': 0, 'GI': 0, 'SkyClouds': 0, 'Auro
 def shared_settings(settings, env, spell_fog_layer=False):
     """Pop the feature kwargs out of `settings`; return ([Quality] keys, evidence?) and fill fixture-only env knobs."""
     quality, evidence = {}, False
+    families = set()
+    for kwarg, tokens in KWARG_FAMILIES.items():
+        if kwarg in settings:
+            families.update(tokens.split(','))
+    if spell_fog_layer:
+        families.add('Fog')
+    if any(kwarg.startswith('tideglass') for kwarg in settings):
+        families.add('Tideglass')
+    env['_FAMILIES'] = ','.join(sorted(families))
     if 'haze' in settings and not int(settings.get('worldfog', 0)):
         env['NORTHLIGHT_TEST_HAZE'] = str(settings['haze'])   # D3D9 gates haze on WorldFog; keep the fog pass off
     if not int(settings.get('worldfog', 0)):   # fog clouds and godrays follow WorldFog on D3D9; isolate them
@@ -190,8 +205,10 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     quality_keys.update(quality or {})
     if write_quality:
         write_quality_ini(root, quality_keys)
+    families = env.pop('_FAMILIES')
     if evidence:
-        env['NORTHLIGHT_VKLAYER_EVIDENCE'] = '1'
+        env['NORTHLIGHT_VKLAYER_EVIDENCE'] = families or 'Settings'
+    env.setdefault('NORTHLIGHT_TEST_WORLD_READY', '1')
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
     if bloom_scene:
         env['NORTHLIGHT_TEST_BLOOM_SCENE'] = '1'

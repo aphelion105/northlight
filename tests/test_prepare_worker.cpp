@@ -35,6 +35,13 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#include <timeapi.h>
+// Windows rounds every sleep_for up to the 15.6 ms timer tick, so the µs delays below cost ~380 s
+// per build; a 1 ms period keeps them short. Static, so the early-exit counterfactual modes get it too.
+[[maybe_unused]] static const bool timerPeriod=(timeBeginPeriod(1),true);
+#endif
 using namespace NorthlightActorDeformation;
 /*SYNTHETIC_PROGRAMS*/
 using NorthlightDrawSnapshot::Mesh;using NorthlightActorPrepare::Output;using NorthlightActorPrepare::State;using NorthlightActorPrepare::Caches;
