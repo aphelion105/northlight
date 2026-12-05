@@ -13,7 +13,7 @@ struct SharedWater {bool underwater=true,lava=true;float reflection=.7f;};
 enum class TerrainSheen {None,Auto};
 // Gated features that are not AoSettings fields.
 struct GatedExtras {TerrainSheen terrainWeather=TerrainSheen::None;bool spellFog=false,regionalAppearance=false;};
-inline GatedExtras gatedExtras(const NorthlightQuality::Settings& q,bool evidence){
+inline GatedExtras gatedExtras(const NorthlightQuality::Settings& q,Evidence evidence){
     const bool active=q.effects!=0;
     GatedExtras e;
     if(familyOn(Family::Materials,evidence)&&active&&q.weather)e.terrainWeather=TerrainSheen::Auto;
@@ -25,7 +25,7 @@ inline GatedExtras gatedExtras(const NorthlightQuality::Settings& q,bool evidenc
 // Derives every feature field of AoSettings from the shared settings. The incoming value of a feature field is
 // never read; the diagnostic fields (nearZ, farZ, fov, depthMax, live, debug, hideClasses, masks,
 // equipmentFogTrace, tideglassMagmaBracket) are left alone. Gated rows need their family accepted or evidence.
-inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& q,const SharedWater& w,bool evidence){
+inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& q,const SharedWater& w,Evidence evidence){
     const bool active=q.effects!=0;
     const bool worldFog=active&&q.worldFog;
     const bool weather=active&&q.weather;
@@ -37,6 +37,9 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.actorAo=true;
     s.fog=true;
     s.bloom=active;
+    s.d3d9AoBloom=on(Family::AoBloom);
+    s.nameMask=s.d3d9AoBloom&&q.nameMask;
+    s.nameMaskDebug=s.nameMask&&q.nameMaskDebug;
     s.haze=worldFog?q.horizonHaze:0;
     s.hazeStart=q.horizonHazeStart;
     s.hazeBand=q.horizonHazeBand;

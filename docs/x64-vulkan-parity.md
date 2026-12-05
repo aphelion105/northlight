@@ -121,8 +121,8 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `LocalLights` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `MinSkinnedTriangles` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ModelNormalSampleGrid` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `NameMask` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | not built | Pending | Layer has no name-plate mask pass yet. |
-| `NameMaskDebug` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | not built | Pending | Layer has no name-plate mask pass yet, so there is no mask to show; the panel greys the key until `NameMask` is built. |
+| `NameMask` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | gated | Pending | Layer has no name-plate mask pass yet. |
+| `NameMaskDebug` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | gated | Pending | Layer has no name-plate mask pass yet, so there is no mask to show; the panel greys the key until `NameMask` is built. |
 | `NearReflection` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NearShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NightBrightness` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |

@@ -131,7 +131,7 @@ static void rows(){
     nlvk::Fog fog{-.002f,1.1f,1.f,.25f,.5f,.75f,true};
     float c[nlvk::AoRows][4];
     std::memset(c,0x7f,sizeof c);   // every component is written
-    nlvk::aoRows(s,p,fog,1920,1080,c);
+    nlvk::aoRows(s,p,fog,1920,1080,0.f,c);
     // c0 ImageAndClip, c1 Lighting, c2 Options, c3 DepthRange, c4 WaterInfo, c5 LegacyFog, c6 LegacyFogColor (shaders/effects.hlsl)
     auto row=[&](int i,float x,float y,float z,float w){return c[i][0]==x&&c[i][1]==y&&c[i][2]==z&&c[i][3]==w;};
     CHECK(row(0,1.f/1920.f,1.f/1080.f,.3f,4000.f));
@@ -142,9 +142,9 @@ static void rows(){
     CHECK(row(5,-.002f,1.1f,1.f,1.f));
     CHECK(row(6,.25f,.5f,.75f,0.f));
     // fog=0 in the settings, or no fog read, turns it off; masks=0 clears the water flag.
-    s.fog=false;nlvk::aoRows(s,p,fog,1920,1080,c);CHECK(c[5][3]==0.f);
-    s.fog=true;fog.on=false;nlvk::aoRows(s,p,fog,1920,1080,c);CHECK(c[5][3]==0.f);
-    s.masks=false;nlvk::aoRows(s,p,fog,1920,1080,c);CHECK(c[4][0]==0.f);
+    s.fog=false;nlvk::aoRows(s,p,fog,1920,1080,0.f,c);CHECK(c[5][3]==0.f);
+    s.fog=true;fog.on=false;nlvk::aoRows(s,p,fog,1920,1080,0.f,c);CHECK(c[5][3]==0.f);
+    s.masks=false;nlvk::aoRows(s,p,fog,1920,1080,0.f,c);CHECK(c[4][0]==0.f);
 }
 
 // The fog rows of an M2 draw (vertex c30, pixel c2), as read in game: a linear ramp and the fog colour.
@@ -363,6 +363,7 @@ static void gpuBudgetFogSteps(){
     CHECK(nlvk::fogStepsRegister(NorthlightGpuBudget::MaxLevel)==40.f);
 }
 
+static void evidenceFamilies();
 static void sharedQuality(){
     std::istringstream input("[Quality]\nPreset=Balanced\nAOMethod=GTAO\nAORadius=275\nAOStrength=150\n"
                              "HorizonHaze=20\nWorldFog=1\nWeather=0\n"
@@ -376,7 +377,7 @@ static void sharedQuality(){
     settings.debug=4;
     // (e) pre-set gated fields never survive the call: ao.ini opt-ins are ignored.
     settings.tideglassSurface=true;settings.wmoCavity=true;settings.staticShadows=125;settings.probeGi=true;
-    nlvk::applySharedQuality(settings,quality,water,false);
+    nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence{});
     CHECK(settings.method==quality.aoMethod&&settings.method==3);
     CHECK(near(settings.radius,2.75f,1e-6f)&&near(settings.strength,.9f,1e-6f));
     CHECK(settings.haze==20&&settings.worldFog&&settings.rainFog==0&&!settings.rainLens&&!settings.snowLens);
@@ -387,28 +388,66 @@ static void sharedQuality(){
     CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.probeGi);
     CHECK(!settings.catalogueLamps&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
     CHECK(!settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
-    CHECK(!nlvk::gatedExtras(quality,false).spellFog&&!nlvk::gatedExtras(quality,false).regionalAppearance);
-    CHECK(nlvk::gatedExtras(quality,false).terrainWeather==nlvk::TerrainSheen::None);
+    CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
+    CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys
     quality.weather=1;
-    nlvk::applySharedQuality(settings,quality,water,true);
+    nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
     CHECK(settings.staticShadows==125&&settings.probeGi&&settings.tideglassSurface&&settings.wmoCavity);
     CHECK(settings.catalogueLamps&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
     CHECK(settings.catalogueLampLimit==std::min(quality.localLightLimit,64u));
     CHECK(settings.tideglassUnderwater&&settings.tideglassMagma&&settings.tideglassReflections);
-    CHECK(nlvk::gatedExtras(quality,true).terrainWeather==nlvk::TerrainSheen::Auto&&nlvk::gatedExtras(quality,true).regionalAppearance);
+    CHECK(nlvk::gatedExtras(quality,nlvk::Evidence::all()).terrainWeather==nlvk::TerrainSheen::Auto&&nlvk::gatedExtras(quality,nlvk::Evidence::all()).regionalAppearance);
     nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.reflection=0;
-    nlvk::applySharedQuality(settings,quality,dry,true);
+    nlvk::applySharedQuality(settings,quality,dry,nlvk::Evidence::all());
     CHECK(settings.tideglassSurface&&!settings.tideglassUnderwater&&!settings.tideglassMagma&&!settings.tideglassReflections&&!settings.tideglassStaticMirror);
     // (c) Effects=0 turns everything off, evidence or not
     quality.effects=0;
-    nlvk::applySharedQuality(settings,quality,water,true);
+    nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
     CHECK(settings.strength==0&&settings.haze==0&&!settings.worldFog&&!settings.fogClouds&&!settings.bloom);
     CHECK(settings.aurora==0&&settings.nightBrightness==0&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.probeGi&&!settings.tideglassSurface);
-    CHECK(!nlvk::gatedExtras(quality,true).spellFog&&!nlvk::gatedExtras(quality,true).regionalAppearance);
+    CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence::all()).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence::all()).regionalAppearance);
     // Family gate
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
-    CHECK(!nlvk::familyOn(nlvk::Family::Sky,false)&&nlvk::familyOn(nlvk::Family::Sky,true));
+    CHECK(!nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
+    evidenceFamilies();
+}
+
+static void evidenceFamilies(){
+    using nlvk::Family;using nlvk::Evidence;
+    auto only=[](Family f){return Evidence{1u<<unsigned(f)};};
+    std::string u;
+    auto e=nlvk::parseEvidence("1",&u);
+    CHECK(e.families==Evidence::all().families&&u.empty());
+    CHECK(nlvk::parseEvidence("AoBloom",&u).families==only(Family::AoBloom).families);
+    CHECK(nlvk::parseEvidence("aobloom, fog",&u).families==(only(Family::AoBloom).families|only(Family::Fog).families)&&u.empty());
+    CHECK(nlvk::parseEvidence("0",&u).families==0&&nlvk::parseEvidence("",&u).families==0&&nlvk::parseEvidence(nullptr,&u).families==0);
+    CHECK(nlvk::parseEvidence("Bogus,Sky",&u).families==only(Family::Sky).families&&u=="Bogus");
+    // d3d9AoBloom follows the AoBloom family only; the name mask follows its keys only with it
+    NorthlightQuality::Settings q;q.effects=1;q.nameMask=1;q.nameMaskDebug=1;
+    const nlvk::SharedWater w;
+    nlvk::AoSettings s;
+    nlvk::applySharedQuality(s,q,w,Evidence{});
+    CHECK(!s.d3d9AoBloom&&!s.nameMask&&!s.nameMaskDebug);
+    nlvk::applySharedQuality(s,q,w,Evidence::all());
+    CHECK(s.d3d9AoBloom&&s.nameMask&&s.nameMaskDebug);
+    nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
+    CHECK(s.d3d9AoBloom&&s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&s.aurora==0&&!s.celestialEffects&&!s.regionalFog);
+    q.nameMaskDebug=0;
+    nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
+    CHECK(s.nameMask&&!s.nameMaskDebug);
+    q.nameMask=0;q.nameMaskDebug=1;
+    nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
+    CHECK(!s.nameMask&&!s.nameMaskDebug);
+    nlvk::applySharedQuality(s,q,w,only(Family::Sky));
+    CHECK(!s.d3d9AoBloom);
+    q.effects=0;
+    nlvk::applySharedQuality(s,q,w,Evidence::all());
+    CHECK(!s.d3d9AoBloom&&!s.nameMask);
+    s.d3d9AoBloom=true;
+    CHECK(nlvk::aoIndirect(s,true)==.12f&&nlvk::aoIndirect(s,false)==0.f);
+    s.d3d9AoBloom=false;
+    CHECK(nlvk::aoIndirect(s,true)==0.f);
 }
 
 // Panel session rules: the Ctrl+Shift+F12 debug-view cycle (polled with or without the panel), when the panel exists, polled hotkeys.

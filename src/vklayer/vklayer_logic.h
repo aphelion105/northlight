@@ -2,6 +2,7 @@
 // tests/vklayer_logic.cpp can build and check them on their own.
 #pragma once
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -184,7 +185,41 @@ inline const char* familyName(Family f){
         "HDR and presentation","Settings, overlay and diagnostics"};
     return names[unsigned(f)];
 }
-inline bool familyOn(Family f,bool evidence){return familyAccepted[unsigned(f)]||evidence;}
+// The families whose evidence gate is open (NORTHLIGHT_VKLAYER_EVIDENCE): a struct so a bool never converts into a mask.
+struct Evidence{
+    unsigned families=0;
+    static Evidence all(){return {(1u<<unsigned(Family::Count))-1};}
+    bool has(Family f) const {return (families>>unsigned(f))&1u;}
+};
+inline bool familyOn(Family f,Evidence evidence){return familyAccepted[unsigned(f)]||evidence.has(f);}
+// "1" = every family, "0"/""/null = none, else comma separated Family enumerator names (case-insensitive).
+// Unknown tokens are ignored and returned comma-joined in *unknown.
+inline const char* familyToken(Family f){
+    static const char* const tokens[]={"AoBloom","Sky","Fog","Shadows","LightsGi","Materials","ScreenWeather","Tideglass","Hdr","Settings"};
+    static_assert(sizeof tokens/sizeof*tokens==unsigned(Family::Count),"token table out of sync with Family");
+    return tokens[unsigned(f)];
+}
+inline Evidence parseEvidence(const char* value,std::string* unknown){
+    Evidence e;
+    const std::string v=value?value:"";
+    if(v=="1")return Evidence::all();
+    for(size_t pos=0;pos<=v.size();){
+        size_t end=v.find(',',pos);if(end==std::string::npos)end=v.size();
+        size_t a=pos,b=end;
+        while(a<b&&isspace((unsigned char)v[a]))++a;
+        while(b>a&&isspace((unsigned char)v[b-1]))--b;
+        const std::string t=v.substr(a,b-a);pos=end+1;
+        if(t.empty()||t=="0")continue;
+        bool known=false;
+        for(unsigned i=0;i<unsigned(Family::Count)&&!known;++i){
+            const std::string n=familyToken(Family(i));
+            known=n.size()==t.size()&&std::equal(t.begin(),t.end(),n.begin(),[](char x,char y){return tolower((unsigned char)x)==tolower((unsigned char)y);});
+            if(known)e.families|=1u<<i;
+        }
+        if(!known&&unknown)*unknown+=(unknown->empty()?"":",")+t;
+    }
+    return e;
+}
 
 // Contact AO settings. strength is the shader value: 0.6 at 100 percent. hideClasses (a DrawClass bit
 // mask) drops those draws from the frame, to check the classification by eye. masks: replay the water and
@@ -217,7 +252,8 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowFrostStrength=.70f,sandLensStrength=.60f;
     float snowLensSize=1.f,sandLensSize=1.f;
     unsigned weatherWindDirection=0,weatherWindStrength=100;
-    bool weatherCameraMotion=true,godrays=true;};
+    bool weatherCameraMotion=true,godrays=true;
+    bool d3d9AoBloom=false,nameMask=false,nameMaskDebug=false;};
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
 // 8 the effect host's scene copy check (AO as usual, then the scene copied before it is put back: the frame
@@ -297,10 +333,12 @@ inline float fogVisibility(const Fog& f,float z){
 // the live or fallback projection over the viewport's depth range [0, depthMax], the debug view in c2.z, the
 // water mask's presence in c4.x and the game's fog in c5 and c6 (c5.w = 0: no fog).
 constexpr unsigned AoRows=7;
-inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float (*c)[4]){
+// The colour bounce (Lighting.w): D3D9 uses .12 only without a ready world; the layer's analogue is no verified world.
+inline float aoIndirect(const AoSettings& s,bool noVerifiedWorld){return s.d3d9AoBloom&&noVerifiedWorld?.12f:0.f;}
+inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;
-    R::contactRows({width,height,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},s.strength,0.f,s.radius,c);
+    R::contactRows({width,height,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},s.strength,indirect,s.radius,c);
     c[R::Options][2]=float(s.debug);
     c[R::WaterInfo][0]=s.masks?1.f:0.f;
     const bool useFog=s.fog&&fog.on;

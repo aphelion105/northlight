@@ -1,8 +1,10 @@
 #pragma once
 // Which shared settings the Vulkan layer shows and honours (panel filter for NorthlightSettings::Service).
+#include <map>
 #include <set>
 #include <string>
 #include "../settings/settings_schema.h"
+#include "vklayer_logic.h"
 
 namespace nlvk {
 namespace layer_fields {
@@ -19,15 +21,19 @@ inline const std::set<std::string>& running() {
         "WeatherWindDirection", "WeatherWindStrength", "WeatherCameraMotion"};
     return keys;
 }
-// Keys the gated rows read; enabled only with the evidence switch.
-inline const std::set<std::string>& gated() {
-    static const std::set<std::string> keys = {
-        "SkyClouds", "SkyCloudCoverage", "CelestialEffects", "CelestialStyle", "AuroraStrength",
-        "WorldShadows", "ShadowStrength", "ShadowSoftness", "ShadowContactRadius", "ActorShadows",
-        "LocalLights", "LocalLightLimit", "EquipmentLights", "PointShadows", "PointShadowLimit", "PointShadowDistance",
-        "GI", "GIStrength", "GIRays", "GIBounces", "GIFastBVH", "AutoCavity",
-        "SpellLayer", "SpellFog",
-        "Underwater", "Lava", "Reflection"};
+// Keys the gated rows read -> their family; enabled only when that family has evidence.
+inline const std::map<std::string, nlvk::Family>& gated() {
+    using F = nlvk::Family;
+    static const std::map<std::string, F> keys = {
+        {"SkyClouds", F::Sky}, {"SkyCloudCoverage", F::Sky}, {"CelestialEffects", F::Sky}, {"CelestialStyle", F::Sky}, {"AuroraStrength", F::Sky},
+        {"WorldShadows", F::Shadows}, {"ShadowStrength", F::Shadows}, {"ShadowSoftness", F::Shadows}, {"ShadowContactRadius", F::Shadows}, {"ActorShadows", F::Shadows},
+        {"LocalLights", F::LightsGi}, {"LocalLightLimit", F::LightsGi}, {"EquipmentLights", F::LightsGi}, {"PointShadows", F::LightsGi},
+        {"PointShadowLimit", F::LightsGi}, {"PointShadowDistance", F::LightsGi},
+        {"GI", F::LightsGi}, {"GIStrength", F::LightsGi}, {"GIRays", F::LightsGi}, {"GIBounces", F::LightsGi}, {"GIFastBVH", F::LightsGi},
+        {"AutoCavity", F::Materials},
+        {"SpellLayer", F::Fog}, {"SpellFog", F::Fog},
+        {"Underwater", F::Tideglass}, {"Lava", F::Tideglass}, {"Reflection", F::Tideglass},
+        {"NameMask", F::AoBloom}, {"NameMaskDebug", F::AoBloom}};
     return keys;
 }
 // Keys that make no sense for the stock client's layer (requirement 6).
@@ -42,13 +48,13 @@ inline const std::set<std::string>& hidden() {
 } // namespace layer_fields
 
 // Hidden keys are not listed in the panel (Field::hidden); they are also reported unavailable.
-inline bool availableLayerSetting(NorthlightSettings::Field& f, bool evidence) {
+inline bool availableLayerSetting(NorthlightSettings::Field& f, Evidence evidence) {
     if ((f.file == NorthlightSettings::WaterHostFile && f.key == "Enable") || layer_fields::hidden().count(f.key)) {
         f.hidden = true;
         return false;
     }
     if (layer_fields::running().count(f.key)) return true;
-    if (evidence && layer_fields::gated().count(f.key)) return true;
-    return false;
+    const auto g = layer_fields::gated().find(f.key);
+    return g != layer_fields::gated().end() && familyOn(g->second, evidence);
 }
 } // namespace nlvk

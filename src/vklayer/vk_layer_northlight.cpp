@@ -2273,7 +2273,7 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     if(sceneCheck)s.debug=0;
     const Projection proj=s.live&&state.projectionLive?state.projection:nlvk::fallbackProjection(s.fov,float(w)/float(h),s.nearZ,s.farZ);
     float rows[nlvk::AoRows][4];
-    nlvk::aoRows(s,proj,state.fog,w,h,rows);
+    nlvk::aoRows(s,proj,state.fog,w,h,0.f,rows);
     const HostTarget* scene=sceneCheck?hostSceneCopy(dev,cb,f):nullptr;
     // Bindings (contact_ao_common.glsl): 0 depth, 1 AO (nearest), 2 the same AO (linear), 3 water mask, 4 effect mask.
     HostPass p;

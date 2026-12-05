@@ -24,9 +24,9 @@ struct Expected {
 
 std::string layerToday(const NorthlightSettings::Field& f) {
     auto a = f;
-    if (nlvk::availableLayerSetting(a, false)) return "running";
+    if (nlvk::availableLayerSetting(a, nlvk::Evidence{})) return "running";
     auto b = f;
-    return nlvk::availableLayerSetting(b, true) ? "gated" : "not built";
+    return nlvk::availableLayerSetting(b, nlvk::Evidence::all()) ? "gated" : "not built";
 }
 
 Expected expectedKeys() {
@@ -38,7 +38,7 @@ Expected expectedKeys() {
     for (const auto& f : fields) {
         if (f.key.empty() || retired.count(f.key)) continue;
         auto copy = f;
-        nlvk::availableLayerSetting(copy, false);
+        nlvk::availableLayerSetting(copy, nlvk::Evidence{});
         const std::string where = std::string(FileNames[f.file]) + (f.section.empty() ? "" : " [" + f.section + "]");
         // Per-area RegionalSlime fields use the area id as key: the unit is the section name, counted once.
         const std::string name = f.section == "RegionalSlime" ? "RegionalSlime" : f.key;
