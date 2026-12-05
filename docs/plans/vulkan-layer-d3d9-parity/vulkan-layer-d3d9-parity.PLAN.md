@@ -246,7 +246,7 @@ ACs marked *(later family plans)* belong to the umbrella and cannot be met by th
 - [x] AC-16 Every acceptance receipt records client SHA-256, layer DLL hash, shader manifest hash, GPU/driver, scene, resolution and settings. → step 10 (receipt template); receipts themselves *(later family plans)*.
 - [ ] AC-17 `python scripts/run_tests.py --suite vklayer --strict`, `--suite source --strict`, `--suite architecture --strict` and `--suite gpu --strict` pass, including after every change to shared code; `python scripts/build_renderer.py --native-static` still builds. → every step.
 - [x] AC-18 No layer file copies logic or shader source that exists in a shared module or another backend; reused code (settings `Service`, schema, overlay/panel, ImGui, `NorthlightGpuBudget::Controller`, `NorthlightPerformance::store`) is included from the shared module. → steps 2, 6, 7, 8, 9.
-- [ ] AC-19 `docs/x64-vulkan-parity.md` uses the D3D9 proxy as its reference column; `grep -niE "serves as the reference|supplies the comparison contract" docs/x64-vulkan-parity.md docs/plans/x64-vulkan-layer-migration.md docs/x64-vulkan-layer.md` returns no hit naming Native Vulkan or the source-linked implementation (today: `docs/x64-vulkan-parity.md:3`, `docs/plans/x64-vulkan-layer-migration.md:15`); `grep -niE "against Native Vulkan" docs/x64-vulkan-layer.md` returns no hit (today: line 937). Allowed hits: sentences naming the x64 D3D9 proxy, or Native Vulkan only as the reference for the four layer extras. → steps 10, 11.
+- [x] AC-19 `docs/x64-vulkan-parity.md` uses the D3D9 proxy as its reference column; `grep -niE "serves as the reference|supplies the comparison contract" docs/x64-vulkan-parity.md docs/plans/x64-vulkan-layer-migration.md docs/x64-vulkan-layer.md` returns no hit naming Native Vulkan or the source-linked implementation (today: `docs/x64-vulkan-parity.md:3`, `docs/plans/x64-vulkan-layer-migration.md:15`); `grep -niE "against Native Vulkan" docs/x64-vulkan-layer.md` returns no hit (today: line 937). Allowed hits: sentences naming the x64 D3D9 proxy, or Native Vulkan only as the reference for the four layer extras. → steps 10, 11.
 
 ## 5. Decisions log
 
@@ -320,7 +320,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Satisfies* AC-2, AC-3, AC-4, AC-15, AC-16, AC-19
   - *Commit* `Rewrite Vulkan parity tracker against the D3D9 proxy`
 
-- [ ] **5.2 Update layer guide, migration plan and changelog** — step 11
+- [x] **5.2 Update layer guide, migration plan and changelog** — step 11
   - *Done when* the AC-19 greps return no hit naming Native Vulkan as the reference, and `docs/changelog.md` has the player-facing entry
   - *Satisfies* AC-19
   - *Commit* `Document Vulkan layer shared settings and D3D9 reference`

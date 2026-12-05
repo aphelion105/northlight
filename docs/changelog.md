@@ -2,6 +2,30 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### Vulkan layer uses the shared settings (2026-12-05)
+
+- The stock-client Vulkan layer now reads `northlight-quality.ini`,
+  `northlight-renderer.ini` and `water.ini` beside `WowClient64.exe`, the same
+  files as the D3D9 renderer, and creates the first two on first start when they
+  are missing. Press Ctrl+Shift+F11 in game for the settings panel, Ctrl+Shift+F10
+  to switch all layer effects off and on, and Ctrl+Shift+F12 to cycle the debug
+  views. `GpuBudgetMs` now lowers the layer's atmosphere march from 48 to 40
+  steps when the layer is over budget.
+- Old `ao.ini` effect settings no longer apply and are not migrated. `ao.ini`
+  keeps only the diagnostic keys (`near`, `far`, `fov`, `depthmax`, `live`,
+  `debug`, `masks`, `hide`, `equipmentfogtrace`, `tideglassmagmabracket`).
+- These layer effects stay off, whatever the settings files say, until their
+  family matches the D3D9 version: sky clouds, celestial effects, Aurora and
+  regional appearance; regional fog and spell fog; static and actor shadows;
+  catalogue lamps, catalogue-lamp fog, point shadows, equipment fog and probe
+  GI; WMO cavity and terrain weather; and all Tideglass passes. Players who had
+  turned any of them on, or who already had a `northlight-quality.ini` with
+  Aurora, sky clouds or celestial effects on, lose them for now.
+- On first start the layer applies the same settings-file upgrades as the D3D9
+  renderer. A `northlight-renderer.ini` from before HDR pipeline version 2 gets
+  fresh HDR values.
+  [Stock Vulkan layer setup](x64-vulkan-layer.md)
+
 ### Windows x64 Vulkan and weather on the lens (2026-12-03)
 
 - Native Vulkan runs in the source-linked `WowClientNorthlight64.exe -vulkan`.

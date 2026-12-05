@@ -19,13 +19,93 @@ Do not confuse it with the other x64 Vulkan work:
 Both the stock-client layer and the source-linked client are supported development
 routes. They have separate runtime capabilities and verification requirements.
 
+## Settings
+
+The layer takes its feature settings from the same files as the x64 D3D9
+proxy, through the same settings service, and no longer from `ao.ini` or
+`NORTHLIGHT_VKLAYER_*` variables.
+
+- **Shared files.** `northlight-quality.ini`, `northlight-renderer.ini`,
+  `water.ini` and the other shared files are read from the folder of the host
+  executable (`WowClient64.exe`), as the D3D9 proxy does. Key names, ranges,
+  defaults and presets are the D3D9 ones. The feature sections below name the
+  D3D9 key for each effect.
+- **First start.** If `northlight-quality.ini` or `northlight-renderer.ini` is
+  missing, the layer creates it and logs `SETTINGS created <file>`. A missing
+  `northlight-quality.ini` gets the D3D9 factory content; a missing
+  `northlight-renderer.ini` gets the HDR defaults from the HDR upgrade below
+  (not the factory `Backend` line). An existing file is kept (`SETTINGS kept existing
+  <file>`) and its values are used. The layer then runs the same startup
+  upgrades as the D3D9 proxy: an old `northlight-quality.ini` gets the
+  light-limit upgrade, and a `northlight-renderer.ini` from before HDR pipeline
+  version 2 gets fresh HDR values. A settings-file failure is logged and the
+  layer continues with built-in defaults.
+- **When changes apply.** The layer reads the files once at start. Changes made
+  in the in-game panel apply live, except the keys the schema lists as
+  restart-only (`liveQuality` in `src/settings/settings_schema.h`, for example
+  `GIRays`, `GIThreads` and `SpellLayer`), and the keys the layer reads once at
+  startup (for example `AutoCavity`, `ActorShadows` and the terrain-weather part
+  of `Weather`, see their feature bullets); these apply at the next start. Edits to the ini files while the game runs apply at
+  the next start.
+- **Gate.** Effects the layer already ran by default (contact AO and its
+  methods, bloom, Horizon Haze, World Fog, fog banks, god rays, night
+  brightness, rain, snow and sand on the lens, weather wind) keep running and
+  follow the shared keys. Every other effect is gated: sky clouds, celestial
+  effects, Aurora and regional appearance (Sky), regional fog and spell fog (Fog), static and actor
+  shadows (Directional shadows), catalogue lamps, catalogue-lamp fog, point
+  shadows, equipment fog and probe GI (Local lights and GI), WMO cavity and
+  terrain weather (Materials), and all Tideglass passes (Tideglass).
+  A gated effect stays off whatever the files say until its family is accepted
+  in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
+  `NORTHLIGHT_VKLAYER_EVIDENCE=1` (environment only; the launcher's `-Evidence`
+  sets it). The log line `GATE evidence=<0|1> accepted=<families or none>`
+  shows the state. `Effects = 0` turns every layer effect off, gated or not.
+  Because Aurora, sky clouds, celestial effects and regional appearance are gated, players who
+  already had a `northlight-quality.ini` lose them until the Sky family is
+  accepted.
+- **In-game panel.** Ctrl+Shift+F11 opens the shared settings panel (the
+  `[Renderer] SettingsOverlayKey` key, default on with `SettingsOverlay = 1`).
+  A fixed set of keys that make no sense for the stock client (`hidden()` in
+  `layer_settings_fields.h`, for example `Backend` and the `Native*` keys) is
+  hidden. Every other key the layer does not run
+  yet is greyed with the tooltip `Not active on the Vulkan layer yet.`; this
+  includes the HDR keys and gated keys while the evidence switch is off. The
+  Diagnostics page has a "Vulkan layer" section with the debug view, `masks`
+  and `hide` classes, the evidence switch state, accepted families and the
+  layer's GPU time. Ctrl+Shift+F10 switches all layer effects off and on for
+  the session (`NORTHLIGHT Vulkan layer effects ON|OFF` in the log).
+  Ctrl+Shift+F12 cycles the layer debug view. Ctrl+Shift+F9 still requests a
+  capture. The panel is drawn just before present, on 8-bit UNORM and sRGB
+  swapchains; float (scRGB) swapchains get no panel.
+- **`GpuBudgetMs`.** The layer bounds its own passes with the D3D9 budget
+  controller. At level 3 the atmosphere volume marches 40 steps instead of 48.
+  Level changes are logged as `GPUBUDGET`. The layer cannot tell a CPU-bound
+  frame from a GPU-bound one and has no reflection-source cut, so the tracker
+  lists this key as Approximated.
+- **Diagnostics.** `northlight/ao.ini` keeps only `near`, `far`, `fov`,
+  `depthmax`, `live`, `debug`, `masks`, `hide`, `equipmentfogtrace` and
+  `tideglassmagmabracket`. Any other key is logged once as `ao.ini: ignored (not
+  a diagnostic setting): <key>`; old effect values are not migrated. The
+  old keys `fogterrain`, `fognoise`, `hazeedge`, `hazesolar`, `aoactor` and
+  `staticshadowfar` no longer exist as player settings: they are constants or
+  test-only switches now. The
+  environment variables the layer still reads are `NORTHLIGHT_VKLAYER_` plus
+  `MARKER`, `CAPTURE_AT`, `NEAR`, `FAR`, `FOV`, `DEPTH_MAX`, `AO_DEBUG`, `MASKS`,
+  `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
+  `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
+  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT` and `EVIDENCE`.
+  `NORTHLIGHT_VKLAYER_GPU_FIXTURE` and `NORTHLIGHT_VKLAYER_POINT_ATLAS` are
+  build-time macros, not environment variables. `MAGMA_RECEIVER_VIEW` and
+  `SKYCLOUD_VOLUME_UNAVAILABLE` are read only in GPU-fixture builds, as are the
+  `NORTHLIGHT_TEST_*` switches.
+
 ## Status (1 December 2026)
 
 Working:
 
-- **Rain on the lens.** Native rain draws in the world pass drive individual beads and rivulets. The layer samples the current scene through the water before the HUD. In `northlight/ao.ini`, `rainlens` enables the effect, `rainlensstrength` sets its opacity (0–100), `rainlenssize` scales the drops (25–300 percent), and `rainrivulets` enables flowing trails.
-- **Snow on the lens.** Native snow-point draws deposit crystals of different sizes. They melt into individual beads and refracting channels near classified fire fixtures. For proximity heat the layer reads the installed Northlight light catalog at `world-cache/lights/<map>.fgl` on a worker. Without the catalog, flakes stay cold. The layer checks nearby world geometry for shelter and line of sight to the flame. Use `snowlens`, `snowlensstrength` and `snowlenssize` to tune the layer. Edge frost has separate `snowfrost` and `snowfroststrength` controls and can grow with the individual flakes hidden.
-- **Sand on the lens.** Native sand draws drive a wind-blown veil, angular grains and fixed dust deposits. Set `sandlens`, `sandlensstrength` and `sandlenssize` in `northlight/ao.ini`. Projected wind moves the veil while adhered dust stays on the glass.
+- **Rain on the lens.** Native rain draws in the world pass drive individual beads and rivulets. The layer samples the current scene through the water before the HUD. In `northlight-quality.ini`, `RainLens` enables the effect, `RainLensStrength` sets its opacity (0–100), `RainLensSize` scales the drops (25–300 percent), and `RainRivulets` enables flowing trails.
+- **Snow on the lens.** Native snow-point draws deposit crystals of different sizes. They melt into individual beads and refracting channels near classified fire fixtures. For proximity heat the layer reads the installed Northlight light catalog at `world-cache/lights/<map>.fgl` on a worker. Without the catalog, flakes stay cold. The layer checks nearby world geometry for shelter and line of sight to the flame. Use `SnowLens`, `SnowLensStrength` and `SnowLensSize` to tune the layer. Edge frost has separate `SnowFrost` and `SnowFrostStrength` controls and can grow with the individual flakes hidden.
+- **Sand on the lens.** Native sand draws drive a wind-blown veil, angular grains and fixed dust deposits. Set `SandLens`, `SandLensStrength` and `SandLensSize` in `northlight-quality.ini`. Projected wind moves the veil while adhered dust stays on the glass.
 
 - **Loading.** The loader inserts the layer for one process, alongside the
   ReShade 6.8 implicit layer. The client runs from login to in-world.
@@ -37,13 +117,13 @@ Working:
 - **Contact AO.** A port of Northlight's default contact AO renders correctly
   (mode 3). It darkens creases, step edges and the ground under characters and
   props.
-- **AO methods.** In `ao.ini`, use `aomethod = 0` for Contact, `1` for HDAO,
+- **AO methods.** In `northlight-quality.ini`, use `AOMethod = 0` for Contact, `1` for HDAO,
   `2` for HBAO+, `3` for GTAO or `4` for ASSAO. The alternate kernels use the
-  same masks, depth-aware filter and composite as Contact. `aoquality` selects
+  same masks, depth-aware filter and composite as Contact. `AOQuality` selects
   High (0), Medium (1) or Low (2). High HBAO+ and GTAO can correct silhouettes
   for skinned models with matching scene depth. Compatible stock shaders
-  also identify skinned instances inside indirect draw batches. Use
-  `aoactor = 0` for an A/B control and `debug = 9` to inspect actor coverage.
+  also identify skinned instances inside indirect draw batches. Actor
+  coverage is always on; `debug = 9` in `ao.ini` inspects it.
 - **Live camera projection.** The layer reads the client's projection every frame
   from the per-draw constant rows (see "Camera projection" below). Reads succeed
   on more than 99.7 % of frames; on a miss it keeps the last value read.
@@ -76,26 +156,27 @@ Working:
 - **Contact Bloom.** Bright pixels on the composed SDR world feed a half-resolution
   bloom target. The layer uses the same sampling weights and composite as the
   source-linked client, preserves target alpha, and runs before rain refraction,
-  stock bloom and UI. Set `bloom = 0` in `ao.ini` to disable the pass.
+  stock bloom and UI. It runs whenever `Effects` is on; D3D9's SDR bloom has no key of its own.
 - **Presentation diagnostics.** The log records the formats exposed to the
   stock Vulkan instance and each swapchain's first successful Present. The
   `scrgb` field requires both an FP16 image format and extended linear sRGB
   colour space. The stock client's chosen swapchain settings pass through.
-- **WMO texture cavity.** Set `wmocavity = 1` before launch for verified opaque
-  `MapObjDiffuse:0` and `MapObjDiffuse:3` pipelines. If a shared quality file is
-  present, enable `Effects` and `AutoCavity` there before launch. The setting is
+- **WMO texture cavity.** Set `AutoCavity = 1` (with `Effects` on) and restart for verified opaque
+  `MapObjDiffuse:0` and `MapObjDiffuse:3` pipelines. This effect is gated (Materials), so it needs
+  `NORTHLIGHT_VKLAYER_EVIDENCE=1`. The setting is
   read when the layer creates the game's graphics pipelines.
-- **Static sun shadows.** Set `staticshadows = 125` in `ao.ini` to enable
+- **Static sun shadows.** Set `WorldShadows = 1` in `northlight-quality.ini` (strength from `ShadowStrength`,
+  softness from `ShadowSoftness`, contact radius from `ShadowContactRadius`) to enable
   the near and far cascades in supported daytime SDR scenes. The layer loads
   world-cache casters and cutouts asynchronously. Its independent far caster
   crop covers 512 yards around the camera, with opaque receivers fading out
   from 240 to 288 yards. The near and far projections snap to their texel
   grids and share Native Vulkan's coverage blend. Water, effects and sky keep
-  their captured colour. Set `staticshadowfar = 0` for near-only shadows or
-  `staticshadows = 0` to disable both. Regional maps and replacement of native
+  their captured colour. Set `WorldShadows = 0` to disable both. This effect is gated (Directional
+  shadows). Regional maps and replacement of native
   baked shadows remain pending.
-- **Animated caster shadows.** Set `actorshadows = 1` before launch and enable
-  static sun shadows. Compatible direct and indirect M2 draws keep their stock
+- **Animated caster shadows.** Set `ActorShadows = 1` before launch and enable
+  `WorldShadows`. Compatible direct and indirect M2 draws keep their stock
   skinning and alpha tests. The layer checks the projection against the current
   world view before reprojecting into the near caster depth map. The indirect
   vertex shader checks each instance using its live draw record. Rigid models,
@@ -108,27 +189,24 @@ Working:
   fog tiles, a CPU worker builds the source-linked client's height field and
   the volume samples it along each ray. The native light reference height
   works as the fallback while the field loads or when tiles are unavailable.
-  Set `fogterrain = 0` in `ao.ini` to use that fallback. Authored noisy
+  The layer uses that fallback on its own when the field is missing. Authored noisy
   layers advect the source-linked renderer's repeating 3D volume in world
   space. The fog stays smooth while the volume is built on a worker and
-  when the selected profile has no noise. Set `fognoise = 0` to keep smooth
-  fog or `worldfog = 0` to disable the pass. Shaft shadows remain pending.
+  when the selected profile has no noise. Set `WorldFog = 0` in `northlight-quality.ini` to disable the pass. Shaft shadows remain pending.
 - **Rain on the lens.** Rain draws in the world pass feed the shared droplet
   simulation. Beads coalesce and moving drops leave winding rivulets. Both
-  refract and internally reflect the scene after AO and haze. In `ao.ini`,
-  `rainlens` enables the effect and `rainrivulets` enables the trails.
-  `rainlensstrength` defaults to 60 percent and `rainlenssize` to 100 percent.
-- **Regional Fog.** Set `regionalfog = 1` to use the cached density field
-  where the imported atmosphere is inactive. Set `worldfog = 0` to select
-  the regional path in a scene with both inputs. Light shafts need shadow maps.
+  refract and internally reflect the scene after AO and haze. `RainLens` enables the effect and `RainRivulets` enables the trails.
+  `RainLensStrength` and `RainLensSize` take the D3D9 defaults.
+- **Regional Fog.** Regional fog follows `WorldFog` and is gated (Fog). It uses the cached density field
+  where the imported atmosphere is inactive. Light shafts need shadow maps.
 - **NightBrightness.** The native solar orbit ramps in the shared ambient
   lift at dusk. Half-resolution world normals come from the captured depth.
-  `nightbrightness` defaults to 50 percent and treats sky, water and transparent
+  `NightBrightness` sets the strength; the pass treats sky, water and transparent
   coverage as protected.
-- **Sky clouds.** Set `skyclouds = 1` for the shared moving cloud layer over
-  clear outdoor sky. `skycloudcoverage` sets coverage in percent and defaults
-  to 32. `celestialstyle = 1` lights the clouds using the Forever orbit.
-- **Solar glare and veil.** Set `celestialeffects = 1` to enable the SDR
+- **Sky clouds.** Set `SkyClouds = 1` for the shared moving cloud layer over
+  clear outdoor sky. `SkyCloudCoverage` sets coverage in percent.
+  `CelestialStyle = 1` lights the clouds using the Forever orbit. Gated (Sky).
+- **Solar glare and veil.** Set `CelestialEffects = 1` to enable the SDR
   passes. The shared celestial shader samples the live depth and coverage at
   the clock-driven sun, then applies glare to sky pixels and the veil to
   geometry. Water and effect coverage keep their original colour and alpha.
@@ -138,48 +216,44 @@ Working:
   depth-aware SDR lunar glare. The layer uses the stock orbit and the
   original moon coverage so the native disc stays visible through the glare.
   `LUNARGLARE` records the successful artwork check and pass submission.
-- **Tideglass underwater.** Set `tideglassunderwater = 1` for the shared
+- **Tideglass underwater.** With `Underwater = 1` in `water.ini` (gated, Tideglass), the layer applies the shared
   absorption and underside optics in water and slime. The layer uses the
   verified camera immersion depth to place the water plane and keeps world
   alpha and effect coverage. When the client cannot classify the liquid, the
   layer can read the optional `northlight-liquids-d3d11.bin` from the directory
   containing `WowClient64.exe`. The player package omits this game data. With
   neither source available, the layer skips the effect.
-- **Tideglass surface.** Set `tideglasssurface = 1` and restart the client.
+- **Tideglass surface.** Tideglass is gated, so set `NORTHLIGHT_VKLAYER_EVIDENCE=1` and restart the client.
   The shared water shader uses the color and depth captured before the first
   liquid draw. It applies to verified ordinary-water draws seen from above
-  and preserves later effects, dry pixels, and destination alpha. Set
-  `tideglassreflections = 1` for screen-space reflections of visible scenery.
-  Set `staticmirror = 1` to also reflect nearby static scenery from the
+  and preserves later effects, dry pixels, and destination alpha. A `Reflection`
+  above 0 in `water.ini` adds screen-space reflections of visible scenery and
+  also reflects nearby static scenery from the
   installed world cache. The layer prepares a 160-yard region asynchronously
   and falls back to the shared sky reflection when it cannot find scenery.
   The optional `water.ini` beside `WowClient64.exe` supplies Tideglass settings.
-  The experimental `tideglassactormirror = 1` setting also replays supported
-  moving skinned M2 draws. Enable it before launch together with all three
-  surface and reflection options above. Set `ReflectionSurfaceFlat = 1` and
+  The experimental actor mirror, enabled with the other reflection passes, also replays supported
+  moving skinned M2 draws. Set `ReflectionSurfaceFlat = 1` and
   `ReflectionResolution = 100` in `water.ini`. A matching water plane from
   `northlight-liquids-d3d11.bin` and the current static world cache are required.
   The actor pass contributes only where its reflected depth is nearer than
-  the screen-space and static hits. This option defaults to off.
-- **Tideglass magma.** Set `tideglassmagmashade = 1` before launch to shade the
+  the screen-space and static hits.
+- **Tideglass magma.** With `Lava` on in `water.ini`, the layer shades the
   verified ordinary-magma receiver with the Native patterns and screen-space
   shorelines. Patterns bake once and are reused across frames on devices with
   one graphics queue family. Multiple graphics queues share the patterns when
   timeline semaphores are enabled. The magma shader preserves water, transparent
-  coverage and destination alpha. Set `tideglassmagmaglow = 1` before launch to
-  use the Native screen-space glow on nearby opaque surfaces with a mipmapped
-  quarter-resolution halo. The `tideglassmagmabracket = 1` startup option tests
+  coverage and destination alpha. The layer also uses the Native screen-space glow on nearby opaque surfaces with a mipmapped
+  quarter-resolution halo. The `tideglassmagmabracket = 1` startup option in `ao.ini` tests
   ownership using depth captured immediately before and after the stock magma
   draws. It is limited to a contiguous verified magma block in a compatible
   mixed secondary command buffer. Ground-mapped shores and temporal stirring remain
-  pending. `tideglassmagma = 1` enables receiver and halo preparation alone.
-  These options default to off.
-- **Tideglass ship wakes.** Set `tideglasswakes = 1` with the surface enabled
-  to use verified ship motion and the shared analytic wake shader. The stock
+  pending. The magma passes are gated (Tideglass).
+- **Tideglass ship wakes.** With the surface enabled, the layer uses verified ship motion and the shared analytic wake shader. The stock
   layer retains recent paths per device and clears them when the map changes.
   Validated rain draws drive the shared surface rain rings, with their strength
   controlled by `RainRingStrength` in `[Water]`.
-- **Aurora.** Set `aurora = 100` for the shared native-strength ribbons.
+- **Aurora.** `AuroraStrength` drives the shared ribbons (100 is native strength). Gated (Sky).
   The layer identifies the authored stock sky draws. The local mask path
   blends the ribbons after the world pass, against the final depth and
   with destination alpha preserved.
@@ -192,32 +266,31 @@ Working:
   ```
 - **Snow, frost and sand on the lens.** Recognized precipitation draws drive
   the shared snow and sand simulation and the original weather artwork.
-  `snowlens`, `snowfrost` and `sandlens` can be switched independently.
-  The strength keys end in `strength` and accept 0 to 100 percent.
+  `SnowLens`, `SnowFrost` and `SandLens` can be switched independently.
+  The strength keys end in `Strength` and accept 0 to 100 percent.
   With the world cache installed, the layer checks static shelters above the
   camera and tests line of sight to nearby catalogue fires. An exposed fire
   converts snow on the lens to water and reduces frost. If geometry is absent
   for the current region, the weather draw still drives the lens effect.
-- **Catalogue lamps in fog.** Set `cataloguefog = 1` in `ao.ini` or
-  `NORTHLIGHT_VKLAYER_CATALOGUE_FOG=1` to scatter light from authored catalogue
-  emitters. It uses the current exterior imported or regional atmosphere and
-  its terrain field. `cataloguelamplimit` bounds both the surface and volume
+- **Catalogue lamps in fog.** With `LocalLights` and `WorldFog` on, the layer scatters light from authored catalogue
+  emitters (gated, Local lights and GI). It uses the current exterior imported or regional atmosphere and
+  its terrain field. `LocalLightLimit` (capped at 64 in the layer) bounds both the surface and volume
   paths. The half-resolution pass clips light at opaque depth. The composite
   preserves protected water, transparent effects and the destination alpha.
-- **Stock M2 point lights in fog.** Set `equipmentfog = 1` before launch to
+- **Stock M2 point lights in fog.** Set `EquipmentLights = 1` (with `LocalLights` and `WorldFog`) to
   scatter one point light from the current opaque world draw in the same
   atmosphere as the catalogue lamps. The stock layer accepts a verified
   single-point permutation of the Diffuse M2 vertex shader. Authored catalogue
   lights keep their existing slots, and a matching authored light takes
   precedence over the captured point light. The game's direct lighting is
-  left intact. This option defaults to off.
-- **Catalogue point shadows.** With catalogue lamps enabled, set
-  `cataloguepointshadows = 1` or `NORTHLIGHT_VKLAYER_CATALOGUE_POINT_SHADOWS=1`.
+  left intact.
+- **Catalogue point shadows.** With `LocalLights` and `WorldShadows` enabled, set
+  `PointShadows = 1` (`PointShadowLimit` and `PointShadowDistance` bound it).
   The opt-in resolves one authored lamp against an immutable static caster
   snapshot covering the lamp's radius. Without a matching complete snapshot
   within budget, the layer draws the lamp unshadowed.
-- **Local probe GI.** Set `probegi = 1` to enable the layer's 27-probe grid
-  using native probe lighting and visibility math. Enable `cataloguelamps`
+- **Local probe GI.** Set `GI = 1` to enable the layer's 27-probe grid
+  using native probe lighting and visibility math. Enable `LocalLights`
   to include authored local lights in the probe solve. It builds from the
   same map's static world cache and leaves the fog and liquid paths separate.
 - **Freeing.** The host's targets, framebuffers and descriptor sets are freed
@@ -230,8 +303,9 @@ Working:
   stub, read the fog and ran contact AO from the first world frame.
 
 The [Vulkan parity tracker](x64-vulkan-parity.md) records remaining effects
-and gameplay coverage. Players edit `northlight\ao.ini` for layer-specific
-controls and can share `northlight-quality.ini` with Native Vulkan.
+and gameplay coverage. Players set effects in `northlight-quality.ini`, `northlight-renderer.ini` and
+`water.ini`, or in game with Ctrl+Shift+F11. `northlight\ao.ini` holds
+diagnostics only (see "Settings").
 
 ## Tests
 
@@ -246,7 +320,7 @@ before you relaunch the client.
   `vklayer_logic.h`. It checks that the projection test accepts the client's
   matrix and rejects other matrices: column-major, OpenGL-style, reversed Z
   and skewed. It also checks the fallback projection against the client's
-  values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every `ao.ini` key and
+  values at 16:9, mapped sizes for `VK_WHOLE_SIZE`, every diagnostic `ao.ini` key and
   clamp, and contact AO's `Regs` rows.
 - `test_vklayer_gpu.py` (`requires=vulkan`) builds the layer and
   `tests/vklayer_gpu.cpp`. It makes a Vulkan device through the system loader
@@ -301,6 +375,16 @@ before you relaunch the client.
   `NORTHLIGHT_DISABLE=1`. It also installs into and removes from a stand-in
   client folder: a foreign `version.dll` is never replaced or removed, and an
   update keeps the player's `ao.ini`.
+- `test_vklayer_settings_fields.py` builds `tests/vklayer_settings_fields.cpp`
+  against `layer_settings_fields.h` and checks which keys the panel hides,
+  greys or enables.
+- `test_vklayer_parity_inventory.py` builds `tests/vklayer_parity_inventory.cpp`
+  and checks that `docs/x64-vulkan-parity.md` has a row, with a known family and
+  status, for every D3D9 settings key the layer follows, each layer extra and
+  each keyless family.
+- `test_vklayer_switches.py` checks that the `ao.ini` keys and
+  `NORTHLIGHT_VKLAYER_*` names in the layer's sources stay inside the
+  diagnostic allow-list.
 
 Move new pure logic into `vklayer_logic.h` and test it there. Check a new
 injected pass in `vklayer_gpu.cpp`'s scene.
@@ -312,43 +396,39 @@ injected pass in `vklayer_gpu.cpp`'s scene.
 | `-DepthView` | Mode 2: the world depth in a quarter-size inset |
 | `-ContactAO` | Mode 3: contact AO |
 | `-WorldGrid` | Mode 4: world-space grid lines from the depth and the camera read from memory (the G1 check) |
-| `-AoDebug`, `-AoRadius`, `-AoStrength`, `-Fov`, `-Near` | Starting AO settings (`ao.ini` overrides them live) |
+| `-AoDebug`, `-Fov`, `-Near` | Starting diagnostic settings (`ao.ini` overrides them live) |
+| `-Evidence` | Set `NORTHLIGHT_VKLAYER_EVIDENCE=1` so gated effect families run |
 | `-Hide <classes>` | Drop these draw classes, for example `liquid,particle` (`ao.ini` `hide =` changes it live) |
 | `-CaptureAt <n>` | Capture at present number *n* |
 | `-LoaderDebug` | Write the Vulkan loader's log to `out/vklayer/loader.log` |
 | `-Shaders <dir>` | Set `GX_VULKAN_SHADERS` |
 
-Environment variables read by the layer: `NORTHLIGHT_VKLAYER_MARKER` (mode),
+Environment variables read by the layer are the diagnostic ones listed under
+"Settings", for example `NORTHLIGHT_VKLAYER_MARKER` (mode),
 `NORTHLIGHT_VKLAYER_CAPTURE_AT`, `NORTHLIGHT_VKLAYER_NEAR`, `_FAR`, `_FOV`,
-`_DEPTH_MAX`, `_AO_RADIUS`, `_AO_STRENGTH`, `_AO_DEBUG`, `_MASKS`, `_FOG`, `_HAZE`,
+`_DEPTH_MAX`, `_AO_DEBUG`, `_MASKS`,
 `NORTHLIGHT_VKLAYER_LIVE_PROJECTION` (0 turns the live read off) and
 `NORTHLIGHT_VKLAYER_SCAN_PROJECTION` and `NORTHLIGHT_VKLAYER_HIDE` (draw classes
 to drop). The near, far and field-of-view values
 apply only until the first live read succeeds, or when the live read is off.
 
-`haze = 50` in `ao.ini` enables Horizon Haze at the default strength.
-When `northlight-quality.ini` exists beside the game's `northlight` directory,
-the layer reads its `[Quality]` preset and settings using the same
-parser as Native Vulkan. It takes precedence over `ao.ini` for Contact AO,
-Horizon Haze, the world fog toggle and fog banks, night brightness, Aurora,
-sky clouds and supported lens controls. The layer checks for saved profile
-changes during the next half-second of presentation. Layer diagnostics, masks
-and Tideglass controls use `ao.ini`. Removing the shared file restores the
-layer's settings from `ao.ini` and its environment defaults.
-The supported range is 0 to 100, with 0 disabling the pass. `strength = 0`
+Horizon Haze follows `WorldFog` and `HorizonHaze` in `northlight-quality.ini`.
+Contact AO follows `ContactAO` and `AOStrength`. The layer reads the profile
+once at start and applies panel changes live.
+`HorizonHaze` has a range of 0 to 100, with 0 disabling the pass. `AOStrength = 0`
 disables Contact AO independently. Haze requires live current-pass projection
-and fog rows together with a validated world camera and sky. `hazestart`
-sets the start as 50–95 percent of native fog distance, and `hazeband` sets the
-band to 2–15 degrees. `hazeterrain` includes distant geometry. `hazeedge` uses
-cached ground height to lower the apparent horizon where supported. `hazesolar`
+and fog rows together with a validated world camera and sky. `HorizonHazeStart`
+sets the start as 50–95 percent of native fog distance, and `HorizonHazeBand` sets the
+band to 2–15 degrees. `HorizonHazeTerrain` includes distant geometry. The edge lift uses
+cached ground height to lower the apparent horizon where supported. The solar lift
 uses the native solar orbit to lift haze colour on Azeroth, Kalimdor and Northrend.
 Debug views and `masks = 0` suspend haze. Haze requires mask evidence to protect
 already-composited water, particles and world text.
 
-`rainfog` controls the rain and snow contribution to haze and regional fog
-from 0 to 2. `fogclouds` enables moving ground fog banks when the imported
+`RainFog` controls the rain and snow contribution to haze and regional fog
+from 0 to 2. `FogClouds` enables moving ground fog banks when the imported
 atmosphere is inactive. The banks use the local terrain field, shared wind
-and 3D noise. `fogclouddensity` sets coverage from 0 to 200 percent.
+and 3D noise. `FogCloudDensity` sets coverage from 0 to 200 percent.
 
 The 1 December harbour fixtures exercised the 26 November `WowClient64.exe`
 (`d2d45cda…`) with its matching shader distribution, and the installed
@@ -411,7 +491,7 @@ package holds:
 | --- | --- |
 | `version.dll` | Loader stub, `src/vklayer/version_stub.cpp` |
 | `northlight/VkLayer_northlight.dll`, `.json` | The layer and its loader manifest |
-| `northlight/ao.ini` | Layer settings with comments; the layer re-reads them while the game runs |
+| `northlight/ao.ini` | Diagnostic settings only, with comments; the layer re-reads them while the game runs. Effects are set in the shared ini files |
 | `northlight/miniz-license.txt` | License for the bundled liquid archive decompressor |
 | `vklayer-package.zip` | A player-friendly collection of the DLLs and config ready to extract into their game directory
 
@@ -429,11 +509,13 @@ under the loader lock), and every call jumps to the real function, so any
 signature passes through. `NorthlightLoaderVersion` marks the stub: install
 and uninstall refuse to replace or remove a `version.dll` without it. Install
 keeps an existing `northlight\ao.ini`; uninstall keeps it too, along with the
-`northlight` folder.
+`northlight` folder. The package does not ship the shared ini files; the layer
+creates them on first start (see "Settings").
 
 Without `NORTHLIGHT_VKLAYER_MARKER` the layer runs contact AO (mode 3). Players
-change it through `ao.ini`; turning it off means `strength = 0`, removing
-`version.dll`, or `NORTHLIGHT_DISABLE=1`.
+change effects through `northlight-quality.ini` or the in-game panel; turning
+the layer's effects off means `Effects = 0` (or Ctrl+Shift+F10 for the session),
+removing `version.dll`, or `NORTHLIGHT_DISABLE=1`.
 
 Child processes inherit the environment the stub sets. That is harmless unless
 a child creates a Vulkan device whose pass has four or more secondaries.
@@ -446,7 +528,7 @@ files beside the DLL, in `out/vklayer/`:
 | File | Effect |
 | --- | --- |
 | `northlight-vklayer.log` | The layer's log, rewritten at each start |
-| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `radius` (yards), `strength` (percent), `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `fog` (0 turns fog preservation off), `hide` (class names, comma-separated; `none` shows everything). It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
+| `ao.ini` | AO settings, re-read about twice a second when its time stamp changes: `near`, `far`, `fov` (diagonal degrees), `depthmax`, `debug`, `live` (1 reads the projection live), `masks` (0 turns the water and effect masks off), `hide` (class names, comma-separated; `none` shows everything), `equipmentfogtrace` and `tideglassmagmabracket`. It is read in every mode; lines starting with `#` are comments, other ignored lines are logged |
 | `shot.request` | Create it: the world image after the layer's pass, before the UI, is written to `shot.bmp` two presents later (mode 3 only) |
 | `capture.request` | Create it: the next two frames' command streams are dumped into the log, including the pre-water secondary boundary when available. Ctrl+Shift+F9 in game does the same. |
 
@@ -457,7 +539,7 @@ additive light, blue: water), 7 the fog share `1 - T` (black: no fog, white:
 fully fogged).
 
 `ao.ini` keeps values that a later write omits, so write every key you depend
-on. For example, after `strength=0`, write `strength=100` again. Writing the
+on. For example, after `debug=3`, write `debug=0` again. Writing the
 file at the moment the layer reads it can fail with "stream was not readable";
 retry the write.
 
@@ -497,6 +579,17 @@ converts it is about 15 lines of PowerShell.
 `src/vklayer/frame_state.h` holds `FrameState` and `readWorld` (see "World
 state" below).
 
+Settings and overlay files in `src/vklayer/`:
+
+| File | Contents |
+| --- | --- |
+| `shared_quality.h` | `applySharedQuality`: maps the shared quality settings to the layer's feature fields; `gatedExtras` |
+| `vklayer_logic.h` | `Family`, `familyAccepted` (the gate) and the diagnostic `applyAoLine` |
+| `layer_settings.inl` | Startup file creation and upgrades, the settings service, live changes, hotkeys, the panel session |
+| `layer_settings_fields.h` | `availableLayerSetting`: which keys the panel hides, greys or enables |
+| `settings_overlay.inl` | Present-time overlay renderer: font texture, draw lists and the submit before present |
+| `settings_ui.vert`, `settings_ui.frag` | The overlay's shaders |
+
 Shaders:
 
 | File | Pass |
@@ -510,6 +603,7 @@ Shaders:
 | `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`); water taps get no weight |
 | `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part), the water and effect masks, and the debug views |
 | `mask_water.frag` | Replaces a liquid draw's pixel shader in its mask variant: writes 1 to the water target |
+| `settings_ui.vert`, `settings_ui.frag` | The settings overlay: ImGui vertices with alpha blending, drawn just before present |
 
 ### How an injected pass works
 
@@ -918,23 +1012,22 @@ In rough priority order:
    goes through every effect and setting: which port directly (mostly from the
    GLSL in `scripts/integrations/wowdecomp/shaders` and the translator in
    `build_vulkan_effects.py`), which need shared groundwork first (camera and
-   world state, an effect host, splitting the world pass, the settings panel,
-   replaying draws from other views), and how the ones that cannot migrate as
-   they are (materials, character shadows, water, HDR, engine patches) can be
-   rewritten. Groundwork G1 (camera and world state) and G2 (the effect host)
+   world state, an effect host, splitting the world pass, replaying draws from
+   other views), and how the ones that cannot migrate as they are (materials,
+   character shadows, water, HDR, engine patches) can be rewritten. Groundwork
+   G1 (camera and world state), G2 (the effect host) and G4 (the settings panel)
    are done; G3, splitting the world pass, is next.
 2. **Solve the data gaps.** The view and camera now come from memory (see
    "World state"). Left: read terrain indirect records back from the GPU, and
    find the static (WMO) vertex-register base.
 3. **Finish productising.** The rename, the `version.dll` loader stub (option
-   A2 in the investigation), its tests and the package are done. Left: an
-   in-game settings panel (the proxy's ImGui panel in a present hook) in
-   place of editing `ao.ini`, and a quieter log for players. Keep the debug views (modes 1, 2 and 4, the
-   AO `debug` views and the `FRAMESTATE` diagnostics): the panel should
-   offer them.
+   A2 in the investigation), its tests and the package are done. The in-game settings panel (the proxy's ImGui panel at present time) is done.
+   Left: a quieter log for players. Keep the debug views (modes 1, 2 and 4, the
+   AO `debug` views and the `FRAMESTATE` diagnostics): the panel's Diagnostics
+   page offers them.
 4. **Complete GI coverage.** Extend the current local static probe grid with
    coarse and dynamic contributions, and validate both interiors and outdoor
-   routes against Native Vulkan.
+   routes against the x64 D3D9 proxy.
 
 Before committing changes, run `python scripts/run_tests.py --suite source --strict`
 as `AGENTS.md` requires, and `--suite vklayer --strict` for layer changes. In-game

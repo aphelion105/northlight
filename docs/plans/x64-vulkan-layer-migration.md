@@ -15,9 +15,11 @@ Northlight maintains two Vulkan backends. Native Vulkan is built into
 `scripts/integrations/wowdecomp/`. The standalone layer is loaded into the
 stock `WowClient64.exe -vulkan` and is packaged separately.
 
-Native Vulkan serves as the reference for the layer. Both backends keep their
-own launch and acceptance checks. They share shader sources and backend-neutral
-helpers where their inputs agree. Features that change the engine remain
+The x64 D3D9 proxy is the reference for the layer: it defines which settings
+exist and how they behave, and the [parity tracker](../x64-vulkan-parity.md)
+records each key against it. Native Vulkan stays the source of shared code. Both
+backends keep their own launch and acceptance checks. They share shader sources
+and backend-neutral helpers where their inputs agree. Features that change the engine remain
 available in Native Vulkan. Equivalent behavior in the layer needs a separate
 implementation where the stock client exposes suitable inputs.
 
@@ -177,6 +179,11 @@ separate solution for transparent draw order.
     font atlas and records the draw lists before Present.
   - Subclass the window procedure for hotkeys and mouse input.
 - Run the performance monitor on the present timestamps.
+
+**Status.** The layer reads the shared files through the settings service and
+draws the panel in a present-time overlay with its hotkeys (done; see
+[the layer guide](../x64-vulkan-layer.md#settings)). The performance monitor
+is fed from the present path (`layer_settings.inl`).
 
 **Done when** the panel opens in game and changes the AO strength live.
 
@@ -621,7 +628,7 @@ in-game A/B pair through `shot.request`, as contact AO did.
    - G2: effect host (done).
    - G3: answer the split question first; it decides how much masking the
      later phases need.
-   - G4: settings panel.
+   - G4: settings panel (done).
 2. **Screen effects.** The other AO methods and the actor correction,
    horizon haze, celestial discs and aurora, lens weather and frost, night
    brightness as a grade.
@@ -659,8 +666,11 @@ mechanism.
 
   Prefer shader variants where they reach the same result.
 - **Warden.** Memory reads (L7) carry the same exposure as the x64 D3D9
-  proxy. The layer patches no code; keep it that way. That is why the
-  engine-behaviour features stay unmigrated.
+  proxy. The layer may patch client code when a patch brings a measured
+  benefit. Each patch is found by a code signature, recorded in the parity
+  tracker's patch table, and skipped when its signature is missing. Patches add
+  Warden exposure, so keep them few. Engine-behaviour features stay unmigrated
+  unless such a patch is justified.
 - **Cost.** Replaying draws (G5) re-submits geometry. Budget it as the
   proxy budgets actor shadows: by distance, triangle count and CPU time,
   with the GPU budget controller (`GpuBudgetMs`).

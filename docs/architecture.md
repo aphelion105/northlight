@@ -23,14 +23,19 @@ opaque draw in the current world pass, alongside a validated camera and sky.
 The scene copy is refreshed after AO. The water and effect masks protect
 already-composited transparent surfaces, and the haze pass preserves world
 alpha. Tideglass surface copies, intermediate images and uniform data belong
-to the primary recording. Its optional static mirror and near sun cascade pin
+to the primary recording. Its static mirror and near sun cascade (gated until
+their family is accepted) pin
 the shared world-cache caster buffer through the recording's lifetime. A
 separate worker publishes a bounded far caster buffer with compact cutout
 alpha, leaving the mirror's region unchanged. The sun cascades write reversed
 depth and use the source-linked opaque shadow resolve with stock water and
 effect masks. Aurora repairs the local authored
 mask when necessary and records its authenticated sky draw after the world
-pass against the completed depth. The layer's current capabilities and migration work are tracked in
+pass against the completed depth. The layer reads the same settings files as
+the D3D9 proxy through the shared settings service, and draws the shared
+settings panel in a present-time overlay on 8-bit swapchains. An effect family
+that is not yet accepted in the parity tracker stays off unless the evidence
+switch is set. The layer's current capabilities and migration work are tracked in
 [the Vulkan layer guide](x64-vulkan-layer.md).
 
 ## Tideglass
