@@ -21,6 +21,8 @@
 !/shaders/
 !/tests/
 !/tideglass/
+!/CMakeLists.txt
+!/CMakePresets.json
 !/licenses/
 !/northlight.local.ini.example
 # out/ (build and test output) and northlight.local.ini (machine config) stay ignored by the rule above.
