@@ -1,3 +1,9 @@
+## Photo Mode camera panning on Windows x64, December 5
+
+Use the **Windows-x64 Tideglass installer** for the x64 D3D9 client. If the Photo Mode profile uses native D3D9, set `Backend=dxvk` under `[Renderer]` in `northlight-renderer.ini` and restart the client. The bundled DXVK 3.2 backend supports HDR10.
+
+The renderer now spreads the first shadow renders of newly visible lights across frames. In a 128-actor Ratchet pan at 1440p, Quality and HDR10 on an RTX 4090, left/right pan rates improved from 11.9/19.2 to 47.9/47.8 FPS compared with the previous native Photo Mode configuration. A newly visible light can gain its shadow a few frames later.
+
 ## Windows x64 Vulkan update, December 3
 
 Choose the download that matches your executable.

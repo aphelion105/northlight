@@ -7,6 +7,8 @@ The Windows fixture runs the actual x86 WoW 3.3.5a client against a single Pytho
 
 ## Photo Mode
 
+For the Windows x64 D3D9 Photo Mode client, select `Backend=dxvk` in the `[Renderer]` section of `northlight-renderer.ini` and restart the client. The bundled DXVK 3.2 command stream supports HDR10 and spreads the first shadow renders of newly visible lights across frames during camera pans.
+
 Run the local server from the repository root and point a separate client at `127.0.0.1:13724`.
 
 ```powershell

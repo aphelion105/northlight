@@ -2,6 +2,11 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### Photo Mode camera panning on Windows x64 (2026-12-05)
+
+- The x64 D3D9 renderer spreads newly visible local-light shadow maps across frames on the Windows DXVK command stream. In a crowd with at least 256 geometry replays it prepares one new cube per frame. A newly visible lamp can gain its shadow a few frames later.
+- In the 128-actor Ratchet pan at 2560 × 1440, Quality and HDR10 on an RTX 4090, switching the Photo Mode profile from native D3D9On12 to bundled DXVK 3.2 and enabling this scheduling raised left/right pan rates from 11.9/19.2 to 47.9/47.8 FPS. The 95th-percentile frame interval fell from 159.8/89.4 to 24.6/24.5 ms.
+
 ### Direct3D 9 output color (2026-12-05)
 
 - **Renderer & HDR** selects HDR10 (Rec.2020 / PQ) or scRGB when HDR is enabled. Turn off **Enable HDR** for SDR (sRGB / Rec.709).

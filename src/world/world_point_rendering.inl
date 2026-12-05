@@ -753,13 +753,16 @@
         PointWorldTriangles world;
         // The point passes own MRTs until this selection ends. A nested bake restores them.
         unsigned emptyAuxiliaryTargets=0;
+        // A newly visible cube can replay the crowd on all six faces.
+        // Keep the first render of two such lights out of the same x64 frame.
+        const unsigned coldCubeLimit=sizeof(void*)==8&&withReplays&&replays.size()>=256?1u:2u;
         for(pointIndex=0;pointIndex<pointTargets.slots().size();++pointIndex){const auto& pick=picks[pointIndex];if(pick.index<0)continue;
             ++selected;
             restorePointSlot(lights.sources[pick.index]);pointSlot().selectionGain=pick.gain;
             const bool cold=staggerColdCaptures&&!pointSlot().schedule.usable;
             // Spread first renders across frames. Restored cubes and the refresh
             // of already usable cubes follow the ordinary scheduling rules.
-            if(cold&&coldCubes>=2){pointSelection.defer(pointIndex);continue;}
+            if(cold&&coldCubes>=coldCubeLimit){pointSelection.defer(pointIndex);continue;}
             const bool rendered=renderPointShadow(lights.sources[pick.index],fresh,withReplays,&refreshBudget,rendererFrame,
                 memoryPressure?nullptr:&world,&emptyAuxiliaryTargets);
             if(!rendered)emptyAuxiliaryTargets=0;

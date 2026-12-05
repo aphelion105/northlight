@@ -3893,6 +3893,7 @@ public:
             !GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version");
         const bool dxvkX86=sizeof(void*)==4&&dxvkWindowsStream;
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
+        world->setStaggerColdCaptures(dxvkWindowsStream);
         if(dxvkX64)terrainSubmitDraw=256;
         earlySceneSubmit=dxvkX86||dxvkX64;
         retainM2MaterialTargets=dxvkWindowsStream;
@@ -3935,7 +3936,6 @@ public:
         const char* grace=std::getenv("NORTHLIGHT_X64_M2_MRT_SHADER_GRACE");
         modelNormals->enableHybridMrt(hybrid,std::chrono::milliseconds(hybrid&&(!grace||std::strcmp(grace,"0"))?50:0));
 #elif !defined(NORTHLIGHT_REPLAY_STAND)
-        world->setStaggerColdCaptures(dxvkX86);
         modelNormals->enableHybridMrt(dxvkX86,std::chrono::milliseconds(dxvkX86?x86ShaderWarmupMs:0));
 #endif
         autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);if(rootPath[0])autoBump->setPersistentCache(std::filesystem::path(rootPath)/L"Cache"/L"Northlight"/L"Materials-v1",NorthlightBackend::name(selectedBackend),materialCacheBackendIdentity.c_str(),materialCacheAsyncReadback);autoBump->setGeometryTracking(&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata);autoBump->configure(world->surfaceSettings());
