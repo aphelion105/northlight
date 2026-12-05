@@ -181,7 +181,7 @@ def write_quality_ini(root, keys):
     (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, evidence_families=None, world_ready=None, quality=None, write_quality=True, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, evidence_families=None, world_ready=None, quality=None, write_quality=True, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -257,6 +257,10 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
             env['NORTHLIGHT_TEST_HAZE_QUADS'] = '1'
     if reuse_world:
         env['NORTHLIGHT_TEST_REUSE_WORLD'] = reuse_world
+    if world_secondaries:
+        env['NORTHLIGHT_TEST_WORLD_SECONDARIES'] = str(world_secondaries)
+    if world_inline:
+        env['NORTHLIGHT_TEST_WORLD_INLINE'] = '1'
     image = out / (f'hdr-{hdr_presentation}.bgra' if hdr_presentation else f'frame-mode{mode}.bgra')
     result = subprocess.run([str(exe), str(image)] + ([str(shaders)] if quads or haze_scene or actor_scene or water_scene or spell_fog or hdr_presentation else []), env=env,
                             capture_output=True, text=True, timeout=60)
@@ -1195,6 +1199,28 @@ for change in ('area', 'layouts'):
         assert len(frames) == 2 and frames[0][:2] == frames[1][:2], frames
         assert [frame[2:] for frame in frames] == [('1', '1'), ('5', '3')], frames
 
+# The updated client can draw the world with fewer than 4 secondaries. With nothing learned, a pass covering a
+# whole SDR colour + depth framebuffer is learned as the world; once another pass proves itself it is not.
+def world_passes(log):
+    counts = re.findall(r'EFFECTS gpu ms per pass \(device destroyed, (\d+) world passes\)', log)
+    assert len(counts) == 1, counts
+    return int(counts[0])
+_, log = run(3, world_secondaries=1, **options)
+assert world_passes(log) == 1, 'a full-frame world pass with one secondary lost the world effects'
+_, log = run(3, world_secondaries=1, reuse_world='other-framebuffer', **options)
+assert world_passes(log) == 1, 'a one-secondary pass was learned as the world after another pass proved itself'
+# Destroying the proven framebuffer forgets its pair, so the next world pass is learned again.
+_, log = run(3, world_secondaries=1, reuse_world='destroyed-framebuffer', **options)
+assert world_passes(log) == 2, 'a destroyed world framebuffer kept the next world pass from being learned'
+# A later frame draws the learned world pass inline. The layer's passes run after it, and the overlay pass that follows
+# draws with the pipeline, push constants, viewport and scissor bound before the world pass: they must be restored.
+plain, _ = run(0, reuse_world='submitted', world_inline=True, **options)
+pixels, log = run(3, reuse_world='submitted', world_inline=True, **options)
+assert world_passes(log) == 2, 'the inline world pass did not get the world effects'
+mark = [(x, y) for y in range(H * 5 // 100 + 2, H * 25 // 100 - 2) for x in range(W * 5 // 100 + 2, W * 25 // 100 - 2)]
+assert plain[mark[0][1]][mark[0][0]][:3] == (0, 255, 0), plain[mark[0][1]][mark[0][0]]
+assert all(pixels[y][x] == plain[y][x] for x, y in mark), 'the overlay after an inline world pass drew with the layer\'s state'
+
 # Bright-pixel spill from bloom alone on a target with non-opaque alpha.
 bloom_options = dict(bloom_scene=True, ao_strength=0, haze=0, rain_lens=0, masks=0)
 for families in (None, 'AoBloom'):   # the old path, then the D3D9 matched path
@@ -1217,6 +1243,27 @@ for families in (None, 'AoBloom'):   # the old path, then the D3D9 matched path
         off_frame, off_log = run(3, **path, **off, **bloom_options)
         assert 'CONTACTBLOOM' not in off_log, (families, off, off_log[-1200:])
         assert off_frame == dry_frame, (families, off, 'bloom halo present')
+
+
+def luma(pixel):
+    return 0.0722 * pixel[0] + 0.7152 * pixel[1] + 0.2126 * pixel[2]
+
+
+# The matched path's halo: at least +4 in luma within 4 px of the bright emitter, which starts at x=112 on row 88.
+matched = dict(evidence_families='AoBloom', **bloom_options)
+dry_frame, _ = run(3, **matched)
+bloom_frame, _ = run(3, bloom=1, **matched)
+halo = max(luma(bloom_frame[88][x]) - luma(dry_frame[88][x]) for x in range(108, 112))
+assert halo >= 4, f'matched bloom halo {halo:.1f} < 4 in luma within 4 px'
+# With AO on, the matched bloom samples the pre-AO scene copy and composites after AO (bloom #2): the halo and
+# its far-field limit hold there too.
+with_ao = dict(matched, ao_strength=100)
+dry_frame, _ = run(3, **with_ao)
+bloom_frame, bloom_log = run(3, bloom=1, **with_ao)
+assert 'CONTACTBLOOM active path=matched' in bloom_log and 'CONTACTAO' in bloom_log, bloom_log[-1200:]
+halo = max(luma(bloom_frame[88][x]) - luma(dry_frame[88][x]) for x in range(108, 112))
+assert halo >= 4, f'matched bloom with AO: halo {halo:.1f} < 4 in luma within 4 px'
+assert bloom_frame[20] == dry_frame[20], 'matched bloom with AO reached distant background'
 
 # The version.dll loader stub, as installed in the client folder: the exe beside version.dll and
 # northlight/, nothing in the environment. The layer loads and runs contact AO, its default.

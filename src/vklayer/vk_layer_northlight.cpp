@@ -23,6 +23,7 @@
 #include <future>
 #include <initializer_list>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -356,6 +357,9 @@ struct Device {
     std::unordered_map<VkImageView,ViewInfo> views;
     std::unordered_map<VkImage,VkImageUsageFlags> targetUsage;
     std::unordered_map<VkFramebuffer,FramebufferInfo> framebuffers;
+    // Render pass + framebuffer pairs learned as the world pass (passEnded), with the last frame each got the world effects.
+    struct WorldPass {unsigned long long frame=~0ull;bool proven=false;};
+    std::map<std::pair<VkRenderPass,VkFramebuffer>,WorldPass> worldPasses;
     std::unordered_map<VkCommandBuffer,Recording> recordings;
     std::unordered_map<VkCommandBuffer,OpenPass> openPasses;
     std::unordered_set<VkPipeline> waterReplayPipelines;
@@ -1030,6 +1034,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device,VkRenderPass pass,c
         std::lock_guard<std::mutex> g(objectLock);
         dev->passShapes.erase(pass);
         dev->renderPasses.erase(pass);
+        for(auto i=dev->worldPasses.begin();i!=dev->worldPasses.end();)i=i->first.first==pass?dev->worldPasses.erase(i):std::next(i);
         auto marker=dev->markerPasses.find(pass);
         if(marker!=dev->markerPasses.end()){
             dev->DestroyRenderPass(device,marker->second,nullptr);
@@ -1174,7 +1179,7 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
 
 // ---- marker pass -----------------------------------------------------------------------------------
 // With NORTHLIGHT_VKLAYER_MARKER=1 the layer draws a magenta square into the world target right after
-// the world render pass (the primary pass that executes the worker threads' secondaries), before bloom
+// the world render pass (the pass passEnded takes for the world: its secondaries, or its learned pair), before bloom
 // and the UI. It proves where an injected Northlight pass would run, and how ReShade and HSF see it.
 bool markerEnabled=true;
 int markerMode=3;   // 0: none, 1: magenta square, 2: world depth inset, 3: contact AO (default), 4: world grid
@@ -1538,7 +1543,8 @@ thread_local VkCommandBuffer replayCb=VK_NULL_HANDLE;
 thread_local ReplayList* replayCached=nullptr;
 thread_local uint64_t replayEpoch=0;
 
-ReplayList* replayOf(VkCommandBuffer cb){
+// The command buffer's list, journaling or not.
+ReplayList* replayListOf(VkCommandBuffer cb){
     if(!replayEnabled)return nullptr;
     const auto epoch=deviceEpoch.load(std::memory_order_acquire);
     if(cb!=replayCb||epoch!=replayEpoch){
@@ -1548,7 +1554,11 @@ ReplayList* replayOf(VkCommandBuffer cb){
         auto i=dev->replayLists.find(cb);
         replayCb=cb;replayCached=i==dev->replayLists.end()?nullptr:i->second.get();
     }
-    return replayCached&&replayCached->active&&!replayCached->broken?replayCached:nullptr;
+    return replayCached;
+}
+ReplayList* replayOf(VkCommandBuffer cb){
+    ReplayList* l=replayListOf(cb);
+    return l&&l->active&&!l->broken?l:nullptr;
 }
 void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* info){
     if(!replayEnabled)return;
@@ -1557,6 +1567,8 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
     if(!l)l=std::make_unique<ReplayList>();
     replayCb=cb;replayCached=l.get();replayEpoch=deviceEpoch.load(std::memory_order_acquire);
     l->ops.clear();l->broken=false;
+    l->primaryJournal=!(info->flags&VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
+    l->primaryBroken=l->primaryStateLost=false;l->primaryState.clear();
     l->oneTime=(info->flags&VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)&&!(info->flags&VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT);
     l->actorDraws=0;
     l->aurora={};
@@ -1616,11 +1628,22 @@ void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state){
         }
     }
 }
+// Journals a state command: into the active journal, else (a primary between world passes) into its primaryState.
+void replayKeep(VkCommandBuffer cb,ReplayOp&& op){
+    ReplayList* l=replayListOf(cb);
+    if(!l)return;
+    if(l->active){if(!l->broken)l->ops.push_back(std::move(op));return;}
+    if(!l->primaryJournal||l->primaryBroken)return;
+    if(l->primaryState.size()>=PrimaryStateCap){l->primaryBroken=true;l->primaryState.clear();return;}
+    l->primaryState.push_back(std::move(op));
+}
 template<class F> void replayState(VkCommandBuffer cb,F&& f){
-    if(ReplayList* l=replayOf(cb))l->ops.push_back({ReplayOp::State,VK_NULL_HANDLE,std::forward<F>(f)});
+    if(!replayEnabled)return;
+    replayKeep(cb,{ReplayOp::State,VK_NULL_HANDLE,std::forward<F>(f)});
 }
 void replayPipeline(VkCommandBuffer cb,VkPipeline p){
-    if(ReplayList* l=replayOf(cb))l->ops.push_back({ReplayOp::Pipeline,p,{}});
+    if(!replayEnabled)return;
+    replayKeep(cb,{ReplayOp::Pipeline,p,{}});
 }
 template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_t count,F&& f){
     if(boundCb!=cb||!boundFogSource)return;
@@ -1660,8 +1683,12 @@ template<class F> void replayDraw(VkCommandBuffer cb,nlvk::DrawClass c,F&& f,uin
 }
 // A command the replay cannot repeat: the secondary's mask draws are left out.
 void replayBroken(VkCommandBuffer cb,const char* why){
-    ReplayList* l=replayOf(cb);
+    ReplayList* l=replayListOf(cb);
     if(!l)return;
+    if(!l->active||l->broken){
+        if(!l->active&&l->primaryJournal){l->primaryBroken=true;l->primaryState.clear();}
+        return;
+    }
     l->broken=true;
     static std::atomic<unsigned> logged{0};
     if(logged.fetch_add(1)<8)logf("MASKS secondary %llx left out of the masks: %s",hid(cb),why);
@@ -2109,10 +2136,10 @@ void rebuildAoSettings(){
 void logAoSettings(){
     const auto& s=aoSettings;
     logf("CONTACTAO settings: near=%.3f far=%.1f fov=%.1f depthMax=%.3f radius=%.2f strength=%.3f aomethod=%u aoquality=%u "
-         "debug=%d live=%d masks=%d fog=%d haze=%u bloom=%d nightbrightness=%u worldfog=%d regionalfog=%d fogterrain=%d fognoise=%d "
+         "debug=%d live=%d masks=%d fog=%d haze=%u bloom=%d nobloom=%d nightbrightness=%u worldfog=%d regionalfog=%d fogterrain=%d fognoise=%d "
          "rainlens=%d snowlens=%d snowfrost=%d sandlens=%d hide=%s",
          s.nearZ,s.farZ,s.fov,s.depthMax,s.radius,s.strength,s.method,s.quality,s.debug,int(s.live),int(s.masks),int(s.fog),s.haze,
-         int(s.bloom),s.nightBrightness,int(s.worldFog),int(s.regionalFog),int(s.fogTerrain),int(s.fogNoise),
+         int(s.bloom),int(s.noBloom),s.nightBrightness,int(s.worldFog),int(s.regionalFog),int(s.fogTerrain),int(s.fogNoise),
          int(s.rainLens),int(s.snowLens),int(s.snowFrost),int(s.sandLens),hiddenText(s.hideClasses).c_str());
     logf("OUTDOOR settings: hazestart=%u hazeband=%u hazeterrain=%d hazeedge=%d hazesolar=%d rainfog=%u fogclouds=%d fogclouddensity=%u",
          s.hazeStart,s.hazeBand,int(s.hazeTerrain),int(s.hazeEdge),int(s.hazeSolar),s.rainFog,int(s.fogClouds),s.fogCloudDensity);
@@ -2173,7 +2200,11 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device,VkImage image,const VkAl
 }
 VKAPI_ATTR void VKAPI_CALL DestroyFramebuffer(VkDevice device,VkFramebuffer fb,const VkAllocationCallbacks* alloc){
     Device* dev=deviceOf(device);
-    if(fb){std::lock_guard<std::mutex> g(objectLock);dev->framebuffers.erase(fb);}
+    if(fb){
+        std::lock_guard<std::mutex> g(objectLock);
+        dev->framebuffers.erase(fb);
+        for(auto i=dev->worldPasses.begin();i!=dev->worldPasses.end();)i=i->first.second==fb?dev->worldPasses.erase(i):std::next(i);
+    }
     dev->DestroyFramebuffer(device,fb,alloc);
 }
 
@@ -2872,7 +2903,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     auto regionalAppearance=[&](bool ownTiming){
         if(fullSdr&&s.live&&!s.debug)drawStockRegionalAppearance(dev,cb,pass,world,state,ownTiming);
     };
-    if(!s.haze&&!s.bloom&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.catalogueLamps&&!s.probeGi&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
+    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.catalogueLamps&&!s.probeGi&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
     if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             if(s.matchedAoBloom)drawContactBloomMatchedAlone(dev,cb,*frame);
@@ -3033,13 +3064,20 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     capture();
 }
 
-// Render pass + framebuffer pairs proven to be the world pass (a pass with 4+ worker secondaries, or a small SDR colour+depth pass).
-// The updated client often draws the world inline (no secondaries), so the primary command buffer is journaled for these.
-std::mutex worldPassLock;
-std::unordered_set<uint64_t> worldPasses;
-uint64_t worldPassKey(VkRenderPass rp,VkFramebuffer fb){return uint64_t(hid(rp))*0x9E3779B97F4A7C15ull^uint64_t(hid(fb));}
-bool knownWorldPass(VkRenderPass rp,VkFramebuffer fb){std::lock_guard<std::mutex> g(worldPassLock);return worldPasses.count(worldPassKey(rp,fb))!=0;}
-void learnWorldPass(VkRenderPass rp,VkFramebuffer fb){std::lock_guard<std::mutex> g(worldPassLock);worldPasses.insert(worldPassKey(rp,fb));}
+// The updated client often draws the world inline (no secondaries), so the primary command buffer is journaled for a pass
+// on a learned world pair (Device::worldPasses). DestroyFramebuffer and DestroyRenderPass forget their pairs, so a
+// recycled handle is never trusted.
+// The frame a world pass belongs to. The GPU fixture never presents, so there each queue submit starts a frame.
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+std::atomic<unsigned long long> fixtureSubmits{0};
+unsigned long long worldFrame(){return presents.load(std::memory_order_relaxed)+fixtureSubmits.load(std::memory_order_relaxed);}
+#else
+unsigned long long worldFrame(){return presents.load(std::memory_order_relaxed);}
+#endif
+bool knownWorldPass(Device* dev,VkRenderPass rp,VkFramebuffer fb){
+    std::lock_guard<std::mutex> g(objectLock);
+    return dev->worldPasses.count({rp,fb})!=0;
+}
 
 void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacySecondary=false){
     if(!markerEnabled)return;
@@ -3056,12 +3094,13 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(passLock);
         dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
     }
-    if(replayEnabled&&knownWorldPass(b->renderPass,b->framebuffer)){
-        // Journal this primary's inline draws for the mask replay; passEnded switches it off again.
+    if(replayEnabled&&knownWorldPass(dev,b->renderPass,b->framebuffer)){
+        // Journal this primary's inline draws for the mask replay; passEnded switches it off again. The journal starts
+        // with the state the primary set before the pass, so draws relying on it replay, and the state can be restored.
         std::lock_guard<std::mutex> g(replayLock);
         auto& l=dev->replayLists[cb];
         if(!l)l=std::make_unique<ReplayList>();
-        l->ops.clear();l->broken=false;l->actorDraws=0;l->set3=VK_NULL_HANDLE;l->modelCount=0;
+        l->ops=l->primaryState;l->broken=!l->primaryJournal||l->primaryBroken;l->primaryStateLost=false;l->actorDraws=0;l->set3=VK_NULL_HANDLE;l->modelCount=0;
         l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
         l->active=true;
     }
@@ -3112,40 +3151,76 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         dev->openPasses.erase(i);
     }
     // Inline world draws (no secondaries) were journaled in the primary itself: replay them like a secondary.
+    // Its state commands carry on into primaryState for the next pass, unless secondaries made the state undefined.
     struct InlineJournal {
-        Device* dev;VkCommandBuffer cb;bool on=false;
+        Device* dev;VkCommandBuffer cb;
         ~InlineJournal(){
             std::lock_guard<std::mutex> g(replayLock);
             auto i=dev->replayLists.find(cb);
-            if(i!=dev->replayLists.end()&&i->second->active&&!i->second->inheritedPass){i->second->active=false;i->second->ops.clear();}
+            if(i==dev->replayLists.end()||!i->second->active||i->second->inheritedPass)return;
+            ReplayList& l=*i->second;
+            l.primaryState.clear();
+            if(l.broken)l.primaryBroken=true;
+            else if(!l.primaryStateLost)
+                for(auto& op:l.ops)if(op.kind==ReplayOp::State||op.kind==ReplayOp::Pipeline)l.primaryState.push_back(std::move(op));
+            l.active=l.broken=l.primaryStateLost=false;l.ops.clear();
         }
     } inlineJournal{dev,cb};
     // The updated client runs the world pass with only 2-3 worker secondaries, or none (inline draws), when little is
     // visible, so the secondary count alone dropped every world effect for those frames. A pass with 4+ secondaries
-    // proves its render pass and framebuffer are the world's; later passes with the same pair count as the world
-    // whatever they executed. Before one is learned, a smaller pass counts when it is a colour+depth pass on an SDR
-    // colour target (shadow maps use another colour format). Other full-screen passes (UI, scene copies) never match.
+    // proves its render pass and framebuffer are the world's and always gets the effects, as before. A later pass on a
+    // learned pair counts as the world whatever it executed, but only once per frame on that pair: a second one is the
+    // overlay drawn after the world (name plates, HUD). While this device has learned no pair, a pass with fewer
+    // secondaries is learned when it covers a whole SDR colour + sampled depth framebuffer (shadow maps use another
+    // colour format); once a pass proves itself, those guesses are dropped. Other passes (UI, scene copies) never match.
     {
-        bool world=pass.executes>=4;
-        if(world)learnWorldPass(pass.rp,pass.fb);
-        else world=knownWorldPass(pass.rp,pass.fb);
-        if(!world&&pass.executes){
-            HostWorld candidate;
-            world=hostWorld(dev,pass,candidate)&&
-                (candidate.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||candidate.colorFormat==VK_FORMAT_R8G8B8A8_UNORM);
-            if(world)learnWorldPass(pass.rp,pass.fb);
+        const bool proven=pass.executes>=4;
+        bool candidate=false;
+        if(!proven&&pass.executes){
+            HostWorld world;
+            candidate=hostWorld(dev,pass,world)&&
+                (world.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
+                !pass.area.offset.x&&!pass.area.offset.y&&pass.area.extent.width==world.key.w&&pass.area.extent.height==world.key.h;
         }
-        if(!world)return;   // not the world pass
-        // A second pass on the world's render pass and framebuffer in one frame is the overlay drawn after it (name
-        // plates, HUD): the world effects belong after the first one only.
-        static std::atomic<unsigned long long> lastWorldFrame{~0ull};
-        const unsigned long long frameNow=presents.load(std::memory_order_relaxed);
-        if(lastWorldFrame.exchange(frameNow,std::memory_order_relaxed)==frameNow)return;
+        const unsigned long long frameNow=worldFrame();
+        const auto pair=std::make_pair(pass.rp,pass.fb);
+        std::lock_guard<std::mutex> g(objectLock);
+        auto& known=dev->worldPasses;
+        if(proven){
+            for(auto j=known.begin();j!=known.end();)j=j->second.proven||j->first==pair?std::next(j):known.erase(j);
+            auto& w=known[pair];
+            w.proven=true;w.frame=frameNow;
+        }else{
+            auto i=known.find(pair);
+            if(i==known.end()){
+                if(!candidate||!known.empty())return;   // not the world pass
+                i=known.emplace(pair,Device::WorldPass{}).first;
+            }
+            if(i->second.frame==frameNow)return;   // the overlay after this frame's world pass
+            i->second.frame=frameNow;
+        }
     }
+    // An inline world pass leaves the primary's state bound for the commands after it (the overlay pass), so the
+    // layer's passes may only run when the journal knows that state: it is restored when passEnded returns. Without a
+    // complete journal (a command it could not keep, or state from before the pass it never saw) nothing is injected.
+    struct RestoreState {
+        Device* dev;VkCommandBuffer cb;std::vector<ReplayOp> ops;
+        ~RestoreState(){
+            VkPipeline pipeline=VK_NULL_HANDLE;
+            for(const auto& op:ops){
+                if(op.kind==ReplayOp::State)op.run(dev,cb);
+                else if(op.kind==ReplayOp::Pipeline)pipeline=op.pipeline;
+            }
+            if(pipeline)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+        }
+    } restoreState{dev,cb,{}};
     if(!pass.executes){
         std::lock_guard<std::mutex> g(replayLock);
         const auto i=dev->replayLists.find(cb);
-        if(i!=dev->replayLists.end()&&i->second->active&&!i->second->broken&&!i->second->ops.empty())pass.secondaries.push_back(cb);
+        if(i==dev->replayLists.end()||!i->second->active||i->second->broken)return;
+        for(const auto& op:i->second->ops)
+            if(op.kind==ReplayOp::State||op.kind==ReplayOp::Pipeline)restoreState.ops.push_back(op);
+        if(!i->second->ops.empty())pass.secondaries.push_back(cb);
     }
     recordTerrainWeatherWorld(dev,cb,pass);
     terrainAutoWorld(dev,cb,pass);
@@ -3662,6 +3737,11 @@ VKAPI_ATTR void VKAPI_CALL CmdPipelineBarrier(VkCommandBuffer cb,VkPipelineStage
 }
 VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,const VkCommandBuffer* list){
     Device* dev=deviceOf(cb);
+    // Executing secondaries leaves the primary's state undefined: what it bound before no longer applies.
+    if(n)if(ReplayList* replay=replayListOf(cb)){
+        if(replay->active)replay->primaryStateLost=true;
+        else replay->primaryState.clear();
+    }
     if(n&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed)))
         if(ReplayList* replay=replayOf(cb)){
             nlvk::noteLiquidOrder(replay->liquidOrder,nlvk::DrawClass::Unknown);
@@ -3963,6 +4043,9 @@ void scanProjections(Device* dev){
 
 VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue,uint32_t count,const VkSubmitInfo* submits,VkFence fence){
     Device* dev=deviceOf(queue);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    fixtureSubmits.fetch_add(1,std::memory_order_relaxed);
+#endif
     for(uint32_t i=0;i<count;++i)for(uint32_t k=0;k<submits[i].commandBufferCount;++k)auroraAtSubmit(dev,submits[i].pCommandBuffers[k]);
     if(capturing.load(std::memory_order_relaxed)){
         scanUniformRings(dev);

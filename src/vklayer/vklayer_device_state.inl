@@ -65,7 +65,13 @@ struct ReplayList {
     VkRenderPass inheritedPass=VK_NULL_HANDLE;
     VkFramebuffer inheritedFramebuffer=VK_NULL_HANDLE;
     nlvk::aurora::Recording aurora;
+    // A primary's state commands (graphics pipeline, sets, push constants, buffers, dynamic state) outside the
+    // journaled world pass, so a world pass drawn inline can be replayed and the primary's state restored after the
+    // layer's passes. Cleared when the primary executes secondaries (its state is then undefined); primaryBroken when
+    // a command could not be kept or the journal hit PrimaryStateCap.
+    bool primaryJournal=false,primaryBroken=false,primaryStateLost=false;std::vector<ReplayOp> primaryState;
 };
+constexpr size_t PrimaryStateCap=16384;
 enum class MaskKind:uint8_t {Effect,Water,Actor};
 struct MaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;MaskKind kind=MaskKind::Effect;bool gpuSkinned=false;};
 struct LiquidMaskVariant {VkPipeline pipeline=VK_NULL_HANDLE;nlvk::LiquidSurface material=nlvk::LiquidSurface::Unknown;

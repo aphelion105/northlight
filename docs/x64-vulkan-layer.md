@@ -530,7 +530,9 @@ the layer's effects off means `Effects = 0` (or Ctrl+Shift+F10 for the session),
 removing `version.dll`, or `NORTHLIGHT_DISABLE=1`.
 
 Child processes inherit the environment the stub sets. That is harmless unless
-a child creates a Vulkan device whose pass has four or more secondaries.
+a child creates a Vulkan device with a pass the layer takes for the world (see
+step 2 below): one with four or more secondaries, or, before any is learned, one
+with fewer that covers a whole SDR colour + sampled depth framebuffer.
 ## Test loop without the user
 
 Logging in needs the user. After a rebuild, relaunch the client and ask the
@@ -624,7 +626,18 @@ Shaders:
    framebuffer and area for that command buffer. `CmdExecuteCommands` counts
    executes into it.
 2. `CmdEndRenderPass*` forwards the call, then `passEnded` runs. A pass with 4 or
-   more executes is the world pass. On this client it has 24 to 30.
+   more executes is the world pass; on the stock client it has 24 to 30. Its
+   render pass + framebuffer pair is learned for the device. The updated client
+   runs the world pass with 0 to 3 secondaries when little is visible, so a later
+   pass on a learned pair also counts, but only once per frame on that pair (a
+   second one is the name plate / HUD overlay). While the device has learned no
+   pair, a pass with 1 to 3 secondaries is learned when it covers its whole
+   framebuffer with an SDR colour (B8G8R8A8 or R8G8B8A8) and sampled depth; a
+   pass with 4 or more drops those guesses. Destroying the framebuffer or render
+   pass forgets the pair. A learned pass drawn inline is journaled in the
+   primary, starting with the state the primary bound before it; the layer's
+   passes run only with a complete journal, and that state is bound again after
+   them for the commands that follow.
 3. The mode's pass looks up the pass shape and framebuffer views. That yields the
    colour view and image (B8G8R8A8, final layout 5 =
    `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D32S8, final layout
