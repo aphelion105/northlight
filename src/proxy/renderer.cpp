@@ -3901,6 +3901,7 @@ public:
         catch(const std::exception& e){logf("SETTINGS unavailable: %s",e.what());}
         gpuProfile=std::make_unique<NorthlightGpuProfile>(ext);gpuSceneProfile=std::make_unique<NorthlightGpuProfile>(ext,"GPU frame",12);materialProfile=std::make_unique<NorthlightMaterialProfile>(ext);gpuTimer=std::make_unique<NorthlightGpuFrameTimer>(ext);
         if(materialProfile->deepSceneRequested())gpuProfile->setSubmissionClock(NorthlightStream::nowNs);
+        const bool native=selectedBackend==NorthlightBackend::Kind::Native;
         bool shareMaterialCapacity=false;
 #ifndef NORTHLIGHT_REPLAY_STAND
         shareMaterialCapacity=(presentation.dxvk&&presentation.stream)||selectedBackend==NorthlightBackend::Kind::Native;
@@ -3922,7 +3923,6 @@ public:
             !GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version");
         const bool dxvkX86=sizeof(void*)==4&&dxvkWindowsStream;
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
-        const bool native=selectedBackend==NorthlightBackend::Kind::Native;
         gpuScene->native.deferMaterialTail(native&&presentation.stream&&!presentation.dxvk);
         world->setStaggerColdCaptures(dxvkWindowsStream||native);
         if(dxvkX64)terrainSubmitDraw=256;
