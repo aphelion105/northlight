@@ -124,6 +124,18 @@ Working:
   for skinned models with matching scene depth. Compatible stock shaders
   also identify skinned instances inside indirect draw batches. Actor
   coverage is always on; `debug = 9` in `ao.ini` inspects it.
+- **Matched AO.** When the AoBloom family is enabled by evidence
+  (`NORTHLIGHT_VKLAYER_EVIDENCE=1` or a family list containing AoBloom) and the
+  frame is full SDR with a sampleable world colour, the layer runs the matched
+  path instead. Its kernels, blur (AOBlur) and Composite are compiled from
+  `shaders/effects.hlsl` and `ao_actor.hlsl` (generated header
+  `ao_bloom_matched.h`, code in `src/vklayer/ao_bloom_matched.inl`). It takes a
+  full-resolution `pre-ao scene` copy before the AO passes, and Composite
+  replaces the colour from that copy. Colour bounce is 0.12 only when there is
+  no verified world, else 0. Otherwise (switch off, non-SDR or unsampleable
+  colour, debug views 1-7) the path above runs unchanged. The log lines are
+  `CONTACTAO path=matched method=%u quality=%u bounce=%.2f` and
+  `AOACTOR active path=matched ...`.
 - **Live camera projection.** The layer reads the client's projection every frame
   from the per-draw constant rows (see "Camera projection" below). Reads succeed
   on more than 99.7 % of frames; on a miss it keeps the last value read.
@@ -518,7 +530,9 @@ the layer's effects off means `Effects = 0` (or Ctrl+Shift+F10 for the session),
 removing `version.dll`, or `NORTHLIGHT_DISABLE=1`.
 
 Child processes inherit the environment the stub sets. That is harmless unless
-a child creates a Vulkan device whose pass has four or more secondaries.
+a child creates a Vulkan device with a pass the layer takes for the world (see
+step 2 below): one with four or more secondaries, or, before any is learned, one
+with fewer that covers a whole SDR colour + sampled depth framebuffer.
 ## Test loop without the user
 
 Logging in needs the user. After a rebuild, relaunch the client and ask the
@@ -585,6 +599,7 @@ Settings and overlay files in `src/vklayer/`:
 | --- | --- |
 | `shared_quality.h` | `applySharedQuality`: maps the shared quality settings to the layer's feature fields; `gatedExtras` |
 | `vklayer_logic.h` | `Family`, `familyAccepted` (the gate) and the diagnostic `applyAoLine` |
+| `ao_bloom_matched.inl` | The matched AO path: kernels, AOBlur, Composite and the `pre-ao scene` copy |
 | `layer_settings.inl` | Startup file creation and upgrades, the settings service, live changes, hotkeys, the panel session |
 | `layer_settings_fields.h` | `availableLayerSetting`: which keys the panel hides, greys or enables |
 | `settings_overlay.inl` | Present-time overlay renderer: font texture, draw lists and the submit before present |
@@ -611,7 +626,18 @@ Shaders:
    framebuffer and area for that command buffer. `CmdExecuteCommands` counts
    executes into it.
 2. `CmdEndRenderPass*` forwards the call, then `passEnded` runs. A pass with 4 or
-   more executes is the world pass. On this client it has 24 to 30.
+   more executes is the world pass; on the stock client it has 24 to 30. Its
+   render pass + framebuffer pair is learned for the device. The updated client
+   runs the world pass with 0 to 3 secondaries when little is visible, so a later
+   pass on a learned pair also counts, but only once per frame on that pair (a
+   second one is the name plate / HUD overlay). While the device has learned no
+   pair, a pass with 1 to 3 secondaries is learned when it covers its whole
+   framebuffer with an SDR colour (B8G8R8A8 or R8G8B8A8) and sampled depth; a
+   pass with 4 or more drops those guesses. Destroying the framebuffer or render
+   pass forgets the pair. A learned pass drawn inline is journaled in the
+   primary, starting with the state the primary bound before it; the layer's
+   passes run only with a complete journal, and that state is bound again after
+   them for the commands that follow.
 3. The mode's pass looks up the pass shape and framebuffer views. That yields the
    colour view and image (B8G8R8A8, final layout 5 =
    `SHADER_READ_ONLY_OPTIMAL`) and the depth view and image (D32S8, final layout

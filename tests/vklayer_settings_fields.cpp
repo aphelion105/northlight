@@ -14,19 +14,27 @@ static NorthlightSettings::Field field(unsigned file, const char* key) {
 
 int main() {
     auto hiddenKey = field(1, "NativeMoreLights");
-    CHECK(!nlvk::availableLayerSetting(hiddenKey, true));
+    CHECK(!nlvk::availableLayerSetting(hiddenKey, nlvk::Evidence::all()));
     CHECK(hiddenKey.hidden);
     auto hostEnable = field(NorthlightSettings::WaterHostFile, "Enable");
-    CHECK(!nlvk::availableLayerSetting(hostEnable, true));
+    CHECK(!nlvk::availableLayerSetting(hostEnable, nlvk::Evidence::all()));
     CHECK(hostEnable.hidden);
     auto running = field(0, "AOStrength");
-    CHECK(nlvk::availableLayerSetting(running, false));
+    CHECK(nlvk::availableLayerSetting(running, nlvk::Evidence{}));
     CHECK(!running.hidden);
     auto gated = field(0, "ShadowStrength");
-    CHECK(!nlvk::availableLayerSetting(gated, false));
-    CHECK(nlvk::availableLayerSetting(gated, true));
+    CHECK(!nlvk::availableLayerSetting(gated, nlvk::Evidence{}));
+    CHECK(nlvk::availableLayerSetting(gated, nlvk::Evidence::all()));
+    const nlvk::Evidence aoBloom{1u << unsigned(nlvk::Family::AoBloom)};
+    auto nameMask = field(0, "NameMask");
+    CHECK(!nlvk::availableLayerSetting(nameMask, nlvk::Evidence{}));
+    CHECK(nlvk::availableLayerSetting(nameMask, aoBloom));
+    CHECK(!nlvk::availableLayerSetting(gated, aoBloom));   // ShadowStrength is a Shadows key
+    auto sky = field(0, "SkyClouds");
+    CHECK(!nlvk::availableLayerSetting(sky, aoBloom));
+    CHECK(nlvk::availableLayerSetting(sky, nlvk::Evidence::all()));
     auto unknown = field(0, "SomethingElse");
-    CHECK(!nlvk::availableLayerSetting(unknown, true));
+    CHECK(!nlvk::availableLayerSetting(unknown, nlvk::Evidence::all()));
     CHECK(!unknown.hidden); // greyed, not hidden
     std::printf(failures ? "vklayer settings fields: %d failure(s)\n" : "vklayer settings fields: all checks passed\n", failures);
     return failures ? 1 : 0;

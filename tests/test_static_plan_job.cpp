@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <thread>
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 using namespace StaticShadow;
 #define CHECK(c) do{if(!(c)){std::fprintf(stderr,"FAIL %s:%d: %s (trial %u frame %u)\n",__FILE__,__LINE__,#c,trialNo,frameNo);std::abort();}}while(0)
 static unsigned trialNo=0,frameNo=0;

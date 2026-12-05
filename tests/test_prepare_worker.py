@@ -14,7 +14,7 @@ frame's replays, RenderProfile-only diagnostics. No game or GPU."""
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
 import client_fixtures  # the real client programs, from the tester's client
-import ast,contextlib,os,re,subprocess
+import ast,concurrent.futures,contextlib,os,re,subprocess
 HERE=Path(__file__).resolve().parent
 def literal(path,name):
     return next(ast.literal_eval(n.value) for n in ast.parse(path.read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id==name for t in n.targets))
@@ -146,9 +146,12 @@ with contextlib.nullcontext(fp.output_dir()/'prepare-worker') as tmp:
         variants.extend([('asan',['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer'],'full'),
                          ('tsan',['-O1','-g','-fsanitize=thread'],'tsan')])
     compiler=[str(fp.zig()),'c++','-target','x86_64-windows-gnu','-DNOMINMAX'] if os.name=='nt' else ['clang++']
-    for label,flags,mode in variants:
-        exe=p/('test-'+label+('.exe' if os.name=='nt' else ''))
+    def build(variant):  # every variant compiles at once; the timing-sensitive runs below stay serial
+        label,flags,_=variant;exe=p/('test-'+label+('.exe' if os.name=='nt' else ''))
         subprocess.run([*compiler,'-std=c++17','-Wall','-Wextra','-Werror','-UNDEBUG',*flags,'-I',str(p),*fp.test_include_flags(),str(p/'test_prepare_worker.cpp'),str(fp.src('world_gi.cpp')),'-o',str(exe)],env=fp.zig_env() if os.name=='nt' else None,check=True)
+        return exe
+    with concurrent.futures.ThreadPoolExecutor(len(variants)) as pool:exes=list(pool.map(build,variants))
+    for (label,flags,mode),exe in zip(variants,exes):
         out=subprocess.run([str(exe),four,mode],capture_output=True,text=True)
         if out.returncode or 'WARNING' in out.stderr or 'ERROR' in out.stderr:
             sys.exit(f'{label} failed ({out.returncode}):\n{out.stdout}{out.stderr[-6000:]}')

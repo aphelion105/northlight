@@ -49,6 +49,7 @@ using ForwardIDirect3DVertexBuffer9=Forward<IDirect3DVertexBuffer9>;using Forwar
 #include "tracked_buffers.h"
 #define NORTHLIGHT_REPLAY_STAND
 #include "replay_copy_reader.h"
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 #undef NORTHLIGHT_REPLAY_STAND
 struct Device:IDirect3DDevice9{unsigned refs=1;HRESULT QueryInterface(REFIID,void**)override{return E_NOINTERFACE;}ULONG AddRef()override{return ++refs;}ULONG Release()override{return --refs;}};
 template<class T>struct Raw final:T{

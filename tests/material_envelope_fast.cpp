@@ -7,6 +7,7 @@
 #include <thread>
 #include "replay_bounds.h"
 #include "actor_client_programs.h"
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 namespace B=NorthlightReplayBounds;
 using E=B::EnvelopeCache;
 using Mesh=NorthlightDrawSnapshot::Mesh;

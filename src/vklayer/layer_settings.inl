@@ -7,7 +7,7 @@ struct LayerSettings {
     std::string revision;
     NorthlightQuality::Settings quality;
     nlvk::SharedWater water;
-    bool evidence = false;
+    nlvk::Evidence evidence;
     int instances = 0;
 };
 LayerSettings layerSettings;
@@ -30,12 +30,26 @@ std::string layerAcceptedFamilies() {
     return accepted;
 }
 
+// The families with evidence, comma separated ("none" when empty).
+std::string layerEvidenceFamilies() {
+    std::string on;
+    for (unsigned i = 0; i < unsigned(nlvk::Family::Count); ++i)
+        if (layerSettings.evidence.has(nlvk::Family(i))) on += (on.empty() ? "" : ",") + std::string(nlvk::familyToken(nlvk::Family(i)));
+    return on.empty() ? "none" : on;
+}
+
 // Once per process after layerDir is known: the D3D9 proxy's startup sequence, file creation, first read.
 void layerSettingsStartup() {
     namespace S = NorthlightSettings;
     auto& L = layerSettings;
-    const char* e = getenv("NORTHLIGHT_VKLAYER_EVIDENCE");
-    L.evidence = e && atoi(e) != 0;
+    std::string unknown;
+    L.evidence = nlvk::parseEvidence(getenv("NORTHLIGHT_VKLAYER_EVIDENCE"), &unknown);
+    for (size_t pos = 0; !unknown.empty() && pos <= unknown.size();) {
+        size_t end = unknown.find(',', pos);
+        if (end == std::string::npos) end = unknown.size();
+        logf("GATE evidence: unknown family %s", unknown.substr(pos, end - pos).c_str());
+        pos = end + 1;
+    }
     try {
         const auto root = settingsRoot();
         std::error_code ec;
@@ -67,7 +81,7 @@ void layerSettingsStartup() {
     }
     L.water = readSharedWater();
     const std::string accepted = layerAcceptedFamilies();
-    logf("GATE evidence=%d accepted=%s", int(L.evidence), accepted.empty() ? "none" : accepted.c_str());
+    logf("GATE evidence=%s accepted=%s", layerEvidenceFamilies().c_str(), accepted.empty() ? "none" : accepted.c_str());
 }
 
 // One Service per process, shared by every instance; the last DestroyInstance joins its worker.
@@ -224,7 +238,7 @@ void layerDiagnostics(float) {
     ImGui::Text("Hidden class mask: 0x%llx", (unsigned long long)layerDiag.hideApplied.load());
     ImGui::TextDisabled("Edits here last until ao.ini changes.");
     const std::string accepted = layerAcceptedFamilies();
-    ImGui::Text("Evidence switch: %s", layerSettings.evidence ? "on" : "off");
+    ImGui::Text("Evidence switch: %s", layerSettings.evidence.families ? "on" : "off");
     ImGui::Text("Accepted families: %s", accepted.empty() ? "none" : accepted.c_str());
     ImGui::Text("GPU budget level: %u", gpuBudgetLevel.load());
     const float ms = gpuBudgetReadingMs();

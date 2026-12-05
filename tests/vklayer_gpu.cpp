@@ -677,29 +677,79 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             earlier.renderPass=earlierPass;
         }else if(!std::strcmp(reuse,"area")){
             earlier.renderArea={{int32_t(W/2),0},{W/2,H}};
+        }else if(!std::strcmp(reuse,"submitted")){
+            // The same pass, submitted on its own first: the measured pass is then a later frame.
+        }else if(!std::strcmp(reuse,"other-framebuffer")||!std::strcmp(reuse,"destroyed-framebuffer")){
+            // Prove the world on a second framebuffer over the same views. "destroyed-framebuffer" submits
+            // that pass on its own and destroys the framebuffer before the measured pass is recorded.
+            VKCHECK(vkCreateFramebuffer(device,&fbi,nullptr,&earlier.framebuffer));
         }else FAIL("unknown world reuse mode: %s",reuse);
+        const bool destroyEarlier=!std::strcmp(reuse,"destroyed-framebuffer");
+        const bool submitEarlier=destroyEarlier||!std::strcmp(reuse,"submitted");
+        VkCommandBuffer primeCb=cb;
+        if(submitEarlier){
+            VkCommandBufferAllocateInfo primary=cai;primary.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;primary.commandBufferCount=1;
+            VKCHECK(vkAllocateCommandBuffers(device,&primary,&primeCb));
+            VkCommandBufferBeginInfo once{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};once.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            VKCHECK(vkBeginCommandBuffer(primeCb,&once));
+        }
         VkCommandBuffer empty[5];
         cai.commandBufferCount=5;
         VKCHECK(vkAllocateCommandBuffers(device,&cai,empty));
-        inherit.renderPass=earlier.renderPass;
+        inherit.renderPass=earlier.renderPass;inherit.framebuffer=earlier.framebuffer;
         for(auto secondary:empty){
             VKCHECK(vkBeginCommandBuffer(secondary,&sbi));
             VKCHECK(vkEndCommandBuffer(secondary));
         }
-        vkCmdBeginRenderPass(cb,&earlier,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
-        vkCmdExecuteCommands(cb,5,empty);
-        vkCmdEndRenderPass(cb);
-        VkMemoryBarrier finished{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,
-            VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT};
-        vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&finished,0,nullptr,0,nullptr);
+        vkCmdBeginRenderPass(primeCb,&earlier,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
+        vkCmdExecuteCommands(primeCb,5,empty);
+        vkCmdEndRenderPass(primeCb);
+        if(submitEarlier){
+            VKCHECK(vkEndCommandBuffer(primeCb));
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&primeCb;
+            VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
+            VKCHECK(vkQueueWaitIdle(queue));
+            if(destroyEarlier)vkDestroyFramebuffer(device,earlier.framebuffer,nullptr);
+        }else{
+            VkMemoryBarrier finished{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,
+                VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT};
+            vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,1,&finished,0,nullptr,0,nullptr);
+        }
     }
+    if(std::getenv("NORTHLIGHT_TEST_WORLD_INLINE")){
+        // The updated client's world pass with its draws inline, then the overlay pass (name plates) on the same images,
+        // whose draw relies on state the primary bound before the world pass. The layer's passes run between the two
+        // and must leave that state as it was.
+        if(!effectPipe||colorOnly)FAIL("NORTHLIGHT_TEST_WORLD_INLINE needs the quad shaders and a depth attachment");
+        VkAttachmentDescription loaded[2]={att[0],att[1]};
+        for(auto& attachment:loaded){attachment.loadOp=VK_ATTACHMENT_LOAD_OP_LOAD;attachment.initialLayout=attachment.finalLayout;}
+        loaded[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_LOAD;
+        auto overlayInfo=rpi;overlayInfo.pAttachments=loaded;
+        VkRenderPass overlayPass;VKCHECK(vkCreateRenderPass(device,&overlayInfo,nullptr,&overlayPass));
+        const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+        vkCmdSetViewport(cb,0,1,&viewport);
+        vkCmdSetScissor(cb,0,1,&scissor);
+        vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,effectPipe);
+        const Quad mark{{-.9f,-.9f,-.5f,-.5f},{0.f,1.f,0.f,1.f},.5f};
+        vkCmdPushConstants(cb,quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof mark,&mark);
+        vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdEndRenderPass(cb);   // the layer injects its passes here
+        VkRenderPassBeginInfo overlay=rbi;overlay.renderPass=overlayPass;overlay.clearValueCount=0;overlay.pClearValues=nullptr;
+        vkCmdBeginRenderPass(cb,&overlay,VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdDraw(cb,4,1,0,0);
+        vkCmdEndRenderPass(cb);
+    }else{
     vkCmdBeginRenderPass(cb,&rbi,VK_SUBPASS_CONTENTS_SECONDARY_COMMAND_BUFFERS);
     // The stale control records the model and valid rows but never executes its command buffer.
     const auto* equipmentBank=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK");
     const bool stale=(hazePose&&!std::strcmp(hazePose,"stale-rows"))||
                      (equipmentBank&&!std::strcmp(equipmentBank,"unexecuted"));
-    vkCmdExecuteCommands(cb,stale?5:secondaryCount,secondaries);
+    // NORTHLIGHT_TEST_WORLD_SECONDARIES executes only the first n, like the updated client when little is visible.
+    const char* worldSecondaries=std::getenv("NORTHLIGHT_TEST_WORLD_SECONDARIES");
+    const unsigned executed=worldSecondaries?(std::atoi(worldSecondaries)>0&&unsigned(std::atoi(worldSecondaries))<secondaryCount?unsigned(std::atoi(worldSecondaries)):1u):stale?5:secondaryCount;
+    vkCmdExecuteCommands(cb,executed,secondaries);
     vkCmdEndRenderPass(cb);   // the layer injects its pass here
+    }
     if(hdrReference)hdr.record(cb);
 
     VkImageMemoryBarrier toCopy{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};

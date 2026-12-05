@@ -1126,7 +1126,7 @@ def measure(args, scene, output, client, report):
             env['NORTHLIGHT_VKLAYER_AURORA_CAPTURE'] = '1'
         if args.case == 'x64-vklayer' and (args.effects == 1 or getattr(args, 'stock_spell_fog', None) == 1):
             # Gated families run only in evidence captures (Effects=0 still turns every layer feature off).
-            env['NORTHLIGHT_VKLAYER_EVIDENCE'] = '1'
+            env['NORTHLIGHT_VKLAYER_EVIDENCE'] = getattr(args, 'evidence_family', None) or '1'
         env.update(GX_VULKAN_SHADERS=str(args.vulkan_shaders),
                    NORTHLIGHT_VULKAN_SCRGB=str(int(args.case == 'native-vulkan-hdr')))
         if args.render_profile:
@@ -1404,6 +1404,22 @@ def write_runtime(output, report):
             print(f'effect.{key}={state}', file=log)
 
 
+EVIDENCE_FAMILIES = ('AoBloom', 'Sky', 'Fog', 'Shadows', 'LightsGi', 'Materials', 'ScreenWeather', 'Tideglass', 'Hdr', 'Settings')
+
+
+def evidence_family(value):
+    """Validate a NORTHLIGHT_VKLAYER_EVIDENCE value: 1, or a comma-separated list of layer family tokens."""
+    text = value.strip()
+    if text == '1':
+        return '1'
+    known = {name.lower(): name for name in EVIDENCE_FAMILIES}
+    tokens = [token.strip() for token in text.split(',')]
+    unknown = [token for token in tokens if token.lower() not in known]
+    if not text or unknown:
+        raise argparse.ArgumentTypeError(f"expected 1 or a list of {', '.join(EVIDENCE_FAMILIES)}; got {unknown or [value]}")
+    return ','.join(known[token.lower()] for token in tokens)
+
+
 def attempt(args, scene):
     output = args.output / args.case / scene
     output.mkdir(parents=True)
@@ -1415,6 +1431,7 @@ def attempt(args, scene):
               'horizon_haze_requested': getattr(args, 'horizon_haze', None),
               'spell_visual_kit': getattr(args, 'spell_visual_kit', None),
               'stock_spell_fog_requested': getattr(args, 'stock_spell_fog', None),
+              'evidence_family': getattr(args, 'evidence_family', None) or '1',
               'world_minute': getattr(args, 'world_minute', fixture.WORLD_MINUTE),
               'focus_mode': 'foreground' if args.desktop == 'foreground' else 'background',
               'runtime': {'case': args.case, 'client_executable': CASES[args.case][0], 'client_bits': None}}
@@ -1640,6 +1657,9 @@ def main():
     parser.add_argument('--spell-visual-kit', type=int, metavar='ID',
                         help='Play the selected installed SpellVisualKit on fixture actors')
     parser.add_argument('--stock-spell-fog', type=int, choices=(0, 1), help='Set the stock Vulkan SpellFog opt-in')
+    parser.add_argument('--evidence-family', type=evidence_family, default='1', metavar='1|FAMILY[,FAMILY...]',
+                        help='NORTHLIGHT_VKLAYER_EVIDENCE for x64-vklayer evidence captures: 1 (every family) or a family list ('
+                             + ', '.join(EVIDENCE_FAMILIES) + ')')
     args = parser.parse_args()
     if args.private_adapter_probe and (args.case != 'x64-vklayer' or args.desktop != 'private'):
         parser.error('--private-adapter-probe requires the stock Vulkan layer on an inactive desktop')

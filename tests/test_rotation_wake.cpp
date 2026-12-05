@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 #include "command_queue.h"
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 using namespace NorthlightStream;
 
 static void put(Queue& q,std::uint64_t seq){std::memcpy(q.reserve(7,8),&seq,8);q.commit();}

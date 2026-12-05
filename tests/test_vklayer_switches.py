@@ -12,7 +12,8 @@ AO_KEYS = {'near', 'far', 'fov', 'depthmax', 'live', 'debug', 'masks', 'hide', '
 ENV_NAMES = {'MARKER', 'CAPTURE_AT', 'NEAR', 'FAR', 'FOV', 'DEPTH_MAX', 'AO_DEBUG', 'MASKS', 'HIDE',
              'LIVE_PROJECTION', 'SCAN_PROJECTION', 'GPU_FIXTURE', 'AURORA_CAPTURE', 'EQUIPMENT_FOG_TRACE',
              'SPELL_FOG_TRACE', 'MAGMA_RECEIVER_VIEW', 'TIDEGLASS_REFLECTION_VIEW', 'TIDEGLASS_MAGMA_BRACKET',
-             'POINT_ATLAS', 'SKYCLOUD_VOLUME_UNAVAILABLE', 'WATER_SNAPSHOT', 'EVIDENCE'}
+             'POINT_ATLAS', 'SKYCLOUD_VOLUME_UNAVAILABLE', 'WATER_SNAPSHOT', 'EVIDENCE',
+             'NO_BLOOM'}
 ENV = re.compile(r'NORTHLIGHT_VKLAYER_([A-Z_]+)')
 MACRO = re.compile(r'^\s*#\s*(define|ifdef|ifndef|if|elif|undef)\b')
 SOURCE_SUFFIXES = {'.cpp', '.h', '.inl', '.vert', '.frag', '.comp'}

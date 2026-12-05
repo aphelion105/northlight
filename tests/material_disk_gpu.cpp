@@ -3,6 +3,7 @@
 #undef NORTHLIGHT_NORMAL_REUSE_SUPPORT_ONLY
 #include <thread>
 #include "dxvk_compatibility.h"
+#include "windows_timer_period.h"  // µs sleep_for on Windows
 
 struct DiskMeter:Meter {
     unsigned generated=0,readbacks=0,failedUploads=0,generatorCreates=0;bool queuedReadback=false,denyCapture=false,failUpload=false;
