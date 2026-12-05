@@ -15,4 +15,20 @@ int main(){using namespace SkyMipHash;
  data=b;lockOk=false;assert(run(true,21,2,2).status==Status::lock_failed&&unlocks==3);assert(budget.count==4);lockOk=true;unlockOk=false;budget=Budget{};assert(run(true,21,2,2).status==Status::unlock_failed&&unlocks==4);
  Layout x;assert(layout(0x31545844,5,7,x)&&x.rowBytes==16&&x.rows==2&&x.bytes==32);assert(layout(0x35545844,5,7,x)&&x.rowBytes==32&&x.rows==2&&x.bytes==64);
  budget.count=MaxTextures;assert(run(true,21,2,2).status==Status::overflow);budget.count=0;budget.bytes=MaxBytes-15;assert(run(true,21,2,2).status==Status::overflow);
+ // Reads are cached only for observed texture lifetimes and exact subresources.
+ ManagedMips cache;
+ auto* tex=b;std::uint64_t digest=0;
+ auto get=[&]{return cache.find(tex,2,21,2,2,digest);};
+ auto save=[&]{cache.remember(tex,2,21,2,2,r.hash);};
+ save();assert(!get());cache.bind(tex);save();assert(get()&&digest==r.hash);
+ assert(!cache.find(tex,1,21,2,2,digest)&&!cache.find(tex,2,22,2,2,digest)&&!cache.find(tex,2,21,1,2,digest));
+ cache.written(tex,1);assert(get());cache.written(tex,2);assert(!get());
+ save();cache.written(tex);assert(!get());save();cache.bind(tex);assert(!get());
+ save();cache.forget(tex+1);assert(get());cache.forget(tex);save();assert(!get());
+ // Concurrently live textures retain independent identities.
+ auto* other=tight;
+ cache.bind(tex);save();cache.bind(other);assert(get());
+ cache.remember(other,0,21,2,2,7);cache.forget(tex);
+ assert(cache.find(other,0,21,2,2,digest)&&digest==7&&cache.size()==1);
+ cache.forget(other);assert(cache.size()==0);
 }

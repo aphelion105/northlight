@@ -2697,6 +2697,29 @@ private:
     std::unordered_map<std::uint64_t,NorthlightDrawSnapshot::Ref<IDirect3DPixelShader9>> questToneShaders[2];
     QuestTone questTone=QuestTone::Native;
     unsigned questTextureGeneration=~0u;
+    unsigned artCacheHits=0,artDriverReads=0,artVerified=0,artMismatches=0;
+    SkyMipHash::Result artMip(IDirect3DTexture9* texture,unsigned mip,const D3DSURFACE_DESC& desc){
+        using namespace SkyMipHash;
+        const bool managed=desc.Pool==D3DPOOL_MANAGED;
+        const bool tracked=managed&&mirrorState.enabled&&mirrorState.gate.exclusive.load(std::memory_order_relaxed);
+        Result cached;
+        const bool hit=tracked&&managedMips().find(texture,mip,unsigned(desc.Format),desc.Width,desc.Height,cached.hash);
+        if(hit){
+            cached.status=Status::ok;
+            ++artCacheHits;
+            static const bool verify=std::getenv("NORTHLIGHT_VERIFY_ART_MIPS")!=nullptr;
+            if(!verify)return cached;
+        }
+        Budget budget;
+        D3DLOCKED_RECT lock{};
+        const auto read=capture(managed,unsigned(desc.Format),desc.Width,desc.Height,budget,
+            [&](const void*& bits,int& pitch,long& hr){const HRESULT r=texture->LockRect(mip,&lock,nullptr,D3DLOCK_READONLY);hr=long(r);bits=lock.pBits;pitch=lock.Pitch;return SUCCEEDED(r);},
+            [&](long& hr){const HRESULT r=texture->UnlockRect(mip);hr=long(r);return SUCCEEDED(r);},NorthlightAtlasProof::hashRows);
+        if(budget.count)++artDriverReads;
+        if(hit){++artVerified;if(read.status!=Status::ok||read.hash!=cached.hash)++artMismatches;}
+        if(tracked&&read.status==Status::ok)managedMips().remember(texture,mip,unsigned(desc.Format),desc.Width,desc.Height,read.hash);
+        return read;
+    }
     bool worldQuestMarker(UINT count){
         questTone=QuestTone::Native;
         // The remastered marker meshes range from a quad to 1,236 triangles.
@@ -2707,7 +2730,7 @@ private:
             if(FAILED(ext->GetTexture(0,owned.out())))return false;
             base=owned.p;
         }
-        if(!base||base->GetType()!=D3DRTYPE_TEXTURE)return false;
+        if(!base)return false;
         const unsigned generation=NorthlightMirrorResources::generation.load(std::memory_order_relaxed);
         if(questTextureGeneration!=generation){questTextureGeneration=generation;questTextures.clear();}
         const auto inWorld=[&]{
@@ -2720,9 +2743,11 @@ private:
             return QuestTone::Native;
         };
         if(const auto found=questTextures.find(base);found!=questTextures.end()){
+            if(!found->second)return false;
             questTone=tone(found->second);
-            return found->second&&inWorld();
+            return inWorld();
         }
+        if(base->GetType()!=D3DRTYPE_TEXTURE)return false;
         if(questTextures.size()>=1024)questTextures.clear();
         auto* texture=static_cast<IDirect3DTexture9*>(base);
         D3DSURFACE_DESC desc{};
@@ -2731,10 +2756,7 @@ private:
             if(FAILED(texture->GetLevelDesc(mip,&desc))||desc.Width!=desc.Height||desc.Width<32||desc.Width>256)break;
             if(desc.Width>128)continue;
             if(desc.Format!=D3DFMT_DXT1&&desc.Format!=D3DFMT_DXT5)break;
-            SkyMipHash::Budget budget;D3DLOCKED_RECT lock{};
-            const auto result=SkyMipHash::capture(desc.Pool==D3DPOOL_MANAGED,unsigned(desc.Format),desc.Width,desc.Height,budget,
-                [&](const void*& bits,int& pitch,long& hr){const HRESULT r=texture->LockRect(mip,&lock,nullptr,D3DLOCK_READONLY);hr=long(r);bits=lock.pBits;pitch=lock.Pitch;return SUCCEEDED(r);},
-                [&](long& hr){const HRESULT r=texture->UnlockRect(mip);hr=long(r);return SUCCEEDED(r);},NorthlightAtlasProof::hashRows);
+            const auto result=artMip(texture,mip,desc);
             // Stock and remastered TalkToMe materials from the client archives.
             constexpr SkyTexture markerMips[]={
                 {0xe991a691b18c393eull,D3DFMT_DXT1,64,64}, {0xeb92726f982f3019ull,D3DFMT_DXT1,64,64},
@@ -2754,11 +2776,17 @@ private:
         return match&&inWorld();
     }
     unsigned skyTextureFrame=~0u,skyTextureGeneration=~0u,skyLayerWarnings=0;
+    bool knownWorldViewport()const{
+        return mirrorState.heldByThisThread()&&mirrorState.active()&&mirrorState.viewportKnown&&
+            !mirrorState.targetWrites&&!mirrorState.viewportWrites&&
+            NorthlightWorldDrawDomain::classify(worldMinDepth,worldMaxDepth,mirrorState.viewport.MinZ,mirrorState.viewport.MaxZ)==NorthlightWorldDrawDomain::Band::World;
+    }
     void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash,bool& claimed){
         using NorthlightSkyComposition::Role;
         const bool captureLayers=celestialDiscs&&celestialEnabled()&&!debugMode&&!worldDebug;
         const bool needSkyBoundary=enabled&&!failed&&!projectionValid&&!skySeen&&skyProjectionWidth;
-        if(!count||(!captureLayers&&!needSkyBoundary))return;
+        // A proven world band cannot own a sky layer, a clock overlay or the sky boundary.
+        if(!count||(!captureLayers&&!needSkyBoundary)||knownWorldViewport())return;
         bool clockCandidate=false;
 #if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
         clockCandidate=captureLayers&&count<=4&&celestialDiscs->canClaimClockArtwork(applied);
@@ -2803,10 +2831,7 @@ private:
                 for(unsigned mip=0;mip<t->GetLevelCount();++mip){
                     if(FAILED(t->GetLevelDesc(mip,&desc)))break;
                     if(std::max(desc.Width,desc.Height)>128&&mip+1<t->GetLevelCount())continue;
-                    SkyMipHash::Budget budget;D3DLOCKED_RECT lock{};
-                    auto result=SkyMipHash::capture(desc.Pool==D3DPOOL_MANAGED,unsigned(desc.Format),desc.Width,desc.Height,budget,
-                        [&](const void*& bits,int& pitch,long& hr){const HRESULT r=t->LockRect(mip,&lock,nullptr,D3DLOCK_READONLY);hr=long(r);bits=lock.pBits;pitch=lock.Pitch;return SUCCEEDED(r);},
-                        [&](long& hr){const HRESULT r=t->UnlockRect(mip);hr=long(r);return SUCCEEDED(r);},NorthlightAtlasProof::hashRows);
+                    const auto result=artMip(t,mip,desc);
                     if(result.status==SkyMipHash::Status::ok)identity={result.hash,unsigned(desc.Format),desc.Width,desc.Height};
                     break;
                 }
@@ -4862,6 +4887,10 @@ public:
             logf("AURORA frame=%u hdrDraws=%u addedNativeDraws=%u gain=%.5f phase=%.5f cameraValid=%u nativeHdr=1 legacyEV=%.3f intensity=%.3f",frame,auroraHdrDraws,auroraNativeDraws,auroraStyle.gain,auroraStyle.phase,unsigned(auroraCameraValid),hdrFrameSettings.legacyExpansion,auroraStyle.intensity);
         if(frame%120==0)auroraHdrDraws=auroraNativeDraws=0;
         mirrorState.setVsFloatWriteObservation(diagnostics()&&world&&!world->hasContext()&&!nativeLocalLightProbe.full());
+        if(diagnostics()&&frame%120==0&&(artCacheHits||artDriverReads)){
+            logf("ART_MIP frame=%u cacheHits=%u driverReads=%u verified=%u mismatches=%u tracked=%zu",frame,artCacheHits,artDriverReads,artVerified,artMismatches,SkyMipHash::managedMips().size());
+            artCacheHits=artDriverReads=artVerified=artMismatches=0;
+        }
         if(frame==300)memmap(diagnosticId==1?"baseline-frame300":"frame300"); /* 0.3.192 (MEMMAP): allocations settled; device 1 is the baseline */
         memmapSchedule(); /* task 42: world-entry / memory-deferred / periodic, queued to the sampler thread */
         // Per-type call counts run only through a RenderProfile sample frame.

@@ -2,6 +2,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <new>
+#include <unordered_map>
 namespace SkyMipHash {
 constexpr unsigned MaxTextures=4;
 constexpr std::size_t MaxBytes=1u*1024u*1024u;
@@ -18,6 +20,40 @@ inline bool layout(unsigned format,unsigned w,unsigned h,Layout& out){
  const std::size_t n=std::size_t(row)*rows;if(n>MaxBytes)return false;
  out={row,rows,n};return true;
 }
+// The stream owns one entry per live managed texture on its replay thread.
+// Only the first successful read of a requested mip populates its hash.
+class ManagedMips {
+    struct Entry {
+        unsigned level=~0u, format=0, width=0, height=0;
+        std::uint64_t hash=0;
+    };
+    std::unordered_map<const void*,Entry> textures_;
+public:
+    void bind(const void* texture){
+        if(!texture)return;
+        // Tracking is optional under memory pressure. Driver reads still work.
+        try{textures_.insert_or_assign(texture,Entry{});}catch(const std::bad_alloc&){}
+    }
+    void forget(const void* texture){if(texture)textures_.erase(texture);}
+    void written(const void* texture,unsigned level=~0u){
+        auto it=textures_.find(texture);
+        if(it!=textures_.end()&&(level==~0u||level==it->second.level))it->second.level=~0u;
+    }
+    bool find(const void* texture,unsigned level,unsigned format,unsigned w,unsigned h,std::uint64_t& hash)const{
+        const auto it=textures_.find(texture);
+        if(it==textures_.end())return false;
+        const auto& e=it->second;
+        if(e.level!=level||e.format!=format||e.width!=w||e.height!=h)return false;
+        hash=e.hash;
+        return true;
+    }
+    void remember(const void* texture,unsigned level,unsigned format,unsigned w,unsigned h,std::uint64_t hash){
+        auto it=textures_.find(texture);
+        if(it!=textures_.end())it->second={level,format,w,h,hash};
+    }
+    std::size_t size()const{return textures_.size();}
+};
+inline ManagedMips& managedMips(){static thread_local ManagedMips cache;return cache;}
 enum class Status { ok,unsupported,overflow,desc_failed,lock_failed,invalid_lock,unlock_failed };
 inline const char* name(Status s){switch(s){case Status::ok:return "ok";case Status::unsupported:return "unsupported";case Status::overflow:return "overflow";case Status::desc_failed:return "desc_failed";case Status::lock_failed:return "lock_failed";case Status::invalid_lock:return "invalid_lock";case Status::unlock_failed:return "unlock_failed";}return "unknown";}
 struct Budget {unsigned count=0;std::size_t bytes=0;};

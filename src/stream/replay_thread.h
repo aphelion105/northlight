@@ -746,7 +746,7 @@ private:
         case Cmd::Device_UpdateTexture:destination=reinterpret_cast<const Args_Device_UpdateTexture*>(h+1)->pDestinationTexture;break;
         case Cmd::Device_StretchRect:destination=reinterpret_cast<const Args_Device_StretchRect*>(h+1)->dst_surface;break;
         case Cmd::Device_ColorFill:destination=reinterpret_cast<const Args_Device_ColorFill*>(h+1)->surface;break;
-        case Cmd::Texture_GenerateMipSubLevels:{auto* proxy=particleTextureRoot(ProxyBase::of(reinterpret_cast<const Args_Texture_GenerateMipSubLevels*>(h+1)->self));if(proxy){NorthlightParticleTextures::cache().invalidate(proxy->raw);NorthlightTreeCanopy::forget(proxy->raw);NorthlightParticleTextures::View view;if(NorthlightMaterialTextures::cache().lookup(proxy->raw,view)&&view.mip)NorthlightMaterialTextures::cache().invalidate(proxy->raw);}return;}
+        case Cmd::Texture_GenerateMipSubLevels:{auto* proxy=particleTextureRoot(ProxyBase::of(reinterpret_cast<const Args_Texture_GenerateMipSubLevels*>(h+1)->self));if(proxy){SkyMipHash::managedMips().written(proxy->raw);NorthlightParticleTextures::cache().invalidate(proxy->raw);NorthlightTreeCanopy::forget(proxy->raw);NorthlightParticleTextures::View view;if(NorthlightMaterialTextures::cache().lookup(proxy->raw,view)&&view.mip)NorthlightMaterialTextures::cache().invalidate(proxy->raw);}return;}
         default:return;
         }
         // Full-copy material snapshots are compared after the real HRESULT in
@@ -797,6 +797,10 @@ private:
         case Cmd::Sync:{SyncCall* sc;std::memcpy(&sc,h+1,sizeof sc);
             if(sc->id==Cmd::Device_GetRenderTargetData){auto& args=*static_cast<MethodTraits<Cmd::Device_GetRenderTargetData>::Tuple*>(sc->args);invalidateParticleTexture(ProxyBase::of(std::get<1>(args)));}
             else if(sc->id==Cmd::Device_GetFrontBufferData){auto& args=*static_cast<MethodTraits<Cmd::Device_GetFrontBufferData>::Tuple*>(sc->args);invalidateParticleTexture(ProxyBase::of(std::get<1>(args)));}
+            else if(sc->id==Cmd::Surface_ReleaseDC){
+                auto& args=*static_cast<MethodTraits<Cmd::Surface_ReleaseDC>::Tuple*>(sc->args);
+                invalidateParticleTexture(ProxyBase::of(std::get<0>(args)));
+            }
             if(!executeSync(*sc,tr))sc->done.store(2);return;}
         case Cmd::PollEventQuery:{
             const auto& request=*reinterpret_cast<const StreamQuery::PollRequest*>(h+1);
