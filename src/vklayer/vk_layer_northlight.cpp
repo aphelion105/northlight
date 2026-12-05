@@ -3033,6 +3033,14 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     capture();
 }
 
+// Render pass + framebuffer pairs proven to be the world pass (a pass with 4+ worker secondaries, or a small SDR colour+depth pass).
+// The updated client often draws the world inline (no secondaries), so the primary command buffer is journaled for these.
+std::mutex worldPassLock;
+std::unordered_set<uint64_t> worldPasses;
+uint64_t worldPassKey(VkRenderPass rp,VkFramebuffer fb){return uint64_t(hid(rp))*0x9E3779B97F4A7C15ull^uint64_t(hid(fb));}
+bool knownWorldPass(VkRenderPass rp,VkFramebuffer fb){std::lock_guard<std::mutex> g(worldPassLock);return worldPasses.count(worldPassKey(rp,fb))!=0;}
+void learnWorldPass(VkRenderPass rp,VkFramebuffer fb){std::lock_guard<std::mutex> g(worldPassLock);worldPasses.insert(worldPassKey(rp,fb));}
+
 void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacySecondary=false){
     if(!markerEnabled)return;
     bool blocked=false;
@@ -3044,8 +3052,19 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
     const bool legacy=legacySecondary&&!b->pNext;
     const bool frameStamp=legacy&&((!blocked&&(spellFogEarlyWanted()||equipmentFogWanted.load(std::memory_order_relaxed)))||dev->appearance.supported);
     const uint64_t stamp=frameStamp?spellFogOpenFrame(true):0;
-    std::lock_guard<std::mutex> g(passLock);
-    dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
+    {
+        std::lock_guard<std::mutex> g(passLock);
+        dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
+    }
+    if(replayEnabled&&knownWorldPass(b->renderPass,b->framebuffer)){
+        // Journal this primary's inline draws for the mask replay; passEnded switches it off again.
+        std::lock_guard<std::mutex> g(replayLock);
+        auto& l=dev->replayLists[cb];
+        if(!l)l=std::make_unique<ReplayList>();
+        l->ops.clear();l->broken=false;l->actorDraws=0;l->set3=VK_NULL_HANDLE;l->modelCount=0;
+        l->rainPrimitives=l->snowPrimitives=l->sandPrimitives=0;l->aurora={};l->viewport={};l->waterDraw=false;
+        l->active=true;
+    }
 }
 
 // The stock client creates four passes per format, differing only in colour/depth load and
@@ -3092,7 +3111,42 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         pass=std::move(i->second);
         dev->openPasses.erase(i);
     }
-    if(pass.executes<4)return;   // not the world pass
+    // Inline world draws (no secondaries) were journaled in the primary itself: replay them like a secondary.
+    struct InlineJournal {
+        Device* dev;VkCommandBuffer cb;bool on=false;
+        ~InlineJournal(){
+            std::lock_guard<std::mutex> g(replayLock);
+            auto i=dev->replayLists.find(cb);
+            if(i!=dev->replayLists.end()&&i->second->active&&!i->second->inheritedPass){i->second->active=false;i->second->ops.clear();}
+        }
+    } inlineJournal{dev,cb};
+    // The updated client runs the world pass with only 2-3 worker secondaries, or none (inline draws), when little is
+    // visible, so the secondary count alone dropped every world effect for those frames. A pass with 4+ secondaries
+    // proves its render pass and framebuffer are the world's; later passes with the same pair count as the world
+    // whatever they executed. Before one is learned, a smaller pass counts when it is a colour+depth pass on an SDR
+    // colour target (shadow maps use another colour format). Other full-screen passes (UI, scene copies) never match.
+    {
+        bool world=pass.executes>=4;
+        if(world)learnWorldPass(pass.rp,pass.fb);
+        else world=knownWorldPass(pass.rp,pass.fb);
+        if(!world&&pass.executes){
+            HostWorld candidate;
+            world=hostWorld(dev,pass,candidate)&&
+                (candidate.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||candidate.colorFormat==VK_FORMAT_R8G8B8A8_UNORM);
+            if(world)learnWorldPass(pass.rp,pass.fb);
+        }
+        if(!world)return;   // not the world pass
+        // A second pass on the world's render pass and framebuffer in one frame is the overlay drawn after it (name
+        // plates, HUD): the world effects belong after the first one only.
+        static std::atomic<unsigned long long> lastWorldFrame{~0ull};
+        const unsigned long long frameNow=presents.load(std::memory_order_relaxed);
+        if(lastWorldFrame.exchange(frameNow,std::memory_order_relaxed)==frameNow)return;
+    }
+    if(!pass.executes){
+        std::lock_guard<std::mutex> g(replayLock);
+        const auto i=dev->replayLists.find(cb);
+        if(i!=dev->replayLists.end()&&i->second->active&&!i->second->broken&&!i->second->ops.empty())pass.secondaries.push_back(cb);
+    }
     recordTerrainWeatherWorld(dev,cb,pass);
     terrainAutoWorld(dev,cb,pass);
     auroraUploadMask(dev,cb);
