@@ -13,3 +13,4 @@
 - 1.5: d3d9 identifiers in the layer renamed to `matched` (header `ao_bloom_matched.h`, `matched*` accessors, `drawContactAoMatched`, `AoSettings::matchedAoBloom`, log `path=matched`); the plan text keeps the old names.
 - 2.1: Bloom log text is `CONTACTBLOOM active path=matched` (not `path=d3d9`), following the earlier rename. The early-out branch takes one `bloom scene` copy for both the sample and the composite; the main branch samples from the pre-AO copy, which is now also taken when only bloom runs.
 - 2.1: The harness's `NORTHLIGHT_TEST_BLOOM` flag forces `s.bloom` after the shared quality files, so it would hide `Effects=0`; `run()` now skips a TEST_FLAGS entry whose value is `None`, and the `Effects=0` case passes `bloom=None`.
+- 2.1: The player NEEDS to run `/console gxDxgiPresent 0` to see the f11 menu
