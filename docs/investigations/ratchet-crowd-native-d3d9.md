@@ -88,3 +88,21 @@ On x86, the SDR client without Northlight delivered 81.3 / 83.4 FPS with Windows
 ## HDR10 transfer on the tested driver
 
 Classic D3D9 logged a direct CPU lock of the final 10-bit surface before its D3D11 upload. A device probe tried sharing HDR10, FP16 and BGRA textures with D3D11. The classic device returned D3DERR_INVALIDCALL for shared texture creation in all three formats on x64 and x86. D3D9Ex shared all three successfully, but rejected the managed texture allocation used by the classic game. Switching the factory alone would break that resource contract.
+
+## Quality environment profile in the 128-character crowd
+
+| Setting | x64 FPS | x64 p95, ms | x86 FPS | x86 p95, ms |
+|---|---:|---:|---:|---:|
+| Quality, native HDR10 | 42.0 / 53.8 | 42.2 / 22.7 | 51.7 / 50.6 | 24.6 / 22.7 |
+| Quality with game directional shadows and moving casters disabled, native HDR10 | 64.8 / 69.4 | 21.4 / 17.8 | 52.3 / 55.5 | 23.9 / 20.4 |
+| Same settings, DXVK HDR10 | 93.4 / 94.7 | 12.8 / 12.2 | 72.6 / 73.9 | 17.4 / 17.6 |
+| Quality environment with game character materials and shadows, native HDR10 | 85.3 / 89.7 | 15.3 / 13.2 | 72.5 / 76.6 | 17.1 / 15.7 |
+| Same environment settings, DXVK HDR10 | 123.5 / 123.9 | 9.7 / 9.7 | 82.3 / 81.9 | 14.0 / 14.7 |
+
+Values are left / right at 2560 × 1440 and HDR10. All five configurations used the large-cache launcher. Each new native configuration pools two timed runs per architecture. The full Quality controls and DXVK comparisons each used one run per architecture. Both architectures retain Quality GI, contact AO, terrain materials, fog and local lighting.
+
+The environment profile selects `Preset=Quality`, `ShadowProvider=0`, `ActorShadows=0`, `StreamFrameSkip=0` and `AutoBumpModels=0`. The game supplies directional shadows and character materials. Northlight moving-caster shadows, including the dependent grass shadows, are disabled. Leaving `AutoBumpModels=1` keeps the enhanced character materials and gives the second row. Compared with full Quality under the same launcher, the environment profile ran at 2.03× / 1.67× the frame rate on x64 and 1.40× / 1.51× on x86.
+
+In both native runs, the start of camera motion produced a visible hitch. PresentMon recorded a 72–79 ms interval on x64 and a 98–123 ms interval on x86 within the first 147 ms of the camera command.
+
+Use the [ready-to-copy quality settings](../../renderer/windows-package/profiles/ratchet-quality-environment/northlight-quality.ini) in a separate Photo Mode client folder to keep an existing custom setup.
