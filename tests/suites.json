@@ -293,6 +293,7 @@
       "test_vklayer_logic.py",
       "test_vklayer_settings_fields.py",
       "test_vklayer_switches.py",
+      "test_vklayer_parity_inventory.py",
       "test_effect_registers.py",
       "test_vklayer_frame_state.py",
       "test_vklayer_manifest.py",

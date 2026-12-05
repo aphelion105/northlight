@@ -9,7 +9,7 @@ namespace layer_fields {
 // Keys of step 1's running (ungated) rows plus the settings-family keys.
 inline const std::set<std::string>& running() {
     static const std::set<std::string> keys = {
-        "Preset", "Effects", "GpuBudgetMs", "RenderProfile", "Diagnostics", "NameMaskDebug",
+        "Preset", "Effects", "GpuBudgetMs", "RenderProfile", "Diagnostics",
         "ContactAO", "AOStrength", "AORadius", "AOMethod", "AOQuality",
         "HorizonHaze", "HorizonHazeStart", "HorizonHazeBand", "HorizonHazeTerrain",
         "WorldFog", "FogClouds", "FogCloudDensity", "Godrays", "RainFog", "NightBrightness",
