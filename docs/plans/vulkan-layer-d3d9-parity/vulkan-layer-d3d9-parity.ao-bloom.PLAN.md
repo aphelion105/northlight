@@ -202,7 +202,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `python scripts/run_tests.py --suite vklayer --strict` passes with the new `parseEvidence`, `d3d9AoBloom`/`nameMask`/`nameMaskDebug`, `aoIndirect` and `aoRows(indirect)` logic tests and the settings-field cases; `NameMask`/`NameMaskDebug` tracker rows read `gated`.
   - *Satisfies* AC-8, AC-17
   - *Commit* `Accept a family list in the Vulkan layer evidence switch`
-- [ ] **1.2 Benchmark and launcher pass a family list** — step 1b
+- [x] **1.2 Benchmark and launcher pass a family list** — step 1b
   - *Done when* `--evidence-family` sets `NORTHLIGHT_VKLAYER_EVIDENCE` and appears in the run report; `launch_vulkan_layer.ps1 -Evidence AoBloom` works; `tests/test_gameplay_benchmark.py` passes in its suite.
   - *Satisfies* AC-8
   - *Commit* `Pass an evidence family list from the benchmark and layer launcher`

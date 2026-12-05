@@ -39,6 +39,14 @@ def events(scene):
 
 
 class GameplayBenchmarkTests(unittest.TestCase):
+    def test_evidence_family_accepts_one_or_a_family_list(self):
+        self.assertEqual(bench.evidence_family('1'), '1')
+        self.assertEqual(bench.evidence_family('aobloom'), 'AoBloom')
+        self.assertEqual(bench.evidence_family(' aobloom, FOG '), 'AoBloom,Fog')
+        for bad in ('', '0', 'Bogus', 'AoBloom,Bogus', 'AoBloom,'):
+            with self.subTest(value=bad), self.assertRaises(bench.argparse.ArgumentTypeError):
+                bench.evidence_family(bad)
+
     def test_mrt_census_counts_only_consecutive_draws_and_requires_frame_trailers(self):
         def draw(ordinal, gap=0, fused=1, same=1, start=0):
             return f'D,64,{ordinal},{gap:x},a,b,4,0,0,3,{start},1,{fused},{same},100\n'
