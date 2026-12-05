@@ -3,7 +3,11 @@ project(NorthlightD3D11 LANGUAGES C CXX)
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Select a Windows x64 MSVC toolchain")
 endif()
-find_path(RESHADE_INCLUDE reshade.hpp REQUIRED)
+set(_reshade_hints
+  "$ENV{RESHADE_INCLUDE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../.local/reshade-sdk-6.8.0/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../Reshade/include")
+find_path(RESHADE_INCLUDE reshade.hpp HINTS ${_reshade_hints} REQUIRED)
 find_path(RESHADE_IMGUI_INCLUDE imgui.h HINTS "${RESHADE_INCLUDE}/../deps/imgui" REQUIRED
   DOC "Dear ImGui headers from the ReShade SDK's deps/imgui submodule")
 find_program(FXC fxc HINTS "$ENV{WindowsSdkVerBinPath}/x64" REQUIRED)

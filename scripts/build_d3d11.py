@@ -60,9 +60,8 @@ def main():
         parser.error('--client requires --engine to build the stock shader translator')
     out = args.out.resolve()
     configure = [cmake, '-S', fp.SRC / 'd3d11', '-B', out, '-G', 'NMake Makefiles', '-DCMAKE_BUILD_TYPE=Release',
-                 f'-DRESHADE_INCLUDE={sdk.resolve()}', f'-DPython3_EXECUTABLE={sys.executable}']
-    if args.engine:
-        configure.append(f'-DWOWDECOMP_SOURCE={args.engine.resolve()}')
+                 f'-DRESHADE_INCLUDE={sdk.resolve()}', f'-DPython3_EXECUTABLE={sys.executable}',
+                 f'-DWOWDECOMP_SOURCE={args.engine.resolve() if args.engine else ""}']
     subprocess.run(configure, env=env, check=True)
     targets = ['d3d11_contact_gpu' if args.gpu_test else 'NorthlightD3D11']
     if args.engine:
