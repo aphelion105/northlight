@@ -695,7 +695,9 @@ int main(){
      assert(!q.rainRivulets&&!q.snowFrost&&q.snowFrostStrength==100&&!q.sandLens&&q.sandLensStrength==35&&q.sandLensSize==250);
      for(const char* key:{"RainRivulets","SnowFrost","SandLens"}){std::vector<std::string> issues;assert(parse((std::string("[Quality]\n")+key+"=2\n").c_str(),nullptr,issues)==d&&issues.size()==1);}}
     {const auto q=parse("[Quality]\nWeatherWindDirection=359\nWeatherWindStrength=300\nWeatherCameraMotion=0\n");assert(q.weatherWindDirection==359&&q.weatherWindStrength==300&&!q.weatherCameraMotion);
-     for(const char* invalid:{"WeatherWindDirection=360","WeatherWindStrength=301","WeatherCameraMotion=2"}){std::vector<std::string> issues;assert(parse((std::string("[Quality]\n")+invalid+"\n").c_str(),nullptr,issues)==d&&issues.size()==1);}}
+     std::vector<std::string> automaticWind;
+     assert(parse("[Quality]\nWeatherWindDirection=360\n",nullptr,automaticWind)==d && automaticWind.empty());
+     for(const char* invalid:{"WeatherWindDirection=361","WeatherWindStrength=301","WeatherCameraMotion=2"}){std::vector<std::string> issues;assert(parse((std::string("[Quality]\n")+invalid+"\n").c_str(),nullptr,issues)==d&&issues.size()==1);}}
     // Strong world relief must not change the independent animated-model strength.
     {auto strong=parse("[Quality]\nAutoDisplacementStrength=600\n");
      assert(strong.autoDisplacementStrength==600&&strong.autoModelDisplacementStrength==d.autoModelDisplacementStrength);
