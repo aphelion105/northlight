@@ -84,7 +84,7 @@ git diff 6d69aef57f87516dca806f4459b865f21861e611 59e918826ec91ca496651537de24e3
 - [28e12bba](https://github.com/aphelion105/northlight/commit/28e12bba6e395801350e24e0bc7d054a6e797ce8) Fix `test_gameplay_benchmark` and `compare_vulkan_haze`  CI failures
 - [c6885752](https://github.com/aphelion105/northlight/commit/c68857526a01cdb8bdfc0625cf6269e6d53a872c) Improve run_tests.py performance (#59)
 - [ed4f0e3a](https://github.com/aphelion105/northlight/commit/ed4f0e3a8149448f151c7d3a7c6b78be6f88a972) Flagged ac-7 as complete
-- [95110a67](https://github.com/aphelion105/northlight/commit/95110a67c5c2a98e66ae4b56ef13f139a7a6ffd0) Retire Vulkan layer `ao.ini` feature keys and env switches
+- [95110a67](https://github.com/aphelion105/northlight/commit/95110a67c5c2a98e66ae4b56ef13f139a7a6ffd0) Retire Vulkan layer `debug.ini` feature keys and env switches
 - [7444b088](https://github.com/aphelion105/northlight/commit/7444b088a074375b51aa6d63614f2d736ea22f8c) Add rule to AGENTS.MD about running `--update-discovery` after creating a test
 - [c3b75502](https://github.com/aphelion105/northlight/commit/c3b75502ebe953d444ba3dc62b1313f5fc6c58af) Move Vulkan layer tools to shared settings and evidence switch
 - [92ce5f3c](https://github.com/aphelion105/northlight/commit/92ce5f3c0326361a8864312ed98d3284860d6a89) 2.1 - Move Vulkan layer tests to shared settings keys

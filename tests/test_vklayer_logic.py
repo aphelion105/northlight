@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=zig
-"""Vulkan layer helpers (src/vklayer/vklayer_logic.h): projection decode, fallback, ao.ini, push constants."""
+"""Vulkan layer helpers (src/vklayer/vklayer_logic.h): projection decode, fallback, debug.ini, push constants."""
 from pathlib import Path
 import struct
 import subprocess

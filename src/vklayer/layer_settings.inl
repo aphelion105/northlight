@@ -1,6 +1,6 @@
 // Included inside the layer's namespace before readAoSettings. The shared D3D9 settings drive every layer
 // feature (see docs/plans/vulkan-layer-d3d9-parity): files are created and migrated at start, the settings
-// Service applies panel changes live. ao.ini keeps only diagnostics.
+// Service applies panel changes live. debug.ini keeps only diagnostics.
 
 struct LayerSettings {
     std::shared_ptr<NorthlightSettings::Service> service;
@@ -169,7 +169,7 @@ void applyLayerSettings(nlvk::AoSettings& s) {
 }
 
 // ---- panel session (the shared ImGui settings panel, drawn by settings_overlay.inl) ------------------------------
-// Live-only diagnostics edits from the panel's "Vulkan layer" section (-1: not edited). A later ao.ini change resets
+// Live-only diagnostics edits from the panel's "Vulkan layer" section (-1: not edited). A later debug.ini change resets
 // them. Trivial members only: no static destructor runs at unload.
 struct LayerDiag {
     std::atomic<int> debug{-1}, masks{-1};
@@ -235,7 +235,7 @@ void layerDiagnostics(float) {
         } else logf("DRAWCLASS panel hide=%s has an unknown class", hide);
     }
     ImGui::Text("Hidden class mask: 0x%llx", (unsigned long long)layerDiag.hideApplied.load());
-    ImGui::TextDisabled("Edits here last until ao.ini changes.");
+    ImGui::TextDisabled("Edits here last until debug.ini changes.");
     const std::string accepted = layerAcceptedFamilies();
     ImGui::Text("Evidence switch: %s", layerSettings.evidence.families ? "on" : "off");
     ImGui::Text("Accepted families: %s", accepted.empty() ? "none" : accepted.c_str());

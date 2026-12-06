@@ -3,7 +3,7 @@
 """The version.dll loader stub (src/vklayer/version_stub.cpp) and the installer
 (scripts/package_vulkan_layer.py), without a GPU: the stub forwards every system version.dll export,
 sets the loader settings only when the layer is installed beside it, extends existing settings, and
-honours NORTHLIGHT_DISABLE. Install refuses a foreign version.dll, keeps the player's ao.ini
+honours NORTHLIGHT_DISABLE. Install refuses a foreign version.dll, keeps the player's debug.ini
 and changes only the presentation CVar in Config.wtf.
 See tests/version_stub_check.cpp."""
 from pathlib import Path
@@ -65,7 +65,7 @@ pkg = folder / 'package'
 shutil.copy2(stub, pkg / 'version.dll')
 for name in package.LAYER_FILES:
     (pkg / 'northlight' / name).write_text(name, encoding='ascii')
-(pkg / 'northlight' / 'ao.ini').write_text('strength = 100\n', encoding='ascii')
+(pkg / 'northlight' / 'debug.ini').write_text('strength = 100\n', encoding='ascii')
 notice = package.MINIZ_NOTICE
 shutil.copy2(fp.REPO / 'licenses' / 'miniz.txt', pkg / 'northlight' / notice)
 client = folder / 'client'
@@ -137,11 +137,11 @@ assert config.read_bytes() == b'SET gxDxgiPresent "0"\r\n'
 assert package.is_stub(client / 'version.dll')
 assert all((client / 'northlight' / name).is_file() for name in package.LAYER_FILES)
 assert (client / 'northlight' / notice).read_bytes() == (pkg / 'northlight' / notice).read_bytes()
-(client / 'northlight' / 'ao.ini').write_text('strength = 50\n', encoding='ascii')
+(client / 'northlight' / 'debug.ini').write_text('strength = 50\n', encoding='ascii')
 config_mtime = config.stat().st_mtime_ns
 package.install(pkg, client)   # an update keeps the player's settings
 assert config.stat().st_mtime_ns == config_mtime
-assert (client / 'northlight' / 'ao.ini').read_text(encoding='ascii') == 'strength = 50\n'
+assert (client / 'northlight' / 'debug.ini').read_text(encoding='ascii') == 'strength = 50\n'
 # Install a previously built package without toolchain dependencies. Only the
 # CVar values may change, even with multiple assignments and arbitrary bytes
 # elsewhere in the file.
@@ -197,7 +197,7 @@ package.uninstall(client)
 assert not (client / 'version.dll').exists()
 assert not any((client / 'northlight' / name).exists() for name in package.LAYER_FILES)
 assert not (client / 'northlight' / notice).exists()
-assert (client / 'northlight' / 'ao.ini').exists()
+assert (client / 'northlight' / 'debug.ini').exists()
 
 shutil.copy2(foreign, client / 'version.dll')
 try:

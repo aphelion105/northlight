@@ -45,7 +45,7 @@ def check_terrain_weather(out, exe, runtime, stock, *, auto_fixture=False):
         active_runtime = runtime
         if profile is not None:
             active_runtime = profile_runtime
-            (active_runtime / 'ao.ini').write_text('live = 0\n', encoding='ascii')
+            (active_runtime / 'debug.ini').write_text('live = 0\n', encoding='ascii')
         image = out / (name + '.bgra')
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(('NORTHLIGHT_VKLAYER_', 'NORTHLIGHT_TEST_', 'VK_LOADER_LAYERS_', 'VK_INSTANCE_LAYERS'))}

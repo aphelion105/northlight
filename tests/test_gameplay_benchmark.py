@@ -495,7 +495,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     image = folder / filename
                     Image.new('RGB', (4, 3), (30 if enabled else 0, 0, 0)).save(image)
                     state = ('active' if enabled else 'disabled') if case == 'native-vulkan' else enabled
-                    profile = 'northlight-quality.ini' if case == 'native-vulkan' else 'northlight/ao.ini'
+                    profile = 'northlight-quality.ini' if case == 'native-vulkan' else 'northlight/debug.ini'
                     report = dict.fromkeys(haze_parity.SCENE_KEYS, 'matching')
                     report.update(status='PASS', case=case, resolution='4x3', graphics_sha256='0' * 64,
                                   effects_requested=None, horizon_haze_requested=50 if enabled else 0,
@@ -570,7 +570,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     self.assertFalse((client / liquid_archive).exists())
                     self.assertFalse((client / aurora_asset).exists())
                     self.assertFalse((client / quality).exists())
-            profile = Path('northlight/ao.ini')
+            profile = Path('northlight/debug.ini')
             (package / profile).write_text('radius = 3\nstrength = 21\nhaze = 7\ndebug = 2\nhide = model\n')
             args.horizon_haze = 100
             client = root / 'layer-shared-haze'
@@ -597,7 +597,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 receipt = {'runtime': {}}
                 bench.stage(args, 'ratchet', client, receipt)
                 staged = (client / profile).read_text()
-                # ao.ini keeps its other lines and gets only the diagnostics; effects live in the shared quality file.
+                # debug.ini keeps its other lines and gets only the diagnostics; effects live in the shared quality file.
                 self.assertTrue(staged.rstrip().endswith('debug = 0\nhide = none'))
                 self.assertNotIn('strength = 100', staged)
                 self.assertIn(f'Effects={effects}', (client / quality).read_text().split())

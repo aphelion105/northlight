@@ -29,7 +29,7 @@
 2. `src/vklayer/layer_settings.inl:235-305` — `layerPanelFrame` copied ini read, F10 fallback and F12 edge code from `renderVulkanSettings` (`renderer.cpp`), against AGENTS.md "Keep the backends apart" and AC-18 → **fixed**: shared `src/overlay/vulkan_panel_session.h` and `src/core/key_edge.h`, used by both hosts
 3. `PLAN.md` step 4.3 ticked but its "Done when" needs an in-game check that DECISIONS.md did not record → **fixed**: tick kept, DECISIONS.md line records the check as done by the author
 4. `docs/x64-vulkan-layer.md` hotkey table and "Next steps" not updated for F10/F11/F12 and the panel → **dismissed**: PLAN step 5.2 / step 11 ("Update layer guide, migration plan and changelog") is the planned place and is still open
-5. `layer_settings.inl:165-168` / `vk_layer_northlight.cpp:2135` — `layerDiagReset()` set the dirty flag after the poll had cleared it, so every ao.ini change rebuilt settings and logged twice → **fixed**: dirty flag no longer set there
+5. `layer_settings.inl:165-168` / `vk_layer_northlight.cpp:2135` — `layerDiagReset()` set the dirty flag after the poll had cleared it, so every debug.ini change rebuilt settings and logged twice → **fixed**: dirty flag no longer set there
 6. `effect_host.inl:335` — `gpuBudgetLastMs` stored on every present, so it flipped to −1 despite its comment "last reading" → **fixed**: store only when `ms>=0` (see R2-1 for the follow-up)
 7. `layer_settings.inl:89,155` — two comments separated from their functions by the new code → **fixed**: moved back
 8. `layer_settings.inl:249` / `vklayer_logic.h` — `panelWanted(…, haveWindow)` always called with literal `true`; its test line covered an unreachable state → **fixed**: parameter and test line removed

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The Vulkan layer takes feature settings from the shared D3D9 files only: ao.ini keys and
+"""The Vulkan layer takes feature settings from the shared D3D9 files only: debug.ini keys and
 NORTHLIGHT_VKLAYER_* variables are limited to the diagnostic allow-list (AC-6)."""
 from pathlib import Path
 import re
@@ -38,7 +38,7 @@ def env_names(path):
 bad = []
 logic = (ROOT / 'src/vklayer/vklayer_logic.h').read_text(encoding='utf-8')
 for key in sorted(set(re.findall(r'key=="([a-z_]+)"', logic)) - AO_KEYS):
-    bad.append(f'ao.ini key outside the allow-list in vklayer_logic.h: {key}')
+    bad.append(f'debug.ini key outside the allow-list in vklayer_logic.h: {key}')
 for path in sorted((ROOT / 'src/vklayer').rglob('*')):
     if path.suffix in SOURCE_SUFFIXES:
         for name in sorted(env_names(path) - ENV_NAMES):

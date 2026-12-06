@@ -172,7 +172,7 @@ separate solution for transparent draw order.
 
 **Plan.**
 - Reuse the settings service, schema and store (`src/settings/`). The
-  layer's `ao.ini` becomes a reader for the same files the proxy uses.
+  layer's `debug.ini` becomes a reader for the same files the proxy uses.
 - Draw the ImGui panel (`src/overlay/`) in a present hook (L6).
   - `src/imgui` vendors only the D3D9 backend. Add Dear ImGui's Vulkan
     backend, or reuse the source-linked build's recorder, which uploads the

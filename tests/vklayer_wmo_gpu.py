@@ -31,7 +31,7 @@ def check_wmo_cavity(out, exe, runtime, stock=None, *, shadowed=False):
     profile_runtime.mkdir(exist_ok=True)
     for binary in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
         copyfile(runtime / binary, profile_runtime / binary)
-    (profile_runtime / 'ao.ini').write_text('live = 0\n', encoding='ascii')
+    (profile_runtime / 'debug.ini').write_text('live = 0\n', encoding='ascii')
     settings_root = out / 'wmo-settings-root'
     settings_root.mkdir(exist_ok=True)
 

@@ -120,7 +120,7 @@ Horizon Haze, regional fog, moving ground fog banks, NightBrightness and lens we
 checks the log for unexpected effect passes. With `--effects 1`, it sets AO to
 100 percent and haze to 50 percent, enables the rain lens, and requires a recorded
 AO pass. The report records when the scene supplied the inputs for haze or rain. Both overrides apply
-to the staged copy of `northlight/ao.ini`.
+to the staged copy of `northlight/debug.ini`.
 
 Use `--horizon-haze 0` and `--horizon-haze 100` in separate runs to isolate
 Horizon Haze on either `native-vulkan` or `x64-vklayer`. Keep the scene,
@@ -130,7 +130,7 @@ uses the scene fixture's in-game status and omits the imported atmosphere
 file in both runs so the standalone haze pass is eligible. The layer checks
 its effective settings, pass marker and completed world snapshot. It stages
 an explicit `northlight-quality.ini` from the layer runtime if present and
-applies the haze override there. Layer runtimes with only `northlight/ao.ini`
+applies the haze override there. Layer runtimes with only `northlight/debug.ini`
 receive the override in that file. Use `--capture-frame` to save a game
 screenshot on either backend.
 

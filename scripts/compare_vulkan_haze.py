@@ -75,7 +75,7 @@ def verify(paths):
         scene, enabled_strength = settings, on['horizon_haze_requested']
         before, after = off['runtime_sha256'], on['runtime_sha256']
         profile = ('northlight-quality.ini' if case == 'native-vulkan' or 'northlight-quality.ini' in before
-                   else 'northlight/ao.ini')
+                   else 'northlight/debug.ini')
         if before.keys() != after.keys() or {key for key in before if before[key] != after[key]} != {profile}:
             raise ValueError(f'{case} pair must differ only in the staged {profile}')
         if ImageChops.difference(off_image, on_image).getbbox() is None:

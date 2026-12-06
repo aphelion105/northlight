@@ -304,11 +304,11 @@ def stage(args, scene, client, report):
     shared_layer = args.case == 'x64-vklayer' and (
         getattr(args, 'effects', None) is not None or haze_strength is not None or spell_fog is not None)
     if args.case == 'x64-vklayer' and getattr(args, 'effects', None) is not None:
-        # ao.ini holds diagnostics only; the effects are set through the shared northlight-quality.ini.
-        profile = client / 'northlight' / 'ao.ini'
+        # debug.ini holds diagnostics only; the effects are set through the shared northlight-quality.ini.
+        profile = client / 'northlight' / 'debug.ini'
         text = re.sub(r'(?im)^[ \t]*(?:debug|hide)[ \t]*=[^\r\n]*(?:\r?\n|$)', '', profile.read_text(encoding='utf-8-sig'))
         profile.write_text(text.rstrip() + '\ndebug = 0\nhide = none\n', encoding='utf-8')
-        inputs['northlight/ao.ini'] = live.digest(profile)
+        inputs['northlight/debug.ini'] = live.digest(profile)
 
     if (client / 'water-core.dll').is_file():
         archive_list = client / 'northlight-water-archives.txt'

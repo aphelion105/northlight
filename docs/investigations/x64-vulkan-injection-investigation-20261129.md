@@ -361,7 +361,7 @@ far 2500**, and at 16:9 a vertical field of view of 54.0 degrees (92.2 degrees d
 defaults. The matrix is not yet read live: its location changes from run to run, and the scan is too slow to
 run every frame (an unbounded first version read past `VK_WHOLE_SIZE` mappings and crashed the client).
 
-**Live tuning and snapshots.** `ao.ini` beside the DLL (`near far fov depthmax radius strength debug`) is re-read
+**Live tuning and snapshots.** `debug.ini` beside the DLL (`near far fov depthmax radius strength debug`) is re-read
 about twice a second. `debug` selects a view: 1 AO, 2 depth and sky, 3 normals, 4 filtered AO, 5 raw AO.
 Creating `shot.request` writes the world target after the AO pass to `shot.bmp`. Desktop screen capture of the
 client returned stale frames.
@@ -396,6 +396,6 @@ scale. The guessed far plane of 1000 compounded it.
   - In game: 3,590 of the first 3,600 frames hit, then every frame after that.
     On a miss the last value read is kept.
   - Values read: `px 1.10397, py 1.96261`, near 0.2, far 2478.4.
-- **Check.** AO snapshots with `fov=50` in `ao.ini` matched the reference to
+- **Check.** AO snapshots with `fov=50` in `debug.ini` matched the reference to
   within noise while the live read was on (mean difference 0.02 of 255). With
   `live=0`, the same setting changed the image 36 times as much (0.74).

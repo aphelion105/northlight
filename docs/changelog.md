@@ -78,7 +78,7 @@
   to switch all layer effects off and on, and Ctrl+Shift+F12 to cycle the debug
   views. `GpuBudgetMs` now lowers the layer's atmosphere march from 48 to 40
   steps when the layer is over budget.
-- Old `ao.ini` effect settings no longer apply and are not migrated. `ao.ini`
+- Old `debug.ini` effect settings no longer apply and are not migrated. `debug.ini`
   keeps only the diagnostic keys (`near`, `far`, `fov`, `depthmax`, `live`,
   `debug`, `masks`, `hide`, `equipmentfogtrace`, `tideglassmagmabracket`).
 - These layer effects stay off, whatever the settings files say, until their

@@ -22,7 +22,7 @@ param(
     [Parameter(Position = 0)][string]$EvidenceFamily = '1',   # with -Evidence: 1 (every family) or a list such as AoBloom,Sky
     [double]$Fov = 0,                # diagonal field of view in degrees (0: 92.2, from the captured projection)
     [double]$Near = 0,               # near plane in yards (0: 0.2)
-    [string]$Hide                    # draw classes to drop, e.g. 'liquid,particle' (ao.ini 'hide =' changes it live)
+    [string]$Hide                    # draw classes to drop, e.g. 'liquid,particle' (debug.ini 'hide =' changes it live)
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)

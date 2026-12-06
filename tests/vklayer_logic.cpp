@@ -1,5 +1,5 @@
 // Checks src/vklayer/vklayer_logic.h: the camera projection decode, the fallback projection, mapped
-// sizes, ao.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
+// sizes, debug.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
 #include "shared_quality.h"
 #include "water_capture_plan.h"
@@ -115,7 +115,7 @@ static void aoLines(){
     CHECK(nlvk::applyAoLine(s,"equipmentfogtrace=1")&&s.equipmentFogTrace);
     CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=1")&&s.tideglassMagmaBracket&&s.wantsMagmaReceiver());
     CHECK(nlvk::applyAoLine(s,"tideglassmagmabracket=0")&&!s.tideglassMagmaBracket);
-    // Feature keys are not ao.ini settings any more: rejected, and the settings stay as they were.
+    // Feature keys are not debug.ini settings any more: rejected, and the settings stay as they were.
     for(const char* line:{"aomethod = 3","staticshadows = 125","radius=3","strength=50","haze=33","fog=0","tideglasssurface=1","bloom=0"})
         CHECK(!nlvk::applyAoLine(s,line)&&!nlvk::diagnosticAoKey(std::string(line,std::strcspn(line," ="))));
     CHECK(nlvk::diagnosticAoKey("near")&&nlvk::diagnosticAoKey("hide")&&nlvk::diagnosticAoKey("depthmax"));
@@ -389,7 +389,7 @@ static void sharedQuality(){
     const nlvk::SharedWater water;
     nlvk::AoSettings settings;
     settings.debug=4;
-    // (e) pre-set gated fields never survive the call: ao.ini opt-ins are ignored.
+    // (e) pre-set gated fields never survive the call: debug.ini opt-ins are ignored.
     settings.tideglassSurface=true;settings.wmoCavity=true;settings.staticShadows=125;settings.probeGi=true;
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence{});
     CHECK(settings.method==quality.aoMethod&&settings.method==3);

@@ -6,7 +6,7 @@ The package holds the version.dll loader stub (src/vklayer/version_stub.cpp) and
     version.dll                        loader stub: enables the layer when the client starts
     northlight/VkLayer_northlight.dll  the layer (scripts/build_vulkan_layer.py)
     northlight/VkLayer_northlight.json its loader manifest
-    northlight/ao.ini                  diagnostics only (effects live in northlight-quality.ini)
+    northlight/debug.ini                  diagnostics only (effects live in northlight-quality.ini)
 
 Extract the player ZIP and run Install.cmd to install the layer. With the payload installed,
 starting WowClient64.exe -vulkan in any way (the game's launcher, a
@@ -20,7 +20,7 @@ Removing version.dll (or setting NORTHLIGHT_DISABLE=1) turns it off.
 
 By default only the out folder is written. A game folder is touched only when it is named with --install
 or --uninstall. Install refuses to replace a version.dll that is not Northlight's stub, and keeps an
-existing northlight/ao.ini. It sets gxDxgiPresent to 0 in WTF/Config.wtf.
+existing northlight/debug.ini. It sets gxDxgiPresent to 0 in WTF/Config.wtf.
 """
 import argparse
 import codecs
@@ -114,7 +114,7 @@ def build_stub(out):
 
 
 MINIZ_NOTICE = 'miniz-license.txt'
-LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for name in (*LAYER_FILES, 'ao.ini')))
+LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for name in (*LAYER_FILES, 'debug.ini')))
 PACKAGE_FILES = (*LEGACY_PACKAGE_FILES, Path('northlight') / MINIZ_NOTICE)
 
 
@@ -202,7 +202,7 @@ def build(out):
         shutil.copy2(build_stub(compiled), package / 'version.dll')
         for name in LAYER_FILES:
             shutil.copy2(compiled / name, layer / name)
-        (layer / 'ao.ini').write_bytes(DEFAULT_INI.encode('ascii'))
+        (layer / 'debug.ini').write_bytes(DEFAULT_INI.encode('ascii'))
         shutil.copy2(northlight_paths.REPO / 'licenses' / 'miniz.txt', layer / MINIZ_NOTICE)
         staged_zip = stage / archive.name
         members = write_player_archive(package, staged_zip)
@@ -294,8 +294,8 @@ def install(package, folder):
         notice = f'northlight/{MINIZ_NOTICE}'
         if (package / notice).is_file():
             paths.append(notice)
-        if not windows.safe_path(folder, 'northlight/ao.ini').exists():
-            paths.append('northlight/ao.ini')
+        if not windows.safe_path(folder, 'northlight/debug.ini').exists():
+            paths.append('northlight/debug.ini')
         files = [(package / name, windows.safe_path(folder, name)) for name in (*paths, 'version.dll')]
 
         # Each replacement is atomic. Revert earlier copies if configuring the
@@ -331,7 +331,7 @@ def uninstall(folder):
     layer = folder / 'northlight'
     for name in LAYER_FILES + (MINIZ_NOTICE, 'northlight-vklayer.log'):
         (layer / name).unlink(missing_ok=True)
-    print(f'Removed Northlight from {folder} (kept {layer / "ao.ini"} if present).')
+    print(f'Removed Northlight from {folder} (kept {layer / "debug.ini"} if present).')
 
 
 def main():
