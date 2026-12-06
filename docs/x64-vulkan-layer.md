@@ -235,7 +235,8 @@ Working:
   crop covers 512 yards around the camera, with opaque receivers fading out
   from 240 to 288 yards. The near and far projections snap to their texel
   grids and share Native Vulkan's coverage blend. Water, effects and sky keep
-  their captured colour. Set `WorldShadows = 0` to disable both. This effect is gated (Directional
+  their captured colour. The layer draws only while the client's own shadow quality is 0 on a verified,
+  readable build; otherwise the setting has no effect and `STATICSUN native owned=0` is logged. Set `WorldShadows = 0` to disable both. This effect is gated (Directional
   shadows). Regional maps and replacement of native
   baked shadows remain pending.
 - **Animated caster shadows.** Set `ActorShadows = 1` before launch and enable

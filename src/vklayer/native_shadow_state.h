@@ -2,7 +2,8 @@
 #include <cstdint>
 
 namespace nlvk {
-// The client's own shadow producer owns the maps unless it is verified, readable and at level 0; read only, never written.
+// nativeShadowOwned is true when the layer may draw its own sun shadows: the client's shadow producer is verified, readable and at level 0 (off).
+// Unverified, unreadable or on means the client's producer owns the maps and the layer stays off. Read only, never written.
 struct NativeShadow {bool verified=false,readable=false;unsigned runtime=0;};
 constexpr bool nativeShadowOwned(const NativeShadow& s){return s.verified&&s.readable&&s.runtime==0;}
 struct NativeShadowChange {

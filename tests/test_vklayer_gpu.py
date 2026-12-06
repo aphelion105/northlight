@@ -1444,11 +1444,12 @@ print(f'static sun: {changed} receiver pixels darkened by the cached caster')
 # D3D9 shades shadows after its pre-AO copy, so the copy that AO and bloom read holds none.
 _, order_log = run(3, static_shadows=125, **dict(shadow_options, ao_strength=100))
 assert 'STATICSUN active map=Kalimdor strength=125 afterPreAo=1' in order_log, order_log[-1600:]
-# Pass timings list passes in recording order: the actor map renders with the maps, then the pre-AO copy, then the apply.
+# Pass timings merge passes by name and list each at its first occurrence, so this checks only that the actor map comes first and AO last.
+# Every scene copy is named 'scene copy', so the order of the pre-AO copy and the apply is not visible here.
 timing = [l for l in order_log.splitlines() if 'EFFECTS gpu ms per pass' in l][-1]
 names = [part.rsplit(' ', 1)[0].strip() for part in timing.split(': ', 1)[1].split(', ')]
 assert names.index('actor sun map') < names.index('scene copy') < names.index('static sun resolve') < names.index('ao'), names
-print('static sun: applied after the pre-ao copy and before AO')
+print('static sun: actor map first, AO last')
 
 fog_shadow_options = dict(shadow_options, haze_scene='static-sun-fog', static_shadows=125, worldfog=1,
                           fogterrain=0, fognoise=0, static_shadow_far=0)
