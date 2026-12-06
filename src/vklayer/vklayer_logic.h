@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "../core/effect_registers.h"
+#include "../core/name_blend.h"
 
 namespace nlvk {
 
@@ -173,6 +174,13 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
 // blending and depth writes, and AO must stay off them.
 inline bool effectSurface(DrawClass cls,const Blend& n,bool depthWrite){
     return depthWrite&&!(cls==DrawClass::FixedFunction&&n.enable);
+}
+
+// D3D9's world-name blend test (src/core/name_blend.h) on colour attachment 0's recorded blend.
+inline bool nameBlend(const Blend& n){
+    using F=NorthlightNameBlend::Factor;
+    const auto map=[](uint32_t f){return f==blend::Zero?F::Zero:f==blend::SrcColor?F::SrcColor:f==blend::SrcAlpha?F::SrcAlpha:F::Other;};
+    return NorthlightNameBlend::name((n.writeMask&7u)!=0,n.enable,map(n.srcColor),map(n.dstColor));
 }
 
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for

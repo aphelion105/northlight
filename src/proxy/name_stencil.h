@@ -8,6 +8,7 @@
 // no such clear gets one stencil-only Clear. The mod never touches stencil when the game uses it (guard) or the world depth has none. Portable: no device calls; the state ids are the D3DRS_* values (renderer.cpp
 // static_asserts them), applied by the callers with read-modify-restore.
 #include "translucent_depth.h"
+#include "../core/name_blend.h"
 namespace NorthlightNameStencil {
 constexpr unsigned long kBit=0x80;
 // D3DRENDERSTATETYPE values
@@ -34,9 +35,10 @@ inline bool hasStencil(unsigned long format,unsigned long intz){return format==7
 // A name draw: the UI-hash vertex shader whose c3 is not the screen-space (0,0,0,1) the boundary waits for (a perspective projection), RGB written, normal alpha blending with a SRCALPHA source and a destination that is
 // neither ZERO (effectively opaque) nor a SRCCOLOR modulate. Water never reaches it (a water vertex shader is not the UI hash).
 template<class B,class S,class D,class C> inline bool nameBlend(B&& blend,S&& src,D&& dst,C&& colorWrite){
+    using F=NorthlightNameBlend::Factor;
+    const auto map=[](unsigned long f){return f==NorthlightTranslucentDepth::kBlendZero?F::Zero:f==kBlendSrcColor?F::SrcColor:f==kBlendSrcAlpha?F::SrcAlpha:F::Other;};
     if((colorWrite()&7)==0||!blend())return false;
-    const unsigned long d=dst();
-    return src()==kBlendSrcAlpha&&d!=NorthlightTranslucentDepth::kBlendZero&&d!=kBlendSrcColor;
+    return NorthlightNameBlend::name(true,true,map(src()),map(dst()));
 }
 // Per-frame bookkeeping and the session verdict. Frame counters feed NAMEMASK.
 struct Mask {

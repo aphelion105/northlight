@@ -232,7 +232,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Groups 1–2
 
-- [ ] **3.1 Shared name-blend predicate** — step 2
+- [x] **3.1 Shared name-blend predicate** — step 2
   - *Done when* `src/core/name_blend.h` holds `NorthlightNameBlend::name`, `name_stencil.h`'s `nameBlend` calls it, `nlvk::nameBlend` maps Vulkan factors with the five-case logic test; `--suite source`, `--suite architecture`, `--suite gpu` (baseline) pass; `build_renderer.py --native-static` builds; `compiled_shaders.h` unchanged.
   - *Satisfies* AC-17, AC-18
   - *Commit* `Share the world-name blend predicate between D3D9 and the Vulkan layer`

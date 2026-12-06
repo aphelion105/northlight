@@ -276,6 +276,15 @@ static void masks(){
     CHECK(nlvk::effectSurface(DrawClass::FixedFunction,opaque,true));
     CHECK(nlvk::effectSurface(DrawClass::Particle,text,true));
     CHECK(!nlvk::effectSurface(DrawClass::Particle,text,false));
+    // World-name blend: the five D3D9 cases.
+    CHECK(nlvk::nameBlend(make(b::SrcAlpha,b::OneMinusSrcAlpha)));
+    CHECK(nlvk::nameBlend(make(b::SrcAlpha,b::One)));
+    CHECK(!nlvk::nameBlend(make(b::SrcAlpha,b::Zero)));
+    CHECK(!nlvk::nameBlend(make(b::SrcAlpha,b::SrcColor)));
+    CHECK(!nlvk::nameBlend(make(b::One,b::OneMinusSrcAlpha)));
+    CHECK(!nlvk::nameBlend(noColor));
+    Blend off=make(b::SrcAlpha,b::OneMinusSrcAlpha);off.enable=false;
+    CHECK(!nlvk::nameBlend(off));
 }
 
 // With a manifest path: every record of the client's VulkanShaders/manifest.txt must get a class, so a
