@@ -1,4 +1,7 @@
 constexpr float FarCasterRadius=512.f,FarDepthSpan=1280.f;
+// The crop must cover the far cascade's cached square (StaticRadius half-width) at its corners. Flight growth past
+// FarRadius needs terrain ground and reach (step 11), which is also where this crop is sized to the grown radius.
+static_assert(FarCasterRadius>=NorthlightShadowCascades::StaticRadius*1.4143f,"far caster crop must cover the far cascade");
 
 Arena buildFarCasters(const std::filesystem::path& root,Location here){
     using namespace NorthlightGI;

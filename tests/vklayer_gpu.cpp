@@ -671,7 +671,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(hazePose&&(!std::strcmp(hazePose,"static-sun")||!std::strcmp(hazePose,"static-sun-fog")))clears[1].depthStencil.depth=.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-far"))clears[1].depthStencil.depth=.9388f;
     if(shadowActor&&!reflectionScene)clears[1].depthStencil.depth=.9334f;
-    if(hazePose&&!std::strcmp(hazePose,"static-sun-blend"))clears[1].depthStencil.depth=.9380f;
+    if(hazePose&&!std::strcmp(hazePose,"static-sun-blend"))clears[1].depthStencil.depth=.9364f;
     if(hazePose&&!std::strncmp(hazePose,"catalogue-",10)){
         clears[0].color={{.24f,.24f,.24f,.375f}};
         clears[1].depthStencil.depth=.9334f;

@@ -231,7 +231,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `test_directional_refresh` passes in the architecture suite, `src/generated/compiled_shaders.h` is byte-identical, the gpu suite has no failure beyond the baseline, and `python scripts/build_renderer.py --native-static` builds
   - *Satisfies* AC-12, AC-17
   - *Commit* `Extract the directional shadow refresh decision into a shared header`
-- [ ] **2.2 Give the layer D3D9's cascades, quantised direction, pivot and cadence** — step 5
+- [x] **2.2 Give the layer D3D9's cascades, quantised direction, pivot and cadence** — step 5
   - *Done when* the logic tests (sub-step reuse, `FarShadowInterval=4`) and the GPU direction-step case pass, and the fog-shadow and catalogue point-shadow cases still pass
   - *Satisfies* AC-4, AC-12, AC-17
   - *Commit* `Match D3D9's cascade layout and refresh cadence in the Vulkan layer sun shadows`

@@ -66,6 +66,7 @@
       "test_shadow_transition_math.py",
       "test_shadow_transition_resources.py",
       "test_cascade_anchor.py",
+      "test_static_sun_cascades.py",
       "test_directional_refresh.py",
       "test_draw_gates.py",
       "test_draw_orchestration.py",

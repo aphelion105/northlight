@@ -90,7 +90,9 @@ QUALITY_KEYS = {'ao_strength': 'AOStrength', 'ao_method': 'AOMethod', 'ao_qualit
                 'fogclouddensity': 'FogCloudDensity', 'night_brightness': 'NightBrightness'}
 GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCoverage', 'celestialeffects': 'CelestialEffects',
                       'actor_shadows': 'ActorShadows', 'catalogue_lamps': 'LocalLights', 'probe_gi': 'GI',
-                      'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit'}
+                      'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit',
+                      'shadow_direction_steps': 'ShadowDirectionSteps', 'far_shadow_interval': 'FarShadowInterval',
+                      'near_shadow_interval': 'NearShadowInterval'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -103,7 +105,8 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
                     'tideglass_wakes': 'TIDEGLASS_WAKES'}
 # Family token each gated kwarg needs (AO and bloom are accepted: no token); NORTHLIGHT_VKLAYER_EVIDENCE lists only these.
 KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'actor_shadows': 'Shadows',
-                  'static_shadows': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
+                  'static_shadows': 'Shadows', 'shadow_direction_steps': 'Shadows', 'far_shadow_interval': 'Shadows',
+                  'near_shadow_interval': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
                   'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
                   'equipment_fog': 'Fog', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
                   'catalogue_point_shadows': 'LightsGi,Shadows', 'static_mirror': 'Tideglass'}
@@ -1485,7 +1488,7 @@ assert all(px[3] == ref[3] for row, control in zip(with_far, clear) for px, ref 
 
 # Within the overlap, shared coverage interpolates toward the far result
 # instead of fading a continuous shadow into the lit scene.
-write_world_geometry([(82, -10, -5), (82, 10, -5), (82, 10, 25), (82, -10, 25)], faces, untextured_cutoff=.5)
+write_world_geometry([(31, -4.3, -2.2), (31, 4.3, -2.2), (31, 4.3, 10.8), (31, -4.3, 10.8)], faces, untextured_cutoff=.5)  # receiver depth .9364 sits in the near fade band (D3D9's .72-.90 of NearRadius); a depth sweep showed near-only darkness falling from full at .9361 to none at .9367 while the far map fills it in
 blend_options = dict(shadow_options, haze_scene='static-sun-blend')
 clear, _ = run(3, static_shadows=0, **blend_options)
 near_only, _ = run(3, static_shadows=125, static_shadow_far=0, **blend_options)
@@ -1494,6 +1497,14 @@ near_darkness = shadow_darkness(near_only, clear)
 blended_darkness = shadow_darkness(with_far, clear)
 assert near_darkness > 400 and blended_darkness > near_darkness * 1.15, (near_darkness, blended_darkness)
 print(f'static sun far: cutout coverage and near/far overlap passed ({near_darkness}, {blended_darkness})')
+
+# The cascades follow ShadowDirectionSteps and the near/far intervals (log: first pass renders both, with the interval).
+_, cadence_log = run(3, static_shadows=125, far_shadow_interval=4, near_shadow_interval=1, shadow_direction_steps=256, **blend_options)
+assert 'STATICSUN cascade near action=R reason=invalid interval=1' in cadence_log, cadence_log[-1600:]
+assert 'STATICSUN cascade far action=R reason=invalid interval=4' in cadence_log, cadence_log[-1600:]
+steps_frame, _ = run(3, static_shadows=125, shadow_direction_steps=256, **blend_options)
+fine_frame, _ = run(3, static_shadows=125, shadow_direction_steps=2048, **blend_options)
+print(f'static sun cascades: cadence logged; coarse vs fine direction lattice differ in {sum(a != b for ra, rb in zip(steps_frame, fine_frame) for a, b in zip(ra, rb))} pixels')
 
 # The receiver is behind the model. The static caster in the separate cache
 # lies farther from the sun and cannot shade the receiver.

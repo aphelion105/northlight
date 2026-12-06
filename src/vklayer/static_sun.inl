@@ -19,24 +19,13 @@ struct StaticSunFrame {
     bool mapsReady=false;
 };
 
-void staticSunRasterRows(const NorthlightGI::Vec3& eye,const NorthlightGI::Vec3& sun,float radius,float depthSpan,
-                         SunRasterRows& rows){
-    using namespace NorthlightGI;
-    const Vec3 right=normalized(cross(sun.z>.99f?Vec3(0,1,0):Vec3(0,0,1),sun));
-    const Vec3 up=cross(sun,right);
-    // Snap the frustum as the camera moves. Cache publications can replace
-    // the caster list without changing the map's sample grid.
-    const float texel=2.f*radius/float(SunMapSize);
-    const Vec3 anchor=right*(std::round(dot(eye,right)/texel)*texel)+
-                      up*(std::round(dot(eye,up)/texel)*texel)+sun*dot(eye,sun);
-    const SunRasterRows values={
-        {right.x/radius,right.y/radius,right.z/radius,0.f},
-        {up.x/radius,up.y/radius,up.z/radius,0.f},
-        {sun.x/depthSpan,sun.y/depthSpan,sun.z/depthSpan,.5f},
-        {anchor.x,anchor.y,anchor.z,0.f}
-    };
-    std::memcpy(rows,values,sizeof rows);
-}
+// Per-device cascade cadence: the kept maps, the rows they were drawn with and what they were drawn from.
+struct SunDeviceCascades {
+    nlvk::SunCascadeState state;
+    const HostTarget* targets[2]={};
+    const void* casters[2]={};
+};
+std::unordered_map<Device*,SunDeviceCascades> sunDeviceCascades;
 
 bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const DeviceArena& casters,
                      const HostTarget& target,const SunRasterRows& rows,const char* name){
@@ -85,31 +74,65 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
 
     using namespace NorthlightGI;
     const Vec3 sun(state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]);
-    const Vec3 eye(state.position[0],state.position[1],state.position[2]);
-    SunRasterRows nearRows{},farRows{};
-    staticSunRasterRows(eye,sun,120.f,640.f,nearRows);
-    if(!rasterStaticSun(dev,cb,frame,*nearCasters,*nearMap,nearRows,"static sun map"))return false;
-    if(farMap){
-        staticSunRasterRows(eye,sun,NorthlightShadowCascades::StaticRadius,FarDepthSpan,farRows);
-        if(!rasterStaticSun(dev,cb,frame,*farCasters,*farMap,farRows,"static sun far map"))farMap=nullptr;
+    SunDeviceCascades* cascades;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        try {cascades=&sunDeviceCascades[dev];}catch(const std::bad_alloc&){return false;}
     }
+    auto& sunState=cascades->state;
+    const float forward[3]={state.inverseView[8],state.inverseView[9],state.inverseView[10]};
+    const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,
+                                            uint32_t(GetTickCount()),state.map);
+    ++sunState.passes;
+    const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
+    const bool logCascades=sunState.logDue(present);
+    nlvk::SunCascadeInput request;
+    request.center=center;request.rawSun=sun;
+    request.directionSteps=std::max(1u,unsigned(settings.shadow.directionSteps));
+    request.nearInterval=std::max(1u,unsigned(settings.shadow.nearInterval));
+    request.farInterval=std::max(1u,unsigned(settings.shadow.farInterval));
+    request.actorShadows=settings.actorShadows;request.presentFrame=present;
+    request.alignFarShadows=NorthlightFrameParityClock::alignFarShadowPresents();
+    request.cascade=0;request.radius=NorthlightShadowCascades::NearRadius;
+    request.mapUsable=cascades->targets[0]==nearMap&&cascades->casters[0]==nearCasters.get();
+    const auto nearPlan=nlvk::planSunCascade(sunState,request);
+    if(logCascades)logf("STATICSUN cascade near action=%c reason=%s interval=%u",nearPlan.action,nearPlan.reason?nearPlan.reason:"none",nearPlan.interval);
+    if(nearPlan.render&&!rasterStaticSun(dev,cb,frame,*nearCasters,*nearMap,nearPlan.rows,"static sun map")){
+        nlvk::sunCascadeFailed(sunState,0);return false;
+    }
+    cascades->targets[0]=nearMap;cascades->casters[0]=nearCasters.get();
+    nlvk::SunMatrixRows farRows{};float farRadius=NorthlightShadowCascades::FarRadius;
+    if(farMap){
+        const auto coverage=nlvk::sunFarCoverage(sunState,center);
+        farRadius=coverage.radius;
+        request.cascade=1;request.center=coverage.center;request.radius=farRadius;request.nearRenderedFresh=nearPlan.render;
+        request.mapUsable=cascades->targets[1]==farMap&&cascades->casters[1]==farCasters.get();
+        const auto farPlan=nlvk::planSunCascade(sunState,request);
+        if(logCascades)logf("STATICSUN cascade far action=%c reason=%s interval=%u",farPlan.action,farPlan.reason?farPlan.reason:"none",farPlan.interval);
+        std::memcpy(farRows,farPlan.rows,sizeof farRows);
+        if(farPlan.render&&!rasterStaticSun(dev,cb,frame,*farCasters,*farMap,farPlan.rows,"static sun far map")){
+            nlvk::sunCascadeFailed(sunState,1);farMap=nullptr;
+        }else{cascades->targets[1]=farMap;cascades->casters[1]=farCasters.get();}
+    }else{nlvk::sunCascadeFailed(sunState,1);cascades->targets[1]=nullptr;}
+    const auto& nearRows=nearPlan.rows;
 
     output.nearMap=nearMap;output.farMap=farMap;
     std::memcpy(output.nearRows,nearRows,sizeof output.nearRows);
     for(unsigned i=0;i<3;++i)output.nearOffset[i]=state.position[i]-nearRows[3][i];
-    output.fade[0]=74.f;output.fade[1]=106.f;
+    // D3D9's near-to-far blend band (shadowNearBlend): full near to .72 of its radius, far only past .90.
+    output.fade[0]=NorthlightShadowCascades::NearRadius*.72f;output.fade[1]=NorthlightShadowCascades::NearRadius*.9f;
     if(farMap){
         std::memcpy(output.farRows,farRows,sizeof output.farRows);
         for(unsigned i=0;i<3;++i)output.farOffset[i]=state.position[i]-farRows[3][i];
-        output.fade[2]=NorthlightShadowCascades::FarRadius*(5.f/6.f);
-        output.fade[3]=NorthlightShadowCascades::FarRadius;
+        output.fade[2]=farRadius*(5.f/6.f);
+        output.fade[3]=farRadius;
     }
     // At low sun angles distant off-cache geometry can cast into this crop.
     const float sunFade=std::clamp((sun.z-.15f)*10.f,0.f,1.f);
     output.strength=settings.staticShadows*.01f*sunFade;
     output.sunFade=sunFade;
     output.normals=normals;
-    output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearRows):nullptr;
+    output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearPlan.rows):nullptr;
     output.mapsReady=true;
     return true;
 }
