@@ -4341,7 +4341,7 @@ public:
         const bool paritySingleSample=worldDepthDescKnown&&worldDepthDesc.MultiSampleType==D3DMULTISAMPLE_NONE;
         const bool parityDepthReadable=depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('I','N','T','Z'))||
             (paritySingleSample&&(depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('D','F','2','4'))||
-             (nativeDepthSampling&&depthSnapshotFormat==D3DFMT_R32F&&worldDepthDesc.Format==NorthlightSceneDepth::Intz)));
+             (nativeDepthSampling&&depthSnapshotFormat==D3DFMT_R32F&&worldDepthDesc.Format==D3DFORMAT(MAKEFOURCC('I','N','T','Z')))));
         const bool parityReady=parityPending&&hdr.active&&terrain&&applied&&!menuScene&&captured&&worldDepthDescKnown&&
             parityDepthReadable&&world&&world->ready()&&
             (!frameParity.requiresWorldGeometry()||world->parityGeometryReady());

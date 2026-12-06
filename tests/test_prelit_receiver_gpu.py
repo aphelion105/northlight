@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 import windows_gpu_guard
+import asset_hashes
 
 fp.use_source_modules()
 from world_scene_builder import Assets
@@ -21,16 +22,17 @@ assets = Assets(archives='stock')
 try:
     programs = {i: code for i, _, code in variants(assets.read('shaders/vertex/vs_3_0/MapObjDiffuse_T1.bls'))}
     (_, _, grass), *_ = variants(assets.read('shaders/vertex/vs_3_0/DetailDoodad.bls'))
+    hashes = asset_hashes.resolve(__file__, assets)
 finally:
     assets.close()
 (out/'grass.bin').write_bytes(grass)
 for name, index in [('prelit', 0), ('lit', 1)]:
     (out/(name+'.bin')).write_bytes(programs[index])
 models = collect(fp.client_root())[0]
-(out/'model.bin').write_bytes(models[0xe8d455338d8ae2ff][1])
-(out/'tower-player.bin').write_bytes(models[0xd26558bb3994fc81][1])
+(out/'model.bin').write_bytes(models[hashes['model']][1])
+(out/'tower-player.bin').write_bytes(models[hashes['tower_player']][1])
 # vs_3_0 Diffuse_T1 #1: lit rigid doodad (no bone palette).
-(out/'rigid-model.bin').write_bytes(models[0x9a566cccdd77ebf7][1])
+(out/'rigid-model.bin').write_bytes(models[hashes['rigid_model']][1])
 if os.environ.get('NORTHLIGHT_CAPTURE_MODEL_VERTEX'):
     (out/'captured-model.bin').write_bytes(Path(os.environ['NORTHLIGHT_CAPTURE_MODEL_VERTEX']).read_bytes())
 else:

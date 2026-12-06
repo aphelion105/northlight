@@ -234,6 +234,11 @@ def probe(name):
         except SystemExit as e:
             return str(e)
         return None
+    if name == 'reshade-sdk':
+        sdk = Path(os.environ.get('RESHADE_INCLUDE', fp.REPO / '.local/reshade-sdk-6.8.0/include'))
+        return None if (sdk / 'reshade.hpp').is_file() else 'ReShade SDK headers not found: set RESHADE_INCLUDE or populate .local/reshade-sdk-6.8.0/include'
+    if name == 'patch-d-lamps':
+        return patch_d_lamps(fp.client_root())
     if name == 'base':
         base = os.environ.get('BASE')
         return None if base and (Path(base) / 'renderer.cpp').is_file() else \
@@ -244,6 +249,21 @@ def probe(name):
     if name not in probes:
         return f'unknown requirement {name!r}'
     return found(probes[name])
+
+
+def patch_d_lamps(client):
+    """None when the client's lamp models carry native M2 lights (patch-D.mpq has them, stock does not)."""
+    sys.path[:0] = [str(fp.REPO / 'renderer')]
+    import struct
+    from world_scene_builder import Assets
+    models = (r'world\generic\human\passive doodads\lamps\stormwindstreetlamp01.m2',
+              r'world\generic\dwarf\passive doodads\lanterns\dwarvenhanginglanternsmall01.m2')
+    assets = Assets(client)
+    try:
+        bare = [m.rsplit(chr(92), 1)[-1] for m in models if struct.unpack_from('<I', assets.read(m), 264)[0] < 1]
+    finally:
+        assets.close()
+    return f'client {client} lacks the patch-D M2 lamp lights ({", ".join(bare)} have none): point NORTHLIGHT_CLIENT at a client with patch-D.mpq' if bare else None
 
 
 def tags(path):

@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 import windows_gpu_guard
+import asset_hashes
 fp.use_source_modules()
 from extract_m2_shader_families import collect
 from extract_signatures import variants,fnv1a64
@@ -20,12 +21,13 @@ parser.add_argument('--family',action='append',help='Run the named shader fixtur
 args=parser.parse_args()
 if os.environ.get('NORTHLIGHT_LIGHTING_BENCH'):windows_gpu_guard.processes(allow_game=False)
 out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
-shaders=collect(fp.client_root())[0];vertex=shaders[0xe8d455338d8ae2ff][1]
+shaders=collect(fp.client_root())[0]
 with_assets=Assets()
 try:
+ hashes=asset_hashes.resolve(__file__,with_assets);vertex=shaders[hashes['m2_vertex']][1]
  pixel=next(variants(with_assets.read(r'shaders\pixel\ps_3_0\combiners_mod.bls')))[2]
- wmo=next(code for _,_,code in variants(with_assets.read(r'shaders\vertex\vs_3_0\mapobjdiffuse_t1.bls')) if fnv1a64(code)==0x22d86896259e7cb9)
- wmo_layered=next(code for _,_,code in variants(with_assets.read(r'shaders\vertex\vs_3_0\mapobjdiffuse_t1.bls')) if fnv1a64(code)==0x17f1cc42031600f9)
+ wmo=next(code for _,_,code in variants(with_assets.read(r'shaders\vertex\vs_3_0\mapobjdiffuse_t1.bls')) if fnv1a64(code)==hashes['wmo'])
+ wmo_layered=next(code for _,_,code in variants(with_assets.read(r'shaders\vertex\vs_3_0\mapobjdiffuse_t1.bls')) if fnv1a64(code)==hashes['wmo_layered'])
  wmo_pixel=next(variants(with_assets.read(r'shaders\pixel\ps_3_0\mapobjdiffuse.bls')))[2]
  wmo_specular=next(code for i,_,code in variants(with_assets.read(r'shaders\vertex\vs_3_0\mapobjspecular_t1.bls')) if i==9)
  wmo_specular_pixel=next(variants(with_assets.read(r'shaders\pixel\ps_3_0\mapobjspecular.bls')))[2]

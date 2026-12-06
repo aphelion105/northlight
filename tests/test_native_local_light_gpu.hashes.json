@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "note": "Hash = FNV-1a64 of the variant's D3D token stream. Identity = asset + variant_index + variant_flags; a client whose bytecode differs gets the hash rewritten from that identity.",
+  "hashes": {
+    "m2_vertex": {
+      "hash": "0xe8d455338d8ae2ff",
+      "asset": "shaders/vertex/vs_3_0/Diffuse_T1.bls",
+      "variant_index": 15,
+      "variant_flags": [
+        2061,
+        2689,
+        0
+      ],
+      "role": "lit M2 model vertex shader (family Model)"
+    },
+    "wmo": {
+      "hash": "0x22d86896259e7cb9",
+      "asset": "shaders/vertex/vs_3_0/mapobjdiffuse_t1.bls",
+      "variant_index": 3,
+      "variant_flags": [
+        2569,
+        2689,
+        0
+      ],
+      "role": "native WMO shader with one lamp slot"
+    },
+    "wmo_layered": {
+      "hash": "0x322e7d8ea6aa8cc0",
+      "asset": "shaders/vertex/vs_3_0/mapobjdiffuse_t1.bls",
+      "variant_index": 9,
+      "variant_flags": [
+        2569,
+        2689,
+        0
+      ],
+      "role": "native WMO shader with four lamp slots (test asserts analyze()==4) for the layered blend checks"
+    }
+  }
+}

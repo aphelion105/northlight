@@ -71,6 +71,8 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=zig`, `wine`, `stormlib` | toolchain pieces (see the Machine configuration section of the top README.md) |
 | `requires=stormlib-src` | the pinned StormLib source tree in `tools/StormLib-master` (`scripts/build_stormlib.py`) |
 | `requires=world-cache` | the client's world cache, `<client>/world-cache` (`scripts/install_world_cache.py`) |
+| `requires=reshade-sdk` | ReShade SDK headers (`RESHADE_INCLUDE`, default `.local/reshade-sdk-6.8.0/include`) |
+| `requires=patch-d-lamps` | a client whose lamp models carry native M2 lights (patch-D.mpq; stock lacks them): point `NORTHLIGHT_CLIENT` at one |
 | `requires=dll` | a built `renderer/frd9.dll` (build first) |
 | `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; shares the job pool like any other test |
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |

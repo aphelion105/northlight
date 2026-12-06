@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client,stormlib
+# northlight-test: requires=windows-gpu,zig,client,stormlib,patch-d-lamps
 """Production cube tests with real stock and active-mod lamps on D3D9 and DXVK."""
 import argparse
 from array import array

@@ -23,7 +23,7 @@ out = (a.output or fp.output_dir() / 'world-composite-inputs').resolve()
 out.mkdir(parents=True, exist_ok=True)
 baseline = out / 'reference.bin'
 baseline.write_bytes(subprocess.check_output(['git', 'show',
-    '6e981fe2362a4584a64e93d5b2040e00b6849e24:shaders/compiled/WorldMaterialCompositeHdr.bin'], cwd=fp.REPO))
+    'f7458a536148ad7e86207796b2c14a680affe0d4:shaders/compiled/WorldMaterialCompositeHdr.bin'], cwd=fp.REPO))
 candidate = fp.COMPILED / 'WorldMaterialCompositeHdr.bin'
 backend = fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'
 capture = str(Path(a.capture_prefix).resolve()) if a.capture_prefix else '-'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,windows-exe
+# northlight-test: requires=windows-gpu,windows-exe,reshade-sdk
 """Compile the native D3D11 host and verify image readback, state restoration and resize."""
 from pathlib import Path
 import subprocess

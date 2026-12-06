@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig,client,stormlib
+# northlight-test: requires=windows-gpu,zig,client,stormlib,patch-d-lamps
 """Seven real city lamps: production native provenance, live bulbs and character shadows."""
 import sys
 from test_m2_lamp_self_shadow_gpu import main

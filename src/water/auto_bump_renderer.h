@@ -1152,8 +1152,6 @@ public:
                 const float needed=std::max(materialRange,geometryRange);
                 if(needed>0&&nearest>needed){++rangeRejected;++earlyRangeRejected;if(profile)profile->count(P::RangeRejected);return;}}
         }
-        // Sections demoted by displacement LOD keep their normal capture.
-        if(skipGeometry)pomInRange=false;
         if(modelMinPixels&&domain==4&&needsCapture&&geometry&&drawStateSource&&sceneColor.owner){
             D3DVIEWPORT9 viewport{};bool sceneTarget=false;
             if(drawStateSource->knownFrameViewport(sceneColor.owner,sceneTarget,viewport)&&sceneTarget&&

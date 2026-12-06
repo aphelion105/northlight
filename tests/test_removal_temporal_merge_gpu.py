@@ -19,7 +19,7 @@ p.add_argument('--backend',type=Path,default=fp.client_root()/'renderer-backends
 a=p.parse_args();out=(a.output or fp.output_dir()/'removal-temporal-merge').resolve();out.mkdir(parents=True,exist_ok=True)
 baseline=out/'baseline';baseline.mkdir(exist_ok=True)
 for name in ['RemovalSmooth','TemporalLight','WorldDistance']:
- (baseline/(name+'.bin')).write_bytes(subprocess.check_output(['git','show','6e981fe2362a4584a64e93d5b2040e00b6849e24:shaders/compiled/'+name+'.bin'],cwd=fp.REPO))
+ (baseline/(name+'.bin')).write_bytes(subprocess.check_output(['git','show','f7458a536148ad7e86207796b2c14a680affe0d4:shaders/compiled/'+name+'.bin'],cwd=fp.REPO))
 backend=a.backend.resolve()
 source=fp.TESTS/'removal_temporal_merge_gpu.cpp';exe=out/'merge.exe'
 subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)

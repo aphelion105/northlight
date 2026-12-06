@@ -33,6 +33,7 @@ struct Device {
 };
 static float depth(float z){return 100.f/(100-.2f)*(1-.2f/z);}
 static float linear(float x){return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);}
+static float encode(float x){return x<=.0031308f?x*12.92f:1.055f*std::pow(x,1/2.4f)-.055f;}
 static Bank constants(unsigned w,unsigned h){Bank c{};c[0]={1.f/w,1.f/h,.2f,100};c[1]={1,1,1,0};c[2][0]=1;c[3][0]=c[4][1]=c[5][2]=c[6][3]=1;c[20][1]=c[20][2]=1;c[25]={0,1,1,0};c[30][2]=1;c[33]={float(w),float(h),float(w/2),float(h/2)};c[80]={1,1,1,1};return c;}
 int main(int argc,char** argv){
     assert(argc==3);Device gpu(argv[1]);const std::string dir=argv[2];unsigned failures=0,cases=0;float hueError=0,edgeError=0;
@@ -44,10 +45,10 @@ int main(int argc,char** argv){
         auto* ps=shader(gpu.d,dir+"/"+name+".bin");bool hdr=std::string(name).find("Hdr")!=std::string::npos,prelit=std::string(name).find("Prelit")!=std::string::npos;
         for(Pixel native:{Pixel{.8f,.6f,.5f,1},Pixel{.12f,.08f,.04f,1},Pixel{.15f,.75f,.25f,1},Pixel{0,0,.8f,1},Pixel{0,0,0,1}})
         for(float base:{.2f,.7f})for(float correction:{-.1f,0.f,.1f}){
-            Bank c=constants(8,8);c[18]={base,base,base,0};c[81][0]=prelit?1.f:0.f;Pixel source=native;if(hdr)for(unsigned k=0;k<3;++k)source[k]=linear(source[k]);
+            Bank c=constants(8,8);c[18]={base,base,base,0};c[81][0]=prelit?1.f:0.f;Pixel source=native;for(unsigned k=0;k<3;++k)source[k]=linear(source[k]);
             gpu.solid(0,native);gpu.solid(2,hdr?source:Pixel{});gpu.solid(8,{correction,correction,correction,0});gpu.solid(14,{correction,correction,correction,0});gpu.solid(12,{base,base,base,1});
             const auto result=gpu.run(ps,c,8,8);float peak=std::max({source[0],source[1],source[2]});
-            for(unsigned k=0;k<3;++k){const float expected=source[k]+source[k]/std::max(base,peak)*correction;const float error=std::fabs(result[k]-expected);hueError=std::max(hueError,error);failures+=error>3e-5f;}
+            for(unsigned k=0;k<3;++k){const float linearExpected=source[k]+source[k]/std::max(base,peak)*correction,expected=hdr?linearExpected:encode(linearExpected);const float error=std::fabs(result[k]-expected);hueError=std::max(hueError,error);failures+=error>3e-5f;}
             ++cases;
         }ps->Release();
     }
@@ -57,15 +58,15 @@ int main(int argc,char** argv){
     for(const char* name:{"WorldPrelitComposite","WorldPrelitCompositeHdr"}){
         auto* ps=shader(gpu.d,dir+"/"+name+".bin");const bool hdr=std::string(name).find("Hdr")!=std::string::npos;
         for(float authored:{0.f,1.f})for(float ambient:{.25f,.5f})for(float resident:{0.f,1.f})for(float occlusion:{0.f,.5f,1.f})for(float lamp:{0.f,.08f}){
-            Bank c=constants(8,8);c[81]={resident,authored,0,0};c[80][1]=0;c[18]={ambient,ambient,ambient,0};
-            Pixel native{.4f,.3f,.2f,1},source=native;if(hdr)for(unsigned k=0;k<3;++k)source[k]=linear(source[k]);
+            Bank c=constants(8,8);c[81]={resident,authored,authored,0};c[80][1]=0;c[18]={ambient,ambient,ambient,0};
+            Pixel native{.4f,.3f,.2f,1},source=native;for(unsigned k=0;k<3;++k)source[k]=linear(source[k]);
             gpu.solid(0,native);gpu.solid(2,hdr?source:Pixel{});gpu.solid(8,{});
             gpu.solid(14,{0,0,0,occlusion});gpu.solid(12,{.5f,.5f,.5f,1});gpu.solid(3,{0,lamp,0,0});
             const auto result=gpu.run(ps,c,8,8);float kept=1-resident*occlusion*(1-authored)*(ambient/.5f);
             float expectedGreen=source[1]*kept;
             const float incoming=source[1]/std::max(authored?ambient:.5f,source[0])*lamp;
             expectedGreen+=hdr?incoming:incoming/(1+incoming/(1-expectedGreen));
-            for(unsigned k=0;k<3;++k){const float expected=k==1?expectedGreen:source[k]*kept;
+            for(unsigned k=0;k<3;++k){const float linearExpected=k==1?expectedGreen:source[k]*kept,expected=hdr?linearExpected:encode(linearExpected);
                 if(std::fabs(result[k]-expected)>3e-5f){++failures;std::printf("ROOM_GI_FAIL hdr=%u authored=%.0f resident=%.0f occ=%.1f lamp=%.2f channel=%u got=%g expected=%g\n",unsigned(hdr),authored,resident,occlusion,lamp,k,result[k],expected);}}
             ++cases;
         }ps->Release();
@@ -82,7 +83,7 @@ int main(int argc,char** argv){
                 gpu.image(1,w,h,[&](unsigned x,unsigned y){return Pixel{depth(front(x,y)?10.f:30.f),0,0,0};});
                 gpu.image(9,w,h,[&](unsigned x,unsigned y){return front(x,y)?Pixel{1,11.f/14,-10,1}:Pixel{0,0,0,0};});
                 gpu.image(14,w/2,h/2,[&](unsigned x,unsigned y){unsigned px=unsigned((x+.5f)*w/(w/2)),py=2*y+1;return front(px,py)?Pixel{0,0,-1,1}:Pixel{1,0,0,1};});
-                const auto result=gpu.run(ps,c,w,h);const float expected=.4f+(hdr?linear(.4f):.4f)/.5f*.18f;
+                const auto result=gpu.run(ps,c,w,h);const float expected=hdr?.4f+linear(.4f)/.5f*.18f:encode(linear(.4f)+linear(.4f)/.5f*.18f);
                 for(unsigned y=3;y<h-3;++y)for(unsigned x=3;x<w-3;++x)if(front(x,y)){
                     float error=std::fabs(result[(y*w+x)*4]-expected);edgeError=std::max(edgeError,error);failures+=error>2e-4f;
                 }++cases;

@@ -10,7 +10,7 @@ float3 foreverNoiseReference(float3 p) {
 }
 float4 foreverFogReference(float2 uv,bool actorIntegration) {
     if(FogInfo.x<.5)return float4(0,0,0,1);
-    uv=depthUV(uv);float depth=normalizedDepth(uv);
+    uv=halfDepthUV(uv);float depth=normalizedDepth(uv);
     float3 view=viewPositionDistance(uv,fogReceiverDistance(uv,depth));
     float3 ray=view.x*InverseView[0].xyz+view.y*InverseView[1].xyz+view.z*InverseView[2].xyz;
     float distance=min(length(ray),Forever[1].w);ray*=rsqrt(max(dot(ray,ray),1e-12));
@@ -30,7 +30,7 @@ float4 foreverFogReference(float2 uv,bool actorIntegration) {
         // Outside the local terrain cache absolute-height atmosphere continues;
         // covered indoor/underground samples are excluded by the authored field.
         float inside=all(p.xy>=RegionalFogInfo.xy)&&all(p.xy<=RegionalFogInfo.xy+63.0/(64*max(RegionalFogInfo.z,1e-8)));
-        float valid=inside?(p.z>=field.x?coverage:0):1;
+        float valid=inside?coverage:1;
         float ground=coverage>0?field.x:Forever[0].w;
         float3 height=p.z-ground*Forever[10].xyz;
         float3 shape=exp(min(0,(Forever[2].xyz-height)*Forever[3].xyz)+min(0,(height-Forever[4].xyz)*Forever[5].xyz));

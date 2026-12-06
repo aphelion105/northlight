@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "note": "Hash = FNV-1a64 of the variant's D3D token stream. Identity = asset + variant_index + variant_flags; a client whose bytecode differs gets the hash rewritten from that identity.",
+  "hashes": {
+    "model": {
+      "hash": "0xe8d455338d8ae2ff",
+      "asset": "shaders/vertex/vs_3_0/Diffuse_T1.bls",
+      "variant_index": 15,
+      "variant_flags": [
+        2061,
+        2689,
+        0
+      ],
+      "role": "lit M2 model vertex shader (family Model)"
+    },
+    "tower_player": {
+      "hash": "0xab34a1806f38c5a0",
+      "asset": "shaders/vertex/vs_3_0/Diffuse_T1.bls",
+      "variant_index": 29,
+      "variant_flags": [
+        2063,
+        2689,
+        0
+      ],
+      "role": "skinned player/actor model shader with bone palette and four lamp slots (docs/investigations/dx9-material-reuse-20261202.md: diffuse_t1.bls variant 29)"
+    },
+    "rigid_model": {
+      "hash": "0x9a566cccdd77ebf7",
+      "asset": "shaders/vertex/vs_3_0/Diffuse_T1.bls",
+      "variant_index": 1,
+      "variant_flags": [
+        2057,
+        2689,
+        0
+      ],
+      "role": "lit rigid doodad, no bone palette"
+    }
+  }
+}

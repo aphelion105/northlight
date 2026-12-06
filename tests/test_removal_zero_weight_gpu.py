@@ -11,6 +11,6 @@ out = fp.output_dir() / 'removal-zero-weight'
 out.mkdir(parents=True, exist_ok=True)
 reference = out / 'before.bin'
 reference.write_bytes(subprocess.check_output([
-    'git', 'show', 'b725ae54de12db3254ea1cf0a6f72b17e6de98c6:shaders/compiled/TemporalLightMerged.bin'], cwd=fp.REPO))
+    'git', 'show', 'f7458a536148ad7e86207796b2c14a680affe0d4:shaders/compiled/TemporalLightMerged.bin'], cwd=fp.REPO))
 subprocess.run([sys.executable, str(fp.TESTS / 'test_removal_temporal_merge_gpu.py'),
                 '--reference-fused', str(reference), '--candidate', str(fp.COMPILED / 'TemporalLightMergedZeroWeight.bin'), '--output', str(out / 'gpu')], check=True)
