@@ -227,7 +227,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1
 
-- [ ] **2.1 Extract the directional refresh decision into a shared header** — step 3
+- [x] **2.1 Extract the directional refresh decision into a shared header** — step 3
   - *Done when* `test_directional_refresh` passes in the architecture suite, `src/generated/compiled_shaders.h` is byte-identical, the gpu suite has no failure beyond the baseline, and `python scripts/build_renderer.py --native-static` builds
   - *Satisfies* AC-12, AC-17
   - *Commit* `Extract the directional shadow refresh decision into a shared header`

@@ -67,9 +67,10 @@ checks['near skip: cascade 0 only, never the far map, by the inset test on valid
     and h.count('std::isfinite(m[i])')==1 and h.index('std::isfinite(m[i])')<h.index('inline bool insideInset(')) # the matrix once per frame (finiteMatrix), not per replay
 # A near map drawn with the skip lacks those casters: reusable only while its actor map is valid (the source went inactive, the detail went off).
 checks['near map with skipped casters is redrawn, not reused, once its actor map is gone']=(
-    'const bool actorLost=cascade==0&&!splitNear&&nearActorSkip[source]&&!actorValid[source];' in loop
-    and 'NorthlightQuality::cascadeAction(reuse,interval,shadowPasses,!reason&&key.valid&&!pull&&!actorLost&&!transition.state.fading(),' in loop
-    and loop.index('const bool actorLost=')<reuse
+    'refresh.actorSkipLost=nearActorSkip[source]&&!actorValid[source];' in loop
+    and 'NorthlightDirectionalRefresh::decide(refresh,reuse,' in loop
+    and 'const bool actorLost=!in.farCascade&&!d.splitNear&&in.actorSkipLost;' in fp.src('directional_refresh.h').read_text()
+    and 'NorthlightQuality::cascadeAction(reuse,d.interval,in.shadowPasses,!in.reasonPending&&in.keyValid&&!d.pull&&!actorLost&&!in.fading,' in fp.src('directional_refresh.h').read_text()
     and 'if(cascade==0)actorValid[source]=nearActorSkip[source]=false;' in loop and 'if(cascade==0)nearActorSkip[source]=nearSkip;' in loop
     and 'nearShadow[s].invalidate();actorValid[s]=false;nearActorSkip[s]=false;' in w)
 checks['profile marks: the near replays before the actor map have their own name (SunNear/MoonNear stay unique)']=(

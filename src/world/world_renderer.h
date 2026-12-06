@@ -128,6 +128,7 @@
 #include "directional_shadow_batches.h"
 #include "directional_cache_mesh.h"
 #include "static_cache_slices.h"
+#include "directional_refresh.h"
 #include "terrain_shadow_candidates.h"
 #include "legacy_fog.h"
 #include "spell_fog.h"

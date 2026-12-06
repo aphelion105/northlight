@@ -179,7 +179,7 @@
             }else if(staticChanged){reason="static-models";
                 partialStatic=StaticCacheDirtyRects&&key.valid&&staticDirtyRects(key,cachedMatrix);
                 if(partialStatic)reason="static-models-partial";else ++shadowCacheStaticFullRenders;
-                if(NorthlightStaticSlices::sliceable(quality.staticCacheSlices,partialStatic,shadowDiagnosticCapture!=0,StaticCacheDirtyRectVerify)){
+                if(NorthlightDirectionalRefresh::sliceBanded(quality.staticCacheSlices,partialStatic,shadowDiagnosticCapture!=0,StaticCacheDirtyRectVerify)){
                     staticSliceRestarts+=slices.active;
                     slices.start(staticDirty,quality.staticCacheSlices,reason,staticNow,long(ShadowCacheSize),StaticCacheDirtyTile,StaticCacheDirtyMaxRects);
                     staticDirty=slices.band();if(!slices.last()){reason=nullptr;sliceBand=true;}
@@ -218,22 +218,23 @@
             // Retain far cascades or the near environment together with their projection.
             // Near replays and the fine actor map still draw from this frame's poses.
             auto& reuse=cascade?farShadow[source]:nearShadow[source];
-            const bool splitNear=cascade==0&&actorShadows&&quality.nearShadowInterval>1&&nearEnvironmentResources(source);
-            const unsigned interval=cascade?quality.farShadowInterval:(actorShadows&&!splitNear?1:quality.nearShadowInterval);
+            // 0.3.209 (task 29): a near map drawn with the actor-map skip has no shadow of those casters of its own; once its actor map is gone (the source went
+            // inactive, ActorShadowDetail off, a non-finite frame) it is redrawn instead of reused.
             // An absolute Present boundary brings independent diagnostic runs
             // back onto the same cadence after a late cache publication.
             // Cache invalidation, age and missing poses retain their own guards.
-            const bool alignedRefresh=cascade==1&&alignFarShadows&&NorthlightFrameParityClock::farShadowBoundary(rendererFrame,interval);
-            const bool pull=cascade==1&&(alignedRefresh||NorthlightQuality::pullFar(quality.nearShadowInterval,interval,shadowPasses,reuse,nearRendered));
-            // 0.3.209 (task 29): a near map drawn with the actor-map skip has no shadow of those casters of its own; once its actor map is gone (the source went
-            // inactive, ActorShadowDetail off, a non-finite frame) it is redrawn instead of reused.
-            const bool actorLost=cascade==0&&!splitNear&&nearActorSkip[source]&&!actorValid[source];
-            const auto action=NorthlightQuality::cascadeAction(reuse,interval,shadowPasses,!reason&&key.valid&&!pull&&!actorLost&&!transition.state.fading(),shadowDiagnosticCapture!=0,replaysComplete);
+            NorthlightDirectionalRefresh::Input refresh;
+            refresh.farCascade=cascade==1;refresh.actorShadows=actorShadows;refresh.nearInterval=quality.nearShadowInterval;refresh.farInterval=quality.farShadowInterval;
+            refresh.alignFarShadows=alignFarShadows;refresh.presentFrame=rendererFrame;refresh.shadowPasses=shadowPasses;refresh.nearRenderedFresh=nearRendered;
+            refresh.reasonPending=reason!=nullptr;refresh.keyValid=key.valid;refresh.actorSkipLost=nearActorSkip[source]&&!actorValid[source];
+            refresh.fading=transition.state.fading();refresh.diagnostic=shadowDiagnosticCapture!=0;refresh.replaysComplete=replaysComplete;
+            const auto decision=NorthlightDirectionalRefresh::decide(refresh,reuse,[&]{return nearEnvironmentResources(source);});
+            const bool splitNear=decision.splitNear;const unsigned interval=decision.interval;const auto action=decision.action;
             // The optional below-roof path cannot consume an old union during
             // a content refresh/defer or an unfinished static slice cycle.
             moonFloorReuseProof(slot,action,reason,staticChanged,sliceBand);
             cascadeActions[slot]=action==NorthlightQuality::CascadeAction::Render?'R':action==NorthlightQuality::CascadeAction::Defer?'D':'U';
-            const bool environmentReuse=splitNear&&action!=NorthlightQuality::CascadeAction::Render;
+            const bool environmentReuse=decision.environmentReuse;
             if(action!=NorthlightQuality::CascadeAction::Render){
                 if(action==NorthlightQuality::CascadeAction::Defer){captureDemand=true;++captureDeferrals;}else ++(cascade?farReuses:nearReuses);
                 memcpy(matrices[cascade],reuse.matrix,64);
