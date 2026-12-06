@@ -13,6 +13,10 @@ struct StaticSunFrame {
     float nearOffset[3]{},farOffset[3]{};
     float fade[4]{};
     float strength=0;
+    // Set by drawStaticSun (render maps) for drawStaticSunApply, which runs after the pre-AO copy.
+    const HostTarget *normals=nullptr,*actorMap=nullptr;
+    float sunFade=0;
+    bool mapsReady=false;
 };
 
 void staticSunRasterRows(const NorthlightGI::Vec3& eye,const NorthlightGI::Vec3& sun,float radius,float depthSpan,
@@ -48,7 +52,7 @@ bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Devic
 }
 
 bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
-                   const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect,StaticSunFrame& output){
+                   const nlvk::AoSettings& settings,StaticSunFrame& output){
     auto nearCasters=staticMirrorScene(dev,state);
     auto farCasters=settings.staticShadowFar?staticSunFarCasters(dev,state):nullptr;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -103,10 +107,24 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     // At low sun angles distant off-cache geometry can cast into this crop.
     const float sunFade=std::clamp((sun.z-.15f)*10.f,0.f,1.f);
     output.strength=settings.staticShadows*.01f*sunFade;
+    output.sunFade=sunFade;
+    output.normals=normals;
+    output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearRows):nullptr;
+    output.mapsReady=true;
+    return true;
+}
 
+// Apply half of the static sun: D3D9 shades shadows after its pre-AO copy, so the caller runs this after that copy.
+bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+                        const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect,
+                        const StaticSunFrame& output){
+    if(!output.mapsReady)return false;
+    const uint32_t width=frame.world.key.w,height=frame.world.key.h;
+    const HostTarget *nearMap=output.nearMap,*farMap=output.farMap,*normals=output.normals;
+    const HostTarget* actorMap=output.actorMap;
+    const float sunFade=output.sunFade;
     const auto* scene=hostSceneCopy(dev,cb,frame);
     if(!scene)return false;
-    const auto* actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearRows):nullptr;
     const auto& projection=state.projection;
     float rows[110][4]{};
     NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,

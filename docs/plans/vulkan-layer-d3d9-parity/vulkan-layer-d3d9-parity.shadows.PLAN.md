@@ -180,7 +180,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) di
 - [ ] AC-4: Changing an in-scope shadow key in `northlight-quality.ini` / `shadow-range-profiles.ini` or the panel changes the layer's output the way it changes D3D9's, with the same range, default and presets (GPU cases per key group). → steps 2, 5, 7-13
 - [ ] AC-5: Until the family is accepted, no shadow feature runs for players whatever the files say; `NORTHLIGHT_VKLAYER_EVIDENCE=Shadows` (or `1`) turns them on; after acceptance the keys follow D3D9 defaults and presets. → steps 1, 2, 15
 - [x] AC-6: `GrassShadows` changes nothing on the layer, as on D3D9. → steps 1, 2
-- [ ] AC-7: The shadow apply runs after the pre-AO copy (pass-order GPU assertion). → step 4
+- [x] AC-7: The shadow apply runs after the pre-AO copy (pass-order GPU assertion). → step 4
 - [ ] AC-8: The AO and bloom family is re-reviewed on `ratchet` and `crowd8` after the draw-order change and its receipts updated. (manual — leave unticked, report as pending) → step 15
 - [ ] AC-9: `ShadowProvider=0` leaves the client's own shadows and runs no Northlight cascade, actor map, terrain-shadow rewrite or blob fading; `BlobShadows=0` still hides the decal, as on D3D9 (`shadow_blob_filter.h:4-5`). → steps 2, 12, 13
 - [ ] AC-10: With an unrecognised terrain shader shape, an unrecognised blob upload, a missing world cache or a missing `shadow-range-profiles.ini`, the client renders and the affected part is skipped and logged. → steps 11, 12, 13
@@ -214,7 +214,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* the new `tests/vklayer_logic.cpp` cases (family off, Quality preset, `ShadowProvider=0`, `GrassShadows`) pass in the vklayer suite
   - *Satisfies* AC-1, AC-4, AC-5, AC-6, AC-9, AC-17
   - *Commit* `Carry the directional shadow settings into the Vulkan layer behind the Shadows gate`
-- [ ] **1.3 Apply the static sun after the pre-AO copy** — step 4
+- [x] **1.3 Apply the static sun after the pre-AO copy** — step 4
   - *Done when* the GPU pass-order case shows `pre-ao scene` before the static sun apply and the pre-AO copy no longer contains the shadow
   - *Satisfies* AC-7, AC-17
   - *Commit* `Apply Vulkan layer sun shadows after the pre-AO copy as D3D9 does`
