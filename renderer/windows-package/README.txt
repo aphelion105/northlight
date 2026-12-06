@@ -53,7 +53,7 @@ INSTALLATION
      see "Dungeon and raid world cache" below),
    - builds the lighting layer (Data\patch-z.mpq and Data\<locale>\patch-<locale>-z.mpq)
      from the game's own light tables in a few seconds,
-   - installs the renderer (d3d9.dll), DXVK and the settings files as one
+   - installs the renderer (d3d9.dll), the detected backend and settings as one
      transaction that can be undone.
 6. Start wow.exe yourself.
 
@@ -121,12 +121,12 @@ with Install.cmd --backend dxvk2 or Backend=dxvk2 in northlight-renderer.ini.
 If DXVK 2.7.1 fails too (the driver has no Vulkan 1.3), use --backend native.
 A northlight-dxvk3-init.pending left by 0.3.189-0.3.194 has no effect and the
 installer removes it.
-A reinstall without --backend keeps an installed dxvk2 or native choice;
---backend dxvk switches back to DXVK 3.
+A reinstall without --backend keeps the existing Northlight backend setting.
+Use --backend dxvk to select the bundled DXVK 3.
 Some antivirus products flag 32-bit DXVK builds as a false positive. If one
 removes a DXVK file of the package, the installer still installs the backend you
 use and says which one is not available; an older copy of that file in the game
-folder is removed, so nothing unverified is loaded. A DXVK file that is present
+folder is removed during a bundled DXVK install. A DXVK file that is present
 but damaged or modified is always refused: download and unzip the package again.
 If the file of the backend you install is missing, the installer stops and
 names the options: allow the file in the antivirus product and unzip again, or
@@ -392,3 +392,22 @@ DXVK 3.2: https://github.com/doitsujin/dxvk/releases/tag/v3.2
 DXVK 2.7.1: https://github.com/doitsujin/dxvk/releases/tag/v2.7.1
 St0ny More Lights native thunks: MIT, LICENSES/St0ny-More-Lights.txt.
 BUILD-INFO.json lists the versions and checksums of every part of the package.
+
+
+WINDOWS BACKEND DETECTION
+
+Install.cmd reports its choice before applying it. An explicit --backend value
+takes precedence. An existing Northlight setting is otherwise kept. Without
+a setting, the installer recognises a matching DXVK d3d9.dll beside the game,
+backs it up and keeps using it as legacy. If the matching bundled DXVK 2 slot
+is the only installed DXVK slot, the installer selects DXVK 2.7.1. On a
+clean D3D9 folder it selects the packaged DXVK 3.2.
+
+Native and legacy installations need no new bundled DXVK files. An existing
+third-party proxy is backed up so uninstall can restore it. Use --backend
+legacy to select it explicitly after checking that it supports chaining.
+
+If WTF/Config.wtf selects D3D11 or Vulkan, use the separate x64 add-on or
+layer advertised in the release. To explicitly prepare the D3D9 path in
+that folder, pass --backend native, dxvk, dxvk2 or legacy and start the game
+in D3D9 mode. Keep x86 and x64 D3D9 proxies in separate game folders.

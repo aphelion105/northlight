@@ -12,6 +12,23 @@ to omit the water core. It leaves the game executable unchanged.
 Run WowClient64.exe -d3d after installation. The Windows x86 client needs a
 separate game folder if you want to keep both architectures installed.
 
-The installer uses the packaged AMD64 DXVK by default. Install.cmd --backend
-dxvk2 selects the other bundled DXVK version. Use Uninstall.cmd to restore
-the original files. For options, run Install.cmd --help.
+Use Uninstall.cmd to restore the original files. For options, run Install.cmd --help.
+
+
+WINDOWS BACKEND DETECTION
+
+Install.cmd reports its choice before applying it. An explicit --backend value
+takes precedence. An existing Northlight setting is otherwise kept. Without
+a setting, the installer recognises a matching DXVK d3d9.dll beside the game,
+backs it up and keeps using it as legacy. If the matching bundled DXVK 2 slot
+is the only installed DXVK slot, the installer selects DXVK 2.7.1. On a
+clean D3D9 folder it selects the packaged DXVK 3.2.
+
+Native and legacy installations need no new bundled DXVK files. An existing
+third-party proxy is backed up so uninstall can restore it. Use --backend
+legacy to select it explicitly after checking that it supports chaining.
+
+If WTF/Config.wtf selects D3D11 or Vulkan, use the separate x64 add-on or
+layer advertised in the release. To explicitly prepare the D3D9 path in
+that folder, pass --backend native, dxvk, dxvk2 or legacy and start the game
+in D3D9 mode. Keep x86 and x64 D3D9 proxies in separate game folders.

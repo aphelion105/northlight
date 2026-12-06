@@ -34,6 +34,7 @@ MARKER = b'Northlight renderer '
 PROXY_SIGNATURE = b'PROXY module=%ls root=%ls'   # the proxy's start-up log line; carries no product name
 PACKAGE = Path(__file__).resolve().parent
 RESOURCES = 'northlight-assets.bin'
+I386 = 0x14c
 AMD64 = 0x8664
 
 
@@ -89,7 +90,7 @@ def pe_machine(path):
             pe = stream.read(26)
         if len(pe) == 26 and pe[:4] == b'PE\0\0':
             machine = int.from_bytes(pe[4:6], 'little')
-            if pe[24:26] == {0x14c: b'\x0b\x01', AMD64: b'\x0b\x02'}.get(machine):
+            if pe[24:26] == {I386: b'\x0b\x01', AMD64: b'\x0b\x02'}.get(machine):
                 return machine
     except OSError:
         pass
@@ -215,10 +216,19 @@ def renderer_ini(path):
 
 def config_backend(path):
     if not path.is_file(): return None
+    renderer = False
     for line in renderer_ini(path)[0].splitlines():
-        key, _, value = line.partition('=')
-        if key.strip().lower() == 'backend': return value.strip().lower()
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']'):
+            if renderer:
+                break
+            renderer = stripped.lower() == '[renderer]'
+        key, sep, value = line.partition('=')
+        if renderer and sep and key.strip().lower() == 'backend':
+            return value.strip().strip('"').lower()
     return None
+
+
 
 def chain_problems(client, chain):
     """Why restoring chain [(backup, record)], newest first, would refuse, checked without writing
@@ -376,7 +386,7 @@ def legacy_cache_transactions(client):
     """Unrestored transactions of the old full packages (0.3.98-0.3.144), which recorded every world-cache file."""
     return [(b, r) for b, r in transactions(client) if any(e['path'].startswith('world-cache/') for e in r['files'])]
 
-def switch_plan(client, use_existing=False):
+def switch_plan(client, use_existing=False, keep_legacy=True):
     """Entries that make the game-folder d3d9.dll this renderer (wow.exe is not
     involved). Returns (first, staged, config, foreign)."""
     first, staged = [], {}
@@ -387,7 +397,7 @@ def switch_plan(client, use_existing=False):
         moved = sha(proxy)
         if not legacy.exists() or sha(legacy) != moved:
             first.append({'path':LEGACY, 'before':sha(legacy) if legacy.exists() else None, 'after':moved, 'source':'backup:'+PROXY})
-    select_legacy = (foreign or legacy.is_file()) and (use_existing or config_backend(safe_path(client, CONFIG)) == 'legacy')
+    select_legacy = (foreign or legacy.is_file()) and (use_existing or (keep_legacy and config_backend(safe_path(client, CONFIG)) == 'legacy'))
     config = b'[Renderer]\r\nBackend=legacy\r\n' if select_legacy else None
     return first, staged, config, foreign
 
@@ -516,13 +526,44 @@ def merge_quality_ini(user, template):
     bom = user.startswith(b'\xef\xbb\xbf')
     return (b'\xef\xbb\xbf' if bom else b'')+out.encode('utf-8')
 
-def resolve_backend(client, backend=None):
-    """The one place that picks the backend. An explicit backend wins; else an installed Backend=dxvk2 or
-    native is kept; else dxvk. An installed Backend=legacy resolves to dxvk here: switch_plan keeps the legacy
-    selection by itself while the foreign d3d9.dll is still there (and writes dxvk when it is gone)."""
-    if backend is not None: return backend
+def game_graphics_api(client):
+    path = safe_path(client, 'WTF/Config.wtf')
+    if not path.is_file():
+        return None
+    options = re.findall(r'^\s*SET[ \t]+gxApi[ \t]+"([^"\r\n]+)"', renderer_ini(path)[0], re.I | re.M)
+    return options[-1].strip().lower() if options else None
+
+
+def resolve_backend(client, backend=None, windows=False, x64=False):
+    """Select the D3D9 backend before checking or staging the package."""
+    if backend is not None:
+        return backend
     installed = config_backend(safe_path(client, CONFIG))
-    return installed if installed in ('dxvk2', 'native') else 'dxvk'
+    if not windows:
+        return installed if installed in ('dxvk2', 'native') else 'dxvk'
+
+    api = game_graphics_api(client)
+    if api not in (None, '', 'd3d', 'd3d9'):
+        guide = {'d3d11': 'the separate x64 Northlight D3D11 add-on', 'vulkan': 'the separate x64 Northlight Vulkan layer'}
+        option = guide.get(api, 'a game profile configured for Direct3D 9')
+        raise ValueError(f'The game folder is configured for {api}. Use {option}, '
+                         'or select a D3D9 backend explicitly with --backend.')
+
+    if installed in ('dxvk', 'dxvk2', 'native', 'legacy'):
+        return installed
+
+    machine = AMD64 if x64 else I386
+
+    def compatible_dxvk(name):
+        dll = safe_path(client, name)
+        return pe_machine(dll) == machine and is_dxvk(dll.read_bytes())
+
+    if not is_ours(client) and compatible_dxvk(PROXY):
+        return 'legacy'
+    if compatible_dxvk(DXVK2) and not compatible_dxvk(DXVK):
+        return 'dxvk2'
+    return 'dxvk'
+
 
 def config_bytes(backend):
     config = f'[Renderer]\r\nBackend={backend}\r\n'
@@ -537,6 +578,7 @@ def x64_config(path, backend):
         return config_bytes(backend)
     old, bom, encoding = renderer_ini(path)
     result, renderer, found = [], False, False
+    workaround = False
     for line in old.splitlines(keepends=True):
         stripped = line.strip()
         if stripped.startswith('[') and stripped.endswith(']'):
@@ -545,33 +587,42 @@ def x64_config(path, backend):
                 result.extend((line if line.endswith(('\r', '\n')) else line + '\r\n', f'Backend={backend}\r\n'))
                 found = True
                 continue
-        if renderer and line.partition('=')[0].strip().lower() in ('backend', 'backendpath'):
+        key = line.partition('=')[0].strip().lower()
+        if renderer and key in ('backend', 'backendpath'):
             continue
+        if renderer and key == 'dxvkenginenameworkaround':
+            workaround = True
         result.append(line)
     if not found:
         if result and not result[-1].endswith(('\r', '\n')):
             result.append('\r\n')
-        result.append(f'[Renderer]\r\nBackend={backend}\r\n')
+        result.extend(('[Renderer]\r\n', f'Backend={backend}\r\n'))
+    if backend == 'dxvk' and not workaround:
+        index = result.index('Backend=dxvk\r\n')
+        result.insert(index+1, 'DxvkEngineNameWorkaround=1\r\n')
     return bom + ''.join(result).encode(encoding, errors='surrogateescape')
 
 
-def payload_plan(client, package, use_existing=False, backend=None, extra=None, proxy=True, x64=False, leave_out=()):
+def payload_plan(client, package, use_existing=False, backend=None, extra=None, proxy=True, x64=False, leave_out=(), keep_unused_backends=False):
     """(plan, staged, foreign): the entries that bring client to the package payload.
     backend is already resolved (resolve_backend; None only with proxy=False, which writes no ini): 'dxvk'/'dxvk2'/'native'
     writes Backend=<backend>; 'legacy' (like use_existing) selects a foreign d3d9.dll kept as the legacy backend.
     A DXVK file of an unselected DXVK backend that is MISSING from the package is skipped with a notice, and an older
     client copy of it is removed through the transaction (so the renderer never loads a copy this install did not
     put there); an installed ini whose Backend already is the resolved one is left untouched; a present file that does not match the manifest is always refused.
+    keep_unused_backends leaves existing DXVK copies alone for native and legacy Windows installations.
     extra {client path: bytes} adds staged files (the art layer). proxy=False (macOS, where
     migrate_mac_proxy owns d3d9.dll and northlight-renderer.ini) leaves the game-folder d3d9.dll alone."""
     if backend is None and proxy: raise ValueError('payload_plan needs a resolved backend (resolve_backend)')
     if backend == 'legacy': use_existing = True
-    first, staged, config, foreign = switch_plan(client, use_existing) if proxy else ([], {}, None, False)
+    first, staged, config, foreign = switch_plan(client, use_existing, keep_legacy=not keep_unused_backends) if proxy else ([], {}, None, False)
     effective = 'legacy' if config else backend if backend in ('dxvk', 'dxvk2', 'native') else None
     if config is None and backend in ('dxvk', 'dxvk2', 'native'): config = config_bytes(backend)
-    if x64:
+    if x64 or keep_unused_backends:
         effective = 'legacy' if use_existing else backend
-        config = x64_config(safe_path(client, CONFIG), effective)
+        current_config = safe_path(client, CONFIG)
+        if x64 or config_backend(current_config) != effective:
+            config = x64_config(current_config, effective)
     manifest = json.loads((package/'payload-manifest.json').read_text(encoding='utf-8'))
     resource_dll = package/'payload'/PROXY
     resource_data = renderer_resources(resource_dll) if resource_dll.is_file() else None
@@ -600,6 +651,8 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
                 recorded.setdefault(entry['path'], set()).update(afters(entry))
     for e in manifest:
         if e['path'] == CONFIG and keep_ini: continue
+        if keep_unused_backends and effective in ('native', 'legacy') and other_dxvk(e['path'], effective):
+            continue
         dst = safe_path(client, e['path'])
         if e['path'] in leave_out:
             if not e.get('preserve') and dst.is_file():

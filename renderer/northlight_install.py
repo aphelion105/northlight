@@ -630,8 +630,20 @@ class Installer:
         game = entries.get(self.pkg.game_exe.lower())
         if game is None or not game.is_file():
             raise Refusal(f'{self.pkg.game_exe} is not in {client}. Choose the folder that holds it.')
-        if self.pkg.x64 and INSTALL.pe_machine(game) != INSTALL.AMD64:
-            raise Refusal(f'{game.name} is not a valid AMD64 executable. Choose the x64 game folder.')
+        if self.platform == 'windows':
+            machine = INSTALL.pe_machine(game)
+            if self.pkg.x64 and machine != INSTALL.AMD64:
+                raise Refusal(f'{game.name} is not a valid AMD64 executable. Choose the x64 game folder.')
+            if not self.pkg.x64 and machine == INSTALL.AMD64:
+                raise Refusal(f'{game.name} is an AMD64 executable. Use the x64 package with WowClient64.exe.')
+            current = INSTALL.safe_path(client, INSTALL.PROXY)
+            current_machine = INSTALL.pe_machine(current)
+            other_name = 'wow.exe' if self.pkg.x64 else 'wowclient64.exe'
+            other_machine = INSTALL.I386 if self.pkg.x64 else INSTALL.AMD64
+            other = entries.get(other_name)
+            if (current_machine == other_machine and other and INSTALL.pe_machine(other) == other_machine):
+                raise Refusal('The installed d3d9.dll matches the other game executable in this folder. '
+                              'Use a separate game folder for each architecture.')
         try:
             data = client_archives.data_dir(client)
         except FileNotFoundError:
@@ -1266,8 +1278,11 @@ class Installer:
     def plan_install(self, client, locale, cache, backend, art, world_cache, instances=None):
         """Every check, read-only: returns what apply_install does. Raises Refusal."""
         self.say(f'Northlight renderer {self.pkg.version} installer; game folder: {client}')
-        backend = INSTALL.resolve_backend(client, backend)   # called once; payload_plan takes the result
         locale = self.preflight(client, locale)
+        try:
+            backend = INSTALL.resolve_backend(client, backend, self.platform == 'windows', self.pkg.x64)
+        except ValueError as error:
+            raise Refusal(str(error)) from error
         self.check_payload(backend)
         marker = INSTALL.safe_path(client, INSTALL.LEGACY_DXVK3_MARKER)   # a linked renderer-backends folder is refused here
         if self.proxy and marker.is_file():
@@ -1287,8 +1302,11 @@ class Installer:
                 raise Refusal('--backend legacy keeps the d3d9.dll found in the game folder as the backend, '
                               'but there is none. Use --backend dxvk, dxvk2 or native.')
             legacy = proxy if proxy.is_file() and not INSTALL.is_ours(client) else client / INSTALL.LEGACY
-            if self.pkg.x64 and INSTALL.pe_machine(legacy) != INSTALL.AMD64:
-                raise Refusal('The legacy D3D9 backend is not AMD64. Use --backend dxvk, dxvk2 or native.')
+            if self.platform == 'windows':
+                machine = INSTALL.AMD64 if self.pkg.x64 else INSTALL.I386
+                if INSTALL.pe_machine(legacy) != machine:
+                    raise Refusal('The legacy D3D9 DLL does not match the game architecture. '
+                                  'Use --backend dxvk, dxvk2 or native.')
         if self.platform == 'mac':
             try:
                 migrate().plan(client, self.pkg.dll, roots=[self.mac_backups(client)])
@@ -1444,7 +1462,9 @@ class Installer:
                     payload = 'installed (mods/d3d9.dll preloaded from dlls.txt)'
                 plan, staged, _ = INSTALL.payload_plan(client, self.pkg.root, extra=layer, proxy=False, leave_out=leave_out)
             else:
-                plan, staged, _ = INSTALL.payload_plan(client, self.pkg.root, backend=p['backend'], extra=layer, x64=self.pkg.x64, leave_out=leave_out)
+                plan, staged, _ = INSTALL.payload_plan(client, self.pkg.root, backend=p['backend'], extra=layer,
+                                                       x64=self.pkg.x64, leave_out=leave_out,
+                                                       keep_unused_backends=self.platform == 'windows')
             files = [e['path'] for e in plan if e['path'] not in layer]
             if plan:
                 self.still_closed(client, 'installing the renderer files')

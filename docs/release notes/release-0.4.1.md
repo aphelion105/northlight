@@ -4,13 +4,12 @@ The published x86 and x64 packages passed all 18 startup checks across native D3
 
 The 128-NPC Ratchet rerun on native D3D9 and DXVK 3.2 reached backend and resource loading on x86 and x64. Windows had no active display path. None of the four clients reached the camera sequence, so full effect and FPS parity remain unverified. [Test matrix and earlier camera measurements](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/investigations/ratchet-crowd-native-d3d9.md#windows-release-verification)
 
-## Photo Mode on native D3D9 and DXVK, x86 and x64
+## Internal Ratchet camera benchmark
 
-The [Windows Photo Mode download](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-Photo-Mode.zip) includes the full Quality profile for native D3D9 and DXVK and both Windows launchers. It keeps Northlight directional, moving-caster and grass shadows and enhanced character materials, and renders every frame. The launcher can also be used with an existing custom setup.
 
 If you used the earlier crowd profile, set `Preset=Quality` and `StreamFrameSkip=0` in `[Quality]`. Remove the old `ShadowProvider=0`, `ActorShadows=0` and `AutoBumpModels=0` overrides, then restart the client.
 
-Previous Ratchet runs with 128 NPCs at 2560 × 1440 in HDR10 on a Ryzen 9 9950X3D and RTX 4090 measured the following left / right pan rates at full Quality. The larger-L3 run used the optional CPU placement. All of these measurements used the Quality default `StreamFrameSkip=1`. The updated Photo Mode profile uses `StreamFrameSkip=0`. The earlier 85–90 FPS native x64 figures used reduced shadows and materials.
+Previous Ratchet runs with 128 NPCs at 2560 × 1440 in HDR10 on a Ryzen 9 9950X3D and RTX 4090 measured the following left / right pan rates at full Quality. The larger-L3 run used the optional CPU placement. All of these measurements used the Quality default `StreamFrameSkip=1`. The internal benchmark profile uses `StreamFrameSkip=0`. The earlier 85–90 FPS native x64 figures used reduced shadows and materials.
 
 | Client | Native D3D9, default placement | Native D3D9, larger L3 | DXVK, default placement | DXVK, larger L3 |
 | --- | ---: | ---: | ---: | ---: |

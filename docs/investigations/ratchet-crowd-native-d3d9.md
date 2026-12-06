@@ -39,7 +39,7 @@ Earlier 128-NPC runs recorded GI, shadows and fog enabled, fused model-material 
 
 ## Camera results
 
-Values are left / right. FPS uses the reciprocal of the mean interval. The 95th percentile uses the raw intervals. Northlight collects intervals at Present on the renderer thread. The stock reference uses PresentMon, checked against independently collected successful Windows D3D9 Present calls on the same swap chain. The game can update its UI less often than it presents frames. These are application submission rates. The full Quality CPU-placement rows used `StreamFrameSkip=1` on both backends and architectures. The shipped Photo Mode profile uses `StreamFrameSkip=0`.
+Values are left / right. FPS uses the reciprocal of the mean interval. The 95th percentile uses the raw intervals. Northlight collects intervals at Present on the renderer thread. The stock reference uses PresentMon, checked against independently collected successful Windows D3D9 Present calls on the same swap chain. The game can update its UI less often than it presents frames. These are application submission rates. The full Quality CPU-placement rows used `StreamFrameSkip=1` on both backends and architectures. The internal Photo Mode profile uses `StreamFrameSkip=0`.
 
 | Setting | x64 FPS | x64 p95, ms | x86 FPS | x86 p95, ms |
 |---|---:|---:|---:|---:|
@@ -58,7 +58,7 @@ Values are left / right. FPS uses the reciprocal of the mean interval. The 95th 
 
 ## Photo Mode configuration
 
-The [shipped profile](../../renderer/windows-package/profiles/ratchet-quality-environment/northlight-quality.ini) uses the full Quality preset and renders every frame on x86 and x64. To keep custom graphics settings, the optional CPU launcher can also run the existing profile unchanged.
+The [internal profile](../../renderer/windows-package/profiles/ratchet-quality-environment/northlight-quality.ini) uses the full Quality preset and renders every frame on x86 and x64. To keep custom graphics settings, the optional CPU launcher can also run the existing profile unchanged.
 
 ### Reduced-quality benchmark controls
 

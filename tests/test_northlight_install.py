@@ -1349,13 +1349,55 @@ class WindowsInstall(Install):
         self.installer().install(self.client)
         self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
         self.installer().install(self.client, backend='dxvk2')
-        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\n')
+        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\nDxvkEngineNameWorkaround=1\r\n')
         self.installer().install(self.client)   # no --backend: the installed choice stays
-        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\n')
+        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\nDxvkEngineNameWorkaround=1\r\n')
         self.installer().install(self.client, backend='dxvk')
         self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
         self.installer().install(self.client)
         self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
+
+    @staticmethod
+    def dxvk_fixture(machine):
+        magic = b'\x0b\x01' if machine == INSTALL.I386 else b'\x0b\x02'
+        return (b'MZ' + bytes(58) + b'\x40\0\0\0' + b'PE\0\0' +
+                machine.to_bytes(2, 'little') + bytes(18) + magic + b'DXVK: \0v2.7.1\0')
+
+    def test_auto_adopts_same_arch_dxvk_and_restore_preserves_original(self):
+        original = self.dxvk_fixture(INSTALL.I386)
+        (self.client/'d3d9.dll').write_bytes(original)
+        self.installer().install(self.client, art=False, world_cache=False)
+        self.assertIn(b'Backend=legacy', self.ini())
+        self.assertEqual((self.client/INSTALL.LEGACY).read_bytes(), original)
+        self.assertFalse((self.client/INSTALL.DXVK).exists())
+        self.assertFalse((self.client/INSTALL.DXVK2).exists())
+        self.installer().install(self.client, backend='native', art=False, world_cache=False)
+        self.assertIn(b'Backend=native', self.ini())
+        self.installer().uninstall(self.client)
+        self.assertEqual((self.client/'d3d9.dll').read_bytes(), original)
+        self.assertFalse((self.client/INSTALL.LEGACY).exists())
+
+    def test_auto_recognizes_staged_dxvk2_without_using_wrong_arch_dll(self):
+        for x64, correct, wrong in ((False, INSTALL.I386, INSTALL.AMD64), (True, INSTALL.AMD64, INSTALL.I386)):
+            with self.subTest(x64=x64):
+                for name, machine in ((INSTALL.DXVK, wrong), (INSTALL.DXVK2, correct)):
+                    path = self.client/name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(self.dxvk_fixture(machine))
+                self.assertEqual(INSTALL.resolve_backend(self.client, None, True, x64), 'dxvk2')
+
+    def test_detected_vulkan_or_d3d11_refuses_implicit_d3d9_install(self):
+        config = self.client/'WTF'/'Config.wtf'
+        config.parent.mkdir(exist_ok=True)
+        for api in ('Vulkan', 'D3D11'):
+            with self.subTest(api=api):
+                config.write_text(f'SET gxApi "d3d9"\nSET gxApi "{api}"\n', encoding='utf-8')
+                with self.assertRaisesRegex(fi.Refusal, 'separate x64 Northlight'):
+                    self.installer().install(self.client, art=False, world_cache=False)
+                self.assertFalse((self.client/'d3d9.dll').exists())
+        self.installer().install(self.client, backend='native', art=False, world_cache=False)
+        self.assertIn(b'Backend=native', self.ini())
+        self.assertIn('D3D11', config.read_text(encoding='utf-8'))
 
     def test_main_backend_defaults_to_none(self):
         seen = []
