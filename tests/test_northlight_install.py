@@ -1347,15 +1347,15 @@ class WindowsInstall(Install):
 
     def test_fresh_install_writes_dxvk_and_dxvk2_choice_is_kept(self):
         self.installer().install(self.client)
-        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk\r\n')
+        self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
         self.installer().install(self.client, backend='dxvk2')
         self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\n')
         self.installer().install(self.client)   # no --backend: the installed choice stays
         self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\n')
         self.installer().install(self.client, backend='dxvk')
-        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk\r\n')
+        self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
         self.installer().install(self.client)
-        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk\r\n')
+        self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
 
     def test_main_backend_defaults_to_none(self):
         seen = []
@@ -1523,7 +1523,7 @@ class LinuxInstall(WindowsInstall):
         inst = self.installer()
         inst.install(self.client)
         out = inst.out.getvalue()
-        self.assertEqual((self.client / 'northlight-renderer.ini').read_bytes(), b'[Renderer]\r\nBackend=dxvk\r\n')
+        self.assertEqual((self.client / 'northlight-renderer.ini').read_bytes(), INSTALL.config_bytes('dxvk'))
         self.assertEqual((self.client / 'renderer-backends/dxvk/dxvk_d3d9.dll').read_bytes(), b'MZ DXVK: \0v3.1.1\0')
         self.assertIn('WINEDLLOVERRIDES="d3d9=n,b"', out)
         for launcher in ('Lutris', 'Bottles', 'Proton', 'winecfg'):

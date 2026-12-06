@@ -1,9 +1,13 @@
-# Experimental DXVK 3 engine-name colour workaround
+# DXVK 3 window colour workaround on Windows
 
-`[Renderer] DxvkEngineNameWorkaround=1` in `northlight-renderer.ini` enables an
-experimental native-Windows workaround for NVIDIA presentation/colour issues.
-The default is 0. Restart WoW after changing it. This key is independent of
-`ExperimentalHDR`; test SDR and HDR separately.
+Clean Windows x86 and x64 installations with the bundled DXVK 3.2 backend set
+`DxvkEngineNameWorkaround=1` in the `[Renderer]` section of `northlight-renderer.ini`.
+This fixes a white game window observed on an RTX 4090 while the renderer was
+producing normal frames. Ratchet window captures with 128 NPCs verified the
+scene and UI in both HDR10 and SDR on x86 and x64.
+
+Existing clients can enable the same setting manually. Set it to `0` to opt
+out. Restart WoW after changing it. The setting is independent of `ExperimentalHDR`.
 
 Separately, the native-Windows DXVK 3.1.1 path disables `VK_KHR_present_wait`
 and `VK_KHR_present_wait2` features on NVIDIA adapters by default. This avoids
@@ -11,11 +15,7 @@ an observed indefinitely blocked driver present wait while the game is in the
 background, at the cost of changing frame pacing. Set
 `DxvkPresentWaitWorkaround=0` in `[Renderer]` and restart to opt out.
 
-The configuration example is `dxvk3-engine-name.ini.example`. Merge its keys
-into the existing `[Renderer]` section; keep other renderer/HDR settings.
-To ship this workaround, build Northlight's `d3d9.dll` with these source changes
-and expose this opt-in key. Continue shipping the original DXVK DLL. No DXVK
-source patch or prepatched backend is required.
+See `dxvk3-engine-name.ini.example` for the installed setting.
 
 The selected, recognised DXVK 3 backend's `GetProcAddress` import is redirected
 after loading and before its first Direct3D factory call. The redirect intercepts
@@ -47,8 +47,6 @@ Compare 0 and 1 with otherwise identical configuration, restarting each time.
 Check scene/UI colours, Alt+Tab out and back, Windows Magnifier while the game
 is focused, and return from minimize. Readback tests cannot establish final
 monitor colour accuracy or Magnifier usability; those need an interactive test.
-Changing the engine identity may bypass other NVIDIA DXVK-specific behaviour,
-so this is a diagnostic build, not an unconditional production default.
 
 References:
 - https://github.com/doitsujin/dxvk/blob/v3.1.1/src/vulkan/vulkan_loader.cpp

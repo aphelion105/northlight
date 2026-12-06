@@ -525,7 +525,10 @@ def resolve_backend(client, backend=None):
     return installed if installed in ('dxvk2', 'native') else 'dxvk'
 
 def config_bytes(backend):
-    return ('[Renderer]\r\nBackend='+backend+'\r\n').encode('ascii')
+    config = f'[Renderer]\r\nBackend={backend}\r\n'
+    if backend == 'dxvk':
+        config += 'DxvkEngineNameWorkaround=1\r\n'
+    return config.encode('ascii')
 
 
 def x64_config(path, backend):

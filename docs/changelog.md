@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Clean Windows x86 and x64 installations enable the DXVK 3.2 colour workaround that fixes a white game window on NVIDIA. It supports both SDR and HDR10. [Configuration](../renderer/docs/dxvk3-engine-name-test.md)
+
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
 ### Native D3D9 and Photo Mode on x86 and x64

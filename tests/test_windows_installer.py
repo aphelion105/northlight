@@ -131,8 +131,27 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.read('renderer-backends/dxvk/dxvk_d3d9.dll'),self.files['renderer-backends/dxvk/dxvk_d3d9.dll'])
         self.assertIsNone(m.install(self.client,self.pkg))   # a plain reinstall keeps dxvk2
         second=m.install(self.client,self.pkg,backend='dxvk')
-        self.assertEqual(self.read('northlight-renderer.ini'),b'[Renderer]\r\nBackend=dxvk\r\n')
+        self.assertEqual(self.read('northlight-renderer.ini'),m.config_bytes('dxvk'))
         m.restore(self.client,second);m.restore(self.client,first)
+    def test_clean_dxvk_install_enables_colour_workaround_and_keeps_opt_out(self):
+        # Current packages generate the renderer INI at install time.
+        manifest = self.pkg / 'payload-manifest.json'
+        entries = json.loads(manifest.read_bytes())
+        manifest.write_text(json.dumps([entry for entry in entries if entry['path'] != m.CONFIG]))
+        for arch in ('x86', 'x64'):
+            with self.subTest(arch=arch):
+                client = self.base / arch
+                client.mkdir()
+                backend = m.resolve_backend(client)
+                plan, staged, _ = m.payload_plan(client, self.pkg, backend=backend, x64=arch=='x64')
+                m.commit(client, plan, staged, self.pkg/'payload')
+                ini = client / m.CONFIG
+                expected = b'[Renderer]\r\nBackend=dxvk\r\nDxvkEngineNameWorkaround=1\r\n'
+                self.assertEqual(ini.read_bytes(), expected)
+                opt_out = expected.replace(b'Workaround=1', b'Workaround=0')
+                ini.write_bytes(opt_out)
+                self.assertEqual(m.payload_plan(client, self.pkg, backend=backend, x64=arch=='x64')[0], [])
+                self.assertEqual(ini.read_bytes(), opt_out)
     def test_x64_migrates_portable_backend_path_and_restores_ini(self):
         filename = self.client / m.CONFIG
         installed = '[Renderer]\r\nBackend=dxvk2\r\nBackendPath=old-amd64.dll\r\n; keep this\r\n'
