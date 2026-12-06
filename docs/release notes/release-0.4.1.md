@@ -1,6 +1,15 @@
-Northlight 0.4.1 follows [lepola’s 0.3.218 + Tideglass 0.2.0 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0). The Windows release adds three x64 player routes and a source-linked Vulkan build kit. Tideglass is version 0.2.0 in both releases.
+The Valgarde ferry casts a reflection as it crosses the harbour. Torchlight picks out the stone in a dark hallway. In a storm, rain bends the scene as it runs down the lens. **Northlight 0.4.1 + Tideglass 0.2.0** brings that lighting, weather and water to World of Warcraft 3.3.5a, now with a dedicated Windows x64 edition.
 
-[Full comparison by feature](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+Updating from [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0)? The D3D9 installers keep your existing settings and saved looks. Choose the download that matches the WoW executable you use.
+
+## What's new since 0.3.218
+
+- **Take Tideglass to the 64-bit client.** The new Windows x64 D3D9 package brings Tideglass 0.2.0 to `WowClient64.exe`, including wakes and shore foam. The updated x64 water renderer restores reflections from moving ships. The same 64-bit client also has separate downloads for its Vulkan and D3D11 modes.
+- **See more detail in the world.** Material relief adds depth to stone and models as you move past them. In supported scenes, lamps and spell effects light nearby surfaces, and character shadows keep the shapes of hands and weapons. Cloud cover softens sunlight and moonlight, while fog still shows through gaps in foliage.
+- **Rain, snow, frost and sand on the lens.** On D3D9 and stock Vulkan, raindrops refract the scene and merge into trails. Snow builds up and can melt near a fire on supported Vulkan scenes. Frost and windblown sand leave their own traces on the lens.
+- **Readable action bars in HDR.** On D3D9, give the world and interface separate brightness levels in HDR10 or scRGB. The Windows native HDR renderer also restores the minimap terrain and marker. Open the searchable settings menu with **Ctrl+Shift+F11** to preview a new draw distance or adjust your look.
+
+[See what changed on each backend](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Browse every commit in the comparison](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
 ## Download and install
 
@@ -13,25 +22,14 @@ Northlight 0.4.1 follows [lepola’s 0.3.218 + Tideglass 0.2.0 beta](https://git
 | Wine or Proton | [Linux](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Linux.zip) | WoW under Wine or Proton |
 | WoWSilicon on Apple Silicon | [macOS](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-macOS.zip) | WoWSilicon with its DXVK patch |
 
-1. Close WoW and unpack the ZIP outside the game folder.
-2. On Windows D3D9 or Vulkan, run **Install.cmd** and select the folder containing the game executable.
-3. Start the game as shown above.
+**Windows D3D9 and Vulkan.** Close WoW, extract the ZIP outside the game folder, and run **Install.cmd**. Select the folder containing `Wow.exe` or `WowClient64.exe`, then start the game as shown above.
 
-On Linux, run `bash install.sh`. On macOS, open `Install Northlight.command`.
+**Linux and macOS.** From the extracted folder, run `bash install.sh` on Linux or open **Install Northlight.command** on macOS.
 
 **Vulkan on Windows x64.** The installer sets `gxDxgiPresent` to `0` in `WTF/Config.wtf` so Northlight effects and the overlay are visible on recent clients. The rest of the game settings are preserved. [Vulkan setup](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md#dxgi-presentation-on-the-stock-x64-client)
 
-## Changes since lepola 0.3.218
-
-- **Windows x64.** New D3D9, stock Vulkan and D3D11 downloads for `WowClient64.exe`. The x64 D3D9 package includes Tideglass. The source-linked Vulkan build kit targets a pinned wowdecomp revision.
-- **D3D9 rendering and HDR.** Model bump, parallax and displacement add depth. Detailed character shadows retain hands and weapons. HDR separates scene and interface brightness and offers HDR10 and scRGB. The Windows native HDR path restores the minimap.
-- **Lighting and weather.** Updated interior GI, terrain and grass coverage, lanterns and spell lights. Sun and moon gain independent cloud transmission, regional glow and better fog coverage around foliage. D3D9 and stock Vulkan add weather on the lens.
-- **Tideglass integration.** The x64 D3D9 path recognizes current liquid and ship inputs. Valgarde ferry reflections and distant scenery through cave mouths have dedicated fixes.
-- **Installation and settings.** Windows and Linux bundle DXVK 3.2 alongside 2.7.1. Windows detects a compatible existing D3D9 backend. The Vulkan ZIP configures DXGI presentation automatically. The D3D9 settings panel adds searchable controls and a live draw-distance slider.
-- **Performance and stability.** Compatible draws share model capture, replay state and GPU resources. The Ratchet tests show the remaining native D3D9 frame-time gap to DXVK. [Benchmark details](https://github.com/aphelion105/northlight/blob/main/docs/investigations/ratchet-crowd-native-d3d9.md#full-quality-with-an-active-display-on-6-december-2026)
-
 <details>
-<summary>More changes by subsystem</summary>
+<summary>Renderer and installer details</summary>
 
 - **Camera and client layouts.** The x64 D3D9 and stock Vulkan routes discover the camera, view stack and map at runtime on supported executables.
 - **Model and terrain work.** Compatible DXVK model draws combine material and normal capture. Distant models keep their base draw while material relief takes a shorter path. Grass keeps its own lighting and depth coverage.
@@ -43,7 +41,7 @@ On Linux, run `bash install.sh`. On macOS, open `Install Northlight.command`.
 
 </details>
 
-## Details
+## Changelog, benchmarks and checksums
 
 - [Detailed project changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [Ratchet frame times and image comparison](https://github.com/aphelion105/northlight/blob/main/docs/investigations/ratchet-crowd-native-d3d9.md) · [Package checksums and source revisions](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 - [Source-linked Native Vulkan build kit](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-x64-Native-Vulkan-Build-Kit.zip) · [Build guide](https://github.com/aphelion105/northlight/blob/main/docs/native-vulkan.md)
