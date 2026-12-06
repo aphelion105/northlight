@@ -1,7 +1,14 @@
 // Exercise the actual shared compositor; no AO-specific compositor or game.
-#define main unused_screen_effects_main
-#include "world_screen_effects_gpu.cpp"
-#undef main
+#include "renderer.cpp"
+#include <cassert>
+#include "world_screen_fixture_io.h"
+
+#ifndef NORTHLIGHT_OPTIONAL_LAYER_REFERENCE
+#define NORTHLIGHT_OPTIONAL_LAYER_CURRENT
+#endif
+struct WorldScreenEffectsTest {
+#include "world_screen_fixture.inl"
+};
 #include <chrono>
 
 struct LayerMeter:ForwardIDirect3DDevice9 {
@@ -13,29 +20,33 @@ struct LayerMeter:ForwardIDirect3DDevice9 {
 };
 struct PipelineOffTest {
     static unsigned stage(const WorldRenderer& w,IDirect3DPixelShader9* p){
+#ifdef NORTHLIGHT_OPTIONAL_LAYER_CURRENT
+        if(!p)return 4;
         if(WorldScreenEffectsTest::isNormalShader(w,p))return 0;
         if(WorldScreenEffectsTest::isLightingShader(w,p))return 1;
-        if(p==WorldScreenEffectsTest::removalShader(w))return 2;if(p==WorldScreenEffectsTest::historyShader(w))return 3;
+        if(p==WorldScreenEffectsTest::removalShader(w))return 2;
+        if(WorldScreenEffectsTest::isHistoryShader(w,p))return 3;
+#endif
         return 4;
     }
+#ifndef NORTHLIGHT_OPTIONAL_LAYER_REFERENCE
     static void policy(Device& d){
         std::printf("REPLAY_LAYOUT bytes=%zu ownedDeclarationBytes=%zu\n",sizeof(WorldRenderer::Replay),sizeof(d.world->replays[0]->elements));
-#ifndef NORTHLIGHT_OPTIONAL_LAYER_REFERENCE
         for(unsigned bits=0;bits<512;++bits){
             NorthlightQuality::Settings q;q.localLights=bool(bits&8);q.localLightLimit=8;q.giStrength=bool(bits&256);q.contactAO=bool(bits&32);q.weather=bool(bits&64);
             NorthlightEffectSwitches::Settings e{bool(bits&1),bool(bits&2),bool(bits&4)};
             const bool materials=bits&16,diagnostic=bits&128;auto p=NorthlightFrameRequirements::make(q,e,materials,diagnostic);
-            assert(p.modelNormals==bool((bits&2)||(bits&4)||(bits&8)||materials||diagnostic||((bits&1)&&(bits&256))));
-            assert(p.lighting==p.modelNormals&&p.geometry==bool(bits&15));
+            const bool geometry=bool((bits&2)||(bits&8)||((bits&1)&&(bits&256)));
+            assert(p.geometry==geometry);
+            assert(p.modelNormals==(geometry||materials||diagnostic)&&p.lighting==p.modelNormals);
             assert(bool(p.screenGroups()&128u)==bool((bits&4)&&(bits&8)));
             assert(bool(p.screenGroups()&256u)==bool((bits&4)&&(bits&2)));
         }
-#endif
         auto& w=*d.world;w.quality.effects=w.quality.contactAO=1;
         w.quality.gi=w.quality.worldShadows=w.quality.worldFog=w.quality.localLights=w.quality.autoBump=w.quality.weather=0;
         for(unsigned bit=0;bit<7;++bit){
             w.effects={bit==1,bit==2,bit==3};w.quality.localLights=bit==4;w.quality.localLightLimit=8;w.quality.autoBump=bit==5;w.quality.weather=bit==6;
-            d.latchDrawGates();assert(d.modelNormalsNeeded==(bit>0&&bit<6));
+            d.latchDrawGates();assert(d.modelNormalsNeeded==(bit==1||bit==2||bit==4||bit==5));
             if(!d.modelNormalsNeeded){NorthlightAutoDisplacement::Args args{};
                 // An invalid sentinel must never be inspected or passed to capture.
                 for(unsigned i=0;i<1024;++i)d.captureModelNormals(reinterpret_cast<IDirect3DVertexShader9*>(1),[]{assert(false);return E_FAIL;},false,args);
@@ -46,6 +57,7 @@ struct PipelineOffTest {
         w.gpuNormalDiagnosticRequested=true;d.latchDrawGates();assert(d.modelNormalsNeeded);w.gpuNormalDiagnosticRequested=false;d.latchDrawGates();assert(!d.modelNormalsNeeded);
         std::puts("OPTIONAL_MODEL_POLICY_PASS aoOnlyNoCapture=1 consumersResume=1 weatherIndependent=1 debugRetained=1");
     }
+#endif
     static void configure(WorldRenderer& w,unsigned mode){
         WorldScreenEffectsTest::fixtureContext(w);w.pipelineActive=true;
         w.quality.gi=w.quality.worldShadows=w.quality.worldFog=w.quality.localLights=w.quality.autoBump=w.quality.weather=w.quality.equipmentLights=0;
@@ -117,7 +129,16 @@ struct PipelineOffTest {
             render(w,meter.real,out,depth,scene,ao,nullptr,W,H,hdr);
 #ifndef NORTHLIGHT_OPTIONAL_LAYER_REFERENCE
             if(mode==0||mode==5||mode==6){assert(!meter.passes[0]&&!meter.passes[1]&&!meter.passes[2]&&!meter.passes[3]&&meter.passes[4]==1&&!WorldScreenEffectsTest::historyValid(w));}
-            else assert(meter.passes[0]&&meter.passes[1]&&meter.passes[3]);
+            else {
+                // Screen-only fog does not request deferred lighting or history.
+                const bool lighting=mode==1||mode==2||mode==4;
+                if (lighting!=bool(meter.passes[0])||lighting!=bool(meter.passes[1])||
+                    lighting!=bool(meter.passes[3])){
+                    std::fprintf(stderr,"Optional mode %u hdr=%d passes=%u,%u,%u,%u,%u\n",mode,hdr,
+                                 meter.passes[0],meter.passes[1],meter.passes[2],meter.passes[3],meter.passes[4]);
+                    std::abort();
+                }
+            }
             if(mode!=2)assert(!meter.passes[2]);
 #endif
             if(const char* directory=std::getenv("NORTHLIGHT_OPTIONAL_PIXEL_DIRECTORY"))
@@ -129,7 +150,16 @@ struct PipelineOffTest {
             assert(SUCCEEDED(meter.real->GetRenderTargetData(out,read)));D3DLOCKED_RECT lock{};assert(SUCCEEDED(read->LockRect(&lock,nullptr,D3DLOCK_READONLY)));
             const float color[]={.5f,.3f,.2f};
             for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x)for(unsigned c=0;c<3;++c){unsigned short bits;std::memcpy(&bits,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*8+c*2,2);
-                const float v=screenHalf(bits),expected=color[c]*(liquid?1.f:.6f);assert(std::isfinite(v)&&std::fabs(v-expected)<.006f);}
+                const float v=screenHalf(bits);
+                // The SDR compositor decodes the scene before applying AO.
+                // All authored RGB values are above the sRGB linear segment.
+                float expected=color[c];
+                if(!liquid){
+                    if(hdr)expected*=.6f;
+                    else expected=1.055f*std::pow(.6f*std::pow((expected+.055f)/1.055f,2.4f),1.f/2.4f)-.055f;
+                }
+                assert(std::isfinite(v)&&std::fabs(v-expected)<.006f);
+            }
             assert(SUCCEEDED(read->UnlockRect()));
         }
 #endif
@@ -147,7 +177,11 @@ int main(int argc,char** argv){
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=W;pp.BackBufferHeight=H;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
     IDirect3DDevice9* d=nullptr;screenOk(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
     LayerMeter meter(d);NorthlightHdr::Presentation presentation;presentation.logical=pp;presentation.settings.requested=false;d->AddRef();
+#ifndef NORTHLIGHT_OPTIONAL_LAYER_REFERENCE
     auto* device=new Device(&meter,api,presentation);PipelineOffTest::policy(*device);device->Release();
+#else
+    d->Release();
+#endif
     IDirect3DSurface9 *out=nullptr,*read=nullptr;screenOk(d->CreateRenderTarget(W,H,D3DFMT_A16B16G16R16F,D3DMULTISAMPLE_NONE,0,FALSE,&out,nullptr));screenOk(d->CreateOffscreenPlainSurface(W,H,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&read,nullptr));
     const float color[]={.5f,.3f,.2f,1},rawDepth[]={.75f},ambient[]={0,0,0,.6f},liquid[]={2,1,0,0};
     auto scene=screenTexture(d,W,H,color),depth=screenTexture(d,W,H,rawDepth,1),ao=screenTexture(d,W/2,H/2,ambient),water=screenTexture(d,W,H,liquid);

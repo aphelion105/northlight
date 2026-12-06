@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Windows installers detect the D3D9 backend from the game folder, retain an existing Northlight backend setting and recognise a compatible DXVK already beside the client. A native or legacy install needs no new bundled DXVK files. Use the --backend option to override detection.
+- The optional ambient-occlusion GPU comparison builds all historical renderer sources from one revision and shares the screen fixture helpers with the automatic GPU suite.
+- The Photo Mode profile and launcher are internal development tools.
+
 - Windows GPU tests now resolve client-specific shader hashes into the test output and verify the full shader variant identity. Parallel prerequisite checks read a complete machine configuration.
 
 - Restored the HDR minimap terrain and its map marker on classic native D3D9 for x86 and x64. Single-texture markers use the original fixed-function vertex inputs through a one-pass PS 2.0 transfer. Masked fixed-function tiles preserve their alpha test and HDR UI brightness. The compatibility pass limits its clear and composite to the game viewport.

@@ -41,6 +41,19 @@ Which tests cover which file is derived from the tests themselves, not kept in a
 The selection errs towards too many tests, never too few. The heuristic is documented at the top of
 `scripts/affected_tests.py` and checked by `tests/test_affected_tests.py`.
 
+## Manual optional AO comparison
+
+Use test_ao_optional_layers_gpu.py with --reference set to the comparison
+commit and --backend set to the x86 D3D9 DLL. Repeat --backend to check
+both native D3D9 and DXVK. The runner compiles the full production source
+tree from the reference commit and the current tree. The current build
+checks capture demand, shader passes and dry and water-covered pixels in
+SDR and HDR. Use --correctness-only --compare-pixels for a comparison of
+all 26 captured frames per backend. Use a reference with the same intended
+compositor output for that comparison, such as 9ade1d90 for the December 6
+renderer work. Earlier revisions can differ in how the SDR path applies AO.
+Keep the GPU free of game processes during timing comparisons.
+
 ## The full suite
 
 ```sh
