@@ -114,6 +114,8 @@
 #include "tideglass_static_mirror_state.h"
 #include "catalogue_lamps_state.h"
 #include "local_probe_gi_state.h"
+#include "native_shadow_state.h"
+#include "../world/native_shadow_x64.h"
 #include "../world/tideglass_x64_liquid.h"
 #include "../world/water_liquid_tiles.h"
 #include "../../tideglass/src/settings/config.h"
@@ -2792,6 +2794,20 @@ const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& f
 
 #include "regional_appearance.inl"
 
+// Reads the client's runtime shadow quality (never writes it); Northlight sun shadows apply only while the client producer is off.
+static nlvk::NativeShadow readNativeShadow(){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    return {true,true,std::getenv("NORTHLIGHT_TEST_NATIVE_SHADOW_ON")?1u:0u};
+#else
+    nlvk::NativeShadow n;
+    n.verified=NorthlightNativeShadowControl::x64Fields().quality!=0;
+    if(n.verified){
+        const auto st=NorthlightNativeShadowControl::sampleX64([](uintptr_t a,void* o,size_t z){return NorthlightX64World::read(a,o,z);});
+        n.readable=st.readable;n.runtime=st.runtime;
+    }
+    return n;
+#endif
+}
 void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // Measure the spell draw before a second fog composite can saturate its receiver.
@@ -2851,7 +2867,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool haze=s.haze&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.hazeInputs&&state.projectionLive&&state.fog.on&&fullSdr;
     const bool outdoorSky=s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.outdoorFog&&state.projectionLive&&fullSdr;
     const bool outdoorFog=outdoorSky&&state.hazeInputs;
-    const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater;
+    bool nativeOwned=true;
+    if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
+    const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater&&nativeOwned;
     const bool directCatalogue=s.catalogueLamps&&s.catalogueLampLimit&&outdoorFog&&!underwater;
     const bool probeGiEnabled=s.probeGi&&s.probeGiStrength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
     const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};

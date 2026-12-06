@@ -218,7 +218,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* the GPU pass-order case shows `pre-ao scene` before the static sun apply and the pre-AO copy no longer contains the shadow
   - *Satisfies* AC-7, AC-17
   - *Commit* `Apply Vulkan layer sun shadows after the pre-AO copy as D3D9 does`
-- [ ] **1.4 Apply shadows only while the client's own shadow producer is off** — step 4a
+- [x] **1.4 Apply shadows only while the client's own shadow producer is off** — step 4a
   - *Done when* the logic test (unreadable → not owned, runtime 0 → owned) and the GPU case with the producer-on fixture knob pass; no client memory is written
   - *Satisfies* AC-17, AC-19
   - *Commit* `Read the client's shadow quality and apply Vulkan layer shadows only when it is off`

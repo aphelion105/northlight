@@ -3,6 +3,7 @@
 #include "vklayer_logic.h"
 #include "shared_quality.h"
 #include "water_capture_plan.h"
+#include "native_shadow_state.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "../src/core/key_edge.h"
 #include <cstdio>
@@ -536,9 +537,19 @@ static void panelLogic(){
     CHECK(key.press(true));                // released and pressed again
 }
 
+static void nativeShadow(){
+    CHECK(!nlvk::nativeShadowOwned({true,false,0}));   // unreadable
+    CHECK(!nlvk::nativeShadowOwned({false,true,0}));   // unverified build
+    CHECK(nlvk::nativeShadowOwned({true,true,0}));
+    CHECK(!nlvk::nativeShadowOwned({true,true,2}));
+    nlvk::NativeShadowChange c;
+    CHECK(c.update({true,true,0}));
+    CHECK(!c.update({true,true,0}));
+    CHECK(c.update({true,true,2}));
+}
 int main(int argc,char** argv){
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

@@ -92,7 +92,7 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'actor_shadows': 'ActorShadows', 'catalogue_lamps': 'LocalLights', 'probe_gi': 'GI',
                       'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
-              'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR',
+              'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
 GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMENT_FOG',
                     'catalogue_point_shadows': 'CATALOGUE_POINT_SHADOWS', 'regionalfog': 'REGIONAL_FOG',
@@ -1431,6 +1431,10 @@ shadow_options = dict(directory=fixture_dir, haze_scene='static-sun', ao_strengt
 clear, clear_log = run(3, static_shadows=0, **shadow_options)
 shadowed, shadow_log = run(3, static_shadows=125, **shadow_options)
 assert 'STATICSUN active' not in clear_log and 'STATICSUN active' in shadow_log, shadow_log[-1600:]
+assert 'STATICSUN native owned=1 readable=1' in shadow_log, shadow_log[-1600:]
+_, native_log = run(3, static_shadows=125, native_shadow_on=1, **shadow_options)
+assert 'STATICSUN active' not in native_log and 'STATICSUN native owned=0 readable=1' in native_log, native_log[-1600:]
+print('static sun: client producer on -> Northlight static sun stays off')
 changed = sum(px[2] < ref[2] - 4 for row, control in zip(shadowed, clear) for px, ref in zip(row, control))
 assert 20 < changed < W*H//3, f'static caster changed {changed} pixels'
 assert shadowed[:SKY_ROWS] == clear[:SKY_ROWS], 'static sun darkened the sky'
