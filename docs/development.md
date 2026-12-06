@@ -233,8 +233,15 @@ Check the loaded path in the client log and the `NORTHLIGHT X64 D3D9` and
 `CreateDevice HRESULT` lines in `northlight-renderer.log`.
 
 The x64 build defaults to system D3D9. For DXVK, explicitly select `Backend=dxvk`
-and provide an AMD64 `dxvk_d3d9.dll` at the configured backend path. Use
-`--dxvk <path-to-amd64-d3d9.dll>` with the x64 device test to check this backend.
+and provide an AMD64 `dxvk_d3d9.dll` at the configured backend path.
+Run `python tests/test_renderer_assets_dll.py --dxvk <path-to-x86-d3d9.dll>`
+for the production x86 proxy. Add `--x64` and supply the AMD64 DLL for the x64
+proxy. Use `--dxvk2 <path>` to exercise the packaged DXVK 2 selection.
+Both tests verify the loaded backend path, device startup, presentation
+and Reset. Omit `--dxvk` to exercise system D3D9 on the same architecture.
+On a host without a display, `--factory-only` checks the selected backend,
+the D3D9 factory, and startup with valid, missing and corrupt assets. Run the
+full device test on a display to cover rendering and presentation.
 For native HDR use `Backend=native`, `ExperimentalHDR=1`, and 1× MSAA. On a
 Windows HDR display, `python tests/test_renderer_assets_dll.py --x64 --hdr`
 checks native scRGB presentation across Reset. The production x86 proxy

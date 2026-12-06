@@ -1,3 +1,9 @@
+## Windows release verification
+
+The published x86 and x64 packages passed all 18 startup checks across native D3D9, DXVK 3.2 and DXVK 2.7.1. Both architectures loaded the intended backend and recognized valid, missing and damaged shader assets. Both production settings parsers verified all 138 effective Photo Mode settings against the full Quality preset with every frame rendered.
+
+The 128-NPC Ratchet rerun on native D3D9 and DXVK 3.2 reached backend and resource loading on x86 and x64. Windows had no active display path. None of the four clients reached the camera sequence, so full effect and FPS parity remain unverified. [Test matrix and earlier camera measurements](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/investigations/ratchet-crowd-native-d3d9.md#windows-release-verification)
+
 ## Photo Mode on native D3D9 and DXVK, x86 and x64
 
 The [Windows Photo Mode download](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-Windows-Photo-Mode.zip) includes the full Quality profile for native D3D9 and DXVK and both Windows launchers. It keeps Northlight directional, moving-caster and grass shadows and enhanced character materials, and renders every frame. The launcher can also be used with an existing custom setup.

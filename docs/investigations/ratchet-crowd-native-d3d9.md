@@ -2,6 +2,20 @@
 
 The scene contains 128 actors and 16 outfits. Each process verified the roster and 128 character-name responses. The camera held for four seconds, turned left for 4.5 seconds and reversed for 4.5 seconds. The usual warmup was 20 seconds. The test used a GeForce RTX 4090, Ryzen 9 9950X3D, Windows, 2560 × 1440 at one sample, unlimited background FPS and `gxFixLag=0`. Northlight used HDR10 except in the two Fast SDR rows. The reference client used the same game assets with the renderer DLL removed and system D3D9 in SDR.
 
+## Windows release verification
+
+The Windows x86 and x64 installer DLLs match the binaries staged for the Ratchet fixture. Both verify the same shader and resource bundle (SHA-256 `9186236f9b31d98ad277db88ebe6f8324f2fa1289998ff8b92e4ea3541b24dbb`). Each architecture's production settings parser compared all 138 effective Photo Mode settings against Quality with `StreamFrameSkip=0`. Both accepted the released profile and rejected the earlier profile with reduced effects.
+
+| Installed backend | x86 factory and assets | x64 factory and assets | Current full-Quality Ratchet capture |
+| --- | --- | --- | --- |
+| System D3D9 | Passed | Passed | No camera markers on either architecture |
+| Packaged DXVK 3.2 | Passed | Passed | No camera markers on either architecture |
+| Packaged DXVK 2.7.1 | Passed | Passed | Factory check only |
+
+Each factory check verified the loaded DLL path and backend rule with zero fallback. The proxy loaded a valid resource bundle and identified both a missing file and a corrupt file. The device test also attempted to create a hardware device on system D3D9 and DXVK 3.2. Windows reported zero active display paths. The x64 device returned `0x8876086c` and the x86 proxy reported missing depth, shader and render-target capabilities. All four game clients loaded the resources, but none reached player spawn. These runs yielded no Present-buffer images or frame times.
+
+Earlier 128-NPC runs recorded GI, shadows and fog enabled, fused model-material draws and HDR10 on native D3D9 and DXVK 3.2 on both architectures. Those runs used `StreamFrameSkip=1`. Full visual parity, including moving shadows and materials during a pan, and FPS parity remain unverified for the delivered every-frame profile. The camera results below include the earlier measured backend gap.
+
 ## Camera results
 
 Values are left / right. FPS uses the reciprocal of the mean interval. The 95th percentile uses the raw intervals. Northlight collects intervals at Present on the renderer thread. The stock reference uses PresentMon, checked against independently collected successful Windows D3D9 Present calls on the same swap chain. The game can update its UI less often than it presents frames. These are application submission rates. The full Quality CPU-placement rows used `StreamFrameSkip=1` on both backends and architectures. The shipped Photo Mode profile uses `StreamFrameSkip=0`.

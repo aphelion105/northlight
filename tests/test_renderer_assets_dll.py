@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-exe,zig,dll
+# northlight-test: requires=windows-exe,windows-gpu,zig,dll
 """Load the production DLL in isolated hosts: valid resources and native fallback on failure."""
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 fp.use_source_modules()
+import os
 import shutil
 import subprocess
 import argparse
@@ -13,9 +14,13 @@ import build_renderer_assets as assets
 
 out = fp.output_dir()
 parser = argparse.ArgumentParser()
+parser.add_argument('--factory-only', action='store_true',
+                    help='Verify backend selection and asset loading without creating a display device')
 parser.add_argument('--x64', action='store_true')
 parser.add_argument('--x86-on12', action='store_true', help='Use the 32-bit D3D9On12 comparison build')
-parser.add_argument('--dxvk', type=Path, help='AMD64 DXVK d3d9.dll for the x64 device test')
+backends = parser.add_mutually_exclusive_group()
+backends.add_argument('--dxvk', type=Path, help='DXVK d3d9.dll matching the host architecture')
+backends.add_argument('--dxvk2', type=Path, help='DXVK 2 d3d9.dll matching the host architecture')
 parser.add_argument('--classic-hdr', action='store_true', help='Use classic D3D9 and the DXGI readback path for HDR')
 parser.add_argument('--direct', action='store_true', help='Exercise native direct submission with CommandStream disabled')
 parser.add_argument('--hdr', action='store_true', help='Verify direct scRGB output on the current Windows HDR display')
@@ -23,38 +28,48 @@ parser.add_argument('--hdr10', action='store_true', help='With --hdr, require HD
 parser.add_argument('--gpu-transfer', action='store_true', help='Require native D3D9On12 HDR presentation without CPU readback')
 parser.add_argument('--dxvk-engine-workaround', action='store_true', help='Require DXVK 3 instance-name workaround')
 args = parser.parse_args()
+dxvk_path = args.dxvk or args.dxvk2
+backend_name = 'dxvk2' if args.dxvk2 else 'dxvk'
+backend_dll = backend_name + '_d3d9.dll'
 x64 = args.x64
 if x64 and args.x86_on12:
     parser.error('Choose one standalone build')
-if args.classic_hdr and (not args.hdr or args.dxvk or args.gpu_transfer):
+if args.classic_hdr and (not args.hdr or dxvk_path or args.gpu_transfer):
     parser.error('--classic-hdr requires native --hdr with CPU transfer')
-if args.direct and args.dxvk:
+if args.direct and dxvk_path:
     parser.error('--direct requires native D3D9')
-if args.dxvk and not x64:
-    parser.error('--dxvk requires --x64')
+if dxvk_path and args.x86_on12:
+    parser.error('--x86-on12 requires native D3D9')
 if args.hdr10 and not args.hdr:
     parser.error('--hdr10 requires --hdr')
-if args.gpu_transfer and (not args.hdr or args.dxvk):
+if args.gpu_transfer and (not args.hdr or dxvk_path):
     parser.error('--gpu-transfer requires native --hdr')
 if args.dxvk_engine_workaround and not args.dxvk:
     parser.error('--dxvk-engine-workaround requires --dxvk')
+if args.factory_only and (args.hdr or args.direct or args.dxvk_engine_workaround):
+    parser.error('--factory-only cannot check device or presentation options')
 standalone = x64 or args.x86_on12
 dll = fp.out()/('x64-proxy' if x64 else 'x86-on12-proxy')/'d3d9.dll' if standalone else fp.dll()
 target = 'x86_64-windows-gnu' if x64 else 'x86-windows-gnu'
 exe = out/'host.exe'
 subprocess.run([str(fp.zig()), 'c++', '-target', target, '-std=c++17', '-O2', '-UNDEBUG',
                 str(fp.TESTS/'renderer_assets_dll.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
-bundle = (dll.with_name(assets.FILENAME) if standalone else assets.built_path(dll)).read_bytes()
+bundle_path = dll.with_name(assets.FILENAME) if standalone else assets.built_path(dll)
+if dll.name.lower() == 'd3d9.dll' and not bundle_path.is_file():
+    bundle_path = dll.with_name(assets.FILENAME)
+bundle = bundle_path.read_bytes()
 assets.verify_pair(dll.read_bytes(), bundle)
 for name, content in [('valid', bundle), ('missing', None), ('damaged', bundle[:-1]+bytes([bundle[-1]^1]))]:
     folder = out/name
     folder.mkdir(exist_ok=True)
     shutil.copy2(exe, folder/'host.exe')
     shutil.copy2(dll, folder/'d3d9.dll')
-    config = '[Renderer]\n' if x64 else '[Renderer]\nBackend=native\n'
-    if args.dxvk:
-        shutil.copy2(args.dxvk, folder/'dxvk_d3d9.dll')
-        config += 'Backend=dxvk\nBackendPath=dxvk_d3d9.dll\n'
+    config = '[Renderer]\n'
+    if dxvk_path:
+        shutil.copy2(dxvk_path, folder/backend_dll)
+        config += f'Backend={backend_name}\nBackendPath={backend_dll}\n'
+    elif not x64:
+        config += 'Backend=native\n'
     if args.dxvk_engine_workaround:
         config += 'DxvkEngineNameWorkaround=1\n'
     (folder/'northlight-quality.ini').write_text(f'[Quality]\nCommandStream={int(not args.direct)}\nDiagnostics=1\n')
@@ -72,27 +87,43 @@ for name, content in [('valid', bundle), ('missing', None), ('damaged', bundle[:
         (folder/assets.FILENAME).write_bytes(content)
     else:
         (folder/assets.FILENAME).unlink(missing_ok=True)
-    subprocess.run([str(folder/'host.exe')], cwd=folder, check=True, timeout=60)
+    command = [str(folder/'host.exe')]
+    if args.factory_only:
+        command.append('--factory-only')
+    subprocess.run(command, cwd=folder, check=True, timeout=60)
     log = (folder/'northlight-renderer.log').read_text(errors='replace')
     line = next(line for line in log.splitlines() if 'RESOURCES NORTHLIGHT_ASSETS_V1:' in line)
     assert ('loaded=1' in line) == (name == 'valid'), line
+    backend = next(line for line in log.splitlines() if line.startswith('BACKEND selected='))
+    if dxvk_path:
+        expected_path = folder.resolve() / backend_dll
+        assert ' runtime=non-DXVK ' not in backend and f' rules={backend_name} ' in backend, backend
+    else:
+        expected_path = Path(os.environ['SystemRoot']) / 'System32' / 'd3d9.dll'
+        assert ' runtime=non-DXVK rules=native ' in backend, backend
+    assert backend.casefold().startswith(f'BACKEND selected={expected_path} runtime='.casefold()), backend
+    assert ' fallback=0' in backend, backend
+    if name != 'valid':
+        assert 'native rendering retained' in log, log
+    if args.factory_only:
+        print('PASS DLL factory and resource loading:', name)
+        continue
     assert ('CSTREAM active gameTid=' in log) == (name == 'valid' and not args.direct), log
     if name == 'valid' and not args.direct:
         assert 'CSTREAM RESET end' in log and 'ran=1 result=0x00000000' in log, log
     if x64:
         assert 'NORTHLIGHT X64 D3D9: live 12340 memory and hooks disabled' in log
-        assert ('rules=dxvk' if args.dxvk else 'rules=native') in log
         assert ('CreateDevice HRESULT=0x00000000' in log) == (name == 'valid')
-        if args.dxvk:
+        if dxvk_path:
             assert 'X64 D3D9 passthrough' not in log
-    if not args.hdr and not args.dxvk and name == 'valid' and 'INTZ=1 RESZ=0 floatRT=1 SM3=1 MSAA=0' in log:
+    if not args.hdr and not dxvk_path and name == 'valid' and 'INTZ=1 RESZ=0 floatRT=1 SM3=1 MSAA=0' in log:
         assert log.count(('X64' if x64 else 'X86') + ' native depth INTZ=1') == 2, log
         assert 'HDR experimental requested=0 active=0' in log and 'D3D9 device wrapped.' in log, log
     if args.hdr and name == 'valid':
         assert log.count(f'HDR experimental requested=1 active=1 stream={int(not args.direct)}') >= 2, log
         if args.hdr10:
             assert 'mode=HDR10' in log, log
-        if args.dxvk:
+        if dxvk_path:
             dxvk_log = (folder/'host_d3d9.log').read_text(errors='replace')
             assert ('VK_COLOR_SPACE_HDR10_ST2084_EXT' if args.hdr10 else 'VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT') in dxvk_log, dxvk_log
         else:
@@ -106,6 +137,4 @@ for name, content in [('valid', bundle), ('missing', None), ('damaged', bundle[:
     if args.dxvk_engine_workaround and name == 'valid':
         assert 'active-module-pinned engine-name=1' in log, log
         assert 'DXVK3 engine-name instance original=DXVK replacement=Northlight result=0' in log, log
-    if name != 'valid':
-        assert 'native rendering retained' in log
     print('PASS DLL resource startup:', name)

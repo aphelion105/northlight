@@ -2,7 +2,9 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <cassert>
-int main(){
+#include <cstdio>
+#include <cstring>
+int main(int argc,char** argv){
 #ifdef _WIN64
     HMODULE module=LoadLibraryA("d3d9.dll");assert(module);
     wchar_t path[MAX_PATH]={};
@@ -26,6 +28,11 @@ int main(){
     assert(LoadLibraryA("d3d9.dll")==module);
     api=create(D3D_SDK_VERSION);assert(api);
 #endif
+    if(argc==2 && std::strcmp(argv[1],"--factory-only")==0){
+        api->Release();
+        assert(FreeLibrary(module));
+        return 0;
+    }
     HWND window=CreateWindowExW(0,L"STATIC",L"Northlight D3D9 test",WS_POPUP,0,0,64,64,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     assert(window);
     D3DPRESENT_PARAMETERS pp={};
@@ -37,7 +44,14 @@ int main(){
     pp.EnableAutoDepthStencil=TRUE;
     pp.AutoDepthStencilFormat=D3DFMT_D24S8;
     IDirect3DDevice9* device=nullptr;
-    assert(SUCCEEDED(api->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&device)));
+    HRESULT hr=api->CreateDevice(D3DADAPTER_DEFAULT,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,&device);
+    if(FAILED(hr)){
+        std::fprintf(stderr,"D3D9 HAL CreateDevice failed with HRESULT 0x%08lx\n",static_cast<unsigned long>(hr));
+        DestroyWindow(window);
+        api->Release();
+        FreeLibrary(module);
+        return 1;
+    }
     IDirect3DTexture9* managed=nullptr;
     assert(SUCCEEDED(device->CreateTexture(4,4,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&managed,nullptr)));
     D3DLOCKED_RECT pixels={};
