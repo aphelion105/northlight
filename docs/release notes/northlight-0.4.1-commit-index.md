@@ -1,0 +1,1410 @@
+# Northlight 0.4.1 commit index
+
+[Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+
+The release tags descend from a common ancestor, [e19ffee6](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). Each list contains every commit reachable from the second revision in its range that is absent from the first revision. The index includes merge commits and preserves the original subjects. Package source revisions are recorded per download.
+
+| Range | Commits |
+| --- | ---: |
+| lepola 0.3.218 → Windows D3D9 build | 1,244 |
+| Windows D3D9 build → later main snapshot | 5 |
+| Windows D3D9 build → commits exclusive to lepola 0.3.218 | 133 |
+
+The Windows D3D9 build is the newest renderer source used by the 0.4.1 downloads. The Linux and macOS binaries come from [c31d13ca](https://github.com/aphelion105/northlight/commit/c31d13ca523726bcd366b065adc48363d2b49b8d). The stock Vulkan DLL, D3D11 add-on and source-linked kit use [8c9a6047](https://github.com/aphelion105/northlight/commit/8c9a604712c24704544f1fbc3c88a2288201724d). Both revisions are ancestors of the Windows build. The later main range includes the separate Vulkan installer revision and development work.
+
+The following Git command compares the complete endpoint trees, including changes from both branches.
+
+```text
+git diff 6d69aef57f87516dca806f4459b865f21861e611 59e918826ec91ca496651537de24e326cb0b6f4d
+```
+
+## Windows D3D9 build commits
+
+- [59e91882](https://github.com/aphelion105/northlight/commit/59e918826ec91ca496651537de24e326cb0b6f4d) Merge remote-tracking branch 'fork/main' into codex/native-d3d9-parity
+- [dcde8ff9](https://github.com/aphelion105/northlight/commit/dcde8ff9c007b3f72af3657290b3fe56928ffb26) Protect world names from layer AO and bloom with a name mask
+- [3caf0a32](https://github.com/aphelion105/northlight/commit/3caf0a326c643f0a3e907306d73344eba86d6daa) Keep Windows backend auto-detection expectations platform-specific
+- [437adcd2](https://github.com/aphelion105/northlight/commit/437adcd2273033006aebe7d719f04bc4b612170d) Restore the optional AO GPU comparison on current WorldRenderer
+- [80c542cd](https://github.com/aphelion105/northlight/commit/80c542cd112e4800a3888c3314ffd05028a4cc49) Detect installed D3D9 backends and keep Photo Mode internal
+- [789b7f02](https://github.com/aphelion105/northlight/commit/789b7f0298229cc6ceca951654a924dcdfd0a5d7) Preserve the native HDR minimap marker in a single pass
+- [a7a1840a](https://github.com/aphelion105/northlight/commit/a7a1840a750b5bc30d3ae76e3d50d9b4bc42e08b) Restore masked HDR minimap tiles and verify full-quality Ratchet pans
+- [9ade1d90](https://github.com/aphelion105/northlight/commit/9ade1d9088dc7cdb3f6fda3e8c6cf944745d6027) Fixed various gpu tests + hardened 4 against changing client executables
+- [e10eed4e](https://github.com/aphelion105/northlight/commit/e10eed4eac82766cbbb3b1b3f0f6dc98b4109042) Enable the DXVK 3 window colour workaround on fresh installs
+- [f7458a53](https://github.com/aphelion105/northlight/commit/f7458a536148ad7e86207796b2c14a680affe0d4) Improved GPU test performance on windows
+- [174594dd](https://github.com/aphelion105/northlight/commit/174594ddac2817f7c1a14a85b64f125e1f8b4a93) Share the world-name blend predicate between D3D9 and the Vulkan layer
+- [320c55d4](https://github.com/aphelion105/northlight/commit/320c55d43c686cd230c4410f51a22e29528aef3c) Exercise current HDR, weather and material capture contracts
+- [33082d88](https://github.com/aphelion105/northlight/commit/33082d88d88ad3033b779a3662ab2d088323f586) Verify packaged native D3D9 and DXVK startup on x86 and x64
+- [c31d13ca](https://github.com/aphelion105/northlight/commit/c31d13ca523726bcd366b065adc48363d2b49b8d) Document frame scheduling in the historical full Quality measurements
+- [c84f5415](https://github.com/aphelion105/northlight/commit/c84f54152a8d1046762d76233deb04ab422e6112) Test the supported automatic wind direction at its documented boundary
+- [1eff4053](https://github.com/aphelion105/northlight/commit/1eff405367b603b92c113f79d34f6ba5d627d993) Preserve full Quality effects in Ratchet Photo Mode
+- [8c9a6047](https://github.com/aphelion105/northlight/commit/8c9a604712c24704544f1fbc3c88a2288201724d) Keep D3D11 HDR controls aligned with the shared settings contract
+- [36f939fd](https://github.com/aphelion105/northlight/commit/36f939fd1ed23a4112a581847c6355a9e4855463) Publish the x86 and x64 Photo Mode profiles and update 0.4.1 release notes
+- [f5de4e5b](https://github.com/aphelion105/northlight/commit/f5de4e5b91d30df2ebaf5e7c1cf7c021c196e899) Merge current main with native D3D9 Photo Mode improvements
+- [7f82ddba](https://github.com/aphelion105/northlight/commit/7f82ddbae6f2c2ffd5319df491179320e455b7ea) Fix Vulkan layer world-pass detection and inline journaling from review
+- [38628dba](https://github.com/aphelion105/northlight/commit/38628dba35d237a7e0a709e0d7f328a4b63068e3) Add additional decision
+- [edc9ba9c](https://github.com/aphelion105/northlight/commit/edc9ba9cdfc48b0cc8ce5cbb9116e3e6b9c820d3) Keep Vulkan layer effects on when the updated client draws the world inline
+- [2b363f32](https://github.com/aphelion105/northlight/commit/2b363f32184df76005d0279fc55815a96bf815e9) Sample D3D9 contact bloom in the Vulkan layer and add NO_BLOOM
+- [bd3b8f04](https://github.com/aphelion105/northlight/commit/bd3b8f042ccada4a2e5c53e206117acf07b7b0ac) Run D3D9 contact AO in the Vulkan layer under evidence
+- [65d5b671](https://github.com/aphelion105/northlight/commit/65d5b6716dc45f6363ba046e5869f34894eeb58d) Improve test_prepare_worker_windows performance on windows
+- [022a2bd5](https://github.com/aphelion105/northlight/commit/022a2bd584e1ade9e2424e08e08e331c4ee12229) Improved test performance on windows - caused by a windows-specific timer rounding issue
+- [d493cbfd](https://github.com/aphelion105/northlight/commit/d493cbfd12ea74237c4b3243117a04e985761b34) Set per-family evidence tokens in the Vulkan layer GPU harness
+- [88b5b807](https://github.com/aphelion105/northlight/commit/88b5b80716315f4562908981f83c162dccf7c354) Compile D3D9 AO and bloom entries for the Vulkan layer
+- [f5e6a4e2](https://github.com/aphelion105/northlight/commit/f5e6a4e25d4b59cfe557b62ba6abfad5b22ac6a9) Pass an evidence family list from the benchmark and layer launcher
+- [3ff97b3a](https://github.com/aphelion105/northlight/commit/3ff97b3a3d379d6289d425f12be73d140db3753b) Accept a family list in the Vulkan layer evidence switch
+- [060dfcdc](https://github.com/aphelion105/northlight/commit/060dfcdc3ece73a4c811073aa97df2317eb96634) Add measured Quality environment profile for crowded Photo Mode
+- [3823ca23](https://github.com/aphelion105/northlight/commit/3823ca23b3b6acfc79f6793a973031083f782002) Measure cold camera motion against equal-time rehearsal
+- [326a73ee](https://github.com/aphelion105/northlight/commit/326a73eee3a9207c4f4efe2d910dfb73f709a428) Add cache-aware Photo Mode launch and measured crowd profiles
+- [e6ecf561](https://github.com/aphelion105/northlight/commit/e6ecf5617faac0dab85a553f191227602305ca94) Exercise native water fallback in the state equivalence test
+- [6d637af2](https://github.com/aphelion105/northlight/commit/6d637af2da148e6654603ba36242425d7a19b351) Check water resolve under the current normals-view gate
+- [6e075b9d](https://github.com/aphelion105/northlight/commit/6e075b9d920f44565fe93a14c625d9e89a73893c) Share native backend selection with the replay build
+- [809d1245](https://github.com/aphelion105/northlight/commit/809d1245b4090241aec663974a0f702076d2054c) Use a native-valid shader for single-pass water capture
+- [e320cb2c](https://github.com/aphelion105/northlight/commit/e320cb2cfcf71cd59df1587aa9ae0dcc67d7132f) Cache managed artwork mip reads across camera frames
+- [8b0cfd94](https://github.com/aphelion105/northlight/commit/8b0cfd94f7e26e3aed7c5e6e43a944c67d839ebf) Keep material cache device oracles in sync with resource preparation
+- [f0e87b57](https://github.com/aphelion105/northlight/commit/f0e87b5741d3ebb2837d5f26bb612cbf6b7a1704) Prepare native D3D9 material resources outside scene submission
+- [db28c262](https://github.com/aphelion105/northlight/commit/db28c262eb5d423a8618d2333785c25906fbf532) Enable the verified model normal sample grid on x86 DXVK
+- [d136c561](https://github.com/aphelion105/northlight/commit/d136c561cf706ceb76fd2b8cfb197743e9df61f1) Avoid native D3D9 geometry readback stalls and streamline HDR transfer
+- [2edd5fe2](https://github.com/aphelion105/northlight/commit/2edd5fe2626f3c859d99c36bb9cdad39a43d7809) Improve native D3D9 rendering and align x86 and x64 paths
+- [a42c9bba](https://github.com/aphelion105/northlight/commit/a42c9bba9a79b49e6499a161739563d21ed08a6d) Spread cold local-light shadows across x64 DXVK camera pans
+- [e89af013](https://github.com/aphelion105/northlight/commit/e89af013aa28348848519503c8b66e1b79e8a7ca) Add Photo Mode controls to the local game fixture
+- [9ce1a702](https://github.com/aphelion105/northlight/commit/9ce1a702efcac82e673160314fac4b98f5d48464) Add HDR10 output and stabilize native D3D9 color switching
+- [7dfa677b](https://github.com/aphelion105/northlight/commit/7dfa677b939f30ff784cbbd3475b568bd28fe95a) Added reshade sdk location fallbacks to d3d11 cmake script
+- [f32d26a1](https://github.com/aphelion105/northlight/commit/f32d26a16e6365e02aa992f6cd606d223fa70e08) Ignore VS 2026 CMAKE files
+- [6eea744f](https://github.com/aphelion105/northlight/commit/6eea744f6e1d410ab71f711c3c2aca517dd441a7) Updated decisions file with test run results
+- [5eb44ebd](https://github.com/aphelion105/northlight/commit/5eb44ebd760e96ad766b4c2871ce500e1769f1a7) Profile DX9 fog atlas stages and update Northlight 0.4.1 changelog
+- [6872d482](https://github.com/aphelion105/northlight/commit/6872d482c4e014f5aee6a905ff985eb0dc91615a) Second part of vulkan documentation changes
+- [9c4f77bb](https://github.com/aphelion105/northlight/commit/9c4f77bb0c7bdda6d0bc36e07a6e6d5a5ec4d8e8) Rewrite Vulkan parity tracker against the D3D9 proxy
+- [eb6ac5b9](https://github.com/aphelion105/northlight/commit/eb6ac5b9dd5cb6f2181323108e49063a35685055) Reuse D3D11 composite targets and specialize fog filtering
+- [55648c7c](https://github.com/aphelion105/northlight/commit/55648c7cd15e6225ee9f2c537d4ab6908c14ce16) Skip settled DX9 fog atlas rows on x64
+- [08954994](https://github.com/aphelion105/northlight/commit/08954994f0ad59d9e5e1d0aed8de6f9025ffa212) Host the shared settings panel in the Vulkan layer
+- [a910dfa3](https://github.com/aphelion105/northlight/commit/a910dfa35a825a68f2424d873e6707d1e584265d) Add present-time settings overlay renderer to Vulkan layer
+- [096ed8c8](https://github.com/aphelion105/northlight/commit/096ed8c87cb010cc51cd26840530440098f1554a) Fixed two failing tests, one with leftover dxvk 3.1.1 values, the other an encoding issue
+- [5590805d](https://github.com/aphelion105/northlight/commit/5590805dcdd9ea74dd4b58203ab400a30fb433be) Add optional layer host hooks to shared settings overlay
+- [1feefd59](https://github.com/aphelion105/northlight/commit/1feefd599a1540b2ebef9855984d311ec8fa1e09) Add script to parse `northlight-renderer.log` files
+- [7ad64741](https://github.com/aphelion105/northlight/commit/7ad64741c1bf64e31c00c6e4f854c912ab16ff15) Apply GpuBudgetMs to Vulkan layer passes
+- [d413c971](https://github.com/aphelion105/northlight/commit/d413c971e0e40ea92b12e34408b0ae71de8ff7cf) Fixed fragile comparison in `test_project_harness.py`
+- [28e12bba](https://github.com/aphelion105/northlight/commit/28e12bba6e395801350e24e0bc7d054a6e797ce8) Fix `test_gameplay_benchmark` and `compare_vulkan_haze`  CI failures
+- [c6885752](https://github.com/aphelion105/northlight/commit/c68857526a01cdb8bdfc0625cf6269e6d53a872c) Improve run_tests.py performance (#59)
+- [ed4f0e3a](https://github.com/aphelion105/northlight/commit/ed4f0e3a8149448f151c7d3a7c6b78be6f88a972) Flagged ac-7 as complete
+- [95110a67](https://github.com/aphelion105/northlight/commit/95110a67c5c2a98e66ae4b56ef13f139a7a6ffd0) Retire Vulkan layer `ao.ini` feature keys and env switches
+- [7444b088](https://github.com/aphelion105/northlight/commit/7444b088a074375b51aa6d63614f2d736ea22f8c) Add rule to AGENTS.MD about running `--update-discovery` after creating a test
+- [c3b75502](https://github.com/aphelion105/northlight/commit/c3b75502ebe953d444ba3dc62b1313f5fc6c58af) Move Vulkan layer tools to shared settings and evidence switch
+- [92ce5f3c](https://github.com/aphelion105/northlight/commit/92ce5f3c0326361a8864312ed98d3284860d6a89) 2.1 - Move Vulkan layer tests to shared settings keys
+- [1a8f279a](https://github.com/aphelion105/northlight/commit/1a8f279a4ab217b722c447c8d22f6f2e4595f84e) Group 1 - Drive Vulkan layer features from shared D3D9 settings
+- [8e74e7f2](https://github.com/aphelion105/northlight/commit/8e74e7f24684689f4784f2f9f0508f56feca3d5a) Added native vulkan injection requirements and plan document, thus supersedes
+- [8876163c](https://github.com/aphelion105/northlight/commit/8876163cabe586fa7786cca5a7f1dcd9817315b4) Cleanup of vulkan document
+- [ccff5ea5](https://github.com/aphelion105/northlight/commit/ccff5ea5f3c0725d6b16e5a67787395b19a949d0) Cleanup of DXVK 3.2 migration plan documentation and related code comments
+- [0d2f5f1c](https://github.com/aphelion105/northlight/commit/0d2f5f1c4e848953dcf2276e41984f4ae2638f57) Add opt-in D3D9 sampler deltas and early normal refusal
+- [51d6d03a](https://github.com/aphelion105/northlight/commit/51d6d03a7317524a00b2de9798b24e8a38d3717f) Updated vulkan layer documentation to fix inaccuracies
+- [b55e92d6](https://github.com/aphelion105/northlight/commit/b55e92d645baca6e330a79d9b18cbce98e00c208) Updated vulkn package script to output zip into same dir as loose files
+- [4ea73816](https://github.com/aphelion105/northlight/commit/4ea738165f3d3487c39a2d41b0425aaaaf0218cb) Expanded d3d11 build info when installing reshade
+- [cfdd6efd](https://github.com/aphelion105/northlight/commit/cfdd6efdc2e147800ebceade9de813255f397b9c) Refresh the 0.4.1 release notes for Native Vulkan and the stock layer
+- [060a0ab1](https://github.com/aphelion105/northlight/commit/060a0ab189975f647b4a7e6861a5edd313bcd345) Document the original client data required by the default native build
+- [ba1a77b9](https://github.com/aphelion105/northlight/commit/ba1a77b910572e7b2df26447d58b365015f3ca6f) Preserve sand on attachment-only views and pin native build inputs
+- [a1cf3ca9](https://github.com/aphelion105/northlight/commit/a1cf3ca984a21d09950c2b53d7e1e7e71909a60b) Merge the stock Vulkan layer with current weather, D3D11 and benchmark support
+- [80653bea](https://github.com/aphelion105/northlight/commit/80653bea0020799bfc82e4e808f5852301253dd6) Keep DX9 profiling out of the Vulkan layer checkpoint
+- [bf84c80b](https://github.com/aphelion105/northlight/commit/bf84c80b1f8a77bd4bba7e3f8bd76834752a3f0b) Checkpoint the stock x64 Vulkan DLL layer
+- [01bf8dab](https://github.com/aphelion105/northlight/commit/01bf8daba5d1fd1f678bfd5e3268680f4d91074a) Merge source-linked Native Vulkan while preserving current lens rendering
+- [2a745e12](https://github.com/aphelion105/northlight/commit/2a745e12e492379ed352a8c193dd35e917b8f20b) Keep DX9 material profiling out of the Native Vulkan checkpoint
+- [9d1a9a9b](https://github.com/aphelion105/northlight/commit/9d1a9a9b10420765835ae653353336239e0d7842) Checkpoint the source-linked Native Vulkan integration
+- [6a9aeee5](https://github.com/aphelion105/northlight/commit/6a9aeee51841a973bf7decaca84f57b189b1a119) Document building and running Native Vulkan from main
+- [e1b33f88](https://github.com/aphelion105/northlight/commit/e1b33f8806cee0951e3e477c66252fcc0710defa) Expand native D3D11 renderer effect parity
+- [e89b5997](https://github.com/aphelion105/northlight/commit/e89b59972ab8ef3a2e1e95e0af43df0a1b6fed5c) Record D3D9 crowd128 measurements and idle-host checks
+- [d3564931](https://github.com/aphelion105/northlight/commit/d356493155b4bfedbd9cc135bf1fe86fbd1a7a26) Reuse D3D9 viewport and material state and profile crowd submissions
+- [bd9ff3b8](https://github.com/aphelion105/northlight/commit/bd9ff3b8432543e7a65b2ce6dbf25babf914d07d) Merge hoarfrost, rime and sandstorm lens effects into main
+- [ca5d37fd](https://github.com/aphelion105/northlight/commit/ca5d37fd2f500d7549d9ba2cbbad2bfe0312b758) Render branching hoarfrost, granular rime and wind-driven sand on the lens
+- [515d9f0a](https://github.com/aphelion105/northlight/commit/515d9f0a6cec2b7950c0465e9081ff56f098cb00) Keep reusable DX9 shadow mesh pieces indexed under cache pressure
+- [aef6ae96](https://github.com/aphelion105/northlight/commit/aef6ae967c47b83532fbc33bf450373380c93b3d) Merge rain and snow lens simulation into main
+- [7feb1404](https://github.com/aphelion105/northlight/commit/7feb140415449820db6ee273ff7e50f2fe566cd4) Match the wet junction width to the exposed donor film
+- [8acbe763](https://github.com/aphelion105/northlight/commit/8acbe76320a80b0938b4f32adc185769338c3140) Carry a merging water drop along the heavier bead trajectory
+- [023b656a](https://github.com/aphelion105/northlight/commit/023b656a3addc3dcbc2ee264f6208a65586d8ad6) Continue the wet channel through bead pickups and length limits
+- [15530243](https://github.com/aphelion105/northlight/commit/15530243fdb03bc5a8dfe0cfbf7b9bc55faac048) Keep wet branches and drain incoming heads through lens junctions
+- [b6a28f72](https://github.com/aphelion105/northlight/commit/b6a28f727a43279242c864c34c2b2ee52bde91d6) Flatten the refracting head as a lens droplet drains
+- [fd4e8d6c](https://github.com/aphelion105/northlight/commit/fd4e8d6c9f38c88c7a74dd50b517961e1c0afc8c) Ease exhausted lens drops into a narrowing wet trail
+- [93da4795](https://github.com/aphelion105/northlight/commit/93da4795b68c02366dcb9af9bf747ea562da8ea0) Let small lens drops run out and leave a drying film
+- [bf7f5d2a](https://github.com/aphelion105/northlight/commit/bf7f5d2ac2203de7af3911bd3bf00fd6268529b8) Transfer water from moving lens drops into their trails
+- [ae53af40](https://github.com/aphelion105/northlight/commit/ae53af4074193a41de8385dc4c5c5a54acec6779) Render detailed lens snow that melts into refracting rivulets
+- [2d4c8aa4](https://github.com/aphelion105/northlight/commit/2d4c8aa4eb4a4dd8c385b8607b2723a5e8181e0e) Measure and reduce DX9 GI atlas writes by channel and cascade
+- [81fc6d36](https://github.com/aphelion105/northlight/commit/81fc6d36e9caa1120a51540b4ee8aa55e15f03ee) Record single-client DX9 BVH route comparisons
+- [8a4b11a2](https://github.com/aphelion105/northlight/commit/8a4b11a23b836abde489ccaf9158b41507eb0d14) Prioritize reusable DX9 BVH geometry within the material cache budget
+- [8ed6953b](https://github.com/aphelion105/northlight/commit/8ed6953b33d4d1759f515127f324e87f6f4fa876) Reserve GPU timestamp spans for a selected DX9 shader pair
+- [1461ebae](https://github.com/aphelion105/northlight/commit/1461ebaea9c6dfb1e23112a638979216dd12387b) Reuse resident shadow masks across mesh publications
+- [16b4dde3](https://github.com/aphelion105/northlight/commit/16b4dde371325de435c390c7b4ddf063377410f1) Render scene-refracted rain across backends and add the x64 D3D11 renderer
+- [d1da988d](https://github.com/aphelion105/northlight/commit/d1da988dda6339ac2eb98d9df574ca74a484d3cc) Profile original DX9 shader pairs and world update lifecycles
+- [c5743060](https://github.com/aphelion105/northlight/commit/c5743060fc621b1d56c7a7e1705f8b1eca9bd7b7) Fix half-texel shadow filtering and restore x64 proxy shadows
+- [9f0528ea](https://github.com/aphelion105/northlight/commit/9f0528eaf24b42b8a9715cadba623d659b707cad) Improvements to AGENTS.MD
+- [32474310](https://github.com/aphelion105/northlight/commit/324743103cd4e9be948c19f738f29050e024febf) Organise Documents into subfolders
+- [d0cb33a6](https://github.com/aphelion105/northlight/commit/d0cb33a62a4155860a46ca6ae08e055622bb3bb5) Merge pull request #58 from chompDev/held-light-shadows
+- [86d12250](https://github.com/aphelion105/northlight/commit/86d122501a4a67582f40a1ea5cf836f234048bbf) Merge branch 'aphelion105:main' into held-light-shadows
+- [7e7fa6bb](https://github.com/aphelion105/northlight/commit/7e7fa6bbb42ac28a6b9a5c72c1ceb1ac60e1af8c) Reduce fused GameScene material work and animated model submission costs
+- [a26d92c6](https://github.com/aphelion105/northlight/commit/a26d92c638e8cdfb2f05b02938e04eecfb0133aa) Merge branch 'aphelion105:main' into held-light-shadows
+- [7689cfdd](https://github.com/aphelion105/northlight/commit/7689cfddd462d08538dbf6920d77a62fec64519b) Skip shadow admission bookkeeping when the distance cut is inactive
+- [3cfc2d4e](https://github.com/aphelion105/northlight/commit/3cfc2d4e8abca9b23a278ad2411ac46c7a8b0ad7) Profile scene and EVENT costs and reduce replay capture overhead
+- [d5eb8b9c](https://github.com/aphelion105/northlight/commit/d5eb8b9cf57661894c32baf74f007629f817d409) Merge branch 'aphelion105:main' into held-light-shadows
+- [9d979999](https://github.com/aphelion105/northlight/commit/9d979999acce1349a59aacbf17dd468e5dfa23bc) Preserve world annotations and sunlight in rain
+- [d21409e5](https://github.com/aphelion105/northlight/commit/d21409e524a75244536c73e63677ab257339984f) Preserve small animated sections in detailed character shadows
+- [d6fd6bc9](https://github.com/aphelion105/northlight/commit/d6fd6bc9dfd5570a074617ffd37c9a56fe465b80) Update local light tests for the refactored shader and source
+- [31dee06f](https://github.com/aphelion105/northlight/commit/31dee06fdd21ff783327473411ec40dd73961124) Let lights held by characters cast point shadows
+- [4d8d941d](https://github.com/aphelion105/northlight/commit/4d8d941d766181cb88d594e9fabef500a6e701fb) Document x64 camera signature coverage and in-game validation for 0.4.1
+- [9a9e171c](https://github.com/aphelion105/northlight/commit/9a9e171c0e41ce238ffb76810b4ce5579dc9783b) Resolve x64 camera accessors by operand flow and the map filename format
+- [f1ade705](https://github.com/aphelion105/northlight/commit/f1ade705e6c70efd98039ba3cdc6517e27919ccd) Document x64 camera compatibility in 0.4.1
+- [a85efc8e](https://github.com/aphelion105/northlight/commit/a85efc8e6e9fc64a040c5216b282ebce6e580629) Discover x64 camera and view fields from the running client's accessors
+- [238b7370](https://github.com/aphelion105/northlight/commit/238b7370aa1341b3f1f8c57632c17909d8ef2e3a) Keep palette instance diagnostics in the merged material renderer
+- [c40ae600](https://github.com/aphelion105/northlight/commit/c40ae600c4ff2dec5b7c742de315c9f0ca291997) Merge local renderer work with the current 0.4.1 branch
+- [ce5b8eae](https://github.com/aphelion105/northlight/commit/ce5b8eaee8d2a6a7b2d2877107204a901fea6a67) Record renderer integration notes and the stock Vulkan port plan
+- [32aabf8a](https://github.com/aphelion105/northlight/commit/32aabf8a4950fb7921c12af404ab320c04d182fc) Preserve renderer capture, settings and resource lifetime work
+- [41086058](https://github.com/aphelion105/northlight/commit/41086058e6a7819d259d617ad9ec0522df321948) Preserve local fog, geometry and lighting shader revisions
+- [978d74dd](https://github.com/aphelion105/northlight/commit/978d74ddcccb391e83a71e459dfc21f3fb819de7) Scope installer process checks to the selected WoW folder
+- [d14f289f](https://github.com/aphelion105/northlight/commit/d14f289f8b7bd02c299fa3f4e2cac450e67329a8) Document Northlight release history
+- [7cea5821](https://github.com/aphelion105/northlight/commit/7cea58217cc4ee35dcac99dfc2a3b842a913ffc6) Document Vulkan lifecycle and celestial validation fixes for 0.4.1
+- [475c6d80](https://github.com/aphelion105/northlight/commit/475c6d80bd0ee42be7f6bfc328df50f84b5c83f3) Repair celestial regression fixtures against current renderer contracts
+- [57991baf](https://github.com/aphelion105/northlight/commit/57991baf5fb07803f5dd0cebc5af8b7520b42f69) Merge pull request #57 from chompDev/feat/vulkan-layer-spike
+- [f47694a8](https://github.com/aphelion105/northlight/commit/f47694a8d8c8d4ad56a6a2e835defb435b66e280) Own Vulkan effects per device and keep debug markers out of AO
+- [0f4bda84](https://github.com/aphelion105/northlight/commit/0f4bda84be6fc07d8f93d20ae940118aadd9f8fe) Check solar volume target sizes through the shared camera registers
+- [ab721447](https://github.com/aphelion105/northlight/commit/ab7214473f843833c48cec0953918c36842821ef) Preserve existing files when publishing Vulkan layer packages
+- [5f9f652e](https://github.com/aphelion105/northlight/commit/5f9f652e87db004f2df2c7b997befcb5ac7ee4fb) Restore LF line endings changed on this branch
+- [2cad68c9](https://github.com/aphelion105/northlight/commit/2cad68c9c21f195c1ec2eb05b5b2f29173ca745d) Run the Vulkan layer's passes through an effect host (groundwork G2)
+- [739d0f10](https://github.com/aphelion105/northlight/commit/739d0f10e292d418d4fe1638aff32899f08f2ea7) Read the camera and world state in the Vulkan layer (groundwork G1)
+- [8ef44a82](https://github.com/aphelion105/northlight/commit/8ef44a82c664c6c08a0f2ed34b42cf3fd88e42f6) Plan the migration of Northlight's features to the Vulkan layer
+- [77839989](https://github.com/aphelion105/northlight/commit/77839989c79d0f7d5a744bc5eb7fe826553e4009) Require a named game folder to install the Vulkan layer package
+- [3194b09a](https://github.com/aphelion105/northlight/commit/3194b09a50484d93642d8581f2e0151fd3181c2b) Add the files missing from the productise commit
+- [e7fa9bfb](https://github.com/aphelion105/northlight/commit/e7fa9bfb62311d98a12046a2910d8abedde1b719) Productise the Vulkan layer with a version.dll loader stub
+- [ce467847](https://github.com/aphelion105/northlight/commit/ce467847830b68a0a0fe18961fca3c8c9cff5f01) Leave colour bounce to future GI code in the Vulkan layer guide
+- [cbe45ea8](https://github.com/aphelion105/northlight/commit/cbe45ea8803c61fdde96cf9f51b81d4b560b1f48) Add masks, fog preservation and resource freeing to contact AO in the Vulkan layer
+- [677a6d01](https://github.com/aphelion105/northlight/commit/677a6d01592859a33b6c1b43ea701ee599baba0b) Classify draws in the Vulkan layer
+- [6ef7cc77](https://github.com/aphelion105/northlight/commit/6ef7cc773cd5d04784d0d6803e79b2afea9b4a44) Add tests for the Vulkan layer
+- [59f77201](https://github.com/aphelion105/northlight/commit/59f77201591aaf35156f4be3a6dfc10e67a4a339) Read the camera projection live in the Vulkan layer
+- [64fded36](https://github.com/aphelion105/northlight/commit/64fded36e567c7e2f4e6c758b5dbf4f59f0c822c) Port contact AO into the Vulkan layer and document it for handoff
+- [ec843c8e](https://github.com/aphelion105/northlight/commit/ec843c8e8a95a02732f102c952766e27a8ca7ece) Add a Vulkan layer spike for the stock x64 client
+- [3c48da72](https://github.com/aphelion105/northlight/commit/3c48da72450c55d8891ed4e3be5f03ca1dbda24e) Batch GameScene coverage draws and select material mode automatically
+- [2d51aad1](https://github.com/aphelion105/northlight/commit/2d51aad11394af238c57e8153cbebb6deeb9b2c8) Preserve world rain streaks and fix indoor GI influence
+- [06118ab7](https://github.com/aphelion105/northlight/commit/06118ab74f359d2047df0cc970de08d68d1d6dad) Fix volumetric shadow sampling and rain composition
+- [85227a09](https://github.com/aphelion105/northlight/commit/85227a095e39c338a1129c56805d4777a3a9436a) Replace Tirisfal skybox solar artwork in clock-only mode
+- [0db47aa2](https://github.com/aphelion105/northlight/commit/0db47aa2b391f22878ac43afe39a918d553b047f) Apply regional halo tints and reduce fog atlas passes
+- [5a215112](https://github.com/aphelion105/northlight/commit/5a21511230de0ef480bad775275e7919ad4f11d1) Preserve fog coverage on thin foliage in HDR
+- [f1f97ebd](https://github.com/aphelion105/northlight/commit/f1f97ebd37ba1fa69e93c075095a9c4118fb8eb5) Honor Forever orbits and regional solar controls in standalone D3D9
+- [a520a826](https://github.com/aphelion105/northlight/commit/a520a8269c94fb0d8a4e562ae066c95b0404bce7) Apply regional celestial controls to standalone x64 sky billboards
+- [7ed70b9a](https://github.com/aphelion105/northlight/commit/7ed70b9a363f48b4f46828a21d4ab24674fd63aa) Stabilize clock-only solar transmission as the disc enters view
+- [2c6b41ea](https://github.com/aphelion105/northlight/commit/2c6b41ea167bbf709c65ede0cbfbd1a27959d90f) Preserve sky fog and glare around thin silhouettes and sky-only views
+- [485d3a9f](https://github.com/aphelion105/northlight/commit/485d3a9fc9361d6ad9905e899c579b47e865ebe2) Roll the latest renderer fixes into Northlight 0.4.1
+- [ef093d4a](https://github.com/aphelion105/northlight/commit/ef093d4a4d6c82472ae8655b3ff3983ed577d144) Document unreleased celestial and model capture fixes
+- [d896d74e](https://github.com/aphelion105/northlight/commit/d896d74e27fa5b56c8ad0b2d7469827bb3c228b6) Document M2 capture and celestial orbit updates
+- [643a2219](https://github.com/aphelion105/northlight/commit/643a22190d0197a67f6d50783d09e3a0767d626c) Fuse M2 material and model normal capture on x86 and x64
+- [c2976325](https://github.com/aphelion105/northlight/commit/c2976325a0b0f9eba1d8472dff372a2c56d73ff5) Keep clock-only celestial lighting on the native orbit
+- [68a6006f](https://github.com/aphelion105/northlight/commit/68a6006fb200e0569f1ca05e9502d38a9697dce5) Update the Northlight 0.4.1 changelog
+- [f30ed25f](https://github.com/aphelion105/northlight/commit/f30ed25f1498c7ab93ea6e2db3decab027054369) Align fog depth and celestial lighting and profile world composition
+- [d9b3c386](https://github.com/aphelion105/northlight/commit/d9b3c3867f1f79a333408910de1280b142617217) Merge pull request #56 from chompDev/feat/tideglass-x64-transport-reflections
+- [e01bb6a4](https://github.com/aphelion105/northlight/commit/e01bb6a4aa2e49f11571314533437c97eba0c423) Fix Vulkan scenery build and x64 layout test compilation
+- [d3085b6b](https://github.com/aphelion105/northlight/commit/d3085b6b172b0664a5b66ccd6092020b680c02eb) Reflect Tideglass transports on x86 and native Vulkan
+- [510ed838](https://github.com/aphelion105/northlight/commit/510ed838f0e0ee0867e0e62163ab0191b71cccdd) Merge remote-tracking branch 'fork/main' into codex/pr-56-transports
+- [e2e00d6c](https://github.com/aphelion105/northlight/commit/e2e00d6cc6ad87e23f504430d5f10594a845c3a5) Reuse tracked geometry and constants for model normals
+- [53c1cca2](https://github.com/aphelion105/northlight/commit/53c1cca27ade4e382d3fc5bd70f12d82bf0a3bbe) Modernize renderer resource lifetimes and settings modes
+- [6bb6a83b](https://github.com/aphelion105/northlight/commit/6bb6a83bc69c4708514c24ce6d813ca9c9774c6d) Build the Northlight renderer as C++23
+- [65140cf5](https://github.com/aphelion105/northlight/commit/65140cf5777ea5a1ab0c018880e4f7b5b3131ff2) Scope installer process checks to the selected WoW folder
+- [e0380aff](https://github.com/aphelion105/northlight/commit/e0380aff07d99ba10bb5a36ad5a793bca60c5567) Make procedural sky clouds opt-in
+- [142a259e](https://github.com/aphelion105/northlight/commit/142a259e1ee93c6228b413fd97fd81082e9f2919) Document the x64 transport reflection work
+- [e25c5e10](https://github.com/aphelion105/northlight/commit/e25c5e10fa73e8cff59e84f7ae828e24a39848f6) Give Tideglass live reflection asset slots to the displays nearest the camera
+- [cfa547a5](https://github.com/aphelion105/northlight/commit/cfa547a596ed2c2cf8b4185d048dac1a40177ca3) Reflect x64 transports in Tideglass owned reflections
+- [d5e3d5f6](https://github.com/aphelion105/northlight/commit/d5e3d5f6cd9e889d5f213171311481738dc61552) Locate Tideglass x64 inputs from code signatures
+- [ceb1c8b9](https://github.com/aphelion105/northlight/commit/ceb1c8b9e809f5b5cd78cc098239fc2ae0309b7b) Document Northlight release history
+- [8623f36e](https://github.com/aphelion105/northlight/commit/8623f36e6bf2e7adeb91313458f21e83ac18884e) Merge pull request #55 from aphelion105/codex/draw-distance-slider
+- [b2b21c07](https://github.com/aphelion105/northlight/commit/b2b21c07c3df05310a55a1b10dbfd0d256cadc86) Add a live world draw distance slider
+- [bd9feb09](https://github.com/aphelion105/northlight/commit/bd9feb095af840c4dc4937aa408de7a1b7997e6f) Merge pull request #54 from chompDev/fix/replay-envelope-review
+- [584b292b](https://github.com/aphelion105/northlight/commit/584b292bee8be44b94e00c8e21c9ad8281d95cc8) Fix replay envelope timing, negative-entry and diagnostics issues
+- [9d490dbd](https://github.com/aphelion105/northlight/commit/9d490dbdb431ec66204e0d5ce9b426d42b61a70a) Fix translucent depth and DXVK regression checks
+- [60758a3c](https://github.com/aphelion105/northlight/commit/60758a3c26178084eb90013603d579a27a19373b) Merge pull request #52 from chompDev/feat/dxvk-3.2
+- [10ff29f8](https://github.com/aphelion105/northlight/commit/10ff29f8be4e461c6f5f4482a25e274aef4bb0b7) Defer DXVK 3.1.1 cleanup and drop local-only files from the plan
+- [d785cf8e](https://github.com/aphelion105/northlight/commit/d785cf8e65de018055a8e7b0d8ac2036da9afe3d) Record the DXVK 3.2 covered-window stall check and close phase 3
+- [93076eb4](https://github.com/aphelion105/northlight/commit/93076eb4e5fc0bd71a2d363a6375eb81a1dbebe5) Record the DXVK 3.2 in-game results for the x64 and x86 clients
+- [2492c9f4](https://github.com/aphelion105/northlight/commit/2492c9f47eae85f29356a35845ebada2ed791197) Record the post-rebase DXVK 3.2 verification results
+- [75ed6518](https://github.com/aphelion105/northlight/commit/75ed6518ca148add1c247798e6382fd32bfe942d) Enable DXVK 3.2 for expanded HDR material and temporal zero weight
+- [34b635d7](https://github.com/aphelion105/northlight/commit/34b635d7db4d5329a61521dca3086b8cae75bfd4) Bundle DXVK 3.2 as the default backend
+- [527b88fc](https://github.com/aphelion105/northlight/commit/527b88fc5db9693965a93096e7dcda1b8ecd749e) Merge pull request #53 from chompDev/fix/fgs2-room-diffuse-twice
+- [cd570306](https://github.com/aphelion105/northlight/commit/cd570306875486813baba1e09c4922cb27801eba) Read the FGS2 v3 room diffuse block once
+- [55dd93be](https://github.com/aphelion105/northlight/commit/55dd93bed669e45d31f74a3fcc70912058e2cf4f) Merge pull request #51 from chompDev/fix/broken-gpu-tests
+- [de39f736](https://github.com/aphelion105/northlight/commit/de39f7360f0ba5845852e26ef14bbc6a1267deab) Give the lamp variant asset stub an origin()
+- [e6832513](https://github.com/aphelion105/northlight/commit/e68325132e51ea2bbcccf3349ab3b7320f63d68e) Name the misfiled d3dcompiler in the pin error
+- [f6e05a0f](https://github.com/aphelion105/northlight/commit/f6e05a0f46b682e8a963111a9aed74e32ab03ab1) Run capture fixtures through a short path alias
+- [73ff0981](https://github.com/aphelion105/northlight/commit/73ff0981776127185409e95976dadee4214f53be) Model the linear SDR composite in the GI fallback oracle
+- [5bdb7b97](https://github.com/aphelion105/northlight/commit/5bdb7b970c4c44177a3f8ed84c50397f02808bf4) Select the current WorldRenderer API in screen-effects includers
+- [5eb1922c](https://github.com/aphelion105/northlight/commit/5eb1922c2e3fe1734c41d7ad6a56b5dc090245aa) Merge pull request #50 from chompDev/fix/cave-interior-reflection
+- [0306f06c](https://github.com/aphelion105/northlight/commit/0306f06ca1ffd492972e2c8aa6660e00b6a15971) List the WMO openings test in the test inventory
+- [f2bc2688](https://github.com/aphelion105/northlight/commit/f2bc2688e14e68f56afa06a57013269185b2820e) Keep wide-open WMO interiors in distant Tideglass reflections
+- [16e207f3](https://github.com/aphelion105/northlight/commit/16e207f3256ce52a2995cac6828da1e6657eae25) Restore grass lighting over authored M2 surfaces
+- [399cdf47](https://github.com/aphelion105/northlight/commit/399cdf47631794a8ba02f4d9ff1a20e9b79ea020) Integrate the source-linked x64 Vulkan client and Tideglass fixes
+- [cb720ae1](https://github.com/aphelion105/northlight/commit/cb720ae1092676a927931546b0ae5b6442d50249) Share cloud shadows with the sun and light native sky flashes
+- [ee4601a0](https://github.com/aphelion105/northlight/commit/ee4601a044d7a6298a7f978563086bc4f7d57b9e) Retain distant terrain in directional shadow cascades
+- [41db446f](https://github.com/aphelion105/northlight/commit/41db446f4c9e6697e3b0c738c0bcafd9ebd98fd9) Verify the lunar actor visibility shader route
+- [2e492dac](https://github.com/aphelion105/northlight/commit/2e492dac9a3df7a766b3b17716c36add738a8a1e) Keep moving outdoor actors out of the room lighting pass
+- [9751fcc6](https://github.com/aphelion105/northlight/commit/9751fcc6431cfb84f64e3c68980cdca5b48294be) Attenuate moonlight through procedural and native clouds
+- [009def44](https://github.com/aphelion105/northlight/commit/009def443529bc16f2f9a195c0fed57d22cb0738) Fuse DXVK M2 material capture in SDR and HDR on x86 and x64
+- [540bd6e1](https://github.com/aphelion105/northlight/commit/540bd6e1225c36b10be7b2594cea7ddb5f0d75d7) Preserve native room lighting on posed M2 receivers
+- [75373843](https://github.com/aphelion105/northlight/commit/753738436eeacbef752be571888987b9082e067d) Keep baked indoor lighting consistent across WMO layers
+- [414ffcec](https://github.com/aphelion105/northlight/commit/414ffcec9c50d3624a8f954f2c050ba153a702b8) Keep half-lit outdoor players out of the interior composite
+- [54e266d6](https://github.com/aphelion105/northlight/commit/54e266d68daaaca25d43a35d4babe631416b777f) Check current rain mask and command stream contracts
+- [23c9cf0c](https://github.com/aphelion105/northlight/commit/23c9cf0cc0005e361db71a73c2848d1ce958f6ec) Merge pull request #49 from chompDev/fix/audit-state-blocks
+- [39bac5dd](https://github.com/aphelion105/northlight/commit/39bac5dd9d9ae4cb721f0d2fc524d51f406dc905) Read the fake-device trace after replay drains
+- [ba26d8b3](https://github.com/aphelion105/northlight/commit/ba26d8b388e91d769fc53721f50c3ff3a9e3ce7a) Merge main into the state-audit fix
+- [3c8e0dde](https://github.com/aphelion105/northlight/commit/3c8e0ddefaad0e732c57a22f8d8c0fefd126cc27) Audit only successful changes to live D3D9 state
+- [256af5c2](https://github.com/aphelion105/northlight/commit/256af5c2c9a9b4146b30ca61a3ee91971c64c893) Audit only Sets that reached the device
+- [4c57bf9d](https://github.com/aphelion105/northlight/commit/4c57bf9dd5e97e294879beedd9ba6cdb94997da9) Merge pull request #44 from chompDev/fix/build-combo-review
+- [a69a6177](https://github.com/aphelion105/northlight/commit/a69a617716f655ba34dece33e15bbe093118a6ec) Document the pinned StormLib CMake requirement
+- [8832d84a](https://github.com/aphelion105/northlight/commit/8832d84a474ae0f2c16cc30f647e049a99b023f3) Preserve renderer inputs and report missing Tideglass sources
+- [feb140ec](https://github.com/aphelion105/northlight/commit/feb140ecd0ba8d5c9043a57a34a085dd74ae097a) Leave IDE folders out of the renderer source identity
+- [ea823f73](https://github.com/aphelion105/northlight/commit/ea823f73dc4bafb4b7f7837e07df735ebcddff7f) Test the combo build's configure and product wiring
+- [6782d8e1](https://github.com/aphelion105/northlight/commit/6782d8e1faaf2a5d9ce578970a33b1feb4e6c6e8) Document what --jobs controls in the combo build
+- [1881280f](https://github.com/aphelion105/northlight/commit/1881280f89ce22fc84ca054798bedd3401800610) Report missing build tools and an unreviewed export clearly
+- [ea76c8c8](https://github.com/aphelion105/northlight/commit/ea76c8c8eebd25e16171fa8891b3e7d774e0a34c) List the x86 asset bundle among the combo products
+- [d16d9b36](https://github.com/aphelion105/northlight/commit/d16d9b367895d4d22554ed3d355b94cbf548fca5) Configure the combo core from an empty CMake cache
+- [925c8fb5](https://github.com/aphelion105/northlight/commit/925c8fb5bf1b614d8369ee2bbd36815c81d349d3) Keep the llvm-mingw tool names in the combo configure
+- [f200b3e1](https://github.com/aphelion105/northlight/commit/f200b3e1b5e446474f9ebda0fc81acc4b8fb33fd) Merge pull request #43 from chompDev/fix/rain-mrt-target-change-unbind
+- [6dc097ce](https://github.com/aphelion105/northlight/commit/6dc097cefb16474392e3e37ad58cc1cf7ddb18f1) Require an executed rain MRT check to pass
+- [56ab837a](https://github.com/aphelion105/northlight/commit/56ab837a5c2665d1a6f2d15b05177d30a39b541a) Unbind the rain mask before the game changes its targets
+- [6ccc7fa5](https://github.com/aphelion105/northlight/commit/6ccc7fa522bb504e6e1d391130f06f7ebb7e853b) Merge pull request #42 from chompDev/test/reset-releases-world-refs
+- [4b0c376e](https://github.com/aphelion105/northlight/commit/4b0c376e4f3ba4b22ac6be5dbba68f148a59e0ad) Describe the Reset fixture precisely
+- [1ce7d6c9](https://github.com/aphelion105/northlight/commit/1ce7d6c9680213ea6bbe034036a8aa5904041d90) Test that Reset releases the frame's world depth and target
+- [8d1f2189](https://github.com/aphelion105/northlight/commit/8d1f21897644b569c0d38ee5db6fd0ae90260d1e) Merge pull request #48 from chompDev/perf/query-pending-flag
+- [42ec8c50](https://github.com/aphelion105/northlight/commit/42ec8c5010120f401a60b79931ad286d1a6ce2e5) Track pending queries with a flag instead of searching
+- [c8955900](https://github.com/aphelion105/northlight/commit/c89559000ba10cb9e6bc276be1c88226a3606787) Merge pull request #47 from chompDev/docs/create-now-thread-comment
+- [5c70ac4a](https://github.com/aphelion105/northlight/commit/5c70ac4af01bf6e611e7e36b75b3401ece12fe0c) Say which thread createNow runs on
+- [f83ea40c](https://github.com/aphelion105/northlight/commit/f83ea40cc625a16034a0baee9b9be0281aabb29c) Merge pull request #46 from chompDev/fix/poll-query-buffer-size
+- [c232c586](https://github.com/aphelion105/northlight/commit/c232c586f8d5d6a3255a1affca5e5e4e7d551fd3) Cover full oversized query results through StreamDevice
+- [b5c9867c](https://github.com/aphelion105/northlight/commit/b5c9867c4f5682b9030287e2eb23ac8240abb0df) Never poll a query result larger than the poll buffer
+- [05525ace](https://github.com/aphelion105/northlight/commit/05525acebb889581824e2da20b021b9e3e44baaf) Merge pull request #45 from chompDev/fix/retire-failed-queries
+- [73941965](https://github.com/aphelion105/northlight/commit/73941965b5d08a8adf6e2e242a08499089816a2b) Stop polling non-event queries after their GetData fails
+- [fb2ffb13](https://github.com/aphelion105/northlight/commit/fb2ffb139a5cf3cc48d013defbc27c13a4c67e18) Add an opt-in model-normal sample grid for x64 DXVK
+- [58780ea2](https://github.com/aphelion105/northlight/commit/58780ea2f6557d05f1fd942351543bc05f45777c) Profile D3D9 mirror resets and pose certificate misses
+- [72d76728](https://github.com/aphelion105/northlight/commit/72d7672864665c8ec1e5a5e7607cb99e3ca45f4a) Merge pull request #41 from chompDev/fix/build-renderer-review
+- [e0fac10b](https://github.com/aphelion105/northlight/commit/e0fac10b56a9c552ed8e02aaddcfdd9fedd15276) Run independent build generators concurrently
+- [1bb279ac](https://github.com/aphelion105/northlight/commit/1bb279ac6d6fe4bfaa33b5bf0d4fe08705b96f1a) Always relink when the build identity is unchanged
+- [eae2d9d4](https://github.com/aphelion105/northlight/commit/eae2d9d43c298365a7570d109bf8e85760f41c1b) Keep the per-build identity out of the shared compile flags
+- [f58e9ac3](https://github.com/aphelion105/northlight/commit/f58e9ac3676b596e9dd3a49c8339674dd4031756) Replace the renderer DLL only after both links succeed
+- [b31d117e](https://github.com/aphelion105/northlight/commit/b31d117ecb8511f2f188e24bdfb88986fbac52f8) Keep the default Zig local cache in the repository
+- [73e91486](https://github.com/aphelion105/northlight/commit/73e9148682fd1d2a01724c2ba45c943996b8cfd2) Check every effects shader entry against effects.hlsl
+- [8ebca3bc](https://github.com/aphelion105/northlight/commit/8ebca3bc43571fd6a763ca74883b5f48ec888962) Read build manifests as UTF-8
+- [989d447e](https://github.com/aphelion105/northlight/commit/989d447ecd5b4f65b8ea29e92ec6d411a610bf6b) Reject unknown build_renderer.py arguments
+- [914fe53e](https://github.com/aphelion105/northlight/commit/914fe53e0b981f90ea417a2d0b1388b41f561945) Reuse point-shadow bounds and render target state
+- [ab6f945c](https://github.com/aphelion105/northlight/commit/ab6f945cd9a828103ceeb7e6e425749d3d425ea9) Reuse model-normal replay bindings on x64 DXVK
+- [2a3d1669](https://github.com/aphelion105/northlight/commit/2a3d16690ac55aacad401a5bb6f3597849df6744) Reduce normal map cache churn on x64
+- [e77b8bb9](https://github.com/aphelion105/northlight/commit/e77b8bb95e92f90bbd5d99f354ab8b1949054a43) Keep benchmark staging usable at the NTFS link limit
+- [1f08b862](https://github.com/aphelion105/northlight/commit/1f08b862a5a3a2bae0e16625e10bf19221eacb74) Reuse unmark stencil state across compatible DXVK draws
+- [b8337027](https://github.com/aphelion105/northlight/commit/b83370274c40faa5a6393c9628166c2f38449b62) Apply sheltered probe bounce to baked room surfaces
+- [882ead97](https://github.com/aphelion105/northlight/commit/882ead97dbeaf6fe9e0a038e9d4679edfdc34a8a) Align gameplay benchmark markers with renderer QPC
+- [762c467e](https://github.com/aphelion105/northlight/commit/762c467e7c970b6399bc39b9d4b7d5629aa0c0df) Restore indoor GI and AO across x64 client updates
+- [128a698c](https://github.com/aphelion105/northlight/commit/128a698c3a98eaba1facc4adfe98ff95cb5e0790) Add the rotating Valgarde benchmark and reduce renderer replay work
+- [a94460e2](https://github.com/aphelion105/northlight/commit/a94460e248c0fce586a934d4c5bdc59716f90573) Add live world draw distance control
+- [373c50aa](https://github.com/aphelion105/northlight/commit/373c50aa347077581c1b721ee69a8ade7f2fef11) Keep the Northlight settings interface in English
+- [5b62b2f4](https://github.com/aphelion105/northlight/commit/5b62b2f461d336bd729d59b048dc025b8ed43df6) Merge pull request #40 from chompDev/fix/lantern-anchor-variant
+- [55967415](https://github.com/aphelion105/northlight/commit/559674155322abbbccf25586911f46a13a538f70) Merge upstream main into fix/lantern-anchor-variant
+- [55d73c57](https://github.com/aphelion105/northlight/commit/55d73c57a47b7fcfcc5d6c9fc762319fab7e1db3) Make rigid M2 baked room lighting configurable
+- [1b6ec681](https://github.com/aphelion105/northlight/commit/1b6ec6819d0f88ed5c7819290c21712801fc6f52) Merge Chomp room-lit M2 and hanging lantern fixes
+- [f5ce3463](https://github.com/aphelion105/northlight/commit/f5ce3463b5409cd557fdd6057e80861b12d8fa2e) Apply the reviewed lantern flame to its installed model variant
+- [a78db929](https://github.com/aphelion105/northlight/commit/a78db929e9cb4f4faef270eccf38c4526c74da1b) Keep authored room fill on rigid M2 doodads
+- [d8074590](https://github.com/aphelion105/northlight/commit/d8074590b202bc8cc92c815ee73d881d65ee5681) Merge upstream main into fix/lantern-anchor-variant
+- [d1f0a801](https://github.com/aphelion105/northlight/commit/d1f0a80178ed7454587182dfe06cf007f454dcf2) Rebuild scene caches for indoor probe lighting
+- [9b920c15](https://github.com/aphelion105/northlight/commit/9b920c157e8248b96f21fa8ac5795738b347e027) Apply the reviewed lantern flame to its installed model variant
+- [43c8c5c8](https://github.com/aphelion105/northlight/commit/43c8c5c8e81ceb44c12107b9bfe5419fe76e3e17) Merge pull request #39 from chompDev/perf/world-cache-build-speed
+- [4f873446](https://github.com/aphelion105/northlight/commit/4f873446c70085a0f49a776927337e0656f3ea6c) Document the world cache build speed work
+- [679c9bba](https://github.com/aphelion105/northlight/commit/679c9bba7b83ba687cf274cfa66289d284fe23a5) Build the instance maps from one shared queue, reusing continent models
+- [c1d2af78](https://github.com/aphelion105/northlight/commit/c1d2af7836d498f664739c0fb4372c28ce56ed9a) Build the world cache in parallel map parts
+- [5d5e078c](https://github.com/aphelion105/northlight/commit/5d5e078c8a9bf32d23624ba484e025339fee7a22) Add indoor probe fill and prepare Northlight 0.4.1
+- [db0d81fd](https://github.com/aphelion105/northlight/commit/db0d81fdd080d83ad650205294697fb0dd53ae69) Restore source-owned lamp shadow exclusions
+- [539547e9](https://github.com/aphelion105/northlight/commit/539547e9b2adc173a4c960355c775430f6795451) Merge rigid lamp shadow fix into main
+- [c4a919a5](https://github.com/aphelion105/northlight/commit/c4a919a588fe9985bf6790ba932fa610bf1e3736) Keep merged rigid props out of the actor shadow radius
+- [02c9c3f3](https://github.com/aphelion105/northlight/commit/02c9c3f31e76e3da8ad8fa7dff6e634b6bc0c9e6) Merge aphelion105 main with proxy and settings updates
+- [a21c2358](https://github.com/aphelion105/northlight/commit/a21c2358c9f52e5b646ef8d3b2b97e7ff6c0c068) Merge pull request #38 from chompDev/benchmark/effects-off
+- [6aaffbe3](https://github.com/aphelion105/northlight/commit/6aaffbe3d917ec0f574e5d9f3cba5893bff1b054) Verify benchmark effect overrides against D3D9 logs
+- [abdd5e93](https://github.com/aphelion105/northlight/commit/abdd5e931be0cc1c13d2ba87053adcf99c8fcb14) Fix failing test on 64 bit linux
+- [2198d80f](https://github.com/aphelion105/northlight/commit/2198d80f65d5f44db1858fb102ca80b41eb80ecb) Added ability to disable all northlight effects for a benchmark
+- [be24ba73](https://github.com/aphelion105/northlight/commit/be24ba7350bda0399b11a530da171b060f5cd00a) Merge branch 'codex/qa-scene-hotkey' into main
+- [cf6961bb](https://github.com/aphelion105/northlight/commit/cf6961bb693c0f31b08aa0ad894d8e343e1cfcdf) Add QA scene capture and Ctrl+Alt+F12 shortcut
+- [32bc0105](https://github.com/aphelion105/northlight/commit/32bc0105f8ad79b5b6ac71be76e9a44762cc2c76) Merge branch 'codex/ratchet-pan-x86' into main
+- [0dcdf5ac](https://github.com/aphelion105/northlight/commit/0dcdf5ac4312fd408bb0385186e02cc024b9a34a) Anchor Present timing and streamline palette root capture
+- [cfe0fddb](https://github.com/aphelion105/northlight/commit/cfe0fddb4f8781599ada70748770c0538693c406) Reduce Ratchet replay and capture costs
+- [19d76e14](https://github.com/aphelion105/northlight/commit/19d76e14d9a959a1d8adc82920c6e6529d53b481) Reduce DXVK EVENT stalls on x86 camera turns
+- [56cd1342](https://github.com/aphelion105/northlight/commit/56cd13429fb9985ddf4f4002e665e427d0cada04) Report DXVK command and GPU progress for slow EVENT waits
+- [6f1aee2e](https://github.com/aphelion105/northlight/commit/6f1aee2ee442b0ca8bf62222e17749a857039238) Keep large replay copies warm and limit refill bursts
+- [1e944399](https://github.com/aphelion105/northlight/commit/1e94439996ddfce25a243fd47f3dbbe1590d3576) Port grouped settings menu to the D3D9 overlay
+- [8e443e0e](https://github.com/aphelion105/northlight/commit/8e443e0e374867ed4b1f16c8a036109d7c5a2ff0) Port regional appearance editing and installer review
+- [59220675](https://github.com/aphelion105/northlight/commit/59220675d67eba4d2d8488fd40242cde17c21aae) Integrate shared renderer and Direct3D QA updates
+- [3e7b0d09](https://github.com/aphelion105/northlight/commit/3e7b0d0948889cdb80836c9b1432d960c184be2d) Merge Tideglass 0.2.0 Windows proxies
+- [89b2ba24](https://github.com/aphelion105/northlight/commit/89b2ba24537b2422ffda9343106064287e5bb8ce) Integrate Tideglass 0.2.0 with the Windows proxies
+- [39b2054a](https://github.com/aphelion105/northlight/commit/39b2054a8ec03a7b80f22f1a5df393b741f4b160) Avoid repeated shadow attachment grid calculations
+- [c1e905ba](https://github.com/aphelion105/northlight/commit/c1e905ba732270841e1969bb4f75490a1cc4d754) Reduce position and terrain bounds work
+- [d11b6a5f](https://github.com/aphelion105/northlight/commit/d11b6a5f31109270271e46d74f2d6225dff52ea3) Accelerate Windows material cache hashing
+- [9212fa5b](https://github.com/aphelion105/northlight/commit/9212fa5b738db319afd635c6ddb7b8a19055f672) Reuse scene depth scratch for material capture
+- [fddebe4e](https://github.com/aphelion105/northlight/commit/fddebe4e16dab2ca4c54bddf1f1336e6309d4629) Reuse mirrored attachments for hybrid model normals
+- [935215b3](https://github.com/aphelion105/northlight/commit/935215b36359d95917398715eef724e052208109) Anchor Present timing and streamline palette root capture
+- [21c5297b](https://github.com/aphelion105/northlight/commit/21c5297bf93f204d157050daa149fea6226736c5) Reduce Ratchet replay and capture costs
+- [70aae4c2](https://github.com/aphelion105/northlight/commit/70aae4c2adf5c2597d00d49b87c1630bfdbe4db0) Reduce DXVK EVENT stalls on x86 camera turns
+- [9f6356e7](https://github.com/aphelion105/northlight/commit/9f6356e7a877c8645270680e98ac6b3bb8e23fa4) Report DXVK command and GPU progress for slow EVENT waits
+- [afc2f360](https://github.com/aphelion105/northlight/commit/afc2f3602aba504a7c60484b664e91393abbe90e) Keep large replay copies warm and limit refill bursts
+- [08ac9a12](https://github.com/aphelion105/northlight/commit/08ac9a12026fd04e1d335e66cf73b6318f0bc8ff) Add opt-in RenderProfile to gameplay benchmarks
+- [70da40dc](https://github.com/aphelion105/northlight/commit/70da40dc10889021bc5a2fb76bc56f9f4a6f9267) Merge pull request #37 from chompDev/bench/gameplay-x64-locale-display
+- [15d8d10b](https://github.com/aphelion105/northlight/commit/15d8d10b22f1317c1f338fbd44b1a248b13f559c) Made benchmark locale agnostic instead of requiring enUS Improved description text regarding resolutions Improved error handling when trying to run the game and output on different drives
+- [a3ee523b](https://github.com/aphelion105/northlight/commit/a3ee523b5b921618b5735d5660176375b2de7e49) Diagnose gameplay benchmark focus failures
+- [f84f10a5](https://github.com/aphelion105/northlight/commit/f84f10a51fbe37440533df3b9be4b9250a5072b2) Bound world capture and avoid zeroing replay buffer copies
+- [b2fb791d](https://github.com/aphelion105/northlight/commit/b2fb791de0f01d50fcc748c2f97782331bf48d5a) Raise x64 CommandStream large-buffer shadow limits
+- [da8ec338](https://github.com/aphelion105/northlight/commit/da8ec3388ceb2fc51c1c3ae48a3b95d18e1b093d) Optimize model normal MRT and x64 replay batching
+- [8239cc5e](https://github.com/aphelion105/northlight/commit/8239cc5ef5fb1c5b5ebb8fc926f923aa9c82e4e5) Reject single-level snow texture lookalikes
+- [dde717d8](https://github.com/aphelion105/northlight/commit/dde717d82b7bfc8fd42482c9e172b8cde97bb3b7) Merge world lighting catalog and renderer fixes (#36)
+- [c6597f73](https://github.com/aphelion105/northlight/commit/c6597f73b7649011f2675c1545a9b81f19f30500) Address world lighting catalog review
+- [79a4a85a](https://github.com/aphelion105/northlight/commit/79a4a85a598b429ef8108c04b01bc4d5551097a4) Translate world lighting catalog and testing guide to English
+- [d3c3cd5f](https://github.com/aphelion105/northlight/commit/d3c3cd5f5d2a8722eb6d6475ee0cbec224320837) Verify merged catalogue offsets and linear SDR response
+- [b2477191](https://github.com/aphelion105/northlight/commit/b2477191abcf046cc9f2cdc92eac8b31e12f03a4) Integrate main and publish provisional world light decisions
+- [8a6c7465](https://github.com/aphelion105/northlight/commit/8a6c74650ff36b13e4e832ccf440249c190dd723) Omit detached MOLT lights from the Hyjal ruin
+- [eccbc6ee](https://github.com/aphelion105/northlight/commit/eccbc6ee29121d3c8a3a046e95f4b19fd248e153) Open the ancient draenei lamp light aperture
+- [f0e34bc5](https://github.com/aphelion105/northlight/commit/f0e34bc537075346175ab4b394e2b33330023ed0) Open the Iron Dwarf wall lamp light aperture
+- [70913fb5](https://github.com/aphelion105/northlight/commit/70913fb5cd51f52c6d4f30ed6a6c8d79be69c918) Respect explicit WMO point shadow flags
+- [064062c1](https://github.com/aphelion105/northlight/commit/064062c127221b8e8edeab2062b2f2302ab44950) Tune Scholomance fixture spill and candle colors
+- [d531d07a](https://github.com/aphelion105/northlight/commit/d531d07a8121d05de444d221a685b564b9ea3e18) Remove detached Dun Morogh cave lights
+- [7d616673](https://github.com/aphelion105/northlight/commit/7d616673bb37758e1ef6f52e228ef434ec1d66ba) Keep scaled outdoor M2 lighting in the GI pass
+- [e297c75f](https://github.com/aphelion105/northlight/commit/e297c75f70badcc53317d149d3dad87cfa9ca015) Light the Doomguard hologram pedestal
+- [cc381bd1](https://github.com/aphelion105/northlight/commit/cc381bd18cff3ea2e6ffed10f0f0ee13edeeced8) Use cool spill for the blue draenei rays
+- [ec931519](https://github.com/aphelion105/northlight/commit/ec9315198ec239947ea3a7e6c07e3cd0ae3a661d) Reduce red spill from the orange draenei rays
+- [80ba7f50](https://github.com/aphelion105/northlight/commit/80ba7f505c4158a5783817a9d1a88162616e3c41) Light both sides of the Forsaken signpost lantern
+- [bc69f8be](https://github.com/aphelion105/northlight/commit/bc69f8be4a16879e112e4530e4882995ca73cd97) Light the phoenix quill from its visible flame
+- [d1a00895](https://github.com/aphelion105/northlight/commit/d1a0089566f3ef35f28e1c5648d247d3f76c09ad) Light the Grizzly Hills signpost from its lantern opening
+- [0e7fdcce](https://github.com/aphelion105/northlight/commit/0e7fdcce834f012980767c67d7ce981957b36b70) Limit the Halls of Stone machine light to nearby geometry
+- [87d06660](https://github.com/aphelion105/northlight/commit/87d06660a47c4bb74379a58a4c6997648e5356e8) Light the burning ship without leaking through its rails
+- [082874b9](https://github.com/aphelion105/northlight/commit/082874b9beb22e51e2582d752067a437960964df) Apply probe occlusion to rigid room-lit models
+- [c64e2e90](https://github.com/aphelion105/northlight/commit/c64e2e901960f46101c5e819e27001e00c654adb) Contain Dalaran fountain light with the stone basin
+- [21aa1f4e](https://github.com/aphelion105/northlight/commit/21aa1f4efee9870b47129cf668f9bc53085efe2f) Keep Dalaran portal light close to the sill
+- [0e86321d](https://github.com/aphelion105/northlight/commit/0e86321d8ff8657f2e080d53a312afaa3c919e6d) Light the snowy signpost fixtures in Utgarde Pinnacle
+- [003537ae](https://github.com/aphelion105/northlight/commit/003537ae6e3edb51b8a3db16bb77507096301feb) Light the Oracle wall lanterns in Sholazar Basin
+- [47973cab](https://github.com/aphelion105/northlight/commit/47973cabbaa48251c9a1e40cce20abd8a17bea7c) Light the Oracle lampposts in Sholazar Basin
+- [02310446](https://github.com/aphelion105/northlight/commit/02310446164b3d53628945b12b737e66af843ac2) Light the stones around Wailing Caverns braziers
+- [87dc3e8d](https://github.com/aphelion105/northlight/commit/87dc3e8d55a0dc7468089e8fb5c8ad1c7e2094bd) Move the wolvar cookpot light toward the ember bed
+- [9a7edd23](https://github.com/aphelion105/northlight/commit/9a7edd2381f56a0015c4a0297cc227d79c417664) Lift the green orc brazier light above the bowl
+- [8fd61848](https://github.com/aphelion105/northlight/commit/8fd618483751695cb39396452208421fa83d0987) Keep green spill outside the Plaguelands lamp holder
+- [94670300](https://github.com/aphelion105/northlight/commit/94670300c3d2f2d439753826acc4beafdc62c2c7) Keep the original catalog guard around the Borean offset
+- [06e04ca9](https://github.com/aphelion105/northlight/commit/06e04ca9fa70a756dab1905e58bec7e8b00b152e) Raise the Borean blue bonfire light above its bowl
+- [f9e6cf03](https://github.com/aphelion105/northlight/commit/f9e6cf03a8ce2b38a3947c73f57855685f37ca36) Limit candle spill around the Snobold cave meal
+- [62b3856c](https://github.com/aphelion105/northlight/commit/62b3856c82678d2c6bebc1392f73ea8f469916ab) Raise the large fire pit light above its bowl
+- [e0561a85](https://github.com/aphelion105/northlight/commit/e0561a857f6412a2eeb4f409fa09deb23588bcfc) Raise the Anvilmar lamppost light above the stone cup
+- [1f6933db](https://github.com/aphelion105/northlight/commit/1f6933dbc2e0c52490892eefc7c37c4a4c2f28a2) Limit candle spill in the Booty Bay gunshop
+- [bcdd76f9](https://github.com/aphelion105/northlight/commit/bcdd76f9d14e7021e18f9f302f97584b80cab485) Tune the Grizzly Hills trapper lantern light
+- [af5762c8](https://github.com/aphelion105/northlight/commit/af5762c8989776b4f8cdc82768864d82822c792f) Add a shadowed green light to the chemistry flask
+- [783ac1ca](https://github.com/aphelion105/northlight/commit/783ac1caa83737514bc3bd3ef4f321a3df2cf88f) Preserve prelit model highlights in SDR
+- [d22146ad](https://github.com/aphelion105/northlight/commit/d22146ad9471057c1502daac7c0bfd726ac4817c) Keep the iron dwarf lantern panel lights separate
+- [6706e92f](https://github.com/aphelion105/northlight/commit/6706e92f918c80e9074ec60cb2e471266c776076) Pin the stock Blackrock stove firebox light
+- [4f3bfd42](https://github.com/aphelion105/northlight/commit/4f3bfd420944a9bc1bd3793e20bd5a051ffa9ee9) Raise Shadowmoon brazier light into its flame
+- [21f6d689](https://github.com/aphelion105/northlight/commit/21f6d6893a9ec091a23dee31669463d33c5ac082) Reduce baked tint on two Utgarde Pinnacle rugs
+- [1a7d478a](https://github.com/aphelion105/northlight/commit/1a7d478a7a468a8194aa5aa6c5ae9a5781f1fc77) Allow GI to finish between animated aurora updates
+- [c0cfa204](https://github.com/aphelion105/northlight/commit/c0cfa204c2f361a9fcb1313128fc3081d4541383) Add bounded cyan spill to saronite deposits
+- [98810c33](https://github.com/aphelion105/northlight/commit/98810c33cb3ce8fda6402ff15cd7f14e60b52836) Keep live candle records valid in world light caches
+- [b2505fd9](https://github.com/aphelion105/northlight/commit/b2505fd9ef5e2a753e9c82670b242de2464867c6) Raise Mauradon brazier lights above their bowls
+- [be39ab8c](https://github.com/aphelion105/northlight/commit/be39ab8c3667361ee5678843696e0c5731d5c7ef) Check fixture merges against the independent references
+- [96b2fa01](https://github.com/aphelion105/northlight/commit/96b2fa01e40e5d65f40056122ba2531af61ed3ab) Raise the Scarlet brazier light past its logs
+- [9cf74b82](https://github.com/aphelion105/northlight/commit/9cf74b82e061be68d5f83afd15a5e408cb4df7fa) Keep covered scenes on their existing shadow path
+- [30c549a5](https://github.com/aphelion105/northlight/commit/30c549a57c9830146334619012f9281c067ebb51) Keep native shadow lighting until a directional source is ready
+- [065ecc19](https://github.com/aphelion105/northlight/commit/065ecc19442bdba121e48dba2c13d70ec3144be6) Move ancient orc lamp lights toward their openings
+- [6a7d6a5f](https://github.com/aphelion105/northlight/commit/6a7d6a5f65bd48f51f5c3c6ad314d2f7f866ba38) Move Northrend torch light above its opaque head
+- [0a1a3ec1](https://github.com/aphelion105/northlight/commit/0a1a3ec11693938e7b442244481560b5d21b0c1b) Move Iron Dwarf lamp light out of its housing
+- [5babf64d](https://github.com/aphelion105/northlight/commit/5babf64dca0b275672cc33196313f419f8547d4b) Restore light reception on Nexus white bushes
+- [3149cb59](https://github.com/aphelion105/northlight/commit/3149cb590efb9d4b85e6a2a1e906dd7dea7f7473) Preserve stone detail around Nexus energy wells
+- [a2218d05](https://github.com/aphelion105/northlight/commit/a2218d05c1cf3934bf969ef6f93bd7c2a2d91071) Limit violet instance portal light spill
+- [0caecac1](https://github.com/aphelion105/northlight/commit/0caecac1b4fc69302fd77e4910594b54e6986467) Tune the blue gas torch in Shattered Halls
+- [b54e8762](https://github.com/aphelion105/northlight/commit/b54e87622c319e876fa98653f4ab924f2fee212d) Correct overexposed green rugs in Sethekk Halls
+- [74f1eb06](https://github.com/aphelion105/northlight/commit/74f1eb06d4d1836708aaf91c1321bb64e2655276) Correct the baked tint of an overexposed Botanica flower
+- [ac5f5618](https://github.com/aphelion105/northlight/commit/ac5f56185ce281e81d11ca87e0ad54b33db1ad5f) Light the Serpentshrine distiller and cooking pot
+- [238de1c1](https://github.com/aphelion105/northlight/commit/238de1c13d0f59be5691265f3c8e69067911ccc8) Shape red crystal lighting in The Eye
+- [37b99d87](https://github.com/aphelion105/northlight/commit/37b99d87d38c3e46e98358d5fada58d6db4874db) Preserve world light catalog work in progress
+- [e801eb98](https://github.com/aphelion105/northlight/commit/e801eb980dfb730264f0aa877366a74d975c74b8) Reject single-level snow texture lookalikes
+- [a3d61396](https://github.com/aphelion105/northlight/commit/a3d6139665829a7510c4eb42a6068cdd1e3364f2) Log observed gameplay client and renderer settings
+- [b1b3fb9c](https://github.com/aphelion105/northlight/commit/b1b3fb9c75a5952d8306e06c45d462ae00c3d8f5) Qualify foreground gameplay benchmark runs
+- [010f76f0](https://github.com/aphelion105/northlight/commit/010f76f08acdee396f82ec25d36922abb1dec542) Add live gameplay performance benchmarks
+- [b0845f3f](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) Enable Tideglass liquids and wakes on AMD64 and ship an installer
+- [af5c8ff9](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) Package the AMD64 combo as a portable Windows release
+- [cf09809c](https://github.com/aphelion105/northlight/commit/cf09809ca80768b615efb4d7d0943b95f8cb194b) Port Northlight rendering and Tideglass to x64 and reduce capture work
+- [74da9c6f](https://github.com/aphelion105/northlight/commit/74da9c6ff4537c23bf77ad063e1da64682bd2f97) Merge pull request #33 from chompDev/perf/range-shadow-never-written
+- [51783c8c](https://github.com/aphelion105/northlight/commit/51783c8caf6f4d6950adde4a78f34495a0c64bfd) Stage never-written ranges of oversized buffers instead of syncing
+- [9acb4333](https://github.com/aphelion105/northlight/commit/9acb4333ebcb81df972249a8e3a2e300466f2c56) Merge pull request #31 from chompDev/perf/range-shadow-slot-pool
+- [ea9eb2f6](https://github.com/aphelion105/northlight/commit/ea9eb2f687ac7c8f929a0c7e81a55f1417ec340b) Keep scattered slot rewrites in the buffer range shadow
+- [eccf65d5](https://github.com/aphelion105/northlight/commit/eccf65d53eb587d09631a76c43cd1cd0555ee649) Merge pull request #32 from chompDev/fix/sparse-buffer-ranges-test
+- [e786f0ad](https://github.com/aphelion105/northlight/commit/e786f0adcef3be245b69345ee308eb90efd09439) Repair the sparse buffer ranges test
+- [ccfb55ee](https://github.com/aphelion105/northlight/commit/ccfb55ee8f7f4eaad82bca9ae70e4e7ed94b6b9a) Pin offline shader compiler to Windows 11 SDK
+- [a5bfef2b](https://github.com/aphelion105/northlight/commit/a5bfef2b8e36704ffc2a51b5dfd9cd783c114d93) Prevent animated torch lighting from being applied twice
+- [0ad5a811](https://github.com/aphelion105/northlight/commit/0ad5a811816b3d394e2b01db42c0d132a4359a60) Fix review findings in renderer and validation
+- [e70d3228](https://github.com/aphelion105/northlight/commit/e70d3228ed17d765b445d53273f02cfc3b843591) Invalidate the rigid audit when registering a shader
+- [77d9b2da](https://github.com/aphelion105/northlight/commit/77d9b2da35e77bdfb06b1d7516e3523c7a2ead3f) Handle Aurora worker startup failure
+- [758557b8](https://github.com/aphelion105/northlight/commit/758557b8cb4ef9e210a4af97e1ba720f3cab6385) Upload shadowed images without a fallback allocation
+- [2b0d4bb6](https://github.com/aphelion105/northlight/commit/2b0d4bb616555c296ebf70aaf559d825e4449d5b) Composite SDR surface lighting in linear RGB
+- [1d3b262f](https://github.com/aphelion105/northlight/commit/1d3b262fa161f7fbc546a3d460f193430bb1e1b9) Keep shadow alpha targets during memory trims
+- [79bee966](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) Add independent live tree lighting controls
+- [c09db11e](https://github.com/aphelion105/northlight/commit/c09db11e17cf59eb5a8ec9d59c5252596fe8901e) Merge pull request #30 from aphelion105/codex/tree-canopy-integration
+- [7ffa79cf](https://github.com/aphelion105/northlight/commit/7ffa79cf9a2f45e623e5b679d80150a92e661a63) Light native tree canopies with sun and moon
+- [a481ba3a](https://github.com/aphelion105/northlight/commit/a481ba3aa0eb66f7229149c00cb7390e9c5e1f21) Merge pull request #29 from aphelion105/codex/material-response-integration
+- [4d790aa9](https://github.com/aphelion105/northlight/commit/4d790aa91987ec2da1b106ad3368a108c049486b) Integrate authored material light responses
+- [0e9dc652](https://github.com/aphelion105/northlight/commit/0e9dc6529e685c1fa4db121853f6a1bf0167e96f) Merge pull request #28 from aphelion105/codex/offline-gi-transport-benchmark
+- [ce1bc59a](https://github.com/aphelion105/northlight/commit/ce1bc59aa0e82a4cd442890fe5b81ddf43890e03) Restore offline GI transport comparisons
+- [e647a275](https://github.com/aphelion105/northlight/commit/e647a275b363eabb5976fc1c7cda089baac39f98) Merge pull request #27 from aphelion105/codex/tanaris-moon-ripples
+- [cba3e0db](https://github.com/aphelion105/northlight/commit/cba3e0db3195577a7ca7a509e205c9641d8ea011) Record the original Tanaris moon-ripple commit
+- [3ae7c1f1](https://github.com/aphelion105/northlight/commit/3ae7c1f1653da80861b2eb27cdb1c46c227be21a) Render filtered moonlit sand ripples in Tanaris
+- [7ea71779](https://github.com/aphelion105/northlight/commit/7ea717792f9430827e53383742ee0bf2bb46a081) Add independent normals and SSAO debug views
+- [ac5548c0](https://github.com/aphelion105/northlight/commit/ac5548c03fcb44954dd9ac63215411a2162032ed) Merge the November Northlight refactor (#26)
+- [f1c6316d](https://github.com/aphelion105/northlight/commit/f1c6316d06ed5f807d70e2cfd799ed6ba5dd901c) Keep the Northrend benchmark compatible with Python 3.9
+- [42315d1c](https://github.com/aphelion105/northlight/commit/42315d1c1db4790d6d2a277a76032602cd230f5c) Merge main and preserve the refactored build and MPQ dialog
+- [5c31ad24](https://github.com/aphelion105/northlight/commit/5c31ad24a13f8858a1e75f0db243a7c1378dd319) Split relative Zig cache inputs in the renderer relink (#25)
+- [00d4bb01](https://github.com/aphelion105/northlight/commit/00d4bb0159134ba580efd54e9ebe733172863f52) Join started GI helpers when a later one fails to start (#24)
+- [435c471d](https://github.com/aphelion105/northlight/commit/435c471d0a36b8f066d2ecb89f7106795b3c37f3) Restore double-encoded punctuation in docs (#23)
+- [9a6b2dea](https://github.com/aphelion105/northlight/commit/9a6b2deab64795d54eb4e6d812bb4fa6be528ed8) Skip the macOS ps probe test on Windows (#22)
+- [97edda93](https://github.com/aphelion105/northlight/commit/97edda93504e7e49cc19e3d1e43b078b32a45301) Fix garbled title on the "rebuild required" dialog (#21)
+- [88610030](https://github.com/aphelion105/northlight/commit/88610030dadd19057cbdc92daca048c092d2aa8f) Complete refactoring, runtime optimizations, and review fixes
+- [e26ce74d](https://github.com/aphelion105/northlight/commit/e26ce74d415bd514e3c6aa7e9a3cbdef1e7f48e9) Render Tideglass with HDR, multisampling and precipitation
+- [6d09c644](https://github.com/aphelion105/northlight/commit/6d09c644b9eaa6b163bf23bd8f62c85d38a8f36d) Check sky ordering through the liquid submission wrapper
+- [3de42e09](https://github.com/aphelion105/northlight/commit/3de42e09b506aa34fe42b6a4f4b93b436000f3f5) Integrate Tideglass 0.1.0 with the refactored renderer
+- [c9b62fff](https://github.com/aphelion105/northlight/commit/c9b62ffffb27a5940d67d64e554cdab0061358dd) Optimize material capture and crowded-scene lighting
+- [e10e8f63](https://github.com/aphelion105/northlight/commit/e10e8f634295e58fde05a57210fddfa71e345cd7) Integrate renderer refactor and Northrend validation tooling
+- [867127f7](https://github.com/aphelion105/northlight/commit/867127f775606d6d7b2683ac22622e684e3fd4ac) Batch mirrored raster state for material admission
+- [f7abae06](https://github.com/aphelion105/northlight/commit/f7abae06e7ec9f1d68756a396196c8a5ef34c712) Optimize D3D9 rendering for crowded scenes
+- [8027e5fd](https://github.com/aphelion105/northlight/commit/8027e5fde7a3758dccb9adc1530efc07e6c3c4da) Limit DXVK water resolves to trusted game draw bounds
+- [7e5c7af6](https://github.com/aphelion105/northlight/commit/7e5c7af677ec4a191f1130d3940f9ee9cd0c6a06) Store water distance in R32F across DXVK sample counts
+- [eac6323a](https://github.com/aphelion105/northlight/commit/eac6323a7faf50985ef6d68bcf63e28e5c5f8d40) Check water mask demand against composed HDR and SDR pixels
+- [c6579ee9](https://github.com/aphelion105/northlight/commit/c6579ee903f9915fb200c9408197e2ff9e7a348d) Tie water mask capture and target residency to frame demand
+- [afa84414](https://github.com/aphelion105/northlight/commit/afa84414c4dd27f68cea5d8e1addeff208c3a39c) Resolve AutoBump section bounds on demand and skip exhausted pose requests
+- [f70bbd04](https://github.com/aphelion105/northlight/commit/f70bbd04530fc5ee173285c5d01ca0a9e8191b06) Index static shadow casters at mesh publication
+- [4e3fb01a](https://github.com/aphelion105/northlight/commit/4e3fb01acfc39e212a8455d911492926f4d3c4e4) Reuse point-light broad-phase results for static casters
+- [f826ea22](https://github.com/aphelion105/northlight/commit/f826ea22da45814b765b27320692c541d5de534e) Use matching displacement geometry for the grass GPU reference
+- [a3380635](https://github.com/aphelion105/northlight/commit/a3380635b7092a58c60a0e93dc7c98e50e8878e0) Reuse immutable AutoBump meshes and defer optional pose reads
+- [f420cbb8](https://github.com/aphelion105/northlight/commit/f420cbb841c907777c64c99579eae833d3f14a11) Keep reviewed lamp anchors optional in older cache catalogs
+- [f4652519](https://github.com/aphelion105/northlight/commit/f4652519d5f2d80606b5fb1a6c7f67f4ed14c2fa) Restore indoor lamp shadows and seed rebuilt cube faces in one pass
+- [75742188](https://github.com/aphelion105/northlight/commit/75742188328a558c06f575485ba2a6ca2cb0e148) Share static caster transform spans across directional shadow sections
+- [a39e76a7](https://github.com/aphelion105/northlight/commit/a39e76a7c7235453b6c0eda6ec8c6f1b78681da0) Fold repeated dynamic point casters and specialize sparse cube clipping
+- [3abf62d6](https://github.com/aphelion105/northlight/commit/3abf62d6b26d98203bfd6af564e899e8657c4c44) Validate live shadow budgeting and current actor visibility ownership
+- [46854827](https://github.com/aphelion105/northlight/commit/46854827b561819f018f70e243e58ada3e978dcb) Share shadow refresh time across the screen and batch directional casters
+- [aa7bba10](https://github.com/aphelion105/northlight/commit/aa7bba10fe2bd153a04666bdfc25e1f15952ba02) Reuse exact section poses across material draws
+- [97a27c5b](https://github.com/aphelion105/northlight/commit/97a27c5b70155f1c9768fb6d0f6d9296f612e735) Verify sampled draw routing and reentrant mirror reads
+- [098b5f64](https://github.com/aphelion105/northlight/commit/098b5f64f3bf2ad13f1906e04017faa62e7d63be) Reuse verified D3D9 draw state during normal capture
+- [994ab782](https://github.com/aphelion105/northlight/commit/994ab7829616d3d294c066cf7315723b036055bf) Lease resident geometry before normal readback and split normal programs
+- [213e464d](https://github.com/aphelion105/northlight/commit/213e464db327110dd4143abbfde8255b69a13b77) Reuse certified material bounds for point shadows and compact normal capture
+- [d64e56fb](https://github.com/aphelion105/northlight/commit/d64e56fba84cfbe6e9484d77c3be8d4c520bf952) Verify exact triangles across point-shadow cell ordering
+- [4fe367d5](https://github.com/aphelion105/northlight/commit/4fe367d5656d7feeb6014d1a783a0203a094fc77) Prepare and share exact alpha coverage for world shadow casters
+- [e2042438](https://github.com/aphelion105/northlight/commit/e20424385be99360b5f5fb71a52a32dcdb35bf98) Validate the ambient share in the GI composition oracle
+- [2860cbb1](https://github.com/aphelion105/northlight/commit/2860cbb1699c6371ec1c256a0230ccc2b98889e9) Retain the local GI region across shadow allocation retries
+- [94fedcf3](https://github.com/aphelion105/northlight/commit/94fedcf3edf11a58a46a8eda4ecf5cf0f3ae8a40) Publish GI during static mesh staging and skip redundant capture and stream work
+- [4db52e20](https://github.com/aphelion105/northlight/commit/4db52e2035c813c6fb1d456c310627a812f20b4c) Keep release targets alive across queued proxy destruction
+- [33b78082](https://github.com/aphelion105/northlight/commit/33b78082a36608cfad0cd68290589bf398b77395) Exercise native M2 handoff in draw routing fixtures
+- [5cea3980](https://github.com/aphelion105/northlight/commit/5cea398052186a04a3c4b3241d755a033b2ac479) Carry verified native M2 sections with indexed draws
+- [7b6ed467](https://github.com/aphelion105/northlight/commit/7b6ed467500d543ea6af3fa30df32fb665fbe02b) Trace native M2 section and pose ownership against Northrend capture costs
+- [a0ad9cd7](https://github.com/aphelion105/northlight/commit/a0ad9cd73cbf7150a5d688c3e79e56377c2e1523) Cull distant M2 sections before geometry and receiver capture
+- [eeb18262](https://github.com/aphelion105/northlight/commit/eeb1826289b9bf214fa630551ad8ca57103af1a7) Record matched Northrend gameplay and caster replay costs
+- [c1aef329](https://github.com/aphelion105/northlight/commit/c1aef329a1dd04520b6496435fb94f4062ca17f9) Fix grazing material relief, GI shadow composition and Dalaran sconce lighting
+- [3baaa913](https://github.com/aphelion105/northlight/commit/3baaa9132deab571c4a99689bbab411ab3eadf31) Share model-normal pose storage and batch point casters by bound geometry
+- [4e73bf1b](https://github.com/aphelion105/northlight/commit/4e73bf1ba8c21211a818d6d3ea55b36cfbe56204) Promote fog coefficient history and address prefix slices directly
+- [89c2101a](https://github.com/aphelion105/northlight/commit/89c2101ad735e7724a7893e92f58557b63a54dcf) Reuse verified actor texel keys and point shadow palette spans
+- [1443105b](https://github.com/aphelion105/northlight/commit/1443105b77e9e79216b00d4adc0d7f08a823d0e8) Batch point-shadow alpha draws and reuse captured material constants
+- [39102969](https://github.com/aphelion105/northlight/commit/3910296939babfb18e20a07e238a7d91d204e40c) Apply indoor probe occlusion to posed room-lit models
+- [14a2b38d](https://github.com/aphelion105/northlight/commit/14a2b38da04e7c764118c7171274a657b0c7fbec) Document Wintergarde player shadow capture results
+- [aba04b2c](https://github.com/aphelion105/northlight/commit/aba04b2c818d8606fa227142e9b8ca6944f045ea) Reduce terrain, shadow replay and capture work for large scenes
+- [52982ed5](https://github.com/aphelion105/northlight/commit/52982ed59ea031c4f2620db9a3cd3eb69c083c9d) Accelerate fog pressure path, local shadows and geometry capture
+- [fe00d60a](https://github.com/aphelion105/northlight/commit/fe00d60a6c2dcb3cd3edddc54b468112d4e3cb4c) Avoid indirect transport for rejected CPU GI probes
+- [fa6977e0](https://github.com/aphelion105/northlight/commit/fa6977e0f618fe91a30efb54f6e51288975a1fba) Accelerate geometry capture reuse
+- [e2bd3760](https://github.com/aphelion105/northlight/commit/e2bd3760f5cd565d24abe562442d76ba3417bb8d) Skip redundant local-light shadow preparation
+- [5a7daa33](https://github.com/aphelion105/northlight/commit/5a7daa33b788589fa023df1be7ef9c3b374ad5e2) Prototype hardware GPU BVH builders and GI probe transport
+- [cd777565](https://github.com/aphelion105/northlight/commit/cd7775650ec775091b1596d363c8c95e45562195) Prepare 0.3.218.11 capture and fog release
+- [03346cec](https://github.com/aphelion105/northlight/commit/03346cec297fb9c9dcabd0a03eaf1cf0ed6dc884) Fix foreground fog history leaking into sky around trees
+- [1940aa3f](https://github.com/aphelion105/northlight/commit/1940aa3f089591f156e766fc31fe1bcc4d1aeb85) Preserve all material refusal keys within the frame budget
+- [70ca97a2](https://github.com/aphelion105/northlight/commit/70ca97a2da8e76b886fe1381b058765e739f72ca) Avoid redundant snapshot writes and declaration eviction scans
+- [d66c6dc3](https://github.com/aphelion105/northlight/commit/d66c6dc39c68f7ad3283a754129598fe5067d1e5) Keep displacement height fields in GPU-owned resources
+- [8db308a6](https://github.com/aphelion105/northlight/commit/8db308a60cf226e3c313cf990d03cc6348fcf4f0) Reuse verified geometry aliases and current pose bounds
+- [38c664ee](https://github.com/aphelion105/northlight/commit/38c664eecc8ef859d289eec79e0defe239f8894d) Reuse geometry captures across disjoint buffer writes
+- [3d78748f](https://github.com/aphelion105/northlight/commit/3d78748f27ee2cd39a6ea3d36904023d4f104503) Avoid resident scans when native geometry cache reaches its entry limit
+- [b86cca40](https://github.com/aphelion105/northlight/commit/b86cca40c2cc0c09b566e6cccbc506732387235f) Fix streaming memory, capture recovery and material relief
+- [017ac7a7](https://github.com/aphelion105/northlight/commit/017ac7a7281b3b5d219560a89e4b5062811c780e) Verify room light bank stability and document shadow scheduling options
+- [82feb10e](https://github.com/aphelion105/northlight/commit/82feb10e28f28f3b34eb12b2ee4173a5402d303b) Complete menu rendering and preserve relighting color and edges
+- [535193c7](https://github.com/aphelion105/northlight/commit/535193c73336f8702aa50b647e4fa2bba2f01033) Preserve layered room lighting and restore character-select effects
+- [18289c4b](https://github.com/aphelion105/northlight/commit/18289c4bb2006cf4e6dee09cfaee7c91f263a97d) Deduplicate diagnostic capture payloads and ship lossless archive tools
+- [11a53c09](https://github.com/aphelion105/northlight/commit/11a53c0910fc50b5ba72555443343ca85d548b0a) Recognize M2 room lighting with its reversed ambient bank
+- [5d58d89a](https://github.com/aphelion105/northlight/commit/5d58d89a30429ed179d19d67757631c56eef0977) Preserve room lighting and shadow all native WMO layer lamps
+- [ad06f6aa](https://github.com/aphelion105/northlight/commit/ad06f6aa556abd9a95e9470b3866127a7289b90c) Smooth local shadow texel transitions and contact hardening
+- [12b96df9](https://github.com/aphelion105/northlight/commit/12b96df90a22859e1f4b8bb38023728337b705e0) Fix GI continuity, probe coverage and interior shadow lighting
+- [fcfe516d](https://github.com/aphelion105/northlight/commit/fcfe516d3096c87f72f7a68142ea319af14fceb2) Reuse material upload staging across map sizes and document caches
+- [418c3f34](https://github.com/aphelion105/northlight/commit/418c3f34acd6289b9d884e608a48c8f6e9eda897) Retain sparse buffer ranges to avoid repeated replay synchronization
+- [43c9f510](https://github.com/aphelion105/northlight/commit/43c9f510d3b46b9cfec3f43f4f86cf3cdde3a144) Audit shader inventory and skip zero-weight GI reads
+- [423f4dad](https://github.com/aphelion105/northlight/commit/423f4dadec4334a6516b51ff08c48a399a45f09b) Check AO application in both static smoothing variants
+- [10353cb1](https://github.com/aphelion105/northlight/commit/10353cb1cff603581b44b6252414c1db7a1c2350) Optimize zero-weight lighting taps on DXVK 3 and profile HDR stages
+- [b725ae54](https://github.com/aphelion105/northlight/commit/b725ae54de12db3254ea1cf0a6f72b17e6de98c6) Follow shared composite body in AO fold contract
+- [c38e923f](https://github.com/aphelion105/northlight/commit/c38e923fd47346f2e6e53c84bfd6f79fef739444) Refresh unchanged fog and shadow shader dependency provenance
+- [88cdb5b2](https://github.com/aphelion105/northlight/commit/88cdb5b215316e6bcad2cba8e8091825a27db1f1) Share composite inputs and fuse lighting smoothing with temporal accumulation
+- [6e981fe2](https://github.com/aphelion105/northlight/commit/6e981fe2362a4584a64e93d5b2040e00b6849e24) Reduce deferred material state comparison overhead
+- [ed4f773f](https://github.com/aphelion105/northlight/commit/ed4f773f95cfb21ca63bf48cf1f46e3b05684747) Batch grass material capture and avoid rigid admission snapshots
+- [af4a7c1c](https://github.com/aphelion105/northlight/commit/af4a7c1cf7b28c8e486affd1e26bdc4244998ebe) Skip empty HDR sky replay and identity foreground mask work
+- [f3c0bfae](https://github.com/aphelion105/northlight/commit/f3c0bfae7a93d0011f1b3fa4cbedf512aaed92cf) Validate independent sky controls, fog variants and updated pass contracts
+- [0fd2776e](https://github.com/aphelion105/northlight/commit/0fd2776e5706ea4ba807a3879268e6342ec596bb) Separate celestial and godray ownership, trim AO composition and reuse native weather
+- [1c970860](https://github.com/aphelion105/northlight/commit/1c970860edfb2726efdc20a88a12c8c9ad524eac) Reuse unchanged weather shelter rays and retain measured shader experiment
+- [64684a78](https://github.com/aphelion105/northlight/commit/64684a785c6887b642047ac9e77324caa996809a) Prototype a common fine shadow cascade and compare full renderer costs
+- [6eae4dad](https://github.com/aphelion105/northlight/commit/6eae4dad6986af7025b9f75b1298027927c8fd1b) Resolve world and actor shadow visibility in one FP16 pass
+- [ed5d1f0d](https://github.com/aphelion105/northlight/commit/ed5d1f0debf4b03dee8d485cfd3e06dab6a16ee4) Cache immutable terrain classification for point shadows
+- [adaeaa4a](https://github.com/aphelion105/northlight/commit/adaeaa4a9818635c9fbce931c2fbcb296da0192c) Fix indoor precipitation with cached world-space roof coverage
+- [3e2cf81d](https://github.com/aphelion105/northlight/commit/3e2cf81da02cf769d689a507c3e9ee8d346be6bc) Blend probe GI with authored lighting and reuse normal capture sources
+- [9f862edb](https://github.com/aphelion105/northlight/commit/9f862edb40fe8ef318f6a02752781ffcc9c8e913) Update HDR timing oracle after removing profile alternation
+- [637e2524](https://github.com/aphelion105/northlight/commit/637e2524c3dde898ea7af5cfcc5ddec1d5b7bcaa) Remove in-game profiling experiments from shadow preparation
+- [54861f8a](https://github.com/aphelion105/northlight/commit/54861f8a49312ef50da99f477a7e1da3c34526f5) Reuse same-draw material admission snapshots
+- [eefc50d0](https://github.com/aphelion105/northlight/commit/eefc50d02275ec0b7b32bb93e5b33e9d06a84625) Fix imported volume fog disappearing below city overhangs
+- [e20150ee](https://github.com/aphelion105/northlight/commit/e20150eec26477731291d797da9405f210fb4b8c) Reduce CPU cost of exact single-bone pose bounds
+- [341c80b8](https://github.com/aphelion105/northlight/commit/341c80b86a8af08510c92714a8d32abf84db0328) Enable measured expanded HDR material fusion on verified DXVK 3.1.1
+- [c1897dc3](https://github.com/aphelion105/northlight/commit/c1897dc39e21a9849297200a5da08da4ce8fc0a5) Record fused MSAA WorldNormals GPU results without enabling regressions
+- [f77e3031](https://github.com/aphelion105/northlight/commit/f77e3031c7f6b0f55714935e58e0c843f8693c6d) Preserve UTF-8 in the existing pipeline audit
+- [16d14da3](https://github.com/aphelion105/northlight/commit/16d14da30a278681af59c6fca8fba892766f02b5) Record MSAA GPU results and preserve rejected prototype separately
+- [45653b1c](https://github.com/aphelion105/northlight/commit/45653b1c2031a07d9906f233f680d06e0737cc8f) Document native work ownership and pipeline optimization priorities
+- [06fbc8b3](https://github.com/aphelion105/northlight/commit/06fbc8b31c385c541c737f7030c1b12089d342dc) Merge normal captures across unused shader constants
+- [e9b7239d](https://github.com/aphelion105/northlight/commit/e9b7239d4b437b87926b7d9d999f9a4c2d89fa10) Restore sky-only camera coverage in architecture checks
+- [3789664d](https://github.com/aphelion105/northlight/commit/3789664d68656315b33a9ba1a4e7ec726ad9edbb) Keep sky background independent of foreground context order
+- [ff2529a7](https://github.com/aphelion105/northlight/commit/ff2529a76985f1c11d55be3678079b69d70dc739) Keep ambient lighting stable during geometry streaming
+- [bad14b17](https://github.com/aphelion105/northlight/commit/bad14b173b873be0401b39c5b288dcf97aef0df1) Keep resource generation compatible with Python 3.9
+- [acaa4ccb](https://github.com/aphelion105/northlight/commit/acaa4ccb701312a48ea643220c054851d2055268) Refresh expansion fog caches and document complete runtime delivery
+- [d5e3de53](https://github.com/aphelion105/northlight/commit/d5e3de53d0ff916e45e2c580eb6a22ed9d5dde3b) Fix shadow state leaks and package Forever atmosphere
+- [ffad4335](https://github.com/aphelion105/northlight/commit/ffad4335affd1a95ded7bbf474d703695fc19dd0) Reduce renderer size and fix weather, celestial and lamp rendering
+- [f6fcb7f4](https://github.com/aphelion105/northlight/commit/f6fcb7f40c5a8a75faab8858fdfa1321cfc84f6d) Integrate stable world lighting, native light compatibility and installer optimizations
+- [ec8aa59d](https://github.com/aphelion105/northlight/commit/ec8aa59de7b4e0c8897051a8343b79181c3c69e0) fix: retain solar HDR headroom during daylight adaptation
+- [f7f5cf0d](https://github.com/aphelion105/northlight/commit/f7f5cf0d1d5c65d68180c5c9f3ef7e6951510ce4) Merge accumulated renderer integration and FPS fixes into main
+- [24880873](https://github.com/aphelion105/northlight/commit/2488087366b33c5c02d6614f6e01bfe6ad0578b3) ci: stabilize Python compatibility checks across runners
+- [0a55b805](https://github.com/aphelion105/northlight/commit/0a55b805ea2533d7bc32d99abbe88b6b963e7830) fix: calculate current FPS over recent frame intervals
+- [fcbedd92](https://github.com/aphelion105/northlight/commit/fcbedd924f9dad5391b7d07b96042b3ef62836d2) perf: preflight distant M2 materials before capture setup
+- [b5c40cb3](https://github.com/aphelion105/northlight/commit/b5c40cb368ccfec4c9e90bed62247f20db684f5b) perf: reject empty imported fog before shadow integration
+- [44765ea8](https://github.com/aphelion105/northlight/commit/44765ea8f2a44a9a27d03ecf2196a6c63bf69b6e) feat: integrate remaining renderer and validation updates
+- [67d7b88c](https://github.com/aphelion105/northlight/commit/67d7b88c91f50b4158393a59de92dc1b9c0a66ad) perf: reduce fog work and index point-light shadow fixtures
+- [be491fae](https://github.com/aphelion105/northlight/commit/be491faeac64c55cea7ea73a950df747bf440a9c) perf: reduce M2 material admission overhead
+- [0634e962](https://github.com/aphelion105/northlight/commit/0634e9623e68b4f4246d85184a0f78885ceb1934) feat: add Forever atmosphere and celestial rendering
+- [01b2d709](https://github.com/aphelion105/northlight/commit/01b2d7096aca3a51edbc86b47bc76baa7ad1bb3f) fix: correct horizontal rain and snow travel
+- [ccbcb0d0](https://github.com/aphelion105/northlight/commit/ccbcb0d0dfee34d02010f3d744ece39cad9caede) fix: select one directional shadow provider and restore HDR solar core
+- [417025dc](https://github.com/aphelion105/northlight/commit/417025dc4d5c90138b72c7f5ae6c6ceb2f31d19e) Merge Aurora integration into point-shadow optimization
+- [11f21d4c](https://github.com/aphelion105/northlight/commit/11f21d4cb1221707b1d84eed4e3cea7020855dab) Merge native aurora HDR and shared GI controls into integration
+- [f8af2060](https://github.com/aphelion105/northlight/commit/f8af2060b8c8b1080fdc906d984cfff61ca71616) Scale whole native aurora and GI together and expose controls in Weather
+- [b02d24fc](https://github.com/aphelion105/northlight/commit/b02d24fcf2e64f122857b7c90c0625366ce5c4be) Bind aurora emission to native ribbons and preserve complete sky in HDR
+- [f13666c4](https://github.com/aphelion105/northlight/commit/f13666c4c876992d9c15011e6a4d9908bf87f266) perf: batch opaque point-shadow poses in bounded palettes
+- [b4a9e5cf](https://github.com/aphelion105/northlight/commit/b4a9e5cf40eca258a143bdf43a6768e5044bd5b8) perf: reuse terrain indices across draw-order changes
+- [a0437875](https://github.com/aphelion105/northlight/commit/a04378757b0f63bd4c767fb70b8abecbcdb7b17c) perf: index original subdivision vertices directly
+- [9202b077](https://github.com/aphelion105/northlight/commit/9202b0778986d525ffbe011e6bbe3307f7d0fdc9) fix: preserve GI and defer pressure cache destruction
+- [258470c3](https://github.com/aphelion105/northlight/commit/258470c304103ab89976200d986a03d1ea179d56) perf: avoid repeated normal source budget charges
+- [339cb9d3](https://github.com/aphelion105/northlight/commit/339cb9d3a808a90cd06ba8a006a5ab770ba46350) perf: simplify current-pose range rejection
+- [b2385af0](https://github.com/aphelion105/northlight/commit/b2385af049d0b9612c400e3ed52401dee3f455b7) perf: reuse gated constant clocks for model normal captures
+- [22462684](https://github.com/aphelion105/northlight/commit/22462684affd198342ce02855116d74e7a4f6a94) perf: avoid duplicate allocations in material texture batches
+- [d9b39749](https://github.com/aphelion105/northlight/commit/d9b397493239ee8af998165d2f43cc3f7230143b) refactor: centralize native draw capture and submission
+- [3fc6b718](https://github.com/aphelion105/northlight/commit/3fc6b718cf22faaf98bab9d3d209dc7f3582b14e) perf: batch read-only EQUAL material captures on verified DXVK
+- [98c872da](https://github.com/aphelion105/northlight/commit/98c872dadb417d05d48d80e7b7276ce500102f97) perf: cull hidden normal replay using resolved scene depth
+- [54baeabf](https://github.com/aphelion105/northlight/commit/54baeabf5d01eb75ff5433da7af1cd5571baed6f) feat: add Northrend aurora illumination and stronger adjustable GI
+- [6b87cafa](https://github.com/aphelion105/northlight/commit/6b87cafa88991d65ccf9c95a6f68f0a248295e03) perf: inline ordinary skin-bound outward rounding
+- [c79df59c](https://github.com/aphelion105/northlight/commit/c79df59c1f53b946d26400f82b5810d46e707581) perf: back off repeated failed native normal MRT audits
+- [d3b9c7ec](https://github.com/aphelion105/northlight/commit/d3b9c7ecd0d3ab2a854c57bd2fcb2ce0961617ee) perf: reuse legacy skin bounds for normal range culling
+- [7c216531](https://github.com/aphelion105/northlight/commit/7c21653119eeb0f7c6660e576d4ac29622cacc01) profile: separate cached and legacy material pose costs
+- [1816a303](https://github.com/aphelion105/northlight/commit/1816a3037085808aca368808d92872395ac1d989) perf: skip unused neutral AO clears in folded HDR frames
+- [a4a6f7e4](https://github.com/aphelion105/northlight/commit/a4a6f7e47e23a458e5c3a5f87c5038418113da07) test: match AO blur specialization in performance comparisons
+- [045f0d16](https://github.com/aphelion105/northlight/commit/045f0d166c0b0b95e705632d08597f5f90a90aa8) perf: reuse word-wise content keys for GI texture hashing
+- [7511f3ec](https://github.com/aphelion105/northlight/commit/7511f3ec98a8b7cf749d9b8aad961b5f3541b4c0) perf: prepare replay bounds only for active shadow consumers
+- [a7879559](https://github.com/aphelion105/northlight/commit/a787955943bc134b795de94669958512814ec716) perf: trim redundant capture constant backups
+- [016e2804](https://github.com/aphelion105/northlight/commit/016e2804c9b76454801e4423a6501092a37291da) refactor: share checked state restoration for normal replay
+- [a9879bae](https://github.com/aphelion105/northlight/commit/a9879baeffc48faeb9033b3677808695e86d07d9) perf: skip removal smoothing without shadows
+- [95937ee3](https://github.com/aphelion105/northlight/commit/95937ee3920f5b34311fb6fa37839713a32c0b63) perf: defer repeated fixed-pixel MRT refusals
+- [584d1147](https://github.com/aphelion105/northlight/commit/584d1147acaa4b6225ea456681a0222da4696e50) perf: avoid identity-axis composition in skin bounds
+- [2cbbb3aa](https://github.com/aphelion105/northlight/commit/2cbbb3aa84642d9caada915884889ae83f5fc7c0) perf(profiling): sample native draw scopes and support optimized symbols
+- [69956c30](https://github.com/aphelion105/northlight/commit/69956c306cedcf10de9a4c4ff55461bb272d50cd) perf(capture): bound normal generation and reuse proven native state
+- [d1198008](https://github.com/aphelion105/northlight/commit/d119800813aa40acbb4273639aab9ffa3a679b26) refactor(renderer): derive frame consumers and allocate world resources on demand
+- [de82e996](https://github.com/aphelion105/northlight/commit/de82e996450fc4b45dcb5cb72d117d8fbb81201d) perf: skip unused lighting for optional AO composition
+- [7ebaecdd](https://github.com/aphelion105/northlight/commit/7ebaecddaacbcc9d1a2f3746e02382decaa4e32e) perf: reduce pose dispatch clocks and diagnostic formatting
+- [d24ec9ab](https://github.com/aphelion105/northlight/commit/d24ec9ab3794a12200e148c237fe582f5a852215) perf: skip unused opaque shadow material capture
+- [f7441652](https://github.com/aphelion105/northlight/commit/f7441652d684b1f79c34ad330745404f626c34c0) perf: retain depth batches and MRT across depth-preserving draws
+- [cb1ac709](https://github.com/aphelion105/northlight/commit/cb1ac709d8f1c599a73199c936369a044642f85a) Eliminate duplicate normal replay and repeated pending material work
+- [dab43d38](https://github.com/aphelion105/northlight/commit/dab43d387ff6e8a8f58a609aeb0d20996d41cf8d) Trim point-shadow preparation and batch lighting diagnostics
+- [2d97abd9](https://github.com/aphelion105/northlight/commit/2d97abd9c5134d980014e7ce61308a405c066db5) Time only cold model-normal bounds scans
+- [cf3e5dc7](https://github.com/aphelion105/northlight/commit/cf3e5dc7a06fd8fad93175792aba9101f90b289b) Batch point-light state and compare published release performance
+- [400a0280](https://github.com/aphelion105/northlight/commit/400a0280d3f8c734ddf0a5ca8ed685532b44973c) Unify fullscreen geometry and fix native water mask decoding
+- [227279c8](https://github.com/aphelion105/northlight/commit/227279c8d0c2fe6a4cf406f0911b7e3dfe7f96d8) Share weather batch state restoration
+- [5b7cd29c](https://github.com/aphelion105/northlight/commit/5b7cd29ce7bff8e5c6ffb415feec097f207418ba) Reuse retired lighting history for fog scratch
+- [b261aaf5](https://github.com/aphelion105/northlight/commit/b261aaf556efd3cd7dfcfc3267f9698ce3da3359) Reduce point-shadow culling guard overhead
+- [1dccf33f](https://github.com/aphelion105/northlight/commit/1dccf33fb804a21fd793c6fa831c138a385e3d4b) Batch model capture state and specialize dry AO filtering
+- [c6e434bc](https://github.com/aphelion105/northlight/commit/c6e434bc876f9aa557c27d53ecf636a8ce3fc833) Reuse same-draw model snapshots for shadow capture
+- [e146ffa2](https://github.com/aphelion105/northlight/commit/e146ffa2ff559f97f165d5880ce5c905932c371e) Share unshadowed lighting and GI work in one pass
+- [3e1ad198](https://github.com/aphelion105/northlight/commit/3e1ad198f7b7790a02bc26f0bf46e37fe9adc72a) Merge cached point shadow faces during caster rendering
+- [8a90f400](https://github.com/aphelion105/northlight/commit/8a90f4005b20b6d737d737d5aa46f37244c0ecdf) Keep native normal MRT linear during sRGB colour writes
+- [dc2831c1](https://github.com/aphelion105/northlight/commit/dc2831c14d97f9dd738112a8caa23bfd0ddcc1b5) Retain native normal MRT across blended depth writers
+- [e9728f0c](https://github.com/aphelion105/northlight/commit/e9728f0cefba6291a266136b9bf7a3a27a6b53fa) Keep floating name colors in the native HDR draw
+- [88736d7b](https://github.com/aphelion105/northlight/commit/88736d7b29df66aa83c35dfe934674557d9d5589) Preserve HDR rain over the owned sky
+- [23fd1d95](https://github.com/aphelion105/northlight/commit/23fd1d957addf5ff4f3a4848340c78e4d507570b) Keep explicit terrain shadow suppression after the composite
+- [79c88ca5](https://github.com/aphelion105/northlight/commit/79c88ca5448658aa73154fa94486d429f09a2562) Fuse point PCSS visibility and lighting into one pass
+- [814a816d](https://github.com/aphelion105/northlight/commit/814a816d0a01510778285d97609b7245c6c0bdee) Reuse point cube storage and prepare combined culling
+- [489c30a0](https://github.com/aphelion105/northlight/commit/489c30a054946838986c51351b456e8d759d804c) Cull requested cube faces and skip empty-static point unions
+- [24ecb9c4](https://github.com/aphelion105/northlight/commit/24ecb9c44e5a78fda26adf850be28bb613158e73) Reduce unused shadow capture and cold rigid bounds work
+- [34891add](https://github.com/aphelion105/northlight/commit/34891add9c17f57630eea70846d5a607e78449a3) Complete Telredor optimizations, performance HUD and native shadow alpha
+- [211dd284](https://github.com/aphelion105/northlight/commit/211dd2848b34e9012e62b8eb4a00b8023eec09ef) Improve renderer throughput, local shadows and DXVK1 capture batching
+- [759f1efc](https://github.com/aphelion105/northlight/commit/759f1efc90a43dd7c33e433bdfd492fa39cdeb8b) Reduce rotation stalls, optimize CPU capture and repair native lamp shadows
+- [8e8accef](https://github.com/aphelion105/northlight/commit/8e8accef34263ef98be950ad1b7b93ee5f3f22a7) Protect Lexara text in SDR and hide late native blobs
+- [4b9616de](https://github.com/aphelion105/northlight/commit/4b9616de692c77409deb80f34383d97b6d9fb99b) Document verified Windows installer 20261105.1
+- [f275e749](https://github.com/aphelion105/northlight/commit/f275e749415dd59b4a291ee9a29d70f8999cd1a4) Preserve native WMO lighting across displacement subdivision
+- [06dc66ae](https://github.com/aphelion105/northlight/commit/06dc66aef2d6797a95e161cd976bf119271ef962) Document verified Windows installer 20261104.8
+- [92568817](https://github.com/aphelion105/northlight/commit/925688172c0253f768b085e16041ffb26254c524) Avoid full-screen HDR water passes and unused terrain capture
+- [07c3865a](https://github.com/aphelion105/northlight/commit/07c3865a1604946855b2b92a4a1b7848f5b26e3c) Document verified Windows installer 20261104.7
+- [9ed294b0](https://github.com/aphelion105/northlight/commit/9ed294b01d066d3e03541a787210db781cd544bb) Prevent redundant window-size resets and preserve texture caches
+- [4c96bfb7](https://github.com/aphelion105/northlight/commit/4c96bfb7adca99a9aadfd147bec9acb0a15bddf2) Fix emissive lamp atmosphere and HDR headroom; trim transparent fallback work
+- [811b5d22](https://github.com/aphelion105/northlight/commit/811b5d2229024b13f926b2742f259942a951341c) Record verified Windows installer with complete F11 help
+- [192fd28f](https://github.com/aphelion105/northlight/commit/192fd28fd96dd27b2a6a815edd27e73a6773ee10) Explain all F11 effect and advanced settings
+- [861a3114](https://github.com/aphelion105/northlight/commit/861a311410cbc3171b16ae739dddaf733e286182) Document complete Windows installer 20261104.4 acceptance
+- [84689f19](https://github.com/aphelion105/northlight/commit/84689f198f00b7408dbded8a6a852d3d163f4720) Preserve native ambient and recover bounded geometry under address pressure
+- [6c746ad8](https://github.com/aphelion105/northlight/commit/6c746ad89a06e7205a224286092275e99554da4e) Preserve additive spells and authored prelit WMO lighting
+- [85b9c0ac](https://github.com/aphelion105/northlight/commit/85b9c0ac2321ec6647c0e73b11138a4f9f51a218) test: guard placed lamp ownership during camera motion
+- [ffa25b43](https://github.com/aphelion105/northlight/commit/ffa25b4399bfc86970a52aebfe0481d1d8edfe35) Fix integrated replay budgets and restore strict PR validation
+- [1b49fad9](https://github.com/aphelion105/northlight/commit/1b49fad90afa1c568676842f0784db6a6500c369) docs: store the PR consolidation report as UTF-8
+- [f5268427](https://github.com/aphelion105/northlight/commit/f5268427c9b8d7cb05c3579495d06010c1f07576) docs: map all open PRs to the preserved integration history
+- [ace81c1c](https://github.com/aphelion105/northlight/commit/ace81c1c46a72dac2b57b03744a2bbb96b11af5d) Merge all open topic PR histories into the complete renderer integration
+- [781097f9](https://github.com/aphelion105/northlight/commit/781097f927be98859c9436e03cdf1f35147e33b9) Support Unicode game paths throughout installer and renderer file I/O
+- [d85f58de](https://github.com/aphelion105/northlight/commit/d85f58de8d7eea64f5de67abdc4d2d5e55f1a56d) Reduce AO rotation artifacts and add GPU visual regression lab
+- [1c52bf5f](https://github.com/aphelion105/northlight/commit/1c52bf5f589e5d43cd0ce1e49611412e6ab1e29c) Add fixed-quality ASSAO and skip discarded fallback bloom reads
+- [b8e7fba9](https://github.com/aphelion105/northlight/commit/b8e7fba951cf5c2f7342779a9c334558e0b37b37) Preserve AO kernels with nested ring and direction coordinates
+- [4482f5a6](https://github.com/aphelion105/northlight/commit/4482f5a62d127feb925d3a198145f935c7d8b492) Expose optional AO quality through live settings and native menu
+- [f9c58f1d](https://github.com/aphelion105/northlight/commit/f9c58f1d4420beef15374bf3d7cc32c796aa5648) Fold fixed AO blur proof coordinates without changing samples
+- [7871c40e](https://github.com/aphelion105/northlight/commit/7871c40efe3d43df5b77c0a728509ac13899ad94) Skip High GTAO zero-weight taps before depth sampling
+- [3977bd70](https://github.com/aphelion105/northlight/commit/3977bd702f6aab1c671c58f2b53f0405d6d08bd1) Reduce GTAO halos from isolated foreground silhouettes
+- [20098e6c](https://github.com/aphelion105/northlight/commit/20098e6c1598a998511376e148d79c92c8c277b2) Reduce capture material and GI preparation with checked exact fast paths
+- [05b38559](https://github.com/aphelion105/northlight/commit/05b38559139d16b746f0c16e1f9b0a161f2bb211) Require an explicit flag for probe differential benchmarks
+- [99edf0ce](https://github.com/aphelion105/northlight/commit/99edf0ce8cc2d8035c451bf922f807d73307013d) Separate scene-storage correctness from performance acceptance
+- [aa920935](https://github.com/aphelion105/northlight/commit/aa920935115dd3a058bc1ef655f9dfb0dcea9874) Pack independent GI probe textures with exact SSE2 stores
+- [5a474471](https://github.com/aphelion105/northlight/commit/5a474471faef0faf8bde277f0fcd5d342fbb843d) Bound local scene geometry and recover fragmented worker builds
+- [f039e258](https://github.com/aphelion105/northlight/commit/f039e2589da651c49069b7cd717fe57a2465e8e0) Recognize generated art archives and retain compatible cached geometry
+- [b3d5b02c](https://github.com/aphelion105/northlight/commit/b3d5b02c240983228413928832f3d228f75fcd24) Reuse current world caches and preserve saved instance selections
+- [1733fa08](https://github.com/aphelion105/northlight/commit/1733fa08d6c9afbaf43cf680d32fe46284d794e0) Verify preservation of all three user profile files in packages
+- [34588547](https://github.com/aphelion105/northlight/commit/34588547b9e4c82cca58ff83e1a3470637f188b9) Pin reproducible StormLib sources and hash them consistently across hosts
+- [ac99f72f](https://github.com/aphelion105/northlight/commit/ac99f72f62ae97240151c0047fa5e65b4d8a42ae) Load optional tooling on demand and isolate generated client fixtures
+- [233bf239](https://github.com/aphelion105/northlight/commit/233bf23981db522d803705e95df1c4b86e967e0d) Keep fixture shadows and attach world lights to animated model parts
+- [ed22e9a9](https://github.com/aphelion105/northlight/commit/ed22e9a9b7012811e2603ea1745cb93fd654b211) Cover native emitters in world props without gameobject display rows
+- [794fd3b1](https://github.com/aphelion105/northlight/commit/794fd3b11978f32e19b191e9b7e4b754b131db0b) Verify cyan Swamp Gas lighting and preserve unrecolored particle sources
+- [6a54ec92](https://github.com/aphelion105/northlight/commit/6a54ec926d6f30fcc6bb2c1039f368258056323e) Light server-spawned herbs and props with compact mesh shadows
+- [ed33eaa1](https://github.com/aphelion105/northlight/commit/ed33eaa1b8fbae6d912e43f376babe2c155c1ecc) Reuse local-light retirement scissors and constant columns
+- [a8d33d9c](https://github.com/aphelion105/northlight/commit/a8d33d9c968d6b6ac20c5f53bbddf00c53fe8840) Validate point-transmission masks on an independent GPU device
+- [369f7359](https://github.com/aphelion105/northlight/commit/369f73590d9430845719c16b8051f48ca653cece) Preserve shadow filters with nested tap coordinates
+- [1d42bd8d](https://github.com/aphelion105/northlight/commit/1d42bd8d6a889ff5f53158bae45b72d8ba9b3329) Keep high-detail actor shadows aligned with continuous celestial motion
+- [6ae9eab8](https://github.com/aphelion105/northlight/commit/6ae9eab8ebe4766c64cbb1f3f6c2e5db57cc90e5) Crossfade directional shadow cache updates without retaining actor poses
+- [1ce59953](https://github.com/aphelion105/northlight/commit/1ce599530b634a4380cb8f314a7b3831d6342ae1) Occlude celestial glare behind raw-depth horizon geometry
+- [577278db](https://github.com/aphelion105/northlight/commit/577278db63e2aa7b72ae22d3eb98c2e9cc6440d8) Restore native sky cloud order and recover fresh sky-only camera context
+- [7e6db7cc](https://github.com/aphelion105/northlight/commit/7e6db7cc0d0d925f39a4a60831f530259649709e) Preserve native sun core and glare colors independently
+- [f2668913](https://github.com/aphelion105/northlight/commit/f266891348b2f3d3bc583c038c3e97568232c30d) Skip empty fog passes while preserving temporal history
+- [f6f55b80](https://github.com/aphelion105/northlight/commit/f6f55b80d6a756dfaad909c64658c53f92d770a5) Preserve cloud outputs while reducing field and weather preparation
+- [30badfcc](https://github.com/aphelion105/northlight/commit/30badfccf584e560268da401e0750befb320ed66) Batch exact cloud generation and fog support reductions
+- [c8206190](https://github.com/aphelion105/northlight/commit/c8206190d6b6745bcd93b6c96baeb5abb8d8ab05) Exercise exact water masks in fog preparation checks
+- [c5046151](https://github.com/aphelion105/northlight/commit/c5046151740ee4e0303882bbdfeae83aa408f75b) Reduce exact fog preparation work with bounded scratch
+- [3295a9b7](https://github.com/aphelion105/northlight/commit/3295a9b7140ca8e6c74661e66d1f6602ceb8eb45) Reduce regional fog construction and fitting overhead
+- [88841bd5](https://github.com/aphelion105/northlight/commit/88841bd517f1a57b9917ba61c372e23a92f2d707) Render regional fog independently and preserve bounded geometry retries
+- [1f270b99](https://github.com/aphelion105/northlight/commit/1f270b99897cb7d517a19cc6fde3f98554a5c855) Avoid stalled NVIDIA present waits on DXVK 3.1.1
+- [4b6518f5](https://github.com/aphelion105/northlight/commit/4b6518f50d0822ffb730a990176df00153e57536) Reconcile the scoped DXVK workaround with current upstream
+- [6cd7b1cd](https://github.com/aphelion105/northlight/commit/6cd7b1cd81b6dffbc14e2ef01021a667d195b9b0) Stabilize grass shadow projection during camera movement
+- [bd34e621](https://github.com/aphelion105/northlight/commit/bd34e621294af990e152c27762da20c885d3ba6a) Accept audited grass blending in capture source contracts
+- [25a6ebf4](https://github.com/aphelion105/northlight/commit/25a6ebf4d2b6b76b34c3942900a4adda703c7c7b) Keep dense grass fields inside a separate bounded frame allowance
+- [85c3b1a3](https://github.com/aphelion105/northlight/commit/85c3b1a3d927ed0abd9c9e9a3c97ba85c6470c71) Cover legacy alpha modes and native grass rejection controls
+- [942849aa](https://github.com/aphelion105/northlight/commit/942849aa928d4c73868616f632cf9c1f8da15ba3) Capture verified blended grass with fade-preserving shadow coverage
+- [e64cd367](https://github.com/aphelion105/northlight/commit/e64cd367a419e9b30f027dd791e259ba23c1a85c) Reconcile vegetation alpha replay with current upstream settings and shaders
+- [4f7f490d](https://github.com/aphelion105/northlight/commit/4f7f490dec13237a970d5f31be447913ea8232ca) docs: record complete city lamp installer acceptance
+- [3a9a8172](https://github.com/aphelion105/northlight/commit/3a9a817274084b4ed5ec0555eeb5e8b9b3fc5795) fix: restore city lamp shadows with versioned world caches
+- [b87c15d2](https://github.com/aphelion105/northlight/commit/b87c15d29dfe85037b8baef416238db46227e592) docs: record corrected installer ownership and clean environment acceptance
+- [48d16888](https://github.com/aphelion105/northlight/commit/48d16888ec18ff3496ded753cd6b13cd8060ce13) fix: initialize bundled StormLib before art ownership checks
+- [6c6f525c](https://github.com/aphelion105/northlight/commit/6c6f525c84cca6c97abaa242fbba4b6b0e0d666a) docs: record complete Windows installer and package acceptance
+- [59ccf16b](https://github.com/aphelion105/northlight/commit/59ccf16b81e07a35babf39280725e5656174ce4a) test: audit city lamp shadows with weighted character GPU controls
+- [802950e9](https://github.com/aphelion105/northlight/commit/802950e99a8a8279ddaf3f8d1d1ca00887549091) test: recognize declared sky clones in art-layer audit
+- [4b3af8eb](https://github.com/aphelion105/northlight/commit/4b3af8eb34cdcdffe77203eafddb0a53cb124653) fix: restore calibrated equipment light energy
+- [d349313d](https://github.com/aphelion105/northlight/commit/d349313d4a7bbbbdf271911e2213d2e5563c02b0) docs: record complete integration coverage and final validation
+- [65557da5](https://github.com/aphelion105/northlight/commit/65557da58c612457beeb31fa77651f1bba5d399d) merge: restore directional shadow transitions in complete integration
+- [155ae2f7](https://github.com/aphelion105/northlight/commit/155ae2f7926b2243dbcac3b850f5e499def4789d) fix: restore static directional shadow transitions
+- [f31f35cf](https://github.com/aphelion105/northlight/commit/f31f35cf3e0f61c31cb421a35b8f7eb0f01406d7) test: prove distant model capture rejection against visible GPU controls
+- [9e4dd91e](https://github.com/aphelion105/northlight/commit/9e4dd91e4ba2ce0ebb9f217d65f0b98ffa081d6b) merge: include sky composition history and preserve regression fixes
+- [b95c2a8f](https://github.com/aphelion105/northlight/commit/b95c2a8f6ff91e2a867fdbca4f9d01276f26ab80) fix: compose celestial discs behind native sky clouds
+- [c56db7ff](https://github.com/aphelion105/northlight/commit/c56db7ff89b7b1f217f3bdcb417c159af0143735) merge: retain portal integration history with later receiver fixes
+- [364b906e](https://github.com/aphelion105/northlight/commit/364b906ea9cea215ad7e3c2bcce9e89916fdd1f6) fix: respect transparent coverage during effect composition
+- [b0b2fa36](https://github.com/aphelion105/northlight/commit/b0b2fa36fbbcccc226bfee8557e9b37eb8d16f8a) test: preserve the offline animated lightning stand
+- [3f24365d](https://github.com/aphelion105/northlight/commit/3f24365d3babac31cb085014342055088649ba74) fix: complete sky composition and bound material replay
+- [a4335835](https://github.com/aphelion105/northlight/commit/a4335835b8dff405fd6560afa803254dea8a3057) test: guard stale lamp geometry and replay HDR shadow captures
+- [f24adeeb](https://github.com/aphelion105/northlight/commit/f24adeeb343e0cf39f60fa64a2e055001c88939f) fix: preserve world transparency and bound native M2 lights
+- [a5e655d9](https://github.com/aphelion105/northlight/commit/a5e655d9e1d7ec11fad04a5a0e0296e8341577a4) test: repair shadow guard audits without weakening coverage
+- [4c78fd65](https://github.com/aphelion105/northlight/commit/4c78fd65fdf2d5327c32c4db97e739b956cd1f42) fix: update moving and attached lights without model draws
+- [72d0b669](https://github.com/aphelion105/northlight/commit/72d0b669828538b07356e2aeac0cabe43670ca6e) fix: preserve fixture shadows while releasing enclosed point lights
+- [5b6e1680](https://github.com/aphelion105/northlight/commit/5b6e16807013b3c9911e8d75c339866cbbe2f717) fix: keep scene lamps independent of native draw visibility
+- [8a6debb0](https://github.com/aphelion105/northlight/commit/8a6debb0a8926f49f022670413e65b65d51014b6) fix: retain animated native lights beyond early draw budgets
+- [b1178ae9](https://github.com/aphelion105/northlight/commit/b1178ae9734f9b19e710c37c6ca46156caeb7fdd) fix: resume native world rendering after an early HDR UI boundary
+- [3e8d8cb3](https://github.com/aphelion105/northlight/commit/3e8d8cb39d36418a49e7ca3ff5315ada146ffde9) fix: generate mod-aware emitters and shadow sky lightning
+- [25db9c6f](https://github.com/aphelion105/northlight/commit/25db9c6fa641f0b51f7af8b8427b7fd3bdbe97f3) perf: unify F11 and F10 pipeline bypass for Windows 0.3.217
+- [74f6abc0](https://github.com/aphelion105/northlight/commit/74f6abc08a9d7d4f2658269ab63a5c5622ba4236) perf: pause inactive pipeline work and streamline proxy classification
+- [03925250](https://github.com/aphelion105/northlight/commit/039252509610f35019fdbad4a82c1e4a509c4fe4) fix: validate custom pack inputs without rewriting client archives
+- [c4eb05c2](https://github.com/aphelion105/northlight/commit/c4eb05c2b2d9768074fd179887489165d3fb1939) perf: validate forty CPU and forty GPU renderer optimizations offline
+- [445c1637](https://github.com/aphelion105/northlight/commit/445c1637010b23be77b269dcbca4686753ba6bfe) perf: streamline renderer preparation and bound BLP mip loops
+- [f2edbdfe](https://github.com/aphelion105/northlight/commit/f2edbdfeb228c352b333bb3240e18ca694526c91) Record complete combined installer .8 and validation
+- [e1f5f601](https://github.com/aphelion105/northlight/commit/e1f5f601e1158dc9e3b91ce94c2b93c459386720) Include English publication reports in the combined installer branch
+- [533ef482](https://github.com/aphelion105/northlight/commit/533ef482f8a49f42a46506dd612162418d6d5f99) Translate performance reports and comparison viewer into English
+- [f4750cde](https://github.com/aphelion105/northlight/commit/f4750cde8b1ffc227f08ee00155d382732bf9fb3) Integrate complete material optimizations with memory guard QA fixes
+- [ac88b7f8](https://github.com/aphelion105/northlight/commit/ac88b7f8c6d30fe24e45c1e0314c7c98b194a93b) Reduce material CPU overhead and finalize validated renderer build
+- [66fa8d89](https://github.com/aphelion105/northlight/commit/66fa8d897804915f90ea53a8a1c2f84b5c89d03e) Avoid ineffective repeat trims under stable fragmentation
+- [e549817f](https://github.com/aphelion105/northlight/commit/e549817f62f79ba17e108205eb3dbbd0098a88ad) Fix replay GPU admission under fragmented address space
+- [19ba2a95](https://github.com/aphelion105/northlight/commit/19ba2a959ede50e05d58c2349be6c2085a4e840c) Publish complete integrated optimizations to related review branches
+- [88fb9732](https://github.com/aphelion105/northlight/commit/88fb9732c133b1208c74bb75a74101e87b63f7f5) Keep pending EVENT queries inside bounded message-pumped waits
+- [6a7f0785](https://github.com/aphelion105/northlight/commit/6a7f0785c659f70c01657e3b82a937afc3a35f1c) Batch single-sample model captures and trim tracked snapshot metadata
+- [bb379871](https://github.com/aphelion105/northlight/commit/bb3798714b93916471918575c5694e045cd765f9) Keep M2 character effects aligned with displaced surfaces
+- [174d16be](https://github.com/aphelion105/northlight/commit/174d16be2ef7ace3cfffb1379ab7af2ee9d1e372) Preserve crystal overlay provenance across buffer rewrites
+- [cac830f5](https://github.com/aphelion105/northlight/commit/cac830f563837cff66d35564956a8ff73af7be03) Keep rigid M2 portal overlays aligned with displaced geometry
+- [22a1ae56](https://github.com/aphelion105/northlight/commit/22a1ae565c00bbc6ab3e6f82cb5945851612a8a3) Bound skinned displacement by local feature size
+- [65805225](https://github.com/aphelion105/northlight/commit/658052251766db95e74b10e6d5ccd2551bf1da6b) Use native skinned normals for character shadow receivers
+- [689b644d](https://github.com/aphelion105/northlight/commit/689b644d6be27c3422533947bfaf4b29151baf1b) Stabilize material relief lighting during camera movement
+- [27f6b1f6](https://github.com/aphelion105/northlight/commit/27f6b1f6ec0f5d95dc734c89a215b4a80c050747) Synchronize displaced crystal reflection layers
+- [0d1b15a8](https://github.com/aphelion105/northlight/commit/0d1b15a8d682abacc7486d693e16b2d83b694df9) Persist generated material maps with asynchronous disk I/O
+- [78a1f8b9](https://github.com/aphelion105/northlight/commit/78a1f8b99faeb089e25482fafc72c6c1f3243b43) Run replay state correctness checks without implicit benchmarks
+- [417d831a](https://github.com/aphelion105/northlight/commit/417d831a908b7bc8236bb328e828323f407b0274) Preserve skinned eye shells and taper displacement at facial seams
+- [f4014eeb](https://github.com/aphelion105/northlight/commit/f4014eeb8ef8d363fa8c9af37c0bb6a9ff83c75b) Keep visible material relief stable under cache pressure
+- [f06c0b68](https://github.com/aphelion105/northlight/commit/f06c0b6833483732bf415295cc7650e3738ee354) Reuse validated material deformation and texture preparation
+- [a9699492](https://github.com/aphelion105/northlight/commit/a9699492ebdaad8ca5b5551629d2d123a396939d) Cover shared near occlusion and explicit stub snapshot builds
+- [81b9a934](https://github.com/aphelion105/northlight/commit/81b9a934eb81288befe4fa4e6f29d4763555b4c4) Profile terrain capture phases and bounded cache work
+- [7a8375bb](https://github.com/aphelion105/northlight/commit/7a8375bb76065871e27fc6071fa10a75434a9471) Limit deferred material constant copies to referenced registers
+- [c7b6a269](https://github.com/aphelion105/northlight/commit/c7b6a269cce96743e7e8a6ed48a7461adb486b66) Preserve shared material capture, terrain detail and independent local lighting on main
+- [16fe4aa5](https://github.com/aphelion105/northlight/commit/16fe4aa5396b527020242056b51adc0b1a8e7085) Merge current main and stabilize displacement camera precision
+- [58fe274d](https://github.com/aphelion105/northlight/commit/58fe274dd2abeedf92be30cc2fc4bfa12733f973) Show source identity and UTC build time in settings Diagnostics
+- [36b6b7c5](https://github.com/aphelion105/northlight/commit/36b6b7c580b3c260f9ece20843433095a4c3872b) Reuse the caller state block for native settings rendering
+- [a23c2ce8](https://github.com/aphelion105/northlight/commit/a23c2ce818fc4384fc25b3ce740ca3faeeb37d33) Keep production diagnostics free of snapshot microbenchmarks
+- [ccdea5d8](https://github.com/aphelion105/northlight/commit/ccdea5d8d31dd5b39219f8c5c50358cf1f1f9f1c) Retain short effect-toggle key edges until the frame boundary
+- [e216930e](https://github.com/aphelion105/northlight/commit/e216930edf331e8930fc47d439d31d836f9f0738) Merge current main with fresh effect captures and memory diagnostics
+- [97932d19](https://github.com/aphelion105/northlight/commit/97932d199300a5613e62b03ed269daafdc7e59e5) Recognize scalable UI backgrounds before presentation conversion
+- [cd8e4def](https://github.com/aphelion105/northlight/commit/cd8e4def1d0d7caaec87d7068da5f56314324218) Trim disabled UI blend inspection and sync verified HDR programs
+- [76c2d0cc](https://github.com/aphelion105/northlight/commit/76c2d0cc46fa15ecc3dcd81dbe900ffb19860b12) Avoid HDR compatibility layers for supported two-texture UI
+- [cbdb7d97](https://github.com/aphelion105/northlight/commit/cbdb7d97a1fa3f2ba6becfad7d5a4e129752684e) Render native HDR alpha attenuation without compatibility layers
+- [f069c3ca](https://github.com/aphelion105/northlight/commit/f069c3ca33245a23112d49dca1a5c4bec6592292) Preserve native pixel-space UI and avoid redundant HDR color layers
+- [a456e70d](https://github.com/aphelion105/northlight/commit/a456e70dac0f1f8e3516fe8c0ab7aa7216a51381) Verify native HDR helpers and measure boundary overhead
+- [befe1c19](https://github.com/aphelion105/northlight/commit/befe1c1936c473e445b55ccf3e6c910bd9dc7742) Keep scene-sampling screen passes before the HDR UI boundary
+- [47c9f3a2](https://github.com/aphelion105/northlight/commit/47c9f3a21dc2ae5030d1ca1bd660c894fbb5591a) Merge current main and preserve HDR settings and single-reset behavior
+- [eea8a227](https://github.com/aphelion105/northlight/commit/eea8a227aa40c055fcb394ce62bde13e4714dd5f) Skip device state setup for fully reused point-shadow cubes
+- [4b1fd907](https://github.com/aphelion105/northlight/commit/4b1fd9072dd62edac335f3815c317a69e67e34a4) Record independent shadow preparation and cube-reuse validation
+- [fba446d1](https://github.com/aphelion105/northlight/commit/fba446d150074005d41a66313f14b0356d7670d0) Bound crowd shadow preparation and share point-shadow scratch resources
+- [b1c3de47](https://github.com/aphelion105/northlight/commit/b1c3de47270047d2e1185869a8343bcdf3deb7a1) Recognize extra-light actor shaders in shadow capture
+- [e243fd75](https://github.com/aphelion105/northlight/commit/e243fd75fddbac9a6453c3f08601e1caad0bb004) Allow configuring local light shadow distance
+- [3e7545cb](https://github.com/aphelion105/northlight/commit/3e7545cbc66fb758dbee4f6fd717a3010adec9ab) Keep local shadows visible and smooth bounded source handoffs
+- [85648fdd](https://github.com/aphelion105/northlight/commit/85648fdd69c8fea32f41f3ec9209f4285c710a70) Preserve small rigid fixture shadows at character triangle thresholds
+- [9ceba971](https://github.com/aphelion105/northlight/commit/9ceba971112f23ba82f322acf04b3fe594cde62f) Keep point shadows visible during world mesh upload handoffs
+- [f5c69e2a](https://github.com/aphelion105/northlight/commit/f5c69e2ad033654fb37e27196e70d55a13210e05) Clarify local ownership of the full measurement assembly
+- [f9dfbe0d](https://github.com/aphelion105/northlight/commit/f9dfbe0da2c50b0f2f920b03bb170a4edf38f417) Skip offscreen point-shadow cubes and refresh all faces on re-entry
+- [963b06e1](https://github.com/aphelion105/northlight/commit/963b06e15d7c3187c861f391008f05a267dfc259) Preserve complete point shadows across skipped model captures
+- [dcd47d03](https://github.com/aphelion105/northlight/commit/dcd47d03e7df5878c30c13a1a71df16ea44d7af3) Keep point-shadow terrain independent of native camera chunk visibility
+- [092b43de](https://github.com/aphelion105/northlight/commit/092b43de060060edd8d06775cec5f40979757d8f) Prepare conservative point-shadow clip planes once per cube
+- [be36ddeb](https://github.com/aphelion105/northlight/commit/be36ddeb7f1cee3aeb4c9e9b697d185cab2ec181) Reconcile local-source shadows with upstream settings and shader manifests
+- [8366460d](https://github.com/aphelion105/northlight/commit/8366460d10b77a6fe4448d9139d62e6cd4c04355) Fix ambient lighting beyond resident GI probes
+- [b50e54b2](https://github.com/aphelion105/northlight/commit/b50e54b2aa0c9d4fbc99edc863ecd1a87de4b8ba) Reduce frame profiling, HDR and terrain overhead without quality cuts
+- [f332f86a](https://github.com/aphelion105/northlight/commit/f332f86a277ddf529c0e528a3cb4dd8f79d2c144) Record verified Telredor installer 20261102.1
+- [f7933d49](https://github.com/aphelion105/northlight/commit/f7933d49228ef81279593107d45cc144a5dece70) Optimize Telredor material capture, shadow reuse and replay uploads
+- [5718196b](https://github.com/aphelion105/northlight/commit/5718196b9326930b04c599e0b639c90d920f4c85) Record validated installer 20261101.7
+- [f18939ec](https://github.com/aphelion105/northlight/commit/f18939ec0c49bfd34095416e85f390f1d5ac39c6) Fix HDR scene boundaries and optimize material subdivision
+- [93fd5436](https://github.com/aphelion105/northlight/commit/93fd54364e1abfc178fdefef17b8cc0b216810e9) Record captured-log findings and validated installer 20261101.6
+- [7e3fa4ff](https://github.com/aphelion105/northlight/commit/7e3fa4ffde360abedd8f057bcb07a846696853cc) Reduce world-transformed pose and exhausted-build CPU work
+- [01b3063a](https://github.com/aphelion105/northlight/commit/01b3063ae74d073ea59ac2a55cbb4249a4f4c0b5) Record validated Windows installer 20261101.5
+- [d0b3dbed](https://github.com/aphelion105/northlight/commit/d0b3dbedb5f695d7e2bd356d315f76497217515f) Speed cold shadow bounds and material poses; account EVENT budget waits
+- [95e0492a](https://github.com/aphelion105/northlight/commit/95e0492a9e610e7a423e82c1f6b852f90e53d137) Keep moving near-shadow casters current across environment intervals
+- [d459998e](https://github.com/aphelion105/northlight/commit/d459998e5530d1768019347f244f3cbe441709b0) Reconcile tested local source with the complete published PR assembly
+- [60d3614e](https://github.com/aphelion105/northlight/commit/60d3614e47b6f9d863741d01e3c2f4f4af596da5) Record verified Windows installer 20261101.4 and publication scope
+- [8bdaaed6](https://github.com/aphelion105/northlight/commit/8bdaaed6872f8357a47b273a749352344171c219) Add optional contact-hardening filters for directional and local shadows
+- [73b43b94](https://github.com/aphelion105/northlight/commit/73b43b946965fb77efa581cb80fc0d5999156cb9) Bound crowd shadow preparation and share point-shadow scratch resources
+- [9d94bb16](https://github.com/aphelion105/northlight/commit/9d94bb167ebe5f963c77180fb681694e332d53c9) Preserve HDR headroom for proven additive particles
+- [ba7b7a60](https://github.com/aphelion105/northlight/commit/ba7b7a606acdcc8a093c6e29427585b2a64a8d23) Recognize extra-light actor shaders in shadow capture
+- [14030c53](https://github.com/aphelion105/northlight/commit/14030c53930a4b795408ff669cbb668b2b871abd) Keep M2 character effects aligned with displaced surfaces
+- [85792c0d](https://github.com/aphelion105/northlight/commit/85792c0d06edd5312229e71bb3cd9cbee97e9405) Preserve crystal overlay provenance across buffer rewrites
+- [43621292](https://github.com/aphelion105/northlight/commit/43621292b7e0e8be23a6a9125e85bc1a7def47e2) Keep rigid M2 portal overlays aligned with displaced geometry
+- [ab9db440](https://github.com/aphelion105/northlight/commit/ab9db440d410a55ccb0bdc0c8c8e699614275351) Expand shadow range settings with editable default and zone catalog
+- [cc4c7b58](https://github.com/aphelion105/northlight/commit/cc4c7b58f220d9780757ea304b901c08ee3d11e9) Allow configuring local light shadow distance
+- [418c39ce](https://github.com/aphelion105/northlight/commit/418c39ce6b6ad14eb8bea5b78a70b10fb913c55d) Reduce AO rotation artifacts and add GPU visual regression lab
+- [d70e8761](https://github.com/aphelion105/northlight/commit/d70e876165445b09a7415566a46cda0674745f1b) Keep weather effects active across camera angles
+- [914d84c4](https://github.com/aphelion105/northlight/commit/914d84c444c37580de192b927c4f67573fdb268b) Clamp legacy shader outputs before HDR sky blending
+- [8d619c36](https://github.com/aphelion105/northlight/commit/8d619c36de608bd8ee8a887b3abcdbdcfd3a5c90) Record complete installer with visible shadow source handoffs
+- [a232d34e](https://github.com/aphelion105/northlight/commit/a232d34e2953dc8a4770a42741c537e6301c41f7) Align shadow-source help with the new minimum
+- [df31dabe](https://github.com/aphelion105/northlight/commit/df31dabe35a8a5c01737e1420c39eb7c4f835a7c) Keep local shadows visible and smooth bounded source handoffs
+- [3fcc6a7a](https://github.com/aphelion105/northlight/commit/3fcc6a7a11412fe12c103e41c6ebc1419a6d18a9) Record verified Windows installer and publication audit
+- [a24ee60d](https://github.com/aphelion105/northlight/commit/a24ee60de842ab84f88b37870e19dfda07ab8ce3) Add lens weather effects, controls and standalone lab
+- [6acd63e3](https://github.com/aphelion105/northlight/commit/6acd63e3f323fc54ae7a36339841ebe794437789) Bound skinned displacement by local feature size
+- [84f9db2a](https://github.com/aphelion105/northlight/commit/84f9db2ac49eb772773692bcb9ad3bfd9df6464b) Remove redundant HDR and fog work and add ASSAO quality variants
+- [b1f27997](https://github.com/aphelion105/northlight/commit/b1f27997c1edc15ba4ba1f181a052730fd44f1a6) Show source identity and UTC build time in settings Diagnostics
+- [8dc3e67d](https://github.com/aphelion105/northlight/commit/8dc3e67d600c73d98d6bba1ac7851fefb52e4f22) Support Unicode game paths throughout installer and renderer file I/O
+- [0da2256e](https://github.com/aphelion105/northlight/commit/0da2256e06376b29f6ed896fdee0a657c0919af6) Recognize generated art archives and retain compatible cached geometry
+- [32e84d95](https://github.com/aphelion105/northlight/commit/32e84d95694bdbf68f22e49e1c2ca5c0cb131c2d) Reuse current world caches and preserve saved instance selections
+- [e390e72e](https://github.com/aphelion105/northlight/commit/e390e72e8cbcc187c4448eeaf80fdfcffd62b8ea) Record complete tested source snapshot for installer 20261101.4
+- [5ab0ce3b](https://github.com/aphelion105/northlight/commit/5ab0ce3b50ea35c2d64974a0e6a3970fd9ab8963) Recognize extra-light actor shaders in shadow capture
+- [536559bd](https://github.com/aphelion105/northlight/commit/536559bdc9ff8e2db3eb17c8c96ee6970fbb9087) Keep M2 character effects aligned with displaced surfaces
+- [779d935a](https://github.com/aphelion105/northlight/commit/779d935ab6a0892630adcd53564396f04d985c58) Keep rigid M2 portal overlays aligned with displaced geometry
+- [d709bf71](https://github.com/aphelion105/northlight/commit/d709bf7159b2089c4b790ab9f203c9f519a00f6e) Bound skinned displacement by local feature size
+- [ab07e8e0](https://github.com/aphelion105/northlight/commit/ab07e8e06818a93d660cccea30049ea35033b313) Record complete Windows installer .11 and final regression results
+- [5359962a](https://github.com/aphelion105/northlight/commit/5359962a79e4e79574bf2683a67a89095b48d88b) Synchronize complete PR assembly and register final regression checks
+- [81279572](https://github.com/aphelion105/northlight/commit/812795727acbccdad5870f0b670aa2ea4546381f) Use native skinned normals for character shadow receivers
+- [870f259f](https://github.com/aphelion105/northlight/commit/870f259f425949929291ebe9f042d9ae6c337020) Keep fixture shadows and attach world lights to animated model parts
+- [41050ccc](https://github.com/aphelion105/northlight/commit/41050ccc54caca54e9ea51a3cf2333127aec1ff9) Stabilize material relief lighting during camera movement
+- [a799cbe2](https://github.com/aphelion105/northlight/commit/a799cbe2405464e6f6858878ae6914b5a3421682) Stabilize grass shadow projection during camera movement
+- [0761e741](https://github.com/aphelion105/northlight/commit/0761e7418b2b398d18f729beedf5cdb92e7f3283) Synchronize displaced crystal reflection layers
+- [82e2075d](https://github.com/aphelion105/northlight/commit/82e2075d909d150a09cd9a9f1f1fd45e5e382574) Preserve floating name masks across HDR font shader variants
+- [a1df78ff](https://github.com/aphelion105/northlight/commit/a1df78ff9845f0fd9db8e81cf817c5f1b79e4909) Use native skinned normals for character shadow receivers
+- [6329142d](https://github.com/aphelion105/northlight/commit/6329142d1a7ff428350566af90fb566601e34233) Keep fixture shadows and attach world lights to animated model parts
+- [ed019285](https://github.com/aphelion105/northlight/commit/ed019285a0a2cdf9347f9f46b425aea87408d6dd) Stabilize material relief lighting during camera movement
+- [d0ab1696](https://github.com/aphelion105/northlight/commit/d0ab1696f6a5d0c96c5a1af70aa8796fa25e82a4) Stabilize grass shadow projection during camera movement
+- [43867d8d](https://github.com/aphelion105/northlight/commit/43867d8d2db798e58852120dd653feab3c1cca42) Synchronize displaced crystal reflection layers
+- [66d0e6ed](https://github.com/aphelion105/northlight/commit/66d0e6ed5c454ada744d7f2afb21d8d1d08c3f16) Preserve floating name masks across HDR font shader variants
+- [394d0f96](https://github.com/aphelion105/northlight/commit/394d0f96f89dac514a1dfaaf1e75a95b4434fb6c) Keep point shadows visible during world mesh upload handoffs
+- [9ea85302](https://github.com/aphelion105/northlight/commit/9ea85302e3444378a9f7dcda6b754c88d06892d8) Record complete installer with accepted UI and sky corrections
+- [82a644ae](https://github.com/aphelion105/northlight/commit/82a644ae055c28294eebd352315bb95774df9540) Initialize linear HDR sky before celestial visibility decisions
+- [e40da109](https://github.com/aphelion105/northlight/commit/e40da1096077baa8f787bc9917b6959c45b69054) Finish world composition before scalable UI backgrounds
+- [eb53297e](https://github.com/aphelion105/northlight/commit/eb53297e1bc1d33a5a1011a88cb20fb38660612e) Guard SDR transfer precision and record rejected HDR experiments
+- [dcff3a42](https://github.com/aphelion105/northlight/commit/dcff3a42196435edb707f44fa09ba98cc5d6fb4f) Record final installed package session and regression evidence
+- [1b3677a2](https://github.com/aphelion105/northlight/commit/1b3677a259e8a88d79271f1d98ecc734f3139cc5) Record the complete Windows installer and current acceptance limits
+- [80f322d0](https://github.com/aphelion105/northlight/commit/80f322d0c48a592207ceca37388f8a4ff9534813) Correct alternate HDR veil transfer and record fresh client evidence
+- [9aa3f77f](https://github.com/aphelion105/northlight/commit/9aa3f77fbd400759d44dc83a5c68ba6d050e752b) Attribute HDR CPU work and validate native MSAA presentation
+- [116014de](https://github.com/aphelion105/northlight/commit/116014de4b1191e248def48f4dc89474c6ab7407) Precompute HDR shoulder coefficients and specialize bloom extraction
+- [edac930a](https://github.com/aphelion105/northlight/commit/edac930a0afef9637ded75ec492e5eaaa9e13e24) Replay frozen HDR post inputs and separate frame timing evidence
+- [cf2c41e1](https://github.com/aphelion105/northlight/commit/cf2c41e1d520301a625c09479e2970058034e861) Record complete installer and stationary HDR client evidence
+- [bbd1c9b5](https://github.com/aphelion105/northlight/commit/bbd1c9b5565a77d295fb84c53d971ad37ce10079) Record HDR optimization evidence and harden offline fog replay controls
+- [4ff690a2](https://github.com/aphelion105/northlight/commit/4ff690a291636d7a99bb045180d89db881140c00) Reduce HDR filter reads and disabled UI blend-state inspection
+- [822a1d30](https://github.com/aphelion105/northlight/commit/822a1d30d6b320f28da23d0b705d853371b742a1) Batch stable HDR quad state within each saved-state scope
+- [fdb37ace](https://github.com/aphelion105/northlight/commit/fdb37ace7bd0bb37dfda87185502964121fe0af0) Record the final packaged DLL client smoke test
+- [7760db9a](https://github.com/aphelion105/northlight/commit/7760db9a381c6324bb0739664bc55c7ccd155ebe) Record the complete HDR follow-up installer and validation identities
+- [8ad67840](https://github.com/aphelion105/northlight/commit/8ad67840775e68340c67eb6bc8612fd529b31eb8) Capture linear HDR evidence and validate stationary log windows
+- [a6afee88](https://github.com/aphelion105/northlight/commit/a6afee881423c530a543f0cf97c687257c0c30a6) Render supported two-texture UI directly into HDR targets
+- [5100b74e](https://github.com/aphelion105/northlight/commit/5100b74e1fa3165d4f23d65007aeb83bdf740619) Decode the authored solar glare shoulder once for linear HDR
+- [6c3e81b9](https://github.com/aphelion105/northlight/commit/6c3e81b9059c6e2652c7cf49330c0f78a6037e1e) Record complete installer with glare and HDR performance fixes
+- [a08bb8ce](https://github.com/aphelion105/northlight/commit/a08bb8ce49ab326a71ff325b7d98b2bd4a3758cf) Combine eligible HDR world and material composition with tested fallbacks
+- [131f8c3b](https://github.com/aphelion105/northlight/commit/131f8c3bc88245c2d3ec6de19296c6efbab326f8) Occlude HDR sun glare and eliminate redundant halo and UI passes
+- [08efae75](https://github.com/aphelion105/northlight/commit/08efae75c53b6febed6d009e34c24b24bd99c066) Record complete HDR and all-feature installer acceptance
+- [8ac01fbd](https://github.com/aphelion105/northlight/commit/8ac01fbd68485b9d08c1794d72d2c47c59884b51) Cover native emitters in world props without gameobject display rows
+- [9ff2cd61](https://github.com/aphelion105/northlight/commit/9ff2cd61b50cb96283ec7d45816097aca1862415) Integrate all-feature assembly with the linear HDR pipeline
+- [eae84dcf](https://github.com/aphelion105/northlight/commit/eae84dcf4bbfa07e5688f1253670f04f5a1b88b2) Keep the optional measurement assembly local
+- [9d8bb21c](https://github.com/aphelion105/northlight/commit/9d8bb21c852948a98469ade081bc9757425742c2) Record frozen all-PR Telredor performance evidence
+- [d2152fb7](https://github.com/aphelion105/northlight/commit/d2152fb7221ac9cca17a932eeb77280520457db3) Freeze all-PR Telredor benchmark inputs and integration checks
+- [7d31ab7d](https://github.com/aphelion105/northlight/commit/7d31ab7d61ba4e92c3116e348a81c4311c823ad1) Persist generated material maps with asynchronous disk I/O
+- [8ea7b32f](https://github.com/aphelion105/northlight/commit/8ea7b32f119060eeea5ecd739791eef7082aff06) Verify cyan Swamp Gas lighting and preserve unrecolored particle sources
+- [8b246f07](https://github.com/aphelion105/northlight/commit/8b246f074eb33d8c1bccb992c750f7f72a972199) Light server-spawned herbs and props with compact mesh shadows
+- [c8df03a3](https://github.com/aphelion105/northlight/commit/c8df03a3fc5aa79d554a08ea8c581ab44b9beedb) Assemble actor AO compatibility and Telredor visibility test candidate
+- [92e8d4b4](https://github.com/aphelion105/northlight/commit/92e8d4b482c4a38a4caa4de18668e0297093fe1e) Validate actor AO against the independent GTAO silhouette base
+- [1437ce4e](https://github.com/aphelion105/northlight/commit/1437ce4e4e3c0c325f8de7cb800753bc410666a8) Reduce thin actor AO halos while preserving contact and environment occlusion
+- [b5b0ddfb](https://github.com/aphelion105/northlight/commit/b5b0ddfb4dd3ec2fc615522a3c7fee3aaaf5862b) Implement linear HDR composition and live display-aware output
+- [616a241f](https://github.com/aphelion105/northlight/commit/616a241ffa4a52a1b26a217bd2a47d69e7f70b4d) Clarify local ownership of the full measurement assembly
+- [c0ccc0bc](https://github.com/aphelion105/northlight/commit/c0ccc0bc1400e1c5b5553db138300b36136f2af3) Integrate Telredor point-shadow visibility and real-cache GPU benchmark
+- [18329275](https://github.com/aphelion105/northlight/commit/1832927531f6599f720e14a73f60a5002d153e28) Record final screen effect checks and verified DLL installation
+- [42ce2c31](https://github.com/aphelion105/northlight/commit/42ce2c31825b66b5dd2bcba2888a75a35697b1cd) Record final integrated fixes and matching installer identity
+- [7d87985d](https://github.com/aphelion105/northlight/commit/7d87985db73d4877f37fc811d4d089b3b6eeb541) Preserve skinned eye shells and taper displacement at facial seams
+- [235d5f17](https://github.com/aphelion105/northlight/commit/235d5f171ee8816c35fa585bb236f576e4834d8f) Keep visible material relief stable under cache pressure
+- [17573234](https://github.com/aphelion105/northlight/commit/1757323443ea95f1e45de719388a613bc3f9f0c3) Integrate validated indoor lighting and point shadow fixes with optimization batch
+- [01a6551a](https://github.com/aphelion105/northlight/commit/01a6551a3464315f90dcd250f53f9b3a3889312f) Preserve complete point shadows across skipped model captures
+- [44850348](https://github.com/aphelion105/northlight/commit/4485034883885bcd31923112d94ffa41533362df) Bound local lighting on prelit indoor surfaces
+- [e096147a](https://github.com/aphelion105/northlight/commit/e096147a8bd60897410e5a981add23f991b9d7ae) Document settings HDR compatibility and the validated optimization installer
+- [2a1784cd](https://github.com/aphelion105/northlight/commit/2a1784cdd96a671483be8a7f377dc121f1cfb733) Keep cloud exactness fixtures standalone and require explicit replay benchmarks
+- [07951eea](https://github.com/aphelion105/northlight/commit/07951eeacb9993e995def5bd73579009b43552a9) Record validated optimization scope and current grass audit contracts
+- [e86e3cc9](https://github.com/aphelion105/northlight/commit/e86e3cc9c3dd47f7de40e924c771d8d9a72295da) Share HBAO angular work and use explicit HDAO ring loops
+- [e2af61fa](https://github.com/aphelion105/northlight/commit/e2af61fa7856a30b7c10f2f8dfea3782448bc7df) Reuse the caller state guard when drawing the settings overlay
+- [23f1566e](https://github.com/aphelion105/northlight/commit/23f1566ec7f094986778aa1038a071d83cbe8cd6) Reuse grid coordinates in directional and actor shadow filters
+- [b54870a5](https://github.com/aphelion105/northlight/commit/b54870a5a4c08d7ebc87d43d5cff3bcdc6a2ea85) Share local-light scissors and borrow full shader batches
+- [1f7e4a87](https://github.com/aphelion105/northlight/commit/1f7e4a87ea6c966583f61fc1cd74e14ad9fbe0e1) Remove capture copies and repeated GI preparation work
+- [53f41be4](https://github.com/aphelion105/northlight/commit/53f41be43f36e69b72fafb964dacd4726aac58c6) Reduce cloud preparation and regional water-mask work
+- [b9077f0d](https://github.com/aphelion105/northlight/commit/b9077f0d51308952d0b36d5e929f65c562b96e12) Fold fixed AO blur proof coordinates without changing samples
+- [d97ee4f7](https://github.com/aphelion105/northlight/commit/d97ee4f75193760e50df7ce7d5303cae0bfdd2ba) Remove render-thread snapshot benchmarks and rank remaining effect costs
+- [b82a697c](https://github.com/aphelion105/northlight/commit/b82a697c6553725e4098236f0588685187c48195) Retain cached point-shadow terrain across native camera culling
+- [de2be4c2](https://github.com/aphelion105/northlight/commit/de2be4c216fa6804ecf02b453a6931b87d8475ae) Separate grass draw limits from dense-field frame admission
+- [e26d8588](https://github.com/aphelion105/northlight/commit/e26d85885cf05830d2a2dee3e52802acaee876c8) Document independent review boundaries and combined recovery coverage
+- [e44fb6c9](https://github.com/aphelion105/northlight/commit/e44fb6c92252608e2b1191d53c4255b4ac576f34) Require an explicit flag for probe differential benchmarks
+- [f88f5c13](https://github.com/aphelion105/northlight/commit/f88f5c13e1c966c770220b2da99320a9e1334f4d) Separate scene-storage correctness from performance acceptance
+- [a9c23f10](https://github.com/aphelion105/northlight/commit/a9c23f103e95f01d1c2e9e771046123cd408729a) Cover legacy alpha modes and native grass rejection controls
+- [afdf690f](https://github.com/aphelion105/northlight/commit/afdf690f4d704f05c334d62eb3f47619fde79ef1) Capture verified blended grass with fade-preserving shadow coverage
+- [7828f590](https://github.com/aphelion105/northlight/commit/7828f5903d63a25b86f92e936ae5c721b5495307) Update screen GPU oracle to live mesh-page admission
+- [51e64251](https://github.com/aphelion105/northlight/commit/51e64251810ab7a753f6952b929ec610cc51e05e) Batch exact cloud generation and fog support reductions
+- [748a18bd](https://github.com/aphelion105/northlight/commit/748a18bda64182b1e26ff146e25bf7d9b6250e5f) Pack independent GI probe textures with exact SSE2 stores
+- [ca3846bd](https://github.com/aphelion105/northlight/commit/ca3846bd6430e98b26e0655711d8ac8570d99891) Distinguish qualified diagnostic flags in draw-gate audits
+- [a2a4911d](https://github.com/aphelion105/northlight/commit/a2a4911d7ced8a38a1681d3c42b11599b8e89549) Record combined GPU and installer validation
+- [bf6f3483](https://github.com/aphelion105/northlight/commit/bf6f348340b6c08a77d153a628059fbd70fddc92) Prepare conservative point-shadow clip planes once per cube
+- [9b5b5375](https://github.com/aphelion105/northlight/commit/9b5b537513c365e60df454d180cf729b960a0a1e) Skip zero-footprint High GTAO taps without changing output
+- [a4a522f7](https://github.com/aphelion105/northlight/commit/a4a522f73599f471157e247ae49e632fbdc7f25c) Keep validation compatible with retained F10 events and custom output
+- [cac1c2cc](https://github.com/aphelion105/northlight/commit/cac1c2cc4206bfbad1b64d2bca1c74a05a7be29a) Retain short master-effect hotkey presses between frames
+- [0fa71347](https://github.com/aphelion105/northlight/commit/0fa713477d5a88763b12416db8f2bdbc1a31172f) Record combined recovery validation and paired upload costs
+- [83d43ed0](https://github.com/aphelion105/northlight/commit/83d43ed0423ea82fbdd9d0f243ad9cf80e13b0ac) Keep mirror generator parity tests read-only
+- [e735dd0b](https://github.com/aphelion105/northlight/commit/e735dd0b04bdb3cfd41dcf07239237cd3ac23d83) Keep pressure scene replay bounded across repeated Reset
+- [fc94c3a3](https://github.com/aphelion105/northlight/commit/fc94c3a3b7b3e56de77e7dba28844fc6c9e863fc) Update recovery lifecycle audits and D3D9 test stubs
+- [3c945f8f](https://github.com/aphelion105/northlight/commit/3c945f8fbd4259aa9a34544b09c14c8676f857ea) Register pressure staging and immutable texel regression tests
+- [d652734b](https://github.com/aphelion105/northlight/commit/d652734b3825b9047be5940935e033613f2ab7c2) Complete bounded scene upload and scoped Reset recovery
+- [4ad31ac1](https://github.com/aphelion105/northlight/commit/4ad31ac1c6b2ac657e575cc8a24f462d3c3b2e14) Share immutable pressure texels and stream upload payloads
+- [e4e8474f](https://github.com/aphelion105/northlight/commit/e4e8474ff12f6dc37b310151edd9f3daa62b51ad) Distinguish DEFAULT target VA admission from dynamic backing
+- [7b362630](https://github.com/aphelion105/northlight/commit/7b3626307ae51bcc92328a8bcdc94ea0a7cf02d9) Match mesh reuse to resource lifetime requirements
+- [dad8ef45](https://github.com/aphelion105/northlight/commit/dad8ef45e7485433c28884471b42046c94aec6d5) Keep generated device code byte-stable across Windows and Linux
+- [282345ce](https://github.com/aphelion105/northlight/commit/282345ce81253eefa5c4267f0129bb06ef057e31) Verify native HDR helpers and measure boundary overhead
+- [7d081f82](https://github.com/aphelion105/northlight/commit/7d081f8226e64e0b86a6e83779a259ff7195d683) Bound scene entry staging under address-space pressure
+- [7a2a9816](https://github.com/aphelion105/northlight/commit/7a2a981664272a9c9776f11d960bab07be878f28) Prevent scene-texture passes from starting HDR UI composition
+- [1de3d8b5](https://github.com/aphelion105/northlight/commit/1de3d8b5921c363803a901e6b0e4d853edf82356) Check current assembly failure contracts and preserved installer profiles
+- [c03fec87](https://github.com/aphelion105/northlight/commit/c03fec873602463265ada22c63990701514b445c) Restore CPU coverage for current renderer paths
+- [c16d4979](https://github.com/aphelion105/northlight/commit/c16d497941ec786bbc62a2d63cf134c6d653ef00) Skip empty actor-shadow intervals in volumetric fog and clouds
+- [dfa4c0b7](https://github.com/aphelion105/northlight/commit/dfa4c0b783cee47afb36c70caeadc36b27022e14) Stabilize scene regions under camera orbits and reuse fresh memory witnesses
+- [6b915b71](https://github.com/aphelion105/northlight/commit/6b915b71d1a5ac9cbdddb0061b1f497335c77e9e) fix: retain low-memory lighting and self-lit M2 radiance
+- [240f7c41](https://github.com/aphelion105/northlight/commit/240f7c41d61744e602429df2411e31bd142dc4a9) Reduce render-thread light and GI overhead without reducing quality
+- [9537631c](https://github.com/aphelion105/northlight/commit/9537631c8765f4d44fe0ff12e7aa08b77d91d805) Preserve skybox cloud order and fix material/light shadow eligibility
+- [6a28ef24](https://github.com/aphelion105/northlight/commit/6a28ef24d02fff181fa0b6a0ec28b501021b6c7c) Trace bounded Reset call stacks above graphics wrappers
+- [5c145b66](https://github.com/aphelion105/northlight/commit/5c145b66d9d466a3b8c2b6236d1b0d1e43cced93) Keep actor shadows aligned with continuous celestial motion
+- [db515e43](https://github.com/aphelion105/northlight/commit/db515e437aa12f58e9c549b8dc093a945b47958b) Reduce cold scene upload and recover under memory pressure
+- [80185883](https://github.com/aphelion105/northlight/commit/801858831e474671709ae2eaafd3516519b8758f) Keep displaced M2 glow aligned with its base pass
+- [d2ff8830](https://github.com/aphelion105/northlight/commit/d2ff88308d8b2bf6463b2c8fcfa7beb9a34be834) Release consumed terrain blocks during bounded shadow assembly
+- [5389566b](https://github.com/aphelion105/northlight/commit/5389566bfa3dc5ce1b5c5ec6e510cb948c92f001) Count only new GPU page buffers in upload admission
+- [65583849](https://github.com/aphelion105/northlight/commit/65583849cb217fb0c720c92b73a1aa6aded09c3f) Keep distant effects when the local region is empty
+- [fbc88011](https://github.com/aphelion105/northlight/commit/fbc880112678ab58dc30ddea8ec9e161ff3d3f51) Admit bounded scene builds with less entry headroom
+- [93bb2f5c](https://github.com/aphelion105/northlight/commit/93bb2f5cc0b55b4a7c81c1f438a7dddef4000ee3) Build local ray geometry in bounded chunks under fragmentation
+- [56475156](https://github.com/aphelion105/northlight/commit/5647515622cf2e636659b93cccdb0c1d841df049) Build fragmented shadow meshes in bounded chunks
+- [acd58aae](https://github.com/aphelion105/northlight/commit/acd58aae307072c3d3bd28b9f65c375fc42198b3) Reduce cold local geometry growth under fragmented memory
+- [f9272ada](https://github.com/aphelion105/northlight/commit/f9272ada7405e2c65e614aa76e674b8d589a04a2) Reclaim scene caches against the lifted memory budget
+- [a094b428](https://github.com/aphelion105/northlight/commit/a094b428b43abef7d9601d890c6c4babea19a060) Throttle atmosphere allocation retry warnings
+- [bf725767](https://github.com/aphelion105/northlight/commit/bf72576774e87995a543a2aa3e91ef20ed319265) Recover atmosphere resources after transient memory failures
+- [3d7b8042](https://github.com/aphelion105/northlight/commit/3d7b8042f1ba8526d6d89346bb6daf9ada7d8aa0) Restore discovery and fog shader wiring checks
+- [da740d2f](https://github.com/aphelion105/northlight/commit/da740d2fe0fc04c264d1507d1a8e649e8679c2e6) Keep actor kernel metadata within its original footprint
+- [eeb5119f](https://github.com/aphelion105/northlight/commit/eeb5119ff695577fb7d7b06a5be789ae4cf974a9) Specialize exact single-source local surface lighting
+- [f533a7ba](https://github.com/aphelion105/northlight/commit/f533a7ba082691716c8f5ed872fd7510cc0218eb) Use decoded kernels for stationary actor pose samples
+- [9480c7e2](https://github.com/aphelion105/northlight/commit/9480c7e205c43a2a2d28fa65a8abef0e564c89dc) Memoize complete replay constant-bank validity
+- [116d7322](https://github.com/aphelion105/northlight/commit/116d73224b7574b3f718db53f72e4077700fdd10) Precompute vertex kernel input dependency masks
+- [cd5241b1](https://github.com/aphelion105/northlight/commit/cd5241b1ab82513f3d35303ad9aea1f9ba8e43fc) Share immutable actor position and UV programs with GI packets
+- [f4f4bc15](https://github.com/aphelion105/northlight/commit/f4f4bc15d3c45c2770b09017c0a602c2f6e02711) Reuse actor worker scratch buffers across packets
+- [aa00c026](https://github.com/aphelion105/northlight/commit/aa00c026b1bbe4951ab5603fcd2a93d85681ca61) Use bounded stack bindings for transient vertex evaluation
+- [4bc83d6c](https://github.com/aphelion105/northlight/commit/4bc83d6cc170460a1688ae27f8b0783288004ea9) Avoid allocations in the first actor vertex distance preflight
+- [e7bfa631](https://github.com/aphelion105/northlight/commit/e7bfa631cd372592d4c3accd078dbdef65315ff2) Trim large material constant palettes with bounded chunk comparisons
+- [ad7bb9fd](https://github.com/aphelion105/northlight/commit/ad7bb9fd5ada1994428910ce21f956648d8245aa) Specialize zero-source atmospheric fog without changing its image
+- [afdfae69](https://github.com/aphelion105/northlight/commit/afdfae69e1c546b87f9711ea87ede5de12ccae09) Preserve point-only light ownership in shared mesh batches
+- [0a459664](https://github.com/aphelion105/northlight/commit/0a4596646dd9c36cb04ff96bde9fa3a61aa22346) Keep screen atmosphere independent of scene resource pressure
+- [bf3bc6b6](https://github.com/aphelion105/northlight/commit/bf3bc6b699928d4f037bedbf1017be42a9e9b06a) Compact oversized cold scene vectors before page preparation
+- [552ccf22](https://github.com/aphelion105/northlight/commit/552ccf225113fbd1c8ceeb57b27bdcfde739e6fb) Add coalescing weather lens droplets and fire-driven snow melting
+- [c7d72c34](https://github.com/aphelion105/northlight/commit/c7d72c34065b4a76aa4a6432502da262b965ea64) Integrate emitter discovery and fix missing Scourge lighting
+- [47e01092](https://github.com/aphelion105/northlight/commit/47e0109255ca9d25b1046d7b544a843452f533e0) Let proven WMO lamps illuminate through their own glass
+- [04142abe](https://github.com/aphelion105/northlight/commit/04142abecd003e59018cacd88250540ffd220a59) Use explicit narrow paths in scene cache regression fixtures
+- [17b3782d](https://github.com/aphelion105/northlight/commit/17b3782d6972ba6fbe7badf452a66c5e45200e06) Observe native light constant writes independently of getter support
+- [7309ac12](https://github.com/aphelion105/northlight/commit/7309ac1223f36d128d245ff59f34c3e60a6cb8db) Discover active glue backdrops and preserve native light intensity animation
+- [0e56df39](https://github.com/aphelion105/northlight/commit/0e56df39781ed1ade70754c1ff5b8d0695869254) Integrate MPQ emitter ownership, bounded flicker and point-only transmission shadows
+- [9b23618e](https://github.com/aphelion105/northlight/commit/9b23618e12a1baaa2cfef08a2fc762c158986dfe) Support proven large world emitters with bounded metadata policies
+- [5704eab9](https://github.com/aphelion105/northlight/commit/5704eab9b61f427ad3c5242806309cfff9b17765) Stage bounded point-only transmission coverage from physical surfaces
+- [a09b4e23](https://github.com/aphelion105/northlight/commit/a09b4e23df4fcc46cb23c89a35016697257f4a9f) Merge current upstream while preserving local shadow ownership and shader provenance
+- [aa0c7c31](https://github.com/aphelion105/northlight/commit/aa0c7c31671a2bb93873140c3d0109d52aee6697) Stage bounded emitter animation and world light metadata
+- [9f50138f](https://github.com/aphelion105/northlight/commit/9f50138fecf08b3932188334a939ae6b82291694) Audit actual Dalaran inn candle and tabletop geometry
+- [f0c3d90d](https://github.com/aphelion105/northlight/commit/f0c3d90d79e7cf6b263f7c3169a379ecdee9e794) Expand proven bone-attached equipment and creature emitters
+- [7fcb375b](https://github.com/aphelion105/northlight/commit/7fcb375b664fe8b1ba8559feec3d3cf15f283ac5) Audit all world emitter assets and preserve measured source energy
+- [f1244583](https://github.com/aphelion105/northlight/commit/f12445837ca0231c7342ddfe096b697835a2d148) Reduce GTAO halos from isolated foreground occluders
+- [1cb16662](https://github.com/aphelion105/northlight/commit/1cb166628858fd48b5cff47a8c9ccf4bea3dbf34) Preserve separate evidence for repeated shadow regressions
+- [3917fdaf](https://github.com/aphelion105/northlight/commit/3917fdaf48c008ce24c3dc673e04569109874bef) Fix cube-shadow stripes on oblique receivers
+- [cb93859c](https://github.com/aphelion105/northlight/commit/cb93859cc0e25d73734b8167f9d137d8890e742a) Add an isolated Dalaran address-space pressure replay
+- [f4805210](https://github.com/aphelion105/northlight/commit/f48052101bdd53c8fcb1218a03ee3570c79e5785) Retain GPU batches still shared by another render pass
+- [e2872a35](https://github.com/aphelion105/northlight/commit/e2872a35b12cb94ac20afe8f46a0028e8cf2b012) Avoid a redundant scan when transferring shared GPU batches
+- [c465b7c5](https://github.com/aphelion105/northlight/commit/c465b7c596f527ccd7d1ea6968d5f08d18910b54) Reduce material capture and texture preparation overhead
+- [42587c98](https://github.com/aphelion105/northlight/commit/42587c985ce5129779c4f70ce434e7cb8e10ec09) Avoid repeated inactive and interpolation fog work
+- [327ccb90](https://github.com/aphelion105/northlight/commit/327ccb90d8efb8de6913b846f9db62db5fb71e95) Reuse cloud noise preparation and sampling work
+- [69ac3138](https://github.com/aphelion105/northlight/commit/69ac31387fcd94781e8bf0bc38257c84ce79d53b) Reduce regional fog loading and field preparation
+- [01d53bf8](https://github.com/aphelion105/northlight/commit/01d53bf8b0920dc09b19f53ffc2c482c5e6d1101) Stop weather texture scans after verified matches
+- [fd8f1c7f](https://github.com/aphelion105/northlight/commit/fd8f1c7f6a67bb3cfe84dacdc1f464c478088335) Reduce GI preparation and atlas publication overhead
+- [6829e9cf](https://github.com/aphelion105/northlight/commit/6829e9cf0c6f09e7b94605dcb300eb6faa93e42a) Recheck GPU upload limits after nested admission
+- [31421cd9](https://github.com/aphelion105/northlight/commit/31421cd9ae75d9ec38ccdf22c677257e6aa7c8ca) Reduce local-light visibility and batch arrangement work
+- [fa959f14](https://github.com/aphelion105/northlight/commit/fa959f1400a1367dcbb124705431e5405ad2e939) Cache particle-light ranking scores before sorting
+- [8ba56520](https://github.com/aphelion105/northlight/commit/8ba56520f0f97690292c3ef848e072aa09abd4b8) Reduce canonical GPU scene lookup and batch allocations
+- [60036a8a](https://github.com/aphelion105/northlight/commit/60036a8a5670584c57e19922f18739f25e1b88c3) Reduce command stream and mirror flag bookkeeping
+- [614a668b](https://github.com/aphelion105/northlight/commit/614a668b22453c924d88614503c13ebc1aeb453d) Register lens and material palette regression tests
+- [de9cac3b](https://github.com/aphelion105/northlight/commit/de9cac3bebbf774988649c67b82e321781a01001) Align rain lens motion and scale with reference
+- [12fc49b5](https://github.com/aphelion105/northlight/commit/12fc49b56a6bf4eef09fc29e4af9a282e41b1cb5) Add screen-space rain and snow lens effects
+- [bbc2b6e8](https://github.com/aphelion105/northlight/commit/bbc2b6e89d6b274df249d2175d21fb6dc23d7742) Fix weighted skin bounds with palette definitions
+- [c6dde816](https://github.com/aphelion105/northlight/commit/c6dde816def96b27ed1c538bd754d5b79c382201) Specialize supplemental rain and snow shaders
+- [4c96d303](https://github.com/aphelion105/northlight/commit/4c96d30314fbe706c5bae865fe4b1cec53bd9b6d) Merge remote-tracking branch 'fork/review/combined-integration-20261021' into perf/rotation-followup-0740-20261027
+- [976e6c93](https://github.com/aphelion105/northlight/commit/976e6c933a987ff0968447b8d1d77f90bd6a92a1) Avoid stalled NVIDIA present waits on DXVK 3.1.1
+- [7e63c725](https://github.com/aphelion105/northlight/commit/7e63c7252552f8da5c0d25bd448b4bc88754b959) Add an independent native ground-shadow visibility toggle
+- [f7701558](https://github.com/aphelion105/northlight/commit/f77015581dbf22d2a69776a3c59552f2384b9a13) Reduce repeated renderer preparation and frame bookkeeping
+- [b20574d2](https://github.com/aphelion105/northlight/commit/b20574d28f52ce62bcd69214cfdeed5eebc14cfc) Cull empty fog intervals and streamline material texture preparation
+- [51f01070](https://github.com/aphelion105/northlight/commit/51f01070360b0576dfd7e7540a079158495548ec) Reduce material capture overhead and reuse deformation preparation
+- [dbda9f31](https://github.com/aphelion105/northlight/commit/dbda9f31313a30e177684b26478089ed27cc4751) Trace stationary particle lighting throughout diagnostic sessions
+- [02f4a288](https://github.com/aphelion105/northlight/commit/02f4a288f3e766d21f343d2ee01ecca230e69ae6) Unify device-scoped geometry ownership and native GPU residency
+- [02897e26](https://github.com/aphelion105/northlight/commit/02897e26f946d6628045bfae8e15b39f0713298b) Share persistent GPU geometry between material and shadow passes
+- [6975aa34](https://github.com/aphelion105/northlight/commit/6975aa34dc692eabeca1b63056ae526ae98c9910) Reuse verified terrain index reads across cold vertex contracts
+- [cdbb565c](https://github.com/aphelion105/northlight/commit/cdbb565c85b73d0ae4a64c4d5bbf5764c646c983) Plan a retained scene renderer within the x86 client
+- [0490b0ec](https://github.com/aphelion105/northlight/commit/0490b0ecec08a8915c7c817a3600ae1ec54afc8c) Keep static frontend light evidence between sampled frames
+- [6baab2e5](https://github.com/aphelion105/northlight/commit/6baab2e5e90404a8c2aa834e84127f5751085366) Observe native light constant writes independently of getter support
+- [3889f15c](https://github.com/aphelion105/northlight/commit/3889f15c1bd1128b4909fcabe33db5224d0a07a3) Describe a measured twelve-month rendering service roadmap
+- [bd412b50](https://github.com/aphelion105/northlight/commit/bd412b50bd8de060a53f5ada10fc5533fbf81da1) Sample native frontend light banks without GPU reads or state changes
+- [2385bece](https://github.com/aphelion105/northlight/commit/2385becea704d33eac658581b54f9452cb43a18f) Make material pose differential checks reproducible from checkout
+- [0982f28c](https://github.com/aphelion105/northlight/commit/0982f28ced58221624455acc16bf6e3ec97ad2d0) Skip actor fog traversal behind fully occluded world shadows
+- [5eb5c29c](https://github.com/aphelion105/northlight/commit/5eb5c29c74758255c27f833ea912998836340825) Reuse immutable M2 envelope keys during material capture
+- [7643ba18](https://github.com/aphelion105/northlight/commit/7643ba183488c227806267ed0dcd07f184ff41b3) Expose held command publications in sampled stream diagnostics
+- [c0611fe4](https://github.com/aphelion105/northlight/commit/c0611fe4503e9eb31ab4ee3127ce021687343143) Skip unused vertex auxiliary banks in material packets
+- [c4623a09](https://github.com/aphelion105/northlight/commit/c4623a095ab5002d42c87aeb781edbc642964bc6) Measure held command publications without changing wake policy
+- [4813515d](https://github.com/aphelion105/northlight/commit/4813515dc24d5861ec4c28dfae71292025dbf1f9) Document evidence and boundaries for renderer CPU and GPU offload
+- [8d8e23fb](https://github.com/aphelion105/northlight/commit/8d8e23fb3ff8ff2e95988fadc165cf8c1b64335c) Profile terrain capture phases and bounded cache work
+- [9caeb95b](https://github.com/aphelion105/northlight/commit/9caeb95b7d3fd4c06e9ddee1a1a304fd34ac1905) Limit deferred material constant copies to referenced registers
+- [8b9d0b77](https://github.com/aphelion105/northlight/commit/8b9d0b77284caca18499b27f7e1a4330b17c9655) Capture skipped effect frames and stabilize displacement distance fades
+- [7ed7a79c](https://github.com/aphelion105/northlight/commit/7ed7a79c2dd31b5f6dd0ba9074650cdc8e16bf0d) Decouple ambient fog from geometry recovery and admit builds at 512 MiB
+- [393c5332](https://github.com/aphelion105/northlight/commit/393c533240007e8c443a5843ce30928e1be534d9) Profile scene memory and expose resource diagnostics in the settings menu
+- [8fcb37ff](https://github.com/aphelion105/northlight/commit/8fcb37ff78999897cc1b73959de56e0001687291) Integrate actor shaft visibility across ray intervals without duplicate attenuation
+- [eef8a220](https://github.com/aphelion105/northlight/commit/eef8a220a7b3281060971e7fe0eb32bdf6250373) Recognize stock body skinning layouts in conservative shadow bounds
+- [2e55a9ef](https://github.com/aphelion105/northlight/commit/2e55a9ef47402ddb40d4eeb1f5fa97125d7ac4a3) Include bounded actor shadow coverage in volumetric fog
+- [76771578](https://github.com/aphelion105/northlight/commit/76771578881cb88068ea1c664811d213492d47eb) Preserve native solar core and glare colors
+- [c9a89ead](https://github.com/aphelion105/northlight/commit/c9a89ead6acc6b6ba5f755b0f793ca80c891b148) Retire terrain cache payloads outside noncritical render boundaries
+- [867ed487](https://github.com/aphelion105/northlight/commit/867ed4877a9c3ff7b30292d557bd557929ebea85) Share current terrain position bounds with material range checks
+- [455aec6d](https://github.com/aphelion105/northlight/commit/455aec6d6fe27f80a6dc44b65a8d71cd0f83a324) Skip fog shader work before the authored near fade
+- [9e54deec](https://github.com/aphelion105/northlight/commit/9e54deec0bc7f0dbec5144db9f46ae4791fc993d) Reuse proven terrain offsets and profile bounds cache churn
+- [ba15cab2](https://github.com/aphelion105/northlight/commit/ba15cab2b470d4a7321a158f2e09e60bd0841730) Reuse exact cold terrain index plans without retaining old positions
+- [bcbcab08](https://github.com/aphelion105/northlight/commit/bcbcab0833e89973fe7b6f2bfed46cbb6b264aa2) Batch pressure-boundary CPU retirements without starving material cleanup
+- [05320847](https://github.com/aphelion105/northlight/commit/0532084787d3fe9a5ea1238da744f6b270a08ca4) Move noncritical material CPU cleanup off-frame and retain spatial retry backoff
+- [0cc95849](https://github.com/aphelion105/northlight/commit/0cc9584975ff05ef1e3f9a80239241cb2f754db9) Vectorize exact strided position bounds with scalar edge fallback
+- [9dc73550](https://github.com/aphelion105/northlight/commit/9dc73550532685093e93558791aaf746512ac793) Inline exact terrain position revalidation
+- [637ae0f7](https://github.com/aphelion105/northlight/commit/637ae0f7ec3cd94154c5f3396f3fe38a60c7a3f3) Keep normal EVENT waits inside the pumped deadline
+- [6bdfaae4](https://github.com/aphelion105/northlight/commit/6bdfaae477e9dde83d47b01b17b633bac566701b) Pump pending EVENT flushes before client retry loops
+- [24cadcb3](https://github.com/aphelion105/northlight/commit/24cadcb325b69d7f17bea2f0fb385d0755d017a2) Skip small cloud noise above the actual bank height
+- [6c79e93f](https://github.com/aphelion105/northlight/commit/6c79e93f47bdbf29a9291ec681268c5d2412e1b0) Make terrain coverage native-compatible and reduce bound gates
+- [3856b581](https://github.com/aphelion105/northlight/commit/3856b5815b924e0e1b0ea64b9d55ceb425eadae8) Profile device Reset teardown and backend stages
+- [5dd706ab](https://github.com/aphelion105/northlight/commit/5dd706abdf2627d377ff11fcf040bc87a5c7fc7f) Skip provably empty regional fog heights without reducing quality
+- [997daa2c](https://github.com/aphelion105/northlight/commit/997daa2c0508669c33c888c42f4615b71a3976b9) Avoid intermediate SDR resets while HDR is active
+- [6d37ec2a](https://github.com/aphelion105/northlight/commit/6d37ec2a1d8810a2f5dae45cb9daeddcf92e9d89) Retire demand snapshot CPU storage after owner-thread COM release
+- [c82a42d8](https://github.com/aphelion105/northlight/commit/c82a42d8e28c5f286319d216a1f5c2fd0a6b2020) Preserve material GPU residents across demand entry and trim
+- [8c064e03](https://github.com/aphelion105/northlight/commit/8c064e03a67823c3989bf28504f52dd8467d5ac4) Keep deferred material packets batched during builder demand
+- [7a3200f8](https://github.com/aphelion105/northlight/commit/7a3200f8160391f23028d75031bbe62f2a347469) Keep the full bounded replay cache during builder demand
+- [4520044e](https://github.com/aphelion105/northlight/commit/4520044eed284ce6120f37e61ad3272446d56437) Retain bounded material replay residency during builder demand
+- [199c2401](https://github.com/aphelion105/northlight/commit/199c2401dcacc78b9e2926894f1b7834ea2da8f3) Cull distant material captures with tracked position bounds and reuse unchanged geometry
+- [fe4818da](https://github.com/aphelion105/northlight/commit/fe4818da3e9bcc9ae946e8335c125e6b3ce2cd92) Audit projected draw visibility and preserve native shadow fallbacks
+- [00be1da9](https://github.com/aphelion105/northlight/commit/00be1da96ab51c0a1fa905f40645ee04aebe25e0) Stabilize terrain normal frames and reduce material and world shading work
+- [bc67714d](https://github.com/aphelion105/northlight/commit/bc67714d7e22c01e017442bc6c5ac22e6ddc5ec6) Preserve material controls and HDR state in the native settings overlay
+- [f87b442a](https://github.com/aphelion105/northlight/commit/f87b442aca8d66139ab6abcee70c3a2410bf538f) Merge upstream settings overlay while preserving renderer integration
+- [a7b42e54](https://github.com/aphelion105/northlight/commit/a7b42e542363b897bac9eae0ee968aee635926c7) Checkpoint material seam, local light and memory boundary work before upstream sync
+- [c568dea4](https://github.com/aphelion105/northlight/commit/c568dea4ff12bc50a7016822869a10c8d9286584) Preserve angle-dependent light sources and conservative caster bounds
+- [bdf90530](https://github.com/aphelion105/northlight/commit/bdf90530269ba4c08813a1c72abde07c9e450f89) Require observed client code correspondence for private native replay
+- [e3dd2664](https://github.com/aphelion105/northlight/commit/e3dd266481282752d7c4f3df675bb564bcd5320e) Add snapshot-scoped native texture aliases and strict replay acceptance
+- [78f20cf4](https://github.com/aphelion105/northlight/commit/78f20cf4d0c93d70136fd259290ce5606279b677) Add bounded native snapshot capture and private replay bridge
+- [67d38561](https://github.com/aphelion105/northlight/commit/67d385617af8dc3ce7242f1afadc3053d035c116) Stage exact static scene inputs for the private replay host
+- [1feb6ae8](https://github.com/aphelion105/northlight/commit/1feb6ae821319429136632b2e39dcebab29822c6) Record snapshot and replay-input acceptance with build artifacts
+- [e1b642e9](https://github.com/aphelion105/northlight/commit/e1b642e9d3c455d45741e33c21e89a6c5912d058) Correct snapshot diagnostic integration and format arguments
+- [405a9de2](https://github.com/aphelion105/northlight/commit/405a9de229c4ea1df5c4e2f66ec698b2c80ad6a9) Fix snapshot coherence and capture faithful replay inputs
+- [91c10d2d](https://github.com/aphelion105/northlight/commit/91c10d2d4acf4806eb696b34fd6229cd61105b97) Verify replay host ABI and record cache capacity evidence
+- [91cfd0b9](https://github.com/aphelion105/northlight/commit/91cfd0b91751878237e582d35721d108dd16fb93) Add isolated replay inputs and bounded capture diagnostics
+- [1fb6de97](https://github.com/aphelion105/northlight/commit/1fb6de97ad848bb105d5aa18028c37dbdf807661) Record private scene build and cache-capacity decision
+- [a2512934](https://github.com/aphelion105/northlight/commit/a2512934097647317dee0a2a3cf82f28934eeea7) Trace shadow and light submission, prepare native scene inputs
+- [d4b51c14](https://github.com/aphelion105/northlight/commit/d4b51c14c2f41fe1c5eae31a70699cf1285b21f8) Record private rotation build and focused acceptance
+- [af006785](https://github.com/aphelion105/northlight/commit/af006785b77acde7859687e9ea9f9af6a506c902) Trace rotation producer stalls and avoid redundant cache relief
+- [0cac1602](https://github.com/aphelion105/northlight/commit/0cac16028513f93d70a49117aca672910162b724) Report rotation stalls and cache capacity acceptance
+- [e15cc6db](https://github.com/aphelion105/northlight/commit/e15cc6dbf914166c697bfdb743509f55b8c3e263) Reduce capture copies and trace command starvation
+- [91b9f27a](https://github.com/aphelion105/northlight/commit/91b9f27a4d3931e9586febf646b37c90efd6146b) Document rotation evidence, AO acceptance and PR 89 preservation
+- [1fda0271](https://github.com/aphelion105/northlight/commit/1fda0271917e83b41e7c1bcf0214893a3fb5cfea) Reduce capture allocations and add opt-in AO quality
+- [17ae4b32](https://github.com/aphelion105/northlight/commit/17ae4b32f800f5a793de8f479f25aed1b59d80ba) Merge upstream PR 89 while preserving rotation diagnostics
+- [bb33c214](https://github.com/aphelion105/northlight/commit/bb33c214f3f93b984b92e7d9a9ee413e4dcc333f) Document measured terrain sharing and final integration validation
+- [2edeb0c8](https://github.com/aphelion105/northlight/commit/2edeb0c8e0addd4930e8abafa6c105bc9243eaa5) Register decoded terrain sharing regression in test discovery
+- [0731f4f1](https://github.com/aphelion105/northlight/commit/0731f4f158820bb8caddb3287d4ba2defb31032d) Share exact decoded terrain indices within existing cache limits
+- [61d99107](https://github.com/aphelion105/northlight/commit/61d991071cacce7622a68e7e2f4e2f01dfa744d9) Merge latest upstream AO fixes and early shadow culling
+- [848b9125](https://github.com/aphelion105/northlight/commit/848b9125587fda9c78db8e6cc4d2c2f9627d4af9) Profile terrain coverage API calls outside raw effect scopes
+- [36e3a422](https://github.com/aphelion105/northlight/commit/36e3a4225e0474c72971f81407a3148df1a7b861) Document camera rotation replay measurements and delivery
+- [caaae4ef](https://github.com/aphelion105/northlight/commit/caaae4ef4c006098bcabbee474260e070e01babd) Avoid unrelated EVENT waits and reuse verified material buffers
+- [26280b27](https://github.com/aphelion105/northlight/commit/26280b277b27109e29bfb442ccf363a5d16e6a3a) Document EVENT wait and material rotation validation
+- [5e22c5a3](https://github.com/aphelion105/northlight/commit/5e22c5a3d32e8a7b8538ed22d9b8bb7307bc238c) Keep renderer identity reproducible
+- [e1faedb7](https://github.com/aphelion105/northlight/commit/e1faedb7f0329663ec1ec86a8b83f70b002068fc) Reduce EVENT queue waits and cold material setup
+- [ac26de58](https://github.com/aphelion105/northlight/commit/ac26de58bf56c189c405f0ddddec3319d8e61de0) Document measured entry reclaim and offline rotation validation
+- [9be300a0](https://github.com/aphelion105/northlight/commit/9be300a0147c0b8fc8cc2eefbfb4598dc5d26bab) Preserve prepared geometry across measured entry reclaim
+- [de0d60f8](https://github.com/aphelion105/northlight/commit/de0d60f881ceae554ab319ce84275063c844f6df) Record verified MPQ rotation delivery and artifact identity
+- [ae6a879e](https://github.com/aphelion105/northlight/commit/ae6a879ecadbf1c87948398c1d5d57e6b1f55704) Preserve terrain retention during demand-only memory pressure
+- [fd6b3a4b](https://github.com/aphelion105/northlight/commit/fd6b3a4bb7853f36abfd299079b34e37d12c7fad) Restore reproducible StormLib source with unchanged binary pins
+- [af397334](https://github.com/aphelion105/northlight/commit/af3973347ab140792925bd0285db07de01c76bde) Validate personal profiles independently from factory defaults
+- [9543935d](https://github.com/aphelion105/northlight/commit/9543935de2a8f4949073d756d5859f9d11b6679a) Document final optimization, integration and validation results
+- [79dd6da7](https://github.com/aphelion105/northlight/commit/79dd6da74361f1dd2fc93f2749f4de760de9c001) Preserve reconciled local-source shadow policy in the integration history
+- [e90f4dc9](https://github.com/aphelion105/northlight/commit/e90f4dc9adab2c74867d258780eba3a2b1e9f747) Preserve reviewed source shadow policies in expanded emitter catalog
+- [8ebc0677](https://github.com/aphelion105/northlight/commit/8ebc06773e8078d3572403de6cbb1abc28ca8d5c) Preserve performance fixture cleanup in consolidated history
+- [173d9756](https://github.com/aphelion105/northlight/commit/173d97564ff33809ba639a6ecf93da3fd42fe9a4) Document reviewed PR consolidation and preservation evidence before the final gate
+- [e13d709a](https://github.com/aphelion105/northlight/commit/e13d709a9b7a96348d20c6b5074abe443d1fbd2c) Consolidate performance and adaptive-wait history with validated integrated shaders
+- [533f9267](https://github.com/aphelion105/northlight/commit/533f9267f11f4c3a52b263d2b6e56f46305f7079) Remove duplicate normal-cache helper introduced by history reconciliation
+- [ddd72e5c](https://github.com/aphelion105/northlight/commit/ddd72e5cead722a531a9a79b6f9937694de8a4bf) Consolidate material history and add exact normal-cache index regression coverage
+- [48784952](https://github.com/aphelion105/northlight/commit/487849528d66fb36b2e65df40169d6bf7f3e41d5) Preserve the upstream-refreshed automatic material history
+- [0a58972f](https://github.com/aphelion105/northlight/commit/0a58972f60d23cca72daa39f37d0eb44ff992c79) Keep the renderer census comment in ASCII
+- [88fbcf2f](https://github.com/aphelion105/northlight/commit/88fbcf2fbf8cf7a9d401fa7d887bb3a867c98cac) Merge upstream lamps and particles while preserving automatic materials
+- [5b85fc60](https://github.com/aphelion105/northlight/commit/5b85fc601f905098a5e6754c039c55080bdd90ae) Index generated normal maps with exact cache lifecycle coverage
+- [0a341f7c](https://github.com/aphelion105/northlight/commit/0a341f7cade9dd228d875b5f2183901a972d55a0) Reconcile vegetation history without changing validated integrated rendering
+- [e5facf72](https://github.com/aphelion105/northlight/commit/e5facf727640d10ad554019e3d5fc9a37bbe0e3c) Merge upstream lighting while preserving alpha-aware vegetation shadows
+- [c61cc3b3](https://github.com/aphelion105/northlight/commit/c61cc3b34db6be8ba168f8e59b6955b0992e2a3e) Merge current main while preserving alpha-aware foliage shadows
+- [c0dc0a56](https://github.com/aphelion105/northlight/commit/c0dc0a564291bc84874ae08876d279a69b115d02) Keep migrated effect values controlled by the selected preset
+- [06348c4e](https://github.com/aphelion105/northlight/commit/06348c4e8f9e1988b3b9abb39ddea16abefe0bb4) Enable new grass shadow defaults for existing Quality users
+- [0264efc8](https://github.com/aphelion105/northlight/commit/0264efc8cdeeb595ae33dfcf19b71d1f2aaecf21) Enable newly introduced Quality effects once during normal upgrades
+- [afccb0b6](https://github.com/aphelion105/northlight/commit/afccb0b63502092654f3574e541850e4788ce987) Merge remote-tracking branch 'origin/main' into publish/refresh-76-20261020
+- [89d9d171](https://github.com/aphelion105/northlight/commit/89d9d171783ae8c50598232dcdd76e05a3427988) docs: align grass shadows table with Quality default
+- [3cf694f2](https://github.com/aphelion105/northlight/commit/3cf694f264d5b12c2b3220947a7ec9ca63f4f1c8) Preserve native grass distance fade in shadow replay
+- [6c691241](https://github.com/aphelion105/northlight/commit/6c6912419124cd5a73c1afae45adff0d855b3b97) docs: document opt-in grass shadows in Windows settings table
+- [8bcff65d](https://github.com/aphelion105/northlight/commit/8bcff65dd793a57bb11d5c1a9d534623d6ec21af) Make native grass shadow capture an opt-in quality setting
+- [a273d278](https://github.com/aphelion105/northlight/commit/a273d278a7f745359831932c608f770154085320) Bound grass capture CPU work and audit depth-based shadow receivers
+- [a29eb9dc](https://github.com/aphelion105/northlight/commit/a29eb9dc2608b5d9ff2eb7c6a5a97664794fa7ed) Add bounded alpha-cut grass shadow replay for WotLK detail doodads
+- [48da8133](https://github.com/aphelion105/northlight/commit/48da8133adbd1214ea57ccdb3a7602eff191bf89) Preserve native shader alpha masks in tree shadow replays
+- [e2b8e219](https://github.com/aphelion105/northlight/commit/e2b8e2195587392d51d30e6aa9591304765d5f31) Preserve translucent tree draws across spell-layer boundaries
+- [2b461bcb](https://github.com/aphelion105/northlight/commit/2b461bcbd19cc8f471173e77d1e803e7fcee82e2) Reconcile local-shadow validation and UTF-8 documentation repairs
+- [b609bafc](https://github.com/aphelion105/northlight/commit/b609bafc909d433e18702444f78f0b88a348ed3a) Align source-shadow fixtures with upstream lamp policy and preserve UTF-8
+- [f3a5c0b1](https://github.com/aphelion105/northlight/commit/f3a5c0b1c9c71c038a002f82131c46f5bb48cb6c) Reconcile focused settings changes that avoid redundant GI invalidation
+- [d295c6b7](https://github.com/aphelion105/northlight/commit/d295c6b77adf8f2cea797fb5188b48d3a67dc1ea) Reconcile local-shadow history with material-aware lighting and preserved lamp limits
+- [2f6296c4](https://github.com/aphelion105/northlight/commit/2f6296c4a7cbddd8c50e81fe2d3a7c6e2cc818a0) Merge upstream light selection while preserving bounded source shadows
+- [179e8a85](https://github.com/aphelion105/northlight/commit/179e8a85a0c7e9c5b1b3a21b4a76e52aa5d06089) Merge commit 'b7258cc' into review/local-source-shadows-20261021
+- [5868bff5](https://github.com/aphelion105/northlight/commit/5868bff57ddea4cedac5f748acc361ab938a8025) Update native regressions for the current renderer contracts
+- [92a5328e](https://github.com/aphelion105/northlight/commit/92a5328e7cbb94d78b97a9ee1dd7b5d9eb87292c) Merge commit 'd3933dc' into review/local-source-shadows-20261021
+- [ec70eec4](https://github.com/aphelion105/northlight/commit/ec70eec4da3772e9c9612add926a79ad967f6dde) Update native regressions for the current renderer contracts
+- [74b434db](https://github.com/aphelion105/northlight/commit/74b434db1f5b2c4eab054085353c1df102512d40) Merge commit 'a994e19' into review/local-source-shadows-20261021
+- [3a8b7143](https://github.com/aphelion105/northlight/commit/3a8b714349991875f47aeb75f24cd6619e26419b) Align regression fixtures with the independent feature contracts
+- [4a950a97](https://github.com/aphelion105/northlight/commit/4a950a97bc020a4834ea88b6d9a1b14cd8c54fbc) Make regression fixtures portable across clients and host consoles
+- [7caa024e](https://github.com/aphelion105/northlight/commit/7caa024ee048716859c1536b8367213304aac745) Render bounded shadows from selected local sources in daylight and darkness
+- [02c7779d](https://github.com/aphelion105/northlight/commit/02c7779ded3139448b49753ea3443b39fddec057) Reconcile celestial validation with the retained draw-policy oracle
+- [d24f845f](https://github.com/aphelion105/northlight/commit/d24f845f28339c629a26c903bf321db27006c0ee) Preserve exact deferred-diagnostics ordering in the integrated frame audit
+- [baa49a84](https://github.com/aphelion105/northlight/commit/baa49a84847ecad7d26f71a8a79cfe1348d4c875) Reconcile settings history while preserving native material and AO controls
+- [9c855ebe](https://github.com/aphelion105/northlight/commit/9c855ebe6eb0104fbba466e143003be50913ea7f) Reconcile atlas diagnostics history and report null-destination upload failures accurately
+- [4897edf2](https://github.com/aphelion105/northlight/commit/4897edf2868386a6570b8fedc838f03771bc6ea3) Keep deferred-log ordering checks valid with equipment frame bookkeeping
+- [8903522c](https://github.com/aphelion105/northlight/commit/8903522c4179fbbf90ff3d4f1d85a637aea60e82) Merge upstream and preserve exact failed atlas upload diagnostics
+- [70487865](https://github.com/aphelion105/northlight/commit/7048786511204accf9ab79aab91a2b7139aac837) Merge commit 'b7258cc' into review/ui-atlas-diagnostics-20261021
+- [dfce7a35](https://github.com/aphelion105/northlight/commit/dfce7a3528b826a1c57988a0380e49d3ed2009ce) Update native regressions for the current renderer contracts
+- [aa7db065](https://github.com/aphelion105/northlight/commit/aa7db06516a1a13b2112f6c8082c96a7d23d5b00) Merge commit 'd3933dc' into review/ui-atlas-diagnostics-20261021
+- [6dbb40df](https://github.com/aphelion105/northlight/commit/6dbb40df07e8013b74d9c1a6d1e281426e833ae9) Merge commit 'a994e19' into review/ui-atlas-diagnostics-20261021
+- [4aa4fb26](https://github.com/aphelion105/northlight/commit/4aa4fb26bda25e5574019d8081351d01538a5a6e) Align regression fixtures with the independent feature contracts
+- [dff3fc20](https://github.com/aphelion105/northlight/commit/dff3fc207abe2481183a4d3625fb65bab8594047) Make regression fixtures portable across clients and host consoles
+- [11d03e50](https://github.com/aphelion105/northlight/commit/11d03e5092342edccf628b812fd43029de9da37b) Add bounded UI atlas diagnostics and streamed upload provenance
+- [43fae6a9](https://github.com/aphelion105/northlight/commit/43fae6a954a6dd22d4c5240082498b4afb2717d6) Reconcile HDR history and preserve the extended AO and HDR lifetime oracle
+- [ec0e26c0](https://github.com/aphelion105/northlight/commit/ec0e26c085c119df56e8a09935551257fb6ec4a6) Keep deferred-log ordering checks valid with equipment frame bookkeeping
+- [f75c394d](https://github.com/aphelion105/northlight/commit/f75c394d748a84997abb356e8dec6dcabbe0811b) Merge current upstream while preserving HDR and particle replay contracts
+- [55cd483d](https://github.com/aphelion105/northlight/commit/55cd483dc0d892505659c4d6d260ad4f8392ff6f) Keep inspected window messages wakeable during replay waits
+- [005588c3](https://github.com/aphelion105/northlight/commit/005588c3d93403363f86dcfb61b035f4d2152b8d) Keep HDR UI boundaries stable and defer optional targets
+- [e7e916fa](https://github.com/aphelion105/northlight/commit/e7e916fa4f9e208d97b8340e036a4ef7e1792b86) Preserve HDR multisampling across capture and Reset
+- [ac08ee12](https://github.com/aphelion105/northlight/commit/ac08ee12fa3c11e1a06697de90543909508f84df) Keep HDR review follow-up limited to the current implementation
+- [ee64d0bb](https://github.com/aphelion105/northlight/commit/ee64d0bba367b862fb4090067f57f7c82b54959f) Document external HDR tuning and UI insertion requirements
+- [ff2f8629](https://github.com/aphelion105/northlight/commit/ff2f862995051198df64c847bd48eb8fcf9a9f91) Merge commit 'b7258cc' into review/experimental-hdr-20261021
+- [d2b2fb23](https://github.com/aphelion105/northlight/commit/d2b2fb23baf489073fadf00beacfbce46aa2009c) Update native regressions for the current renderer contracts
+- [c334ee7c](https://github.com/aphelion105/northlight/commit/c334ee7c02103200aadd125c77c516da4020a57b) Merge commit 'd3933dc' into review/experimental-hdr-20261021
+- [d43f927a](https://github.com/aphelion105/northlight/commit/d43f927aa14848c2c604aae3fc44b623944fbe32) Update native regressions for the current renderer contracts
+- [2f501118](https://github.com/aphelion105/northlight/commit/2f5011182932e2a515a89e845281ef2ddfd61daa) Merge commit 'a994e19' into review/experimental-hdr-20261021
+- [73925779](https://github.com/aphelion105/northlight/commit/73925779def12e550250c073ad664ac4890670c0) Align regression fixtures with the independent feature contracts
+- [a46b4fa3](https://github.com/aphelion105/northlight/commit/a46b4fa3a453b8fcec5edc0a689d6b99a9f7ca2c) Make regression fixtures portable across clients and host consoles
+- [0e4f5960](https://github.com/aphelion105/northlight/commit/0e4f5960c13afbc1f9e7eda79fd03d8690bcae06) Keep streamed HDR target rebinding on the logical-backbuffer path
+- [e9318c03](https://github.com/aphelion105/northlight/commit/e9318c030c73e000f06bebf64781344b652f5d45) Add opt-in scRGB presentation with separate world and UI transfer
+- [7e08486d](https://github.com/aphelion105/northlight/commit/7e08486df0f6dce944fc22dc693d7f55a82d20d5) Reconcile celestial history without reverting optimized fog or material shaders
+- [21111642](https://github.com/aphelion105/northlight/commit/21111642a3e71abab7f4b324621066e34e5b18c4) Reconcile selectable AO history and preserve integrated HDR and blur guards
+- [e6cec60a](https://github.com/aphelion105/northlight/commit/e6cec60a87d6dcafdb67c1fc62762158b4296755) Reconcile DXVK compatibility history and preserve integrated validation coverage
+- [b7b5593f](https://github.com/aphelion105/northlight/commit/b7b5593fab1229baed67316ac0e9c4dd7497ec73) Keep deferred-log audit aligned with upstream frame counters
+- [620de5b9](https://github.com/aphelion105/northlight/commit/620de5b9d419f367489ae631b2c945f6367e283d) Merge latest main and retain optional DXVK callback lifetime safeguards
+- [502223b4](https://github.com/aphelion105/northlight/commit/502223b44c7d7efd8079397fbe9976e0b6a0a389) Merge commit 'b7258cc' into review/dxvk-engine-name-20261021
+- [a337223d](https://github.com/aphelion105/northlight/commit/a337223dcbf97482ebd1bfc0ece6745b0249a676) Update native regressions for the current renderer contracts
+- [4303a051](https://github.com/aphelion105/northlight/commit/4303a051c7a740b531ace494e066a253965f1585) Merge commit 'd3933dc' into review/dxvk-engine-name-20261021
+- [779ad593](https://github.com/aphelion105/northlight/commit/779ad59356811a229557c55e3c9b4cb5396eb345) Merge commit 'a994e19' into review/dxvk-engine-name-20261021
+- [3733985c](https://github.com/aphelion105/northlight/commit/3733985c873b83e4de2a975da6dbb398c0f581d9) Align regression fixtures with the independent feature contracts
+- [a52e1b09](https://github.com/aphelion105/northlight/commit/a52e1b0988c0f49103f24398c721c57dc3321a73) Make regression fixtures portable across clients and host consoles
+- [4bf65fca](https://github.com/aphelion105/northlight/commit/4bf65fca899e5ee5818efe7c8f6a2f287580eea3) Add opt-in DXVK 3 engine-name workaround with pinned callback lifetime
+- [4c3814c3](https://github.com/aphelion105/northlight/commit/4c3814c314beeb5159fdb51bd1804da7412d3f49) Reconcile render context history and retain explicit art-layer skip reasons
+- [b8a89aa7](https://github.com/aphelion105/northlight/commit/b8a89aa7a532bb6600a698036154a0b5b00686d7) Keep explicit material MSAA validation outside default test discovery
+- [c8eaa9c9](https://github.com/aphelion105/northlight/commit/c8eaa9c90902258ec52db1b9ef077fb140a15b97) Keep explicit MSAA validation outside the default test registry
+- [73ae256a](https://github.com/aphelion105/northlight/commit/73ae256adb879dc8f7a757a908d34fc1b87bb7df) Reconcile material and displacement histories while retaining shared capture optimizations
+- [5a1e2e55](https://github.com/aphelion105/northlight/commit/5a1e2e5538b56b11538985675326760229194f45) Merge automatic material history and retain static MSAA regression
+- [e79c874e](https://github.com/aphelion105/northlight/commit/e79c874e1cdf822d76a5f6ef7de54442cdd0b877) Reuse POM height taps only at identical sample coordinates
+- [f0d0957c](https://github.com/aphelion105/northlight/commit/f0d0957c78862feae197e42af590deabae0d9994) Bound static material caches and reuse exact shadow and lookup work
+- [03aeb17b](https://github.com/aphelion105/northlight/commit/03aeb17b44750e0ce8edae015e731073f6ad22cc) Merge commit 'b7258cc' into review/automatic-materials-20261021
+- [07f8dc24](https://github.com/aphelion105/northlight/commit/07f8dc2469592829c409aa032e5f96a09af02189) Update native regressions for the current renderer contracts
+- [9e7ef85c](https://github.com/aphelion105/northlight/commit/9e7ef85c7a98df9048d1ed6d647d0c306c694868) Merge commit 'd3933dc' into review/automatic-materials-20261021
+- [75f31997](https://github.com/aphelion105/northlight/commit/75f319975780f04b42be69c85c086bba0dad5cb8) Update native regressions for the current renderer contracts
+- [2c5de0bb](https://github.com/aphelion105/northlight/commit/2c5de0bb083c45cf5d94f5e4857e909d51f5bad3) Merge commit 'a994e19' into review/automatic-materials-20261021
+- [5f6525a9](https://github.com/aphelion105/northlight/commit/5f6525a9894a212d5d4b94fb354355ab56cd9013) Align regression fixtures with the independent feature contracts
+- [be7d8b19](https://github.com/aphelion105/northlight/commit/be7d8b19e201a8f3d82fb381009ae075d89e696f) Make regression fixtures portable across clients and host consoles
+- [22b2856c](https://github.com/aphelion105/northlight/commit/22b2856c518e6083013f90b6392fbb59568e2cb9) Merge upstream main while preserving material capture contracts
+- [43090eaf](https://github.com/aphelion105/northlight/commit/43090eaf99db1c788a158e17cdc38b08f3d16e70) Validate merged lamp shaders and appended quality settings
+- [03a2735c](https://github.com/aphelion105/northlight/commit/03a2735c2b444de2dc741414e1eaf613ad637a62) Recycle unleased normal-map targets under cache pressure
+- [749a609d](https://github.com/aphelion105/northlight/commit/749a609db3e6f97af56edea512604f8aa6d83105) Reuse material replay shader bindings and batch POM constants
+- [10709ba0](https://github.com/aphelion105/northlight/commit/10709ba0e6ae268c14ec2669b5dc545c87883d62) Merge latest main and preserve material rendering interfaces
+- [60d41da2](https://github.com/aphelion105/northlight/commit/60d41da2b06099220608c21d9c09b9cfc49a0317) Skip unused CPU height profiles for model normal builds
+- [ea721424](https://github.com/aphelion105/northlight/commit/ea721424eefbfa6224f566d180821f0dd626841d) Update material pressure and draw-gate test adapters
+- [1452daa9](https://github.com/aphelion105/northlight/commit/1452daa9a0393459e2bbe2e11a807a6b19a8bc60) Update private water-mask test API for ProcessVertices
+- [6e8baa6c](https://github.com/aphelion105/northlight/commit/6e8baa6c9059a4fce08e5488a629c5529b37a64a) Document displacement cache ownership and snapshot diagnostics
+- [09dbe009](https://github.com/aphelion105/northlight/commit/09dbe0096862618ec748d451fc872fad77b23440) Bound source hashing to words and reuse retained fingerprints
+- [50d270d3](https://github.com/aphelion105/northlight/commit/50d270d37564398fa5ff48853622aa02ecf804ac) Preserve insertion order in equivalent-source lookup
+- [7649145f](https://github.com/aphelion105/northlight/commit/7649145f472b344f1356a542e0aa9e77e3952600) Index exact material variants after shared-source shortlisting
+- [6bea5926](https://github.com/aphelion105/northlight/commit/6bea59266afcf9a20768ab4c93ac2b33bfb4d3ec) Index displacement candidates and account retained sources once
+- [d7d74af1](https://github.com/aphelion105/northlight/commit/d7d74af1414c3f6fde4b972ed5357f22f0f11314) Reuse certified skinned constants and displacement declarations
+- [7dfc4f12](https://github.com/aphelion105/northlight/commit/7dfc4f12362f5cd20888942ea64eac74376bec1c) Reuse displacement preparation and exact compact index storage
+- [5df0bc11](https://github.com/aphelion105/northlight/commit/5df0bc118d7ce337e10925172ae12b8130b123a1) Improve material displacement reuse, MSAA and pressure recovery
+- [4e200832](https://github.com/aphelion105/northlight/commit/4e200832318a666f5e101fee60b9bbf2d7ac0042) Improve material displacement reuse, MSAA and pressure recovery
+- [75135cd3](https://github.com/aphelion105/northlight/commit/75135cd30474abc505be8a61f5eafd7242970657) Merge commit 'b7258cc' into review/material-displacement-20261021
+- [50caa00c](https://github.com/aphelion105/northlight/commit/50caa00cd8e8a8da77ec659c659dd2bb253d5cc4) Update native regressions for the current renderer contracts
+- [67e5a920](https://github.com/aphelion105/northlight/commit/67e5a92053fb07e6d925b4b9b7f95947f412d317) Merge commit 'd3933dc' into review/material-displacement-20261021
+- [ba0c6145](https://github.com/aphelion105/northlight/commit/ba0c61457c6838ccfd01a72815b1f804182f9cd1) Update native regressions for the current renderer contracts
+- [8ec7d2f5](https://github.com/aphelion105/northlight/commit/8ec7d2f5aabe9fb111d8701fe1bb49edfb3e430d) Merge commit 'a994e19' into review/material-displacement-20261021
+- [53b37d82](https://github.com/aphelion105/northlight/commit/53b37d82a11e063e8a0e432f400c0fe7a358810d) Preserve material texture revisions and validate integrated contracts
+- [3bff78f0](https://github.com/aphelion105/northlight/commit/3bff78f0eb2a86c5aab14215931d872829ff09b6) Make regression fixtures portable across clients and host consoles
+- [738fc6ad](https://github.com/aphelion105/northlight/commit/738fc6ad1da599d7e8330c7166d2cd7c4540eb01) Reconcile adaptive EVENT wait history with integrated query profiling
+- [da0ffe59](https://github.com/aphelion105/northlight/commit/da0ffe592bb1e3dd86e7d3f61a37ddb6295475a9) Exercise the real job system TSan configuration and record the premerge gate
+- [dc79563e](https://github.com/aphelion105/northlight/commit/dc79563e81cf93d4f667921b7cbfc3181b335cb3) Merge upstream main while preserving integrated rendering contracts
+- [3dfdb387](https://github.com/aphelion105/northlight/commit/3dfdb3873a0f1c686cfef37e6aaebbf5b573af6d) Restore complete test discovery and validate rotation optimization evidence
+- [98f9cde0](https://github.com/aphelion105/northlight/commit/98f9cde0dd3fab2734f12641250d27f0b57edc74) Match local light batching costs to compiled shader instructions
+- [17364a8b](https://github.com/aphelion105/northlight/commit/17364a8b972e6360d6f5e48de915469855657a28) Preserve resident replay geometry under cache count pressure
+- [94a8b3e7](https://github.com/aphelion105/northlight/commit/94a8b3e7579182bd94c66e81cd0cf8c69c7c5639) Reuse exact scene geometry and bounded shadow preparation
+- [b76728c3](https://github.com/aphelion105/northlight/commit/b76728c383d154af71e04a9afedec47ed81cc68a) Reuse validated terrain capture inputs and compact exact cache keys
+- [cc69996b](https://github.com/aphelion105/northlight/commit/cc69996b131b05c9ea25e00c98aca83c50ed080c) Share scene acceleration, shadow preparation and capture source lifetimes
+- [ac966cef](https://github.com/aphelion105/northlight/commit/ac966cef51d1ce45c102e1f5787aada8a05a8832) Withdraw water SSR and narrow shared GI invalidation
+- [31d20e18](https://github.com/aphelion105/northlight/commit/31d20e182fd9f4a849df90aed85e773e3800a8d0) Retain terrain snapshots and specialize exact actor pose evaluation
+- [14045916](https://github.com/aphelion105/northlight/commit/1404591678bee9f2d265efed1b7cf1c6966bce46) Share exact terrain source indices to reduce rotation cache churn
+- [11f79a89](https://github.com/aphelion105/northlight/commit/11f79a89aff70844a3211470b9d1dfca96dddbdf) Avoid inactive material shader builds and duplicate terrain indices
+- [bc382d99](https://github.com/aphelion105/northlight/commit/bc382d99257fc5054c1d1fb151063e36b4d8bfb7) Reduce terrain GPU upload churn and profile rotation stalls
+- [c5ef83c3](https://github.com/aphelion105/northlight/commit/c5ef83c3d218c72af1d799f14a4dc554234b7f7e) Reduce camera-turn bounds and terrain cache churn
+- [0be2a10b](https://github.com/aphelion105/northlight/commit/0be2a10b672b4542b1083dd779e3cd5023669cd6) Reduce redundant fog, AO and static scene work
+- [ddff7cf8](https://github.com/aphelion105/northlight/commit/ddff7cf8498b4fda64e400cf2ee454d50a9dd585) Reuse unchanged material capture states within each flush
+- [840faf8f](https://github.com/aphelion105/northlight/commit/840faf8f400362a007e7caa971051d6086683034) Share tracked material source snapshots across geometry passes
+- [ba4a7554](https://github.com/aphelion105/northlight/commit/ba4a7554ef840b32d13ad5c6f24637a5bdcfaf3d) Keep immutable material capture geometry resident on GPU
+- [110a1e38](https://github.com/aphelion105/northlight/commit/110a1e38e2f2e19cde905fde2e138aac9fd17d3e) Batch guarded M2 alpha captures and retain warm source snapshots
+- [6db9341c](https://github.com/aphelion105/northlight/commit/6db9341ce8f4bec3b6c01e5fdd196a1ec92ca109) Batch opaque world captures and restore native material coverage
+- [fb3ed481](https://github.com/aphelion105/northlight/commit/fb3ed48149c0a4a9917925d36b0164f68648ad47) Batch MSAA M2 material captures and expose visibility loss
+- [7c5c6995](https://github.com/aphelion105/northlight/commit/7c5c69950fdd863c5c7fdb963777a52981900f76) Profile material stages and restrict near occlusion work
+- [1f98a0b6](https://github.com/aphelion105/northlight/commit/1f98a0b6df194d570cd4fd70b4230f602eb9be79) perf(materials): retain bounds metadata and match capture range to effects
+- [f8a9a65f](https://github.com/aphelion105/northlight/commit/f8a9a65f855195154b02e0a40e4179b85b3c66ea) Bound rejected material work and validate experimental shared POM
+- [44b3c682](https://github.com/aphelion105/northlight/commit/44b3c6823e4c7b8b812c491abe7e6ffc166d0b0f) Admit distant displacement before material capture setup
+- [162c261a](https://github.com/aphelion105/northlight/commit/162c261ab85861c06c21ecc28e5f0e0162531b39) Verify range snapshots across independent stream writes
+- [56f6cda4](https://github.com/aphelion105/northlight/commit/56f6cda401db8e62912e7fe4176c807c92eaba08) Offload displacement height and bound material preparation
+- [4b6d5fc3](https://github.com/aphelion105/northlight/commit/4b6d5fc3ab693b6662ec14b827b998c14f7e486d) Reduce main-thread EVENT query spinning adaptively
+- [283388b2](https://github.com/aphelion105/northlight/commit/283388b22233f9a3fd7c04b171264fd7adea852f) Keep the next settings draft editable while Apply saves
+- [2ff23af1](https://github.com/aphelion105/northlight/commit/2ff23af1a83c275efaf514a3579f0af65a7cce7b) Preserve material shading and shadow identities in wide lamp batches
+- [b846af87](https://github.com/aphelion105/northlight/commit/b846af872a4a5300ed081d56ebcda8398eee2865) Recycle unleased normal-map targets under cache pressure
+- [264cd210](https://github.com/aphelion105/northlight/commit/264cd2109ed583a6cbc790954547096c6f7b4a9f) Reuse material replay shader bindings and batch POM constants
+- [c7b203a8](https://github.com/aphelion105/northlight/commit/c7b203a8b1a14d8e6f45f24d719000f1fca6aedf) Keep celestial glow stable through sky-only frames and transient reads
+- [4181708c](https://github.com/aphelion105/northlight/commit/4181708c2d819a01992b4ad71fcadc41833bd6fa) Merge latest main while retaining rendering fixes and material extensions
+- [3f8455fe](https://github.com/aphelion105/northlight/commit/3f8455fe274cd15748d2fa7ae8b8b44afc9dec10) Skip unused CPU height profiles for model normal builds
+- [490ff019](https://github.com/aphelion105/northlight/commit/490ff0190fd46eaf455761802c100101e87741cc) Keep inspected window messages wakeable during replay waits
+- [21dd9940](https://github.com/aphelion105/northlight/commit/21dd9940049804d4f3e3e2b7d5ae2d7df7f426e9) Integrate HDR boundary and lazy resource fixes
+- [6ee6f760](https://github.com/aphelion105/northlight/commit/6ee6f7609403d30ca78e3baf2d74a4c5c5c74dad) Update private water-mask test API for ProcessVertices
+- [8ddd762a](https://github.com/aphelion105/northlight/commit/8ddd762a06c62bd93993799b67313d7e1016a4ff) Document displacement cache ownership and snapshot diagnostics
+- [49323c99](https://github.com/aphelion105/northlight/commit/49323c99ba0a1e49df676e6047149b1f89bbe82d) Bound source hashing to words and reuse retained fingerprints
+- [958956ed](https://github.com/aphelion105/northlight/commit/958956edb9637816422d87e4bb9ea0bae68f3c4e) Preserve insertion order in equivalent-source lookup
+- [5d5da14c](https://github.com/aphelion105/northlight/commit/5d5da14ce3826df283dffde1366f82ab4e9275d5) Index exact material variants after shared-source shortlisting
+- [7a9f6523](https://github.com/aphelion105/northlight/commit/7a9f652341b76665bd8f6724c4156d87bff1dac0) Index displacement candidates and account retained sources once
+- [22b68066](https://github.com/aphelion105/northlight/commit/22b680665c390d876c36f9b5c07dda36b9bc1488) Integrate certified material state reuse and mirror safety
+- [c22af653](https://github.com/aphelion105/northlight/commit/c22af653de327bbe35672995d60ef8a401782616) Integrate guarded POM and exact displacement work reuse
+- [3137bb4b](https://github.com/aphelion105/northlight/commit/3137bb4ba40b6136e595436c8ef88e6e44d7c4d7) Integrate latest renderer fixes and measured material optimizations
+- [243b7d8d](https://github.com/aphelion105/northlight/commit/243b7d8ded86821be4ea4b2f4fbd90eef3faa452) Keep HDR review follow-up limited to the current implementation
+- [0d7fe46c](https://github.com/aphelion105/northlight/commit/0d7fe46c5a67d0a49eec427aef811465a3aa5230) Document external HDR tuning and UI insertion requirements
+- [42ba574f](https://github.com/aphelion105/northlight/commit/42ba574f4e260f1ec931ad16ea8ac388d57c4124) Cover the additional material memory-admission gate
+- [e4a8d3c7](https://github.com/aphelion105/northlight/commit/e4a8d3c76c26b3e88ddbef2f5e804500869b5c77) Normalize integration fixture text
+- [b6ca256b](https://github.com/aphelion105/northlight/commit/b6ca256b9c97ea414ad094060dc8fb32b193149e) Merge commit 'b7258cc' into review/combined-integration-20261021
+- [b6e55f4b](https://github.com/aphelion105/northlight/commit/b6e55f4b1178bc37be9ad277604d0ed5eed38202) Update native regressions for the current renderer contracts
+- [5866de7a](https://github.com/aphelion105/northlight/commit/5866de7a7e05d56f7351ac556069be0ba81abf43) Merge commit 'd3933dc' into review/combined-integration-20261021
+- [ad6c9f8e](https://github.com/aphelion105/northlight/commit/ad6c9f8e54c6f8b81f671f59dad5e8ba309a7b55) Update native regressions for the current renderer contracts
+- [306fed9c](https://github.com/aphelion105/northlight/commit/306fed9cee73fdcde67514c0de7629e839f25cdf) Merge commit 'a994e19' into review/combined-integration-20261021
+- [4c798552](https://github.com/aphelion105/northlight/commit/4c798552aed00e5598a21ceff7d80250b3a847a0) Preserve material texture revisions and validate integrated contracts
+- [ebe3cb5c](https://github.com/aphelion105/northlight/commit/ebe3cb5cb7a9389b0a079dd40d542960e7566a4a) Make regression fixtures portable across clients and host consoles
+- [aa8e79a5](https://github.com/aphelion105/northlight/commit/aa8e79a525dd31014dbfe7ca613fd5315441d34b) Assemble independent render feature PRs for combined testing
+- [018c64d0](https://github.com/aphelion105/northlight/commit/018c64d0d0765b854008835ffcd9fa5d99c9feb9) Extend material relief to signed height, bounded geometry and animated M2
+- [fa794c02](https://github.com/aphelion105/northlight/commit/fa794c029aaba750843cf2d4aef44dd550532b6a) Return success explicitly from the reusable GPU fixture
+- [d07b3789](https://github.com/aphelion105/northlight/commit/d07b37896883a4c450441869ad7806485ef3792e) Preserve material cache working sets and avoid redundant POM state
+- [4a4a4cd3](https://github.com/aphelion105/northlight/commit/4a4a4cd32efd2b36311c99848627df7562b4f08c) Infer bounded normal maps native POM and cavity from existing materials
+
+## Later main commits
+
+- [14736caa](https://github.com/aphelion105/northlight/commit/14736caa78c3fd3f01311fec47fe58f9a8bb96b2) Make the gameplay benchmark's layer settings check family-aware
+- [59b7668f](https://github.com/aphelion105/northlight/commit/59b7668fb21c2b33145d60f023475f5573dcc998) Ship the Windows x64 Vulkan installer with automatic DXGI setup
+- [bc95ab96](https://github.com/aphelion105/northlight/commit/bc95ab967b17dd11bd084b749ef2bd57c0562644) Document the DXGI presentation setting for stock x64 Vulkan
+- [76749e68](https://github.com/aphelion105/northlight/commit/76749e681331a102664713448d3464f5274800ef) Merge remote-tracking branch 'fork/main' into codex/native-d3d9-parity
+- [d0bf7ad5](https://github.com/aphelion105/northlight/commit/d0bf7ad5241e01d3ad865e0a89401e7c79adaf90) Document the Vulkan layer D3D9 AO and bloom path
+
+## Commits exclusive to lepola 0.3.218
+
+- [6d69aef5](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611) Add the public beta banner for the release page
+- [0f09a90b](https://github.com/lepola/northlight/commit/0f09a90ba89d5b4a13161ea28059511d930479e2) Say this beta was updated and played on native Windows
+- [939b032c](https://github.com/lepola/northlight/commit/939b032c35958f98e416ccd7d5811fcfc06f200b) Name the optional looks in the package readme
+- [f3e31552](https://github.com/lepola/northlight/commit/f3e3155265f77fcbd1a9b3f466a93de8c8de2fb6) Set the Linux launcher steps apart in the installer's closing lines
+- [d0a9dfab](https://github.com/lepola/northlight/commit/d0a9dfabed89470ff358b5a53d13fe7532245916) Lay the installer out in named steps with numbered parts and one closing block, and leave file details to the log
+- [ae63c35e](https://github.com/lepola/northlight/commit/ae63c35ea598f90ab1ff4ef0a9941c3eaa6bee98) Say the experimental sky is untested with most HD skies, without naming one zone
+- [1a6eb3d3](https://github.com/lepola/northlight/commit/1a6eb3d336c9d3acdc6eca66299655190097c68e) Say why the experimental sky names Tirisfal, and show the checkout's own version and the update from the last release in the installer transcript
+- [ef385fe6](https://github.com/lepola/northlight/commit/ef385fe698758bfa827e53c136b68c48be3688ff) Show the real update, 0.3.218 + 0.2.0, in the installer transcript
+- [0b294178](https://github.com/lepola/northlight/commit/0b29417868f9888530febbeda11c1c6efe809c05) Leave the looks' colour tables out of the packages: the renderer bakes them as a region is entered
+- [637b4bbe](https://github.com/lepola/northlight/commit/637b4bbe17db44b8d8705a216bdab4d0751c43f0) Bring the player instructions to 0.3.218 + 0.2.0: the Ultra preset, updating over the first beta, and installing without Tideglass
+- [c8ebe4cd](https://github.com/lepola/northlight/commit/c8ebe4cd01741674741f197691103804f748394d) Renderer 0.3.218
+- [01db5a97](https://github.com/lepola/northlight/commit/01db5a970848df480919ced725005fd440f387ee) Refresh the bundled Tideglass core: 0.2.0
+- [24d27e24](https://github.com/lepola/northlight/commit/24d27e24c73a2697e82a9c9bb7267f545936a96d) Refresh the bundled Tideglass core: cave lighting, the lava bank and reflection edges restored, slime tuned
+- [5883a0d9](https://github.com/lepola/northlight/commit/5883a0d9c3c921fa0fdf2be6b3c356788ecb8e38) Build the renderer without the Tideglass bridge with --no-tideglass
+- [40ce9c26](https://github.com/lepola/northlight/commit/40ce9c26b5a322a75c835ab6314b57d9cb0c2ddf) Keep the fog, scenery repairs and model handling when the installer leaves Tideglass out: only the water goes
+- [fe7092f8](https://github.com/lepola/northlight/commit/fe7092f8d5755e63f9f376ac7c1e9c2a392480f0) Title the Overview's look card for the world alone when Tideglass is not installed, and preview the menu that way
+- [5aaefe57](https://github.com/lepola/northlight/commit/5aaefe57b35c881d93b5803e8116b66f4237eab7) Let the installer leave the Tideglass water out with --no-tideglass, and keep that choice on later runs
+- [8df2678d](https://github.com/lepola/northlight/commit/8df2678d8f3904152525239ec697d3207a1c5cd3) Join the actor worker first at shutdown again, and list the six regional appearance tests for the full suite
+- [b1427af1](https://github.com/lepola/northlight/commit/b1427af1fbe6ce82e4ab13c73655087e6ef5bfaa) Refresh the bundled Tideglass core: slime's waves from the terrain shore, canals with the glow alone
+- [831998a3](https://github.com/lepola/northlight/commit/831998a3afd6e3aeeed152561aae6f6b9abc6ad1) Quote the map name in the regional appearance log line and bring five checks up to date with regional grading
+- [baae763a](https://github.com/lepola/northlight/commit/baae763a29d09080d5e6223bfb2c01e882fa399b) Ship Atmospheric's colour tables ready-made beside Vibrant's, a pack to each look
+- [8644f032](https://github.com/lepola/northlight/commit/8644f032244d8047352c1e64d279b2c811cc8eab) Refresh the bundled Tideglass core: slime's edge glow and regional edge, the source folders, and the work since the last export
+- [a146f809](https://github.com/lepola/northlight/commit/a146f80909d8fc3de192cdcdcaa4b72186b4d5a6) Say that a region's slime strength brings its colour and glow
+- [8d16e717](https://github.com/lepola/northlight/commit/8d16e717a98af32aa632ca6605605937f1ade994) Rebuild the Atmospheric look from the current intents, with their fog tints
+- [3e8422db](https://github.com/lepola/northlight/commit/3e8422db1c0a10919c2e3e5046c8cc5d1a0edc20) Let the menu preview right-click and drag from an offset
+- [a9124383](https://github.com/lepola/northlight/commit/a9124383b8a10f05f6b817c2bde5e97c68d0920a) Edit a curve in the settings window by adding, dragging and removing points and their handles
+- [14188fce](https://github.com/lepola/northlight/commit/14188fcec8dac9063b1de1b9512caa6f672fd94f) Give tone curves up to ten free points with handles, beside the five levels older looks wrote
+- [829f44d6](https://github.com/lepola/northlight/commit/829f44d607ead7bc26df721ac49b698c484a7a1c) Give regional fog a tint and a brightness for Daylight, Dusk and Night
+- [15699266](https://github.com/lepola/northlight/commit/1569926602ca474014b3639b03157e12b4f342d9) Bundle the Atmospheric look beside Vibrant, unjudged
+- [6982e4a9](https://github.com/lepola/northlight/commit/6982e4a9a4b0cec4aa1a84df4c3cc81513ea4ffc) Save, replace and delete appearance presets from the settings menu
+- [6466c396](https://github.com/lepola/northlight/commit/6466c396a80a6deafa7033e16d585fbf77285eb7) Let the menu preview click a control that has no label of its own
+- [3675f52d](https://github.com/lepola/northlight/commit/3675f52d2a23b171b2fec1a1045ea1453e81526b) Build the Tideglass core from every source under its folders
+- [86cd86e5](https://github.com/lepola/northlight/commit/86cd86e52abb637434af0d6dbe69f5f7ea66705c) Recognise an existing install and update it in place
+- [179e2a4a](https://github.com/lepola/northlight/commit/179e2a4ac2d766942cf4ba530b890ebd5f98dfb2) Blend the regional grades at the light tables' hours
+- [57f50333](https://github.com/lepola/northlight/commit/57f503336c8007f9fa8921f13918de1a181127fd) Add cyan and magenta colour ranges and reorganise the settings menu
+- [40b4e618](https://github.com/lepola/northlight/commit/40b4e618a75d80638e02f5b00366b175c5a93fa8) Repair test pins left stale by regional grading
+- [caa7fa05](https://github.com/lepola/northlight/commit/caa7fa05d8c58be5b68924806b457c6c9f603221) Explain sharing edited regional looks with bundled colour tables
+- [e218da40](https://github.com/lepola/northlight/commit/e218da403a83b6a27dee73b8fe3eebfc05439a2d) Load bundled regional LUTs asynchronously
+- [b6e3aabf](https://github.com/lepola/northlight/commit/b6e3aabf59be18d1eb4a43b2f3e76dfa9bb5de32) Move LUT pack producer into source tree
+- [98052797](https://github.com/lepola/northlight/commit/98052797ee01b36735457c53583c1d2bd0c5d654) Snapshot LUT inputs before baking
+- [8bcba801](https://github.com/lepola/northlight/commit/8bcba8014c848aeeff40bb4333580d184dade46d) Package the shipped Vibrant LUT tables
+- [f4c38e78](https://github.com/lepola/northlight/commit/f4c38e7891ac9d1c0305a9fe63164a2f6afaa66a) Add regional LUT pack reader format
+- [b158ae04](https://github.com/lepola/northlight/commit/b158ae0473f65193cb2cfef203b25ef6c06dceae) Version regional LUT bake math
+- [d2e266d8](https://github.com/lepola/northlight/commit/d2e266d88a26c381792915c345c2a3c7d4c9e057) Explain how regional looks blend through the game clock
+- [35f1de65](https://github.com/lepola/northlight/commit/35f1de652085d7c2a065866b3a73cdbeb4ab6f09) Add regional colour grading runtime
+- [5270abf4](https://github.com/lepola/northlight/commit/5270abf4073c5fbf9254c098092c13dde5a19efe) Tune the snowy Dun Morogh nights and Loch Modan paths
+- [867ff094](https://github.com/lepola/northlight/commit/867ff094445fff801b6d8e699ab6aea8dc80e18a) Add west region selective looks to Vibrant
+- [0d85b357](https://github.com/lepola/northlight/commit/0d85b357438bf6cfc7181b15ee2895ecf85bff68) Guard selective LUT near neutral axis
+- [35802dee](https://github.com/lepola/northlight/commit/35802dee21789e0c82972ec1c8a614d8fd7f2ed4) Add regional Dusk and selective controls
+- [5aaef48f](https://github.com/lepola/northlight/commit/5aaef48f72b9352f364986a16283188670d5259e) Use the explicit client cache when testing regional profiles
+- [59b8cc67](https://github.com/lepola/northlight/commit/59b8cc670f41c15731df88ee014b869c80beea9c) Add regional daylight dusk night grade presets
+- [6065ac0f](https://github.com/lepola/northlight/commit/6065ac0f23467d043c6a74ed0fda1028409352f6) Tune regional evening light and Eastern Kingdoms colours from clean frames
+- [dafb16b8](https://github.com/lepola/northlight/commit/dafb16b85537e0465909b5cf91cb1cb923ec005f) Add regional colour grade bake
+- [d7702f0c](https://github.com/lepola/northlight/commit/d7702f0cbcc5cddca6d2450c528d31c652c74f18) Keep shadow deepening local to authored regions
+- [a6b95e63](https://github.com/lepola/northlight/commit/a6b95e637a03b8944e3824c2165e19b75707ca25) Describe terrain and live-area precedence for personal looks
+- [92acb601](https://github.com/lepola/northlight/commit/92acb6011ee67582bb1bb789e3e191dcffeae2cb) Show the parent zone for shared landmark names in settings
+- [fb9bd76f](https://github.com/lepola/northlight/commit/fb9bd76fb5e05939b1f6a8c79296580637f55925) Reject ambiguous appearance preset names
+- [423a760c](https://github.com/lepola/northlight/commit/423a760c2885672d7d54d1e5cee2e1d4e0737e25) Apply a configured dungeon subzone before its parent appearance
+- [38c08931](https://github.com/lepola/northlight/commit/38c0893166a4988b2d8fe72aef1d8fb2ac327a01) Expose inherited Tirisfal and Tanaris appearance controls
+- [10382645](https://github.com/lepola/northlight/commit/10382645de5bb54f1a6179c50fccedc07c83e03f) Add opt-in shareable regional appearance presets
+- [9aec035a](https://github.com/lepola/northlight/commit/9aec035a8c0235e1c4f90d1b02b8e5b73b934e3d) Add baked regional vibrance to the world composite
+- [630f57db](https://github.com/lepola/northlight/commit/630f57dbd2f2c1ad304f6424b9331ee23af9d262) Edit regional daylight and night colour curves in game
+- [580966ac](https://github.com/lepola/northlight/commit/580966acef7b52487e5a69b6d0fdb2936d6a05d9) Tune regional world tone curves for daylight and night
+- [85c54eac](https://github.com/lepola/northlight/commit/85c54eac0e313d4a097bb180003fd86b035c85c0) Tune fog colour, shadow contrast and slime by region in the game menu
+- [dfb9b19e](https://github.com/lepola/northlight/commit/dfb9b19e06b9ff084f75698534673e7dac391558) Refresh the bundled Tideglass core with regional slime settings and GPU savings
+- [43519d32](https://github.com/lepola/northlight/commit/43519d32743168b175282553f1a9ccb3ec470c90) Turn off depth blur on the Performance water preset
+- [55bb090a](https://github.com/lepola/northlight/commit/55bb090af41d3b7a233ae1e3311aaefa58f8ee39) Sample bloom from the completed Tideglass surface
+- [5b08abe7](https://github.com/lepola/northlight/commit/5b08abe7993f30e11854e30caa09681ac997a7ae) Draw overhead lettering over the finished world with its native depth test
+- [a6e28669](https://github.com/lepola/northlight/commit/a6e28669cbc5129f2537452ed9f80dba7d2ce790) Keep visible overhead names readable through native glow and world anti-aliasing
+- [b090d651](https://github.com/lepola/northlight/commit/b090d651a05f68d51fac7cffcd14abe077ba507c) Use one foreground stencil decision for world and water
+- [434f5ccd](https://github.com/lepola/northlight/commit/434f5ccd5fc2d82dffc79b0c894b3dc127997dbc) Protect visible floating names during Tideglass surface composition
+- [f86906e8](https://github.com/lepola/northlight/commit/f86906e8bdca1c8e2a1683b53318336daa8c211d) Include nearby reflected scenery in the Ultra Water preset
+- [db37e67c](https://github.com/lepola/northlight/commit/db37e67cefbcfad3785bf375ce691b983daa33cf) Sample native scenery poses only while Tideglass is acquiring a placement
+- [02699cb9](https://github.com/lepola/northlight/commit/02699cb9501f54bec0d7d913b1da281850617a43) Supply nearby fixture lights to Tideglass fine water highlights
+- [3345eebb](https://github.com/lepola/northlight/commit/3345eebb60a520c099d844c80d3ffe06ed5330a4) Show the remembered sky choice in the installer prompt
+- [c78a0d1b](https://github.com/lepola/northlight/commit/c78a0d1b2bdc9cbd36e7b7f0b3181d5ea20a0966) Preserve unfamiliar Mulgore skies and finish the remaining art installation
+- [eb44c661](https://github.com/lepola/northlight/commit/eb44c661832de8424a2f6a51a5d8bc6680b967a2) Offer fine water and slime highlights on the Ultra Water preset
+- [687c49a1](https://github.com/lepola/northlight/commit/687c49a18f2cff72194db1e30c461a3052272223) Export the Tideglass core with optional fine water and slime highlights
+- [9d6e4f14](https://github.com/lepola/northlight/commit/9d6e4f14244ee0ffa83ecd097038102e46c80dd6) Include Tideglass shore waves with continuous crest brightness
+- [3507e394](https://github.com/lepola/northlight/commit/3507e3948575c5dc6d6880c45b8c3e1027a83738) Update Tideglass with filtered lava banks and repaired shallow-water edges
+- [86ce7417](https://github.com/lepola/northlight/commit/86ce7417a07def91dffc7859025ac2cb71d4b564) Supply measured view fog to distant Tideglass reflections
+- [3afcce70](https://github.com/lepola/northlight/commit/3afcce7099146fe12e12725dd22854ce30ca2328) Tell Tideglass when spatial fog lights the reflected world
+- [44b0dbfd](https://github.com/lepola/northlight/commit/44b0dbfdd3cad2662b351f10597d5f724541158a) Include sheltered water glints and clearer submerged banks
+- [f8c6b8e4](https://github.com/lepola/northlight/commit/f8c6b8e445999bf136d23aca340f5acb5908ce8d) Include Tideglass wet foam highlights
+- [b1c461b4](https://github.com/lepola/northlight/commit/b1c461b472cff4f34fcc59e28042c306490686d5) Include Tideglass shallow-water lighting
+- [5bf1baf8](https://github.com/lepola/northlight/commit/5bf1baf80d3c6fd261c39ab9e48add3f8221eae0) Include Tideglass sky lighting for underwater views
+- [49eb11be](https://github.com/lepola/northlight/commit/49eb11bee00f0f7276d300dedf70980921456825) Include Tideglass lighting for enclosed slime pools
+- [8f9e9284](https://github.com/lepola/northlight/commit/8f9e92845d09b61267b1b9199981bc951ea96eb4) Make the opposite Deeprun track visible through its glass
+- [ebe57b6e](https://github.com/lepola/northlight/commit/ebe57b6ec3ecbf201335c77b78c55ea2007768e7) Include the verified Tideglass slime underside correction
+- [85699422](https://github.com/lepola/northlight/commit/85699422fd6177231fa1ee30cce8ef059e7167d8) Include the verified Tideglass night elf sail correction
+- [5efcf40d](https://github.com/lepola/northlight/commit/5efcf40da2c447a3816af39ac7bf268fa3ef5f5f) Keep Tideglass active across multisample graphics resets
+- [077bf99b](https://github.com/lepola/northlight/commit/077bf99ba2d8b6a8e2a194063ad91b07a2b730e7) Offer Far reflections with a separate Ultra Water preset
+- [ad18ccc1](https://github.com/lepola/northlight/commit/ad18ccc18e3c171bbdf141cca42584038188d7b5) Track the disposable Linux and Windows release rehearsal
+- [50060a0c](https://github.com/lepola/northlight/commit/50060a0c734a7939ea7764981f3d0a015bec23fc) Retain concise test results and retire superseded capture comparisons
+- [32400817](https://github.com/lepola/northlight/commit/324008178a8a8ffd09e5db9bbcc520b79a57ebc6) Isolate art-layer scratch files in shared test output
+- [2ab911a8](https://github.com/lepola/northlight/commit/2ab911a8124fd319b6d6bf5874c028c444effc68) Discard generated art archives after their checks pass
+- [c93e0eca](https://github.com/lepola/northlight/commit/c93e0eca9b411807b0b33c781bf3c73b9634c569) Select affected tests from a single-branch beta checkout
+- [920a7602](https://github.com/lepola/northlight/commit/920a76028cb7162868ec7833427e85cd1aba4a39) Collect a problem report's logs into one ZIP from every package
+- [b66e5cc3](https://github.com/lepola/northlight/commit/b66e5cc3fb001ae0df24b27f81f7a5c4540cccb0) Finish the water frame when no liquid was drawn, for the underwater view looking down
+- [249ed907](https://github.com/lepola/northlight/commit/249ed907874bfffb3b76778f1dd5468d1e210820) Export Tideglass with the underwater view on frames without liquid
+- [2ddb2d44](https://github.com/lepola/northlight/commit/2ddb2d44aad7e23e05511b80eee5edfbacaaab5e) Point the README at Northlight 0.3.217 + Tideglass 0.1.0, with an untested macOS download
+- [352fcb8a](https://github.com/lepola/northlight/commit/352fcb8a5b8831e0ebbfcc7fece020ed35790a8c) Name combined packages by the Northlight and Tideglass versions they hold
+- [d5e98760](https://github.com/lepola/northlight/commit/d5e98760a4f6284ef523be1a6e0d616cc66ea9a5) Renderer 0.3.217
+- [1d3e7d98](https://github.com/lepola/northlight/commit/1d3e7d985d916efe07459baf182e265ea6272386) Export Tideglass 0.1.0
+- [b3214a0e](https://github.com/lepola/northlight/commit/b3214a0e033ee88d5518db9d8b19087894b01a7f) Export the current Tideglass core
+- [8205fa64](https://github.com/lepola/northlight/commit/8205fa64b0efd56f2b7c268c34790368f989da7e) Say that the game's code stays unchanged and how underwater looks without Tideglass
+- [7a4b0fe8](https://github.com/lepola/northlight/commit/7a4b0fe80c3ce6a380521e5c78ffdd69c5386248) Export the Tideglass core without fog and wake writers
+- [7f4f9d5b](https://github.com/lepola/northlight/commit/7f4f9d5b1a0ae19d7b221af5c731184a910df3fa) Export the Tideglass core that logs transports on the current map
+- [3f175c23](https://github.com/lepola/northlight/commit/3f175c23b84ca415ee60bafe2f4d57bea3bd9a38) Refuse a Tideglass core that could change the client's code
+- [ddbbdb5e](https://github.com/lepola/northlight/commit/ddbbdb5e1b3d5313a1aadd402e29a3f26c226ab2) Light underwater scenes as above water through the combo art layer
+- [d851da8b](https://github.com/lepola/northlight/commit/d851da8b6f18b732ae50b6fa5bfd8f5c0c420d7b) Export the Tideglass core that never writes to the client
+- [84260449](https://github.com/lepola/northlight/commit/84260449b041279e4ed622caac3eb0e60fa19807) Build the Northlight + Tideglass package for macOS as an untested preview
+- [c0dad70a](https://github.com/lepola/northlight/commit/c0dad70a037a9bb4d57b625e139ce5c1dc2873fb) Run the combo installer tests for macOS and accept macOS ZIPs in the startup check
+- [46fdc0af](https://github.com/lepola/northlight/commit/46fdc0af3f8ab4e4ca56341567c2ae43aaecfde0) Rewrap the combo package README and explain uninstall and the Windows fallback
+- [d08af40f](https://github.com/lepola/northlight/commit/d08af40f47faf31e2a43952fb6affeee37997f13) Make the beta README and settings guide accurate and player-first
+- [44ee0d4e](https://github.com/lepola/northlight/commit/44ee0d4e38feb07a57dd30f15e9bd2465d9db812) Link players directly to the first Tideglass beta downloads
+- [a32237f1](https://github.com/lepola/northlight/commit/a32237f11ecc40a67f7ca4de4bf34bac7fab0bcb) Soften the transition from reflected scenery to sky
+- [daa0267e](https://github.com/lepola/northlight/commit/daa0267e3bd52ca21ad6e9c2458df55351ff3a02) Extend the full-strength range of standard water reflections
+- [785183a3](https://github.com/lepola/northlight/commit/785183a346dc5fe781c4af1f987f971d1f8a913e) Offer water performance presets with scalable scenery reflections
+- [f148620c](https://github.com/lepola/northlight/commit/f148620c32598c2cdda3c649df7106f3b3e8f5ff) Add Tideglass controls to the in-game Northlight settings
+- [77b24cef](https://github.com/lepola/northlight/commit/77b24cef9545418701ec277e3c0c34be14d0d479) Wake the watchdog fixture as soon as a test record is available
+- [c32df766](https://github.com/lepola/northlight/commit/c32df7668061bc1e4d5b2ae5b17ca086c828edb4) Exercise current combo defaults, render passes and cache behavior in branch tests
+- [f0e41c3a](https://github.com/lepola/northlight/commit/f0e41c3a12022ad8d2736b2cb1aacdb97ca2e1a9) Validate HD particle texture mip chains alongside the stock originals
+- [518cb499](https://github.com/lepola/northlight/commit/518cb49982c74cf3f482506bf79c404709bba0bd) Quote map names in the raised fog diagnostic
+- [e6a76c22](https://github.com/lepola/northlight/commit/e6a76c22b6c6dc67bf26a9d332c39277310bf85c) Show the five liquid scenes in the player README
+- [48b055ea](https://github.com/lepola/northlight/commit/48b055ea3904c562c151266db1539a227b833ab8) Give combo players a short platform guide and clearer install prompts
+- [805da9c9](https://github.com/lepola/northlight/commit/805da9c99b1c307a16d4b5a25f1f26116447bf4a) Install the reference lighting, raised fog and scenery repairs by default
+- [e97cfb3f](https://github.com/lepola/northlight/commit/e97cfb3fa141c7cdf4440bc7d73895ff170a28a1) Apply the optional art-layer default at the installer entry point
+- [db02efa5](https://github.com/lepola/northlight/commit/db02efa57cb7b0d212253a22cbd74737b00e7fd0) Exercise the packaged Tideglass startup and fallback paths under Wine
+- [75bca5b5](https://github.com/lepola/northlight/commit/75bca5b5b8f01ce5b4005c5973d7d38eb8e899ca) Preserve weather and start with native water when the core is unavailable
+- [8b2bec3b](https://github.com/lepola/northlight/commit/8b2bec3bf97c33060d60ff9ef8ff0609e64f7495) Package the combined renderer with reversible installation and portable client data
+- [49b50980](https://github.com/lepola/northlight/commit/49b50980cb6dbb853bc534d0fe4fcded1b08baa4) Build the cooperative Tideglass core and Northlight host from reviewed branch sources
+- [7b29b2ab](https://github.com/lepola/northlight/commit/7b29b2ab2f18daefbb94ef91fbf31ca4654fcf16) Document the Tideglass branch and verify modified client files survive installation

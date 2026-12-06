@@ -15,6 +15,8 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+[Full comparison with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
 ### Windows x64 Vulkan installer (2026-12-06)
 
 - The player ZIP includes Install.cmd and its own Python runtime. The installer sets `gxDxgiPresent` to `0` in `WTF/Config.wtf` and preserves the other game settings. [Vulkan setup](x64-vulkan-layer.md#dxgi-presentation-on-the-stock-x64-client)
