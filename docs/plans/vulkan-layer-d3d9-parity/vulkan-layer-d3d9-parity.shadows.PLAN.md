@@ -179,7 +179,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) di
 - [ ] AC-3: Every Approximated shadow row carries a written reason (moon shadows and the elevation cut-off deferred to Sky, `DisableOriginalTerrainShadows=0` without D3D9's coverage variant, any review finding); no row is Dropped without the user's sign-off. → steps 12, 13, 15
 - [ ] AC-4: Changing an in-scope shadow key in `northlight-quality.ini` / `shadow-range-profiles.ini` or the panel changes the layer's output the way it changes D3D9's, with the same range, default and presets (GPU cases per key group). → steps 2, 5, 7-13
 - [ ] AC-5: Until the family is accepted, no shadow feature runs for players whatever the files say; `NORTHLIGHT_VKLAYER_EVIDENCE=Shadows` (or `1`) turns them on; after acceptance the keys follow D3D9 defaults and presets. → steps 1, 2, 15
-- [ ] AC-6: `GrassShadows` changes nothing on the layer, as on D3D9. → steps 1, 2
+- [x] AC-6: `GrassShadows` changes nothing on the layer, as on D3D9. → steps 1, 2
 - [ ] AC-7: The shadow apply runs after the pre-AO copy (pass-order GPU assertion). → step 4
 - [ ] AC-8: The AO and bloom family is re-reviewed on `ratchet` and `crowd8` after the draw-order change and its receipts updated. (manual — leave unticked, report as pending) → step 15
 - [ ] AC-9: `ShadowProvider=0` leaves the client's own shadows and runs no Northlight cascade, actor map, terrain-shadow rewrite or blob fading; `BlobShadows=0` still hides the decal, as on D3D9 (`shadow_blob_filter.h:4-5`). → steps 2, 12, 13
@@ -210,7 +210,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `python scripts/run_tests.py --suite vklayer --strict` passes, including the new `vklayer_settings_fields.cpp` case and `test_vklayer_parity_inventory.py`
   - *Satisfies* AC-2, AC-5, AC-6, AC-17
   - *Commit* `Gate every Vulkan layer directional shadow key and move tree, celestial and refresh rows to their families`
-- [ ] **1.2 Map the shadow keys into AoSettings behind the Shadows gate** — step 2
+- [x] **1.2 Map the shadow keys into AoSettings behind the Shadows gate** — step 2
   - *Done when* the new `tests/vklayer_logic.cpp` cases (family off, Quality preset, `ShadowProvider=0`, `GrassShadows`) pass in the vklayer suite
   - *Satisfies* AC-1, AC-4, AC-5, AC-6, AC-9, AC-17
   - *Commit* `Carry the directional shadow settings into the Vulkan layer behind the Shadows gate`

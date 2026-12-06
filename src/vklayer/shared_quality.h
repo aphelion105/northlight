@@ -77,11 +77,32 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.foreverCelestial=NorthlightQuality::foreverCelestial(q);
     s.aurora=on(Family::Sky)?q.auroraStrength:0;
     // Gated: Shadows
-    s.staticShadows=on(Family::Shadows)&&q.worldShadows?q.shadowStrength:0;
-    s.staticShadowSoftness=q.shadowSoftness;
-    s.staticShadowContactRadius=q.shadowContactRadius;
+    const bool shadows=on(Family::Shadows);
+    const bool provider=shadows&&q.shadowProvider;   // ShadowProvider=0 leaves the client's own shadows alone
+    s.staticShadows=provider&&q.worldShadows?q.shadowStrength:0;
+    s.staticShadowSoftness=shadows?q.shadowSoftness:50;
+    s.staticShadowContactRadius=shadows?q.shadowContactRadius:100;
     s.staticShadowFar=true;
-    s.actorShadows=on(Family::Shadows)&&q.worldShadows&&q.actorShadows;
+    s.actorShadows=provider&&q.worldShadows&&q.actorShadows;
+    s.shadow=AoSettings::ShadowSettings{};
+    if(shadows){
+        auto& d=s.shadow;
+        d.provider=q.shadowProvider!=0;
+        d.soft=q.softShadows!=0;
+        d.directionSteps=q.shadowDirectionSteps;
+        d.cacheSlices=q.staticCacheSlices;
+        d.farInterval=q.farShadowInterval;
+        d.nearInterval=q.nearShadowInterval;
+        d.pivotCorrection=q.shadowPivotCorrection!=0;
+        d.actorDetail=q.actorShadowDetail!=0;
+        d.actorRadius=q.actorShadowRadius;
+        d.actorBudgetMiB=q.actorShadowBudgetMiB;
+        d.actorCpuMs=q.actorShadowCpuMs;
+        d.minSkinnedTriangles=q.minSkinnedTriangles;
+        d.blobShadows=q.blobShadows!=0;
+        d.blobStrength=q.blobShadowStrength;
+        d.disableOriginalTerrain=d.provider&&q.disableOriginalTerrainShadows!=0;
+    }
     // Gated: LightsGi
     const bool lights=on(Family::LightsGi)&&q.localLights;
     s.catalogueLamps=lights;

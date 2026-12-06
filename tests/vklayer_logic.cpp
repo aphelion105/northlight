@@ -11,6 +11,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 #include "windows_timer_period.h"  // µs sleep_for on Windows
 
@@ -378,6 +379,7 @@ static void gpuBudgetFogSteps(){
 }
 
 static void evidenceFamilies();
+static void shadowSettings();
 static void sharedQuality(){
     std::istringstream input("[Quality]\nPreset=Balanced\nAOMethod=GTAO\nAORadius=275\nAOStrength=150\n"
                              "HorizonHaze=20\nWorldFog=1\nWeather=0\n"
@@ -425,6 +427,51 @@ static void sharedQuality(){
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(!nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
     evidenceFamilies();
+    shadowSettings();
+}
+
+static void shadowSettings(){
+    using nlvk::Family;using nlvk::Evidence;
+    const Evidence shadows{1u<<unsigned(Family::Shadows)};
+    const nlvk::SharedWater w;
+    std::istringstream input("[Quality]\nPreset=Quality\nGrassShadows=0\n");
+    std::vector<std::string> problems;
+    auto q=NorthlightQuality::load(&input,nullptr,problems);
+    CHECK(problems.empty());
+    // Family off: every shadow field stays disabled whatever the file says, pre-set values never survive
+    nlvk::AoSettings s;
+    s.shadow.provider=true;s.shadow.soft=true;s.shadow.actorRadius=40;s.shadow.blobShadows=true;s.shadow.disableOriginalTerrain=true;
+    s.staticShadowSoftness=77;s.staticShadowContactRadius=88;
+    nlvk::applySharedQuality(s,q,w,Evidence{});
+    const nlvk::AoSettings::ShadowSettings off;
+    CHECK(!s.shadow.provider&&!s.shadow.soft&&s.shadow.directionSteps==0&&s.shadow.cacheSlices==0&&s.shadow.farInterval==0&&s.shadow.nearInterval==0);
+    CHECK(!s.shadow.pivotCorrection&&!s.shadow.actorDetail&&s.shadow.actorRadius==0&&s.shadow.actorBudgetMiB==0&&s.shadow.actorCpuMs==0&&s.shadow.minSkinnedTriangles==0);
+    CHECK(!s.shadow.blobShadows&&s.shadow.blobStrength==0&&!s.shadow.disableOriginalTerrain&&!off.provider);
+    CHECK(s.staticShadowSoftness==50&&s.staticShadowContactRadius==100&&s.staticShadows==0&&!s.actorShadows);
+    // Evidence Shadows with the Quality preset: D3D9 Quality values
+    nlvk::applySharedQuality(s,q,w,shadows);
+    CHECK(s.shadow.provider&&s.shadow.soft&&s.shadow.directionSteps==2048&&s.shadow.cacheSlices==1);
+    CHECK(s.shadow.farInterval==4&&s.shadow.nearInterval==1&&s.shadow.pivotCorrection&&s.shadow.actorDetail);
+    CHECK(s.shadow.actorRadius==40&&s.shadow.actorBudgetMiB==0&&s.shadow.actorCpuMs==3&&s.shadow.minSkinnedTriangles==0);
+    CHECK(s.shadow.blobShadows&&s.shadow.blobStrength==50&&s.shadow.disableOriginalTerrain);
+    CHECK(s.staticShadows==125&&s.actorShadows&&s.staticShadowSoftness==50&&s.staticShadowContactRadius==100);
+    // ShadowProvider=0: the client's own shadows only
+    auto p=q;p.shadowProvider=0;
+    nlvk::applySharedQuality(s,p,w,shadows);
+    CHECK(s.staticShadows==0&&!s.actorShadows&&!s.shadow.provider&&!s.shadow.disableOriginalTerrain);
+    // Effects=0 turns the family off
+    auto n=q;n.effects=0;
+    nlvk::applySharedQuality(s,n,w,shadows);
+    CHECK(s.staticShadows==0&&!s.actorShadows&&!s.shadow.provider&&s.shadow.actorRadius==0);
+    // GrassShadows changes nothing
+    auto a=q,g=q;a.grassShadows=0;g.grassShadows=1;
+    nlvk::AoSettings sa,sg;
+    nlvk::applySharedQuality(sa,a,w,shadows);nlvk::applySharedQuality(sg,g,w,shadows);
+    auto key=[](const nlvk::AoSettings& x){const auto& d=x.shadow;
+        return std::make_tuple(x.staticShadows,x.staticShadowSoftness,x.staticShadowContactRadius,x.actorShadows,d.provider,d.soft,d.directionSteps,d.cacheSlices,
+                               d.farInterval,d.nearInterval,d.pivotCorrection,d.actorDetail,d.actorRadius,d.actorBudgetMiB,d.actorCpuMs,d.minSkinnedTriangles,
+                               d.blobShadows,d.blobStrength,d.disableOriginalTerrain);};
+    CHECK(key(sa)==key(sg));
 }
 
 static void evidenceFamilies(){

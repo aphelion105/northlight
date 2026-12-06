@@ -244,6 +244,13 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     unsigned staticShadows=0,staticShadowSoftness=50,staticShadowContactRadius=100;
     bool staticShadowFar=true;
     bool actorShadows=false;
+    // Directional shadow keys beyond the three above; every field is disabled (zero) until applySharedQuality sets it
+    // behind the Shadows gate.
+    struct ShadowSettings {
+        bool provider=false,soft=false,pivotCorrection=false,actorDetail=false,blobShadows=false,disableOriginalTerrain=false;
+        unsigned directionSteps=0,cacheSlices=0,farInterval=0,nearInterval=0;
+        unsigned actorRadius=0,actorBudgetMiB=0,actorCpuMs=0,minSkinnedTriangles=0,blobStrength=0;
+    } shadow;
     bool tideglassMagma=false,tideglassMagmaShade=false,tideglassMagmaGlow=false,tideglassMagmaBracket=false;
     bool wantsMagmaReceiver() const {return tideglassMagma||tideglassMagmaShade||tideglassMagmaGlow||tideglassMagmaBracket;}
     bool wmoCavity=false;
