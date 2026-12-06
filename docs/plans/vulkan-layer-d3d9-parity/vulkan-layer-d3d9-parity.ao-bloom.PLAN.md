@@ -240,7 +240,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* name draws are replayed into the `name mask` target, the pre-effects copy and `name_restore.frag` restore them after bloom #2; `MASKS frame` reports `name=`; the `c3` probe result is in the decisions log; GPU cases (`NameMask=1` equals no-effects image, `NameMask=0` darkened/bloomed, `NameMaskDebug=1` magenta) pass in `--suite vklayer --strict`.
   - *Satisfies* AC-1, AC-5, AC-11, AC-14
   - *Commit* `Protect world names from layer AO and bloom with a name mask`
-- [ ] **3.3 Tracker rows and layer guide** — step 7
+- [x] **3.3 Tracker rows and layer guide** — step 7
   - *Done when* `NameMask` and screen-space colour bounce sit under *AO and bloom* with the notes from step 7; the layer guide documents both paths, the family list, `NO_BLOOM`, `NORTHLIGHT_TEST_WORLD_READY`, the name mask and the new files; `--suite vklayer --strict` passes.
   - *Satisfies* AC-2
   - *Commit* `Document the Vulkan layer D3D9 AO and bloom path`

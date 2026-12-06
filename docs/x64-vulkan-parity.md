@@ -24,10 +24,10 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 
 | Key | File / section | Family | Layer today | Status | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `AOMethod` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `AOQuality` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `AORadius` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `AOStrength` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. |
+| `AOMethod` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
+| `AOQuality` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
+| `AORadius` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
+| `AOStrength` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
 | `ActorShadowBudgetMiB` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ActorShadowCpuMs` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ActorShadowDetail` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -70,7 +70,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `CelestialStyle` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Clarity` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ColdLampBounds` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ContactAO` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. |
+| `ContactAO` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
 | `Diagnostics` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Drives the layer per-frame diagnostic logs and the late `GPUBUDGET` lines. |
 | `DisableOriginalTerrainShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Effects` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Master switch: 0 turns every layer feature off, gated ones included. Ctrl+Shift+F10 toggles it for the session. |
@@ -121,8 +121,8 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `LocalLights` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `MinSkinnedTriangles` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ModelNormalSampleGrid` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `NameMask` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | gated | Pending | Layer has no name-plate mask pass yet. |
-| `NameMaskDebug` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | gated | Pending | Layer has no name-plate mask pass yet, so there is no mask to show; the panel greys the key until `NameMask` is built. |
+| `NameMask` | northlight-quality.ini [Quality] | AO and bloom | gated | Pending | Matched path under evidence. D3D9's `c3` clip check is replaced by the world-pass restriction (screen UI and name plates draw in later passes) plus a per-draw full-world viewport test. |
+| `NameMaskDebug` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | gated | Pending | Shows the name mask (50 % magenta over protected pixels) on the matched path; gated together with AO and bloom. |
 | `NearReflection` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NearShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NightBrightness` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
@@ -387,7 +387,7 @@ D3D9 features with no settings key. Each is covered by the plan of its family.
 
 | Feature | Family | Status | Notes |
 | --- | --- | --- | --- |
-| Screen-space colour bounce | Local lights and GI | Pending | Not built on the layer; probe GI bounce exists separately behind `GI`. |
+| Screen-space colour bounce | AO and bloom | Pending | D3D9 adds .12 bounce only without a ready world; the layer mirrors the rule with its world read. Probe GI bounce exists separately behind `GI`. |
 | SDR bloom | AO and bloom | Pending | D3D9 has no key; the layer runs bloom with `Effects` on and is not yet compared with D3D9. |
 | Quest markers | Materials and surface weather | Pending | Not built on the layer. |
 | Sky lightning | Sky, haze, celestial and colour | Pending | Not built on the layer. |
