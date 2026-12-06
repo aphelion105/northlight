@@ -90,7 +90,7 @@ checks['disabled component never selects shadow replays']=all(value(defs['replay
 consumers=['if(replayShadows)selectShadowReplays();','const bool directionalReplayBounds=directionalShadows&&replayShadows&&(sourceActive[0]||sourceActive[1]);','if(directionalReplayBounds)replayBoundsKick();','(replayShadows&&!timedReplay())',
            'if(!renderDirectional(sourceActive,directionalShadows,directionalReplayBounds,replayShadows,actorShadows,\n                              replaysComplete,jobs,',
            'if(directionalShadows&&replayShadows){auto proofs','if(directionalReplayBounds)pointCalculateReplayBounds();']
-schedules=['||!replaysComplete||shadowTransition.failed()||memoryPressure', '!reason&&key.valid&&!pull&&!actorLost&&!transition.state.fading(),shadowDiagnosticCapture!=0,replaysComplete);','if(cascade==0)nearRendered=!environmentReuse&&captureMode==CaptureFresh&&interval>1&&actorShadows;',
+schedules=['||!replaysComplete||shadowTransition.failed()||memoryPressure', 'refresh.replaysComplete=replaysComplete;','if(cascade==0)nearRendered=!environmentReuse&&captureMode==CaptureFresh&&interval>1&&actorShadows;',
            'if(!environmentReuse){if(splitNear||captureMode==CaptureFresh||!actorShadows)reuse.commit(interval,shadowPasses,matrices[cascade]);else captureDemand=true;}',
            'renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime);else pointReady=false;',
            'renderFlashShadows(atmosphere.lights,replaysComplete,actorShadows);else flashShadows.invalidate();']
@@ -100,7 +100,10 @@ def schedules_guarded(text):
     for needle in consumers+schedules:remainder=remainder.replace(needle,'')
     # Only the definitions may remain: an unreviewed consumer still fails.
     return remainder.count('replayShadows')==1 and remainder.count('replaysComplete')==1
-checks['consumers gated on replayShadows, schedules on replaysComplete']=schedules_guarded(body)
+refresh=fp.src('directional_refresh.h').read_text()
+checks['consumers gated on replayShadows, schedules on replaysComplete']=(schedules_guarded(body)
+    and body.index('refresh.replaysComplete=replaysComplete;')<body.index('NorthlightDirectionalRefresh::decide(refresh,reuse,')
+    and 'in.diagnostic,in.replaysComplete);' in refresh)
 checks['crossfade uses current-frame capture only and retains baseline scratch outside fades']=('dynamicShadow=(historyReady||transition.state.fading())?transition.dynamic:directionalMaps.scratch().texture' in body and '||!replaysComplete||shadowTransition.failed()||memoryPressure' in body)
 checks['no bare freshReplays consumer left in render()']=body.count('freshReplays')==3 # its definition and the two predicates
 # The cascade replay block: skipped whole with ActorShadows=0; terrain before it and the union after it stay.

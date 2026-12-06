@@ -42,8 +42,13 @@ assert w.index('historyReady=preserveShadowStatic(slot)')<w.index('renderCache(d
 commit=w.index('transition.state.commit(');assert w.index('unionShadow(directionalMaps.current(slot).surface')<commit
 assert 'if(!environmentReuse){\n            const V selected=' in w
 assert 'if(!complete)owner->resetShadowTransitions()' in w
-start=w.index('const auto action=NorthlightQuality::cascadeAction(');predicate=w[start:w.index('cascadeActions[slot]=',start)]
-assert '!transition.state.fading()' in predicate and 'workingValid' not in predicate
+start=w.index('NorthlightDirectionalRefresh::Input refresh;')
+decision=w[start:w.index('cascadeActions[slot]=', start)]
+assert decision.index('refresh.fading=transition.state.fading();')<decision.index('NorthlightDirectionalRefresh::decide(refresh,reuse,')<decision.index('const auto action=decision.action;')
+refresh=fp.src('directional_refresh.h').read_text()
+start=refresh.index('d.action=NorthlightQuality::cascadeAction(')
+predicate=refresh[start:refresh.index(';', start)]
+assert '!in.fading' in predicate and 'workingValid' not in decision+predicate
 assert 'beginNearReplay(dynamicSurface,historyReady||transition.state.fading())' in w
 assert 'dynamicShadow=(historyReady||transition.state.fading())?transition.dynamic:directionalMaps.scratch().texture' in w
 assert 'dynamicSurface=(historyReady||transition.state.fading())?transition.dynamicSurface:directionalMaps.scratch().surface' in w
