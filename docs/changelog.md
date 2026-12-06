@@ -4,7 +4,7 @@
 
 - Windows GPU tests now resolve client-specific shader hashes into the test output and verify the full shader variant identity. Parallel prerequisite checks read a complete machine configuration.
 
-- Restored the HDR minimap terrain on classic native D3D9 for x86 and x64. Masked fixed-function tiles preserve their alpha test and HDR UI brightness. The compatibility pass limits its clear and composite to the game viewport.
+- Restored the HDR minimap terrain and its map marker on classic native D3D9 for x86 and x64. Single-texture markers use the original fixed-function vertex inputs through a one-pass PS 2.0 transfer. Masked fixed-function tiles preserve their alpha test and HDR UI brightness. The compatibility pass limits its clear and composite to the game viewport.
 - Fixed duplicate crowd creation packets in the loopback benchmark. Rechecked camera panning with 128 characters on native D3D9 and DXVK 3.2 at full Quality with frame skipping off. [Ratchet timings and image comparison](investigations/ratchet-crowd-native-d3d9.md#full-quality-with-an-active-display-on-6-december-2026)
 
 - Clean Windows x86 and x64 installations enable the DXVK 3.2 colour workaround that fixes a white game window on NVIDIA. It supports both SDR and HDR10. [Configuration](../renderer/docs/dxvk3-engine-name-test.md)

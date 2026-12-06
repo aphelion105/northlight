@@ -6,7 +6,7 @@ The scene contains 128 actors and 16 outfits. Each process verified the roster a
 
 All four clients entered Ratchet with 128 distinct characters and requested all 128 names. The loopback server now sends the roster once on entering the world. The effective Quality settings and shader bundle matched on both architectures. Moving caster shadows, model materials, GI and fog were enabled. The native runs used classic system D3D9 with HDR10. DXVK 3.2 used the current fresh-install window colour setting.
 
-The runs used 2560 × 1440 at one sample on a GeForce RTX 4090 and Ryzen 9 9950X3D. Both builds include main through 9ade1d90. Each client used the 96 MiB L3 CPU group, a visible background window with unlimited FPS, and StreamFrameSkip=0. Following a 20-second warmup and a four-second idle interval, the camera turned left for 4.5 seconds and right for 4.5 seconds. The table uses one clean run per row. The renderer Present intervals and the game frame counter agreed within 6% on each turn. The image and profiling runs were separate.
+The runs used 2560 × 1440 at one sample on a GeForce RTX 4090 and Ryzen 9 9950X3D. The four timed runs used the renderer in commit a7a1840a, including main through 9ade1d90. The subsequent map-marker change was checked in separate image runs. Each client used the 96 MiB L3 CPU group, a visible background window with unlimited FPS, and StreamFrameSkip=0. Following a 20-second warmup and a four-second idle interval, the camera turned left for 4.5 seconds and right for 4.5 seconds. The table uses one clean run per row. The renderer Present intervals and the game frame counter agreed within 6% on each turn. The image and profiling runs were separate.
 
 | Renderer | Left FPS | Left mean (ms) | Left p95 (ms) | Right FPS | Right mean (ms) | Right p95 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -15,7 +15,9 @@ The runs used 2560 × 1440 at one sample on a GeForce RTX 4090 and Ryzen 9 9950X
 | Native D3D9 x64 | 41.5 | 24.1 | 38.7 | 52.6 | 19.0 | 22.6 |
 | DXVK 3.2 x64 | 67.6 | 14.8 | 17.6 | 69.3 | 14.4 | 16.6 |
 
-Before the fix, the native HDR path left the background visible through the minimap on x86 and x64. Four fixed-function draws used the terrain texture and a second texture for the alpha mask. Each returned success on native D3D9 while leaving the inspected map pixels unchanged. The compatibility pass restores the original texturing, alpha test and HDR transfer, and limits clear and composite work to the game viewport. On the release-based corrected builds, the mean absolute difference from DXVK over 21,600 minimap pixels fell from 98.71 to 0.28 on x86 and from 104.41 to 0.28 on x64 in a common 8-bit preview. The final builds were also captured during camera motion. Actor animation and the precise camera angle vary between launches.
+Before the fix, the native HDR path left the background visible through the minimap on x86 and x64. Four fixed-function draws used the terrain texture and a second texture for the alpha mask. Each returned success on native D3D9 while leaving the inspected map pixels unchanged. The compatibility pass restores the original texturing, alpha test and HDR transfer, and limits clear and composite work to the game viewport. On the release-based corrected builds, the mean absolute difference from DXVK over 21,600 minimap pixels fell from 98.71 to 0.28 on x86 and from 104.41 to 0.28 on x64 in a common 8-bit preview. The same terrain correction was captured during camera motion. Actor animation and the precise camera angle vary between launches.
+
+The original client displays a second marker near the upper-right edge of the map on both backends. On native D3D9, a single-texture draw for this marker produced no visible colour with the generic HDR shader. A single-pass PS 2.0 transfer restores its diffuse colour, UVs and alpha mask. On x64, the mean absolute RGB difference from DXVK over the 32 × 32 marker region fell from 23.82 to 0.13 on the same 8-bit scale. These marker captures were separate from the timed runs.
 
 In a separate release profile, active scene submission accounted for a median 69% of seven logged slow frames on the first x64 turn and 74% of nine on x86. Native HDR also incurred a GPU readback and upload to the presentation surface. Direct command submission, increasing the command queue to three frames and changing material capture reuse did not consistently improve the two turns. These timing comparisons retain the full Quality preset.
 
@@ -33,7 +35,7 @@ Each factory check verified the loaded DLL path and backend rule with zero fallb
 
 The CPU fixtures also exercised HDR scene/UI ownership, the weather shadow constants and material capture targets. The material device mock covered 72 combinations of write masks, viewport, draw submission and injected failures at each of two compiler optimization levels.
 
-Earlier 128-NPC runs recorded GI, shadows and fog enabled, fused model-material draws and HDR10 on native D3D9 and DXVK 3.2 on both architectures. Those runs used `StreamFrameSkip=1`. Full visual parity, including moving shadows and materials during a pan, and FPS parity remain unverified for the delivered every-frame profile. The camera results below include the earlier measured backend gap.
+Earlier 128-NPC runs recorded GI, shadows and fog enabled, fused model-material draws and HDR10 on native D3D9 and DXVK 3.2 on both architectures. Those runs used `StreamFrameSkip=1`. The active-display results above cover the every-frame profile, including the remaining native frame-time gap. The historical results below used the indicated settings.
 
 ## Camera results
 

@@ -242,7 +242,7 @@ public:
         if(blend&&(src==D3DBLEND_DESTCOLOR||src==D3DBLEND_ZERO))return fallback();
         // Fixed-pixel rain can retain a VS 1.x/2.x even when MRT is unavailable.
         // Use the matching PS 2.0 transfer for its native UV interface.
-        const bool legacyModulate=!mrt&&!multi&&!diffuseOnly&&flags[0]==1&&flags[1]==1&&flags[2]==1&&flags[3]==1&&legacyVertexShader(d);
+        const bool legacyModulate=!mrt&&!multi&&!diffuseOnly&&flags[0]==1&&flags[1]==1&&flags[2]==1&&flags[3]==1&&needsLegacyModulateShader(d,nativeFixedMasks);
         const bool ps2=nativeAdditive||legacyModulate;
         auto*& shader=mrt?multiFixedSky:ps2?fixedAdditive:diffuseOnly?diffuseUi:multi?multiFixedUi:fixedUi;
         if(!shader){const HRESULT hr=d->CreatePixelShader(reinterpret_cast<const DWORD*>(mrt?kHdrFixedSky2:ps2?kHdrFixedAdditive:diffuseOnly?kHdrUiPs3:multi?kHdrFixedUi2:kHdrFixedUi),&shader);if(FAILED(hr))return fallback();}

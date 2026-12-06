@@ -55,22 +55,22 @@ static void maskedTile(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSu
     auto* mask=texture(d,{2,1,D3DFMT_A8R8G8B8,4,{255,255,255,0,255,255,255,255}});
     D3DMATRIX identity{};for(unsigned i=0;i<4;++i)identity.m[i][i]=1;
     for(auto matrix:{D3DTS_WORLD,D3DTS_VIEW,D3DTS_PROJECTION})ok(d->SetTransform(matrix,&identity));
-    struct Vertex{float x,y,z;DWORD color;float u,v,maskU,maskV;};
-    const Vertex quad[]={{-1,1,.5f,~0u,0,0,0,0},{1,1,.5f,~0u,1,0,1,0},
-                         {-1,-1,.5f,~0u,0,1,0,1},{1,-1,.5f,~0u,1,1,1,1}};
-    for(unsigned origin:{4u,32u}){
+    struct Vertex{float x,y,z,nx,ny,nz;DWORD color;float u,v,maskU,maskV;};
+    const Vertex quad[]={{-1,1,.5f,0,0,1,0xffff0000u,0,0,0,0},{1,1,.5f,0,0,1,0xffff0000u,1,0,1,0},
+                         {-1,-1,.5f,0,0,1,0xffff0000u,0,1,0,1},{1,-1,.5f,0,0,1,0xffff0000u,1,1,1,1}};
+    for(unsigned stages:{2u,1u})for(unsigned origin:{4u,32u}){
         ok(NorthlightHdr::quadState(d,target,W,H,2));
         ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0xff0000ff,1,0));
-        ok(d->SetPixelShader(nullptr));ok(d->SetTexture(0,tile));ok(d->SetTexture(1,mask));
-        ok(d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX2));
-        for(unsigned i=0;i<2;++i){
+        ok(d->SetPixelShader(nullptr));ok(d->SetTexture(0,stages==2?tile:mask));ok(d->SetTexture(1,stages==2?mask:nullptr));
+        ok(d->SetFVF(D3DFVF_XYZ|D3DFVF_NORMAL|D3DFVF_DIFFUSE|(stages==2?D3DFVF_TEX2:D3DFVF_TEX1)));
+        for(unsigned i=0;i<stages;++i){
             for(auto state:{D3DTSS_COLOROP,D3DTSS_ALPHAOP})ok(d->SetTextureStageState(i,state,D3DTOP_MODULATE));
             for(auto state:{D3DTSS_COLORARG1,D3DTSS_ALPHAARG1})ok(d->SetTextureStageState(i,state,D3DTA_TEXTURE));
             for(auto state:{D3DTSS_COLORARG2,D3DTSS_ALPHAARG2})ok(d->SetTextureStageState(i,state,D3DTA_CURRENT));
             ok(d->SetTextureStageState(i,D3DTSS_TEXCOORDINDEX,i));ok(d->SetTextureStageState(i,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE));
         }
-        ok(d->SetTextureStageState(2,D3DTSS_COLOROP,D3DTOP_DISABLE));
-        ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,127));
+        for(auto state:{D3DTSS_COLOROP,D3DTSS_ALPHAOP})ok(d->SetTextureStageState(stages,state,D3DTOP_DISABLE));
+        ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));ok(d->SetRenderState(D3DRS_ALPHAREF,stages==2?127:1));
         ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
         // An odd width places the point-filtered mask edge between pixel centers.
         D3DVIEWPORT9 vp={origin,8,25,32,0,1};RECT clip={LONG(origin),12,LONG(origin+22),36};
@@ -83,16 +83,15 @@ static void maskedTile(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSu
             const auto* pixel=reinterpret_cast<const std::uint16_t*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch)+4*x;
             const bool painted=x>=origin+13&&x<origin+22&&y>=12&&y<36;
             const bool match=std::fabs(half(pixel[0])-(painted?2.f:0.f))<.005f&&half(pixel[1])==0&&half(pixel[2])==(painted?0.f:1.f);
-            if(!match)std::printf("Masked tile mismatch origin=%u pixel=%u,%u painted=%u rgba=%g,%g,%g,%g\n",origin,x,y,unsigned(painted),half(pixel[0]),half(pixel[1]),half(pixel[2]),half(pixel[3]));
+            if(!match)std::printf("Masked minimap mismatch stages=%u origin=%u pixel=%u,%u painted=%u rgba=%g,%g,%g,%g\n",stages,origin,x,y,unsigned(painted),half(pixel[0]),half(pixel[1]),half(pixel[2]),half(pixel[3]));
             assert(match);
         }
         ok(readback->UnlockRect());
     }
     assert(transfer.layers==2&&transfer.layerPixels==2*25*32);
     ok(d->SetTexture(0,nullptr));ok(d->SetTexture(1,nullptr));tile->Release();mask->Release();
-    std::puts("HDR_MASKED_TILE_PASS croppedViewport=true alphaMask=true scissorRestored=true");
+    std::puts("HDR_MASKED_TILE_PASS stages=1,2 croppedViewport=true alphaMask=true scissorRestored=true");
 }
-
 
 int main(int argc,char** argv){
     assert(argc==2||argc==3);std::setvbuf(stdout,nullptr,_IONBF,0);

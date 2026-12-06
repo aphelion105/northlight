@@ -6,8 +6,15 @@
 #include "hdr_compiled_shaders.h"
 
 namespace NorthlightHdr {
-inline bool legacyVertexShader(IDirect3DDevice9* d)try{
-    IDirect3DVertexShader9* vs=nullptr;if(FAILED(d->GetVertexShader(&vs))||!vs)return false;
+inline bool needsLegacyModulateShader(IDirect3DDevice9* d,bool nativeFixedMasks=false)try{
+    IDirect3DVertexShader9* vs=nullptr;if(FAILED(d->GetVertexShader(&vs)))return false;
+    if(!vs){
+        // Native fixed-function XYZ vertices supply the original diffuse and UV
+        // inputs to PS 2.0 for alpha-tested icons in the minimap viewport.
+        DWORD alphaTest=0,fvf=0;
+        return nativeFixedMasks&&SUCCEEDED(d->GetRenderState(D3DRS_ALPHATESTENABLE,&alphaTest))&&alphaTest&&
+               SUCCEEDED(d->GetFVF(&fvf))&&(fvf&D3DFVF_POSITION_MASK)==D3DFVF_XYZ;
+    }
     struct Release {IDirect3DVertexShader9* p;~Release(){p->Release();}} release{vs};
     UINT bytes=0;if(FAILED(vs->GetFunction(nullptr,&bytes))||bytes<8||bytes>65536||bytes%4)return false;
     std::vector<DWORD> code(bytes/4);if(FAILED(vs->GetFunction(code.data(),&bytes)))return false;
@@ -16,7 +23,7 @@ inline bool legacyVertexShader(IDirect3DDevice9* d)try{
 inline IDirect3DPixelShader9* fixedModulateSource(IDirect3DDevice9* d,IDirect3DPixelShader9*& fixedModulate){
     // The native rain has a legacy programmable VS and no PS. Reproduce
     // only its single texture * diffuse stage; keep other FF programs out.
-    if(!legacyVertexShader(d))return nullptr;
+    if(!needsLegacyModulateShader(d))return nullptr;
     DWORD value=0;
     for(auto state:{D3DRS_FOGENABLE,D3DRS_SPECULARENABLE})if(FAILED(d->GetRenderState(state,&value))||value)return nullptr;
     const D3DTEXTURESTAGESTATETYPE states[]={D3DTSS_COLOROP,D3DTSS_COLORARG1,D3DTSS_COLORARG2,D3DTSS_ALPHAOP,D3DTSS_ALPHAARG1,D3DTSS_ALPHAARG2,D3DTSS_TEXCOORDINDEX,D3DTSS_TEXTURETRANSFORMFLAGS};

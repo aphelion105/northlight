@@ -4,13 +4,14 @@ import argparse, hashlib, json, os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
+import windows_gpu_guard
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--output',type=Path,required=True)
 parser.add_argument('--backend',type=Path,action='append',required=True)
 parser.add_argument('--benchmark',action='store_true')
 args=parser.parse_args();out=args.output.resolve()
 if fp.is_client(out):parser.error('Use an isolated test output directory.')
-assert 'wow.exe' not in subprocess.check_output(['tasklist','/fi','IMAGENAME eq wow.exe','/fo','csv','/nh'],text=True).lower()
+windows_gpu_guard.processes(allow_game=False if args.benchmark else None)
 out.mkdir(parents=True,exist_ok=False)
 source=Path(__file__).with_name('hdr_texture_transform_gpu.cpp');exe=out/'hdr-transform.exe'
 run=subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),capture_output=True,text=True)
