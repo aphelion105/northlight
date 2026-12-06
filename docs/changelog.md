@@ -5,7 +5,7 @@
 ### Native D3D9 and Photo Mode on x86 and x64
 
 - The Windows Photo Mode profile uses the full Quality preset on x86 and x64. Northlight directional, moving-caster and grass shadows and enhanced model materials remain enabled. The profile renders every frame.
-- The optional launcher places the client on the larger L3 cache of supported Windows CPUs. In the 128-NPC Ratchet test on a Ryzen 9 9950X3D, full Quality on native D3D9 went from 38.8 / 48.2 to 44.3 / 53.2 FPS on x64 and from 43.5 / 45.9 to 51.1 / 52.6 FPS on x86 (left / right pans). [Benchmark conditions](investigations/ratchet-crowd-native-d3d9.md#camera-results)
+- The optional launcher places the client on the larger L3 cache of supported Windows CPUs. In the 128-NPC Ratchet test on a Ryzen 9 9950X3D, full Quality on native D3D9 went from 38.8 / 48.2 to 44.3 / 53.2 FPS on x64 and from 43.5 / 45.9 to 51.1 / 52.6 FPS on x86 (left / right pans). These CPU-placement measurements used `StreamFrameSkip=1`. [Benchmark conditions](investigations/ratchet-crowd-native-d3d9.md#camera-results)
 
 - Classic D3D9 can draw water color and the distance mask together on single-sample targets. The x86 and x64 renderers use a compact R32F mask when the device supports it. Multisampled native targets retain the separate mask pass.
 

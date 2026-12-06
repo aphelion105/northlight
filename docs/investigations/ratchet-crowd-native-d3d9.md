@@ -4,7 +4,7 @@ The scene contains 128 actors and 16 outfits. Each process verified the roster a
 
 ## Camera results
 
-Values are left / right. FPS uses the reciprocal of the mean interval. The 95th percentile uses the raw intervals. Northlight collects intervals at Present on the renderer thread. The stock reference uses PresentMon, checked against independently collected successful Windows D3D9 Present calls on the same swap chain. The game can update its UI less often than it presents frames. These are application submission rates.
+Values are left / right. FPS uses the reciprocal of the mean interval. The 95th percentile uses the raw intervals. Northlight collects intervals at Present on the renderer thread. The stock reference uses PresentMon, checked against independently collected successful Windows D3D9 Present calls on the same swap chain. The game can update its UI less often than it presents frames. These are application submission rates. The full Quality CPU-placement rows used `StreamFrameSkip=1` on both backends and architectures. The shipped Photo Mode profile uses `StreamFrameSkip=0`.
 
 | Setting | x64 FPS | x64 p95, ms | x86 FPS | x86 p95, ms |
 |---|---:|---:|---:|---:|

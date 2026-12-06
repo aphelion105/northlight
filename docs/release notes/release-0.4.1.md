@@ -4,7 +4,7 @@ The [Windows Photo Mode download](https://github.com/aphelion105/northlight/rele
 
 If you used the earlier crowd profile, set `Preset=Quality` and `StreamFrameSkip=0` in `[Quality]`. Remove the old `ShadowProvider=0`, `ActorShadows=0` and `AutoBumpModels=0` overrides, then restart the client.
 
-Previous Ratchet runs with 128 NPCs at 2560 × 1440 in HDR10 on a Ryzen 9 9950X3D and RTX 4090 measured the following left / right pan rates at full Quality. The larger-L3 run used the optional CPU placement. The earlier 85–90 FPS native x64 figures used reduced shadows and materials.
+Previous Ratchet runs with 128 NPCs at 2560 × 1440 in HDR10 on a Ryzen 9 9950X3D and RTX 4090 measured the following left / right pan rates at full Quality. The larger-L3 run used the optional CPU placement. All of these measurements used the Quality default `StreamFrameSkip=1`. The updated Photo Mode profile uses `StreamFrameSkip=0`. The earlier 85–90 FPS native x64 figures used reduced shadows and materials.
 
 | Client | Native D3D9, default placement | Native D3D9, larger L3 | DXVK, default placement | DXVK, larger L3 |
 | --- | ---: | ---: | ---: | ---: |
