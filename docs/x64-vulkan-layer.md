@@ -19,6 +19,22 @@ Do not confuse it with the other x64 Vulkan work:
 Both the stock-client layer and the source-linked client are supported development
 routes. They have separate runtime capabilities and verification requirements.
 
+## DXGI presentation on the stock x64 client
+
+Recent `WowClient64.exe` builds can present Vulkan frames through
+D3D11 and DXGI interop. Disable that presentation path to see the Northlight
+Vulkan effects and overlay.
+
+With the game closed, set this line in `WTF/Config.wtf`, then start
+`WowClient64.exe -vulkan`.
+
+```text
+SET gxDxgiPresent "0"
+```
+
+If the game is open, enter `/console gxDxgiPresent 0` in the game
+console.
+
 ## Settings
 
 The layer takes its feature settings from the same files as the x64 D3D9

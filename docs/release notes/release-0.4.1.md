@@ -36,6 +36,8 @@ Choose the download that matches your executable.
 | The source-linked Native Vulkan client | `Northlight-0.4.1-Windows-x64-Native-Vulkan-Build-Kit.zip` | Use the supplied Northlight library, renderer assets and patch to build `WowClientNorthlight64.exe`. Generate the Vulkan shaders from your original 3.3.5a archives. |
 | D3D9 on Windows, Linux or macOS | The Tideglass installer for your platform | Follow the platform instructions under **Install or update** below. |
 
+**Required on recent stock x64 clients.** Disable the client’s DXGI presentation interop to see Northlight’s Vulkan effects and overlay. With the game closed, set `SET gxDxgiPresent "0"` in `WTF/Config.wtf` and start `WowClient64.exe -vulkan`. If the game is open, enter `/console gxDxgiPresent 0` in the game console.
+
 On the stock Vulkan client, raindrops refract the scene and merge into trails. Snow responds to shelter and nearby fire when the local world cache is available. Frost and windblown sand build up on the lens. Sand also works on render targets that only allow drawing. The layer adds configurable Horizon Haze, contact shadows and optional regional atmosphere. For modified archives, generate a matching stock shader pack. [Stock Vulkan setup](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/x64-vulkan-layer.md)
 
 Native Vulkan links Northlight directly into the x64 client. The build kit targets wowdecomp `dc9d0a5`. The guide lists the compiler, client data and shader steps. Both Vulkan backends rendered Ratchet Harbour at 1280 × 720 in SDR on an RTX 4090 with Horizon Haze at 100. [Native Vulkan guide](https://github.com/aphelion105/northlight/blob/v0.4.1/docs/native-vulkan.md)
