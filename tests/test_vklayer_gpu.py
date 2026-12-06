@@ -181,7 +181,7 @@ def write_quality_ini(root, keys):
     (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, evidence_families=None, world_ready=None, quality=None, write_quality=True, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, evidence_families=None, world_ready=None, name_mask=False, quality=None, write_quality=True, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -217,6 +217,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     env.update({f'NORTHLIGHT_VKLAYER_{k.upper()}': str(v) for k, v in settings.items()})
     if bloom_scene:
         env['NORTHLIGHT_TEST_BLOOM_SCENE'] = '1'
+    if name_mask:   # a depth-writing alpha-blended world-name quad; also needs quads=True for the fixture shaders
+        env['NORTHLIGHT_TEST_NAME_MASK'] = '1'
     if overlay_draw:
         env['NORTHLIGHT_TEST_OVERLAY_DRAW'] = '1'
     if ao_groove:
@@ -1264,6 +1266,29 @@ assert 'CONTACTBLOOM active path=matched' in bloom_log and 'CONTACTAO' in bloom_
 halo = max(luma(bloom_frame[88][x]) - luma(dry_frame[88][x]) for x in range(108, 112))
 assert halo >= 4, f'matched bloom with AO: halo {halo:.1f} < 4 in luma within 4 px'
 assert bloom_frame[20] == dry_frame[20], 'matched bloom with AO reached distant background'
+
+# World names (AoBloom name mask): a dark, depth-writing, alpha-blended fixed-function quad over pixels 96..120 x 72..104,
+# right beside the bright emitter (x 112..128 of the bloom scene). Names keep the game's colour: AO, bloom and the
+# other layer effects skip them.
+name_options = dict(bloom_scene=True, name_mask=True, quads=True, evidence_families='AoBloom', ao_strength=0, haze=0, rain_lens=0)
+name_region = [(x, y) for y in range(76, 100) for x in range(98, 118)]
+dry_names, dry_log = run(3, quality={'NameMask': 1}, **name_options)
+assert 'CONTACTBLOOM' not in dry_log and 'NAMEMASK active' not in dry_log, dry_log[-1200:]
+masked, masked_log = run(3, bloom=1, quality={'NameMask': 1}, **name_options)
+assert 'CONTACTBLOOM active path=matched' in masked_log and 'NAMEMASK active path=matched' in masked_log, masked_log[-1500:]
+assert all(masked[y][x] == dry_names[y][x] for x, y in name_region), 'NameMask=1 let bloom change the name pixels'
+unmasked, unmasked_log = run(3, bloom=1, quality={'NameMask': 0}, **name_options)
+assert 'NAMEMASK active' not in unmasked_log, unmasked_log[-1500:]
+halo = max(luma(unmasked[88][x]) - luma(dry_names[88][x]) for x in range(112, 118))
+assert halo >= 1, f'NameMask=0 left the name pixels without bloom (halo {halo:.1f})'
+assert unmasked[88][140] == masked[88][140], 'NameMask changed pixels outside the name'
+debug, debug_log = run(3, bloom=1, quality={'NameMask': 1, 'NameMaskDebug': 1}, **name_options)
+b, g, r, _ = debug[88][108]
+assert r > g + 40 and b > g + 40, f'NameMaskDebug did not tint the name magenta: {(b, g, r)}'
+assert debug[20] == masked[20], 'NameMaskDebug changed pixels outside the name'
+# The old path (no evidence) never builds the mask.
+_, old_log = run(3, bloom=1, **dict(name_options, evidence_families=None))
+assert 'NAMEMASK' not in old_log, old_log[-1500:]
 
 # The version.dll loader stub, as installed in the client folder: the exe beside version.dll and
 # northlight/, nothing in the environment. The layer loads and runs contact AO, its default.

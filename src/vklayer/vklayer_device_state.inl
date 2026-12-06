@@ -50,11 +50,13 @@ struct ReplayOp {
     HazeDraw actor{};
     uint32_t instances=0;
     bool equipmentBank=false;
+    bool nameDraw=false;       // a Draw of the world-name program (AoBloom name mask), with the viewport it was recorded under
+    VkViewport nameViewport{};
 };
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;
     bool oneTime=false;
-    unsigned actorDraws=0;
+    unsigned actorDraws=0,nameDraws=0;
     VkDescriptorSet set3{};HazeDraw models[4]{};unsigned modelCount=0,rainPrimitives=0,snowPrimitives=0,sandPrimitives=0;
     nlvk::LiquidOrder liquidOrder=nlvk::LiquidOrder::Unclassified;
     size_t firstLiquid=0;
