@@ -249,7 +249,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 3; task 4.2 also on the user's sign-off after 4.1
 
-- [ ] **4.1 Evidence runs and receipts (manual)** — step 8
+- [x] **4.1 Evidence runs and receipts (manual)** — step 8
   - *Done when* receipts `.local/vulkan-parity/ao-bloom-ratchet.json` and `ao-bloom-crowd8.json` hold hashes, GPU/driver, settings, FPS medians and ratio, bounce case, name-mask draws and screenshots; side-by-side and A/B images were presented and the user judged them equivalent (or gaps are in the decisions log).
   - *Satisfies* AC-11, AC-12, AC-16
   - *Commit* none (receipts are gitignored; a decisions-log line, if any, lands with 4.2)

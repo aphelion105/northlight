@@ -312,7 +312,7 @@ def stage(args, scene, client, report):
 
     if (client / 'water-core.dll').is_file():
         archive_list = client / 'northlight-water-archives.txt'
-        archives = client_archives.chain(client, locale='enGB')
+        archives = client_archives.chain(client, locale=getattr(args, 'locale', None) or 'enGB')
         archive_list.write_text(''.join(f'./{path.relative_to(client).as_posix()}\n' for path in archives), encoding='utf-8')
         inputs[archive_list.name] = live.digest(archive_list)
     if args.case == 'x64-d3d11':
@@ -775,7 +775,10 @@ def backend_evidence(args, output):
             if effects is not None:
                 settings = [line for line in layer if re.search(r'CONTACTAO settings:', line)]
                 # Effects=0 zeroes every mapped value; Effects=1 leaves them to the D3D9 defaults, so only the switches are pinned.
-                expected = {'debug=0', f'bloom={effects}', f'worldfog={effects}', f'regionalfog={effects}', 'hide=none'}
+                # Regional fog belongs to the Fog family, so an evidence list without Fog keeps it off.
+                gate = next((m.group(1).split(',') for line in layer if (m := re.search(r'GATE evidence=(\S+)', line))), ['1'])
+                regional = effects if effects == 0 or 'Fog' in gate or gate == ['1'] else 0
+                expected = {'debug=0', f'bloom={effects}', f'worldfog={effects}', f'regionalfog={regional}', 'hide=none'}
                 if effects == 0:
                     expected |= {'strength=0.000', 'haze=0', 'nightbrightness=0', 'rainlens=0', 'snowlens=0', 'snowfrost=0', 'sandlens=0'}
                 if not settings or not all(expected.issubset(line.split()) for line in settings):
