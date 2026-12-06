@@ -72,7 +72,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=stormlib-src` | the pinned StormLib source tree in `tools/StormLib-master` (`scripts/build_stormlib.py`) |
 | `requires=world-cache` | the client's world cache, `<client>/world-cache` (`scripts/install_world_cache.py`) |
 | `requires=dll` | a built `renderer/frd9.dll` (build first) |
-| `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; runs alone like a GPU test unless you pass `-j N` |
+| `requires=vulkan` | Windows with the Vulkan loader, a Vulkan device, and the headers and glslang that `scripts/build_vulkan_layer.py` finds; shares the job pool like any other test |
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |
 | `requires=base` | `BASE=<pristine older renderer tree>` for a release gate |
 | `timing` | CPU-time budgets: the test runs alone after the others, whatever `-j` says |
@@ -80,8 +80,8 @@ A test declares what it needs on one line within its first 30 lines:
 | `manual` | needs arguments; runs only when named (`affected_tests.py --run` leaves it out) |
 | `known-fail=<reason>` | last on the line; fails at the current version for a known reason (listed in [KNOWN_FAILURES.md](KNOWN_FAILURES.md)): still runs, reported XFAIL (XPASS if it passes, then remove the tag), does not fail the run |
 
-GPU tests (`windows-gpu`, `vulkan`) run one at a time after the others; the `gpu` suite defaults to one job.
-Pass `-j N` (N > 1) to let them overlap, if the machine and driver can take it. Timing tests never do.
+GPU tests (`windows-gpu`, `vulkan`) overlap with the other tests at the default job count; pass `-j 1` to run everything serially.
+Timing tests always run alone, after the others.
 
 A test whose requirement is missing is reported SKIP with the reason; `--require <name>` turns that
 into a FAIL.

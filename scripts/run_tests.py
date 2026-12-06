@@ -134,7 +134,7 @@ def execute(command, *, timeout, **kwargs):
 
 
 def default_jobs(suite):
-    return 1 if suite == 'gpu' else max(4, (os.cpu_count() or 4) // 2)
+    return max(4, (os.cpu_count() or 4) // 2)
 
 
 def load_durations():
@@ -280,7 +280,7 @@ def discover(patterns, everything=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: tests/test_*.py)')
-    ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default max(4, cpus/2); gpu suite 1). An explicit N > 1 also lets GPU tests overlap; timing tests always run alone')
+    ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default max(4, cpus/2)); -j 1 runs everything serially; timing tests always run alone')
     ap.add_argument('--suite', help='named test suite from tests/suites.json')
     ap.add_argument('--list', action='store_true', help='list the selection without probing tools or running tests')
     ap.add_argument('--strict', action='store_true', help='require PASS for every selected test; no skips or known failures')
@@ -423,16 +423,15 @@ def main(argv=None):
             last = f'known-fail: {known_fail.get(t.name, "")} | {last}' if status == 'XFAIL' else 'passes now: remove known-fail'
         return t.name, (status, time.perf_counter() - start, last[:300])
 
-    # Timing tests never compete within this runner. Device tests do not either, unless -j N asks for N.
+    # Only timing tests run alone; device tests share the pool (-j 1 makes everything serial).
     def exclusive(item):
-        device = {'windows-gpu', 'vulkan'} & set(info[item[0]][0])
-        return 'timing' in item[1] or bool(device) and not (args.jobs and args.jobs > 1)
+        return 'timing' in item[1]
     parallel = [i for i in plan if not exclusive(i)]
     history = load_durations()
     # Longest first keeps every worker busy to the end; unknown 'slow' tests count as longest.
     parallel.sort(key=lambda i: (-history.get(i[0].name, 1e9 if 'slow' in i[1] else 0.0), i[0].name))
     serial = [i for i in plan if exclusive(i)]
-    print(f'{len(plan)} to run ({len(serial)} GPU/timing tests serially at the end), '
+    print(f'{len(plan)} to run ({len(serial)} timing tests serially at the end), '
           f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
     jobs = args.jobs or default_jobs(args.suite)
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:

@@ -14,6 +14,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
+import uuid
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]  # repo root, scripts/
 import northlight_paths as fp  # noqa: E402
 
@@ -34,6 +36,26 @@ def __getattr__(name):
 
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def read_text(path):
+    try:
+        return Path(path).read_text()
+    except OSError:
+        return None
+
+
+def install(tmp, dest, already):
+    """os.replace tmp over dest; on a Windows sharing violation accept another process's equivalent install."""
+    for attempt in range(10):
+        try:
+            return os.replace(tmp, dest)
+        except PermissionError:
+            if already():
+                return
+            if attempt == 9:
+                raise
+            time.sleep(0.5)
 
 
 class Compiler:
@@ -63,11 +85,34 @@ class Compiler:
         self.exe = self.dir / "compile_shaders.exe"
         self.env = zig_env()
         build, revision = version.split(".")[2:]
-        subprocess.run([str(ZIG), "c++", "-target", "x86_64-windows-gnu", "-O2", "-s", "-static",
-                        f"-DNL_SHADER_COMPILER_BUILD={build}", f"-DNL_SHADER_COMPILER_REVISION={revision}",
-                        str(HERE / "compile_shaders.cpp"), "-o", str(self.exe)], env=self.env, check=True)
+        source = HERE / "compile_shaders.cpp"
+        digest = hashlib.sha256(source.read_bytes() + f"\0{ZIG}\0{build}\0{revision}".encode()).hexdigest()
+        stamp = self.exe.with_name(self.exe.name + ".stamp")
+        stamped = lambda: self.exe.is_file() and read_text(stamp) == digest
+        if not stamped():
+            tmp = self.dir / f"compile_shaders.{uuid.uuid4().hex}.tmp.exe"
+            try:
+                subprocess.run([str(ZIG), "c++", "-target", "x86_64-windows-gnu", "-O2", "-s", "-static",
+                                f"-DNL_SHADER_COMPILER_BUILD={build}", f"-DNL_SHADER_COMPILER_REVISION={revision}",
+                                str(source), "-o", str(tmp)], env=self.env, check=True)
+                install(tmp, self.exe, stamped)
+                stamp_tmp = stamp.with_name(f"{stamp.name}.{uuid.uuid4().hex}.tmp")
+                try:
+                    stamp_tmp.write_text(digest)
+                    install(stamp_tmp, stamp, lambda: read_text(stamp) == digest)
+                finally:
+                    stamp_tmp.unlink(missing_ok=True)
+            finally:
+                tmp.unlink(missing_ok=True)
         local = self.dir / "d3dcompiler_47.dll"
-        shutil.copyfile(dll, local)
+        good = lambda: local.is_file() and sha256(local) == actual_hash
+        if not good():
+            tmp = self.dir / f"d3dcompiler_47.{uuid.uuid4().hex}.tmp.dll"
+            try:
+                shutil.copyfile(dll, tmp)
+                install(tmp, local, good)
+            finally:
+                tmp.unlink(missing_ok=True)
         if sha256(local) != actual_hash:
             raise RuntimeError(f"{local}: copy does not match the pinned SHA-256")
         self.command = [str(self.exe)]

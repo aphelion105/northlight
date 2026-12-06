@@ -118,9 +118,9 @@ class ProjectHarness(unittest.TestCase):
             self.assertEqual(self.invoke('--suite','source'),0)
         self.assertEqual(listing.call_count,1)
 
-    def test_default_jobs_scale_with_cpus_but_the_gpu_suite_stays_serial(self):
+    def test_default_jobs_scale_with_cpus_for_every_suite_including_gpu(self):
         with mock.patch.object(runner.os,'cpu_count',return_value=16):
-            self.assertEqual(runner.default_jobs(None),8);self.assertEqual(runner.default_jobs('architecture'),8);self.assertEqual(runner.default_jobs('gpu'),1)
+            self.assertEqual(runner.default_jobs(None),8);self.assertEqual(runner.default_jobs('architecture'),8);self.assertEqual(runner.default_jobs('gpu'),8)
         with mock.patch.object(runner.os,'cpu_count',return_value=2):self.assertEqual(runner.default_jobs(None),4)
         with mock.patch.object(runner.os,'cpu_count',return_value=None):self.assertEqual(runner.default_jobs(None),4)
 
@@ -158,8 +158,11 @@ class ProjectHarness(unittest.TestCase):
         self.assertEqual(self.invoke('--suite','source',*arguments),0)
         return state['peak']
 
-    def test_device_tests_run_one_at_a_time_by_default(self):
-        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n'),1)
+    def test_device_tests_overlap_by_default(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n'),2)
+
+    def test_jobs_one_runs_device_tests_serially(self):
+        self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n','-j','1'),1)
 
     def test_explicit_jobs_let_device_tests_overlap(self):
         self.assertEqual(self.concurrency('# northlight-test: requires=windows-gpu\n','-j','2'),2)
