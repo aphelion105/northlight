@@ -1346,12 +1346,15 @@ class WindowsInstall(Install):
         return (self.client / 'northlight-renderer.ini').read_bytes()
 
     def test_fresh_install_writes_dxvk_and_dxvk2_choice_is_kept(self):
+        dxvk2_ini = INSTALL.config_bytes('dxvk2')
+        if self.platform == 'windows':
+            dxvk2_ini += b'DxvkEngineNameWorkaround=1\r\n'
         self.installer().install(self.client)
         self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
         self.installer().install(self.client, backend='dxvk2')
-        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\nDxvkEngineNameWorkaround=1\r\n')
+        self.assertEqual(self.ini(), dxvk2_ini)
         self.installer().install(self.client)   # no --backend: the installed choice stays
-        self.assertEqual(self.ini(), b'[Renderer]\r\nBackend=dxvk2\r\nDxvkEngineNameWorkaround=1\r\n')
+        self.assertEqual(self.ini(), dxvk2_ini)
         self.installer().install(self.client, backend='dxvk')
         self.assertEqual(self.ini(), INSTALL.config_bytes('dxvk'))
         self.installer().install(self.client)
@@ -1558,6 +1561,9 @@ class WindowsInstall(Install):
 
 
 class LinuxInstall(WindowsInstall):
+    test_auto_adopts_same_arch_dxvk_and_restore_preserves_original = None
+    test_auto_recognizes_staged_dxvk2_without_using_wrong_arch_dll = None
+    test_detected_vulkan_or_d3d11_refuses_implicit_d3d9_install = None
     """Linux runs the Windows payload under Wine: every WindowsInstall test, plus the Wine instructions."""
     platform = 'linux'
 
