@@ -64,11 +64,29 @@ template<class Reader> VerifiedImage inspectImage(uintptr_t base,Reader get){
         if(!std::memcmp(section.Name,".rdata\0",8)&&(flags&IMAGE_SCN_MEM_READ)&&!(flags&IMAGE_SCN_MEM_WRITE))readOnly=range;
     }
     if(!text.size||!data.size||!readOnly.size)return {};
+    // Inlining can move the flag stores far from the WDT formatter. Use the
+    // containing x64 unwind entry to keep the search inside CMap::Load.
+    const auto functionBytes=[&](uintptr_t rva)->size_t{
+        if(nt.OptionalHeader.NumberOfRvaAndSizes<=IMAGE_DIRECTORY_ENTRY_EXCEPTION)return nearbyMapLoadBytes(rva);
+        const auto dir=nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+        if(!dir.Size)return nearbyMapLoadBytes(rva);
+        if(dir.Size%sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY)||!ImageRange{0,imageSize}.contains(dir.VirtualAddress,dir.Size))return 0;
+        size_t first=0,end=dir.Size/sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
+        while(first<end){
+            const auto mid=first+(end-first)/2;
+            IMAGE_RUNTIME_FUNCTION_ENTRY entry{};
+            if(!object(base+dir.VirtualAddress+mid*sizeof(entry),entry))return 0;
+            if(rva<entry.BeginAddress)end=mid;
+            else if(rva>=entry.EndAddress)first=mid+1;
+            else return text.contains(entry.BeginAddress,entry.EndAddress-entry.BeginAddress)?entry.EndAddress-rva:0;
+        }
+        return nearbyMapLoadBytes(rva);
+    };
     std::unique_ptr<char[]> code(new(std::nothrow) char[text.size]);
     std::unique_ptr<char[]> ro(new(std::nothrow) char[readOnly.size]);
     Layout layout{};
     if(!code||!ro||!get(base+text.rva,code.get(),text.size)||!get(base+readOnly.rva,ro.get(),readOnly.size)||
-       !resolveLayout({code.get(),text.size},text.rva,data,layout,{ro.get(),readOnly.size},readOnly.rva))return {};
+       !resolveLayout({code.get(),text.size},text.rva,data,layout,{ro.get(),readOnly.size},readOnly.rva,functionBytes))return {};
     code.reset();
     std::unique_ptr<char[]> names(new(std::nothrow) char[initializedSize]);
     if(!names||!get(base+data.rva,names.get(),initializedSize))return {};

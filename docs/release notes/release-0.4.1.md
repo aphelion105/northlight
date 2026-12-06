@@ -31,7 +31,7 @@ Updating from [lepola's 0.3.218 beta](https://github.com/lepola/northlight/relea
 <details>
 <summary>Renderer and installer details</summary>
 
-- **Camera and client layouts.** The x64 D3D9 and stock Vulkan routes discover the camera, view stack and map at runtime on supported executables.
+- **Camera and client layouts.** The x64 D3D9 and stock Vulkan routes discover the camera, view stack and map at runtime on supported executables. The x64 D3D9 renderer now recognizes both Epoch patches, restoring the world context used for shadows, indirect light and fog.
 - **Model and terrain work.** Compatible DXVK model draws combine material and normal capture. Distant models keep their base draw while material relief takes a shorter path. Grass keeps its own lighting and depth coverage.
 - **Ambient light and interiors.** Probe GI blends with authored room lighting. Improved lamp placement and point-shadow coverage reduce light spilling from fixtures into adjoining rooms.
 - **Sun, clouds and fog.** Regional controls extend the sun and moon appearance. Cloud cover affects direct light and shadows, and depth-guided fog handles gaps in foliage.

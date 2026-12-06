@@ -239,8 +239,40 @@ inline bool cameraAccessors(std::string_view code,uintptr_t textRva,ImageRange d
 }
 
 
+// CMap::Load sets the loaded flag, initializes its neighbouring word and sets
+// a separate global flag. The middle store can use any 32-bit register.
+inline uintptr_t mapLoadedFlag(std::string_view load,uintptr_t rva,ImageRange data){
+    uintptr_t found=0;
+    for(size_t p=load.find("\xc7\x05");p!=load.npos;p=load.find("\xc7\x05",p+1)){
+        CameraInstructions c{load,p};
+        const auto immediateStore=[&](uint32_t value,uintptr_t& target){
+            CameraOperand dest{};
+            if(!c.op(0xc7,false,dest)||dest.reg!=0||dest.base!=-1||load.size()-c.at<4||
+               operand<uint32_t>(load,c.at)!=value)return false;
+            c.at+=4;
+            target=rva+c.at+dest.displacement;
+            return !(target&3)&&data.contains(target,4);
+        };
+        uintptr_t flag=0,neighbour=0,last=0;
+        if(!immediateStore(1,flag))continue;
+        CameraOperand store{};
+        if(c.op(0x89,false,store)){
+            if(store.base!=-1)continue;
+            neighbour=rva+c.at+store.displacement;
+        }else if(!immediateStore(0,neighbour))continue;
+        if(neighbour!=flag+4||!data.contains(flag,8)||!immediateStore(1,last)||
+           last==flag||last==neighbour)continue;
+        if(found&&found!=flag)return 0;
+        found=flag;
+    }
+    return found;
+}
+
+inline size_t nearbyMapLoadBytes(uintptr_t){return 256;}
+
+template<class FunctionBytes=decltype(&nearbyMapLoadBytes)>
 inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange data,Layout& out,
-                          std::string_view ro={},uintptr_t roRva=0){
+                          std::string_view ro={},uintptr_t roRva=0,FunctionBytes functionBytes=nearbyMapLoadBytes){
     const auto rip=[&](size_t at,unsigned disp,unsigned length)->uintptr_t{
         if(at>=code.size()||length>code.size()-at)return 0;
         const int64_t target=int64_t(textRva)+int64_t(at)+length+operand<int32_t>(code,at+disp);
@@ -256,27 +288,37 @@ inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange dat
         if(map!=code.size())next.mapName=rip(map,3,7);
     }
     if(map==code.size())return false;
-    const auto load=code.substr(map,256);
-    auto active=uniqueCode(load,"\xc7\x05????\x01\x00\x00\x00\x89\x2d????\xc7\x05????\x01\x00\x00\x00");
-    if(active==load.size())active=uniqueCode(load,"\xc7\x05????\x01\x00\x00\x00\xc7\x05????\x00\x00\x00\x00\xc7\x05????\x01\x00\x00\x00");
-    if(active==load.size())return false;
-    next.mapLoaded=rip(map+active,2,10);
+    const auto mapRva=textRva+map;
+    next.mapLoaded=mapLoadedFlag(code.substr(map,functionBytes(mapRva)),mapRva,data);
 
-    if(!data.contains(next.mapName,64)||!data.contains(next.mapLoaded,4)||(next.mapLoaded&3)||
+    if(!next.mapLoaded||!data.contains(next.mapName,64)||
        !cameraAccessors(code,textRva,data,next))return false;
 
     // Sky lighting is optional. Verify the block and the fields its decoder reads.
     const auto sky=uniqueCode(code,"\x48\x8d\x3d????\x90\x48\x63\xd3\xf3\x0f\x10\x84\x97\x38\x02\x00\x00\xf3\x0f\x11\x44\x24\x20");
     const auto block=rip(sky,3,7);
-    if(data.contains(block,SkySize)){
+    const auto direction=uniqueCode(code,"\xf3\x0f\x11\x35????\x0f\x28\x74\x24\x70\xf3\x44\x0f\x11\x0d????\x45\x0f\x28\x4b\xc0\xf3\x0f\x11\x3d????");
+    const auto colors=uniqueCode(code,"\x8b\x15????\xf3\x41\x0f\x59\xf8\x8b\x08\x89\x0d????\x48\x8d\x4c\x24\x20");
+    if(direction<code.size()&&colors<code.size()){
+        const auto x=rip(direction,4,8);
+        const auto candidate=x-SkyDirection;
+        if(x>=SkyDirection&&data.contains(candidate,SkySize)&&rip(direction+13,5,9)==x+4&&
+           rip(direction+27,4,8)==x+8&&rip(colors,2,6)==candidate+SkyDirect&&
+           rip(colors+13,2,6)==candidate+SkyAmbient){
+            // Some compilers remove the indexed sky loop. The standalone sky
+            // getter must return the same block as the direction and RGB banks.
+            if(block==candidate)next.sky=candidate;
+            else if(!block){
+                for(size_t p=code.find("\x48\x8d\x05");p!=code.npos;p=code.find("\x48\x8d\x05",p+1)){
+                    if(code.size()-p>=8&&uint8_t(code[p+7])==0xc3&&rip(p,3,7)==candidate){next.sky=candidate;break;}
+                }
+            }
+        }
+    }
+    if(!next.sky&&data.contains(block,SkySize)){
         const auto banks=uniqueCode(code,"\x4c\x8d\x3d????\x41\x8b\xde\x4c\x8d\x25????\x0f\x1f\x84\x00\x00\x00\x00\x00\x83\xfb\x03");
         const auto light=uniqueCode(code,"\x48\x8d\x8f\xec\x01\x00\x00\xe8????\xf3\x0f\x10\x0d????\x48\x8d\x97\xc0\x01\x00\x00\xf3\x0f\x5c\xce\xf3\x0f\x59\x0d????\xf3\x0f\x2d\xc1\x0f\xb6\xc8\x0f\xb6\x87\xd2\x01\x00\x00");
-        const auto direction=uniqueCode(code,"\xf3\x0f\x11\x35????\x0f\x28\x74\x24\x70\xf3\x44\x0f\x11\x0d????\x45\x0f\x28\x4b\xc0\xf3\x0f\x11\x3d????");
-        const auto colors=uniqueCode(code,"\x8b\x15????\xf3\x41\x0f\x59\xf8\x8b\x08\x89\x0d????\x48\x8d\x4c\x24\x20");
-        if((rip(banks,3,7)==block&&light<code.size())||
-           (direction<code.size()&&colors<code.size()&&rip(direction,4,8)==block+SkyDirection&&
-            rip(direction+13,5,9)==block+SkyDirection+4&&rip(direction+27,4,8)==block+SkyDirection+8&&
-            rip(colors,2,6)==block+SkyDirect&&rip(colors+13,2,6)==block+SkyAmbient))next.sky=block;
+        if(rip(banks,3,7)==block&&light<code.size())next.sky=block;
     }
     out=next;
     return true;

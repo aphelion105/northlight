@@ -32,6 +32,12 @@ static bool checkClient(const char* path,bool verifyWeather=false){
     const auto section=[&](ImageRange r){return std::string_view(reinterpret_cast<const char*>(mapped+r.rva),r.size);};
     const auto anchor=mapFromFormat(section(found.text),found.text.rva,found.data,section(found.readOnly),found.readOnly.rva,mapName);
     const auto& layout=found.world.layout;
+    const auto names=section(found.data);
+    const auto declares=[&](const char* type){return names.find(type)!=names.npos;};
+    const bool devices=bool(layout.d3dVtable)==declares(".?AVCGxDeviceD3d@@")&&
+        bool(layout.d3dExVtable)==declares(".?AVCGxDeviceD3d9Ex@@")&&
+        bool(layout.vulkanVtable)==declares(".?AVCGxDeviceVulkan@@")&&
+        bool(layout.d3d11Vtable)==declares(".?AVCGxDeviceD3d11@@");
     bool weatherVerified=!verifyWeather;
     if(verifyWeather&&found.world.base&&found.vulkanDeviceVtable){
         const auto weather=verifyStockPrecipitation(get,base,found.text,found.data,found.readOnly,layout);
@@ -56,11 +62,12 @@ static bool checkClient(const char* path,bool verifyWeather=false){
         }
     }
     FreeLibrary(module);
-    std::printf("World image: frame=%zx camera field=%zx pose=%zx attachment=%zx view slot=%zx stack=%zx D3D=%zx D3D9Ex=%zx Vulkan=%zx sky=%zx\n",
-        size_t(layout.worldFrame),size_t(layout.cameraField),size_t(layout.cameraPose),size_t(layout.cameraTransform),
+    std::printf("World image %s: map=%zx loaded=%zx frame=%zx camera field=%zx pose=%zx attachment=%zx view slot=%zx stack=%zx D3D=%zx D3D9Ex=%zx Vulkan=%zx sky=%zx\n",
+        path,size_t(layout.mapName),size_t(layout.mapLoaded),size_t(layout.worldFrame),size_t(layout.cameraField),size_t(layout.cameraPose),size_t(layout.cameraTransform),
         size_t(layout.viewSlot),size_t(layout.viewStack),size_t(layout.d3dVtable),size_t(layout.d3dExVtable),
         size_t(layout.vulkanVtable),size_t(layout.sky));
-    return weatherVerified&&found.world.base&&anchor<found.text.size&&mapName==layout.mapName&&layout.d3dVtable&&layout.vulkanVtable&&layout.sky;
+    return weatherVerified&&found.world.base&&anchor<found.text.size&&mapName==layout.mapName&&layout.mapLoaded&&devices&&
+        (layout.d3dVtable||layout.d3dExVtable||layout.vulkanVtable||layout.d3d11Vtable)&&layout.sky;
 }
 
 static void testOffsets(){
@@ -73,6 +80,7 @@ static void testOffsets(){
     const auto map=append("\x4c\x8d\x3d????\x41\xb8\xff\xff\xff\x7f\x49\x8b\xcf\x48\x8b\xd3\xe8????");
     const auto loaded=append("\xc7\x05????\x01\x00\x00\x00\x89\x2d????\xc7\x05????\x01\x00\x00\x00");
     global(map,3,7,0x8020);global(loaded,2,10,0x8080);
+    global(loaded+10,2,6,0x8084);global(loaded+16,2,10,0x8090);
     const auto pose=append("\x48\x8b\x05????\x48\x8b\x80????\xf2\x0f\x10\x40\x20\xf2\x0f\x11\x01\x8b\x40\x28\x89\x41\x08\xc3");
     global(pose,3,7,0x8000);set(pose+10,0x6280);
     for(unsigned n=1;n<=3;++n){
@@ -102,8 +110,9 @@ static void testOffsets(){
     constexpr char wdt[]="%s\\%s.wdt";
     const std::string ro(wdt,sizeof wdt);
     global(name,3,7,0x8020);global(format,3,7,0x6000);
-    const auto active=append("\xc7\x05????\x01\x00\x00\x00\x89\x2d????\xc7\x05????\x01\x00\x00\x00");
+    const auto active=append("\xc7\x05????\x01\x00\x00\x00\x44\x89\x3d????\xc7\x05????\x01\x00\x00\x00");
     global(active,2,10,0x8080);
+    global(active+10,3,7,0x8084);global(active+17,2,10,0x8090);
     const auto changed=append("\x4c\x8b\x15????\x4d\x8b\x9a????\xf2\x41\x0f\x10\x9b????\xf2\x0f\x11\x19\x45\x8b\x8b????\x44\x89\x49\x08\xc3");
     global(changed,3,7,0x8000);set(changed+10,0x7200);set(changed+19,0x140);set(changed+30,0x148);
     for(unsigned n=1;n<=3;++n){
@@ -116,6 +125,36 @@ static void testOffsets(){
     CHECK(resolveLayout(code,text,data,result,ro,0x6000));
     CHECK(result.mapName==0x8020&&result.cameraField==0x7200&&result.cameraPose==0x140&&result.cameraTransform==0x1d0);
     CHECK(result.gxDevice==0x8010&&result.viewSlot==0x1210&&result.viewStack==0x1280);
+    CHECK(result.mapLoaded==0x8080);
+    global(active+10,3,7,0x8094);
+    CHECK(!resolveLayout(code,text,data,result,ro,0x6000));
+    global(active+10,3,7,0x8084);
+    const auto duplicate=append("\xc7\x05????\x01\0\0\0\xc7\x05????\0\0\0\0\xc7\x05????\x01\0\0\0");
+    global(duplicate,2,10,0x8090);global(duplicate+10,2,10,0x8094);global(duplicate+20,2,10,0x8098);
+    CHECK(!mapLoadedFlag(std::string_view(code).substr(active),text+active,data));
+    code.resize(duplicate);
+    // The inline initializer may be longer than the old 256-byte search.
+    // A matching write in the following function must never qualify.
+    std::string inlined=code;
+    inlined.insert(active,512,char(0x90));
+    std::string_view load(inlined.data()+format,inlined.size()-format);
+    const auto flagEnd=active+512+27-format;
+    CHECK(!mapLoadedFlag(load.substr(0,flagEnd-1),text+format,data));
+    // Relative operands move with their instructions in this synthetic image.
+    CHECK(mapLoadedFlag(load.substr(0,flagEnd),text+format,data)==0x8280);
+    // Independent sky direction, colour and getter witnesses without a sky loop.
+    const auto direction=append("\xf3\x0f\x11\x35????\x0f\x28\x74\x24\x70\xf3\x44\x0f\x11\x0d????\x45\x0f\x28\x4b\xc0\xf3\x0f\x11\x3d????");
+    const auto colors=append("\x8b\x15????\xf3\x41\x0f\x59\xf8\x8b\x08\x89\x0d????\x48\x8d\x4c\x24\x20");
+    const auto getter=append("\x48\x8d\x05????\xc3");
+    constexpr uintptr_t sky=0x8400;
+    global(direction,4,8,sky+SkyDirection);global(direction+13,5,9,sky+SkyDirection+4);
+    global(direction+27,4,8,sky+SkyDirection+8);
+    global(colors,2,6,sky+SkyDirect);global(colors+13,2,6,sky+SkyAmbient);global(getter,3,7,sky);
+    CHECK(resolveLayout(code,text,data,result,ro,0x6000)&&result.sky==sky);
+    global(getter,3,7,sky+4);
+    CHECK(resolveLayout(code,text,data,result,ro,0x6000)&&!result.sky);
+    global(getter,3,7,sky);global(colors+13,2,6,sky+SkyAmbient+4);
+    CHECK(resolveLayout(code,text,data,result,ro,0x6000)&&!result.sky);
     const char gpCopy[]="\x48\x8b\x92\x20\x01\x00\x00\x48\x89\x11\x44\x8b\x42\x28\x44\x89\x41\x08\xc3";
     const char vectorCopy[]="\x48\x8b\x92\x20\x01\x00\x00\xf3\x0f\x7e\x5a\x20\x66\x0f\xd6\x19\x44\x8b\x42\x28\x44\x89\x41\x08\xc3";
     const char integerCopy[]="\x48\x8b\x92\x20\x01\x00\x00\x48\x8b\x42\x20\x48\x89\x01\x44\x8b\x42\x28\x44\x89\x41\x08\xc3";
