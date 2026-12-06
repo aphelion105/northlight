@@ -3,9 +3,11 @@
 """The version.dll loader stub (src/vklayer/version_stub.cpp) and the installer
 (scripts/package_vulkan_layer.py), without a GPU: the stub forwards every system version.dll export,
 sets the loader settings only when the layer is installed beside it, extends existing settings, and
-honours NORTHLIGHT_DISABLE; install refuses a foreign version.dll and keeps the player's ao.ini.
+honours NORTHLIGHT_DISABLE. Install refuses a foreign version.dll, keeps the player's ao.ini
+and changes only the presentation CVar in Config.wtf.
 See tests/version_stub_check.cpp."""
 from pathlib import Path
+import codecs
 import os
 import shutil
 import subprocess
@@ -87,7 +89,9 @@ def stage_layer(command, check):
 
 
 published = folder / 'output'
-with patch.object(package.subprocess, 'run', stage_layer), patch.object(package, 'build_stub', return_value=stub):
+runtime = {'runtime/python.exe': b'Embedded Python fixture'}
+with patch.object(package.subprocess, 'run', stage_layer), patch.object(package, 'build_stub', return_value=stub), \
+        patch.object(package, 'player_runtime', return_value=runtime):
     archive = package.build(published)
     old_zip = archive.read_bytes()
     old_dll = (published / 'northlight' / package.LAYER_FILES[0]).read_bytes()
@@ -106,9 +110,16 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
             legacy.write(published / path, path.as_posix())
     package.build(published)
     with zipfile.ZipFile(archive) as built:
-        assert set(built.namelist()) == {p.as_posix() for p in package.PACKAGE_FILES}
+        assert set(built.namelist()) == {
+            'Install.cmd', *(f'payload/{p.as_posix()}' for p in package.PACKAGE_FILES),
+            *(f'app/{name}' for name in package.PLAYER_APP_FILES), *runtime,
+        }
+        assert b'--package "%~dp0payload" --install' in built.read('Install.cmd')
+        assert built.read('runtime/python.exe') == runtime['runtime/python.exe']
         for path in package.PACKAGE_FILES:
-            assert built.read(path.as_posix()) == (published / path).read_bytes()
+            assert built.read(f'payload/{path.as_posix()}') == (published / path).read_bytes()
+        for path in package.PLAYER_APP_FILES:
+            assert built.read(f'app/{path}') == (fp.REPO / path).read_bytes()
     assert (published / 'northlight' / package.LAYER_FILES[0]).read_bytes() == b'updated layer'
 foreign = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'version.dll'
 shutil.copy2(foreign, client / 'version.dll')
@@ -118,14 +129,70 @@ try:
 except SystemExit as e:
     assert 'not the Northlight loader stub' in str(e), e
 (client / 'version.dll').unlink()
+assert not (client / 'WTF/Config.wtf').exists()
 
 package.install(pkg, client)
+config = client / 'WTF/Config.wtf'
+assert config.read_bytes() == b'SET gxDxgiPresent "0"\r\n'
 assert package.is_stub(client / 'version.dll')
 assert all((client / 'northlight' / name).is_file() for name in package.LAYER_FILES)
 assert (client / 'northlight' / notice).read_bytes() == (pkg / 'northlight' / notice).read_bytes()
 (client / 'northlight' / 'ao.ini').write_text('strength = 50\n', encoding='ascii')
+config_mtime = config.stat().st_mtime_ns
 package.install(pkg, client)   # an update keeps the player's settings
+assert config.stat().st_mtime_ns == config_mtime
 assert (client / 'northlight' / 'ao.ini').read_text(encoding='ascii') == 'strength = 50\n'
+# Install a previously built package without toolchain dependencies. Only the
+# CVar values may change, even with multiple assignments and arbitrary bytes
+# elsewhere in the file.
+settings = b'SET gxApi "vulkan"\r\n; SET gxDxgiPresent "5"\r\n  set GXDXGIPRESENT "1"  # keep\r\nSET accountName "\xe9"\r\nSET gxDxgiPresent 2'
+expected = settings.replace(b'"1"  # keep', b'"0"  # keep').replace(b'Present 2', b'Present "0"')
+for bom, encoding in ((b'', 'latin-1'), (codecs.BOM_UTF8, 'latin-1'),
+                      (codecs.BOM_UTF16_LE, 'utf-16-le'), (codecs.BOM_UTF16_BE, 'utf-16-be')):
+    original = bom + settings.decode('latin-1').encode(encoding)
+    wanted = bom + expected.decode('latin-1').encode(encoding)
+    config.write_bytes(original)
+    with patch.object(package, 'build', side_effect=AssertionError('unexpected build')), \
+            patch.object(sys, 'argv', [str(package.__file__), '--install', str(client), '--package', str(pkg)]):
+        package.main()
+    assert config.read_bytes() == wanted
+assert package.vulkan_config(b'SET gxApi "vulkan"\nSET gxDxgiPresentExtra "1"') == (
+    b'SET gxApi "vulkan"\nSET gxDxgiPresentExtra "1"\nSET gxDxgiPresent "0"\n'
+)
+assert package.vulkan_config(b'SET Sound_EnableAllSound "1"') == (
+    b'SET Sound_EnableAllSound "1"\r\nSET gxDxgiPresent "0"\r\n'
+)
+# A failed Config.wtf write leaves the previous layer and game settings intact.
+config.write_bytes(settings)
+layer_dll = client / 'northlight' / package.LAYER_FILES[0]
+installed = layer_dll.read_bytes()
+(pkg / 'northlight' / package.LAYER_FILES[0]).write_bytes(b'another layer')
+replace_file = package.windows.replace_file
+
+
+def refuse_config(source, target):
+    if target == config:
+        raise PermissionError('locked Config.wtf')
+    replace_file(source, target)
+
+
+with patch.object(package.windows, 'replace_file', refuse_config):
+    try:
+        package.install(pkg, client)
+        raise AssertionError('install ignored a locked Config.wtf')
+    except PermissionError:
+        pass
+assert config.read_bytes() == settings
+assert layer_dll.read_bytes() == installed
+
+with patch.object(package.windows, 'windows_running', return_value=['WowClient64.exe']):
+    try:
+        package.install(pkg, client)
+        raise AssertionError('install continued while the game was running')
+    except SystemExit as error:
+        assert 'Close the game' in str(error)
+assert config.read_bytes() == settings
+assert layer_dll.read_bytes() == installed
 package.uninstall(client)
 assert not (client / 'version.dll').exists()
 assert not any((client / 'northlight' / name).exists() for name in package.LAYER_FILES)

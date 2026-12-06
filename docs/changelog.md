@@ -15,6 +15,10 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+### Windows x64 Vulkan installer (2026-12-06)
+
+- The player ZIP includes Install.cmd and its own Python runtime. The installer sets `gxDxgiPresent` to `0` in `WTF/Config.wtf` and preserves the other game settings. [Vulkan setup](x64-vulkan-layer.md#dxgi-presentation-on-the-stock-x64-client)
+
 ### Native D3D9 and Photo Mode on x86 and x64
 
 - Verified that the x86 and x64 release DLLs select system D3D9, DXVK 3.2 and DXVK 2.7.1 and handle valid, missing and corrupt shader assets. Both settings parsers verified the full Photo Mode profile. The displayless Ratchet rerun produced no images or FPS measurements. [Windows release verification](investigations/ratchet-crowd-native-d3d9.md#windows-release-verification)

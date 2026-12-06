@@ -339,11 +339,14 @@ def linux_runtime(tree, pin, stormlib):
         tree.add(f'LICENSES/python-third-party/{name}.txt', download(licence).read_bytes())
 
 
-def windows_runtime(tree, pin, stormlib):
+def windows_python_runtime(pin):
     with zipfile.ZipFile(download(pin)) as z:
-        for name in z.namelist():
-            if not name.endswith('/'):
-                tree.add('runtime/' + name, z.read(name))
+        return {'runtime/' + name: z.read(name) for name in z.namelist() if not name.endswith('/')}
+
+
+def windows_runtime(tree, pin, stormlib):
+    for name, data in windows_python_runtime(pin).items():
+        tree.add(name, data)
     tree.add('runtime/StormLib.dll', stormlib.read_bytes())
     tree.add('LICENSES/Python-LICENSE.txt', tree.data('runtime/LICENSE.txt'))
 

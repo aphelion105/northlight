@@ -25,7 +25,10 @@ Recent `WowClient64.exe` builds can present Vulkan frames through
 D3D11 and DXGI interop. Disable that presentation path to see the Northlight
 Vulkan effects and overlay.
 
-With the game closed, set this line in `WTF/Config.wtf`, then start
+Extract the Windows x64 Vulkan ZIP outside the game folder, close the game,
+and run Install.cmd. The installer sets this value automatically.
+
+For manual setup, close the game and set this line in `WTF/Config.wtf`, then start
 `WowClient64.exe -vulkan`.
 
 ```text
@@ -533,18 +536,23 @@ layer currently recognizes the later worker-secondary world pass.
 The launcher sets `NORTHLIGHT_DISABLE=1`, so an installed `version.dll` stub
 stays out and only the build in `out/vklayer` loads.
 
-## Build
+## Build and install
 
 ```powershell
 python scripts/package_vulkan_layer.py
 python scripts/package_vulkan_layer.py --install D:\Games\wow64
+python scripts/package_vulkan_layer.py --install D:\Games\wow64 --package D:\Downloads\Northlight-Vulkan\payload
 python scripts/package_vulkan_layer.py --uninstall D:\Games\wow64
 ```
 
-By default the script writes only to the out folder: `out/vklayer-package`. Installing is optional and needs the client
-folder named: `--install DIR` builds and then copies the package into `DIR`,
-and `--uninstall DIR` removes it. There is no default game folder. The
-package holds:
+The build writes to the output folder. Use `--install DIR` to build and install,
+or `--uninstall DIR` to remove the layer. The player ZIP includes `Install.cmd`
+and Python. Extract it outside the game folder, close the game and use
+`Install.cmd` to select the directory containing `WowClient64.exe`. Install sets
+`gxDxgiPresent` to 0 in `WTF/Config.wtf` and preserves the other settings.
+
+When using the repository script with an extracted player ZIP, point
+`--package` at its `payload` directory. The runtime `payload` contains these files.
 
 | File | Role |
 | --- | --- |
@@ -552,7 +560,7 @@ package holds:
 | `northlight/VkLayer_northlight.dll`, `.json` | The layer and its loader manifest |
 | `northlight/ao.ini` | Diagnostic settings only, with comments; the layer re-reads them while the game runs. Effects are set in the shared ini files |
 | `northlight/miniz-license.txt` | License for the bundled liquid archive decompressor |
-| `vklayer-package.zip` | A player-friendly collection of the DLLs and config ready to extract into their game directory
+| `vklayer-package.zip` | Player ZIP with Install.cmd, the runtime payload and embedded Python |
 
 The client imports `VERSION.dll` statically, and `version.dll` is not a
 KnownDLL, so the copy in the client folder loads before the client's code
