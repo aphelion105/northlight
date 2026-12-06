@@ -14,6 +14,8 @@ The Windows x86 and x64 installer DLLs match the binaries staged for the Ratchet
 
 Each factory check verified the loaded DLL path and backend rule with zero fallback. The proxy loaded a valid resource bundle and identified both a missing file and a corrupt file. The device test also attempted to create a hardware device on system D3D9 and DXVK 3.2. Windows reported zero active display paths. The x64 device returned `0x8876086c` and the x86 proxy reported missing depth, shader and render-target capabilities. All four game clients loaded the resources, but none reached player spawn. These runs yielded no Present-buffer images or frame times.
 
+The CPU fixtures also exercised HDR scene/UI ownership, the weather shadow constants and material capture targets. The material device mock covered 72 combinations of write masks, viewport, draw submission and injected failures at each of two compiler optimization levels.
+
 Earlier 128-NPC runs recorded GI, shadows and fog enabled, fused model-material draws and HDR10 on native D3D9 and DXVK 3.2 on both architectures. Those runs used `StreamFrameSkip=1`. Full visual parity, including moving shadows and materials during a pan, and FPS parity remain unverified for the delivered every-frame profile. The camera results below include the earlier measured backend gap.
 
 ## Camera results

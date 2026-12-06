@@ -5,6 +5,7 @@
 ### Native D3D9 and Photo Mode on x86 and x64
 
 - Verified that the x86 and x64 release DLLs select system D3D9, DXVK 3.2 and DXVK 2.7.1 and handle valid, missing and corrupt shader assets. Both settings parsers verified the full Photo Mode profile. The displayless Ratchet rerun produced no images or FPS measurements. [Windows release verification](investigations/ratchet-crowd-native-d3d9.md#windows-release-verification)
+- Updated the HDR scene/UI, weather shadow and material capture tests to exercise the current renderer paths and device memory query.
 - The Windows Photo Mode profile uses the full Quality preset on x86 and x64. Northlight directional, moving-caster and grass shadows and enhanced model materials remain enabled. The profile renders every frame.
 - The optional launcher places the client on the larger L3 cache of supported Windows CPUs. In the 128-NPC Ratchet test on a Ryzen 9 9950X3D, full Quality on native D3D9 went from 38.8 / 48.2 to 44.3 / 53.2 FPS on x64 and from 43.5 / 45.9 to 51.1 / 52.6 FPS on x86 (left / right pans). These CPU-placement measurements used `StreamFrameSkip=1`. [Benchmark conditions](investigations/ratchet-crowd-native-d3d9.md#camera-results)
 

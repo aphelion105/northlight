@@ -33,7 +33,11 @@ checks['hlsl: WorldLighting and WorldFog read WeatherInfo (z, w)']=all(
     ('WeatherInfo.'+c) in h for c in 'zw') and len(re.findall(r'WeatherInfo\.x',h))==0
 checks['cpp: c59.zw weather writes and exact existing fog-bank access']=('c[59][2]=std::max(wx.shadowSoften(),1.f-underwaterFade.scale());' in bank and 'c[59][3]=airFloor;' in bank and 'c[59][0]' not in w+bank and 'c[59][1]' not in w+bank and set(re.findall(r'c\[(6[0-6])\]',w+bank))=={'60','62','64','65','66'})
 checks['cpp: c23 untouched']=(w+bank).count('memcpy(c[23],context.camera,12);')==1 and 'c[23][' not in w+bank
-checks['cpp: GridInfo.z follows shadow strength, independent of weather']=re.findall(r'c\[20\]\[2\]=[^;]*;',w+bank)==['c[20][2]=std::max(.01f,std::min(1.f,quality.shadowStrength*.0085f));']
+checks['cpp: GridInfo.z uses shadow strength and the regional appearance adjustment']=(
+    re.findall(r'c\[20\]\[2\]=[^;]*;',w+bank)==[
+        'c[20][2]=std::max(.01f,std::min(1.f,quality.shadowStrength*.0085f));',
+        'c[20][2]=std::min(1.f,c[20][2]*(1.f+look[3]));'] and
+    'const auto look=NorthlightCelestialProfiles::appearance(volumePalette,horizonHazeState.color,effects.fog,appearanceTime());' in bank)
 # identity at zero weather
 checks['cpp: every coupling is a gain (x1) or an addend (+0) from the one derived Frame']=all(s in w+bank+atmosphere for s in (
     'const auto wx=weatherEffects();','c[58][2]=.25f*lampGain*wx.lampFogGain();','c[58][3]=.12f*lampGain*wx.lampFogGain();','c[18][3]+=wx.ambientLift();',

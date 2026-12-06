@@ -14,8 +14,10 @@ import northlight_paths as fp
 
 source = source_text(fp.src('renderer.cpp'))
 start = source.index('    bool orthographicUiGeometry(){')
-end = source.index('    bool sampledDrawTimers()', start)
-methods = source[start:end]
+inputs_end = source.index('    void armUiDrawDiagnostic()', start)
+resume = source.index('    HRESULT hdrResumeWorld()', inputs_end)
+end = source.index('    bool sampledDrawTimers()', resume)
+methods = source[start:inputs_end] + source[resume:end]
 boundary_start = source.index('    void rememberUiTextVs(){')
 boundary_end = source.index('    HRESULT hdrLogicalCopy(', boundary_start)
 methods = source[boundary_start:boundary_end] + methods
@@ -28,7 +30,8 @@ spell = fp.src('spell_layer.h').read_text()
 start = spell.index('inline bool isRenderTargetTexture(')
 end = spell.index('\nenum class DrawType:', start)
 texture_test = 'namespace NorthlightSpellLayer {\n' + spell[start:end] + '\n}\n'
-assert source.count('if(spellOn||nameMask.setting||(hdr.stream&&hdr.dxvk))shaderReads[static_cast<void*>(*out)]=') == 2
+assert source.count('if(spellOn||nameMask.setting||(hdr.supportsSubmission()&&hdr.dxvk)||gameParticlePair)'
+                    'shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(') == 2
 assert 'NorthlightShaderReads::scan(' in source
 draw_hook = source[source.index('    template<class Capture,class Draw> HRESULT drawHook('):]
 assert draw_hook.index('const HRESULT resumed=hdrResumeWorld();if(FAILED(resumed))return resumed;') < draw_hook.index('prepareDrawImpl(')

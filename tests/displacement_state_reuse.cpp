@@ -385,6 +385,7 @@ struct CaptureSurface:IDirect3DSurface9 {
     HRESULT STDMETHODCALLTYPE ReleaseDC(HDC)override{return E_FAIL;}
 };
 struct CaptureBackend:Backend {
+    UINT STDMETHODCALLTYPE GetAvailableTextureMem()override{return 0;} // Use the baseline material cache budget.
     float patchMode=0;
     HRESULT STDMETHODCALLTYPE SetNPatchMode(float value)override{patchMode=value;return D3D_OK;}
     float STDMETHODCALLTYPE GetNPatchMode()override{return patchMode;}
