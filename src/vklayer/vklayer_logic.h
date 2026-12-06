@@ -20,6 +20,12 @@ inline LiquidSurface stockLiquidSurface(uint64_t vertex,uint64_t fragment){
     return LiquidSurface::Unknown;
 }
 
+// The stock client's built-in world-name program (plain names drawn inside the world pass), by the module hashes the layer
+// logs for unlisted shaders (`unmatched:<hash>/<size>`): vertex 3172 bytes, fragment 7112 bytes.
+inline bool stockNameProgram(uint64_t vertex,uint64_t fragment){
+    return vertex==UINT64_C(0xe120ca3e3ec4864a)&&fragment==UINT64_C(0xdc13e2c02ff42deb);
+}
+
 // A D3D-style camera projection, row-major: [px 0 0 0 | 0 py 0 0 | 0 0 A B | 0 0 1 0] with
 // A = f/(f-n), B = -n f/(f-n). projectionAt accepts only that pattern with plausible values.
 struct Projection {float px=0,py=0,nearZ=0,farZ=0;};

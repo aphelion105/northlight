@@ -285,7 +285,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     // The quads use the client's depth-tested alpha blending. Water scenes also exercise depth writers.
     struct Quad {float rect[4],color[4],depth;};
     VkPipelineLayout quadLayout=VK_NULL_HANDLE;VkPipeline effectPipe=VK_NULL_HANDLE,liquidPipe=VK_NULL_HANDLE;
-    VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE;
+    VkPipeline overlayPipe=VK_NULL_HANDLE,opaquePipe=VK_NULL_HANDLE,magmaPipe=VK_NULL_HANDLE,namePipe=VK_NULL_HANDLE;
+    // NORTHLIGHT_TEST_NAME_MASK: a dark world-name quad at pixels 96..120 x 72..104 replaces the white effect and liquid quads.
+    const bool nameMaskFixture=std::getenv("NORTHLIGHT_TEST_NAME_MASK")!=nullptr;
     ModelData model;
     StockMaterialData material;
     SpellFogConsumerFixture fogConsumer;
@@ -373,6 +375,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             ds.depthWriteEnable=!blended;
         }
         VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&effectPipe));
+        if(nameMaskFixture){
+            // The world-name draw: the same alpha-blended fixed-function program, but writing depth like the stock name text.
+            const auto priorWrite=ds.depthWriteEnable;
+            ds.depthWriteEnable=VK_TRUE;
+            VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&namePipe));
+            ds.depthWriteEnable=priorWrite;
+        }
         stages[1].module=liquidFs;
         VkShaderModule reflectionWater=VK_NULL_HANDLE;
         if(reflectionScene){
@@ -500,7 +509,16 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const VkClearRect receiver{{{W/8,H/3},{W/8,H/3}},0,1};
             vkCmdClearAttachments(secondaries[i],1,&late,1,&receiver);
         }
-        if(quads&&(i==1||i==2)&&!waterScene){
+        if(quads&&nameMaskFixture&&i==1&&namePipe){
+            const Quad q{{-.4f,-.2f,-.25f,.1556f},{.1f,.1f,.1f,1.f},.5f};
+            const VkViewport viewport{0,0,float(W),float(H),0.f,1.f};const VkRect2D scissor{{0,0},{W,H}};
+            vkCmdSetViewport(secondaries[i],0,1,&viewport);
+            vkCmdSetScissor(secondaries[i],0,1,&scissor);
+            vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,namePipe);
+            vkCmdPushConstants(secondaries[i],quadLayout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
+            vkCmdDraw(secondaries[i],4,1,0,0);
+        }
+        if(quads&&(i==1||i==2)&&!waterScene&&!nameMaskFixture){
             // Below the sky (NDC y from -.5), in front of everything (depth .5); 1: effect, left half; 2: water, right half.
             const bool coverSky=hazePose&&!std::strcmp(hazePose,"sky-clouds-covered");
             const Quad q=coverSky?Quad{{i==1?-1.f:.55f,-1.f,i==1?-.55f:1.f,-.55f},{1,1,1,1},.5f}:

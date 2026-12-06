@@ -277,6 +277,10 @@ static void masks(){
     CHECK(nlvk::effectSurface(DrawClass::Particle,text,true));
     CHECK(!nlvk::effectSurface(DrawClass::Particle,text,false));
     // World-name blend: the five D3D9 cases.
+    // The stock world-name program, by the logged hashes of its vertex (3172 bytes) and fragment (7112 bytes) modules.
+    CHECK(nlvk::stockNameProgram(UINT64_C(0xe120ca3e3ec4864a),UINT64_C(0xdc13e2c02ff42deb)));
+    CHECK(!nlvk::stockNameProgram(UINT64_C(0xe120ca3e3ec4864a),UINT64_C(0xfa615b14d14ee601)));
+    CHECK(!nlvk::stockNameProgram(0,0));
     CHECK(nlvk::nameBlend(make(b::SrcAlpha,b::OneMinusSrcAlpha)));
     CHECK(nlvk::nameBlend(make(b::SrcAlpha,b::One)));
     CHECK(!nlvk::nameBlend(make(b::SrcAlpha,b::Zero)));

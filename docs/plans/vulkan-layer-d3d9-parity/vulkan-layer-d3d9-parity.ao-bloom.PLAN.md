@@ -236,7 +236,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `src/core/name_blend.h` holds `NorthlightNameBlend::name`, `name_stencil.h`'s `nameBlend` calls it, `nlvk::nameBlend` maps Vulkan factors with the five-case logic test; `--suite source`, `--suite architecture`, `--suite gpu` (baseline) pass; `build_renderer.py --native-static` builds; `compiled_shaders.h` unchanged.
   - *Satisfies* AC-17, AC-18
   - *Commit* `Share the world-name blend predicate between D3D9 and the Vulkan layer`
-- [ ] **3.2 Name mask, name restore and NameMaskDebug** — step 6
+- [x] **3.2 Name mask, name restore and NameMaskDebug** — step 6
   - *Done when* name draws are replayed into the `name mask` target, the pre-effects copy and `name_restore.frag` restore them after bloom #2; `MASKS frame` reports `name=`; the `c3` probe result is in the decisions log; GPU cases (`NameMask=1` equals no-effects image, `NameMask=0` darkened/bloomed, `NameMaskDebug=1` magenta) pass in `--suite vklayer --strict`.
   - *Satisfies* AC-1, AC-5, AC-11, AC-14
   - *Commit* `Protect world names from layer AO and bloom with a name mask`
