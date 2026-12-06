@@ -57,9 +57,16 @@ proxy, through the same settings service, and no longer from `ao.ini` or
   terrain weather (Materials), and all Tideglass passes (Tideglass).
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
-  `NORTHLIGHT_VKLAYER_EVIDENCE=1` (environment only; the launcher's `-Evidence`
-  sets it). The log line `GATE evidence=<0|1> accepted=<families or none>`
-  shows the state. `Effects = 0` turns every layer effect off, gated or not.
+  `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
+  of family names (`AoBloom`, `Sky`, `Fog`, `Shadows`, `LightsGi`, `Materials`,
+  `ScreenWeather`, `Tideglass`, `Hdr`, `Settings`; case-insensitive; unknown
+  names are logged once and ignored) for only those (environment only; the
+  launcher's `-Evidence` sets `1`, `-Evidence AoBloom` a list; the benchmark's
+  `--evidence-family` does the same). The log line
+  `GATE evidence=<0|tokens> accepted=<families or none>` shows the state.
+  Contact AO, bloom and `NameMask` now have two paths: today's unchanged one,
+  and the matched one (see "Matched AO") that runs only when `AoBloom` is on
+  through evidence, until the family is accepted. `Effects = 0` turns every layer effect off, gated or not.
   Because Aurora, sky clouds, celestial effects and regional appearance are gated, players who
   already had a `northlight-quality.ini` lose them until the Sky family is
   accepted.
@@ -93,11 +100,13 @@ proxy, through the same settings service, and no longer from `ao.ini` or
   `MARKER`, `CAPTURE_AT`, `NEAR`, `FAR`, `FOV`, `DEPTH_MAX`, `AO_DEBUG`, `MASKS`,
   `HIDE`, `LIVE_PROJECTION`, `SCAN_PROJECTION`, `AURORA_CAPTURE`,
   `EQUIPMENT_FOG_TRACE`, `SPELL_FOG_TRACE`, `TIDEGLASS_REFLECTION_VIEW`,
-  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT` and `EVIDENCE`.
+  `TIDEGLASS_MAGMA_BRACKET`, `WATER_SNAPSHOT`, `NO_BLOOM` and `EVIDENCE`.
   `NORTHLIGHT_VKLAYER_GPU_FIXTURE` and `NORTHLIGHT_VKLAYER_POINT_ATLAS` are
   build-time macros, not environment variables. `MAGMA_RECEIVER_VIEW` and
   `SKYCLOUD_VOLUME_UNAVAILABLE` are read only in GPU-fixture builds, as are the
-  `NORTHLIGHT_TEST_*` switches.
+  `NORTHLIGHT_TEST_*` switches, for example `NORTHLIGHT_TEST_WORLD_READY`
+  (`1` = verified world, so no colour bounce; `0` = none, bounce 0.12; unset =
+  the fixture's real result, no verified world) and `NORTHLIGHT_TEST_NAME_MASK`.
 
 ## Status (1 December 2026)
 
@@ -136,6 +145,28 @@ Working:
   colour, debug views 1-7) the path above runs unchanged. The log lines are
   `CONTACTAO path=matched method=%u quality=%u bounce=%.2f` and
   `AOACTOR active path=matched ...`.
+- **Matched bloom.** Under the same switch, bloom is sampled by D3D9's
+  `ContactBloom` (compiled from `effects.hlsl`) from the `pre-ao scene` copy
+  into the half-resolution `contact bloom` target, and composited at the
+  second bloom point (after fog, sky and celestial, before the lens) with the
+  shared `BloomComposite` and a fresh `bloom scene` copy. When no other effect
+  runs, one `bloom scene` copy serves both the sample and the composite. Log:
+  `CONTACTBLOOM active path=matched`. `NORTHLIGHT_VKLAYER_NO_BLOOM=1` turns off
+  only the layer's bloom (both paths), to A/B bloom alone, because no player
+  key isolates it.
+- **Name mask.** With the AoBloom family on, `NameMask` (default on) protects
+  world names from AO, bloom, fog and the other layer effects, as D3D9's stencil
+  does. Draws of the stock name program (fixed-function, SRC_ALPHA blend that
+  passes `NorthlightNameBlend::name`, depth test, full-world viewport; pinned by
+  `nlvk::stockNameProgram`) are replayed into an R8 `name mask` target that ends
+  as `1 - glyph alpha`. A `pre-effects scene` copy is taken after the mask replay;
+  `name_restore.frag` draws it back over the names after bloom and before the
+  weather lens. `NameMaskDebug = 1` tints the protected pixels 50 % magenta
+  (`name_restore_debug.frag`). `MASKS frame` reports `name=<n>` and the log
+  shows `NAMEMASK path=matched`. Unlike D3D9, which checks the `c3` clip row to
+  tell world names from screen UI, the layer relies on the world-pass
+  restriction (name plates and screen UI draw in later passes) plus the
+  per-draw viewport test; the `c3` probe was not run.
 - **Live camera projection.** The layer reads the client's projection every frame
   from the per-draw constant rows (see "Camera projection" below). Reads succeed
   on more than 99.7 % of frames; on a miss it keeps the last value read.
@@ -599,7 +630,7 @@ Settings and overlay files in `src/vklayer/`:
 | --- | --- |
 | `shared_quality.h` | `applySharedQuality`: maps the shared quality settings to the layer's feature fields; `gatedExtras` |
 | `vklayer_logic.h` | `Family`, `familyAccepted` (the gate) and the diagnostic `applyAoLine` |
-| `ao_bloom_matched.inl` | The matched AO path: kernels, AOBlur, Composite and the `pre-ao scene` copy |
+| `ao_bloom_matched.inl` | The matched AO and bloom path: kernels, AOBlur, Composite, bloom sample and composite, the `pre-ao scene` copy and the name restore (kernels from the generated `ao_bloom_matched.h`) |
 | `layer_settings.inl` | Startup file creation and upgrades, the settings service, live changes, hotkeys, the panel session |
 | `layer_settings_fields.h` | `availableLayerSetting`: which keys the panel hides, greys or enables |
 | `settings_overlay.inl` | Present-time overlay renderer: font texture, draw lists and the submit before present |
@@ -617,6 +648,7 @@ Shaders:
 | `contact_ao.frag` | Raw AO, half resolution (`AOImpl`, 8 taps, no colour bounce) |
 | `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`); water taps get no weight |
 | `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part), the water and effect masks, and the debug views |
+| `name_restore.frag`, `name_restore_debug.frag` | Matched path: draws the `pre-effects scene` copy back over world names where the name mask is below 1 (alpha `1 - mask`); the debug variant mixes 50 % magenta |
 | `mask_water.frag` | Replaces a liquid draw's pixel shader in its mask variant: writes 1 to the water target |
 | `settings_ui.vert`, `settings_ui.frag` | The settings overlay: ImGui vertices with alpha blending, drawn just before present |
 
