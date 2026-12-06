@@ -283,41 +283,19 @@ def compile_ao_variants(tool, generated):
     actor_text = (northlight_paths.SHADERS / 'ao_actor.hlsl').read_text(encoding='utf-8')
     methods = ('HDAO', 'HBAOPlus', 'GTAO', 'ASSAO')
     tiers = ('', 'Medium', 'Low')
-    includes, entries = [], []
-    for method in methods:
-        variants = []
-        for tier in tiers:
-            entry = method + 'Only' + tier
-            shader = 'alternate_' + entry
-            compile_hlsl_fragment(tool, generated, shader, source, entry, 'float', '.a')
-            includes.append(f'#include "{shader}.h"')
-            variants.append(f'{{{shader}_spv, sizeof {shader}_spv}}')
-        entries.append('    {' + ', '.join(variants) + '},')
-    (generated / 'alternate_ao.h').write_text('\n'.join([
-        '#pragma once', '#include <cstddef>', '#include <cstdint>', *includes,
-        'namespace nlvk {', 'struct AlternateAo { const uint32_t* code; std::size_t bytes; };',
-        'inline AlternateAo alternateAo(unsigned method, unsigned quality) {',
-        '    static constexpr AlternateAo shaders[4][3] = {', *entries, '    };',
-        '    if (method == 0 || method > 4 || quality > 2) return {};',
-        '    return shaders[method - 1][quality];', '}', '}', '',
-    ]), encoding='utf-8')
-
     actor = (northlight_paths.SHADERS / 'ao_actor.hlsl').read_text(encoding='utf-8')
-    bindings = (
-        (source, 'sampler2D Ambient : register(s2);', '[[vk::binding(2, 0)]] sampler2D Ambient;'),
-        (actor, 'sampler2D AOActorMask : register(s4);', '[[vk::binding(5, 0)]] sampler2D AOActorMask;'),
-    )
-    for text, declaration, _ in bindings:
+    ambient_declaration = 'sampler2D Ambient : register(s2);'
+    mask_declaration = 'sampler2D AOActorMask : register(s4);'
+    for text, declaration in ((source, ambient_declaration), (actor, mask_declaration)):
         if text.count(declaration) != 1:
             raise SystemExit(f'ao_actor.hlsl: expected sampler declaration {declaration}')
-    source, actor = (text.replace(declaration, binding) for text, declaration, binding in bindings)
+    source = source.replace(ambient_declaration, '[[vk::binding(2, 0)]] sampler2D Ambient;')
+    actor = actor.replace(mask_declaration, '[[vk::binding(5, 0)]] sampler2D AOActorMask;')
     if actor.count('#include "effects.hlsl"') != 1 or actor.count('return tex2Dlod(AOActorMask') != 1:
         raise SystemExit('ao_actor.hlsl: expected shared source and mask sample')
     actor = actor.replace('#include "effects.hlsl"', source).replace(
         'return tex2Dlod(AOActorMask', 'return 1.0 - tex2Dlod(AOActorMask')
-    actor_entries = (('AOActorPrepare', 'float4', ''), ('HBAOActorOnly', 'float', '.a'), ('GTAOActorOnly', 'float', '.a'))
-    for entry, output_type, swizzle in actor_entries:
-        compile_hlsl_fragment(tool, generated, 'actor_' + entry, actor, entry, output_type, swizzle)
+    compile_hlsl_fragment(tool, generated, 'actor_AOActorPrepare', actor, 'AOActorPrepare', 'float4', '')
     compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods, tiers)
 
 
@@ -361,6 +339,30 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
         build(kernel, source, kernel)
     for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'Composite', 'ContactBloom'):
         build(entry, source, entry)
+    # Debug views 3-7 (Composite covers 1-2). Ambient holds the filtered (4) or raw (5) AO in alpha.
+    debug_view = '''
+float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
+{
+    float depth = ReadDepth(uv);
+    float3 p = Position(uv, depth);
+    float4 effect = saturate(tex2Dlod(EffectCoverage, float4(uv, 0, 0)));
+    if (Options.z > 6.5) {
+        float fogShare = 0;
+        if (LegacyFog.w > .5 && depth < SKY_DEPTH) {
+            float b = max(p.z * LegacyFog.x + LegacyFog.y, 0);
+            float v = b == 0 ? 0 : min(pow(b, LegacyFog.z), 1);
+            fogShare = 1 - v;
+        }
+        return float4(fogShare.xxx, 1);
+    }
+    if (Options.z > 5.5)
+        return float4(effect.a, max(max(effect.r, effect.g), effect.b), tex2Dlod(WaterMask, float4(uv, 0, 0)).r, 1);
+    if (Options.z > 3.5) return float4(tex2Dlod(Ambient, float4(uv, 0, 0)).aaa, 1);
+    if (Options.z > 2.5) return float4(depth < SKY_DEPTH ? NeighbourNormal(uv, p) * .5 + .5 : float3(0, 0, 0), 1);
+    return float4(0, 0, 0, 1);
+}
+'''
+    build('DebugView', source + debug_view, 'DebugView')
     fused = ''.join(
         f'float4 FusedBounce_{k}(float2 uv : TEXCOORD0) : COLOR0 {{ return float4(AOImpl(uv, true).rgb, {k}(uv).a); }}\n'
         for k in kernels[1:])
@@ -405,6 +407,7 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
         'inline MatchedShader matchedAo() { return {matched_AO_spv, sizeof matched_AO_spv}; }',
         'inline MatchedShader matchedAoBlur() { return {matched_AOBlur_spv, sizeof matched_AOBlur_spv}; }',
         'inline MatchedShader matchedAoBlurNoWater() { return {matched_AOBlurNoWater_spv, sizeof matched_AOBlurNoWater_spv}; }',
+        'inline MatchedShader matchedDebugView() { return {matched_DebugView_spv, sizeof matched_DebugView_spv}; }',
         'inline MatchedShader matchedComposite() { return {matched_Composite_spv, sizeof matched_Composite_spv}; }',
         'inline MatchedShader matchedContactBloom() { return {matched_ContactBloom_spv, sizeof matched_ContactBloom_spv}; }',
         'inline MatchedShader matchedActorKernel(unsigned method) {',

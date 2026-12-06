@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Vulkan layer's ambient occlusion and bloom now match the D3D9 version: D3D9 AO methods and quality, actor correction only where D3D9 applies it, and world names protected by NameMask.
 - Windows installers detect the D3D9 backend from the game folder, retain an existing Northlight backend setting and recognise a compatible DXVK already beside the client. A native or legacy install needs no new bundled DXVK files. Use the --backend option to override detection.
 - The optional ambient-occlusion GPU comparison builds all historical renderer sources from one revision and shares the screen fixture helpers with the automatic GPU suite.
 - The Photo Mode profile and launcher are internal development tools.

@@ -27,7 +27,7 @@ int main() {
     CHECK(nlvk::availableLayerSetting(gated, nlvk::Evidence::all()));
     const nlvk::Evidence aoBloom{1u << unsigned(nlvk::Family::AoBloom)};
     auto nameMask = field(0, "NameMask");
-    CHECK(!nlvk::availableLayerSetting(nameMask, nlvk::Evidence{}));
+    CHECK(nlvk::availableLayerSetting(nameMask, nlvk::Evidence{}));   // AO and bloom are accepted
     CHECK(nlvk::availableLayerSetting(nameMask, aoBloom));
     CHECK(!nlvk::availableLayerSetting(gated, aoBloom));   // ShadowStrength is a Shadows key
     auto sky = field(0, "SkyClouds");

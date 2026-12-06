@@ -143,7 +143,6 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_HAZE_SOLAR", s.hazeSolar);
     flag("NORTHLIGHT_TEST_FOG_TERRAIN", s.fogTerrain);
     flag("NORTHLIGHT_TEST_FOG_NOISE", s.fogNoise);
-    flag("NORTHLIGHT_TEST_AO_ACTOR", s.actorAo);
     flag("NORTHLIGHT_TEST_STATIC_SHADOW_FAR", s.staticShadowFar);
     flag("NORTHLIGHT_TEST_SKYCLOUD_VOLUME", s.skyCloudVolume);
     // The mapping gates haze on WorldFog; haze-only fixture cases pin it without the rest of the fog.

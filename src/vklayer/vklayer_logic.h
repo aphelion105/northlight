@@ -192,7 +192,7 @@ inline bool nameBlend(const Blend& n){
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,LightsGi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
-inline constexpr bool familyAccepted[unsigned(Family::Count)]={};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={true};
 inline const char* familyName(Family f){
     static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
         "Directional shadows","Local lights and GI","Materials and surface weather","Screen weather","Tideglass",
@@ -262,12 +262,12 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool celestialEffects=false;
     unsigned skyCloudCoverage=32;
     bool bloom=true,worldFog=true,regionalFog=false,fogTerrain=true,fogNoise=true,fogClouds=true,rainLens=true,rainRivulets=true;
-    bool snowLens=true,snowFrost=true,sandLens=true,actorAo=true;
+    bool snowLens=true,snowFrost=true,sandLens=true;
     float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowFrostStrength=.70f,sandLensStrength=.60f;
     float snowLensSize=1.f,sandLensSize=1.f;
     unsigned weatherWindDirection=0,weatherWindStrength=100;
     bool weatherCameraMotion=true,godrays=true;
-    bool matchedAoBloom=false,nameMask=false,nameMaskDebug=false;
+    bool nameMask=false,nameMaskDebug=false;
     bool noBloom=false;};   // diagnostic only (NORTHLIGHT_VKLAYER_NO_BLOOM); applySharedQuality leaves it alone
 
 // The highest debug view: 1 the AO term, 2 depth, 3 normals, 4/5 AO texels, 6 the masks, 7 the fog share,
@@ -344,12 +344,12 @@ inline float fogVisibility(const Fog& f,float z){
     return base==0.f?0.f:std::min(std::pow(base,f.power),1.f);
 }
 
-// The contact AO shaders' Regs rows (contact_ao_common.glsl): src/core/effect_registers.h's contact rows for
+// The contact AO shaders' Regs rows (shaders/effects.hlsl): src/core/effect_registers.h's contact rows for
 // the live or fallback projection over the viewport's depth range [0, depthMax], the debug view in c2.z, the
 // water mask's presence in c4.x and the game's fog in c5 and c6 (c5.w = 0: no fog).
 constexpr unsigned AoRows=7;
 // The colour bounce (Lighting.w): D3D9 uses .12 only without a ready world; the layer's analogue is no verified world.
-inline float aoIndirect(const AoSettings& s,bool noVerifiedWorld){return s.matchedAoBloom&&noVerifiedWorld?.12f:0.f;}
+inline float aoIndirect(const AoSettings&,bool noVerifiedWorld){return noVerifiedWorld?.12f:0.f;}
 inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;

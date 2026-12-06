@@ -12,7 +12,7 @@ The standalone Vulkan layer (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) runs in the 
 
 ## Accepted families
 
-- None yet.
+- AO and bloom
 
 ## Gate
 
@@ -24,10 +24,10 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 
 | Key | File / section | Family | Layer today | Status | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `AOMethod` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
-| `AOQuality` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
-| `AORadius` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
-| `AOStrength` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
+| `AOMethod` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. |
+| `AOQuality` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. |
+| `AORadius` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. |
+| `AOStrength` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. |
 | `ActorShadowBudgetMiB` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ActorShadowCpuMs` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ActorShadowDetail` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -70,7 +70,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `CelestialStyle` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Clarity` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ColdLampBounds` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ContactAO` | northlight-quality.ini [Quality] | AO and bloom | running | Pending | Drives a running layer feature through `applySharedQuality`. New matched path under evidence (`AoBloom`), compiled from `effects.hlsl`. |
+| `ContactAO` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. With a ready world the AO apply uses `Composite`'s upsample instead of D3D9's fold, and the pre-AO copy sits after probe GI. |
 | `Diagnostics` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Drives the layer per-frame diagnostic logs and the late `GPUBUDGET` lines. |
 | `DisableOriginalTerrainShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Effects` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Master switch: 0 turns every layer feature off, gated ones included. Ctrl+Shift+F10 toggles it for the session. |
@@ -121,8 +121,8 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `LocalLights` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `MinSkinnedTriangles` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ModelNormalSampleGrid` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `NameMask` | northlight-quality.ini [Quality] | AO and bloom | gated | Pending | Matched path under evidence. D3D9's `c3` clip check is replaced by the world-pass restriction (screen UI and name plates draw in later passes) plus a per-draw full-world viewport test. |
-| `NameMaskDebug` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | gated | Pending | Shows the name mask (50 % magenta over protected pixels) on the matched path; gated together with AO and bloom. |
+| `NameMask` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Always on with `Effects`. D3D9's `c3` clip check is replaced by the world-pass restriction (screen UI and name plates draw in later passes) plus a per-draw full-world viewport test. |
+| `NameMaskDebug` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Shows the name mask (50 % magenta over protected pixels) on the matched path; runs with AO and bloom. |
 | `NearReflection` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NearShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NightBrightness` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
@@ -387,8 +387,8 @@ D3D9 features with no settings key. Each is covered by the plan of its family.
 
 | Feature | Family | Status | Notes |
 | --- | --- | --- | --- |
-| Screen-space colour bounce | AO and bloom | Pending | D3D9 adds .12 bounce only without a ready world; the layer mirrors the rule with its world read. Probe GI bounce exists separately behind `GI`. |
-| SDR bloom | AO and bloom | Pending | D3D9 has no key; the layer runs bloom with `Effects` on and is not yet compared with D3D9. |
+| Screen-space colour bounce | AO and bloom | Matched | D3D9 adds .12 bounce only without a ready world; the layer mirrors the rule with its world read, fused into the AO kernel. Probe GI bounce exists separately behind `GI`. |
+| SDR bloom | AO and bloom | Matched | D3D9 has no key; the layer runs D3D9's `ContactBloom` with `Effects` on (`NORTHLIGHT_VKLAYER_NO_BLOOM` turns it off for diagnostics). |
 | Quest markers | Materials and surface weather | Pending | Not built on the layer. |
 | Sky lightning | Sky, haze, celestial and colour | Pending | Not built on the layer. |
 | Character/menu backdrop composite | Screen weather | Pending | Not built on the layer; the menu-backdrop weather contract needs its own check. |
@@ -409,6 +409,7 @@ Engine and backend internals of the source-linked or D3D9 client. The layer hide
 | `Enable` | water-host.ini [WaterIntegration] | Tideglass is built into the layer instead of `water-host.ini Enable`. |
 | `FrameDrawGates` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
 | `MemMap` | northlight-quality.ini [Quality] | None needed: backend or stream internals of the source-linked client. Client code patching is now allowed for these if revisited. |
+| `HDRColorSpace` | northlight-renderer.ini [Renderer] | None needed: the output colour space follows the client's own swapchain, not a layer setting. |
 | `NativeFarClipOverride` | northlight-renderer.ini [Renderer] | The client's own `farclip` setting. |
 | `NativeLightStay` | northlight-renderer.ini [Renderer] | Northlight catalogue lights; the layer cannot change the engine light lifetime. |
 | `NativeModelLightLimit` | northlight-renderer.ini [Renderer] | Northlight catalogue lights instead of a larger native model-light limit. |
@@ -433,8 +434,10 @@ One row per accepted family receipt. A family is Matched only when this table ha
 
 | Family | Client SHA-256 | Layer DLL hash | Shader manifest hash | GPU/driver | Scene | Resolution | Settings | Receipt file |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AO and bloom | `8124fe84302ce2ca0c6ab883f5446f1e0792af3167ba62fd8aabdfa1e8f56b09` | `dba31a4b30318595ea8efe2068514384bbff242d226af3ff4f5787aec959f27f` | `b77b20d1b8c7ee5971f215221cef4d9035dee7e782913878a7e319c48ceae259` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | ratchet | 2560x1440 | Quality preset with the keys of unaccepted families off, `northlight-quality.ini` SHA-256 `29344f0ab4961fe38466477196f6e82d9b2bd4c32a8b6f30638554d781c1c104`; evidence switch `AoBloom`; FPS median x64-dxvk 72.4, x64-vklayer 101.1, ratio 1.40 | `.local/vulkan-parity/ao-bloom-ratchet.json` |
+| AO and bloom | `8124fe84302ce2ca0c6ab883f5446f1e0792af3167ba62fd8aabdfa1e8f56b09` | `dba31a4b30318595ea8efe2068514384bbff242d226af3ff4f5787aec959f27f` | `b77b20d1b8c7ee5971f215221cef4d9035dee7e782913878a7e319c48ceae259` | NVIDIA GeForce RTX 3080, driver 621.1.0.0 | crowd8 | 2560x1440 | Quality preset with the keys of unaccepted families off, `northlight-quality.ini` SHA-256 `29344f0ab4961fe38466477196f6e82d9b2bd4c32a8b6f30638554d781c1c104`; evidence switch `AoBloom`; FPS median x64-dxvk 68.5, x64-vklayer 102.3, ratio 1.49 | `.local/vulkan-parity/ao-bloom-crowd8.json` |
 
-Settings lists the shared files and whether the evidence switch was on. Receipt files are stored under `.local/vulkan-parity` (gitignored), so the row carries the hashes and the file name. No family has a matched receipt against D3D9 yet.
+Settings lists the shared files and whether the evidence switch was on. Receipt files are stored under `.local/vulkan-parity` (gitignored), so the row carries the hashes and the file name. Receipts for AO and bloom were recorded at 2560x1440 (the user chose it over the 3840x2160 default); the layer ran ahead of D3D9 on FPS.
 
 ## Delivery order
 
@@ -474,7 +477,7 @@ These rows predate the D3D9 reference. They record the earlier Native Vulkan com
 
 ## Contact AO, camera and Horizon Haze
 
-- `contact_ao_apply.frag` reconstructs the stock fog contribution from the current draw's fog colour and depth ramp. It blends the fog contribution back into the occluded world colour and uses water and effect coverage from the same world pass. The coverage and fog-share diagnostics in `ao.ini` expose each input independently.
+- D3D9's `Composite` entry (compiled from `effects.hlsl`) reconstructs the stock fog contribution from the current draw's fog colour and depth ramp. It blends the fog contribution back into the occluded world colour and uses water and effect coverage from the same world pass. The coverage and fog-share diagnostics in `ao.ini` expose each input independently.
 - `frame_state.h` reads the verified `NorthlightX64World` camera and map. It validates the Gx view stack against the camera pose, or reconstructs the inverse view from the camera basis when the stack belongs to another pass. Horizon Haze also requires the projection and fog rows of a verified opaque draw from the current world pass.
 - The [gameplay runner](investigations/gameplay-benchmarks.md) isolated Horizon Haze at 0 and 100 on Native Vulkan and on the layer (earlier evidence; the Sky, haze, celestial and colour plan repeats it as `x64-dxvk` vs `x64-vklayer`). `compare_vulkan_haze.py` verifies both pairs against matching scene, clock, camera route, profile and output hashes and checks that enabling the effect changes the captured RGB image.
 

@@ -1,4 +1,4 @@
-// D3D9-matched contact AO for the layer (AO and bloom family, evidence-gated by AoSettings::matchedAoBloom).
+// D3D9-matched contact AO for the layer (AO and bloom family).
 // Every shader is a D3D9 entry compiled from shaders/effects.hlsl and ao_actor.hlsl (ao_bloom_matched.h).
 // Bindings: 0 depth, 1 AO nearest, 2 AO linear, 3 water mask, 4 effect mask, 5 actor mask, 6 scene (linear).
 #include "ao_bloom_matched.h"
@@ -14,7 +14,7 @@ bool matchedPass(HostPass& p,const char* name,nlvk::MatchedShader shader,const H
 
 // D3D9's ContactBloom, sampled from the pre-AO scene copy into the half-resolution glow target. D3D9 bloom comes
 // from the scene the AO pass sees, so this runs right after that copy; the composite follows at bloom #2.
-const HostTarget* sampleContactBloomMatched(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& scene){
+const HostTarget* sampleContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& scene){
     const auto& key=frame.world.key;
     const HostTarget* glow;
     {
@@ -34,7 +34,7 @@ const HostTarget* sampleContactBloomMatched(Device* dev,VkCommandBuffer cb,HostF
 }
 
 // Bloom #2: the shared composite reads the current scene (after fog, sky and celestial) in a fresh copy.
-void compositeContactBloomMatched(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& glow){
+void compositeContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& glow){
     const auto* scene=hostSceneCopy(dev,cb,frame,"bloom scene");
     if(!scene)return;
     HostPass composite;
@@ -48,10 +48,10 @@ void compositeContactBloomMatched(Device* dev,VkCommandBuffer cb,HostFrame& fram
 }
 
 // No other effect runs: sample and composite from one fresh copy.
-void drawContactBloomMatchedAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame){
+void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame){
     const auto* scene=hostSceneCopy(dev,cb,frame,"bloom scene");
     if(!scene)return;
-    const auto* glow=sampleContactBloomMatched(dev,cb,frame,*scene);
+    const auto* glow=sampleContactBloom(dev,cb,frame,*scene);
     if(!glow)return;
     HostPass composite;
     composite.name="bloom composite";composite.code=BloomComposite_frag_spv;composite.bytes=sizeof BloomComposite_frag_spv;
@@ -63,10 +63,19 @@ void drawContactBloomMatchedAlone(Device* dev,VkCommandBuffer cb,HostFrame& fram
     }
 }
 
-// pre is the scene copy taken right before the AO passes; the apply reads it and writes the lit colour.
-bool drawContactAoMatched(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
-                       const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
-                       float indirect,const HostTarget* pre){
+// pre is the scene copy taken right before the AO passes; the apply reads it and writes the lit colour. Debug views
+// 1 and 2 come from D3D9's Composite (Options.z), 3-7 from the DebugView entry; 8 puts the scene copy back after AO.
+// Without the pre-AO copy (not a full SDR frame) there is no AO.
+bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
+                   const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
+                   float indirect,const HostTarget* pre){
+    if(s.debug==nlvk::ActorMaskView){
+        if(!actorMask)return false;
+        HostPass view;
+        view.name="actor mask view";view.code=actor_mask_view_frag_spv;view.bytes=sizeof actor_mask_view_frag_spv;
+        view.textures[5]={actorMask->view};
+        return hostDraw(dev,cb,f,view);
+    }
     if(!pre)return false;
     const auto w=f.world.key.w,h=f.world.key.h;
     const HostTarget *raw,*blur;
@@ -121,9 +130,11 @@ bool drawContactAoMatched(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk
     ambient(raw);
     ok=ok&&matchedPass(p,"ao filter",s.masks?nlvk::matchedAoBlur():nlvk::matchedAoBlurNoWater(),blur)&&hostDraw(dev,cb,f,p);
     // (4) D3D9's Composite from the pre-AO copy; nothing was written since, so it replaces the colour.
-    ambient(blur);
+    // Views 4 and 5 show the filtered and the raw AO texels; 3-7 replace Composite with DebugView.
+    ambient(s.debug==5?raw:blur);
     p.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    ok=ok&&matchedPass(p,"ao composite",nlvk::matchedComposite(),nullptr)&&hostDraw(dev,cb,f,p);
+    ok=ok&&matchedPass(p,"ao composite",s.debug>=3&&s.debug<=7?nlvk::matchedDebugView():nlvk::matchedComposite(),nullptr)&&
+        hostDraw(dev,cb,f,p);
     if(ok&&sceneCheck){
         HostPass back;
         back.name="scene copy back";back.code=effect_copy_frag_spv;back.bytes=sizeof effect_copy_frag_spv;back.textures[0]={pre->view};
@@ -131,7 +142,7 @@ bool drawContactAoMatched(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk
     }
     static std::atomic<bool> failed{false};
     if(!ok&&!failed.exchange(true))logf("CONTACTAO a pass could not be recorded path=matched (see EFFECTHOST lines)");
-    if(ok&&!sceneCheck){
+    if(ok&&!sceneCheck&&!s.debug){
         const unsigned key=1+s.method*3+s.quality+(indirect>0.f?100u:0u);
         if(dev->aoVariantActive.exchange(key)!=key)
             logf("CONTACTAO path=matched method=%u quality=%u bounce=%.2f",s.method,s.quality,indirect);

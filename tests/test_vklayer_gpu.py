@@ -92,7 +92,7 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'actor_shadows': 'ActorShadows', 'catalogue_lamps': 'LocalLights', 'probe_gi': 'GI',
                       'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
-              'fognoise': 'FOG_NOISE', 'ao_actor': 'AO_ACTOR', 'static_shadow_far': 'STATIC_SHADOW_FAR',
+              'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
 GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMENT_FOG',
                     'catalogue_point_shadows': 'CATALOGUE_POINT_SHADOWS', 'regionalfog': 'REGIONAL_FOG',
@@ -101,7 +101,7 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
                     'tideglass_magma_glow': 'TIDEGLASS_MAGMA_GLOW', 'tideglass_reflections': 'TIDEGLASS_REFLECTIONS',
                     'static_mirror': 'STATIC_MIRROR', 'tideglass_actor_mirror': 'TIDEGLASS_ACTOR_MIRROR',
                     'tideglass_wakes': 'TIDEGLASS_WAKES'}
-# Family token each gated kwarg needs; NORTHLIGHT_VKLAYER_EVIDENCE lists only these so a case never lifts AoBloom by accident.
+# Family token each gated kwarg needs (AO and bloom are accepted: no token); NORTHLIGHT_VKLAYER_EVIDENCE lists only these.
 KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'actor_shadows': 'Shadows',
                   'static_shadows': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
                   'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
@@ -181,7 +181,7 @@ def write_quality_ini(root, keys):
     (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, evidence_families=None, world_ready=None, name_mask=False, quality=None, write_quality=True, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -209,8 +209,6 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     families = env.pop('_FAMILIES')
     if evidence:
         env['NORTHLIGHT_VKLAYER_EVIDENCE'] = families or 'Settings'
-    if evidence_families:   # explicit families, e.g. 'AoBloom' for the D3D9 AO path
-        env['NORTHLIGHT_VKLAYER_EVIDENCE'] = evidence_families
     if world_ready is not None:
         env['NORTHLIGHT_TEST_WORLD_READY'] = str(world_ready)
     env.setdefault('NORTHLIGHT_TEST_WORLD_READY', '1')
@@ -375,7 +373,7 @@ _, log = run(1, directory=fixture_dir, settings_root=fresh_root, write_quality=F
 assert 'SETTINGS created northlight-quality.ini' in log and 'SETTINGS created northlight-renderer.ini' in log, log[-800:]
 assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count('Preset=Quality') == 1
 assert (fresh_root / 'northlight-renderer.ini').is_file()
-assert 'GATE evidence=none accepted=none' in log, log[-800:]
+assert 'GATE evidence=none accepted=AO and bloom' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
 # An old ao.ini with feature keys, and no shared files: the files are created, the old values do nothing.
@@ -418,7 +416,7 @@ timing = [line for line in log.splitlines() if 'EFFECTS gpu ms per pass (device 
 assert timing, log[-800:]
 times = {name: float(ms) for name, ms in (item.rsplit(' ', 1) for item in timing[0].split(': ', 1)[1].split(', '))}
 print(f'pass times (ms): {times}')
-assert set(times) == {'ao masks', 'ao', 'ao filter', 'ao composite'}, times
+assert set(times) == {'ao masks', 'scene copy', 'ao', 'ao filter', 'ao composite'}, times   # scene copy: the pre-AO copy
 assert all(0 <= ms < 50 for ms in times.values()), times
 sky = [p for row in pixels[:SKY_ROWS - 8] for p in row]
 assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
@@ -484,19 +482,10 @@ assert all(pixel == WHITE for row in pixels for pixel in row), 'AO modified a pa
 pixels, _ = run(3, quads=True, recreate=True, live_projection=0, ao_debug=6)
 assert pixels[150][40] == (0, 0, 255, 255) and pixels[150][280] == (255, 0, 0, 255)
 
-# A recessed strip provides a concave receiver for all methods, including HDAO.
-for method in range(1, 5):
-    for quality in range(3):
-        edited, log = run(3, ao_method=method, ao_quality=quality, ao_strength=200, ao_groove=True, haze=0)
-        assert f'AO active method={method} quality={quality}' in log
-        assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245, (method, quality)
-        assert all(p == WHITE for row in edited[:SKY_ROWS - 2] for p in row), (method, quality)
-        assert all(p[3] == 255 for row in edited for p in row), (method, quality)
-
-# The D3D9 AO path (AoBloom evidence, verified world: no bounce).
+# The matched AO path: a recessed strip is a concave receiver for all methods, including HDAO (verified world: no bounce).
 for method in range(5):
     for quality in range(3):
-        edited, log = run(3, ao_method=method, ao_quality=quality, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom')
+        edited, log = run(3, ao_method=method, ao_quality=quality, ao_strength=200, ao_groove=True, haze=0)
         assert f'CONTACTAO path=matched method={method} quality={quality}' in log, (method, quality, log[-1200:])
         assert 'path=matched (see EFFECTHOST' not in log, (method, quality)
         assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245, (method, quality)
@@ -505,48 +494,58 @@ for method in range(5):
         assert all(p[0] == p[1] == p[2] for row in edited for p in row), f'D3D9 AO tinted the colour {(method, quality)}'
 
 # No verified world: the bounce term is on. The fixture has no coloured neighbour, so only the log, darkening and alpha are checked.
-edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom', world_ready=0)
+edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, world_ready=0)
 assert 'CONTACTAO path=matched method=3 quality=1 bounce=0.12' in log, log[-1200:]
 assert min(luma(p) for row in edited[81:112] for p in row[154:166]) < 245
 assert all(p[3] == 255 for row in edited for p in row)
-_, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom')
+_, log = run(3, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)
 assert 'bounce=0.00' in log, log[-1200:]
 
 # Actor AO runs for method 3 quality 0, and method 2 quality 0 when radius < 3 (default 2); see src/core/ao_actor_policy.h.
-_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, evidence_families='AoBloom')
+_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200)
 assert 'AOACTOR active path=matched' in log, log[-1200:]
-_, log = run(3, actor_scene=True, ao_method=2, ao_quality=0, ao_strength=200, evidence_families='AoBloom')
+_, log = run(3, actor_scene=True, ao_method=2, ao_quality=0, ao_strength=200)
 assert 'AOACTOR active path=matched' in log, log[-1200:]
-_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, evidence_families='AoBloom', world_ready=0)
+_, log = run(3, actor_scene=True, ao_method=3, ao_quality=0, ao_strength=200, world_ready=0)
 assert 'AOACTOR active' in log and 'bounce=0.12' in log, log[-1200:]
 for method, quality in ((0, 0), (1, 0), (4, 0), (3, 1)):
-    _, log = run(3, actor_scene=True, ao_method=method, ao_quality=quality, ao_strength=200, evidence_families='AoBloom')
+    _, log = run(3, actor_scene=True, ao_method=method, ao_quality=quality, ao_strength=200)
     assert 'CONTACTAO path=matched' in log and 'AOACTOR active' not in log, (method, quality, log[-1200:])
 
 # Strength scales it; ContactAO 0 is a no-op.
 lumas = {}
 for strength in (100, 200):
-    edited, _ = run(3, ao_method=3, ao_quality=1, ao_strength=strength, ao_groove=True, haze=0, evidence_families='AoBloom')
+    edited, _ = run(3, ao_method=3, ao_quality=1, ao_strength=strength, ao_groove=True, haze=0)
     lumas[strength] = min(luma(p) for row in edited[81:112] for p in row[154:166])
 print(f'D3D9 AO groove luma: {lumas}')
 assert lumas[200] < lumas[100], lumas
-edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=0, ao_groove=True, haze=0, evidence_families='AoBloom')
+edited, log = run(3, ao_method=3, ao_quality=1, ao_strength=0, ao_groove=True, haze=0)
 assert all(p == WHITE for row in edited for p in row), 'D3D9 AO at strength 0 changed the frame'
 assert 'CONTACTAO path=matched' not in log, log[-1200:]
 
 # Masks keep the D3D9 AO off the ring around the box.
-pixels, log = run(3, quads=True, live_projection=0, ao_strength=200, evidence_families='AoBloom')
+pixels, log = run(3, quads=True, live_projection=0, ao_strength=200)
 assert 'CONTACTAO path=matched' in log and 'water=1 effect=1' in log, log[-1500:]
 assert min(map(luma, ring(pixels, 1, 6))) >= 254, 'D3D9 AO darkened pixels under the effect or water quad'
 assert all(p == WHITE for row in pixels for p in row), 'the quads or the masks changed the frame (matched)'
 
 # Matched debug 8: the scene copy put back leaves the frame unchanged.
-pixels, log = run(3, live_projection=0, ao_strength=200, ao_debug=8, evidence_families='AoBloom')
+pixels, log = run(3, live_projection=0, ao_strength=200, ao_debug=8)
 assert 'scene copy back ' in log, log[-800:]
 assert all(p == WHITE for row in pixels for p in row), 'the matched scene copy did not restore the frame'
 
-# Attachment-only view (no sampled world colour, not full SDR): AO falls back to the old path, not the matched one.
-edited, log = run(3, attachment_only_view=True, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0, evidence_families='AoBloom')
+# Debug views 1-7 run on the matched path: no failed pass, and each shows something other than the plain scene.
+debug_views = {}
+for view in range(1, 8):
+    scene = dict(ao_groove=True) if view in (1, 4, 5) else dict(quads=True, live_projection=0)
+    pixels, log = run(3, ao_strength=200, ao_debug=view, haze=0, **scene)
+    assert 'CONTACTAO a pass could not be recorded' not in log, (view, log[-1200:])
+    assert any(p != WHITE for row in pixels for p in row), f'debug view {view} left the plain scene'
+    debug_views[view] = pixels
+assert len({str(v) for v in debug_views.values()}) == 7, 'two AO debug views drew the same image'
+
+# Attachment-only view (no sampled world colour, not full SDR): no pre-AO copy, so no AO and no failure log.
+edited, log = run(3, attachment_only_view=True, ao_method=3, ao_quality=1, ao_strength=200, ao_groove=True, haze=0)
 assert 'path=matched' not in log and 'CONTACTAO a pass could not be recorded' not in log, log[-1200:]
 
 # Native fragment discard and strict depth equality bound actor ownership.
@@ -564,10 +563,10 @@ assert all(indirect[y][x] == BLACK for y, x in ((105, 230), (112, 230), (96, 48)
     'indirect replay ignored alpha, final depth, rigid ownership, the legacy zero record or GPU draw count')
 for scene in ('direct', 'indirect'):
     for method in (2, 3):
-        baseline, log = run(3, actor_scene=scene, ao_method=method, ao_actor=0, ao_strength=200)
+        baseline, log = run(3, actor_scene=scene, ao_method=method, masks=0, ao_strength=200)
         assert 'AOACTOR active' not in log, log[-1200:]
         corrected, log = run(3, actor_scene=scene, ao_method=method, ao_strength=200)
-        assert f'AOACTOR active method={method} draws=1' in log and 'actor ao prepare' in log, log[-1200:]
+        assert f'AOACTOR active path=matched method={method} draws=1' in log and 'actor ao prepare' in log, log[-1200:]
         recovered = sum(luma(corrected[y][x]) > luma(baseline[y][x]) for y in range(90, 139) for x in range(214, 247))
         print(f'{scene} actor AO method={method}: {recovered} brighter pixels near the silhouette')
         assert recovered > 0, (scene, method)
@@ -1225,26 +1224,23 @@ assert all(pixels[y][x] == plain[y][x] for x, y in mark), 'the overlay after an 
 
 # Bright-pixel spill from bloom alone on a target with non-opaque alpha.
 bloom_options = dict(bloom_scene=True, ao_strength=0, haze=0, rain_lens=0, masks=0)
-for families in (None, 'AoBloom'):   # the old path, then the D3D9 matched path
-    path = {'evidence_families': families}
-    dry_frame, dry_log = run(3, **path, **bloom_options)
-    bloom_frame, bloom_log = run(3, bloom=1, **path, **bloom_options)
-    assert 'CONTACTBLOOM active' in bloom_log and 'CONTACTBLOOM active' not in dry_log, (families, bloom_log[-1200:])
-    assert ('CONTACTBLOOM active path=matched' in bloom_log) == (families == 'AoBloom'), (families, bloom_log[-1200:])
-    assert 'path=matched' not in bloom_log or families == 'AoBloom', bloom_log[-1200:]
-    assert bloom_frame[88][109][0] > dry_frame[88][109][0] + 1, (families, 'bright emitter did not spill')
-    assert bloom_frame[88][120] == dry_frame[88][120], (families, 'white source exceeded SDR white')
-    assert bloom_frame[88][205:227] == dry_frame[88][205:227], (families, 'sub-threshold emitter produced bloom')
-    assert bloom_frame[20] == dry_frame[20], (families, 'bloom reached distant background')
-    assert all(after[3] == before[3] == 96
-               for after_row, before_row in zip(bloom_frame, dry_frame)
-               for after, before in zip(after_row, before_row)), (families, 'bloom changed world alpha')
-    assert 'ao masks' not in bloom_log, (families, 'bloom alone must not allocate or render depth masks')
-    # NoBloom and Effects=0 each switch it off: no log line, the dry frame.
-    for off in (dict(bloom=1, no_bloom=1), dict(bloom=None, quality={'Effects': 0})):
-        off_frame, off_log = run(3, **path, **off, **bloom_options)
-        assert 'CONTACTBLOOM' not in off_log, (families, off, off_log[-1200:])
-        assert off_frame == dry_frame, (families, off, 'bloom halo present')
+dry_frame, dry_log = run(3, **bloom_options)
+bloom_frame, bloom_log = run(3, bloom=1, **bloom_options)
+assert 'CONTACTBLOOM active' in bloom_log and 'CONTACTBLOOM active' not in dry_log, (bloom_log[-1200:])
+assert 'CONTACTBLOOM active path=matched' in bloom_log, bloom_log[-1200:]
+assert bloom_frame[88][109][0] > dry_frame[88][109][0] + 1, ('bright emitter did not spill')
+assert bloom_frame[88][120] == dry_frame[88][120], ('white source exceeded SDR white')
+assert bloom_frame[88][205:227] == dry_frame[88][205:227], ('sub-threshold emitter produced bloom')
+assert bloom_frame[20] == dry_frame[20], ('bloom reached distant background')
+assert all(after[3] == before[3] == 96
+           for after_row, before_row in zip(bloom_frame, dry_frame)
+           for after, before in zip(after_row, before_row)), ('bloom changed world alpha')
+assert 'ao masks' not in bloom_log, ('bloom alone must not allocate or render depth masks')
+# NoBloom and Effects=0 each switch it off: no log line, the dry frame.
+for off in (dict(bloom=1, no_bloom=1), dict(bloom=None, quality={'Effects': 0})):
+    off_frame, off_log = run(3, **off, **bloom_options)
+    assert 'CONTACTBLOOM' not in off_log, (off, off_log[-1200:])
+    assert off_frame == dry_frame, (off, 'bloom halo present')
 
 
 def luma(pixel):
@@ -1252,7 +1248,7 @@ def luma(pixel):
 
 
 # The matched path's halo: at least +4 in luma within 4 px of the bright emitter, which starts at x=112 on row 88.
-matched = dict(evidence_families='AoBloom', **bloom_options)
+matched = dict(bloom_options)
 dry_frame, _ = run(3, **matched)
 bloom_frame, _ = run(3, bloom=1, **matched)
 halo = max(luma(bloom_frame[88][x]) - luma(dry_frame[88][x]) for x in range(108, 112))
@@ -1270,7 +1266,7 @@ assert bloom_frame[20] == dry_frame[20], 'matched bloom with AO reached distant 
 # World names (AoBloom name mask): a dark, depth-writing, alpha-blended fixed-function quad over pixels 96..120 x 72..104,
 # right beside the bright emitter (x 112..128 of the bloom scene). Names keep the game's colour: AO, bloom and the
 # other layer effects skip them.
-name_options = dict(bloom_scene=True, name_mask=True, quads=True, evidence_families='AoBloom', ao_strength=0, haze=0, rain_lens=0)
+name_options = dict(bloom_scene=True, name_mask=True, quads=True, ao_strength=0, haze=0, rain_lens=0)
 name_region = [(x, y) for y in range(76, 100) for x in range(98, 118)]
 dry_names, dry_log = run(3, quality={'NameMask': 1}, **name_options)
 assert 'CONTACTBLOOM' not in dry_log and 'NAMEMASK active' not in dry_log, dry_log[-1200:]
@@ -1286,9 +1282,6 @@ debug, debug_log = run(3, bloom=1, quality={'NameMask': 1, 'NameMaskDebug': 1}, 
 b, g, r, _ = debug[88][108]
 assert r > g + 40 and b > g + 40, f'NameMaskDebug did not tint the name magenta: {(b, g, r)}'
 assert debug[20] == masked[20], 'NameMaskDebug changed pixels outside the name'
-# The old path (no evidence) never builds the mask.
-_, old_log = run(3, bloom=1, **dict(name_options, evidence_families=None))
-assert 'NAMEMASK' not in old_log, old_log[-1500:]
 
 # The version.dll loader stub, as installed in the client folder: the exe beside version.dll and
 # northlight/, nothing in the environment. The layer loads and runs contact AO, its default.
@@ -1318,7 +1311,8 @@ pixels = [[tuple(data[(y * W + x) * 4:(y * W + x) * 4 + 4]) for x in range(W)] f
 stub_ring = min(map(luma, ring(pixels, 1, 6)))
 print(f'contact AO through the stub: next to the box {stub_ring}')
 assert 'CONTACTBLOOM active' in log, 'the stub did not load Contact Bloom by default'
-default_frame, _ = run(3, bloom=1)
+# The stub client has no verified world: the environment run takes the same bounce.
+default_frame, _ = run(3, bloom=1, world_ready=0)
 assert pixels == default_frame, 'the stub run differs from the environment run'
 
 # A shared pixel program does not identify snow. Snow and sand require

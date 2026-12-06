@@ -83,9 +83,9 @@ proxy, through the same settings service, and no longer from `ao.ini` or
   launcher's `-Evidence` sets `1`, `-Evidence AoBloom` a list; the benchmark's
   `--evidence-family` does the same). The log line
   `GATE evidence=<0|tokens> accepted=<families or none>` shows the state.
-  Contact AO, bloom and `NameMask` now have two paths: today's unchanged one,
-  and the matched one (see "Matched AO") that runs only when `AoBloom` is on
-  through evidence, until the family is accepted. `Effects = 0` turns every layer effect off, gated or not.
+  AO and bloom are accepted: contact AO, bloom and `NameMask` match D3D9 (see
+  "Matched AO") and are always on, with no evidence needed; the evidence list
+  stays for the other families. `Effects = 0` turns every layer effect off, gated or not.
   Because Aurora, sky clouds, celestial effects and regional appearance are gated, players who
   already had a `northlight-quality.ini` lose them until the Sky family is
   accepted.
@@ -142,38 +142,39 @@ Working:
   and decodes each draw's per-draw record.
 - **Injection point.** The layer's own passes run after the world render pass,
   before bloom, the UI and ReShade.
-- **Contact AO.** A port of Northlight's default contact AO renders correctly
-  (mode 3). It darkens creases, step edges and the ground under characters and
-  props.
+- **Contact AO.** D3D9's contact AO renders correctly (mode 3). It darkens
+  creases, step edges and the ground under characters and props.
 - **AO methods.** In `northlight-quality.ini`, use `AOMethod = 0` for Contact, `1` for HDAO,
-  `2` for HBAO+, `3` for GTAO or `4` for ASSAO. The alternate kernels use the
-  same masks, depth-aware filter and composite as Contact. `AOQuality` selects
+  `2` for HBAO+, `3` for GTAO or `4` for ASSAO. All kernels use the
+  same masks, depth-aware filter and composite. `AOQuality` selects
   High (0), Medium (1) or Low (2). High HBAO+ and GTAO can correct silhouettes
   for skinned models with matching scene depth. Compatible stock shaders
   also identify skinned instances inside indirect draw batches. Actor
-  coverage is always on; `debug = 9` in `ao.ini` inspects it.
-- **Matched AO.** When the AoBloom family is enabled by evidence
-  (`NORTHLIGHT_VKLAYER_EVIDENCE=1` or a family list containing AoBloom) and the
-  frame is full SDR with a sampleable world colour, the layer runs the matched
-  path instead. Its kernels, blur (AOBlur) and Composite are compiled from
+  correction runs only where D3D9 applies it; `debug = 9` in `ao.ini` inspects it.
+- **Matched AO.** AO and bloom match D3D9 and are always on (the family is
+  accepted; `Effects` still gates them). On a full SDR frame with a sampleable
+  world colour, the layer's kernels, blur (AOBlur) and Composite are compiled from
   `shaders/effects.hlsl` and `ao_actor.hlsl` (generated header
   `ao_bloom_matched.h`, code in `src/vklayer/ao_bloom_matched.inl`). It takes a
   full-resolution `pre-ao scene` copy before the AO passes, and Composite
   replaces the colour from that copy. Colour bounce is 0.12 only when there is
-  no verified world, else 0. Otherwise (switch off, non-SDR or unsampleable
-  colour, debug views 1-7) the path above runs unchanged. The log lines are
+  no verified world, else 0. Without the pre-AO copy (non-SDR or unsampleable
+  colour) no AO runs. Debug views 1 and 2 come from Composite (`Options.z`),
+  3-7 from the `DebugView` entry, appended to the adapted `effects.hlsl`
+  source by `scripts/build_vulkan_layer.py` (`shaders/effects.hlsl` is not
+  edited). The log lines are
   `CONTACTAO path=matched method=%u quality=%u bounce=%.2f` and
   `AOACTOR active path=matched ...`.
-- **Matched bloom.** Under the same switch, bloom is sampled by D3D9's
+- **Matched bloom.** Bloom is sampled by D3D9's
   `ContactBloom` (compiled from `effects.hlsl`) from the `pre-ao scene` copy
   into the half-resolution `contact bloom` target, and composited at the
   second bloom point (after fog, sky and celestial, before the lens) with the
   shared `BloomComposite` and a fresh `bloom scene` copy. When no other effect
   runs, one `bloom scene` copy serves both the sample and the composite. Log:
   `CONTACTBLOOM active path=matched`. `NORTHLIGHT_VKLAYER_NO_BLOOM=1` turns off
-  only the layer's bloom (both paths), to A/B bloom alone, because no player
+  only the layer's bloom, to A/B bloom alone, because no player
   key isolates it.
-- **Name mask.** With the AoBloom family on, `NameMask` (default on) protects
+- **Name mask.** `NameMask` (default on) protects
   world names from AO, bloom, fog and the other layer effects, as D3D9's stencil
   does. Draws of the stock name program (fixed-function, SRC_ALPHA blend that
   passes `NorthlightNameBlend::name`, depth test, full-world viewport; pinned by
@@ -668,10 +669,6 @@ Shaders:
 | `effect_copy.frag` | The host's scene copy, texel for texel |
 | `depth_view.frag` | Mode 2 inset |
 | `world_grid.frag` | Mode 4: world-space grid lines (every 4 yards on x in red, y in green, height in blue; map chunk borders in yellow) |
-| `contact_ao_common.glsl` | Bindings, the `Regs` rows and depth/position/normal helpers, ported from `shaders/effects.hlsl` |
-| `contact_ao.frag` | Raw AO, half resolution (`AOImpl`, 8 taps, no colour bounce) |
-| `contact_ao_blur.frag` | 5×5 edge-aware filter, half resolution (`aoBlur`); water taps get no weight |
-| `contact_ao_apply.frag` | Bilateral upsample (`Composite`'s AO part), the water and effect masks, and the debug views |
 | `name_restore.frag`, `name_restore_debug.frag` | Matched path: draws the `pre-effects scene` copy back over world names where the name mask is below 1 (alpha `1 - mask`); the debug variant mixes 50 % magenta |
 | `mask_water.frag` | Replaces a liquid draw's pixel shader in its mask variant: writes 1 to the water target |
 | `settings_ui.vert`, `settings_ui.frag` | The settings overlay: ImGui vertices with alpha blending, drawn just before present |

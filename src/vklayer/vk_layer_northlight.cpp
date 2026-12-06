@@ -39,10 +39,6 @@
 #include "name_restore_frag.h"
 #include "name_restore_debug_frag.h"
 #include "depth_view_frag.h"
-#include "contact_ao_frag.h"
-#include "contact_ao_blur_frag.h"
-#include "contact_ao_apply_frag.h"
-#include "alternate_ao.h"
 #include "ao_bloom_matched.h"
 #include "settings_ui_vert.h"
 #include "settings_ui_frag.h"
@@ -52,8 +48,6 @@
 #include "../core/performance_monitor.h"
 #include "imgui.h"
 #include "actor_AOActorPrepare.h"
-#include "actor_HBAOActorOnly.h"
-#include "actor_GTAOActorOnly.h"
 #include "actor_mask_view_frag.h"
 #include "actor_mask_spirv.h"
 #include "actor_shadow_state.h"
@@ -67,7 +61,6 @@
 #include "mask_water_frag.h"
 #include "world_grid_frag.h"
 #include "HorizonHaze_frag.h"
-#include "contact_bloom_frag.h"
 #include "BloomComposite_frag.h"
 #include "AtmosphereVolume_frag.h"
 #include "AtmosphereVolumeTerrain_frag.h"
@@ -2168,15 +2161,13 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 // replays the world pass's water and effect draws (see the mask replay section); the AO passes skip water
 // and the composite keeps effect coverage and additive effect light from AO. aoSettings is declared with
 // the marker mode.
-constexpr VkFormat AoFormat=VK_FORMAT_R16_SFLOAT;
-
 float envFloat(const char* name,float fallback,float lo,float hi){
     const char* v=getenv(name);if(!v||!*v)return fallback;
     const float f=float(atof(v));return std::isfinite(f)?std::clamp(f,lo,hi):fallback;
 }
 bool wantsActorMask(const nlvk::AoSettings& s){
     return s.masks&&(s.debug==nlvk::ActorMaskView||
-        (!s.debug&&s.actorAo&&s.quality==0&&NorthlightAOActorPolicy::enabled(true,true,s.method,s.strength,s.radius)));
+        (!s.debug&&s.quality==0&&NorthlightAOActorPolicy::enabled(true,true,s.method,s.strength,s.radius)));
 }
 #include "layer_settings.inl"
 void readAoSettings(nlvk::AoSettings& s){
@@ -2378,87 +2369,7 @@ void dumpShot(Device* dev){
     t.recorded=false;t.requested=false;
 }
 
-#include "ao_bloom_matched.inl"   // the D3D9-matched AO path (evidence-gated)
-bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
-                   const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
-                   float indirect=0.f,const HostTarget* preAo=nullptr){
-    if(s.debug==nlvk::ActorMaskView){
-        if(!actorMask)return false;
-        HostPass view;
-        view.name="actor mask view";view.code=actor_mask_view_frag_spv;view.bytes=sizeof actor_mask_view_frag_spv;
-        view.textures[5]={actorMask->view};
-        return hostDraw(dev,cb,f,view);
-    }
-    // Matched path needs the pre-AO copy, which exists only on a full SDR frame; otherwise the old path runs.
-    if(preAo&&s.matchedAoBloom&&(!s.debug||s.debug==nlvk::SceneCopyView))
-        return drawContactAoMatched(cb,dev,f,state,s,water,effect,actorMask,actorDraws,indirect,preAo);
-    const auto w=f.world.key.w,h=f.world.key.h;
-    const HostTarget *raw,*blur;
-    {
-        std::lock_guard<std::mutex> g(hostLock);
-        const uint32_t halfW=std::max(1u,w/2),halfH=std::max(1u,h/2);
-        raw=hostTarget(dev,f,"ao raw",halfW,halfH,AoFormat);
-        blur=hostTarget(dev,f,"ao filtered",halfW,halfH,AoFormat);
-    }
-    if(!raw||!blur)return false;
-    const bool sceneCheck=s.debug==nlvk::SceneCopyView;
-    if(sceneCheck)s.debug=0;
-    const Projection proj=s.live&&state.projectionLive?state.projection:nlvk::fallbackProjection(s.fov,float(w)/float(h),s.nearZ,s.farZ);
-    float rows[nlvk::AoRows][4];
-    nlvk::aoRows(s,proj,state.fog,w,h,0.f,rows);
-    const HostTarget* scene=sceneCheck?hostSceneCopy(dev,cb,f):nullptr;
-    // Bindings (contact_ao_common.glsl): 0 depth, 1 AO (nearest), 2 the same AO (linear), 3 water mask, 4 effect mask.
-    HostPass p;
-    p.rows=rows;p.rowCount=nlvk::AoRows;
-    p.textures[0]={f.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-    p.textures[3]={water.view};p.textures[4]={effect.view};
-    auto ambient=[&](const HostTarget* t){p.textures[1]={t->view,false};p.textures[2]={t->view,true};};
-    p.name="ao";p.code=contact_ao_frag_spv;p.bytes=sizeof contact_ao_frag_spv;p.target=raw;ambient(blur);   // 1/2 unused here
-    const auto kernel=s.debug||sceneCheck?nlvk::AlternateAo{}:nlvk::alternateAo(s.method,s.quality);
-    if(kernel.code){p.code=kernel.code;p.bytes=kernel.bytes;}
-    bool actorApplied=false;
-    if(actorMask&&actorDraws){
-        const HostTarget* prepared;
-        {
-            std::lock_guard<std::mutex> g(hostLock);
-            prepared=hostTarget(dev,f,"actor ao prepared",raw->w,raw->h,VK_FORMAT_R16G16B16A16_SFLOAT);
-        }
-        if(prepared){
-            HostPass actor=p;
-            actor.name="actor ao prepare";actor.code=actor_AOActorPrepare_spv;actor.bytes=sizeof actor_AOActorPrepare_spv;
-            actor.target=prepared;actor.textures[5]={actorMask->view};
-            if(hostDraw(dev,cb,f,actor)){
-                actor.name="actor ao";actor.target=raw;actor.textures[2]={prepared->view};
-                actor.code=s.method==2?actor_HBAOActorOnly_spv:actor_GTAOActorOnly_spv;
-                actor.bytes=s.method==2?sizeof actor_HBAOActorOnly_spv:sizeof actor_GTAOActorOnly_spv;
-                actorApplied=hostDraw(dev,cb,f,actor);
-            }
-        }
-    }
-    bool ok=actorApplied||hostDraw(dev,cb,f,p);
-    p.name="ao filter";p.code=contact_ao_blur_frag_spv;p.bytes=sizeof contact_ao_blur_frag_spv;p.target=blur;ambient(raw);
-    ok=ok&&hostDraw(dev,cb,f,p);
-    p.name="ao composite";p.code=contact_ao_apply_frag_spv;p.bytes=sizeof contact_ao_apply_frag_spv;p.target=nullptr;
-    ambient(s.debug==5?raw:blur);
-    if(!s.debug)p.blend=hostBlendScaleDestination();   // a debug view replaces the colour
-    ok=ok&&hostDraw(dev,cb,f,p);
-    if(scene){
-        HostPass back;
-        back.name="scene copy back";back.code=effect_copy_frag_spv;back.bytes=sizeof effect_copy_frag_spv;back.textures[0]={scene->view};
-        ok=ok&&hostDraw(dev,cb,f,back);
-    }
-    static std::atomic<bool> failed{false};
-    if(!ok&&!failed.exchange(true))logf("CONTACTAO a pass could not be recorded (see EFFECTHOST lines)");
-    if(ok&&!s.debug&&!sceneCheck){
-        const unsigned method=kernel.code?s.method:0, quality=kernel.code?s.quality:0;
-        if(dev->aoVariantActive.exchange(method*3+quality)!=method*3+quality)
-            logf("AO active method=%u quality=%u",method,quality);
-        if(dev->actorAoActive.exchange(actorApplied?s.method:0)!=s.method&&actorApplied)
-            logf("AOACTOR active method=%u draws=%u",s.method,actorDraws);
-        if(actorApplied)record(cb,"NORTHLIGHT_ACTOR_AO_PASS");
-    }
-    return ok;
-}
+#include "ao_bloom_matched.inl"   // the D3D9-matched AO and bloom
 
 NorthlightForever::Frame atmosphereProfile(Device* dev,const nlvk::FrameState& state,bool publishedOnly=false){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
@@ -2842,32 +2753,6 @@ NorthlightWeather::State outdoorWeather(Device* dev,const nlvk::FrameState& stat
     return dev->climate.state();
 }
 
-void drawContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame){
-    const auto& key=frame.world.key;
-    const HostTarget* glow;
-    {
-        std::lock_guard<std::mutex> guard(hostLock);
-        glow=hostTarget(dev,frame,"contact bloom",std::max(1u,key.w/2),std::max(1u,key.h/2),VK_FORMAT_R16G16B16A16_SFLOAT);
-    }
-    const auto* scene=glow?hostSceneCopy(dev,cb,frame):nullptr;
-    if(!scene)return;
-
-    const float rows[3][4]={{1.f/key.w,1.f/key.h},{},{.08f}};
-    HostPass sample;
-    sample.name="bloom sample";sample.code=contact_bloom_frag_spv;sample.bytes=sizeof contact_bloom_frag_spv;
-    sample.target=glow;sample.textures[0]={scene->view,true};sample.rows=rows;sample.rowCount=3;
-    if(!hostDraw(dev,cb,frame,sample))return;
-
-    HostPass composite;
-    composite.name="bloom composite";composite.code=BloomComposite_frag_spv;composite.bytes=sizeof BloomComposite_frag_spv;
-    composite.textures[0]={scene->view};composite.textures[1]={glow->view,true};
-    composite.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
-    if(hostDraw(dev,cb,frame,composite)){
-        if(!dev->bloomActive.exchange(true))logf("CONTACTBLOOM active");
-        record(cb,"NORTHLIGHT_CONTACT_BLOOM_PASS");
-    }
-}
-
 const HostTarget* drawExactDepthMask(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& pass,
                                     ReplayMask kind,bool inspection,unsigned& draws,bool emptyAllowed=false){
     const char* name=kind==ReplayMask::Name?"name mask":kind==ReplayMask::Actor?"actor mask":(kind==ReplayMask::Magma||kind==ReplayMask::MagmaProjected)?"visible magma mask":"visible water mask";
@@ -2996,7 +2881,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     };
     // AoBloom name mask: does this world pass hold draws of the world-name program?
     bool namesRecorded=false;
-    if(s.matchedAoBloom&&s.nameMask&&s.masks&&!s.debug&&fullSdr){
+    if(s.nameMask&&s.masks&&!s.debug&&fullSdr){
         std::lock_guard<std::mutex> g(replayLock);
         for(const auto secondary:pass.secondaries){
             const auto entry=dev->replayLists.find(secondary);
@@ -3009,8 +2894,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.catalogueLamps&&!s.probeGi&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
     if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&bloom)){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
-            if(s.matchedAoBloom)drawContactBloomMatchedAlone(dev,cb,*frame);
-            else drawContactBloom(dev,cb,*frame);
+            drawContactBloomAlone(dev,cb,*frame);
         }
         regionalAppearance(!bloom);
         capture();
@@ -3090,8 +2974,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
-    const HostTarget* preAo=s.matchedAoBloom&&fullSdr&&(ao||bloom)&&(!s.debug||s.debug==nlvk::SceneCopyView)?hostSceneCopy(dev,cb,*f,"pre-ao scene"):nullptr;
-    const HostTarget* matchedGlow=preAo&&bloom?sampleContactBloomMatched(dev,cb,*f,*preAo):nullptr;
+    const HostTarget* preAo=fullSdr&&(ao||bloom)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene"):nullptr;
+    const HostTarget* matchedGlow=preAo&&bloom?sampleContactBloom(dev,cb,*f,*preAo):nullptr;
     float indirect=0.f;
     if(preAo){
         const auto& image=NorthlightX64World::verifiedImage();
@@ -3164,10 +3048,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_LUNAR_GLARE_PASS");
         }
     }
-    if(bloom){
-        if(!s.matchedAoBloom)drawContactBloom(dev,cb,*f);
-        else if(matchedGlow)compositeContactBloomMatched(dev,cb,*f,*matchedGlow);
-    }
+    if(bloom&&matchedGlow)compositeContactBloom(dev,cb,*f,*matchedGlow);
     // After every world effect and before the screen weather: names keep the game's colour (D3D9 skips relight, shadows,
     // AO, fog and bloom on its name stencil and draws screen weather over names).
     if(nameMask&&preEffects){

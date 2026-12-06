@@ -34,11 +34,9 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.strength=active&&q.contactAO?.6f*q.aoStrength/100.f:0.f;
     s.method=q.aoMethod;
     s.quality=q.aoQuality;
-    s.actorAo=true;
     s.fog=true;
     s.bloom=active;
-    s.matchedAoBloom=on(Family::AoBloom);
-    s.nameMask=s.matchedAoBloom&&q.nameMask;
+    s.nameMask=active&&q.nameMask;
     s.nameMaskDebug=s.nameMask&&q.nameMaskDebug;
     s.haze=worldFog?q.horizonHaze:0;
     s.hazeStart=q.horizonHazeStart;

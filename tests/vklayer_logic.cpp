@@ -398,7 +398,7 @@ static void sharedQuality(){
     CHECK(settings.weatherWindDirection==127&&settings.weatherWindStrength==175&&!settings.weatherCameraMotion);
     CHECK(near(settings.snowLensSize,2.25f,1e-6f)&&near(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
-    CHECK(settings.debug==4&&settings.bloom&&settings.actorAo&&settings.hazeEdge&&settings.fogTerrain);
+    CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
     CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.probeGi);
     CHECK(!settings.catalogueLamps&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
     CHECK(!settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
@@ -437,31 +437,26 @@ static void evidenceFamilies(){
     CHECK(nlvk::parseEvidence("aobloom, fog",&u).families==(only(Family::AoBloom).families|only(Family::Fog).families)&&u.empty());
     CHECK(nlvk::parseEvidence("0",&u).families==0&&nlvk::parseEvidence("",&u).families==0&&nlvk::parseEvidence(nullptr,&u).families==0);
     CHECK(nlvk::parseEvidence("Bogus,Sky",&u).families==only(Family::Sky).families&&u=="Bogus");
-    // matchedAoBloom follows the AoBloom family only; the name mask follows its keys only with it
+    // AO and bloom are accepted: the name mask follows its keys and Effects, without evidence
     NorthlightQuality::Settings q;q.effects=1;q.nameMask=1;q.nameMaskDebug=1;
     const nlvk::SharedWater w;
     nlvk::AoSettings s;
     nlvk::applySharedQuality(s,q,w,Evidence{});
-    CHECK(!s.matchedAoBloom&&!s.nameMask&&!s.nameMaskDebug);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&!s.regionalFog);
     nlvk::applySharedQuality(s,q,w,Evidence::all());
-    CHECK(s.matchedAoBloom&&s.nameMask&&s.nameMaskDebug);
+    CHECK(s.nameMask&&s.nameMaskDebug);
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
-    CHECK(s.matchedAoBloom&&s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&s.aurora==0&&!s.celestialEffects&&!s.regionalFog);
+    CHECK(s.nameMask&&s.nameMaskDebug&&!s.skyClouds&&s.aurora==0&&!s.celestialEffects&&!s.regionalFog);
     q.nameMaskDebug=0;
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
     CHECK(s.nameMask&&!s.nameMaskDebug);
     q.nameMask=0;q.nameMaskDebug=1;
     nlvk::applySharedQuality(s,q,w,only(Family::AoBloom));
     CHECK(!s.nameMask&&!s.nameMaskDebug);
-    nlvk::applySharedQuality(s,q,w,only(Family::Sky));
-    CHECK(!s.matchedAoBloom);
     q.effects=0;
     nlvk::applySharedQuality(s,q,w,Evidence::all());
-    CHECK(!s.matchedAoBloom&&!s.nameMask);
-    s.matchedAoBloom=true;
+    CHECK(!s.nameMask);
     CHECK(nlvk::aoIndirect(s,true)==.12f&&nlvk::aoIndirect(s,false)==0.f);
-    s.matchedAoBloom=false;
-    CHECK(nlvk::aoIndirect(s,true)==0.f);
 }
 
 // Panel session rules: the Ctrl+Shift+F12 debug-view cycle (polled with or without the panel), when the panel exists, polled hotkeys.
