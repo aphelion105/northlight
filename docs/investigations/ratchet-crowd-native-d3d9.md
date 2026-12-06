@@ -2,11 +2,28 @@
 
 The scene contains 128 actors and 16 outfits. Each process verified the roster and 128 character-name responses. The camera held for four seconds, turned left for 4.5 seconds and reversed for 4.5 seconds. The usual warmup was 20 seconds. The test used a GeForce RTX 4090, Ryzen 9 9950X3D, Windows, 2560 × 1440 at one sample, unlimited background FPS and `gxFixLag=0`. Northlight used HDR10 except in the two Fast SDR rows. The reference client used the same game assets with the renderer DLL removed and system D3D9 in SDR.
 
+## Full Quality with an active display on 6 December 2026
+
+All four clients entered Ratchet with 128 distinct characters and requested all 128 names. The loopback server now sends the roster once on entering the world. The effective Quality settings and shader bundle matched on both architectures. Moving caster shadows, model materials, GI and fog were enabled. The native runs used classic system D3D9 with HDR10. DXVK 3.2 used the current fresh-install window colour setting.
+
+The runs used 2560 × 1440 at one sample on a GeForce RTX 4090 and Ryzen 9 9950X3D. Both builds include main through 9ade1d90. Each client used the 96 MiB L3 CPU group, a visible background window with unlimited FPS, and StreamFrameSkip=0. Following a 20-second warmup and a four-second idle interval, the camera turned left for 4.5 seconds and right for 4.5 seconds. The table uses one clean run per row. The renderer Present intervals and the game frame counter agreed within 6% on each turn. The image and profiling runs were separate.
+
+| Renderer | Left FPS | Left mean (ms) | Left p95 (ms) | Right FPS | Right mean (ms) | Right p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native D3D9 x86 | 51.1 | 19.6 | 26.2 | 53.1 | 18.8 | 21.8 |
+| DXVK 3.2 x86 | 68.6 | 14.6 | 18.2 | 68.3 | 14.6 | 18.5 |
+| Native D3D9 x64 | 41.5 | 24.1 | 38.7 | 52.6 | 19.0 | 22.6 |
+| DXVK 3.2 x64 | 67.6 | 14.8 | 17.6 | 69.3 | 14.4 | 16.6 |
+
+Before the fix, the native HDR path left the background visible through the minimap on x86 and x64. Four fixed-function draws used the terrain texture and a second texture for the alpha mask. Each returned success on native D3D9 while leaving the inspected map pixels unchanged. The compatibility pass restores the original texturing, alpha test and HDR transfer, and limits clear and composite work to the game viewport. On the release-based corrected builds, the mean absolute difference from DXVK over 21,600 minimap pixels fell from 98.71 to 0.28 on x86 and from 104.41 to 0.28 on x64 in a common 8-bit preview. The final builds were also captured during camera motion. Actor animation and the precise camera angle vary between launches.
+
+In a separate release profile, active scene submission accounted for a median 69% of seven logged slow frames on the first x64 turn and 74% of nine on x86. Native HDR also incurred a GPU readback and upload to the presentation surface. Direct command submission, increasing the command queue to three frames and changing material capture reuse did not consistently improve the two turns. These timing comparisons retain the full Quality preset.
+
 ## Windows release verification
 
 The Windows x86 and x64 installer DLLs match the binaries staged for the Ratchet fixture. Both verify the same shader and resource bundle (SHA-256 `9186236f9b31d98ad277db88ebe6f8324f2fa1289998ff8b92e4ea3541b24dbb`). Each architecture's production settings parser compared all 138 effective Photo Mode settings against Quality with `StreamFrameSkip=0`. Both accepted the released profile and rejected the earlier profile with reduced effects.
 
-| Installed backend | x86 factory and assets | x64 factory and assets | Current full-Quality Ratchet capture |
+| Installed backend | x86 factory and assets | x64 factory and assets | Displayless release run |
 | --- | --- | --- | --- |
 | System D3D9 | Passed | Passed | No camera markers on either architecture |
 | Packaged DXVK 3.2 | Passed | Passed | No camera markers on either architecture |

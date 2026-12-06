@@ -75,15 +75,29 @@ class ProjectHarness(unittest.TestCase):
         self.assertIn('boom',(self.output/'logs/test_sample.log').read_text())
 
     def test_progress_is_reported_as_tests_finish(self):
-        self.add_test('test_other.py');other_done=threading.Event()
-        def run(command,**kwargs):
-            if Path(command[-1]).name==self.test.name:other_done.wait(5)
-            else:other_done.set()
-            return subprocess.CompletedProcess([],0)
-        self.run.side_effect=run
-        self.assertEqual(self.invoke('--suite','source','-j','2'),0)
+        self.add_test('test_other.py')
+        reported = threading.Event()
+        def run(command, **kwargs):
+            if Path(command[-1]).name == self.test.name:
+                self.assertTrue(reported.wait(5), 'First result was not printed while another test was running')
+            return subprocess.CompletedProcess([], 0)
+        def report(message, **kwargs):
+            print(message, **kwargs)
+            if str(message).split() == ['PASS', 'test_other.py']:
+                reported.set()
+        self.run.side_effect = run
+        with mock.patch.object(runner, 'print', report, create=True):
+            self.assertEqual(self.invoke('--suite', 'source', '-j', '2'), 0)
         order=[l.split()[1] for l in self.stdout.getvalue().splitlines() if l.startswith('PASS ')]
         self.assertEqual(order,['test_other.py','test_sample.py'])
+
+    def test_missing_nested_prerequisite_is_reported(self):
+        self.test.write_text('# northlight-test: requires=patch-d-lamps\n')
+        with mock.patch.object(runner, 'probe', side_effect=fp.Missing('WoW client not found')):
+            self.assertEqual(self.invoke('--suite', 'source', '--strict'), 1)
+        result = self.report()['tests'][self.test.name]
+        self.assertEqual(result['status'], 'SKIP')
+        self.assertIn('WoW client not found', (self.output / 'results.tsv').read_text())
 
     def test_longest_previous_tests_start_first_and_durations_are_recorded(self):
         self.add_test('test_other.py');started=[]
@@ -297,6 +311,55 @@ class ProjectHarness(unittest.TestCase):
         self.suites.write_text(json.dumps({'source':{'description':'bad','tests':['test_missing.py']}}))
         with self.assertRaises(SystemExit) as error:self.invoke('--suite','source')
         self.assertEqual(error.exception.code,2);self.run.assert_not_called()
+
+
+class TestClientInputs(unittest.TestCase):
+    def test_config_visible_to_concurrent_probes(self):
+        started, release = threading.Event(), threading.Event()
+        real_read = fp.configparser.ConfigParser.read
+        def read(parser, *args, **kwargs):
+            if threading.current_thread() is worker:
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError('Second probe did not finish')
+            return real_read(parser, *args, **kwargs)
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = Path(tmp) / 'paths.ini'
+            ini.write_text('[paths]\nprobe_resource = fixture\n', encoding='utf-8')
+            with mock.patch.object(fp, 'LOCAL_INI', ini), mock.patch.object(fp, '_ini_cache', None), \
+                 mock.patch.object(fp.configparser.ConfigParser, 'read', read):
+                values = []
+                worker = threading.Thread(target=lambda: values.append(fp.setting('probe_resource')))
+                worker.start()
+                try:
+                    self.assertTrue(started.wait(5))
+                    self.assertEqual(fp.setting('probe_resource'), 'fixture')
+                finally:
+                    release.set()
+                    worker.join()
+                self.assertEqual(values, ['fixture'])
+
+    def test_client_shader_identity_and_output(self):
+        import asset_hashes
+        import types
+        shader = types.SimpleNamespace(variants=lambda data: [(3, (1, 2, 3), data)], fnv1a64=lambda data: 17)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(sys.modules, extract_signatures=shader):
+            manifest = Path(tmp) / 'test_lights.hashes.json'
+            out = Path(tmp) / 'output'
+            entry = dict(asset='fixture.bls', variant_index=3, variant_flags=[1, 2, 3], hash='0x12')
+            def write():
+                manifest.write_text(json.dumps({'hashes': {'light': entry}}), encoding='utf-8')
+                return manifest.read_bytes()
+            source = write()
+            with mock.patch.object(fp, 'output_dir', return_value=out):
+                self.assertEqual(asset_hashes.resolve(Path(tmp) / 'test_lights.py', mock.Mock()), {'light': 17})
+                self.assertEqual(manifest.read_bytes(), source)
+                resolved = json.loads((out / manifest.name).read_text(encoding='utf-8'))
+                self.assertEqual(int(resolved['hashes']['light']['hash'], 16), 17)
+                entry.update(hash='0x11', variant_flags=[9, 2, 3])
+                write()
+                with self.assertRaisesRegex(SystemExit, '0 variants'):
+                    asset_hashes.resolve(Path(tmp) / 'test_lights.py', mock.Mock())
 
 
 if __name__=='__main__':unittest.main()

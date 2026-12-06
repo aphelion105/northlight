@@ -611,7 +611,7 @@ def observe_crowd(lines, events, roster, expected_spawn, map_name=SCENE):
             if field in fields:
                 sample[name] = max(sample[name], int(fields[field]))
     # Each name request confirms the client instantiated the corresponding player.
-    spawned = expected_spawn in events
+    spawned = [event for event in events if event.startswith("CROWD_SPAWN ")] == [expected_spawn]
     return {'players': len(roster), 'outfits': fixture.outfit_count(roster),
             'client_name_requests': len(named & roster.keys()),
             'spawn_sha256': expected_spawn.rsplit('=', 1)[1] if spawned else None,

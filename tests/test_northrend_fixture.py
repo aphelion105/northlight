@@ -157,12 +157,34 @@ def crowd_packets():
     assert crowd['peak_lights'] == {'native_published': 32, 'particle_accepted': 9, 'particle_published': 8}
     assert not runner.observe_crowd(lamps, [spawn, *names[:-1]], roster, spawn)['ready']
     assert not runner.observe_crowd(lamps, names, roster, spawn)['ready']
+    assert not runner.observe_crowd(lamps, [spawn, *names, spawn], roster, spawn)['ready']
     assert not runner.observe_crowd([], [spawn, *names], roster, spawn)['ready']
     diagnostic_lamps = ['EQUIPMENT lights nativePoint=1 active=48 output=32',
                         'PARTICLELIGHT probes=128 draws=16 accepted=9 output=8']
     observed = runner.observe_crowd([world, *diagnostic_lamps], [spawn, *names], roster, spawn)
     assert observed['ready'] and observed['peak_lights'] == crowd['peak_lights']
     assert not runner.observe_crowd([*diagnostic_lamps, world], [spawn, *names], roster, spawn)['ready']
+
+
+def crowd_login():
+    key = bytes(range(40))
+    seed = bytes(4)
+    proof = server.hash_bytes(server.ACCOUNT, bytes(4), bytes(4), seed, key)
+    auth = struct.pack('<II', server.BUILD, 0) + server.ACCOUNT + b'\0' + bytes(28) + proof
+
+    def request(opcode, body):
+        return struct.pack('>H', len(body) + 4) + struct.pack('<I', opcode) + body
+
+    sock = Mock()
+    sock.makefile.return_value = BytesIO(request(0x1ED, auth) + request(0x03D, struct.pack('<Q', 1)))
+    with patch.object(server.secrets, 'token_bytes', side_effect=bytes), \
+         patch.object(server, 'cipher', return_value=lambda data: data), patch.object(server.time, 'sleep'):
+        server.world(sock, {'key': key}, server.RATCHET_PAN)
+    packets = [call.args[0] for call in sock.sendall.call_args_list]
+    updates = [packet[4:] for packet in packets if packet[2:4] == struct.pack('<H', 0x0A9)]
+    assert updates == [server.player_create(server.spawn_for(server.RATCHET_PAN)),
+                       *server.crowd_packets(server.scene_roster(server.RATCHET_PAN))]
+    assert sum(packet[2:4] == struct.pack('<H', 0x390) for packet in packets) == 1
 
 
 def clock():
@@ -1249,6 +1271,7 @@ def artifact_lifecycle():
 if __name__ == '__main__':
     packets()
     crowd_packets()
+    crowd_login()
     clock()
     intervals()
     raw_frame_intervals()

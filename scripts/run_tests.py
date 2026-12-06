@@ -393,7 +393,7 @@ def main(argv=None):
     def safe_probe(requirement):
         try:
             return probe(requirement)
-        except (OSError, subprocess.SubprocessError) as e:
+        except (fp.Missing, OSError, subprocess.SubprocessError) as e:
             return f'prerequisite probe failed: {e}'
     wanted = list(dict.fromkeys(r for t in tests for r in info[t][0]))
     with cf.ThreadPoolExecutor(max_workers=max(1, len(wanted))) as ex:

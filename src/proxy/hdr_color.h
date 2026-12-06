@@ -17,6 +17,7 @@ class Color {
     IDirect3DPixelShader9* fixedUi=nullptr;IDirect3DPixelShader9* multiFixedUi=nullptr;IDirect3DPixelShader9* diffuseUi=nullptr;IDirect3DPixelShader9* multiFixedSky=nullptr;IDirect3DPixelShader9* fixedAdditive=nullptr;
     IDirect3DPixelShader9* layerShader=nullptr;IDirect3DTexture9* layerTexture=nullptr;
     IDirect3DSurface9* layerSurface=nullptr;IDirect3DSurface9* layerMsaa=nullptr;D3DSURFACE_DESC layerDesc{};
+    const bool nativeFixedMasks;
     float uiScale=0;
     template<class T> static void release(T*& p){if(p){p->Release();p=nullptr;}}
     static bool disabledStage(IDirect3DDevice9* d,unsigned stage){
@@ -56,6 +57,7 @@ class Color {
 public:
     unsigned patched=0,rejected=0;
     std::uint64_t layers=0,layerPixels=0,screenDirect=0,attenuationDirect=0,multiTextureDirect=0,fixedAdditiveDirect=0,skyMrtAttempts=0,skyMrtDraws=0;
+    explicit Color(bool preserveNativeFixedMasks=false):nativeFixedMasks(preserveNativeFixedMasks){}
     ~Color(){reset();}
     std::uint64_t payloadBytes()const{return std::uint64_t(layerDesc.Width)*layerDesc.Height*4*((layerTexture?1:0)+(layerMsaa?unsigned(layerDesc.MultiSampleType):0));}
     void forget(IDirect3DPixelShader9* original){for(auto& shaders:shaderBanks){auto it=shaders.find(original);if(it!=shaders.end()){for(auto*& p:it->second.shader)release(p);release(it->second.original);shaders.erase(it);}}}
@@ -63,7 +65,13 @@ public:
     template<class Draw> HRESULT legacyLayer(IDirect3DDevice9* d,float uiWhite,Draw submit,NorthlightStateBlockPool* pool=nullptr){
         SavedState saved(d,pool);if(!saved.ok)return E_FAIL;
         D3DSURFACE_DESC desc{};HRESULT hr=saved.targets[0]->GetDesc(&desc);if(FAILED(hr))return hr;
-        ++layers;layerPixels+=std::uint64_t(desc.Width)*desc.Height;
+        const auto& viewport=saved.viewport;
+        const bool cropped=viewport.X||viewport.Y||viewport.Width!=desc.Width||viewport.Height!=desc.Height;
+        const RECT bounds={LONG(viewport.X),LONG(viewport.Y),LONG(viewport.X+viewport.Width),LONG(viewport.Y+viewport.Height)};
+        DWORD scissor=0;RECT gameScissor{};
+        if(FAILED(hr=d->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor)))return hr;
+        if(scissor&&FAILED(hr=d->GetScissorRect(&gameScissor)))return hr;
+        ++layers;layerPixels+=std::uint64_t(viewport.Width)*viewport.Height;
         DWORD enabled=0,src=0,dst=0,writes=15;d->GetRenderState(D3DRS_ALPHABLENDENABLE,&enabled);d->GetRenderState(D3DRS_SRCBLEND,&src);d->GetRenderState(D3DRS_DESTBLEND,&dst);d->GetRenderState(D3DRS_COLORWRITEENABLE,&writes);
         const bool factor=enabled&&((src==D3DBLEND_DESTCOLOR&&dst==D3DBLEND_ZERO)||(src==D3DBLEND_ZERO&&(dst==D3DBLEND_SRCCOLOR||dst==D3DBLEND_INVSRCALPHA)));
         const bool premultiplied=enabled&&!factor&&(src==D3DBLEND_SRCALPHA||dst==D3DBLEND_INVSRCALPHA);
@@ -73,14 +81,17 @@ public:
         if(!layerShader){hr=d->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrLayer),&layerShader);if(FAILED(hr))return hr;}
         for(unsigned i=1;i<4;++i)d->SetRenderTarget(i,nullptr);
         hr=d->SetRenderTarget(0,layerMsaa?layerMsaa:layerSurface);if(FAILED(hr))return hr;
-        const D3DVIEWPORT9 full={0,0,desc.Width,desc.Height,0,1};DWORD scissor=0;d->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissor);
-        d->SetViewport(&full);d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);d->Clear(0,nullptr,D3DCLEAR_TARGET,factor?0xffffffff:0,1,0);
-        d->SetViewport(&saved.viewport);d->SetRenderState(D3DRS_SCISSORTESTENABLE,scissor);
+        // A game draw cannot write outside its viewport. Keep the full-size
+        // texture for identical UVs, but clear and composite only this region.
+        if(FAILED(hr=d->SetViewport(&viewport))||FAILED(hr=d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE))||
+           FAILED(hr=d->Clear(0,nullptr,D3DCLEAR_TARGET,factor?0xffffffff:0,1,0)))return hr;
+        if(scissor&&(FAILED(hr=d->SetScissorRect(&gameScissor))||FAILED(hr=d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE))))return hr;
         d->SetRenderState(D3DRS_SRGBWRITEENABLE,FALSE);d->SetRenderState(D3DRS_COLORWRITEENABLE,15);
         d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);d->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);d->SetRenderState(D3DRS_DESTBLENDALPHA,enabled?D3DBLEND_INVSRCALPHA:D3DBLEND_ZERO);d->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
         hr=submit();if(FAILED(hr))return hr;
         if(layerMsaa){hr=d->StretchRect(layerMsaa,nullptr,layerSurface,nullptr,D3DTEXF_NONE);if(FAILED(hr))return hr;}
         hr=quadState(d,saved.targets[0],desc.Width,desc.Height);if(FAILED(hr))return hr;
+        if(cropped&&(FAILED(hr=d->SetScissorRect(&bounds))||FAILED(hr=d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE))))return hr;
         const float scale[]={uiWhite/80,uiWhite/80,uiWhite/80,1},parameters[]={premultiplied?1.f:0.f,factor&&src==D3DBLEND_ZERO&&dst==D3DBLEND_INVSRCALPHA?1.f:0.f,0,0};
         d->SetPixelShaderConstantF(0,scale,1);d->SetPixelShaderConstantF(2,parameters,1);d->SetPixelShader(layerShader);d->SetTexture(0,layerTexture);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);d->SetRenderState(D3DRS_SRCBLEND,factor?D3DBLEND_DESTCOLOR:D3DBLEND_ONE);
@@ -166,6 +177,19 @@ public:
         float second[8]={0,1,0,0,0,1,0,0};const bool multi=!diffuseOnly&&!disabledStage(d,1);
         if(mrt&&!multi)return S_FALSE;
         if(multi){
+            // Preserve fixed-function interpolation and alpha testing for
+            // masked tiles. The native driver can discard an entire tile when
+            // the two-stage operation is replaced by the generic PS 3.0 shader.
+            if(nativeFixedMasks&&!mrt){
+                DWORD alphaTest=0;
+                if(FAILED(d->GetRenderState(D3DRS_ALPHATESTENABLE,&alphaTest)))return fallback();
+                if(alphaTest){
+                    IDirect3DVertexShader9* vs=nullptr;
+                    const HRESULT status=d->GetVertexShader(&vs);
+                    const bool fixed=!vs;release(vs);
+                    if(FAILED(status)||fixed)return fallback();
+                }
+            }
             DWORD result=0;
             if(!disabledStage(d,2)||FAILED(d->GetTextureStageState(0,D3DTSS_RESULTARG,&result))||result!=D3DTA_CURRENT||
                FAILED(d->GetTextureStageState(1,D3DTSS_RESULTARG,&result))||result!=D3DTA_CURRENT||

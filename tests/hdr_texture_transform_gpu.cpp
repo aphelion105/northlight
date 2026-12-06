@@ -49,6 +49,51 @@ static unsigned layerPoolOracle(IDirect3DDevice9* raw,IDirect3DSurface9* target,
     assert(color.layers==48&&d.creates==25);pool.clear();
     std::printf("HDR_LAYER_POOL_ORACLE cases=%u rgba=exact freshCreates=24 pooledCreates=1 changedConstantsRestored=true\n",cases);return cases;
 }
+static void maskedTile(IDirect3DDevice9* d,IDirect3DSurface9* target,IDirect3DSurface9* readback){
+    NorthlightHdr::Color transfer(true);
+    auto* tile=texture(d,{1,1,D3DFMT_A8R8G8B8,4,{0,0,255,255}});
+    auto* mask=texture(d,{2,1,D3DFMT_A8R8G8B8,4,{255,255,255,0,255,255,255,255}});
+    D3DMATRIX identity{};for(unsigned i=0;i<4;++i)identity.m[i][i]=1;
+    for(auto matrix:{D3DTS_WORLD,D3DTS_VIEW,D3DTS_PROJECTION})ok(d->SetTransform(matrix,&identity));
+    struct Vertex{float x,y,z;DWORD color;float u,v,maskU,maskV;};
+    const Vertex quad[]={{-1,1,.5f,~0u,0,0,0,0},{1,1,.5f,~0u,1,0,1,0},
+                         {-1,-1,.5f,~0u,0,1,0,1},{1,-1,.5f,~0u,1,1,1,1}};
+    for(unsigned origin:{4u,32u}){
+        ok(NorthlightHdr::quadState(d,target,W,H,2));
+        ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0xff0000ff,1,0));
+        ok(d->SetPixelShader(nullptr));ok(d->SetTexture(0,tile));ok(d->SetTexture(1,mask));
+        ok(d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX2));
+        for(unsigned i=0;i<2;++i){
+            for(auto state:{D3DTSS_COLOROP,D3DTSS_ALPHAOP})ok(d->SetTextureStageState(i,state,D3DTOP_MODULATE));
+            for(auto state:{D3DTSS_COLORARG1,D3DTSS_ALPHAARG1})ok(d->SetTextureStageState(i,state,D3DTA_TEXTURE));
+            for(auto state:{D3DTSS_COLORARG2,D3DTSS_ALPHAARG2})ok(d->SetTextureStageState(i,state,D3DTA_CURRENT));
+            ok(d->SetTextureStageState(i,D3DTSS_TEXCOORDINDEX,i));ok(d->SetTextureStageState(i,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE));
+        }
+        ok(d->SetTextureStageState(2,D3DTSS_COLOROP,D3DTOP_DISABLE));
+        ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,127));
+        ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));ok(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+        // An odd width places the point-filtered mask edge between pixel centers.
+        D3DVIEWPORT9 vp={origin,8,25,32,0,1};RECT clip={LONG(origin),12,LONG(origin+22),36};
+        ok(d->SetViewport(&vp));ok(d->SetScissorRect(&clip));ok(d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE));
+        ok(d->BeginScene());ok(transfer.draw(d,160,[&]{return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex));}));ok(d->EndScene());
+        D3DVIEWPORT9 after{};RECT restored{};ok(d->GetViewport(&after));ok(d->GetScissorRect(&restored));
+        assert(!std::memcmp(&vp,&after,sizeof vp)&&EqualRect(&clip,&restored));
+        ok(d->GetRenderTargetData(target,readback));D3DLOCKED_RECT lock{};ok(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+        for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+            const auto* pixel=reinterpret_cast<const std::uint16_t*>(static_cast<const char*>(lock.pBits)+y*lock.Pitch)+4*x;
+            const bool painted=x>=origin+13&&x<origin+22&&y>=12&&y<36;
+            const bool match=std::fabs(half(pixel[0])-(painted?2.f:0.f))<.005f&&half(pixel[1])==0&&half(pixel[2])==(painted?0.f:1.f);
+            if(!match)std::printf("Masked tile mismatch origin=%u pixel=%u,%u painted=%u rgba=%g,%g,%g,%g\n",origin,x,y,unsigned(painted),half(pixel[0]),half(pixel[1]),half(pixel[2]),half(pixel[3]));
+            assert(match);
+        }
+        ok(readback->UnlockRect());
+    }
+    assert(transfer.layers==2&&transfer.layerPixels==2*25*32);
+    ok(d->SetTexture(0,nullptr));ok(d->SetTexture(1,nullptr));tile->Release();mask->Release();
+    std::puts("HDR_MASKED_TILE_PASS croppedViewport=true alphaMask=true scissorRestored=true");
+}
+
+
 int main(int argc,char** argv){
     assert(argc==2||argc==3);std::setvbuf(stdout,nullptr,_IONBF,0);
     HWND window=CreateWindowExW(0,L"STATIC",L"",WS_OVERLAPPED,0,0,W,H,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(window);
@@ -62,6 +107,7 @@ int main(int argc,char** argv){
     ok(d->CreateRenderTarget(W,H,D3DFMT_A16B16G16R16F,D3DMULTISAMPLE_NONE,0,FALSE,&resolved,nullptr));
     ok(d->CreateOffscreenPlainSurface(W,H,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&staging,nullptr));
     layerPoolOracle(d,resolved,staging);
+    maskedTile(d,resolved,staging);
     Image pattern{8,8,D3DFMT_A8R8G8B8,4,std::vector<unsigned char>(256)};
     for(unsigned i=0;i<64;++i){DWORD pixel=D3DCOLOR_ARGB(96+i*2,20+(i*37)%220,30+(i*53)%210,40+(i*17)%200);std::memcpy(pattern.pixels.data()+i*4,&pixel,4);}
     auto* first=texture(d,pattern);std::reverse(pattern.pixels.begin(),pattern.pixels.end());auto* second=texture(d,pattern);

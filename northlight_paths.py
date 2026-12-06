@@ -57,15 +57,16 @@ def setting(name):
     if value:
         return value
     if _ini_cache is None:
-        _ini_cache = {}
+        settings = {}
         if LOCAL_INI.is_file():
             # A broken optional file must never stop a tool (renderer_status on/off reads it too).
             parser = configparser.ConfigParser(interpolation=None, strict=False)
             try:
                 parser.read(LOCAL_INI, encoding='utf-8')
-                _ini_cache = dict(parser['paths']) if parser.has_section('paths') else {}
+                settings = dict(parser['paths']) if parser.has_section('paths') else {}
             except (configparser.Error, UnicodeDecodeError, OSError) as e:
                 print(f'northlight_paths: ignoring unreadable {LOCAL_INI.name}: {str(e).splitlines()[0]}', file=sys.stderr)
+        _ini_cache = settings
     return _ini_cache.get(name) or None
 
 

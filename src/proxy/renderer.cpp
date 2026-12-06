@@ -3866,7 +3866,7 @@ public:
     Device(IDirect3DDevice9* d,IDirect3D9* p,const NorthlightHdr::Presentation& presentation)
         :Device(d,p,presentation,presentation.nativeOutput) {}
 
-    Device(IDirect3DDevice9* d,IDirect3D9* p,const NorthlightHdr::Presentation& presentation,bool directDepth):GuardedMirrorDevice(d,&mirrorState),parent(p),mirrorResources(this,mirrorState.gate,&mirrorEscape,&mirrorState,d),ownedExtension{new ExtensionDevice(d,&mirrorState)},ext(ownedExtension.p),hdr(presentation),nativeDepthSampling(directDepth),stateBlocks(ext) {
+    Device(IDirect3DDevice9* d,IDirect3D9* p,const NorthlightHdr::Presentation& presentation,bool directDepth):GuardedMirrorDevice(d,&mirrorState),parent(p),mirrorResources(this,mirrorState.gate,&mirrorEscape,&mirrorState,d),ownedExtension{new ExtensionDevice(d,&mirrorState)},ext(ownedExtension.p),hdr(presentation),hdrColor(selectedBackend==NorthlightBackend::Kind::Native),nativeDepthSampling(directDepth),stateBlocks(ext) {
 #ifndef NORTHLIGHT_REPLAY_STAND
         nativeCaptureDiagnostic=NorthlightNativeCapture::Session::requested();
 #endif

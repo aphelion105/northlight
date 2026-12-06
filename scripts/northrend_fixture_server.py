@@ -711,16 +711,6 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 if photo_mode:
                     system_message('Northlight Photo Mode. Enter .photo help in Say chat.')
                     flight_speed_update()
-                if roster:
-                    crowd = crowd_packets(roster, quests)
-                    for index, packet in enumerate(crowd):
-                        # Give the client an update interval between bursts while
-                        # the loading UI and first scene resources are active.
-                        if index:
-                            time.sleep(.2)
-                        send(0x0A9, packet)
-                    print(spawn_record(roster, b''.join(crowd)), flush=True)
-                send(0x390, bytes(4))  # Time sync request.
                 print(f'PLAYER_SPAWN map={map_id} position={spawn}', flush=True)
                 in_world = True
             elif opcode == 0x1DC and len(body) == 8:
