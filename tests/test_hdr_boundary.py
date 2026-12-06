@@ -30,9 +30,10 @@ spell = fp.src('spell_layer.h').read_text()
 start = spell.index('inline bool isRenderTargetTexture(')
 end = spell.index('\nenum class DrawType:', start)
 texture_test = 'namespace NorthlightSpellLayer {\n' + spell[start:end] + '\n}\n'
-assert source.count('if(spellOn||nameMask.setting||(hdr.supportsSubmission()&&hdr.dxvk)||gameParticlePair)'
-                    'shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(') == 2
-assert 'NorthlightShaderReads::scan(' in source
+shader_reads = source[source.index('    bool needsShaderReads()const{'):source.index('    const NorthlightShaderReads::ReadSet* spellReads(')]
+assert '||hdr.nativeOutput||' in shader_reads
+assert '||(hdr.supportsSubmission()&&hdr.dxvk)||' in shader_reads
+assert source.count('if(needsShaderReads())shaderReads[static_cast<void*>(*out)]=NorthlightShaderReads::scan(') == 2
 draw_hook = source[source.index('    template<class Capture,class Draw> HRESULT drawHook('):]
 assert draw_hook.index('const HRESULT resumed=hdrResumeWorld();if(FAILED(resumed))return resumed;') < draw_hook.index('prepareDrawImpl(')
 runs = []
