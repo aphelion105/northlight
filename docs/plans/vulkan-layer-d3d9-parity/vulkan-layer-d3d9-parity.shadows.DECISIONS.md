@@ -1,0 +1,3 @@
+# Decisions log: Vulkan layer D3D9 parity, shadows slice
+
+- Baseline (task 1.1, 2026-12-06, tree = `main` 6498245c + untracked build files + task 1.1 edits, no shared code touched): `python scripts/run_tests.py --suite gpu --strict` gave PASS=7 FAIL=47 SKIP=3, not the plan's 16-failure baseline; most fail with exit status 3221226505 (0xC0000409) on the dxvk/dxvk2 backends under `D:\Games\wow64\renderer-backends`, so this machine's GPU environment differs from the plan's. Failures recorded in `out/test-output/20261206-175423-60b2411a/results.tsv`. Later "no new failures" checks compare against this run (and the plan's list), and should be re-run on a quiet GPU first.

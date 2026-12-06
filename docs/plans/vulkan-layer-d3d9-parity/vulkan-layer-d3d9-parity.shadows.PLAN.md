@@ -206,7 +206,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 - *Depends on* nothing
 - *Try it* launch the stock client with the layer and `NORTHLIGHT_VKLAYER_EVIDENCE=Shadows`: the panel shows the new Shadows keys (and none without the variable), the log shows `STATICSUN native owned=… readable=…`, and the static sun shadow is applied after the `pre-ao scene` copy
 
-- [ ] **1.1 Move the tracker rows and gate every in-scope shadow key** — step 1
+- [x] **1.1 Move the tracker rows and gate every in-scope shadow key** — step 1
   - *Done when* `python scripts/run_tests.py --suite vklayer --strict` passes, including the new `vklayer_settings_fields.cpp` case and `test_vklayer_parity_inventory.py`
   - *Satisfies* AC-2, AC-5, AC-6, AC-17
   - *Commit* `Gate every Vulkan layer directional shadow key and move tree, celestial and refresh rows to their families`

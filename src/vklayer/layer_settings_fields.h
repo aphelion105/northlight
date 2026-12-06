@@ -27,6 +27,10 @@ inline const std::map<std::string, nlvk::Family>& gated() {
     static const std::map<std::string, F> keys = {
         {"SkyClouds", F::Sky}, {"SkyCloudCoverage", F::Sky}, {"CelestialEffects", F::Sky}, {"CelestialStyle", F::Sky}, {"AuroraStrength", F::Sky},
         {"WorldShadows", F::Shadows}, {"ShadowStrength", F::Shadows}, {"ShadowSoftness", F::Shadows}, {"ShadowContactRadius", F::Shadows}, {"ActorShadows", F::Shadows},
+        {"ShadowProvider", F::Shadows}, {"SoftShadows", F::Shadows}, {"ShadowDirectionSteps", F::Shadows}, {"StaticCacheSlices", F::Shadows},
+        {"FarShadowInterval", F::Shadows}, {"NearShadowInterval", F::Shadows}, {"ShadowPivotCorrection", F::Shadows}, {"ActorShadowDetail", F::Shadows},
+        {"ActorShadowRadius", F::Shadows}, {"ActorShadowBudgetMiB", F::Shadows}, {"ActorShadowCpuMs", F::Shadows}, {"MinSkinnedTriangles", F::Shadows},
+        {"BlobShadows", F::Shadows}, {"BlobShadowStrength", F::Shadows}, {"DisableOriginalTerrainShadows", F::Shadows}, {"terrain_radius", F::Shadows},
         {"LocalLights", F::LightsGi}, {"LocalLightLimit", F::LightsGi}, {"EquipmentLights", F::LightsGi}, {"PointShadows", F::LightsGi},
         {"PointShadowLimit", F::LightsGi}, {"PointShadowDistance", F::LightsGi},
         {"GI", F::LightsGi}, {"GIStrength", F::LightsGi}, {"GIRays", F::LightsGi}, {"GIBounces", F::LightsGi}, {"GIFastBVH", F::LightsGi},

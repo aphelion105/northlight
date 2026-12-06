@@ -28,10 +28,10 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `AOQuality` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. |
 | `AORadius` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. |
 | `AOStrength` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. |
-| `ActorShadowBudgetMiB` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ActorShadowCpuMs` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ActorShadowDetail` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ActorShadowRadius` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `ActorShadowBudgetMiB` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `ActorShadowCpuMs` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `ActorShadowDetail` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `ActorShadowRadius` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ActorShadows` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `AntiAliasing` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `AttachedLightShadows` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -64,19 +64,19 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `AutoParallaxShadowStrength` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `AutoParallaxShadows` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `AutoParallaxSteps` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `BlobShadowStrength` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `BlobShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `BlobShadowStrength` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `BlobShadows` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `CelestialEffects` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `CelestialStyle` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Clarity` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ColdLampBounds` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ContactAO` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. With a ready world the AO apply uses `Composite`'s upsample instead of D3D9's fold, and the pre-AO copy sits after probe GI. |
 | `Diagnostics` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Drives the layer per-frame diagnostic logs and the late `GPUBUDGET` lines. |
-| `DisableOriginalTerrainShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `DisableOriginalTerrainShadows` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Effects` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Master switch: 0 turns every layer feature off, gated ones included. Ctrl+Shift+F10 toggles it for the session. |
 | `EquipmentLights` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ExperimentalHDR` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `FarShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `FarShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `FineHighlights` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `FoamStrength` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `FogCloudDensity` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
@@ -97,7 +97,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `GIThreads` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Godrays` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `GpuBudgetMs` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Approximated | Layer uses `NorthlightGpuBudget::Controller` on its own pass time; level 3 cuts fog march steps 48 to 40. No CPU-bound check and no level-2 reflection-source cut, so only Approximated. |
-| `GrassShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `GrassShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | D3D9 reads no `GrassShadows`; the layer matches by also ignoring it. Shown greyed on the panel. |
 | `HDRAutoMaxEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRAutoMinEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRBloomStrength` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
@@ -119,12 +119,12 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `Lava` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `LocalLightLimit` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `LocalLights` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `MinSkinnedTriangles` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `MinSkinnedTriangles` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ModelNormalSampleGrid` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NameMask` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Always on with `Effects`. D3D9's `c3` clip check is replaced by the world-pass restriction (screen UI and name plates draw in later passes) plus a per-draw full-world viewport test. |
 | `NameMaskDebug` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Shows the name mask (50 % magenta over protected pixels) on the matched path; runs with AO and bloom. |
 | `NearReflection` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `NearShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `NearShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `NightBrightness` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `OpenWaterCrestFoam` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Palette` | celestial-profiles.ini [Appearance] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -156,10 +156,10 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `SandLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `SandLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `ShadowContactRadius` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `ShadowDirectionSteps` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ShadowPivotCorrection` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ShadowProvider` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ShadowRefreshCpuMs` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `ShadowDirectionSteps` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `ShadowPivotCorrection` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `ShadowProvider` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `ShadowRefreshCpuMs` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ShadowSoftness` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ShadowStrength` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ShortReflectionDistance` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference); added by the embedded settings schema. |
@@ -172,15 +172,15 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `SnowLens` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `SnowLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `SnowLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `SoftShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `SoftShadows` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `SpellFog` | northlight-quality.ini [Quality] | Fog and atmosphere | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `SpellLayer` | northlight-quality.ini [Quality] | Fog and atmosphere | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `SpellLayerClasses` | northlight-quality.ini [Quality] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `SpellTrace` | northlight-quality.ini [Quality] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `StaticCacheSlices` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `StaticCacheSlices` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `SurfaceBlur` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `TreeCanopy` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `TreeCrown` | northlight-quality.ini [Quality] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `TreeCanopy` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `TreeCrown` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Underwater` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `UnderwaterDaylight` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `UnderwaterScenery` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -306,9 +306,9 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `moon_glow_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_glow_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_horizon_haze` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_light` | celestial-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_light_mix` | celestial-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `moon_light_strength` | celestial-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `moon_light` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `moon_light_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `moon_light_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_terrain_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `night_blue_curve` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `night_blue_highlight_level` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -359,7 +359,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `night_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `night_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `night_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `shadow_contrast` | celestial-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `shadow_contrast` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_disc` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_disc_gain` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_disc_size` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -371,14 +371,14 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `sun_glow_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_glow_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_horizon_haze` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_light` | celestial-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_light_mix` | celestial-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `sun_light_strength` | celestial-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `sun_light` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `sun_light_mix` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `sun_light_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_surface_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_terrain_ice` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_terrain_snow` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `sun_wet_stone_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `terrain_radius` | shadow-range-profiles.ini [per zone] | Directional shadows | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `terrain_radius` | shadow-range-profiles.ini [per zone] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `tone_curve_strength` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 
 ## Keyless families

@@ -33,6 +33,18 @@ int main() {
     auto sky = field(0, "SkyClouds");
     CHECK(!nlvk::availableLayerSetting(sky, aoBloom));
     CHECK(nlvk::availableLayerSetting(sky, nlvk::Evidence::all()));
+    const nlvk::Evidence shadows{1u << unsigned(nlvk::Family::Shadows)};
+    for (const char* key : {"ShadowProvider", "SoftShadows", "ShadowDirectionSteps", "StaticCacheSlices", "FarShadowInterval", "NearShadowInterval",
+                            "ShadowPivotCorrection", "ActorShadowDetail", "ActorShadowRadius", "ActorShadowBudgetMiB", "ActorShadowCpuMs",
+                            "MinSkinnedTriangles", "BlobShadows", "BlobShadowStrength", "DisableOriginalTerrainShadows", "terrain_radius"}) {
+        auto f = field(0, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, shadows));
+    }
+    auto grass = field(0, "GrassShadows");   // D3D9 reads no GrassShadows
+    CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence{}));
+    CHECK(!nlvk::availableLayerSetting(grass, shadows));
+    CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence::all()));
     auto unknown = field(0, "SomethingElse");
     CHECK(!nlvk::availableLayerSetting(unknown, nlvk::Evidence::all()));
     CHECK(!unknown.hidden); // greyed, not hidden
