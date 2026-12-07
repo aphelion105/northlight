@@ -261,7 +261,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* where the Vulkan stream carries per-instance position, group and identity is in the decisions log, the radius-cap and budget logic tests and the GPU cases (`ActorShadowRadius=0/40`, `MinSkinnedTriangles=500`) pass, `ACTORSHADOW selected=… radius=… level=…` is logged, and no shadow code reads `gpuBudgetLevel`
   - *Satisfies* AC-3, AC-4, AC-11, AC-12, AC-17
   - *Commit* `Select Vulkan layer actor shadow casters with D3D9's selection and CPU budget`
-- [ ] **4.2 Render the actor detail map** — step 9
+- [x] **4.2 Render the actor detail map** — step 9
   - *Done when* the GPU case shows different actor shadow edges for `ActorShadowDetail=0/1`, an actor beyond the near cascade casts on a far receiver, and how `ActorShadowDetail=0` puts actors into the near cascade is in the decisions log
   - *Satisfies* AC-4, AC-12, AC-17
   - *Commit* `Add D3D9's actor detail shadow map to the Vulkan layer`

@@ -6,6 +6,7 @@
 #include "../world/shadow_transition.h"
 #include "../world/shadow_transition_math.h"
 #include "../shadows/cascade_anchor.h"
+#include "../shadows/actor_shadow_map.h"
 #include "../shadows/shadow_pivot.h"
 #include "../shadows/directional_refresh.h"
 #include "../shadows/flight_shadow.h"

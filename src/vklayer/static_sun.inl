@@ -4,10 +4,10 @@
 #include "static_sun_far.inl"
 #include "StaticSunCompositeExternal_frag.h"
 #include "static_sun_convert_frag.h"
+#include "static_sun_convert_actor_frag.h"
 
 constexpr uint32_t SunMapSize=1024;
 using SunRasterRows=float[4][4];
-const HostTarget* drawActorSun(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const SunRasterRows&,const float* pivot,const nlvk::AoSettings&);
 
 struct StaticSunFrame {
     const HostTarget *nearMap=nullptr,*farMap=nullptr;
@@ -16,7 +16,10 @@ struct StaticSunFrame {
     float fade[4]{};
     float strength=0;
     // Set by drawStaticSun (render maps) for drawStaticSunApply, which runs after the pre-AO copy.
-    const HostTarget *normals=nullptr,*actorMap=nullptr;
+    const HostTarget *normals=nullptr;
+    // Actor casters (step 9): merged into the cascades' converted maps, and the detail map with its D3D9 c68 rows.
+    const HostTarget *nearActors=nullptr,*farActors=nullptr,*detailMap=nullptr;
+    float actorMatrix[16]{};
     float sunFade=0;
     // D3D9-form light matrices (c7/c11), the quantised sun direction and the far extent for the compiled receiver.
     float nearMatrix[16]{},farMatrix[16]{},sunDirection[3]{},farRadius=NorthlightShadowCascades::FarRadius;
@@ -33,8 +36,14 @@ struct SunDeviceCascades {
     nlvk::SunCascadeState state;
     const HostTarget* targets[2]={};
     const void* casters[2]={};
+    float actorCenter[3]{};bool actorCenterValid=false; // the detail map's leashed centre
 };
 std::unordered_map<Device*,SunDeviceCascades> sunDeviceCascades;
+// Rasters the selected actors for this frame's cascades (actor_shadow_draw.inl): the detail map, and the casters
+// merged into the near and far maps.
+void drawSunActors(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const nlvk::AoSettings&,
+                   SunDeviceCascades&,const nlvk::SunCascadeState&,const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,
+                   NorthlightGI::Vec3 direction,StaticSunFrame&);
 
 #include "static_sun_receiver.inl"
 
@@ -187,7 +196,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         output.history[c]=old;output.fadeWeight[c]=fade.slot.weight();output.previousFrame[c]=fade.previous;
         output.previousDirection[c][0]=previous.x;output.previousDirection[c][1]=previous.y;output.previousDirection[c][2]=previous.z;
     }
-    output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearPlan.rows,sunState.rawPivotValid?sunState.rawPivot:nullptr,settings):nullptr;
+    if(settings.actorShadows)drawSunActors(dev,cb,frame,world,state,settings,*cascades,sunState,nearRows,farMap?&farRows:nullptr,keptNear,output);
     output.mapsReady=true;
     return true;
 }
@@ -199,7 +208,6 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     if(!output.mapsReady)return false;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
     const HostTarget *nearMap=output.nearMap,*farMap=output.farMap,*normals=output.normals;
-    const HostTarget* actorMap=output.actorMap;
     const float sunFade=output.sunFade;
     const auto* scene=hostSceneCopy(dev,cb,frame,"scene","static sun copy");
     if(!scene)return false;
@@ -210,12 +218,6 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     std::copy_n(output.nearOffset,3,rows[6]);
     std::memcpy(rows[7],output.nearRows,sizeof output.nearRows);
     rows[14][0]=rows[14][2]=1.f;
-    if(actorMap){
-        std::memcpy(rows[10],output.nearRows,sizeof output.nearRows);
-        for(float& component:rows[12])component=-component;
-        rows[12][3]+=1.f;
-        std::copy_n(output.nearOffset,3,rows[13]);rows[14][1]=1.f;
-    }
     std::copy_n(state.lightDirection,3,rows[16]);
     std::copy_n(state.direct,3,rows[17]);std::copy_n(state.ambient,3,rows[18]);
     rows[21][0]=settings.staticShadows*.01f;rows[21][1]=settings.staticShadowSoftness*.01f;
@@ -249,7 +251,6 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     // The shared resolver statically declares every cascade. Disabled cascades
     // still require valid descriptors even though their coverage flags are off.
     for(unsigned binding=5;binding<=12;++binding)resolve.textures[binding]={nearMap->view};
-    if(actorMap)resolve.textures[6]={actorMap->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     if(farMap)resolve.textures[7]={farMap->view};
     resolve.textures[14]={normals->view};resolve.textures[15]={visibility->view,true};
     resolve.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;

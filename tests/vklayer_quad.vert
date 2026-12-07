@@ -21,7 +21,8 @@ void main()
     vec2 position = mix(rectangle.xy, rectangle.zw, corner);
 #ifdef NORTHLIGHT_TEST_SHADOW_ACTOR
     // The test actor uses a regular perspective clip w like the stock model.
-    const float distance = 24.0;
+    // The push constant depth carries the distance when it is above 10 (NORTHLIGHT_TEST_ACTOR_DISTANCE), else 24 yards.
+    const float distance = quad.depth > 10.0 ? quad.depth : 24.0;
     float depth = (distance - .2) * (2500.0 / 2499.8);
     if (vDrawIndex != 0u && draws[vDrawIndex].shadowBaseOffset != 0u) {
         vec4 row = rows[draws[vDrawIndex].shadowBaseOffset + 21u];

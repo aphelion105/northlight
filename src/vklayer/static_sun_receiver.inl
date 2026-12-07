@@ -4,7 +4,8 @@
 // the apply composite reads in place of its own projection.
 
 // One layer map -> D3D9 form (1 - depth, rows flipped, +.5 texel offset absorbed; see static_sun_convert.frag).
-const HostTarget* convertSunMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& map,const char* targetName,const char* passName){
+const HostTarget* convertSunMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& map,const char* targetName,const char* passName,
+                                const HostTarget* actors=nullptr){
     const HostTarget* converted;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -14,16 +15,20 @@ const HostTarget* convertSunMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,
     HostPass pass;
     pass.name=passName;pass.code=static_sun_convert_frag_spv;pass.bytes=sizeof static_sun_convert_frag_spv;
     pass.target=converted;pass.textures[0]={map.view};
+    if(actors){ // the actor casters of this cascade join the converted map (static_sun_convert_actor.frag)
+        pass.code=static_sun_convert_actor_frag_spv;pass.bytes=sizeof static_sun_convert_actor_frag_spv;
+        pass.textures[1]={actors->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    }
     return hostDraw(dev,cb,frame,pass)?converted:nullptr;
 }
 
 // Visibility of the sun for every half-resolution cell; null when a pass could not be recorded.
-const HostTarget* drawSunReceiver(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+const HostTarget* drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
                                   const nlvk::AoSettings& settings,const HostTarget& water,const StaticSunFrame& sun){
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
-    const HostTarget* nearMap=convertSunMap(dev,cb,frame,*sun.nearMap,"static sun map d3d9","static sun map convert");
+    const HostTarget* nearMap=convertSunMap(dev,cb,frame,*sun.nearMap,"static sun map d3d9","static sun map convert",sun.nearActors);
     if(!nearMap)return nullptr;
-    const HostTarget* farMap=sun.farMap?convertSunMap(dev,cb,frame,*sun.farMap,"static sun far map d3d9","static sun far map convert"):nullptr;
+    const HostTarget* farMap=sun.farMap?convertSunMap(dev,cb,frame,*sun.farMap,"static sun far map d3d9","static sun far map convert",sun.farActors):nullptr;
     const HostTarget* visibility;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -125,4 +130,62 @@ const HostTarget* drawSunReceiver(Device* dev,VkCommandBuffer cb,HostFrame& fram
     pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
                 VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
     return hostDraw(dev,cb,frame,pass)?visibility:nullptr;
+}
+
+// D3D9's actor map resolve (ActorTiles x2, then ActorShadow or ActorShadowUniform by SoftShadows) into the sun channel of the
+// visibility, combined with the static visibility by min as UnifiedDirectionalShadow does and as the hard path combines
+// ActorVisibility (world_effects_lighting.hlsl:185).
+bool drawSunActorVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
+                            const HostTarget& water,const StaticSunFrame& sun,const HostTarget& visibility){
+    constexpr uint32_t Mid=NorthlightActorShadowMap::Size/NorthlightActorShadowMap::TileStep,Tiles=NorthlightActorShadowMap::Size/NorthlightActorShadowMap::TileTexels;
+    const uint32_t width=frame.world.key.w,height=frame.world.key.h;
+    const HostTarget *mid,*tiles;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        mid=hostTarget(dev,frame,"actor tiles mid",Mid,Mid,VK_FORMAT_R32_SFLOAT);
+        tiles=hostTarget(dev,frame,"actor tiles",Tiles,Tiles,VK_FORMAT_R32_SFLOAT);
+    }
+    if(!mid||!tiles)return false;
+    float rows[116][4]{};
+    const auto& projection=state.projection;
+    NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
+                                          projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
+    std::copy_n(state.position,3,rows[6]);rows[6][3]=1.f;
+    std::copy_n(sun.sunDirection,3,rows[16]);
+    rows[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;rows[24][1]=2.f;
+    rows[35][0]=NorthlightWorldMath::InverseShadowDepth;
+    rows[115][0]=settings.staticShadows*.01f;rows[115][1]=settings.staticShadowSoftness*.01f;
+    rows[115][2]=settings.staticShadowContactRadius*.01f;rows[115][3]=1.f;
+    std::memcpy(rows[68],sun.actorMatrix,sizeof sun.actorMatrix);
+    rows[72][0]=1.f;rows[72][1]=1.f/NorthlightActorShadowMap::Size;rows[72][2]=NorthlightActorShadowMap::Radius;
+
+    HostPass pass;
+    pass.rows=rows;pass.rowCount=std::size(rows);
+    auto entry=nlvk::directionalActorTiles();
+    pass.name="actor tiles";pass.code=entry.code;pass.bytes=entry.bytes;pass.target=mid;
+    pass.textures[5]={sun.detailMap->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    if(!hostDraw(dev,cb,frame,pass))return false;
+    rows[72][1]=1.f/Mid;
+    pass.name="actor tiles coarse";pass.target=tiles;pass.textures[5]={mid->view};
+    if(!hostDraw(dev,cb,frame,pass))return false;
+
+    entry=settings.shadow.soft?nlvk::directionalActorShadow():nlvk::directionalActorShadowUniform();
+    HostPass resolve;
+    resolve.rows=rows;resolve.rowCount=std::size(rows);
+    resolve.name="actor shadow visibility";resolve.code=entry.code;resolve.bytes=entry.bytes;
+    resolve.target=&visibility;resolve.loadTarget=true;
+    resolve.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    resolve.textures[1]={sun.normals->view};resolve.textures[4]={water.view};
+    resolve.textures[5]={sun.detailMap->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    resolve.textures[6]={tiles->view};
+    resolve.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,
+                   VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_MIN,VK_COLOR_COMPONENT_R_BIT};
+    return hostDraw(dev,cb,frame,resolve);
+}
+
+const HostTarget* drawSunReceiver(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+                                  const nlvk::AoSettings& settings,const HostTarget& water,const StaticSunFrame& sun){
+    const HostTarget* visibility=drawSunStaticVisibility(dev,cb,frame,state,settings,water,sun);
+    if(!visibility||!sun.detailMap)return visibility;
+    return drawSunActorVisibility(dev,cb,frame,state,settings,water,sun,*visibility)?visibility:nullptr;
 }

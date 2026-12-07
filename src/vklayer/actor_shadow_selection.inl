@@ -15,6 +15,7 @@ struct ActorSelectionDevice {
     std::vector<char> keep;
     LARGE_INTEGER lastEnd{};
     bool logged=false;unsigned lastLog=0;
+    std::unordered_set<uint32_t> inDetail; // palette groups whose caster is in the detail map (Stay hysteresis)
 };
 std::unordered_map<Device*,ActorSelectionDevice> actorSelections;
 
@@ -43,11 +44,19 @@ const unsigned char* actorBinding(Device* dev,const SetBinding& binding,VkDevice
     return bufferBytes(dev,binding.buffer,binding.offset+offset,size);
 }
 
-// The draws of the actor map that the selection leaves out. Walks the secondaries as replayActorProjection does.
-std::unordered_set<const ReplayOp*> selectActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,
-        const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,const float* pivot,const nlvk::AoSettings& settings){
+// The draws the selection leaves out, and (with an actor detail map) the kept draws that lie inside it.
+// D3D9 tests each caster's bounds against Inset and Stay of the map; the stream carries only the palette root, so the
+// root is tested against those limits minus DetailRootMargin yards of body (decisions log, task 4.2).
+struct ActorSelection {
+    std::unordered_set<const ReplayOp*> dropped,inside;
+};
+constexpr float DetailRootMargin=2.f;
+ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,
+        const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,const float* pivot,const nlvk::AoSettings& settings,
+        const float* detailMatrix=nullptr){
     namespace A=nlvk::actor_selection;
-    std::unordered_set<const ReplayOp*> dropped;
+    ActorSelection result;
+    auto& dropped=result.dropped;
     const A::Config config{settings.shadow.actorRadius,settings.shadow.actorBudgetMiB,settings.shadow.actorCpuMs,settings.shadow.minSkinnedTriangles};
     std::vector<A::Candidate> candidates;std::vector<const ReplayOp*> ops;
     uint32_t unreadable=0x80000000u;
@@ -86,18 +95,31 @@ std::unordered_set<const ReplayOp*> selectActorCasters(Device* dev,const OpenPas
             candidates.push_back(candidate);ops.push_back(&op);
         }
     }
-    if(candidates.empty())return dropped;
+    if(candidates.empty())return result;
     std::lock_guard<std::mutex> guard(hostLock);
     try{
         auto& device=actorSelections[dev];
         const auto report=device.selector.select(candidates,device.keep,config,state.position,pivot);
         for(size_t i=0;i<ops.size();++i)if(!device.keep[i])dropped.insert(ops[i]);
+        if(detailMatrix){
+            const float margin=DetailRootMargin/NorthlightActorShadowMap::Radius;
+            std::unordered_set<uint32_t> now;
+            for(size_t i=0;i<ops.size();++i){
+                if(!device.keep[i]||!candidates[i].hasRoot)continue;
+                const auto& root=candidates[i].root;
+                float c[3];
+                for(unsigned axis=0;axis<3;++axis)c[axis]=root[0]*detailMatrix[axis]+root[1]*detailMatrix[4+axis]+root[2]*detailMatrix[8+axis]+detailMatrix[12+axis];
+                const float limit=(device.inDetail.count(candidates[i].group)?NorthlightActorShadowMap::Stay:NorthlightActorShadowMap::Inset)-margin;
+                if(std::max(std::fabs(c[0]),std::fabs(c[1]))<=limit&&c[2]>0&&c[2]<1){result.inside.insert(ops[i]);now.insert(candidates[i].group);}
+            }
+            device.inDetail.swap(now);
+        }else device.inDetail.clear();
         const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
         if(!device.logged||present-device.lastLog>=600u){
             device.logged=true;device.lastLog=present;
             logf("ACTORSHADOW selected=%zu radius=%u level=%u candidates=%zu small=%zu mode=%d",
                  report.selected,report.radius,report.level,report.candidates,report.small,int(report.mode));
         }
-    }catch(const std::bad_alloc&){dropped.clear();}
-    return dropped;
+    }catch(const std::bad_alloc&){dropped.clear();result.inside.clear();}
+    return result;
 }

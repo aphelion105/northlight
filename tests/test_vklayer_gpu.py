@@ -100,9 +100,9 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'near_shadow_interval': 'NearShadowInterval', 'soft_shadows': 'SoftShadows',
                       'shadow_softness': 'ShadowSoftness', 'shadow_contact': 'ShadowContactRadius',
                       'actor_radius': 'ActorShadowRadius', 'actor_budget': 'ActorShadowBudgetMiB',
-                      'min_skinned': 'MinSkinnedTriangles', 'actor_cpu': 'ActorShadowCpuMs'}
+                      'min_skinned': 'MinSkinnedTriangles', 'actor_cpu': 'ActorShadowCpuMs', 'actor_detail': 'ActorShadowDetail'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
-              'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON',
+              'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON', 'actor_in_detail': 'ACTOR_IN_DETAIL',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
 GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMENT_FOG',
                     'catalogue_point_shadows': 'CATALOGUE_POINT_SHADOWS', 'regionalfog': 'REGIONAL_FOG',
@@ -116,7 +116,7 @@ KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffec
                   'static_shadows': 'Shadows', 'shadow_direction_steps': 'Shadows', 'far_shadow_interval': 'Shadows',
                   'near_shadow_interval': 'Shadows', 'soft_shadows': 'Shadows', 'shadow_softness': 'Shadows',
                   'shadow_contact': 'Shadows', 'actor_radius': 'Shadows', 'actor_budget': 'Shadows', 'min_skinned': 'Shadows',
-                  'actor_cpu': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
+                  'actor_cpu': 'Shadows', 'actor_detail': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
                   'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
                   'equipment_fog': 'Fog', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
                   'catalogue_point_shadows': 'LightsGi,Shadows', 'static_mirror': 'Tideglass'}
@@ -197,7 +197,7 @@ def write_quality_ini(root, keys):
 sun_frames = {}   # the extra frames of the last run(sun_step=...), by file suffix
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, **settings):
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, actor_distance=None, sun_direction=None, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -239,6 +239,10 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_AO_GROOVE'] = '1'
     if actor_scene:
         env['NORTHLIGHT_TEST_ACTOR_SCENE'] = 'indirect' if actor_scene == 'indirect' else '1'
+    if actor_distance:
+        env['NORTHLIGHT_TEST_ACTOR_DISTANCE'] = str(actor_distance)
+    if sun_direction:
+        env['NORTHLIGHT_TEST_SUN_DIRECTION'] = sun_direction
     if actor_mirror:
         env['NORTHLIGHT_TEST_ACTOR_MIRROR'] = '1'
     if receiver_plane:
@@ -1595,6 +1599,31 @@ assert kept_frame == shadowed and 'ACTORSHADOW selected=1 radius=40 level=0' in 
 open_frame, open_log = run(3, actor_shadows=1, actor_radius=0, **actor_options)
 assert open_frame == shadowed and 'ACTORSHADOW selected=1 radius=0 level=0' in open_log, open_log[-1600:]
 print('actor selection: the triangle floor removes the actor; radius, budget and CPU budget keep a lone actor')
+
+# ActorShadowDetail: 1 rasters the actor into D3D9's 1024 map of 24 yards around the pivot and filters it with the compiled
+# contact-hardening entry; 0 puts the actor into the near cascade (merged into the converted near map). Both cast; the edges differ.
+coarse_frame, coarse_log = run(3, actor_shadows=1, actor_detail=0, **actor_options)
+near_frame, near_log = run(3, actor_shadows=1, actor_detail=1, **actor_options)  # the fixture root is 11 yards from the pivot: outside the map
+fine_frame, fine_log = run(3, actor_shadows=1, actor_detail=1, actor_in_detail=1, **actor_options)
+assert near_frame == coarse_frame, 'an actor outside the detail map left the near cascade'
+assert 'ACTORSHADOW detail map inside=0' not in fine_log and 'ACTORSHADOW detail map' in fine_log and 'ACTORSHADOW detail map' not in coarse_log, fine_log[-1600:]
+assert shadow_darkness(coarse_frame, clear) > 400 and shadow_darkness(fine_frame, clear) > 400, 'an actor detail setting lost the shadow'
+assert coarse_frame != fine_frame, 'ActorShadowDetail 0 and 1 gave the same actor shadow edges'
+print(f'actor detail map: detail 0 and 1 differ in {sum(a != b for ra, rb in zip(coarse_frame, fine_frame) for a, b in zip(ra, rb))} pixels')
+# The far cascade replays the selected actors with its own matrix (D3D9 world_directional_pass.inl:324-346). The actor is 100 yards out,
+# beyond the near map (48 yards around the pivot), under a low sun that throws its shadow onto the far wall; only the far map can
+# carry it. A small far caster out of view keeps the far map alive. Sweep, 2026-12-07: 24 yd casts with either map, 100 yd only with the far one.
+write_world_geometry([(150, -1, 60), (150, 1, 60), (150, 1, 62), (150, -1, 62)], faces)
+far_scene = dict(shadow_options, haze_scene='static-sun-actor-far', static_shadows=125, actor_distance=100, sun_direction='-.8,0,.6')
+far_off, _ = run(3, actor_shadows=0, **far_scene)
+far_on, far_actor_log = run(3, actor_shadows=1, **far_scene)
+near_off, _ = run(3, actor_shadows=0, **dict(far_scene, static_shadow_far=0))
+near_on, _ = run(3, actor_shadows=1, **dict(far_scene, static_shadow_far=0))
+assert 'actor far map' in far_actor_log, far_actor_log[-1600:]
+assert shadow_darkness(far_on, far_off) > 400, 'an actor beyond the near cascade did not cast on a far receiver'
+assert shadow_darkness(near_on, near_off) == 0, 'the near cascade shaded an actor that lies beyond it'
+print(f'actor far cascade: shadow {shadow_darkness(far_on, far_off)} on the far wall with the far map, {shadow_darkness(near_on, near_off)} without')
+write_world_geometry([(46, -3, 0), (46, 3, 0), (46, 3, 4), (46, -3, 4)], faces)
 
 # The executed GPU commands supply firstInstance and the count. Only the
 # skinned draw whose projection rows match the active world can cast a shadow.

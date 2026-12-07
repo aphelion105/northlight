@@ -56,7 +56,8 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
                                const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,
                                VkRenderPass pass,VkFramebuffer framebuffer,uint32_t width,uint32_t height,
                                const float (&matrix)[4][4],bool colour,const char* name,const VkViewport* projectedViewport=nullptr,
-                               const std::unordered_set<const ReplayOp*>* dropped=nullptr){
+                               const std::unordered_set<const ReplayOp*>* dropped=nullptr,
+                               const std::unordered_set<const ReplayOp*>* only=nullptr){
     constexpr auto shaders=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     const VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
     dev->CmdPipelineBarrier(cb,shaders,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
@@ -96,6 +97,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
             if(op.kind!=ReplayOp::Actor||!variant.pipeline)continue;
             VkPipeline pipeline=variant.pipeline;
             if(dropped&&dropped->count(&op))continue;
+            if(only&&!only->count(&op))continue;
             if(op.instances){
                 if(!actorProjectionMatches(dev,op,state.projection))continue;
                 ++draws.direct;
@@ -118,8 +120,30 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
     return draws;
 }
 
-const HostTarget* drawActorSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,
-                               const nlvk::FrameState& state,const SunRasterRows& sunRows,const float* pivot,const nlvk::AoSettings& settings){
+// Column-major transform from the stock clip coordinates to a light's clip (conventional, non-reversed depth).
+// rows[r] are the light's x, y, depth rows as clip_r = rows[r][0..2] . (world - anchor) + rows[r][3].
+void actorMapMatrix(const nlvk::FrameState& state,const float (&rows)[3][4],const float* anchor,bool reversedDepth,float (&matrix)[4][4]){
+    std::memset(matrix,0,sizeof matrix);
+    for(unsigned row=0;row<3;++row){
+        const float sign=row==2&&reversedDepth?-1.f:1.f;
+        for(unsigned axis=0;axis<3;++axis){
+            float value=0;
+            for(unsigned k=0;k<3;++k)value+=rows[row][k]*state.inverseView[axis*4+k];
+            const float scale=axis==0?1.f/state.projection.px:axis==1?-1.f/state.projection.py:1.f;
+            matrix[axis][row]=value*sign*scale;
+        }
+        float offset=rows[row][3];
+        for(unsigned k=0;k<3;++k)offset+=rows[row][k]*(state.position[k]-(anchor?anchor[k]:0.f));
+        matrix[3][row]=row==2&&reversedDepth?1.f-offset:offset;
+    }
+    matrix[3][3]=1.f;
+}
+
+// Rasters the selected actors into a 1024 depth map (cleared to 1, nearest kept). null when nothing was drawn.
+const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
+                               const char* targetName,const float (&matrix)[4][4],
+                               const std::unordered_set<const ReplayOp*>* dropped,const std::unordered_set<const ReplayOp*>* only,
+                               ActorProjectionDraws& draws){
     if(!dev->actorSun.enabled||!frame.regs||!state.hazeInputs)return nullptr;
     const auto pass=dev->actorSun.pass;
     if(!pass)return nullptr;
@@ -127,9 +151,9 @@ const HostTarget* drawActorSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
     VkFramebuffer framebuffer=VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> guard(hostLock);
-        for(const auto& item:frame.targets)if(!std::strcmp(item.first,"actor sun map"))map=&item.second;
+        for(const auto& item:frame.targets)if(!std::strcmp(item.first,targetName))map=&item.second;
         if(!map){
-            frame.targets.emplace_back("actor sun map",HostTarget{});
+            frame.targets.emplace_back(targetName,HostTarget{});
             auto& target=frame.targets.back().second;
             if(!hostImage(dev,SunMapSize,SunMapSize,VK_FORMAT_D32_SFLOAT,target,
                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,1,VK_IMAGE_ASPECT_DEPTH_BIT)){
@@ -142,29 +166,59 @@ const HostTarget* drawActorSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
         if(!framebuffer)return nullptr;
         if(!actorReplaySet(dev,frame))return nullptr;
     }
-
-    // Column-major transform from the stock clip coordinates to conventional
-    // (non-reversed) actor depth. Clip w is the original view-space distance.
-    float matrix[4][4]{};
-    for(unsigned row=0;row<3;++row){
-        const float sign=row==2?-1.f:1.f;
-        for(unsigned axis=0;axis<3;++axis){
-            float value=0;
-            for(unsigned k=0;k<3;++k)value+=sunRows[row][k]*state.inverseView[axis*4+k];
-            const float scale=axis==0?1.f/state.projection.px:axis==1?-1.f/state.projection.py:1.f;
-            matrix[axis][row]=value*sign*scale;
-        }
-        float offset=sunRows[row][3];
-        for(unsigned k=0;k<3;++k)offset+=sunRows[row][k]*(state.position[k]-sunRows[3][k]);
-        matrix[3][row]=row==2?1.f-offset:offset;
-    }
-    matrix[3][3]=1.f;
-    const auto dropped=selectActorCasters(dev,world,state,dev->actorSun.variants,pivot,settings);
-    const auto draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
-                                           SunMapSize,SunMapSize,matrix,false,"actor sun map",nullptr,&dropped);
+    draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
+                                SunMapSize,SunMapSize,matrix,false,targetName,nullptr,dropped,only);
     if(!draws.direct&&!draws.indirect)return nullptr;
     if(!dev->actorSun.drawn.exchange(true))logf("STATICSUN actors active map=%s direct draws=%u",state.map,draws.direct);
     if(draws.indirect&&!dev->actorSun.indirectDrawn.exchange(true))logf("STATICSUN actor indirect replay batches=%u",draws.indirect);
-    record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     return map;
+}
+
+void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
+                   const nlvk::AoSettings& settings,SunDeviceCascades& cascades,const nlvk::SunCascadeState& sunState,
+                   const nlvk::SunMatrixRows& nearRows,const nlvk::SunMatrixRows* farRows,NorthlightGI::Vec3 direction,StaticSunFrame& output){
+    const auto firstRows=[](const nlvk::SunMatrixRows& rows)->const float (&)[3][4]{return reinterpret_cast<const float (&)[3][4]>(rows);};
+    // The detail map (ActorShadowDetail=1): D3D9's 1024 map around the raw pivot, leashed, placed with the kept sun direction.
+    float mapMatrix[16]{};
+    bool detail=false;
+    if(settings.shadow.actorDetail&&sunState.rawPivotValid){
+        const NorthlightGI::Vec3 pivot(sunState.rawPivot[0],sunState.rawPivot[1],sunState.rawPivot[2]);
+        const NorthlightGI::Vec3 centre=NorthlightActorShadowMap::leash(NorthlightGI::Vec3(cascades.actorCenter[0],cascades.actorCenter[1],cascades.actorCenter[2]),
+                                                                    cascades.actorCenterValid,pivot,direction);
+        cascades.actorCenter[0]=centre.x;cascades.actorCenter[1]=centre.y;cascades.actorCenter[2]=centre.z;cascades.actorCenterValid=true;
+        NorthlightActorShadowMap::matrix(centre,pivot,direction,mapMatrix);
+        detail=NorthlightActorShadowMap::finiteMatrix(mapMatrix);
+    }
+    const auto selection=selectActorCasters(dev,world,state,dev->actorSun.variants,sunState.rawPivotValid?sunState.rawPivot:nullptr,settings,
+                                            detail?mapMatrix:nullptr);
+    float matrix[4][4];
+    ActorProjectionDraws draws;
+    // The near cascade skips the casters the detail map draws, as D3D9 does (nearActorSkip).
+    auto nearDropped=selection.dropped;
+    nearDropped.insert(selection.inside.begin(),selection.inside.end());
+    actorMapMatrix(state,firstRows(nearRows),nearRows[3],true,matrix);
+    output.nearActors=drawActorMap(dev,cb,frame,world,state,"actor sun map",matrix,&nearDropped,nullptr,draws);
+    if(output.nearActors)record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+    // The far cascade replays every selected caster with its own matrix, so actors beyond the near map still cast.
+    if(farRows&&output.farMap){
+        actorMapMatrix(state,firstRows(*farRows),(*farRows)[3],true,matrix);
+        output.farActors=drawActorMap(dev,cb,frame,world,state,"actor far map",matrix,&selection.dropped,nullptr,draws);
+        if(output.farActors)record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+    }
+    if(!detail)return;
+    float rows[3][4];
+    for(unsigned r=0;r<3;++r){for(unsigned k=0;k<3;++k)rows[r][k]=mapMatrix[4*k+r];rows[r][3]=mapMatrix[12+r];}
+    actorMapMatrix(state,rows,nullptr,false,matrix);
+    output.detailMap=drawActorMap(dev,cb,frame,world,state,"actor detail map",matrix,&selection.dropped,&selection.inside,draws);
+    if(!output.detailMap)return;
+    record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
+    // The compiled actor filter reads the map as D3D9's pixel grid does: rows flipped (v = .5 - y/2) and a half texel added.
+    // The layer rasters ideally, so the matrix handed to it carries the flip and cancels the half texel.
+    constexpr float texel=1.f/NorthlightActorShadowMap::Size;
+    std::memcpy(output.actorMatrix,mapMatrix,sizeof mapMatrix);
+    for(unsigned k=0;k<4;++k)output.actorMatrix[4*k+1]=-output.actorMatrix[4*k+1];
+    output.actorMatrix[12]-=texel;output.actorMatrix[13]+=texel;
+    static unsigned lastLog=0;
+    const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
+    if(present-lastLog>=600u||!lastLog){lastLog=present;logf("ACTORSHADOW detail map inside=%zu dropped=%zu",selection.inside.size(),selection.dropped.size());}
 }

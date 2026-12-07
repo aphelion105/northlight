@@ -95,7 +95,9 @@ struct ModelData {
         std::memcpy(bytes+160+152,&block,sizeof block);
         const float scale=2500.f/(2500.f-.2f);
         const float projection[16]={1.1f,0,0,0, 0,1.96f,0,0, 0,0,scale,-.2f*scale, 0,0,1,0};
-        const float fog[]={-.005f,1.5f,1.f,0},rgb[]={.2f,.4f,.65f,1};
+        // NORTHLIGHT_TEST_ACTOR_IN_DETAIL: bone 0's view depth (row block+2, .w) becomes the shadow pivot distance (12), which
+        // puts the actor's palette root inside the actor detail map; otherwise it is 1 yard from the camera.
+        const float fog[]={-.005f,1.5f,1.f,0},rgb[]={.2f,.4f,.65f,std::getenv("NORTHLIGHT_TEST_ACTOR_IN_DETAIL")?12.f:1.f};
         static_assert(RowOffset+16*(block+47)+sizeof fog<=IndexOffset);
         std::memcpy(bytes+RowOffset+16*(block+19),projection,sizeof projection);
         std::memcpy(bytes+RowOffset+16*(block+47),fog,sizeof fog);
@@ -619,9 +621,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }
         }
         if(i==5){
-            const Quad q=indirectActor?Quad{{-.325f,0.f,-.275f,.55f},{1,1,1,.375f},Box}
+            Quad q=indirectActor?Quad{{-.325f,0.f,-.275f,.55f},{1,1,1,.375f},Box}
                 :actorScene?Quad{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box}
                                    :Quad{{-.1f,-.1f,.1f,.1f},{1,1,1,.375f},Box};
+            if(shadowActor&&std::getenv("NORTHLIGHT_TEST_ACTOR_DISTANCE"))q.depth=float(std::atof(std::getenv("NORTHLIGHT_TEST_ACTOR_DISTANCE")));
             const VkViewport viewport{0,0,float(W),float(H),0,shadowActor&&!reflectionScene?.94f:1.f};const VkRect2D scissor{{0,0},{W,H}};
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
             vkCmdSetScissor(secondaries[i],0,1,&scissor);
@@ -687,7 +690,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(hazePose&&!std::strcmp(hazePose,"haze-ramp"))clears[1].depthStencil.depth=.93938f;
     if(hazePose&&(!std::strcmp(hazePose,"static-sun")||!std::strcmp(hazePose,"static-sun-fog")))clears[1].depthStencil.depth=.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-far"))clears[1].depthStencil.depth=.9388f;
-    if(shadowActor&&!reflectionScene)clears[1].depthStencil.depth=.9334f;
+    if(shadowActor&&!reflectionScene)clears[1].depthStencil.depth=hazePose&&!std::strcmp(hazePose,"static-sun-actor-far")?.9388f:.9334f;
     if(hazePose&&!std::strcmp(hazePose,"static-sun-blend"))clears[1].depthStencil.depth=.9364f;
     if(hazePose&&!std::strncmp(hazePose,"catalogue-",10)){
         clears[0].color={{.24f,.24f,.24f,.375f}};
