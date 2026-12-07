@@ -6,6 +6,7 @@
 #include "native_shadow_state.h"
 #include "actor_selection.h"
 #include "terrain_shadow_spirv.h"
+#include "blob_shadow.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "../src/core/key_edge.h"
 #include <cstdio>
@@ -685,11 +686,92 @@ static void terrainShadow(){
         CHECK(r.status==T::Status::Unsafe&&r.code.empty());}    // S read by an unknown instruction
 }
 
+// Blob decal filter (plan step 13): the draw action, the content check on uncompressed and BC1 uploads, and the fade rewrite.
+static std::vector<uint8_t> blobBc1(const std::vector<uint8_t>& rgba){
+    std::vector<uint8_t> out;
+    for(unsigned by=0;by<8;++by)for(unsigned bx=0;bx<8;++bx){
+        unsigned sum=0,inside=0;uint32_t indices=0;
+        for(unsigned i=0;i<16;++i){
+            const uint8_t* p=&rgba[((by*4+i/4)*32+bx*4+i%4)*4];
+            if(p[3]>=128){sum+=p[0];++inside;}else indices|=3u<<(2*i);
+        }
+        const unsigned grey=inside?sum/inside:255,v=(grey>>3)<<11|(grey>>2)<<5|(grey>>3);
+        const uint8_t block[8]={uint8_t(v),uint8_t(v>>8),uint8_t(v),uint8_t(v>>8),uint8_t(indices),uint8_t(indices>>8),uint8_t(indices>>16),uint8_t(indices>>24)};
+        out.insert(out.end(),block,block+8);
+    }
+    return out;
+}
+static void blobShadow(){
+    namespace B=nlvk::blob;
+    // D3D9's bands: strength 0 hides, 1..99 fades a modulate draw and hides any other, 100 and an inactive filter keep it.
+    CHECK(B::action(0,true,true)==B::Action::Skip);
+    CHECK(B::action(0,false,true)==B::Action::Skip);
+    CHECK(B::action(50,true,true)==B::Action::Faint);
+    CHECK(B::action(50,false,true)==B::Action::Skip);
+    CHECK(B::action(99,true,true)==B::Action::Faint);
+    CHECK(B::action(100,false,true)==B::Action::Draw);
+    CHECK(B::action(0,true,false)==B::Action::Draw);
+    CHECK(B::effectiveStrength(false,50)==0&&B::effectiveStrength(true,50)==50&&B::effectiveStrength(true,500)==100);
+    // BlobShadows=0 acts alone (also without terrain shadows or ShadowProvider); otherwise the terrain shadow and ActorShadows are needed.
+    CHECK(B::filterActive(true,false,false,false));
+    CHECK(!B::filterActive(true,true,false,true)&&!B::filterActive(true,true,true,false)&&B::filterActive(true,true,true,true));
+    CHECK(!B::filterActive(false,false,true,true));   // Shadows family off: the settings sit at their off-defaults
+    CHECK(B::modulateBlend(true,0,4,0)&&B::modulateBlend(true,0,0,2)&&!B::modulateBlend(true,0,1,1)&&!B::modulateBlend(false,0,4,0)&&!B::modulateBlend(true,1,4,0));
+    // Recognition: the reference as RGBA8 and as BC1 matches; a flat grey and a block of noise do not.
+    const auto reference=NorthlightShadowBlobModel::referencePixels();
+    auto bgra=reference;for(size_t i=0;i<bgra.size();i+=4)std::swap(bgra[i],bgra[i+2]);
+    CHECK(B::isBlob(B::FormatB8G8R8A8,bgra.data(),bgra.size()));
+    CHECK(B::isBlob(B::FormatR8G8B8A8,reference.data(),reference.size()));
+    const auto bc1=blobBc1(reference);
+    CHECK(bc1.size()==B::levelBytes(B::FormatBc1Rgba));
+    CHECK(B::isBlob(B::FormatBc1Rgba,bc1.data(),bc1.size()));
+    CHECK(!B::isBlob(B::FormatBc1Rgba,bc1.data(),bc1.size()-1));   // short data
+    std::vector<uint8_t> flat(32*32*4,128);
+    CHECK(!B::isBlob(B::FormatR8G8B8A8,flat.data(),flat.size()));
+    std::vector<uint8_t> opaque=reference;for(size_t i=3;i<opaque.size();i+=4)opaque[i]=255;
+    CHECK(!B::isBlob(B::FormatR8G8B8A8,opaque.data(),opaque.size()));
+    // The fade: one vec4 colour output at location 0, stored once, becomes c*s+(1-s) (alpha unchanged).
+    using namespace nlvk::actor_spirv;
+    const auto word=[](uint32_t count,uint32_t op){return (count<<16)|op;};
+    float half=.5f;uint32_t halfBits;std::memcpy(&halfBits,&half,4);
+    std::vector<uint32_t> code{0x07230203,0x10000,0,11,0,
+        word(2,17),1,word(3,14),0,1,word(6,15),4,9,0x6e69616d,0,8,word(3,16),9,7,word(4,71),8,30,0,
+        word(2,19),1,word(3,33),2,1,word(3,22),3,32,word(4,23),4,3,4,word(4,32),5,3,4,word(4,43),3,6,halfBits,
+        word(7,44),4,7,6,6,6,6,word(4,59),5,8,3,
+        word(5,54),1,9,0,2,word(2,248),10,word(3,62),8,7,word(1,253),word(1,56)};
+    const Module original(code.data(),code.size());
+    CHECK(original.valid&&original.entry(4)==9);
+    const auto faded=B::fade(original,50);
+    CHECK(!faded.empty());
+    if(!faded.empty()){
+        const Module changed(faded.data(),faded.size());
+        CHECK(changed.valid&&faded[3]==code[3]+8);
+        const auto* store=changed.find(Store,3,[](const auto* op){return op[1]==8;});
+        CHECK(store&&store[2]!=7);
+        CHECK(changed.find(133,5,[&](const auto* op){return op[3]==7;})!=nullptr);   // FMul of the stored value
+    }
+    CHECK(B::fade(original,0).empty()&&B::fade(original,100).empty());
+    auto twice=code;   // a second store to the output (the client's decal shader has several): each one is faded
+    twice.insert(twice.end()-2,{word(3,62),8,7});
+    const auto fadedTwice=B::fade(Module(twice.data(),twice.size()),50);
+    CHECK(!fadedTwice.empty());
+    if(!fadedTwice.empty()){
+        const Module changed(fadedTwice.data(),fadedTwice.size());
+        CHECK(changed.valid&&fadedTwice[3]==twice[3]+10);
+        unsigned stores=0,raw=0;
+        for(const auto* op:changed.instructions)if(opcode(op)==Store&&op[1]==8){++stores;if(op[2]==7)++raw;}
+        CHECK(stores==2&&raw==0);
+    }
+    CHECK(std::string(B::fadeWhy(Module(twice.data(),twice.size())))=="ok");
+    auto noOutput=code;noOutput[19]=1;   // location 1 is not the colour output
+    CHECK(B::fade(Module(noOutput.data(),noOutput.size()),50).empty());
+}
+
 int main(int argc,char** argv){
     actorSelection();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

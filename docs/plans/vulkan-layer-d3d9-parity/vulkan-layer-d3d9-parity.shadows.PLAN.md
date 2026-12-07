@@ -292,7 +292,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1
 
-- [ ] **7.1 Hide or fade the blob shadow decal** — step 13
+- [x] **7.1 Hide or fade the blob shadow decal** — step 13
   - *Done when* the decal format and whether the decal is reached by bindless index or by set are recorded in the decisions log, the `blobAction` logic tests pass, and the GPU case shows hidden at 0, fainter at 50, unchanged at 100, hidden with `BlobShadows=0`, unchanged with Shadows off
   - *Satisfies* AC-3, AC-4, AC-9, AC-10, AC-12, AC-17
   - *Commit* `Filter the client's blob shadow decal in the Vulkan layer as D3D9 does`

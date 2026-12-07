@@ -49,6 +49,11 @@ struct StockMaterialData {
         const uint32_t textureIndices[]={1u<<16,terrain?(5u<<16)|1u:2u<<16,
                                          terrain?(6u<<16)|2u:3u<<16,terrain?7u<<16:4u<<16};
         std::memcpy(bytes+DrawOffset+160+128,textureIndices,sizeof textureIndices);
+        if(std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")){   // draw 1 samples element 1, in a packed high half like the client's records
+            const bool inlinePath=std::getenv("NORTHLIGHT_TEST_BLOB_DECAL_PATH")&&!std::strcmp(std::getenv("NORTHLIGHT_TEST_BLOB_DECAL_PATH"),"inline");
+            const uint32_t decal[]={0,inlinePath?0u:1u<<16,0,0};   // inline: no bindless slot at all
+            std::memcpy(bytes+DrawOffset+160+128,decal,sizeof decal);
+        }
         std::memcpy(bytes+DrawOffset+160+144,&one,sizeof one);
         std::memcpy(bytes+DrawOffset+160+152,&one,sizeof one);
         const struct { unsigned index; float value[4]; } registers[]={
@@ -101,7 +106,7 @@ struct StockMaterialData {
                 std::memcpy(bytes+RowsOffset+(18+row.index)*16,row.value,sizeof row.value);
             }
         }
-        vkUnmapMemory(device,bufferMemory);
+        if(!std::getenv("NORTHLIGHT_TEST_BLOB_DECAL"))vkUnmapMemory(device,bufferMemory);   // the layer reads draw records through the mapping
 
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType=VK_IMAGE_TYPE_2D;ii.format=VK_FORMAT_R8G8B8A8_UNORM;ii.extent={Size,Size,1};

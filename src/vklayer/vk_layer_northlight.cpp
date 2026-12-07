@@ -107,6 +107,7 @@
 #include "atmosphere_terrain.h"
 #include "lens_weather_world.h"
 #include "vklayer_logic.h"   // projection, settings and effect-row helpers (tested alone)
+#include "blob_shadow.h"       // blob decal filter logic (tested alone)
 #include "shared_quality.h"
 #include "../settings/settings_service.h"
 #include "layer_settings_fields.h"
@@ -238,6 +239,8 @@ std::atomic<bool> equipmentFogTraceWanted{false};
     X(CreateShaderModule) X(DestroyShaderModule) X(CreateGraphicsPipelines) X(CreatePipelineLayout) X(DestroyPipelineLayout) X(CreateDescriptorSetLayout) \
     X(CreateRenderPass) X(DestroyRenderPass) X(CreateRenderPass2) X(CreateRenderPass2KHR) X(CreateFramebuffer) X(CreateImage) \
     X(AllocateMemory) X(FreeMemory) X(MapMemory) X(UnmapMemory) X(CreateBuffer) X(BindBufferMemory) X(UpdateDescriptorSets) \
+    X(CreateDescriptorUpdateTemplate) X(CreateDescriptorUpdateTemplateKHR) X(DestroyDescriptorUpdateTemplate) X(DestroyDescriptorUpdateTemplateKHR) \
+    X(UpdateDescriptorSetWithTemplate) X(UpdateDescriptorSetWithTemplateKHR) \
     X(AllocateCommandBuffers) X(FreeCommandBuffers) X(DestroyCommandPool) X(BeginCommandBuffer) X(ResetCommandBuffer) X(ResetCommandPool) \
     X(CmdBeginRenderPass) X(CmdBeginRenderPass2) X(CmdBeginRenderPass2KHR) \
     X(CmdEndRenderPass) X(CmdEndRenderPass2) X(CmdEndRenderPass2KHR) X(CmdNextSubpass) \
@@ -632,6 +635,38 @@ void overlaySwapchainNew(Device* dev,const VkSwapchainCreateInfoKHR* info,VkSwap
 void overlaySwapchainGone(Device* dev,VkSwapchainKHR swapchain);
 bool replayableDynamic(VkDynamicState s);
 #include "actor_shadow_device.inl"
+// Blob decal filter (blob_shadow.inl, included after bufferBytes).
+struct BlobDraw {bool skip=false;VkPipeline faint=VK_NULL_HANDLE,original=VK_NULL_HANDLE;};
+void blobImageCreated(VkImage image,const VkImageCreateInfo& info);
+void blobUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const VkBufferImageCopy* regions);
+void blobDescriptors(Device* dev,uint32_t count,const VkWriteDescriptorSet* writes,uint32_t copies,const VkCopyDescriptorSet* sources);
+void blobModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule module);
+void blobModuleGone(VkShaderModule module);
+void blobPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreateInfo& info);
+void blobPipelineGone(Device* dev,VkPipeline pipeline);
+void blobShadowFree(Device* dev);
+void blobTemplateCreated(VkDescriptorUpdateTemplate handle,const VkDescriptorUpdateTemplateCreateInfo& info);
+void blobTemplateGone(VkDescriptorUpdateTemplate handle);
+void blobPushOther();
+void blobTemplateUpdate(Device* dev,VkDescriptorSet set,VkDescriptorUpdateTemplate handle,const void* data);
+void blobBindPipeline(VkCommandBuffer cb,VkPipeline pipeline);
+void blobBindSets(VkCommandBuffer cb,uint32_t first,uint32_t count,const VkDescriptorSet* list);
+BlobDraw blobDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance,uint32_t count);
+void blobPush(Device* dev,VkCommandBuffer cb,uint32_t set,uint32_t count,const VkWriteDescriptorSet* writes);
+BlobDraw blobIndirect(Device* dev,VkCommandBuffer cb,bool indexed,VkBuffer buffer,VkDeviceSize offset,uint32_t count,uint32_t stride,VkBuffer countBuffer,VkDeviceSize countOffset);
+void blobShadowUpdate(const nlvk::AoSettings& s);
+// Fades an indirect call: the faint pipeline is bound for the rest of the hook and the original restored on the way out.
+struct BlobScope {
+    Device* dev;VkCommandBuffer cb;BlobDraw blob;
+    BlobScope(Device* d,VkCommandBuffer c,const BlobDraw& b):dev(d),cb(c),blob(b){if(blob.faint)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,blob.faint);}
+    ~BlobScope(){if(blob.faint)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,blob.original);}
+    BlobScope(const BlobScope&)=delete;BlobScope& operator=(const BlobScope&)=delete;
+};
+template<class F> void blobDrawn(Device* dev,VkCommandBuffer cb,const BlobDraw& blob,F&& draw){
+    if(blob.faint)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,blob.faint);
+    draw();
+    if(blob.faint)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,blob.original);
+}
 
 VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical,const VkDeviceCreateInfo* info,const VkAllocationCallbacks* alloc,VkDevice* out){
     Instance* inst=instanceOf(physical);
@@ -746,7 +781,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);spellConsumerFree(dev);overlayDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);spellConsumerFree(dev);overlayDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -842,6 +877,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
             terrainCandidate=cls.value==nlvk::DrawClass::Terrain;
         }
         if(terrainCandidate)terrainShadowModule(dev,info,*out,h);
+        blobModule(dev,info,*out);
         if(actorCandidate){
             const nlvk::actor_spirv::Module code(info->pCode,info->codeSize/sizeof(uint32_t));
             if(nlvk::actor_spirv::vertex(code)){
@@ -867,6 +903,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
 
 VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device,VkShaderModule shader,const VkAllocationCallbacks* alloc){
     Device* dev=deviceOf(device);
+    blobModuleGone(shader);
     if(dev->actorSun.enabled){
         const auto destroy=[&](VkShaderModule derived){dev->DestroyShaderModule(device,derived,nullptr);};
         forgetActorShadow(dev->actorSun.vertex,shader,destroy);
@@ -990,6 +1027,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
     }
     for(uint32_t i=0;i<count;++i)if(out[i]){
         spellConsumerPipeline(dev,out[i],infos[i]);
+        blobPipeline(dev,out[i],infos[i]);
         if(classes[i]==nlvk::DrawClass::Terrain){
             trackTerrainWeatherPipeline(dev,out[i],infos[i]);
             terrainAutoPipeline(dev,out[i],infos[i]);
@@ -1122,6 +1160,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     Device* dev=deviceOf(device);
     const VkResult r=dev->CreateImage(device,info,alloc,out);
     if(r==VK_SUCCESS)auroraImage(dev,*out,*info);
+    if(r==VK_SUCCESS)blobImageCreated(*out,*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
         logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
@@ -1222,8 +1261,29 @@ VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device,uint32_t writeCo
         }
     }
     auroraDescriptors(dev,writeCount,writes,copyCount,copies);
+    blobDescriptors(dev,writeCount,writes,copyCount,copies);
     dev->UpdateDescriptorSets(device,writeCount,writes,copyCount,copies);
 }
+
+#define NL_TEMPLATE_HOOKS(SUFFIX)\
+VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorUpdateTemplate##SUFFIX(VkDevice device,const VkDescriptorUpdateTemplateCreateInfo* info,const VkAllocationCallbacks* alloc,VkDescriptorUpdateTemplate* out){\
+    Device* dev=deviceOf(device);\
+    const VkResult result=dev->CreateDescriptorUpdateTemplate##SUFFIX(device,info,alloc,out);\
+    if(result==VK_SUCCESS&&info&&out)blobTemplateCreated(*out,*info);\
+    return result;\
+}\
+VKAPI_ATTR void VKAPI_CALL DestroyDescriptorUpdateTemplate##SUFFIX(VkDevice device,VkDescriptorUpdateTemplate handle,const VkAllocationCallbacks* alloc){\
+    blobTemplateGone(handle);\
+    deviceOf(device)->DestroyDescriptorUpdateTemplate##SUFFIX(device,handle,alloc);\
+}\
+VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSetWithTemplate##SUFFIX(VkDevice device,VkDescriptorSet set,VkDescriptorUpdateTemplate handle,const void* data){\
+    Device* dev=deviceOf(device);\
+    blobTemplateUpdate(dev,set,handle,data);\
+    dev->UpdateDescriptorSetWithTemplate##SUFFIX(device,set,handle,data);\
+}
+NL_TEMPLATE_HOOKS()
+NL_TEMPLATE_HOOKS(KHR)
+#undef NL_TEMPLATE_HOOKS
 
 // ---- marker pass -----------------------------------------------------------------------------------
 // With NORTHLIGHT_VKLAYER_MARKER=1 the layer draws a magenta square into the world target right after
@@ -1346,6 +1406,7 @@ const unsigned char* bufferBytes(Device* dev,VkBuffer buffer,VkDeviceSize offset
     if(at<mi->second.mapOffset||at+need>mi->second.mapOffset+mappedBytes(mi->second))return nullptr;
     return static_cast<const unsigned char*>(mi->second.mapped)+(at-mi->second.mapOffset);
 }
+#include "blob_shadow.inl"
 
 // Called once per world pass (under frameLock). Returns the projection read this frame, or the last one read;
 // false until one has been read.
@@ -2066,6 +2127,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
     auroraForgetPipeline(dev,pipeline);
     terrainAutoForgetPipeline(dev,pipeline);
     terrainShadowForgetPipeline(dev,pipeline);
+    blobPipelineGone(dev,pipeline);
     spellConsumerForgetPipeline(dev,pipeline);
     if(dev->actorSun.enabled){
         const auto destroy=[&](const nlvk::actor_shadow::Variant& variant){
@@ -2872,6 +2934,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND"))return;
 #endif
     terrainShadowUpdate(s);
+    blobShadowUpdate(s);
     const ActorCpuTimer cpuTimer(dev,s.actorShadows?s.shadow.actorCpuMs:0u);
     HostWorld world;
     if(!hostWorld(dev,pass,world))return;
@@ -2930,6 +2993,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     bool nativeOwned=true;
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater&&nativeOwned;
+    blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
     const bool directCatalogue=s.catalogueLamps&&s.catalogueLampLimit&&outdoorFog&&!underwater;
     const bool probeGiEnabled=s.probeGi&&s.probeGiStrength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
     const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};
@@ -3555,6 +3619,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoin
         spellConsumerBind(dev,cb,pipeline);
         if(auto* replay=replayOf(cb))replay->aurora.pipeline=pipeline;
         bindClass(dev,cb,pipeline);replayPipeline(cb,pipeline);
+        blobBindPipeline(cb,pipeline);
         pipeline=terrainShadowBound(dev,pipeline);
     }
     dev->CmdBindPipeline(cb,point,pipeline);
@@ -3563,7 +3628,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoin
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t first,uint32_t count,
                                                  const VkDescriptorSet* list,uint32_t dynamicCount,const uint32_t* dynamicOffsets){
     Device* dev=deviceOf(cb);
-    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){auroraBindSets(cb,layout,first,count,list);spellConsumerBindSets(dev,cb,first,count);}
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){auroraBindSets(cb,layout,first,count,list);spellConsumerBindSets(dev,cb,first,count);blobBindSets(cb,first,count,list);}
     if(first<=3&&3<first+count){
         dev->lastSet3.store(list[3-first],std::memory_order_relaxed);
         if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)
@@ -3616,7 +3681,7 @@ VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer cb,VkPipelineLayout 
     deviceOf(cb)->CmdPushConstants(cb,layout,stages,offset,size,values);
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSetKHR(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t set,uint32_t count,const VkWriteDescriptorSet* writes){
-    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&count)spellConsumerBindSets(deviceOf(cb),cb,set,1);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&count){spellConsumerBindSets(deviceOf(cb),cb,set,1);blobPush(deviceOf(cb),cb,set,count,writes);}
     record(cb,fmt("PUSH_DESCRIPTORS set=%u writes=%u",set,count));
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS&&replayOf(cb)){
         auto copy=std::make_shared<PushedWrites>();
@@ -3670,9 +3735,11 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
-    if(keep){
+    BlobDraw blob;
+    if(keep)blob=blobDraw(deviceOf(cb),cb,fi,v);
+    if(keep&&!blob.skip){
         auto* dev=deviceOf(cb);
-        drawWithSpellFog(dev,cb,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});
+        drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});});
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
             replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
@@ -3690,8 +3757,10 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     }
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
-    if(keep){
-        drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});
+    BlobDraw blob;
+    if(keep)blob=blobDraw(dev,cb,finst,n);
+    if(keep&&!blob.skip){
+        drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
             replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
@@ -3699,7 +3768,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         }
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,n,s,VK_NULL_HANDLE,0));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT count=%u",n)+NL_CLASS_TEXT);
     if(keep){
@@ -3710,7 +3779,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDevic
         if(n)replayActorDraw(cb,0,0,0,draw);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,n,s,VK_NULL_HANDLE,0));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDEXED_INDIRECT count=%u",n)+NL_CLASS_TEXT);
     if(keep){
@@ -3721,7 +3790,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
         if(n)replayActorDraw(cb,0,0,0,draw);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -3733,7 +3802,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuff
         if(restore)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,restore);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))
         record(cb,fmt("DRAW_INDEXED_INDIRECT_COUNT buffer=%llx+%llu count=%llx+%llu max=%u stride=%u",hid(b),(unsigned long long)o,hid(cbuf),(unsigned long long)co,max,s)+NL_CLASS_TEXT);
@@ -3745,7 +3814,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCountKHR(VkCommandBuffer cb,VkB
         if(restore)dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,restore);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
     if(keep){
@@ -3756,7 +3825,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,Vk
         if(max)replayActorDraw(cb,0,0,0,draw);
     }
 }
-VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){
+VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
     NL_DRAW_GATE(cb);
     if(capturing.load(std::memory_order_relaxed))record(cb,fmt("DRAW_INDIRECT_COUNT max=%u",max)+NL_CLASS_TEXT);
     if(keep){
@@ -3803,6 +3872,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,Vk
     record(cb,fmt("UPLOAD_IMAGE %llx regions=%u",hid(d),n));
     auto* dev=deviceOf(cb);
     auroraUpload(dev,cb,s,d,n,r);
+    blobUpload(dev,s,d,n,r);
     dev->CmdCopyBufferToImage(cb,s,d,l,n,r);
 }
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkImageLayout l,VkBuffer d,uint32_t n,const VkBufferImageCopy* r){
@@ -3882,6 +3952,12 @@ VKAPI_ATTR void VKAPI_CALL CmdExecuteCommands(VkCommandBuffer cb,uint32_t n,cons
         blockWaterScene(cb,scope,primary); \
         deviceOf(cb)->name(cb NL_WATER_UNPAREN arguments); \
     }
+#define NL_PUSH_GUARD(name,parameters,arguments) \
+    VKAPI_ATTR void VKAPI_CALL name(VkCommandBuffer cb NL_WATER_UNPAREN parameters){ \
+        blobPushOther(); \
+        blockWaterScene(cb,false,false); \
+        deviceOf(cb)->name(cb NL_WATER_UNPAREN arguments); \
+    }
 NL_WATER_GUARD(CmdBeginQuery,true,true,(,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags),(,pool,query,flags))
 NL_WATER_GUARD(CmdBeginQueryIndexedEXT,true,true,(,VkQueryPool pool,uint32_t query,VkQueryControlFlags flags,uint32_t index),(,pool,query,flags,index))
 NL_WATER_GUARD(CmdBeginConditionalRenderingEXT,true,true,(,const VkConditionalRenderingBeginInfoEXT* info),(,info))
@@ -3902,12 +3978,12 @@ NL_WATER_GUARD(CmdWaitEvents2KHR,false,true,(,uint32_t count,const VkEvent* even
 NL_WATER_GUARD(CmdWriteTimestamp,false,false,(,VkPipelineStageFlagBits stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
 NL_WATER_GUARD(CmdWriteTimestamp2,false,false,(,VkPipelineStageFlags2 stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
 NL_WATER_GUARD(CmdWriteTimestamp2KHR,false,false,(,VkPipelineStageFlags2 stage,VkQueryPool pool,uint32_t query),(,stage,pool,query))
-NL_WATER_GUARD(CmdPushDescriptorSetWithTemplate,false,false,(,VkDescriptorUpdateTemplate t,VkPipelineLayout layout,uint32_t set,const void* data),(,t,layout,set,data))
-NL_WATER_GUARD(CmdPushDescriptorSetWithTemplateKHR,false,false,(,VkDescriptorUpdateTemplate t,VkPipelineLayout layout,uint32_t set,const void* data),(,t,layout,set,data))
-NL_WATER_GUARD(CmdPushDescriptorSet2,false,false,(,const VkPushDescriptorSetInfo* info),(,info))
-NL_WATER_GUARD(CmdPushDescriptorSet2KHR,false,false,(,const VkPushDescriptorSetInfo* info),(,info))
-NL_WATER_GUARD(CmdPushDescriptorSetWithTemplate2,false,false,(,const VkPushDescriptorSetWithTemplateInfo* info),(,info))
-NL_WATER_GUARD(CmdPushDescriptorSetWithTemplate2KHR,false,false,(,const VkPushDescriptorSetWithTemplateInfo* info),(,info))
+NL_PUSH_GUARD(CmdPushDescriptorSetWithTemplate,(,VkDescriptorUpdateTemplate t,VkPipelineLayout layout,uint32_t set,const void* data),(,t,layout,set,data))
+NL_PUSH_GUARD(CmdPushDescriptorSetWithTemplateKHR,(,VkDescriptorUpdateTemplate t,VkPipelineLayout layout,uint32_t set,const void* data),(,t,layout,set,data))
+NL_PUSH_GUARD(CmdPushDescriptorSet2,(,const VkPushDescriptorSetInfo* info),(,info))
+NL_PUSH_GUARD(CmdPushDescriptorSet2KHR,(,const VkPushDescriptorSetInfo* info),(,info))
+NL_PUSH_GUARD(CmdPushDescriptorSetWithTemplate2,(,const VkPushDescriptorSetWithTemplateInfo* info),(,info))
+NL_PUSH_GUARD(CmdPushDescriptorSetWithTemplate2KHR,(,const VkPushDescriptorSetWithTemplateInfo* info),(,info))
 #undef NL_WATER_GUARD
 #undef NL_WATER_UNPAREN
 VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport* v){

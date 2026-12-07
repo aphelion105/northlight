@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <vulkan/vulkan.h>
 #include "../src/vklayer/spell_fog_admission.h"
+#include "../src/shadows/shadow_blob_model.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -156,6 +157,7 @@ struct ModelData {
 };
 
 #include "vklayer_wmo_gpu.inl"
+#include "vklayer_blob_gpu.inl"
 #include "vklayer_hdr_gpu.inl"
 #include "vklayer_spell_fog_consumer.inl"
 
@@ -276,7 +278,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const char* spellFog=std::getenv("NORTHLIGHT_TEST_SPELL_FOG");
     const bool spellFogConsumer=spellFog&&!std::strncmp(spellFog,"consumer-",9);
     const char* terrainShader=std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER");
+    const char* blobDecal=std::getenv("NORTHLIGHT_TEST_BLOB_DECAL");
     const char* materialShader=terrainShader?terrainShader:std::getenv("NORTHLIGHT_TEST_WMO_CAVITY");
+    if(!materialShader)materialShader=blobDecal;
     const bool indirectActor=indirectActorFixture();
     const bool quads=shaderDir&&!hdrReference&&!actorScene&&!spellFog&&!materialShader&&(!hazePose||std::getenv("NORTHLIGHT_TEST_HAZE_QUADS"));
     const unsigned secondaryCount=hazePose||actorScene?6:5;
@@ -295,6 +299,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     SpellFogConsumerFixture fogConsumer;
     if(waterScene&&!hazePose&&model.create(device,false,true))return 1;
     if(materialShader&&(!shaderDir||material.create(device,terrainShader!=nullptr)))return 1;
+    BlobDecalData decal;
+    if(blobDecal&&decal.create(device,family,material))return 1;
     if(shaderDir&&!hdrReference){
         auto module=[&](const char* name,VkShaderModule& m){
             const std::string path=std::string(shaderDir)+"\\"+name;
@@ -375,6 +381,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             const bool blended=std::getenv("NORTHLIGHT_TEST_WMO_BLEND")!=nullptr;
             blend.blendEnable=blended;
             ds.depthWriteEnable=!blended;
+            if(blobDecal){   // the client's decal blend: DST_COLOR*ZERO, a modulate
+                blend.blendEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;
+                blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_DST_COLOR;
+                blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+            }
         }
         VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&effectPipe));
         if(nameMaskFixture){
@@ -480,6 +491,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 const VkRect2D scissor{{int32_t(draw*W/2),0},{W/2,H}};
                 vkCmdSetViewport(secondaries[i],0,1,&viewport);
                 vkCmdSetScissor(secondaries[i],0,1,&scissor);
+                if(decal.inlineSet)   // the client's path: a set 0 of its own, rewritten per draw
+                    vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,quadLayout,0,1,
+                                            draw?&decal.inlineSet:&material.sets[0],0,nullptr);
                 if(terrainShader)
                     vkCmdDrawIndexedIndirectCount(secondaries[i],material.buffer,
                         StockMaterialData::IndirectOffset+draw*sizeof(VkDrawIndexedIndirectCommand),
@@ -821,6 +835,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyPipeline(device,magmaPipe,nullptr);
     vkDestroyPipeline(device,opaquePipe,nullptr);
     vkDestroyPipelineLayout(device,quadLayout,nullptr);
+    if(blobDecal)decal.destroy(device);
     if(materialShader)material.destroy(device);
     vkDestroyFramebuffer(device,framebuffer,nullptr);
     if(earlierPass)vkDestroyRenderPass(device,earlierPass,nullptr);
@@ -891,7 +906,7 @@ int main(int argc,char** argv){
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     const bool indirect=indirectActorFixture()||std::getenv("NORTHLIGHT_TEST_WATER_SCENE")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER");
     const char* spellFogMode=std::getenv("NORTHLIGHT_TEST_SPELL_FOG");
-    const bool stockMaterial=std::getenv("NORTHLIGHT_TEST_WMO_CAVITY")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER")||
+    const bool stockMaterial=std::getenv("NORTHLIGHT_TEST_WMO_CAVITY")||std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_TERRAIN_WEATHER")||
                              (spellFogMode&&!std::strncmp(spellFogMode,"consumer-",9));
     if(indirect||stockMaterial||magmaQueues){
         VkPhysicalDeviceVulkan12Features supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -917,6 +932,9 @@ int main(int argc,char** argv){
     if(const char* mode=std::getenv("NORTHLIGHT_TEST_MAGMA_SHADE_SEQUENCE");mode&&!std::strcmp(mode,"2"))
         if(render(device,family,argv[1],shaders,colorOnly,false))return 1;
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
+    // The layer's blob filter state is set when a world pass starts recording, after the secondaries are recorded; the client's
+    // next frame sees it, so the decal case judges the second frame.
+    if(std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")&&render(device,family,argv[1],shaders,colorOnly))return 1;
     if(std::getenv("NORTHLIGHT_TEST_OVERLAY_DRAW")){
         // The layer draws a clipped settings-panel quad list onto its own offscreen image (settings_overlay.inl).
         using Selftest=int(*)(VkDevice,VkQueue,uint32_t,uint32_t*,uint32_t*,uint32_t*);

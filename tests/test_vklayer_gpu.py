@@ -20,6 +20,7 @@ sys.path.insert(0, str(fp.REPO / 'scripts'))
 import build_vulkan_layer as layer  # noqa: E402
 from vklayer_hdr_fixture import check_hdr_fixture, compile_hdr_fixture  # noqa: E402
 from vklayer_terrain_weather_gpu import check_terrain_weather  # noqa: E402
+from vklayer_blob_gpu import check_blob_decal  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 
 W, H = 320, 180
@@ -602,6 +603,7 @@ for scene in ('direct', 'indirect'):
 # Only this second build can supply the frame inputs normally read from the game.
 check_wmo_cavity(out, exe, fixture_dir)
 check_wmo_cavity(out / 'wmo-shadowed', exe, fixture_dir, shadowed=True)
+check_blob_decal(out, exe, fixture_dir)
 if stock_terrain := os.environ.get('NORTHLIGHT_TEST_STOCK_TERRAIN_SHADERS'):
     check_terrain_weather(out / 'terrain-production', exe, layer_dir, Path(stock_terrain))
     check_terrain_weather(out / 'terrain-fixture', exe, fixture_dir, Path(stock_terrain), auto_fixture=True)
