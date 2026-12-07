@@ -2,6 +2,35 @@
 
 The scene contains 128 actors and 16 outfits. Each process verified the roster and 128 character-name responses. The camera held for four seconds, turned left for 4.5 seconds and reversed for 4.5 seconds. The usual warmup was 20 seconds. The test used a GeForce RTX 4090, Ryzen 9 9950X3D, Windows, 2560 × 1440 at one sample, unlimited background FPS and `gxFixLag=0`. Northlight used HDR10 except in the two Fast SDR rows. The reference client used the same game assets with the renderer DLL removed and system D3D9 in SDR.
 
+## x86 camera pacing on 8 December 2026
+
+The three baseline runs used the published Windows x86 0.4.1 assets from
+commit `8a097737`. The two candidate runs used the same game executable, assets
+and 128-NPC roster on system D3D9. The final baseline followed the candidate
+runs. All five used 2560 × 1440, HDR10, one sample,
+full Quality, `StreamFrameSkip=0`, a visible background window with unlimited
+FPS and the 96 MiB L3 CPU group on the Ryzen 9 9950X3D. A 20-second warmup
+preceded the four-second hold and two opposite 4.5-second turns. The RTX 4090
+used classic D3D9 and the HDR10 CPU transfer. Profiling ran separately.
+
+| Metric | Baseline left | Updated left | Baseline right | Updated right |
+| --- | ---: | ---: | ---: | ---: |
+| Mean FPS, median across runs | 49.4 | 50.8 | 51.6 | 52.1 |
+| p95 frame interval, median across runs, ms | 25.6 | 24.4 | 23.4 | 21.8 |
+| Longest frame across runs, ms | 68.9 | 65.1 | 78.3 | 42.5 |
+| Frames above 33.3 ms, mean count per run | 3.7 | 3.0 | 3.0 | 3.0 |
+
+In the baseline profile, scene submission occupied 51–53 ms on the two
+slowest turning frames and the combined material and normal path wrote roughly 1,000
+model draws per frame. The enclosing material draw now restores the game
+vertex and pixel shaders directly after successful nested normal submission.
+A partial bind still restores the material pair before retrying the draw.
+
+One separate SDR control loaded only system D3D9. PresentMon and the Windows
+D3D9 Present trace agreed on an 83.6 ms frame at the start of the first turn.
+The Northlight build still showed a first-turn hitch. Two left-turn frames per
+run exceeded 50 ms on both builds.
+
 ## Full Quality with an active display on 6 December 2026
 
 All four clients entered Ratchet with 128 distinct characters and requested all 128 names. The loopback server now sends the roster once on entering the world. The effective Quality settings and shader bundle matched on both architectures. Moving caster shadows, model materials, GI and fog were enabled. The native runs used classic system D3D9 with HDR10. DXVK 3.2 used the current fresh-install window colour setting.

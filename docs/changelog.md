@@ -24,6 +24,7 @@
 
 ### Native D3D9 and Photo Mode on x86 and x64
 
+- Combined model material and normal draws now restore the game shaders once. In the native x86 Ratchet test with 128 NPCs, the 95th-percentile frame interval improved on both turns. [December 8 measurements](investigations/ratchet-crowd-native-d3d9.md#x86-camera-pacing-on-8-december-2026)
 - Verified that the x86 and x64 release DLLs select system D3D9, DXVK 3.2 and DXVK 2.7.1 and handle valid, missing and corrupt shader assets. Both settings parsers verified the full Photo Mode profile. The displayless Ratchet rerun produced no images or FPS measurements. [Windows release verification](investigations/ratchet-crowd-native-d3d9.md#windows-release-verification)
 - Updated the HDR scene/UI, weather shadow and material capture tests to exercise the current renderer paths and device memory query.
 - The Windows Photo Mode profile uses the full Quality preset on x86 and x64. Northlight directional, moving-caster and grass shadows and enhanced model materials remain enabled. The profile renders every frame.

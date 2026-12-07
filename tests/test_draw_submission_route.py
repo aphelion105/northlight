@@ -33,7 +33,7 @@ constexpr int D3DRS_STENCILREF=57;
 inline bool SUCCEEDED(HRESULT hr){return hr>=0;}
 struct IDirect3DVertexShader9{};
 struct IDirect3DPixelShader9{};
-struct NorthlightNativeModelNormals{enum{PairValid=1};};
+struct NorthlightNativeModelNormals{enum{PairValid=1,OuterRestoresVertex=2,OuterRestoresPixel=4};};
 namespace NorthlightDrawSnapshot {
 struct Draw{D3DPRIMITIVETYPE type;INT base;UINT minimum,vertices,start,primitives;bool indexed;};
 }
@@ -74,6 +74,7 @@ struct Model {
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
     bool fusedMaterial=false,canopyPatch=false;
+    unsigned normalProof=0;
     IDirect3DVertexShader9 materialVertex;
     IDirect3DPixelShader9 materialPixel,canopyPixel;
     IDirect3DPixelShader9* activePixel=nullptr;
@@ -157,7 +158,8 @@ struct Model {
     }
     template<class F,class Prove> HRESULT submitHybridModelNormals(F f,Prove prove){
         assert(stages.back()==Canopy&&hybridNormalDraw);
-        hybridNormalDraw->written=prove(hybridNormalDraw->shader.p,&materialVertex,activePixel)==NorthlightNativeModelNormals::PairValid;
+        normalProof=prove(hybridNormalDraw->shader.p,&materialVertex,activePixel);
+        hybridNormalDraw->written=normalProof&NorthlightNativeModelNormals::PairValid;
         return f();
     }
     template<class F,class S> HRESULT geometryDraw(F raw,bool native,S submit){
@@ -227,6 +229,8 @@ int main(){
         unsigned draws=0;
         const auto hr=device.submitGameMaterial([&]{++draws;return 23;},[](auto*,auto*){return nullptr;});
         assert(hr==23&&draws==1&&hybrid.written==(material&&matches&&!canopy));
+        using M=NorthlightNativeModelNormals;
+        assert(device.normalProof==(hybrid.written?(M::PairValid|M::OuterRestoresVertex|M::OuterRestoresPixel):0u));
         assert((device.stages==std::vector<Stage>{Material,Canopy}));
     }
     unsigned cases=0;

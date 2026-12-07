@@ -5095,8 +5095,10 @@ public:
         const auto fused=[&](IDirect3DVertexShader9* original,IDirect3DVertexShader9* vertex,IDirect3DPixelShader9* pixel){
             if(!hybridNormalDraw||hybridNormalDraw->shader.p!=original||!nativeModelNormalDomain())return tinted();
             const auto prove=[&](auto* source,auto* boundVertex,auto* boundPixel)->unsigned{
-                // Restore the material pair before its owner unwinds.
-                return source==original&&boundVertex==vertex&&boundPixel==pixel?NorthlightNativeModelNormals::PairValid:0u;
+                // The enclosing material draw restores both game shaders after submission.
+                using M=NorthlightNativeModelNormals;
+                return source==original&&boundVertex==vertex&&boundPixel==pixel?
+                    M::PairValid|M::OuterRestoresVertex|M::OuterRestoresPixel:0u;
             };
             // Select canopy shaders first so its admission sees the material pair.
             return submitCanopy([&]{return submitHybridModelNormals(draw,prove);});
