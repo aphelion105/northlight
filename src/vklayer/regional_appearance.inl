@@ -72,22 +72,8 @@ StockAppearanceLook stockAppearanceLook(Device* dev,VkCommandBuffer cb,const nlv
     auto profile=table.fallbackFor(map);
     StockAppearanceLook look;
     if(NorthlightCelestialProfiles::hasRegionalAreaData(map)){
-        const StockAppearance::Area here{map,int(std::floor((WorldZero-y)/TileSize)),int(std::floor((WorldZero-x)/TileSize))};
-        if(appearance.areaLoad.valid()&&(fixture||appearance.areaLoad.wait_for(std::chrono::seconds(0))==std::future_status::ready)){
-            try {appearance.tiles=appearance.areaLoad.get();}catch(const std::exception&){}
-        }
-        if(!appearance.areaLoad.valid()&&!appearance.requestedArea.same(here)){
-            appearance.requestedArea=here;
-            try {
-                appearance.areaLoad=std::async(std::launch::async,[root,here,x,y]{
-                    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-                    return StockAppearance::Tiles{here,loadRegion(NorthlightFiles::pathUtf8(root/"world-cache"/"fog"),here.map,x,y)};
-                });
-                if(fixture)appearance.tiles=appearance.areaLoad.get();
-            } catch(const std::exception&){}
-        }
-        if(appearance.tiles.center.map==map&&(look.zone=zoneAt(appearance.tiles.areas,x,y)))
-            profile=NorthlightCelestialProfiles::sample(table,appearance.tiles.areas,map,x,y);
+        if((look.zone=appearance.zone.at(root,map,x,y,fixture)))
+            profile=NorthlightCelestialProfiles::sample(table,appearance.zone.tiles.areas,map,x,y);
     }
     const auto keys=NorthlightTone::makeBakeKeys(profile.grade,profile.toneStrength);
     if(std::none_of(keys.begin(),keys.end(),[](const auto& key){return key.strength!=0;}))return {};

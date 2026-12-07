@@ -274,7 +274,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 2
 
-- [ ] **5.1 Load terrain casters out to the regional reach** — step 11
+- [x] **5.1 Load terrain casters out to the regional reach** — step 11
   - *Done when* the zone-reach logic test and the GPU cases (a terrain caster beyond `FarCasterRadius` (512) and within reach shadows the receiver; a missing world cache logs and skips) pass, `SHADOWRANGE map=… zone=… reach=…` is logged, and the terrain arena budget (or the `ArenaBudget` limit) is in the decisions log
   - *Satisfies* AC-3, AC-4, AC-10, AC-12, AC-17
   - *Commit* `Load Vulkan layer terrain shadow casters out to the regional shadow range`

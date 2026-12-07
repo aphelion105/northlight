@@ -119,6 +119,7 @@
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"
+#include "terrain_shadow_reach.h"
 #include "../world/tideglass_x64_liquid.h"
 #include "../world/water_liquid_tiles.h"
 #include "../../tideglass/src/settings/config.h"

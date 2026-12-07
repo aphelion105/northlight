@@ -735,6 +735,7 @@ void hostDeviceGone(Device* dev){
     dev->cataloguePointCasters.resident.reset();
     host.staticMirror.active.reset();
     host.staticSunFar.active.reset();
+    host.staticSunTerrain.active.reset();
     hostFreeImmutable(dev,host.noise.texture);
     hostFreeImmutable(dev,host.skyCloudAtlas);
     for(auto& volume:host.skyCloudVolume.textures)hostFreeImmutable(dev,volume);

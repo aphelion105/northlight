@@ -236,6 +236,7 @@ struct HostState {
     } underwaterArchive;
     nlvk::static_mirror::State staticMirror;
     nlvk::static_mirror::FarState staticSunFar;
+    nlvk::static_mirror::FarState staticSunTerrain;   // terrain casters out to the regional shadow reach
     struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
     std::vector<PassKey> passes;
     struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkRenderPass pass;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;};

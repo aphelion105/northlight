@@ -3,6 +3,7 @@
 #include "../shadows/shadow_cascades.h"
 #include <atomic>
 #include <future>
+#include <limits>
 
 namespace nlvk::static_mirror {
 
@@ -24,6 +25,10 @@ struct Arena {
     Location location;
     std::vector<uint32_t> words;
     uint32_t nodes=0;
+    // Far-caster builds only: the crop half-width, and for terrain the loaded reach, the ground under the eye
+    // (NaN: unknown), the flight reach that ground implies, and whether the arena budget refused an extended reach.
+    float radius=0.f,reach=0.f,ground=std::numeric_limits<float>::quiet_NaN(),flight=0.f;
+    bool overBudget=false;
 };
 
 struct DeviceArena {
@@ -64,6 +69,8 @@ struct FarState {
     std::weak_ptr<const DeviceArena> retiring;
     uint64_t retryAt=0;
     std::atomic<bool> drawn{false};
+    // What the active arena was built with (set when it goes live) and what the last build asked for.
+    float radius=0.f,reach=0.f,ground=std::numeric_limits<float>::quiet_NaN(),flight=0.f,requested=0.f,profile=0.f;
 };
 
 } // namespace nlvk::static_mirror

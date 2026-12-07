@@ -1,6 +1,8 @@
 // Native model test of src/vklayer/static_sun_cascades.h: sub-step direction changes reuse the kept map,
 // FarShadowInterval renders the far map once per interval, travel and direction steps force a render.
 #include "static_sun_cascades.h"
+#include "terrain_shadow_reach.h"
+#include <sstream>
 #include <cstdio>
 #include <cstring>
 static int failures=0;
@@ -95,6 +97,21 @@ int main(){
         CHECK(!jump.fade[0].slot.fading());
         nlvk::SunCascadeState unusable;frame(unusable,a,1000);frame(unusable,b,1100,false);
         CHECK(!unusable.fade[0].slot.fading());
+    }
+    {   // terrain_radius by zone: a zone with 2048 yields that reach, an unknown zone the default, flight reach widens, a refusal drops to base
+        NorthlightRegionalShadow::Table table;std::string error;
+        std::istringstream ini("[Kalimdor:1519]\nterrain_radius = 2048\n");
+        CHECK(NorthlightRegionalShadow::parse(ini,table,error));
+        CHECK(nlvk::terrainProfileReach(table,"Kalimdor",1519)==2048.f);
+        CHECK(nlvk::terrainProfileReach(table,"Kalimdor",7)==NorthlightRegionalShadow::DefaultRadius);
+        CHECK(nlvk::terrainProfileReach(NorthlightRegionalShadow::Table(),"Azeroth",0)==1120.f);
+        NorthlightTerrainReach::State reach;
+        CHECK(nlvk::terrainWantedReach(reach,1120.f,0.f,1000)==1120.f);
+        CHECK(nlvk::terrainWantedReach(reach,1120.f,1536.f,1100)==1536.f);
+        CHECK(nlvk::terrainWantedReach(reach,2048.f,1536.f,1200)==2048.f);
+        NorthlightTerrainReach::memoryRefused(reach,2048.f,1300);   // the arena budget refused the extended reach
+        CHECK(nlvk::terrainWantedReach(reach,2048.f,0.f,1400)==NorthlightTerrainReach::BaseReach);
+        CHECK(nlvk::terrainWantedReach(reach,2048.f,0.f,1300+NorthlightTerrainReach::BackoffMs+1)==2048.f);
     }
     std::printf(failures?"static sun cascades: %d failure(s)\n":"static sun cascades: all checks passed\n",failures);
     return failures?1:0;

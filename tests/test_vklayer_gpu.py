@@ -1356,7 +1356,8 @@ def weather_pixels(frame):
     return sum(p != WHITE for row in frame for p in row)
 
 
-def write_world_geometry(vertices, triangles, *, cutout=False, normal=(0, 0, 1), untextured_cutoff=0, cache_root=None):
+def write_world_geometry(vertices, triangles, *, cutout=False, normal=(0, 0, 1), untextured_cutoff=0, cache_root=None,
+                         tile='32_32', category=2, scene_hash='0' * 64):
     # The fixture camera is at (0, 0, 0) in Kalimdor.
     cache = cache_root if cache_root is not None else out / 'world-cache'
     for subdir in ('Kalimdor', 'models', 'lights'):
@@ -1369,11 +1370,11 @@ def write_world_geometry(vertices, triangles, *, cutout=False, normal=(0, 0, 1),
     scene += struct.pack('<3fIIfI', 1, 1, 1, 4 if cutout else 0, int(cutout),
                          .5 if cutout else untextured_cutoff, len(pixels))
     scene += pixels
-    (cache / 'models' / ('0' * 64 + '.fgs')).write_bytes(scene)
+    (cache / 'models' / (scene_hash + '.fgs')).write_bytes(scene)
     bounds = [fn(point[axis] for point in vertices) for fn in (min, max) for axis in range(3)]
-    placement = struct.pack('<32s3I18f', bytes(32), 1, 0, 2, *bounds,
+    placement = struct.pack('<32s3I18f', bytes.fromhex(scene_hash), 1, 0, category, *bounds,
                             1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
-    (cache / 'Kalimdor' / '32_32.fg3').write_bytes(struct.pack('<4s2I', b'FGS3', 3, 1) + placement)
+    (cache / 'Kalimdor' / (tile + '.fg3')).write_bytes(struct.pack('<4s2I', b'FGS3', 3, 1) + placement)
     return cache
 
 
@@ -1553,6 +1554,33 @@ assert shadow_darkness(with_far, clear, W//2) > 400, 'far caster did not shade t
 assert shadow_darkness(with_far, clear, 0, W//2-2) < 30, 'far alpha cutout shaded the clear half'
 assert with_far[:SKY_ROWS] == clear[:SKY_ROWS], 'far cascade darkened the sky'
 assert all(px[3] == ref[3] for row, control in zip(with_far, clear) for px, ref in zip(row, control))
+
+# Terrain casters load out to the regional reach (1120 by default), models only to the far crop (512). The sun sits
+# up-sun along +y, behind the receiver's facing side: the same plane 560 yards out shades the far receiver as terrain
+# (category 0) and does not as a model (category 2). Its distance along the light stays inside the 1280-yard depth span.
+low_sun = dict(far_options, sun_direction='-.2,.96,.2')
+both_sides = faces + [(0, 2, 1, 0), (0, 3, 2, 0)]
+near_quad = [(100, 90, 0), (100, 91, 0), (100, 91, 1), (100, 90, 1)]
+far_quad = [(-300, 560, 0), (300, 560, 0), (300, 560, 120), (-300, 560, 120)]
+def far_plane(category):
+    for stale in (out / 'world-cache' / 'Kalimdor').glob('*.fg3'):
+        stale.unlink()
+    write_world_geometry(near_quad, faces)
+    write_world_geometry(far_quad, both_sides, tile='30_32', category=category, scene_hash='1' * 64)
+clear, _ = run(3, static_shadows=0, **low_sun)
+far_plane(2)
+as_model, model_log = run(3, static_shadows=125, **low_sun)
+far_plane(0)
+as_terrain, terrain_log = run(3, static_shadows=125, **low_sun)
+assert 'STATICSUN terrain cache ready' in terrain_log and 'SHADOWRANGE map=Kalimdor zone=0 reach=1120' in terrain_log, terrain_log[-1500:]
+assert shadow_darkness(as_model, clear) < 100, 'a model beyond the far crop cast a shadow'
+assert shadow_darkness(as_terrain, clear) > 400, 'terrain beyond the far crop did not shade the receiver'
+# Without the neighbouring tile the world cache has no terrain: the client renders, the reach logs, the terrain is skipped.
+(out / 'world-cache' / 'Kalimdor' / '30_32.fg3').unlink()
+no_terrain, missing_log = run(3, static_shadows=125, **low_sun)
+assert 'STATICSUN terrain cache refused' in missing_log and shadow_darkness(no_terrain, clear) < 100, missing_log[-1500:]
+print(f'static sun terrain reach: terrain beyond the far crop shades ({shadow_darkness(as_terrain, clear)}), a model does not')
+write_world_geometry([(138, -20, 0), (138, 20, 0), (138, 20, 28), (138, -20, 28)], faces, cutout=True)
 
 # Within the overlap, shared coverage interpolates toward the far result
 # instead of fading a continuous shadow into the lit scene.
