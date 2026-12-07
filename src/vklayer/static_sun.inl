@@ -7,7 +7,7 @@
 
 constexpr uint32_t SunMapSize=1024;
 using SunRasterRows=float[4][4];
-const HostTarget* drawActorSun(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const SunRasterRows&);
+const HostTarget* drawActorSun(Device*,VkCommandBuffer,HostFrame&,const OpenPass&,const nlvk::FrameState&,const SunRasterRows&,const float* pivot,const nlvk::AoSettings&);
 
 struct StaticSunFrame {
     const HostTarget *nearMap=nullptr,*farMap=nullptr;
@@ -187,7 +187,7 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         output.history[c]=old;output.fadeWeight[c]=fade.slot.weight();output.previousFrame[c]=fade.previous;
         output.previousDirection[c][0]=previous.x;output.previousDirection[c][1]=previous.y;output.previousDirection[c][2]=previous.z;
     }
-    output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearPlan.rows):nullptr;
+    output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearPlan.rows,sunState.rawPivotValid?sunState.rawPivot:nullptr,settings):nullptr;
     output.mapsReady=true;
     return true;
 }

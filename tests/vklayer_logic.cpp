@@ -4,6 +4,7 @@
 #include "shared_quality.h"
 #include "water_capture_plan.h"
 #include "native_shadow_state.h"
+#include "actor_selection.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "../src/core/key_edge.h"
 #include <cstdio>
@@ -547,7 +548,65 @@ static void nativeShadow(){
     CHECK(!c.update({true,true,0}));
     CHECK(c.update({true,true,2}));
 }
+static void actorSelection(){
+    namespace A=nlvk::actor_selection;
+    const float eye[3]={0,0,0};
+    // Radius cap per CPU budget level: 0 (unlimited) becomes the level's cap, a smaller setting stays.
+    A::Selector sel;A::Config c;c.radius=40;c.cpuMs=3;
+    CHECK(sel.radius(c)==40&&sel.level()==0);
+    unsigned seen[4]={40,0,0,0};bool reached[4]={true,false,false,false};
+    for(unsigned i=0;i<4000&&sel.level()<3;++i){
+        const unsigned level=sel.updateCpu(3,30.f,.1f);
+        if(!reached[level]){reached[level]=true;seen[level]=sel.radius(c);}
+    }
+    CHECK(sel.level()==3&&reached[1]&&reached[2]&&reached[3]);
+    CHECK(seen[1]==30&&seen[2]==20&&seen[3]==12);
+    c.radius=0;CHECK(sel.radius(c)==12);                 // setting 0 is unlimited: the level's cap
+    c.radius=8;CHECK(sel.radius(c)==8);                  // a smaller setting is kept
+    c.cpuMs=0;CHECK(sel.radius(c)==8);                   // the budget off ignores the level
+    A::Selector fresh;c.radius=0;CHECK(fresh.radius(c)==0);
+    // Budget 0 is no cap: every caster stays, whatever its size.
+    std::vector<A::Candidate> in;
+    for(unsigned i=0;i<6;++i){A::Candidate d;d.group=i+1;d.key=i+1;d.triangles=5000;d.hasRoot=true;d.root[0]=float(10*(i+1));in.push_back(d);}
+    std::vector<char> keep;
+    auto report=fresh.select(in,keep,c,eye,nullptr);
+    CHECK(report.selected==6&&report.mode==A::Mode::KeepAll&&report.small==0);
+    // A budget keeps the nearest casters that fit and drops the rest.
+    c.budgetMiB=1;
+    for(unsigned frame=0;frame<20;++frame)report=fresh.select(in,keep,c,eye,nullptr); // the stable ranking admits over several frames
+    CHECK(report.selected<6&&report.selected>=1&&keep[0]&&!keep[5]);
+    // MinSkinnedTriangles drops the small draws and counts them.
+    c.budgetMiB=0;c.minTriangles=500;in[1].triangles=100;in[2].triangles=499;in[3].triangles=500;
+    report=fresh.select(in,keep,c,eye,nullptr);
+    CHECK(report.small==2&&!keep[1]&&!keep[2]&&keep[3]&&report.selected==4);
+    // An unknown position is kept even over a budget (the distance cannot rank it out).
+    c.minTriangles=0;c.budgetMiB=1;in[4].hasRoot=false;
+    for(unsigned frame=0;frame<20;++frame)fresh.select(in,keep,c,eye,nullptr);
+    CHECK(keep[4]);
+    // ActorShadowRadius: casters farther than the radius from the player's body (the self on the pivot ray) are dropped.
+    A::Selector radiusSel;A::Config rc;rc.radius=40;
+    const float origin[3]={12,0,0};
+    std::vector<A::Candidate> crowd;
+    for(const auto& at:{std::pair<float,float>{6,0},{30,5},{60,0},{200,0}}){
+        A::Candidate d;d.group=unsigned(crowd.size())+1;d.key=d.group;d.triangles=2000;d.hasRoot=true;d.root[0]=at.first;d.root[1]=at.second;crowd.push_back(d);
+    }
+    for(unsigned frame=0;frame<60;++frame)radiusSel.select(crowd,keep,rc,eye,origin);
+    CHECK(keep[0]&&keep[1]&&!keep[2]&&!keep[3]);
+    rc.radius=0;
+    for(unsigned frame=0;frame<60;++frame)radiusSel.select(crowd,keep,rc,eye,origin);
+    CHECK(keep[0]&&keep[1]&&keep[2]&&keep[3]);   // radius 0 is no limit
+    // The palette root: translation in the rows' w, through the inverse view.
+    float rows[12]={1,0,0,2, 0,1,0,3, 0,0,1,5};unsigned char bytes[48];std::memcpy(bytes,rows,48);
+    const float identity[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 100,200,300,1};
+    float world[3];
+    CHECK(A::paletteRoot(bytes,identity,world)&&near(world[0],102,1e-4f)&&near(world[1],203,1e-4f)&&near(world[2],305,1e-4f));
+    CHECK(!A::paletteRoot(nullptr,identity,world));
+    const std::uint32_t t1[4]={1,2,3,4},t2[4]={1,2,3,5};
+    CHECK(A::drawKey(7,100,t1)==A::drawKey(7,100,t1)&&A::drawKey(7,100,t1)!=A::drawKey(7,100,t2)&&A::drawKey(7,100,t1)!=A::drawKey(8,100,t1));
+}
+
 int main(int argc,char** argv){
+    actorSelection();
     panelLogic();
     projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}

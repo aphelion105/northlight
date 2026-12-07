@@ -184,7 +184,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) di
 - [ ] AC-8: The AO and bloom family is re-reviewed on `ratchet` and `crowd8` after the draw-order change and its receipts updated. (manual — leave unticked, report as pending) → step 15
 - [ ] AC-9: `ShadowProvider=0` leaves the client's own shadows and runs no Northlight cascade, actor map, terrain-shadow rewrite or blob fading; `BlobShadows=0` still hides the decal, as on D3D9 (`shadow_blob_filter.h:4-5`). → steps 2, 12, 13
 - [ ] AC-10: With an unrecognised terrain shader shape, an unrecognised blob upload, a missing world cache or a missing `shadow-range-profiles.ini`, the client renders and the affected part is skipped and logged. → steps 11, 12, 13
-- [ ] AC-11: Layer shadow work does not read `gpuBudgetLevel` (as on D3D9); `ActorShadowCpuMs` lowers the actor radius through `NorthlightGpuBudget::actorShadowRadius`. → step 8
+- [x] AC-11: Layer shadow work does not read `gpuBudgetLevel` (as on D3D9); `ActorShadowCpuMs` lowers the actor radius through `NorthlightGpuBudget::actorShadowRadius`. → step 8
 - [ ] AC-12: No layer file copies logic or shader source that exists in a shared module or another backend: the receiver comes from D3D9 HLSL via `build_vulkan_layer.py` (the `ShadowStrength` curve and `GridInfo.z` lerp of step 7 are the recorded exceptions), the refresh decision from `src/shadows/directional_refresh.h`, selection, pivot, quantisation, blob, rigid and regional logic from shared headers; D3D9's `src/generated/compiled_shaders.h` is byte-identical and Native Vulkan's `StaticSunComposite` build is unchanged without the new define. → steps 3, 5-13
 - [ ] AC-13: In-game A/B on the layer (family on vs off: `NORTHLIGHT_VKLAYER_EVIDENCE=Shadows` vs unset, same pose) shows shadows and no change outside them. (manual — leave unticked, report as pending) → step 15
 - [ ] AC-14: Matched `x64-dxvk` vs `x64-vklayer` runs on `ratchet` and `crowd8` are judged visually equivalent by the user and recorded in Receipts with client SHA-256, layer DLL hash, shader manifest hash, GPU/driver, scene, resolution and settings. (manual — leave unticked, report as pending) → step 15
@@ -257,7 +257,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 3
 
-- [ ] **4.1 Select actor casters with D3D9's selection and CPU budget** — step 8
+- [x] **4.1 Select actor casters with D3D9's selection and CPU budget** — step 8
   - *Done when* where the Vulkan stream carries per-instance position, group and identity is in the decisions log, the radius-cap and budget logic tests and the GPU cases (`ActorShadowRadius=0/40`, `MinSkinnedTriangles=500`) pass, `ACTORSHADOW selected=… radius=… level=…` is logged, and no shadow code reads `gpuBudgetLevel`
   - *Satisfies* AC-3, AC-4, AC-11, AC-12, AC-17
   - *Commit* `Select Vulkan layer actor shadow casters with D3D9's selection and CPU budget`

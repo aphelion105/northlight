@@ -44,6 +44,7 @@ struct SunCascadeState {
     NorthlightCascadeAnchor::Anchor anchor;
     NorthlightShadowPivot::State pivotState;
     float pivotDistance=12.f;
+    float rawPivot[3]={};bool rawPivotValid=false; // D3D9's raw shadow pivot (the actor selection's origin), before the jump-stable anchor
     SunCascade cascade[2];
     SunFade fade[2];
     unsigned passes=0;                // sun passes recorded; the cadence counter
@@ -71,6 +72,7 @@ inline NorthlightGI::Vec3 sunCascadePivot(SunCascadeState& s,const float eye[3],
         s.pivotDistance=NorthlightShadowPivot::correct(pivotCorrection,s.pivotState,&camera.x,&axis.x,s.pivotDistance,nullptr);
         pivot=camera+axis*s.pivotDistance;
     }
+    s.rawPivot[0]=pivot.x;s.rawPivot[1]=pivot.y;s.rawPivot[2]=pivot.z;s.rawPivotValid=true;
     return s.anchor.update(pivot,camera,nowMs,newMap);
 }
 // D3D9's flightCoverage(cascadePivot, map): the far cascade's centre and radius.

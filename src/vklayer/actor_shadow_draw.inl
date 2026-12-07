@@ -48,12 +48,15 @@ bool actorReplaySet(Device* dev,HostFrame& frame){
     return true;
 }
 
+#include "actor_shadow_selection.inl"
+
 struct ActorProjectionDraws {unsigned direct=0,indirect=0;};
 ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,
                                const nlvk::FrameState& state,
                                const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,
                                VkRenderPass pass,VkFramebuffer framebuffer,uint32_t width,uint32_t height,
-                               const float (&matrix)[4][4],bool colour,const char* name,const VkViewport* projectedViewport=nullptr){
+                               const float (&matrix)[4][4],bool colour,const char* name,const VkViewport* projectedViewport=nullptr,
+                               const std::unordered_set<const ReplayOp*>* dropped=nullptr){
     constexpr auto shaders=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     const VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
     dev->CmdPipelineBarrier(cb,shaders,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
@@ -92,6 +95,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
             }
             if(op.kind!=ReplayOp::Actor||!variant.pipeline)continue;
             VkPipeline pipeline=variant.pipeline;
+            if(dropped&&dropped->count(&op))continue;
             if(op.instances){
                 if(!actorProjectionMatches(dev,op,state.projection))continue;
                 ++draws.direct;
@@ -115,7 +119,7 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
 }
 
 const HostTarget* drawActorSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,
-                               const nlvk::FrameState& state,const SunRasterRows& sunRows){
+                               const nlvk::FrameState& state,const SunRasterRows& sunRows,const float* pivot,const nlvk::AoSettings& settings){
     if(!dev->actorSun.enabled||!frame.regs||!state.hazeInputs)return nullptr;
     const auto pass=dev->actorSun.pass;
     if(!pass)return nullptr;
@@ -155,8 +159,9 @@ const HostTarget* drawActorSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
         matrix[3][row]=row==2?1.f-offset:offset;
     }
     matrix[3][3]=1.f;
+    const auto dropped=selectActorCasters(dev,world,state,dev->actorSun.variants,pivot,settings);
     const auto draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
-                                           SunMapSize,SunMapSize,matrix,false,"actor sun map");
+                                           SunMapSize,SunMapSize,matrix,false,"actor sun map",nullptr,&dropped);
     if(!draws.direct&&!draws.indirect)return nullptr;
     if(!dev->actorSun.drawn.exchange(true))logf("STATICSUN actors active map=%s direct draws=%u",state.map,draws.direct);
     if(draws.indirect&&!dev->actorSun.indirectDrawn.exchange(true))logf("STATICSUN actor indirect replay batches=%u",draws.indirect);

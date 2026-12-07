@@ -52,6 +52,7 @@ struct ReplayOp {
     bool equipmentBank=false;
     bool nameDraw=false;       // a Draw of the world-name program (AoBloom name mask), with the viewport it was recorded under
     VkViewport nameViewport{};
+    uint32_t primitives=0;     // triangles per instance of a direct Actor draw; 0 when the range comes from an indirect command
 };
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;

@@ -98,7 +98,9 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit',
                       'shadow_direction_steps': 'ShadowDirectionSteps', 'far_shadow_interval': 'FarShadowInterval',
                       'near_shadow_interval': 'NearShadowInterval', 'soft_shadows': 'SoftShadows',
-                      'shadow_softness': 'ShadowSoftness', 'shadow_contact': 'ShadowContactRadius'}
+                      'shadow_softness': 'ShadowSoftness', 'shadow_contact': 'ShadowContactRadius',
+                      'actor_radius': 'ActorShadowRadius', 'actor_budget': 'ActorShadowBudgetMiB',
+                      'min_skinned': 'MinSkinnedTriangles', 'actor_cpu': 'ActorShadowCpuMs'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -113,7 +115,8 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
 KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'actor_shadows': 'Shadows',
                   'static_shadows': 'Shadows', 'shadow_direction_steps': 'Shadows', 'far_shadow_interval': 'Shadows',
                   'near_shadow_interval': 'Shadows', 'soft_shadows': 'Shadows', 'shadow_softness': 'Shadows',
-                  'shadow_contact': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
+                  'shadow_contact': 'Shadows', 'actor_radius': 'Shadows', 'actor_budget': 'Shadows', 'min_skinned': 'Shadows',
+                  'actor_cpu': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
                   'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
                   'equipment_fog': 'Fog', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
                   'catalogue_point_shadows': 'LightsGi,Shadows', 'static_mirror': 'Tideglass'}
@@ -1581,6 +1584,17 @@ assert shadow_darkness(shadowed, clear) > 400 and rigid == clear, 'direct skinne
 assert shadowed[:SKY_ROWS] == clear[:SKY_ROWS]
 assert all(px[3] == ref[3] for row, control in zip(shadowed, clear) for px, ref in zip(row, control))
 print('actor sun map: skinned direct draw cast a shadow, rigid draw remained clear')
+
+# Selection (D3D9's ActorShadowRadius, ActorShadowBudgetMiB, MinSkinnedTriangles, ActorShadowCpuMs). The fixture actor is one
+# four-index strip (the layer counts indices/3 = 1), so a floor of 500 removes it and a floor of 1 keeps it. The radius and the budget keep a lone actor (D3D9's radius filter judges
+# actors against the player's own body, and the fixture has one actor); the log line carries the effective radius.
+floor_frame, floor_log = run(3, actor_shadows=1, min_skinned=500, **actor_options)
+assert floor_frame == clear and 'ACTORSHADOW selected=0' in floor_log, floor_log[-1600:]
+kept_frame, kept_log = run(3, actor_shadows=1, min_skinned=1, actor_radius=40, actor_budget=16, actor_cpu=3, **actor_options)
+assert kept_frame == shadowed and 'ACTORSHADOW selected=1 radius=40 level=0' in kept_log, kept_log[-1600:]
+open_frame, open_log = run(3, actor_shadows=1, actor_radius=0, **actor_options)
+assert open_frame == shadowed and 'ACTORSHADOW selected=1 radius=0 level=0' in open_log, open_log[-1600:]
+print('actor selection: the triangle floor removes the actor; radius, budget and CPU budget keep a lone actor')
 
 # The executed GPU commands supply firstInstance and the count. Only the
 # skinned draw whose projection rows match the active world can cast a shadow.
