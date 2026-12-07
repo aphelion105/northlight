@@ -130,4 +130,14 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.tideglassMagmaShade=tg&&w.lava;
     s.tideglassMagmaGlow=tg&&w.lava;
 }
+
+// DisableOriginalTerrainShadows: the stock terrain shadow term is hidden unless the shared rule shows it.
+// directionalRequested is staticShadows>0 (provider && WorldShadows && ShadowStrength), so WorldShadows=0 alone does
+// not bring the stock term back, as on D3D9.
+inline bool hideOriginalTerrainShadows(const AoSettings& s,bool ownsDirectional){
+    NorthlightQuality::Settings q{};
+    q.shadowProvider=s.shadow.provider;
+    q.disableOriginalTerrainShadows=s.shadow.disableOriginalTerrain;
+    return !NorthlightQuality::showOriginalTerrainShadows(q,s.staticShadows>0,ownsDirectional);
+}
 } // namespace nlvk

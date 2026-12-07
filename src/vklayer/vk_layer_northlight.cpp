@@ -51,6 +51,7 @@
 #include "actor_AOActorPrepare.h"
 #include "actor_mask_view_frag.h"
 #include "actor_mask_spirv.h"
+#include "terrain_shadow_spirv.h"
 #include "actor_shadow_state.h"
 #include "actor_selection.h"
 #include "equipment_fog.h"
@@ -344,6 +345,9 @@ struct Device {
     std::unordered_map<VkShaderModule,ModuleClass> moduleClasses;
     std::unordered_set<VkShaderModule> actorVertices;
     std::unordered_map<VkShaderModule,VkShaderModule> actorFragments;
+    std::unordered_map<VkShaderModule,VkShaderModule> terrainShadowFragments;   // original -> no-shadow terrain fragment
+    std::unordered_map<VkPipeline,VkPipeline> terrainShadowVariants;            // original -> no-shadow pipeline (classLock)
+    std::unordered_set<uint64_t> terrainShadowLogged;
     std::unordered_map<VkPipeline,nlvk::DrawClass> pipelineClasses;
     std::unordered_map<VkPipeline,bool> fogSources;  // depth-writing model pipelines and exact light bank
     std::unordered_map<VkShaderModule,std::string> modules;
@@ -617,6 +621,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance,const VkAllocatio
 void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect host (effect_host.inl)
 void hostDeviceGone(Device* dev);
 void terrainAutoFree(Device* dev);
+void terrainShadowFree(Device* dev);
 void spellConsumerFree(Device* dev);
 // The settings overlay (settings_overlay.inl).
 void overlayDeviceNew(Device* dev,const std::vector<VkQueueFamilyProperties>& families);
@@ -741,7 +746,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);spellConsumerFree(dev);overlayDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);spellConsumerFree(dev);overlayDeviceGone(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -816,12 +821,14 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
 std::string dynamicText(const VkPipelineDynamicStateCreateInfo* d);
 bool replayableDynamic(VkDynamicState s);
 extern bool replayEnabled;
+bool shadowsFamilyOn();
+void terrainShadowModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule original,uint64_t hash);
 VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShaderModuleCreateInfo* info,const VkAllocationCallbacks* alloc,VkShaderModule* out){
     Device* dev=deviceOf(device);
     const VkResult r=dev->CreateShaderModule(device,info,alloc,out);
     if(r==VK_SUCCESS){
         const uint64_t h=fnv(info->pCode,info->codeSize);
-        bool actorCandidate;
+        bool actorCandidate,terrainCandidate;
         {
             std::lock_guard<std::mutex> g(objectLock);
             const auto i=spirvLabels.find(h);
@@ -832,7 +839,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShader
             dev->moduleClasses[*out]=cls;
             auroraShader(dev,*out,h);
             actorCandidate=replayEnabled&&cls.value==nlvk::DrawClass::Model;
+            terrainCandidate=cls.value==nlvk::DrawClass::Terrain;
         }
+        if(terrainCandidate)terrainShadowModule(dev,info,*out,h);
         if(actorCandidate){
             const nlvk::actor_spirv::Module code(info->pCode,info->codeSize/sizeof(uint32_t));
             if(nlvk::actor_spirv::vertex(code)){
@@ -863,7 +872,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device,VkShaderModule sh
         forgetActorShadow(dev->actorSun.vertex,shader,destroy);
         forgetActorShadow(dev->actorSun.guardedVertex,shader,destroy);
     }
-    VkShaderModule derived=VK_NULL_HANDLE;
+    VkShaderModule derived=VK_NULL_HANDLE,terrainDerived=VK_NULL_HANDLE;
     {
         std::lock_guard<std::mutex> g(objectLock);
         dev->modules.erase(shader);dev->moduleClasses.erase(shader);
@@ -871,12 +880,16 @@ VKAPI_ATTR void VKAPI_CALL DestroyShaderModule(VkDevice device,VkShaderModule sh
         dev->aurora.shaders.erase(shader);
         const auto found=dev->actorFragments.find(shader);
         if(found!=dev->actorFragments.end()){derived=found->second;dev->actorFragments.erase(found);}
+        const auto terrain=dev->terrainShadowFragments.find(shader);
+        if(terrain!=dev->terrainShadowFragments.end()){terrainDerived=terrain->second;dev->terrainShadowFragments.erase(terrain);}
     }
     if(derived)dev->DestroyShaderModule(device,derived,nullptr);
+    if(terrainDerived)dev->DestroyShaderModule(device,terrainDerived,nullptr);
     dev->DestroyShaderModule(device,shader,alloc);
 }
 
 #include "material_relief.inl"
+#include "terrain_shadow_device.inl"
 #include "terrain_weather_trace.inl"
 #include "terrain_weather_auto.inl"
 #include "spell_fog_consumer.inl"
@@ -952,6 +965,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         if(classes[i]==nlvk::DrawClass::Terrain){
             trackTerrainWeatherPipeline(dev,out[i],infos[i]);
             terrainAutoPipeline(dev,out[i],infos[i]);
+            terrainShadowPipeline(dev,out[i],infos[i],count);
         }
         createMaskVariant(dev,infos[i],out[i],classes[i]);
         createNameMaskVariant(dev,infos[i],out[i],classes[i]);
@@ -2019,6 +2033,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
     Device* dev=deviceOf(device);
     auroraForgetPipeline(dev,pipeline);
     terrainAutoForgetPipeline(dev,pipeline);
+    terrainShadowForgetPipeline(dev,pipeline);
     spellConsumerForgetPipeline(dev,pipeline);
     if(dev->actorSun.enabled){
         const auto destroy=[&](const nlvk::actor_shadow::Variant& variant){
@@ -2813,11 +2828,18 @@ static nlvk::NativeShadow readNativeShadow(){
     return n;
 #endif
 }
+// Once per frame, from drawWorldEffects. ownsDirectional is only read when the family could hide anything.
+void terrainShadowUpdate(const nlvk::AoSettings& s){
+    const bool hide=s.shadow.provider&&s.shadow.disableOriginalTerrain&&
+                    nlvk::hideOriginalTerrainShadows(s,nlvk::nativeShadowOwned(readNativeShadow()));
+    if(terrainShadowHidden.exchange(hide,std::memory_order_relaxed)!=hide)logf("TERRAINSHADOW hidden=%d",int(hide));
+}
 void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s){
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // Measure the spell draw before a second fog composite can saturate its receiver.
     if(std::getenv("NORTHLIGHT_TEST_SPELL_FOG_BLEND"))return;
 #endif
+    terrainShadowUpdate(s);
     const ActorCpuTimer cpuTimer(dev,s.actorShadows?s.shadow.actorCpuMs:0u);
     HostWorld world;
     if(!hostWorld(dev,pass,world))return;
@@ -2997,9 +3019,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
     const HostTarget* preAo=fullSdr&&(ao||bloom)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene","pre-ao copy"):nullptr;
+    const HostTarget* aoShadowed=nullptr;
     if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,*water,*effect,sunShadows)){
         if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u afterPreAo=%d",state.map,s.staticShadows,int(preAo!=nullptr));
         record(cb,"NORTHLIGHT_STATIC_SUN_PASS");
+        // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
+        if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
     }
     const HostTarget* matchedGlow=preAo&&bloom?sampleContactBloom(dev,cb,*f,*preAo):nullptr;
     float indirect=0.f;
@@ -3011,7 +3036,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
 #endif
         indirect=nlvk::aoIndirect(s,noVerifiedWorld);
     }
-    if(ao&&drawContactAo(cb,dev,*f,state,s,*water,*effect,actor,actorDraws,indirect,preAo)){
+    if(ao&&drawContactAo(cb,dev,*f,state,s,*water,*effect,actor,actorDraws,indirect,preAo,aoShadowed)){
         if(markers.fetch_add(1)==0)logf("CONTACTAO first injection after world pass rp=%llx fb=%llx executes=%u",hid(pass.rp),hid(pass.fb),pass.executes);
         record(cb,"NORTHLIGHT_CONTACT_AO_PASS");
     }
@@ -3498,6 +3523,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoin
         spellConsumerBind(dev,cb,pipeline);
         if(auto* replay=replayOf(cb))replay->aurora.pipeline=pipeline;
         bindClass(dev,cb,pipeline);replayPipeline(cb,pipeline);
+        pipeline=terrainShadowBound(dev,pipeline);
     }
     dev->CmdBindPipeline(cb,point,pipeline);
 }

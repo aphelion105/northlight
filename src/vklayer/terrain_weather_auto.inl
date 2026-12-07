@@ -101,8 +101,25 @@ void terrainAutoPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     VkPipeline variant=VK_NULL_HANDLE;
     const auto result=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&create,nullptr,&variant);
     dev->DestroyShaderModule(dev->handle,shader,nullptr);
-    if(result==VK_SUCCESS&&variant)state.variants.emplace(original,TerrainWeatherAutoState::Variant{original,variant,layout->second});
-    else if(variant)dev->DestroyPipeline(dev->handle,variant,nullptr);
+    if(result!=VK_SUCCESS||!variant){
+        if(variant)dev->DestroyPipeline(dev->handle,variant,nullptr);
+        return;
+    }
+    // DisableOriginalTerrainShadows twin of the wet variant, same layout; terrainAutoDraw picks it while hidden.
+    VkPipeline noShadow=VK_NULL_HANDLE;
+    if(shadowsFamilyOn()){
+        VkShaderModuleCreateInfo twin{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        twin.codeSize=terrainAutoNoShadow.size;twin.pCode=terrainAutoNoShadow.code;
+        VkShaderModule twinShader=VK_NULL_HANDLE;
+        if(dev->CreateShaderModule(dev->handle,&twin,nullptr,&twinShader)==VK_SUCCESS){
+            stages[fragment].module=twinShader;
+            if(dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&create,nullptr,&noShadow)!=VK_SUCCESS&&noShadow){
+                dev->DestroyPipeline(dev->handle,noShadow,nullptr);noShadow=VK_NULL_HANDLE;
+            }
+            dev->DestroyShaderModule(dev->handle,twinShader,nullptr);
+        }
+    }
+    state.variants.emplace(original,TerrainWeatherAutoState::Variant{original,variant,layout->second,noShadow});
 }
 
 void terrainAutoForgetPipeline(Device* dev,VkPipeline original){
@@ -112,6 +129,7 @@ void terrainAutoForgetPipeline(Device* dev,VkPipeline original){
     const auto found=state.variants.find(original);
     if(found==state.variants.end())return;
     dev->DestroyPipeline(dev->handle,found->second.pipeline,nullptr);
+    if(found->second.noShadow)dev->DestroyPipeline(dev->handle,found->second.noShadow,nullptr);
     state.variants.erase(found);
 }
 
@@ -175,7 +193,10 @@ void terrainAutoForgetCommands(Device* dev,VkCommandPool pool,uint32_t count,con
 
 void terrainAutoFree(Device* dev){
     auto& state=dev->terrainAuto;
-    for(const auto& [key,variant]:state.variants)dev->DestroyPipeline(dev->handle,variant.pipeline,nullptr);
+    for(const auto& [key,variant]:state.variants){
+        dev->DestroyPipeline(dev->handle,variant.pipeline,nullptr);
+        if(variant.noShadow)dev->DestroyPipeline(dev->handle,variant.noShadow,nullptr);
+    }
     for(const auto& [key,layout]:state.layouts)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
     for(auto layout:state.retiredLayouts)dev->DestroyPipelineLayout(dev->handle,layout,nullptr);
     freeTerrainAutoStorage(dev);
@@ -251,9 +272,10 @@ VkPipeline terrainAutoDraw(Device* dev,VkCommandBuffer cb){
     if(std::getenv("NORTHLIGHT_TEST_TERRAIN_AUTO_SAMPLE"))logf("TERRAINWEATHER_AUTO fixture recorded shader=Terrain3:18");
 #endif
     const uint32_t offset=uint32_t(state.alignment*recording.slot);
-    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant->second.pipeline);
+    const bool hidden=terrainShadowHidden.load(std::memory_order_relaxed)&&variant->second.noShadow;
+    dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,hidden?variant->second.noShadow:variant->second.pipeline);
     dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant->second.layout,4,1,&state.set,1,&offset);
-    return variant->second.original;
+    return terrainShadowBound(dev,variant->second.original);   // restore what the stock bind would have been
 }
 
 void terrainAutoWorld(Device* dev,VkCommandBuffer primary,const OpenPass& pass){

@@ -2,7 +2,7 @@
 
 struct TerrainWeatherAutoState {
     static constexpr uint32_t Capacity=128, NoSlot=UINT32_MAX;
-    struct Variant {VkPipeline original=VK_NULL_HANDLE,pipeline=VK_NULL_HANDLE;VkPipelineLayout layout=VK_NULL_HANDLE;};
+    struct Variant {VkPipeline original=VK_NULL_HANDLE,pipeline=VK_NULL_HANDLE;VkPipelineLayout layout=VK_NULL_HANDLE;VkPipeline noShadow=VK_NULL_HANDLE;};
     struct Reference {VkCommandBuffer secondary;uint64_t generation;VkCommandBuffer primary=VK_NULL_HANDLE;};
     struct Recording {
         VkCommandPool pool=VK_NULL_HANDLE;

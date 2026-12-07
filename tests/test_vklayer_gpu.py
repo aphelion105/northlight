@@ -32,7 +32,9 @@ subprocess.run([sys.executable, str(fp.REPO / 'scripts' / 'build_vulkan_layer.py
 for name in ('directional_shadow', 'directional_UnifiedDirectionalShadow', 'directional_DirectionalShadow',
              'directional_HardDirectionalShadow', 'directional_ActorShadow', 'directional_ActorShadowUniform',
              'directional_ActorTiles', 'directional_ActorTilesWide', 'directional_DirectionalShadowTransitionCurrent',
-             'directional_DirectionalShadowTransitionPrevious'):
+             'directional_DirectionalShadowTransitionPrevious',
+             'stock_terrain_weatherRainNoShadow_frag', 'stock_terrain_weatherSnowNoShadow_frag',
+             'stock_terrain_weatherAutoNoShadow_frag'):
     assert (layer_dir / 'generated' / (name + '.h')).is_file(), f'build_vulkan_layer.py did not emit {name}.h'
 # The fixture build also reads the NORTHLIGHT_TEST_* knobs, including the settings root.
 fixture_dir = out / 'haze-layer'
@@ -1479,6 +1481,16 @@ names = [part.rsplit(' ', 1)[0].strip() for part in timing.split(': ', 1)[1].spl
 assert names.index('actor sun map') < names.index('pre-ao copy') < names.index('static sun copy') < names.index('static sun resolve') < names.index('ao'), names
 assert names.index('static sun map convert') < names.index('static sun visibility') < names.index('static sun resolve'), names
 print('static sun: actor map first, AO last')
+
+# The AO composite replaces the colour from a copy, so that copy must hold the shadow or AO erases it.
+ao_options = dict(shadow_options, ao_strength=100)
+ao_clear, _ = run(3, static_shadows=0, **ao_options)
+ao_shadowed, _ = run(3, static_shadows=125, **ao_options)
+ao_changed = sum(px[2] < ref[2] - 4 for row, control in zip(ao_shadowed, ao_clear) for px, ref in zip(row, control))
+assert ao_changed > changed // 2, f'AO erased the static shadow: {ao_changed} darkened pixels with AO vs {changed} without'
+assert 'ao shadowed copy' in [part.rsplit(' ', 1)[0].strip() for part in
+                              [l for l in order_log.splitlines() if 'EFFECTS gpu ms per pass' in l][-1].split(': ', 1)[1].split(', ')]
+print(f'static sun with AO: {ao_changed} receiver pixels darkened')
 
 # D3D9's receiver keys: SoftShadows, ShadowStrength, ShadowContactRadius and ShadowSoftness change the image as on D3D9.
 soft_frame, _ = run(3, static_shadows=125, soft_shadows=1, **shadow_options)

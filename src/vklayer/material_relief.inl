@@ -3,6 +3,9 @@
 #include "stock_terrain_weatherRain_frag.h"
 #include "stock_terrain_weatherSnow_frag.h"
 #include "stock_terrain_weatherAuto_frag.h"
+#include "stock_terrain_weatherRainNoShadow_frag.h"
+#include "stock_terrain_weatherSnowNoShadow_frag.h"
+#include "stock_terrain_weatherAutoNoShadow_frag.h"
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 #include "stock_wmo_diffuse_frag.h"
 #include "stock_wmo_diffuseShadowed_frag.h"
@@ -28,6 +31,12 @@ const StockSurfaceProgram terrainSnow{
     stock_terrain_weatherSnow_frag_spv,sizeof stock_terrain_weatherSnow_frag_spv,"Terrain3:18","TERRAINSNOW"};
 const StockSurfaceProgram terrainAuto{
     stock_terrain_weatherAuto_frag_spv,sizeof stock_terrain_weatherAuto_frag_spv,"Terrain3:18","TERRAINWEATHER_AUTO"};
+const StockSurfaceProgram terrainRainNoShadow{
+    stock_terrain_weatherRainNoShadow_frag_spv,sizeof stock_terrain_weatherRainNoShadow_frag_spv,"Terrain3:18","TERRAINRAIN_NOSHADOW"};
+const StockSurfaceProgram terrainSnowNoShadow{
+    stock_terrain_weatherSnowNoShadow_frag_spv,sizeof stock_terrain_weatherSnowNoShadow_frag_spv,"Terrain3:18","TERRAINSNOW_NOSHADOW"};
+const StockSurfaceProgram terrainAutoNoShadow{
+    stock_terrain_weatherAutoNoShadow_frag_spv,sizeof stock_terrain_weatherAutoNoShadow_frag_spv,"Terrain3:18","TERRAINWEATHER_AUTO_NOSHADOW"};
 
 // Match the exact shipped stock programs, including their descriptor ABI.
 const StockSurfaceProgram* stockWmoDiffuse(uint64_t hash){

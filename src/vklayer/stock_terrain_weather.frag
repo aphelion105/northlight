@@ -179,7 +179,11 @@ void main() {
     vec4 first = albedoSample(0u, s0, texcoord0.xy);
     vec4 second = albedoSample(1u, s1, texcoord1.xy);
     vec4 mixed = mix(first, second, albedoSample(2u, s2, texcoord1.wz).rrrr);
+#ifdef NORTHLIGHT_NO_TERRAIN_SHADOW
+    float visible = 1.0;   // DisableOriginalTerrainShadows: the stock shadow term is neutral
+#else
     float visible = legacyVisibility(base);
+#endif
     float shadowLight = visible * 0.3 + 0.7;
     vec3 diffuse = (mixed.rgb * shadowLight) * color0.rgb;
     vec3 unFogged = (mixed.a * color1.rgb) * visible + (diffuse + diffuse);

@@ -5,6 +5,7 @@
 #include "water_capture_plan.h"
 #include "native_shadow_state.h"
 #include "actor_selection.h"
+#include "terrain_shadow_spirv.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "../src/core/key_edge.h"
 #include <cstdio>
@@ -474,6 +475,20 @@ static void shadowSettings(){
                                d.farInterval,d.nearInterval,d.pivotCorrection,d.actorDetail,d.actorRadius,d.actorBudgetMiB,d.actorCpuMs,d.minSkinnedTriangles,
                                d.blobShadows,d.blobStrength,d.disableOriginalTerrain);};
     CHECK(key(sa)==key(sg));
+    // DisableOriginalTerrainShadows: hidden only with provider && disable, and shown again when the client owns the sun
+    nlvk::AoSettings t;
+    nlvk::applySharedQuality(t,q,w,shadows);
+    CHECK(nlvk::hideOriginalTerrainShadows(t,true)&&!nlvk::hideOriginalTerrainShadows(t,false));
+    auto keep=q;keep.disableOriginalTerrainShadows=0;
+    nlvk::applySharedQuality(t,keep,w,shadows);
+    CHECK(!nlvk::hideOriginalTerrainShadows(t,true)&&!nlvk::hideOriginalTerrainShadows(t,false));
+    nlvk::applySharedQuality(t,p,w,shadows);
+    CHECK(!nlvk::hideOriginalTerrainShadows(t,true)&&!nlvk::hideOriginalTerrainShadows(t,false));
+    auto none=q;none.worldShadows=0;   // WorldShadows=0 alone does not bring the stock term back
+    nlvk::applySharedQuality(t,none,w,shadows);
+    CHECK(nlvk::hideOriginalTerrainShadows(t,true)&&nlvk::hideOriginalTerrainShadows(t,false));
+    nlvk::applySharedQuality(t,q,w,Evidence{});
+    CHECK(!nlvk::hideOriginalTerrainShadows(t,true));
 }
 
 static void evidenceFamilies(){
@@ -615,8 +630,57 @@ static void actorSelection(){
     CHECK(A::drawKey(7,100,t1)==A::drawKey(7,100,t1)&&A::drawKey(7,100,t1)!=A::drawKey(7,100,t2)&&A::drawKey(7,100,t1)!=A::drawKey(8,100,t1));
 }
 
+// The stock terrain shadow rewrite (src/vklayer/terrain_shadow_spirv.h) on hand-built modules.
+static std::vector<uint32_t> terrainModule(bool fma,float lit,bool twice,bool unsafeUse){
+    using V=std::vector<uint32_t>;
+    V c{0x07230203,0x10300,0,0,0};
+    const auto emit=[&](uint32_t op,std::initializer_list<uint32_t> a){c.push_back((uint32_t(a.size()+1)<<16)|op);c.insert(c.end(),a);};
+    const auto bits=[](float f){uint32_t b;std::memcpy(&b,&f,4);return b;};
+    // ids: 1 void, 2 void(), 3 f32, 4 .3, 5 lit, 6 f32 void(), 7 main, 8 label, 9 S, 10 m, 11 r, 12 use, 13/14 second, 15 fma-set
+    emit(19,{1});emit(33,{2,1});emit(22,{3,32});
+    emit(43,{3,4,bits(.3f)});emit(43,{3,5,bits(lit)});
+    emit(54,{1,7,0,2});emit(248,{8});
+    emit(129,{3,9,4,4});                       // S: not a constant instruction
+    if(fma)emit(12,{3,10,15,50,9,4,5});        // Fma(S,.3,lit)
+    else{emit(133,{3,10,9,4});emit(129,{3,11,10,5});}
+    emit(133,{3,12,9,fma?10u:11u});            // a later read of S
+    if(twice){emit(133,{3,13,9,4});emit(129,{3,14,13,5});}
+    if(unsafeUse)emit(110,{3,16,9});            // an instruction the rule does not know
+    emit(253,{});emit(56,{});
+    c[3]=17;
+    return c;
+}
+static size_t countWord(const std::vector<uint32_t>& code,uint32_t id,uint32_t op){
+    size_t n=0;
+    for(size_t at=5;at<code.size();at+=code[at]>>16)if((code[at]&0xffff)==op)for(size_t w=1;w<(code[at]>>16);++w)n+=code[at+w]==id;
+    return n;
+}
+static void terrainShadow(){
+    namespace T=nlvk::terrain_shadow;
+    for(const bool fma:{false,true}){
+        const auto words=terrainModule(fma,.7f,false,false);
+        const auto r=T::rewrite(nlvk::actor_spirv::Module(words.data(),words.size()));
+        CHECK(r.status==T::Status::Rewritten&&r.shadow==9);
+        const nlvk::actor_spirv::Module out(r.code.data(),r.code.size());
+        CHECK(out.valid&&r.code[3]==18);
+        CHECK(countWord(r.code,9,133)==0);       // no multiply reads S after its definition
+        CHECK(countWord(r.code,9,12)==0);
+        CHECK(r.code.size()==words.size()+4);    // one new 1.0 constant
+    }
+    {   const auto words=terrainModule(false,.6f,false,false);
+        const auto r=T::rewrite(nlvk::actor_spirv::Module(words.data(),words.size()));
+        CHECK(r.status==T::Status::NoMatch&&r.code.empty());}   // missing 0.7 constant
+    {   const auto words=terrainModule(false,.7f,true,false);
+        const auto r=T::rewrite(nlvk::actor_spirv::Module(words.data(),words.size()));
+        CHECK(r.status==T::Status::Ambiguous&&r.code.empty());} // two candidates
+    {   const auto words=terrainModule(false,.7f,false,true);
+        const auto r=T::rewrite(nlvk::actor_spirv::Module(words.data(),words.size()));
+        CHECK(r.status==T::Status::Unsafe&&r.code.empty());}    // S read by an unknown instruction
+}
+
 int main(int argc,char** argv){
     actorSelection();
+    terrainShadow();
     panelLogic();
     projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}

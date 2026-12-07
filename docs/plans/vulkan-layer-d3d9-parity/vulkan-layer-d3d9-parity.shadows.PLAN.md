@@ -192,7 +192,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) di
 - [ ] AC-16: `nlvk::familyAccepted[Shadows]` is true and "Accepted families" lists Directional shadows, only after the user's sign-off. → step 15
 - [ ] AC-17: `python scripts/run_tests.py --suite vklayer --strict`, `--suite source --strict`, `--suite architecture --strict` pass, and `--suite gpu --strict` has no failure beyond the recorded baseline, including after every shared-code change. → steps 1-14
 - [ ] AC-18: `docs/x64-vulkan-layer.md` and `docs/x64-vulkan-parity.md` describe the D3D9-matched shadow path, the draw order, the terrain-shadow rewrite, the blob filter, rigid casters, regional reach, the deferred moon and the elevation cut-off; `docs/changelog.md` has the player-visible entry. → steps 14, 15
-- [ ] AC-19: Northlight directional shadows apply only while the client's own shadow producer is off (runtime shadow quality readable and 0); the layer only reads that value and writes no client memory; the terrain-shadow rewrite follows the full `showOriginalTerrainShadows` rule. → steps 4a, 12
+- [x] AC-19: Northlight directional shadows apply only while the client's own shadow producer is off (runtime shadow quality readable and 0); the layer only reads that value and writes no client memory; the terrain-shadow rewrite follows the full `showOriginalTerrainShadows` rule. → steps 4a, 12
 - [x] AC-20: A sun-direction step crossfades old and current static occlusion over one second, as on D3D9, also with `SoftShadows=0`. → step 7a
 
 ## 5. Decisions log
@@ -283,7 +283,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 1
 
-- [ ] **6.1 Remove the stock terrain shadow by SPIR-V rewrite** — step 12
+- [x] **6.1 Remove the stock terrain shadow by SPIR-V rewrite** — step 12
   - *Done when* the hand-built SPIR-V logic tests pass, `stock_terrain_weather.frag`'s Rain, Snow and Auto variants build with the no-shadow define (composition with the weather, auto and mask variants in the decisions log), and the evidence client logs `TERRAINSHADOW rewritten` for the stock terrain hashes (recorded in the decisions log)
   - *Satisfies* AC-3, AC-4, AC-9, AC-10, AC-12, AC-17, AC-19
   - *Commit* `Hide the stock terrain shadow in the Vulkan layer with a SPIR-V rewrite`

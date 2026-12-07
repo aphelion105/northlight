@@ -68,7 +68,7 @@ void drawContactBloomAlone(Device* dev,VkCommandBuffer cb,HostFrame& frame){
 // Without the pre-AO copy (not a full SDR frame) there is no AO.
 bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::FrameState& state,nlvk::AoSettings s,
                    const HostTarget& water,const HostTarget& effect,const HostTarget* actorMask,unsigned actorDraws,
-                   float indirect,const HostTarget* pre){
+                   float indirect,const HostTarget* pre,const HostTarget* composite=nullptr){
     if(s.debug==nlvk::ActorMaskView){
         if(!actorMask)return false;
         HostPass view;
@@ -132,6 +132,7 @@ bool drawContactAo(VkCommandBuffer cb,Device* dev,HostFrame& f,const nlvk::Frame
     // (4) D3D9's Composite from the pre-AO copy; nothing was written since, so it replaces the colour.
     // Views 4 and 5 show the filtered and the raw AO texels; 3-7 replace Composite with DebugView.
     ambient(s.debug==5?raw:blur);
+    if(composite)p.textures[6]={composite->view,true};
     p.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     ok=ok&&matchedPass(p,"ao composite",s.debug>=3&&s.debug<=7?nlvk::matchedDebugView():nlvk::matchedComposite(),nullptr)&&
         hostDraw(dev,cb,f,p);
