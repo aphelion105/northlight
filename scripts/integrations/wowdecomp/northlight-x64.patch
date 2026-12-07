@@ -9837,7 +9837,7 @@ index c2e877f..b7a4458 100644
      CWorld::Render(this->m_camera->m_position, this->m_elapsedSec);
      CMap::RenderFootprints();
      ClntObjMgrEnumVisibleObjects(UnitPostAnimateProc, this);
-@@ -1785,28 +1918,70 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1785,28 +1918,74 @@ void CGWorldFrame::OnWorldRender() {
      GxuFlushDrawList(GxuCat_0, *World::GetCamPos());
      HD::ContactShadowPrepare();  // not in the original binary: the contact shadows' mask, from the depth without the grass
      CWorldScene::RenderDetailDoodads();
@@ -9867,6 +9867,10 @@ index c2e877f..b7a4458 100644
 -    if (World::SceneCamLiquidStatus(nullptr)) {
 -        CWorldScene::RenderBarriers(this->m_elapsedSec);
 -        scene->Draw(M2PASS_1);
++    bool lateRain = false;
++#ifdef WOWDECOMP_NORTHLIGHT
++    lateRain = !cameraSubmerged && NorthlightVulkan::UseNorthlightRain() && World::s_weather && World::s_weather->m_rain;
++#endif
 +    const auto renderWeather = [&] {
 +#ifdef WOWDECOMP_NORTHLIGHT
 +        if (api == GxApi_Vulkan)
@@ -9908,24 +9912,26 @@ index c2e877f..b7a4458 100644
          CWorldScene::RenderLiquidPass();
          Lumenveil::LiquidEnd();
 -        CWorldScene::RenderWeather();
-+        renderWeather();
++        if (!lateRain) renderWeather();
          CWorldScene::RenderBarriers(this->m_elapsedSec);
 -        scene->Draw(M2PASS_1);
 +        renderM2Translucency(M2PASS_1);
      }
  
      if (s_spellShadowStyle < 2) {
-@@ -1823,6 +1998,9 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1823,6 +2002,11 @@ void CGWorldFrame::OnWorldRender() {
      CWorldScene::RenderParticulate();
      GxuSortDrawList(GxuCat_1, GxuSort_B2F, *World::GetCamPos());
      GxuFlushDrawList(GxuCat_1, *World::GetCamPos());
 +#ifdef WOWDECOMP_NORTHLIGHT
 +    if (api == GxApi_Vulkan) NorthlightVulkan::DrawDeferredSlime(liquidBank);
++    // Test rain against the completed world, including the late model pass and slime.
++    if (lateRain) renderWeather();
 +#endif
      DayNight::RenderGlares();
      PlayerNameUpdateLate();
      // Not in the original binary: Azeroth Remastered's bloom and sun rays, then colour grading, over the finished
-@@ -1830,6 +2008,20 @@ void CGWorldFrame::OnWorldRender() {
+@@ -1830,6 +2014,20 @@ void CGWorldFrame::OnWorldRender() {
      HD::Bloom::World();
      HD::Grade::World();
      HD::Frame::Close();
@@ -9946,7 +9952,7 @@ index c2e877f..b7a4458 100644
  
      if (CWorld::enables & 0x20000000) {
          GxMasterEnableSet(GxMasterEnable_PolygonFill, 1);
-@@ -2173,6 +2365,10 @@ void CGWorldFrame::RenderWorld(void* param) {
+@@ -2173,6 +2371,10 @@ void CGWorldFrame::RenderWorld(void* param) {
  
      // Not in the original: the world is drawn and the device still holds the world camera.
      sExtensionMgr->OnWorldRendered();
@@ -11233,18 +11239,17 @@ diff --git a/WoW/Source/WorldClient/Rain.cpp b/WoW/Source/WorldClient/Rain.cpp
 index 4e6540d..13446a4 100644
 --- a/WoW/Source/WorldClient/Rain.cpp
 +++ b/WoW/Source/WorldClient/Rain.cpp
-@@ -18,6 +18,10 @@
+@@ -18,6 +18,9 @@
  #include "WoW/Source/WorldClient/FrameTime.h"
  #include "WoW/Source/WorldClient/MapWeather.h"
  #include "WoW/Source/WorldClient/World.h"
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
-+#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#endif
  #include "Engine/Source/Gx/CGxVertexPT.h"
  
  // STATIC: 0x00ADF220
-@@ -399,6 +403,10 @@ void Rain::UpdatePackets() {
+@@ -399,6 +402,10 @@ void Rain::UpdatePackets() {
          Packet<RainPatterParticleBuffer>* splash = this->m_rainPatterPacketPtr;
          this->m_rainDropPacketPtr = nullptr;
          Rain::RealizePacket(splash);
@@ -11255,16 +11260,20 @@ index 4e6540d..13446a4 100644
          this->m_rainPatterPacketPtr = nullptr;
      }
  }
-@@ -514,7 +522,7 @@ void Rain::RenderDropPacketsSW() {
+@@ -514,7 +521,11 @@ void Rain::RenderDropPacketsSW() {
      }
  
      g_theGxDevicePtr->RsPush();
 -    GxRsSet(GxRs_BlendingMode, 5);
-+    GxRsSet(GxRs_BlendingMode, static_cast<int32_t>(GxBlend_Mod2x));
++    auto blend = GxBlend_Mod2x;
++#ifdef WOWDECOMP_NORTHLIGHT
++    if (NorthlightVulkan::UseNorthlightRain()) blend = GxBlend_Alpha;
++#endif
++    GxRsSet(GxRs_BlendingMode, static_cast<int32_t>(blend));
      GxRsSet(GxRs_AlphaRef, static_cast<int32_t>(CGxDevice::s_alphaRef[g_theGxDevicePtr->m_appRenderStates.m_data[GxRs_BlendingMode].m_value.m_data.i[0]]));
      GxRsSet(GxRs_ColorOp0, 0);
      GxRsSet(GxRs_AlphaOp0, 0);
-@@ -532,6 +540,10 @@ void Rain::RenderDropPacketsSW() {
+@@ -532,6 +543,10 @@ void Rain::RenderDropPacketsSW() {
      C33Matrix blur(1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f);
      Rain::GetMotionBlurMatrix(&blur);
      float tilt = Rain::GetWindTiltFactor();
@@ -11275,7 +11284,7 @@ index 4e6540d..13446a4 100644
  
      for (Packet<RainParticleBuffer>* packet = this->m_rainDropPacketList.m_activePackets.Head(); packet; packet = this->m_rainDropPacketList.m_activePackets.Next(packet)) {
          if (packet->m_packetStartTick >= now) {
-@@ -574,9 +586,9 @@ void Rain::RenderDropPacketsSW() {
+@@ -574,9 +589,9 @@ void Rain::RenderDropPacketsSW() {
              side.x *= scale;
              side.y *= scale;
              side.z *= scale;
@@ -11287,7 +11296,7 @@ index 4e6540d..13446a4 100644
              vertices[1].tc = tex1;
              C3Vector streak = direction * 2.0f;
              vertices[2].p.x = blur.a0 * streak.x + blur.a1 * streak.y + blur.a2 * streak.z + tail.x;
-@@ -599,6 +611,9 @@ void Rain::RenderDropPacketsSW() {
+@@ -599,6 +614,9 @@ void Rain::RenderDropPacketsSW() {
              batch.m_minIndex = 0;
              batch.m_maxIndex = 0;
              g_theGxDevicePtr->Draw(&batch, 0);
@@ -11297,16 +11306,20 @@ index 4e6540d..13446a4 100644
          }
      }
  
-@@ -699,7 +714,7 @@ void Rain::RenderDropPackets() {
+@@ -699,7 +717,11 @@ void Rain::RenderDropPackets() {
      }
  
      g_theGxDevicePtr->RsPush();
 -    GxRsSet(GxRs_BlendingMode, 5);
-+    GxRsSet(GxRs_BlendingMode, static_cast<int32_t>(GxBlend_Mod2x));
++    auto blend = GxBlend_Mod2x;
++#ifdef WOWDECOMP_NORTHLIGHT
++    if (NorthlightVulkan::UseNorthlightRain()) blend = GxBlend_Alpha;
++#endif
++    GxRsSet(GxRs_BlendingMode, static_cast<int32_t>(blend));
      GxRsSet(GxRs_AlphaRef, static_cast<int32_t>(CGxDevice::s_alphaRef[g_theGxDevicePtr->m_appRenderStates.m_data[GxRs_BlendingMode].m_value.m_data.i[0]]));
      GxRsSet(GxRs_DepthWrite, 0);
      GxRsSet(GxRs_Lighting, 0);
-@@ -741,8 +756,12 @@ void Rain::RenderDropPackets() {
+@@ -741,8 +763,12 @@ void Rain::RenderDropPackets() {
      float texV[4] = { 0.0f, 1.0f, 0.0f, 0.0f };
      float texU[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
      float half[4] = { 0.5f, 0.0f, 0.0f, 0.0f };
@@ -11321,7 +11334,7 @@ index 4e6540d..13446a4 100644
      float zero0[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
      float zero1[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
      float zero2[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-@@ -773,6 +792,9 @@ void Rain::RenderDropPackets() {
+@@ -773,6 +799,9 @@ void Rain::RenderDropPackets() {
          batch.m_minIndex = 0;
          batch.m_maxIndex = 0;
          g_theGxDevicePtr->Draw(&batch, 0);
@@ -11331,7 +11344,7 @@ index 4e6540d..13446a4 100644
      }
  
      g_theGxDevicePtr->RsPop();
-@@ -787,15 +809,25 @@ void Rain::Render() {
+@@ -787,15 +816,17 @@ void Rain::Render() {
          return;
      }
  
@@ -11344,16 +11357,8 @@ index 4e6540d..13446a4 100644
 -    }
 -
 +    const bool shaderRain = this->m_useWeatherShaders != 0;
-+#ifdef WOWDECOMP_NORTHLIGHT
-+    // The stock 2x modulation blends encoded colours in the D3D9 scene range.
-+    const bool legacy = this->m_rainDropPacketList.m_activePackets.Head() && NorthlightVulkan::UseNorthlightRain() &&
-+        NorthlightVulkan::BeginHdrLegacyTranslucency();
-+#endif
 +    if (shaderRain) this->RenderDropPackets();
 +    else this->RenderDropPacketsSW();
-+#ifdef WOWDECOMP_NORTHLIGHT
-+    if (legacy) NorthlightVulkan::EndHdrLegacyTranslucency();
-+#endif
 +    if (shaderRain) this->RenderPatterPackets();
 +    else this->RenderPatterPacketsSW();
 +

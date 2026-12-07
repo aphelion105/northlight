@@ -44,18 +44,21 @@ float3 rainDecode(float3 color)
 // and combined alpha coverage alongside its ordinary foreground input.
 float4 RainForeground(float2 uv : TEXCOORD0) : COLOR0
 {
-    float3 scene = tex2D(Scene, uv).rgb;
-    // Tideglass restores native rain over its own liquid surface.
-    float rain = tex2D(Depth, uv).r * (1 - ForegroundInfo.w * step(.003, tex2D(RainWater, uv).g));
-    float3 rainColor = tex2D(RainColor, uv).rgb;
+    float rain = tex2D(Depth, uv).r;
     float4 foreground = tex2D(Foreground, uv);
     float oldCoverage = dot(foreground.ra, ForegroundInfo.xy);
+    [branch] if (rain < .001) {
+        float3 oldEmission = foreground.rgb * ForegroundInfo.y;
+        if (ForegroundInfo.x > .5) oldEmission = tex2D(Scene, uv).rgb * oldCoverage;
+        return float4(oldEmission, oldCoverage);
+    }
+    float3 scene = tex2D(Scene, uv).rgb;
+    float3 rainColor = tex2D(RainColor, uv).rgb;
     float transmission = 1 - rain;
     float3 background = max((scene - rainColor) / max(transmission, .003921569), 0);
     // Keep an alpha-only overlay's existing colour protection when rain
     // upgrades the foreground texture to the packed RGB/coverage format.
     float3 oldEmission = foreground.rgb * ForegroundInfo.y + background * (oldCoverage * ForegroundInfo.x);
-    if (rain < .001) return float4(oldEmission, oldCoverage);
     background = max(background - oldEmission, 0);
     // SDR computes the foreground weight in encoded space before lighting.
     if (ForegroundInfo.z < .5)
@@ -70,8 +73,12 @@ float4 TideglassCoverage(float2 uv : TEXCOORD0) : COLOR0
     return float4(distance, distance > 0, 0, 1);
 }
 
-// Blend the native scene back only where the depth-scrubbed rain mask retained streaks.
+// Reapply the captured rain layer only to pixels covered by the replacement surface.
 float4 TideglassRetainRain(float2 uv : TEXCOORD0) : COLOR0
 {
-    return float4(tex2D(Scene, uv).rgb, tex2D(Depth, uv).r);
+    float coverage = tex2D(Depth, uv).r;
+    float2 liquid = tex2D(RainWater, uv).rg;
+    // EffectsMask stores 2 in G for a replaced procedural surface.
+    clip(min(min(coverage, liquid.r) - .001, liquid.g * ForegroundInfo.y - 1.5 * ForegroundInfo.y));
+    return float4(tex2D(Scene, uv).rgb * lerp(coverage, 1, ForegroundInfo.x), coverage);
 }

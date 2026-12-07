@@ -45,8 +45,12 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         if(heat>0&&!weather.heatLogged){logf("SNOWLENS fire heat=%.3f map=%s",heat,state.map);weather.heatLogged=true;}
         lens.advance(now,intensity,snowy,heat,aspect,snowy?settings.snowLensSize:settings.rainLensSize,channels,weather.motion.flow);
     }
-    const HostTarget* scene=sandy?nullptr:hostSceneCopy(dev,cb,f);
-    if(!sandy&&!scene)return false;
+    const HostTarget* scene=nullptr;
+    auto sampleScene=[&]{
+        if(sandy)return true;
+        if(!scene)scene=hostSceneCopy(dev,cb,f);
+        return scene!=nullptr;
+    };
     float rows[NorthlightEffectRegisters::Rows][4]{};
     rows[0][1]=1.f/f.world.key.h;rows[10][0]=sandy?2.f:0.f;
     rows[10][1]=exposure*(sandy?settings.sandLensStrength:snowy?settings.snowLensStrength:settings.rainLensStrength);
@@ -55,9 +59,11 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     p.rows=rows;p.textures[4]={mask.view};p.blend=hostBlendAlpha();
     // Sand has no scene sample. Its fullscreen program also supports frost,
     // so keep the unused scene descriptor valid without a colour copy.
-    p.textures[0]={sandy?mask.view:scene->view,true};
+    p.textures[0]={mask.view,true};
     auto coating=[&](float frost){
-        HostPass film=p;film.name=sandy?"sand veil":"frost coating";
+        if(!sampleScene())return false;
+        HostPass film=p;if(scene)film.textures[0]={scene->view,true};
+        film.name=sandy?"sand veil":"frost coating";
         film.code=lens_deposit_frag_spv;film.bytes=sizeof lens_deposit_frag_spv;
         film.vertexCode=nullptr;film.vertexCount=3;film.weatherArt=true;film.rowCount=12;
         rows[11][0]=frost;rows[11][1]=sandy?rows[10][1]:0.f;
@@ -73,11 +79,19 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     bool ok=true;
     auto flush=[&]{
         p.rowCount=row;p.vertexCount=(row-11)*2;
-        if(ok&&p.vertexCount){ok=hostDraw(dev,cb,f,p);drawn|=ok;}
+        if(ok&&p.vertexCount){
+            ok=sampleScene();
+            if(ok){
+                if(scene)p.textures[0]={scene->view,true};
+                ok=hostDraw(dev,cb,f,p);drawn|=ok;
+            }
+        }
         row=11;
     };
     auto append=[&](float x,float y,float radius,float tail,float bend,float ice,float opacity,float seed,float detail,float angle){
+        if(!ok||opacity<=0)return;
         if(row+3>NorthlightEffectRegisters::Rows)flush();
+        if(!ok)return;
         rows[row][0]=x;rows[row][1]=y;
         float* flow=rows[row+1];flow[0]=radius;flow[1]=tail;flow[2]=bend;flow[3]=ice;
         float* shape=rows[row+2];shape[0]=opacity;shape[1]=seed;shape[2]=detail;shape[3]=angle;row+=3;

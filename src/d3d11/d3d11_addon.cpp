@@ -1861,6 +1861,82 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             }
         }
     }
+    // Finish the liquid batch before weather can submit and return from this hook.
+    LiquidSurface liquid=LiquidSurface::Unknown;
+    if (frame.color && !frame.lensChecked) {
+        if (s->pixel==Shader::Water) liquid=LiquidSurface::Water;
+        else if (s->water && s->pixel==Shader::Magma && s->vertex==Shader::Magma)
+            liquid=s->water->textures.identify(s->device.Get(),s->context.Get());
+    }
+    if (frame.waterDraws && !frame.waterFinished && s->water->material!=liquid && !s->water->submerged()) {
+        const auto &cfg=s->water->settings.Get();
+        const auto weather=s->weather?s->weather->tracker.state():NorthlightWeather::State{};
+        const float rain=cfg.testRain>=0?cfg.testRain:(weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f);
+        const bool surface=s->water->compose(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,frame.sky,false,true,
+                         s->probes?s->probes->sceneFor(frame.scene.map):nullptr,
+                         s->sky && s->sky->map==frame.scene.map && s->sky->lighting.skyValid?s->sky->lighting.sky.color:nullptr,weather,
+                         s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps);
+        const auto kind=s->water->material;
+        const auto visible=s->water->coverage[unsigned(kind)].visible;
+        if (surface && s->water->filteredSurface && visible && !s->reportedFilteredWater) {
+            s->reportedFilteredWater=true;
+            log::message(log::level::info,"Northlight D3D11 Tideglass filtered water waves");
+        }
+        if (surface && s->water->foggedSurface && !s->reportedWaterFog) {
+            s->reportedWaterFog=true;
+            const char *source=s->contact.froxelFogRendered?"authored-froxels":
+                frame.authoredFog.valid?"authored-march":"regional-march";
+            char msg[126];
+            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface resolved fog at liquid depth source=%s",source);
+            log::message(log::level::info,msg);
+        }
+        if (surface && s->water->regionalCoverage.visible && !s->water->reportedRegional) {
+            s->water->reportedRegional=true;
+            char msg[128];
+            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass regional slime %s, first visible samples=%llu",
+                          s->water->regionalWitness?"transition":"blend",
+                          static_cast<unsigned long long>(s->water->regionalCoverage.visible));
+            log::message(log::level::info,msg);
+        }
+        if (surface && s->water->groundActive && !s->water->reportedGround) {
+            s->water->reportedGround=true;
+            log::message(log::level::info,"Northlight D3D11 Tideglass terrain seabed and shoreline active");
+        }
+        if (surface && visible && kind!=LiquidSurface::Water && !(s->water->reportedSurfaces&(1u<<unsigned(kind)))) {
+            s->water->reportedSurfaces|=1u<<unsigned(kind);
+            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass %s surface, first visible samples=%llu",
+                kind==LiquidSurface::Slime?"slime":kind==LiquidSurface::Fel?"fel lava":"lava",static_cast<unsigned long long>(visible));
+            log::message(log::level::info,msg);
+        }
+        if (surface && kind==LiquidSurface::Water && rain>0 && cfg.rainRingStrength>0 && !s->reportedRings) {
+            log::message(log::level::info,"Northlight D3D11 Tideglass surface rain rings");
+            s->reportedRings=true;
+        }
+        if (surface && kind==LiquidSurface::Water)
+            s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.detail.rtv.Get(),"water-detail.frame");
+        if (s->water->mirroredFrame)
+            s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.reflection.rtv.Get(),"water-reflection.frame");
+        if (s->water->skyRead>=0)
+            s->capture.save(s->device.Get(),s->context.Get(),s->water->skyHistory[s->water->skyRead].rtv.Get(),"water-sky.frame");
+        if (s->water->mirrorHits && !s->reportedMirror) {
+            char msg[128];
+            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass scenery reflection samples=%llu",
+                          static_cast<unsigned long long>(s->water->mirrorHits));
+            log::message(log::level::info,msg); s->reportedMirror=true;
+        }
+        const auto &light=s->water->surfaceLight;
+        const unsigned lightBody=1u<<unsigned(light.moon!=0);
+        if (kind==LiquidSurface::Water && (s->frames==1 || s->frames==60 || s->capture.active ||
+            (visible && !(s->reportedWaterLights&lightBody)))) {
+            char msg[320]; std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface frame %u, liquid draws=%u, first visible samples=%llu, %s direction=(%.3f %.3f %.3f) visibility=%.3f color=(%.3f %.3f %.3f) gameDay=%.7f weights=%.5f/%.5f",
+                s->frames,frame.waterDraws,static_cast<unsigned long long>(visible),light.moon?"moon":"sun",
+                light.direction[0],light.direction[1],light.direction[2],light.visibility,
+                light.colour[0],light.colour[1],light.colour[2],frame.sky.dayFraction,s->water->lightWeights[0],s->water->lightWeights[1]);
+            log::message(log::level::info,msg);
+            if (visible) s->reportedWaterLights|=lightBody;
+        }
+        frame.waterFinished=true;
+    }
     if (s->weather && s->weather->potentialMist && !s->weather->backdrop && !frame.lensChecked &&
         frame.hasScene && frame.camera && s->weather->tracker.state().kind==NorthlightWeather::Kind::Rain && !s->settings.debug) {
         ComPtr<ID3D11DepthStencilView> depth;ComPtr<ID3D11RenderTargetView> color;
@@ -2007,81 +2083,6 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             s->menuLighting->unprovenReceiver(s->device.Get(),s->context.Get(),backdrop,call,s->receiverReplay);
     }
     if (s->pixel==Shader::UI && frame.backdropColor && !frame.hasScene && !frame.lensChecked) finishBackdrop(*s);
-    LiquidSurface liquid=LiquidSurface::Unknown;
-    if (frame.color && !frame.lensChecked) {
-        if (s->pixel==Shader::Water) liquid=LiquidSurface::Water;
-        else if (s->water && s->pixel==Shader::Magma && s->vertex==Shader::Magma)
-            liquid=s->water->textures.identify(s->device.Get(),s->context.Get());
-    }
-    if (frame.waterDraws && !frame.waterFinished && s->water->material!=liquid && !s->water->submerged()) {
-        const auto &cfg=s->water->settings.Get();
-        const auto weather=s->weather?s->weather->tracker.state():NorthlightWeather::State{};
-        const float rain=cfg.testRain>=0?cfg.testRain:(weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f);
-        const bool surface=s->water->compose(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,frame.sky,false,true,
-                         s->probes?s->probes->sceneFor(frame.scene.map):nullptr,
-                         s->sky && s->sky->map==frame.scene.map && s->sky->lighting.skyValid?s->sky->lighting.sky.color:nullptr,weather,
-                         s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps);
-        const auto kind=s->water->material;
-        const auto visible=s->water->coverage[unsigned(kind)].visible;
-        if (surface && s->water->filteredSurface && visible && !s->reportedFilteredWater) {
-            s->reportedFilteredWater=true;
-            log::message(log::level::info,"Northlight D3D11 Tideglass filtered water waves");
-        }
-        if (surface && s->water->foggedSurface && !s->reportedWaterFog) {
-            s->reportedWaterFog=true;
-            const char *source=s->contact.froxelFogRendered?"authored-froxels":
-                frame.authoredFog.valid?"authored-march":"regional-march";
-            char msg[126];
-            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface resolved fog at liquid depth source=%s",source);
-            log::message(log::level::info,msg);
-        }
-        if (surface && s->water->regionalCoverage.visible && !s->water->reportedRegional) {
-            s->water->reportedRegional=true;
-            char msg[128];
-            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass regional slime %s, first visible samples=%llu",
-                          s->water->regionalWitness?"transition":"blend",
-                          static_cast<unsigned long long>(s->water->regionalCoverage.visible));
-            log::message(log::level::info,msg);
-        }
-        if (surface && s->water->groundActive && !s->water->reportedGround) {
-            s->water->reportedGround=true;
-            log::message(log::level::info,"Northlight D3D11 Tideglass terrain seabed and shoreline active");
-        }
-        if (surface && visible && kind!=LiquidSurface::Water && !(s->water->reportedSurfaces&(1u<<unsigned(kind)))) {
-            s->water->reportedSurfaces|=1u<<unsigned(kind);
-            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass %s surface, first visible samples=%llu",
-                kind==LiquidSurface::Slime?"slime":kind==LiquidSurface::Fel?"fel lava":"lava",static_cast<unsigned long long>(visible));
-            log::message(log::level::info,msg);
-        }
-        if (surface && kind==LiquidSurface::Water && rain>0 && cfg.rainRingStrength>0 && !s->reportedRings) {
-            log::message(log::level::info,"Northlight D3D11 Tideglass surface rain rings");
-            s->reportedRings=true;
-        }
-        if (surface && kind==LiquidSurface::Water)
-            s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.detail.rtv.Get(),"water-detail.frame");
-        if (s->water->mirroredFrame)
-            s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.reflection.rtv.Get(),"water-reflection.frame");
-        if (s->water->skyRead>=0)
-            s->capture.save(s->device.Get(),s->context.Get(),s->water->skyHistory[s->water->skyRead].rtv.Get(),"water-sky.frame");
-        if (s->water->mirrorHits && !s->reportedMirror) {
-            char msg[128];
-            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass scenery reflection samples=%llu",
-                          static_cast<unsigned long long>(s->water->mirrorHits));
-            log::message(log::level::info,msg); s->reportedMirror=true;
-        }
-        const auto &light=s->water->surfaceLight;
-        const unsigned lightBody=1u<<unsigned(light.moon!=0);
-        if (kind==LiquidSurface::Water && (s->frames==1 || s->frames==60 || s->capture.active ||
-            (visible && !(s->reportedWaterLights&lightBody)))) {
-            char msg[320]; std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface frame %u, liquid draws=%u, first visible samples=%llu, %s direction=(%.3f %.3f %.3f) visibility=%.3f color=(%.3f %.3f %.3f) gameDay=%.7f weights=%.5f/%.5f",
-                s->frames,frame.waterDraws,static_cast<unsigned long long>(visible),light.moon?"moon":"sun",
-                light.direction[0],light.direction[1],light.direction[2],light.visibility,
-                light.colour[0],light.colour[1],light.colour[2],frame.sky.dayFraction,s->water->lightWeights[0],s->water->lightWeights[1]);
-            log::message(log::level::info,msg);
-            if (visible) s->reportedWaterLights|=lightBody;
-        }
-        frame.waterFinished=true;
-    }
     if (liquid!=LiquidSurface::Unknown) {
         if (s->water) {
             s->water->lastWaterDraw=GetTickCount64();

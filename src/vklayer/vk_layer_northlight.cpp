@@ -903,9 +903,37 @@ bool stockEquipmentBank(uint64_t hash){
 
 thread_local VkPipeline boundPipeline=VK_NULL_HANDLE;   // the pipeline last bound by this recording thread
 void createNameMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls);
+bool worldRainBlendEnabled();
 VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelineCache cache,uint32_t count,const VkGraphicsPipelineCreateInfo* infos,
                                                       const VkAllocationCallbacks* alloc,VkPipeline* out){
     Device* dev=deviceOf(device);
+    struct RainState {VkPipelineColorBlendStateCreateInfo blend;VkPipelineColorBlendAttachmentState color;};
+    std::vector<VkGraphicsPipelineCreateInfo> patched;
+    std::vector<RainState> rainStates;
+    if(worldRainBlendEnabled()){
+        std::lock_guard<std::mutex> g(objectLock);
+        for(uint32_t i=0;i<count;++i){
+            const auto& c=infos[i];
+            const auto* blend=c.pColorBlendState;
+            const auto* depth=c.pDepthStencilState;
+            if(!c.stageCount||!depth||!depth->depthTestEnable||depth->depthWriteEnable||!blend||blend->logicOpEnable||
+               blend->attachmentCount!=1||!blend->pAttachments)continue;
+            const auto& a=blend->pAttachments[0];
+            nlvk::Blend state{bool(a.blendEnable),uint32_t(a.srcColorBlendFactor),uint32_t(a.dstColorBlendFactor),uint32_t(a.colorBlendOp),
+                              uint32_t(a.srcAlphaBlendFactor),uint32_t(a.dstAlphaBlendFactor),uint32_t(a.alphaBlendOp),uint32_t(a.colorWriteMask)};
+            if(!nlvk::blendRain(state))continue;
+            const auto* vs=std::find_if(c.pStages,c.pStages+c.stageCount,[](const auto& stage){return stage.stage==VK_SHADER_STAGE_VERTEX_BIT;});
+            if(vs==c.pStages+c.stageCount)continue;
+            const auto shader=dev->moduleClasses.find(vs->module);
+            if(shader==dev->moduleClasses.end()||shader->second.weather!=NorthlightWeather::Kind::Rain)continue;
+            if(patched.empty()){patched.assign(infos,infos+count);rainStates.resize(count);}
+            auto& rain=rainStates[i];rain.blend=*blend;rain.color=a;
+            rain.color.srcColorBlendFactor=VkBlendFactor(state.srcColor);rain.color.dstColorBlendFactor=VkBlendFactor(state.dstColor);
+            rain.color.srcAlphaBlendFactor=VkBlendFactor(state.srcAlpha);rain.color.dstAlphaBlendFactor=VkBlendFactor(state.dstAlpha);
+            rain.blend.pAttachments=&rain.color;patched[i].pColorBlendState=&rain.blend;
+        }
+        if(!patched.empty())infos=patched.data();
+    }
     const VkResult r=createStockSurfacePipeline(dev,cache,count,infos,alloc,out);
     static std::atomic<unsigned> logged{0};
     std::vector<nlvk::DrawClass> classes(count,nlvk::DrawClass::Unknown);
@@ -1207,6 +1235,10 @@ std::atomic<unsigned long long> markers{0};
 std::mutex passLock;
 std::mutex aoLock;   // guards the live settings and screenshot requests
 nlvk::AoSettings aoSettings;     // debug.ini (see the contact AO section)
+bool worldRainBlendEnabled(){
+    std::lock_guard<std::mutex> g(aoLock);
+    return markerMode==3&&(aoSettings.strength>0||aoSettings.haze||aoSettings.rainLens);
+}
 std::mutex frameLock;            // guards frameState (see the frame state section)
 
 #include "effect_host.inl"       // the effect host (groundwork G2): targets, Regs, pipelines, freeing, timing

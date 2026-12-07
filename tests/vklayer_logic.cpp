@@ -249,6 +249,13 @@ static void masks(){
     auto is=[](const Blend& o,uint32_t sc,uint32_t dc,uint32_t sa,uint32_t da){
         return o.enable&&o.writeMask==0xf&&o.colorOp==b::Add&&o.alphaOp==b::Add&&o.srcColor==sc&&o.dstColor==dc&&o.srcAlpha==sa&&o.dstAlpha==da;};
     Blend o;
+    Blend rain=make(b::DstColor,b::SrcColor);
+    CHECK(nlvk::blendRain(rain)&&is(rain,b::SrcAlpha,b::OneMinusSrcAlpha,b::SrcAlpha,b::OneMinusSrcAlpha));
+    CHECK(nlvk::effectBlend(rain,false,o)&&o.srcAlpha==b::One);
+    Blend separate=make(b::DstColor,b::SrcColor);separate.srcAlpha=b::One;separate.dstAlpha=b::Zero;
+    CHECK(nlvk::blendRain(separate)&&is(separate,b::SrcAlpha,b::OneMinusSrcAlpha,b::One,b::Zero));
+    Blend additive=make(b::SrcAlpha,b::One);
+    CHECK(!nlvk::blendRain(additive)&&is(additive,b::SrcAlpha,b::One,b::SrcAlpha,b::One));
     // Alpha and premultiplied layers without depth writes: coverage a + (1 - a) A, earlier light attenuated.
     CHECK(nlvk::effectBlend(make(b::SrcAlpha,b::OneMinusSrcAlpha),false,o)&&is(o,b::Zero,b::OneMinusSrcAlpha,b::One,b::OneMinusSrcAlpha));
     CHECK(nlvk::effectBlend(make(b::One,b::OneMinusSrcAlpha),false,o)&&is(o,b::Zero,b::OneMinusSrcAlpha,b::One,b::OneMinusSrcAlpha));

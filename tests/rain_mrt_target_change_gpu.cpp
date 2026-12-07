@@ -3,11 +3,51 @@
 // not leave the mask attached to the new targets, and a render target 1 the game binds
 // itself must survive the next draw's unbind.
 #undef NDEBUG
+#define NORTHLIGHT_WATER 1
 #include "../src/proxy/renderer.cpp"
 #include <cassert>
 static void must(HRESULT hr){if(FAILED(hr))std::printf("HRESULT=%08lx\n",(unsigned long)hr);assert(SUCCEEDED(hr));}
 struct PlainDevice:ForwardIDirect3DDevice9 {using ForwardIDirect3DDevice9::ForwardIDirect3DDevice9;};
 struct PipelineOffTest {
+ static bool retainedRain(Device& d){
+  auto* ext=d.ext;
+  IDirect3DTexture9 *color=nullptr,*rain=nullptr,*liquid=nullptr;
+  IDirect3DSurface9 *target=nullptr,*read=nullptr;
+  must(ext->CreateTexture(64,64,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&color,nullptr));
+  must(ext->CreateTexture(64,64,1,0,D3DFMT_A8R8G8B8,D3DPOOL_MANAGED,&rain,nullptr));
+  must(ext->CreateTexture(64,64,1,0,D3DFMT_G32R32F,D3DPOOL_MANAGED,&liquid,nullptr));
+  must(ext->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));
+  must(ext->CreateOffscreenPlainSurface(64,64,D3DFMT_A8R8G8B8,D3DPOOL_SYSTEMMEM,&read,nullptr));
+  IDirect3DSurface9* layer=nullptr;must(color->GetSurfaceLevel(0,&layer));
+  must(ext->ColorFill(layer,nullptr,D3DCOLOR_ARGB(0,128,0,0)));layer->Release();
+  D3DLOCKED_RECT coverage{},water{};
+  must(rain->LockRect(0,&coverage,nullptr,0));must(liquid->LockRect(0,&water,nullptr,0));
+  for(unsigned y=0;y<64;++y){
+   auto* maskRow=reinterpret_cast<DWORD*>(static_cast<char*>(coverage.pBits)+y*coverage.Pitch);
+   auto* liquidRow=reinterpret_cast<float*>(static_cast<char*>(water.pBits)+y*water.Pitch);
+   for(unsigned x=0;x<64;++x){
+    maskRow[x]=x<48?D3DCOLOR_ARGB(0,128,0,0):0;
+    liquidRow[x*2]=x>=32&&x<48?0.f:12.f;
+    liquidRow[x*2+1]=x<16?1.f:2.f;
+   }
+  }
+  must(rain->UnlockRect(0));must(liquid->UnlockRect(0));
+  d.width=d.height=64;
+  bool pass=true;
+  for(bool proceduralOnly:{false,true}){
+   must(ext->ColorFill(target,nullptr,D3DCOLOR_ARGB(255,0,0,160)));
+   must(ext->BeginScene());
+   d.restoreTideglassRain(target,rain,liquid,color,false,0,proceduralOnly);
+   must(ext->EndScene());must(ext->GetRenderTargetData(target,read));
+   D3DLOCKED_RECT image{};must(read->LockRect(&image,nullptr,D3DLOCK_READONLY));
+   const auto* row=reinterpret_cast<const DWORD*>(static_cast<const char*>(image.pBits)+32*image.Pitch);
+   const auto blend=[](DWORD pixel){return ((pixel>>16)&255)==128&&std::abs(int(pixel&255)-80)<=1&&(pixel>>24)==255;};
+   pass&=(proceduralOnly?row[8]==0xff0000a0:blend(row[8]))&&blend(row[24])&&row[40]==0xff0000a0&&row[56]==0xff0000a0;
+   must(read->UnlockRect());
+  }
+  for(auto* t:{color,rain,liquid})t->Release();target->Release();read->Release();
+  return pass;
+ }
  static IDirect3DSurface9* boundTarget(Device& d,DWORD index){
   IDirect3DSurface9* s=nullptr;const HRESULT hr=d.ext->GetRenderTarget(index,&s);if(FAILED(hr))return nullptr;if(s)s->Release();return s; // identity only
  }
@@ -50,6 +90,7 @@ struct PipelineOffTest {
    check("native slot 2 survives rain unbind",boundTarget(d,2)==d.mirrorResources.unwrap(gameExtra));
    must(d.SetRenderTarget(2,nullptr));foreground->Release();
   }
+  check("premultiplied rain survives replaced water and leaves cleared coverage or opaque pixels alone",retainedRain(d));
   for(auto* s:{gameTarget,gameExtra,gameDepth,back,depth})s->Release();mask->Release();
   return failures;
  }

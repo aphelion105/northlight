@@ -101,21 +101,34 @@
         return state.restore()&&drew?tideglassMask:nullptr;
     }
     bool snapshotTideglassRain(IDirect3DSurface9* target,IDirect3DTexture9* coverage){
-        return coverage&&(tideglassRainPS||SUCCEEDED(ext->CreatePixelShader(kTideglassRetainRainShader,&tideglassRainPS)))&&
-            SUCCEEDED(ext->StretchRect(target,nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE));
+        return coverage&&SUCCEEDED(ext->StretchRect(target,nullptr,sceneSurface.get(),nullptr,D3DTEXF_NONE));
     }
-    void restoreTideglassRain(IDirect3DSurface9* target,IDirect3DTexture9* coverage){
+    void restoreTideglassRain(IDirect3DSurface9* target,IDirect3DTexture9* coverage,IDirect3DTexture9* liquid,
+                              IDirect3DTexture9* color,bool sceneSaved,DWORD nameStencil,bool surfaceOnly=false){
+        if(!coverage||!liquid||(!color&&!sceneSaved)||
+           (!tideglassRainPS&&FAILED(ext->CreatePixelShader(kTideglassRetainRainShader,&tideglassRainPS))))return;
         SavedState state(ext,&stateBlocks);
         if(!state.ok)return;
         effectState();
-        if(FAILED(ext->SetRenderTarget(0,target))||
-           FAILED(ext->SetTexture(0,scene.get()))||FAILED(ext->SetTexture(1,coverage))||
+        if(FAILED(ext->SetRenderTarget(0,target)))return;
+        NameMaskCompositeBind protect(ext,nameStencil?worldDepth:nullptr);
+        if(nameStencil&&!protect.bound)return;
+        const float info[]={color?1.f:0.f,surfaceOnly?1.f:0.f,0,0};
+        if(FAILED(ext->SetPixelShaderConstantF(0,info,1))||
+           FAILED(ext->SetTexture(0,color?color:scene.get()))||FAILED(ext->SetTexture(1,coverage))||
+           FAILED(ext->SetTexture(4,liquid))||
            FAILED(ext->SetPixelShader(tideglassRainPS))||
            FAILED(ext->SetRenderState(D3DRS_COLORWRITEENABLE,7))||
            FAILED(ext->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE))||
-           FAILED(ext->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA))||
+           FAILED(ext->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE))||
            FAILED(ext->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA))||
            FAILED(ext->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD)))return;
+        ext->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+        ext->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+        ext->SetSamplerState(4,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+        ext->SetSamplerState(4,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+        ext->SetSamplerState(4,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+        ext->SetSamplerState(4,D3DSAMP_SRGBTEXTURE,FALSE);
         quad(width,height);
     }
     void prepareCooperativeWater(const D3DSURFACE_DESC& desc,const D3DVIEWPORT9& viewport,bool liquid=true) {

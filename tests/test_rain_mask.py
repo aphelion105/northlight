@@ -40,7 +40,7 @@ checks['the effects manifest tracks the dedicated rain source'] = (
 )
 for entry, samplers, target, slots in (('RainMaskMRT', [0], 'ps_2_0', 32),
         ('RainColorMRT', [0], 'ps_2_0', 32), ('RainScrub', [0, 1], 'ps_2_0', 32),
-        ('RainForeground', [0, 1, 2, 3, 4], 'ps_3_0', 96)):
+        ('RainForeground', [0, 1, 2, 3], 'ps_3_0', 96), ('TideglassRetainRain', [0, 1, 4], 'ps_2_0', 32)):
     info = effects['shaders'][entry]
     binary = fp.COMPILED / (entry + '.bin')
     checks[f'{entry} keeps its shader budget, sampler slots and current bytecode'] = (
@@ -57,7 +57,8 @@ checks['dedicated rain attachments leave the generic colour plane intact'] = (
 )
 checks['rain packing retains alpha-only foreground colour when separate RGB is unavailable'] = (
     'foreground.rgb * ForegroundInfo.y + background * (oldCoverage * ForegroundInfo.x)' in rain
-    and 'if (rain < .001) return float4(oldEmission, oldCoverage);' in rain
+    and '[branch] if (rain < .001)' in rain
+    and 'tex2D(Scene, uv).rgb * oldCoverage' in rain
 )
 scrub = re.search(r'float4 RainScrub\([^{}]*\{([^{}]*)\}', rain)
 checks['rain writes streak alpha to RT1 and the scrub clears changed depth'] = (
@@ -72,6 +73,17 @@ checks['rain color and alpha feed the ordinary foreground composite'] = (
     and '(scene - rainColor) / max(transmission,' in rain
     and '1 - transmission * (1 - oldCoverage)' in rain
     and 'nativeColor,effect,color' in comp
+)
+d3d11 = (fp.SRC / 'd3d11/d3d11_addon.cpp').read_text(encoding='utf-8')
+checks['D3D11 finishes water before the first rain packet can return from the draw hook'] = (
+    d3d11.index('frame.waterFinished=true;') < d3d11.index('s->weather->drawNativeRain(')
+)
+native = (fp.SCRIPTS / 'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
+checks['source-linked Vulkan draws surface rain after late geometry and deferred liquid'] = (
+    native.index('+        if (!lateRain) renderWeather();') < native.rindex('+        renderM2Translucency(M2PASS_1);')
+    < native.index('+    if (api == GxApi_Vulkan) NorthlightVulkan::DrawDeferredSlime(liquidBank);')
+    < native.index('+    if (lateRain) renderWeather();')
+    and native.count('if (NorthlightVulkan::UseNorthlightRain()) blend = GxBlend_Alpha;') == 2
 )
 for name, ok in checks.items():
     print(('PASS ' if ok else 'FAIL ') + name)

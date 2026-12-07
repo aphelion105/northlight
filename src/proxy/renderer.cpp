@@ -2318,15 +2318,17 @@ private:
         return true;
     }
     // The mask target is cleared with RT0 swapped away (the fallback when ColorFill is refused); the game's target, viewport and scissor come back.
-    void rainMaskClearSwap(IDirect3DSurface9* maskTarget){
+    bool rainMaskClearSwap(IDirect3DSurface9* maskTarget){
         IDirect3DSurface9* gameRT=nullptr;D3DVIEWPORT9 vp={};RECT scissor={};DWORD scissorOn=0;
-        if(FAILED(ext->GetRenderTarget(0,&gameRT))||!gameRT||FAILED(ext->GetViewport(&vp))){drop(gameRT);return;}
+        if(FAILED(ext->GetRenderTarget(0,&gameRT))||!gameRT||FAILED(ext->GetViewport(&vp))){drop(gameRT);return false;}
+        bool cleared=false;
         const bool scissorKnown=SUCCEEDED(ext->GetScissorRect(&scissor)); /* SetRenderTarget(0) resets the scissor rect too, and the mirror does not hold it */
         const bool scissorStateKnown=SUCCEEDED(ext->GetRenderState(D3DRS_SCISSORTESTENABLE,&scissorOn));
         if(SUCCEEDED(ext->SetRenderTarget(0,maskTarget))){
-            ext->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);ext->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0);if(scissorStateKnown)ext->SetRenderState(D3DRS_SCISSORTESTENABLE,scissorOn); /* the whole target: SetRenderTarget reset the viewport to it */
+            ext->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);cleared=SUCCEEDED(ext->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));if(scissorStateKnown)ext->SetRenderState(D3DRS_SCISSORTESTENABLE,scissorOn); /* the whole target: SetRenderTarget reset the viewport to it */
             ext->SetRenderTarget(0,gameRT);}
         ext->SetViewport(&vp);if(scissorKnown)ext->SetScissorRect(&scissor);drop(gameRT);
+        return cleared;
     }
     // The frame's first mask draw: depth snapshot (the RESZ copy, one pass break), then the mask target cleared (ColorFill first: no target swap), before RT1 is bound.
     // False: no mask this frame (rainDepthOk stays false; the later rain draws skip with reason 32).
@@ -2342,10 +2344,12 @@ private:
            mask, and the weather intensity, which drives the rain fog, fell to one draw's worth. The read goes to the device and the mirror learns it back. */
         {IDirect3DBaseTexture9* stage0=nullptr;if(SUCCEEDED(ext->GetTexture(0,&stage0)))drop(stage0);}
         if(!snapped)return false;
-        if(FAILED(ext->ColorFill(maskTarget,nullptr,0)))rainMaskClearSwap(maskTarget);
+        if(FAILED(ext->ColorFill(maskTarget,nullptr,0))&&!rainMaskClearSwap(maskTarget))return false;
         rainDepthOk=true;
-        if(rainColorCapable&&ensureRainColor())
-            rainColorCurrent=SUCCEEDED(ext->ColorFill(rainColorMS?rainColorMS:rainColorSurface,nullptr,0));
+        if(rainColorCapable&&ensureRainColor()){
+            auto* colorTarget=rainColorMS?rainColorMS:rainColorSurface;
+            rainColorCurrent=SUCCEEDED(ext->ColorFill(colorTarget,nullptr,0))||rainMaskClearSwap(colorTarget);
+        }
         return true;
     }
     // Everything that makes a rain draw eligible for the mask, else a reason mask (bit 1: target/size/MSAA, 2: caps, 4: game vertex shader, 8: game pixel shader, 16: stage setup,
@@ -2452,10 +2456,14 @@ private:
         if(FAILED(hr)){rainMaskResolveHr=hr;return nullptr;}
         return rainMask;
     }
-    IDirect3DTexture9* packRainForeground(IDirect3DTexture9* mask,IDirect3DTexture9* underlay,
-                                          IDirect3DTexture9* coverage,bool hasEmission,bool hdrMode,IDirect3DTexture9* tideglassMask){
+    IDirect3DTexture9* resolveRainColor(IDirect3DTexture9* mask){
         if(!mask||!rainColorCurrent)return nullptr;
         if(rainColorMS&&FAILED(ext->StretchRect(rainColorMS,nullptr,rainColorSurface,nullptr,D3DTEXF_NONE)))return nullptr;
+        return rainColor;
+    }
+    IDirect3DTexture9* packRainForeground(IDirect3DTexture9* mask,IDirect3DTexture9* color,IDirect3DTexture9* underlay,
+                                          IDirect3DTexture9* coverage,bool hasEmission,bool hdrMode){
+        if(!mask||!color)return nullptr;
         if(!rainForegroundPS&&FAILED(ext->CreatePixelShader(kRainForegroundShader,&rainForegroundPS)))return nullptr;
         if(!rainForegroundSurface){
             if(FAILED(ext->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,&rainForeground,nullptr))||
@@ -2467,8 +2475,8 @@ private:
         if(!state.ok)return nullptr;
         effectState();
         if(FAILED(ext->SetRenderTarget(0,rainForegroundSurface)))return nullptr;
-        ext->SetTexture(0,underlay);ext->SetTexture(1,mask);ext->SetTexture(2,rainColor);ext->SetTexture(3,coverage);ext->SetTexture(4,tideglassMask);
-        for(DWORD slot=0;slot<5;++slot){
+        ext->SetTexture(0,underlay);ext->SetTexture(1,mask);ext->SetTexture(2,color);ext->SetTexture(3,coverage);
+        for(DWORD slot=0;slot<4;++slot){
             ext->SetSamplerState(slot,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
             ext->SetSamplerState(slot,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
             ext->SetSamplerState(slot,D3DSAMP_MINFILTER,D3DTEXF_POINT);
@@ -2476,10 +2484,10 @@ private:
             ext->SetSamplerState(slot,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
             ext->SetSamplerState(slot,D3DSAMP_SRGBTEXTURE,FALSE);
         }
-        const float info[]={coverage&&!hasEmission?1.f:0.f,coverage&&hasEmission?1.f:0.f,hdrMode?1.f:0.f,tideglassMask?1.f:0.f};
+        const float info[]={coverage&&!hasEmission?1.f:0.f,coverage&&hasEmission?1.f:0.f,hdrMode?1.f:0.f,0};
         ext->SetPixelShaderConstantF(0,info,1);
         if(FAILED(ext->SetPixelShader(rainForegroundPS))||FAILED(quad(width,height)))return nullptr;
-        if(sampled())logf("RAIN FOREGROUND frame=%u hdr=%u tideglass=%u nativeForegroundRgb=%u",frame,unsigned(hdrMode),unsigned(tideglassMask!=nullptr),unsigned(hasEmission));
+        if(sampled())logf("RAIN FOREGROUND frame=%u hdr=%u nativeForegroundRgb=%u",frame,unsigned(hdrMode),unsigned(hasEmission));
         return rainForeground;
     }
     template<class Draw> HRESULT rainBlendDraw(bool rain,bool claimed,Draw draw){

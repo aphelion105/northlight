@@ -153,6 +153,16 @@ enum : uint32_t {Add=0};
 struct Blend {bool enable=false;uint32_t srcColor=blend::One,dstColor=blend::Zero,colorOp=blend::Add,
                                     srcAlpha=blend::One,dstAlpha=blend::Zero,alphaOp=blend::Add,writeMask=0xf;};
 
+inline bool blendRain(Blend& state){
+    using namespace blend;
+    if(!state.enable||state.colorOp!=Add||state.srcColor!=DstColor||state.dstColor!=SrcColor)return false;
+    state.srcColor=SrcAlpha;state.dstColor=OneMinusSrcAlpha;
+    if(state.alphaOp==Add&&state.srcAlpha==DstColor&&state.dstAlpha==SrcColor){
+        state.srcAlpha=SrcAlpha;state.dstAlpha=OneMinusSrcAlpha;
+    }
+    return true;
+}
+
 // The effect mask's blend for a native effect draw, after NorthlightEffectCoverage::classify in the D3D9
 // proxy (src/proxy/effect_coverage.h). The mask keeps rgb = the additive light the draw left in the
 // frame and a = the coverage of alpha layers, so the composite can keep both from AO:

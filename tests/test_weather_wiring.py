@@ -90,7 +90,7 @@ checks['rain mask: eligible only at the effect size, depth type AND quality equa
 caps=r[r.index('void rainMaskCaps()'):r.index('bool rainMaskCreate()')]
 checks['rain mask MRT: caps checked once (2 RTs, independent write masks, separate alpha blend, ps_2_0), disabled with one log naming them']=(
     'caps.NumSimultaneousRTs>=2' in caps and 'D3DPMISCCAPS_INDEPENDENTWRITEMASKS' in caps and 'D3DPMISCCAPS_SEPARATEALPHABLEND' not in caps and 'D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING' in caps and 'caps.PixelShaderVersion>=D3DPS_VERSION(2,0)' in caps and 'rainCapsChecked=true;' in caps and 'logf("WEATHER rain mask disabled: caps' in caps)
-cr=r[r.index('bool rainMaskCreate()'):r.index('void rainMaskClearSwap(')]
+cr=r[r.index('bool rainMaskCreate()'):r.index('bool rainMaskClearSwap(')]
 checks['rain mask: created lazily at the effect size, failure logged once and disables the mask only (target, rain depth in the snapshot format, both shaders)']=('D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&rainMask' in r and 'rainMaskFailed=true;logf("WEATHER rain mask disabled' in r and 'if(!rainMaskSurface&&!rainMaskCreate())why|=64;' in bg
     and 'depthSnapshotUsage(),depthSnapshotFormat,D3DPOOL_DEFAULT,&rainDepth' in cr and 'CreatePixelShader(kRainMaskMrtShader,&rainMrtPS)' in cr and 'CreatePixelShader(kRainScrubShader,&rainScrubPS)' in cr and 'drop(rainDepth);drop(rainMrtPS);drop(rainScrubPS);rainMaskFailed=true;' in cr)
 res=r[r.index('    bool resources(UINT w, UINT h, D3DFORMAT format,'):]
@@ -110,9 +110,9 @@ checks['rain mask: MSAA twin via CreateRenderTarget with the wanted type/quality
 st=r[r.index('bool rainMaskStart('):r.index('bool rainMrtBegin(){')]
 checks['rain mask MRT: the frame start (once, before RT1 is bound): the bound depth must be worldDepth, ONE depth snapshot into rainDepth (non-fatal), then ColorFill of the mask target, the RT0-swap clear only if ColorFill fails']=(
     'rainMaskCleared=true;rainDepthOk=rainColorCurrent=false;' in st and 'bound==worldDepth' in st and st.count('resolveDepthInto(rainDepth,false)')==1 and 'ExtensionDevice::RawScope raw(*ext);' in st
-    and 'if(FAILED(ext->ColorFill(maskTarget,nullptr,0)))rainMaskClearSwap(maskTarget);' in st and st.index('resolveDepthInto')<st.index('ColorFill')<st.index('rainDepthOk=true')
+    and 'if(FAILED(ext->ColorFill(maskTarget,nullptr,0))&&!rainMaskClearSwap(maskTarget))return false;' in st and st.index('resolveDepthInto')<st.index('ColorFill')<st.index('rainDepthOk=true')
     and 'if(!rainMaskCleared&&!rainMaskStart(maskTarget))why|=32;' in bg and bg.index('rainMaskStart(maskTarget)')<bg.index('ext->SetRenderTarget(1,maskTarget)'))
-sw=r[r.index('void rainMaskClearSwap('):r.index('bool rainMaskStart(')]
+sw=r[r.index('bool rainMaskClearSwap('):r.index('bool rainMaskStart(')]
 checks['rain mask MRT: the swap clear (fallback) keeps the old rules: RT, viewport and scissor saved and restored, scissor test off for the Clear, the whole target']=(
     'GetRenderTarget(0,&gameRT)' in sw and 'ext->GetViewport(&vp)' in sw and sw.index('SetRenderTarget(0,maskTarget)')<sw.index('Clear(')<sw.index('SetRenderTarget(0,gameRT)') and 'D3DRS_SCISSORTESTENABLE,FALSE' in sw and sw.count('Clear(')==1
     and 'ext->SetViewport(&vp);if(scissorKnown)ext->SetScissorRect(&scissor);drop(gameRT);' in sw)
@@ -132,7 +132,9 @@ effects=r[r.index('void renderEffects()'):r.index('/* The guards of every mask d
 checks['rain scrub: Tideglass uses the prepared mask to preserve native rain over liquid']=(
     r.count('rainMaskPrepare(')==2 and 'IDirect3DTexture9* rainMaskTex=world&&debugMode==0&&!normalsView&&!ssaoView?rainMaskPrepare(atmosphereAudit?&*atmosphereAudit:nullptr):nullptr;' in effects
     and effects.index('rainMaskPrepare(')<effects.index('snapshotTideglassRain(saved.targets[0],rainMaskTex)')
-    <effects.index('restoreTideglassRain(saved.targets[0],rainMaskTex)')<effects.index('const bool rendered=world->render(outputTarget,')
+    <effects.index('cooperativeWater.CompositeSurfaces(depthTex,worldDepth)')
+    <effects.index('restoreTideglassRain(saved.targets[0],rainMaskTex,shadedMask,')<effects.index('const bool rendered=world->render(outputTarget,')
+    and 'deferredRain&&cooperativeWater.SurfaceStatus(status)' in effects
     and 'setRainMask' not in effects)
 checks['rain scrub: RT1 unbound, MSAA twin resolved by StretchRect (failure: nullptr and a one-shot log), ONE full-screen quad into the mask texture with depthTex (s0) and rainDepth (s1) POINT, alpha-only write, own SavedState']=(
     'audit=nullptr){\n        rainMrtUnbind();' in pr and 'if(!rainMaskDrawn||!rainDepthOk||' in pr and 'ext->StretchRect(rainMaskMS,nullptr,rainMaskSurface,nullptr,D3DTEXF_NONE)' in pr and 'rainMaskResolveHr=rh;' in pr and 'bindingSkip("RainScrub","resolve-failed")' in pr
