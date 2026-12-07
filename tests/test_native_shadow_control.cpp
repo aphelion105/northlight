@@ -2,6 +2,7 @@
 #include "native_shadow_control.h"
 #include "frame_requirements.h"
 #include "snapshot_store.h"
+#include "native_shadow_builds.h"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -14,7 +15,16 @@
 using namespace NorthlightNativeShadowControl;
 
 int main(int argc,char** argv){
-    std::map<std::uintptr_t,unsigned> memory{{CVar,0xe00000},{0xe00030,5},{Quality,5},{Dirty,0}};
+    {
+        const std::string sha(64,'a'),json="{\"builds\":{\""+sha+"\":{\"note\":\"x\",\"quality\":\"0x10\",\"dirty\":\"0x20\",\"cvar\":\"0x30\",\"proofs\":[{\"rva\":\"0x40\",\"size\":72,\"hash\":\"0xc825e9c2d21ed331\"}]}}}";
+        BuildFields b;assert(findBuild(json,sha,b)&&b.quality==0x10&&b.dirty==0x20&&b.cvar==0x30&&b.proofs.size()==1);
+        assert(b.proofs[0].rva==0x40&&b.proofs[0].size==72&&b.proofs[0].hash==UINT64_C(0xc825e9c2d21ed331));
+        BuildFields none;assert(!findBuild(json,std::string(64,'b'),none)&&!none.quality);
+        for(const char* bad:{"","{","{\"builds\":{}}","[]","{\"builds\":{\""})assert(!findBuild(bad,sha,none));
+        auto broken=json;broken.replace(broken.find("72"),2,"81");assert(!findBuild(broken,sha,none)); // proof larger than the verifier's buffer
+        broken=json;broken.replace(broken.find("0x30"),4,"0x0");assert(!findBuild(broken,sha,none)); // zero address
+        broken=json+" x";assert(!findBuild(broken,sha,none));
+    }    std::map<std::uintptr_t,unsigned> memory{{CVar,0xe00000},{0xe00030,5},{Quality,5},{Dirty,0}};
     auto read=[&](std::uintptr_t address,void* value,std::size_t size){auto p=memory.find(address);if(size!=4||p==memory.end())return false;std::memcpy(value,&p->second,4);return true;};
     unsigned writes=0,fail=0;
     auto write=[&](std::uintptr_t address,unsigned value){assert(address==Quality||address==Dirty);++writes;if(writes==fail)return false;memory[address]=value;return true;};

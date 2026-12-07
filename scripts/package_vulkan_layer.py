@@ -41,7 +41,7 @@ from renderer.northlight_install import INSTALL as windows, locked  # noqa: E402
 
 STUB_SOURCE = northlight_paths.SRC / 'vklayer' / 'version_stub.cpp'
 STUB_MARK = 'NorthlightLoaderVersion'
-LAYER_FILES = ('VkLayer_northlight.dll', 'VkLayer_northlight.json')
+LAYER_FILES = ('VkLayer_northlight.dll', 'VkLayer_northlight.json', 'northlight-client-builds.json')
 DEFAULT_INI = """# Diagnostics only. Northlight effects are set in northlight-quality.ini, northlight-renderer.ini and water.ini (or in game with Ctrl+Shift+F11).
 # Changes take effect while the game runs. Any other key here is ignored.
 # near, far: projection planes in yards. fov: diagonal field of view in degrees. depthmax: viewport depth range (0.1 to 1).
