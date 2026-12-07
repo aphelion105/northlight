@@ -97,7 +97,8 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'actor_shadows': 'ActorShadows', 'catalogue_lamps': 'LocalLights', 'probe_gi': 'GI',
                       'probe_gi_strength': 'GIStrength', 'catalogue_lamp_limit': 'LocalLightLimit',
                       'shadow_direction_steps': 'ShadowDirectionSteps', 'far_shadow_interval': 'FarShadowInterval',
-                      'near_shadow_interval': 'NearShadowInterval'}
+                      'near_shadow_interval': 'NearShadowInterval', 'soft_shadows': 'SoftShadows',
+                      'shadow_softness': 'ShadowSoftness', 'shadow_contact': 'ShadowContactRadius'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -111,7 +112,8 @@ GATED_TEST_FLAGS = {'catalogue_fog': 'CATALOGUE_FOG', 'equipment_fog': 'EQUIPMEN
 # Family token each gated kwarg needs (AO and bloom are accepted: no token); NORTHLIGHT_VKLAYER_EVIDENCE lists only these.
 KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffects': 'Sky', 'actor_shadows': 'Shadows',
                   'static_shadows': 'Shadows', 'shadow_direction_steps': 'Shadows', 'far_shadow_interval': 'Shadows',
-                  'near_shadow_interval': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
+                  'near_shadow_interval': 'Shadows', 'soft_shadows': 'Shadows', 'shadow_softness': 'Shadows',
+                  'shadow_contact': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
                   'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
                   'equipment_fog': 'Fog', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
                   'catalogue_point_shadows': 'LightsGi,Shadows', 'static_mirror': 'Tideglass'}
@@ -424,7 +426,7 @@ timing = [line for line in log.splitlines() if 'EFFECTS gpu ms per pass (device 
 assert timing, log[-800:]
 times = {name: float(ms) for name, ms in (item.rsplit(' ', 1) for item in timing[0].split(': ', 1)[1].split(', '))}
 print(f'pass times (ms): {times}')
-assert set(times) == {'ao masks', 'scene copy', 'ao', 'ao filter', 'ao composite'}, times   # scene copy: the pre-AO copy
+assert set(times) == {'ao masks', 'pre-ao copy', 'ao', 'ao filter', 'ao composite'}, times
 assert all(0 <= ms < 50 for ms in times.values()), times
 sky = [p for row in pixels[:SKY_ROWS - 8] for p in row]
 assert all(p == WHITE for p in sky), f'sky darkened: min {min(map(luma, sky))}'
@@ -1449,15 +1451,33 @@ assert shadowed[:SKY_ROWS] == clear[:SKY_ROWS], 'static sun darkened the sky'
 assert all(px[3] == ref[3] for row, control in zip(shadowed, clear) for px, ref in zip(row, control))
 print(f'static sun: {changed} receiver pixels darkened by the cached caster')
 
+def shadow_darkness_total(frame, baseline):
+    return sum(max(0, ref[2]-px[2]) for row, control in zip(frame, baseline) for px, ref in zip(row, control))
+
 # D3D9 shades shadows after its pre-AO copy, so the copy that AO and bloom read holds none.
 _, order_log = run(3, static_shadows=125, **dict(shadow_options, ao_strength=100))
 assert 'STATICSUN active map=Kalimdor strength=125 afterPreAo=1' in order_log, order_log[-1600:]
-# Pass timings merge passes by name and list each at its first occurrence, so this checks only that the actor map comes first and AO last.
-# Every scene copy is named 'scene copy', so the order of the pre-AO copy and the apply is not visible here.
+# Pass timings merge passes by name and list each at its first occurrence. The pre-AO copy and the apply's copy have
+# names of their own, so the apply provably comes after the copy that AO and bloom read.
 timing = [l for l in order_log.splitlines() if 'EFFECTS gpu ms per pass' in l][-1]
 names = [part.rsplit(' ', 1)[0].strip() for part in timing.split(': ', 1)[1].split(', ')]
-assert names.index('actor sun map') < names.index('scene copy') < names.index('static sun resolve') < names.index('ao'), names
+assert names.index('actor sun map') < names.index('pre-ao copy') < names.index('static sun copy') < names.index('static sun resolve') < names.index('ao'), names
+assert names.index('static sun map convert') < names.index('static sun visibility') < names.index('static sun resolve'), names
 print('static sun: actor map first, AO last')
+
+# D3D9's receiver keys: SoftShadows, ShadowStrength, ShadowContactRadius and ShadowSoftness change the image as on D3D9.
+soft_frame, _ = run(3, static_shadows=125, soft_shadows=1, **shadow_options)
+hard_frame, _ = run(3, static_shadows=125, soft_shadows=0, **shadow_options)
+assert soft_frame != hard_frame, 'SoftShadows=0 and 1 gave the same penumbra'
+assert shadow_darkness_total(hard_frame, clear) > 20, 'the hard filter drew no shadow'
+weak_frame, _ = run(3, static_shadows=20, **shadow_options)
+assert shadow_darkness_total(weak_frame, clear) < shadow_darkness_total(shadowed, clear), 'ShadowStrength=20 is not lighter than 125'
+zero_frame, _ = run(3, static_shadows=0, **shadow_options)
+assert zero_frame == clear, 'ShadowStrength=0 changed the image'
+wide_frame, _ = run(3, static_shadows=125, shadow_contact=250, **shadow_options)
+tight_frame, _ = run(3, static_shadows=125, shadow_contact=50, **shadow_options)
+assert wide_frame != tight_frame, 'ShadowContactRadius did not change the contact band'
+print('static sun receiver: SoftShadows, ShadowStrength and ShadowContactRadius change the image')
 
 fog_shadow_options = dict(shadow_options, haze_scene='static-sun-fog', static_shadows=125, worldfog=1,
                           fogterrain=0, fognoise=0, static_shadow_far=0)
@@ -1500,7 +1520,9 @@ near_only, _ = run(3, static_shadows=125, static_shadow_far=0, **blend_options)
 with_far, _ = run(3, static_shadows=125, **blend_options)
 near_darkness = shadow_darkness(near_only, clear)
 blended_darkness = shadow_darkness(with_far, clear)
-assert near_darkness > 400 and blended_darkness > near_darkness * 1.15, (near_darkness, blended_darkness)
+# D3D9's receiver weights the far cascade only past .72 of the near radius in light space (shadowNearBlend). This receiver
+# lies inside that, so the far map must not change what the near map already shades; the blend math itself is D3D9's compiled HLSL.
+assert near_darkness > 400 and blended_darkness >= near_darkness * .98, (near_darkness, blended_darkness)
 print(f'static sun far: cutout coverage and near/far overlap passed ({near_darkness}, {blended_darkness})')
 
 # The cascades follow ShadowDirectionSteps and the near/far intervals (log: first pass renders both, with the interval).

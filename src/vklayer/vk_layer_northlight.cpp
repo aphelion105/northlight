@@ -40,6 +40,7 @@
 #include "name_restore_debug_frag.h"
 #include "depth_view_frag.h"
 #include "ao_bloom_matched.h"
+#include "directional_shadow.h"
 #include "settings_ui_vert.h"
 #include "settings_ui_frag.h"
 #include "../overlay/vulkan_settings_host.h"
@@ -2991,7 +2992,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
-    const HostTarget* preAo=fullSdr&&(ao||bloom)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene"):nullptr;
+    const HostTarget* preAo=fullSdr&&(ao||bloom)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene","pre-ao copy"):nullptr;
     if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,*water,*effect,sunShadows)){
         if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u afterPreAo=%d",state.map,s.staticShadows,int(preAo!=nullptr));
         record(cb,"NORTHLIGHT_STATIC_SUN_PASS");

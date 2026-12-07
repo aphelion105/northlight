@@ -180,7 +180,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) di
 - [ ] AC-4: Changing an in-scope shadow key in `northlight-quality.ini` / `shadow-range-profiles.ini` or the panel changes the layer's output the way it changes D3D9's, with the same range, default and presets (GPU cases per key group). → steps 2, 5, 7-13
 - [ ] AC-5: Until the family is accepted, no shadow feature runs for players whatever the files say; `NORTHLIGHT_VKLAYER_EVIDENCE=Shadows` (or `1`) turns them on; after acceptance the keys follow D3D9 defaults and presets. → steps 1, 2, 15
 - [x] AC-6: `GrassShadows` changes nothing on the layer, as on D3D9. → steps 1, 2
-- [ ] AC-7: The shadow apply runs after the pre-AO copy. The GPU case checks the logged `afterPreAo` flag and that the apply's own named scene-copy pass runs after the separately named pre-AO copy. → steps 4, 7
+- [x] AC-7: The shadow apply runs after the pre-AO copy. The GPU case checks the logged `afterPreAo` flag and that the apply's own named scene-copy pass runs after the separately named pre-AO copy. → steps 4, 7
 - [ ] AC-8: The AO and bloom family is re-reviewed on `ratchet` and `crowd8` after the draw-order change and its receipts updated. (manual — leave unticked, report as pending) → step 15
 - [ ] AC-9: `ShadowProvider=0` leaves the client's own shadows and runs no Northlight cascade, actor map, terrain-shadow rewrite or blob fading; `BlobShadows=0` still hides the decal, as on D3D9 (`shadow_blob_filter.h:4-5`). → steps 2, 12, 13
 - [ ] AC-10: With an unrecognised terrain shader shape, an unrecognised blob upload, a missing world cache or a missing `shadow-range-profiles.ini`, the client renders and the affected part is skipped and logged. → steps 11, 12, 13
@@ -244,7 +244,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `python scripts/build_vulkan_layer.py` emits the new headers, the resource list is recorded in the decisions log, the build/manifest test passes, and `compiled_shaders.h` is byte-identical
   - *Satisfies* AC-12, AC-17
   - *Commit* `Compile D3D9's directional shadow HLSL into Vulkan layer SPIR-V`
-- [ ] **3.2 Resolve and apply the D3D9 visibility in the layer** — step 7
+- [x] **3.2 Resolve and apply the D3D9 visibility in the layer** — step 7
   - *Done when* the GPU cases (`SoftShadows=0/1`, `ShadowStrength=0`, `ShadowContactRadius`) pass, the GPU case asserts the apply's own named scene-copy pass runs after the separately named pre-AO copy, the actor cases (`tests/test_vklayer_gpu.py:1522,1538`) still pass, Native Vulkan's `StaticSunComposite` SPIR-V is unchanged without the new define and `python scripts/build_renderer.py --native-static` builds, and the map conversion and visibility-channel semantics are in the decisions log
   - *Satisfies* AC-1, AC-4, AC-7, AC-12, AC-17
   - *Commit* `Use D3D9's shadow receiver for the Vulkan layer sun shadow`

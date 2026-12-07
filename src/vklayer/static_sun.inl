@@ -2,6 +2,8 @@
 #include "static_sun_map_frag.h"
 #include "static_sun_map_vert.h"
 #include "static_sun_far.inl"
+#include "StaticSunCompositeExternal_frag.h"
+#include "static_sun_convert_frag.h"
 
 constexpr uint32_t SunMapSize=1024;
 using SunRasterRows=float[4][4];
@@ -16,6 +18,8 @@ struct StaticSunFrame {
     // Set by drawStaticSun (render maps) for drawStaticSunApply, which runs after the pre-AO copy.
     const HostTarget *normals=nullptr,*actorMap=nullptr;
     float sunFade=0;
+    // D3D9-form light matrices (c7/c11), the quantised sun direction and the far extent for the compiled receiver.
+    float nearMatrix[16]{},farMatrix[16]{},sunDirection[3]{},farRadius=NorthlightShadowCascades::FarRadius;
     bool mapsReady=false;
 };
 
@@ -132,10 +136,17 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     output.strength=settings.staticShadows*.01f*sunFade;
     output.sunFade=sunFade;
     output.normals=normals;
+    // The kept frames, in D3D9's matrix form: camera-independent world rows, so the compiled receiver needs no anchor.
+    NorthlightWorldMath::shadowMatrixFrom(sunState.cascade[0].frame,NorthlightShadowCascades::NearRadius,output.nearMatrix);
+    if(farMap)NorthlightWorldMath::shadowMatrixFrom(sunState.cascade[1].frame,farRadius,output.farMatrix);
+    output.farRadius=farRadius;
+    output.sunDirection[0]=nearPlan.direction.x;output.sunDirection[1]=nearPlan.direction.y;output.sunDirection[2]=nearPlan.direction.z;
     output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearPlan.rows):nullptr;
     output.mapsReady=true;
     return true;
 }
+
+#include "static_sun_receiver.inl"
 
 // Apply half of the static sun: D3D9 shades shadows after its pre-AO copy, so the caller runs this after that copy.
 bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
@@ -146,10 +157,10 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     const HostTarget *nearMap=output.nearMap,*farMap=output.farMap,*normals=output.normals;
     const HostTarget* actorMap=output.actorMap;
     const float sunFade=output.sunFade;
-    const auto* scene=hostSceneCopy(dev,cb,frame);
+    const auto* scene=hostSceneCopy(dev,cb,frame,"scene","static sun copy");
     if(!scene)return false;
     const auto& projection=state.projection;
-    float rows[110][4]{};
+    float rows[116][4]{};
     NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     std::copy_n(output.nearOffset,3,rows[6]);
@@ -177,6 +188,9 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
         rows[39][0]=1.f;
     }
     rows[76][0]=sunFade;rows[76][1]=1.f;
+    // D3D9's inline lighting terms for the receiver's visibility: ShadowStrength/100 (c115.x) and GridInfo.z (c20.z).
+    rows[115][0]=settings.staticShadows*.01f;
+    rows[20][2]=std::clamp(settings.staticShadows*.0085f,.01f,1.f);
 
     HostPass resolve;
     resolve.name="world normals";resolve.code=world_normals_frag_spv;resolve.bytes=sizeof world_normals_frag_spv;
@@ -184,14 +198,16 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     resolve.textures[0]={scene->view};
     resolve.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     if(!hostDraw(dev,cb,frame,resolve))return false;
-    resolve.name="static sun resolve";resolve.code=StaticSunComposite_frag_spv;resolve.bytes=sizeof StaticSunComposite_frag_spv;
+    const HostTarget* visibility=drawSunReceiver(dev,cb,frame,state,settings,water,output);
+    if(!visibility)return false;
+    resolve.name="static sun resolve";resolve.code=StaticSunCompositeExternal_frag_spv;resolve.bytes=sizeof StaticSunCompositeExternal_frag_spv;
     resolve.target=nullptr;resolve.textures[2]={water.view};resolve.textures[3]={effect.view};
     // The shared resolver statically declares every cascade. Disabled cascades
     // still require valid descriptors even though their coverage flags are off.
     for(unsigned binding=5;binding<=12;++binding)resolve.textures[binding]={nearMap->view};
     if(actorMap)resolve.textures[6]={actorMap->view,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     if(farMap)resolve.textures[7]={farMap->view};
-    resolve.textures[14]={normals->view};resolve.textures[15]={nearMap->view};
+    resolve.textures[14]={normals->view};resolve.textures[15]={visibility->view,true};
     resolve.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,frame,resolve))return false;
     if(farMap){

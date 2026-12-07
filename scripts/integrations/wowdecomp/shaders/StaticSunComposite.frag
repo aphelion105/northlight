@@ -233,6 +233,24 @@ vec3 receiverPosition(vec2 at, float z) {
     return view.x * regs.c[3].xyz + view.y * regs.c[4].xyz + view.z * regs.c[5].xyz;
 }
 
+#ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
+// Visibility resolved by D3D9's compiled receiver (binding 15, 1 = lit, r sun, g moon; the layer casts the sun
+// only, so the moon stays lit). Only these lines are shadow math taken into GLSL, because D3D9 applies them
+// inline in lighting (world_effects_lighting.hlsl:186-187): the strength curve and the GridInfo lerp.
+// c115.x = ShadowStrength/100, c20.z = GridInfo.z. Actors still use the layer's own actor map until step 9.
+SunVisibility externalVisibility(bool moon, vec3 relative, vec3 normal) {
+    if (moon) return SunVisibility(0.0, 1.0);
+    float v = textureLod(resolvedShadows, uv, 0.0).r;
+    if (regs.c[14].y > 0.5 && v > 0.001) {
+        vec3 projected = shadowProject(vec4(relative + regs.c[13].xyz + normal * 0.15, 1.0), 10);
+        v = min(v, visibility(m2Map, projected, normal, 10, 0.12 / 4000.0, false, regs.c[14].w > 0.5, false));
+    }
+    float lit = 1.0 - clamp((1.0 - v) * regs.c[115].x, 0.0, 1.0);
+    lit = mix(1.0, lit, regs.c[20].z);
+    return SunVisibility(1.0 - lit, lit);
+}
+#endif
+
 #if !defined(RESOLVE_VISIBILITY) && !defined(WATER_SURFACE_VISIBILITY) && !defined(INSPECT_SHADOWS)
 bool readShadowVisibility(float z, vec3 encoded, out vec4 resolved) {
     vec2 halfPixel = uv * regs.c[33].zw - 0.5;
@@ -352,19 +370,28 @@ void main() {
             float primaryNdotL = resolvedSources ? (primaryMoon ? moonNdotL : sunNdotL) : authoredNdotL;
             bool cached = false;
             vec4 filtered = vec4(0.0);
+#ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
+            if (mapsEnabled && primaryNdotL > 0.0) shadow = externalVisibility(primaryMoon, relative, facing);
+#else
 #ifndef INSPECT_SHADOWS
             if (mapsEnabled && regs.c[109].x > 0.5)
                 cached = readShadowVisibility(z, native.rgb, filtered);
 #endif
             if (mapsEnabled && primaryNdotL > 0.0)
                 shadow = cached ? SunVisibility(filtered.r, filtered.g) : resolveSun(relative, facing, authored);
+#endif
             shadow.authoredLight *= confidence;
             if (resolvedSources) {
                 vec3 primary = regs.c[105].rgb * primaryNdotL;
                 vec3 alternate = regs.c[104].rgb * (primaryMoon ? sunNdotL : moonNdotL);
                 SunVisibility second = SunVisibility(0.0, 0.0);
+#ifdef EXTERNAL_DIRECTIONAL_VISIBILITY
+                if (mapsEnabled && any(greaterThan(alternate, vec3(0.0))))
+                    second = externalVisibility(!primaryMoon, relative, facing);
+#else
                 if (mapsEnabled && regs.c[100].w > 0.5 && any(greaterThan(alternate, vec3(0.0))))
                     second = cached ? SunVisibility(filtered.b, filtered.a) : resolveAlternate(relative, facing, authored);
+#endif
                 vec3 fill = incidentSun * regs.c[105].w;
                 visibleDirect = fill + primary * (1.0 - outdoorOcclusion(shadow, primaryMoon)) +
                     alternate * (1.0 - outdoorOcclusion(second, !primaryMoon));

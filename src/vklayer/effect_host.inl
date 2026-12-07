@@ -630,7 +630,8 @@ void hostColorReadBarrier(Device* dev,VkCommandBuffer cb,const HostWorld& w,VkIm
 
 // Copies the world colour into the frame's "scene" target (the world colour's format and size) for passes
 // that read the scene while they write the world colour. Null when it cannot.
-const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,const char* targetName="scene"){
+// passName: the pass is timed by name, so callers that must be told apart give their copy its own.
+const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,const char* targetName="scene",const char* passName="scene copy"){
     const HostWorld& w=f.world;
     if(!w.sampledColor)return nullptr;
     const HostTarget* scene;
@@ -640,7 +641,7 @@ const HostTarget* hostSceneCopy(Device* dev,VkCommandBuffer cb,HostFrame& f,cons
     const VkImageLayout readLayout=move?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:w.colorLayout;
     hostColorReadBarrier(dev,cb,w,readLayout,true);
     HostPass p;
-    p.name="scene copy";p.code=effect_copy_frag_spv;p.bytes=sizeof effect_copy_frag_spv;p.target=scene;
+    p.name=passName;p.code=effect_copy_frag_spv;p.bytes=sizeof effect_copy_frag_spv;p.target=scene;
     p.textures[0]={w.key.color,false,readLayout};
     const bool ok=hostDraw(dev,cb,f,p);
     hostColorReadBarrier(dev,cb,w,readLayout,false);
