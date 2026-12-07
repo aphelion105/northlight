@@ -160,6 +160,8 @@ struct HostPass {
     const uint32_t* vertexCode=nullptr;size_t vertexBytes=0;uint32_t vertexCount=3;
     const HostTarget* target=nullptr;                // null: the world colour, loaded and kept in its layout
     bool clearTarget=false;
+    bool loadTarget=false;                           // keep the target's contents (it is in SHADER_READ_ONLY); ignored with clearTarget
+    VkClearColorValue clearColor{};                  // the value clearTarget clears to
     VkPipelineLayout extraLayout=VK_NULL_HANDLE;
     VkDescriptorSet extraSet=VK_NULL_HANDLE;
     VkRect2D viewport{};                             // zero extent: the whole target; the world colour is clipped to the pass's area

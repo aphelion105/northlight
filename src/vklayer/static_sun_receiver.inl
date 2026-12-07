@@ -49,13 +49,80 @@ const HostTarget* drawSunReceiver(Device* dev,VkCommandBuffer cb,HostFrame& fram
     rows[115][0]=settings.staticShadows*.01f;rows[115][1]=settings.staticShadowSoftness*.01f;
     rows[115][2]=settings.staticShadowContactRadius*.01f;rows[115][3]=1.f;
 
-    const auto entry=settings.shadow.soft?nlvk::directionalDirectionalShadow():nlvk::directionalHardDirectionalShadow();
     HostPass pass;
-    pass.name="static sun visibility";pass.code=entry.code;pass.bytes=entry.bytes;pass.target=visibility;
-    pass.rows=rows;pass.rowCount=std::size(rows);
+    pass.rows=rows;pass.rowCount=std::size(rows);pass.target=visibility;
     pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[1]={sun.normals->view};
     pass.textures[2]={nearMap->view};pass.textures[3]={(farMap?farMap:nearMap)->view};
     pass.textures[4]={water.view};
+    pass.name="static sun visibility";
+    if(!sun.fading[0]&&!sun.fading[1]){
+        const auto entry=settings.shadow.soft?nlvk::directionalDirectionalShadow():nlvk::directionalHardDirectionalShadow();
+        pass.code=entry.code;pass.bytes=entry.bytes;
+        return hostDraw(dev,cb,frame,pass)?visibility:nullptr;
+    }
+
+    // A direction fade (step 7a), even at SoftShadows=0: D3D9's transition entries with the constants
+    // NorthlightWorldShadowTransition::bind sets for source 0. The layer's maps carry no dynamic casters, so the
+    // dynamic inputs are a white target (1 = no caster).
+    const HostTarget* white;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        white=hostTarget(dev,frame,"static sun white",1,1,VK_FORMAT_R32_SFLOAT);
+    }
+    if(!white)return nullptr;
+    HostPass fill;
+    fill.name="static sun white";fill.code=static_sun_convert_frag_spv;fill.bytes=sizeof static_sun_convert_frag_spv;
+    fill.target=white;fill.textures[0]={nearMap->view};fill.clearTarget=true;fill.clearColor={{1.f,1.f,1.f,1.f}};
+    fill.blend.colorWriteMask=0;
+    if(!hostDraw(dev,cb,frame,fill))return nullptr;
+    const float* currentMatrix[2]={sun.nearMatrix,sun.farMatrix};
+    const float* currentDirection[2]={sun.sunDirection,sun.farDirection};
+    const float* oldDirection[2];
+    float previousMatrix[2][16]{},info[4]={1.f,1.f,settings.shadow.soft?1.f:0.f,0.f};
+    const HostTarget* history[2]={white,white};
+    for(unsigned c=0;c<2;++c){
+        const bool fade=sun.fading[c]&&(c==0||farMap);
+        float reproject[16]={};
+        oldDirection[c]=fade?sun.previousDirection[c]:currentDirection[c];
+        if(fade){
+            const auto& old=sun.previousFrame[c];
+            NorthlightWorldMath::shadowMatrixFrom(old,old.texel*512.f,previousMatrix[c]);
+            ShadowTransitionMath::reproject(old,currentMatrix[c],old.texel*512.f,reproject);
+            history[c]=sun.history[c];info[c]=sun.fadeWeight[c];
+        }else{
+            std::memcpy(previousMatrix[c],currentMatrix[c],sizeof previousMatrix[c]);
+            for(unsigned i=0;i<4;++i)reproject[i*5]=1.f;
+        }
+        std::memcpy(rows[80+c*4],previousMatrix[c],sizeof reproject);
+        std::copy_n(oldDirection[c],3,rows[c?98:88]);
+        std::memcpy(rows[90+c*4],reproject,sizeof reproject);
+        std::memcpy(rows[105+c*4],currentMatrix[c],sizeof reproject);
+    }
+    if(!farMap)rows[112][2]=2.f;
+    std::memcpy(rows[89],info,sizeof info);
+    std::copy_n(sun.farDirection,3,rows[99]);
+    rows[100][0]=rows[100][1]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;
+    rows[100][2]=rows[100][3]=NorthlightWorldMath::InverseShadowDepth;
+    std::copy_n(sun.sunDirection,3,rows[113]);std::copy_n(sun.farDirection,3,rows[114]);
+    pass.textures[7]={history[0]->view};pass.textures[8]={history[1]->view};
+    pass.textures[9]=pass.textures[10]={white->view};
+    auto entry=nlvk::directionalDirectionalShadowTransitionCurrent();
+    pass.code=entry.code;pass.bytes=entry.bytes;
+    if(!hostDraw(dev,cb,frame,pass))return nullptr;
+
+    // The previous epoch adds into the same target: c7/c11/c16 become the old matrices and near direction.
+    float previous[116][4];
+    std::memcpy(previous,rows,sizeof previous);
+    std::memcpy(previous[7],previousMatrix[0],64);
+    if(farMap)std::memcpy(previous[11],previousMatrix[1],64);
+    std::copy_n(oldDirection[0],3,previous[16]);previous[16][3]=0.f;
+    std::copy_n(oldDirection[1],3,previous[99]);
+    info[3]=1.f;std::memcpy(previous[89],info,sizeof info);
+    entry=nlvk::directionalDirectionalShadowTransitionPrevious();
+    pass.name="static sun visibility previous";pass.code=entry.code;pass.bytes=entry.bytes;pass.rows=previous;
+    pass.loadTarget=true;
+    pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
+                VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
     return hostDraw(dev,cb,frame,pass)?visibility:nullptr;
 }

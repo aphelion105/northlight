@@ -21,6 +21,11 @@ struct StaticSunFrame {
     // D3D9-form light matrices (c7/c11), the quantised sun direction and the far extent for the compiled receiver.
     float nearMatrix[16]{},farMatrix[16]{},sunDirection[3]{},farRadius=NorthlightShadowCascades::FarRadius;
     bool mapsReady=false;
+    // Direction crossfade (step 7a), per cascade: set while the cascade's slot fades. The history is the old map in D3D9's form.
+    bool fading[2]={};
+    float fadeWeight[2]={1.f,1.f},farDirection[3]{},previousDirection[2][3]{};
+    NorthlightWorldMath::ShadowFrame previousFrame[2];
+    const HostTarget* history[2]={};
 };
 
 // Per-device cascade cadence: the kept maps, the rows they were drawn with and what they were drawn from.
@@ -30,6 +35,21 @@ struct SunDeviceCascades {
     const void* casters[2]={};
 };
 std::unordered_map<Device*,SunDeviceCascades> sunDeviceCascades;
+
+#include "static_sun_receiver.inl"
+
+// The fade's clock: GetTickCount like D3D9's visualTime(); the offscreen fixture steps it by environment.
+uint32_t sunClockMs(){
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    if(const char* now=getenv("NORTHLIGHT_TEST_SUN_CLOCK_MS"))return uint32_t(std::strtoul(now,nullptr,10));
+#endif
+    return uint32_t(GetTickCount());
+}
+
+// One line per fade start: the direction fade is rare and the line shows the quantised direction that reached the layer.
+void logSunFade(const char* cascade,const nlvk::SunFade& fade,NorthlightGI::Vec3 direction){
+    logf("STATICSUN fade start cascade=%s weight=%.2f direction=%.5f,%.5f,%.5f",cascade,fade.slot.weight(),direction.x,direction.y,direction.z);
+}
 
 bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const DeviceArena& casters,
                      const HostTarget& target,const SunRasterRows& rows,const char* name){
@@ -85,8 +105,8 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     }
     auto& sunState=cascades->state;
     const float forward[3]={state.inverseView[8],state.inverseView[9],state.inverseView[10]};
-    const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,
-                                            uint32_t(GetTickCount()),state.map);
+    const uint32_t now=sunClockMs();
+    const Vec3 center=nlvk::sunCascadePivot(sunState,state.position,forward,settings.shadow.pivotCorrection!=0,now,state.map);
     ++sunState.passes;
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     const bool logCascades=sunState.logDue(present);
@@ -99,11 +119,16 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     request.alignFarShadows=NorthlightFrameParityClock::alignFarShadowPresents();
     request.cascade=0;request.radius=NorthlightShadowCascades::NearRadius;
     request.mapUsable=cascades->targets[0]==nearMap&&cascades->casters[0]==nearCasters.get();
-    const auto nearPlan=nlvk::planSunCascade(sunState,request);
+    const auto nearStep=nlvk::beginSunCascade(sunState,request,now);
+    const auto& nearPlan=nearStep.plan;
     if(logCascades)logf("STATICSUN cascade near action=%c reason=%s interval=%u",nearPlan.action,nearPlan.reason?nearPlan.reason:"none",nearPlan.interval);
+    // The old map becomes the fade's history before the raster below overwrites it.
+    const HostTarget* history[2]={};
+    if(nearStep.preserve)history[0]=convertSunMap(dev,cb,frame,*nearMap,"static sun history near","static sun history near convert");
     if(nearPlan.render&&!rasterStaticSun(dev,cb,frame,*nearCasters,*nearMap,nearPlan.rows,"static sun map")){
         nlvk::sunCascadeFailed(sunState,0);return false;
     }
+    if(nlvk::finishSunCascade(sunState,0,nearStep,now,history[0]!=nullptr)&&nearStep.preserve)logSunFade("near",sunState.fade[0],nearPlan.direction);
     cascades->targets[0]=nearMap;cascades->casters[0]=nearCasters.get();
     nlvk::SunMatrixRows farRows{};float farRadius=NorthlightShadowCascades::FarRadius;
     if(farMap){
@@ -111,12 +136,17 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
         farRadius=coverage.radius;
         request.cascade=1;request.center=coverage.center;request.radius=farRadius;request.nearRenderedFresh=nearPlan.render;
         request.mapUsable=cascades->targets[1]==farMap&&cascades->casters[1]==farCasters.get();
-        const auto farPlan=nlvk::planSunCascade(sunState,request);
+        const auto farStep=nlvk::beginSunCascade(sunState,request,now);
+        const auto& farPlan=farStep.plan;
         if(logCascades)logf("STATICSUN cascade far action=%c reason=%s interval=%u",farPlan.action,farPlan.reason?farPlan.reason:"none",farPlan.interval);
         std::memcpy(farRows,farPlan.rows,sizeof farRows);
+        if(farStep.preserve)history[1]=convertSunMap(dev,cb,frame,*farMap,"static sun history far","static sun history far convert");
         if(farPlan.render&&!rasterStaticSun(dev,cb,frame,*farCasters,*farMap,farPlan.rows,"static sun far map")){
             nlvk::sunCascadeFailed(sunState,1);farMap=nullptr;
-        }else{cascades->targets[1]=farMap;cascades->casters[1]=farCasters.get();}
+        }else{
+            if(nlvk::finishSunCascade(sunState,1,farStep,now,history[1]!=nullptr)&&farStep.preserve)logSunFade("far",sunState.fade[1],farPlan.direction);
+            cascades->targets[1]=farMap;cascades->casters[1]=farCasters.get();
+        }
     }else{nlvk::sunCascadeFailed(sunState,1);cascades->targets[1]=nullptr;}
     const auto& nearRows=nearPlan.rows;
 
@@ -140,13 +170,27 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     NorthlightWorldMath::shadowMatrixFrom(sunState.cascade[0].frame,NorthlightShadowCascades::NearRadius,output.nearMatrix);
     if(farMap)NorthlightWorldMath::shadowMatrixFrom(sunState.cascade[1].frame,farRadius,output.farMatrix);
     output.farRadius=farRadius;
-    output.sunDirection[0]=nearPlan.direction.x;output.sunDirection[1]=nearPlan.direction.y;output.sunDirection[2]=nearPlan.direction.z;
+    // The kept maps' own directions: a reused map pairs with the direction it was drawn for, not the one just quantised.
+    const auto keptNear=sunState.cascade[0].direction,keptFar=farMap?sunState.cascade[1].direction:keptNear;
+    output.sunDirection[0]=keptNear.x;output.sunDirection[1]=keptNear.y;output.sunDirection[2]=keptNear.z;
+    output.farDirection[0]=keptFar.x;output.farDirection[1]=keptFar.y;output.farDirection[2]=keptFar.z;
+    for(unsigned c=0;c<2;++c){
+        const auto& fade=sunState.fade[c];
+        const HostTarget* old=nullptr;
+        if((c==0||farMap)&&fade.slot.fading()){
+            std::lock_guard<std::mutex> guard(hostLock);
+            old=hostTarget(dev,frame,c?"static sun history far":"static sun history near",SunMapSize,SunMapSize,VK_FORMAT_R32_SFLOAT);
+        }
+        output.fading[c]=old!=nullptr;
+        if(!old)continue;
+        const auto previous=fade.slot.previous();
+        output.history[c]=old;output.fadeWeight[c]=fade.slot.weight();output.previousFrame[c]=fade.previous;
+        output.previousDirection[c][0]=previous.x;output.previousDirection[c][1]=previous.y;output.previousDirection[c][2]=previous.z;
+    }
     output.actorMap=settings.actorShadows?drawActorSun(dev,cb,frame,world,state,nearPlan.rows):nullptr;
     output.mapsReady=true;
     return true;
 }
-
-#include "static_sun_receiver.inl"
 
 // Apply half of the static sun: D3D9 shades shadows after its pre-AO copy, so the caller runs this after that copy.
 bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,

@@ -3,6 +3,8 @@
 // pivot correction behind a jump-stable anchor, texel-snapped frames and the shared refresh decision.
 // Pure (no Vulkan): the caller rasterises a map only when `render` is set and keeps it otherwise.
 #include "../world/world_math.h"
+#include "../world/shadow_transition.h"
+#include "../world/shadow_transition_math.h"
 #include "../shadows/cascade_anchor.h"
 #include "../shadows/shadow_pivot.h"
 #include "../shadows/directional_refresh.h"
@@ -32,18 +34,25 @@ struct SunCascade {
     NorthlightWorldMath::ShadowFrame frame;
     NorthlightQuality::ShadowMapReuse reuse;   // matrix = the rendered rows, row-major 4x4
 };
+// The one-second crossfade of a cascade's static occlusion across a direction step (D3D9: NorthlightWorldShadowTransition::Slot).
+struct SunFade {
+    NorthlightShadowTransition::Slot slot;
+    NorthlightWorldMath::ShadowFrame previous;   // the old map's frame, valid while slot.fading()
+    float previousMatrix[16]{};
+};
 struct SunCascadeState {
     NorthlightCascadeAnchor::Anchor anchor;
     NorthlightShadowPivot::State pivotState;
     float pivotDistance=12.f;
     SunCascade cascade[2];
+    SunFade fade[2];
     unsigned passes=0;                // sun passes recorded; the cadence counter
     std::string map;
     // Flight coverage of the far cascade. Terrain ground and reach arrive with step 11 (NaN and 0 keep FarRadius).
     float farRadius=NorthlightShadowCascades::FarRadius;
     float terrainGround=std::numeric_limits<float>::quiet_NaN(),terrainReach=0.f;
     bool logged=false;unsigned lastLog=0;
-    void reset(){anchor.reset();pivotState=NorthlightShadowPivot::State();pivotDistance=12.f;cascade[0]=cascade[1]=SunCascade();
+    void reset(){anchor.reset();pivotState=NorthlightShadowPivot::State();pivotDistance=12.f;cascade[0]=cascade[1]=SunCascade();fade[0]=fade[1]=SunFade();
         farRadius=NorthlightShadowCascades::FarRadius;}
     // True at most once per 600 presents, whichever present the sun pass happens to run on.
     bool logDue(unsigned present){if(logged&&present-lastLog<600u)return false;logged=true;lastLog=present;return true;}
@@ -76,6 +85,7 @@ struct SunCascadeInput {
     unsigned directionSteps=2048,nearInterval=1,farInterval=1;
     bool actorShadows=false,mapUsable=true,nearRenderedFresh=false,fading=false;
     bool alignFarShadows=false;unsigned presentFrame=0;
+    bool quantized=false;             // rawSun is already on the direction lattice (the fade slot hands one back)
 };
 struct SunCascadePlan {
     bool render=true;
@@ -93,7 +103,7 @@ inline bool sunDirectionChanged(NorthlightGI::Vec3 a,NorthlightGI::Vec3 b){
 inline SunCascadePlan planSunCascade(SunCascadeState& s,const SunCascadeInput& in){
     SunCascadePlan plan;
     auto& c=s.cascade[in.cascade&1];
-    plan.direction=NorthlightWorldMath::quantizeDirection(in.rawSun,float(in.directionSteps));
+    plan.direction=in.quantized?in.rawSun:NorthlightWorldMath::quantizeDirection(in.rawSun,float(in.directionSteps));
     const auto frame=NorthlightWorldMath::shadowFrame(in.center,plan.direction,in.radius);
     const bool valid=c.valid&&in.mapUsable;
     const auto placement=NorthlightWorldMath::shadowCachePlacement(frame,c.frame,valid,
@@ -120,5 +130,49 @@ inline SunCascadePlan planSunCascade(SunCascadeState& s,const SunCascadeInput& i
     return plan;
 }
 // A render that failed leaves no usable map behind.
-inline void sunCascadeFailed(SunCascadeState& s,unsigned cascade){s.cascade[cascade&1]=SunCascade();}
+inline void sunCascadeFailed(SunCascadeState& s,unsigned cascade){s.cascade[cascade&1]=SunCascade();s.fade[cascade&1].slot.cancel();}
+
+// D3D9's `different(a,b,e)`: the distance between two directions exceeds e.
+inline bool sunDirectionJumped(NorthlightGI::Vec3 a,NorthlightGI::Vec3 b,float e){return NorthlightGI::dot(a-b,a-b)>e*e;}
+inline NorthlightShadowTransition::Direction sunSlotDirection(NorthlightGI::Vec3 v){return {v.x,v.y,v.z};}
+// One cascade of one frame with the direction crossfade. `before` is the kept cascade as it was before planning mutated it.
+struct SunStep {
+    SunCascadePlan plan;
+    SunCascade before;
+    bool preserve=false;              // the caller keeps the old map as history before it rasterises over it
+};
+// Start of a cascade frame (D3D9, world_directional_pass.inl:103-111): the slot learns the quantised direction and whether the history
+// is void (no usable kept map, a jump above .002, travel beyond the cache margin), then the plan renders its committed direction.
+inline SunStep beginSunCascade(SunCascadeState& s,SunCascadeInput in,uint32_t nowMs){
+    using namespace NorthlightGI;
+    auto& c=s.cascade[in.cascade&1];
+    auto& slot=s.fade[in.cascade&1].slot;
+    const Vec3 desired=NorthlightWorldMath::quantizeDirection(in.rawSun,float(in.directionSteps));
+    bool cancel=!(c.valid&&in.mapUsable);
+    if(!cancel){
+        long ox=0,oy=0;float dz=0;
+        const auto basis=NorthlightWorldMath::shadowFrame(in.center,c.direction,in.radius);
+        cancel=sunDirectionJumped(c.direction,desired,.002f)||!NorthlightWorldMath::cacheOffset(basis,c.frame,ox,oy,dz)||
+               std::labs(ox)>SunCascadeMargin||std::labs(oy)>SunCascadeMargin;
+    }
+    slot.request(sunSlotDirection(desired),nowMs,cancel);
+    const auto render=slot.renderDirection();
+    SunStep step;
+    step.before=c;
+    in.rawSun=Vec3(render.x,render.y,render.z);in.quantized=true;
+    step.plan=planSunCascade(s,in);
+    step.preserve=step.plan.render&&step.before.valid&&sunDirectionChanged(step.before.direction,step.plan.direction)&&slot.canPreserveHistory();
+    return step;
+}
+// After the render succeeded (or none was needed). True while the cascade fades; historyReady = the old map was preserved.
+inline bool finishSunCascade(SunCascadeState& s,unsigned cascade,const SunStep& step,uint32_t nowMs,bool historyReady){
+    auto& f=s.fade[cascade&1];
+    if(!step.plan.render)return f.slot.fading();
+    // Only a changed-direction render with its old map preserved may start a fade; commit() keeps a same-direction redraw from restarting one.
+    if(f.slot.commit(sunSlotDirection(step.plan.direction),nowMs,step.preserve&&historyReady)&&f.slot.fading()&&step.preserve){
+        f.previous=step.before.frame;
+        NorthlightWorldMath::shadowMatrixFrom(f.previous,f.previous.texel*512.f,f.previousMatrix);
+    }
+    return f.slot.fading();
+}
 }

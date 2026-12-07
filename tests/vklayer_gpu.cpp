@@ -37,7 +37,7 @@ PFN_vkGetInstanceProcAddr gipa;
     X(BeginCommandBuffer) X(EndCommandBuffer) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdExecuteCommands) \
     X(CmdClearAttachments) X(CmdPipelineBarrier) X(CmdCopyImageToBuffer) X(CreateBuffer) X(GetBufferMemoryRequirements) \
     X(BindBufferMemory) X(MapMemory) X(QueueSubmit) X(QueueWaitIdle) X(DeviceWaitIdle) X(DestroyDevice)     X(CreateShaderModule) X(CreatePipelineLayout) X(CreateGraphicsPipelines) X(CmdBindPipeline) X(CmdPushConstants)     X(CmdSetViewport) X(CmdSetScissor) X(CmdDraw) X(DestroyFramebuffer) X(DestroyImageView) X(DestroyImage) \
-    X(DestroyCommandPool) X(DestroyBuffer) X(UnmapMemory) X(FreeMemory) X(DestroyRenderPass) \
+    X(DestroyCommandPool) X(ResetCommandPool) X(DestroyBuffer) X(UnmapMemory) X(FreeMemory) X(DestroyRenderPass) \
     X(DestroyShaderModule) X(DestroyPipelineLayout) X(DestroyPipeline) X(CreateSampler) X(DestroySampler) X(CmdCopyBufferToImage) X(CmdClearColorImage)
 #define MODEL_FUNCS(X) X(CreateDescriptorPool) X(DestroyDescriptorPool) X(CreateDescriptorSetLayout) X(DestroyDescriptorSetLayout) \
     X(AllocateDescriptorSets) X(UpdateDescriptorSets) X(CmdBindDescriptorSets) X(CmdBindIndexBuffer) X(CmdDrawIndexed) \
@@ -439,6 +439,23 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         vkDestroyShaderModule(device,liquidFs,nullptr);
     }
 
+    // NORTHLIGHT_TEST_SUN_STEP records the world over these same images four times (frame, direction-step frame, mid-fade frame,
+    // faded frame), setting the fixture sun and the layer's fade clock for each; "step" moves the sun one lattice cell at the
+    // second frame, "same" keeps it. The extra frames go to <output>.sunstep, .sunfade and .sunend.
+    const char* sunStepMode=std::getenv("NORTHLIGHT_TEST_SUN_STEP");
+    const unsigned sunFrames=sunStepMode?4u:1u;
+    const struct {const char* suffix;const char* direction;const char* clock;} sunSequence[4]={
+        {"","-0.3,0,0.954","1000"},{".sunstep","-0.302,0,0.954","1100"},{".sunfade","-0.302,0,0.954","1600"},{".sunend","-0.302,0,0.954","2600"}};
+    VkRenderPass earlierPass=VK_NULL_HANDLE;
+    for(unsigned sunFrame=0;sunFrame<sunFrames;++sunFrame){
+    std::string frameOutput=output;
+    if(sunStepMode){
+        const auto& at=sunSequence[sunFrame];
+        _putenv_s("NORTHLIGHT_TEST_SUN_DIRECTION",std::strcmp(sunStepMode,"step")==0?at.direction:sunSequence[0].direction);
+        _putenv_s("NORTHLIGHT_TEST_SUN_CLOCK_MS",at.clock);
+        frameOutput+=at.suffix;
+        if(sunFrame)VKCHECK(vkResetCommandPool(device,pool,0));
+    }
     // Secondaries, like the client's worker threads: the first one draws the scene's depth.
     VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
     inherit.renderPass=pass;inherit.subpass=0;inherit.framebuffer=framebuffer;
@@ -686,7 +703,6 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     rbi.renderPass=pass;rbi.framebuffer=framebuffer;rbi.renderArea={{0,0},{W,H}};rbi.clearValueCount=rpi.attachmentCount;rbi.pClearValues=clears;
     // Prime the host using the exact same image views and a compatible framebuffer.
     // The measured pass below clears the full scene and must use its own layouts and area.
-    VkRenderPass earlierPass=VK_NULL_HANDLE;
     if(const char* reuse=std::getenv("NORTHLIGHT_TEST_REUSE_WORLD")){
         VkRenderPassBeginInfo earlier=rbi;
         if(!std::strcmp(reuse,"layouts")){
@@ -785,13 +801,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
         VKCHECK(vkQueueSubmit(queue,1,&si,VK_NULL_HANDLE));
         VKCHECK(vkQueueWaitIdle(queue));
-        if(hdrReference&&hdr.save(output))return 1;
+        if(hdrReference&&hdr.save(frameOutput.c_str()))return 1;
         void* mapped;VKCHECK(vkMapMemory(device,readbackMemory,0,W*H*4,0,&mapped));
-        FILE* f=std::fopen(output,"wb");
-        if(!f||std::fwrite(mapped,1,W*H*4,f)!=W*H*4)FAIL("cannot write %s",output);
+        FILE* f=std::fopen(frameOutput.c_str(),"wb");
+        if(!f||std::fwrite(mapped,1,W*H*4,f)!=W*H*4)FAIL("cannot write %s",frameOutput.c_str());
         std::fclose(f);
-        std::printf("wrote %ux%u BGRA to %s\n",W,H,output);
+        std::printf("wrote %ux%u BGRA to %s\n",W,H,frameOutput.c_str());
         vkUnmapMemory(device,readbackMemory);
+    }
     }
     vkDestroyCommandPool(device,pool,nullptr);
     if(hazePose||actorScene||waterScene)model.destroy(device);

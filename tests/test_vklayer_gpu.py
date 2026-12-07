@@ -191,7 +191,10 @@ def write_quality_ini(root, keys):
     (root / 'northlight-quality.ini').write_text('\n'.join(lines) + '\n', encoding='ascii')
 
 
-def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, **settings):
+sun_frames = {}   # the extra frames of the last run(sun_step=...), by file suffix
+
+
+def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixture_dir, settings_root=None, attachment_only_view=False, haze_scene=None, reuse_world=None, world_secondaries=None, world_inline=False, bloom_scene=False, overlay_draw=False, ao_groove=False, frost_warmup=False, actor_scene=False, water_scene=None, water_view=None, underwater_medium=None, spell_fog=None, spell_fog_layer=False, spell_fog_hashes=None, actor_mirror=False, hdr_presentation=None, receiver_plane=False, actor_occlusion=None, catalogue_point_shadow=False, world_ready=None, name_mask=False, quality=None, write_quality=True, sun_step=None, **settings):
     """Render the Vulkan scene with NORTHLIGHT_VKLAYER_MARKER=mode and optional mask quads. Return
     (pixels as (b, g, r, a) rows, layer log)."""
     env = {k: v for k, v in os.environ.items()
@@ -261,6 +264,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
         env['NORTHLIGHT_TEST_COLOR_ONLY'] = '1'
     if recreate:
         env['NORTHLIGHT_TEST_RECREATE_DEVICE'] = '1'
+    if sun_step:   # 'step' or 'same': four recordings of the static-sun pose (see vklayer_gpu.cpp); the extra frames land in sun_frames
+        env['NORTHLIGHT_TEST_SUN_STEP'] = sun_step
     if haze_scene:
         env['NORTHLIGHT_TEST_HAZE_SCENE'] = haze_scene
         if quads:
@@ -282,6 +287,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
             assert Path(str(image) + suffix).read_bytes() == data, f'device lifetime changed pixels in {suffix}'
     if catalogue_point_shadow == 'repeat':
         assert Path(str(image) + '.repeat').read_bytes() == data, 'reused point casters changed pixels'
+    if sun_step:
+        sun_frames.update({suffix: Path(str(image) + suffix).read_bytes() for suffix in ('.sunstep', '.sunfade', '.sunend')})
     assert len(data) == W * H * 4
     pixels = [[tuple(data[(y * W + x) * 4:(y * W + x) * 4 + 4]) for x in range(W)] for y in range(H)]
     return pixels, (directory / 'northlight-vklayer.log').read_text(encoding='utf-8', errors='replace')
@@ -1478,6 +1485,35 @@ wide_frame, _ = run(3, static_shadows=125, shadow_contact=250, **shadow_options)
 tight_frame, _ = run(3, static_shadows=125, shadow_contact=50, **shadow_options)
 assert wide_frame != tight_frame, 'ShadowContactRadius did not change the contact band'
 print('static sun receiver: SoftShadows, ShadowStrength and ShadowContactRadius change the image')
+
+# A sun direction step crossfades the old and the new occlusion over one second, as D3D9 does (src/world/shadow_transition.h). The exe
+# records four frames over the same images with a fake clock (1000, 1100, 1600, 2600 ms): the sun moves one ShadowDirectionSteps=512
+# lattice cell (a jump of .00186, under .002, so the history is kept) at the second frame, which starts the fade at weight 0; the third
+# is half-way, the fourth is past the end. A steep sun and a tall caster put the shadow's top edge in view, where one cell moves it by
+# a few map texels (the default pose's shadow moves under a texel, which a hard filter cannot show).
+write_world_geometry([(24, -4, -60), (24, 4, -60), (24, 4, 18), (24, -4, 18)], [(0, 1, 2, 0), (0, 2, 3, 0)])
+def sun_fade_frames(sun_step, **options):
+    sun_frames.clear()
+    first, log = run(3, sun_step=sun_step, static_shadows=125, shadow_direction_steps=512, **dict(shadow_options, **options))
+    raw = {'': bytes(c for row in first for px in row for c in px)}
+    raw.update(sun_frames)
+    return raw, log
+
+def frame_diff(a, b):
+    return sum(abs(a[i] - b[i]) for i in range(0, len(a), 4)), sum(a[i:i + 3] != b[i:i + 3] for i in range(0, len(a), 4))
+
+for soft in (1, 0):
+    stepped, step_log = sun_fade_frames('step', soft_shadows=soft)
+    still, still_log = sun_fade_frames('same', soft_shadows=soft)
+    assert step_log.count('STATICSUN fade start cascade=near') == 1, step_log[-1600:]
+    assert 'STATICSUN fade start' not in still_log, still_log[-1600:]
+    assert len(set(still.values())) == 1, 'a still sun changed the image'
+    assert stepped[''] != stepped['.sunend'], f'SoftShadows={soft}: one lattice cell did not move the shadow'
+    assert stepped['.sunfade'] != stepped[''] and stepped['.sunfade'] != stepped['.sunend'], f'SoftShadows={soft}: the mid-fade frame equals an endpoint'
+    assert stepped['.sunfade'] != stepped['.sunstep'], f'SoftShadows={soft}: the fade did not advance'
+    print(f'static sun fade SoftShadows={soft}: shadow pixels vs start {frame_diff(stepped[".sunfade"], stepped[""])[1]}, vs end {frame_diff(stepped[".sunfade"], stepped[".sunend"])[1]}')
+write_world_geometry([(24, -4, 0), (24, 4, 0), (24, 4, 12), (24, -4, 12)], [(0, 1, 2, 0), (0, 2, 3, 0)])
+print('static sun fade: a direction step crossfades; a still sun does not (SoftShadows=1 and 0)')
 
 fog_shadow_options = dict(shadow_options, haze_scene='static-sun-fog', static_shadows=125, worldfog=1,
                           fogterrain=0, fognoise=0, static_shadow_far=0)

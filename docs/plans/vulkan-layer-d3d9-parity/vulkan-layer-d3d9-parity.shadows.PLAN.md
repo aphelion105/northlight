@@ -193,7 +193,7 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) di
 - [ ] AC-17: `python scripts/run_tests.py --suite vklayer --strict`, `--suite source --strict`, `--suite architecture --strict` pass, and `--suite gpu --strict` has no failure beyond the recorded baseline, including after every shared-code change. → steps 1-14
 - [ ] AC-18: `docs/x64-vulkan-layer.md` and `docs/x64-vulkan-parity.md` describe the D3D9-matched shadow path, the draw order, the terrain-shadow rewrite, the blob filter, rigid casters, regional reach, the deferred moon and the elevation cut-off; `docs/changelog.md` has the player-visible entry. → steps 14, 15
 - [ ] AC-19: Northlight directional shadows apply only while the client's own shadow producer is off (runtime shadow quality readable and 0); the layer only reads that value and writes no client memory; the terrain-shadow rewrite follows the full `showOriginalTerrainShadows` rule. → steps 4a, 12
-- [ ] AC-20: A sun-direction step crossfades old and current static occlusion over one second, as on D3D9, also with `SoftShadows=0`. → step 7a
+- [x] AC-20: A sun-direction step crossfades old and current static occlusion over one second, as on D3D9, also with `SoftShadows=0`. → step 7a
 
 ## 5. Decisions log
 
@@ -248,7 +248,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* the GPU cases (`SoftShadows=0/1`, `ShadowStrength=0`, `ShadowContactRadius`) pass, the GPU case asserts the apply's own named scene-copy pass runs after the separately named pre-AO copy, the actor cases (`tests/test_vklayer_gpu.py:1522,1538`) still pass, Native Vulkan's `StaticSunComposite` SPIR-V is unchanged without the new define and `python scripts/build_renderer.py --native-static` builds, and the map conversion and visibility-channel semantics are in the decisions log
   - *Satisfies* AC-1, AC-4, AC-7, AC-12, AC-17
   - *Commit* `Use D3D9's shadow receiver for the Vulkan layer sun shadow`
-- [ ] **3.3 Crossfade static occlusion on a sun direction step** — step 7a
+- [x] **3.3 Crossfade static occlusion on a sun direction step** — step 7a
   - *Done when* the logic fade test and the GPU mid-fade case pass, also with `SoftShadows=0`; if a shared header was extracted, the gpu suite has no failure beyond the baseline and `compiled_shaders.h` is byte-identical; the `ShadowDirectionSteps` tracker note names the fog shafts that snap at a direction step
   - *Satisfies* AC-3, AC-17, AC-20
   - *Commit* `Crossfade Vulkan layer sun shadows across direction steps as D3D9 does`

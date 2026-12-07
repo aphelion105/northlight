@@ -156,7 +156,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `SandLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `SandLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `ShadowContactRadius` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `ShadowDirectionSteps` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `ShadowDirectionSteps` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. Approximated: static sun occlusion crossfades over one second at a direction step as D3D9 does, but fog shafts snap at the step because D3D9's fade entry is its whole fog (Fog family). |
 | `ShadowPivotCorrection` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ShadowProvider` | northlight-quality.ini [Quality] | Directional shadows | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ShadowRefreshCpuMs` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |

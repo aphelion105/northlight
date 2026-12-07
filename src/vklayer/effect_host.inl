@@ -548,8 +548,8 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
     const bool world=!p.target;
     const uint32_t tw=world?w.key.w:p.target->w,th=world?w.key.h:p.target->h;
     draw.pass=world?hostRenderPass(dev,w.colorFormat,VK_ATTACHMENT_LOAD_OP_LOAD,w.colorLayout,w.colorLayout)
-                :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                                VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
     draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass):VK_NULL_HANDLE;
     draw.set=draw.pipeline?hostSet(dev,f,p.textures,p.weatherArt):VK_NULL_HANDLE;
@@ -585,7 +585,7 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
     }
     VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     bi.renderPass=draw.pass;bi.framebuffer=draw.framebuffer;bi.renderArea=world?w.area:VkRect2D{{0,0},{tw,th}};
-    const VkClearValue clear{};
+    VkClearValue clear{};clear.color=p.clearColor;
     if(!world&&p.clearTarget){bi.clearValueCount=1;bi.pClearValues=&clear;}
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);

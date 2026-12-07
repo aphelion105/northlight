@@ -69,6 +69,33 @@ int main(){
         nlvk::SunCascadeState s;
         CHECK(s.logDue(7));CHECK(!s.logDue(300));CHECK(!s.logDue(606));CHECK(s.logDue(607));
     }
+    {   // a direction step crossfades over one second; a jump above .002 and a same-direction redraw do not
+        const Vec3 a(-.3f,0.f,.954f),b(-.302f,0.f,.954f);   // the GPU fixture's sun and one lattice cell over (a jump of .00186)
+        const unsigned steps=512;
+        const Vec3 qa=NorthlightWorldMath::quantizeDirection(a,float(steps)),qb=NorthlightWorldMath::quantizeDirection(b,float(steps));
+        CHECK(nlvk::sunDirectionChanged(qa,qb)&&!nlvk::sunDirectionJumped(qa,qb,.002f));
+        auto frame=[&](nlvk::SunCascadeState& s,Vec3 sun,uint32_t now,bool usable=true){
+            ++s.passes;auto in=input(0,sun,1,1);in.directionSteps=steps;in.mapUsable=usable;
+            const auto step=nlvk::beginSunCascade(s,in,now);
+            nlvk::finishSunCascade(s,0,step,now,step.preserve);return step;
+        };
+        nlvk::SunCascadeState s;
+        frame(s,a,1000);frame(s,a,1100);
+        CHECK(!s.fade[0].slot.fading());
+        const auto stepped=frame(s,b,1200);
+        CHECK(stepped.plan.render&&stepped.preserve);
+        CHECK(s.fade[0].slot.fading()&&s.fade[0].slot.weight()==0.f);   // the fade starts at the step: weight 0
+        frame(s,b,1700);
+        CHECK(s.fade[0].slot.fading()&&std::fabs(s.fade[0].slot.weight()-.5f)<1e-4f);
+        frame(s,b,2300);
+        CHECK(!s.fade[0].slot.fading()&&s.fade[0].slot.weight()==1.f);   // weight 0 -> 1 over the second
+        nlvk::SunCascadeState again;frame(again,a,1000);frame(again,b,1200);frame(again,b,1500);
+        CHECK(again.fade[0].slot.fading()&&std::fabs(again.fade[0].slot.weight()-.3f)<1e-4f);   // a re-render does not restart it
+        nlvk::SunCascadeState jump;frame(jump,a,1000);frame(jump,normalized(Vec3(-.65f,0.f,.8f)),1100);
+        CHECK(!jump.fade[0].slot.fading());
+        nlvk::SunCascadeState unusable;frame(unusable,a,1000);frame(unusable,b,1100,false);
+        CHECK(!unusable.fade[0].slot.fading());
+    }
     std::printf(failures?"static sun cascades: %d failure(s)\n":"static sun cascades: all checks passed\n",failures);
     return failures?1:0;
 }

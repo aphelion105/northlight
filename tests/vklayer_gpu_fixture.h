@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include "../src/vklayer/frame_state.h"
@@ -42,6 +43,9 @@ inline void applyGpuFixture(FrameState& frame) {
         frame.lightDirection[0] = -.6f;
         frame.lightDirection[2] = .8f;
         frame.direct[0] = frame.direct[1] = frame.direct[2] = .8f;
+        // One frame's sun, as the exe sets it per recording (NORTHLIGHT_TEST_SUN_STEP).
+        if (const char* sun = std::getenv("NORTHLIGHT_TEST_SUN_DIRECTION"))
+            std::sscanf(sun, "%f,%f,%f", &frame.lightDirection[0], &frame.lightDirection[1], &frame.lightDirection[2]);
     }
     if (std::strcmp(pose, "local-probe-gi") == 0) {
         frame.lightDirection[0] = .8f;
