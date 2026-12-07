@@ -3,7 +3,7 @@
 #include "actor_shadow_spirv.h"
 
 namespace nlvk::actor_shadow {
-struct Variant {VkPipeline pipeline{};VkPipelineLayout layout{};VkPipeline indirect{};};
+struct Variant {VkPipeline pipeline{};VkPipelineLayout layout{};VkPipeline indirect{};bool rigid=false;};
 struct State {
     bool enabled=false,shadows=false,mirror=false;
     VkRenderPass pass{};

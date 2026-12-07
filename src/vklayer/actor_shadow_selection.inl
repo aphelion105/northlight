@@ -68,12 +68,12 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
             if(journal!=dev->replayLists.end())list=journal->second.get();
         }
         if(!list||list->broken||!list->active||!list->actorDraws||!list->inheritedPass)continue;
-        bool cast=false;VkPipeline current=VK_NULL_HANDLE;
+        bool cast=false,rigid=false;VkPipeline current=VK_NULL_HANDLE;
         for(const auto& op:list->ops){
             if(op.kind==ReplayOp::Pipeline){
                 std::lock_guard<std::mutex> guard(objectLock);
                 const auto found=variants.find(op.pipeline);
-                cast=found!=variants.end()&&found->second.pipeline;current=op.pipeline;
+                cast=found!=variants.end()&&found->second.pipeline;rigid=found!=variants.end()&&found->second.rigid;current=op.pipeline;
                 continue;
             }
             if(op.kind!=ReplayOp::Actor||!cast||!op.instances||!op.primitives)continue;
@@ -91,6 +91,7 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
                 if(bone&&A::paletteRoot(actorBinding(dev,*rows,VkDeviceSize(bone)*16,48),state.inverseView,candidate.root))candidate.hasRoot=true;
             }
             candidate.group=bone?bone:unreadable++;
+            candidate.rigid=rigid;
             candidate.key=A::drawKey(uint64_t(reinterpret_cast<uintptr_t>(current)),candidate.triangles,textures);
             candidates.push_back(candidate);ops.push_back(&op);
         }

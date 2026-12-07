@@ -101,6 +101,13 @@ template<class Names> DrawClass shaderRecordClass(const Names& names){
     }
     return c;
 }
+// A one-bone (rigid) M2 pipeline reads bone indices (location 7) and no blend weights (location 6), as D3D9's
+// oneBoneTemplate requires BLENDINDICES without BLENDWEIGHT. Locations as captured from the client (plan task 4.3).
+inline bool rigidVertexInputs(const uint32_t* locations,size_t count){
+    bool indices=false,weights=false;
+    for(size_t i=0;locations&&i<count;++i){indices=indices||locations[i]==7;weights=weights||locations[i]==6;}
+    return indices&&!weights;
+}
 // A pipeline from its stages: the vertex shader decides (the M2 families are vertex shaders), then the
 // pixel shader; a pipeline whose shaders are all missing from the manifest is fixed-function.
 inline DrawClass pipelineClass(DrawClass vertex,bool vertexListed,DrawClass pixel,bool pixelListed){

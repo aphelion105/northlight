@@ -579,6 +579,16 @@ static void actorSelection(){
     c.budgetMiB=0;c.minTriangles=500;in[1].triangles=100;in[2].triangles=499;in[3].triangles=500;
     report=fresh.select(in,keep,c,eye,nullptr);
     CHECK(report.small==2&&!keep[1]&&!keep[2]&&keep[3]&&report.selected==4);
+    // Rigid (one-bone) draws are exempt from MinSkinnedTriangles, as D3D9's small() exempts them.
+    in[1].rigid=true;in[2].rigid=false;in[3].triangles=500;c.minTriangles=500;
+    report=fresh.select(in,keep,c,eye,nullptr);
+    CHECK(report.small==1&&keep[1]&&!keep[2]&&keep[3]);
+    in[1].rigid=false;
+    // A rigid draw has bone indices and no blend weights among its vertex inputs (decisions log, task 4.3).
+    {const uint32_t rigid[]={0,1,4,7},skinned[]={0,1,4,6,7},plain[]={0,4,7};
+     const uint32_t noIndices[]={0,1,4};
+     CHECK(nlvk::rigidVertexInputs(rigid,4)&&nlvk::rigidVertexInputs(plain,3));
+     CHECK(!nlvk::rigidVertexInputs(skinned,5)&&!nlvk::rigidVertexInputs(noIndices,3)&&!nlvk::rigidVertexInputs(nullptr,0));}
     // An unknown position is kept even over a budget (the distance cannot rank it out).
     c.minTriangles=0;c.budgetMiB=1;in[4].hasRoot=false;
     for(unsigned frame=0;frame<20;++frame)fresh.select(in,keep,c,eye,nullptr);

@@ -25,6 +25,7 @@ struct Candidate {
     std::uint64_t key=0;          // pipeline, triangle count and texture indices
     unsigned triangles=0;
     bool hasRoot=false;
+    bool rigid=false;             // one-bone model pipeline (no blend weights): exempt from MinSkinnedTriangles
     float root[3]={};             // palette bone 0 origin in world space
 };
 struct Config {unsigned radius=0,budgetMiB=0,cpuMs=0,minTriangles=0;};
@@ -68,9 +69,9 @@ public:
         keep.assign(in.size(),1);draws_.clear();
         std::size_t bytes=0;
         for(std::size_t i=0;i<in.size();++i){
-            if(NorthlightReplayShadowPolicy::small(true,in[i].triangles,c.minTriangles)){keep[i]=0;++r.small;continue;}
+            if(NorthlightReplayShadowPolicy::small(true,in[i].triangles,c.minTriangles,in[i].rigid)){keep[i]=0;++r.small;continue;}
             S::Draw d;d.index=i;d.bytes=std::size_t(in[i].triangles)*BytesPerTriangle;d.group=in[i].group;d.key=in[i].key;
-            d.bone=std::numeric_limits<float>::quiet_NaN();d.rigid=false;
+            d.rigid=in[i].rigid;d.bone=d.rigid?0.f:std::numeric_limits<float>::quiet_NaN(); // the stream has no per-vertex bone: a rigid draw uses its palette root
             if(in[i].hasRoot){
                 d.known=true;d.hasRoot=true;float squared=0;
                 for(unsigned k=0;k<3;++k){d.at[k]=d.root[k]=in[i].root[k];const float x=d.at[k]-eye[k];squared+=x*x;}

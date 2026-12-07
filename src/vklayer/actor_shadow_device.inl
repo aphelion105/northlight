@@ -133,7 +133,13 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
             indirect=make();
             vertexStage->module=ordinary;
         }
-        state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect});
+        bool rigid=false;
+        if(info.pVertexInputState){
+            std::vector<uint32_t> locations;
+            for(uint32_t k=0;k<info.pVertexInputState->vertexAttributeDescriptionCount;++k)locations.push_back(info.pVertexInputState->pVertexAttributeDescriptions[k].location);
+            rigid=nlvk::rigidVertexInputs(locations.data(),locations.size());
+        }
+        state.variants.emplace(original,nlvk::actor_shadow::Variant{depthPipeline,layout->second,indirect,rigid});
     }
     if(state.mirrorPass&&std::none_of(dynamic,end,[](VkDynamicState value){
            return value==VK_DYNAMIC_STATE_FRONT_FACE||value==VK_DYNAMIC_STATE_CULL_MODE;

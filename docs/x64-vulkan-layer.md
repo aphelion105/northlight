@@ -243,8 +243,10 @@ Working:
   `WorldShadows`. Compatible direct and indirect M2 draws keep their stock
   skinning and alpha tests. The layer checks the projection against the current
   world view before reprojecting into the near caster depth map. The indirect
-  vertex shader checks each instance using its live draw record. Rigid models,
-  mismatched projections and unverified layouts skip the caster map.
+  vertex shader checks each instance using its live draw record. Mismatched
+  projections and unverified layouts skip the caster map. One-bone rigid models (bone
+  indices, no blend weights) cast like skinned ones and are exempt from
+  `MinSkinnedTriangles`.
 - **World Fog.** The layer loads the optional local `forever-atmosphere.bin` from
   beside the game executable. In covered outdoor regions, the source-linked
   atmosphere shader integrates the authored layers against world depth at
