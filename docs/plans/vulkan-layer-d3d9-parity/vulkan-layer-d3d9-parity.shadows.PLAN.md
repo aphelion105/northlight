@@ -240,7 +240,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Group 2
 
-- [ ] **3.1 Compile D3D9's directional and actor shadow entries to SPIR-V** — step 6
+- [x] **3.1 Compile D3D9's directional and actor shadow entries to SPIR-V** — step 6
   - *Done when* `python scripts/build_vulkan_layer.py` emits the new headers, the resource list is recorded in the decisions log, the build/manifest test passes, and `compiled_shaders.h` is byte-identical
   - *Satisfies* AC-12, AC-17
   - *Commit* `Compile D3D9's directional shadow HLSL into Vulkan layer SPIR-V`

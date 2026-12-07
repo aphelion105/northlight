@@ -17,6 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'shaders'))
+import shader_sources  # noqa: E402
 
 LAYER = 'VK_LAYER_NORTHLIGHT'
 SOURCE = northlight_paths.SRC / 'vklayer' / 'vk_layer_northlight.cpp'
@@ -112,6 +114,7 @@ def compile_shaders(tool, generated):
         if result.returncode:
             raise SystemExit(f'glslang failed on {source.name}: {result.stdout}{result.stderr}')
     compile_ao_variants(tool, generated)
+    compile_directional_shadow(tool, generated)
     compile_spell_fog(tool, generated)
     compile_celestial_veil(tool, generated)
     compile_aurora(tool, generated)
@@ -420,6 +423,111 @@ float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
         '    return {};', '}',
         '}', '',
     ]), encoding='utf-8')
+
+
+def inline_hlsl_includes(text, seen=None):
+    """Expand every local #include once, so one translation unit can take the layer's register rewrite."""
+    seen = set() if seen is None else seen
+
+    def expand(match):
+        name = match[1]
+        if name in seen:
+            return ''
+        seen.add(name)
+        return inline_hlsl_includes((northlight_paths.SHADERS / name).read_text(encoding='utf-8'), seen)
+
+    return re.sub(r'^[ \t]*#[ \t]*include[ \t]+"([^"\r\n]+)"[^\n]*$', expand, text, flags=re.MULTILINE)
+
+
+# Layer bindings of the samplers D3D9's directional shadow entries read (set 0). Constants share binding 16
+# (`Regs`, D3D9's row numbers), as in the AO and bloom shaders.
+DIRECTIONAL_SHADOW_BINDINGS = {
+    'Depth': 0, 'NormalBuffer': 1, 'ShadowNear': 2, 'ShadowFar': 3, 'WaterMask': 4, 'ActorMap': 5, 'ActorTileMap': 6,
+    'PreviousStaticNear': 7, 'PreviousStaticFar': 8, 'CurrentDynamicNear': 9, 'CurrentDynamicFar': 10,
+}
+PARKED_SAMPLER_BINDING = 32
+
+
+def directional_shadow_source(transition, bindings):
+    """D3D9's world source (and the direction-step wrapper) with registers moved into the layer's ABI."""
+    world = shader_sources.world_source_text(northlight_paths.SHADERS / 'world_effects.hlsl')
+    if transition:
+        text = (northlight_paths.SHADERS / 'shadow_transition.hlsl').read_text(encoding='utf-8').replace(
+            '#include "world_effects.hlsl"', world)
+    else:
+        text = world
+    text = inline_hlsl_includes(text.replace('\r\n', '\n'))
+    constant = r'^(?:uniform\s+)?((?:row_major\s+)?float4(?:x4)?)\s+(\w+)(\[\d+\])?\s*:\s*register\((c\d+)\)\s*;[^\n]*'
+    registers = re.findall(constant, text, flags=re.MULTILINE)
+    text = re.sub(constant, '', text, flags=re.MULTILINE)
+    seen = set()
+    block = []
+    for kind, name, size, slot in registers:
+        if name not in seen:
+            seen.add(name)
+            block.append(f'    {kind} {name}{size} : packoffset({slot});')
+    # The actor entries take their matrices as uniform parameters; the wrapper reads them from the same rows.
+    block += ['    row_major float4x4 ActorMatrix : packoffset(c68);', '    float4 ActorInfo : packoffset(c72);']
+
+    def sampler(match):
+        name = match[1]
+        # Declared-but-unlisted samplers keep a parking binding; glslang drops them unless an entry reads them.
+        binding = bindings.get(name, PARKED_SAMPLER_BINDING + len(parked))
+        if name not in bindings:
+            parked.append(name)
+        return f'[[vk::binding({binding}, 0)]] sampler2D {name};'
+
+    parked = []
+
+    text = re.sub(r'^sampler2D (\w+)\s*:\s*register\(s\d+\);[^\n]*', sampler, text, flags=re.MULTILINE)
+    return '[[vk::binding(16, 0)]] cbuffer Regs {\n' + '\n'.join(block) + '\n};\n' + text
+
+
+def compile_directional_shadow(tool, generated, bindings=None):
+    """D3D9's directional shadow receiver, direction-step and actor entries, one shader each."""
+    bindings = DIRECTIONAL_SHADOW_BINDINGS if bindings is None else bindings
+    steady = directional_shadow_source(False, bindings)
+    transition = directional_shadow_source(True, bindings)
+    hard = '''
+float4 NL_HardDirectionalShadow(float2 uv : TEXCOORD0) : COLOR0 {
+    float2 screen = uv; uv = halfDepthUV(uv); float depth = normalizedDepth(uv);
+    if (depth >= .99999 || waterDistance(uv, depth) > 0) return 1;
+    float4 normal = shadowReceiver(screen, depth, tex2Dlod(NormalBuffer, float4(screen, 0, 0)));
+    float3 p = worldPosition(uv, depth) + normal.xyz * (.08 * saturate(normal.w));
+    float v = directionalShadowFiltered(p, normal.xyz, saturate(normal.w), false, normal.w);
+    return float4(v, v, v, 1);
+}
+'''
+    actors = ''.join(
+        f'float4 NL_{entry}(float2 uv : TEXCOORD0) : COLOR0 {{ return {entry}(uv, ActorMatrix, ActorInfo); }}\n'
+        for entry in ('ActorShadow', 'ActorShadowUniform', 'UnifiedDirectionalShadow'))
+    tiles = ''.join(f'float4 NL_{entry}(float2 uv : TEXCOORD0) : COLOR0 {{ return {entry}(uv, ActorInfo); }}\n'
+                    for entry in ('ActorTiles', 'ActorTilesWide'))
+    outputs = []
+    for name, text, entry in (
+            ('UnifiedDirectionalShadow', steady + actors, 'NL_UnifiedDirectionalShadow'),
+            ('DirectionalShadow', steady, 'DirectionalShadow'),
+            ('HardDirectionalShadow', steady + hard, 'NL_HardDirectionalShadow'),
+            ('ActorShadow', steady + actors, 'NL_ActorShadow'),
+            ('ActorShadowUniform', steady + actors, 'NL_ActorShadowUniform'),
+            ('ActorTiles', steady + tiles, 'NL_ActorTiles'),
+            ('ActorTilesWide', steady + tiles, 'NL_ActorTilesWide'),
+            ('DirectionalShadowTransitionCurrent', transition, 'DirectionalShadowTransitionCurrent'),
+            ('DirectionalShadowTransitionPrevious', transition, 'DirectionalShadowTransitionPrevious')):
+        compile_hlsl_fragment(tool, generated, 'directional_' + name, text, entry, 'float4')
+        outputs.append('directional_' + name)
+    accessors = [f'inline DirectionalShadowShader directional{n[len("directional_"):]}() '
+                 f'{{ return {{{n}_spv, sizeof {n}_spv}}; }}' for n in outputs]
+    (generated / 'directional_shadow.h').write_text('\n'.join([
+        '#pragma once', '#include <cstddef>', '#include <cstdint>',
+        *(f'#include "{n}.h"' for n in outputs),
+        'namespace nlvk {',
+        '// D3D9 directional shadow entries. Samplers: set 0 bindings 0 Depth, 1 NormalBuffer, 2 ShadowNear, 3 ShadowFar,',
+        '// 4 WaterMask, 5 ActorMap, 6 ActorTileMap, 7-10 PreviousStaticNear/Far, CurrentDynamicNear/Far; constants: binding 16, D3D9 rows.',
+        'struct DirectionalShadowShader { const uint32_t* code; std::size_t bytes; };',
+        *accessors, '}', '',
+    ]), encoding='utf-8')
+    return outputs
 
 
 def compile_aurora(tool, generated):

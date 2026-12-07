@@ -29,6 +29,11 @@ SKY_ROWS = H // 4
 out = fp.output_dir()
 layer_dir = out / 'layer'
 subprocess.run([sys.executable, str(fp.REPO / 'scripts' / 'build_vulkan_layer.py'), '--out', str(layer_dir)], check=True)
+for name in ('directional_shadow', 'directional_UnifiedDirectionalShadow', 'directional_DirectionalShadow',
+             'directional_HardDirectionalShadow', 'directional_ActorShadow', 'directional_ActorShadowUniform',
+             'directional_ActorTiles', 'directional_ActorTilesWide', 'directional_DirectionalShadowTransitionCurrent',
+             'directional_DirectionalShadowTransitionPrevious'):
+    assert (layer_dir / 'generated' / (name + '.h')).is_file(), f'build_vulkan_layer.py did not emit {name}.h'
 # The fixture build also reads the NORTHLIGHT_TEST_* knobs, including the settings root.
 fixture_dir = out / 'haze-layer'
 layer.build(fixture_dir, cxx_flags=('-DNORTHLIGHT_VKLAYER_GPU_FIXTURE', '-I', str(fp.TESTS)))
