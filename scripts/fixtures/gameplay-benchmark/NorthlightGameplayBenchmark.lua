@@ -1,3 +1,5 @@
+if NorthlightStressRoute then return end
+
 local benchmark = CreateFrame("Frame")
 local armedAt
 local function effectStatus(name)

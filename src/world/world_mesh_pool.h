@@ -28,6 +28,9 @@ public:
     NorthlightWorldMeshPool& operator=(const NorthlightWorldMeshPool&)=delete;
     ~NorthlightWorldMeshPool(){clear();}
 
+    void useStaticDefaultPages(){staticDefaultPages_=true;}
+    bool staticDefaultPages()const{return staticDefaultPages_;}
+
     void sync(){buffers.resize(store.entries().size());}
     void preload(uint32_t id,bool vertex){
         auto& page=buffers[id];
@@ -42,9 +45,8 @@ public:
         const bool compact=vertex&&pool==D3DPOOL_DEFAULT;
         const size_t gpuOffset=compact?offset/sizeof(NorthlightGI::WorldVertex)*sizeof(StaticShadow::Vertex):offset;
         const size_t gpuBytes=compact?bytes/sizeof(NorthlightGI::WorldVertex)*sizeof(StaticShadow::Vertex):bytes;
-        // Fresh DEFAULT pages can use NOOVERWRITE. An idle buffer that was
-        // previously drawable must still synchronize before its first write.
-        const DWORD flags=(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0);
+        // Only dynamic, freshly allocated pages can use NOOVERWRITE.
+        const DWORD flags=!staticDefaultPages_&&(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0);
         trace(vertex?"page-vertex-lock":"page-index-lock",flags);
         void* data=nullptr;
         HRESULT hr=vertex?page.vb->Lock(UINT(gpuOffset),UINT(gpuBytes),&data,flags):page.ib->Lock(UINT(offset),UINT(bytes),&data,flags);
@@ -72,8 +74,8 @@ public:
         return copied&&SUCCEEDED(hr);
     }
 
-    template<class PressureReplay>
-    bool acquire(IDirect3DDevice9* d,uint32_t id,bool vertex,UINT bytes,D3DPOOL pool,const PressureReplay& pressureReplay){
+    template<class PressureReplay,class NativeCold>
+    bool acquire(IDirect3DDevice9* d,uint32_t id,bool vertex,UINT bytes,D3DPOOL pool,const PressureReplay& pressureReplay,const NativeCold& nativeCold){
         if(!store.writable(id)||id>=buffers.size())return false;
         auto& slot=buffers[id];
         const auto& entry=store.entries()[id];
@@ -83,11 +85,13 @@ public:
         MEMORYSTATUSEX current={};current.dwLength=sizeof current;
         const bool valid=GlobalMemoryStatusEx(&current)!=FALSE;
         const auto available=valid?NorthlightGeometryMemory::corrected(current.ullAvailVirtual):0;
-        const auto reserve=pool==D3DPOOL_DEFAULT&&pressureReplay()?NorthlightGeometryMemory::ResetReplayReserve:NorthlightGeometryMemory::ProcessReserve;
-        if(!NorthlightGeometryMemory::admitsSmallPageGrowth(valid,available,capacity,reserve))return false;
+        const bool local=pool==D3DPOOL_DEFAULT;
+        const auto reserve=local&&pressureReplay()?NorthlightGeometryMemory::ResetReplayReserve:NorthlightGeometryMemory::ProcessReserve;
+        if(!NorthlightGeometryMemory::admitsSmallPageGrowth(valid,available,capacity,reserve)&&
+           !(local&&staticDefaultPages_&&capacity<=NorthlightGeometryMemory::SmallPageCapacityLimit&&nativeCold(capacity)))return false;
 
-        // Fresh DEFAULT pages can use NOOVERWRITE during staging.
-        const DWORD usage=D3DUSAGE_WRITEONLY|(pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0);
+        // Native x86 stages immutable pages through static DEFAULT buffers.
+        const DWORD usage=D3DUSAGE_WRITEONLY|(!staticDefaultPages_&&pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0);
         if(vertex){
             drop(slot.vb);store.setCapacity(id,true,0);slot.vbFresh=false;
             if(FAILED(d->CreateVertexBuffer(capacity,usage,0,pool,&slot.vb,nullptr))||!slot.vb){drop(slot.vb);return false;}
@@ -115,6 +119,7 @@ public:
         trimState.reset();
     }
 private:
+    bool staticDefaultPages_=false;
     template<class T> static void drop(T*& value){if(value)value->Release();value=nullptr;}
     static void release(Buffers& slot){drop(slot.vb);drop(slot.ib);}
 };

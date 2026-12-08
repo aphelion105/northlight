@@ -95,7 +95,7 @@ struct Reader {
 
 enum class SceneTexels { All, None, Cutouts };
 
-static bool readScene(const char* path,WorldScene& output,std::string& error,const AllocationAdmission& admit,bool materialsOnly,bool immutableTexels=false,SceneTexels texels=SceneTexels::All) {
+static bool readScene(const char* path,WorldScene& output,std::string& error,const AllocationAdmission& admit,bool materialsOnly,bool immutableTexels=false,SceneTexels texels=SceneTexels::All,bool packSmallTexels=false) {
     error.clear(); Reader r; r.file=NorthlightFiles::open(path,"rb");
     if(!r.file){error="Cannot open FGS2 scene";return false;}
     if(std::fseek(r.file,0,SEEK_END)!=0){error="Cannot seek FGS2 scene";return false;}
@@ -165,7 +165,7 @@ static bool readScene(const char* path,WorldScene& output,std::string& error,con
         }
         if(admit&&!admit(bytes)){error="Geometry allocation deferred";return false;}
         try {
-            if(immutableTexels&&bytes){auto pixels=geometryBlock<uint8_t>(bytes);
+            if(immutableTexels&&bytes&&(!packSmallTexels||bytes>MaterialTexelSlab::MaxSlice)){auto pixels=geometryBlock<uint8_t>(bytes);
                 if(!r.bytes(pixels.get(),bytes)){error="Truncated FGS2 texture";return false;}
                 m.sharedTexels=std::shared_ptr<const uint8_t>(pixels.release(),GeometryBlockDelete<uint8_t>{});m.sharedTexelBytes=bytes;
             }else{m.rgba.resize(bytes);if(!r.bytes(m.rgba.data(),bytes)){error="Truncated FGS2 texture";return false;}}
@@ -584,15 +584,18 @@ bool BVH::buildImpl(WorldScene&& s,std::string& error,bool fast,std::shared_ptr<
 
 void BVH::buildSahTree(const AllocationAdmission& admit){
     if(order_.empty())return;
-    centers_.resize(scene_.triangles.size());
+    const bool paged=centers_.chunked();
+    // A paged build reserves address space for the published tree. Use the
+    // same bounds and centroid math on demand without overlapping scratch.
+    if(!paged)centers_.resize(scene_.triangles.size());
     pairs_.reserve(size_t(double(order_.size())*TraceSahPairsPerTriangle));
     // Large fallback trees revisit each triangle at many SAH levels. Cache its
     // exact bounds only for this build, when the existing admission allows it.
     std::vector<TriangleBox> boxes;
-    if(order_.size()>=4096&&(!admit||admit(uint64_t(scene_.triangles.size())*sizeof(TriangleBox)))){
+    if(!paged&&order_.size()>=4096&&(!admit||admit(uint64_t(scene_.triangles.size())*sizeof(TriangleBox)))){
         try{boxes.resize(scene_.triangles.size());}catch(const std::bad_alloc&){/* optional scratch: retain the original builder */}
     }
-    for(uint32_t i:order_){const auto&t=scene_.triangles[i];const auto a=scene_.vertices[t.v0].position,b=scene_.vertices[t.v1].position,c=scene_.vertices[t.v2].position;
+    if(!paged)for(uint32_t i:order_){const auto&t=scene_.triangles[i];const auto a=scene_.vertices[t.v0].position,b=scene_.vertices[t.v1].position,c=scene_.vertices[t.v2].position;
         centers_[i]=(a+b+c)/3.f;if(!boxes.empty())boxes[i]={minimum(a,minimum(b,c)),maximum(a,maximum(b,c))};}
     const auto cached=boxes.empty()?nullptr:boxes.data();
     if(!order_.empty()){BuildBox box=bounds(0,uint32_t(order_.size()),cached);root_=makeSah(0,uint32_t(order_.size()),box,cached);rootLow_=box.low;rootHigh_=box.high;inflate(rootLow_,rootHigh_);}
@@ -636,11 +639,11 @@ BVH::BuildBox BVH::bounds(uint32_t start,uint32_t count,const TriangleBox* cache
     for(uint32_t i=start;i<start+count;++i){
         const auto triangle=triangleBox(order_[i],cached);
         box.low=minimum(box.low,triangle.low);box.high=maximum(box.high,triangle.high);
-        box.cl=minimum(box.cl,centers_[order_[i]]);box.ch=maximum(box.ch,centers_[order_[i]]);
+        const Vec3 center=triangleCenter(order_[i]);box.cl=minimum(box.cl,center);box.ch=maximum(box.ch,center);
     }
     return box;
 }
-// Binned SAH split (0 for a leaf) over precomputed centroids. Child bounds come
+// Binned SAH split (0 for a leaf) over triangle centroids. Child bounds come
 // from the bins, so each level makes one binning and one partition pass. Depth
 // is capped; below the cap a median split guarantees progress (depth < 80).
 uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBox (&child)[2],const TriangleBox* cached) {
@@ -649,7 +652,7 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
     constexpr unsigned B=16;
     const Vec3 extent=box.ch-box.cl;float scale[3];
     for(unsigned ax=0;ax<3;++ax)scale[ax]=component(extent,ax)>0?float(B)/component(extent,ax):0.f;
-    auto bin=[&](uint32_t index,unsigned ax){return std::min(B-1,unsigned((component(centers_[index],ax)-component(box.cl,ax))*scale[ax]));};
+    auto bin=[&](Vec3 center,unsigned ax){return std::min(B-1,unsigned((component(center,ax)-component(box.cl,ax))*scale[ax]));};
     auto area=[](Vec3 lo,Vec3 hi){Vec3 e=hi-lo;return e.x*e.y+e.y*e.z+e.z*e.x;};
     const BuildBox empty{{inf,inf,inf},{-inf,-inf,-inf},{inf,inf,inf},{-inf,-inf,-inf}};
     // Large nodes bin only their widest centroid axis (3x cheaper build, ~same tree quality).
@@ -663,7 +666,8 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
         for(unsigned ax=0;ax<3;++ax)if(scale[ax]>0&&(allAxes||ax==widest))for(unsigned k=0;k<B;++k)bins[ax][k]={{inf,inf,inf},{-inf,-inf,-inf},0};
         for(uint32_t i=start;i<start+count;++i){
             const uint32_t index=order_[i];const auto triangle=triangleBox(index,cached);const Vec3 lo=triangle.low,hi=triangle.high;
-            for(unsigned i=0;i<axisCount;++i){const unsigned ax=activeAxes[i];Bin& e=bins[ax][bin(index,ax)];e.low=minimum(e.low,lo);e.high=maximum(e.high,hi);++e.count;}
+            const Vec3 center=triangleCenter(index);
+            for(unsigned i=0;i<axisCount;++i){const unsigned ax=activeAxes[i];Bin& e=bins[ax][bin(center,ax)];e.low=minimum(e.low,lo);e.high=maximum(e.high,hi);++e.count;}
         }
         // Cost in triangle tests: one two-box pair test plus area-weighted children.
         const float parent=std::max(area(box.low,box.high),1e-20f);
@@ -686,15 +690,16 @@ uint32_t BVH::sahSplit(uint32_t start,uint32_t count,const BuildBox& box,BuildBo
         child[0]=child[1]=empty;for(unsigned k=0;k<B;++k)if(bins[bestAxis][k].count){auto& c=child[k<bestSplit?0:1];c.low=minimum(c.low,bins[bestAxis][k].low);c.high=maximum(c.high,bins[bestAxis][k].high);}
         uint32_t first=start,last=start+count;
         while(first<last){
-            if(bin(order_[first],bestAxis)<bestSplit){child[0].cl=minimum(child[0].cl,centers_[order_[first]]);child[0].ch=maximum(child[0].ch,centers_[order_[first]]);++first;}
-            else{--last;std::swap(order_[first],order_[last]);child[1].cl=minimum(child[1].cl,centers_[order_[last]]);child[1].ch=maximum(child[1].ch,centers_[order_[last]]);}
+            const Vec3 center=triangleCenter(order_[first]);
+            if(bin(center,bestAxis)<bestSplit){child[0].cl=minimum(child[0].cl,center);child[0].ch=maximum(child[0].ch,center);++first;}
+            else{--last;std::swap(order_[first],order_[last]);child[1].cl=minimum(child[1].cl,center);child[1].ch=maximum(child[1].ch,center);}
         }
         return first;
     }
     if(count<=6)return 0;
     unsigned axis=extent.y>extent.x?1:0;if(extent.z>component(extent,axis))axis=2;
     const uint32_t mid=start+count/2;
-    std::nth_element(order_.begin()+start,order_.begin()+mid,order_.begin()+start+count,[&](uint32_t a,uint32_t b){return component(centers_[a],axis)<component(centers_[b],axis);});
+    std::nth_element(order_.begin()+start,order_.begin()+mid,order_.begin()+start+count,[&](uint32_t a,uint32_t b){return component(triangleCenter(a),axis)<component(triangleCenter(b),axis);});
     child[0]=bounds(start,mid-start,cached);child[1]=bounds(mid,start+count-mid,cached);
     return mid;
 }
@@ -1024,7 +1029,7 @@ void BVH::shareMaterialTexels(){
                 if(keys[i]!=keys[j]||m.texels()!=previous.texels())continue;
                 if(!previous.sharedTexels){auto pixels=geometryBlock<uint8_t>(previous.rgba.size());std::memcpy(pixels.get(),previous.rgba.data(),previous.rgba.size());
                     previous.sharedTexels=std::shared_ptr<const uint8_t>(pixels.release(),GeometryBlockDelete<uint8_t>{});previous.sharedTexelBytes=previous.rgba.size();std::vector<uint8_t>().swap(previous.rgba);}
-                m.sharedTexels=previous.sharedTexels;m.sharedTexelBytes=previous.sharedTexelBytes;std::vector<uint8_t>().swap(m.rgba);break;
+                m.shareTexelsFrom(previous);std::vector<uint8_t>().swap(m.rgba);break;
             }
         }
     }catch(const std::bad_alloc&){/* Optional compaction: every texel remains readable. */}
@@ -1038,7 +1043,7 @@ void BVH::accountMemory(NorthlightMemoryFootprint::Counter& memory)const{
     memory.vector(Metadata,opaque_);memory.vector(Metadata,materialSources_);memory.vector(Metadata,pieces_);
     if(materialBank_&&memory.visit(materialBank_.get())){
         memory.add(Metadata,sizeof(MaterialBank));memory.vector(Metadata,materialBank_->values);
-        for(const auto& material:materialBank_->values){if(material.sharedTexels){if(memory.visit(material.sharedTexels.get())){memory.add(Texels,material.texelCapacity());memory.add(Metadata,64);}}else memory.vector(Texels,material.rgba);}
+        for(const auto& material:materialBank_->values)material.accountTexels(memory);
     }
     for(const auto& piece:pieces_){memory.vector(Metadata,piece.materialMap);memory.string(piece.placement.modelKey);piece.geometry->accountMemory(memory);}
 }
@@ -1198,6 +1203,27 @@ void LocalSceneCache::accountMemory(NorthlightMemoryFootprint::Counter& memory)c
     account(cache.pieces);account(cache.chunks);
 }
 
+// One Windows allocation-granularity unit holds many small immutable images.
+// Alias only committed live texels into a region slab. The temporary source
+// decoder remains free to release an entire model as soon as it is copied.
+class SmallMaterialTexels {
+    std::shared_ptr<uint8_t> slab;
+    size_t used=MaterialTexelSlab::Capacity;
+public:
+    bool copy(TexelView pixels,WorldMaterial& material,const AllocationAdmission& admit){
+        constexpr size_t capacity=MaterialTexelSlab::Capacity;
+        if(pixels.size()>capacity-used){
+            if(admit&&!admit(capacity))return false;
+            auto next=geometryBlock<uint8_t>(capacity);
+            slab=std::shared_ptr<uint8_t>(next.release(),GeometryBlockDelete<uint8_t>{});
+            used=0;
+        }
+        auto* destination=slab.get()+used;
+        std::memcpy(destination,pixels.data(),pixels.size());used+=pixels.size();
+        material.sharedTexels={slab,destination};material.texelSlab=slab.get();return true;
+    }
+};
+
 bool LocalSceneCache::build(const std::vector<std::string>& files,const std::string& directory,const std::string& map,Vec3 low,Vec3 high,BVH& output,std::string& error,const AllocationAdmission& admit,bool fast,const SceneSourceProvider& sourceProvider,const SceneSourceRevision& sourceRevision,bool chunked,const BVH* reuseTexels){
     const auto begin=CacheClock::now();error.clear();
     if(files.size()>64||!finite(low)||!finite(high)||low.x>high.x||low.y>high.y||low.z>high.z){error="Invalid incremental FGS3 region or tile count";return false;}
@@ -1221,6 +1247,8 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
         stats.retainedBytes=cacheBytes();trimCache();
         WorldScene next;if(chunked){next.vertices.chunks(&admit);next.triangles.chunks(&admit);}std::vector<BVH::PieceReference> references;if(sourceProvider){if(!allowed(uint64_t(wanted.size())*sizeof(SourcePieceRange)))return false;next.sourcePieces.reserve(wanted.size());}if(accelerate){if(!allowed(uint64_t(wanted.size())*sizeof(BVH::PieceReference)))return false;references.reserve(wanted.size());}
         uint64_t textureBytes=0;
+        constexpr bool packSmallTexels=sizeof(void*)==4;
+        SmallMaterialTexels smallTexels;
         // Neighbouring regions retain their own geometry and material metadata,
         // but can share immutable pixels with the still-drawable generation.
         std::unordered_map<NorthlightMeshPageKey::Key,std::vector<const WorldMaterial*>,NorthlightMeshPageKey::KeyHash> retainedTexels;
@@ -1259,7 +1287,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
             if(!geometryNeeded&&accelerate&&sourceRevision){sourceIdentity=sourceRevision(path);if(sourceIdentity){for(const auto& instance:group.second){const auto& p=*cache.pieces.find(pieceKey(group.first,instance))->second;if(p.sourceIdentity!=sourceIdentity||!p.geometry){warmBank.reset();break;}warmBank=p.geometry->materialBank_;}}}
             if(!warmBank){
                 if(sourceProvider){sharedSource=sourceProvider(path,error,admit);if(!sharedSource&&!error.empty())return false;}
-                if(!sharedSource&&!readScene(path.c_str(),loaded,error,admit,!geometryNeeded&&!sourceProvider,chunked&&!cache.limits.retainedBytes&&!sourceProvider)){error="Incremental FGS3 model "+group.first+": "+error;return false;}
+                if(!sharedSource&&!readScene(path.c_str(),loaded,error,admit,!geometryNeeded&&!sourceProvider,chunked&&!cache.limits.retainedBytes&&!sourceProvider,SceneTexels::All,packSmallTexels)){error="Incremental FGS3 model "+group.first+": "+error;return false;}
                 sourceIdentity=(sharedSource?*sharedSource:loaded).sourceIdentity;++stats.modelReads;
             }
             // Pressure candidates have no retained piece/source cache. Share
@@ -1270,7 +1298,7 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                     const WorldMaterial* identical=retainedMaterial(m);
                     if(!identical)for(const auto& previous:next.materials)if(previous.sharedTexels&&m.texels()==previous.texels()){identical=&previous;break;}
                     if(!identical)for(size_t j=0;j<i;++j)if(loaded.materials[j].sharedTexels&&m.texels()==loaded.materials[j].texels()){identical=&loaded.materials[j];break;}
-                    if(identical){m.sharedTexels=identical->sharedTexels;m.sharedTexelBytes=identical->sharedTexelBytes;std::vector<uint8_t>().swap(m.rgba);}
+                    if(identical){m.shareTexelsFrom(*identical);std::vector<uint8_t>().swap(m.rgba);}
                 }
             }
             const WorldScene& source=sharedSource?*sharedSource:loaded;const auto& materials=warmBank?warmBank->values:source.materials;
@@ -1355,11 +1383,13 @@ bool LocalSceneCache::build(const std::vector<std::string>& files,const std::str
                         WorldMaterial dest;
                         dest.albedo=m.albedo;dest.roomDiffuse=m.roomDiffuse;dest.width=m.width;dest.height=m.height;dest.alphaCutoff=m.alphaCutoff;
                         dest.addressU=m.addressU;dest.addressV=m.addressV;dest.pointOnly=m.pointOnly;dest.lampLocalId=m.lampLocalId;
-                        if(identical!=UINT32_MAX){dest.sharedTexels=next.materials[identical].sharedTexels;dest.sharedTexelBytes=pixels.size();}
+                        if(identical!=UINT32_MAX)dest.shareTexelsFrom(next.materials[identical]);
                         else if(!pixels.empty()){
-                            if(retained)dest.sharedTexels=retained->sharedTexels;
-                            else if(m.sharedTexels)dest.sharedTexels=m.sharedTexels;
-                            else{auto storage=geometryBlock<uint8_t>(pixels.size());std::memcpy(storage.get(),pixels.data(),pixels.size());dest.sharedTexels=std::shared_ptr<const uint8_t>(storage.release(),GeometryBlockDelete<uint8_t>{});}
+                            if(retained)dest.shareTexelsFrom(*retained);
+                            else if(m.sharedTexels)dest.shareTexelsFrom(m);
+                            else if(packSmallTexels&&pixels.size()<=MaterialTexelSlab::MaxSlice){
+                                if(!smallTexels.copy(pixels,dest,admit)){error="Geometry allocation deferred";return false;}
+                            }else{auto storage=geometryBlock<uint8_t>(pixels.size());std::memcpy(storage.get(),pixels.data(),pixels.size());dest.sharedTexels=std::shared_ptr<const uint8_t>(storage.release(),GeometryBlockDelete<uint8_t>{});}
                             dest.sharedTexelBytes=pixels.size();
                         }
                         dest.terrain=instance.terrain;dest.wmo=instance.wmo;

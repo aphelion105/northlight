@@ -121,6 +121,8 @@ def evidence(observed, northlight_log, gx_log, vulkan_log, dxvk_log, fixture_log
     hdr = 'EXTENDED_SRGB_LINEAR' in swapchain if renderer == 'Vulkan' else ' active=1 ' in hdr_row
     if renderer == 'unknown' or (renderer == 'Vulkan' and not swapchain):
         runtime['presentation'] = 'unknown'
+    elif hdr and renderer != 'Vulkan' and ' mode=HDR10 ' in f'{hdr_row} ':
+        runtime['presentation'] = 'HDR10'
     else:
         runtime['presentation'] = 'HDR scRGB' if hdr else 'SDR'
     if renderer == 'Vulkan':

@@ -5,7 +5,12 @@
                 auto phaseStart=std::chrono::steady_clock::now();double previousProfileMs=memoryProfileMs;
                 auto phaseElapsed=[&](){const auto now=std::chrono::steady_clock::now();const double ms=std::chrono::duration<double,std::milli>(now-phaseStart).count()-(memoryProfileMs-previousProfileMs);phaseStart=now;previousProfileMs=memoryProfileMs;return std::max(0.,ms);};
                 // Probe with the lifted budget: a witness block below its contiguous floor falls back to a full walk.
-                auto memory=workerMemory(entryLift.apply(NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB),GetTickCount()));
+                const auto plainEntry=restore?NorthlightGeometryMemory::coldInBuildBudget():
+                    nativeColdBuild?NorthlightGeometryMemory::nativeColdBuildBudget(0,true):
+                    coldRecovery?NorthlightGeometryMemory::coldChunkBuildBudget():NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB);
+                auto& initialLift=coldRecovery?coldLift:entryLift;
+                auto entryBudget=restore?plainEntry:initialLift.apply(plainEntry,GetTickCount());
+                auto memory=workerMemory(entryBudget);
                 if(!restore&&!generations.canAdmit()&&NorthlightStreaming::RetireOversizedWhenIdle){
                     // An old generation may be in the reaper queue instead of
                     // having been freed on the render thread (0.3.137). Wait
@@ -19,9 +24,7 @@
                 {std::lock_guard<std::mutex> lock(mutex);generationStall.admitted();}
                 // Reclaim optional caches against the same budget used to admit the build,
                 // including any temporary increase after a previous allocation refusal.
-                const auto plainEntry=restore?NorthlightGeometryMemory::coldInBuildBudget():NorthlightGeometryMemory::buildBudget(64*NorthlightGeometryMemory::MiB);
                 profileMemory("before-entry-reclaim");
-                auto entryBudget=restore?plainEntry:entryLift.apply(plainEntry,GetTickCount());
                 // BEGIN STAGED ENTRY RECLAIM: the offline MPQ episode test uses this exact block.
                 if(!NorthlightGeometryMemory::admits(memory,entryBudget)){
                     const auto before=memory;const auto sourceBefore=sceneSources.liveBytes(),preparationBefore=meshPreparation.stats().bytes;
@@ -36,11 +39,11 @@
                 }
                 // END STAGED ENTRY RECLAIM
                 // BEGIN CHUNKED ENTRY SELECTION
-                if(!NorthlightGeometryMemory::admits(memory,entryBudget)){
+                if(!coldRecovery&&!NorthlightGeometryMemory::admits(memory,entryBudget)){
                     const auto chunkBudget=chunkLift.apply(NorthlightGeometryMemory::chunkBuildBudget(),GetTickCount());
                     memory=workerMemory(chunkBudget);entryBudget=chunkBudget;chunkedLocal=true;
                 }
-                if(!NorthlightGeometryMemory::admits(memory,entryBudget)){
+                if(!coldRecovery&&!NorthlightGeometryMemory::admits(memory,entryBudget)){
                     // A bounded candidate also replaces a retained generation.
                     // Waiting for that generation to expire made lighting blink
                     // at every 160-unit boundary below the normal 480 MiB floor.
@@ -51,13 +54,17 @@
                 }
                 // END CHUNKED ENTRY SELECTION
                 if(!NorthlightGeometryMemory::admits(memory,entryBudget)){stallBegin("build-deferred",memory,entryBudget.available,entryBudget.largest);deferBuild("build-deferred",memory,1000,&entryBudget);continue;}
-                const auto geometryBudget=[&](uint64_t bytes=0){return (coldRecovery||spoolTerrain)?NorthlightGeometryMemory::coldInBuildBudget(bytes):NorthlightGeometryMemory::inBuildBudget(bytes);};
+                const auto geometryBudget=[&](uint64_t bytes=0){
+                    if(nativeColdBuild)return NorthlightGeometryMemory::nativeColdBuildBudget(bytes);
+                    return (coldRecovery||spoolTerrain)?NorthlightGeometryMemory::coldInBuildBudget(bytes):NorthlightGeometryMemory::inBuildBudget(bytes);
+                };
                 const uint64_t entryAvailable=memory.available,entryLargest=memory.largest;
                 geometryMemoryDemand.store(0,std::memory_order_relaxed); // admitted: the build's own use is not a demand (the episode stays open)
                 // A memory refusal after entry: the next entry waits for what this attempt lacked.
                 auto liftEntry=[&](const char* stage,uint64_t required,uint64_t observed,uint64_t requiredLargest){
                     entryLiftMap=r.map;entryLiftCenter=r.geometryCenter;
-                    auto& lift=coldRecovery?coldLift:chunkedLocal?chunkLift:entryLift;lift.refused(entryAvailable,required,observed,GetTickCount(),requiredLargest);
+                    const uint64_t anchor=coldRecovery?NorthlightGeometryMemory::coldRefusalEntry(entryAvailable,observed,required,nativeColdBuild?plainEntry.available:NorthlightGeometryMemory::coldChunkBuildBudget().available):entryAvailable;
+                    auto& lift=coldRecovery?coldLift:chunkedLocal?chunkLift:entryLift;lift.refused(anchor,required,observed,GetTickCount(),requiredLargest);
                     logf("WORLD geometry entry raised stage=%s requiredAvailableMiB=%llu requiredLargestMiB=%llu entryMiB=%llu refusedMiB=%llu stageRequiredMiB=%llu holdMs=%u",
                         stage,(unsigned long long)(lift.available>>20),(unsigned long long)(lift.largest>>20),(unsigned long long)(entryAvailable>>20),
                         (unsigned long long)(observed>>20),(unsigned long long)(required>>20),unsigned(NorthlightGeometryMemory::LiftMs));

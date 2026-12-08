@@ -16,7 +16,7 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
     auto create=[&]{assert(atlas.create(gpu.d,[](uint64_t){return true;},[](HRESULT hr,const char*){return SUCCEEDED(hr);},[](const char*,auto...){}));};
     create();
     auto visibility=std::make_shared<ProbeLocalVisibility>();
-    visibility->texels[2]={0,0x3c00,0,0x4000};
+    visibility->setTexel(2,{0,0x3c00,0,ProbeLocalVisibility::Uniform});
     for(unsigned level=0;level<2;++level){
         auto& e=banks[level][slots-1-level];
         e.occupied=e.probe.valid=true;e.key={int(level)+1,-2,3};e.probe.localVisibility=visibility;
@@ -29,7 +29,7 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
         if(step==2){
             fine.probe.sh[0]={3,5,7};fine.probe.moments[5]={4,16};
             auto changed=std::make_shared<ProbeLocalVisibility>(*visibility);
-            changed->texels[1][0]=0x3c00;fine.probe.localVisibility=changed;
+            changed->planes[1][0]=0x3c00;fine.probe.localVisibility=changed;
         }
         if(step==3){coarse.probe.sh[0]={6,4,2};coarse.probe.moments[0]={7,49};}
         if(step==4){fine.key.x+=int(n);fine.probe.localVisibility.reset();}
@@ -133,7 +133,7 @@ int main(int argc,char** argv){
                 if(!level&&mode==1&&i%2==0)e.occupied=false;
                 if(level&&(mode==4||mode==7))e.key.x+=2;
                 auto local=std::make_shared<NorthlightGI::ProbeLocalVisibility>();
-                for(auto& t:local->texels)t={0,0,uint16_t(level&&mode==6?(i/4?0xbc00:0x3c00):0),0x3c00};e.probe.localVisibility=local;
+                for(unsigned j=0;j<local->Count;++j)local->setTexel(j,{0,0,uint16_t(level&&mode==6?(i/4?0xbc00:0x3c00):0),NorthlightGI::ProbeLocalVisibility::Uniform});e.probe.localVisibility=local;
                 for(auto& sh:e.probe.sh)sh={};e.probe.sh[0]=NorthlightGI::Vec3(level?.3f:.1f,level?.3f:.1f,level?.3f:.1f)/.28209479f;
             }
         }

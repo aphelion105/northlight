@@ -31,11 +31,15 @@ plan = body('auto planBudget=', 'continue;')
 assert 'planBudget=geometryBudget();' in plan and 'NorthlightGeometryMemory::buildBudget(' not in plan
 assert 'logGeometryMemory("after-bvh"' in plan and 'liftEntry("plan",planBudget.available,memory.available,planBudget.largest)' in plan
 # Stage entry keeps the full entry budget, raised by entryLift after a refusal that followed entry.
-entry = body('auto memory=workerMemory(entryLift.apply(NorthlightGeometryMemory::buildBudget(64', 'stallBegin("build-deferred"')
-assert entry.count('NorthlightGeometryMemory::buildBudget(') >= 2 and 'inBuildBudget(' not in entry
+entry = body('const auto plainEntry=restore?', 'stallBegin("build-deferred"')
+assert 'NorthlightGeometryMemory::buildBudget(' in entry and 'inBuildBudget(' not in entry
 assert 'entryBudget=chunkBudget;chunkedLocal=true;' in entry and 'entryBudget=cold;coldRecovery=true;' in entry
 assert 'coldLift.apply(NorthlightGeometryMemory::coldChunkBuildBudget(),GetTickCount())' in entry
-assert 'auto entryBudget=restore?plainEntry:entryLift.apply(plainEntry,GetTickCount());' in entry
+assert 'auto& initialLift=coldRecovery?coldLift:entryLift;' in entry
+assert 'auto entryBudget=restore?plainEntry:initialLift.apply(plainEntry,GetTickCount());' in entry
+assert 'coldRecovery?NorthlightGeometryMemory::coldChunkBuildBudget()' in entry
+assert 'boundedSceneEntry&&!NorthlightWorldStreaming::retained(builtMap,builtCenter,r.map,r.camera)' in w
+assert 'sizeof(void*)==4&&native' in r
 # Small shortfalls may reclaim raw payloads first. Every step resamples the same
 # admission floor, including any lift; complete reset remains the final fallback.
 assert 'if(!NorthlightGeometryMemory::admits(memory,entryBudget)){' in entry

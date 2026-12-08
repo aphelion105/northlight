@@ -1,5 +1,15 @@
 // Render-thread staging and publication of an immutable worker mesh.
 // A value returns the caller immediately. An empty result continues staging.
+    bool nativeColdMeshUpload(const NorthlightWorldMeshPages::Plan& pages)const{
+        return pages.temporary&&gpuScene->meshPages.staticDefaultPages()&&
+               recoveryCacheLimits&&meshStore.table().empty()&&!resetReplayScoped;
+    }
+    bool admitsNativeColdGrowth(uint64_t bytes,bool* canWait=nullptr){
+        const auto budget=NorthlightGeometryMemory::nativeColdUploadBudget(bytes);
+        const auto memory=geometryAdmission(budget);
+        if(canWait)*canWait=memory.valid&&memory.available>=budget.available;
+        return NorthlightGeometryMemory::admits(memory,budget);
+    }
     std::optional<bool> beginMeshStaging(){
         if(!meshRetry.ready(GetTickCount())||!pressureReplayReady())return uploadedMap==active->map&&vertices&&indices;
         if(!active->meshPlan)return streamingFailure(D3DERR_INVALIDCALL,"validate plan","missing upload plan");
@@ -40,9 +50,17 @@
         auto budget=payload->pages->temporary?NorthlightGeometryMemory::coldUploadBudget(largestTexture):NorthlightGeometryMemory::uploadBudget(payload->pages->defaultPool()?0:missVertexBytes,payload->pages->defaultPool()?0:missIndexBytes,payload->pages->defaultPool()?0:shadowTextureFormat.bytes(active->meshPlan->textureBytes),payload->pages->defaultPool()?0:largestTexture);
         if(payload->pages->temporary)budget=NorthlightGeometryMemory::replayBudget(budget,pressureReplayAllocation());
         if(!payload->pages->temporary)budget.largest=2*std::max<uint64_t>(missVertexBytes||missIndexBytes?NorthlightWorldMeshPages::PageVertexByteLimit:0,largestTexture)+NorthlightGeometryMemory::ChunkMargin;
-        NorthlightGeometryMemory::Sample memory;bool exact=true;
-        {auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Admission);memory=geometryAdmission(budget,&exact);}
-        if(NorthlightDiagnostics::enabled())logGeometryMemory("before-upload",memory,0,exact,&budget);
+        const bool nativeCold=nativeColdMeshUpload(*payload->pages);
+        NorthlightGeometryMemory::Sample memory;bool exact=true,usedNativeBudget=false;
+        {
+            auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Admission);
+            memory=geometryAdmission(budget,&exact);
+            if(nativeCold&&!NorthlightGeometryMemory::admits(memory,budget)){
+                usedNativeBudget=true;budget=NorthlightGeometryMemory::nativeColdUploadBudget(largestTexture);
+                memory=geometryAdmission(budget,&exact);
+            }
+        }
+        if(NorthlightDiagnostics::enabled())logGeometryMemory(usedNativeBudget?"before-native-cold-upload":"before-upload",memory,0,exact,&budget);
         if(!NorthlightGeometryMemory::admits(memory,budget))return streamingFailure(E_OUTOFMEMORY,"upload-admission","address-space reserve or contiguous block");
         pendingMesh=std::make_unique<PendingMesh>();pendingMesh->bvh=active->bvh;pendingMesh->buildId=active->buildId;
         if(updateFrame){
@@ -67,27 +85,35 @@
         const auto& payload=*next.payload;
         auto perform=[&](NorthlightWorldMeshPages::Step step,size_t cursor,size_t offset,size_t bytes){
             using S=NorthlightWorldMeshPages::Step;
+            using O=NorthlightWorldMeshPages::Operation;
             const auto& staging=meshStore.staging();
-            if(!staging.open||cursor>=staging.upload.size())return false;
+            if(!staging.open||cursor>=staging.upload.size())return O::Failed;
             const uint32_t id=staging.uploadBuffer[cursor];
-            if(!meshStore.markWriting(id)||id>=meshBuffers.size())return false; // never an active (drawn) buffer; the old key dies before the first write
+            if(!meshStore.markWriting(id)||id>=meshBuffers.size())return O::Failed; // never an active (drawn) buffer; the old key dies before the first write
             auto& page=meshBuffers[id];const auto& cpu=payload.pages->pages[staging.upload[cursor]];
-            if(cpu.elided)return false; // an elided page is always a store hit and never in the upload list
+            if(cpu.elided)return O::Failed; // an elided page is always a store hit and never in the upload list
             const auto& entry=meshStore.entries()[id];
             if(step==S::CreateVertices||step==S::CreateIndices){
                 const bool vb=step==S::CreateVertices;
                 const D3DPOOL pool=payload.pages->defaultPool()?D3DPOOL_DEFAULT:D3DPOOL_MANAGED;
                 const size_t gpuBytes=vb&&pool==D3DPOOL_DEFAULT?bytes/sizeof(NorthlightGI::WorldVertex)*sizeof(StaticShadow::Vertex):bytes;
                 const bool reuse=vb?page.vb&&page.vbPool==pool&&entry.vbCapacity>=gpuBytes:page.ib&&page.ibPool==pool&&entry.ibCapacity>=gpuBytes;
-                if(reuse)return true;
+                if(reuse)return O::Done;
                 auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Buffers);
-                return acquireMeshPage(id,vb,UINT(gpuBytes),pool);
+                bool canWait=false;
+                const auto now=GetTickCount();
+                if(acquireMeshPage(id,vb,UINT(gpuBytes),pool,nativeColdMeshUpload(*payload.pages),&canWait)){
+                    next.lastAdmission=now;
+                    return O::Done;
+                }
+                // Retry a transient contiguous-block refusal without losing completed pages.
+                return canWait&&DWORD(now-next.lastAdmission)<350?O::Deferred:O::Failed;
             }
             if(step==S::PreloadVertices||step==S::PreloadIndices){
                 auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Preload);
                 gpuScene->meshPages.preload(id,step==S::PreloadVertices);
                 if(updateFrame&&step==S::PreloadIndices)++updateFrame->n[Updates::PagesCompleted];
-                return true;
+                return O::Done;
             }
             auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Copies);
             size_t written=0;
@@ -97,10 +123,11 @@
                 updateFrame->n[Updates::PageBytes]+=written;
                 if(updateFrame->lastPage!=cursor){++updateFrame->n[Updates::PagesTouched];updateFrame->lastPage=cursor;}
             }
-            return copied;
+            return copied?O::Done:O::Failed;
         };
-        if(next.upload.advanceAvailable(perform,pageBudget)==NorthlightWorldMeshPages::Result::Failed)
+        if(next.upload.advanceAvailable(perform,pageBudget)==NorthlightWorldMeshPages::Result::Failed){
             return streamingFailure(E_FAIL,"mesh page upload");
+        }
         return std::nullopt;
     }
     std::optional<bool> stageMeshMaterials(PendingMesh& next,PageBudget& pageBudget,NorthlightStreaming::Budget& streamBudget,
@@ -127,7 +154,12 @@
                     continue;
                 }
                 if(uploads>=uploadLimit)break;
-                if(payload.pages->temporary&&!admitsGrowth("pressure-material",shadowTextureFormat.bytes(m.bgraBytes()),nullptr,true))return streamingFailure(E_OUTOFMEMORY,"pressure-material-admission");
+                if(payload.pages->temporary){
+                    const auto bytes=shadowTextureFormat.bytes(m.bgraBytes());
+                    const bool allowed=admitsGrowth("pressure-material",bytes,nullptr,true)||
+                        (nativeColdMeshUpload(*payload.pages)&&admitsNativeColdGrowth(bytes));
+                    if(!allowed)return streamingFailure(E_OUTOFMEMORY,"pressure-material-admission");
+                }
                 const auto opened=next.materialUpload.begin(d,m,shadowTextureFormat.value,payload.pages->defaultPool());
                 if(FAILED(opened.hr))return streamingFailure(opened.hr,opened.stage);
             }
@@ -190,6 +222,11 @@
         }
         auto previousPixels=std::move(uploadedMaterialPixels);
         const size_t previousPixelBytes=materialReuseBytes;
+        if(nativeColdMeshUpload(*payload.pages)&&NorthlightDiagnostics::enabled()){
+            const auto budget=NorthlightGeometryMemory::nativeColdUploadBudget();
+            bool exact=true;const auto memory=geometryAdmission(budget,&exact);
+            logGeometryMemory("after-native-cold-upload",memory,0,exact,&budget);
+        }
         const bool coldStart=meshStore.table().empty();clearMesh();const auto stagedPages=meshStore.commit(); /* 0.3.216: atomic switch of the active page table; replaced buffers go idle */
         for(auto id:meshStore.table())if(id<meshBuffers.size())meshBuffers[id].vbFresh=meshBuffers[id].ibFresh=false;
         {const uint32_t first=meshStore.bufferOf(0);vertices=first<meshBuffers.size()?meshBuffers[first].vb:nullptr;indices=first<meshBuffers.size()?meshBuffers[first].ib:nullptr;}
@@ -242,7 +279,8 @@
             const bool fixedCheckpoint=replayCheckpoint&&NorthlightFrameParityClock::fixedGeometryCheckpoint();
             const double checkpointPageMs=fixedCheckpoint?
                 std::numeric_limits<double>::infinity():28.0;
-            PageBudget pageBudget{streamBudget,replayCheckpoint?checkpointPageMs:meshStore.table().empty()?1.5:.5};
+            const double coldPageMs=gpuScene->meshPages.staticDefaultPages()?2.5:1.5;
+            PageBudget pageBudget{streamBudget,replayCheckpoint?checkpointPageMs:meshStore.table().empty()?coldPageMs:.5};
             if(const auto outcome=stageMeshPages(next,pageBudget))return *outcome;
             // The fixed checkpoint can create at most one texture per remaining
             // material, with the byte cap shared by pages and texture copies.

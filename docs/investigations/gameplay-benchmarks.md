@@ -18,6 +18,8 @@ its own account and never connects to a realm outside localhost.
 
 The [DX9 profiling guide](../dx9-profiling.md) covers shader-pair timing, mesh publication and GI update latency.
 
+The [multi-map stress route](../stress-route.md) adds rapid transfers, independently equipped 128-NPC crowds, weather changes and per-checkpoint recovery evidence.
+
 ## Run on Windows
 
 Use a 3.3.5a client of any locale with `Wow.exe`. The runner uses the locale

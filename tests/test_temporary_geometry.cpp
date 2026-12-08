@@ -45,7 +45,11 @@ static int geometryTestFflush(FILE* file){return failIO()? EOF : ::fflush(file);
 #undef fflush
 #ifdef _WIN32
 static int nativeFailure=-1,nativeLive=0;
-static void* geometryTestAlloc(void* address,size_t bytes,DWORD type,DWORD protect){if(nativeFailure>=0&&nativeFailure--==0)return nullptr;void* data=::VirtualAlloc(address,bytes,type,protect);if(data)++nativeLive;return data;}
+static void* geometryTestAlloc(void* address,size_t bytes,DWORD type,DWORD protect){
+    assert(bool(type&MEM_TOP_DOWN)==(sizeof(void*)==4));
+    if(nativeFailure>=0&&nativeFailure--==0)return nullptr;
+    void* data=::VirtualAlloc(address,bytes,type,protect);if(data)++nativeLive;return data;
+}
 static BOOL geometryTestFree(void* address,size_t bytes,DWORD type){const auto ok=::VirtualFree(address,bytes,type);if(ok)--nativeLive;return ok;}
 #define VirtualAlloc geometryTestAlloc
 #define VirtualFree geometryTestFree

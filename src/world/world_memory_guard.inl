@@ -11,11 +11,26 @@
     std::atomic<bool> workerMemoryTrim{false}; /* 0.3.153: the geometry builder thread drops its incremental local-geometry cache on its next request */
     std::atomic<bool> giMemoryTrim{false}; /* the GI worker frees its relight cache (ProbeRelightCache) on its next request */
     std::atomic<uint64_t> geometryMemoryDemand{0}; /* the geometry builder's refused aggregate floor while it stalls for memory (0: none); the guard's demand */
-    bool staticRecoveryPaused=false;
+    bool staticRecoveryPaused=false,recoveryCacheLimits=false,memoryTerrainHalved=false;
+    DWORD recoveryCacheSampleAt=0,replayUploadSampleAt=0;
+    void updateReplayUploadHeadroom(){
+        if(!gpuScene->meshPages.staticDefaultPages()||!memoryPressure)return;
+        if(!worldMeshDrawable()){
+            NorthlightReplayCopies::setPressureUploadHeadroom(false);
+            replayUploadSampleAt=0;
+            return;
+        }
+        const auto now=GetTickCount();
+        if(replayUploadSampleAt&&DWORD(now-replayUploadSampleAt)<250)return;
+        replayUploadSampleAt=now;
+        MEMORYSTATUSEX memory{};memory.dwLength=sizeof memory;
+        NorthlightReplayCopies::setPressureUploadHeadroom(GlobalMemoryStatusEx(&memory)&&
+            NorthlightGeometryMemory::corrected(memory.ullAvailVirtual)>=320*NorthlightGeometryMemory::MiB);
+    }
     bool worldMeshDrawable()const{return vertices&&indices&&active&&uploadedMap==active->map;}
-    void reclaimInactiveCasters(){
+    void reclaimInactiveCasters(bool expiredRegion=false){
         if(staticRecoveryPaused||!staticStream||worldMeshDrawable()||
-           (!geometryMemoryDemand.load(std::memory_order_relaxed)&&!meshRetry.waiting))return;
+           (!expiredRegion&&!geometryMemoryDemand.load(std::memory_order_relaxed)&&!meshRetry.waiting))return;
         // The last selected models are pinned indefinitely by lastNeeded and
         // the published snapshot even while no world can use them. Give the
         // geometry recovery priority, including a retained BVH whose DEFAULT
@@ -24,11 +39,39 @@
         staticRecoveryPaused=true;staticStream->setPaused(true);
         staticCasters.reset();staticMatcher.clear();staticM2Memory.clear();staticScene.reset();staticOwnerGeneration=UINT64_MAX;
         workerMemoryTrim.store(true,std::memory_order_relaxed);
-        logf("STATIC SHADOW recovery paused=1 reason=geometry-demand scheduledCpuMiB=%.2f scheduledMetadataMiB=%.2f workerRelease=async",
-             double(cpu)/1048576,double(metadata)/1048576);
+        logf("STATIC SHADOW recovery paused=1 reason=%s scheduledCpuMiB=%.2f scheduledMetadataMiB=%.2f workerRelease=async",
+             expiredRegion?"expired-region":"geometry-demand",double(cpu)/1048576,double(metadata)/1048576);
     }
     static constexpr size_t ReplayPoolBytes=48u*1024u*1024u;
-    size_t replayPoolLimit()const{return memoryPressure?ReplayPoolBytes/2:ReplayPoolBytes;}
+    size_t replayPoolLimit()const{return recoveryCacheLimits?4u<<20:memoryPressure?ReplayPoolBytes/2:ReplayPoolBytes;}
+    // Captures for screen effects continue during a region change. Bound their
+    // reusable data until the incoming shadow mesh has finished staging.
+    // Called after the draw consumers and their per-frame references are done.
+    void updateRecoveryCacheLimits(){
+        const bool waiting=sizeof(void*)==4&&retainSceneTargets&&memoryPressure&&!worldMeshDrawable();
+        bool on=waiting&&recoveryCacheLimits;
+        if(!waiting)recoveryCacheSampleAt=0;
+        else if(!on){
+            const auto now=GetTickCount();
+            // The pressure episode outlives a low-VA sample. Keep warm
+            // capture data when the incoming mesh has room to stage.
+            if(!recoveryCacheSampleAt||DWORD(now-recoveryCacheSampleAt)>=250){
+                recoveryCacheSampleAt=now;
+                const NorthlightGeometryMemory::Budget recoveryBudget{512*NorthlightGeometryMemory::MiB,128*NorthlightGeometryMemory::MiB,true};
+                const auto memory=geometryAdmission(recoveryBudget);
+                on=memory.valid&&!NorthlightGeometryMemory::admits(memory,recoveryBudget);
+            }
+        }
+        if(on!=recoveryCacheLimits){
+            recoveryCacheLimits=on;
+            replaySnapshots.setSharedSourceCeiling(on?8u<<20:std::numeric_limits<size_t>::max());
+            replaySnapshots.setIndexCacheLimit(on?4u<<20:std::numeric_limits<size_t>::max());
+            if(on){freeReplays.clear();pooledSnapshotBytes=0;}
+            if(NorthlightDiagnostics::enabled())logf("WORLD recovery cache limits active=%u",unsigned(on));
+        }
+        const uint64_t terrainLimit=uint64_t(on?4:memoryTerrainHalved?16:32)<<20;
+        if(terrainBoundsCache.persistentByteLimit()!=terrainLimit)terrainBoundsCache.setPersistentByteLimit(terrainLimit);
+    }
     MemoryTrim trimMemory(bool critical=true,NorthlightStreaming::CpuRetirementBatch* batch=nullptr){
         MemoryTrim t;auto phaseStart=std::chrono::steady_clock::now();
         const auto elapsed=[&](){const auto now=std::chrono::steady_clock::now();const double ms=std::chrono::duration<double,std::milli>(now-phaseStart).count();phaseStart=now;return ms;};
@@ -56,8 +99,8 @@
     // Demand keeps the existing world savings and one-shot trim, but terrain
     // retention is halved only after an actual low-address-space sample.
     void setMemoryPressure(bool on,bool halveTerrain){
-        memoryPressure=on;if(on)clearPointKeeps();setNearReserve();
+        memoryPressure=on;memoryTerrainHalved=halveTerrain;if(on)clearPointKeeps();setNearReserve();
         replaySnapshots.setSnapshotCacheLimit(on?NorthlightDrawSnapshot::Frame::SnapshotCacheLimit/2:NorthlightDrawSnapshot::Frame::SnapshotCacheLimit);
-        terrainBoundsCache.setPersistentByteLimit(halveTerrain?16u*1024u*1024u:32u*1024u*1024u);
+        updateRecoveryCacheLimits();
         gpuScene->setMemoryPressure(on,halveTerrain);
     }

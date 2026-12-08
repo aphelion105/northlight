@@ -10,64 +10,70 @@
 #endif
 
 namespace NorthlightProbeUpload {
-// Retain the immutable payload identity until the GPU has its replacement.
-// Light-only publications skip both LockRect and the managed texture upload.
+// The managed texture already preserves the last uploaded texels.
 class LocalVisibilityMirror {
-    using Payload=std::shared_ptr<const NorthlightGI::ProbeLocalVisibility>;
+    using Tile=NorthlightGI::ProbeLocalVisibility;
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
-    std::vector<Payload> values_;
+    static constexpr unsigned Side=Tile::Side;
+    std::vector<uint64_t> identities_;
     bool ready_=false;
-    static const Payload& payload(const NorthlightGI::ProbeAtlasEntry& e){static const Payload none;return e.occupied&&e.probe.valid?e.probe.localVisibility:none;}
+
+    static const Tile* payload(const NorthlightGI::ProbeAtlasEntry& e){
+        return e.occupied&&e.probe.valid?e.probe.localVisibility.get():nullptr;
+    }
+    static uint64_t identity(const Tile* p){return p?p->identity():0;}
+
 public:
     struct Dirty {unsigned left=0,top=0,right=0,bottom=0;};
-    void reset(){values_.clear();ready_=false;}
+    void reset(){identities_.clear();ready_=false;}
     bool prepare(size_t count){
-        if(values_.size()==count)return true;
-        try{values_.assign(count,nullptr);ready_=false;return true;}catch(const std::bad_alloc&){return false;}
+        if(identities_.size()==count)return true;
+        try{identities_.assign(count,0);ready_=false;return true;}catch(const std::bad_alloc&){return false;}
     }
     bool changed(const Atlas& primary,const Atlas& secondary={})const{
-        if(!ready_||values_.size()!=primary.size()+secondary.size())return true;
+        if(!ready_||identities_.size()!=primary.size()+secondary.size())return true;
         size_t slot=0;
         for(const auto* bank:{&primary,&secondary})
-            for(const auto& entry:*bank)if(values_[slot++]!=payload(entry))return true;
+            for(const auto& entry:*bank)if(identities_[slot++]!=identity(payload(entry)))return true;
         return false;
     }
     Dirty write(void* bits,size_t pitch,unsigned n,const Atlas& primary,unsigned layers=1,const Atlas& secondary={}){
         const auto layout=NorthlightGI::LocalProbeVisibility::atlas(n,layers);
         Dirty dirty{layout.width,layout.height,0,0};
-        static const NorthlightGI::ProbeLocalVisibility missing=[]{
-            NorthlightGI::ProbeLocalVisibility tile;
-            tile.texels.fill({0,0,0,0xbc00}); // w=-1: fail closed
-            return tile;
-        }();
+        constexpr Tile::Texel missing={0,0,0,Tile::Missing};
+        auto* pixels=static_cast<char*>(bits);
         if(!ready_){
             for(unsigned y=0;y<layout.height;++y)for(unsigned x=0;x<layout.width;++x)
-                std::memcpy(static_cast<char*>(bits)+y*pitch+x*8,missing.texels[0].data(),8);
+                std::memcpy(pixels+y*pitch+x*sizeof(missing),missing.data(),sizeof(missing));
             dirty={0,0,layout.width,layout.height};
         }
         size_t slot=0;
         for(const auto* bank:{&primary,&secondary})for(const auto& entry:*bank){
             const size_t i=slot++;
-            const auto& p=payload(entry);
-            if((ready_&&p==values_[i])||(!ready_&&!p))continue;
-            // The solver can replace an immutable tile with identical packed planes.
-            const auto& next=p?*p:missing;
-            const auto& old=values_[i]?*values_[i]:missing;
-            if(ready_&&!std::memcmp(next.texels.data(),old.texels.data(),sizeof(next.texels))){
-                values_[i]=p;
-                continue;
+            const auto* p=payload(entry);
+            const auto next=identity(p);
+            if(ready_?next==identities_[i]:!p)continue;
+            const unsigned x=unsigned(i%layout.columns)*Side,y=unsigned(i/layout.columns)*Side;
+            bool tileChanged=false;
+            for(unsigned row=0;row<Side;++row){
+                std::array<Tile::Texel,Side> texels;
+                for(unsigned col=0;col<Side;++col)texels[col]=p?p->texel(row*Side+col):missing;
+                auto* target=pixels+(y+row)*pitch+x*sizeof(missing);
+                // A fresh object can still contain the same packed planes.
+                if(ready_&&!std::memcmp(target,texels.data(),sizeof(texels)))continue;
+                std::memcpy(target,texels.data(),sizeof(texels));
+                tileChanged=true;
             }
-            const unsigned x=unsigned(i%layout.columns)*9,y=unsigned(i/layout.columns)*9;
-            for(unsigned row=0;row<9;++row)
-                std::memcpy(static_cast<char*>(bits)+(y+row)*pitch+x*8,next.texels.data()+row*9,9*8);
-            dirty.left=std::min(dirty.left,x);dirty.top=std::min(dirty.top,y);
-            dirty.right=std::max(dirty.right,x+9);dirty.bottom=std::max(dirty.bottom,y+9);values_[i]=p;
+            if(tileChanged){
+                dirty.left=std::min(dirty.left,x);dirty.top=std::min(dirty.top,y);
+                dirty.right=std::max(dirty.right,x+Side);dirty.bottom=std::max(dirty.bottom,y+Side);
+            }
+            identities_[i]=next;
         }
         ready_=true;return dirty;
     }
     void accountMemory(NorthlightMemoryFootprint::Counter& memory)const{
-        memory.vector(NorthlightMemoryFootprint::Probes,values_);
-        for(const auto& p:values_)if(p)memory.allocation(NorthlightMemoryFootprint::Probes,p.get(),sizeof(NorthlightGI::ProbeLocalVisibility));
+        memory.vector(NorthlightMemoryFootprint::Probes,identities_);
     }
 };
 // Match the shader's x+z*n, y atlas layout. Specialize outside the texel loop

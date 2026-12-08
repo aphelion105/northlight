@@ -123,8 +123,13 @@ template<class Scene> inline bool buildImpl(const NorthlightGI::WorldScene& loca
         }
     }catch(const std::bad_alloc&){preparation=nullptr;decltype(prepared)().swap(prepared);decltype(kept)().swap(kept);}
     std::set<std::pair<int,int>> fixed;
-    if(!allowed(terrain.vertices.size()*sizeof(uint32_t)))return false;
-    std::vector<uint32_t> remap(terrain.vertices.size(),UINT32_MAX);
+    NorthlightGI::AdaptiveGeometryArray<uint32_t> remap;
+    if constexpr(std::is_same_v<Scene,NorthlightGI::WorldScene>){
+        if(!allowed(terrain.vertices.size()*sizeof(uint32_t)))return false;
+    }else{
+        remap.chunks(&admit);
+    }
+    remap.assign(terrain.vertices.size(),UINT32_MAX);
     const uint32_t material=uint32_t(merged->materials.size());
     NorthlightGI::WorldMaterial opaque;opaque.terrain=true;
     merged->materials.push_back(opaque);
@@ -180,7 +185,7 @@ template<class Scene> inline bool buildImpl(const NorthlightGI::WorldScene& loca
     try{for(size_t i=0;i<kept.size();++i)if(kept[i].count){const auto& range=terrain.sourcePieces[i];const auto& keptRange=kept[i];NorthlightWorldMesh::PreparationPiece piece;piece.identity=identity(range,'T');const auto membership=keptRange.membership.finish(range.triangleCount,keptRange.count);appendBytes(piece.identity,membership.lo);appendBytes(piece.identity,membership.hi);piece.firstTriangle=keptRange.first;piece.triangleCount=keptRange.count;piece.materials={material};prepared.push_back(std::move(piece));}}catch(const std::bad_alloc&){preparation=nullptr;decltype(prepared)().swap(prepared);}
     // The terrain vertex remap is dead after assembly; do not carry it into
     // the packed-index/signature allocations.
-    std::vector<uint32_t>().swap(remap);
+    remap.free();
     if(pointOnly){
         const uint32_t vertexBase=uint32_t(merged->vertices.size()),materialBase=uint32_t(merged->materials.size());
         merged->vertices.insert(merged->vertices.end(),pointOnly->vertices.begin(),pointOnly->vertices.end());

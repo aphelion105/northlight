@@ -50,6 +50,19 @@ int main(int argc,char** argv){
         assert(changed.material(1).sharedTexels==result.material(1).sharedTexels);
         model->materials[0].rgba[0]=255;held=std::move(result);
     }
+    if(sizeof(void*)==4){
+        for(auto& material:model->materials){material.width=material.height=64;material.rgba.resize(64*64*4);}
+        LocalSceneCache bounded(LocalSceneCache::Limits{0});BVH packed;
+        assert(bounded.build({path.string()},root.string(),"test",{-8,-8,-8},{8,8,8},packed,error,{},false,provider,{},true));
+        const auto& a=packed.material(0);const auto& b=packed.material(1);const auto& c=packed.material(2);
+        assert(a.sharedTexels==b.sharedTexels&&a.sharedTexels!=c.sharedTexels);
+        assert(a.texelStorage()&&a.texelStorage()==c.texelStorage());
+        assert(a.texels()==model->materials[0].texels()&&c.texels()==model->materials[2].texels());
+        NorthlightMemoryFootprint::Counter usage;packed.scene().accountMemory(usage);
+        assert(usage.complete()&&usage.bytes(NorthlightMemoryFootprint::Texels)==64*1024);
+        auto retained=c.sharedTexels;bounded.reset();packed=BVH{};assert(retained.get()[0]==17);
+        std::puts("PASS x86 small texels: unique images share one 64 KiB allocation with exact bytes and independent lifetime");
+    }
     provider={};model.reset();assert(held.scene().materials[0].texels()[0]==255&&held.scene().materials[899].texels()[0]==17);
     assert(held.trace({0,0,1},{0,0,-1},0,4).hit);
     std::puts("PASS 900 MiB logical materials use 2 MiB immutable texels; distinct lamp owners, bytes, metadata, rays and lifetime retained");

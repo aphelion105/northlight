@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -21,10 +22,17 @@ constexpr uint64_t ProcessReserve=256*MiB;
 // These are admission floors, not post-Create guarantees about driver mappings.
 constexpr uint64_t ResetReplayAllowance=16*MiB;
 constexpr uint64_t ResetReplayReserve=ProcessReserve-ResetReplayAllowance;
+// System D3D9 uses bounded blocks for a hard region change and stages
+// the file-backed plan directly into static device resources. Preserve the
+// game's large-allocation reserve while allowing for fragmented free VA.
+constexpr uint64_t NativeColdReserve=128*MiB;
 // Contiguous headroom above the largest single allocation of a stage. A 32-bit
 // process whose largest free region shrank to ~20 MiB still reported 2.5 GiB
 // free before one silent exit; every large allocation now needs this margin.
 constexpr uint64_t ContiguousMargin=32*MiB;
+// Bounded native x86 staging leaves room for the observed 23,402,183-byte
+// model allocation even when the largest gap is slightly below 32 MiB.
+constexpr uint64_t NativeColdContiguous=30*MiB;
 constexpr uint64_t ChunkMargin=16*MiB;
 // Aggregate headroom required at stage entry (buildBudget).
 constexpr uint64_t EntryHeadroom=256*MiB;
@@ -35,13 +43,14 @@ constexpr uint64_t InBuildHeadroom=128*MiB;
 struct Sample { uint64_t available=0,largest=0;bool valid=false; };
 // task 42: Wine's GlobalMemoryStatusEx ullAvailVirtual does not subtract reserve-only regions (a
 // 1.9 GiB MEM_RESERVE test read 2656 MiB available with 389 MiB actually free). Every full
-// VirtualQuery walk records how far the API overstates the walked free total; cheap samples that
-// read only the API subtract it. On Windows the two agree within a few MiB (sampling race), so a
-// difference under BiasFloor is ignored and Windows decisions stay unchanged.
+// VirtualQuery walk on Wine records how far the API overstates the walked total.
+// Native Windows needs no calibration: a large change during the walk can be
+// real client streaming, and must never bias subsequent independent samples.
 constexpr uint64_t BiasFloor=64*MiB;
 inline std::atomic<uint64_t>& availableBias(){static std::atomic<uint64_t> bias{0};return bias;}
 // After a full walk: returns the trustworthy available value (the walked free total when the API overstates it).
-inline uint64_t noteWalk(uint64_t apiAvailable,uint64_t walkedFree){
+inline uint64_t noteWalk(uint64_t apiAvailable,uint64_t walkedFree,bool wine){
+    if(!wine)return apiAvailable<walkedFree?apiAvailable:walkedFree;
     const uint64_t over=apiAvailable>walkedFree?apiAvailable-walkedFree:0;
     availableBias().store(over>=BiasFloor?over:0,std::memory_order_relaxed);
     return over>=BiasFloor?walkedFree:apiAvailable;
@@ -75,6 +84,21 @@ inline Budget chunkBuildBudget(){return budgetWith(EntryHeadroom-32*MiB,MiB);}
 // 48 MiB candidate; each large request independently preserves ProcessReserve.
 constexpr uint64_t ColdInBuildHeadroom=2*MiB,ColdEntryHeadroom=48*MiB;
 inline Budget coldChunkBuildBudget(){return budgetWith(ColdEntryHeadroom,MiB);}
+inline Budget nativeColdBuildBudget(uint64_t request=0,bool entry=false){
+    Budget b;
+    const auto headroom=entry?ColdEntryHeadroom:std::max(request,ColdInBuildHeadroom);
+    // Geometry chunks allocate top-down into available holes. Check the
+    // requested size and the game's reserve independently before each block.
+    b.largest=std::max(NativeColdContiguous,request);
+    b.valid=add(NativeColdReserve,headroom,b.available);
+    return b;
+}
+inline uint64_t coldRefusalEntry(uint64_t entry,uint64_t observed,uint64_t required,uint64_t entryFloor=ProcessReserve+ColdEntryHeadroom){
+    // Account for bounded staging, not the intervening native world load.
+    // A contiguous-only refusal must never lift the aggregate floor.
+    if(observed>=required)return entryFloor;
+    return entry>observed&&entry-observed>ColdEntryHeadroom?observed+ColdEntryHeadroom:entry;
+}
 inline Budget coldInBuildBudget(uint64_t request=0){return budgetWith(request>ColdInBuildHeadroom?request:ColdInBuildHeadroom,request);}
 // Interior allocation: the process reserve must survive the request itself, so a request above the guard raises the floor.
 inline Budget inBuildBudget(uint64_t largestAllocation=0){
@@ -142,6 +166,11 @@ inline Budget uploadBudget(uint64_t vertexBytes,uint64_t indexBytes,
 // File-backed candidates upload bounded pages into DEFAULT resources; each
 // growth is rechecked, so admission need not reserve a second full CPU copy.
 inline Budget coldUploadBudget(uint64_t largestTexture=0){uint64_t twice=0;if(!add(largestTexture,largestTexture,twice))return {};return budgetWith((ColdInBuildHeadroom>twice?ColdInBuildHeadroom:twice),(MiB>largestTexture?MiB:largestTexture));}
+inline Budget nativeColdUploadBudget(uint64_t capacity=0){
+    auto b=dynamicBudget(capacity);
+    if(b.valid){b.available=std::max(NativeColdReserve+2*MiB,b.available-(ProcessReserve-NativeColdReserve));b.largest=std::max(NativeColdContiguous+capacity,b.largest);}
+    return b;
+}
 inline bool admits(Sample sample,Budget budget){
     return sample.valid&&budget.valid&&sample.available>=budget.available&&
            sample.largest>=budget.largest;

@@ -51,7 +51,18 @@ struct TerrainCaptureDemandTest {
         must(d->Reset(&present));
         assert(upload()==Result::Ready&&device.creates==3&&writes==3&&indices.base()==0);
         indices.release(fence);
-        std::puts("LIVE_TERRAIN_INDEX_OWNER_PASS deferred=1 partialOom=1 retry=1 appended=1 sharedEvent=1 reset=1");
+        indices.useNativeDiscard();
+        const auto replace=[&]{
+            return indices.upload(&device,12,fence,[](UINT capacity){
+                assert(capacity==NorthlightDynamicRing::MiB);return true;
+            },[&](uint32_t* dst){++writes;dst[0]=0;dst[1]=1;dst[2]=2;},
+            [](HRESULT result,const char*){return SUCCEEDED(result);});
+        };
+        assert(replace()==Result::Ready&&device.creates==4&&writes==4&&indices.base()==0&&!fence.current);
+        indices.touch(fence);
+        assert(replace()==Result::Ready&&device.creates==4&&writes==5&&indices.base()==0&&!fence.current);
+        indices.release(fence);
+        std::puts("LIVE_TERRAIN_INDEX_OWNER_PASS deferred=1 partialOom=1 retry=1 appended=1 sharedEvent=1 reset=1 nativeDiscard=1");
     }
 #endif
     static std::shared_ptr<Snapshot> snapshot(std::vector<Snapshot>* ordered){
@@ -107,12 +118,17 @@ struct TerrainCaptureDemandTest {
         for(unsigned y=0;y<96;++y)std::memcpy(out.data()+y*128*4,static_cast<char*>(lock.pBits)+y*lock.Pitch,128*4);
         must(read->UnlockRect());read->Release();if(resolved)resolved->Release();return out;
     }
-    static void run(IDirect3DDevice9* d,const char* output,bool timing){
+    static void run(IDirect3DDevice9* d,const char* output,bool timing,bool nativeReplace){
         // The uploader sorts owners by address. Reuse the same relative
         // address order in each correctness process, including replacements.
         std::vector<Snapshot> ordered;
         if(!timing)ordered.reserve(32);
         WorldRenderer w(d);w.meshGeneration=1;std::vector<Owner> owners;
+#ifdef NORTHLIGHT_LIVE_TERRAIN_INDEX_OWNER_TEST
+        if(nativeReplace)w.configureNativeX86Uploads();
+#else
+        assert(!nativeReplace);
+#endif
         for(unsigned i=0;i<(timing?640u:24u);++i)owners.push_back(patch(i,timing?nullptr:&ordered));
         std::mt19937 random(926);std::shuffle(owners.begin(),owners.end(),random);upload(w,owners);
         if(timing){
@@ -165,7 +181,7 @@ int main(int argc,char** argv){
     auto module=LoadLibraryA(argv[1]);assert(module);auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(module,"Direct3DCreate9")));assert(create);auto api=create(D3D_SDK_VERSION);assert(api);
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=hwnd;pp.BackBufferWidth=pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* d=nullptr;must(api->CreateDevice(0,D3DDEVTYPE_HAL,hwnd,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
-    TerrainCaptureDemandTest::run(d,argv[3],timing);
+    TerrainCaptureDemandTest::run(d,argv[3],timing,std::strcmp(argv[4],"native-replacement")==0);
     d->Release();
 #ifdef NORTHLIGHT_LIVE_TERRAIN_INDEX_OWNER_TEST
     if(!timing){

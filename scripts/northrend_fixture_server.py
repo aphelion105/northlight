@@ -498,8 +498,9 @@ def mesh_travel_stop(spawn, sequence):
 def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=None, camera_turn=None, *,
           flying=False, camera_route=None, camera_updates=None, mesh_travel=None, gameplay_benchmark=False,
           rain=False, snow=False, sand=False,
-          world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None, photo_mode=False):
-    roster = {} if photo_mode else scene_roster(scene, crowd_size)
+          world_minute=WORLD_MINUTE, menu_race=1, weather=None, spell_visual_kit=None, photo_mode=False,
+          stress_roster=None, stress_laps=1):
+    roster = {} if photo_mode or stress_roster is not None else scene_roster(scene, crowd_size)
     quests = QUEST_STATUS if scene == QUEST else {}
     spawn = spawn_for(scene)
     map_id, zone, _ = map_for(scene)
@@ -562,6 +563,11 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
         def system_message(text):
             payload = text.encode('ascii') + b'\0'
             send(0x096, struct.pack('<BIQIQI', 0, 0, 0, 0, 0, len(payload)) + payload + b'\0')
+
+        stress = None
+        if stress_roster is not None:
+            from stress_route import Session
+            stress = Session(send, system_message, stress_roster, stress_laps)
 
         def photo_weather():
             send(0x2F4, struct.pack('<IfB', weather_state, photo_intensity, 1))
@@ -713,6 +719,8 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                     flight_speed_update()
                 print(f'PLAYER_SPAWN map={map_id} position={spawn}', flush=True)
                 in_world = True
+                if stress:
+                    stress.arrive()
             elif opcode == 0x1DC and len(body) == 8:
                 send(0x1DD, body[:4])
             elif opcode == 0x182 and len(body) == 8 and little(body) in quests:
@@ -722,7 +730,9 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                 send(0x418, struct.pack('<I', len(quests)) + status)
             elif opcode == 0x095 and in_world:
                 if gameplay_benchmark and (message := gameplay_message(body)):
-                    if message == 'arm':
+                    if stress:
+                        stress.message(message)
+                    elif message == 'arm':
                         benchmark_requested = True
                         arm_benchmark()
                     elif benchmark_armed and message in ('start', 'right', 'done'):
@@ -743,6 +753,22 @@ def world(sock, session, scene, crowd_size=DEFAULT_CROWD_SIZE, return_to_menu=No
                     reply = photo_command(command)
                     system_message(reply)
                     print(f'PHOTO_COMMAND {reply}', flush=True)
+            elif stress and stress.pending == 'world' and opcode == 0x0DC and not body:
+                map_id = map_for(stress.stop.scene)[0]
+                spawn = spawn_for(stress.stop.scene)
+                send(0x0A9, player_create(spawn, flying=True))
+                flight_update()
+                send(0x390, bytes(4))
+                stress.arrive()
+            elif stress and stress.pending == 'local' and opcode == 0x0C7 and len(body) == 10 and (
+                    body[:6] == packed_guid(1) + struct.pack('<I', stress.visit + 1)):
+                spawn = spawn_for(stress.stop.scene)
+                stress.arrive()
+            elif stress and opcode == 0x060 and len(body) == 12:
+                stress.query(little(body[:4]))
+            elif stress and in_world and (opcode, len(body)) in ((0x1F4, 4), (0x391, 8)):
+                if not stress.pending:
+                    stress.weather()
             elif photo_mode and opcode == 0x0DC and not body and pending_destination is not None:
                 map_id, spawn = pending_destination
                 pending_destination = None
@@ -823,7 +849,15 @@ def main():
                         metavar='0..1439', help='Frozen world clock, in minutes after midnight')
     parser.add_argument('--menu-race', type=int, choices=(1, 3, 4), default=1,
                         help='Human, dwarf or night elf character-menu backdrop, before entering the human gameplay fixture')
+    parser.add_argument('--stress-roster', type=Path, help='Private stress route asset catalog')
+    parser.add_argument('--stress-laps', type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
+    stress_roster = None
+    if args.stress_roster:
+        if not (args.gameplay_benchmark and args.flying and args.scene == RATCHET_PAN):
+            parser.error('The stress route requires a flying Ratchet gameplay fixture')
+        from stress_route import load_catalog
+        stress_roster = load_catalog(args.stress_roster)
     if args.crowd_size == SMALL_BENCHMARK_CROWD and not args.gameplay_benchmark:
         parser.error('The 8-player crowd requires --gameplay-benchmark')
     if args.spell_visual_kit is not None and (not args.gameplay_benchmark or not 1 <= args.spell_visual_kit <= 0xFFFFFFFF):
@@ -841,7 +875,8 @@ def main():
                                        rain=args.rain, snow=args.snow, sand=args.sand,
                                        world_minute=args.world_minute, menu_race=args.menu_race,
                                        weather=args.weather, spell_visual_kit=args.spell_visual_kit,
-                                       photo_mode=args.photo_mode))
+                                       photo_mode=args.photo_mode, stress_roster=stress_roster,
+                                       stress_laps=args.stress_laps))
 
 
 if __name__ == '__main__':

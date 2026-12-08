@@ -12,7 +12,7 @@ constexpr HRESULT S_OK=0,S_FALSE=1,E_FAIL=-1,E_OUTOFMEMORY=-2;
 #define SUCCEEDED(x) ((x)>=0)
 #define FAILED(x) ((x)<0)
 constexpr DWORD D3DUSAGE_DYNAMIC=1,D3DUSAGE_WRITEONLY=2,D3DLOCK_DISCARD=1,D3DLOCK_NOOVERWRITE=2;
-constexpr unsigned D3DPOOL_DEFAULT=0,D3DQUERYTYPE_EVENT=0,D3DISSUE_END=1;
+constexpr unsigned D3DPOOL_DEFAULT=0,D3DPOOL_MANAGED=1,D3DQUERYTYPE_EVENT=0,D3DISSUE_END=1;
 struct Driver {
     uint64_t submitted=0,completed=0;unsigned locks=0,discards=0,queries=0,waits=0;
     size_t uploaded=0;std::vector<DWORD> flagLog;bool querySupport=true,failIssue=false,failLock=false,failUnlock=false;
@@ -25,15 +25,15 @@ struct IDirect3DQuery9 {
     void Release(){delete this;}
 };
 struct IDirect3DVertexBuffer9 {
-    Driver* driver;std::vector<unsigned char> data;
+    Driver* driver;std::vector<unsigned char> data;bool managed;
     struct Read {UINT first,bytes;uint64_t serial;};std::vector<Read> readers;
-    IDirect3DVertexBuffer9(Driver* d,UINT bytes):driver(d),data(bytes,0xEE){}
+    IDirect3DVertexBuffer9(Driver* d,UINT bytes,bool isManaged):driver(d),data(bytes,0xEE),managed(isManaged){}
     HRESULT Lock(UINT first,UINT bytes,void** out,DWORD flags){
-        assert(size_t(first)+bytes<=data.size());assert(flags==D3DLOCK_DISCARD||flags==D3DLOCK_NOOVERWRITE);
+        assert(size_t(first)+bytes<=data.size());assert(managed?flags==0:flags==D3DLOCK_DISCARD||flags==D3DLOCK_NOOVERWRITE);
         driver->flagLog.push_back(flags);
         if(driver->failLock)return E_FAIL;
         if(flags==D3DLOCK_DISCARD){std::fill(data.begin(),data.end(),0xEE);readers.clear();++driver->discards;}
-        else for(auto r:readers)assert(r.serial<=driver->completed||first+bytes<=r.first||r.first+r.bytes<=first);
+        else if(!managed)for(auto r:readers)assert(r.serial<=driver->completed||first+bytes<=r.first||r.first+r.bytes<=first);
         *out=data.data()+first;++driver->locks;driver->uploaded+=bytes;return S_OK;
     }
     HRESULT Unlock(){return driver->failUnlock?E_FAIL:S_OK;}
@@ -43,7 +43,9 @@ struct IDirect3DVertexBuffer9 {
 struct IDirect3DDevice9 {
     Driver driver;
     HRESULT CreateVertexBuffer(UINT bytes,DWORD usage,UINT fvf,unsigned pool,IDirect3DVertexBuffer9** out,void*){
-        assert(usage==(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY)&&!fvf&&pool==D3DPOOL_DEFAULT);*out=new IDirect3DVertexBuffer9(&driver,bytes);return S_OK;
+        const bool managed=pool==D3DPOOL_MANAGED;
+        assert(!fvf&&(managed?usage==D3DUSAGE_WRITEONLY:pool==D3DPOOL_DEFAULT&&usage==(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY)));
+        *out=new IDirect3DVertexBuffer9(&driver,bytes,managed);return S_OK;
     }
     HRESULT CreateQuery(unsigned kind,IDirect3DQuery9** out){assert(kind==D3DQUERYTYPE_EVENT);if(!driver.querySupport)return E_FAIL;*out=new IDirect3DQuery9(&driver);++driver.queries;return S_OK;}
 };
@@ -233,6 +235,28 @@ void freshArenaFlags(){
     // A pressure-refused creation (S_FALSE) never locks.
     {IDirect3DDevice9 d;Cache cache(arena);Owner a=triangle(1);std::vector<Owner> active={a};cache.beginFrame();assert(cache.update(&d,active,[](size_t){return false;},convert)==S_FALSE);assert(d.driver.flagLog.empty()&&!arenaCharge());}
 }
+void nativeReplacement(){
+    IDirect3DDevice9 d;Cache cache(24*sizeof(Vertex));cache.useNativeManaged();
+    auto a=triangle(1),b=triangle(2),c=triangle(3);
+    std::vector<Owner> active={a,b};std::vector<uint32_t> point,directional;
+    const auto upload=[&]{
+        cache.beginFrame();
+        return cache.update(&d,active,[](size_t bytes){return bytes==24*sizeof(Vertex);},convert);
+    };
+    const auto verifyDraw=[&]{
+        assert(cache.indices(active,1,allIndices,point,directional));
+        verify(cache,active,point);draw(cache,point);
+    };
+    assert(upload()==S_OK&&cache.bytes()==12*sizeof(Vertex)&&cache.vertices()->managed);verifyDraw();
+    const auto locks=d.driver.locks;
+    active={b};assert(upload()==S_OK&&d.driver.locks==locks);verifyDraw();
+    active={b,c};assert(upload()==S_OK&&!cache.rollovers);
+    assert(d.driver.locks==locks+1&&d.driver.flagLog.back()==0&&cache.uploadedBytes==3*sizeof(Vertex));
+    verifyDraw();
+    active={triangle(4),c};d.driver.failUnlock=true;assert(upload()==E_FAIL);
+    d.driver.failUnlock=false;assert(upload()==S_OK&&d.driver.flagLog.back()==0);verifyDraw();
+    cache.clear();assert(upload()==S_OK&&cache.bytes()==12*sizeof(Vertex));verifyDraw();
+}
 void wideGpuIndices(){
     IDirect3DDevice9 d;Cache cache(70000*sizeof(Vertex));auto wide=std::make_shared<Snapshot>();
     for(unsigned i=0;i<65538;++i){wide->positions.push_back({float(i),1,2});wide->indices.push_back(i);}
@@ -243,4 +267,4 @@ void wideGpuIndices(){
     assert(std::equal(point.begin(),point.end(),written.begin())&&std::equal(directional.begin(),directional.end(),written.begin()+point.size()));
     std::puts("PASS CPU terrain indices -> original uint32 GPU rebase including65540");
 }
-int main(){wideGpuIndices();allocator();freshArenaFlags();partialAndOrdering();retirement(true);retirement(false);retirement(true,false);busyRolloverAndFailure();admissionAndBounds();longWalk();prepareMatchesIndices();std::puts("live terrain GPU: geometry/order/LOD, incremental writes, fence-safe reuse, 500-frame bounded walk, busy/unsupported rollover, pressure/failure/reset, prepare/write == indices() passed");}
+int main(){wideGpuIndices();allocator();freshArenaFlags();nativeReplacement();partialAndOrdering();retirement(true);retirement(false);retirement(true,false);busyRolloverAndFailure();admissionAndBounds();longWalk();prepareMatchesIndices();std::puts("live terrain GPU: geometry/order/LOD, incremental writes, fence-safe reuse, 500-frame bounded walk, busy/unsupported rollover, pressure/failure/reset, prepare/write == indices() passed");}

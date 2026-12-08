@@ -130,6 +130,7 @@ WORKER_METHODS
  void workerGiEvent(const char*,const Request&,uint64_t){}
  void workerMeshEvent(const char*,uint64_t,uint64_t,unsigned,DWORD){}
  NorthlightGeometryMemory::StallWatch generationStall;
+ bool boundedSceneEntry=false;
  NorthlightQuality::Settings quality;std::string root="fixture/";
  std::shared_ptr<NorthlightGI::SceneSourceCache> sharedSceneSources=std::make_shared<NorthlightGI::SceneSourceCache>();
  std::mutex mutex;std::condition_variable wake,giSettled;Request request;bool stopping=false,pending=false,geometryRebuild=false;std::shared_ptr<const Snapshot> payloadRebuildSource;

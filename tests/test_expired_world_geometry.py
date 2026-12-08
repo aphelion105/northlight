@@ -53,6 +53,17 @@ struct Harness {
  std::string uploadedMap="Northrend",uploadedTerrain="resident";
  unsigned liveTerrainIndexCount=7,liveDirectionalIndexCount=8,liveTerrainGeneration=9;
  bool expiredMeshPending=false,expiredMeshMapChanged=false,memoryPressure=false;
+ bool retainSceneTargets=false;
+ uint64_t uploadedSerial=0;
+ struct {unsigned resets=0;void resetHistory(){++resets;}} probeAtlas;
+ struct {unsigned resets=0;void reset(){++resets;}} flashShadows;
+ unsigned shadowTransitionReleases=0,nearEnvironmentReleases=0,pointReleases=0,inactiveCasterReclaims=0,liveTerrainReleases=0,replayReleases=0;
+ void releaseLiveTerrainBuffers(){++liveTerrainReleases;}
+ void releaseReplayGPU(){++replayReleases;}
+ void reclaimInactiveCasters(bool expiredRegion){assert(expiredRegion&&!active);++inactiveCasterReclaims;}
+ void releaseShadowTransitions(){++shadowTransitionReleases;}
+ void releaseNearEnvironment(){++nearEnvironmentReleases;}
+ void releasePointGPU(bool keepShaders){assert(keepShaders);++pointReleases;}
     struct {bool valid=true;void invalidateHistory(){valid=false;}} fogScreen;
     struct {bool valid=true;void invalidate(){valid=false;}} history;
  std::atomic<bool> workerMemoryTrim{false};std::atomic<uint64_t> geometryMemoryDemand{0};
@@ -112,6 +123,19 @@ int main(){
   assert(h.poolReleases==1&&h.meshStore.bytes==0&&!h.expiredMeshPending&&h.workerMemoryTrim.load());}
  assert(resident==0);
  {Harness h;h.install();h.r.map="Azeroth";h.range();h.endFrame();assert(!h.active&&!h.published&&resident==0);}
+ // Native x86 clears the expired publication and its history once, so the
+ // preallocated scene targets can take the replacement geometry and probes.
+ for(bool pressure:{false,true}){
+  Harness h;h.install();h.r.map="Azeroth";h.retainSceneTargets=true;h.uploadedSerial=5;h.memoryPressure=pressure;
+  h.range();h.endFrame();h.endFrame();
+  assert(!h.active&&!h.published&&resident==0&&h.uploadedSerial==0);
+  assert(h.probeAtlas.resets==1&&h.shadowTransitionReleases==1&&h.nearEnvironmentReleases==1);
+  assert(h.pointReleases==1&&h.flashShadows.resets==1&&h.invalidates==1);
+  assert(h.inactiveCasterReclaims==unsigned(pressure));
+  assert(h.liveTerrainReleases==unsigned(pressure)&&h.replayReleases==unsigned(pressure));}
+ {Harness h;h.install();h.r.camera=Vec3(200,0,0);h.retainSceneTargets=true;h.memoryPressure=true;
+  h.range();h.endFrame();assert(!h.active&&h.inactiveCasterReclaims==1);
+  assert(h.liveTerrainReleases==1&&h.replayReleases==1);}
  // Keep the memoized error publication on uncached maps, so no error/build loop.
  {Harness h;h.published=std::make_shared<Snapshot>();h.r.camera=Vec3(1000,0,0);h.expire();assert(h.published&&!h.expiredPublication);}
  // An abandoned region's peak estimate is cleared (abandonGeometry; a trim keeps it), while

@@ -15,7 +15,7 @@ static BVH build(WorldScene scene){
     if(!b.build(std::move(scene),error)){std::fprintf(stderr,"BVH: %s\n",error.c_str());std::abort();}return b;
 }
 int main(){
-    static_assert(sizeof(ProbeLocalVisibility)==648);
+    static_assert(sizeof(ProbeLocalVisibility)<=520);
     for(float f:{0.f,1.f,-1.f,.04f,1.f/65536,1000.f,-1000.f}){
         const float round=V::scalar(V::half(f));assert(std::fabs(round-f)<=std::max(1e-7f,std::fabs(f)*.0005f));}
     for(unsigned y=0;y<V::Side;++y)for(unsigned x=0;x<V::Side;++x){const auto d=V::direction(x,y);assert(std::fabs(dot(d,d)-1)<1e-5f);}
@@ -29,7 +29,7 @@ int main(){
         assert(wall.occluded({0,0,0},d,std::sqrt(dot(d,d)),.0005f));
         assert(V::visibility(map,d)<.07f);++behind;}
     // Uniform flags may skip three reads only if the FP16 planes really agree.
-    auto four=*map;for(auto& texel:four.texels)texel[3]=0;
+    auto four=*map;for(unsigned i=0;i<four.Count;++i)four.setUniform(i,false);
     for(int y=-8;y<=8;++y)for(int z=-8;z<=8;++z){const Vec3 d={1.5f,float(y),float(z)};
         assert(std::fabs(V::visibility(*map,d)-V::visibility(four,d))<1e-6f);}
     s={};quad(s,{0,0,-1},{32,0,0},{0,32,0});auto floor=build(std::move(s));auto floorMap=V::build(floor,{});
@@ -76,8 +76,9 @@ int main(){
             auto full=source->trace(position,d,.0005f,V::Reach),plane=source->tracePlane(position,d,.0005f,V::Reach);
             assert(full.hit==plane.hit&&full.distance==plane.distance&&full.triangle==plane.triangle);
             if(full.hit){assert(!std::memcmp(&full.position,&plane.position,sizeof(Vec3)));assert(!std::memcmp(&full.geometricNormal,&plane.geometricNormal,sizeof(Vec3)));}
-            reference.texels[y*V::Side+x]=V::pack(full,position,d);}
-        V::uniformTiles(reference);assert(reference.texels==V::build(*source,position)->texels);
+            reference.planes[y*V::Side+x]=V::pack(full,position,d);}
+        V::uniformTiles(reference);const auto actual=V::build(*source,position);
+        for(unsigned i=0;i<reference.Count;++i)assert(reference.texel(i)==actual->texel(i));
     }
     // Production uploader: padded pitch, initial missing tiles, no colour-only
     // writes, one dirty tile on replacement, and reset/retry after a GPU failure.
@@ -94,10 +95,17 @@ int main(){
     dirty=mirror.write(pixels.data(),pitch,4,atlas);
     assert(!dirty.right&&!mirror.changed(atlas)&&pixels==originalPixels);
     for(unsigned y=0;y<layout.height;++y){for(unsigned x=0;x<layout.width;++x){std::array<uint16_t,4> p;std::memcpy(p.data(),pixels.data()+y*pitch+x*8,8);
-        if(x>=tx&&x<tx+9&&y>=ty&&y<ty+9)assert(p==map->texels[(y-ty)*9+x-tx]);else assert((p==std::array<uint16_t,4>{0,0,0,0xbc00}));}
+        if(x>=tx&&x<tx+9&&y>=ty&&y<ty+9)assert(p==map->texel((y-ty)*9+x-tx));else assert((p==std::array<uint16_t,4>{0,0,0,0xbc00}));}
         for(size_t x=layout.width*8;x<pitch;++x)assert(pixels[y*pitch+x]==0x73);}
     atlas[13].probe.localVisibility=floorMap;assert(mirror.changed(atlas));dirty=mirror.write(pixels.data(),pitch,4,atlas);
     assert(dirty.left==tx&&dirty.top==ty&&dirty.right==tx+9&&dirty.bottom==ty+9);
+    auto retired=std::make_shared<ProbeLocalVisibility>();
+    std::weak_ptr<const ProbeLocalVisibility> lifetime=retired;
+    atlas[13].probe.localVisibility=retired;
+    mirror.write(pixels.data(),pitch,4,atlas);
+    retired.reset();
+    atlas[13].probe.localVisibility.reset();
+    assert(lifetime.expired());
     atlas[13].occupied=false;assert(mirror.changed(atlas));mirror.write(pixels.data(),pitch,4,atlas);
     assert(!mirror.changed(atlas));std::array<uint16_t,4> cleared;std::memcpy(cleared.data(),pixels.data()+ty*pitch+tx*8,8);assert(cleared[3]==0xbc00);
     mirror.reset();assert(mirror.changed(atlas)&&mirror.prepare(atlas.size()));dirty=mirror.write(pixels.data(),pitch,4,atlas);assert(dirty.right==layout.width);

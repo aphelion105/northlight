@@ -36,6 +36,17 @@ int main(){
         capture.clearSnapshotCache();d.vb[0].failLock=true;assert(!capture.read(&d,&d.decl,draw,scratch,&why,false,&b));d.vb[0].failLock=false;
         capture.clearFrame();geometry.clearFrame();world.clearFrame();assert(!capture.bytesRead()&&!geometry.bytesRead()&&!world.bytesRead());
         capture.setSnapshotCacheLimit(0);geometry.setSnapshotCacheLimit(1024);world.setSnapshotCacheLimit(2048);assert(capture.sharedSourceLimit()==3072);capture.setSnapshotCacheLimit(4096);geometry.setSnapshotCacheLimit(4096);world.setSnapshotCacheLimit(4096);assert(world.sharedSourceLimit()==12288);
+        assert(capture.read(&d,&d.decl,draw,scratch,&why,false,&b)&&b&&capture.sharedSourceBytes()&&capture.indexCacheEntries());
+        world.setSharedSourceCeiling(0);
+        capture.setIndexCacheLimit(0);
+        geometry.setSnapshotCacheLimit(2048);
+        assert(!capture.sharedSourceLimit()&&!geometry.sharedSourceBytes()&&!capture.indexCacheEntries());
+        assert(capture.read(&d,&d.decl,draw,scratch,&why,false,&c)&&!c);equal(*b,scratch);
+        assert(!world.sharedSourceBytes()&&!capture.indexCacheEntries());
+        world.setSharedSourceCeiling(SIZE_MAX);
+        capture.setIndexCacheLimit(SIZE_MAX);
+        assert(capture.sharedSourceLimit()==10240);
+        assert(capture.read(&d,&d.decl,draw,scratch,&why,false,&b)&&b&&capture.sharedSourceBytes()&&capture.indexCacheEntries());
         // Unknown revisions remain per-consumer and use original static revalidation.
         revisions[&d.vb[1]]=0;for(auto& vb:d.vb)vb.desc.Usage=0;d.ib.desc.Usage=0;capture.clearSnapshotCache();
         assert(capture.read(&d,&d.decl,draw,scratch,&why,false,&b)&&b&&!b->sourceIdentity);assert(geometry.read(&d,&d.decl,draw,scratch,&why,false,&c)&&c&&c!=b&&!c->sourceIdentity);equal(*b,*c);

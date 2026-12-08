@@ -16,6 +16,7 @@ from shader_compiler import Compiler
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--arch', choices=('x86', 'x64'), default='x86')
+parser.add_argument('--backend', type=Path, action='append', help='Test only the specified D3D9 runtime')
 parser.add_argument('--backend-root', type=Path, default=os.environ.get('NORTHLIGHT_TEST_BACKEND_ROOT'),
                     help='Directory containing the matching dxvk and dxvk2 runtime folders')
 args = parser.parse_args()
@@ -51,12 +52,15 @@ machine = 'x86' if args.arch == 'x86' else 'x86_64'
 subprocess.run([str(fp.zig()), 'c++', '-target', machine+'-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
                 *fp.test_include_flags(), str(source),
                 str(fp.src('world_gi.cpp')), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
-runtime = args.backend_root or fp.client_root()/'renderer-backends'
-system = 'SysWOW64' if args.arch == 'x86' else 'System32'
-backends = [Path(os.environ['WINDIR'])/system/'d3d9.dll',
-            runtime/'dxvk2/dxvk2_d3d9.dll', runtime/'dxvk/dxvk_d3d9.dll']
+backends = args.backend
+if not backends:
+    runtime = args.backend_root or fp.client_root()/'renderer-backends'
+    system = 'SysWOW64' if args.arch == 'x86' else 'System32'
+    backends = [Path(os.environ['WINDIR'])/system/'d3d9.dll',
+                runtime/'dxvk2/dxvk2_d3d9.dll', runtime/'dxvk/dxvk_d3d9.dll']
 runs = []
 for i, backend in enumerate(backends):
+    backend = backend.resolve()
     run = out/str(i); run.mkdir()
     result = subprocess.run([str(exe), str(backend), str(out)], cwd=run,
         env={**os.environ, 'DXVK_LOG_PATH': str(run), 'DISABLE_VULKAN_OBS_CAPTURE': '1'},
@@ -69,6 +73,6 @@ for i, backend in enumerate(backends):
     runs.append(dict(backend=str(backend), sha256=hashlib.sha256(backend.read_bytes()).hexdigest(), result=result.stdout))
 inputs = [Path(__file__), fp.TESTS/'gi_residency_gpu.cpp', *source_files(fp.SHADERS/'world_effects.hlsl'),
           fp.src('probe_activation.h'), fp.src('probe_texture_upload.h'), fp.src('world_probe_atlas.h'),
-          fp.src('world_probe_atlas_profile.h'), fp.src('probe_blend.h')]
+          fp.src('world_probe_atlas_profile.h'), fp.src('probe_blend.h'), fp.src('world_gi.h')]
 (out/'validation.json').write_text(json.dumps(dict(pass_=True, arch=args.arch, timing_valid=False, runs=runs,
     sha256={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}), indent=2)+'\n')

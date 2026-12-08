@@ -38,7 +38,7 @@ int main(int argc,char** argv){
     auto clear=std::make_shared<ProbeLocalVisibility>();V::uniformTiles(*clear);maps.push_back(clear);
     const Vec3 n=normalized({1,1,.2f}),u=normalized(cross(n,{0,0,1}))*32,v=normalized(cross(n,u))*32;
     s={};quad(s,n*2,u,v);maps.push_back(map(std::move(s)));
-    auto missing=std::make_shared<ProbeLocalVisibility>();for(auto& p:missing->texels)p[3]=V::half(-1);maps.push_back(missing);
+    auto missing=std::make_shared<ProbeLocalVisibility>();for(unsigned i=0;i<missing->Count;++i)missing->setTexel(i,{0,0,0,ProbeLocalVisibility::Missing});maps.push_back(missing);
     const auto managedAtlas=[&](unsigned n){
         const auto size=V::atlas(n);std::vector<ProbeAtlasEntry> entries(size_t(n)*n*n);
         for(size_t i=0;i<entries.size();++i){auto& e=entries[i];e.occupied=e.probe.valid=true;e.probe.localVisibility=maps[i%maps.size()];}

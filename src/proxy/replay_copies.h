@@ -37,8 +37,9 @@
    distinct recent frames and at least one quarter of the buffer in requested spans. Repeated requests count because they each need a separate lock.
    The copy stays current from replayed writes.
    32-bit address space: a hard cap (kCapBytes = 16 MiB; the LOCK METER read-back volume is ~0.5-1.7 MiB/frame, and the game's whole VB/IB working set
-   that capture touches is a fraction of it) with LRU eviction by last capture read; halved under memory pressure (setPressure, from the memory guard's
-   per-frame decision); a buffer above cap/4 never gets a copy. Thrash guard in FRAMES (advanceFrame(), once per frame from WorldRenderer::endFrame; a frame
+   that capture touches is a fraction of it) with LRU eviction by last capture read. Under memory pressure, native x86 splits the existing
+   8 MiB between whole buffers and exact upload ranges, with up to 4 MiB more for ranges when the current VA sample permits it.
+   A buffer above the whole-copy cap/4 needs the separate large-buffer allowance. Thrash guard in FRAMES (advanceFrame(), once per frame from WorldRenderer::endFrame; a frame
    makes hundreds of reads, so reads are no time base): an eviction or invalidation clears the buffer's read-frame count (a big buffer needs 2 more frames
    of reads before it refills); a refill within kThrashFrames of that is a strike; after kMaxStrikes strikes in a row the buffer stays on the fallback for kBackoffFrames.
    LARGE allowance: a buffer above cap/4 may hold a copy of up to kLargeCopyBytes (24 MiB) in a SEPARATE budget of
@@ -97,18 +98,28 @@ struct Store {
     std::uint64_t used=0,clock=0,frame=1,cap=kCapBytes,largeUsed=0,largeBlockUntil=0,lastLargeFillFrame=0;bool pressure=false;
     // 0.3.196 (task 12): the data vector of a slot evicted INSIDE beginFill, held only until that same call sizes the new fill (then freed): at most one vector, never kept across calls.
     std::vector<unsigned char> spare;bool recycling=false;
-    bool native=false;
+    bool native=false,pressureUploadHeadroom=false;
     std::size_t uploadBytes=0;
     NorthlightIntrusiveLRU::List<Slot> uploaded;
     std::uint64_t uploadHits=0,uploadServed=0;
-    std::uint64_t normalCap()const{return native?(sizeof(void*)==8?96u:32u)<<20:kCapBytes;}
+    std::size_t uploadLimit()const{
+        if(!native)return 0;
+        if(pressure)return sizeof(void*)==4?(pressureUploadHeadroom?kCapBytes/2:kCapBytes/4):0;
+        return (sizeof(void*)==8?32u:8u)<<20;
+    }
+    std::uint64_t copyLimit()const{
+        // Exact replayed writes avoid synchronizing with the native driver
+        // while competing for the same pressure budget as whole-buffer reads.
+        if(pressure)return native&&sizeof(void*)==4?kCapBytes/4:kCapBytes/2;
+        return native?(sizeof(void*)==8?96u:32u)<<20:kCapBytes;
+    }
     std::uint64_t largeCap()const{return native?(sizeof(void*)==8?128u:64u)<<20:kLargeCapBytes;}
     Refusals refusals;
 };
 inline Store& store(){static Store s;return s;}
 inline void configureNativeReads(bool on){
     auto& s=store();std::lock_guard<std::mutex> guard(s.m);
-    s.native=on;s.cap=s.pressure?kCapBytes/2:s.normalCap();
+    s.native=on;s.cap=s.copyLimit();
 }
 inline void pinRef(Slot& c){++c.pins;if(c.owner)c.ref(c.owner,true);}   // a pin holds the wrapper alive (see LIFETIME); store mutex held
 namespace detail {
@@ -307,13 +318,13 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
     if(!c.captureUploads)return;
     auto& s=store();std::lock_guard<std::mutex> guard(s.m);
     if(discard||!source)detail::clearUploads(s,c);
-    if(!source||!s.native||s.pressure||(!c.vertex&&!c.wantUploads)||c.gpuWritten||c.state.load()!=Slot::None||
+    const auto budget=s.uploadLimit();
+    if(!source||!budget||(!c.vertex&&!c.wantUploads)||c.gpuWritten||c.state.load()!=Slot::None||
        !size||size>NorthlightStream::RangeShadowItemBytes||std::uint64_t(offset)+size>c.size){
         // A write that was not retained may overlap an older span.
         if(source)detail::clearUploads(s,c);
         return;
     }
-    const size_t budget=(sizeof(void*)==8?32u:8u)<<20;
     if(!c.uploads){
         c.uploads.reset(new(std::nothrow) NorthlightStream::BufferRangeShadow);
         if(!c.uploads)return;
@@ -321,14 +332,17 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
     }else s.uploaded.touch(c);
     // Grass can be drawn immediately after its first upload. Retain the recent
     // source even before the first bounds query, within the same byte budget.
-    const auto requested=NorthlightStream::BufferRangeShadow::allocationBytes(size);
+    // Keep more small streamed rows within the same x86 address-space
+    // budget. The command-stream mirror uses its original granularity.
+    constexpr auto minimum=sizeof(void*)==4?1024u:NorthlightStream::RangeShadowMinAllocation;
+    const auto requested=NorthlightStream::BufferRangeShadow::allocationBytes(size,minimum);
     while(!c.uploads->covers(offset,size)&&budget-s.uploadBytes<requested){
         auto* victim=s.uploaded.oldest();
         if(!victim||victim==&c)break;
         detail::clearUploads(s,*victim);
     }
     const auto old=c.uploads->capacity();
-    c.uploads->remember(offset,size,source,budget-s.uploadBytes);
+    c.uploads->remember(offset,size,source,budget-s.uploadBytes,minimum);
     s.uploadBytes=s.uploadBytes-old+c.uploads->capacity();
     if(!c.uploads->capacity())detail::clearUploads(s,c);
 }
@@ -339,7 +353,7 @@ inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,S
     auto it=s.registry.find(key);if(it==s.registry.end())return nullptr;
     Slot& c=*it->second;slot=&c;detail::touch(s,c);
     if(c.state.load()==Slot::Valid&&!(c.locks&&c.locks->load())&&size&&std::uint64_t(off)+size<=c.size){pinRef(c);c.used=++s.clock;return c.data.data()+off;}
-    if(uploaded&&s.native&&c.captureUploads&&!s.pressure&&!c.gpuWritten&&size&&std::uint64_t(off)+size<=c.size&&
+    if(uploaded&&c.captureUploads&&s.uploadLimit()&&!c.gpuWritten&&size&&std::uint64_t(off)+size<=c.size&&
        !(c.locks&&c.locks->load())){
         c.wantUploads=true;
         if(c.uploads&&c.uploads->covers(off,size)){
@@ -363,12 +377,19 @@ inline bool endFill(Slot& c,bool ok){
     if(owner)ref(owner,false);   // the fill's pin; c may be freed from here on
     return false;
 }
-// The memory guard's decision (replay thread, once per frame): halves the cap and evicts down to it; unpinned copies only.
+// Exact upload bytes can use a small extra allowance while the drawable
+// region has address space to spare. Whole buffers keep their existing cap.
+inline void setPressureUploadHeadroom(bool on){
+    Store& s=store();std::lock_guard<std::mutex> g(s.m);
+    s.pressureUploadHeadroom=s.pressure&&on;
+    while(s.uploadBytes>s.uploadLimit())detail::clearUploads(s,*s.uploaded.oldest());
+}
+// The memory guard evicts whole-buffer copies down to the pressure cap.
 inline void setPressure(bool on){
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
-    s.cap=on?kCapBytes/2:s.normalCap();
-    if(on&&!s.pressure)while(auto* slot=s.uploaded.oldest())detail::clearUploads(s,*slot);
-    if(on!=s.pressure){s.pressure=on;s.largeBlockUntil=s.frame+kLargeBackoffFrames;}   // either edge: no large grant for kLargeBackoffFrames
+    if(on!=s.pressure){s.pressure=on;s.pressureUploadHeadroom=false;s.largeBlockUntil=s.frame+kLargeBackoffFrames;}   // either edge: no large grant for kLargeBackoffFrames
+    s.cap=s.copyLimit();
+    while(s.uploadBytes>s.uploadLimit())detail::clearUploads(s,*s.uploaded.oldest());
     if(on){std::vector<Slot*> big;for(Slot* c:s.list)if(c->large)big.push_back(c);   // (drop() edits the list)
            for(Slot* c:big){if(c->pins)c->dropAtUnpin=true;else detail::drop(s,*c,detail::Why::Evict);}}
     while(s.used>s.cap&&detail::evictOne(s)){}

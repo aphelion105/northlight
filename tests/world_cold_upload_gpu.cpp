@@ -16,10 +16,9 @@ struct AddressBallast {
  ~AddressBallast(){for(void* p:blocks)assert(VirtualFree(p,0,MEM_RELEASE));}
  uint64_t available()const{MEMORYSTATUSEX m{};m.dwLength=sizeof m;assert(GlobalMemoryStatusEx(&m));return m.ullAvailVirtual;}
  uint64_t largest()const{MEMORY_BASIC_INFORMATION m{};uintptr_t p=0;uint64_t best=0;while(VirtualQuery(reinterpret_cast<void*>(p),&m,sizeof m)){if(m.State==MEM_FREE)best=std::max<uint64_t>(best,m.RegionSize);uintptr_t end=reinterpret_cast<uintptr_t>(m.BaseAddress)+m.RegionSize;if(end<=p)break;p=end;}return best;}
- void fill(unsigned mib,bool fragment=true){
+ void fill(unsigned mib,bool fragment=true,size_t uploadSpan=48u<<20){
   // Keep one free span large enough for the real upload after the coarse
   // reservations. Releasing it before splitting also caps a merged neighbour.
-  constexpr size_t uploadSpan=48u<<20;
   void* witness=fragment?VirtualAlloc(nullptr,uploadSpan,MEM_RESERVE,PAGE_NOACCESS):nullptr;
   const uint64_t target=(uint64_t(mib)<<20)+4*1024*1024-(witness?uploadSpan:0);
   while(available()>target+65536){
@@ -101,7 +100,7 @@ struct WorldColdUploadTest {
   for(auto state:{D3DSAMP_ADDRESSU,D3DSAMP_ADDRESSV})assert(SUCCEEDED(d->SetSamplerState(0,state,D3DTADDRESS_WRAP)));
   auto pixels=[&]{assert(SUCCEEDED(d->GetRenderTargetData(target,readback)));D3DLOCKED_RECT r{};assert(SUCCEEDED(readback->LockRect(&r,nullptr,D3DLOCK_READONLY)));std::vector<uint32_t> result(128*128);for(unsigned y=0;y<128;++y)std::memcpy(result.data()+y*128,static_cast<char*>(r.pBits)+y*r.Pitch,128*4);assert(SUCCEEDED(readback->UnlockRect()));return result;};
   unsigned n=0,nonempty=0;for(auto id:w.meshStore.table()){
-   auto& page=w.meshBuffers[id];assert(!page.vbFresh&&!page.ibFresh);assert(page.vbPool==page.ibPool);if(!Spooling&&!DeviceLocal)assert(page.vbPool==D3DPOOL_MANAGED);else if(!mixed)assert(page.vbPool==D3DPOOL_DEFAULT);D3DVERTEXBUFFER_DESC vd{};D3DINDEXBUFFER_DESC ix{};assert(SUCCEEDED(page.vb->GetDesc(&vd))&&SUCCEEDED(page.ib->GetDesc(&ix)));assert(bool(vd.Usage&D3DUSAGE_DYNAMIC)==(page.vbPool==D3DPOOL_DEFAULT)&&bool(ix.Usage&D3DUSAGE_DYNAMIC)==(page.ibPool==D3DPOOL_DEFAULT));
+   auto& page=w.meshBuffers[id];assert(!page.vbFresh&&!page.ibFresh);assert(page.vbPool==page.ibPool);if(!Spooling&&!DeviceLocal)assert(page.vbPool==D3DPOOL_MANAGED);else if(!mixed)assert(page.vbPool==D3DPOOL_DEFAULT);D3DVERTEXBUFFER_DESC vd{};D3DINDEXBUFFER_DESC ix{};assert(SUCCEEDED(page.vb->GetDesc(&vd))&&SUCCEEDED(page.ib->GetDesc(&ix)));const bool dynamic=page.vbPool==D3DPOOL_DEFAULT&&!w.gpuScene->meshPages.staticDefaultPages();assert(bool(vd.Usage&D3DUSAGE_DYNAMIC)==dynamic&&bool(ix.Usage&D3DUSAGE_DYNAMIC)==dynamic);
    std::vector<NorthlightGI::WorldVertex> vertices(source?source->pages->pages[n].vertexCount():Vertices);std::vector<uint16_t> indices(source?source->pages->pages[n].indexCount():Indices);
    if(source){const auto& stored=source->pages->pages[n];assert(source->pages->copy(stored,true,0,stored.key.vertexBytes,vertices.data()));assert(source->pages->copy(stored,false,0,stored.key.indexBytes,indices.data()));assert(NorthlightMeshPageKey::keyOf(vertices.data(),stored.key.vertexBytes,indices.data(),stored.key.indexBytes)==stored.key);
     float low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY};for(const auto& v:vertices){const float a[]={v.position.x,v.position.y,v.position.z};for(unsigned j=0;j<3;++j){low[j]=std::min(low[j],a[j]);high[j]=std::max(high[j],a[j]);}}unsigned axes[]={0,1,2};std::sort(axes,axes+3,[&](unsigned a,unsigned b){return high[a]-low[a]>high[b]-low[b];});D3DMATRIX projection{};float* matrix=&projection._11;for(unsigned j=0;j<2;++j){const unsigned axis=axes[j];const float scale=1.8f/std::max(.001f,high[axis]-low[axis]);matrix[axis*4+j]=scale;matrix[12+j]=-.5f*(high[axis]+low[axis])*scale;}projection._43=.5f;projection._44=1;assert(SUCCEEDED(d->SetTransform(D3DTS_PROJECTION,&projection)));
@@ -185,7 +184,32 @@ struct WorldColdUploadTest {
   if(fromPressure)assert(w.meshStore.table()==committed);else for(auto id:w.meshStore.table())assert(w.meshBuffers[id].vbPool==D3DPOOL_DEFAULT&&w.meshBuffers[id].ibPool==D3DPOOL_DEFAULT);
   assert(ballast.available()>=NorthlightGeometryMemory::ProcessReserve);std::printf("COLD_TRANSITION_PASS from=%s to=%s sameKeyPages=%u changedPages=%u managedBeforeReset=%u defaultBeforeReset=%u idleDefaultBeforeReset=%u managedRetainedAcrossReset=%u exactRasterParity=1 recoveryOwnership=1\n",fromPressure?"pressure":"normal",fromPressure?"normal":"pressure",Pages/2,Pages/2,managed,defaults,unsigned(idleDefault),unsigned(fromPressure));baselineTexture->Release();
  }
+ static void nativeColdRecovery(UploadFaultDevice& d){
+  using namespace NorthlightGeometryMemory;
+  auto renderer=std::make_unique<WorldRenderer>(&d);
+  auto& w=*renderer;w.configureNativeX86Uploads();w.valid=true;
+  w.quality.actorShadows=1;w.quality.actorShadowDetail=1;
+  auto candidate=scene(0);
+  assert(w.resources(128,128,D3DFMT_A16B16G16R16F)&&w.geometryResources(128,128));
+  auto* baselineTexture=warmBackend(d);
+  AddressBallast ballast;ballast.fill(160,true,80u<<20);
+  assert(ballast.largest()>=NativeColdContiguous&&ballast.available()<ProcessReserve);
+  w.active=candidate;w.setMemoryPressure(true,true);
+  assert(w.nativeColdMeshUpload(*candidate->meshPlan->payload.share()->pages));
+  auto minimum=ballast.available();
+  complete(w,candidate,[&]{
+   minimum=std::min(minimum,ballast.available());
+   assert(minimum>=NativeColdReserve&&ballast.largest()>=NativeColdContiguous);
+  });
+  assert(w.worldMeshDrawable()&&!w.meshRetry.waiting);
+  verify(w,0);
+  baselineTexture->Release();
+  std::printf("NATIVE_COLD_RECOVERY_PASS minimumMiB=%.3f exactRasterParity=1\n",double(minimum)/1048576);
+ }
  static void run(UploadFaultDevice& d,unsigned target,bool warm,D3DPRESENT_PARAMETERS& parameters){auto renderer=std::make_unique<WorldRenderer>(&d);auto& w=*renderer;w.quality.actorShadows=1;w.quality.actorShadowDetail=1;w.valid=true;auto candidate=scene(warm?1:0);std::vector<uint32_t> previous;
+  const bool staticPages=Spooling&&std::getenv("NORTHLIGHT_TEST_STATIC_DEFAULT_PAGES");
+  if(staticPages)w.configureNativeX86Uploads();
+  if(staticPages&&!warm&&std::getenv("NORTHLIGHT_TEST_NATIVE_RECOVERY"))nativeColdRecovery(d);
   if(warm){assert(w.resources(128,128,D3DFMT_A16B16G16R16F));auto first=scene(0);complete(w,first);verify(w,0);previous=w.meshStore.table();}
   if(target==307)assert(w.resources(128,128,D3DFMT_A16B16G16R16F));
   auto* baselineTexture=warmBackend(d);
@@ -193,15 +217,15 @@ struct WorldColdUploadTest {
   // Measured retained geometry24.708MiB + full atlas1.42MiB rounds to27MiB. Reserve
   // that VA after the screenshot admission point, without a large block.
   if(target==307)for(unsigned i=0;i<27;++i){void* p=VirtualAlloc(nullptr,1u<<20,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);assert(p);ballast.blocks.push_back(p);}
-  const auto uploadEntry=ballast.available();std::printf("COLD_UPLOAD_BEGIN target=%u warm=%u entryMiB=%.3f entryLargestMiB=%.3f uploadEntryMiB=%.3f uploadLargestMiB=%.3f\n",target,unsigned(warm),double(entry)/1048576,double(largest)/1048576,double(uploadEntry)/1048576,double(ballast.largest())/1048576);uint64_t minimum=uploadEntry;assert(w.resources(128,128,D3DFMT_A16B16G16R16F));w.active=candidate;bool failed=false;if(warm)d.failAt=d.indices+3;
+  const auto uploadEntry=ballast.available();std::printf("COLD_UPLOAD_BEGIN target=%u warm=%u entryMiB=%.3f entryLargestMiB=%.3f uploadEntryMiB=%.3f uploadLargestMiB=%.3f\n",target,unsigned(warm),double(entry)/1048576,double(largest)/1048576,double(uploadEntry)/1048576,double(ballast.largest())/1048576);uint64_t minimum=uploadEntry;assert(w.resources(128,128,D3DFMT_A16B16G16R16F));w.active=candidate;bool failed=false;const bool injectFailure=warm||staticPages;if(injectFailure)d.failAt=d.indices+3;
   NorthlightGpuFrameTimer uploadTimer(&d);const bool gpuTiming=target>=1024&&uploadTimer.begin();const auto uploadWallStart=std::chrono::steady_clock::now();
   double uploadSubmitMs=0;unsigned frames=0;for(;frames<2000&&w.uploaded.lock()!=candidate->bvh;++frames){NorthlightStreaming::Budget b(4u<<20,2);const auto submitStart=std::chrono::steady_clock::now();w.upload(b);uploadSubmitMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-submitStart).count();const auto beforePresent=ballast.available();minimum=std::min(minimum,beforePresent);
    if(beforePresent<NorthlightGeometryMemory::ProcessReserve)std::printf("COLD_UPLOAD_RESERVE_FAILED frame=%u beforePresentMiB=%.3f pending=%u page=%zu step=%u\n",frames,double(beforePresent)/1048576,unsigned(bool(w.pendingMesh)),w.pendingMesh?w.pendingMesh->upload.pageIndex():size_t(-1),w.pendingMesh?unsigned(w.pendingMesh->upload.step()):0);
-   assert(minimum>=NorthlightGeometryMemory::ProcessReserve);assert(SUCCEEDED(d.Present(nullptr,nullptr,nullptr,nullptr)));const auto afterPresent=ballast.available();if(afterPresent<NorthlightGeometryMemory::ProcessReserve)std::printf("COLD_UPLOAD_RESERVE_FAILED frame=%u afterPresentMiB=%.3f beforePresentMiB=%.3f\n",frames,double(afterPresent)/1048576,double(beforePresent)/1048576);minimum=std::min(minimum,afterPresent);assert(minimum>=NorthlightGeometryMemory::ProcessReserve);if(w.meshRetry.waiting&&!w.pendingMesh){assert(warm&&!failed&&d.failAt&&d.indices==d.failAt&&w.meshStore.table()==previous);verify(w,0);failed=true;d.failAt=0;w.meshRetry.failedAt-=1000;}}
+   assert(minimum>=NorthlightGeometryMemory::ProcessReserve);assert(SUCCEEDED(d.Present(nullptr,nullptr,nullptr,nullptr)));const auto afterPresent=ballast.available();if(afterPresent<NorthlightGeometryMemory::ProcessReserve)std::printf("COLD_UPLOAD_RESERVE_FAILED frame=%u afterPresentMiB=%.3f beforePresentMiB=%.3f\n",frames,double(afterPresent)/1048576,double(beforePresent)/1048576);minimum=std::min(minimum,afterPresent);assert(minimum>=NorthlightGeometryMemory::ProcessReserve);if(w.meshRetry.waiting&&!w.pendingMesh){assert(injectFailure&&!failed&&d.failAt&&d.indices==d.failAt&&w.meshStore.table()==previous);if(warm)verify(w,0);else assert(!w.meshStore.poolBytes());failed=true;d.failAt=0;w.meshRetry.failedAt-=1000;}}
   const double uploadWallMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-uploadWallStart).count();double gpuUploadTimelineMs=-1;
   if(gpuTiming){uploadTimer.end();for(unsigned wait=0;wait<1000;++wait){if(uploadTimer.poll(gpuUploadTimelineMs))break;assert(SUCCEEDED(d.Present(nullptr,nullptr,nullptr,nullptr)));Sleep(1);}}
   uploadTimer.reset();
-  assert(w.uploaded.lock()==candidate->bvh&&candidate->meshPlan->payload.live()==Spooling&&failed==warm&&!w.failed);
+  assert(w.uploaded.lock()==candidate->bvh&&candidate->meshPlan->payload.live()==Spooling&&failed==injectFailure&&!w.failed);
   const auto resetStart=std::chrono::steady_clock::now();w.reset();assert((!Spooling||w.meshStore.table().empty())&&candidate->meshPlan->payload.live()==Spooling);assert(SUCCEEDED(d.Reset(&parameters)));w.valid=true;
   assert(w.resources(128,128,D3DFMT_A16B16G16R16F));complete(w,candidate);const double resetReplayMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-resetStart).count();
   const auto recoveryAvailable=ballast.available();assert(recoveryAvailable>=(Spooling?NorthlightGeometryMemory::ResetReplayReserve:NorthlightGeometryMemory::ProcessReserve));verify(w,warm?1:0);

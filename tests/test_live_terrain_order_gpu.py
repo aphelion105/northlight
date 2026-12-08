@@ -44,6 +44,15 @@ for index,backend in enumerate(a.backend):
         images[label]=image
     assert images['baseline'].read_bytes()==images['current'].read_bytes(),'Terrain depth or point bounds differ'
     result=dict(backend=str(backend.resolve()),backend_sha256=sha(backend),pixel_comparisons=224,pixel_sha256=sha(images['current']))
+    if 'liveTerrainGPU.useNativeManaged(' in fp.src('world_renderer.h').read_text(encoding='utf-8'):
+        settings=out/f'{index}-native-replacement';settings.mkdir()
+        image=out/f'{index}-native-replacement.bin'
+        processes()
+        r=subprocess.run([str(executables['current']),str(backend.resolve()),str(settings)+os.sep,str(image),'native-replacement'],capture_output=True,env=env,timeout=180)
+        (out/f'{index}-native-replacement.log').write_bytes(r.stdout+r.stderr);r.check_returncode()
+        assert b'TERRAIN_ORDER_GPU_PASS comparisons=224' in r.stdout
+        assert image.read_bytes()==images['current'].read_bytes(),'Terrain depth changed with native replacement'
+        result['native_replacement_exact']=True
     if a.timing:
         result['timing']=[]
         for repeat in range(2):

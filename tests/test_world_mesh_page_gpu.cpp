@@ -114,7 +114,11 @@ int main(){
     const std::vector<PageBytes> tail={{64,12,32}};
     Upload partial;assert(partial.begin(tail));FakeBackend resumed(tail);
     FakeBudget checkpoint;checkpoint.remaining=47;
+    const size_t total=partial.remainingBytes();
+    assert(partial.advanceAvailable([](Step,size_t,size_t,size_t){return Operation::Deferred;},checkpoint)==Result::Pending);
+    assert(partial.step()==Step::CreateVertices&&partial.remainingBytes()==total);
     assert(partial.advanceAvailable(resumed,checkpoint)==Result::Pending);
+    assert(partial.remainingBytes()<total);
     assert(resumed.calls==3&&checkpoint.remaining==15&&partial.offset()==32&&partial.step()==Step::CopyVertices);
     FakeBudget remainder;remainder.remaining=45;
     assert(partial.advanceAvailable(resumed,remainder)==Result::Ready&&remainder.remaining==1);

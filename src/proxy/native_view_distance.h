@@ -5,11 +5,33 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 
 namespace NorthlightNativeViewDistance {
 inline std::atomic<unsigned> requested{0};
 inline void request(unsigned distance){requested.store(distance,std::memory_order_release);}
 inline unsigned yards(){return requested.load(std::memory_order_acquire);}
+
+// The stock client streams native terrain and object textures within its draw
+// distance. Leave headroom before the launch of the next native asset load.
+inline constexpr unsigned PressureYards=800;
+inline std::atomic<bool> pressureLimit{false};
+class AddressSpaceLimit {
+    static constexpr uint64_t MiB=1024ull*1024;
+    uint32_t healthySince=0;
+    bool limited_=false,healthy=false;
+public:
+    bool limited()const{return limited_;}
+    bool update(uint64_t available,uint64_t largest,uint32_t now){
+        if(!limited_&&(available<1024*MiB||largest<96*MiB)){limited_=true;return true;}
+        if(!limited_)return false;
+        if(available<1536*MiB||largest<256*MiB){healthy=false;return false;}
+        if(!healthy){healthy=true;healthySince=now;}
+        if(uint32_t(now-healthySince)<12000)return false;
+        limited_=healthy=false;return true;
+    }
+};
+inline float effectiveDistance(float wanted,bool limit){return limit&&wanted>PressureYards?float(PressureYards):wanted;}
 
 #if defined(_WIN32) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
 struct Proof {uintptr_t rva;size_t size;const char* hash;};
@@ -87,23 +109,29 @@ inline bool available(){
 // updates its streaming, camera and dirty state together.
 inline void producerPresent(){
 #if defined(_WIN32) && !defined(NORTHLIGHT_NATIVE_GX) && !defined(NORTHLIGHT_REPLAY_STAND)
-    static bool active=false,ownedLimits=false;
-    const float distance=static_cast<float>(yards());
-    const bool extend=distance>0;
-    if(!extend&&!active)return;
+    static bool active=false,ownedLimits=false,raised=false,lastLimited=false;
+    static unsigned lastRequested=0;
+    static float lastDistance=0;
+    const unsigned preferred=yards();
+    const bool extend=preferred>0;
+    const bool limited=pressureLimit.load(std::memory_order_acquire);
+    if(!extend&&!limited&&!active)return;
     const auto* client=verifiedClient();
     if(!client)return;
     const auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    if(extend&&active){
+    if(active&&lastRequested==preferred&&lastLimited==limited){
         float current=0;
-        if(!NorthlightBlpMipGuard::read(base+client->current,&current,sizeof current)||current==distance)return;
+        if(!NorthlightBlpMipGuard::read(base+client->current,&current,sizeof current)||current==lastDistance)return;
     }
     constexpr uintptr_t FloatValue=sizeof(uintptr_t)==8?0x50:0x2c;
     uintptr_t cvar=0;
     float configured=0;
     if(!NorthlightBlpMipGuard::read(base+client->cvar,&cvar,sizeof cvar)||cvar<0x10000||cvar>UINTPTR_MAX-FloatValue-sizeof configured||
        !NorthlightBlpMipGuard::read(cvar+FloatValue,&configured,sizeof configured)||!std::isfinite(configured))return;
-    if(client->limits&&extend!=active){
+    const float distance=effectiveDistance(extend?float(preferred):configured,limited);
+    const bool overrideDistance=extend||distance<configured;
+    if(!overrideDistance&&!active)return;
+    if(client->limits&&extend!=raised){
         const auto address=base+client->limits;
         Limits limits{};
         if(!NorthlightBlpMipGuard::read(address,limits.data(),sizeof limits))return;
@@ -117,8 +145,8 @@ inline void producerPresent(){
         }
     }
     using SetFarClip=void(__cdecl*)(float);
-    reinterpret_cast<SetFarClip>(base+client->proofs[0].rva)(extend?distance:configured);
-    active=extend;
+    reinterpret_cast<SetFarClip>(base+client->proofs[0].rva)(distance);
+    raised=extend;active=overrideDistance;lastDistance=distance;lastRequested=preferred;lastLimited=limited;
 #endif
 }
 }

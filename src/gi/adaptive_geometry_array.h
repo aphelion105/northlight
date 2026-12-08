@@ -37,7 +37,11 @@ template<class T> GeometryBlock<T> geometryBlock(size_t count){
 #ifdef _WIN32
     // Exact OS blocks avoid CRT arena/granularity overhead for 512 KiB chunks
     // and return scratch VA immediately when its owner retires.
-    T* data=static_cast<T*>(VirtualAlloc(nullptr,count*sizeof(T),MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+    // Put the x86 renderer's small independent chunks at the upper end.
+    // Interleaving them with the client's low-address model/texture allocations
+    // strands game-sized holes when successive world regions are retired.
+    constexpr DWORD placement=sizeof(void*)==4?MEM_TOP_DOWN:0;
+    T* data=static_cast<T*>(VirtualAlloc(nullptr,count*sizeof(T),MEM_RESERVE|MEM_COMMIT|placement,PAGE_READWRITE));
     if(!data)throw std::bad_alloc();GeometryBlock<T> owner(data);if constexpr(std::is_arithmetic_v<T>)std::uninitialized_default_construct_n(data,count);else std::uninitialized_value_construct_n(data,count);return owner;
 #else
     return GeometryBlock<T>(new T[count]());

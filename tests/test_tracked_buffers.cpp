@@ -224,6 +224,7 @@ static void nativeUploadRanges(){
   std::memcpy(mapped,input.data(),size);assert(buffer.vb->Unlock()==S_OK);
  };
  write(128,64,0,17);write(192,64,0,23);
+ assert(C::store().uploadBytes==(sizeof(void*)==4?1024u:NorthlightStream::RangeShadowMinAllocation));
  auto calls=buffer.raw->lockCalls;
  assert(readSame(buffer,150,90)&&buffer.raw->lockCalls==calls);
  C::Reader<IDirect3DVertexBuffer9> held(buffer.raw);void* bytes=nullptr;
@@ -238,7 +239,15 @@ static void nativeUploadRanges(){
  replayWrite(buffer,512,32,0,1);calls=buffer.raw->lockCalls;
  assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls+1);
  write(512,32,0,7);assert(C::store().uploadBytes);
- C::setPressure(true);assert(!C::store().uploadBytes);
+ C::setPressure(true);
+ if(sizeof(void*)==4){
+  calls=buffer.raw->lockCalls;
+  assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls);
+  write(512,32,D3DLOCK_DISCARD,9);
+  calls=buffer.raw->lockCalls;
+  assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls);
+  assert(readSame(buffer,128,64)&&buffer.raw->lockCalls==calls+1);
+ }else assert(!C::store().uploadBytes);
  C::setPressure(false);write(512,32,0,11);
  NorthlightTrackedBuffers::written(buffer.raw);calls=buffer.raw->lockCalls;
  assert(readSame(buffer,512,32)&&buffer.raw->lockCalls==calls+1);
@@ -264,6 +273,23 @@ static void nativeUploadRanges(){
   const auto b=cached[i];calls=b.raw->lockCalls;
   assert(readSame(b,0,64)&&b.raw->lockCalls==calls+unsigned(i==1));
  }
+ C::setPressure(true);
+ constexpr auto uploadPressureCap=sizeof(void*)==4?C::kCapBytes/4:0;
+ assert(C::store().uploadBytes==uploadPressureCap);
+ assert(C::store().cap+uploadPressureCap==C::kCapBytes/2);
+ createUploaded();assert(C::store().uploadBytes==uploadPressureCap);
+ if(sizeof(void*)==4){
+  const auto b=cached.back();calls=b.raw->lockCalls;
+  assert(readSame(b,0,64)&&b.raw->lockCalls==calls);
+ }
+ if(sizeof(void*)==4){
+  C::setPressureUploadHeadroom(true);
+  for(unsigned i=0;i<5;++i)createUploaded();
+  assert(C::store().uploadBytes==8*amount&&C::store().cap==4*amount);
+  C::setPressureUploadHeadroom(false);
+  assert(C::store().uploadBytes==uploadPressureCap&&C::store().cap==4*amount);
+ }
+ C::setPressure(false);
  NorthlightTrackedBuffers::invalidateAll();assert(!C::store().uploadBytes);
  for(auto b:cached)freeVB(b);
  // Leave 192 KiB free. A real 144 KiB grass upload needs a 256 KiB span.

@@ -20,6 +20,7 @@ import time
 import run_northrend_baseline as live
 import northrend_fixture_server as fixture
 import gameplay_runtime
+import stress_route
 import client_archives
 from package_vulkan_layer import PACKAGE_FILES as VKLAYER_FILES
 
@@ -39,6 +40,7 @@ SCENES = {
     'quest': (fixture.QUEST, len(fixture.QUEST_STATUS)),
     'stormwind': (fixture.STORMWIND, fixture.SMALL_BENCHMARK_CROWD),
     'grizzly': (fixture.GRIZZLY_TRANSMISSION, fixture.SMALL_BENCHMARK_CROWD),
+    stress_route.SCENE: (fixture.RATCHET_PAN, stress_route.COUNT),
 }
 ROTATING_SCENES = frozenset({'ratchet', 'valgarde'})
 CASES = {
@@ -49,13 +51,17 @@ CASES = {
     'stock-vulkan': ('WowClient64.exe', '-vulkan', 'GxWindowClassVulkan'),
     'x64-vklayer': ('WowClient64.exe', '-vulkan', 'GxWindowClassVulkan'),
     'x86-dxvk': ('Wow.exe', '', 'GxWindowClassD3d'),
+    'x86-native': ('Wow.exe', '', 'GxWindowClassD3d'),
+    'x86-native-hdr': ('Wow.exe', '', 'GxWindowClassD3d'),
     'x64-dxvk': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
     'native-d3d9ex': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-d3d9ex-hdr': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-vulkan': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
     'native-vulkan-hdr': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
 }
-NORTHLIGHT_D3D9_CASES = frozenset({'x86-dxvk', 'x64-dxvk', 'native-d3d9ex', 'native-d3d9ex-hdr'})
+NATIVE_PROXY_CASES = frozenset({'x86-native', 'x86-native-hdr'})
+PROXY_CASES = NATIVE_PROXY_CASES | {'x86-dxvk', 'x64-dxvk'}
+NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
 GAME_SCREENSHOT_CASES = frozenset({'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
 ADDON = 'NorthlightGameplayBenchmark'
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
@@ -186,7 +192,9 @@ def stage(args, scene, client, report):
     game, launch_flag, _ = CASES[args.case]
     haze_strength = getattr(args, 'horizon_haze', None)
     stock = args.case.startswith('stock-') or args.case in ('x64-d3d11', 'x64-vklayer')
-    proxy = args.case.endswith('-dxvk')
+    proxy = args.case in PROXY_CASES
+    dxvk = args.case.endswith('-dxvk')
+    stress = scene == stress_route.SCENE
     native = args.case.startswith('native-')
     runtime = args.runtime
     moon_art = Path('world-cache/celestial/moon.fct')
@@ -206,10 +214,13 @@ def stage(args, scene, client, report):
         tiles = {f'{tx}_{ty}' for tx in range(x - 3, x + 4) for ty in range(y - 3, y + 4)}
     files = {}
     uses_cache = not stock or args.case in ('x64-d3d11', 'x64-vklayer')
-    cache_world = world if uses_cache else None
+    cache_maps = stress_route.cache_tiles() if stress else {world if uses_cache else None: tiles}
     transmission = getattr(args, 'point_transmission_cache', None)
-    for relative in live.copies(args.client, cache_world, base_game, tiles, data=args.data,
-                                point_transmission=not transmission and (args.case == 'x64-d3d11' or proxy)):
+    staged = dict.fromkeys(relative for cache_world, cache_tiles in cache_maps.items()
+                           for relative in live.copies(args.client, cache_world, base_game, cache_tiles,
+                                                       data=args.data, point_transmission=not transmission and
+                                                       (args.case == 'x64-d3d11' or proxy)))
+    for relative in staged:
         if (args.case in ('stock-vulkan', 'x64-vklayer') and relative.name in ('WardenWorker32.exe', 'Wow.exe')
                 and not (args.client / relative).is_file()):
             continue
@@ -231,6 +242,12 @@ def stage(args, scene, client, report):
         if tile not in files or lamp not in files:
             raise ValueError('The Grizzly lamp fixture requires its Northrend point-transmission tile and trapper lamp model')
         report['point_transmission_inputs'] = {path.as_posix(): live.digest(files[path]) for path in (tile, lamp)}
+    if stress:
+        for stop in stress_route.STOPS:
+            map_name = fixture.map_for(stop.scene)[2]
+            x, y = stress_route.tile(fixture.spawn_for(stop.scene))
+            if Path(f'world-cache/{map_name}/{x}_{y}.fg3') not in files:
+                raise ValueError(f'Missing the geometry cache tile for stress checkpoint {stop.name}: {map_name}/{x}_{y}')
     if not stock:
         if anchor and Path(f'world-cache/{world}/{anchor}.fg3') not in files:
             raise ValueError(f'Missing the {scene} static geometry tile')
@@ -272,7 +289,7 @@ def stage(args, scene, client, report):
             source = next((base / path for base in (runtime, args.client) if (base / path).is_file()), None)
             if source:
                 files[path] = source
-    if proxy:
+    if dxvk:
         files[Path('backend_d3d9.dll')] = args.backend
     if private_adapter := getattr(args, 'private_adapter_probe', None):
         files[Path('d3d9.dll')] = private_adapter
@@ -323,7 +340,9 @@ def stage(args, scene, client, report):
     if not stock:
         config = '[Renderer]\nHDRPipelineVersion=2\nSettingsOverlay=0\n'
         config += f'ExperimentalHDR={int(args.case.endswith("-hdr"))}\n'
-        if proxy:
+        if args.case in NATIVE_PROXY_CASES:
+            config += 'Backend=native\nNativeHDROn12=0\nHDRColorSpace=1\n'
+        if dxvk:
             config += 'Backend=dxvk\nBackendPath=backend_d3d9.dll\n'
             (client / 'dxvk.conf').write_text('d3d9.presentInterval = 0\ndxvk.allowFse = False\n'
                                              'd3d9.enumerateByDisplays = False\n', encoding='ascii')
@@ -337,6 +356,11 @@ def stage(args, scene, client, report):
         profile = template.read_text(encoding='utf-8-sig')
         settings = {} if shared_layer else {
             'CommandStream': int(proxy or launch_flag == '-vulkan'), 'StreamFrameSkip': 0, 'RenderProfile': int(args.render_profile)}
+        if stress:
+            settings.update(Preset='Quality', Effects=1, GI=1, WorldShadows=1, WorldFog=1, LocalLights=1,
+                            ActorShadows=1, PointShadows=1, AutoBump=1, ContactAO=1, Weather=1,
+                            FogClouds=1, Godrays=1, RainLens=1, SnowLens=1, SnowFrost=1, SandLens=1,
+                            TreeCanopy=1, TreeCrown=1, EquipmentLights=1, SpellLayer=1, SpellFog=1, NameMask=1)
         if getattr(args, 'effects', None) is not None:
             settings['Effects'] = args.effects
         if haze_strength is not None and (args.case == 'native-vulkan' or shared_layer):
@@ -357,13 +381,14 @@ def stage(args, scene, client, report):
         inputs[quality.name] = live.digest(quality)
     addon = client / 'Interface' / 'AddOns' / ADDON
     addon.mkdir(parents=True)
-    for suffix in ('toc', 'lua'):
-        path = addon / f'{ADDON}.{suffix}'
+    for filename in (f'{ADDON}.toc', f'{ADDON}.lua', 'StressRoute.lua'):
+        path = addon / filename
         shutil.copyfile(FIXTURES / path.name, path)
         inputs[path.name] = live.digest(path)
     screenshot = args.case in GAME_SCREENSHOT_CASES and getattr(args, 'capture_frame', False)
     scene_config = addon / 'Scene.lua'
-    scene_config.write_text(f'NorthlightBenchmarkRotate = {str(scene in ROTATING_SCENES).lower()}\n'
+    scene_config.write_text(f'NorthlightStressRoute = {str(stress).lower()}\n'
+                            f'NorthlightBenchmarkRotate = {str(scene in ROTATING_SCENES).lower()}\n'
                             f'NorthlightBenchmarkVulkan = {str(native and launch_flag == "-vulkan").lower()}\n'
                             f'NorthlightBenchmarkScreenshot = {str(screenshot).lower()}\n', encoding='ascii')
     inputs[scene_config.name] = live.digest(scene_config)
@@ -892,6 +917,15 @@ def backend_evidence(args, output):
                     raise ValueError(f'Native Vulkan Horizon Haze reported {observed}; expected {expected}')
                 result['horizon_haze'] = bool(haze_strength)
         return result
+    if args.case in NATIVE_PROXY_CASES:
+        backend = next((line for line in lines if line.startswith('BACKEND selected=') and
+                        ' runtime=non-DXVK rules=native ' in line and line.endswith(' fallback=0')), None)
+        present = next((line for line in lines if line.startswith('HDR native DXGI Present ') and
+                        'HDR10' in line and 'D3D9 CPU readback' in line), None)
+        stream = any(line.startswith('CSTREAM active ') and ' frameSkip=0 ' in line for line in lines)
+        if not (active and backend and stream) or hdr != args.case.endswith('-hdr') or (hdr and not present):
+            raise ValueError('Expected the classic system D3D9 renderer with every-frame submission')
+        return {'renderer_active': active, 'backend': backend, 'hdr_present': present}
     if args.case.startswith('native-'):
         if 'NORTHLIGHT native client: D3D9 factory attached' not in lines:
             raise ValueError('The source-linked client did not attach its D3D9 factory')
@@ -1042,6 +1076,20 @@ def d3d11_mesh_travel(process, scene, signal, server_log, renderer_log, timeout)
     return stops
 
 
+def collect_stress(args, output, report, lines, markers, *, partial=False):
+    result, intervals = stress_route.report(lines, markers, foreground=args.desktop == 'foreground',
+                                             max_frame=args.stress_max_frame_ms,
+                                             require_recovery=args.stress_require_recovery, partial=partial)
+    result['complete'] = not partial
+    report.update(stress_route=result, timing=result['timing'], timing_scope='CPU Present intervals')
+    with (output / 'present-frame-times.csv').open('x', encoding='ascii', newline='') as file:
+        rows = csv.writer(file)
+        rows.writerow(('present_qpc_ns', 'previous_qpc_ns', 'device', 'present'))
+        rows.writerows(intervals)
+    if result['failures'] and not partial:
+        raise ValueError('; '.join(result['failures']))
+
+
 def measure(args, scene, output, client, report):
     game, launch_flag, window_class = CASES[args.case]
     world, count = SCENES[scene]
@@ -1050,6 +1098,13 @@ def measure(args, scene, output, client, report):
     if menu_weather:
         menu_race = 3
     command = [sys.executable, '-u', fixture.__file__, '--auth-port', '0', '--scene', world, '--gameplay-benchmark']
+    stress = scene == stress_route.SCENE
+    if stress:
+        roster = stress_route.catalog(client, args.locale)
+        catalog_path = output / 'stress-roster.json'
+        live.write_json(catalog_path, roster)
+        command += ['--flying', '--stress-roster', str(catalog_path), '--stress-laps', str(args.stress_laps)]
+        report['stress_roster_sha256'] = live.digest(catalog_path)
     mesh_travel = getattr(args, 'mesh_travel', False)
     if mesh_travel or world in (fixture.HARBOUR, fixture.MAGMA, fixture.AURORA, fixture.SEWERS, fixture.CANOPY,
                                fixture.FELWOOD, fixture.GRIZZLY_TRANSMISSION):
@@ -1097,8 +1152,10 @@ def measure(args, scene, output, client, report):
         report['m2_early_normal_refusal'] = True
     if getattr(args, 'profile_mrt_runs', False):
         env['NORTHLIGHT_PROFILE_MRT_RUNS'] = str((output / 'mrt-runs.csv').resolve())
-    if (getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in ('x86-dxvk', 'x64-dxvk'):
+    if (stress or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in PROXY_CASES:
         env['NORTHLIGHT_FRAME_INTERVALS'] = '1'
+    if stress:
+        env['NORTHLIGHT_STRESS_ROUTE'] = '1'
     private_native = private and args.case.startswith('native-')
     scripted_login = private_native and launch_flag == '-d3d9ex'
     if private:
@@ -1150,8 +1207,17 @@ def measure(args, scene, output, client, report):
     if screenshot:
         (client / 'Screenshots').mkdir()
         config += 'SET screenshotFormat "tga"\n'
-    if scene in ('underwater', 'sewers'):
+    if scene in ('underwater', 'sewers') or stress:
         config += 'SET cameraWaterCollision "0"\n'
+    if stress:
+        config += 'SET gxFixLag "0"\nSET UnitNameFriendlyNPC "1"\n'
+        cache_mib = args.stress_texture_cache_mib
+        if cache_mib is None and game == 'Wow.exe':
+            cache_mib = 128
+        if cache_mib is not None:
+            config = re.sub(r'(?im)^SET gxTextureCacheSize "[^"]*"\r?\n', '', config)
+            config += f'SET gxTextureCacheSize "{cache_mib}"\n'
+        report['stress_texture_cache_mib'] = cache_mib
     if private_native:
         config = re.sub(r'(?im)^SET hwDetect "[^"]*"\r?\n', '', config)
         config += 'SET hwDetect "0"\n'
@@ -1202,6 +1268,13 @@ def measure(args, scene, output, client, report):
                 process = subprocess.Popen(argv, cwd=client, env=env, stdout=log, stderr=subprocess.STDOUT,
                                            creationflags=subprocess.CREATE_NO_WINDOW, startupinfo=startup)
         cleanup.callback(live.close_client, process)
+        if stress:
+            memory, close_memory = stress_route.memory_reader(process.pid)
+            cleanup.callback(close_memory)
+            memory_file = cleanup.enter_context((output / 'process-memory.csv').open('x', encoding='ascii', newline=''))
+            memory_rows = csv.writer(memory_file)
+            memory_rows.writerow(('qpc_ns', 'private_commit_bytes', 'peak_commit_bytes', 'working_set_bytes'))
+            next_memory = 0.
         start = time.monotonic()
         user = ctypes.windll.user32
         user.GetForegroundWindow.restype = wintypes.HWND
@@ -1271,6 +1344,21 @@ def measure(args, scene, output, client, report):
                 if failure := startup_display_failure(process.pid):
                     report['startup_dialog'] = failure
                     raise ValueError(f'Client startup failed on the inactive desktop ({failure})')
+            if stress:
+                if now >= next_memory:
+                    next_memory = now + 1
+                    if sample := memory():
+                        memory_rows.writerow(sample)
+                crash = next((client / 'Errors').glob('* Error.txt'), None)
+                if crash:
+                    text = crash.read_text(encoding='ascii', errors='replace')
+                    requested = re.search(r'Requested (\d+) bytes of memory', text)
+                    source = re.search(r'^File:\s*(.+)$', text, re.M)
+                    report['stress_crash'] = {'file': source[1].strip() if source else None,
+                                              'requested_bytes': int(requested[1]) if requested else None,
+                                              'last_event': events[-1] if events else None}
+                    detail = f' requesting {requested[1]} bytes' if requested else ''
+                    raise ValueError(f'The stress client crashed{detail}. See stress_crash and server.log')
             if 'BENCH_PAYLOAD complete' in events:
                 break
             time.sleep(.1)
@@ -1278,6 +1366,19 @@ def measure(args, scene, output, client, report):
             last_event = events[-1] if events else 'none'
             raise ValueError(f'Client exited or did not finish timing within {args.timeout}s (last event: {last_event})')
         report['runtime']['d3d9on12_loaded'] = gameplay_runtime.d3d9on12_loaded(process.pid)
+        if stress:
+            markers = stress_route.phase_markers(events, args.stress_laps, roster)
+            start_ns, end_ns = markers[0][1]['ready'][0], markers[-1][1]['depart'][0]
+            check_window(report, [(focused, size) for tick, focused, size in focus if start_ns <= tick <= end_ns],
+                         expected_size, foreground=foreground)
+            deadline = time.monotonic() + 25
+            while True:
+                lines = live.log_lines(client / live.LOG)
+                if stress_route.present_rows(lines, end_ns, fixture.benchmark_clock_ns(), foreground) or time.monotonic() >= deadline:
+                    break
+                time.sleep(.2)
+            collect_stress(args, output, report, lines, markers)
+            return
         timing, frames = read_timing(events, scene)
         ticks = timing['phase_tick_ns']
         observed = [(focused, size) for tick, focused, size in focus if ticks['start'] <= tick <= ticks['done']]
@@ -1428,7 +1529,8 @@ def attempt(args, scene):
     output.mkdir(parents=True)
     client = output / 'client'
     report = {'status': 'FAIL', 'case': args.case, 'scene': scene, 'resolution': args.resolution,
-              'camera_route': 'left-right' if scene in ROTATING_SCENES else 'stationary',
+              'camera_route': 'multi-map left-right' if scene == stress_route.SCENE else
+                              'left-right' if scene in ROTATING_SCENES else 'stationary',
               'msaa': args.msaa, 'locale': args.locale, 'desktop': args.desktop, 'render_profile_requested': args.render_profile,
               'effects_requested': args.effects,
               'horizon_haze_requested': getattr(args, 'horizon_haze', None),
@@ -1451,6 +1553,16 @@ def attempt(args, scene):
             shutil.copyfile(client / 'northlight/shot.bmp', output / 'world.bmp')
         if not args.keep_client:
             live.discard_work(report, output, ('client',))
+    if scene == stress_route.SCENE and 'error' in report and 'stress_route' not in report:
+        try:
+            catalog = output / 'stress-roster.json'
+            if catalog.is_file():
+                markers = stress_route.phase_markers(live.log_lines(output / 'server.log'), args.stress_laps,
+                                                     stress_route.load_catalog(catalog), partial=True)
+                if markers:
+                    collect_stress(args, output, report, live.log_lines(output / live.LOG), markers, partial=True)
+        except (OSError, ValueError) as error:
+            report['stress_analysis_error'] = str(error)
     if 'error' not in report:
         try:
             if report['spell_visual_kit'] is not None:
@@ -1566,7 +1678,7 @@ def main():
     parser.add_argument('--case', choices=CASES, required=True)
     parser.add_argument('--scene', choices=SCENES, nargs='+', default=tuple(
         name for name in SCENES if name not in ('underwater', 'sewers', 'harbour', 'magma', 'aurora', 'canopy', 'felwood',
-                                               'quest', 'stormwind', 'grizzly')))
+                                               'quest', 'stormwind', 'grizzly', stress_route.SCENE)))
     parser.add_argument('--client', type=Path, default=live.fp.client_root(required=False))
     parser.add_argument('--data', type=Path, help='Use MPQs from this Data directory instead of the installed client Data')
     parser.add_argument('--point-transmission-cache', type=Path, help='Use this point-transmission directory for the staged caster tiles and models')
@@ -1584,7 +1696,7 @@ def main():
                         help='Maximized when it equals the primary display, otherwise windowed')
     parser.add_argument('--desktop', choices=('private', 'interactive', 'foreground'), default='private',
                         help='Inactive desktop, interactive background, or interactive foreground timing')
-    parser.add_argument('--timeout', type=int, default=180, help='Maximum client time per scene in seconds')
+    parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
     parser.add_argument('--profile-mrt-runs', action='store_true',
@@ -1663,7 +1775,26 @@ def main():
     parser.add_argument('--evidence-family', type=evidence_family, default='1', metavar='1|FAMILY[,FAMILY...]',
                         help='NORTHLIGHT_VKLAYER_EVIDENCE for x64-vklayer evidence captures: 1 (every family) or a family list ('
                              + ', '.join(EVIDENCE_FAMILIES) + ')')
+    parser.add_argument('--stress-laps', type=int, choices=(1, 2), default=1,
+                        help='Repeat the route with warm renderer and asset caches')
+    parser.add_argument('--stress-max-frame-ms', type=float, help='Fail if any checkpoint frame exceeds this budget')
+    parser.add_argument('--stress-texture-cache-mib', type=int, choices=range(4097), metavar='0..4096',
+                        help='Game texture cache size for the route (x86 default: 128; 0 uses the game default)')
+    parser.add_argument('--stress-require-recovery', action='store_true',
+                        help='Fail if expected GI or directional shadows are absent at checkpoint departure')
     args = parser.parse_args()
+    if args.timeout is None:
+        args.timeout = 340 if stress_route.SCENE in args.scene and args.stress_laps == 2 else 180
+    if stress_route.SCENE in args.scene:
+        if args.scene != [stress_route.SCENE] or args.case not in PROXY_CASES or args.desktop == 'private':
+            parser.error('Stress route requires its own run with a D3D9 proxy on the interactive or foreground desktop')
+        if args.effects == 0 or args.weather or args.rain or args.snow or args.sand:
+            parser.error('Stress route owns weather changes and requires enabled effects')
+    elif (args.stress_laps != 1 or args.stress_max_frame_ms is not None or args.stress_require_recovery or
+          args.stress_texture_cache_mib is not None):
+        parser.error('Stress flags require --scene stress-route')
+    if args.stress_max_frame_ms is not None and (not math.isfinite(args.stress_max_frame_ms) or args.stress_max_frame_ms <= 0):
+        parser.error('--stress-max-frame-ms requires a positive finite budget')
     if args.private_adapter_probe and (args.case != 'x64-vklayer' or args.desktop != 'private'):
         parser.error('--private-adapter-probe requires the stock Vulkan layer on an inactive desktop')
     if args.stock_spell_fog is not None and args.case != 'x64-vklayer':
@@ -1707,7 +1838,7 @@ def main():
         parser.error('--require-d3d11-pass requires the x64-d3d11 add-on with effects enabled')
     if args.mesh_travel and (args.case != 'x64-d3d11' or args.effects == 0 or set(args.scene) - {'crowd8', 'ratchet'}):
         parser.error('--mesh-travel requires enabled x64-d3d11 effects in the crowd8 or ratchet scene')
-    if args.present_intervals and args.case not in ('x86-dxvk', 'x64-dxvk'):
+    if args.present_intervals and args.case not in PROXY_CASES:
         parser.error('--present-intervals requires a D3D9 proxy case')
     if args.capture_frame is None:
         args.capture_frame = args.case in ('x64-d3d11', 'x64-vklayer')

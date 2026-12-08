@@ -45,7 +45,9 @@ checks={
     and 'SetVertexDeclaration(geometry.declaration)' in live_gpu and 'SetVertexDeclaration(declaration)' in pgpu
     and '"restore terrain declaration"' in live_gpu and '"cube restore terrain declaration"' in pgpu
     and 'return restoreStaticDeclaration(staticDeclaration);' in point_live
-    and 'frameTerrainVertices+snapshot->positions.size()>262144' in w,
+    and 'MaxLiveTerrainVertices=262144' in w
+    and 'frameTerrainVertices+snapshot->positions.size()>MaxLiveTerrainVertices' in w
+    and 'liveTerrainGPU.useNativeManaged();' in w,
  'directional terrain retains upstream casters with the exact cache depth clamp':
     'matrices[cascade],shadowPrograms.cacheVertex(),shadowPrograms.cachePixel()))return false;' in w
     and 'gpuPass.terrain(shadowPrograms.cachePixel(),' in w

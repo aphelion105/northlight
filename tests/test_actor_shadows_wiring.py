@@ -75,12 +75,13 @@ defs={}
 for name in ('freshReplays','actorShadows','replayShadows','replaysComplete'):
     m=re.findall(r'const bool '+name+r'=([^;]*);',body);assert len(m)==1,name;defs[name]=m[0]
 checks['predicate definitions']=defs=={'freshReplays':'captureMode!=CaptureSkipped','actorShadows':'quality.actorShadows!=0',
-    'replayShadows':'effects.shadows&&freshReplays&&actorShadows&&ready()','replaysComplete':'freshReplays||!actorShadows'}
-def value(expr,fresh,actor,geometry=True,shadows=True):return eval(expr.replace('effects.shadows','componentShadows').replace('ready()','geometryReady').replace('&&',' and ').replace('||',' or ').replace('!',' not '),{},{'freshReplays':fresh,'actorShadows':actor,'geometryReady':geometry,'componentShadows':shadows})
+    'replayShadows':'effects.shadows&&freshReplays&&actorShadows&&ready()&&!shadowUploadCannotFinish()','replaysComplete':'freshReplays||!actorShadows'}
+def value(expr,fresh,actor,geometry=True,shadows=True,staging=False):return eval(expr.replace('effects.shadows','componentShadows').replace('ready()','geometryReady').replace('shadowUploadCannotFinish()','staging').replace('&&',' and ').replace('||',' or ').replace('!',' not '),{},{'freshReplays':fresh,'actorShadows':actor,'geometryReady':geometry,'componentShadows':shadows,'staging':staging})
 checks['ActorShadows=1 reduces both to freshReplays; 0: consumers off, schedules complete']=all(
     value(defs['replayShadows'],f,True)==f and value(defs['replaysComplete'],f,True)==f and value(defs['replayShadows'],f,False) is False and value(defs['replaysComplete'],f,False) is True
     for f in (False,True))
 checks['unavailable geometry never consumes shadow replays']=all(value(defs['replayShadows'],f,a,False) is False for f in (False,True) for a in (False,True))
+checks['an unfinished upload never consumes shadow replays']=not value(defs['replayShadows'],True,True,staging=True)
 geometry_block=guarded_block(entry,'if(geometryReady){\n        streamBudget.pause();')
 checks['stand gates replay upload and submission on captured geometry admission']=(
     'const bool geometryReady=geometryPrepared&&admitGeometry;' in entry

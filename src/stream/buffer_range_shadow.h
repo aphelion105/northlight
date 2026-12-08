@@ -55,8 +55,8 @@ class BufferRangeShadow {
 public:
     // Sparse spans reserve powers of two. Budget admission must charge the
     // same capacity that remember() will allocate for a new span.
-    static std::size_t allocationBytes(std::size_t size){
-        std::size_t cap=RangeShadowMinAllocation;
+    static std::size_t allocationBytes(std::size_t size,std::size_t minimum=RangeShadowMinAllocation){
+        std::size_t cap=minimum;
         while(cap<size)cap*=2;
         return cap;
     }
@@ -91,7 +91,8 @@ public:
     void invalidate(){spans_.clear();capacity_=clock_=0;discarded_=false;}
     void discard(){invalidate();discarded_=true;writtenN_=0;}
     // Called for every write to the buffer, cached or not.
-    bool remember(std::uint32_t off,std::uint32_t size,const void* src,std::size_t freeBudget){
+    bool remember(std::uint32_t off,std::uint32_t size,const void* src,std::size_t freeBudget,
+                  std::size_t minimum=RangeShadowMinAllocation){
         if(!size)return false;
         wrote(off,std::uint64_t(off)+size);
         if(size>RangeShadowItemBytes||std::uint64_t(off)+size>UINT32_MAX){clear();return false;}
@@ -119,7 +120,7 @@ public:
         const bool overlap=mergeEnd!=spans_.begin()+overlapping;
         const auto first=overlap?std::min(off,spans_[overlapping].begin):off;
         const auto last=overlap?std::max(end,(mergeEnd-1)->end):end;
-        std::size_t cap=allocationBytes(last-first);
+        std::size_t cap=allocationBytes(last-first,minimum);
         if(overlap&&last-first<=spans_[overlapping].capacity&&mergeEnd==spans_.begin()+overlapping+1){
             auto& span=spans_[overlapping];
             if(first<span.begin)std::memmove(span.bytes.get()+span.begin-first,span.bytes.get(),span.end-span.begin);
@@ -130,7 +131,7 @@ public:
         const bool merge=overlap&&last-first<=RangeShadowJoinBytes&&cap<=freeBudget&&capacity_+cap<=RangeShadowItemBytes;
         Span next;
         next.begin=merge?first:off;next.end=merge?last:end;next.used=++clock_;
-        if(!merge)cap=allocationBytes(size);
+        if(!merge)cap=allocationBytes(size,minimum);
         if(overlap&&!merge){
             for(auto s=spans_.begin()+overlapping;s!=mergeEnd;++s){capacity_-=s->capacity;freeBudget+=s->capacity;}
             spans_.erase(spans_.begin()+overlapping,mergeEnd);discarded_=false;

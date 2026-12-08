@@ -29,6 +29,8 @@ for kind in (*range(5),*([5] if a.real_client else [])):
         assert all(reference[k]==record[k] for k in ('tree','rays','ownBytes','triangles')),(reference,record)
     if kind!=3:
         assert records[-2]['refused']=='1' and records[-1]['oom']=='1'
+    paged=run('candidate',kind,'paged')
+    assert all(reference[k]==paged[k] for k in ('tree','rays','triangles')),(reference,paged)
     for mode in ('reference','candidate'):
         median=run(mode,kind,'median')
         if mode=='reference':control=median

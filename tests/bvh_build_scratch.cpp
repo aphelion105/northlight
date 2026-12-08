@@ -36,6 +36,7 @@ int main(int argc,char** argv){assert(argc>=3);const unsigned kind=unsigned(std:
     const size_t triangles=s.triangles.size();unsigned refused=0;const auto scratchBytes=triangles*24;
     AllocationAdmission admit=[&](uint64_t n){if(mode=="deny"&&n==scratchBytes){++refused;return false;}return true;};
     if(mode=="oom")failBytes=scratchBytes;
+    if(mode=="paged"){s.vertices.chunks(nullptr);s.triangles.chunks(nullptr);}
     BVH b;std::string error;const auto start=std::chrono::steady_clock::now();assert(b.build(std::move(s),error,mode!="median",admit));
     const double buildMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();assert(error.empty());failBytes=0;
     const auto tree=BvhBuildOracle::tree(b);digest=1469598103934665603ull;unsigned random=197;

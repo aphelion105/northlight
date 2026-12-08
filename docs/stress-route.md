@@ -1,0 +1,102 @@
+# Multi-map stress route
+
+The gameplay benchmark runs the route in one private, loopback-only game
+session. It carries a 128-NPC crowd through rapid teleports across Kalimdor,
+the Eastern Kingdoms and Northrend. It measures each transfer separately from
+the stationary, left-turn and right-turn windows. The return to Ratchet
+revisits the initial camera, time and weather. Two laps keep the game process,
+GPU caches and Northlight workers alive until the second return.
+
+## Run
+
+Build the production x86 renderer with `python scripts/build_renderer.py` and
+stage it as `d3d9.dll` alongside `northlight-assets.bin` in the runtime folder.
+Include the matching Tideglass `water-core.dll`, `water.ini` and `water-host.ini`
+to exercise liquid shading. Supply a local 3.3.5a client with its Northlight
+world caches and a configured StormLib. The runner stages copies and links
+under a fresh output directory on the same drive as the game.
+
+```powershell
+python scripts/benchmark_gameplay.py --case x86-native --scene stress-route --desktop interactive --resolution 1920x1080 --stress-laps 1 --timeout 220 --client D:\Games\335_engb_mod --runtime D:\Bench\runtime-x86 --output D:\Bench\ratchet-stress-001
+```
+
+Use `x86-native-hdr` to add HDR10 output over system D3D9 without DXVK. The same route also
+accepts the `x86-dxvk` and `x64-dxvk` proxy cases with their matching backend DLLs.
+The route requires enabled effects and a visible game window. The staged
+Quality profile enables scene lighting, shadows, fog, material detail, weather
+and the listed camera effects. It preserves the user's procedural sky-cloud
+setting, which is off in the factory profile. The x86 route renders every
+frame and uses a 128 MiB game texture cache.
+On native Windows D3D9, a 32-bit process with low or fragmented address
+space temporarily caps the effective native draw distance at 800 yards. The
+client's saved distance is preserved and restored after sustained recovery.
+The renderer logs transitions of this cap as `MEMORY native view-distance`.
+Add `--stress-laps 2 --timeout 340` for repeated streaming and memory pressure.
+Use `--stress-texture-cache-mib 0` to test the client default. Run a separate trial
+with `--render-profile` for a deeper pass breakdown. For a hardware-specific
+gate, pass `--stress-max-frame-ms` with the maximum permitted interval and
+`--stress-require-recovery` to require a late positive GI and directional
+shadow witness wherever the route expects both. If the destination has no
+active directional light, the gate requires the destination's complete shadow
+geometry and Northlight ownership instead.
+
+## Checkpoints
+
+| Checkpoint | Clock | Weather | Workload |
+| --- | --- | --- | --- |
+| Ratchet road | 12:00 | Clear | Crowded actors, sun cascades, model materials, GI and AO |
+| Ratchet harbour | 16:00 | Heavy rain | Open water, wet materials, reflections, rain, fog and lens |
+| Ratchet dive | 16:00 | Rain | Submerged camera, liquid colour and depth |
+| Felwood river | 05:30 | Clear | Regional fog and haze, local lighting, river style and GI |
+| Elwynn canopy | 06:30 | Clear | Dawn, foliage transmission, tree shadows, fog shafts and grass |
+| Stormwind street | 23:00 | Rain | Night lighting, enclosed WMO fog, lamps, point shadows and protected names |
+| Searing Gorge | 14:00 | Sandstorm | Magma shading, dust and sand lens |
+| Valgarde | 18:00 | Heavy rain | Cliff silhouettes, fog, coast, translucent effects and reflections |
+| Icecrown | 23:00 | Heavy snow | Aurora, moonlight, fog banks, snowfall and lens frost |
+| Ratchet return | 12:00 | Clear | Reappearance of the original scene after map changes |
+
+A checkpoint waits briefly after arrival, then holds for 1.5 seconds and
+turns the camera left and right for four seconds each. Each turn starts a
+burst of native spell visuals and animations on a distributed subset of the
+crowd. Nearby hops exercise the in-world streaming path. Long hops and map
+changes use the world-port loading path and wait for the client's acknowledgement
+before publishing the new roster, clock and weather. Cold and warm visits use the same local game assets.
+
+Each NPC has a distinct body M2 and a distinct weapon M2. Body candidates
+must expose a right-hand attachment. Baked armour variants take priority
+where the client supplies them. The 3.3.5a creature model pool also includes
+bodies with baked clothing or anatomy and a separate equipped weapon. The
+test preserves the individual asset paths and IDs in `stress-roster.json`.
+Each checkpoint records the digest of the actual spawn packets and how many
+unique NPC names the client requested.
+
+## Evidence
+
+- `result.json` gives the per-stop roster digest, transfer time, frame p50,
+  p95, p99, maximum, counts above 33.3, 50 and 100 ms, and uncovered timing.
+  Frame-time phases use observed renderer Presents. Loading time is the
+  interval from the teleport dispatch to the server's receipt of the client
+  acknowledgement. It can overlap a long Present.
+- `present-frame-times.csv` preserves the absolute QPC interval endpoints and
+  device and frame IDs. No interval is inferred across a missing timing
+  window. Inspect `uncovered_ms` alongside the percentile values.
+- Process-memory samples track private commit, peak commit and working set
+  once per second in process-memory.csv. An allocation crash records the
+  failed allocation and last route event in result.json. The runner reports
+  the completed checkpoint prefix and marks it incomplete after an early exit.
+- The current renderer emits sampled stress-route witnesses after successful
+  world composition. The report filters them by the checkpoint's world and
+  camera position. For GI, it requires an active probe grid in the composite,
+  a matching world and a current probe serial. For directional shadows, it
+  uses the composed shadow state. The report gives time to first observation,
+  sampled losses after activation and any missing tail of scene evidence.
+  It records the current shadow geometry, light and ownership so a twilight
+  scene with resident geometry can be distinguished from an incomplete upload.
+  The `recovery_issues` list names visits without a late positive witness.
+  It also records camera yaw, ambient colour, sun elevation, fog range and
+  haze optical depth.
+- The workload column lists targeted passes. Runtime feature fields and log
+  witnesses carry the observed evidence separately. A targeted effect can
+  be absent due to the client build, the local data, the backend or the
+  current scene. An x86 D3D9 route covers the proxy's world scene. Character
+  selection, Vulkan-only passes and D3D11-only passes have their own fixtures.

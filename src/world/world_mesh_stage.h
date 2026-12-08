@@ -16,7 +16,7 @@ struct Pending {
     std::vector<IDirect3DTexture9*> textures;
     size_t material=0;
     MaterialUpload materialUpload;
-    DWORD started=GetTickCount();unsigned frames=0,textureUploads=0,textureReuses=0;
+    DWORD started=GetTickCount(),lastAdmission=started;unsigned frames=0,textureUploads=0,textureReuses=0;
     // The upload cursor owns no GPU data; only textures are owned here.
     ~Pending(){materialUpload.reset();drop(white);for(auto& t:textures)drop(t);}
 };

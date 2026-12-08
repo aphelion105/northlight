@@ -250,6 +250,7 @@ class WorldRenderer : private NorthlightWorldPublication::State {
     std::string auroraSourceMap;
     std::shared_ptr<NorthlightGpuScene::Scene> gpuScene;
     IDirect3DDevice9* d;
+    const bool boundedSceneEntry;
     NorthlightShadowAlpha::ReplayAlpha shadowReplayAlpha{d};
     NorthlightMaterialPixelAudit materialPixelAudit{d};
     std::string root;
@@ -731,8 +732,9 @@ private:
         if(!memoryPressureLogAt||now-memoryPressureLogAt>=60000){memoryPressureLogAt=now;logGeometryMemory(stage,memory,0,exact&&!cachedSample,&budget);}
         return false;
     }
-    bool acquireMeshPage(uint32_t id,bool vertex,UINT bytes,D3DPOOL pool=D3DPOOL_MANAGED){
-        return gpuScene->meshPages.acquire(d,id,vertex,bytes,pool,[&]{return pressureReplayAllocation();});
+    bool acquireMeshPage(uint32_t id,bool vertex,UINT bytes,D3DPOOL pool=D3DPOOL_MANAGED,bool nativeCold=false,bool* canWait=nullptr){
+        return gpuScene->meshPages.acquire(d,id,vertex,bytes,pool,[&]{return pressureReplayAllocation();},
+            [&](uint64_t capacity){return nativeCold&&admitsNativeColdGrowth(capacity,canWait);});
     }
     void releaseMeshPool(){gpuScene->meshPages.clear();publishResidentPages(std::string());vertices=nullptr;indices=nullptr;}
     // Frees idle buffers (returns bytes): those not referenced by the active table and not claimed by a staging.
@@ -856,6 +858,7 @@ private:
     // the directional pass at one draw even when residency is fragmented.
     using TerrainSnapshot = std::shared_ptr<const NorthlightTerrainCapture::MeshSnapshot>;
     std::vector<TerrainSnapshot> frameTerrain, uploadedTerrain;
+    static constexpr uint32_t MaxLiveTerrainVertices=262144;
     size_t frameTerrainVertices=0,frameTerrainIndices=0,terrainUploadBytes=0;
     bool terrainUploadReused=false;
     NorthlightStateBlockPool stateBlocks;
@@ -1149,7 +1152,7 @@ private:
             if(next<=address||next>std::numeric_limits<uintptr_t>::max())break;
             address=uintptr_t(next);
         }
-        sample.available=NorthlightGeometryMemory::noteWalk(sample.available,walkedFree);
+        sample.available=NorthlightGeometryMemory::noteWalk(sample.available,walkedFree,useWineVirtualMemoryBias());
         sample.valid=sample.largest>0;return sample;
     }
     static NorthlightGeometryMemory::Sample geometryAdmissionFor(NorthlightMemoryAdmission::Probe& probe,NorthlightGeometryMemory::Budget budget,bool* exact=nullptr){
@@ -1380,6 +1383,20 @@ private:
         uploadedStaticOwners.reset();staticOwnerGeneration=UINT64_MAX;
         fixedTerrain.reset();fixedTerrainBits.reset();uploadedTerrain.clear();
         liveTerrainIndexCount=liveDirectionalIndexCount=0;liveTerrainGeneration=0;
+        if(retainSceneTargets){
+            // Preserve the reusable surfaces across a region change. All
+            // sampling still requires new mesh and probe publications.
+            if(uploadedSerial)probeAtlas.resetHistory();
+            uploadedSerial=0;
+            releaseShadowTransitions();releaseNearEnvironment();
+            releasePointGPU(true);flashShadows.reset();
+            if(memoryPressure){
+                // The expired region has no terrain or replay consumers. Use
+                // their address space for the replacement's immutable pages.
+                releaseLiveTerrainBuffers();releaseReplayGPU();
+                reclaimInactiveCasters(true);
+            }
+        }
         invalidateShadowCache();fogScreen.invalidateHistory();history.invalidate();
         workerMemoryTrim.store(true,std::memory_order_relaxed);
         logf("WORLD expired mesh released managedMiB=%.2f",double(bytes)/1048576);
@@ -1400,8 +1417,15 @@ private:
         if(streamingReports++<12)logf("WORLD streaming retry: stage=%s hr=%08lx detail=%s vertexBytes=%llu indexBytes=%llu vertices=%u triangles=%u sourceMatch=%d oldMesh=%d retryMs=1000",stage,(unsigned long)hr,detail,
             (unsigned long long)(plan?plan->vertexBytes:0),(unsigned long long)(plan?plan->indexBytes:0),plan?plan->vertexCount:0,plan?plan->triangleCount:0,
             plan&&plan->pagesSealed,vertices&&indices&&active&&uploadedMap==active->map);
+        const bool rollbackColdPages=pendingMesh&&pendingMesh->payload&&pendingMesh->payload->pages->temporary&&
+            gpuScene->meshPages.staticDefaultPages()&&meshStore.table().empty();
         meshStore.cancel(); /* 0.3.216: as in releaseOrphanedPending; idempotent without an open staging */
         retirePendingCpu();pendingMesh.reset();meshRetry.fail(GetTickCount());
+        if(rollbackColdPages){
+            const auto released=trimMeshPools();
+            if(released&&NorthlightDiagnostics::enabled())
+                logf("WORLD cold shadow staging rolled back bufferMiB=%.2f",double(released)/1048576);
+        }
         return vertices&&indices&&active&&uploadedMap==active->map;
     }
     NorthlightWorldMoonFloorFog moonFloorFog;
@@ -1490,6 +1514,7 @@ private:
         ++liveTerrainRevision;
         NorthlightGeometryMemory::Sample arenaMemory;bool arenaSampled=false;
         std::optional<NorthlightStreaming::PhaseProfile::Scope> arenaPhase;arenaPhase.emplace(streamingPhases.peaks[NorthlightStreaming::PhaseProfile::TerrainArena]);
+        NorthlightLiveTerrainGPU::DriverTiming driverTiming;
         const HRESULT terrainResult=liveTerrainGPU.update(d,frameTerrain,
             [&](size_t bytes){
                 if(bytes>8*NorthlightGeometryMemory::MiB){
@@ -1501,8 +1526,12 @@ private:
                 }
                 return admitsGrowth("live-terrain-arena",bytes,arenaSampled?&arenaMemory:nullptr);
             },
-            [](const NorthlightTerrainCapture::Position& p){return StaticShadow::Vertex{p.x,p.y,p.z,0,0};});
+            [](const NorthlightTerrainCapture::Position& p){return StaticShadow::Vertex{p.x,p.y,p.z,0,0};},
+            NorthlightDiagnostics::enabled()?&driverTiming:nullptr);
         arenaPhase.reset();part(0);
+        if(driverTiming.createMs+driverTiming.lockMs+driverTiming.copyMs+driverTiming.unlockMs>8)
+            logf("WORLD live terrain slow tick=%lu snapshots=%zu createMs=%.3f lockMs=%.3f copyMs=%.3f unlockMs=%.3f vertexBytes=%zu",
+                (unsigned long)GetTickCount(),frameTerrain.size(),driverTiming.createMs,driverTiming.lockMs,driverTiming.copyMs,driverTiming.unlockMs,liveTerrainGPU.uploadedBytes);
         if(terrainResult==S_FALSE){
             // Preserve the existing memory-pressure fallback: the complete
             // cached terrain covers this frame; do not advertise absent live chunks.
@@ -1615,7 +1644,7 @@ public:
         if(FAILED(restored))logf("POINT pipeline prewarm state/scene restoration failed hr=%08lx; device initialization rejected",(unsigned long)restored);
         return restored; // Optional prewarm failures are harmless; unknown device state is not.
     }
-    explicit WorldRenderer(IDirect3DDevice9* device,std::shared_ptr<NorthlightGpuScene::Scene> scene={}):gpuScene(NorthlightGpuScene::forDevice(device,std::move(scene))),d(device),stateBlocks(device){
+    explicit WorldRenderer(IDirect3DDevice9* device,std::shared_ptr<NorthlightGpuScene::Scene> scene={},bool boundedEntry=false):gpuScene(NorthlightGpuScene::forDevice(device,std::move(scene))),d(device),boundedSceneEntry(boundedEntry),stateBlocks(device){
         if(!gpuScene->attach(replaySnapshots))throw std::runtime_error("Cannot join world capture sources");
         if(!gpuScene->decodedSources)gpuScene->decodedSources=std::make_shared<NorthlightGI::SceneSourceCache>(8u*1024u*1024u);sharedSceneSources=gpuScene->decodedSources;terrainBoundsCache.setIdentityProvider(&bufferIdentity);terrainBoundsCache.setVersionProvider(&NorthlightTrackedBuffers::version);terrainBoundsCache.setMetadataProvider(&NorthlightTrackedBuffers::captureMetadata);terrainBoundsCache.setDeclarationCache(&declarationCache);replaySnapshots.setDeclarationProvider(&declarationCache,[](void* c,IDirect3DVertexDeclaration9* decl,const D3DVERTEXELEMENT9*& e,UINT& n){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->get(decl,e,n);});replaySnapshots.setLayoutProvider(&declarationCache,[](void* c,IDirect3DVertexDeclaration9* decl,UINT* extent){return static_cast<NorthlightVertexDeclarations::Cache*>(c)->captureLayout(decl,extent);});replaySnapshots.setIdentityProvider(&bufferIdentity);replaySnapshots.setVersionProvider(&NorthlightTrackedBuffers::version);replaySnapshots.setMetadataProvider(&NorthlightTrackedBuffers::captureMetadata);QueryPerformanceFrequency(&captureFrequency);char path[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,path,sizeof path,nullptr,nullptr);root=path;std::string paletteError;
         loadQuality();pipelineActive=NorthlightQuality::pipelineWork(quality);request.enabled=pipelineActive;setEffects(requestedEffects);
@@ -1872,7 +1901,10 @@ public:
         composite.clearMasks();effectCoverage=nullptr;effectEmission=false;
         frameFence.endFrame(); /* 0.3.192 (DXVK3): the one Issue of the frame's fence, after every replay/terrain draw, before any early return; reset() calls endFrame() too */
         NorthlightLockMeter::endFrame();
-        if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))NorthlightReplayCopies::advanceFrame(); /* 0.3.192 (CS): the CPU copies' thrash/fill time base, once per frame on the replay thread */
+        if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed)){
+            NorthlightReplayCopies::advanceFrame();
+            updateReplayUploadHeadroom();
+        } /* 0.3.192 (CS): the CPU copies' thrash/fill time base, once per frame on the replay thread */
         if(NorthlightDiagnostics::enabled()){const DWORD tick=GetTickCount();
             if(!lockMeterTick){lockMeterTick=tick?tick:1;NorthlightLockMeter::takeInterval();}
             else if(DWORD(tick-lockMeterTick)>=2000){lockMeterTick=tick;logLockMeter();}}
@@ -2003,11 +2035,12 @@ public:
         if(captureMode!=CaptureSkipped)replaySnapshots.clearFrame();
         lastCaptureSkipped=captureMode==CaptureSkipped;actorCaptureDecided=false;actorJob.reset();captureMode=CaptureUndecided;actorVerticesEvaluated=actorDraws=actorSkippedAlpha=0;
         releaseExpiredMesh();
-        if(geometryTargetsReady&&(!active||!active->bvh)&&(memoryPressure||geometryMemoryDemand.load(std::memory_order_relaxed))){
+        if(!retainSceneTargets&&geometryTargetsReady&&(!active||!active->bvh)&&(memoryPressure||geometryMemoryDemand.load(std::memory_order_relaxed))){
             releaseGeometryTargets();releasePointGPU();flashShadows.reset();
             logf("WORLD expired scene targets released reason=memory-pressure-or-demand");
         }
         reclaimInactiveCasters();
+        updateRecoveryCacheLimits();
         if(++resourceMemoryProfileFrames%600==1)profileResourceMemory();
     }
     bool screenReady()const{return valid&&!failed&&!workerFault();}
@@ -2206,6 +2239,12 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
+    void configureNativeX86Uploads(){
+        liveTerrainGPU.useNativeManaged();
+        liveTerrainIndices.useNativeDiscard();
+        gpuScene->meshPages.useStaticDefaultPages();
+        retainSceneTargets=true;
+    }
     void setTemporalZeroWeightEnabled(bool enabled){history.permitZeroWeight(enabled);}
     void setStaggerColdCaptures(bool enabled){staggerColdCaptures=enabled;}
     bool modelNormalsSampleGrid=false;
@@ -3347,7 +3386,7 @@ public:
     void appendTerrain(TerrainSnapshot snapshot){
         bool fresh=false;for(auto& chunk:snapshot->bounds.chunks)if(!liveTerrainChunks.count({chunk.x,chunk.y}))fresh=true;
         if(!fresh)return;
-        if(frameTerrainVertices+snapshot->positions.size()>262144||frameTerrainIndices+snapshot->indices.size()>1572864)return;
+        if(frameTerrainVertices+snapshot->positions.size()>MaxLiveTerrainVertices||frameTerrainIndices+snapshot->indices.size()>1572864)return;
         for(auto& chunk:snapshot->bounds.chunks)liveTerrainChunks.emplace(chunk.x,chunk.y);
         frameTerrainVertices+=snapshot->positions.size();frameTerrainIndices+=snapshot->indices.size();
         frameTerrain.push_back(std::move(snapshot));++terrainSnapshots;
@@ -3560,6 +3599,12 @@ public:
     }
     // The frame's first model draw decides whether this frame captures replays at all
     // (NorthlightQuality::skipModelCapture). Terrain capture and the game's draws are unaffected.
+    static constexpr size_t NativeColdUploadBytes=6u<<20;
+    bool shadowUploadCannotFinish()const{
+        return gpuScene->meshPages.staticDefaultPages()&&!menuDomain&&!NorthlightFrameParityClock::enabled()&&
+               meshStore.table().empty()&&pendingMesh&&active&&pendingMesh->bvh==active->bvh&&pendingMesh->plan==active->meshPlan&&
+               pendingMesh->upload.remainingBytes()>NativeColdUploadBytes;
+    }
     bool modelCaptureSkipped(){
         if(!pipelineActive)return true;
         if(menuDomain){captureMode=CaptureFresh;return false;}
@@ -3581,6 +3626,12 @@ public:
             // Unavailable geometry cannot consume directional or point replays.
             // Keep the existing GI cadence, pending-demand and diagnostic exceptions.
             const bool shadows=shadowCaptureDemand();
+            if(shadowUploadCannotFinish()&&!particleLights.hasFlash()&&!lastRenderDebug&&
+               (!active->lightAttachments||active->lightAttachments->empty())&&!actorCaptureEnabled()){
+                captureMode=CaptureSkipped;
+                ++captureSkippedFrames;
+                return true;
+            }
             if(!particleLights.hasFlash()&&NorthlightQuality::captureSkipPossible(quality,shadows)&&(!quality.localLights||!quality.localLightLimit||!lightAttachments.needsDrawPose())){NorthlightQuality::CaptureInputs in;
                 in.shadows=shadows;in.demand=captureDemand;in.diagnostic=lastRenderDebug==1;in.actorDue=actorCaptureEnabled();in.nextPass=shadowPasses+1;
                 for(int source=0;source<2;++source)in.sourceActive[source]=NorthlightGI::dot(sourceColors[source],sourceColors[source])>1e-10f;
@@ -3693,6 +3744,10 @@ public:
         if(modelCaptureSkipped())return; /* previous replays/actor packets are not needed this frame */
         const CaptureShader* found=lookupShader(current).capture;if(!found){if(sample)++unknownCaptureCalls;return;}
         const auto& metadata=*found;
+        if(shadowUploadCannotFinish()&&!particleLights.hasFlash()&&!lastRenderDebug&&
+           (!active->lightAttachments||active->lightAttachments->empty())&&
+           (metadata.detailDoodad||actorPrograms.find(current)==actorPrograms.end()||
+            actorVerticesEvaluated>=16384||(actorJob&&actorJob->packets.size()>=128)))return;
         if(metadata.detailDoodad){
             ++detailCandidates;
             const unsigned vertices=indexed?vertexTotal:type==D3DPT_TRIANGLELIST?count*3:count+2;
@@ -4153,7 +4208,7 @@ public:
 #endif
         // Prepare CPU caster bounds while the world mesh is still staging, as
         // the live client does. geometryReady gates the upload and shadow draws.
-        const bool replayShadows=effects.shadows&&freshReplays&&actorShadows&&ready();
+        const bool replayShadows=effects.shadows&&freshReplays&&actorShadows&&ready()&&!shadowUploadCannotFinish();
         const bool replaysComplete=freshReplays||!actorShadows;
         replayProbeFrame(); /* DiagReplayProbe window of this frame (nothing unless RenderProfile) */
         finishActorScene();
@@ -4178,7 +4233,8 @@ public:
                     (unsigned long long)r.actorSerial,(unsigned long long)r.id,(unsigned long long)r.baseId,unsigned(menuDomain));
          }}
         const bool coldMesh=meshStore.table().empty();
-        NorthlightStreaming::Budget streamBudget(coldMesh?4u<<20:2u<<20,coldMesh?2.0:1.0);
+        const bool nativeCold=coldMesh&&gpuScene->meshPages.staticDefaultPages();
+        NorthlightStreaming::Budget streamBudget(nativeCold?NativeColdUploadBytes:coldMesh?4u<<20:2u<<20,nativeCold?3.0:coldMesh?2.0:1.0);
         releaseOrphanedPending("render"); /* 0.3.156: also while !ready(), when upload() never runs */
         // Screen lighting/weather use scene/depth. Only these consumers need
         // the GPU world mesh; keep the CPU scene available for weather shelter.
@@ -4716,6 +4772,20 @@ public:
         if(elapsed>40&&slowReports++<12)logf("WORLD slow submission: %lu ms; replay=%zu liveTerrainChunks=%zu",(unsigned long)elapsed,replays.size(),liveTerrainChunks.size());
         shadowsComposited=geometryReady&&applyDirectionalShadows&&(sourceActive[0]||sourceActive[1])&&debug==0;
         if(shadowsComposited)terrainShadowPrograms.publish(sourceActive,sourceMatrices);
+        // The stress route samples consumed state after a successful composite.
+        static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
+        if(stressRoute&&rendererFrame%8==0){
+            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u",
+                rendererFrame,(unsigned long)GetTickCount(),frameMap.c_str(),context.camera[0],context.camera[1],context.camera[2],
+                std::atan2(context.inverseView[9],context.inverseView[8]),context.ambient[0],context.ambient[1],context.ambient[2],
+                context.lightDirection[2],horizonHazeState.end,haze.haze[3]/NorthlightHorizonHaze::Log2e,wx.rain,
+                unsigned(lightingNeeded&&requirements.probes&&c[20][3]>.5f&&active&&active->map==frameMap),
+                (unsigned long long)uploadedSerial,unsigned(shadowsComposited),
+                unsigned(shadowsComposited&&(actorValid[0]||actorValid[1])),unsigned(pointReady&&currentLocalLighting),
+                unsigned(fogResult.active),unsigned(regionalFog.field()!=nullptr&&fogResult.active),unsigned(cf.active&&fogResult.active),
+                unsigned(fullMaterial||combinedMaterial),unsigned(waterMask!=nullptr),unsigned(foldAO!=nullptr),
+                unsigned(geometryReady),unsigned(wantsDirectionalShadows&&nativeShadowOwned),unsigned(sourceActive[0]||sourceActive[1]));
+        }
         bucket(NorthlightEffectsBuckets::Composite); /* the world composite, temporal and the frame's logs */
         return true;
     }

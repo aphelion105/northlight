@@ -5,6 +5,7 @@
 // their previous GPU readers have finished. Unsupported/busy queries never wait:
 // a bounded DISCARD rollover is the correctness-preserving escape hatch.
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -14,6 +15,7 @@
 #include "source_identity.h"
 
 namespace NorthlightLiveTerrainGPU {
+struct DriverTiming {double createMs=0,lockMs=0,copyMs=0,unlockMs=0;};
 struct Range {uint32_t first=0,count=0;};
 class FreeRanges {
     std::vector<Range> ranges_;
@@ -41,9 +43,8 @@ template<class Snapshot,class Vertex> class Cache {
     struct Entry {
         std::weak_ptr<const Snapshot> owner;Range range;uint64_t touched=0,directionalGeneration=UINT64_MAX;
         NorthlightSourceIdentity::Handle identity;size_t metadata=0;
-        std::vector<uint32_t> indices,directional;
+        std::vector<uint32_t> directional;
         bool directionalAll=false;
-        const std::vector<uint32_t>& directionalIndices()const{return directionalAll?indices:directional;}
     };
     struct Retired {
         IDirect3DQuery9* query=nullptr;std::vector<Range> ranges;
@@ -58,13 +59,15 @@ template<class Snapshot,class Vertex> class Cache {
         if(identity?NorthlightSourceIdentity::same(e.identity,identity):!e.identity&&(NorthlightSourceIdentity::sameOwner(e.owner,owner)||e.owner.lock()==owner))return it;}return entries_.end();}
     std::vector<std::unique_ptr<Retired>> retired_;
     size_t indexBytes_=0;
+    bool nativeManaged_=false,managed_=false;
     bool discard_=false,fresh_=false; /* 0.3.192 (DXVK3): fresh_ = the buffer was just created: its first Lock is NOOVERWRITE (nothing in flight, no 16 MiB DISCARD charge); rollover and failure resets keep DISCARD */
     static constexpr size_t IndexLimit=32u*1024u*1024u;
     // 0.3.176 (U1b): update() records the entry of each active owner (after its weak_ptr check; null:
     // none), for the owner list and frame it saw; prepare() uses it. Entries are map nodes, so the
     // pointers survive inserts; resetContents() and retirement drop only entries not recorded.
     std::vector<Entry*> active_;const void* activeSource_=nullptr;uint64_t activeFrame_=UINT64_MAX;
-    std::vector<const Entry*> prepared_; /* 0.3.176 (U1a): prepare()'s entries, in order, for write() */
+    struct Prepared {const Entry* entry;const Snapshot* source;};
+    std::vector<Prepared> prepared_; // Borrows the active snapshots until write().
     void resetContents(){entries_.clear();retired_.clear();indexBytes_=0;free_.reset(capacity_);discard_=true;fresh_=false;std::fill(active_.begin(),active_.end(),nullptr);prepared_.clear();}
     void collect(IDirect3DDevice9* d){
         for(auto it=retired_.begin();it!=retired_.end();){
@@ -79,7 +82,7 @@ template<class Snapshot,class Vertex> class Cache {
             auto& e=it->second;
             if(e.touched!=frame_&&(pressure||(!e.identity&&(e.owner.expired()||frame_-e.touched>90))||indexBytes_>IndexLimit||entries_.size()>4096)){
                 if(!retired)retired=std::make_unique<Retired>();
-                retired->ranges.push_back(e.range);indexBytes_-=(e.indices.capacity()+e.directional.capacity())*sizeof(uint32_t)+e.metadata;it=entries_.erase(it);
+                retired->ranges.push_back(e.range);indexBytes_-=e.directional.capacity()*sizeof(uint32_t)+e.metadata;it=entries_.erase(it);
             }else ++it;
         }
         if(!retired)return;
@@ -101,15 +104,19 @@ public:
     Cache(const Cache&)=delete;Cache& operator=(const Cache&)=delete;
     void clear(){entries_.clear();retired_.clear();indexBytes_=0;free_.reset(0);capacity_=0;frame_=0;discard_=false;fresh_=false;if(vertices_)vertices_->Release();vertices_=nullptr;
         active_.clear();activeSource_=nullptr;activeFrame_=UINT64_MAX;prepared_.clear();}
+    void useNativeManaged(){nativeManaged_=true;}
     IDirect3DVertexBuffer9* vertices()const{return vertices_;}
     uint32_t vertexCapacity()const{return capacity_;}
     size_t bytes()const{return size_t(capacity_)*sizeof(Vertex);}
     size_t indexBytes()const{return indexBytes_;}
     void beginFrame(){++frame_;uploadedBytes=0;reusedVertices=0;newOwners=0;directionalBuilds=0;directionalAliases=0;directionalTriangles=0;collectVisited=0;identityHits=reconstructedHits=0;}
 
-    template<class Admission,class Convert> HRESULT update(IDirect3DDevice9* d,const std::vector<Owner>& active,Admission admit,Convert convert){
+    template<class Admission,class Convert> HRESULT update(IDirect3DDevice9* d,const std::vector<Owner>& active,Admission admit,Convert convert,DriverTiming* timing=nullptr){
         activeSource_=nullptr;try{active_.assign(active.size(),nullptr);activeSource_=&active;activeFrame_=frame_;}catch(...){active_.clear();} /* unrecorded: prepare() looks up */
         const bool record=activeSource_!=nullptr;
+        using Clock=std::chrono::steady_clock;
+        const auto timestamp=[&]{return timing?Clock::now():Clock::time_point{};};
+        const auto elapsed=[&](Clock::time_point start){return std::chrono::duration<double,std::milli>(Clock::now()-start).count();};
         try{
             uint64_t required=0;
             for(size_t k=0;k<active.size();++k){const auto& owner=active[k];
@@ -122,10 +129,28 @@ public:
             if(!vertices_){
                 // A tighter admission may accept the original 8 MiB maximum
                 // active set even when the 16 MiB retention arena is too large.
-                uint32_t capacity=limit_;
-                if(!admit(size_t(capacity)*sizeof(Vertex))){capacity=std::max(uint32_t(required),limit_/2);if(!admit(size_t(capacity)*sizeof(Vertex)))return S_FALSE;}
-                HRESULT hr=d->CreateVertexBuffer(UINT(size_t(capacity)*sizeof(Vertex)),D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vertices_,nullptr);
-                if(FAILED(hr)||!vertices_){if(vertices_)vertices_->Release();vertices_=nullptr;return FAILED(hr)?hr:E_FAIL;}
+                uint32_t capacity=nativeManaged_?std::max(uint32_t(required),limit_/2):limit_;
+                const size_t bytes=size_t(capacity)*sizeof(Vertex);
+                const auto create=[&](DWORD usage,auto pool){
+                    const auto start=timestamp();
+                    HRESULT hr=d->CreateVertexBuffer(UINT(size_t(capacity)*sizeof(Vertex)),usage,0,pool,&vertices_,nullptr);
+                    if(timing)timing->createMs+=elapsed(start);
+                    if(FAILED(hr)||!vertices_){if(vertices_)vertices_->Release();vertices_=nullptr;return FAILED(hr)?hr:E_FAIL;}
+                    return hr;
+                };
+                // The native runtime locks the system-memory copy of a managed
+                // buffer. Keep incremental uploads and avoid waiting on the
+                // old GPU vertex reads when the visible set changes.
+                managed_=nativeManaged_&&admit(2*bytes)&&SUCCEEDED(create(D3DUSAGE_WRITEONLY,D3DPOOL_MANAGED));
+                if(!managed_){
+                    if(!admit(bytes)){
+                        if(capacity!=limit_)return S_FALSE;
+                        capacity=std::max(uint32_t(required),limit_/2);
+                        if(!admit(size_t(capacity)*sizeof(Vertex)))return S_FALSE;
+                    }
+                    const HRESULT hr=create(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,D3DPOOL_DEFAULT);
+                    if(FAILED(hr))return hr;
+                }
                 capacity_=capacity;resetContents();fresh_=true;
             }
             // A pressure-sized arena always accommodates the renderer's active
@@ -144,9 +169,8 @@ public:
                     // identity hit; retain no strong owners between frames.
                     Range range;
                     if(!free_.take(uint32_t(owner->positions.size()),range)){full=true;break;}
-                    Entry e;e.owner=owner;e.identity=NorthlightSourceIdentity::of(*owner);e.metadata=e.identity?e.identity->bytes():0;e.range=range;e.touched=frame_;e.indices.reserve(owner->indices.size());
-                    for(auto i:owner->indices)e.indices.push_back(i+range.first);
-                    indexBytes_+=e.indices.capacity()*sizeof(uint32_t)+e.metadata;
+                    Entry e;e.owner=owner;e.identity=NorthlightSourceIdentity::of(*owner);e.metadata=e.identity?e.identity->bytes():0;e.range=range;e.touched=frame_;
+                    indexBytes_+=e.metadata;
                     auto inserted=entries_.emplace(key(owner),std::move(e));++newOwners;
                     pending.push_back({owner,&inserted->second});if(record)active_[k]=&inserted->second;
                 }
@@ -161,13 +185,22 @@ public:
                 size_t end=first+1;uint32_t count=pending[first].entry->range.count;
                 while(end<pending.size()&&pending[first].entry->range.first+count==pending[end].entry->range.first){count+=pending[end].entry->range.count;++end;}
                 const UINT offset=UINT(size_t(pending[first].entry->range.first)*sizeof(Vertex));const UINT bytes=UINT(size_t(count)*sizeof(Vertex));
-                void* target=nullptr;const bool discarding=discard_&&!fresh_;HRESULT hr=vertices_->Lock(offset,bytes,&target,discarding?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE);
+                void* target=nullptr;const bool discarding=!managed_&&discard_&&!fresh_;
+                const DWORD flags=managed_?0:discarding?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE;
+                const auto lockStart=timestamp();
+                HRESULT hr=vertices_->Lock(offset,bytes,&target,flags);
+                if(timing)timing->lockMs+=elapsed(lockStart);
                 if(discarding)NorthlightLockMeter::discard(NorthlightLockMeter::Arena,std::uint64_t(capacity_)*sizeof(Vertex));
                 if(FAILED(hr)){resetContents();return hr;}
                 if(!target){vertices_->Unlock();resetContents();return E_FAIL;}
+                const auto copyStart=timestamp();
                 Vertex* output=static_cast<Vertex*>(target);
                 for(size_t i=first;i<end;++i)for(const auto& position:pending[i].owner->positions)*output++=convert(position);
-                hr=vertices_->Unlock();if(FAILED(hr)){resetContents();return hr;}
+                if(timing)timing->copyMs+=elapsed(copyStart);
+                const auto unlockStart=timestamp();
+                hr=vertices_->Unlock();
+                if(timing)timing->unlockMs+=elapsed(unlockStart);
+                if(FAILED(hr)){resetContents();return hr;}
                 discard_=false;fresh_=false;uploadedBytes+=bytes;first=end;
             }
             return S_OK;
@@ -197,15 +230,25 @@ public:
             if(e.directionalGeneration!=generation){indexBytes_-=e.directional.capacity()*sizeof(uint32_t);e.directional.clear();e.directionalAll=allDirectional(*owner);
                 if(e.directionalAll)++directionalAliases;else{build(*owner,e.range.first,e.directional);++directionalBuilds;directionalTriangles+=e.directional.size()/3;}
                 indexBytes_+=e.directional.capacity()*sizeof(uint32_t);e.directionalGeneration=generation;}
-            pointCount+=e.indices.size();directionalCount+=e.directionalIndices().size();prepared_.push_back(&e);
+            pointCount+=owner->indices.size();
+            directionalCount+=e.directionalAll?owner->indices.size():e.directional.size();
+            prepared_.push_back({&e,owner.get()});
         }
         return true;
         }catch(...){resetContents();pointCount=directionalCount=0;return false;}
     }
     // After a successful prepare() and before any other call: pointCount+directionalCount indices.
     void write(uint32_t* out)const noexcept{
-        for(const Entry* e:prepared_){if(!e->indices.empty())std::memcpy(out,e->indices.data(),e->indices.size()*sizeof(uint32_t));out+=e->indices.size();}
-        for(const Entry* e:prepared_){const auto& list=e->directionalIndices();if(!list.empty())std::memcpy(out,list.data(),list.size()*sizeof(uint32_t));out+=list.size();}
+        const auto append=[&](const Prepared& p){
+            for(auto index:p.source->indices)*out++=uint32_t(index)+p.entry->range.first;
+        };
+        for(const auto& p:prepared_)append(p);
+        for(const auto& p:prepared_){
+            if(p.entry->directionalAll){append(p);continue;}
+            const auto& list=p.entry->directional;
+            if(!list.empty())std::memcpy(out,list.data(),list.size()*sizeof(uint32_t));
+            out+=list.size();
+        }
     }
     // The 0.3.175 path (tests compare prepare()/write() with it).
     template<class Directional> bool indices(const std::vector<Owner>& active,uint64_t generation,Directional build,
@@ -217,7 +260,10 @@ public:
             auto& e=it->second;
             if(e.directionalGeneration!=generation){indexBytes_-=e.directional.capacity()*sizeof(uint32_t);e.directional.clear();e.directionalAll=false;build(*owner,e.range.first,e.directional);indexBytes_+=e.directional.capacity()*sizeof(uint32_t);e.directionalGeneration=generation;
                 ++directionalBuilds;directionalTriangles+=e.directional.size()/3;}
-            const auto& selected=e.directionalIndices();point.insert(point.end(),e.indices.begin(),e.indices.end());directional.insert(directional.end(),selected.begin(),selected.end());
+            const size_t start=point.size();
+            for(auto index:owner->indices)point.push_back(index+e.range.first);
+            if(e.directionalAll)directional.insert(directional.end(),point.begin()+start,point.end());
+            else directional.insert(directional.end(),e.directional.begin(),e.directional.end());
         }
         return true;
         }catch(...){resetContents();point.clear();directional.clear();return false;}

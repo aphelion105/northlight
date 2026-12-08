@@ -836,6 +836,12 @@ class GameplayBenchmarkTests(unittest.TestCase):
         result = runtime.evidence(observed, lines, [], [], [], [])
         self.assertEqual((result['presentation'], result['d3d9on12']), ('HDR scRGB', 'active'))
 
+    def test_native_classic_presentation_reports_hdr10(self):
+        observed = {'window_class': 'GxWindowClassD3d', 'd3d9on12_loaded': False}
+        lines = ['HDR experimental requested=1 active=1 stream=0 mode=HDR10']
+        result = runtime.evidence(observed, lines, [], [], [], [])
+        self.assertEqual((result['presentation'], result['d3d9on12']), ('HDR10', 'off'))
+
     def test_vulkan_report_prefers_in_game_status_and_preserves_unavailability(self):
         observed = {'window_class': 'GxWindowClassVulkan'}
         gx = ['11/26 10:42:15.103  Northlight Vulkan bloom: active']
@@ -860,6 +866,126 @@ class GameplayBenchmarkTests(unittest.TestCase):
         self.assertEqual(result['effects']['Bloom'], 'HDR composition')
         self.assertEqual(result['effects']['ProbeGI'], 'waiting for probe worker')
         self.assertEqual(result['effects']['WeatherLens'], 'rain active')
+
+
+class StressRouteTests(unittest.TestCase):
+    def test_stress_quality_keeps_procedural_clouds_opt_in(self):
+        stress = bench.stress_route
+        stop = stress.STOPS[0]
+        x, y = stress.tile(fixture.spawn_for(stop.scene))
+        map_name = fixture.map_for(stop.scene)[2]
+        with (TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,
+              patch.object(bench.live, 'stage_pe'), patch.object(bench.live, 'link_asset'),
+              patch.object(stress, 'STOPS', (stop,))):
+            root = Path(temporary)
+            data = root / 'Data'
+            (data / 'enGB').mkdir(parents=True)
+            (data / 'enGB/locale-enGB.MPQ').touch()
+            cache = root / 'world-cache' / map_name
+            cache.mkdir(parents=True)
+            (cache / f'{x}_{y}.fg3').write_bytes(b'FGS3' + bytes(8))
+            for name in ('Wow.exe', 'd3d9.dll', 'northlight-assets.bin'):
+                (root / name).touch()
+            args = Namespace(case='x86-native', client=root, data=data, runtime=root, render_profile=False)
+            template = root / 'northlight-quality.ini'
+            for index, value in enumerate((';SkyClouds=0', 'SkyClouds=1')):
+                template.write_text(f'[Quality]\n{value}\n', encoding='ascii')
+                client = root / f'staged-{index}'
+                bench.stage(args, stress.SCENE, client, {'runtime': {}})
+                staged = (client / template.name).read_text(encoding='ascii').splitlines()
+                self.assertEqual([line for line in staged if 'SkyClouds=' in line], [value])
+                self.assertIn('FogClouds=1', staged)
+
+    def assets(self):
+        return {'spell_kits': [32], 'actors': [
+            {'model': f'body{i}.m2', 'display': i+1, 'baked_outfit': 0, 'scale': 1.,
+             'item': 2000+i, 'item_display': 3000+i, 'weapon': f'weapon{i}.m2'}
+            for i in range(bench.stress_route.COUNT)]}
+
+    def test_complete_ordered_route_with_distinct_crowd_and_transfers(self):
+        stress = bench.stress_route
+        ticks = iter(range(0, 1000_000_000_000, 4_000_000_000))
+        commands, chat, logs = [], [], StringIO()
+        route = stress.Session(lambda op, data: commands.append((op, data)), chat.append, self.assets(), 2)
+        with patch.object(fixture, 'benchmark_clock_ns', side_effect=lambda: next(ticks)), patch('sys.stdout', logs):
+            for visit, stop in enumerate(stress.route(2)):
+                before = len(commands)
+                route.arrive()
+                self.assertEqual(len(route.actors), 128)
+                self.assertEqual(len({entry[2]['model'] for entry in route.actors.values()}), 128)
+                self.assertEqual(len({entry[2]['weapon'] for entry in route.actors.values()}), 128)
+                self.assertEqual([op for op, _ in commands[before:]], [0x042, 0x2F4, *([0x0A9] * 4)])
+                self.assertEqual(chat[-1], f'NorthlightStressReady:{visit}')
+                first = next(iter(route.actors))
+                route.query(first)
+                self.assertEqual((commands[-1][0], struct.unpack_from('<I', commands[-1][1])[0]), (0x061, first))
+                route.message(f'stress:{visit}:right')
+                self.assertEqual(route.phase, 1)
+                for phase in stress.PHASES[1:]:
+                    route.message(f'stress:{visit}:{phase}')
+                if visit < len(route.route)-1:
+                    self.assertTrue(route.pending)
+                    if not stress.needs_world_port(stop, route.stop):
+                        self.assertEqual(commands[-1][0], 0x0C7)
+                    else:
+                        self.assertEqual([op for op, _ in commands[-2:]], [0x03F, 0x03E])
+        events = logs.getvalue().splitlines()
+        result = stress.phase_markers(events, 2, self.assets())
+        self.assertEqual(result[-1][0], stress.STOPS[-1])
+        partial = events[:next(i for i, line in enumerate(events) if line.startswith('STRESS visit=4 phase=left'))]
+        self.assertEqual(stress.phase_markers(partial, 2, self.assets(), partial=True), result[:4])
+        self.assertFalse(stress.needs_world_port(stress.STOPS[0], stress.STOPS[1]))
+        self.assertTrue(stress.needs_world_port(stress.STOPS[7], stress.STOPS[8]))
+        self.assertEqual({stop.weather for stop, _, _, _ in result}, {'clear', 'rain', 'snow', 'sand'})
+        with self.assertRaisesRegex(ValueError, 'roster'):
+            stress.phase_markers([line for line in events if not line.startswith('STRESS_CROWD visit=4 ')], 2, self.assets())
+        with self.assertRaisesRegex(ValueError, 'ordered'):
+            stress.phase_markers([line for line in events if not line.startswith('STRESS visit=4 phase=right ')], 2, self.assets())
+
+    def test_recovery_gate_uses_late_matching_world_witnesses(self):
+        stress = bench.stress_route
+        stop = stress.STOPS[0]
+        marks = {name: (second * 10**9, second * 1000) for name, second in
+                 zip(stress.PHASES, (10, 11, 12, 16, 20))}
+        timing = ('FRAME interval device=1 frame=90 focus=0 qpcHz=1000 samples=90 '
+                  'lastQpc=20000 lastPresent=90 deltas=' + ','.join(['100'] * 90))
+        eye = ','.join(map(str, fixture.spawn_for(stop.scene)[:3]))
+        witness = (f'STRESS_RENDER tick=19500 eye={eye} yaw=0 gi=1 shadows=0 fog=1 '
+                   'actors=1 point=0 materials=1 regional=0 clouds=0 water=0 ao=1')
+        other_map = witness + ' map=NotKalimdor'
+        local = witness + ' map=' + fixture.map_for(stop.scene)[2]
+        markers = [(stop, marks, 'digest', stress.COUNT)]
+        report, _ = stress.report([timing, other_map, local], markers, foreground=False)
+        self.assertEqual(report['checkpoints'][0]['scene_samples'], 1)
+        self.assertEqual(len(report['recovery_issues']), 1)
+        self.assertIn('shadows', report['recovery_issues'][0])
+        self.assertEqual(report['failures'], [])
+        required, _ = stress.report([timing, local], markers, foreground=False, require_recovery=True)
+        self.assertEqual(required['failures'], report['recovery_issues'])
+        unlit = local + ' shadowGeometry=1 shadowOwner=1 shadowLight=0'
+        dark, _ = stress.report([timing, unlit], markers, foreground=False, require_recovery=True)
+        self.assertTrue(dark['checkpoints'][0]['sampled_effects']['shadows']['unlit_at_departure'])
+        self.assertEqual(dark['failures'], [])
+        unloaded, _ = stress.report([timing, unlit.replace('shadowGeometry=1', 'shadowGeometry=0')], markers,
+                                    foreground=False, require_recovery=True)
+        self.assertEqual(unloaded['failures'], report['recovery_issues'])
+
+    def test_one_slow_frame_and_gap_are_visible(self):
+        stress = bench.stress_route
+        line = ('FRAME interval device=1 frame=4 focus=0 qpcHz=10000000 samples=4 '
+                'lastQpc=1800000 lastPresent=4 deltas=100000,100000,1500000,100000')
+        rows = stress.present_rows([line], 0, 180_000_000, False)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(stress.frame_stats([stress.milliseconds(at-before) for at,before,_,_ in rows])['over_100_ms'], 1)
+        self.assertEqual(stress.active_intervals([(1, {'gi': '0'}), (4_000_001, {'gi': '1'}),
+                                                 (8_000_001, {'gi': '0'}), (12_000_001, {'gi': '1'})], 'gi')
+                         ['longest_sampled_loss_ms'], 4)
+        with self.assertRaisesRegex(ValueError, 'Overlapping'):
+            stress.present_rows([line,line], 0, 180_000_000, False)
+        unfocused = line.replace('focus=0', 'focus=1')
+        with self.assertRaisesRegex(ValueError, 'focus changed'):
+            stress.present_rows([line, unfocused], 0, 180_000_000, False)
+        self.assertEqual(stress.present_rows([line, unfocused], 0, 180_000_000, False, partial=True), rows)
 
 
 if __name__ == '__main__':

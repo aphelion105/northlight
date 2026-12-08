@@ -20,7 +20,7 @@ parser.add_argument('--timing',action='store_true')
 parser.add_argument('--backend',type=Path,action='append')
 args=parser.parse_args();out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
 inputs=[Path(__file__),fp.TESTS/'probe_local_visibility_gpu.cpp',fp.TESTS/'probe_local_visibility_gpu.hlsl',
-        fp.src('probe_local_visibility.h'),fp.src('world_gi.cpp'),
+        fp.src('probe_local_visibility.h'),fp.src('probe_texture_upload.h'),fp.src('world_gi.h'),fp.src('world_gi.cpp'),
         *source_files(fp.SHADERS/'world_effects.hlsl'),fp.COMPILED/'WorldGI.bin']
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 hashes={str(p):sha(p) for p in inputs}

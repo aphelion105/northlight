@@ -1,5 +1,6 @@
 // Included inside WorldRenderer; geometry targets are independent of screen targets.
     unsigned geometryGroups=0;
+    bool retainSceneTargets=false;
     bool keepPressureProbes=false;bool geometryTargetsReady=false,geometryTargetsRetry=false;DWORD geometryTargetsRetryAt=0,geometryTargetsReportAt=0;bool geometryTargetsReported=false;
     void releaseLiveTerrainBuffers(){
         liveTerrainGPU.clear();

@@ -2,3 +2,4 @@
 ## Title: Northlight gameplay benchmark
 Scene.lua
 NorthlightGameplayBenchmark.lua
+StressRoute.lua

@@ -39,10 +39,10 @@ bind = w[w.index('bool bindMeshPage('):w.index('std::vector<Batch> batches')]
 assert 'meshStore.bufferOf(batch.page)' in bind and 'meshBuffers[id]' in bind
 upload = w[w.index('std::optional<bool> beginMeshStaging(){'):w.index('if((!menuDomain&&(!vertices||!indices))||uploadedMap!=active->map)return false;')]
 perform = upload[upload.index('auto perform=['):upload.index('next.upload.advanceAvailable(perform,pageBudget)')]
-assert 'if(!meshStore.markWriting(id)||id>=meshBuffers.size())return false;' in perform
+assert 'if(!meshStore.markWriting(id)||id>=meshBuffers.size())return O::Failed;' in perform
 assert perform.index('markWriting') < perform.index('meshPages.copy(')
 assert 'meshPages.preload(id,' in perform and '->Lock(' not in perform
-page_copy = owner[owner.index('bool copy(uint32_t id'):owner.index('template<class PressureReplay>')]
+page_copy = owner[owner.index('bool copy(uint32_t id'):owner.index('template<class PressureReplay')]
 assert page_copy.index('->Lock(') < page_copy.index('source.copy(') < page_copy.index('->Unlock(')
 assert 'staging.upload[cursor]' in perform and 'staging.uploadBuffer[cursor]' in perform  # the cursor runs over the miss list
 assert upload.count('meshStore.beginStaging(pageKeys,') == 1 and upload.index('meshStore.beginStaging(pageKeys,') < upload.index('NorthlightGeometryMemory::admits(memory,budget)')
@@ -79,7 +79,7 @@ assert 'elidedPages=%zu elidedMiB=%.2f' in w and 'elidedPages=%zu deviceLocal=%u
 begin = upload[upload.index('std::vector<uint8_t> elidedPages;'):upload.index('syncMeshBuffers();')]
 assert 'meshStore.elidedMisses()' in begin and 'residentPages.reset();residentMap.clear();' in begin and 'active->meshPlan->payload.discard();' in begin
 assert begin.index('residentPages.reset()') < begin.index('payload.discard()')
-assert 'if(cpu.elided)return false;' in perform
+assert 'if(cpu.elided)return O::Failed;' in perform
 print('wiring ok')
 
 # File-backed pressure generations retain replay bytes. Normal snapshots may

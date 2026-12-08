@@ -1044,7 +1044,7 @@ struct WorldScreenEffectsTest {
         w.active=std::make_shared<WorldRenderer::Snapshot>();w.active->map=w.lastRequest.map;w.active->bvh=std::make_shared<NorthlightGI::BVH>();
         w.active->serial=1;w.active->atlas.resize(NorthlightGI::probeLayout().atlasSize());auto& entry=w.active->atlas[0];entry.occupied=true;entry.probe.valid=true;entry.probe.sh[0]={.3f,.4f,.5f};
         auto visibility=std::make_shared<NorthlightGI::ProbeLocalVisibility>();
-        for(auto& p:visibility->texels)p={0x3800,0,0,0x3c00};entry.probe.localVisibility=visibility;
+        for(unsigned i=0;i<visibility->Count;++i)visibility->setTexel(i,{0x3800,0,0,NorthlightGI::ProbeLocalVisibility::Uniform});entry.probe.localVisibility=visibility;
         auto coarse=std::make_shared<std::vector<NorthlightGI::ProbeAtlasEntry>>(w.active->atlas);
         (*coarse)[0].probe.sh[0]={.7f,.8f,.9f};w.active->coarseAtlas=coarse;
         w.uploaded=w.active->bvh;w.uploadedMap=w.active->map;w.vertices=vb;w.indices=ib;w.effects.shadows=shadows;w.effects.gi=false;
@@ -1066,10 +1066,16 @@ struct WorldScreenEffectsTest {
         auto combined=w.active->atlas;combined.insert(combined.end(),w.active->coarseAtlas->begin(),w.active->coarseAtlas->end());
         assert(probeLocalVisibility(w)&&!probeVisibilityChanged(w,combined));
         assert(SUCCEEDED(probeLocalVisibility(w)->LockRect(0,&lock,nullptr,D3DLOCK_READONLY)));
-        for(unsigned y=0;y<9;++y)assert(!std::memcmp(static_cast<const char*>(lock.pBits)+size_t(y)*lock.Pitch,w.active->atlas[0].probe.localVisibility->texels.data()+y*9,9*8));
+        const auto checkTile=[&](unsigned x,unsigned y,const auto& tile){
+            for(unsigned row=0;row<9;++row)for(unsigned col=0;col<9;++col){
+                const auto texel=tile.texel(row*9+col);
+                assert(!std::memcmp(static_cast<const char*>(lock.pBits)+size_t(y+row)*lock.Pitch+(x+col)*8,texel.data(),8));
+            }
+        };
+        checkTile(0,0,*w.active->atlas[0].probe.localVisibility);
         const auto layout=NorthlightGI::LocalProbeVisibility::atlas(n,2);const size_t index=size_t(n)*n*n;
         const unsigned cx=unsigned(index%layout.columns)*9,cy=unsigned(index/layout.columns)*9;
-        for(unsigned y=0;y<9;++y)assert(!std::memcmp(static_cast<const char*>(lock.pBits)+size_t(cy+y)*lock.Pitch+cx*8,(*w.active->coarseAtlas)[0].probe.localVisibility->texels.data()+y*9,9*8));
+        checkTile(cx,cy,*(*w.active->coarseAtlas)[0].probe.localVisibility);
         std::array<uint16_t,4> empty;std::memcpy(empty.data(),static_cast<const char*>(lock.pBits)+9*8,8);assert(empty[3]==0xbc00);
         assert(SUCCEEDED(probeLocalVisibility(w)->UnlockRect(0)));return image;
     }

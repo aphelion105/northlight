@@ -1,10 +1,32 @@
 #include "geometry_memory.h"
+#include "native_view_distance.h"
 #include <cassert>
 #include <cstdio>
 #include <string>
 using namespace NorthlightGeometryMemory;
-static unsigned GetTickCount(){return 1000;}
+static unsigned fixtureTick(){return 1000;}
+#define GetTickCount fixtureTick
 int main(){
+ // Native texture streaming is capped before the allocator reaches the
+ // geometry floor. A brief rebound during a world port cannot restore it.
+ {using namespace NorthlightNativeViewDistance;
+  AddressSpaceLimit limit;
+  assert(!limit.update(1200*MiB,512*MiB,0));
+  assert(limit.update(1023*MiB,512*MiB,100)&&limit.limited());
+  assert(effectiveDistance(1277,true)==800&&effectiveDistance(700,true)==700);
+  assert(!limit.update(1536*MiB,256*MiB,200));
+  assert(!limit.update(1535*MiB,256*MiB,12199)&&limit.limited());
+  assert(!limit.update(1536*MiB,256*MiB,12200));
+  assert(limit.update(1536*MiB,256*MiB,24200)&&!limit.limited());
+  assert(effectiveDistance(1277,false)==1277);
+  assert(limit.update(1200*MiB,95*MiB,25000)&&limit.limited());}
+ // Native loading can consume hundreds of MiB during an async walk.
+ // That transient must not turn a later cheap sample into a false refusal.
+ assert(noteWalk(915*MiB,335*MiB,false)==335*MiB);
+ assert(corrected(335*MiB)==335*MiB);
+ assert(noteWalk(915*MiB,335*MiB,true)==335*MiB);
+ assert(corrected(915*MiB)==335*MiB);
+ assert(noteWalk(335*MiB,335*MiB,true)==335*MiB);
  for(unsigned i=0;i<17;++i){
     EntryLift chunkLift,coldLift;auto entryBudget=buildBudget(64*MiB);Sample memory{600*MiB,120*MiB,true};
     if(i==1)memory.largest=40*MiB;
@@ -32,11 +54,21 @@ int main(){
     else{assert(chunkedLocal&&coldRecovery&&samples==2);assert(entryBudget.available>=(304*MiB));assert(admits(memory,entryBudget)==(i==9||i==12||i==16));}
     assert(entryBudget.largest>=33*MiB);
  }
+ // A hard scene entry on native x86 keeps its cold budget even when
+ // admitted by neither policy. A warm retry could consume the load's headroom.
+ {EntryLift chunkLift,coldLift;auto entryBudget=coldChunkBuildBudget();Sample memory{279*MiB,80*MiB,true};
+  bool chunkedLocal=true,coldRecovery=true;unsigned samples=0;auto workerMemory=[&](Budget){++samples;return memory;};
+#include "chunked_entry.inl"
+  assert(!samples&&coldRecovery&&chunkedLocal&&entryBudget.available==304*MiB&&!admits(memory,entryBudget));
+ }
  for(unsigned mode=0;mode<3;++mode){
     EntryLift entryLift,chunkLift,coldLift;const bool coldRecovery=mode==2,chunkedLocal=mode!=0;
-    const uint64_t entryAvailable=395*MiB,required=258*MiB,observed=240*MiB,requiredLargest=40*MiB;
+    const uint64_t entryAvailable=915*MiB,required=258*MiB,observed=257*MiB,requiredLargest=40*MiB;
+    assert(coldRefusalEntry(entryAvailable,358*MiB,258*MiB)==304*MiB);
+    const uint64_t anchor=coldRecovery?coldRefusalEntry(entryAvailable,observed,required):entryAvailable;
 #include "chunked_lift.inl"
     assert(entryLift.armed==(mode==0)&&chunkLift.armed==(mode==1)&&coldLift.armed==(mode==2));
+    if(coldRecovery)assert(coldLift.apply(coldChunkBuildBudget(),1001).available==306*MiB);
  }
  for(unsigned i=0;i<5;++i){
     bool localBuilt=i==4,localDeferred=false;Sample localSample;uint64_t localRequired=0,localLargest=0;std::string error;

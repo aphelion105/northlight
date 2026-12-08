@@ -22,7 +22,7 @@ inline float scalar(uint16_t bits){
     const float value=e?std::ldexp(float(1024+m),int(e)-25):std::ldexp(float(m),-24);
     return bits&0x8000?-value:value;
 }
-inline Vec3 plane(const std::array<uint16_t,4>& p){return {scalar(p[0]),scalar(p[1]),scalar(p[2])};}
+inline Vec3 plane(const ProbeLocalVisibility::Plane& p){return {scalar(p[0]),scalar(p[1]),scalar(p[2])};}
 inline Vec3 direction(unsigned x,unsigned y){
     Vec3 d(2.f*x/(Side-1)-1,2.f*y/(Side-1)-1,0);d.z=1-std::fabs(d.x)-std::fabs(d.y);
     const float t=std::max(-d.z,0.f);d.x+=d.x>=0?-t:t;d.y+=d.y>=0?-t:t;return normalized(d);
@@ -38,23 +38,25 @@ struct Directions {
     }
 };
 inline const Directions& directions(){static const Directions value;return value;}
-inline std::array<uint16_t,4> pack(const RayHit& hit,Vec3 origin,Vec3 ray){
+inline ProbeLocalVisibility::Plane pack(const RayHit& hit,Vec3 origin,Vec3 ray){
     if(!hit.hit)return {};
     const float d=dot(hit.geometricNormal,hit.position-origin);
     const Vec3 p=std::fabs(d)>1e-5f?hit.geometricNormal/d:ray/std::max(hit.distance,.0005f);
-    return {half(p.x),half(p.y),half(p.z),0};
+    return {half(p.x),half(p.y),half(p.z)};
 }
 inline void uniformTiles(ProbeLocalVisibility& value){
-    for(unsigned y=0;y<Side;++y)for(unsigned x=0;x<Side;++x){auto& p=value.texels[y*Side+x];bool same=true;
-        for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx){const auto& q=value.texels[std::min(y+dy,Side-1)*Side+std::min(x+dx,Side-1)];
-            same&=p[0]==q[0]&&p[1]==q[1]&&p[2]==q[2];}
-        p[3]=same?0x3c00:0;
+    for(unsigned y=0;y<Side;++y)for(unsigned x=0;x<Side;++x){
+        const unsigned i=y*Side+x;
+        bool same=true;
+        for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx)
+            same&=value.planes[i]==value.planes[std::min(y+dy,Side-1)*Side+std::min(x+dx,Side-1)];
+        value.setUniform(i,same);
     }
 }
 inline void build(ProbeLocalVisibility& value,const BVH& bvh,Vec3 position,float reach=Reach){
     const auto& table=directions();
-    for(unsigned i=0;i<table.rays.size();++i){if(table.first[i]!=i){value.texels[i]=value.texels[table.first[i]];continue;}
-        const Vec3 ray=table.rays[i];value.texels[i]=pack(bvh.tracePlane(position,ray,.0005f,reach),position,ray);}
+    for(unsigned i=0;i<table.rays.size();++i){if(table.first[i]!=i){value.planes[i]=value.planes[table.first[i]];continue;}
+        const Vec3 ray=table.rays[i];value.planes[i]=pack(bvh.tracePlane(position,ray,.0005f,reach),position,ray);}
     uniformTiles(value);
 }
 inline std::shared_ptr<const ProbeLocalVisibility> build(const BVH& bvh,Vec3 position,float reach=Reach){
@@ -65,10 +67,10 @@ inline std::shared_ptr<const ProbeLocalVisibility> build(const BVH& bvh,Vec3 pos
 inline std::shared_ptr<const ProbeLocalVisibility> overlay(const std::shared_ptr<const ProbeLocalVisibility>& base,const BVH* moving,Vec3 position){
     if(!base||!moving)return base;
     ProbeLocalVisibility value=*base;bool changed=false;
-    for(unsigned y=0;y<Side;++y)for(unsigned x=0;x<Side;++x){const Vec3 ray=directions().rays[y*Side+x],p=plane(base->texels[y*Side+x]);
+    for(unsigned y=0;y<Side;++y)for(unsigned x=0;x<Side;++x){const Vec3 ray=directions().rays[y*Side+x],p=plane(base->planes[y*Side+x]);
         const float denominator=dot(p,ray),limit=denominator>1e-6f?std::min(Reach,1/denominator):Reach;
         const auto hit=moving->tracePlane(position,ray,.0005f,limit);
-        if(hit.hit){value.texels[y*Side+x]=pack(hit,position,ray);changed=true;}}
+        if(hit.hit){value.planes[y*Side+x]=pack(hit,position,ray);changed=true;}}
     if(!changed)return base;
     uniformTiles(value);return std::make_shared<const ProbeLocalVisibility>(value);
 }
@@ -81,10 +83,10 @@ inline float visibility(const ProbeLocalVisibility& value,Vec3 delta){
     Vec3 d=delta/norm;
     if(d.z<0){const float x=d.x;d.x=(1-std::fabs(d.y))*(x>=0?1:-1);d.y=(1-std::fabs(x))*(d.y>=0?1:-1);}
     const float x=std::clamp((d.x*.5f+.5f)*(Side-1),0.f,float(Side-1)),y=std::clamp((d.y*.5f+.5f)*(Side-1),0.f,float(Side-1));
-    const unsigned ix=unsigned(x),iy=unsigned(y);const auto& first=value.texels[iy*Side+ix];
-    if(first[3]){float v=planeVisibility(plane(first),delta);v*=v;return v*v;}
+    const unsigned ix=unsigned(x),iy=unsigned(y),first=iy*Side+ix;
+    if(value.uniform(first)){float v=planeVisibility(plane(value.planes[first]),delta);v*=v;return v*v;}
     const float fx=x-ix,fy=y-iy;float result=0;
-    for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx){const auto& p=value.texels[std::min(iy+dy,Side-1)*Side+std::min(ix+dx,Side-1)];
+    for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx){const auto& p=value.planes[std::min(iy+dy,Side-1)*Side+std::min(ix+dx,Side-1)];
         result+=(dx?fx:1-fx)*(dy?fy:1-fy)*planeVisibility(plane(p),delta);}
     result*=result;return result*result;
 }

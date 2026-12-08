@@ -122,6 +122,10 @@ static bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
 // CPU wall-time samples include driver calls but never wait on the GPU.
 // 0.3.175 (S3): the clock of the effects buckets (effects_buckets.h), RenderProfile sample frames only.
 static std::int64_t qpcNow(){LARGE_INTEGER t;QueryPerformanceCounter(&t);return t.QuadPart;}
+static bool useWineVirtualMemoryBias(){
+    static const bool wine=GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version")!=nullptr;
+    return wine;
+}
 struct CpuScope {
     LONGLONG* elapsed;LARGE_INTEGER start={};
     static inline unsigned long long reads=0; /* clock reads of active scopes (RenderProfile: timer overhead) */
@@ -142,7 +146,7 @@ static NorthlightMemoryDiagnostics::Sample queryMemoryDiagnostic(void*) {
             const std::uint64_t next=std::uint64_t(reinterpret_cast<uintptr_t>(region.BaseAddress))+region.RegionSize;
             if(next<=address||next>UINTPTR_MAX)break;address=uintptr_t(next);
         }
-        sample.availableVirtual=NorthlightGeometryMemory::noteWalk(sample.availableVirtual,sample.totalFree); /* task 42: Wine overstates the API value */
+        sample.availableVirtual=NorthlightGeometryMemory::noteWalk(sample.availableVirtual,sample.totalFree,useWineVirtualMemoryBias());
         sample.valid=true;
     }
     sample.tick=GetTickCount();
@@ -413,6 +417,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     NorthlightGpuBudget::WaitSignal gpuBound,replayWait;std::uint64_t replayWaitPrevNs=0,replaySkipPrev=0,eventGpuWaitPrevNs=0;std::int64_t boundQpc=0,cpuBudgetQpc=0,cpuEffectsQpc=0;NorthlightGpuBudget::Controller cpuBudget;double cpuBudgetLastMs=0;bool boundKnown=false,gpuLimited=true,cpuLimited=true,replayKnown=false;
     std::unique_ptr<NorthlightMemoryDiagnostics::Sampler> memoryDiagnostics; /* also feeds the functional memory guard */
     NorthlightMemoryGuard::Guard memoryGuard;
+    NorthlightNativeViewDistance::AddressSpaceLimit nativeViewMemory;
     IDirect3DSurface9* worldDepth=nullptr;
     D3DSURFACE_DESC worldDepthDesc={};bool worldDepthDescKnown=false; // 0.3.196 (task 12): worldDepth's desc (a held reference, so the object and its desc are fixed); cleared when worldDepth is dropped
     std::unique_ptr<NorthlightAOActorStencil> aoActorMask;
@@ -3927,7 +3932,7 @@ public:
             static_cast<ExtensionDevice*>(device)->releaseCoverageTarget(slot,surface);
         });
         gpuScene=std::make_shared<NorthlightGpuScene::Scene>(ext,shareMaterialCapacity);
-        world=std::make_unique<WorldRenderer>(ext,gpuScene);world->setEffectsBuckets(&effectsBuckets);world->setMaterialProfiler(materialProfile.get());
+        world=std::make_unique<WorldRenderer>(ext,gpuScene,sizeof(void*)==4&&native);world->setEffectsBuckets(&effectsBuckets);world->setMaterialProfiler(materialProfile.get());
 #ifndef NORTHLIGHT_REPLAY_STAND
         const bool dxvk311Stream=presentation.dxvk&&presentation.stream&&
             NorthlightStream::dxvk311EventPayload.load(std::memory_order_relaxed);
@@ -3949,6 +3954,11 @@ public:
             const unsigned warmupMs=override&&std::strcmp(override,"0")==0?0:dxvkX86?x86ShaderWarmupMs:50;
             world->setNativeLightShaderWarmup(warmupMs);
             logf("NATIVE_DIRECT shader warmup ms=%u",warmupMs);
+        }else if(sizeof(void*)==4&&native&&!presentation.dxvk){
+            // A newly composed receiver pair can make the native driver
+            // serialize its command queue if it is submitted in the same frame.
+            world->setNativeLightShaderWarmup(x86ShaderWarmupMs);
+            logf("NATIVE_DIRECT native shader warmup ms=%u",x86ShaderWarmupMs);
         }
 #endif
         bool expandedLights=NorthlightNativeMoreLights::available;
@@ -3964,6 +3974,7 @@ public:
             const auto config=NorthlightSettings::configOf(docs,"");nativeMoreLights->limits(config.nativeLightLimits[0],config.nativeLightLimits[1]);}
         // Shader parity and buffer lock flags are independent backend contracts.
         world->setHdrBaseCompositeEnabled(backendHdrBaseComposite);
+        if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads();
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
         surface=std::make_unique<NorthlightSurfaceRenderer>(ext);
         bool reuseNormalReplayBindings=sizeof(void*)==8&&presentation.dxvk&&presentation.stream;
@@ -4075,6 +4086,7 @@ public:
         memmap("create");
     }
     ~Device() {
+        if(nativeViewMemory.limited())NorthlightNativeViewDistance::pressureLimit.store(false,std::memory_order_release);
 #ifdef NORTHLIGHT_NATIVE_GX
         const void* planetOwner=this;
         d3d9OutlandPlanetOwner.compare_exchange_strong(planetOwner,nullptr,std::memory_order_relaxed);
@@ -4614,6 +4626,13 @@ public:
                         const std::uint64_t demand=world?world->geometryMemoryDemand.load(std::memory_order_relaxed):0;
                         const auto decision=memoryGuard.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick),demand,DWORD(sample.startedTick));
                         memoryTrim=decision.trim;
+                        if(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
+                           !useWineVirtualMemoryBias()&&nativeViewMemory.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick))){
+                            NorthlightNativeViewDistance::pressureLimit.store(nativeViewMemory.limited(),std::memory_order_release);
+                            logf("MEMORY native view-distance pressure=%u capYards=%u availableMiB=%llu largestMiB=%llu",
+                                 unsigned(nativeViewMemory.limited()),NorthlightNativeViewDistance::PressureYards,
+                                 (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20));
+                        }
                         if(decision.afterTrim)logf("MEMORY guard after-trim exactWalk=1 availableVirtualMiB=%llu largestFreeMiB=%llu regions=%llu pressure=%u trims=%u sampleTick=%llu",
                             (unsigned long long)(sample.availableVirtual>>20),(unsigned long long)(sample.largestFree>>20),(unsigned long long)sample.regions,unsigned(memoryGuard.pressure()),memoryGuard.trims(),(unsigned long long)sample.tick);
                         if(decision.entered||decision.recovered||decision.capsChanged){

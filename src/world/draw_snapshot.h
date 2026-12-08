@@ -197,7 +197,7 @@ class Frame {
         decltype(decodedLookup_) lookup;
     };
     std::weak_ptr<const bool> retiringIndices_;
-    size_t decodedBytes_=sizeof(decoded_);
+    size_t decodedBytes_=sizeof(decoded_),decodedLimit_=IndexCacheLimit;
     NorthlightIntrusiveLRU::List<DecodedEntry> decodedLRU_;
     std::array<size_t,1024> decodedFree_{};size_t decodedFreeCount_=1024;
     unsigned indexHits_=0,indexMisses_=0;
@@ -299,7 +299,7 @@ private:
         std::unordered_map<std::uint64_t,CacheEntry> entries;
         std::unordered_multimap<std::uint64_t,CacheEntry*> identities;
         NorthlightIntrusiveLRU::List<CacheEntry> lru;
-        std::vector<Frame*> members;size_t bytes=0,limit=0;unsigned serial=0;std::uint64_t generation=0;
+        std::vector<Frame*> members;size_t bytes=0,limit=0,ceiling=std::numeric_limits<size_t>::max();unsigned serial=0;std::uint64_t generation=0;
         std::shared_ptr<NorthlightSourceIdentity::Ledger> live=std::make_shared<NorthlightSourceIdentity::Ledger>();size_t metadataBytes=0;
         std::weak_ptr<const bool> retiring;
     };
@@ -316,6 +316,7 @@ private:
     size_t cacheLimit_=SnapshotCacheLimit;unsigned frame_=0;
     std::uint64_t predictionGeneration_=0;unsigned sharedSourceHits_=0;
     void refreshSourceLimit(){sources_->limit=0;for(const auto* member:sources_->members)sources_->limit+=std::min(member->cacheLimit_,std::numeric_limits<size_t>::max()-sources_->limit);
+        sources_->limit=std::min(sources_->limit,sources_->ceiling);
         if(sources_->replayCandidates&&sources_->limit<ReplayCandidateBytes){sources_->replayCandidates.reset();sources_->bytes-=ReplayCandidateBytes;sources_->metadataBytes-=ReplayCandidateBytes;}
         while(sources_->bytes>sources_->limit&&!sources_->entries.empty())evictOldest();}
     struct History {std::uint64_t logical=0,full=0;bool valid=false,evicted=false;std::uint16_t epoch=0;};
@@ -620,6 +621,11 @@ public:
     // Memory guard: at most SnapshotCacheLimit; evicts oldest down to the new cap now.
     // Entries are shared immutable meshes, so holders of an evicted mesh keep it valid.
     void setSnapshotCacheLimit(size_t bytes){cacheLimit_=std::min(bytes,SnapshotCacheLimit);refreshSourceLimit();}
+    void setSharedSourceCeiling(size_t bytes){sources_->ceiling=bytes;refreshSourceLimit();}
+    void setIndexCacheLimit(size_t bytes){
+        decodedLimit_=std::clamp(bytes,sizeof(decoded_),IndexCacheLimit);
+        while(decodedBytes_>decodedLimit_)evictOldestPlan();
+    }
     size_t snapshotCacheLimit()const{return cacheLimit_;}
     void sampleMaintenance(bool value){sampleMaintenance_=value;}
     const Maintenance& maintenance()const{return maintenance_;}
@@ -673,23 +679,26 @@ private:
         else for(unsigned i=0;i<8;++i){std::uint32_t word;std::memcpy(&word,data+((bytes-4)*i)/7,4);h^=word;h*=1099511628211ull;}
         return h;
     }
+    bool evictOldestPlan(){
+        auto* oldest=decodedLRU_.oldest();if(!oldest)return false;
+        const auto slot=oldest->slot;
+        if(recent_==oldest)recent_=nullptr;
+        auto range=decodedLookup_.equal_range(oldest->fingerprint);
+        for(auto it=range.first;it!=range.second;++it)if(it->second==oldest){decodedLookup_.erase(it);break;}
+        ++maintenance_.indexEvictions;maintenance_.indexEvictedBytes+=oldest->bytes;
+        decodedBytes_-=oldest->bytes;decodedLRU_.remove(*oldest);decoded_[slot].reset();decodedFree_[decodedFreeCount_++]=slot;
+        return true;
+    }
     void rememberPlan(const void* data,size_t rawBytes,std::uint64_t hash,D3DFORMAT format,
                       const Draw& draw,const Mesh& mesh,UINT low,UINT high){
         if(!sources_->retiring.expired()||!retiringIndices_.expired())return;
         try {
             const size_t estimate=sizeof(DecodedEntry)+128+rawBytes+mesh.indices.size()*sizeof(UINT)+copyRuns_.size()*sizeof(CopyRun);
-            if(estimate>IndexCacheLimit-sizeof(decoded_))return;
+            if(estimate>decodedLimit_-sizeof(decoded_))return;
             const auto makeRoom=[&](size_t bytes){
-                MaintenanceTimer timer(sampleMaintenance_&&(!decodedFreeCount_||bytes>IndexCacheLimit-decodedBytes_)?&maintenance_.indexMs:nullptr);
-                while(!decodedFreeCount_||bytes>IndexCacheLimit-decodedBytes_){
-                    auto* oldest=decodedLRU_.oldest();if(!oldest)return decoded_.size();
-                    const auto slot=oldest->slot;
-                    if(recent_==oldest)recent_=nullptr;
-                    auto range=decodedLookup_.equal_range(oldest->fingerprint);
-                    for(auto it=range.first;it!=range.second;++it)if(it->second==oldest){decodedLookup_.erase(it);break;}
-                    ++maintenance_.indexEvictions;maintenance_.indexEvictedBytes+=oldest->bytes;
-                    decodedBytes_-=oldest->bytes;decodedLRU_.remove(*oldest);decoded_[slot].reset();decodedFree_[decodedFreeCount_++]=slot;
-                }
+                MaintenanceTimer timer(sampleMaintenance_&&(!decodedFreeCount_||bytes>decodedLimit_-decodedBytes_)?&maintenance_.indexMs:nullptr);
+                while(!decodedFreeCount_||bytes>decodedLimit_-decodedBytes_)
+                    if(!evictOldestPlan())return decoded_.size();
                 return decodedFree_[decodedFreeCount_-1];
             };
             if(makeRoom(estimate)==decoded_.size())return;
@@ -699,7 +708,7 @@ private:
             entry->minimum=draw.minimum;entry->vertices=draw.vertices;entry->format=format;
             entry->low=low;entry->high=high;entry->count=mesh.vertexCount;entry->compacted=compacted_;entry->fingerprint=hash;
             entry->bytes=sizeof(DecodedEntry)+128+entry->raw.capacity()+entry->indices.capacity()*sizeof(UINT)+entry->runs.capacity()*sizeof(CopyRun);
-            if(entry->bytes>IndexCacheLimit-sizeof(decoded_))return;
+            if(entry->bytes>decodedLimit_-sizeof(decoded_))return;
             size_t slot=makeRoom(entry->bytes);if(slot==decoded_.size())return;
             decodedLookup_.emplace(hash,entry.get());
             entry->slot=slot;--decodedFreeCount_;decodedLRU_.append(*entry);decodedBytes_+=entry->bytes;recent_=entry.get();decoded_[slot]=std::move(entry);

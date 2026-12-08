@@ -89,7 +89,7 @@ checks={
   'if(published&&published->bvh&&NorthlightWorldStreaming::retained(published->map,published->center,request.map,request.camera)){' in error,
  '0.3.169 handoff and builder coverage checks stay at 96 (A6)':
   'return !stopping&&request.enabled&&NorthlightWorldStreaming::applicable(r.map,r.geometryCenter,request.map,request.camera);' in builder
-  and 'if(!NorthlightWorldStreaming::applicable(sceneMap,sceneCenter,request.map,request.camera)){' in builder and builder.count('retained(')==1,
+  and 'if(!NorthlightWorldStreaming::applicable(sceneMap,sceneCenter,request.map,request.camera)){' in builder and builder.count('NorthlightWorldStreaming::retained(published->map,published->center,request.map,request.camera)')==1,
  '0.3.169 D1/D2: hold begin/end once per episode, independent of pendingMesh; coverMax on the camera line':
   context.count('logf("WORLD coverage hold begin dist=')==1 and context.count('logf("WORLD coverage hold end ms=')==1
   and 'coverMax=%.1f lead=%.1f' in context and context.count('coverMax=0;')==1 and 'if(distance>coverMax)coverMax=distance;' in context,

@@ -57,6 +57,10 @@ struct ProbeMaterialCombiner {
     uint8_t alphaScale = 1, colorScale = 1;
 };
 
+struct MaterialTexelSlab {
+    static constexpr size_t Capacity=64u*1024u,MaxSlice=Capacity/2;
+};
+
 struct WorldMaterial {
     // Linear diffuse reflectance multiplied by decoded sRGB texture color.
     Vec3 albedo = Vec3(.5f, .5f, .5f);
@@ -67,6 +71,19 @@ struct WorldMaterial {
     std::shared_ptr<const uint8_t> sharedTexels;size_t sharedTexelBytes=0;
     TexelView texels()const{return {sharedTexels?sharedTexels.get():rgba.data(),sharedTexels?sharedTexelBytes:rgba.size()};}
     size_t texelCapacity()const{return sharedTexels?sharedTexelBytes:rgba.capacity();}
+    // Identity of the allocation containing an immutable slice. sharedTexels
+    // owns the allocation; the base is used only for footprint accounting.
+    const uint8_t* texelSlab=nullptr;
+    void shareTexelsFrom(const WorldMaterial& other){
+        sharedTexels=other.sharedTexels;sharedTexelBytes=other.sharedTexelBytes;texelSlab=other.texelSlab;
+    }
+    const void* texelStorage()const{return sharedTexels&&texelSlab?texelSlab:sharedTexels.get();}
+    size_t texelStorageCapacity()const{return sharedTexels&&texelSlab?MaterialTexelSlab::Capacity:texelCapacity();}
+    void accountTexels(NorthlightMemoryFootprint::Counter& memory)const{
+        using namespace NorthlightMemoryFootprint;
+        if(!sharedTexels){memory.vector(Texels,rgba);return;}
+        if(memory.visit(texelStorage())){memory.add(Texels,texelStorageCapacity());memory.add(Metadata,64);}
+    }
     float alphaCutoff = .5f;
     // Runtime sampler modes, matching D3DTEXTUREADDRESS: wrap=1, mirror=2, clamp=3.
     // Not serialized; cached FGS2/FGS3 materials retain the wrap default.
@@ -121,7 +138,7 @@ struct WorldScene {
     void accountMemory(NorthlightMemoryFootprint::Counter& memory)const {
         using namespace NorthlightMemoryFootprint;
         vertices.accountMemory(memory,Vertices);triangles.accountMemory(memory,Triangles);memory.vector(Metadata,materials);
-        for(const auto& material:materials){if(material.sharedTexels){if(memory.visit(material.sharedTexels.get())){memory.add(Texels,material.texelCapacity());memory.add(Metadata,64);}}else memory.vector(Texels,material.rgba);}
+        for(const auto& material:materials)material.accountTexels(memory);
         memory.vector(Vertices,secondUv);
         memory.vector(Vertices,mirrorVertexLight);
         for(const auto& m:materials)if(m.probeCombiner&&memory.visit(m.probeCombiner.get())){
@@ -134,7 +151,12 @@ struct WorldScene {
     }
     size_t retainedBytes()const {
         size_t n=sizeof(*this)+vertices.capacity()*sizeof(WorldVertex)+vertices.overhead()+triangles.capacity()*sizeof(WorldTriangle)+triangles.overhead()+materials.capacity()*sizeof(WorldMaterial)+completePlacements.capacity()*sizeof(WorldPlacementCoverage);
-        for(size_t i=0;i<materials.size();++i){const auto& m=materials[i];bool seen=false;if(m.sharedTexels)for(size_t j=0;j<i;++j)if(materials[j].sharedTexels==m.sharedTexels){seen=true;break;}if(!seen)n+=m.texelCapacity()+(m.sharedTexels?64:0);}
+        for(size_t i=0;i<materials.size();++i){
+            const auto& m=materials[i];const auto* storage=m.texelStorage();
+            bool seen=false;
+            if(storage)for(size_t j=0;j<i;++j)if(materials[j].texelStorage()==storage){seen=true;break;}
+            if(!seen)n+=m.texelStorageCapacity()+(storage?64:0);
+        }
         n+=secondUv.capacity()*sizeof(secondUv[0]);
         n+=mirrorVertexLight.capacity()*sizeof(uint32_t);
         for(const auto& m:materials)if(m.probeCombiner){
@@ -317,6 +339,11 @@ private:
     struct BuildBox { Vec3 low, high, cl, ch; };
     struct TriangleBox { Vec3 low, high; };
     TriangleBox triangleBox(uint32_t index,const TriangleBox* cached)const;
+    Vec3 triangleCenter(uint32_t index)const{
+        if(!centers_.empty())return centers_[index];
+        const auto& t=scene_.triangles[index];
+        return (scene_.vertices[t.v0].position+scene_.vertices[t.v1].position+scene_.vertices[t.v2].position)/3.f;
+    }
     BuildBox bounds(uint32_t start, uint32_t count,const TriangleBox* cached) const;
     uint32_t sahSplit(uint32_t start, uint32_t count, const BuildBox& box, BuildBox (&child)[2],const TriangleBox* cached);
     uint32_t makeSah(uint32_t start, uint32_t count, const BuildBox& box,const TriangleBox* cached);
@@ -402,8 +429,41 @@ PreparedLighting prepareLighting(const Lighting& lighting);
 struct DistanceMoment { float mean = 0, meanSquare = 0; };
 struct ProbeLocalVisibility {
     static constexpr unsigned Side=9;
-    // FP16 blocker plane xyz; w identifies identical 2x2 planes.
-    std::array<std::array<uint16_t,4>,Side*Side> texels{};
+    static constexpr unsigned Count=Side*Side;
+    using Plane=std::array<uint16_t,3>;
+    using Texel=std::array<uint16_t,4>;
+    static constexpr uint16_t Uniform=0x3c00, Missing=0xbc00;
+
+    ProbeLocalVisibility()=default;
+    ProbeLocalVisibility(const ProbeLocalVisibility& other):planes(other.planes),flags(other.flags){}
+    ProbeLocalVisibility& operator=(const ProbeLocalVisibility&)=delete;
+
+    uint64_t identity()const noexcept{return identity_;}
+    bool uniform(unsigned i)const noexcept{return flag(i)==1;}
+    Texel texel(unsigned i)const noexcept{
+        const auto& p=planes[i];
+        constexpr uint16_t markers[]={0,Uniform,Missing};
+        return {p[0],p[1],p[2],markers[flag(i)]};
+    }
+    void setTexel(unsigned i,const Texel& p)noexcept{
+        planes[i]={p[0],p[1],p[2]};
+        setFlag(i,p[3]==Missing?2:unsigned(p[3]==Uniform));
+    }
+    void setUniform(unsigned i,bool same)noexcept{setFlag(i,same);}
+    std::array<Plane,Count> planes{};
+
+private:
+    // The FP16 plane bits are copied verbatim. The shader receives the same
+    // three marker values from two bits per texel.
+    std::array<uint8_t,(Count+3)/4> flags{};
+    static inline std::atomic<uint64_t> nextIdentity{1};
+    const uint64_t identity_=nextIdentity.fetch_add(1,std::memory_order_relaxed);
+
+    unsigned flag(unsigned i)const noexcept{return (flags[i/4]>>(2*(i%4)))&3;}
+    void setFlag(unsigned i,unsigned value)noexcept{
+        const unsigned shift=2*(i%4);
+        flags[i/4]=uint8_t((flags[i/4]&~(3u<<shift))|(value<<shift));
+    }
 };
 struct Probe {
     Vec3 position;

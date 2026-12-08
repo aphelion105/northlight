@@ -47,7 +47,7 @@ expected={
  ('static_shadow_gpu.h','r.ib'):(F,Fresh,'D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,&r->ib'),
  ('world_mesh_pool.h','page.vb'):('flags',Pooled,'CreateVertexBuffer(capacity,usage,0,pool,&slot.vb'),
  ('world_mesh_pool.h','page.ib'):('flags',Pooled,'CreateIndexBuffer(capacity,usage,D3DFMT_INDEX16,pool,&slot.ib'),
- ('live_terrain_gpu.h','vertices_'):('discarding?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vertices_'),
+ ('live_terrain_gpu.h','vertices_'):('flags','MANAGED or DEFAULT|DYNAMIC','CreateVertexBuffer(UINT(size_t(capacity)*sizeof(Vertex)),usage,0,pool,&vertices_'),
  ('static_shadow_gpu.h','instances_'):('flags',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&instances_'),
  ('live_terrain_indices.h','buffer_'):('slot.flags',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&buffer_'),
  ('shadow_palette_pass.h','ids'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,ids.out()'),
@@ -90,9 +90,15 @@ for name,text in sources.items():
         pool,usage=a[3],a[1]
         if name=='world_mesh_pool.h' and a[4] in ('&slot.vb','&slot.ib'):
             assert pool=='pool' and usage=='usage'
-            assert 'const DWORD usage=D3DUSAGE_WRITEONLY|(pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0);' in text
+            assert 'const DWORD usage=D3DUSAGE_WRITEONLY|(!staticDefaultPages_&&pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0);' in text
             assert 'D3DPOOL pool=D3DPOOL_MANAGED' in sources['world_renderer.h']
             continue # explicitly classified pooled creations; Lock(0) synchronizes reuse
+        if name=='live_terrain_gpu.h' and a[4]=='&vertices_':
+            assert pool=='pool' and usage=='usage'
+            assert 'create(D3DUSAGE_WRITEONLY,D3DPOOL_MANAGED)' in text
+            assert 'create(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,D3DPOOL_DEFAULT)' in text
+            assert 'const DWORD flags=managed_?0:discarding?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE;' in text
+            continue
         if 'D3DPOOL_DEFAULT' in pool and 'D3DUSAGE_DYNAMIC' not in usage:creates.append((name,a[4]))
         else:assert 'D3DPOOL_MANAGED' in pool or 'D3DUSAGE_DYNAMIC' in usage,(name,a)
 assert sorted(creates)==sorted([('scene_native_store.h','&built.vb[s]'),('scene_native_store.h','&built.ib'),('scene_native_store.h','&batch->vb'),('scene_native_store.h','&batch->ib'),('replay_gpu_batches.h','&built->vertices[s]'),('replay_gpu_batches.h','&built->indices'),('replay_gpu_batches.h','&batch->vertices'),
@@ -194,11 +200,10 @@ print('PASS replay copies wiring: gate set before the first buffer, wrapper hook
 # retains driver synchronization before reuse; NOOVERWRITE would be unsafe.
 page_stage=sources['world_mesh_publication.inl']
 page_create=sources['world_mesh_pool.h']
-assert 'pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0' in page_create
 assert 'store.writable(id)' in page_create
 assert 'payload.pages->defaultPool()?D3DPOOL_DEFAULT:D3DPOOL_MANAGED' in page_stage
 assert 'slot.vbFresh=true;' in page_create and 'slot.ibFresh=true;' in page_create
-assert '(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0)' in page_create
+assert '!staticDefaultPages_&&(vertex?page.vbFresh:page.ibFresh)&&pool==D3DPOOL_DEFAULT?DWORD(D3DLOCK_NOOVERWRITE):DWORD(0)' in page_create
 page_commit=page_stage[page_stage.index('const auto stagedPages=meshStore.commit();'):]
 assert 'for(auto id:meshStore.table())if(id<meshBuffers.size())meshBuffers[id].vbFresh=meshBuffers[id].ibFresh=false;' in page_commit
-print('PASS pooled pages: fresh DEFAULT NOOVERWRITE only before first publication; synchronized Lock(0) for drawable reuse')
+print('PASS pooled pages: fresh dynamic DEFAULT NOOVERWRITE; synchronized Lock(0) for native static pages and drawable reuse')
