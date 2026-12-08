@@ -39,7 +39,7 @@ public:
 // The independent renderer-stability lifecycle below may already own the shared subclass. hotkey: the
 // SettingsOverlayKey text ("Ctrl+Shift+F11"; empty or null = that default; unusable = the default and one log line).
 // service may be null (the window then says the settings are unavailable). device is the real (extension) device; it is AddRef'ed.
-std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* hotkey,std::shared_ptr<NorthlightSettings::Service> service,Log log);
+std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* hotkey,std::shared_ptr<NorthlightSettings::Service> service,Log log,bool dxvk=false);
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
 std::unique_ptr<Overlay> createVulkan(HWND window, const NorthlightNativeClient::VulkanSettingsHost& host,
     const char* hotkey, std::shared_ptr<NorthlightSettings::Service> service, Log log);

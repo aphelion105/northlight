@@ -28,6 +28,8 @@ public:
     void performanceDevice(IDirect3DDevice9* device);
     void performanceAdapter(const NorthlightPerformance::Adapter& adapter);
     void calibrationAvailable(bool available);
+    // Name shown in the window header; defaults to VULKAN or D3D9 from the constructor flag.
+    void graphicsApi(const char* name);
     bool hudEnabled()const;
     void drawHud(float scale);
     // While the window is closed (no ImGui needed): advances pending service work (preview, clear, commit result, snapshot).

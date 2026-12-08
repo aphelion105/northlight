@@ -669,6 +669,7 @@ struct SettingsPanel::State {
     D::Draft draft;
     SettingsPanel::CalibrationDraw calibrationDraw;
     bool vulkan=false;
+    std::string graphicsApi;                     // header label; empty = VULKAN/D3D9 from `vulkan`
     std::string hostUnavailableReason;           // layer host: replaces the generic Vulkan sentence
     void (*hostDiagnostics)(float scale)=nullptr; // layer host: extra section on the Diagnostics page
     bool calibrationBackendReady=true;
@@ -2234,6 +2235,7 @@ void SettingsPanel::performanceAdapter(const NorthlightPerformance::Adapter& inf
 }
 bool SettingsPanel::hudEnabled()const{return s->monitoringHud;}
 void SettingsPanel::calibrationAvailable(bool available){s->calibrationBackendReady=available;}
+void SettingsPanel::graphicsApi(const char* name){s->graphicsApi=name?name:"";}
 void SettingsPanel::drawHud(float scale){
     const auto* view=ImGui::GetMainViewport();s->scale=scale;
     ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x+12*scale,view->WorkPos.y+12*scale),ImGuiCond_Always);
@@ -2266,7 +2268,7 @@ bool SettingsPanel::draw(float scale){
                                   view->WorkPos.y+std::clamp(view->WorkSize.y-initial.y-margin,0.f,96*scale)),ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(initial,ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(560*scale,maximum.x),std::min(360*scale,maximum.y)),maximum);
-    char title[96];std::snprintf(title,sizeof title,"Northlight settings | build %.12s###NorthlightSettings",NORTHLIGHT_SOURCE_ID);
+    char title[96];std::snprintf(title,sizeof title,"Northlight settings | %s | build %.12s###NorthlightSettings",st.graphicsApi.empty()?(st.vulkan?"VULKAN":"D3D9"):st.graphicsApi.c_str(),NORTHLIGHT_SOURCE_ID);
     if(!ImGui::Begin(title,&open,ImGuiWindowFlags_NoCollapse)){
         if(st.comparing){st.comparing=false;st.wantPreview=true;}
         ImGui::End();

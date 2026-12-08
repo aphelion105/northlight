@@ -460,6 +460,7 @@ class Impl final : public Overlay {
 #else
         panel=std::make_unique<SettingsPanel>(service,hotkeyName,std::move(calibration),!device);
 #endif
+        if(dxvk)panel->graphicsApi("DXVK");
         if(device)panel->performanceDevice(device);
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
         else setVulkanPerformanceAdapter();
@@ -681,6 +682,7 @@ class Impl final : public Overlay {
         background.store(panel->unsaved()||panel->pending()||panel->hudEnabled());
     }
 public:
+    bool dxvk=false; // D3D9 device is DXVK: the settings header names it
     Impl(IDirect3DDevice9* d,std::shared_ptr<NorthlightSettings::Service> s,Log l,std::string key):device(d),service(std::move(s)),log(l),hotkeyName(std::move(key)){device->AddRef();}
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
     Impl(const NorthlightNativeClient::VulkanSettingsHost& host,std::shared_ptr<NorthlightSettings::Service> s,Log l,std::string key)
@@ -770,7 +772,7 @@ std::unique_ptr<Overlay> createVulkan(HWND window,const NorthlightNativeClient::
 }
 #endif
 
-std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* key,std::shared_ptr<NorthlightSettings::Service> service,Log log){
+std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* key,std::shared_ptr<NorthlightSettings::Service> service,Log log,bool dxvk){
     char line[256];
     if(!enabled){if(log)log("OVERLAY off: [Renderer] SettingsOverlay=0 (no settings input)");return nullptr;}
     if(!device)return nullptr;
@@ -789,6 +791,7 @@ std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char
     if(!install(window,why)){std::snprintf(line,sizeof line,"OVERLAY unavailable: %s",why);if(log)log(line);return nullptr;}
     try{
         auto overlay=std::make_unique<Impl>(device,std::move(service),log,In::hotkeyName(hotkey));
+        overlay->dxvk=dxvk;
         hook.overlayOwner.store(device,std::memory_order_release);
         hook.active.store(true,std::memory_order_release);
         std::snprintf(line,sizeof line,"OVERLAY ready: %s shows the Northlight settings (window=%p unicode=%d)",In::hotkeyName(hotkey).c_str(),static_cast<void*>(window),int(hook.unicode.load()));
