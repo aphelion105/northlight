@@ -27,6 +27,20 @@
 		{"rva": "0x36d7ee", "size": 14, "hash": "0xe75389e31cc0574c"},
 		{"rva": "0x36d839", "size": 15, "hash": "0xb8e93784428a056a"}
 	  ]
+	},
+	"8ec2bd420e062170acbd9b30d0940316ae17d1040ff10d356f6da5c830fafdcc": {
+	  "note": "WowClient64.exe, PE timestamp 0x6b184e78, image size 0x2323000",
+	  "quality": "0x1d66004",
+	  "dirty": "0x120f7ec",
+	  "cvar": "0x1fb5510",
+	  "proofs": [
+		{"rva": "0x90ea68", "size": 72, "hash": "0x2d36de1e177d9058"},
+		{"rva": "0x90de40", "size": 65, "hash": "0x792bcbfa365d4127"},
+		{"rva": "0x36d62e", "size": 30, "hash": "0x8574daec819864be"},
+		{"rva": "0x36d6c8", "size": 23, "hash": "0x669ac8952b45f8de"},
+		{"rva": "0x36d7ee", "size": 14, "hash": "0xe75389e31cc0574c"},
+		{"rva": "0x36d839", "size": 15, "hash": "0xb8e93784428a056a"}
+	  ]
 	}
   }
 }
