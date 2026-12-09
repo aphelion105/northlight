@@ -47,6 +47,17 @@ inline bool listedBuild(BuildFields& out){
     std::string sha;
     return clientSha256(sha)&&findBuild(text,sha,out);
 }
+/// Returns the native x64 shadow fields for the running client build.
+/// 
+/// Resolves and caches the addresses of:
+/// - `quality`: the client's extShadowQuality value.
+/// - `dirty`: the shadow state dirty flag.
+/// - `cvar`: the cvar numeric-value storage used for the configured quality.
+/// 
+/// The resolver verifies the executable image and looks up the build-specific
+/// RVAs and code proofs in northlight-client-builds.json. It validates that
+/// those addresses and code signatures lie inside the expected image regions.
+/// Returns zero-filled fields when the build is unsupported or verification fails.
 inline const X64ShadowFields& x64Fields(){
     static const X64ShadowFields fields=[]()->X64ShadowFields{
         const auto& image=NorthlightX64World::verifiedImage();
@@ -54,32 +65,21 @@ inline const X64ShadowFields& x64Fields(){
         IMAGE_DOS_HEADER dos{};
         IMAGE_NT_HEADERS64 nt{};
         if(!base||!NorthlightX64World::read(base,dos)||!NorthlightX64World::read(base+dos.e_lfanew,nt))return {};
-        using NorthlightX64World::CodeProof;
         // extShadowQuality registration, mode setter, dirty processing and
         // the producer's level-zero exit. The newer build inlines map cleanup.
-        constexpr CodeProof original[]={
-            {0x6bc148,72,UINT64_C(0x7ba88348f7a86cf1)}, {0x2675c7,21,UINT64_C(0x8b87c2c14c525390)},
-            {0x267638,39,UINT64_C(0x75413e981bf90592)}, {0x26769b,24,UINT64_C(0x91a001b43a5c8ebf)}};
-        constexpr CodeProof updated[]={
-            {0x87e4d8,72,UINT64_C(0x89bd7b744714a9e6)}, {0x87d8b0,65,UINT64_C(0x16fc725dbcc61496)},
-            {0x307bae,21,UINT64_C(0x997a5ad74cf21b1d)}, {0x307c48,23,UINT64_C(0x92cd1ffaafc94b0b)},
-            {0x307d4e,15,UINT64_C(0x7df0f2349ffbc5b5)}, {0x307d99,23,UINT64_C(0x55ba0af536e67504)}};
         const auto match=[&](const auto& proof,X64ShadowFields rva)->X64ShadowFields{
             if(!image.data.contains(rva.quality,4)||!image.data.contains(rva.dirty,4)||
                !image.data.contains(rva.cvar,sizeof(uintptr_t)))return {};
             for(const auto& part:proof)if(!image.text.contains(part.rva,part.size))return {};
             if(!NorthlightX64World::verifyCode(base,proof))return {};
-            return {base+rva.quality,base+rva.dirty,base+rva.cvar};
+
+            return {base+rva.quality,base+rva.dirty, base+rva.cvar};
         };
         // A build listed in the JSON beside this module is identified by the SHA-256 of its executable.
         if(BuildFields listed;listedBuild(listed)){
             const auto fields=match(listed.proofs,{listed.quality,listed.dirty,listed.cvar});
             if(fields.quality)return fields;
         }
-        if(nt.FileHeader.TimeDateStamp==0x6b05ba65&&nt.OptionalHeader.SizeOfImage==0x1edf000)
-            return match(original,{0x1926bcc,0xe22474,0x1b73450});
-        if(nt.FileHeader.TimeDateStamp==0x6b0dd6ba&&nt.OptionalHeader.SizeOfImage==0x21a7000)
-            return match(updated,{0x1c0d764,0x10ff8cc,0x1e58110});
         return {};
     }();
     return fields;
