@@ -162,12 +162,44 @@ def write_player_archive(package, archive):
     }
 
 
-def check_package_output(folder, archive_name=None):
+def check_package_output(folder, archive_name=None, *, allow_unrelated=False, archive_members=None):
     if not folder.exists():
         return
     if folder.resolve() != folder or not folder.is_dir():
         raise SystemExit(f'{folder} is not a Northlight package folder.')
     entries = {p.name for p in folder.iterdir()}
+    layer = folder / 'northlight'
+    if allow_unrelated:
+        client_executable = folder / 'WowClient64.exe'
+        if client_executable.exists() or client_executable.is_symlink():
+            raise SystemExit(f'{folder} is not a Northlight package folder.')
+        if layer.exists() or layer.is_symlink():
+            if layer.resolve() != layer or not layer.is_dir():
+                raise SystemExit(f'{folder} is not a Northlight package folder.')
+            for path in layer.iterdir():
+                if path.name in {p.name for p in PACKAGE_FILES if p.parent == Path('northlight')}:
+                    if path.resolve() != path or not path.is_file():
+                        raise SystemExit(f'{folder} is not a Northlight package folder.')
+        stub = folder / 'version.dll'
+        if stub.exists() or stub.is_symlink():
+            if stub.resolve() != stub or not stub.is_file() or not is_stub(stub):
+                raise SystemExit(f'{folder} is not a Northlight package folder.')
+        if archive_name and archive_name in entries:
+            archive_path = folder / archive_name
+            if archive_path.resolve() != archive_path or not archive_path.is_file():
+                raise SystemExit(f'{folder} is not a Northlight package folder.')
+            try:
+                with zipfile.ZipFile(archive_path) as existing:
+                    owned = set(existing.namelist()) in (
+                        archive_members,
+                        {p.as_posix() for p in PACKAGE_FILES},
+                        {p.as_posix() for p in LEGACY_PACKAGE_FILES},
+                    )
+            except zipfile.BadZipFile:
+                owned = False
+            if not owned:
+                raise SystemExit(f'{archive_path} is not a Northlight package ZIP.')
+        return
     if not entries:
         return
     allowed_entries = {'version.dll', 'northlight'}
@@ -176,7 +208,6 @@ def check_package_output(folder, archive_name=None):
         if archive_path.resolve() != archive_path or not archive_path.is_file():
             raise SystemExit(f'{folder} is not a Northlight package folder.')
         allowed_entries.add(archive_name)
-    layer = folder / 'northlight'
     actual = {Path('version.dll'), *(Path('northlight') / p.name for p in layer.iterdir())} if layer.is_dir() else set()
     if (entries != allowed_entries or layer.resolve() != layer
             or actual not in (set(PACKAGE_FILES), set(LEGACY_PACKAGE_FILES))
@@ -186,11 +217,11 @@ def check_package_output(folder, archive_name=None):
 
 
 def build(out):
-    """Build both outputs privately, then publish the package directory and its ZIP together."""
+    """Build privately, then replace Northlight's package files and ZIP in the output folder."""
     out = out.parent.resolve() / out.name
     out.parent.mkdir(parents=True, exist_ok=True)
     archive = out / f'{out.name}.zip'
-    check_package_output(out, archive.name)
+    check_package_output(out, allow_unrelated=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp)
         compiled = stage / 'compiled'
@@ -207,38 +238,34 @@ def build(out):
         staged_zip = stage / archive.name
         members = write_player_archive(package, staged_zip)
 
-        # Reserve the archive name across publishers. Keep the original folder here until both renames succeed.
         publish = out.with_name(out.name + '.publishing')
         publish.mkdir()
-        previous = publish / 'previous'
+        backups = []
         try:
-            check_package_output(out, archive.name)
-            if archive.exists():
-                try:
-                    with zipfile.ZipFile(archive) as existing:
-                        owned = set(existing.namelist()) in (members, {p.as_posix() for p in PACKAGE_FILES},
-                                                            {p.as_posix() for p in LEGACY_PACKAGE_FILES})
-                except zipfile.BadZipFile:
-                    owned = False
-                if not owned:
-                    raise SystemExit(f'{archive} is not a Northlight package ZIP.')
+            check_package_output(out, archive.name, allow_unrelated=True, archive_members=members)
+            destinations = [out / path for path in PACKAGE_FILES] + [archive]
+            sources = [package / path for path in PACKAGE_FILES] + [staged_zip]
             with ExitStack() as rollback:
-                if out.exists():
-                    out.rename(previous)
-                    rollback.callback(previous.rename, out)
-                package.rename(out)
-                rollback.callback(out.rename, package)
-                staged_zip.replace(archive)
+                if not out.exists():
+                    out.mkdir()
+                    rollback.callback(out.rmdir)
+                layer = out / 'northlight'
+                if not layer.exists():
+                    layer.mkdir()
+                    rollback.callback(layer.rmdir)
+                for index, (source, destination) in enumerate(zip(sources, destinations)):
+                    if destination.exists():
+                        backup = publish / str(index)
+                        destination.replace(backup)
+                        backups.append(backup)
+                        rollback.callback(backup.replace, destination)
+                    source.replace(destination)
+                    rollback.callback(destination.unlink, missing_ok=True)
                 rollback.pop_all()
-            if previous.exists():
-                (previous / archive.name).unlink(missing_ok=True)
-                for path in PACKAGE_FILES:
-                    (previous / path).unlink(missing_ok=True)
-                if (previous / 'northlight').exists():
-                    (previous / 'northlight').rmdir()
-                previous.rmdir()
+            for backup in backups:
+                backup.unlink()
         finally:
-            if not previous.exists():
+            if publish.exists() and not any(publish.iterdir()):
                 publish.rmdir()
     return archive
 

@@ -95,8 +95,21 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
     archive = package.build(published)
     old_zip = archive.read_bytes()
     old_dll = (published / 'northlight' / package.LAYER_FILES[0]).read_bytes()
+    unrelated = published / 'player-notes.txt'
+    unrelated.write_text('keep', encoding='ascii')
+    nested_unrelated = published / 'northlight' / 'player-extra.txt'
+    nested_unrelated.write_text('keep', encoding='ascii')
     (pkg / 'northlight' / package.LAYER_FILES[0]).write_bytes(b'updated layer')
-    with patch.object(Path, 'replace', side_effect=PermissionError('locked ZIP')):
+    replace = Path.replace
+    failed = [False]
+
+    def refuse_archive(source, target):
+        if target == archive and not failed[0]:
+            failed[0] = True
+            raise PermissionError('locked ZIP')
+        return replace(source, target)
+
+    with patch.object(Path, 'replace', side_effect=refuse_archive, autospec=True):
         try:
             package.build(published)
             raise AssertionError('package publication ignored a locked ZIP')
@@ -104,6 +117,7 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
             pass
     assert archive.read_bytes() == old_zip
     assert (published / 'northlight' / package.LAYER_FILES[0]).read_bytes() == old_dll
+    assert unrelated.read_text(encoding='ascii') == nested_unrelated.read_text(encoding='ascii') == 'keep'
     (published / 'northlight' / notice).unlink()
     with zipfile.ZipFile(archive, 'w') as legacy:
         for path in package.LEGACY_PACKAGE_FILES:
@@ -121,6 +135,7 @@ with patch.object(package.subprocess, 'run', stage_layer), patch.object(package,
         for path in package.PLAYER_APP_FILES:
             assert built.read(f'app/{path}') == (fp.REPO / path).read_bytes()
     assert (published / 'northlight' / package.LAYER_FILES[0]).read_bytes() == b'updated layer'
+    assert unrelated.read_text(encoding='ascii') == nested_unrelated.read_text(encoding='ascii') == 'keep'
 foreign = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'version.dll'
 shutil.copy2(foreign, client / 'version.dll')
 try:
