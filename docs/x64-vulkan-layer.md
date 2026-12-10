@@ -231,14 +231,26 @@ Working:
 - **Static sun shadows.** Set `WorldShadows = 1` in `northlight-quality.ini` (strength from `ShadowStrength`,
   softness from `ShadowSoftness`, contact radius from `ShadowContactRadius`) to enable
   the near and far cascades in supported daytime SDR scenes. The layer loads
-  world-cache casters and cutouts asynchronously. Its independent far caster
-  crop covers 512 yards around the camera, with opaque receivers fading out
-  from 240 to 288 yards. The near and far projections snap to their texel
-  grids and share Native Vulkan's coverage blend. Water, effects and sky keep
-  their captured colour. The layer draws only while the client's own shadow quality is 0 on a verified,
+  world-cache casters and cutouts asynchronously. The cascade layout follows D3D9: a near
+  radius of 48 yards and a far radius of 288 (flight coverage can grow it), both as 1024 maps
+  with a 64-texel reuse margin. The sun direction is quantised (`ShadowDirectionSteps`) with a
+  one-second crossfade, the pivot is corrected, and refresh cadence comes from the shared
+  `directional_refresh.h`. `StaticCacheSlices` is a no-op because each map is redrawn in one draw.
+  The near and far projections snap to their texel grids. Opaque receivers fade out
+  from 240 to 288 yards. Water, effects and sky keep their captured colour.
+  The receiver is D3D9's HLSL compiled to SPIR-V by `build_vulkan_layer.py` (`DirectionalShadow`, a
+  hard-filter wrapper at `SoftShadows=0`, the transition entries, and `ActorShadow`/`ActorTiles`). It
+  writes a half-resolution visibility target that the `StaticSunCompositeExternal` variant applies.
+  The apply runs after the pre-AO copy (`pre-ao copy`, then `static sun copy`), and AO composites from a
+  second post-shadow copy. The stock terrain shadow is removed by a SPIR-V rewrite at
+  pipeline creation (it fails closed and logs `TERRAINSHADOW`). The blob decal filter
+  (`BlobShadows`, `BlobShadowStrength`) recognises the decal by decoding BC1/2/3 blocks on the host
+  and fades it with a fragment variant. Regional reach comes from `terrain_radius` in
+  `shadow-range-profiles.ini`, with terrain casters in their own 64 MiB arena and growth in flight.
+  Only the sun casts: moon shadows are deferred to the Sky family, and the sun-elevation cut-off
+  (`lightDirection.z > .15`) is kept. The layer draws only while the client's own shadow quality is 0 on a verified,
   readable build; otherwise the setting has no effect and `STATICSUN native owned=0` is logged. Set `WorldShadows = 0` to disable both. This effect is gated (Directional
-  shadows). Regional maps and replacement of native
-  baked shadows remain pending.
+  shadows).
 - **Animated caster shadows.** Set `ActorShadows = 1` before launch and enable
   `WorldShadows`. Compatible direct and indirect M2 draws keep their stock
   skinning and alpha tests. The layer checks the projection against the current

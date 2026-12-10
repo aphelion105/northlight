@@ -312,7 +312,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* every new key has a kwarg in `tests/test_vklayer_gpu.py` mapped to `Shadows` in `KWARG_FAMILIES`, the client's `extShadowQuality` CVar name is confirmed (if no such CVar exists, stop and ask the user), the benchmark sets it to 0 for `x64-vklayer` and expects `STATICSUN native owned=1`, `STATICSUN active` and, on `crowd8`, `ACTORSHADOW` (none with Effects=0), and the vklayer, source and architecture suites pass
   - *Satisfies* AC-1, AC-4, AC-17
   - *Commit* `Cover the Vulkan layer shadow keys in the GPU harness and gameplay benchmark`
-- [ ] **8.2 Document the D3D9-matched shadow path** — step 14 (docs)
+- [x] **8.2 Document the D3D9-matched shadow path** — step 14 (docs)
   - *Done when* `docs/x64-vulkan-layer.md` and the Notes of the 22 shadow rows in `docs/x64-vulkan-parity.md` describe the D3D9 cascade layout, the receiver from D3D9 HLSL, the draw order, the terrain-shadow rewrite, the blob filter, rigid casters, regional reach, the deferred moon and the kept elevation cut-off, and the vklayer, source and architecture suites pass
   - *Satisfies* AC-2, AC-3, AC-17, AC-18
   - *Commit* `Document the D3D9-matched Vulkan layer shadow path`
