@@ -500,7 +500,7 @@ def vulkan_effect_profile(lines, ticks):
             'gpu_samples': gpu_samples, 'total': summarize([frame['total'] for frame in frames]), 'passes': passes}
 
 
-def backend_evidence(args, output):
+def backend_evidence(args, output, scene=None):
     lines = live.log_lines(output / live.LOG)
     if args.case in ('stock-d3d11', 'x64-d3d11'):
         device = next((line for line in live.log_lines(output / 'd3d11.log') if line.startswith('device created:')), None)
@@ -750,6 +750,8 @@ def backend_evidence(args, output):
             probe_gi_lamps = max((int(match[1]) for line in layer if (match := re.search(
                 r'LOCALPROBEGI catalogue bounce map=\S+ points=([1-9]\d*)$', line))), default=0)
             sun_shadow = any('STATICSUN active' in line for line in layer)
+            native_owned = any('STATICSUN native owned=1' in line for line in layer)
+            actor_shadow = any('ACTORSHADOW' in line for line in layer)
             far_sun_shadow = any('STATICSUN far active' in line for line in layer)
             actor_sun_draws = max((int(match[1]) for line in layer if (match := re.search(
                 r'STATICSUN actors active map=\S+ direct draws=([1-9]\d*)$', line))), default=0)
@@ -824,11 +826,20 @@ def backend_evidence(args, output):
                                                           probe_gi, probe_gi_lamps, actor_mirror, magma_receiver, magma_surface,
                                                           rain, snow, frost, sand,
                                                           sun_shadow, far_sun_shadow, actor_sun_draws, actor_sun_batches,
+                                                          native_owned, actor_shadow,
                                                           fog_sun_shadow, fog_depth_filter,
                                                           solar_glare, lunar_glare, ship_wakes))):
                     raise ValueError('Expected the Vulkan layer to confirm Effects=0 with no injected world effects')
                 if effects == 1 and (disabled or not (contact and bloom)):
                     raise ValueError('Expected an active Vulkan layer world pass with Effects=1')
+                if effects == 1 and scene in SHADOW_EVIDENCE_SCENES and ('Shadows' in gate or gate == ['1']):
+                    # The client's own shadow quality is staged to 0 (stage_native_shadow_quality), so the layer owns the producer.
+                    if not native_owned:
+                        raise ValueError('Expected STATICSUN native owned=1: the client shadow quality was not read as 0')
+                    if not sun_shadow:
+                        raise ValueError('Expected STATICSUN active with the Shadows family on')
+                    if scene == 'crowd8' and not actor_shadow:
+                        raise ValueError('Expected ACTORSHADOW lines on crowd8 with the Shadows family on')
             world = disabled or next((line for line in layer if 'EFFECTHOST frame over colour view ' in line and 'ok=1' in line), None)
             if not world or any('a pass could not be recorded' in line for line in layer):
                 raise ValueError('The Vulkan layer did not record a successful world pass')
@@ -1198,6 +1209,9 @@ def measure(args, scene, output, client, report):
     profile_lines = [line for line in graphics.splitlines() if not consent.fullmatch(line)]
     if args.case in ('stock-vulkan', 'x64-vklayer'):
         profile_lines.append('SET gxDxgiPresent "0"')
+    if layer_shadows_requested(args):
+        profile_lines = stage_native_shadow_quality(profile_lines)
+        report['client_shadow_quality'] = 0
     config = live.graphics_profile('\n'.join(profile_lines), args.resolution, args.msaa, args.locale, args.maximize)
     if installed_config.is_file():
         config += ''.join(line + '\n' for line in installed_config.read_text(encoding='utf-8-sig').splitlines()
@@ -1508,6 +1522,22 @@ def write_runtime(output, report):
             print(f'effect.{key}={state}', file=log)
 
 
+SHADOW_EVIDENCE_SCENES = ('ratchet', 'crowd8')
+
+
+def layer_shadows_requested(args):
+    """True when an x64-vklayer capture runs the Directional shadows family (Effects=1 and evidence 1 or Shadows)."""
+    family = getattr(args, 'evidence_family', None) or '1'
+    return (args.case == 'x64-vklayer' and getattr(args, 'effects', None) == 1
+            and (family == '1' or 'Shadows' in family.split(',')))
+
+
+def stage_native_shadow_quality(profile_lines):
+    """Set the client's own shadow quality to 0. The layer only reads it and draws Northlight shadows while it is 0."""
+    kept = [line for line in profile_lines if not re.fullmatch(r'SET extShadowQuality "[^"]*"', line.strip(), re.I)]
+    return kept + ['SET extShadowQuality "0"']
+
+
 EVIDENCE_FAMILIES = ('AoBloom', 'Sky', 'Fog', 'Shadows', 'LightsGi', 'Materials', 'ScreenWeather', 'Tideglass', 'Hdr', 'Settings')
 
 
@@ -1571,7 +1601,7 @@ def attempt(args, scene):
                                                          for line in live.log_lines(output / 'server.log'))
                 if not report['spell_visual_dispatches']:
                     raise ValueError('The fixture did not send the requested spell visual')
-            report['backend'] = backend_evidence(args, output)
+            report['backend'] = backend_evidence(args, output, scene)
             if args.case == 'x64-vklayer':
                 witness = 1 if getattr(args, 'require_water_reflections', False) else 6 if getattr(args, 'require_static_mirror', False) else 0
                 frame = vklayer_world_image(output / 'world.bmp', args.resolution, witness)

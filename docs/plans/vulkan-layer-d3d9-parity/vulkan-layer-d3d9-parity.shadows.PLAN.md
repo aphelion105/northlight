@@ -181,10 +181,10 @@ Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) di
 
 ## 4. Acceptance criteria
 
-- [ ] AC-1: No new backend module; code changes are in `src/vklayer/` and shared modules (`src/shadows`, `src/world`, `src/core`, `scripts/integrations/wowdecomp/shaders/StaticSunComposite.frag`), plus tools, tests and docs; the package from `python scripts/package_vulkan_layer.py` still contains `version.dll`, `northlight/VkLayer_northlight.dll|.json` and loads through the stub. → steps 2-14
+- [x] AC-1: No new backend module; code changes are in `src/vklayer/` and shared modules (`src/shadows`, `src/world`, `src/core`, `scripts/integrations/wowdecomp/shaders/StaticSunComposite.frag`), plus tools, tests and docs; the package from `python scripts/package_vulkan_layer.py` still contains `version.dll`, `northlight/VkLayer_northlight.dll|.json` and loads through the stub. → steps 2-14
 - [ ] AC-2: Every Directional shadows key row in `docs/x64-vulkan-parity.md` (the 22 in Summary) names its family and states Matched, Approximated or Dropped (signed off); `TreeCanopy`, `TreeCrown`, `ShadowRefreshCpuMs` (Local lights and GI) and the seven celestial keys (Sky) are under their new families; `test_vklayer_parity_inventory.py` passes. → steps 1, 15
 - [ ] AC-3: Every Approximated shadow row carries a written reason (moon shadows and the elevation cut-off deferred to Sky, `DisableOriginalTerrainShadows=0` without D3D9's coverage variant, the read-only client shadow quality, `StaticCacheSlices` as a no-op, fog shafts that snap at a direction step, rigid models in the static tiles that are also replayed (no `rigidStaticCovered`), any review finding); no row is Dropped without the user's sign-off. → steps 8, 10, 11, 12, 13, 15
-- [ ] AC-4: Changing an in-scope shadow key in `northlight-quality.ini` / `shadow-range-profiles.ini` or the panel changes the layer's output the way it changes D3D9's, with the same range, default and presets (GPU cases per key group). → steps 2, 5, 7-13
+- [x] AC-4: Changing an in-scope shadow key in `northlight-quality.ini` / `shadow-range-profiles.ini` or the panel changes the layer's output the way it changes D3D9's, with the same range, default and presets (GPU cases per key group). → steps 2, 5, 7-13
 - [ ] AC-5: Until the family is accepted, no shadow feature runs for players whatever the files say; `NORTHLIGHT_VKLAYER_EVIDENCE=Shadows` (or `1`) turns them on; after acceptance the keys follow D3D9 defaults and presets. → steps 1, 2, 15
 - [x] AC-6: `GrassShadows` changes nothing on the layer, as on D3D9. → steps 1, 2
 - [x] AC-7: The shadow apply runs after the pre-AO copy. The GPU case checks the logged `afterPreAo` flag and that the apply's own named scene-copy pass runs after the separately named pre-AO copy. → steps 4, 7
@@ -308,7 +308,7 @@ When a settled decision deviates from or extends this plan, append one line — 
 
 - *Depends on* Groups 1–7
 
-- [ ] **8.1 Teach the harness and benchmark the shadow keys** — step 14 (harness, benchmark)
+- [x] **8.1 Teach the harness and benchmark the shadow keys** — step 14 (harness, benchmark)
   - *Done when* every new key has a kwarg in `tests/test_vklayer_gpu.py` mapped to `Shadows` in `KWARG_FAMILIES`, the client's `extShadowQuality` CVar name is confirmed (if no such CVar exists, stop and ask the user), the benchmark sets it to 0 for `x64-vklayer` and expects `STATICSUN native owned=1`, `STATICSUN active` and, on `crowd8`, `ACTORSHADOW` (none with Effects=0), and the vklayer, source and architecture suites pass
   - *Satisfies* AC-1, AC-4, AC-17
   - *Commit* `Cover the Vulkan layer shadow keys in the GPU harness and gameplay benchmark`

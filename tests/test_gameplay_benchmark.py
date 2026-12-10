@@ -611,6 +611,47 @@ class GameplayBenchmarkTests(unittest.TestCase):
             self.assertEqual((client / quality).read_text().split(), ['[Quality]', 'Effects=0', 'WorldFog=1'])
             self.assertEqual(receipt['runtime_sha256'][quality], bench.live.digest(client / quality))
 
+    def test_layer_shadow_setup_sets_the_client_shadow_quality_to_zero(self):
+        shadows = lambda family, effects=1, case='x64-vklayer': bench.layer_shadows_requested(
+            Namespace(case=case, effects=effects, evidence_family=family))
+        self.assertTrue(shadows('1') and shadows('Shadows') and shadows('AoBloom,Shadows'))
+        self.assertFalse(shadows('AoBloom') or shadows('Shadows', effects=0) or shadows('Shadows', case='x64-dxvk'))
+        staged = bench.stage_native_shadow_quality(['SET gxApi "d3d11"', 'SET extShadowQuality "5"', 'SET x "1"'])
+        self.assertEqual(staged, ['SET gxApi "d3d11"', 'SET x "1"', 'SET extShadowQuality "0"'])
+
+    def test_vklayer_shadow_evidence_requires_native_ownership_and_the_sun_pass(self):
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            root = Path(temporary)
+            args = Namespace(case='x64-vklayer', resolution='1280x720', vulkan_shaders=root / 'shaders', effects=1)
+            (root / 'vulkan.log').write_text(
+                'swapchain created 1280x720, B8G8R8A8_UNORM / SRGB_NONLINEAR, IMMEDIATE\nfirst frame presented\n')
+            body = ('LAYER VK_LAYER_NORTHLIGHT loaded into WowClient64.exe (interface 2)\n'
+                    f'MANIFEST {args.vulkan_shaders} records=2 spirvFilesHashed=2\n'
+                    'EFFECTHOST frame over colour view 1 depth image 2 1280x720 ok=1\n'
+                    'GATE evidence=Shadows\n'
+                    'CONTACTAO first injection after world pass\nCONTACTBLOOM active\n'
+                    'CONTACTAO settings: debug=0 bloom=1 worldfog=1 regionalfog=0 hide=none strength=0.600\n'
+                    'OUTDOOR settings: fogclouds=1\nSKYCLOUDS settings: skyclouds=1\nTIDEGLASS settings: tideglassunderwater=1\n'
+                    'SHOT wrote 1280x720 world target\n')
+            log = root / 'northlight-vklayer.log'
+            log.write_text(body, encoding='utf-8')
+            self.assertTrue(bench.backend_evidence(args, root)['contact_ao'])   # no scene: no shadow expectation
+            with self.assertRaisesRegex(ValueError, 'native owned=1'):
+                bench.backend_evidence(args, root, 'ratchet')
+            log.write_text(body + 'STATICSUN native owned=1 readable=1\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'STATICSUN active'):
+                bench.backend_evidence(args, root, 'ratchet')
+            body += 'STATICSUN native owned=1 readable=1\nSTATICSUN active map=Eastern strength=125 afterPreAo=1\n'
+            log.write_text(body, encoding='utf-8')
+            bench.backend_evidence(args, root, 'ratchet')
+            with self.assertRaisesRegex(ValueError, 'ACTORSHADOW'):
+                bench.backend_evidence(args, root, 'crowd8')
+            log.write_text(body + 'ACTORSHADOW selected=3 radius=40 level=0 candidates=3 small=0 mode=0\n', encoding='utf-8')
+            bench.backend_evidence(args, root, 'crowd8')
+            args.effects = 0   # Effects=0 turns every layer feature off, the shadow lines included
+            with self.assertRaisesRegex(ValueError, 'staged Effects=0'):
+                bench.backend_evidence(args, root, 'crowd8')
+
     def test_vklayer_evidence_requires_the_player_layer_and_a_completed_world_snapshot(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
             root = Path(temporary)

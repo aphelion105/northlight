@@ -103,7 +103,10 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'near_shadow_interval': 'NearShadowInterval', 'soft_shadows': 'SoftShadows',
                       'shadow_softness': 'ShadowSoftness', 'shadow_contact': 'ShadowContactRadius',
                       'actor_radius': 'ActorShadowRadius', 'actor_budget': 'ActorShadowBudgetMiB',
-                      'min_skinned': 'MinSkinnedTriangles', 'actor_cpu': 'ActorShadowCpuMs', 'actor_detail': 'ActorShadowDetail'}
+                      'min_skinned': 'MinSkinnedTriangles', 'actor_cpu': 'ActorShadowCpuMs', 'actor_detail': 'ActorShadowDetail',
+                      'shadow_provider': 'ShadowProvider', 'pivot_correction': 'ShadowPivotCorrection',
+                      'cache_slices': 'StaticCacheSlices', 'blob_shadows': 'BlobShadows',
+                      'blob_strength': 'BlobShadowStrength', 'disable_terrain_shadows': 'DisableOriginalTerrainShadows'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON', 'actor_in_detail': 'ACTOR_IN_DETAIL',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -119,7 +122,9 @@ KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffec
                   'static_shadows': 'Shadows', 'shadow_direction_steps': 'Shadows', 'far_shadow_interval': 'Shadows',
                   'near_shadow_interval': 'Shadows', 'soft_shadows': 'Shadows', 'shadow_softness': 'Shadows',
                   'shadow_contact': 'Shadows', 'actor_radius': 'Shadows', 'actor_budget': 'Shadows', 'min_skinned': 'Shadows',
-                  'actor_cpu': 'Shadows', 'actor_detail': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
+                  'actor_cpu': 'Shadows', 'actor_detail': 'Shadows', 'shadow_provider': 'Shadows',
+                  'pivot_correction': 'Shadows', 'cache_slices': 'Shadows', 'blob_shadows': 'Shadows',
+                  'blob_strength': 'Shadows', 'disable_terrain_shadows': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
                   'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
                   'equipment_fog': 'Fog', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
                   'catalogue_point_shadows': 'LightsGi,Shadows', 'static_mirror': 'Tideglass'}
@@ -1464,6 +1469,9 @@ assert 'STATICSUN native owned=1 readable=1' in shadow_log, shadow_log[-1600:]
 _, native_log = run(3, static_shadows=125, native_shadow_on=1, **shadow_options)
 assert 'STATICSUN active' not in native_log and 'STATICSUN native owned=0 readable=1' in native_log, native_log[-1600:]
 print('static sun: client producer on -> Northlight static sun stays off')
+_, provider_log = run(3, static_shadows=125, shadow_provider=0, pivot_correction=0, cache_slices=2, **shadow_options)
+assert 'STATICSUN active' not in provider_log, provider_log[-1600:]   # ShadowProvider=0 leaves the client's own shadows
+print('static sun: ShadowProvider=0 -> no Northlight static sun')
 changed = sum(px[2] < ref[2] - 4 for row, control in zip(shadowed, clear) for px, ref in zip(row, control))
 assert 20 < changed < W*H//3, f'static caster changed {changed} pixels'
 assert shadowed[:SKY_ROWS] == clear[:SKY_ROWS], 'static sun darkened the sky'
