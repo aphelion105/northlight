@@ -4,6 +4,7 @@
 // matrix, the static-cache placement match and its index, and the centre-in-view test.
 // Portable (no D3D calls).
 #include "actor_deformation.h"
+#include "rigid_bone.h"
 #include "world_gi.h"
 #include <algorithm>
 #include <cmath>
@@ -31,16 +32,8 @@ inline bool oneBoneTemplate(const NorthlightActorDeformation::Program& p){
         default:{const unsigned row=at-3;if(o.code!=9||o.destination!=(0x80000000u|(1u<<(16+row)))||a.token!=0xa0e4201fu+row||a.address!=0xb0000000u||b.token!=0x90e40000u)return false;}}}
     return at==5&&moves==1;
 }
-// World matrix of one palette bone: rows = its three view-space rows (c31+3b..,
-// translation in w), inverseView = the capture's view->world. Output: the world
-// images of the three model axes (9), then of the model origin (3). Camera
-// motion changes the rows but not this result.
-inline bool worldBone(const float* rows,const float* inverseView,float* out){
-    for(unsigned a=0;a<3;++a)for(unsigned w=0;w<3;++w)out[a*3+w]=rows[a]*inverseView[w]+rows[4+a]*inverseView[4+w]+rows[8+a]*inverseView[8+w];
-    for(unsigned w=0;w<3;++w)out[9+w]=rows[3]*inverseView[w]+rows[7]*inverseView[4+w]+rows[11]*inverseView[8+w]+inverseView[12+w];
-    for(unsigned k=0;k<12;++k)if(!std::isfinite(out[k]))return false;
-    return true;
-}
+// World matrix of one palette bone: shared, D3D9-free (rigid_bone.h).
+using NorthlightRigidBone::worldBone;
 // Rigid prop drawn by the static cache: a placement whose origin is the root and
 // whose model axes (row-major matrix columns) are the root's world axes. A
 // rigid M2 at rest has bone matrix = placement, so a real doodad matches to
