@@ -66,7 +66,7 @@ struct ModelData {
 
     int create(VkDevice device,bool actor,bool indirect,int mirrorPose=0,bool indirectShadow=false){
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bi.size=2048;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+        bi.size=2048;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
         if(indirect)bi.usage|=VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         VKCHECK(vkCreateBuffer(device,&bi,nullptr,&buffer));
         VkMemoryRequirements req;vkGetBufferMemoryRequirements(device,buffer,&req);
@@ -272,6 +272,9 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     const bool mirrorActor=hazePose&&!std::strncmp(hazePose,"static-sun-actor-mirror",23);
     const bool shadowRigid=shadowActor&&(!std::strcmp(hazePose,"static-sun-actor-rigid")||
         !std::strcmp(hazePose,"static-sun-actor-mirror-rigid"));
+    // static-sun-actor-rigid is the actor draw on the real client's rigid (one-bone) pipeline: bone indices at vertex input location 7,
+    // no blend weights at 6, and a palette. The mirror-rigid scene keeps the draw without a palette (it never reaches the actor path).
+    const bool rigidPipeline=hazePose&&!std::strcmp(hazePose,"static-sun-actor-rigid");
     const int mirrorPose=mirrorActor?(!std::strcmp(hazePose,"static-sun-actor-mirror-moved")?2:1):0;
     const bool bloomScene=std::getenv("NORTHLIGHT_TEST_BLOOM_SCENE")!=nullptr;
     const bool actorScene=std::getenv("NORTHLIGHT_TEST_ACTOR_SCENE")!=nullptr;
@@ -427,7 +430,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkDestroyShaderModule(device,stockQuad,nullptr);
         }
         if(hazePose||actorScene){
-            if(model.create(device,actorScene||(shadowActor&&!shadowRigid),indirectActor||waterScene||shadowActor,
+            if(model.create(device,actorScene||(shadowActor&&(!shadowRigid||rigidPipeline)),indirectActor||waterScene||shadowActor,
                             mirrorPose,shadowIndirect))return 1;
             const VkDescriptorSetLayout layouts[]={model.emptyLayout,model.emptyLayout,model.emptyLayout,model.dataLayout};
             pli.setLayoutCount=4;pli.pSetLayouts=layouts;
@@ -443,7 +446,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             }
             gp.layout=model.layout;ds.depthWriteEnable=VK_TRUE;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
             blend.blendEnable=VK_FALSE;
+            const VkVertexInputBindingDescription boneBinding{0,4,VK_VERTEX_INPUT_RATE_VERTEX};
+            const VkVertexInputAttributeDescription boneAttribute{7,0,VK_FORMAT_R8G8B8A8_UINT,0};
+            if(rigidPipeline){
+                vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&boneBinding;
+                vi.vertexAttributeDescriptionCount=1;vi.pVertexAttributeDescriptions=&boneAttribute;
+            }
             VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&model.pipeline));
+            vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
             vkDestroyShaderModule(device,modelVs,nullptr);
             if(actorFs)vkDestroyShaderModule(device,actorFs,nullptr);
         }
@@ -645,6 +655,7 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             vkCmdBindPipeline(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.pipeline);
             vkCmdBindDescriptorSets(secondaries[i],VK_PIPELINE_BIND_POINT_GRAPHICS,model.layout,3,1,&model.set,0,nullptr);
             vkCmdBindIndexBuffer(secondaries[i],model.buffer,ModelData::IndexOffset,VK_INDEX_TYPE_UINT16);
+            if(rigidPipeline){const VkDeviceSize none=0;vkCmdBindVertexBuffers(secondaries[i],0,1,&model.buffer,&none);}
             vkCmdPushConstants(secondaries[i],model.layout,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof q,&q);
             if(shadowIndirect){
                 // Establish the exact world projection from a rigid, non-rasterizing indexed draw.

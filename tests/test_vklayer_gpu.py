@@ -1624,12 +1624,16 @@ write_world_geometry([(46, -3, 0), (46, 3, 0), (46, 3, 4), (46, -3, 4)], faces)
 actor_options = dict(shadow_options, haze_scene='static-sun-actor', static_shadows=125, static_shadow_far=0)
 clear, _ = run(3, actor_shadows=0, **actor_options)
 shadowed, actor_log = run(3, actor_shadows=1, **actor_options)
-rigid, rigid_log = run(3, actor_shadows=1, **dict(actor_options, haze_scene='static-sun-actor-rigid'))
-assert 'STATICSUN actors active' in actor_log and 'STATICSUN actors active' not in rigid_log, actor_log[-1600:]
-assert shadow_darkness(shadowed, clear) > 400 and rigid == clear, 'direct skinned actor did not cast its world shadow'
+# The real client's rigid (one-bone) M2 draws reach the layer with a palette like skinned ones; their pipeline has bone indices
+# (location 7) and no blend weights (location 6). The fixture's rigid pose is the same draw on such a pipeline.
+rigid_options = dict(actor_options, haze_scene='static-sun-actor-rigid')
+rigid, rigid_log = run(3, actor_shadows=1, **rigid_options)
+assert 'STATICSUN actors active' in actor_log and 'STATICSUN actors active' in rigid_log, rigid_log[-1600:]
+assert shadow_darkness(shadowed, clear) > 400 and shadow_darkness(rigid, clear) > 400, 'a direct actor did not cast its world shadow'
+assert rigid == shadowed, 'a rigid pipeline cast a different shadow from the skinned one'
 assert shadowed[:SKY_ROWS] == clear[:SKY_ROWS]
 assert all(px[3] == ref[3] for row, control in zip(shadowed, clear) for px, ref in zip(row, control))
-print('actor sun map: skinned direct draw cast a shadow, rigid draw remained clear')
+print('actor sun map: skinned and rigid direct draws cast the same shadow')
 
 # Selection (D3D9's ActorShadowRadius, ActorShadowBudgetMiB, MinSkinnedTriangles, ActorShadowCpuMs). The fixture actor is one
 # four-index strip (the layer counts indices/3 = 1), so a floor of 500 removes it and a floor of 1 keeps it. The radius and the budget keep a lone actor (D3D9's radius filter judges
@@ -1640,7 +1644,10 @@ kept_frame, kept_log = run(3, actor_shadows=1, min_skinned=1, actor_radius=40, a
 assert kept_frame == shadowed and 'ACTORSHADOW selected=1 radius=40 level=0' in kept_log, kept_log[-1600:]
 open_frame, open_log = run(3, actor_shadows=1, actor_radius=0, **actor_options)
 assert open_frame == shadowed and 'ACTORSHADOW selected=1 radius=0 level=0' in open_log, open_log[-1600:]
-print('actor selection: the triangle floor removes the actor; radius, budget and CPU budget keep a lone actor')
+# A rigid draw is exempt from the floor, as D3D9's small() exempts rigid draws: the same one-triangle draw on a rigid pipeline stays.
+rigid_floor, rigid_floor_log = run(3, actor_shadows=1, min_skinned=500, **rigid_options)
+assert rigid_floor == shadowed and 'ACTORSHADOW selected=1' in rigid_floor_log, rigid_floor_log[-1600:]
+print('actor selection: the triangle floor removes the actor; radius, budget and CPU budget keep a lone actor; rigid is exempt')
 
 # ActorShadowDetail: 1 rasters the actor into D3D9's 1024 map of 24 yards around the pivot and filters it with the compiled
 # contact-hardening entry; 0 puts the actor into the near cascade (merged into the converted near map). Both cast; the edges differ.
@@ -1680,7 +1687,7 @@ for indirect_kind in ('indexed', 'nonindexed'):
     darkness = shadow_darkness(shadowed, clear)
     assert 'STATICSUN actor indirect replay batches=1' in log, log[-1600:]
     assert darkness > 400, f'{indirect_kind} actor did not cast a shadow'
-    assert rejected == rejected_ref, f'{indirect_kind} rigid or foreign projection cast a shadow'
+    assert rejected == rejected_ref, f'{indirect_kind} foreign projection or zero valid count cast a shadow'
     assert shadowed[:SKY_ROWS] == clear[:SKY_ROWS]
     assert all(px[3] == ref[3] for row, control in zip(shadowed, clear) for px, ref in zip(row, control))
     indirect_actor_sun.append((shadowed, darkness))

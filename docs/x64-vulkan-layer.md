@@ -247,6 +247,8 @@ Working:
   projections and unverified layouts skip the caster map. One-bone rigid models (bone
   indices, no blend weights) cast like skinned ones and are exempt from
   `MinSkinnedTriangles`.
+  Unlike D3D9 they are not skipped when a static placement already covers them (the static tiles carry no
+  placement index), so such a model is drawn into the map twice at the same depth.
 - **World Fog.** The layer loads the optional local `forever-atmosphere.bin` from
   beside the game executable. In covered outdoor regions, the source-linked
   atmosphere shader integrates the authored layers against world depth at
