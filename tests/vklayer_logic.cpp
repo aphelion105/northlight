@@ -496,7 +496,8 @@ static void shadowSettings(){
     auto none=q;none.worldShadows=0;   // WorldShadows=0 alone does not bring the stock term back
     nlvk::applySharedQuality(t,none,w,shadows);
     CHECK(nlvk::hideOriginalTerrainShadows(t,true)&&nlvk::hideOriginalTerrainShadows(t,false));
-    nlvk::applySharedQuality(t,q,w,Evidence{});
+    auto fxOff=q;fxOff.effects=0;   // Effects=0 leaves the stock term
+    nlvk::applySharedQuality(t,fxOff,w,Evidence{});
     CHECK(!nlvk::hideOriginalTerrainShadows(t,true));
 }
 

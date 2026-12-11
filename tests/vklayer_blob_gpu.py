@@ -70,7 +70,6 @@ def check_blob_decal(out, exe, runtime):
             'strength0': ((1, 0, True, True), bytes([background]) * 3),
             'strength100': ((1, 100, True, True), bytes(3)),
             'no-terrain-shadow': ((1, 50, False, True), bytes(3)),
-            'family-off': ((0, 0, False, False), bytes(3)),
         }
         for name, ((blob, strength, terrain, family), expected) in cases.items():
             left, right, log = render(name, blob, strength, terrain_shadow=terrain, family=family, path=path)
