@@ -78,8 +78,10 @@ struct SpellFog {
         const float x=heading>.05f?pose[3]/heading:1.f,y=heading>.05f?pose[4]/heading:0.f;
         float bankColor[4]{};
         NorthlightFogClouds::colour(world[26],world[25][3]>0,medium.night,bankColor);
+        // In-scatter: the authored volume's ambient fill (world[116..153] holds its constants whenever authored is passed), else the neutral sky source.
+        const bool fill=authored && NorthlightForever::ambientScatter(world+116,data[0]);
         for (unsigned c=0;c<3;++c) {
-            data[0][c]=std::max(ambient[c],0.f)*.35f;
+            if (!fill) data[0][c]=std::max(ambient[c],0.f)*.35f;
             data[5][c]=std::max(data[0][c],bankColor[c]);
         }
         float tauBase=0,tauBank=0;

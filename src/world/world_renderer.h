@@ -4452,7 +4452,12 @@ public:
         // The next frame's spell constants can fit while this frame's remaining
         // GPU passes are submitted. Publish before any reader or return.
         NorthlightSpellFog::Frame spellRaw;const bool spellWanted=quality.spellFog&&effects.fog&&regionalFog.field()&&debug==0&&atmosphere.spellValid;
-        if(spellWanted){spellRaw.active=true;for(unsigned i=0;i<NorthlightSpellFog::kSamples;++i)spellRaw.tau[i]=atmosphere.spellTau[cf.active?1:0][i];for(unsigned k=0;k<3;++k)spellRaw.scatter[k]=std::max(context.ambient[k],0.f)*.35f;}
+        if(spellWanted){spellRaw.active=true;for(unsigned i=0;i<NorthlightSpellFog::kSamples;++i)spellRaw.tau[i]=atmosphere.spellTau[cf.active?1:0][i];
+            // In-scatter: the authored volume's own ambient fill (what the fog composite converges to, e.g. Un'Goro's green), else the neutral sky source.
+            bool authored=false;
+            if(atmosphere.imported.valid){float bank[38][4];NorthlightForever::constants(atmosphere.imported,bank,128,0);NorthlightForever::rainAmbient(bank,weatherEffects().rain);authored=NorthlightForever::ambientScatter(bank,spellRaw.scatter);
+                if(authored&&!hdrMode)for(float& v:spellRaw.scatter)v=NorthlightForever::displayEncode(v);} // the replay draws into the encoded LDR target (an HDR target stays linear)
+            if(!authored)for(unsigned k=0;k<3;++k)spellRaw.scatter[k]=std::max(context.ambient[k],0.f)*.35f;}
         const DWORD spellTick=GetTickCount();const float spellDt=spellFogTick?float(DWORD(spellTick-spellFogTick))*.001f:0.f;spellFogTick=spellTick;
         std::optional<NorthlightSpellFog::PendingUpdate> spellUpdate;
         if(jobs&&(spellWanted||spellFogHold.out.active)){

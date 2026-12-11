@@ -170,4 +170,15 @@ inline void constants(const Frame& frame,float out[38][4],float distance,float s
     }
     out[34][3]=first; // Earliest active layer; shared by every ray and light source.
 }
+// Linear radiance to the display encoding of the LDR world target (world_effects_composite.hlsl worldHdrEncode).
+inline float displayEncode(float v){v=std::max(v,0.f);return v<.0031308f?v*12.92f:1.055f*std::pow(v,1/2.4f)-.055f;}
+// The volume's ambient in-scatter radiance per unit extinction (fog_volume.hlsl volumeInjectPoint, SourcePolicy.x=1, unit noise, no direct lobe):
+// each layer's fill colour (rows 15..17, linear) weighted by its base density (row 0). Height shape and noise are left out. False: no active layer.
+inline bool ambientScatter(const float bank[38][4],float out[3]){
+    float total=0;for(unsigned c=0;c<3;++c)out[c]=0;
+    for(unsigned i=0;i<3;++i){const float d=std::max(bank[0][i],0.f);total+=d;for(unsigned c=0;c<3;++c)out[c]+=bank[15+i][c]*d;}
+    if(!(total>0))return false;
+    for(unsigned c=0;c<3;++c)out[c]/=total;
+    return true;
+}
 } // namespace NorthlightForever

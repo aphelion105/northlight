@@ -4,6 +4,23 @@
 #include <limits>
 using namespace NorthlightForever;
 int main(int argc,char** argv){
+    // SpellFog's in-scatter colour is the volume's ambient fill: the authored layer colour (linear), weighted by layer density, not a neutral grey.
+    {   Frame green;green.layer[0].flag[3]=1;green.layer[0].p[1]=3;
+        const float fill[3]={.47f,.79f,.33f};for(unsigned c=0;c<3;++c)green.layer[0].color[1][c]=fill[c];
+        float bank[38][4],s[3];constants(green,bank,128,0);
+        assert(ambientScatter(bank,s));
+        for(unsigned c=0;c<3;++c)assert(std::fabs(s[c]-bank[15][c])<1e-6f);
+        assert(s[1]>s[0]&&s[0]>s[2]);
+        green.layer[1].flag[3]=1;green.layer[1].p[1]=1;for(float& v:green.layer[1].color[1])v=1;
+        constants(green,bank,128,0);assert(ambientScatter(bank,s));
+        for(unsigned c=0;c<3;++c)assert(std::fabs(s[c]-(bank[15][c]*.75f+.25f))<1e-5f);
+        Frame empty;constants(empty,bank,128,0);assert(!ambientScatter(bank,s));
+        // The LDR composite writes worldHdrEncode(linear) (world_effects_composite.hlsl): the replayed draws need the fill in that space.
+        assert(std::fabs(displayEncode(.002f)-.002f*12.92f)<1e-6f);
+        assert(std::fabs(displayEncode(.216f)-(1.055f*std::pow(.216f,1/2.4f)-.055f))<1e-5f);
+        assert(displayEncode(-1.f)==0.f);
+        for(float v:{.1f,.47f,.9f}){constants(green,bank,128,0);green.layer[0].color[1][0]=v;green.layer[1].flag[3]=0;constants(green,bank,128,0);assert(std::fabs(displayEncode(bank[15][0])-v)<1e-4f);}
+    }
     // Absent and zero-density layers cannot shorten the shared empty prefix.
     Frame prefix;float packed[38][4];constants(prefix,packed,128,1);assert(packed[34][3]==128);
     prefix.layer[0].flag[3]=1;prefix.layer[0].p[0]=12;

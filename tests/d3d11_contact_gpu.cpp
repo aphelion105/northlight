@@ -1850,6 +1850,15 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     const auto inAuthored=measure(96,1);
     check(fog.active && !fog.bankContribution && inAuthored[0]<inBank[0] && inAuthored[3]==clearAir[3],
           "SpellFog uses authored extinction in place of regional banks");
+    float savedRows[38][4];std::memcpy(savedRows,f.world[116],sizeof savedRows);
+    authored.layer[0].color[1][0]=.2f; authored.layer[0].color[1][1]=.8f; authored.layer[0].color[1][2]=.3f;
+    NorthlightForever::constants(authored,f.world+116,128,0);
+    float fill[3];NorthlightForever::ambientScatter(f.world+116,fill);
+    fog.frame();
+    fog.sample(field,f.world,eye,ambient,bank,volume.data(),&authored);
+    check(fog.data[0][0]==fill[0] && fog.data[0][1]==fill[1] && fog.data[0][2]==fill[2] && fog.data[0][1]>fog.data[0][0],
+          "SpellFog in-scatter is the authored volume's ambient fill");
+    std::memcpy(f.world[116],savedRows,sizeof savedRows);
 }
 static void testMovingParticleLights(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
     MovingParticleLights capture;
