@@ -611,6 +611,7 @@ test_static_shadow_grouping.py
 test_static_shadow_selection.py
 test_static_shadow_transform_bounds.py
 test_static_sun_cascades.py
+test_static_sun_rejection.py
 test_stock_vulkan_shaders.py
 test_storm_bands.py
 test_stormlib_build.py

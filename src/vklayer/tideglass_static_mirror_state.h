@@ -1,13 +1,16 @@
 #pragma once
 #include "../gi/world_gi.h"
 #include "../shadows/shadow_cascades.h"
+#include "static_sun_rejection.h"
 #include <atomic>
 #include <future>
 #include <limits>
 
 namespace nlvk::static_mirror {
 
-inline constexpr VkDeviceSize ArenaBudget=64ull*1024*1024;
+// Dense Northrend crops pack to ~115 MiB (far models) and ~77 MiB (terrain at flight reach). uploadStaticMirror
+// still refuses an arena above the device's maxStorageBufferRange.
+inline constexpr VkDeviceSize ArenaBudget=192ull*1024*1024;
 // The active and retiring immutable allocations are the only resident generations.
 inline constexpr VkDeviceSize ResidentBudget=2*ArenaBudget;
 inline constexpr float CoverageRadius=160.f;
@@ -71,6 +74,9 @@ struct FarState {
     std::atomic<bool> drawn{false};
     // What the active arena was built with (set when it goes live) and what the last build asked for.
     float radius=0.f,reach=0.f,ground=std::numeric_limits<float>::quiet_NaN(),flight=0.f,requested=0.f,profile=0.f;
+    // The pending far build's snapped cell, and the last over-budget one (not rebuilt until the cell or crop changes).
+    Location pendingKey;
+    NorthlightStaticSun::Rejection rejected;
 };
 
 } // namespace nlvk::static_mirror
