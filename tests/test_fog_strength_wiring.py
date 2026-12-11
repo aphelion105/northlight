@@ -10,6 +10,7 @@ atmosphere=fp.src('world_atmosphere_frame.inl').read_text()
 march=fp.src('spell_fog_march.h').read_text()
 d3d11=fp.src('d3d11_addon.cpp').read_text()
 d3d11_spell=fp.src('d3d11_spell_fog.h').read_text()
+frameconst=fp.src('world_frame_constants.inl').read_text()
 geometry=(fp.SHADERS/'world_effects_geometry.hlsl').read_text()
 ground='max(field.y+field.z*RegionalFogInfo.w,0)*FogStrength*vertical*vertical;'
 checks={
@@ -22,6 +23,9 @@ checks={
     'D3D11 density includes fogStrength':'fogDensity(profile,night)*profile.fogStrength;' in d3d11,
     'D3D11 writes world[29].w':'frame.world[29][3]=profile.fogStrength;' in d3d11,
     'D3D11 lamp march reads c29.w':'medium.groundStrength=c[29][3];' in d3d11 and 'medium.groundStrength=world[29][3];' in d3d11_spell,
+    'D3D9 bank copies c29.w':'c[29][3]=atmosphere.c[29][3];' in frameconst,
+    'D3D9 atmosphere c29.w starts neutral':'AtmosphereFrame(){c[29][3]=1;}' in atmosphere,
+    'D3D11 world[29].w neutral before the profile block':'frame.world[29][3]=1;' in d3d11 and d3d11.index('frame.world[29][3]=1;')<d3d11.index('if (current && frame.camera && frame.hasSky) {',d3d11.index('frame.graded=s.appearance->prepare')),
 }
 for name in ('atmosphere','entries','filter'):
     checks[f'{name} ground term reads FogStrength']=ground in (fp.SHADERS/f'world_effects_fog_{name}.hlsl').read_text()

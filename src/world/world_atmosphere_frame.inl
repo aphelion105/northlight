@@ -12,6 +12,7 @@
         NorthlightLocalLightTrace::InputHash authoredLightAudit;
         double lightAuditDelta=0;
         bool lightAuditContinuous=false;
+        AtmosphereFrame(){c[29][3]=1;} /* FogStrength neutral until atmosphereWork writes the profile's */
     };
     AtmosphereFrame atmosphere;NorthlightJobs::Counter atmosphereDone;NorthlightNativeLights::Snapshot nativeSceneFrame;
     void logLocalLightInputs(unsigned rendererFrame,bool geometryReady){

@@ -1030,6 +1030,7 @@ void observeWorld(Device &s) {
             }
         }
         frame.graded=s.appearance->prepare(s.device.Get(),profile,clock,frame.gradeWeights);
+        frame.world[29][3]=1; // FogStrength neutral; the profile block below overrides it
         if (current && frame.camera && frame.hasSky) {
             std::copy_n(eye,3,frame.world[15]);
             std::copy_n(frame.sky.lightDirection,3,frame.world[16]);

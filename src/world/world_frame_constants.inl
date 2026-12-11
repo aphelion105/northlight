@@ -67,7 +67,7 @@
         c[31][2]=1.f/(NorthlightRegionalFog::N*NorthlightRegionalFog::Spacing);
         c[31][3]=atmosphere.c[31][3]; /* nightFactor, atmosphereWork */
         // Neutral scattering albedo preserves the zone/source palette (c22.w and c32: atmosphereWork, the same expressions).
-        c[22][0]=c[22][1]=c[22][2]=1;c[22][3]=atmosphere.c[22][3];memcpy(c[32],atmosphere.c[32],16);
+        c[22][0]=c[22][1]=c[22][2]=1;c[22][3]=atmosphere.c[22][3];memcpy(c[32],atmosphere.c[32],16);c[29][3]=atmosphere.c[29][3]; /* FogStrength: the xyz memcpy of context.direct leaves w alone */
         c[65][3]=regionalFog.field()&&regionalFog.heightTexture()?1.f:0.f;
         // 0.3.199 (fog clouds): the frame derived in atmosphereWork; the device part of its activity (the noise volume) is decided here.
         cf.active=cf.active&&effects.fog&&debug==0&&regionalFogGpu.clouds()&&ensureCloudNoise();
@@ -126,7 +126,7 @@
         // Horizon haze: the game's own fog end, smoothed per map and held while
         // unknown. Extras in c57.yzw / c67.zw (no longer free; c57-c67 are all read);
         // c34 is set for the final pass only. c29.w is the free component: FogStrength (profile fog_strength), set with the air density in
-        // world_atmosphere_frame.inl and written by d3d11_addon.cpp into frame.world[29].w. c28.w and c23.w are the next free ones on D3D9. Fog off (Ctrl+Shift+F7) or HorizonHaze=0: optical depth 0.
+        // world_atmosphere_frame.inl and copied into the bank by prepareAtmosphereConstants (D3D11: written by d3d11_addon.cpp into frame.world[29].w). c28.w and c23.w are the next free ones on D3D9. Fog off (Ctrl+Shift+F7) or HorizonHaze=0: optical depth 0.
         horizonHazeState.update(frameMap,legacyFog.parameters,legacyFog.color,projection[2],double(now)*.001);
         const float hazeSun[3]={sourceDirections[0].x,sourceDirections[0].y,sourceDirections[0].z};
         frame.hazeZone=NorthlightCelestialProfiles::horizonHaze(volumePalette,c[31][3]);

@@ -99,3 +99,6 @@ current build.
 
 ## Non-goals
 Native fog, weather, fog banks, horizon haze, per-time-of-day strength, and preset value changes.
+
+## Follow-up
+The first build zeroed the ground fog on D3D9: c29.w never reached the uploaded bank. Fixed, see `fog-strength-ground-bank-20261211.md`. Verified in game on D3D9 at strength 0, 1, 3 and 4.
