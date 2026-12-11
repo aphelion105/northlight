@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,10 @@ out.mkdir(parents=True, exist_ok=True)
 folder = Path(tempfile.mkdtemp(prefix='world-lighting-capture-', dir=out))
 backend = Path(os.environ['NORTHLIGHT_TEST_D3D9']) if os.environ.get('NORTHLIGHT_TEST_D3D9') else fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'
 assert backend.is_file(), backend
+# The fixture loads the backend in-process, so it must match the DLL's architecture.
+pe_header = backend.read_bytes()[:4096]
+machine = struct.unpack_from('<H', pe_header, struct.unpack_from('<I', pe_header, 0x3c)[0] + 4)[0]
+assert machine in (0x14c, 0x8664), hex(machine)
 inputs = [fp.REPO / name for name in (
     'src/world/world_lighting_capture.h', 'src/world/diagnostic_readback.h', 'src/core/diagnostic_files.h', 'src/proxy/backend_loader.h',
     'scripts/capture_files.py', 'src/lights/local_light_selection.h',
@@ -51,7 +56,7 @@ environment = dict(fp.zig_env(), TEMP=str(temporary), TMP=str(temporary),
                    DXVK_SHADER_CACHE_PATH=str(folder / 'shader-cache'),
                    DXVK_STATE_CACHE_PATH=str(folder / 'state-cache'))
 binary = folder / 'fixture-lighting-capture.exe'
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG',
+command = [str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu' if machine == 0x8664 else 'x86-windows-gnu', '-O2', '-UNDEBUG',
            '-Wno-microsoft-exception-spec', '-std=c++17', *fp.test_include_flags(),
            str(fp.TESTS / 'world_lighting_capture_gpu.cpp'), '-luser32', '-o', str(binary)]
 compiled = subprocess.run(command, env=environment, capture_output=True, text=True)
