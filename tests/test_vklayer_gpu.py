@@ -1186,8 +1186,13 @@ assert solar_on[SKY_ROWS - 3][W//2][2] > solar_off[SKY_ROWS - 3][W//2][2] + 30
 assert solar_on[SKY_ROWS + 3][W//2][2] > solar_off[SKY_ROWS + 3][W//2][2] + 5
 assert solar_on[-1] == solar_off[-1], 'solar terms escaped their projected support'
 assert all(a[3] == b[3] for row, control in zip(solar_on, solar_off) for a, b in zip(row, control))
+# Current-frame depth masks the compact glare. The diffuse solar veil can
+# still light the opaque silhouette inside its projected support.
 occluded, _ = fog_frame('solar-occluded', enabled=0, celestialeffects=1)
-assert occluded == fog_frame('solar-occluded', enabled=0)[0], 'an opaque source occluder leaked solar glow'
+occluded_off, _ = fog_frame('solar-occluded', enabled=0)
+assert occluded[H//2 + 12][W//2][2] > occluded_off[H//2 + 12][W//2][2] + 5
+assert occluded[-1] == occluded_off[-1], 'solar veil escaped its projected support'
+assert all(a[3] == b[3] for row, control in zip(occluded, occluded_off) for a, b in zip(row, control))
 assert fog_frame('solar-clear', masks=0, enabled=0, celestialeffects=1)[0] == solar_off
 
 # The layer uses only the authored alpha for lunar glare and leaves the disc centre untouched.
