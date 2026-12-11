@@ -43,6 +43,8 @@ struct LiveProjection {
 struct LiveFog {nlvk::Fog value,logged;bool has=false;unsigned long long frames=0,hits=0;};
 struct FrameStats {unsigned long long stack=0,basis=0,failed=0,sky=0;nlvk::WorldRead last=nlvk::WorldRead::Ok;bool logged=false;char map[64]={};};
 struct HazeDraw {VkDescriptorSet set{};uint32_t instance=0;};
+// An indirect actor draw's command source: the host reads its draws to split them between the near and detail maps.
+struct ReplayIndirect {VkBuffer args=VK_NULL_HANDLE,count=VK_NULL_HANDLE;VkDeviceSize argsOffset=0,countOffset=0;uint32_t max=0,stride=0;bool indexed=false;};
 struct ReplayOp {
     enum Kind:uint8_t {State,Pipeline,Draw,Actor,SceneDraw} kind;
     VkPipeline pipeline;
@@ -53,6 +55,7 @@ struct ReplayOp {
     bool nameDraw=false;       // a Draw of the world-name program (AoBloom name mask), with the viewport it was recorded under
     VkViewport nameViewport{};
     uint32_t primitives=0;     // triangles per instance of a direct Actor draw; 0 when the range comes from an indirect command
+    ReplayIndirect indirect{}; // set for indirect Actor draws
 };
 struct ReplayList {
     bool active=false,broken=false;std::vector<ReplayOp> ops;

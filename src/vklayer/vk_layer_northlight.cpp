@@ -1773,7 +1773,7 @@ void replayPipeline(VkCommandBuffer cb,VkPipeline p){
     if(!replayEnabled)return;
     replayKeep(cb,{ReplayOp::Pipeline,p,{}});
 }
-template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_t count,uint32_t primitives,F&& f){
+template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_t count,uint32_t primitives,const ReplayIndirect& indirect,F&& f){
     if(boundCb!=cb||!boundFogSource)return;
     const bool equipment=boundEquipmentBank&&equipmentFogWanted.load(std::memory_order_relaxed);
     if(!equipment&&!actorReplayWanted.load(std::memory_order_relaxed))return;
@@ -1787,6 +1787,7 @@ template<class F> void replayActorDraw(VkCommandBuffer cb,uint32_t first,uint32_
         // A zero count leaves the instance range to the indirect command.
         l->ops.push_back({ReplayOp::Actor,VK_NULL_HANDLE,std::forward<F>(f),{l->set3,first},count,equipment});
         l->ops.back().primitives=primitives;
+        l->ops.back().indirect=indirect;
         ++l->actorDraws;
     }
 }
@@ -3759,7 +3760,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
             replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
-            replayActorDraw(cb,fi,inst,v/3,draw);
+            replayActorDraw(cb,fi,inst,v/3,ReplayIndirect{},draw);
         }
     }
 }
@@ -3780,7 +3781,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
             replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
-            replayActorDraw(cb,finst,inst,n/3,draw);
+            replayActorDraw(cb,finst,inst,n/3,ReplayIndirect{},draw);
         }
     }
 }
@@ -3792,7 +3793,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cb,VkBuffer b,VkDevic
         drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndirect(cb,b,o,n,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirect(c,b,o,n,s);};
         replayDraw(cb,cls,draw);
-        if(n)replayActorDraw(cb,0,0,0,draw);
+        if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,false},draw);
     }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,uint32_t n,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,n,s,VK_NULL_HANDLE,0));if(blobScope.blob.skip)return;
@@ -3803,7 +3804,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cb,VkBuffer b,
         drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndexedIndirect(cb,b,o,n,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexedIndirect(c,b,o,n,s);};
         replayDraw(cb,cls,draw);
-        if(n)replayActorDraw(cb,0,0,0,draw);
+        if(n)replayActorDraw(cb,0,0,0,ReplayIndirect{b,VK_NULL_HANDLE,o,0,n,s,true},draw);
     }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirectCount(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,true,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
@@ -3838,7 +3839,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCount(VkCommandBuffer cb,VkBuffer b,Vk
         drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndirectCount(cb,b,o,cbuf,co,max,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirectCount(c,b,o,cbuf,co,max,s);};
         replayDraw(cb,cls,draw);
-        if(max)replayActorDraw(cb,0,0,0,draw);
+        if(max)replayActorDraw(cb,0,0,0,ReplayIndirect{b,cbuf,o,co,max,s,false},draw);
     }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkBuffer cbuf,VkDeviceSize co,uint32_t max,uint32_t s){BlobScope blobScope(deviceOf(cb),cb,blobIndirect(deviceOf(cb),cb,false,b,o,max,s,cbuf,co));if(blobScope.blob.skip)return;
@@ -3849,7 +3850,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndirectCountKHR(VkCommandBuffer cb,VkBuffer b
         drawWithSpellFog(dev,cb,[&]{dev->CmdDrawIndirectCountKHR(cb,b,o,cbuf,co,max,s);});
         const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndirectCountKHR(c,b,o,cbuf,co,max,s);};
         replayDraw(cb,cls,draw);
-        if(max)replayActorDraw(cb,0,0,0,draw);
+        if(max)replayActorDraw(cb,0,0,0,ReplayIndirect{b,cbuf,o,co,max,s,false},draw);
     }
 }
 VKAPI_ATTR void VKAPI_CALL CmdDrawMultiIndexedEXT(VkCommandBuffer cb,uint32_t n,const VkMultiDrawIndexedInfoEXT* d,uint32_t inst,uint32_t fi,uint32_t stride,const int32_t* vo){

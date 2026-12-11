@@ -120,6 +120,20 @@ struct ModelData {
             std::memcpy(bytes+480+152,&foreignBlock,sizeof foreignBlock);
             std::memcpy(bytes+RowOffset+16*(foreignBlock+19),foreign,sizeof foreign);
         }
+        if(indirectShadow){
+            // The same commands the recording uploads with vkCmdUpdateBuffer, mapped here as well: the layer reads indirect commands on the
+            // host while recording its passes, before the GPU upload has run (the game's command buffers are written by the CPU).
+            const char* scene=std::getenv("NORTHLIGHT_TEST_HAZE_SCENE");
+            const uint32_t valid=std::strstr(scene,"-rejected")?0:4,count=4;
+            if(std::strstr(scene,"-nonindexed")){
+                const VkDrawIndirectCommand draws[]={{valid,1,0,1},{4,1,0,2},{4,1,0,0},{4,1,0,3}};
+                std::memcpy(bytes+IndirectOffset,draws,sizeof draws);
+            }else{
+                const VkDrawIndexedIndirectCommand draws[]={{valid,1,0,0,1},{4,1,0,0,2},{4,1,0,0,0},{4,1,0,0,3}};
+                std::memcpy(bytes+IndirectOffset,draws,sizeof draws);
+            }
+            std::memcpy(bytes+CountOffset,&count,sizeof count);
+        }
         const uint16_t indices[]={0,1,2,3};
         std::memcpy(bytes+IndexOffset,indices,sizeof indices);
 

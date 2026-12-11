@@ -21,7 +21,7 @@
 
 static int failures=0;
 #define CHECK(cond) do{if(!(cond)){std::printf("FAIL %s:%d %s\n",__FILE__,__LINE__,#cond);++failures;}}while(0)
-static bool near(float a,float b,float tolerance){return std::fabs(a-b)<=tolerance;}
+static bool nearly(float a,float b,float tolerance){return std::fabs(a-b)<=tolerance;}
 
 // The projection the stock client wrote at 16:9 (captured 2026-11-29, docs/x64-vulkan-layer.md).
 static const float Client[16]={1.10397f,0,0,0, 0,1.96261f,0,0, 0,0,1.00008f,-.200016f, 0,0,1,0};
@@ -34,13 +34,13 @@ static void build(float px,float py,float n,float f,float out[16]){
 static void projection(){
     nlvk::Projection p;
     CHECK(nlvk::projectionAt(Client,p));
-    CHECK(near(p.px,1.10397f,1e-6f)&&near(p.py,1.96261f,1e-6f));
-    CHECK(near(p.nearZ,.2f,1e-4f));
+    CHECK(nearly(p.px,1.10397f,1e-6f)&&nearly(p.py,1.96261f,1e-6f));
+    CHECK(nearly(p.nearZ,.2f,1e-4f));
     CHECK(p.farZ>2400.f&&p.farZ<2600.f);   // B/(1-A): these 6-digit values give ~2497, the exact bits 2478
 
     float m[16];
     build(1.5f,2.f,.5f,5000.f,m);
-    CHECK(nlvk::projectionAt(m,p)&&near(p.nearZ,.5f,1e-4f)&&near(p.farZ,5000.f,25.f));
+    CHECK(nlvk::projectionAt(m,p)&&nearly(p.nearZ,.5f,1e-4f)&&nearly(p.farZ,5000.f,25.f));
 
     // Every rejection leaves the output untouched.
     const nlvk::Projection keep{9,9,9,9};
@@ -71,9 +71,9 @@ static void projection(){
 static void fallback(){
     // The default 92.2 degree diagonal matches the client's matrix at 16:9.
     const nlvk::Projection p=nlvk::fallbackProjection(92.2f,16.f/9.f,.2f,2500.f);
-    CHECK(near(p.px,1.10397f,2e-3f)&&near(p.py,1.96261f,3e-3f));
+    CHECK(nearly(p.px,1.10397f,2e-3f)&&nearly(p.py,1.96261f,3e-3f));
     CHECK(p.nearZ==.2f&&p.farZ==2500.f);
-    CHECK(near(p.py/p.px,16.f/9.f,1e-4f));               // square pixels
+    CHECK(nearly(p.py/p.px,16.f/9.f,1e-4f));               // square pixels
     const nlvk::Projection wide=nlvk::fallbackProjection(120.f,16.f/9.f,.2f,2500.f);
     CHECK(wide.px<p.px&&wide.py<p.py);                   // wider view, smaller scales
 }
@@ -159,7 +159,7 @@ static void fog(){
     const float colour[4]={.2275f,.3059f,.3373f,0.f};
     const float ramp[4]={-1.f/400.f,1.25f,1.f,0.f};   // clear to 100 yards, fully fogged at 500
     CHECK(nlvk::fogFromRows(ramp,colour,f)&&f.on&&f.x==ramp[0]&&f.y==1.25f&&f.power==1.f&&f.r==.2275f&&f.b==.3373f);
-    CHECK(near(nlvk::fogVisibility(f,50.f),1.f,1e-6f)&&near(nlvk::fogVisibility(f,300.f),.5f,1e-5f)&&nlvk::fogVisibility(f,600.f)==0.f);
+    CHECK(nearly(nlvk::fogVisibility(f,50.f),1.f,1e-6f)&&nearly(nlvk::fogVisibility(f,300.f),.5f,1e-5f)&&nlvk::fogVisibility(f,600.f)==0.f);
     // A flat constant is the game's fog switched off: accepted, visibility 1 everywhere.
     const float flat[4]={0.f,1.f,1.f,0.f};
     CHECK(nlvk::fogFromRows(flat,colour,f)&&!f.on&&nlvk::fogVisibility(f,1e5f)==1.f);
@@ -406,10 +406,10 @@ static void sharedQuality(){
     settings.tideglassSurface=true;settings.wmoCavity=true;settings.staticShadows=125;settings.probeGi=true;
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence{});
     CHECK(settings.method==quality.aoMethod&&settings.method==3);
-    CHECK(near(settings.radius,2.75f,1e-6f)&&near(settings.strength,.9f,1e-6f));
+    CHECK(nearly(settings.radius,2.75f,1e-6f)&&nearly(settings.strength,.9f,1e-6f));
     CHECK(settings.haze==20&&settings.worldFog&&settings.rainFog==0&&!settings.rainLens&&!settings.snowLens);
     CHECK(settings.weatherWindDirection==127&&settings.weatherWindStrength==175&&!settings.weatherCameraMotion);
-    CHECK(near(settings.snowLensSize,2.25f,1e-6f)&&near(settings.sandLensSize,1.75f,1e-6f));
+    CHECK(nearly(settings.snowLensSize,2.25f,1e-6f)&&nearly(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
     CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&!settings.probeGi);
@@ -634,10 +634,24 @@ static void actorSelection(){
     float rows[12]={1,0,0,2, 0,1,0,3, 0,0,1,5};unsigned char bytes[48];std::memcpy(bytes,rows,48);
     const float identity[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 100,200,300,1};
     float world[3];
-    CHECK(A::paletteRoot(bytes,identity,world)&&near(world[0],102,1e-4f)&&near(world[1],203,1e-4f)&&near(world[2],305,1e-4f));
+    CHECK(A::paletteRoot(bytes,identity,world)&&nearly(world[0],102,1e-4f)&&nearly(world[1],203,1e-4f)&&nearly(world[2],305,1e-4f));
     CHECK(!A::paletteRoot(nullptr,identity,world));
     const std::uint32_t t1[4]={1,2,3,4},t2[4]={1,2,3,5};
     CHECK(A::drawKey(7,100,t1)==A::drawKey(7,100,t1)&&A::drawKey(7,100,t1)!=A::drawKey(7,100,t2)&&A::drawKey(7,100,t1)!=A::drawKey(8,100,t1));
+    // Indirect draw commands: instanceCount at +4; firstInstance at +16 (indexed, 20 bytes) or +12 (16 bytes).
+    unsigned char command[20]={};
+    const std::uint32_t indexed[5]={6,3,0,0,41},plain[4]={6,5,0,29};
+    std::memcpy(command,indexed,sizeof indexed);
+    auto cmd=A::indirectCommand(command,true);CHECK(cmd.instances==3&&cmd.firstInstance==41);
+    std::memcpy(command,plain,sizeof plain);
+    cmd=A::indirectCommand(command,false);CHECK(cmd.instances==5&&cmd.firstInstance==29);
+    // The detail test with clip == root (identity matrix): Inset-margin to enter, Stay-margin to remain, depth in (0,1).
+    const float matrix[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    const float margin=A::DetailRootMargin/NorthlightActorShadowMap::Radius,edge=NorthlightActorShadowMap::Inset-margin;
+    const float inside[3]={edge-.001f,0,.5f},past[3]={edge+.001f,0,.5f},flat[3]={0,0,0},back[3]={0,0,1};
+    CHECK(A::detailInside(inside,matrix,false)&&A::detailInside(inside,matrix,true));
+    CHECK(!A::detailInside(past,matrix,false)&&A::detailInside(past,matrix,true));
+    CHECK(!A::detailInside(flat,matrix,true)&&!A::detailInside(back,matrix,true));
 }
 
 // The stock terrain shadow rewrite (src/vklayer/terrain_shadow_spirv.h) on hand-built modules.

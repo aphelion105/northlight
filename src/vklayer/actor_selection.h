@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include "../core/gpu_budget.h"
 #include "../replay/palette_root.h"
 #include "../replay/replay_shadow_policy.h"
+#include "../shadows/actor_shadow_map.h"
 #include "../shadows/actor_shadow_selection.h"
 
 // Skinned caster selection for the Vulkan layer: D3D9's NorthlightActorShadowSelection::choose (radius, memory
@@ -45,6 +47,25 @@ inline bool paletteRoot(const unsigned char* rows,const float* inverseView,float
     if(!rows)return false;
     std::memcpy(values,rows,sizeof values);
     return NorthlightPaletteRoot::worldFromRows(values,inverseView,world);
+}
+// D3D9 tests each caster's bounds against Inset and Stay of the actor map; the stream carries only the palette root, so the
+// root is tested against those limits minus DetailRootMargin yards of body (decisions log, task 4.2).
+constexpr float DetailRootMargin=2.f;
+// The fields of an indirect draw command the host reads: instanceCount at +4, firstInstance at +16 (indexed) or +12.
+struct IndirectCommand {std::uint32_t instances=0,firstInstance=0;};
+inline IndirectCommand indirectCommand(const unsigned char* bytes,bool indexed){
+    IndirectCommand c;
+    std::memcpy(&c.instances,bytes+4,4);
+    std::memcpy(&c.firstInstance,bytes+(indexed?16:12),4);
+    return c;
+}
+// Whether a world-space palette root lies in the detail map (column-major world-to-clip matrix); stay widens the limit
+// to Stay for a caster already in the map.
+inline bool detailInside(const float root[3],const float* detailMatrix,bool stay){
+    float c[3];
+    for(unsigned axis=0;axis<3;++axis)c[axis]=root[0]*detailMatrix[axis]+root[1]*detailMatrix[4+axis]+root[2]*detailMatrix[8+axis]+detailMatrix[12+axis];
+    const float limit=(stay?NorthlightActorShadowMap::Stay:NorthlightActorShadowMap::Inset)-DetailRootMargin/NorthlightActorShadowMap::Radius;
+    return std::max(std::fabs(c[0]),std::fabs(c[1]))<=limit&&c[2]>0&&c[2]<1;
 }
 inline std::size_t budgetBytes(const Config& c){return std::size_t(c.budgetMiB)*1048576;}
 

@@ -23,7 +23,7 @@ for revision, kind in ((11, 1), (12, 4)):
                      + struct.pack('<3BQ2I', 8, 32, 32, 20, len(packed), len(raw)) + b'kalimdor')
     archives.append(str(path))
 subprocess.run([str(fp.zig()), 'c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror',
-                '-I', str(fp.SRC / 'vklayer'), str(fp.TESTS / 'vklayer_logic.cpp'),
+                '-I', str(fp.SRC / 'vklayer'), '-I', str(fp.SRC / 'world'), '-I', str(fp.SRC / 'gi'), '-I', str(fp.SRC / 'core'), str(fp.TESTS / 'vklayer_logic.cpp'),
                 '-x', 'c++', str(fp.SRC / 'miniz' / 'miniz_tinfl.c'), '-o', str(exe)],
                env=fp.zig_env(), check=True)
 result = subprocess.run([str(exe), '--liquids', *archives], capture_output=True, text=True)

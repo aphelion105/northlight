@@ -1028,6 +1028,10 @@ def appearance_frame(hour, enabled=True, pose='level', **options):
                regional_appearance=int(enabled), regional_appearance_hour=hour, **options)
 
 
+# The grades file belongs to this section: a copy left by an earlier run would make the 'missing file' control below active.
+# The fog zone cache written by the zone tests below does the same: zone 717 would win over the default grade.
+(appearance_layer.parent / 'celestial-profiles.ini').unlink(missing_ok=True)
+shutil.rmtree(appearance_layer.parent / 'world-cache', ignore_errors=True)
 appearance_base, _ = appearance_frame(12, False)
 missing_appearance, missing_log = appearance_frame(12)
 assert missing_appearance == appearance_base and 'REGIONALAPPEARANCE active' not in missing_log
@@ -1671,6 +1675,13 @@ assert near_frame == coarse_frame, 'an actor outside the detail map left the nea
 assert 'ACTORSHADOW detail map inside=0' not in fine_log and 'ACTORSHADOW detail map' in fine_log and 'ACTORSHADOW detail map' not in coarse_log, fine_log[-1600:]
 assert shadow_darkness(coarse_frame, clear) > 400 and shadow_darkness(fine_frame, clear) > 400, 'an actor detail setting lost the shadow'
 assert coarse_frame != fine_frame, 'ActorShadowDetail 0 and 1 gave the same actor shadow edges'
+# The detail map is 4x finer than the near cascade, so its shadow is no wider. A visibility pass that read the 1024 map at the 256 tile
+# step (ActorInfo.y left at 1/256) spread the same actor over 22% more pixels (550 against 452); the sharp map gives 442.
+actor_clear, _ = run(3, actor_shadows=0, **actor_options)
+def shadow_pixels(frame):
+    dark = [max(0, ref[2] - px[2]) for row, control in zip(frame, actor_clear) for px, ref in zip(row, control)]
+    return sum(1 for v in dark if v > max(dark) * .1)
+assert shadow_pixels(fine_frame) < shadow_pixels(coarse_frame) * 1.1, (shadow_pixels(fine_frame), shadow_pixels(coarse_frame))
 print(f'actor detail map: detail 0 and 1 differ in {sum(a != b for ra, rb in zip(coarse_frame, fine_frame) for a, b in zip(ra, rb))} pixels')
 # The far cascade replays the selected actors with its own matrix (D3D9 world_directional_pass.inl:324-346). The actor is 100 yards out,
 # beyond the near map (48 yards around the pivot), under a low sun that throws its shadow onto the far wall; only the far map can
@@ -1686,6 +1697,18 @@ assert shadow_darkness(far_on, far_off) > 400, 'an actor beyond the near cascade
 assert shadow_darkness(near_on, near_off) == 0, 'the near cascade shaded an actor that lies beyond it'
 print(f'actor far cascade: shadow {shadow_darkness(far_on, far_off)} on the far wall with the far map, {shadow_darkness(near_on, near_off)} without')
 write_world_geometry([(46, -3, 0), (46, 3, 0), (46, 3, 4), (46, -3, 4)], faces)
+
+# Indirect actor draws are split per sub-draw: the ones whose palette root lies in the detail map go there, the rest stay in the near cascade.
+indirect_detail_options = dict(actor_options, haze_scene='static-sun-actor-indirect-indexed')
+indirect_coarse, indirect_coarse_log = run(3, actor_shadows=1, actor_detail=0, **indirect_detail_options)
+indirect_outside, indirect_outside_log = run(3, actor_shadows=1, actor_detail=1, **indirect_detail_options)
+indirect_fine, indirect_fine_log = run(3, actor_shadows=1, actor_detail=1, actor_in_detail=1, **indirect_detail_options)
+indirect_clear, _ = run(3, actor_shadows=0, **indirect_detail_options)
+assert 'ACTORSHADOW detail map' in indirect_fine_log and 'split=1' in indirect_fine_log, indirect_fine_log[-1600:]
+assert shadow_darkness(indirect_coarse, indirect_clear) > 400 and shadow_darkness(indirect_fine, indirect_clear) > 400, 'a split indirect actor lost its shadow'
+assert indirect_fine != indirect_coarse, 'the detail map did not change the indirect actor shadow'
+assert indirect_outside == indirect_coarse, 'an indirect actor outside the detail map left the near cascade'
+print('indirect actor detail map: sub-draws split between the near cascade and the detail map')
 
 # The executed GPU commands supply firstInstance and the count. Only the
 # skinned draw whose projection rows match the active world can cast a shadow.

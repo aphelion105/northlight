@@ -51,13 +51,16 @@ bool actorReplaySet(Device* dev,HostFrame& frame){
 #include "actor_shadow_selection.inl"
 
 struct ActorProjectionDraws {unsigned direct=0,indirect=0;};
+// Which sub-draws of a split indirect op a pass replays: Whole ignores the split, Near the sub-draws the detail map does not take.
+enum class SplitPass {Whole,Near,Detail};
 ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,
                                const nlvk::FrameState& state,
                                const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,
                                VkRenderPass pass,VkFramebuffer framebuffer,uint32_t width,uint32_t height,
                                const float (&matrix)[4][4],bool colour,const char* name,const VkViewport* projectedViewport=nullptr,
                                const std::unordered_set<const ReplayOp*>* dropped=nullptr,
-                               const std::unordered_set<const ReplayOp*>* only=nullptr){
+                               const std::unordered_set<const ReplayOp*>* only=nullptr,
+                               const std::unordered_map<const ReplayOp*,std::vector<char>>* split=nullptr,SplitPass splitPass=SplitPass::Whole){
     constexpr auto shaders=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     const VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
     dev->CmdPipelineBarrier(cb,shaders,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
@@ -86,6 +89,12 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
         }
         if(!list||list->broken||!list->active||!list->actorDraws||!list->inheritedPass)continue;
         nlvk::actor_shadow::Variant variant;
+        const auto bindActor=[&](VkPipeline pipeline){
+            dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+            dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.layout,4,1,&frame.actorSunSet,0,nullptr);
+            dev->CmdSetViewport(cb,0,1,&viewport);
+            dev->CmdSetScissor(cb,0,1,&scissor);
+        };
         for(const auto& op:list->ops){
             if(op.kind==ReplayOp::State){op.run(dev,cb);continue;}
             if(op.kind==ReplayOp::Pipeline){
@@ -97,22 +106,42 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
             if(op.kind!=ReplayOp::Actor||!variant.pipeline)continue;
             VkPipeline pipeline=variant.pipeline;
             if(dropped&&dropped->count(&op))continue;
-            if(only&&!only->count(&op))continue;
+            const std::vector<char>* flags=nullptr;   // a split indirect op: one flag per sub-draw, 1 = detail map
+            if(split&&splitPass!=SplitPass::Whole&&!op.instances){
+                const auto found=split->find(&op);
+                if(found!=split->end())flags=&found->second;
+            }
+            if(only&&!flags&&!only->count(&op))continue;
             if(op.instances){
                 if(!actorProjectionMatches(dev,op,state.projection))continue;
                 ++draws.direct;
             }else{
                 if(!variant.indirect||list->inheritedPass!=world.rp)continue;
-                std::lock_guard<std::mutex> guard(objectLock);
-                const auto [records,rows]=actorRows(dev,op);
-                if(!records||!rows)continue;
+                {
+                    std::lock_guard<std::mutex> guard(objectLock);
+                    const auto [records,rows]=actorRows(dev,op);
+                    if(!records||!rows)continue;
+                }
                 pipeline=variant.indirect;
+                if(flags){
+                    const char want=splitPass==SplitPass::Detail;
+                    if(std::find(flags->begin(),flags->end(),want)==flags->end())continue;
+                    ++draws.indirect;
+                    bindActor(pipeline);
+                    // One draw per sub-draw at its command: firstInstance still comes from the command, so the shader reads the same record.
+                    const auto& in=op.indirect;
+                    const uint32_t stride=in.stride?in.stride:(in.indexed?20u:16u);
+                    for(size_t i=0;i<flags->size();++i){
+                        if((*flags)[i]!=want)continue;
+                        const VkDeviceSize offset=in.argsOffset+VkDeviceSize(i)*stride;
+                        if(in.indexed)dev->CmdDrawIndexedIndirect(cb,in.args,offset,1,stride);
+                        else dev->CmdDrawIndirect(cb,in.args,offset,1,stride);
+                    }
+                    continue;
+                }
                 ++draws.indirect;
             }
-            dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-            dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.layout,4,1,&frame.actorSunSet,0,nullptr);
-            dev->CmdSetViewport(cb,0,1,&viewport);
-            dev->CmdSetScissor(cb,0,1,&scissor);
+            bindActor(pipeline);
             op.run(dev,cb);
         }
     }
@@ -143,6 +172,7 @@ void actorMapMatrix(const nlvk::FrameState& state,const float (&rows)[3][4],cons
 const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                                const char* targetName,const float (&matrix)[4][4],
                                const std::unordered_set<const ReplayOp*>* dropped,const std::unordered_set<const ReplayOp*>* only,
+                               const std::unordered_map<const ReplayOp*,std::vector<char>>* split,SplitPass splitPass,
                                ActorProjectionDraws& draws){
     if(!dev->actorSun.enabled||!frame.regs||!state.hazeInputs)return nullptr;
     const auto pass=dev->actorSun.pass;
@@ -167,7 +197,7 @@ const HostTarget* drawActorMap(Device* dev,VkCommandBuffer cb,HostFrame& frame,c
         if(!actorReplaySet(dev,frame))return nullptr;
     }
     draws=replayActorProjection(dev,cb,frame,world,state,dev->actorSun.variants,pass,framebuffer,
-                                SunMapSize,SunMapSize,matrix,false,targetName,nullptr,dropped,only);
+                                SunMapSize,SunMapSize,matrix,false,targetName,nullptr,dropped,only,split,splitPass);
     if(!draws.direct&&!draws.indirect)return nullptr;
     if(!dev->actorSun.drawn.exchange(true))logf("STATICSUN actors active map=%s direct draws=%u",state.map,draws.direct);
     if(draws.indirect&&!dev->actorSun.indirectDrawn.exchange(true))logf("STATICSUN actor indirect replay batches=%u",draws.indirect);
@@ -197,19 +227,19 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     auto nearDropped=selection.dropped;
     nearDropped.insert(selection.inside.begin(),selection.inside.end());
     actorMapMatrix(state,firstRows(nearRows),nearRows[3],true,matrix);
-    output.nearActors=drawActorMap(dev,cb,frame,world,state,"actor sun map",matrix,&nearDropped,nullptr,draws);
+    output.nearActors=drawActorMap(dev,cb,frame,world,state,"actor sun map",matrix,&nearDropped,nullptr,&selection.split,SplitPass::Near,draws);
     if(output.nearActors)record(cb,fmt("NORTHLIGHT_ACTOR_SUN_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The far cascade replays every selected caster with its own matrix, so actors beyond the near map still cast.
     if(farRows&&output.farMap){
         actorMapMatrix(state,firstRows(*farRows),(*farRows)[3],true,matrix);
-        output.farActors=drawActorMap(dev,cb,frame,world,state,"actor far map",matrix,&selection.dropped,nullptr,draws);
+        output.farActors=drawActorMap(dev,cb,frame,world,state,"actor far map",matrix,&selection.dropped,nullptr,&selection.split,SplitPass::Whole,draws);
         if(output.farActors)record(cb,fmt("NORTHLIGHT_ACTOR_FAR_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     }
     if(!detail)return;
     float rows[3][4];
     for(unsigned r=0;r<3;++r){for(unsigned k=0;k<3;++k)rows[r][k]=mapMatrix[4*k+r];rows[r][3]=mapMatrix[12+r];}
     actorMapMatrix(state,rows,nullptr,false,matrix);
-    output.detailMap=drawActorMap(dev,cb,frame,world,state,"actor detail map",matrix,&selection.dropped,&selection.inside,draws);
+    output.detailMap=drawActorMap(dev,cb,frame,world,state,"actor detail map",matrix,&selection.dropped,&selection.inside,&selection.split,SplitPass::Detail,draws);
     if(!output.detailMap)return;
     record(cb,fmt("NORTHLIGHT_ACTOR_DETAIL_PASS direct=%u indirect=%u",draws.direct,draws.indirect));
     // The compiled actor filter reads the map as D3D9's pixel grid does: rows flipped (v = .5 - y/2) and a half texel added.
@@ -220,5 +250,5 @@ void drawSunActors(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     output.actorMatrix[12]-=texel;output.actorMatrix[13]+=texel;
     static unsigned lastLog=0;
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
-    if(present-lastLog>=600u||!lastLog){lastLog=present;logf("ACTORSHADOW detail map inside=%zu dropped=%zu",selection.inside.size(),selection.dropped.size());}
+    if(present-lastLog>=600u||!lastLog){lastLog=present;logf("ACTORSHADOW detail map inside=%zu dropped=%zu split=%zu",selection.inside.size(),selection.dropped.size(),selection.split.size());}
 }

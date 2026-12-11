@@ -169,6 +169,7 @@ bool drawSunActorVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     pass.name="actor tiles coarse";pass.target=tiles;pass.textures[5]={mid->view};
     if(!hostDraw(dev,cb,frame,pass))return false;
 
+    rows[72][1]=1.f/NorthlightActorShadowMap::Size;   // the visibility pass reads the full map: the coarse tile step above left 1/Mid here
     entry=settings.shadow.soft?nlvk::directionalActorShadow():nlvk::directionalActorShadowUniform();
     HostPass resolve;
     resolve.rows=rows;resolve.rowCount=std::size(rows);
