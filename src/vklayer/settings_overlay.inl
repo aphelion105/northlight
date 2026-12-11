@@ -204,7 +204,7 @@ bool overlayTargetBuild(Device* dev,OverlayTarget& t,const std::vector<VkImage>&
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
     gp.pMultisampleState=&ms;gp.pColorBlendState=&cb;gp.pDynamicState=&ds;gp.layout=o.layout;gp.renderPass=t.pass;gp.subpass=0;
-    if(dev->CreateGraphicsPipelines(h,VK_NULL_HANDLE,1,&gp,nullptr,&t.pipeline)!=VK_SUCCESS)return false;
+    if(dev->createNorthlightPipeline(gp,&t.pipeline)!=VK_SUCCESS)return false;
 
     VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pc.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;pc.queueFamilyIndex=t.family;
@@ -483,7 +483,7 @@ void overlayDeviceGone(Device* dev){
 
 // The window and size of the first overlay-capable swapchain of a present (false: none).
 // `drawable` is false for a swapchain the panel cannot be drawn into (format); its window still serves the hotkeys.
-bool overlayWindowOf(Device* dev,const VkPresentInfoKHR* info,HWND& hwnd,VkExtent2D& extent,bool& drawable){
+bool overlayWindowOf(Device* dev,const VkPresentInfoKHR* info,HWND& hwnd,VkExtent2D& extent,bool& drawable,VkFormat& format){
     auto* o=dev->overlay;
     if(!o)return false;
     std::lock_guard<std::mutex> g(o->lock);
@@ -492,7 +492,7 @@ bool overlayWindowOf(Device* dev,const VkPresentInfoKHR* info,HWND& hwnd,VkExten
         const auto s=o->swaps.find(info->pSwapchains[i]);
         if(s==o->swaps.end()||!s->second->hwnd)continue;
         if(found&&s->second->refused)continue;
-        hwnd=s->second->hwnd;extent=s->second->extent;drawable=!s->second->refused&&!o->disabled;found=true;
+        hwnd=s->second->hwnd;extent=s->second->extent;format=s->second->format;drawable=!s->second->refused&&!o->disabled;found=true;
         if(drawable)break;
     }
     return found;

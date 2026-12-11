@@ -101,7 +101,7 @@ struct Store {
     bool native=false,pressureUploadHeadroom=false;
     std::size_t uploadBytes=0;
     NorthlightIntrusiveLRU::List<Slot> uploaded;
-    std::uint64_t uploadHits=0,uploadServed=0;
+    std::uint64_t uploadHits=0,uploadServed=0,uploadLeased=0,uploadLeasedBytes=0;
     std::size_t uploadLimit()const{
         if(!native)return 0;
         if(pressure)return sizeof(void*)==4?(pressureUploadHeadroom?kCapBytes/2:kCapBytes/4):0;
@@ -346,9 +346,9 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
     s.uploadBytes=s.uploadBytes-old+c.uploads->capacity();
     if(!c.uploads->capacity())detail::clearUploads(s,c);
 }
-// A hit returns either pinned slot bytes or a snapshot owned by the caller's uploaded vector (slot is null). A miss may reserve a whole-buffer fill.
+// A hit pins the slot or leases/copies the exact upload bytes. A miss may reserve a whole-buffer fill.
 inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,Slot*& slot,bool& fill,
-                                            std::vector<unsigned char>* uploaded=nullptr){
+                                            std::vector<unsigned char>* uploaded=nullptr,std::shared_ptr<const unsigned char>* lease=nullptr){
     slot=nullptr;fill=false;Store& s=store();std::lock_guard<std::mutex> g(s.m);
     auto it=s.registry.find(key);if(it==s.registry.end())return nullptr;
     Slot& c=*it->second;slot=&c;detail::touch(s,c);
@@ -356,6 +356,14 @@ inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,S
     if(uploaded&&c.captureUploads&&s.uploadLimit()&&!c.gpuWritten&&size&&std::uint64_t(off)+size<=c.size&&
        !(c.locks&&c.locks->load())){
         c.wantUploads=true;
+        if(lease&&c.uploads){
+            *lease=c.uploads->lease(off,size);
+            if(*lease){
+                s.uploaded.touch(c);++s.uploadHits;s.uploadServed+=size;++s.uploadLeased;s.uploadLeasedBytes+=size;
+                slot=nullptr;
+                return lease->get();
+            }
+        }
         if(c.uploads&&c.uploads->covers(off,size)){
             try{uploaded->resize(size);}catch(const std::bad_alloc&){return nullptr;}
             c.uploads->read(uploaded->data(),off,size);s.uploaded.touch(c);
@@ -397,10 +405,10 @@ inline void setPressure(bool on){
 }
 inline void served(UINT bytes){auto& m=NorthlightLockMeter::state();m.copyServed.fetch_add(1,std::memory_order_relaxed);m.copyServedBytes.fetch_add(bytes,std::memory_order_relaxed);}
 inline void fallback(){NorthlightLockMeter::state().copyFallback.fetch_add(1,std::memory_order_relaxed);}
-struct UploadStats {std::uint64_t hits,served;std::size_t resident;};
+struct UploadStats {std::uint64_t hits,served,leased,leasedBytes;std::size_t resident;};
 inline UploadStats uploadStats(){
     auto& s=store();std::lock_guard<std::mutex> guard(s.m);
-    return {s.uploadHits,s.uploadServed,s.uploadBytes};
+    return {s.uploadHits,s.uploadServed,s.uploadLeased,s.uploadLeasedBytes,s.uploadBytes};
 }
 inline Refusals takeRefusals(){Store& s=store();std::lock_guard<std::mutex> g(s.m);const auto r=s.refusals;s.refusals={};return r;}
 }

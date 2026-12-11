@@ -255,25 +255,28 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info) {
     HWND hwnd = nullptr;
     VkExtent2D extent{};
     bool drawable = false;
-    if (!overlayWindowOf(dev, info, hwnd, extent, drawable)) return draw;
+    VkFormat format=VK_FORMAT_UNDEFINED;
+    if (!overlayWindowOf(dev, info, hwnd, extent, drawable, format)) return draw;
     std::lock_guard<std::mutex> frame(dev->overlay->frameLock);
     auto& p = panelSession;
+    const auto* warmup=advanceVulkanWarmup(dev,format);
     const bool foreground = GetForegroundWindow() == hwnd;
     if (!p.overlay && !p.tried && drawable) {
         p.tried = true;
         p.hwnd = hwnd;
         const auto config = NorthlightOverlay::readPanelConfig(settingsRoot() / L"northlight-renderer.ini");
-        if (nlvk::panelWanted(config.enabled, layerSettings.service != nullptr)) {
+        const bool settingsInput=nlvk::panelWanted(config.enabled, layerSettings.service != nullptr);
+        if (settingsInput||warmup) {
             auto host = overlayHost(dev);
             host.unavailableReason = "Not active on the Vulkan layer yet.";
             host.diagnostics = &layerDiagnostics;
             try {
                 p.overlay = NorthlightOverlay::createVulkan(hwnd, host, config.hotkey, layerSettings.service,
-                                                            [](const char* line) { logf("%s", line); }).release();
+                                                            [](const char* line) { logf("%s", line); }, settingsInput).release();
             } catch (...) {
                 logf("OVERLAY disabled: panel creation failed");
             }
-            if (p.overlay && !panelPinned) {   // a still-chained window procedure must never point into unloaded code
+            if (settingsInput && p.overlay && !panelPinned) {   // a still-chained window procedure must never point into unloaded code
                 HMODULE self = nullptr;
                 panelPinned = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                                                  reinterpret_cast<LPCWSTR>(&layerPanelGone), &self) != 0;
@@ -310,10 +313,12 @@ OverlayDrawFn layerPanelFrame(Device* dev, const VkPresentInfoKHR* info) {
         if (ms >= 0) sample.effectsGpuMs = ms;
         monitor.publish(owner, now.QuadPart, frequency.QuadPart, foreground, sample);
     }
-    if (p.overlay && p.hwnd == hwnd && p.overlay->visible())
-        draw = [](HWND window, uint32_t width, uint32_t height) {
-            if (panelSession.overlay) panelSession.overlay->drawVulkan(window, width, height);
+    if (p.overlay && p.hwnd == hwnd && (p.overlay->visible()||warmup)){
+        const auto status=warmup?*warmup:NorthlightOverlay::ShaderWarmupProgress{};
+        draw = [status](HWND window, uint32_t width, uint32_t height) {
+            if (panelSession.overlay) panelSession.overlay->drawVulkan(window, width, height,status.total?&status:nullptr);
         };
+    }
     return draw;
 }
 

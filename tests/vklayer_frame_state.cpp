@@ -427,11 +427,34 @@ static void testStockCloudInputs(){
     std::printf("Stock sky clouds: authored channels, native weather coverage, frame gaps and world changes passed\n");
 }
 
+static void testWorldRenderCamera(){
+    using namespace NorthlightWorldCamera;
+    float pose[12]={100,200,30, 1,0,0, 0,1,0, 0,0,1};
+    float origin[3]={100,200,30};
+    float view[16]={0,0,1,0, -1,0,0,0, 0,1,0,0, 200,-30,-100,1};
+    const float uiView[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    const float logical[16]={1.1f,0,0,0, 0,1.9f,0,0, 0,0,1.0003f,1, 0,0,-.40006f,0};
+    float native[16]={1.1f,0,0,0, 0,1.9f,0,0, 0,0,1.00015f,1, 0,0,-.20003f,0};
+    Camera camera;
+    CHECK(!decode(pose,uiView,1.f,camera));
+    CHECK(decodeWorldRender(pose,origin,view,logical,native,camera));
+    CHECK(!std::memcmp(camera.view,view,sizeof view)&&close(camera.inverseView[12],100));
+    origin[0]+=1;
+    CHECK(!decodeWorldRender(pose,origin,view,logical,native,camera));
+    origin[0]-=1;
+    view[12]+=1;
+    CHECK(!decodeWorldRender(pose,origin,view,logical,native,camera));
+    view[12]-=1;
+    native[14]-=.05f;
+    CHECK(!decodeWorldRender(pose,origin,view,logical,native,camera));
+    CHECK(!std::memcmp(camera.view,view,sizeof view));
+}
+
 int main(int argc,char** argv){
     if(argc==3&&!std::strcmp(argv[1],"--stock-precipitation"))CHECK(checkClient(argv[2],true));
     else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
     testTypes();testOffsets();
-    testFrameState();
+    testFrameState();testWorldRenderCamera();
     testStockPrecipitation();
     testStockCloudInputs();
     if(failures){std::printf("%d check(s) failed\n",failures);return 1;}

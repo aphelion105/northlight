@@ -584,6 +584,29 @@ an SDR image to scRGB when the frame has no captured HDR world.
 [Client interface](../src/proxy/native_client.h) ·
 [wowdecomp integration](../scripts/integrations/wowdecomp/northlight-x64.patch)
 
+## Shader startup
+
+The renderer build compiles authored shader sources into bytecode. The
+startup overlay reports device preparation, with a count of the entries
+processed and any creation failures. Settings input can remain disabled.
+
+- D3D9 creates the shader objects in the current renderer asset catalog and
+  retains them for the extension's renderers. The native runtime and DXVK
+  follow the same catalog.
+- D3D11 creates the FXC catalog in device-owned batches during startup.
+  The catalog is generated from the same CMake declarations that compile the
+  shipping shader entry points. The overlay uses the ReShade frame callback.
+- The standalone Vulkan layer creates the declared full-screen pipelines on
+  startup. Layer-owned graphics pipeline creation uses a driver cache keyed
+  by the compiled shader and layer signature, pipeline cache UUID, and driver
+  version. Pipelines derived from a stock pipeline use the cache when the
+  client provides the compatible layout and state.
+
+Shader object creation does not guarantee that a Direct3D driver has
+compiled every state specialization. GPU rendering and asset streaming
+continue during gameplay. Driver-specific and client-derived first-use
+work must be measured independently of the startup progress indicator.
+
 ## Shader and resource navigation
 
 The pipeline map follows M2 sections and ADT terrain through material capture,

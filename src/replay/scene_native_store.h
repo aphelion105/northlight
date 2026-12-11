@@ -26,6 +26,8 @@ private:
   IDirect3DVertexBuffer9* vb=nullptr;IDirect3DIndexBuffer9* ib=nullptr;
   Entry* first=nullptr;
   size_t capacity=0,liveBytes=0,slot=0;unsigned live=0,owner=0;
+  size_t vertexCapacity=0,indexCapacity=0,vertexEnd=0,indexEnd=0;
+  unsigned placements=0;
   ~Batch(){if(vb)vb->Release();if(ib)ib->Release();}
  };
  struct Entry {
@@ -50,6 +52,8 @@ private:
  // addresses without a second allocation for each entry.
  using Table=std::unordered_multimap<std::uint64_t,Entry,Prehashed>;
  Table entries_;std::vector<std::unique_ptr<Batch>> batches_;
+ Batch* shadowAppend_=nullptr;
+ bool nativeShadowPages_=false,shadowPromotionsAllowed_=true;
  NorthlightIntrusiveLRU::List<Entry> probation_;
  std::array<std::vector<Entry*>,2> pending_;
  Entry* oldest_=nullptr;Entry* newest_=nullptr;IDirect3DDevice9* device_=nullptr;UINT maxVertexIndex_=0;
@@ -65,7 +69,7 @@ private:
  unsigned attempts_[2]={},groups_[2]={};bool committed_[2]={},ignoreTime_[2]={},timeDeferred_[2]={};
  Stats stats_[2];Counters counters_[2];ClearStats clears_[2];BatchStats batchStats_[2];
  static constexpr size_t EntryLimit=8192,UploadLimit=4u<<20;
- static constexpr unsigned GroupLimit=16,BatchMemberLimit=16,AttemptLimit=GroupLimit*BatchMemberLimit;
+ static constexpr unsigned GroupLimit=16,BatchMemberLimit=16,AttemptLimit=GroupLimit*BatchMemberLimit,PageMemberLimit=128;
  static unsigned index(Consumer c){return unsigned(c);}
  struct RemovalScan {
   NativeStore& store;Entry* next;Entry** previous;
@@ -109,6 +113,7 @@ private:
  }
  size_t charged(unsigned lane)const{return gpu_[lane]+metadata_[lane]+reserved_[lane];}
  void dropBatch(Batch* batch){
+  if(batch==shadowAppend_)shadowAppend_=nullptr;
   const auto slot=batch->slot;assert(slot<batches_.size()&&batches_[slot].get()==batch);gpu_[batch->owner]-=batch->capacity;
   auto retired=std::move(batches_[slot]);
   // This array owns buffers; LRU and draw order live in the entries instead.
@@ -137,7 +142,7 @@ private:
   auto* batch=e.batch;const unsigned siblings=batch?batch->live-1:0;
   ++stats_[cause].evictions;(e.bytes?stats_[cause].residentEvictions:stats_[cause].probationEvictions)++;
   erase(e);if(!siblings)return;
-  // Batches contain at most BatchMemberLimit meshes. Never search the whole scene
+  // Batches and pages have bounded member counts. Never search the whole scene
   // for siblings; save next before erase may release the last buffer owner.
   for(auto* other=batch->first;other;){auto* next=other->batchNext;
    if(current||other->touched!=frame_){++stats_[cause].evictions;++stats_[cause].residentEvictions;erase(*other);}other=next;}
@@ -204,16 +209,31 @@ private:
   auto& list=pending_[lane];if(list.empty())return;
   assert(list.size()<=BatchMemberLimit);std::array<Entry*,BatchMemberLimit> members;std::array<Owner,BatchMemberLimit> meshes;size_t memberCount=0,vertices=0,indices=0;
   try{if(batches_.size()==batches_.capacity())batches_.reserve(std::max(size_t(BatchMemberLimit),batches_.size()*2));
-   for(auto* e:list){auto m=e->source.lock();if(!m)continue;auto stride=m->streams[0].stride;
-    e->at.vertexBase=UINT((vertices+stride-1)/stride);vertices=size_t(e->at.vertexBase)*stride+m->streams[0].bytes.size();
-    e->at.indexStart=UINT(indices/4);indices+=m->indices.size()*4;members[memberCount]=e;meshes[memberCount++]=std::move(m);}
+   for(auto* e:list){auto m=e->source.lock();if(!m)continue;touch(*e);members[memberCount]=e;meshes[memberCount++]=std::move(m);}
   }catch(...){while(!list.empty())release(*list.back());return;}
   // Ending reservations must preserve the layout just calculated.
   for(auto* e:list){reserved_[lane]-=e->reserved;e->reserved=0;e->pending=false;}list.clear();if(!memberCount)return;
   struct Timer {double& target;std::chrono::steady_clock::time_point begin=std::chrono::steady_clock::now();~Timer(){target+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();}} timer{stats_[lane].createMs};
+  const bool pages=nativeShadowPages_&&lane==index(Consumer::Shadow);
+  auto* page=pages?shadowAppend_:nullptr;
+  auto layout=[&](const Batch* b){
+   vertices=b?b->vertexEnd:0;indices=b?b->indexEnd:0;
+   for(size_t i=0;i<memberCount;++i){
+    const auto& m=*meshes[i];auto& at=members[i]->at;const auto stride=m.streams[0].stride;
+    at.vertexBase=UINT((vertices+stride-1)/stride);vertices=size_t(at.vertexBase)*stride+m.streams[0].bytes.size();
+    at.indexStart=UINT(indices/4);indices+=m.indices.size()*4;
+   }
+  };
+  layout(page);
+  // An append never rewrites a live range. Bound the total members of a page
+  // so eviction and ownership transfer still inspect a small group.
+  if(page&&(vertices>page->vertexCapacity||indices>page->indexCapacity||page->placements+memberCount>PageMemberLimit)){
+   page=nullptr;layout(nullptr);
+  }
+  const size_t vertexOffset=page?page->vertexEnd:0,indexOffset=page?page->indexEnd:0;
   // Select width after rebasing; every encoded index must fit exactly. Keep
   // the conservative 32-bit admission reservation until this physical upload.
-  bool narrow=true;
+  bool narrow=!pages;
   for(size_t i=0;i<memberCount;++i){const auto& mesh=*meshes[i];auto& at=members[i]->at;uint32_t highest=0;
    for(auto value:mesh.indices)highest=std::max(highest,value);
    at.absoluteIndices=mesh.indexed&&mesh.vertexCount&&mesh.vertexCount<=mesh.streams[0].bytes.size()/mesh.streams[0].stride&&
@@ -221,23 +241,46 @@ private:
    narrow&=uint64_t(highest)+(at.absoluteIndices?at.vertexBase:0)<=UINT16_MAX;
   }
   const size_t indexWidth=narrow?2:4;indices=indices/4*indexWidth;
-  auto batch=std::make_unique<Batch>();batch->capacity=vertices+indices;batch->owner=lane;
-  auto fail=[&]{++batchStats_[lane].batchFailures;for(size_t i=0;i<memberCount;++i)members[i]->at={};};
-  if(FAILED(device_->CreateVertexBuffer(UINT(vertices),D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&batch->vb,nullptr))||!batch->vb||
-    (indices&&(FAILED(device_->CreateIndexBuffer(UINT(indices),D3DUSAGE_WRITEONLY,narrow?D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,&batch->ib,nullptr))||!batch->ib))){fail();return;}
-  void* out=nullptr;if(FAILED(batch->vb->Lock(0,UINT(vertices),&out,NorthlightUpload::FreshBufferLock))){fail();return;}
-  if(out)for(size_t i=0;i<memberCount;++i){const auto& v=meshes[i]->streams[0];std::memcpy(static_cast<uint8_t*>(out)+size_t(members[i]->at.vertexBase)*v.stride,v.bytes.data(),v.bytes.size());}
-  NorthlightLockMeter::staging(vertices);auto hr=batch->vb->Unlock();if(!out||FAILED(hr)){fail();return;}
-  if(indices){out=nullptr;if(FAILED(batch->ib->Lock(0,UINT(indices),&out,NorthlightUpload::FreshBufferLock))){fail();return;}
+  auto fail=[&]{
+   if(page==shadowAppend_)shadowAppend_=nullptr;
+   ++batchStats_[lane].batchFailures;for(size_t i=0;i<memberCount;++i)members[i]->at={};
+  };
+  const size_t vertexWrite=vertices-vertexOffset,indexWrite=indices-indexOffset;
+  const DWORD flags=pages?DWORD(page?D3DLOCK_NOOVERWRITE:D3DLOCK_DISCARD):NorthlightUpload::FreshBufferLock.load();
+  std::unique_ptr<Batch> allocated;
+  if(!page){
+   const auto vertexCapacity=pages?std::max(vertices,size_t(1u<<20)):vertices;
+   const auto indexCapacity=pages?std::max(indices,size_t(256u<<10)):indices;
+   if(pages&&!room(lane,vertexCapacity+indexCapacity,true)){fail();return;}
+   allocated=std::make_unique<Batch>();page=allocated.get();
+   page->capacity=vertexCapacity+indexCapacity;page->owner=lane;
+   page->vertexCapacity=vertexCapacity;page->indexCapacity=indexCapacity;
+   const DWORD usage=D3DUSAGE_WRITEONLY|(pages?D3DUSAGE_DYNAMIC:0);
+   if(FAILED(device_->CreateVertexBuffer(UINT(vertexCapacity),usage,0,D3DPOOL_DEFAULT,&page->vb,nullptr))||!page->vb||
+      (indexCapacity&&(FAILED(device_->CreateIndexBuffer(UINT(indexCapacity),usage,narrow?D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,&page->ib,nullptr))||!page->ib))){fail();return;}
+  }
+  void* out=nullptr;
+  if(FAILED(page->vb->Lock(UINT(vertexOffset),UINT(vertexWrite),&out,flags))){fail();return;}
+  if(out)for(size_t i=0;i<memberCount;++i){
+   const auto& v=meshes[i]->streams[0];
+   const auto offset=size_t(members[i]->at.vertexBase)*v.stride-vertexOffset;
+   std::memcpy(static_cast<uint8_t*>(out)+offset,v.bytes.data(),v.bytes.size());
+  }
+  NorthlightLockMeter::staging(vertexWrite);auto hr=page->vb->Unlock();if(!out||FAILED(hr)){fail();return;}
+  if(indexWrite){out=nullptr;if(FAILED(page->ib->Lock(UINT(indexOffset),UINT(indexWrite),&out,flags))){fail();return;}
    if(out)for(size_t i=0;i<memberCount;++i)if(!meshes[i]->indices.empty()){
     const auto& at=members[i]->at;const auto base=at.absoluteIndices?at.vertexBase:0;const auto& mesh=*meshes[i];
+    const auto start=at.indexStart-indexOffset/indexWidth;
     const auto write=[&](auto* target){for(auto value:mesh.indices)*target++=value+base;};
-    if(narrow)write(static_cast<uint16_t*>(out)+at.indexStart);
-    else if(at.absoluteIndices)write(static_cast<uint32_t*>(out)+at.indexStart);
-    else std::memcpy(static_cast<uint32_t*>(out)+at.indexStart,mesh.indices.data(),mesh.indices.size()*4);
+    if(narrow)write(static_cast<uint16_t*>(out)+start);
+    else if(at.absoluteIndices)write(static_cast<uint32_t*>(out)+start);
+    else std::memcpy(static_cast<uint32_t*>(out)+start,mesh.indices.data(),mesh.indices.size()*4);
    }
-   NorthlightLockMeter::staging(indices);hr=batch->ib->Unlock();if(!out||FAILED(hr)){fail();return;}}
-  auto* b=batch.get();b->slot=batches_.size();batches_.push_back(std::move(batch));gpu_[lane]+=b->capacity;committed_[lane]=true;
+   NorthlightLockMeter::staging(indexWrite);hr=page->ib->Unlock();if(!out||FAILED(hr)){fail();return;}}
+  auto* b=page;
+  if(allocated){b->slot=batches_.size();batches_.push_back(std::move(allocated));gpu_[lane]+=b->capacity;}
+  if(pages){b->vertexEnd=vertices;b->indexEnd=indices;b->placements+=unsigned(memberCount);shadowAppend_=b;}
+  committed_[lane]=true;
   for(size_t i=0;i<memberCount;++i){auto& e=*members[i];e.batch=b;e.batchNext=b->first;b->first=&e;probation_.remove(e);e.bytes=meshes[i]->byteSize()-meshes[i]->indices.size()*(4-indexWidth);++b->live;b->liveBytes+=e.bytes;counters_[lane].uploaded+=e.bytes;++stats_[lane].created;++batchStats_[lane].batchedUploads;}
  }
  void commit(unsigned lane)noexcept{
@@ -264,6 +307,7 @@ private:
   };
   if(entry.batch){auto* batch=entry.batch;size_t meta=0;for(auto* e=batch->first;e;e=e->batchNext)meta+=e->metadata;
    if(!fits(batch->capacity+meta))return false;
+   if(batch==shadowAppend_)shadowAppend_=nullptr;
    gpu_[source]-=batch->capacity;gpu_[other]+=batch->capacity;batch->owner=other;
    for(auto* e=batch->first;e;){auto* next=e->batchNext;
     metadata_[source]-=e->metadata;metadata_[other]+=e->metadata;changeOwner(*e,other);
@@ -279,6 +323,8 @@ public:
   totalLimit_(shareMaterialCapacity?MaterialLimit+ShadowLimit:SIZE_MAX){}
  NativeStore(const NativeStore&)=delete;NativeStore& operator=(const NativeStore&)=delete;
  ~NativeStore(){clearAll();}
+ void enableNativeShadowPages(){nativeShadowPages_=true;}
+ void allowShadowPromotions(bool allowed){shadowPromotionsAllowed_=allowed;}
  void advance(std::uint64_t frame){
   if(frame_==frame)return;orderedFrames_=entries_.empty()||(orderedFrames_&&frame>frame_);frame_=frame;for(unsigned i=0;i<2;++i){ownerScans_[i]={};stats_[i]={};counters_[i]={};attempted_[i]=attempts_[i]=groups_[i]=0;timeDeferred_[i]=false;}
   // Only entries without a source certificate expire with their CPU owner.
@@ -330,6 +376,10 @@ public:
    if(!e.bytes){
     const auto bytes=mesh->byteSize();if(e.first==frame_){++stats_[lane].warmup;return false;}
     const bool batched=batchable(*mesh);
+    if(batched&&lane==index(Consumer::Shadow)&&!shadowPromotionsAllowed_&&!ignoreTime_[lane]){
+     ++stats_[lane].uploadDeferred;++stats_[lane].timeDeferred;timeDeferred_[lane]=true;
+     return false;
+    }
     const auto flushFull=[&]{if(batched&&pending_[lane].size()==BatchMemberLimit)commit(lane);};
     const auto allowed=[&]{
      // A shared VB/IB is one allocation group, not sixteen independent
@@ -383,7 +433,7 @@ public:
  template<class Visit>void buffers(Visit visit)const{for(const auto& batch:batches_){visit(batch->vb);visit(batch->ib);}for(const auto& item:entries_)if(!item.second.batch){for(auto* vb:item.second.vb)visit(vb);visit(item.second.ib);}}
  size_t bytes()const{return gpu_[0]+gpu_[1];}size_t chargedBytes()const{return charged(0)+charged(1);}
  static constexpr size_t entryLimit(){return EntryLimit;}
- void clearAll(){oldest_=newest_=untrackedFirst_=nullptr;probation_.clear();for(auto& p:pending_)p.clear();entries_.clear();orderedFrames_=true;batches_.clear();device_=nullptr;for(unsigned i=0;i<2;++i){ownerScans_[i]={};gpu_[i]=metadata_[i]=reserved_[i]=0;committed_[i]=false;}}
+ void clearAll(){oldest_=newest_=untrackedFirst_=nullptr;probation_.clear();for(auto& p:pending_)p.clear();entries_.clear();orderedFrames_=true;shadowAppend_=nullptr;batches_.clear();device_=nullptr;for(unsigned i=0;i<2;++i){ownerScans_[i]={};gpu_[i]=metadata_[i]=reserved_[i]=0;committed_[i]=false;}}
  void trim(Consumer consumer,size_t bytes){
   const auto lane=index(consumer);retain_[lane]=std::min(limit_[lane],bytes);if(charged(lane)<=bytes)return;
   // Preserve only transfers OUT of this lane. A forward scan therefore keeps

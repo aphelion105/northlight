@@ -12,6 +12,7 @@ struct Layout {
     uintptr_t worldFrame{}, mapName{}, mapLoaded{}, gxDevice{}, sky{};
     uintptr_t cameraField{}, cameraPose{}, cameraTransform{}, viewSlot{}, viewStack{};
     uintptr_t worldFrameVtable{}, cameraVtable{}, d3dVtable{}, d3dExVtable{}, vulkanVtable{}, d3d11Vtable{};
+    uintptr_t renderOrigin{}, renderView{}, renderProjection{};
 };
 
 struct ImageRange {
@@ -270,6 +271,30 @@ inline uintptr_t mapLoadedFlag(std::string_view load,uintptr_t rva,ImageRange da
 
 inline size_t nearbyMapLoadBytes(uintptr_t){return 256;}
 
+inline void resolveRenderMatrices(std::string_view code,uintptr_t textRva,ImageRange data,Layout& out){
+    // Audited WowClient64 CWorldScene::Update copies the world origin, the
+    // Gx view and the logical projection before building the main frustum.
+    // The view is translated by -origin later in the same function.
+    struct Proof{uintptr_t rva;size_t bytes;uint64_t hash;};
+    constexpr Proof proof[]={
+        {0x873388,41,UINT64_C(0x2b8c8f16eafc737e)},
+        {0x8735d2,94,UINT64_C(0x0c7f97116d487af85)},
+        {0x873630,62,UINT64_C(0xeba04cb80fa0cd32)},
+        {0x873808,42,UINT64_C(0xe98b0918ebc153b2)},
+    };
+    const ImageRange text{textRva,code.size()};
+    for(const auto& part:proof){
+        if(!text.contains(part.rva,part.bytes))return;
+        uint64_t hash=UINT64_C(14695981039346656037);
+        for(unsigned char byte:code.substr(part.rva-textRva,part.bytes))hash=(hash^byte)*UINT64_C(1099511628211);
+        if(hash!=part.hash)return;
+    }
+    constexpr uintptr_t origin=0x1e59218,view=0x1e56e90,projection=0x1e54cf0;
+    if(out.gxDevice!=0x11c4380||out.viewSlot!=0x1b98||out.viewStack!=0x1ba0||
+       !data.contains(origin,12)||!data.contains(view,64)||!data.contains(projection,64))return;
+    out.renderOrigin=origin;out.renderView=view;out.renderProjection=projection;
+}
+
 template<class FunctionBytes=decltype(&nearbyMapLoadBytes)>
 inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange data,Layout& out,
                           std::string_view ro={},uintptr_t roRva=0,FunctionBytes functionBytes=nearbyMapLoadBytes){
@@ -320,6 +345,7 @@ inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange dat
         const auto light=uniqueCode(code,"\x48\x8d\x8f\xec\x01\x00\x00\xe8????\xf3\x0f\x10\x0d????\x48\x8d\x97\xc0\x01\x00\x00\xf3\x0f\x5c\xce\xf3\x0f\x59\x0d????\xf3\x0f\x2d\xc1\x0f\xb6\xc8\x0f\xb6\x87\xd2\x01\x00\x00");
         if(rip(banks,3,7)==block&&light<code.size())next.sky=block;
     }
+    resolveRenderMatrices(code,textRva,data,next);
     out=next;
     return true;
 }

@@ -175,7 +175,7 @@ public:
     // D3D9 ties Reset and cooperative-level queries to the CreateDevice thread.
     // Let replay release and reacquire its references on either side of that call.
     template<class Replay,class Middle>
-    bool lifecycleTask(Cmd label,Replay replay,Middle middle){
+    bool lifecycleTask(Cmd label,Replay replay,Middle middle,bool cooperativeCheck=false){
         if(!core.creatorLifecycle)return runTask(core,[&](StreamCore& c){replay(c,middle);},label);
         if(inPumpedWait||std::this_thread::get_id()!=gameThread)return false;
         Event parked,resume;
@@ -187,26 +187,59 @@ public:
                 if(restoreOwner)restoreOwner();
             });
         };
-        Task task{[](void* fn,StreamCore& c){(*static_cast<decltype(worker)*>(fn))(c);},&worker,label};
-        const auto seq=queueTask(core,task);
-        core.q.publish();
-        while(!parked.waitPumped().signaled){}
         bool completed=false;
-        try{
-            if(restoreOwner)restoreOwner();
-            middle();
-            completed=true;
-        }catch(...){}
-        resume.set();
-        core.q.waitReplayed(seq,WaitKind::Sync);
+        const auto caller=[&]{
+            while(!parked.waitPumped().signaled){}
+            try{
+                if(restoreOwner)restoreOwner();
+                middle();
+                completed=true;
+            }catch(...){}
+            resume.set();
+        };
+        if(cooperativeCheck){
+            // Present can change the cooperative state. Work recorded since
+            // the last published Present need not finish before this query.
+            const auto priorPresent=core.frameNo?presentHist[(core.frameNo-1)%framesAhead_].seq:0;
+            auto replayAtBoundary=[&]{worker(core);};
+            struct Work {decltype(replayAtBoundary)& replay;decltype(caller)& onCaller;};
+            Work work{replayAtBoundary,caller};
+            own(core.q.stats.census[(std::size_t)label]);own(core.q.stats.syncCalls);
+            core.q.runExpress([](void* p){static_cast<Work*>(p)->replay();},&work,nullptr,ExpressKind::Lifecycle,
+                              nullptr,priorPresent,[](void* p){static_cast<Work*>(p)->onCaller();});
+        }else{
+            Task task{[](void* fn,StreamCore& c){(*static_cast<decltype(worker)*>(fn))(c);},&worker,label};
+            const auto seq=queueTask(core,task);
+            core.q.publish();
+            caller();
+            core.q.waitReplayed(seq,WaitKind::Sync);
+        }
         return completed;
     }
     HRESULT syncGet(CmdTag<Cmd::Device_TestCooperativeLevel>){
         own(core.q.stats.stateSynced);HRESULT hr=D3DERR_INVALIDCALL;
         if(inPumpedWait)own(core.q.stats.census[(std::size_t)Cmd::Device_TestCooperativeLevel]);   // runTask counts nestedSyncs; runSync also counted the census
+        const bool trace=callerLog&&traceD3D9Queue();
+        const auto start=trace?nowNs():0;
+        std::uint64_t driverStart=0,driverEnd=0;
         const bool ran=lifecycleTask(Cmd::Device_TestCooperativeLevel,
             [&](StreamCore& c,auto query){query();c.coopState.store(hr);},
-            [&]{PumpScope nested;hr=core.target->TestCooperativeLevel();});
+            [&]{
+                PumpScope nested;
+                if(trace)driverStart=nowNs();
+                hr=core.target->TestCooperativeLevel();
+                if(trace)driverEnd=nowNs();
+            },true);
+        if(trace&&ran){
+            const auto end=nowNs();
+            if(end-start>=2'000'000){
+                char line[320];
+                std::snprintf(line,sizeof line,"D3D9 QUEUE producer command=TestCooperativeLevel frame=%llu startNs=%llu endNs=%llu beforeMs=%.4f driverMs=%.4f afterMs=%.4f status=0x%08lx",
+                    (unsigned long long)core.frameNo,(unsigned long long)start,(unsigned long long)end,
+                    double(driverStart-start)/1e6,double(driverEnd-driverStart)/1e6,double(end-driverEnd)/1e6,(unsigned long)hr);
+                callerLog(line);
+            }
+        }
         return ran?hr:D3DERR_INVALIDCALL;}
 
 

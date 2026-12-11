@@ -120,7 +120,7 @@ void spellConsumerPipeline(Device* dev,VkPipeline original,const VkGraphicsPipel
     stages[fragment].pSpecializationInfo=&spec;
     auto create=info;create.layout=layout->second;create.pStages=stages;
     VkPipeline variant=VK_NULL_HANDLE;
-    const auto result=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&create,nullptr,&variant);
+    const auto result=dev->createNorthlightPipeline(create,&variant);
     dev->DestroyShaderModule(dev->handle,shader,nullptr);
     if(result==VK_SUCCESS&&variant){
         s.variants.emplace(original,SpellState::Variant{variant,layout->second,mode});

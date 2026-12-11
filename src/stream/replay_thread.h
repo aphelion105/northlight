@@ -9,6 +9,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <optional>
 #include <thread>
@@ -28,6 +29,13 @@
 #endif
 
 namespace NorthlightStream {
+inline bool traceD3D9Queue(){
+    static const bool enabled=[] {
+        const char* value=std::getenv("NORTHLIGHT_PROFILE_D3D9_QUEUE");
+        return value&&value[0]=='1'&&!value[1];
+    }();
+    return enabled;
+}
 // ---- implicit proxies: objects the game never created (back buffers, the default depth buffer, objects the mod bound) ----
 template<class T> inline T* StreamCore::toProxy(T* r){
     if(!r)return nullptr;
@@ -757,6 +765,23 @@ private:
     void execute(const CommandHeader* h){
         if(skipping_&&skipCommand(h))return;   // 0.3.200 (frame skip)
         invalidateParticleWrite(h); // replay position, never the producer's future resource state
+        if(core.creatorLifecycle&&h->id==std::uint16_t(Cmd::Texture_PreLoad)&&core.q.depth()>1){
+            // PreLoad is a hint for managed textures. When work is already queued,
+            // let D3D9 make the texture resident at use instead of blocking replay here.
+            static const bool keepBusyPreloads=[] {
+                const char* value=std::getenv("NORTHLIGHT_PROFILE_KEEP_BUSY_PRELOADS");
+                return value&&value[0]=='1'&&!value[1];
+            }();
+            if(!keepBusyPreloads){
+                if(log&&traceD3D9Queue()){
+                    char line[136];
+                    std::snprintf(line,sizeof line,"D3D9 PRELOAD skipped frame=%llu depth=%llu",
+                        (unsigned long long)core.framesReplayed.load(std::memory_order_relaxed),(unsigned long long)core.q.depth());
+                    log(line);
+                }
+                return;
+            }
+        }
         Translator tr{core};
         if(dispatchGenerated(h,tr)){
             if(diag_&&tr.succeeded){
@@ -893,6 +918,15 @@ private:
     }
     void loop(){
         Queue& q=core.q;
+        const bool trace=log&&traceD3D9Queue();
+        const auto reportSlow=[&](const char* command,std::uint64_t started,std::uint64_t ended){
+            if(ended-started<2'000'000)return;
+            char line[256];
+            std::snprintf(line,sizeof line,"D3D9 QUEUE replay command=%s frame=%llu startNs=%llu endNs=%llu wallMs=%.4f",
+                command,(unsigned long long)core.framesReplayed.load(std::memory_order_relaxed),
+                (unsigned long long)started,(unsigned long long)ended,double(ended-started)/1e6);
+            log(line);
+        };
         const CommandHeader* indexedTail=nullptr;
         const CommandHeader* particleTail=nullptr;
         const auto endPair=[&]{
@@ -933,7 +967,9 @@ private:
             else if(idleTracking_&&diag_&&idleProfile_.open())finishIdle(nowNs(),idlePoint(),idleCommand(h));
             // The batch that published this command has already been acquired.
             // A future END cannot pass an earlier posted query task.
+            const auto expressStart=trace?nowNs():0;
             q.serveExpress(lastCmd,endPair);
+            if(trace)reportSlow("Express",expressStart,nowNs());
             if(h->id==(std::uint16_t)Cmd::Stop){q.retire(h);if(idleTracking_)logIdleGaps();return;}
             if(!frameOpen_)beginFrame();   // 0.3.200 (frame skip)
             const unsigned id=h->id;bool stateOnly=false;
@@ -986,7 +1022,8 @@ private:
                 default:break;
             }
             const bool timed=replayProfile_.sample(id,stateOnly);
-            const auto started=timed?nowNs():0;
+            const auto started=(timed||trace)?nowNs():0;
+            const auto label=trace?idleCommand(h):id;
 #ifdef NORTHLIGHT_PROFILE_BUILD
             if(timed&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive)sampledIndexedReplay=&replayProfile_;
             if(mrtRuns_.sampled)recordMrtCommand(h);else
@@ -996,7 +1033,11 @@ private:
             sampledIndexedReplay=nullptr;
 #endif
             if(h==indexedTail||h==particleTail)endPair();
-            if(timed){const auto ended=nowNs();replayProfile_.record(id,ended>=started?ended-started:0);}
+            if(timed||trace){
+                const auto ended=nowNs();
+                if(timed)replayProfile_.record(id,ended>=started?ended-started:0);
+                if(trace)reportSlow(cmdName((Cmd)label),started,ended);
+            }
             lastCmd=h->id;
             if(idleTracking_&&diag_)lastIdleCmd=idleCommand(h);
             q.retire(h);

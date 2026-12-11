@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <d3d9.h>
@@ -85,18 +86,98 @@ template<class H> void touch(Ring& r,H& h){
 // The real device: one EVENT query per frame, shared by all rings (see the header).
 struct FrameFence {
     IDirect3DDevice9* device=nullptr;
-    IDirect3DQuery9* current=nullptr;bool failed=false; // current: created lazily, not yet issued; failed: creation failed this frame
+    IDirect3DQuery9* current=nullptr;
+    bool failed=false;
+
+    FrameFence()=default;
+    FrameFence(const FrameFence&)=delete;
+    FrameFence& operator=(const FrameFence&)=delete;
+    ~FrameFence(){resetPool();}
+
+    void preallocate(IDirect3DDevice9* owner){
+        if(poolPrepared_||!owner)return;
+        device=owner;poolPrepared_=true;
+        for(auto& slot:pool_){
+            if(SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_EVENT,&slot.query))&&slot.query)continue;
+            if(slot.query)slot.query->Release();
+            slot.query=nullptr;
+        }
+        pooled_=std::any_of(pool_.begin(),pool_.end(),[](const Event& slot){return slot.query!=nullptr;});
+    }
+
     IDirect3DQuery9* issue(){
-        if(!current&&!failed&&device){if(FAILED(device->CreateQuery(D3DQUERYTYPE_EVENT,&current))||!current){current=nullptr;failed=true;}}
+        if(!current&&!failed&&device){
+            if(pooled_){
+                for(auto& slot:pool_){
+                    if(!slot.query||slot.users||slot.state==State::Invalid)continue;
+                    if(slot.state==State::Pending&&!completed(slot))continue;
+                    slot.state=State::Open;
+                    current=slot.query;
+                    break;
+                }
+            }else if(FAILED(device->CreateQuery(D3DQUERYTYPE_EVENT,&current))&&current){
+                current->Release();current=nullptr;
+            }
+            failed=!current;
+        }
+        if(auto* slot=find(current))++slot->users;
         if(current)current->AddRef();
         return current;
     }
-    bool done(IDirect3DQuery9* q){return q!=current&&q->GetData(nullptr,0,0)==S_OK;}
-    void release(IDirect3DQuery9* q){q->Release();}
-    // End of the frame, after every draw that reads a span of this frame: the only Issue. A failed Issue leaves the query
-    // never signalling, so its spans stay pending (DISCARD-on-wrap).
-    bool endFrame(){bool ok=true;if(current){ok=SUCCEEDED(current->Issue(D3DISSUE_END));current->Release();current=nullptr;}failed=false;return ok;}
-    // Reset/release paths: forget the unissued query without issuing.
-    void drop(){if(current){current->Release();current=nullptr;}failed=false;}
+    bool done(IDirect3DQuery9* q){
+        if(auto* slot=find(q))return completed(*slot);
+        return q!=current&&q->GetData(nullptr,0,0)==S_OK;
+    }
+    void release(IDirect3DQuery9* q){
+        if(auto* slot=find(q))--slot->users;
+        q->Release();
+    }
+    // Only the frame boundary submits the event, after its last consumer.
+    bool endFrame(){
+        const bool ok=!current||SUCCEEDED(current->Issue(D3DISSUE_END));
+        if(auto* slot=find(current))slot->state=ok?State::Pending:State::Invalid;
+        clearCurrent();
+        return ok;
+    }
+    void drop(){
+        // An abandoned event cannot certify a span that still refers to it.
+        if(auto* slot=find(current))slot->state=State::Open;
+        clearCurrent();
+    }
+    // The device owner calls this after releasing all rings using this fence.
+    void resetPool(){
+        drop();
+        for(auto& slot:pool_){
+            if(slot.query)slot.query->Release();
+            slot={};
+        }
+        poolPrepared_=pooled_=false;
+    }
+
+private:
+    enum class State {Free,Open,Pending,Complete,Invalid};
+    struct Event {
+        IDirect3DQuery9* query=nullptr;
+        unsigned users=0;
+        State state=State::Free;
+    };
+    std::array<Event,MaxPending+1> pool_{};
+    bool poolPrepared_=false,pooled_=false;
+    Event* find(IDirect3DQuery9* q){
+        if(pooled_&&q)for(auto& slot:pool_)if(slot.query==q)return &slot;
+        return nullptr;
+    }
+    static bool completed(Event& slot){
+        if(slot.state==State::Pending){
+            if(slot.query->GetData(nullptr,0,0)==S_OK)slot.state=State::Complete;
+        }
+        return slot.state==State::Complete;
+    }
+    void clearCurrent(){
+        // In pool mode current borrows the pool's reference.
+        if(current&&!pooled_)current->Release();
+        current=nullptr;
+        failed=false;
+    }
 };
 }

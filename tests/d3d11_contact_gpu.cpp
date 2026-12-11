@@ -1820,6 +1820,7 @@ static void testSpellFog(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
     const float eye[]={0,0,3,1,0},ambient[]={.1f,.1f,.1f};
     f.world[25][3]=1;
     f.world[26][1]=.4f;
+    f.world[29][3]=1; // Neutral regional ground fog strength.
     f.world[58][0]=3.5f; f.world[58][1]=1.f/12;
     f.world[59][3]=.0017f;
     const auto clearAir= [&] {

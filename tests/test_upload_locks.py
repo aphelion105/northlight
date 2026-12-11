@@ -36,8 +36,8 @@ expected={
  ('game_particle_atlas.h','vertices'):('discard?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,vertices.out()'),
  ('game_particle_pair.h','buffer'):('D3DLOCK_READONLY',Read,None),
  ('scene_native_store.h','b'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&built.vb[s]'),
- ('scene_native_store.h','batch->vb'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&batch->vb'),
- ('scene_native_store.h','batch->ib'):(F,Fresh,'D3DUSAGE_WRITEONLY,narrow?D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,&batch->ib'),
+ ('scene_native_store.h','page->vb'):('flags',Pooled,'usage,0,D3DPOOL_DEFAULT,&page->vb'),
+ ('scene_native_store.h','page->ib'):('flags',Pooled,'usage,narrow?D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,&page->ib'),
  ('replay_gpu_batches.h','b'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&built->vertices[s]'),
  ('replay_gpu_batches.h','batch->vertices'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&batch->vertices'),
  ('replay_gpu_batches.h','batch->indices'):(F,Fresh,'D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&batch->indices'),
@@ -75,7 +75,7 @@ for name,text in sources.items():
 assert seen==set(expected),f'stale entries: {sorted(set(expected)-seen)}'
 if 'ui_draw_diagnostic.h' in sources:
     assert 'out.flags=NorthlightUpload::readBackLock();' in sources['ui_draw_diagnostic.h']
-assert fresh==17
+assert fresh==15
 # spell_layer.h upload(): DISCARD only while *Fresh_ (first of the frame, or after a wrap), NOOVERWRITE otherwise; beginFrame and the wrap re-arm Fresh_, so an append never overlaps submitted draws' bytes
 sl=sources['spell_layer.h']
 assert 'const DWORD flags=fresh?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE;' in sl and 'cursor-=base;base=0;fresh=true;' in sl
@@ -93,6 +93,11 @@ for name,text in sources.items():
             assert 'const DWORD usage=D3DUSAGE_WRITEONLY|(!staticDefaultPages_&&pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0);' in text
             assert 'D3DPOOL pool=D3DPOOL_MANAGED' in sources['world_renderer.h']
             continue # explicitly classified pooled creations; Lock(0) synchronizes reuse
+        if name=='scene_native_store.h' and a[4] in ('&page->vb','&page->ib'):
+            assert pool=='D3DPOOL_DEFAULT' and usage=='usage'
+            assert 'const DWORD usage=D3DUSAGE_WRITEONLY|(pages?D3DUSAGE_DYNAMIC:0);' in text
+            assert 'pages?DWORD(page?D3DLOCK_NOOVERWRITE:D3DLOCK_DISCARD):NorthlightUpload::FreshBufferLock.load()' in text
+            continue
         if name=='live_terrain_gpu.h' and a[4]=='&vertices_':
             assert pool=='pool' and usage=='usage'
             assert 'create(D3DUSAGE_WRITEONLY,D3DPOOL_MANAGED)' in text
@@ -101,7 +106,7 @@ for name,text in sources.items():
             continue
         if 'D3DPOOL_DEFAULT' in pool and 'D3DUSAGE_DYNAMIC' not in usage:creates.append((name,a[4]))
         else:assert 'D3DPOOL_MANAGED' in pool or 'D3DUSAGE_DYNAMIC' in usage,(name,a)
-assert sorted(creates)==sorted([('scene_native_store.h','&built.vb[s]'),('scene_native_store.h','&built.ib'),('scene_native_store.h','&batch->vb'),('scene_native_store.h','&batch->ib'),('replay_gpu_batches.h','&built->vertices[s]'),('replay_gpu_batches.h','&built->indices'),('replay_gpu_batches.h','&batch->vertices'),
+assert sorted(creates)==sorted([('scene_native_store.h','&built.vb[s]'),('scene_native_store.h','&built.ib'),('replay_gpu_batches.h','&built->vertices[s]'),('replay_gpu_batches.h','&built->indices'),('replay_gpu_batches.h','&batch->vertices'),
     ('replay_gpu_batches.h','&batch->indices'),('replay_gpu_cache.h','&built->vertices[s]'),('replay_gpu_cache.h','&built->indices'),('auto_displacement_renderer.h','&entry->vb'),('auto_displacement_renderer.h','&entry->ib'),('shared_pom.h','&e->vb'),('static_shadow_gpu.h','&r->vb'),('static_shadow_gpu.h','&r->ib'),('shadow_palette_pass.h','ids.out()'),
     ('point_replay_indices.h','buffer.out()'),('model_normal_palette.h','buffer.out()'),('game_indexed_ranges.h','created.out()')]),creates
 print(f'PASS DEFAULT|WRITEONLY creations: {len(creates)}, all fresh write-once sites')
@@ -125,7 +130,10 @@ separateNative=body(native,' bool separate(', ' void commitPrepared(')
 commitNative=body(native,' void commitPrepared(', ' void commit(')
 assert write.index('b->Unlock()') < write.index('return out&&SUCCEEDED(hr);')
 assert separateNative.rindex('write(') < separateNative.index('std::swap(e.vb[s],built.vb[s])')
-assert commitNative.rindex('->Unlock()') < commitNative.index('batches_.push_back(std::move(batch))')
+assert commitNative.rindex('->Unlock()') < commitNative.index('batches_.push_back(std::move(allocated))')
+assert commitNative.index('layout(page)') < commitNative.index('const size_t vertexOffset=page?page->vertexEnd:0')
+assert commitNative.rindex('->Unlock()') < commitNative.index('b->vertexEnd=vertices')
+assert commitNative.rindex('->Unlock()') < commitNative.index('b->indexEnd=indices')
 joined=sources['game_indexed_ranges.h']
 assert joined.count('->Lock(')==1 and joined.index('created->Unlock()')<joined.index('std::swap(created.p,oldest->buffer.p)')
 print('PASS fresh buffers: replay batches/meshes are published only after their last Unlock and never re-locked')

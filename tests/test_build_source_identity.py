@@ -45,7 +45,7 @@ assert 'BUILD identity source=%s' in source and 'NORTHLIGHT_SOURCE_ID' in source
 assert '__DATE__' not in source and '__TIME__' not in source
 panel=fp.src('settings_panel.cpp').read_text()
 assert '#include "build_identity.h"' in panel and '#include "build_identity.h"' in source
-assert 'Northlight settings | build %.12s###NorthlightSettings",NORTHLIGHT_SOURCE_ID' in panel
+assert 'build %.12s###NorthlightSettings"' in panel and 'st.graphicsApi.c_str(),NORTHLIGHT_SOURCE_ID' in panel
 assert 'ImGui::Begin(title,&open,ImGuiWindowFlags_NoCollapse)' in panel
 assert 'ImGui::Text("Built: %s",NORTHLIGHT_BUILD_UTC)' in panel
 assert 'ImGui::Text("ID: %.12s",NORTHLIGHT_SOURCE_ID)' in panel

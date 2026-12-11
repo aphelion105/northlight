@@ -351,6 +351,11 @@ public:
     // 0.3.175 (S3): the renderer's effects buckets (RenderProfile sample frames; marks are no-ops otherwise).
     void setEffectsBuckets(NorthlightEffectsBuckets::Frame* frame){effectsBuckets=frame;}
     void setNativeLightShaderWarmup(unsigned ms){nativeLightShaderWarmupMs=ms;}
+    void setNativeShadowBufferReuse(){
+        reuseNativeShadowBuffers=true;
+        gpuScene->native.enableNativeShadowPages();
+        frameFence.preallocate(d);
+    }
     bool drawCelestialTerrain(unsigned body,const float* matrix){
         if(!celestialTerrainGeneration())return false;
         const int64_t started=NorthlightRenderThreadProbe::profiling()?QpcClock::now():0;
@@ -831,7 +836,28 @@ private:
     std::string uploadedMap;
     NorthlightLiveTerrainIndices liveTerrainIndices;
     NorthlightDynamicRing::FrameFence frameFence; /* 0.3.192 (DXVK3): ONE EVENT query per frame for every upload ring, issued in endFrame() */
+    bool reuseNativeShadowBuffers=false;
     NorthlightDynamicRing::FrameFence& fence(){frameFence.device=d;return frameFence;}
+    std::chrono::steady_clock::time_point lastShadowView{},shadowPromotionResume{};
+    V lastShadowForward;
+    void updateNativeShadowPromotions(){
+        if(!reuseNativeShadowBuffers)return;
+        using Clock=std::chrono::steady_clock;
+        const auto now=Clock::now();
+        const V forward(context.inverseView[8],context.inverseView[9],context.inverseView[10]);
+        const auto elapsed=now-lastShadowView;
+        if(valid&&!menuDomain&&lastShadowView!=Clock::time_point{}&&elapsed<std::chrono::milliseconds(250)){
+            const auto delta=forward-lastShadowForward;
+            // Defer optional residency work above 45 degrees/second. Cold
+            // casters still draw through the exact bulk upload for this frame.
+            const auto threshold=std::chrono::duration<float>(elapsed).count()*.7854f;
+            if(NorthlightGI::dot(delta,delta)>threshold*threshold)
+                shadowPromotionResume=now+std::chrono::milliseconds(120);
+        }
+        lastShadowView=valid&&!menuDomain?now:Clock::time_point{};
+        lastShadowForward=forward;
+        gpuScene->native.allowShadowPromotions(now>=shadowPromotionResume);
+    }
     using PendingMesh=NorthlightWorldMeshPublication::Pending<PreparedCommit>;
     std::unique_ptr<PendingMesh> pendingMesh;
     NorthlightWorldStreaming::Retry meshRetry;
@@ -1746,6 +1772,8 @@ public:
         screenLighting.releaseAuxiliaryTargets();
         releaseReplayGPU();
         releaseLiveTerrainBuffers();
+        frameFence.resetPool();
+        lastShadowView=shadowPromotionResume={};
         if(!keepMesh){pendingMesh.reset();clearMesh();}
         retiredMaterials.clear();
         if(!keepMesh){releaseMeshPool();uploadedMap.clear();}
@@ -2943,18 +2971,18 @@ public:
         NorthlightWmoContext::proveGlobalLighting(light);return true;
 #endif
     }
-    bool wmoContext(IDirect3DVertexShader9* shader){
+    template<class AdmitDepth> bool wmoContext(IDirect3DVertexShader9* shader,const float* rows,AdmitDepth admitDepth){
         if(failed)return false;
         auto it=wmoShaders.find(shader);if(it==wmoShaders.end())return false;
         if(valid){
+            if(!admitDepth())return false;
             if(!legacyFogKnown&&it->second.fog){readOriginalFog(30,true);if(legacyFogKnown)traceFog=1;}
             return true;
         }
-        float columns[16],rows[16];Projection q;
-        if(FAILED(d->GetVertexShaderConstantF(2,columns,4))||!decodeColumnProjection(columns,q,rows))return false;
         char map[64]={};NorthlightWorldCamera::Camera camera;NorthlightWorldCamera::Diagnostics why;
         NorthlightWmoContext::Lighting light;
-        bool cameraRead=NorthlightWorldCamera::read(map,rows[11],camera,&why);
+        const bool sceneRead=NorthlightWorldCamera::readWorldPass(map,rows,camera);
+        const bool cameraRead=sceneRead||NorthlightWorldCamera::read(map,rows[11],camera,&why);
         bool globalRead=cameraRead&&readWorldLighting(map,camera.camera,light);
         auto lightHold=globalLightHold;if(globalRead)lightHold.filter(light,map,GetTickCount()); /* kept below only when this read is accepted */
         const bool globalLighting=globalRead&&NorthlightWmoContext::context(camera.view,light,context);
@@ -2966,11 +2994,12 @@ public:
             if(++wmoRejects==1||(wmoRejects%3600==0&&NorthlightDiagnostics::enabled()))logf("CITY context rejected camera=%s count=%u",NorthlightWorldCamera::rejectName(why.reason),wmoRejects);
             return false;
         }
+        if(!admitDepth())return false;
         if(globalLighting)globalLightHold=std::move(lightHold);
-        valid=true;traceContext=3;projection[0]=rows[0];projection[1]=rows[5];projection[2]=rows[11];
+        valid=true;traceContext=sceneRead?6:3;projection[0]=rows[0];projection[1]=rows[5];projection[2]=rows[11];
         readOriginalFog(30,it->second.fog);if(legacyFogKnown)traceFog=1;
         updateWorldContext(map,camera.camera,globalRead?&light:nullptr);
-        if(++wmoContexts==1||(wmoContexts%600==0&&NorthlightDiagnostics::enabled()))logf("CITY WMO context accepted map=\"%s\" count=%u fogProof=%d globalLight=%d",map,wmoContexts,it->second.fog,globalRead);
+        if(++wmoContexts==1||(wmoContexts%600==0&&NorthlightDiagnostics::enabled()))logf("CITY WMO context accepted map=\"%s\" count=%u fogProof=%d globalLight=%d camera=%s",map,wmoContexts,it->second.fog,globalRead,sceneRead?"world-scene":"view-stack");
         return true;
     }
     void terrainContext(){
@@ -4361,8 +4390,9 @@ public:
         prepareWorldShadowState();
         if(geometryReady){
         streamBudget.pause();
-        auto timedTerrain=[&]{auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Terrain);return uploadLiveTerrain();};
-        auto timedReplay=[&]{if(uploadWindowStart)uploadWindowTicks=QpcClock::now()-uploadWindowStart;auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Replay);return uploadReplay();};
+        auto prepareFence=[&]{if(reuseNativeShadowBuffers)frameFence.preallocate(d);};
+        auto timedTerrain=[&]{prepareFence();auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Terrain);return uploadLiveTerrain();};
+        auto timedReplay=[&]{prepareFence();updateNativeShadowPromotions();if(uploadWindowStart)uploadWindowTicks=QpcClock::now()-uploadWindowStart;auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Replay);return uploadReplay();};
         skipReason="terrain";bool terrainUploaded=false;
         if((directionalShadows&&!(terrainUploaded=timedTerrain()))||(replayShadows&&!timedReplay())){if(terrainUploaded)skipReason="replay";streamBudget.resume();updateStaticCasters(false,&streamBudget);return false;}
         streamBudget.resume();

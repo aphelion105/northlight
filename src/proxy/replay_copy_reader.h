@@ -34,6 +34,7 @@ template<class B> class Reader {
     } buffer;
     Slot* pinned=nullptr;
     std::vector<unsigned char> uploaded;
+    std::shared_ptr<const unsigned char> leased;
 #ifdef NORTHLIGHT_REPLAY_STAND
     using Path=NorthlightCaptureWork::Route::ReadPath;
     void audit(Path path,UINT offset,UINT bytes,bool ok=true)const{
@@ -46,10 +47,10 @@ public:
     ~Reader(){if(pinned)unpin(*pinned);}
     HRESULT lock(UINT off,UINT size,void** out) try {
         B* const b=buffer.b;
-        if(!b||!out||buffer.held||pinned||!uploaded.empty())return D3DERR_INVALIDCALL;
+        if(!b||!out||buffer.held||pinned||leased||!uploaded.empty())return D3DERR_INVALIDCALL;
         if(enabled.load(std::memory_order_relaxed)){
             Slot* slot=nullptr;bool fill=false;
-            if(const unsigned char* bytes=readOrBeginFill(b,off,size,slot,fill,&uploaded)){ // 0.3.196 (task 12): hit or begin the fill, one mutex acquisition
+            if(const unsigned char* bytes=readOrBeginFill(b,off,size,slot,fill,&uploaded,&leased)){ // 0.3.196 (task 12): hit or begin the fill, one mutex acquisition
                 pinned=slot;
 #ifdef NORTHLIGHT_REPLAY_STAND
                 audit(Path::Copy,off,size);
@@ -94,6 +95,7 @@ public:
         throw;
     }
     HRESULT unlock(){
+        leased.reset();
         uploaded.clear();
         if(auto* slot=std::exchange(pinned,nullptr)){unpin(*slot);return D3D_OK;}
         return buffer.unlock();

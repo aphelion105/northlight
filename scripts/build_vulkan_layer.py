@@ -8,6 +8,7 @@ Vulkan headers: --vulkan-headers, VULKAN_SDK, or tools/Vulkan-Headers-*/ (Khrono
 glslang: --glslang, VULKAN_SDK, or tools/glslang-*/bin (KhronosGroup/glslang release).
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -772,6 +773,15 @@ def build(out, *, vulkan_headers=None, glslang_tool=None, cxx_flags=()):
     out.mkdir(parents=True, exist_ok=True)
     generated = out / 'generated'
     compile_shaders(glslang(glslang_tool), generated)
+    # Key driver data by the actual SPIR-V and the layer's pipeline recipes.
+    # Ignore GLSL intermediates and the generated signature itself.
+    signature = hashlib.sha256()
+    inputs = [p for p in generated.glob('*.h') if p.name != 'pipeline_cache_signature.h']
+    inputs.extend(p for p in SOURCE.parent.iterdir() if p.suffix in ('.h', '.inl', '.cpp'))
+    for path in sorted(inputs):
+        signature.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+    (generated / 'pipeline_cache_signature.h').write_text(
+        'inline constexpr char PipelineCacheSignature[] = "' + signature.hexdigest() + '";\n', encoding='ascii')
     dll = out / 'VkLayer_northlight.dll'
     command = [str(northlight_paths.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', '-shared',
                '-Wall', '-Wno-unused-function', '-Wno-dll-attribute-on-redeclaration', '-I', str(include), '-I', str(generated),

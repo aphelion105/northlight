@@ -18,6 +18,9 @@ constexpr std::size_t RangeShadowJoinBytes=std::size_t(32)<<10;
 class BufferRangeShadow {
     struct Span {
         std::unique_ptr<unsigned char[]> bytes;
+        std::shared_ptr<unsigned char[]> leased;
+        unsigned char* data()const{return bytes?bytes.get():leased.get();}
+        bool writable()const{return !leased||leased.use_count()==1;}
         std::size_t capacity=0;
         std::uint32_t begin=0,end=0;
         std::uint64_t used=0;
@@ -70,6 +73,19 @@ public:
         }
         return false;
     }
+    // A replay capture can retain a single contiguous allocation across a
+    // write or eviction. Small requests and disjoint spans keep the copy path.
+    std::shared_ptr<const unsigned char> lease(std::uint32_t off,std::uint32_t size){
+        if(size<RangeShadowMinAllocation)return {};
+        const auto found=firstOverlap(off);
+        if(found==spans_.end()||found->begin>off||std::uint64_t(off)+size>found->end||found->capacity>2ull*size)return {};
+        auto& span=spans_[found-spans_.begin()];
+        if(span.bytes){
+            try{span.leased=std::shared_ptr<unsigned char[]>(std::move(span.bytes));}
+            catch(const std::bad_alloc&){return {};}
+        }
+        return {span.leased,span.data()+off-span.begin};
+    }
     bool canRead(std::uint32_t off,std::uint32_t size)const{
         if(std::uint64_t(off)+size>UINT32_MAX)return false;
         // DISCARD's unknown bytes remain undefined only while every subsequent
@@ -80,11 +96,11 @@ public:
     void read(void* dst,std::uint32_t off,std::uint32_t size)const{
         const std::uint64_t end=std::uint64_t(off)+size;
         auto s=firstOverlap(off);
-        if(s!=spans_.end()&&s->begin<=off&&s->end>=end){std::memcpy(dst,s->bytes.get()+off-s->begin,size);return;}
+        if(s!=spans_.end()&&s->begin<=off&&s->end>=end){std::memcpy(dst,s->data()+off-s->begin,size);return;}
         std::memset(dst,0,size);
         for(;s!=spans_.end()&&s->begin<end;++s){
             const auto first=std::max(off,s->begin),last=std::uint32_t(std::min(end,std::uint64_t(s->end)));
-            std::memcpy(static_cast<unsigned char*>(dst)+first-off,s->bytes.get()+first-s->begin,last-first);
+            std::memcpy(static_cast<unsigned char*>(dst)+first-off,s->data()+first-s->begin,last-first);
         }
     }
     void clear(){std::vector<Span>().swap(spans_);capacity_=clock_=0;discarded_=false;}
@@ -100,16 +116,16 @@ public:
         const auto overlapping=std::size_t(firstOverlap(off)-spans_.begin());
         if(overlapping<spans_.size()){
             auto& span=spans_[overlapping];
-            if(span.begin<=off&&span.end>=end){
-                std::memcpy(span.bytes.get()+off-span.begin,src,size);span.used=++clock_;return true;
+            if(span.begin<=off&&span.end>=end&&span.writable()){
+                std::memcpy(span.data()+off-span.begin,src,size);span.used=++clock_;return true;
             }
         }
         // Small sequential appends can fill the last allocation without
         // copying its existing bytes or making another span.
         if(overlapping&&(overlapping==spans_.size()||end<=spans_[overlapping].begin)){
             auto& previous=spans_[overlapping-1];
-            if(previous.end==off&&end-previous.begin<=previous.capacity){
-                std::memcpy(previous.bytes.get()+off-previous.begin,src,size);
+            if(previous.end==off&&end-previous.begin<=previous.capacity&&previous.writable()){
+                std::memcpy(previous.data()+off-previous.begin,src,size);
                 previous.end=end;previous.used=++clock_;return true;
             }
         }
@@ -121,10 +137,10 @@ public:
         const auto first=overlap?std::min(off,spans_[overlapping].begin):off;
         const auto last=overlap?std::max(end,(mergeEnd-1)->end):end;
         std::size_t cap=allocationBytes(last-first,minimum);
-        if(overlap&&last-first<=spans_[overlapping].capacity&&mergeEnd==spans_.begin()+overlapping+1){
+        if(overlap&&last-first<=spans_[overlapping].capacity&&mergeEnd==spans_.begin()+overlapping+1&&spans_[overlapping].writable()){
             auto& span=spans_[overlapping];
-            if(first<span.begin)std::memmove(span.bytes.get()+span.begin-first,span.bytes.get(),span.end-span.begin);
-            std::memcpy(span.bytes.get()+off-first,src,size);span.begin=first;span.end=last;span.used=++clock_;return true;
+            if(first<span.begin)std::memmove(span.data()+span.begin-first,span.data(),span.end-span.begin);
+            std::memcpy(span.data()+off-first,src,size);span.begin=first;span.end=last;span.used=++clock_;return true;
         }
         // Large overlaps can retain the new bytes alone. Drop the old proof
         // in that case so subsequent locks read any missing tails from D3D9.
@@ -145,7 +161,7 @@ public:
             next.bytes.reset(new unsigned char[cap]);next.capacity=cap;
             if(merge){
                 for(auto s=spans_.begin()+overlapping;s!=mergeEnd;++s){
-                    std::memcpy(next.bytes.get()+s->begin-first,s->bytes.get(),s->end-s->begin);capacity_-=s->capacity;
+                    std::memcpy(next.bytes.get()+s->begin-first,s->data(),s->end-s->begin);capacity_-=s->capacity;
                 }
                 spans_.erase(spans_.begin()+overlapping,mergeEnd);
             }

@@ -168,6 +168,26 @@ static void publishRules(){
         CHECK(work.effect==0);work.ready=true;q.serveExpress(kExpressIdle,drain);CHECK(work.effect==2);
         poster.join();
     }
+    {
+        Queue q;
+        record(q,1,16,0);record(q,2,16,1);q.publish();
+        struct Work {std::atomic<bool> posted{false},parked{false},called{false};} work;
+        std::thread poster([&]{
+            q.runExpress([](void* p){
+                auto& w=*static_cast<Work*>(p);w.parked.store(true);
+                while(!w.called.load())std::this_thread::yield();
+            },&work,nullptr,ExpressKind::Lifecycle,nullptr,1,[](void* p){
+                auto& w=*static_cast<Work*>(p);w.posted.store(true);
+                while(!w.parked.load())std::this_thread::yield();
+                w.called.store(true);
+            });
+        });
+        CHECK(waitFor([&]{return work.posted.load();}));
+        q.serveExpress(kExpressIdle);CHECK(!work.parked.load());
+        const auto* prior=q.next(false);CHECK(prior&&prior->id==1);q.retire(prior);
+        q.serveExpress(1);poster.join();CHECK(work.called.load()&&q.replayedSeq()==1);
+        const auto* later=q.next(false);CHECK(later&&later->id==2);q.retire(later);
+    }
     {Queue q;for(int i=0;i<10;++i)record(q,1,16,i);CHECK(!q.next(false));   // unpublished commands are invisible
      q.publish();for(int i=0;i<10;++i){auto* h=q.next(false);CHECK(h);q.retire(h);}CHECK(!q.next(false));}
     {Queue q;for(int i=0;i<63;++i)record(q,1,8,i);CHECK(!q.next(false));record(q,1,8,63);CHECK(q.next(false));}   // 64 commands auto-publish

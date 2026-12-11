@@ -50,6 +50,32 @@ inline bool agreesWithTerrain(const Camera& camera,const float* terrainView,floa
     for(unsigned i=0;i<16;++i)if(!std::isfinite(terrainView[i])||std::fabs(terrainView[i]-camera.view[i])>(i>=12&&i<15?translationTolerance:rotationTolerance))return false;
     return true;
 }
+// CWorldScene stores an affine world view and the logical -1..1 projection.
+// Match the draw's native D3D9 projection (0..1 depth) before pairing the view
+// with that draw's depth. The pose independently checks its axes and origin.
+inline bool decodeWorldRender(const float (&pose)[12],const float (&origin)[3],const float (&view)[16],
+                              const float (&logicalProjection)[16],const float* drawProjection,Camera& out){
+    const float w=logicalProjection[11];
+    if(!std::isfinite(w)||std::fabs(w-1.f)>.001f)return false;
+    for(unsigned i=0;i<16;++i){
+        float expected=logicalProjection[i]/w;
+        if(i==10)expected=(expected+1.f)*.5f;
+        if(i==14)expected*=.5f;
+        if(!std::isfinite(expected)||!std::isfinite(drawProjection[i])||
+           std::fabs(drawProjection[i]-expected)>2e-5f*std::fmax(1.f,std::fabs(expected)))return false;
+    }
+    float currentPose[12],rotation[16];
+    std::memcpy(currentPose,pose,sizeof currentPose);
+    std::memcpy(rotation,view,sizeof rotation);
+    for(unsigned i=0;i<3;++i){
+        if(!std::isfinite(origin[i])||!std::isfinite(pose[i])||std::fabs(origin[i]-pose[i])>.02f)return false;
+        currentPose[i]=origin[i];rotation[12+i]=0;
+    }
+    Camera candidate;
+    if(!decode(currentPose,rotation,drawProjection[11],candidate)||!agreesWithTerrain(candidate,view,.002f,.02f))return false;
+    std::memcpy(candidate.view,view,sizeof candidate.view);
+    out=candidate;return true;
+}
 // decode() never compares the view's first column with the camera's side
 // vector (only forward/up are checked), so the engine's handedness for that
 // column is learned from a successful view-stack read and reused here.

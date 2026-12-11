@@ -9,6 +9,8 @@
 // proven, by earlier exact Set->Get round trips, that it stores the value as given.
 #ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API
 #include <d3d9.h>
+#include <unordered_map>
+#include <wrl/client.h>
 #include "forwarders.h"
 #endif
 #include <array>
@@ -769,6 +771,35 @@ public:
 // resources. Lifetime is enclosed by Device and its internal state-block pools.
 class ExtensionDevice final : public MirrorDevice {
     LONG refs=1;
+#ifndef NORTHLIGHT_DEVICE_MIRROR_TEST_API
+    std::mutex warmShaderLock;
+    std::unordered_map<const DWORD*,Microsoft::WRL::ComPtr<IDirect3DVertexShader9>> warmVertexShaders;
+    std::unordered_map<const DWORD*,Microsoft::WRL::ComPtr<IDirect3DPixelShader9>> warmPixelShaders;
+public:
+    HRESULT warmShader(const DWORD* code,bool vertex){
+        std::lock_guard<std::mutex> lock(warmShaderLock);
+        if(vertex)return real->CreateVertexShader(code,warmVertexShaders[code].ReleaseAndGetAddressOf());
+        return real->CreatePixelShader(code,warmPixelShaders[code].ReleaseAndGetAddressOf());
+    }
+    HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD* code,IDirect3DVertexShader9** out) override {
+        indexedBarrier();
+        {
+            std::lock_guard<std::mutex> lock(warmShaderLock);
+            const auto shader=warmVertexShaders.find(code);
+            if(out&&shader!=warmVertexShaders.end()&&shader->second)return shader->second.CopyTo(out);
+        }
+        return real->CreateVertexShader(code,out);
+    }
+    HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* code,IDirect3DPixelShader9** out) override {
+        indexedBarrier();
+        {
+            std::lock_guard<std::mutex> lock(warmShaderLock);
+            const auto shader=warmPixelShaders.find(code);
+            if(out&&shader!=warmPixelShaders.end()&&shader->second)return shader->second.CopyTo(out);
+        }
+        return real->CreatePixelShader(code,out);
+    }
+#endif
 public:
     class RawScope;
     using IndexedStencil=std::array<DWORD,3>;

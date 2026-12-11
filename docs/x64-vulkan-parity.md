@@ -294,6 +294,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `dusk_yellow_hue_shift` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `dusk_yellow_lightness` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `dusk_yellow_saturation` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `fog_strength` | celestial-profiles.ini [per zone] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `local_surface_specular` | celestial-profiles.ini [per zone] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_disc` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `moon_disc_gain` | celestial-profiles.ini [per zone] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |

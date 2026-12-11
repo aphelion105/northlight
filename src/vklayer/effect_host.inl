@@ -99,10 +99,14 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
 }
 
 // Under hostLock.
-VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass){
+VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat format){
+    // Host color passes use one single-sample subpass and differ only in
+    // attachment format, load op and layouts. The last two do not affect
+    // render-pass compatibility, so the startup pipeline can be reused.
+
     const VkPipelineLayout layout=p.extraLayout?p.extraLayout:dev->host.layout;
     for(const auto& e:dev->host.pipelines)
-        if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.pass==pass&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend))return e.pipeline;
+        if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.format==format&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend))return e.pipeline;
     auto module=[&](const uint32_t* code,size_t bytes){
         auto& shader=dev->host.modules[code];
         if(!shader){
@@ -129,9 +133,9 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass){
     gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
     gp.pMultisampleState=&ms;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=layout;gp.renderPass=pass;gp.subpass=0;
     VkPipeline out=VK_NULL_HANDLE;
-    const VkResult r=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&gp,nullptr,&out);
+    const VkResult r=dev->createNorthlightPipeline(gp,&out);
     if(r!=VK_SUCCESS){logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));out=VK_NULL_HANDLE;}
-    dev->host.pipelines.push_back({p.code,p.vertexCode,pass,layout,p.blend,out});
+    dev->host.pipelines.push_back({p.code,p.vertexCode,format,layout,p.blend,out});
     return out;
 }
 
@@ -551,7 +555,7 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
                 :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                 p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
-    draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass):VK_NULL_HANDLE;
+    draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass,world?w.colorFormat:p.target->format):VK_NULL_HANDLE;
     draw.set=draw.pipeline?hostSet(dev,f,p.textures,p.weatherArt):VK_NULL_HANDLE;
     return draw.set!=VK_NULL_HANDLE;
 }

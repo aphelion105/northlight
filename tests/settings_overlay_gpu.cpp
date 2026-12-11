@@ -6,6 +6,7 @@
 #include "saved_state.h"
 #include "settings_service.h"
 #include "settings_overlay.h"
+#include "shader_warmup_overlay.h"
 #include "memory_profile_snapshot.h"
 #include "performance_monitor.h"
 #include "imgui.h"
@@ -29,6 +30,35 @@ int main(int argc,char** argv){
     IDirect3DDevice9* real=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&real));
     OverlayDevice device(real);ok(real->CreateRenderTarget(W,H,D3DFMT_A16B16G16R16F,D3DMULTISAMPLE_NONE,0,FALSE,&device.target,nullptr));
     IDirect3DSurface9* readback=nullptr;ok(real->CreateOffscreenPlainSurface(W,H,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&readback,nullptr));
+    {   // The startup card renders with settings input disabled.
+        const auto procedure=GetWindowLongPtrW(window,GWLP_WNDPROC);
+        auto startup=NorthlightOverlay::create(&device,false,nullptr,nullptr,nullptr,false,true);
+        assert(startup&&!startup->visible());
+        const NorthlightOverlay::ShaderWarmupProgress progress{9,24};
+        auto snapshot=[&]{
+            ok(real->ColorFill(device.target,nullptr,0xff000000));device.stateBlockCreates=0;
+            {SavedState saved(&device);assert(saved.ok);startup->draw(0,device.target,&progress);}
+            ok(real->GetRenderTargetData(device.target,readback));
+            D3DLOCKED_RECT lock{};ok(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
+            std::vector<char> pixels(W*H*8);
+            for(unsigned y=0;y<H;++y)std::memcpy(pixels.data()+y*W*8,static_cast<const char*>(lock.pBits)+y*lock.Pitch,W*8);
+            ok(readback->UnlockRect());
+            return pixels;
+        };
+        const auto first=snapshot();
+        Sleep(100);
+        const auto second=snapshot();
+        assert(first!=second); // Only the spinner moves with progress unchanged.
+        {
+            std::ofstream image(std::filesystem::path(argv[2])/"shader-warmup.fgr",std::ios::binary);
+            const uint32_t header[]={0x31524746,W,H,D3DFMT_A16B16G16R16F,8};
+            image.write(reinterpret_cast<const char*>(header),sizeof header);
+            image.write(second.data(),std::streamsize(second.size()));
+        }
+        startup.reset();
+        assert(GetWindowLongPtrW(window,GWLP_WNDPROC)==procedure);
+        std::puts("SHADER_WARMUP_OVERLAY_GPU_PASS spinner=animated progress=9/24 settingsInput=0");
+    }
     {std::ofstream config(std::string(argv[2])+"/northlight-renderer.ini");config<<"[Renderer]\nExperimentalHDR=1\n";}
     {std::ofstream ranges(std::string(argv[2])+"/shadow-range-profiles.ini");ranges<<kSettingsFactoryShadowRange;}
     {std::ofstream profiles(std::string(argv[2])+"/celestial-profiles.ini");profiles<<kSettingsFactoryCelestial;}

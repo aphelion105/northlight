@@ -26,7 +26,7 @@ body=r'''
 static size_t alive=0;static unsigned freshLocks=0,plainLocks=0,overlaps=0; /* resident uploads; asserted by main only: fixture users run archived flags-0 caches */
 #include <map>
 struct DynLock{const void* buffer;UINT first,bytes;DWORD flags;};static std::vector<DynLock> dynLog; /* 0.3.192: every Lock of a dynamic (ring) buffer */
-static unsigned issues=0,creates=0;static bool raceCheck=false,autoFrame=true;static unsigned frameNow=0,queryLatency=0;static const unsigned Never=1u<<30; /* fake GPU: a span of call N is reusable from frame N+1+queryLatency */
+static unsigned issues=0,creates=0;static bool raceCheck=false,autoFrame=true,allowPageDiscard=false;static unsigned frameNow=0,queryLatency=0;static const unsigned Never=1u<<30; /* fake GPU: a span of call N is reusable from frame N+1+queryLatency */
 static std::map<const void*,const unsigned*> registry;static unsigned long long addRefs=0; /* 0.3.176 (U3'): every live buffer's count */
 template<class T,class D>struct Buffer:T{
  unsigned refs=1;std::vector<unsigned char> data;D desc;bool fail=false;bool dynamic=false;std::vector<std::pair<UINT,UINT>> written;struct Busy{UINT first,bytes,frame;};std::vector<Busy> busy;unsigned dynLocks=0;
@@ -35,7 +35,7 @@ template<class T,class D>struct Buffer:T{
  HRESULT GetDesc(D* d)override{*d=desc;return D3D_OK;}
  HRESULT Lock(UINT o,UINT n,void** p,DWORD flags)override{if(fail||o+n>data.size())return E_POINTER;
   if(dynamic){ // 0.3.192 ring buffers: DISCARD or NOOVERWRITE only, a fresh buffer starts with NOOVERWRITE, and the fake GPU model below
-   assert(flags==D3DLOCK_DISCARD||flags==D3DLOCK_NOOVERWRITE);assert(dynLocks||flags==D3DLOCK_NOOVERWRITE);
+   assert(flags==D3DLOCK_DISCARD||flags==D3DLOCK_NOOVERWRITE);assert(dynLocks||flags==D3DLOCK_NOOVERWRITE||allowPageDiscard);
    if(raceCheck){bool pending=false;
     for(auto it=busy.begin();it!=busy.end();){if(it->frame+1+queryLatency<=frameNow)it=busy.erase(it);else{pending=pending||(o<it->first+it->bytes&&it->first<o+n);++it;}}
     if(flags==D3DLOCK_NOOVERWRITE)assert(!pending); /* the race check: never write over a region whose draws may still be reading it */
@@ -48,7 +48,7 @@ template<class T,class D>struct Buffer:T{
  HRESULT Unlock()override{return D3D_OK;}
 };
 struct FakeQuery:IDirect3DQuery9{unsigned refs=1,issued=~0u;unsigned AddRef()override{return ++refs;}unsigned Release()override{auto n=--refs;if(!n)delete this;return n;}
- HRESULT Issue(DWORD)override{assert(issued==~0u);issued=frameNow;++issues;return D3D_OK;}HRESULT GetData(void* out,DWORD bytes,DWORD flags)override{assert(!out&&!bytes&&!flags);return issued!=~0u&&frameNow>=issued+1+queryLatency?S_OK:S_FALSE;}}; /* 0.3.192: the frame fence is Issued at the END of frame N and completes at frame N+1+queryLatency; never before it was issued */
+ HRESULT Issue(DWORD)override{assert(issued==~0u||frameNow>=issued+1+queryLatency);issued=frameNow;++issues;return D3D_OK;}HRESULT GetData(void* out,DWORD bytes,DWORD flags)override{assert(!out&&!bytes&&!flags);return issued!=~0u&&frameNow>=issued+1+queryLatency?S_OK:S_FALSE;}}; /* 0.3.192: the frame fence is Issued at the END of frame N and completes at frame N+1+queryLatency; never before it was issued */
 struct Device:IDirect3DDevice9{
  Device(){NorthlightUpload::configureFreshBuffers(true);} // This fixture models DXVK fresh-buffer uploads.
  unsigned calls=0,failAt=0;bool lockFail=false,partialCreate=false;
@@ -176,6 +176,60 @@ class WorldRenderer {public:
 main=r"""
 };
 int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
+ {
+  NorthlightDynamicRing::FrameFence fence;
+  const auto initialCreates=creates,initialIssues=issues;
+  queryLatency=2;frameNow=0;
+  fence.preallocate(&d);
+  const auto capacity=creates-initialCreates;
+  assert(capacity==NorthlightDynamicRing::MaxPending+1);
+  auto* first=fence.issue();auto* anotherSpan=fence.issue();
+  assert(first&&first==anotherSpan&&!fence.done(first)&&issues==initialIssues);
+  assert(fence.endFrame()&&issues==initialIssues+1&&!fence.done(first));
+  fence.release(anotherSpan);
+  ++frameNow;auto* next=fence.issue();
+  assert(next&&next!=first&&fence.endFrame());
+  fence.release(next);
+  frameNow=3;
+  assert(fence.done(first));
+  auto* whileRetained=fence.issue();
+  assert(whileRetained&&whileRetained!=first&&fence.endFrame());
+  fence.release(whileRetained);fence.release(first);
+  ++frameNow;auto* reused=fence.issue();
+  assert(reused==first&&creates==initialCreates+capacity&&fence.endFrame());
+  fence.release(reused);
+  fence.resetPool();fence.preallocate(&d);
+  assert(creates==initialCreates+2*capacity);
+  queryLatency=0;frameNow=0;
+  puts("PASS pooled D3D9 events: one issue per frame, no recycling while pending or retained, reuse and reset");
+ }
+ {
+  NativeCache cache;
+  cache.store.enableNativeShadowPages();
+  const auto initialCreates=d.calls;
+  allowPageDiscard=true;
+  const auto first=meshS(240,24,false),second=meshS(480,24,false);
+  IDirect3DVertexBuffer9* vb[4]={};
+  IDirect3DIndexBuffer9* ib=nullptr;
+  NorthlightGpuScene::Placement at{};
+  auto bind=[&](const auto& geometry){return cache.bind(&d,geometry,vb,ib,[](size_t){return true;},at);};
+  cache.beginFrame();assert(!bind(first));
+  cache.beginFrame();assert(!bind(first)&&cache.commitPending()&&bind(first));
+  const auto* vertexPage=vb[0];const auto* indexPage=ib;
+  assert(at.vertexBase==0&&at.indexStart==0&&d.calls==initialCreates+2);
+  drop(vb[0]);drop(ib);
+  assert(!bind(second));
+  cache.beginFrame();assert(!bind(second)&&cache.commitPending()&&bind(second));
+  assert(vb[0]==vertexPage&&ib==indexPage&&d.calls==initialCreates+2);
+  const auto* vertexData=static_cast<Buffer<IDirect3DVertexBuffer9,D3DVERTEXBUFFER_DESC>*>(vb[0])->data.data();
+  assert(at.vertexBase==10&&at.indexStart==3);
+  assert(!memcmp(vertexData,first->streams[0].bytes.data(),240));
+  assert(!memcmp(vertexData+240,second->streams[0].bytes.data(),480));
+  drop(vb[0]);drop(ib);cache.clear();
+  allowPageDiscard=false;dynLog.clear();
+  assert(!alive);
+  puts("PASS native shadow append pages: reused vertex and index buffers, preserved previous and new mesh bytes");
+ }
  // Refused vertex allocation, refused index allocation after a vertex copy,
  // and a lock failure must never publish an incomplete packet.
  for(unsigned fault:{0u,1u,2u}){
