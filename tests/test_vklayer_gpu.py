@@ -405,7 +405,7 @@ _, log = run(1, directory=fixture_dir, settings_root=fresh_root, write_quality=F
 assert 'SETTINGS created northlight-quality.ini' in log and 'SETTINGS created northlight-renderer.ini' in log, log[-800:]
 assert (fresh_root / 'northlight-quality.ini').read_text(encoding='ascii').count('Preset=Quality') == 1
 assert (fresh_root / 'northlight-renderer.ini').is_file()
-assert 'GATE evidence=none accepted=AO and bloom' in log, log[-800:]
+assert 'GATE evidence=none accepted=AO and bloom, Directional shadows' in log, log[-800:]
 assert pixels[47][47] == WHITE and pixels[100][208] == WHITE and pixels[10][300] == WHITE
 
 # An old debug.ini with feature keys, and no shared files: the files are created, the old values do nothing.

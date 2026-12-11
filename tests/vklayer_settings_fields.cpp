@@ -23,13 +23,13 @@ int main() {
     CHECK(nlvk::availableLayerSetting(running, nlvk::Evidence{}));
     CHECK(!running.hidden);
     auto gated = field(0, "ShadowStrength");
-    CHECK(!nlvk::availableLayerSetting(gated, nlvk::Evidence{}));
+    CHECK(nlvk::availableLayerSetting(gated, nlvk::Evidence{}));   // Directional shadows are accepted
     CHECK(nlvk::availableLayerSetting(gated, nlvk::Evidence::all()));
     const nlvk::Evidence aoBloom{1u << unsigned(nlvk::Family::AoBloom)};
     auto nameMask = field(0, "NameMask");
     CHECK(nlvk::availableLayerSetting(nameMask, nlvk::Evidence{}));   // AO and bloom are accepted
     CHECK(nlvk::availableLayerSetting(nameMask, aoBloom));
-    CHECK(!nlvk::availableLayerSetting(gated, aoBloom));   // ShadowStrength is a Shadows key
+    CHECK(nlvk::availableLayerSetting(gated, aoBloom));   // accepted: no evidence needed
     auto sky = field(0, "SkyClouds");
     CHECK(!nlvk::availableLayerSetting(sky, aoBloom));
     CHECK(nlvk::availableLayerSetting(sky, nlvk::Evidence::all()));
@@ -38,7 +38,7 @@ int main() {
                             "ShadowPivotCorrection", "ActorShadowDetail", "ActorShadowRadius", "ActorShadowBudgetMiB", "ActorShadowCpuMs",
                             "MinSkinnedTriangles", "BlobShadows", "BlobShadowStrength", "DisableOriginalTerrainShadows", "terrain_radius"}) {
         auto f = field(0, key);
-        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));
         CHECK(nlvk::availableLayerSetting(f, shadows));
     }
     auto grass = field(0, "GrassShadows");   // D3D9 reads no GrassShadows

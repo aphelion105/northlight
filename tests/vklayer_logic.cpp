@@ -412,9 +412,9 @@ static void sharedQuality(){
     CHECK(near(settings.snowLensSize,2.25f,1e-6f)&&near(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
-    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.probeGi);
+    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&!settings.probeGi);
     CHECK(!settings.catalogueLamps&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
-    CHECK(!settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
+    CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys
@@ -449,11 +449,12 @@ static void shadowSettings(){
     std::vector<std::string> problems;
     auto q=NorthlightQuality::load(&input,nullptr,problems);
     CHECK(problems.empty());
-    // Family off: every shadow field stays disabled whatever the file says, pre-set values never survive
+    // Effects=0: every shadow field stays disabled whatever the file says, pre-set values never survive
     nlvk::AoSettings s;
     s.shadow.provider=true;s.shadow.soft=true;s.shadow.actorRadius=40;s.shadow.blobShadows=true;s.shadow.disableOriginalTerrain=true;
     s.staticShadowSoftness=77;s.staticShadowContactRadius=88;
-    nlvk::applySharedQuality(s,q,w,Evidence{});
+    auto effectsOff=q;effectsOff.effects=0;
+    nlvk::applySharedQuality(s,effectsOff,w,Evidence{});
     const nlvk::AoSettings::ShadowSettings off;
     CHECK(!s.shadow.provider&&!s.shadow.soft&&s.shadow.directionSteps==0&&s.shadow.cacheSlices==0&&s.shadow.farInterval==0&&s.shadow.nearInterval==0);
     CHECK(!s.shadow.pivotCorrection&&!s.shadow.actorDetail&&s.shadow.actorRadius==0&&s.shadow.actorBudgetMiB==0&&s.shadow.actorCpuMs==0&&s.shadow.minSkinnedTriangles==0);

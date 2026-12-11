@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Vulkan layer's directional shadows now match the D3D9 version: its cascade layout, refresh cadence, receiver and actor shadow map, terrain shadows out to the regional range, rigid casters, removal of the stock terrain shadow, and the blob shadow filter. They apply when the client's own shadow quality is 0. Moon shadows and the low-sun cut-off wait for the sky family.
 - The Vulkan layer's ambient occlusion and bloom now match the D3D9 version: D3D9 AO methods and quality, actor correction only where D3D9 applies it, and world names protected by NameMask.
 - Windows installers detect the D3D9 backend from the game folder, retain an existing Northlight backend setting and recognise a compatible DXVK already beside the client. A native or legacy install needs no new bundled DXVK files. Use the --backend option to override detection.
 - The optional ambient-occlusion GPU comparison builds all historical renderer sources from one revision and shares the screen fixture helpers with the automatic GPU suite.
