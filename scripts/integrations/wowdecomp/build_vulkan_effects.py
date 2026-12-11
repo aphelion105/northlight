@@ -452,7 +452,7 @@ void main()
         raise ValueError(f"{surface_source}: rebuild the surface-effect shaders before translating them")
     entries = [(name, manifest) for name in (*EFFECTS, *ACTOR_AO)] + [(name, world_manifest) for name in WORLD_NORMALS]
     entries.extend((name, hdr_manifest) for name in HDR)
-    celestial = ("CelestialHaloVisibilityPS", "CelestialDiscPS", "CelestialVeilPS")
+    celestial = ("CelestialDiscPS", "CelestialVeilPS")
     entries.extend((name, celestial_manifest) for name in celestial)
     entries.extend((name, surface_manifest) for name in (
         "SnowQuality", "SnowPerformance", "WeatherLensParticle", "FrostVignette", "SandLens"))

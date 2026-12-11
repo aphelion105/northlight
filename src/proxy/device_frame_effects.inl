@@ -195,8 +195,7 @@
         }
 #endif
         gpuProfile->mark("PreCelestial"); /* task 45: the rain and water mask preparation (and GPU work still pending from the game's scene) end here, so CelestialDiscs bills the discs and the terrain mask alone */
-        // discs and glare, then the wrap-ring visibility in the same group of
-        // 1x1 passes before the scene copy; the veil follows water (below).
+        // Discs and glare precede the scene copy; the veil follows water.
         const bool celestial=celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0;
         const bool renderCelestialSky=celestial&&!skyLayers.native(frame);float sunElevation=0;
         publishSkyFlash();
@@ -213,8 +212,7 @@
         };
         if(renderCelestialSky&&!hdr.active)renderCelestial(saved.targets[0]);
         gpuProfile->mark("CelestialDiscs");
-        if(renderCelestialSky&&!hdr.active){celestialDiscs->renderRing();gpuProfile->mark("CelestialRing");}
-        effectsBuckets.mark(Bucket::Celestial); /* discs, glare, the terrain mask prepare, the ring */
+        effectsBuckets.mark(Bucket::Celestial); /* discs, glare, the terrain mask prepare */
         if (error(ext->StretchRect(saved.targets[0], nullptr, sceneSurface.get(), nullptr, D3DTEXF_NONE), "copy scene")) return;
         if(atmosphereAudit)atmosphereAudit->image("scene-input-color",sceneSurface.get());
         effectState();
@@ -286,7 +284,7 @@
                    atmosphereAudit?recordSky:nullptr,&skyAudit),"HDR legacy decode"))return;
             if(atmosphereAudit&&!skyAudit.drew)atmosphereAudit->bindingSkip("HdrDecodeWorldSky",hdrSkyValid?"no-sky-decode-draw":"no-captured-sky");
             gpuProfile->mark("HDRBase");
-            if(renderCelestialSky){renderCelestial(hdrFrame.surface());celestialDiscs->renderRing();gpuProfile->mark("HDRCelestial");}
+            if(renderCelestialSky){renderCelestial(hdrFrame.surface());gpuProfile->mark("HDRCelestial");}
             hdrLegacyPrepared=true;
             if(maskOn&&error(hdrFrame.copyBase(ext,outputTarget,&stateBlocks),"HDR base"))return;
         }else if(atmosphereAudit)atmosphereAudit->bindingSkip("HdrDecodeWorldSky","sdr-frame");

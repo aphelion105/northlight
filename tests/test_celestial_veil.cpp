@@ -172,7 +172,7 @@ int main(){
 
     // Draw sequence: the target water used is still bound -> no SetRenderTarget
     // (no new render pass); one scissored additive draw; c0..c12 and c46..c48.
-    Surface target,other;Texture depth,halo;Shader ps;Texture* const textures[NorthlightCelestialVeil::Samplers]={&depth,nullptr,nullptr,&halo,nullptr,&halo};
+    Surface target,other;Texture depth,terrain;Shader ps;Texture* const textures[NorthlightCelestialVeil::Samplers]={&depth,nullptr,nullptr,nullptr,&terrain};
     float c[NorthlightCelestialVeil::Registers][4]={};c[12][2]=SunCoreWeight*veilStrength(1,1,0);c[47][3]=SunTailWeight*veilStrength(1,1,0);c[47][0]=.5f;
     const int bounds[4]={100,50,900,700};
     {
@@ -184,7 +184,7 @@ int main(){
         assert(d.states[D3DRS_BLENDOP]==D3DBLENDOP_ADD&&d.states[D3DRS_ZENABLE]==FALSE&&d.states[D3DRS_ZWRITEENABLE]==FALSE);
         assert(d.states[D3DRS_SCISSORTESTENABLE]==TRUE&&d.states[D3DRS_COLORWRITEENABLE]==7&&d.states[D3DRS_SRGBWRITEENABLE]==FALSE);
         assert(d.scissor.left==100&&d.scissor.top==50&&d.scissor.right==900&&d.scissor.bottom==700);
-        assert(d.low==13&&d.high==3&&d.c47[0]==.5f&&d.count("SetTexture")==6);
+        assert(d.low==13&&d.high==3&&d.c47[0]==.5f&&d.count("SetTexture")==5);
     }
     {   // Another target bound: exactly one switch, counted.
         Device d;d.bound=&other;NorthlightCelestialVeil::Stats stats;

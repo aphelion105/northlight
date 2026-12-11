@@ -10,7 +10,7 @@
 #include "celestial_glow.h"
 
 int main(int argc,char** argv){
-    assert(argc==7);constexpr unsigned N=64;
+    assert(argc==6);constexpr unsigned N=64;
     HWND window=CreateWindowExW(0,L"STATIC",L"",WS_OVERLAPPED,0,0,N,N,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(window);
     auto library=LoadLibraryA(argv[1]);assert(library);
     auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(library,"Direct3DCreate9")));assert(create);auto* api=create(D3D_SDK_VERSION);assert(api);
@@ -19,11 +19,11 @@ int main(int argc,char** argv){
     IDirect3DSurface9 *target=nullptr,*output=nullptr,*staging=nullptr;
     ok(d->CreateRenderTarget(N,N,D3DFMT_A16B16G16R16F,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));ok(d->CreateRenderTarget(N,N,D3DFMT_A16B16G16R16F,D3DMULTISAMPLE_NONE,0,FALSE,&output,nullptr));
     ok(d->CreateOffscreenPlainSurface(N,N,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&staging,nullptr));
-    IDirect3DPixelShader9 *disc=nullptr,*visibility=nullptr,*veil=nullptr,*wrongDisc=nullptr,*wrongVisibility=nullptr,*wrongVeil=nullptr,*copy=nullptr;
-    ok(d->CreatePixelShader(kCelestialDiscPSShader,&disc));ok(d->CreatePixelShader(kCelestialHaloVisibilityPSShader,&visibility));ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrCopy),&copy));
+    IDirect3DPixelShader9 *disc=nullptr,*veil=nullptr,*wrongDisc=nullptr,*wrongVeil=nullptr,*copy=nullptr;
+    ok(d->CreatePixelShader(kCelestialDiscPSShader,&disc));ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrCopy),&copy));
     ok(d->CreatePixelShader(kCelestialVeilPSShader,&veil));
-    auto code=read(argv[2]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&wrongDisc));code=read(argv[3]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&wrongVisibility));
-    code=read(argv[4]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&wrongVeil));
+    auto code=read(argv[2]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&wrongDisc));
+    code=read(argv[3]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&wrongVeil));
     auto* white=texture(d,{1,1,D3DFMT_A8R8G8B8,4,{255,255,255,255}});
     float c[51][4]{};c[0][0]=c[0][1]=1.f/N;c[0][3]=1/.94f;c[1][0]=c[1][1]=5;c[1][2]=1;
     const float cs=std::cos(.35f),sn=std::sin(.35f);
@@ -49,9 +49,7 @@ int main(int argc,char** argv){
         auto* depth=depthTexture(raw);const auto result=render(disc,depth);
         float peak=0;for(unsigned i=0;i<N*N;++i){assert(std::isfinite(result[i*4]));peak=std::max(peak,result[i*4]);}
         assert(raw==1?peak>0:peak==0);++cases;
-        c[45][0]=1;c[45][1]=.01f;c[45][2]=.01f;
-        const auto source=render(visibility,depth);assert(raw==1?source[0]>.9f:source[0]==0);++cases;
-        if(raw==.9985f){const auto wrong=render(wrongDisc,depth);const auto wrongSource=render(wrongVisibility,depth);assert(wrongSource[0]>.9f);for(unsigned i=0;i<N*N;++i)oldLeaks+=wrong[i*4]>0;assert(oldLeaks);}
+        if(raw==.9985f){const auto wrong=render(wrongDisc,depth);for(unsigned i=0;i<N*N;++i)oldLeaks+=wrong[i*4]>0;assert(oldLeaks);}
         depth->Release();
     }
     auto* clear=depthTexture(1);const auto halo=render(disc,clear),overbright=render(wrongDisc,clear);
@@ -73,7 +71,7 @@ int main(int argc,char** argv){
         ++cases;
     }
     // The late veil must use the same authored shoulder/transfer order as the
-    // sky halo. A fully hidden source contributes nothing even over geometry.
+    // sky halo. Its transfer is independent of the retired visibility textures.
     auto* blocked=depthTexture(.9985f);
     auto* hidden=texture(d,{1,1,D3DFMT_A8R8G8B8,4,{0,0,0,0}});
     float maxVeilError=0,maxWrongVeilError=0;unsigned veilChannels=0;
@@ -90,7 +88,7 @@ int main(int argc,char** argv){
         ++cases;
     }
     assert(maxWrongVeilError>.1f);
-    for(auto* depth:{blocked,clear}){const auto result=render(veil,depth,hidden);for(float x:result)assert(x==0);++cases;}
+    {assert(render(veil,blocked,hidden)==render(veil,blocked));++cases;}
     {const auto result=render(veil,clear);for(float x:result)assert(x==0);++cases;}
     blocked->Release();hidden->Release();
     c[47][3]=1.8f;for(unsigned k=0;k<3;++k)c[47][k]=c[48][k]=1;
@@ -106,9 +104,9 @@ int main(int argc,char** argv){
     auto peakOf=[](const auto& image){float peak=0;for(unsigned i=0;i<N*N;++i)peak=std::max(peak,image[i*4+1]);return peak;};
     const auto solarBody=render(disc,clear);
     const float solarPeak=peakOf(solarBody);assert(solarPeak>111.9f&&solarPeak<112.1f);++cases;
-    IDirect3DPixelShader9* dimDisc=nullptr;const auto dimCode=read(argv[5]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(dimCode.data()),&dimDisc));
+    IDirect3DPixelShader9* dimDisc=nullptr;const auto dimCode=read(argv[4]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(dimCode.data()),&dimDisc));
     const float dimPeak=peakOf(render(dimDisc,clear));assert(dimPeak>23.9f&&dimPeak<24.1f&&solarPeak>4.6f*dimPeak);dimDisc->Release();++cases;
-    IDirect3DPixelShader9* weakDisc=nullptr;const auto weakCode=read(argv[6]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(weakCode.data()),&weakDisc));
+    IDirect3DPixelShader9* weakDisc=nullptr;const auto weakCode=read(argv[5]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(weakCode.data()),&weakDisc));
     const auto weakBody=render(weakDisc,clear);assert(peakOf(weakBody)>27.9f&&peakOf(weakBody)<28.1f);weakDisc->Release();++cases;
     c[10][0]=0;const float sdrPeak=peakOf(render(disc,clear));assert(sdrPeak>.499f&&sdrPeak<.501f);++cases;
     NorthlightCelestialGlow::surfaceTint(hue,0,dark,false,expectedTint);assert(expectedTint[1]==.5f);
@@ -156,5 +154,5 @@ int main(int argc,char** argv){
     }
     std::printf("HDR_SUN_GPU_PASS cases=%u transferPixels=%u transferMaxError=%g veilChannels=%u veilMaxError=%g wrongVeilMaxError=%g horizonCounterfactualPixels=%u glarePeak=%g oldGlarePeak=%g compactSourcePeak=%g brightArea=%u/%u presentedPeakNits=%g/%g solarCore=%g halfTintSolarCore=%g daylightPeakNits=%g/%g\n",cases,transferPixels,maxTransferError,veilChannels,maxVeilError,maxWrongVeilError,oldLeaks,haloPeak,oldPeak,bodyPeak,bright[0],bright[1],presentedPeak[0],presentedPeak[1],solarPeak,dimPeak,daylightPeak[0],daylightPeak[1]);
     frame.reset();for(unsigned k=0;k<7;++k)d->SetTexture(k,nullptr);d->SetPixelShader(nullptr);
-    clear->Release();white->Release();disc->Release();visibility->Release();veil->Release();wrongDisc->Release();wrongVisibility->Release();wrongVeil->Release();copy->Release();target->Release();output->Release();staging->Release();d->Release();api->Release();FreeLibrary(library);DestroyWindow(window);
+    clear->Release();white->Release();disc->Release();veil->Release();wrongDisc->Release();wrongVeil->Release();copy->Release();target->Release();output->Release();staging->Release();d->Release();api->Release();FreeLibrary(library);DestroyWindow(window);
 }

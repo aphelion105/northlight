@@ -47,7 +47,7 @@ assert claim.index('readSkyPhase(')<claim.index('ownFrame=frames;')<claim.index(
 assert 'EarlyDisc' not in host
 assert 'drawnEarly|=1u<<i;' in claim
 assert '{D3DRS_ZWRITEENABLE,FALSE}' in host
-late=host[host.index('    bool render(IDirect3DSurface9*'):host.index('    bool renderRing(')]
+late=host[host.index('    bool render(IDirect3DSurface9*'):host.index('    NorthlightCelestialVeil::Stats veilStats')]
 assert late.count('drawDisc(')==3 and 'legacyFog,true,emission,true,skyBand.depth(maxZ)' in late  # + the two skybox-frame late draws (test_celestial_skybox.py)
 assert 'if(i==1)continue;' in late  # never repaint an unattenuated lunar halo after clouds
 assert 'MoonGlareSupport:4.f' in claim and 'surfaceVisible' in claim and 'glareVisible' in claim

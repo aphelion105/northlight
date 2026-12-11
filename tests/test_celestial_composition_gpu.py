@@ -20,7 +20,7 @@ cases=[('sky_layer_capture_gpu.cpp',[]),
        ('celestial_cloud_order_gpu.cpp',['sky-before-CelestialDiscPS.bin',moon]),
        ('celestial_sky_restore_gpu.cpp',['sky-before-CelestialDiscPS.bin',moon]),
        ('celestial_diffuse_bloom_gpu.cpp',['sky-opaque-CelestialVeilPS.bin','sky-hot-CelestialVeilPS.bin']),
-       ('celestial_fog_occlusion_gpu.cpp',['sky-before-WorldFog.bin','sky-before-CelestialHaloVisibilityPS.bin'])]
+       ('celestial_fog_occlusion_gpu.cpp',['sky-before-WorldFog.bin'])]
 for source,arguments in cases:
     exe=out/(Path(source).stem+'.exe')
     subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',
