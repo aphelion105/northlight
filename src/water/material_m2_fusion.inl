@@ -289,6 +289,9 @@ private:
         auto& m=fusedM2;
         auto fallback=[&](unsigned reason){
             ++fusedM2Rejections[reason];
+#ifdef NORTHLIGHT_PROFILE_BUILD
+            if(profile)profile->materialSubmitFallback(reason);
+#endif
             const bool restored=replayFusedM2();
             endNativeMaterialDraw();
             return restored?draw():E_FAIL;

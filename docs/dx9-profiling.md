@@ -38,6 +38,21 @@ For a frequent pair, set `NORTHLIGHT_PROFILE_SHADER_SPANS` (or `--shader-spans` 
 
 The gameplay benchmark also accepts `--render-profile --profile-updates --shader-top 16`, an optional `--shader-pair VS:PS` and `--profile-game-scene` for the DXVK proxy cases. It records the selected options. For quiet foreground comparisons, use a fresh launch with `--present-intervals --desktop foreground`, the same runtime profile, and continuous foreground ownership throughout the add-on measurement. Keep the resolution, HDR mode, backend version, scene roster, camera and effects identical within a comparison.
 
+To log material capture decisions for the selected pair, use a DLL from
+`build_renderer.py --profile-symbols` and set
+`NORTHLIGHT_PROFILE_SHADER_MATERIAL=1` in the same shell. The gameplay
+benchmark accepts the equivalent `--shader-material` with
+`--render-profile --shader-pair VS:PS`. The counters follow the existing
+frame sampling and leave material output enabled.
+
+`SCENE_SHADER_MATERIAL` records admission, range and normal-map refusals
+and the capture route for each matching attempt. `plannedFused` counts plans
+before the game draw is submitted. The `fusionDisabled`, `sharedDepth`,
+`drawState` and `planFailed` fields identify the first fusion gate reached
+by candidates that continued to another route. The `submit*` fields record
+fallbacks after a plan was accepted. Use `SCENE_SHADER` for the submitted
+route and `targetCalls` for the count of matching game draws.
+
 ## Read the evidence
 
 | Question | Measurement |

@@ -1041,12 +1041,14 @@ public:
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
         auto refusalPath=refusalProfile.begin(frames);
 #endif
+        using P=NorthlightMaterialProfile;
+        P::MaterialAttempt materialAttempt(profile);
         if(source)source->clear();
         pomInRange=true;
         if(!active())return;
         auto v=vertices.find(original);if(v==vertices.end())v=recoverVertex(original);if(v==vertices.end())return;
         const unsigned domain=v->second.kind;
-        using P=NorthlightMaterialProfile;profileTag=domain*4+modes[domain-1];profilePrimitives=geometry?geometry->draw.primitives:0;
+        profileTag=domain*4+modes[domain-1];profilePrimitives=geometry?geometry->draw.primitives:0;
         P::Scope timing(profile,P::Admission,profileTag);if(profile)profile->count(P::Candidates);
         float nearestDepth=0,farthestDepth=INFINITY;bool rangeAttempted=false;
         const auto* sourceMirror=drawStateSource?drawStateSource->constantMirror():nullptr;
@@ -1114,6 +1116,7 @@ public:
             // A stable target keeps the exhausted budget valid. Preserve the
             // original path whenever this draw can publish a mesh, pose or bank.
             if(readMapRefusal(diffuse)&&normals.cannotAdmit(diffuse,true)&&stableRefusal()&&noRangeHandoff()){
+                materialAttempt.result=P::NormalRefused;
                 ++skippedModelRefusals;
                 if(profile)profile->count(P::EarlyNormalRefused);
                 return;
@@ -1150,7 +1153,7 @@ public:
                     else ++displacementLodSmall;
                 }
                 const float needed=std::max(materialRange,geometryRange);
-                if(needed>0&&nearest>needed){++rangeRejected;++earlyRangeRejected;if(profile)profile->count(P::RangeRejected);return;}}
+                if(needed>0&&nearest>needed){materialAttempt.result=P::OutsideRange;++rangeRejected;++earlyRangeRejected;if(profile)profile->count(P::RangeRejected);return;}}
         }
         if(modelMinPixels&&domain==4&&needsCapture&&geometry&&drawStateSource&&sceneColor.owner){
             D3DVIEWPORT9 viewport{};bool sceneTarget=false;
@@ -1161,21 +1164,23 @@ public:
                 const bool omitted=displacement.omitSmallModelDetail(original,*geometry,geometrySource,
                     double(viewport.Width)/viewport.Height,float(modelMinPixels),preserve);
                 handoff();
-                if(omitted){pomInRange=false;return;}
+                if(omitted){materialAttempt.result=P::SmallModel;pomInRange=false;return;}
             }
         }
-        if(!needsCapture&&(!geometryMode||skipGeometry)){++noCaptureRequired;if(profile)profile->count(P::NoContribution);return;}
+        if(!needsCapture&&(!geometryMode||skipGeometry)){materialAttempt.result=P::NoContributionExit;++noCaptureRequired;if(profile)profile->count(P::NoContribution);return;}
         IDirect3DBaseTexture9* knownDiffuse=nullptr;
         const bool stableMap=readMapRefusal(knownDiffuse);
         const bool mapRefused=stableMap&&normals.cannotAdmit(knownDiffuse,true);
         // A target resize can reset the cache and free its build budget.
         if(mapRefused&&stableRefusal()){
+            materialAttempt.result=P::NormalRefused;
             if(profile)profile->count(P::EarlyNormalRefused);
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
             refusalProfile.reject(frames,refusalPath,source);
 #endif
             return;
         }
+        materialAttempt.result=P::CaptureUnavailable;
         timing.next(P::CaptureSetup);
         // Admission above reads state and may create resources. The first
         // replay binding change needs an owned copy of the original shader.
@@ -1234,13 +1239,14 @@ public:
             handoff();
             nearestDepth=displacement.nearestPreparedDepth();farthestDepth=std::min(farthestDepth,displacement.farthestPreparedDepth());
             if(displacement.rejectedDisplacementDetail())pomInRange=false;
-            if(needsCapture&&displacement.nearestPreparedDepth()>materialRange){++rangeTests;++rangeRejected;if(profile)profile->count(P::RangeRejected);return;}}
-        if(!needsCapture){++noCaptureRequired;if(profile)profile->count(P::NoContribution);return;}
+            if(needsCapture&&displacement.nearestPreparedDepth()>materialRange){materialAttempt.result=P::OutsideRange;++rangeTests;++rangeRejected;if(profile)profile->count(P::RangeRejected);return;}}
+        if(!needsCapture){materialAttempt.result=P::NoContributionExit;++noCaptureRequired;if(profile)profile->count(P::NoContribution);return;}
         // Mode 3 can still replace the native geometry. Keep its preparation
         // and same-draw geometry/pose/bank handoff even if capture is refused.
         const bool rejectMap=stableMap&&!resized?mapRefused:
             domain==4&&drawStateSource&&drawStateSource->peekTexture(0,knownDiffuse)&&normals.cannotAdmit(knownDiffuse,true);
         if(rejectMap){
+            materialAttempt.result=P::NormalRefused;
             if(profile)profile->count(P::EarlyNormalRefused);
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
             refusalProfile.reject(frames,refusalPath,source);
@@ -1277,9 +1283,9 @@ public:
         auto& captureShader=sharing?sharedShaders[captureIndex]:normalOnly?normalShaders[captureIndex]:shaders[captureIndex];
         if(!model&&!captureShader&&!check(createCaptureShader(sharing?sharedCodes[captureIndex]:normalOnly?normalCodes[captureIndex]:codes[captureIndex],&captureShader),"capture shader"))return;
         IDirect3DBaseTexture9* diffuse=nullptr;if(FAILED(d->GetTexture(0,&diffuse)))return;
-        auto normal=normals.acquire(diffuse,domain==4);drop(diffuse);if(!normal)return;
+        auto normal=normals.acquire(diffuse,domain==4);drop(diffuse);if(!normal){materialAttempt.result=P::NormalUnavailable;return;}
         NorthlightAutoNormalCache::Lease normal1;
-        if(material==6&&domain!=4){IDirect3DBaseTexture9* second=nullptr;if(FAILED(d->GetTexture(1,&second)))return;normal1=normals.acquire(second);drop(second);if(!normal1)return;}
+        if(material==6&&domain!=4){IDirect3DBaseTexture9* second=nullptr;if(FAILED(d->GetTexture(1,&second)))return;normal1=normals.acquire(second);drop(second);if(!normal1){materialAttempt.result=P::NormalUnavailable;return;}}
         const bool independent=(domain==4&&model&&model->deferredSafe&&(!model->samplers||textureWriteGuarded))||(domain==1&&material==1)||(domain==2&&material==5)||opaqueWall||(domain==3&&textureWriteGuarded);
         bool singleSample=false;
         const bool deferredSafe=deferredAllowed&&!sharing&&!displacement.prepared()&&geometry&&independent&&v->second.deferredSafe;
@@ -1360,10 +1366,16 @@ public:
             float view[12];if(FAILED(d->GetVertexShaderConstantF(0,view,3)))return;
             for(unsigned r=0;r<3;++r)for(unsigned c=0;c<3;++c)bank[24+r*4+c]=view[c*4+r];
         }
-        if(allowFusedM2&&(!useSceneDepthScratch||(retainFusedM2Target&&!multisampled&&!canDefer))&&
-           domain==4&&modes[3]==1&&model&&geometry&&!userMemory&&!alpha&&
-           !s[5].value&&!stencil&&privateDepthSupported(zfunc)&&
-           planFusedM2(geometry->draw,saved,v->second,*model,normal,bank,addressU,addressV,zfunc,needsOcclusion&&occlusionTarget))return;
+        if(domain==4&&modes[3]==1){
+            const bool depthCompatible=!useSceneDepthScratch||(retainFusedM2Target&&!multisampled&&!canDefer);
+            const bool drawCompatible=model&&geometry&&!userMemory&&!alpha&&!s[5].value&&!stencil&&privateDepthSupported(zfunc);
+            if(allowFusedM2&&depthCompatible&&drawCompatible&&
+               planFusedM2(geometry->draw,saved,v->second,*model,normal,bank,addressU,addressV,zfunc,needsOcclusion&&occlusionTarget)){
+                materialAttempt.result=P::PlannedFused;return;
+            }
+            materialAttempt.fusionGate(!allowFusedM2?P::FusionDisabled:
+                !depthCompatible?P::SharedDepth:!drawCompatible?P::IncompatibleDraw:P::PlanFailed);
+        }
         if(!multisampled&&!singleSample)drop(saved.depth);
         if(!canDefer&&!saveReplay())return;
         if(canDefer){
@@ -1373,10 +1385,10 @@ public:
             // flush before a texture write, just like native model cutouts.
             if(domain==3){world.samplers=1;world.pixelFloatOnly=true;}
             const auto limits=batchLimit;
-            if(recordCapture(*geometry,normal,auxiliary,saved,model?*model:world,v->second,bank,addressU,addressV,singleSample,&geometrySource)){drawn=true;return;}++deferredFallback;
+            if(recordCapture(*geometry,normal,auxiliary,saved,model?*model:world,v->second,bank,addressU,addressV,singleSample,&geometrySource)){materialAttempt.result=P::DeferredCapture;drawn=true;return;}++deferredFallback;
             if(batchLimit!=limits&&!deferred.empty()){
                 if(!finishCaptures())return;
-                if(recordCapture(*geometry,normal,auxiliary,saved,model?*model:world,v->second,bank,addressU,addressV,singleSample,&geometrySource)){--deferredFallback;drawn=true;return;}
+                if(recordCapture(*geometry,normal,auxiliary,saved,model?*model:world,v->second,bank,addressU,addressV,singleSample,&geometrySource)){materialAttempt.result=P::DeferredCapture;--deferredFallback;drawn=true;return;}
             }
         }
         if(!finishCaptures())return;
@@ -1409,6 +1421,7 @@ public:
         }
         P::Scope replay(profile,P::CaptureDraw,0,true);replay.work(displacement.prepared()?displacement.preparedPrimitives():profilePrimitives);
         if(check(sharing?sharedPOM.drawBound(false):displacement.draw(draw),"material replay")){
+            materialAttempt.result=P::ImmediateCapture;
             if(profile)if(auto* census=profile->shaderCensus())census->draw.route=NorthlightShaderDrawCensus::Immediate;
             drawn=true;++draws[domain-1];if(saved.auxiliary){occlusionDrawn=true;if(profile)profile->count(P::OcclusionDraw);}if(cacheBound){sharedMaps[0]=std::move(normal);sharedMaps[1]=std::move(normal1);for(unsigned i=0;i<2;++i){sharedPOM.maps[i]=sharedMaps[i].get();sharedPOM.addressU[i]=addressU;sharedPOM.addressV[i]=addressV;}sharedPOM.producedDraw();}}
     }
