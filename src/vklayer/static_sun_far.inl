@@ -14,7 +14,11 @@ Arena packFarArena(const char* label,const Location& here,size_t tiles,const Nor
     const uint64_t fixed=sizeof(MirrorArenaHeader)+scene.triangles.size()*sizeof(WorldTriangle)+
                          scene.vertices.size()*sizeof(WorldVertex)+scene.materials.size()*sizeof(MirrorArenaMaterial);
     if(scene.triangles.empty())return refuse("geometry crop empty");
-    if(fixed>ArenaBudget)return refuse("geometry exceeds GPU arena budget",true);
+    if(fixed>ArenaBudget){
+        logf("STATICSUN %s arena size bytes=%llu budget=%llu triangles=%zu vertices=%zu materials=%zu",label,
+             (unsigned long long)fixed,(unsigned long long)ArenaBudget,scene.triangles.size(),scene.vertices.size(),scene.materials.size());
+        return refuse("geometry exceeds GPU arena budget",true);
+    }
 
     Arena result{here,{}};
     result.radius=radius;
@@ -135,8 +139,10 @@ std::shared_ptr<const DeviceArena> staticSunFarCasters(Device* dev,const nlvk::F
     if(state.pending.valid()&&state.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         try {
             auto source=state.pending.get();
-            const bool covered=farCasterCovers(source.location,here);
+            const bool covered=farCasterCovers(source.location,here),over=source.overBudget&&source.words.empty();
             adoptFarArena(dev,state,"far",here,now,std::move(source),covered);
+            const auto& at=state.pendingKey.eye;
+            if(over)state.rejected.reject(state.pendingKey.map,at.x,at.y,at.z,state.requested);
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
     // Warm the next 64-yard cell before the active crop reaches the hold margin, or a wider crop once the far radius grew.
@@ -149,7 +155,8 @@ std::shared_ptr<const DeviceArena> staticSunFarCasters(Device* dev,const nlvk::F
             const auto snap=[](float value){return std::round(value/64.f)*64.f;};
             const Location key{frame.map,{snap(here.eye.x),snap(here.eye.y),snap(here.eye.z)}};
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
-            state.requested=crop;
+            if(state.rejected.blocks(key.map,key.eye.x,key.eye.y,key.eye.z,crop))return state.active&&farCasterCovers(state.active->location,here)?state.active:nullptr;
+            state.requested=crop;state.pendingKey=key;
             state.pending=std::async(std::launch::async,[root,key,crop]{return buildFarCasters(root,key,crop);});
         }catch(const std::exception&){state.retryAt=now+3000;}
     }

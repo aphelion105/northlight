@@ -31,7 +31,16 @@ hold the appropriate `world-cache/Northrend` and `world-cache/Kalimdor` data.
 Only the selected scene's cache is needed. To use clean MPQs with binaries
 and caches from a modded installation, pass `--data <clean-client>/Data`.
 Use the same archives across cases. The temporary client reuses the installed
-profile's saved first-launch consent values when present.
+profile's saved first-launch consent values when present. A client folder with
+no `WTF/Config.wtf` stalls on the Terms of Service and EULA screens, the login
+never completes, and the run fails with "did not finish timing within 180s"
+(`since_login_ms=-1` in the client log). Before benchmarking a clean client,
+create `<client>/WTF/Config.wtf` holding:
+
+```
+SET readTOS "1"
+SET readEULA "1"
+```
 
 The [checked-in graphics preset](../scripts/fixtures/gameplay-benchmark/gameplay-4k.wtf)
 uses the same scene settings in every case. Runs default to 3840×2160 and

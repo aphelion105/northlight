@@ -316,7 +316,7 @@ When a settled decision deviates from or extends this plan, append one line — 
   - *Done when* `docs/x64-vulkan-layer.md` and the Notes of the 22 shadow rows in `docs/x64-vulkan-parity.md` describe the D3D9 cascade layout, the receiver from D3D9 HLSL, the draw order, the terrain-shadow rewrite, the blob filter, rigid casters, regional reach, the deferred moon and the kept elevation cut-off, and the vklayer, source and architecture suites pass
   - *Satisfies* AC-2, AC-3, AC-17, AC-18
   - *Commit* `Document the D3D9-matched Vulkan layer shadow path`
-- [ ] **8.3 Record the evidence runs and get the user's verdict** — step 15 (a)–(c)
+- [x] **8.3 Record the evidence runs and get the user's verdict** — step 15 (a)–(c)
   - *Done when* the `vklayer` suite GPU cases pass, the in-game A/B (`NORTHLIGHT_VKLAYER_EVIDENCE=Shadows` vs unset) and the 3-run matched `x64-dxvk` vs `x64-vklayer --evidence-family Shadows` runs on `ratchet` and `crowd8` are recorded in `.local/vulkan-parity/` and the Receipts table (client SHA-256, layer DLL hash, shader manifest hash, GPU/driver, scene, resolution, settings, FPS medians and ratio ≥ 0.98), the AO and bloom re-review is recorded on the same runs, and the user has judged visual equivalence (this task stops until they do; if they reject, what differs goes in the decisions log and the plan stops here)
   - *Satisfies* AC-8, AC-13, AC-14, AC-15, AC-17 — manual: leave AC-8, AC-13, AC-14, AC-15 unticked and report them as pending
   - *Commit* `Record Vulkan layer directional shadow evidence receipts`
