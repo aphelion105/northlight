@@ -20,6 +20,8 @@ struct Profile {
     // fog colour changes through the day, so one tint cannot suit every hour. Brightness scales the fog a tint leaves alone.
     float fogTint[NorthlightTone::StopCount][3]={{1,1,1},{1,1,1},{1,1,1}},fogTintStrength[NorthlightTone::StopCount]={0,0,0};
     float fogBrightness[NorthlightTone::StopCount]={1,1,1},shadowContrast=0;
+    // Multiplier on the regional medium's optical depth (ground fog and air), the same at every hour. 1 = unchanged.
+    float fogStrength=1;
     float toneStrength=0;
     NorthlightTone::Timeline grade{};
     float disc[2][3]={{1,.96f,.88f},{.94f,.97f,1}};
@@ -47,6 +49,7 @@ inline Profile blend(const Profile& a,const Profile& b,float t){
         p.fogBrightness[s]=a.fogBrightness[s]+(b.fogBrightness[s]-a.fogBrightness[s])*t;
     }
     p.shadowContrast=a.shadowContrast+(b.shadowContrast-a.shadowContrast)*t;
+    p.fogStrength=a.fogStrength+(b.fogStrength-a.fogStrength)*t;
     p.toneStrength=a.toneStrength+(b.toneStrength-a.toneStrength)*t;
     for(unsigned s=0;s<NorthlightTone::StopCount;++s)p.grade[s]=NorthlightTone::blend(a.grade[s],b.grade[s],t);
     p.moonTerrainSpecular=a.moonTerrainSpecular+(b.moonTerrainSpecular-a.moonTerrainSpecular)*t;
@@ -72,7 +75,7 @@ inline NorthlightTone::Grade gradeAt(const Profile& p,float nightFactor,bool eve
     return NorthlightTone::sample(p.grade,nightFactor,evening);
 }
 // The change to existing mist as an offset on its colour (fog x (1 + offset)): a hue shift that keeps its brightness,
-// then the brightness itself. Optical depth and the scene's black point are untouched. w is the shadow contrast.
+// then the brightness itself. Optical depth (fogStrength and fogDensity apply it elsewhere) and the scene's black point are untouched. w is the shadow contrast.
 inline std::array<float,4> appearance(const Profile& p,const float* fog,bool fogOn,const NorthlightTone::TimeWeights& weights={}){
     std::array<float,4> result{};
     const float weight[]={weights.day,weights.dusk,weights.night};
@@ -154,7 +157,7 @@ struct Table {
         if(zones.empty())return false;
         auto tuned=[](const Profile& p){
             for(unsigned s=0;s<NorthlightTone::StopCount;++s)if(p.fogTintStrength[s]>0||p.fogBrightness[s]!=1)return true;
-            return p.shadowContrast>0||p.toneStrength>0;
+            return p.shadowContrast>0||p.toneStrength>0||p.fogStrength!=1;
         };
         if(tuned(fallback))return true;
         if(std::any_of(zones.begin(),zones.end(),[&](const auto& row){return tuned(row.second);}))return true;
@@ -196,6 +199,7 @@ inline float* keyTarget(Profile& profile,const std::string& key,unsigned& count,
         return NorthlightTone::parameter(profile.grade[static_cast<unsigned>(b.time)],b,minimum,maximum);
     }
     if(key=="shadow_contrast")return &profile.shadowContrast;
+    if(key=="fog_strength"){maximum=4;return &profile.fogStrength;}
     Profile* p=&profile;
     if(key=="local_surface_specular"){count=1;minimum=0;maximum=1;return &p->localSurfaceSpecular;}
     unsigned s;if(key.rfind("sun_",0)==0)s=0;else if(key.rfind("moon_",0)==0)s=1;else return nullptr;

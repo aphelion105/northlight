@@ -57,7 +57,7 @@ checks['hlsl: direct part soft-capped by FogInfo.z, shadowed by fogShadow, branc
 
 wf=h[h.index('float4 worldFog('):h.index('// Glow of')]
 exact=['float profile=saturate((field.w-2.5)/2.5);','float groundHeight=lerp(field.w,6,RegionalFogInfo.w*(1-profile));','float vertical=saturate(1-altitude/max(groundHeight,.001));',
-    'float groundSigma=max(field.y+field.z*RegionalFogInfo.w,0)*vertical*vertical;','float altitude=p.z-field.x;','float valid=altitude>=0?coverage:0;',
+    'float groundSigma=max(field.y+field.z*RegionalFogInfo.w,0)*FogStrength*vertical*vertical;','float altitude=p.z-field.x;','float valid=altitude>=0?coverage:0;',
     'float nearFade=saturate(((start+end)*.5-FogRange.x)*FogRange.y);nearFade*=nearFade*(3-2*nearFade);'.replace('((start+end)*.5-FogRange.x)','(mid-FogRange.x)')]
 checks['hlsl: FogClouds copies WorldFog\'s groundSigma lines (profile, groundHeight, vertical, groundSigma), altitude and valid exactly; nearFade with mid for (start+end)*.5']=all(l in body and l.replace('(mid-FogRange.x)','((start+end)*.5-FogRange.x)') in wf for l in exact)
 checks['hlsl: base fog only attenuates the cloud light (tBase; the ambient does not carry it: the blend already multiplies the fog by tCloud), alpha out stays tCloud; air term is the documented constant floor WeatherInfo.w (slot budget)']=(

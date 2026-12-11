@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Regional fog strength (profile fog_strength): every evaluator of the medium applies the same multiplier - source checks, no compiler.
+Air: airDensity carries it (c22.w, c32.xy, the .0017 floor, the imported layers); ground: c29.w (FogStrength) multiplies the ground term in
+the three fog shaders and in every CPU mirror (NorthlightSpellFog::March); rain's air, fog banks and horizon haze are not scaled."""
+
+import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
+import northlight_paths as fp
+
+atmosphere=fp.src('world_atmosphere_frame.inl').read_text()
+march=fp.src('spell_fog_march.h').read_text()
+d3d11=fp.src('d3d11_addon.cpp').read_text()
+d3d11_spell=fp.src('d3d11_spell_fog.h').read_text()
+geometry=(fp.SHADERS/'world_effects_geometry.hlsl').read_text()
+ground='max(field.y+field.z*RegionalFogInfo.w,0)*FogStrength*vertical*vertical;'
+checks={
+    'air density includes fogStrength':'fogDensity(volumePalette,c[31][3])*volumePalette.fogStrength;' in atmosphere,
+    'rain air is not scaled':'const float airFloor=.0017f*airDensity+wx.airExtinction()*denseDamp;' in atmosphere,
+    'c29.w written from the profile':'c[29][3]=volumePalette.fogStrength;' in atmosphere,
+    'FogStrength is c29.w':'#define FogStrength LegacyDirect.w' in geometry and 'LegacyDirect : register(c29)' in geometry,
+    'CPU march carries the ground multiplier':'groundStrength=1;' in march and 'm.groundStrength*vertical*vertical' in march,
+    'both host marches copy c29.w':atmosphere.count('groundStrength=c[29][3]')==2,
+    'D3D11 density includes fogStrength':'fogDensity(profile,night)*profile.fogStrength;' in d3d11,
+    'D3D11 writes world[29].w':'frame.world[29][3]=profile.fogStrength;' in d3d11,
+    'D3D11 lamp march reads c29.w':'medium.groundStrength=c[29][3];' in d3d11 and 'medium.groundStrength=world[29][3];' in d3d11_spell,
+}
+for name in ('atmosphere','entries','filter'):
+    checks[f'{name} ground term reads FogStrength']=ground in (fp.SHADERS/f'world_effects_fog_{name}.hlsl').read_text()
+for label,ok in checks.items(): print(('PASS ' if ok else 'FAIL ')+label)
+sys.exit(0 if all(checks.values()) else 1)

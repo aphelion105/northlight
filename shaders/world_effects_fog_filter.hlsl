@@ -157,7 +157,7 @@ float4 fogClouds(float2 uv,bool actorIntegration,bool tiledActor=false,bool dire
             float profile=saturate((field.w-2.5)/2.5);
             float groundHeight=lerp(field.w,6,RegionalFogInfo.w*(1-profile));
             float vertical=saturate(1-altitude/max(groundHeight,.001));
-            float groundSigma=max(field.y+field.z*RegionalFogInfo.w,0)*vertical*vertical;
+            float groundSigma=max(field.y+field.z*RegionalFogInfo.w,0)*FogStrength*vertical*vertical;
             // Air term reduced to its constant floor for the slot budget (no vertical profile, no forest policy).
             float airSigma=WeatherInfo.w;
             float baseSigma=max(groundSigma+airSigma,0)*valid*nearFade;

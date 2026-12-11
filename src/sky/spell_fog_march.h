@@ -15,6 +15,7 @@ inline constexpr unsigned RegionalRaySteps=24, ImportedRaySteps=48;
 struct March{
     float night=0,volume[4]={},forestAir=0,airFloor=.0017f;   // c31.w, c32, c22.w, c59.w
     float nearStart=3.5f,nearInv=1.f/12;                       // c58.x, c58.y
+    float groundStrength=1;                                    // c29.w: the profile's fog_strength on the ground term (the air constants already carry it)
 };
 inline float saturate(float v){return std::min(1.f,std::max(0.f,v));}
 // The field at (x, y) as regionalFogAt returns it: bilinear weights, the ground and height over the valid cells only, day and night density over all four, coverage = valid weight x border fade.
@@ -64,7 +65,7 @@ inline float sigma(const NorthlightRegionalFog::Field& f,const March& m,float x,
     const float groundHeight=s.height+(6-s.height)*(m.night*(1-profile));
     const float vertical=saturate(1-altitude/std::max(groundHeight,.001f));
     const float valid=altitude>=0?s.coverage:0;
-    const float groundSigma=std::max(s.day+s.nightExtra*m.night,0.f)*vertical*vertical;
+    const float groundSigma=std::max(s.day+s.nightExtra*m.night,0.f)*m.groundStrength*vertical*vertical;
     const float airHeight=m.volume[3]+(m.volume[2]-m.volume[3])*profile;
     const float airVertical=saturate(1-altitude/std::max(airHeight,.001f));
     float airBase=m.volume[1]+(m.volume[0]-m.volume[1])*profile;

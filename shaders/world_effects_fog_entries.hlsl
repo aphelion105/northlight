@@ -109,7 +109,7 @@ float4 worldMoonFloorFog(float2 uv,bool actorIntegration,bool directIntegration=
             // Coverage already rejects absent/indoor nodes and out-of-field UVs.
             // Authored regional density is world-fixed. No slanted periodic wave
             // whose apparent vertical phase scrolls when the player moves.
-            float groundSigma=directOnly?0:max(field.y+field.z*RegionalFogInfo.w,0)*vertical*vertical;
+            float groundSigma=directOnly?0:max(field.y+field.z*RegionalFogInfo.w,0)*FogStrength*vertical*vertical;
             // Existing 5/2.5-unit profile tags select Duskwood/STV. This separate
             // air term reaches tree crowns while preserving
             // finite ground anchoring, indoor exclusions and exact ground policy.

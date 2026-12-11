@@ -53,6 +53,7 @@ float4 LegacyFog : register(c25); // original VS c12.xyz, validated enabled flag
 float4 SourcePolicy : register(c27); // first source, diagnostic energy weight, time, regional density
 float4 LegacyDirection : register(c28);
 float4 LegacyDirect : register(c29);
+#define FogStrength LegacyDirect.w // regional fog strength (profile fog_strength): multiplies the ground term; the host folds it into the air constants
 float4 LegacyFogColor : register(c26); // proven terrain PS3 c2/c6.rgb or fixed fog RGB
 float4 VolumeAir : register(c32); // Dusk/STV extinction, Dusk/STV finite layer height
 float4 BlurInfo : register(c34); // half-resolution texel step for the fog blur (x,y), unused

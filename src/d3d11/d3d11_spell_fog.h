@@ -71,7 +71,7 @@ struct SpellFog {
         sampled=true;
         projection(world);
         March medium;
-        medium.night=world[31][3]; medium.forestAir=world[22][3]; medium.airFloor=world[59][3];
+        medium.night=world[31][3]; medium.forestAir=world[22][3]; medium.airFloor=world[59][3]; medium.groundStrength=world[29][3];
         medium.nearStart=world[58][0]; medium.nearInv=world[58][1];
         std::copy_n(world[32],4,medium.volume);
         const float heading=std::hypot(pose[3],pose[4]);

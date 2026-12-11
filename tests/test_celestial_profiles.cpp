@@ -83,6 +83,25 @@ int main(int argc,char** argv){
         apply(p,direct,a);apply(Profile{},direct,b);
         for(unsigned c=0;c<3;++c)assert(a.sunColor[c]==b.sunColor[c]&&a.sun.tint[c]==b.sun.tint[c]);
     }
+    // Fog strength: one multiplier for every hour, 0..4, neutral 1; a region that sets only it still needs the live zone.
+    assert(t.fallback.fogStrength==1);
+    for(const char* bad:{"fog_strength=-.01","fog_strength=4.01","fog_strength=nan","fog_strength=1,2","fog_strength=1\nfog_strength=2"}){
+        Table check;std::istringstream input(std::string("[Kalimdor:215]\n")+bad);
+        assert(!parse(input,check,error));
+    }
+    {
+        Table check;std::istringstream input("[default]\nfog_strength=2\n[Kalimdor:215]\nfog_strength=0\n[Kalimdor:14]\nsun_fog_gain=2\n[Kalimdor:215/15]\nfog_strength=3\n[Kalimdor:215/16]\nsun_fog_gain=2\n");
+        assert(parse(input,check,error));
+        assert(check.fallback.fogStrength==2&&check.at("Kalimdor",215).fogStrength==0&&check.at("Kalimdor",14).fogStrength==2);
+        assert(check.at("Kalimdor",15).fogStrength==3&&check.at("Kalimdor",16).fogStrength==0);
+        assert(near(blend(Profile{},check.at("Kalimdor",15),.5f).fogStrength,2));
+        assert(check.needsLiveZone());
+    }
+    {
+        Table only;only.zones[{"Kalimdor",215}]=Profile{};assert(!only.needsLiveZone());
+        only.zones[{"Kalimdor",215}].fogStrength=2;assert(only.needsLiveZone());
+        only.zones[{"Kalimdor",215}].fogStrength=1;only.fallback.fogStrength=0;assert(only.needsLiveZone());
+    }
     const auto& green=t.at("Azeroth",85);assert(green.disc[1][1]>green.disc[1][0]);
     assert(t.at("Azeroth",999999).mix[1]==0&&t.at("Kalimdor",85).mix[1]==0);
     unsigned rejected=0;

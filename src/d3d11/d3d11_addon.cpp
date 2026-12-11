@@ -829,7 +829,7 @@ void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field) {
     auto &c=frame.world;
     c[58][2]=.25f*c[52][1]; c[58][3]=.12f*c[52][1];
     March medium;
-    medium.night=c[31][3]; medium.forestAir=c[22][3]; medium.airFloor=c[59][3];
+    medium.night=c[31][3]; medium.forestAir=c[22][3]; medium.airFloor=c[59][3]; medium.groundStrength=c[29][3];
     std::copy_n(c[32],4,medium.volume);
     for (unsigned i=0;i<unsigned(c[52][0]);++i) {
         const auto *p=frame.lamps.position[i];
@@ -1038,11 +1038,12 @@ void observeWorld(Device &s) {
             if (env.fogMap && resident.fog) {
                 frame.fogField=env.fogMap;
                 frame.fogLighting.froxels=s.fogFroxels;
-                const float density=NorthlightCelestialProfiles::fogDensity(profile,night);
+                const float density=NorthlightCelestialProfiles::fogDensity(profile,night)*profile.fogStrength;
                 const float height=NorthlightCelestialProfiles::fogHeightScale(profile,night);
                 frame.world[21][0]=1; frame.world[21][1]=s.godrays?1.2f*profile.fogGain[0]:0; frame.world[21][2]=.38f; frame.world[21][3]=128;
                 std::fill_n(frame.world[22],3,1.f); frame.world[22][3]=(.0035f+.0031f*night)*density;
                 frame.world[27][0]=frame.world[27][3]=1;
+                frame.world[29][3]=profile.fogStrength; // ground fog; the air rows above already carry it
                 frame.world[31][0]=resident.fog->originX; frame.world[31][1]=resident.fog->originY;
                 frame.world[31][2]=1.f/(NorthlightRegionalFog::N*NorthlightRegionalFog::Spacing); frame.world[31][3]=night;
                 frame.world[32][0]=(.0055f+.0089f*night)*density; frame.world[32][1]=(.0037f+.00705f*night)*density;

@@ -25,7 +25,7 @@ inline const std::vector<std::string>& keys(){
     static const std::vector<std::string> value=[] {
         std::vector<std::string> out;
         for(const char* time:{"day","dusk","night"})for(const char* name:{"fog_tint","fog_tint_strength","fog_brightness"})out.push_back(std::string(time)+"_"+name);
-        out.insert(out.end(),{"shadow_contrast","tone_curve_strength"});
+        out.insert(out.end(),{"shadow_contrast","fog_strength","tone_curve_strength"});
         for(const auto& field:NorthlightTone::gradeBindings())out.push_back(field.first);
         return out;
     }();

@@ -104,7 +104,8 @@
         const float denseDamp=NorthlightFogClouds::denseZoneDamp(cloudDenseZone);
         c[31][3]=NorthlightRegionalFog::nightFactor(celestialValid?celestial.dayFraction:-1.f);
         const auto& volumePalette=paletteFrameValid?framePalette:celestialProfiles.fallback;
-        const float airDensity=NorthlightCelestialProfiles::fogDensity(volumePalette,c[31][3]);
+        const float airDensity=NorthlightCelestialProfiles::fogDensity(volumePalette,c[31][3])*volumePalette.fogStrength;
+        c[29][3]=volumePalette.fogStrength; // ground fog: the same multiplier, read by every fog shader as FogStrength
         const float airFloor=.0017f*airDensity+wx.airExtinction()*denseDamp;
         a.airFloor=airFloor;
         static_assert(NorthlightLocalLightSelection::DirectBatchSize==2*NorthlightLocalLightSelection::FogBatchSize,"paired scissor batches");
@@ -143,7 +144,7 @@
         if(effects.fog&&regionalFog.field()){
             const auto& field=*regionalFog.field();const float night=c[31][3];
             // cloudy: the same sigma plus the clouds' term (the old sigma+= on an active pass), else the same sigma.
-            NorthlightSpellFog::March medium;medium.night=night;std::memcpy(medium.volume,c[32],16);medium.forestAir=c[22][3];medium.airFloor=airFloor;
+            NorthlightSpellFog::March medium;medium.night=night;std::memcpy(medium.volume,c[32],16);medium.forestAir=c[22][3];medium.airFloor=airFloor;medium.groundStrength=c[29][3];
             auto sigmaAt=[&](float lx,float ly,float lz,bool clouds,float& cloudy){
                 float sigma=0;cloudy=0;
                 if(a.imported.valid){const auto fs=NorthlightSpellFog::fieldAt(field,lx,ly);cloudy=fs.coverage>0&&lz>=fs.ground?NorthlightForever::sigma(a.imported,128,lz,fs.ground)*fs.coverage:0;return cloudy;}
@@ -169,7 +170,7 @@
                 // the world at that distance is seen through. The clouds' bank is added when its pass runs, at the same samples (their coverage as the shader's valid).
                 if(quality.spellFog&&debug==0){V fwd=V(context.inverseView[8],context.inverseView[9],context.inverseView[10])*projection[2];const float fl=std::sqrt(NorthlightGI::dot(fwd,fwd));
                  if(fl>1e-6f){
-                    NorthlightSpellFog::March m;m.night=night;std::memcpy(m.volume,c[32],16);m.forestAir=c[22][3];m.airFloor=airFloor;
+                    NorthlightSpellFog::March m;m.night=night;std::memcpy(m.volume,c[32],16);m.forestAir=c[22][3];m.airFloor=airFloor;m.groundStrength=c[29][3];
                     float hx=fwd.x,hy=fwd.y;const float hl=std::sqrt(hx*hx+hy*hy);if(hl>.05f){hx/=hl;hy/=hl;}else{hx=1;hy=0;}
                     constexpr float kEffectHeight=2.5f;
                     const float eye[3]={context.camera[0],context.camera[1],context.camera[2]};
