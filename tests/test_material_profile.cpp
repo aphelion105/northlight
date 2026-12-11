@@ -111,6 +111,69 @@ static void shaderCensusTest(IDirect3DDevice9& d){
     }
     pixels.reset();assert(draws==6&&!d.live);option("NORTHLIGHT_PROFILE_SHADER_PIXELS","");
 }
+static void materialRoutesTest(IDirect3DDevice9& d){
+    using C=NorthlightShaderDrawCensus;
+    using P=NorthlightMaterialProfile;
+    const auto observe=[](P& profile,uint64_t ps,unsigned known=3){
+        profile.shaderCensus()->observe(0x12,ps,known,C::Skinned,3);
+    };
+    const auto emit=[&](P& profile,uint64_t ps,P::MaterialExit exit,unsigned known=3){
+        observe(profile,ps,known);
+        {P::MaterialAttempt attempt(&profile);attempt.result=exit;}
+        profile.shaderSubmitted(-1,true);
+    };
+    const auto hasReport=[]{
+        return std::any_of(logs.begin(),logs.end(),[](const auto& line){return line.find("SCENE_SHADER_MATERIAL ")==0;});
+    };
+    option("NORTHLIGHT_PROFILE_GAME_SCENE","");
+    option("NORTHLIGHT_PROFILE_SHADER_PAIR","0000000000000012:0000000000000034");
+    option("NORTHLIGHT_PROFILE_SHADER_MATERIAL","");
+    {
+        P disabled(&d,clockNow);
+        logs.clear();disabled.beginFrame(127,true);
+        emit(disabled,0x34,P::NormalRefused);
+        disabled.endFrame();
+        assert(!hasReport());
+    }
+    option("NORTHLIGHT_PROFILE_SHADER_MATERIAL","1");
+    P profile(&d,clockNow);
+    logs.clear();profile.beginFrame(126,false);
+    {P::MaterialAttempt unsampled(&profile);}
+    profile.endFrame();
+    assert(!hasReport());
+    logs.clear();profile.beginFrame(127,true);
+    const auto before=d.creates;
+    emit(profile,0x34,P::OutsideRange);
+    emit(profile,0x34,P::NormalRefused);
+    emit(profile,0x35,P::NormalRefused);
+    emit(profile,0x34,P::SmallModel,1);
+    observe(profile,0x34);
+    {
+        P::MaterialAttempt attempt(&profile);
+        attempt.fusionGate(P::SharedDepth);
+        attempt.result=P::DeferredCapture;
+    }
+    profile.shaderSubmitted(-1,true);
+    observe(profile,0x34);
+    {P::MaterialAttempt attempt(&profile);attempt.result=P::PlannedFused;}
+    profile.materialSubmitFallback(2);
+    profile.materialSubmitFallback(5);
+    profile.shaderSubmitted(-1,true);
+    assert(d.creates==before);
+    profile.sceneBoundary();
+    profile.endFrame();
+    findLog("SCENE_SHADER_MATERIAL frame=127 vs=0000000000000012 ps=0000000000000034 targetCalls=4");
+    findLog("admission=0 range=1 noContribution=0 smallModel=0 normalRefused=1 normalUnavailable=0 captureUnavailable=0 plannedFused=1 deferred=1 immediate=0");
+    findLog("fusionDisabled=0 sharedDepth=1 drawState=0 planFailed=0 submitState=0 submitTarget=0 submitShader=1 submitRaster=0 submitBinding=0");
+
+    logs.clear();profile.beginFrame(254,true);
+    emit(profile,0x34,P::ImmediateCapture);
+    profile.endFrame();
+    findLog("SCENE_SHADER_MATERIAL frame=254 vs=0000000000000012 ps=0000000000000034 targetCalls=1");
+    findLog("admission=0 range=0 noContribution=0 smallModel=0 normalRefused=0 normalUnavailable=0 captureUnavailable=0 plannedFused=0 deferred=0 immediate=1");
+    profile.reset();
+    assert(!d.live);
+}
 int main(){
     using P=NorthlightMaterialProfile;IDirect3DDevice9 d;
     {P p(&d,clockNow);p.beginFrame(1,false);{P::Scope off(&p,P::CaptureDraw,17,true);off.work(4,64);off.next(P::CaptureSetup);}{P::Scope off(&p,P::PoseLocal);}p.endFrame();assert(!d.creates&&!clockReads);
@@ -184,5 +247,6 @@ int main(){
         budgeted.reset();assert(!d.live);
     }
     shaderCensusTest(d);
-    std::puts("MATERIAL_PROFILE_PASS disabled_zero_work exclusive_nested_cpu domains_modes nonblocking_gpu saturation coverage failure_reset bounded_shader_routes");
+    materialRoutesTest(d);
+    std::puts("MATERIAL_PROFILE_PASS disabled_zero_work exclusive_nested_cpu domains_modes nonblocking_gpu saturation coverage failure_reset bounded_shader_routes material_capture_outcomes");
 }

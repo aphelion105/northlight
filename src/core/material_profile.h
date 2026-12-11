@@ -19,6 +19,25 @@ public:
     enum Counter {Candidates,RangeRejected,NoContribution,NormalHit,NormalMiss,BoundsVertices,PoseVertices,PoseBudget,
         GeometryHit,GeometryBuilt,OcclusionDraw,OcclusionFarSkipped,KnownCaptureState,AdmissionRasterBatch,EarlyNormalRefused,CounterCount};
     struct Scope;
+    enum MaterialExit { AdmissionRefused, OutsideRange, NoContributionExit, SmallModel, NormalRefused,
+        NormalUnavailable, CaptureUnavailable, PlannedFused, DeferredCapture, ImmediateCapture, MaterialExitCount };
+    enum FusionGate { FusionDisabled, SharedDepth, IncompatibleDraw, PlanFailed, FusionGateCount };
+    struct MaterialAttempt {
+        MaterialExit result=AdmissionRefused;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        NorthlightMaterialProfile* owner;
+        uint64_t epoch;
+        explicit MaterialAttempt(NorthlightMaterialProfile* profile):
+            owner(profile&&profile->recordMaterialRoute()?profile:nullptr),epoch(owner?owner->epoch:0){}
+        ~MaterialAttempt(){if(owner&&owner->active&&owner->epoch==epoch)++owner->materialExits[result];}
+        void fusionGate(FusionGate gate){if(owner&&owner->active&&owner->epoch==epoch)++owner->fusionGates[gate];}
+#else
+        explicit MaterialAttempt(NorthlightMaterialProfile*){}
+        void fusionGate(FusionGate){}
+#endif
+        MaterialAttempt(const MaterialAttempt&)=delete;
+        MaterialAttempt& operator=(const MaterialAttempt&)=delete;
+    };
 private:
     static constexpr unsigned Tags=20,Ring=3,NativeStride=16;
     struct CPU {uint64_t exclusive=0,inclusive=0,items=0,bytes=0;unsigned calls=0;};
@@ -44,6 +63,11 @@ private:
     bool collectShaders=false;
 #ifdef NORTHLIGHT_PROFILE_BUILD
     const bool countPixels=[] {const char* v=std::getenv("NORTHLIGHT_PROFILE_SHADER_PIXELS");return v&&v[0]=='1'&&!v[1];}();
+    const bool logMaterialRoutes=[] {const char* v=std::getenv("NORTHLIGHT_PROFILE_SHADER_MATERIAL");return v&&v[0]=='1'&&!v[1];}();
+    std::array<unsigned,MaterialExitCount> materialExits{};
+    std::array<unsigned,FusionGateCount> fusionGates{};
+    std::array<unsigned,5> submitFallbacks{};
+    bool recordMaterialRoute()const{return logMaterialRoutes&&collectShaders&&census->matches();}
     bool gameOwnsOcclusion=false;
 #endif
     uint64_t submissionFrame=0,sceneStart=0,sceneEnd=0,effectsEnd=0;
@@ -117,6 +141,9 @@ public:
     Census* shaderCensus(){return collectShaders?census.get():nullptr;}
 #ifdef NORTHLIGHT_PROFILE_BUILD
     void observeGameOcclusion(){gameOwnsOcclusion=true;}
+    void materialSubmitFallback(unsigned reason){
+        if(recordMaterialRoute()&&reason<submitFallbacks.size())++submitFallbacks[reason];
+    }
     template<class Draw> HRESULT measureIndexedSubmit(unsigned vertices,unsigned startIndex,Draw&& draw){
         if(!gpuOpen||fullScene||!collectShaders||!census->matches())return draw();
         if(census->draw.route!=Census::Native&&census->draw.route!=Census::Immediate)return draw();
@@ -160,6 +187,9 @@ public:
 #endif
         if(!sample)return;active=true;frame=number;++epoch;cpu={};counts={};parent=nullptr;reads=queryNs=queryCreates=0;nativeCpuVisits=nativeCpuSkipped=0;gpuSample=false;
         collectShaders=bool(census);if(census)census->reset();
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(logMaterialRoutes){materialExits={};fusionGates={};submitFallbacks={};}
+#endif
         if(gpuDisabled)return;uint64_t began=tick();
         for(unsigned i=0;i<Ring;++i){auto& s=slots[i];if(s.pending)continue;
             if(!create(D3DQUERYTYPE_TIMESTAMPFREQ,s.frequency)||!create(D3DQUERYTYPE_TIMESTAMPDISJOINT,s.disjoint))break;
@@ -174,6 +204,21 @@ public:
         if(gpu>=0){auto& s=slots[gpu];if(issue(s.frequency,D3DISSUE_END)&&issue(s.disjoint,D3DISSUE_END))s.pending=true;gpu=-1;gpuOpen=false;}
         if(census){
             census->report(frame);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+            if(logMaterialRoutes&&census->targeting)
+                logf("SCENE_SHADER_MATERIAL frame=%llu vs=%016llx ps=%016llx targetCalls=%u "
+                     "admission=%u range=%u noContribution=%u smallModel=%u normalRefused=%u normalUnavailable=%u "
+                     "captureUnavailable=%u plannedFused=%u deferred=%u immediate=%u "
+                     "fusionDisabled=%u sharedDepth=%u drawState=%u planFailed=%u "
+                     "submitState=%u submitTarget=%u submitShader=%u submitRaster=%u submitBinding=%u",
+                     (unsigned long long)frame,(unsigned long long)census->targetVs,(unsigned long long)census->targetPs,census->targetCalls,
+                     materialExits[AdmissionRefused],materialExits[OutsideRange],materialExits[NoContributionExit],
+                     materialExits[SmallModel],materialExits[NormalRefused],materialExits[NormalUnavailable],
+                     materialExits[CaptureUnavailable],materialExits[PlannedFused],materialExits[DeferredCapture],
+                     materialExits[ImmediateCapture],fusionGates[FusionDisabled],fusionGates[SharedDepth],
+                     fusionGates[IncompatibleDraw],fusionGates[PlanFailed],submitFallbacks[0],submitFallbacks[1],
+                     submitFallbacks[2],submitFallbacks[3],submitFallbacks[4]);
+#endif
             if(census->targeting&&(!gpuSample||gpuDisabled))
                 logf("SCENE_SHADER_GPU_COVERAGE frame=%llu attempted=%u measured=0 complete=0 status=unavailable",(unsigned long long)frame,census->targetCalls);
         }
