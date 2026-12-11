@@ -2,13 +2,15 @@
 # northlight-test: requires=windows-gpu,zig,client
 """Production fog/material screen passes without a geometry publication, without the game."""
 from pathlib import Path
-import hashlib,importlib.util,json,os,shutil,subprocess,sys
+import hashlib,importlib.util,json,os,shutil,struct,subprocess,sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 repo=fp.REPO
 out=fp.output_dir()/'world-screen-gpu';out.mkdir(parents=True,exist_ok=False);(out/'settings').mkdir()
 spec=importlib.util.spec_from_file_location('screen_guard',repo/'tests/validate_native_scene_trace.py');guard=importlib.util.module_from_spec(spec);spec.loader.exec_module(guard)
 backend=Path(os.environ['NORTHLIGHT_TEST_D3D9']) if os.environ.get('NORTHLIGHT_TEST_D3D9') else fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'
+# The fixture loads the backend in-process, so it must match the DLL's architecture.
+pe=backend.read_bytes()[:4096];machine=struct.unpack_from('<H',pe,struct.unpack_from('<I',pe,0x3c)[0]+4)[0];assert machine in (0x14c,0x8664),hex(machine)
 env={k:v for k,v in os.environ.items() if not k.startswith(('NORTHLIGHT_','DXVK_','TRACE_','RETRACE_','APITRACE_'))}
 baseline=os.environ.get('NORTHLIGHT_PIPELINE_BASELINE')
 if baseline:env['NORTHLIGHT_PIPELINE_BASELINE_RUN']='1'
@@ -138,7 +140,7 @@ try:
     tree_menu = "quality.treeCanopy" in selected_text
     if tree_menu:includes+=["-DNORTHLIGHT_TREE_MENU_TEST=1"]
     if inspection_views:includes+=['-DNORTHLIGHT_INSPECTION_VIEW_GPU_TEST=1']
-    run('compile',[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*(sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe])
+    run('compile',[fp.zig(),'c++','-target','x86_64-windows-gnu' if machine==0x8664 else 'x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*(sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe])
     for samples in [0,2]:
         settings=out/('settings-msaa'+str(samples));settings.mkdir()
         # Diagnostic captures are written below the executable's folder.

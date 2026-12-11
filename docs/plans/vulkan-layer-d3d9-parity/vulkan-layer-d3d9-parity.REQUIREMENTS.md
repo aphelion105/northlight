@@ -2,7 +2,7 @@
 
 ## Context
 
-Bring the stock-client Vulkan layer (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`, injected into an unmodified `WowClient64.exe -vulkan`) to feature parity with the x64 D3D9 proxy (`src/proxy/`), or as close as the layer allows. The work extends the existing layer; it does not create a separate backend. Engine-behaviour features and D3D9-only proxy plumbing are out of scope for now. This is an umbrella requirement: it is planned and delivered one effect family at a time (see "Feature families"). Background: `docs/x64-vulkan-layer.md` (layer guide), `docs/plans/x64-vulkan-layer-migration.md` (per-feature migration routes, levers L1–L10, groundwork G1–G6), `docs/x64-vulkan-parity.md` (current status tracker).
+Bring the stock-client Vulkan layer (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`, injected into an unmodified `WowClient64.exe -vulkan`) to feature parity (not implementation parity) with the x64 D3D9 proxy (`src/proxy/`), or as close as the layer allows. The work extends the existing layer; it does not create a separate backend. Engine-behaviour features and D3D9-only proxy plumbing are out of scope for now. This is an umbrella requirement: it is planned and delivered one effect family at a time (see "Feature families"). Background: `docs/x64-vulkan-layer.md` (layer guide), `docs/plans/x64-vulkan-layer-migration.md` (per-feature migration routes, levers L1–L10, groundwork G1–G6), `docs/x64-vulkan-parity.md` (current status tracker).
 
 ## Verified codebase facts
 
