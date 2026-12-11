@@ -9967,7 +9967,7 @@ diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMak
 index e92fb9f..e0c4ad1 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,172 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,171 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10036,7 +10036,6 @@ index e92fb9f..e0c4ad1 100644
 +        "${NORTHLIGHT_BYTECODE}/SnowQuality.bin" "${NORTHLIGHT_BYTECODE}/SnowPerformance.bin"
 +        "${NORTHLIGHT_BYTECODE}/WeatherLensParticle.bin" "${NORTHLIGHT_BYTECODE}/FrostVignette.bin"
 +        "${NORTHLIGHT_BYTECODE}/SandLens.bin" "${NORTHLIGHT_BYTECODE}/Hdr*.bin"
-+        "${NORTHLIGHT_BYTECODE}/CelestialHaloVisibilityPS.bin"
 +        "${NORTHLIGHT_BYTECODE}/CelestialDiscPS.bin" "${NORTHLIGHT_BYTECODE}/CelestialVeilPS.bin")
 +    add_custom_command(OUTPUT "${NORTHLIGHT_EFFECTS_INC}"
 +        COMMAND "${Python3_EXECUTABLE}" "${NORTHLIGHT_BUILD_EFFECTS}"
@@ -14335,7 +14334,7 @@ new file mode 100644
 index 0000000..7735d6b
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6327 @@
+@@ -0,0 +1,6276 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
@@ -14491,7 +14490,7 @@ index 0000000..7735d6b
 +    NORTHLIGHT_MODULE(TideglassMagmaContactSpread), NORTHLIGHT_MODULE(TideglassMagmaStir),
 +    NORTHLIGHT_MODULE(TideglassUnderwaterShared), NORTHLIGHT_MODULE(TideglassUnderwaterFoam),
 +    NORTHLIGHT_MODULE(TideglassUnderwaterScenery),
-+    NORTHLIGHT_MODULE(CelestialHaloVisibilityPS), NORTHLIGHT_MODULE(CelestialDiscPS), NORTHLIGHT_MODULE(CelestialVeilPS),
++    NORTHLIGHT_MODULE(CelestialDiscPS), NORTHLIGHT_MODULE(CelestialVeilPS),
 +    NORTHLIGHT_MODULE(TideglassWakeMapCompute), NORTHLIGHT_MODULE(TideglassRipple),
 +    NORTHLIGHT_MODULE(TideglassRainRingVertex), NORTHLIGHT_MODULE(TideglassRainRing),
 +    NORTHLIGHT_MODULE(TideglassPuddles), NORTHLIGHT_MODULE(TideglassFxaa),
@@ -14540,7 +14539,7 @@ index 0000000..7735d6b
 +                 BakeMagmaCells, BakeMagmaSlope, BakeMagmaNoise, BakeMagmaFoam, BakeMagmaFlow,
 +                 ApplyMagma, RenderMagmaHalo, RenderMagmaHaloColours, ApplyMagmaGlow,
 +                 SampleMagmaPlane, MarkMagmaContact, SpreadMagmaContact, AdvanceMagmaStir,
-+                 ApplyUnderwaterShared, RenderUnderwaterFoam, ApplyUnderwaterScenery, SampleCelestialVisibility, ApplyCelestialGlare, ApplyCelestialVeil,
++                 ApplyUnderwaterShared, RenderUnderwaterFoam, ApplyUnderwaterScenery, ApplyCelestialGlare, ApplyCelestialVeil,
 +                 BakeShipWakes, AdvanceRippleGrid, RainRingVertices, RasterRainRings, ApplyPuddles, ApplyTideglassFxaa,
 +                 RasterSeabedVertices, RasterSeabed, PrepareSeabedField, BuildSurfaceDetail,
 +                 BuildRefractionScene, PullRefractionScene, PushRefractionScene, RenderWaterVisibility,
@@ -14586,12 +14585,6 @@ index 0000000..7735d6b
 +    int32_t map = -1;
 +    bool stirValid = false;
 +    bool patternsReady = false;
-+};
-+
-+struct Halo {
-+    GxEffects::Texture* sample[2] = {};
-+    NorthlightCelestialHalo::History history;
-+    unsigned index = 0;
 +};
 +
 +constexpr unsigned wakeMapSize = 256; // Tideglass kWakeMapSize
@@ -14787,7 +14780,6 @@ index 0000000..7735d6b
 +    GxEffects::Texture* snowArt = nullptr;
 +    GxEffects::Texture* sandArt = nullptr;
 +    int underwaterBank = -1;
-+    Halo halo[3]; // solar disc, lunar disc, and the solar ring
 +    const GxEffects::Program* programs[std::size(modules)] = {};
 +    const GxEffects::Program* aoPrograms[std::size(ambientMethods)][3] = {};
 +};
@@ -15015,10 +15007,6 @@ index 0000000..7735d6b
 +        state.magma.halo = state.magma.haloColours = nullptr;
 +        state.lensParticles = state.frostArt = state.snowArt = state.sandArt = nullptr;
 +        state.underwaterBank = -1;
-+        for (auto& halo : state.halo) {
-+            for (auto* sample : halo.sample) device->Destroy(sample);
-+            halo = {};
-+        }
 +        if (state.generation != generation) {
 +#ifdef NORTHLIGHT_TIDEGLASS_SKY_GRADIENT
 +            device->Destroy(state.waterSky);
@@ -15245,39 +15233,6 @@ index 0000000..7735d6b
 +            frameSkyboxDiscs, frameSkyboxScissor[0], frameSkyboxScissor[1], frameSkyboxScissor[2], frameSkyboxScissor[3]);
 +    }
 +    return depthReady;
-+}
-+
-+GxEffects::Texture* DrawHaloVisibility(GxEffects::Device& device, Halo& halo, CelestialRegisters& regs,
-+    const NorthlightCelestialDisc::Disc& disc, bool ring, const DayNight::DNInfo& day) {
-+    for (auto*& sample : halo.sample) {
-+        if (!sample) sample = device.CreateTexture(1, 1, GxEffects::Format::R32F, true);
-+        if (!sample) return nullptr;
-+    }
-+
-+    const auto onScreen = NorthlightCelestialGlow::sourceTaps(disc, regs[2], regs[1],
-+        state.width, state.height, regs[12][1], ring, regs);
-+    const auto now = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-+        std::chrono::steady_clock::now().time_since_epoch()).count());
-+    const float eye[3] = {day.m_cameraPos.x, day.m_cameraPos.y, day.m_cameraPos.z};
-+    auto history = halo.history;
-+    history.advance(now, celestialFrame, state.width, state.height, eye, day.m_dayProgression, regs[45]);
-+    if (!onScreen && regs[45][0] > 0.5f) {
-+        halo.history = history;
-+        return halo.sample[halo.index];
-+    }
-+
-+    GxEffects::Pass pass;
-+    pass.target = halo.sample[halo.index ^ 1u];
-+    pass.program = Program(device, SampleCelestialVisibility);
-+    pass.textures[0].texture = state.depth;
-+    pass.textures[2].texture = regs[1][3] > 0.5f ? state.liquid.mask : nullptr;
-+    if (regs[45][0] > 0.5f) pass.textures[3].texture = halo.sample[halo.index];
-+    pass.constants = regs;
-+    pass.constantRows = 50;
-+    if (!pass.program || !device.Draw(pass)) return nullptr;
-+    halo.history = history;
-+    halo.index ^= 1u;
-+    return pass.target;
 +}
 +
 +bool BuildNormals(GxEffects::Device& device, const float (&constants)[WorldRegisterRows][4]) {
@@ -19247,14 +19202,9 @@ index 0000000..7735d6b
 +            }
 +        }
 +        NorthlightCelestialGlow::glareConstants(hue, body, tint, NorthlightCelestialGlow::sunTailWeight(direction.z),
-+            body ? 0.0f : NorthlightCelestialGlow::ringWrap(direction.z, std::sin(std::atan(disc.tangentRadius))), regs[47], regs[48]);
++            0.0f, regs[47], regs[48]);
 +        regs[12][2] *= framePalette.glowStrength[body];
 +        regs[47][3] *= framePalette.glowStrength[body];
-+
-+        auto* visibility = DrawHaloVisibility(*device, state.halo[body], regs, disc, false, day);
-+        if (!visibility) continue;
-+        auto* ring = body ? nullptr : DrawHaloVisibility(*device, state.halo[2], regs, disc, true, day);
-+        if (!ring) regs[48][3] = 0.0f;
 +
 +        GxEffects::Pass pass;
 +        pass.x = bounds[0];
@@ -19265,8 +19215,6 @@ index 0000000..7735d6b
 +        pass.textures[0].texture = state.depth;
 +        pass.textures[1] = {nullptr, texture, true, false, true};
 +        pass.textures[2].texture = regs[1][3] > 0.5f ? state.liquid.mask : nullptr;
-+        pass.textures[3].texture = visibility;
-+        pass.textures[5].texture = ring;
 +        pass.constants = regs;
 +        pass.constantRows = 50;
 +        pass.writeMask = 0x7;

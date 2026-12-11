@@ -7,8 +7,8 @@ namespace NorthlightCelestialVeil {
 // Constant registers uploaded: c0..c12 (image, projection, view, basis, tint,
 // policy, repair, emission) and c46..c48 (terrain policy, hue, core+wrap).
 constexpr unsigned LowRegisters=13,HighRegister=46,HighRegisters=3,Registers=49;
-// Samplers: s0 depth, s1 unused, s2 water, s3 halo, s4 terrain mask, s5 ring.
-constexpr unsigned Samplers=6;
+// Samplers: s0 depth, s1 unused, s2 water, s3 unused, s4 terrain mask.
+constexpr unsigned Samplers=5;
 struct Stats {unsigned draws=0,targetSwitches=0,skipped=0;};
 // Screen blend (INVDESTCOLOR/ONE) of the shader's 1-exp(-x) output, like the glare.
 // No draw at strength 0 (effects off, world debug and a missing sun glare are

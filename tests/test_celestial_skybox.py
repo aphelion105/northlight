@@ -17,19 +17,18 @@ assert native.startswith('PASS'),native
 
 host=fp.src('celestial_disc_renderer.h').read_text()
 claim=host[host.index('template<class Palette> bool claimNativeDraw('):host.index('    bool claimNativeGlare(')]
-late=host[host.index('    bool render(IDirect3DSurface9*'):host.index('    bool renderRing(')]
+late=host[host.index('    bool render(IDirect3DSurface9*'):host.index('    NorthlightCelestialVeil::Stats veilStats')]
 # One decision per frame: the claim decides from its context read, render() only when no claim did; endFrame resets it.
 assert 'if(!skyboxTrigger&&skyMode.skybox())return claimSuppress(body);' in claim and 'else if(skyboxFrame(currentSky,replaceBackground))return claimSuppress(body);' in claim
 assert claim.index('else if(skyboxFrame(currentSky,replaceBackground))')<claim.index('resolveRendererSky(')<claim.index('drawDisc(')  # ordinary planet claims retain the skybox fallback
 assert 'const bool skybox=skyboxFrame(context,replaceBackground);' in late
-assert late.index('if(skyMode.replacingBackground&&!skyLayers)return false;')<late.index('renderFrame=frames')
-glare=host[host.index('if(!haloResources())return false;\n            const float cloudControl'):host.index('const float skyControl[]=')]
-assert 'const float cloudControl[]={0,0,0,skyLayers?1.f:0.f};' in glare and 'SetTexture(6,skyLayers)' in glare
+assert late.index('if(skyMode.replacingBackground&&!skyLayers&&!context.clockOnly)return false;')<late.index('renderFrame=frames')
+assert 'const bool compose=skyLayers&&occlude&&fullGlare;' in host
 assert 'void endFrame(){' in host and 'skyMode.endFrame();}' in host
 assert 'bool claimSuppress(int body){\n        if(!NorthlightCelestial::suppressNative(renderFrame,frames))return false;' in host  # as the pre-planet-phase F1b: needs a render() last frame
 assert 'ownFrame=renderFrame=frames;' in late
 # Skybox frame late path: both bodies, occluded surface, then the full glare (core and tail) with the sky-band depth.
-sky=late[late.index('if(NorthlightCelestial::lateBody('):late.index('if(i==1)continue;')]
+sky=late[late.index('if((context.clockOnly&&claimedClockBody(i,forever))||NorthlightCelestial::lateBody('):late.index('if(i==1)continue;')]
 assert 'observer.lateDisc(i,suppressed)' in late[late.index('lateBody('):late.index('lateBody(')+160]
 assert 'context.skyboxCover>0,(drawnSkyboxEarly>>i)&1)){' in late
 assert late.index('if(i==1)continue;')>late.index('lateBody(')  # unevidenced frames fall through to PR #90's sun-only late tail
@@ -38,12 +37,12 @@ assert 'void endFrame(){lateOwnedPrevious=drawnLate;' in host and host.count('|s
 assert 'bool owning()const{return ownFrame==frames||ownFrame+1==frames;}' in host and 'ownFrame=renderFrame=frames;' in late  # render() last frame keeps owning() true
 assert 'prepareTerrain(i,disc[i],inverseView)' in sky
 assert 'legacyFog,true,bodies[i]->emission,false,skyBand.depth(maxZ)))continue;' in sky
-assert 'legacyFog,true,bodies[i]->emission,true,skyBand.depth(maxZ),true))drawnLate|=1u<<i;' in sky
+assert 'legacyFog,true,bodies[i]->emission,true,skyBand.depth(maxZ),true,\n                            bodies[i]))drawnLate|=1u<<i;' in sky
 # The late full glare keeps the core weight and is the shader's mode 2; the sky-phase compact core stays mode 1.
 assert 'glare&&!occlude?1.f:(glare&&fullGlare?2.f:0.f)' in host and '(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight)' in host
-assert 'if(glare&&!occlude){c[47][3]=0;c[48][3]=0;}' in host
+assert 'if(glare&&!occlude){c[47][3]=0;}' in host
 shader=fp.src('celestial_disc_effects.hlsl').read_text()
-assert 'bool skyCore=abs(DiscTerrainPolicy.w-1)<.5;' in shader and 'encoded=DiscTerrainPolicy.w>.5?glowColor(radius):DiscGlowHue.rgb;' in shader
+assert 'encoded=DiscTerrainPolicy.w>.5?glowColor(radius):DiscGlowHue.rgb;' in shader
 # Diagnostics: gated mode-transition log (capped) and the skybox fields on the 120-frame line.
 assert 'NorthlightDiagnostics::enabled()&&skyModeLogs++<32' in host and 'skybox=%.2f mode=%s switches=%u' in host
 assert 'logf("CELESTIAL skybox signatures unverified: late disc path for the session")' in host

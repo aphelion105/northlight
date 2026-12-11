@@ -25,7 +25,7 @@ def main():
     assert expression in wrong;wrong=wrong.replace(expression,'float3 encoded=DiscPolicy.x>1.5?1-exp2(-1.442695*max(alpha,0)*discDecode(DiscGlowHue.rgb)):glowShoulder(alpha,DiscGlowHue.rgb);')
     counter=out/'wrong-celestial.hlsl';counter.write_text(wrong,encoding='utf-8',newline='\n');compiler=Compiler(allow_compatible_binary=True)
     files=[]
-    for name in ('CelestialDiscPS','CelestialHaloVisibilityPS','CelestialVeilPS'):
+    for name in ('CelestialDiscPS','CelestialVeilPS'):
         binary=out/('wrong-'+name+'.bin');compiler.compile(counter,name,'ps_3_0',binary);files.append(binary)
     dim=source.read_text(encoding='utf-8').replace('(moon?.5:1)*DiscGlowHue.w','.5*DiscGlowHue.w')
     assert dim!=source.read_text(encoding='utf-8')

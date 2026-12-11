@@ -118,7 +118,7 @@ struct PlanetGlare {
             else ctx->CopyResource(t.scene.texture.Get(),source.Get());
         }
         ID3D11ShaderResourceView *inputs[]={depth,layered?(resolved.srv?resolved.srv.Get():mask.srv.Get()):nullptr,moonArt,hdr?t.scene.srv.Get():nullptr};
-        ctx->VSSetShaderResources(1,2,inputs); ctx->PSSetShaderResources(1,4,inputs);
+        ctx->PSSetShaderResources(1,4,inputs);
         ctx->PSSetSamplers(0,1,renderer.linear.GetAddressOf());
         ctx->VSSetShader(vs.Get(),nullptr,0); ctx->PSSetShader(ps.Get(),nullptr,0);
         ctx->VSSetConstantBuffers(0,1,renderer.constants.GetAddressOf()); ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
@@ -129,7 +129,6 @@ struct PlanetGlare {
             float c[256][4]{};
             std::copy_n(tint[i],3,c[0]); c[0][3]=strength[i];
             c[1][0]=float(i); c[1][1]=float(layered); c[1][2]=float(hdr); c[1][3]=i?6.f:20.f;
-            c[2][0]=float(t.w); c[2][1]=float(t.h); c[2][2]=1.f/t.w; c[2][3]=1.f/t.h;
             ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
             ctx->VSSetShaderResources(0,1,anchorViews[i].GetAddressOf()); ctx->Draw(4,0);
         }

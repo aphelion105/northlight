@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx
+# northlight-test: requires=zig
 """veil over geometry and the sun glow: native CPU policy and recorded draw
 sequence (test_celestial_veil.cpp), plus static checks of the call site order
 (after water, before UI, gated like the discs), the raw-depth classification,
-the halo's source-depth occlusion and the slot budgets. No device or game."""
+and the slot budgets. No device or game."""
 
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
@@ -22,20 +22,19 @@ def body(source,start):
     i=source.index(start);return source[i:source.index('\n}\n',i)+3]
 effects=fp.src('device_frame_effects.inl').read_text()
 order=['if (applied || !enabled || failed || !projectionValid) return;',
-       'const bool celestial=celestialDiscs&&celestialEnabled()&&!skyLayers.native(frame)&&debugMode==0&&worldDebug==0;',
-       'if(celestial&&!hdr.active)renderCelestial(saved.targets[0]);',
+       'const bool celestial=celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0;',
+       'if(renderCelestialSky&&!hdr.active)renderCelestial(saved.targets[0]);',
        'gpuProfile->mark("CelestialDiscs");',
-       'if(celestial&&!hdr.active){celestialDiscs->renderRing();gpuProfile->mark("CelestialRing");}',
        'ext->StretchRect(saved.targets[0], nullptr, sceneSurface',
-       'if(celestial){renderCelestial(hdrFrame.surface());celestialDiscs->renderRing();gpuProfile->mark("HDRCelestial");}',
+       'if(renderCelestialSky){renderCelestial(hdrFrame.surface());gpuProfile->mark("HDRCelestial");}',
        'world->render(outputTarget,',
        'if(!linearHdr)celestialDiscs->renderVeil(outputTarget,NorthlightCelestialGlow::hazeAtSun(haze.haze[3],haze.shape[2],sunElevation),world->skyTransmittance());',
        'gpuProfile->mark("CelestialVeil");',
        'applied = true;']
 at=[effects.index(s) for s in order]
 assert at==sorted(at),list(zip(order,at))
-veil_site=effects[effects.index('        if(celestial){\n            const auto& haze'):effects.index('applied = true;')]
-assert 'if(celestial){' in veil_site and 'SetRenderTarget' not in veil_site
+veil_site=effects[effects.index('        if(renderCelestialSky){\n            const auto& haze'):effects.index('applied = true;')]
+assert 'if(renderCelestialSky){' in veil_site and 'SetRenderTarget' not in veil_site
 assert 'IDirect3DSurface9* outputTarget=linearHdr?hdrPresentBack:saved.targets[0];' in effects
 
 native_patch=(fp.REPO/'scripts/integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
@@ -54,24 +53,7 @@ assert 'SetRenderTarget' not in veil and 'SavedState' not in veil  # the caller 
 assert 'return NorthlightCelestialVeil::draw(d,target,veilPS,textures,c,g.bounds,g.width,g.height,veilStats);' in veil
 assert 'if(!(veil>0)||!(c[12][2]+c[47][3]>0)){++veilStats.skipped;return false;}' in veil
 assert veil.index('if(!(veil>0)')<veil.index('CreatePixelShader')  # no shader or call when off
-ring=host[host.index('    bool renderRing('):host.index('    NorthlightCelestialVeil::Stats veilStats;')]
-assert 'd->SetPixelShader(haloPS);' in ring and 'SetPixelShaderConstantF(0,c[0],47)' in ring
-assert 'sourceTaps(g.disc,g.inverseView,g.projection,g.width,g.height,SunMaskRadius,true,c)' in ring
-assert 'const float cloudControl[]={0,0,0,skyLayers?1.f:0.f};' in ring
-assert 'd->SetPixelShaderConstantF(49,cloudControl,1);d->SetTexture(6,skyLayers);' in ring
-assert 'for(unsigned k:{0u,2u,3u,4u,6u})' in ring
-draw=host[host.index('    bool drawDisc('):host.index('    // Call only for the original draw')]
-assert draw.index('const float cloudControl[]={0,0,0,skyLayers?1.f:0.f};')<draw.index('"halo visibility draw"')
-assert 'd->SetPixelShaderConstantF(49,cloudControl,1);d->SetTexture(6,skyLayers);' in draw
-
 shader_path=fp.src('celestial_disc_effects.hlsl');shader=shader_path.read_text()
-# Disc and ring share source-depth occlusion, including immediate full coverage.
-halo_ps=body(shader,'float4 CelestialHaloVisibilityPS(')
-assert 'float visible=filteredSkyVisibility(source)*terrain*' in halo_ps
-assert 'current+=visible;transmitted+=visible*cloud;' in halo_ps
-assert 'current=(transmitted*(1.0/32))*(2-current);' in halo_ps
-assert 'DiscSkyComposition.w>.5?saturate(tex2Dlod(DiscSkyLayers,float4(source.xy,0,0)).a):1' in halo_ps
-assert 'if(current<=0)return 0;' in halo_ps
 veil_ps=body(shader,'float4 CelestialVeilPS(')
 # Raw-depth classification: WDL/beyond-far silhouettes (normalised depth 1, raw
 # depth below the sky sprite) are geometry; the complement of the glare.
@@ -79,18 +61,6 @@ assert 'float sky=(rawDepth>=1.0-1.0/16777216.0&&rawDepth>=DiscRepair.x-DiscRepa
 assert 'float geometry=(1-sky*terrainVisibility(ray))*(1-sea);' in veil_ps  # visible water takes no veil
 assert 'float alpha=geometry*glareProfile(radius);' in veil_ps
 assert 'overEdge' not in veil_ps  # no far-edge cut: it drew a line across near hills
-# the core only by the disc taps' visibility; the ring (x wrap) only for the
-# core-free tail shifted out by 3R, so the profile is monotonic (no dark ring).
-profile=shader[shader.index('float glareProfile(float radius){'):shader.index('float3 glowColor(')]
-assert 'float ring=skyCore||disc<=0?0:DiscGlowCore.w*saturate(tex2Dlod(DiscRingVisibility,float4(.5,.5,0,0)).r);' in profile
-assert 'float disc=skyCore?1:saturate(tex2Dlod(DiscHaloVisibility,float4(.5,.5,0,0)).r);' in profile
-assert 'float tailed=max(disc*dot(tail,float3(.25,.35,.40)),ring*dot(tail,float3(.118257,.299458,.380527)));' in profile
-assert 'return (DiscEmission.z*exp2(-DiscEmission.x*r2)*disc+DiscGlowHue.w*tailed)*edge;' in profile
-assert 'smoothstep(1.5,3' not in profile
-# The shifted-tail literals are w_i*2^(-9 k_i) of the tail terms (k .12, .025, .008).
-for w,k,c in ((.25,.12,.118257),(.35,.025,.299458),(.40,.008,.380527)):assert abs(w*2**(-9*k)-c)<1e-6
-assert 'glowVisibility' not in shader
-
 compile_script=fp.tracked('compile_celestial_disc_shaders.py').read_text()
 assert "'CelestialVeilPS'" in compile_script
 manifest=json.loads(fp.src('celestial-disc-shader-build.json').read_text())
@@ -98,9 +68,9 @@ compiled=manifest['source_sha256']==hashlib.sha256(shader_path.read_bytes()).hex
 budget={}
 if compiled:
     shaders=manifest['shaders']
-    assert shaders['CelestialHaloVisibilityPS']['sha256']==hashlib.sha256((fp.COMPILED/'CelestialHaloVisibilityPS.bin').read_bytes()).hexdigest()
-    assert shaders['CelestialHaloVisibilityPS']['static_instruction_slots']<=512
+    assert 'CelestialHaloVisibilityPS' not in shaders
     for entry in ('CelestialDiscPS','CelestialVeilPS'):
+        assert not {3,5}.intersection(shaders[entry]['samplers']),entry
         assert shaders[entry]['static_instruction_slots']<=480 and shaders[entry]['temporary_registers']<=32,entry
         budget[entry]=shaders[entry]['static_instruction_slots']
 print(json.dumps({'status':'PASS','native':native,'call_order':len(order),

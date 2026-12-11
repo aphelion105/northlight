@@ -128,11 +128,8 @@ inline void ringOffset(unsigned i,float& x,float& y){
     const float angle=float(i)*2.39996322972865332f;
     x=radius*std::cos(angle);y=radius*std::sin(angle);
 }
-// CelestialHaloVisibilityPS averages 32 geometry/terrain/horizon taps and an
-// off-screen tap (xy = -1) counts as hidden. Refill the slots from the
-// on-screen taps, spread evenly, so its fixed 1/32 mean is the mean over the
-// taps on screen: the value no longer dims as the source nears the screen edge.
-// Returns the on-screen fraction; with none on screen all slots stay invalid.
+// Spread the on-screen cloud transmission taps across the fixed sample count.
+// Returns the on-screen fraction and preserves invalid slots when none are visible.
 inline float normalizeOnScreen(float (*taps)[4],unsigned count){
     unsigned valid[64],n=0;count=std::min(count,64u);
     for(unsigned i=0;i<count;++i)if(taps[i][0]>=0)valid[n++]=i;

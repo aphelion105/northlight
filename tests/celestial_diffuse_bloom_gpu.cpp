@@ -26,7 +26,7 @@ int main(int argc,char** argv){
     auto capture=[&](IDirect3DPixelShader9* ps,float (*c)[4]){
         ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0,1,0));ok(d->SetPixelShaderConstantF(0,c[0],49));ok(d->SetPixelShader(ps));ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,q,sizeof(Vertex)));ok(d->EndScene());ok(d->GetRenderTargetData(target,staging));
         D3DLOCKED_RECT l{};ok(staging->LockRect(&l,nullptr,D3DLOCK_READONLY));std::vector<float> out(N*N*4);for(unsigned y=0;y<N;++y)std::memcpy(out.data()+y*N*4,static_cast<char*>(l.pBits)+y*l.Pitch,N*16);ok(staging->UnlockRect());return out;};
-    unsigned cases=0,failures=0,restoredPixels=0,coreRejected=0;double maxError=0,oldSky=0,newSky=0,hotPeak=0,diffusePeak=0;
+    unsigned cases=0,failures=0,restoredPixels=0,coreRejected=0;double maxError=0,newSky=0,hotPeak=0,diffusePeak=0;
     const float radius=.04f,sine=radius/std::sqrt(1+radius*radius),elevation=1.5f*sine;
     const float oldWrap=NorthlightCelestialGlow::Wrap*NorthlightCelestialGlow::smoothstep(sine,3*sine,elevation);
     const float wrap=NorthlightCelestialGlow::ringWrap(elevation,sine);
@@ -43,11 +43,11 @@ int main(int argc,char** argv){
         c[12][0]=1.1f;c[12][1]=20;c[12][3]=1; // no compact core in either late pass
         c[47][0]=.8f;c[47][1]=.5f;c[47][2]=.2f;c[47][3]=.9f;c[48][0]=c[48][1]=c[48][2]=1;c[48][3]=wrap;
         auto repaired=capture(veil,c);c[48][3]=oldWrap;auto before=capture(oldVeil,c);c[48][3]=wrap;
-        auto clearSky=capture(sky,c);c[48][3]=oldWrap;auto dimSky=capture(sky,c);c[48][3]=wrap;
+        auto clearSky=capture(sky,c);
         for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
             const bool geometry=x>=40&&x<88&&y>=24&&y<104;
             const float vx=(float(x)/N*2-1)/5,vy=(1-float(y)/N*2)/5,r=std::sqrt(vx*vx+vy*vy)/radius;
-            const float optical=NorthlightCelestialGlow::sunGlare(r,disc,ring,wrap,.9f,0);
+            const float optical=NorthlightCelestialGlow::sunProfile(r,.9f,0);
             for(unsigned k=0;k<3;++k){
                 const float color[]={.8f,.5f,.2f};const float expected=geometry?1-std::exp(-optical*color[k]):0;
                 const float got=repaired[(y*N+x)*4+k];const double error=std::fabs(got-expected);maxError=std::max(maxError,error);
@@ -55,14 +55,14 @@ int main(int argc,char** argv){
             }
             if(geometry&&x>=44&&x<84&&y>=28&&y<100&&repaired[(y*N+x)*4]>1e-4&&before[(y*N+x)*4]==0)++restoredPixels;
             if(geometry){if(clearSky[(y*N+x)*4]!=0)++failures;else ++coreRejected;}
-            if(!geometry&&disc==0&&ring==1){oldSky+=dimSky[(y*N+x)*4];newSky+=clearSky[(y*N+x)*4];}
+            if(!geometry&&disc==0&&ring==1)newSky+=clearSky[(y*N+x)*4];
         }
         if(disc==1&&ring==1){c[12][2]=2.4f;auto hot=capture(hotVeil,c);c[12][2]=0;
             for(unsigned y=60;y<68;++y)for(unsigned x=60;x<68;++x){hotPeak=std::max(hotPeak,double(hot[(y*N+x)*4]));diffusePeak=std::max(diffusePeak,double(repaired[(y*N+x)*4]));}
         }
         dep->Release();source->Release();surround->Release();++cases;
     }
-    if(!(restoredPixels>10000&&newSky==0&&oldSky==0&&hotPeak>diffusePeak+.3))++failures;
-    std::printf("diffuse bloom GPU cases=%u pixels=%u restoredAcrossSilhouette=%u coreBlockedPixels=%u fullyHiddenSky=%.4f hotPeak=%.4f diffusePeak=%.4f maxError=%.9g failures=%u\n",cases,cases*N*N,restoredPixels,coreRejected,newSky,hotPeak,diffusePeak,maxError,failures);
+    if(!(restoredPixels>10000&&newSky>0&&hotPeak>diffusePeak+.3))++failures;
+    std::printf("diffuse bloom GPU cases=%u pixels=%u restoredAcrossSilhouette=%u coreBlockedPixels=%u skyAroundHiddenDisc=%.4f hotPeak=%.4f diffusePeak=%.4f maxError=%.9g failures=%u\n",cases,cases*N*N,restoredPixels,coreRejected,newSky,hotPeak,diffusePeak,maxError,failures);
     for(unsigned s=0;s<6;++s)d->SetTexture(s,nullptr);d->SetPixelShader(nullptr);white->Release();oldVeil->Release();hotVeil->Release();veil->Release();sky->Release();target->Release();staging->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);return failures?1:0;
 }

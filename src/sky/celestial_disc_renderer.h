@@ -12,7 +12,6 @@
 #include "celestial_glare_native.h"
 #include "celestial_context.h"
 #include "celestial_profiles.h"
-#include "celestial_halo_visibility.h"
 #include "celestial_glow.h"
 #include "celestial_veil.h"
 #include "celestial_disc_compiled_shaders.h"
@@ -79,12 +78,6 @@ class NorthlightCelestialDiscRenderer {
         std::memcpy(terrainMatrix[body],matrix,sizeof matrix);std::memcpy(terrainCamera[body],view+12,sizeof terrainCamera[body]);terrainNear[body]=nearCut;terrainGeneration[body]=generation;
         terrainReady[body]=true;return true;
     }
-    IDirect3DTexture9* haloVisibility[2][2]={};IDirect3DSurface9* haloSurface[2][2]={};
-    IDirect3DPixelShader9* haloPS=nullptr;unsigned haloIndex[2]={};
-    NorthlightCelestialHalo::History haloHistory[2];float haloDay=0;
-    // wrap ring (sun only): the unchanged halo PS on 2-4R taps, its own 1x1 ping-pong.
-    IDirect3DTexture9* ringVisibility[2]={};IDirect3DSurface9* ringSurface[2]={};unsigned ringIndex=0;
-    NorthlightCelestialHalo::History ringHistory;bool ringWritten=false;unsigned ringFrame=0;
     IDirect3DPixelShader9* veilPS=nullptr;
     // 0.3.198 (rain): detected rain or snow dims the sun and moon: disc opacity and the sun glare weights (which the veil inherits) x
     // weatherEffects().discGain() = 1 - 0.85 f, set once per frame before render() (one frame late for the sky-phase disc); exactly 1 when dry.
@@ -93,11 +86,10 @@ public:
     void setWeatherGain(float g){weatherGain.store(std::isfinite(g)?std::clamp(g,0.f,1.f):1.f,std::memory_order_relaxed);}
 private:
     NorthlightCelestialGlow::Hue glow; // the last render()'s hue; the sky-phase disc uses it one frame later
-    // This frame's sun glare, kept for the ring pass and the veil (same placement and constants).
-    struct Glare {bool valid=false;NorthlightCelestialDisc::Disc disc{};float projection[3]={},inverseView[16]={},constants[NorthlightCelestialVeil::Registers][4]={};
-        int bounds[4]={};IDirect3DTexture9 *depth=nullptr,*water=nullptr;UINT width=0,height=0;float fade=0;} sunGlare;
-    // Screen-edge fade per body, and whether the halo value is a live measurement to hold.
-    NorthlightCelestialGlow::Fade edge[2];bool haloWritten[2]={};unsigned haloFrame[2]={};
+    // This frame's sun glare, kept for the veil.
+    struct Glare {bool valid=false;float constants[NorthlightCelestialVeil::Registers][4]={};
+        int bounds[4]={};IDirect3DTexture9 *depth=nullptr,*water=nullptr;UINT width=0,height=0;} sunGlare;
+    NorthlightCelestialGlow::Fade edge[2];
     IDirect3DTexture9* skyLayers=nullptr; // borrowed, current frame only
     float replacedSkyGradient[6][4]{};
     unsigned replacedSkyFrame=~0u;
@@ -159,21 +151,6 @@ private:
                 if(valid)for(unsigned y=0;y<source.height;++y)for(unsigned x=0;x<source.width;++x){const auto* p=source.rgba.data()+(y*source.width+x)*4;auto* q=static_cast<unsigned char*>(lock.pBits)+std::size_t(y)*unsigned(lock.Pitch)+x*4;q[0]=p[2];q[1]=p[1];q[2]=p[0];q[3]=p[3];}
                 if(!check(texture[body]->UnlockRect(level),"body unlock")||!valid){failed=true;return false;}
             }
-        }
-        return true;
-    }
-    bool haloResources(){
-        if(!haloPS&&!check(d->CreatePixelShader(kCelestialHaloVisibilityPSShader,&haloPS),"halo visibility shader"))return false;
-        for(unsigned body=0;body<2;++body)for(unsigned j=0;j<2;++j)if(!haloVisibility[body][j]){
-            if(!check(d->CreateTexture(1,1,1,D3DUSAGE_RENDERTARGET,D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,&haloVisibility[body][j],nullptr),"halo history texture")||
-               !check(haloVisibility[body][j]->GetSurfaceLevel(0,&haloSurface[body][j]),"halo history surface"))return false;
-        }
-        return true;
-    }
-    bool ringResources(){
-        for(unsigned j=0;j<2;++j)if(!ringVisibility[j]){
-            if(!check(d->CreateTexture(1,1,1,D3DUSAGE_RENDERTARGET,D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,&ringVisibility[j],nullptr),"ring history texture")||
-               !check(ringVisibility[j]->GetSurfaceLevel(0,&ringSurface[j]),"ring history surface"))return false;
         }
         return true;
     }
@@ -254,9 +231,9 @@ public:
     void setHdrSkyCapture(std::function<IDirect3DSurface9*()> begin){beginHdrSky=std::move(begin);}
     ~NorthlightCelestialDiscRenderer(){reset();}
     NorthlightCelestialDiscRenderer(const NorthlightCelestialDiscRenderer&)=delete;
-    void reset(){clockSkyReady=false;skyLayers=nullptr;replacedSkyFrame=~0u;earlySkyOk=false;earlySkyMap.clear();for(auto& s:ringSurface)drop(s);for(auto& t:ringVisibility)drop(t);drop(veilPS);ringIndex=0;ringHistory={};ringWritten=false;sunGlare=Glare{};glow=NorthlightCelestialGlow::Hue{};
-        for(unsigned i=0;i<2;++i){edge[i]={};haloWritten[i]=false;haloFrame[i]=0;}
-        for(auto& t:terrainMask)drop(t);for(auto& t:terrainSurface)drop(t);drop(terrainVS);drop(terrainPS);for(unsigned i=0;i<2;++i){terrainReady[i]=false;terrainGeneration[i]=0;std::fill(terrainCamera[i],terrainCamera[i]+3,0.f);terrainNear[i]=0;}maskFarClip=0;skyBand={};for(auto& h:haloHistory)h={};for(auto& body:haloSurface)for(auto& s:body)drop(s);for(auto& body:haloVisibility)for(auto& t:body)drop(t);drop(haloPS);haloIndex[0]=haloIndex[1]=0;for(auto& p:earlyPlacement)p.valid=false;for(auto& t:texture)drop(t);drop(ps);drop(skyBackgroundPS);observer.reset();loaded=false;failed=false;drawn=0;earlyValid=false;drawnEarly=drawnSkyboxEarly=0;earlyWidth=earlyHeight=0;glareRead=false;drawnLate=offscreenOwned=0;suppressed=suppressedPrevious=lateOwnedPrevious=0;ownFrame=~0u;skyMode.reset();skyModePrevious=-1;renderFrame=~0u;}
+    void reset(){clockSkyReady=false;skyLayers=nullptr;replacedSkyFrame=~0u;earlySkyOk=false;earlySkyMap.clear();drop(veilPS);sunGlare=Glare{};glow=NorthlightCelestialGlow::Hue{};
+        for(auto& fade:edge)fade={};
+        for(auto& t:terrainMask)drop(t);for(auto& t:terrainSurface)drop(t);drop(terrainVS);drop(terrainPS);for(unsigned i=0;i<2;++i){terrainReady[i]=false;terrainGeneration[i]=0;std::fill(terrainCamera[i],terrainCamera[i]+3,0.f);terrainNear[i]=0;}maskFarClip=0;skyBand={};for(auto& p:earlyPlacement)p.valid=false;for(auto& t:texture)drop(t);drop(ps);drop(skyBackgroundPS);observer.reset();loaded=false;failed=false;drawn=0;earlyValid=false;drawnEarly=drawnSkyboxEarly=0;earlyWidth=earlyHeight=0;glareRead=false;drawnLate=offscreenOwned=0;suppressed=suppressedPrevious=lateOwnedPrevious=0;ownFrame=~0u;skyMode.reset();skyModePrevious=-1;renderFrame=~0u;}
     // Ownership: once the renderer has a validated sky context,
     // the game's own sun/primary-moon billboards are skipped on later frames.
     // Native planet draws are replaced in place, before clouds and opaque
@@ -371,20 +348,8 @@ public:
                   const NorthlightCelestialDisc::Disc& disc,const int* bounds,IDirect3DTexture9* depth,IDirect3DTexture9* water,
                   float minZ,float maxZ,float nearZ,float farZ,const float* legacyFog,bool occlude,float emission,bool glare=false,float repairDepth=-1,bool fullGlare=false,const NorthlightCelestial::Body* appearance=nullptr){
         float c[NorthlightCelestialVeil::Registers][4]={};
-        // Glare: taps and the screen-edge fade first, so a skipped glare costs no D3D call.
-        float onScreen=0,fade=1;bool hold=false;
+        float fade=1;
         if(glare&&occlude){
-            onScreen=NorthlightCelestialGlow::sourceTaps(disc,inverseView,projection,width,height,i?MoonMaskRadius:SunMaskRadius,false,c);
-            // With no tap on screen the last measured visibility is held while
-            // the fade runs out; if none was measured in the previous frame,
-            // visibility is unknown: draw nothing and fade in from 0 later.
-            hold=!(onScreen>0);
-            const bool live=haloWritten[i]&&haloFrame[i]+1==frames;
-            if(hold&&!live){
-                edge[i].zero(GetTickCount(),frames);
-                if(!fullGlare)return true;
-                hold=false; // Clear the new halo measurement; the disc is independent.
-            }
             fade=edge[i].update(GetTickCount(),frames,NorthlightCelestialGlow::edgeFade(NorthlightCelestialGlow::centreOutside(disc,inverseView,projection,width,height)));
             if(fade<1.f/512&&!fullGlare)return true;
         }
@@ -432,13 +397,11 @@ public:
         // c47.w = tail weight, growing toward a low sun (elevation = direction z).
         c[12][0]=glare?NorthlightCelestialGlow::SunCoreRate:emission;c[12][1]=i?MoonGlareSupport:SunGlareSupport;
         c[12][2]=i?NorthlightCelestialGlow::MoonGlareStrength:(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight);c[12][3]=glare?1.f:0.f;
-        // The glare reads the ring the previous frame's ring pass wrote (sun only).
-        const bool ring=glare&&!i&&ringWritten&&ringFrame+1==frames;
         if(glare)NorthlightCelestialGlow::glareConstants(glow,i,disc.tint,NorthlightCelestialGlow::sunTailWeight(disc.direction[2]),
-            ring?NorthlightCelestialGlow::ringWrap(disc.direction[2],std::sin(std::atan(disc.tangentRadius))):0.f,c[47],c[48],
+            0.f,c[47],c[48],
             appearance?appearance->glareTint:nullptr,appearance?appearance->glareTintMix:0.f);
         else NorthlightCelestialGlow::constants(glow,i,0.f,c[47],c[48]);
-        if(glare&&!occlude){c[47][3]=0;c[48][3]=0;} // sky phase: compact core only; diffuse tail stays atmospheric
+        if(glare&&!occlude){c[47][3]=0;} // sky phase: compact core only; diffuse tail stays atmospheric
         const float glareGain=fade*(appearance?appearance->glareGain:1.f);
         c[12][2]*=glareGain;c[47][3]*=glareGain;
         if(glare){const float gain=weatherGain.load(std::memory_order_relaxed);c[12][2]*=gain;c[47][3]*=gain;} /* 0.3.198 (rain): x1 when dry */
@@ -450,40 +413,10 @@ public:
         std::memcpy(c[9],disc.tint,12);c[9][3]=glare?disc.opacity:disc.opacity*weatherGain.load(std::memory_order_relaxed);RECT clip /* 0.3.198 (rain): the glare keeps its opacity (the veil reads it); its weights carry the gain */={bounds[0],bounds[1],bounds[2],bounds[3]};
         d->SetScissorRect(&clip);d->SetTexture(1,texture[i]);
         if(!check(d->SetPixelShaderConstantF(47,c[47],2),"glow constants"))return false;
-        if(glare&&occlude){
-            if(!haloResources())return false;
-            const float cloudControl[]={0,0,0,skyLayers?1.f:0.f};
-            d->SetPixelShaderConstantF(49,cloudControl,1);d->SetTexture(6,skyLayers);
-            auto history=haloHistory[i];history.advance(GetTickCount(),frames,width,height,inverseView+12,haloDay,c[45]);
-            // Holding: no pass; the history stays continuous, so the next
-            // measurement blends from the held value with the usual 60/140 ms.
-            if(hold)haloHistory[i]=history;
-            else{
-            const unsigned previous=haloIndex[i],next=1-previous;
-            // One pixel per body, no CPU readback. Ordinary disc/halo pixels
-            // retain their own strict geometry/water depth test below.
-            d->SetTexture(3,haloVisibility[i][previous]);
-            if(!check(d->SetRenderTarget(0,haloSurface[i][next]),"halo visibility target"))return false;
-            D3DVIEWPORT9 tiny={0,0,1,1,0,1};d->SetViewport(&tiny);
-            d->SetRenderState(D3DRS_SRGBWRITEENABLE,FALSE);
-            d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
-            d->SetPixelShader(haloPS);
-            const V pixel[]={{-.5f,-.5f,0,1,0,0},{.5f,-.5f,0,1,1,0},{-.5f,.5f,0,1,0,1},{.5f,.5f,0,1,1,1}};
-            if(!check(d->SetPixelShaderConstantF(0,c[0],47),"halo visibility constants")||
-               !check(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,pixel,sizeof(V)),"halo visibility draw"))return false;
-            haloHistory[i]=history;haloIndex[i]=next;haloWritten[i]=true;
-            if(!check(d->SetRenderTarget(0,target),"halo output target"))return false;
-            d->SetViewport(&viewport);d->SetScissorRect(&clip);d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE);
-            d->SetRenderState(D3DRS_SRGBWRITEENABLE,srgb);
-            d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);d->SetPixelShader(ps);
-            }
-            haloFrame[i]=frames;
-            IDirect3DTexture9* halo=haloVisibility[i][haloIndex[i]];
-            d->SetTexture(3,halo);
-            // Without a ring the shader's max(halo, 0*ring) reads the halo value.
-            d->SetTexture(5,ring?ringVisibility[ringIndex]:halo);
-            if(!i){auto& g=sunGlare;g.valid=true;g.disc=disc;std::memcpy(g.projection,projection,12);std::memcpy(g.inverseView,inverseView,64);
-                std::memcpy(g.constants,c,sizeof c);std::memcpy(g.bounds,bounds,sizeof g.bounds);g.depth=depth;g.water=water;g.width=width;g.height=height;g.fade=fade;}
+        if(glare&&occlude&&!i){
+            auto& g=sunGlare;g.valid=true;
+            std::memcpy(g.constants,c,sizeof c);std::memcpy(g.bounds,bounds,sizeof g.bounds);
+            g.depth=depth;g.water=water;g.width=width;g.height=height;
         }
         const bool compose=skyLayers&&occlude&&fullGlare;
         const bool palette=compose&&!hdr&&replacedSkyFrame==frames;
@@ -517,7 +450,7 @@ public:
            !std::isfinite(nearZ)||!std::isfinite(farZ)||nearZ<=0||farZ<=nearZ)return false;
         if(context.clockOnly){
             // The frame needs a valid background mask for safe cloud occlusion.
-            if((!skyLayers&&!suppressed)||!resources()||!haloResources())return false;
+            if((!skyLayers&&!suppressed)||!resources())return false;
             clockSkyReady=true;
             glow.strength=glow.moonStrength=0; // use the resolved regional disc tint
         }else if(!load())return false;
@@ -527,7 +460,6 @@ public:
         // after the early claim, don't paint a disc over unmeasured clouds.
         if(skyMode.replacingBackground&&!skyLayers&&!context.clockOnly)return false;
         ownFrame=renderFrame=frames;maskFarClip=farZ;
-        haloDay=context.dayFraction; // the discs end at the true horizon, as the native billboard (no far-edge offset)
         NorthlightCelestialDisc::Disc disc[2];int bounds[2][4];
         const NorthlightCelestial::Body* bodies[]={&context.sun,&context.moon};
         // Renderer policy has already resolved appearance, including intentional
@@ -579,39 +511,6 @@ public:
         if(frames%120==0&&NorthlightDiagnostics::enabled())logf("CELESTIAL fallback=%u earlyMask=%u nativeMask=%u identitySnapshots=%u ambiguousBodies=%u claimedNativeDraws=%u claimGate=%u claimNoBody=%u claimCamera=%u claimOffscreen=%u claimDrawn=%u claimSecondary=%u suppressedMask=%u suppressedDraws=%u suppressedGlares=%u earlySkyHeld=%u skybox=%.2f mode=%s switches=%u",drawn,drawnEarly,observer.mask(),observer.attempts(),observer.ambiguities(),claimedDraws,claimGate,claimNoBody,claimCamera,claimOffscreen,claimDrawn,claimSecondary,suppressed,suppressedDraws,suppressedGlares,claimSkyHeld,context.skyboxCover,skybox?"late":"native",skyMode.switches);
         return drawn!=0||drawnEarly!=0;
     }
-    // wrap ring: after render(), before the scene copy, in the same group of
-    // 1x1 visibility passes. The unchanged CelestialHaloVisibilityPS runs on
-    // 2-4R taps (inside the 20R sun mask) into its own history. The veil reads
-    // it this frame, the sun glare next frame. Sun only; the moon has no veil.
-    bool renderRing(){
-        const auto& g=sunGlare;
-        if(failed||!g.valid)return false;
-        float c[NorthlightCelestialVeil::Registers][4];std::memcpy(c,g.constants,sizeof c);
-        if(!(NorthlightCelestialGlow::sourceTaps(g.disc,g.inverseView,g.projection,g.width,g.height,SunMaskRadius,true,c)>0))return false;
-        SavedState saved(d);if(!saved.ok||!haloResources()||!ringResources())return false;
-        // A skipped frame, resize, teleport or clock jump resets it, like the halo.
-        auto history=ringHistory;history.advance(GetTickCount(),frames,g.width,g.height,g.inverseView+12,haloDay,c[45]);
-        const unsigned previous=ringIndex,next=1-previous;
-        d->SetDepthStencilSurface(nullptr);for(unsigned k=1;k<4;++k)d->SetRenderTarget(k,nullptr);
-        for(unsigned k=0;k<16;++k)d->SetTexture(k,nullptr);
-        if(!check(d->SetRenderTarget(0,ringSurface[next]),"ring visibility target"))return false;
-        D3DVIEWPORT9 tiny={0,0,1,1,0,1};d->SetViewport(&tiny);
-        const struct{D3DRENDERSTATETYPE s;DWORD v;} states[]={{D3DRS_ZENABLE,FALSE},{D3DRS_ZWRITEENABLE,FALSE},{D3DRS_ALPHATESTENABLE,FALSE},{D3DRS_ALPHABLENDENABLE,FALSE},
-          {D3DRS_CULLMODE,D3DCULL_NONE},{D3DRS_COLORWRITEENABLE,15},{D3DRS_FOGENABLE,FALSE},{D3DRS_STENCILENABLE,FALSE},{D3DRS_SCISSORTESTENABLE,FALSE},
-          {D3DRS_CLIPPLANEENABLE,0},{D3DRS_SRGBWRITEENABLE,FALSE},{D3DRS_FILLMODE,D3DFILL_SOLID}};
-        for(auto& s:states)d->SetRenderState(s.s,s.v);
-        d->SetVertexShader(nullptr);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);d->SetStreamSourceFreq(0,1);d->SetPixelShader(haloPS);
-        for(unsigned k:{0u,2u,3u,4u,6u}){d->SetSamplerState(k,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);d->SetSamplerState(k,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
-            d->SetSamplerState(k,D3DSAMP_MINFILTER,k==4?D3DTEXF_LINEAR:D3DTEXF_POINT);d->SetSamplerState(k,D3DSAMP_MAGFILTER,k==4?D3DTEXF_LINEAR:D3DTEXF_POINT);
-            d->SetSamplerState(k,D3DSAMP_MIPFILTER,D3DTEXF_NONE);d->SetSamplerState(k,D3DSAMP_SRGBTEXTURE,FALSE);}
-        d->SetTexture(0,g.depth);d->SetTexture(2,g.water);d->SetTexture(3,ringVisibility[previous]);d->SetTexture(4,terrainReady[0]?terrainMask[0]:nullptr);
-        const float cloudControl[]={0,0,0,skyLayers?1.f:0.f};
-        d->SetPixelShaderConstantF(49,cloudControl,1);d->SetTexture(6,skyLayers);
-        struct V{float x,y,z,w,u,v;};const V pixel[]={{-.5f,-.5f,0,1,0,0},{.5f,-.5f,0,1,1,0},{-.5f,.5f,0,1,0,1},{.5f,.5f,0,1,1,1}};
-        if(!check(d->SetPixelShaderConstantF(0,c[0],47),"ring visibility constants")||
-           !check(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,pixel,sizeof(V)),"ring visibility draw"))return false;
-        ringHistory=history;ringIndex=next;ringWritten=true;ringFrame=frames;return true;
-    }
     NorthlightCelestialVeil::Stats veilStats;
     // veil over geometry (sun). Call after the world composite and water,
     // before UI, with the target water composited into; the caller's SavedState
@@ -624,11 +523,9 @@ public:
         const float veil=NorthlightCelestialGlow::veilStrength(c[9][3],1,hazeAtSun,skyTransmittance);
         c[12][2]=0;c[47][3]*=veil; // diffuse bloom may cross an occluder; the compact core never does
         D3DSURFACE_DESC desc{};target->GetDesc(&desc);c[10][0]=desc.Format==D3DFMT_A16B16G16R16F?2.f:0.f;
-        const bool ring=ringWritten&&ringFrame==frames;c[48][3]=ring?NorthlightCelestialGlow::ringWrap(g.disc.direction[2],std::sin(std::atan(g.disc.tangentRadius))):0.f;
         if(!(veil>0)||!(c[12][2]+c[47][3]>0)){++veilStats.skipped;return false;}
         if(!veilPS&&!check(d->CreatePixelShader(kCelestialVeilPSShader,&veilPS),"veil shader"))return false;
-        IDirect3DTexture9* halo=haloVisibility[0][haloIndex[0]];
-        IDirect3DTexture9* const textures[NorthlightCelestialVeil::Samplers]={g.depth,nullptr,g.water,halo,terrainReady[0]?terrainMask[0]:nullptr,ring?ringVisibility[ringIndex]:halo};
+        IDirect3DTexture9* const textures[NorthlightCelestialVeil::Samplers]={g.depth,nullptr,g.water,nullptr,terrainReady[0]?terrainMask[0]:nullptr};
         return NorthlightCelestialVeil::draw(d,target,veilPS,textures,c,g.bounds,g.width,g.height,veilStats);
     }
 };

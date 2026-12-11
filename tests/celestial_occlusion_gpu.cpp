@@ -13,8 +13,8 @@ int main(int argc,char** argv){
     auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(GetProcAddress(module,"Direct3DCreate9"));assert(create);auto api=create(D3D_SDK_VERSION);assert(api);
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=64;pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* d=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
-    IDirect3DPixelShader9 *old=nullptr,*fixed=nullptr,*halo=nullptr;auto code=read(argv[2]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&old));
-    ok(d->CreatePixelShader(kCelestialDiscPSShader,&fixed));ok(d->CreatePixelShader(kCelestialHaloVisibilityPSShader,&halo));
+    IDirect3DPixelShader9 *old=nullptr,*fixed=nullptr;auto code=read(argv[2]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&old));
+    ok(d->CreatePixelShader(kCelestialDiscPSShader,&fixed));
     IDirect3DSurface9 *target=nullptr,*staging=nullptr;ok(d->CreateRenderTarget(size,size,D3DFMT_A32B32G32R32F,D3DMULTISAMPLE_NONE,0,FALSE,&target,nullptr));ok(d->CreateOffscreenPlainSurface(size,size,D3DFMT_A32B32G32R32F,D3DPOOL_SYSTEMMEM,&staging,nullptr));
     ok(d->SetRenderTarget(0,target));ok(d->SetDepthStencilSurface(nullptr));ok(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1));
     for(auto state:{D3DRS_ZENABLE,D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_SRGBWRITEENABLE,D3DRS_FOGENABLE})ok(d->SetRenderState(state,FALSE));
@@ -52,15 +52,6 @@ int main(int argc,char** argv){
             ++pixels;
         }
         ok(staging->UnlockRect());++cases;
-        if(mode){ // Source visibility must also go dark when every halo tap is below the horizon.
-            for(unsigned tap=0;tap<32;++tap){c[13+tap][0]=.625f;c[13+tap][1]=.5f;c[13+tap][2]=c[13+tap][3]=.5f;}
-            ok(d->SetPixelShaderConstantF(0,c[0],49));ok(d->SetPixelShader(halo));ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());ok(d->GetRenderTargetData(target,staging));
-            ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));float got;std::memcpy(&got,lock.pBits,4);ok(staging->UnlockRect());
-            const float fade=std::clamp(30*(sn+cs/320.f),0.f,1.f);
-            const float expected=fade*(2-fade);
-            if(std::fabs(got-expected)>1e-5){++failures;std::printf("FAIL halo elevation=%g horizon=%g got=%g expected=%g\n",degrees,horizon,got,expected);}
-            ++cases;
-        }
     }
     assert(!oldHorizonLeaks&&oldMountainLeaks); // current native per-pixel horizon fade is retained
     IDirect3DPixelShader9 *oldVeil=nullptr,*fixedVeil=nullptr;code=read(argv[3]);ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code.data()),&oldVeil));ok(d->CreatePixelShader(kCelestialVeilPSShader,&fixedVeil));
@@ -106,5 +97,5 @@ int main(int argc,char** argv){
     std::printf("veil actor baselineLitInterior=%u fixedLitInterior=%u edgeBloomPixels=%u\n",baselineInterior,fixedInterior,edgeSpill);
     oldVeil->Release();fixedVeil->Release();blocker->Release();d->SetTexture(3,nullptr);d->SetTexture(5,nullptr);
     std::printf("celestial GPU cases=%u pixels=%u baselineBelowHorizon=%u baselineThroughMountains=%u failures=%u\n",cases,pixels,oldHorizonLeaks,oldMountainLeaks,failures);
-    d->SetPixelShader(nullptr);d->SetTexture(0,nullptr);d->SetTexture(1,nullptr);old->Release();fixed->Release();halo->Release();dep->Release();white->Release();staging->Release();target->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);return failures?1:0;
+    d->SetPixelShader(nullptr);d->SetTexture(0,nullptr);d->SetTexture(1,nullptr);old->Release();fixed->Release();dep->Release();white->Release();staging->Release();target->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(wc.lpszClassName,wc.hInstance);return failures?1:0;
 }

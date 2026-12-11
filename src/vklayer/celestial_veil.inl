@@ -1,4 +1,3 @@
-#include "celestial_visibility.h"
 #include "celestial_glare.h"
 #include "celestial_veil.h"
 
@@ -94,46 +93,23 @@ bool drawCelestialGlare(Device* dev, VkCommandBuffer cb, HostFrame& frame,
     rows[46][3] = 2.f; // Use current-frame depth-aware core and tail.
     const auto tail = sunTailWeight(disc.direction[2]);
     glareConstants({}, unsigned(lunar), disc.tint, tail,
-                   ringWrap(disc.direction[2], std::sin(body.angularRadius)), rows[47], rows[48]);
+                   0.f, rows[47], rows[48]);
     for (unsigned i = 0; i < bounds.size(); ++i)
         rows[57][i] = bounds[i] * rows[0][i % 2];
 
-    if (!sourceTaps(disc, state.inverseView, projection, width, height, supportRadius, false, rows)) return false;
     const auto artwork = lunar ? verifiedLunarAlpha(dev, cb) : HostTexture{};
     if (lunar && !artwork.view) return false;
-    const HostTarget *visibility, *ring = nullptr;
-    {
-        std::lock_guard<std::mutex> guard(hostLock);
-        visibility = hostTarget(dev, frame, lunar ? "lunar source visibility" : "solar source visibility",
-                                1, 1, VK_FORMAT_R16_SFLOAT);
-        if (!lunar) ring = hostTarget(dev, frame, "solar ring visibility", 1, 1, VK_FORMAT_R16_SFLOAT);
-    }
-    if (!visibility) return false;
     HostPass pass;
-    pass.name = lunar ? "lunar visibility" : "solar visibility";
-    pass.code = celestial_visibility_spv;
-    pass.bytes = sizeof celestial_visibility_spv;
-    pass.target = visibility;
     pass.rows = rows;
     pass.rowCount = 58;
     pass.textures[0] = {frame.depth, false, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.textures[8] = {water.view};
     pass.textures[9] = {effect.view};
-    if (!hostDraw(dev, cb, frame, pass)) return false;
-    if (ring && sourceTaps(disc, state.inverseView, projection, width, height, SunMaskRadius, true, rows)) {
-        pass.name = "solar ring";
-        pass.target = ring;
-        if (hostDraw(dev, cb, frame, pass)) pass.textures[5] = {ring->view};
-    }
-    if (!pass.textures[5].view) rows[48][3] = 0.f;
-
-    pass.target = nullptr;
     pass.name = lunar ? "lunar glare" : "solar glare";
     pass.code = celestial_glare_spv;
     pass.bytes = sizeof celestial_glare_spv;
-    // Analytic solar glare does not need the artwork sampler's contents.
-    pass.textures[1] = lunar ? artwork : HostTexture{visibility->view};
-    pass.textures[3] = {visibility->view};
+    // The solar branch uses analytic alpha, but the shared shader still declares body artwork.
+    pass.textures[1] = lunar ? artwork : pass.textures[0];
     pass.blend = {VK_TRUE, VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD,
                   VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_OP_ADD, 0x7};
     if (!hostDraw(dev, cb, frame, pass)) return false;

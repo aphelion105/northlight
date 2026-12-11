@@ -8,13 +8,11 @@
 sampler2D DiscDepth : register(s0);
 sampler2D DiscTexture : register(s1);
 sampler2D DiscWater : register(s2);
-sampler2D DiscHaloVisibility : register(s3); // current halo, previous 1x1 value in visibility pass
 sampler2D DiscTerrain : register(s4); // viewer-ray coverage of already loaded terrain
 sampler2D DiscSkyLayers : register(s6); // RGB: attenuated background; A: cloud transmission
-float4 DiscSkyComposition : register(c49); // enabled, surface emission, surface opacity, replacement sky (visibility pass: cloud mask ready)
+float4 DiscSkyComposition : register(c49); // enabled, surface emission, surface opacity, replacement sky
 float4 DiscSurfaceTint : register(c50);
 float4 SkyGradient[6] : register(c51);
-sampler2D DiscRingVisibility : register(s5); // 1x1 visibility of the 2-4R ring (sun), else the halo value
 float4 DiscTerrainPolicy : register(c46); // ready, mask extent in body radii, body texture LOD, glare mode (0 late tail, 1 sky-phase compact core, 2 late full glare in a skybox frame)
 float4 DiscImage : register(c0); // inv fullWidth/Height, world depthMin, inverse depthRange
 float4 DiscProjection : register(c1); // signed X,Y,Zsign, waterReady
@@ -26,10 +24,9 @@ float4 DiscColor : register(c9); // original encoded texture tint RGB, opacity*h
 float4 DiscPolicy : register(c10); // output: 0 SDR, 1 sRGB-write, 2/3 HDR sun/moon, 4/5 HDR residual; near,far, occlusion
 float4 DiscRepair : register(c11); // early raw depth, repair enabled, D24 tolerance, analytic sun alpha
 float4 DiscEmission : register(c12); // disc: core gain; glare: hot-core rate; glare radius in disc radii, glare core weight, glare pass
-float4 DiscSourceUV[32] : register(c13); // fixed equal-area taps: xy scene UV (-1 invalid), zw terrain mask UV
-float4 DiscHistory : register(c45); // previous valid, falling/rising update factors
+float4 DiscSourceUV[32] : register(c13); // fixed equal-area taps: xy native sky transmission UV
 float4 DiscGlowHue : register(c47); // glow hue RGB (zone/time sun glow colour); disc: hue mix, glare: tail weight
-float4 DiscGlowCore : register(c48); // hot-core colour RGB, ring wrap (0 = no ring)
+float4 DiscGlowCore : register(c48); // hot-core colour RGB
 // Solar emission must retain HDR headroom through daytime -2 EV adaptation
 // and atmospheric transmission; the lunar scale and SDR appearance stay fixed.
 static const float SunHdrScale=32;
@@ -48,26 +45,6 @@ float terrainVisibility(float3 ray){
     if(max(abs(local.x),abs(local.y))>1)return 1;
     return 1-saturate(tex2Dlod(DiscTerrain,float4(local*.5+.5,0,0)).r);
 }
-float skyVisibility(float4 source) {
-    float2 uv=source.xy;
-    float rawDepth=tex2Dlod(DiscDepth,float4(uv,0,0)).r;
-    // The native horizon occupies .94..1 outside the main world band.
-    // Only the actual depth clear is sky; normalizing by that band hides it.
-    float visible=(source.z>=.5&&rawDepth>=1.0-1.0/16777216.0)?1:0;
-    if(DiscRepair.y>.5&&rawDepth<DiscRepair.x-DiscRepair.z)visible=0;
-    if(DiscProjection.w>.5){float2 water=tex2Dlod(DiscWater,float4(uv,0,0)).rg;
-        visible*=1-((water.x>DiscPolicy.y&&water.x<=DiscPolicy.z&&water.y>.003)?1:0);}
-    return visible;
-}
-// Filter binary visibility, never interpolated depth: depth interpolation at a
-// tree silhouette can invent occluders. This also smooths subpixel camera moves.
-float filteredSkyVisibility(float4 source){
-    float2 dimensions=floor(1/DiscImage.xy+.5);
-    float2 grid=source.xy*dimensions-.5,base=floor(grid),f=frac(grid);
-    float4 a=float4((base+.5)*DiscImage.xy,source.x>=0?1:0,0);
-    float4 b=a;b.x+=DiscImage.x;float4 c=a;c.y+=DiscImage.y;float4 d=b;d.y+=DiscImage.y;
-    return lerp(lerp(skyVisibility(a),skyVisibility(b),f.x),lerp(skyVisibility(c),skyVisibility(d),f.x),f.y);
-}
 // Glare profile in disc radii. Solar: core, middle glow, atmospheric tail and
 // a broad term that carries the glow to ~20R; all decay monotonically and the
 // edge fades them to zero at the support. Lunar: exponential skirt from the rim.
@@ -75,27 +52,13 @@ float filteredSkyVisibility(float4 source){
 // plateau or clipping rim). Solar: a small hot core (weight c12.z, rate c12.x,
 // ~1-1.5R) plus a long soft tail (weight c47.w) to the 20R support. Lunar: the
 // M1 skirt .35*2^(-1.11(r-1)) times c12.z. The edge fades both to 0 at the support.
-// The compact core uses per-pixel depth. The shared halo taps also test source
-// visibility against native geometry, terrain and the horizon.
-// The 2-4R ring (x wrap) carries only a core-free tail: the
-// tail shifted out by 3R, tail(sqrt(r^2+9)), flat-topped at the tail's 3R
-// level. Both parts fall monotonically with radius, so a barely hidden sun
-// (small disc, bright ring) shows no dark ring around it.
+// The compact core uses per-pixel depth.
 float glareProfile(float radius){
     float r2=radius*radius;
     float edge=1-smoothstep(.35*DiscEmission.y,DiscEmission.y,radius);
-    // The sky-phase core precedes opaque geometry and cloud blending. Later
-    // geometry covers it; no previous-frame visibility texture is needed.
-    bool skyCore=abs(DiscTerrainPolicy.w-1)<.5; // mode 2 (skybox frame) is the pre-sky-phase late glare: halo-visibility taps and ring
-    float disc=skyCore?1:saturate(tex2Dlod(DiscHaloVisibility,float4(.5,.5,0,0)).r);
-    // The ring may be from last frame. It must not resurrect a source whose
-    // current visibility is zero (opaque cloud, terrain or native geometry).
-    float ring=skyCore||disc<=0?0:DiscGlowCore.w*saturate(tex2Dlod(DiscRingVisibility,float4(.5,.5,0,0)).r);
     float3 tail=float3(exp2(-.12*r2),exp2(-.025*r2),exp2(-.008*r2));
-    // tail(sqrt(r^2+9)) = sum w_i*2^(-k_i*9)*2^(-k_i*r^2): the same three terms.
-    float tailed=max(disc*dot(tail,float3(.25,.35,.40)),ring*dot(tail,float3(.118257,.299458,.380527)));
-    if(DiscRepair.w>.5)return (DiscEmission.z*exp2(-DiscEmission.x*r2)*disc+DiscGlowHue.w*tailed)*edge;
-    return DiscEmission.z*.35*exp2(-1.11*max(radius-1,0))*edge*disc;
+    if(DiscRepair.w>.5)return (DiscEmission.z*exp2(-DiscEmission.x*r2)+DiscGlowHue.w*dot(tail,float3(.25,.35,.40)))*edge;
+    return DiscEmission.z*.35*exp2(-1.11*max(radius-1,0))*edge;
 }
 // Tinted by the glow hue; inside the hot core it goes to the core colour, so a
 // saturated sunset hue turns warm white instead of a red core. Mirrors
@@ -114,36 +77,6 @@ float3 outputColor(float3 encoded){
     // explicitly decode exactly once before the hardware encoder.
     float3 linearColor=encoded<=.04045?encoded/12.92:pow((encoded+.055)/1.055,2.4);
     return DiscPolicy.x>1.5?encoded:DiscPolicy.x>.5?linearColor:encoded;
-}
-float4 CelestialHaloVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
-    float current=0,transmitted=0;
-    [loop]for(int i=0;i<32;++i){
-        float4 source=DiscSourceUV[i];
-        float terrain=DiscTerrainPolicy.x>.5?1-saturate(tex2Dlod(DiscTerrain,float4(source.zw,0,0)).r):1;
-        // As the disc: no visibility under the true horizon, the native fade over the 1.9 deg above it.
-        float3 ray=discRay(source.xy);
-        // Both the disc and wrap ring must see the source through native
-        // geometry. Per-output depth alone cannot stop the diffuse veil indoors.
-        float visible=filteredSkyVisibility(source)*terrain*saturate(30*ray.z/max(dot(ray,DiscDirection.xyz),1e-6));
-        float cloud=DiscSkyComposition.w>.5?saturate(tex2Dlod(DiscSkyLayers,float4(source.xy,0,0)).a):1;
-        current+=visible;transmitted+=visible*cloud;
-    }
-    current*=1.0/32;
-    // Retain more halo around a partially covered source: half-visible yields
-    // 75% instead of 50%. Endpoints stay exact; a full blocker still hides it.
-    // Apply before temporal filtering so the existing full-occlusion fade holds.
-    // Keep the geometric edge response, but do not brighten cloud transmission:
-    // a uniform half-transparent layer passes half the unobscured glare.
-    current=(transmitted*(1.0/32))*(2-current);
-    // A fully covered source must not retain the previous frame's glare on a wall.
-    if(current<=0)return 0;
-    // Do not read uninitialized ping-pong storage on first use or a reset.
-    float value=current;
-    if(DiscHistory.x>.5){
-        float previous=saturate(tex2Dlod(DiscHaloVisibility,float4(.5,.5,0,0)).r);
-        value=lerp(previous,current,current<previous?DiscHistory.y:DiscHistory.z);
-    }
-    return saturate(value).xxxx;
 }
 float4 MoonSkyboxTransmissionPS(float2 uv:TEXCOORD0):COLOR0 {
     float transmission=0;
@@ -193,7 +126,6 @@ float4 CelestialDiscPS(float2 uv:TEXCOORD0):COLOR0 {
     if(DiscEmission.w>.5){
         float radius=length(local);
         clip(DiscEmission.y-radius);
-        // Shared source visibility includes native geometry and distant terrain.
         // The output pixel already passed its own strict depth test above.
         // The late atmospheric tail carries no compact white colour core.
         encoded=DiscTerrainPolicy.w>.5?glowColor(radius):DiscGlowHue.rgb;

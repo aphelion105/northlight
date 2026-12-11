@@ -236,9 +236,6 @@ bool protectedCelestialPixel(float2 uv) {
            any(tex2Dlod(LayerEffect, float4(uv, 0, 0)) > 0);
 }
 '''
-    if source.count('return visible;') != 1:
-        raise SystemExit(f'{path.name}: celestial visibility predicate changed')
-    source = source.replace('return visible;', 'return protectedCelestialPixel(uv) ? 0 : visible;')
     disc_sample = 'float4 texel=tex2Dlod(DiscTexture,float4(local*.5+.5,0,DiscTerrainPolicy.z));'
     if source.count(disc_sample) != 1:
         raise SystemExit(f'{path.name}: celestial body sampler changed')
@@ -250,7 +247,6 @@ bool protectedCelestialPixel(float2 uv) {
         f'    {decl} : packoffset({slot});' for decl, slot in registers
     ) + '\n    float4 LayerCelestialBounds : packoffset(c57);\n};\n' + mask_adapter
     shared = adapter + source
-    compile_hlsl_fragment(tool, generated, 'celestial_visibility', shared, 'CelestialHaloVisibilityPS', 'float', '.r')
     for shader, entry in (('celestial_glare', 'CelestialDiscPS'), ('celestial_veil', 'CelestialVeilPS')):
         wrapped = shared + f'''
 float4 applyLayerCelestial(float2 uv) {{
