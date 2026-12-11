@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=zig
-"""Execute the sky-only context recovery with fresh cameras and rejected reads."""
+"""Exercise world camera recovery at the effects boundary."""
 import os
 import subprocess
 import sys
@@ -11,7 +11,7 @@ import northlight_paths as fp
 world = fp.src('world_renderer.h').read_text()
 device = fp.src('renderer.cpp').read_text()
 context = world[world.index('    bool skyContext('):world.index('    bool readWorldLighting(')]
-recover = device[device.index('    void recoverSkyContext('):device.index('    void skyObserve(')]
+recover = device[device.index('    void recoverWorldContext('):device.index('    void skyObserve(')]
 source = r'''
 #include <cassert>
 #include <cstring>
@@ -20,10 +20,12 @@ source = r'''
 using DWORD=unsigned;
 static unsigned GetTickCount(){return 100;}
 static bool cameraOK=true,lightOK=true,decodeOK=true;
+static bool currentRenderSource=false;
 static const char* currentMap="Northrend";
 static float pitch=0;
 namespace NorthlightWorldCamera {
 struct Camera{float view[16]={},camera[3]={};};struct Diagnostics{};
+static bool hasWorldPassSource(){return currentRenderSource;}
 static unsigned reads=0;
 static bool readSkyPhase(char (&map)[64],float sign,Camera& out,Diagnostics*){
  ++reads;assert(sign==1);if(!cameraOK)return false;
@@ -48,29 +50,44 @@ CONTEXT
 struct D3DSURFACE_DESC{unsigned Width=1920,Height=1080;};
 struct Device{
  World state;World* world=&state;
+ D3DSURFACE_DESC desc;
  unsigned skyProjectionWidth=1920,skyProjectionHeight=1080;
- bool projectionValid=false,terrain=false,captured=true,depthOK=true,skySeen=true;
+ bool projectionValid=false,terrain=false,captured=true,depthOK=true,skySeen=true,menuScene=false,backTarget=true;
+ void* worldDepth=nullptr;
  float scaleX=1.2f,scaleY=2.1f,fogForward=1;
  unsigned depthBinds=0;
+ bool fullViewport(D3DSURFACE_DESC& out,void*,bool)const{out=desc;return true;}
+ bool hdrBackTarget()const{return backTarget;}
  bool bindWorldDepth(const D3DSURFACE_DESC&){++depthBinds;return depthOK;}
 RECOVER
 };
 int main(){
- D3DSURFACE_DESC desc;
  for(float p:{0.f,.95f,1.f,-1.f}){
-  Device d;pitch=p;d.recoverSkyContext(desc);
+  Device d;pitch=p;d.recoverWorldContext();
   assert(d.projectionValid&&d.terrain&&!d.captured&&d.state.context.pitch==p&&d.state.traceContext==5);
   assert(d.state.updates==1&&d.depthBinds==1&&d.state.projection[0]==1.2f&&d.state.projection[1]==2.1f);
-  d.recoverSkyContext(desc);assert(d.state.updates==1&&d.depthBinds==1);
+  d.recoverWorldContext();assert(d.state.updates==1&&d.depthBinds==1);
  }
  for(unsigned fail=0;fail<9;++fail){
   Device d;cameraOK=fail!=0;lightOK=fail!=1;decodeOK=fail!=2;
   currentMap=fail==3?"Azeroth":"Northrend";if(fail==4)d.skyProjectionWidth=0;
   if(fail==5)d.skyProjectionWidth=1280;if(fail==6)d.state.failed=true;if(fail==7)d.depthOK=false;if(fail==8)d.skySeen=false;
-  d.recoverSkyContext(desc);assert(!d.projectionValid&&!d.terrain&&d.captured);
+  d.recoverWorldContext();assert(!d.projectionValid&&!d.terrain&&d.captured);
   assert(!d.depthBinds||fail==7);
  }
- std::puts("PASS sky-only recovery: fresh zenith/nadir camera, same-map projection, one update per frame, rejected read/depth/resize/reset");
+ cameraOK=lightOK=decodeOK=true;currentMap="Northrend";
+ for(unsigned mode=0;mode<6;++mode){
+  Device d;pitch=-.78f;d.skySeen=false;d.projectionValid=d.terrain=true;
+  d.worldDepth=mode==1?nullptr:&d;
+  if(mode==2)d.menuScene=true;
+  if(mode==3)d.backTarget=false;
+  if(mode==4)d.state.valid=true;
+  currentRenderSource=mode==5;
+  d.recoverWorldContext();
+  assert(d.state.updates==(mode==0?1u:0u)&&d.depthBinds==0&&d.captured);
+  if(mode==0)assert(d.state.context.pitch==pitch&&d.state.traceContext==5);
+ }
+ std::puts("PASS world camera recovery for sky-only and AO-only frames");
 }
 '''.replace('CONTEXT', context).replace('RECOVER', recover)
 out = fp.output_dir()

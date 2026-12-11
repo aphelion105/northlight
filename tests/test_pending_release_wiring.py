@@ -102,8 +102,8 @@ checks={
   and builder.count('static_assert(64-NorthlightWorldStreaming::GeometryRefreshDistance>NorthlightWorldStreaming::GeometryLeadMoveStep,')==1,
  'staged ownership retires after cancellation or complete publication':retirement_order and commit_order,
  'updateWorldContext runs only from terrain, WMO, model, menu and validated sky context readers (D3D thread, like render())':
-  w.count('updateWorldContext(map,')==5 and 'updateWorldContext(map,context.camera,nullptr,&menu);' in w and 'traceContext=5' in method('    bool skyContext(') and 'updateWorldContext(map,camera.camera,globalRead?&light:nullptr);' in method('    bool wmoContext(IDirect3DVertexShader9* shader){') and 'updateWorldContext(map,camera,globalRead?&global:nullptr);' in method('    void terrainContext(){')
-  and 'world->wmoContext(vs)' in r and 'world->terrainContext();' in r,
+  w.count('updateWorldContext(map,')==5 and 'updateWorldContext(map,context.camera,nullptr,&menu);' in w and 'traceContext=5' in method('    bool skyContext(') and 'updateWorldContext(map,camera.camera,globalRead?&light:nullptr);' in method(' bool wmoContext(') and 'updateWorldContext(map,camera,globalRead?&global:nullptr);' in method('    void terrainContext(){')
+  and 'world->wmoContext(vs,rows,admitDepth)' in r and 'world->terrainContext();' in r,
  'builder marks each generation deferral and clears on admission, under the mutex':
   w.count(admission)==1 and re.search(r'if\(!restore&&!generations\.canAdmit\(\)\)\{\+\+generationDeferrals;\{std::lock_guard<std::mutex> lock\(mutex\);generationStall\.deferred\(GetTickCount\(\)\);\}deferBuild\("generation-deferred",memory,100\);continue;\}\n\s*\{std::lock_guard<std::mutex> lock\(mutex\);generationStall\.admitted\(\);\}',w) is not None,
  'fixture region mirrors the production admission marks':'generationStall.deferred(GetTickCount());}deferBuild("generation-deferred"' in t and 'generationStall.admitted();}' in t,

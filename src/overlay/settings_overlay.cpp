@@ -1,5 +1,6 @@
 // Settings overlay: the device window's subclass, the input queue, the ImGui context and drawing. See settings_overlay.h.
 #include "settings_overlay.h"
+#include "shader_warmup_overlay.h"
 #include "hdr_compiled_shaders.h"
 #include "saved_state.h"
 #include "hdr_quad.h"
@@ -388,7 +389,7 @@ class Impl final : public Overlay {
     std::mutex mutex;   // draw/invalidate/destroy (the device gate already serialises them; this keeps the overlay self-contained)
     ImGuiContext* context=nullptr;
     std::unique_ptr<SettingsPanel> panel;
-    bool failed=false,backend=false,focusLost=false,monitorDeviceDirty=false;
+    bool failed=false,backend=false,focusLost=false,monitorDeviceDirty=false,settingsInput=true;
     std::atomic<bool> background{false};   // closed, but the panel still has service work pending or an unsaved draft to point at
     unsigned opens=0;
     float scale=0;
@@ -420,7 +421,7 @@ class Impl final : public Overlay {
     // Ends the overlay for this session: input back to pure pass-through, D3DPOOL_DEFAULT objects released (Reset must not
     // find them). The context stays (a half-built frame may not survive DestroyContext) until the device goes.
     void fail(const char* why){
-        failed=true;background.store(false);uninstall(windowOwner());
+        failed=true;background.store(false);if(settingsInput)uninstall(windowOwner());
         logf("OVERLAY disabled for this session: %s",why);
         try{if(context&&backend){ImGui::SetCurrentContext(context);invalidateGraphics();}}catch(...){}
     }
@@ -444,6 +445,8 @@ class Impl final : public Overlay {
             backend=true;
         }
 #endif
+        QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&last);
+        if(!settingsInput)return;
         SettingsPanel::CalibrationDraw calibration;
         if(device)calibration=[this](const float* rectangle,const float* color){
             if(!(hdrWhite>0))return;SavedState saved(device);if(!saved.ok)return;D3DSURFACE_DESC desc{};if(FAILED(saved.targets[0]->GetDesc(&desc)))return;
@@ -465,7 +468,6 @@ class Impl final : public Overlay {
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
         else setVulkanPerformanceAdapter();
 #endif
-        QueryPerformanceFrequency(&frequency);QueryPerformanceCounter(&last);
     }
     // Font atlas and style for a new scale only (first frame, resolution changes).
     void rescale(float next){
@@ -616,26 +618,26 @@ class Impl final : public Overlay {
     }
 #endif
 
-    void frame(unsigned width=0,unsigned height=0){
+    void frame(unsigned width=0,unsigned height=0,const ShaderWarmupProgress* warmup=nullptr){
         if(device&&device->TestCooperativeLevel()!=D3D_OK)return;
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
-        if(hook.active.load(std::memory_order_acquire)&&hook.openRequested.exchange(false,std::memory_order_acquire)&&
+        if(settingsInput&&hook.active.load(std::memory_order_acquire)&&hook.openRequested.exchange(false,std::memory_order_acquire)&&
            !hook.open.load(std::memory_order_relaxed)){
             hook.queue.clear();
             hook.opens.fetch_add(1,std::memory_order_relaxed);
             hook.open.store(true,std::memory_order_release);
         }
 #endif
-        const bool open=hook.open.load(std::memory_order_acquire);
+        const bool open=settingsInput&&hook.open.load(std::memory_order_acquire);
         bool notice=false;
         if(!open){
-            // Closed: keep the service work moving; draw only the one-line reminder of an unsaved draft.
-            if(!panel){background.store(false);return;}
-            hook.queue.clear();
-            panel->poll();
-            notice=panel->unsaved();
-            background.store(notice||panel->pending()||panel->hudEnabled());
-            if(!notice&&!panel->hudEnabled())return;
+            if(panel){
+                hook.queue.clear();
+                panel->poll();
+                notice=panel->unsaved();
+                background.store(notice||panel->pending()||panel->hudEnabled());
+            }
+            if(!warmup&&!notice&&(!panel||!panel->hudEnabled()))return;
         }
         struct Surface{IDirect3DSurface9* p=nullptr;~Surface(){if(p)p->Release();}} back;
         D3DSURFACE_DESC desc={};
@@ -646,9 +648,9 @@ class Impl final : public Overlay {
         if(!desc.Width||!desc.Height)return;
         ensureContext();ImGui::SetCurrentContext(context);
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
-        if(!device)panel->calibrationAvailable(vulkan.canCalibrate&&vulkan.canCalibrate());
+        if(!device&&panel)panel->calibrationAvailable(vulkan.canCalibrate&&vulkan.canCalibrate());
 #endif
-        if(monitorDeviceDirty){panel->performanceDevice(device);monitorDeviceDirty=false;}
+        if(panel&&monitorDeviceDirty){panel->performanceDevice(device);monitorDeviceDirty=false;}
         const float wanted=uiScale(desc.Height);
         if(wanted!=scale)rescale(wanted);
         checkpoint();
@@ -667,7 +669,8 @@ class Impl final : public Overlay {
         ImGui::NewFrame();
         checkpoint();
         bool keep=true;
-        if(open)keep=panel->draw(scale);else{if(notice)panel->notice(scale);if(panel->hudEnabled())panel->drawHud(scale);}
+        if(open)keep=panel->draw(scale);else if(panel){if(notice)panel->notice(scale);if(panel->hudEnabled())panel->drawHud(scale);}
+        if(warmup)drawShaderWarmup(*warmup,scale);
         checkpoint();
         ImGui::Render();
         checkpoint();
@@ -683,15 +686,16 @@ class Impl final : public Overlay {
     }
 public:
     bool dxvk=false; // D3D9 device is DXVK: the settings header names it
-    Impl(IDirect3DDevice9* d,std::shared_ptr<NorthlightSettings::Service> s,Log l,std::string key):device(d),service(std::move(s)),log(l),hotkeyName(std::move(key)){device->AddRef();}
+    Impl(IDirect3DDevice9* d,std::shared_ptr<NorthlightSettings::Service> s,Log l,std::string key,bool input=true)
+        :device(d),service(std::move(s)),log(l),hotkeyName(std::move(key)),settingsInput(input){device->AddRef();}
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
-    Impl(const NorthlightNativeClient::VulkanSettingsHost& host,std::shared_ptr<NorthlightSettings::Service> s,Log l,std::string key)
-        :service(std::move(s)),log(l),hotkeyName(std::move(key)),vulkan(host){}
+    Impl(const NorthlightNativeClient::VulkanSettingsHost& host,std::shared_ptr<NorthlightSettings::Service> s,Log l,std::string key,bool input)
+        :service(std::move(s)),log(l),hotkeyName(std::move(key)),settingsInput(input),vulkan(host){}
 
-    void drawVulkan(HWND window,unsigned width,unsigned height) override{
+    void drawVulkan(HWND window,unsigned width,unsigned height,const ShaderWarmupProgress* warmup=nullptr) override{
         std::lock_guard<std::mutex> lock(mutex);
         if(failed)return;
-        if(!hook.active.load()||hook.window.load()!=window){
+        if(settingsInput&&(!hook.active.load()||hook.window.load()!=window)){
             uninstall(windowOwner());
             const char* why="";
             if(!install(window,why))return;
@@ -699,8 +703,8 @@ public:
             hook.active.store(true,std::memory_order_release);
         }
         if(vulkanWindow!=window){vulkanWindow=window;setVulkanPerformanceAdapter();}
-        if(!visible())return;
-        try{frame(width,height);}
+        if(!warmup&&!visible())return;
+        try{frame(width,height,warmup);}
         catch(const std::exception& e){fail(e.what());}
         catch(...){fail("unknown exception");}
     }
@@ -709,7 +713,7 @@ public:
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
         if(vulkanWindow)NorthlightPerformance::store().detach(reinterpret_cast<uintptr_t>(vulkanWindow));
 #endif
-        uninstall(windowOwner());
+        if(settingsInput)uninstall(windowOwner());
         std::lock_guard<std::mutex> lock(mutex);
         try{
             panel.reset();
@@ -723,22 +727,24 @@ public:
         if(device)device->Release();
     }
     bool masterHotkey(bool foreground,bool& pressed) override{
+        if(!settingsInput){pressed=false;return false;}
         const bool active=hook.active.load(std::memory_order_relaxed);
         pressed=hook.master.take(foreground&&active);
         return active;
     }
     bool visible()const override{
+        if(!settingsInput)return false;
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
         if(hook.openRequested.load(std::memory_order_relaxed))return true;
 #endif
         return hook.open.load(std::memory_order_relaxed)||background.load(std::memory_order_relaxed);
     }
-    void draw(float uiWhite=0,IDirect3DSurface9* output=nullptr) override{
+    void draw(float uiWhite,IDirect3DSurface9* output,const ShaderWarmupProgress* warmup) override{
         std::lock_guard<std::mutex> lock(mutex);
         hdrWhite=uiWhite;
         outputTarget=output;
         if(failed)return;
-        try{frame();}
+        try{frame(0,0,warmup);}
         catch(const std::exception& e){fail(e.what());}
         catch(...){fail("unknown exception");}
     }
@@ -760,11 +766,12 @@ void requestOpen() noexcept{
 }
 
 std::unique_ptr<Overlay> createVulkan(HWND window,const NorthlightNativeClient::VulkanSettingsHost& host,
-    const char* key,std::shared_ptr<NorthlightSettings::Service> service,Log log){
+    const char* key,std::shared_ptr<NorthlightSettings::Service> service,Log log,bool settingsInput){
+    if(!settingsInput)return std::make_unique<Impl>(host,nullptr,log,"",false);
     if(hook.presentation.closing()||hook.presentation.owner()||hook.active.load())return nullptr;
     In::Hotkey hotkey;
     if(key&&*key&&!In::parseHotkey(key,hotkey)&&log)log("OVERLAY invalid SettingsOverlayKey; using Ctrl+Shift+F11");
-    auto overlay=std::make_unique<Impl>(host,std::move(service),log,In::hotkeyName(hotkey));
+    auto overlay=std::make_unique<Impl>(host,std::move(service),log,In::hotkeyName(hotkey),true);
     hook.hotkey.store(pack(hotkey));
     overlay->drawVulkan(window,0,0); // attach input before the first open
     if(log&&hook.active.load())log("OVERLAY Vulkan settings ready");
@@ -772,10 +779,14 @@ std::unique_ptr<Overlay> createVulkan(HWND window,const NorthlightNativeClient::
 }
 #endif
 
-std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* key,std::shared_ptr<NorthlightSettings::Service> service,Log log,bool dxvk){
+std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* key,std::shared_ptr<NorthlightSettings::Service> service,Log log,bool dxvk,bool startupProgress){
     char line[256];
-    if(!enabled){if(log)log("OVERLAY off: [Renderer] SettingsOverlay=0 (no settings input)");return nullptr;}
     if(!device)return nullptr;
+    if(!enabled){
+        if(log)log("OVERLAY off: [Renderer] SettingsOverlay=0 (no settings input)");
+        if(startupProgress)return std::make_unique<Impl>(device,nullptr,log,"",false);
+        return nullptr;
+    }
     if(hook.presentation.closing()){if(log)log("OVERLAY unavailable: window hook is closing");return nullptr;}
     if(hook.active.load()){if(log)log("OVERLAY unavailable for this device: another device owns the settings window");return nullptr;}
     if(hook.presentation.owner()&&hook.presentation.owner()!=reinterpret_cast<std::uintptr_t>(device)){

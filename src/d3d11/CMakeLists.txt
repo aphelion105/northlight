@@ -37,12 +37,19 @@ add_custom_command(OUTPUT "${sm5}/sources.stamp"
   COMMAND "${Python3_EXECUTABLE}" "${adapter}" "${shader_root}" "${sm5}"
   COMMAND "${CMAKE_COMMAND}" -E touch "${sm5}/sources.stamp"
   DEPENDS ${world_inputs} "${adapter}" VERBATIM)
+function(startup_shader entry profile)
+  string(SUBSTRING "${profile}" 0 2 stage)
+  set_property(TARGET NorthlightD3D11 APPEND_STRING PROPERTY WARMUP_INCLUDES "#include \"${entry}.h\"\n")
+  set_property(TARGET NorthlightD3D11 APPEND_STRING PROPERTY WARMUP_ENTRIES
+    "    {Stage::${stage}, bytes_${entry}, sizeof bytes_${entry}, \"${entry}\"},\n")
+endfunction()
 function(shader entry profile source)
   set(header "${CMAKE_CURRENT_BINARY_DIR}/${entry}.h")
   add_custom_command(OUTPUT "${header}" COMMAND "${FXC}" /nologo /I "${sm5}" /T ${profile} /E ${entry}
     /Gec /Vn bytes_${entry} /Fh "${header}" "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
     DEPENDS "${source}" ${ARGN} VERBATIM)
   target_sources(NorthlightD3D11 PRIVATE "${header}")
+  startup_shader(${entry} ${profile})
 endfunction()
 set(water_root "${CMAKE_CURRENT_SOURCE_DIR}/../../tideglass")
 # Tideglass is a verified upstream export. MSVC does not implement its printf attribute.
@@ -279,7 +286,13 @@ foreach(water_pass IN ITEMS TideglassSurface TideglassDetail TideglassUnderwater
     /E main ${flags} /Vn bytes_${water_pass} /Fh "${CMAKE_CURRENT_BINARY_DIR}/${water_pass}.h" "${sm5}/water/${water_file}"
     DEPENDS "${sm5}/water/sources.stamp" VERBATIM)
   target_sources(NorthlightD3D11 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${water_pass}.h")
+  startup_shader(${water_pass} ps_5_0)
 endforeach()
+get_property(warmup_includes TARGET NorthlightD3D11 PROPERTY WARMUP_INCLUDES)
+get_property(warmup_entries TARGET NorthlightD3D11 PROPERTY WARMUP_ENTRIES)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/startup_shader_catalog.inl" CONTENT
+  "${warmup_includes}\nnamespace {\nconstexpr Entry Shaders[]={\n${warmup_entries}};\n}\n")
+target_sources(NorthlightD3D11 PRIVATE d3d11_shader_warmup.cpp)
 add_executable(d3d11_contact_gpu EXCLUDE_FROM_ALL ../../tests/d3d11_contact_gpu.cpp
   "${water_root}/src/settings/config.cpp" "${water_root}/src/base/log.cpp")
 target_compile_features(d3d11_contact_gpu PRIVATE cxx_std_17)

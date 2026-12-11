@@ -192,7 +192,7 @@ void blobPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCreate
     create.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
     create.basePipelineHandle=VK_NULL_HANDLE;create.basePipelineIndex=-1;
     VkPipeline variant=VK_NULL_HANDLE;
-    const VkResult result=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&create,nullptr,&variant);
+    const VkResult result=dev->createNorthlightPipeline(create,&variant);
     dev->DestroyShaderModule(dev->handle,shader,nullptr);
     if(result!=VK_SUCCESS||!variant){if(variant)dev->DestroyPipeline(dev->handle,variant,nullptr);return;}
     {std::lock_guard<std::mutex> g(objectLock);blobshadow::state().variants[original]={dev,variant};}

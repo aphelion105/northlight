@@ -29,9 +29,10 @@ def main():
                               'std::map<IDirect3DVertexShader9*,Capture> captureShaders;\nstd::map<IDirect3DVertexShader9*,Capture> wmoShaders;')
     harness = harness.replace('assert(reg==30)', 'assert(reg==12||reg==30)')
     terrain = method('src/world/world_renderer.h', 'void terrainContext(').split('float view[16]')[0] + 'valid=true;}'
-    wmo = method('src/world/world_renderer.h', 'bool wmoContext(').split('float columns[16]')[0] + 'valid=true;return true;}'
+    wmo = method('src/world/world_renderer.h', 'template<class AdmitDepth> bool wmoContext(')
+    wmo = wmo.split('char map[64]')[0] + 'valid=admitDepth();return valid;}'
     harness = harness.replace('void terrainContext(){valid=true;}', terrain)
-    harness = harness.replace('bool wmoContext(IDirect3DVertexShader9*){valid=true;return true;}', wmo)
+    harness = harness.replace(method('tests/test_model_world_context.py', 'template<class AdmitDepth> bool wmoContext('), wmo)
     getter = method('src/world/world_renderer.h', 'const NorthlightLegacyFog::Constants& legacyFogConstants(')
     harness = harness.replace('__MODEL__', test['MODEL'] + '\n' + getter)
     harness = (harness.replace('__MENU__', test['MENU']).replace('__BEFORE__', test['BEFORE'])

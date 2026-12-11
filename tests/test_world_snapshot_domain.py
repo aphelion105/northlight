@@ -38,5 +38,5 @@ assert 'mainWorldDraw(st.rs[D3DRS_ZENABLE].v,st.rs[D3DRS_ZFUNC].v,st.viewport.v.
 assert 'takeSnapshot(policy.onDraw(tags,mainWorld,mainMenu))' in stream
 before=renderer.split('void beforeDraw(IDirect3DVertexShader9* vs)',1)[1].split('void uiFallbackDraw',1)[0]
 assert 'if(model||wmo)' in before and 'mainWorldDraw(z,zf,viewport.MinZ,viewport.MaxZ)' in before
-assert before.index('mainWorldDraw(')<before.index('readProjection(')<before.index('world->wmoContext(vs)')
+assert before.index('mainWorldDraw(')<before.index('readProjection(')<before.index('world->wmoContext(vs,rows,admitDepth)')
 print('PASS producer and renderer share main-world draw admission before camera context')

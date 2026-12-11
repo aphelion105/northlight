@@ -130,5 +130,28 @@ inline bool readSkyPhase(char (&map)[64],float projectionSign,Camera& out,Diagno
     std::memcpy(map,name,64);out=candidate;return true;
 #endif
 }
+
+inline bool hasWorldPassSource(){
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    return NorthlightX64World::worldImage().layout.renderOrigin!=0;
+#else
+    return false;
+#endif
+}
+inline bool readWorldPass(char (&map)[64],const float* drawProjection,Camera& out){
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+    if(!hasWorldPassSource())return false;
+    NorthlightX64World::Scene scene;NorthlightX64World::RenderMatrices matrices;
+    float position[3];char name[64]{};
+    if(!NorthlightX64World::readScene(scene)||scene.transformed||
+       !NorthlightWorldContext::publishMapAndCamera(scene.map,scene.pose,name,position)||
+       !NorthlightX64World::readRenderMatrices(matrices)||
+       !decodeWorldRender(scene.pose,matrices.origin,matrices.view,matrices.projection,drawProjection,out))return false;
+    learnSideColumn(scene.pose,matrices.view);
+    std::memcpy(map,name,64);return true;
+#else
+    (void)map;(void)drawProjection;(void)out;return false;
+#endif
+}
 #endif
 } // namespace NorthlightWorldCamera

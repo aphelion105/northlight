@@ -82,8 +82,6 @@
     HRESULT STDMETHODCALLTYPE SetSoftwareVertexProcessing(WINBOOL bSoftware) override { indexedBarrier();return MirrorDevice::SetSoftwareVertexProcessing(bSoftware); }
     HRESULT STDMETHODCALLTYPE SetNPatchMode(float nSegments) override { indexedBarrier();return MirrorDevice::SetNPatchMode(nSegments); }
     HRESULT STDMETHODCALLTYPE CreateVertexDeclaration(const D3DVERTEXELEMENT9 *elements, IDirect3DVertexDeclaration9 **declaration) override { indexedBarrier();return real->CreateVertexDeclaration(elements, declaration); }
-    HRESULT STDMETHODCALLTYPE CreateVertexShader(const DWORD *byte_code, IDirect3DVertexShader9 **shader) override { indexedBarrier();return real->CreateVertexShader(byte_code, shader); }
-    HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD *byte_code, IDirect3DPixelShader9 **shader) override { indexedBarrier();return real->CreatePixelShader(byte_code, shader); }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantI(UINT reg_idx, const int *data, UINT count) override { indexedBarrier();return real->SetPixelShaderConstantI(reg_idx, data, count); }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantB(UINT reg_idx, const WINBOOL *data, UINT count) override { indexedBarrier();return real->SetPixelShaderConstantB(reg_idx, data, count); }
     HRESULT STDMETHODCALLTYPE DrawRectPatch(UINT handle, const float *segment_count, const D3DRECTPATCH_INFO *patch_info) override { indexedBarrier();if(!m->finishDeferredTargets())return E_FAIL;return real->DrawRectPatch(handle, segment_count, patch_info); }

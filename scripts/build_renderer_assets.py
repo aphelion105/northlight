@@ -34,6 +34,7 @@ def prepare(output, generated=fp.GENERATED):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     raw, offsets, headers, entries, excluded = bytearray(), {}, {}, [], []
+    shaders = {}
     sources = sorted({*generated.glob('*compiled_shaders.h'), generated/'weather_texture_data.h',
                       generated/'overlay_font_roboto.h'})
     for path in sources:
@@ -58,6 +59,9 @@ def prepare(output, generated=fp.GENERATED):
                 offsets[data] = len(raw)
                 raw.extend(data)
             offset = offsets[data]
+            version, = struct.unpack_from('<I', data) if len(data) >= 4 else (0,)
+            if path.name.endswith('compiled_shaders.h') and version >> 16 in (0xfffe, 0xffff):
+                shaders.setdefault(offset, (name, version >> 16 == 0xfffe))
             entries.append({'header': path.name, 'name': name, 'offset': offset, 'bytes': len(data),
                             'sha256': hashlib.sha256(data).hexdigest(), 'type': kind, 'count': len(tokens)})
             return (f'inline const {kind} (&{name}Data())[{len(tokens)}] {{\n'
@@ -79,6 +83,12 @@ def prepare(output, generated=fp.GENERATED):
         f'inline constexpr unsigned PackBytes={len(packed)}, RawBytes={len(raw)};\n'
         f'inline constexpr wchar_t PackFilename[]=L"{FILENAME}";\n'
         '}\n').encode('utf-8'))
+    shader_rows = ''.join(f'    {{"{name}", {offset}, {str(vertex).lower()}}},\n'
+                          for offset, (name, vertex) in shaders.items())
+    (output/'renderer_shader_catalog.h').write_text(
+        '#pragma once\nnamespace NorthlightAssets {\n'
+        'inline constexpr struct ShaderEntry { const char* name; unsigned offset; bool vertex; } Shaders[]={\n'
+        + shader_rows + '};\n}\n', encoding='utf-8')
     (output/FILENAME).write_bytes(packed)
     manifest = {'format': 'northlight-assets/1', 'sha256': digest, 'bytes': len(packed),
                 'raw_bytes': len(raw), 'entries': entries, 'excluded_oracles': excluded}

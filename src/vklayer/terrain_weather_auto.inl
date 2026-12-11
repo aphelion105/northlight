@@ -99,7 +99,7 @@ void terrainAutoPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     auto create=info;
     create.layout=layout->second;create.pStages=stages;
     VkPipeline variant=VK_NULL_HANDLE;
-    const auto result=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&create,nullptr,&variant);
+    const auto result=dev->createNorthlightPipeline(create,&variant);
     dev->DestroyShaderModule(dev->handle,shader,nullptr);
     if(result!=VK_SUCCESS||!variant){
         if(variant)dev->DestroyPipeline(dev->handle,variant,nullptr);
@@ -113,7 +113,7 @@ void terrainAutoPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
         VkShaderModule twinShader=VK_NULL_HANDLE;
         if(dev->CreateShaderModule(dev->handle,&twin,nullptr,&twinShader)==VK_SUCCESS){
             stages[fragment].module=twinShader;
-            if(dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&create,nullptr,&noShadow)!=VK_SUCCESS&&noShadow){
+            if(dev->createNorthlightPipeline(create,&noShadow)!=VK_SUCCESS&&noShadow){
                 dev->DestroyPipeline(dev->handle,noShadow,nullptr);noShadow=VK_NULL_HANDLE;
             }
             dev->DestroyShaderModule(dev->handle,twinShader,nullptr);

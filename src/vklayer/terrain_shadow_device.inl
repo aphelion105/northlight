@@ -66,7 +66,7 @@ void terrainShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipel
     create.flags&=~VkPipelineCreateFlags(VK_PIPELINE_CREATE_DERIVATIVE_BIT);
     create.basePipelineHandle=VK_NULL_HANDLE;create.basePipelineIndex=-1;
     VkPipeline variant=VK_NULL_HANDLE;
-    const VkResult result=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&create,nullptr,&variant);
+    const VkResult result=dev->createNorthlightPipeline(create,&variant);
     if(temporary)dev->DestroyShaderModule(dev->handle,temporary,nullptr);
     if(result!=VK_SUCCESS||!variant){
         if(variant)dev->DestroyPipeline(dev->handle,variant,nullptr);

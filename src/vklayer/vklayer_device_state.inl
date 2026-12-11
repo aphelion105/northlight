@@ -239,7 +239,7 @@ struct HostState {
     nlvk::static_mirror::FarState staticSunTerrain;   // terrain casters out to the regional shadow reach
     struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
     std::vector<PassKey> passes;
-    struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkRenderPass pass;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;};
+    struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkFormat format;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;};
     std::vector<Pipe> pipelines;
     std::unordered_map<const uint32_t*,VkShaderModule> modules;
     std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;

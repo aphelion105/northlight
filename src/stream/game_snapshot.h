@@ -84,6 +84,10 @@ template<class Extra> inline bool capture(GameSnapshot& s,Trigger trigger,std::u
         float view[16];
         unsigned char sky[NorthlightX64World::SkySize];
         NorthlightX64World::readView(view);
+        if(trigger==Trigger::World){
+            NorthlightX64World::RenderMatrices matrices;
+            NorthlightX64World::readRenderMatrices(matrices);
+        }
         NorthlightX64World::readSky(sky);
 #else
         captureReaders(NorthlightWorldContext::readSelf);

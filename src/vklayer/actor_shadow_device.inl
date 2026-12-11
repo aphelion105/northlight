@@ -123,7 +123,7 @@ void actorShadowPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelin
     variant.pDepthStencilState=&depth;variant.pColorBlendState=&blend;variant.pRasterizationState=&raster;
     const auto make=[&](){
         VkPipeline pipeline=VK_NULL_HANDLE;
-        return dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&variant,nullptr,&pipeline)==VK_SUCCESS?pipeline:VK_NULL_HANDLE;
+        return dev->createNorthlightPipeline(variant,&pipeline)==VK_SUCCESS?pipeline:VK_NULL_HANDLE;
     };
     if(state.pass)if(const auto depthPipeline=make()){
         VkPipeline indirect=VK_NULL_HANDLE;

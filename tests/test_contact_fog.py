@@ -30,6 +30,7 @@ assert fog_split.index('float3 surfaceLinear=worldHdrDecode(original.rgb-fogPart
 assert 'float3 lit = mad(original.rgb-fogPart,ambient.a,fogPart);' in legacy
 assert ' * legacyT;' in legacy
 rc=source_text(fp.src('renderer.cpp'))
-assert 'fogForward=p[11];' in rc and 'nativeFog.parameters[0]*=fogForward;' in rc
+assert 'forward=raw[11];' in rc and 'fogForward=forward;' in rc
+assert 'nativeFog.parameters[0]*=fogForward;' in rc
 assert 'SetPixelShaderConstantF(5,nativeFog.parameters,1)' in rc and 'SetPixelShaderConstantF(6,nativeFog.color,1)' in rc
 print('PASS native fog survives AO, unknown/disabled fog keeps identity, dark channels are bounded, signed view slope wired')

@@ -97,7 +97,7 @@ struct Block {
 static_assert(sizeof(Block)==16,"block header keeps data 8-aligned");
 
 enum class WaitKind {Sync,Present,Backpressure};
-enum class ExpressKind {Readback,Query};
+enum class ExpressKind {Readback,Query,Lifecycle};
 
 // 0.3.206 (task 31): a unit of work for the replay thread's next command boundary (Queue::runExpress). Lives on the poster's stack.
 constexpr std::uint16_t kExpressIdle=0xFFFF;
@@ -424,20 +424,22 @@ public:
     }
     // 0.3.206 (task 31): runs fn(arg) on the replay thread at its next eligible command boundary (between two commands, never inside one) and returns once it ran. Unlike a Quiesce task it does not wait for the
     // queue to drain: dependencies must already be replayed, or ready must defer until they are. A deferred task must leave published commands to make progress, or become ready on a drained queue.
-    // One poster at a time (the game thread). Counted in syncNs (comparable with the
-    // drain waits) and expressNs, with separate readback/query counters. The query caller owns syncCalls/census. Wake handshake: store the mailbox, fence, wake a sleeper (the consumer sets sleeping_, fences, re-checks the mailbox).
-    void runExpress(void (*fn)(void*),void* arg,ExpressTimes* times=nullptr,ExpressKind kind=ExpressKind::Readback,bool (*ready)(void*)=nullptr,std::uint64_t afterSeq=0){
+    // A caller action can rendezvous with the replay owner while it holds the command boundary.
+    // Wake handshake: store the mailbox, fence, wake a sleeper (the consumer sets sleeping_, fences, re-checks the mailbox).
+    void runExpress(void (*fn)(void*),void* arg,ExpressTimes* times=nullptr,ExpressKind kind=ExpressKind::Readback,
+                    bool (*ready)(void*)=nullptr,std::uint64_t afterSeq=0,void (*caller)(void*)=nullptr){
         ExpressTask t{fn,arg,ready,times,afterSeq};
         const auto t0=nowNs();
         if(times){*times={};times->postedNs=t0;}
         express_.store(&t,std::memory_order_release);
         std::atomic_thread_fence(std::memory_order_seq_cst);
         if(sleeping_.load()&&sleeping_.exchange(false))consumerEv_.set();
+        if(caller)caller(arg);
         while(express_.load(std::memory_order_acquire)!=nullptr)expressDone_.waitPumped(50);   // the timeout only bounds a missed wake
         const auto ns=nowNs()-t0;
         add(stats.syncNs,ns);add(stats.expressNs,ns);
         if(kind==ExpressKind::Query){add(stats.expressQueries);add(stats.queryExpressNs,ns);}
-        else{add(stats.expressReadbacks);add(stats.readbackExpressNs,ns);}
+        else if(kind==ExpressKind::Readback){add(stats.expressReadbacks);add(stats.readbackExpressNs,ns);}
     }
     void waitDrained(WaitKind kind=WaitKind::Sync){waitReplayed(recordedSeq(),kind);}   // the last recorded command must carry kFlagWaitTarget (no production caller)
 #ifdef NORTHLIGHT_STREAM_CHECK_WAIT
@@ -644,7 +646,7 @@ public:
         }
         // A known predecessor needs only the consumer's retirement counter.
         // Inspect query generation/device state once that command has run.
-        if(t->ready&&(t->afterSeq>rseq_||!t->ready(t->arg)))return;
+        if(t->afterSeq>rseq_||(t->ready&&!t->ready(t->arg)))return;
         // A posted task with an unreplayed predecessor does not observe the
         // backend yet. Drain deferred draws only when the task can run.
         barrier();

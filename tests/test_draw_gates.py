@@ -93,7 +93,7 @@ def member(text,signature):
 # This historical oracle models the gate/claim machinery with material and
 # normal capture disabled. Keep its r104 adapters; test_draw_orchestration
 # compares the actual four adapters and their full handoff against r104.
-legacy=subprocess.check_output(['git','show','3fc6b718:src/proxy/renderer.cpp'],cwd=fp.REPO,encoding='utf-8')
+legacy=subprocess.check_output(['git','show','3fc6b718:src/proxy/renderer.cpp'],cwd=fp.REPO,text=True)
 legacy=legacy.replace('},false,nativeSky,&skyCaptured);','});').replace('},draw,&nativeSky,&skyCaptured);}','},draw);}')
 legacy=legacy.replace('NorthlightAutoDisplacement::CaptureSource normalSource;','').replace(',&normalSource);',');')
 legacy=legacy.replace(',nullptr,&normalSource.mesh,normalSource.declaration)',')').replace(',&normalSource.mesh,normalSource.declaration)',')')
@@ -239,6 +239,7 @@ HARNESS=r'''
 #include <unordered_map>
 #include <utility>
 #include <vector>
+namespace NorthlightWorldCamera {inline bool hasWorldPassSource(){return false;}}
 typedef long HRESULT;typedef unsigned UINT;typedef int INT;typedef long long LONGLONG;typedef unsigned DWORD;
 #define TRUE 1
 #define FALSE 0
@@ -393,7 +394,8 @@ struct Base{
     bool auroraDrawProven=false;std::array<float,3> auroraDrawScale{};float auroraDrawIntensity=1;
     template<class Draw> HRESULT auroraNativeDraw(Draw draw){return draw();} // Aurora is inactive in this gate fixture.
     template<class Draw> HRESULT skyPlanetNativeDraw(Draw draw){return draw();}
-    bool projectionValid=false,skySeen=false,captured=false;float scaleX=1,scaleY=1,fogForward=1;
+    bool projectionValid=false,skySeen=false,captured=false,menuScene=false;float scaleX=1,scaleY=1,fogForward=1;
+    IDirect3DSurface9* worldDepth=nullptr;
     UINT skyProjectionWidth=0,skyProjectionHeight=0;
     bool bindWorldDepth(const D3DSURFACE_DESC&){return false;}
     bool extensionFault=false,failed=false,enabled=true,applied=false,terrain=false,gateFrame=false,rainMaskCleared=false,rainMaskDrawn=false,rainMaskFrame=false,rainMaskOk=false,rainMrtBound=false,rainMaskFailed=false,rainMaskMismatchLogged=false;UINT width=0,height=0;IDirect3DTexture9* rainMask=nullptr;IDirect3DSurface9* rainMaskSurface=nullptr;IDirect3DSurface9* rainMaskMS=nullptr;D3DMULTISAMPLE_TYPE rainMaskMsType=D3DMULTISAMPLE_NONE,rainMaskWantType=D3DMULTISAMPLE_NONE;DWORD rainMaskMsQuality=0,rainMaskWantQuality=0;unsigned rainMaskDraws=0;
@@ -414,7 +416,8 @@ struct Base{
     void logf(const char* format,...){char b[512];va_list a;va_start(a,format);std::vsnprintf(b,sizeof b,format,a);va_end(a);trace.push_back(std::string("log ")+b);}
     bool skyBandSeen=false; /* WeatherMemory: the draw hook notes a sky-band viewport from the mirror */
     float worldMinDepth=0.f,worldMaxDepth=.94f; /* item 8: the claim pre-filter reads the learned world band; the mock viewport is the client sky band */
-    bool fullViewport(D3DSURFACE_DESC& d,D3DVIEWPORT9* vp=nullptr){env.call("fullViewport","fault viewport");d.Width=1;if(vp){vp->MinZ=.9990234375f;vp->MaxZ=1.f;}return !env.bit("small viewport",4);}
+    bool hdrBackTarget(){return true;}
+    bool fullViewport(D3DSURFACE_DESC& d,D3DVIEWPORT9* vp=nullptr,bool=false){env.call("fullViewport","fault viewport");d.Width=1;if(vp){vp->MinZ=.9990234375f;vp->MaxZ=1.f;}return !env.bit("small viewport",4);}
     template<class Draw> void captureWater(IDirect3DVertexShader9*,unsigned up,Draw draw){env.call("captureWater "+std::to_string(up),"fault water");if(env.bit("water mask",3))trace.push_back("water mask hr="+std::to_string(draw()));}
 };
 // prepareDrawImpl stand-in: beforeDraw may find terrain, fail or apply the effects (UI), then the swap plan and the capture.

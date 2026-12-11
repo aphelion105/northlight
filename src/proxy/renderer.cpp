@@ -35,6 +35,7 @@
 #include "stream_hooks.h"
 #include "settings_service.h"
 #include "settings_overlay.h"
+#include "shader_warmup_overlay.h"
 #include "vulkan_panel_session.h"
 #include "build_identity.h"
 #ifdef NORTHLIGHT_NATIVE_GX
@@ -96,6 +97,7 @@
 #include "ao_actor_policy.h"
 #ifdef NORTHLIGHT_EXTERNAL_ASSETS
 #include "renderer_assets.h"
+#include "renderer_shader_catalog.h"
 #endif
 
 // 0.3.181 (r90): the DLL's one memcmp. This strong definition overrides zig compiler_rt's weak byte
@@ -390,10 +392,18 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     double surfaceTime=0;float weatherLayerGate=0;
     bool surfaceTimerOpen=false;
     std::shared_ptr<NorthlightSettings::Service> settingsService;
-    std::unique_ptr<NorthlightOverlay::Overlay> overlay; /* Ctrl+Shift+F11 settings window (settings_overlay.h; [Renderer] SettingsOverlayKey); null with [Renderer] SettingsOverlay=0 */
+    std::unique_ptr<NorthlightOverlay::Overlay> overlay; /* Ctrl+Shift+F11 settings window (settings_overlay.h; [Renderer] SettingsOverlayKey) */
     HWND sizeGuardWindow=nullptr;unsigned sizeGuardWidth=0,sizeGuardHeight=0;bool sizeGuardWindowed=false;
     std::string settingsRevision;
     std::unique_ptr<NorthlightCelestialDiscRenderer> celestialDiscs;
+#ifdef NORTHLIGHT_EXTERNAL_ASSETS
+    static constexpr unsigned ShaderObjectCount=std::size(NorthlightAssets::Shaders);
+#else
+    static constexpr unsigned ShaderObjectCount=0;
+#endif
+    unsigned shaderWarmupCompleted=0,shaderWarmupFailed=0;
+    ULONGLONG shaderWarmupStarted=0,shaderWarmupFinished=0;
+    bool shaderWarmupEnabled=false;
     std::unique_ptr<NorthlightShadowBlobFilter> shadowBlobs;
     std::unique_ptr<NorthlightWaterRenderer> water;
 #ifdef NORTHLIGHT_WATER
@@ -1367,18 +1377,15 @@ private:
         }
         return ok;
     }
-    bool readProjection(bool wmo,float (&raw)[16]) {
-        float transposed[16];
-        if (FAILED(ext->GetVertexShaderConstantF(wmo?2:4, raw, 4))) return false;
-        if(wmo)for(unsigned r=0;r<4;++r)for(unsigned c=0;c<4;++c)transposed[r*4+c]=raw[c*4+r];
-        const auto* p=wmo?transposed:raw;
-        // Verified Terrain shaders: clip = view.x*c4 + view.y*c5 + view.z*c6 + view.w*c7.
-        Projection q;
-        if (!decodeProjection(p,q)) return false;
-        D3DVIEWPORT9 vp={};
-        if(FAILED(ext->GetViewport(&vp))||!std::isfinite(vp.MinZ)||!std::isfinite(vp.MaxZ)||vp.MinZ<0||vp.MaxZ>1||vp.MaxZ<=vp.MinZ)return false;
-        nearZ=q.nearZ; farZ=q.farZ; scaleX=q.scaleX; scaleY=q.scaleY;fogForward=p[11];if(autoBump)autoBump->setProjection(scaleX,scaleY,fogForward);
-        worldMinDepth=vp.MinZ;worldMaxDepth=vp.MaxZ;
+    bool readProjection(bool wmo,float (&raw)[16],Projection& decoded,float& forward) {
+        if(wmo){
+            float columns[16];
+            if(FAILED(ext->GetVertexShaderConstantF(2,columns,4))||!decodeColumnProjection(columns,decoded,raw))return false;
+        }else{
+            // Terrain shaders store row vectors at c4..7, already in the required order.
+            if(FAILED(ext->GetVertexShaderConstantF(4,raw,4))||!decodeProjection(raw,decoded))return false;
+        }
+        forward=raw[11];
         return true;
     }
     bool resolveDepth() {
@@ -2211,12 +2218,17 @@ private:
             claimed=celestialDiscs->claimNativeGlare(t,count);
             if(!claimed)claimed=celestialDiscs->claimNativeDraw(t,count,true,[&](const char* map,const float* camera){return world->celestialPalette(map,camera);},false,NorthlightQuality::foreverCelestial(world->surfaceSettings()),replacesWorldSkyBackground());}}
     }
-    void recoverSkyContext(const D3DSURFACE_DESC& desc){
-        if(projectionValid||!skySeen||!world||
+    void recoverWorldContext(){
+        if(!world||world->hasContext()||menuScene)return;
+        // A WMO can establish projection and depth even when its view stack
+        // cannot prove the world camera. Reuse that frame's depth.
+        if(projectionValid?(!terrain||!worldDepth||NorthlightWorldCamera::hasWorldPassSource()):!skySeen)return;
+        D3DSURFACE_DESC desc{};
+        if(!fullViewport(desc,nullptr,true)||!hdrBackTarget()||
            desc.Width!=skyProjectionWidth||desc.Height!=skyProjectionHeight)return;
         const float p[]={scaleX,scaleY,fogForward};
-        if(!world->skyContext(p)||!bindWorldDepth(desc))return;
-        projectionValid=terrain=true;captured=false;
+        if(!world->skyContext(p)||projectionValid)return;
+        if(bindWorldDepth(desc)){projectionValid=terrain=true;captured=false;}
     }
     void skyObserve(HRESULT hr,D3DPRIMITIVETYPE t,UINT count){
         if(count<=4&&celestialDiscs&&celestialEnabled()&&!applied&&celestialDiscs->nativeObservePossible(hr,t,count)){D3DSURFACE_DESC desc;if(fullViewport(desc))celestialDiscs->observeNativeDraw(hr,t,count,true);}
@@ -3534,21 +3546,33 @@ private:
                 if(!mainWorld&&!screenModel)return;
                 if(screenModel&&menuScene&&projectionValid){world->menuContext(vs);return;}
             }
-            float rows[16];
-            if (!readProjection(wmo||model,rows)) {
+            float rows[16],forward;
+            Projection nextProjection;
+            if (!readProjection(wmo||model,rows,nextProjection,forward)) {
                 if (++projectionRejects==1) {
                     float p[16]={};ext->GetVertexShaderConstantF(4,p,4);
                     logf("Projection rejected: [%g %g %g %g] [%g %g %g %g] [%g %g %g %g] [%g %g %g %g]",p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7],p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15]);
                 }
                 return;
             }
-            // A validated WMO projection and the main depth buffer are enough for screen-space AO.
-            if(wmo&&!world->wmoContext(vs)&&(!(contactAO||worldDebug==SsaoView)||!hdrBackTarget()))return;
+            bool depthChecked=false,depthAccepted=false;
+            const auto admitDepth=[&]{
+                if(!depthChecked){depthChecked=true;depthAccepted=bindWorldDepth(desc);}
+                return depthAccepted;
+            };
+            // Commit the WMO view only after admitting the depth of the same
+            // main-target draw. Legacy clients may still need a later recovery.
+            if(wmo&&(!hdrBackTarget()||(!world->wmoContext(vs,rows,admitDepth)&&
+               !(contactAO||worldDebug==SsaoView||world->frameRequirements().fog))))return;
             if(model&&!screenModel&&!world->modelContext(vs))return;
             if(screenModel)world->menuContext(vs);
             if(tag==1&&world)world->terrainContext();
+            if(!admitDepth())return;
+            nearZ=nextProjection.nearZ;farZ=nextProjection.farZ;
+            scaleX=nextProjection.scaleX;scaleY=nextProjection.scaleY;fogForward=forward;
+            worldMinDepth=viewport.MinZ;worldMaxDepth=viewport.MaxZ;
+            if(autoBump)autoBump->setProjection(scaleX,scaleY,fogForward);
             projectionValid=true;
-            if(!bindWorldDepth(desc))return;
             menuScene=screenModel;
             if(!screenModel){skyProjectionWidth=desc.Width;skyProjectionHeight=desc.Height;}
             if(menuScene&&sampled())logf("MENU scene admitted frame=%u effects=%s depthRange=%.9g..%.9g",frame,world->hasContext()?"scene-pipeline":"screen-only",worldMinDepth,worldMaxDepth);
@@ -4036,6 +4060,9 @@ public:
         world->setNativeSamplerStateSource(static_cast<IDirect3DDevice9*>(ext),[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownSamplerStates(stage,mask,out);});
         world->setConstantEpochSource({&mirrorState.constantEpoch,&mirrorState}); /* 0.3.180 (C1): read in place under the draw's gate */
         char skyRoot[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,skyRoot,sizeof skyRoot,nullptr,nullptr);celestialDiscs=std::make_unique<NorthlightCelestialDiscRenderer>(ext,std::string(skyRoot)+"world-cache/celestial");celestialDiscs->setTerrainSource([this]{return world->celestialTerrainGeneration();},[this](unsigned body,const float* matrix){return world->drawCelestialTerrain(body,matrix);},[this](unsigned body){world->noteCelestialTerrainReuse(body);});celestialDiscs->setIdentityMap([this](std::uintptr_t exposed){return mirrorResources.rawOf(exposed,!mirrorState.enabled);});celestialDiscs->setHdrSkyCapture([this]()->IDirect3DSurface9*{return hdrSkyDraw()?hdrSkyTarget():nullptr;});shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());shadowBlobs->setTexturePeek([](void* e,DWORD stage,IDirect3DBaseTexture9*& out){return static_cast<ExtensionDevice*>(e)->peekTexture(stage,out);},ext); /* 0.3.196 (task 12): borrowed stage-0 identity */water=std::make_unique<NorthlightWaterRenderer>(ext);water->setDistanceBackend(native||presentation.dxvk,!presentation.dxvk); logf("D3D9 device wrapped. Ctrl+Shift+F4 UI capture; F7 fog; F8 GI; F9 shadows; F10 all effects; F12 world debug (shadows/GI/volume/normals/SSAO, all with Ctrl+Shift); Ctrl+Shift+F11 settings. Components start ON; GI cache stays warm.");
+        const bool nativeX64=sizeof(void*)==8&&selectedBackend==NorthlightBackend::Kind::Native;
+        if(nativeX64)world->setNativeShadowBufferReuse();
+        shaderWarmupEnabled=ShaderObjectCount!=0;
         struct StartupHooks {
             Device& device;
             bool pending=true;
@@ -4050,7 +4077,7 @@ public:
         {wchar_t config[MAX_PATH],key[64]={};char hotkey[64]={};const bool named=swprintf(config,MAX_PATH,L"%lsnorthlight-renderer.ini",rootPath)>=0; /* read once, here */
          const bool on=!named||GetPrivateProfileIntW(L"Renderer",L"SettingsOverlay",1,config)!=0; /* 0 = no settings input; window stability remains independent */
          if(named&&GetPrivateProfileStringW(L"Renderer",L"SettingsOverlayKey",L"",key,64,config))WideCharToMultiByte(CP_UTF8,0,key,-1,hotkey,sizeof hotkey,nullptr,nullptr); /* empty = Ctrl+Shift+F11 */
-         overlay=NorthlightOverlay::create(ext,on,hotkey,settingsService,[](const char* line){logf("%s",line);},presentation.dxvk);}
+         overlay=NorthlightOverlay::create(ext,on,hotkey,settingsService,[](const char* line){logf("%s",line);},presentation.dxvk,shaderWarmupEnabled);}
         particleOn=world->equipmentLightsOn();
         NorthlightParticleUploads::enabled.store(particleOn,std::memory_order_relaxed);
         NorthlightParticleTextures::enabled.store(true,std::memory_order_relaxed); // Aurora also needs the bounded CPU mip cache.
@@ -4341,13 +4368,46 @@ public:
             sampleFrame,particleRouteStats.draws,particleRouteStats.entered,particleRouteStats.shaderClassifications,particleRouteStats.budgetRejected);
         if(n.materialViews)logf("MATERIAL_VIEW_SYNC frame=%u requests=%u updates=%u",sampleFrame,n.materialViews,n.materialViewUpdates);
     }
-    // The settings window over the finished frame (game UI included): once per presented frame of the implicit swap chain, on both
-    // Present paths (Device and SwapChain reach finishFrame), last before the real Present. Closed with nothing pending: atomic loads
-    // only. Its own failures turn only the overlay off.
+    void advanceShaderWarmup(){
+#ifdef NORTHLIGHT_EXTERNAL_ASSETS
+        const auto now=GetTickCount64();
+        if(!shaderWarmupStarted){
+            shaderWarmupStarted=now; // Give the loading card one Present before submitting work.
+            return;
+        }
+        const auto deadline=now+3;
+        do{
+            const auto& shader=NorthlightAssets::Shaders[shaderWarmupCompleted];
+            const HRESULT hr=ext->warmShader(reinterpret_cast<const DWORD*>(NorthlightAssets::data+shader.offset),shader.vertex);
+            if(hr==D3DERR_DEVICELOST)return;
+            ++shaderWarmupCompleted;
+            if(FAILED(hr)){
+                ++shaderWarmupFailed;
+                logf("SHADER_WARMUP create failed shader=%s status=0x%08lx",shader.name,(unsigned long)hr);
+            }
+        }while(shaderWarmupCompleted<ShaderObjectCount&&GetTickCount64()<deadline);
+        if(shaderWarmupCompleted==ShaderObjectCount){
+            shaderWarmupEnabled=false;
+            shaderWarmupFinished=GetTickCount64();
+            logf("SHADER_WARMUP completed=%u/%u failed=%u elapsedMs=%llu",shaderWarmupCompleted,ShaderObjectCount,
+                 shaderWarmupFailed,(unsigned long long)(shaderWarmupFinished-shaderWarmupStarted));
+        }
+#endif
+    }
+    // Draw only at the primary swap chain's Present, after the game's scene.
     void drawOverlay(bool implicitChain){
-        if(!implicitChain||!overlay||!overlay->visible())return;
-        ExtensionDevice::RawScope raw(*ext);SavedState saved(ext,&stateBlocks);
-        if(saved.ok){reportHdrStatus(false);overlay->draw(hdr.active?effectiveHdrSettings().uiWhite:0,hdr.active?hdrPresentBack:nullptr);}
+        if(!implicitChain)return;
+        const bool warming=shaderWarmupEnabled;
+        const auto warmupReady=[&]{return shaderWarmupFinished&&GetTickCount64()-shaderWarmupFinished<650;};
+        if(!warming&&!warmupReady()&&(!overlay||!overlay->visible()))return;
+        ExtensionDevice::RawScope raw(*ext);
+        if(warming&&ext->TestCooperativeLevel()==D3D_OK)advanceShaderWarmup();
+        const NorthlightOverlay::ShaderWarmupProgress progress{
+            shaderWarmupCompleted,ShaderObjectCount,shaderWarmupFailed};
+        const auto* status=((warming&&shaderWarmupEnabled)||warmupReady())?&progress:nullptr;
+        if(!overlay||(!status&&!overlay->visible()))return;
+        SavedState saved(ext,&stateBlocks);
+        if(saved.ok){reportHdrStatus(false);overlay->draw(hdr.active?effectiveHdrSettings().uiWhite:0,hdr.active?hdrPresentBack:nullptr,status);}
     }
     void finishFrame(bool implicitChain=true) {
         Guard mirrorLock(mirrorState.gate);
@@ -4670,8 +4730,9 @@ public:
             sampledDrawTimers()&&cpuFrequency.QuadPart>0?double(cpuAoActorCapture)*1e6/double(cpuFrequency.QuadPart):-1.0);
         if(sampled()&&diagnostics()&&selectedBackend==NorthlightBackend::Kind::Native&&streamStats){
             const auto copies=NorthlightReplayCopies::uploadStats();
-            logf("NATIVE geometry uploads frame=%u hits=%llu servedBytes=%llu residentBytes=%zu",frame,
-                 (unsigned long long)copies.hits,(unsigned long long)copies.served,copies.resident);
+            logf("NATIVE geometry uploads frame=%u hits=%llu servedBytes=%llu residentBytes=%zu leased=%llu leasedBytes=%llu",frame,
+                 (unsigned long long)copies.hits,(unsigned long long)copies.served,copies.resident,
+                 (unsigned long long)copies.leased,(unsigned long long)copies.leasedBytes);
         }
         if(sampled()&&effectCoverage.draws)logf("EFFECT_COVERAGE frame=%u draws=%u binds=%u active=%u pairedDraws=%u resolves=%u reusedResolves=%u maskOverrides=%u shaderLookupsAvoided=%u attachmentsReused=%u",frame,effectCoverage.draws,effectCoverage.bindings,unsigned(effectCoverage.active()),effectCoverage.pairedDraws,effectCoverage.resolveCopies(),effectCoverage.resolveReuses(),effectCoverage.writeMaskOverrides(),gateFrame?effectCoverageShaderSkips:0u,mirrorState.coverageTargetReuses);
         if(gameIndexedPair){

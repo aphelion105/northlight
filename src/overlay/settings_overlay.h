@@ -13,6 +13,7 @@ namespace NorthlightNativeClient { struct VulkanSettingsHost; }
 
 namespace NorthlightOverlay {
 using Log=void(*)(const char* line);
+struct ShaderWarmupProgress;
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
 void requestOpen() noexcept;
 #endif
@@ -28,21 +29,21 @@ public:
     // Draws onto back buffer 0 of the implicit swap chain, in its own BeginScene/EndScene. Call only for a Present of that
     // swap chain. The caller holds a RawScope and a SavedState: state need not be restored.
     // uiWhite=0 uses SDR; positive nits select linear scRGB output.
-    virtual void draw(float uiWhite=0,IDirect3DSurface9* output=nullptr)=0;
+    virtual void draw(float uiWhite=0,IDirect3DSurface9* output=nullptr,const ShaderWarmupProgress* warmup=nullptr)=0;
     // Before the device's Reset: releases every D3DPOOL_DEFAULT object (recreated lazily by the next draw).
     virtual void invalidate()=0;
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
-    virtual void drawVulkan(HWND, unsigned, unsigned) {}
+    virtual void drawVulkan(HWND, unsigned, unsigned,const ShaderWarmupProgress* =nullptr) {}
 #endif
 };
-// enabled=false ([Renderer] SettingsOverlay=0): logs that and returns nullptr; this call installs no subclass or settings input.
+// enabled=false ([Renderer] SettingsOverlay=0) installs no settings input. startupProgress allows the passive status card.
 // The independent renderer-stability lifecycle below may already own the shared subclass. hotkey: the
 // SettingsOverlayKey text ("Ctrl+Shift+F11"; empty or null = that default; unusable = the default and one log line).
 // service may be null (the window then says the settings are unavailable). device is the real (extension) device; it is AddRef'ed.
-std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* hotkey,std::shared_ptr<NorthlightSettings::Service> service,Log log,bool dxvk=false);
+std::unique_ptr<Overlay> create(IDirect3DDevice9* device,bool enabled,const char* hotkey,std::shared_ptr<NorthlightSettings::Service> service,Log log,bool dxvk=false,bool startupProgress=false);
 #if defined(NORTHLIGHT_NATIVE_GX) || defined(NORTHLIGHT_OVERLAY_VULKAN)
 std::unique_ptr<Overlay> createVulkan(HWND window, const NorthlightNativeClient::VulkanSettingsHost& host,
-    const char* hotkey, std::shared_ptr<NorthlightSettings::Service> service, Log log);
+    const char* hotkey, std::shared_ptr<NorthlightSettings::Service> service, Log log, bool settingsInput=true);
 #endif
 } // namespace NorthlightOverlay
 

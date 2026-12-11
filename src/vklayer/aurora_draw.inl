@@ -95,7 +95,7 @@ void auroraPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCrea
     variant.flags&=~VK_PIPELINE_CREATE_DERIVATIVE_BIT;
     variant.basePipelineHandle=VK_NULL_HANDLE;variant.basePipelineIndex=-1;
     variant.pStages=shaders;
-    const auto created=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&variant,nullptr,&result.styled);
+    const auto created=dev->createNorthlightPipeline(variant,&result.styled);
     if(auroraCaptureEnabled)logf("AURORA variant pipeline=%llx status=%d",hid(original),int(created));
     if(auroraMask(dev)&&fragmentModule(dev->aurora.repairedFragment,AuroraRepaired_frag_spv,sizeof AuroraRepaired_frag_spv)){
         {
@@ -117,7 +117,7 @@ void auroraPipeline(Device* dev,VkPipeline original,const VkGraphicsPipelineCrea
             attachment.colorWriteMask&=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
             auto repairedBlend=*blend;repairedBlend.pAttachments=&attachment;
             variant.pColorBlendState=&repairedBlend;
-            const auto repaired=dev->CreateGraphicsPipelines(dev->handle,VK_NULL_HANDLE,1,&variant,nullptr,&result.repaired);
+            const auto repaired=dev->createNorthlightPipeline(variant,&result.repaired);
             if(auroraCaptureEnabled)logf("AURORA repaired pipeline=%llx status=%d",hid(original),int(repaired));
         }
     }

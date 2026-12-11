@@ -2,6 +2,8 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include "d3d11_contact.h"
+#include "d3d11_shader_warmup.h"
+#include "../overlay/shader_warmup_overlay.h"
 #include "d3d11_appearance.h"
 #include "d3d11_shadows.h"
 #include "../vklayer/vklayer_logic.h"
@@ -139,6 +141,7 @@ struct Frame {
     NorthlightWmoContext::Lighting sky;
 };
 struct __declspec(uuid("4f69c4e8-a53e-4e31-b66c-fb59bc3893eb")) Device {
+    ShaderWarmup shaderWarmup;
     Contact contact;
     std::unique_ptr<ColorChainTimer> colorChainTimer;
     std::unique_ptr<FogGpuProfile> fogProfile;
@@ -526,9 +529,19 @@ void endSwapchain(api::swapchain *chain,bool) {
     auto *s=chain->get_device()->get_private_data<Device>();
     if (s && s->chain==chain) {
         auto queries=std::move(s->particleQueries);
+        auto shaders=std::move(s->shaderWarmup);
         *s=Device{};
         s->particleQueries=std::move(queries);
+        s->shaderWarmup=std::move(shaders);
     }
+}
+void shaderWarmupOverlay(api::effect_runtime *runtime) {
+    if (runtime->get_device()->get_api()!=api::device_api::d3d11) return;
+    auto *s=runtime->get_device()->get_private_data<Device>();
+    if (!s || !s->chain || s->chain->get_hwnd()!=runtime->get_hwnd() || !s->shaderWarmup.visible()) return;
+    const NorthlightOverlay::ShaderWarmupProgress progress{
+        s->shaderWarmup.completedCount(),ShaderWarmup::total(),s->shaderWarmup.failedCount()};
+    NorthlightOverlay::drawShaderWarmup(progress,std::clamp(ImGui::GetFontSize()/16.f,1.f,1.8f));
 }
 void settingsOverlay(api::effect_runtime *runtime) {
     if (runtime->get_device()->get_api()!=api::device_api::d3d11) return;
@@ -2443,6 +2456,7 @@ void destroyParticleQuery(api::device *dev,api::query_heap heap) {
 void present(api::command_queue *,api::swapchain *chain,const api::rect *,const api::rect *,uint32_t,const api::rect *) {
     auto *s=chain->get_device()->get_private_data<Device>();
     if (s && s->chain==chain) {
+        if(s->device)s->shaderWarmup.advance(s->device.Get());
         if (s->capture.active && s->weather && s->frame.snowDraws) {
             char msg[180];std::snprintf(msg,sizeof msg,
                 "Northlight D3D11 captured native snow packets=%u primitives=%llu largestPacket=%u attempts=%u visible=%d",
@@ -2511,6 +2525,7 @@ BOOL WINAPI DllMain(HINSTANCE dll,DWORD reason,LPVOID) {
     if (reason==DLL_PROCESS_ATTACH) {
         if (!register_addon(dll)) return FALSE;
         register_overlay("Northlight",settingsOverlay);
+        register_event<addon_event::reshade_overlay>(shaderWarmupOverlay);
         register_event<addon_event::init_device>(onDevice);
         register_event<addon_event::create_swapchain>(createChain);
         register_event<addon_event::resolve_texture_region>(resolve);

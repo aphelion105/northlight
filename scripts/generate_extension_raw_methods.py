@@ -6,6 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths  # noqa: E402
 CONTROL = {'BeginStateBlock', 'EndStateBlock', 'CreateStateBlock', 'Reset', 'SetSoftwareVertexProcessing', 'SetNPatchMode'}
 TEXTURE_CREATION = {'CreateTexture', 'CreateVolumeTexture', 'CreateCubeTexture'}
+SHADER_CREATION = {'CreateVertexShader', 'CreatePixelShader'}
 # 0.3.149: not mirrored, so they already went straight to the backend. Counted
 # pass-through overrides only (per-type call counts on sampled frames). The mock
 # test API has no such methods, so they are left out of that build.
@@ -51,7 +52,7 @@ def generated():
         names.append(name)
     for line in forwarders.splitlines():
         method = re.search(r'HRESULT STDMETHODCALLTYPE (\w+)\(', line)
-        if not method or method.group(1) in selected or method.group(1) in COUNTED or not barrier(method.group(1)):
+        if not method or method.group(1) in selected or method.group(1) in COUNTED or method.group(1) in SHADER_CREATION or not barrier(method.group(1)):
             continue
         name = method.group(1)
         signature, call = line.split('{ return real->', 1)

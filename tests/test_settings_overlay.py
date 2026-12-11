@@ -4,7 +4,7 @@
 
 Static: the DLL build compiles the overlay and ImGui translation units with the overlay's ImGui config;
 the overlay never touches the game client (no process-memory or protection calls, no client address
-literals, no CVar functions); [Renderer] SettingsOverlay=0 creates nothing and hooks no window; the
+literals, no CVar functions); [Renderer] SettingsOverlay=0 can show passive startup progress and hooks no window; the
 window procedure forwards everything it does not swallow and restores the previous procedure only while
 it is still the current one; renderer.cpp draws once per presented frame from finishFrame (both Present
 paths), inside a RawScope and SavedState, releases the overlay's device objects before Reset and the
@@ -91,7 +91,10 @@ check('if(current!=reinterpret_cast<LONG_PTR>(&windowProcedure))return;' in unin
 # invalidated before the real Reset; destroyed before the extension device.
 draw = renderer[renderer.index('void drawOverlay(bool implicitChain){'):]
 draw = draw[:draw.index('\n    }\n')]
-check('if(!implicitChain||!overlay||!overlay->visible())return;' in draw and 'ExtensionDevice::RawScope raw(*ext);SavedState saved(ext,&stateBlocks);' in draw, 'drawOverlay(): closed check first, then RawScope and SavedState')
+check(draw.index('if(!implicitChain)return;') < draw.index('ExtensionDevice::RawScope raw(*ext);')
+      < draw.index('SavedState saved(ext,&stateBlocks);') < draw.index('overlay->draw(')
+      and 'if(!overlay||(!status&&!overlay->visible()))return;' in draw,
+      'drawOverlay(): primary swap chain only, draw live settings or startup status under RawScope and SavedState')
 finish = renderer[renderer.index('    void finishFrame(bool implicitChain=true) {'):]
 finish = finish[:finish.index('\n    }\n')]
 check(finish.count('drawOverlay(implicitChain);') == 2 and finish.index('extensionWork("frame finish"') < finish.rindex('drawOverlay(implicitChain);'), 'finishFrame(): overlay after the frame finish, also on the fault path')

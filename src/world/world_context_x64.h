@@ -58,4 +58,11 @@ inline bool readView(float (&rotation)[16]){
 inline bool readSky(unsigned char (&sky)[SkySize]){
     return readSkyWith(static_cast<bool(*)(uintptr_t,void*,size_t)>(readFrame),worldImage(),sky);
 }
+
+struct RenderMatrices {float origin[3],view[16],projection[16];};
+inline bool readRenderMatrices(RenderMatrices& out){
+    const auto& [base,layout]=worldImage();
+    return base&&layout.renderOrigin&&readFrame(base+layout.renderOrigin,out.origin)&&
+        readFrame(base+layout.renderView,out.view)&&readFrame(base+layout.renderProjection,out.projection);
+}
 }

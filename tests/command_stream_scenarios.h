@@ -1376,7 +1376,15 @@ struct Game {
         case 25:{if(auto* s=any(surf)){dev->SetRenderTarget(r(2)?0:1,s);IDirect3DSurface9* g=nullptr;dev->GetRenderTarget(0,&g);log("grt "+std::to_string(idOf(g)));if(g)g->Release();}break;}
         case 26:{if(auto* a=any(surf))if(auto* b=any(surf)){RECT rc{0,0,8,8};dev->StretchRect(a,&rc,b,nullptr,(D3DTEXTUREFILTERTYPE)1);dev->ColorFill(b,&rc,r(1000));}break;}
         case 27:{IDirect3DQuery9* q=nullptr;if(r(3)==0&&queries.size()<4&&dev->CreateQuery((D3DQUERYTYPE)9,&q)==D3D_OK)queries.push_back(q);
-            if(auto* qq=any(queries)){qq->Issue(D3::kIssueEnd);DWORD v=0;HRESULT hr;int spins=0;while((hr=qq->GetData(&v,4,0))==S_FALSE&&++spins<100000)std::this_thread::yield();log("q "+std::to_string(hr)+" "+std::to_string(v));}break;}
+            if(auto* qq=any(queries)){
+                qq->Issue(D3::kIssueEnd);DWORD v=0;HRESULT hr;
+                const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+                while((hr=qq->GetData(&v,4,0))==S_FALSE){
+                    CHECK(std::chrono::steady_clock::now()<deadline);
+                    std::this_thread::yield();
+                }
+                log("q "+std::to_string(hr)+" "+std::to_string(v));
+            }break;}
         case 28:{if(r(4)==0&&blocks.size()<4){if(r(2)){IDirect3DStateBlock9* sb=nullptr;if(dev->CreateStateBlock((D3DSTATEBLOCKTYPE)1,&sb)==D3D_OK)blocks.push_back(sb);}
                 else{dev->BeginStateBlock();dev->SetRenderState((D3DRENDERSTATETYPE)(1+r(250)),r(100));IDirect3DStateBlock9* sb=nullptr;if(dev->EndStateBlock(&sb)==D3D_OK)blocks.push_back(sb);}}
             else if(!blocks.empty()){auto* sb=blocks[r(unsigned(blocks.size()))];if(r(2))sb->Apply();else sb->Capture();DWORD v=0;dev->GetRenderState((D3DRENDERSTATETYPE)(1+r(250)),&v);log("ap "+std::to_string(v));}break;}
