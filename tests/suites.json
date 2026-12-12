@@ -18,6 +18,8 @@
       "test_lens_wiring.py",
       "test_synced_slots_wiring.py",
       "test_command_stream_wiring.py",
+      "test_effect_diagnostic_wiring.py",
+      "test_diagnostics_switch.py",
       "test_upload_locks.py",
       "test_weather_wiring.py",
       "test_rain_mask.py",

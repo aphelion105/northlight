@@ -18,8 +18,61 @@ FILES=['renderer.cpp','world_renderer.h','world_atmosphere_frame.inl','world_fra
        'shadow_blob_filter.h','water_renderer.h','gpu_profile.h','gpu_frame_timer.h','world_diagnostics.h','world_replay_probe.inl','world_replay_upload.inl','world_rigid_memory.inl']
 # 0.3.149: profiling()/profileSampled() = RenderProfile, which requires Diagnostics=1 (NorthlightQuality::renderProfile).
 GATES=('NorthlightDiagnostics::enabled()','diagnostics()','sampled()','captureSampled','if(diagnostics)','shadowFate.active()','sampledFrame','profiling()','profileSampled()','if(lightingClock)','profile->recording()','materialProfile->recording()','if(profileThisBuild)','if(resetProfile)')
+# Only the positive guards count. The outer Vulkan eligibility condition
+# also admits memory snapshots when renderer diagnostics are off.
+GATES+=('if(sampledDrawTimers()&&','if(session.diagnostics&&','if(session.profile&&')
 # Ungated lines that stay with Diagnostics=0: format prefix -> label.
 KEEP={
+ 'STRESS_SHADOW_REQUEST frame=':'explicit stress route, replacement changed',
+ 'STRESS_SHADOW_OWNER frame=':'explicit stress route, native owner changed',
+ 'STRESS_SHADOW_READY frame=':'only called from the replacement transition',
+ 'STRESS_RENDER frame=':'explicit stress route, every eighth frame',
+ 'WEATHER_PARITY present=':'requested late-weather parity capture',
+ 'GI_PARITY_FAILURE present=':'fixed GI checkpoint timed out',
+ 'QA_SCENE unavailable reason=':'recording initialization or capture error',
+ 'QA_SCENE saved first=':'completed QA recording',
+ 'TIDEGLASS water-core.dll is missing':'water integration startup failure',
+ 'TIDEGLASS x64 layout preflight cpuMs=':'water integration startup',
+ 'TIDEGLASS cooperative integration active.':'water integration startup',
+ 'NATIVE_DIRECT shader warmup ms=':'device shader policy',
+ 'NATIVE_DIRECT native shader warmup ms=':'native device shader policy',
+ 'NATIVE more lights replay active=':'replay device startup',
+ 'SCENE_SHADER_CLOCK device=':'explicit shader clock calibration',
+ 'SDR native DXGI create failed status=':'native output creation error',
+ 'SDR native DXGI Present failed status=':'native presentation error',
+ 'SDR native DXGI Present frame=':'first successful SDR presentation',
+ 'HDR native DXGI Present frame=':'first successful HDR presentation',
+ 'HDR native DXGI Occluded frame=':'first occluded HDR presentation',
+ 'SHADER_WARMUP create failed shader=':'shader creation error',
+ 'SHADER_WARMUP completed=':'shader warmup completed',
+ 'HDR_PRESENT_CAPTURE frame=':'explicit HDR capture request',
+ 'MEMORY native view-distance pressure=':'native view distance limit changed',
+ 'X64 D3D9 passthrough: required effect':'missing device capabilities',
+ 'DXVK x86 GPU priority previous=':'device startup priority verdict',
+ 'X64 camera layout %s':'device startup layout verdict',
+ 'CreateDevice: Northlight allocation failed':'device allocation error',
+ 'CreateDevice: Northlight initialization failed':'device initialization error',
+ 'Northlight Outland planet model=':'model initialization',
+ 'VULKAN_DIAGNOSTICS logging=':'debug settings changed',
+ 'VULKAN_MEMMAP could not queue':'explicit memory sampler queue error',
+ 'NORTHLIGHT private desktop: %s factory':'device factory startup',
+ 'NORTHLIGHT native client: D3D9 factory attached':'device factory startup',
+ 'Native graphics settings: could not read':'startup settings error',
+ 'Vulkan appearance preset unavailable':'preset error',
+ 'Vulkan celestial profiles: %s':'profile parse error',
+ 'Vulkan terrain shadow profiles: %s':'profile parse error',
+ 'Vulkan settings: could not load startup':'startup settings error',
+ 'Vulkan settings: %s':'settings exception',
+ 'Vulkan settings: unknown error':'settings exception',
+ 'NORTHLIGHT Vulkan components GI=':'component hotkey',
+ 'NORTHLIGHT Vulkan effects %s':'master hotkey',
+ 'VULKAN_GPU_CAPTURE frame=':'explicit GPU capture completed',
+ 'VULKAN_GPU_CAPTURE failed frame=':'explicit GPU capture failed',
+ 'VULKAN_GPU_CAPTURE could not start writer':'capture writer error',
+ 'HDR native D3D9On12 factory=':'device factory startup',
+ 'X64 Direct3DCreate9 factory=created':'device factory startup',
+ 'WORLD shadow projection unavailable frame=':'diagnostic capture write error',
+ 'CELESTIAL clock artwork replaced index=':'once per clock texture identity',
  'NATIVE_M2 client12340=':'start-up: one build signature verdict',
  'NATIVE_ADT_COVERAGE ':'sampled native ADT metadata carried by the draw command',
  'NATIVE_ADT_EXTENTS ':'sampled native ADT metadata mismatch',
@@ -192,13 +245,42 @@ KEEP={
 def conditions(s,pos):
     out=[];j=max(s.rfind(';',0,pos),s.rfind('{',0,pos),s.rfind('}',0,pos));out.append(s[j+1:pos])
     depth=0;k=pos
-    while k>0:
+    while k>0 and len(out)<6:
         k-=1;c=s[k]
         if c=='}':depth+=1
         elif c=='{':
             if depth==0:j=max(s.rfind(';',0,k),s.rfind('{',0,k),s.rfind('}',0,k));out.append(s[j+1:k])
             else:depth-=1
     return out
+def indirect_gate(file,source,position,fmt):
+    if file=='renderer.cpp' and fmt.startswith('VULKAN_SPELLTRACE frame='):
+        patch=(fp.SCRIPTS/'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
+        # Both initial configuration and live updates close the trace when diagnostics are off.
+        calls=re.findall(r'^\+\s*GxEffects::ConfigureSpellTrace\((.*)\);',patch,re.M)
+        assert calls==['quality.diagnostics ? quality.spellTrace : 0']*2
+        assert 'if (!g_spellTrace.remaining && !capture) return;' in patch
+        assert 'g_spellTrace.configured && DiagnosticsRequested(NorthlightDiagnosticCapture::Fog)' in patch
+        return True
+    if file=='world_renderer.h' and fmt.startswith('WORLD live terrain slow '):
+        upload=source[source.rindex('NorthlightLiveTerrainGPU::DriverTiming driverTiming;',0,position):position]
+        assert 'struct DriverTiming {double createMs=0,lockMs=0,copyMs=0,unlockMs=0;};' in fp.src('live_terrain_gpu.h').read_text()
+        assert 'NorthlightDiagnostics::enabled()?&driverTiming:nullptr' in upload
+        assert upload.rstrip().endswith('if(driverTiming.createMs+driverTiming.lockMs+driverTiming.copyMs+driverTiming.unlockMs>8)')
+        return True
+    return False
+
+def terrain_callback(source,position):
+    # These lambdas forward the program cache's messages. Check both the caller
+    # and the producer so a new, unbounded log cannot reuse the same callback.
+    prefix=source[source.rfind('\n    }',0,position):position]
+    if not any('terrainShadowPrograms.'+name+'(' in prefix for name in ('neutral','coverage')):
+        return None
+    programs=fp.src('terrain_shadow_programs.h').read_text()
+    assert programs.count('log(')==2
+    assert re.search(r'if\(replacement.value&&neutralReports_\+\+<4\)\s*log\("TERRAIN SHADOW patched ',programs)
+    assert re.search(r'if\(coverageReports_\+\+<8\)\s*log\("TERRAIN SHADOW farCoverage=',programs)
+    return 'terrain shader registration reports capped at four and eight'
+
 gated,kept,unknown=[],[],[]
 for f in FILES:
     s=fp.src(f).read_text()
@@ -207,7 +289,8 @@ for f in FILES:
         fmt=re.match(r'(?:logf|deferLogf)\("([^"]{0,60})',s[m.start():]);fmt=fmt.group(1) if fmt else s[m.start():m.start()+30].replace('\n',' ')
         if fmt.startswith('const char*'):continue # comment text
         where=f'{f}:{s.count(chr(10),0,m.start())+1}'
-        if any(g in c for c in conditions(s,m.start())[:6] for g in GATES):gated.append((where,fmt));continue
+        if any(g in c for c in conditions(s,m.start()) for g in GATES) or indirect_gate(f,s,m.start(),fmt):
+            gated.append((where,fmt));continue
         label=next((v for k,v in KEEP.items() if fmt.startswith(k)),None)
         if f=='world_renderer.h' and fmt.startswith('logf(format,args...);});'):
             begin=s.index('    bool ensureCloudNoise(){')
@@ -217,6 +300,8 @@ for f in FILES:
                 assert 'if(noiseFailed_||report)' in noise and 'DWORD(now-noiseReportAt_)>=60000' in noise
                 assert noise.count('log("WORLD fog clouds ')==2
                 label='cloud upload: one successful allocation or bounded failure per volume'
+            else:
+                label=terrain_callback(s,m.start())
         (kept if label else unknown).append((where,fmt,label))
 print(f'GATED (off with Diagnostics=0): {len(gated)} log sites');[print('  LOG ',w,f) for w,f in gated]
 print(f'KEPT with Diagnostics=0: {len(kept)}');[print('  ',w,f,'--',l) for w,f,l in kept]
@@ -225,7 +310,65 @@ assert not unknown,'ungated, unlabelled log sites:\n'+'\n'.join(f'{w} {f}' for w
 bank=fp.src('world_frame_constants.inl').read_text()
 r=source_text(fp.src('renderer.cpp'));w=source_text(fp.src('world_renderer.h'));mp=fp.src('material_profile.h').read_text()
 constructor=r[r.index('Device(IDirect3DDevice9* d,'):r.index('~Device() {')]
+def cpu_scopes_sampled(source):
+    # Hybrid draws return before both clocks on unsampled frames. Only
+    # exempt these scopes in that block, not similarly named clocks elsewhere.
+    hybrid=source.index('if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written);')
+    submit=source.index('result=modelNormals->hybridDraw(timedDraw,original,prove,written);',hybrid)
+    window=source[hybrid:submit]
+    assert 'CpuScope elapsed(&hybridTime);' in window and 'CpuScope submit(&submitTime);' in window
+    assert 'bool sampledDrawTimers()const{return NorthlightRenderThreadProbe::profiling()&&sampled();}' in source
+    assert 'const bool cleanupSample=sampled()&&NorthlightRenderThreadProbe::profiling();' in source
+    assert 'spellSampleOn=sampled();}return spellSampleOn;' in source
+    spell=source.index('const bool timed=sampledOnce();',source.index('bool spellDrawImpl('))
+    spell_end=source.index('\n    }',spell)
+    assert 'const bool wasSampled=sampled();' in source
+    direct=('sampled()','sampledDrawTimers()','sampledHookTimer()','sampledOnce()',
+            'sampledHdr?','sampledTimed?','sampledFrame?','cleanupSample?','diagnostics()',
+            '!sampled()&&NorthlightRenderThreadProbe::profiling()?')
+    for m in re.finditer(r'\bCpuScope \w+\s*\([^;]+;',source):
+        scope=m.group()
+        if hybrid<m.start()<submit and scope in ('CpuScope elapsed(&hybridTime);','CpuScope submit(&submitTime);'):
+            continue
+        if scope=='CpuScope cost(profile?&cpuNormalCapture:nullptr);':
+            if not source[:m.start()].rstrip().endswith('const bool profile=sampledDrawTimers();'):
+                return False
+            continue
+        if spell<m.start()<spell_end and scope in ('CpuScope flush(timed?&spellFlushTicks:nullptr);',
+                                                 'CpuScope record(timed?&spellRecordTicks:nullptr);'):
+            continue
+        if scope=='CpuScope probe(&sink);' and any('if(wasSampled&&diagnostics())' in c for c in conditions(source,m.start())):
+            continue
+        if not scope.split('(',1)[1].startswith(direct):
+            print('Unexpected CPU timing scope',scope)
+            return False
+    return True
+
+contact=fp.src('contact_ao_pass.h').read_text()
 checks={
+ 'Vulkan sampling flags follow the diagnostic and profile settings':
+   'const bool diagnostic=quality.diagnostics!=0;' in r and 'session.diagnostics=diagnostic;' in r
+   and 'const bool profile=NorthlightQuality::renderProfile(quality);' in r and 'session.profile=profile;' in r,
+ 'stress logging requires the explicit route and shadow handoffs are transitions':
+   'static const bool stress=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;' in r
+   and 'if(traceShadowHandoff()&&lastShadowRequest!=int(replace))' in r
+   and 'if(traceShadowHandoff()&&lastShadowOwner!=int(owned))' in r
+   and r.count('world->traceShadowReadiness(')==1
+   and 'static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;' in w
+   and 'if(stressRoute&&rendererFrame%8==0)' in w,
+ 'shader clock reads require explicit DXVK calibration':
+   'const char* calibration = std::getenv("NORTHLIGHT_PROFILE_SHADER_CLOCK");' in r
+   and 'if (calibration && std::strcmp(calibration, "1") == 0)' in r
+   and 'shaderClockReady = presentation.dxvk && shaderClock.initialize(d);' in r
+   and 'if (shaderClockReady && frame % 16 == 0)' in r,
+ 'HDR captures consume requests and presentation messages are latched':
+   'const bool hdrCapture=implicitChain&&(pending().load(std::memory_order_relaxed)&Hdr)&&take(Hdr);' in r
+   and 'if(hdrCapture)extensionWork("HDR diagnostic capture"' in r
+   and r.count('==S_OK&&!nativeHdrPresented)')==2 and r.count('nativeHdrPresented=true;')==2
+   and '==DXGI_STATUS_OCCLUDED&&!nativeHdrOccluded)' in r and 'nativeHdrOccluded=true;' in r,
+ 'clock artwork emits only the first replacement per index':
+   re.search(r'if\(!\(clockArtworkReported&\(1u<<index\)\)\)\{\s*logf\("CELESTIAL clock artwork replaced index=%d",index\);clockArtworkReported\|=1u<<index;',
+             fp.src('celestial_disc_renderer.h').read_text()),
  'weather capture is explicit and point PCSS warnings are latched':
    'if(consumeRequest&&!NorthlightDiagnosticCapture::take(NorthlightDiagnosticCapture::Weather))return;' in r
    and 'if(scopes&Weather)captureWeatherDiagnostics(' in r
@@ -263,20 +406,21 @@ checks={
  'normal GPU diagnostics consume explicit requests and automatic shadow captures stop at four':'gpuDiagnosticCaptures==~0u||gpuNormalDiagnosticRequested' in w and 'normalDiagnosticCapture=debug==0&&gpuNormalDiagnosticRequested;' in w and 'if(normalDiagnosticCapture)gpuNormalDiagnosticRequested=false;' in w and 'debug==1&&gpuDiagnosticArmed&&gpuDiagnosticCaptures<4' in w and 'if(world->diagnosticCaptureInLastRender()){' in r,
  'capture activation is creation-only':r.count('logf("NATIVE capture active=')==1 and 'if(captureReason){\n            target->setNativeCaptureDiagnostic(true);' in r,
  'canonical source membership is established at construction, with no silent private fallback':
-   'world=std::make_unique<WorldRenderer>(ext,gpuScene);' in constructor and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in constructor
+   'world=std::make_unique<WorldRenderer>(ext,gpuScene,sizeof(void*)==4&&native);' in constructor and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in constructor
    and w.count('gpuScene->attach(replaySnapshots)')==1 and 'throw std::runtime_error("Cannot join world capture sources")' in w
    and fp.src('auto_bump_renderer.h').read_text().count('gpuScene->attach(deferredSnapshots)')==1
    and 'throw std::runtime_error("Cannot join material capture sources")' in fp.src('auto_bump_renderer.h').read_text(),
  'material recording requires the sampled Diagnostics-dependent RenderProfile gate':r.count('materialProfile->beginFrame(')==1
-   and 'if(materialProfile)materialProfile->beginFrame(frame,world&&NorthlightQuality::renderProfile(world->surfaceSettings())&&NorthlightRenderThreadProbe::sampleFrame(frame));' in r
-   and 'bool recording()const{return active;}' in mp and 'endFrame();if(!sample)return;active=true;' in mp and 'active=false;parent=nullptr;' in mp,
+   and 'const bool profiling=world&&NorthlightQuality::renderProfile(world->surfaceSettings());' in r
+   and 'materialProfile->beginFrame(frame,profiling&&NorthlightRenderThreadProbe::sampleFrame(frame),profiling);' in r
+   and 'bool recording()const{return active;}' in mp and 'endFrame();if(fullScene&&timeline)' in mp
+   and 'if(!sample)return;active=true;' in mp and 'active=false;parent=nullptr;' in mp,
  'lighting clock only samples with diagnostics':'int64_t lightingClock=profileSampled()&&captureFrequency.QuadPart>0?QpcClock::now():0;' in w,
- 'CpuScope timings use sampled()':'const bool cleanupSample=sampled()&&NorthlightRenderThreadProbe::profiling();' in r and all('CpuScope' not in l or 'sampled' in l or 'diagnostics()' in l or 'CpuScope cost(cleanupSample?' in l
-   or any(scope in l for scope in ('CpuScope timing(timeAOBlur?&aoBlurSetup:nullptr)','CpuScope timing(timeAOBlur?&aoBlurSubmit:nullptr)'))
-   for l in r.splitlines() if 'CpuScope ' in l and '(' in l and 'struct' not in l),
+ 'CpuScope timings use sampled()':cpu_scopes_sampled(r),
  'AO blur scope predicate requires an active sampled GPU profile':
-   fp.src('contact_ao_pass.h').read_text().count('const bool timeAOBlur=gpuProfile->recording()&&cpuClockAvailable;')==1
-   and '{width,height,aoMethod,contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,constants[7],constants[8]}' in r
+   contact.count('const bool timeAOBlur=gpuProfile->recording()&&cpuClockAvailable;')==1
+   and re.findall(r'CpuScope timing\(([^;]+)\);',contact)==['timeAOBlur?&aoBlurSetup:nullptr','timeAOBlur?&aoBlurSubmit:nullptr']
+   and '{width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,constants[7],constants[8]}' in r
    and 'bool recording()const {return active_>=0&&!disabled_;}' in fp.src('gpu_profile.h').read_text(),
  'world capture: raw sample frame in, diagnostics gated inside':(lambda route:
    len(re.findall(r'world->capture(?:UP)?\([^;]+;',route))==2
@@ -308,20 +452,25 @@ checks={
  'point/envelope diagnostics gated and sampled once per rendered frame':(lambda t:t.count('const bool diagnostics=replayBoundsDiagnosticSample();')==2 and 'if(!NorthlightDiagnostics::enabled()||(frames&&frames%120)||(replayBoundsLogSeen&&replayBoundsLogFrame==frames))return false;' in t)(fp.src('world_shadow_bounds.inl').read_text()),
 }
 for name,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+name)
-assert all(checks.values())
-print('PASS Diagnostics=0 audit: every periodic line gated, only start-up/settings/error/capped/event/user-triggered lines remain')
+assert all(checks.values()),[name for name,ok in checks.items() if not ok]
+print('PASS Diagnostics=0 audit of periodic logs, explicit probes and bounded events')
 
 # 0.3.176 (U0/S0): no log write inside the selection and upload effects buckets. From the start of
 # WorldRenderer::render() to its Upload mark (the selection span, then the upload span), every
 # function reachable by an unqualified call (member functions of the world renderer's files; calls on
 # other objects and namespaces excluded) is searched for logf(. Early exits (blocks ending in
 # return false) are excluded: they never reach the Upload mark, so their time rolls into a later
-# bucket. What remains may only be error or one-off event lines; the sampled lines (MODEL GPU
+# bucket. Allow errors, one-off events and explicitly checked diagnostic probes. The sampled lines (MODEL GPU
 # cache/bulk/policy/clears, MODEL shadow actors/selection, RIGID memory/event, WORLD actor packets)
 # are deferLogf, written by flushDeferredLogs() from endFrame(). Counterfactual: with deferLogf
 # turned back into logf the audit must find those lines.
 SPAN_FILES=['world_renderer.h','world_shadow_experiment.inl','world_point_rendering.inl','world_shadow_bounds.inl','world_replay_probe.inl','world_replay_upload.inl','world_rigid_memory.inl','world_diagnostics.h']
 SPAN_ALLOWED={'JOBS workers':'start-up: the replay worker pool starts once','JOBS unavailable':'start-up: the failed worker startup is latched','WORLD elided page missed':'capped error: first 12 staging misses per session, rebuild without page elision','PREPARE worker':'0.3.177: watchdog (at most 5 a session) / record exception (first 4)','WORLD DISABLED':'error (check())','GEOMETRY MEMORY':'warning: allocation deferral','WORLD pending mesh released':'event (0.3.156)',
+ 'GI_ACTOR_CAPTURE present=':'diagnostics gated parity capture',
+ 'GI_ACTOR_REQUEST present=':'diagnostics gated fixed-clock request',
+ 'WORLD native replay provision vertexMiB=':'diagnostics gated buffer allocation',
+ 'WORLD live terrain slow tick=':'slow upload warning with diagnostic driver timing',
+ 'WEATHER supplemental shelter worker unavailable':KEEP['WEATHER supplemental shelter worker unavailable'],
  'REPLAY_GEOMETRY_STAGING ':KEEP['REPLAY_GEOMETRY_STAGING '],
  'REPLAY_GEOMETRY_CHECKPOINT ':KEEP['REPLAY_GEOMETRY_CHECKPOINT '],
  'WORLD HDR material combinedAvailable=':'one-off capability event: combineTried_ is set before shader creation',
@@ -366,14 +515,32 @@ bad=[fmt for fmt in logs if not any(fmt.startswith(k) for k in SPAN_ALLOWED)]
 counter,_=span_logs([t.replace('deferLogf(','logf(') for t in texts])
 missed=[k for k in SPAN_DEFERRED if not any(fmt.startswith(k) for fmt in counter)]
 ra=source_text(fp.src('renderer.cpp'));ao=ra.index('NorthlightContactAO::render<CpuScope>')
-contact=fp.src('contact_ao_pass.h').read_text()
+end_start=w.index('void endFrame(bool retainPool=true,unsigned rendererFrame=0){')
+before_flush=w[end_start:w.index('flushDeferredLogs();',end_start)]
 span_checks={
  'lighting clock only samples with diagnostics':'int64_t lightingClock=profileSampled()&&captureFrequency.QuadPart>0?QpcClock::now():0;' in w,
- 'U0/S0: no logf( reachable between the selection/upload bucket marks except errors and one-off events':not bad,
+ 'U0/S0: no unclassified log calls in the selection and upload spans':not bad,
+ 'U0/S0: parity probes and buffer allocation require diagnostics':
+   re.search(r'if\(NorthlightFrameParityClock::enabled\(\)&&NorthlightDiagnostics::enabled\(\)\)\s*logf\("GI_ACTOR_CAPTURE ',w)
+   and re.search(r'if\(fixedGiActorClock&&NorthlightDiagnostics::enabled\(\)\)\s*logf\("GI_ACTOR_REQUEST ',w)
+   and 'if(NorthlightDiagnostics::enabled())logf("WORLD native replay provision ' in w,
+ 'U0/S0: weather worker failure is latched':
+   'if(weatherShelterUnavailable)return false;' in w
+   and 'weatherShelterUnavailable=true;logf("WEATHER supplemental shelter worker unavailable' in w,
  'U0/S0 counterfactual: the sampled lines are reachable there when not deferred':not missed and {'selectShadowReplays','uploadReplay','rigidMemoryInject','finishActorScene','uploadLiveTerrain'}<=reached,
  'U0/S0: the proxy has no log line from the AO mark to world->render()':('logf(' not in contact[contact.index('effectsBuckets.mark(Bucket::AO);'):]
     and 'logf(' not in ra[ao:ra.index('world->render(',ao)]),
- 'U0/S0: deferred lines follow only bounded equipment frame bookkeeping':'void endFrame(bool retainPool=true,unsigned rendererFrame=0){\n        gpuDiagnosticFrame=false;\n        equipmentBankAudit={};equipmentDrawAudit={};\n        if(equipmentLightsOn()){equipmentLights.nextFrame();equipmentCapture.nextFrame();particleLights.nextFrame();NorthlightParticleUploads::cache().nextFrame();}\n        flushDeferredLogs();' in w,
+ 'U0/S0: deferred lines follow only frame and equipment bookkeeping':
+   before_flush.replace('        skyBackgroundDrawn=false;\n','').rstrip()=="""void endFrame(bool retainPool=true,unsigned rendererFrame=0){
+        if(updateFrame){
+            if(!updateFrame->n[Updates::Stage])updateFrame->build=committedBuildId;
+            updateFrame->generation=meshGeneration;
+            updateFrame->request=active?active->requestId:0;updateFrame->serial=uploadedSerial;
+            updateProfile->finish();updateFrame=nullptr;
+        }
+        gpuDiagnosticFrame=false;
+        equipmentBankAudit={};equipmentDrawAudit={};
+        if(equipmentLightsOn()){equipmentLights.nextFrame();equipmentCapture.nextFrame();particleLights.nextFrame();NorthlightParticleUploads::cache().nextFrame();}""",
 }
 for name,ok in span_checks.items():print(('PASS ' if ok else 'FAIL ')+name)
 assert all(span_checks.values()),(bad,missed)
