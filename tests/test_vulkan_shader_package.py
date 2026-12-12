@@ -99,6 +99,13 @@ assert 'slot.lastUpload.reset()' in engine_patch
 assert engine_patch.count('visibility->writeTile(') == 2
 assert 'tile.texel(row * tileSide + col)' in engine_patch
 assert 'tile.texels.data()' not in engine_patch
+# The sky palette is a frame input even when atmospheric fog is disabled.
+sky_update = engine_patch.split("void NorthlightVulkan::UpdateAtmosphere(", 1)[1].split("void NorthlightVulkan::ApplyCelestialPalette", 1)[0]
+assert (sky_update.index("framePaletteValid = !submerged && day.m_showSky && worldPosition;")
+        < sky_update.index("UpdateRegionalPalette(map, eye, framePaletteValid)")
+        < sky_update.index("if (!framePaletteValid || (!atmosphericFog && !foreverSky))"))
+body = engine_patch.split("bool NorthlightVulkan::BeginCelestialBody(", 1)[1].split("\n+}", 1)[0]
+assert "quality.celestialEffects" in body and "FogEnabled" not in body and "worldFog" not in body
 opaque = engine_patch.split("void NorthlightVulkan::DrawOpaqueEffects(", 1)[1].split("bool NorthlightVulkan::DrawWorldInspection", 1)[0]
 passes = ("DrawAtmosphereVolume(*volumeDevice, map, true", "if (!importedDraw.drawn) depthReady |= DrawHorizonHaze",
           "DrawRegionalFog(*device, map", "DrawAtmosphereVolume(*volumeDevice, map, false", "DrawLocalFog(*lightingDevice")

@@ -75,8 +75,10 @@ template<class S> static void sameAsOld(const S& n,const OldSelection& o){
 static bool oldDue(const NorthlightPointShadow::RefreshSchedule& s,uint32_t now,size_t replays){return replays<256||uint32_t(now-s.updatedAt)>=33;}
 int main(){
     skyCloudCoverageAliases();
-    {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=0;assert(!pipelineWork(s));
-     for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
+    {Settings s;s.gi=s.worldShadows=s.worldFog=s.localLights=s.contactAO=s.autoBump=s.weather=s.celestialEffects=s.nightBrightness=s.auroraStrength=0;assert(!pipelineWork(s));
+     s.skyClouds=1;s.skyCloudCoverage=0;assert(!pipelineWork(s));
+     s.skyCloudCoverage=32;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.skyClouds=0;
+     for(auto field:{&Settings::gi,&Settings::worldShadows,&Settings::worldFog,&Settings::localLights,&Settings::contactAO,&Settings::autoBump,&Settings::weather,&Settings::celestialEffects,&Settings::nightBrightness,&Settings::auroraStrength}){s.*field=1;assert(pipelineWork(s));s.effects=0;assert(!pipelineWork(s));s.effects=1;s.*field=0;}
      s.localLights=1;s.localLightLimit=0;assert(!pipelineWork(s));
      s.godrays=1;assert(!pipelineWork(s));s.celestialEffects=1;s.celestialStyle=1;assert(pipelineWork(s)&&foreverCelestial(s));s.celestialEffects=0;assert(!foreverCelestial(s));}
     {Settings s;assert(giWork(s,true));assert(!giWork(s,false));s.giStrength=0;assert(!giWork(s,true));s.giStrength=1;assert(giWork(s,true));s.gi=0;assert(!giWork(s,true));

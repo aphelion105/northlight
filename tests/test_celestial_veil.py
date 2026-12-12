@@ -33,8 +33,8 @@ order=['if (applied || !enabled || failed || !projectionValid) return;',
        'applied = true;']
 at=[effects.index(s) for s in order]
 assert at==sorted(at),list(zip(order,at))
-veil_site=effects[effects.index('        if(renderCelestialSky){\n            const auto& haze'):effects.index('applied = true;')]
-assert 'if(renderCelestialSky){' in veil_site and 'SetRenderTarget' not in veil_site
+veil_site=effects[effects.index('        if(renderDiscs){\n            const auto& haze'):effects.index('applied = true;')]
+assert 'if(renderDiscs){' in veil_site and 'SetRenderTarget' not in veil_site
 assert 'IDirect3DSurface9* outputTarget=linearHdr?hdrPresentBack:saved.targets[0];' in effects
 
 native_patch=(fp.REPO/'scripts/integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')

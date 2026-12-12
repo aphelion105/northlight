@@ -3423,7 +3423,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
                          settings.nightBrightness||settings.staticShadows||settings.catalogueLamps||settings.probeGi||actorMirrorStartup;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
-    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
+    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
         auroraWorld(dev,state,settings);
         if(liveEffects&&settings.aurora&&pass.legacySecondary&&dev->aurora.maskResident.load(std::memory_order_acquire))

@@ -2820,9 +2820,11 @@ private:
     void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash,bool& claimed){
         using NorthlightSkyComposition::Role;
         const bool captureLayers=celestialDiscs&&celestialEnabled()&&!debugMode&&!worldDebug;
+        const bool observeAurora=!captureLayers&&enabled&&!failed&&world&&!debugMode&&!worldDebug&&
+            world->auroraMap()=="Northrend";
         const bool needSkyBoundary=enabled&&!failed&&!projectionValid&&!skySeen&&skyProjectionWidth;
         // A proven world band cannot own a sky layer, a clock overlay or the sky boundary.
-        if(!count||(!captureLayers&&!needSkyBoundary)||knownWorldViewport())return;
+        if(!count||(!captureLayers&&!observeAurora&&!needSkyBoundary)||knownWorldViewport())return;
         bool clockCandidate=false;
 #if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
         clockCandidate=captureLayers&&count<=4&&celestialDiscs->canClaimClockArtwork(applied);
@@ -2841,7 +2843,7 @@ private:
 #endif
         if(!skyBand&&!clockOverlay)return;
         if(needSkyBoundary&&band==Band::Sky&&hdrBackTarget())skySeen=true;
-        if(!captureLayers)return;
+        if(!captureLayers&&!observeAurora)return;
         static const bool narrowScope=[] {
             const char* value=std::getenv("NORTHLIGHT_TEST_SKY_NARROW_RAW");
             return value&&std::strcmp(value,"1")==0;
@@ -2851,14 +2853,14 @@ private:
         std::optional<ExtensionDevice::RawScope> raw;
         const auto requireRaw=[&]{if(!raw)raw.emplace(*ext,__FILE__,__LINE__);};
         if(!classifyMirrored)requireRaw();
-        if(skyBand){skyLayers.begin(frame);auroraBegin();}
+        if(skyBand){if(captureLayers)skyLayers.begin(frame);auroraBegin();}
         const unsigned generation=NorthlightMirrorResources::generation.load(std::memory_order_relaxed);
         if(skyTextureFrame!=frame||skyTextureGeneration!=generation){skyTextureFrame=frame;skyTextureGeneration=generation;skyTextures.clear();}
         DWORD blend=0;if(FAILED(ext->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend)))return;
         // The native procedural sky has no M2 material. Its opaque fill is a
         // background; uncatalogued alpha sprites retain their actual opacity.
         if(clockOverlay&&!blend)return;
-        role=skyBand?(blend?Role::Foreground:Role::Background):Role::Unknown;
+        role=captureLayers&&skyBand?(blend?Role::Foreground:Role::Background):Role::Unknown;
         IDirect3DBaseTexture9* texture=nullptr;
         if(SUCCEEDED(ext->GetTexture(0,&texture))&&texture&&texture->GetType()==D3DRTYPE_TEXTURE){
             auto entry=skyTextures.find(texture);
@@ -2876,7 +2878,7 @@ private:
             const auto& m=entry->second;
             // Zul'Drak's animated flash is an unlit M2 using the stock
             // Storm Peaks lightning texture and a separate cloud mask.
-            skyboxFlash=count==32&&m.format==D3DFMT_DXT1&&m.width==m.height&&
+            skyboxFlash=captureLayers&&count==32&&m.format==D3DFMT_DXT1&&m.width==m.height&&
                 ((m.width==128&&m.hash==0xf4227e1c77fc5837ull)||(m.width==64&&m.hash==0x85274eb1582f9328ull)||
                  (m.width==32&&m.hash==0xa32ce8387f6b0f1eull));
             if(skyBand&&NorthlightAuroraNative::candidate(m.hash,m.format,m.width,m.height)){
@@ -2884,6 +2886,7 @@ private:
                 if(auroraDiagnostic.armed())auroraDiagnostic.draw(ext,frame,spellArgs,m.hash);
                 auroraObserve();
             }
+            if(!captureLayers){drop(texture);return;}
 #if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
             if(count<=4&&NorthlightCelestialDiscRenderer::skyTriangles(type)&&hdrBackTarget()&&
                (band==Band::Sky||clockOverlay)){
@@ -2902,7 +2905,7 @@ private:
             else if(count>4&&diagnostics()&&skyLayerWarnings++<16)logf("SKYLAYERS uncatalogued hash=%016llx format=%u size=%ux%u primitives=%u topology=%u",(unsigned long long)m.hash,m.format,m.width,m.height,count,unsigned(type));
         }
         drop(texture);
-        if(!skyBand)return;
+        if(!captureLayers||!skyBand)return;
         if(role==Role::Native){skyLayers.preserveNative();role=Role::Background;}
         if(classifyMirrored&&!raw&&skyLayers.ready(frame)){
             IDirect3DSurface9* target=nullptr;
@@ -3574,7 +3577,7 @@ private:
             // Commit the WMO view only after admitting the depth of the same
             // main-target draw. Legacy clients may still need a later recovery.
             if(wmo&&(!hdrBackTarget()||(!world->wmoContext(vs,rows,admitDepth)&&
-               !(contactAO||worldDebug==SsaoView||world->frameRequirements().fog))))return;
+               !(contactAO||worldDebug==SsaoView||world->frameRequirements().fog||world->frameRequirements().sky||world->frameRequirements().weather))))return;
             if(model&&!screenModel&&!world->modelContext(vs))return;
             if(screenModel)world->menuContext(vs);
             if(tag==1&&world)world->terrainContext();

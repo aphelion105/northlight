@@ -339,7 +339,7 @@ void onSwapchain(api::swapchain *chain,bool) {
         return int(GetPrivateProfileIntW(L"Quality",key,fallback,ini.c_str()));
     };
     s->enabled=setting(L"Effects",1)!=0;
-    if (s->enabled && appearanceQuality.celestialEffects && appearanceQuality.skyCloudCoverage && s->clouds.init(d)) {
+    if (s->enabled && (appearanceQuality.celestialEffects || appearanceQuality.skyClouds) && appearanceQuality.skyCloudCoverage && s->clouds.init(d)) {
         s->clouds.coverage=.01f*appearanceQuality.skyCloudCoverage;
         s->clouds.artwork=appearanceQuality.skyClouds!=0;
         s->clouds.forever=NorthlightQuality::foreverCelestial(appearanceQuality);

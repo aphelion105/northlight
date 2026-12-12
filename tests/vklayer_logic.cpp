@@ -429,6 +429,28 @@ static void sharedQuality(){
     nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.reflection=0;
     nlvk::applySharedQuality(settings,quality,dry,nlvk::Evidence::all());
     CHECK(settings.tideglassSurface&&!settings.tideglassUnderwater&&!settings.tideglassMagma&&!settings.tideglassReflections&&!settings.tideglassStaticMirror);
+    // Every combination must survive translation without borrowing another family's enable bit.
+    for(unsigned mask=0;mask<512;++mask){
+        auto input=quality;
+        input.worldFog=mask&1;input.celestialEffects=(mask>>1)&1;input.skyClouds=(mask>>2)&1;
+        input.weather=bool(mask&8);input.contactAO=bool(mask&16);input.worldShadows=bool(mask&32);
+        input.localLights=bool(mask&64);input.gi=bool(mask&128);input.effects=bool(mask&256);
+        input.rainLens=input.snowLens=input.snowFrost=input.sandLens=input.shadowProvider=1;
+        auto isolated=settings;
+        nlvk::applySharedQuality(isolated,input,dry,nlvk::Evidence::all());
+        CHECK(isolated.worldFog==(input.effects&&input.worldFog));
+        CHECK(isolated.celestialEffects==(input.effects&&input.celestialEffects));
+        CHECK(isolated.skyClouds==(input.effects&&input.skyClouds));
+        CHECK(isolated.aurora==(input.effects?input.auroraStrength:0));
+        CHECK(isolated.nightBrightness==(input.effects?input.nightBrightness:0));
+        CHECK((isolated.strength>0)==(input.effects&&input.contactAO));
+        CHECK((isolated.staticShadows>0)==(input.effects&&input.worldShadows));
+        CHECK(isolated.catalogueLamps==(input.effects&&input.localLights));
+        CHECK(isolated.probeGi==(input.effects&&input.gi));
+        const bool weather=input.effects&&input.weather;
+        CHECK(isolated.rainLens==weather&&isolated.snowLens==weather);
+        CHECK(isolated.snowFrost==weather&&isolated.sandLens==weather);
+    }
     // (c) Effects=0 turns everything off, evidence or not
     quality.effects=0;
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
