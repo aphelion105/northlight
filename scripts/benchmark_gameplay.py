@@ -1,6 +1,7 @@
 """Measure the same live Dalaran, Ratchet and Valgarde workloads on Windows backends."""
 
 import argparse
+from collections import Counter
 from contextlib import ExitStack
 import csv
 import ctypes
@@ -500,6 +501,29 @@ def vulkan_effect_profile(lines, ticks):
             'gpu_samples': gpu_samples, 'total': summarize([frame['total'] for frame in frames]), 'passes': passes}
 
 
+def d3d11_percentiles(values):
+    samples = sorted(values)
+    return {'p50_ms': median(samples), 'p95_ms': samples[math.ceil(.95 * len(samples)) - 1]}
+
+
+def d3d11_color_chain(lines, ticks, frames):
+    gpu = []
+    copies = Counter()
+    for line in lines:
+        match = re.search(r'Northlight D3D11 color chain gpuMs=(\d+\.\d+) copies=(\d+) qpc=(\d+) qpcHz=(\d+)$', line)
+        if not match:
+            continue
+        ms, count, qpc, hz = match.groups()
+        tick, frequency = int(qpc) * 1_000_000_000, int(hz)
+        if frequency and ticks['start'] * frequency <= tick <= ticks['done'] * frequency:
+            gpu.append(float(ms))
+            copies[int(count)] += 1
+    if not gpu:
+        raise ValueError('Expected D3D11 color-chain GPU timestamps during the timing window')
+    return {'samples': len(gpu), 'gpu': d3d11_percentiles(gpu), 'frame': d3d11_percentiles(frames),
+            'intermediate_copies': dict(sorted(copies.items()))}
+
+
 def d3d11_fog_profile(lines, ticks, *, require_tiles=False):
     rows = []
     for line in lines:
@@ -518,10 +542,10 @@ def d3d11_fog_profile(lines, ticks, *, require_tiles=False):
         raise ValueError('The tiled actor fog march never ran during the timing window')
 
     def summarize(key):
-        samples = sorted(row[key] for row in rows if row[key] >= 0)
+        samples = [row[key] for row in rows if row[key] >= 0]
         if not samples:
             return {'samples': 0}
-        return {'samples': len(samples), 'p50_ms': median(samples), 'p95_ms': samples[math.ceil(.95 * len(samples)) - 1]}
+        return {'samples': len(samples), **d3d11_percentiles(samples)}
 
     return {'march': summarize('march_ms'), 'local_scattering': summarize('lamps_ms'), 'samples': rows}
 
@@ -612,6 +636,7 @@ def backend_evidence(args, output, scene=None):
         adapter = next((match[1] for line in passes
                         if (match := re.search(r'Running on (.+?) Driver [\d.]+\.$', line))), '')
         return {'renderer_active': active, 'device': device, 'adapter': adapter, 'world_pass': frame,
+                'regional_appearance': bool(re.search(r'\bgrade=1\b', frame)),
                 'water_samples': max(samples, default=0), 'tideglass_surface': any(samples),
                 'water_reflection_samples': max(reflected, default=0),
                 'water_surface_fog': bool(water_fog_mode),
@@ -1175,6 +1200,7 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_D3D11_BVH_TRAVEL'] = '1'
     for option, variable in (('profile_updates', 'NORTHLIGHT_PROFILE_UPDATES'),
                              ('profile_d3d11_fog', 'NORTHLIGHT_D3D11_PROFILE_FOG'),
+                             ('profile_d3d11_color_chain', 'NORTHLIGHT_D3D11_PROFILE_COLOR_CHAIN'),
                              ('shader_top', 'NORTHLIGHT_PROFILE_SHADER_TOP'), ('shader_pair', 'NORTHLIGHT_PROFILE_SHADER_PAIR'),
                              ('shader_spans', 'NORTHLIGHT_PROFILE_SHADER_SPANS'),
                              ('shader_pixels', 'NORTHLIGHT_PROFILE_SHADER_PIXELS'),
@@ -1183,6 +1209,9 @@ def measure(args, scene, output, client, report):
         if value := getattr(args, option, None):
             env[variable] = '1' if value is True else str(value)
             report.setdefault('profile_options', {})[variable] = env[variable]
+    if args.d3d11_direct_composite is not None:
+        env['NORTHLIGHT_D3D11_DIRECT_COMPOSITE'] = '1' if args.d3d11_direct_composite else '0'
+        report['d3d11_direct_composite'] = args.d3d11_direct_composite
     if getattr(args, 'd3d11_fog_tiles', False):
         env['NORTHLIGHT_D3D11_FOG_TILES'] = '1'
         report['d3d11_fog_tiles'] = True
@@ -1458,6 +1487,8 @@ def measure(args, scene, output, client, report):
                 client / 'Screenshots', output / 'game-screenshot.png', args.resolution, done_ns)}
         if launch_flag == '-vulkan' and args.render_profile:
             report['vulkan_effect_profile'] = vulkan_effect_profile(live.log_lines(client / live.LOG), ticks)
+        if args.profile_d3d11_color_chain:
+            report['d3d11_color_chain'] = d3d11_color_chain(live.log_lines(client / 'ReShade.log'), ticks, frames)
         if args.case in NORTHLIGHT_D3D9_CASES:
             renderer_lines = live.log_lines(client / live.LOG)
             anchored = any(line.startswith('FRAME interval ') and ' lastQpc=' in line for line in renderer_lines)
@@ -1523,6 +1554,8 @@ def write_runtime(output, report):
         if report.get('private_adapter_probe') and backend.get('layer_wsi_present', {}).get('result') == 0:
             runtime['dxvk'] = 'adapter probe only'
     if report.get('case', runtime.get('case')) == 'x64-d3d11' and report.get('backend', {}).get('renderer_active'):
+        if report.get('private_adapter_probe') and runtime['dxvk'] == 'active':
+            runtime['dxvk'] = 'adapter probe only'
         runtime['northlight'] = 'active'
         runtime['presentation'] = 'HDR scRGB' if 'scRGB presentation active' in report['backend'].get('hdr_output', '') else 'SDR'
         keys = {'AO': 'ContactAO', 'bounce': 'LocalColorBounce', 'bloom': 'Bloom', 'haze': 'HorizonHaze',
@@ -1786,6 +1819,10 @@ def main():
                         help='Skip independent normal-map refusals before range capture on x86 DXVK')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
+    parser.add_argument('--d3d11-direct-composite', action=argparse.BooleanOptionalAction, default=None,
+                        help='Override D3D11 MSAA color target reuse. Disable it for the copy-path control run.')
+    parser.add_argument('--profile-d3d11-color-chain', action='store_true',
+                        help='Measure D3D11 color-chain GPU time and intermediate copies with --no-capture-frame')
     parser.add_argument('--profile-d3d11-fog', action='store_true',
                         help='Measure D3D11 fog march and lamp scattering GPU times with --no-capture-frame')
     parser.add_argument('--d3d11-fog-tiles', action='store_true',
@@ -1820,7 +1857,7 @@ def main():
     parser.add_argument('--require-aurora', action='store_true',
                         help='Require the authenticated standalone Vulkan Aurora draw in Icecrown')
     parser.add_argument('--require-d3d11-pass', default=(), nargs='+',
-                        choices=('spell-fog', 'spell-fog-banks', 'spell-fog-early', 'hdr-squared-alpha',
+                        choices=('regional-appearance', 'spell-fog', 'spell-fog-banks', 'spell-fog-early', 'hdr-squared-alpha',
                                  'authored-volumetric-fog', 'authored-world-bloom', 'dual-celestial-fog', 'dual-celestial-fog-actors',
                                  'fog-history', 'fog-history-motion', 'fog-froxels', 'water-surface-fog',
                                  'filtered-water-waves', 'terrain-puddles', 'underwater-foam', 'underwater-scenery-reflections',
@@ -1869,8 +1906,8 @@ def main():
         parser.error('Stress flags require --scene stress-route')
     if args.stress_max_frame_ms is not None and (not math.isfinite(args.stress_max_frame_ms) or args.stress_max_frame_ms <= 0):
         parser.error('--stress-max-frame-ms requires a positive finite budget')
-    if args.private_adapter_probe and (args.case != 'x64-vklayer' or args.desktop != 'private'):
-        parser.error('--private-adapter-probe requires the stock Vulkan layer on an inactive desktop')
+    if args.private_adapter_probe and (args.case not in ('x64-vklayer', 'x64-d3d11') or args.desktop != 'private'):
+        parser.error('--private-adapter-probe requires x64-vklayer or x64-d3d11 on an inactive desktop')
     if args.stock_spell_fog is not None and args.case != 'x64-vklayer':
         parser.error('--stock-spell-fog requires x64-vklayer')
     if args.spell_visual_kit is not None and (args.case not in ('x64-vklayer', 'native-vulkan', 'native-vulkan-hdr')
@@ -1918,6 +1955,11 @@ def main():
         parser.error('--present-intervals requires a D3D9 proxy case')
     if args.capture_frame is None:
         args.capture_frame = args.case in ('x64-d3d11', 'x64-vklayer')
+    if (args.d3d11_direct_composite is not None or args.profile_d3d11_color_chain) and (
+            args.case != 'x64-d3d11' or args.effects == 0):
+        parser.error('D3D11 color-chain options require x64-d3d11 with enabled effects')
+    if args.profile_d3d11_color_chain and args.capture_frame:
+        parser.error('--profile-d3d11-color-chain requires --no-capture-frame')
     if args.profile_d3d11_fog and (args.case != 'x64-d3d11' or args.capture_frame or args.effects == 0):
         parser.error('--profile-d3d11-fog requires x64-d3d11 with enabled effects and --no-capture-frame')
     if args.d3d11_fog_tiles and (args.case != 'x64-d3d11' or args.effects == 0):
