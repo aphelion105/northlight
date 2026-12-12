@@ -59,13 +59,14 @@ public:
     void reset(){reads.clear();saves.clear();captured=false;trimUploads();}
     void allowReadbackReuse(bool on){retainReadback=on;if(!on)clearReadback();}
     void trimUploads(){clearReadback();drop(uploadStaging);uploadWidth=uploadHeight=0;}
-    Probe probe(IDirect3DTexture9* source,const D3DSURFACE_DESC& desc,bool model,unsigned polarity,unsigned details,unsigned balance,std::uint64_t revision,bool filtered=true){
+    Probe probe(IDirect3DTexture9* source,const D3DSURFACE_DESC& desc,bool model,unsigned polarity,unsigned details,unsigned balance,std::uint64_t revision,bool filtered=true,unsigned edge=512){
         if(!store.available()||(desc.Usage&(D3DUSAGE_DYNAMIC|D3DUSAGE_RENDERTARGET|D3DUSAGE_DEPTHSTENCIL))||desc.Pool!=D3DPOOL_MANAGED)return {};
+        const unsigned width=std::min(desc.Width,edge),height=std::min(desc.Height,edge);
         if(model){polarity=polarity==2?2u:0u;details=0;balance=50;} // Only the model height sign affects its generator.
         Read* found=nullptr;
         reads.erase(std::remove_if(reads.begin(),reads.end(),[&](const auto& r){
             if(r->source!=source)return false;
-            if(r->revision!=revision)return true;
+            if(r->revision!=revision||r->ticket->width!=width||r->ticket->height!=height)return true;
             if(!found&&r->model==model&&r->polarity==polarity&&r->details==details&&r->balance==balance&&r->filtered==filtered)found=r.get();
             return false;
         }),reads.end());
@@ -92,7 +93,12 @@ public:
                 NorthlightMaterialDisk::hash(kAutoNormalLegacyShader,sizeof kAutoNormalLegacyShader);
             append(identity,shader);
         }
-        record->ticket=store.request(std::move(identity),std::move(bytes),std::min(desc.Width,512u),std::min(desc.Height,512u));
+        // Preserve the existing keys for full-size maps. A compact result
+        // must never replace a normal-size entry for the same source.
+        if(width!=std::min(desc.Width,512u)||height!=std::min(desc.Height,512u)){
+            append(identity,width);append(identity,height);
+        }
+        record->ticket=store.request(std::move(identity),std::move(bytes),width,height);
         if(!record->ticket)return {Status::Pending,{},{}};
         reads.push_back(std::move(record));return {Status::Pending,{},{}};
     }

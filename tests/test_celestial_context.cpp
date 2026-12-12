@@ -177,6 +177,15 @@ int main() {
         assert(clock.moon.angularRadius!=defaultClock.moon.angularRadius);
     }
     assert(clock.sunWeight==0&&clock.moonWeight>.99f);
+    assert(belowHorizonFade(clock)==0&&belowHorizonFade(Context{})==0);
+    Context gap;
+    assert(fromWorldClock(.84878f,"Northrend",gap));
+    assert(resolveRendererSky(gap,direct,true,"Northrend").valid);
+    assert(belowHorizonFade(gap)>.8f);
+    gap.sun.direction[2]=-std::sin(gap.sun.angularRadius)-.5f*NativeFadeSine;
+    assert(std::abs(belowHorizonFade(gap)-.5f)<1e-5f);
+    gap.moon.direction[2]=std::numeric_limits<float>::quiet_NaN();
+    assert(belowHorizonFade(gap)==0);
     Context sunrise;assert(fromWorldClock(.26f,"Azeroth",sunrise));
     resolveRendererSky(sunrise,direct,true,"Azeroth");
     assert(sunrise.sun.angularRadius>sunrise.sun.nativeAngularRadius);

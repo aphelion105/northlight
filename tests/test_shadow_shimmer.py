@@ -49,8 +49,8 @@ checks['TemporalReach aliases c15; Camera.w is read nowhere; TemporalReach.w onl
 # ---- 2. CPU wiring: c15.w from the drawn, active sources before the one bank upload ----
 bank = fp.src('world_frame_constants.inl').read_text()
 upload = bank.index('screenLighting.bindFrameBank(d,c,shadowTuning,textures);')
-cpu = ('        for(int source=0;source<2;++source)if(sourceWeights[source]>0&&sourceActive[source])\n'
-       '            c[15][3]=std::max(c[15][3],std::max({sourceColors[source].x,sourceColors[source].y,sourceColors[source].z})*drawnWeight/sourceWeights[source]);\n')
+cpu = ('        for(int source=0;source<2;++source)if(surfaceWeight(source)>0&&sourceActive[source])\n'
+       '            c[15][3]=std::max(c[15][3],std::max({sourceColors[source].x,sourceColors[source].y,sourceColors[source].z})*drawnWeight/surfaceWeight(source));\n')
 checks['c[15][3] set once, from drawn active sources, after drawnWeight and before the bank upload'] = (
     bank.count(cpu) == 1 and bank.index('const float drawnWeight=') < bank.index(cpu) < upload
     and w.index('prepareFrameShaderBank(') < w.index('publishFrameShaderBank(')

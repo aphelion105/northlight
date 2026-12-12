@@ -32,7 +32,10 @@ def wiring():
     for bad in ('sunColor[i]*=','sunWeight*=','moonWeight*=','sun.alpha*=','sourceColors[source]=sourceColors','sourceWeights[source]*=','sourceColors[0]*=underwater'):
         assert bad not in WORLD, bad
     assert 'underwaterFade' not in WORLD[WORLD.index('NorthlightCelestialProfiles::apply(palette,renderDirect,celestialLight);'):WORLD.index('requestStaticCasters(map);')]
-    assert 'if(volume){const float keep=quality.godrays?underwaterFade.scale():0.f;rgb[0]*=keep;rgb[1]*=keep;rgb[2]*=keep;}' in WORLD  # shafts only
+    assert 'if(volume){const float keep=quality.godrays?underwaterFade.scale()*nativeSkyVisibility[source].gain():0.f;rgb[0]*=keep;rgb[1]*=keep;rgb[2]*=keep;}' in WORLD  # shafts only
+    # A skybox can supply a shadowed surface key without creating shafts.
+    assert 'c[27][1]=volume?sourceWeights[source]:surfaceWeight(source);' in WORLD
+    assert 'const V& shown=volume?sourceGlowColors[source]:sourceColors[source];' in WORLD
     assert WORLD.count('rgb[0]*=keep')==1
     assert 'c[59][2]=std::max(wx.shadowSoften(),1.f-underwaterFade.scale());' in BANK  # lighting pass: sun correction 0, soft shadow
     assert 'c[27][0]=first?(volume?1.f:1.f-authoredFill):0.f;' in WORLD and 'authoredFill)*underwaterFade' not in WORLD

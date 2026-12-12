@@ -99,4 +99,95 @@ inline Constants constants(const State& s,const Settings& q,float farZ,float zon
     }
     return c;
 }
+
+// The last terrain fog and the horizon share one response. The extra rows
+// are consumed only by the imported-atmosphere final shaders (c84..87).
+struct Ridge {
+    float strength=0;
+    float gradient[3]={};
+    float rows[4][4]={};
+};
+inline Ridge ridge(float farZ,float invWidth,float invHeight,const float* projection,const float* inverseView,
+                   const float* sky,float night,float weather,float aboveWater,float heightScale,
+                   const float* sun,float sunWeight,const float* moon,float moonWeight){
+    Ridge out;
+    if(!(farZ>50&&std::abs(projection[0])>.001f&&std::abs(projection[1])>.001f&&aboveWater>0))return out;
+    const float dark=std::clamp(night,0.f,1.f),storm=std::clamp(weather,0.f,1.f);
+    out.strength=(.45f+.55f*dark)*(1-.28f*storm)*std::min(aboveWater,1.f);
+    // Keep the native zone fog as the base. The current time-interpolated
+    // lower sky tints the more distant layers. Overcast veils lose chroma.
+    const float peak=std::max({.001f,sky[0],sky[1],sky[2]});
+    const float clear[3]={1.42f+.66f*sky[0]/peak,1.64f+.67f*sky[1]/peak,1.05f+.35f*sky[2]/peak};
+    for(unsigned i=0;i<3;++i)out.gradient[i]=clear[i]+storm*(1.75f-clear[i]);
+
+    // Stock CWorldScene horizon projection: near = world far - 50,
+    // far = 4 times world far. A fixed view-plane span smooths facets
+    // independently of screen resolution. View axes may be mirrored.
+    const float nearZ=farZ-50,ratio=1-nearZ/(4*farZ),span=.0045f;
+    float* plane=out.rows[0];
+    plane[0]=span*.5f*projection[0];plane[1]=span*.5f*projection[1];
+    plane[2]=1024*ratio/(2*span);plane[3]=ratio;
+    // Factor the world Z of viewPositionDistance(uv,1) into one dot product.
+    // Undo the half-texel offset of depthUV for D3D9 integer raster centres.
+    float* horizon=out.rows[3];
+    horizon[0]=2*inverseView[2]/projection[0];
+    horizon[1]=-2*inverseView[6]/projection[1];
+    horizon[2]=projection[2]*inverseView[10]-.5f*(horizon[0]*(1+invWidth)+horizon[1]*(1+invHeight));
+    // Sea-level datum, fixed in world space. A higher fog layer extends
+    // farther up the valleys without following a flying camera.
+    const float falloff=850.f*std::clamp(heightScale,.5f,2.f)*(1+.25f*storm);
+    float* height=out.rows[1];float* light=out.rows[2];
+    height[3]=1-inverseView[14]/falloff;
+    light[3]=.27f+.25f*storm;
+    const float solar=.44f*std::clamp(sunWeight,0.f,1.f),lunar=.31f*std::clamp(moonWeight,0.f,1.f);
+    for(unsigned axis=0;axis<3;++axis){
+        const float* basis=inverseView+axis*4;
+        height[axis]=-nearZ*basis[2]/falloff;
+        for(unsigned i=0;i<3;++i)
+            light[axis]+=basis[i]*(solar*sun[i]+lunar*moon[i])*(1-.8f*storm);
+    }
+    return out;
+}
+
+// SM5 and Vulkan use pixel-centred rays. The first four rows match c84..87
+// in the SM3 composite. The last two hold the gradient, strength and linear
+// native fog radiance. An inactive bank must be neutral even on a reused frame.
+inline float linearChannel(float v){
+    v=std::clamp(v,0.f,1.f);
+    return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);
+}
+inline bool ridgeRows(float (*dest)[4],const float (*camera)[4],const float* lowerSky,const float* fog,
+                      float night,float weather,float aboveWater,float heightScale,
+                      const float* sun,float sunWeight,const float* moon,float moonWeight){
+    for(unsigned i=0;i<6;++i)std::fill_n(dest[i],4,0.f);
+    // Without a distinct world viewport no depth sample identifies the WDL.
+    if(!lowerSky||!fog||camera[1][3]!=0||!(std::abs(camera[2][0]-1.f/.94f)<1e-4f))return false;
+    float sky[3];
+    for(unsigned i=0;i<3;++i)sky[i]=linearChannel(lowerSky[i]);
+    float inverse[16];
+    for(unsigned i=0;i<4;++i)std::copy_n(camera[i+3],4,inverse+i*4);
+    const Ridge r=ridge(camera[0][3],0,0,camera[1],inverse,sky,night,weather,aboveWater,heightScale,
+                        sun,sunWeight,moon,moonWeight);
+    if(!(r.strength>0))return false;
+    for(unsigned i=0;i<4;++i)std::copy_n(r.rows[i],4,dest[i]);
+    std::copy_n(r.gradient,3,dest[4]);
+    dest[4][3]=r.strength;
+    for(unsigned i=0;i<3;++i)dest[5][i]=linearChannel(fog[i]);
+    return true;
+}
+
+// AtmosphereComposite shares the volume's camera and shadow bank. Keep
+// c13..15 intact for the client's engine shadow matrix and spell fog reuse.
+inline bool atmosphereRidgeRows(float (*rows)[4],const float* lowerSky,const float* fog,
+                                float x,float y,float power,float night,float weather,float heightScale,
+                                const float* sun,float sunWeight,const float* moon,float moonWeight){
+    rows[12][3]=0;
+    if(!(x<0&&power>0&&std::isfinite(x)&&std::isfinite(y)&&std::isfinite(power)))return false;
+    float bank[6][4];
+    if(!ridgeRows(bank,rows,lowerSky,fog,night,weather,1,heightScale,sun,sunWeight,moon,moonWeight))return false;
+    for(unsigned i=0;i<5;++i)std::copy_n(bank[i],4,rows[i+8]);
+    std::copy_n(bank[5],4,rows[29]);
+    rows[30][0]=x;rows[30][1]=y;rows[30][2]=power;
+    return true;
+}
 }

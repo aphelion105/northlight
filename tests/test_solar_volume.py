@@ -169,7 +169,7 @@ def main():
     assert 'airBase=lerp(airBase,FogColor.w,generalForest);' in shader
     # Horizon haze sits between the scene and the local scattering, same debug gate.
     composite = fp.src('world_effects_composite.hlsl').read_text()
-    assert composite.index('float3 hazed=horizonHaze(') < composite.index('color=mad(hazed,fog.a,fog.rgb*coverageTransmission);')
+    assert composite.index('float3 hazed=ridgeAtmosphere?color:horizonHaze(') < composite.index('color=mad(hazed,fog.a,fog.rgb*coverageTransmission);')
     assert 'mad(legacyT,fog.rgb,fogPart)' not in shader
     # 0.3.163: fog-pass-only overrides. The sun's forward soft cap .38 -> .95 (moon .24 kept),
     # the sun's c17 takes the glow hue, c18.rgb is cooled (w kept) for the fog loop only and

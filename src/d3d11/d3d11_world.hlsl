@@ -139,7 +139,8 @@ float4 fogAtReceiver(float2 uv,float distance,bool sky) {
 
 float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     float4 color = tex2Dlod(Scene, float4(uv, 0, 0));
-    float d = normalizedDepth(uv);
+    const float rawDepth=tex2Dlod(Depth,float4(uv,0,0)).r;
+    float d=saturate((rawDepth-Projection.w)*DepthParams.x);
     // world_view.hlsl reconstructs D3D9 integer raster positions from texture coordinates.
     float2 center=uv+.5*ImageClip.xy;
     float3 lit=worldHdrDecode(color.rgb);
@@ -307,7 +308,11 @@ float4 HorizonComposite(float2 uv : TEXCOORD0) : SV_Target {
     }
     if (menuPointWitness) discard;
     // The local medium lies between the camera and the hazed horizon.
-    lit=horizonHaze(lit,center,distance,d>=.99999,true,1);
+    if (nlRegisters[88].w>0) {
+        const float transmission=pow(saturate(distance*LegacyFog.x+LegacyFog.y),max(.01,LegacyFog.z));
+        const float3 fogPart=min((1-transmission)*nlRegisters[89].rgb,worldHdrDecode(color.rgb));
+        lit=applyRidgeAtmosphere(lit,fogPart,uv,center,rawDepth,0,nlRegisters[88].w,nlRegisters[88].rgb,true);
+    } else lit=horizonHaze(lit,center,distance,d>=.99999,true,1);
     if (FogInfo.x>.5) {
         float4 medium=fogAtReceiver(uv,distance,d>=.99999);
         lit=lit*medium.a+medium.rgb;

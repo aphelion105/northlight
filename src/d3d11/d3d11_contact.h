@@ -645,7 +645,7 @@ struct Contact {
         const bool night=world && (world[19][0]>0 || world[19][1]>0 || world[19][2]>0);
         const bool specular=world && actors && actors->receiverNormals && (world[199][3]>0 || world[200][3]>0 || world[204][0]>0);
         const bool dualSurface=world && actors && world[205][0]>0;
-        if (world && (world[34][3]>0 || nearMap || probes || field || lampValues || clouds || night || specular || dualSurface)) {
+        if (world && (world[34][3]>0 || world[88][3]>0 || nearMap || probes || field || lampValues || clouds || night || specular || dualSurface)) {
             // Witness passes that use discard require the initialized output.
             const bool directWorld=directColor&&!(world[195][1]>.5f||world[196][1]>0||world[197][3]>0||world[204][2]>.5f);
             if (!directWorld) snapshot();

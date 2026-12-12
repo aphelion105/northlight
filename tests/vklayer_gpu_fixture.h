@@ -48,6 +48,7 @@ inline void applyGpuFixture(FrameState& frame) {
             std::sscanf(sun, "%f,%f,%f", &frame.lightDirection[0], &frame.lightDirection[1], &frame.lightDirection[2]);
     }
     if (std::strcmp(pose, "local-probe-gi") == 0) {
+        frame.dayFraction = .84878f; // Both Forever discs below the horizon.
         frame.lightDirection[0] = .8f;
         frame.lightDirection[2] = .6f;
         frame.direct[0] = .8f;
@@ -102,6 +103,11 @@ inline NorthlightForever::Frame gpuAtmosphere(const char* pose) {
     layer.color[1][0] = .15f;
     layer.color[1][1] = .35f;
     layer.color[1][2] = .7f;
+    if (std::strcmp(pose, "night-ridge") == 0) {
+        profile.skyValid = true;
+        std::fill_n(profile.sky.color[2], 3, .25f);
+        layer.p[1] = .01f;
+    }
     if (std::strncmp(pose, "catalogue-fog", 13) == 0) layer.p[1] = 18.f;
     if (std::strcmp(pose, "static-sun-fog") == 0) {
         layer.p[1] = .65f;

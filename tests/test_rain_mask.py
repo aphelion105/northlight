@@ -18,13 +18,13 @@ blend = re.search(r'if\(PassInfo\.z<\.5\)\{([^{}]*)\}', comp)
 body = blend.group(1) if blend else ''
 checks = {
     'haze and volumetric scattering use the background coverage': (
-        re.search(r'float3hazed=horizonHaze\(color,.*?;color=mad\(hazed,fog\.a,fog\.rgb\*coverageTransmission\);', body)
+        re.search(r'float3hazed=ridgeAtmosphere\?color:horizonHaze\(color,.*?;color=mad\(hazed,fog\.a,fog\.rgb\*coverageTransmission\);', body)
         and 'lerp(' not in body
     ),
 }
 
 world_manifest = json.loads((fp.SHADERS / 'world-shader-build.json').read_text())['shaders']
-for entry in ('WorldComposite', 'WorldCompositeHdr'):
+for entry in ('WorldComposite', 'WorldCompositeHdr', 'WorldRidgeComposite', 'WorldRidgeCompositeHdr'):
     info = world_manifest[entry]
     checks[f'{entry} leaves s13 free within the SM3 budget'] = (
         13 not in info['samplers'] and info['static_instruction_slots'] <= 512

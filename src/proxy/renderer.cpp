@@ -2685,8 +2685,10 @@ private:
             auto& state=*static_cast<AuditContext*>(context);
             state.capture->bindings("CelestialSkyPS",0x43u,draw,nullptr,true);state.observed=true;
         };
-        report(celestialDiscs->renderSkyBackground(saved.targets[0],scene.get(),nullptr,layers,width,height,p,view,palette->color,menu,
-               audit?record:nullptr,&auditContext)?"drawn":"draw-failed");
+        const bool drawn=celestialDiscs->renderSkyBackground(saved.targets[0],scene.get(),nullptr,layers,width,height,p,view,palette->color,menu,
+               audit?record:nullptr,&auditContext);
+        if(drawn&&!menu)world->recordSkyBackground(*palette);
+        report(drawn?"drawn":"draw-failed");
     }
     NorthlightAuroraNative::DiagnosticCapture auroraDiagnostic;
     NorthlightAuroraNative::Registry auroraSources;

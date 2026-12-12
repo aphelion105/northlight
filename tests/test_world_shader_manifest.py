@@ -22,7 +22,7 @@ assert manifest['bump_include_sha256']==hashlib.sha256((fp.SHADERS/'auto_bump_no
 assert set(manifest['shaders'])=={entry for entry,_ in ENTRIES}
 extended={'ForeverFogActor','ForeverFogActorNoNoise','WorldLightingMoonCloud','WorldFog','FogClouds',
           'TemporalLightMerged','TemporalLightMergedZeroWeight'}
-tiled={'WorldFogActor','FogCloudsActor','WorldFogActorTiled','FogCloudsActorTiled','WorldMaterialCompositeHdr'}
+tiled={'WorldFogActor','FogCloudsActor','WorldFogActorTiled','FogCloudsActorTiled','WorldMaterialCompositeHdr','WorldRidgeMaterialCompositeHdr'}
 tiled.update(entry for entry,_ in ENTRIES if entry.startswith(('MoonFloorFog','ForeverFogActorTiled')))
 
 def verify(entry,target,info,data,words):

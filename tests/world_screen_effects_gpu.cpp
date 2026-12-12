@@ -20,7 +20,37 @@ struct WorldScreenEffectsTest {
         w.sourceColors[0]=w.sourceColors[1]={};
         assert(!w.nativeShadowReplacementReady());
         w.celestial.skyboxCover=1.f;
+#ifdef NORTHLIGHT_SKYBOX_FILL_TEST
+        assert(!w.nativeShadowReplacementReady());
+        w.sourceWeights[0]=w.sourceWeights[1]=0;
+        w.celestial.lunarBody=true;w.celestial.nativePlanets=false;
+        w.celestial.sun.direction[2]=-.0685f;w.celestial.moon.direction[2]=-.269f;
+        w.celestial.sun.angularRadius=NorthlightForeverSky::sunRadius(.84878);
+        w.celestial.moon.angularRadius=NorthlightForeverSky::moonRadius(.84878);
+        w.context.lightDirection[0]=w.context.lightDirection[1]=.631f;w.context.lightDirection[2]=.451f;
+        w.context.direct[0]=.369f;w.context.direct[1]=.431f;w.context.direct[2]=.612f;
+        w.resolveSkyboxFill();
+        assert(w.surfaceWeight(0)>.8f&&w.sourceWeights[0]==0&&w.surfaceWeight(1)==0);
+        assert(w.sourceColors[0].z==.306f*w.surfaceWeight(0)&&w.sourceGlowColors[0].z==0&&w.sourceDirections[0].z>.4f);
+        assert(!w.nativeShadowReplacementReady());
+        for(unsigned slot:{0u,1u}){
+            scene->AddRef();w.directionalMaps.current_[slot].texture=scene;w.cascadeActions[slot]='U';
+        }
         assert(w.nativeShadowReplacementReady());
+        w.celestial.sun.direction[2]=-std::sin(w.celestial.sun.angularRadius)-.01f;w.resolveSkyboxFill();
+        assert(w.surfaceWeight(0)>0&&w.surfaceWeight(0)<1);
+        w.sourceColors[0]={};w.celestial.skyboxCover=0;w.resolveSkyboxFill();
+        assert(w.surfaceWeight(0)==0&&!w.nativeShadowReplacementReady());
+        w.celestial.clockOnly=true;w.skyEnvironment.skyValid=false;w.resolveSkyboxFill();
+        assert(w.surfaceWeight(0)==0);
+        w.quality.celestialStyle=1;w.skyEnvironment.skyValid=true;w.resolveSkyboxFill();
+        assert(w.surfaceWeight(0)>0&&w.sourceWeights[0]==0&&w.sourceGlowColors[0].z==0);
+        w.celestial.clockOnly=false;w.skyEnvironment.skyValid=false;
+        w.celestial.skyboxCover=1;w.sourceWeights[1]=.2f;w.resolveSkyboxFill();
+        assert(w.surfaceWeight(0)==0&&w.surfaceWeight(1)==.2f);
+#else
+        assert(w.nativeShadowReplacementReady());
+#endif
         w.celestial.skyboxCover=0.f;
         w.sourceColors[1]={1,1,1};
         assert(!w.nativeShadowReplacementReady());

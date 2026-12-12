@@ -22,8 +22,7 @@ vec3 encodeSrgb(vec3 c) {
     return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 }
 
-float viewDepth(vec2 at, bool halfResolution) {
-    float raw = fogReceiverDepth(at, halfResolution);
+float viewDepth(float raw) {
     if (raw < 0.0) return -1.0;
     float d = clamp((raw - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
     vec2 clip = regs.c[0].zw;
@@ -31,7 +30,7 @@ float viewDepth(vec2 at, bool halfResolution) {
 }
 
 float halfDepth(ivec2 cell) {
-    return viewDepth((vec2(cell) * 2.0 + 1.5) * regs.c[0].xy, true);
+    return viewDepth(fogReceiverDepth((vec2(cell) * 2.0 + 1.5) * regs.c[0].xy, true));
 }
 
 #ifdef ATMOSPHERE_DEPTH_BLUR
@@ -54,11 +53,52 @@ void main() {
     colour = scatter / total;
 }
 #else
+// Same WDL interval and response as applyRidgeAtmosphere in world_effects_composite.hlsl.
+// c13..15 are engine shadow rows. The native fog colour and ramp live in c29..30.
+vec3 ridgeAtmosphere(vec3 source, float raw, float z) {
+    vec4 ramp = regs.c[30];
+    float transmission = pow(clamp(z * ramp.x + ramp.y, 0.0, 1.0), ramp.z);
+    vec3 fogPart = min((1.0 - transmission) * regs.c[29].rgb, source);
+    vec4 gradient = regs.c[12];
+    if (raw > 0.9999999) {
+        float altitude = dot(vec3(uv, 1.0), regs.c[11].xyz);
+        float rim = clamp(min(0.82 - 22.0 * altitude, 1.08 + 5.25 * altitude), 0.0, 1.0);
+        return source + fogPart * (gradient.w * rim * rim * 1.34);
+    }
+    if (raw > 0.99902338) return source;
+    float layer = clamp(raw * 1280.0 - 1277.7, 0.0, 1.0);
+    float relief = 0.0;
+    if (layer > 0.0) {
+        vec4 plane = regs.c[8];
+        float q = 1.0 - (raw * 1024.0 - 1022.0) * plane.w;
+        vec3 ray = vec3((uv * vec2(2, -2) + vec2(-1, 1)) / regs.c[1].xy, regs.c[1].z);
+        float low = clamp(dot(ray, regs.c[9].xyz) / q + regs.c[9].w, 0.0, 1.0);
+        vec2 dx = vec2(plane.x, 0.0), dy = vec2(0.0, plane.y);
+        vec4 taps = vec4(textureLod(depth, uv + dx, 0.0).r, textureLod(depth, uv - dx, 0.0).r,
+                         textureLod(depth, uv - dy, 0.0).r, textureLod(depth, uv + dy, 0.0).r);
+        vec4 jump = abs(taps - raw);
+        vec2 worst = max(jump.xy, jump.zw);
+        float trust = clamp(1.0 - max(worst.x, worst.y) * 8192.0, 0.0, 1.0);
+        vec2 n = (taps.xz - taps.yw) * plane.z;
+        vec3 normal = normalize(vec3(n, (-q - dot(n, ray.xy)) * regs.c[1].z));
+        float side = dot(normal, regs.c[10].xyz) * trust;
+        relief = layer * (low * low * regs.c[10].w + side * (1.0 - layer));
+    }
+    float rise = layer * layer;
+    vec3 adjust = (rise * gradient.rgb + relief) * inversesqrt(1.0 + rise * rise * 5.25) - 0.54;
+    return source + fogPart * (gradient.w * adjust);
+}
+
 void main() {
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
     if (texture(waterMask, uv).r > 0.0 || any(greaterThan(texture(effectMask, uv), vec4(0.0)))) discard;
 #endif
-    float z = viewDepth(uv, false);
+    float raw = fogReceiverDepth(uv, false);
+    float z = viewDepth(raw);
+    bool ridge = regs.c[12].w > 0.0 && regs.c[32].x <= 0.5;
+#ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
+    ridge = ridge && regs.c[111].y < 0.5;
+#endif
     if (z < 0.0) discard;
     ivec2 size = textureSize(volume, 0);
     vec2 p = uv * vec2(size) - 0.5;
@@ -86,13 +126,15 @@ void main() {
     }
     if (nearest >= 1e20) discard;
     fog = total > 0.00001 ? fog / total : texelFetch(volume, nearestCell, 0);
-    if (fog.a <= 0.0 && all(equal(fog.rgb, vec3(0.0)))) discard;
+    if (!ridge && fog.a <= 0.0 && all(equal(fog.rgb, vec3(0.0)))) discard;
     if (regs.c[32].x > 0.5) {
         colour = vec4(fog.rgb, clamp(fog.a, 0.0, 1.0));
         return;
     }
     vec4 source = textureLod(scene, uv, 0.0);
-    vec3 linear = decodeSrgb(source.rgb) * (1.0 - clamp(fog.a, 0.0, 1.0)) + fog.rgb;
+    vec3 linear = decodeSrgb(source.rgb);
+    if (ridge) linear = ridgeAtmosphere(linear, raw, z);
+    linear = linear * (1.0 - clamp(fog.a, 0.0, 1.0)) + fog.rgb;
     colour = vec4(encodeSrgb(max(linear, vec3(0.0))), source.a);
 }
 #endif

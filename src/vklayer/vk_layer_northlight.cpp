@@ -2674,7 +2674,9 @@ bool drawAtmospherePass(Device* dev,VkCommandBuffer cb,HostFrame& f,HostPass pas
 
 bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,const nlvk::AoSettings& s,
                   const NorthlightForever::Frame& profile,const HostTarget& water,const HostTarget& effect,
-                  const StaticSunFrame& sun,std::shared_ptr<const NorthlightRegionalFog::Field>* lampField){
+                  const StaticSunFrame& sun,const NorthlightWeatherEffects::Frame& climate,bool aboveWater,
+                  const NorthlightCelestial::Context& orbit,bool& ridgeApplied,
+                  std::shared_ptr<const NorthlightRegionalFog::Field>* lampField){
     float bank[38][4];
     if(!fogVolumeBank(profile,state,bank))return false;
     // The shared shader also reads the alternate-light rows above the profile bank.
@@ -2717,7 +2719,15 @@ bool drawWorldFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameS
         pass.textures[14]=noise;
     }
     std::memcpy(rows[40],bank,sizeof bank);
+    if(aboveWater&&s.foreverCelestial&&profile.skyValid&&state.fog.on){
+        const auto& fog=state.fog;
+        const float color[]={fog.r,fog.g,fog.b};
+        NorthlightHorizonHaze::atmosphereRidgeRows(rows,profile.sky.color[2],color,fog.x,fog.y,fog.power,
+            NorthlightRegionalFog::nightFactor(state.dayFraction),climate.fog,1.f,
+            orbit.sun.direction,orbit.sunWeight,orbit.moon.direction,orbit.moonWeight);
+    }
     if(!drawAtmospherePass(dev,cb,f,pass,water,effect))return false;
+    ridgeApplied=rows[12][3]>0.f;
     if(field&&lampField)*lampField=terrain;
     recordSpellFogCurve(dev,cb,f,pass,bool(field),bool(noise.view),state);
     if(shadowed){
@@ -3050,8 +3060,13 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
     // The fog and probe paths (step 14) still take at most Capacity lamps; that step lifts this.
     selectedLamps.count=std::min(selectedLamps.count,nlvk::CatalogueLamps::Capacity);
-    const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps):nlvk::LocalProbeGi::Field{};
-    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||(s.equipmentFog&&atmosphere.valid)?
+    NorthlightCelestial::Context orbit;
+    if((probeGiEnabled||atmosphere.valid)&&s.foreverCelestial&&s.celestialEffects&&
+       NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
+        NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
+    const float probeDirectScale=1.f-NorthlightCelestial::belowHorizonFade(orbit);
+    const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps,probeDirectScale):nlvk::LocalProbeGi::Field{};
+    const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
     const float waterRain=trackedWeather.kind==NorthlightWeather::Kind::Rain?trackedWeather.intensity:0.f;
@@ -3231,7 +3246,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;
     NorthlightSpellFog::March lampMedium;
     const NorthlightForever::Frame* lampProfile=nullptr;
+    bool ridgeApplied=false;
     if(atmosphere.valid&&!r.broken&&!r.missing&&drawWorldFog(dev,cb,*f,state,s,atmosphere,*water,*effect,sunShadows,
+                                                         climate,!underwater&&submerged.depth<=0.f,orbit,ridgeApplied,
                                                          localFog?&lampField:nullptr)){
         if(lampField){
             lampProfile=&atmosphere;
@@ -3240,7 +3257,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->worldFogActive.exchange(true))logf("WORLDFOG active map=%s ground=%.2f weather=%.3f",state.map,state.fogGround,state.storm);
         record(cb,"NORTHLIGHT_WORLD_FOG_PASS");
     }
-    if(haze&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,*water,*effect)){
+    if(haze&&!ridgeApplied&&!r.broken&&!r.missing&&drawHorizonHaze(dev,cb,*f,state,s,climate,*water,*effect)){
         if(!dev->hazeActive.exchange(true))logf("HORIZONHAZE active map=%s strength=%u fog=(%.3f %.3f %.3f)",state.map,s.haze,state.fog.r,state.fog.g,state.fog.b);
         if(climate.any()&&!dev->rainFogActive.exchange(true))logf("RAINFOG active map=%s factor=%.3f",state.map,climate.fog);
         record(cb,"NORTHLIGHT_HORIZON_HAZE_PASS");

@@ -25,6 +25,8 @@ assert hook.index('composeSkyBackground();') < hook.index('spellDraw(') < hook.i
 
 fixture = r'''
 #include <cassert>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -121,8 +123,10 @@ int main(){
     w.fault=1;assert(!w.skyBackgroundContext(view,p));w.fault=0;
     w.pipelineActive=false;assert(!w.skyBackgroundContext(view,p));w.pipelineActive=true;
     w.skyEnvironment.skyValid=false;assert(!w.skyBackgroundContext(view,p));
-    Fixture f;f.vp={.9990234375f,1};f.composeSkyBackground();assert(!f.celestialStorage.draws);
+    Fixture f;f.world->skyEnvironment.sky.color[2][1]=.5f;
+    f.vp={.9990234375f,1};f.composeSkyBackground();assert(!f.celestialStorage.draws&&!f.world->skyBackgroundDrawn);
     f.vp={0,.94f};f.composeSkyBackground();assert(f.device.target.color==20&&f.device.copy.color==10);
+    assert(f.world->skyBackgroundDrawn&&std::fabs(f.world->ridgeColor[1]-.214041f)<1e-5f);
     f.device.target.color=70; // Native floating name/alpha foreground follows the sky.
     f.composeSkyBackground();assert(f.device.target.color==70&&f.celestialStorage.draws==1);
     f.device.target.color=35; // Native death/scene grading sees the replaced sky too.
@@ -142,6 +146,7 @@ int main(){
         if(kind==5)g.back=false;
         if(kind==6)g.celestialSetting=false;
         g.composeSkyBackground();assert(!g.celestialStorage.draws&&g.device.target.color==10);
+        assert(!g.world->skyBackgroundDrawn);
         if(kind==1){NorthlightWorldCamera::available=true;g.worldStorage.valid=true;g.device.target.color=70;g.composeSkyBackground();assert(g.device.target.color==70);}
     }
     // Menu has no world sky-layer capture. Its native luminous backdrop is

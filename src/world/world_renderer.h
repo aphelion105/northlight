@@ -525,6 +525,8 @@ private:
     bool nativeShadowOwned=true,nativeShadowAvailable=true; // Raw backend stands have no competing native producer.
     V sourceDirections[2],sourceColors[2],sourceGlowColors[2]; // sourceGlowColors: the same sources for the fog volume pass (glow_strength / glow hue instead of light_strength)
     float sourceWeights[2]={1,0};
+    float skyboxFillWeight=0;
+    float surfaceWeight(unsigned source)const{return sourceWeights[source]+(source==0?skyboxFillWeight:0.f);}
     NorthlightUnderwater::Fade underwaterFade; // the camera in liquid: the sun and moon fade out (updateWorldContext)
     DWORD underwaterLogAt=0;bool underwaterLogged=false;
     float sourceMatrices[2][2][16]={};
@@ -1828,6 +1830,26 @@ public:
     }
     bool northlightShadowsRequested()const{return effects.shadows&&quality.shadowProvider;}
     bool directionalShadowWork()const{return northlightShadowsRequested()&&(menuDomain||nativeShadowAvailable);}
+    // A zone skybox can retain a strong painted key between sunset and moonrise.
+    // Shadow that existing key in the vacant surface pass. Keep the orbit, GI
+    // request, fog glow and daylight controls at their actual (dark) values.
+    void resolveSkyboxFill(){
+        skyboxFillWeight=0;
+        if(menuDomain||!directionalShadowWork()||!quality.celestialEffects||!celestialValid||
+           sourceWeights[0]>0||sourceWeights[1]>0)return;
+        // The AMD64 clock has no billboard coverage. Require a resolved
+        // imported sky and a valid native key instead of guessing coverage.
+        const float coverage=celestial.clockOnly?(celestialSkyPalette()?1.f:0.f):celestial.skyboxCover;
+        if(!(coverage>0))return;
+        const V key=vec(context.direct),dir=vec(context.lightDirection);
+        const float length2=NorthlightGI::dot(dir,dir),energy=NorthlightGI::dot(key,key);
+        if(!(dir.z>0&&length2>.5f&&length2<1.5f&&energy>1e-10f&&std::isfinite(energy)))return;
+        skyboxFillWeight=std::min(coverage,1.f)*NorthlightCelestial::belowHorizonFade(celestial);
+        if(!(skyboxFillWeight>0))return;
+        rawSourceDirections[0]=dir*(1.f/std::sqrt(length2));
+        sourceDirections[0]=NorthlightWorldMath::quantizeDirection(rawSourceDirections[0],float(quality.shadowDirectionSteps));
+        sourceColors[0]=key*(.5f*skyboxFillWeight);
+    }
     bool nativeShadowReplacementReady()const{
         if(menuDomain||!directionalShadowWork()||!ready()||!fogGeometryReady||!shadowFrameReady||!composited)return false;
         bool activeSource=false;
@@ -1837,9 +1859,8 @@ public:
             for(unsigned cascade=0;cascade<2;++cascade){const unsigned slot=source*2+cascade;const char action=cascadeActions[slot];
                 if(!directionalMaps.current(slot).texture||(action!='R'&&action!='U'&&!(action=='D'&&shadowTransition[slot].workingValid)))return false;}
         }
-        // Under open sky, keep the client lighting while both celestial sources are dark.
-        const bool openSky=celestialValid&&celestial.nativePlanets&&celestial.skyboxCover==0.f;
-        return activeSource||!openSky;
+        // A skybox alone is no guarantee that we have a replacement shadow.
+        return activeSource;
     }
     void traceShadowReadiness(unsigned frame)const{
         unsigned textures=0,working=0,sources=0;
@@ -1919,6 +1940,7 @@ public:
         logf("REPLAY COPIES refused budget=%llu tooLarge=%llu backoff=%llu unsafe=%llu locked=%llu pressure=%llu allocation=%llu largestBufferKiB=%.0f largeCapMiB=%.0f maxLargeMiB=%.0f",(unsigned long long)r.budget,(unsigned long long)r.tooLarge,(unsigned long long)r.backoff,(unsigned long long)r.unsafe,(unsigned long long)r.locked,(unsigned long long)r.pressure,(unsigned long long)r.allocation,double(r.largestBuffer)/kib,double(NorthlightReplayCopies::kLargeCapBytes)/1048576,double(NorthlightReplayCopies::kLargeCopyBytes)/1048576);
     }
     void endFrame(bool retainPool=true,unsigned rendererFrame=0){
+        skyBackgroundDrawn=false;
         if(updateFrame){
             if(!updateFrame->n[Updates::Stage])updateFrame->build=committedBuildId;
             updateFrame->generation=meshGeneration;
@@ -2879,6 +2901,14 @@ public:
     const NorthlightForever::SkyKey* celestialSkyPalette()const{
         return skyEnvironment.skyValid&&(isMenu()||NorthlightQuality::foreverCelestial(quality))?&skyEnvironment.sky:nullptr;
     }
+    bool skyBackgroundDrawn=false;
+    float ridgeColor[3]={};
+    void recordSkyBackground(const NorthlightForever::SkyKey& sky){
+        // Match the lower sky at 15 degrees. The WDL has already been
+        // fogged to a solid legacy colour before the world composite.
+        for(unsigned i=0;i<3;++i)ridgeColor[i]=NorthlightHorizonHaze::linearChannel(sky.color[2][i]);
+        skyBackgroundDrawn=true;
+    }
     // The first foreground draw need not establish a world context. Reuse only
     // its validated projection/palette; read this frame's camera without marking
     // world capture valid or depending on the visibility of a celestial disc.
@@ -3206,7 +3236,6 @@ public:
         if(celestialValid){sourceGlowColors[0]=vec(celestialLight.sunGlowColor);sourceGlowColors[1]=vec(celestialLight.moonGlowColor);}
         if(menu){rawSourceDirections[0]=sourceDirections[0]=vec(context.lightDirection);sourceGlowColors[0]=sourceColors[0];sourceGlowColors[1]=V();}
         updateMoonClouds(map);
-        if(!menu)requestStaticCasters(map);
         for(unsigned source=0;source<2;++source)
             if((!sourceWeights[source]||menu||!quality.celestialEffects||lastRequest.map!=map)&&nativeSkyVisibility[source].hasHistory())
                 nativeSkyVisibility[source].reset();
@@ -3214,6 +3243,8 @@ public:
         if(auroraSourceMap==map&&NorthlightAurora::style(map,quality.auroraStrength,celestialValid,celestial.dayFraction,NorthlightQuality::foreverCelestial(quality)).enabled)r.light.aurora=auroraSource;
         r.auroraActive=bool(r.light.aurora);
         r.light.additionalDirections.push_back({sourceDirections[1],sourceColors[1]*(3.14159265f*nativeSkyVisibility[1].gain())});
+        resolveSkyboxFill();
+        if(!menu)requestStaticCasters(map);
         // 0.3.153 GIProbeAhead: centre the probe window ahead of the eye along the horizontal
         // view direction (the third-person camera sits behind the character). 0 = the eye.
         r.probeCenter=r.camera;
@@ -4623,7 +4654,7 @@ public:
             // ambient-only volume pass must never read an unrendered map for
             // a sub-threshold celestial source.
             const auto rgb=sourceRGB(source,volume);
-            c[27][0]=first?(volume?1.f:1.f-authoredFill):0.f;c[27][1]=sourceWeights[source];
+            c[27][0]=first?(volume?1.f:1.f-authoredFill):0.f;c[27][1]=volume?sourceWeights[source]:surfaceWeight(source);
             const bool shadowMaps=geometryReady&&applyDirectionalShadows;
             const NorthlightWorldScreenLighting::Source bindings{
                 shadowMaps?directionalMaps.current(source*2).texture:screenFallbacks.white(),
@@ -4758,7 +4789,7 @@ public:
             fogResult.image.texture?fogResult.image.texture:screenFallbacks.ao(),screenLighting.raw().texture,effectCoverage,materialOcclusion,
             materialDetail,worldNormals.texture(),screenLighting.prelit().texture,textures[3],textures[7],profile,materialProfile,
             localCapture,NorthlightWorldLocalLighting::LocalDirectInputs,
-            {stoneWetness,framePalette.sunTerrainIce,framePalette.sunTerrainSnow,foliageGain},probeLamps
+            {stoneWetness,framePalette.sunTerrainIce,framePalette.sunTerrainSnow,foliageGain},probeLamps,frameConstants.ridge
         };
         const auto composition=composite.draw(d,compositeInputs,
              [&](HRESULT hr,const char* name){return check(hr,name);},[&]{
@@ -4845,7 +4876,7 @@ public:
                 !g.valid||g.strength<=0?"fallback":g.native>=.5f?"native":"sunHalo",g.native,g.strength,g.moonStrength,g.sun[0],g.sun[1],g.sun[2],g.sunCore[0],g.sunCore[1],g.sunCore[2],g.moon[0],g.moon[1],g.moon[2],
                 band9[0],band9[1],band9[2],band10[0],band10[1],band10[2],context.direct[0],context.direct[1],context.direct[2],legacyFog.color[0],legacyFog.color[1],legacyFog.color[2]);
         }
-        if(frames==1||(frames%600==0&&NorthlightDiagnostics::enabled()))logf("CELESTIAL valid=%d gameDay=%.6f source0Weight=%.4f moonWeight=%.4f authoredFill=%.4f sunZ=%.4f moonZ=%.4f regionalFog=%.4f",celestialValid,celestialValid?celestial.dayFraction:0.f,sourceWeights[0],sourceWeights[1],authoredFill,sourceDirections[0].z,sourceDirections[1].z,c[27][3]);
+        if(frames==1||(frames%600==0&&NorthlightDiagnostics::enabled()))logf("CELESTIAL valid=%d gameDay=%.6f source0Weight=%.4f moonWeight=%.4f authoredFill=%.4f sunZ=%.4f moonZ=%.4f regionalFog=%.4f skyboxFill=%.4f",celestialValid,celestialValid?celestial.dayFraction:0.f,sourceWeights[0],sourceWeights[1],authoredFill,sourceDirections[0].z,sourceDirections[1].z,c[27][3],skyboxFillWeight);
         if((frames==1||frames%600==0)&&NorthlightDiagnostics::enabled())logf("SKY_CLOUD cover=%.2f sunTransmission=%.5f moonTransmission=%.5f skyRGB=%.4f,%.4f,%.4f moonRGB=%.4f,%.4f,%.4f clockOnly=%u",
             moonClouds.layer[0],moonClouds.transmission(context.camera,0),moonClouds.transmission(context.camera),c[18][0],c[18][1],c[18][2],
             sourceColors[1].x,sourceColors[1].y,sourceColors[1].z,unsigned(celestialValid&&celestial.clockOnly));

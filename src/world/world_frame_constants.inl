@@ -12,6 +12,7 @@
         NorthlightLegacyFog::Constants uploadedFog{};
         NorthlightHorizonHaze::Constants haze{};
         float hazeZone=0;
+        NorthlightHorizonHaze::Ridge ridge{};
     };
 
     bool prepareFrameHistory(const NorthlightWorldLightHistory::View& historyView,bool lightingNeeded,
@@ -144,6 +145,17 @@
         c[57][1]=haze.shape[0];c[57][2]=haze.shape[1];c[57][3]=haze.shape[2];c[67][2]=haze.sun[0];c[67][3]=haze.sun[1];
         c[35][1]=haze.lift[0];c[35][2]=haze.lift[1];c[35][3]=haze.lift[2]; /* lift colour = the glow hue (WorldComposite reads c35.yzw) */
         hazeFrame=haze;
+        // The conventional haze is off for imported skies. Reuse its RGB
+        // for the shared native fog gradient and keep the celestial veil intact.
+        if(skyBackgroundDrawn&&!menuDomain&&!debug&&effects.fog&&atmosphere.imported.valid&&
+           frame.haze.haze[3]==0&&in.minZ==0.f&&std::fabs(in.maxZ-.94f)<1e-4f){
+            const auto& sun=rawSourceDirections[0];const auto& moon=rawSourceDirections[1];
+            const float sunDir[]={sun.x,sun.y,sun.z},moonDir[]={moon.x,moon.y,moon.z};
+            frame.ridge=NorthlightHorizonHaze::ridge(farZ,c[0][0],c[0][1],projection,context.inverseView,
+                ridgeColor,c[31][3],wx.fog,underwaterFade.scale(),NorthlightCelestialProfiles::fogHeightScale(volumePalette,c[31][3]),
+                sunDir,celestialValid?sourceWeights[0]:0.f,moonDir,celestialValid?sourceWeights[1]:0.f);
+            std::copy_n(frame.ridge.gradient,3,frame.haze.haze);
+        }
         {   // The far edge toward the sun for the discs and the glow ring, from the regional field's surface (water over ground).
             float target=0;
             if(celestialValid&&regionalFog.field()){const auto& field=*regionalFog.field();
@@ -156,13 +168,13 @@
         // their summed weight is the lighting-buffer alpha of a fully lit pixel. Without a drawn
         // weight nothing painted is removed and y stays 0. w: the 0.75-unit disc radius
         // (1.5 across) in half-res pixels at view distance 1.
-        const float drawnWeight=std::max(sourceWeights[0],0.f)+std::max(sourceWeights[1],0.f);
+        const float drawnWeight=std::max(surfaceWeight(0),0.f)+std::max(surfaceWeight(1),0.f);
         if(drawnWeight>.001f){c[30][1]=1;c[30][2]=1/drawnWeight;c[30][3]=.75f*std::fabs(projection[0])*float(w/2)*.5f;}
         // 0.3.170 TemporalLight (c15.w, TemporalReach): the largest direct-light channel per unit of
         // normalised visibility over the drawn, active sources. It bounds how far a flickering shadow
         // may carry the rgb history outside its neighbourhood (0: exactly the tight clamp).
-        for(int source=0;source<2;++source)if(sourceWeights[source]>0&&sourceActive[source])
-            c[15][3]=std::max(c[15][3],std::max({sourceColors[source].x,sourceColors[source].y,sourceColors[source].z})*drawnWeight/sourceWeights[source]);
+        for(int source=0;source<2;++source)if(surfaceWeight(source)>0&&sourceActive[source])
+            c[15][3]=std::max(c[15][3],std::max({sourceColors[source].x,sourceColors[source].y,sourceColors[source].z})*drawnWeight/surfaceWeight(source));
     }
 
     void publishFrameShaderBank(ScreenFrameConstants& frame,bool waterReady,IDirect3DTexture9* const (&textures)[14]){

@@ -75,13 +75,15 @@ nlvk::LocalProbeGi::Field solveLocalProbeGi(nlvk::LocalProbeGi::Worker& worker,n
 }
 
 nlvk::LocalProbeGi::Field localProbeGi(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                                     const NorthlightLocalLightSelection::Selection& lamps){
+                                     const NorthlightLocalLightSelection::Selection& lamps,float directScale){
     using GI=nlvk::LocalProbeGi;
     if(!NorthlightLocalLights::safeMap(state.map))return {};
     const auto snapped=[](float v){return std::round(v/GI::Spacing)*GI::Spacing;};
     GI::Request request{state.map,{snapped(state.position[0]),snapped(state.position[1]),snapped(state.position[2])},
                         {state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]},
                         {state.direct[0],state.direct[1],state.direct[2]},settings.gi.rays,settings.gi.bounces,settings.gi.fastBvh};
+    // Lamp bounce is independent of the visibility of the sun and moon.
+    request.direct=request.direct*directScale;
     if(settings.lights.on){
         for(unsigned i=0;i<lamps.count;++i){
             const auto& p=lamps.position[i];const auto& colour=lamps.color[i];
@@ -90,7 +92,7 @@ nlvk::LocalProbeGi::Field localProbeGi(Device* dev,const nlvk::FrameState& state
                                                   std::max(0.f,p[3]-1.f/colour[3]),p[3]};
         }
     }
-    if(state.lightDirection[2]<=0.f){
+    if(state.lightDirection[2]<=0.f||directScale<=0.f){
         if(!request.pointCount)return {};
         request.direct={};
     }
