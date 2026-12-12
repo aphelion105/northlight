@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import analyze_vulkan_draw_order as draw_order
+import analyze_dx9_shader_clock as shader_clock
 import benchmark_gameplay as bench
 import analyze_mrt_runs
 import gameplay_runtime as runtime
@@ -39,6 +40,45 @@ def events(scene):
 
 
 class GameplayBenchmarkTests(unittest.TestCase):
+    def test_shader_clock_projects_full_width_gpu_ticks_and_rejects_bad_intervals(self):
+        gpu_epoch = 1_796_000_000_000_000_000
+        rows = [
+            f'SCENE_SHADER_CLOCK device=1 gpuTicks={gpu_epoch} qpcTicks=80000000 qpcHz=10000000 maxDeviationNs=1200',
+            f'SCENE_SHADER_CLOCK device=1 gpuTicks={gpu_epoch+1000000} qpcTicks=80010000 qpcHz=10000000 maxDeviationNs=1500',
+            'SCENE_SHADER_GPU_COVERAGE frame=62 complete=1',
+            'SCENE_SHADER_GPU_COVERAGE frame=63 complete=0',
+        ]
+        for frame, span, frequency, start, cpu in [
+                (62, 1, 1000000000, gpu_epoch+300012, 8000100000),
+                (62, 2, 1000000000, gpu_epoch-1000, 8000100000),
+                (62, 3, 500000000, gpu_epoch+300012, 8000100000),
+                (62, 4, 1000000000, gpu_epoch+300012, 8000900000),
+                (63, 1, 1000000000, gpu_epoch+300012, 8000100000),
+        ]:
+            rows.append(f'SCENE_SHADER_SUBMIT frame={frame} span={span} submits=1 ordinal=8 route=native '
+                        f'gpuSubmitTicks={start} gpuHz={frequency} physicalMs=0.010032 cpuSubmitStartNs={cpu}')
+        report = shader_clock.analyze(rows, 60, 64)
+        draw, = report['draws']
+        self.assertEqual(draw['start_qpc_ns'], 8000300012)
+        self.assertEqual(draw['end_qpc_ns'], 8000310044)
+        self.assertEqual(draw['cpu_to_gpu_ns'], 200012)
+        self.assertEqual(draw['start_projection_budget_ns'], 1600)
+        self.assertEqual(len(report['rejected']), 4)
+        self.assertEqual(sum(report['rejected'].values()), 4)
+        self.assertEqual(shader_clock.analyze(rows, 62, 64)['draws'], [])
+        with self.assertRaisesRegex(ValueError, 'single renderer device'):
+            shader_clock.analyze([*rows, 'DEVICE lifetime event=create id=1', 'DEVICE lifetime event=create id=2'])
+
+    def test_shader_clock_checks_anchor_order_and_last_boundary(self):
+        first = shader_clock.Anchor(100, 1000, 100)
+        last = shader_clock.Anchor(200, 1100, 100)
+        with self.assertRaisesRegex(ValueError, 'increase together'):
+            shader_clock.Clock(10**9, [last, first])
+        clock = shader_clock.Clock(10**9, [first, last])
+        self.assertEqual(clock.interval(190, 10**9, 10, 1000)['end_qpc_ns'], 1100)
+        with self.assertRaisesRegex(ValueError, 'outside'):
+            clock.interval(190, 10**9, 11, 1000)
+
     def test_evidence_family_accepts_one_or_a_family_list(self):
         self.assertEqual(bench.evidence_family('1'), '1')
         self.assertEqual(bench.evidence_family('aobloom'), 'AoBloom')

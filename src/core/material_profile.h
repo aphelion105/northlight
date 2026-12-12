@@ -63,6 +63,11 @@ private:
     bool collectShaders=false;
 #ifdef NORTHLIGHT_PROFILE_BUILD
     const bool countPixels=[] {const char* v=std::getenv("NORTHLIGHT_PROFILE_SHADER_PIXELS");return v&&v[0]=='1'&&!v[1];}();
+#ifdef _WIN64
+    const bool calibrateClock=[] {const char* v=std::getenv("NORTHLIGHT_PROFILE_SHADER_CLOCK");return v&&v[0]=='1'&&!v[1];}();
+#else
+    static constexpr bool calibrateClock=false;
+#endif
     const bool logMaterialRoutes=[] {const char* v=std::getenv("NORTHLIGHT_PROFILE_SHADER_MATERIAL");return v&&v[0]=='1'&&!v[1];}();
     std::array<unsigned,MaterialExitCount> materialExits{};
     std::array<unsigned,FusionGateCount> fusionGates{};
@@ -183,7 +188,7 @@ public:
 #ifdef NORTHLIGHT_PROFILE_BUILD
         // The separate coverage experiment needs several samples in a ten-second
         // marker. Keep the production frame profiler's own cadence unchanged.
-        if(timeline&&countPixels&&census&&census->targeting&&!fullScene&&number%31==0)sample=true;
+        if(timeline&&(countPixels||calibrateClock)&&census&&census->targeting&&!fullScene&&number%31==0)sample=true;
 #endif
         if(!sample)return;active=true;frame=number;++epoch;cpu={};counts={};parent=nullptr;reads=queryNs=queryCreates=0;nativeCpuVisits=nativeCpuSkipped=0;gpuSample=false;
         collectShaders=bool(census);if(census)census->reset();

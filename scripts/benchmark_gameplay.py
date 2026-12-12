@@ -1204,6 +1204,7 @@ def measure(args, scene, output, client, report):
                              ('shader_top', 'NORTHLIGHT_PROFILE_SHADER_TOP'), ('shader_pair', 'NORTHLIGHT_PROFILE_SHADER_PAIR'),
                              ('shader_spans', 'NORTHLIGHT_PROFILE_SHADER_SPANS'),
                              ('shader_pixels', 'NORTHLIGHT_PROFILE_SHADER_PIXELS'),
+                             ('shader_clock', 'NORTHLIGHT_PROFILE_SHADER_CLOCK'),
                              ('shader_material', 'NORTHLIGHT_PROFILE_SHADER_MATERIAL'),
                              ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE')):
         if value := getattr(args, option, None):
@@ -1805,6 +1806,8 @@ def main():
     parser.add_argument('--shader-top', type=int, choices=range(1, 65), metavar='1..64', help='Report the top original DX9 shader pairs')
     parser.add_argument('--shader-pair', metavar='VS:PS', help='Time one pair of 16-digit hexadecimal DX9 hashes')
     parser.add_argument('--shader-pixels', action='store_true', help='Count passing samples on targeted physical draws in a profiling DLL')
+    parser.add_argument('--shader-clock', action='store_true',
+                        help='Record calibrated GPU and QPC timestamps in the x64 DXVK profiling build')
     parser.add_argument('--shader-material', action='store_true',
                         help='Log material capture outcomes for the selected D3D9 shader pair in a profiling DLL')
     parser.add_argument('--shader-spans', type=int, metavar='1..8192',
@@ -1924,6 +1927,8 @@ def main():
             parser.error('--shader-spans requires --shader-pair in pair-only mode')
     if args.shader_pixels and (not args.shader_pair or args.profile_game_scene):
         parser.error('--shader-pixels requires --shader-pair in pair-only mode')
+    if args.shader_clock and (not args.shader_pair or args.profile_game_scene or args.case != 'x64-dxvk'):
+        parser.error('--shader-clock requires a targeted shader pair on x64 DXVK')
     if args.shader_material and (not args.shader_pair or args.profile_game_scene):
         parser.error('--shader-material requires --shader-pair in pair-only mode')
     if (args.profile_updates or args.profile_game_scene or args.profile_mrt_runs or args.shader_top or args.shader_pair) and (

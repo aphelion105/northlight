@@ -57,6 +57,9 @@
 #include "lock_meter.h"
 #include "replay_copies.h"
 #include "dxvk_compatibility.h"
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
+#include "dxvk_timestamp_calibration.h"
+#endif
 #include "dxvk_engine_name.h"
 #include "backend_loader.h"
 #include "blp_mip_guard.h"
@@ -422,6 +425,10 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     // 0.3.200 (gpu budget): GpuBudgetMs > 0 only: Northlight's GPU time on every effects frame (two timestamps, read back late, never waited on)
     // feeds the controller; its level goes to the world for the next frames. GpuBudgetMs=0: no query is created, the world stays at level 0.
     std::unique_ptr<NorthlightGpuFrameTimer> gpuTimer;NorthlightGpuBudget::Controller gpuBudget;std::int64_t gpuBudgetQpc=0;double gpuBudgetLastMs=0;bool monitorPrimary=true;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
+    NorthlightDxvk::TimestampCalibration shaderClock;
+    bool shaderClockReady = false;
+#endif
     // task 45: the GPU-bound signal (smoothed per-frame latency wait) and the CPU budget (ActorShadowCpuMs). cpuEffectsQpc: this frame's effects span in QPC ticks
     // (0 = the effects did not run), always measured: two QueryPerformanceCounter reads per applying frame; unlike cpuEffects it is not reset by the sample logging.
     NorthlightGpuBudget::WaitSignal gpuBound,replayWait;std::uint64_t replayWaitPrevNs=0,replaySkipPrev=0,eventGpuWaitPrevNs=0;std::int64_t boundQpc=0,cpuBudgetQpc=0,cpuEffectsQpc=0;NorthlightGpuBudget::Controller cpuBudget;double cpuBudgetLastMs=0;bool boundKnown=false,gpuLimited=true,cpuLimited=true,replayKnown=false;
@@ -4131,6 +4138,13 @@ public:
         parent->AddRef();
         startupHooks.pending=false;
         diagnosticId=InterlockedIncrement(&deviceSerial);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
+        const char* calibration = std::getenv("NORTHLIGHT_PROFILE_SHADER_CLOCK");
+        if (calibration && std::strcmp(calibration, "1") == 0) {
+            shaderClockReady = presentation.dxvk && shaderClock.initialize(d);
+            logf("SCENE_SHADER_CLOCK device=%ld available=%u",diagnosticId,unsigned(shaderClockReady));
+        }
+#endif
         if(world)world->beginUpdateProfileFrame(frame,diagnosticId);
         logf("DEVICE lifetime event=create id=%ld live=%ld tick=%lu",diagnosticId,InterlockedIncrement(&liveDevices),(unsigned long)GetTickCount());
         memmap("create");
@@ -4647,6 +4661,15 @@ public:
             logf("FRAME interval device=%ld frame=%u tick=%lu enabled=%d samples=%u meanMs=%.3f p50Ms=%.3f p95Ms=%.3f maxMs=%.3f fps=%.2f gi=%u shadows=%u fog=%u focus=%d qpcHz=%lld lastPresent=%u lastQpc=%lld deltas=%s",diagnosticId,frame,(unsigned long)GetTickCount(),enabled,intervalReport.count,intervalReport.meanMs,intervalReport.p50Ms,intervalReport.p95Ms,intervalReport.maxMs,1000.0/intervalReport.meanMs,unsigned(frameEffects.gi),unsigned(frameEffects.shadows),unsigned(frameEffects.fog),int(intervalFocus),(long long)intervalReport.frequency,intervalReport.lastFrame,(long long)intervalTick.QuadPart,deltas.data());intervalFocus=true;}
         if(diagnostics()){gpuProfile->poll();if(gpuSceneProfile)gpuSceneProfile->poll();}
         if(materialProfile)materialProfile->poll();if(world)world->pollMaterialProfile();pollProjectedAudit();
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
+        if (shaderClockReady && frame % 16 == 0) {
+            NorthlightDxvk::TimestampCalibration::Sample sample;
+            if (shaderClock.read(sample))
+                logf("SCENE_SHADER_CLOCK device=%ld frame=%u gpuTicks=%llu qpcTicks=%llu qpcHz=%lld maxDeviationNs=%llu",
+                    diagnosticId,frame,(unsigned long long)sample.gpuTicks,(unsigned long long)sample.qpcTicks,
+                    (long long)cpuFrequency.QuadPart,(unsigned long long)sample.maxDeviationNs);
+        }
+#endif
         if(diagnostics()&&frame%600==0)logClientLatency(frame,"periodic");
         const auto monitorCpuTicks=cpuEffectsQpc;
         gpuBudgetFrame();cpuBudgetFrame(); /* task 45 */
