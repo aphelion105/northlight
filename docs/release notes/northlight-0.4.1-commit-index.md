@@ -2,24 +2,111 @@
 
 [Feature and package comparison](northlight-0.4.1-vs-lepola-0.3.218.md) · [Package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-The release tags descend from a common ancestor, [e19ffee6](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). Each list contains every commit reachable from the second revision in its range that is absent from the first revision. The index includes merge commits and preserves the original subjects. Package source revisions are recorded per download.
+The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-| Range | Commits |
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`ec0e4338`](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+
+| Published release history | Exclusive commits |
 | --- | ---: |
-| lepola 0.3.218 → Windows D3D9 build | 1,244 |
-| Windows D3D9 build → later main snapshot | 5 |
-| Windows D3D9 build → commits exclusive to lepola 0.3.218 | 133 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,281 |
+| lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The Windows D3D9 build is the newest renderer source used by the 0.4.1 downloads. The Linux and macOS binaries come from [c31d13ca](https://github.com/aphelion105/northlight/commit/c31d13ca523726bcd366b065adc48363d2b49b8d). The stock Vulkan DLL, D3D11 add-on and source-linked kit use [8c9a6047](https://github.com/aphelion105/northlight/commit/8c9a604712c24704544f1fbc3c88a2288201724d). Both revisions are ancestors of the Windows build. The later main range includes the separate Vulkan installer revision and development work.
+The two release trees account for all 1,281 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
-The following Git command compares the complete endpoint trees, including changes from both branches.
+This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 59e918826ec91ca496651537de24e326cb0b6f4d
+git diff 6d69aef57f87516dca806f4459b865f21861e611 ec0e4338edb7fb274d62bdf7322950c0424c2270
 ```
 
-## Windows D3D9 build commits
+## Published release revisions
 
+Each row counts commits reachable from that release tag and absent from every published release of the other repository. The counts overlap across tags, so adding the rows would count some commits more than once.
+
+| Published release | Source revision | Exclusive commits |
+| --- | --- | ---: |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`ec0e4338`](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270) | 1,281 |
+| [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
+| [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
+| [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
+| [aphelion105 v0.3.218.14](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.14) | [`75742188`](https://github.com/aphelion105/northlight/commit/75742188328a558c06f575485ba2a6ca2cb0e148) | 797 |
+| [aphelion105 v0.3.218.13](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.13) | [`aba04b2c`](https://github.com/aphelion105/northlight/commit/aba04b2c818d8606fa227142e9b8ca6944f045ea) | 770 |
+| [aphelion105 v0.3.218.12](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.12) | [`52982ed5`](https://github.com/aphelion105/northlight/commit/52982ed59ea031c4f2620db9a3cd3eb69c083c9d) | 769 |
+| [aphelion105 v0.3.218.10](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.10) | [`b86cca40`](https://github.com/aphelion105/northlight/commit/b86cca40c2cc0c09b566e6cccbc506732387235f) | 756 |
+| [aphelion105 v0.3.218.9](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.9) | [`18289c4b`](https://github.com/aphelion105/northlight/commit/18289c4bb2006cf4e6dee09cfaee7c91f263a97d) | 752 |
+| [aphelion105 v0.3.218.8](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.8) | [`11a53c09`](https://github.com/aphelion105/northlight/commit/11a53c0910fc50b5ba72555443343ca85d548b0a) | 751 |
+| [aphelion105 v0.3.218.7](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.7) | [`ad06f6aa`](https://github.com/aphelion105/northlight/commit/ad06f6aa556abd9a95e9470b3866127a7289b90c) | 749 |
+| [aphelion105 v0.3.218.6-interior-color](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.6-interior-color) | [`12b96df9`](https://github.com/aphelion105/northlight/commit/12b96df90a22859e1f4b8bb38023728337b705e0) | 748 |
+| [aphelion105 v0.3.218.6](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.6) | [`fcfe516d`](https://github.com/aphelion105/northlight/commit/fcfe516d3096c87f72f7a68142ea319af14fceb2) | 747 |
+| [aphelion105 v0.3.218.5](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.5) | [`418c3f34`](https://github.com/aphelion105/northlight/commit/418c3f34acd6289b9d884e608a48c8f6e9eda897) | 746 |
+| [aphelion105 v0.3.218.4](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.4) | [`43c9f510`](https://github.com/aphelion105/northlight/commit/43c9f510d3b46b9cfec3f43f4f86cf3cdde3a144) | 745 |
+| [aphelion105 v0.3.218.3](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.3) | [`e9b7239d`](https://github.com/aphelion105/northlight/commit/e9b7239d4b437b87926b7d9d999f9a4c2d89fa10) | 717 |
+| [aphelion105 v0.3.218.2](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.2) | [`ff2529a7`](https://github.com/aphelion105/northlight/commit/ff2529a76985f1c11d55be3678079b69d70dc739) | 715 |
+| [aphelion105 v0.3.218.1](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.1) | [`bad14b17`](https://github.com/aphelion105/northlight/commit/bad14b173b873be0401b39c5b288dcf97aef0df1) | 714 |
+| [aphelion105 v0.3.218](https://github.com/aphelion105/northlight/releases/tag/v0.3.218) | [`acaa4ccb`](https://github.com/aphelion105/northlight/commit/acaa4ccb701312a48ea643220c054851d2055268) | 713 |
+| [lepola v0.3.218-tideglass-0.2.0](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) | [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611) | 133 |
+| [lepola v0.3.217-tideglass-0.1.0](https://github.com/lepola/northlight/releases/tag/v0.3.217-tideglass-0.1.0) | [`920a7602`](https://github.com/lepola/northlight/commit/920a76028cb7162868ec7833427e85cd1aba4a39) | 36 |
+| [lepola v0.3.216](https://github.com/lepola/northlight/releases/tag/v0.3.216) | [`36619441`](https://github.com/lepola/northlight/commit/366194414331b2cd9cc9750b1f7fd24c93b5291e) | 0 |
+| [lepola v0.3.215](https://github.com/lepola/northlight/releases/tag/v0.3.215) | [`613fb1e4`](https://github.com/lepola/northlight/commit/613fb1e4dcd80eed76cc1d8ec0701aabd1281b30) | 0 |
+| [lepola v0.3.214](https://github.com/lepola/northlight/releases/tag/v0.3.214) | [`b60d312b`](https://github.com/lepola/northlight/commit/b60d312ba0c0a25ce419fa9c2ea125851f676dfd) | 0 |
+| [lepola v0.3.213-pre](https://github.com/lepola/northlight/releases/tag/v0.3.213-pre) | [`39897f25`](https://github.com/lepola/northlight/commit/39897f2528ab26f22b608cbde4fe7fbd783187b2) | 0 |
+| [lepola v0.3.212](https://github.com/lepola/northlight/releases/tag/v0.3.212) | [`e50141d7`](https://github.com/lepola/northlight/commit/e50141d7274597deaef94e73dabab2436c13fe1b) | 0 |
+| [lepola v0.3.211](https://github.com/lepola/northlight/releases/tag/v0.3.211) | [`9c6909b5`](https://github.com/lepola/northlight/commit/9c6909b53f1911d82ac2611e7a423615ec4596bf) | 0 |
+| [lepola v0.3.207](https://github.com/lepola/northlight/releases/tag/v0.3.207) | [`3c59070a`](https://github.com/lepola/northlight/commit/3c59070a1d526b99e67dbb4f683872c58a86d6d8) | 0 |
+| [lepola v0.3.205](https://github.com/lepola/northlight/releases/tag/v0.3.205) | [`b1127821`](https://github.com/lepola/northlight/commit/b1127821fc27294c85508514254361108d7e75d4) | 0 |
+| [lepola v0.3.200-pre1](https://github.com/lepola/northlight/releases/tag/v0.3.200-pre1) | [`ceac9ea4`](https://github.com/lepola/northlight/commit/ceac9ea4a4675ff52c9b027e26aa372fe12386a4) | 0 |
+| [lepola v0.3.192](https://github.com/lepola/northlight/releases/tag/v0.3.192) | [`7de51c8e`](https://github.com/lepola/northlight/commit/7de51c8e9ec6aae7187ebac8052f366b853e5d35) | 0 |
+| [lepola v0.3.192-pre](https://github.com/lepola/northlight/releases/tag/v0.3.192-pre) | [`b6eac722`](https://github.com/lepola/northlight/commit/b6eac722f9ba83c54f04c98c584df7c91ff514fb) | 0 |
+| [lepola v0.3.191](https://github.com/lepola/northlight/releases/tag/v0.3.191) | [`b6eac722`](https://github.com/lepola/northlight/commit/b6eac722f9ba83c54f04c98c584df7c91ff514fb) | 0 |
+| [lepola v0.3.189-pre1](https://github.com/lepola/northlight/releases/tag/v0.3.189-pre1) | [`b276a7eb`](https://github.com/lepola/northlight/commit/b276a7ebb916c244854869537e8e73165d4a0210) | 7 |
+| [lepola v0.3.187](https://github.com/lepola/northlight/releases/tag/v0.3.187) | [`99f426a4`](https://github.com/lepola/northlight/commit/99f426a4283c59132e5f6c26f19edc348e0e93a7) | 0 |
+| [lepola v0.3.184](https://github.com/lepola/northlight/releases/tag/v0.3.184) | [`264c6012`](https://github.com/lepola/northlight/commit/264c60122d5e5940c05eee2bf83958401ead28c2) | 0 |
+| [lepola v0.3.183](https://github.com/lepola/northlight/releases/tag/v0.3.183) | [`f6e29f98`](https://github.com/lepola/northlight/commit/f6e29f98232665dd83965e6896e213fa4a0d8669) | 0 |
+| [lepola v0.3.175](https://github.com/lepola/northlight/releases/tag/v0.3.175) | [`a8cb9177`](https://github.com/lepola/northlight/commit/a8cb917737f4d6d567b9702d00a42c93d28b30e7) | 0 |
+| [lepola v0.3.173](https://github.com/lepola/northlight/releases/tag/v0.3.173) | [`bd3a2c33`](https://github.com/lepola/northlight/commit/bd3a2c33bf296397654dd718396aeafaf5a40be2) | 0 |
+| [lepola v0.3.169](https://github.com/lepola/northlight/releases/tag/v0.3.169) | [`8329aef1`](https://github.com/lepola/northlight/commit/8329aef11b0c89837943b9ff34b8dac3dededdfa) | 0 |
+| [lepola v0.3.168](https://github.com/lepola/northlight/releases/tag/v0.3.168) | [`e30a0584`](https://github.com/lepola/northlight/commit/e30a0584192f5d02f81ad67037a8fad137c51fce) | 0 |
+| [lepola v0.3.167](https://github.com/lepola/northlight/releases/tag/v0.3.167) | [`aee2450b`](https://github.com/lepola/northlight/commit/aee2450b1197018b252b78a7ff6f0704918b5fef) | 0 |
+
+## Commits exclusive to aphelion105 releases
+
+- [ec0e4338](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270) Stabilize x86 D3D9 recovery and add a multi-map stress route
+- [0ca90cde](https://github.com/aphelion105/northlight/commit/0ca90cde49926c7616b2385a54e4ad69fadd3683) Wrote up vulkan vertex explosion bug findings so far
+- [eec0c68e](https://github.com/aphelion105/northlight/commit/eec0c68e1de6355c25c87991677ccb5782bdd2e8) Filter the client's blob shadow decal in the Vulkan layer as D3D9 does
+- [0c58c141](https://github.com/aphelion105/northlight/commit/0c58c14182b03172d5e3c12527d96202c71b92c3) Avoid redundant shader restores in fused D3D9 model draws
+- [8a097737](https://github.com/aphelion105/northlight/commit/8a097737a604d81654047c9bbdc59f5fd3110110) Preserve world rain over water across renderers
+- [1e17d38f](https://github.com/aphelion105/northlight/commit/1e17d38f376a5d81e9cdf5b0c27c4676a7ef3aa7) Hide the stock terrain shadow in the Vulkan layer with a SPIR-V rewrite
+- [ee12fb79](https://github.com/aphelion105/northlight/commit/ee12fb7914a5b2930a073d13913128bcffbe4c55) Load Vulkan layer terrain shadow casters out to the regional shadow range
+- [720bbe89](https://github.com/aphelion105/northlight/commit/720bbe89cac50995641cca615d2a72af446c275f) Added a script to help find RVA values when the game exe is updated, run with `python scripts/find_client_shadow_fields.py ABSOLUTE\PATH\TO\WowClient64.exe`
+- [7b96ae38](https://github.com/aphelion105/northlight/commit/7b96ae387ffb0205da0fade06fcfd9a99f074cdc) Store RVA values inside a JSON file that lives next to `VkLayer_northlight.dll`, read on game start
+- [76658a4d](https://github.com/aphelion105/northlight/commit/76658a4ddb7b8d0fb12b7c88aa1e0c75a103dd21) Cast shadows from rigid models in the Vulkan layer
+- [8406274b](https://github.com/aphelion105/northlight/commit/8406274b5bc84b60cea3483fd45b92041359519c) Add D3D9's actor detail shadow map to the Vulkan layer
+- [b379048c](https://github.com/aphelion105/northlight/commit/b379048c99e6777bd25071e0dfe2b322cd5bdebe) Select Vulkan layer actor shadow casters with D3D9's selection and CPU budget
+- [90856b9d](https://github.com/aphelion105/northlight/commit/90856b9df828be3028fb7fbb86b1150bbdbf08d8) Crossfade Vulkan layer sun shadows across direction steps as D3D9 does
+- [b92358f1](https://github.com/aphelion105/northlight/commit/b92358f1ed471b6bc3ab09ee6d722eea0121091b) Use D3D9's shadow receiver for the Vulkan layer sun shadow
+- [63bbf79e](https://github.com/aphelion105/northlight/commit/63bbf79ea08bf6916f83e22b45d9352adbee72eb) Updated plan.MD
+- [f313a30c](https://github.com/aphelion105/northlight/commit/f313a30c69d35f6c6aeefb45f914e0f6f548d846) Compile D3D9's directional shadow HLSL into Vulkan layer SPIR-V
+- [6ec49f6f](https://github.com/aphelion105/northlight/commit/6ec49f6f3a76a7e9f844b7cae8b3e12586ef3a88) Match D3D9's cascade layout and refresh cadence in the Vulkan layer sun shadows
+- [bfbb005a](https://github.com/aphelion105/northlight/commit/bfbb005a487876d797a26e9af0bcec2e69875ef4) Updated shadows plan
+- [d49dd078](https://github.com/aphelion105/northlight/commit/d49dd078c9386586b175d0181950bb2f1b325f43) Update shadow wiring checks for shared refresh decisions
+- [ee3c8397](https://github.com/aphelion105/northlight/commit/ee3c83977a5329b0a520278c86d628d178a00413) Fix native D3D9 HDR HUD shader admission
+- [278d97da](https://github.com/aphelion105/northlight/commit/278d97dadb9b2d44a0428646562741c4e72a8e97) Extract the directional shadow refresh decision into a shared header
+- [585c0d54](https://github.com/aphelion105/northlight/commit/585c0d541f0855400b2896dc4adbf6eb896d5a49) Self-review changes on section 1 of shadows
+- [17392965](https://github.com/aphelion105/northlight/commit/17392965c39af519dd2ac8c1d3b5377c056657f8) Read the client's shadow quality and apply Vulkan layer shadows only when it is off
+- [2bc6fd93](https://github.com/aphelion105/northlight/commit/2bc6fd93906c5a659e402ab8d4858c4ee5df9be3) Apply Vulkan layer sun shadows after the pre-AO copy as D3D9 does
+- [b78b5250](https://github.com/aphelion105/northlight/commit/b78b5250dceff95ce5ff0e1ad2a9616cb0aebe43) Carry the directional shadow settings into the Vulkan layer behind the Shadows gate
+- [1ed76694](https://github.com/aphelion105/northlight/commit/1ed76694f56186eb6dc459df619e7924a14fc2d2) Gate every Vulkan layer directional shadow key and move tree, celestial and refresh rows to their families
+- [6498245c](https://github.com/aphelion105/northlight/commit/6498245c186b8a33ee5f3deb03bbcad6aaaba2cc) Add vulkan shadows PLAN.md, ready to be picked up
+- [eb81e661](https://github.com/aphelion105/northlight/commit/eb81e661b2323546e1390e72d7f97f7f8f65401f) Rename ao.ini to debug.ini to match the files purpose
+- [28935f55](https://github.com/aphelion105/northlight/commit/28935f553ae6d41069c0326acc775d9b976d3875) Accept Vulkan layer AO and bloom parity and remove the hand-ported path
+- [0adfecff](https://github.com/aphelion105/northlight/commit/0adfecff05fa5855ea7b5698afe56522e446adc5) Recognize x64 map activation and sky lighting across Epoch builds
+- [1bd61d70](https://github.com/aphelion105/northlight/commit/1bd61d7019e48768f99c74aae83ffee5aad22961) Lead the 0.4.1 release notes with player-visible changes
+- [c76da7b2](https://github.com/aphelion105/northlight/commit/c76da7b2640be632634629cc6fdefc69915341e6) Document the full 0.4.1 release delta from the lepola beta
+- [14736caa](https://github.com/aphelion105/northlight/commit/14736caa78c3fd3f01311fec47fe58f9a8bb96b2) Make the gameplay benchmark's layer settings check family-aware
+- [59b7668f](https://github.com/aphelion105/northlight/commit/59b7668fb21c2b33145d60f023475f5573dcc998) Ship the Windows x64 Vulkan installer with automatic DXGI setup
+- [bc95ab96](https://github.com/aphelion105/northlight/commit/bc95ab967b17dd11bd084b749ef2bd57c0562644) Document the DXGI presentation setting for stock x64 Vulkan
+- [76749e68](https://github.com/aphelion105/northlight/commit/76749e681331a102664713448d3464f5274800ef) Merge remote-tracking branch 'fork/main' into codex/native-d3d9-parity
+- [d0bf7ad5](https://github.com/aphelion105/northlight/commit/d0bf7ad5241e01d3ad865e0a89401e7c79adaf90) Document the Vulkan layer D3D9 AO and bloom path
 - [59e91882](https://github.com/aphelion105/northlight/commit/59e918826ec91ca496651537de24e326cb0b6f4d) Merge remote-tracking branch 'fork/main' into codex/native-d3d9-parity
 - [dcde8ff9](https://github.com/aphelion105/northlight/commit/dcde8ff9c007b3f72af3657290b3fe56928ffb26) Protect world names from layer AO and bloom with a name mask
 - [3caf0a32](https://github.com/aphelion105/northlight/commit/3caf0a326c643f0a3e907306d73344eba86d6daa) Keep Windows backend auto-detection expectations platform-specific
@@ -84,7 +171,7 @@ git diff 6d69aef57f87516dca806f4459b865f21861e611 59e918826ec91ca496651537de24e3
 - [28e12bba](https://github.com/aphelion105/northlight/commit/28e12bba6e395801350e24e0bc7d054a6e797ce8) Fix `test_gameplay_benchmark` and `compare_vulkan_haze`  CI failures
 - [c6885752](https://github.com/aphelion105/northlight/commit/c68857526a01cdb8bdfc0625cf6269e6d53a872c) Improve run_tests.py performance (#59)
 - [ed4f0e3a](https://github.com/aphelion105/northlight/commit/ed4f0e3a8149448f151c7d3a7c6b78be6f88a972) Flagged ac-7 as complete
-- [95110a67](https://github.com/aphelion105/northlight/commit/95110a67c5c2a98e66ae4b56ef13f139a7a6ffd0) Retire Vulkan layer `debug.ini` feature keys and env switches
+- [95110a67](https://github.com/aphelion105/northlight/commit/95110a67c5c2a98e66ae4b56ef13f139a7a6ffd0) Retire Vulkan layer `ao.ini` feature keys and env switches
 - [7444b088](https://github.com/aphelion105/northlight/commit/7444b088a074375b51aa6d63614f2d736ea22f8c) Add rule to AGENTS.MD about running `--update-discovery` after creating a test
 - [c3b75502](https://github.com/aphelion105/northlight/commit/c3b75502ebe953d444ba3dc62b1313f5fc6c58af) Move Vulkan layer tools to shared settings and evidence switch
 - [92ce5f3c](https://github.com/aphelion105/northlight/commit/92ce5f3c0326361a8864312ed98d3284860d6a89) 2.1 - Move Vulkan layer tests to shared settings keys
@@ -1265,14 +1352,6 @@ git diff 6d69aef57f87516dca806f4459b865f21861e611 59e918826ec91ca496651537de24e3
 - [d07b3789](https://github.com/aphelion105/northlight/commit/d07b37896883a4c450441869ad7806485ef3792e) Preserve material cache working sets and avoid redundant POM state
 - [4a4a4cd3](https://github.com/aphelion105/northlight/commit/4a4a4cd32efd2b36311c99848627df7562b4f08c) Infer bounded normal maps native POM and cavity from existing materials
 
-## Later main commits
-
-- [14736caa](https://github.com/aphelion105/northlight/commit/14736caa78c3fd3f01311fec47fe58f9a8bb96b2) Make the gameplay benchmark's layer settings check family-aware
-- [59b7668f](https://github.com/aphelion105/northlight/commit/59b7668fb21c2b33145d60f023475f5573dcc998) Ship the Windows x64 Vulkan installer with automatic DXGI setup
-- [bc95ab96](https://github.com/aphelion105/northlight/commit/bc95ab967b17dd11bd084b749ef2bd57c0562644) Document the DXGI presentation setting for stock x64 Vulkan
-- [76749e68](https://github.com/aphelion105/northlight/commit/76749e681331a102664713448d3464f5274800ef) Merge remote-tracking branch 'fork/main' into codex/native-d3d9-parity
-- [d0bf7ad5](https://github.com/aphelion105/northlight/commit/d0bf7ad5241e01d3ad865e0a89401e7c79adaf90) Document the Vulkan layer D3D9 AO and bloom path
-
 ## Commits exclusive to lepola 0.3.218
 
 - [6d69aef5](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611) Add the public beta banner for the release page
@@ -1408,3 +1487,13 @@ git diff 6d69aef57f87516dca806f4459b865f21861e611 59e918826ec91ca496651537de24e3
 - [8b2bec3b](https://github.com/lepola/northlight/commit/8b2bec3bf97c33060d60ff9ef8ff0609e64f7495) Package the combined renderer with reversible installation and portable client data
 - [49b50980](https://github.com/lepola/northlight/commit/49b50980cb6dbb853bc534d0fe4fcded1b08baa4) Build the cooperative Tideglass core and Northlight host from reviewed branch sources
 - [7b29b2ab](https://github.com/lepola/northlight/commit/7b29b2ab2f18daefbb94ef91fbf31ca4654fcf16) Document the Tideglass branch and verify modified client files survive installation
+
+## Commits exclusive to lepola 0.3.189-pre1
+
+- [b276a7eb](https://github.com/lepola/northlight/commit/b276a7ebb916c244854869537e8e73165d4a0210) Merge main into DXVK 3 branch; renderer version 0.3.189
+- [571161a6](https://github.com/lepola/northlight/commit/571161a6c0e2ce7ca175933f734b8bd66659cd9f) Installer: one backend resolution, missing-only DXVK tolerance, safe marker paths
+- [fbd7948e](https://github.com/lepola/northlight/commit/fbd7948e05ac6ae7522569b5dd672254b958812f) Proxy: DXVK 3 fallback by start marker only, bound to the DXVK build
+- [6fb834c8](https://github.com/lepola/northlight/commit/6fb834c82cf38cfedf91dacd8922a88b8d1146ea) Docs: DXVK 3.1.1 default, dxvk2 fallback, driver and antivirus notes
+- [b2e4d63f](https://github.com/lepola/northlight/commit/b2e4d63f3a771f320d62bd48f6c7a73be801e4d8) Installer: --backend dxvk2, keep the backend choice and the DXVK 3 marker
+- [5a1f710f](https://github.com/lepola/northlight/commit/5a1f710f9d22fa25370e793f8501fe42bfe2aaa2) Package DXVK 3.1.1 as the default and DXVK 2.7.1 as dxvk2
+- [de376ce2](https://github.com/lepola/northlight/commit/de376ce2d4429294dd7226d784ca2d686c458412) Proxy: DXVK 3.1.1 option name, dxvk2 backend and DXVK 3 start fallback (0.3.188)
