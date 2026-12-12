@@ -34,7 +34,8 @@ public:
         }
         return draw; // Fail open to the original per-draw copy.
     }
-    bool unique(std::size_t draw)const{return draw>=Limit||owners_[draw]==draw;}
+    std::size_t owner(std::size_t draw)const{return draw>=Limit?draw:owners_[draw];}
+    bool unique(std::size_t draw)const{return owner(draw)==draw;}
 };
 
 // One successful bulk layout publishes the nonresident packet order for its
@@ -59,6 +60,21 @@ public:
         }else{
             for(std::size_t i=0;i<replays.size();++i)if(!replays[i]->gpuCached)visitDraw(i);
         }
+    }
+};
+
+// A repeated snapshot may follow the split even though its bytes live in
+// the first ring. Select by storage owner for both copy and binding visits.
+struct Partition {
+    const DrawList& draws;
+    const Layout& layout;
+    std::size_t first,end;
+    template<class Packets,class Visit>
+    void visit(const Packets& packets,Visit&& action)const{
+        draws.visit(packets,[&](std::size_t i){
+            const auto owner=layout.owner(i);
+            if(first<=owner&&owner<end)action(i);
+        });
     }
 };
 }

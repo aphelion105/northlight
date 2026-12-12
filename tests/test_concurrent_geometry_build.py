@@ -106,7 +106,7 @@ namespace NorthlightMemMap {inline std::atomic<bool> deferredRequest{false};}
 namespace NorthlightLightAttachments {struct Records {};struct Cache {explicit Cache(const std::string&){}};}
 namespace NorthlightActorGeometry {using TexelKeys=std::vector<int>;
  struct Result {std::shared_ptr<NorthlightGI::WorldScene> scene;uint64_t hash=0;unsigned texturesDecoded=0;size_t textureEncodedBytes=0;double decodeMs=0,geometryMs=0,hashMs=0;TexelKeys texelKeys;};
- struct ActorJob {Result resolve(const NorthlightGI::WorldScene* = nullptr,const TexelKeys* = nullptr)const{throw std::runtime_error("fixture actor failure");}};}
+ struct ActorJob {mutable int transient=-1;Result resolve(const NorthlightGI::WorldScene* = nullptr,const TexelKeys* = nullptr)const{if(transient>0){--transient;throw std::bad_alloc();}if(!transient)return {};throw std::runtime_error("fixture actor failure");}};}
 static NorthlightGI::WorldScene fixtureScene(V c){
  // Ground under the whole build box and a roof over the build centre whose
  // height changes every 32 units: generations differ near every window.
@@ -152,7 +152,7 @@ WORK
 };
 struct Harness {
  Fixture f;std::thread thread;std::map<uint64_t,V> cameras;
- Harness(unsigned threads,unsigned buildMs,unsigned defers){f.quality.giThreads=threads;f.fixtureBuildMs=buildMs;f.fixtureDefers=defers;thread=std::thread([this]{f.work();});}
+ Harness(unsigned threads,unsigned buildMs,unsigned defers,bool bounded=false){f.boundedSceneEntry=bounded;f.quality.giThreads=threads;f.fixtureBuildMs=buildMs;f.fixtureDefers=defers;thread=std::thread([this]{f.work();});}
  ~Harness(){if(thread.joinable())stop();}
  // lead: the 0.3.169 geometry lead (region build centre ahead of the eye); 0 = centred on the eye.
  void issue(V camera,std::shared_ptr<const NorthlightActorGeometry::ActorJob> job=nullptr,const char* map="Azeroth",float lead=0){
@@ -227,6 +227,15 @@ int main(){
   Harness h(2,400,0);h.issue({3,5,4});assert(h.settled());h.holdBuild(true);h.issue({43,5,4});
   assert(h.servedWhileBuilding());
   const double ms=h.stop();assert(ms<2000);std::printf("stop during concurrent solve and build: joined in %.1f ms\n",ms);}
+ {// Transient pressure rebuilds private state without invalidating the
+  // published generation. A fresh solve must advance the publication serial.
+  Harness h(1,30,0,true);h.f.fixtureThrow=true;h.issue({3,5,4});assert(h.settled(15000));
+  auto previous=h.f.published;assert(previous&&previous->serial&&h.f.buildsStarted==2);
+  auto job=std::make_shared<NorthlightActorGeometry::ActorJob>();job->transient=1;
+  h.issue({5,5,4},job);assert(h.settled(15000));h.stop();
+  assert(!job->transient&&!h.f.workerFaultCode.load()&&h.f.published->serial>previous->serial);
+  std::puts("transient geometry and GI allocation failures recovered");
+ }
  {// Builder fault: reported through workerFaultCode; shutdown still joins.
   Harness h(1,50,0);h.f.fixtureThrow=true;h.issue({3,5,4});assert(h.waitFor([&]{return h.f.workerFaultCode.load()==1;},10000));
   const double ms=h.stop();std::printf("builder fault: code=1 joined in %.1f ms\n",ms);}

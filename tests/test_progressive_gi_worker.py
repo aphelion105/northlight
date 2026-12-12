@@ -12,7 +12,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 source=source_text(fp.src('world_renderer.h'))
 start=source.index('            r.light.points=sceneLights;r.light.movingGeometry=nullptr;')
-end=source.index('\n        }\n      }catch(const std::bad_alloc&)',start)
+end=source.index('\n            if(!publishObsolete)solveRetries=0;',start)
 body=source[start:end]
 start=source.index('    struct Snapshot {');end=source.index('\n    struct Request ',start)
 snapshot=source[start:end]

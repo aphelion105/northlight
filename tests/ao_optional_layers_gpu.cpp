@@ -88,6 +88,11 @@ struct PipelineOffTest {
             w.directionalMaps.current_[0].texture=w.directionalMaps.current_[1].texture=scene;w.cascadeActions[0]='R';w.cascadeActions[1]='U';assert(w.nativeShadowReplacementReady());
             w.cascadeActions[0]='D';w.shadowTransition[0].workingValid=false;assert(!w.nativeShadowReplacementReady());
             w.shadowTransition[0].workingValid=true;assert(w.nativeShadowReplacementReady());
+            w.cascadeActions[0]='R';w.cascadeActions[1]='D';
+            w.shadowTransition[1].workingValid=true;
+            w.shadowTransition.releaseHistory();assert(w.nativeShadowReplacementReady());
+            w.shadowTransition.release();assert(!w.nativeShadowReplacementReady());
+            w.cascadeActions[1]='U';assert(w.nativeShadowReplacementReady());
             w.directionalMaps.current_[1].texture=nullptr;assert(!w.nativeShadowReplacementReady());w.directionalMaps.current_[1].texture=scene;
             w.quality.shadowProvider=0;assert(!w.nativeShadowReplacementReady());w.quality.shadowProvider=1;
             w.composited=false;assert(!w.nativeShadowReplacementReady());

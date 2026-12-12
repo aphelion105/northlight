@@ -66,8 +66,9 @@
             logf("WORLD streaming subphases peakMs owners=%.3f staticCache=%.3f proofs=%.3f retire=%.3f terrainUpload=%.3f replayUpload=%.3f retireAccepted=%llu retireOversized=%llu retireRefused=%llu retireParked=%zu retireDeferred=%llu retireSynchronous=%llu retireGenerationFrees=%llu generationDeferred=%u preparedOwners=%u",
                 p[8],p[9],p[10],p[11],p[12],p[13],(unsigned long long)retired.accepted,(unsigned long long)retired.oversized,(unsigned long long)retired.refused,
                 retirementBacklog.parked(),(unsigned long long)retirementBacklog.deferred,(unsigned long long)retirementBacklog.synchronous,(unsigned long long)retirementBacklog.generationFrees,generationDeferrals.load(),preparedOwnerCommits);
-            logf("WORLD streaming splits peakMs replayExpire=%.3f replayBind=%.3f replayCreate=%.3f replayGrow=%.3f replayCopy=%.3f terrainArena=%.3f terrainIndices=%.3f terrainIndexUpload=%.3f staticPublish=%.3f replayCreatedPeak=%u replayTimeDeferred=%llu replayGrowths=%llu replayFallbacks=%llu replayBudgetOverrides=%llu terrainRollovers=%u ownerChangesPeak=%zu generationWaits=%u generationWaitPeakMs=%.3f",
-                p[14],p[15],p[16],p[17],p[18],p[19],p[20],p[21],p[22],replayCreatedPeak,(unsigned long long)replayTimeDeferred,(unsigned long long)replayGrowths,(unsigned long long)replayFallbacks,(unsigned long long)replayBudgetOverrides,liveTerrainGPU.rollovers,ownerChangesPeak,generationWaits.load(),generationWaitPeakUs.load()*.001);
+            logf("WORLD streaming splits peakMs replayExpire=%.3f replayBind=%.3f replayCreate=%.3f replayGrow=%.3f replayCopy=%.3f terrainArena=%.3f terrainIndices=%.3f terrainIndexUpload=%.3f staticPublish=%.3f replayCreatedPeak=%u replayTimeDeferred=%llu replayGrowths=%llu replaySplitUploads=%llu replayGrowthDenied=%llu replayDroppedPackets=%llu replayFallbacks=%llu replayBudgetOverrides=%llu terrainRollovers=%u ownerChangesPeak=%zu generationWaits=%u generationWaitPeakMs=%.3f",
+                p[14],p[15],p[16],p[17],p[18],p[19],p[20],p[21],p[22],replayCreatedPeak,(unsigned long long)replayTimeDeferred,(unsigned long long)replayGrowths,
+                (unsigned long long)replaySplitUploads,(unsigned long long)replayGrowthDenied,(unsigned long long)replayDroppedPackets,(unsigned long long)replayFallbacks,(unsigned long long)replayBudgetOverrides,liveTerrainGPU.rollovers,ownerChangesPeak,generationWaits.load(),generationWaitPeakUs.load()*.001);
             replayCreatedPeak=0;ownerChangesPeak=0;
             streamingPhases.clear();}
         if(captureSampled){const auto& memory=admissionProbe.stats();
@@ -99,7 +100,9 @@
         const V cascadePivot=cascadeAnchor.update(pivot,frameCamera,transitionNow,anchorNewMap);
         farShadowCoverage=flightCoverage(cascadePivot,lastRequest.map);
         const V farPivot=farShadowCoverage.center;const float farRadius=farShadowCoverage.radius;
-        if(memoryPressure||geometryMemoryDemand.load(std::memory_order_relaxed))releaseShadowTransitions();
+        if(memoryPressure||geometryMemoryDemand.load(std::memory_order_relaxed)){
+            shadowTransition.releaseHistory();shadowTransitionSource=-1;
+        }
         for(int source=0;source<2;++source)for(int cascade=0;cascade<2;++cascade){
             const int slot=source*2+cascade;auto& f=shadowTransition[slot];const auto& key=shadowCacheKey[slot];
             const float radius=cascade?farRadius:NorthlightShadowCascades::NearRadius;long ox=0,oy=0;float dz=0;

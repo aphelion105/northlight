@@ -1127,6 +1127,12 @@ class StressRouteTests(unittest.TestCase):
 
     def test_one_slow_frame_and_gap_are_visible(self):
         stress = bench.stress_route
+        tail = stress.frame_stats([40, 60] + [10] * 19998)
+        self.assertEqual(tail['p99_9_ms'], 10)
+        self.assertEqual(tail['p99_99_ms'], 10)
+        self.assertEqual(tail['low_0_01_pct_fps'], 20)
+        self.assertAlmostEqual(tail['low_0_1_pct_fps'], 20000 / 280)
+        self.assertEqual(stress.frame_stats([40])['low_0_01_pct_fps'], 25)
         line = ('FRAME interval device=1 frame=4 focus=0 qpcHz=10000000 samples=4 '
                 'lastQpc=1800000 lastPresent=4 deltas=100000,100000,1500000,100000')
         rows = stress.present_rows([line], 0, 180_000_000, False)

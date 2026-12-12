@@ -221,8 +221,8 @@ public:
     static bool takesRaw(Kind k){return k==Kind::Surface||k==Kind::Texture||k==Kind::CubeTexture||k==Kind::VolumeTexture||k==Kind::VertexBuffer||k==Kind::IndexBuffer||k==Kind::VertexShader||k==Kind::PixelShader||k==Kind::VertexDeclaration;}
     void bindInner(ProxyBase* p,IUnknown* inner){
         if(p->kind==Kind::Texture){SkyMipHash::managedMips().forget(p->raw);NorthlightParticleTextures::cache().erase(p->raw,p);NorthlightMaterialTextures::cache().erase(p->raw);NorthlightTreeCanopy::forget(p->raw);}
-        {std::lock_guard<std::mutex> l(m_);p->inner=inner;byInner_[inner]=p;}
-        p->raw=rawOf&&inner&&takesRaw(p->kind)?rawOf(inner,p->kind):nullptr;
+        auto* raw=rawOf&&inner&&takesRaw(p->kind)?rawOf(inner,p->kind):nullptr;
+        {std::lock_guard<std::mutex> l(m_);p->inner=inner;p->raw=raw;byInner_[inner]=p;}
         if(p->kind==Kind::Texture&&p->info.pool==D3::kPoolManaged)SkyMipHash::managedMips().bind(p->raw);
     }   // the newest proxy of an object wins identity
     void switchVertexBacking(ProxyBase* p,IDirect3DVertexBuffer9* next,IDirect3DVertexBuffer9* raw){
@@ -233,7 +233,18 @@ public:
         p->inner=next;
         p->raw=raw;
     }
-    void unbindInner(ProxyBase* p){if(p->kind==Kind::Texture){SkyMipHash::managedMips().forget(p->raw);NorthlightParticleTextures::cache().erase(p->raw,p);NorthlightMaterialTextures::cache().erase(p->raw);NorthlightTreeCanopy::forget(p->raw);}p->raw=nullptr;std::lock_guard<std::mutex> l(m_);if(p->inner){auto i=byInner_.find(p->inner);if(i!=byInner_.end()&&i->second==p)byInner_.erase(i);}}
+    void unbindInner(ProxyBase* p){if(p->kind==Kind::Texture){SkyMipHash::managedMips().forget(p->raw);NorthlightParticleTextures::cache().erase(p->raw,p);NorthlightMaterialTextures::cache().erase(p->raw);NorthlightTreeCanopy::forget(p->raw);}std::lock_guard<std::mutex> l(m_);p->raw=nullptr;if(p->inner){auto i=byInner_.find(p->inner);if(i!=byInner_.end()&&i->second==p)byInner_.erase(i);}}
+    // Opaque identity for the game thread, never a borrowed COM reference.
+    // Publish and retire it under the same lock as the proxy binding. Calling
+    // into the device mirror here would force a process barrier per texture.
+    std::uintptr_t textureIdentity(const void* proxy){
+        std::lock_guard<std::mutex> l(m_);
+        const auto it=byProxy_.find(proxy);
+        if(it==byProxy_.end())return 0;
+        const auto* p=it->second;
+        if(p->kind!=Kind::Texture&&p->kind!=Kind::CubeTexture&&p->kind!=Kind::VolumeTexture)return 0;
+        return reinterpret_cast<std::uintptr_t>(p->raw);
+    }
     ProxyBase* findInner(const void* inner){std::lock_guard<std::mutex> l(m_);auto i=byInner_.find(inner);return i==byInner_.end()?nullptr:i->second;}
     // Replay thread (destroy): forget the proxy; the inner entry only if it still names this proxy.
     void erase(ProxyBase* p){if(p->kind==Kind::Texture){SkyMipHash::managedMips().forget(p->raw);NorthlightParticleTextures::cache().erase(p->raw,p);NorthlightMaterialTextures::cache().erase(p->raw);NorthlightTreeCanopy::forget(p->raw);}std::lock_guard<std::mutex> l(m_);byProxy_.erase(p->unk);if(p->inner){auto i=byInner_.find(p->inner);if(i!=byInner_.end()&&i->second==p)byInner_.erase(i);}}

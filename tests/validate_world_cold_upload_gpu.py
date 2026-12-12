@@ -89,7 +89,11 @@ def main():
     parser.add_argument('--available', nargs='+', type=int)
     parser.add_argument('--center', nargs=3, type=float, default=[5139.84, -56.93, 380.31], help='Actual world-cache fixture camera')
     parser.add_argument('--natural-entry-layout', action='store_true', help='Limit total entry VA without splitting the remaining free spans')
+    parser.add_argument('--native-x86-entry', action='store_true',
+                        help='Use the x86 native D3D9 region builder and static DEFAULT mesh pages')
     args = parser.parse_args()
+    if args.native_x86_entry and (args.arch != 'x86' or args.storage != 'actual-worker-entry'):
+        parser.error('--native-x86-entry requires x86 actual-worker-entry')
     if args.natural_entry_layout and args.storage != 'actual-worker-entry':
         parser.error('--natural-entry-layout requires --storage actual-worker-entry')
     if args.arch=='x64' and not args.compile_only and args.storage!='texture-aliases':
@@ -97,6 +101,9 @@ def main():
     out = fp.output_dir() / ('cold-upload' if args.arch=='x86' else 'cold-upload-x64')
     out.mkdir(parents=True, exist_ok=True)
     env = fp.zig_env()
+    env.pop('NORTHLIGHT_TEST_NATIVE_WORKER_ENTRY', None)
+    if args.native_x86_entry:
+        env['NORTHLIGHT_TEST_NATIVE_WORKER_ENTRY'] = '1'
     flags = {'creationflags': subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW}
     exe = out / 'cold-upload.exe'
     provenance_path = exe.with_suffix('.exe.provenance.json')
@@ -188,6 +195,8 @@ def main():
         ok = run.returncode == 0 and run.stdout.count(marker) == (1 if args.storage in ('fence-faults', 'probe-reuse', 'recovery-policy', 'actual-default', 'actual-worker-entry', 'actual-worker-reset', 'actual-worker-move') else 2)
         reports.append({'available_mib': available, 'storage': args.storage, 'wall_seconds': time.perf_counter() - start,
                         'command': command, 'exit_code': run.returncode, 'stdout': run.stdout, 'pass': ok})
+        if args.native_x86_entry:
+            ok = ok and run.stdout.count('NATIVE_WORKER_ENTRY ') == 1
         assert ok, run.stderr or run.stdout
     unchanged = inputs() == initial and sha(Path(__file__)) == runner_hash and sha(args.backend) == backend_hash
     cache_unchanged = not root or cache_inputs(root, args.center) == cache
@@ -196,6 +205,7 @@ def main():
     assert host_unchanged,'Host executable changed during validation'
     (out / 'validation.json').write_text(json.dumps({'pass': True, 'game_launched': False, 'actual_x86_va_pressure': args.arch=='x86',
         'backend': str(args.backend), 'backend_sha256': backend_hash, 'runner_sha256': runner_hash,
+        'native_x86_entry': args.native_x86_entry,
         'binary': provenance, 'inputs_unchanged': unchanged, 'host_stack_unchanged':host_unchanged, 'cache_root': str(root) if root else None,
         'entry_config': entry_config,
         'cache_inputs': cache, 'cache_unchanged': cache_unchanged, 'storage': args.storage, 'cases': reports}, indent=2) + '\n', encoding='utf-8')

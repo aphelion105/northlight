@@ -1,13 +1,50 @@
 private:
     NorthlightReplayBulk::Layout replayBulkLayout;
     NorthlightReplayBulk::DrawList replayBulkDraws;
-    NorthlightWorldReplayBuffers replayBuffers;
+    NorthlightWorldReplayBuffers replayBuffers,replayOverflow[7];
+    uint64_t replaySplitUploads=0,replayGrowthDenied=0,replayDroppedPackets=0;
+    bool compactReplayGrowth(uint64_t fullCapacity)const{
+        // Growth can race ahead of the asynchronous memory-pressure sample.
+        if(sizeof(void*)!=4||!boundedSceneEntry)return false;
+        MEMORYSTATUSEX m{};m.dwLength=sizeof m;
+        const auto budget=NorthlightGeometryMemory::dynamicBudget(fullCapacity);
+        return (coldLargestFree&&coldLargestFree<budget.largest)||
+            !GlobalMemoryStatusEx(&m)||NorthlightGeometryMemory::corrected(m.ullAvailVirtual)<budget.available;
+    }
 
+    void provisionReplay(){
+        if(sizeof(void*)!=4||!boundedSceneEntry||replayBuffers.vertexCapacity(0)||replayBuffers.indexCapacity())return;
+        using namespace NorthlightGeometryMemory;
+        auto budget=dynamicBudget(NorthlightWorldReplayBuffers::PrimaryVB+NorthlightWorldReplayBuffers::PrimaryIB);
+        // Provision only with the full entry allowance, including room for
+        // subsequent streaming and the driver's renamed slices.
+        budget.available+=EntryHeadroom;
+        if(!admits(geometryAdmission(budget),budget))return;
+        if(replayBuffers.provision(d,fence())){
+            replayGrowths+=2;
+            if(NorthlightDiagnostics::enabled())logf("WORLD native replay provision vertexMiB=24 indexMiB=8");
+        }
+    }
+    void expireGeometryScratch(){
+        MEMORYSTATUSEX m{};m.dwLength=sizeof m;
+        if(sizeof(void*)!=4||!boundedSceneEntry||!replayBuffers.provisioned()||
+           geometryMemoryDemand.load(std::memory_order_relaxed)||!GlobalMemoryStatusEx(&m)||
+           NorthlightGeometryMemory::corrected(m.ullAvailVirtual)<NorthlightGeometryMemory::ProcessReserve||
+           (coldLargestFree&&coldLargestFree<NorthlightGeometryMemory::NativeColdContiguous)){
+            releaseLiveTerrainBuffers();releaseReplayGPU();return;
+        }
+        // Preserve only reusable GPU storage. Region identity and cache
+        // leases expire here. Device Reset still drops the storage too.
+        liveTerrainGPU.expireRegion();liveTerrainIndices.clearBase();
+        replayGpuCache.clear();detailBounds.clear();replayBulkDraws.clear();
+        for(auto& page:replayOverflow)page.release(fence());
+    }
 public:
     void releaseReplayGPU(){
         replayGpuCache.clear();
         detailBounds.clear();
         replayBuffers.release(fence());
+        for(auto& page:replayOverflow)page.release(fence());
         replayBulkDraws.clear();
     }
     bool uploadReplay(bool allowCache=true){
@@ -44,10 +81,22 @@ public:
             const auto& source=p.mesh().streams[s];
             if(s==0&&single){at=(total+source.stride-1)/source.stride*source.stride;return at+source.bytes.size();}
             at=(total+15)&~std::uint64_t(15);return at+((source.bytes.size()+15)&~std::size_t(15));};
+        // Full layout always runs first, preserving the original per-frame limits.
+        // On native x86 under pressure, only the last page may need growth.
+        struct Page {size_t first;UINT vertices[4],indices;};
+        Page pages[1+sizeof(replayOverflow)/sizeof(replayOverflow[0])]={};
+        size_t last=0;
+        auto buffers=[&](size_t page)->NorthlightWorldReplayBuffers&{return page?replayOverflow[page-1]:replayBuffers;};
         auto layout=[&](size_t count){
+            size_t page=0;
             for(auto& t:totals)t=0;totalIndices=0;sharedBulkDraws=sharedBulkBytes=multiStreamDraws=0;replayBulkLayout.begin();replayBulkDraws.clear();
             layoutScanned+=count;
-            for(size_t i=0;i<count;++i){auto& p=replays[i];if(p->gpuCached)continue;
+            for(size_t i=0;i<count;++i){
+                if(page<last&&i==pages[page+1].first){
+                    for(unsigned s=0;s<4;++s){pages[page].vertices[s]=totals[s];totals[s]=0;}
+                    pages[page].indices=UINT(totalIndices*4);totalIndices=0;++page;
+                }
+                auto& p=replays[i];if(p->gpuCached)continue;
                 replayBulkDraws.add(i);
                 const size_t owner=replayBulkLayout.add(p->shared.get(),i);
                 if(owner!=i){const auto& first=*replays[owner];
@@ -66,7 +115,7 @@ public:
         };
         // A creation-time deferral must never force bulk growth (or exceed the
         // bulk limits): then create those meshes exactly as 0.3.137 would.
-        if(needsBulk){const bool fits=layout(replays.size());bool grow=!fits||totalIndices*4>replayBuffers.indexCapacity();
+        if(needsBulk){provisionReplay();const bool fits=layout(replays.size());bool grow=!fits||totalIndices*4>replayBuffers.indexCapacity();
          for(unsigned s=0;s<4;++s)grow=grow||totals[s]>replayBuffers.vertexCapacity(s);
          if(grow&&!replayTimeDeferredIndices.empty()){
              replayGpuCache.ignoreTimeBudget(true);
@@ -76,8 +125,43 @@ public:
          if(!fits||(grow&&!replayTimeDeferredIndices.empty())){if(!layout(replays.size()))return false;}}
         {const auto& cache=replayGpuCache.stats();streamingPhases.record(NorthlightStreaming::PhaseProfile::ReplayCreate,cache.createMs);
          replayCreatedPeak=std::max(replayCreatedPeak,cache.created);replayTimeDeferred+=cache.timeDeferred;}
-        {const auto growth=replayBuffers.growthFor(totals,UINT(totalIndices*4));
+        auto prefixFit=[&](const NorthlightWorldReplayBuffers& ring,size_t first){
+            UINT running[4]={};std::uint64_t runningIndices=0;
+            for(size_t i=first;i<replays.size();++i){
+                const auto& p=*replays[i];
+                if(p.gpuCached||!replayBulkLayout.unique(i))continue;
+                const bool single=singleStream(p);
+                for(unsigned s=0;s<4;++s){
+                    std::uint64_t at=0;
+                    const auto next=bulkPlace(p,single,s,running[s],at);
+                    if(next>ring.vertexCapacity(s))return i;
+                    running[s]=UINT(next);
+                }
+                runningIndices+=p.mesh().indices.size();
+                if(runningIndices*4>ring.indexCapacity())return i;
+            }
+            return replays.size();
+        };
+        bool compact=false;
+        {auto growth=replayBuffers.growthFor(totals,UINT(totalIndices*4));
+         if(growth.needed&&compactReplayGrowth(growth.capacity)){
+             compact=true;
+             // Keep every reusable prefix. Small overflow pages can grow in
+             // place of adding another page for every stride of new geometry.
+             while(last+1<std::size(pages)){
+                 const auto& ring=buffers(last);
+                 const auto fit=prefixFit(ring,pages[last].first);
+                 if(fit==replays.size()||fit==pages[last].first)break;
+                 const auto& next=buffers(last+1);
+                 if(last&&ring.vertexCapacity(0)<(2u<<20)&&ring.indexCapacity()<(2u<<20)&&
+                    !next.vertexCapacity(0)&&!next.indexCapacity())break;
+                 pages[++last].first=fit;
+             }
+             if(last&&!layout(replays.size()))return false;
+             growth=buffers(last).growthFor(totals,UINT(totalIndices*4),true);
+         }
          if(growth.needed&&!admitsGrowth("replay-growth",growth.capacity)){
+             ++replayGrowthDenied;
              // Optional residency must not displace casters that the original
              // bulk path could fit. Reclaim it before applying the old fallback.
              if(allowCache&&replayGpuCache.bytes()){
@@ -88,11 +172,9 @@ public:
              }
              // Under address-space pressure draw the prefix of casters that fits
              // the existing buffers this frame; nothing is allocated.
-             size_t fit=0;UINT running[4]={};std::uint64_t runningIndices=0;
-             for(;fit<replays.size();++fit){auto& p=replays[fit];if(p->gpuCached||!replayBulkLayout.unique(fit))continue;bool ok=true;std::uint64_t nexts[4]={};const bool single=singleStream(*p);
-                 for(unsigned s=0;s<4&&ok;++s){std::uint64_t at=0;nexts[s]=bulkPlace(*p,single,s,running[s],at);ok=nexts[s]<=replayBuffers.vertexCapacity(s);}
-                 if(!ok||(runningIndices+p->mesh().indices.size())*4>replayBuffers.indexCapacity())break;
-                 for(unsigned s=0;s<4;++s)running[s]=UINT(nexts[s]);runningIndices+=p->mesh().indices.size();}
+             const size_t fit=prefixFit(buffers(last),pages[last].first);
+             replayDroppedPackets+=replays.size()-fit;
+             if(last&&fit==pages[last].first)--last;
              // The bounds job borrows packet constants. Join before truncating
              // the packet list, while its results still match the whole list.
              replayBoundsJoin();
@@ -100,10 +182,21 @@ public:
              replays.resize(fit);if(!layout(fit))return false;
          }}
         const UINT indexBytes=UINT(totalIndices*4);
-        if(!replayBuffers.upload(d,fence(),streamingPhases,replayGrowths,totals,indexBytes,replayBulkLayout,replayBulkDraws,replays,
-              [&](HRESULT result,const char* action){return check(result,action);}))return false;
+        const auto checked=[&](HRESULT result,const char* action){return check(result,action);};
+        if(last){
+            pages[last].indices=indexBytes;
+            for(unsigned s=0;s<4;++s)pages[last].vertices[s]=totals[s];
+            for(size_t i=0;i<=last;++i){
+                const auto& page=pages[i];
+                const auto end=i==last?replays.size():pages[i+1].first;
+                const NorthlightReplayBulk::Partition draws{replayBulkDraws,replayBulkLayout,page.first,end};
+                if(!buffers(i).upload(d,fence(),streamingPhases,replayGrowths,page.vertices,page.indices,replayBulkLayout,draws,replays,checked,true))return false;
+            }
+            ++replaySplitUploads;
+        }else if(!replayBuffers.upload(d,fence(),streamingPhases,replayGrowths,totals,indexBytes,replayBulkLayout,replayBulkDraws,replays,checked,compact))return false;
         phase.stop(); // Report I/O is not part of cache/bulk timing.
         if(captureSampled){size_t bulk=indexBytes;for(auto total:totals)bulk+=total;
+            for(size_t i=0;i<last;++i){bulk+=pages[i].indices;for(auto total:pages[i].vertices)bulk+=total;}
             const auto residency=NorthlightReplayGPU::batchStats(replayGpuCache);
             deferLogf("GPU_SCENE consumer=shadows worldFrame=%u residentHits=%u crossConsumerHits=%u reusedDrawBytes=%zu ownedBytes=%zu ownedLimitMiB=%zu spareLoans=%u spareLoanedBytes=%zu sceneChargedBytes=%zu sceneLimitBytes=%zu",frames,replayGpuCache.counters().hits,replayGpuCache.counters().crossOwner,replayGpuCache.reused(),replayGpuCache.bytes(),replayGpuCache.limit()>>20,replayGpuCache.counters().loans,replayGpuCache.counters().loanedBytes,gpuScene->native.chargedBytes(),std::min(gpuScene->native.totalLimit(),gpuScene->materials.limit()+gpuScene->shadows.limit()));
             deferLogf("MODEL GPU cache hits=%u reusedBytes=%zu newBytes=%zu residentBytes=%zu bulkUploadBytes=%zu batches=%zu batchBytes=%zu liveBytes=%zu separateBytes=%zu batchedUploads=%u separateUploads=%u compactions=%u compactedBytes=%zu batchFailures=%u",replayGpuCache.hits(),replayGpuCache.reused(),replayGpuCache.uploaded(),replayGpuCache.bytes(),bulk,

@@ -412,6 +412,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
 #ifdef NORTHLIGHT_WATER
     NorthlightWaterBridge cooperativeWater;
     bool cooperativeWaterEnabled=false;
+    bool waterResetOnReplay=false;
 #ifdef NORTHLIGHT_NATIVE_GX
     bool tideglassDaylightSetting=false;
 #endif
@@ -1238,7 +1239,15 @@ private:
         });
     }
     void clearFrame() {
-        NorthlightNativeShadowControl::publish(this,nativeShadowStateKnown&&enabled&&!failed&&!extensionFault&&terrain&&projectionValid&&world&&world->hasContext()&&world->nativeShadowReplacementReady());
+        const bool replace=nativeShadowStateKnown&&enabled&&!failed&&!extensionFault&&terrain&&projectionValid&&world&&world->hasContext()&&world->nativeShadowReplacementReady();
+        NorthlightNativeShadowControl::publish(this,replace);
+        if(traceShadowHandoff()&&lastShadowRequest!=int(replace)){
+            lastShadowRequest=int(replace);
+            logf("STRESS_SHADOW_REQUEST frame=%u tick=%lu replace=%u known=%u enabled=%u failed=%u fault=%u terrain=%u projection=%u context=%u sampled=%u",
+                 frame,(unsigned long)GetTickCount(),unsigned(replace),unsigned(nativeShadowStateKnown),unsigned(enabled),unsigned(failed),unsigned(extensionFault),
+                 unsigned(terrain),unsigned(projectionValid),unsigned(world&&world->hasContext()),unsigned(nativeShadowSampleFrame==frame));
+            if(world&&!extensionFault)world->traceShadowReadiness(frame);
+        }
         LogFlushBatch logBatch;
         diagnosticAoRaw=diagnosticAo=diagnosticWorld=false;
         waterAfterEffects=0;
@@ -1252,7 +1261,7 @@ private:
         const bool cleanupSample=sampled()&&NorthlightRenderThreadProbe::profiling();
         {CpuScope cost(cleanupSample?cpuCleanupOwners:nullptr);if(world)world->endFrame(!extensionFault,frame);}
 #ifdef NORTHLIGHT_WATER
-        if(cooperativeWaterEnabled){
+        if(cooperativeWaterEnabled&&!waterResetOnReplay){
             ExtensionDevice::RawScope raw(*ext);
             cooperativeWater.End();
         }
@@ -1787,6 +1796,11 @@ private:
     unsigned shadowSwapConstantBase=0,shadowSwapConstantCount=0;float shadowSwapConstants[24]={};
     unsigned nativeShadowSampleFrame=~0u;
     bool nativeShadowStateKnown=false;
+    int lastShadowRequest=-1,lastShadowOwner=-1;
+    static bool traceShadowHandoff(){
+        static const bool stress=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
+        return stress;
+    }
     void syncNativeShadowMode(){
         if(!world||nativeShadowSampleFrame==frame||!world->northlightShadowsRequested())return;
 #ifdef NORTHLIGHT_NATIVE_GX
@@ -1802,6 +1816,11 @@ private:
         nativeShadowStateKnown=NorthlightNativeShadowControl::verified()&&state.readable;
         const bool owned=nativeShadowStateKnown&&state.runtime==0;
         world->setNativeShadowOwnership(owned,nativeShadowStateKnown);
+        if(traceShadowHandoff()&&lastShadowOwner!=int(owned)){
+            lastShadowOwner=int(owned);
+            logf("STRESS_SHADOW_OWNER frame=%u tick=%lu owned=%u known=%u readable=%u runtime=%u configured=%u pending=%u",
+                 frame,(unsigned long)GetTickCount(),unsigned(owned),unsigned(nativeShadowStateKnown),unsigned(state.readable),state.runtime,state.configured,state.pending);
+        }
         if(sampled()&&diagnostics())logf("NATIVE_SHADOW_PROVIDER frame=%u northlightRequested=%u verified=%u runtime=%u configured=%u pending=%u owned=%u codeVerified=%u frameReadable=%u source=frame-memory",frame,unsigned(world->northlightShadowsRequested()),unsigned(nativeShadowStateKnown),state.runtime,state.configured,state.pending,unsigned(owned),unsigned(NorthlightNativeShadowControl::verified()),unsigned(state.readable));
 #endif
     }
@@ -3730,6 +3749,7 @@ public:
 #else
         NorthlightTideglassX64::capture(inputs,[&](std::uintptr_t value){
             if(!value)return std::uintptr_t(0);
+            if(auto raw=NorthlightStream::activeTextureIdentity(reinterpret_cast<const void*>(value)))return raw;
             const auto inner=reinterpret_cast<std::uintptr_t>(
                 NorthlightStream::innerOfActive(reinterpret_cast<const void*>(value)));
             return mirrorResources.rawOf(inner,!mirrorState.enabled);
@@ -3749,6 +3769,7 @@ public:
         if(!cooperativeWaterEnabled)return {};
         return CaptureNorthlightWater(viewport,[](void* context,std::uintptr_t exposed)->std::uintptr_t{
             auto* owner=static_cast<Device*>(context);
+            if(auto raw=NorthlightStream::activeTextureIdentity(reinterpret_cast<const void*>(exposed)))return raw;
             const auto inner=reinterpret_cast<std::uintptr_t>(
                 NorthlightStream::innerOfActive(reinterpret_cast<const void*>(exposed)));
             return owner->mirrorResources.rawOf(inner,!owner->mirrorState.enabled);
@@ -3756,6 +3777,19 @@ public:
     }
 #endif
     void adoptOwnerThread(){mirrorState.gate.ownerTid=MirrorGuard::threadId();}
+#ifdef NORTHLIGHT_WATER
+    // The host context is created by Begin on replay. Its Lost and Restored
+    // callbacks reject calls from the device creator while replay is parked.
+    void beforeCreatorReset(){
+        cooperativeWater.Lost();
+        waterResetOnReplay=true;
+    }
+    void afterCreatorReset(HRESULT hr){
+        waterResetOnReplay=false;
+        if(SUCCEEDED(hr))cooperativeWater.Restored();
+    }
+    void beforeCreatorRelease(){cooperativeWater.Shutdown();}
+#endif
     void setNativeCaptureDiagnostic(bool enabled){nativeCaptureDiagnostic=enabled;}
     void startQaScene(HMODULE backendTracer=nullptr)noexcept try{
         wchar_t arm[MAX_PATH];
@@ -4321,6 +4355,7 @@ public:
         NorthlightMirrorResources::generation.fetch_add(1,std::memory_order_relaxed); /* task 34: Reset drops the render-target verdicts of every texture */
         if(spellOn){spell.reset();spellSync();spellQueryN=0;spellQueryUnknown=false;spellTexFor=nullptr;spellTexKey=nullptr;spellFade.reset();} /* task 34: no state block, upload buffer or surface may outlive the device state */
         resetMark(1);
+        flushFrameIntervals("device-reset",enabled,effectKeys.settings);
         frameIntervals.reset();frameCost.reset();stallFrames.reset();mirrorResources.queryProfile={};backDescKnown=false;backSurface=nullptr;
         NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();NorthlightTrackedBuffers::invalidateAll(true);gpuProfile->reset();gpuSceneProfile->reset();if(materialProfile)materialProfile->reset();gpuFrameStarted=gpuSceneSplit=gpuEffectsSplit=false;gpuTimer->reset();gpuBudgetQpc=0;boundQpc=0;cpuBudgetQpc=0;cpuEffectsQpc=0;gpuBound.reset();replayWait.reset();replaySkipPrev=0;replayWaitPrevNs=0;eventGpuWaitPrevNs=0;drop(latencyQuery);latencyPending=false;latencyFailed=false;
         terrainSubmitFrame=~0u;resetMark(2);
@@ -4332,14 +4367,14 @@ public:
         resetMark(6);hdrFrame.saveAndReset(ext);hdrColor.reset();hdrSkyForeground.reset();hdrUiPhase=false;releaseHdrTargets();releaseNativeDepth();resetMark(7);
         hdrAtUiBoundary=hdrLegacyPrepared=hdrSceneReady=hdrWorldSeen=hdrPresentFallback=hdrLegacySynced=false;hdrSkyValid=hdrSkyRejected=false;hdrTick=0;
 #ifdef NORTHLIGHT_WATER
-        cooperativeWater.Lost();
+        if(!waterResetOnReplay)cooperativeWater.Lost();
         releaseTideglassTargets();
         waterCapsChecked=false;
 #endif
         if(qaScene)qaScene->clear();
         hdr.active=false;HRESULT hr=ext->Reset(pp);resetMark(8);
 #ifdef NORTHLIGHT_WATER
-        if(SUCCEEDED(hr))cooperativeWater.Restored();
+        if(!waterResetOnReplay&&SUCCEEDED(hr))cooperativeWater.Restored();
 #endif
         if(SUCCEEDED(hr)){if(world)world->beginUpdateProfileFrame(frame,diagnosticId);frameParity.discardUnfinishedPair();if(nativeMoreLights)nativeMoreLights->deviceReset();hdr.logical=*pp;initNativeDepth();refreshWindowSize();hr=initHdrTargets();refreshPipeline();latchDrawGates();}resetMark(9);
         if(resetProfile){auto ms=[&](unsigned a,unsigned b){return 1000.*double(resetTicks[b].QuadPart-resetTicks[a].QuadPart)/double(cpuFrequency.QuadPart);};
@@ -4739,6 +4774,7 @@ public:
                         // The geometry builder's unmet floor also enters pressure (memory_guard.h demand).
                         const std::uint64_t demand=world?world->geometryMemoryDemand.load(std::memory_order_relaxed):0;
                         const auto decision=memoryGuard.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick),demand,DWORD(sample.startedTick));
+                        if(world)world->coldLargestFree=sample.largestFree;
                         memoryTrim=decision.trim;
                         if(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
                            !useWineVirtualMemoryBias()&&nativeViewMemory.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick))){
@@ -5559,6 +5595,11 @@ public:
         Device* target=static_cast<Device*>(device);const char* reason="unknown";
         NorthlightStream::StreamDevice::Options options;
         options.creatorLifecycle=selectedBackend==NorthlightBackend::Kind::Native;
+#ifdef NORTHLIGHT_WATER
+        options.beforeCreatorReset=[target]{target->beforeCreatorReset();};
+        options.afterCreatorReset=[target](HRESULT hr){target->afterCreatorReset(hr);};
+        options.beforeCreatorRelease=[target]{target->beforeCreatorRelease();};
+#endif
 #ifndef NORTHLIGHT_REPLAY_STAND
         if(options.creatorLifecycle)options.prepareVertexReuse=&NorthlightTrackedBuffers::prepareVertexBacking;
 #ifndef _WIN64

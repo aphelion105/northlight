@@ -127,7 +127,11 @@ class WorldRenderer {public:
  NorthlightReplayBulk::Layout replayBulkLayout;
  NorthlightReplayBulk::DrawList replayBulkDraws;
  std::vector<std::unique_ptr<Replay>> replays;
- NorthlightWorldReplayBuffers replayBuffers;
+ NorthlightWorldReplayBuffers replayBuffers,replayOverflow[7];
+    uint64_t replaySplitUploads=0,replayGrowthDenied=0,replayDroppedPackets=0;
+ void provisionReplay(){}
+ bool compactGrowth=false;size_t maxBulk=SIZE_MAX;
+ bool compactReplayGrowth(uint64_t)const{return compactGrowth;}
  const auto& vertexRings()const{return NorthlightWorldReplayBuffersTest::vertices(replayBuffers);}
  const auto& indexRing()const{return NorthlightWorldReplayBuffersTest::indices(replayBuffers);}
  bool captureSampled=false;
@@ -149,7 +153,7 @@ class WorldRenderer {public:
  void replayBoundsJoin(){if(boundsPending){assert(replays.size()==4);boundsPending=false;++boundsJoins;}}
  bool admitsGrowth(const char* kind,size_t bytes){
   if(!std::strcmp(kind,"replay-cache")){cacheGrowthRequests.push_back(bytes);return NorthlightGeometryMemory::admits(cacheMemory,NorthlightGeometryMemory::dynamicBudget(bytes));}
-  if(denyAllGrowth&&!std::strcmp(kind,"replay-growth"))return false;return !forceBulkPressure||std::strcmp(kind,"replay-growth")||replayGpuCache.bytes()==0;}
+  if((denyAllGrowth||bytes>maxBulk)&&!std::strcmp(kind,"replay-growth"))return false;return !forceBulkPressure||std::strcmp(kind,"replay-growth")||replayGpuCache.bytes()==0;}
  bool check(HRESULT h,const char*){return !FAILED(h);}
  void deferLogf(const char*,...){} /* 0.3.176: the sampled MODEL GPU lines are written from endFrame */
  bool preparePending=false;
@@ -259,6 +263,19 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
   assert(!alive);
   puts("PASS native shadow append pages: reused existing ranges during rotation, allocation deferred on page miss, exact mesh bytes");
  }
+ // Pair provisioning is atomic on both creation failures and successful
+ // use is independent of future growth admission.
+ for(unsigned fault:{1u,2u,0u}){
+  WorldRenderer world(&d);d.partialCreate=fault!=0;d.failAt=fault?d.calls+fault:0;
+  assert(world.replayBuffers.provision(&d,world.fence())==!fault);
+  d.failAt=0;d.partialCreate=false;
+  assert(world.replayBuffers.provisioned()==!fault);
+  if(fault){assert(!alive);continue;}
+  world.denyAllGrowth=true;world.add(meshS(24*1024,24,false),false);
+  assert(world.upload(false));world.verify();world.balance();assert(!world.replayGrowthDenied);
+  world.replays.clear();world.releaseReplayGPU();assert(!world.replayBuffers.provisioned());
+ }
+ assert(alive==0);
  // Refused vertex allocation, refused index allocation after a vertex copy,
  // and a lock failure must never publish an incomplete packet.
  for(unsigned fault:{0u,1u,2u}){
@@ -341,9 +358,52 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
   assert(world.upload());world.verify();assert(world.replayBuffers.indexCapacity()==0);
  }
  assert(alive==0);
+ // Compact rings keep the complete draw list and exact addressing across wraps.
+ {WorldRenderer world(&d);world.compactGrowth=true;
+  auto large=mesh(3<<20);world.add(large,true);world.add(large,true);world.add(a,false);
+  for(unsigned i=0;i<5;++i){assert(world.upload(false));world.verify();assert(world.replays.size()==3);}
+  assert(world.replayBuffers.vertexCapacity(0)>=large->streams[0].bytes.size());
+  assert(world.replayBuffers.vertexCapacity(0)<NorthlightDynamicRing::ringCapacity(3u<<20));
+ }
+ assert(alive==0);
+ // The full replacement exceeds the budget. A shared mesh after the
+ // split still binds the prefix, even when DrawList falls back to scanning.
+ for(bool scan:{false,true}){
+  WorldRenderer world(&d);world.compactGrowth=true;
+  auto head=mesh(3<<20),tail=meshS(24*4096,24,true);
+  world.add(head,true);assert(world.upload(false));auto* original=world.replayBuffers.vertexBuffer(0);
+  world.maxBulk=3u*256u*1024u;
+  world.add(tail,true);world.add(head,true);world.add(tail,true);
+  if(scan)for(unsigned i=4;i<=4096;++i)world.add(a,true);
+  for(unsigned i=0;i<4;++i){
+   assert(world.upload(false));world.verify();world.balance();
+   assert(world.replays.size()==(scan?4097:4)&&world.replays[0]->stream[0]==original);
+   assert(world.replays[1]->stream[0]!=original&&world.replays[2]->stream[0]==original);
+   assert(world.replays[1]->stream[0]==world.replays[3]->stream[0]);
+   world.denyAllGrowth=true;
+  }
+ }
+ assert(alive==0);
+ // Sustained growth keeps both previous pages intact. Even hard denial
+ // must keep every draw already fitting in those pages.
+ {WorldRenderer world(&d);world.compactGrowth=true;
+  auto head=mesh(5<<20),body=mesh(3<<20);
+  world.add(head,true);assert(world.upload(false));
+  world.add(body,true);assert(world.upload(false));
+  world.add(head,true);world.add(mesh(512<<10),false);
+  world.maxBulk=1024<<10;assert(world.upload(false));world.verify();world.balance();
+  assert(world.replays.size()==4&&world.replaySplitUploads==2&&!world.replayGrowthDenied);
+  world.add(mesh(4<<20),false);assert(world.upload(false));world.verify();world.balance();
+  assert(world.replays.size()==4&&world.replayGrowthDenied==1&&world.replayDroppedPackets==1);
+ }
+ assert(alive==0);
  // Under hard memory pressure the prefix fit counts UNIQUE bytes; repeated
  // draws referencing its first mesh all survive with their original order.
  for(bool quarantine:{false,true}){WorldRenderer world(&d);world.add(a,false);assert(world.upload());world.replays.clear();world.preparePending=quarantine;
+  const UINT unchanged[4]={world.replayBuffers.vertexCapacity(0),0,0,0};
+  const UINT larger=world.replayBuffers.indexCapacity()+4;
+  const auto growth=world.replayBuffers.growthFor(unchanged,larger);
+  assert(growth.needed&&growth.capacity==NorthlightDynamicRing::ringCapacity(larger));
   auto fresh=mesh();world.add(fresh,true);world.add(fresh,true);world.add(fresh,true);world.add(mesh(3<<20),false); /* 0.3.192: larger than the ring capacity of the first call */
   world.boundsPending=true;for(auto& p:world.replays)p->boundsPending=&world.boundsPending;
   world.denyAllGrowth=true;assert(world.upload());world.verify();assert(world.replays.size()==3&&!world.boundsPending&&world.boundsJoins==1);

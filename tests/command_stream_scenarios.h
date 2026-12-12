@@ -487,7 +487,9 @@ static void twoLargeBuffers(){
 }
 
 // 0.3.216 (issue #66 follow-up): memory pressure takes no shadow away: a 2.8 MiB and a ~16 MiB dynamic buffer keep theirs over many locks, with zero sync round trips and no pass-through.
+static void pressureStreamsSmallAssets();
 static void pressureKeepsShadows(){
+    pressureStreamsSmallAssets();
     gTrace.clear();Rig rig(true);auto& q=rig.core().q;auto& s=q.stats;
     const UINT lens[2]={2800u<<10,15800000u};IDirect3DVertexBuffer9* b[2]={};void* p=nullptr;
     for(int k=0;k<2;++k)CHECK(rig.dev->CreateVertexBuffer(lens[k],D3::kUsageDynamic,0,(D3DPOOL)0,&b[k],nullptr)==D3D_OK&&shadowOn(b[k]));
@@ -500,6 +502,23 @@ static void pressureKeepsShadows(){
     CHECK(b[0]->Lock(0,64,&p,D3::kLockNoOverwrite)==D3D_OK&&b[0]->Unlock()==D3D_OK&&get(s.syncCalls)==sync0);   // a re-lock after the idle frames: still no readback
     for(auto* x:b)x->Release();rig.sync();CHECK(s.shadowBytes.load()==0&&q.largeBytes()==0);
     rig.core().memoryPressure.store(false);frames(rig.dev,1);rig.finish();checkClean();
+}
+static void pressureStreamsSmallAssets(){
+    gTrace.clear();Rig rig(true);auto* d=rig.dev;auto& q=rig.core().q;
+    rig.core().memoryPressure.store(true);frames(d,1);rig.sync();CHECK(q.pressure());
+    const auto syncs=[&]{return get(q.stats.census[std::size_t(Cmd::SyncCreate)]);};
+    const auto before=syncs();
+    IDirect3DVertexBuffer9* vb=nullptr;IDirect3DIndexBuffer9* ib=nullptr;IDirect3DTexture9* tex=nullptr;
+    CHECK(d->CreateVertexBuffer(4096,0,0,(D3DPOOL)0,&vb,nullptr)==D3D_OK&&vb);
+    CHECK(d->CreateIndexBuffer(4096,0,(D3DFORMAT)101,(D3DPOOL)1,&ib,nullptr)==D3D_OK&&ib);
+    CHECK(d->CreateTexture(128,128,0,0,(D3DFORMAT)22,(D3DPOOL)1,&tex,nullptr)==D3D_OK&&tex);
+    CHECK(syncs()==before);
+    vb->Release();ib->Release();tex->Release();rig.sync();
+    CHECK(d->CreateVertexBuffer(1024*1024,0,0,(D3DPOOL)0,&vb,nullptr)==D3D_OK&&vb);
+    CHECK(syncs()==before+1);vb->Release();
+    CHECK(d->CreateTexture(64,64,1,0,(D3DFORMAT)22,(D3DPOOL)0,&tex,nullptr)==D3D_OK&&tex);
+    CHECK(syncs()==before+2);tex->Release();
+    rig.finish();checkClean();
 }
 // 0.3.216: the sync-storm detector only logs (start and end, once per ~2 s window); it lifts no cap and drops nothing.
 class TestLog {
@@ -820,6 +839,11 @@ static void resetAndShutdown(){
     gTrace.clear();Rig rig(true);
     IDirect3DSurface9* bb=nullptr;CHECK(rig.dev->GetBackBuffer(0,0,(D3DBACKBUFFER_TYPE)0,&bb)==D3D_OK);bb->Release();   // the game released it: required before Reset
     IDirect3DTexture9* t=nullptr;rig.dev->CreateTexture(32,32,1,0,(D3DFORMAT)22,(D3DPOOL)1,&t,nullptr);rig.dev->SetTexture(0,t);rig.dev->SetRenderState((D3DRENDERSTATETYPE)7,77);
+    rig.sync();
+    const auto identity=rig.core().reg.textureIdentity(t);
+    CHECK(identity==reinterpret_cast<std::uintptr_t>(ProxyBase::of(t)->raw));
+    CHECK((identity!=0)==kDirectReplay);
+    CHECK(!rig.core().reg.textureIdentity(bb)&&!rig.core().reg.textureIdentity(&rig));
     D3DPRESENT_PARAMETERS pp{};pp.BackBufferWidth=800;pp.BackBufferHeight=600;pp.BackBufferFormat=(D3DFORMAT)22;pp.BackBufferCount=2;
     CHECK(rig.dev->Reset(&pp)==D3D_OK);
     DWORD v=0;CHECK(rig.dev->GetRenderState((D3DRENDERSTATETYPE)7,&v)==D3D_OK&&v==1007);   // the defaults batch ran again
@@ -828,7 +852,9 @@ static void resetAndShutdown(){
     IDirect3DSurface9* rt=nullptr;CHECK(rig.dev->GetRenderTarget(0,&rt)==D3D_OK&&rt==bb);rt->Release();
     CHECK(rig.dev->Reset(&pp)==D3DERR_INVALIDCALL);   // the game still holds a back buffer: the Target refuses, the stream reports it
     bb->Release();CHECK(rig.dev->Reset(&pp)==D3D_OK);
-    t->Release();
+    CHECK(rig.core().reg.textureIdentity(t)==identity); // MANAGED survives Reset.
+    t->Release();rig.sync();
+    CHECK(!rig.core().reg.textureIdentity(t));
     rig.finish();CHECK(gLiveTargets.load()==0&&liveProxyObjects.load()==0&&!gTrace.empty());   // the final Release joined the replay thread
 }
 

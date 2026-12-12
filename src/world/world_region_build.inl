@@ -59,6 +59,11 @@
                     return (coldRecovery||spoolTerrain)?NorthlightGeometryMemory::coldInBuildBudget(bytes):NorthlightGeometryMemory::inBuildBudget(bytes);
                 };
                 const uint64_t entryAvailable=memory.available,entryLargest=memory.largest;
+#if defined(_WIN32) && !defined(_WIN64)
+                // Streaming can consume hundreds of MiB between entry and the
+                // shadow plan. Preserve large spans from the first cold block.
+                NorthlightGI::GeometryPlacement placement(nativeColdBuild);
+#endif
                 geometryMemoryDemand.store(0,std::memory_order_relaxed); // admitted: the build's own use is not a demand (the episode stays open)
                 // A memory refusal after entry: the next entry waits for what this attempt lacked.
                 auto liftEntry=[&](const char* stage,uint64_t required,uint64_t observed,uint64_t requiredLargest){
@@ -114,6 +119,11 @@
                     }
                 }
                 if(localBuilt)localDeferred=false;
+#if defined(_WIN32) && !defined(_WIN64)
+                if(nativeColdBuild&&NorthlightDiagnostics::enabled())
+                    logf("WORLD cold geometry buildId=%llu smallGapKiB=%zu localBuilt=%u reusedGapKiB=%zu fallbackKiB=%zu",
+                         (unsigned long long)r.id,placement.placed>>10,unsigned(localBuilt),placement.reused>>10,placement.fallback>>10);
+#endif
                 if(!localBuilt){
                     replacement.reset();
                     if(localDeferred){resetPreparation();liftEntry("local-geometry",localRequired,localSample.available,localLargest);stallBegin("local-geometry",localSample,localRequired,localLargest);deferBuild("local-geometry-retry",workerMemory(),1000);continue;}

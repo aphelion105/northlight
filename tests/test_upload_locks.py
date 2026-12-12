@@ -96,6 +96,14 @@ for name,text in sources.items():
         a=arguments(text,m.end()-1)
         if len(a)!=6 or (a[0] in ('size','Length','v[0]') and name not in ('scene_native_store.h','game_indexed_ranges.h')):continue # the device wrappers and the stream's replay forward the game's own arguments
         pool,usage=a[3],a[1]
+        if name=='world_replay_buffers.h' and a[0] in ('PrimaryVB','PrimaryIB'):
+            pair=text[text.index('bool provision('):text.index('struct Growth')]
+            assert pool=='D3DPOOL_DEFAULT' and usage=='flags'
+            assert 'const DWORD flags=D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY;' in pair
+            assert (a[0],a[4]) in (('PrimaryVB','&vb'),('PrimaryIB','&ib'))
+            assert 'vertices_[0]=vb;indices_=ib;' in pair and 'drop(vb);drop(ib);return false;' in pair
+            # The pair uses the same slot.flags Lock sites as ordinary growth.
+            continue
         if name=='replay_thread.h' and a[4]=='&spare':
             assert pool=='D3DPOOL_DEFAULT' and usage=='p->info.usage'
             assert 'p->info.usage&(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY)' in text

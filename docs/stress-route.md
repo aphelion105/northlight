@@ -73,7 +73,13 @@ unique NPC names the client requested.
 ## Evidence
 
 - `result.json` gives the per-stop roster digest, transfer time, frame p50,
-  p95, p99, maximum, counts above 33.3, 50 and 100 ms, and uncovered timing.
+  p95, p99, p99.9, p99.99, maximum, counts above 33.3, 50 and 100 ms, and uncovered timing.
+  The `gameplay` summaries pool intervals with both endpoints between ready
+  and depart at the same stop. Route `timing` also includes transfers.
+  The 1%, 0.1% and 0.01% lows divide 1000 by the mean duration in milliseconds
+  of the slowest corresponding fraction of frames, rounding the count up.
+  Percentiles use nearest rank above p50. With fewer than 10,000 frames
+  the 0.01% low depends on one frame.
   Frame-time phases use observed renderer Presents. Loading time is the
   interval from the teleport dispatch to the server's receipt of the client
   acknowledgement. It can overlap a long Present.
@@ -92,6 +98,12 @@ unique NPC names the client requested.
   sampled losses after activation and any missing tail of scene evidence.
   It records the current shadow geometry, light and ownership so a twilight
   scene with resident geometry can be distinguished from an incomplete upload.
+  The D3D9 proxy also logs changes in the requested provider
+  (`STRESS_SHADOW_REQUEST`) and observed ownership (`STRESS_SHADOW_OWNER`).
+  Match `STRESS_SHADOW_READY` to the request by renderer frame. The source,
+  texture and working fields are bit masks indexed by source or cascade slot.
+  A request can precede the corresponding observation by several frames
+  when the command stream is active. Neither event proves pixel coverage.
   The `recovery_issues` list names visits without a late positive witness.
   It also records camera yaw, ambient colour, sun elevation, fog range and
   haze optical depth.

@@ -1,10 +1,13 @@
 #pragma once
 inline void WorldColdUploadTest::workerEntry(UploadFaultDevice& d,unsigned target,NorthlightGI::Vec3 center,bool fragment){
-    auto renderer=std::make_unique<WorldRenderer>(&d);auto& w=*renderer;
+    const bool native=std::getenv("NORTHLIGHT_TEST_NATIVE_WORKER_ENTRY")!=nullptr;
+    auto renderer=std::make_unique<WorldRenderer>(&d,nullptr,native);auto& w=*renderer;
+    if(native){assert(sizeof(void*)==4);w.configureNativeX86Uploads();w.setNativeShadowBufferReuse();}
     w.valid=true;w.lastRequest.map="Northrend";NorthlightDiagnostics::configure(true);
     assert(w.resources(3840,2160,D3DFMT_A16B16G16R16F));
     auto* baseline=warmBackend(d);
     AddressBallast pressure;pressure.fill(target,fragment);
+    if(native)w.setMemoryPressure(true,true);
     std::printf("WORKER_ADDRESS entryMiB=%u largestMiB=%llu fragmented=%u\n",target,(unsigned long long)(pressure.largest()>>20),unsigned(fragment));
     const DWORD start=GetTickCount();
     {
@@ -18,9 +21,15 @@ inline void WorldColdUploadTest::workerEntry(UploadFaultDevice& d,unsigned targe
     while(DWORD(GetTickCount()-start)<45000){
         assert(!w.workerFaultCode.load());
         {std::lock_guard<std::mutex> lock(w.mutex);snapshot=w.published;}
+        if(native&&!w.geometryTargetsReady){
+            NorthlightStreaming::Budget budget(6u<<20,3.0);
+            w.geometryResources(3840,2160,&budget);
+        }
         if(snapshot&&snapshot->meshPlan&&snapshot->bvh){
             if(!regionMs)regionMs=GetTickCount()-start;
-            if(snapshot->serial)break;
+            // The worker can publish during a transient scene-target refusal.
+            // Honor the renderer's retry deadline within the original timeout.
+            if(snapshot->serial&&(!native||w.geometryTargetsReady))break;
         }
         Sleep(5);
     }
@@ -31,7 +40,12 @@ inline void WorldColdUploadTest::workerEntry(UploadFaultDevice& d,unsigned targe
     const DWORD giMs=GetTickCount()-start;
     Spooling=true;complete(w,snapshot);drain(d);
     const DWORD readyMs=GetTickCount()-start;
-    assert(w.worldMeshDrawable()&&pressure.available()>=NorthlightGeometryMemory::ProcessReserve);
+    assert(w.worldMeshDrawable()&&pressure.available()>=(native?NorthlightGeometryMemory::NativeColdReserve:NorthlightGeometryMemory::ProcessReserve));
+    if(native){
+        assert(w.gpuScene->meshPages.staticDefaultPages()&&pressure.largest()>=NorthlightGeometryMemory::NativeColdContiguous);
+        std::printf("NATIVE_WORKER_ENTRY availableMiB=%llu largestMiB=%llu staticPages=1\n",
+            (unsigned long long)(pressure.available()>>20),(unsigned long long)(pressure.largest()>>20));
+    }
     verify(w,0,false,payload.get());
     // Compare staged coverage to the GI scene's original RGBA, independently
     // of the packer, including differently sized textures reduced to white.

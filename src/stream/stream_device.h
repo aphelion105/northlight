@@ -28,6 +28,15 @@ namespace NorthlightStream {
 constexpr bool kFilterRedundantState=NORTHLIGHT_STREAM_FILTER!=0;
 // The stream the process runs, for the opaque-pointer hook (celestial identities the game stored in its own memory).
 inline std::atomic<StreamCore*> activeCore{nullptr};
+inline std::uintptr_t activeTextureIdentity(const void* proxy){
+#ifdef NORTHLIGHT_REPLAY_STAND
+    // Recorded pointers require the snapshot's generation-checked aliases.
+    (void)proxy;return 0;
+#else
+    auto* c=activeCore.load(std::memory_order_acquire);
+    return c?c->reg.textureIdentity(proxy):0;
+#endif
+}
 #ifdef NORTHLIGHT_REPLAY_STAND
 inline bool captureTextureAliasGeneration(std::uintptr_t pointer,std::uint64_t& generation){
     auto* context=StandInputs::currentContext();auto* core=activeCore.load(std::memory_order_acquire);
@@ -94,6 +103,11 @@ public:
 #endif
 #endif
         bool creatorLifecycle=false;
+        // Owner-affine extension resources must bracket a creator-thread Reset
+        // on replay. The callback also runs after a failed Reset.
+        std::function<void()> beforeCreatorReset;
+        std::function<void(HRESULT)> afterCreatorReset;
+        std::function<void()> beforeCreatorRelease;
         bool (*canReserveVertex)(UINT)=nullptr;
         bool (*prepareVertexReuse)(IDirect3DVertexBuffer9*,UINT,UINT,DWORD)=nullptr;
         std::size_t budget=BudgetBytes;
@@ -711,7 +725,9 @@ public:
             for(ProxyBase* k:sc0->kids)if(k&&k->inner&&k->refs.load()==0){c.reg.unbindInner(k);k->inner->Release();k->inner=nullptr;}   // one the game still holds keeps its object, as in D3D9   // back buffers must not outlive the swap chain's reset
             replayer.clearVertexBacking();
             c.queryEpoch.fetch_add(1); // invalidate EVENT cache across Reset
+            if(beforeCreatorReset)beforeCreatorReset();
             reset();c.coopState.store(cooperative);
+            if(afterCreatorReset)afterCreatorReset(hr);
             replayer.resetAudit(hr);
             if(SUCCEEDED(hr)){IDirect3DSwapChain9* sc=nullptr;if(SUCCEEDED(c.target->GetSwapChain(0,&sc))&&sc){sc->GetPresentParameters(&sc0->pp);sc->Release();}}
             ensureBackBuffers(c);
@@ -733,10 +749,35 @@ public:
     HRESULT STDMETHODCALLTYPE CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS*,IDirect3DSwapChain9** out) override{
         if(out)*out=nullptr;add(core.q.stats.createFailures);return D3DERR_NOTAVAILABLE;}   // not supported while streaming (the game never uses it)
 
-    // ---- creates: asynchronous, the proxy is returned at once; synchronous under memory pressure or with a shared handle ----
+    // Pressure used to drain the queue for every streamed asset. Bound the
+    // outstanding payload instead. Producer only. A retired tail proves that
+    // every create charged to this batch has finished, even across Presents.
+    std::uint64_t pressureCreateTail=0;
+    unsigned pressureCreateBytes=0,pressureCreateCount=0;
+    static unsigned streamingBytes(Cmd id,const CreateArgs& a){
+        const auto* v=a.v;
+        if(id==Cmd::CreateVertexBuffer||id==Cmd::CreateIndexBuffer)
+            return v[0]<=512*1024&&v[3]<=D3::kPoolManaged?v[0]:0;
+        if(id!=Cmd::CreateTexture||v[5]!=D3::kPoolManaged||v[3]||v[0]>512||v[1]>512)return 0;
+        const auto f=D3::formatInfo(v[4]);if(!f.ok)return 0;
+        unsigned w=v[0],h=v[1],bytes=0;
+        for(unsigned level=1;;++level){
+            bytes+=((w+f.bw-1)/f.bw)*((h+f.bh-1)/f.bh)*f.bytes;
+            if(level==v[2]||(w==1&&h==1))break;
+            w=w>1?w/2:1;h=h>1?h/2:1;
+        }
+        return bytes;
+    }
+    bool admitPressureCreate(Queue& q,unsigned bytes){
+        if(!bytes||get(q.stats.createFailures))return false;
+        if(q.replayedSeq()>=pressureCreateTail)pressureCreateBytes=pressureCreateCount=0;
+        return pressureCreateCount<64&&bytes<=(4u<<20)-pressureCreateBytes;
+    }
     template<class P> HRESULT finishCreate(P* proxy,Cmd id,CreateArgs& a,const void* extra,UINT extraBytes,bool forceSync,void** out){
         Queue& q=streamQueue();
-        if(forceSync||q.pressure()){
+        const bool pressure=q.pressure();
+        const unsigned charge=pressure?streamingBytes(id,a):0;
+        if(forceSync||(pressure&&!admitPressureCreate(q,charge))){
             HRESULT hr=D3DERR_INVALIDCALL;
             const bool ran=runTask(core,[&](StreamCore&){hr=replayer.createNow(a,id,extra);if(SUCCEEDED(hr))afterSyncCreate(proxy);},Cmd::SyncCreate);
             if(!ran||FAILED(hr)){discard(proxy);*out=nullptr;return ran?hr:D3DERR_INVALIDCALL;}
@@ -746,6 +787,7 @@ public:
         a.extraBytes=extraBytes;
         auto* p=static_cast<CreateArgs*>(q.reserve((std::uint16_t)id,std::uint32_t(sizeof(CreateArgs)+((extraBytes+7u)&~7u))));
         *p=a;if(extraBytes)std::memcpy(p+1,extra,extraBytes);q.commit();proxy->readySeq=q.recordedSeq();   // 0.3.206 (task 31)
+        if(pressure){pressureCreateTail=proxy->readySeq;pressureCreateBytes+=charge;++pressureCreateCount;}
         proxy->pinDevice();*out=static_cast<typename std::remove_pointer<decltype(firstIface(proxy))>::type*>(proxy);
         // Prepare the resource while the caller fills/decodes its data; a lone
         // create must not wait for the next 64-command batch.
@@ -763,7 +805,7 @@ public:
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!w||!h)return D3DERR_INVALIDCALL;
         StreamTexture* p;try{p=new StreamTexture(&core,w,h,levels,usage,unsigned(fmt),DWORD(pool));}catch(...){return E_OUTOFMEMORY;}
         CreateArgs a{p,{w,h,levels,usage,unsigned(fmt),unsigned(pool),0,0},0};void* o=nullptr;
-        const HRESULT hr=finishCreate(p,Cmd::CreateTexture,a,nullptr,0,shared&&*shared,&o);*out=static_cast<IDirect3DTexture9*>(o);return hr;}
+        const HRESULT hr=finishCreate(p,Cmd::CreateTexture,a,nullptr,0,shared&&(*shared||streamQueue().pressure()),&o);*out=static_cast<IDirect3DTexture9*>(o);return hr;}
     HRESULT STDMETHODCALLTYPE CreateVolumeTexture(UINT w,UINT h,UINT d,UINT levels,DWORD usage,D3DFORMAT fmt,D3DPOOL pool,IDirect3DVolumeTexture9** out,HANDLE* shared) override{
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!w||!h||!d)return D3DERR_INVALIDCALL;
         StreamVolumeTexture* p;try{p=new StreamVolumeTexture(&core,w,h,d,levels,usage,unsigned(fmt),DWORD(pool));}catch(...){return E_OUTOFMEMORY;}
@@ -778,12 +820,12 @@ public:
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!length)return D3DERR_INVALIDCALL;
         StreamVertexBuffer* p;try{p=new StreamVertexBuffer(&core,length,usage,fvf,DWORD(pool));}catch(...){return E_OUTOFMEMORY;}
         CreateArgs a{p,{length,usage,fvf,unsigned(pool),shared?1u:0u,0,0,0},0};void* o=nullptr;
-        const HRESULT hr=finishCreate(p,Cmd::CreateVertexBuffer,a,nullptr,0,shared&&*shared,&o);*out=static_cast<IDirect3DVertexBuffer9*>(o);return hr;}
+        const HRESULT hr=finishCreate(p,Cmd::CreateVertexBuffer,a,nullptr,0,shared&&(*shared||streamQueue().pressure()),&o);*out=static_cast<IDirect3DVertexBuffer9*>(o);return hr;}
     HRESULT STDMETHODCALLTYPE CreateIndexBuffer(UINT length,DWORD usage,D3DFORMAT fmt,D3DPOOL pool,IDirect3DIndexBuffer9** out,HANDLE* shared) override{
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!length)return D3DERR_INVALIDCALL;
         StreamIndexBuffer* p;try{p=new StreamIndexBuffer(&core,length,usage,unsigned(fmt),DWORD(pool));}catch(...){return E_OUTOFMEMORY;}
         CreateArgs a{p,{length,usage,unsigned(fmt),unsigned(pool),0,0,0,0},0};void* o=nullptr;
-        const HRESULT hr=finishCreate(p,Cmd::CreateIndexBuffer,a,nullptr,0,shared&&*shared,&o);*out=static_cast<IDirect3DIndexBuffer9*>(o);return hr;}
+        const HRESULT hr=finishCreate(p,Cmd::CreateIndexBuffer,a,nullptr,0,shared&&(*shared||streamQueue().pressure()),&o);*out=static_cast<IDirect3DIndexBuffer9*>(o);return hr;}
     HRESULT createSurface(Cmd id,UINT w,UINT h,D3DFORMAT fmt,UINT ms,DWORD msq,UINT sixth,DWORD usage,DWORD pool,IDirect3DSurface9** out,HANDLE* shared){
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!w||!h)return D3DERR_INVALIDCALL;
         Info i;i.w=w;i.h=h;i.fmt=unsigned(fmt);i.usage=usage;i.pool=pool;i.ms=ms;i.msq=msq;
@@ -880,6 +922,9 @@ public:
 
 private:
     std::unique_ptr<StreamCore> coreOwner;StreamCore& core;Replayer replayer;StreamState st;std::function<void()> restoreOwner;
+    std::function<void()> beforeCreatorReset;
+    std::function<void(HRESULT)> afterCreatorReset;
+    std::function<void()> beforeCreatorRelease;
     IDirect3D9* parent;D3DCAPS9 caps{};D3DDEVICE_CREATION_PARAMETERS creation{};D3DPRESENT_PARAMETERS pp{};
     StreamSwapChain* sc0=nullptr;std::atomic<LONG> refs{1};
     bool recording=false,pressureApplied=false,filter=true;std::uint64_t stormStartNs_=0,stormSyncAt_=0,stormWaitAt_=0,stormFrameAt_=0,stormKindsAt_[6]{};bool stormSeen_=false;BOOL cursorVisible=0;void* hCursor=nullptr;std::mutex cursorMutex;CursorApi cursor=CursorApi::native();unsigned getsSincePublish=0;std::uint64_t frameEnd=0,waitsAtFrameEnd=0;std::uint64_t drawOrdinal=0;
@@ -916,6 +961,11 @@ private:
 #endif
 #endif
         core.creatorLifecycle=opt.creatorLifecycle;
+        if(core.creatorLifecycle){
+            beforeCreatorReset=std::move(opt.beforeCreatorReset);
+            afterCreatorReset=std::move(opt.afterCreatorReset);
+            beforeCreatorRelease=std::move(opt.beforeCreatorRelease);
+        }
         replayer.canReserveVertex=opt.canReserveVertex;
         replayer.prepareVertexReuse=opt.prepareVertexReuse;
         core.queryThreadLog=opt.log;
@@ -960,6 +1010,7 @@ private:
     void finalRelease(){
         st.clear();sc0->comRelease();   // binds and the swap chain's own reference go; the Destroys run before the Target's release
         if(core.creatorLifecycle){
+            if(beforeCreatorRelease)runTask(core,[&](StreamCore&){beforeCreatorRelease();},Cmd::SyncRelease);
             replayer.stop();
             if(restoreOwner)restoreOwner();
             core.target->Release();core.target=nullptr;
@@ -1013,8 +1064,11 @@ private:
         GameSnapshot* s=replayer.snapshots.acquire();if(!s)return;
         if(!capture(*s,t,drawOrdinal)){replayer.snapshots.release(s);if(t0)own(core.q.stats.snapNs,nowNs()-t0);return;}
 #ifdef NORTHLIGHT_WATER
-        if(t==Trigger::World&&captureWaterFrame&&st.viewport.known)
+        if(t==Trigger::World&&captureWaterFrame&&st.viewport.known){
+            const auto start=t0?nowNs():0;
             worldWaterFrame=captureWaterFrame(st.viewport.v);
+            if(start)own(core.q.stats.waterSnapNs,nowNs()-start);
+        }
         if(t==Trigger::World||t==Trigger::Ui)s->waterFrame=worldWaterFrame;
 #ifdef _WIN64
         if(t==Trigger::World&&captureWater64)worldWater64=captureWater64();

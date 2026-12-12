@@ -23,7 +23,12 @@ struct AddressBallast {
   const uint64_t target=(uint64_t(mib)<<20)+4*1024*1024-(witness?uploadSpan:0);
   while(available()>target+65536){
    const size_t n=size_t(std::min<uint64_t>(16ull<<20,(available()-target)&~65535ull));
-   void* p=VirtualAlloc(nullptr,n,MEM_RESERVE,PAGE_NOACCESS);assert(p);blocks.push_back(p);
+   // Fragmentation can prevent a 16 MiB reservation before the target
+   // is reached. Keep the same target and witness, use smaller ballast.
+   void* p=nullptr;
+   for(size_t chunk=n;chunk&&!p;chunk=(chunk/2)&~size_t(65535))
+    p=VirtualAlloc(nullptr,chunk,MEM_RESERVE,PAGE_NOACCESS);
+   assert(p);blocks.push_back(p);
   }
   if(witness)assert(VirtualFree(witness,0,MEM_RELEASE));
   // Split large free spans using only allocation-granularity reservations.
@@ -184,6 +189,27 @@ struct WorldColdUploadTest {
   if(fromPressure)assert(w.meshStore.table()==committed);else for(auto id:w.meshStore.table())assert(w.meshBuffers[id].vbPool==D3DPOOL_DEFAULT&&w.meshBuffers[id].ibPool==D3DPOOL_DEFAULT);
   assert(ballast.available()>=NorthlightGeometryMemory::ProcessReserve);std::printf("COLD_TRANSITION_PASS from=%s to=%s sameKeyPages=%u changedPages=%u managedBeforeReset=%u defaultBeforeReset=%u idleDefaultBeforeReset=%u managedRetainedAcrossReset=%u exactRasterParity=1 recoveryOwnership=1\n",fromPressure?"pressure":"normal",fromPressure?"normal":"pressure",Pages/2,Pages/2,managed,defaults,unsigned(idleDefault),unsigned(fromPressure));baselineTexture->Release();
  }
+ static void nativeMaterialWait(UploadFaultDevice& d){
+  auto renderer=std::make_unique<WorldRenderer>(&d);
+  auto& w=*renderer;w.configureNativeX86Uploads();w.valid=true;
+  assert(w.resources(128,128,D3DFMT_A16B16G16R16F)&&w.geometryResources(128,128));
+  auto candidate=scene(0);w.active=candidate;
+  // Simulate the normal allocation cooldown before the pressure guard
+  // publishes its next sample. The staged pages must survive this frame.
+  for(unsigned i=0;i<2000;++i){
+   w.memoryPressureUntil=GetTickCount()+1000;
+   NorthlightStreaming::Budget budget(4u<<20,2);w.upload(budget);
+   assert(w.pendingMesh&&!w.meshRetry.waiting);
+   if(w.pendingMesh->materialWaitStarted)break;
+  }
+  auto* held=w.pendingMesh.get();
+  assert(held->materialWaitStarted&&held->textures.empty()&&!w.worldMeshDrawable());
+  NorthlightStreaming::Budget next(4u<<20,2);w.upload(next);
+  assert(w.pendingMesh.get()==held&&held->textures.empty()&&!w.meshRetry.waiting);
+  w.memoryPressureUntil=0;complete(w,candidate);
+  assert(w.worldMeshDrawable()&&!w.meshRetry.waiting);verify(w,0);
+  std::puts("NATIVE_MATERIAL_WAIT_PASS stagedPagesRetained=1 exactRasterParity=1");
+ }
  static void nativeColdRecovery(UploadFaultDevice& d){
   using namespace NorthlightGeometryMemory;
   auto renderer=std::make_unique<WorldRenderer>(&d);
@@ -209,6 +235,7 @@ struct WorldColdUploadTest {
  static void run(UploadFaultDevice& d,unsigned target,bool warm,D3DPRESENT_PARAMETERS& parameters){auto renderer=std::make_unique<WorldRenderer>(&d);auto& w=*renderer;w.quality.actorShadows=1;w.quality.actorShadowDetail=1;w.valid=true;auto candidate=scene(warm?1:0);std::vector<uint32_t> previous;
   const bool staticPages=Spooling&&std::getenv("NORTHLIGHT_TEST_STATIC_DEFAULT_PAGES");
   if(staticPages)w.configureNativeX86Uploads();
+  if(staticPages&&!warm&&sizeof(void*)==4)nativeMaterialWait(d);
   if(staticPages&&!warm&&std::getenv("NORTHLIGHT_TEST_NATIVE_RECOVERY"))nativeColdRecovery(d);
   if(warm){assert(w.resources(128,128,D3DFMT_A16B16G16R16F));auto first=scene(0);complete(w,first);verify(w,0);previous=w.meshStore.table();}
   if(target==307)assert(w.resources(128,128,D3DFMT_A16B16G16R16F));

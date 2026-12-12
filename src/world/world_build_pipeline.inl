@@ -29,6 +29,12 @@
           SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
           try {
           NorthlightGeometryMemory::Generations<NorthlightGI::BVH> generations;
+          // A transient x86 allocation failure must not permanently stop both
+          // lighting and shadows. Recreate only worker-local scratch. Keep the
+          // generation ledger outside the retry so live owners still count.
+          unsigned buildRetries=0;
+          for(;;)try{
+          if(buildRetries&&NorthlightDiagnostics::enabled())logf("WORLD allocation retry worker=geometry attempt=%u",buildRetries);
           // Reuse sources, placement acceleration and shadow preparation under
           // the former 32 MiB local-cache allowance, including live GI leases.
           struct Preparation {NorthlightGI::LocalSceneCache geometry{NorthlightGI::LocalSceneCache::Limits{16u*1024u*1024u}};NorthlightWorldMesh::PreparationCache mesh;Preparation(){mesh.setLimit(8u*1024u*1024u);}};
@@ -272,13 +278,24 @@
 #endif
             wake.notify_one();built.reset();
             stallEnd(memoryStall.reduced?"reduced":"published");entryLift.clear();chunkLift.clear();coldLift.clear();
-            builtMap=r.map;builtCenter=r.geometryCenter;builtValid=true;wanted=false;superseded=0;
+            builtMap=r.map;builtCenter=r.geometryCenter;builtValid=true;wanted=false;superseded=0;buildRetries=0;
+          }
+          }catch(const std::bad_alloc&){
+              if(!boundedSceneEntry||buildRetries>=3)throw;
+              std::this_thread::sleep_for(std::chrono::milliseconds(50u<<buildRetries++));
           }
           }catch(const std::bad_alloc&){workerFaultCode.store(1);}
            catch(const std::exception&){workerFaultCode.store(2);}
            catch(...){workerFaultCode.store(3);}
         });
-        std::shared_ptr<NorthlightGI::BVH> bvh;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> scenePlan;std::shared_ptr<const PreparedCommit> scenePrepared;V sceneCenter;std::shared_ptr<const NorthlightRegionalFog::Field> sceneFog;std::string sceneMap;uint64_t serial=0,sceneBuild=0;
+        // A failed solve may have only partly updated its caches. Discard
+        // them together, retain the last publication and its serial, and ask
+        // the still-running builder for the newest request after backoff.
+        uint64_t serial=0;
+        unsigned solveRetries=0;
+        for(;;)try{
+        if(solveRetries&&NorthlightDiagnostics::enabled())logf("WORLD allocation retry worker=solve attempt=%u",solveRetries);
+        std::shared_ptr<NorthlightGI::BVH> bvh;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> scenePlan;std::shared_ptr<const PreparedCommit> scenePrepared;V sceneCenter;std::shared_ptr<const NorthlightRegionalFog::Field> sceneFog;std::string sceneMap;uint64_t sceneBuild=0;
         std::shared_ptr<Snapshot> previousLighting;
         NorthlightGI::ProbeCache probeCache;
         NorthlightGI::CoarseProbeLayer coarseProbes;
@@ -621,6 +638,15 @@
                 if(stopping)return;
                 if(compatibleTransport()&&coarseProbes.completeFor(r.probeCenter))commitResult();
             }
+            if(!publishObsolete)solveRetries=0;
+        }
+        }catch(const std::bad_alloc&){
+            if(!boundedSceneEntry||solveRetries>=3)throw;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50u<<solveRetries++));
+            std::lock_guard<std::mutex> lock(mutex);
+            if(stopping)return;
+            pending=true;
+            geometryWanted=!builtGeometry;
         }
       }catch(const std::bad_alloc&){workerFaultCode.store(1);}
        catch(const std::exception&){workerFaultCode.store(2);}

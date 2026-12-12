@@ -361,9 +361,17 @@ def frame_stats(samples):
     if not samples:
         return {'frames': 0}
     samples = sorted(samples)
+    def low_fps(divisor):
+        count = (len(samples) + divisor - 1) // divisor
+        return 1000 * count / sum(samples[-count:])
+
     return {'frames': len(samples), 'avg_fps': 1000 * len(samples) / sum(samples),
             'p50_ms': median(samples), 'p95_ms': samples[math.ceil(.95 * len(samples)) - 1],
             'p99_ms': samples[math.ceil(.99 * len(samples)) - 1], 'worst_ms': samples[-1],
+            'p99_9_ms': samples[-1 - len(samples) // 1000],
+            'p99_99_ms': samples[-1 - len(samples) // 10000],
+            'low_1_pct_fps': low_fps(100), 'low_0_1_pct_fps': low_fps(1000),
+            'low_0_01_pct_fps': low_fps(10000),
             'over_33_ms': sum(value > 1000/30 for value in samples),
             'over_50_ms': sum(value > 50 for value in samples),
             'over_100_ms': sum(value > 100 for value in samples)}
@@ -440,12 +448,16 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
             witnesses[line.split()[0]] += 1
     output = []
     failures, recovery_issues = [], []
+    gameplay = []
     prior = None
     for visit, (stop, marks, roster_hash, named) in enumerate(markers):
         start, win = marks['arrival']
         finish = marks['depart'][0]
         map_name = fixture.map_for(stop.scene)[2]
         frames = [row for row in raw if start < row[0] <= finish]
+        # Keep both endpoints inside one checkpoint, including the direction change.
+        playing = [milliseconds(at-before) for at, before, _, _ in frames if before >= marks['ready'][0]]
+        gameplay.extend(playing)
         samples = []
         spawn = fixture.spawn_for(stop.scene)
         for row in environment:
@@ -495,13 +507,13 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
                        'roster_sha256': roster_hash, 'actors': COUNT, 'client_npc_queries': named,
                        'scene_samples': len(samples), 'last_scene_witness_before_departure_ms': tail_ms,
                        'transfer_ms': milliseconds(start - prior) if prior is not None else None,
-                       'sampled_effects': effects, 'phases': phases,
+                       'sampled_effects': effects, 'phases': phases, 'gameplay': frame_stats(playing),
                        'environment': [{'after_arrival_ms': milliseconds(ns-start), **row} for ns, row in samples]})
         prior = marks['depart'][0]
     if require_recovery:
         failures.extend(recovery_issues)
     return ({'checkpoints': output, 'recovery_issues': recovery_issues, 'timing': frame_stats([milliseconds(at-before) for at,before,_,_ in raw]),
-             'profile_witness_counts': dict(witnesses), 'failures': failures}, raw)
+             'gameplay': frame_stats(gameplay), 'profile_witness_counts': dict(witnesses), 'failures': failures}, raw)
 
 
 

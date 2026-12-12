@@ -8,6 +8,7 @@
 #include "memory_footprint.h"
 #include "temporary_geometry.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -21,9 +22,92 @@
 #include <vector>
 
 namespace NorthlightGI {
+#if defined(_WIN32) && !defined(_WIN64)
+// A top-down sequence of geometry chunks can consume the only game-sized
+// free span. On native x86 cold builds, try smaller holes first. Walk the
+// address space at most once per build, on the geometry worker only.
+class GeometryPlacement {
+    inline static thread_local GeometryPlacement* current_=nullptr;
+    GeometryPlacement* previous_=current_;
+    uint64_t cursor_=0,first_=0,end_=0;
+    static constexpr uint64_t granularity=64u<<10;
+    static constexpr uint64_t limit=uint64_t(1)<<32;
+    static uint64_t align(uint64_t n){return (n+granularity-1)&~(granularity-1);}
+    // The scan is monotonic. A model can release its decoded texels long
+    // before the next model is read. Remember addresses only, never hold
+    // reservations or change the process memory budget. Each hint is
+    // consumed once and must win a fresh atomic reservation.
+    struct Bin { std::array<uint16_t,64> starts; unsigned count=0; };
+    std::array<Bin,16> bins_;
+    void remember(uint64_t start,uint64_t bytes){
+        const auto units=bytes/granularity;
+        if(!start||!units||units>bins_.size()||start+bytes>cursor_)return;
+        auto& bin=bins_[units-1];
+        if(bin.count<bin.starts.size())bin.starts[bin.count++]=uint16_t(start/granularity);
+    }
+public:
+    size_t placed=0,reused=0,fallback=0;
+    explicit GeometryPlacement(bool enabled){current_=enabled?this:nullptr;}
+    ~GeometryPlacement(){current_=previous_;}
+    GeometryPlacement(const GeometryPlacement&)=delete;
+    GeometryPlacement& operator=(const GeometryPlacement&)=delete;
+    static void release(void* data){
+        auto* p=current_;
+        const auto start=uintptr_t(data);
+        MEMORY_BASIC_INFORMATION region;
+        // Measure the exact block before releasing it. Afterwards the gap
+        // may include adjacent allocations already present in the bins.
+        const bool tracked=p&&start<p->cursor_&&
+            VirtualQuery(data,&region,sizeof region)==sizeof region&&region.AllocationBase==data;
+        if(VirtualFree(data,0,MEM_RELEASE)&&tracked)p->remember(start,align(region.RegionSize));
+    }
+    static void* allocate(size_t bytes){
+        if(!current_||!bytes||bytes>(1u<<20))return nullptr;
+        auto& p=*current_;
+        const auto span=align(bytes);
+        for(size_t i=span/granularity-1;i<p.bins_.size();++i){
+            auto& bin=p.bins_[i];
+            while(bin.count){
+                const auto start=uint64_t(bin.starts[--bin.count])*granularity;
+                if(void* data=VirtualAlloc(reinterpret_cast<void*>(uintptr_t(start)),bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)){
+                    p.remember(start+span,(i+1)*granularity-span);
+                    p.reused+=bytes;p.placed+=bytes;return data;
+                }
+            }
+        }
+        for(;;){
+            if(p.first_+bytes<=p.end_){
+                auto* address=reinterpret_cast<void*>(uintptr_t(p.first_));
+                p.first_+=align(bytes);
+                // A concurrent allocation can claim the span after VirtualQuery.
+                // Reserve and commit atomically, never commit into another owner.
+                if(void* data=VirtualAlloc(address,bytes,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE)){
+                    p.placed+=bytes;return data;
+                }
+                p.end_=0;
+            }
+            if(p.end_>p.first_)p.remember(p.first_,p.end_-p.first_);
+            p.end_=0;
+            if(p.cursor_>=limit){p.fallback+=bytes;return nullptr;}
+            MEMORY_BASIC_INFORMATION region{};
+            if(VirtualQuery(reinterpret_cast<void*>(uintptr_t(p.cursor_)),&region,sizeof region)!=sizeof region){
+                p.cursor_=limit;p.fallback+=bytes;return nullptr;
+            }
+            const uint64_t next=uint64_t(uintptr_t(region.BaseAddress))+region.RegionSize;
+            if(next<=p.cursor_){p.cursor_=limit;p.fallback+=bytes;return nullptr;}
+            if(region.State==MEM_FREE&&region.RegionSize<(30u<<20)){
+                p.first_=align(std::max(p.cursor_,granularity));p.end_=next;
+            }
+            p.cursor_=next;
+        }
+    }
+};
+#endif
 template<class T> struct GeometryBlockDelete {
     void operator()(T* data)const{
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(_WIN64)
+        if(data)GeometryPlacement::release(data);
+#elif defined(_WIN32)
         if(data)VirtualFree(data,0,MEM_RELEASE);
 #else
         delete[] data;
@@ -35,13 +119,17 @@ template<class T> GeometryBlock<T> geometryBlock(size_t count){
     static_assert(std::is_trivially_destructible_v<T>);
     if(count>SIZE_MAX/sizeof(T))throw std::bad_alloc();
 #ifdef _WIN32
-    // Exact OS blocks avoid CRT arena/granularity overhead for 512 KiB chunks
+    // Exact OS blocks avoid CRT arena/granularity overhead for geometry chunks
     // and return scratch VA immediately when its owner retires.
     // Put the x86 renderer's small independent chunks at the upper end.
     // Interleaving them with the client's low-address model/texture allocations
     // strands game-sized holes when successive world regions are retired.
     constexpr DWORD placement=sizeof(void*)==4?MEM_TOP_DOWN:0;
-    T* data=static_cast<T*>(VirtualAlloc(nullptr,count*sizeof(T),MEM_RESERVE|MEM_COMMIT|placement,PAGE_READWRITE));
+    T* data=nullptr;
+#ifndef _WIN64
+    data=static_cast<T*>(GeometryPlacement::allocate(count*sizeof(T)));
+#endif
+    if(!data)data=static_cast<T*>(VirtualAlloc(nullptr,count*sizeof(T),MEM_RESERVE|MEM_COMMIT|placement,PAGE_READWRITE));
     if(!data)throw std::bad_alloc();GeometryBlock<T> owner(data);if constexpr(std::is_arithmetic_v<T>)std::uninitialized_default_construct_n(data,count);else std::uninitialized_value_construct_n(data,count);return owner;
 #else
     return GeometryBlock<T>(new T[count]());
@@ -49,7 +137,13 @@ template<class T> GeometryBlock<T> geometryBlock(size_t count){
 }
 template<class T> class AdaptiveGeometryArray {
     static_assert(std::is_trivially_copyable_v<T>);
+    // Populate even single-granule holes on fragmented Win32 clients. The
+    // last few bytes may be unused when sizeof(T) does not divide 64 KiB.
+#if defined(_WIN32) && !defined(_WIN64)
+    static constexpr size_t BlockSize=64u*1024u/sizeof(T);
+#else
     static constexpr size_t BlockSize=512u*1024u/sizeof(T);
+#endif
     std::vector<T> flat_;std::vector<GeometryBlock<T>> chunks_;size_t size_=0;
     std::unique_ptr<TemporaryGeometryArray<T>> temporary_;
     bool chunked_=false;const std::function<bool(uint64_t)>* admit_=nullptr;

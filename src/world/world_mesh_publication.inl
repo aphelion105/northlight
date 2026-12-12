@@ -1,8 +1,11 @@
 // Render-thread staging and publication of an immutable worker mesh.
 // A value returns the caller immediately. An empty result continues staging.
-    bool nativeColdMeshUpload(const NorthlightWorldMeshPages::Plan& pages)const{
+    bool nativeColdCandidate(const NorthlightWorldMeshPages::Plan& pages)const{
         return pages.temporary&&gpuScene->meshPages.staticDefaultPages()&&
-               recoveryCacheLimits&&meshStore.table().empty()&&!resetReplayScoped;
+               meshStore.table().empty()&&!resetReplayScoped;
+    }
+    bool nativeColdMeshUpload(const NorthlightWorldMeshPages::Plan& pages)const{
+        return recoveryCacheLimits&&nativeColdCandidate(pages);
     }
     bool admitsNativeColdGrowth(uint64_t bytes,bool* canWait=nullptr){
         const auto budget=NorthlightGeometryMemory::nativeColdUploadBudget(bytes);
@@ -158,7 +161,23 @@
                     const auto bytes=shadowTextureFormat.bytes(m.bgraBytes());
                     const bool allowed=admitsGrowth("pressure-material",bytes,nullptr,true)||
                         (nativeColdMeshUpload(*payload.pages)&&admitsNativeColdGrowth(bytes));
-                    if(!allowed)return streamingFailure(E_OUTOFMEMORY,"pressure-material-admission");
+                    if(!allowed){
+                        // The normal budget can fail before the asynchronous
+                        // pressure sample reaches endFrame. Keep completed
+                        // pages for one backoff interval. No texture is opened
+                        // until a later frame actually passes admission.
+                        if(sizeof(void*)==4&&retainSceneTargets&&!recoveryCacheLimits&&nativeColdCandidate(*payload.pages)){
+                            const DWORD now=GetTickCount();
+                            if(!next.materialWaitStarted&&admitsNativeColdGrowth(bytes)){
+                                next.materialWaitStarted=now;
+                                if(NorthlightDiagnostics::enabled())logf("WORLD cold material waiting buildId=%llu material=%zu",
+                                    (unsigned long long)next.buildId,next.material);
+                            }
+                            if(next.materialWaitStarted&&DWORD(now-next.materialWaitStarted)<1000)break;
+                        }
+                        return streamingFailure(E_OUTOFMEMORY,"pressure-material-admission");
+                    }
+                    next.materialWaitStarted=0;
                 }
                 const auto opened=next.materialUpload.begin(d,m,shadowTextureFormat.value,payload.pages->defaultPool());
                 if(FAILED(opened.hr))return streamingFailure(opened.hr,opened.stage);
