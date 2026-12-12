@@ -1801,7 +1801,7 @@ assert sum(a != b and a[:3] == (255,0,255) for row, control in zip(subpixel, sub
 print(f'Tideglass actor reflection: {len(actor_pixels)} pixels in front of scenery; nearer static and screen hits won')
 
 # One authored catalogue record lights the opaque plane. The second record is a
-# stock model emitter, whose existing native contribution must stay untouched.
+# kind 2 model emitter, which D3D9 parity now admits too (count=2).
 catalogue = out / 'world-cache/lights/Kalimdor.fgl'
 catalogue.parent.mkdir(parents=True, exist_ok=True)
 catalogue.write_bytes(b'FGL1' + struct.pack('<3I', 2, 48, 2) +
@@ -1810,7 +1810,7 @@ catalogue.write_bytes(b'FGL1' + struct.pack('<3I', 2, 48, 2) +
 lamp_options = dict(directory=fixture_dir, haze_scene='catalogue-lamps', ao_strength=0, haze=0, static_shadows=0)
 clear, clear_log = run(3, catalogue_lamps=0, **lamp_options)
 lit, lamp_log = run(3, catalogue_lamps=1, **lamp_options)
-assert 'CATALOGUELAMPS active' not in clear_log and 'CATALOGUELAMPS active map=Kalimdor count=1' in lamp_log, lamp_log[-1500:]
+assert 'CATALOGUELAMPS active' not in clear_log and 'CATALOGUELAMPS active map=Kalimdor count=2' in lamp_log, lamp_log[-1500:]
 changed = sum(px[2] > ref[2] + 4 for row, control in zip(lit, clear) for px, ref in zip(row, control))
 assert 20 < changed < W*H//3, f'catalogue lamp changed {changed} receiver pixels'
 assert lit[:SKY_ROWS] == clear[:SKY_ROWS], 'catalogue lamp lit the sky'

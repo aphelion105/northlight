@@ -3023,8 +3023,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
     const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
-    const auto selectedLamps=directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.lights.limit):
+    auto selectedLamps=directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.lights.limit,w,h):
         NorthlightLocalLightSelection::Selection{};
+    // The draw, fog and probe paths of steps 7 and 14 still take at most Capacity lamps; those steps lift this.
+    selectedLamps.count=std::min(selectedLamps.count,nlvk::CatalogueLamps::Capacity);
     const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps):nlvk::LocalProbeGi::Field{};
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||(s.equipmentFog&&atmosphere.valid)?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};

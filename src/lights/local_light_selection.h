@@ -28,6 +28,8 @@ inline constexpr float MinBandWidth=1.f;   // score width guard for exact ties
 inline constexpr float MaxGapSeconds=.25f; // a longer gap (F10 off, loading, hitch) snaps the factors to their targets
 inline unsigned capBand(unsigned limit){return std::max(1u,limit/4);}  // 32->8, 64->16, 8->2
 inline float nightGain(float night){return 1.f-.20f*std::clamp(night,0.f,1.f);}
+// GpuBudgetMs level >= 2 zeroes the reflection-glint score of every light except the Moonwell's.
+inline constexpr bool glintAllowed(unsigned gpuBudgetLevel,bool moonwell){return moonwell||gpuBudgetLevel<2;}
 // Lamps in the sun (30%, no key): LocalDirect lamp light keeps SunlitGain where the
 // sun shines directly on the receiver; sun shadow, interiors and night are unchanged. sunlitCut
 // is the share removed in full sun (c52.z), faded with the sun's source weight (its elevation

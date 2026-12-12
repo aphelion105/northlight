@@ -1,13 +1,22 @@
 #pragma once
 
 #include "../lights/local_light_selection.h"
+#include "../lights/local_light_batches.h"
 #include "tideglass_static_mirror_state.h"
+#include <algorithm>
+#include <chrono>
 #include <future>
 #include <memory>
 
 namespace nlvk {
 struct CatalogueLamps {
+    // The most lamps the draw and probe paths of steps 7 and 14 still take; the selection itself holds up to LocalLightLimit.
     static constexpr unsigned Capacity=64;
+    // D3D9 admits every cache kind (1 WMO, 2 M2, 3 authored). Records that need a native-client binding go: the x64 client has none.
+    static void admit(std::vector<NorthlightLocalLights::Light>& lights){
+        lights.erase(std::remove_if(lights.begin(),lights.end(),[](const NorthlightLocalLights::Light& light){
+            return (light.flags&NorthlightLocalLights::RequiresNative)!=0;}),lights.end());
+    }
     struct Region {
         std::string map;
         std::array<float,3> eye{};
@@ -27,6 +36,9 @@ struct CatalogueLamps {
     std::future<Region> pending;
     Region resident;
     bool logged=false;
+    NorthlightLocalLightSelection::Tracker tracker;
+    std::string trackerMap;
+    std::chrono::steady_clock::time_point lastUpdate{};
 };
 
 struct CataloguePointCasters {

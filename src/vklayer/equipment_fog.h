@@ -17,6 +17,8 @@ inline bool decode(const float* bank,const float* inverseView,const float* posit
         NorthlightEquipmentLights::decode(bank,0,inverseView,position,light);
 }
 
+// NorthlightEquipmentLights::light marks its output with this id prefix. The cache can hold kind 2 records too, so kind alone no longer says "equipment".
+inline bool isEquipmentLight(const NorthlightLocalLights::Light& light){return (light.sourceId>>52)==0xfecull;}
 inline bool matchesAuthored(const NorthlightEquipmentLights::Native& light,
                             const NorthlightLocalLightSelection::Selection& selected){
     for(unsigned i=0;i<selected.count;++i){

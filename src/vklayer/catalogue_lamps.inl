@@ -1,7 +1,7 @@
 #include "PointLightingCatalogue_frag.h"
 #include "catalogue_point_shadow.inl"
 
-NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit){
+NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit,unsigned width,unsigned height){
     if(!NorthlightLocalLights::safeMap(state.map))return {};
     constexpr float RefreshDistance=48.f,MaxDistance=64.f;
     std::lock_guard<std::mutex> guard(hostLock);
@@ -18,10 +18,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
             lamps.pending=std::async(std::launch::async,[cache=lamps.cache,region=std::move(region)]() mutable {
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
                 cache->loadLights(region.map,region.eye.data(),NorthlightLocalLightSelection::VisibilityEnd+MaxDistance,region.lights);
-                // Kind 3 is the authored catalogue. Stock WMO and M2 lights already reach the native scene.
-                region.lights.erase(std::remove_if(region.lights.begin(),region.lights.end(),[](const auto& light){
-                    return light.kind!=3;
-                }),region.lights.end());
+                nlvk::CatalogueLamps::admit(region.lights);
                 return std::move(region);
             });
         }
@@ -35,8 +32,18 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
         }
     }catch(const std::exception&){return {};}
     if(!lamps.resident.covers(state.map,state.position,MaxDistance))return {};
-    return NorthlightLocalLightSelection::select(lamps.resident.lights,state.position,
-                                                 std::min(limit,nlvk::CatalogueLamps::Capacity));
+    // D3D9's per-frame selection: the shared Tracker (fades, incumbents, view preference), then screen-coherent batches.
+    constexpr float LampFogNear=3.5f; // D3D9's c58.x glow start, the scissor view's fog near
+    const auto now=std::chrono::steady_clock::now();
+    const bool continuous=lamps.trackerMap==state.map&&lamps.lastUpdate.time_since_epoch().count()!=0;
+    const float dt=continuous?std::chrono::duration<float>(now-lamps.lastUpdate).count():0.f;
+    if(!continuous)lamps.tracker.reset();
+    lamps.trackerMap=state.map;lamps.lastUpdate=now;
+    const float projection[3]={state.projection.px,state.projection.py,1.f}; // c1: x and y scales, w from z
+    const auto view=NorthlightLocalLightScissor::view(state.inverseView,projection,state.projection.nearZ,LampFogNear,width,height);
+    auto selection=lamps.tracker.update(lamps.resident.lights,state.position,limit,dt,continuous,&view,nullptr,0,nullptr,0,uint32_t(GetTickCount64()));
+    NorthlightLocalLightBatches::arrange(selection,view);
+    return selection;
 }
 
 bool drawCatalogueLamps(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,

@@ -42,7 +42,7 @@
             const auto score=[&](const NorthlightLocalLights::Light& light){
                 if(light.flags&(NorthlightLocalLights::Baked|NorthlightLocalLights::Flash))return 0.f;
                 const bool moonwell=(light.flags&NorthlightLocalLights::Moonwell)!=0;
-                if(gpuBudgetLevel>=2&&!moonwell)return 0.f;
+                if(!NorthlightLocalLightSelection::glintAllowed(gpuBudgetLevel,moonwell))return 0.f;
                 const V delta=vec(light.position)-vec(context.camera);
                 const float d2=NorthlightGI::dot(delta,delta);
                 const float reach=moonwell?light.attenuationEnd+4.f:30.f;

@@ -97,7 +97,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `GIStrength` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `GIThreads` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Godrays` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `GpuBudgetMs` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Approximated | Layer uses `NorthlightGpuBudget::Controller` on its own pass time; level 3 cuts fog march steps 48 to 40. No CPU-bound check and no level-2 reflection-source cut, so only Approximated. |
+| `GpuBudgetMs` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Approximated | Layer uses `NorthlightGpuBudget::Controller` on its own pass time; level 3 cuts fog march steps 48 to 40. No CPU-bound check, so only Approximated. |
 | `GrassShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Matched | D3D9 reads no `GrassShadows`; the layer matches by also ignoring it. Shown greyed on the panel. |
 | `HDRAutoMaxEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRAutoMinEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |

@@ -10,6 +10,8 @@
 #include "blob_shadow.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "../src/core/key_edge.h"
+#include "../src/lights/local_light_selection.h"
+#include "../src/lights/local_light_batches.h"
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -787,6 +789,27 @@ static std::vector<uint8_t> blobBc1(const std::vector<uint8_t>& rgba){
     }
     return out;
 }
+static void catalogueLamps(){
+    using namespace NorthlightLocalLights;
+    for(unsigned level=0;level<4;++level){
+        CHECK(NorthlightLocalLightSelection::glintAllowed(level,true));
+        CHECK(NorthlightLocalLightSelection::glintAllowed(level,false)==(level<2));
+    }
+    const auto make=[](uint64_t id,uint32_t kind,uint32_t flags,float x){
+        Light l{};l.position[0]=x;l.diffuse[0]=l.diffuse[1]=l.diffuse[2]=1.f;l.attenuationStart=0.f;l.attenuationEnd=8.f;l.sourceId=id;l.kind=kind;l.flags=flags;return l;};
+    std::vector<Light> lights{make(1,1,Baked,5.f),make(2,2,0,10.f),make(3,3,0,15.f),make(4,2,CastShadow|RequiresNative,20.f)};
+    lights.pop_back();  // admit() drops the RequiresNative record (its header needs Vulkan types, so it is not built here)
+    const float camera[3]={};
+    NorthlightLocalLightSelection::Tracker two,all;
+    CHECK(two.update(lights,camera,2,0.f,false).count==2);
+    CHECK(all.update(lights,camera,128,0.f,false).count==3);
+    auto sel=all.update(lights,camera,128,0.f,false);
+    const auto before=sel.sources;
+    NorthlightLocalLightScissor::View invalid;
+    NorthlightLocalLightBatches::arrange(sel,invalid);
+    CHECK(sel.count==3);
+    for(unsigned i=0;i<3;++i)CHECK(sel.sources[i].sourceId==before[i].sourceId);
+}
 static void blobShadow(){
     namespace B=nlvk::blob;
     // D3D9's bands: strength 0 hides, 1..99 fades a modulate draw and hides any other, 100 and an inactive filter keep it.
@@ -872,7 +895,7 @@ int main(int argc,char** argv){
     actorSelection();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);
