@@ -1,0 +1,1 @@
+- Step 2: no menu/glue-screen signal exists in the layer (only frame_state.h:43 "no world camera", where no world effects run), so D3D9's menu rule for EquipmentLights/attached shadows is not applied; menus follow the world rule, step 9 passes menu=false, and the EquipmentLights row notes it at step 17.

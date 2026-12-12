@@ -208,11 +208,11 @@ inline bool nameBlend(const Blend& n){
 
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
-enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,LightsGi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
+enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,Lights,Gi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
 inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,false,false,true};
 inline const char* familyName(Family f){
     static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
-        "Directional shadows","Local lights and GI","Materials and surface weather","Screen weather","Tideglass",
+        "Directional shadows","Local lights","GI","Materials and surface weather","Screen weather","Tideglass",
         "HDR and presentation","Settings, overlay and diagnostics"};
     return names[unsigned(f)];
 }
@@ -226,7 +226,7 @@ inline bool familyOn(Family f,Evidence evidence){return familyAccepted[unsigned(
 // "1" = every family, "0"/""/null = none, else comma separated Family enumerator names (case-insensitive).
 // Unknown tokens are ignored and returned comma-joined in *unknown.
 inline const char* familyToken(Family f){
-    static const char* const tokens[]={"AoBloom","Sky","Fog","Shadows","LightsGi","Materials","ScreenWeather","Tideglass","Hdr","Settings"};
+    static const char* const tokens[]={"AoBloom","Sky","Fog","Shadows","Lights","Gi","Materials","ScreenWeather","Tideglass","Hdr","Settings"};
     static_assert(sizeof tokens/sizeof*tokens==unsigned(Family::Count),"token table out of sync with Family");
     return tokens[unsigned(f)];
 }
@@ -275,11 +275,16 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool catalogueFog=false;
     bool equipmentFog=false;
     bool equipmentFogTrace=false;
-    bool cataloguePointShadows=false;
-    unsigned cataloguePointShadowDistance=48;
-    unsigned catalogueLampLimit=32;
-    bool probeGi=false,probeGiFast=true;
-    unsigned probeGiStrength=120,probeGiRays=32,probeGiBounces=2;
+    // Local lights and GI keys; every field stays at its disabling value until applySharedQuality sets it behind the gate.
+    struct LightSettings {
+        bool on=false,equipment=false,attachedShadows=false,pointShadows=false,adaptiveRefresh=false;
+        unsigned limit=0,attachedInner=0,shadowLimit=0,shadowDistance=0,refreshMs=0,facesPerFrame=0,refreshCpuMs=0;
+    } lights;
+    struct GiSettings {
+        bool on=false,fastBvh=false,dynamicProbes=false,preserveRigidRoomLight=false;
+        unsigned strength=0,rays=0,bounces=0,distance=0,chunkRadius=0,moveStep=0,ahead=0,threads=0,prelitMix=0;
+        int brightness=0;
+    } gi;
     unsigned hazeStart=75,hazeBand=6,rainFog=1,fogCloudDensity=100;
     bool hazeTerrain=true,hazeEdge=true,hazeSolar=true;
     bool skyClouds=false,skyCloudVolume=false,foreverCelestial=false;

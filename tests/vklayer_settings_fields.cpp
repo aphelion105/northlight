@@ -41,6 +41,25 @@ int main() {
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));
         CHECK(nlvk::availableLayerSetting(f, shadows));
     }
+    const nlvk::Evidence lightsOnly{1u << unsigned(nlvk::Family::Lights)};
+    const nlvk::Evidence giOnly{1u << unsigned(nlvk::Family::Gi)};
+    for (const char* key : {"LocalLights", "LocalLightLimit", "EquipmentLights", "AttachedLightShadows", "AttachedShadowInner", "PointShadows",
+                            "PointShadowLimit", "PointShadowDistance", "PointShadowRefreshMs", "PointShadowFacesPerFrame",
+                            "PointShadowAdaptiveRefresh", "ShadowRefreshCpuMs"}) {
+        auto f = field(0, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, lightsOnly));
+        CHECK(!nlvk::availableLayerSetting(f, giOnly));
+    }
+    for (const char* key : {"GI", "GIStrength", "GIRays", "GIBounces", "GIFastBVH", "GIBrightness", "GIChunkRadius", "GIDistance",
+                            "GIDynamicProbes", "GIPrelitMix", "GIPreserveRigidRoomLight", "GIProbeAhead", "GIProbeMoveStep", "GIThreads"}) {
+        auto f = field(0, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));
+        CHECK(nlvk::availableLayerSetting(f, giOnly));
+        CHECK(!nlvk::availableLayerSetting(f, lightsOnly));
+    }
+    auto coldLamp = field(0, "ColdLampBounds");   // not built: never available
+    CHECK(!nlvk::availableLayerSetting(coldLamp, nlvk::Evidence::all()));
     auto grass = field(0, "GrassShadows");   // D3D9 reads no GrassShadows
     CHECK(!nlvk::availableLayerSetting(grass, nlvk::Evidence{}));
     CHECK(!nlvk::availableLayerSetting(grass, shadows));

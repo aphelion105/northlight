@@ -3013,16 +3013,16 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater&&nativeOwned;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
-    const bool directCatalogue=s.catalogueLamps&&s.catalogueLampLimit&&outdoorFog&&!underwater;
-    const bool probeGiEnabled=s.probeGi&&s.probeGiStrength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
+    const bool directCatalogue=s.lights.on&&s.lights.limit&&outdoorFog&&!underwater;
+    const bool probeGiEnabled=s.gi.on&&s.gi.strength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
     const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};
     const bool cloudFallback=s.fogClouds&&s.fogCloudDensity;
     const bool skyClouds=s.skyClouds&&s.skyCloudCoverage&&outdoorSky;
     const bool celestial=s.celestialEffects&&outdoorSky&&submerged.depth<=0.f;
     const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
     const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
-    const bool catalogueMedium=s.catalogueFog&&s.catalogueLampLimit&&(atmosphere.valid||regional);
-    const auto selectedLamps=directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.catalogueLampLimit):
+    const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
+    const auto selectedLamps=directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.lights.limit):
         NorthlightLocalLightSelection::Selection{};
     const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps):nlvk::LocalProbeGi::Field{};
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||(s.equipmentFog&&atmosphere.valid)?
@@ -3052,7 +3052,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     auto regionalAppearance=[&](bool ownTiming){
         if(fullSdr&&s.live&&!s.debug)drawStockRegionalAppearance(dev,cb,pass,world,state,ownTiming);
     };
-    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.catalogueLamps&&!s.probeGi&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
+    if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
     if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&bloom)){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame);
@@ -3062,7 +3062,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    const bool ownedFrame=liquidSurface||staticSun||probeGi.valid||(directCatalogue&&s.cataloguePointShadows);
+    const bool ownedFrame=liquidSurface||staticSun||probeGi.valid||(directCatalogue&&s.lights.pointShadows);
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     HostRowScope rowScope(cb);
@@ -3160,7 +3160,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!dev->nightBrightnessActive.exchange(true))logf("NIGHTBRIGHTNESS active map=%s percent=%u",state.map,s.nightBrightness);
         record(cb,"NORTHLIGHT_NIGHT_BRIGHTNESS_PASS");
     }
-    const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.catalogueLampLimit&&!underwater&&submerged.depth<=0.f;
+    const bool localFog=(s.catalogueFog||s.equipmentFog)&&s.lights.limit&&!underwater&&submerged.depth<=0.f;
     std::shared_ptr<const NorthlightRegionalFog::Field> lampField;
     NorthlightSpellFog::March lampMedium;
     const NorthlightForever::Frame* lampProfile=nullptr;
@@ -3189,7 +3189,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_FOG_CLOUDS_PASS");
     if(lampField){
         auto fogLights=s.catalogueFog?selectedLamps:NorthlightLocalLightSelection::Selection{};
-        if(s.equipmentFog)appendEquipmentFog(dev,pass,state,fogLights,s.catalogueLampLimit);
+        if(s.equipmentFog)appendEquipmentFog(dev,pass,state,fogLights,s.lights.limit);
         if(drawCatalogueFog(dev,cb,*f,state,s,fogLights,*lampField,lampProfile,lampMedium,climate,*water,*effect)){
             if(s.catalogueFog&&selectedLamps.count&&!dev->catalogueFogActive.exchange(true))
                 logf("CATALOGUEFOG active map=%s medium=%s",state.map,lampProfile?"imported":"regional");
@@ -3420,7 +3420,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
     {std::lock_guard<std::mutex> g(aoLock);settings=aoSettings;}
     const bool liveEffects=markerMode==3&&settings.live&&!settings.debug;
     const bool fogInputs=settings.haze||settings.worldFog||settings.regionalFog||(settings.fogClouds&&settings.fogCloudDensity)||
-                         settings.nightBrightness||settings.staticShadows||settings.catalogueLamps||settings.probeGi||actorMirrorStartup;
+                         settings.nightBrightness||settings.staticShadows||settings.lights.on||settings.gi.on||actorMirrorStartup;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
     const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);

@@ -3,6 +3,7 @@
 #include "vklayer_logic.h"
 #include "../core/quality_settings.h"
 #include "../core/gpu_budget.h"
+#include "../stream/stream_hooks.h"
 
 namespace nlvk {
 // GpuBudgetMs level -> atmosphere volume register c[7].w (AtmosphereVolume.frag: 40 selects 40 march steps, anything else 48).
@@ -103,19 +104,45 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
         d.blobStrength=q.blobShadowStrength;
         d.disableOriginalTerrain=d.provider&&q.disableOriginalTerrainShadows!=0;
     }
-    // Gated: LightsGi
-    const bool lights=on(Family::LightsGi)&&q.localLights;
-    s.catalogueLamps=lights;
-    s.catalogueLampLimit=std::min(q.localLightLimit,64u);
-    s.catalogueFog=lights&&worldFog;
-    s.equipmentFog=lights&&worldFog&&q.equipmentLights;
-    s.cataloguePointShadows=lights&&q.worldShadows&&q.pointShadows&&q.pointShadowLimit;
-    s.cataloguePointShadowDistance=q.pointShadowDistance;
-    s.probeGi=on(Family::LightsGi)&&q.gi;
-    s.probeGiStrength=q.giStrength;
-    s.probeGiRays=q.giRays;
-    s.probeGiBounces=q.giBounces;
-    s.probeGiFast=q.giFastBVH!=0;
+    // Gated: Lights, Gi
+    const bool lights=on(Family::Lights)&&q.localLights&&q.localLightLimit;
+    s.lights=AoSettings::LightSettings{};
+    if(lights){
+        auto& d=s.lights;
+        d.on=true;
+        d.limit=q.localLightLimit;
+        d.equipment=q.equipmentLights!=0;
+        d.attachedShadows=q.attachedLightShadows!=0;
+        d.attachedInner=q.attachedShadowInner;
+        d.pointShadows=q.worldShadows&&q.pointShadows&&q.pointShadowLimit;
+        d.shadowLimit=NorthlightQuality::localShadowLimit(q);
+        d.shadowDistance=q.pointShadowDistance;
+        d.refreshMs=q.pointShadowRefreshMs;
+        d.facesPerFrame=q.pointShadowFacesPerFrame;
+        d.adaptiveRefresh=q.pointShadowAdaptiveRefresh!=0;
+        d.refreshCpuMs=q.shadowRefreshCpuMs;
+    }
+    // Lamp fog also needs the Fog family (a lamp-fog look must not ship before Fog is accepted).
+    s.catalogueFog=lights&&worldFog&&on(Family::Fog);
+    s.equipmentFog=lights&&worldFog&&q.equipmentLights&&on(Family::Fog);
+    s.gi=AoSettings::GiSettings{};
+    if(on(Family::Gi)&&q.gi&&q.giStrength){
+        auto& d=s.gi;
+        d.on=true;
+        d.strength=q.giStrength;
+        d.rays=q.giRays;
+        d.bounces=q.giBounces;
+        d.fastBvh=q.giFastBVH!=0;
+        d.distance=q.giDistance;
+        d.chunkRadius=q.giChunkRadius;
+        d.moveStep=q.giProbeMoveStep;
+        d.ahead=q.giProbeAhead;
+        d.threads=NorthlightQuality::giSolverThreads(q,NorthlightStream::cores());
+        d.brightness=q.giBrightness;
+        d.prelitMix=q.giPrelitMix;
+        d.dynamicProbes=q.giDynamicProbes!=0;
+        d.preserveRigidRoomLight=q.giPreserveRigidRoomLight!=0;
+    }
     // Gated: Materials
     s.wmoCavity=on(Family::Materials)&&q.autoCavity;
     // Gated: Tideglass

@@ -35,8 +35,8 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `ActorShadowRadius` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Effective radius from the shared `NorthlightGpuBudget::actorShadowRadius` and D3D9's `actor_shadow_selection.h` choose logic; the self-position is null in the layer. Approximated: `selfAt` is null, so the self-body radius test never applies. |
 | `ActorShadows` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Approximated: rigid models already baked into the static tiles are also replayed as casters; D3D9 skips them via `rigidStaticCovered`, and the layer has no placement index (same depth, so only the cost differs). One-bone rigid models are classified at pipeline creation and cast like skinned ones, exempt from `MinSkinnedTriangles`. |
 | `AntiAliasing` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `AttachedLightShadows` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `AttachedShadowInner` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `AttachedLightShadows` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `AttachedShadowInner` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `AuroraStrength` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `AutoBump` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `AutoBumpDistance` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -70,32 +70,32 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `CelestialEffects` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `CelestialStyle` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Clarity` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `ColdLampBounds` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `ColdLampBounds` | northlight-quality.ini [Quality] | Local lights | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `ContactAO` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Drives a running layer feature through `applySharedQuality`. Runs D3D9's own entries compiled from `effects.hlsl`; accepted, always on with `Effects`. With a ready world the AO apply uses `Composite`'s upsample instead of D3D9's fold, and the pre-AO copy sits after probe GI. |
 | `Diagnostics` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Drives the layer per-frame diagnostic logs and the late `GPUBUDGET` lines. |
 | `DisableOriginalTerrainShadows` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | The stock terrain fragment SPIR-V is rewritten at pipeline creation with D3D9's shape rule (fails closed, logs `TERRAINSHADOW`); a no-shadow twin pipeline is bound while the shared `showOriginalTerrainShadows` rule says hidden. Approximated: with the key at 0 the stock shadow stays (no coverage variant, so terrain inside the maps is darkened twice). |
 | `Effects` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Master switch: 0 turns every layer feature off, gated ones included. Ctrl+Shift+F10 toggles it for the session. |
-| `EquipmentLights` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `EquipmentLights` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ExperimentalHDR` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `FarShadowInterval` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Cadence comes from the shared `directional_refresh.h`. Approximated: 1024 maps with a 64-texel reuse margin instead of D3D9's 1280/128, and no `local-content` reason. |
 | `FineHighlights` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `FoamStrength` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `FogCloudDensity` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `FogClouds` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
-| `GI` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `GIBounces` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `GIBrightness` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIChunkRadius` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIDistance` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIDynamicProbes` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIFastBVH` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `GIPrelitMix` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIPreserveRigidRoomLight` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIProbeAhead` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIProbeMoveStep` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `GIRays` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `GIStrength` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `GIThreads` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `GI` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIBounces` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIBrightness` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIChunkRadius` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIDistance` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIDynamicProbes` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIFastBVH` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIPrelitMix` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIPreserveRigidRoomLight` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIProbeAhead` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIProbeMoveStep` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIRays` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIStrength` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `GIThreads` | northlight-quality.ini [Quality] | GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Godrays` | northlight-quality.ini [Quality] | Fog and atmosphere | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `GpuBudgetMs` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Approximated | Layer uses `NorthlightGpuBudget::Controller` on its own pass time; level 3 cuts fog march steps 48 to 40. No CPU-bound check and no level-2 reflection-source cut, so only Approximated. |
 | `GrassShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Matched | D3D9 reads no `GrassShadows`; the layer matches by also ignoring it. Shown greyed on the panel. |
@@ -118,8 +118,8 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `HorizonHazeStart` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `HorizonHazeTerrain` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `Lava` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `LocalLightLimit` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `LocalLights` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `LocalLightLimit` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `LocalLights` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `MinSkinnedTriangles` | northlight-quality.ini [Quality] | Directional shadows | running | Matched | Skips small skinned draws by triangle count; rigid models are exempt. |
 | `ModelNormalSampleGrid` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `NameMask` | northlight-quality.ini [Quality] | AO and bloom | running | Matched | Always on with `Effects`. D3D9's `c3` clip check is replaced by the world-pass restriction (screen UI and name plates draw in later passes) plus a per-draw full-world viewport test. |
@@ -129,12 +129,12 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `NightBrightness` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `OpenWaterCrestFoam` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Palette` | celestial-profiles.ini [Appearance] | Sky, haze, celestial and colour | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `PointShadowAdaptiveRefresh` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `PointShadowDistance` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `PointShadowFacesPerFrame` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `PointShadowLimit` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
-| `PointShadowRefreshMs` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `PointShadows` | northlight-quality.ini [Quality] | Local lights and GI | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `PointShadowAdaptiveRefresh` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `PointShadowDistance` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `PointShadowFacesPerFrame` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `PointShadowLimit` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `PointShadowRefreshMs` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
+| `PointShadows` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `Preset` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Selects the shared preset; the layer reads it at start and applies panel changes live. |
 | `PuddleDrySeconds` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference). |
 | `PuddleFillSeconds` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference). |
@@ -160,7 +160,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `ShadowDirectionSteps` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Approximated: static sun occlusion crossfades over one second at a direction step as D3D9 does, but fog shafts snap at the step because D3D9's fade entry is its whole fog (Fog family). |
 | `ShadowPivotCorrection` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Uses the shared `shadow_pivot.h` `correct`. Approximated: `selfAt` is null (the layer has no captured self position). |
 | `ShadowProvider` | northlight-quality.ini [Quality] | Directional shadows | running | Matched | 0 leaves the client's own shadows: no Northlight cascades, actor map, terrain-shadow rewrite or blob fade. |
-| `ShadowRefreshCpuMs` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `ShadowRefreshCpuMs` | northlight-quality.ini [Quality] | Local lights | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `ShadowSoftness` | northlight-quality.ini [Quality] | Directional shadows | running | Matched | Feeds D3D9's `ShadowTuning` register c115 for the compiled receiver. |
 | `ShadowStrength` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Feeds `ShadowTuning` c115 and D3D9's strength curve. Approximated: sun only (moon shadows come with the Sky family), the sun-elevation cut-off (`lightDirection.z > .15`) is kept, and the zone-grading coupling and the rain and cloud terms are deferred to Sky. |
 | `ShortReflectionDistance` | water.ini [Water] | Tideglass | not built | Pending | Layer extra (Native Vulkan is the reference); added by the embedded settings schema. |
@@ -180,8 +180,8 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `SpellTrace` | northlight-quality.ini [Quality] | Fog and atmosphere | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `StaticCacheSlices` | northlight-quality.ini [Quality] | Directional shadows | running | Approximated | Approximated: a no-op in the layer, which redraws each sun map in one draw with no persistent static cache to spread. |
 | `SurfaceBlur` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `TreeCanopy` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
-| `TreeCrown` | northlight-quality.ini [Quality] | Local lights and GI | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `TreeCanopy` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `TreeCrown` | northlight-quality.ini [Quality] | Materials and surface weather | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `Underwater` | water.ini [Water] | Tideglass | gated | Pending | Drives a gated feature: on only with `NORTHLIGHT_VKLAYER_EVIDENCE=1` or once the family is accepted. |
 | `UnderwaterDaylight` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
 | `UnderwaterScenery` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
@@ -448,7 +448,7 @@ Settings lists the shared files and whether the evidence switch was on. Receipt 
 1. Screen-space families (AO and bloom).
 2. Directional shadows.
 3. Fog and atmosphere, then sky, haze, celestial and colour.
-4. Local lights and GI.
+4. Local lights, then GI.
 5. Tideglass.
 6. Materials and surface weather, then screen weather.
 7. HDR last. Its plan reviews `upstream/codex/vulkan-stock-hdr-lab`.

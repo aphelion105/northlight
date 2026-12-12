@@ -392,6 +392,7 @@ static void gpuBudgetFogSteps(){
 
 static void evidenceFamilies();
 static void shadowSettings();
+static void lightsGiSettings();
 static void sharedQuality(){
     std::istringstream input("[Quality]\nPreset=Balanced\nAOMethod=GTAO\nAORadius=275\nAOStrength=150\n"
                              "HorizonHaze=20\nWorldFog=1\nWeather=0\n"
@@ -404,7 +405,7 @@ static void sharedQuality(){
     nlvk::AoSettings settings;
     settings.debug=4;
     // (e) pre-set gated fields never survive the call: debug.ini opt-ins are ignored.
-    settings.tideglassSurface=true;settings.wmoCavity=true;settings.staticShadows=125;settings.probeGi=true;
+    settings.tideglassSurface=true;settings.wmoCavity=true;settings.staticShadows=125;settings.gi.on=true;
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence{});
     CHECK(settings.method==quality.aoMethod&&settings.method==3);
     CHECK(nearly(settings.radius,2.75f,1e-6f)&&nearly(settings.strength,.9f,1e-6f));
@@ -413,17 +414,17 @@ static void sharedQuality(){
     CHECK(nearly(settings.snowLensSize,2.25f,1e-6f)&&nearly(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
-    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&!settings.probeGi);
-    CHECK(!settings.catalogueLamps&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
+    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&!settings.gi.on);
+    CHECK(!settings.lights.on&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
     CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
     // (b) evidence: gated features follow the keys
     quality.weather=1;
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
-    CHECK(settings.staticShadows==125&&settings.probeGi&&settings.tideglassSurface&&settings.wmoCavity);
-    CHECK(settings.catalogueLamps&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
-    CHECK(settings.catalogueLampLimit==std::min(quality.localLightLimit,64u));
+    CHECK(settings.staticShadows==125&&settings.gi.on&&settings.tideglassSurface&&settings.wmoCavity);
+    CHECK(settings.lights.on&&settings.skyClouds==(quality.skyClouds!=0)&&settings.aurora==quality.auroraStrength);
+    CHECK(settings.lights.limit==quality.localLightLimit);
     CHECK(settings.tideglassUnderwater&&settings.tideglassMagma&&settings.tideglassReflections);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence::all()).terrainWeather==nlvk::TerrainSheen::Auto&&nlvk::gatedExtras(quality,nlvk::Evidence::all()).regionalAppearance);
     nlvk::SharedWater dry;dry.underwater=false;dry.lava=false;dry.reflection=0;
@@ -445,8 +446,8 @@ static void sharedQuality(){
         CHECK(isolated.nightBrightness==(input.effects?input.nightBrightness:0));
         CHECK((isolated.strength>0)==(input.effects&&input.contactAO));
         CHECK((isolated.staticShadows>0)==(input.effects&&input.worldShadows));
-        CHECK(isolated.catalogueLamps==(input.effects&&input.localLights));
-        CHECK(isolated.probeGi==(input.effects&&input.gi));
+        CHECK(isolated.lights.on==(input.effects&&input.localLights));
+        CHECK(isolated.gi.on==(input.effects&&input.gi));
         const bool weather=input.effects&&input.weather;
         CHECK(isolated.rainLens==weather&&isolated.snowLens==weather);
         CHECK(isolated.snowFrost==weather&&isolated.sandLens==weather);
@@ -455,13 +456,57 @@ static void sharedQuality(){
     quality.effects=0;
     nlvk::applySharedQuality(settings,quality,water,nlvk::Evidence::all());
     CHECK(settings.strength==0&&settings.haze==0&&!settings.worldFog&&!settings.fogClouds&&!settings.bloom);
-    CHECK(settings.aurora==0&&settings.nightBrightness==0&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.probeGi&&!settings.tideglassSurface);
+    CHECK(settings.aurora==0&&settings.nightBrightness==0&&!settings.wmoCavity&&settings.staticShadows==0&&!settings.gi.on&&!settings.tideglassSurface);
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence::all()).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence::all()).regionalAppearance);
     // Family gate
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(!nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
     evidenceFamilies();
-    shadowSettings();
+    shadowSettings();lightsGiSettings();
+}
+
+static void lightsGiSettings(){
+    using nlvk::Family;using nlvk::Evidence;
+    const Evidence lightsOnly{1u<<unsigned(Family::Lights)},giOnly{1u<<unsigned(Family::Gi)};
+    const nlvk::SharedWater w;
+    std::istringstream input("[Quality]\nPreset=Quality\n");
+    std::vector<std::string> problems;
+    auto q=NorthlightQuality::load(&input,nullptr,problems);
+    CHECK(problems.empty());
+    // Both gates off: every field at its disabling value, pre-set values never survive.
+    nlvk::AoSettings s;
+    s.lights.on=true;s.lights.limit=9;s.gi.on=true;s.gi.rays=9;
+    nlvk::applySharedQuality(s,q,w,Evidence{});
+    CHECK(!s.lights.on&&s.lights.limit==0&&s.lights.shadowLimit==0&&!s.lights.pointShadows&&!s.lights.equipment);
+    CHECK(!s.gi.on&&s.gi.rays==0&&s.gi.bounces==0&&s.gi.distance==0&&s.gi.threads==0&&!s.catalogueFog&&!s.equipmentFog);
+    // Evidence Lights: Lights fields at D3D9 Quality values, GI off.
+    nlvk::applySharedQuality(s,q,w,lightsOnly);
+    CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
+    CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&!s.lights.attachedShadows);
+    CHECK(!s.gi.on&&s.gi.rays==0);
+    CHECK(!s.catalogueFog&&!s.equipmentFog);   // lamp fog also needs the Fog family
+    const Evidence lightsFog{lightsOnly.families|(1u<<unsigned(Family::Fog))};
+    nlvk::applySharedQuality(s,q,w,lightsFog);
+    CHECK(s.catalogueFog==(q.worldFog!=0)&&s.equipmentFog==(q.worldFog!=0));
+    // Evidence Gi: the reverse.
+    nlvk::applySharedQuality(s,q,w,giOnly);
+    CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.strength==120&&s.gi.fastBvh);
+    CHECK(s.gi.prelitMix==100&&s.gi.brightness==0&&s.gi.dynamicProbes&&s.gi.moveStep==8&&s.gi.threads>=1);
+    CHECK(!s.lights.on&&s.lights.limit==0);
+    // LocalLightLimit=128 is not capped; ColdLampBounds changes nothing.
+    auto big=q;big.localLightLimit=128;
+    nlvk::applySharedQuality(s,big,w,lightsOnly);
+    CHECK(s.lights.limit==128);
+    auto cold=q;cold.coldLampBounds=1;
+    nlvk::AoSettings a,b;
+    nlvk::applySharedQuality(a,q,w,Evidence::all());nlvk::applySharedQuality(b,cold,w,Evidence::all());
+    CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
+    // Every other family keeps its acceptance across the Lights/Gi split.
+    CHECK(Family::Lights!=Family::Gi&&!nlvk::familyAccepted[unsigned(Family::Lights)]&&!nlvk::familyAccepted[unsigned(Family::Gi)]);
+    CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
+    CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
+    std::string unknown;
+    CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
 }
 
 static void shadowSettings(){
