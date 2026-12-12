@@ -2,22 +2,17 @@
 
 ## Unreleased
 
-- The Vulkan layer's directional shadows now match the D3D9 version: its cascade layout, refresh cadence, receiver and actor shadow map, terrain shadows out to the regional range, rigid casters, removal of the stock terrain shadow, and the blob shadow filter. They apply when the client's own shadow quality is 0. Moon shadows and the low-sun cut-off wait for the sky family.
-- The Vulkan layer's ambient occlusion and bloom now match the D3D9 version: D3D9 AO methods and quality, actor correction only where D3D9 applies it, and world names protected by NameMask.
-- Windows installers detect the D3D9 backend from the game folder, retain an existing Northlight backend setting and recognise a compatible DXVK already beside the client. A native or legacy install needs no new bundled DXVK files. Use the --backend option to override detection.
-- The optional ambient-occlusion GPU comparison builds all historical renderer sources from one revision and shares the screen fixture helpers with the automatic GPU suite.
-- The Photo Mode profile and launcher are internal development tools.
-
-- Windows GPU tests now resolve client-specific shader hashes into the test output and verify the full shader variant identity. Parallel prerequisite checks read a complete machine configuration.
-
-- Restored the HDR minimap terrain and its map marker on classic native D3D9 for x86 and x64. Single-texture markers use the original fixed-function vertex inputs through a one-pass PS 2.0 transfer. Masked fixed-function tiles preserve their alpha test and HDR UI brightness. The compatibility pass limits its clear and composite to the game viewport.
-- Fixed duplicate crowd creation packets in the loopback benchmark. Rechecked camera panning with 128 characters on native D3D9 and DXVK 3.2 at full Quality with frame skipping off. [Ratchet timings and image comparison](investigations/ratchet-crowd-native-d3d9.md#full-quality-with-an-active-display-on-6-december-2026)
-
-- Clean Windows x86 and x64 installations enable the DXVK 3.2 colour workaround that fixes a white game window on NVIDIA. It supports both SDR and HDR10. [Configuration](../renderer/docs/dxvk3-engine-name-test.md)
+- The stock Vulkan layer now applies directional shadows when the client’s shadow quality is 0. It matches D3D9 cascade placement and refresh timing, receiver and actor maps, regional terrain range, rigid casters, terrain shadow suppression and blob shadow filtering. Moon shadows and the low-sun cutoff are still pending.
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
+The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven downloads in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`ec0e4338`](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270). The November 29 release includes the archive updates listed below.
+
 [Full comparison with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Package refresh (2026-12-08)
+
+- Improved recovery on x86 D3D9 under memory pressure. A new [multi-map stress route](stress-route.md) checks repeated teleports and camera turns with 128 NPCs.
 
 ### Windows x64 Vulkan installer (2026-12-06)
 
@@ -26,6 +21,11 @@
 ### Native D3D9 and Photo Mode on x86 and x64
 
 - Combined model material and normal draws now restore the game shaders once. In the native x86 Ratchet test with 128 NPCs, the 95th-percentile frame interval improved on both turns. [December 8 measurements](investigations/ratchet-crowd-native-d3d9.md#x86-camera-pacing-on-8-december-2026)
+- The Photo Mode profile and launcher are internal development tools.
+- Restored HDR minimap terrain and markers on native D3D9 for x86 and x64.
+  Single-texture markers use the original vertex inputs in one pass. Masked
+  tiles preserve alpha testing and HDR UI brightness. The compatibility pass
+  clears and composites within the game viewport.
 - Verified that the x86 and x64 release DLLs select system D3D9, DXVK 3.2 and DXVK 2.7.1 and handle valid, missing and corrupt shader assets. Both settings parsers verified the full Photo Mode profile. The displayless Ratchet rerun produced no images or FPS measurements. [Windows release verification](investigations/ratchet-crowd-native-d3d9.md#windows-release-verification)
 - Updated the HDR scene/UI, weather shadow and material capture tests to exercise the current renderer paths and device memory query.
 - The Windows Photo Mode profile uses the full Quality preset on x86 and x64. Northlight directional, moving-caster and grass shadows and enhanced model materials remain enabled. The profile renders every frame.
@@ -40,7 +40,17 @@
 
 ### Stock x64 Vulkan layer
 
-- Updated world-pass detection for clients that draw the world inline. Added opt-in comparisons of D3D9 contact AO and bloom through the Vulkan layer evidence switches.
+- The Vulkan layer uses the D3D9 AO methods, quality levels and bloom. It
+  applies actor correction under the same conditions and protects world
+  names with NameMask.
+- The experimental directional-shadow path uses D3D9 cascade placement and
+  refresh timing, blends direction changes, and includes terrain, rigid
+  models and animated characters. It can suppress stock terrain shadows and
+  reads client-specific addresses from a JSON file beside the layer DLL.
+  It also filters the client’s blob shadow decal.
+  These features require the Shadows family in Vulkan evidence runs.
+  [Vulkan parity tracker](x64-vulkan-parity.md)
+- Updated world-pass detection for clients that draw the world inline. Contact AO and bloom no longer require the evidence switch.
 
 ### Photo Mode camera panning on Windows x64 (2026-12-05)
 
@@ -165,6 +175,10 @@
 
 ### Sun, moon, clouds, and shadows
 
+- World rain stays visible over water and scenery while textures load on
+  D3D9, D3D11, source-linked Vulkan and stock Vulkan. D3D9 limits the rain
+  restore to pixels where the custom liquid pass replaced the scene. The
+  stock Vulkan layer reuses the scene snapshot for lens weather.
 - On x86 and x64 D3D9, sun and moon shafts use adjacent shadow texels and sample
   long fog intervals along the view ray. This reduces repeating dark blocks
   and preserves the shadow outlines from branches and other thin objects.
@@ -236,7 +250,7 @@
   structures preserve their authored lighting in genuine interiors.
 - Sheltered rooms receive probe bounce and occlusion while retaining their
   baked lighting. **Preserve baked room light on static props** controls how
-  rigid M2 scenery uses that lighting. [Room lighting](inn-rigid-m2-room-fill-20261127.md)
+  rigid M2 scenery uses that lighting. [Room lighting](investigations/inn-rigid-m2-room-fill-20261127.md)
 - Fixed scene-cache loading so the FGS2 v3 room diffuse block is read once.
 - Cached rigid lamp posts stay eligible for local shadows outside the actor
   shadow radius. Updated scene caches support indoor probe lighting.
@@ -246,7 +260,7 @@
 - World light catalog updates align lanterns, braziers, and signposts with their
   visible flames, limit spill through nearby geometry, and correct misplaced
   lights and strong baked tints. Changes cover outdoor zones and interiors such
-  as Scholomance, Nexus, Botanica, and Utgarde Pinnacle. [World light catalog](world-light-catalog.md)
+  as Scholomance, Nexus, Botanica, and Utgarde Pinnacle. [World light catalog](investigations/world-light-catalog.md)
 
 ### Tideglass and source-linked x64 client
 
@@ -259,7 +273,7 @@
 - On the current `WowClient64.exe`, the D3D9 proxy finds its Tideglass liquid,
   material, and ship inputs from code signatures again. Transports, including
   server-moved ships such as the Valgarde ferry, appear in Tideglass reflections.
-  [x64 transport reflections](x64-transport-reflections-20261129.md)
+  [x64 transport reflections](investigations/x64-transport-reflections-20261129.md)
 - Tideglass reflects nearby WMO transports on the x86 proxy and the source-linked
   D3D9, D3D9Ex, and native Vulkan client, including server-moved ships.
 - Added a source-linked AMD64 client integration with native Vulkan rendering.
@@ -280,6 +294,13 @@
 
 ### Settings and installation
 
+- Windows installers detect the D3D9 backend, retain a saved selection and
+  recognise compatible DXVK files beside the client. Native and legacy
+  installs reuse the available backend files. Use `--backend` to override
+  detection.
+- Clean Windows x86 and x64 installs enable the DXVK 3.2 colour workaround
+  for a white game window on NVIDIA. It supports both SDR and HDR10.
+  [Configuration](../renderer/docs/dxvk3-engine-name-test.md)
 - **Draw distance (yards)** in Renderer settings lets you choose the game's own
   view distance or set 250 to 10,000 yards in steps of 250 on supported x86
   and x64 Direct3D 9 clients. Changes take effect during play. **Game default**
@@ -294,6 +315,15 @@
 
 ### Performance, stability, and diagnostics
 
+- The optional AO GPU comparison builds its reference renderer from one
+  revision and shares the screen fixtures with the automated GPU suite.
+- Windows GPU tests resolve client-specific shader hashes into the test
+  output and verify full shader variant identity. Parallel prerequisite
+  checks read the complete machine configuration.
+- Fixed duplicate crowd creation packets in the loopback benchmark.
+  Rechecked camera panning with 128 characters on native D3D9 and DXVK 3.2
+  at full Quality with frame skipping off.
+  [Ratchet timings and image comparison](investigations/ratchet-crowd-native-d3d9.md#full-quality-with-an-active-display-on-6-december-2026)
 - DXVK CommandStream selects GameScene instancing when **Material detail**
   is off and permits material MRT for compatible M2 draws when it is on.
   The selection follows live settings at the next frame boundary.
@@ -319,7 +349,7 @@
 - New Windows and Linux packages use DXVK 3.2 by default. DXVK 2.7.1 remains
   available as `dxvk2`. Verified DXVK 3.2 paths can use expanded HDR material
   capture and skip temporal lighting samples with zero weight.
-  [DXVK 3.2 migration](dxvk-3.2-migration-plan-20261128.md)
+  [DXVK 3.2 migration](plans/dxvk-3.2-migration-plan-20261128.md)
 - The x86 and x64 DXVK paths combine compatible M2 material capture with the
   original draw in SDR and HDR. Model-normal replay, point shadows, buffer
   capture, and stencil unmasking reuse more render state and scratch resources.
@@ -331,11 +361,11 @@
   the game changes render targets. Reset coverage verifies that the frame
   releases its world depth and render target references.
 - World-cache generation builds maps in parallel and reuses shared models while
-  building instances. [World-cache build changes](world-cache-build-speed-20261127.md)
+  building instances. [World-cache build changes](plans/world-cache-build-speed-20261127.md)
 - Added live gameplay benchmarks with a rotating Valgarde scene, verification
   of the active renderer and settings, and opt-in render profiling. The harness
   supports effects-off comparisons and uses the renderer's clock for markers.
-  [Gameplay benchmarks](gameplay-benchmarks.md)
+  [Gameplay benchmarks](investigations/gameplay-benchmarks.md)
 - **Ctrl+Alt+F12** saves a QA scene capture. An opt-in model-normal sample grid
   is available for x64 DXVK diagnostics. [QA capture guide](northrend-baseline.md)
 - The Windows build validates shader entries, stages renderer products before
@@ -412,7 +442,8 @@
 - **0.3.218.12** accelerated fog under memory pressure, local shadow
   preparation and geometry capture reuse. CPU GI skips indirect transport
   for rejected probes.
-- **0.3.218.11** reused captures across unrelated buffer writes and verified
+- Work prepared as **0.3.218.11** shipped in **0.3.218.12**. It reused
+  captures across unrelated buffer writes and verified
   geometry aliases, retained displacement heights on the GPU, and fixed fog
   history leaking into the sky around trees.
 
