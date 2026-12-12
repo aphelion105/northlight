@@ -103,6 +103,13 @@ struct ModelData {
         std::memcpy(bytes+RowOffset+16*(block+19),projection,sizeof projection);
         std::memcpy(bytes+RowOffset+16*(block+47),fog,sizeof fog);
         std::memcpy(bytes+RowOffset+16*(block+2),rgb,sizeof rgb);
+        if(const char* bank=std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
+            // The WMO bank of draw 1: row 27 = native ambient rgb (the test's value), row 28 = the direct row, always (0,0,0,.5) like stock draws.
+            float ambient[4]={0,0,0,0};std::sscanf(bank,"%f,%f,%f",ambient,ambient+1,ambient+2);
+            const float direct[]={0,0,0,.5f};
+            std::memcpy(bytes+RowOffset+16*(block+27),ambient,sizeof ambient);
+            std::memcpy(bytes+RowOffset+16*(block+28),direct,sizeof direct);
+        }
         if(const char* equipment=std::getenv("NORTHLIGHT_TEST_EQUIPMENT_FOG_BANK")){
             // Fixture view is +world X with right +Y and up +Z.
             const float color[]={1.f,.25f,.1f,std::strcmp(equipment,"invalid")?1.f:0.f};
@@ -221,7 +228,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkImage color,depth;VkImageView colorView,depthView;
     if(!image(VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
               VK_IMAGE_ASPECT_COLOR_BIT,color,colorView,colorMemory))FAIL("colour target");
-    if(!image(VK_FORMAT_D32_SFLOAT_S8_UINT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+    if(!image(VK_FORMAT_D32_SFLOAT_S8_UINT,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
+              (std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
               VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,depth,depthView,depthMemory))FAIL("depth target");
     StockHdrFixture hdr;
     if(hdrReference&&(!shaderDir||hdr.create(device,shaderDir,colorView,image,hdrReference)))
@@ -235,6 +243,11 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     att[0].initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;att[0].finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     att[1]=att[0];att[1].format=VK_FORMAT_D32_SFLOAT_S8_UINT;att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
     att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_STORE;att[1].finalLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    // NORTHLIGHT_TEST_RECEIVER_FIXTURE: a world pass the receiver marks must refuse (store-dont-care, load-dont-care), or a client
+    // pipeline that writes stencil bit 0x10 (writer, below).
+    const char* receiverFixture=std::getenv("NORTHLIGHT_TEST_RECEIVER_FIXTURE");
+    if(receiverFixture&&!std::strcmp(receiverFixture,"store-dont-care"))att[1].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    if(receiverFixture&&!std::strcmp(receiverFixture,"load-dont-care"))att[1].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     VkAttachmentReference colorRef{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},depthRef{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     VkSubpassDescription sub{};
     sub.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sub.colorAttachmentCount=1;sub.pColorAttachments=&colorRef;sub.pDepthStencilAttachment=colorOnly?nullptr:&depthRef;
@@ -272,6 +285,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     if(bai.memoryTypeIndex==~0u)FAIL("no host-visible memory");
     VkDeviceMemory readbackMemory;VKCHECK(vkAllocateMemory(device,&bai,nullptr,&readbackMemory));
     VKCHECK(vkBindBufferMemory(device,readback,readbackMemory,0));
+    // NORTHLIGHT_TEST_RECEIVER_MARKS also reads the world depth-stencil's stencil back (one byte a texel) into <frame>.stencil.
+    VkBufferCreateInfo sci=bci;sci.size=W*H;
+    VkBuffer stencilReadback;VKCHECK(vkCreateBuffer(device,&sci,nullptr,&stencilReadback));
+    VkMemoryRequirements sreq;vkGetBufferMemoryRequirements(device,stencilReadback,&sreq);
+    VkMemoryAllocateInfo sai=bai;sai.allocationSize=sreq.size;sai.memoryTypeIndex=memoryType(sreq.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VkDeviceMemory stencilMemory;VKCHECK(vkAllocateMemory(device,&sai,nullptr,&stencilMemory));
+    VKCHECK(vkBindBufferMemory(device,stencilReadback,stencilMemory,0));
 
     VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};cpi.queueFamilyIndex=family;
     VkCommandPool pool;VKCHECK(vkCreateCommandPool(device,&cpi,nullptr,&pool));
@@ -466,7 +486,12 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&boneBinding;
                 vi.vertexAttributeDescriptionCount=1;vi.pVertexAttributeDescriptions=&boneAttribute;
             }
+            if(receiverFixture&&!std::strcmp(receiverFixture,"writer")){   // a client pipeline writing stencil bit 0x10
+                ds.stencilTestEnable=VK_TRUE;
+                ds.front=ds.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_REPLACE,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_ALWAYS,0xFF,0x10,0};
+            }
             VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&model.pipeline));
+            ds.stencilTestEnable=VK_FALSE;
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
             vkDestroyShaderModule(device,modelVs,nullptr);
             if(actorFs)vkDestroyShaderModule(device,actorFs,nullptr);
@@ -661,7 +686,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         if(i==5){
             Quad q=indirectActor?Quad{{-.325f,0.f,-.275f,.55f},{1,1,1,.375f},Box}
                 :actorScene?Quad{{.415f,0.f,.465f,.55f},{1,1,1,.375f},Box}
-                                   :Quad{{-.1f,-.1f,.1f,.1f},{1,1,1,.375f},Box};
+                                   :std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")   // lower and darker, on the lamps' receivers
+                                        ?Quad{{-.1f,.4f,.1f,.8f},{.3f,.3f,.3f,.375f},Background-.001f}:Quad{{-.1f,-.1f,.1f,.1f},{1,1,1,.375f},Box};
             if(shadowActor&&std::getenv("NORTHLIGHT_TEST_ACTOR_DISTANCE"))q.depth=float(std::atof(std::getenv("NORTHLIGHT_TEST_ACTOR_DISTANCE")));
             const VkViewport viewport{0,0,float(W),float(H),0,shadowActor&&!reflectionScene?.94f:1.f};const VkRect2D scissor{{0,0},{W,H}};
             vkCmdSetViewport(secondaries[i],0,1,&viewport);
@@ -837,6 +863,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     VkBufferImageCopy region{};
     region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={W,H,1};
     vkCmdCopyImageToBuffer(cb,color,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,readback,1,&region);
+    if(std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
+        VkImageMemoryBarrier toStencil=toCopy;
+        toStencil.srcAccessMask=VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;toStencil.oldLayout=VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        toStencil.image=depth;toStencil.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,0,1,0,1};
+        vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&toStencil);
+        VkBufferImageCopy stencilRegion{};
+        stencilRegion.imageSubresource={VK_IMAGE_ASPECT_STENCIL_BIT,0,0,1};stencilRegion.imageExtent={W,H,1};
+        vkCmdCopyImageToBuffer(cb,depth,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,stencilReadback,1,&stencilRegion);
+    }
     VKCHECK(vkEndCommandBuffer(cb));
 
     if(submit){
@@ -850,6 +885,14 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
         std::fclose(f);
         std::printf("wrote %ux%u BGRA to %s\n",W,H,frameOutput.c_str());
         vkUnmapMemory(device,readbackMemory);
+        if(std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS")){
+            void* stencil;VKCHECK(vkMapMemory(device,stencilMemory,0,W*H,0,&stencil));
+            const std::string stencilOutput=frameOutput+".stencil";
+            FILE* sf=std::fopen(stencilOutput.c_str(),"wb");
+            if(!sf||std::fwrite(stencil,1,W*H,sf)!=W*H)FAIL("cannot write %s",stencilOutput.c_str());
+            std::fclose(sf);
+            vkUnmapMemory(device,stencilMemory);
+        }
     }
     }
     vkDestroyCommandPool(device,pool,nullptr);
@@ -871,6 +914,8 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
     vkDestroyImage(device,color,nullptr);
     vkDestroyImage(device,depth,nullptr);
     vkDestroyBuffer(device,readback,nullptr);
+    vkDestroyBuffer(device,stencilReadback,nullptr);
+    vkFreeMemory(device,stencilMemory,nullptr);
     vkFreeMemory(device,colorMemory,nullptr);
     vkFreeMemory(device,depthMemory,nullptr);
     vkFreeMemory(device,readbackMemory,nullptr);
@@ -959,7 +1004,7 @@ int main(int argc,char** argv){
     if(render(device,family,argv[1],shaders,colorOnly))return 1;
     // The layer's blob filter state is set when a world pass starts recording, after the secondaries are recorded; the client's
     // next frame sees it, so the decal case judges the second frame.
-    if(std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")&&render(device,family,argv[1],shaders,colorOnly))return 1;
+    if((std::getenv("NORTHLIGHT_TEST_BLOB_DECAL")||std::getenv("NORTHLIGHT_TEST_RECEIVER_MARKS"))&&render(device,family,argv[1],shaders,colorOnly))return 1;
     if(std::getenv("NORTHLIGHT_TEST_OVERLAY_DRAW")){
         // The layer draws a clipped settings-panel quad list onto its own offscreen image (settings_overlay.inl).
         using Selftest=int(*)(VkDevice,VkQueue,uint32_t,uint32_t*,uint32_t*,uint32_t*);

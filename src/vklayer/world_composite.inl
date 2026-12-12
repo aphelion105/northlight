@@ -1,0 +1,68 @@
+// D3D9's WorldComposite (src/world/world_composite.h draw, shaders/world_effects_composite.hlsl), step 8 of the lights-gi plan:
+// the full-resolution pass that applies the shadow, GI and local light the earlier steps produced to the pre-AO scene copy.
+// Everything the composite also owns on D3D9 (AO, bloom, fog, haze, NightBrightness, dither) is neutral here: the accepted AO and
+// bloom passes run afterwards on a post-composite copy, and fog, haze and NightBrightness wait for their families.
+
+// Draws the composite over the world colour from `scene` (the pre-AO copy). False when an input or the pass is unavailable;
+// the world colour is then untouched.
+// `marks`: the receiver levels this frame's draws marked in the stencil (receiver_marks.inl). The main composite then skips them and
+// the unlit and room passes redraw them with WorldUnlitComposite/WorldPrelitComposite, as D3D9's room loop does (world_composite.h).
+bool drawWorldComposite(Device* dev,VkCommandBuffer cb,HostFrame& frame,const WorldLightingFrame& lighting,const HostTarget& scene,const ReceiverFrame& marks){
+    namespace slot=nlvk::worldlighting::composite;
+    if(!lighting.light||!lighting.distance||!lighting.baseline||!lighting.prelit||!lighting.zero)return false;
+    // AmbientOcclusion: AO in .a, pre-weighted bloom in .rgb; (0,0,0,1) is D3D9's neutral (world_effects_geometry.hlsl:36).
+    const HostTarget* ao=worldLightingTexel(dev,cb,frame,"world composite ao",{0.f,0.f,0.f,1.f});
+    if(!ao)return false;
+
+    // The lighting pass's rows (camera, ambient, shadow tuning, GridInfo) with the composite's neutral constants on top.
+    float rows[166][4];
+    std::memcpy(rows,lighting.rows,sizeof rows);
+    std::fill_n(rows[19],3,0.f);                       // NightBrightness off (c19.rgb)
+    rows[24][2]=0.f;                                   // PassInfo.z: the ordinary composite
+    rows[25][0]=0.f;rows[25][1]=1.f;rows[25][2]=1.f;rows[25][3]=0.f;   // LegacyFog: D3D9's safe identity, T=1
+    std::fill_n(rows[26],4,0.f);                       // LegacyFogColor
+    std::fill_n(rows[30],4,0.f);                       // WaterInfo: the cleared WaterMask is never read
+    std::fill_n(rows[34],4,0.f);                       // HorizonHaze off
+    std::fill_n(rows[78],4,0.f);std::fill_n(rows[79],4,0.f);   // MaterialOcclusionInfo, EffectCoverageInfo
+    rows[80][0]=1.f;rows[80][1]=lighting.local?0.f:1.f;rows[80][2]=0.f;rows[80][3]=0.f;   // CompositeWork: no fog buffer; local light when drawn
+    std::fill_n(rows[81],4,0.f);
+
+    HostPass pass;
+    pass.name="world composite";pass.code=nlvk::worldComposite().code;pass.bytes=nlvk::worldComposite().bytes;
+    pass.rows=rows;pass.rowCount=166;
+    pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
+    for(auto& texture:pass.textures)texture={lighting.zero->view};   // every declared sampler needs a valid view
+    pass.textures[slot::Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[slot::Scene]={scene.view};
+    pass.textures[slot::CurrentDistance]={lighting.distance->view};
+    pass.textures[slot::LightingBuffer]={lighting.light->view};
+    pass.textures[slot::BaselineLighting]={lighting.baseline->view};
+    pass.textures[slot::PrelitDaylight]={lighting.prelit->view};
+    pass.textures[slot::AmbientOcclusion]={ao->view};
+    pass.textures[slot::CurrentLocalLighting]={(lighting.local?lighting.local:lighting.zero)->view};
+    // WaterMask, EffectCoverage, HdrLinearBase, DitherNoise and FogBuffer stay the zero texel: no water, no coverage, the SDR path,
+    // a zero dither offset (the composite has no disable constant) and a fog buffer that c80.x = 1 never reads.
+    namespace receiver=NorthlightUnlitReceiver;
+    const bool marked=marks.levels&&frame.depthStencil;
+    const unsigned rooms=marks.levels&((1u<<receiver::RoomLevelCount)-1);
+    const bool unlit=(marks.levels&ReceiverUnlit)!=0;
+    if(marked)pass.stencil={true,0x70,0};   // (stencil & 0x70) == 0: unmarked pixels
+    if(!hostDraw(dev,cb,frame,pass))return false;
+    if(!marked)return true;
+    const uint32_t maskBits=uint32_t(receiver::roomStencilMask(rooms)|(unlit?receiver::Bit:0));
+    bool ok=true;
+    if(unlit){
+        pass.name="world unlit composite";pass.code=nlvk::worldUnlitComposite().code;pass.bytes=nlvk::worldUnlitComposite().bytes;
+        pass.stencil={true,maskBits,uint32_t(receiver::Bit)};
+        ok=hostDraw(dev,cb,frame,pass);
+    }
+    pass.name="world prelit composite";pass.code=nlvk::worldPrelitComposite().code;pass.bytes=nlvk::worldPrelitComposite().bytes;
+    for(unsigned level=0;level<receiver::RoomLevelCount&&ok;++level)if(rooms&(1u<<level)){
+        const float share=receiver::RoomAmbientShare[level];
+        rows[81][0]=1.f;rows[81][1]=1.f-share;rows[81][2]=share<.5f||level==receiver::RoomSharedTint?1.f:0.f;rows[81][3]=0.f;   // c81 as D3D9's room loop
+        pass.stencil={true,maskBits,uint32_t(receiver::RoomRef[level])};
+        ok=hostDraw(dev,cb,frame,pass);
+    }
+    if(!dev->marks.passLogged.exchange(true))logf("RECEIVERMARK composite rooms=%x unlit=%d ok=%d",rooms,int(unlit),int(ok));
+    return ok;
+}

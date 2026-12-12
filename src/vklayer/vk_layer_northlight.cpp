@@ -122,6 +122,7 @@
 #include "tideglass_underwater.h"
 #include "tideglass_static_mirror_state.h"
 #include "catalogue_lamps_state.h"
+#include "receiver_marks_state.h"
 #include "local_probe_gi_state.h"
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
@@ -349,7 +350,9 @@ struct Device {
     std::atomic<bool> lunarGlareRecorded{false};
     std::atomic<bool> spellFogCurveRecorded{false};
     std::atomic<unsigned> spellFogEarlyRejected{0};
-    std::atomic<bool> staticSunActive{false},fogSunShadowActive{false},worldLightingLogged{false};
+    ReceiverMarks marks;   // receiver_marks.inl
+    std::atomic<bool> staticSunActive{false},fogSunShadowActive{false},worldLightingLogged{false},worldCompositeActive{false};
+    std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::CataloguePointCasters cataloguePointCasters;
     nlvk::LocalProbeGi localProbeGi;
@@ -638,6 +641,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyInstance(VkInstance instance,const VkAllocatio
 
 void hostTimestamps(Device* dev,uint32_t bits,float period);   // the effect host (effect_host.inl)
 void hostDeviceGone(Device* dev);
+namespace receivermarks{void pipeline(Device*,VkPipeline,const VkGraphicsPipelineCreateInfo&,nlvk::DrawClass);void forget(Device*,VkPipeline);void gone(Device*);void endFrame(unsigned long long);}   // receiver_marks.inl
 void terrainAutoFree(Device* dev);
 void terrainShadowFree(Device* dev);
 void spellConsumerFree(Device* dev);
@@ -799,7 +803,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device,const VkAllocationCallb
     Device* dev=nullptr;
     {std::lock_guard<std::mutex> g(dispatchLock);auto i=devices.find(key(device));if(i!=devices.end()){dev=i->second;devices.erase(i);}}
     logf("DEVICE destroy %llx presents=%llu",hid(device),presents.load());
-    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
+    if(dev){deviceEpoch.fetch_add(1,std::memory_order_release);auroraFreeDevice(dev);hostDeviceGone(dev);receivermarks::gone(dev);actorShadowDeviceGone(dev);terrainAutoFree(dev);terrainShadowFree(dev);blobShadowFree(dev);spellConsumerFree(dev);overlayDeviceGone(dev);closeNorthlightPipelineCache(dev);dev->DestroyDevice(device,alloc);delete dev;}
 }
 
 VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device,uint32_t family,uint32_t index,VkQueue* queue){
@@ -956,6 +960,7 @@ bool stockEquipmentBank(uint64_t hash){
     return nlvk::equipment_fog::singlePointShader(hash);
 }
 
+namespace lightprobe{void pipeline(VkPipeline,const VkGraphicsPipelineCreateInfo&,uint64_t,uint64_t,nlvk::DrawClass);void image(const VkImageCreateInfo&);}   // light_probe.inl
 thread_local VkPipeline boundPipeline=VK_NULL_HANDLE;   // the pipeline last bound by this recording thread
 void createNameMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipeline original,nlvk::DrawClass cls);
 bool worldRainBlendEnabled();
@@ -1009,6 +1014,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
         }
         const nlvk::DrawClass cls=nlvk::pipelineClass(vertex.value,vertex.listed,pixel.value,pixel.listed);
         classes[i]=cls;
+        lightprobe::pipeline(out[i],c,vertex.hash,pixel.hash,cls);
         {std::unique_lock<std::shared_mutex> w(classLock);dev->pipelineClasses[out[i]]=cls;
          const auto weather=vertex.weather==NorthlightWeather::Kind::None?pixel.weather:vertex.weather;
          if(weather!=NorthlightWeather::Kind::None)dev->weatherPipelines.emplace(out[i],weather);
@@ -1051,6 +1057,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
             terrainAutoPipeline(dev,out[i],infos[i]);
             terrainShadowPipeline(dev,out[i],infos[i],count);
         }
+        receivermarks::pipeline(dev,out[i],infos[i],classes[i]);
         createMaskVariant(dev,infos[i],out[i],classes[i]);
         createNameMaskVariant(dev,infos[i],out[i],classes[i]);
         if(classes[i]==nlvk::DrawClass::Model){
@@ -1179,6 +1186,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     const VkResult r=dev->CreateImage(device,info,alloc,out);
     if(r==VK_SUCCESS)auroraImage(dev,*out,*info);
     if(r==VK_SUCCESS)blobImageCreated(*out,*info);
+    if(r==VK_SUCCESS)lightprobe::image(*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
         logf("IMAGE %llx target %ux%u fmt=%d samples=%d mips=%u usage=%x",hid(*out),info->extent.width,info->extent.height,
@@ -1326,7 +1334,10 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "tideglass_static_mirror.inl"
 #include "static_sun.inl"
 #include "world_lighting.inl"
+#include "light_history.inl"
 #include "catalogue_lamps.inl"
+#include "local_lights.inl"
+#include "world_composite.inl"
 #include "catalogue_fog.inl"
 #include "local_probe_gi.inl"
 #include "lens_weather.inl"
@@ -1643,6 +1654,7 @@ std::string classCounts(const unsigned long long* calls){
 // At each present: keep the frame's counts for the log.
 void endFrameClasses(unsigned long long frame){
     for(unsigned i=0;i<nlvk::DrawClassCount;++i)lastFrameCalls[i]=classCalls[i].exchange(0,std::memory_order_relaxed);
+    receivermarks::endFrame(frame);
     if(frame%3600==0)logf("DRAWCLASS present %llu draw calls:%s",frame,classCounts(lastFrameCalls).c_str());
 }
 std::string hiddenText(uint32_t mask){
@@ -2144,6 +2156,7 @@ void createNameMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkP
 
 VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,const VkAllocationCallbacks* alloc){
     Device* dev=deviceOf(device);
+    receivermarks::forget(dev,pipeline);
     auroraForgetPipeline(dev,pipeline);
     terrainAutoForgetPipeline(dev,pipeline);
     terrainShadowForgetPipeline(dev,pipeline);
@@ -2307,6 +2320,8 @@ bool wantsActorMask(const nlvk::AoSettings& s){
 }
 const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,VkFormat format);
 #include "layer_settings.inl"
+#include "light_probe.inl"   // evidence probes (PROBE_BANK, PROBE_PARTICLE)
+#include "receiver_marks.inl"   // stencil marks for authored-light receivers (lights-gi step 9B)
 void readAoSettings(nlvk::AoSettings& s){
     s.nearZ=envFloat("NORTHLIGHT_VKLAYER_NEAR",s.nearZ,.01f,10.f);
     s.farZ=envFloat("NORTHLIGHT_VKLAYER_FAR",s.farZ,50.f,100000.f);
@@ -2354,6 +2369,7 @@ void rebuildAoSettings(){
     readAoSettings(s);
     layerDiagApply(s);
     aoSettings=s;
+    receivermarks::wanted.store((s.lights.on||s.gi.on)&&markerMode==3&&s.live&&!s.debug,std::memory_order_relaxed);
 }
 void logAoSettings(){
     const auto& s=aoSettings;
@@ -3016,7 +3032,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater&&nativeOwned;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
-    const bool directCatalogue=s.lights.on&&s.lights.limit&&outdoorFog&&!underwater;
+    const bool directCatalogue=s.lights.on&&s.lights.limit&&outdoorFog&&!underwater;   // probe GI (step 14) still reads this
+    // D3D9's local-lighting buffer (lights-gi plan step 7): no outdoor or underwater condition, only the input guards of outdoorSky.
+    const bool localLighting=s.lights.on&&s.lights.limit&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     // D3D9's screen-lighting frame (lights-gi plan step 5): no outdoor or underwater condition, only the input guards of outdoorSky.
     const bool worldLighting=(s.lights.on||s.gi.on)&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     const bool probeGiEnabled=s.gi.on&&s.gi.strength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
@@ -3027,9 +3045,10 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
     const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
-    auto selectedLamps=directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.lights.limit,w,h):
+    auto selectedLamps=localLighting||directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.lights.limit,w,h):
         NorthlightLocalLightSelection::Selection{};
-    // The draw, fog and probe paths of steps 7 and 14 still take at most Capacity lamps; those steps lift this.
+    const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
+    // The fog and probe paths (step 14) still take at most Capacity lamps; that step lifts this.
     selectedLamps.count=std::min(selectedLamps.count,nlvk::CatalogueLamps::Capacity);
     const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps):nlvk::LocalProbeGi::Field{};
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||(s.equipmentFog&&atmosphere.valid)?
@@ -3084,6 +3103,11 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(!maskFb)return;
     }
     hostDepthBarrier(dev,cb,world,true);
+    ReceiverFrame receiverMarks=receivermarks::frame(dev,cb,pass);
+    if(receiverMarks.levels&&!f->depthStencil){
+        receivermarks::fallback(dev,ReceiverMarks::DepthBind);
+        receiverMarks.levels=0;
+    }
     ReplayStats r;
     {
         HostStage timing(dev,cb,"ao masks");
@@ -3133,7 +3157,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     StaticSunFrame sunShadows;
     // Maps render here (world fog reads them); the apply runs after the pre-AO copy below, as on D3D9.
     const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,sunShadows);
-    if(directCatalogue&&!r.broken&&!r.missing&&drawCatalogueLamps(dev,cb,*f,state,s,selectedLamps,*water,*effect))
+    // Interim until step 13: the one shadowed lamp is lit here; the local-lighting buffer below leaves it out.
+    int shadowedLamp=-1;
+    if(localLighting&&!r.broken&&!r.missing&&(shadowedLamp=drawCatalogueShadowedLamp(dev,cb,*f,state,s,localLamps,*water,*effect))>=0)
         record(cb,"NORTHLIGHT_CATALOGUE_LAMPS_PASS");
     if(probeGi.valid&&!r.broken&&!r.missing&&drawLocalProbeGi(dev,cb,*f,state,s,probeGi,*water,*effect))
         record(cb,"NORTHLIGHT_LOCAL_PROBE_GI_PASS");
@@ -3141,18 +3167,49 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
     // Bloom reads the same copy (D3D9's ContactBloom samples the scene the AO pass sees), so it is taken when either runs.
-    const HostTarget* preAo=fullSdr&&(ao||bloom)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene","pre-ao copy"):nullptr;
+    const HostTarget* preAo=fullSdr&&(ao||bloom||worldLighting)&&s.debug!=nlvk::ActorMaskView?hostSceneCopy(dev,cb,*f,"pre-ao scene","pre-ao copy"):nullptr;
     const HostTarget* aoShadowed=nullptr;
-    if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,*water,*effect,sunShadows)){
+    // With Lights or GI on, WorldComposite replaces the apply's resolve (lights-gi step 8): only the visibility half runs here and
+    // the resolve is the fallback when the composite did not run.
+    StaticSunApplyWork sunWork;
+    const bool deferResolve=sunMaps&&worldLighting&&(s.lights.on||s.gi.on)&&!r.broken&&!r.missing;
+    bool sunVisible=false;
+    const auto sunApplied=[&]{
         if(!dev->staticSunActive.exchange(true))logf("STATICSUN active map=%s strength=%u afterPreAo=%d",state.map,s.staticShadows,int(preAo!=nullptr));
         record(cb,"NORTHLIGHT_STATIC_SUN_PASS");
         // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
         if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
-    }
+    };
+    if(deferResolve)sunVisible=drawStaticSunVisibility(dev,cb,*f,state,s,*water,sunShadows,sunWork);
+    else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,*water,*effect,sunShadows))sunApplied();
     WorldLightingFrame lighting;
-    if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,lighting))
+    bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
+    if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
-    const HostTarget* matchedGlow=preAo&&bloom?sampleContactBloom(dev,cb,*f,*preAo):nullptr;
+        drawLightHistory(dev,cb,*f,state,s,lighting);
+        if(localLighting){
+            auto lamps=localLamps;
+            if(shadowedLamp>=0)removeLocalLamp(lamps,unsigned(shadowedLamp));
+            if((lighting.local=drawLocalLighting(dev,cb,*f,state,lamps,lighting))){
+                record(cb,"NORTHLIGHT_LOCAL_LIGHTING_PASS");
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+                if(getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW"))localView=drawLocalLightingView(dev,cb,*f,*lighting.local);
+#endif
+            }
+        }
+    }
+    bool composited=false;
+    if(lighting.light&&preAo&&!localView&&(s.lights.on||s.gi.on)&&drawWorldComposite(dev,cb,*f,lighting,*preAo,receiverMarks)){
+        composited=true;
+        if(!dev->worldCompositeActive.exchange(true))
+            logf("WORLDCOMPOSITE active map=%s local=%d shadowed=%d gi=%d",state.map,int(lighting.local!=nullptr),int(lighting.shadowed),int(s.gi.on));
+        record(cb,"NORTHLIGHT_WORLD_COMPOSITE_PASS");
+        // AO and bloom read the composite's result, never the pre-AO copy; always taken, whether or not they run.
+        aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
+    }
+    if(deferResolve&&sunVisible&&!composited&&!localView&&drawStaticSunResolve(dev,cb,*f,state,s,*water,*effect,sunShadows,sunWork))sunApplied();
+    const HostTarget* bloomScene=composited&&aoShadowed?aoShadowed:preAo;
+    const HostTarget* matchedGlow=bloomScene&&bloom?sampleContactBloom(dev,cb,*f,*bloomScene):nullptr;
     float indirect=0.f;
     if(preAo){
         const auto& image=NorthlightX64World::verifiedImage();
@@ -3249,6 +3306,11 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_SNOW_LENS_PASS");
     }
     hostDepthBarrier(dev,cb,world,false);
+    bool keepMarks=false;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    keepMarks=std::getenv("NORTHLIGHT_TEST_RECEIVER_KEEP_MARKS")!=nullptr;   // the GPU test reads the marks back
+#endif
+    if(receiverMarks.levels&&!keepMarks&&!receivermarks::reset(dev,cb,*f))receivermarks::fallback(dev,ReceiverMarks::ResetSkipped);
     regionalAppearance(false);
     capture();
 }
@@ -3574,6 +3636,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCom
         rec.lines.push_back(fmt("begin flags=%x thread=%lu",info->flags,GetCurrentThreadId()));
     }
     if(boundCb==cb){boundCb=VK_NULL_HANDLE;boundFogSource=false;}
+    receivermarks::begin(dev,cb);
     auroraBegin(dev,cb);
     replayBegin(dev,cb,info);
     const VkResult result=dev->BeginCommandBuffer(cb,info);
@@ -3658,6 +3721,8 @@ VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cb,VkPipelineBindPoin
 VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBindPoint point,VkPipelineLayout layout,uint32_t first,uint32_t count,
                                                  const VkDescriptorSet* list,uint32_t dynamicCount,const uint32_t* dynamicOffsets){
     Device* dev=deviceOf(cb);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)lightprobe::sets(cb,first,count,list);
+    if(point==VK_PIPELINE_BIND_POINT_GRAPHICS)receivermarks::sets(cb,first,count,list);
     if(point==VK_PIPELINE_BIND_POINT_GRAPHICS){auroraBindSets(cb,layout,first,count,list);spellConsumerBindSets(dev,cb,first,count);blobBindSets(cb,first,count,list);}
     if(first<=3&&3<first+count){
         dev->lastSet3.store(list[3-first],std::memory_order_relaxed);
@@ -3700,6 +3765,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindDescriptorSets(VkCommandBuffer cb,VkPipelineBi
 }
 VKAPI_ATTR void VKAPI_CALL CmdPushConstants(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void* values){
     auroraPush(cb,layout,stages,offset,size,values);
+    lightprobe::push(cb,offset,size,values);
     if(capturing.load(std::memory_order_relaxed)){
         std::string s=fmt("PUSH stages=%x off=%u size=%u",stages,offset,size);
         auto* f=static_cast<const float*>(values);
@@ -3764,12 +3830,13 @@ void recordDraw(VkCommandBuffer cb,std::string line,uint32_t firstInstance){
 #define NL_CLASS_TEXT fmt(" class=%s%s",nlvk::drawClassName(cls),keep?"":" HIDDEN")
 VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,uint32_t fv,uint32_t fi){
     NL_DRAW_GATE(cb);
+    lightprobe::draw(deviceOf(cb),cb,false,v,fv,0,fi);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
     BlobDraw blob;
     if(keep)blob=blobDraw(deviceOf(cb),cb,fi,v);
     if(keep&&!blob.skip){
         auto* dev=deviceOf(cb);
-        drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});});
+        receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});});});
         if(v&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDraw(c,v,inst,fv,fi);};
             replayDraw(cb,cls,draw,uint64_t(v/3)*inst,true);
@@ -3781,6 +3848,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     Device* dev=deviceOf(cb);
     noteDraw(dev,finst);
     NL_DRAW_GATE(cb);
+    lightprobe::draw(dev,cb,true,n,fi,vo,finst);
     if(boundFogSource&&boundCb==cb){
         noteFogDraw(dev,finst);
         if(keep&&n&&inst)if(auto* l=replayOf(cb);l&&l->set3)l->models[l->modelCount++%4]={l->set3,finst};
@@ -3790,7 +3858,7 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     BlobDraw blob;
     if(keep)blob=blobDraw(dev,cb,finst,n);
     if(keep&&!blob.skip){
-        drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});
+        receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});});
         if(n&&inst){
             const auto draw=[=](Device* d,VkCommandBuffer c){d->CmdDrawIndexed(c,n,inst,fi,vo,finst);};
             replayDraw(cb,cls,draw,uint64_t(n/3)*inst,true);
@@ -3908,6 +3976,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,Vk
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkImageLayout l,VkBuffer d,uint32_t n,const VkBufferImageCopy* r){
     record(cb,fmt("READBACK_IMAGE %llx",hid(s)));deviceOf(cb)->CmdCopyImageToBuffer(cb,s,l,d,n,r);}
 VKAPI_ATTR void VKAPI_CALL CmdClearAttachments(VkCommandBuffer cb,uint32_t n,const VkClearAttachment* a,uint32_t rn,const VkClearRect* r){
+    receivermarks::cleared(deviceOf(cb),cb,n,a);
     if(n&&rn&&(waterSnapshotEnabled||capturing.load(std::memory_order_relaxed))){
         if(ReplayList* replay=replayOf(cb)){
             nlvk::noteLiquidOrder(replay->liquidOrder,nlvk::DrawClass::FixedFunction);
@@ -4030,11 +4099,13 @@ VKAPI_ATTR void VKAPI_CALL CmdSetScissor(VkCommandBuffer cb,uint32_t first,uint3
 
 // State commands kept only for the mask replay.
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o){
+    lightprobe::vertex(cb,first,n,b,o);
     replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n)](Device* d,VkCommandBuffer c){
         d->CmdBindVertexBuffers(c,first,uint32_t(bs.size()),bs.data(),os.data());});
     deviceOf(cb)->CmdBindVertexBuffers(cb,first,n,b,o);
 }
 void replayVertexBuffers2(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,const VkDeviceSize* sizes,const VkDeviceSize* strides){
+    lightprobe::vertex(cb,first,n,b,o);
     replayState(cb,[first,bs=std::vector<VkBuffer>(b,b+n),os=std::vector<VkDeviceSize>(o,o+n),
                     ss=sizes?std::vector<VkDeviceSize>(sizes,sizes+n):std::vector<VkDeviceSize>(),
                     st=strides?std::vector<VkDeviceSize>(strides,strides+n):std::vector<VkDeviceSize>()](Device* d,VkCommandBuffer c){
@@ -4047,6 +4118,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cb,uint32_t fir
 VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2EXT(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkBuffer* b,const VkDeviceSize* o,const VkDeviceSize* s,const VkDeviceSize* st){
     replayVertexBuffers2(cb,first,n,b,o,s,st);deviceOf(cb)->CmdBindVertexBuffers2EXT(cb,first,n,b,o,s,st);}
 VKAPI_ATTR void VKAPI_CALL CmdBindIndexBuffer(VkCommandBuffer cb,VkBuffer b,VkDeviceSize o,VkIndexType type){
+    lightprobe::indices(cb,b,o,type);
     replayState(cb,[=](Device* d,VkCommandBuffer c){d->CmdBindIndexBuffer(c,b,o,type);});
     deviceOf(cb)->CmdBindIndexBuffer(cb,b,o,type);
 }

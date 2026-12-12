@@ -1,5 +1,7 @@
 # Vulkan layer: D3D9 parity — plan, slice 5 ("Local lights and GI" family)
 
+> **Status (2026-12-12):** steps 1–9 are implemented; step 11 is skipped by user decision; step 9's stencil marks are inert on the stock client (interiors Approximated). Resume at step 10. Current state, outcomes and gotchas: `vulkan-layer-d3d9-parity.lights-gi.HANDOFF.md`; per-step deviations: `...lights-gi.DECISIONS.md`.
+
 ## 1. Summary
 
 Bring the stock-client Vulkan layer's (`VK_LAYER_NORTHLIGHT`, `src/vklayer/`) local lights, point shadows, equipment/spell lights, probe GI, interiors and rigid-room light to parity with the x64 D3D9 proxy, and accept them. The family is split into two gates, `Family::Lights` and `Family::Gi`, accepted separately. Its 27 keys (after `TreeCanopy`/`TreeCrown` move to Materials) are, for **Lights**: `LocalLights`, `LocalLightLimit`, `ColdLampBounds`, `EquipmentLights`, `AttachedLightShadows`, `AttachedShadowInner`, `PointShadows`, `PointShadowLimit`, `PointShadowDistance`, `PointShadowRefreshMs`, `PointShadowFacesPerFrame`, `PointShadowAdaptiveRefresh`, `ShadowRefreshCpuMs`; for **GI**: `GI`, `GIStrength`, `GIRays`, `GIBounces`, `GIFastBVH`, `GIBrightness`, `GIChunkRadius`, `GIDistance`, `GIDynamicProbes`, `GIPrelitMix`, `GIPreserveRigidRoomLight`, `GIProbeAhead`, `GIProbeMoveStep`, `GIThreads`.

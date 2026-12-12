@@ -7,10 +7,13 @@ struct WorldLightingFrame {
     const HostTarget *zero=nullptr,*white=nullptr;   // 1x1 neutral inputs
     const HostTarget* normals=nullptr;
     bool shadowed=false;                              // directional visibility was resolved this frame
+    float rows[166][4]{};                             // the Regs rows the lighting pass used (light history extends them)
+    const HostTarget *light=nullptr,*distance=nullptr;   // the produced light history and its distance (light_history.inl)
+    const HostTarget* local=nullptr;                     // CurrentLocalLighting (local_lights.inl), null when no lamp was drawn
 };
 
-// A 1x1 RGBA16F texel cleared to `value` this frame. Null when it cannot be made or drawn.
-const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,const char* name,float value){
+// A 1x1 RGBA16F texel cleared to `rgba` this frame. Null when it cannot be made or drawn.
+const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,const char* name,const float (&rgba)[4]){
     const HostTarget* texel;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -19,10 +22,13 @@ const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& f
     if(!texel)return nullptr;
     HostPass pass;
     pass.name="world lighting neutral";pass.code=effect_copy_frag_spv;pass.bytes=sizeof effect_copy_frag_spv;
-    pass.target=texel;pass.clearTarget=true;pass.clearColor={{value,value,value,value}};
+    pass.target=texel;pass.clearTarget=true;pass.clearColor={{rgba[0],rgba[1],rgba[2],rgba[3]}};
     pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     pass.blend.colorWriteMask=0;
     return hostDraw(dev,cb,frame,pass)?texel:nullptr;
+}
+const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,const char* name,float value){
+    return worldLightingTexel(dev,cb,frame,name,{value,value,value,value});
 }
 
 // The frame's world normals: slice 3's pass when it ran this frame, else the same pass over a fresh scene copy.
@@ -117,6 +123,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     pass.textures[ActorVisibility]={out.white->view};
     pass.textures[DirectionalVisibility]={out.shadowed?sun.visibility->view:out.white->view};
     if(!hostDraw(dev,cb,frame,pass))return false;
+    std::memcpy(out.rows,rows,sizeof out.rows);
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     if(!dev->worldLightingLogged.exchange(true)||present%600==0)
         logf("WORLDLIGHTING entry=%s sun=%d size=%ux%u",out.shadowed?"WorldLightingSoft":"WorldLightingUnshadowed",

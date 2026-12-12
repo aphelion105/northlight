@@ -10,7 +10,7 @@
 
 namespace nlvk {
 struct CatalogueLamps {
-    // The most lamps the draw and probe paths of steps 7 and 14 still take; the selection itself holds up to LocalLightLimit.
+    // The most lamps the fog and probe paths (step 14) still take; the selection itself holds up to LocalLightLimit.
     static constexpr unsigned Capacity=64;
     // D3D9 admits every cache kind (1 WMO, 2 M2, 3 authored). Records that need a native-client binding go: the x64 client has none.
     static void admit(std::vector<NorthlightLocalLights::Light>& lights){

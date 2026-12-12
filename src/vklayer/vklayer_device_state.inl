@@ -128,6 +128,7 @@ struct HostFrame {
     bool ok=false;HostWorld world;
     VkDescriptorSet actorSunSet=VK_NULL_HANDLE;
     VkImageView depth=VK_NULL_HANDLE;   // the world depth's depth aspect, for sampling
+    VkImageView depthStencil=VK_NULL_HANDLE;   // both aspects, to bind it as a read-only attachment (receiver marks); null without stencil
     VkBuffer regs=VK_NULL_HANDLE;
     VkDeviceMemory regsMemory=VK_NULL_HANDLE;
     std::list<std::pair<const char*,HostTarget>> targets;   // a list: hostTarget hands out pointers
@@ -169,7 +170,11 @@ struct HostPass {
     VkPipelineLayout extraLayout=VK_NULL_HANDLE;
     VkDescriptorSet extraSet=VK_NULL_HANDLE;
     VkRect2D viewport{};                             // zero extent: the whole target; the world colour is clipped to the pass's area
+    VkRect2D scissor{};                              // non-zero extent: draw only inside it (a target pass; the viewport stays)
     HostTexture textures[HostTextures]{};bool weatherArt=false;
+    // The world colour pass with the world's depth-stencil bound read-only and the stencil tested EQUAL ((stencil & compareMask) == reference),
+    // for the receiver marks (receiver_marks.inl). World colour passes only; the pipeline takes both values as dynamic state.
+    struct Stencil {bool on=false;uint32_t compareMask=0,reference=0;} stencil;
     const float (*rows)[4]=nullptr;uint32_t rowCount=0;   // Regs c[0 .. rowCount-1]; the rest keep what an earlier pass wrote
     VkPipelineColorBlendAttachmentState blend{VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,
                                               VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf};
@@ -195,7 +200,7 @@ inline VkPipelineColorBlendAttachmentState hostBlendAlpha(){
 // GPU time per pass: two timestamps per pass, Slots world passes in flight, read back (without waiting)
 // when a slot comes round again or the device goes, summed per name and logged every LogFrames passes.
 struct HostTimer {
-    static constexpr unsigned Slots=4,Stages=16,LogFrames=3600;
+    static constexpr unsigned Slots=4,Stages=32,LogFrames=3600;
     VkQueryPool pool=VK_NULL_HANDLE;double msPerTick=0;uint64_t mask=~0ull;
     unsigned slot=0,used[Slots]={};bool written[Slots]={},open=false;
     const char* names[Slots][Stages]={};
@@ -248,14 +253,25 @@ struct HostState {
     nlvk::static_mirror::FarState staticSunTerrain;   // terrain casters out to the regional shadow reach
     struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
     std::vector<PassKey> passes;
+    // The world colour pass with the depth-stencil attached read-only: colour and depth formats, colour layout.
+    struct StencilPassKey {VkFormat color,depth;VkImageLayout colorLayout;VkRenderPass pass;};
+    std::vector<StencilPassKey> stencilPasses;
     // Multiple-render-target passes: the formats of attachments 0..count-1, one load op, loaded layout as in PassKey.
     struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;};
     std::vector<MultiPassKey> multiPasses;
     struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkFormat format;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;
-                 uint32_t count=1;VkFormat moreFormat[2]={};VkPipelineColorBlendAttachmentState moreBlend[2]={};};
+                 uint32_t count=1;VkFormat moreFormat[2]={};VkPipelineColorBlendAttachmentState moreBlend[2]={};
+                 bool stencil=false;VkRenderPass pass=VK_NULL_HANDLE;};   // a stencil pipeline is also keyed by its render pass
     std::vector<Pipe> pipelines;
     std::unordered_map<const uint32_t*,VkShaderModule> modules;
     std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;
+    // Light history (lights-gi step 6): two {light, distance} slots, `next` the pending one; the other is the produced one.
+    struct LightHistory {
+        HostTarget light[2],distance[2];
+        unsigned next=0,produced=0;uint32_t w=0,h=0;
+        bool valid=false,lighting=false,logged=false;int logKey=-1;
+        float view[16]{},camera[3]{};char map[64]{};
+    } lightHistory;
     HostTimer timer;
     uint32_t timestampBits=0;float timestampPeriod=0;   // set by CreateDevice: the smallest valid bits of the queue families the client asked for
 };

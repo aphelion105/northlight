@@ -10,6 +10,7 @@
 #include <vector>
 #include "../core/effect_registers.h"
 #include "../core/name_blend.h"
+#include "../world/receiver_light_bank.h"
 
 namespace nlvk {
 
@@ -379,6 +380,14 @@ inline float fogVisibility(const Fog& f,float z){
 constexpr unsigned AoRows=7;
 // The colour bounce (Lighting.w): D3D9 uses .12 only without a ready world; the layer's analogue is no verified world.
 inline float aoIndirect(const AoSettings&,bool noVerifiedWorld){return noVerifiedWorld?.12f:0.f;}
+// D3D9's light-history accept rule (NorthlightWorldLightHistory::accepts): a published history of the same kind (`lighting_`),
+// on the same map, with the camera at most 40 yards from the published one, and no debug view. TemporalInfo c57.x is .75 when
+// it is accepted and 0 after a reset (TemporalLight then returns before accumulating; world_frame_constants.inl:26).
+inline bool lightHistoryAccepts(bool valid,bool historyLighting,bool lighting,bool sameMap,const float (&previous)[3],const float (&camera)[3],int debug){
+    const float dx=camera[0]-previous[0],dy=camera[1]-previous[1],dz=camera[2]-previous[2];
+    return valid&&historyLighting==lighting&&sameMap&&!(dx*dx+dy*dy+dz*dz>40.f*40.f)&&debug==0;
+}
+inline float lightHistoryWeight(bool accepted){return accepted?.75f:0.f;}
 inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsigned width,unsigned height,float indirect,float (*c)[4]){
     namespace R=NorthlightEffectRegisters;
     for(unsigned i=0;i<AoRows;++i)c[i][0]=c[i][1]=c[i][2]=c[i][3]=0.f;
@@ -389,6 +398,38 @@ inline void aoRows(const AoSettings& s,const Projection& p,const Fog& fog,unsign
     const float fogRow[4]={fog.x,fog.y,fog.power,useFog?1.f:0.f},colour[4]={fog.r,fog.g,fog.b,0.f};
     std::copy(fogRow,fogRow+4,c[R::LegacyFog]);
     std::copy(colour,colour+4,c[R::LegacyFogColor]);
+}
+
+// ---- receiver classification (lights-gi step 9 Part B) -----------------------------------------------------------
+// The stencil mark kind D3D9 would give one WMO or M2 draw (NorthlightUnlitReceiver::receiverMaskKind: 3 unlit, 4 prelit,
+// 5 + room level authored), or 0 for an ordinary receiver, which is never marked. `bank` is the draw's two light rows in D3D9's
+// order, c10 then c11 (8 floats); ambient and direct are the frame's sky values. `unlit` stands in for D3D9's bytecode tag
+// kUnlitTag: the layer has no unlit hash list, so no live draw passes it yet.
+// WMO (Approximation versus D3D9, user decision): the override is the ambient row only, row 27 = c10 against the frame ambient
+// at D3D9's .02 threshold. D3D9 also compares the direct row and requires a bytecode proof of authored lighting; the layer
+// has neither, and the direct test fires on stock draws with direct = (0,0,0,.5). A frame with ambient (0,0,0) never marks.
+// An authored WMO is prelit (user decision), kind 4. M2 follows D3D9: lightingOverride(model) and, for rigid models with
+// GIPreserveRigidRoomLight off, the room level.
+inline bool wmoAmbientOverride(const float* bank,const float* ambient){
+    if(ambient[0]==0.f&&ambient[1]==0.f&&ambient[2]==0.f)return false;
+    float difference=0.f;
+    for(unsigned i=0;i<3;++i){
+        const float a=bank[i],b=ambient[i];
+        if(!std::isfinite(a)||!std::isfinite(b)||a<0.f||a>8.f||b<0.f||b>8.f)return false;
+        difference=std::max(difference,std::fabs(a-b));
+    }
+    return difference>.02f;
+}
+inline unsigned receiverKind(DrawClass cls,const float* bank,const float* ambient,const float* direct,bool menu,bool skinned,
+                             bool preserveRigidRoomLight,bool unlit=false){
+    namespace R=NorthlightUnlitReceiver;
+    if(cls!=DrawClass::Wmo&&cls!=DrawClass::Model)return 0;
+    if(unlit)return R::receiverMaskKind(false,false,0);
+    const bool model=cls==DrawClass::Model;
+    if(!(model?R::lightingOverride(bank,ambient,direct,true):wmoAmbientOverride(bank,ambient)))return 0;
+    // D3D9 passes the family number (DrawClass::Model is family 3) and only rigid models take a room level.
+    const unsigned level=model&&R::modelRoomProbeOcclusion(menu,3,skinned,preserveRigidRoomLight)?R::roomAmbientLevel(bank):0;
+    return R::receiverMaskKind(!model,true,level);
 }
 
 } // namespace nlvk

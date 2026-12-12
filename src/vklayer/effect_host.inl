@@ -98,6 +98,35 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
     return out;
 }
 
+// The world colour pass (LOAD, kept in its layout) with the world depth-stencil bound read-only for the stencil test (receiver marks).
+// Its depth-stencil stays in DEPTH_STENCIL_READ_ONLY_OPTIMAL, where hostDepthBarrier leaves it. Under hostLock.
+VkRenderPass hostRenderPassStencil(Device* dev,VkFormat color,VkFormat depth,VkImageLayout colorLayout){
+    for(const auto& p:dev->host.stencilPasses)if(p.color==color&&p.depth==depth&&p.colorLayout==colorLayout)return p.pass;
+    constexpr auto readOnly=VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    VkAttachmentDescription a[2]={
+        {0,color,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+         VK_ATTACHMENT_STORE_OP_DONT_CARE,colorLayout,colorLayout},
+        {0,depth,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_LOAD,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_LOAD,
+         VK_ATTACHMENT_STORE_OP_STORE,readOnly,readOnly}};
+    VkAttachmentReference colorRef{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},depthRef{1,readOnly};
+    VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.colorAttachmentCount=1;sp.pColorAttachments=&colorRef;
+    sp.pDepthStencilAttachment=&depthRef;
+    const VkPipelineStageFlags tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    const VkPipelineStageFlags before=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    VkSubpassDependency deps[2]={
+        {VK_SUBPASS_EXTERNAL,0,before,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|tests,
+         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+         VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,0},
+        {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,0}};
+    VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rc.attachmentCount=2;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
+    VkRenderPass out=VK_NULL_HANDLE;
+    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
+    dev->host.stencilPasses.push_back({color,depth,colorLayout,out});
+    return out;
+}
+
 // A multiple-render-target pass: `count` colour attachments of these formats, all stored and left in SHADER_READ_ONLY. Under hostLock.
 VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32_t count,VkAttachmentLoadOp load,VkImageLayout initial){
     for(const auto& p:dev->host.multiPasses)
@@ -137,7 +166,7 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     for(uint32_t i=0;i+1<count;++i)moreFormat[i]=p.more[i]->format;
     for(const auto& e:dev->host.pipelines)
         if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.format==format&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend)&&
-           e.count==count&&std::equal(moreFormat,moreFormat+2,e.moreFormat)&&!std::memcmp(e.moreBlend,p.moreBlend,sizeof p.moreBlend))return e.pipeline;
+           e.stencil==p.stencil.on&&(!e.stencil||e.pass==pass)&&e.count==count&&std::equal(moreFormat,moreFormat+2,e.moreFormat)&&!std::memcmp(e.moreBlend,p.moreBlend,sizeof p.moreBlend))return e.pipeline;
     auto module=[&](const uint32_t* code,size_t bytes){
         auto& shader=dev->host.modules[code];
         if(!shader){
@@ -159,16 +188,22 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=count;
     const VkPipelineColorBlendAttachmentState blends[3]={p.blend,p.moreBlend[0],p.moreBlend[1]};cbs.pAttachments=blends;
-    VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=2;ds.pDynamicStates=dyn;
+    VkDynamicState dyn[4]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,VK_DYNAMIC_STATE_STENCIL_REFERENCE};
+    VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=p.stencil.on?4u:2u;ds.pDynamicStates=dyn;
+    // The stencil test of a receiver-marks pass: EQUAL against the dynamic reference and compare mask, nothing written, no depth test.
+    VkPipelineDepthStencilStateCreateInfo stencil{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    stencil.stencilTestEnable=VK_TRUE;
+    stencil.front=stencil.back={VK_STENCIL_OP_KEEP,VK_STENCIL_OP_KEEP,VK_STENCIL_OP_KEEP,VK_COMPARE_OP_EQUAL,0,0,0};
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
     gp.pMultisampleState=&ms;gp.pColorBlendState=&cbs;gp.pDynamicState=&ds;gp.layout=layout;gp.renderPass=pass;gp.subpass=0;
+    if(p.stencil.on)gp.pDepthStencilState=&stencil;
     VkPipeline out=VK_NULL_HANDLE;
     const VkResult r=dev->createNorthlightPipeline(gp,&out);
     if(r!=VK_SUCCESS){logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));out=VK_NULL_HANDLE;}
     HostState::Pipe entry{p.code,p.vertexCode,format,layout,p.blend,out,count};
     std::copy(moreFormat,moreFormat+2,entry.moreFormat);std::copy(p.moreBlend,p.moreBlend+2,entry.moreBlend);
+    entry.stencil=p.stencil.on;entry.pass=pass;
     dev->host.pipelines.push_back(entry);
     return out;
 }
@@ -230,6 +265,10 @@ HostFrame* hostFrame(Device* dev,const HostWorld& world){
     // A snapshot owner can execute on a different graphics queue from another world recording.
     r.ok=dev->CreateImageView(dev->handle,&vc,nullptr,&r.depth)==VK_SUCCESS&&
         (!world.key.owner||hostCreateRegs(dev,r.regs,r.regsMemory));
+    if(r.depth&&(world.depthFormat==VK_FORMAT_D32_SFLOAT_S8_UINT||world.depthFormat==VK_FORMAT_D24_UNORM_S8_UINT||world.depthFormat==VK_FORMAT_D16_UNORM_S8_UINT)){
+        vc.subresourceRange.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT;
+        if(dev->CreateImageView(dev->handle,&vc,nullptr,&r.depthStencil)!=VK_SUCCESS)r.depthStencil=VK_NULL_HANDLE;
+    }
     logf("EFFECTHOST frame over colour view %llx depth image %llx %ux%u colour format=%d layout=%d depth format=%d layout=%d: ok=%d",
          hid(world.key.color),hid(world.key.depthImage),world.key.w,world.key.h,int(world.colorFormat),int(world.colorLayout),
          int(world.depthFormat),int(world.depthLayout),int(r.ok));
@@ -598,6 +637,10 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
     draw.pass=world?hostRenderPass(dev,w.colorFormat,VK_ATTACHMENT_LOAD_OP_LOAD,w.colorLayout,w.colorLayout)
                 :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                 p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if(world&&p.stencil.on){   // the world colour with the depth-stencil bound read-only (receiver marks)
+        draw.pass=hostRenderPassStencil(dev,w.colorFormat,w.depthFormat,w.colorLayout);
+        draw.framebuffer=draw.pass&&f.depthStencil?hostFramebuffer(dev,f,draw.pass,{w.key.color,f.depthStencil},tw,th):VK_NULL_HANDLE;
+    }else
     if(attachments==1)draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
     draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass,world?w.colorFormat:p.target->format):VK_NULL_HANDLE;
     draw.set=draw.pipeline?hostSet(dev,f,p.textures,p.weatherArt):VK_NULL_HANDLE;
@@ -651,13 +694,17 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
         const int32_t x1=std::min(view.offset.x+int32_t(view.extent.width),w.area.offset.x+int32_t(w.area.extent.width));
         const int32_t y1=std::min(view.offset.y+int32_t(view.extent.height),w.area.offset.y+int32_t(w.area.extent.height));
         scissor={{x0,y0},{uint32_t(std::max(0,x1-x0)),uint32_t(std::max(0,y1-y0))}};
-    }
+    }else if(p.scissor.extent.width&&p.scissor.extent.height)scissor=p.scissor;
     VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     bi.renderPass=draw.pass;bi.framebuffer=draw.framebuffer;bi.renderArea=world?w.area:VkRect2D{{0,0},{tw,th}};
     VkClearValue clear[3]{};clear[0].color=clear[1].color=clear[2].color=p.clearColor;
     if(!world&&p.clearTarget){bi.clearValueCount=1+(p.more[0]?1u:0u)+(p.more[0]&&p.more[1]?1u:0u);bi.pClearValues=clear;}
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
+    if(p.stencil.on){
+        dev->CmdSetStencilCompareMask(cb,VK_STENCIL_FACE_FRONT_AND_BACK,p.stencil.compareMask);
+        dev->CmdSetStencilReference(cb,VK_STENCIL_FACE_FRONT_AND_BACK,p.stencil.reference);
+    }
     const VkDescriptorSet sets[]={draw.set,p.extraSet};
     dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p.extraLayout?p.extraLayout:dev->host.layout,
                                0,p.extraSet?2:1,sets,0,nullptr);
@@ -743,6 +790,7 @@ void hostFreeFrame(Device* dev,HostFrame& f){
     dev->DestroyBuffer(dev->handle,f.regs,nullptr);
     dev->FreeMemory(dev->handle,f.regsMemory,nullptr);
     if(f.depth)dev->DestroyImageView(dev->handle,f.depth,nullptr);
+    if(f.depthStencil)dev->DestroyImageView(dev->handle,f.depthStencil,nullptr);
     f=HostFrame{};
 }
 // Frees the frames made over one application resource.
@@ -800,6 +848,8 @@ void hostDeviceGone(Device* dev){
     for(unsigned slot=0;slot<HostTimer::Slots;++slot)hostHarvest(dev,slot);
     hostLogTiming(dev,"device destroyed");
     for(auto& frame:host.frames)hostFreeFrame(dev,frame.second);
+    for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
+    for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
     host.magmaPatterns.reset();
     dev->cataloguePointCasters.resident.reset();
     host.staticMirror.active.reset();
@@ -817,6 +867,7 @@ void hostDeviceGone(Device* dev){
         if(entry.second.projected)dev->DestroyPipeline(device,entry.second.projected,nullptr);
     }
     for(const auto& entry:host.passes)dev->DestroyRenderPass(device,entry.pass,nullptr);
+    for(const auto& entry:host.stencilPasses)dev->DestroyRenderPass(device,entry.pass,nullptr);
     for(const auto& entry:dev->maskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->actorMaskPasses)dev->DestroyRenderPass(device,entry.second,nullptr);
     for(const auto& entry:dev->markerPasses)dev->DestroyRenderPass(device,entry.second,nullptr);

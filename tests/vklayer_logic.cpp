@@ -603,6 +603,15 @@ static void evidenceFamilies(){
     nlvk::applySharedQuality(s,q,w,Evidence::all());
     CHECK(!s.nameMask);
     CHECK(nlvk::aoIndirect(s,true)==.12f&&nlvk::aoIndirect(s,false)==0.f);
+    // Light history (lights-gi step 6): D3D9's accept rule and TemporalInfo c57.x.
+    const float origin[3]={0,0,0},near40[3]={40,0,0},far41[3]={41,0,0};
+    CHECK(nlvk::lightHistoryAccepts(true,true,true,true,origin,near40,0));
+    CHECK(!nlvk::lightHistoryAccepts(true,true,true,true,origin,far41,0));
+    CHECK(!nlvk::lightHistoryAccepts(false,true,true,true,origin,origin,0));
+    CHECK(!nlvk::lightHistoryAccepts(true,false,true,true,origin,origin,0));
+    CHECK(!nlvk::lightHistoryAccepts(true,true,true,false,origin,origin,0));
+    CHECK(!nlvk::lightHistoryAccepts(true,true,true,true,origin,origin,2));
+    CHECK(nlvk::lightHistoryWeight(true)==.75f&&nlvk::lightHistoryWeight(false)==0.f);
 }
 
 // Panel session rules: the Ctrl+Shift+F12 debug-view cycle (polled with or without the panel), when the panel exists, polled hotkeys.
@@ -876,6 +885,63 @@ static void blobShadow(){
     CHECK(B::fade(Module(noOutput.data(),noOutput.size()),50).empty());
 }
 
+// lights-gi step 9 Part B: the receiver classifier. The WMO values are real draws from the ratchet and inn probe runs
+// (docs/plans/vulkan-layer-d3d9-parity/vulkan-layer-d3d9-parity.lights-gi.DECISIONS.md); the M2 bank is the layout of
+// tests/prelit_receiver_gpu.cpp (c10 = direct, c11 = ambient), whose rows the layer has not confirmed live yet.
+static void receiverKinds(){
+    using DC=nlvk::DrawClass;
+    namespace R=NorthlightUnlitReceiver;
+    const float ambient[3]={.2353f,.3686f,.3373f},direct[3]={.5f,.5f,.4f};
+    // WMO bank = rows 27 (c10) and 28 (c11): ordinary draws repeat the frame ambient in row 27.
+    const float ordinary[8]={.2353f,.3686f,.3373f,0,.0784f,.5725f,.6902f,0};
+    CHECK(nlvk::receiverKind(DC::Wmo,ordinary,ambient,direct,false,false,true)==0);
+    // 66 of 200 ratchet WMO draws differ only in the direct row, exactly (0,0,0,.5): not an override (user decision).
+    const float directOnly[8]={.2353f,.3686f,.3373f,0,0,0,0,.5f};
+    CHECK(nlvk::receiverKind(DC::Wmo,directOnly,ambient,direct,false,false,true)==0);
+    // An inn room: row 27 differs from the frame ambient -> authored, prelit on the WMO path (mask kind 4).
+    const float inn[8]={.3059f,.2902f,.3333f,0,.5f,.5f,.4f,0};
+    CHECK(nlvk::receiverKind(DC::Wmo,inn,ambient,direct,false,false,true)==4);
+    CHECK(nlvk::receiverKind(DC::Wmo,inn,ambient,direct,false,true,false)==4);   // skinned and the preserve setting never change a WMO
+    const float nearRow[8]={.2353f+.015f,.3686f,.3373f,0,0,0,0,0};   // inside the .02 threshold
+    CHECK(nlvk::receiverKind(DC::Wmo,nearRow,ambient,direct,false,false,true)==0);
+    const float farRow[8]={.2353f+.03f,.3686f,.3373f,0,0,0,0,0};
+    CHECK(nlvk::receiverKind(DC::Wmo,farRow,ambient,direct,false,false,true)==4);
+    // No frame ambient (before the world loaded), a non-finite or out-of-range row: never a mark.
+    const float none[3]={0,0,0};
+    CHECK(nlvk::receiverKind(DC::Wmo,inn,none,direct,false,false,true)==0);
+    float bad[8];std::memcpy(bad,inn,sizeof bad);bad[1]=std::nanf("");
+    CHECK(nlvk::receiverKind(DC::Wmo,bad,ambient,direct,false,false,true)==0);
+    bad[1]=9.f;
+    CHECK(nlvk::receiverKind(DC::Wmo,bad,ambient,direct,false,false,true)==0);
+    // Unlit-classified draws give the unlit mark kind 3 whatever their bank holds; other classes never mark.
+    CHECK(nlvk::receiverKind(DC::Wmo,ordinary,ambient,direct,false,false,true,true)==3);
+    CHECK(nlvk::receiverKind(DC::Model,ordinary,ambient,direct,false,false,true,true)==3);
+    CHECK(nlvk::receiverKind(DC::Terrain,inn,ambient,direct,false,false,true)==0);
+    CHECK(nlvk::receiverKind(DC::Terrain,inn,ambient,direct,false,false,true,true)==0);
+    CHECK(nlvk::receiverKind(DC::Particle,inn,ambient,direct,false,false,true)==0);
+    // M2: D3D9 override test and room level (cases of tests/prelit_receiver_gpu.cpp).
+    const float forestAmbient[3]={.03922f,.20392f,.34510f},forestDirect[3]={.33725f,.44706f,.53333f};
+    float outdoor[8]={};
+    std::copy_n(forestDirect,3,outdoor);std::copy_n(forestAmbient,3,outdoor+4);
+    CHECK(nlvk::receiverKind(DC::Model,outdoor,forestAmbient,forestDirect,false,false,false)==0);
+    const float scaledDirect[8]={.16863f,.22353f,.26667f,0,.03922f,.20392f,.34510f,0};
+    CHECK(nlvk::receiverKind(DC::Model,scaledDirect,forestAmbient,forestDirect,false,false,false)==0);
+    const float playerRoom[8]={.50588214f,.53333312f,.65882325f,0,.28235301f,.29803929f,.36862752f,0};
+    const float roomAmbient[3]={.2f,.2f,.2f},roomDirect[3]={.12f,.45f,.8f};
+    CHECK(R::roomAmbientLevel(playerRoom)==R::RoomSharedTint);
+    // A rigid M2 with GIPreserveRigidRoomLight off takes the room level (probe occlusion); on, or skinned, the plain authored kind.
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,false,false)==5+R::RoomSharedTint);
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,false,true)==5);
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,false,true,false)==5);
+    CHECK(nlvk::receiverKind(DC::Model,playerRoom,roomAmbient,roomDirect,true,false,false)==5);   // a menu scene keeps the plain kind
+    const float rugAmbient[3]={.23529f,.28627f,.33333f},rugDirect[3]={.15686f,.22353f,.29020f};
+    const float rugRoom[8]={.68235f,.58039f,.50980f,0,.37647f,.31765f,.28235f,0};
+    CHECK(nlvk::receiverKind(DC::Model,rugRoom,rugAmbient,rugDirect,false,true,true)==5);
+    // The shared constants moved to src/world/receiver_light_bank.h.
+    CHECK(R::Bit==0x40&&R::PrelitBit==0x20&&R::AuthoredBit==0x10&&R::roomStencilMask(1u<<3)==R::PrelitBit);
+    CHECK(R::roomStencilMask(1u|(1u<<3))==(R::AuthoredBit|R::PrelitBit)&&R::RoomLevelCount==6);
+}
+
 int main(int argc,char** argv){
     NorthlightEffectRows::LastUpload<2> upload;
     unsigned words[8]={};
@@ -895,7 +961,7 @@ int main(int argc,char** argv){
     actorSelection();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();receiverKinds();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

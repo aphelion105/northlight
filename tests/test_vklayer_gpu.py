@@ -22,6 +22,7 @@ from vklayer_hdr_fixture import check_hdr_fixture, compile_hdr_fixture  # noqa: 
 from vklayer_terrain_weather_gpu import check_terrain_weather  # noqa: E402
 from vklayer_blob_gpu import check_blob_decal  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
+from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
 
 W, H = 320, 180
 BOX = (W * 3 // 8, H * 3 // 8, W * 3 // 8 + W // 4, H * 3 // 8 + H // 3)   # x0, y0, x1, y1 (exclusive)
@@ -221,7 +222,8 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     settings.setdefault('night_brightness', 0)
     settings.setdefault('fogclouds', 0)
     for key in ('equipment_fog_hash', 'equipment_fog_bank', 'regional_appearance_hour', 'regional_appearance_reusable',
-                'spell_fog_blend', 'skycloud_source', 'magma_shade_sequence', 'spell_fog_curve'):
+                'spell_fog_blend', 'skycloud_source', 'magma_shade_sequence', 'spell_fog_curve', 'light_history_jump',
+            'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks'):
         if key in settings:
             env[f'NORTHLIGHT_TEST_{key.upper()}'] = str(settings.pop(key))
     if spell_fog_layer:
@@ -1491,8 +1493,34 @@ assert 'STATICSUN native owned=1 readable=1' in shadow_log, shadow_log[-1600:]
 # resolved this frame the entry is WorldLightingSoft; both gates off draw nothing.
 assert 'WORLDLIGHTING' not in shadow_log and 'WORLDLIGHTING' not in clear_log, shadow_log[-1600:]
 lighting_shadowed, lighting_log = run(3, static_shadows=125, catalogue_lamps=1, **shadow_options)
-assert 'WORLDLIGHTING entry=WorldLightingSoft sun=1' in lighting_log and 'STATICSUN active' in lighting_log, lighting_log[-1600:]
-assert lighting_shadowed == shadowed, 'the lighting buffer changed the shadows apply output'
+# Lights-gi step 8: with Lights on, D3D9's WorldComposite replaces slice 3's apply (no STATICSUN active line, WORLDCOMPOSITE active
+# instead); both gates off keep the apply unchanged. The composite is measured against slice 3's output, not required to equal it.
+assert 'WORLDLIGHTING entry=WorldLightingSoft sun=1' in lighting_log and 'WORLDCOMPOSITE active' in lighting_log and \
+       'STATICSUN active' not in lighting_log, lighting_log[-1600:]
+assert 'WORLDCOMPOSITE' not in shadow_log and 'WORLDCOMPOSITE' not in clear_log, shadow_log[-1600:]
+diff = [abs(a - b) for ra, rb in zip(lighting_shadowed, shadowed) for pa, pb in zip(ra, rb) for a, b in zip(pa[:3], pb[:3])]
+print(f'WorldComposite vs slice 3 shadows (no lamps): max {max(diff)}, mean {sum(diff)/len(diff):.4f}, '
+      f'{sum(d > 4 for d in diff)} of {len(diff)} channels differ by more than 4')
+# Measured: max 47, mean .055, .27% of channels beyond 4 (the composite's own filtering at depth edges); the bounds leave room.
+assert sum(diff)/len(diff) < .2 and sum(d > 4 for d in diff) < len(diff)//100, 'WorldComposite is not close to slice 3'
+assert all(pa[3] == pb[3] for ra, rb in zip(lighting_shadowed, shadowed) for pa, pb in zip(ra, rb))
+# Lights off, GI on: no local-lighting buffer, so the composite runs on the 1x1 zero texel with CompositeWork.y = 1 and is not black.
+gi_shadowed, gi_log = run(3, static_shadows=125, probe_gi=1, **shadow_options)
+assert 'WORLDCOMPOSITE active map=Kalimdor local=0 shadowed=1 gi=1' in gi_log and 'LOCALLIGHTS' not in gi_log, gi_log[-1600:]
+gi_luma = sum(sum(px[:3]) for row in gi_shadowed for px in row) / (3 * W * H)
+assert gi_luma > 20, gi_luma
+print(f'WorldComposite, Lights off and GI on (no local texel): mean channel {gi_luma:.1f}')
+# Lights-gi step 6: the light history. Four recordings of the same pose (sun_step='same'): the first has nothing to accept, the next
+# three accumulate. The produced light is read by steps 7-8, so the convergence itself is asserted through the accept state log.
+# With the directional visibility resolved the distance pass and RemovalSmooth run and TemporalLight leaves its distance unbound.
+_, history_log = run(3, sun_step='same', static_shadows=125, catalogue_lamps=1, **shadow_options)
+history_lines = [l for l in history_log.splitlines() if 'LIGHTHISTORY' in l]
+assert len(history_lines) == 2 and 'LIGHTHISTORY reset removal=1 distance=normals' in history_lines[0] and \
+       'LIGHTHISTORY accepted removal=1 distance=normals' in history_lines[1], history_lines
+# A 50-yard camera jump on the fourth frame drops the history (TemporalInfo c57.x = 0).
+_, jump_log = run(3, sun_step='same', static_shadows=125, catalogue_lamps=1, light_history_jump=50, **shadow_options)
+jump_lines = [l.split('LIGHTHISTORY ')[1].split()[0] for l in jump_log.splitlines() if 'LIGHTHISTORY' in l]
+assert jump_lines == ['reset', 'accepted', 'reset'], jump_lines
 _, native_log = run(3, static_shadows=125, native_shadow_on=1, **shadow_options)
 assert 'STATICSUN active' not in native_log and 'STATICSUN native owned=0 readable=1' in native_log, native_log[-1600:]
 print('static sun: client producer on -> Northlight static sun stays off')
@@ -1814,15 +1842,62 @@ catalogue.write_bytes(b'FGL1' + struct.pack('<3I', 2, 48, 2) +
                       struct.pack('<8fQII', 24, 0, -4, .8, .2, .08, 1, 9, 1, 3, 0) +
                       struct.pack('<8fQII', 24, -12, -4, 0, 0, 1, 1, 9, 2, 2, 0))
 lamp_options = dict(directory=fixture_dir, haze_scene='catalogue-lamps', ao_strength=0, haze=0, static_shadows=0)
-clear, clear_log = run(3, catalogue_lamps=0, **lamp_options)
-lit, lamp_log = run(3, catalogue_lamps=1, **lamp_options)
-assert 'CATALOGUELAMPS active' not in clear_log and 'CATALOGUELAMPS active map=Kalimdor count=2' in lamp_log, lamp_log[-1500:]
+# Lights-gi step 7: the lamps are summed into D3D9's half-resolution local-lighting buffer. The buffer is read through the
+# fixture debug view (NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW replaces the frame by it) until step 8 composites it into the image.
+plain, plain_log = run(3, catalogue_lamps=0, **lamp_options)
+clear, clear_log = run(3, catalogue_lamps=0, local_lighting_view=1, **lamp_options)
+lit, lamp_log = run(3, catalogue_lamps=1, local_lighting_view=1, **lamp_options)
+assert 'LOCALLIGHTS' not in clear_log and clear == plain, 'a gate that is off produced a local-lighting buffer'
+assert 'LOCALLIGHTS active map=Kalimdor count=2 batches=1 ' in lamp_log, lamp_log[-1500:]
 assert 'WORLDLIGHTING' not in clear_log and 'WORLDLIGHTING entry=WorldLightingUnshadowed sun=0' in lamp_log, lamp_log[-1500:]
-changed = sum(px[2] > ref[2] + 4 for row, control in zip(lit, clear) for px, ref in zip(row, control))
-assert 20 < changed < W*H//3, f'catalogue lamp changed {changed} receiver pixels'
-assert lit[:SKY_ROWS] == clear[:SKY_ROWS], 'catalogue lamp lit the sky'
-assert all(px[3] == ref[3] for row, control in zip(lit, clear) for px, ref in zip(row, control))
-print(f'catalogue lamps: {changed} receiver pixels lit by one authored source')
+# Directional shadows off: no visibility, so no distance pass or RemovalSmooth, and TemporalLight writes the distance itself.
+assert 'LIGHTHISTORY reset removal=0 distance=temporal' in lamp_log, lamp_log[-1500:]
+# The red lamp (24, 0, -4) and the blue lamp (24, -12, -4) have 9-yard radii: each lights its own receiver pixels, nothing else.
+red_lit = sum(px[2] > 4 for row in lit for px in row)
+blue_lit = sum(px[0] > 4 for row in lit for px in row)
+assert red_lit > 20 and blue_lit > 20 and red_lit + blue_lit < W*H//3, (red_lit, blue_lit)
+assert all(px[:3] == (0, 0, 0) for row in lit[:SKY_ROWS] for px in row), 'catalogue lamp lit the sky'
+# Outside the radii: the red lamp is centred on screen (its 9-yard sphere spans about x 127-192), the blue lamp lies to its left
+# (x 49-120). Nothing is lit left of 40 or right of 220, the blue light stays left of the red lamp's centre, and the red light
+# stays out of the blue lamp's side.
+lit_x = [x for row in lit for x, px in enumerate(row) if px[:3] != (0, 0, 0)]
+assert min(lit_x) >= 40 and max(lit_x) < 220, (min(lit_x), max(lit_x))
+assert all(x < W//2 for row in lit for x, px in enumerate(row) if px[0] > 4), 'blue light beyond its lamp'
+assert all(x >= W//3 for row in lit for x, px in enumerate(row) if px[2] > 4), 'red light beyond its lamp'
+# Lights-gi step 8: WorldComposite reads the buffer, so the lamps are in the final image (the pixel check step 7 moved to the view).
+final, final_log = run(3, catalogue_lamps=1, **lamp_options)
+assert 'WORLDCOMPOSITE active map=Kalimdor local=1 ' in final_log and 'STATICSUN active' not in final_log, final_log[-1500:]
+final_red = sum(px[2] > ref[2] + 4 for row, control in zip(final, plain) for px, ref in zip(row, control))
+final_blue = sum(px[0] > ref[0] + 4 for row, control in zip(final, plain) for px, ref in zip(row, control))
+print(f'WorldComposite lamps: final image red {final_red} and blue {final_blue} pixels lit (buffer: {red_lit}, {blue_lit})')
+assert final_red > 20 and final_blue > 20 and final_red + final_blue < W*H//3, (final_red, final_blue)
+assert final[:SKY_ROWS] == plain[:SKY_ROWS], 'catalogue lamp lit the sky'
+assert all(px[3] == ref[3] for row, control in zip(final, plain) for px, ref in zip(row, control))
+assert all(x < W//2 for row, control in zip(final, plain) for x, (px, ref) in enumerate(zip(row, control)) if px[0] > ref[0] + 4), 'blue light beyond its lamp'
+assert all(x >= W//3 for row, control in zip(final, plain) for x, (px, ref) in enumerate(zip(row, control)) if px[2] > ref[2] + 4), 'red light beyond its lamp'
+# The scene copy is taken whenever the composite runs, with AO and bloom both off, and so is the post-composite copy.
+composite_timing = [l for l in final_log.splitlines() if 'EFFECTS gpu ms per pass' in l][-1]
+composite_names = [part.rsplit(' ', 1)[0].strip() for part in composite_timing.split(': ', 1)[1].split(', ')]
+assert composite_names.index('pre-ao copy') < composite_names.index('world composite') < composite_names.index('ao shadowed copy'), composite_names
+# One lamp (the nearer red one) lights only its own side.
+final_one, _ = run(3, catalogue_lamps=1, catalogue_lamp_limit=1, **lamp_options)
+assert sum(px[2] > ref[2] + 4 for row, control in zip(final_one, plain) for px, ref in zip(row, control)) > 20
+assert all(px[0] <= ref[0] + 4 for row, control in zip(final_one, plain) for px, ref in zip(row, control)), 'limit 1 lit the blue lamp'
+# AO on with one lamp: the AO composite reads the post-composite copy, so the lamp's light survives it.
+ao_lamp_options = dict(lamp_options, ao_strength=100)
+ao_plain, _ = run(3, catalogue_lamps=0, **ao_lamp_options)
+ao_final, ao_final_log = run(3, catalogue_lamps=1, **ao_lamp_options)
+ao_red = sum(px[2] > ref[2] + 4 for row, control in zip(ao_final, ao_plain) for px, ref in zip(row, control))
+print(f'WorldComposite lamps with AO: {ao_red} red pixels lit (without AO: {final_red})')
+assert 'WORLDCOMPOSITE active' in ao_final_log and ao_red > final_red // 2, f'AO erased the lamp light: {ao_red} vs {final_red}'
+# LocalLightLimit=1 keeps one lamp (the nearer red one).
+one, one_log = run(3, catalogue_lamps=1, catalogue_lamp_limit=1, local_lighting_view=1, **lamp_options)
+assert 'LOCALLIGHTS active map=Kalimdor count=1 batches=1 ' in one_log, one_log[-1500:]
+assert sum(px[2] > 4 for row in one for px in row) == red_lit and all(px[0] <= 4 for row in one for px in row), 'limit 1 kept the wrong lamp'
+print(f'local lights: red lamp {red_lit} and blue lamp {blue_lit} pixels in the local-lighting buffer; limit 1 keeps one; gates off draw none')
+
+# Lights-gi step 9 Part B: the receiver marks (src/vklayer/receiver_marks.inl).
+check_receiver_marks(run, manifest, original, lamp_options, W, H)
 
 # The same authored catalog lights the atmosphere even with direct lamps off.
 fog_options = dict(lamp_options, worldfog=1, fognoise=0, catalogue_lamps=0, haze_scene='catalogue-fog')
@@ -1831,7 +1906,7 @@ for medium, options in (('imported', fog_options),
     clear, _ = run(3, catalogue_fog=0, **options)
     glow, log = run(3, catalogue_fog=1, **options)
     assert f'CATALOGUEFOG active map=Kalimdor medium={medium}' in log, log[-2400:]
-    assert 'CATALOGUELAMPS active' not in log
+    assert 'LOCALLIGHTS' not in log
     changed = sum(p[2] > b[2] + 1 for row, control in zip(glow, clear) for p, b in zip(row, control))
     assert 20 < changed < W*H//3, (medium, changed)
     assert glow[H//2][W//2] == clear[H//2][W//2], f'{medium} lamp crossed foreground depth'
@@ -1858,7 +1933,7 @@ clear, _ = run(3, equipment_fog=0, equipment_fog_bank='valid', **equipment_optio
 light, log = run(3, equipment_fog=1, equipment_fog_trace=1, equipment_fog_bank='valid', **equipment_options)
 assert 'STOCKM2FOGLIGHT active map=Kalimdor medium=imported' in log, log[-2400:]
 assert re.search(r'STOCKM2FOGLIGHT trace .*result=accepted binds=1 draws=1 direct=1 indirect=0 withoutJournal=0 .*reads=1 missing=0', log), log[-2400:]
-assert 'CATALOGUELAMPS active' not in log and 'CATALOGUEFOG active' not in log
+assert 'LOCALLIGHTS' not in log and 'CATALOGUEFOG active' not in log
 changed = sum(px[2] > base[2] + 1 for row, control in zip(light, clear) for px, base in zip(row, control))
 assert 20 < changed < W*H//3, changed
 assert light[H//2][W//2] == clear[H//2][W//2]
@@ -1888,18 +1963,31 @@ copy2(point_shadow_cache / 'Kalimdor/32_32.fg3', point_shadow_tile)
 point_shadow_options = dict(lamp_options, directory=point_shadow_layer, haze_scene='catalogue-point-shadow')
 base, _ = run(3, catalogue_lamps=0, **point_shadow_options)
 unshadowed, _ = run(3, catalogue_lamps=1, **point_shadow_options)
+assert unshadowed != base and unshadowed[:SKY_ROWS] == base[:SKY_ROWS], 'the composite did not light the lamps'
+# Both lamps in the local-lighting buffer, unshadowed: the coverage the interim shadowed red lamp is measured against.
+reference, _ = run(3, catalogue_lamps=1, local_lighting_view=1, **point_shadow_options)
 shadowed, log = run(3, recreate=True, catalogue_lamps=1, catalogue_point_shadows=1,
                     catalogue_point_shadow='repeat', **point_shadow_options)
 assert log.count('CATALOGUEPOINTSHADOW fixture source=1 id=40 bank=0 faces=6') == 4, log[-2400:]
 assert log.count('CATALOGUEPOINTSHADOW caster cache ready map=Kalimdor id=40 triangles=2') == 2, log[-2400:]
 assert shadowed[:SKY_ROWS] == unshadowed[:SKY_ROWS] == base[:SKY_ROWS]
-affected = [(s, u, b) for a, raw, original in zip(shadowed, unshadowed, base)
-            for s, u, b in zip(a, raw, original) if s[2] + 4 < u[2]]
-assert len(affected) > 20, f'cached point occluder affected {len(affected)} receiver pixels'
-assert any(s[0] > b[0] for s, _, b in affected), 'no blue source overlapped the red shadow'
-assert all(s[0] == u[0] and s[1] == u[1] and s[3] == u[3] == b[3] and s[2] >= b[2]
-           for a, raw, original in zip(shadowed, unshadowed, base) for s, u, b in zip(a, raw, original))
-print(f'catalogue point shadow: {len(affected)} receiver pixels shaded, independent blue source unchanged')
+# The interim branch lights only the shadowed red lamp (into the world colour, before the composite); the composite adds the
+# blue lamp from the buffer. Red pixels are lit where the cached occluder lets the light through and stay at the base colour where it
+# shades them (the buffer's unshadowed red lamp covers both); the composite's own filtering is allowed one level of change.
+red_lamp = [(s, r, b) for a, ref, original in zip(shadowed, reference, base) for s, r, b in zip(a, ref, original) if r[2] > 4]
+affected = [x for x in red_lamp if x[0][2] <= x[2][2] + 2]
+assert len(affected) > 20 and len(red_lamp) - len(affected) > 20, (len(affected), len(red_lamp))
+assert all(s[3] == b[3] and s[2] >= b[2] - 2 for a, original in zip(shadowed, base) for s, b in zip(a, original)), \
+    'the interim lamp lit more than its own red light'
+# The blue lamp is in the buffer in both runs (only the red lamp leaves it), so its blue light is the same in the final image.
+assert all(abs(s[0] - u[0]) <= 2 for a, original in zip(shadowed, unshadowed) for s, u in zip(a, original)), 'the blue lamp changed'
+print(f'catalogue point shadow: {len(affected)} receiver pixels shaded of {len(red_lamp)} in the red lamp, blue source left to the buffer')
+# No lamp is lit twice: the shadowed lamp is out of the buffer, the other lamp's light is unchanged.
+view, view_log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='repeat', local_lighting_view=1,
+                     **point_shadow_options)
+assert 'LOCALLIGHTS active map=Kalimdor count=1 ' in view_log, view_log[-2400:]
+assert all(v[2] == 0 for row in view for v in row), 'the shadowed lamp is also in the local-lighting buffer'
+assert [[v[0] for v in row] for row in view] == [[r[0] for r in row] for row in reference], 'the blue lamp changed'
 budget, log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='budget', **point_shadow_options)
 assert budget == unshadowed and 'CATALOGUEPOINTSHADOW active' not in log, 'over-budget geometry reached the point atlas'
 assert 'reason=triangle limit exceeded' in log, log[-2400:]
