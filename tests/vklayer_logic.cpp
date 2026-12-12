@@ -431,9 +431,10 @@ static void sharedQuality(){
     nlvk::applySharedQuality(settings,quality,dry,nlvk::Evidence::all());
     CHECK(settings.tideglassSurface&&!settings.tideglassUnderwater&&!settings.tideglassMagma&&!settings.tideglassReflections&&!settings.tideglassStaticMirror);
     // Every combination must survive translation without borrowing another family's enable bit.
-    for(unsigned mask=0;mask<512;++mask){
+    for(unsigned mask=0;mask<1024;++mask){
         auto input=quality;
         input.worldFog=mask&1;input.celestialEffects=(mask>>1)&1;input.skyClouds=(mask>>2)&1;
+        input.weatherMemory=bool(mask&512);
         input.weather=bool(mask&8);input.contactAO=bool(mask&16);input.worldShadows=bool(mask&32);
         input.localLights=bool(mask&64);input.gi=bool(mask&128);input.effects=bool(mask&256);
         input.rainLens=input.snowLens=input.snowFrost=input.sandLens=input.shadowProvider=1;
@@ -449,6 +450,7 @@ static void sharedQuality(){
         CHECK(isolated.lights.on==(input.effects&&input.localLights));
         CHECK(isolated.gi.on==(input.effects&&input.gi));
         const bool weather=input.effects&&input.weather;
+        CHECK(isolated.weatherMemory==(weather&&input.weatherMemory));
         CHECK(isolated.rainLens==weather&&isolated.snowLens==weather);
         CHECK(isolated.snowFrost==weather&&isolated.sandLens==weather);
     }

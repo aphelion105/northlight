@@ -89,6 +89,9 @@ template<class Extra> inline bool capture(GameSnapshot& s,Trigger trigger,std::u
             NorthlightX64World::readRenderMatrices(matrices);
         }
         NorthlightX64World::readSky(sky);
+#ifndef NORTHLIGHT_NATIVE_GX
+        if(NorthlightWeatherMemory::enabled())NorthlightX64World::readWeather();
+#endif
 #else
         captureReaders(NorthlightWorldContext::readSelf);
 #endif

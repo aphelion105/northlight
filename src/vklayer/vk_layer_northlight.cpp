@@ -2844,7 +2844,6 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     return true;
 }
 
-struct LensWeather {float rain=0,snow=0,sand=0;};
 LensWeather worldWeather(Device* dev,const OpenPass& pass){
     std::lock_guard<std::mutex> guard(replayLock);
     uint64_t rain=0,snow=0,sand=0;
@@ -2965,15 +2964,17 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         // Sand blends onto the attachment directly. Rain and snow refract a copy of the scene.
         if(!world.sampledColor){weather.rain=0;weather.snow=0;}
     }
-    const float rain=s.rainLens&&s.rainLensStrength>0?weather.rain:0;
-    const float snow=((s.snowLens&&s.snowLensStrength>0)||(s.snowFrost&&s.snowFrostStrength>0))?weather.snow:0;
-    const float sand=s.sandLens&&s.sandLensStrength>0?weather.sand:0;
     const bool fullSdr=world.sampledColor&&
                        (world.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
                        !world.area.offset.x&&!world.area.offset.y&&world.area.extent.width==w&&world.area.extent.height==h;
     const bool bloom=s.bloom&&!s.noBloom&&!s.debug&&fullSdr;
     const auto submerged=fullSdr?underwaterCamera(dev,state,s):TideglassCamera{};
-    const bool underwater=s.tideglassUnderwater&&submerged.depth>0&&submerged.camera!=WaterHostLiquidUnknown;
+    const bool belowSurface=submerged.depth>0&&submerged.camera!=WaterHostLiquidUnknown;
+    const bool underwater=s.tideglassUnderwater&&belowSurface;
+    const auto lens=belowSurface?LensWeather{}:lensWeather(weather,state,s,world.sampledColor);
+    const float rain=s.rainLens&&s.rainLensStrength>0?lens.rain:0;
+    const float snow=((s.snowLens&&s.snowLensStrength>0)||(s.snowFrost&&s.snowFrostStrength>0))?lens.snow:0;
+    const float sand=s.sandLens&&s.sandLensStrength>0?lens.sand:0;
     auto rejectSurface=[&](unsigned reason,const char* why){
         static std::atomic<unsigned> observed{0};
         if(!(observed.fetch_or(1u<<reason,std::memory_order_relaxed)&(1u<<reason)))logf("TIDEGLASS surface skipped: %s",why);

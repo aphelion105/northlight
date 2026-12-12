@@ -1,4 +1,19 @@
 // Included after the effect host, inside the Vulkan layer namespace.
+struct LensWeather {float rain=0,snow=0,sand=0;};
+
+// Only replace the lens input. Fog and terrain keep their own recording proofs.
+LensWeather lensWeather(LensWeather draws,const nlvk::FrameState& state,const nlvk::AoSettings& s,bool sampledColor){
+    using namespace NorthlightX64World;
+    using NorthlightWeather::Kind;
+    if(s.debug||!state.camera||!s.weatherMemory||!(s.rainLens||s.snowLens||s.snowFrost||s.sandLens))return draws;
+    const auto get=static_cast<bool(*)(uintptr_t,void*,size_t)>(NorthlightX64World::read);
+    const auto climate=readWorldWeather(get,worldImage());
+    if(!climate.valid)return draws;
+    return {sampledColor&&climate.kind==Kind::Rain?climate.intensity:0.f,
+            sampledColor&&climate.kind==Kind::Snow?climate.intensity:0.f,
+            climate.kind==Kind::Sand?climate.intensity:0.f};
+}
+
 bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::FrameState& state,
                   const nlvk::AoSettings& settings,NorthlightWeather::Kind kind,float intensity,const HostTarget& mask){
     using NorthlightWeather::Kind;
@@ -9,7 +24,7 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     auto& weather=dev->weatherLens;
     std::lock_guard<std::mutex> guard(weather.lock);
     nlvk::LensEnvironment environment;
-    if((snowy||sandy)&&state.camera){
+    if(state.camera){
         if(!weather.worldTried){
             weather.worldTried=true;
             const auto cache=std::filesystem::path(layerDir).parent_path()/"world-cache";

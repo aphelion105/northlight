@@ -17,6 +17,10 @@ for name in ('stream_device.h','stream_proxies.h','game_snapshot.h'):
     text='\n'.join(l for l in source_text(fp.src(name)).split('\n') if not(name=='game_snapshot.h' and ('NorthlightWeatherMemory' in l or 'weather_memory.h' in l)))
     checks[f'{name} does not mention weather detection']='weather' not in text.lower()
 checks['game_snapshot.h captures the weather memory reader with the injected read function']='NorthlightWeatherMemory::readState(read,memoryWeather);' in fp.src('game_snapshot.h').read_text()
+checks['x64 stream records weather through the same reader as direct rendering']=(
+    'if(NorthlightWeatherMemory::enabled())NorthlightX64World::readWeather();' in fp.src('game_snapshot.h').read_text()
+    and 'memoryWanted?NorthlightX64World::readWeather()' in r
+    and 'readWorldWeather(static_cast<bool(*)(uintptr_t,void*,size_t)>(readFrame),worldImage())' in fp.src('world_context_x64.h').read_text())
 checks['Device::SetTexture unchanged']=('    HRESULT STDMETHODCALLTYPE SetTexture(DWORD Stage, IDirect3DBaseTexture9* pTexture) override{Guard mirrorLock(mirrorState.gate);return ext->SetTexture(Stage, mirrorResources.unwrap(pTexture));}\n') in r
 checks['no weather in any Set*/Get* Device method']=not re.search(r'HRESULT STDMETHODCALLTYPE (Set|Get)\w+\([^\n]*weather',r)
 

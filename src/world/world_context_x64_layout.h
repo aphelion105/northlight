@@ -13,6 +13,7 @@ struct Layout {
     uintptr_t cameraField{}, cameraPose{}, cameraTransform{}, viewSlot{}, viewStack{};
     uintptr_t worldFrameVtable{}, cameraVtable{}, d3dVtable{}, d3dExVtable{}, vulkanVtable{}, d3d11Vtable{};
     uintptr_t renderOrigin{}, renderView{}, renderProjection{};
+    uintptr_t weather{};
 };
 
 struct ImageRange {
@@ -345,6 +346,21 @@ inline bool resolveLayout(std::string_view code,uintptr_t textRva,ImageRange dat
         const auto light=uniqueCode(code,"\x48\x8d\x8f\xec\x01\x00\x00\xe8????\xf3\x0f\x10\x0d????\x48\x8d\x97\xc0\x01\x00\x00\xf3\x0f\x5c\xce\xf3\x0f\x59\x0d????\xf3\x0f\x2d\xc1\x0f\xb6\xc8\x0f\xb6\x87\xd2\x01\x00\x00");
         if(rip(banks,3,7)==block&&light<code.size())next.sky=block;
     }
+    // Optional weather layout. The sky's density * fog and the weather update's
+    // wind vector must read the same slot. Check GetType and the storm remap
+    // independently so an unfamiliar client can still use native draw detection.
+    const auto density=uniqueCode(code,"\x48\x8b\x05????\x48\x8b\x5c\x24\x60\x0f\x28\x74\x24\x40\x0f\x28\x7c\x24\x30\xf3\x0f\x10\x40\x28\xf3\x0f\x59\x40\x14\xf3\x0f\x11\x47\x4c");
+    const auto wind=uniqueCode(code,"\x48\x8b\x05????\xf3\x0f\x10\x80\x9c\x01\x00\x00\xf3\x0f\x10\x90\xa0\x01\x00\x00\xf3\x0f\x10\x88\xa4\x01\x00\x00");
+    const auto type=uniqueCode(code,"\x48\x83\xb9\x40\x01\x00\x00\x00\x74\x06\xb8\x01\x00\x00\x00\xc3"
+                                    "\x48\x83\xb9\x48\x01\x00\x00\x00\x74\x06\xb8\x02\x00\x00\x00\xc3"
+                                    "\x48\x8b\x81\x50\x01\x00\x00\x48\xf7\xd8\x1b\xc0\x83\xe0\x03\xc3");
+    const auto storm=uniqueCode(code,"\xf3\x0f\x11\x43\x08\xf3\x0f\x5c\x05????\xf3\x0f\x59\x05????\xf3\x0f\x5f\xf8");
+    const auto slot=rip(density,3,7);
+    const auto constant=[&](uintptr_t at,uint32_t bits){
+        return ImageRange{roRva,ro.size()}.contains(at,4)&&operand<uint32_t>(ro,at-roRva)==bits;
+    };
+    if(slot&&!(slot&7)&&data.contains(slot,8)&&slot==rip(wind,3,7)&&type<code.size()&&storm<code.size()&&
+       constant(rip(storm+5,4,8),0x3e800000)&&constant(rip(storm+13,4,8),0x3faaaaab))next.weather=slot;
     resolveRenderMatrices(code,textRva,data,next);
     out=next;
     return true;

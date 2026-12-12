@@ -1461,6 +1461,13 @@ try:
     assert all(pixel[3] == control[3] for frame in (cold, warm, screened)
                for row, base in zip(frame, sheltered) for pixel, control in zip(row, base))
 
+    weather_record('pixel', 'rain')
+    _, roof_rain_log = run(3, frost_warmup=True, **lens_options)
+    assert 'WEATHERLENS exposure=sheltered' in roof_rain_log and 'RAINLENS active' not in roof_rain_log
+    lens_environment()
+    _, exposed_rain_log = run(3, frost_warmup=True, **lens_options)
+    assert 'WEATHERLENS exposure=outdoors' in exposed_rain_log and 'RAINLENS active' in exposed_rain_log
+
     weather_record('vertex', 'sand')
     frame, log = run(3, **weather_options)
     assert weather_pixels(frame) > W*H//100 and 'SANDLENS active' in log and 'sand veil' in log and 'sand grains' in log

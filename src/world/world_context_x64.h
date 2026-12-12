@@ -5,6 +5,7 @@
 #include "snapshot_store.h"
 #include "stream_hooks.h"
 #include "world_context_x64_image.h"
+#include "weather_x64.h"
 #ifdef NORTHLIGHT_NATIVE_GX
 #include "native_client.h"
 #endif
@@ -27,6 +28,10 @@ inline bool readFrame(uintptr_t address,void* output,size_t size){
     return result==GameSnapshot::Serve::Ok;
 }
 template<class T> bool readFrame(uintptr_t address,T& value){return readFrame(address,&value,sizeof value);}
+
+inline NorthlightWeatherMemory::Reading readWeather(){
+    return readWorldWeather(static_cast<bool(*)(uintptr_t,void*,size_t)>(readFrame),worldImage());
+}
 
 inline bool readScene(Scene& out){
 #ifdef NORTHLIGHT_NATIVE_GX

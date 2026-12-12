@@ -12,6 +12,7 @@
 #include "../sky/sun_hue.h"
 #include "../sky/night_floor.h"
 #include "../world/world_context_x64_image.h"
+#include "../world/weather_x64.h"
 #include "../world/world_camera_decode.h"
 #include "../world/sky_lighting_decode.h"
 #include "d3d11_probes.h"
@@ -404,6 +405,7 @@ void onSwapchain(api::swapchain *chain,bool) {
             w.size[0]=percent(L"RainLensSize",100); w.size[1]=percent(L"SnowLensSize",100);
             w.strength[2]=appearanceQuality.sandLens?.01f*appearanceQuality.sandLensStrength:0;
             w.size[2]=.01f*appearanceQuality.sandLensSize;
+            w.memoryEnabled=appearanceQuality.weatherMemory!=0;
             w.heading=appearanceQuality.weatherWindDirection; w.wind=appearanceQuality.weatherWindStrength;
             w.respond=appearanceQuality.weatherCameraMotion!=0;
             w.rivulets=setting(L"RainRivulets",1)!=0;
@@ -782,7 +784,16 @@ void observeScene(Device &s) {
     if (s.water && frame.hasScene) s.water->observe(frame.scene.map,frame.scene.pose);
     if (frame.hasScene) {
         s.nativeLights.begin(frame.scene.map);
-        if (s.weather) s.weather->setBackdrop(false);
+        if (s.weather) {
+            s.weather->setBackdrop(false);
+            if (s.weather->memoryEnabled) {
+                const auto climate=readWorldWeather(get,worldImage());
+                auto &sample=s.weather->observed;
+                sample.memory=climate.valid;
+                sample.memoryKind=climate.kind;
+                sample.memoryIntensity=climate.intensity;
+            }
+        }
     }
     if (frame.hasScene && s.skyEmission) s.skyEmission->angular.begin(s.context.Get(),frame.scene.map);
 }
