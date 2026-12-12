@@ -63,7 +63,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
   - `WorldGI` (9): Depth, WaterMask, LocalVisibility, ProbeMetadata, ProbeVisibility, ProbeR/G/B, ProbePrevious, NormalBuffer.
   - `LocalDirect`/`LocalDirect16`/`LocalFlash` (5): Depth s1, BumpMaterial s9, WaterMask s11, NormalBuffer s14, BaselineLighting s12. `LocalDirect16` also takes `uniform float4 LampPos[16]:register(c84)`, `LampColor[16]:register(c100)` (`world_effects_local_lighting.hlsl:116`).
   - `LocalLighting*` (6): LocalDepth s0, LocalCube/LocalResolved s1 (`samplerCUBE`), LocalWater s2, LocalNormals s3, LocalBaseline s4, BumpMaterial s5. Own constants c0–c13 (`local_light_effects.hlsl:3-22`).
-  - `LocalShadowPS` (1): LocalAlpha s0. MRT output `native` + `depth`; `LocalMaterial` c0, `LocalSphere` c1 (outer², inner offset, inner², `:26,31,51-72`). The inner radius for `Attached` lights is `attachedShadowInner·.01` (`src/world/world_point_rendering.inl:845-847`).
+  - `LocalShadowPS` (1): LocalAlpha s0. MRT output `native` + `depth`; `LocalMaterial` c0, `LocalSphere` c1 (outer², half-texel skew of the face matrix, inner², `:26-28,31,51-72`). The inner radius for `Attached` lights is `attachedShadowInner·.01` (`src/world/world_point_rendering.inl:845-847`).
   - Vertex entries: `LocalShadowVS` (`:34`, rigid) and the palette-skinned caster VS (`:41-48`; `PaletteProjection` c0–3, `CasterPalette[248]` c4, `CasterPaletteInfo` c252). The layer uses only `LocalShadowVS` (step 13).
   - `WorldComposite` (and its variants) (13): Depth, WaterMask, EffectCoverage s7, Scene s0, CurrentDistance s15, LightingBuffer s8, BaselineLighting s12, AmbientOcclusion s10, PrelitDaylight s14, CurrentLocalLighting s3, HdrLinearBase s2, DitherNoise s2, FogBuffer s9.
   - `TemporalLight` (11): Depth, WaterMask, LightingBuffer s8, BaselineLighting s12, Scene s0, AmbientOcclusion s10, NormalBuffer s14, CurrentDistance s15, SmoothedLighting s9, DepthHistory s15, LightHistory s14.
@@ -139,7 +139,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
     - Atlas (`src/world/world_probe_atlas.h`, D3D9-typed): `Channels=5`, `Layers=2`; channel `n·n × channelHeight(n,i)` RGBA32F `:83-90`; local visibility RGBA16F `:92-95`; previous-blend RGBA32F, optional `:98-103`.
   - **`GpuBudgetMs`**: on this family D3D9 changes only one thing. Level ≥ 2 zeroes the reflection-glint score of every non-Moonwell light (`src/world/world_local_lighting.inl:45`). The layer matches exactly that, via `gpuBudgetLevel.load(std::memory_order_relaxed)` (`src/vklayer/effect_host.inl:321`).
 - **Layer frame order with Lights or GI on**: scene copy (pre-AO) → lighting buffer → GI → light history → local direct → shadowed local lights → `WorldComposite` (+ room/prelit/unlit passes) over the scene → **post-composite copy** (`ao shadowed scene`; prior art: the slice-3 fix, `.shadows.DECISIONS.md:47`) → accepted AO/bloom composite reading that copy. The post-composite copy is always taken when the composite ran, whether or not AO/bloom are on. With both gates off, the slice-3 order is untouched.
-- **Layer facts** (`cf88fdd0`):
+- **Layer facts** (`e843d3a7`):
   - Settings mapping `shared_quality.h:106-118`; `AoSettings` `vklayer_logic.h:274-282`; panel gating `layer_settings_fields.h:34-36`; draw classes `vklayer_logic.h:71-78` (`MapObj`→`DrawClass::Wmo`).
   - `drawWorldEffects` in `vk_layer_northlight.cpp`: `directCatalogue` `:3016`, `probeGiEnabled` `:3017`, `catalogueLamps(...)` `:3025`, `localProbeGi(...)` `:3027`, `ownedFrame` `:3065`, `drawCatalogueLamps` `:3129`, `drawLocalProbeGi` `:3131`, `localFog` `:3163`, `appendEquipmentFog` `:3192`, `drawCatalogueFog` `:3193`.
   - Directional shadows apply: `static_sun.inl` (Native `StaticSunComposite.frag`; receiver/visibility from the compiled D3D9 entries in `static_sun_receiver.inl`; generated `directional_shadow.h`).
@@ -156,7 +156,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
   - Device tests: `tests/test_vklayer_gpu.py` + `tests/vklayer_gpu.cpp`.
     - Fixture build `NORTHLIGHT_VKLAYER_GPU_FIXTURE`; `write_quality_ini` under `NORTHLIGHT_TEST_SETTINGS_ROOT`.
     - `GATED_TEST_FLAGS` `:113`; `KWARG_FAMILIES` `:121-130`; `shared_settings` `:136-140`.
-    - Family cases: lamps `:1791-1806`, catalogue fog `:1808-1830`, equipment fog `:1833-1852`, point shadow `:1856-1888`, probe GI `:1893-1920`.
+    - Family cases: lamps `:1796-1811`, catalogue fog `:1813-1835`, equipment fog `:1838-1857`, point shadow `:1861-1893`, probe GI `:1898-1925`.
   - Fixture-only knobs are `NORTHLIGHT_TEST_*`, read only under `#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE`.
   - New shared-header tests follow `tests/test_cascade_anchor.cpp` + `.py` (`# northlight-test: requires=zig`) in the `architecture` suite. New test files go in `tests/suites.json` and `tests/discovery.txt`.
   - Delete `out/test-output/test_vklayer_gpu` before a GPU run.
@@ -166,7 +166,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
     - `python scripts/run_tests.py --suite architecture --strict`
     - `python scripts/run_tests.py --suite gpu --strict` after steps 4, 9, 11, 12, 14. Before step 1, run it once and record its failures in the decisions log as this slice's baseline. A step passes when nothing fails beyond that baseline.
     - `python scripts/build_vulkan_layer.py` and `python scripts/package_vulkan_layer.py`. Also `python scripts/build_renderer.py --native-static` after steps 4, 9, 11, 12, 14.
-- **Branch overlap**: `gh pr list --state open` lists none. `upstream/codex/vulkan-stock-hdr-lab` (2 commits, not in `main`) changes `src/vklayer/vk_layer_northlight.cpp` (+217) and `vklayer_device_state.inl`. Keep edits to `vk_layer_northlight.cpp` to the `drawWorldEffects` branch points and hook bodies, and put new code in new `.inl`/`.h` files, so a later rebase stays small.
+- **Branch overlap**: `gh pr list --state open` listed none when planned; re-run it before step 1. `upstream/codex/vulkan-stock-hdr-lab` (2 commits, not in `main`) changes `src/vklayer/vk_layer_northlight.cpp` (+217) and `vklayer_device_state.inl`. Keep edits to `vk_layer_northlight.cpp` to the `drawWorldEffects` branch points and hook bodies, and put new code in new `.inl`/`.h` files, so a later rebase stays small.
 - **Evidence scene** (user decision): `ratchet`, 3 runs per case, 2560x1440, Quality preset with the accepted families' and this gate's keys at Quality values (unaccepted families stay off, so lamp fog stays off). Evidence switch `Lights` (step 17) or `Lights,Gi` (step 18), with `--effects 1`. For interiors, add one interior pose in the in-game A/B (step 17).
 
 ### Overrides
@@ -195,7 +195,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
 - **`GIDynamicProbes` approximated.** D3D9 traces each actor's CPU-skinned triangles; the layer feeds one 1×1×2-yard box per skinned draw root into the shared `DynamicProbeLayer`. Row Approximated, reason "actor root boxes instead of skinned triangles". Why: user decision.
 - **`ColdLampBounds` dropped, not built.** The key would change nothing on the layer, so under requirement 4 the row is Dropped (not Approximated), on the user's sign-off at step 17, reason "the layer's GPU actor replay has no bounds build to lend time to; actors reach lamp cubes from the first frame". Why: user decision.
 - **`GIPreserveRigidRoomLight` built when the step-9 probe succeeds.** With interiors classified, the key drives `modelRoomProbeOcclusion` as on D3D9 (sole caller `src/proxy/device_draw_preparation.inl:91-95`: the result feeds the authored receiver's room level into `authoredReceiverLighting`, which picks the mark). Otherwise it is Dropped with the interiors reason and the user's sign-off.
-- **Particle lights built.** The migration plan said the layer cannot read particle emitters. Actual: the layer infers them from particle draw vertices in host-mapped buffers, through a shared estimate extracted from D3D9, skipping (logged) when a buffer is not host-visible. Why: user decision.
+- **Particle lights built.** The migration plan said the layer cannot read particle emitters. Actual: the layer infers them from particle draw vertices in host-mapped buffers, through a shared estimate extracted from D3D9, skipping (logged) when a buffer is not host-visible. This needs world-space positions and readable particle textures, which step 11 probes first; if the probe fails, particle lights are not built and the `EquipmentLights` row notes it. Why: user decision.
 - **Sky-flash lights wait for the Sky family.** The `EquipmentLights` row notes it.
 - **Evidence scene**: `ratchet`. Why: user decision.
 
@@ -231,7 +231,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
   - `struct LightSettings` (field `lights`):
     - `on` = `on(Lights) && localLights && localLightLimit`;
     - `limit` = `localLightLimit` (no 64 cap);
-    - `equipment` = `on && equipmentLights`;
+    - `equipment` = `on && equipmentLights`. D3D9 also enables equipment lights in menus (`localLights && (menuDomain || equipmentLights)`, `world_renderer.h:2476`) and disables attached shadows there (`!menuDomain`, `world_atmosphere_frame.inl:65`). First look for a menu/glue-screen signal the layer can read (frame state, client memory); if one is found, apply D3D9's rule. If not, menus follow the world rule, step 9 passes `menu=false`, and the `EquipmentLights` row notes it at step 17;
     - `attachedShadows`, `attachedInner`;
     - `pointShadows` = `on && worldShadows && pointShadows`;
     - `shadowLimit` = `NorthlightQuality::localShadowLimit(q)`;
@@ -265,7 +265,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
     - MRT structs (`SV_Target0..n`) for `WorldLighting*`, `WorldGI` and `TemporalLight` (light + distance), and for `LocalShadowPS` (native + depth);
     - `SV_Position.xy` for `VPOS` inputs (composites);
     - `LocalDirect16`, whose wrapper declares `float4 LampPos16[16]`/`LampColor16[16]` in `Regs` at rows 84/100 and passes them as the uniform arguments;
-    - vertex stage for `LocalShadowVS` (`local_light_effects.hlsl:34`).
+    - vertex stage for `LocalShadowVS` (`local_light_effects.hlsl:34`). `LocalShadowPS` also reads `COLOR0` (`diffuse`, `:51`, used by the `LocalMaterial.x` 1–3 alpha modes), which `LocalShadowVS` does not write (`:33`); the wrapper adds a `COLOR0` output of opaque white, and every caster VS (also step 13's actor twin) pins its output locations to the ones `LocalShadowPS` reads.
   - Compile, with one table each (contents = the reflected set in Conventions, mapped to bindings 0..15):
     - `WorldLightingSoft`, `WorldLightingShared`, `WorldLightingUnshadowed`, `WorldLightingUnshadowedGI`, `WorldGI`;
     - `RemovalSmooth`, `TemporalLight`, `WorldDistance`;
@@ -369,7 +369,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
     - AO on + one lamp → lamp light survives the AO pass (the regression this copy prevents);
     - AO and bloom off → composite still has a scene copy;
     - Lights off, Gi on (no local buffer) → the composite runs with the zero local texel and c80.y = 1, and the image is not black;
-    - the existing lamps case (`:1791-1806`) gets back its final-image pixel check (step 7 moved it to the debug view).
+    - the existing lamps case (`:1796-1811`) gets back its final-image pixel check (step 7 moved it to the debug view).
 - **Depends on**: 5, 6, 7
 
 ### Step 9 — Receiver classification and room/prelit/unlit composites
@@ -386,21 +386,22 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
     - Not found within one evidence session → stop this step. Mark the interiors note on the `LocalLights` row Approximated and `GIPreserveRigidRoomLight`, `GIPrelitMix` Dropped (Overrides), reason "the layer cannot read receiver light banks; interiors are composited as ordinary receivers". Leave Part B unbuilt and ask the user for sign-off at step 17.
   - **Part B — classification and marks (only if Part A succeeded).**
     - Pure classifier `nlvk::receiverKind(class, bank, ambient, direct, menu, skinned, preserve)`:
-      - `authored = lightingOverride(...)`;
+      - `unlit` = the draw's shader-hash pair is classified unlit through the layer's manifest classification (the shape step 11 uses), standing in for D3D9's bytecode tag `kUnlitTag` (`src/proxy/renderer.cpp:5155`);
+      - `authored = !unlit && lightingOverride(...)` (D3D9 never treats a tagged receiver as authored, `device_draw_preparation.inl:93`);
       - `prelit = class==Wmo && authored` (user decision);
-      - `kind = NorthlightUnlitReceiver::receiverMaskKind(prelit, authored, roomAmbientLevel(bank))`.
-      - Rigid model draws for which `modelRoomProbeOcclusion(menu, family, skinned, preserve)` holds (pass the family number, `DrawClass::Model` → 3, as `device_draw_preparation.inl:91-92` passes `receiver.family`; never a `family==3` bool) use the room level D3D9 passes to `authoredReceiverLighting` (`src/proxy/device_draw_preparation.inl:91-95`).
+      - no mark unless `unlit || prelit || authored`, as D3D9 marks only tagged or authored receivers (`device_draw_preparation.inl:100,105`): `receiverMaskKind(false, false, 0)` is the unlit mark (`unlit_receiver.h:27,175`), so an ordinary receiver must never reach it;
+      - `kind = NorthlightUnlitReceiver::receiverMaskKind(prelit, authored, roomLevel)`. `roomLevel = roomAmbientLevel(bank)` only for rigid model draws for which `modelRoomProbeOcclusion(menu, family, skinned, preserve)` holds (pass the family number, `DrawClass::Model` → 3, as `device_draw_preparation.inl:91-92` passes `receiver.family`; never a `family==3` bool), else 0, as D3D9 passes it to `authoredReceiverLighting` (`src/proxy/device_draw_preparation.inl:91-95`, `world_renderer.h:2451`).
       - First move the pure functions of `src/proxy/unlit_receiver.h` into `src/world/receiver_light_bank.h` and have `unlit_receiver.h` include that (Conventions; `unlit_receiver.h` reaches `<d3d9.h>` through `actor_deformation.h` → `draw_snapshot.h`). D3D9 keeps calling them unchanged (shared-code rule); the layer includes only `receiver_light_bank.h`.
     - Marks are written by stencil-writing pipeline twins.
       - Build them at pipeline creation for receiver-class pipelines whose render pass's depth attachment has a stencil aspect (`effect_host.inl:527`: `D32_SFLOAT_S8`, `D24_UNORM_S8`, `D16_UNORM_S8`) and whose stencil `storeOp` is STORE. The host already requires depth `storeOp==STORE`, `effect_host.inl:178`.
       - Twin state: compare ALWAYS, pass REPLACE, write mask `Bit|PrelitBit|AuthoredBit` (`0x70`; never the name bit `0x80`). The reference is dynamic (`VK_DYNAMIC_STATE_STENCIL_REFERENCE`) when the pipeline allows it, else one twin per kind used.
       - Swap the twin in at draw time when `settings.lights.on || settings.gi.on`, as the terrain no-shadow twin does. Record the room levels marked this frame.
-    - Clearing: D3D9 adds the stencil flag to the game's own depth clear while the frame has no marks, drops later stencil clears once marks exist, and disables marks when the game clears with those bits (`src/proxy/renderer.cpp:5089`). The layer clears bits `0x70` of the stencil once per frame, before the first receiver draw of the world pass, with a full-screen stencil-only draw (compare ALWAYS, pass REPLACE, write mask `0x70`, reference 0). `vkCmdClearAttachments` is not used: it ignores stencil write masks and would also clear the client's own stencil bits.
+    - Clearing: D3D9 adds the stencil flag to the game's own depth clear while the frame has no marks, drops later stencil clears once marks exist, and disables marks when the game clears with those bits (`src/proxy/renderer.cpp:5089`). The client often records the world pass as secondary command buffers (`vk_layer_northlight.cpp:3348`), where the layer's primary cannot draw, so the layer resets bits `0x70` to 0 at the end of its own read-only room pass below, after the room composites, with a full-screen stencil-only draw (compare ALWAYS, pass REPLACE, write mask `0x70`, reference 0); the next frame then starts clean. On the first frame after marks turn on, the same draw runs once in a layer pass before the world pass. `vkCmdClearAttachments` is not used: it ignores stencil write masks and would also clear the client's own stencil bits.
     - Main composite: when marks exist this frame, `WorldComposite` itself runs in the read-only depth-stencil pass below with stencil test `(stencil & 0x70) == 0`, so marked receivers are left to the room passes, as D3D9 draws it under `NameMaskCompositeBind(maskBits)` (`world_composite.h:226-230`). In the fallback (no stencil) it runs unmasked as in step 8.
     - Reading: the room passes run after `WorldComposite` in a layer render pass that binds the client's depth-stencil image as a read-only depth-stencil attachment (`loadOp=LOAD`, `storeOp=STORE`, layout `DEPTH_STENCIL_READ_ONLY_OPTIMAL`). It draws `WorldUnlitComposite` and `WorldPrelitComposite` with stencil compare EQUAL on `roomStencilMask(levels)` and the unlit/prelit bits, as `world_composite.h:226-258` does (daylight info c81).
     - Fallback, all receivers ordinary, each logged once as `RECEIVERMARK fallback=<reason>`: no stencil aspect, stencil `storeOp` not STORE, twin creation failure, the depth-stencil image cannot be bound at the composite point (layout or usage), a client pipeline whose stencil write mask touches `0x70`, or a stencil clear (`loadOp=CLEAR` or `vkCmdClearAttachments` with the stencil aspect) between the first mark and the composite.
   - Tests (Part B):
-    - logic: banks with and without override give D3D9's kinds (cases from `tests/prelit_receiver_gpu.cpp`); `GIPreserveRigidRoomLight` 0/1 changes the rigid M2 kind;
+    - logic: banks with and without override give D3D9's kinds (cases from `tests/prelit_receiver_gpu.cpp`), an ordinary bank on an unclassified shader gives no mark, and an unlit-classified shader gives kind 3; `GIPreserveRigidRoomLight` 0/1 changes the rigid M2 kind;
     - GPU: a fixture WMO draw with an override bank is marked and keeps its baked colour under a lamp, while an ordinary receiver is lit; the marks of frame N are gone in frame N+1 when the draw is absent; a no-stencil fixture, a `storeOp=DONT_CARE` fixture and a fixture pipeline writing stencil `0x10` → fallback logged, image as ordinary.
 - **Depends on**: 8
 
@@ -409,7 +410,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
 - **What**: Feed D3D9's equipment `Tracker` from the layer's light-bank reads.
 - **Where**: `src/vklayer/equipment_fog.inl` (`appendEquipmentFog` `:20-88`) → new `src/vklayer/equipment_lights.inl`, `tests/vklayer_logic.cpp`, `tests/test_vklayer_gpu.py` (equipment case `:1838-1857`).
 - **How**:
-  - Bank source: the actor replay ops flagged `equipmentBank` (`equipment_fog.inl:55`). The flag comes from `dev->fogSources` (`vk_layer_northlight.cpp:1015`), which holds Model-class pipelines with depth test+write, a single opaque attachment and `stockEquipmentBank(vertex.hash)` (`:949`, `nlvk::equipment_fog::singlePointShader`). The bank is 44 floats at `BankRow=34` (`equipment_fog.h:11-12`). Indirect ops are not read (`:57`).
+  - Bank source: the actor replay ops flagged `equipmentBank` (`equipment_fog.inl:55`). The flag comes from `dev->fogSources` (`vk_layer_northlight.cpp:1015`), which holds Model-class pipelines with depth test+write, a single opaque attachment and `stockEquipmentBank(vertex.hash)` (`:951`, `nlvk::equipment_fog::singlePointShader`). The bank is 44 floats at `BankRow=34` (`equipment_fog.h:11-12`). Indirect ops are not read (`:57`).
   - Decode each bank the layer reads with `NorthlightEquipmentLights::decodeBank` and `observe(...)`, as `world_renderer.h:2526-2530` does.
   - `publish` with `attachedShadows = settings.lights.pointShadows && settings.lights.attachedShadows`; no `observeScene` input.
   - Then, as `world_atmosphere_frame.inl:69-74`: `forgetSorted`, `replaceFadingDuplicates`, `particleLights.publish(equipment output, …)`. Its `output`/`immediate` feed step 4's `additional`/`immediate`.
@@ -429,6 +430,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
   - New `tests/test_particle_light_estimate.cpp` + `.py` (`architecture`), `tests/suites.json`, `tests/discovery.txt`.
   - New `src/vklayer/particle_lights.inl`; `CreateGraphicsPipelines`, `CmdDraw`/`CmdDrawIndexed` and `MapMemory` call-outs in `vk_layer_northlight.cpp`; `tests/test_vklayer_gpu.py`.
 - **How**:
+  - **Probe first** (bounded; evidence client, user-run, as step 9 Part A). D3D9's estimate needs world position and colour from the draw's vertex shader (`evaluateFast`, `src/proxy/particle_light_capture.h:319`), CPU samples of the particle texture and the pixel-shader proof (`:389-397`); without them a light is unknown and skipped. Under `NORTHLIGHT_VKLAYER_EVIDENCE=Lights`, log for classified particle pipelines whether vertex positions can be brought to world space from the draw's data and whether the bound particle textures are host-readable. Record the result in the decisions log. Not found within one evidence session → stop this step: particle lights are not built, the `EquipmentLights` row notes it at step 17, for the user's sign-off. Found → build the rest of this step, with those inputs feeding the shared estimate.
   - Extraction: move the vertex sampling, known-energy filter, cluster→light estimate, radius clamp `clamp(4*sqrt(extent2),128,1200)` and `flashRadius=1200` into pure functions over plain vertex arrays (position, colour, texcoord) and a draw descriptor. `particle_light_capture.h` keeps its D3D9 buffer reads and calls them.
   - Layer, at pipeline creation: record per pipeline the Vulkan equivalents of D3D9's predicates (`:137,241-250,275`):
     - position, colour and texcoord attributes in one binding < 4 (`VkPipelineVertexInputStateCreateInfo`);
@@ -439,7 +441,7 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
   - Gate: `settings.lights.equipment`.
   - Tests:
     - shared: synthetic additive triangles → one light per cluster, flash radius, clamp;
-    - GPU: a fixture particle draw (new `NORTHLIGHT_TEST_PARTICLE_LIGHT` knob) adds light; a device-local buffer is skipped and logged.
+    - GPU (only when the probe succeeded): a fixture particle draw (new `NORTHLIGHT_TEST_PARTICLE_LIGHT` knob) adds light; a device-local buffer is skipped and logged.
 - **Depends on**: 4, 7, 10
 
 ### Step 12 — Extract D3D9's point-shadow scheduling into a shared header
@@ -462,9 +464,9 @@ Areas touched: `src/vklayer/`, `src/lights/`, `src/gi/`, `src/world/` (extractio
   - Images: one R32F image with `6·shadowLimit` layers at 256² (`CUBE_COMPATIBLE`; D3D9's cube is R32F, `world_point_targets.h:20,49`), and a 256² depth image. `LocalShadowPS` writes `native = depth.xxxx` to COLOR0 and `depth` to COLOR1 (`local_light_effects.hlsl:50-52`). Bind the cube face at COLOR0, whose `.r` is the depth `LocalCube` samples (`:123,157`). Leave COLOR1 unbound (write mask 0) unless `world_point_replays.inl`/`pointMixedFaces` shows D3D9 binding a second target there; check that with one grep before writing the pass. Allocate on first use and release when point shadows turn off. Allocation failure disables point shadows and logs (requirement 5).
   - `src/shadows` was not re-read while planning beyond `NorthlightShadowRefreshBudget::mayHold(heldLastTime, ageMs, refreshPeriodMs)` (`shadow_refresh_budget.h:15`) and `CubeResolution=256` (`point_cube_cache.h:10`); check any other `src/shadows` helper before relying on it.
   - Per frame: `NorthlightPointShadow::selectMany(lights, count, camera, settings.lights.shadowLimit, previous, settings.lights.shadowDistance, false, view)` and `SelectionTracker::update`. Per slot, step 12's function picks the faces; each face is drawn with `faceMatrix` (`point_shadow_clip.h:64`).
-  - Casters are drawn with D3D9's caster shaders from step 3, `LocalShadowPS` with `LocalSphere` c1 = (outer², inner offset, inner²) and `LocalMaterial` c0 as `submitPointReplayFace` sets them:
+  - Casters are drawn with D3D9's caster shaders from step 3, `LocalShadowPS` with `LocalSphere` c1 = (outer², half-texel skew, inner²) and `LocalMaterial` c0 as `submitPointReplayFace` sets them:
     - static mirror and terrain (existing `cataloguePointCasters`; keep its 16,384-face / 8 MiB snapshot budget and log when it is exceeded) with `LocalShadowVS`;
-    - skinned actors through a cube-face twin of the directional actor replay's vertex rewrite (`nlvk::actor_shadow_spirv::vertex`, `actor_shadow_device.inl:71`), which projects with the face matrix and also writes the clip position to `TEXCOORD7`, which `LocalShadowPS` reads. D3D9's `LocalPaletteShadowVS` is not used: it needs a CPU bone palette and an instance stream (`src/shadows/shadow_palette_pass.h:80-83`), while the layer's replay reads bones from the client's buffers (`actor_shadow_draw.inl:6-7`);
+    - skinned actors through a cube-face twin of the directional actor replay's vertex rewrite (`nlvk::actor_shadow_spirv::vertex`, `actor_shadow_device.inl:71`), which projects with the face matrix and also writes the clip position to `TEXCOORD7` and a `COLOR0` (step 3), at the locations `LocalShadowPS` reads. D3D9's `LocalPaletteShadowVS` is not used: it needs a CPU bone palette and an instance stream (`src/shadows/shadow_palette_pass.h:80-83`), while the layer's replay reads bones from the client's buffers (`actor_shadow_draw.inl:6-7`);
     - rigid actors with `LocalShadowVS`, the draw's model matrix folded into the face matrix, since it multiplies raw `POSITION0` (`local_light_effects.hlsl:34-36`).
   - Then, per shadowed selected light: bind that slot's `VK_IMAGE_VIEW_TYPE_CUBE` view at `LocalCube`, constants c0–c13 as `world_point_rendering.inl` `renderPointLighting` sets them, and draw `LocalLighting` or `LocalLightingPcss` (D3D9's soft path creates `kLocalLightingPcssShader`, `src/world/world_point_lighting.h:40`; `LocalLightingSoft` is used only by capture replay; glint variants as D3D9 picks; filter per `SoftShadows`) into step 7's buffer with D3D9's subtractive blend, half-res.
   - Remove step 7's interim branch and the `PointLightingCatalogueShadow_frag.h` uses (`catalogue_point_shadow.inl:1`, `catalogue_lamps.inl:87`).
