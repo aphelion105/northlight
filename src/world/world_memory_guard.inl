@@ -12,7 +12,9 @@
     std::atomic<bool> giMemoryTrim{false}; /* the GI worker frees its relight cache (ProbeRelightCache) on its next request */
     std::atomic<uint64_t> geometryMemoryDemand{0}; /* the geometry builder's refused aggregate floor while it stalls for memory (0: none); the guard's demand */
     bool staticRecoveryPaused=false,recoveryCacheLimits=false,memoryTerrainHalved=false;
-    DWORD recoveryCacheSampleAt=0,replayUploadSampleAt=0;
+    DWORD recoveryCacheSampleAt=0,replayUploadSampleAt=0,coldSourceSampleAt=0;
+    bool coldSourcesRetained=false;
+    uint64_t coldLargestFree=0; // Last complete asynchronous process walk.
     void updateReplayUploadHeadroom(){
         if(!gpuScene->meshPages.staticDefaultPages()||!memoryPressure)return;
         if(!worldMeshDrawable()){
@@ -62,12 +64,24 @@
                 on=memory.valid&&!NorthlightGeometryMemory::admits(memory,recoveryBudget);
             }
         }
-        if(on!=recoveryCacheLimits){
+        bool retain=false;
+        if(on&&gpuScene->meshPages.staticDefaultPages()){
+            const auto now=GetTickCount();
+            retain=coldSourcesRetained;
+            if(!coldSourceSampleAt||DWORD(now-coldSourceSampleAt)>=100){
+                coldSourceSampleAt=now;
+                MEMORYSTATUSEX m{};m.dwLength=sizeof m;
+                retain=GlobalMemoryStatusEx(&m)&&NorthlightGeometryMemory::retainColdSources(
+                    NorthlightGeometryMemory::corrected(m.ullAvailVirtual),coldLargestFree,retain);
+            }
+        }else coldSourceSampleAt=0;
+        if(on!=recoveryCacheLimits||retain!=coldSourcesRetained){
+            if(on&&!recoveryCacheLimits){freeReplays.clear();pooledSnapshotBytes=0;}
             recoveryCacheLimits=on;
-            replaySnapshots.setSharedSourceCeiling(on?8u<<20:std::numeric_limits<size_t>::max());
-            replaySnapshots.setIndexCacheLimit(on?4u<<20:std::numeric_limits<size_t>::max());
-            if(on){freeReplays.clear();pooledSnapshotBytes=0;}
-            if(NorthlightDiagnostics::enabled())logf("WORLD recovery cache limits active=%u",unsigned(on));
+            coldSourcesRetained=retain;
+            replaySnapshots.setSharedSourceCeiling(on?(retain?24u:8u)<<20:std::numeric_limits<size_t>::max());
+            replaySnapshots.setIndexCacheLimit(on?(retain?8u:4u)<<20:std::numeric_limits<size_t>::max());
+            if(NorthlightDiagnostics::enabled())logf("WORLD recovery cache limits active=%u retained=%u",unsigned(on),unsigned(retain));
         }
         const uint64_t terrainLimit=uint64_t(on?4:memoryTerrainHalved?16:32)<<20;
         if(terrainBoundsCache.persistentByteLimit()!=terrainLimit)terrainBoundsCache.setPersistentByteLimit(terrainLimit);

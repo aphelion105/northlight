@@ -113,7 +113,7 @@ struct Counters {
     // 0.3.204 (task 21, Diagnostics only): where the game thread's own time goes, ns (zero while Diagnostics are off). lockNs: buffer/image Lock+Unlock work (shadow memset/memcpy, readbacks),
     // synchronous waits excluded; recordSampledNs: 16 x the sampled (1 in 16) generated method bodies, waits and snapshot capture excluded; snapNs: snapshot captures at draw triggers;
     // presentBookNs: the Present call's bookkeeping, waits excluded.
-    Counter lockNs{0},recordSampledNs{0},snapNs{0},presentBookNs{0};
+    Counter lockNs{0},recordSampledNs{0},snapNs{0},waterSnapNs{0},presentBookNs{0};
     Counter cmdSampledNs[kMaxCmdIds]{},cmdSamples[kMaxCmdIds]{};   // the same sampled recording time per command id, and the samples (x16 = calls); the CSTREAM top line
     Counter filteredCalls{0};   // redundant Sets the game side did not record
     Counter vertexConstantBytesSaved{0}; // Identical outer registers omitted from partial writes.

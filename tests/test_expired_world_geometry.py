@@ -59,7 +59,7 @@ struct Harness {
  struct {unsigned resets=0;void reset(){++resets;}} flashShadows;
  unsigned shadowTransitionReleases=0,nearEnvironmentReleases=0,pointReleases=0,inactiveCasterReclaims=0,liveTerrainReleases=0,replayReleases=0;
  void releaseLiveTerrainBuffers(){++liveTerrainReleases;}
- void releaseReplayGPU(){++replayReleases;}
+ void expireGeometryScratch(){releaseLiveTerrainBuffers();++replayReleases;}
  void reclaimInactiveCasters(bool expiredRegion){assert(expiredRegion&&!active);++inactiveCasterReclaims;}
  void releaseShadowTransitions(){++shadowTransitionReleases;}
  void releaseNearEnvironment(){++nearEnvironmentReleases;}

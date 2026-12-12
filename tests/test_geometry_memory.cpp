@@ -7,6 +7,10 @@
 using namespace NorthlightGeometryMemory;
 int main(){
     static_assert(ProcessReserve==256*MiB&&EntryHeadroom==256*MiB);
+    assert(!retainColdSources(275*MiB,64*MiB,false)&&retainColdSources(276*MiB,64*MiB,false));
+    assert(retainColdSources(208*MiB,64*MiB,true)&&!retainColdSources(208*MiB-1,64*MiB,true));
+    assert(!retainColdSources(512*MiB,0,false)&&!retainColdSources(512*MiB,37*MiB,true));
+    assert(retainColdSources(512*MiB,38*MiB,true)&&!retainColdSources(512*MiB,38*MiB,false));
     auto build=buildBudget();
     const auto chunk=chunkBuildBudget();assert(chunk.valid&&chunk.available==480*MiB&&chunk.largest==33*MiB);
     assert(admits({500*MiB,120*MiB,true},chunk)&&!admits({479*MiB,120*MiB,true},chunk));

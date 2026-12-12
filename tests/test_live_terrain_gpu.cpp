@@ -253,6 +253,11 @@ void nativeReplacement(){
     active={b,c};assert(upload()==S_OK&&!cache.rollovers);
     assert(d.driver.locks==locks+1&&d.driver.flagLog.back()==0&&cache.uploadedBytes==3*sizeof(Vertex));
     verifyDraw();
+    auto* retained=cache.vertices();
+    cache.expireRegion();cache.beginFrame();
+    assert(cache.update(&d,active,[](size_t){return false;},convert)==S_OK);
+    assert(cache.vertices()==retained&&cache.uploadedBytes==6*sizeof(Vertex)&&cache.reusedVertices==0);
+    verifyDraw();
     active={triangle(4),c};d.driver.failUnlock=true;assert(upload()==E_FAIL);
     d.driver.failUnlock=false;assert(upload()==S_OK&&d.driver.flagLog.back()==0);verifyDraw();
     cache.clear();assert(upload()==S_OK&&cache.bytes()==12*sizeof(Vertex));verifyDraw();

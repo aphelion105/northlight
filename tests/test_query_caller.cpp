@@ -7,6 +7,22 @@ static void resetCaller(bool native){
     std::vector<std::string> lines;unsigned names=0;const auto game=std::this_thread::get_id();
     static unsigned* nameCalls=nullptr;nameCalls=&names;
     StreamDevice::Options options;options.creatorLifecycle=native;options.diagnostics=[]{return resetDiagnostics;};
+    unsigned prepared=0,finished=0,restored=0;
+    std::thread::id owner;
+    bool released=false;
+    options.beforeCreatorRelease=[&]{
+        CHECK(!released&&std::this_thread::get_id()==owner);
+        released=true;
+    };
+    options.beforeCreatorReset=[&]{
+        owner=std::this_thread::get_id();
+        CHECK(owner!=game&&prepared==finished);
+        ++prepared;
+    };
+    options.afterCreatorReset=[&](HRESULT hr){
+        CHECK(std::this_thread::get_id()==owner&&prepared==finished+1);
+        ++finished;if(SUCCEEDED(hr))++restored;
+    };
     options.callerModule=[](void* address)->const char*{CHECK(address);++*nameCalls;return "fixture+0x1234";};
     options.log=[&](const char* line){if(std::string(line).rfind("CSTREAM RESET ",0)==0){CHECK(std::this_thread::get_id()==game);lines.emplace_back(line);}};
     Rig rig(true,options);
@@ -31,7 +47,9 @@ static void resetCaller(bool native){
     CHECK(rig.dev->Reset(&pp)==D3D_OK);
     CHECK(lines.size()==6&&names==3&&rig.core().coopState.load()==D3D_OK&&rig.core().queryEpoch.load()==firstEpoch+4);
     CHECK(rig.target->resets==3);resetDiagnostics=false;
+    CHECK(prepared==(native?4u:0u)&&finished==prepared&&restored==(native?3u:0u));
     rig.finish();checkClean();nameCalls=nullptr;
+    CHECK(released==native);
     std::puts("PASS RESET caller diagnostics: game-thread caller, original parameters, success/loss/recovery, timing spans, disabled/null paths, unchanged epoch/results and no leaks");
 }
 int main(){

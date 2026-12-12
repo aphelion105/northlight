@@ -33,6 +33,13 @@ constexpr uint64_t ContiguousMargin=32*MiB;
 // Bounded native x86 staging leaves room for the observed 23,402,183-byte
 // model allocation even when the largest gap is slightly below 32 MiB.
 constexpr uint64_t NativeColdContiguous=30*MiB;
+// Keep a crowded frame's immutable sources through native staging only
+// with room for an extra 16 MiB of meshes and 4 MiB of indices. Leave
+// room for pending pages and use separate exit thresholds to avoid churn.
+inline bool retainColdSources(uint64_t available,uint64_t largest,bool retained){
+    return available>=(retained?NativeColdReserve+80*MiB:ProcessReserve+20*MiB)&&
+           largest>=NativeColdContiguous+(retained?8:28)*MiB;
+}
 constexpr uint64_t ChunkMargin=16*MiB;
 // Aggregate headroom required at stage entry (buildBudget).
 constexpr uint64_t EntryHeadroom=256*MiB;

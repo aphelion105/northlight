@@ -1427,7 +1427,7 @@ private:
             if(memoryPressure){
                 // The expired region has no terrain or replay consumers. Use
                 // their address space for the replacement's immutable pages.
-                releaseLiveTerrainBuffers();releaseReplayGPU();
+                expireGeometryScratch();
                 reclaimInactiveCasters(true);
             }
         }
@@ -1841,6 +1841,17 @@ public:
         const bool openSky=celestialValid&&celestial.nativePlanets&&celestial.skyboxCover==0.f;
         return activeSource||!openSky;
     }
+    void traceShadowReadiness(unsigned frame)const{
+        unsigned textures=0,working=0,sources=0;
+        for(unsigned slot=0;slot<4;++slot){
+            if(directionalMaps.current(slot).texture)textures|=1u<<slot;
+            if(shadowTransition[slot].workingValid)working|=1u<<slot;
+        }
+        for(unsigned i=0;i<2;++i)if(NorthlightGI::dot(sourceColors[i],sourceColors[i])>1e-10f)sources|=1u<<i;
+        logf("STRESS_SHADOW_READY frame=%u menu=%u directional=%u ready=%u geometry=%u shadow=%u composite=%u sources=%u textures=%u working=%u actions=%c%c%c%c stage=%s",
+             frame,unsigned(menuDomain),unsigned(directionalShadowWork()),unsigned(ready()),unsigned(fogGeometryReady),unsigned(shadowFrameReady),
+             unsigned(composited),sources,textures,working,cascadeActions[0],cascadeActions[1],cascadeActions[2],cascadeActions[3],skipReason);
+    }
     void setNativeShadowOwnership(bool owned,bool available=true){
         if(nativeShadowOwned==owned&&nativeShadowAvailable==available)return;
         const bool changed=nativeShadowAvailable!=available;nativeShadowOwned=owned;nativeShadowAvailable=available;
@@ -2115,6 +2126,10 @@ public:
         for(auto* texture:{regionalFog.texture(),regionalFog.heightAllocation(),moonFloorFog.texture(),screenFallbacks.white(),screenFallbacks.zero(),screenFallbacks.ao(),screenFallbacks.dither()})inventory.texture(texture,Noise);
         inventory.volume(regionalFogGpu.noise(),Noise);
         for(unsigned s=0;s<4;++s)inventory.buffer(replayBuffers.vertexBuffer(s),Dynamic,D3DVERTEXBUFFER_DESC{});
+        for(const auto& page:replayOverflow){
+            for(unsigned s=0;s<4;++s)inventory.buffer(page.vertexBuffer(s),Dynamic,D3DVERTEXBUFFER_DESC{});
+            inventory.buffer(page.indexBuffer(),Dynamic,D3DINDEXBUFFER_DESC{});
+        }
         inventory.buffer(replayBuffers.indexBuffer(),Dynamic,D3DINDEXBUFFER_DESC{});inventory.buffer(liveTerrainIndices.buffer(),Dynamic,D3DINDEXBUFFER_DESC{});
         gpuScene->native.buffers([&](auto* buffer){using Buffer=std::remove_pointer_t<decltype(buffer)>;if constexpr(std::is_same_v<Buffer,IDirect3DVertexBuffer9>)inventory.buffer(buffer,Geometry,D3DVERTEXBUFFER_DESC{});else inventory.buffer(buffer,Geometry,D3DINDEXBUFFER_DESC{});});
         NorthlightMemoryProfile::Gpu sample;
@@ -4289,7 +4304,11 @@ public:
         // Start idle workers during mesh staging, not alongside the first full
         // set of shadow draws. Jobs still consume only this render's final inputs.
         if(geometryWanted&&screenResourcesReady&&pendingMesh&&!replayJobsTried_&&streamBudget.available())jobsStart();
-        if(geometryWanted&&screenResourcesReady&&pendingMesh&&!geometryTargetsReady)geometryResources(w,h,&streamBudget);
+        // A native x86 cold BVH and its upload plan can consume the last
+        // available headroom for scene targets. Stage one allocation per
+        // loading frame while the worker is still building the first region.
+        const bool earlyTargets=boundedSceneEntry&&nativeCold&&!menuDomain&&!ready();
+        if(geometryWanted&&screenResourcesReady&&(pendingMesh||earlyTargets)&&!geometryTargetsReady)geometryResources(w,h,&streamBudget);
         if(requirements.local&&screenResourcesReady&&pendingMesh&&geometryTargetsReady)prewarmPointResources(atmosphere.lights,localLightMap,streamBudget);
         const bool hadTargets=geometryTargetsReady&&(geometryGroups&requirements.geometryGroups())==requirements.geometryGroups();
         bool meshReady=geometryWanted&&ready()&&screenResourcesReady&&upload(streamBudget);

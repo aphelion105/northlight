@@ -63,7 +63,14 @@ public:
     IDirect3DPixelShader9* fogShader(bool actor,bool tiled)const{return tiled?fogActorTiledFadePS:actor?fogActorFadePS:fogFadePS;}
     IDirect3DPixelShader9* cloudsShader(bool actor,bool tiled)const{return actor?(tiled?cloudActorTiledFadePS:cloudActorFadePS):cloudFadePS;}
     void reset(){for(auto& f:slots_){f.state.reset();f.workingValid=false;}}
-    void release(){reset();releaseResources();failed_=false;}
+    // Pressure evicts the optional fade targets. The current cascade and
+    // its projection still belong to the directional pass, including on a
+    // deferred capture. Full device/scene release invalidates both.
+    void releaseHistory(){
+        for(auto& f:slots_)f.state.reset();
+        releaseResources();failed_=false;
+    }
+    void release(){releaseHistory();for(auto& f:slots_)f.workingValid=false;}
 
     template<class Device,class Admit,class AllocationFailed>
     bool prepare(Device* d,int slot,bool pressured,const Admit& admit,const AllocationFailed& onFailure){

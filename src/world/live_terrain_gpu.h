@@ -104,6 +104,14 @@ public:
     Cache(const Cache&)=delete;Cache& operator=(const Cache&)=delete;
     void clear(){entries_.clear();retired_.clear();indexBytes_=0;free_.reset(0);capacity_=0;frame_=0;discard_=false;fresh_=false;if(vertices_)vertices_->Release();vertices_=nullptr;
         active_.clear();activeSource_=nullptr;activeFrame_=UINT64_MAX;prepared_.clear();}
+    // A region transition invalidates every owner and every derived index.
+    // The first subsequent write uses DISCARD for a dynamic arena, or the
+    // normal synchronized managed path. No previous allocation is reissued
+    // with NOOVERWRITE while the GPU might still read it.
+    void expireRegion(){
+        activeSource_=nullptr;activeFrame_=UINT64_MAX;active_.clear();
+        try{resetContents();}catch(const std::bad_alloc&){clear();}
+    }
     void useNativeManaged(){nativeManaged_=true;}
     IDirect3DVertexBuffer9* vertices()const{return vertices_;}
     uint32_t vertexCapacity()const{return capacity_;}

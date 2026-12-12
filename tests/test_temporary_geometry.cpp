@@ -46,18 +46,27 @@ static int geometryTestFflush(FILE* file){return failIO()? EOF : ::fflush(file);
 #ifdef _WIN32
 static int nativeFailure=-1,nativeLive=0;
 static void* geometryTestAlloc(void* address,size_t bytes,DWORD type,DWORD protect){
-    assert(bool(type&MEM_TOP_DOWN)==(sizeof(void*)==4));
+    assert(bool(type&MEM_TOP_DOWN)==(sizeof(void*)==4&&!address));
     if(nativeFailure>=0&&nativeFailure--==0)return nullptr;
     void* data=::VirtualAlloc(address,bytes,type,protect);if(data)++nativeLive;return data;
 }
 static BOOL geometryTestFree(void* address,size_t bytes,DWORD type){const auto ok=::VirtualFree(address,bytes,type);if(ok)--nativeLive;return ok;}
 #define VirtualAlloc geometryTestAlloc
 #define VirtualFree geometryTestFree
+#ifndef _WIN64
+static bool endScan=false;
+static SIZE_T geometryTestQuery(LPCVOID address,PMEMORY_BASIC_INFORMATION info,SIZE_T length){
+    if(endScan&&!address)return 0;
+    return ::VirtualQuery(address,info,length);
+}
+#define VirtualQuery geometryTestQuery
+#endif
 #endif
 #include "world_mesh_pages.h"
 #ifdef _WIN32
 #undef VirtualAlloc
 #undef VirtualFree
+#undef VirtualQuery
 #endif
 using namespace NorthlightGI;
 static bool candidate(std::vector<uint32_t>& published){
@@ -73,6 +82,44 @@ static bool candidate(std::vector<uint32_t>& published){
 }
 int main(){
 #ifdef _WIN32
+#ifndef _WIN64
+    // Three-word vertices leave four bytes unused in an allocation granule.
+    // A cold worker must be able to fit them in an isolated 64 KiB hole.
+    struct Vertex {float xyz[3];};
+    static_assert(AdaptiveGeometryArray<Vertex>::blockSize()==65536/sizeof(Vertex));
+    {
+        GeometryPlacement placement(true);
+        auto values=geometryBlock<uint32_t>(131072);
+        values[131071]=123;
+        assert(values[131071]==123&&nativeLive==1);
+        assert(placement.placed==0||placement.placed==512*1024);
+    }
+    assert(!nativeLive&&!GeometryPlacement::allocate(512*1024));
+    {
+        // Force scan exhaustion before the first block. Releasing it must
+        // restore all three granules without keeping any memory reserved.
+        endScan=true;
+        GeometryPlacement placement(true);
+        constexpr size_t unit=65536;
+        auto first=geometryBlock<uint8_t>(3*unit);
+        const auto start=uintptr_t(first.get());
+        first.reset();
+        assert(!nativeLive&&placement.fallback==3*unit);
+        auto a=geometryBlock<uint8_t>(unit-4);
+        auto b=geometryBlock<uint8_t>(2*unit);
+        assert(uintptr_t(a.get())==start&&uintptr_t(b.get())==start+unit);
+        assert(placement.reused==3*unit-4&&nativeLive==2);
+        a.reset();
+        // Simulate another allocator winning the race for the first hint.
+        auto* other=static_cast<uint8_t*>(::VirtualAlloc(reinterpret_cast<void*>(start),unit,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+        assert(other);other[0]=42;
+        auto c=geometryBlock<uint8_t>(unit);
+        assert(c.get()!=other&&other[0]==42&&placement.fallback==4*unit);
+        assert(::VirtualFree(other,0,MEM_RELEASE));
+        endScan=false;
+    }
+    assert(!nativeLive);
+#endif
     unsigned nativeRefused=0;
     for(int failure=-1;failure<3;++failure){nativeFailure=failure;
         try{AdaptiveGeometryArray<uint32_t> values;values.chunks(nullptr);values.resize(values.blockSize()*3);for(size_t i=0;i<values.size();i+=991)values[i]=uint32_t(i);auto copy=values;for(size_t i=0;i<copy.size();i+=991)assert(copy[i]==i);values.free();}
