@@ -822,6 +822,48 @@ class GameplayBenchmarkTests(unittest.TestCase):
             self.assertEqual(png.read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
             self.assertEqual(image['terrain_nonblack'], 1.)
 
+    def test_d3d11_color_chain_tracks_gpu_copies_and_frame_intervals_separately(self):
+        ticks = {'start': 1_000_000_000, 'done': 2_000_000_000}
+        prefix = '[ReShade] Northlight D3D11 color chain '
+        lines = [prefix + f'gpuMs={ms:.6f} copies={copies} qpc={qpc} qpcHz=10'
+                 for ms, copies, qpc in ((100, 8, 9), (3, 0, 10), (1, 2, 15), (2, 0, 20), (100, 8, 21))]
+        lines.append(prefix + 'gpuMs=9.0 copies=5 qpc=0 qpcHz=0')
+        profile = bench.d3d11_color_chain(lines, ticks, [10, 12, 14, 16])
+        self.assertEqual(profile, {'samples': 3, 'gpu': {'p50_ms': 2, 'p95_ms': 3},
+                                   'frame': {'p50_ms': 13, 'p95_ms': 16}, 'intermediate_copies': {0: 2, 2: 1}})
+        with self.assertRaisesRegex(ValueError, 'color-chain GPU'):
+            bench.d3d11_color_chain(lines[-2:], ticks, [10])
+
+    def test_d3d11_color_chain_rejects_capture_and_unsupported_backends(self):
+        for case, flags, reason in (
+                ('x64-d3d11', ['--profile-d3d11-color-chain'], '--no-capture-frame'),
+                ('x64-d3d11', ['--no-d3d11-direct-composite', '--effects', '0'], 'enabled effects'),
+                ('stock-d3d11', ['--d3d11-direct-composite'], 'color-chain options'),
+                ('x64-d3d11', ['--desktop', 'interactive', '--private-adapter-probe', 'probe.dll'], 'inactive desktop')):
+            argv = ['benchmark_gameplay.py', '--case', case, '--output', 'unused', *flags]
+            with (self.subTest(flags=flags), patch.object(sys, 'argv', argv),
+                  patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                with self.assertRaises(SystemExit) as error:
+                    bench.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(reason, stderr.getvalue())
+
+    def test_d3d11_private_probe_keeps_native_renderer_and_reports_grading(self):
+        args = Namespace(case='x64-d3d11', msaa=4)
+        with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:
+            output = Path(temporary)
+            (output / 'd3d11.log').write_text('device created: test\n')
+            (output / 'WowClient64_d3d9.log').write_text('info: DXVK: v2.5\n')
+            for grade in (0, 1):
+                (output / 'ReShade.log').write_text(f'Northlight D3D11 world frame 60, MSAA x4, grade={grade}\n')
+                backend = bench.backend_evidence(args, output)
+                self.assertEqual(backend['regional_appearance'], bool(grade))
+            report = {'runtime': {'case': args.case, 'window_class': 'GxWindowClassD3d11'},
+                      'backend': backend, 'private_adapter_probe': 'probe.dll'}
+            bench.write_runtime(output, report)
+            self.assertEqual(report['runtime']['renderer'], 'D3D11')
+            self.assertEqual(report['runtime']['dxvk'], 'adapter probe only')
+
     def test_d3d11_fog_profile_uses_qpc_window_and_excludes_missing_lamp_samples(self):
         ticks = {'start': 1_000_000_000, 'done': 2_000_000_000}
         prefix = '12:00:00 [123] Northlight D3D11 fog GPU '
