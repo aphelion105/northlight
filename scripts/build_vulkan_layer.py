@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -121,6 +122,7 @@ def compile_shaders(tool, generated):
             raise SystemExit(f'glslang failed on {source.name}: {result.stdout}{result.stderr}')
     compile_ao_variants(tool, generated)
     compile_directional_shadow(tool, generated)
+    compile_world_lighting(tool, generated)
     compile_spell_fog(tool, generated)
     compile_celestial_veil(tool, generated)
     compile_aurora(tool, generated)
@@ -450,6 +452,41 @@ DIRECTIONAL_SHADOW_BINDINGS = {
 PARKED_SAMPLER_BINDING = 32
 
 
+CONSTANT_DECL = (r'^(?:uniform\s+)?((?:row_major\s+)?float4(?:x4)?)\s+(\w+)(\[\d+\])?'
+                 r'\s*:\s*register\((c\d+)\)\s*;[^\n]*')
+SAMPLER_DECL = r'^(sampler2D|samplerCUBE) (\w+)\s*:\s*register\(s\d+\);[^\n]*'
+
+
+def rebind_source(text, table, extra_block=(), keep=None, cbuffer=('Regs', 16)):
+    """Move D3D9 register(cN)/register(sN) declarations into the layer's ABI (set 0).
+
+    Constants go into one cbuffer at D3D9's row numbers; `keep` (a set of names) limits that to the
+    constants one pass reads, the others stay plain, unused globals. Samplers named in `table` get
+    their binding. An unlisted sampler is parked at 32+, which check_pass_bindings rejects if the entry reads it."""
+    registers = re.findall(CONSTANT_DECL, text, flags=re.MULTILINE)
+    text = re.sub(CONSTANT_DECL, lambda m: '' if keep is None or m[2] in keep else f'{m[1]} {m[2]}{m[3] or ""};',
+                  text, flags=re.MULTILINE)
+    seen = set()
+    block = []
+    for kind, name, size, slot in registers:
+        if name not in seen and (keep is None or name in keep):
+            seen.add(name)
+            block.append(f'    {kind} {name}{size} : packoffset({slot});')
+    block += extra_block
+
+    def sampler(match):
+        kind, name = match[1], match[2]
+        # Declared-but-unlisted samplers keep a parking binding; glslang drops them unless an entry reads them.
+        binding = table.get(name, PARKED_SAMPLER_BINDING + len(parked))
+        if name not in table:
+            parked.append(name)
+        return f'[[vk::binding({binding}, 0)]] {kind} {name};'
+
+    parked = []
+    text = re.sub(SAMPLER_DECL, sampler, text, flags=re.MULTILINE)
+    return f'[[vk::binding({cbuffer[1]}, 0)]] cbuffer {cbuffer[0]} {{\n' + '\n'.join(block) + '\n};\n' + text
+
+
 def directional_shadow_source(transition, bindings):
     """D3D9's world source (and the direction-step wrapper) with registers moved into the layer's ABI."""
     world = shader_sources.world_source_text(northlight_paths.SHADERS / 'world_effects.hlsl')
@@ -459,30 +496,9 @@ def directional_shadow_source(transition, bindings):
     else:
         text = world
     text = inline_hlsl_includes(text.replace('\r\n', '\n'))
-    constant = r'^(?:uniform\s+)?((?:row_major\s+)?float4(?:x4)?)\s+(\w+)(\[\d+\])?\s*:\s*register\((c\d+)\)\s*;[^\n]*'
-    registers = re.findall(constant, text, flags=re.MULTILINE)
-    text = re.sub(constant, '', text, flags=re.MULTILINE)
-    seen = set()
-    block = []
-    for kind, name, size, slot in registers:
-        if name not in seen:
-            seen.add(name)
-            block.append(f'    {kind} {name}{size} : packoffset({slot});')
     # The actor entries take their matrices as uniform parameters; the wrapper reads them from the same rows.
-    block += ['    row_major float4x4 ActorMatrix : packoffset(c68);', '    float4 ActorInfo : packoffset(c72);']
-
-    def sampler(match):
-        name = match[1]
-        # Declared-but-unlisted samplers keep a parking binding; glslang drops them unless an entry reads them.
-        binding = bindings.get(name, PARKED_SAMPLER_BINDING + len(parked))
-        if name not in bindings:
-            parked.append(name)
-        return f'[[vk::binding({binding}, 0)]] sampler2D {name};'
-
-    parked = []
-
-    text = re.sub(r'^sampler2D (\w+)\s*:\s*register\(s\d+\);[^\n]*', sampler, text, flags=re.MULTILINE)
-    return '[[vk::binding(16, 0)]] cbuffer Regs {\n' + '\n'.join(block) + '\n};\n' + text
+    return rebind_source(text, bindings, ['    row_major float4x4 ActorMatrix : packoffset(c68);',
+                                          '    float4 ActorInfo : packoffset(c72);'])
 
 
 def compile_directional_shadow(tool, generated, bindings=None):
@@ -530,6 +546,173 @@ float4 NL_HardDirectionalShadow(float2 uv : TEXCOORD0) : COLOR0 {
         *accessors, '}', '',
     ]), encoding='utf-8')
     return outputs
+
+
+# --- D3D9 screen-lighting family: lighting buffer, GI, light history, local lights, caster, composite ---
+# One binding table per pass (name -> set 0 binding). Names are D3D9's sampler names; the lists are the sets
+# glslang reflection measured per entry (lights-gi plan, "Sampler sets per entry"). Aliases of one D3D9
+# register get their own bindings, so a table never exceeds 16 samplers.
+def _table(*names):
+    return {name: index for index, name in enumerate(names)}
+
+
+WORLD_LIGHTING_TABLES = {
+    'Lighting': _table('Depth', 'BumpMaterial', 'WaterMask', 'NormalBuffer', 'ShadowNear', 'ShadowFar',
+                       'LocalVisibility', 'ProbeMetadata', 'ProbeVisibility', 'ProbeR', 'ProbeG', 'ProbeB',
+                       'ProbePrevious', 'DirectionalVisibility', 'ActorVisibility', 'SurfaceMoonCloudAtlas'),
+    'Gi': _table('Depth', 'WaterMask', 'LocalVisibility', 'ProbeMetadata', 'ProbeVisibility', 'ProbeR', 'ProbeG',
+                 'ProbeB', 'ProbePrevious', 'NormalBuffer'),
+    'RemovalSmooth': _table('Depth', 'BaselineLighting', 'Scene', 'AmbientOcclusion', 'NormalBuffer',
+                            'LightingBuffer', 'CurrentDistance'),
+    'TemporalLight': _table('Depth', 'WaterMask', 'LightingBuffer', 'BaselineLighting', 'Scene', 'AmbientOcclusion',
+                            'NormalBuffer', 'CurrentDistance', 'SmoothedLighting', 'DepthHistory', 'LightHistory'),
+    'Distance': _table('Depth'),
+    'LocalDirect': _table('Depth', 'BumpMaterial', 'WaterMask', 'NormalBuffer', 'BaselineLighting'),
+    'LocalLighting': {'LocalDepth': 0, 'LocalCube': 1, 'LocalResolved': 1, 'LocalWater': 2, 'LocalNormals': 3,
+                      'LocalBaseline': 4, 'BumpMaterial': 5},
+    'Caster': {'LocalAlpha': 0},
+    'Composite': _table('Depth', 'WaterMask', 'EffectCoverage', 'Scene', 'CurrentDistance', 'LightingBuffer',
+                        'BaselineLighting', 'AmbientOcclusion', 'PrelitDaylight', 'CurrentLocalLighting',
+                        'HdrLinearBase', 'DitherNoise', 'FogBuffer'),
+}
+# Constants one local-light pass reads. They share rows c0-c13 with each other (own Regs upload per pass),
+# so each pass declares only its own; LocalShadowVS gets a separate vertex-stage buffer at binding 18.
+LOCAL_LIGHTING_CONSTANTS = {'LocalImage', 'LocalProjection', 'LocalDepthInfo', 'LocalInverseView', 'LocalPosition',
+                            'LocalColor', 'LocalShadow', 'LocalGain', 'LocalSun', 'LocalShadowOffset', 'BumpControl'}
+CASTER_VERTEX_BINDING = 18
+UV_ONLY = 'float4 main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 { return {entry}(uv); }\n'
+VPOS = ('float4 main([[vk::location(0)]] float2 uv : TEXCOORD0, float4 fragment : SV_Position) : SV_Target0 '
+        '{ return {entry}(uv, fragment.xy - 0.5); }\n')  # D3D9's VPOS has no half-pixel offset
+WIDE = ('float4 main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 '
+        '{ return {entry}(uv, LampPos16, LampColor16); }\n')
+
+
+def mrt_wrapper(struct, fields):
+    out = ''.join(f'    float4 t{i} : SV_Target{i};\n' for i in range(len(fields)))
+    body = ''.join(f'    r.t{i} = o.{field};\n' for i, field in enumerate(fields))
+    return (f'struct NL_Out {{\n{out}}};\n'
+            f'NL_Out main([[vk::location(0)]] float2 uv : TEXCOORD0) {{\n'
+            f'    {struct} o = {{entry}}(uv);\n    NL_Out r;\n{body}    return r;\n}}\n')
+
+
+CASTER_VERTEX = '''struct NL_VertexOut {
+    float4 position : SV_Position;
+    [[vk::location(0)]] float2 uv : TEXCOORD0;
+    [[vk::location(1)]] float4 clip : TEXCOORD7;
+    [[vk::location(2)]] float4 diffuse : COLOR0;
+};
+NL_VertexOut main([[vk::location(0)]] float3 position : POSITION0, [[vk::location(1)]] float2 uv : TEXCOORD0) {
+    LocalCaster c = LocalShadowVS(position, uv);
+    NL_VertexOut o;
+    o.position = c.position; o.uv = c.uv; o.clip = c.clip; o.diffuse = float4(1, 1, 1, 1);
+    return o;
+}
+'''
+CASTER_PIXEL = '''struct NL_Out { float4 native : SV_Target0; float4 depth : SV_Target1; };
+NL_Out main([[vk::location(0)]] float2 uv : TEXCOORD0, [[vk::location(1)]] float4 clip : TEXCOORD7,
+            [[vk::location(2)]] float4 diffuse : COLOR0) {
+    LocalShadowOutput o = LocalShadowPS(uv, clip, diffuse);
+    NL_Out r; r.native = o.native; r.depth = o.depth; return r;
+}
+'''
+LIGHTING_MRT = ('LightingOutput', ('correction', 'baseline', 'daylight'))
+# (generated name, entry, table, wrapper)
+WORLD_LIGHTING_ENTRIES = (
+    *((name, name, 'Lighting', mrt_wrapper(*LIGHTING_MRT)) for name in (
+        'WorldLightingSoft', 'WorldLightingShared', 'WorldLightingUnshadowed', 'WorldLightingUnshadowedGI')),
+    ('WorldGI', 'WorldGI', 'Gi', mrt_wrapper('GIOutput', ('correction', 'prelit'))),
+    ('RemovalSmooth', 'RemovalSmooth', 'RemovalSmooth', UV_ONLY),
+    ('TemporalLight', 'TemporalLight', 'TemporalLight', mrt_wrapper('TemporalOutput', ('light', 'depth'))),
+    ('WorldDistance', 'WorldDistance', 'Distance', UV_ONLY),
+    *((name, name, 'LocalDirect', UV_ONLY) for name in (
+        'LocalDirect', 'LocalDirect1', 'LocalDirectGlint', 'LocalDirect1Glint', 'LocalFlash')),
+    *((name, name, 'LocalDirect', WIDE) for name in ('LocalDirect16', 'LocalDirect16Glint')),
+    *((name, name, 'Composite', VPOS) for name in (
+        'WorldComposite', 'WorldPrelitComposite', 'WorldUnlitComposite', 'WorldProbeLamps')),
+)
+LOCAL_LIGHTING_ENTRIES = ('LocalLighting', 'LocalLightingSoft', 'LocalLightingPcss', 'LocalLightingGlint',
+                          'LocalLightingGlintPcss')
+
+
+def pass_bindings(spirv):
+    """(set, binding) of every decorated variable in a SPIR-V module."""
+    words = struct.unpack(f'<{len(spirv) // 4}I', spirv)
+    sets, bindings, i = {}, {}, 5
+    while i < len(words):
+        count, opcode = words[i] >> 16, words[i] & 0xFFFF
+        if opcode == 71 and words[i + 2] in (33, 34):  # OpDecorate DescriptorSet / Binding
+            (bindings if words[i + 2] == 33 else sets)[words[i + 1]] = words[i + 3]
+        i += max(count, 1)
+    return [(sets.get(target, 0), binding) for target, binding in bindings.items()]
+
+
+def compile_world_lighting_stage(tool, generated, name, source, stage, table, extra_bindings=(16, 17)):
+    """Compile one wrapped HLSL entry; fail when it reads anything outside its pass table (AC-16)."""
+    if len(set(table.values())) > 16:
+        raise SystemExit(f'{name}: pass table needs more than 16 sampler bindings')
+    result = subprocess.run(
+        [str(tool), '--stdin', '-D', '-V', '-S', stage, '-e', 'main', '--hlsl-dx9-compatible',
+         '--target-env', 'vulkan1.2', '-Os', '--spirv-val', '-o', str(generated / (name + '.spv'))],
+        input=source, capture_output=True, encoding='utf-8')
+    if result.returncode:
+        raise SystemExit(f'glslang failed on {name}: {result.stdout}{result.stderr}')
+    spirv = (generated / (name + '.spv')).read_bytes()
+    (generated / (name + '.spv')).unlink()
+    allowed = {*table.values(), *extra_bindings}
+    for descriptor_set, binding in pass_bindings(spirv):
+        if descriptor_set != 0 or binding not in allowed:
+            raise SystemExit(f'{name}: reads a descriptor (set {descriptor_set}, binding {binding}) outside its '
+                             f'pass table {sorted(allowed)}; add the sampler to the table or fix the entry')
+    words = struct.unpack(f'<{len(spirv) // 4}I', spirv)
+    rows = ',\n'.join('    ' + ', '.join(f'0x{w:08x}' for w in words[i:i + 6]) for i in range(0, len(words), 6))
+    (generated / (name + '.h')).write_text(
+        f'#pragma once\n#include <cstdint>\nstatic const uint32_t {name}_spv[] = {{\n{rows}\n}};\n', encoding='utf-8')
+
+
+def compile_world_lighting(tool, generated):
+    """D3D9's lighting, GI, history, local-light, caster and composite entries, one shader per pass."""
+    world = inline_hlsl_includes(shader_sources.world_source_text(
+        northlight_paths.SHADERS / 'world_effects.hlsl').replace('\r\n', '\n'))
+    local = inline_hlsl_includes((northlight_paths.SHADERS / 'local_light_effects.hlsl').read_text(
+        encoding='utf-8').replace('\r\n', '\n'))
+    tables = WORLD_LIGHTING_TABLES
+    wide_rows = ['    float4 LampPos16[16] : packoffset(c84);', '    float4 LampColor16[16] : packoffset(c100);']
+    outputs = []
+
+    def build(name, source, stage, table):
+        compile_world_lighting_stage(tool, generated, 'wl_' + name, source, stage, tables[table],
+                                     (16, 17, CASTER_VERTEX_BINDING))
+        outputs.append((name, table))
+
+    for name, entry, table, wrapper in WORLD_LIGHTING_ENTRIES:
+        extra = wide_rows if wrapper is WIDE else []
+        build(name, rebind_source(world, tables[table], extra) + wrapper.replace('{entry}', entry), 'frag', table)
+    for entry in LOCAL_LIGHTING_ENTRIES:
+        build(entry, rebind_source(local, tables['LocalLighting'], keep=LOCAL_LIGHTING_CONSTANTS)
+              + UV_ONLY.replace('{entry}', entry), 'frag', 'LocalLighting')
+    build('LocalShadowPS', rebind_source(local, tables['Caster'], keep={'LocalMaterial', 'LocalSphere'})
+          + CASTER_PIXEL, 'frag', 'Caster')
+    vertex = rebind_source(local, tables['Caster'], keep={'LocalFaceMatrix'},
+                           cbuffer=('CasterRegs', CASTER_VERTEX_BINDING)) + CASTER_VERTEX
+    build('LocalShadowVS', vertex, 'vert', 'Caster')
+
+    accessors = [f'inline WorldLightingShader {name[0].lower() + name[1:]}() '
+                 f'{{ return {{wl_{name}_spv, sizeof wl_{name}_spv}}; }}' for name, _ in outputs]
+    enums = []
+    for table, bindings in tables.items():
+        enums.append(f'namespace {table[0].lower() + table[1:]} {{ enum : unsigned {{ '
+                     + ', '.join(f'{n} = {b}' for n, b in bindings.items()) + ' }; }')
+    (generated / 'world_lighting.h').write_text('\n'.join([
+        '#pragma once', '#include <cstddef>', '#include <cstdint>',
+        *(f'#include "wl_{name}.h"' for name, _ in outputs),
+        'namespace nlvk {',
+        '// D3D9 screen-lighting entries. Samplers: set 0, one binding table per pass (the enums below); constants: ',
+        f'// binding 16 (D3D9 rows); LocalShadowVS reads its face matrix from its own vertex buffer, binding {CASTER_VERTEX_BINDING}.',
+        'struct WorldLightingShader { const uint32_t* code; std::size_t bytes; };',
+        f'inline constexpr unsigned kCasterVertexBinding = {CASTER_VERTEX_BINDING};',
+        'namespace worldlighting {', *enums, '}',
+        *accessors, '}', '',
+    ]), encoding='utf-8')
 
 
 def compile_aurora(tool, generated):
