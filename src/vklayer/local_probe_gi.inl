@@ -81,8 +81,8 @@ nlvk::LocalProbeGi::Field localProbeGi(Device* dev,const nlvk::FrameState& state
     const auto snapped=[](float v){return std::round(v/GI::Spacing)*GI::Spacing;};
     GI::Request request{state.map,{snapped(state.position[0]),snapped(state.position[1]),snapped(state.position[2])},
                         {state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]},
-                        {state.direct[0],state.direct[1],state.direct[2]},settings.probeGiRays,settings.probeGiBounces,settings.probeGiFast};
-    if(settings.catalogueLamps){
+                        {state.direct[0],state.direct[1],state.direct[2]},settings.gi.rays,settings.gi.bounces,settings.gi.fastBvh};
+    if(settings.lights.on){
         for(unsigned i=0;i<lamps.count;++i){
             const auto& p=lamps.position[i];const auto& colour=lamps.color[i];
             if(colour[3]<=0.f)continue; // Native static probes exclude transient lights.
@@ -136,7 +136,7 @@ bool drawLocalProbeGi(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     rows[6][0]=state.position[0]-field.origin.x;
     rows[6][1]=state.position[1]-field.origin.y;
     rows[6][2]=state.position[2]-field.origin.z;
-    rows[7][0]=settings.probeGiStrength/120.f;
+    rows[7][0]=settings.gi.strength/120.f;
     rows[7][1]=std::pow(std::clamp(std::max({state.ambient[0],state.ambient[1],state.ambient[2]}),0.f,1.f),2.2f);
     if(state.fog.on){
         rows[23][0]=state.fog.x;rows[23][1]=state.fog.y;rows[23][2]=state.fog.power;

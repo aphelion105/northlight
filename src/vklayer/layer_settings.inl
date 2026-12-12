@@ -151,10 +151,15 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     flag("NORTHLIGHT_TEST_FOG_CLOUDS", s.fogClouds);
     flag("NORTHLIGHT_TEST_GODRAYS", s.godrays);
     // Per-pass isolation: the shared keys cannot switch one gated pass off while a sibling stays on.
-    flag("NORTHLIGHT_TEST_CATALOGUE_LAMPS", s.catalogueLamps);
+    flag("NORTHLIGHT_TEST_CATALOGUE_LAMPS", s.lights.on);
     flag("NORTHLIGHT_TEST_CATALOGUE_FOG", s.catalogueFog);
     flag("NORTHLIGHT_TEST_EQUIPMENT_FOG", s.equipmentFog);
-    flag("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOWS", s.cataloguePointShadows);
+    flag("NORTHLIGHT_TEST_CATALOGUE_POINT_SHADOWS", s.lights.pointShadows);
+    // The flags above set only the switches; give the tuning the D3D9 Quality values the shared mapping would have set.
+    if (s.lights.on || s.catalogueFog || s.equipmentFog || s.lights.pointShadows) {
+        if (!s.lights.limit) s.lights.limit = 64;
+        if (!s.lights.shadowDistance) s.lights.shadowDistance = 48;
+    }
     flag("NORTHLIGHT_TEST_REGIONAL_FOG", s.regionalFog);
     flag("NORTHLIGHT_TEST_TIDEGLASS_SURFACE", s.tideglassSurface);
     flag("NORTHLIGHT_TEST_TIDEGLASS_UNDERWATER", s.tideglassUnderwater);

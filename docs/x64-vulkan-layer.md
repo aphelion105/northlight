@@ -72,12 +72,12 @@ proxy, through the same settings service, and no longer from `debug.ini` or
   follow the shared keys. Every other effect is gated: sky clouds, celestial
   effects, Aurora and regional appearance (Sky), regional fog and spell fog (Fog), static and actor
   shadows (Directional shadows), catalogue lamps, catalogue-lamp fog, point
-  shadows, equipment fog and probe GI (Local lights and GI), WMO cavity and
+  shadows, equipment fog and probe GI (Local lights, GI), WMO cavity and
   terrain weather (Materials), and all Tideglass passes (Tideglass).
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
   `NORTHLIGHT_VKLAYER_EVIDENCE=1` for every family, or a comma-separated list
-  of family names (`AoBloom`, `Sky`, `Fog`, `Shadows`, `LightsGi`, `Materials`,
+  of family names (`AoBloom`, `Sky`, `Fog`, `Shadows`, `Lights`, `Gi`, `Materials`,
   `ScreenWeather`, `Tideglass`, `Hdr`, `Settings`; case-insensitive; unknown
   names are logged once and ignored) for only those (environment only; the
   launcher's `-Evidence` sets `1`, `-Evidence AoBloom` a list; the benchmark's
@@ -353,7 +353,7 @@ Working:
   converts snow on the lens to water and reduces frost. If geometry is absent
   for the current region, the weather draw still drives the lens effect.
 - **Catalogue lamps in fog.** With `LocalLights` and `WorldFog` on, the layer scatters light from authored catalogue
-  emitters (gated, Local lights and GI). It uses the current exterior imported or regional atmosphere and
+  emitters (gated, Local lights). It uses the current exterior imported or regional atmosphere and
   its terrain field. `LocalLightLimit` (capped at 64 in the layer) bounds both the surface and volume
   paths. The half-resolution pass clips light at opaque depth. The composite
   preserves protected water, transparent effects and the destination alpha.

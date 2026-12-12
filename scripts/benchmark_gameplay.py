@@ -1539,7 +1539,7 @@ def stage_native_shadow_quality(profile_lines):
     return kept + ['SET extShadowQuality "0"']
 
 
-EVIDENCE_FAMILIES = ('AoBloom', 'Sky', 'Fog', 'Shadows', 'LightsGi', 'Materials', 'ScreenWeather', 'Tideglass', 'Hdr', 'Settings')
+EVIDENCE_FAMILIES = ('AoBloom', 'Sky', 'Fog', 'Shadows', 'Lights', 'Gi', 'Materials', 'ScreenWeather', 'Tideglass', 'Hdr', 'Settings')
 
 
 def evidence_family(value):

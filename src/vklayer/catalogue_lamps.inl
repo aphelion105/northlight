@@ -80,8 +80,8 @@ bool drawCatalogueLamps(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     pass.textures[2]={water.view};pass.textures[3]={effect.view};pass.textures[14]={normals->view};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     unsigned shadowSource=0;
-    if(settings.cataloguePointShadows){
-        if(const auto* atlas=drawCataloguePointShadow(dev,cb,frame,state,selected,float(settings.cataloguePointShadowDistance),shadowSource)){
+    if(settings.lights.pointShadows){
+        if(const auto* atlas=drawCataloguePointShadow(dev,cb,frame,state,selected,float(settings.lights.shadowDistance),shadowSource)){
             for(unsigned row=40;row<56;++row)std::fill_n(rows[row],4,-1.f);
             rows[40+shadowSource/4][shadowSource%4]=0.f;
             pass.code=PointLightingCatalogueShadow_frag_spv;pass.bytes=sizeof PointLightingCatalogueShadow_frag_spv;

@@ -124,10 +124,10 @@ KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffec
                   'shadow_contact': 'Shadows', 'actor_radius': 'Shadows', 'actor_budget': 'Shadows', 'min_skinned': 'Shadows',
                   'actor_cpu': 'Shadows', 'actor_detail': 'Shadows', 'shadow_provider': 'Shadows',
                   'pivot_correction': 'Shadows', 'cache_slices': 'Shadows', 'blob_shadows': 'Shadows',
-                  'blob_strength': 'Shadows', 'disable_terrain_shadows': 'Shadows', 'catalogue_lamps': 'LightsGi', 'probe_gi': 'LightsGi',
-                  'probe_gi_strength': 'LightsGi', 'catalogue_lamp_limit': 'LightsGi', 'catalogue_fog': 'Fog',
-                  'equipment_fog': 'Fog', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
-                  'catalogue_point_shadows': 'LightsGi,Shadows', 'static_mirror': 'Tideglass'}
+                  'blob_strength': 'Shadows', 'disable_terrain_shadows': 'Shadows', 'catalogue_lamps': 'Lights', 'probe_gi': 'Gi',
+                  'probe_gi_strength': 'Gi', 'catalogue_lamp_limit': 'Lights', 'catalogue_fog': 'Fog,Lights',
+                  'equipment_fog': 'Fog,Lights', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
+                  'catalogue_point_shadows': 'Lights,Shadows', 'static_mirror': 'Tideglass'}
 # Gated families switch on with the evidence variable; keep every gated pass off unless a case asks for it.
 GATED_OFF = {'WorldShadows': 0, 'LocalLights': 0, 'GI': 0, 'SkyClouds': 0, 'AuroraStrength': 0, 'CelestialEffects': 0,
              'AutoCavity': 0, 'SpellFog': 0}
