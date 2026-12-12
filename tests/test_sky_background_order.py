@@ -33,6 +33,7 @@ fixture = r'''
 #include <optional>
 #include <string>
 #include "forever_atmosphere.h"
+#include "horizon_haze.h"
 #include "quality_settings.h"
 #include "world_draw_domain.h"
 struct Texture {};
