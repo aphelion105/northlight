@@ -95,10 +95,10 @@ static bool readsBack(const Draw& d){ // byte-exact for small regions; head, tai
     for(std::size_t k=0;k<words;k+=(k<512||k+512>=words)?1:stride)if(!same(k))return false;
     return true;
 }
-struct Sim {long frame=0;std::mt19937 rng{20260};std::mt19937 latencyRng{7};int fixedLatency=-1;long frameLatency=0;bool failQueries=false;long liveQueries=0,created=0,issued=0;} sim;
+struct Sim {long frame=0;std::mt19937 rng{20260};std::mt19937 latencyRng{7};int fixedLatency=-1;long frameLatency=0;bool failQueries=false,failIssue=false;long liveQueries=0,created=0,issued=0;} sim;
 struct FakeQuery final:IDirect3DQuery9 {
     long doneFrame=LONG_MAX;bool isIssued=false;unsigned long refs=1;
-    HRESULT Issue(DWORD)override{isIssued=true;doneFrame=sim.frame+1+sim.frameLatency;++sim.issued;return S_OK;} // the frame ended: complete `latency` frames after the next frame starts
+    HRESULT Issue(DWORD)override{if(sim.failIssue)return -1;isIssued=true;doneFrame=sim.frame+1+sim.frameLatency;++sim.issued;return S_OK;} // the frame ended: complete `latency` frames after the next frame starts
     HRESULT GetData(void*,DWORD,DWORD)override{return isIssued&&doneFrame<=sim.frame?S_OK:S_FALSE;}
     unsigned long AddRef()override{return ++refs;}
     unsigned long Release()override{const unsigned long r=--refs;if(!r){--sim.liveQueries;delete this;}return r;}
@@ -284,6 +284,36 @@ static void frameFence(){
     CHECK(sim.created==0&&c.spans.size()>=1&&!c.spans.back().query);h.endFrame();Ring::reset(c,0,h);
     std::puts("PASS frame fence: one CreateQuery and one Issue per frame with placements, none otherwise, same-frame spans never done");
 }
+static void pooledFrameFence(){
+    resetSim();auto& h=fence();h.preallocate(&gDevice);
+    const auto allocated=sim.created;
+    CHECK(allocated>1);
+    std::vector<IDirect3DQuery9*> held;
+    for(long f=0;f<allocated;++f){
+        sim.frame=f;sim.frameLatency=0;
+        auto* q=h.issue();CHECK(q&&!h.done(q));
+        held.push_back(q);
+        auto* same=h.issue();CHECK(same==q);h.release(same);
+        CHECK(h.endFrame());
+    }
+    // Completion alone does not let the pool overwrite a live span's event.
+    sim.frame=allocated;
+    CHECK(h.done(held.front())&&!h.issue()&&sim.created==allocated);
+    CHECK(h.endFrame());h.release(held.front());
+    auto* recycled=h.issue();CHECK(recycled==held.front()&&!h.done(recycled));
+    sim.failIssue=true;CHECK(!h.endFrame()&&!h.done(recycled));h.release(recycled);
+    sim.failIssue=false;
+    for(size_t i=1;i<held.size();++i)h.release(held[i]);
+    auto* abandoned=h.issue();CHECK(abandoned&&abandoned!=recycled);
+    h.drop();CHECK(!h.done(abandoned));h.release(abandoned);
+    for(long f=allocated+1;f<allocated+120;++f){
+        sim.frame=f;sim.frameLatency=3;auto* q=h.issue();
+        CHECK(q&&q!=recycled&&!h.done(q));h.release(q);CHECK(h.endFrame());
+    }
+    CHECK(sim.created==allocated);
+    h.resetPool();CHECK(!sim.liveQueries);
+    std::puts("PASS pooled frame fence: bounded allocations, protection of live spans, exhaustion, fault and reset");
+}
 // The live terrain IB is drawn again on reuse frames without a place(): touch() re-tags its newest span with the current frame's fence, so a later
 // place() that wraps onto it cannot NOOVERWRITE a slice whose draws of the last reuse frame are still in flight. Without the touch it does.
 static bool liveReuseViolates(bool useTouch,int late){
@@ -309,6 +339,6 @@ static void liveReuse(){
 int main(int argc,char** argv){
     readBackFlags();majors();
     longRun(argc>1?unsigned(std::atoi(argv[1])):2000);
-    steadyStates(argc>2?unsigned(std::atoi(argv[2])):500);failedQueries();frameFence();liveReuse();
+    steadyStates(argc>2?unsigned(std::atoi(argv[2])):500);failedQueries();frameFence();pooledFrameFence();liveReuse();
     std::puts("dxvk3 lock flags: read-back gate, version parse, fence-checked rings vs the DXVK 3.1.1 lock model passed");
 }

@@ -158,6 +158,14 @@ static void syntheticRuns(){
     };
     assert(run(true)&&(device.commands==std::vector<Command>{bind0,merged,bind1,other}));
     assert(run(false)&&(device.commands==std::vector<Command>{bind0,first,second,bind1,other}));
+    float outside[16];std::copy_n(m,16,outside);outside[12]=100.f;
+    for(bool listed:{false,true}){
+        device.commands.clear();
+        NorthlightCelestialTerrain::RunStats empty;
+        const auto bind=[](UINT,UINT&){assert(false&&"An empty mask must not bind or prepare a target");return false;};
+        assert(NorthlightCelestialTerrain::submitMask(&device,plan.batches,list,listed,P::PageIndexLimit,outside,bind,empty));
+        assert(!empty.accepted&&!empty.runs&&!empty.triangles&&device.commands.empty());
+    }
     failBind=true;
     assert(!run(true)&&(device.commands==std::vector<Command>{bind0,merged,bind1}));
     failBind=false;
@@ -165,7 +173,7 @@ static void syntheticRuns(){
     assert(!run(true)&&(device.commands==std::vector<Command>{bind0,merged}));
     device.failDraw=false;
     assert(run(true)&&(device.commands==std::vector<Command>{bind0,merged,bind1,other}));
-    std::puts("PASS celestial mask submission: exact merged and fallback commands, bind/draw failure stops, retry rebinds both pages");
+    std::puts("PASS celestial mask submission: exact merged and fallback commands, no target preparation for an empty mask, bind/draw failure stops, retry rebinds both pages");
 #endif
 }
 // Loads the near scenes and the far terrain around c the way the renderer's mesh commit does, and plans the pages.

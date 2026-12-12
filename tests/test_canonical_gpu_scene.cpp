@@ -57,6 +57,35 @@ static void indexPlacementControls(){
  assert(!alive);std::puts("CANONICAL_INDEX_PLACEMENT_PASS caps failure invalid_index effective_addresses exact");
 }
 
+static void nativeShadowPageControls(){
+ using namespace NorthlightGpuScene;
+ NativeStore scene;scene.enableNativeShadowPages();
+ NativeClient cache(scene,Consumer::Shadow);
+ Device device;Binding first,second,third;
+ auto a=authored(310),b=authored(311,false,false),c=authored(312);
+ auto promote=[&](unsigned frame,const Owner& mesh,Binding& binding){
+  scene.setFrame(frame);
+  assert(!cache.bind(&device,mesh,binding.vb,binding.ib,admit,binding.at));
+  scene.setFrame(frame+1);
+  assert(!cache.bind(&device,mesh,binding.vb,binding.ib,admit,binding.at)&&cache.commitPending());
+  assert(cache.bind(&device,mesh,binding.vb,binding.ib,admit,binding.at)&&exact(*mesh,binding));
+ };
+ promote(1,a,first);promote(3,b,second);promote(5,c,third);
+ auto cold=authored(313);Binding deferred;
+ scene.setFrame(7);cache.bind(&device,cold,deferred.vb,deferred.ib,admit,deferred.at);
+ scene.setFrame(8);scene.allowShadowAllocations(false);
+ assert(!cache.bind(&device,cold,deferred.vb,deferred.ib,admit,deferred.at)&&cache.commitPending());
+ assert(cache.bind(&device,cold,deferred.vb,deferred.ib,admit,deferred.at)&&exact(*cold,deferred));
+ assert(device.calls==2&&cache.batchStats().batches==1);
+ assert(first.vb[0]==second.vb[0]&&first.vb[0]==third.vb[0]&&first.ib==third.ib&&!second.ib);
+ assert(first.at.vertexBase<second.at.vertexBase&&second.at.vertexBase<third.at.vertexBase);
+ assert(first.at.indexStart<third.at.indexStart&&exact(*a,first)&&exact(*b,second)&&exact(*c,third));
+ assert(cache.chargedBytes()<=cache.limit());
+ scene.clearAll();
+ assert(exact(*a,first)&&exact(*b,second)&&exact(*c,third));
+ std::puts("NATIVE_SHADOW_PAGE_PASS append reuses VB/IB exact indexed and nonindexed geometry retained through clear");
+}
+
 static void sceneControls(){
  using namespace NorthlightGpuScene;NativeStore scene;NativeClient mat(scene,Consumer::Material),shadow(scene,Consumer::Shadow);Device d;auto m=authored(11);Binding first,second;
  NativeStore shared(true);const auto total=NativeStore::MaterialLimit+NativeStore::ShadowLimit;
@@ -434,7 +463,7 @@ int main(int argc,char** argv){
  if(argc>2){const auto overlap=argc>3?unsigned(std::stoul(argv[3])):100;const bool canonical=std::string(argv[2])=="canonical";
   auto r=canonical?unified(meshes,false,overlap):run(meshes,true,false,96,overlap);
   std::printf("CANONICAL_SCENE_TIMING canonical=%u overlap=%u cpuMs=%.6f uploads=%zu fallbackBytes=%zu peak=%zu creates=%u digest=%llu\n",canonical,overlap,r.ms,r.uploaded,r.up,r.peak,r.creates,(unsigned long long)r.digest);return 0;}
- presentTail();assert(!alive);indexWidthControls();indexPlacementControls();sceneControls();assert(!alive);faultsAndCollisions();assert(!alive);limitsAndClock();assert(!alive);boundedCommits();reentrantAdmission();reentrantTimeBudget();batchPreservation();retiredBatchMembers();partialTrimOrder();fragmentedBatches();automaticPressure();repeatedOwnerPressure();protectedClock();entryRehashLifetime();countPressureControls();
+ presentTail();assert(!alive);indexWidthControls();indexPlacementControls();nativeShadowPageControls();sceneControls();assert(!alive);faultsAndCollisions();assert(!alive);limitsAndClock();assert(!alive);boundedCommits();reentrantAdmission();reentrantTimeBudget();batchPreservation();retiredBatchMembers();partialTrimOrder();fragmentedBatches();automaticPressure();repeatedOwnerPressure();protectedClock();entryRehashLifetime();countPressureControls();
  for(unsigned overlap:{0u,50u,100u}){auto reference=run(meshes,true,true,96,overlap),current=unified(meshes,true,overlap),rebuilt=unified(meshes,true,overlap,96,true);
   std::printf("CANONICAL_SCENE_CHECK overlap=%u reference=%llu current=%llu reconstructed=%llu uploads=%zu/%zu fallback=%zu/%zu\n",overlap,(unsigned long long)reference.digest,(unsigned long long)current.digest,(unsigned long long)rebuilt.digest,reference.uploaded,current.uploaded,reference.up,current.up);
   // Earlier residency replaces repeated UP transfers: compare all transferred
