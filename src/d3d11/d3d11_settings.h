@@ -2,9 +2,39 @@
 #include "settings_store.h"
 #include "quality_settings.h"
 #include "hdr_settings_contract.h"
+#include "../overlay/settings_index_ui.h"
+#include "../overlay/settings_index_catalog.h"
+#include <sstream>
 
 namespace nl11 {
-struct SettingsOverlay {
+namespace Index=NorthlightIndex;
+struct SettingsOverlay : Index::PanelUI {
+    using Page=Index::Page;
+    struct Control {
+        Page page;
+        unsigned file;
+        const char* key;
+        const char* label;
+        float initial,low,high;
+        bool integer;
+        const Index::Group* group=nullptr;
+        bool advanced=false;
+        bool isSkyStyle()const{return file==0&&std::strcmp(key,"CelestialStyle")==0;}
+        bool onOverview()const{
+            if(file==2)for(const auto* name:Index::QuickWaterKeys)if(std::strcmp(key,name)==0)return true;
+            return file==0&&low==0&&high==1;
+        }
+        std::string format(float v)const{
+            if(isSkyStyle())return NorthlightQuality::celestialStyleName(v!=0);
+            return integer?std::to_string(int(v)):std::to_string(v);
+        }
+    };
+    std::vector<Control> controls;
+    std::array<std::vector<const Index::Group*>,std::size(Index::Pages)> controlGroups;
+    int selected=0;
+    std::string lastQuery,highlight;
+    std::vector<std::pair<int,std::size_t>> hits;
+    bool reveal=false;
     using Images=std::array<NorthlightSettings::FileImage,NorthlightSettings::FileCount>;
     NorthlightSettings::Store store;
     Images saved;
@@ -15,7 +45,9 @@ struct SettingsOverlay {
     bool loaded=false,reload=false;
 
     explicit SettingsOverlay(const std::filesystem::path &root):
-        store(root,200,NorthlightSettings::WaterSettings::Embedded) {}
+        store(root,200,NorthlightSettings::WaterSettings::Embedded) {
+        navigation.pins={"GIStrength","ShadowStrength","AOStrength"};
+    }
 
     static constexpr unsigned files[]={0,1,NorthlightSettings::WaterFile};
     static constexpr const char *sections[]={"Quality","Renderer","Water"};
@@ -30,7 +62,7 @@ struct SettingsOverlay {
                 quality=NorthlightQuality::load(&input,nullptr,warnings);
             }
         }
-        saved=std::move(next); loaded=true; edits.clear();
+        saved=std::move(next); edits.clear(); describe(); loaded=true;
     }
     void save() {
         auto after=saved;
@@ -39,6 +71,8 @@ struct SettingsOverlay {
             bool changed=false;
             for (const auto &[field,value]:edits) if (field.first==i) {
                 doc.set(sections[i],field.second,&value); changed=true;
+                if(i==2&&field.second=="ReflectionScenery"&&value=="1"&&values[2]["screenreflections"]=="0")
+                    doc.set(sections[i],"ScreenReflections",nullptr);
             }
             if (changed) after[files[i]]={true,doc.bytes()};
         }
@@ -47,94 +81,208 @@ struct SettingsOverlay {
         reload=true; read();
         status=outputChange?"Settings saved. Restart the client to change the HDR output mode.":"Settings saved.";
     }
-    const std::string &value(unsigned group,const char *key) {
-        auto found=edits.find({group,key});
-        return found!=edits.end()?found->second:values[group][NorthlightSettings::lower(key)];
-    }
-    void control(unsigned group,const char *key,const char *label,float initial,float low,float high,bool integer) {
-        const std::string &current=value(group,key);
-        float v=initial;
-        if (!current.empty()) {
-            float parsed;
-            if (NorthlightHdrSettingsContract::parse(current,parsed)) v=std::clamp(parsed,low,high);
+    // This host exposes only the controls consumed by its frame-boundary reload.
+    // The catalog is rebuilt on file reload, never by scanning keys every frame.
+    void describe() {
+        controls.clear();
+        hits.clear();lastQuery.clear();
+        // Keep only the backend capability list here. Labels and destinations
+        // come from the same catalog as the standalone and source-linked hosts.
+        const auto supported=Index::words(
+            "Effects GI GIStrength ContactAO AOStrength LocalLights PointShadows WorldShadows ShadowStrength "
+            "ActorShadows DisableOriginalTerrainShadows BlobShadows BlobShadowStrength AutoBump AutoBumpStrength "
+            "AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance SpellFog Weather RainLens SnowLens "
+            "CelestialEffects CelestialStyle SkyClouds SkyCloudCoverage WorldFog FogClouds Godrays");
+        for(const auto& item:Index::Pages)for(const auto& key:Index::qualityKeys(item.page)){
+            if(std::find(supported.begin(),supported.end(),key)==supported.end())continue;
+            for(const auto& f:NorthlightQuality::Keys)if(key==f.name){
+                controls.push_back({item.page,0,f.name,Index::Labels.at(key),float(f.get(quality)),float(f.low),float(f.high),true});
+                break;
+            }
         }
+        auto water=[&](const char* key,float maximum=1,float fallback=1){
+            controls.push_back({Page::Water,2,key,Index::Labels.at(key),fallback,0,maximum,maximum==1});
+        };
+        // The embedded renderer reads [Water] Enable directly on reload.
+        water("Enable");water("Ripples");water("FineHighlights",1,0);
+        water("WaveStrength",4);water("FoamStrength",4);water("RainRingStrength",10);
+        water("ReflectionScenery",1,values[2]["reflectionproducer"]=="3"?1.f:0.f);
+        water("Underwater");water("UnderwaterScenery",1,0);water("UnderwaterDaylight");
+        water("Slime");water("Lava");
+        namespace HDR=NorthlightHdrSettingsContract;
+        for(unsigned i=0;i<HDR::Count;++i){
+            if(i==HDR::ColorSpace)continue; // This host always uses scRGB for HDR.
+            const auto& k=HDR::Keys[i];
+            const auto& v=values[1][NorthlightSettings::lower(k.name)];
+            const float initial=i==HDR::Enabled&&v.empty()?0:HDR::read(k,v);
+            const char* label=i==HDR::Enabled?"Enable HDR (restart required)":i==HDR::ExposureMode?"Automatic exposure":
+                i==HDR::PeakMode?"Use display peak":Index::Labels.at(k.name);
+            controls.push_back({Page::Renderer,1,k.name,label,initial,k.low,k.high,k.step==1});
+        }
+        for(auto& list:controlGroups)list.clear();
+        for(auto& view:pageGroups)view.canFold=view.hasAdvanced=false;
+        std::array<unsigned,std::size(Index::Pages)> counts{};
+        Index::Mask visible=0;
+        for(auto& c:controls){
+            visible|=Index::bit(c.page);
+            ++counts[unsigned(c.page)];
+            c.group=Index::groupFor(c.page,c.key);
+            if(c.group){
+                auto& view=pageGroups[unsigned(c.page)];
+                auto& list=controlGroups[unsigned(c.page)];
+                if(std::find(list.begin(),list.end(),c.group)==list.end())list.push_back(c.group);
+                c.advanced=Index::inList(c.group->advanced,c.key);
+                view.hasAdvanced|=c.advanced;
+            }
+            if(c.file==2){
+                float v;
+                if(HDR::parse(values[c.file][NorthlightSettings::lower(c.key)],v))c.initial=std::clamp(v,c.low,c.high);
+                if(std::strcmp(c.key,"ReflectionScenery")==0&&values[2]["screenreflections"]=="0")c.initial=0;
+            }
+        }
+        for(const auto& item:Index::Pages){
+            const auto i=unsigned(item.page);
+            pageGroups[i].canFold=counts[i]>5&&controlGroups[i].size()>1;
+        }
+        navigation.filter(visible);
+    }
+    void row(const Control& c){
+        const auto key=std::make_pair(c.file,std::string(c.key));
+        const auto edit=edits.find(key);
+        float v=c.initial;
+        if(edit!=edits.end()){
+            if(c.isSkyStyle())v=edit->second=="Forever"?1.f:0.f;
+            else NorthlightHdrSettingsContract::parse(edit->second,v);
+        }
+        ImGui::PushID(c.key);
+        ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(highlight==c.key?Index::Ice:edit!=edits.end()?Index::Amber:Index::Text,"%s",c.label);
+        ImGui::PopTextWrapPos();
+        if(reveal&&highlight==c.key){ImGui::SetScrollHereY(.5f);reveal=false;}
+        Index::hint(std::strcmp(c.key,"ReflectionScenery")==0?"Off keeps sky reflections. On also reflects scenery.":c.key);
+        ImGui::TableSetColumnIndex(1);
         bool changed;
-        if (integer && low==0 && high==1) {
-            bool b=v!=0; changed=ImGui::Checkbox(label,&b); v=b?1.f:0.f;
-        } else if (integer) {
-            int n=int(v); changed=ImGui::SliderInt(label,&n,int(low),int(high)); v=float(n);
-        } else changed=ImGui::SliderFloat(label,&v,low,high,"%.2f");
-        if (changed) edits[{group,key}]=integer?std::to_string(int(v)):std::to_string(v);
+        if(c.isSkyStyle()){
+            bool forever=v!=0;
+            changed=Index::skyStyle(forever);
+            v=forever?1.f:0.f;
+        }else if(c.integer&&c.low==0&&c.high==1){
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-1.48f*ImGui::GetFrameHeight()));
+            bool on=v!=0;changed=Index::toggle("##value",on);v=on?1.f:0.f;
+        }else{
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if(c.integer){
+                int n=int(v);changed=sliders.draw(n,int(c.low),int(c.high),"%d");v=float(n);
+            }else changed=sliders.draw(v,c.low,c.high,"%.2f");
+        }
+        if(changed){
+            if(v==c.initial)edits.erase(key);
+            else edits[key]=c.format(v);
+            status.clear();
+        }
+        ImGui::TableSetColumnIndex(2);Index::pinButton(navigation,c.key);
+        ImGui::PopID();
     }
-    void qualityControl(const char *key,const char *label) {
-        for (const auto &field:NorthlightQuality::Keys) if (!std::strcmp(field.name,key)) {
-            control(0,key,label,float(field.get(quality)),float(field.low),float(field.high),true);
-            return;
+    void page(){
+        if(navigation.page==Page::Pinned&&navigation.pins.empty()){
+            ImGui::TextWrapped("Use the pin beside a setting to keep it here for this session.");return;
+        }
+        const auto page=navigation.page;
+        const auto& list=controlGroups[unsigned(page)];
+        if(groups().canFold){
+            for(const auto* group:list){
+                ImGui::PushID(group->id);
+                const bool target=reveal&&Index::groupFor(page,highlight)==group;
+                if(groups().heading(group->title,target)&&Index::beginRows("controls")){
+                    for(const auto& c:controls)if(c.group==group&&(!c.advanced||groups().advanced))row(c);
+                    ImGui::EndTable();
+                }
+                ImGui::PopID();
+            }
+        }
+        // Overview, pins and short pages need no intermediate headings.
+        if(!Index::beginRows("controls"))return;
+        if(page==Page::Overview)for(const auto& c:controls)if(c.isSkyStyle())row(c);
+        for(const auto& c:controls){
+            if(page==Page::Pinned){if(navigation.pinned(c.key))row(c);}
+            else if(page==Page::Overview){
+                if(c.file==0&&c.onOverview()&&!c.isSkyStyle())row(c);
+                if(c.file==0&&std::strcmp(c.key,"Effects")==0)
+                    for(const auto& water:controls)if(water.file==2&&water.onOverview())row(water);
+            }
+            else if(c.page==page&&(!groups().canFold||!c.group)&&(!c.advanced||groups().advanced))row(c);
+        }
+        ImGui::EndTable();
+    }
+    void results(){
+        const auto query=Index::searchWords(searchText.data());
+        if(query!=lastQuery){
+            lastQuery=query;selected=0;hits.clear();
+            const auto tokens=Index::words(query.c_str());
+            for(std::size_t i=0;i<controls.size();++i){
+                const auto& c=controls[i];
+                const auto& item=Index::info(c.page);
+                const auto terms=Index::searchWords(std::string(c.label)+" "+c.key+" "+(c.group?c.group->title:"")+" "+item.group+" "+item.title+" "+item.aliases+(c.isSkyStyle()?" Default Forever":""));
+                const int score=Index::matchScore(tokens,query,terms,Index::searchWords(c.key),Index::searchWords(c.label));
+                if(score>=0)hits.emplace_back(-score,i);
+            }
+            std::sort(hits.begin(),hits.end());
+        }
+        if(hits.empty()){ImGui::TextDisabled("No matches. Try a setting name or INI key.");return;}
+        const int n=int(hits.size());
+        selected=(selected+n+int(searchDown)-int(searchUp))%n;
+        for(int i=0;i<n;++i){
+            const auto& c=controls[hits[i].second];
+            const std::string name=std::string(Index::info(c.page).title)+" / "+c.label+"##"+c.key;
+            if(ImGui::Selectable(name.c_str(),i==selected)||(searchEnter&&i==selected)){
+                navigation.visit(c.page);if(c.advanced)groups().advanced=true;highlight=c.key;reveal=true;searchText[0]=0;return;
+            }
+            if(i==selected&&(searchDown||searchUp))ImGui::SetScrollHereY(.5f);
         }
     }
-    void draw() {
-        try {
-            if (!loaded) read();
-            qualityControl("Effects","Enable world effects");
-            if (ImGui::CollapsingHeader("World lighting")) {
-                qualityControl("WorldShadows","Directional shadows");
-                qualityControl("ShadowStrength","Shadow strength (%)");
-                qualityControl("ActorShadows","Character shadows");
-                qualityControl("PointShadows","Local light shadows");
-                qualityControl("DisableOriginalTerrainShadows","Disable original terrain shadows");
-                qualityControl("BlobShadows","Round ground shadows");
-                qualityControl("BlobShadowStrength","Ground shadow strength (%)");
-                qualityControl("LocalLights","Local lighting");
-                qualityControl("GI","Global illumination");
-                qualityControl("GIStrength","Indirect light strength");
-                qualityControl("ContactAO","Ambient occlusion");
-                qualityControl("AOStrength","Ambient occlusion strength (%)");
-            }
-            if (ImGui::CollapsingHeader("Sky and weather")) {
-                qualityControl("CelestialEffects","Enhanced sun and moon");
-                qualityControl("SkyClouds","Show sky clouds");
-                qualityControl("SkyCloudCoverage","Cloud cover (%)");
-                qualityControl("WorldFog","Atmospheric fog");
-                qualityControl("SpellFog","Fog on spell effects");
-                qualityControl("FogClouds","Ground fog banks");
-                qualityControl("Godrays","Light shafts");
-                qualityControl("Weather","Enhanced weather");
-                qualityControl("RainLens","Rain on the lens");
-                qualityControl("SnowLens","Snow on the lens");
-            }
-            if (ImGui::CollapsingHeader("Materials and water")) {
-                qualityControl("AutoBump","Material detail");
-                qualityControl("AutoBumpStrength","Normal map strength (%)");
-                qualityControl("AutoCavity","Material cavity shading");
-                qualityControl("AutoCavityStrength","Cavity shading strength (%)");
-                qualityControl("AutoMaterialOcclusionDistance","Material occlusion range (yd)");
-                control(2,"WaveStrength","Wave strength",1,0,4,false);
-                control(2,"FoamStrength","Foam strength",1,0,4,false);
-                control(2,"RainRingStrength","Rain ring strength",1,0,10,false);
-                control(2,"Underwater","Underwater effects",1,0,1,true);
-            }
-            if (ImGui::CollapsingHeader("HDR output")) {
-                using namespace NorthlightHdrSettingsContract;
-                const char *labels[]={"Enable HDR (restart required)","World white (nits)","HUD white (nits)","Manual peak (nits)",
-                    "Contrast","Exposure (EV)","Automatic exposure","Use display peak","Bloom strength","Legacy highlight expansion (EV)",
-                    "Minimum automatic exposure (EV)","Maximum automatic exposure (EV)","Light adaptation (seconds)",
-                    "Dark adaptation (seconds)","Wide bloom",nullptr}; // D3D11 presents HDR in scRGB.
-                static_assert(std::size(labels)==Count);
-                for (unsigned i=0;i<Count;++i) {
-                    if (!labels[i]) continue;
-                    const auto &k=Keys[i];
-                    const float initial=i==Enabled && value(1,k.name).empty()?0:NorthlightHdrSettingsContract::read(k,value(1,k.name));
-                    control(1,k.name,labels[i],initial,k.low,k.high,k.step==1);
+    void draw(){
+        try{
+            if(!loaded)read();
+            Index::Theme theme(ImGui::GetFontSize()/16.f);
+            const auto previous=navigation.page;
+            toolbar(navigation);
+            const float footer=ImGui::GetFrameHeightWithSpacing()+ImGui::GetTextLineHeightWithSpacing()*2;
+            if(searchText[0]){
+                if(ImGui::BeginChild("search-results",{0,-footer}))results();
+                ImGui::EndChild();
+            }else{
+                Index::Mask changed=0;
+                for(const auto& c:controls)if(edits.count({c.file,c.key})){
+                    changed|=Index::bit(c.page);
+                    if(c.onOverview())changed|=Index::bit(Page::Overview);
+                    if(navigation.pinned(c.key))changed|=Index::bit(Page::Pinned);
                 }
+                const auto restart=edits.count({1,"ExperimentalHDR"})?Index::bit(Page::Renderer):0;
+                Index::body(*this,footer,changed,restart,[](Index::Page){},[&]{
+                    if(previous!=navigation.page)highlight.clear();
+                    page();
+                });
             }
-            ImGui::BeginDisabled(edits.empty());
-            const bool apply=ImGui::Button("Save and apply");
-            ImGui::EndDisabled();
-            if (apply) save();
+            ImGui::Separator();
+            Index::review(edits.size(),[&]{
+                for(const auto& c:controls){
+                    const auto edit=edits.find({c.file,c.key});
+                    if(edit==edits.end())continue;
+                    const auto before=c.format(c.initial);
+                    if(Index::undoRow(c.key,c.label,Index::info(c.page).title,before,edit->second))edits.erase(edit);
+                }
+            });
             ImGui::SameLine();
-            if (ImGui::Button("Reload saved settings")) { read(); status.clear(); }
-        } catch (const std::exception &error) { status=error.what(); }
-        if (!status.empty()) ImGui::TextWrapped("%s",status.c_str());
+            if(ImGui::Button("Revert")){read();status.clear();}
+            Index::hint("Reload saved settings and discard unsaved changes.");
+            ImGui::SameLine();
+            const bool apply=Index::saveButton("Save and apply",!edits.empty());
+            if(apply)save();
+            if(!edits.empty())ImGui::TextColored(Index::Amber,"%zu unsaved change%s",edits.size(),edits.size()==1?"":"s");
+        }catch(const std::exception& error){status=error.what();}
+        if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
     }
 };
 }

@@ -18,6 +18,8 @@
 #include "diagnostic_capture_request.h"
 #include "qa_scene_capture.h"
 #include "settings_draft.h"
+#include "settings_index_ui.h"
+#include "settings_index_catalog.h"
 #include "memory_profile_snapshot.h"
 #include "performance_hardware.h"
 #include "build_identity.h"
@@ -27,10 +29,24 @@ namespace {
 using NorthlightSettings::ApplyMode;
 using NorthlightSettings::Field;
 namespace D=NorthlightSettingsDraft;
+namespace Index=NorthlightIndex;
+using Index::Page;
+using Index::Pages;
+using Index::Group;
+using Index::Section;
+using Index::Labels;
+using Index::QuickKeys;
+using Index::CelestialQualityKeys;
+using Index::QualitySections;
+using Index::qualitySection;
+using Index::sectionKeys;
+using Index::words;
+using Index::searchWords;
+using Index::folded;
 
 namespace Color {
-const ImVec4 Accent{0.40f,0.70f,1.00f,1.f},Edited{1.00f,0.74f,0.32f,1.f},Muted{0.60f,0.63f,0.68f,1.f},Good{0.48f,0.84f,0.54f,1.f},
-    Bad{1.00f,0.48f,0.43f,1.f},Restart{1.00f,0.60f,0.26f,1.f},Heading{0.94f,0.81f,0.52f,1.f};
+const ImVec4 Accent=Index::Ice,Edited=Index::Amber,Muted=Index::Muted,Good{0.48f,0.84f,0.54f,1.f},
+    Bad{1.00f,0.48f,0.43f,1.f},Restart{1.00f,0.60f,0.26f,1.f},Heading=Index::Text;
 }
 
 namespace W {
@@ -54,61 +70,12 @@ void cardTitle(const char* title){
 }
 
 // ---- Words (from the retired Lua menu) ----
-const std::map<std::string,const char*> Labels={
-    {"Palette","Whole-world appearance"},{"day_vibrance","Vibrance"},{"dusk_vibrance","Vibrance"},{"night_vibrance","Vibrance"},{"tone_curve_strength","Tone curve strength"},{"day_shadow_level","Shadows (25%)"},{"day_midtone_level","Midtones (50%)"},{"day_highlight_level","Highlights (75%)"},
-    {"night_shadow_level","Shadows (25%)"},{"night_midtone_level","Midtones (50%)"},{"night_highlight_level","Highlights (75%)"},{"day_fog_tint","Fog colour"},{"day_fog_tint_strength","Fog tint strength"},{"day_fog_brightness","Fog brightness"},{"dusk_fog_tint","Fog colour"},{"dusk_fog_tint_strength","Fog tint strength"},{"dusk_fog_brightness","Fog brightness"},{"night_fog_tint","Fog colour"},{"night_fog_tint_strength","Fog tint strength"},{"night_fog_brightness","Fog brightness"},{"shadow_contrast","Shadow contrast"},{"fog_strength","Fog strength"},
-    {"WaveStrength","Wave strength"},{"WaveSpeed","Wave speed"},{"WaveCrestShape","Crest shape"},
-    {"WaveCrestSharpness","Crest sharpness"},{"RippleStrength","Ripple strength"},
-    {"FoamStrength","Foam strength"},{"OpenWaterCrestFoam","Foam on open-water crests"},
-    {"Puddles","Puddle strength"},{"PuddleFillSeconds","Fill time (seconds)"},{"PuddleDrySeconds","Dry time (seconds)"},
-    {"ReflectionScenery","Reflections"},{"ReflectionResolution","Reflection resolution"},{"ShortReflectionDistance","Reflection distance"},{"ReflectionDistance","Reflection distance"},{"ReflectionSceneryDetails","Nearby reflected scenery"},{"Clarity","Water clarity"},{"SurfaceBlur","Depth blur"},{"FineHighlights","Fine water and slime highlights"},{"Reflection","Reflection strength"},{"NearReflection","Near reflection strength"},{"AntiAliasing","Tideglass edge smoothing"},
-    {"Underwater","Underwater effects"},{"UnderwaterVisibility","Visibility (yards)"},{"UnderwaterScenery","Underwater scenery"},{"UnderwaterDaylight","Daylight lighting underwater"},
-    {"Slime","Slime surface"},{"Lava","Magma and fel magma surfaces"},
-    {"CelestialStyle","Sky style"},
-    {"CelestialEffects","Enhanced sun, moon & sky"},{"SkyClouds","Show procedural sky clouds"},{"SkyCloudCoverage","Sky cloud cover (%)"},{"Godrays","Sun & moon godrays"},
-    {"TreeCanopy","Canopy directional lighting"},{"TreeCrown","Crown backlighting"},
-    {"NativeFarClipOverride","Draw distance (yards)"},
-    {"NativeLightStay","Keep off-screen lights"},
-    {"NativeMoreLights","Expand native light slots"},{"NativeModelLightLimit","Lights per model / building"},{"NativeTerrainLightLimit","Lights per terrain chunk"},
-    {"RainRivulets","Merge drops into rivulets"},{"SnowFrost","Frost at screen edges"},{"SnowFrostStrength","Frost strength (%)"},
-    {"WeatherWindDirection","Wind heading (world degrees)"},{"WeatherWindStrength","Wind strength (%)"},{"WeatherCameraMotion","React to camera turns"},
-    {"SandLens","Sand on lens"},{"SandLensStrength","Sand strength (%)"},{"SandLensSize","Sand grain size (%)"},
-    {"RainDropSize","Rain particle size (%)"},{"SnowFlakeSize","Snow particle size (%)"},{"RainLensSize","Camera droplet size (%)"},{"SnowLensSize","Camera snow clump size (%)"},
-    {"AutoBump","Material detail"},{"AutoBumpStrength","Normal map strength (%)"},{"AutoBumpDistance","Normal map distance (yards)"},
-    {"AutoBumpTerrain","Ground and roads"},{"AutoBumpWalls","Walls and floors"},{"AutoBumpGrass","Grass tufts"},
-    {"AutoParallaxDepth","POM depth (%)"},{"AutoParallaxDistance","POM distance (yards)"},{"AutoParallaxSteps","POM trace steps"},
-    {"AutoParallaxShadows","POM self-shadowing"},{"AutoParallaxShadowStrength","Self-shadow strength (%)"},{"AutoParallaxShadowSteps","Self-shadow trace steps"},
-    {"AutoCavity","Cavity shading"},{"AutoCavityStrength","Cavity strength (%)"},
-    {"AutoHeightPolarity","Height interpretation"},{"AutoHeightDetails","Colored height detail (%)"},{"AutoNormalFilter","Material normal filter"},
-    {"Preset","Quality preset"},{"Effects","All Northlight effects"},{"WorldShadows","World shadows"},{"WorldFog","Atmospheric fog"},{"LocalLights","Local light illumination"},{"GI","Global illumination"},{"GIStrength","GI influence (120 = full)"},{"GIBrightness","GI brightness adjustment (%)"},{"GIPrelitMix","GI / baked lighting blend (%)"},{"AuroraStrength","Northrend aurora (%)"},
-    {"ShadowStrength","Shadow strength (%)"},{"ShadowSoftness","Penumbra size (%)"},{"ShadowContactRadius","Contact filter radius (0.01 texel)"},
-    {"SoftShadows","Contact-hardening shadows"},{"ActorShadows","Character shadows"},{"ActorShadowDetail","Detailed character shadows"},{"GrassShadows","Grass shadows"},{"ActorShadowRadius","Character shadow distance"},
-    {"ContactAO","Ambient occlusion"},{"AOMethod","AO method"},{"AOQuality","AO quality"},{"AutoBumpModels","M2 models (all types)"},{"AutoBumpModelMinPixels","Minimum model size (pixels)"},{"AutoMaterialOcclusionDistance","Cavity and self-shadow distance (yards)"},{"AutoModelDisplacementDistance","Model geometry distance (yards)"},{"AutoModelDisplacementDetail","Model subdivision"},{"AutoModelDisplacementStrength","Model height (%)"},{"AutoDisplacementDistance","Terrain and object geometry distance (yards)"},{"AutoDisplacementStrength","Terrain and object height (%)"},{"AutoDisplacementDetail","Terrain and object subdivision"},{"AutoHeightBalance","Height balance (%)"},{"AOStrength","AO strength (%)"},{"AORadius","AO radius (0.01 yd)"},
-    {"Weather","Enhanced weather"},{"WeatherMemory","Read native weather state"},{"RainFog","Weather fog strength"},{"RainLens","Rain on camera"},{"RainLensStrength","Rain on camera strength (%)"},{"SnowLens","Snow on camera"},{"SnowLensStrength","Snow on camera strength (%)"},{"FogClouds","Drifting fog banks"},{"FogCloudDensity","Fog density (%)"},
-    {"HorizonHaze","Horizon haze (%)"},{"HorizonHazeStart","Haze start (%)"},{"HorizonHazeBand","Haze height (degrees)"},{"HorizonHazeTerrain","Haze over terrain"},
-    {"Backend","Graphics backend"},{"NativeGraphicsApi","Startup graphics backend"},{"ExperimentalHDR","Enable HDR"},{"HDRPaperWhite","White point (nits)"},{"HDRUIWhite","UI brightness (nits)"},{"HDRMaxNits","Manual peak (nits)"},{"HDRContrast","Contrast"},{"HDRExposure","Exposure / compensation (EV)"},
-    {"HDRColorSpace","HDR color space"},{"HDRExposureMode","Exposure mode"},{"HDRPeakMode","Peak mode"},{"HDRWideBloom","Wide soft bloom"},{"HDRBloomStrength","Bloom strength"},{"HDRLegacyExpansion","Legacy highlight expansion (EV)"},
-    {"HDRAutoMinEV","Auto exposure minimum (EV)"},{"HDRAutoMaxEV","Auto exposure maximum (EV)"},{"HDRLightAdaptation","Bright adaptation T90 (s)"},{"HDRDarkAdaptation","Dark adaptation T90 (s)"},
-    {"NightBrightness","Night brightness (%)"},{"EquipmentLights","Equipment and effect lights"},
-    {"GIPreserveRigidRoomLight","Preserve baked room light on static props"},
-    {"ShadowRefreshCpuMs","Shadow map refresh target (ms)"},
-    {"CaptureBudgetMiB","Capture memory (MiB)"},{"ActorShadowBudgetMiB","Character shadow memory (MiB)"},{"MinSkinnedTriangles","Minimum character triangles"},{"LocalLightLimit","Total local lights (0 = off)"},{"GpuBudgetMs","GPU effect budget (ms)"},{"ActorShadowCpuMs","Shadow CPU budget (ms)"},
-    {"CommandStream","Separate render thread"},{"StreamFramesAhead","Buffered frames"},{"StreamFrameSkip","Skip delayed frames"},{"StreamOcclusionLocal","Local occlusion results"},{"ReplayJobs","Parallel effect preparation"},{"FrameDrawGates","Skip inactive draw work"},{"ColdLampBounds","Experimental lamp-shadow warm-up"},
-    {"ModelNormalSampleGrid","Skip unused model-normal pixels"},
-    {"PointShadowLimit","Of these, shadowed lights"},{"PointShadowDistance","Shadow distance (yd)"},{"PointShadows","Local light shadows"},{"PointShadowRefreshMs","Shadow update interval (ms)"},{"PointShadowFacesPerFrame","Faces updated per light"},{"PointShadowAdaptiveRefresh","Adaptive lamp shadow updates"},{"AttachedLightShadows","Held light shadows"},{"AttachedShadowInner","Held light caster gap (cyd)"},{"BlobShadows","Round ground shadows"},{"ShadowProvider","Directional shadow renderer"},{"DisableOriginalTerrainShadows","Disable original terrain shadows"},{"BlobShadowStrength","Ground shadow strength (%)"},
-    {"FarShadowInterval","Distant shadow interval (frames)"},{"NearShadowInterval","Near environment shadow interval (frames)"},{"StaticCacheSlices","Static cache update slices"},{"ShadowDirectionSteps","Shadow direction precision"},{"ShadowPivotCorrection","Correct shadow pivot"},
-    {"GIDistance","GI distance (yards)"},{"GIChunkRadius","GI geometry chunk radius"},{"GIProbeAhead","GI look-ahead (yards)"},{"GIRays","GI rays per probe"},{"GIBounces","GI light bounces"},{"GIThreads","GI solver threads"},{"GIFastBVH","Fast geometry tracing"},{"GIProbeMoveStep","GI update movement step"},{"GIDynamicProbes","Dynamic GI probes"},
-    {"SpellLayer","Separate spell effects"},{"SpellLayerClasses","Spell blend types (mask)"},{"SpellFog","Fog on spell effects"},{"NameMask","Protect unit names"},{"DepthFuncAware","Respect draw depth tests"},{"terrain_radius","Terrain shadow reach (yards)"},
-    {"Diagnostics","Diagnostic logging"},{"RenderProfile","Render profiling"},{"DiagReplayProbe","Shadow replay probe"},{"ShadowFateDiagnostics","Shadow lifetime diagnostics"},{"SpellTrace","Spell trace frames"},{"NameMaskDebug","Show name protection mask"},{"MemMap","Address space diagnostics"},
-    {"local_surface_specular","Lamplight highlights"},
-};
 // Shorter row labels where the group title already gives the context.
 const std::map<std::string,const char*> ShortLabels={
     {"CelestialStyle","Sky style"},{"ReflectionDistance","Reflection distance"},{"ReflectionResolution","Reflection resolution"},
-    {"ReflectionScenery","Reflected scenery"},{"ReflectionSceneryDetails","Reflected scenery details"},
     {"FineHighlights","Fine highlights"},{"SurfaceBlur","Reflection blur"},
     {"GIStrength","GI influence"},{"GIBrightness","Brightness adjustment (%)"},{"GIPrelitMix","Baked lighting blend (%)"},{"AuroraStrength","Northrend aurora (%)"},{"GIDistance","GI distance (yd)"},{"GIBounces","Light bounces"},{"AOStrength","Strength (%)"},{"AORadius","Radius (0.01 yd)"},
-    {"ActorShadowRadius","Distance (yd)"},{"ActorShadowDetail","Detailed shadows"},{"EquipmentLights","Equipment lights"},{"FogCloudDensity","Density (%)"},
+    {"ActorShadowRadius","Character shadow distance (yd)"},{"ActorShadowDetail","Detailed character shadows"},{"EquipmentLights","Equipment lights"},{"FogCloudDensity","Fog bank density (%)"},
     {"HDRMaxNits","Manual peak (nits)"},{"AutoBumpDistance","Relief distance (yd)"},
 };
 const std::map<std::string,const char*> CelestialLabels={
@@ -124,6 +91,8 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"TreeCrown",{"Broad transmission when the sun or moon is behind a tree crown. Requires the Forever sky style."}},
     {"Godrays",{"Directional sunlight and moonlight scattered through atmospheric fog. Off skips directional fog shading, shadow sampling and extra source passes while retaining fog density, ambient scattering and local lights. Requires Atmospheric fog."}},
     {"CelestialStyle",{"Default uses the game's sky colors and celestial placement. Forever uses imported colors in Eastern Kingdoms and Kalimdor and approximated regional sky colors in Northrend and Outland. Northrend shares the Forever sun and moon curves. Outland keeps its native sun visibility and skybox planets."}},
+    {"ReflectionScenery",{"Reflect scenery as well as the sky. When off, only the sky is reflected."}},
+    {"Ripples",{"Show ripples from swimmers and moving objects. Turning this off keeps the configured ripple strength."}},
     {"RainRivulets",{"Falling drops and their wet trails collect nearby beads into longer curved streams, conserving water. Off keeps drops independent."}},
     {"SnowFrost",{"Crystalline ice grows from the screen edges with accumulated snow and storm intensity. Nearby fire melts it. Independent of Snow on camera; requires Enhanced weather."}},
     {"SandLens",{"Dust grains and sparse deposits on the camera lens. They stay in glass coordinates, ignore scene geometry and receive optional inertial forces during camera turns. Shelter hides the effect."}},
@@ -296,113 +265,17 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"glow_mix",{"Blends glow color from the light's tint at 0 to the chosen Glow tint at 1, preserving brightness. Use Glow strength to change its intensity."}},
 };
 
-struct Group { const char* id; const char* title; const char* master; const char* fields; const char* advanced; };
-struct Section { const char* id; const char* title; const char* keys; std::vector<Group> groups; bool open; };
-const std::vector<Section> QualitySections={
-    {"lighting","Lighting & AO","GI GIStrength GIBrightness GIPrelitMix GIPreserveRigidRoomLight GIRays GIBounces GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIDistance GIChunkRadius GIProbeAhead NightBrightness ContactAO AOMethod AOQuality AOStrength AORadius LocalLights LocalLightLimit EquipmentLights PointShadows PointShadowLimit PointShadowDistance PointShadowRefreshMs PointShadowFacesPerFrame PointShadowAdaptiveRefresh",{
-        {"gi","Global illumination","GI","GIStrength GIBrightness GIPrelitMix GIPreserveRigidRoomLight GIDistance GIChunkRadius GIBounces","GIRays GIProbeMoveStep GIDynamicProbes GIThreads GIFastBVH GIProbeAhead"},
-        {"ao","Ambient occlusion","ContactAO","AOMethod AOQuality AOStrength AORadius",""},
-        {"ambient","Environment",nullptr,"NightBrightness",""},
-        {"local","Local illumination","LocalLights","LocalLightLimit PointShadows PointShadowLimit EquipmentLights","PointShadowDistance PointShadowRefreshMs PointShadowFacesPerFrame PointShadowAdaptiveRefresh"}},true},
-    {"materials","Materials & parallax","AutoBump AutoBumpTerrain AutoBumpWalls AutoBumpGrass AutoBumpModels AutoBumpModelMinPixels AutoNormalFilter AutoBumpStrength AutoBumpDistance AutoParallaxDepth AutoParallaxDistance AutoParallaxSteps AutoParallaxShadows AutoParallaxShadowStrength AutoParallaxShadowSteps AutoCavity AutoCavityStrength AutoMaterialOcclusionDistance AutoDisplacementStrength AutoDisplacementDistance AutoDisplacementDetail AutoHeightPolarity AutoHeightDetails AutoHeightBalance AutoModelDisplacementStrength AutoModelDisplacementDistance AutoModelDisplacementDetail",{
-        {"bump","Material modes","AutoBump","AutoBumpTerrain AutoBumpWalls AutoBumpGrass AutoBumpModels AutoNormalFilter AutoBumpStrength AutoBumpDistance","AutoBumpModelMinPixels"},
-        {"height","Height shaping",nullptr,"AutoHeightPolarity AutoHeightDetails AutoHeightBalance",""},
-        {"geometry","Terrain and object displacement",nullptr,"AutoDisplacementStrength AutoDisplacementDistance AutoDisplacementDetail",""},
-        {"models","Model displacement",nullptr,"AutoModelDisplacementStrength AutoModelDisplacementDistance AutoModelDisplacementDetail",""},
-        {"occlusionrange","Near material shading",nullptr,"AutoMaterialOcclusionDistance",""},
-        {"parallax","POM",nullptr,"AutoParallaxDepth AutoParallaxDistance AutoParallaxSteps",""},
-        {"pomshadow","POM self-shadowing","AutoParallaxShadows","AutoParallaxShadowStrength AutoParallaxShadowSteps",""},
-        {"cavity","Cavity shading","AutoCavity","AutoCavityStrength",""}},false},
-    {"shadows","Shadows","WorldShadows ShadowProvider SoftShadows ShadowStrength ShadowSoftness ShadowContactRadius ActorShadows ActorShadowDetail GrassShadows ActorShadowRadius BlobShadows BlobShadowStrength AttachedLightShadows AttachedShadowInner DisableOriginalTerrainShadows FarShadowInterval NearShadowInterval ShadowRefreshCpuMs ShadowDirectionSteps StaticCacheSlices ShadowPivotCorrection",{
-        {"filter","World shadows","WorldShadows","SoftShadows ShadowStrength ShadowSoftness ShadowContactRadius",""},
-        {"provider","Directional shadows",nullptr,"ShadowProvider",""},
-        {"actors","Character shadows","ActorShadows","ActorShadowRadius ActorShadowDetail GrassShadows","ActorShadowBudgetMiB ActorShadowCpuMs MinSkinnedTriangles CaptureBudgetMiB"},
-        {"blobs","Round ground shadows","BlobShadows","BlobShadowStrength",""},
-        {"attached","Held light shadows","AttachedLightShadows","","AttachedShadowInner"},
-        {"nativeTerrain","Disable original terrain shadows","DisableOriginalTerrainShadows","",""},
-        {"cache","Shadow updates",nullptr,"","FarShadowInterval NearShadowInterval ShadowRefreshCpuMs ShadowDirectionSteps StaticCacheSlices ShadowPivotCorrection"}},false},
-    {"atmosphere","Atmosphere & weather","WorldFog Godrays Weather AuroraStrength WeatherMemory RainFog RainLens RainLensStrength RainRivulets SnowLens SnowLensStrength SnowFrost SnowFrostStrength SandLens SandLensStrength SandLensSize WeatherWindDirection WeatherWindStrength WeatherCameraMotion FogClouds FogCloudDensity HorizonHaze HorizonHazeStart HorizonHazeBand HorizonHazeTerrain",{
-        {"atmosphere","Atmospheric fog","WorldFog","Godrays",""},
-        {"fog","Fog banks","FogClouds","FogCloudDensity",""},
-        {"weather","Weather","Weather","AuroraStrength RainFog","WeatherMemory RainDropSize SnowFlakeSize"},
-        {"rainlens","Rain on camera","RainLens","RainLensStrength RainLensSize RainRivulets",""},
-        {"snowlens","Snow on camera","SnowLens","SnowLensStrength SnowLensSize",""},
-        {"snowfrost","Frost at screen edges","SnowFrost","SnowFrostStrength",""},
-        {"sandlens","Sand on lens","SandLens","SandLensStrength SandLensSize",""},
-        {"wind","Wind & camera",nullptr,"WeatherWindDirection WeatherWindStrength WeatherCameraMotion",""},
-        {"haze","Horizon haze",nullptr,"HorizonHaze HorizonHazeStart HorizonHazeTerrain","HorizonHazeBand"}},false},
-    {"spells","Spells & names","SpellLayer SpellLayerClasses SpellFog NameMask DepthFuncAware",{
-        {"spells","Spell effects","SpellLayer","SpellFog","SpellLayerClasses DepthFuncAware"},
-        {"names","Unit name protection","NameMask","",""}},false},
-    {"rendering","Rendering","CommandStream StreamFramesAhead StreamFrameSkip StreamOcclusionLocal ReplayJobs FrameDrawGates ColdLampBounds ModelNormalSampleGrid GpuBudgetMs",{
-        {"execution","Rendering",nullptr,"","CommandStream StreamFramesAhead ReplayJobs FrameDrawGates StreamFrameSkip StreamOcclusionLocal GpuBudgetMs ColdLampBounds ModelNormalSampleGrid"}},false},
-    {"diagnostics","Diagnostics","Diagnostics RenderProfile DiagReplayProbe ShadowFateDiagnostics SpellTrace NameMaskDebug MemMap",{
-        {"logging","Diagnostics","Diagnostics","RenderProfile","DiagReplayProbe ShadowFateDiagnostics"},
-        {"debug","Additional diagnostics",nullptr,"SpellTrace NameMaskDebug MemMap",""}},false},
-};
-const std::vector<Group> HdrGroups={
-    {"hdr","Output color",nullptr,"ExperimentalHDR HDRColorSpace HDRPaperWhite HDRUIWhite HDRPeakMode HDRMaxNits",""},
-    {"hdr-look","World appearance","","HDRExposureMode HDRExposure HDRContrast HDRBloomStrength HDRWideBloom HDRLegacyExpansion","HDRAutoMinEV HDRAutoMaxEV HDRLightAdaptation HDRDarkAdaptation"}};
-const std::vector<Group> CelestialGroups={
-    {"sun","Sun",nullptr,"sun_disc sun_disc_size sun_disc_gain sun_light sun_light_strength","sun_light_mix sun_fog_gain sun_fog_height_scale sun_fog_density sun_horizon_haze sun_glow_strength sun_glow sun_glow_mix"},
-    {"moon","Moon",nullptr,"moon_disc moon_disc_size moon_disc_gain moon_light moon_light_strength","moon_light_mix moon_fog_gain moon_fog_height_scale moon_fog_density moon_horizon_haze moon_glow_strength moon_glow moon_glow_mix"},
-    {"material-response","Material lighting",nullptr,"sun_surface_specular sun_wet_stone_specular moon_terrain_specular local_surface_specular",
-        "sun_terrain_ice sun_terrain_snow sun_foliage_transmission moon_foliage_transmission"},
-};
-std::vector<std::string> words(const char* text);
+using Index::RendererGroups;
+using Index::CelestialGroups;
 // The old menu's preset page.
 struct Preset { const char* key; const char* text; };
 const Preset Presets[3]={{"Quality","Maximum effect detail."},{"Balanced","Quality with a moderate effect budget."},{"Performance","Less work spent on effects."}};
-const char* const QuickKeys="Effects GI WorldShadows WorldFog LocalLights ContactAO AutoBump Weather CelestialEffects Godrays ActorShadows FogClouds";
-const char* const CelestialQualityKeys[]={"CelestialEffects","CelestialStyle","SkyClouds","SkyCloudCoverage","TreeCanopy","TreeCrown"};
-// Sidebar pages, in order. quality: the QualitySections id a Quality page draws.
 inline bool fogKey(const std::string& key,const std::string& name){return key=="day_"+name||key=="dusk_"+name||key=="night_"+name;}
 constexpr std::array<NorthlightTone::HueBand,NorthlightTone::HueBandCount> HueBands={NorthlightTone::HueBand::Red,NorthlightTone::HueBand::Orange,NorthlightTone::HueBand::Yellow,
     NorthlightTone::HueBand::Green,NorthlightTone::HueBand::Cyan,NorthlightTone::HueBand::Blue,NorthlightTone::HueBand::Magenta};
 constexpr std::array<NorthlightTone::SelectiveProperty,3> SelectiveProperties={NorthlightTone::SelectiveProperty::HueShift,NorthlightTone::SelectiveProperty::Saturation,NorthlightTone::SelectiveProperty::Lightness};
 constexpr std::array<NorthlightTone::TimeStop,3> GradeTimes={NorthlightTone::TimeStop::Day,NorthlightTone::TimeStop::Dusk,NorthlightTone::TimeStop::Night};
 constexpr std::array<const char*,3> TimeTitles={"Day","Dusk","Night"};
-
-enum class Page { Overview, Lighting, Materials, Shadows, Atmosphere, Water, Regional, Grading, Celestial, ShadowRange, Spells, Renderer, Performance, Diagnostics, Count };
-struct PageInfo { Page page; const char* title; const char* quality; };
-const PageInfo Pages[]={
-    {Page::Overview,"Overview",nullptr},{Page::Lighting,"Lighting & AO","lighting"},{Page::Materials,"Materials & parallax","materials"},
-    {Page::Shadows,"Shadows","shadows"},{Page::Atmosphere,"Atmosphere & weather","atmosphere"},{Page::Water,"Water",nullptr},
-    {Page::Regional,"Regional appearance",nullptr},{Page::Grading,"Colour grading",nullptr},{Page::Celestial,"Sun & moon",nullptr},
-    {Page::ShadowRange,"Shadow range",nullptr},{Page::Spells,"Spells & names","spells"},{Page::Renderer,"Renderer & HDR","rendering"},
-    {Page::Performance,"Performance",nullptr},{Page::Diagnostics,"Diagnostics","diagnostics"},
-};
-static_assert(sizeof(Pages)/sizeof(Pages[0])==std::size_t(Page::Count),"one entry per page");
-constexpr std::array<const char*,std::size_t(Page::Count)> PageLabels={
-    "Overview","Lighting & AO","Materials","Shadows","Atmosphere & weather","Water","Fog & contrast",
-    "Colour grading","Sun & moon","Shadow range","Spells & names","Renderer & HDR","Performance","Diagnostics"};
-struct MenuSection { const char* title; std::array<Page,4> pages; unsigned count; };
-constexpr MenuSection MenuSections[]={
-    {"Overview",{Page::Overview},1},
-    {"Lighting & shadows",{Page::Lighting,Page::Shadows,Page::ShadowRange},3},
-    {"Materials",{Page::Materials},1},
-    {"World & weather",{Page::Atmosphere,Page::Regional,Page::Grading,Page::Celestial},4},
-    {"Water",{Page::Water},1},
-    {"Spells & names",{Page::Spells},1},
-    {"System",{Page::Renderer,Page::Performance,Page::Diagnostics},3},
-};
-constexpr unsigned menuSection(Page page){
-    for(unsigned i=0;i<std::size(MenuSections);++i)for(unsigned j=0;j<MenuSections[i].count;++j)if(MenuSections[i].pages[j]==page)return i;
-    return 0;
-}
-static_assert([]{
-    std::array<unsigned,std::size_t(Page::Count)> occurrences{};
-    for(const auto& section:MenuSections)for(unsigned i=0;i<section.count;++i)++occurrences[unsigned(section.pages[i])];
-    for(unsigned count:occurrences)if(count!=1)return false;
-    return true;
-}(),"each settings page needs exactly one menu section");
-const Section* qualitySection(const char* id){if(id)for(const auto& s:QualitySections)if(std::string(s.id)==id)return &s;return nullptr;}
-// Every key a Quality section names (its key list and its groups).
-std::vector<std::string> sectionKeys(const Section& s){
-    std::vector<std::string> out=words(s.keys);
-    for(const auto& g:s.groups)for(const char* list:{g.master,g.fields,g.advanced})for(auto& k:words(list))if(std::find(out.begin(),out.end(),k)==out.end())out.push_back(k);
-    return out;
-}
 
 const std::map<std::string,const char*> MapLabels={
     {"AhnQiraj", "Ruins of Ahn'Qiraj"},
@@ -558,24 +431,7 @@ int regionGroupOrder(const std::string& group){
     if(group=="Instance map defaults")return 10;
     return 11;
 }
-std::string folded(std::string text){
-    for(std::size_t i=0;i<text.size();++i){
-        const auto c=static_cast<unsigned char>(text[i]);
-        if(c<128){text[i]=char(std::tolower(c));continue;}
-        if(i+1>=text.size())break;
-        const auto next=static_cast<unsigned char>(text[i+1]);
-        if(c==0xd0&&next>=0x90&&next<0xa0)text[++i]=char(next+0x20);
-        else if(c==0xd0&&next>=0xa0&&next<=0xaf){text[i]=char(0xd1);text[++i]=char(next-0x20);}
-        else if((c==0xd0&&next==0x81)||(c==0xd1&&next==0x91)){text[i]=char(0xd0);text[++i]=char(0xb5);}
-    }
-    return text;
-}
-std::string searchWords(std::string text){
-    for(char& c:text){const auto byte=static_cast<unsigned char>(c);if(byte<128&&!std::isalnum(byte))c=' ';}
-    return folded(std::move(text));
-}
 std::string fieldLabel(const Field& f){
-    if(f.file==NorthlightSettings::WaterHostFile)return "Use Tideglass";
     if(f.file==NorthlightSettings::WaterFile&&f.section=="RegionalSlime")return "Regional slime strength";
     if(const char* l=find(Labels,f.key))return l;
     std::string body;const auto name=celestialName(f.key,&body);if(!name.empty())return body+": "+name;
@@ -640,11 +496,6 @@ const char* originText(const std::string& origin){
     if(origin=="inherited")return "inherited";
     return origin.c_str();
 }
-std::vector<std::string> words(const char* text){
-    std::vector<std::string> out;if(!text)return out;std::string w;
-    for(const char* c=text;;++c){if(*c==' '||*c==0){if(!w.empty())out.push_back(w);w.clear();if(!*c)break;}else w+=*c;}
-    return out;
-}
 double number(const std::string& s,double fallback=0){char* end=nullptr;const double v=std::strtod(s.c_str(),&end);return end!=s.c_str()&&std::isfinite(v)?v:fallback;}
 bool integral(const Field& f){return number(f.step,1)>=1&&std::floor(number(f.low))==number(f.low)&&std::floor(number(f.high))==number(f.high);}
 int decimals(const Field& f){const double step=number(f.step,1);if(step>=1)return 0;return std::clamp(int(std::ceil(-std::log10(step)-1e-9)),0,4);}
@@ -660,7 +511,7 @@ void alignRight(float width){const float x=ImGui::GetCursorPosX()+ImGui::GetCont
 float buttonWidth(const char* label){return ImGui::CalcTextSize(label).x+ImGui::GetStyle().FramePadding.x*2;}
 } // namespace
 
-struct SettingsPanel::State {
+struct SettingsPanel::State : Index::PanelUI {
     using Service=NorthlightSettings::Service;
     enum class Confirm { None, Preset, Factory };
     std::shared_ptr<Service> service;
@@ -682,12 +533,12 @@ struct SettingsPanel::State {
     std::uint64_t commitSerial=0,appearancePresetSerial=0;
     char appearancePresetName[64]{};
     bool appearancePresetModal=false,appearancePresetDeleteModal=false,savingAppearancePreset=false;
-    std::string appearancePresetToDelete;
+    std::string appearancePresetToDelete,savedLook;
     std::string region="default",note;                 // region: the selected key in the shared picker
     struct RegionChoice { std::string key,appearance,shadow,slime,label,group,search; };
     const NorthlightSettings::Snapshot* regionChoicesSnapshot=nullptr;
     std::vector<RegionChoice> regionChoices;
-    std::array<char,128> regionFilter{},searchText{};
+    std::array<char,128> regionFilter{};
     int regionMap=0,editTime=0;
     struct SearchEntry { Page page;std::string title,path,words,key;const Field* field=nullptr;const char* action=nullptr; };
     std::vector<SearchEntry> searchEntries;
@@ -696,7 +547,7 @@ struct SettingsPanel::State {
     std::string searchQuery,searchField;
     const char* searchAction=nullptr;
     int searchSelected=0;
-    bool searchUp=false,searchDown=false,searchEnter=false,searchScroll=false;
+    bool searchScroll=false;
     enum class CurveDrag {None,Point,HandleIn,HandleOut};
     int curveChannel=0,selectedPoint=-1,selectedBand=0;
     CurveDrag curveDrag=CurveDrag::None;
@@ -708,8 +559,12 @@ struct SettingsPanel::State {
     bool compareRequested=false,comparing=false;
     mutable const NorthlightSettings::Snapshot* pageFieldsSnapshot=nullptr;
     mutable std::array<std::vector<const Field*>,std::size_t(Page::Count)> pageFieldCache;
-    Page page=Page::Overview;                             // kept for the session
-    std::array<Page,std::size(MenuSections)> lastPages{Page::Overview,Page::Lighting,Page::Materials,Page::Regional,Page::Water,Page::Spells,Page::Renderer};
+    std::vector<Index::Mask> fieldPages;
+    std::vector<std::size_t> restartFields;
+    unsigned savedOverrides=0;
+    bool initialPins=true;
+    bool comparingSaved=false;
+    double nextSliderPreview=0;
     NorthlightMemoryProfile::Snapshot memorySnapshot;
     uint64_t memoryReadAt=0;
     std::string presetChoice;bool presetCelestial=true,presetRange=true;   // the preset dialog
@@ -734,6 +589,7 @@ struct SettingsPanel::State {
                 for(const auto& change:draft.changes())if(change.first.rfind("R\tHDR.",0)==0)previous.push_back(change);else restore.push_back(change);
                 const auto& current=displayDrafts[latest->hdrProfile];restore.insert(restore.end(),current.begin(),current.end());draft.clear();live.clear();}
             snapshot=latest;draft.bind(&snapshot->fields);
+            indexSections();
             if(moved){for(const auto& change:restore)for(const auto& field:snapshot->fields)if(field.id()==change.first){draft.set(field,change.second);break;}wantPreview=true;}
             if(awaitingSnapshot){draft.clear();live.clear();awaitingSnapshot=false;}
             refreshRegionChoices();
@@ -744,10 +600,12 @@ struct SettingsPanel::State {
             if(status.state==NorthlightSettings::Status::State::Saved){if(snapshot)displayDrafts.erase(snapshot->hdrProfile);awaitingSnapshot=true;wantSnapshot=true;previewing=false;wantPreview=false;}
         }
         if(savingAppearancePreset&&status.serial>appearancePresetSerial&&status.state!=NorthlightSettings::Status::State::Busy){
-            savingAppearancePreset=false;note=status.message;
+            savingAppearancePreset=false;
+            if(status.state==NorthlightSettings::Status::State::Saved)savedLook=status.message;
+            else note=status.message;
         }
         if(wantClear&&!saving&&service->clearPreview()){wantClear=false;previewing=false;}
-        if(wantPreview&&!saving&&!wantClear){
+        if(wantPreview&&!saving&&!wantClear&&!comparingSaved){
             auto pending=changes();
             if(comparing)if(const Field* strength=draft.field(D::Celestial,appearanceRegion(),"tone_curve_strength")){
                 const auto id=strength->id();
@@ -760,9 +618,12 @@ struct SettingsPanel::State {
     std::vector<NorthlightSettings::Change> changes()const{
         std::vector<NorthlightSettings::Change> out;for(auto& c:draft.changes())out.push_back({c.first,c.second});return out;
     }
-    void edited(const Field& f){note.clear();if(f.apply==ApplyMode::FrameBoundary)wantPreview=true;}
+    void edited(const Field& f){note.clear();savedLook.clear();if(f.apply==ApplyMode::FrameBoundary)wantPreview=true;}
+    static bool hasRegionMode(const Field& f){
+        return f.section=="RegionalSlime"||fogKey(f.key,"fog_tint_strength")||f.key=="shadow_contrast"||f.key=="tone_curve_strength";
+    }
     void set(const Field& f,const std::string& value){
-        if(f.section=="RegionalSlime"||fogKey(f.key,"fog_tint_strength")||f.key=="shadow_contrast"||f.key=="tone_curve_strength")draft.pin(f,value);
+        if(hasRegionMode(f))draft.pin(f,value);
         else draft.set(f,value);
         edited(f);
     }
@@ -770,7 +631,7 @@ struct SettingsPanel::State {
     void save(){
         if(!service||!snapshot||draft.empty()||locked())return;
         const auto serial=service->status().serial;
-        if(service->commit(snapshot->revision,changes())){saving=true;commitSerial=serial;note.clear();}
+        if(service->commit(snapshot->revision,changes())){saving=true;commitSerial=serial;note.clear();savedLook.clear();}
         else note="The settings service is busy; try again in a moment.";
     }
     void saveAppearancePreset(){
@@ -778,7 +639,7 @@ struct SettingsPanel::State {
         const std::string name=appearancePresetName;std::string error;
         if(!NorthlightAppearancePresets::validName(name,error)){note=error;return;}
         const auto serial=service->status().serial;
-        if(service->savePreset(name,snapshot->revision,changes(),!ownAppearancePreset(name).empty())){savingAppearancePreset=true;appearancePresetSerial=serial;note.clear();}
+        if(service->savePreset(name,snapshot->revision,changes(),!ownAppearancePreset(name).empty())){savingAppearancePreset=true;appearancePresetSerial=serial;note.clear();savedLook.clear();}
         else{note="The settings service is busy; try again in a moment.";}
     }
     // The saved name of one of the player's own looks, matched without regard to letter case; empty if there is none.
@@ -796,10 +657,10 @@ struct SettingsPanel::State {
         if(const Field* palette=draft.field(D::Celestial,"Appearance","Palette"))
             if(draft.edited(*palette)&&NorthlightSettings::lower(draft.effective(*palette))==NorthlightSettings::lower(appearancePresetToDelete)){draft.set(*palette,draft.saved(*palette));edited(*palette);}
         const auto serial=service->status().serial;
-        if(service->deletePreset(appearancePresetToDelete,snapshot->revision)){savingAppearancePreset=true;appearancePresetSerial=serial;note.clear();}
+        if(service->deletePreset(appearancePresetToDelete,snapshot->revision)){savingAppearancePreset=true;appearancePresetSerial=serial;note.clear();savedLook.clear();}
         else{note="The settings service is busy; try again in a moment.";}
     }
-    void revert(){draft.clear();live.clear();wantPreview=false;wantClear=true;note.clear();}
+    void revert(){draft.clear();live.clear();wantPreview=false;wantClear=true;note.clear();savedLook.clear();}
     std::vector<const Field*> fields(unsigned file,const std::string* section=nullptr)const{
         std::vector<const Field*> out;if(!snapshot)return out;
         for(const auto& f:snapshot->fields)if(f.file==file&&(!section||f.section==*section))out.push_back(&f);
@@ -907,6 +768,18 @@ struct SettingsPanel::State {
     }
     void control(const Field& f){
         const std::string id=f.id(),value=draft.effective(f);
+        if(f.file==D::Quality&&f.key=="CelestialStyle"){
+            bool forever=value=="Forever";
+            if(Index::skyStyle(forever))set(f,NorthlightQuality::celestialStyleName(forever));
+            return;
+        }
+        // The two reflection modes are stored as an enum for compatibility.
+        if(f.kind=="check"||(f.file==NorthlightSettings::WaterFile&&f.key=="ReflectionScenery")){
+            bool on=value=="1";
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-1.48f*ImGui::GetFrameHeight()));
+            if(Index::toggle("##value",on))set(f,on?"1":"0");
+            return;
+        }
         ImGui::SetNextItemWidth(-FLT_MIN);
         if(D::modeField(f)||f.kind=="enum"){
             const auto options=D::modeField(f)?D::modeOptions(f):D::split(f.options);
@@ -916,7 +789,6 @@ struct SettingsPanel::State {
             }
             return;
         }
-        if(f.kind=="check"){bool on=value=="1";if(ImGui::Checkbox("##value",&on))set(f,on?"1":"0");return;}
         if(f.kind=="curve"){
             std::array<char,513> curve{};std::snprintf(curve.data(),curve.size(),"%s",value.c_str());
             if(ImGui::InputText("##value",curve.data(),curve.size(),ImGuiInputTextFlags_EnterReturnsTrue)){
@@ -942,13 +814,24 @@ struct SettingsPanel::State {
             if(f.key==NorthlightSettings::NativeFarClipOverride){
                 const int step=NorthlightSettings::DrawDistanceStep;
                 int stop=v/step;
-                const auto label=stop?std::to_string(stop*step)+" yd":"Game default";
-                if(ImGui::SliderInt("##value",&stop,0,int(hi)/step,label.c_str(),ImGuiSliderFlags_NoInput))
+                if(sliders.draw(stop,0,int(hi)/step,"%d yd",false,step))
                     live[id]={float(stop*step),0,0};
-            }else if(ImGui::SliderInt("##value",&v,int(lo),int(hi),"%d",ImGuiSliderFlags_AlwaysClamp))live[id]={float(v),0,0};
+            }else if(sliders.draw(v,int(lo),int(hi),"%d"))live[id]={float(v),0,0};
         }else{
             float v=held!=live.end()?held->second[0]:float(number(value,lo));char format[16];std::snprintf(format,sizeof format,"%%.%df",decimals(f));
-            if(ImGui::SliderFloat("##value",&v,lo,hi,format,ImGuiSliderFlags_AlwaysClamp))live[id]={v,0,0};
+            if(sliders.draw(v,lo,hi,format))live[id]={v,0,0};
+        }
+        // Preview the draft at a bounded rate during a drag. Text edits still
+        // commit on release, and restart-only fields never enter live preview.
+        if(ImGui::IsItemActive()&&ImGui::IsMouseDragging(ImGuiMouseButton_Left)&&!ImGui::GetIO().WantTextInput){
+            const auto i=live.find(id);
+            if(i!=live.end()&&f.apply==ApplyMode::FrameBoundary){
+                const auto value=text(f,i->second[0]);
+                if(ImGui::GetTime()>=nextSliderPreview){
+                    nextSliderPreview=ImGui::GetTime()+.05;
+                    set(f,value);
+                }
+            }
         }
         settle(f);
     }
@@ -961,10 +844,13 @@ struct SettingsPanel::State {
         ImGui::AlignTextToFramePadding();
         const std::string name=label?label:rowLabel(f);
         const bool hit=!searchField.empty()&&searchField==f.id();
+        const float badge=f.apply==ApplyMode::Restart?ImGui::GetFontSize()*1.7f:0;
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+std::max(20.f,ImGui::GetContentRegionAvail().x-badge));
         if(hit)ImGui::TextColored(Color::Accent,"%s",name.c_str());
         else if(block!=D::Block::None)ImGui::TextDisabled("%s",name.c_str());
         else if(draft.edited(f))ImGui::TextColored(Color::Edited,"%s",name.c_str());
         else ImGui::TextUnformatted(name.c_str());
+        ImGui::PopTextWrapPos();
         if(hit)jumpTo(f);
         interact(f,block,missing);
         if(f.apply==ApplyMode::Restart){ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x*2);ImGui::TextColored(draft.restartPending(f)?Color::Restart:Color::Muted,"R");interact(f,block,missing);}
@@ -973,59 +859,64 @@ struct SettingsPanel::State {
         control(f);
         ImGui::EndDisabled();
         interact(f,block,missing);
+        ImGui::TableSetColumnIndex(2);
+        Index::pinButton(navigation,f.id());
         ImGui::PopID();
     }
-    bool beginRows(const char* id){
-        if(!ImGui::BeginTable(id,2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_RowBg))return false;
-        ImGui::TableSetupColumn("label",ImGuiTableColumnFlags_WidthStretch,1.2f);
-        ImGui::TableSetupColumn("value",ImGuiTableColumnFlags_WidthStretch,1.0f);
-        return true;
-    }
-    // A titled group: optional master checkbox in the title, a Reset button, its rows and a "Fine tuning" fold.
+    bool beginRows(const char* id){return Index::beginRows(id);}
+    // The header, master switch and rows share a single disclosure level.
     void group(const Group& g,const std::map<std::string,const Field*>& byKey,std::map<std::string,bool>& used){
         auto take=[&](const char* list){std::vector<const Field*> out;for(const auto& k:words(list)){auto i=byKey.find(k);if(i!=byKey.end()&&!used[k]){out.push_back(i->second);used[k]=true;}}return out;};
         const Field* master=nullptr;
         if(g.master){auto i=byKey.find(g.master);if(i!=byKey.end()&&!used[g.master]){master=i->second;used[g.master]=true;}}
         const auto main=take(g.fields),advanced=take(g.advanced);
-        if(!master&&main.empty()&&advanced.empty())return;
+        auto& view=groups();
+        if(!master&&main.empty()&&(!view.advanced||advanced.empty()))return;
         ImGui::PushID(g.id);
         ImGui::Spacing();
         std::vector<const Field*> all=main;all.insert(all.end(),advanced.begin(),advanced.end());if(master)all.insert(all.begin(),master);
-        if(master){
-            std::string missing;const auto block=D::blocked(draft,*master,missing,vulkan);
-            ImGui::PushID(master->id().c_str());
-            marker(*master);
-            ImGui::BeginDisabled(block!=D::Block::None||locked());
-            ImGui::PushStyleColor(ImGuiCol_Text,draft.edited(*master)?Color::Edited:Color::Heading);
-            bool on=draft.effective(*master)=="1";
-            if(ImGui::Checkbox(g.title,&on))set(*master,on?"1":"0");
-            jumpTo(*master);
-            ImGui::PopStyleColor();
-            ImGui::EndDisabled();
-            interact(*master,block,missing);
-            ImGui::PopID();
-        }else{ImGui::AlignTextToFramePadding();ImGui::TextColored(Color::Heading,"%s",g.title);}
+        const float h=ImGui::GetFrameHeight(),spacing=ImGui::GetStyle().ItemSpacing.x;
+        const float right=buttonWidth("Reset")+(master?2.48f*h+2*spacing:0);
+        const float room=ImGui::GetContentRegionAvail().x-right-spacing;
+        const bool fit=room>=ImGui::CalcTextSize(g.title).x+h;
+        const bool foldable=!main.empty()||(view.advanced&&!advanced.empty());
+        const bool reveal=searchScroll&&std::any_of(all.begin(),all.end(),[&](const Field* f){return f->id()==searchField;});
+        const bool disclosure=foldable&&view.canFold;
+        const bool expanded=!disclosure||view.heading(g.title,reveal);
+        if(!disclosure){ImGui::AlignTextToFramePadding();ImGui::TextColored(Index::Ice,"%s",g.title);}
+        if(fit)alignRight(right);
         bool resettable=false;for(const Field* f:all)if(D::canInherit(*f))resettable=true;
-        alignRight(buttonWidth("Reset"));
         ImGui::BeginDisabled(!resettable||locked());
         if(ImGui::SmallButton("Reset"))for(const Field* f:all)if(D::canInherit(*f)){draft.inherit(*f);live.erase(f->id());edited(*f);}
         ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Restore the inherited values of this group.");
+        Index::hint("Restore the inherited values of this group.");
+        if(master){
+            std::string missing;const auto block=D::blocked(draft,*master,missing,vulkan);
+            ImGui::PushID(master->id().c_str());
+            ImGui::SameLine();
+            ImGui::BeginDisabled(block!=D::Block::None||locked());
+            bool on=draft.effective(*master)=="1";
+            if(Index::toggle("##value",on))set(*master,on?"1":"0");
+            jumpTo(*master);
+            ImGui::EndDisabled();
+            interact(*master,block,missing);
+            ImGui::SameLine();
+            Index::pinButton(navigation,master->id());
+            ImGui::PopID();
+        }
         ImGui::Separator();
-        if(!main.empty()&&beginRows("rows")){for(const Field* f:main)row(*f);ImGui::EndTable();}
+        if(!expanded){ImGui::PopID();return;}
+        if(foldable&&beginRows("rows")){
+            for(const Field* f:main)row(*f);
+            if(view.advanced)for(const Field* f:advanced)row(*f);
+            ImGui::EndTable();
+        }
         if(std::string(g.id)=="local"){
             const auto* total=draft.quality("LocalLightLimit");const auto* shadow=draft.quality("PointShadowLimit");
             const auto* lamps=draft.quality("LocalLights");const auto* maps=draft.quality("PointShadows");const auto* world=draft.quality("WorldShadows");
             if(total&&shadow&&lamps&&maps&&world){const unsigned count=draft.effective(*lamps)=="1"?unsigned(number(draft.effective(*total))):0;
                 const unsigned shaded=draft.effective(*maps)=="1"&&draft.effective(*world)=="1"?std::min(count,unsigned(number(draft.effective(*shadow)))):0;
                 ImGui::TextColored(Color::Muted,"Up to %u local lights; up to %u with shadows.",count,shaded);}
-        }
-        if(!advanced.empty()){
-            char title[64];std::snprintf(title,sizeof title,"Fine tuning (%u)",unsigned(advanced.size()));
-            if(searchScroll&&std::any_of(advanced.begin(),advanced.end(),[&](const auto* field){return field->id()==searchField;}))ImGui::SetNextItemOpen(true);
-            if(ImGui::TreeNodeEx("fine",ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_NoTreePushOnOpen,"%s",title)&&beginRows("advanced")){
-                for(const Field* f:advanced)row(*f);ImGui::EndTable();
-            }
         }
         ImGui::PopID();
     }
@@ -1044,6 +935,21 @@ struct SettingsPanel::State {
         std::vector<const Field*> out;for(const Field* f:fields(D::Quality))if(std::find(known.begin(),known.end(),f->key)==known.end())out.push_back(f);
         return out;
     }
+    const Field* waterHostSwitch()const{
+        return draft.field(NorthlightSettings::WaterHostFile,"WaterIntegration","Enable");
+    }
+    std::vector<const Field*> quickToggles()const{
+        std::vector<const Field*> quick;
+        for(const auto& key:words(QuickKeys)){
+            if(const auto* f=draft.quality(key))quick.push_back(f);
+            if(key=="Effects")for(const auto* waterKey:Index::QuickWaterKeys){
+                const auto* f=std::strcmp(waterKey,"Enable")==0?waterHostSwitch():
+                    draft.field(NorthlightSettings::WaterFile,"Water",waterKey);
+                if(f&&f->available)quick.push_back(f);
+            }
+        }
+        return quick;
+    }
     // The fields a page shows (Sun & moon: every region), for its sidebar markers and Defaults.
     std::vector<const Field*> buildPageFields(Page p)const{
         if(p==Page::Water){
@@ -1056,19 +962,25 @@ struct SettingsPanel::State {
             return rows;
         }
         std::vector<const Field*> out;
-        if(p==Page::Overview){if(const Field* f=draft.field(D::Celestial,"Appearance","Palette"))out.push_back(f);if(const Field* f=draft.quality("Preset"))out.push_back(f);for(auto& k:words(QuickKeys))if(const Field* f=draft.quality(k))out.push_back(f);return out;}
+        if(p==Page::Overview){
+            for(const auto* key:{"CelestialStyle","Preset"})if(const auto* f=draft.quality(key))out.push_back(f);
+            if(const auto* f=draft.field(D::Celestial,"Appearance","Palette"))out.push_back(f);
+            const auto quick=quickToggles();out.insert(out.end(),quick.begin(),quick.end());
+            return out;
+        }
         if(p==Page::Celestial||p==Page::Regional||p==Page::Grading){
             for(const Field* field:fields(D::Celestial)){
                 const bool grade=field->key=="tone_curve_strength"||NorthlightTone::gradeBindings().count(field->key)!=0;
                 const bool appearance=NorthlightAppearancePresets::visualKey(field->key)||field->section=="Appearance";
-                if(p==Page::Grading?grade:p==Page::Regional?appearance&&!grade:!appearance)out.push_back(field);
+                if(p==Page::Grading?grade:p==Page::Regional?appearance&&!grade&&field->section!="Appearance":!appearance)out.push_back(field);
             }
             if(p==Page::Celestial)appendCelestialQuality(out);
+            if(p==Page::Regional)for(const auto& key:Index::qualityKeys(p))if(const auto* f=draft.quality(key))out.push_back(f);
             return out;
         }
         if(p==Page::ShadowRange)return fields(D::ShadowRange);
         if(p==Page::Renderer)out=fields(D::Renderer);
-        if(const Section* s=qualitySection(Pages[unsigned(p)].quality))for(auto& k:sectionKeys(*s))if(const Field* f=draft.quality(k))out.push_back(f);
+        for(auto& k:Index::qualityKeys(p))if(const Field* f=draft.quality(k))out.push_back(f);
         if(p==Page::Renderer){auto extra=unsortedQuality();out.insert(out.end(),extra.begin(),extra.end());}
         return out;
     }
@@ -1079,6 +991,62 @@ struct SettingsPanel::State {
         }
         return pageFieldCache[unsigned(p)];
     }
+    // A snapshot can have tens of thousands of regional fields. Only edited,
+    // restart-only and pinned entries are consulted while drawing the index.
+    void indexSections(){
+        const auto& fields=snapshot->fields;
+        fieldPages.assign(fields.size(),0);
+        Index::Mask visible=Index::bit(Page::Performance)|Index::bit(Page::Diagnostics);
+        for(const auto& item:Pages){
+            const auto& entries=pageFields(item.page);
+            // The Vulkan layer has water controls without a separate host switch.
+            if(item.page==Page::Water&&std::none_of(entries.begin(),entries.end(),[](const Field* f){return f->available;}))continue;
+            if(!entries.empty())visible|=Index::bit(item.page);
+            for(const auto* f:entries)fieldPages[f-fields.data()]|=Index::bit(item.page);
+        }
+        navigation.filter(visible);
+        // Inspect group definitions once per snapshot, without walking the
+        // thousands of region-specific fields for every page and every frame.
+        for(const auto& item:Pages){
+            auto& view=pageGroups[unsigned(item.page)];
+            view.hasAdvanced=false;
+            unsigned count=0;
+            auto inspect=[&](const std::vector<Group>& list,bool quality){
+                for(const auto& g:list){
+                    auto available=[&](const char* names){
+                        if(!names||!*names)return false;
+                        if(!quality)return true;
+                        for(const auto& key:words(names))if(draft.quality(key))return true;
+                        return false;
+                    };
+                    const bool extra=available(g.advanced);
+                    view.hasAdvanced|=extra;
+                    if(extra||available(g.fields))++count;
+                }
+            };
+            if(const auto* section=qualitySection(item.quality))inspect(section->groups,true);
+            if(item.page==Page::Renderer){inspect(RendererGroups,false);view.hasAdvanced|=!unsortedQuality().empty();}
+            if(item.page==Page::Celestial)inspect(CelestialGroups,false);
+            if(item.page==Page::Water)inspect(Index::WaterGroups,false);
+            if(item.page==Page::Performance||item.page==Page::Grading)view.hasAdvanced=true;
+            view.canFold=count>1;
+        }
+        savedOverrides=0;restartFields.clear();
+        for(std::size_t i=0;i<fields.size();++i){
+            if(fields[i].overrideValue!="~")++savedOverrides;
+            if(fields[i].apply==ApplyMode::Restart&&fields[i].available)restartFields.push_back(i);
+        }
+        auto& pins=navigation.pins;
+        if(initialPins){
+            for(const char* key:{"GIStrength","ShadowStrength","AOStrength","NightBrightness"})
+                if(const auto* f=draft.quality(key))pins.push_back(f->id());
+            initialPins=false;
+        }
+        pins.erase(std::remove_if(pins.begin(),pins.end(),[&](const std::string& id){
+            const auto* f=draft.lookup(id);
+            return !f||!fieldPages[f-fields.data()];
+        }),pins.end());
+    }
     void titled(const char* title,const std::vector<const Field*>& rows){
         if(rows.empty())return;
         ImGui::Spacing();ImGui::AlignTextToFramePadding();ImGui::TextColored(Color::Heading,"%s",title);ImGui::Separator();
@@ -1088,69 +1056,76 @@ struct SettingsPanel::State {
         std::map<std::string,const Field*> mine;for(const auto& k:sectionKeys(sec))if(const Field* f=draft.quality(k))mine[k]=f;
         std::map<std::string,bool> used;
         for(const auto& g:sec.groups)group(g,mine,used);
-        std::vector<const Field*> rest;for(const auto& k:words(sec.keys))if(mine.count(k)&&!used[k]){rest.push_back(mine[k]);used[k]=true;}
-        titled(sec.title,rest);
-        if(withUnsorted){
-            const auto extra=unsortedQuality();
-            if(searchScroll&&std::any_of(extra.begin(),extra.end(),[&](const auto* field){return field->id()==searchField;}))ImGui::SetNextItemOpen(true);
-            if(!extra.empty()&&ImGui::TreeNode("Other fine tuning")){titled("Other",extra);ImGui::TreePop();}
-        }
+        if(withUnsorted&&groups().advanced)titled("Additional renderer settings",unsortedQuality());
+    }
+    // Match the label and control columns used by individual settings.
+    static void presetRow(const char* title){
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(title);
+        ImGui::TableSetColumnIndex(1);
+        ImGui::SetNextItemWidth(-FLT_MIN);
     }
     void overviewPage(){
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(Color::Muted,"Choose starting settings, then adjust effects in the categories on the left.");
-        ImGui::PopTextWrapPos();
-        ImGui::Spacing();ImGui::TextColored(Color::Heading,"Quality preset");ImGui::Separator();
-        const Field* preset=draft.quality("Preset");
-        const std::string current=preset?draft.effective(*preset):"";
-        for(const auto& p:Presets){
-            ImGui::PushID(p.key);
-            const bool here=current==p.key;
-            ImGui::BeginGroup();
-            ImGui::AlignTextToFramePadding();
-            if(here)ImGui::TextColored(Color::Accent,"%s  (current)",p.key);else ImGui::TextUnformatted(p.key);
-            if(here&&preset)jumpTo(*preset);
-            ImGui::TextColored(Color::Muted,"%s",p.text);
-            ImGui::EndGroup();
-            ImGui::SameLine();alignRight(buttonWidth("Choose..."));
-            ImGui::BeginDisabled(here||!preset||locked());
-            if(ImGui::Button("Choose...")){presetChoice=p.key;confirm=Confirm::Preset;}
-            ImGui::EndDisabled();
-            if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Replace quality overrides with this preset's values after confirmation.\nRenderer and HDR settings are kept. Press Save to keep the changes.");
-            ImGui::PopID();
-            ImGui::Separator();
+        ImGui::TextColored(Index::Ice,"Presets");
+        if(beginRows("presets")){
+            if(const auto* sky=draft.quality("CelestialStyle"))row(*sky);
+            if(const auto* preset=draft.quality("Preset")){
+                const auto current=draft.effective(*preset);
+                presetRow("Quality preset");
+                ImGui::BeginDisabled(locked());
+                if(ImGui::BeginCombo("##quality-preset",current.c_str())){
+                    for(const auto& p:Presets){
+                        const bool here=current==p.key;
+                        if(ImGui::Selectable(p.key,here)&&!here){presetChoice=p.key;confirm=Confirm::Preset;}
+                        Index::hint(p.text);
+                        if(here)ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::EndDisabled();
+                jumpTo(*preset);
+                Index::hint("Choosing a quality preset resets quality overrides after confirmation. Renderer and HDR settings are kept.");
+            }
+            waterPresetControl(false);
+            if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette"))row(*palette,"Appearance preset");
+            ImGui::EndTable();
         }
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(Color::Muted,"Choosing a preset resets your quality changes to the preset's values. You will be asked to confirm.");
-        ImGui::PopTextWrapPos();
-        if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette"))
-            if(beginRows("world-look")){row(*palette,"Whole-world appearance");ImGui::EndTable();}
-        waterPresetControl(false);
-        std::vector<const Field*> quick;for(auto& k:words(QuickKeys))if(const Field* f=draft.quality(k))quick.push_back(f);
-        titled("Quick toggles",quick);
-        ImGui::Spacing();ImGui::TextColored(Color::Heading,"Summary");ImGui::Separator();
-        unsigned set=0;if(snapshot)for(const auto& f:snapshot->fields)if(f.overrideValue!="~")++set;
+        if(const auto* palette=draft.field(D::Celestial,"Appearance","Palette")){
+            if(!snapshot->presetErrors.empty())W::hint(snapshot->presetErrors.front().c_str());
+            const auto chosen=ownAppearancePreset(draft.effective(*palette));
+            ImGui::BeginDisabled(locked());
+            if(ImGui::Button("Save as preset...")){appearancePresetName[0]='\0';appearancePresetModal=true;}
+            jumpTo("save-look");
+            ImGui::EndDisabled();
+            Index::hint("Save the current world appearance, including draft edits, in appearance-presets.");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(chosen.empty()||locked());
+            if(ImGui::Button("Delete preset...")){appearancePresetToDelete=chosen;appearancePresetDeleteModal=true;}
+            jumpTo("delete-look");
+            ImGui::EndDisabled();
+            Index::hint(chosen.empty()?"Built-in presets cannot be deleted.":"Delete this custom appearance preset.");
+        }
+        titled("Quick toggles",quickToggles());
+        ImGui::Separator();
+        const unsigned set=savedOverrides;
         ImGui::Text("%u setting%s set in the INI files, %u unsaved change%s.",set,set==1?"":"s",unsigned(draft.size()),draft.size()==1?"":"s");
         if(const auto n=restartPending())ImGui::TextColored(Color::Restart,"%u change%s apply after a game restart.",unsigned(n),n==1?"":"s");
     }
     void rendererPage(){
         std::map<std::string,const Field*> byKey;for(const Field* f:fields(D::Renderer))byKey[f->key]=f;
         std::map<std::string,bool> used;
-        std::vector<const Field*> renderer;
-        for(const auto* key:{"Backend","NativeGraphicsApi","NativeFarClipOverride"})if(auto b=byKey.find(key);b!=byKey.end()){
-            used[key]=true;renderer.push_back(b->second);}
-        titled("Renderer",renderer);
-        if(vulkan)ImGui::TextColored(Color::Muted,"Current backend: Vulkan");
-        {std::vector<const Field*> native;for(const auto* key:{"NativeLightStay","NativeMoreLights","NativeModelLightLimit","NativeTerrainLightLimit"})if(auto b=byKey.find(key);b!=byKey.end()){used[key]=true;native.push_back(b->second);}titled("Native lighting",native);}
+        for(const auto& g:RendererGroups)group(g,byKey,used);
         if(const Section* s=qualitySection("rendering"))qualityPage(*s,true);
-        for(const auto& g:HdrGroups)group(g,byKey,used);
+        if(vulkan)ImGui::TextColored(Color::Muted,"Current backend: Vulkan");
         if(service){const auto hdr=service->hdrStatus();
             const char* space=hdr.colorSpace.empty()?(hdr.active?"scRGB (linear Rec.709)":"SDR (sRGB / Rec.709)"):hdr.colorSpace.c_str();
             ImGui::Text("Active color space: %s",space);if(!hdr.reason.empty())ImGui::TextWrapped("%s",hdr.reason.c_str());
-            if(!vulkan||!hdr.display.empty())ImGui::TextWrapped("Display: %s",hdr.display.empty()?"Detecting...":hdr.display.c_str());
-            if(!vulkan||!hdr.peakSource.empty())ImGui::Text("Peak: %.0f nits (%s)",hdr.effectivePeak,hdr.peakSource.c_str());
-            ImGui::Text("Effective white: %.0f nits   UI: %.0f nits",hdr.paperWhite,hdr.uiWhite);
-            if(ImGui::TreeNode("Output details")){
+            if(groups().advanced){
+                if(!vulkan||!hdr.display.empty())ImGui::TextWrapped("Display: %s",hdr.display.empty()?"Detecting...":hdr.display.c_str());
+                if(!vulkan||!hdr.peakSource.empty())ImGui::Text("Peak: %.0f nits (%s)",hdr.effectivePeak,hdr.peakSource.c_str());
+                ImGui::Text("Effective white: %.0f nits   UI: %.0f nits",hdr.paperWhite,hdr.uiWhite);
                 ImGui::TextWrapped("Display profile: %s",hdr.profile.empty()?"Stable identity unavailable":hdr.profile.c_str());
                 ImGui::Text("Reported peak: %.0f nits",hdr.detectedPeak);
                 if(!vulkan){
@@ -1158,7 +1133,6 @@ struct SettingsPanel::State {
                     ImGui::TextWrapped("Payload excludes other renderer resources and driver allocations; it is not residency.");
                 }
                 ImGui::TextUnformatted("Values describe application signals, not measured panel brightness.");
-                ImGui::TreePop();
             }
             const bool canCalibrate=hdr.active&&calibrationDraw&&calibrationBackendReady;
             ImGui::BeginDisabled(!canCalibrate);ImGui::Checkbox("Show HDR calibration",&calibrationOpen);ImGui::EndDisabled();
@@ -1187,16 +1161,14 @@ struct SettingsPanel::State {
         }
         ImGui::Spacing();
         ImGui::PushTextWrapPos(0);
-        if(vulkan)ImGui::TextColored(Color::Muted,"Vulkan HDR output requires Windows HDR on the current display and an scRGB surface.");
-        else ImGui::TextColored(Color::Muted,"HDR requires windowed mode and Windows HDR on this display. System Direct3D 9 HDR uses 1x MSAA. Output color settings apply live.");
+        if(vulkan)ImGui::TextColored(Color::Muted,"HDR requires Windows HDR and an scRGB surface.");
+        else ImGui::TextColored(Color::Muted,"HDR requires windowed mode and Windows HDR. System D3D9 uses 1x MSAA.");
         ImGui::PopTextWrapPos();
         std::vector<const Field*> rest;for(auto& k:byKey)if(!used[k.first])rest.push_back(k.second);
         titled("Other",rest);
     }
     void captureDiagnostics(){
-        ImGui::TextColored(Color::Heading,"Build");
-        ImGui::Text("ID: %.12s",NORTHLIGHT_SOURCE_ID);
-        ImGui::Text("Built: %s",NORTHLIGHT_BUILD_UTC);
+        ImGui::TextWrapped("Build %.12s  |  %s",NORTHLIGHT_SOURCE_ID,NORTHLIGHT_BUILD_UTC);
         ImGui::Spacing();ImGui::Separator();
         using namespace NorthlightDiagnosticCapture;
         if(ImGui::Button("Capture world lighting"))request(World);
@@ -1204,7 +1176,8 @@ struct SettingsPanel::State {
         if(ImGui::Button("Capture materials"))request(Materials);
         ImGui::SameLine();if(ImGui::Button("Capture fog"))request(Fog);
         if(ImGui::Button("Capture weather"))request(Weather);
-        ImGui::TextWrapped("Saves a compact capture in northlight-diagnostics. ZIP the entire session folder, including .capture-blobs. Repeated data is stored once. Capture frames are excluded from FPS statistics.");
+        ImGui::TextDisabled("Captures go to northlight-diagnostics.");
+        Index::hint("ZIP the entire session folder, including .capture-blobs. Capture frames are excluded from FPS statistics.");
         if(vulkan){
             const auto state=vulkanStatus.load(std::memory_order_relaxed);
             if(NorthlightDiagnosticCapture::pending().load(std::memory_order_relaxed))ImGui::TextUnformatted("Capture queued.");
@@ -1301,7 +1274,7 @@ struct SettingsPanel::State {
         if(hardware.gpuName[0])ImGui::TextWrapped("%s",hardware.gpuName);if(hardware.cpuName[0])ImGui::TextWrapped("%s",hardware.cpuName);
         if(!compact){
             ImGui::TextDisabled("%u frame intervals | hardware 1 Hz",timing.samples);
-            if(ImGui::CollapsingHeader("How these metrics are measured")){
+            if(groups().advanced){
             ImGui::TextWrapped("Current FPS uses the latest ~250 ms and updates every 250 ms.");
             ImGui::TextWrapped("Last %u eligible intervals (up to 4096). Lows use the mean of the slowest 1%% / 0.1%%; at least 100 / 1000 samples are needed. Unfocused frames, capture frames and gaps over 2 seconds are excluded.",timing.samples);
             ImGui::TextWrapped("Hardware is sampled once per second. -- means unavailable. GPU interval covers Northlight effects and can include idle gaps; CPU is elapsed effects time. Neither measures the whole game's GPU busy time.");
@@ -1342,7 +1315,8 @@ struct SettingsPanel::State {
             ImGui::TextWrapped("Enable Diagnostic logging, then enter a world area and wait for a sample. Saved settings are not changed by this view.");
             return;
         }
-        if(ImGui::TreeNode("CPU memory breakdown")){
+        if(groups().advanced){
+            ImGui::TextColored(Index::Ice,"CPU memory breakdown");
             if(memory.builder.at)ImGui::Text("Builder sample: %.0f s ago",age(memory.builder.at));else ImGui::TextDisabled("Builder: no sample yet.");
             if(memory.solver.at)ImGui::Text("GI worker sample: %.0f s ago",age(memory.solver.at));else ImGui::TextDisabled("GI worker: no sample yet.");
             ImGui::TextWrapped("Shared storage counts once within each column; the two columns overlap and must not be added.");
@@ -1361,9 +1335,9 @@ struct SettingsPanel::State {
                 ImGui::EndTable();
             }
             ImGui::TextWrapped("Capacity estimates exclude allocator overhead and owners outside each sampled scope. They are not total process RAM usage.");
-            ImGui::TreePop();
         }
-        if(ImGui::TreeNodeEx("World GPU resource pools",ImGuiTreeNodeFlags_DefaultOpen)){
+        {
+            ImGui::TextColored(Index::Ice,"World GPU resource pools");
             const auto& gpu=memory.gpu;
             if(!gpu.at)ImGui::TextDisabled("No resource sample yet.");
             else{
@@ -1371,19 +1345,18 @@ struct SettingsPanel::State {
                 if(!gpu.complete)ImGui::TextColored(Color::Edited,"Incomplete inventory (%u unknown descriptions).",gpu.unknown);
                 if(beginRows("memory-gpu-pools")){bytesRow("Managed resources (logical)",gpu.managed);bytesRow("Default resources (logical)",gpu.defaults);bytesRow("System-memory resources (logical)",gpu.system);bytesRow("CPU material reuse cache",gpu.materialReuseCpu);bytesRow("Retired material resource ledger",gpu.retiredMaterials);ImGui::EndTable();}
                 ImGui::TextWrapped("Managed resources can retain a system-memory copy. Default placement is chosen by the driver. These are logical sizes, not measured resident VRAM or RAM backing. Static and replay caches are reported separately in the log.");
-                if(ImGui::TreeNode("Additional cache ledgers")){
+                if(groups().advanced){
+                    ImGui::TextColored(Index::Ice,"Additional cache ledgers");
                     if(beginRows("memory-cache-ledgers")){bytesRow("Static shadows (default)",gpu.staticDefaultLedger);bytesRow("Replay cache (default)",gpu.replayDefaultLedger);bytesRow("Live terrain buffer (default)",gpu.liveTerrainDefault);bytesRow("Captured geometry on CPU",gpu.captureCpu);bytesRow("Capture identity metadata",gpu.captureIdentity);ImGui::EndTable();}
-                    ImGui::TextWrapped("The GPU caches above are outside the world-resource inventory. CPU capture data may also be referenced by the sampled scene scopes.");ImGui::TreePop();
-                }
-                if(ImGui::TreeNode("Resources by purpose")){
+                    ImGui::TextWrapped("The GPU caches above are outside the world-resource inventory. CPU capture data may also be referenced by the sampled scene scopes.");
+                    ImGui::TextColored(Index::Ice,"Resources by purpose");
                     if(beginRows("memory-gpu-groups")){bytesRow("Geometry / cutout textures",gpu.geometry);bytesRow("GI probe textures",gpu.probes);bytesRow("Shadow maps / depth",gpu.shadows);bytesRow("Lighting / fog render targets",gpu.post);bytesRow("Fog fields / noise / constants",gpu.noise);bytesRow("Dynamic upload buffers",gpu.dynamic);ImGui::EndTable();}
-                    ImGui::TextWrapped("This is another grouping of the same resources; do not add it to the pool totals.");ImGui::TreePop();
+                    ImGui::TextWrapped("This is another grouping of the same resources; do not add it to the pool totals.");
                 }
             }
-            ImGui::TreePop();
         }
     }
-    void waterPresetControl(bool showFields){
+    void waterPresetControl(bool onWaterPage){
         const auto water=[&](const char* key){return draft.field(NorthlightSettings::WaterFile,"Water",key);};
         const Field* scenery=water("ReflectionScenery");
         const Field* resolution=water("ReflectionResolution");
@@ -1394,7 +1367,7 @@ struct SettingsPanel::State {
         const auto supported=[](const Field* field){return field&&field->available;};
         const bool supportsUltra=supported(distance)&&distance->key=="ReflectionDistance"&&
             supported(details)&&supported(highlights)&&supported(blur);
-        if(scenery && resolution && distance){
+        if(supported(scenery)&&supported(resolution)&&supported(distance)){
             struct Tier {
                 const char* name; const char* scenery; const char* resolution; const char* distance;
                 const char* details; const char* highlights; const char* blur;
@@ -1413,9 +1386,9 @@ struct SettingsPanel::State {
                    (!supported(highlights)||draft.effective(*highlights)==tier.highlights) &&
                    (!supported(blur)||std::strtod(draft.effective(*blur).c_str(),nullptr)==std::strtod(tier.blur,nullptr)))current=tier.name;
             }
-            if(showFields){ImGui::TextColored(Color::Heading,"Performance");ImGui::Separator();}
+            presetRow("Water preset");
             ImGui::BeginDisabled(locked());
-            if(ImGui::BeginCombo("Water preset",current)){
+            if(ImGui::BeginCombo("##water-preset",current)){
                 for(unsigned i=firstTier;i<std::size(tiers);++i){
                     const auto& tier=tiers[i];
                     const bool selected=std::string(current)==tier.name;
@@ -1428,92 +1401,62 @@ struct SettingsPanel::State {
                 }
                 ImGui::EndCombo();
             }
-            if(showFields)jumpTo("water-preset");
+            if(onWaterPage)jumpTo("water-preset");
             ImGui::EndDisabled();
-            if(showFields){
-                std::vector<const Field*> options{scenery,resolution,distance};
-                for(const Field* option:{details,highlights,blur})if(option)options.push_back(option);
-                loose("water-performance",options);
-            }
         }
     }
     void waterPage(){
-        ImGui::TextWrapped("Save to apply water settings. Restart the game after switching Tideglass on or off.");
-        W::cardTitle("General water settings");
-        titled("Renderer",fields(NorthlightSettings::WaterHostFile));
-        waterPresetControl(true);
-        auto waterRows=[&](const char* title,const char* keys){
-            std::vector<const Field*> rows;
-            for(const auto& key:words(keys)){
-                if(const Field* f=draft.field(NorthlightSettings::WaterFile,"Water",key))rows.push_back(f);
+        const auto* enable=waterHostSwitch();
+        W::hint(enable?"Save to apply water settings. Switching Tideglass on or off requires a restart.":"Save to apply water settings.");
+        if(enable&&beginRows("tideglass")){
+            row(*enable);
+            waterPresetControl(true);
+            ImGui::EndTable();
+        }
+        std::map<std::string,const Field*> byKey;
+        const auto* distance=draft.waterReflectionDistance();
+        for(const auto& g:Index::WaterGroups)for(const auto* list:{g.fields,g.advanced})
+            for(const auto& key:words(list)){
+                const auto* f=draft.field(NorthlightSettings::WaterFile,"Water",key);
+                if(f&&((key!="ReflectionDistance"&&key!="ShortReflectionDistance")||f==distance))byKey[key]=f;
             }
-            titled(title,rows);
-        };
-        waterRows("Waves and foam","WaveStrength WaveSpeed WaveCrestShape WaveCrestSharpness RippleStrength FoamStrength OpenWaterCrestFoam");
-        waterRows("Rain puddles","Puddles PuddleFillSeconds PuddleDrySeconds");
-        waterRows("Reflections","Reflection NearReflection");
-        waterRows("Clarity and underwater","Clarity Underwater UnderwaterVisibility UnderwaterScenery UnderwaterDaylight AntiAliasing");
-        waterRows("Other liquids","Slime Lava");
-        W::cardTitle("Regional slime");
+        std::map<std::string,bool> used;
+        for(const auto& g:Index::WaterGroups)group(g,byKey,used);
+        ImGui::Separator();
         const auto* scope=selectedRegion();
         const auto* slime=scope?draft.field(NorthlightSettings::WaterFile,"RegionalSlime",scope->slime):nullptr;
         if(!slime)W::hint("This profile has no separate slime setting.");
         else if(beginRows("regional-slime")){regionalRow(*slime,"Regional slime");ImGui::EndTable();}
     }
     void drawPage(){
-        W::cardTitle(PageLabels[unsigned(page)]);
-        if(page==Page::Regional||page==Page::Grading||page==Page::Celestial){pickRegion(page!=Page::Celestial);ImGui::Separator();}
+        const Page page=navigation.page;
         const auto appearance=appearanceRegion();
         switch(page){
         case Page::Overview:overviewPage();break;
+        case Page::Pinned:pinnedPage();break;
         case Page::Water:waterPage();break;
         case Page::Regional:
-            if(W::beginCard("world-look")){
-                W::cardTitle("Whole world");
-                if(const Field* palette=draft.field(D::Celestial,"Appearance","Palette"))loose("world-palette",{palette});
-                if(!snapshot->presetErrors.empty())W::hint(snapshot->presetErrors.front().c_str());
-                W::hint("Default keeps Northlight's regional look and your own region edits. Another look replaces the base for the whole world; your region edits still apply on top.");
-                ImGui::BeginDisabled(locked());
-                if(ImGui::Button("Save as preset...")){appearancePresetName[0]='\0';appearancePresetModal=true;}
-                jumpTo("save-look");
-                ImGui::EndDisabled();
-                if(const Field* palette=draft.field(D::Celestial,"Appearance","Palette")){
-                    const auto chosen=ownAppearancePreset(draft.effective(*palette));
-                    ImGui::SameLine();ImGui::BeginDisabled(chosen.empty()||locked());
-                    if(ImGui::Button("Delete preset...")){appearancePresetToDelete=chosen;appearancePresetDeleteModal=true;}
-                    jumpTo("delete-look");
-                    ImGui::EndDisabled();
-                    if(chosen.empty()&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Looks that come with Northlight cannot be deleted.");
-                }
-                W::hint("A preset is the whole-world look as you see it now, saved under a name in appearance-presets. Its files can be shared.");
-            }
-            W::endCard();
-            if(W::beginCard("regional-look")){
-                W::cardTitle("Fog and contrast");
-                if(!appearance.empty()){
-                    if(beginRows("regional")){
-                        if(const Field* f=draft.field(D::Celestial,appearance,"shadow_contrast"))regionalRow(*f,rowLabel(*f).c_str());
-                        ImGui::EndTable();
+            ImGui::TextColored(Index::Ice,"Regional fog and contrast");
+            if(appearance.empty())W::hint("This region uses the default appearance profile.");
+            else if(beginRows("regional")){
+                for(const char* key:{"fog_strength","shadow_contrast"})
+                    if(const Field* f=draft.field(D::Celestial,appearance,key)){
+                        if(hasRegionMode(*f))regionalRow(*f,rowLabel(*f).c_str());else row(*f);
                     }
-                    const std::string time=NorthlightTone::timeName(GradeTimes[editTime]);
-                    if(beginRows("fog")){
-                        if(const Field* f=draft.field(D::Celestial,appearance,"fog_strength"))row(*f,rowLabel(*f).c_str());
-                        if(const Field* f=draft.field(D::Celestial,appearance,time+"_fog_tint_strength"))regionalRow(*f,rowLabel(*f).c_str());
-                        for(const char* name:{"_fog_tint","_fog_brightness"})
-                            if(const Field* f=draft.field(D::Celestial,appearance,time+name))row(*f);
-                        ImGui::EndTable();
-                    }
-                }else W::hint("This region uses the default appearance profile.");
-                W::hint("Fog strength scales how dense the region's fog is at every hour. Fog tint colours the fog a region already has and brightness darkens or lifts it, each for Daylight, Dusk and Night; Dusk also shows at sunrise. Shadow contrast deepens dark detail at every hour. The region chosen here is the one Colour grading and Sun & moon edit too.");
+                const std::string time=NorthlightTone::timeName(GradeTimes[editTime]);
+                if(const Field* f=draft.field(D::Celestial,appearance,time+"_fog_tint_strength"))regionalRow(*f,rowLabel(*f).c_str());
+                for(const char* suffix:{"_fog_tint","_fog_brightness"})
+                    if(const Field* f=draft.field(D::Celestial,appearance,time+suffix))row(*f);
+                ImGui::EndTable();
             }
-            W::endCard();
+            qualityPage(*qualitySection("fog"),false);
             break;
         case Page::Grading:
             if(W::beginCard("grading")){
                 if(const Field* strength=draft.field(D::Celestial,appearance,"tone_curve_strength")){
                     if(beginRows("strength")){regionalRow(*strength,"Tone curve strength");ImGui::EndTable();}
                     if(number(draft.effective(*strength))==0)ImGui::TextWrapped("This region's grade is off while its strength is zero. Choose Tuned above to see your edits.");
-                    W::hint("Strength scales the whole grade; at zero the grade is off. Dusk is the 19:30 look, shown through sunset and again at sunrise; what it leaves unset follows the Daylight-to-Night blend.");
+                    if(groups().advanced)W::hint("Dusk is the 19:30 look. Unset values follow the daylight-to-night blend.");
                     ImGui::BeginDisabled(locked());gradeEditor(GradeTimes[editTime],appearance);ImGui::EndDisabled();
                 }else W::hint("This region uses the default appearance profile.");
             }
@@ -1529,50 +1472,61 @@ struct SettingsPanel::State {
         default:if(const Section* s=qualitySection(Pages[unsigned(page)].quality))qualityPage(*s,false);break;
         }
     }
-    void selectPage(Page next){
-        page=next;lastPages[menuSection(next)]=next;
-        searchField.clear();searchAction=nullptr;searchScroll=false;
-    }
-    void sidebar(){
-        const float h=ImGui::GetFrameHeight(),r=std::max(2.5f,h*0.14f);
-        for(unsigned i=0;i<std::size(MenuSections);++i){
-            const auto& section=MenuSections[i];
-            if(section.pages[0]==Page::Water&&!draft.field(NorthlightSettings::WaterHostFile,"WaterIntegration","Enable"))continue;
-            bool changed=false,restart=false;
-            for(unsigned j=0;j<section.count;++j)for(const Field* f:pageFields(section.pages[j])){
-                changed|=draft.edited(*f);restart|=draft.restartPending(*f);
+    void clearTarget(){searchField.clear();searchAction=nullptr;searchScroll=false;}
+    void pinnedPage(){
+        if(navigation.pins.empty()){W::hint("Use the pin beside a setting to keep it here for this session.");return;}
+        // Unpinning mutates navigation.pins. Iterate a stable copy.
+        const auto ids=navigation.pins;
+        if(!beginRows("pinned-settings"))return;
+        for(const auto& id:ids)if(const auto* f=draft.lookup(id)){
+            std::string name=fieldLabel(*f);
+            if(f->section=="RegionalSlime")name="Slime / "+slimeRegionLabel(f->key);
+            else if(f->file==D::ShadowRange||(f->file==D::Celestial&&f->section!="Appearance")){
+                for(unsigned i=0;i<GradeTimes.size();++i)
+                    if(f->key.rfind(std::string(NorthlightTone::timeName(GradeTimes[i]))+"_",0)==0)
+                        name=std::string(TimeTitles[i])+" / "+name;
+                name=regionLabel(f->section)+" / "+name;
             }
-            if(ImGui::Selectable(section.title,menuSection(page)==i,0,ImVec2(0,h)))selectPage(lastPages[i]);
-            const ImVec2 a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
-            auto* draw=ImGui::GetWindowDrawList();float x=b.x-ImGui::GetStyle().ItemInnerSpacing.x-r;
-            if(changed){draw->AddCircleFilled(ImVec2(x,(a.y+b.y)*0.5f),r,u32(Color::Edited));x-=2*r+ImGui::GetStyle().ItemInnerSpacing.x;}
-            if(restart){const ImVec2 t=ImGui::CalcTextSize("R");draw->AddText(ImVec2(x-t.x*0.5f-r,(a.y+b.y-t.y)*0.5f),u32(Color::Restart),"R");}
+            if(hasRegionMode(*f))
+                regionalRow(*f,name.c_str());
+            else row(*f,name.c_str());
         }
+        ImGui::EndTable();
     }
-    void subpages(){
-        const auto& section=MenuSections[menuSection(page)];
-        if(section.count==1)return;
-        const float right=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x;
-        for(unsigned i=0;i<section.count;++i){
-            const Page next=section.pages[i];
-            const char* label=PageLabels[unsigned(next)];
-            if(i&&ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+buttonWidth(label)<=right)ImGui::SameLine();
-            const bool active=page==next;
-            if(active)ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-            if(ImGui::Button(label))selectPage(next);
-            if(active)ImGui::PopStyleColor();
+    void body(float footer){
+        Index::Mask edits=0,restarts=0;
+        if(snapshot){
+            draft.forEachEdit([&](std::size_t i){edits|=fieldPages[i];});
+            for(auto i:restartFields)if(draft.restartPending(snapshot->fields[i]))restarts|=fieldPages[i];
+            for(const auto& id:navigation.pins)if(const auto* f=draft.lookup(id)){
+                if(draft.edited(*f))edits|=Index::bit(Page::Pinned);
+                if(draft.restartPending(*f))restarts|=Index::bit(Page::Pinned);
+            }
         }
-        ImGui::Separator();
+        const auto previous=navigation.page;
+        Index::body(*this,footer,edits,restarts,[&](Page page){
+            if(!snapshot)return;
+            if(page==Page::Regional||page==Page::Grading)pickRegion(true);
+            else if(page==Page::Water||page==Page::ShadowRange||page==Page::Celestial)pickRegion();
+        },[&]{
+            if(previous!=navigation.page)clearTarget();
+            if(snapshot)drawPage();
+            else ImGui::TextDisabled(service?"Loading settings...":"The settings service is not running.");
+        });
     }
     void refreshSearch(){
         if(!snapshot||searchSnapshot==snapshot.get())return;
         searchSnapshot=snapshot.get();searchEntries.clear();searchQuery.clear();searchResults.clear();
         std::set<std::pair<unsigned,std::string>> seen;
         auto add=[&](Page target,std::string title,const Field* field,const char* action,const char* aliases){
-            std::string path=MenuSections[menuSection(target)].title;
-            if(MenuSections[menuSection(target)].count>1)path+=" / "+std::string(PageLabels[unsigned(target)]);
+            if(!navigation.has(target))return;
+            const auto& item=Index::info(target);
+            std::string path=item.title;
+            if(*item.group)path=std::string(item.group)+" / "+path;
             const std::string key=field?searchWords(field->key):std::string{};
-            std::string terms=title+" "+path+" "+Pages[unsigned(target)].title+" "+aliases;
+            if(field)if(const auto* group=Index::groupFor(target,field->key))
+                if(title!=group->title)path+=" / "+std::string(group->title);
+            std::string terms=title+" "+path+" "+item.aliases+" "+aliases;
             if(field){
                 terms+=" "+field->key+" "+fieldLabel(*field);
                 if(field->kind=="enum"||D::modeField(*field)){
@@ -1587,7 +1541,7 @@ struct SettingsPanel::State {
             searchEntries.push_back({target,std::move(title),std::move(path),searchWords(std::move(terms)),key,field,action});
         };
         for(const auto& info:Pages)for(const Field* field:pageFields(info.page)){
-            if(info.page==Page::Overview&&field->key!="Preset"&&field->key!="Effects")continue;
+            if(info.page==Page::Overview&&field->key!="Preset"&&field->key!="Effects"&&field->key!="Palette")continue;
             const bool slime=field->file==NorthlightSettings::WaterFile&&field->section=="RegionalSlime";
             if(!seen.emplace(field->file,slime?"RegionalSlime":field->key).second)continue;
             const auto& key=field->key;
@@ -1600,9 +1554,11 @@ struct SettingsPanel::State {
             const auto title=slime?std::string("Regional slime"):rowLabel(*field);
             add(info.page,title,field,nullptr,slime?"slime canals":aliases);
         }
-        if(draft.field(NorthlightSettings::WaterHostFile,"WaterIntegration","Enable"))add(Page::Water,"Water preset",nullptr,"water-preset","Ultra Quality Balanced Performance");
-        add(Page::Regional,"Save as preset",nullptr,"save-look","appearance palette");
-        add(Page::Regional,"Delete preset",nullptr,"delete-look","appearance palette");
+        if(waterHostSwitch())add(Page::Water,"Water preset",nullptr,"water-preset","Ultra Quality Balanced Performance");
+        if(draft.field(D::Celestial,"Appearance","Palette")){
+            add(Page::Overview,"Save as preset",nullptr,"save-look","appearance palette");
+            add(Page::Overview,"Delete preset",nullptr,"delete-look","appearance palette");
+        }
         add(Page::Renderer,"HDR calibration",nullptr,"hdr-calibration","Show HDR calibration Test peak Wide field");
     }
     void updateSearch(){
@@ -1615,11 +1571,8 @@ struct SettingsPanel::State {
         std::vector<std::pair<int,std::size_t>> ranked;
         for(std::size_t i=0;i<searchEntries.size();++i){
             const auto& hit=searchEntries[i];
-            if(!std::all_of(tokens.begin(),tokens.end(),[&](const auto& token){return hit.words.find(token)!=std::string::npos;}))continue;
-            const auto title=searchWords(hit.title);
-            int rank=(hit.key==query?150:0)+(title==query?125:0)+(title.rfind(query,0)==0?50:0);
-            for(const auto& token:tokens)rank+=(title.find(token)!=std::string::npos?10:0)+(hit.key.find(token)!=std::string::npos?7:0);
-            ranked.emplace_back(-rank,i);
+            const int score=Index::matchScore(tokens,query,hit.words,hit.key,searchWords(hit.title));
+            if(score>=0)ranked.emplace_back(-score,i);
         }
         std::sort(ranked.begin(),ranked.end(),[&](const auto& a,const auto& b){
             return a.first!=b.first?a.first<b.first:searchEntries[a.second].title<searchEntries[b.second].title;
@@ -1628,10 +1581,14 @@ struct SettingsPanel::State {
         searchScroll=true;
     }
     void openSearchHit(const SearchEntry& hit){
-        selectPage(hit.page);searchText[0]='\0';searchAction=hit.action;searchScroll=true;
+        navigation.visit(hit.page);clearTarget();searchText[0]='\0';searchAction=hit.action;searchScroll=true;
         if(!hit.field)return;
         const auto& field=*hit.field;
         const Field* target=&field;
+        const auto* group=Index::groupFor(hit.page,field.key);
+        if((hit.page==Page::Celestial&&field.key==Index::LocalHighlight)||
+           (group&&Index::inList(group->advanced,field.key))||
+           (!group&&hit.page==Page::Renderer&&field.file==D::Quality))groups().advanced=true;
         const auto* scope=selectedRegion();
         if(scope){
             if(field.file==D::Celestial&&field.section!="Appearance")target=draft.field(field.file,scope->appearance,field.key);
@@ -1649,18 +1606,9 @@ struct SettingsPanel::State {
         }
     }
     bool searchHeader(){
-        searchUp=searchDown=false;
-        const char* clearLabel="Clear";
-        ImGui::SetNextItemWidth(std::max(70.f,ImGui::GetContentRegionAvail().x-buttonWidth(clearLabel)-ImGui::GetStyle().ItemSpacing.x));
-        const auto callback=[](ImGuiInputTextCallbackData* data){
-            auto& self=*static_cast<State*>(data->UserData);
-            self.searchUp=data->EventKey==ImGuiKey_UpArrow;self.searchDown=data->EventKey==ImGuiKey_DownArrow;return 0;
-        };
-        searchEnter=ImGui::InputTextWithHint("##settings-search","Search settings...",searchText.data(),searchText.size(),
-            ImGuiInputTextFlags_EscapeClearsAll|ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_CallbackHistory,callback,this);
-        ImGui::SameLine();ImGui::BeginDisabled(!searchText[0]);
-        if(ImGui::Button(clearLabel))searchText[0]='\0';
-        ImGui::EndDisabled();
+        const auto previous=navigation.page;
+        toolbar(navigation);
+        if(navigation.page!=previous)clearTarget();
         return !words(searchWords(searchText.data()).c_str()).empty();
     }
     void drawSearch(){
@@ -1927,7 +1875,8 @@ struct SettingsPanel::State {
             ImGui::Text("Point %d of %u: %.0f%% in, %.1f%% out (%+.1f)",selectedPoint+1,list.count,100*point.x,100*point.y,100*(point.y-point.x));
         }else if(list.count)ImGui::Text("%u points",list.count);
         else ImGui::TextUnformatted("A straight line: no points");
-        W::hint("Click an empty spot to add a point, then drag it. The selected point has two handles that bend the curve; hold Alt to move one alone. Right-click removes a point, or a handle.");
+        ImGui::TextDisabled("Click to add. Right-click to remove.");
+        Index::hint("Drag a point to move it. Bend the curve with its handles. Hold Alt to move one handle alone.");
         ImGui::BeginDisabled(selectedPoint<0);
         if(ImGui::Button("Remove point")&&selectedPoint>=0){T::removePoint(list,unsigned(selectedPoint));selectedPoint=-1;commit();}
         ImGui::SameLine();
@@ -1938,8 +1887,8 @@ struct SettingsPanel::State {
         if(ImGui::IsItemActive())compareRequested=true;
         ImGui::EndGroup();
         const bool revealCurve=searchScroll&&(searchField==pointsField->id()||std::any_of(std::begin(levels),std::end(levels),[&](const Field* field){return field->id()==searchField;}));
-        if(revealCurve)ImGui::SetNextItemOpen(true);
-        if(ImGui::TreeNode("Curve values and levels")){
+        if(revealCurve)groups().advanced=true;
+        if(groups().advanced){
             if(draft.effective(*pointsField)!="levels"){
                 if(ImGui::Button("Use the level sliders"))set(*pointsField,"levels");
             }
@@ -1949,7 +1898,6 @@ struct SettingsPanel::State {
                 for(unsigned i=0;i<std::size(levels);++i)row(*levels[i],names[i]);
                 ImGui::EndTable();
             }
-            ImGui::TreePop();
         }
         if(const Field* f=draft.field(D::Celestial,appearance,NorthlightTone::vibranceKey(time)))
             loose("colour-grade",{f});
@@ -1993,7 +1941,7 @@ struct SettingsPanel::State {
             ImGui::EndDisabled();
             ImGui::PopID();
         }
-        W::hint("Each range acts on nearby hues only, after the curve. Zero leaves it alone. These and Vibrance need filterable 16-bit colour volume support; the curves work without it.");
+        if(groups().advanced)W::hint("Ranges affect nearby hues after the curve. Ranges and vibrance require filterable 16-bit colour volumes.");
         ImGui::PopID();
     }
     // A regional strength as one table row. It has three states: follow the parent region, pinned off here, or tuned here.
@@ -2002,8 +1950,10 @@ struct SettingsPanel::State {
         ImGui::PushID(f.id().c_str());
         ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
         marker(f);ImGui::AlignTextToFramePadding();
+        ImGui::PushTextWrapPos(0);
         if(!searchField.empty()&&searchField==f.id())ImGui::TextColored(Color::Accent,"%s",title);
         else if(draft.edited(f))ImGui::TextColored(Color::Edited,"%s",title);else ImGui::TextUnformatted(title);
+        ImGui::PopTextWrapPos();
         jumpTo(f);
         ImGui::TableSetColumnIndex(1);
         const auto value=draft.effective(f);
@@ -2024,18 +1974,23 @@ struct SettingsPanel::State {
             if(mode=="Inherit")ImGui::TextDisabled("follows parent: %s",value.c_str());else ImGui::TextDisabled("off in this region");
         }
         ImGui::EndDisabled();
+        ImGui::TableSetColumnIndex(2);
+        Index::pinButton(navigation,f.id());
         ImGui::PopID();
     }
     void celestialTab(const std::string& appearance){
         std::vector<const Field*> controls;
         appendCelestialQuality(controls);
+        const auto* local=draft.field(D::Celestial,appearance,Index::LocalHighlight);
+        if(local&&groups().advanced)controls.push_back(local);
         loose("celestial-controls",controls);
-        ImGui::TextColored(Color::Muted,"Default: game placement and size. Forever: imported orbit and horizon size curves.");
+        if(groups().advanced)W::hint("Default uses the game sky. Forever uses custom orbit and horizon size curves.");
         ImGui::Spacing();
         if(appearance.empty()){W::hint("This region uses the default appearance profile.");return;}
         std::map<std::string,const Field*> byKey;for(const Field* f:fields(D::Celestial,&appearance))byKey[f->key]=f;
         std::map<std::string,bool> used;
         for(const auto& key:NorthlightSettings::AppearanceKeys)used[key]=true;
+        used[Index::LocalHighlight]=true;
         ImGui::PushID(appearance.c_str());
         for(const auto& g:CelestialGroups)group(g,byKey,used);
         std::vector<const Field*> rest;for(auto& k:byKey)if(!used[k.first])rest.push_back(k.second);
@@ -2043,27 +1998,23 @@ struct SettingsPanel::State {
         ImGui::PopID();
     }
     void shadowRangeTab(){
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(Color::Muted,"Terrain shadow reach in yards. Save, then restart the game to apply changes.");
-        ImGui::PopTextWrapPos();
+        W::hint("Save and restart to apply shadow range changes.");
         if(const Field* base=draft.field(D::ShadowRange,"default","terrain_radius")){
             if(beginRows("default-range")){row(*base,"Default reach (yards)");ImGui::EndTable();}
         }
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(Color::Muted,"Zones without an override follow the default. Right-click a zone to restore it.");
-        ImGui::PopTextWrapPos();
-        ImGui::Spacing();
+
         const auto* scope=selectedRegion();
         if(!scope||scope->shadow.empty())W::hint("Showing the shared shadow range for this region.");
         else if(scope->shadow!="default")if(const auto* field=draft.field(D::ShadowRange,scope->shadow,"terrain_radius")){
             if(beginRows("zone-range")){row(*field,scope->label.c_str());ImGui::EndTable();}
+            W::hint("Right-click a zone to restore the default.");
         }
     }
 
     // ---- Footer ----
     std::size_t restartPending()const{
         std::size_t n=0;if(!snapshot)return n;
-        for(const auto& f:snapshot->fields)if(draft.restartPending(f))++n;
+        for(auto i:restartFields)if(draft.restartPending(snapshot->fields[i]))++n;
         return n;
     }
     void statusLine(){
@@ -2073,52 +2024,79 @@ struct SettingsPanel::State {
         if(!snapshot){ImGui::TextColored(Color::Muted,status.state==S::Error?"%s":"Loading settings...",status.message.c_str());return;}
         if(saving||status.state==S::Busy)ImGui::TextColored(Color::Edited,"%s",saving?"Saving...":"Working...");
         else if(status.state==S::Error)ImGui::TextColored(Color::Bad,"%s",status.message.empty()?"The last request failed.":status.message.c_str());
+        else if(!savedLook.empty())ImGui::TextColored(Color::Good,"%s",savedLook.c_str());
         else if(!draft.empty())ImGui::TextColored(Color::Edited,"%u unsaved change%s%s",unsigned(draft.size()),draft.size()==1?"":"s",previewing?" (previewing)":"");
         else if(status.state==S::Saved)ImGui::TextColored(Color::Good,"%s",status.message.empty()?"Saved.":status.message.c_str());
         else ImGui::TextColored(Color::Muted,"No unsaved changes.");
         if(status.restartRequired||restartPending()){ImGui::SameLine();ImGui::TextColored(Color::Restart,"  R: restart required");}
     }
-    void legend(){
-        const float h=ImGui::GetTextLineHeight(),r=std::max(2.5f,h*0.2f);
-        auto dot=[&](const ImVec4& c,bool filled,const char* label){
-            const ImVec2 p=ImGui::GetCursorScreenPos();const ImVec2 at(p.x+r+1,p.y+ImGui::GetFrameHeight()*0.5f);
-            if(filled)ImGui::GetWindowDrawList()->AddCircleFilled(at,r,u32(c));else ImGui::GetWindowDrawList()->AddCircle(at,r,u32(c),0,std::max(1.f,scale));
-            ImGui::Dummy(ImVec2(2*r+2,ImGui::GetFrameHeight()));ImGui::SameLine(0,ImGui::GetStyle().ItemInnerSpacing.x);
-            ImGui::AlignTextToFramePadding();ImGui::TextColored(Color::Muted,"%s",label);ImGui::SameLine();
-        };
-        const auto& st=ImGui::GetStyle();
-        const float width=4*(2*r+2+st.ItemInnerSpacing.x+st.ItemSpacing.x)+ImGui::CalcTextSize("set").x+ImGui::CalcTextSize("inherited").x+ImGui::CalcTextSize("unsaved").x+ImGui::CalcTextSize("R restart").x;
-        alignRight(width);
-        dot(Color::Accent,true,"set");dot(Color::Muted,false,"inherited");dot(Color::Edited,true,"unsaved");
-        ImGui::TextColored(Color::Restart,"R");ImGui::SameLine(0,st.ItemInnerSpacing.x);ImGui::TextColored(Color::Muted,"restart");
+    void compareSaved(bool held){
+        if(held==comparingSaved)return;
+        comparingSaved=held;
+        wantClear=held;
+        wantPreview=!held;
     }
     void footer(){
         ImGui::Separator();
         statusLine();
-        // Only while the service is idle: a queued preview would otherwise finish after the commit and hide its result.
-        const bool idle=status.state!=NorthlightSettings::Status::State::Busy;
-        ImGui::BeginDisabled(draft.empty()||locked()||!service||!idle);
-        const bool dirty=!draft.empty()&&!locked()&&idle;
-        if(dirty){ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(0.20f,0.42f,0.70f,1));ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImVec4(0.26f,0.50f,0.80f,1));}
-        if(ImGui::Button("Save"))save();
-        if(dirty)ImGui::PopStyleColor(2);
-        ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Write the changes to the INI files. Live settings stay applied; R settings apply after a restart.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled((draft.empty()&&!previewing)||locked());
-        if(ImGui::Button("Revert"))revert();
-        ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("Discard the unsaved changes and return to the saved settings.");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(locked()||page==Page::Performance);
+        const bool available=!locked()&&service;
+        ImGui::BeginDisabled(!available||navigation.page==Page::Performance||navigation.page==Page::Pinned||searchText[0]);
         if(ImGui::Button("Defaults..."))confirm=Confirm::Factory;
         ImGui::EndDisabled();
-        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",factoryScope().c_str());
-        ImGui::SameLine();legend();
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)&&!searchText[0])ImGui::SetTooltip("%s",factoryScope().c_str());
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!available);
+        Index::review(draft.size(),[&]{
+            const Field* undo=nullptr;
+            draft.forEachEdit([&](std::size_t i){
+                const auto& f=snapshot->fields[i];
+                const auto where=f.section=="RegionalSlime"?slimeRegionLabel(f.key):regionLabel(f.section);
+                if(Index::undoRow(f.id().c_str(),fieldLabel(f).c_str(),where+" / "+f.key,
+                    optionLabel(f,draft.saved(f)),optionLabel(f,draft.effective(f))))undo=&f;
+            });
+            if(undo){draft.discard(*undo);live.erase(undo->id());edited(*undo);}
+        });
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        bool liveChanges=false;
+        if(snapshot)draft.forEachEdit([&](std::size_t i){liveChanges|=snapshot->fields[i].apply==ApplyMode::FrameBoundary;});
+        ImGui::BeginDisabled(!available||!liveChanges);
+        ImGui::Button("Compare");
+        compareSaved(ImGui::IsItemActive());
+        ImGui::EndDisabled();
+        Index::hint("Hold to see saved settings. Release to restore the live preview.");
+        const float actions=buttonWidth("Revert")+buttonWidth("Save")+ImGui::GetStyle().ItemSpacing.x;
+        alignRight(actions);
+        ImGui::BeginDisabled(!available||(draft.empty()&&!previewing));
+        if(ImGui::Button("Revert"))revert();
+        ImGui::EndDisabled();
+        Index::hint("Discard all unsaved changes and restore the saved settings.");
+        ImGui::SameLine();
+        // Let queued previews finish before submitting the commit.
+        const bool idle=status.state!=NorthlightSettings::Status::State::Busy;
+        if(Index::saveButton("Save",available&&!draft.empty()&&idle))save();
+        Index::hint("Write changes to the INI files. Settings marked R apply after a restart.");
+    }
+    void compareOverlay(){
+        if(!comparingSaved)return;
+        // Submit the panel first to keep the Compare button active.
+        // Hide this window tree only. Other overlays and the game keep rendering.
+        ImGui::SetWindowHiddenAndSkipItemsForCurrentFrame(ImGui::GetCurrentWindow());
+        calibrationPatches.clear();
+        const auto* view=ImGui::GetMainViewport();
+        const char* label="Saved settings";
+        const auto size=ImGui::CalcTextSize(label);
+        const float pad=ImGui::GetFontSize()*.7f;
+        const ImVec2 origin(view->WorkPos.x+(view->WorkSize.x-size.x)*.5f,view->WorkPos.y+view->WorkSize.y-4*pad-size.y);
+        auto* draw=ImGui::GetForegroundDrawList();
+        draw->AddRectFilled({origin.x-pad,origin.y-pad},{origin.x+size.x+pad,origin.y+size.y+pad},u32(Index::Ink),pad*.5f);
+        draw->AddText(origin,u32(Index::Ice),label);
     }
     std::string factoryScope()const{
+        const Page page=navigation.page;
         if(page==Page::Celestial)return "Restore global Sun & moon settings and the factory profile of the selected region ("+regionLabel(region)+").";
-        if(page==Page::Regional||page==Page::Grading)return "Restore the settings on this page for "+regionLabel(region)+".";
+        if(page==Page::Regional)return "Restore global fog and haze settings and the fog and contrast profile for "+regionLabel(region)+".";
+        if(page==Page::Grading)return "Restore the settings on this page for "+regionLabel(region)+".";
         if(page==Page::ShadowRange)return "Restore the factory shadow reach of every region.";
         if(page==Page::Water)
             if(const auto* scope=selectedRegion();scope&&!scope->slime.empty())
@@ -2126,6 +2104,7 @@ struct SettingsPanel::State {
         return std::string("Restore the factory values of every setting on the ")+Pages[unsigned(page)].title+" page.";
     }
     void factoryDefaults(){
+        const Page page=navigation.page;
         auto targets=pageFields(page);
         if(page==Page::Celestial||page==Page::Regional||page==Page::Grading){
             const auto appearance=appearanceRegion();
@@ -2220,7 +2199,7 @@ struct SettingsPanel::State {
 SettingsPanel::SettingsPanel(std::shared_ptr<NorthlightSettings::Service> service,std::string hotkey,CalibrationDraw calibration,bool vulkan,const char* unavailableReason,void (*diagnostics)(float scale)):s(std::make_unique<State>()){s->service=std::move(service);s->hotkey=std::move(hotkey);s->calibrationDraw=std::move(calibration);s->vulkan=vulkan;if(unavailableReason)s->hostUnavailableReason=unavailableReason;s->hostDiagnostics=diagnostics;}
 SettingsPanel::~SettingsPanel()=default;
 void SettingsPanel::opened(){s->wantSnapshot=true;}
-void SettingsPanel::poll(){if(s->comparing){s->comparing=false;s->wantPreview=true;}s->poll();}
+void SettingsPanel::poll(){s->compareSaved(false);if(s->comparing){s->comparing=false;s->wantPreview=true;}s->poll();}
 bool SettingsPanel::pending()const{return s->service&&(s->wantSnapshot||s->wantPreview||s->wantClear||s->saving||s->awaitingSnapshot||s->savingAppearancePreset);}
 bool SettingsPanel::unsaved()const{return !s->draft.empty();}
 void SettingsPanel::performanceDevice(IDirect3DDevice9* device){
@@ -2261,17 +2240,19 @@ bool SettingsPanel::draw(float scale){
     State& st=*s;st.scale=scale;
     st.poll();
     st.compareRequested=false;
+    Index::Theme theme(scale);
     bool open=true;
     const auto* view=ImGui::GetMainViewport();
     const float margin=12*scale;
     const ImVec2 maximum(std::max(1.f,view->WorkSize.x-2*margin),std::max(1.f,view->WorkSize.y-2*margin));
-    const ImVec2 initial(std::min(760*scale,maximum.x),std::min(680*scale,maximum.y));
+    const ImVec2 initial(std::min(792*scale,maximum.x),std::min(724*scale,maximum.y));
     ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x+std::clamp(view->WorkSize.x-initial.x-margin,0.f,48*scale),
                                   view->WorkPos.y+std::clamp(view->WorkSize.y-initial.y-margin,0.f,96*scale)),ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(initial,ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(560*scale,maximum.x),std::min(360*scale,maximum.y)),maximum);
     char title[96];std::snprintf(title,sizeof title,"Northlight settings | %s | build %.12s###NorthlightSettings",st.graphicsApi.empty()?(st.vulkan?"VULKAN":"D3D9"):st.graphicsApi.c_str(),NORTHLIGHT_SOURCE_ID);
     if(!ImGui::Begin(title,&open,ImGuiWindowFlags_NoCollapse)){
+        st.compareSaved(false);
         if(st.comparing){st.comparing=false;st.wantPreview=true;}
         ImGui::End();
         return open;
@@ -2281,21 +2262,10 @@ bool SettingsPanel::draw(float scale){
     if(st.searchHeader()){
         if(ImGui::BeginChild("search-results",ImVec2(0,-footer)))st.drawSearch();
         ImGui::EndChild();
-    }else{
-        if(st.snapshot&&(st.page==Page::Water||st.page==Page::ShadowRange)){st.pickRegion();ImGui::Separator();}
-        if(ImGui::BeginChild("nav",ImVec2(190*scale,-footer),ImGuiChildFlags_Borders))st.sidebar();
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::PushID(int(st.page));
-        if(ImGui::BeginChild("page",ImVec2(0,-footer))){
-            if(!st.snapshot)ImGui::TextDisabled(st.service?"Loading settings...":"The settings service is not running.");
-            else{st.subpages();st.drawPage();}
-        }
-        ImGui::EndChild();
-        ImGui::PopID();
-    }
+    }else st.body(footer);
     st.footer();
     st.modals();
+    st.compareOverlay();
     ImGui::End();
     if(st.comparing!=st.compareRequested){st.comparing=st.compareRequested;st.wantPreview=true;}
     return open;

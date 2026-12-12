@@ -2,9 +2,11 @@
 // routing decisions (overlay_input.h) and the edit draft's value rules (settings_draft.h).
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <string>
 #include <vector>
 #include "overlay_input.h"
+#include "settings_index_catalog.h"
 #include "settings_draft.h"
 
 static int failures=0;
@@ -16,6 +18,88 @@ using NorthlightSettings::ApplyMode;
 using NorthlightSettings::Field;
 
 static In::Decision route(unsigned msg,In::State& s,std::uintptr_t w=0,std::intptr_t l=0,In::Modifiers m={}){return In::route(msg,w,l,m,s);}
+
+static void indexNavigation(){
+    using namespace NorthlightIndex;
+    const auto fog=qualityKeys(Page::Regional);
+    CHECK(std::find(fog.begin(),fog.end(),"WorldFog")!=fog.end());
+    const auto weather=qualityKeys(Page::Atmosphere);
+    CHECK(std::find(weather.begin(),weather.end(),"WorldFog")==weather.end());
+    std::set<std::string> assigned;
+    for(const auto& item:Pages){
+        const auto* section=qualitySection(item.quality);
+        if(!section)continue;
+        std::set<std::string> ids;
+        for(const auto& group:section->groups){
+            CHECK(ids.insert(group.id).second);
+            for(const auto* list:{group.master,group.fields,group.advanced}){
+                for(const auto& key:words(list)){
+                    CHECK(assigned.insert(key).second);
+                    CHECK(groupFor(item.page,key)==&group);
+                }
+            }
+        }
+    }
+    const auto* materials=qualitySection(info(Page::Materials).quality);
+    CHECK(materials&&materials->groups.size()==5);
+    for(const auto& item:Pages){
+        if(const auto* section=qualitySection(item.quality)){
+            const auto count=section->groups.size();
+            if(item.page!=Page::Materials)CHECK(count<=3);
+            if(item.page==Page::Diagnostics||item.page==Page::Spells||item.page==Page::Regional)CHECK(count==1);
+        }
+    }
+    CHECK(RendererGroups.size()==2&&CelestialGroups.size()==2&&WaterGroups.size()==3);
+    for(const auto* key:{"Ripples","FineHighlights","AntiAliasing","ReflectionScenery","ReflectionSceneryDetails",
+                         "Underwater","UnderwaterScenery","UnderwaterDaylight","Slime","Lava"}){
+        const auto* group=groupFor(Page::Water,key);
+        CHECK(group&&inList(group->fields,key)&&!inList(group->advanced,key));
+    }
+    CHECK(groupFor(Page::Water,"ReflectionDistance")==groupFor(Page::Water,"ShortReflectionDistance"));
+    for(const auto& [page,groups]:{std::make_pair(Page::Water,&WaterGroups),{Page::Renderer,&RendererGroups},{Page::Celestial,&CelestialGroups}}){
+        for(const auto& group:*groups)for(const auto* list:{group.fields,group.advanced})
+            for(const auto& key:words(list))CHECK(groupFor(page,key)==&group);
+    }
+    CHECK(groupFor(Page::Shadows,"PointShadows")&&!groupFor(Page::Lighting,"PointShadows"));
+    const auto* gi=groupFor(Page::Lighting,"GIDistance");
+    CHECK(gi&&inList(gi->advanced,"GIDistance")&&inList(gi->fields,"GIStrength"));
+    CHECK(Labels.at("GI")==std::string("Global illumination"));
+    CHECK(matchScore({"gi"},"gi","global illumination gi","gi","global illumination")>
+          matchScore({"gi"},"gi","gi influence","gistrength","gi influence"));
+    CHECK(matchScore({"gi","missing"},"gi missing","gi influence","gistrength","gi influence")<0);
+    Navigation nav;
+    CHECK(nav.page==Page::Lighting);
+    for(const auto& item:Pages){nav.visit(item.page);CHECK(nav.page==item.page);}
+    CHECK(nav.travel(true)&&nav.page==Page::Performance);
+    CHECK(nav.travel(false)&&nav.page==Page::Diagnostics);
+    CHECK(nav.travel(true));
+    nav.visit(Page::Water);CHECK(!nav.travel(false));
+    nav.filter(bit(Page::Lighting)|bit(Page::Shadows));
+    CHECK(nav.page==Page::Overview&&!nav.has(Page::Water));
+    nav.visit(Page::Water);CHECK(nav.page==Page::Overview);
+    nav.togglePin("GI");CHECK(nav.pinned("GI"));
+    nav.togglePin("GI");CHECK(nav.pins.empty());
+    for(unsigned i=0;i<80;i++)nav.visit(i%2?Page::Lighting:Page::Shadows);
+    CHECK(nav.back.size()==32);
+    In::State state;
+    CHECK(!route(In::Msg::KeyDown,state,'K',0,{true,false,false}).swallow);
+    state.open=true;
+    CHECK(route(In::Msg::KeyDown,state,'K',0,{true,false,false}).swallow);
+    CHECK(!route(In::Msg::KeyDown,state,'K').swallow);
+    CHECK(!route(In::Msg::KeyDown,state,'K',0,{true,true,false}).swallow);
+    for(unsigned arrow:{0x25u,0x27u}){
+        const auto history=route(In::Msg::SysKeyDown,state,arrow,0,{false,false,true});
+        CHECK(history.queue&&history.swallow&&!history.toggle);
+        CHECK(!route(In::Msg::SysKeyUp,state,arrow,0,{false,false,true}).swallow);
+        CHECK(!route(In::Msg::KeyDown,state,arrow).swallow);
+        CHECK(!route(In::Msg::SysKeyDown,state,arrow,0,{true,false,true}).swallow);
+    }
+    // Index shortcuts must leave the renderer's reserved Ctrl+Shift commands alone.
+    for(unsigned fn:{4u,7u,8u,9u,10u,12u}){
+        const auto renderer=route(In::Msg::KeyDown,state,In::VkF1+fn-1,0,{true,true,false});
+        CHECK(!renderer.swallow&&!renderer.toggle);
+    }
+}
 
 static void masterHotkey(){
     In::MasterHotkey key;const In::Modifiers chord{true,true,false};
@@ -208,6 +292,7 @@ static void draft(){
     d.set(preset,"Performance");CHECK(d.edited(preset)&&d.effective(strength)=="60"&&d.effective(gi)=="0"&&d.effective(ao)=="SSAO");
     d.set(strength,"60");CHECK(!d.edited(strength));            // equal to what it inherits: no entry
     d.set(strength,"70");CHECK(d.edited(strength)&&d.effective(strength)=="70"&&d.overrides(strength));
+    {unsigned mask=0;d.forEachEdit([&](std::size_t i){mask|=1u<<i;});CHECK(mask==5);}
     d.set(strength,"60");CHECK(!d.edited(strength));            // back to the baseline removes the edit
     d.set(preset,"Quality");CHECK(!d.edited(preset)&&d.empty());
     // Mode fields read as Off / Normal maps / Normal maps + POM.
@@ -337,7 +422,7 @@ int main(){
         }
     }
     disableOriginalTerrainShadows();
-    masterHotkey();routing();draft();shadowRange();pointShadowDistance();
+    indexNavigation();masterHotkey();routing();draft();shadowRange();pointShadowDistance();
     if(failures){std::fprintf(stderr,"%d failure(s)\n",failures);return 1;}
     std::puts("settings overlay: routing and draft OK");
     return 0;

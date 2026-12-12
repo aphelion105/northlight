@@ -1,13 +1,95 @@
 // The settings overlay's embedded font (src/generated/overlay_font_roboto.h) loads through ImGui's own decompressor and
 // rasterizer (built natively with the overlay's ImGui config; tests/test_settings_overlay.py).
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <cstdio>
 #include "imgui.h"
 #include "overlay_font_roboto.h"
+#include "imgui_internal.h"
+#include "d3d11_settings.h"
 
 static int asserts=0;
 void northlightImGuiAssert(const char* expression,const char* file,int line){++asserts;std::fprintf(stderr,"ImGui assertion %s (%s:%d)\n",expression,file,line);}
 
-int main(){
+// Exercise the ReShade adapter with the real ImGui layout, in a temporary
+// settings directory. The SDK build separately checks the host API surface.
+static bool checkReShadeIndex(const char* root){
+    namespace I=NorthlightIndex;
+    nl11::SettingsOverlay panel(root);
+    auto& io=ImGui::GetIO();
+    io.DisplaySize={1280,800};
+    io.FontGlobalScale=.5f;
+    io.IniFilename=nullptr;
+    auto frame=[&](float width){
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({width,680});
+        ImGui::Begin("Northlight");
+        panel.draw();
+        ImGui::End();
+        ImGui::Render();
+    };
+    const auto original=ImGui::GetStyle();
+    frame(780);frame(780);
+    if(!panel.loaded||!panel.status.empty()||panel.controls.size()!=56){
+        std::fprintf(stderr,"ReShade controls=%zu status=%s\n",panel.controls.size(),panel.status.c_str());return false;
+    }
+    for(const auto& item:I::Pages){
+        const bool available=item.page!=I::Page::Performance&&item.page!=I::Page::Diagnostics&&
+            item.page!=I::Page::Grading&&item.page!=I::Page::ShadowRange;
+        if(panel.navigation.has(item.page)!=available)return false;
+        if(available){panel.navigation.visit(item.page);frame(780);frame(350);}
+    }
+    std::snprintf(panel.searchText.data(),panel.searchText.size(),"WorldFog");
+    frame(780);
+    if(panel.hits.empty()||panel.controls[panel.hits.front().second].page!=I::Page::Regional)return false;
+    std::snprintf(panel.searchText.data(),panel.searchText.size(),"Forever");
+    frame(780);
+    if(panel.hits.size()!=1||!panel.controls[panel.hits.front().second].isSkyStyle())return false;
+    panel.searchText[0]=0;
+    auto* window=ImGui::FindWindowByName("Northlight");
+    if(!window)return false;
+    auto visit=[&](I::Page target,float width)->ImGuiWindow*{
+        panel.navigation.visit(target);
+        frame(width);frame(width);
+        for(auto* child:window->DC.ChildWindows)if(child->Active&&child->ChildId!=window->GetID("nav"))return child;
+        return nullptr;
+    };
+    auto selectSky=[&](I::Page target,float width,const char* choice){
+        auto* page=visit(target,width);
+        if(!page)return false;
+        ImGui::ActivateItemByID(ImHashStr(choice,0,ImHashStr("CelestialStyle",0,page->GetID("controls"))));
+        frame(width);
+        return true;
+    };
+    if(!selectSky(I::Page::Overview,780,"Forever")||panel.edits[{0,"CelestialStyle"}]!="Forever")return false;
+    if(!selectSky(I::Page::Celestial,350,"Default")||!panel.edits.empty())return false;
+    if(!selectSky(I::Page::Overview,350,"Forever"))return false;
+    auto* overview=visit(I::Page::Overview,780);
+    if(!overview)return false;
+    for(const auto* key:I::QuickWaterKeys){
+        ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr(key,0,overview->GetID("controls"))));frame(780);
+        if(!panel.edits.count({2,key}))return false;
+    }
+    auto* water=visit(I::Page::Water,780);
+    if(!water)return false;
+    const auto surface=ImHashStr("controls",0,water->GetID("surface"));
+    ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("Ripples",0,surface)));frame(780);
+    if(!panel.edits.count({2,"Ripples"}))return false;
+    auto* page=visit(I::Page::Lighting,780);
+    if(!page)return false;
+    if(panel.groups().canFold)return false; // Five controls fit without headings.
+    ImGui::ActivateItemByID(ImHashStr("##value",0,ImHashStr("GI",0,page->GetID("controls"))));frame(780);
+    if(!panel.edits.count({0,"GI"}))return false;
+    ImGui::ActivateItemByID(window->GetID("Save and apply"));frame(780);
+    if(!panel.reload||!panel.edits.empty()||panel.values[0].count("gi")!=1||panel.quality.celestialStyle!=1)return false;
+    if(panel.values[2]["enable"]!="0"||panel.values[2]["reflectionscenery"]!="1"||
+       panel.values[2]["underwater"]!="0"||panel.values[2]["ripples"]!="0")return false;
+    const auto& style=ImGui::GetStyle();
+    return !asserts&&style.FrameRounding==original.FrameRounding&&style.Colors[ImGuiCol_Button].x==original.Colors[ImGuiCol_Button].x;
+}
+
+int main(int argc,char** argv){
     ImGui::CreateContext();
     ImFontAtlas* atlas=ImGui::GetIO().Fonts;
     static const ImWchar ranges[]={0x0020,0x00FF,0x0400,0x045F,0};
@@ -19,7 +101,10 @@ int main(){
     const ImFontGlyph* e=font?font->FindGlyphNoFallback(0xE4):nullptr;   // a-umlaut: the Latin-1 range is in the font
     const ImFontGlyph* cyrillic=font?font->FindGlyphNoFallback(0x042F):nullptr;
     const bool ok=font&&atlas->IsBuilt()&&pixels&&width>0&&height>0&&a&&a->X1>a->X0&&e&&cyrillic&&asserts==0;
+    const bool index=ok&&argc==2&&checkReShadeIndex(argv[1]);
     ImGui::DestroyContext();
+    if(!index){std::fprintf(stderr,"ReShade Index test failed\n");return 1;}
+    std::puts("ReShade Index: wide and compact layouts, lookup, save and style restoration OK");
     if(!ok){std::fprintf(stderr,"embedded font failed: font=%p glyphA=%p glyphAe=%p glyphCyrillic=%p asserts=%d\n",static_cast<void*>(font),static_cast<const void*>(a),static_cast<const void*>(e),static_cast<const void*>(cyrillic),asserts);return 1;}
     std::printf("embedded Roboto: atlas %dx%d OK\n",width,height);
     return 0;

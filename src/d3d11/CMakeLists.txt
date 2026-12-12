@@ -74,6 +74,12 @@ target_include_directories(nl11_geometry PRIVATE ../core ../gi ../world ../proxy
 add_library(NorthlightD3D11 MODULE d3d11_addon.cpp
   ../miniz/miniz_tinfl.c
   "${water_root}/src/settings/config.cpp" "${water_root}/src/base/log.cpp")
+# NMake can miss the add-on's header dependencies on incremental builds.
+set_property(SOURCE d3d11_addon.cpp APPEND PROPERTY OBJECT_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/d3d11_settings.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/settings_index.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/settings_index_catalog.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../overlay/settings_index_ui.h")
 set_target_properties(NorthlightD3D11 PROPERTIES SUFFIX ".addon64")
 target_compile_features(NorthlightD3D11 PRIVATE cxx_std_17)
 target_compile_definitions(NorthlightD3D11 PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN WOWDECOMP_NORTHLIGHT)

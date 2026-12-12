@@ -33,7 +33,7 @@ def check(ok, what):
 def uncomment(text):
     return re.sub(r'/\*.*?\*/', '', re.sub(r'//[^\n]*', '', text), flags=re.S)
 
-OVERLAY = ['settings_overlay.h', 'settings_overlay.cpp', 'settings_panel.h', 'settings_panel.cpp', 'settings_draft.h', 'overlay_input.h', 'northlight_imconfig.h']
+OVERLAY = ['settings_index.h', 'settings_index_catalog.h', 'settings_index_ui.h', 'settings_overlay.h', 'settings_overlay.cpp', 'settings_panel.h', 'settings_panel.cpp', 'settings_draft.h', 'overlay_input.h', 'northlight_imconfig.h']
 IMGUI_TUS = ['imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp']
 
 # build_renderer.py: every overlay/ImGui TU is in the DLL, all built with northlight_imconfig.h.
@@ -126,12 +126,18 @@ check('97428e8ac99e339ce05eee531cf55b77b29ea709' in (fp.SRC / 'imgui' / 'README.
 # The search index and navigation share these pages.
 panel = uncomment(fp.src('settings_panel.cpp').read_text(encoding='utf-8'))
 check(re.search(r'[\u0400-\u052f]', panel) is None, 'settings_panel.cpp: interface text must be in English')
-titles = re.findall(r'\{Page::\w+,"([^"]+)"', panel)
-check(titles == ['Overview', 'Lighting & AO', 'Materials & parallax', 'Shadows', 'Atmosphere & weather', 'Water', 'Regional appearance', 'Colour grading', 'Sun & moon', 'Shadow range',
-                 'Spells & names', 'Renderer & HDR', 'Performance', 'Diagnostics'], f'settings_panel.cpp: pages {titles}')
-sections = panel.split('constexpr MenuSection MenuSections[]=', 1)[1].split('\n};', 1)[0]
-check(re.findall(r'\{"([^"]+)",\{Page::', sections) == ['Overview', 'Lighting & shadows', 'Materials', 'World & weather', 'Water', 'Spells & names', 'System'],
-      'settings_panel.cpp: seven approved menu sections')
+index = uncomment(fp.src('settings_index.h').read_text(encoding='utf-8'))
+catalog = uncomment(fp.src('settings_index_catalog.h').read_text(encoding='utf-8'))
+ui = uncomment(fp.src('settings_index_ui.h').read_text(encoding='utf-8'))
+reshade = uncomment(fp.src('d3d11_settings.h').read_text(encoding='utf-8'))
+check(re.search(r'[\u0400-\u052f]', index + catalog + ui + reshade) is None, 'Index text must be in English')
+titles = re.findall(r'\{Page::\w+,"([^"]+)"', index)
+check(titles == ['Overview', 'Pinned', 'Lighting & AO', 'Shadows', 'Shadow range', 'Materials', 'Spells & names',
+                 'Weather', 'Sun & moon', 'Water', 'Fog & haze', 'Colour grading', 'Renderer & HDR', 'Performance', 'Diagnostics'],
+      f'Index destinations {titles}')
+for host in (panel, reshade):
+    check('settings_index_catalog.h' in host and 'settings_index_ui.h' in host and 'Index::body(' in host and 'Index::pinButton(' in host,
+          'Both ImGui hosts must use the shared Index layout and pins')
 
 # The embedded font: generated header present and loaded first; its licence ships.
 font_header = fp.GENERATED / 'overlay_font_roboto.h'
@@ -151,11 +157,11 @@ with tempfile.TemporaryDirectory(prefix='northlight-overlay-') as tmp:
     # ImGui built natively with the overlay's config decodes and rasterizes the embedded font.
     font_exe = Path(tmp) / 'overlay_font.exe'
     built = subprocess.run([*compiler, '-std=c++17', '-O1', '-w', *fp.test_include_flags(), '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
-                            str(HERE / 'test_settings_overlay_font.cpp'), *[str(fp.src(n)) for n in ('imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp')],
+                            '-I', str(fp.src('d3d11_settings.h').parent), str(HERE / 'test_settings_overlay_font.cpp'), *[str(fp.src(n)) for n in ('imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp')],
                             '-o', str(font_exe)])
     check(built.returncode == 0, 'test_settings_overlay_font.cpp did not build')
     if built.returncode == 0:
-        check(subprocess.run([str(font_exe)]).returncode == 0, 'test_settings_overlay_font.cpp: the embedded font did not load')
+        check(subprocess.run([str(font_exe), tmp]).returncode == 0, 'test_settings_overlay_font.cpp: embedded font or ReShade Index failed')
 
 if problems:
     print('\n'.join('FAIL ' + p for p in problems))

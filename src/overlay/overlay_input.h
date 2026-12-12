@@ -92,7 +92,7 @@ inline bool hotkey(unsigned msg,std::uintptr_t wparam,Modifiers m,const Hotkey& 
 // presses, double clicks and the wheel go to ImGui only while it wants the mouse (the cursor is over the window or a drag
 // started on it), and the release of a press that went to ImGui stays with ImGui; a press the game gets clears that
 // button's mark, so its release always reaches the game. Losing focus or the mouse capture forgets every mark (the
-// release may never come). Key downs and characters go to ImGui only while one of its text fields is active.
+// release may never come). Only an active editor or an Index shortcut consumes keyboard input.
 inline Decision route(unsigned msg,std::uintptr_t wparam,std::intptr_t lparam,Modifiers m,State& s){
     Decision d;
     auto forget=[&]{s.heldButtons=0;if(s.captured){s.captured=false;d.release=true;}};
@@ -121,7 +121,12 @@ inline Decision route(unsigned msg,std::uintptr_t wparam,std::intptr_t lparam,Mo
     switch(msg){
     case Msg::MouseMove:case Msg::KeyUp:case Msg::SysKeyUp:d.queue=true;break;
     case Msg::MouseWheel:case Msg::MouseHWheel:d.queue=true;d.swallow=s.captureMouse;break;
-    case Msg::KeyDown:case Msg::SysKeyDown:case Msg::Char:case Msg::SysChar:d.queue=true;d.swallow=s.captureText;break;
+    case Msg::KeyDown:case Msg::SysKeyDown:
+        d.queue=true;
+        d.swallow=s.captureText||(!m.shift&&((m.ctrl&&!m.alt&&wparam=='K')||
+            (m.alt&&!m.ctrl&&(wparam==0x25||wparam==0x27)))); // Index search and history
+        break;
+    case Msg::Char:case Msg::SysChar:d.queue=true;d.swallow=s.captureText;break;
     default:break;
     }
     return d;

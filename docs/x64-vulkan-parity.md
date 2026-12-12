@@ -153,6 +153,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `RegionalSlime` | water.ini [RegionalSlime] | Tideglass | not built | Pending | Counted once; the per-area `[RegionalSlime]` entries share one row. |
 | `RenderProfile` | northlight-quality.ini [Quality] | Settings, overlay and diagnostics | running | Pending | Drives the layer `EFFECTS gpu ms per pass` sample log. |
 | `RippleStrength` | water.ini [Water] | Tideglass | not built | Pending | Shown greyed on the panel (`Not active on the Vulkan layer yet.`). |
+| `Ripples` | water.ini [Water] | Tideglass | not built | Pending | Contact ripples are unavailable on the Vulkan layer. |
 | `SandLens` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `SandLensSize` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `SandLensStrength` | northlight-quality.ini [Quality] | Screen weather | running | Pending | Drives a running layer feature through `applySharedQuality`. |
