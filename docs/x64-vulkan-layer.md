@@ -69,10 +69,11 @@ proxy, through the same settings service, and no longer from `debug.ini` or
 - **Gate.** Effects the layer already ran by default (contact AO and its
   methods, bloom, Horizon Haze, World Fog, fog banks, god rays, night
   brightness, rain, snow and sand on the lens, weather wind) keep running and
-  follow the shared keys. Every other effect is gated: sky clouds, celestial
-  effects, Aurora and regional appearance (Sky), regional fog and spell fog (Fog), static and actor
-  shadows (Directional shadows), catalogue lamps, catalogue-lamp fog, point
-  shadows, equipment fog and probe GI (Local lights, GI), WMO cavity and
+  follow the shared keys. Directional shadows also run without the evidence switch
+  when the game’s shadow quality is 0. The remaining gated effects include sky clouds, celestial
+  effects, Aurora and regional appearance (Sky), regional fog and spell fog (Fog),
+  catalogue lamps, catalogue-lamp fog, point shadows, equipment fog and probe GI
+  (Local lights, GI), WMO cavity and
   terrain weather (Materials), and all Tideglass passes (Tideglass).
   A gated effect stays off whatever the files say until its family is accepted
   in the [parity tracker](x64-vulkan-parity.md). To test one before then, set
@@ -249,8 +250,7 @@ Working:
   `shadow-range-profiles.ini`, with terrain casters in their own 64 MiB arena and growth in flight.
   Only the sun casts: moon shadows are deferred to the Sky family, and the sun-elevation cut-off
   (`lightDirection.z > .15`) is kept. The layer draws only while the client's own shadow quality is 0 on a verified,
-  readable build; otherwise the setting has no effect and `STATICSUN native owned=0` is logged. Set `WorldShadows = 0` to disable both. This effect is gated (Directional
-  shadows).
+  readable build. Otherwise the layer logs `STATICSUN native owned=0`. Set `WorldShadows = 0` to disable both.
 - **Animated caster shadows.** Set `ActorShadows = 1` before launch and enable
   `WorldShadows`. Compatible direct and indirect M2 draws keep their stock
   skinning and alpha tests. The layer checks the projection against the current
