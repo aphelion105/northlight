@@ -30,7 +30,11 @@ DXVK2 = 'renderer-backends/dxvk2/dxvk2_d3d9.dll'   # DXVK 2.7.1, the alternative
 LEGACY_DXVK3_MARKER = 'renderer-backends/dxvk/northlight-dxvk3-init.pending'
 DXVK_FOLDERS = {'dxvk': 'renderer-backends/dxvk/', 'dxvk2': 'renderer-backends/dxvk2/'}
 CONFIG = 'northlight-renderer.ini'
-SCENE_WARMUP_PREFIX = 'Interface/AddOns/NorthlightSceneWarmup/'
+# Only the exact files shipped in the first December 12 build may be retired.
+LEGACY_SCENE_FILES = {
+    'NorthlightSceneWarmup.lua': '3fdea0d69fde467dbc901cd84b5f08e0ca6ab3ed88a74ff7aabe81243960f368',
+    'NorthlightSceneWarmup.toc': 'bd2e19197b2c149aad612ff821b5eb28718d0271c60e1826a64df3383ee27071',
+}
 MARKER = b'Northlight renderer '
 PROXY_SIGNATURE = b'PROXY module=%ls root=%ls'   # the proxy's start-up log line; carries no product name
 PACKAGE = Path(__file__).resolve().parent
@@ -166,6 +170,19 @@ def safe_path(root, name):
             raise ValueError('Links are not supported: '+str(parent))
     if not target.resolve().is_relative_to(root.resolve()): raise ValueError('Path escapes client')
     return target
+
+def legacy_scene_files(client):
+    """Include the Vulkan installer's private copies. Never follow linked add-on folders."""
+    for folder in ('Interface/AddOns/NorthlightSceneWarmup', 'northlight'):
+        for name, digest in LEGACY_SCENE_FILES.items():
+            relative = folder + '/' + name
+            try:
+                target = safe_path(client, relative)
+            except ValueError:
+                continue
+            if target.is_file() and sha(target) == digest:
+                yield relative, digest
+
 
 def atomic_json(path, value):
     temp = path.with_suffix('.new')
@@ -625,8 +642,6 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
         if x64 or config_backend(current_config) != effective:
             config = x64_config(current_config, effective)
     manifest = json.loads((package/'payload-manifest.json').read_text(encoding='utf-8'))
-    if not (proxy and effective == 'native'):
-        leave_out = set(leave_out) | {e['path'] for e in manifest if e['path'].startswith(SCENE_WARMUP_PREFIX)}
     resource_dll = package/'payload'/PROXY
     resource_data = renderer_resources(resource_dll) if resource_dll.is_file() else None
     if resource_data is not None and not any(e['path'] == RESOURCES and e.get('sha256') == hashlib.sha256(resource_data).hexdigest() for e in manifest):
@@ -638,6 +653,9 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
             emit('Note: its settings (e.g. ReShade.ini, reshade-shaders, enbseries.ini) stay in the game folder;'
                   ' a ReShade/ENB used as Backend=legacy may not find them there.', flush=True)
     plan, proxy_entry = list(first), []
+    if proxy:
+        plan.extend({'path': name, 'before': digest, 'after': None}
+                    for name, digest in legacy_scene_files(client))
     # The selected DXVK backend's files must verify. A file missing from another DXVK folder (an antivirus
     # product may have removed it) is skipped with a notice; 'native' and 'legacy' need neither.
     selected = backend or 'dxvk'

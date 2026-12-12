@@ -135,11 +135,8 @@ def verify_installer(path):
         problems.append(str(error))
     for p, e in payload.items():
         check(problems, sha(files.get('payload/' + p, b'')) == e['sha256'], f'payload/{p} does not match its manifest')
-    for name, source in bp.SCENE_WARMUP.items():
-        check(problems, (name in payload) == (plat == 'windows'), f'{name} does not match the platform')
-        if plat == 'windows':
-            check(problems, files.get('payload/' + name) == (fp.REPO / source).read_bytes(),
-                  f'payload/{name} differs from its source')
+    check(problems, not any('northlightscenewarmup' in name.lower() for name in files),
+          'package contains the retired camera warm-up add-on')
     atmosphere = files.get('payload/' + bp.ATMOSPHERE)
     check(problems, (atmosphere is not None) == ('forever_atmosphere' in info), 'Forever atmosphere metadata/payload mismatch')
     if atmosphere is not None:

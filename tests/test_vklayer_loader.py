@@ -8,6 +8,7 @@ and changes only the presentation CVar in Config.wtf.
 See tests/version_stub_check.cpp."""
 from pathlib import Path
 import codecs
+import hashlib
 import os
 import shutil
 import subprocess
@@ -93,6 +94,13 @@ runtime = {'runtime/python.exe': b'Embedded Python fixture'}
 with patch.object(package.subprocess, 'run', stage_layer), patch.object(package, 'build_stub', return_value=stub), \
         patch.object(package, 'player_runtime', return_value=runtime):
     archive = package.build(published)
+    with zipfile.ZipFile(archive) as built:
+        assert not any('NorthlightSceneWarmup' in name for name in built.namelist())
+    # The previous player archive had two extra files. Rebuilding in place must retire them.
+    with zipfile.ZipFile(archive, 'a') as old:
+        for name in package.windows.LEGACY_SCENE_FILES:
+            old.writestr('app/renderer/windows-package/NorthlightSceneWarmup/' + name, b'legacy')
+    package.build(published)
     old_zip = archive.read_bytes()
     old_dll = (published / 'northlight' / package.LAYER_FILES[0]).read_bytes()
     unrelated = published / 'player-notes.txt'
@@ -147,10 +155,16 @@ except SystemExit as e:
 assert not (client / 'WTF/Config.wtf').exists()
 
 package.install(pkg, client)
-addon = client / package.windows.SCENE_WARMUP_PREFIX
-assert 'api == "vulkan"' in (addon / 'NorthlightSceneWarmup.lua').read_text(encoding='utf-8')
-for name in package.WARMUP_FILES:
-    assert (addon / name).read_bytes() == (fp.REPO / package.WARMUP_SOURCE / name).read_bytes()
+addon = client / 'Interface/AddOns/NorthlightSceneWarmup'
+assert not addon.exists()
+legacy = {name: hashlib.sha256(name.encode()).hexdigest() for name in package.windows.LEGACY_SCENE_FILES}
+addon.mkdir(parents=True)
+def stage_old_addon():
+    for name in legacy:
+        (addon / name).write_bytes(name.encode())
+        (client / 'northlight' / name).write_bytes(name.encode())
+
+stage_old_addon()
 config = client / 'WTF/Config.wtf'
 assert config.read_bytes() == b'SET gxDxgiPresent "0"\r\n'
 assert package.is_stub(client / 'version.dll')
@@ -158,7 +172,10 @@ assert all((client / 'northlight' / name).is_file() for name in package.LAYER_FI
 assert (client / 'northlight' / notice).read_bytes() == (pkg / 'northlight' / notice).read_bytes()
 (client / 'northlight' / 'debug.ini').write_text('strength = 50\n', encoding='ascii')
 config_mtime = config.stat().st_mtime_ns
-package.install(pkg, client)   # an update keeps the player's settings
+with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy):
+    package.install(pkg, client)
+for name in legacy:
+    assert not (addon / name).exists() and not (client / 'northlight' / name).exists()
 assert config.stat().st_mtime_ns == config_mtime
 assert (client / 'northlight' / 'debug.ini').read_text(encoding='ascii') == 'strength = 50\n'
 # Install a previously built package without toolchain dependencies. Only the
@@ -195,7 +212,8 @@ def refuse_config(source, target):
     replace_file(source, target)
 
 
-with patch.object(package.windows, 'replace_file', refuse_config):
+stage_old_addon()
+with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy), patch.object(package.windows, 'replace_file', refuse_config):
     try:
         package.install(pkg, client)
         raise AssertionError('install ignored a locked Config.wtf')
@@ -212,11 +230,14 @@ with patch.object(package.windows, 'windows_running', return_value=['WowClient64
         assert 'Close the game' in str(error)
 assert config.read_bytes() == settings
 assert layer_dll.read_bytes() == installed
-modified = addon / package.WARMUP_FILES[1]
+for name in legacy:
+    assert (addon / name).read_bytes() == (client / 'northlight' / name).read_bytes() == name.encode()
+modified = addon / 'NorthlightSceneWarmup.lua'
 modified.write_bytes(b'local edit')
-package.uninstall(client)
+with patch.dict(package.windows.LEGACY_SCENE_FILES, legacy):
+    package.uninstall(client)
 assert modified.read_bytes() == b'local edit'
-assert not (addon / package.WARMUP_FILES[0]).exists()
+assert not (addon / 'NorthlightSceneWarmup.toc').exists()
 assert not (client / 'version.dll').exists()
 assert not any((client / 'northlight' / name).exists() for name in package.LAYER_FILES)
 assert not (client / 'northlight' / notice).exists()

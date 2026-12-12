@@ -1,4 +1,0 @@
-## Interface: 30300
-## Title: Northlight Scene Warm-up
-## Notes: Prepares the starting view behind a loading screen.
-NorthlightSceneWarmup.lua
