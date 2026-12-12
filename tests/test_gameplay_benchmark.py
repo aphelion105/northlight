@@ -822,6 +822,38 @@ class GameplayBenchmarkTests(unittest.TestCase):
             self.assertEqual(png.read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
             self.assertEqual(image['terrain_nonblack'], 1.)
 
+    def test_d3d11_fog_profile_uses_qpc_window_and_excludes_missing_lamp_samples(self):
+        ticks = {'start': 1_000_000_000, 'done': 2_000_000_000}
+        prefix = '12:00:00 [123] Northlight D3D11 fog GPU '
+        legacy = prefix + 'marchMs=0.500000 lampMs=-1.000000 mode=authored sources=2 qpc=10 qpcHz=10'
+        tiled = prefix + 'marchMs=1.500000 lampMs=0.125000 mode=authored sources=2 tiled=1 qpc=20 qpcHz=10'
+        outside = [legacy.replace('qpc=10', 'qpc=9'), tiled.replace('qpc=20', 'qpc=21'),
+                   tiled.replace('qpcHz=10', 'qpcHz=0')]
+        profile = bench.d3d11_fog_profile([legacy, *outside, tiled], ticks, require_tiles=True)
+        self.assertEqual(profile['march'], {'samples': 2, 'p50_ms': 1.0, 'p95_ms': 1.5})
+        self.assertEqual(profile['local_scattering'], {'samples': 1, 'p50_ms': .125, 'p95_ms': .125})
+        self.assertEqual([row['tiled_sources'] for row in profile['samples']], [0, 1])
+        self.assertEqual(bench.d3d11_fog_profile([legacy], ticks)['local_scattering'], {'samples': 0})
+        with self.assertRaisesRegex(ValueError, 'tiled actor fog'):
+            bench.d3d11_fog_profile([legacy, *outside], ticks, require_tiles=True)
+        with self.assertRaisesRegex(ValueError, 'GPU timestamps'):
+            bench.d3d11_fog_profile(outside, ticks)
+
+    def test_d3d11_fog_options_require_an_active_addon_and_separate_timing_from_capture(self):
+        for case, option, extra in (
+                ('x64-d3d11', '--profile-d3d11-fog', []),
+                ('x64-d3d11', '--profile-d3d11-fog', ['--no-capture-frame', '--effects', '0']),
+                ('x64-d3d11', '--d3d11-fog-tiles', ['--effects', '0']),
+                ('x64-vklayer', '--profile-d3d11-fog', ['--no-capture-frame']),
+                ('stock-d3d11', '--d3d11-fog-tiles', [])):
+            argv = ['benchmark_gameplay.py', '--case', case, '--output', 'unused', option, *extra]
+            with (self.subTest(argv=argv), patch.object(sys, 'argv', argv),
+                  patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                with self.assertRaises(SystemExit) as error:
+                    bench.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn(f'{option} requires', stderr.getvalue())
+
     def test_vulkan_effect_profile_uses_retirement_window_and_accounts_for_sparse_passes(self):
         lines = [
             'VULKAN_PROFILE effectsFrame=31 totalCpuMs=9 totalGpuMs=19 cpuGpuAdditive=0 observedQpc=999 qpcHz=1000',

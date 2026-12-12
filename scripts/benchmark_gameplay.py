@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
-from statistics import mean
+from statistics import mean, median
 import struct
 import subprocess
 import sys
@@ -500,6 +500,32 @@ def vulkan_effect_profile(lines, ticks):
             'gpu_samples': gpu_samples, 'total': summarize([frame['total'] for frame in frames]), 'passes': passes}
 
 
+def d3d11_fog_profile(lines, ticks, *, require_tiles=False):
+    rows = []
+    for line in lines:
+        match = re.search(r'Northlight D3D11 fog GPU marchMs=(\d+\.\d+) lampMs=(-?\d+\.\d+) mode=(\w+) sources=(\d+)'
+                          r'(?: tiled=(\d+))? qpc=(\d+) qpcHz=(\d+)$', line)
+        if not match:
+            continue
+        march, lamp, mode, sources, tiled, qpc, hz = match.groups()
+        tick, frequency = int(qpc) * 1_000_000_000, int(hz)
+        if frequency and ticks['start'] * frequency <= tick <= ticks['done'] * frequency:
+            rows.append(dict(tick_ns=tick // frequency, march_ms=float(march), lamps_ms=float(lamp),
+                             mode=mode, sources=int(sources), tiled_sources=int(tiled or 0)))
+    if not rows:
+        raise ValueError('Expected D3D11 fog GPU timestamps during the timing window')
+    if require_tiles and not any(row['tiled_sources'] for row in rows):
+        raise ValueError('The tiled actor fog march never ran during the timing window')
+
+    def summarize(key):
+        samples = sorted(row[key] for row in rows if row[key] >= 0)
+        if not samples:
+            return {'samples': 0}
+        return {'samples': len(samples), 'p50_ms': median(samples), 'p95_ms': samples[math.ceil(.95 * len(samples)) - 1]}
+
+    return {'march': summarize('march_ms'), 'local_scattering': summarize('lamps_ms'), 'samples': rows}
+
+
 def backend_evidence(args, output, scene=None):
     lines = live.log_lines(output / live.LOG)
     if args.case in ('stock-d3d11', 'x64-d3d11'):
@@ -583,7 +609,9 @@ def backend_evidence(args, output, scene=None):
         backdrop = any('Northlight D3D11 native backdrop weather lens' in line for line in passes)
         if getattr(args, 'menu_weather', False) and not backdrop:
             raise ValueError('The dwarf character-menu backdrop did not render its snow lens')
-        return {'renderer_active': active, 'device': device, 'world_pass': frame,
+        adapter = next((match[1] for line in passes
+                        if (match := re.search(r'Running on (.+?) Driver [\d.]+\.$', line))), '')
+        return {'renderer_active': active, 'device': device, 'adapter': adapter, 'world_pass': frame,
                 'water_samples': max(samples, default=0), 'tideglass_surface': any(samples),
                 'water_reflection_samples': max(reflected, default=0),
                 'water_surface_fog': bool(water_fog_mode),
@@ -1146,6 +1174,7 @@ def measure(args, scene, output, client, report):
     if mesh_travel:
         env['NORTHLIGHT_D3D11_BVH_TRAVEL'] = '1'
     for option, variable in (('profile_updates', 'NORTHLIGHT_PROFILE_UPDATES'),
+                             ('profile_d3d11_fog', 'NORTHLIGHT_D3D11_PROFILE_FOG'),
                              ('shader_top', 'NORTHLIGHT_PROFILE_SHADER_TOP'), ('shader_pair', 'NORTHLIGHT_PROFILE_SHADER_PAIR'),
                              ('shader_spans', 'NORTHLIGHT_PROFILE_SHADER_SPANS'),
                              ('shader_pixels', 'NORTHLIGHT_PROFILE_SHADER_PIXELS'),
@@ -1154,6 +1183,9 @@ def measure(args, scene, output, client, report):
         if value := getattr(args, option, None):
             env[variable] = '1' if value is True else str(value)
             report.setdefault('profile_options', {})[variable] = env[variable]
+    if getattr(args, 'd3d11_fog_tiles', False):
+        env['NORTHLIGHT_D3D11_FOG_TILES'] = '1'
+        report['d3d11_fog_tiles'] = True
     private = args.desktop == 'private'
     if getattr(args, 'm2_material_runs', False) or getattr(args, 'm2_sampler_deltas', False):
         env['NORTHLIGHT_M2_MATERIAL_RUNS'] = '2' if getattr(args, 'm2_sampler_deltas', False) else '1'
@@ -1617,6 +1649,9 @@ def attempt(args, scene):
                     report['backend']['static_mirror_samples'] = frame['static_mirror_hit_pixels']
             if args.case == 'x64-d3d11':
                 ticks = report.get('phase_tick_ns', {})
+                if args.profile_d3d11_fog:
+                    report['d3d11_fog_profile'] = d3d11_fog_profile(
+                        live.log_lines(output / 'ReShade.log'), ticks, require_tiles=args.d3d11_fog_tiles)
                 measurements = report['backend'].get('fog_history_measurements', ())
                 measured = [sample for sample in measurements
                             if ticks.get('start', 0) <= sample['qpc_ns'] <= ticks.get('done', 0)]
@@ -1626,8 +1661,10 @@ def attempt(args, scene):
                 report['backend']['fog_history_motion'] = bool(left_pixels and (right_pixels or not right))
                 report['backend']['fog_history_motion_pixels'] = {'left': left_pixels, 'right': right_pixels}
             if args.case == 'x64-d3d11' and getattr(args, 'capture_frame', False):
-                from d3d11_frame_image import verify
+                from d3d11_frame_image import compare_fog_march, verify
                 report['frame_images'] = verify(output, args.effects != 0)
+                if args.d3d11_fog_tiles:
+                    report['fog_march_comparison'] = compare_fog_march(output)
             if (scene in ('underwater', 'sewers') and args.case == 'x64-d3d11' and args.effects != 0
                     and not report['backend']['underwater']):
                 raise ValueError('The underwater fixture did not render the Tideglass underwater pass')
@@ -1749,6 +1786,10 @@ def main():
                         help='Skip independent normal-map refusals before range capture on x86 DXVK')
     parser.add_argument('--render-profile', action='store_true',
                         help='Enable Northlight per-pass timing for every scene')
+    parser.add_argument('--profile-d3d11-fog', action='store_true',
+                        help='Measure D3D11 fog march and lamp scattering GPU times with --no-capture-frame')
+    parser.add_argument('--d3d11-fog-tiles', action='store_true',
+                        help='Enable conservative actor depth tiles for authored D3D11 fog and compare captured passes')
     parser.add_argument('--keep-client', action='store_true', help='Retain private clients for investigation')
     parser.add_argument('--mesh-travel', action='store_true',
                         help='Verify fast D3D11 GI cache publications at two 96-yard fixture moves after timing')
@@ -1877,6 +1918,10 @@ def main():
         parser.error('--present-intervals requires a D3D9 proxy case')
     if args.capture_frame is None:
         args.capture_frame = args.case in ('x64-d3d11', 'x64-vklayer')
+    if args.profile_d3d11_fog and (args.case != 'x64-d3d11' or args.capture_frame or args.effects == 0):
+        parser.error('--profile-d3d11-fog requires x64-d3d11 with enabled effects and --no-capture-frame')
+    if args.d3d11_fog_tiles and (args.case != 'x64-d3d11' or args.effects == 0):
+        parser.error('--d3d11-fog-tiles requires x64-d3d11 with enabled effects')
     if args.capture_frame and args.case not in (*GAME_SCREENSHOT_CASES, 'x64-d3d11'):
         parser.error('--capture-frame requires the x64-d3d11 add-on, x64-dxvk or an SDR Vulkan case')
     if args.m2_material_runs and args.case!='x64-dxvk':
