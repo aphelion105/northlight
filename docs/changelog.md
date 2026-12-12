@@ -2,13 +2,13 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven downloads in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`27b613d4`](https://github.com/aphelion105/northlight/commit/27b613d4052b42cbc63d6efbc1422536f6a0eacc). The November 29 release includes the archive updates listed below.
+The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven downloads in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`5cde0c57`](https://github.com/aphelion105/northlight/commit/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2). The November 29 release includes the archive updates listed below.
 
 [Full comparison with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
 ### Package refresh (2026-12-12)
 
-All seven archives include [62 commits since December 8](https://github.com/aphelion105/northlight/compare/ec0e4338edb7fb274d62bdf7322950c0424c2270...27b613d4052b42cbc63d6efbc1422536f6a0eacc), including 16 merges. Tideglass remains at 0.2.0.
+All seven archives include [66 commits since December 8](https://github.com/aphelion105/northlight/compare/ec0e4338edb7fb274d62bdf7322950c0424c2270...5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2), including 17 merges. Tideglass remains at 0.2.0.
 
 - **Weather on x64.** D3D9, D3D11 and the stock Vulkan layer now read precipitation type and intensity from supported clients. Rain and snow can reach the lens even when the renderer misses a weather draw. Clear skies stop stale precipitation. Unknown client layouts fall back to draw detection.
 - **Fog and sky.** D3D9 and D3D11 add a regional **Fog strength** slider. The default is 1, with a range of 0 to 4. Corrected fog colour on effects drawn late in the frame and fixed effects showing through dense fog. Sky, cloud and weather inputs now work independently of unrelated effect switches. Removed the separate celestial halo visibility passes.
@@ -16,7 +16,7 @@ All seven archives include [62 commits since December 8](https://github.com/aphe
 - **Stock Vulkan shadows.** Directional shadows now work without the evidence switch on supported clients with in-game shadow quality set to 0. Rigid models and animated characters cast shadows. The layer filters duplicate terrain and blob shadows. Moon shadows remain unavailable, and the low-sun cutoff still applies.
 - **Vulkan lighting in development.** Local lights and GI have separate experimental switches. The layer now tracks light sources, builds a lighting buffer and runs the WorldGI pass in test configurations. Both features remain off in normal play.
 - **Compatibility and settings.** Added support for more x64 client builds and shadow layouts. The settings heading identifies the active renderer. Raised the Vulkan static mirror allocation limit from 64 to 192 MiB for complex scenes such as Dalaran.
-- **Scene Warm-up.** Windows D3D9 and stock Vulkan installers include the Northlight Scene Warm-up add-on. It prepares the starting view behind a loading screen on first entering the world. Press **Esc** to cancel. The Native Vulkan build kit includes the same add-on for manual installation.
+- **Entering the world.** Removed the Scene Warm-up add-on, its black screen and automatic camera turn. Shader warm-up still runs in the renderer. The Windows D3D9 and stock Vulkan installers remove unmodified copies from the earlier December 12 build. If you installed the Native Vulkan kit manually, disable Northlight Scene Warm-up in the AddOns menu.
 - **Rendering and diagnostics.** Shader warm-up and cache reuse reduce repeated setup. Profiling builds can measure selected x64 DXVK shaders. New diagnostics cover D3D9 material capture, Vulkan actor draws, D3D11 fog and MSAA colour copies. Updated GPU tests cover shadows, weather, fog controls and x64 clients.
 
 ### Package refresh (2026-12-08)
