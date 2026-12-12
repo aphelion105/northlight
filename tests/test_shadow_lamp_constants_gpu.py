@@ -21,7 +21,9 @@ subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UND
                 *fp.test_include_flags(), '-I'+str(fp.TESTS), str(fp.TESTS/'shadow_lamp_constants_gpu.cpp'),
                 *(str(fp.src(s)) for s in sources), '-luser32', '-luuid', '-o', str(exe)],
                env=fp.zig_env(), check=True)
-backend = Path(os.environ.get('NORTHLIGHT_TEST_D3D9', str(fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')))
+# The exe is 32-bit, so the default backend must be too (the bundled dxvk DLLs are 64-bit).
+default_backend = Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll' if sys.platform == 'win32' else fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'
+backend = Path(os.environ.get('NORTHLIGHT_TEST_D3D9', str(default_backend)))
 run = subprocess.run([str(exe), str(backend), str(out)], cwd=out, env=fp.zig_env(), capture_output=True, text=True)
 (out/'gpu.log').write_text(run.stdout+run.stderr, encoding='utf-8')
 print(run.stdout, end='')
