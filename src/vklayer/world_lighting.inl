@@ -1,0 +1,125 @@
+// D3D9's screen-lighting frame (src/world/world_screen_lighting.h), step 5 of the lights-gi plan: the half-resolution
+// lighting buffer ("raw"), its baseline and the prelit daylight target, drawn by the shader entries compiled from D3D9's HLSL
+// (world_lighting.h). The sun is the only source until the Sky family adds the moon. Later steps read these targets.
+
+struct WorldLightingFrame {
+    const HostTarget *raw=nullptr,*baseline=nullptr,*prelit=nullptr;
+    const HostTarget *zero=nullptr,*white=nullptr;   // 1x1 neutral inputs
+    const HostTarget* normals=nullptr;
+    bool shadowed=false;                              // directional visibility was resolved this frame
+};
+
+// A 1x1 RGBA16F texel cleared to `value` this frame. Null when it cannot be made or drawn.
+const HostTarget* worldLightingTexel(Device* dev,VkCommandBuffer cb,HostFrame& frame,const char* name,float value){
+    const HostTarget* texel;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        texel=hostTarget(dev,frame,name,1,1,VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    if(!texel)return nullptr;
+    HostPass pass;
+    pass.name="world lighting neutral";pass.code=effect_copy_frag_spv;pass.bytes=sizeof effect_copy_frag_spv;
+    pass.target=texel;pass.clearTarget=true;pass.clearColor={{value,value,value,value}};
+    pass.textures[0]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.blend.colorWriteMask=0;
+    return hostDraw(dev,cb,frame,pass)?texel:nullptr;
+}
+
+// The frame's world normals: slice 3's pass when it ran this frame, else the same pass over a fresh scene copy.
+const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+                                       const nlvk::AoSettings& settings,const StaticSunFrame& sun){
+    if(sun.normalsDrawn&&sun.normals)return sun.normals;
+    const uint32_t width=frame.world.key.w,height=frame.world.key.h;
+    const HostTarget* normals;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        normals=hostTarget(dev,frame,"world normals",std::max(1u,width/2),std::max(1u,height/2),VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    const auto* scene=normals?hostSceneCopy(dev,cb,frame,"scene","world lighting copy"):nullptr;
+    if(!scene)return nullptr;
+    float rows[34][4]{};
+    const auto& projection=state.projection;
+    NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
+                                          projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
+    std::copy_n(state.position,3,rows[6]);
+    HostPass pass;
+    pass.name="world normals";pass.code=world_normals_frag_spv;pass.bytes=sizeof world_normals_frag_spv;
+    pass.target=normals;pass.rows=rows;pass.rowCount=std::size(rows);
+    pass.textures[0]={scene->view};
+    pass.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    return hostDraw(dev,cb,frame,pass)?normals:nullptr;
+}
+
+// Draws raw, baseline and prelit. False (nothing the later steps can read) when a target or pass is unavailable; the caller
+// then leaves the frame as the shadows apply left it.
+bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
+                       const StaticSunFrame& sun,WorldLightingFrame& out){
+    using namespace nlvk::worldlighting::lighting;
+    const uint32_t width=frame.world.key.w,height=frame.world.key.h,half_w=std::max(1u,width/2),half_h=std::max(1u,height/2);
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        out.raw=hostTarget(dev,frame,"world lighting raw",half_w,half_h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        out.baseline=hostTarget(dev,frame,"world lighting baseline",half_w,half_h,VK_FORMAT_R16G16B16A16_SFLOAT);
+        out.prelit=hostTarget(dev,frame,"world lighting prelit",half_w,half_h,VK_FORMAT_R16G16B16A16_SFLOAT);
+    }
+    if(!out.raw||!out.baseline||!out.prelit){
+        logf("WORLDLIGHTING targets unavailable %ux%u",half_w,half_h);return false;
+    }
+    out.zero=worldLightingTexel(dev,cb,frame,"world lighting zero",0.f);
+    out.white=worldLightingTexel(dev,cb,frame,"world lighting white",1.f);
+    out.normals=worldLightingNormals(dev,cb,frame,state,settings,sun);
+    if(!out.zero||!out.white||!out.normals)return false;
+    // Entry by what this frame produced, never by the StaticShadows setting: D3D9 decides at runtime too.
+    out.shadowed=sun.mapsReady&&sun.visibility;
+    const auto entry=out.shadowed?nlvk::worldLightingSoft():nlvk::worldLightingUnshadowed();
+
+    // D3D9's rows (world_frame_constants.inl prepareFrameShaderBank, world_screen_lighting.h bindSource).
+    float rows[NorthlightEffectRegisters::Rows][4]{};
+    const auto& projection=state.projection;
+    NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
+                                          projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
+    std::copy_n(state.position,3,rows[6]);rows[6][3]=1.f;
+    rows[2][1]=NorthlightShadowCascades::NearRadius;rows[2][3]=1.f/SunMapSize;
+    const float* direction=out.shadowed?sun.sunDirection:state.lightDirection;
+    if(out.shadowed){
+        rows[2][2]=sun.farRadius;
+        std::memcpy(rows[7],sun.nearMatrix,sizeof sun.nearMatrix);
+        if(sun.farMap)std::memcpy(rows[11],sun.farMatrix,sizeof sun.farMatrix);
+        else rows[14][2]=2.f;   // no far map: every point lies beyond the depth range, which the receiver reads as lit
+    }else{
+        rows[10][2]=rows[14][2]=.5f;rows[10][3]=rows[14][3]=1.f;   // D3D9's neutral matrices pass the cover test
+    }
+    std::copy_n(direction,3,rows[16]);std::copy_n(state.direct,3,rows[17]);rows[17][3]=out.shadowed?1.f:0.f;
+    std::copy_n(state.ambient,3,rows[18]);   // c18.w (the twilight fill gain) waits for the Sky family
+    rows[20][0]=float(NorthlightGI::probeLayout().atlas);
+    rows[20][1]=settings.gi.on?.5f*float(settings.gi.strength)/60.f:0.f;
+    rows[20][2]=std::clamp(settings.staticShadows*.0085f,.01f,1.f);
+    rows[23][0]=state.position[0];rows[23][1]=state.position[1];rows[23][2]=state.position[2];
+    rows[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;rows[24][1]=2.f;
+    rows[24][3]=float(GetTickCount64()%1000000ull)*.001f;
+    rows[27][0]=1.f;rows[27][1]=1.f;rows[27][2]=rows[24][3];
+    std::copy_n(direction,3,rows[28]);std::copy_n(state.direct,3,rows[29]);
+    rows[35][0]=NorthlightWorldMath::InverseShadowDepth;
+    rows[66][0]=settings.gi.prelitMix*.01f;rows[66][1]=settings.gi.brightness*.01f;
+    rows[83][3]=1.f;
+    rows[115][0]=settings.staticShadows*.01f;rows[115][1]=settings.staticShadowSoftness*.01f;
+    rows[115][2]=settings.staticShadowContactRadius*.01f;rows[115][3]=1.f;
+    std::copy_n(direction,3,rows[165]);rows[165][3]=1.f;   // sky cloud sun direction and day share; the moon clouds stay zero
+
+    HostPass pass;
+    pass.name="world lighting";pass.code=entry.code;pass.bytes=entry.bytes;
+    pass.rows=rows;pass.rowCount=165+1;
+    pass.target=out.raw;pass.more[0]=out.baseline;pass.more[1]=out.prelit;
+    // Every declared sampler needs a valid view; the entry reads only what its table names and the constants enable.
+    for(auto& texture:pass.textures)texture={out.zero->view};
+    pass.textures[Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+    pass.textures[NormalBuffer]={out.normals->view};
+    pass.textures[ActorVisibility]={out.white->view};
+    pass.textures[DirectionalVisibility]={out.shadowed?sun.visibility->view:out.white->view};
+    if(!hostDraw(dev,cb,frame,pass))return false;
+    const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
+    if(!dev->worldLightingLogged.exchange(true)||present%600==0)
+        logf("WORLDLIGHTING entry=%s sun=%d size=%ux%u",out.shadowed?"WorldLightingSoft":"WorldLightingUnshadowed",
+             int(out.shadowed),half_w,half_h);
+    return true;
+}

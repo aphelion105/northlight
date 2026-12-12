@@ -1487,6 +1487,12 @@ clear, clear_log = run(3, static_shadows=0, **shadow_options)
 shadowed, shadow_log = run(3, static_shadows=125, **shadow_options)
 assert 'STATICSUN active' not in clear_log and 'STATICSUN active' in shadow_log, shadow_log[-1600:]
 assert 'STATICSUN native owned=1 readable=1' in shadow_log, shadow_log[-1600:]
+# Lights-gi step 5: the D3D9 lighting buffer is drawn into its own targets and changes no pixel yet. With the directional visibility
+# resolved this frame the entry is WorldLightingSoft; both gates off draw nothing.
+assert 'WORLDLIGHTING' not in shadow_log and 'WORLDLIGHTING' not in clear_log, shadow_log[-1600:]
+lighting_shadowed, lighting_log = run(3, static_shadows=125, catalogue_lamps=1, **shadow_options)
+assert 'WORLDLIGHTING entry=WorldLightingSoft sun=1' in lighting_log and 'STATICSUN active' in lighting_log, lighting_log[-1600:]
+assert lighting_shadowed == shadowed, 'the lighting buffer changed the shadows apply output'
 _, native_log = run(3, static_shadows=125, native_shadow_on=1, **shadow_options)
 assert 'STATICSUN active' not in native_log and 'STATICSUN native owned=0 readable=1' in native_log, native_log[-1600:]
 print('static sun: client producer on -> Northlight static sun stays off')
@@ -1811,6 +1817,7 @@ lamp_options = dict(directory=fixture_dir, haze_scene='catalogue-lamps', ao_stre
 clear, clear_log = run(3, catalogue_lamps=0, **lamp_options)
 lit, lamp_log = run(3, catalogue_lamps=1, **lamp_options)
 assert 'CATALOGUELAMPS active' not in clear_log and 'CATALOGUELAMPS active map=Kalimdor count=2' in lamp_log, lamp_log[-1500:]
+assert 'WORLDLIGHTING' not in clear_log and 'WORLDLIGHTING entry=WorldLightingUnshadowed sun=0' in lamp_log, lamp_log[-1500:]
 changed = sum(px[2] > ref[2] + 4 for row, control in zip(lit, clear) for px, ref in zip(row, control))
 assert 20 < changed < W*H//3, f'catalogue lamp changed {changed} receiver pixels'
 assert lit[:SKY_ROWS] == clear[:SKY_ROWS], 'catalogue lamp lit the sky'

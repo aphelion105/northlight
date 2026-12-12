@@ -173,6 +173,12 @@ struct HostPass {
     const float (*rows)[4]=nullptr;uint32_t rowCount=0;   // Regs c[0 .. rowCount-1]; the rest keep what an earlier pass wrote
     VkPipelineColorBlendAttachmentState blend{VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,
                                               VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf};
+    // Extra colour attachments 1 and 2 of a multiple-render-target pass (D3D9's MRT lighting passes). They need `target`, share
+    // its clear/load behaviour and, as D3D9 does, its size; null means the pass has fewer attachments.
+    const HostTarget* more[2]={};
+    VkPipelineColorBlendAttachmentState moreBlend[2]{
+        {VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf},
+        {VK_FALSE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ZERO,VK_BLEND_OP_ADD,0xf}};
 };
 
 // blend: src.rgb + dst.rgb * src.a, alpha kept (contact AO's composite: the AO factor in alpha, kept light in rgb).
@@ -242,7 +248,11 @@ struct HostState {
     nlvk::static_mirror::FarState staticSunTerrain;   // terrain casters out to the regional shadow reach
     struct PassKey {VkFormat format;VkAttachmentLoadOp load;VkImageLayout initial,final;VkRenderPass pass;};
     std::vector<PassKey> passes;
-    struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkFormat format;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;};
+    // Multiple-render-target passes: the formats of attachments 0..count-1, one load op, loaded layout as in PassKey.
+    struct MultiPassKey {VkFormat format[3];uint32_t count;VkAttachmentLoadOp load;VkImageLayout initial;VkRenderPass pass;};
+    std::vector<MultiPassKey> multiPasses;
+    struct Pipe {const uint32_t* code;const uint32_t* vertexCode;VkFormat format;VkPipelineLayout layout;VkPipelineColorBlendAttachmentState blend;VkPipeline pipeline;
+                 uint32_t count=1;VkFormat moreFormat[2]={};VkPipelineColorBlendAttachmentState moreBlend[2]={};};
     std::vector<Pipe> pipelines;
     std::unordered_map<const uint32_t*,VkShaderModule> modules;
     std::unordered_map<HostKey,HostFrame,HostKeyHash> frames;

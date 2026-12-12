@@ -98,6 +98,33 @@ VkRenderPass hostRenderPass(Device* dev,VkFormat format,VkAttachmentLoadOp load,
     return out;
 }
 
+// A multiple-render-target pass: `count` colour attachments of these formats, all stored and left in SHADER_READ_ONLY. Under hostLock.
+VkRenderPass hostRenderPassMulti(Device* dev,const VkFormat (&formats)[3],uint32_t count,VkAttachmentLoadOp load,VkImageLayout initial){
+    for(const auto& p:dev->host.multiPasses)
+        if(p.count==count&&p.load==load&&p.initial==initial&&std::equal(formats,formats+count,p.format))return p.pass;
+    VkAttachmentDescription a[3];VkAttachmentReference ref[3];
+    for(uint32_t i=0;i<count;++i){
+        a[i]={0,formats[i],VK_SAMPLE_COUNT_1_BIT,load,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,VK_ATTACHMENT_STORE_OP_DONT_CARE,
+              initial,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        ref[i]={i,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    }
+    VkSubpassDescription sp{};sp.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;sp.colorAttachmentCount=count;sp.pColorAttachments=ref;
+    const VkPipelineStageFlags before=VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    VkSubpassDependency deps[2]={
+        {VK_SUBPASS_EXTERNAL,0,before,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+         VK_ACCESS_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,0},
+        {0,VK_SUBPASS_EXTERNAL,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,0}};
+    VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rc.attachmentCount=count;rc.pAttachments=a;rc.subpassCount=1;rc.pSubpasses=&sp;rc.dependencyCount=2;rc.pDependencies=deps;
+    VkRenderPass out=VK_NULL_HANDLE;
+    if(dev->CreateRenderPass(dev->handle,&rc,nullptr,&out)!=VK_SUCCESS)out=VK_NULL_HANDLE;
+    HostState::MultiPassKey key{{formats[0],formats[1],formats[2]},count,load,initial,out};
+    dev->host.multiPasses.push_back(key);
+    return out;
+}
+
 // Under hostLock.
 VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat format){
     // Host color passes use one single-sample subpass and differ only in
@@ -105,8 +132,12 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     // render-pass compatibility, so the startup pipeline can be reused.
 
     const VkPipelineLayout layout=p.extraLayout?p.extraLayout:dev->host.layout;
+    const uint32_t count=1+(p.target&&p.more[0]?1u:0u)+(p.target&&p.more[0]&&p.more[1]?1u:0u);
+    VkFormat moreFormat[2]={};
+    for(uint32_t i=0;i+1<count;++i)moreFormat[i]=p.more[i]->format;
     for(const auto& e:dev->host.pipelines)
-        if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.format==format&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend))return e.pipeline;
+        if(e.code==p.code&&e.vertexCode==p.vertexCode&&e.format==format&&e.layout==layout&&!std::memcmp(&e.blend,&p.blend,sizeof p.blend)&&
+           e.count==count&&std::equal(moreFormat,moreFormat+2,e.moreFormat)&&!std::memcmp(e.moreBlend,p.moreBlend,sizeof p.moreBlend))return e.pipeline;
     auto module=[&](const uint32_t* code,size_t bytes){
         auto& shader=dev->host.modules[code];
         if(!shader){
@@ -126,7 +157,8 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;rs.lineWidth=1.f;
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=1;cbs.pAttachments=&p.blend;
+    VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cbs.attachmentCount=count;
+    const VkPipelineColorBlendAttachmentState blends[3]={p.blend,p.moreBlend[0],p.moreBlend[1]};cbs.pAttachments=blends;
     VkDynamicState dyn[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};ds.dynamicStateCount=2;ds.pDynamicStates=dyn;
     VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
@@ -135,7 +167,9 @@ VkPipeline hostPipeline(Device* dev,const HostPass& p,VkRenderPass pass,VkFormat
     VkPipeline out=VK_NULL_HANDLE;
     const VkResult r=dev->createNorthlightPipeline(gp,&out);
     if(r!=VK_SUCCESS){logf("EFFECTHOST %s: pipeline failed r=%d",p.name,int(r));out=VK_NULL_HANDLE;}
-    dev->host.pipelines.push_back({p.code,p.vertexCode,format,layout,p.blend,out});
+    HostState::Pipe entry{p.code,p.vertexCode,format,layout,p.blend,out,count};
+    std::copy(moreFormat,moreFormat+2,entry.moreFormat);std::copy(p.moreBlend,p.moreBlend+2,entry.moreBlend);
+    dev->host.pipelines.push_back(entry);
     return out;
 }
 
@@ -551,10 +585,20 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
     const HostWorld& w=f.world;
     const bool world=!p.target;
     const uint32_t tw=world?w.key.w:p.target->w,th=world?w.key.h:p.target->h;
+    const uint32_t attachments=1+(!world&&p.more[0]?1u:0u)+(!world&&p.more[0]&&p.more[1]?1u:0u);
+    const auto loadOp=p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    const auto initialLayout=p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
+    const VkFormat targetFormats[3]={world?VK_FORMAT_UNDEFINED:p.target->format,attachments>1?p.more[0]->format:VK_FORMAT_UNDEFINED,
+                                     attachments>2?p.more[1]->format:VK_FORMAT_UNDEFINED};
+    if(attachments>1){
+        draw.pass=hostRenderPassMulti(dev,targetFormats,attachments,loadOp,initialLayout);
+        draw.framebuffer=draw.pass?(attachments==2?hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[0]->view},tw,th)
+                                                   :hostFramebuffer(dev,f,draw.pass,{p.target->view,p.more[0]->view,p.more[1]->view},tw,th)):VK_NULL_HANDLE;
+    }else
     draw.pass=world?hostRenderPass(dev,w.colorFormat,VK_ATTACHMENT_LOAD_OP_LOAD,w.colorLayout,w.colorLayout)
                 :hostRenderPass(dev,p.target->format,p.clearTarget?VK_ATTACHMENT_LOAD_OP_CLEAR:p.loadTarget?VK_ATTACHMENT_LOAD_OP_LOAD:VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                                 p.loadTarget&&!p.clearTarget?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
+    if(attachments==1)draw.framebuffer=draw.pass?hostFramebuffer(dev,f,draw.pass,{world?w.key.color:p.target->view},tw,th):VK_NULL_HANDLE;
     draw.pipeline=draw.framebuffer?hostPipeline(dev,p,draw.pass,world?w.colorFormat:p.target->format):VK_NULL_HANDLE;
     draw.set=draw.pipeline?hostSet(dev,f,p.textures,p.weatherArt):VK_NULL_HANDLE;
     return draw.set!=VK_NULL_HANDLE;
@@ -610,8 +654,8 @@ void hostRecordDraw(Device* dev,VkCommandBuffer cb,const HostFrame& f,const Host
     }
     VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     bi.renderPass=draw.pass;bi.framebuffer=draw.framebuffer;bi.renderArea=world?w.area:VkRect2D{{0,0},{tw,th}};
-    VkClearValue clear{};clear.color=p.clearColor;
-    if(!world&&p.clearTarget){bi.clearValueCount=1;bi.pClearValues=&clear;}
+    VkClearValue clear[3]{};clear[0].color=clear[1].color=clear[2].color=p.clearColor;
+    if(!world&&p.clearTarget){bi.clearValueCount=1+(p.more[0]?1u:0u)+(p.more[0]&&p.more[1]?1u:0u);bi.pClearValues=clear;}
     dev->CmdBeginRenderPass(cb,&bi,VK_SUBPASS_CONTENTS_INLINE);
     dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,draw.pipeline);
     const VkDescriptorSet sets[]={draw.set,p.extraSet};

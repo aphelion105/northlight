@@ -29,6 +29,9 @@ struct StaticSunFrame {
     float fadeWeight[2]={1.f,1.f},farDirection[3]{},previousDirection[2][3]{};
     NorthlightWorldMath::ShadowFrame previousFrame[2];
     const HostTarget* history[2]={};
+    // Set by drawStaticSunVisibility: this frame's world normals and directional visibility (the lighting buffer reads them).
+    const HostTarget* visibility=nullptr;
+    bool normalsDrawn=false;
 };
 
 // Per-device cascade cadence: the kept maps, the rows they were drawn with and what they were drawn from.
@@ -223,18 +226,25 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     return true;
 }
 
-// Apply half of the static sun: D3D9 shades shadows after its pre-AO copy, so the caller runs this after that copy.
-bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
-                        const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect,
-                        const StaticSunFrame& output){
+// The apply's rows and resolve pass, built by the visibility half and read by the composite half.
+struct StaticSunApplyWork {
+    float rows[116][4]{};
+    HostPass resolve;
+};
+
+// Visibility half of the apply: the scene copy, world normals and the D3D9 receiver's directional visibility (output.visibility).
+// The lighting buffer reads the same visibility without the composite half below.
+bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+                             const nlvk::AoSettings& settings,const HostTarget& water,StaticSunFrame& output,
+                             StaticSunApplyWork& work){
     if(!output.mapsReady)return false;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h;
-    const HostTarget *nearMap=output.nearMap,*farMap=output.farMap,*normals=output.normals;
+    const HostTarget *farMap=output.farMap,*normals=output.normals;
     const float sunFade=output.sunFade;
     const auto* scene=hostSceneCopy(dev,cb,frame,"scene","static sun copy");
     if(!scene)return false;
     const auto& projection=state.projection;
-    float rows[116][4]{};
+    auto& rows=work.rows;
     NorthlightEffectRegisters::cameraRows({width,height,projection.px,projection.py,projection.nearZ,
                                           projection.farZ,0.f,settings.depthMax},state.inverseView,rows);
     std::copy_n(output.nearOffset,3,rows[6]);
@@ -260,14 +270,24 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
     rows[115][0]=settings.staticShadows*.01f;
     rows[20][2]=std::clamp(settings.staticShadows*.0085f,.01f,1.f);
 
-    HostPass resolve;
+    HostPass& resolve=work.resolve;
     resolve.name="world normals";resolve.code=world_normals_frag_spv;resolve.bytes=sizeof world_normals_frag_spv;
     resolve.target=normals;resolve.rows=rows;resolve.rowCount=std::size(rows);
     resolve.textures[0]={scene->view};
     resolve.textures[1]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
     if(!hostDraw(dev,cb,frame,resolve))return false;
+    output.normalsDrawn=true;
     const HostTarget* visibility=drawSunReceiver(dev,cb,frame,state,settings,water,output);
     if(!visibility)return false;
+    output.visibility=visibility;
+    return true;
+}
+
+// Composite half of the apply: shades the scene with the visibility the first half produced.
+bool drawStaticSunResolve(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
+                          const HostTarget& water,const HostTarget& effect,const StaticSunFrame& output,StaticSunApplyWork& work){
+    const HostTarget *nearMap=output.nearMap,*farMap=output.farMap,*normals=output.normals,*visibility=output.visibility;
+    HostPass& resolve=work.resolve;
     resolve.name="static sun resolve";resolve.code=StaticSunCompositeExternal_frag_spv;resolve.bytes=sizeof StaticSunCompositeExternal_frag_spv;
     resolve.target=nullptr;resolve.textures[2]={water.view};resolve.textures[3]={effect.view};
     // The shared resolver statically declares every cascade. Disabled cascades
@@ -283,4 +303,13 @@ bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nl
         record(cb,"NORTHLIGHT_STATIC_SUN_FAR_PASS");
     }
     return true;
+}
+
+// Apply half of the static sun: D3D9 shades shadows after its pre-AO copy, so the caller runs this after that copy.
+bool drawStaticSunApply(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,
+                        const nlvk::AoSettings& settings,const HostTarget& water,const HostTarget& effect,
+                        StaticSunFrame& output){
+    StaticSunApplyWork work;
+    return drawStaticSunVisibility(dev,cb,frame,state,settings,water,output,work)&&
+           drawStaticSunResolve(dev,cb,frame,state,settings,water,effect,output,work);
 }

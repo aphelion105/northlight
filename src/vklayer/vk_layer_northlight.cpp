@@ -80,6 +80,7 @@
 #include "RegionalFogComposite_frag.h"
 #include "night_floor_frag.h"
 #include "world_normals_frag.h"
+#include "world_lighting.h"
 #include "WeatherLens_vert.h"
 #include "lens_rain_frag.h"
 #include "lens_deposit_frag.h"
@@ -348,7 +349,7 @@ struct Device {
     std::atomic<bool> lunarGlareRecorded{false};
     std::atomic<bool> spellFogCurveRecorded{false};
     std::atomic<unsigned> spellFogEarlyRejected{0};
-    std::atomic<bool> staticSunActive{false},fogSunShadowActive{false};
+    std::atomic<bool> staticSunActive{false},fogSunShadowActive{false},worldLightingLogged{false};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::CataloguePointCasters cataloguePointCasters;
     nlvk::LocalProbeGi localProbeGi;
@@ -1324,6 +1325,7 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "water_scene_copy.inl"
 #include "tideglass_static_mirror.inl"
 #include "static_sun.inl"
+#include "world_lighting.inl"
 #include "catalogue_lamps.inl"
 #include "catalogue_fog.inl"
 #include "local_probe_gi.inl"
@@ -3015,6 +3017,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater&&nativeOwned;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
     const bool directCatalogue=s.lights.on&&s.lights.limit&&outdoorFog&&!underwater;
+    // D3D9's screen-lighting frame (lights-gi plan step 5): no outdoor or underwater condition, only the input guards of outdoorSky.
+    const bool worldLighting=(s.lights.on||s.gi.on)&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     const bool probeGiEnabled=s.gi.on&&s.gi.strength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
     const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};
     const bool cloudFallback=s.fogClouds&&s.fogCloudDensity;
@@ -3056,7 +3060,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(fullSdr&&s.live&&!s.debug)drawStockRegionalAppearance(dev,cb,pass,world,state,ownTiming);
     };
     if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
-    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&bloom)){
+    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!worldLighting&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&bloom)){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame);
         }
@@ -3065,7 +3069,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    const bool ownedFrame=liquidSurface||staticSun||probeGi.valid||(directCatalogue&&s.lights.pointShadows);
+    const bool ownedFrame=liquidSurface||staticSun||worldLighting||probeGi.valid||(directCatalogue&&s.lights.pointShadows);
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     HostRowScope rowScope(cb);
@@ -3145,6 +3149,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         // The AO composite replaces the colour from a copy; it must hold the shadow (the kernels keep the pre-shadow copy).
         if(ao&&preAo)aoShadowed=hostSceneCopy(dev,cb,*f,"ao shadowed scene","ao shadowed copy");
     }
+    WorldLightingFrame lighting;
+    if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,lighting))
+        record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
     const HostTarget* matchedGlow=preAo&&bloom?sampleContactBloom(dev,cb,*f,*preAo):nullptr;
     float indirect=0.f;
     if(preAo){
