@@ -4,19 +4,19 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`ec0e4338`](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`27b613d4`](https://github.com/aphelion105/northlight/commit/27b613d4052b42cbc63d6efbc1422536f6a0eacc). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,281 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,343 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,281 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,343 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 ec0e4338edb7fb274d62bdf7322950c0424c2270
+git diff 6d69aef57f87516dca806f4459b865f21861e611 27b613d4052b42cbc63d6efbc1422536f6a0eacc
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`ec0e4338`](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270) | 1,281 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`27b613d4`](https://github.com/aphelion105/northlight/commit/27b613d4052b42cbc63d6efbc1422536f6a0eacc) | 1,343 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,68 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [27b613d4](https://github.com/aphelion105/northlight/commit/27b613d4052b42cbc63d6efbc1422536f6a0eacc) Fix broken GPU test
+- [55759cd1](https://github.com/aphelion105/northlight/commit/55759cd173214768eeb0a18f30a01c9fa2278aa3) Completed step 5(`Lighting buffer and WorldGI pass`) of GI plan
+- [0e448090](https://github.com/aphelion105/northlight/commit/0e4480902f2f06437946246c0edc70d8ddad7af8) Merge pull request #70 from aphelion105/codex/x86-native-recovery
+- [82cba0af](https://github.com/aphelion105/northlight/commit/82cba0af63aac745d72a568572536a1b319376b0) Fix D3D9 Reset and preserve shadow and GI rendering under x86 memory pressure
+- [342c65d4](https://github.com/aphelion105/northlight/commit/342c65d4eee41d28334540661df526c7313bee51) Merge pull request #69 from aphelion105/codex/refresh-041-release-notes
+- [7fe70a82](https://github.com/aphelion105/northlight/commit/7fe70a8279503dee126b714351dd324b7df41c13) Align 0.4.1 release notes and commit index with the December 8 packages
+- [02b9caf0](https://github.com/aphelion105/northlight/commit/02b9caf0ab74dbaadc4b240bb9b6c36a827332e4) Complete GI plan part 4 (`Full light list from the cache and shared tracker`)
+- [0e229c24](https://github.com/aphelion105/northlight/commit/0e229c241118e3cd9f4cb5574ee3f7d486d7652d) Merge pull request #68 from aphelion105/codex/dxvk-shader-clock
+- [6ed8f02b](https://github.com/aphelion105/northlight/commit/6ed8f02b704efddffa331b9545a2359eb39b74fb) Calibrate targeted x64 DXVK shader intervals against QPC in profiling builds
+- [4ef788f5](https://github.com/aphelion105/northlight/commit/4ef788f514e6fa9f9c4cb2d7d606dcb508ce0730) Merge branch 'main' of https://github.com/aphelion105/northlight
+- [efa66189](https://github.com/aphelion105/northlight/commit/efa661896f37f3cc2a5c3a638955622f03bf8177) Merge pull request #67 from aphelion105/codex/d3d11-msaa-diagnostics
+- [af0f1215](https://github.com/aphelion105/northlight/commit/af0f1215a9a9a06364278c214792816c80aea461) Profile the D3D11 MSAA color chain and expose the copy-path control
+- [e555d70a](https://github.com/aphelion105/northlight/commit/e555d70ae5d2a7041fda9518670bb4d5a97066b0) Complete step 3 of GI plan
+- [314274e2](https://github.com/aphelion105/northlight/commit/314274e2a008147de9e185a8436ab47e906dcde0) Merge pull request #66 from aphelion105/codex/d3d11-fog-diagnostics
+- [b8be4f49](https://github.com/aphelion105/northlight/commit/b8be4f49be8dfde197e77395a712e2b99fb2c361) Report D3D11 fog GPU timings and compare tiled fog captures
+- [4185f574](https://github.com/aphelion105/northlight/commit/4185f5746219ed2dbc6dd7b99a9aa2e455931ddd) Merge pull request #65 from aphelion105/codex/branch-audit-dec12
+- [49991e7c](https://github.com/aphelion105/northlight/commit/49991e7c9e93fb6fe9d37da03c1a9f90ce16d5e7) Integrate the stock Vulkan classifier, lazy celestial masks and D3D9 regression coverage
+- [cc76a37f](https://github.com/aphelion105/northlight/commit/cc76a37fe51e7b339f153bc9cd1f3c447ba0ec9d) Cover native shadow page appends and pooled D3D9 frame fences
+- [bf2d580e](https://github.com/aphelion105/northlight/commit/bf2d580e9724c1291089ee7cfc12714b43cb701e) Skip empty celestial terrain masks and share the receiver lighting check
+- [cd15aa6d](https://github.com/aphelion105/northlight/commit/cd15aa6d1970ef9ad885373f0167f0a27617aabd) Restore the MoreLight classifier required by stock Vulkan shader preparation
+- [a10539bc](https://github.com/aphelion105/northlight/commit/a10539bc347ec6889417134e33e469e435b70020) Updated plan to reflect changes to screen weather effect changes
+- [d11c7a6d](https://github.com/aphelion105/northlight/commit/d11c7a6dd950a4d91e560f479b5d4763d6563943) Fixed failing test and updated documentation to mention possible cause
+- [c1838015](https://github.com/aphelion105/northlight/commit/c18380156e878135e980e9c13d78558c59b4e96f) Merge pull request #64 from aphelion105/codex/weather-lens-dec12
+- [8e1bfffe](https://github.com/aphelion105/northlight/commit/8e1bfffea62aceb91697b87fb25943eda187cedc) Merge updated main and retain Vulkan lighting gates alongside weather lenses
+- [6075cad0](https://github.com/aphelion105/northlight/commit/6075cad0ba038ed823ffafe4f4e700f9eefe7bec) Split Vulkan layer LightsGi gate into Lights + Gi; map keys into gated structs
+- [cea20a8e](https://github.com/aphelion105/northlight/commit/cea20a8e6d9a906c97a1ffb9f0e20b2a66bf2707) Drive x64 weather lenses from verified client precipitation across D3D9, D3D11 and Vulkan
+- [b022a169](https://github.com/aphelion105/northlight/commit/b022a169419c82803dbdbb8b5105c43ac2f03fa5) Update plan
+- [cd1db185](https://github.com/aphelion105/northlight/commit/cd1db185c6983f4161564e5a10dc26e5039135f9) Refresh plan details
+- [e843d3a7](https://github.com/aphelion105/northlight/commit/e843d3a7b56259085ac3e29ce7c5e409e9300382) Merge pull request #63 from aphelion105/codex/renderer-parity-effect-independence
+- [c3bf74a2](https://github.com/aphelion105/northlight/commit/c3bf74a2ca69f74ea0145e6f9b52b55b32b7e3f2) Decouple sky, cloud and weather inputs from unrelated effect switches
+- [cf41165e](https://github.com/aphelion105/northlight/commit/cf41165e8f2c6342a4626c78d5ea1379a92622c7) Optimize frame submission, geometry reuse and effect preparation across renderers
+- [32433714](https://github.com/aphelion105/northlight/commit/324337143d7672ecff2b4eb4b795e2e2146b1f2b) Added 2 plans for vulkan work: * GI * On-screen weather effects
+- [66a68c72](https://github.com/aphelion105/northlight/commit/66a68c72688293f9cc199aa235cbf02d810d00fb) Merge branch 'main' of https://github.com/aphelion105/northlight
+- [12b68495](https://github.com/aphelion105/northlight/commit/12b684956a7acc8b72ce7ac24418f0289a40742f) Merge pull request #62 from aphelion105/codex/d3d9-material-route-diagnostics
+- [37fdabeb](https://github.com/aphelion105/northlight/commit/37fdabebf6805934870f59164852dc67eeea003f) Log D3D9 material capture outcomes for selected shader pairs
+- [34d367f5](https://github.com/aphelion105/northlight/commit/34d367f526e459b1f3864d44dfbd2089814f7e72) Fixed failing test due to inability of test to handle x64 executable
+- [cf88fdd0](https://github.com/aphelion105/northlight/commit/cf88fdd094b08c8fb995f85171ab6123e22e325f) Split indirect actor draws per sub-draw into the actor detail map
+- [9cf74cba](https://github.com/aphelion105/northlight/commit/9cf74cba0004159233b8738409a4c437adb3178c) Accept Vulkan layer directional shadow parity
+- [fca72e17](https://github.com/aphelion105/northlight/commit/fca72e1781fa9dea5fbc77a838b4e4eb61452fca) Updated shadow documentation + and alter shadow gate
+- [bfaac406](https://github.com/aphelion105/northlight/commit/bfaac406ac13b7030c07eb872a3e167f200f6468) Merge pull request #61 from aphelion105/codex/backend-warmup-and-d3d9-stalls
+- [9c4b5ce3](https://github.com/aphelion105/northlight/commit/9c4b5ce39d3ce8b2044c639c2507ce967c112011) Check depth-aware Vulkan solar veil in the GPU fixture
+- [b3541709](https://github.com/aphelion105/northlight/commit/b35417096e64eb3cea997b26e98f6384d595880d) Merge remote-tracking branch 'fork/main' into codex/backend-warmup-and-d3d9-stalls
+- [83df5732](https://github.com/aphelion105/northlight/commit/83df5732836288a572b65eb4da02903269f05867) Update Documentation
+- [b9b72644](https://github.com/aphelion105/northlight/commit/b9b72644eb8ec490ef318c45c96cd6228e40d28f) Raised ArenaBudget in tideglass_static_mirror_state.h:10 from 64 MiB to 192 MiB after Dalaran testing
+- [a3c290dd](https://github.com/aphelion105/northlight/commit/a3c290dd008b53e28abc379561d89a09266c5203) Warm renderer shaders and reduce native D3D9 queue stalls
+- [0bc7a584](https://github.com/aphelion105/northlight/commit/0bc7a584710e4bfe888d0b5085701153322fc117) Merge pull request #60 from aphelion105/codex/remove-celestial-halo-visibility
+- [a016633f](https://github.com/aphelion105/northlight/commit/a016633f4ee6d76ba99989d2816e81be54897cf0) Remove celestial halo visibility passes across renderers
+- [375650fa](https://github.com/aphelion105/northlight/commit/375650fad726eafbb61c80f5d833dffb70af17cf) Add additional DLL shadow offsets
+- [28f99ff2](https://github.com/aphelion105/northlight/commit/28f99ff278afd9a1cb0359326302320e52371727) Fixed fog regression. Effects no longer show through fog
+- [9ce81c67](https://github.com/aphelion105/northlight/commit/9ce81c678ee7884cc0ed3d6b0e5aff97d6bce4c6) Add a regional Fog strength control for D3D9 and D3D11
+- [60f8fdbf](https://github.com/aphelion105/northlight/commit/60f8fdbfe6f9e0e875f8040191babd66981010ba) Northlight fog uses the wrong colour. Draws replayed after the fog are pushed toward a colour estimated as `ambient × 0.35`
+- [1db98441](https://github.com/aphelion105/northlight/commit/1db98441f21b11655b1625193c4d65d7eea521f9) Document the D3D9-matched Vulkan layer shadow path
+- [3511fb1b](https://github.com/aphelion105/northlight/commit/3511fb1bf9c652e920e45c14bdf403d91a90d3bf) Cover the Vulkan layer shadow keys in the GPU harness and gameplay
+- [b1d847de](https://github.com/aphelion105/northlight/commit/b1d847de498609bbb139d4a4679604c5d98cd94c) Cast shadows from rigid models in the Vulkan layer
+- [b0b4b4d9](https://github.com/aphelion105/northlight/commit/b0b4b4d90757cfe3b8f506cdc427839a14ee7476) Extract worldBone into a D3D9-free shared header
+- [636365b0](https://github.com/aphelion105/northlight/commit/636365b0172edccf0accabeabf0a010a4db06d43) Updated vulkan packager script to delete old files prior to copying fresh ones into /out folder
+- [55fb0600](https://github.com/aphelion105/northlight/commit/55fb0600c22eeadad4078beaa0ebe94a7f072af6) Removed old exe RCAs from shadow json read method, added comment
+- [cd53c50c](https://github.com/aphelion105/northlight/commit/cd53c50cecfef09616eb9b14dee1f6e6b1c2c00a) Support latest exe
+- [4a197f9a](https://github.com/aphelion105/northlight/commit/4a197f9a975c7128ff86b11439a9c9010c6d08f2) Add another DLL to shadow list
+- [f5183f6e](https://github.com/aphelion105/northlight/commit/f5183f6e0877c1c2032049568b3bb725fc633bf4) Show render backend in settings UI heading
+- [86e1c306](https://github.com/aphelion105/northlight/commit/86e1c3067623eccad1b1c0f1971402cd106fe630) Include new WowClient64.exe
+- [70cab8dd](https://github.com/aphelion105/northlight/commit/70cab8dd4ea169c0c2f888f42eb0e11ac43bd227) Added new exe to cache
 - [ec0e4338](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270) Stabilize x86 D3D9 recovery and add a multi-map stress route
 - [0ca90cde](https://github.com/aphelion105/northlight/commit/0ca90cde49926c7616b2385a54e4ad69fadd3683) Wrote up vulkan vertex explosion bug findings so far
 - [eec0c68e](https://github.com/aphelion105/northlight/commit/eec0c68e1de6355c25c87991677ccb5782bdd2e8) Filter the client's blob shadow decal in the Vulkan layer as D3D9 does

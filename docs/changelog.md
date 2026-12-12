@@ -1,14 +1,23 @@
 # Changelog
 
-## Unreleased
-
-- The stock Vulkan layer now applies directional shadows when the client’s shadow quality is 0. It matches D3D9 cascade placement and refresh timing, receiver and actor maps, regional terrain range, rigid casters, terrain shadow suppression and blob shadow filtering. Moon shadows and the low-sun cutoff are still pending.
-
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven downloads in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`ec0e4338`](https://github.com/aphelion105/northlight/commit/ec0e4338edb7fb274d62bdf7322950c0424c2270). The November 29 release includes the archive updates listed below.
+The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven downloads in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`27b613d4`](https://github.com/aphelion105/northlight/commit/27b613d4052b42cbc63d6efbc1422536f6a0eacc). The November 29 release includes the archive updates listed below.
 
 [Full comparison with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Package refresh (2026-12-12)
+
+All seven archives include [62 commits since December 8](https://github.com/aphelion105/northlight/compare/ec0e4338edb7fb274d62bdf7322950c0424c2270...27b613d4052b42cbc63d6efbc1422536f6a0eacc), including 16 merges. Tideglass remains at 0.2.0.
+
+- **Weather on x64.** D3D9, D3D11 and the stock Vulkan layer now read precipitation type and intensity from supported clients. Rain and snow can reach the lens even when the renderer misses a weather draw. Clear skies stop stale precipitation. Unknown client layouts fall back to draw detection.
+- **Fog and sky.** D3D9 and D3D11 add a regional **Fog strength** slider. The default is 1, with a range of 0 to 4. Corrected fog colour on effects drawn late in the frame and fixed effects showing through dense fog. Sky, cloud and weather inputs now work independently of unrelated effect switches. Removed the separate celestial halo visibility passes.
+- **D3D9 stability.** Fixed device resets and kept shadow maps and indirect lighting available under x86 memory pressure. The renderer reuses geometry uploads and shadow resources, skips empty terrain masks and reduces repeated material and lighting work.
+- **Stock Vulkan shadows.** Directional shadows now work without the evidence switch on supported clients with in-game shadow quality set to 0. Rigid models and animated characters cast shadows. The layer filters duplicate terrain and blob shadows. Moon shadows remain unavailable, and the low-sun cutoff still applies.
+- **Vulkan lighting in development.** Local lights and GI have separate experimental switches. The layer now tracks light sources, builds a lighting buffer and runs the WorldGI pass in test configurations. Both features remain off in normal play.
+- **Compatibility and settings.** Added support for more x64 client builds and shadow layouts. The settings heading identifies the active renderer. Raised the Vulkan static mirror allocation limit from 64 to 192 MiB for complex scenes such as Dalaran.
+- **Scene Warm-up.** Windows D3D9 and stock Vulkan installers include the Northlight Scene Warm-up add-on. It prepares the starting view behind a loading screen on first entering the world. Press **Esc** to cancel. The Native Vulkan build kit includes the same add-on for manual installation.
+- **Rendering and diagnostics.** Shader warm-up and cache reuse reduce repeated setup. Profiling builds can measure selected x64 DXVK shaders. New diagnostics cover D3D9 material capture, Vulkan actor draws, D3D11 fog and MSAA colour copies. Updated GPU tests cover shadows, weather, fog controls and x64 clients.
 
 ### Package refresh (2026-12-08)
 
@@ -43,12 +52,12 @@ The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag 
 - The Vulkan layer uses the D3D9 AO methods, quality levels and bloom. It
   applies actor correction under the same conditions and protects world
   names with NameMask.
-- The experimental directional-shadow path uses D3D9 cascade placement and
+- The directional-shadow path uses D3D9 cascade placement and
   refresh timing, blends direction changes, and includes terrain, rigid
   models and animated characters. It can suppress stock terrain shadows and
   reads client-specific addresses from a JSON file beside the layer DLL.
   It also filters the client’s blob shadow decal.
-  These features require the Shadows family in Vulkan evidence runs.
+  Set the client’s shadow quality to 0 to use Northlight shadows.
   [Vulkan parity tracker](x64-vulkan-parity.md)
 - Updated world-pass detection for clients that draw the world inline. Contact AO and bloom no longer require the evidence switch.
 
@@ -95,7 +104,7 @@ The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag 
   `debug`, `masks`, `hide`, `equipmentfogtrace`, `tideglassmagmabracket`).
 - These layer effects stay off, whatever the settings files say, until their
   family matches the D3D9 version: sky clouds, celestial effects, Aurora and
-  regional appearance; regional fog and spell fog; static and actor shadows;
+  regional appearance; regional fog and spell fog;
   catalogue lamps, catalogue-lamp fog, point shadows, equipment fog and probe
   GI; WMO cavity and terrain weather; and all Tideglass passes. Players who had
   turned any of them on, or who already had a `northlight-quality.ini` with

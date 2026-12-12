@@ -2,11 +2,22 @@ The Valgarde ferry casts a reflection as it crosses the harbour. Torchlight pick
 
 Updating from [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0)? The D3D9 installers keep your existing settings and saved looks. Choose the download that matches the WoW executable you use.
 
+## December 12 rebuild
+
+All seven downloads use [the same source revision](https://github.com/aphelion105/northlight/commit/27b613d4052b42cbc63d6efbc1422536f6a0eacc). Download the package for your client again to get these fixes.
+
+- **Weather on 64-bit clients.** Rain and snow on the lens now follow actual precipitation on supported D3D9, D3D11 and stock Vulkan clients. Clear weather stops lingering precipitation.
+- **Fog and sky.** Adjust **Fog strength** by region on D3D9 and D3D11. Effects behind dense fog now blend into the scene correctly.
+- **Shadows on stock Vulkan.** Set the game’s shadow quality to 0 to use Northlight directional shadows on supported clients. Local lights and GI remain experimental.
+- **Travel on 32-bit Windows.** D3D9 recovers more reliably after a device reset and keeps shadows and indirect lighting during zone changes under memory pressure.
+- **Scene Warm-up.** The Windows D3D9 and Vulkan installers include a new add-on that prepares the starting view behind a loading screen. Press **Esc** to cancel it.
+- **Compatibility.** More x64 client builds are recognised. The settings heading now shows which renderer is active.
+
 ## What's new since 0.3.218
 
 - **Take Tideglass to the 64-bit client.** The new Windows x64 D3D9 package brings Tideglass 0.2.0 to `WowClient64.exe`, including wakes and shore foam. The updated x64 water renderer restores reflections from moving ships. The same 64-bit client also has separate downloads for its Vulkan and D3D11 modes.
 - **See more detail in the world.** Material relief adds depth to stone and models as you move past them. In supported scenes, lamps and spell effects light nearby surfaces, and character shadows keep the shapes of hands and weapons. Cloud cover softens sunlight and moonlight, while fog still shows through gaps in foliage.
-- **Rain, snow, frost and sand on the lens.** On D3D9 and stock Vulkan, raindrops refract the scene and merge into trails. Snow builds up and can melt near a fire on supported Vulkan scenes. Frost and windblown sand leave their own traces on the lens.
+- **Rain, snow, frost and sand on the lens.** On D3D9, D3D11 and stock Vulkan, raindrops refract the scene and merge into trails. Snow builds up and can melt near a fire on supported Vulkan scenes. Frost and windblown sand leave their own traces on the lens.
 - **Readable action bars in HDR.** On D3D9, give the world and interface separate brightness levels in HDR10 or scRGB. The native Windows D3D9 renderer restores the HDR minimap terrain and marker. On x86 and x64, the interface keeps its own HDR brightness with Spell Layer and Name Mask disabled. Open the searchable settings menu with **Ctrl+Shift+F11** to preview a new draw distance or adjust your look.
 
 [See what changed on each backend](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Browse every commit in the comparison](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
