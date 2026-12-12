@@ -16,6 +16,7 @@ All seven archives include [62 commits since December 8](https://github.com/aphe
 - **Stock Vulkan shadows.** Directional shadows now work without the evidence switch on supported clients with in-game shadow quality set to 0. Rigid models and animated characters cast shadows. The layer filters duplicate terrain and blob shadows. Moon shadows remain unavailable, and the low-sun cutoff still applies.
 - **Vulkan lighting in development.** Local lights and GI have separate experimental switches. The layer now tracks light sources, builds a lighting buffer and runs the WorldGI pass in test configurations. Both features remain off in normal play.
 - **Compatibility and settings.** Added support for more x64 client builds and shadow layouts. The settings heading identifies the active renderer. Raised the Vulkan static mirror allocation limit from 64 to 192 MiB for complex scenes such as Dalaran.
+- **Scene Warm-up.** Windows D3D9 and stock Vulkan installers include the Northlight Scene Warm-up add-on. It prepares the starting view behind a loading screen on first entering the world. Press **Esc** to cancel. The Native Vulkan build kit includes the same add-on for manual installation.
 - **Rendering and diagnostics.** Shader warm-up and cache reuse reduce repeated setup. Profiling builds can measure selected x64 DXVK shaders. New diagnostics cover D3D9 material capture, Vulkan actor draws, D3D11 fog and MSAA colour copies. Updated GPU tests cover shadows, weather, fog controls and x64 clients.
 
 ### Package refresh (2026-12-08)

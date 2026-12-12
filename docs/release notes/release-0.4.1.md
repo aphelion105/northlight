@@ -10,6 +10,7 @@ All seven downloads use [the same source revision](https://github.com/aphelion10
 - **Fog and sky.** Adjust **Fog strength** by region on D3D9 and D3D11. Effects behind dense fog now blend into the scene correctly.
 - **Shadows on stock Vulkan.** Set the game’s shadow quality to 0 to use Northlight directional shadows on supported clients. Local lights and GI remain experimental.
 - **Travel on 32-bit Windows.** D3D9 recovers more reliably after a device reset and keeps shadows and indirect lighting during zone changes under memory pressure.
+- **Scene Warm-up.** The Windows D3D9 and Vulkan installers include a new add-on that prepares the starting view behind a loading screen. Press **Esc** to cancel it.
 - **Compatibility.** More x64 client builds are recognised. The settings heading now shows which renderer is active.
 
 ## What's new since 0.3.218
