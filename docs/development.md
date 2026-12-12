@@ -153,6 +153,14 @@ python3 scripts/build_renderer.py           # -> renderer/frd9.dll
 python3 scripts/pe_normalized_hash.py renderer/frd9.dll
 ```
 
+The default x86 tests (for example `tests/test_renderer_assets_dll.py`) load
+`renderer/frd9.dll` and do not rebuild it. If one fails at startup (for example
+`host.exe` exits 1 with `UNSUPPORTED BACKEND` in `northlight-renderer.log`),
+first check that the DLL is current (compare the `BUILD identity built=` line in
+the log with your last source change), then rerun `python3 scripts/build_renderer.py`
+and the test. The `--x86-on12` and `--x64` test modes use `out/x86-on12-proxy/`
+and `out/x64-proxy/` instead.
+
 The DLL is delivered with `renderer/northlight-assets.bin`. Install both: the
 resource file contains losslessly compressed shader bytecode, weather textures
 with their existing mip levels, and the overlay font. The package builder refuses

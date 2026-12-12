@@ -79,7 +79,7 @@ renderer=renderer.replace('NorthlightAutoDisplacement::CaptureSource normalSourc
 renderer=renderer.replace(',nullptr,&normalSource.mesh,normalSource.declaration)',')').replace(',&normalSource.mesh,normalSource.declaration)',')')
 renderer=re.sub(r'captureModelNormals\(vs,\[&\]\{return ext->Draw\w+\([^;]+;\},(?:false|true),geometry\);','',renderer)
 
-world_h=fp.src('world_renderer.h').read_text()
+world_h=fp.src('world_renderer.h').read_text(encoding='utf-8')
 
 
 def member(text,signature):
@@ -93,7 +93,7 @@ def member(text,signature):
 # This historical oracle models the gate/claim machinery with material and
 # normal capture disabled. Keep its r104 adapters; test_draw_orchestration
 # compares the actual four adapters and their full handoff against r104.
-legacy=subprocess.check_output(['git','show','3fc6b718:src/proxy/renderer.cpp'],cwd=fp.REPO,text=True)
+legacy=subprocess.check_output(['git','show','3fc6b718:src/proxy/renderer.cpp'],cwd=fp.REPO,encoding='utf-8')
 legacy=legacy.replace('},false,nativeSky,&skyCaptured);','});').replace('},draw,&nativeSky,&skyCaptured);}','},draw);}')
 legacy=legacy.replace('NorthlightAutoDisplacement::CaptureSource normalSource;','').replace(',&normalSource);',');')
 legacy=legacy.replace(',nullptr,&normalSource.mesh,normalSource.declaration)',')').replace(',&normalSource.mesh,normalSource.declaration)',')')
@@ -144,7 +144,7 @@ OLD_MEMBERS=OLD_MEMBERS.replace(old_blob,'world->hasContext()&&world->terrainSha
 checks={}
 checks['native sky claims retain the documented debug guard']='celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0&&!applied' in member(renderer,'void skyClaim(')
 checks['the rain mask members were found and stubbed (rainMrtBegin inside the cut span)']=checks_rain_stub
-checkflag=fp.src('shadow_blob_filter.h').read_text()
+checkflag=fp.src('shadow_blob_filter.h').read_text(encoding='utf-8')
 checks['real source: no compile-time switch left; BlobShadowStrength gates blobFilterActive and the latch (the equivalence runs use strength 0 = skip)']=('HidesNativeBlobs' not in checkflag and 'HidesNativeBlobs' not in renderer
     and 'bool blobFilterActive()const{return shadowBlobs&&shadowBlobs->active()&&' in renderer and 'in.blobs=shadowBlobs!=nullptr&&shadowBlobs->active();' in renderer)
 # 0.3.193 faint swap: planned in the guarded claim, applied around the real draw outside every extension region, texture 0 restored.
