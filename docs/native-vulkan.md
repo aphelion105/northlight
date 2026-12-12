@@ -124,8 +124,6 @@ $engineBin = Join-Path $engine 'bin/Win'
 Copy-Item -LiteralPath (Join-Path $engineBin 'WowClientNorthlight64.exe') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $engineBin 'XvidDecoder.dll') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $nativeOut 'northlight-assets.bin') -Destination $stage
-$addons = New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Interface/AddOns')
-Copy-Item -LiteralPath (Join-Path $nativeOut 'Interface/AddOns/NorthlightSceneWarmup') -Destination $addons.FullName -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $northlight 'client-config/appearance-presets') -Destination $stage -Recurse
 
 $vulkanShaders = Join-Path $stage 'VulkanShaders'

@@ -12,10 +12,6 @@ to omit the water core. It leaves the game executable unchanged.
 Run WowClient64.exe -d3d after installation. The Windows x86 client needs a
 separate game folder if you want to keep both architectures installed.
 
-The native D3D9 install includes the Northlight Scene Warm-up add-on. On entering
-the world it prepares nearby views behind a loading cover and restores the
-camera before showing the scene. Press Escape to cancel the warm-up.
-
 Use Uninstall.cmd to restore the original files. For options, run Install.cmd --help.
 
 

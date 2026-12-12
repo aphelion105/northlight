@@ -4,13 +4,13 @@ Updating from [lepola's 0.3.218 beta](https://github.com/lepola/northlight/relea
 
 ## December 12 rebuild
 
-All seven downloads use [the same source revision](https://github.com/aphelion105/northlight/commit/27b613d4052b42cbc63d6efbc1422536f6a0eacc). Download the package for your client again to get these fixes.
+All seven downloads use [the same source revision](https://github.com/aphelion105/northlight/commit/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2). Download the package for your client again to get these fixes.
 
 - **Weather on 64-bit clients.** Rain and snow on the lens now follow actual precipitation on supported D3D9, D3D11 and stock Vulkan clients. Clear weather stops lingering precipitation.
 - **Fog and sky.** Adjust **Fog strength** by region on D3D9 and D3D11. Effects behind dense fog now blend into the scene correctly.
 - **Shadows on stock Vulkan.** Set the game’s shadow quality to 0 to use Northlight directional shadows on supported clients. Local lights and GI remain experimental.
 - **Travel on 32-bit Windows.** D3D9 recovers more reliably after a device reset and keeps shadows and indirect lighting during zone changes under memory pressure.
-- **Scene Warm-up.** The Windows D3D9 and Vulkan installers include a new add-on that prepares the starting view behind a loading screen. Press **Esc** to cancel it.
+- **Entering the world.** Removed the Scene Warm-up add-on, its black screen and automatic camera turn. Shader warm-up still runs in the renderer. The Windows D3D9 and stock Vulkan installers remove unmodified copies from the earlier December 12 build. If you installed the Native Vulkan kit manually, disable Northlight Scene Warm-up in the AddOns menu.
 - **Compatibility.** More x64 client builds are recognised. The settings heading now shows which renderer is active.
 
 ## What's new since 0.3.218
