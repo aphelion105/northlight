@@ -53,6 +53,16 @@ by candidates that continued to another route. The `submit*` fields record
 fallbacks after a plan was accepted. Use `SCENE_SHADER` for the submitted
 route and `targetCalls` for the count of matching game draws.
 
+## Calibrate x64 DXVK timestamps
+
+For an x64 DXVK queue investigation, use a `--profile-symbols` DLL and add `--shader-clock` to a pair-only benchmark. The option samples the targeted pair every 31 frames and records `SCENE_SHADER_CLOCK` every 16 Presents when the Vulkan device offers calibrated GPU and QPC domains. The status row reports availability. Capture each resolution separately with the same fixture and runtime settings.
+
+```powershell
+python scripts/analyze_dx9_shader_clock.py path/to/northlight-renderer.log --present-range $firstPresent $lastPresent > shader-clock.json
+```
+
+Use the first and last Present IDs from the accepted fixture receipt. The analyzer maps complete physical draw intervals to QPC nanoseconds using two nearby GPU/QPC samples. It rejects inconsistent frequencies, unbracketed ticks and incomplete coverage. Use the reported projection budget when testing intersections with ETW event intervals. The budget describes the observed anchors. Packet intersections describe timing coincidence. Reserve shader or queue attribution for a capture with the draw, engine and workload independently identified.
+
 ## Read the evidence
 
 | Question | Measurement |
