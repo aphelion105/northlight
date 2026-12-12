@@ -66,7 +66,7 @@ class NorthlightAutoDisplacement {
     NorthlightDrawSnapshot::Frame rangeSnapshots{512u<<10,0},skinRangeSnapshots{256u<<10,0};
     NorthlightPositionBounds::Cache positionBounds;
     unsigned capturedBoundsHits=0,admissionSnapshotReuses=0,constantBankTransfers=0,indexedSourceReuses=0;
-    unsigned singleRangeReuses=0,mirroredSnapshotReuses=0;
+    unsigned singleRangeReuses=0,mirroredSnapshotReuses=0,paletteSkips=0;
     unsigned screenProbes=0,screenShapes=0,screenPalettes=0,screenBounds=0,screenOmitted=0;
     NorthlightVertexDeclarations::Cache declarations;
     // Only the owner and the four exact epoch words cross the draw handoff.
@@ -328,12 +328,8 @@ class NorthlightAutoDisplacement {
     // The stock terrain transform has four fixed operations; match every token
     // before using the same interval arithmetic without interpreter dispatch.
     static bool terrainDepthProgram(const Program& p){
-        if(p.major!=3||p.textureCoordinates||p.positionRegister!=0||p.inputs.size()!=1||p.inputs[0].reg!=0||p.inputs[0].usage!=D3DDECLUSAGE_POSITION||p.inputs[0].index||p.operations.size()!=4)return false;
-        constexpr unsigned code[4]={5,4,4,2};constexpr std::uint32_t a[4]={0xa0e40001,0x90000000,0x90aa0000,0x80e40000},b[4]={0x90550000,0xa0e40000,0xa0e40002,0xa0e40003},c[4]={0,0x80e40000,0x80e40000,0};
-        for(unsigned i=0;i<4;++i){const auto& o=p.operations[i];if(o.code!=code[i]||o.destination!=0x800f0000||o.source[0].token!=a[i]||o.source[1].token!=b[i]||o.source[2].token!=c[i]||o.source[0].address||o.source[1].address||o.source[2].address)return false;}return true;
+        return p.major==3&&NorthlightReplayBounds::detail::columnPositionProgram(p);
     }
-    static bool readTerrain(NorthlightReplayBounds::detail::Value& v){if(!std::isfinite(v.value)||!std::isfinite(v.error))return false;if(v.value!=0&&std::fabs(v.value)<std::numeric_limits<float>::min())v.error+=std::fabs(v.value);return true;}
-    static bool validTerrain(NorthlightReplayBounds::detail::Value v){return std::isfinite(v.value)&&std::isfinite(v.error)&&v.error>=0;}
     static constexpr float ViewRangeMagnitude=1000000.f;
     static bool boundedViewInputs(const float* low,const float* high){
         for(unsigned axis=0;axis<3;++axis)
@@ -357,19 +353,16 @@ class NorthlightAutoDisplacement {
         return true;
     }
     static bool terrainDepth(const Program& p,const float* low,const float* high,const float* bank,float& nearest,DisplacementLod* lod){
- using namespace NorthlightReplayBounds::detail;Vector pos={};for(unsigned k=0;k<3;++k){float mid=float((double(low[k])+high[k])*.5);pos[k]={mid,std::max(double(mid)-low[k],double(high[k])-mid)};}pos[3]={1,0};
- Vector c[4];for(unsigned i=0;i<4;++i){for(unsigned k=0;k<4;++k)c[i][k]={bank[4*i+k],0};for(const auto& def:p.definitions)if(def.reg==i)for(unsigned k=0;k<4;++k)c[i][k].value=def.value[k];}
- // Bounded inputs keep every skipped product and sum finite. Depth-only
- // admission needs Z and the original W check, while viewport LOD also needs XY.
- bool depthOnly=!lod&&boundedViewInputs(low,high);
- if(depthOnly)for(const auto& row:c)
-     if(!(std::fabs(row[0].value)<=ViewRangeMagnitude&&std::fabs(row[1].value)<=ViewRangeMagnitude)){depthOnly=false;break;}
- const unsigned first=depthOnly?2:0;
- Vector tmp{};for(unsigned k=first;k<4;++k){Value a=c[1][k],b=pos[1];if(!readTerrain(a)||!readTerrain(b))return false;tmp[k]=mul(a,b);if(!validTerrain(tmp[k]))return false;}
- for(unsigned op=0;op<2;++op)for(unsigned k=first;k<4;++k){Value a=pos[op==0?0:2],b=c[op==0?0:2][k],v=tmp[k];if(!readTerrain(a)||!readTerrain(b)||!readTerrain(v))return false;Value product=mul(a,b),r;if(product.value==0&&product.error==0)r=v;else{r=add(product,v);r.error+=roundError(std::fabs(double(a.value)*b.value)+std::fabs(v.value));}if(!validTerrain(r))return false;tmp[k]=r;}
- for(unsigned k=first;k<4;++k){Value a=tmp[k],b=c[3][k];if(!readTerrain(a)||!readTerrain(b))return false;tmp[k]=add(a,b);if(!validTerrain(tmp[k]))return false;}
- return tmp[3].value==1.f&&tmp[3].error==0&&depthFromView(tmp,nearest,nullptr,lod);
-}
+        using namespace NorthlightReplayBounds::detail;
+        Vector rows[4],view{};
+        columnPositionConstants(p,bank,rows);
+        // Bounded inputs keep every skipped product and sum finite. Depth-only
+        // admission needs Z and the original W check, while viewport LOD also needs XY.
+        bool depthOnly=!lod&&boundedViewInputs(low,high);
+        if(depthOnly)for(const auto& row:rows)
+            if(!(std::fabs(row[0].value)<=ViewRangeMagnitude&&std::fabs(row[1].value)<=ViewRangeMagnitude)){depthOnly=false;break;}
+        return evaluateColumnPosition(boxPosition(low,high),rows,view,depthOnly?2:0)&&depthFromView(view,nearest,nullptr,lod);
+    }
 
     static bool wallDepthProgram(const Program& p){
         if((p.major!=2&&p.major!=3)||p.textureCoordinates||p.positionRegister!=0||p.inputs.size()!=1||p.inputs[0].reg!=0||p.inputs[0].usage!=D3DDECLUSAGE_POSITION||p.inputs[0].index||p.operations.size()!=4)return false;
@@ -381,9 +374,9 @@ class NorthlightAutoDisplacement {
         const bool depthOnly=!lod&&boundedViewInputs(low,high);
         Vector view={};for(unsigned op=0;op<4;++op){const unsigned reg=op==2?0:op==3?33:31+op;Vector constant={};for(unsigned k=0;k<4;++k)constant[k].value=bank[reg*4+k];for(const auto& d:p.definitions)if(d.reg==reg)for(unsigned k=0;k<4;++k)constant[k].value=d.value[k];
             if(depthOnly&&op<2&&std::all_of(constant.begin(),constant.end(),[](Value v){return std::fabs(v.value)<=ViewRangeMagnitude;}))continue;
-            if(op==2){Value w=constant[0];if(!readTerrain(w)||!validTerrain(w))return false;view[3]=w;continue;}
-            Vector a={},b={};for(unsigned k=0;k<4;++k){a[k]=constant[k];b[k]=pos[k];if(!readTerrain(a[k])||!readTerrain(b[k]))return false;}
-            Value sum;double magnitude=0;for(unsigned k=0;k<4;++k){Value term=mul(a[k],b[k]);magnitude+=std::fabs(term.value)+term.error;sum=add(sum,term);}sum.error+=roundError(magnitude)*8;if(!validTerrain(sum))return false;view[op==3?2:op]=sum;
+            if(op==2){Value w=constant[0];if(!readInterval(w)||!validInterval(w))return false;view[3]=w;continue;}
+            Vector a={},b={};for(unsigned k=0;k<4;++k){a[k]=constant[k];b[k]=pos[k];if(!readInterval(a[k])||!readInterval(b[k]))return false;}
+            Value sum;double magnitude=0;for(unsigned k=0;k<4;++k){Value term=mul(a[k],b[k]);magnitude+=std::fabs(term.value)+term.error;sum=add(sum,term);}sum.error+=roundError(magnitude)*8;if(!validInterval(sum))return false;view[op==3?2:op]=sum;
         }
         return view[3].value==1.f&&view[3].error==0&&depthFromView(view,nearest,nullptr,lod);
     }
@@ -718,7 +711,7 @@ public:
         size_t cpuHeightBytes=0,gpuHeightBytes=0;unsigned gpuOnlyHeights=0,cpuHeights=0;
         for(const auto& t:textures){cpuHeightBytes+=t.height.values.capacity()*sizeof(float);if(t.gpu)gpuHeightBytes+=size_t(t.height.width)*t.height.height*sizeof(float);gpuOnlyHeights+=t.height.gpuOnly();cpuHeights+=t.cpuNeeded;}
         logf("DISPLACEMENT_HEIGHT_MEMORY frame=%llu cpuCapacityBytes=%zu cachedGpuLogicalBytes=%zu gpuOnly=%u cpuRequired=%u readbacks=%u readbackFailures=%u stagingRetainedBytes=0 driverBackingAndResidencyUnmeasured=1",(unsigned long long)frame,cpuHeightBytes,gpuHeightBytes,gpuOnlyHeights,cpuHeights,heightReadbacks,heightReadbackFailures);
-        logf("MATERIAL_RANGE_PROOF frame=%llu tested=%u culled=%u mixed=%u deferred=%u cacheBytes=%zu mixedCulled=%u reused=%u",(unsigned long long)frame,modelRangeProof.tested,modelRangeProof.culled,modelRangeProof.singleMixed,modelRangeProof.deferred,sizeof(modelRangeProof),modelRangeProof.mixedCulled,singleRangeReuses);
+        logf("MATERIAL_RANGE_PROOF frame=%llu tested=%u culled=%u mixed=%u deferred=%u cacheBytes=%zu mixedCulled=%u reused=%u paletteSkips=%u",(unsigned long long)frame,modelRangeProof.tested,modelRangeProof.culled,modelRangeProof.singleMixed,modelRangeProof.deferred,sizeof(modelRangeProof),modelRangeProof.mixedCulled,singleRangeReuses,paletteSkips);
         const auto& boundsWork=positionBounds.maintenance();
         logf("MATERIAL_POSITION_BOUNDS frame=%llu hits=%u scans=%u positionBytes=%zu entries=%zu unknown=%u coldScans=%u revisionScans=%u evictions=%u budgetRejected=%u capturedBoundsHits=%u",(unsigned long long)frame,positionBounds.cacheHits(),positionBounds.scans(),positionBounds.bytesRead(),positionBounds.count(),positionBounds.failures(),boundsWork.coldScans,boundsWork.revisionScans,boundsWork.evictions,boundsWork.budgetRejected,capturedBoundsHits);
         const auto& e=poseEnvelopes.stats();
@@ -844,7 +837,12 @@ public:
             }
         }
         const auto readPalette=[&]{P::Scope read(profile,P::Constants);return readConstantBank(shader->second.first,shader->second.count,skin,rangeConstants,rangeConstantStamp,rangeConstantFirst,rangeConstantCount);};
-        if(!shapeFirst&&!envelopeClosed&&!readPalette())return false;
+        // A far single-bone section only needs a read-only range proof.
+        // Borrow after acquiring the mesh, never across a device call. Unknown
+        // registers and sections retained for replay still use the owned bank.
+        const bool deferPalette=skin&&!envelopeClosed&&mirror&&trustedConstants&&constantReader&&
+            shader->second.rangeKind==NorthlightModelNormalRange::Single;
+        if(!shapeFirst&&!envelopeClosed&&!deferPalette&&!readPalette())return false;
         if(sharedBounds&&capturedDepth(rangeConstants))return true;
         NorthlightDrawSnapshot::Ref<IDirect3DVertexDeclaration9> decl;if(FAILED(d->GetVertexDeclaration(decl.out()))||!decl.p)return false;
         const D3DVERTEXELEMENT9* elements=nullptr;UINT count=0;if(!declarations.get(decl.p,elements,count))return false;
@@ -875,17 +873,18 @@ public:
         // Rigid range snapshots contain positions only and cannot be replayed.
         const auto publishSource=[&]{
             captureSource->setGeometry(source,decl.p);captureSource->pose={};captureSource->bank={};captureSource->missingCoarseShape=nullptr;
-            if(!shapeFirst&&!envelopeClosed)publishConstants(*captureSource,rangeConstants,rangeConstantStamp);
+            if(!shapeFirst&&!envelopeClosed&&!deferPalette)publishConstants(*captureSource,rangeConstants,rangeConstantStamp);
         };
         if(skin&&captureSource&&!envelopeClosed)publishSource();
         read.work(source->vertexCount,source->byteSize());read.next(P::BoundsPose);
         if(skin){
             NorthlightConstantEpoch::Stamp residentStamp;residentStamp.requestHeld=true;
+            bool borrowed=false;
             const auto publish=[&](const NorthlightReplayBounds::Bounds* bounds){
                 if(!captureSource||!trustedConstants)return;
                 if(bounds&&bounds->low[2]<=48.01f&&bounds->high[2]>=-48.01f)return;
                 NorthlightConstantEpoch::Stamp current;current.requestHeld=true;
-                const auto& previous=envelopeClosed?residentStamp:rangeConstantStamp;
+                const auto& previous=(envelopeClosed||borrowed)?residentStamp:rangeConstantStamp;
                 if(!constantReader||!constantReader(constantContext,current)||!NorthlightConstantEpoch::exact(previous,current))return;
                 if(!bounds)captureSource->pose.publishFar(current,source.get(),original,decl.p);
                 else if(shader->second.rangeKind==NorthlightModelNormalRange::Envelope&&rangeConstantFirst<=2&&rangeConstantFirst+rangeConstantCount>=6)
@@ -898,12 +897,29 @@ public:
             if(shader->second.rangeKind==NorthlightModelNormalRange::Single){
                 double closest;
                 if(envelopeClosed&&captureSource&&trustedConstants&&constantReader)constantReader(constantContext,residentStamp);
+                const float* proofBank=rangeConstants;
+                if(deferPalette){
+                    if(constantReader(constantContext,residentStamp)&&residentStamp.held){
+                        if(const auto* rows=mirror->borrowKnownVertexFloats(0,256)){
+                            proofBank=rows[0];borrowed=true;
+                        }
+                    }
+                    if(!borrowed&&!readPalette())return false;
+                }
                 const bool outside=envelopeClosed
                     ?modelRangeProof.outsideView(source,elements,count,[&](unsigned first,unsigned rows,float*)->const float*{
                         const auto* known=mirror->borrowKnownVertexFloats(first,rows);
                         return known?known[0]:nullptr;
                     },NorthlightModelNormalRange::Single,singleBoneLimit,&closest)
-                    :modelRangeProof.outside(source,elements,count,rangeConstants,NorthlightModelNormalRange::Single,singleBoneLimit,&closest);
+                    :modelRangeProof.outside(source,elements,count,proofBank,NorthlightModelNormalRange::Single,singleBoneLimit,&closest);
+                if(deferPalette){
+                    if(borrowed&&outside)++paletteSkips;
+                    else{
+                        if(borrowed&&!readPalette())return false;
+                        borrowed=false;
+                        if(captureSource)publishConstants(*captureSource,rangeConstants,rangeConstantStamp);
+                    }
+                }
                 if(outside){
                     if(envelopeClosed&&captureSource)publishSource();
                     constexpr double farLimit=NorthlightModelNormalRange::FarDepth;
@@ -980,8 +996,8 @@ public:
         logf("DISPLACEMENT_MEMORY pressure=%u profiled=%u sourcesMs=%.3f capsMs=%.3f geometryMs=%.3f boundsMs=%.3f deferredMiB=%.3f batched=%u",unsigned(on),unsigned(timed),sourcesMs,capsMs,geometryMs,boundsMs,double(deferred)/(1u<<20),unsigned(batch!=nullptr));
     }
     void trimMemory(NorthlightStreaming::CpuRetirement* retirement=nullptr,NorthlightStreaming::CpuRetirementBatch* batch=nullptr){setMemoryPressure(memoryPressure,retirement,batch);}
-    void reset(NorthlightStreaming::CpuRetirementBatch* batch=nullptr,bool preserveCaptureSources=false){singleRangeReuses=mirroredSnapshotReuses=0;localPoseStats={};sharedPoseBudgetSkips=earlyPoseBudgetRejects=0;coarseShapeMisses=coarseLookupReuses=coarseLocalValid=coarseBudgetSkipped=coarseProgramSkipped=0;geometryAliases={};nextGeometryAlias=geometryAliasHits=0;setDistanceView(nullptr);modelRangeProof.clear();snapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);rangeSnapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);skinRangeSnapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);positionBounds.clear();current=nullptr;clearModelOverlays();constantStamp={};rangeConstantStamp={};sourceLookup.clear();contentLookup.clear();materialLookup.clear();indexedEntries=true;entries.clear();boundsLRU.clear();bounds.clear();poseEnvelopes.clear();if(NorthlightFrameParityClock::fixedProfileWork())beginPoseEnvelopeFrame();poseMetadata.clear();poseBindings={};envelopeBudget.reset();envelopeBuildContinued=false;boundsBytes=resident=0;for(auto& t:textures){drop(t.gpu);drop(t.source);}textures.clear();declarations.clear();}
-    void endFrame(){indexedSourceReuses=singleRangeReuses=mirroredSnapshotReuses=0;localPoseStats={};screenProbes=screenShapes=screenPalettes=screenBounds=screenOmitted=0;sharedPoseBudgetSkips=earlyPoseBudgetRejects=0;setDistanceView(nullptr);modelRangeProof.beginFrame();current=nullptr;clearModelOverlays();if(variantSources)logf("MATERIAL_VARIANT_COLD frame=%u sources=%u cpuBuilt=%u gpuBuilt=%u readFailed=%u sourceBytes=%zu cpuMs=%.6f",frames,variantSources,variantCPU,variantGPU,variantReadFailed,variantBytes,variantMs);variantSources=variantCPU=variantGPU=variantReadFailed=0;variantBytes=0;variantMs=0;if(frames%60==0){MEMORYSTATUSEX memory{};memory.dwLength=sizeof memory;if(GlobalMemoryStatusEx(&memory))refreshBudget(memory);}buildsThisFrame=readsThisFrame=poseVerticesThisFrame=0;for(auto& vertices:poseKernelVertices)vertices=0;poseByteIndexVertices=0;beginPoseEnvelopeFrame();poseMetadata.beginFrame();envelopeBudget.reset();envelopeBuildContinued=false;snapshots.clearFrame();rangeSnapshots.clearFrame();skinRangeSnapshots.clearFrame();positionBounds.beginFrame();capturedBoundsHits=admissionSnapshotReuses=geometryAliasHits=constantBankTransfers=coarseShapeMisses=coarseLookupReuses=coarseLocalValid=coarseBudgetSkipped=coarseProgramSkipped=0;if((draws||snapshotRejected)&&frames%600==0){logf("DISPLACEMENT cached=%zu bytes=%zu builds=%llu hits=%llu draws=%llu triangles=%llu refused=%llu terrain=%u walls=%u grass=%u models=%u stateRejected=%u heightRejected=%u shaderRejected=%u snapshotRejected=%u meshRejected=%u budgetMiB=%zu",entries.size(),resident,(unsigned long long)builds,(unsigned long long)hits,(unsigned long long)draws,(unsigned long long)triangles,(unsigned long long)refused,domainDraws[0],domainDraws[1],domainDraws[2],domainDraws[3],stateRejected,heightRejected,shaderRejected,snapshotRejected,meshRejected,cacheBudget>>20);
+    void reset(NorthlightStreaming::CpuRetirementBatch* batch=nullptr,bool preserveCaptureSources=false){singleRangeReuses=mirroredSnapshotReuses=paletteSkips=0;localPoseStats={};sharedPoseBudgetSkips=earlyPoseBudgetRejects=0;coarseShapeMisses=coarseLookupReuses=coarseLocalValid=coarseBudgetSkipped=coarseProgramSkipped=0;geometryAliases={};nextGeometryAlias=geometryAliasHits=0;setDistanceView(nullptr);modelRangeProof.clear();snapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);rangeSnapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);skinRangeSnapshots.clearIndexCache(nullptr,batch,preserveCaptureSources);positionBounds.clear();current=nullptr;clearModelOverlays();constantStamp={};rangeConstantStamp={};sourceLookup.clear();contentLookup.clear();materialLookup.clear();indexedEntries=true;entries.clear();boundsLRU.clear();bounds.clear();poseEnvelopes.clear();if(NorthlightFrameParityClock::fixedProfileWork())beginPoseEnvelopeFrame();poseMetadata.clear();poseBindings={};envelopeBudget.reset();envelopeBuildContinued=false;boundsBytes=resident=0;for(auto& t:textures){drop(t.gpu);drop(t.source);}textures.clear();declarations.clear();}
+    void endFrame(){indexedSourceReuses=singleRangeReuses=mirroredSnapshotReuses=paletteSkips=0;localPoseStats={};screenProbes=screenShapes=screenPalettes=screenBounds=screenOmitted=0;sharedPoseBudgetSkips=earlyPoseBudgetRejects=0;setDistanceView(nullptr);modelRangeProof.beginFrame();current=nullptr;clearModelOverlays();if(variantSources)logf("MATERIAL_VARIANT_COLD frame=%u sources=%u cpuBuilt=%u gpuBuilt=%u readFailed=%u sourceBytes=%zu cpuMs=%.6f",frames,variantSources,variantCPU,variantGPU,variantReadFailed,variantBytes,variantMs);variantSources=variantCPU=variantGPU=variantReadFailed=0;variantBytes=0;variantMs=0;if(frames%60==0){MEMORYSTATUSEX memory{};memory.dwLength=sizeof memory;if(GlobalMemoryStatusEx(&memory))refreshBudget(memory);}buildsThisFrame=readsThisFrame=poseVerticesThisFrame=0;for(auto& vertices:poseKernelVertices)vertices=0;poseByteIndexVertices=0;beginPoseEnvelopeFrame();poseMetadata.beginFrame();envelopeBudget.reset();envelopeBuildContinued=false;snapshots.clearFrame();rangeSnapshots.clearFrame();skinRangeSnapshots.clearFrame();positionBounds.beginFrame();capturedBoundsHits=admissionSnapshotReuses=geometryAliasHits=constantBankTransfers=coarseShapeMisses=coarseLookupReuses=coarseLocalValid=coarseBudgetSkipped=coarseProgramSkipped=0;if((draws||snapshotRejected)&&frames%600==0){logf("DISPLACEMENT cached=%zu bytes=%zu builds=%llu hits=%llu draws=%llu triangles=%llu refused=%llu terrain=%u walls=%u grass=%u models=%u stateRejected=%u heightRejected=%u shaderRejected=%u snapshotRejected=%u meshRejected=%u budgetMiB=%zu",entries.size(),resident,(unsigned long long)builds,(unsigned long long)hits,(unsigned long long)draws,(unsigned long long)triangles,(unsigned long long)refused,domainDraws[0],domainDraws[1],domainDraws[2],domainDraws[3],stateRejected,heightRejected,shaderRejected,snapshotRejected,meshRejected,cacheBudget>>20);
         logf("DISPLACEMENT snapshots attempts=%llu up=%llu buffered=%llu unknown=%llu arguments=%llu declaration=%llu stream=%llu instancing=%llu indexBuffer=%llu indexRange=%llu vertexRange=%llu budget=%llu lock=%llu unlock=%llu",(unsigned long long)snapshotAttempts,(unsigned long long)snapshotUP,(unsigned long long)(snapshotAttempts-snapshotUP),(unsigned long long)snapshotReasons[0],(unsigned long long)snapshotReasons[1],(unsigned long long)snapshotReasons[2],(unsigned long long)snapshotReasons[3],(unsigned long long)snapshotReasons[4],(unsigned long long)snapshotReasons[5],(unsigned long long)snapshotReasons[6],(unsigned long long)snapshotReasons[7],(unsigned long long)snapshotReasons[8],(unsigned long long)snapshotReasons[9],(unsigned long long)snapshotReasons[10]);}++frames;}
     void registerVariant(IDirect3DVertexShader9* original,const DWORD* code,size_t count,bool skinned=false,bool wmo=false){
         auto old=shaders.find(original);if(old!=shaders.end()){drop(old->second.patched);drop(old->second.gpu);drop(old->second.source);shaders.erase(old);}Shader shader;

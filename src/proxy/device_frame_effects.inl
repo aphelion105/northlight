@@ -367,9 +367,8 @@
 #ifdef _WIN64
             if(tideglassDrawn&&tideglassSubmerged())reportTideglassFeature(8,"underwater view drawn");
             reportTideglassSurface();
-#else
-            (void)tideglassDrawn;
 #endif
+            if(tideglassDrawn)gpuProfile->mark("Tideglass");
         }
 #endif
         if(world&&debugMode==0&&worldDebug==0&&world->gradeScene(outputTarget,maskOn?worldDepth:nullptr,linearHdr,

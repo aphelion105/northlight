@@ -94,6 +94,8 @@ public:
 #endif
 #endif
         bool creatorLifecycle=false;
+        bool (*canReserveVertex)(UINT)=nullptr;
+        bool (*prepareVertexReuse)(IDirect3DVertexBuffer9*,UINT,UINT,DWORD)=nullptr;
         std::size_t budget=BudgetBytes;
         bool (*capture)(GameSnapshot&,Trigger,std::uint64_t)=nullptr;   // game_snapshot.h capture() in the DLL; null = no snapshots
         SnapshotCompleted snapshotCompleted=nullptr;void* snapshotSink=nullptr;
@@ -707,6 +709,7 @@ public:
             replayer.clearFrameSnapshot();
 #endif
             for(ProxyBase* k:sc0->kids)if(k&&k->inner&&k->refs.load()==0){c.reg.unbindInner(k);k->inner->Release();k->inner=nullptr;}   // one the game still holds keeps its object, as in D3D9   // back buffers must not outlive the swap chain's reset
+            replayer.clearVertexBacking();
             c.queryEpoch.fetch_add(1); // invalidate EVENT cache across Reset
             reset();c.coopState.store(cooperative);
             replayer.resetAudit(hr);
@@ -774,7 +777,7 @@ public:
     HRESULT STDMETHODCALLTYPE CreateVertexBuffer(UINT length,DWORD usage,DWORD fvf,D3DPOOL pool,IDirect3DVertexBuffer9** out,HANDLE* shared) override{
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!length)return D3DERR_INVALIDCALL;
         StreamVertexBuffer* p;try{p=new StreamVertexBuffer(&core,length,usage,fvf,DWORD(pool));}catch(...){return E_OUTOFMEMORY;}
-        CreateArgs a{p,{length,usage,fvf,unsigned(pool),0,0,0,0},0};void* o=nullptr;
+        CreateArgs a{p,{length,usage,fvf,unsigned(pool),shared?1u:0u,0,0,0},0};void* o=nullptr;
         const HRESULT hr=finishCreate(p,Cmd::CreateVertexBuffer,a,nullptr,0,shared&&*shared,&o);*out=static_cast<IDirect3DVertexBuffer9*>(o);return hr;}
     HRESULT STDMETHODCALLTYPE CreateIndexBuffer(UINT length,DWORD usage,D3DFORMAT fmt,D3DPOOL pool,IDirect3DIndexBuffer9** out,HANDLE* shared) override{
         if(!out)return D3DERR_INVALIDCALL;*out=nullptr;if(!length)return D3DERR_INVALIDCALL;
@@ -913,6 +916,8 @@ private:
 #endif
 #endif
         core.creatorLifecycle=opt.creatorLifecycle;
+        replayer.canReserveVertex=opt.canReserveVertex;
+        replayer.prepareVertexReuse=opt.prepareVertexReuse;
         core.queryThreadLog=opt.log;
         restoreOwner=opt.threadStart;replayer.frameSkip=opt.frameSkip!=0;replayer.threadStart=std::move(opt.threadStart);replayer.log=opt.log;replayer.diagnostics=opt.diagnostics;replayer.idleProfiling=opt.idleProfiling;filter=opt.filterRedundant;
         replayer.indexedPair=std::move(opt.indexedPair);

@@ -147,6 +147,10 @@ except SystemExit as e:
 assert not (client / 'WTF/Config.wtf').exists()
 
 package.install(pkg, client)
+addon = client / package.windows.SCENE_WARMUP_PREFIX
+assert 'api == "vulkan"' in (addon / 'NorthlightSceneWarmup.lua').read_text(encoding='utf-8')
+for name in package.WARMUP_FILES:
+    assert (addon / name).read_bytes() == (fp.REPO / package.WARMUP_SOURCE / name).read_bytes()
 config = client / 'WTF/Config.wtf'
 assert config.read_bytes() == b'SET gxDxgiPresent "0"\r\n'
 assert package.is_stub(client / 'version.dll')
@@ -208,7 +212,11 @@ with patch.object(package.windows, 'windows_running', return_value=['WowClient64
         assert 'Close the game' in str(error)
 assert config.read_bytes() == settings
 assert layer_dll.read_bytes() == installed
+modified = addon / package.WARMUP_FILES[1]
+modified.write_bytes(b'local edit')
 package.uninstall(client)
+assert modified.read_bytes() == b'local edit'
+assert not (addon / package.WARMUP_FILES[0]).exists()
 assert not (client / 'version.dll').exists()
 assert not any((client / 'northlight' / name).exists() for name in package.LAYER_FILES)
 assert not (client / 'northlight' / notice).exists()

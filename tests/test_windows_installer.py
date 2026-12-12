@@ -167,6 +167,39 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(m.payload_plan(self.client, self.pkg, backend=backend, x64=True)[0], [])
         m.restore(self.client, backup)
         self.assertEqual(self.snapshot(), before)
+    def test_scene_warmup_installs_only_for_native_proxies(self):
+        manifest_path = self.pkg / 'payload-manifest.json'
+        manifest = json.loads(manifest_path.read_bytes())
+        names = [m.SCENE_WARMUP_PREFIX + 'NorthlightSceneWarmup.' + suffix for suffix in ('toc', 'lua')]
+        for name in names:
+            path = self.pkg / 'payload' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = name.encode('ascii')
+            path.write_bytes(data)
+            manifest.append({'path': name, 'sha256': hashlib.sha256(data).hexdigest()})
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+
+        plan, _, _ = m.payload_plan(self.client, self.pkg, backend='native', x64=False)
+        self.assertTrue(set(names).issubset({entry['path'] for entry in plan}))
+        for x64, backend in ((False, 'dxvk'), (True, 'dxvk'), (True, 'dxvk2')):
+            with self.subTest(x64=x64, backend=backend):
+                plan, _, _ = m.payload_plan(self.client, self.pkg, backend=backend, x64=x64)
+                self.assertTrue(all(entry['path'] not in names for entry in plan))
+
+        plan, staged, _ = m.payload_plan(self.client, self.pkg, backend='native', x64=True)
+        backup = m.commit(self.client, plan, staged, self.pkg / 'payload')
+        for name in names:
+            self.assertEqual(self.read(name), name.encode('ascii'))
+        self.assertEqual(m.payload_plan(self.client, self.pkg, backend='native', x64=True)[0], [])
+
+        plan, staged, _ = m.payload_plan(self.client, self.pkg, backend='dxvk', x64=True)
+        switched = m.commit(self.client, plan, staged, self.pkg / 'payload')
+        self.assertTrue(all(self.read(name) is None for name in names))
+        m.restore(self.client, switched)
+        self.assertTrue(all(self.read(name) == name.encode('ascii') for name in names))
+        m.restore(self.client, backup)
+        self.assertTrue(all(self.read(name) is None for name in names))
+
     def test_dxvk3_marker_is_not_a_package_file(self):
         marker=self.client/m.LEGACY_DXVK3_MARKER;marker.parent.mkdir(parents=True);marker.write_bytes(b'pending')
         backup=m.install(self.client,self.pkg,backend='dxvk2')

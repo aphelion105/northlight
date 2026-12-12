@@ -47,6 +47,75 @@ inline Value mul(Value a,Value b){
     const double rounding=(inherited==0&&double(result)==exact&&!(result!=0&&std::fabs(result)<std::numeric_limits<float>::min()))?0:roundError(std::fabs(exact)+inherited);
     return {result,inherited+rounding};
 }
+// The audited terrain and detail-doodad position prefix writes r0 with
+// MUL(c1, y), MAD(x, c0), MAD(z, c2), and ADD(c3), in that order.
+inline bool columnPositionProgram(const NorthlightActorDeformation::Program& p){
+    if((p.major!=2&&p.major!=3)||p.textureCoordinates||p.positionRegister!=0||
+       p.inputs.size()!=1||p.inputs[0].reg!=0||p.inputs[0].usage!=D3DDECLUSAGE_POSITION||
+       p.inputs[0].index||p.operations.size()!=4)return false;
+    constexpr unsigned codes[]{5,4,4,2};
+    constexpr std::uint32_t a[]{0xa0e40001,0x90000000,0x90aa0000,0x80e40000};
+    constexpr std::uint32_t b[]{0x90550000,0xa0e40000,0xa0e40002,0xa0e40003};
+    constexpr std::uint32_t c[]{0,0x80e40000,0x80e40000,0};
+    for(unsigned i=0;i<4;++i){
+        const auto& op=p.operations[i];
+        // The audited SM2 variant reverses the two MUL operands.
+        const bool reversedMultiply=i==0&&p.major==2;
+        if(op.code!=codes[i]||op.destination!=0x800f0000||
+           op.source[0].token!=(reversedMultiply?b[i]:a[i])||
+           op.source[1].token!=(reversedMultiply?a[i]:b[i])||op.source[2].token!=c[i]||
+           op.source[0].address||op.source[1].address||op.source[2].address)return false;
+    }
+    return true;
+}
+inline bool readInterval(Value& v){
+    if(!std::isfinite(v.value)||!std::isfinite(v.error))return false;
+    if(v.value!=0&&std::fabs(v.value)<std::numeric_limits<float>::min())v.error+=std::fabs(v.value);
+    return true;
+}
+inline bool validInterval(Value v){return std::isfinite(v.value)&&std::isfinite(v.error)&&v.error>=0;}
+inline Vector boxPosition(const float* low,const float* high){
+    Vector pos{};
+    for(unsigned axis=0;axis<3;++axis){
+        const float mid=float((double(low[axis])+high[axis])*.5);
+        pos[axis]={mid,std::max(double(mid)-low[axis],double(high[axis])-mid)};
+    }
+    pos[3]={1,0};
+    return pos;
+}
+inline void columnPositionConstants(const NorthlightActorDeformation::Program& p,const float* bank,Vector (&rows)[4]){
+    for(unsigned row=0;row<4;++row){
+        for(unsigned lane=0;lane<4;++lane)rows[row][lane]={bank[4*row+lane],0};
+        for(const auto& def:p.definitions)if(def.reg==row)
+            for(unsigned lane=0;lane<4;++lane)rows[row][lane].value=def.value[lane];
+    }
+}
+// The caller proves the prefix at shader registration. Use the same
+// interval operations, flush-to-zero allowance and W check as the interpreter.
+inline bool evaluateColumnPosition(const Vector& pos,const Vector (&rows)[4],Vector& view,unsigned first=0){
+    Value y=pos[1],x=pos[0],z=pos[2];
+    if(!readInterval(y)||!readInterval(x)||!readInterval(z))return false;
+    for(unsigned lane=first;lane<4;++lane){
+        Value cy=rows[1][lane],cx=rows[0][lane],cz=rows[2][lane],translate=rows[3][lane];
+        if(!readInterval(cy)||!readInterval(cx)||!readInterval(cz)||!readInterval(translate))return false;
+        auto v=mul(cy,y);
+        const auto mad=[](Value a,Value b,Value c){
+            const auto product=mul(a,b);
+            if(product.value==0&&product.error==0)return c;
+            auto next=add(product,c);
+            next.error+=roundError(std::fabs(double(a.value)*b.value)+std::fabs(c.value));
+            return next;
+        };
+        if(!validInterval(v)||!readInterval(v))return false;
+        v=mad(x,cx,v);
+        if(!validInterval(v)||!readInterval(v))return false;
+        v=mad(z,cz,v);
+        if(!validInterval(v)||!readInterval(v))return false;
+        view[lane]=add(v,translate);
+        if(!validInterval(view[lane]))return false;
+    }
+    return view[3].value==1.f&&view[3].error==0;
+}
 inline bool linear(const NorthlightActorDeformation::Program& p){
     if(p.textureCoordinates||p.major<1||p.major>3||p.positionRegister>=32||p.operations.empty()||p.operations.size()>512)return false;
     for(const auto& op:p.operations)if(op.code!=1&&op.code!=2&&op.code!=3&&op.code!=4&&op.code!=5&&op.code!=8&&op.code!=9&&op.code!=46)return false;

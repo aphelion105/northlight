@@ -460,6 +460,21 @@ struct WorldScreenEffectsTest {
         assert(images[0]==images[1]&&std::any_of(images[0].begin(),images[0].end(),[](unsigned char x){return x!=0;}));assert(SUCCEEDED(d->SetRenderTarget(0,old)));assert(SUCCEEDED(d->SetDepthStencilSurface(oldDepth)));assert(SUCCEEDED(state->Apply()));drop(oldDepth);drop(old);drop(target);drop(read);drop(vb);drop(ib32);drop(state);w.meshStore.cancel();w.releaseMeshPool();
         std::puts("WORLD_PAGE_INDEX16_IMAGE_PASS equal32=1 productionBuffer=1 activeUnchanged=1");
     }
+    // A 128 TiB x64 address space would require millions of 16 MiB
+    // reservations. Reserve large free ranges first, then use the same
+    // final steps as x86 so the driver and the contiguous witness still fit.
+    static void reserveAddressSpace(std::vector<void*>& blocks,MEMORYSTATUSEX& status,uint64_t target){
+        using namespace NorthlightGeometryMemory;
+        uint64_t ceiling=sizeof(void*)==8?(1ull<<40):16*MiB;
+        while(status.ullAvailVirtual>target+65536){
+            const uint64_t remaining=(status.ullAvailVirtual-target)&~uint64_t(65535);
+            while(ceiling>16*MiB&&(remaining<4ull*1024*MiB||ceiling>remaining/2))ceiling/=2;
+            auto* p=VirtualAlloc(nullptr,size_t(std::min(ceiling,remaining)),MEM_RESERVE,PAGE_NOACCESS);
+            if(!p&&ceiling>16*MiB){ceiling/=2;continue;}
+            assert(p);blocks.push_back(p);
+            status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));
+        }
+    }
     static void coldGpuAtAddressPressure(WorldRenderer& w,bool legacyBudget,bool inject,unsigned& indexCreates,unsigned& failIndexAt){
         using namespace NorthlightGeometryMemory;namespace P=NorthlightWorldMeshPages;using NorthlightGI::WorldVertex;
         auto pages=std::make_shared<P::Plan>();constexpr unsigned count=60,vertices=10000,indices=30000;
@@ -470,7 +485,7 @@ struct WorldScreenEffectsTest {
         auto payload=std::make_shared<NorthlightWorldMesh::UploadPayload>();payload->pages=pages;payload->materials.resize(1);payload->materials[0].bgra={255,255,255,255};payload->bytes=pages->cpuBytes()+4;plan->payload.set(payload);assert(!P::validateSealed(*plan));
         w.active=std::make_shared<WorldRenderer::Snapshot>();w.active->bvh=std::make_shared<NorthlightGI::BVH>();w.active->meshPlan=plan;w.active->map="pressure-test";w.active->serial=0;assert(!w.geometryTargetsReady&&w.meshStore.table().empty());payload.reset();pages.reset();
         struct Ballast {std::vector<void*> blocks;~Ballast(){for(auto p:blocks)assert(VirtualFree(p,0,MEM_RELEASE));}} ballast;MEMORYSTATUSEX status{};status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));
-        while(status.ullAvailVirtual>395*MiB+65536){uint64_t amount=std::min<uint64_t>(16*MiB,(status.ullAvailVirtual-395*MiB)&~uint64_t(65535));assert(amount);auto p=VirtualAlloc(nullptr,size_t(amount),MEM_RESERVE,PAGE_NOACCESS);assert(p);ballast.blocks.push_back(p);status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));}
+        reserveAddressSpace(ballast.blocks,status,395*MiB);
         uint64_t minimum=status.ullAvailVirtual;unsigned frames=0;bool completed=false,sawFailure=false;
         if(inject)failIndexAt=indexCreates+3;
         for(;frames<1000&&!completed;++frames){NorthlightStreaming::Budget budget(legacyBudget?2u<<20:4u<<20,legacyBudget?.5:2.0);completed=w.upload(budget);status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));minimum=std::min<uint64_t>(minimum,status.ullAvailVirtual);assert(minimum>=ProcessReserve+16*MiB);
@@ -508,7 +523,7 @@ struct WorldScreenEffectsTest {
             auto* witness=VirtualAlloc(nullptr,18*MiB,MEM_RESERVE,PAGE_NOACCESS);assert(witness);
             status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));
             const uint64_t heldTarget=target-18*MiB;
-            while(status.ullAvailVirtual>heldTarget+65536){uint64_t bytes=std::min<uint64_t>(16*MiB,(status.ullAvailVirtual-heldTarget)&~uint64_t(65535));assert(bytes);auto p=VirtualAlloc(nullptr,size_t(bytes),MEM_RESERVE,PAGE_NOACCESS);assert(p);ballast.blocks.push_back(p);status.dwLength=sizeof status;assert(GlobalMemoryStatusEx(&status));}
+            reserveAddressSpace(ballast.blocks,status,heldTarget);
             assert(VirtualFree(witness,0,MEM_RELEASE));sample=w.geometryAdmission(newBudget,&exact);
             if(sample.valid&&!admits(sample,oldBudget)&&admits(sample,newBudget))break;
             // A late driver allocation can cross the lower edge instead. Give

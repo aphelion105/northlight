@@ -22,6 +22,7 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
         e.occupied=e.probe.valid=true;e.key={int(level)+1,-2,3};e.probe.localVisibility=visibility;
         e.probe.sh[1]={1,2,3};e.probe.moments[2]={2,4};
     }
+    std::shared_ptr<const std::vector<ProbeAtlasEntry>> published;
     size_t checked=0;
     for(unsigned step=0;step<9;++step){
         auto& fine=banks[0].back();auto& coarse=banks[1][slots-2];
@@ -38,14 +39,19 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
         const char* map=step>=7?"second":"first";
         const float now=step*.125f;
         if(step==8){atlas.releaseTextures();create();}
+        if(!published||step==3||step==5)
+            published=std::make_shared<const std::vector<ProbeAtlasEntry>>(banks[1]);
         if(step==6){
             NorthlightWorldProbeAtlas::UploadWork failed;
-            assert(!atlas.upload(map,banks[0],&banks[1],now,failed,[](HRESULT hr,const char* stage){
+            assert(!atlas.upload(map,banks[0],published,now,failed,[](HRESULT hr,const char* stage){
                 return SUCCEEDED(hr)&&std::strcmp(stage,"probe metadata dirty")!=0;
             },true));
         }
         NorthlightWorldProbeAtlas::UploadWork work;
-        assert(atlas.upload(map,banks[0],&banks[1],now,work,[](HRESULT hr,const char*){return SUCCEEDED(hr);},true));
+        assert(atlas.upload(map,banks[0],published,now,work,[](HRESULT hr,const char*){return SUCCEEDED(hr);},true));
+        // Same immutable bank on 1, 2 and 4. Failure, map switch and
+        // recreation on 6..8 must all force fresh coarse metadata.
+        assert(work.coarseReused==(step==1||step==2||step==4));
         if(step==1)assert(work.uploadBytes==0);
         if(step==2)assert(work.channelBytes[6]==9*9*8);
         if(step==2||step==3)assert(work.channelBytes[0]==slots*16&&work.channelBytes[4]==0);

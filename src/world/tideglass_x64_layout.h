@@ -105,26 +105,28 @@ inline WaterLayout resolveWaterLayout(std::string_view code,uintptr_t textRva,Im
     const auto found=[&](size_t at){return at<code.size();};
 
     // A caller can use the dry/submerged state without decoding any liquid material.
-    const auto status=uniqueCode(code,S::status),lookup=uniqueCode(code,S::lookup),row=uniqueCode(code,S::row);
+    const auto status=uniqueCode(code,S::status);
     if(found(status)){
         const auto depth=view.target(status+5,4,8),type=view.target(status+0x11,2,6);
         if(data.contains(depth,4)&&data.contains(type,4)){out.cameraDepth=depth;out.cameraType=type;}
     }
-    if(out.cameraType&&found(lookup)&&found(row)&&view.target(lookup,1,5)==textRva+status&&
-       view.matches(view.target(lookup+0x17,1,5),S::record)){
+    const auto lookup=out.cameraType?uniqueCode(code,S::lookup):code.size();
+    if(found(lookup)&&view.target(lookup,1,5)==textRva+status&&
+       view.matches(view.target(lookup+0x17,1,5),S::record)&&found(uniqueCode(code,S::row))){
         const auto table=view.target(lookup+0x10,3,7);
         out.liquidTypes=table>=0x18?table-0x18:0;
         out.liquid=data.contains(out.liquidTypes,0x30);
     }
 
-    const auto bank=uniqueCode(code,S::bank);
-    if(out.liquid&&found(bank)&&found(uniqueCode(code,S::lists))&&found(uniqueCode(code,S::texture))&&
+    const auto bank=out.liquid?uniqueCode(code,S::bank):code.size();
+    if(found(bank)&&found(uniqueCode(code,S::lists))&&found(uniqueCode(code,S::texture))&&
        found(uniqueCode(code,S::bind))&&view.matches(view.target(bank+0x14,1,5),S::count)){
         out.liquidSettings=view.target(bank+0xd,3,7);
         out.materials=view.target(bank,3,7)==out.liquidSettings+8&&data.contains(out.liquidSettings,0x10);
     }
 
-    const auto move=uniqueCode(code,S::move),ship=uniqueCode(code,S::ship);
+    const auto move=uniqueCode(code,S::move);
+    const auto ship=found(move)?uniqueCode(code,S::ship):code.size();
     if(found(move)&&found(ship)){
         const auto first=view.target(move+7,1,5),step=view.target(move+0x3c,1,5);
         const auto next=view.follow(first+4),link=view.follow(step+4);
@@ -135,15 +137,15 @@ inline WaterLayout resolveWaterLayout(std::string_view code,uintptr_t textRva,Im
         out.shipVtable=view.target(ship+0x13,3,7);
         out.ships=list&&view.target(move+0x35,3,7)==out.transportList&&
             data.contains(out.transportList,0x18)&&readOnly.contains(out.shipVtable,26*8);
-        const auto transport=uniqueCode(code,S::transport);
-        out.poses=out.ships&&found(transport)&&view.matches(textRva+transport+0xe9,S::translation);
-        const auto type=uniqueCode(code,S::transportType);
-        if(out.poses&&found(type)){
+        const auto transport=out.ships?uniqueCode(code,S::transport):code.size();
+        out.poses=found(transport)&&view.matches(textRva+transport+0xe9,S::translation);
+        const auto type=out.poses?uniqueCode(code,S::transportType):code.size();
+        if(found(type)){
             out.transportVtable=view.target(type+0x20,3,7);
             if(!readOnly.contains(out.transportVtable,36*8)||out.transportVtable==out.shipVtable)out.transportVtable=0;
         }
-        const auto objects=uniqueCode(code,S::objects);
-        if(out.poses&&found(objects)){
+        const auto objects=out.poses?uniqueCode(code,S::objects):code.size();
+        if(found(objects)){
             uint32_t visible=0,again=0;
             std::memcpy(&out.managerSlot,code.data()+objects+21,4);
             std::memcpy(&visible,code.data()+objects+38,4);

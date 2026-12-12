@@ -10,8 +10,10 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #define VK_NO_PROTOTYPES
 #include <windows.h>
+#include "effect_row_reuse.h"
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
+#include "vulkan_effect_cache.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdarg>
@@ -3063,6 +3065,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool ownedFrame=liquidSurface||staticSun||probeGi.valid||(directCatalogue&&s.cataloguePointShadows);
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
+    HostRowScope rowScope(cb);
     const HostTarget *effect,*water;
     VkFramebuffer maskFb;
     {

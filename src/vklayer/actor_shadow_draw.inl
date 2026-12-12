@@ -61,15 +61,12 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
                                const std::unordered_set<const ReplayOp*>* dropped=nullptr,
                                const std::unordered_set<const ReplayOp*>* only=nullptr,
                                const std::unordered_map<const ReplayOp*,std::vector<char>>* split=nullptr,SplitPass splitPass=SplitPass::Whole){
-    constexpr auto shaders=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    const VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
-    dev->CmdPipelineBarrier(cb,shaders,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
-    float constants[32];
+    float constants[8][4];
     std::memcpy(constants,matrix,sizeof matrix);
-    std::memcpy(constants+16,state.projectionRows,sizeof state.projectionRows);
-    dev->CmdUpdateBuffer(cb,frame.regs,0,sizeof constants,constants);
-    const VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_UNIFORM_READ_BIT};
-    dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,shaders,0,1,&after,0,nullptr,0,nullptr);
+    std::memcpy(constants+4,state.projectionRows,sizeof state.projectionRows);
+    HostPass rows{};
+    rows.rows=constants;rows.rowCount=8;
+    hostRecordRows(dev,cb,frame,rows);
 
     HostStage stage(dev,cb,name);
     VkClearValue clears[2]{};clears[0].depthStencil={1.f,0};
@@ -89,14 +86,18 @@ ActorProjectionDraws replayActorProjection(Device* dev,VkCommandBuffer cb,HostFr
         }
         if(!list||list->broken||!list->active||!list->actorDraws||!list->inheritedPass)continue;
         nlvk::actor_shadow::Variant variant;
+        VkPipeline bound=VK_NULL_HANDLE;
+        VkPipelineLayout layout=VK_NULL_HANDLE;
         const auto bindActor=[&](VkPipeline pipeline){
+            if(bound==pipeline&&layout==variant.layout)return;
+            bound=pipeline;layout=variant.layout;
             dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
             dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.layout,4,1,&frame.actorSunSet,0,nullptr);
             dev->CmdSetViewport(cb,0,1,&viewport);
             dev->CmdSetScissor(cb,0,1,&scissor);
         };
         for(const auto& op:list->ops){
-            if(op.kind==ReplayOp::State){op.run(dev,cb);continue;}
+            if(op.kind==ReplayOp::State){bound=VK_NULL_HANDLE;op.run(dev,cb);continue;}
             if(op.kind==ReplayOp::Pipeline){
                 std::lock_guard<std::mutex> guard(objectLock);
                 const auto found=variants.find(op.pipeline);

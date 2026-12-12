@@ -61,7 +61,9 @@ expected={
  ('auto_displacement_renderer.h','entry->vb'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&entry->vb'),
  ('auto_displacement_renderer.h','entry->ib'):(F,Fresh,'D3DUSAGE_WRITEONLY,indexBytes==sizeof(uint16_t)?D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,&entry->ib'),
  ('shared_pom.h','e->vb'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&e->vb'),
- ('forwarders.h','real'):('Flags',Forward,None),('tracked_buffers.h','this->real'):('flags',Forward,None),
+ ('forwarders.h','real'):('Flags',Forward,None),
+ ('replay_thread.h','pool.spare'):('D3DLOCK_DISCARD',Dynamic,'&spare,nullptr)'),
+ ('tracked_buffers.h','this->real'):('driverFlags',Forward,None), # only a retired pooled VB translates DISCARD to NOOVERWRITE
 }
 seen=set();fresh=calls=0
 for name,text in sources.items():
@@ -69,7 +71,7 @@ for name,text in sources.items():
         line=text.count('\n',0,m.start())+1;flags=arguments(text,m.end()-1)[-1];key=(name,m.group(1))
         assert key in expected,f'{name}:{line}: unclassified buffer Lock of {key[1]} with {flags}: add it to test_upload_locks.py'
         want,kind,created=expected[key];seen.add(key)
-        assert flags==want,f'{name}:{line}: {key[1]} ({kind}) locks with {flags}, expected {want}'
+        assert flags in (want if isinstance(want,tuple) else (want,)),f'{name}:{line}: {key[1]} ({kind}) locks with {flags}, expected {want}'
         assert created is None or created in text,f'{name}:{line}: {key[1]} is no longer created as {kind}: {created}'
         fresh+=flags==F;calls+=1
 assert seen==set(expected),f'stale entries: {sorted(set(expected)-seen)}'
@@ -80,6 +82,12 @@ assert fresh==15
 sl=sources['spell_layer.h']
 assert 'const DWORD flags=fresh?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE;' in sl and 'cursor-=base;base=0;fresh=true;' in sl
 assert 'vbFresh_=ibFresh_[0]=ibFresh_[1]=true;' in sl and sl.count('resetUploadCursors();')>=2
+tracked=sources['tracked_buffers.h']
+assert 'const DWORD driverFlags=retired?D3DLOCK_NOOVERWRITE:flags;' in tracked
+replay=sources['replay_thread.h']
+reuse=replay[replay.index('bool rotateVertexBacking('):replay.index('HRESULT create(')]
+assert reuse.index('GetData(&done,sizeof done,0)!=S_OK||!done') < reuse.index('UnlockSourceScope source')
+assert reuse.index('switchVertexBacking') < reuse.index('retired->Issue(D3DISSUE_END)')
 print(f'PASS lock audit: {calls} buffer Lock calls in {len(expected)} classified sites, {fresh} fresh DEFAULT locks use {F}')
 # Every DEFAULT buffer without DYNAMIC is one of the fresh write-once sites above.
 creates=[]
@@ -88,6 +96,10 @@ for name,text in sources.items():
         a=arguments(text,m.end()-1)
         if len(a)!=6 or (a[0] in ('size','Length','v[0]') and name not in ('scene_native_store.h','game_indexed_ranges.h')):continue # the device wrappers and the stream's replay forward the game's own arguments
         pool,usage=a[3],a[1]
+        if name=='replay_thread.h' and a[4]=='&spare':
+            assert pool=='D3DPOOL_DEFAULT' and usage=='p->info.usage'
+            assert 'p->info.usage&(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY)' in text
+            continue
         if name=='world_mesh_pool.h' and a[4] in ('&slot.vb','&slot.ib'):
             assert pool=='pool' and usage=='usage'
             assert 'const DWORD usage=D3DUSAGE_WRITEONLY|(!staticDefaultPages_&&pool==D3DPOOL_DEFAULT?D3DUSAGE_DYNAMIC:0);' in text

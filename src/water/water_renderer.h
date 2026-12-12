@@ -34,6 +34,7 @@ class NorthlightWaterRenderer {
     IDirect3DPixelShader9* resolvePS=nullptr;
     NorthlightWaterDistanceMask compact;
     bool compactBackend=false,singleSampleMrtOnly=false,compactSingle=false,compactMS=false,compactFrame=false,coverageBound=false;
+    bool directSingleCoverage=false;
     DWORD previousCoverageWrite=15;
     UINT width=0,height=0;D3DMULTISAMPLE_TYPE twinType=D3DMULTISAMPLE_NONE;DWORD twinQuality=0;
     // 0.3.214 (water MRT)
@@ -79,7 +80,7 @@ public:
         :d(device),identities(table),identityCount(tableCount),stateBlocks(device),compact(device),mrtVariants(mrt){}
     ~NorthlightWaterRenderer(){reset();drop(resolvePS);for(auto& p:vertex)drop(p.second);for(auto& p:pixel)drop(p.second);for(auto& p:pixelMrt){drop(p.second.shader);drop(p.second.coverage);}}
     void setDistanceBackend(bool enabled,bool singleSampleOnly=false){compactBackend=enabled;singleSampleMrtOnly=singleSampleOnly;}
-    void setDistanceCaps(bool single,bool ms){compactSingle=single;compactMS=ms;}
+    void setDistanceCaps(bool single,bool ms,bool directCoverage=false){compactSingle=single;compactMS=ms;directSingleCoverage=directCoverage;}
     NorthlightWaterRenderer(const NorthlightWaterRenderer&)=delete;
     void releaseStateCache(){stateBlocks.clear();}
     // The host releases MRT bindings before reset.
@@ -303,7 +304,7 @@ public:
         if(!mrtCaptured){
             const bool supported=compactBackend&&(ms?compactMS&&pi->second.coverage:compactSingle);
             if(supported&&ms&&!slotFree(2))return degrade(64);
-            compactFrame=supported&&compact.prepare(width,height,msType,msQuality);
+            compactFrame=supported&&compact.prepare(width,height,msType,msQuality,directSingleCoverage);
             if(compactFrame){drop(rawSurface);drop(raw);drop(twin);}
             else if(compact.targets())compact.reset();
         }else if(compactFrame&&ms&&(!pi->second.coverage||(!coverageBound&&!slotFree(2))))return degrade(64);

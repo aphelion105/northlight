@@ -6,6 +6,10 @@ an unmodified (stock) 3.3.5a client. You do not need to install anything else:
 the installer's own Python, StormLib and DXVK are in the package. The installer
 never starts the game and never changes wow.exe.
 
+The native D3D9 install includes the Northlight Scene Warm-up add-on. On entering
+the world it prepares nearby views behind a loading cover and restores the
+camera before showing the scene. Press Escape to cancel the warm-up.
+
 The installer updates d3d9.dll and northlight-assets.bin together. Keep the
 resource file in the game folder; copying only a newer DLL disables effects
 until its matching resources are installed.

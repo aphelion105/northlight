@@ -144,6 +144,17 @@ int main(int argc,char** argv){assert(argc==3);auto code=read(argv[1]),skin=read
         bank[31*4]=NAN;assert(!cache.outside(mesh,layout,2,bank));bank[31*4]=1;
     }
     cache.beginFrame();bank[22]=-1;bank[33*4+3]=-80;assert(cache.outside(mesh,layout,2,bank));bank[22]=1;bank[33*4+3]=80;
+    // Verify both sides of the compact-pose proof. Large coefficients
+    // take the exact path and are not by themselves a reason to decline.
+    bank[31*4+3]=1024;assert(cache.outside(mesh,layout,2,bank));
+    bank[31*4+3]=1025;assert(cache.outside(mesh,layout,2,bank));
+    bank[31*4+3]=1000000;assert(!cache.outside(mesh,layout,2,bank));
+    bank[31*4+3]=INFINITY;assert(!cache.outside(mesh,layout,2,bank));
+    bank[31*4+3]=0;
+    auto wide=std::make_shared<const Mesh>(geometry(32,1100));
+    bank[31*4+2]=1024;assert(!cache.outside(wide,layout,2,bank));
+    bank[31*4+2]=1;assert(cache.outside(wide,layout,2,bank));
+    bank[31*4+2]=0;
     // Same raw address and a fresh shared control block must rescan positions.
     alignas(Mesh) unsigned char storage[sizeof(Mesh)];auto owner=[&](float z){return std::shared_ptr<const Mesh>(new(storage) Mesh(geometry(32,z)),[](const Mesh* p){p->~Mesh();});};
     cache.beginFrame();auto old=owner(0);assert(cache.outside(old,layout,2,bank));old.reset();auto next=owner(-200);assert(!cache.outside(next,layout,2,bank));next.reset();

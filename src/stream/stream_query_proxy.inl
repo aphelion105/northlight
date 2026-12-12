@@ -213,7 +213,8 @@ struct StreamQuery final:IDirect3DQuery9,ProxyBase {
                         writeResult(static_cast<const unsigned char*>(data),size);readyGen.store(issued,std::memory_order_release);
                     }
                 }
-            }if(measure)replayEnd=nowNs();};
+            }
+            if(measure)replayEnd=nowNs();};
             bool ran=false;
             if(event&&!inPumpedWait&&epoch==core->queryEpoch.load()&&core->coopState.load()==D3D_OK&&
                ((!data&&!size)||(data&&size==dataSize))){

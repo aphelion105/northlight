@@ -9,6 +9,7 @@
 #include <sstream>
 #include <wrl/client.h>
 #include "hdr_presentation.h"
+#include "hdr_output_info.h"
 #include "hdr_compiled_shaders.h"
 #include "hdr_quad.h"
 #include "saved_state.h"
@@ -18,12 +19,6 @@
 #endif
 
 namespace NorthlightHdr {
-struct OutputInfo {
-    HMONITOR monitor=nullptr;bool available=false,hdr=false;
-    float minimum=0,maximum=0,fullFrame=0;
-    wchar_t device[32]{};
-    std::string profile,name;
-};
 inline std::string outputUtf8(const wchar_t* value){int n=WideCharToMultiByte(CP_UTF8,0,value,-1,nullptr,0,nullptr,nullptr);if(n<=1)return "";std::string out(n,0);WideCharToMultiByte(CP_UTF8,0,value,-1,out.data(),n,nullptr,nullptr);out.pop_back();return out;}
 inline void outputIdentity(OutputInfo& output){
     UINT32 pathsCount=0,modesCount=0;std::wstring identity;
@@ -49,6 +44,7 @@ class OutputMonitor {
     using CreateFactory=HRESULT(WINAPI*)(REFIID,void**);
 public:
     OutputInfo info;
+    unsigned identityQueries=0,identityReuses=0;
     OutputMonitor()=default;OutputMonitor(const OutputMonitor&)=delete;
     OutputMonitor& operator=(const OutputMonitor&)=delete;
     ~OutputMonitor(){if(factory)factory->Release();if(module)FreeLibrary(module);}
@@ -89,7 +85,10 @@ public:
             }
             adapter->Release();
         }
-        if(next.available)outputIdentity(next);
+        if(next.available){
+            if(next.reuseIdentity(info,force,stale))++identityReuses;
+            else {outputIdentity(next);++identityQueries;}
+        }
         const bool changed=next.monitor!=info.monitor||next.profile!=info.profile||next.available!=info.available||next.hdr!=info.hdr||
             next.minimum!=info.minimum||next.maximum!=info.maximum||next.fullFrame!=info.fullFrame;
         info=next;return changed;

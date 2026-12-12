@@ -2101,7 +2101,7 @@ index ddefe61..172abbd 100644
 +}
 +#endif
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
-index 6a98b13..52a5424 100644
+index 6a98b13..82512ad 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 @@ -15,6 +15,7 @@
@@ -2112,7 +2112,7 @@ index 6a98b13..52a5424 100644
  
  #include "Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkan.h"
  
-@@ -27,10 +28,20 @@
+@@ -27,10 +28,22 @@
  #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Memory.hpp"
  #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Pipelines.hpp"
  #include "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Texture.hpp"
@@ -2126,6 +2126,8 @@ index 6a98b13..52a5424 100644
 +#include "native_client.h"
 +#include "ao_actor_receiver.h"
 +#include "vulkan_native_receivers.h"
++#include "effect_row_reuse.h"
++#include "vulkan_effect_cache.h"
 +#endif
 +
 +#include <algorithm>
@@ -2134,7 +2136,7 @@ index 6a98b13..52a5424 100644
  #include <cstring>
  #include <vector>
  
-@@ -49,8 +60,10 @@ struct GxEffects::Texture
+@@ -49,8 +62,10 @@ struct GxEffects::Texture
      texture::Image    image;
      VkImage           raw     = VK_NULL_HANDLE;
      VkImageView       rawView = VK_NULL_HANDLE;
@@ -2145,7 +2147,7 @@ index 6a98b13..52a5424 100644
      uint64_t          lastUsed = 0;
  
      VkImageView View() const { return raw != VK_NULL_HANDLE ? rawView : image.view; }
-@@ -91,6 +104,9 @@ namespace
+@@ -91,6 +106,9 @@ namespace
      {
          const GxEffects::Program* program = nullptr;
          const GxEffects::Program* vertex  = nullptr;   ///< null: the full-screen triangle
@@ -2155,7 +2157,21 @@ index 6a98b13..52a5424 100644
          VkFormat           format    = VK_FORMAT_UNDEFINED;
          GxEffects::Blend   blend     = GxEffects::Blend::Opaque;
          uint32_t           writeMask = 0;
-@@ -127,7 +143,7 @@ namespace
+@@ -114,6 +132,7 @@ namespace
+         VkDescriptorPool pool     = VK_NULL_HANDLE;
+         memory::Buffer   uniforms;
+         VkDeviceSize     cursor   = 0;
++        NorthlightEffectRows::LastUpload<GxEffects::kMaxConstantRows> lastUpload;
+         uint64_t         serial   = 0;
+     };
+
+@@ -123,11 +142,13 @@ namespace
+         bool                  failed = false;
+         VkDevice              device = VK_NULL_HANDLE;
+         const loader::Device* dapi   = nullptr;
++        VkPipelineCache       effectCache = VK_NULL_HANDLE;
++        std::filesystem::path cachePath;
+         VkDeviceSize          uniformAlign = 256;
          VkShaderModule        vert   = VK_NULL_HANDLE;
          VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
          VkPipelineLayout      layout = VK_NULL_HANDLE;
@@ -2164,7 +2180,7 @@ index 6a98b13..52a5424 100644
          SlotState             slots[frame::kFramesInFlight];
          std::vector<PassPair>      passes;
          std::vector<PipelineEntry> pipelines;
-@@ -156,6 +172,7 @@ namespace
+@@ -156,6 +177,7 @@ namespace
          {
          case GxEffects::Format::BGRA8:   return VK_FORMAT_B8G8R8A8_UNORM;
          case GxEffects::Format::RGBA16F: return VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -2172,7 +2188,7 @@ index 6a98b13..52a5424 100644
          case GxEffects::Format::RGBA32F: return VK_FORMAT_R32G32B32A32_SFLOAT;
          case GxEffects::Format::R32F:    return VK_FORMAT_R32_SFLOAT;
          case GxEffects::Format::RG16F:   return VK_FORMAT_R16G16_SFLOAT;
-@@ -171,7 +188,7 @@ namespace
+@@ -171,7 +193,7 @@ namespace
          switch (f)
          {
          case GxEffects::Format::BGRA8:   return 4;
@@ -2181,7 +2197,7 @@ index 6a98b13..52a5424 100644
          case GxEffects::Format::RGBA32F: return 16;
          case GxEffects::Format::R32F:    return 4;
          case GxEffects::Format::RG16F:   return 4;
-@@ -256,7 +273,7 @@ namespace
+@@ -256,7 +278,7 @@ namespace
          pl.pPushConstantRanges    = &push;
          if (!Check(s.dapi->CreatePipelineLayout(s.device, &pl, nullptr, &s.layout), "vkCreatePipelineLayout")) return false;
  
@@ -2190,7 +2206,7 @@ index 6a98b13..52a5424 100644
          {
              VkSamplerCreateInfo si = {};
              si.sType        = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-@@ -264,7 +281,7 @@ namespace
+@@ -264,7 +286,7 @@ namespace
              si.minFilter    = si.magFilter;
              si.mipmapMode   = (i & 4) ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
              si.addressModeU = (i & 2) ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -2199,7 +2215,15 @@ index 6a98b13..52a5424 100644
              si.addressModeW = si.addressModeU;
              si.maxLod       = (i & 4) ? VK_LOD_CLAMP_NONE : 0.0f;
              si.borderColor  = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-@@ -338,7 +355,7 @@ namespace
+@@ -306,6 +328,7 @@ namespace
+         {
+             s.dapi->ResetDescriptorPool(s.device, slot.pool, 0);
+             slot.cursor = 0;
++            slot.lastUpload.reset();
+             slot.serial = serial;
+         }
+         return &slot;
+@@ -338,7 +361,7 @@ namespace
              VkSubpassDependency dep[2] = {};
              dep[0].srcSubpass    = VK_SUBPASS_EXTERNAL;
              dep[0].dstSubpass    = 0;
@@ -2208,7 +2232,7 @@ index 6a98b13..52a5424 100644
              dep[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
              dep[0].dstStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
              dep[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
-@@ -346,7 +363,7 @@ namespace
+@@ -346,7 +369,7 @@ namespace
              dep[1].dstSubpass    = VK_SUBPASS_EXTERNAL;
              dep[1].srcStageMask  = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
              dep[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -2217,7 +2241,7 @@ index 6a98b13..52a5424 100644
              dep[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
              VkRenderPassCreateInfo info = {};
              info.sType           = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-@@ -393,22 +410,31 @@ namespace
+@@ -393,22 +416,31 @@ namespace
              a.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
              a.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
              break;
@@ -2254,7 +2278,7 @@ index 6a98b13..52a5424 100644
  
          VkPipelineShaderStageCreateInfo stages[2] = {};
          stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-@@ -424,7 +450,7 @@ namespace
+@@ -424,7 +456,7 @@ namespace
          vertex.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
          VkPipelineInputAssemblyStateCreateInfo assembly = {};
          assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -2263,7 +2287,7 @@ index 6a98b13..52a5424 100644
          VkPipelineViewportStateCreateInfo viewport = {};
          viewport.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
          viewport.viewportCount = 1;
-@@ -437,6 +463,11 @@ namespace
+@@ -437,6 +469,11 @@ namespace
          VkPipelineMultisampleStateCreateInfo multisample = {};
          multisample.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
          multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
@@ -2275,7 +2299,7 @@ index 6a98b13..52a5424 100644
          VkPipelineColorBlendAttachmentState attachment;
          BlendState(blend, mask, attachment);
          VkPipelineColorBlendStateCreateInfo colour = {};
-@@ -459,12 +490,16 @@ namespace
+@@ -459,16 +496,20 @@ namespace
          info.pRasterizationState = &raster;
          info.pMultisampleState   = &multisample;
          info.pColorBlendState    = &colour;
@@ -2293,7 +2317,21 @@ index 6a98b13..52a5424 100644
          e.format    = format;
          e.blend     = blend;
          e.writeMask = mask;
-@@ -604,18 +639,37 @@ namespace
+-        if (!Check(s.dapi->CreateGraphicsPipelines(s.device, VK_NULL_HANDLE, 1, &info, nullptr, &e.pipeline), program->name)) return VK_NULL_HANDLE;
++        if (!Check(s.dapi->CreateGraphicsPipelines(s.device, s.effectCache, 1, &info, nullptr, &e.pipeline), program->name)) return VK_NULL_HANDLE;
+         s.pipelines.push_back(e);
+         return e.pipeline;
+     }
+@@ -483,7 +524,7 @@ namespace
+         info.stage.module = program->module;
+         info.stage.pName  = "main";
+         info.layout       = s.layout;
+-        Check(s.dapi->CreateComputePipelines(s.device, VK_NULL_HANDLE, 1, &info, nullptr, &program->compute), program->name);
++        Check(s.dapi->CreateComputePipelines(s.device, s.effectCache, 1, &info, nullptr, &program->compute), program->name);
+         return program->compute;
+     }
+
+@@ -604,18 +645,37 @@ namespace
              return Create(width, height, format, target, false);
          }
  
@@ -2332,7 +2370,7 @@ index 6a98b13..52a5424 100644
              t->target  = target && format != GxEffects::Format::Depth;
              t->storage = storage && t->target;
              VkCommandBuffer cmd = frame::PrePass();
-@@ -642,14 +696,25 @@ namespace
+@@ -642,14 +702,25 @@ namespace
              }
              else if (ok)
              {
@@ -2360,7 +2398,7 @@ index 6a98b13..52a5424 100644
                      ok = t->fb != VK_NULL_HANDLE;
                  }
              }
-@@ -754,7 +819,9 @@ namespace
+@@ -754,7 +825,9 @@ namespace
          void Destroy(GxEffects::Texture* t) override
          {
              if (!t) return;
@@ -2371,7 +2409,7 @@ index 6a98b13..52a5424 100644
              if (t->raw != VK_NULL_HANDLE) frame::RetireRaw(VK_NULL_HANDLE, t->rawView, t->raw, t->rawBlock, t->lastUsed);
              if (t->image.handle != VK_NULL_HANDLE) frame::RetireImage(t->image, t->lastUsed);
              for (size_t i = 0; i < s.textures.size(); ++i)
-@@ -775,8 +842,14 @@ namespace
+@@ -775,8 +848,14 @@ namespace
  
          bool Upload(GxEffects::Texture* t, const void* texels) override
          {
@@ -2388,7 +2426,7 @@ index 6a98b13..52a5424 100644
              VkBuffer buffer = VK_NULL_HANDLE;
              VkDeviceSize offset = 0;
              void* mapped = nullptr;
-@@ -784,8 +857,9 @@ namespace
+@@ -784,13 +863,40 @@ namespace
              if (!cmd || !frame::Stage(bytes, buffer, offset, mapped)) return false;
              std::memcpy(mapped, texels, static_cast<size_t>(bytes));
              texture::RegionCopy region;
@@ -2399,7 +2437,84 @@ index 6a98b13..52a5424 100644
              region.srcOffset = offset;
              t->lastUsed = frame::Serial();
              return texture::RecordRegions(cmd, t->image, buffer, &region, 1) == 1;
-@@ -853,20 +927,32 @@ namespace
+         }
+
++        void OpenEffectCache(const char* signature) override
++        {
++            if (!Init() || s.effectCache) return;
++            const auto* h = context::Get();
++            if (!h) return;
++            VkPhysicalDeviceProperties props = {};
++            h->iapi->GetPhysicalDeviceProperties(h->physical, &props);
++            wchar_t exe[MAX_PATH * 2] = {};
++            const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH * 2);
++            if (!n || n >= MAX_PATH * 2) return;
++            NorthlightVulkanCache::open(*s.dapi, s.device, s.effectCache, s.cachePath, props,
++                std::filesystem::path(exe).parent_path(), signature,
++                [](const char* format, auto... args) { Write(Info, format, args...); });
++        }
++
++        void WarmCompute(const GxEffects::Program* program) override
++        {
++            if (program && s.compute) ComputePipelineFor(program);
++        }
++
++        void WarmHalfResolution(const GxEffects::Program* program, uint32_t mask) override
++        {
++            if (program) PipelineFor(program, nullptr, false, VK_FORMAT_R16G16B16A16_SFLOAT,
++                                     GxEffects::Blend::Opaque, mask, false, false);
++        }
++
+         GxEffects::Program* CreateProgram(const uint32_t* spirv, size_t bytes, const char* name) override
+         {
+             if (!Init() || !spirv || bytes < 20 || spirv[0] != 0x07230203u) return nullptr;
+@@ -820,6 +926,7 @@ namespace
+                 if (!s.blank) return VK_NULL_HANDLE;
+             }
+
++            if (rowCount && !constants) return VK_NULL_HANDLE;
+             SlotState* slot = OpenSlot();
+             VkDescriptorSet set = VK_NULL_HANDLE;
+             VkDescriptorSetAllocateInfo ai = {};
+@@ -834,18 +941,27 @@ namespace
+                 return VK_NULL_HANDLE;
+             }
+             const VkDeviceSize constantBytes = VkDeviceSize(GxEffects::kMaxConstantRows) * 16;
+-            const VkDeviceSize at = (slot->cursor + s.uniformAlign - 1) / s.uniformAlign * s.uniformAlign;
+-            if (at + constantBytes > kUniformRing)
++            // The previous slice stays immutable until this slot's fence retires.
++            // Each draw/dispatch still owns its descriptors and texture lifetimes.
++            VkDeviceSize at;
++            if (slot->lastUpload.reuse(constants, rowCount))
++                at = slot->cursor - constantBytes;
++            else
+             {
+-                if (!s.warnedUniforms) Write(Warn, "vulkan: effects: the constant ring is full; the frame's later passes are skipped (logged once)");
+-                s.warnedUniforms = true;
+-                return VK_NULL_HANDLE;
++                at = (slot->cursor + s.uniformAlign - 1) / s.uniformAlign * s.uniformAlign;
++                if (at + constantBytes > kUniformRing)
++                {
++                    slot->lastUpload.reset();
++                    if (!s.warnedUniforms) Write(Warn, "vulkan: effects: the constant ring is full; the frame's later passes are skipped (logged once)");
++                    s.warnedUniforms = true;
++                    return VK_NULL_HANDLE;
++                }
++                auto* rows = static_cast<uint8_t*>(slot->uniforms.block.mapped) + at;
++                if (rowCount) std::memcpy(rows, constants, rowCount * 16u);
++                std::memset(rows + rowCount * 16u, 0, static_cast<size_t>(constantBytes - rowCount * 16u));
++                memory::FlushHost(slot->uniforms.block);
++                slot->cursor = at + constantBytes;
+             }
+-            auto* rows = static_cast<uint8_t*>(slot->uniforms.block.mapped) + at;
+-            if (constants && rowCount) std::memcpy(rows, constants, rowCount * 16u);
+-            std::memset(rows + rowCount * 16u, 0, static_cast<size_t>(constantBytes - rowCount * 16u));
+-            memory::FlushHost(slot->uniforms.block);
+-            slot->cursor = at + constantBytes;
+
+             const uint64_t serial = frame::Serial();
+             VkDescriptorImageInfo images[GxEffects::kMaxTextures] = {};
+@@ -853,20 +969,32 @@ namespace
              {
                  GxEffects::Texture* t = textures[i].texture ? textures[i].texture : s.blank;
                  t->lastUsed          = serial;
@@ -2435,7 +2550,7 @@ index 6a98b13..52a5424 100644
                  }
              }
              VkDescriptorBufferInfo buffer = { slot->uniforms.handle, at, constantBytes };
-@@ -888,10 +974,23 @@ namespace
+@@ -888,10 +1016,23 @@ namespace
              return set;
          }
  
@@ -2459,7 +2574,7 @@ index 6a98b13..52a5424 100644
              VkCommandBuffer cmd = frame::Outside();
              if (!cmd) return false;
  
-@@ -912,24 +1011,66 @@ namespace
+@@ -912,24 +1053,66 @@ namespace
                  extent = image->extent;
              }
              for (const GxEffects::Binding& b : pass.textures)
@@ -2539,7 +2654,7 @@ index 6a98b13..52a5424 100644
  
              VkViewport vp = {};
              vp.x        = static_cast<float>(pass.x);
-@@ -946,11 +1087,17 @@ namespace
+@@ -946,11 +1129,17 @@ namespace
              s.dapi->CmdSetScissor(cmd, 0, 1, &scissor);
              s.dapi->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
              s.dapi->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &set, 0, nullptr);
@@ -2559,7 +2674,7 @@ index 6a98b13..52a5424 100644
              return true;
          }
  
-@@ -1061,6 +1208,13 @@ namespace
+@@ -1061,6 +1250,13 @@ namespace
              return width && height;
          }
  
@@ -2573,7 +2688,7 @@ index 6a98b13..52a5424 100644
          bool CopyColor(GxEffects::Texture* dst, int32_t x, int32_t y, uint32_t width, uint32_t height, bool linear) override
          {
              uint32_t targetW, targetH;
-@@ -1079,6 +1233,19 @@ namespace
+@@ -1079,6 +1275,19 @@ namespace
              return frame::CopyFromTarget(dst->image, src, rect, linear);
          }
  
@@ -2593,7 +2708,7 @@ index 6a98b13..52a5424 100644
          bool CopyDepth(GxEffects::Texture* dst) override
          {
              const VkExtent2D extent = frame::Extent();
-@@ -1087,6 +1254,26 @@ namespace
+@@ -1087,6 +1296,26 @@ namespace
              return frame::CopyTargetDepth(dst->raw);
          }
  
@@ -2620,7 +2735,7 @@ index 6a98b13..52a5424 100644
          bool Read(GxEffects::Texture* t, uint32_t x, uint32_t y, uint32_t width, uint32_t height, void* out) override
          {
              // frame::ReadImage moves four bytes a texel.
-@@ -1138,12 +1325,100 @@ namespace
+@@ -1138,22 +1367,118 @@ namespace
      };
  
      VulkanEffects g_device;
@@ -2721,7 +2836,16 @@ index 6a98b13..52a5424 100644
          if (!s.dapi)
          {
              s = State();
-@@ -1154,6 +1429,8 @@ namespace gxvk::vk::effects
+             return;
+         }
++        if (s.effectCache)
++        {
++            NorthlightVulkanCache::save(*s.dapi, s.device, s.effectCache, s.cachePath,
++                [](const char* format, auto... args) { Write(Info, format, args...); });
++            s.dapi->DestroyPipelineCache(s.device, s.effectCache, nullptr);
++        }
+         // The device is idle: what the passes made goes now, the textures the effects still hold
+         // included (they are not used again).
          for (GxEffects::Texture* t : s.textures)
          {
              if (t->fb != VK_NULL_HANDLE) s.dapi->DestroyFramebuffer(s.device, t->fb, nullptr);
@@ -2730,7 +2854,7 @@ index 6a98b13..52a5424 100644
              if (t->rawView != VK_NULL_HANDLE) s.dapi->DestroyImageView(s.device, t->rawView, nullptr);
              if (t->raw != VK_NULL_HANDLE) s.dapi->DestroyImage(s.device, t->raw, nullptr);
              memory::Free(t->rawBlock);
-@@ -1208,6 +1485,917 @@ namespace
+@@ -1208,6 +1533,917 @@ namespace
          uint32_t            key     = 0;
      };
      DrawOverride g_drawOverride[pipelines::kTextureStages];
@@ -3648,7 +3772,7 @@ index 6a98b13..52a5424 100644
  }
  
  void GxEffects::SetDrawTexture(uint32_t stage, Texture* texture, bool linear, bool wrap, bool mips)
-@@ -1235,3 +2423,140 @@ GxEffects::Device* GxEffects::Get()
+@@ -1235,3 +2471,140 @@ GxEffects::Device* GxEffects::Get()
  {
      return context::Live() && !s.failed && !frame::Failed() ? &g_device : nullptr;
  }
@@ -6844,7 +6968,7 @@ index 5cb93da..2f4b53b 100644
      return GxApi_Vulkan;
  #else
 diff --git a/Engine/Source/Gx/GxEffects.h b/Engine/Source/Gx/GxEffects.h
-index 99cfc3f..2ead447 100644
+index 99cfc3f..1a450bd 100644
 --- a/Engine/Source/Gx/GxEffects.h
 +++ b/Engine/Source/Gx/GxEffects.h
 @@ -3,8 +3,13 @@
@@ -6933,15 +7057,19 @@ index 99cfc3f..2ead447 100644
      // A target a Compute can also write as a storage image. Null when the format cannot be (see CanStore).
      virtual Texture* CreateStorage(uint32_t width, uint32_t height, Format format) = 0;
      // Textures filled once, with `levels` mip levels: levelTexels[i] is level i, tightly packed (a volume's slice
-@@ -125,6 +147,7 @@ class Device {
+@@ -125,6 +147,11 @@ class Device {
      virtual void Size(const Texture* texture, uint32_t& width, uint32_t& height) = 0;
      // Replaces the whole level from tightly packed texels.
      virtual bool Upload(Texture* texture, const void* texels) = 0;
 +    virtual bool UploadRows(Texture* texture, uint32_t first, uint32_t count, const void* texels) = 0;
++
++    virtual void OpenEffectCache(const char*) {}
++    virtual void WarmCompute(const Program*) {}
++    virtual void WarmHalfResolution(const Program*, uint32_t) {}
  
      // A fragment, vertex or compute module; which one is up to the pass or compute that uses it.
      virtual Program* CreateProgram(const uint32_t* spirv, size_t bytes, const char* name) = 0;
-@@ -133,6 +156,7 @@ class Device {
+@@ -133,6 +160,7 @@ class Device {
      virtual bool CanBlend(Format format) = 0;
      // Whether CreateStorage can make a texture of this format.
      virtual bool CanStore(Format format) = 0;
@@ -6949,7 +7077,7 @@ index 99cfc3f..2ead447 100644
  
      virtual bool Draw(const Pass& pass) = 0;
      virtual bool Dispatch(const Compute& compute) = 0;
-@@ -141,8 +165,13 @@ class Device {
+@@ -141,8 +169,13 @@ class Device {
      // it (a zero width: all of it) onto the whole destination, scaling with a linear or point filter (D3D9's
      // StretchRect); CopyDepth needs a Format::Depth texture of exactly the target's size.
      virtual bool TargetSize(uint32_t& width, uint32_t& height) = 0;
@@ -6963,7 +7091,7 @@ index 99cfc3f..2ead447 100644
  
      // Blocks until the frame so far has run, then reads a rectangle of a BGRA8 or float target, as its texels
      // lie. For tests and rare probes only.
-@@ -167,6 +196,144 @@ class Device {
+@@ -167,6 +200,144 @@ class Device {
  // the stage; the texture must not be a target of the draw. mips: filter between its mip levels (trilinear).
  void SetDrawTexture(uint32_t stage, Texture* texture, bool linear = false, bool wrap = false, bool mips = false);
  
@@ -7108,7 +7236,7 @@ index 99cfc3f..2ead447 100644
  // While on, the engine's draws write depth whatever their own state says (Lumenveil turns it on through the liquid
  // pass, which the client draws without depth writes, so the water surface is in the depth the passes read).
  void ForceDepthWrite(bool on);
-@@ -174,6 +341,7 @@ bool DepthWriteForced();
+@@ -174,6 +345,7 @@ bool DepthWriteForced();
  
  // The active backend's device, or null when it has none (or it is not up yet).
  Device* Get();
@@ -14331,10 +14459,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..7735d6b
+index 0000000..59b7dee
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6276 @@
+@@ -0,0 +1,6312 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
@@ -14780,6 +14908,8 @@ index 0000000..7735d6b
 +    GxEffects::Texture* snowArt = nullptr;
 +    GxEffects::Texture* sandArt = nullptr;
 +    int underwaterBank = -1;
++    size_t warmIndex = 0;
++    bool cacheOpened = false;
 +    const GxEffects::Program* programs[std::size(modules)] = {};
 +    const GxEffects::Program* aoPrograms[std::size(ambientMethods)][3] = {};
 +};
@@ -15037,6 +15167,10 @@ index 0000000..7735d6b
 +        state.height = height;
 +        state.sceneFormat = format;
 +    }
++    if (!state.cacheOpened) {
++        device->OpenEffectCache(kNativePipelineSignature);
++        state.cacheOpened = true;
++    }
 +    if (!state.scene) state.scene = device->CreateTexture(width, height, state.sceneFormat, false);
 +    if (withEffects && !state.raw) state.raw = device->CreateTexture(std::max(1u, width / 2), std::max(1u, height / 2),
 +                                                                      GxEffects::Format::RGBA16F, true);
@@ -15048,6 +15182,35 @@ index 0000000..7735d6b
 +    const auto& source = modules[index];
 +    if (!program) program = device.CreateProgram(source.words, source.size, source.name);
 +    return program;
++}
++
++// Do bounded work only on menu frames. Unseen render pass / blend variants
++// still use the normal exact pipeline key and the device's persistent cache.
++void WarmMenuPrograms() {
++    constexpr size_t count = std::size(modules) + std::size(ambientMethods) * 3;
++    if (state.warmIndex == count && state.generation == GxEffects::DeviceGeneration()) return;
++    auto* device = Prepare();
++    if (!device) return;
++    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
++    do {
++        const size_t i = state.warmIndex++;
++        if (i < std::size(modules)) {
++            const auto* program = Program(*device, static_cast<PassIndex>(i));
++            const auto* name = modules[i].name;
++            const size_t n = std::strlen(name);
++            if (n >= 7 && std::strcmp(name + n - 7, "Compute") == 0) device->WarmCompute(program);
++            if (i == SampleAO || i == SampleAOOnly || i == FilterAO || i == SampleNormals)
++                device->WarmHalfResolution(program, 0xF);
++        } else {
++            const size_t method = (i - std::size(modules)) / 3;
++            const size_t tier = (i - std::size(modules)) % 3;
++            const auto& shader = ambientMethods[method][tier];
++            auto& program = state.aoPrograms[method][tier];
++            if (!program) program = device->CreateProgram(shader.words, shader.size, shader.name);
++            device->WarmHalfResolution(program, state.sceneFormat == GxEffects::Format::RGBA16F ? 0xF : 0x8);
++        }
++    } while (state.warmIndex < count && std::chrono::steady_clock::now() < until);
++    if (state.warmIndex == count) GxLog("Northlight Vulkan menu warm-up processed %u shader modules", unsigned(count));
 +}
 +
 +GxEffects::Texture* HalfResolutionScratch(GxEffects::Device& device) {
@@ -20270,6 +20433,7 @@ index 0000000..7735d6b
 +    const char* name = model->m_shared->m_fileNameWithoutPath;
 +    if (!name || std::strlen(name) < 3 || !NorthlightMenu::backdrop(name)) return false;
 +
++    WarmMenuPrograms();
 +    const auto weather = NorthlightMenu::backdropWeather(name);
 +    if (!EffectsEnabled() || !quality.weather || weather.kind != NorthlightWeather::Kind::Snow) {
 +        Status(menuWeatherStatus, "menu weather", "inactive");
@@ -25078,10 +25242,10 @@ index 0000000..d1f2265
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
 new file mode 100644
-index 0000000..9db768d
+index 0000000..02b90da
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,725 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbes.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAtmosphere.h"
@@ -25136,6 +25300,15 @@ index 0000000..9db768d
 +
 +    size_t tileStart(unsigned probe) const {
 +        return size_t(probe / columns) * tileSide * width + (probe % columns) * tileSide;
++    }
++
++    // Expand the compact CPU planes and flags directly into the RGBA16F atlas.
++    // Previously published tiles already have the GPU layout and use copyTile.
++    void writeTile(unsigned probe, const ProbeLocalVisibility& tile) {
++        auto* dest = texels.data() + tileStart(probe);
++        for (unsigned row = 0; row < tileSide; ++row)
++            for (unsigned col = 0; col < tileSide; ++col)
++                dest[row * width + col] = tile.texel(row * tileSide + col);
 +    }
 +
 +    void copyTile(unsigned probe, const std::array<uint16_t, 4>* source, unsigned sourcePitch) {
@@ -25500,7 +25673,7 @@ index 0000000..9db768d
 +        } else {
 +            ProbeLocalVisibility tile;
 +            NorthlightGI::LocalProbeVisibility::build(tile, *source->geometry, position, NorthlightGI::CoarseProbeVisibilityReach);
-+            visibility->copyTile(index, tile.texels.data(), VisibilityAtlas::tileSide);
++            visibility->writeTile(index, tile);
 +        }
 +    }
 +    if (hasValid) {
@@ -25589,7 +25762,7 @@ index 0000000..9db768d
 +        if (visibility && !copiedVisibility) {
 +            ProbeLocalVisibility tile;
 +            NorthlightGI::LocalProbeVisibility::build(tile, *worker.bvh, position);
-+            visibility->copyTile(unsigned(index), tile.texels.data(), VisibilityAtlas::tileSide);
++            visibility->writeTile(unsigned(index), tile);
 +        }
 +    };
 +    if (threads > 1) {

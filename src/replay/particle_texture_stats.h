@@ -215,6 +215,7 @@ private:
         const void* owner=nullptr;
         std::uint64_t lifetime=0,revision=0,used=0,rgbaHash=0;
         unsigned width=0,height=0,mip=0,format=0,pool=0;
+        bool hashDirty=false;
         std::vector<std::uint8_t> pixels;
     };
     std::array<Entry,MaxEntries> entries_{};
@@ -395,6 +396,7 @@ private:
     }
 public:
     Counters counts;
+    std::uint64_t rectChanges=0,hashBuilds=0;
     std::size_t bytes()const{return bytes_;}
     unsigned size()const{unsigned n=0;for(const auto& e:entries_)n+=!e.pixels.empty();return n;}
     void clear(){for(auto& e:entries_){drop(e);e={};}}
@@ -405,11 +407,11 @@ public:
     bool copy(const void* source,const void* destination,const void* owner,unsigned pool=0)noexcept{try{
         if(source==destination)return false;auto* original=find(source);if(!original||original->pixels.empty()){invalidate(destination);return false;}
         // Copy before slot/eviction can invalidate the borrowed source.
-        const auto w=original->width,h=original->height,mip=original->mip,fmt=original->format;const auto hash=original->rgbaHash;
-        if(auto* same=find(destination))if(same->owner==owner&&same->width==w&&same->height==h&&same->mip==mip&&same->format==fmt&&same->rgbaHash==hash&&same->pixels==original->pixels){same->pool=pool;same->used=++clock_;return true;}
+        const auto w=original->width,h=original->height,mip=original->mip,fmt=original->format;const auto hash=original->rgbaHash;const bool dirty=original->hashDirty;
+        if(auto* same=find(destination))if(same->owner==owner&&same->width==w&&same->height==h&&same->mip==mip&&same->format==fmt&&same->pixels==original->pixels){same->pool=pool;same->used=++clock_;return true;}
         auto pixels=original->pixels;
         Entry& e=slot(destination,owner);drop(e);while(bytes_+pixels.size()>PixelBudget){auto* victim=oldest(&e);if(!victim)break;drop(*victim);*victim={};++counts.evictions;}
-        e.pixels=std::move(pixels);e.width=w;e.height=h;e.mip=mip;e.format=fmt;e.pool=pool;e.rgbaHash=hash;++e.revision;e.used=++clock_;bytes_+=e.pixels.size();return true;
+        e.pixels=std::move(pixels);e.width=w;e.height=h;e.mip=mip;e.format=fmt;e.pool=pool;e.rgbaHash=hash;e.hashDirty=dirty;++e.revision;e.used=++clock_;bytes_+=e.pixels.size();return true;
     }catch(...){invalidate(destination);++counts.failed;return false;}}
     bool updateRect(const void* raw,const void* owner,unsigned width,unsigned height,unsigned mip,unsigned d3dFormat,
             const void* source,std::size_t sourceBytes,std::size_t pitch,unsigned left,unsigned top,unsigned right,unsigned bottom,bool success)noexcept{try{
@@ -432,7 +434,9 @@ public:
         if(sx==1&&sy==1){const size_t rowBytes=size_t(right-left)*4;for(unsigned y=top;y<bottom;++y){auto* dest=e->pixels.data()+(size_t(y)*e->width+left)*4;const auto* from=patch.data()+size_t(y-top)*rowBytes;if(std::memcmp(dest,from,rowBytes)){std::memcpy(dest,from,rowBytes);changed=true;}}}
         else for(unsigned y=top/sy;y<bottom/sy;++y)for(unsigned x=left/sx;x<right/sx;++x){unsigned sum[4]={};for(unsigned j=0;j<sy;++j)for(unsigned i=0;i<sx;++i)for(unsigned c=0;c<4;++c)sum[c]+=patch[((size_t(y*sy-top+j))*(right-left)+x*sx-left+i)*4+c];for(unsigned c=0;c<4;++c){auto& old=e->pixels[(size_t(y)*e->width+x)*4+c];auto value=std::uint8_t((sum[c]+sx*sy/2)/(sx*sy));changed|=old!=value;old=value;}}
         }
-        e->owner=owner;if(!changed){e->used=++clock_;return true;}e->rgbaHash=14695981039346656037ull;for(auto b:e->pixels)e->rgbaHash=(e->rgbaHash^b)*1099511628211ull;++e->revision;e->used=++clock_;return true;
+        e->owner=owner;e->used=++clock_;
+        if(changed){e->hashDirty=true;++e->revision;++rectChanges;}
+        return true;
     }catch(...){invalidate(raw);++counts.failed;return false;}}
     // Other full mips do not change this mip. Partial/failed writes invalidate
     // the texture conservatively. Only a later complete CPU upload can restore it.
@@ -462,16 +466,22 @@ public:
         std::vector<std::uint8_t> decoded;
         if(!decodeImage(source,sourceBytes,width,height,pitch,decodedFormat,decoded,true)){++counts.failed;invalidate(raw);return;}
         width=std::min(width,MaxDimension);height=std::min(height,MaxDimension);
-        std::uint64_t hash=14695981039346656037ull;for(auto byte:decoded)hash=(hash^byte)*1099511628211ull;
-        if constexpr(DecodeDimension>MaxDimension){if(previous&&previous->owner==owner&&previous->width==width&&previous->height==height&&previous->mip==mip&&previous->format==d3dFormat&&previous->rgbaHash==hash&&previous->pixels==decoded){previous->pool=pool;previous->used=++clock_;return;}}
+        if constexpr(DecodeDimension>MaxDimension){if(previous&&previous->owner==owner&&previous->width==width&&previous->height==height&&previous->mip==mip&&previous->format==d3dFormat&&previous->pixels==decoded){previous->pool=pool;previous->used=++clock_;return;}}
         Entry& e=slot(raw,owner);drop(e);
         while(bytes_+decoded.size()>PixelBudget){auto* victim=oldest(&e);if(!victim)break;drop(*victim);*victim={};++counts.evictions;}
-        e.rgbaHash=hash;
+        e.hashDirty=true;
         e.pixels=std::move(decoded);e.width=width;e.height=height;e.mip=mip;e.format=d3dFormat;e.pool=pool;++e.revision;e.used=++clock_;bytes_+=e.pixels.size();++counts.retained;
         }catch(...){++counts.failed;invalidate(raw);}
     }
     bool lookup(const void* raw,View& out){
         out={};if(!enabled.load(std::memory_order_relaxed))return false;auto* e=find(raw);if(!e||e->pixels.empty()){++counts.misses;return false;}
+        // Revisions and byte comparisons are authoritative. Multiple patches
+        // and staging copies can precede the first view of this atlas.
+        if(e->hashDirty){
+            std::uint64_t hash=14695981039346656037ull;
+            for(auto byte:e->pixels)hash=(hash^byte)*1099511628211ull;
+            e->rgbaHash=hash;e->hashDirty=false;++hashBuilds;
+        }
         e->used=++clock_;out={e->pixels.data(),e->width,e->height,e->mip,e->format,e->lifetime,e->revision,e->rgbaHash};++counts.hits;return true;
     }
 };

@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d9.h>
+#include <memory>
 #include "probe_texture_upload.h"
 #include "world_probe_atlas_profile.h"
 
@@ -11,7 +12,7 @@ class NorthlightWorldProbeAtlas {
 public:
     struct UploadWork {
         unsigned blendedSlots=0;
-        bool current=false,previous=false;
+        bool current=false,previous=false,coarseReused=false;
         uint64_t uploadBytes=0;
         std::array<uint64_t,7> channelBytes{};
     };
@@ -38,6 +39,7 @@ public:
     }
 
     void releaseTextures(){
+        uploadedCoarse_.reset();
         channelProfile_.reset();
         std::vector<float>().swap(metadataScratch_);
         for(auto*& texture:current_)drop(texture);
@@ -57,6 +59,7 @@ public:
 
     void resetVisibility(){localMirror_.reset();}
     void resetHistory(){
+        uploadedCoarse_.reset();
         activation_.reset();
         blend_.reset();
         coarseActivation_.reset();
@@ -64,6 +67,7 @@ public:
     }
 
     void validateRetained(){
+        uploadedCoarse_.reset();
         const unsigned n=NorthlightGI::probeLayout().atlas;
         for(unsigned i=0;i<Channels;++i)
             if(current_[i]&&!matches(current_[i],n*n,channelHeight(n,i),D3DFMT_A32B32G32R32F))drop(current_[i]);
@@ -102,8 +106,15 @@ public:
     }
 
     template<class Check>
-    bool upload(const std::string& map,const Atlas& fine,const Atlas* coarseBank,float now,UploadWork& work,const Check& check,bool countBytes=false){
+    bool upload(const std::string& map,const Atlas& fine,const std::shared_ptr<const Atlas>& coarseBank,float now,UploadWork& work,const Check& check,bool countBytes=false){
         const unsigned n=NorthlightGI::probeLayout().atlas;
+        // CoarseProbeLayer publishes a fresh immutable bank for every change.
+        // Fine-only updates leave the distant blend and activation times intact.
+        // Clear the certificate before any write so a failed upload cannot reuse it.
+        const bool sameCoarse=previous_&&coarseBank&&uploadedCoarse_.lock()==coarseBank&&
+            uploadedMap_==map&&metadataReady_[0]&&metadataReady_[1]&&
+            !coarseBlend_.currentDirty()&&!coarseBlend_.previousDirty();
+        uploadedCoarse_.reset();
         const Atlas empty(coarseBank?0:fine.size());
         const auto& coarse=coarseBank?*coarseBank:empty;
         if(coarse.size()!=fine.size()||!uploadVisibility(n,fine,coarse,check,countBytes?&work.channelBytes[6]:nullptr))return false;
@@ -112,7 +123,7 @@ public:
         coarseActivation_.begin(map);
         blend_.begin(map);
         coarseBlend_.begin(map);
-        work.blendedSlots=previous_?blend_.publish(fine,now)+coarseBlend_.publish(coarse,now):0;
+        work.blendedSlots=previous_?blend_.publish(fine,now)+(sameCoarse?0:coarseBlend_.publish(coarse,now)):0;
         work.current=!previous_||blend_.currentDirty()||coarseBlend_.currentDirty();
         work.previous=previous_&&(blend_.previousDirty()||coarseBlend_.previousDirty());
         for(unsigned i=work.current?0:3;i<Channels;++i){
@@ -124,7 +135,7 @@ public:
             uint64_t bytes=0;
             if(i<3){
                 if(!uploadLayers(current_[i],width,rows,!previous_||blend_.currentDirty(),!previous_||coarseBlend_.currentDirty(),write,check,bytes))return false;
-            }else if(!uploadMetadata(i,width,rows,write,check,bytes))return false;
+            }else if(!uploadMetadata(i,width,rows,sameCoarse,write,check,bytes))return false;
             if(countBytes){work.channelBytes[i]=bytes;work.uploadBytes+=bytes;}
         }
         if(work.current&&previous_){blend_.currentUploaded();coarseBlend_.currentUploaded();}
@@ -136,6 +147,11 @@ public:
             blend_.previousUploaded();
             coarseBlend_.previousUploaded();
         }
+        if(coarseBank&&previous_){
+            uploadedMap_=map;
+            uploadedCoarse_=coarseBank;
+        }
+        work.coarseReused=sameCoarse;
         return true;
     }
 
@@ -171,7 +187,7 @@ private:
     // Managed locks expose the previous packed texels. Compare one cascade at a
     // time and dirty only the enclosing rectangle, with no second persistent atlas.
     template<class Write,class Check>
-    bool uploadMetadata(unsigned channel,unsigned width,unsigned rows,const Write& write,const Check& check,uint64_t& bytes){
+    bool uploadMetadata(unsigned channel,unsigned width,unsigned rows,bool sameCoarse,const Write& write,const Check& check,uint64_t& bytes){
         bool& ready=metadataReady_[channel-3];
         auto* texture=current_[channel];
         const size_t rowBytes=size_t(width)*16;
@@ -188,7 +204,7 @@ private:
         D3DLOCKED_RECT lock{};
         if(!check(texture->LockRect(0,&lock,nullptr,D3DLOCK_NO_DIRTY_UPDATE),"probe metadata upload"))return false;
         RECT dirty={LONG(width),LONG(rows*Layers),0,0};
-        for(unsigned level=0;level<Layers;++level){
+        for(unsigned level=0;level<(sameCoarse?1u:Layers);++level){
             write(level,metadataScratch_.data(),rowBytes);
             for(unsigned y=0;y<rows;++y){
                 const LONG atlasRow=LONG(level*rows+y);
@@ -234,6 +250,8 @@ private:
     NorthlightProbeBlend::Mirror blend_,coarseBlend_;
     NorthlightProbeUpload::LocalVisibilityMirror localMirror_;
     NorthlightProbeAtlasProfile channelProfile_;
+    std::weak_ptr<const Atlas> uploadedCoarse_;
+    std::string uploadedMap_;
     bool metadataReady_[2]{};
     std::vector<float> metadataScratch_;
 };

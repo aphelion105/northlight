@@ -88,6 +88,17 @@ assert "std::copy(sun.begin(), sun.end(), rows[107]);" in engine_patch
 assert "primaryMoon ? moonNdotL : sunNdotL" in shadow_shader
 
 effects = (integration / "build_vulkan_effects.py").read_text(encoding="utf-8")
+# Native has its own effect device. Keep both PSO types and both GI cascades
+# connected to the same cache and compact visibility representation.
+assert 'kNativePipelineSignature' in effects
+assert 'OpenEffectCache(kNativePipelineSignature)' in engine_patch
+for kind in ('Graphics', 'Compute'):
+    assert f'Create{kind}Pipelines(s.device, s.effectCache,' in engine_patch
+assert 'slot->lastUpload.reuse(constants, rowCount)' in engine_patch
+assert 'slot.lastUpload.reset()' in engine_patch
+assert engine_patch.count('visibility->writeTile(') == 2
+assert 'tile.texel(row * tileSide + col)' in engine_patch
+assert 'tile.texels.data()' not in engine_patch
 opaque = engine_patch.split("void NorthlightVulkan::DrawOpaqueEffects(", 1)[1].split("bool NorthlightVulkan::DrawWorldInspection", 1)[0]
 passes = ("DrawAtmosphereVolume(*volumeDevice, map, true", "if (!importedDraw.drawn) depthReady |= DrawHorizonHaze",
           "DrawRegionalFog(*device, map", "DrawAtmosphereVolume(*volumeDevice, map, false", "DrawLocalFog(*lightingDevice")

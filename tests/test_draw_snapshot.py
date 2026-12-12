@@ -74,6 +74,30 @@ int main(){Device d;Frame frame;Mesh a,b;Diagnostics why;Draw draw{D3DPT_TRIANGL
   ibRevision=2;bound.indices({999,8,7,9},true);
   assert(!hit()&&resident.read(&bound,&bound.decl,draw,copy,nullptr,false,&borrowed)&&hit());
   assert(borrowed->indices==std::vector<std::uint32_t>({1,0,2}));
+  resident.setChargeResidentHits(true);
+  resident.clearFrame();
+  resident.setNearReserve(128);
+  const auto currentMesh=borrowed;
+  const auto vertexLocks=bound.vb[0].locks,indexLocks=bound.ib.locks;
+  const auto charge=[&](bool reserveNear,UINT offset=8){
+   bool served=false;
+   const bool ok=resident.readBoundIndexed(&bound.decl,draw,&bound.vb[0],offset,24,&bound.ib,borrowed,served,&why,true,reserveNear);
+   return std::pair<bool,bool>{ok,served};
+  };
+  assert(resident.read(&bound,&bound.decl,draw,copy,&why,true,&owned)&&owned==currentMesh);
+  const auto oneDraw=resident.bytesRead();
+  assert(oneDraw&&resident.configureBudget(2*oneDraw,0)==false);
+  assert((charge(false,12)==std::pair<bool,bool>{true,false}&&resident.bytesRead()==oneDraw));
+  assert((charge(false)==std::pair<bool,bool>{true,true}&&borrowed==currentMesh&&resident.bytesRead()==2*oneDraw));
+  resident.clearFrame();
+  assert(resident.configureBudget(oneDraw,0));
+  assert((charge(false)==std::pair<bool,bool>{true,true}&&resident.bytesRead()==oneDraw));
+  assert((charge(false)==std::pair<bool,bool>{false,false}&&why.error==Error::Budget&&resident.bytesRead()==oneDraw));
+  assert((charge(true)==std::pair<bool,bool>{true,true}&&resident.bytesRead()==2*oneDraw));
+  assert(bound.vb[0].locks==vertexLocks&&bound.ib.locks==indexLocks);
+  ++vbRevision;
+  assert((charge(true)==std::pair<bool,bool>{true,false}&&resident.bytesRead()==2*oneDraw));
+  resident.setChargeResidentHits(false);
   resident.clearIndexCache();borrowed.reset();assert(!hit()&&!borrowed);
  }
  // Dynamic storage alone cannot consume the reservation for audited skeletal draws.

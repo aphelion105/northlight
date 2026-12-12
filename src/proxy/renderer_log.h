@@ -1,4 +1,10 @@
 #pragma once
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <utility>
 
 static FILE* logFile;
 // Called once, under logLock, before the first open truncates the log.
@@ -29,6 +35,85 @@ struct LogCost {
 };
 static LogCost logCost;
 static LONGLONG logFrequency=0,logIntervalStart=0;
+
+class BufferedRendererLog;
+static BufferedRendererLog* bufferedRendererLog=nullptr; // guarded by logLock
+
+// Only the writer touches the FILE while attached. A caller formats into
+// bounded memory even if the filesystem stalls the writer.
+class BufferedRendererLog {
+    static constexpr size_t Capacity=256*1024;
+    std::unique_ptr<char[]> queued_=std::make_unique<char[]>(Capacity);
+    std::unique_ptr<char[]> writing_=std::make_unique<char[]>(Capacity);
+    size_t bytes_=0;
+    unsigned long long dropped_=0;
+    std::mutex stopMutex_;
+    std::condition_variable wake_;
+    bool stopping_=false;
+    std::thread worker_;
+
+    void drain(FILE* file){
+        for(;;){
+            std::unique_lock<std::mutex> stopLock(stopMutex_);
+            wake_.wait_for(stopLock,std::chrono::milliseconds(50),[this]{return stopping_;});
+            const bool stopping=stopping_;
+            stopLock.unlock();
+
+            AcquireSRWLockExclusive(&logLock);
+            const size_t bytes=std::exchange(bytes_,0);
+            const auto dropped=std::exchange(dropped_,0);
+            if(!bytes&&!dropped){
+                if(stopping)bufferedRendererLog=nullptr; // last write finished before handing back the FILE
+                ReleaseSRWLockExclusive(&logLock);
+                if(stopping)return;
+                continue;
+            }
+            queued_.swap(writing_);
+            ReleaseSRWLockExclusive(&logLock);
+
+            unsigned errors=0;
+            if(bytes&&fwrite(writing_.get(),1,bytes,file)!=bytes)++errors;
+            if(dropped&&fprintf(file,"LOGGER droppedLines=%llu reason=writer-backlog\n",dropped)<0)++errors;
+            if(fflush(file)!=0)++errors;
+            if(errors){
+                AcquireSRWLockExclusive(&logLock);
+                logCost.ioErrors+=errors;
+                ReleaseSRWLockExclusive(&logLock);
+            }
+        }
+    }
+
+public:
+    bool attach(){
+        AcquireSRWLockExclusive(&logLock);
+        if(!bufferedRendererLog&&logFile){
+            try{
+                worker_=std::thread([this,file=logFile]{drain(file);});
+                bufferedRendererLog=this;
+            }catch(...){}
+        }
+        ReleaseSRWLockExclusive(&logLock);
+        return worker_.joinable();
+    }
+    ~BufferedRendererLog(){
+        if(!worker_.joinable())return;
+        {std::lock_guard<std::mutex> lock(stopMutex_);stopping_=true;}
+        wake_.notify_one();
+        worker_.join();
+    }
+    // Called with logLock held. Commit whole lines to keep the stream parseable.
+    int append(const char* fmt,va_list args){
+        const size_t room=Capacity-bytes_;
+        auto* line=queued_.get()+bytes_;
+        const int length=vsnprintf(line,room,fmt,args);
+        if(length<0)return -1;
+        if(size_t(length)>=room){++dropped_;return 0;}
+        line[length]='\n';
+        bytes_+=size_t(length)+1;
+        return length+1;
+    }
+};
+
 // Lines written by the calling thread (RenderProfile: frames that logged are left out of FRAME cost).
 static thread_local unsigned long long threadLogLines=0;
 static thread_local unsigned logFlushBatchDepth=0;
@@ -42,7 +127,7 @@ struct LogFlushBatch {
         logFlushPending=false;
         LARGE_INTEGER start={};const bool timed=QueryPerformanceCounter(&start)!=0;
         AcquireSRWLockExclusive(&logLock);
-        if(logFile&&fflush(logFile)!=0)++logCost.ioErrors;
+        if(!bufferedRendererLog&&logFile&&fflush(logFile)!=0)++logCost.ioErrors;
         LARGE_INTEGER end={};if(timed&&QueryPerformanceCounter(&end)&&end.QuadPart>=start.QuadPart){
             const auto ticks=end.QuadPart-start.QuadPart;logCost.wallTicks+=ticks;
             if(ticks>logCost.maxTicks)logCost.maxTicks=ticks;
@@ -69,7 +154,12 @@ __attribute__((format(printf,1,2))) static void logf(const char* fmt, ...) {
         logFile = _wfopen(path, L"w");
     }
     ++logCost.calls;++threadLogLines;
-    if(logFile){
+    if(bufferedRendererLog){
+        va_list args;va_start(args,fmt);
+        const int bytes=bufferedRendererLog->append(fmt,args);
+        va_end(args);
+        if(bytes>=0)logCost.formattedBytes+=unsigned(bytes);else ++logCost.ioErrors;
+    }else if(logFile){
         va_list args;va_start(args,fmt);int bytes;
         if(fmt[0]=='%'&&fmt[1]=='s'&&!fmt[2]){
             va_list probe;va_copy(probe,args);const char* line=va_arg(probe,const char*);va_end(probe);

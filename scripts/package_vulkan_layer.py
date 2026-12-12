@@ -118,7 +118,10 @@ LEGACY_PACKAGE_FILES = (Path('version.dll'), *(Path('northlight') / name for nam
 PACKAGE_FILES = (*LEGACY_PACKAGE_FILES, Path('northlight') / MINIZ_NOTICE)
 
 
+WARMUP_FILES = ('NorthlightSceneWarmup.toc', 'NorthlightSceneWarmup.lua')
+WARMUP_SOURCE = 'renderer/windows-package/NorthlightSceneWarmup'
 PLAYER_APP_FILES = (
+    *(f'{WARMUP_SOURCE}/{name}' for name in WARMUP_FILES),
     'scripts/package_vulkan_layer.py',
     'northlight_paths.py',
     'client_archives.py',
@@ -192,6 +195,7 @@ def check_package_output(folder, archive_name=None, *, allow_unrelated=False, ar
                 with zipfile.ZipFile(archive_path) as existing:
                     owned = set(existing.namelist()) in (
                         archive_members,
+                        archive_members - {f'app/{WARMUP_SOURCE}/{name}' for name in WARMUP_FILES} if archive_members else None,
                         {p.as_posix() for p in PACKAGE_FILES},
                         {p.as_posix() for p in LEGACY_PACKAGE_FILES},
                     )
@@ -325,6 +329,19 @@ def install(package, folder):
             paths.append('northlight/debug.ini')
         files = [(package / name, windows.safe_path(folder, name)) for name in (*paths, 'version.dll')]
 
+        # Keep a copy to distinguish layer-owned files from a proxy install
+        # or player edits. Install both files together or leave the add-on alone.
+        addon = []
+        for name in WARMUP_FILES:
+            source = northlight_paths.REPO / WARMUP_SOURCE / name
+            dest = windows.safe_path(folder, windows.SCENE_WARMUP_PREFIX + name)
+            saved = windows.safe_path(folder, 'northlight/' + name)
+            if dest.exists() and (not saved.is_file() or dest.read_bytes() != saved.read_bytes()):
+                break
+            addon.extend(((source, dest), (source, saved)))
+        else:
+            files.extend(addon)
+
         # Each replacement is atomic. Revert earlier copies if configuring the
         # game or replacing any file fails.
         with tempfile.TemporaryDirectory(dir=folder) as temp, ExitStack() as rollback:
@@ -356,6 +373,13 @@ def uninstall(folder):
             raise SystemExit(f'{target} is not the Northlight loader stub; not removing it.')
         target.unlink()
     layer = folder / 'northlight'
+    for name in WARMUP_FILES:
+        saved = windows.safe_path(folder, 'northlight/' + name)
+        dest = windows.safe_path(folder, windows.SCENE_WARMUP_PREFIX + name)
+        if saved.is_file():
+            if dest.is_file() and dest.read_bytes() == saved.read_bytes():
+                dest.unlink()
+            saved.unlink()
     for name in LAYER_FILES + (MINIZ_NOTICE, 'northlight-vklayer.log'):
         (layer / name).unlink(missing_ok=True)
     print(f'Removed Northlight from {folder} (kept {layer / "debug.ini"} if present).')

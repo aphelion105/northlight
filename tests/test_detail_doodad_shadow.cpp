@@ -147,6 +147,29 @@ static void positions(const NorthlightActorDeformation::Program& program){
     budget.reset();NorthlightReplayBounds::Bounds rotated;
     assert(NorthlightReplayBounds::calculate(program,mesh,declaration,5,constants,inverse,budget,rotated)==NorthlightReplayBounds::Status::Valid);
     for(unsigned i=0;i<3;++i){assert(std::fabs(original.low[i]-rotated.low[i])<.01f);assert(std::fabs(original.high[i]-rotated.high[i])<.01f);}
+
+    NorthlightDetailShadow::LocalBoundsCache cache;
+    auto owner=std::shared_ptr<const NorthlightDrawSnapshot::Mesh>(&mesh,[](const auto*){});
+    const auto compare=[&]{
+        NorthlightReplayBounds::Bounds cached,decoded;
+        const bool column=NorthlightReplayBounds::detail::columnPositionProgram(program);
+        assert(NorthlightDetailShadow::bounds(program,mesh,declaration,5,constants,inverse,cached,&cache,owner,column));
+        assert(NorthlightDetailShadow::bounds(program,mesh,declaration,5,constants,inverse,decoded));
+        for(unsigned axis=0;axis<3;++axis)assert(cached.low[axis]==decoded.low[axis]&&cached.high[axis]==decoded.high[axis]);
+    };
+    compare();
+    constants[12]+=25; // Still the same snapshot, with different current pose constants.
+    compare();
+    assert(cache.hits==1&&cache.scans==1);
+    owner.reset();
+    const float replacement=96;
+    std::memcpy(mesh.streams[0].bytes.data(),&replacement,sizeof replacement);
+    owner=std::shared_ptr<const NorthlightDrawSnapshot::Mesh>(&mesh,[](const auto*){});
+    compare(); // The same mesh address now has a different immutable owner.
+    assert(cache.hits==1&&cache.scans==2);
+    owner.reset();
+    compare();
+    assert(cache.hits==1&&cache.scans==3);
 }
 static void enclosure(const NorthlightActorDeformation::Program& program){
     std::uint32_t state=0x2911;
@@ -159,7 +182,11 @@ static void enclosure(const NorthlightActorDeformation::Program& program){
             constants[12+axis]=sample()*10;inverse[12+axis]=sample()*100;}
         constants[15]=inverse[15]=1;
         for(unsigned i=0;i<99;++i){const float xyz[]={sample(),sample(),sample()};std::memcpy(mesh.streams[0].bytes.data()+i*36,xyz,12);}
-        NorthlightReplayBounds::Bounds bounds;assert(NorthlightDetailShadow::bounds(program,mesh,declaration,2,constants,inverse,bounds));
+        NorthlightReplayBounds::Bounds bounds,fast;
+        assert(NorthlightReplayBounds::detail::columnPositionProgram(program));
+        assert(NorthlightDetailShadow::bounds(program,mesh,declaration,2,constants,inverse,bounds));
+        assert(NorthlightDetailShadow::bounds(program,mesh,declaration,2,constants,inverse,fast,nullptr,{},true));
+        for(unsigned axis=0;axis<3;++axis)assert(fast.low[axis]==bounds.low[axis]&&fast.high[axis]==bounds.high[axis]);
         for(unsigned i=0;i<99;++i){float xyz[3];std::memcpy(xyz,mesh.streams[0].bytes.data()+i*36,12);
             for(bool fused:{false,true}){
                 float view[3],world[3];const auto mad=[&](float a,float b,float c){return fused?std::fma(a,b,c):a*b+c;};
@@ -195,7 +222,8 @@ int main(int argc,char** argv){
         NorthlightShadowShader::PatchInfo info;std::vector<Word> patched;
         std::vector<Word> shadow;assert(NorthlightDetailShadow::shadowFade(native,shadow));
         assert(NorthlightShadowShader::patch(shadow.data(),shadow.size(),patched,&info)&&info.texcoord0XY&&info.color0W);
-        assert(NorthlightActorDeformation::compile(native.data(),native.size(),program,false,1));positions(program);
+        assert(NorthlightActorDeformation::compile(native.data(),native.size(),program,false,1));
+        assert(NorthlightReplayBounds::detail::columnPositionProgram(program));positions(program);
         NorthlightActorDeformation::Program uv;assert(NorthlightActorDeformation::compile(native.data(),native.size(),uv,true));
         float constants[1024]={};NorthlightActorDeformation::Four inputs[16]={},result;inputs[3]={.125f,.875f,0,1};
         assert(NorthlightActorDeformation::evaluate(uv,inputs,constants,result)&&result[0]==.125f&&result[1]==.875f);

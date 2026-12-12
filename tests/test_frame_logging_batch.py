@@ -26,6 +26,10 @@ cpp=r'''
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <utility>
 #include <io.h>
 #include <fcntl.h>
 static FILE* logFile=nullptr;

@@ -1,6 +1,7 @@
 // Checks src/vklayer/vklayer_logic.h: the camera projection decode, the fallback projection, mapped
 // sizes, debug.ini lines, the contact AO Regs rows, draw classes and the mask rules. Built and run by tests/test_vklayer_logic.py.
 #include "vklayer_logic.h"
+#include "effect_row_reuse.h"
 #include "shared_quality.h"
 #include "water_capture_plan.h"
 #include "native_shadow_state.h"
@@ -784,6 +785,21 @@ static void blobShadow(){
 }
 
 int main(int argc,char** argv){
+    NorthlightEffectRows::LastUpload<2> upload;
+    unsigned words[8]={};
+    CHECK(!upload.reuse(words,2));
+    CHECK(upload.reuse(words,2));
+    words[7]=0x80000000u;
+    CHECK(!upload.reuse(words,2));
+    CHECK(!upload.reuse(words,1));
+    CHECK(!upload.reuse(words,2));
+    upload.reset();
+    CHECK(!upload.reuse(words,2));
+    CHECK(!upload.reuse(nullptr,0));
+    CHECK(upload.reuse(nullptr,0));
+    CHECK(!upload.reuse(nullptr,1));
+    CHECK(!upload.reuse(words,3));
+    CHECK(!upload.reuse(words,2));
     actorSelection();
     terrainShadow();
     panelLogic();

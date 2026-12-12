@@ -36,7 +36,7 @@ inline bool eligible(const uint32_t* code,size_t count){return classify(code,cou
 class Cache {
     using Mesh=NorthlightDrawSnapshot::Mesh;
     struct Entry {std::weak_ptr<const Mesh> owner;const Mesh* address=nullptr;UINT offset=0,indexOffset=~0u;unsigned char bones[8]={},boneCount=0;uint64_t used=0;
-        NorthlightReplayBounds::detail::Value position[3];double magnitude[3]={};};
+        NorthlightReplayBounds::detail::Value position[3];double magnitude[3]={};bool compact=false;};
     Entry entries[512];uint64_t clock=0;unsigned scanVertices=0;double workMilliseconds=0;
 public:
     unsigned tested=0,culled=0,singleTests=0,singleUniform=0,singleMixed=0,mixedCulled=0,deferred=0;
@@ -128,6 +128,7 @@ private:
                     replacement->position[axis]={mid,std::max(double(mid)-lo,hi-double(mid))};
                     replacement->magnitude[axis]=std::max(std::fabs(lo),std::fabs(hi));
                 }
+                replacement->compact=replacement->magnitude[0]+replacement->magnitude[1]+replacement->magnitude[2]<=960;
             }
             entry=replacement;std::copy_n(bones,n,entry->bones);entry->boneCount=static_cast<unsigned char>(n);
             singleMixed+=n!=1;
@@ -160,6 +161,10 @@ private:
     static bool boundedBone(const Entry& entry,const float* matrix){
         // c5 multiplies all four view lanes, including its zero coefficients.
         // Do not infer clip.w from Z when another lane could be NaN/overflow.
+        // For ordinary poses, one SIMD magnitude test proves all three row
+        // limits. Even the translation column fits: (960 + 1) * 1024 < 1e6.
+        // Large models and transforms retain the exact per-row checks.
+        if(entry.compact&&NorthlightFloatChecks::bounded<12,0x44800000u>(matrix))return true;
         if(!NorthlightFloatChecks::bounded<12>(matrix))return false;
         for(unsigned row=0;row<3;++row){double scale=0;
             for(unsigned axis=0;axis<4;++axis){const float value=matrix[4*row+axis];

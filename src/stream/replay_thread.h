@@ -160,6 +160,8 @@ public:
     const bool* indexedPairAllowed=nullptr;              // latched by the device on this replay thread
     std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
     bool indexedRanges=false;
+    bool (*canReserveVertex)(UINT)=nullptr;
+    bool (*prepareVertexReuse)(IDirect3DVertexBuffer9*,UINT,UINT,DWORD)=nullptr;
     bool (*diagnostics)()=nullptr;                      // Diagnostics on: per-call timers and the sync-only audit (asked per frame)
     bool (*idleProfiling)()=nullptr;                    // RenderProfile: latched before the replay thread starts
     unsigned sampleEvery=600;
@@ -214,6 +216,7 @@ public:
                 }catch(...){imported->reject();ready.store(-1);return;}
 #endif
                 ready.store(1);loop();
+                clearVertexBacking();
                 // 0.3.192 (CS): the playback scope writes this thread's thread_local activeSnapshot and reads current_'s counters: it ends here, on the thread that began it,
                 // before stop() releases current_ to the pool (the destructor, on the game thread, must find nothing to run)
                 playback_.reset();});
@@ -375,6 +378,121 @@ private:
         }
         if(bad){add(core.q.stats.proxyMismatch);if(log&&deadLogged_<8){++deadLogged_;log("CSTREAM proxy answer differs from the real object (creation arguments)");}}
     }
+    // A single spare bounds the extra backing to 32 MiB per device. The
+    // exposed proxy owns the current backing; this slot owns the other one.
+    static constexpr UINT kVertexBackingBytes=32u*1024*1024;
+    struct VertexBacking {
+        ProxyBase* owner=nullptr;
+        IDirect3DVertexBuffer9* spare=nullptr;
+        IDirect3DVertexBuffer9* raw=nullptr;
+        IDirect3DQuery9* retired=nullptr;
+        UINT streams=0;
+        bool pending=false;
+    } vertexBacking_;
+    struct VertexBinding {
+        UINT stream,offset,stride;
+    };
+    void traceVertexBacking(const char* action,ProxyBase* owner,double lockMs=0){
+        if(!log||!traceD3D9Queue())return;
+        char line[256];
+        std::snprintf(line,sizeof line,"D3D9 VB POOL action=%s frame=%llu buffer=%p capacity=%u lockMs=%.4f qpcNs=%llu",action,
+            (unsigned long long)core.framesReplayed.load(std::memory_order_relaxed),(void*)owner,owner->info.length,lockMs,
+            (unsigned long long)nowNs());
+        log(line);
+    }
+    void prepareVertexBacking(ProxyBase* p,bool shared){
+        if(shared||vertexBacking_.owner||!core.ext||!p->raw||!prepareVertexReuse||core.q.pressure()||
+           p->info.length>kVertexBackingBytes||p->info.length<(sizeof(void*)==4?8u*1024*1024:kVertexBackingBytes)||
+           p->info.pool!=D3DPOOL_DEFAULT||
+           (p->info.usage&(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY))!=(D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY))return;
+        if(canReserveVertex&&!canReserveVertex(p->info.length))return;
+        D3DCAPS9 caps{};
+        if(FAILED(core.target->GetDeviceCaps(&caps))||!caps.MaxStreams||caps.MaxStreams>16)return;
+        IDirect3DQuery9* query=nullptr;
+        if(FAILED(core.target->CreateQuery(D3DQUERYTYPE_EVENT,&query))||!query)return;
+        IDirect3DVertexBuffer9* spare=nullptr;
+        const HRESULT hr=core.target->CreateVertexBuffer(p->info.length,p->info.usage,p->info.fvf,D3DPOOL_DEFAULT,&spare,nullptr);
+        auto* raw=SUCCEEDED(hr)&&spare?static_cast<IDirect3DVertexBuffer9*>(core.reg.rawOf(spare,Kind::VertexBuffer)):nullptr;
+        if(!raw){if(spare)spare->Release();query->Release();return;}
+        vertexBacking_={p,spare,raw,query,caps.MaxStreams,false};
+        traceVertexBacking("reserve",p);
+    }
+    bool findVertexBindings(VertexBinding* bindings,unsigned& count){
+        const auto& pool=vertexBacking_;
+        count=0;
+        for(UINT stream=0;stream<pool.streams;++stream){
+            IDirect3DVertexBuffer9* bound=nullptr;
+            UINT offset=0,stride=0;
+            const HRESULT hr=core.ext->GetStreamSource(stream,&bound,&offset,&stride);
+            const bool match=bound==pool.owner->raw;
+            if(bound)bound->Release();
+            if(FAILED(hr))return false;
+            if(match)bindings[count++]={stream,offset,stride};
+        }
+        return true;
+    }
+    void preserveStateBlockVertexBinding(){
+        if(!vertexBacking_.owner)return;
+        VertexBinding bindings[16];unsigned count=0;
+        // A persistent game state block may keep the underlying COM pointer.
+        // Leave the current backing in place once such a block can capture it.
+        if(!findVertexBindings(bindings,count)||count){
+            traceVertexBacking("state-block",vertexBacking_.owner);
+            clearVertexBacking();
+        }
+    }
+    bool rotateVertexBacking(ProxyBase* p,UINT off,UINT size,const unsigned char* data){
+        auto& pool=vertexBacking_;
+        if(pool.owner!=p||recordingBlock_||core.coopState.load(std::memory_order_relaxed)!=D3D_OK)return false;
+        if(pool.pending){
+            BOOL done=FALSE;
+            if(pool.retired->GetData(&done,sizeof done,0)!=S_OK||!done){
+                traceVertexBacking("pending",p);
+                return false;
+            }
+            pool.pending=false;
+        }
+        auto* current=static_cast<IDirect3DVertexBuffer9*>(p->inner);
+        if(!prepareVertexReuse(pool.spare,0,0,0)||!prepareVertexReuse(current,off,size,D3DLOCK_DISCARD)){
+            traceVertexBacking("guarded",p);
+            return false;
+        }
+        VertexBinding bindings[16];unsigned count=0;
+        if(!findVertexBindings(bindings,count))return false;
+        const bool trace=log&&traceD3D9Queue();
+        const auto start=trace?nowNs():0;
+        void* dst=nullptr;
+        NorthlightReplayCopies::UnlockSourceScope source(data,off,size,pool.spare,true);
+        const HRESULT hr=pool.spare->Lock(off,size,&dst,D3DLOCK_DISCARD);
+        const auto lockEnd=trace?nowNs():0;
+        if(FAILED(hr))return false;
+        if(dst)std::memcpy(dst,data,size);
+        if(FAILED(pool.spare->Unlock())||!dst){clearVertexBacking();return false;}
+        unsigned rebound=0;
+        for(;rebound<count;++rebound){
+            const auto& b=bindings[rebound];
+            if(FAILED(core.ext->SetStreamSource(b.stream,pool.raw,b.offset,b.stride))){
+                // Roll back successful setters before using the original DISCARD path.
+                while(rebound){
+                    const auto& previous=bindings[--rebound];
+                    core.replayFailureOnFail(core.ext->SetStreamSource(previous.stream,
+                        static_cast<IDirect3DVertexBuffer9*>(p->raw),previous.offset,previous.stride));
+                }
+                clearVertexBacking();
+                return false;
+            }
+        }
+        auto* previousRaw=static_cast<IDirect3DVertexBuffer9*>(p->raw);
+        core.reg.switchVertexBacking(p,pool.spare,pool.raw);
+        pool.spare=current;
+        pool.raw=previousRaw;
+        traceVertexBacking("rotate-nooverwrite",p,double(lockEnd-start)/1e6);
+        // All prior draws are in queue order. No later draw can use this
+        // unbound slot. Poll its fence only when another DISCARD needs it.
+        if(SUCCEEDED(pool.retired->Issue(D3DISSUE_END)))pool.pending=true;
+        else clearVertexBacking();
+        return true;
+    }
     HRESULT create(const CreateArgs& a,Cmd id,const void* extra){
         StreamCore& c=core;IDirect3DDevice9* dev=c.target;ProxyBase* p=a.p;IUnknown* made=nullptr;HRESULT hr=D3DERR_INVALIDCALL;const UINT* v=a.v;
         switch(id){
@@ -394,7 +512,11 @@ private:
         case Cmd::EndStateBlock:{IDirect3DStateBlock9* o=nullptr;hr=dev->EndStateBlock(&o);made=o;if(SUCCEEDED(hr))recordingBlock_=false;break;}
         default:break;
         }
-        if(SUCCEEDED(hr)&&made){c.reg.bindInner(p,made);verify(p);}
+        if(SUCCEEDED(hr)&&made){
+            c.reg.bindInner(p,made);verify(p);
+            if(id==Cmd::CreateVertexBuffer)prepareVertexBacking(p,v[4]!=0);
+            else if(id==Cmd::CreateStateBlock&&v[0]!=D3DSBT_PIXELSTATE)preserveStateBlockVertexBinding();
+        }
         else{
             p->dead.store(true);add(c.q.stats.deadCreates);add(c.q.stats.createFailures);
             if(log&&deadLogged_<8){++deadLogged_;char b[128];std::snprintf(b,sizeof b,"CSTREAM dead create %s hr=0x%08lx",cmdName(id),(unsigned long)hr);log(b);}
@@ -417,10 +539,12 @@ private:
     void writeBuffer(ProxyBase* p,UINT off,UINT size,DWORD fl,const unsigned char* data,UINT firstSize=0){
         if(!p->inner||p->dead.load()){add(core.q.stats.replayFailures);return;}
         void* dst=nullptr;const DWORD flags=fl&~D3::kLockReadOnly;
-        NorthlightReplayCopies::UnlockSourceScope source(data,off,size,p->inner);   // the replay-side CPU copy is fed from these bytes, not read back from the mapped pointer
-        const bool timed=replayProfile_.enabled;const auto start=timed?nowNs():0;
+        if(flags==D3DLOCK_DISCARD&&rotateVertexBacking(p,off,size,data))return;
+        NorthlightReplayCopies::UnlockSourceScope source(data,off,size,p->inner);
+        const bool timed=replayProfile_.enabled,trace=log&&traceD3D9Queue();
+        const auto start=timed||trace?nowNs():0;
         const HRESULT hr=p->kind==Kind::VertexBuffer?static_cast<IDirect3DVertexBuffer9*>(p->inner)->Lock(off,size,&dst,flags):static_cast<IDirect3DIndexBuffer9*>(p->inner)->Lock(off,size,&dst,flags);
-        const auto locked=timed?nowNs():0;
+        const auto locked=timed||trace?nowNs():0;
 #ifdef NORTHLIGHT_PROFILE_BUILD
         if(timed){
             auto& sample=replayProfile_.locks[p->kind==Kind::IndexBuffer][flags&D3::kLockNoOverwrite?2:flags&D3::kLockDiscard?1:0];
@@ -443,10 +567,21 @@ private:
         if(timed&&firstSize)++replayProfile_.upload.coalesced;
         if(source.skipped()){if(timed)replayProfile_.recordUpload(size,locked-start,0,0,true,false,2);return;}
         std::memcpy(dst,data,size);
-        const auto copied=timed?nowNs():0;
+        const auto copied=timed||trace?nowNs():0;
         const HRESULT unlocked=p->kind==Kind::VertexBuffer?static_cast<IDirect3DVertexBuffer9*>(p->inner)->Unlock():static_cast<IDirect3DIndexBuffer9*>(p->inner)->Unlock();
         if(FAILED(unlocked))add(core.q.stats.replayFailures);
-        if(timed)replayProfile_.recordUpload(size,locked-start,copied-locked,nowNs()-copied,false,FAILED(unlocked),4);
+        const auto ended=timed||trace?nowNs():0;
+        if(timed)replayProfile_.recordUpload(size,locked-start,copied-locked,ended-copied,false,FAILED(unlocked),4);
+        if(trace&&(ended-start>=2'000'000||
+                   (p->kind==Kind::VertexBuffer&&p->info.length>=32u*1024*1024&&(flags&D3::kLockDiscard)))){
+            char line[480];
+            std::snprintf(line,sizeof line,"D3D9 BUFFER UPLOAD frame=%llu seq=%llu kind=%s buffer=%p capacity=%u offset=%u size=%u flags=0x%x lockMs=%.4f copyMs=%.4f unlockMs=%.4f startNs=%llu endNs=%llu",
+                (unsigned long long)core.framesReplayed.load(std::memory_order_relaxed),(unsigned long long)(core.q.replayedSeq()+1),
+                p->kind==Kind::VertexBuffer?"VB":"IB",(void*)p,
+                p->info.length,off,size,unsigned(flags),double(locked-start)/1e6,
+                double(copied-locked)/1e6,double(ended-copied)/1e6,(unsigned long long)start,(unsigned long long)ended);
+            log(line);
+        }
     }
     void derive(const DeriveArgs& a){
         IUnknown* got=nullptr;HRESULT hr=D3DERR_INVALIDCALL;IUnknown* in=a.parent->inner;
@@ -461,6 +596,7 @@ private:
     }
     void destroy(ProxyBase* p){
         if(p->pendingDestroy.fetch_sub(1)!=1||p->inUse()>0)return;   // a later Destroy is queued, or the proxy was handed out again
+        if(vertexBacking_.owner==p)clearVertexBacking();
         core.reg.erase(p);
         NorthlightAtlasProof::cache().erase(p->raw,p);
         for(ProxyBase* k:p->kids)if(k){core.reg.erase(k);if(k->inner)k->inner->Release();delete k;}
@@ -765,21 +901,21 @@ private:
     void execute(const CommandHeader* h){
         if(skipping_&&skipCommand(h))return;   // 0.3.200 (frame skip)
         invalidateParticleWrite(h); // replay position, never the producer's future resource state
-        if(core.creatorLifecycle&&h->id==std::uint16_t(Cmd::Texture_PreLoad)&&core.q.depth()>1){
-            // PreLoad is a hint for managed textures. When work is already queued,
-            // let D3D9 make the texture resident at use instead of blocking replay here.
+        if(core.creatorLifecycle&&h->id==std::uint16_t(Cmd::Texture_PreLoad)){
+            // Managed textures become resident when used. A PreLoad hint can
+            // block replay even if the producer has not yet published its next batch.
             static const bool keepBusyPreloads=[] {
                 const char* value=std::getenv("NORTHLIGHT_PROFILE_KEEP_BUSY_PRELOADS");
                 return value&&value[0]=='1'&&!value[1];
             }();
-            if(!keepBusyPreloads){
-                if(log&&traceD3D9Queue()){
-                    char line[136];
-                    std::snprintf(line,sizeof line,"D3D9 PRELOAD skipped frame=%llu depth=%llu",
-                        (unsigned long long)core.framesReplayed.load(std::memory_order_relaxed),(unsigned long long)core.q.depth());
-                    log(line);
-                }
-                return;
+            if(!keepBusyPreloads)return;
+        }
+        if(h->id==std::uint16_t(Cmd::StateBlock_Capture))preserveStateBlockVertexBinding();
+        else if(recordingBlock_&&vertexBacking_.owner&&h->id==std::uint16_t(Cmd::Device_SetStreamSource)){
+            const auto* a=reinterpret_cast<const Args_Device_SetStreamSource*>(h+1);
+            if(ProxyBase::of(a->pStreamData)==vertexBacking_.owner){
+                traceVertexBacking("recorded-binding",vertexBacking_.owner);
+                clearVertexBacking();
             }
         }
         Translator tr{core};
@@ -1051,7 +1187,13 @@ public:
 #endif
     // Replay thread only, inside a SyncCreate task (memory pressure, shared handles): the same create the queue would run.
     HRESULT createNow(const CreateArgs& a,Cmd id,const void* extra){return create(a,id,extra);}
-    // Replay thread, inside the Reset task: the old audit no longer describes the device.
+    // Release the extra DEFAULT-pool buffer on the owner thread before Reset or teardown.
+    void clearVertexBacking(){
+        if(vertexBacking_.retired)vertexBacking_.retired->Release();
+        if(vertexBacking_.spare)vertexBacking_.spare->Release();
+        vertexBacking_={};
+    }
+    // The old audit no longer describes the device after Reset.
     void resetAudit(HRESULT hr){if(SUCCEEDED(hr))recordingBlock_=false;clearTouched();}
 };
 }

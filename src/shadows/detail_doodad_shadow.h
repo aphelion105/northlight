@@ -1,6 +1,9 @@
 #pragma once
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include "replay_bounds.h"
 #include "shader_tags.h"
 #include "patch_shadow_shader.h"
@@ -117,13 +120,50 @@ struct Budget {
         ++draws;vertices+=count;bytes+=size;return true;
     }
 };
+// Render-thread cache. A weak owner distinguishes a replacement snapshot
+// even when the allocator reuses its address, without pinning its geometry.
+class LocalBoundsCache {
+    using Mesh=NorthlightDrawSnapshot::Mesh;
+    struct Entry {
+        std::weak_ptr<const Mesh> owner;
+        const Mesh* mesh=nullptr;
+        unsigned offset=0,mode=0;
+        float low[3]{},high[3]{};
+    };
+    std::array<Entry,512> entries_{};
+public:
+    unsigned hits=0,scans=0;
+    void beginFrame(){hits=scans=0;}
+    void clear(){entries_={};beginFrame();}
+    // The caller has validated the strided range and the declaration.
+    bool read(const Mesh& mesh,const std::shared_ptr<const Mesh>& owner,unsigned offset,float* low,float* high){
+        const auto& stream=mesh.streams[0];
+        const auto scan=[&]{++scans;return NorthlightPositionBounds::scanPositions(stream.bytes.data()+offset,mesh.vertexCount,stream.stride,low,high);};
+        if(owner.get()!=&mesh)return scan();
+        unsigned mode=0;
+#if defined(__SSE2__)
+        mode=_mm_getcsr()&0x8040u; // FTZ and DAZ affect the scalar exceptional-position path.
+#endif
+        const auto address=reinterpret_cast<std::uintptr_t>(&mesh);
+        auto& entry=entries_[((address>>4)^(address>>15))%entries_.size()];
+        if(entry.mesh==&mesh&&entry.offset==offset&&entry.mode==mode&&
+           !entry.owner.owner_before(owner)&&!owner.owner_before(entry.owner)){
+            std::copy_n(entry.low,3,low);std::copy_n(entry.high,3,high);++hits;return true;
+        }
+        if(!scan())return false;
+        entry.owner=owner;entry.mesh=&mesh;entry.offset=offset;entry.mode=mode;
+        std::copy_n(low,3,entry.low);std::copy_n(high,3,entry.high);
+        return true;
+    }
+};
 // DetailDoodad's signature-proved prefix is affine and consumes POSITION0
 // only. Enclose its whole source box once instead of evaluating every vertex
 // through the generic interpreter. Input uncertainty is propagated by the
 // existing conservative interval evaluator, including matrix rounding/FTZ.
 inline bool bounds(const NorthlightActorDeformation::Program& program,const NorthlightDrawSnapshot::Mesh& mesh,
                    const D3DVERTEXELEMENT9* elements,unsigned count,const float* constants,const float* inverse,
-                   NorthlightReplayBounds::Bounds& output){
+                   NorthlightReplayBounds::Bounds& output,LocalBoundsCache* cache=nullptr,
+                   const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner={},bool columnPosition=false){
     output={};
     if(!elements||!constants||!inverse||!mesh.vertexCount||mesh.vertexCount>Budget::MaxDrawVertices||
        program.operations.size()!=4||program.inputs.size()!=1||program.inputs[0].reg!=0||program.inputs[0].usage!=0||program.inputs[0].index)return false;
@@ -133,12 +173,17 @@ inline bool bounds(const NorthlightActorDeformation::Program& program,const Nort
     const auto& stream=mesh.streams[0];
     if(unsigned(position->Offset)+12>stream.stride||stream.bytes.size()<size_t(mesh.vertexCount)*stream.stride)return false;
     float low[3],high[3];
-    if(!NorthlightPositionBounds::scanPositions(stream.bytes.data()+position->Offset,mesh.vertexCount,stream.stride,low,high))return false;
-    NorthlightReplayBounds::detail::Vector inputs[16]={},view;
-    for(unsigned axis=0;axis<3;++axis){const float middle=float((double(low[axis])+high[axis])*.5);
-        inputs[0][axis]={middle,std::max(double(middle)-low[axis],double(high[axis])-middle)};}
-    inputs[0][3]={1,0};
-    if(!NorthlightReplayBounds::detail::evaluateIntervals(program,inputs,constants,view))return false;
+    const bool scanned=cache?cache->read(mesh,owner,position->Offset,low,high):
+        NorthlightPositionBounds::scanPositions(stream.bytes.data()+position->Offset,mesh.vertexCount,stream.stride,low,high);
+    if(!scanned)return false;
+    using namespace NorthlightReplayBounds::detail;
+    const auto positionBox=boxPosition(low,high);
+    Vector view;
+    if(columnPosition){
+        Vector rows[4];
+        columnPositionConstants(program,constants,rows);
+        if(!evaluateColumnPosition(positionBox,rows,view))return false;
+    }else if(!evaluateIntervals<true>(program,&positionBox,constants,view,false,0))return false;
     for(unsigned i=0;i<16;++i)if(!std::isfinite(inverse[i]))return false;
     if(inverse[3]!=0||inverse[7]!=0||inverse[11]!=0||inverse[15]!=1)return false;
     for(unsigned axis=0;axis<3;++axis){using namespace NorthlightReplayBounds::detail;

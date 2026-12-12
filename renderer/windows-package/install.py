@@ -30,6 +30,7 @@ DXVK2 = 'renderer-backends/dxvk2/dxvk2_d3d9.dll'   # DXVK 2.7.1, the alternative
 LEGACY_DXVK3_MARKER = 'renderer-backends/dxvk/northlight-dxvk3-init.pending'
 DXVK_FOLDERS = {'dxvk': 'renderer-backends/dxvk/', 'dxvk2': 'renderer-backends/dxvk2/'}
 CONFIG = 'northlight-renderer.ini'
+SCENE_WARMUP_PREFIX = 'Interface/AddOns/NorthlightSceneWarmup/'
 MARKER = b'Northlight renderer '
 PROXY_SIGNATURE = b'PROXY module=%ls root=%ls'   # the proxy's start-up log line; carries no product name
 PACKAGE = Path(__file__).resolve().parent
@@ -624,6 +625,8 @@ def payload_plan(client, package, use_existing=False, backend=None, extra=None, 
         if x64 or config_backend(current_config) != effective:
             config = x64_config(current_config, effective)
     manifest = json.loads((package/'payload-manifest.json').read_text(encoding='utf-8'))
+    if not (proxy and effective == 'native'):
+        leave_out = set(leave_out) | {e['path'] for e in manifest if e['path'].startswith(SCENE_WARMUP_PREFIX)}
     resource_dll = package/'payload'/PROXY
     resource_data = renderer_resources(resource_dll) if resource_dll.is_file() else None
     if resource_data is not None and not any(e['path'] == RESOURCES and e.get('sha256') == hashlib.sha256(resource_data).hexdigest() for e in manifest):

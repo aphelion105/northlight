@@ -563,8 +563,15 @@ public:
     // so the replay does it: before each Present it waits until the graphics card finished the previous frame (one EVENT query issued
     // right after every Present). The game thread is not involved; it stays its frames ahead.
     bool limitGpuLatency=false;
+    void startBufferedLog(){
+        try{
+            auto writer=std::make_unique<BufferedRendererLog>();
+            if(writer->attach())bufferedLog=std::move(writer);
+        }catch(...){}
+    }
     const NorthlightStream::Counters* streamStats=nullptr; // task 45: the command stream's counters (null without CommandStream), read-only for the CPU budget
 private:
+    std::unique_ptr<BufferedRendererLog> bufferedLog;
     IDirect3DQuery9* latencyQuery=nullptr;bool latencyPending=false,latencyFailed=false;std::uint64_t latencyWaits=0;double latencyWaitMs=0;double latencyLastMs=0; /* task 45: the last Present's wait, not reset by logging */
     bool earlySceneSubmit=false;
     unsigned terrainSubmitDraw=0,terrainSubmitBase=0;
@@ -2087,7 +2094,11 @@ private:
             d3d->CheckDeviceFormat(creation.AdapterOrdinal,creation.DeviceType,mode.Format,D3DUSAGE_RENDERTARGET|kUsageQueryPostPixelShaderBlending,D3DRTYPE_SURFACE,D3DFMT_G32R32F):D3DERR_INVALIDCALL;
         const auto blendTarget=[&](D3DFORMAT fmt){return SUCCEEDED(formatHr)&&SUCCEEDED(d3d->CheckDeviceFormat(creation.AdapterOrdinal,creation.DeviceType,mode.Format,D3DUSAGE_RENDERTARGET|kUsageQueryPostPixelShaderBlending,D3DRTYPE_TEXTURE,fmt));};
         const bool scalar=blendTarget(D3DFMT_R32F);
-        water->setDistanceCaps(scalar,scalar&&got&&caps.NumSimultaneousRTs>=3&&blendTarget(D3DFMT_L8));
+        bool directCoverage=false;
+#if defined(NORTHLIGHT_WATER) && defined(_WIN64)
+        directCoverage=cooperativeWaterEnabled&&selectedBackend==NorthlightBackend::Kind::Native&&blendTarget(D3DFMT_G32R32F);
+#endif
+        water->setDistanceCaps(scalar,scalar&&got&&caps.NumSimultaneousRTs>=3&&blendTarget(D3DFMT_L8),directCoverage);
         drop(d3d);
         const bool ok=got&&SUCCEEDED(formatHr)&&caps.NumSimultaneousRTs>=2&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_INDEPENDENTWRITEMASKS)&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS)&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING)&&caps.PixelShaderVersion>=D3DPS_VERSION(2,0);
         water->setMrtCaps(ok);
@@ -3923,8 +3934,17 @@ public:
         cooperativeWaterEnabled=northlightWaterSettings.Open();
         if(*waterAtStartup&&!cooperativeWaterEnabled)
             logf("TIDEGLASS water-core.dll is missing, unreadable or incompatible. Using native water until restart.");
-        if(cooperativeWaterEnabled)
+        if(cooperativeWaterEnabled){
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
+            // Resolve immutable client code before the command stream starts.
+            // World snapshots still capture all live water inputs at the draw.
+            (void)NorthlightX64World::worldImage();
+            const auto begin=NorthlightStream::nowNs();
+            (void)NorthlightTideglassX64::waterLayout();
+            logf("TIDEGLASS x64 layout preflight cpuMs=%.3f",double(NorthlightStream::nowNs()-begin)*1e-6);
+#endif
             logf("TIDEGLASS cooperative integration active.");
+        }
 #endif
         try{
             settingsService=NorthlightSettings::acquire(std::filesystem::path(rootPath),waterAtStartup,
@@ -4060,8 +4080,7 @@ public:
         world->setNativeSamplerStateSource(static_cast<IDirect3DDevice9*>(ext),[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownSamplerStates(stage,mask,out);});
         world->setConstantEpochSource({&mirrorState.constantEpoch,&mirrorState}); /* 0.3.180 (C1): read in place under the draw's gate */
         char skyRoot[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,skyRoot,sizeof skyRoot,nullptr,nullptr);celestialDiscs=std::make_unique<NorthlightCelestialDiscRenderer>(ext,std::string(skyRoot)+"world-cache/celestial");celestialDiscs->setTerrainSource([this]{return world->celestialTerrainGeneration();},[this](unsigned body,const float* matrix){return world->drawCelestialTerrain(body,matrix);},[this](unsigned body){world->noteCelestialTerrainReuse(body);});celestialDiscs->setIdentityMap([this](std::uintptr_t exposed){return mirrorResources.rawOf(exposed,!mirrorState.enabled);});celestialDiscs->setHdrSkyCapture([this]()->IDirect3DSurface9*{return hdrSkyDraw()?hdrSkyTarget():nullptr;});shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());shadowBlobs->setTexturePeek([](void* e,DWORD stage,IDirect3DBaseTexture9*& out){return static_cast<ExtensionDevice*>(e)->peekTexture(stage,out);},ext); /* 0.3.196 (task 12): borrowed stage-0 identity */water=std::make_unique<NorthlightWaterRenderer>(ext);water->setDistanceBackend(native||presentation.dxvk,!presentation.dxvk); logf("D3D9 device wrapped. Ctrl+Shift+F4 UI capture; F7 fog; F8 GI; F9 shadows; F10 all effects; F12 world debug (shadows/GI/volume/normals/SSAO, all with Ctrl+Shift); Ctrl+Shift+F11 settings. Components start ON; GI cache stays warm.");
-        const bool nativeX64=sizeof(void*)==8&&selectedBackend==NorthlightBackend::Kind::Native;
-        if(nativeX64)world->setNativeShadowBufferReuse();
+        if(native)world->setNativeShadowBufferReuse();
         shaderWarmupEnabled=ShaderObjectCount!=0;
         struct StartupHooks {
             Device& device;
@@ -4730,9 +4749,9 @@ public:
             sampledDrawTimers()&&cpuFrequency.QuadPart>0?double(cpuAoActorCapture)*1e6/double(cpuFrequency.QuadPart):-1.0);
         if(sampled()&&diagnostics()&&selectedBackend==NorthlightBackend::Kind::Native&&streamStats){
             const auto copies=NorthlightReplayCopies::uploadStats();
-            logf("NATIVE geometry uploads frame=%u hits=%llu servedBytes=%llu residentBytes=%zu leased=%llu leasedBytes=%llu",frame,
+            logf("NATIVE geometry uploads frame=%u hits=%llu servedBytes=%llu residentBytes=%zu leased=%llu leasedBytes=%llu directBytes=%llu",frame,
                  (unsigned long long)copies.hits,(unsigned long long)copies.served,copies.resident,
-                 (unsigned long long)copies.leased,(unsigned long long)copies.leasedBytes);
+                 (unsigned long long)copies.leased,(unsigned long long)copies.leasedBytes,(unsigned long long)copies.directBytes);
         }
         if(sampled()&&effectCoverage.draws)logf("EFFECT_COVERAGE frame=%u draws=%u binds=%u active=%u pairedDraws=%u resolves=%u reusedResolves=%u maskOverrides=%u shaderLookupsAvoided=%u attachmentsReused=%u",frame,effectCoverage.draws,effectCoverage.bindings,unsigned(effectCoverage.active()),effectCoverage.pairedDraws,effectCoverage.resolveCopies(),effectCoverage.resolveReuses(),effectCoverage.writeMaskOverrides(),gateFrame?effectCoverageShaderSkips:0u,mirrorState.coverageTargetReuses);
         if(gameIndexedPair){
@@ -5506,6 +5525,18 @@ public:
         Device* target=static_cast<Device*>(device);const char* reason="unknown";
         NorthlightStream::StreamDevice::Options options;
         options.creatorLifecycle=selectedBackend==NorthlightBackend::Kind::Native;
+#ifndef NORTHLIGHT_REPLAY_STAND
+        if(options.creatorLifecycle)options.prepareVertexReuse=&NorthlightTrackedBuffers::prepareVertexBacking;
+#ifndef _WIN64
+        // This is a one-time spare allocation, never a probe in the draw loop.
+        // Leave the x86 process reserve plus space for driver-side staging.
+        options.canReserveVertex=[](UINT bytes){
+            MEMORYSTATUSEX status{};status.dwLength=sizeof status;
+            return GlobalMemoryStatusEx(&status)&&NorthlightGeometryMemory::corrected(status.ullAvailVirtual)>=
+                NorthlightGeometryMemory::ProcessReserve+2ull*bytes;
+        };
+#endif
+#endif
         options.framesAhead=framesAhead;options.budget=NorthlightStream::budgetForFramesAhead(framesAhead); /* 0.3.200 (pipeline): StreamFramesAhead, read with CommandStream; the queue budget grows with it (bounded) */
         options.frameSkip=frameSkip; /* 0.3.200 (frame skip): StreamFrameSkip, read with CommandStream */
         options.occlusionLocal=occlusionLocal; /* StreamOcclusionLocal, read with CommandStream */
@@ -5569,6 +5600,9 @@ public:
             if(auto* context=NorthlightStream::StandInputs::currentContext())context->reject();
 #endif
             logf("CSTREAM disabled reason=%s",reason);return device;}
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if(selectedBackend==NorthlightBackend::Kind::Native)target->startBufferedLog();
+#endif
         target->streamStats=&stream->streamCore().q.stats; /* task 45: read-only (relaxed loads) by the CPU budget */
         target->limitGpuLatency=stream->framesAhead()>=2; /* 0.3.200 (pipeline): see Device::limitGpuLatency */
         logf("CSTREAM active gameTid=%lu replayTid=%lu exclusiveGate=%d framesAhead=%u frameSkip=%u occlusionLocal=%d budgetMiB=%u gpuLatencyLimit=%d",NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load(),int(exclusiveOwner),stream->framesAhead(),frameSkip,int(occlusionLocal),unsigned(NorthlightStream::budgetForFramesAhead(framesAhead)>>20),int(target->limitGpuLatency));
