@@ -52,6 +52,9 @@ def verify_inactive(terrain):
 verify_inactive(False)
 verify_inactive(True)
 
+# The source distribution must include the helper used for custom client archives.
+assert (stock.INTEGRATION / "classify_more_light.cpp").is_file(), "Missing MoreLight shader classifier"
+
 # Both names point to one new program. The stock record already has a translation.
 known, custom = b"base", b"mod!"
 known_id = hashlib.md5(known).hexdigest()

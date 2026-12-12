@@ -356,13 +356,20 @@ public:
         gpuScene->native.enableNativeShadowPages();
         frameFence.preallocate(d);
     }
-    bool drawCelestialTerrain(unsigned body,const float* matrix){
+    bool drawCelestialTerrain(unsigned body,const float* matrix,const std::function<bool()>& beginMask){
         if(!celestialTerrainGeneration())return false;
         const int64_t started=NorthlightRenderThreadProbe::profiling()?QpcClock::now():0;
         NorthlightCelestialTerrain::RunStats runs;
         const bool listed=terrainBatchListGeneration==meshGeneration&&terrainBatchListSize==batches.size();
+        bool startedMask=false;
         if(!NorthlightCelestialTerrain::submitMask(d,batches,terrainBatchList,listed,NorthlightWorldMeshPages::PageIndexLimit,matrix,
-            [&](UINT page,UINT& bound){Batch key;key.page=page;return bindMeshPage(key,bound);},runs))return false;
+            [&](UINT page,UINT& bound){
+                if(!startedMask){
+                    if(!beginMask())return false;
+                    startedMask=true;
+                }
+                Batch key;key.page=page;return bindMeshPage(key,bound);
+            },runs))return false;
         auto& m=celestialMask;++m.redraws[body&1];m.accepted=runs.accepted;m.runs=runs.runs;m.triangles=runs.triangles;m.candidates=listed?terrainBatchList.size():batches.size();m.listed=listed;
         if(started&&captureFrequency.QuadPart>0){m.ms=double(QpcClock::now()-started)*1000.0/double(captureFrequency.QuadPart);m.peakMs=std::max(m.peakMs,m.ms);}
         const DWORD now=GetTickCount();

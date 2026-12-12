@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include "celestial_terrain.h"
 #include "diagnostics_switch.h"
 #include "world_camera.h"
@@ -26,10 +27,11 @@ class NorthlightCelestialDiscRenderer {
     IDirect3DTexture9* texture[2]={};unsigned textureWidth[2]={};IDirect3DPixelShader9* ps=nullptr,*skyBackgroundPS=nullptr;
     IDirect3DTexture9* terrainMask[2]={};IDirect3DSurface9* terrainSurface[2]={};
     IDirect3DVertexShader9* terrainVS=nullptr;IDirect3DPixelShader9* terrainPS=nullptr;
-    bool terrainReady[2]={};uint64_t terrainGeneration[2]={};float terrainMatrix[2][16]={},terrainCamera[2][3]={},terrainNear[2]={};
+    bool terrainReady[2]={},terrainOccupied[2]={};uint64_t terrainGeneration[2]={};float terrainMatrix[2][16]={},terrainCamera[2][3]={},terrainNear[2]={};
     float maskFarClip=0; /* 0.3.217: the last render()'s far clip; the next sky-phase draw cuts the mask with it */
     std::function<uint64_t()> terrainEpoch;
-    std::function<bool(unsigned,const float*)> terrainDraw; /* (body, matrix) */
+    using TerrainDraw=std::function<bool(unsigned,const float*,const std::function<bool()>&)>;
+    TerrainDraw terrainDraw;
     std::function<void(unsigned)> terrainReuse; /* body: the mask was reused (diagnostics) */
     // The mask is centered on the body, not the camera's look direction. Reuse needs the same mesh generation, an
     // eye within the parallax limit of the DRAWN one (0.3.217, celestial_terrain.h: the mask holds only terrain past
@@ -43,18 +45,28 @@ class NorthlightCelestialDiscRenderer {
         const unsigned size=body?1024:2048;
         const float nearCut=NorthlightCelestialTerrain::maskNear(maskFarClip);
         float matrix[16];NorthlightCelestialTerrain::matrix(disc,view+12,body?MoonMaskRadius:SunMaskRadius,size,matrix,nearCut);
-        if(terrainMask[body]&&terrainGeneration[body]==generation&&NorthlightCelestialTerrain::eyeReusable(terrainCamera[body],view+12,terrainNear[body],nearCut)&&
+        if(terrainGeneration[body]==generation&&NorthlightCelestialTerrain::eyeReusable(terrainCamera[body],view+12,terrainNear[body],nearCut)&&
            NorthlightCelestialTerrain::rayShiftTexels(terrainMatrix[body],matrix,disc,body?MoonMaskRadius:SunMaskRadius,size)<=NorthlightCelestialTerrain::ReuseTexels){
-            terrainReady[body]=true;if(terrainReuse)terrainReuse(body);return true;
+            terrainReady[body]=terrainOccupied[body];if(terrainReuse)terrainReuse(body);return true;
         }
-        SavedState saved(d);if(!saved.ok)return false;
+        // An empty union has full transmission. Cache that result even if
+        // the GPU target was never needed for this body.
+        terrainGeneration[body]=0;
+        std::optional<SavedState> saved;
+        if(!terrainDraw(body,matrix,[&]{
+            saved.emplace(d);
+            return saved->ok&&beginTerrainMask(body,size,matrix);
+        }))return false;
+        std::memcpy(terrainMatrix[body],matrix,sizeof matrix);std::memcpy(terrainCamera[body],view+12,sizeof terrainCamera[body]);terrainNear[body]=nearCut;terrainGeneration[body]=generation;
+        terrainOccupied[body]=saved.has_value();terrainReady[body]=terrainOccupied[body];return true;
+    }
+    bool beginTerrainMask(unsigned body,unsigned size,const float* matrix){
         if(!terrainVS&&FAILED(d->CreateVertexShader(kCelestialTerrainVSShader,&terrainVS)))return false;
         if(!terrainPS&&FAILED(d->CreatePixelShader(kCelestialTerrainPSShader,&terrainPS)))return false;
         if(!terrainMask[body]){
             if(FAILED(d->CreateTexture(size,size,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&terrainMask[body],nullptr)))return false;
         }
         if(!terrainSurface[body]&&FAILED(terrainMask[body]->GetSurfaceLevel(0,&terrainSurface[body])))return false;
-        terrainGeneration[body]=0; // a failed draw must not publish a partial mask
         d->SetDepthStencilSurface(nullptr);
         for(unsigned k=0;k<16;++k)d->SetTexture(k,nullptr);
         for(unsigned k=1;k<4;++k)d->SetRenderTarget(k,nullptr);
@@ -73,10 +85,8 @@ class NorthlightCelestialDiscRenderer {
         // sorting, texture fetch or CPU readback is necessary for the union.
         d->SetFVF(D3DFVF_XYZ);
         for(unsigned k=0;k<4;++k)d->SetStreamSourceFreq(k,1);
-        if(FAILED(d->SetVertexShader(terrainVS))||FAILED(d->SetPixelShader(terrainPS))||
-           FAILED(d->SetVertexShaderConstantF(0,matrix,4))||!terrainDraw(body,matrix))return false;
-        std::memcpy(terrainMatrix[body],matrix,sizeof matrix);std::memcpy(terrainCamera[body],view+12,sizeof terrainCamera[body]);terrainNear[body]=nearCut;terrainGeneration[body]=generation;
-        terrainReady[body]=true;return true;
+        return SUCCEEDED(d->SetVertexShader(terrainVS))&&SUCCEEDED(d->SetPixelShader(terrainPS))&&
+               SUCCEEDED(d->SetVertexShaderConstantF(0,matrix,4));
     }
     IDirect3DPixelShader9* veilPS=nullptr;
     // 0.3.198 (rain): detected rain or snow dims the sun and moon: disc opacity and the sun glare weights (which the veil inherits) x
@@ -222,7 +232,7 @@ public:
         if(audit)audit(auditContext,hr);
         return SUCCEEDED(hr);
     }
-    void setTerrainSource(std::function<uint64_t()> epoch,std::function<bool(unsigned,const float*)> draw,std::function<void(unsigned)> reuse=nullptr){terrainEpoch=std::move(epoch);terrainDraw=std::move(draw);terrainReuse=std::move(reuse);}
+    void setTerrainSource(std::function<uint64_t()> epoch,TerrainDraw draw,std::function<void(unsigned)> reuse=nullptr){terrainEpoch=std::move(epoch);terrainDraw=std::move(draw);terrainReuse=std::move(reuse);}
     explicit NorthlightCelestialDiscRenderer(IDirect3DDevice9* device,std::string sourceRoot="world-cache/celestial"):d(device),root(std::move(sourceRoot)){}
     void setHdrSkyTarget(IDirect3DSurface9* target){hdrSkyTarget=target;hdrSkyWritten=false;}
     bool hasHdrSkyEmission()const{return hdrSkyTarget&&hdrSkyWritten;}
