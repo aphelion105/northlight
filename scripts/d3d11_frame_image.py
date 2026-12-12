@@ -7,11 +7,32 @@ def captured_pixels(path: Path):
     import numpy as np
 
     data = path.read_bytes()
+    if len(data) < 12:
+        raise ValueError(f'Incomplete captured frame header in {path.name}')
     width, height, fmt = struct.unpack_from('<3I', data)
     if fmt not in (10, 28, 29, 87, 91) or not (width and height):
         raise ValueError(f'Unsupported captured frame {path.name}')
     image = np.frombuffer(data, dtype='<f2' if fmt == 10 else np.uint8, offset=12).reshape(height, width, 4)
     return image, fmt
+
+
+def compare_fog_march(directory: Path):
+    import numpy as np
+
+    before, after = (directory / f'fog-march-{which}.frame' for which in ('before', 'after'))
+    if not before.is_file() or not after.is_file():
+        raise ValueError('Missing paired D3D11 fog captures. Check that authored fog and actor shadows ran with tiles.')
+    old, old_format = captured_pixels(before)
+    new, new_format = captured_pixels(after)
+    if old_format != 10 or new_format != 10 or old.shape != new.shape:
+        raise ValueError('Expected paired RGBA16F fog captures of the same size')
+    if not np.isfinite(old).all() or not np.isfinite(new).all():
+        raise ValueError('Non-finite samples in D3D11 fog captures')
+    height, width = old.shape[:2]
+    changed = old.view('<u2') != new.view('<u2')
+    return {'width': width, 'height': height, 'pixels': width * height,
+            'changed_pixels': int(changed.any(axis=2).sum()), 'changed_alpha_pixels': int(changed[:, :, 3].sum()),
+            'max_absolute_channel_difference': float(np.abs(np.subtract(old, new, dtype=np.float32)).max())}
 
 
 def inspect(path: Path):
