@@ -10,7 +10,7 @@
 #include "effect_coverage.h"
 #include "world_lighting_capture.h"
 
-// Stencil is scoped to the quad. The caller owns the rest of the render state.
+// Stencil is scoped to consecutive quads with the same depth and mask. The caller owns the rest of the render state.
 struct NameMaskCompositeBind {
     IDirect3DDevice9* device;IDirect3DSurface9* previousDepth=nullptr;DWORD previous[3]={};bool bound=false;
     static constexpr D3DRENDERSTATETYPE kRestored[3]={D3DRS_STENCILENABLE,D3DRS_ZENABLE,D3DRS_ZWRITEENABLE};
@@ -19,8 +19,12 @@ struct NameMaskCompositeBind {
         const HRESULT got=device->GetDepthStencilSurface(&previousDepth);
         if((SUCCEEDED(got)||got==D3DERR_NOTFOUND)&&SUCCEEDED(device->SetDepthStencilSurface(maskDepth))){
             bound=true;for(unsigned i=0;i<3;++i)device->GetRenderState(kRestored[i],&previous[i]);
-            for(const auto& set:NorthlightNameStencil::kComposite)device->SetRenderState(D3DRENDERSTATETYPE(set.state),set.value);
-            device->SetRenderState(D3DRS_STENCILFUNC,D3DCMP_EQUAL);device->SetRenderState(D3DRS_STENCILREF,reference);device->SetRenderState(D3DRS_STENCILMASK,bits);
+            for(const auto& set:NorthlightNameStencil::kComposite){
+                const auto type=D3DRENDERSTATETYPE(set.state);
+                const DWORD value=type==D3DRS_STENCILFUNC?DWORD(D3DCMP_EQUAL):
+                    type==D3DRS_STENCILREF?reference:type==D3DRS_STENCILMASK?bits:set.value;
+                device->SetRenderState(type,value);
+            }
         }
     }
     ~NameMaskCompositeBind(){
@@ -225,28 +229,31 @@ public:
         bool ok;
         {NameMaskCompositeBind mask(d,separateMaterial?nullptr:maskDepth,maskBits);ok=check(quad(),"world composite");}
         if(in.profile&&(layers.unlit||roomPasses))in.profile->mark("WorldCompositeMain");
-        if(ok&&layers.unlit){
+        // Unlit and room layers differ only in stencil reference. Do not
+        // detach the same depth surface between draws or rebind the same RT.
+        if(ok&&(layers.unlit||roomPasses)){
             if(in.material.combined)bindFog(d,in.fogColor);
-            d->SetRenderTarget(0,in.target);
-            d->SetPixelShader(in.hdr?hdrUnlitPS_:unlitPS_);
-            NameMaskCompositeBind mask(d,maskDepth,maskBits,NorthlightUnlitReceiver::Bit);
-            ok=check(quad(),"unlit atmosphere composite");
-        }
-        if(in.profile&&layers.unlit&&roomPasses)in.profile->mark("WorldCompositeUnlit");
-        if(ok&&roomPasses){
-            if(in.material.combined)bindFog(d,in.fogColor);
-            d->SetTexture(14,in.prelitDaylightCurrent?in.prelitDaylight:in.neutralZero);
-            d->SetSamplerState(14,D3DSAMP_MINFILTER,D3DTEXF_POINT);
-            d->SetSamplerState(14,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
-            d->SetRenderTarget(0,in.target);
-            d->SetPixelShader(in.hdr?hdrPrelitPS_:prelitPS_);
-            for(unsigned level=0;level<NorthlightUnlitReceiver::RoomLevelCount&&ok;++level)if(roomPasses&(1u<<level)){
-                const float occlusionShare=NorthlightUnlitReceiver::RoomAmbientShare[level];
-                const bool roomAlbedo=occlusionShare<.5f||level==NorthlightUnlitReceiver::RoomSharedTint;
-                const float daylightInfo[]={in.prelitDaylightCurrent?1.f:0.f,1.f-occlusionShare,roomAlbedo?1.f:0.f,0};
-                d->SetPixelShaderConstantF(81,daylightInfo,1);
-                NameMaskCompositeBind mask(d,maskDepth,maskBits,NorthlightUnlitReceiver::RoomRef[level]);
-                ok=check(quad(),"prelit WMO composite");
+            if(separateMaterial)d->SetRenderTarget(0,in.target);
+            NameMaskCompositeBind mask(d,maskDepth,maskBits);
+            if(layers.unlit){
+                d->SetPixelShader(in.hdr?hdrUnlitPS_:unlitPS_);
+                if(mask.bound)d->SetRenderState(D3DRS_STENCILREF,NorthlightUnlitReceiver::Bit);
+                ok=check(quad(),"unlit atmosphere composite");
+            }
+            if(in.profile&&layers.unlit&&roomPasses)in.profile->mark("WorldCompositeUnlit");
+            if(ok&&roomPasses){
+                d->SetTexture(14,in.prelitDaylightCurrent?in.prelitDaylight:in.neutralZero);
+                d->SetSamplerState(14,D3DSAMP_MINFILTER,D3DTEXF_POINT);
+                d->SetSamplerState(14,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
+                d->SetPixelShader(in.hdr?hdrPrelitPS_:prelitPS_);
+                for(unsigned level=0;level<NorthlightUnlitReceiver::RoomLevelCount&&ok;++level)if(roomPasses&(1u<<level)){
+                    const float occlusionShare=NorthlightUnlitReceiver::RoomAmbientShare[level];
+                    const bool roomAlbedo=occlusionShare<.5f||level==NorthlightUnlitReceiver::RoomSharedTint;
+                    const float daylightInfo[]={in.prelitDaylightCurrent?1.f:0.f,1.f-occlusionShare,roomAlbedo?1.f:0.f,0};
+                    d->SetPixelShaderConstantF(81,daylightInfo,1);
+                    if(mask.bound)d->SetRenderState(D3DRS_STENCILREF,NorthlightUnlitReceiver::RoomRef[level]);
+                    ok=check(quad(),"prelit WMO composite");
+                }
             }
         }
         if(in.profile){
@@ -256,7 +263,7 @@ public:
         if(ok&&separateMaterial){
             NorthlightMaterialProfile::Scope timing(in.materialProfile,NorthlightMaterialProfile::FinalApply,0,true);
             timing.work(uint64_t(in.width)*in.height);
-            d->SetRenderTarget(0,in.target);
+            if(!layers.unlit&&!roomPasses)d->SetRenderTarget(0,in.target);
             d->SetTexture(0,color_);
             bindMaterial(d,in);
             // Volume fog uses c154 earlier in the frame.

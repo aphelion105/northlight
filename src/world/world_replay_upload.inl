@@ -6,6 +6,7 @@ private:
 public:
     void releaseReplayGPU(){
         replayGpuCache.clear();
+        detailBounds.clear();
         replayBuffers.release(fence());
         replayBulkDraws.clear();
     }

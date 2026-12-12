@@ -331,6 +331,12 @@ def main(argv=None):
         print('Building the STAND REPLAY variant: imported context only, not for game installation.')
     if native_static:
         build_native_static(command, output_dll)
+        addon = 'NorthlightSceneWarmup'
+        target = output_dll.parent / 'Interface' / 'AddOns' / addon
+        target.mkdir(parents=True, exist_ok=True)
+        for suffix in ('toc', 'lua'):
+            source = northlight_paths.REPO / 'renderer/windows-package' / addon / f'{addon}.{suffix}'
+            shutil.copyfile(source, target / source.name)
     else:
         link_renderer(command, env, output_dll)
     bundle = output_dll.with_name(FILENAME) if x64 or x86_on12 else built_path(output_dll)

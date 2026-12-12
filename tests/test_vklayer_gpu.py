@@ -1216,6 +1216,11 @@ moon_y, moon_x = round(.17 * H), W//2
 assert lunar_on[moon_y][moon_x] == lunar_off[moon_y][moon_x], 'glare painted over the moon'
 assert lunar_on[moon_y][moon_x + 14][2] > lunar_off[moon_y][moon_x + 14][2] + 5, 'lunar halo missing'
 assert lunar_on[SKY_ROWS:] == lunar_off[SKY_ROWS:], 'lunar halo crossed opaque depth'
+# Fog can change the scene colour. Compare the halo with its own fog-matched control.
+lunar_fog_off, _ = fog_frame('lunar-clear', enabled=1, celestialeffects=0)
+lunar_fog_on, fogged_moon_log = fog_frame('lunar-clear', enabled=1, celestialeffects=1)
+assert 'LUNARGLARE recorded' in fogged_moon_log
+assert lunar_fog_on[moon_y][moon_x + 14][2] > lunar_fog_off[moon_y][moon_x + 14][2] + 5
 assert all(a[3] == b[3] for row, control in zip(lunar_on, lunar_off) for a, b in zip(row, control))
 assert fog_frame('lunar-occluded', enabled=0, celestialeffects=1)[0] == fog_frame('lunar-occluded', enabled=0)[0]
 

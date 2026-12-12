@@ -115,9 +115,12 @@ struct NorthlightFogVolume {
             const unsigned dest=scratch[step&1];
             if(!target(d,dest))return false;
             d->SetTexture(0,texture[source]);pass[1]=float(1u<<step);pass[2]=0;
-            d->SetPixelShaderConstantF(155,pass,1);d->SetPixelShader(step?prefix:prefixFirst);
+            d->SetPixelShaderConstantF(155,pass,1);
+            // Steps 1 through 5 share one shader. RT and texture changes do
+            // not unbind a pixel shader. Never publish a failed sequence.
+            if(step<2&&FAILED(d->SetPixelShader(step?prefix:prefixFirst)))return false;
             // These complete rows were already final when this target was last written.
-            const unsigned settledRows=sizeof(void*)==8&&step>=4?(1u<<(step-4))*cellHeight:0;
+            const unsigned settledRows=step>=4?(1u<<(step-4))*cellHeight:0;
             if(FAILED(draw(d,settledRows)))return false;source=dest;
             mark(labels[step]);
         }

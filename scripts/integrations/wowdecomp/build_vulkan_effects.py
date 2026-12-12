@@ -845,7 +845,10 @@ void main()""", 1).replace("void main()\n{", """void main()
             for i in range(0, len(words), 8):
                 lines.append("    " + ", ".join(words[i:i + 8]) + ",")
             lines.extend(("};", ""))
-    args.output.write_text("\n".join(lines), encoding="ascii", newline="\n")
+    source = "\n".join(lines)
+    signature = hashlib.sha256(source.encode("ascii")).hexdigest()
+    args.output.write_text(f'{source}\nstatic constexpr char kNativePipelineSignature[] = "{signature}";\n',
+                           encoding="ascii", newline="\n")
 
 
 if __name__ == "__main__":

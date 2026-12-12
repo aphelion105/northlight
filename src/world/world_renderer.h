@@ -392,7 +392,7 @@ private:
     uint64_t meshGeneration=0; // committed mesh identity; content signatures decide shadow reuse
     NorthlightEffectsBuckets::Frame* effectsBuckets=nullptr;
     void bucket(NorthlightEffectsBuckets::Bucket b){if(effectsBuckets)effectsBuckets->mark(b);}
-    unsigned probeBlendPublishes=0,probeBlendSlots=0; // 0.3.197: per LOCAL log interval
+    unsigned probeBlendPublishes=0,probeBlendSlots=0,probeCoarseReuses=0; // 0.3.197: per LOCAL log interval
     bool valid=false,failed=false,reportedContext=false;
     std::uint64_t materialLightRevision=0;
     struct AuthoredLightingMemo {
@@ -848,15 +848,15 @@ private:
         const auto elapsed=now-lastShadowView;
         if(valid&&!menuDomain&&lastShadowView!=Clock::time_point{}&&elapsed<std::chrono::milliseconds(250)){
             const auto delta=forward-lastShadowForward;
-            // Defer optional residency work above 45 degrees/second. Cold
-            // casters still draw through the exact bulk upload for this frame.
+            // Avoid new driver allocations above 45 degrees/second. Existing
+            // pages can still accept immutable data in unused ranges.
             const auto threshold=std::chrono::duration<float>(elapsed).count()*.7854f;
             if(NorthlightGI::dot(delta,delta)>threshold*threshold)
                 shadowPromotionResume=now+std::chrono::milliseconds(120);
         }
         lastShadowView=valid&&!menuDomain?now:Clock::time_point{};
         lastShadowForward=forward;
-        gpuScene->native.allowShadowPromotions(now>=shadowPromotionResume);
+        gpuScene->native.allowShadowAllocations(now>=shadowPromotionResume);
     }
     using PendingMesh=NorthlightWorldMeshPublication::Pending<PreparedCommit>;
     std::unique_ptr<PendingMesh> pendingMesh;
@@ -1018,7 +1018,7 @@ private:
 
     LONGLONG terrainCaptureTicks=0,replayCaptureTicks=0;
     LARGE_INTEGER captureFrequency={};
-    unsigned terrainCaptureCalls=0,terrainUPCalls=0,replayCaptureCalls=0,unknownCaptureCalls=0,captureSourceHandoffs=0;
+    unsigned terrainCaptureCalls=0,terrainUPCalls=0,replayCaptureCalls=0,unknownCaptureCalls=0,captureSourceHandoffs=0,captureBoundHits=0;
     NorthlightAdtBounds::Coverage nativeAdtCoverage;
 #ifdef NORTHLIGHT_REPLAY_STAND
     unsigned captureProjectionGets=0,captureProjectionLoans=0;
@@ -1027,6 +1027,7 @@ private:
     unsigned captureWmoProjectionBorrows=0,captureWmoPacketBorrows=0,captureWmoPacketRegisters=0;
 #endif
     NorthlightDetailShadow::Budget detailBudget;
+    NorthlightDetailShadow::LocalBoundsCache detailBounds;
     unsigned detailCandidates=0,detailMaskRejected=0,detailRangeRejected=0,detailBudgetRejected=0,detailBlendRejected=0;
     unsigned rejSmall=0,rejGate=0,rejCut=0,rejBudget=0,rejOther=0; /* task 43: per frame; WORLD CPU capture line */
     std::uint64_t previousCacheHits=0;
@@ -1095,7 +1096,7 @@ private:
     // record before the pointer can be used for a different shader object.
     struct CaptureShader {
         IDirect3DVertexShader9* replacement=nullptr;
-        bool color0W=false,detailDoodad=false;unsigned projectionKind=0;
+        bool color0W=false,detailDoodad=false,detailColumnPosition=false;unsigned projectionKind=0;
         NorthlightShaderConstants::Usage usage;
         NorthlightPointShadow::RigidPoseRows pointRigidRows;
         bool skinned=false,sm1=false,fog=false,wmo=false;
@@ -1985,7 +1986,7 @@ public:
             logf("MODEL snapshot maintenance snapshotEvictions=%u snapshotEvictedBytes=%zu snapshotMs=%.3f indexEvictions=%u indexEvictedBytes=%zu indexMs=%.3f missEvicted=%u missRevision=%u missUnknown=%u missCollision=%u missRevalidated=%u historySlots=2048",
                 m.snapshotEvictions,m.snapshotEvictedBytes,m.snapshotMs,m.indexEvictions,m.indexEvictedBytes,m.indexMs,
                 m.missEvicted,m.missRevision,m.missUnknown,m.missCollision,replaySnapshots.snapshotRevalidationMismatches());}
-        if(captureSampled)logf("MODEL capture metadata batches=%u knownBuffers=%u fallbackBuffers=%u fastSnapshotHits=%u drawHandoffs=%u",replaySnapshots.metadataBatches(),replaySnapshots.metadataHits(),replaySnapshots.metadataFallbacks(),replaySnapshots.fastCacheHits(),captureSourceHandoffs);
+        if(captureSampled)logf("MODEL capture metadata batches=%u knownBuffers=%u fallbackBuffers=%u fastSnapshotHits=%u drawHandoffs=%u boundHits=%u",replaySnapshots.metadataBatches(),replaySnapshots.metadataHits(),replaySnapshots.metadataFallbacks(),replaySnapshots.fastCacheHits(),captureSourceHandoffs,captureBoundHits);
         if(captureSampled)logf("MODEL_SOURCE_LIFETIME frame=%u participants=%zu sharedHits=%u limitMiB=%zu retainedBytes=%zu liveBytes=%zu liveObjects=%zu metadataBytes=%zu gpuIdentityHits=%u gpuReconstructedHits=%u globalIdentityBytes=%zu globalCpuBytes=%zu",rendererFrame,
             replaySnapshots.sharedSourceParticipants(),replaySnapshots.sharedSourceHits(),replaySnapshots.sharedSourceLimit()>>20,replaySnapshots.sharedSourceBytes(),replaySnapshots.sourceLiveBytes(),replaySnapshots.sourceLiveObjects(),replaySnapshots.sharedSourceMetadataBytes(),
             replayGpuCache.stats().identityHits,replayGpuCache.stats().reconstructedHits,NorthlightSourceIdentity::identityLiveBytes.load(std::memory_order_relaxed),NorthlightSourceIdentity::cpuLiveBytes.load(std::memory_order_relaxed));
@@ -2021,8 +2022,8 @@ public:
             acceptedSkinnedTriangleBins[0],acceptedSkinnedTriangleBins[1],acceptedSkinnedTriangleBins[2],acceptedSkinnedTriangleBins[3],acceptedSkinnedTriangleBins[4],acceptedSkinnedTriangleBins[5],smallShadowEarly,smallShadowGI);
         for(auto& n:replayTriangleBins)n=0;for(auto& n:skinnedTriangleBins)n=0;for(auto& n:acceptedTriangleBins)n=0;for(auto& n:acceptedSkinnedTriangleBins)n=0;
         smallShadowEarly=smallShadowGI=0;shadowSelectionDone=false;captureShortfall=false;
-        if(captureSampled)logf("GRASS shadows candidates=%u attempts=%u captured=%u vertices=%u bytes=%zu maskRejected=%u rangeRejected=%u budgetRejected=%u blendRejected=%u range=64",detailCandidates,detailBudget.attempts,detailBudget.draws,detailBudget.vertices,detailBudget.bytes,detailMaskRejected,detailRangeRejected,detailBudgetRejected,detailBlendRejected);
-        detailBudget={};detailCandidates=detailMaskRejected=detailRangeRejected=detailBudgetRejected=detailBlendRejected=0;
+        if(captureSampled)logf("GRASS shadows candidates=%u attempts=%u captured=%u vertices=%u bytes=%zu maskRejected=%u rangeRejected=%u budgetRejected=%u blendRejected=%u range=64 boundsHits=%u boundsScans=%u",detailCandidates,detailBudget.attempts,detailBudget.draws,detailBudget.vertices,detailBudget.bytes,detailMaskRejected,detailRangeRejected,detailBudgetRejected,detailBlendRejected,detailBounds.hits,detailBounds.scans);
+        detailBudget={};detailBounds.beginFrame();detailCandidates=detailMaskRejected=detailRangeRejected=detailBudgetRejected=detailBlendRejected=0;
         lastCapturePhaseReads=capturePhases.clockReads+actorPhases.clockReads;clearCaptureDiagnostics();if(captureSampled)++capturePhaseSerial;
         skinnedCandidates=skinnedBlendRejected=skinnedFadeRejected=skinnedProjectionRejected=skinnedBudgetRejected=skinnedSnapshotRejected=skinnedAccepted=0;otherBlendRejected=otherFadeRejected=otherBudgetRejected=otherProjectionRejected=0;
         captureRejectedBytes=acceptedSkinnedBytes=acceptedOtherBytes=0;nearAdmitted=nearRefused=0;nearBytes=0;nearAnchorReady=false;
@@ -2030,7 +2031,7 @@ public:
         previousCacheHits=terrainBoundsCache.persistentHits();capturedConstantBytes=capturedConstantCalls=0;capturedSM1Draws=capturedRelativeDraws=0;
         if(captureSampled)logf("MODEL capture state rendererFrame=%u pixelBorrows=%u pixelGets=%u samplerPairs=%u",rendererFrame,capturePixelBorrows,capturePixelGets,captureSamplerPairs);
         capturePixelBorrows=capturePixelGets=captureSamplerPairs=0;
-        terrainCaptureTicks=replayCaptureTicks=0;terrainCaptureCalls=terrainUPCalls=replayCaptureCalls=unknownCaptureCalls=captureSourceHandoffs=0;captureSampled=false;
+        terrainCaptureTicks=replayCaptureTicks=0;terrainCaptureCalls=terrainUPCalls=replayCaptureCalls=unknownCaptureCalls=captureSourceHandoffs=captureBoundHits=0;captureSampled=false;
 #ifdef NORTHLIGHT_REPLAY_STAND
         captureProjectionGets=captureProjectionLoans=0;
         terrainCameraGets=terrainCameraBorrows=0;
@@ -3400,6 +3401,7 @@ public:
             NorthlightActorDeformation::Program program;
             if(NorthlightActorDeformation::compile(words.data(),words.size(),program,false,kind)){
                 metadata.skinned=program.skinned;metadata.sm1=program.major==1;
+                metadata.detailColumnPosition=detail&&NorthlightReplayBounds::detail::columnPositionProgram(program);
                 metadata.program=std::make_shared<const NorthlightActorDeformation::Program>(std::move(program));
                 actorPrograms.emplace(shader,metadata.program);
             }
@@ -3971,8 +3973,16 @@ public:
         const size_t readBefore=replaySnapshots.bytesRead();
         replaySnapshots.sampleMaintenance(sample);
         const bool borrowSource=!userVertices&&capturedSource&&capturedDeclaration==p->decl;
+        const auto* bindingMirror=constantEpochSource.mirror;
         auto read=[&]{
             if(borrowSource){bool served=false;if(!replaySnapshots.readShared(p->decl,draw,*capturedSource,p->shared,served,&why,priority,nearby))return false;if(served){p->snapshot.prepare();++captureSourceHandoffs;return true;}}
+            if(reuseNativeShadowBuffers&&!userVertices&&indexed&&bindingMirror&&bindingMirror->knownIndexedStreamZero(current,p->decl)){
+                const auto& stream=bindingMirror->streams[0];
+                bool served=false;
+                if(!replaySnapshots.readBoundIndexed(p->decl,draw,stream.buffer,stream.offset,stream.stride,bindingMirror->indices,
+                                                     p->shared,served,&why,priority,nearby))return false;
+                if(served){p->snapshot.prepare();if(sample)++captureBoundHits;return true;}
+            }
             return userVertices?replaySnapshots.readUP(p->decl,draw,userIndices,userFormat,userVertices,userStride,p->snapshot,&why,priority,nearby):replaySnapshots.read(d,p->decl,draw,p->snapshot,&why,priority,&p->shared,nearby);
         };
         bool captured=read();size_t nearFrom=readBefore;
@@ -4072,7 +4082,7 @@ public:
             const D3DVERTEXELEMENT9* elements=nullptr;UINT n=0;
             NorthlightReplayBounds::Bounds bounds;
             if(!declarationCache.get(p->decl,elements,n)||
-               !NorthlightDetailShadow::bounds(*metadata.program,p->mesh(),elements,n,p->constants,context.inverseView,bounds)||
+               !NorthlightDetailShadow::bounds(*metadata.program,p->mesh(),elements,n,p->constants,context.inverseView,bounds,&detailBounds,p->shared,metadata.detailColumnPosition)||
                NorthlightReplayBounds::outsideSphere(bounds,context.camera,64)){++detailRangeRejected;return;}
             if(!detailBudget.take(p->mesh().vertexCount,p->mesh().byteSize())){++detailBudgetRejected;return;}
         }
@@ -4388,13 +4398,24 @@ public:
         if(normalDiagnosticCapture){lightingCapture.emplace(d,gpuDiagnosticDirectory,diagnosticCapture,frames,rendererFrame,w,h);
             lightingCapture->pointSources(pointTargets.slots(),GetTickCount(),effects.shadows&&quality.pointShadows&&quality.localLights&&quality.localLightLimit,true);}
         prepareWorldShadowState();
+        auto prepareFence=[&]{if(reuseNativeShadowBuffers)frameFence.preallocate(d);};
+        auto timedReplay=[&]{
+            prepareFence();
+            if(uploadWindowStart)uploadWindowTicks=QpcClock::now()-uploadWindowStart;
+            auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Replay);
+            return uploadReplay();
+        };
         if(geometryReady){
         streamBudget.pause();
-        auto prepareFence=[&]{if(reuseNativeShadowBuffers)frameFence.preallocate(d);};
+        if(replayShadows)updateNativeShadowPromotions();
         auto timedTerrain=[&]{prepareFence();auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Terrain);return uploadLiveTerrain();};
-        auto timedReplay=[&]{prepareFence();updateNativeShadowPromotions();if(uploadWindowStart)uploadWindowTicks=QpcClock::now()-uploadWindowStart;auto phase=streamingPhases.measure(NorthlightStreaming::PhaseProfile::Replay);return uploadReplay();};
-        skipReason="terrain";bool terrainUploaded=false;
-        if((directionalShadows&&!(terrainUploaded=timedTerrain()))||(replayShadows&&!timedReplay())){if(terrainUploaded)skipReason="replay";streamBudget.resume();updateStaticCasters(false,&streamBudget);return false;}
+        skipReason="terrain";
+        if(directionalShadows&&!timedTerrain()){
+            streamBudget.resume();updateStaticCasters(false,&streamBudget);return false;
+        }
+        if(directionalReplayBounds&&!timedReplay()){
+            skipReason="replay";streamBudget.resume();updateStaticCasters(false,&streamBudget);return false;
+        }
         streamBudget.resume();
         skipReason="draw";
         if(profile)profile->mark("WorldUpload");
@@ -4442,6 +4463,28 @@ public:
         // With no geometry, no upload/cascade mark closes the world setup.
         // Its elapsed interval can include CPU queue idle; do not bill it to empty point shadows.
         if(profile&&!geometryReady)profile->mark("WorldSetup");
+        bool localReplayUpload=false;
+        if(geometryReady&&replayShadows&&!directionalReplayBounds&&debug==0){
+            // The outgoing point cube still needs its casters during a fade.
+            // Test the final light bank, including flashes and outgoing lights.
+            const bool pointCubes=quality.pointShadows&&NorthlightQuality::localShadowLimit(quality);
+            const auto& lights=atmosphere.lights;
+            localReplayUpload=std::any_of(lights.sources.begin(),lights.sources.begin()+lights.count,
+                [&](const auto& light){return (light.flags&NorthlightLocalLights::Flash)||
+                    (pointCubes&&NorthlightPointShadow::eligible(light)&&
+                     NorthlightLocalLights::valid(light)&&NorthlightPointShadow::visible(light,&localScissorView));});
+            if(localReplayUpload){
+                streamBudget.pause();
+                const bool uploaded=timedReplay();
+                streamBudget.resume();
+                if(!uploaded){skipReason="replay";updateStaticCasters(false,&streamBudget);return false;}
+                if(profile)profile->mark("LocalCasterUpload");
+                bucket(NorthlightEffectsBuckets::Upload);
+            }
+        }
+        if(geometryReady&&replayShadows&&profileSampled())
+            logf("SHADOW_GPU_DEMAND frame=%u directional=%u local=%u packets=%zu",rendererFrame,
+                unsigned(directionalReplayBounds),unsigned(localReplayUpload),replays.size());
         if(geometryReady&&effects.shadows&&debug==0&&quality.pointShadows)renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime);else pointReady=false;
         if(lightingCapture)lightingCapture->pointSources(pointTargets.slots(),GetTickCount(),pointReady);
         if(geometryReady&&effects.shadows&&debug==0)renderFlashShadows(atmosphere.lights,replaysComplete,actorShadows);else flashShadows.invalidate();
@@ -4754,7 +4797,7 @@ public:
             localSelectFrames?double(localOffscreenSum)/localSelectFrames:0.,localArranged,localLighting.widePasses(),localArrangeBefore>0?localArrangeAfter/localArrangeBefore:1.);
             localLighting.resetWork();localSelectUsSum=localSelectUsMax=0;localSelectFrames=0;
             localOffscreenSum=localArranged=0;localArrangeBefore=localArrangeAfter=0;
-            if(frames>1&&NorthlightDiagnostics::enabled())logf("GI probe blend publishes=%u blendedSlots=%u texture=%d",probeBlendPublishes,probeBlendSlots,int(probeAtlas.previous()!=nullptr));
+            if(frames>1&&NorthlightDiagnostics::enabled())logf("GI probe blend publishes=%u blendedSlots=%u texture=%d coarseReused=%u",probeBlendPublishes,probeBlendSlots,int(probeAtlas.previous()!=nullptr),probeCoarseReuses);
             if(active&&frames>1&&NorthlightDiagnostics::enabled()){
                 const auto& r=active->relightStats;
                 logf("GI relight hits=%llu tracedProbes=%llu shapeResets=%llu cacheKiB=%.1f invalidAcrossLight=%llu",(unsigned long long)r.hits,(unsigned long long)r.misses,(unsigned long long)r.resets,double(r.bytes)/1024,(unsigned long long)r.invalidHits);
@@ -4763,7 +4806,7 @@ public:
                 logf("GI cascades layers=2 spacing=8,32 coarseResident=%zu coarseRays=%u coarseStaticOnly=1 priority=near-first",size_t(coarseSlots),std::max(8u,quality.giRays/4));
                 logf("GI local visibility built=%llu reused=%llu failed=%llu bytesPerProbe=648",(unsigned long long)v.built,(unsigned long long)v.reused,(unsigned long long)v.failed);
             }
-            probeBlendPublishes=probeBlendSlots=0;}
+            probeBlendPublishes=probeBlendSlots=probeCoarseReuses=0;}
         if(frames==1||(frames%600==0&&NorthlightDiagnostics::enabled()))logf("HORIZON haze strength=%u start=%u band=%u terrain=%u fog=%u colorKnown=%d fogEnd=%.1f far=%.1f startZ=%.1f tau=%.3f zone=%.3f rgb=%.3f,%.3f,%.3f sun=%.4f,%.4f",
             quality.horizonHaze,quality.horizonHazeStart,quality.horizonHazeBand,quality.horizonHazeTerrain,unsigned(effects.fog),int(horizonHazeState.colorKnown),horizonHazeState.end,farZ,haze.shape[0],
             haze.haze[3]/NorthlightHorizonHaze::Log2e,frameConstants.hazeZone,haze.haze[0],haze.haze[1],haze.haze[2],haze.sun[0],haze.sun[1]);

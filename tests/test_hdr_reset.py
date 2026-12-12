@@ -7,7 +7,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import northlight_pa
 if os.name!='nt':
     raise SystemExit('This x86 Windows CPU fixture requires a Windows host.')
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
-inputs=[fp.src('hdr_presentation.h'),fp.src('forwarders.h'),fp.TESTS/'hdr_reset.cpp',Path(__file__)]
+inputs=[fp.src('hdr_presentation.h'),fp.src('hdr_output_info.h'),fp.src('forwarders.h'),fp.TESTS/'hdr_reset.cpp',Path(__file__)]
 before={str(p):sha(p) for p in inputs};runs=[]
 with tempfile.TemporaryDirectory(prefix='northlight-hdr-reset-') as name:
     for mode in ['ReleaseFast','Debug']:

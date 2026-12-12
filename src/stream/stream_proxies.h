@@ -225,6 +225,14 @@ public:
         p->raw=rawOf&&inner&&takesRaw(p->kind)?rawOf(inner,p->kind):nullptr;
         if(p->kind==Kind::Texture&&p->info.pool==D3::kPoolManaged)SkyMipHash::managedMips().bind(p->raw);
     }   // the newest proxy of an object wins identity
+    void switchVertexBacking(ProxyBase* p,IDirect3DVertexBuffer9* next,IDirect3DVertexBuffer9* raw){
+        std::lock_guard<std::mutex> l(m_);
+        auto entry=byInner_.extract(p->inner);
+        entry.key()=next;
+        byInner_.insert(std::move(entry));
+        p->inner=next;
+        p->raw=raw;
+    }
     void unbindInner(ProxyBase* p){if(p->kind==Kind::Texture){SkyMipHash::managedMips().forget(p->raw);NorthlightParticleTextures::cache().erase(p->raw,p);NorthlightMaterialTextures::cache().erase(p->raw);NorthlightTreeCanopy::forget(p->raw);}p->raw=nullptr;std::lock_guard<std::mutex> l(m_);if(p->inner){auto i=byInner_.find(p->inner);if(i!=byInner_.end()&&i->second==p)byInner_.erase(i);}}
     ProxyBase* findInner(const void* inner){std::lock_guard<std::mutex> l(m_);auto i=byInner_.find(inner);return i==byInner_.end()?nullptr:i->second;}
     // Replay thread (destroy): forget the proxy; the inner entry only if it still names this proxy.

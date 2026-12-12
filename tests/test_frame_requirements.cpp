@@ -11,10 +11,15 @@ int main() {
     auto off=make(q,effects,false);
     assert(!off.geometry&&!off.lighting&&!off.modelNormals&&!off.materials);
     assert(off.screenGroups()==1&&off.geometryGroups()==0);
-    assert(!off.waterMask);
+    assert(!off.waterMask&&!off.sky);
+    q.skyClouds=1;
+    auto clouds=make(q,effects,false);
+    assert(clouds.sky&&!clouds.geometry&&!clouds.fog&&!clouds.waterMask);
+    q.skyClouds=0;
     q.weather=1;
     assert(!make(q,effects,false).waterMask);
     q.weather=0;q.celestialEffects=1;
+    assert(make(q,effects,false).sky);
     assert(make(q,effects,false).waterMask);
     q.celestialEffects=0;
 
@@ -78,6 +83,23 @@ int main() {
     q.localLights=0;
     assert(!make(q,effects,false).local);
 
+    // Evaluate each consumer alone and alongside every other consumer.
+    for(unsigned mask=0;mask<512;++mask){
+        NorthlightQuality::Settings input;
+        input.giStrength=input.localLightLimit=input.shadowProvider=input.skyCloudCoverage=1;
+        input.gi=bool(mask&1);input.worldShadows=bool(mask&2);input.worldFog=bool(mask&4);
+        input.contactAO=bool(mask&8);input.weather=bool(mask&16);input.localLights=bool(mask&32);
+        input.autoBump=bool(mask&64);input.celestialEffects=bool(mask&128);input.skyClouds=bool(mask&256);
+        input.nightBrightness=input.auroraStrength=0;
+        assert(NorthlightQuality::pipelineWork(input)==bool(mask));
+        auto plan=make(input,{bool(input.gi),bool(input.worldShadows),bool(input.worldFog)},input.autoBump);
+        assert(plan.probes==input.gi&&plan.shadows==input.worldShadows&&plan.fog==input.worldFog);
+        assert(plan.ao==input.contactAO&&plan.weather==input.weather&&plan.local==input.localLights);
+        assert(plan.materials==input.autoBump&&plan.sky==(input.celestialEffects||input.skyClouds));
+        assert(plan.geometry==(input.gi||input.worldShadows||input.localLights));
+        input.effects=0;
+        assert(!NorthlightQuality::pipelineWork(input));
+    }
     // AO/weather toggle combinations cannot accidentally acquire another
     // effect's geometry, light, shadow, fog or material resource groups.
     for(unsigned bits=0;bits<256;++bits) {

@@ -101,7 +101,7 @@ struct Store {
     bool native=false,pressureUploadHeadroom=false;
     std::size_t uploadBytes=0;
     NorthlightIntrusiveLRU::List<Slot> uploaded;
-    std::uint64_t uploadHits=0,uploadServed=0,uploadLeased=0,uploadLeasedBytes=0;
+    std::uint64_t uploadHits=0,uploadServed=0,uploadLeased=0,uploadLeasedBytes=0,uploadDirectBytes=0;
     std::size_t uploadLimit()const{
         if(!native)return 0;
         if(pressure)return sizeof(void*)==4?(pressureUploadHeadroom?kCapBytes/2:kCapBytes/4):0;
@@ -165,6 +165,9 @@ template<class O> void attach(Slot& c,const void* raw,const void* exposed,O* own
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
     try{s.registry[raw]=&c;s.registry[exposed]=&c;}catch(...){s.registry.erase(raw);s.registry.erase(exposed);return;}   // raw: what ext->GetStreamSource/GetIndices return
     c.attached=true;c.captureUploads=s.native&&(dynamic||vertex);c.nativeDynamic=s.native&&dynamic;c.vertex=vertex;c.raw=raw;c.exposed=exposed;c.owner=owner;c.ref=[](void* o,bool add){if(add)static_cast<O*>(o)->AddRef();else static_cast<O*>(o)->Release();};c.size=size;c.locks=locks;
+    // A shadow draw can need the first index upload immediately. Retain the
+    // exact replay bytes before the first read has established demand.
+    c.wantUploads=c.nativeDynamic&&!vertex;
 }
 inline void detach(Slot& c){
     if(!c.attached)return;
@@ -319,14 +322,20 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
     auto& s=store();std::lock_guard<std::mutex> guard(s.m);
     if(discard||!source)detail::clearUploads(s,c);
     const auto budget=s.uploadLimit();
+    constexpr auto smallLimit=NorthlightStream::RangeShadowItemBytes;
+    constexpr auto streamedVertexLimit=2*smallLimit;
+    // Grass uploads occupy fixed slots in a larger dynamic VB. Fit a full
+    // buffer's uploads in the existing shared budget without power-of-two slack.
+    const bool streamedVertex=c.nativeDynamic&&c.vertex&&c.size>smallLimit&&c.size<=streamedVertexLimit;
+    const auto itemLimit=streamedVertex?streamedVertexLimit:smallLimit;
     if(!source||!budget||(!c.vertex&&!c.wantUploads)||c.gpuWritten||c.state.load()!=Slot::None||
-       !size||size>NorthlightStream::RangeShadowItemBytes||std::uint64_t(offset)+size>c.size){
+       !size||size>itemLimit||std::uint64_t(offset)+size>c.size){
         // A write that was not retained may overlap an older span.
         if(source)detail::clearUploads(s,c);
         return;
     }
     if(!c.uploads){
-        c.uploads.reset(new(std::nothrow) NorthlightStream::BufferRangeShadow);
+        c.uploads.reset(new(std::nothrow) NorthlightStream::BufferRangeShadow(streamedVertex?itemLimit:0));
         if(!c.uploads)return;
         s.uploaded.append(c);
     }else s.uploaded.touch(c);
@@ -335,7 +344,7 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
     // Keep more small streamed rows within the same x86 address-space
     // budget. The command-stream mirror uses its original granularity.
     constexpr auto minimum=sizeof(void*)==4?1024u:NorthlightStream::RangeShadowMinAllocation;
-    const auto requested=NorthlightStream::BufferRangeShadow::allocationBytes(size,minimum);
+    const auto requested=c.uploads->spanCapacity(size,minimum);
     while(!c.uploads->covers(offset,size)&&budget-s.uploadBytes<requested){
         auto* victim=s.uploaded.oldest();
         if(!victim||victim==&c)break;
@@ -348,7 +357,7 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
 }
 // A hit pins the slot or leases/copies the exact upload bytes. A miss may reserve a whole-buffer fill.
 inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,Slot*& slot,bool& fill,
-                                            std::vector<unsigned char>* uploaded=nullptr,std::shared_ptr<const unsigned char>* lease=nullptr){
+                                            std::vector<unsigned char>* uploaded=nullptr,std::shared_ptr<const unsigned char>* lease=nullptr,bool destination=false){
     slot=nullptr;fill=false;Store& s=store();std::lock_guard<std::mutex> g(s.m);
     auto it=s.registry.find(key);if(it==s.registry.end())return nullptr;
     Slot& c=*it->second;slot=&c;detail::touch(s,c);
@@ -368,7 +377,8 @@ inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,S
             try{uploaded->resize(size);}catch(const std::bad_alloc&){return nullptr;}
             c.uploads->read(uploaded->data(),off,size);s.uploaded.touch(c);
             ++s.uploadHits;s.uploadServed+=size;
-            slot=nullptr; // The reader owns these bytes independently of later writes.
+            if(destination)s.uploadDirectBytes+=size;
+            slot=nullptr; // The destination owns these bytes independently of later writes.
             return uploaded->data();
         }
     }
@@ -405,10 +415,10 @@ inline void setPressure(bool on){
 }
 inline void served(UINT bytes){auto& m=NorthlightLockMeter::state();m.copyServed.fetch_add(1,std::memory_order_relaxed);m.copyServedBytes.fetch_add(bytes,std::memory_order_relaxed);}
 inline void fallback(){NorthlightLockMeter::state().copyFallback.fetch_add(1,std::memory_order_relaxed);}
-struct UploadStats {std::uint64_t hits,served,leased,leasedBytes;std::size_t resident;};
+struct UploadStats {std::uint64_t hits,served,leased,leasedBytes,directBytes;std::size_t resident;};
 inline UploadStats uploadStats(){
     auto& s=store();std::lock_guard<std::mutex> guard(s.m);
-    return {s.uploadHits,s.uploadServed,s.uploadLeased,s.uploadLeasedBytes,s.uploadBytes};
+    return {s.uploadHits,s.uploadServed,s.uploadLeased,s.uploadLeasedBytes,s.uploadDirectBytes,s.uploadBytes};
 }
 inline Refusals takeRefusals(){Store& s=store();std::lock_guard<std::mutex> g(s.m);const auto r=s.refusals;s.refusals={};return r;}
 }

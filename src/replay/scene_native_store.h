@@ -27,7 +27,7 @@ private:
   Entry* first=nullptr;
   size_t capacity=0,liveBytes=0,slot=0;unsigned live=0,owner=0;
   size_t vertexCapacity=0,indexCapacity=0,vertexEnd=0,indexEnd=0;
-  unsigned placements=0;
+  unsigned placements=0;bool appendFailed=false;
   ~Batch(){if(vb)vb->Release();if(ib)ib->Release();}
  };
  struct Entry {
@@ -53,7 +53,7 @@ private:
  using Table=std::unordered_multimap<std::uint64_t,Entry,Prehashed>;
  Table entries_;std::vector<std::unique_ptr<Batch>> batches_;
  Batch* shadowAppend_=nullptr;
- bool nativeShadowPages_=false,shadowPromotionsAllowed_=true;
+ bool nativeShadowPages_=false,shadowAllocationsAllowed_=true;
  NorthlightIntrusiveLRU::List<Entry> probation_;
  std::array<std::vector<Entry*>,2> pending_;
  Entry* oldest_=nullptr;Entry* newest_=nullptr;IDirect3DDevice9* device_=nullptr;UINT maxVertexIndex_=0;
@@ -205,6 +205,33 @@ private:
   if(!m.indices.empty()){const UINT size=UINT(m.indices.size()*4);if(FAILED(device_->CreateIndexBuffer(size,D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&built.ib,nullptr))||!built.ib||!write(built.ib,0,m.indices.data(),size))return false;}
   for(unsigned s=0;s<4;++s)std::swap(e.vb[s],built.vb[s]);std::swap(e.ib,built.ib);probation_.remove(e);e.bytes=m.byteSize();gpu_[e.owner]+=e.bytes;++batchStats_[e.owner].separateUploads;return true;
  }
+ struct AppendSpace {
+  size_t vertices=0,indices=0,meshes=0;
+  void add(const Mesh& mesh){
+   vertices+=mesh.streams[0].bytes.size()+mesh.streams[0].stride-1;
+   indices+=mesh.indices.size()*4;
+   ++meshes;
+  }
+ };
+ bool shadowAppendOnly(unsigned lane)const{
+  return nativeShadowPages_&&lane==index(Consumer::Shadow)&&!shadowAllocationsAllowed_&&!ignoreTime_[lane];
+ }
+ Batch* findShadowAppend(const AppendSpace& need)const{
+  const auto fits=[&](const Batch* b){
+   return b&&b->owner==index(Consumer::Shadow)&&b->placements&&!b->appendFailed&&
+     need.vertices<=b->vertexCapacity-b->vertexEnd&&need.indices<=b->indexCapacity-b->indexEnd&&
+     need.meshes<=PageMemberLimit-b->placements;
+  };
+  if(fits(shadowAppend_))return shadowAppend_;
+  for(auto it=batches_.rbegin();it!=batches_.rend();++it)if(fits(it->get()))return it->get();
+  return nullptr;
+ }
+ bool canAppendShadow(const Mesh& mesh,unsigned lane)const{
+  AppendSpace need;need.add(mesh);
+  const auto& pending=pending_[lane];
+  for(const auto* e:pending)if(auto source=e->source.lock())need.add(*source);
+  return findShadowAppend(need)!=nullptr;
+ }
  void commitPrepared(unsigned lane){
   auto& list=pending_[lane];if(list.empty())return;
   assert(list.size()<=BatchMemberLimit);std::array<Entry*,BatchMemberLimit> members;std::array<Owner,BatchMemberLimit> meshes;size_t memberCount=0,vertices=0,indices=0;
@@ -215,7 +242,12 @@ private:
   for(auto* e:list){reserved_[lane]-=e->reserved;e->reserved=0;e->pending=false;}list.clear();if(!memberCount)return;
   struct Timer {double& target;std::chrono::steady_clock::time_point begin=std::chrono::steady_clock::now();~Timer(){target+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();}} timer{stats_[lane].createMs};
   const bool pages=nativeShadowPages_&&lane==index(Consumer::Shadow);
+  const bool appendOnly=shadowAppendOnly(lane);
   auto* page=pages?shadowAppend_:nullptr;
+  if(appendOnly){
+   AppendSpace need;for(size_t i=0;i<memberCount;++i)need.add(*meshes[i]);
+   page=findShadowAppend(need);
+  }
   auto layout=[&](const Batch* b){
    vertices=b?b->vertexEnd:0;indices=b?b->indexEnd:0;
    for(size_t i=0;i<memberCount;++i){
@@ -230,6 +262,9 @@ private:
   if(page&&(vertices>page->vertexCapacity||indices>page->indexCapacity||page->placements+memberCount>PageMemberLimit)){
    page=nullptr;layout(nullptr);
   }
+  // Admission and publication can see different residency after a trim.
+  // Leave the exact bulk path in charge whenever the page is no longer there.
+  if(appendOnly&&!page)return;
   const size_t vertexOffset=page?page->vertexEnd:0,indexOffset=page?page->indexEnd:0;
   // Select width after rebasing; every encoded index must fit exactly. Keep
   // the conservative 32-bit admission reservation until this physical upload.
@@ -241,13 +276,14 @@ private:
    narrow&=uint64_t(highest)+(at.absoluteIndices?at.vertexBase:0)<=UINT16_MAX;
   }
   const size_t indexWidth=narrow?2:4;indices=indices/4*indexWidth;
+  std::unique_ptr<Batch> allocated;
   auto fail=[&]{
+   if(page&&pages&&!allocated)page->appendFailed=true;
    if(page==shadowAppend_)shadowAppend_=nullptr;
    ++batchStats_[lane].batchFailures;for(size_t i=0;i<memberCount;++i)members[i]->at={};
   };
   const size_t vertexWrite=vertices-vertexOffset,indexWrite=indices-indexOffset;
   const DWORD flags=pages?DWORD(page?D3DLOCK_NOOVERWRITE:D3DLOCK_DISCARD):NorthlightUpload::FreshBufferLock.load();
-  std::unique_ptr<Batch> allocated;
   if(!page){
    const auto vertexCapacity=pages?std::max(vertices,size_t(1u<<20)):vertices;
    const auto indexCapacity=pages?std::max(indices,size_t(256u<<10)):indices;
@@ -324,7 +360,7 @@ public:
  NativeStore(const NativeStore&)=delete;NativeStore& operator=(const NativeStore&)=delete;
  ~NativeStore(){clearAll();}
  void enableNativeShadowPages(){nativeShadowPages_=true;}
- void allowShadowPromotions(bool allowed){shadowPromotionsAllowed_=allowed;}
+ void allowShadowAllocations(bool allowed){shadowAllocationsAllowed_=allowed;}
  void advance(std::uint64_t frame){
   if(frame_==frame)return;orderedFrames_=entries_.empty()||(orderedFrames_&&frame>frame_);frame_=frame;for(unsigned i=0;i<2;++i){ownerScans_[i]={};stats_[i]={};counters_[i]={};attempted_[i]=attempts_[i]=groups_[i]=0;timeDeferred_[i]=false;}
   // Only entries without a source certificate expire with their CPU owner.
@@ -376,11 +412,12 @@ public:
    if(!e.bytes){
     const auto bytes=mesh->byteSize();if(e.first==frame_){++stats_[lane].warmup;return false;}
     const bool batched=batchable(*mesh);
-    if(batched&&lane==index(Consumer::Shadow)&&!shadowPromotionsAllowed_&&!ignoreTime_[lane]){
+    const auto flushFull=[&]{if(batched&&pending_[lane].size()==BatchMemberLimit)commit(lane);};
+    flushFull();
+    if(shadowAppendOnly(lane)&&(!batched||!canAppendShadow(*mesh,lane))){
      ++stats_[lane].uploadDeferred;++stats_[lane].timeDeferred;timeDeferred_[lane]=true;
      return false;
     }
-    const auto flushFull=[&]{if(batched&&pending_[lane].size()==BatchMemberLimit)commit(lane);};
     const auto allowed=[&]{
      // A shared VB/IB is one allocation group, not sixteen independent
      // creations. Separate layouts still consume one group per mesh.
@@ -389,7 +426,7 @@ public:
      if(NorthlightReplayGPU::useCreateTimeBudget()&&!ignoreTime_[lane]&&groups_[lane]&&stats_[lane].createMs>=NorthlightReplayGPU::createBudgetMs()){++stats_[lane].uploadDeferred;++stats_[lane].timeDeferred;timeDeferred_[lane]=true;return false;}
      return true;
     };
-    flushFull();if(!allowed())return false;
+    if(!allowed())return false;
     if(!admit(bytes)){++stats_[lane].admissionRejected;return false;}
     // Admission may submit other work; keep the pending-array and byte bounds valid afterwards.
     flushFull();if(!allowed())return false;

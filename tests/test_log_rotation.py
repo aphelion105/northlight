@@ -102,7 +102,7 @@ checks={
  'Win32 adapter: session check reads with full sharing, never blocks a live writer':'CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING' in r and 'NorthlightLogRotation::recordedSession(head,got)' in r and 'CloseHandle(h)' in r,
  'paths next to the DLL':'L"%lsnorthlight-renderer.log",rootPath' in r and 'L"%lsnorthlight-renderer.prev.log",rootPath' in r,
  'path formatting failure is a no-op':'logRotation=NorthlightLogRotation::Result::Failed;return;' in r,
- 'result reported at start-up (after the version line)':r.index('logf("Northlight renderer 0.3.')<r.index('logf("LOG previous session log northlight-renderer.prev.log rotation=%s error=%lu"'),
+ 'result reported at start-up (after the build identity)':r.index('logf("BUILD identity source=%s built=%s"')<r.index('logf("LOG previous session log northlight-renderer.prev.log rotation=%s error=%lu"'),
  'no rotation work in DllMain':'rotate' not in r[r.index('BOOL WINAPI DllMain'):],
 }
 for k,v in checks.items():print(('PASS ' if v else 'FAIL ')+k)

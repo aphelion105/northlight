@@ -5,6 +5,35 @@
 #include "particle_texture_stats.h"
 #include "fixtures/material_texture_reference.h"
 static void equal(const NorthlightParticleTextures::View& a,const NorthlightParticleTextures::View& b){assert(a.width==b.width&&a.height==b.height&&a.mip==b.mip&&a.format==b.format&&a.revision==b.revision&&a.rgbaHash==b.rgbaHash);assert(!std::memcmp(a.rgba,b.rgba,size_t(a.width)*a.height*4));}
+static void atlasRevisions(){
+    Frozen::Cache old;
+    NorthlightMaterialTextures::Cache now;
+    NorthlightParticleTextures::View a,b;
+    int source,target;
+    std::vector<unsigned char> bytes(128*128*4,17);
+    auto exercise=[&](auto& cache){
+        cache.upload(&source,&source,128,128,0,21,bytes.data(),bytes.size(),512,true,true);
+        assert(cache.copy(&source,&target,nullptr));
+        unsigned char patch[4]={30,50,80,255};
+        for(unsigned x=0;x<16;++x){
+            const auto prior=cache.version(&source);
+            assert(cache.updateRect(&source,&source,128,128,0,21,patch,4,4,x,0,x+1,1,true));
+            assert(cache.version(&source)!=prior);
+        }
+        const auto v=cache.version(&target);
+        assert(cache.copy(&source,&target,nullptr)&&cache.version(&target)!=v);
+        const auto copy=cache.version(&target);
+        assert(cache.copy(&source,&target,nullptr)&&cache.version(&target)==copy);
+        cache.erase(&source);
+    };
+    exercise(old);exercise(now);
+    assert(now.rectChanges==16&&now.hashBuilds==0);
+    for(int i=0;i<2;++i){
+        assert(old.lookup(&target,a)&&now.lookup(&target,b));equal(a,b);
+        assert(now.hashBuilds==1);
+    }
+    std::puts("ATLAS_REVISION_PASS changes=16 copies=3 hashes=1");
+}
 static void edgeCases(){
     using F=NorthlightActorTexture::Format;unsigned cases=0;int key;
     for(unsigned format:{21u,22u,23u,24u,25u,26u,0x31545844u,0x33545844u,0x35545844u}){
@@ -30,7 +59,7 @@ static void edgeCases(){
     for(unsigned value=0;value<256;++value){unsigned packed=0;for(unsigned i=0;i<4;++i)packed+=1u<<(((value>>(2*i))&3)*8);assert(packed==NorthlightActorTexture::SelectorCounts[value]);}
     printf("TEXTURE_EDGE_PASS cases=%u aliasesExact=1 partialBlocksExact=1 truncatedRejected=1 selectorHistogramExact=1\n",cases);
 }
-int main(){Frozen::enabled=true;NorthlightMaterialTextures::enabled=true;edgeCases();Frozen::Cache old;NorthlightMaterialTextures::Cache now;std::vector<unsigned char> raw(1024*1024*4);for(unsigned i=0;i<raw.size();++i)raw[i]=(i*17+i/73)%256;int keys[129];NorthlightParticleTextures::View x,y;
+int main(){Frozen::enabled=true;NorthlightMaterialTextures::enabled=true;atlasRevisions();edgeCases();Frozen::Cache old;NorthlightMaterialTextures::Cache now;std::vector<unsigned char> raw(1024*1024*4);for(unsigned i=0;i<raw.size();++i)raw[i]=(i*17+i/73)%256;int keys[129];NorthlightParticleTextures::View x,y;
  for(unsigned i=0;i<128;++i){old.upload(keys+i,keys+i,128,128,0,21,raw.data(),128*128*4,128*4,true,true);now.upload(keys+i,keys+i,128,128,0,21,raw.data(),128*128*4,128*4,true,true);}
  for(unsigned i=0;i<128;++i){const bool a=old.lookup(keys+i,x),b=now.lookup(keys+i,y);assert(a==b);if(a)equal(x,y);assert(old.version(keys+i)==now.version(keys+i));}
  std::vector<double> times[2];volatile unsigned long long sink=0;

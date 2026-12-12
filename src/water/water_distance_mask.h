@@ -56,11 +56,15 @@ public:
     }
     unsigned targets()const{return unsigned(distance!=nullptr)+unsigned(coverage!=nullptr)+unsigned(distanceMS!=nullptr)+unsigned(coverageMS!=nullptr);}
     bool matches(D3DMULTISAMPLE_TYPE type,DWORD q)const{return distance&&type==samples&&q==quality;}
-    bool prepare(UINT w,UINT h,D3DMULTISAMPLE_TYPE type,DWORD q){
+    bool prepare(UINT w,UINT h,D3DMULTISAMPLE_TYPE type,DWORD q,bool directCoverage=false){
         if(type==samples&&q==quality&&(distance||allocationFailed))return !allocationFailed;
         reset();samples=type;quality=q;
         const bool ms=multisampled(type,q);
-        bool ready=texture(w,h,D3DFMT_R32F,distance,resolved);
+        // A single raster sample already carries binary coverage in the
+        // existing MRT shader's green channel. Publish it for Tideglass.
+        bool wide=directCoverage&&!ms&&texture(w,h,D3DFMT_G32R32F,distance,resolved);
+        if(!wide){drop(resolved);drop(distance);}
+        bool ready=wide||texture(w,h,D3DFMT_R32F,distance,resolved);
         if(ready&&ms){
             ready=texture(w,h,D3DFMT_L8,coverage,coverageResolved)
                 &&SUCCEEDED(device->CreateRenderTarget(w,h,D3DFMT_R32F,type,q,FALSE,&distanceMS,nullptr))
@@ -69,7 +73,7 @@ public:
         }
         auto& merge=ms?mergeMS:mergeSingle;
         if(ready&&(merge||SUCCEEDED(device->CreatePixelShader(ms?kWaterMergeDistanceMSShader:kWaterMergeDistanceShader,&merge)))){
-            logf("WATER distance mask %ux%u R32F ms=%u quality=%lu coverage=%s",w,h,unsigned(type),(unsigned long)q,ms?"L8":"none");
+            logf("WATER distance mask %ux%u %s ms=%u quality=%lu coverage=%s",w,h,wide?"G32R32F":"R32F",unsigned(type),(unsigned long)q,wide?"direct":ms?"L8":"none");
             return true;
         }
         reset();allocationFailed=true;

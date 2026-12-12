@@ -20,7 +20,7 @@
 
     void updateMoonClouds(const char* map){
         moonClouds={};
-        if(!celestialValid||menuDomain||!quality.celestialEffects)return;
+        if(!celestialValid||menuDomain||(!quality.celestialEffects&&!NorthlightQuality::visibleSkyClouds(quality)))return;
         if(celestial.clockOnly)moonClouds.moon[3]=std::max(0.f,1.f-sourceWeights[0]-sourceWeights[1]);
         std::copy_n(celestial.moon.direction,3,moonClouds.moon);
         std::copy_n(celestial.sun.direction,3,moonClouds.sun);

@@ -35,6 +35,7 @@ template<class B> class Reader {
     Slot* pinned=nullptr;
     std::vector<unsigned char> uploaded;
     std::shared_ptr<const unsigned char> leased;
+    bool uploadHeld=false;
 #ifdef NORTHLIGHT_REPLAY_STAND
     using Path=NorthlightCaptureWork::Route::ReadPath;
     void audit(Path path,UINT offset,UINT bytes,bool ok=true)const{
@@ -45,13 +46,16 @@ public:
     explicit Reader(B* b):buffer{b}{}
     Reader(const Reader&)=delete;Reader& operator=(const Reader&)=delete;
     ~Reader(){if(pinned)unpin(*pinned);}
-    HRESULT lock(UINT off,UINT size,void** out) try {
+    // A caller that needs an owned contiguous copy can supply its final storage.
+    // Only the upload gather path writes it; leases and backend locks still return their own bytes.
+    HRESULT lock(UINT off,UINT size,void** out,std::vector<unsigned char>* destination=nullptr) try {
         B* const b=buffer.b;
-        if(!b||!out||buffer.held||pinned||leased||!uploaded.empty())return D3DERR_INVALIDCALL;
+        if(!b||!out||buffer.held||pinned||uploadHeld)return D3DERR_INVALIDCALL;
         if(enabled.load(std::memory_order_relaxed)){
             Slot* slot=nullptr;bool fill=false;
-            if(const unsigned char* bytes=readOrBeginFill(b,off,size,slot,fill,&uploaded,&leased)){ // 0.3.196 (task 12): hit or begin the fill, one mutex acquisition
+            if(const unsigned char* bytes=readOrBeginFill(b,off,size,slot,fill,destination?destination:&uploaded,&leased,destination!=nullptr)){
                 pinned=slot;
+                uploadHeld=!slot;
 #ifdef NORTHLIGHT_REPLAY_STAND
                 audit(Path::Copy,off,size);
 #endif
@@ -95,6 +99,7 @@ public:
         throw;
     }
     HRESULT unlock(){
+        uploadHeld=false;
         leased.reset();
         uploaded.clear();
         if(auto* slot=std::exchange(pinned,nullptr)){unpin(*slot);return D3D_OK;}

@@ -315,7 +315,7 @@
             traceUpload("probe-enter");
             const float activationNow=visualAnimationSeconds(GetTickCount());
             NorthlightWorldProbeAtlas::UploadWork work;
-            const bool complete=probeAtlas.upload(active->map,active->atlas,active->coarseAtlas.get(),activationNow,work,
+            const bool complete=probeAtlas.upload(active->map,active->atlas,active->coarseAtlas,activationNow,work,
                 [&](HRESULT hr,const char* name){return check(hr,name);},updateFrame!=nullptr);
             if(updateFrame){
                 updateFrame->n[Updates::Uploads]+=complete;
@@ -330,7 +330,7 @@
                 else probeAtlas.resetChannelProfile();
             }
             if(!complete)return false;
-            ++probeBlendPublishes;probeBlendSlots+=work.blendedSlots;
+            ++probeBlendPublishes;probeBlendSlots+=work.blendedSlots;probeCoarseReuses+=work.coarseReused;
             uploadedProbeMap=active->map;uploadedSerial=active->serial;
             if(NorthlightFrameParityClock::enabled()&&NorthlightDiagnostics::enabled())
                 logf("GI_ATLAS_PRESENT present=%u serial=%llu request=%llu actor=%llu generation=%llu processed=%u dynamicSolved=%u coarse=%u partial=%u",

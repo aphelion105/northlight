@@ -321,7 +321,9 @@ inline const Key Keys[]={
 };
 // Sky replacement is a consumer in its own right. Godrays need the fog medium.
 // Presentation/HDR and the settings overlay remain available like F10.
-inline bool pipelineWork(const Settings& s){return s.effects&&(s.gi||s.worldShadows||s.worldFog||(s.localLights&&s.localLightLimit)||s.contactAO||s.autoBump||s.weather||s.celestialEffects);}
+inline bool visibleSkyClouds(const Settings& s){return s.skyClouds&&s.skyCloudCoverage;}
+inline bool pipelineWork(const Settings& s){return s.effects&&(s.gi||s.worldShadows||s.worldFog||(s.localLights&&s.localLightLimit)||s.contactAO||s.autoBump||s.weather||s.celestialEffects||
+    visibleSkyClouds(s)||s.nightBrightness||s.auroraStrength);}
 inline bool foreverCelestial(const Settings& s){return s.celestialEffects&&s.celestialStyle;}
 inline bool showOriginalTerrainShadows(const Settings& s,bool directionalRequested,bool ownsDirectional){
     return !s.shadowProvider||!s.disableOriginalTerrainShadows||(directionalRequested&&!ownsDirectional);

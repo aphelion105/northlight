@@ -82,7 +82,7 @@ SIZES = {'D3DMATRIX': 64, 'D3DMATERIAL9': 68, 'D3DLIGHT9': 104, 'D3DCLIPSTATUS9'
          'D3DGAMMARAMP': 1536, 'D3DRECTPATCH_INFO': 20, 'D3DTRIPATCH_INFO': 16, 'D3DCAPS9': 304}
 # Types the stream reads fields of: real layouts (the same field names as d3d9types.h).
 BODIES = {
-    'D3DCAPS9': 'DWORD MaxVertexShaderConst;unsigned char other[300];',
+    'D3DCAPS9': 'DWORD MaxVertexShaderConst,MaxStreams;unsigned char other[296];',
     'D3DSURFACE_DESC': 'D3DFORMAT Format;D3DRESOURCETYPE Type;DWORD Usage;D3DPOOL Pool;D3DMULTISAMPLE_TYPE MultiSampleType;DWORD MultiSampleQuality;UINT Width;UINT Height;',
     'D3DVOLUME_DESC': 'D3DFORMAT Format;D3DRESOURCETYPE Type;DWORD Usage;D3DPOOL Pool;UINT Width;UINT Height;UINT Depth;',
     'D3DVERTEXBUFFER_DESC': 'D3DFORMAT Format;D3DRESOURCETYPE Type;DWORD Usage;D3DPOOL Pool;UINT Size;DWORD FVF;',
@@ -119,6 +119,8 @@ def stub():
     out.append('using D3DDEVTYPE=unsigned;')
     out.append('constexpr unsigned D3DPT_TRIANGLELIST=4,D3DRS_ZENABLE=7,D3DRS_ALPHATESTENABLE=15,D3DRS_ZFUNC=23,D3DRS_ALPHABLENDENABLE=27;')
     out += [f'using {e}=unsigned;' for e in ENUMS]
+    out.append('constexpr unsigned D3DPOOL_DEFAULT=0,D3DUSAGE_WRITEONLY=8,D3DUSAGE_DYNAMIC=0x200,D3DLOCK_DISCARD=0x2000,'
+               'D3DQUERYTYPE_EVENT=8,D3DISSUE_END=1,D3DSBT_PIXELSTATE=2;')
     known = set(SCALARS) | set(ENUMS) | KEYWORDS | {'REFIID', 'REFGUID', 'IUnknown'}
     ifaces = set(EXTRA_IFACES + gf.STREAM_IFACES) | {'IDirect3D9'}
     tokens |= set(BODIES)

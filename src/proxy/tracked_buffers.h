@@ -70,6 +70,14 @@ inline MaterialWriteHook materialWriter(void* raw){
     const auto it=materialGuards.find(raw);
     return it==materialGuards.end()?MaterialWriteHook{}:it->second.hook;
 }
+inline void beforeBufferWrite(const Record& record,UINT offset,UINT size,DWORD flags){
+    if(record.materialGuarded.load(std::memory_order_relaxed)){
+        const auto hook=materialWriter(record.raw);
+        if(hook.beforeWrite)hook.beforeWrite(hook.context);
+    }
+    if(record.spellGuard.load(std::memory_order_relaxed)&&spellHook.write)
+        spellHook.write(spellHook.context,record.raw,offset,size,flags,record.metadata.usage,record.locks.load(std::memory_order_relaxed));
+}
 inline NorthlightCaptureMetadata::ReadLease guardMaterialRead(void* raw,bool index,uint64_t endByte,MaterialWriteHook hook){
     const auto release=[](void* retained){
         {
@@ -127,6 +135,16 @@ template<class T> struct Shape {
         return found->exposed==input?found:nullptr;
     }
 };
+inline bool prepareVertexBacking(IDirect3DVertexBuffer9* vb,UINT offset,UINT size,DWORD flags){
+    const auto* record=Shape<IDirect3DVertexBuffer9>::match(vb);
+    if(!record||record->locks.load(std::memory_order_relaxed))return false;
+    // Resolve the old backing's deferred reads as an actual DISCARD would.
+    // The spare has no logical write yet, so it only needs the guard check.
+    if(flags&D3DLOCK_DISCARD)beforeBufferWrite(*record,offset,size,flags);
+    return !record->locks.load(std::memory_order_relaxed)&&
+        !record->spellGuard.load(std::memory_order_relaxed)&&
+        !record->materialGuarded.load(std::memory_order_relaxed);
+}
 inline bool isWrapped(void* p){
     if(!p)return false;
     std::lock_guard<std::mutex> guard(mutex);auto it=records.find(p);
@@ -303,14 +321,7 @@ public:
         // Mark before entering the driver. Even failed writes conservatively
         // invalidate the old generation. READONLY never advances a generation.
         // Task 34: first of all, before the revision or the lock count move: a deferred draw may read the bytes this write replaces (spell_layer.h onBufferWrite).
-        if(!(flags&D3DLOCK_READONLY)){
-            if(record.materialGuarded.load(std::memory_order_relaxed)){
-                const auto hook=materialWriter(record.raw);
-                if(hook.beforeWrite)hook.beforeWrite(hook.context);
-            }
-            if(record.spellGuard.load(std::memory_order_relaxed)&&spellHook.write)
-                spellHook.write(spellHook.context,record.raw,offset,size,flags,record.metadata.usage,record.locks.load(std::memory_order_relaxed));
-        }
+        if(!(flags&D3DLOCK_READONLY))beforeBufferWrite(record,offset,size,flags);
         // Publish lock admission and its generation together with metadata reads.
         // Driver calls and capture callbacks stay outside the registry lock.
         uint64_t previousRevision;unsigned lockedBefore;
@@ -329,7 +340,6 @@ public:
             rangeWhole|=lockedBefore!=0;
         }
         const bool wasUnsafe=previousRevision==0;
-        if((flags&D3DLOCK_DISCARD)&&discardBytes)NorthlightLockMeter::discard(NorthlightLockMeter::Game,discardBytes);
         // Reuse a content token only for a complete, successful, isolated write
         // whose live replay-side bytes prove unchanged. Partial DISCARD remains
         // invalidating: the driver may replace every byte outside that range.
@@ -349,7 +359,13 @@ public:
             atlas.invalidate(record.raw,offset,size,discard);
             particleWrite={offset,valid?(size?size:UINT(record.metadata.size-offset)):0,!lockedBefore&&valid};
         }
-        HRESULT hr=this->real->Lock(offset,size,data,flags);
+        // Replay can use storage whose last GPU use has retired, while the
+        // capture caches still see a logical DISCARD of the entire buffer.
+        const bool retired=std::is_same_v<T,IDirect3DVertexBuffer9>&&flags==D3DLOCK_DISCARD&&discardBytes&&
+            source.retiredVertexStorage&&source.target==record.exposed&&source.off==offset&&source.size==size;
+        const DWORD driverFlags=retired?D3DLOCK_NOOVERWRITE:flags;
+        if((driverFlags&D3DLOCK_DISCARD)&&discardBytes)NorthlightLockMeter::discard(NorthlightLockMeter::Game,discardBytes);
+        const HRESULT hr=this->real->Lock(offset,size,data,driverFlags);
         // 0.3.192 (CS): the write the stream replays (or a pass-through lock the game writes through) is mirrored into the CPU copy at Unlock.
         if(record.copy.attached&&!(flags&D3DLOCK_READONLY)&&NorthlightReplayCopies::enabled.load(std::memory_order_relaxed)){
             if(FAILED(hr))NorthlightReplayCopies::invalidate(record.copy);else NorthlightReplayCopies::writeLocked(record.copy,pendingWrite,lockedBefore,offset,size,data?*data:nullptr,flags);

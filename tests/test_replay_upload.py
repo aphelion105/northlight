@@ -123,6 +123,7 @@ class WorldRenderer {public:
   ~Replay(){assert(!boundsPending||!*boundsPending);for(auto& p:stream)drop(p);drop(index);}
  };
  IDirect3DDevice9* d;REPLAY_CACHE replayGpuCache;
+ struct DetailBounds {void clear(){}} detailBounds;
  NorthlightReplayBulk::Layout replayBulkLayout;
  NorthlightReplayBulk::DrawList replayBulkDraws;
  std::vector<std::unique_ptr<Replay>> replays;
@@ -208,7 +209,12 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
   cache.store.enableNativeShadowPages();
   const auto initialCreates=d.calls;
   allowPageDiscard=true;
-  const auto first=meshS(240,24,false),second=meshS(480,24,false);
+  const auto indexedMesh=[](unsigned bytes){
+   auto mesh=std::const_pointer_cast<NorthlightDrawSnapshot::Mesh>(meshS(bytes,24,false));
+   mesh->indexed=true;mesh->vertexCount=bytes/24;
+   return mesh;
+  };
+  const auto first=indexedMesh(240),second=indexedMesh(480);
   IDirect3DVertexBuffer9* vb[4]={};
   IDirect3DIndexBuffer9* ib=nullptr;
   NorthlightGpuScene::Placement at{};
@@ -218,6 +224,7 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
   const auto* vertexPage=vb[0];const auto* indexPage=ib;
   assert(at.vertexBase==0&&at.indexStart==0&&d.calls==initialCreates+2);
   drop(vb[0]);drop(ib);
+  cache.store.allowShadowAllocations(false);
   assert(!bind(second));
   cache.beginFrame();assert(!bind(second)&&cache.commitPending()&&bind(second));
   assert(vb[0]==vertexPage&&ib==indexPage&&d.calls==initialCreates+2);
@@ -225,10 +232,32 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
   assert(at.vertexBase==10&&at.indexStart==3);
   assert(!memcmp(vertexData,first->streams[0].bytes.data(),240));
   assert(!memcmp(vertexData+240,second->streams[0].bytes.data(),480));
+  drop(vb[0]);drop(ib);
+  const auto oversized=meshS(24*50000,24,false);
+  assert(!bind(oversized));
+  cache.beginFrame();assert(!bind(oversized)&&!cache.commitPending()&&!bind(oversized));
+  assert(d.calls==initialCreates+2);
+  cache.store.allowShadowAllocations(true);
+  assert(!bind(oversized)&&cache.commitPending()&&bind(oversized));
+  assert(d.calls==initialCreates+4);
+  drop(vb[0]);drop(ib);
+  cache.store.allowShadowAllocations(false);
+  const auto third=indexedMesh(240);
+  assert(!bind(third));
+  cache.beginFrame();assert(!bind(third)&&cache.commitPending()&&bind(third));
+  assert(vb[0]==vertexPage&&ib==indexPage&&d.calls==initialCreates+4);
+  assert(at.vertexBase==30&&at.indexStart==6);
+  assert(!memcmp(vertexData,first->streams[0].bytes.data(),240));
+  assert(!memcmp(vertexData+240,second->streams[0].bytes.data(),480));
+  assert(!memcmp(vertexData+720,third->streams[0].bytes.data(),240));
+  assert(at.absoluteIndices);
+  const auto& indexData=static_cast<Buffer<IDirect3DIndexBuffer9,D3DINDEXBUFFER_DESC>*>(ib)->data;
+  const uint32_t expectedIndices[]={0,1,2,10,11,12,30,31,32};
+  assert(!memcmp(indexData.data(),expectedIndices,sizeof(expectedIndices)));
   drop(vb[0]);drop(ib);cache.clear();
   allowPageDiscard=false;dynLog.clear();
   assert(!alive);
-  puts("PASS native shadow append pages: reused vertex and index buffers, preserved previous and new mesh bytes");
+  puts("PASS native shadow append pages: reused existing ranges during rotation, allocation deferred on page miss, exact mesh bytes");
  }
  // Refused vertex allocation, refused index allocation after a vertex copy,
  // and a lock failure must never publish an incomplete packet.

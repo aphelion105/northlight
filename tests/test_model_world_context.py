@@ -89,8 +89,8 @@ struct Ext {
 struct World {
     bool hasOriginalFog()const{return legacyFogKnown;}
     Ext* d;bool failed=false,valid=false,legacyFogKnown=false,fogProof=false;
-    bool fogRequested=false;
-    NorthlightFrameRequirements::Plan frameRequirements()const{NorthlightFrameRequirements::Plan plan;plan.fog=fogRequested;return plan;}
+    bool fogRequested=false,skyRequested=false,weatherRequested=false;
+    NorthlightFrameRequirements::Plan frameRequirements()const{NorthlightFrameRequirements::Plan plan;plan.fog=fogRequested;plan.sky=skyRequested;plan.weather=weatherRequested;return plan;}
     struct Capture {bool skinned=true;unsigned projectionKind=2;bool fog=true;};
     std::map<IDirect3DVertexShader9*,Capture> captureShaders;
     std::set<IDirect3DVertexShader9*> nativeLightingShaders;
@@ -251,6 +251,15 @@ int main(){
     {Device p;p.depthOK=false;p.world->captureShaders[shader]={};p.beforeDraw(shader);assert(!p.terrain&&p.allocations==0);++cases;}
     for(int tag:{1,0}){Device p;p.vc.entry=tag;p.vc.wmo=tag==0;p.vc.skinned=false;p.beforeDraw(shader);assert(p.terrain&&p.projectionValid);++cases;}
     cameraOK=false;
+    // A missing WMO camera must not discard the main projection and depth
+    // requested by the sky or weather alone. Unrelated targets remain ineligible.
+    for(bool sky:{false,true})for(bool back:{false,true})for(bool depth:{false,true}){
+        Device p;p.vc.wmo=true;p.vc.skinned=false;p.contactAO=false;
+        p.world->skyRequested=sky;p.world->weatherRequested=!sky;
+        p.backTarget=back;p.depthOK=depth;p.beforeDraw(shader);
+        assert(!p.world->hasContext()&&!p.menuScene);
+        assert(p.projectionValid==(back&&depth)&&p.terrain==(back&&depth));++cases;
+    }
     for(unsigned check=0;check<9;++check){
         Device p;p.vc.wmo=true;p.vc.skinned=false;
         if(check==1){p.contactAO=false;p.worldDebug=Device::SsaoView;}

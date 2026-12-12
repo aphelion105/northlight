@@ -17,6 +17,11 @@ cpp=r'''
 #include <cassert>
 #include <string>
 #include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <utility>
 #include <limits>
 #include <cstring>
 #include <io.h>

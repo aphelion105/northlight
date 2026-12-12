@@ -197,12 +197,19 @@
         gpuProfile->mark("PreCelestial"); /* task 45: the rain and water mask preparation (and GPU work still pending from the game's scene) end here, so CelestialDiscs bills the discs and the terrain mask alone */
         // Discs and glare precede the scene copy; the veil follows water.
         const bool celestial=celestialDiscs&&celestialEnabled()&&debugMode==0&&worldDebug==0;
-        const bool renderCelestialSky=celestial&&!skyLayers.native(frame);float sunElevation=0;
+        const bool renderDiscs=celestial&&!skyLayers.native(frame);
+        const bool renderClouds=world&&!debugMode&&!worldDebug&&NorthlightQuality::visibleSkyClouds(world->surfaceSettings())&&!skyLayers.native(frame);
+        const bool renderCelestialSky=renderDiscs||renderClouds;
+        float sunElevation=0;
         publishSkyFlash();
         if(celestial)world->sampleNativeSky(skyLayers.transmission(frame),width,height,frame);
         auto renderCelestial=[&](IDirect3DSurface9* target){
             NorthlightCelestial::Context sky;float inverseView[16],projection[3];
             if(world->celestialContext(sky,inverseView,projection)){sunElevation=sky.sun.direction[2]-sky.horizonSine; /* over the camera's far edge, as the composite's haze band */
+                if(!renderDiscs){
+                    world->renderMoonCloudSky(target,depthTex,width,height,worldMinDepth,worldMaxDepth,hdr.active,nullptr,nullptr);
+                    return;
+                }
                 celestialDiscs->setWeatherGain(world->weatherEffects().discGain()*world->underwaterScale()); /* 0.3.198 (rain): the discs, glare and veil follow the weather */
                 celestialDiscs->setSkyLayers(skyLayers.texture(frame));
                 const bool forever=NorthlightQuality::foreverCelestial(world->surfaceSettings());
@@ -348,7 +355,7 @@
                 bindEffects(ao);if(!legacyComposite())return;
             }
         }
-        if(renderCelestialSky){
+        if(renderDiscs){
             const auto& haze=world->horizonHazeConstants();
             // HDR bloom spreads the visible linear source. The old SDR veil
             // would add a second, amplified halo directly over geometry.
@@ -367,9 +374,8 @@
 #ifdef _WIN64
             if(tideglassDrawn&&tideglassSubmerged())reportTideglassFeature(8,"underwater view drawn");
             reportTideglassSurface();
-#else
-            (void)tideglassDrawn;
 #endif
+            if(tideglassDrawn)gpuProfile->mark("Tideglass");
         }
 #endif
         if(world&&debugMode==0&&worldDebug==0&&world->gradeScene(outputTarget,maskOn?worldDepth:nullptr,linearHdr,

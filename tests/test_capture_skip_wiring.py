@@ -34,7 +34,7 @@ once(r,'NorthlightDrawCapture::capture<userMemory>', 'all production adapters re
 # material/terrain/ready combination, including failed capture and exact arguments.
 # Consumers of fresh replays on the render path.
 for needle,what in [('if(replayShadows)selectShadowReplays();','selection history + fate frame'),
-                    ('(replayShadows&&!timedReplay())','GPU cache LRU/probation clock'),
+                    ('if(directionalReplayBounds&&!timedReplay())','upload before an active directional replay pass'),
                     ('if(directionalShadows&&replayShadows){auto proofs','static dedup proofs require the selected directional provider'),
                     ('if(directionalReplayBounds)pointCalculateReplayBounds();','directional bounds cache resume cursors'),
                     ('renderPointShadows(atmosphere.lights,replaysComplete,actorShadows,rendererFrame,directionalResult.directionalShadowTime)','point cube schedule'),
@@ -42,7 +42,12 @@ for needle,what in [('if(replayShadows)selectShadowReplays();','selection histor
     once(render,needle,what)
 assert render.count('selectShadowReplays(')==1 and w.count('selectShadowReplays()')==1,'selection runs only from render'
 assert ex.count('finishShadowFate();')==1 and 'finishShadowFate' not in w,'fate frame closes only inside the (gated) selection'
-assert render.count('uploadReplay(')==1 and render.count('timedReplay()')==1,'replay upload only via timedReplay'
+assert render.count('uploadReplay(')==1 and render.count('timedReplay()')==2,'directional and local replay use the same upload'
+local=render[render.index('bool localReplayUpload=false;'):render.index('renderPointShadows(atmosphere.lights,')]
+assert local.index('if(geometryReady&&replayShadows&&!directionalReplayBounds&&debug==0)')<local.index('if(localReplayUpload)')<local.index('timedReplay()')
+assert local.index('lights.sources.begin()+lights.count')<local.index('NorthlightLocalLights::Flash')<local.index('NorthlightPointShadow::eligible(light)')<local.index('timedReplay()')
+assert 'NorthlightPointShadow::visible(light,&localScissorView)' in local
+assert render.index('replayJobs_.wait(atmosphereDone);else atmosphereWork(')<render.index('bool localReplayUpload=false;')<render.index('renderFlashShadows(atmosphere.lights,')
 # Point: a frame without replays never commits the schedule.
 body=pt[pt.index('    bool renderPointShadow('):pt.index('    bool renderPointLighting(')]
 assert body.index('if(!fresh){')<body.index('pointSlot().schedule.commit('),'no point commit from a skipped frame'

@@ -114,31 +114,38 @@ static void tideglassInputs(Fixture& fixture){
     const Image native{2,1,D3DFMT_A8R8G8B8,4,{0,0,255,255,0,0,255,255}};
     auto* rainMask=texture(device,rain);
     auto* scene=texture(device,native);
+    Image water{2,1,D3DFMT_G32R32F,8,std::vector<unsigned char>(16)};
+    const float replaced[]={17.25f,2.f,17.25f,2.f};
+    std::memcpy(water.pixels.data(),replaced,sizeof replaced);
+    auto* liquid=texture(device,water);
     ok(device->CreateTexture(2,1,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&output,nullptr));
     ok(output->GetSurfaceLevel(0,&target));
     ok(device->ColorFill(target,nullptr,0xff0000ff));
     ok(device->CreatePixelShader(kTideglassRetainRainShader,&shader));
     ok(device->BeginScene());
     ok(NorthlightHdr::quadState(device,target,2,1));
-    ok(device->SetTexture(0,scene));ok(device->SetTexture(1,rainMask));ok(device->SetPixelShader(shader));
+    ok(device->SetTexture(0,scene));ok(device->SetTexture(1,rainMask));ok(device->SetTexture(4,liquid));
+    const float foreground[]={0.f,1.f,0.f,0.f};
+    ok(device->SetPixelShaderConstantF(0,foreground,1));ok(device->SetPixelShader(shader));
     ok(device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));
-    ok(device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));
+    ok(device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE));
     ok(device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
     ok(NorthlightHdr::drawQuad(device,2,1));
     ok(device->EndScene());
     const auto colour=fixture.pixels(output,2,1);
     assert(colour[0][0]==0.f&&colour[0][2]==1.f);
     assert(std::abs(colour[1][0]-128.f/255.f)<.005f&&std::abs(colour[1][2]-127.f/255.f)<.005f);
-    drop(shader);drop(target);drop(output);drop(scene);drop(rainMask);
+    drop(shader);drop(target);drop(output);drop(scene);drop(rainMask);drop(liquid);
     std::puts("TIDEGLASS_INPUTS_PASS compact coverage and retained precipitation");
 }
-enum class Capture { Bare, Wide, Compact };
+enum class Capture { Bare, Wide, Compact, DirectCoverage };
 enum class Scene { Shore, SmallScissor, SampleMaskStress };
 static std::vector<Pixel> run(Fixture& f,IDirect3DSurface9* game,IDirect3DSurface9* depth,D3DSURFACE_DESC desc,Capture capture,int mixed,bool timing,Scene scene=Scene::Shore){
-    const bool scalar=capture==Capture::Compact,bare=capture==Capture::Bare;
+    const bool direct=capture==Capture::DirectCoverage,bare=capture==Capture::Bare;
+    const bool scalar=capture==Capture::Compact||direct;
     const bool nativeCoverage=timing&&scene!=Scene::SampleMaskStress;
     auto* d=f.d;Meter meter(d);NorthlightWaterRenderer water(&meter,f.ids.data(),f.ids.size());
-    water.setDistanceBackend(scalar);water.setDistanceCaps(scalar,scalar);water.setMrtCaps(true);
+    water.setDistanceBackend(scalar);water.setDistanceCaps(scalar,scalar,direct);water.setMrtCaps(true);
     water.registerVertex(f.vs,f.ids[0].hash,f.vsWords.data(),f.vsWords.size());water.registerPixel(f.ps,f.ids[1].hash,f.psWords.data(),f.psWords.size());
     const unsigned w=desc.Width,h=desc.Height;const D3DVIEWPORT9 vp{0,0,w,h,0,1};
     IDirect3DQuery9 *start=nullptr,*decodeStart=nullptr,*end=nullptr,*freq=nullptr;uint64_t hz=1;
@@ -216,7 +223,7 @@ static std::vector<Pixel> run(Fixture& f,IDirect3DSurface9* game,IDirect3DSurfac
             }else assert(water.resolveMask());
             result=water.maskTextureForDepth(0,1);assert(result);
             D3DSURFACE_DESC image{};ok(result->GetLevelDesc(0,&image));
-            assert(image.Format==(scalar&&!mixed?D3DFMT_R32F:D3DFMT_G32R32F));
+            assert(image.Format==(scalar&&!mixed&&!direct?D3DFMT_R32F:D3DFMT_G32R32F));
         }
         if(!timing&&scalar){
             const bool bounded=frame==1||frame==2||frame==4;
@@ -288,6 +295,15 @@ int main(int argc,char** argv){
                 }
                 std::printf("SHORE pixels=%zu wet=%u mismatch=%u\n",before.size(),wet,diff);std::fflush(stdout);
                 assert(wet>100&&wet<before.size()-100&&!diff);
+                if(nativeSingle){
+                    const auto direct=run(f,game,depth,desc,Capture::DirectCoverage,mixed,false);
+                    assert(direct.size()==after.size());
+                    for(size_t i=0;i<after.size();++i){
+                        assert(direct[i][0]==after[i][0]);
+                        assert(direct[i][1]==(mixed?after[i][1]:float(after[i][0]>0)));
+                    }
+                    std::printf("WATER_DIRECT_COVERAGE_PASS pixels=%zu mixed=%d\n",direct.size(),mixed);
+                }
             }
             drop(depth);drop(game);
         }

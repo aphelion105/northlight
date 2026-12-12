@@ -22,6 +22,9 @@ PREFIX = r'''
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <utility>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -39,6 +42,7 @@ struct SRWLOCK { std::mutex value; };
 #define MAX_PATH 260
 static std::atomic<bool> failOpen{false},failPrint{false},failNewline{false},failFlush{false},failClock{false};
 static std::atomic<unsigned> openCalls{0};
+static std::atomic<bool> blockFlush{false},inFlush{false};
 static void AcquireSRWLockExclusive(SRWLOCK* p){p->value.lock();}
 static void ReleaseSRWLockExclusive(SRWLOCK* p){p->value.unlock();}
 static int QueryPerformanceCounter(LARGE_INTEGER* p){
@@ -50,7 +54,14 @@ static FILE* _wfopen(const wchar_t*,const wchar_t*){++openCalls;if(failOpen.exch
 static int fake_vfprintf(FILE* f,const char* format,va_list args){if(failPrint.exchange(false))return -1;return std::vfprintf(f,format,args);}
 static size_t fake_fwrite(const void* data,size_t size,size_t count,FILE* f){if(failPrint.exchange(false))return 0;return std::fwrite(data,size,count,f);}
 static int fake_fputc(int c,FILE* f){if(failNewline.exchange(false))return EOF;return std::fputc(c,f);}
-static int fake_fflush(FILE* f){if(failFlush.exchange(false))return EOF;return std::fflush(f);}
+static int fake_fflush(FILE* f){
+    if(failFlush.exchange(false))return EOF;
+    if(blockFlush.load()){
+        inFlush=true;
+        while(blockFlush.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return std::fflush(f);
+}
 static wchar_t rootPath[MAX_PATH]={};
 static FILE* logFile=nullptr;
 static std::atomic<unsigned> rotations{0},openCallsAtRotation{0};
@@ -131,7 +142,43 @@ static void stress(){
     std::cout<<"logger extracted source: six writers, 2400 unique intact work lines, 42 concurrent/final report lines; exact calls/bytes, report self-accounting, lazy open, rotation once before the first open, open/write/newline/flush errors, clock failure and timing invariants passed; total_calls="<<accountedCalls<<" bytes="<<accountedBytes<<'\n';
     reset();
 }
-int main(){failures();stress();}
+static bool waitUntil(const std::atomic<bool>& flag){
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(!flag.load()&&std::chrono::steady_clock::now()<until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return flag.load();
+}
+static void buffered(){
+    reset();
+    logf("startup");
+    {
+        BufferedRendererLog writer;
+        assert(writer.attach());
+        blockFlush=true;
+        logf("first batch");
+        assert(waitUntil(inFlush));
+        std::atomic<bool> recorded{false};
+        std::thread render([&]{
+            LogFlushBatch batch;
+            logf("line kept while the disk waits");
+            const std::string oversized(300*1024,'x');
+            logf("%s",oversized.c_str());
+            logf("line kept after overflow");
+            recorded=true;
+        });
+        const bool finished=waitUntil(recorded);
+        blockFlush=false;
+        render.join();
+        assert(finished);
+    }
+    assert(!bufferedRendererLog);
+    logf("shutdown");
+    assert(contents()=="startup\nfirst batch\nline kept while the disk waits\nline kept after overflow\n"
+        "LOGGER droppedLines=1 reason=writer-backlog\nshutdown\n");
+    reset();
+    std::puts("PASS buffered logger: stalled filesystem, complete lines, bounded overflow, ordered shutdown");
+}
+int main(){failures();stress();buffered();}
 '''
 
 OUT.mkdir(exist_ok=True)

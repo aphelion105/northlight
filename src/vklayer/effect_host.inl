@@ -560,13 +560,34 @@ bool hostPrepareDraw(Device* dev,HostFrame& f,const HostPass& p,HostDrawState& d
     return draw.set!=VK_NULL_HANDLE;
 }
 
+// A command buffer may be reset, re-recorded or submitted out of order.
+// Limit the proof to one synchronous world sequence, including actor passes.
+struct HostRowScope {
+    inline static thread_local HostRowScope* active=nullptr;
+    HostRowScope* previous=active;
+    VkCommandBuffer command;
+    VkBuffer buffer=VK_NULL_HANDLE;
+    NorthlightEffectRows::LastUpload<NorthlightEffectRegisters::Rows> upload;
+    explicit HostRowScope(VkCommandBuffer cb):command(cb){active=this;}
+    ~HostRowScope(){
+        active=previous;
+        if(previous)previous->upload.reset();
+    }
+};
+
 void hostRecordRows(Device* dev,VkCommandBuffer cb,const HostFrame& f,const HostPass& p){
     if(p.rows&&p.rowCount){
+        const auto regs=f.regs?f.regs:dev->host.regs;
+        const auto count=std::min(p.rowCount,NorthlightEffectRegisters::Rows);
+        if(auto* scope=HostRowScope::active;scope&&scope->command==cb){
+            if(scope->buffer!=regs){scope->upload.reset();scope->buffer=regs;}
+            if(scope->upload.reuse(p.rows,count))return;
+        }
         // Earlier passes' reads finish before the rows change; the new rows are visible to this pass.
         VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_UNIFORM_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT};
         constexpr auto readers=VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         dev->CmdPipelineBarrier(cb,readers,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&before,0,nullptr,0,nullptr);
-        dev->CmdUpdateBuffer(cb,f.regs?f.regs:dev->host.regs,0,VkDeviceSize(std::min(p.rowCount,NorthlightEffectRegisters::Rows))*16,p.rows);
+        dev->CmdUpdateBuffer(cb,regs,0,VkDeviceSize(count)*16,p.rows);
         VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER,nullptr,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_UNIFORM_READ_BIT};
         dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,readers,0,1,&after,0,nullptr,0,nullptr);
     }

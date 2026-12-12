@@ -563,8 +563,15 @@ public:
     // so the replay does it: before each Present it waits until the graphics card finished the previous frame (one EVENT query issued
     // right after every Present). The game thread is not involved; it stays its frames ahead.
     bool limitGpuLatency=false;
+    void startBufferedLog(){
+        try{
+            auto writer=std::make_unique<BufferedRendererLog>();
+            if(writer->attach())bufferedLog=std::move(writer);
+        }catch(...){}
+    }
     const NorthlightStream::Counters* streamStats=nullptr; // task 45: the command stream's counters (null without CommandStream), read-only for the CPU budget
 private:
+    std::unique_ptr<BufferedRendererLog> bufferedLog;
     IDirect3DQuery9* latencyQuery=nullptr;bool latencyPending=false,latencyFailed=false;std::uint64_t latencyWaits=0;double latencyWaitMs=0;double latencyLastMs=0; /* task 45: the last Present's wait, not reset by logging */
     bool earlySceneSubmit=false;
     unsigned terrainSubmitDraw=0,terrainSubmitBase=0;
@@ -2087,7 +2094,11 @@ private:
             d3d->CheckDeviceFormat(creation.AdapterOrdinal,creation.DeviceType,mode.Format,D3DUSAGE_RENDERTARGET|kUsageQueryPostPixelShaderBlending,D3DRTYPE_SURFACE,D3DFMT_G32R32F):D3DERR_INVALIDCALL;
         const auto blendTarget=[&](D3DFORMAT fmt){return SUCCEEDED(formatHr)&&SUCCEEDED(d3d->CheckDeviceFormat(creation.AdapterOrdinal,creation.DeviceType,mode.Format,D3DUSAGE_RENDERTARGET|kUsageQueryPostPixelShaderBlending,D3DRTYPE_TEXTURE,fmt));};
         const bool scalar=blendTarget(D3DFMT_R32F);
-        water->setDistanceCaps(scalar,scalar&&got&&caps.NumSimultaneousRTs>=3&&blendTarget(D3DFMT_L8));
+        bool directCoverage=false;
+#if defined(NORTHLIGHT_WATER) && defined(_WIN64)
+        directCoverage=cooperativeWaterEnabled&&selectedBackend==NorthlightBackend::Kind::Native&&blendTarget(D3DFMT_G32R32F);
+#endif
+        water->setDistanceCaps(scalar,scalar&&got&&caps.NumSimultaneousRTs>=3&&blendTarget(D3DFMT_L8),directCoverage);
         drop(d3d);
         const bool ok=got&&SUCCEEDED(formatHr)&&caps.NumSimultaneousRTs>=2&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_INDEPENDENTWRITEMASKS)&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS)&&(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING)&&caps.PixelShaderVersion>=D3DPS_VERSION(2,0);
         water->setMrtCaps(ok);
@@ -2809,9 +2820,11 @@ private:
     void skyLayersBefore(D3DPRIMITIVETYPE type,UINT count,NorthlightSkyComposition::Role& role,bool& skyboxFlash,bool& claimed){
         using NorthlightSkyComposition::Role;
         const bool captureLayers=celestialDiscs&&celestialEnabled()&&!debugMode&&!worldDebug;
+        const bool observeAurora=!captureLayers&&enabled&&!failed&&world&&!debugMode&&!worldDebug&&
+            world->auroraMap()=="Northrend";
         const bool needSkyBoundary=enabled&&!failed&&!projectionValid&&!skySeen&&skyProjectionWidth;
         // A proven world band cannot own a sky layer, a clock overlay or the sky boundary.
-        if(!count||(!captureLayers&&!needSkyBoundary)||knownWorldViewport())return;
+        if(!count||(!captureLayers&&!observeAurora&&!needSkyBoundary)||knownWorldViewport())return;
         bool clockCandidate=false;
 #if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
         clockCandidate=captureLayers&&count<=4&&celestialDiscs->canClaimClockArtwork(applied);
@@ -2830,7 +2843,7 @@ private:
 #endif
         if(!skyBand&&!clockOverlay)return;
         if(needSkyBoundary&&band==Band::Sky&&hdrBackTarget())skySeen=true;
-        if(!captureLayers)return;
+        if(!captureLayers&&!observeAurora)return;
         static const bool narrowScope=[] {
             const char* value=std::getenv("NORTHLIGHT_TEST_SKY_NARROW_RAW");
             return value&&std::strcmp(value,"1")==0;
@@ -2840,14 +2853,14 @@ private:
         std::optional<ExtensionDevice::RawScope> raw;
         const auto requireRaw=[&]{if(!raw)raw.emplace(*ext,__FILE__,__LINE__);};
         if(!classifyMirrored)requireRaw();
-        if(skyBand){skyLayers.begin(frame);auroraBegin();}
+        if(skyBand){if(captureLayers)skyLayers.begin(frame);auroraBegin();}
         const unsigned generation=NorthlightMirrorResources::generation.load(std::memory_order_relaxed);
         if(skyTextureFrame!=frame||skyTextureGeneration!=generation){skyTextureFrame=frame;skyTextureGeneration=generation;skyTextures.clear();}
         DWORD blend=0;if(FAILED(ext->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend)))return;
         // The native procedural sky has no M2 material. Its opaque fill is a
         // background; uncatalogued alpha sprites retain their actual opacity.
         if(clockOverlay&&!blend)return;
-        role=skyBand?(blend?Role::Foreground:Role::Background):Role::Unknown;
+        role=captureLayers&&skyBand?(blend?Role::Foreground:Role::Background):Role::Unknown;
         IDirect3DBaseTexture9* texture=nullptr;
         if(SUCCEEDED(ext->GetTexture(0,&texture))&&texture&&texture->GetType()==D3DRTYPE_TEXTURE){
             auto entry=skyTextures.find(texture);
@@ -2865,7 +2878,7 @@ private:
             const auto& m=entry->second;
             // Zul'Drak's animated flash is an unlit M2 using the stock
             // Storm Peaks lightning texture and a separate cloud mask.
-            skyboxFlash=count==32&&m.format==D3DFMT_DXT1&&m.width==m.height&&
+            skyboxFlash=captureLayers&&count==32&&m.format==D3DFMT_DXT1&&m.width==m.height&&
                 ((m.width==128&&m.hash==0xf4227e1c77fc5837ull)||(m.width==64&&m.hash==0x85274eb1582f9328ull)||
                  (m.width==32&&m.hash==0xa32ce8387f6b0f1eull));
             if(skyBand&&NorthlightAuroraNative::candidate(m.hash,m.format,m.width,m.height)){
@@ -2873,6 +2886,7 @@ private:
                 if(auroraDiagnostic.armed())auroraDiagnostic.draw(ext,frame,spellArgs,m.hash);
                 auroraObserve();
             }
+            if(!captureLayers){drop(texture);return;}
 #if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
             if(count<=4&&NorthlightCelestialDiscRenderer::skyTriangles(type)&&hdrBackTarget()&&
                (band==Band::Sky||clockOverlay)){
@@ -2891,7 +2905,7 @@ private:
             else if(count>4&&diagnostics()&&skyLayerWarnings++<16)logf("SKYLAYERS uncatalogued hash=%016llx format=%u size=%ux%u primitives=%u topology=%u",(unsigned long long)m.hash,m.format,m.width,m.height,count,unsigned(type));
         }
         drop(texture);
-        if(!skyBand)return;
+        if(!captureLayers||!skyBand)return;
         if(role==Role::Native){skyLayers.preserveNative();role=Role::Background;}
         if(classifyMirrored&&!raw&&skyLayers.ready(frame)){
             IDirect3DSurface9* target=nullptr;
@@ -3563,7 +3577,7 @@ private:
             // Commit the WMO view only after admitting the depth of the same
             // main-target draw. Legacy clients may still need a later recovery.
             if(wmo&&(!hdrBackTarget()||(!world->wmoContext(vs,rows,admitDepth)&&
-               !(contactAO||worldDebug==SsaoView||world->frameRequirements().fog))))return;
+               !(contactAO||worldDebug==SsaoView||world->frameRequirements().fog||world->frameRequirements().sky||world->frameRequirements().weather))))return;
             if(model&&!screenModel&&!world->modelContext(vs))return;
             if(screenModel)world->menuContext(vs);
             if(tag==1&&world)world->terrainContext();
@@ -3923,8 +3937,17 @@ public:
         cooperativeWaterEnabled=northlightWaterSettings.Open();
         if(*waterAtStartup&&!cooperativeWaterEnabled)
             logf("TIDEGLASS water-core.dll is missing, unreadable or incompatible. Using native water until restart.");
-        if(cooperativeWaterEnabled)
+        if(cooperativeWaterEnabled){
+#if defined(_WIN64) && !defined(NORTHLIGHT_NATIVE_GX)
+            // Resolve immutable client code before the command stream starts.
+            // World snapshots still capture all live water inputs at the draw.
+            (void)NorthlightX64World::worldImage();
+            const auto begin=NorthlightStream::nowNs();
+            (void)NorthlightTideglassX64::waterLayout();
+            logf("TIDEGLASS x64 layout preflight cpuMs=%.3f",double(NorthlightStream::nowNs()-begin)*1e-6);
+#endif
             logf("TIDEGLASS cooperative integration active.");
+        }
 #endif
         try{
             settingsService=NorthlightSettings::acquire(std::filesystem::path(rootPath),waterAtStartup,
@@ -4060,8 +4083,7 @@ public:
         world->setNativeSamplerStateSource(static_cast<IDirect3DDevice9*>(ext),[](void* context,DWORD stage,unsigned mask,DWORD* out){return static_cast<ExtensionDevice*>(static_cast<IDirect3DDevice9*>(context))->knownSamplerStates(stage,mask,out);});
         world->setConstantEpochSource({&mirrorState.constantEpoch,&mirrorState}); /* 0.3.180 (C1): read in place under the draw's gate */
         char skyRoot[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,skyRoot,sizeof skyRoot,nullptr,nullptr);celestialDiscs=std::make_unique<NorthlightCelestialDiscRenderer>(ext,std::string(skyRoot)+"world-cache/celestial");celestialDiscs->setTerrainSource([this]{return world->celestialTerrainGeneration();},[this](unsigned body,const float* matrix){return world->drawCelestialTerrain(body,matrix);},[this](unsigned body){world->noteCelestialTerrainReuse(body);});celestialDiscs->setIdentityMap([this](std::uintptr_t exposed){return mirrorResources.rawOf(exposed,!mirrorState.enabled);});celestialDiscs->setHdrSkyCapture([this]()->IDirect3DSurface9*{return hdrSkyDraw()?hdrSkyTarget():nullptr;});shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());shadowBlobs->setTexturePeek([](void* e,DWORD stage,IDirect3DBaseTexture9*& out){return static_cast<ExtensionDevice*>(e)->peekTexture(stage,out);},ext); /* 0.3.196 (task 12): borrowed stage-0 identity */water=std::make_unique<NorthlightWaterRenderer>(ext);water->setDistanceBackend(native||presentation.dxvk,!presentation.dxvk); logf("D3D9 device wrapped. Ctrl+Shift+F4 UI capture; F7 fog; F8 GI; F9 shadows; F10 all effects; F12 world debug (shadows/GI/volume/normals/SSAO, all with Ctrl+Shift); Ctrl+Shift+F11 settings. Components start ON; GI cache stays warm.");
-        const bool nativeX64=sizeof(void*)==8&&selectedBackend==NorthlightBackend::Kind::Native;
-        if(nativeX64)world->setNativeShadowBufferReuse();
+        if(native)world->setNativeShadowBufferReuse();
         shaderWarmupEnabled=ShaderObjectCount!=0;
         struct StartupHooks {
             Device& device;
@@ -4730,9 +4752,9 @@ public:
             sampledDrawTimers()&&cpuFrequency.QuadPart>0?double(cpuAoActorCapture)*1e6/double(cpuFrequency.QuadPart):-1.0);
         if(sampled()&&diagnostics()&&selectedBackend==NorthlightBackend::Kind::Native&&streamStats){
             const auto copies=NorthlightReplayCopies::uploadStats();
-            logf("NATIVE geometry uploads frame=%u hits=%llu servedBytes=%llu residentBytes=%zu leased=%llu leasedBytes=%llu",frame,
+            logf("NATIVE geometry uploads frame=%u hits=%llu servedBytes=%llu residentBytes=%zu leased=%llu leasedBytes=%llu directBytes=%llu",frame,
                  (unsigned long long)copies.hits,(unsigned long long)copies.served,copies.resident,
-                 (unsigned long long)copies.leased,(unsigned long long)copies.leasedBytes);
+                 (unsigned long long)copies.leased,(unsigned long long)copies.leasedBytes,(unsigned long long)copies.directBytes);
         }
         if(sampled()&&effectCoverage.draws)logf("EFFECT_COVERAGE frame=%u draws=%u binds=%u active=%u pairedDraws=%u resolves=%u reusedResolves=%u maskOverrides=%u shaderLookupsAvoided=%u attachmentsReused=%u",frame,effectCoverage.draws,effectCoverage.bindings,unsigned(effectCoverage.active()),effectCoverage.pairedDraws,effectCoverage.resolveCopies(),effectCoverage.resolveReuses(),effectCoverage.writeMaskOverrides(),gateFrame?effectCoverageShaderSkips:0u,mirrorState.coverageTargetReuses);
         if(gameIndexedPair){
@@ -5506,6 +5528,18 @@ public:
         Device* target=static_cast<Device*>(device);const char* reason="unknown";
         NorthlightStream::StreamDevice::Options options;
         options.creatorLifecycle=selectedBackend==NorthlightBackend::Kind::Native;
+#ifndef NORTHLIGHT_REPLAY_STAND
+        if(options.creatorLifecycle)options.prepareVertexReuse=&NorthlightTrackedBuffers::prepareVertexBacking;
+#ifndef _WIN64
+        // This is a one-time spare allocation, never a probe in the draw loop.
+        // Leave the x86 process reserve plus space for driver-side staging.
+        options.canReserveVertex=[](UINT bytes){
+            MEMORYSTATUSEX status{};status.dwLength=sizeof status;
+            return GlobalMemoryStatusEx(&status)&&NorthlightGeometryMemory::corrected(status.ullAvailVirtual)>=
+                NorthlightGeometryMemory::ProcessReserve+2ull*bytes;
+        };
+#endif
+#endif
         options.framesAhead=framesAhead;options.budget=NorthlightStream::budgetForFramesAhead(framesAhead); /* 0.3.200 (pipeline): StreamFramesAhead, read with CommandStream; the queue budget grows with it (bounded) */
         options.frameSkip=frameSkip; /* 0.3.200 (frame skip): StreamFrameSkip, read with CommandStream */
         options.occlusionLocal=occlusionLocal; /* StreamOcclusionLocal, read with CommandStream */
@@ -5569,6 +5603,9 @@ public:
             if(auto* context=NorthlightStream::StandInputs::currentContext())context->reject();
 #endif
             logf("CSTREAM disabled reason=%s",reason);return device;}
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if(selectedBackend==NorthlightBackend::Kind::Native)target->startBufferedLog();
+#endif
         target->streamStats=&stream->streamCore().q.stats; /* task 45: read-only (relaxed loads) by the CPU budget */
         target->limitGpuLatency=stream->framesAhead()>=2; /* 0.3.200 (pipeline): see Device::limitGpuLatency */
         logf("CSTREAM active gameTid=%lu replayTid=%lu exclusiveGate=%d framesAhead=%u frameSkip=%u occlusionLocal=%d budgetMiB=%u gpuLatencyLimit=%d",NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load(),int(exclusiveOwner),stream->framesAhead(),frameSkip,int(occlusionLocal),unsigned(NorthlightStream::budgetForFramesAhead(framesAhead)>>20),int(target->limitGpuLatency));

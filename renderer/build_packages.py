@@ -81,6 +81,11 @@ PAYLOAD_COMMON = {'celestial-profiles.ini': 'client-config/celestial-profiles.in
                   'appearance-presets/Vibrant.ini': 'client-config/appearance-presets/Vibrant.ini',
                   'appearance-presets/Atmospheric.ini': 'client-config/appearance-presets/Atmospheric.ini'}
 WATER_SETTINGS = ('water.ini', 'water-host.ini')
+SCENE_WARMUP = {
+    f'Interface/AddOns/NorthlightSceneWarmup/NorthlightSceneWarmup.{suffix}':
+    f'renderer/windows-package/NorthlightSceneWarmup/NorthlightSceneWarmup.{suffix}'
+    for suffix in ('toc', 'lua')
+}
 PRESERVE = set(PAYLOAD_COMMON) | set(WATER_SETTINGS)
 DXVK_BACKEND = 'renderer-backends/dxvk/dxvk_d3d9.dll'
 DXVK2_BACKEND = 'renderer-backends/dxvk2/dxvk2_d3d9.dll'
@@ -437,6 +442,8 @@ def build(platform, version, dll, variants, out, stormlib_dir, atmosphere=None, 
     {'windows': windows_runtime, 'mac': mac_runtime, 'linux': linux_runtime}[platform](tree, runtime_pin, lib)
     payload = {n: (fp.REPO / src).read_bytes() for n, src in PAYLOAD_COMMON.items()}
     payload[build_renderer_assets.FILENAME] = resources
+    if platform == "windows":
+        payload.update({name: (fp.REPO / source).read_bytes() for name, source in SCENE_WARMUP.items()})
     if water_info:
         payload['water-core.dll'] = core
         for name in WATER_SETTINGS:

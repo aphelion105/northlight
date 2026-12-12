@@ -10,8 +10,10 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #define VK_NO_PROTOTYPES
 #include <windows.h>
+#include "effect_row_reuse.h"
 #include <vulkan/vulkan.h>
 #include <vulkan/vk_layer.h>
+#include "vulkan_effect_cache.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdarg>
@@ -3063,6 +3065,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool ownedFrame=liquidSurface||staticSun||probeGi.valid||(directCatalogue&&s.cataloguePointShadows);
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
+    HostRowScope rowScope(cb);
     const HostTarget *effect,*water;
     VkFramebuffer maskFb;
     {
@@ -3420,7 +3423,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
                          settings.nightBrightness||settings.staticShadows||settings.catalogueLamps||settings.probeGi||actorMirrorStartup;
     const bool skyEffects=(settings.skyClouds&&settings.skyCloudCoverage)||settings.celestialEffects;
     const bool cloudInputs=liveEffects&&settings.skyClouds&&settings.skyCloudCoverage&&settings.skyCloudVolume;
-    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
+    const auto state=updateFrameState(dev,pass,liveEffects&&(fogInputs||skyEffects||settings.tideglassUnderwater||settings.tideglassSurface||settings.wantsMagmaReceiver()),liveEffects&&(fogInputs||skyEffects),cloudInputs);
     if(markerMode==3){
         auroraWorld(dev,state,settings);
         if(liveEffects&&settings.aurora&&pass.legacySecondary&&dev->aurora.maskResident.load(std::memory_order_acquire))

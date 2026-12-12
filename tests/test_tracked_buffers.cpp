@@ -26,7 +26,7 @@ constexpr HRESULT D3D_OK=0,S_OK=0,E_POINTER=-1,E_NOINTERFACE=-2,D3DERR_INVALIDCA
 constexpr DWORD D3DLOCK_READONLY=16,D3DLOCK_DISCARD=8192,D3DLOCK_NOOVERWRITE=4096;
 enum D3DFORMAT {D3DFMT_UNKNOWN=0,D3DFMT_INDEX16=101,D3DFMT_INDEX32=102,D3DFMT_VERTEXDATA=100};
 struct GUID {uint32_t a;uint16_t b,c;unsigned char d[8];};
-enum D3DPOOL {D3DPOOL_DEFAULT=0,D3DPOOL_MANAGED=1};constexpr DWORD D3DUSAGE_DYNAMIC=512;
+enum D3DPOOL {D3DPOOL_DEFAULT=0,D3DPOOL_MANAGED=1};constexpr DWORD D3DUSAGE_DYNAMIC=512,D3DUSAGE_WRITEONLY=8;
 struct D3DVERTEXBUFFER_DESC {D3DFORMAT Format=D3DFMT_VERTEXDATA;UINT Size=4096;DWORD Usage=8;D3DPOOL Pool=D3DPOOL_DEFAULT;};
 struct D3DINDEXBUFFER_DESC {D3DFORMAT Format=D3DFMT_INDEX16;UINT Size=1024;DWORD Usage=512;D3DPOOL Pool=D3DPOOL_DEFAULT;};
 bool FAILED(HRESULT h){return h<0;}bool SUCCEEDED(HRESULT h){return h>=0;}
@@ -55,11 +55,11 @@ struct Device:IDirect3DDevice9{unsigned refs=1;HRESULT QueryInterface(REFIID,voi
 template<class T>struct Raw final:T{
  using Desc=typename Forward<T>::Desc;
  std::vector<unsigned char> mem;unsigned readLocks=0,lockCalls=0,unlockCalls=0;UINT lastReadSize=0;DWORD lastFlags=0; // mem: a byte-backed buffer (replay copy tests); empty = the single int below
- unsigned refs=1,descGets=0,privateGets=0,privateSets=0;bool failLock=false,failUnlock=false,failDesc=false,failPrivateSet=false,placement=false;int data=42;uint64_t token=0;DWORD tokenSize=8;Desc desc;
+ unsigned refs=1,descGets=0,privateGets=0,privateSets=0;bool failLock=false,failOrdinaryLock=false,failUnlock=false,failDesc=false,failPrivateSet=false,placement=false;int data=42;uint64_t token=0;DWORD tokenSize=8;Desc desc;
  std::mutex privateMutex;
  HRESULT QueryInterface(REFIID,void**)override{return E_NOINTERFACE;}ULONG AddRef()override{return ++refs;}ULONG Release()override{unsigned n=--refs;if(!n){if(placement)this->~Raw();else delete this;}return n;}
  HRESULT GetDevice(IDirect3DDevice9**)override{return E_NOINTERFACE;}
- HRESULT Lock(UINT off,UINT bytes,void** out,DWORD f)override{if(failLock)return D3DERR_INVALIDCALL;++lockCalls;lastFlags=f;if(f&D3DLOCK_READONLY){++readLocks;lastReadSize=bytes;}*out=mem.empty()?static_cast<void*>(&data):static_cast<void*>(mem.data()+off);return S_OK;}
+ HRESULT Lock(UINT off,UINT bytes,void** out,DWORD f)override{if(failLock||(!f&&failOrdinaryLock))return D3DERR_INVALIDCALL;++lockCalls;lastFlags=f;if(f&D3DLOCK_READONLY){++readLocks;lastReadSize=bytes;}*out=mem.empty()?static_cast<void*>(&data):static_cast<void*>(mem.data()+off);return S_OK;}
  HRESULT Unlock()override{++unlockCalls;return failUnlock?D3DERR_INVALIDCALL:S_OK;}
  HRESULT GetDesc(Desc* out)override{++descGets;if(failDesc)return D3DERR_INVALIDCALL;*out=desc;return S_OK;}
  static void checkToken(const GUID& k){const unsigned char tail[]={0x9a,0x55,0x0f,0x7e,0x21,0x66,0x9d,0x4b};assert(k.a==0x6f1d2a4c&&k.b==0x3b7e&&k.c==0x4c21&&!std::memcmp(k.d,tail,8));}
@@ -212,6 +212,42 @@ static void replayWrite(VB b,UINT off,UINT n,DWORD flags,unsigned seed){ // Unlo
 // readSame reads through the RAW pointer, exactly what the capture gets from ext->GetStreamSource/GetIndices (the wrapper is only the stream's write path)
 static bool readSame(VB b,UINT off,UINT n){C::Reader<IDirect3DVertexBuffer9> r(b.raw);void* p=nullptr;assert(r.lock(off,n,&p)==S_OK&&p);const bool same=!std::memcmp(p,b.raw->mem.data()+off,n);assert(r.unlock()==S_OK);return same;}
 
+static void replayDiscardFlags(){
+ Device owner;
+ C::configureNativeReads(true);
+ C::enabled.store(true);
+ VB buffer=makeVB(owner,32u<<20);
+ const unsigned char data[4096]={1,2,3,4};
+ auto& discarded=NorthlightLockMeter::state().frameSite[NorthlightLockMeter::Game];
+ const auto start=discarded.load();
+ buffer.raw->failOrdinaryLock=true;
+ const auto before=NorthlightTrackedBuffers::version(buffer.raw,false);
+ auto upload=[&](UINT offset,bool retired,const unsigned char* bytes,DWORD driverFlags){
+  C::UnlockSourceScope source(bytes,offset,sizeof data,buffer.vb,retired);
+  void* mapped=nullptr;
+  const unsigned calls=buffer.raw->lockCalls;
+  assert(buffer.vb->Lock(offset,sizeof data,&mapped,D3DLOCK_DISCARD)==S_OK);
+  assert(buffer.raw->lastFlags==driverFlags&&buffer.raw->lockCalls==calls+1&&!source.skipped());
+  std::memcpy(mapped,bytes,sizeof data);
+  assert(buffer.vb->Unlock()==S_OK);
+  assert(readSame(buffer,offset,sizeof data)&&buffer.raw->lockCalls==calls+1);
+ };
+ upload(0,false,data,D3DLOCK_DISCARD);
+ assert(discarded.load()==start+(32u<<20));
+ const auto first=NorthlightTrackedBuffers::version(buffer.raw,false);
+ assert(first!=before);
+ const unsigned char next[4096]={5,6,7,8};
+ upload(8192,true,next,D3DLOCK_NOOVERWRITE);
+ assert(discarded.load()==start+(32u<<20));
+ assert(NorthlightTrackedBuffers::version(buffer.raw,false)!=first);
+ assert(std::memcmp(buffer.raw->mem.data()+8192,next,sizeof next)==0);
+
+ freeVB(buffer);
+ C::enabled.store(false);
+ C::configureNativeReads(false);
+ puts("PASS replay DISCARD and retired NOOVERWRITE publish exact capture bytes and advance the logical generation");
+}
+
 static void nativeUploadRanges(){
  Device owner;
  C::configureNativeReads(true);C::enabled.store(true);
@@ -334,8 +370,96 @@ static void nativeUploadRanges(){
  C::advanceFrame();assert(readSame(ring,0,ringBytes));
  calls=ring.raw->lockCalls;assert(readSame(ring,0,64)&&ring.raw->lockCalls==calls);
  freeVB(ring);
+ // The first shadow capture can request indices immediately after the upload.
+ {
+  constexpr UINT bytes=8192;
+  for(const UINT capacity:{bytes,416u<<10}){
+   const UINT offset=capacity==bytes?0:64u<<10;
+   auto* raw=new Raw<IDirect3DIndexBuffer9>;
+   raw->desc.Size=capacity;raw->desc.Usage=D3DUSAGE_DYNAMIC;raw->mem.assign(capacity,0);
+   IDirect3DIndexBuffer9* index=raw;
+   NorthlightTrackedBuffers::wrap<IDirect3DIndexBuffer9,ForwardIDirect3DIndexBuffer9>(&index,&owner,true);
+   const std::vector<unsigned char> indices(bytes,0x33);
+   {
+    C::UnlockSourceScope source(indices.data(),offset,bytes,index);
+    void* data=nullptr;
+    assert(index->Lock(offset,bytes,&data,D3DLOCK_DISCARD)==S_OK);
+    std::memcpy(data,indices.data(),bytes);assert(index->Unlock()==S_OK);
+   }
+   const auto before=raw->lockCalls;
+   C::Reader<IDirect3DIndexBuffer9> reader(raw);
+   void* data=nullptr;
+   assert(reader.lock(offset,bytes,&data)==S_OK&&data);
+   assert(raw->lockCalls==before);
+   assert(!std::memcmp(data,indices.data(),bytes));
+   assert(reader.unlock()==S_OK);
+   index->Release();
+  }
+ }
+ // Two adjacent uploads backed by separate spans gather directly into the snapshot.
+ {
+  constexpr UINT span=8192;
+  auto source=makeVB(owner,span*4);
+  std::vector<unsigned char> payload(span,0x13);
+  for(unsigned i=0;i<2;++i){
+   const UINT offset=i*span;
+   C::UnlockSourceScope upload(payload.data(),offset,span,source.vb);
+   void* written=nullptr;
+   assert(source.vb->Lock(offset,span,&written,i?D3DLOCK_NOOVERWRITE:D3DLOCK_DISCARD)==S_OK);
+   std::memcpy(written,payload.data(),span);assert(source.vb->Unlock()==S_OK);
+   payload.front()=0xc4;
+  }
+  std::vector<unsigned char> snapshot;
+  snapshot.reserve(2*span);
+  C::Reader<IDirect3DVertexBuffer9> reader(source.raw);
+  const auto before=C::uploadStats().directBytes;
+  const auto locks=source.raw->lockCalls;
+  void* data=nullptr;
+  assert(reader.lock(0,span*2,&data,&snapshot)==S_OK&&data==snapshot.data());
+  assert(snapshot.size()==2*span&&snapshot[0]==0x13&&snapshot[span]==0xc4);
+  assert(!std::memcmp(data,source.raw->mem.data(),2*span));
+  assert(reader.lock(0,span,&data)==D3DERR_INVALIDCALL&&source.raw->lockCalls==locks);
+  assert(reader.unlock()==S_OK&&C::uploadStats().directBytes==before+2*span);
+  freeVB(source);
+ }
  C::configureNativeReads(false);C::enabled.store(false);
  puts("PASS native geometry upload ranges, held reads, DISCARD, unmapped writes, pressure and GPU invalidation");
+}
+
+static void nativeStreamedVertexUploads(){
+ {
+  Device owner;
+  constexpr UINT tileBytes=147456, tiles=52;
+  C::configureNativeReads(true);
+  C::enabled.store(true);
+  VB buffer=makeVB(owner,tileBytes*tiles,D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY);
+  std::vector<unsigned char> data(tileBytes);
+  const auto upload=[&](UINT tile,DWORD flags){
+   const auto offset=tile*tileBytes;
+   std::fill(data.begin(),data.end(),static_cast<unsigned char>(tile+1));
+   C::UnlockSourceScope source(data.data(),offset,tileBytes,buffer.vb);
+   void* mapped=nullptr;
+   assert(buffer.vb->Lock(offset,tileBytes,&mapped,flags)==S_OK);
+   std::memcpy(mapped,data.data(),data.size());
+   assert(buffer.vb->Unlock()==S_OK);
+  };
+  for(UINT tile=0;tile<tiles;++tile)upload(tile,tile?D3DLOCK_NOOVERWRITE:D3DLOCK_DISCARD);
+  assert(C::uploadStats().resident==tileBytes*tiles);
+  const auto reads=buffer.raw->readLocks;
+  for(UINT tile=0;tile<tiles;++tile){
+   C::Reader<IDirect3DVertexBuffer9> reader(buffer.raw);
+   void* vertex=nullptr;
+   assert(reader.lock(tile*tileBytes,85104,&vertex)==S_OK);
+   assert(static_cast<unsigned char*>(vertex)[0]==tile+1&&reader.unlock()==S_OK);
+  }
+  assert(buffer.raw->readLocks==reads);
+  upload(0,D3DLOCK_DISCARD);
+  assert(readSame(buffer,tileBytes,85104)&&buffer.raw->readLocks>reads);
+  freeVB(buffer);
+  C::enabled.store(false);
+  C::configureNativeReads(false);
+  puts("PASS native streamed vertex uploads: all tile ranges retained, DISCARD invalidates previous ranges");
+ }
 }
 
 static void readerLifetimeTests(){
@@ -863,7 +987,7 @@ int main(){using namespace NorthlightTrackedBuffers;Device owner;
  raw->AddRef();vb->Release();assert(owner.refs==1&&version(raw,false)==0&&unwrap(raw)==raw);raw->Release();
  auto* ri=new Raw<IDirect3DIndexBuffer9>;IDirect3DIndexBuffer9* ib=ri;wrap<IDirect3DIndexBuffer9,ForwardIDirect3DIndexBuffer9>(&ib,&owner,true);assert(version(ri,true)&&!version(ri,false));ib->Release();assert(owner.refs==1&&records.empty());
  puts("PASS buffer COM ownership, VB/IB identity, normal/DISCARD/NOOVERWRITE writes, READONLY, nested failed lock, failed unlock, ProcessVertices invalidation and reset");
- metadataTests();mirrorExposure();discardMeterTests();copiesTests();readerLifetimeTests();nativeUploadRanges();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
+ metadataTests();mirrorExposure();discardMeterTests();copiesTests();readerLifetimeTests();nativeUploadRanges();nativeStreamedVertexUploads();replayDiscardFlags();unchangedWriteTests<IDirect3DVertexBuffer9>();unchangedWriteTests<IDirect3DIndexBuffer9>();skippedUploadTests<IDirect3DVertexBuffer9>();skippedUploadTests<IDirect3DIndexBuffer9>();spellHookTests();
  managedResetTests<IDirect3DVertexBuffer9>();managedResetTests<IDirect3DIndexBuffer9>();
  materialReadLeaseTests<IDirect3DVertexBuffer9>();materialReadLeaseTests<IDirect3DIndexBuffer9>();
  rangeRevisionTests<IDirect3DVertexBuffer9>();rangeRevisionTests<IDirect3DIndexBuffer9>();

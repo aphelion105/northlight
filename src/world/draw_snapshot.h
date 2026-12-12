@@ -468,7 +468,7 @@ private:
     }
     // Default: charge a resident hit like a miss, preserving capture admission.
     // A private geometry caller may exempt byte reads for fully tracked hits.
-    bool serve(const CacheKey& key,Ref<IDirect3DVertexBuffer9>* vertices,IDirect3DIndexBuffer9* ib,const UINT* extent,std::shared_ptr<const Mesh>* shared,Diagnostics* why,bool& served,bool allowPeer=true){
+    bool serve(const CacheKey& key,Ref<IDirect3DVertexBuffer9>* vertices,IDirect3DIndexBuffer9* ib,const UINT* extent,std::shared_ptr<const Mesh>* shared,Diagnostics* why,bool& served,bool allowPeer=true,bool recordMiss=true){
         served=false;CacheEntry* found=nullptr;
         if(!NORTHLIGHT_SNAPSHOT_COUNTERFACTUAL&&predictionGeneration_!=sources_->generation){predicted_=nullptr;predictionGeneration_=sources_->generation;}
         // Tracked keys only: for them the revalidation branch below is never taken, so the predicted
@@ -477,7 +477,7 @@ private:
             if(predictedEqual(predicted_->key,key)){found=predicted_;++predictHits_;}else ++predictMisses_;}
         if(!found){
             const auto hash=lookupHash(key);auto it=sources_->entries.find(hash);if(it==sources_->entries.end()||!(it->second.key==key)){
-                noteMiss(key,hash,it!=sources_->entries.end());
+                if(recordMiss)noteMiss(key,hash,it!=sources_->entries.end());
                 if(key.tracked)found=sourceAlias(key);
                 if(!found){
                 // Only identical tracking domains and complete current write
@@ -956,21 +956,40 @@ public:
     // cache as an immutable shared mesh and output is left empty. Hits charge
     // admission and the read budget exactly like the equivalent miss.
     // The caller holds the device gate and has proved these are the current
-    // indexed bindings. Only tracked resident hits use the borrowed pointers.
+    // single-stream indexed bindings with stream frequency one.
     bool readResidentIndexed(IDirect3DVertexDeclaration9* declaration,const Draw& draw,const UINT extent[4],
                              IDirect3DVertexBuffer9* vertex,UINT offset,UINT stride,IDirect3DIndexBuffer9* indices,
                              std::shared_ptr<const Mesh>& source){
-        if(!metadata_||!identity_||!version_||chargeResidentHits_||!draw.indexed||
-           !extent[0]||extent[1]||extent[2]||extent[3]||!vertex||!indices||stride<extent[0]||stride>4096)return false;
-        UINT count=0;if(!indexCount(draw,count,nullptr))return false;
+        bool served=false;
+        return !chargeResidentHits_&&tryBoundIndexed(declaration,draw,extent,vertex,offset,stride,indices,
+                                                      source,served,nullptr,false,false)&&served;
+    }
+    // A shadow capture still has to admit and charge a tracked cache hit.
+    // On a miss the caller uses its normal binding and snapshot path.
+    bool readBoundIndexed(IDirect3DVertexDeclaration9* declaration,const Draw& draw,
+                          IDirect3DVertexBuffer9* vertex,UINT offset,UINT stride,IDirect3DIndexBuffer9* indices,
+                          std::shared_ptr<const Mesh>& source,bool& served,Diagnostics* why,bool priority,bool nearby){
+        served=false;
+        UINT extent[4]={};
+        if(!layout(declaration,extent,nullptr))return true;
+        return tryBoundIndexed(declaration,draw,extent,vertex,offset,stride,indices,source,served,why,priority,nearby);
+    }
+private:
+    bool tryBoundIndexed(IDirect3DVertexDeclaration9* declaration,const Draw& draw,const UINT extent[4],
+                         IDirect3DVertexBuffer9* vertex,UINT offset,UINT stride,IDirect3DIndexBuffer9* indices,
+                         std::shared_ptr<const Mesh>& source,bool& served,Diagnostics* why,bool priority,bool nearby){
+        served=false;
+        if(!metadata_||!identity_||!version_||!draw.indexed||
+           !extent[0]||extent[1]||extent[2]||extent[3]||!vertex||!indices||stride<extent[0]||stride>4096)return true;
+        UINT count=0;if(!indexCount(draw,count,nullptr))return true;
         const NorthlightCaptureMetadata::Request requests[]={vertexRequest(vertex,draw,count,offset,stride,extent[0]),
                                                             {indices,true,draw.start,count,true}};
         NorthlightCaptureMetadata::Info live[2]{};
         metadata_(requests,live,2);++metadataBatches_;
-        if(!live[0].known||!live[1].known||!live[0].identity||!live[1].identity||!live[0].revision||!live[1].revision)return false;
+        if(!live[0].known||!live[1].known||!live[0].identity||!live[1].identity||!live[0].revision||!live[1].revision)return true;
         const unsigned indexSize=live[1].format==D3DFMT_INDEX16?2:live[1].format==D3DFMT_INDEX32?4:0;
-        if(!indexSize||(uint64_t(draw.start)+count)*indexSize>live[1].size)return false;
-        priority_=near_=compacted_=false;
+        if(!indexSize||(uint64_t(draw.start)+count)*indexSize>live[1].size)return true;
+        priority_=priority;near_=nearby;compacted_=false;
         // The LRU successor is commonly the next section rendered. Validate
         // it from the live bindings and range revisions before forming a key.
         if(!NORTHLIGHT_SNAPSHOT_COUNTERFACTUAL&&lookup_!=Lookup::Map&&predictionGeneration_==sources_->generation&&predicted_){
@@ -982,23 +1001,24 @@ public:
                k.ib==live[1].identity&&k.version[4]==live[1].revision&&k.ibSize==live[1].size&&k.format==unsigned(live[1].format)&&
                k.tracking[0]==reinterpret_cast<std::uintptr_t>(identity_)&&k.tracking[1]==reinterpret_cast<std::uintptr_t>(version_)&&
                k.tracking[2]==reinterpret_cast<std::uintptr_t>(metadata_)){
-                bool served=false;
-                if(!serveEntry(*predicted_,true,&source,nullptr,served)||!served)return false;
+                if(!serveEntry(*predicted_,true,&source,why,served))return false;
                 ++predictTried_;++predictHits_;++residentIndexedPlanHits_;
                 metadataHits_+=2;++fastCacheHits_;
                 return true;
             }
         }
         D3DVERTEXBUFFER_DESC descriptions[4]={};descriptions[0].Size=live[0].size;
-        bool valid=false,served=false;
+        bool valid=false;
         // makeKey reads the supplied metadata for the only active stream.
         auto key=makeKey(nullptr,extent,draw,declaration,&stride,&offset,descriptions,
                          live[1].identity,live[1].size,live[1].format,valid,live);
         key.version[4]=live[1].revision;
-        if(!valid||!key.tracked||!serve(key,nullptr,nullptr,extent,&source,nullptr,served)||!served)return false;
-        metadataHits_+=2;++fastCacheHits_;
+        if(!valid||!key.tracked)return true;
+        if(!serve(key,nullptr,nullptr,extent,&source,why,served,true,!chargeResidentHits_))return false;
+        if(served){metadataHits_+=2;++fastCacheHits_;}
         return true;
     }
+public:
     // Optional admission probes may reuse tracked resident data without reads,
     // revalidation locks or cache population. A miss leaves the normal path intact.
     template<class GpuLookup=std::nullptr_t>
@@ -1075,8 +1095,9 @@ public:
             if(!reserve(std::size_t(bytes),why))return false;
             auto& raw=rawIndexScratch_;prepareCopy(raw,static_cast<std::size_t>(bytes));void* ptr=nullptr;
             NorthlightReplayCopies::Reader<IDirect3DIndexBuffer9> read(ib.p);
-            if(FAILED(hr=read.lock(UINT(begin),UINT(bytes),&ptr)))return fail(why,Error::Lock,hr);
-            if(ptr){const auto* source=static_cast<const std::uint8_t*>(ptr);raw.assign(source,source+size_t(bytes));}HRESULT unlocked=read.unlock();
+            if(FAILED(hr=read.lock(UINT(begin),UINT(bytes),&ptr,&raw)))return fail(why,Error::Lock,hr);
+            if(ptr&&ptr!=raw.data()){const auto* source=static_cast<const std::uint8_t*>(ptr);raw.assign(source,source+size_t(bytes));}
+            HRESULT unlocked=read.unlock();
             if(FAILED(unlocked))return fail(why,Error::Unlock,unlocked);if(!ptr)return fail(why,Error::Lock);
             if(!decode(raw.data(),n,desc.Format,draw,mesh,low,high,why))return false;
         }else{
@@ -1116,9 +1137,15 @@ public:
             else target.bytes.resize(size);
             if(!reserve(size_t(readBytes[s]),why))return false;void* ptr=nullptr;
             NorthlightReplayCopies::Reader<IDirect3DVertexBuffer9> read(vb.p);
-            if(FAILED(hr=read.lock(UINT(begins[s]),UINT(lockBytes[s]),&ptr)))return fail(why,Error::Lock,hr);
+            if(FAILED(hr=read.lock(UINT(begins[s]),UINT(lockBytes[s]),&ptr,compacted_?nullptr:&target.bytes)))return fail(why,Error::Lock,hr);
             if(ptr){
-                if(!compacted_){const auto* source=static_cast<const std::uint8_t*>(ptr);target.bytes.assign(source,source+size_t(readBytes[s]));target.bytes.resize(size);}
+                if(!compacted_){
+                    if(ptr!=target.bytes.data()){
+                        const auto* source=static_cast<const std::uint8_t*>(ptr);
+                        target.bytes.assign(source,source+size_t(readBytes[s]));
+                    }
+                    target.bytes.resize(size);
+                }
                 else if(appendRuns){
                     const auto* source=static_cast<const std::uint8_t*>(ptr);
                     for(const auto& run:*activeRuns_){

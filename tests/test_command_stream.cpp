@@ -578,9 +578,90 @@ static void nativeParticleUploadRange(){
 #include "particle_texture_stream_scenarios.h"
 #include "buffer_range_shadow_scenarios.h"
 
+namespace NorthlightStream {
+struct ReplayUploadTestAccess {
+    static void upload(Replayer& r,ProxyBase* p,unsigned char value){
+        r.writeBuffer(p,0,1,D3::kLockDiscard,&value);
+    }
+    static void destroy(Replayer& r,ProxyBase* p){
+        p->pendingDestroy.store(1);
+        p->use.store(0);
+        r.destroy(p);
+    }
+};
+}
+
+static void nativeVertexBackingReuse(){
+    struct Fence : TQuery {
+        unsigned issues=0,polls=0;
+        bool ready=false;
+        HRESULT Issue(DWORD flags) override{CHECK(flags==D3::kIssueEnd);++issues;ready=false;return D3D_OK;}
+        HRESULT GetData(void* data,DWORD size,DWORD flags) override{
+            CHECK(!flags&&size==sizeof(BOOL));++polls;
+            if(!ready)return S_FALSE;
+            *static_cast<BOOL*>(data)=1;
+            return S_OK;
+        }
+    };
+    struct Backend : TargetDevice {
+        Fence* fence=nullptr;
+        struct Binding {IDirect3DVertexBuffer9* buffer=nullptr;UINT offset=0,stride=0;} streams[2];
+        HRESULT GetDeviceCaps(D3DCAPS9* caps) override{*caps={};caps->MaxStreams=2;return D3D_OK;}
+        HRESULT CreateQuery(D3DQUERYTYPE type,IDirect3DQuery9** out) override{
+            CHECK(type==D3DQUERYTYPE_EVENT);fence=new Fence;*out=fence;return D3D_OK;
+        }
+        HRESULT SetStreamSource(UINT stream,IDirect3DVertexBuffer9* vb,UINT offset,UINT stride) override{
+            CHECK(stream<2);streams[stream]={vb,offset,stride};return D3D_OK;
+        }
+        HRESULT GetStreamSource(UINT stream,IDirect3DVertexBuffer9** out,UINT* offset,UINT* stride) override{
+            CHECK(stream<2);const auto& b=streams[stream];*out=b.buffer;*offset=b.offset;*stride=b.stride;
+            if(*out)(*out)->AddRef();
+            return D3D_OK;
+        }
+    } backend;
+    StreamCore core;core.target=core.ext=&backend;core.reg.rawOf=[](IUnknown* p,Kind){return p;};
+    Replayer replay(core);
+    replay.prepareVertexReuse=[](IDirect3DVertexBuffer9*,UINT,UINT,DWORD){return true;};
+    constexpr unsigned size=(sizeof(void*)==4?16u:32u)<<20,usage=D3::kUsageDynamic|D3::kUsageWriteOnly;
+    replay.canReserveVertex=[](UINT){return false;};
+    auto* limited=new StreamVertexBuffer(&core,size,usage,0,D3::kPoolDefault,false);
+    CreateArgs limitedCreate{limited,{size,usage,0,D3::kPoolDefault},0};
+    CHECK(replay.createNow(limitedCreate,Cmd::CreateVertexBuffer,nullptr)==D3D_OK&&!backend.fence);
+    ReplayUploadTestAccess::destroy(replay,limited);
+    replay.canReserveVertex=nullptr;
+    auto* proxy=new StreamVertexBuffer(&core,size,usage,0,D3::kPoolDefault,false);
+    CreateArgs create{proxy,{size,usage,0,D3::kPoolDefault},0};
+    CHECK(replay.createNow(create,Cmd::CreateVertexBuffer,nullptr)==D3D_OK);
+    auto* first=static_cast<TVertexBuffer*>(proxy->inner);
+    CHECK(backend.SetStreamSource(0,first,12,24)==D3D_OK);
+    CHECK(backend.SetStreamSource(1,first,36,48)==D3D_OK);
+    const auto upload=[&](unsigned char value){
+        ReplayUploadTestAccess::upload(replay,proxy,value);
+        auto* current=static_cast<TVertexBuffer*>(proxy->inner);
+        CHECK(current->mem[0]==value&&core.reg.findInner(current)==proxy);
+        CHECK(backend.streams[0].buffer==current&&backend.streams[0].offset==12&&backend.streams[0].stride==24);
+        CHECK(backend.streams[1].buffer==current&&backend.streams[1].offset==36&&backend.streams[1].stride==48);
+        return current;
+    };
+    auto* second=upload(11);
+    CHECK(first!=second&&core.reg.findInner(first)==nullptr&&backend.fence->issues==1);
+    CHECK(upload(22)==second&&first->mem[0]==0&&backend.fence->issues==1&&backend.fence->polls==1);
+    backend.fence->ready=true;
+    CHECK(upload(33)==first&&second->mem[0]==22&&backend.fence->issues==2&&backend.fence->polls==2);
+    auto* block=new StreamStateBlock(&core);
+    CreateArgs capture{block,{1},0}; // D3DSBT_ALL captures the current stream binding.
+    CHECK(replay.createNow(capture,Cmd::CreateStateBlock,nullptr)==D3D_OK);
+    CHECK(upload(44)==first);
+    ReplayUploadTestAccess::destroy(replay,block);
+    ReplayUploadTestAccess::destroy(replay,proxy);
+    std::puts("PASS native vertex backing: stable stream offsets, pending EVENT fallback, exact bytes and state-block binding");
+}
+
 int main(int argc,char** argv){
     nativeDrawPackets();
     nativeParticleUploadRange();
+    if(argc==1||std::string(argv[1])=="vertexpool")nativeVertexBackingReuse();
+    if(argc>1&&std::string(argv[1])=="vertexpool")return 0;
     if(argc==1||std::string(argv[1])=="particlewindows")orderedParticleWindows();
     if(argc>1&&std::string(argv[1])=="particlewindows"){std::puts("PASS ordered particle replay windows and barriers");return 0;}
     if(argc>1&&std::string(argv[1])=="coalesceduploads"){coalescedBufferUploads();std::puts("PASS adjacent buffer uploads and exact fallback");return 0;}

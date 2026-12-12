@@ -6,6 +6,7 @@
 #include <vector>
 #include "forwarders.h"
 #include "hdr_presentation.h"
+#include "hdr_output_info.h"
 
 struct SwapSupport:NorthlightHdr::SwapExtension {
     unsigned references=1;std::vector<unsigned> spaces;bool failColor=false;
@@ -44,7 +45,27 @@ static NorthlightHdr::Presentation configured(D3DPRESENT_PARAMETERS& pp){
     pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     NorthlightHdr::Presentation p;p.settings.requested=true;p.active=p.stream=p.dxvk=p.formatsPrepared=true;p.logical=pp;return p;
 }
+static void monitorIdentity(){
+    NorthlightHdr::OutputInfo prior;
+    prior.available=true;prior.monitor=reinterpret_cast<HMONITOR>(1);
+    prior.device[0]=L'A';prior.name="Panel";prior.profile="abc";
+    auto now=prior;
+    now.name.clear();now.profile.clear();now.hdr=true;now.maximum=1200;
+    assert(now.reuseIdentity(prior,false,false));
+    assert(now.name==prior.name&&now.profile==prior.profile&&now.hdr&&now.maximum==1200);
+    assert(!now.reuseIdentity(prior,true,false));
+    assert(!now.reuseIdentity(prior,false,true));
+    now.monitor=reinterpret_cast<HMONITOR>(2);
+    assert(!now.reuseIdentity(prior,false,false));
+    now.monitor=prior.monitor;now.device[0]=L'B';
+    assert(!now.reuseIdentity(prior,false,false));
+    now.device[0]=L'A';prior.profile.clear();
+    assert(!now.reuseIdentity(prior,false,false));
+    std::puts("DISPLAY_IDENTITY_PASS stable forced stale moved renamed retry");
+}
+
 int main(){
+    monitorIdentity();
     unsigned cases=0;
     for(const auto sample:{D3DMULTISAMPLE_NONE,D3DMULTISAMPLE_2_SAMPLES,D3DMULTISAMPLE_4_SAMPLES})for(bool normalize:{false,true}){
         Device d;D3DPRESENT_PARAMETERS pp;auto p=configured(pp);pp.MultiSampleType=sample;d.normalize=normalize;
