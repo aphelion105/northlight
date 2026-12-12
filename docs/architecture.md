@@ -1397,7 +1397,7 @@ for placement bounds, cache compatibility and acceptance requirements.
 | `src/shadows/`, `src/lights/` | Directional/local shadow selection, maps, light identity and scheduling |
 | `src/gi/` | CPU acceleration, probe work and immutable publication |
 | `src/sky/`, `src/water/` | Sky, weather, fog and water producers/consumers |
-| `src/overlay/` | Settings and monitoring UI |
+| `src/overlay/` | Shared Index navigation (`settings_index.h`), labels, groups and search (`settings_index_catalog.h`), and public ImGui widgets (`settings_index_ui.h`). The proxies, Vulkan layer and source-linked client use `settings_panel.cpp` for preview and commit. The ReShade adapter in `src/d3d11/d3d11_settings.h` selects supported controls and owns D3D11 reloads. |
 | `src/generated/`, `src/gamedata/` | Generated headers and derived tables; retain their producer/freshness checks |
 | `src/imgui/` | Vendored UI dependency |
 | `shaders/` | Shader sources/manifests; bytecode and assembly in `compiled/` |

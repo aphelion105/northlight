@@ -13,13 +13,14 @@ capture=r[r.index('    void captureEffectDiagnostics()'):r.index('    void relea
 assert capture.index('if(!scopes&&!fallback)return;')<capture.index('ExtensionDevice::RawScope')
 assert 'renderEffects(' not in capture and 'finishCaptures(' not in capture
 assert 'diagnosticAoRaw' in capture and 'diagnosticAo' in capture and 'capturedThisFrame()' in capture
-scene=capture[capture.index('if(scopes&(World|Materials))'):capture.index('if((scopes&Fog)')]
+scene=capture[capture.index('if(scopes&(World|Materials|Fog))'):capture.index('if((scopes&Fog)')]
 assert '"native-scene"' in scene and '"hdr-linear-scene"' in scene
 assert 'requestNormalGpuDiagnosticCapture' not in scene
 assert 'captureSkippedDiagnostic(frame,w,h)' in capture and 'fpsEligible=0' in capture
 finish=r[r.index('    void finishFrameImpl()'):r.index('bool k12=')]
 assert finish.index('captureEffectDiagnostics();')<finish.index('bool diagnosticFrame=')<finish.index('frameIntervals.sample(')
-assert 'if(!diagnosticFrame&&diagnostics()' in finish
+assert 'if(!diagnosticFrame&&frameIntervalsEnabled()' in finish
+assert 'focus&&!diagnosticFrame,sample' in finish
 hotkey=r[r.index('bool k12='):r.index('key12=k12;')]
 assert 'effects-off' not in hotkey and 'requestNormalGpuDiagnosticCapture()' in hotkey
 products=w[w.index('    void captureProducts('):w.index('    bool captureSkippedDiagnostic(')]
@@ -29,5 +30,7 @@ assert 'if(debug==1||debug==2)return emptyDiagnosticView(targetSurface,w,h,debug
 assert 'world->emptyDiagnosticView(target,desc.Width,desc.Height,worldDebug)' in r
 assert 'if(!owner.diagnosticWorld)owner.world->emptyDiagnosticView(target,desc.Width,desc.Height,owner.worldDebug)' in r
 panel=fp.src('settings_panel.cpp').read_text()
-for scope in ['World','AO','Materials','Fog']:assert 'request('+scope+')' in panel
+assert 'case Page::Diagnostics:captureDiagnostics();' in panel
+commands=panel.split('void captureDiagnostics(){',1)[1].split('\n    void ',1)[0]
+for scope in ['World','AO','Materials','Fog']:assert 'request('+scope+')' in commands
 print('PASS effect diagnostics: independent requests, fresh frame flags, no forced producers, disabled fallback, empty skipped products, capture frame excluded from FPS')

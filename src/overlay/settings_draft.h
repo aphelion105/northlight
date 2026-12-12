@@ -93,6 +93,10 @@ public:
         for(auto i=values.begin();i!=values.end();)i=byId.count(i->first)?std::next(i):values.erase(i);
     }
     const Field* field(unsigned file,const std::string& section,const std::string& key)const{return find(file,section,key);}
+    const Field* lookup(const std::string& id)const{
+        const auto i=byId.find(id);return i==byId.end()?nullptr:&(*fields)[i->second];
+    }
+    void discard(const Field& f){values.erase(f.id());}
     const Field* quality(const std::string& key)const{return find(Quality,"Quality",key);}
     const Field* waterReflectionDistance()const{
         const auto* distance=field(NorthlightSettings::WaterFile,"Water","ReflectionDistance");
@@ -102,6 +106,10 @@ public:
     std::string effective(const Field& f)const{return resolve(f,true,0);}
     std::string saved(const Field& f)const{return resolve(f,false,0);}
     bool edited(const Field& f)const{return values.count(f.id())!=0;}
+    // Indices belong to the current snapshot. bind() removes stale edits.
+    template<class Visit> void forEachEdit(Visit visit)const{
+        for(const auto& edit:values)visit(byId.at(edit.first));
+    }
     // The field writes its own value (not inherited) once the draft is saved.
     bool overrides(const Field& f)const{
         auto d=values.find(f.id());std::string v=d==values.end()?f.overrideValue:d->second;

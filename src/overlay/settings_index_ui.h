@@ -1,0 +1,395 @@
+#pragma once
+// Public ImGui API only. The D3D11 host provides these calls through ReShade.
+// Keep all style changes scoped, including when a window is collapsed or clipped.
+#include "settings_index.h"
+#include <imgui.h>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <type_traits>
+
+namespace NorthlightIndex {
+inline const ImVec4 Ice{.55f,.85f,.93f,1},Ink{.059f,.09f,.114f,1},Panel{.075f,.11f,.137f,1},
+    Text{.93f,.96f,.97f,1},Muted{.63f,.71f,.76f,1},Amber{1,.75f,.46f,1},
+    Line{.16f,.22f,.26f,1},Tray{.126f,.176f,.212f,1},Hover{.16f,.235f,.28f,1},Selected{.14f,.21f,.245f,1};
+struct Theme {
+    int colors=0;
+    explicit Theme(float scale){
+        auto color=[&](ImGuiCol id,const ImVec4& value){ImGui::PushStyleColor(id,value);++colors;};
+        color(ImGuiCol_WindowBg,Panel);color(ImGuiCol_ChildBg,Panel);color(ImGuiCol_PopupBg,Panel);
+        color(ImGuiCol_TitleBg,Ink);color(ImGuiCol_TitleBgActive,Ink);
+        color(ImGuiCol_Text,Text);color(ImGuiCol_TextDisabled,Muted);
+        color(ImGuiCol_Border,Line);color(ImGuiCol_Separator,Line);
+        color(ImGuiCol_TableBorderLight,ImVec4(.115f,.16f,.19f,1));
+        color(ImGuiCol_FrameBg,Tray);color(ImGuiCol_FrameBgHovered,Hover);color(ImGuiCol_FrameBgActive,Selected);
+        color(ImGuiCol_Button,Tray);color(ImGuiCol_ButtonHovered,Hover);color(ImGuiCol_ButtonActive,Selected);
+        color(ImGuiCol_Header,Selected);color(ImGuiCol_HeaderHovered,Hover);color(ImGuiCol_HeaderActive,Selected);
+        color(ImGuiCol_CheckMark,Ice);color(ImGuiCol_SliderGrab,Ice);color(ImGuiCol_SliderGrabActive,Text);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,10*scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding,6*scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,5*scale);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,ImVec2(8*scale,5*scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(8*scale,6*scale));
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(4*scale,4*scale));
+    }
+    ~Theme(){ImGui::PopStyleVar(6);ImGui::PopStyleColor(colors);}
+    Theme(const Theme&)=delete;
+    Theme& operator=(const Theme&)=delete;
+};
+
+inline void hint(const char* label){
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip|ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",label);
+}
+
+// Draw at font size so the panel needs no additional font atlas or texture.
+inline void glyph(Page page,ImVec2 c,float r,ImU32 color){
+    auto* d=ImGui::GetWindowDrawList();
+    const float w=std::max(1.f,.18f*r);
+    auto p=[&](float x,float y){return ImVec2(c.x+r*x,c.y+r*y);};
+    auto line=[&](float a,float b,float x,float y){d->AddLine(p(a,b),p(x,y),color,w);};
+    auto ring=[&](float x,float y,float a){d->AddCircle(p(x,y),a*r,color,16,w);};
+    auto box=[&](float x,float y,float a,float b){d->AddRect(p(x,y),p(a,b),color,w,0,w);};
+    switch(page){
+    case Page::Overview:for(float x:{-1.f,.15f})for(float y:{-1.f,.15f})box(x,y,x+.83f,y+.83f);break;
+    case Page::Pinned:
+        line(-.64f,-.89f,.64f,-.89f);line(-.86f,.36f,.86f,.36f);line(0,.36f,0,1.05f);
+        for(float x:{-1.f,1.f}){line(x*.46f,-.89f,x*.46f,-.1f);line(x*.46f,-.1f,x*.86f,.36f);}break;
+    case Page::Lighting:
+        ring(0,0,.49f);
+        for(int i=0;i<8;i++){const float a=i*.785398f,x=std::cos(a),y=std::sin(a);line(.74f*x,.74f*y,x,y);}break;
+    case Page::Shadows:ring(-.26f,-.26f,.71f);ring(.26f,.26f,.71f);break;
+    case Page::ShadowRange:
+        for(float x:{-1.f,1.f})for(float y:{-1.f,1.f}){line(x,y,.4f*x,y);line(x,y,x,.4f*y);}break;
+    case Page::Materials:
+        for(float y:{-.55f,0.f,.55f}){line(-1,y,0,y+.44f);line(0,y+.44f,1,y);}
+        line(-1,-.55f,0,-1);line(0,-1,1,-.55f);break;
+    case Page::Spells:
+        for(float x:{-1.f,1.f})for(float y:{-1.f,1.f})line(.73f*x,0,0,y);
+        line(.75f,-1,.75f,-.48f);line(.5f,-.74f,1,-.74f);break;
+    case Page::Atmosphere:
+        ring(-.4f,-.3f,.5f);ring(.34f,-.39f,.61f);
+        for(float x:{-.6f,0.f,.6f})line(x,.42f,x-.16f,1);break;
+    case Page::Celestial:ring(-.18f,.15f,.78f);ring(.48f,-.52f,.42f);break;
+    case Page::Water:
+        for(float y:{-.6f,0.f,.6f}){line(-1,y,-.46f,y-.22f);line(-.46f,y-.22f,.46f,y+.22f);line(.46f,y+.22f,1,y);}break;
+    case Page::Regional:ring(0,-.42f,.54f);line(-1,.06f,1,.06f);line(-.7f,.5f,.7f,.5f);line(-1,.94f,1,.94f);break;
+    case Page::Grading:ring(0,0,1);for(float x:{-.45f,.45f})ring(x,-.25f,.14f);ring(0,.39f,.14f);break;
+    case Page::Renderer:box(-1,-.84f,1,.46f);line(0,.46f,0,1);line(-.55f,1,.55f,1);break;
+    case Page::Performance:line(-1,0,-.53f,0);line(-.53f,0,-.22f,-.94f);line(-.22f,-.94f,.22f,.94f);line(.22f,.94f,.53f,0);line(.53f,0,1,0);break;
+    case Page::Diagnostics:ring(-.2f,-.2f,.74f);line(.32f,.32f,1,1);line(-.2f,-.58f,-.2f,-.1f);line(-.2f,.1f,-.2f,.24f);break;
+    default:break;
+    }
+}
+
+inline void pinButton(Navigation& index,const std::string& id){
+    const bool pinned=index.pinned(id);
+    const float h=ImGui::GetFrameHeight();
+    if(ImGui::InvisibleButton("##pin",ImVec2(h,h),ImGuiButtonFlags_EnableNav))index.togglePin(id);
+    const ImVec2 a=ImGui::GetItemRectMin();
+    const auto color=ImGui::GetColorU32(pinned?Ice:Muted);
+    glyph(Page::Pinned,{a.x+h*.5f,a.y+h*.5f},h*.25f,
+        pinned||ImGui::IsItemHovered()?color:ImGui::GetColorU32(ImGuiCol_TextDisabled,.54f));
+    hint(pinned?"Remove from Pinned":"Pin for this session");
+}
+inline bool toggle(const char* id,bool& on){
+    const float h=ImGui::GetFrameHeight(),w=h*1.48f;
+    const bool clicked=ImGui::InvisibleButton(id,ImVec2(w,h),ImGuiButtonFlags_EnableNav);
+    if(clicked)on=!on;
+    const auto a=ImGui::GetItemRectMin();
+    auto* draw=ImGui::GetWindowDrawList();
+    const auto track=on?(ImGui::IsItemHovered()?Text:Ice):(ImGui::IsItemHovered()?Muted:ImVec4(.29f,.36f,.41f,1));
+    draw->AddRectFilled({a.x,a.y+h*.12f},{a.x+w,a.y+h*.88f},ImGui::GetColorU32(track),h*.4f);
+    draw->AddCircleFilled({a.x+(on?w-h*.38f:h*.38f),a.y+h*.5f},h*.26f,ImGui::GetColorU32(on?Ink:Text),16);
+    return clicked;
+}
+
+// Both choices stay visible, even in a narrow ReShade panel.
+inline bool skyStyle(bool& forever){
+    const float gap=ImGui::GetStyle().ItemInnerSpacing.x;
+    const float available=ImGui::GetContentRegionAvail().x;
+    const float minimum=std::max(ImGui::CalcTextSize("Default").x,ImGui::CalcTextSize("Forever").x)
+                        +2*ImGui::GetStyle().FramePadding.x;
+    const bool stacked=available<2*minimum+gap;
+    const float width=stacked?available:std::floor((available-gap)*.5f);
+    bool next=forever;
+    ImGui::BeginGroup();
+    for(bool choice:{false,true}){
+        if(choice&&!stacked)ImGui::SameLine(0,gap);
+        const bool selected=choice==forever;
+        if(selected){
+            ImGui::PushStyleColor(ImGuiCol_Button,Ice);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Ice);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive,Ice);
+            ImGui::PushStyleColor(ImGuiCol_Text,Ink);
+        }
+        if(ImGui::Button(choice?"Forever":"Default",{width,0}))next=choice;
+        if(selected)ImGui::PopStyleColor(4);
+    }
+    ImGui::EndGroup();
+    if(next==forever)return false;
+    forever=next;
+    return true;
+}
+
+// Keep ImGui's slider ID, precision, keyboard navigation and Ctrl+click editor.
+// WantTextInput belongs to the whole context. Only the active control from the
+// preceding frame can be the editor. ReShade exposes no imgui_internal API.
+struct Sliders {
+    ImGuiID active=0;
+    int activeFrame=-1;
+
+    template<class T>
+    bool draw(T& value,T low,T high,const char* format,bool numericInput=true,int multiplier=1){
+        const auto id=ImGui::GetID("##value");
+        const int frame=ImGui::GetFrameCount();
+        const bool editing=numericInput&&active==id&&activeFrame==frame-1&&ImGui::GetIO().WantTextInput;
+        const float h=ImGui::GetFrameHeight(),width=ImGui::GetContentRegionAvail().x;
+        const float bar=std::max(1.f,width-std::min(h*2.1f,width*.48f));
+        ImGui::SetNextItemWidth(bar);
+        if(!editing){
+            for(const auto col:{ImGuiCol_FrameBg,ImGuiCol_FrameBgActive,ImGuiCol_FrameBgHovered,ImGuiCol_SliderGrab,ImGuiCol_SliderGrabActive,ImGuiCol_Text})
+                ImGui::PushStyleColor(col,ImVec4(0,0,0,0));
+        }
+        const auto flags=numericInput?ImGuiSliderFlags_AlwaysClamp:ImGuiSliderFlags_NoInput;
+        bool changed;
+        if constexpr(std::is_same_v<T,int>)changed=ImGui::SliderInt("##value",&value,low,high,format,flags);
+        else changed=ImGui::SliderFloat("##value",&value,low,high,format,flags);
+        if(!editing)ImGui::PopStyleColor(6);
+        const bool held=ImGui::IsItemActive();
+        if(held){active=id;activeFrame=frame;}
+        if(editing||!ImGui::IsItemVisible())return changed;
+
+        char label[48];
+        if constexpr(std::is_same_v<T,int>){
+            if(multiplier!=1&&value==0)std::snprintf(label,sizeof label,"Default");
+            else std::snprintf(label,sizeof label,format,value*multiplier);
+        }else std::snprintf(label,sizeof label,format,double(value));
+        const auto size=ImGui::CalcTextSize(label);
+        auto* draw=ImGui::GetWindowDrawList();
+        const auto a=ImGui::GetItemRectMin();
+        const float y=a.y+h*.5f,r=h*.25f;
+        const float x=a.x+r,end=std::max(x,a.x+std::min(bar,width-size.x-h*.35f)-r);
+        const float fraction=high>low?float(value-low)/float(high-low):0.f;
+        const float dot=x+(end-x)*std::clamp(fraction,0.f,1.f);
+        draw->AddLine({x,y},{end,y},ImGui::GetColorU32(ImGuiCol_TextDisabled,.36f),h*.15f);
+        draw->AddLine({x,y},{dot,y},ImGui::GetColorU32(Ice),h*.15f);
+        if(held)draw->AddCircle({dot,y},r*1.35f,ImGui::GetColorU32(Ice),16,1.5f);
+        draw->AddCircleFilled({dot,y},r,ImGui::GetColorU32(Text),16);
+        draw->AddText({a.x+width-size.x,y-size.y*.5f},ImGui::GetColorU32(held?Ice:Text),label);
+        return changed;
+    }
+};
+
+inline bool beginRows(const char* id){
+    if(!ImGui::BeginTable(id,3,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_BordersInnerH))return false;
+    ImGui::TableSetupColumn("Setting",ImGuiTableColumnFlags_WidthStretch,1.15f);
+    ImGui::TableSetupColumn("Value",ImGuiTableColumnFlags_WidthStretch,1.f);
+    ImGui::TableSetupColumn("Pin",ImGuiTableColumnFlags_WidthFixed,ImGui::GetFrameHeight());
+    return true;
+}
+
+inline bool saveButton(const char* label,bool enabled){
+    ImGui::BeginDisabled(!enabled);
+    if(enabled){
+        ImGui::PushStyleColor(ImGuiCol_Button,Ice);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,Text);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,Muted);
+        ImGui::PushStyleColor(ImGuiCol_Text,Ink);
+    }
+    const bool clicked=ImGui::Button(label);
+    if(enabled)ImGui::PopStyleColor(4);
+    ImGui::EndDisabled();
+    return clicked;
+}
+
+// Changes belong to the host. Undo after iteration so erasing an edit cannot
+// invalidate the container used to populate this popup.
+template<class List>
+inline void review(std::size_t count,List list){
+    ImGui::BeginDisabled(!count);
+    if(ImGui::Button("Changes"))ImGui::OpenPopup("##changes");
+    ImGui::EndDisabled();
+    hint("Review unsaved settings and undo individual edits.");
+    const float h=ImGui::GetFontSize();
+    const auto screen=ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSizeConstraints({std::min(h*27,screen.x*.9f),0},{std::min(h*34,screen.x*.95f),screen.y*.62f});
+    if(ImGui::BeginPopup("##changes")){
+        if(!count)ImGui::CloseCurrentPopup();
+        ImGui::TextColored(Ice,"%zu unsaved change%s",count,count==1?"":"s");
+        list();
+        ImGui::EndPopup();
+    }
+}
+
+inline bool undoRow(const char* id,const char* name,const std::string& context,const std::string& before,const std::string& after){
+    ImGui::PushID(id);
+    ImGui::Separator();
+    const bool undo=ImGui::SmallButton("Undo");
+    ImGui::SameLine();
+    ImGui::TextWrapped("%s",name);
+    ImGui::TextDisabled("%s",context.c_str());
+    ImGui::TextWrapped("%s  ->  %s",before.c_str(),after.c_str());
+    ImGui::PopID();
+    return undo;
+}
+
+inline void directory(Navigation& index,Mask edits,Mask restarts){
+    const float font=ImGui::GetFontSize();
+    const float room=ImGui::GetContentRegionAvail().y;
+    const float h=std::clamp((room-5.7f*font)/float(std::size(Pages)),font*1.54f,font*2.12f);
+    const auto previous=index.page;
+    const char* group="";
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(0,0));
+    for(const auto& item:Pages){
+        if(!index.has(item.page))continue;
+        if(std::strcmp(group,item.group)){
+            group=item.group;
+            ImGui::Dummy({0,font*.66f});
+            ImGui::Indent(.45f*font);ImGui::TextColored(Muted,"%s",group);ImGui::Unindent(.45f*font);
+            ImGui::Dummy({0,font*.22f});
+        }
+        const bool active=item.page==previous;
+        const auto a=ImGui::GetCursorScreenPos();
+        const float width=ImGui::GetContentRegionAvail().x;
+        if(ImGui::InvisibleButton(item.title,{width,h},ImGuiButtonFlags_EnableNav))index.visit(item.page);
+        if(active&&index.reveal){if(!ImGui::IsItemVisible())ImGui::SetScrollHereY(.5f);index.reveal=false;}
+        auto* draw=ImGui::GetWindowDrawList();
+        const bool hovered=ImGui::IsItemHovered();
+        if(active||hovered)draw->AddRectFilled(a,{a.x+width,a.y+h},ImGui::GetColorU32(active?Selected:Hover),font*.35f);
+        const float y=a.y+.5f*h;
+        glyph(item.page,{a.x+font,y},font*.44f,ImGui::GetColorU32(active?Ice:Muted));
+        float right=a.x+width-font*.55f;
+        const float top=y-font*.5f;
+        if(edits&bit(item.page)){draw->AddCircleFilled({right,y},font*.19f,ImGui::GetColorU32(Amber));right-=font*.72f;}
+        if(restarts&bit(item.page)){right-=font*.7f;draw->AddText({right,top},ImGui::GetColorU32(Amber),"R");}
+        if(item.page==Page::Pinned){
+            const auto count=std::to_string(index.pins.size());right-=ImGui::CalcTextSize(count.c_str()).x;
+            draw->AddText({right,top},ImGui::GetColorU32(Muted),count.c_str());
+        }
+        draw->PushClipRect(a,{right,a.y+h},true);
+        draw->AddText({a.x+font*2,top},ImGui::GetColorU32(active?Ice:Text),item.title);
+        draw->PopClipRect();
+        if(hovered&&ImGui::CalcTextSize(item.title).x>right-a.x-font*2)ImGui::SetTooltip("%s",item.title);
+    }
+    ImGui::PopStyleVar();
+}
+
+// One level of groups per page. A page remembers its own detail level and
+// ImGui stores each group's expansion in the page child window.
+struct Groups {
+    bool advanced=false,hasAdvanced=false,canFold=false;
+    bool anyClosed=false,expand=false,collapse=false;
+
+    void header(float titleWidth){
+        expand=collapse=false;
+        const auto& style=ImGui::GetStyle();
+        const float gap=style.ItemSpacing.x;
+        const float checkboxWidth=ImGui::GetFrameHeight()+style.ItemInnerSpacing.x;
+        const float detailWidth=hasAdvanced?checkboxWidth+ImGui::CalcTextSize("Advanced").x:0;
+        const auto* label=anyClosed?"Expand all":"Collapse all";
+        const float buttonWidth=ImGui::CalcTextSize(label).x+2*style.FramePadding.x;
+        const float avail=ImGui::GetContentRegionAvail().x;
+        const bool both=canFold&&avail>titleWidth+detailWidth+buttonWidth+3*gap;
+        const float width=detailWidth+(both?buttonWidth+(hasAdvanced?gap:0):0);
+        if(width>0){
+            if(avail>titleWidth+width+gap){
+                const float start=ImGui::GetCursorPosX()+avail-width;
+                ImGui::SameLine();ImGui::SetCursorPosX(start);
+            }
+            if(both){
+                if(ImGui::Button(label)){expand=anyClosed;collapse=!anyClosed;}
+                if(hasAdvanced)ImGui::SameLine();
+            }
+            if(hasAdvanced){
+                ImGui::Checkbox("Advanced",&advanced);
+                hint("Show extra controls in each group on this page.");
+            }
+        }
+        anyClosed=false;
+    }
+    bool heading(const char* title,bool reveal){
+        if(reveal||expand||collapse)ImGui::SetNextItemOpen(reveal||expand);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text,Ice);
+        const bool open=ImGui::TreeNodeEx("##group",ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_NoTreePushOnOpen,"%s",title);
+        ImGui::PopStyleColor();
+        anyClosed|=!open;
+        return open;
+    }
+};
+
+struct PanelUI {
+    Navigation navigation;
+    Sliders sliders;
+    std::array<Groups,std::size(Pages)> pageGroups{};
+    Groups& groups(){return pageGroups[unsigned(navigation.page)];}
+    std::array<char,128> searchText{};
+    bool searchUp=false,searchDown=false,searchEnter=false;
+    void toolbar(Navigation& index){
+        auto& io=ImGui::GetIO();
+        const bool shortcuts=!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopup);
+        const bool focus=shortcuts&&io.KeyCtrl&&!io.KeyAlt&&!io.KeyShift&&ImGui::IsKeyPressed(ImGuiKey_K,false);
+        for(bool previous:{true,false}){
+            const bool enabled=!(previous?index.back:index.forward).empty();
+            ImGui::BeginDisabled(!enabled);
+            const bool click=ImGui::ArrowButton(previous?"##back":"##forward",previous?ImGuiDir_Left:ImGuiDir_Right);
+            ImGui::EndDisabled();
+            hint(previous?"Back (Alt + Left)":"Forward (Alt + Right)");
+            if(enabled&&(click||(shortcuts&&io.KeyAlt&&!io.KeyCtrl&&!io.KeyShift&&ImGui::IsKeyPressed(previous?ImGuiKey_LeftArrow:ImGuiKey_RightArrow,false)))){
+                index.travel(previous);searchText[0]='\0';
+            }
+            ImGui::SameLine();
+        }
+        searchUp=searchDown=false;
+        if(focus)ImGui::SetKeyboardFocusHere();
+        const float width=ImGui::CalcTextSize("Clear").x+ImGui::GetStyle().FramePadding.x*2;
+        ImGui::SetNextItemWidth(std::max(50.f,ImGui::GetContentRegionAvail().x-width-ImGui::GetStyle().ItemSpacing.x));
+        const auto callback=[](ImGuiInputTextCallbackData* data){
+            auto& self=*static_cast<PanelUI*>(data->UserData);
+            self.searchUp=data->EventKey==ImGuiKey_UpArrow;self.searchDown=data->EventKey==ImGuiKey_DownArrow;return 0;
+        };
+        searchEnter=ImGui::InputTextWithHint("##settings-search","Find a setting or INI key   (Ctrl + K)",searchText.data(),searchText.size(),
+            ImGuiInputTextFlags_EscapeClearsAll|ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_CallbackHistory,callback,this);
+        ImGui::SameLine();ImGui::BeginDisabled(!searchText[0]);
+        if(ImGui::Button("Clear"))searchText[0]='\0';
+        ImGui::EndDisabled();
+    }
+};
+
+// A separate child ID per page retains scroll and expanded groups across switches.
+template<class Header,class Draw>
+inline void body(PanelUI& ui,float footer,Mask edits,Mask restarts,Header header,Draw draw){
+    auto& index=ui.navigation;
+    const float font=ImGui::GetFontSize();
+    const bool narrow=ImGui::GetContentRegionAvail().x<font*33;
+    if(narrow){
+        if(ImGui::BeginCombo("##sections",info(index.page).title)){
+            for(const auto& item:Pages)if(index.has(item.page)&&ImGui::Selectable(item.title,index.page==item.page))index.visit(item.page);
+            ImGui::EndCombo();
+        }
+    }else{
+        ImGui::PushStyleColor(ImGuiCol_ChildBg,Ink);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(font*.45f,font*.5f));
+        if(ImGui::BeginChild("nav",{font*12.3f,-footer},ImGuiChildFlags_AlwaysUseWindowPadding))directory(index,edits,restarts);
+        ImGui::EndChild();
+        ImGui::PopStyleVar();ImGui::PopStyleColor();
+        ImGui::SameLine();
+    }
+    ImGui::BeginGroup();
+    const auto title=ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(),font*1.22f,{title.x,title.y+font*.12f},
+        ImGui::GetColorU32(Text),info(index.page).title);
+    ImGui::Dummy({0,ImGui::GetFrameHeight()});
+    ImGui::PushID(int(index.page));
+    ui.groups().header(1.22f*ImGui::CalcTextSize(info(index.page).title).x);
+    ImGui::PopID();
+    header(index.page);
+    ImGui::Separator();
+    ImGui::PushID(int(index.page));
+    if(ImGui::BeginChild("page",{0,-footer}))draw();
+    ImGui::EndChild();
+    ImGui::PopID();
+    ImGui::EndGroup();
+}
+}

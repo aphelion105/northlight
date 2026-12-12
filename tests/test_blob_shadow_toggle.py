@@ -10,7 +10,7 @@ import northlight_paths as fp
 
 renderer=fp.src('renderer.cpp').read_text(encoding='utf-8')
 world=fp.src('world_renderer.h').read_text(encoding='utf-8')
-panel=fp.src('settings_panel.cpp').read_text(encoding='utf-8')
+panel=fp.src('settings_index_catalog.h').read_text(encoding='utf-8')
 schema=fp.src('settings_schema.h').read_text(encoding='utf-8')
 
 def method(text, signature):
@@ -25,7 +25,7 @@ def method(text, signature):
 assert 'in.hideBlobs=world&&!world->blobShadowsEnabled();' in renderer
 live=renderer[renderer.index('world->applyLiveSettings(update->config);'):]
 assert live.index('setStrength(world->blobShadowStrength())')<live.index('latchDrawGates();')
-assert '{"blobs","Round ground shadows","BlobShadows","BlobShadowStrength",""}' in panel
+assert '"Characters and ground",nullptr,' in panel and 'BlobShadows BlobShadowStrength' in panel
 assert '"BlobShadows"' not in schema[schema.index('restart={'):schema.index('};',schema.index('restart={'))]
 assert 'k.low==0&&k.high==1?"check":"slider"' in schema
 

@@ -298,7 +298,7 @@ inline std::vector<Field> schema(const Documents& docs,const Documents& initial,
         static constexpr WaterControl controls[]={
             {"WaveStrength",1,0,4,.05f},{"WaveSpeed",1,0,10,.05f},
             {"WaveCrestShape",0,0,1,.05f},{"WaveCrestSharpness",0,0,1,.05f},{"FineHighlights",0,0,1,1},
-            {"RippleStrength",1.6f,0,5,.05f},{"FoamStrength",1,0,4,.05f},{"OpenWaterCrestFoam",1,0,1,.05f},
+            {"Ripples",1,0,1,1},{"RippleStrength",1.6f,0,5,.05f},{"FoamStrength",1,0,4,.05f},{"OpenWaterCrestFoam",1,0,1,.05f},
             {"ReflectionResolution",100,50,100,25},{"ReflectionDistance",0,0,2,1},{"ReflectionScenery",0,0,1,1},
             {"ReflectionSceneryDetails",0,0,1,1},{"Clarity",1,.05f,10,.05f},{"SurfaceBlur",1,0,4,.05f},
             {"Reflection",.7f,0,4,.05f},{"NearReflection",.55f,0,1,.05f},
