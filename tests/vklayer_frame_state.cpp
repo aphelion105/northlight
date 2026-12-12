@@ -32,6 +32,8 @@ static bool checkClient(const char* path,bool verifyWeather=false){
     const auto section=[&](ImageRange r){return std::string_view(reinterpret_cast<const char*>(mapped+r.rva),r.size);};
     const auto anchor=mapFromFormat(section(found.text),found.text.rva,found.data,section(found.readOnly),found.readOnly.rva,mapName);
     const auto& layout=found.world.layout;
+    std::printf("Screen weather slot: %zx\n",size_t(layout.weather));
+    if(verifyWeather)CHECK(layout.weather==StockWeatherSlot);
     const auto names=section(found.data);
     const auto declares=[&](const char* type){return names.find(type)!=names.npos;};
     const bool devices=bool(layout.d3dVtable)==declares(".?AVCGxDeviceD3d@@")&&
@@ -94,6 +96,7 @@ static void testOffsets(){
     CHECK(resolveLayout(code,text,data,result));
     CHECK(result.cameraField==0x6280&&result.cameraPose==0x20&&result.cameraTransform==0xc8);
     CHECK(result.viewSlot==0x1000&&result.viewStack==0x1020&&result.gxDevice==0x8010&&!result.sky);
+    CHECK(!result.weather);
     const auto size=code.size();
     code+=code.substr(pose,30);global(size,3,7,0x8090);
     CHECK(!resolveLayout(code,text,data,result));
@@ -271,6 +274,20 @@ static void testStockPrecipitation(){
         memory.put(weatherObject+StockRainPointer,emitters);
         memory.put(weatherObject+StockStormIntensity,intensity);
     };
+    // D3D9, D3D11 and screen weather are independent of Vulkan recording.
+    WorldImage image{base,{}};
+    CHECK(!readWorldWeather(get,image).valid);
+    image.layout.weather=StockWeatherSlot;
+    memory.put(base+StockFrameOpen,uint8_t(0));
+    for(unsigned type=0;type<=3;++type){
+        weather(.85f,type==1?0x6260001000:0,type==2?0x6260002000:0,type==3?0x6260003000:0);
+        const auto sample=readWorldWeather(get,image);
+        CHECK(sample.valid&&sample.kind==Kind(type)&&close(sample.intensity,type?.8f:0.f));
+        NorthlightWeather::Tracker tracker;
+        for(int i=0;i<60;++i)tracker.frame({Kind::None,0,0,true,sample.kind,sample.intensity},.1f);
+        CHECK(tracker.state().kind==Kind(type)&&tracker.state().blend==(type?1.f:0.f));
+    }
+    memory.put(base+StockFrameOpen,uint8_t(1));
     StockPrecipitationSample early,current;
     weather(0);
     CHECK(readStockPrecipitation(get,source,early)&&early.kind==Kind::None&&early.intensity==0);

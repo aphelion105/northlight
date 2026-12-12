@@ -131,9 +131,9 @@ proxy, through the same settings service, and no longer from `debug.ini` or
 
 Working:
 
-- **Rain on the lens.** Native rain draws in the world pass drive individual beads and rivulets. The layer samples the current scene through the water before the HUD. In `northlight-quality.ini`, `RainLens` enables the effect, `RainLensStrength` sets its opacity (0–100), `RainLensSize` scales the drops (25–300 percent), and `RainRivulets` enables flowing trails.
-- **Snow on the lens.** Native snow-point draws deposit crystals of different sizes. They melt into individual beads and refracting channels near classified fire fixtures. For proximity heat the layer reads the installed Northlight light catalog at `world-cache/lights/<map>.fgl` on a worker. Without the catalog, flakes stay cold. The layer checks nearby world geometry for shelter and line of sight to the flame. Use `SnowLens`, `SnowLensStrength` and `SnowLensSize` to tune the layer. Edge frost has separate `SnowFrost` and `SnowFrostStrength` controls and can grow with the individual flakes hidden.
-- **Sand on the lens.** Native sand draws drive a wind-blown veil, angular grains and fixed dust deposits. Set `SandLens`, `SandLensStrength` and `SandLensSize` in `northlight-quality.ini`. Projected wind moves the veil while adhered dust stays on the glass.
+- **Rain on the lens.** The layer reads precipitation from the verified x64 weather object for rain, snow and sand. If the read fails or `WeatherMemory=0` is set, native draws drive the lens. Cached roofs shelter all three effects. The layer samples the current scene through the water before the HUD. In `northlight-quality.ini`, `RainLens` enables the effect, `RainLensStrength` sets its opacity (0–100), `RainLensSize` scales the drops (25–300 percent), and `RainRivulets` enables flowing trails.
+- **Snow on the lens.** Snow deposits crystals of different sizes. They melt into individual beads and refracting channels near classified fire fixtures. For proximity heat the layer reads the installed Northlight light catalog at `world-cache/lights/<map>.fgl` on a worker. Without the catalog, flakes stay cold. The layer checks nearby world geometry for shelter and line of sight to the flame. Use `SnowLens`, `SnowLensStrength` and `SnowLensSize` to tune the layer. Edge frost has separate `SnowFrost` and `SnowFrostStrength` controls and can grow with the individual flakes hidden.
+- **Sand on the lens.** Sandstorms leave a wind-blown veil, angular grains and fixed dust deposits. Set `SandLens`, `SandLensStrength` and `SandLensSize` in `northlight-quality.ini`. Projected wind moves the veil while adhered dust stays on the glass.
 
 - **Loading.** The loader inserts the layer for one process, alongside the
   ReShade 6.8 implicit layer. The client runs from login to in-world.
@@ -273,7 +273,7 @@ Working:
   layers advect the source-linked renderer's repeating 3D volume in world
   space. The fog stays smooth while the volume is built on a worker and
   when the selected profile has no noise. Set `WorldFog = 0` in `northlight-quality.ini` to disable the pass. Shaft shadows remain pending.
-- **Rain on the lens.** Rain draws in the world pass feed the shared droplet
+- **Rain on the lens.** The current rain intensity feeds the shared droplet
   simulation. Beads coalesce and moving drops leave winding rivulets. Both
   refract and internally reflect the scene after AO and haze. `RainLens` enables the effect and `RainRivulets` enables the trails.
   `RainLensStrength` and `RainLensSize` take the D3D9 defaults.

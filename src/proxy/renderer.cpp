@@ -4515,12 +4515,20 @@ public:
             const NorthlightWeatherMemory::Reading memory=frame?NorthlightWeatherMemory::Reading{
                 true,W::nativeKind(frame->weatherType),frame->weatherIntensity,W::nativeIntensity(frame->weatherIntensity)}:
                 NorthlightWeatherMemory::Reading{};
+#elif defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+            const auto memory=memoryWanted?NorthlightX64World::readWeather():NorthlightWeatherMemory::Reading{};
 #else
             const NorthlightWeatherMemory::Reading memory=memoryWanted?weatherMemory.frame(NorthlightWorldContext::readSelf):NorthlightWeatherMemory::Reading{};
 #endif
             const bool memoryCounts=NorthlightWeatherMemory::counts(memoryWanted,memory.valid);skyBandSeen=false;
             weatherSample.memory=memoryCounts;weatherSample.memoryKind=memory.kind;weatherSample.memoryIntensity=memory.intensity;
-            if(memoryWanted&&int(memory.valid)!=weatherMemoryState){weatherMemoryState=int(memory.valid);logf("WEATHER memory %s (proofs=%d reads=%u failures=%u kind=%s storm=%.3f intensity=%.3f)",memory.valid?"valid":"invalid, texture detector in use",int(weatherMemory.proofsOk()),weatherMemory.reads,weatherMemory.failures,W::kindName(memory.kind),memory.stormIntensity,memory.intensity);}
+            if(memoryWanted&&int(memory.valid)!=weatherMemoryState){weatherMemoryState=int(memory.valid);
+#if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)
+                logf("WEATHER memory %s (x64 layout=%d kind=%s storm=%.3f intensity=%.3f)",memory.valid?"valid":"invalid, texture detector in use",int(NorthlightX64World::worldImage().layout.weather!=0),W::kindName(memory.kind),memory.stormIntensity,memory.intensity);
+#else
+                logf("WEATHER memory %s (proofs=%d reads=%u failures=%u kind=%s storm=%.3f intensity=%.3f)",memory.valid?"valid":"invalid, texture detector in use",int(weatherMemory.proofsOk()),weatherMemory.reads,weatherMemory.failures,W::kindName(memory.kind),memory.stormIntensity,memory.intensity);
+#endif
+            }
             const auto sort=weatherCross.frame(memoryCounts,memory.intensity>0?memory.kind:W::Kind::None,weatherSample.kind);
             if(sort!=NorthlightWeatherMemory::CrossCheck::Result::Agree)logf("WEATHER memory and texture detector disagree: %s (memory kind=%s storm=%.3f intensity=%.3f, texture kind=%s draws=%u)",NorthlightWeatherMemory::CrossCheck::name(sort),W::kindName(memory.kind),memory.stormIntensity,memory.intensity,W::kindName(weatherSample.kind),weatherSample.draws);
         }

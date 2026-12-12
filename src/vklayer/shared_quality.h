@@ -52,6 +52,7 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     s.godrays=worldFog&&q.godrays;
     s.rainFog=weather?q.rainFog:0;
     s.nightBrightness=active?q.nightBrightness:0;
+    s.weatherMemory=weather&&q.weatherMemory;
     s.rainLens=weather&&q.rainLens;
     s.rainRivulets=q.rainRivulets!=0;
     s.rainLensStrength=q.rainLensStrength*.01f;

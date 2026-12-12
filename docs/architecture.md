@@ -5,6 +5,18 @@ a Vulkan layer for the stock x64 client, and a source-linked x64 client. This ma
 the implemented boundaries. Historical investigations and release reports remain
 in `renderer/docs/`; they do not replace the current contracts or prove current performance.
 
+## Screen weather
+
+The stock x64 D3D9, D3D11 and Vulkan integrations share the weather object
+reader in [weather_x64.h](../src/world/weather_x64.h). The layout resolver
+checks two references to the same global, the precipitation fields and the
+storm intensity conversion. An unknown layout or inconsistent sample leaves
+native draw detection in charge. A verified clear sample overrides stale draws.
+D3D9 records these reads with the camera and sky for command stream playback.
+D3D11 samples once with the world scene. The Vulkan layer uses the sample for
+the lens only, keeping its separate recording checks for terrain and clouds.
+The source-linked client supplies precipitation directly from the engine.
+
 ## x64 Direct3D 11
 
 The stock x64 Direct3D 11 client uses a separate add-on in `src/d3d11`. It owns its GPU resources and observes the immediate graphics context through ReShade. It shares world geometry, the GI solver, weather and appearance logic, and shader sources with the D3D9 renderer. See [the D3D11 coverage table](x64-d3d11.md#coverage) for the implemented families.

@@ -20,6 +20,7 @@ namespace nl11 {
 struct Weather {
     NorthlightWeather::Tracker tracker;
     NorthlightWeather::Sample observed;
+    bool memoryEnabled=true;
     NorthlightWeather::State menuClimate;
     std::string menuScene;
     NorthlightWeather::Kind bound=NorthlightWeather::Kind::None;
@@ -148,7 +149,7 @@ struct Weather {
         return SUCCEEDED(d->CreateTexture2D(&desc,levels.data(),&texture)) && SUCCEEDED(d->CreateShaderResourceView(texture.Get(),nullptr,&art[index]));
     }
     void frame() {
-        if (sandPoints && !observed.draws) {
+        if (!observed.memory && sandPoints && !observed.draws) {
             // The fixed-function sand path emits up to 6000 grains/second with a lifetime near 3.2 seconds.
             observed.kind=observed.memoryKind=NorthlightWeather::Kind::Sand; observed.memory=true;
             observed.memoryIntensity=std::min(1.f,sandPoints/(6000.f*3.2f)); observed.draws=1; observed.primitives=sandPoints;
