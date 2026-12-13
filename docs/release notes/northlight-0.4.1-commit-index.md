@@ -4,19 +4,19 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`5cde0c57`](https://github.com/aphelion105/northlight/commit/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`822e2d6c`](https://github.com/aphelion105/northlight/commit/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,347 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,379 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,347 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,379 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2
+git diff 6d69aef57f87516dca806f4459b865f21861e611 822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`5cde0c57`](https://github.com/aphelion105/northlight/commit/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2) | 1,347 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`822e2d6c`](https://github.com/aphelion105/northlight/commit/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6) | 1,379 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,38 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [822e2d6c](https://github.com/aphelion105/northlight/commit/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6) Merge pull request #79 from aphelion105/codex/draw-capture-reuse
+- [0eae1ca0](https://github.com/aphelion105/northlight/commit/0eae1ca0999650d5158ff1af13eb8632f894b59d) Share incremental probe uploads across renderers and reuse D3D9 draw captures
+- [2ae4e954](https://github.com/aphelion105/northlight/commit/2ae4e954252eedbbf57200cad14b700114a8d621) Flagged gpu test that causes GPU crashes + added wait time
+- [0066934e](https://github.com/aphelion105/northlight/commit/0066934e1a4312439cb227b97dfc67e5964dfbc0) Added new exe to vklayer shadow build list
+- [9878d988](https://github.com/aphelion105/northlight/commit/9878d9883cedc47a8832f41883500f7f750a9557) Improved gpu test suite run time
+- [73727ffa](https://github.com/aphelion105/northlight/commit/73727ffad357ad060a8ef5c4bf40c5674ab6ff8b) Updated GPU test suite to work with x64 or x86 dxvk dlls
+- [1bd7c260](https://github.com/aphelion105/northlight/commit/1bd7c26018cd045ff8375b380a05ff269966f5e4) Merge pull request #78 from aphelion105/codex/shared-effect-helpers
+- [0ea36124](https://github.com/aphelion105/northlight/commit/0ea3612427e02695af80d24f8c070acf2415bd84) Reuse the shared HDR transfer for Vulkan lighting, fog and materials
+- [71349681](https://github.com/aphelion105/northlight/commit/713496814ffd5db9d00cbbbf4192248d0d78844a) Check shared contact rows and current lamp and displacement payloads
+- [ef89bf92](https://github.com/aphelion105/northlight/commit/ef89bf92d2caeb744cbd687a0dfc302d6c3e1a7a) Share effect calibration, atmosphere, glare and underwater lighting across renderer hosts
+- [8ac1fa23](https://github.com/aphelion105/northlight/commit/8ac1fa237f4b2e29c0b6735bc895e396a5d48c9b) Update documentation
+- [96d16d94](https://github.com/aphelion105/northlight/commit/96d16d948353608640b159bbfcfb05a943dfefd6) Merge pull request #77 from aphelion105/codex/shared-weather-camera-motion
+- [b1ba7d8d](https://github.com/aphelion105/northlight/commit/b1ba7d8d7879c0923505ea271b54613ef6c4b25b) Share camera motion and particle packing for rain, snow and sand
+- [8a360997](https://github.com/aphelion105/northlight/commit/8a360997319877218b7ef6ba2be99a465bff21f6) Completed step 14 GI plan work
+- [17085df4](https://github.com/aphelion105/northlight/commit/17085df41ec05741cc6eea17729eb5775b8d02e1) Merge pull request #76 from aphelion105/codex/shared-hdr-exposure-haze
+- [4e75367a](https://github.com/aphelion105/northlight/commit/4e75367a2a8c3b4dbcc4e2e00f28a1c9ec818704) Share HDR, exposure adaptation and horizon haze across renderers
+- [5c5e6ef3](https://github.com/aphelion105/northlight/commit/5c5e6ef32d0cae590634224e5a4b102bb29e6476) Merge pull request #75 from aphelion105/codex/shared-wide-bloom
+- [ada7b169](https://github.com/aphelion105/northlight/commit/ada7b1698f7e17837fe90b043208c4c3bef608b0) Share wide bloom across renderers and smooth diagonal highlights
+- [cbc69ff3](https://github.com/aphelion105/northlight/commit/cbc69ff33235cee8818274370607add9f025d25f) Completed step 13 of GI plan
+- [283c36dc](https://github.com/aphelion105/northlight/commit/283c36dc9b8b0eed4aa8d148960a350e64843fb1) Implemented steps 10/12 of GI plan
+- [abf8a4ca](https://github.com/aphelion105/northlight/commit/abf8a4cabbbfac9341926b78def3ecf86ca1c1e3) Updated GI plan documentation
+- [5b6befcc](https://github.com/aphelion105/northlight/commit/5b6befcc8aaf910c4f9bda5fa9e06444e9bbb55e) Merge pull request #74 from aphelion105/codex/night-atmosphere-backends
+- [d70de698](https://github.com/aphelion105/northlight/commit/d70de69812c0329db42e45c62fce3ea150ef7ec1) Cover persisted material dimensions and reject mismatched completed maps
+- [51476757](https://github.com/aphelion105/northlight/commit/514767572b4e423403a65953fbb94d33e6a5a866) Use visible disc energy for probe bounce independently of the shadow fade
+- [2e8125f5](https://github.com/aphelion105/northlight/commit/2e8125f5508d60a3ab11a795933242144a52b003) Include the shared sky conversion in the background ordering fixture
+- [668f1800](https://github.com/aphelion105/northlight/commit/668f18000324ba538b8f7d932185b76673ba13fa) Blend distant terrain into the night sky and stabilize shadows and materials across renderers
+- [439a8d45](https://github.com/aphelion105/northlight/commit/439a8d453e8a7d82449ff4c306367c01b2024432) Update the renderer diagnostics audit and run both diagnostic checks in CI
+- [63befd72](https://github.com/aphelion105/northlight/commit/63befd725c0e6ded64222ef37d6609aa1d297aa5) Merge pull request #73 from aphelion105/codex/index-menu
+- [43017b7e](https://github.com/aphelion105/northlight/commit/43017b7eb11bca1b5eca516375555740ab73ef99) Share the Index settings menu across Northlight backends
+- [ebda092a](https://github.com/aphelion105/northlight/commit/ebda092ab4854d9ea41eaf5a4304def854a9e730) Completed steps 5,6,7,8,9 from GI plan
+- [2367ccae](https://github.com/aphelion105/northlight/commit/2367ccae269091b7b136bf0872c8c92defdabdc5) Merge pull request #72 from aphelion105/codex/remove-scene-warmup
+- [650910c2](https://github.com/aphelion105/northlight/commit/650910c28671bd7cf451b5dea33261343c0cd8ac) Update the 0.4.1 release notes for the removal of Scene Warm-up
 - [5cde0c57](https://github.com/aphelion105/northlight/commit/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2) Remove the camera sweep and retire unmodified Scene Warm-up files on upgrade
 - [ec904214](https://github.com/aphelion105/northlight/commit/ec90421466c200b975e8bdc6fc94d258881b558a) Merge pull request #71 from aphelion105/codex/rebuild-041-dec12
 - [c393d9d9](https://github.com/aphelion105/northlight/commit/c393d9d90ba4fce5824127b2bc5652def16b6ce5) Explain Scene Warm-up on Windows and how to cancel it
