@@ -23,7 +23,15 @@
             a.placement.absoluteIndices==b.placement.absoluteIndices;
     }
 
-    static bool paletteEnabled(){
+    // The device selects the default once. Explicit comparison modes also
+    // work for devices that do not opt into the automatic DXVK path.
+    static unsigned normalPaletteMode(bool automatic){
+        const char* value=std::getenv("NORTHLIGHT_NORMAL_PALETTE");
+        if(!value)return automatic?2u:0u;
+        return !std::strcmp(value,"2")?2u:!std::strcmp(value,"1")?1u:0u;
+    }
+    const unsigned paletteMode;
+    bool paletteEnabled()const{
 #ifdef NORTHLIGHT_REPLAY_STAND
         static const bool disabled=[] {
             const char* value=std::getenv("NORTHLIGHT_RETRACE_NO_NORMAL_PALETTE");
@@ -33,11 +41,7 @@
 #elif defined(NORTHLIGHT_MODEL_NORMALS_TEST)
         return true;
 #else
-        static const bool enabled=[] {
-            const char* value=std::getenv("NORTHLIGHT_NORMAL_PALETTE");
-            return value&&(!std::strcmp(value,"1")||!std::strcmp(value,"2"));
-        }();
-        return enabled;
+        return paletteMode!=0;
 #endif
     }
 
@@ -79,11 +83,7 @@
 #elif defined(NORTHLIGHT_MODEL_NORMALS_TEST)
         return instanceRowsEnabled;
 #else
-        static const bool enabled=[] {
-            const char* value=std::getenv("NORTHLIGHT_NORMAL_PALETTE");
-            return value&&std::strcmp(value,"2")==0;
-        }();
-        return enabled;
+        return paletteMode==2;
 #endif
     }
 
@@ -112,24 +112,22 @@
         };
         const auto groupLength=[&](const auto* candidate){
             if(!captured(candidate->fixedReads)||!captured(candidate->instanceReads))return 1u;
-            const unsigned packed=RowsPerBone*span.count+candidate->instanceRows;
-            const unsigned capacity=(candidate->limit-Base)/packed;
-            unsigned count=1;
-            while(count<capacity&&at+count<pending.size()){
-                const auto& next=*pending[at+count];
-                if(!samePaletteGeometry(first,next)||!sameCapture(first,next,candidate))break;
-                ++count;
-            }
-            return count;
+            return candidate->orderedInstances(RowsPerBone*span.count,pending.size()-at,[&](unsigned offset){
+                const auto& next=*pending[at+offset];
+                return samePaletteGeometry(first,next)&&sameCapture(first,next,candidate);
+            });
         };
         unsigned count=groupLength(program);
-        if(count<2&&liftPaletteRows()&&captured(program->fixedReads)&&
-           second.vertex->first==capturedFirst&&second.vertex->first+second.vertex->count==capturedEnd){
-            // Reuse the GameScene constant layout and its cached variant per VS/PS.
+        // A short prefix can agree on the fixed constants while a longer
+        // run varies only per-instance rows. Keep the compact program on a
+        // tie, and avoid compiling a variant at a geometry or capacity break.
+        if(liftPaletteRows()&&at+count<pending.size()&&
+           count<program->capacity(RowsPerBone*span.count)&&
+           samePaletteGeometry(first,*pending[at+count])&&captured(program->fixedReads)){
             if(const auto* lifted=palette.program(first.vertex->shader,linkedPixel,true);
-               lifted&&lifted->instanceRows){
-                count=groupLength(lifted);
-                if(count>=2)program=lifted;
+               lifted&&lifted->instanceRows&&end<=lifted->sourceLimit){
+                const unsigned extended=groupLength(lifted);
+                if(extended>count){count=extended;program=lifted;}
             }
         }
         if(count<2)return {};

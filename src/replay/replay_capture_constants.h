@@ -25,7 +25,8 @@ constexpr unsigned SelfCheckInterval=512;
 constexpr bool ValidateEvery=NORTHLIGHT_PALETTE_VALIDATE!=0;
 struct Stats {std::uint64_t tests=0,hits=0,bytesAvoided=0,poseFastHits=0,
     blockTests=0,blockShared=0,blockRewrites=0,blockCopies=0,registersReused=0,registersFetched=0,
-    poseBlockHits=0,poseBytesAvoided=0,selfChecks=0,selfCheckMismatches=0;
+    poseBlockHits=0,poseBytesAvoided=0,selfChecks=0,selfCheckMismatches=0,
+    borrowedSpans=0,borrowedMatches=0,writeRowsAvoided=0;
     // Granularity diagnostic: how often each 16-register block was dirty in a
     // block capture. Bone blocks near blockTests mean per-batch palette writes.
     std::uint64_t dirtyBlocks[NorthlightConstantEpoch::FloatBlocks]={};};
@@ -188,13 +189,16 @@ template<class Mirror> struct ClockSource {
         return true;
     }
 };
+struct NoFloatLoan {
+    const void* operator()(unsigned,unsigned)const{return nullptr;}
+};
 // 0.3.180 (C1+C2): the Reader overload's result, bytes and Stats, comparing the stamp in place and
 // copying it once, only to certify. No post-fetch re-read: the caller holds the gate from before to
 // after and a fetch never advances the Clock, so after==before and nothing races the block fetch.
 // Validation builds keep both re-reads, as assertions. selfCheck/check: C0 above.
-template<class Storage=InlineBanks,class Replay,class Source,class Fetch,class FetchFloats,class CheckFloats>
+template<class Storage=InlineBanks,class Replay,class Source,class Fetch,class FetchFloats,class CheckFloats,class BorrowFloats=NoFloatLoan>
 bool captureBlocks(Replay& p,const Replay* previous,const Source& source,Fetch&& fetch,FetchFloats&& fetchFloats,
-                   Stats* stats,bool selfCheck,SelfCheck& check,CheckFloats&& checkFloats){
+                   Stats* stats,bool selfCheck,SelfCheck& check,CheckFloats&& checkFloats,BorrowFloats borrowFloats={}){
     namespace E=NorthlightConstantEpoch;
     Storage::begin(p);
     const bool valid=source.valid();
@@ -215,10 +219,27 @@ bool captureBlocks(Replay& p,const Replay* previous,const Source& source,Fetch&&
         E::dirtySpan(previous->constantStamp,now,lo,hi,first,last);
         bool shared=first==last;float* owned=nullptr;
         if(!shared){
-            owned=Storage::writeFloats(p);
-            if(!owned||!fetchFloats(first,last-first,owned+4*first))return false;
+            // The same draw can lend a contiguous dirty span under the gate.
+            // Compare it before acquiring a writable 4 KiB replay bank. The
+            // loan never escapes capture, including on an identical rewrite.
+            const unsigned count=last-first;
+            const auto bytes=std::size_t(count)*16;
+            const void* rows=borrowFloats(first,count);
+            if(!rows){
+                owned=Storage::writeFloats(p);
+                if(!owned||!fetchFloats(first,count,owned+4*first))return false;
+                rows=owned+4*first;
+            }
             if constexpr(ValidateEvery)assert(E::exact(before,source.snapshot()));
-            shared=!std::memcmp(owned+4*first,previous->constants+4*first,std::size_t(last-first)*16);
+            shared=!std::memcmp(rows,previous->constants+4*first,bytes);
+            if(!owned){
+                if(stats){++stats->borrowedSpans;stats->borrowedMatches+=shared;if(shared)stats->writeRowsAvoided+=count;}
+                if(!shared){
+                    owned=Storage::writeFloats(p);
+                    if(!owned)return false;
+                    std::memcpy(owned+4*first,rows,bytes);
+                }
+            }
         }
         if(!shared){
             std::memcpy(owned+4*lo,previous->constants+4*lo,std::size_t(first-lo)*16);

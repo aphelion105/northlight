@@ -1,23 +1,8 @@
 # northlight-test: requires=zig
 """Same-draw source admission preserves snapshot bytes, budgets and count limits."""
-from pathlib import Path
-import ast
-import os
-import subprocess
-import sys
-import tempfile
+from test_draw_snapshot import harness, run_snapshot
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-import northlight_paths as fp
-
-def literal(path, name):
-    return next(ast.literal_eval(n.value) for n in ast.parse(path.read_text()).body
-        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in n.targets))
-
-stub = literal(fp.TESTS / 'test_terrain_snapshot.py', 'stub')
-if os.name=='nt':stub=stub.replace('#include <climits>','#include <climits>\n#include <windows.h>\n#undef E_POINTER\n#undef FAILED\n#undef SUCCEEDED').replace('using DWORD=unsigned;using HRESULT=std::int32_t;','')
-prefix = literal(fp.TESTS / 'test_draw_snapshot.py', 'harness').split('int main(){', 1)[0]
+prefix = harness.split('int main(){', 1)[0]
 prefix = prefix.replace('struct Device:IDirect3DDevice9{', 'struct Device:IDirect3DDevice9{ unsigned geometryCalls=0;')
 prefix = prefix.replace('override{*out=freq[s]', 'override{++geometryCalls;*out=freq[s]')
 prefix = prefix.replace('override{*out=&vb[s]', 'override{++geometryCalls;*out=&vb[s]')
@@ -88,6 +73,20 @@ int main(){
   assert(producer.read(&d,&d.decl,draw,scratch,nullptr,false,&snapshot)&&snapshot&&snapshot->sourceIdentity);
   const auto charge=producer.bytesRead();assert(charge>0);const auto original=snapshot->streams[0].bytes;
   Frame reference,borrowed;configure(reference);configure(borrowed);assert(reference.shareSnapshotPool(producer));assert(borrowed.shareSnapshotPool(producer));
+  // Both the newest entry and an older one must preserve the full draw key.
+  // An unrelated material lookup can intervene before shadow admission.
+  if(kind==0){
+   auto next=draw;++next.vertices;
+   std::shared_ptr<const Mesh> second,out;
+   assert(producer.read(&d,&d.decl,next,scratch,nullptr,false,&second)&&second&&second!=snapshot);
+   const auto before=d.geometryCalls;
+   bool served=false;
+   assert(borrowed.readShared(&d.decl,draw,second,out,served)&&!served&&!out);
+   for(const auto& src:{snapshot,snapshot,second,second}){
+    assert(borrowed.readShared(&d.decl,src==snapshot?draw:next,src,out,served)&&served&&out==src);
+   }
+   assert(d.geometryCalls==before);
+  }
   for(unsigned sample=0;sample<24;++sample){const size_t limit=charge*(2+sample%5)+sample,regular=limit/3;
    reference.clearFrame();borrowed.clearFrame();assert(reference.configureBudget(limit,regular)&&borrowed.configureBudget(limit,regular));reference.setNearReserve(charge*2);borrowed.setNearReserve(charge*2);
    for(unsigned i=0;i<40;++i){const bool priority=i%3==0,nearby=i%5==0;Diagnostics a,b;std::shared_ptr<const Mesh> expectedMesh,actualMesh;bool served=false;
@@ -117,12 +116,4 @@ int main(){
  printf("CAPTURE_HANDOFF_PASS budgetChecks=%u indexed16_32 sparse_multistream nonindexed near_reserve count_caps immutable_generations evicted_untracked_miss no_device_calls\n",checks);
 }
 '''
-with tempfile.TemporaryDirectory(prefix='northlight-handoff-') as tmp:
-    directory = Path(tmp);(directory / 'd3d9.h').write_text(stub);(directory / 'test.cpp').write_text(source)
-    compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if os.name=='nt' else ['clang++']
-    modes=[('O2',['-O2']),('O0',['-O0'])] if os.name=='nt' else [('O2',['-O2']),('asan',['-O1','-g','-fsanitize=address,undefined'])]
-    for label, flags in modes:
-        exe = directory / (label+('.exe' if os.name=='nt' else ''))
-        subprocess.run([*compiler, '-std=c++17', '-UNDEBUG', '-Wall', '-Wextra', '-Werror', *flags, '-I', str(directory),
-                        *fp.test_include_flags(), str(directory / 'test.cpp'), '-o', str(exe)],env=fp.zig_env(),check=True)
-        subprocess.run([str(exe)], check=True)
+run_snapshot(source)

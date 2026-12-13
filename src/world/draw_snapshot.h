@@ -899,20 +899,32 @@ public:
         }
         return false;
     }
+private:
+    // Material and normal capture normally just touched this mesh. The LRU
+    // already maintains a live node across replacements, eviction and Reset.
+    // A different consumer can have touched another mesh in the meantime.
+    CacheEntry* sharedEntry(const Mesh* source)const{
+        auto* latest=sources_->lru.newest();
+        if(latest&&latest->mesh.get()==source)return latest;
+        const auto range=sources_->identities.equal_range(source->sourceIdentity->hash);
+        for(auto it=range.first;it!=range.second;++it)
+            if(it->second->mesh.get()==source)return it->second;
+        return nullptr;
+    }
+public:
     // The caller proves the same serialized draw/declaration. Only a tracked
     // snapshot still in this pool may bypass native binding/key queries.
     // A miss leaves the ordinary read path and its admission policy intact.
     bool readShared(IDirect3DVertexDeclaration9* declaration,const Draw& draw,const std::shared_ptr<const Mesh>& source,std::shared_ptr<const Mesh>& output,bool& served,Diagnostics* why=nullptr,bool priority=false,bool nearby=false){
-        served=false;if(!source||!source->sourceIdentity){output.reset();return true;}
-        const auto hash=source->sourceIdentity->hash;const auto* mesh=source.get();output.reset();
-        const auto range=sources_->identities.equal_range(hash);
-        for(auto it=range.first;it!=range.second;++it){auto& entry=*it->second;if(entry.mesh.get()!=mesh)continue;
-            const auto& key=entry.key;
-            if(key.declaration!=declaration||key.base!=draw.base||key.minimum!=draw.minimum||key.vertices!=draw.vertices||key.start!=draw.start||key.primitives!=draw.primitives||key.topology!=unsigned(draw.topology)||key.indexed!=unsigned(draw.indexed)||
-               key.tracking[0]!=reinterpret_cast<std::uintptr_t>(identity_)||key.tracking[1]!=reinterpret_cast<std::uintptr_t>(version_)||key.tracking[2]!=reinterpret_cast<std::uintptr_t>(metadata_))return true;
-            priority_=priority;near_=nearby;compacted_=false;predictionGeneration_=sources_->generation;
-            return serveEntry(entry,key.tracked,&output,why,served);
-        }return true;
+        served=false;
+        auto* entry=source&&source->sourceIdentity?sharedEntry(source.get()):nullptr;
+        output.reset();
+        if(!entry)return true;
+        const auto& key=entry->key;
+        if(!key.tracked||key.declaration!=declaration||key.base!=draw.base||key.minimum!=draw.minimum||key.vertices!=draw.vertices||key.start!=draw.start||key.primitives!=draw.primitives||key.topology!=unsigned(draw.topology)||key.indexed!=unsigned(draw.indexed)||
+           key.tracking[0]!=reinterpret_cast<std::uintptr_t>(identity_)||key.tracking[1]!=reinterpret_cast<std::uintptr_t>(version_)||key.tracking[2]!=reinterpret_cast<std::uintptr_t>(metadata_))return true;
+        priority_=priority;near_=nearby;compacted_=false;predictionGeneration_=sources_->generation;
+        return serveEntry(*entry,true,&output,why,served);
     }
     // Extra bytes for near priority draws once the main budget is spent (0: off, the 0.3.171 budget).
     void setNearReserve(std::size_t bytes){nearReserve_=bytes;}

@@ -3,6 +3,7 @@
 #include <memory>
 #include "probe_atlas_layout.h"
 #include "probe_texture_upload.h"
+#include "probe_atlas_patch.h"
 #include "world_probe_atlas_profile.h"
 
 class NorthlightWorldProbeAtlas {
@@ -58,8 +59,9 @@ public:
     }
     void resetChannelProfile(){channelProfile_.reset();}
 
-    void resetVisibility(){localMirror_.reset();}
+    void resetVisibility(){patchBase_=0;localMirror_.reset();}
     void resetHistory(){
+        patchBase_=0;
         uploadedCoarse_.reset();
         activation_.reset();
         blend_.reset();
@@ -68,6 +70,7 @@ public:
     }
 
     void validateRetained(){
+        patchBase_=0;
         uploadedCoarse_.reset();
         const unsigned n=NorthlightGI::probeLayout().atlas;
         for(unsigned i=0;i<Channels;++i)
@@ -107,7 +110,9 @@ public:
     }
 
     template<class Check>
-    bool upload(const std::string& map,const Atlas& fine,const std::shared_ptr<const Atlas>& coarseBank,float now,UploadWork& work,const Check& check,bool countBytes=false){
+    bool upload(const std::string& map,const Atlas& fine,const std::shared_ptr<const Atlas>& coarseBank,float now,
+                UploadWork& work,const Check& check,bool countBytes=false,uint64_t serial=0,
+                const NorthlightGI::ProbeAtlasDelta* delta=nullptr){
         const unsigned n=NorthlightGI::probeLayout().atlas;
         // CoarseProbeLayer publishes a fresh immutable bank for every change.
         // Fine-only updates leave the distant blend and activation times intact.
@@ -115,22 +120,51 @@ public:
         const bool sameCoarse=previous_&&coarseBank&&uploadedCoarse_.lock()==coarseBank&&
             uploadedMap_==map&&metadataReady_[0]&&metadataReady_[1]&&
             !coarseBlend_.currentDirty()&&!coarseBlend_.previousDirty();
+        const bool patch=delta&&delta->matches(patchBase_)&&uploadedMap_==map&&previous_;
+        patchBase_=0;
         uploadedCoarse_.reset();
-        const Atlas empty(coarseBank?0:fine.size());
+        if(fine.size()!=NorthlightGI::probeLayout().atlasSize()||(coarseBank&&coarseBank->size()!=fine.size()))return false;
+        // A missing distant bank is already empty on a matching base. Only
+        // materialize it if the full packer or the visibility mirror needs it.
+        const bool checkVisibility=!patch||delta->visibility;
+        const Atlas empty(coarseBank||!checkVisibility?0:fine.size());
         const auto& coarse=coarseBank?*coarseBank:empty;
-        if(coarse.size()!=fine.size()||!uploadVisibility(n,fine,coarse,check,countBytes?&work.channelBytes[6]:nullptr))return false;
+        if(checkVisibility&&!uploadVisibility(n,fine,coarse,check,countBytes?&work.channelBytes[6]:nullptr))return false;
         work.uploadBytes+=work.channelBytes[6];
         activation_.begin(map);
         coarseActivation_.begin(map);
         blend_.begin(map);
         coarseBlend_.begin(map);
-        work.blendedSlots=previous_?blend_.publish(fine,now)+(sameCoarse?0:coarseBlend_.publish(coarse,now)):0;
+        const NorthlightProbeUpload::Layer layers[]={{fine,blend_,activation_},{coarse,coarseBlend_,coarseActivation_}};
+        if(previous_){
+            work.blendedSlots=layers[0].publish(0,now,patch?delta:nullptr);
+            if(!sameCoarse)work.blendedSlots+=layers[1].publish(1,now,patch?delta:nullptr);
+        }
         work.current=!previous_||blend_.currentDirty()||coarseBlend_.currentDirty();
         work.previous=previous_&&(blend_.previousDirty()||coarseBlend_.previousDirty());
+        if(patch){
+            if(!uploadPatch(n,layers,now,*delta,work,check,countBytes)){
+                invalidateCoefficientUploads();
+                metadataReady_[0]=metadataReady_[1]=false;
+                return false;
+            }
+        }else if(!uploadFull(n,layers,now,sameCoarse,work,check,countBytes))return false;
+        if(previous_){
+            uploadedMap_=map;
+            uploadedCoarse_=coarseBank;
+            patchBase_=serial;
+        }
+        work.coarseReused=sameCoarse;
+        return true;
+    }
+
+private:
+    template<class Check>
+    bool uploadFull(unsigned n,const NorthlightProbeUpload::Layer (&layers)[Layers],float now,bool sameCoarse,UploadWork& work,
+                    const Check& check,bool countBytes){
         for(unsigned i=work.current?0:3;i<Channels;++i){
             auto write=[&](unsigned level,void* bits,size_t pitch){
-                NorthlightProbeUpload::write(i,bits,pitch,n,level?coarse:fine,
-                    level?coarseBlend_:blend_,level?coarseActivation_:activation_,now,previous_!=nullptr,true);
+                layers[level].pack(i,bits,pitch,n,now,previous_!=nullptr);
             };
             const unsigned width=n*n,rows=channelHeight(n,i)/Layers;
             uint64_t bytes=0;
@@ -141,22 +175,49 @@ public:
         }
         if(work.current&&previous_){blend_.currentUploaded();coarseBlend_.currentUploaded();}
         if(work.previous){
-            auto write=[&](unsigned level,void* bits,size_t pitch){NorthlightProbeUpload::previous(bits,pitch,n,level?coarseBlend_:blend_);};
+            auto write=[&](unsigned level,void* bits,size_t pitch){layers[level].pack(Channels,bits,pitch,n,now);};
             uint64_t bytes=0;
             if(!uploadLayers(previous_,n*n*3,n,blend_.previousDirty(),coarseBlend_.previousDirty(),write,check,bytes))return false;
             if(countBytes){work.channelBytes[5]=bytes;work.uploadBytes+=bytes;}
             blend_.previousUploaded();
             coarseBlend_.previousUploaded();
         }
-        if(coarseBank&&previous_){
-            uploadedMap_=map;
-            uploadedCoarse_=coarseBank;
-        }
-        work.coarseReused=sameCoarse;
         return true;
     }
 
-private:
+    // Managed textures retain all unchanged texels. Compare the packed
+    // output too, since an SH change need not change every color or history.
+    template<class Check>
+    bool uploadPatch(unsigned n,const NorthlightProbeUpload::Layer (&layers)[Layers],float now,const NorthlightGI::ProbeAtlasDelta& delta,
+                     UploadWork& work,const Check& check,bool countBytes){
+        for(unsigned channel=work.current?0:3;channel<=Channels;++channel){
+            const bool history=channel==Channels;
+            if(!NorthlightProbeUpload::needsPatch(channel,delta,work.current,work.previous))continue;
+            auto* texture=history?previous_:current_[channel];
+            D3DLOCKED_RECT lock{};
+            if(!check(texture->LockRect(0,&lock,nullptr,D3DLOCK_NO_DIRTY_UPDATE),"probe patch upload"))return false;
+            const auto size=history?NorthlightGI::probePreviousSize(n,Layers):NorthlightGI::probeChannelSize(n,channel,Layers);
+            NorthlightProbeUpload::DirtyRect area{size.width,size.height,0,0};
+            auto put=[&](unsigned x,unsigned y,const float* value){
+                auto* dst=static_cast<char*>(lock.pBits)+size_t(y)*lock.Pitch+size_t(x)*16;
+                if(NorthlightProbeTexels::same(dst,value))return;
+                std::memcpy(dst,value,16);
+                area.include(x,y);
+            };
+            for(unsigned level=0;level<Layers;++level)layers[level].patch(channel,level,n,now,delta,put);
+            if(!check(texture->UnlockRect(0),"probe patch unlock"))return false;
+            if(!area.right)continue;
+            const RECT dirty{LONG(area.left),LONG(area.top),LONG(area.right),LONG(area.bottom)};
+            if(!check(texture->AddDirtyRect(&dirty),"probe patch dirty"))return false;
+            if(countBytes){
+                work.channelBytes[channel]=uint64_t(dirty.right-dirty.left)*(dirty.bottom-dirty.top)*16;
+                work.uploadBytes+=work.channelBytes[channel];
+            }
+        }
+        for(const auto& layer:layers)layer.complete();
+        return true;
+    }
+
     friend struct WorldScreenEffectsTest;
     static unsigned channelHeight(unsigned n,unsigned i){return NorthlightGI::probeChannelHeight(n,i,Layers);}
     static void drop(IDirect3DTexture9*& texture){if(texture){texture->Release();texture=nullptr;}}
@@ -252,6 +313,7 @@ private:
     NorthlightProbeUpload::LocalVisibilityMirror localMirror_;
     NorthlightProbeAtlasProfile channelProfile_;
     std::weak_ptr<const Atlas> uploadedCoarse_;
+    uint64_t patchBase_=0;
     std::string uploadedMap_;
     bool metadataReady_[2]{};
     std::vector<float> metadataScratch_;

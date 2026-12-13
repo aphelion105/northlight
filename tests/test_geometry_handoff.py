@@ -16,6 +16,7 @@ error = source[source.index('            auto publishError='):source.index('    
 fixture = r'''
 #include "world_streaming.h"
 #include "world_probe_cache.h"
+#include "probe_atlas_delta.h"
 #include "probe_local_visibility.h"
 #include "diagnostics_switch.h"
 #include <cassert>

@@ -78,10 +78,18 @@ def main():
     assert 'weight*=saturate((PassInfo.w-metadata.w)*(1/.45));' in body
     blend_header=fp.src('probe_blend.h').read_text()
     assert 'BlendSeconds=.3f' in blend_header and '(1/.3)' in body
-    renderer=fp.src('world_screen_lighting.inl').read_text()
-    gi_pass=renderer.index('"world GI pass"')
-    assert renderer.rindex('SetTexture(8,probePrev)',0,gi_pass)<gi_pass<renderer.index('SetTexture(8,in.probeBinding)',gi_pass)
-    assert renderer[gi_pass:].split('SetTexture(8,in.probeBinding)',1)[0].count('\n')<=2  # restored right after the GI quad
+    inputs=fp.src('world_screen_lighting.inl').read_text()
+    assert 'probeAtlas.localVisibility(),probeAtlas.previous(),in.probeBinding,in.fogBinding' in inputs
+    renderer=fp.src('world_screen_lighting.h').read_text()
+    assert '*visibility,*previous,*current,*regionalFog' in renderer
+    # Both the merged lighting pass and the separate GI pass borrow sampler 8.
+    previous='SetTexture(8,in.probes.previous)'
+    current='SetTexture(8,in.probes.current)'
+    merged=renderer.split('if(mergedGI){',1)[1].split('if(profile)profile->mark(mergedGI',1)[0]
+    assert merged.index(previous)<merged.index('unshadowedGi_')<merged.index('"celestial shadows pass"')<merged.index('if(mergedGI)d->'+current)
+    separate=renderer.split('if(giRequested&&!mergedGI){',1)[1].split('if(profile)profile->mark("GI")',1)[0]
+    assert separate.index(previous)<separate.index('"world GI pass"')<separate.index(current)
+    assert separate.split('"world GI pass"',1)[1].split(current,1)[0].count('\n')<=2
 
     atlas={}
     for key in itertools.product(range(-20,-12),range(-4,4),range(-2,6)):

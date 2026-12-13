@@ -284,12 +284,22 @@ Use the same value and `CommandStream` setting in both profiles for comparisons.
 Both paths present the selected HDR10 or scRGB format. The driver and the scene
 determine which path has the shorter frame time. The Tideglass combo below supports the verified AMD64 client.
 DXVK CommandStream selects GameScene instancing when Material detail
-(`AutoBump`) is inactive. When Material detail is active, eligible M2 draws
-use the material MRT path; unsupported draws retain material replay. Live
-settings take effect at the next frame boundary. World lighting retains its
-separate model-normal demand in both modes. `NORTHLIGHT_GAME_PALETTE=0`
-disables GameScene instancing. Values `1` and `2` retain the forced palette
-and index-range experiments, respectively.
+(`AutoBump`) is inactive. With Material detail active, eligible opaque M2
+draws use the material MRT path. With `NORTHLIGHT_DXVK_INSTANCING=1` on
+Windows DXVK streams with the 3.1.1 event payload, x86 and x64 can also
+instance adjacent alpha-tested depth writers with blending disabled. The device must know all three states.
+A change to the receiver stencil mark splits the group. Other draws retain
+the usual material path. Live settings take effect at the next frame boundary.
+`NORTHLIGHT_GAME_PALETTE=0` disables GameScene instancing. Values `1` and
+`2` retain the forced palette and index-range experiments, respectively.
+
+World lighting retains its separate model-normal demand. The experimental
+switch also enables model-normal palette instancing with per-instance
+vertex constants. Both optimizations are opt-in because fewer submissions
+did not consistently reduce frame time. Set `NORTHLIGHT_NORMAL_PALETTE=0` to disable it, `1` to
+pack only bone transforms, or `2` to allow the extra rows. The compact
+shader wins ties. A different texture, sampler state, raster state, or
+geometry range still splits the group.
 With x64 DXVK, `CommandStream` and 1× MSAA, `NORTHLIGHT_X64_M2_NORMAL_MRT=1`
 opts into writing normals for eligible opaque skinned models in the game draw.
 `RenderProfile` logs the MRT writes and the remaining CPU replay packets.

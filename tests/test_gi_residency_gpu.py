@@ -69,10 +69,11 @@ for i, backend in enumerate(backends):
     print(result.stdout, flush=True)
     result.check_returncode()
     assert 'GI_RESIDENCY_PASS' in result.stdout
-    assert 'GI_ATLAS_UPLOAD_PASS' in result.stdout
+    assert result.stdout.count('GI_ATLAS_UPLOAD_PASS') == 2 and 'sparse=1' in result.stdout
     runs.append(dict(backend=str(backend), sha256=hashlib.sha256(backend.read_bytes()).hexdigest(), result=result.stdout))
 inputs = [Path(__file__), fp.TESTS/'gi_residency_gpu.cpp', *source_files(fp.SHADERS/'world_effects.hlsl'),
-          fp.src('probe_activation.h'), fp.src('probe_texture_upload.h'), fp.src('world_probe_atlas.h'),
-          fp.src('world_probe_atlas_profile.h'), fp.src('probe_blend.h'), fp.src('world_gi.h')]
+          fp.src('probe_activation.h'), fp.src('probe_texture_upload.h'), fp.src('world_probe_atlas.h'), fp.src('probe_atlas_delta.h'),
+          fp.src('probe_atlas_patch.h'), fp.src('probe_texels.h'),
+          fp.src('world_probe_atlas_profile.h'), fp.src('probe_atlas_layout.h'), fp.src('probe_blend.h'), fp.src('world_gi.h')]
 (out/'validation.json').write_text(json.dumps(dict(pass_=True, arch=args.arch, timing_valid=False, runs=runs,
     sha256={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}), indent=2)+'\n')

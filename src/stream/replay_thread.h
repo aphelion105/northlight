@@ -156,7 +156,7 @@ public:
     SnapshotPool snapshots;
     std::function<void()> threadStart;                  // runs on the replay thread before the first command (owner handoff)
     std::function<void(const char*)> log;               // diagnostics line sink; may be empty
-    std::function<void(bool,bool,bool)> indexedPair;     // native submit scope, mixed constants, or ordered index ranges
+    std::function<bool(bool,bool,bool)> indexedPair;     // false leaves the lookahead window on the ordinary path
     const bool* indexedPairAllowed=nullptr;              // latched by the device on this replay thread
     std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
     bool indexedRanges=false;
@@ -1068,11 +1068,13 @@ private:
             log(line);
         };
         const CommandHeader* indexedTail=nullptr;
+        const CommandHeader* declinedTail=nullptr;
         const CommandHeader* particleTail=nullptr;
         const auto endPair=[&]{
 #ifdef NORTHLIGHT_PROFILE_BUILD
             if(mrtRuns_.sampled)mrtRuns_.gap|=NorthlightMrtRuns::Publication;
 #endif
+            declinedTail=nullptr;
             if(indexedTail){indexedPair(false,false,false);indexedTail=nullptr;}
             if(particleTail){particlePair(nullptr);particleTail=nullptr;}
         };
@@ -1115,7 +1117,7 @@ private:
             const unsigned id=h->id;bool stateOnly=false;
             if(particlePair&&!indexedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive)
                 particleTail=openParticlePair(h);
-            if(indexedPair&&!indexedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive&&
+            if(indexedPair&&!indexedTail&&!declinedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive&&
                (!indexedPairAllowed||*indexedPairAllowed)){
                 const auto& draw=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(h+1);
                 if(draw.arg0==D3DPT_TRIANGLELIST){
@@ -1150,7 +1152,12 @@ private:
                         if(!joinRanges&&!sameRange)break;
                         tail=next;mixedConstants|=mixedGap;
                     }
-                    if(tail!=h){indexedPair(true,mixedConstants,joinRanges);indexedTail=tail;}
+                    if(tail!=h){
+                        // A rejected constant-only window still executes normally.
+                        // Avoid scanning each suffix again for opaque MRT draws.
+                        if(indexedPair(true,mixedConstants,joinRanges))indexedTail=tail;
+                        else declinedTail=tail;
+                    }
                 }
             }
             if(replayProfile_.enabled)switch(Cmd(id)){
@@ -1172,6 +1179,7 @@ private:
 #ifdef NORTHLIGHT_PROFILE_BUILD
             sampledIndexedReplay=nullptr;
 #endif
+            if(h==declinedTail)declinedTail=nullptr;
             if(h==indexedTail||h==particleTail)endPair();
             if(timed||trace){
                 const auto ended=nowNs();

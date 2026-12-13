@@ -503,6 +503,7 @@ test_replay_gpu_cache.py
 test_replay_gpu_diagnostics.py
 test_replay_gpu_maintenance.py
 test_replay_gpu_probation.py
+test_replay_pool_windows.py
 test_replay_priority_safety.py
 test_replay_rigid_bounds.py
 test_replay_single_bone_cheap.py
