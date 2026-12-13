@@ -42,7 +42,7 @@ int main(int argc,char** argv){
 }
 ''', encoding='utf-8')
 exe = out/'replay.exe'
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
            '-Wno-return-type', *fp.test_include_flags(), '-I'+str(fp.TESTS), str(source),
            str(fp.src('world_gi.cpp')), '-luser32', '-o', str(exe)]
 subprocess.run(command, env=fp.zig_env(), check=True)

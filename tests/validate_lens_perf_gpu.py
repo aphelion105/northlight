@@ -9,7 +9,7 @@ import northlight_paths as fp
 p=argparse.ArgumentParser();p.add_argument('--backend',type=Path,required=True);p.add_argument('--preview-source',type=Path,required=True);p.add_argument('--build-only',action='store_true');a=p.parse_args()
 if os.name!='nt':raise SystemExit('Windows required')
 out=fp.out()/'lens-perf';out.mkdir(parents=True,exist_ok=True);exe=out/'lens-perf.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG',*fp.test_include_flags(),str(fp.TESTS/'lens_perf_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG',*fp.test_include_flags(),str(fp.TESTS/'lens_perf_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 if a.build_only:print('Lens timing compiled; not run');sys.exit(0)
 img=Image.open(a.preview_source).convert('RGBA').resize((1920,1080),Image.Resampling.LANCZOS)
 (out/'scene.fgr').write_bytes(struct.pack('<5I',0x31524746,1920,1080,21,4)+img.tobytes('raw','BGRA'))

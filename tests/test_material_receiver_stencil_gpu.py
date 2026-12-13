@@ -51,7 +51,7 @@ for level in range(10):
         break
 Compiler(allow_compatible_binary=True).compile(fp.SHADERS / 'auto_normal_preview.hlsl', 'PreviewBase', 'ps_3_0', source / 'PreviewBase.bin')
 exe = out / 'receiver.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-microsoft-exception-spec', '-DNORTHLIGHT_OBLIQUE_WIDTH=320', '-DNORTHLIGHT_OBLIQUE_HEIGHT=200',
                 *fp.test_include_flags(), str(fp.TESTS / 'auto_normal_oblique_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 backend = Path(os.environ.get('NORTHLIGHT_TEST_D3D9', fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll'))

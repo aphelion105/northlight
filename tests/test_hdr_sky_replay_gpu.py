@@ -101,7 +101,7 @@ struct SkyReplay {
     fixture=fixture[:first]+failure+fixture[last:]
     fixture=fixture.replace('HDR_FIXED_SKY_GPU_PASS','HDR_SKY_REPLAY_GPU_PASS')
     cpp=out/'sky-replay.cpp';cpp.write_text(fixture,encoding='utf-8',newline='\n');exe=out/'sky-replay.exe'
-    command=[str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type','-Wno-microsoft-exception-spec','-I'+str(fp.TESTS),*fp.test_include_flags(),str(cpp),'-luser32','-o',str(exe)]
+    command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type','-Wno-microsoft-exception-spec','-I'+str(fp.TESTS),*fp.test_include_flags(),str(cpp),'-luser32','-o',str(exe)]
     r=subprocess.run(command,env=fp.zig_env(),capture_output=True,text=True);(out/'compile.log').write_text(r.stdout+r.stderr)
     assert r.returncode==0,'\n'.join(r.stderr.splitlines()[-16:])
     sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()

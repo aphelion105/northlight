@@ -124,7 +124,7 @@ float4 WorldFog(float2 uv:TEXCOORD0):COLOR0{
         cpp = cpp.replace(needle, needle + REFERENCE)
         (output / 'visibility.cpp').write_text(cpp)
         with (output / 'compile.log').open('w') as log:
-            subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+            subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                             '-I', str(fp.TESTS), *fp.test_include_flags(), str(output / 'visibility.cpp'),
                             str(fp.src('world_gi.cpp')), '-luser32', '-o', str(output / 'visibility.exe')],
                            env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -145,7 +145,7 @@ float4 WorldFog(float2 uv:TEXCOORD0):COLOR0{
     (output / 'validation.json').write_text(json.dumps(report, indent=2) + '\n')
     if args.compile_only:
         return
-    backend = Path(os.environ['SystemRoot']) / 'SysWOW64/d3d9.dll'
+    backend = fp.system_d3d9()
     for probe in ('probe', 'negative'):
         for bits in (16, 32):
             folder = output / f'{probe}-{bits}'

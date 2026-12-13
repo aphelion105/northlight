@@ -35,7 +35,7 @@ else:
 
 out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
 exe=out/'native-local-displacement.exe'
-cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra',*fp.test_include_flags(),fp.TESTS/'native_local_displacement_gpu.cpp','-luser32','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra',*fp.test_include_flags(),fp.TESTS/'native_local_displacement_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
 run=out/family;run.mkdir(exist_ok=True)
 (run/'native-vs.bin').write_bytes(vs);(run/'native-ps.bin').write_bytes(ps)

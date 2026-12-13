@@ -44,7 +44,7 @@ def main():
                 name=f'HdrFixture{stage}-{major}.bin'
                 if not (shaders/name).is_file():shutil.copy2(fp.COMPILED/name,shaders/name)
     else:
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
                         '-O2', '-fno-rtti', *fp.include_flags(), str(fp.TESTS / 'hdr_integration_gpu.cpp'),
                         '-luser32', '-o', str(harness)], env=env, check=True)
         compiler = hdr_compiler(compatible=True)

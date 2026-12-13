@@ -51,7 +51,7 @@ report={'reference':reference,'harness':harness,'full':os.name!='nt','pass':Fals
 for label,root,gen in [('before',baseline,baseline/'gen'),('after',fp.REPO,out)]:
     includes=[str(root/Path(f).relative_to(fp.REPO)) if Path(f).is_absolute() else f for f in fp.test_include_flags()]
     exe=out/(label+'.exe')
-    subprocess.run([str(fp.zig()),'c++',*(['-target','x86-windows-gnu'] if os.name=='nt' else []),'-std=c++17','-O2','-UNDEBUG','-DNL_STUB',f'-DNORTHLIGHT_EXPECT_SPARSE={int(label=="after")}','-pthread','-I',str(gen),*includes,str(root/'tests'/'sparse_buffer_ranges.cpp'),'-o',str(exe)],check=True,env=fp.zig_env())
+    subprocess.run([str(fp.zig()),'c++',*(['-target',fp.zig_target()] if os.name=='nt' else []),'-std=c++17','-O2','-UNDEBUG','-DNL_STUB',f'-DNORTHLIGHT_EXPECT_SPARSE={int(label=="after")}','-pthread','-I',str(gen),*includes,str(root/'tests'/'sparse_buffer_ranges.cpp'),'-o',str(exe)],check=True,env=fp.zig_env())
     report[label+'_exe_sha256']=hashlib.sha256(exe.read_bytes()).hexdigest()
 proof_exes=[out/'after.exe']
 if os.name=='nt':

@@ -37,7 +37,7 @@ assert 'return hdrSkyDraw()?hdrSkyTarget():nullptr;' in renderer
 env = fp.zig_env()
 env.update(DISABLE_VULKAN_OBS_CAPTURE='1')
 binary = out/'hdr-sky-storage.exe'
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG',
+command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG',
            '-std=c++17', '-Wno-return-type', '-Wno-microsoft-exception-spec',
            *fp.test_include_flags(), '-I'+str(out), str(fp.TESTS/'hdr_sky_storage_gpu.cpp'),
            '-luser32', '-o', str(binary)]
@@ -50,7 +50,7 @@ struct.pack_into('<H', pe, at, struct.unpack_from('<H', pe, at)[0] | 0x20)
 binary.write_bytes(pe)
 results = []
 for name, backend in [
-    ('native', Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll'),
+    ('native', fp.system_d3d9()),
     ('dxvk2', fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),
     ('dxvk3', fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'),
 ]:

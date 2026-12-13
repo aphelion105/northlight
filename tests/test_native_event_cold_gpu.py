@@ -36,10 +36,10 @@ if a.header_override: inputs[str(a.header_override.resolve())] = sha(a.header_ov
 initial = processes(); contended = any(item['name'].lower() in ('wow.exe','wow64.exe') for item in initial)
 exe = out/'native-event-cold.exe'
 extra = ['-I', a.header_override.resolve().parent] if a.header_override else []
-cmd = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-DNORTHLIGHT_TEST_EVENT_COLD', *extra, *fp.test_include_flags(), fp.TESTS/'native_local_light_gpu.cpp', '-luser32', '-o', exe]
+cmd = [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-DNORTHLIGHT_TEST_EVENT_COLD', *extra, *fp.test_include_flags(), fp.TESTS/'native_local_light_gpu.cpp', '-luser32', '-o', exe]
 with (out/'compile.log').open('w') as log:
     subprocess.run(list(map(str,cmd)), env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
-backends = a.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll', fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll', fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
+backends = a.backend or [fp.system_d3d9(), fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll', fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 results = []
 for i,backend in enumerate(backends):
     for source,ps in recipes.items():

@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
-compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if os.name=='nt' else ['clang++']
+compiler=[str(fp.zig()),'c++','-target',fp.zig_target()] if os.name=='nt' else ['clang++']
 HERE = Path(__file__).resolve().parent
 
 problems = []

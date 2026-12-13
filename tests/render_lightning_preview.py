@@ -73,7 +73,7 @@ def load_fgr(path):
     return np.frombuffer(data,dtype='<f4',offset=20).reshape(h,w,4)
 font=ImageFont.truetype('C:/Windows/Fonts/arial.ttf',24);small=ImageFont.truetype('C:/Windows/Fonts/arial.ttf',18)
 exe=out/'lightning-preview.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-return-type',*fp.include_flags(),str(fp.TESTS/'lightning_preview_gpu.cpp'),'-luser32','-o',str(exe)],check=True,env=fp.zig_env())
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type',*fp.include_flags(),str(fp.TESTS/'lightning_preview_gpu.cpp'),'-luser32','-o',str(exe)],check=True,env=fp.zig_env())
 assets=Assets(without='z');result=[]
 try:
     for stem,wanted,title in [('icecrown','icecrownsky.m2','Icecrown'),('shadowmoon','shadowmoonillidan.m2','Shadowmoon Valley'),('stormpeaks','stormpeaks_skya.m2','The Storm Peaks (two textures)')]:

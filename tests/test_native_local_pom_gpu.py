@@ -26,7 +26,7 @@ sha=lambda path:hashlib.sha256(Path(path).read_bytes()).hexdigest()
 inputs={str(path):sha(path) for path in [Path(__file__),fp.TESTS/'native_local_pom_gpu.cpp',*[fp.src(name) for name in ('native_local_pom.h','native_local_light_patch.h','native_local_light_renderer.h','auto_parallax_patch.h','auto_parallax_renderer.h','auto_bump_renderer.h','shared_pom.h','water_shader_patch.h','local_light_compiled_shaders.h','auto_bump_compiled_shaders.h')]]}
 results=[]
 exe=out/'native-local-pom.exe'
-cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra',*fp.test_include_flags(),fp.TESTS/'native_local_pom_gpu.cpp','-luser32','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra',*fp.test_include_flags(),fp.TESTS/'native_local_pom_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
 for family,vs,ps in [('m2',vertex,pixel),('wmo',wmo,wmo_pixel)]:
  run=out/family;run.mkdir(exist_ok=True)

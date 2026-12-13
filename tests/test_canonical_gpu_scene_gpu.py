@@ -22,7 +22,7 @@ inputs={str(q):sha(q) for q in watched};env=fp.zig_env()
 for key,name in [('TEMP','temp'),('TMP','temp'),('ZIG_LOCAL_CACHE_DIR','zig-local'),('ZIG_GLOBAL_CACHE_DIR','zig-global'),('DXVK_SHADER_CACHE_PATH','shader-cache'),('DXVK_STATE_CACHE_PATH','state-cache')]:
  (out/name).mkdir(exist_ok=True);env[key]=str(out/name)
 (out/'dxvk.conf').write_text('dxvk.allowFse = False\nd3d9.presentInterval = 0\n');env.update(DISABLE_VULKAN_OBS_CAPTURE='1',DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DXVK_LOG_PATH=str(out))
-exe=out/'canonical-scene.exe';command=[str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra','-Werror','-I',str(headers),*fp.test_include_flags(),str(fp.TESTS/'canonical_gpu_scene_gpu.cpp'),'-luser32','-o',str(exe)]
+exe=out/'canonical-scene.exe';command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra','-Werror','-I',str(headers),*fp.test_include_flags(),str(fp.TESTS/'canonical_gpu_scene_gpu.cpp'),'-luser32','-o',str(exe)]
 subprocess.run(command,env=env,check=True)
 backend=Path(os.environ.get('NORTHLIGHT_TEST_D3D9',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'));base=[str(exe),str(backend),str(out)+'/',str(fixture)]
 guard.processes();result=subprocess.run(base,cwd=out,env=env,text=True,capture_output=True,timeout=240);exact=result.stdout;(out/'gpu.log').write_text(result.stdout+result.stderr)

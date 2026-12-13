@@ -41,13 +41,13 @@ assert source.count(needle)==1
 source=source.replace(needle,'''assert(!changed&&!nonfinite&&!alpha&&maximum==0&&"FOG_OUTPUT_MISMATCH");
  if(shadowCheck){float minimum=1;for(size_t at=0;at<size_t(W)*H*4;at+=4){uint16_t raw;std::memcpy(&raw,output[1].data()+at*2,2);minimum=std::min(minimum,half(raw));}std::printf("ACTOR_SHADOW_MIN %.9g\\n",minimum);std::fflush(stdout);assert(minimum<.9f&&"ACTOR_SHADOW_CONTROL_MUST_CAST");}''')
 cpp=a.output/'fog.cpp';cpp.write_text(source);exe=a.output/'fog.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-I',str(fp.TESTS),*fp.test_include_flags(),str(cpp),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-I',str(fp.TESTS),*fp.test_include_flags(),str(cpp),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 report=dict(pass_=False,game_launched=False,whole_scene_replay=False,synthetic_light_transform=True,synthetic_environment=True,actor_shadow_check=a.actor_shadow,actual_actor_map=str(a.actual_map) if a.actual_map else None,cases=[],shaders={})
 if a.actual_map:report['actor_map_sha256']=hashlib.sha256(a.actual_map.read_bytes()).hexdigest()
 for entry in ['WorldFogActor','FogCloudsActor','WorldFogActorTiled','FogCloudsActorTiled','ActorTiles','ActorTilesWide','ActorShadow']:
     report['shaders'][entry]=hashlib.sha256((fp.COMPILED/(entry+'.bin')).read_bytes()).hexdigest()
 report['fixture_sha256']=hashlib.sha256(cpp.read_bytes()).hexdigest();report['tile_fixture_sha256']=hashlib.sha256((fp.TESTS/'fog_actor_tiles_fixture.h').read_bytes()).hexdigest()
-for backend in ([] if a.controls_only else [fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll',Path(os.environ['SystemRoot'])/'SysWOW64/d3d9.dll']):
+for backend in ([] if a.controls_only else [fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll',fp.system_d3d9()]):
     label='dxvk' if 'dxvk' in str(backend) else 'native'
     for entry in (['ActorShadow'] if a.actor_shadow else ['WorldFog','FogClouds']):
         for bits in ([16] if a.benchmark or a.actor_shadow else [16,32]):
@@ -78,7 +78,7 @@ if a.controls_only:
         guard.processes();folder=a.output/env_name;folder.mkdir()
         env={**fp.zig_env(),'NORTHLIGHT_FOG_VISIBILITY_CASE':'2','NORTHLIGHT_TILED_FINE_CONTROL':'1',env_name:'1'}
         code=fp.COMPILED/'WorldFogActorTiled.bin'
-        run=subprocess.run([str(exe),a.prefix,str(code),str(code),'WorldFog',str(Path(os.environ['SystemRoot'])/'SysWOW64/d3d9.dll'),'7','16','128','96','1'],cwd=folder,env=env,text=True,capture_output=True,timeout=120)
+        run=subprocess.run([str(exe),a.prefix,str(code),str(code),'WorldFog',str(fp.system_d3d9()),'7','16','128','96','1'],cwd=folder,env=env,text=True,capture_output=True,timeout=120)
         (folder/'negative.log').write_text(run.stdout+run.stderr);assert run.returncode!=0 and marker in run.stdout+run.stderr
         report['negative_controls'].append(dict(fault=env_name,rejected=True));print('PASS rejected',env_name,flush=True)
 report['pass_']=True;(a.output/'validation.json').write_text(json.dumps(report,indent=2)+'\n')

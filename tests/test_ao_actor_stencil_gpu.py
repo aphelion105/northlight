@@ -28,7 +28,7 @@ def main():
     out = fp.output_dir()
     executable = out / 'ao_actor_stencil_gpu.exe'
     source = fp.TESTS / 'ao_actor_stencil_gpu.cpp'
-    command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+    command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                '-Wall', '-Wextra', '-Werror', *fp.include_flags(), str(source), '-luser32', '-o', str(executable)]
     subprocess.run(command, env=fp.zig_env(), check=True)
     sources = [source, fp.src('ao_actor_stencil.h'), Path(__file__).resolve()]

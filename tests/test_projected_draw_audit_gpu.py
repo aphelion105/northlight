@@ -26,7 +26,7 @@ for key, name in [('TEMP', 'temp'), ('TMP', 'temp'), ('ZIG_LOCAL_CACHE_DIR', 'zi
 (out / 'dxvk.conf').write_bytes(b'dxvk.allowFse = False\nd3d9.presentInterval = 0\n')
 env.update(DISABLE_VULKAN_OBS_CAPTURE='1', DXVK_CONFIG_FILE=str(out / 'dxvk.conf'), DXVK_LOG_PATH=str(out))
 exe = out / 'projected-audit.exe'
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
            '-Wno-microsoft-exception-spec', *fp.test_include_flags(),
            str(fp.TESTS / 'projected_draw_audit_gpu.cpp'), '-luser32', '-o', str(exe)]
 subprocess.run(command, env=env, check=True)

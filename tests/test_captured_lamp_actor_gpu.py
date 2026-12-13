@@ -64,7 +64,7 @@ inputs = {str(path): digest(path) for path in [*fp.SRC.rglob('*.h'), *fp.SRC.rgl
           out/'character.bin', out/'character-vs.bin', model, tile, *case.rglob('*')]
           if path.is_file()}
 exe = compile_gpu(out)
-backends = args.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+backends = args.backend or [fp.system_d3d9(),
                             fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
                             fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 inputs.update({str(path): digest(path) for path in backends})

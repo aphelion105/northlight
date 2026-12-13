@@ -42,10 +42,10 @@ for name in (['moon_floor_host_gpu'] if args.host_only else ['moon_floor_field',
  if name=='moon_floor_host_gpu':
   extra=[fp.src(s) for s in ['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']]
   flags=['-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-luuid']
- cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',*flags,*fp.test_include_flags(),'-I'+str(fp.TESTS),fp.TESTS/(name+'.cpp'),*extra,'-luser32','-o',exe]
+ cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*flags,*fp.test_include_flags(),'-I'+str(fp.TESTS),fp.TESTS/(name+'.cpp'),*extra,'-luser32','-o',exe]
  r=subprocess.run(list(map(str,cmd)),env=fp.zig_env(),capture_output=True,text=True);(out/(name+'-compile.log')).write_text(r.stdout+r.stderr);assert r.returncode==0,r.stderr;binaries[name]=exe
 if not args.host_only:run('field',[binaries['moon_floor_field']])
-for backend,runtime in [('dxvk',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('native',Path(os.environ.get('WINDIR','C:/Windows'))/'SysWOW64/d3d9.dll')]:
+for backend,runtime in [('dxvk',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('native',fp.system_d3d9())]:
  report.setdefault('runtime_sha256',{})[backend]=sha(runtime)
  run('host-'+backend,[binaries['moon_floor_host_gpu'],runtime,out/'settings'])
  for entry in ([] if args.host_only else entries):

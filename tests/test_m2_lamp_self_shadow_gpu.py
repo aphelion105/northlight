@@ -102,7 +102,7 @@ def compile_gpu(out,source_root=None):
     includes=[str(source_root/Path(flag).relative_to(root)) if flag!='-I' and Path(flag).is_relative_to(root) and Path(flag).relative_to(root).parts[0]=='src' else flag for flag in fp.test_include_flags()]
     source=out/'lamp-gpu-stand.cpp'
     source.write_text((fp.TESTS/'m2_lamp_self_shadow_gpu.cpp').read_text().replace('../src/proxy/renderer.cpp',(source_root/'src/proxy/renderer.cpp').as_posix()))
-    cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,source,*(source_root/fp.src(s).relative_to(root) for s in sources),'-luser32','-luuid','-o',exe]
+    cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,source,*(source_root/fp.src(s).relative_to(root) for s in sources),'-luser32','-luuid','-o',exe]
     with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),check=True,env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,timeout=300)
     (out/'compile-command.json').write_text(json.dumps({'source_root':str(source_root),'command':list(map(str,cmd)),
         'executable_sha256':hashlib.sha256(exe.read_bytes()).hexdigest()},indent=2)+'\n')
@@ -207,7 +207,7 @@ def main():
     if args.compile_only:return
     from validate_native_scene_trace import processes
     processes(args.allow_running_game)
-    backends=args.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
+    backends=args.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
     if args.benchmark:return benchmark(out,exe,args,backends)
     results=[]
     for i,backend in enumerate(backends):

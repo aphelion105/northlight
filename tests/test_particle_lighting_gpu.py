@@ -19,7 +19,7 @@ source = fp.TESTS / 'particle_lighting_gpu.cpp'
 paths = [source, fp.src('particle_lights.h'), fp.src('local_light_selection.h'), fp.src('local_light_scissor.h'),
          fp.COMPILED / 'LocalDirect.bin', fp.COMPILED / 'LocalDirect1.bin', fp.COMPILED / 'LocalFog.bin']
 identity = {str(path.relative_to(fp.REPO)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-Wno-return-type',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-return-type',
                 *fp.include_flags(), str(source), '-luser32', '-o', str(executable)], env=fp.zig_env(), check=True)
 for label,extra,count in [('original',[],144),('single',[str(fp.COMPILED/'LocalDirect1.bin')],192)]:
     result = subprocess.run([str(executable), str(fp.COMPILED), backend,*extra], cwd=output, text=True, capture_output=True, timeout=90)

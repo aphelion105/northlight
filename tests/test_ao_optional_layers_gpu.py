@@ -40,7 +40,7 @@ try:
   extra=['-DNORTHLIGHT_OPTIONAL_LAYER_REFERENCE=1'] if mode=='reference' else []
   includes=[str(source_root/Path(flag).relative_to(ROOT)) if flag!='-I' else flag
             for flag in fp.include_flags()]
-  run('compile-'+mode,[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',
+  run('compile-'+mode,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',
       '-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*extra,*includes,
       '-I'+str(ROOT/'tests'),ROOT/'tests/ao_optional_layers_gpu.cpp',
       *(source_root/fp.src(name).relative_to(ROOT) for name in sources),'-luser32','-luuid','-o',out/(mode+'.exe')])

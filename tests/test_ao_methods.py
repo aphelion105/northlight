@@ -19,7 +19,7 @@ def main():
     output = ROOT / 'out/ao-methods'
     output.mkdir(parents=True, exist_ok=True)
     executable = output / 'ao_methods_gpu.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
                     '-O2', '-UNDEBUG', '-Wno-return-type', *fp.include_flags(),
                     str(ROOT / 'tests/ao_methods_gpu.cpp'), '-luser32', '-o', str(executable)],
                    env=fp.zig_env(), check=True)

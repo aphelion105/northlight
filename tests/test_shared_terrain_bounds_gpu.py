@@ -13,8 +13,8 @@ spec=importlib.util.spec_from_file_location('guard',fp.TESTS/'validate_native_sc
 inputs=[*a.assets.glob('source.fgr*'),*[a.assets/n for n in ('terrain-vs.bin','terrain-ps.bin','PreviewBase.bin')]]
 assert inputs and all(f.is_file() for f in inputs),'Prepare the MPQ-derived oblique material assets first'
 exe=a.output/'shared-bounds.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
-backends={'native':Path(os.environ['SystemRoot'])/'SysWOW64/d3d9.dll','dxvk':fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'}
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+backends={'native':fp.system_d3d9(),'dxvk':fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'}
 rows=[]
 for backend,runtime in backends.items():
     assert runtime.is_file()

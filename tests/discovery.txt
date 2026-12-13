@@ -651,6 +651,7 @@ test_terrain_snapshot.py
 test_terrain_source_accounting.py
 test_terrain_source_indices.py
 test_terrain_tracked_cache.py
+test_test_arch.py
 test_texture_reset_gpu.py
 test_tideglass_wmo_openings.py
 test_tideglass_x64_inputs.py

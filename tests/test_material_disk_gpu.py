@@ -5,12 +5,12 @@ import argparse,hashlib,json,os,subprocess,sys,tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
-p=argparse.ArgumentParser(__doc__);p.add_argument('--backend',default=str(Path(os.environ.get('SystemRoot','C:/Windows'))/'SysWOW64/d3d9.dll'));p.add_argument('--honor-hold',action='store_true');p.add_argument('--formats',nargs='+',default=['rgba']);p.add_argument('--extended',action='store_true');a=p.parse_args()
+p=argparse.ArgumentParser(__doc__);p.add_argument('--backend',default=str(fp.system_d3d9()));p.add_argument('--honor-hold',action='store_true');p.add_argument('--formats',nargs='+',default=['rgba']);p.add_argument('--extended',action='store_true');a=p.parse_args()
 out=fp.output_dir()/'material-disk-gpu';out.mkdir(parents=True,exist_ok=True);exe=out/'maps.exe'
 watched=[fp.src(n) for n in ['material_disk_cache.h','material_map_persistence.h','auto_normal_cache.h','auto_bump_compiled_shaders.h','auto_normal_memory.h','material_height.h','actor_texture.h','backend_loader.h','saved_state.h','dxvk_compatibility.h']]+[Path(__file__),fp.TESTS/'material_disk_gpu.cpp',fp.TESTS/'auto_normal_reuse_gpu.cpp']
 sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
 inputs={str(path):sha(path) for path in watched}
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*fp.test_include_flags(),str(fp.TESTS/'material_disk_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*fp.test_include_flags(),str(fp.TESTS/'material_disk_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 fixture=[]
 if a.honor_hold:
     import struct

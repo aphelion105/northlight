@@ -7,7 +7,7 @@ p=argparse.ArgumentParser();p.add_argument('--backend',required=True);p.add_argu
 name='native' if 'windows' in args.backend.lower() else 'dxvk'
 out=fp.out()/('gpu-height-'+name);out.mkdir(parents=True,exist_ok=True)
 exe=out/'height.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*fp.test_include_flags(),str(root/'tests/auto_normal_oblique_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*fp.test_include_flags(),str(root/'tests/auto_normal_oblique_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 if args.range_streams_only:
     folder=fp.out()/'displacement-gpu-20261022/terrain-sm3';env=fp.zig_env();env['NORTHLIGHT_TEST_RANGE_STREAMS']='1'
     run=subprocess.run([str(exe),str(Path(args.backend).resolve()),str(folder)+'/', '12','.7'],env=env,cwd=out,capture_output=True,text=True,timeout=90)

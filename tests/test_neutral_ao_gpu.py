@@ -14,7 +14,7 @@ inputs={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in [*fp.SRC.rglo
 ao=ao.replace(marker,'} else if(linearHdr&&fold&&!northlightForceNeutralAO)neutralAOPending=true;')
 (overlay/'contact_ao_pass.h').write_bytes(('extern bool northlightForceNeutralAO;\n'+ao).encode())
 exe=out/'neutral-ao.exe';sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
-command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-I',overlay,*fp.test_include_flags(),ROOT/'tests/neutral_ao_gpu.cpp',*[fp.src(s) for s in sources],'-luser32','-luuid','-o',exe]
+command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-I',overlay,*fp.test_include_flags(),ROOT/'tests/neutral_ao_gpu.cpp',*[fp.src(s) for s in sources],'-luser32','-luuid','-o',exe]
 env={**fp.zig_env(),'PYTHONUTF8':'1','DISABLE_VULKAN_OBS_CAPTURE':'1','DXVK_LOG_PATH':str(out)}
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=360)
 results=[]

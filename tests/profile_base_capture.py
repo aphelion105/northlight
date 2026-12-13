@@ -91,7 +91,7 @@ def main():
  def run(label,cmd):
   processes();r=subprocess.run(list(map(str,cmd)),env=env,cwd=out,capture_output=True,text=True,timeout=300);(out/(label+'.log')).write_bytes((r.stdout+r.stderr).encode());print(label,r.returncode,flush=True);r.check_returncode();return r.stdout
  try:
-  exe=out/'base-capture.exe';run('compile',[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-DNORTHLIGHT_BASE_NEAR='+str(a.near),'-DNORTHLIGHT_BASE_FAR='+str(a.far),'-Wno-microsoft-exception-spec',*(['-DNORTHLIGHT_BASE_ALPHA=1'] if a.alpha_tested else []),*(['-DNORTHLIGHT_BASE_UNUSED=1'] if a.vary_unused else []),*(['-DNORTHLIGHT_MODEL_NORMALS_RANGE_REFERENCE=1'] if compare else []),'-I'+str(overlay),*fp.test_include_flags(),ROOT/'tests/base_capture_pipeline_gpu.cpp',fp.src('world_gi.cpp'),'-luser32','-o',exe])
+  exe=out/'base-capture.exe';run('compile',[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-DNORTHLIGHT_BASE_NEAR='+str(a.near),'-DNORTHLIGHT_BASE_FAR='+str(a.far),'-Wno-microsoft-exception-spec',*(['-DNORTHLIGHT_BASE_ALPHA=1'] if a.alpha_tested else []),*(['-DNORTHLIGHT_BASE_UNUSED=1'] if a.vary_unused else []),*(['-DNORTHLIGHT_MODEL_NORMALS_RANGE_REFERENCE=1'] if compare else []),'-I'+str(overlay),*fp.test_include_flags(),ROOT/'tests/base_capture_pipeline_gpu.cpp',fp.src('world_gi.cpp'),'-luser32','-o',exe])
   text=run('baseline',[exe,a.backend.resolve(),out]);assert 'BASE_CAPTURE_PROFILE_PASS' in text
   if compare:
    rows=[{k:float(v) for k,v in re.findall(r'(\w+)=([0-9.]+)',line)} for line in text.splitlines() if line.startswith('CAPTURE_COMPARE_FRAME ')]

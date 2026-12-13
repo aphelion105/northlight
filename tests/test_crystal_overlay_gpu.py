@@ -66,7 +66,7 @@ source.write_text('float4 CrystalPS(float2 uv:TEXCOORD0):COLOR0{return float4(uv
 Compiler(allow_compatible_binary=True).compile(source, 'CrystalPS', 'ps_3_0', out/'CrystalPS.bin')
 exe = out/'crystal-overlay.exe'
 extra = ['-I'+str(args.baseline_headers.resolve())] if args.baseline_headers else []
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                 *extra, *fp.test_include_flags(), str(fp.TESTS/'crystal_overlay_gpu.cpp'),
                 '-luser32', '-luuid', '-o', str(exe)], env=fp.zig_env(), check=True)
 run = subprocess.run([str(exe), str(Path(args.backend).resolve()), str(out)+'/'],

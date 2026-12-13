@@ -10,7 +10,7 @@ out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
 backend=os.environ.get('NORTHLIGHT_TEST_D3D9',str(fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'))
 exe=out/'local-direct-batches.exe'
 point_material=int('sampler2D LocalNormals' in fp.src('local_light_effects.hlsl').read_text())
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type',
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type',
                 '-DNORTHLIGHT_POINT_MATERIAL='+str(point_material),*fp.include_flags(),str(fp.TESTS/'local_direct_batches_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 subprocess.run([str(exe),str(fp.COMPILED),backend],cwd=out,check=True,timeout=90)
 host=fp.src('world_local_lighting.h').read_text()

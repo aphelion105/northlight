@@ -38,7 +38,7 @@ BASELINE_FILES=['src/water/auto_bump_renderer.h','src/water/auto_displacement_re
 
 def compile_fixture(width,height,name,override=None):
     exe=out/(name+'.exe')
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR',*(['-DNORTHLIGHT_MATERIAL_DEPTH_TEST'] if not override else []),f'-DNORTHLIGHT_OBLIQUE_WIDTH={width}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={height}',*(['-DNORTHLIGHT_TEST_CAPTURE_BASELINE','-I'+str(override)] if override else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR',*(['-DNORTHLIGHT_MATERIAL_DEPTH_TEST'] if not override else []),f'-DNORTHLIGHT_OBLIQUE_WIDTH={width}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={height}',*(['-DNORTHLIGHT_TEST_CAPTURE_BASELINE','-I'+str(override)] if override else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
     data=bytearray(exe.read_bytes());at=struct.unpack_from('<I',data,0x3c)[0]+22
     struct.pack_into('<H',data,at,struct.unpack_from('<H',data,at)[0]|0x20);exe.write_bytes(data)
     return exe

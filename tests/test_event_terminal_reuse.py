@@ -237,7 +237,7 @@ with tempfile.TemporaryDirectory(prefix='event-terminal-') as directory:
             cpp = root / 'actual-loop.cpp'
             cpp.write_text(prefix + terminal + '\n' + write + middle + issue_wrapper + function + reporter + checks, encoding='utf-8')
             exe = root / 'actual-loop.exe'
-            subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17',
+            subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
                             '-UNDEBUG', '-Wall', '-Wextra', '-Werror', *flags, *fp.test_include_flags(),
                             str(cpp), '-o', str(exe)], env=fp.zig_env(), check=True)
             result = subprocess.run([str(exe), '1'], text=True, capture_output=True,

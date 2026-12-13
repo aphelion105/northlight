@@ -132,7 +132,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-normal-consumers-') as tmp:
     path = Path(tmp) / 'consumers.cpp'
     path.write_text(fixture)
     exe = path.with_suffix('.exe')
-    compiler = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu'] if os.name == 'nt' else ['clang++']
+    compiler = [str(fp.zig()), 'c++', '-target', fp.zig_target()] if os.name == 'nt' else ['clang++']
     subprocess.run([*compiler, '-std=c++17', '-O2', '-UNDEBUG', *fp.test_include_flags(), str(path), '-o', str(exe)], env=fp.zig_env(), check=True)
     subprocess.run([str(exe)], check=True)
 print('MODEL_NORMAL_CONSUMERS_PASS materials=absent/off/on lighting-receivers=retained')

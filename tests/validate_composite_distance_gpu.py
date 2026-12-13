@@ -17,7 +17,7 @@ def main():
  backend=os.environ['NORTHLIGHT_DXVK_D3D9']
  with tempfile.TemporaryDirectory(prefix='composite-distance-') as temp:
   folder=Path(temp);binary=folder/'test.exe'
-  subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',str(fp.TESTS/'composite_distance_gpu.cpp'),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
+  subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wall','-Wextra','-Werror',str(fp.TESTS/'composite_distance_gpu.cpp'),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
   prefixes=[]
   for name in ('flat','edges','odd','sky','no-source','fog','near-far','water'):
    w,h=(137,79) if name in ('odd','water','near-far','no-source') else (128,96)

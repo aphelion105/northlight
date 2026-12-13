@@ -44,14 +44,14 @@ for entry,target,name in [('WaterVS','vs_3_0','fixture-vs.bin'),('WaterPS','ps_3
     compiler.compile(fp.TESTS/'hdr_water_transfer_fixture.hlsl',entry,target,out/name)
 
 def build(exe,include=None):
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type','-Wno-microsoft-exception-spec',*(['-I'+str(include)] if include else []),*fp.include_flags(),str(fp.TESTS/'hdr_water_transfer_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type','-Wno-microsoft-exception-spec',*(['-I'+str(include)] if include else []),*fp.include_flags(),str(fp.TESTS/'hdr_water_transfer_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 exe=out/'hdr-water-transfer.exe';build(exe)
 old_exe=None
 if args.baseline_header:
     baseline=out/'baseline';baseline.mkdir(exist_ok=True)
     shutil.copyfile(fp.src('hdr_color.h'),baseline/'hdr_color.h');shutil.copyfile(args.baseline_header,baseline/'hdr_ui_patch.h')
     report['baseline_patch_sha256']=sha(baseline/'hdr_ui_patch.h');old_exe=out/'hdr-water-transfer-baseline.exe';build(old_exe,baseline)
-backends=[('native',Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll'),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]
+backends=[('native',fp.system_d3d9()),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]
 def run(binary,name,backend,samples,baseline=False,coverage=None,block=0):
     command=[str(binary),str(backend),str(samples),str(out/'fixture-vs.bin'),str(out/'fixture-ps.bin'),str(out/'native.bin'),str(int(baseline)),str(out/'fixture-mrt-ps.bin'),str(int(name=='native'))]
     if coverage:command.append(coverage)

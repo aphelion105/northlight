@@ -44,7 +44,7 @@ def main():
             (include/name).write_bytes(data);hashes[name]=hashlib.sha256(data).hexdigest()
         report['headers'][variant]=hashes
         binary=folder/(Path(source).stem+'.exe');binaries[variant]=binary
-        subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-fno-rtti','-I',str(include),*fp.include_flags(),str(fp.TESTS/source),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
+        subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-fno-rtti','-I',str(include),*fp.include_flags(),str(fp.TESTS/source),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
     for backend,dll in [('dxvk2',args.dxvk2),('dxvk3',args.dxvk3)]:
         folder=output/backend;folder.mkdir(exist_ok=True);runtime=folder/'backend_d3d9.dll';shutil.copy2(dll.resolve(),runtime)
         for variant,binary in binaries.items():

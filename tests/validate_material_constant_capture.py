@@ -45,7 +45,7 @@ commands = []
 executables = {}
 for label in ('old', 'new'):
     exe = a.output / (label + '.exe')
-    command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17', '-Wno-microsoft-exception-spec', '-DNORTHLIGHT_MATERIAL_MIRROR', '-DNORTHLIGHT_OBLIQUE_WIDTH=320', '-DNORTHLIGHT_OBLIQUE_HEIGHT=200', *(['-DNORTHLIGHT_TEST_CAPTURE_BASELINE', '-I' + str(baseline)] if label == 'old' else []), *fp.test_include_flags(), str(fp.TESTS / 'auto_normal_oblique_gpu.cpp'), '-luser32', '-luuid', '-o', str(exe)]
+    command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', '-Wno-microsoft-exception-spec', '-DNORTHLIGHT_MATERIAL_MIRROR', '-DNORTHLIGHT_OBLIQUE_WIDTH=320', '-DNORTHLIGHT_OBLIQUE_HEIGHT=200', *(['-DNORTHLIGHT_TEST_CAPTURE_BASELINE', '-I' + str(baseline)] if label == 'old' else []), *fp.test_include_flags(), str(fp.TESTS / 'auto_normal_oblique_gpu.cpp'), '-luser32', '-luuid', '-o', str(exe)]
     commands.append(command)
     subprocess.run(command, env=env, check=True, timeout=240)
     executables[label] = exe

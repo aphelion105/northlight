@@ -22,7 +22,7 @@ def main():
    for quality in ('','Medium','Low'):
     entry=method+'ContactBloom'+quality;binary=folder/(entry+'.bin');compiler.compile(folder/'effects.hlsl',entry,'ps_3_0',binary)
     metadata[mode]['entries'][entry]={'shader_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),**validate_assembly(Path(str(binary)+'.asm'),'ps_3_0')}
- exe=out/'ao-grid.exe';subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(ROOT/'tests/ao_grid_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+ exe=out/'ao-grid.exe';subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(ROOT/'tests/ao_grid_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
  (out/'dxvk.conf').write_bytes(b'd3d9.presentInterval = 0\n')
  env=os.environ.copy();env.update(DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DXVK_LOG_PATH=str(out),DXVK_SHADER_CACHE_PATH=str(out/'shader-cache'),DXVK_STATE_CACHE_PATH=str(out/'shader-cache'),DISABLE_VULKAN_OBS_CAPTURE='1')
  for entry in metadata['new']['entries']:

@@ -10,13 +10,13 @@ from world_scene_builder import Assets,decode_blp
 parser=argparse.ArgumentParser();parser.add_argument('--backend',required=True);parser.add_argument('--output-subdir',default='displacement');parser.add_argument('--families',nargs='+',default=['terrain','wall','composite','grass']);args=parser.parse_args()
 out=fp.out()/args.output_subdir;out.mkdir(exist_ok=True)
 env=fp.zig_env();env.update(TEMP=str(fp.out()/'tmp'),TMP=str(fp.out()/'tmp'))
-def compile_test(name,target='x86-windows-gnu'):
+def compile_test(name,target=fp.zig_target()):
     exe=out/(name+'.exe')
     subprocess.run([str(fp.zig()),'c++','-target',target,'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(root/'tests'/(name+'.cpp')),'-luser32','-o',str(exe)],env=env,check=True)
     return exe
 cpu=compile_test('test_displacement_geometry');subprocess.run([str(cpu)],env=env,check=True)
 snapshot=out/'displacement-snapshot.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-I'+str(root/'tests/displacement-snapshot'),*fp.test_include_flags(),str(root/'tests/displacement-snapshot/test.cpp'),'-o',str(snapshot)],env=env,check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-I'+str(root/'tests/displacement-snapshot'),*fp.test_include_flags(),str(root/'tests/displacement-snapshot/test.cpp'),'-o',str(snapshot)],env=env,check=True)
 subprocess.run([str(snapshot)],env=env,check=True)
 gpu=compile_test('auto_normal_oblique_gpu')
 def frame(path):

@@ -20,7 +20,7 @@ inputs=[Path(__file__),fp.TESTS/'point_lighting_batch_gpu.cpp',*a.backend]
 hashes={str(path):digest(path) for path in inputs}
 exe=out/'point-batch.exe'
 units=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
-command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'point_lighting_batch_gpu.cpp',*(fp.src(n) for n in units),'-luser32','-luuid','-o',exe]
+command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'point_lighting_batch_gpu.cpp',*(fp.src(n) for n in units),'-luser32','-luuid','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
 data=bytearray(exe.read_bytes());at=struct.unpack_from('<I',data,0x3c)[0]+22;struct.pack_into('<H',data,at,struct.unpack_from('<H',data,at)[0]|0x20);exe.write_bytes(data)
 report={'pass':False,'source_identity':identity,'inputs':hashes,'exe_sha256':digest(exe),'runs':[],'timing':[],'total_northlight_cost_measured':False}

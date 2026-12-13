@@ -35,7 +35,7 @@ for entry in ('BumpNative', 'BumpNormalNative'):
     stats[entry] = validate_assembly(out / (entry + '.bin.asm'), 'ps_3_0')
 assert stats['BumpNormalNative']['static_instruction_slots'] < stats['BumpNative']['static_instruction_slots']
 exe = out / 'compare.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                 *fp.test_include_flags(), str(fp.TESTS / 'material_early_alpha_gpu.cpp'),
                 '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 env = fp.zig_env()

@@ -13,7 +13,7 @@ out = fp.output_dir()
 out.mkdir(parents=True, exist_ok=True)
 backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll'))
 exe = out / 'local-overlap.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-Wno-return-type',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-return-type',
                 *fp.include_flags(), str(fp.TESTS / 'local_overlap_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 compiled = args.legacy_counterexample or fp.COMPILED
 entries = ['WorldLighting', 'RemovalSmooth', 'TemporalLight', 'LocalDirect', 'LocalDirect16', 'WorldComposite']

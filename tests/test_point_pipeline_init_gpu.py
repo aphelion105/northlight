@@ -43,7 +43,7 @@ units = ['world_gi.cpp', 'world_mesh_plan.cpp', 'static_shadow_scene.cpp', 'sett
          'settings_panel.cpp', 'imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp']
 includes = sorted({p.parent for p in (snapshot / 'src').rglob('*.h')})
 exe = out / 'point-init.exe'
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
            '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
            *(arg for directory in includes for arg in ['-I', str(directory)]),
            str(snapshot / 'tests/point_pipeline_init_gpu.cpp'), *(source(name) for name in units),

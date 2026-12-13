@@ -8,7 +8,7 @@ name='native' if 'windows' in a.backend.lower() else 'dxvk';out=fp.out()/(a.outp
 env=fp.zig_env();env.update(TEMP=str(fp.out()/'tmp'),TMP=str(fp.out()/'tmp'))
 env['DXVK_CONFIG']='d3d9.customVendorId = 1002; d3d9.cachedDynamicBuffers = True; d3d9.cachedWriteOnlyBuffers = True'
 exe=out/'material_msaa_gpu.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',f'-DNORTHLIGHT_OBLIQUE_WIDTH={a.width}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={a.height}','-DNORTHLIGHT_MATERIAL_MIRROR',*fp.test_include_flags(),str(root/'tests/auto_normal_oblique_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',f'-DNORTHLIGHT_OBLIQUE_WIDTH={a.width}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={a.height}','-DNORTHLIGHT_MATERIAL_MIRROR',*fp.test_include_flags(),str(root/'tests/auto_normal_oblique_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True)
 # Match WoW's Large Address Aware executable for full-resolution readbacks.
 pe=bytearray(exe.read_bytes());flags=struct.unpack_from('<I',pe,0x3c)[0]+22;struct.pack_into('<H',pe,flags,struct.unpack_from('<H',pe,flags)[0]|0x20);exe.write_bytes(pe)
 def frame(path):

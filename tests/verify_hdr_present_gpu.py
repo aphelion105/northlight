@@ -33,7 +33,7 @@ def main():
     before = headers/'hdr_output_before.h'
     before.write_bytes(subprocess.check_output(['git', 'show', reference+':src/proxy/hdr_output.h'], cwd=fp.REPO))
     binary = output/'hdr_present_gpu.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-rtti',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-fno-rtti',
                     '-I', str(headers), *fp.include_flags(), str(fp.TESTS/'hdr_present_gpu.cpp'), '-luser32', '-o', str(binary)], env=fp.zig_env(), check=True)
     data=bytearray(binary.read_bytes());flags=struct.unpack_from('<I',data,0x3c)[0]+22
     struct.pack_into('<H',data,flags,struct.unpack_from('<H',data,flags)[0]|0x20);binary.write_bytes(data)

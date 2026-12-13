@@ -51,7 +51,7 @@ if not exe.exists() or exe.stat().st_mtime<max(Path(__file__).stat().st_mtime,(r
  before='uint16_t a,b;std::memcpy(&a,output[0].data()+2*i,2);std::memcpy(&b,output[1].data()+2*i,2);double e=std::fabs(double(half(a))-half(b));'
  after='uint32_t a=0,b=0;std::memcpy(&a,output[0].data()+componentBytes*i,componentBytes);std::memcpy(&b,output[1].data()+componentBytes*i,componentBytes);float va,vb;if(bits==16){va=half(uint16_t(a));vb=half(uint16_t(b));}else{std::memcpy(&va,&a,4);std::memcpy(&vb,&b,4);}double e=std::fabs(double(va)-vb);'
  assert before in cpp;cpp=cpp.replace(before,after)
- source=root/'world-mini.cpp';source.write_bytes(cpp.encode());subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+ source=root/'world-mini.cpp';source.write_bytes(cpp.encode());subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 rows=[]
 processes()
 for entry in a.entries:

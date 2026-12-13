@@ -17,12 +17,12 @@ reference='418c3f34acd6289b9d884e608a48c8f6e9eda897'
 exe=out/'staging.exe'
 report={'pass':False,'reference':reference,'scope':'Real GPU pixel/queue contract; CPU upload timings exclude target creation and readback; not game FPS','backends':{}}
 try:
-    command=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-I',out,
+    command=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-I',out,
              *fp.test_include_flags(),fp.TESTS/'material_staging_sizes_gpu.cpp','-luser32','-o',exe]
     result=subprocess.run(list(map(str,command)),env=fp.zig_env(),capture_output=True,text=True,timeout=600)
     (out/'compile.log').write_text(result.stdout+result.stderr,encoding='utf-8')
     assert result.returncode==0,(result.stdout+result.stderr)[-3000:]
-    backends={'native':Path(os.environ.get('SystemRoot','C:/Windows'))/'SysWOW64/d3d9.dll',
+    backends={'native':fp.system_d3d9(),
               'dxvk3':fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll',
               'dxvk2':fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'}
     for name,backend in backends.items():

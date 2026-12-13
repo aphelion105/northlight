@@ -28,7 +28,7 @@ def main():
     assert w>256 and h>=64
     out = args.output.resolve();out.mkdir(parents=True,exist_ok=True)
     exe=out/'ao_kernel_timing.exe'
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
                     '-Wno-return-type',*fp.include_flags(),str(ROOT/'tests/gtao_footprint_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
     digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
     report=dict(game_launched=False,whole_frame_fps_measured=False,

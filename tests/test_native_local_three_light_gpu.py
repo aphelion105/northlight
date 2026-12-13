@@ -27,11 +27,11 @@ finally:
     assets.close()
 (out / 'native-vs.bin').write_bytes(vs); (out / 'native-ps.bin').write_bytes(ps)
 exe = out / 'native-three-light.exe'
-command = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', *fp.test_include_flags(), fp.TESTS / 'native_local_three_light_gpu.cpp', '-luser32', '-o', exe]
+command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', *fp.test_include_flags(), fp.TESTS / 'native_local_three_light_gpu.cpp', '-luser32', '-o', exe]
 with (out / 'compile.log').open('w') as log:
     subprocess.run(list(map(str, command)), env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
 runs = {}
-backends = [('native', Path(os.environ.get('WINDIR', 'C:/Windows')) / 'SysWOW64/d3d9.dll'), ('dxvk2', fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll'), ('dxvk3', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll')]
+backends = [('native', fp.system_d3d9()), ('dxvk2', fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll'), ('dxvk3', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll')]
 for name, dll in backends:
     for displaced in (False, True):
         tag = name + ('-displaced' if displaced else '-native')

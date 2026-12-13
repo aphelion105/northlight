@@ -7,7 +7,7 @@ import northlight_paths as fp
 p=argparse.ArgumentParser(__doc__)
 args=p.parse_args()
 out=fp.out()/'glare-wall';out.mkdir(parents=True,exist_ok=True);exe=out/'glare-wall.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags(),str(fp.TESTS/'glare_wall_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags(),str(fp.TESTS/'glare_wall_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 report={'game_launched':False,'runs':[]}
 for name,backend in [('native',Path('C:/Windows/SysWOW64/d3d9.dll')),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
     result=subprocess.run([str(exe),str(backend)],cwd=out,capture_output=True,text=True,timeout=60)

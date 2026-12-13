@@ -40,7 +40,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     executable = out / 'ao_actor_gpu.exe'
     source = ROOT / 'tests/ao_actor_gpu.cpp'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
                     '-O2', '-UNDEBUG', '-Wno-return-type', *fp.include_flags(), str(source),
                     '-luser32', '-o', str(executable)], env=fp.zig_env(), check=True)
     evidence = {'game_launched': False, 'gpu_executed': False, 'test_source_sha256': digest(source),

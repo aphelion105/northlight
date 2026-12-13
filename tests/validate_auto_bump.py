@@ -22,7 +22,7 @@ try:
 finally:assets.close()
 env=fp.zig_env();tmp=out/'tmp';tmp.mkdir(exist_ok=True);env.update(TEMP=str(tmp),TMP=str(tmp))
 exe=out/'auto-bump-gpu.exe'
-build=[str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*(['-I'+str(fp.out()/'perf-baseline')] if args.baseline else []),*fp.test_include_flags(),str(root/'tests/auto_bump_gpu.cpp'),'-luser32','-o',str(exe)]
+build=[str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*(['-I'+str(fp.out()/'perf-baseline')] if args.baseline else []),*fp.test_include_flags(),str(root/'tests/auto_bump_gpu.cpp'),'-luser32','-o',str(exe)]
 subprocess.run(build,env=env,check=True)
 records=[];previews=[]
 for key,(name,data) in sources.items():

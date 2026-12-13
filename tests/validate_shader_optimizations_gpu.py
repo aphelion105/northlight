@@ -247,7 +247,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     cases, jobs = fixtures(out / 'fixtures', args.only, *args.size, args.entries, args.msaa, args.snow_art)
     exe = out / 'shader-oracle.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec', *fp.test_include_flags(), str(fp.TESTS / 'shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec', *fp.test_include_flags(), str(fp.TESTS / 'shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
     baseline = args.baseline.resolve()
     provenance = {'game_launched': False, 'backend_sha256': hashlib.sha256(args.backend.read_bytes()).hexdigest(),
                   'input_sha256': {str(p.relative_to(cases.parent)): hashlib.sha256(p.read_bytes()).hexdigest() for p in cases.parent.rglob('*') if p.is_file()},

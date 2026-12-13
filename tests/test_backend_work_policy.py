@@ -93,7 +93,7 @@ def run(label, text):
     loader, setup, warm, material = gates(text)
     cpp, exe = out / (label+'.cpp'), out / (label+'.exe')
     cpp.write_text(harness.replace('LOADER', loader).replace('SETUP', setup).replace('WARM', warm).replace('MATERIAL', material), encoding='utf-8', newline='\n')
-    command = list(map(str, [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+    command = list(map(str, [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                              '-I', fp.src('backend_policy.h').parent, cpp, '-o', exe]))
     subprocess.run(command, env=fp.zig_env(), check=True)
     result = subprocess.run([str(exe)], capture_output=True, text=True)

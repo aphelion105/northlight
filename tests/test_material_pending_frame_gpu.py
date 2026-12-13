@@ -11,13 +11,13 @@ p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path,required=
 p.add_argument('--reference',type=Path,help='Include a frozen auto_normal_cache.h for same-executable ABBA')
 a=p.parse_args();initial=processes();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
 identity=source_identity();sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
-backends=a.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll']
+backends=a.backend or [fp.system_d3d9()]
 inputs=[Path(__file__),ROOT/'tests/material_pending_frame_gpu.cpp',ROOT/'tests/auto_normal_reuse_gpu.cpp',ROOT/'tests/composite_distance_gpu.cpp',ROOT/'tests/removal_distance_gpu.cpp',*backends]
 flags=[]
 if a.reference:
  inputs.append(a.reference.resolve());(out/'pending_reference.h').write_bytes(a.reference.read_bytes());flags=['-DNORTHLIGHT_PENDING_REFERENCE=1','-I'+str(out)]
 hashes={str(path.resolve()):sha(path) for path in inputs};exe=out/'pending-frame.exe'
-cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*flags,*fp.test_include_flags(),ROOT/'tests/material_pending_frame_gpu.cpp','-luser32','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*flags,*fp.test_include_flags(),ROOT/'tests/material_pending_frame_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
 report={'pass':False,'source_identity':identity,'inputs':hashes,'command':list(map(str,cmd)),'exe_sha256':sha(exe),'cases':[],'game_launched':False,'game_present_at_start':any(row['name'].lower().startswith('wow') for row in initial),'whole_frame_time_measured':False}
 try:

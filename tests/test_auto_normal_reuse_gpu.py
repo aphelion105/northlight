@@ -8,8 +8,8 @@ import northlight_paths as fp
 parser=argparse.ArgumentParser(__doc__);parser.add_argument('--honor-hold',action='store_true',help='Also check the active client MonumentRock inscription texture read-only');args=parser.parse_args()
 out=fp.output_dir()/'auto-normal-reuse-gpu';out.mkdir(parents=True,exist_ok=True)
 binary=out/'normal-reuse.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*fp.test_include_flags(),str(Path(__file__).with_name('auto_normal_reuse_gpu.cpp')),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
-runtime=os.environ.get('NORTHLIGHT_TEST_D3D9',str(Path(os.environ['SystemRoot'])/'SysWOW64/d3d9.dll'))
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*fp.test_include_flags(),str(Path(__file__).with_name('auto_normal_reuse_gpu.cpp')),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
+runtime=os.environ.get('NORTHLIGHT_TEST_D3D9',str(fp.system_d3d9()))
 fixture=[]
 if args.honor_hold:
     sys.path.insert(0,str(fp.RENDERER))

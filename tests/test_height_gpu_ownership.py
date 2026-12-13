@@ -10,7 +10,7 @@ prefix=(fp.TESTS/'displacement_state_reuse.cpp').read_text().split('struct Displ
 watched=[*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),Path(__file__),fp.TESTS/'height_gpu_ownership.cpp',fp.TESTS/'displacement_subdivision.cpp',fp.TESTS/'displacement_state_reuse.cpp']
 sha=lambda path:hashlib.sha256(Path(path).read_bytes()).hexdigest();inputs={str(path):sha(path) for path in watched};runs=[]
 for mode in ['O2','O0']:
-    exe=out/('height-'+mode+'.exe');command=[str(fp.zig()),'c++','-target','x86-windows-gnu','-'+mode,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'height_gpu_ownership.cpp'),'-luser32','-luuid','-o',str(exe)]
+    exe=out/('height-'+mode+'.exe');command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-'+mode,'-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'height_gpu_ownership.cpp'),'-luser32','-luuid','-o',str(exe)]
     with (out/(mode+'-build.log')).open('w') as log:subprocess.run(command,env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
     result=subprocess.run([str(exe)],text=True,capture_output=True,timeout=120);(out/(mode+'.log')).write_text(result.stdout+result.stderr);print(result.stdout+result.stderr,flush=True);result.check_returncode();assert 'HEIGHT_OWNERSHIP_PASS' in result.stdout;runs.append({'mode':mode,'output':result.stdout})
     if mode=='O2':optimized=exe

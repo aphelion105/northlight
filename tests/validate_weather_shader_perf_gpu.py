@@ -8,7 +8,7 @@ import northlight_paths as fp
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--backend',type=Path,required=True);p.add_argument('--build-only',action='store_true');p.add_argument('--half-resolution',action='store_true');a=p.parse_args()
 if os.name!='nt':raise SystemExit('Windows required')
 out=fp.out()/('weather-shader-perf-half' if a.half_resolution else 'weather-shader-perf');out.mkdir(parents=True,exist_ok=True);exe=out/'weather-shader-perf.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wall','-Wextra',*fp.test_include_flags(),str(fp.TESTS/'weather_shader_perf_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wall','-Wextra',*fp.test_include_flags(),str(fp.TESTS/'weather_shader_perf_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 if a.build_only:print('GPU benchmark compiled; not run');sys.exit(0)
 text=''
 for samples in (0,4):

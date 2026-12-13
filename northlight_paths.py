@@ -188,6 +188,49 @@ def zig_env():
     return dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.environ.get('ZIG_GLOBAL_CACHE_DIR') or str(tools() / 'zig-cache'))
 
 
+def pe_arch(path):
+    """'x86' or 'x64' from a PE file's machine type; None if it is neither or not a PE."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(0x40)
+            if head[:2] != b'MZ' or len(head) < 0x40:
+                return None
+            f.seek(int.from_bytes(head[0x3c:0x40], 'little'))
+            pe = f.read(6)
+    except OSError:
+        return None
+    if pe[:4] != b'PE\0\0' or len(pe) < 6:
+        return None
+    return {0x14c: 'x86', 0x8664: 'x64'}.get(int.from_bytes(pe[4:6], 'little'))
+
+
+def test_arch():
+    """Architecture of GPU test executables: they load the client's DXVK backends, so they must match.
+
+    NORTHLIGHT_TEST_X64=1 or 0 forces it. Otherwise it is the machine type of the client's
+    renderer-backends DLLs, and x86 when there are none."""
+    forced = os.environ.get('NORTHLIGHT_TEST_X64')
+    if forced in ('0', '1'):
+        return 'x64' if forced == '1' else 'x86'
+    client = client_root(required=False)
+    for name in ('dxvk2/dxvk2_d3d9.dll', 'dxvk/dxvk_d3d9.dll'):
+        arch = client and pe_arch(client / 'renderer-backends' / name)
+        if arch:
+            return arch
+    return 'x86'
+
+
+def zig_target():
+    """The zig -target for a GPU test executable (see test_arch)."""
+    return 'x86_64-windows-gnu' if test_arch() == 'x64' else 'x86-windows-gnu'
+
+
+def system_d3d9():
+    """The Windows d3d9.dll that matches the test executables: System32 for x64, SysWOW64 for x86."""
+    root = Path(os.environ.get('WINDIR') or os.environ.get('SystemRoot') or 'C:/Windows')
+    return root / ('System32' if test_arch() == 'x64' else 'SysWOW64') / 'd3d9.dll'
+
+
 def wine_root(required=True):
     """Folder with bin/wine (and lib/external). NORTHLIGHT_WINE, northlight.local.ini, WoWSilicon's bundle, PATH."""
     p = _path('wine')

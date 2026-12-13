@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory(prefix='event-cs-pause-') as folder:
     folder=Path(folder)
     def build(name, includes):
         exe=folder/(name+'.exe')
-        subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',
+        subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
                     '-Wall','-Wextra','-Werror',*includes,*fp.test_include_flags(),str(Path(__file__).with_suffix('.cpp')),
                     '-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
         return exe

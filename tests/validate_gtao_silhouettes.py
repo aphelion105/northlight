@@ -31,7 +31,7 @@ def main():
         for key,name in [('TEMP','temp'),('TMP','temp'),('DXVK_SHADER_CACHE_PATH','shader-cache'),('DXVK_STATE_CACHE_PATH','state-cache')]:
             (out/name).mkdir(exist_ok=True);env[key]=str(out/name)
         exe=out/'gtao.exe'
-        subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wno-return-type','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'gtao_silhouette_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True,**flags)
+        subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-return-type','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'gtao_silhouette_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True,**flags)
         width,height=640,360;near,far,part=.2,1000,.94;sx,sy=1.2686,1.9626;radius,strength=2,.6
         rx,ry=np.meshgrid((2*(np.arange(width)+.5)/width-1)/sx,(1-2*(np.arange(height)+.5)/height)/sy)
         rays=np.stack([rx,ry,np.ones_like(rx)],-1);camera=np.array([0,1.65,0]);count=4096

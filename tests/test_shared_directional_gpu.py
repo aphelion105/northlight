@@ -44,10 +44,10 @@ def main():
         compiler.compile(source,entry,'ps_3_0',out/(entry+'.bin'))
         report['shaders'][entry] = validate_assembly(out/(entry+'.bin.asm'),'ps_3_0',slot_limit=1024 if entry=='UnifiedDirectionalShadow' else 512)
     exe = out/'shared-directional.exe'
-    cmd = [str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*map(str,fp.test_include_flags()),str(fp.TESTS/'shared_directional_gpu.cpp'),'-luser32','-o',str(exe)]
+    cmd = [str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*map(str,fp.test_include_flags()),str(fp.TESTS/'shared_directional_gpu.cpp'),'-luser32','-o',str(exe)]
     with (out/'compile.log').open('w') as sink:
         subprocess.run(cmd,env=fp.zig_env(),stdout=sink,stderr=subprocess.STDOUT,check=True,timeout=180)
-    for i,backend in enumerate(a.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
+    for i,backend in enumerate(a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
         run=out/str(i);run.mkdir();(run/'dxvk.conf').write_text('d3d9.presentInterval = 0\ndxvk.enableStateCache = False\n')
         env=os.environ.copy();env.update(DXVK_CONFIG_FILE=str(run/'dxvk.conf'),DXVK_LOG_PATH=str(run),DISABLE_VULKAN_OBS_CAPTURE='1')
         result=subprocess.run([str(exe),str(backend.resolve()),str(out)+os.sep],env=env,cwd=run,capture_output=True,text=True,timeout=240,creationflags=subprocess.CREATE_NO_WINDOW)

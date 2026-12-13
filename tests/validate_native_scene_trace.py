@@ -279,7 +279,7 @@ def main():
         report['processes_initial'] = processes()
         compiler = fp.zig(); inputs[str(compiler.resolve())] = digest(compiler)
         executable = output / 'native_scene_trace_smoke.exe'
-        command = [compiler, 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2',
+        command = [compiler, 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2',
                    source, '-luser32', '-o', executable]
         compiler_env = fp.zig_env()
         compiler_env['ZIG_GLOBAL_CACHE_DIR'] = str(output / 'zig-global-cache')

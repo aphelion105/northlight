@@ -18,11 +18,11 @@ windows_gpu_guard.processes(allow_game=True)  # Image correctness only.
 out = fp.output_dir() / 'relighting-color-edges'
 out.mkdir(parents=True, exist_ok=True)
 exe = out / 'relighting.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
                 '-O2', '-UNDEBUG', *fp.test_include_flags(),
                 str(fp.TESTS / 'relighting_color_edges_gpu.cpp'), '-luser32', '-o', str(exe)],
                env=fp.zig_env(), check=True)
-backends = a.backend or [Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll']
+backends = a.backend or [fp.system_d3d9()]
 for index, backend in enumerate(backends):
     run = subprocess.run([str(exe), str(backend.resolve()), str(a.shaders.resolve())],
                          cwd=out, env=fp.zig_env(), capture_output=True, text=True, timeout=90)

@@ -17,7 +17,7 @@ parser.add_argument('--output',type=Path,required=True)
 parser.add_argument('--baseline',type=Path,help='Optional first test DLL, expected to fail with switch=1.')
 args=parser.parse_args();output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
 exe=output/'dxvk_engine_name_reload.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2',
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2',
                 str(fp.TESTS/'dxvk_engine_name_reload.cpp'),'-o',str(exe)],env=fp.zig_env(),check=True)
 variants=[('fixed',fp.RENDERER/'frd9.dll')]
 if args.baseline:variants.insert(0,('baseline',args.baseline.resolve()))

@@ -83,7 +83,7 @@ pixel=out/'native-ps.bin';assets=Assets()
 try:pixel.write_bytes(next(code for index,_,code in variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_opaque.bls')) if index==0))
 finally:assets.close()
 inputs={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),ROOT/'tests/model_normals_gpu.cpp',*sorted((ROOT/'tests').glob('model_normal_*.inc')),ROOT/'tests/material_pose_handoff_gpu.cpp',Path(__file__).resolve(),*overlay.glob('*.h'),cpp,shader,pixel]}
-exe=out/'pose-handoff.exe';command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec','-I',overlay,'-I'+str(ROOT/'tests'),*fp.test_include_flags(),cpp,fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe]
+exe=out/'pose-handoff.exe';command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec','-I',overlay,'-I'+str(ROOT/'tests'),*fp.test_include_flags(),cpp,fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe]
 env={**fp.zig_env(),'DISABLE_VULKAN_OBS_CAPTURE':'1','DXVK_LOG_PATH':str(out),'PYTHONUTF8':'1'}
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),stdout=log,stderr=subprocess.STDOUT,check=True,env=env,timeout=300)
 results=[]

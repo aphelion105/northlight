@@ -11,7 +11,7 @@ out=fp.out()/a.output_subdir;out.mkdir(exist_ok=True)
 source=fp.out()/'model-materials-dxvk/3-weighted4-combiners_opaque';assert source.exists(),'Prepare validate_model_materials.py fixtures first'
 def compile_fixture(width,height,name):
     exe=out/(name+'.exe')
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR',f'-DNORTHLIGHT_OBLIQUE_WIDTH={width}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={height}',*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR',f'-DNORTHLIGHT_OBLIQUE_WIDTH={width}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={height}',*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
     data=bytearray(exe.read_bytes());flags=struct.unpack_from('<I',data,0x3c)[0]+22;struct.pack_into('<H',data,flags,struct.unpack_from('<H',data,flags)[0]|0x20);exe.write_bytes(data);return exe
 def prepare(name):
     folder=out/name;folder.mkdir(exist_ok=True)

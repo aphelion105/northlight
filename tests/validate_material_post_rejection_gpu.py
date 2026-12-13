@@ -42,7 +42,7 @@ def main():
     compiler, executable = folder / 'compile_shaders.exe', folder / 'material-post.exe'
     for source, target, arch, extra in [
         (ROOT / 'scripts/shaders/compile_shaders.cpp', compiler, 'x86_64-windows-gnu', ['-s', '-static']),
-        (ROOT / 'tests/material_post_rejection_gpu.cpp', executable, 'x86-windows-gnu', ['-UNDEBUG', '-Wno-return-type', '-luser32'])]:
+        (ROOT / 'tests/material_post_rejection_gpu.cpp', executable, fp.zig_target(), ['-UNDEBUG', '-Wno-return-type', '-luser32'])]:
         subprocess.run([str(fp.zig()), 'c++', '-target', arch, '-std=c++17', '-O2', str(source),
                         *extra, '-o', str(target)], env=fp.zig_env(), check=True)
     shutil.copyfile(DLL, folder / DLL.name)

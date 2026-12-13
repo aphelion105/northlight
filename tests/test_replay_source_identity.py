@@ -24,14 +24,14 @@ for name,reuse in branches:
   shutil.copyfile(a.before,overlay/'replay_envelopes.inl')
  exe=overlay/'replay-source-identity.exe'
  flags=['-g','-fsanitize=undefined','-fno-sanitize-recover=all'] if name.endswith('ubsan') else []
- command=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra',*flags,f'-DNORTHLIGHT_EXPECT_SOURCE_REUSE={reuse}','-I'+str(overlay),'-I'+str(out),*fp.test_include_flags(),fp.TESTS/'replay_source_identity.cpp','-o',exe]
+ command=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra',*flags,f'-DNORTHLIGHT_EXPECT_SOURCE_REUSE={reuse}','-I'+str(overlay),'-I'+str(out),*fp.test_include_flags(),fp.TESTS/'replay_source_identity.cpp','-o',exe]
  commands.append(list(map(str,command)))
  with (overlay/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
  r=subprocess.run(list(map(str,[exe,overlay/'rotation.tsv'])),capture_output=True,text=True,check=False,timeout=180);(overlay/'cpu.log').write_text(r.stdout+r.stderr);print(name,r.stdout+r.stderr,flush=True);r.check_returncode()
  results[name]={k:float(v) if '.' in v else int(v) for k,v in re.findall(r'(\w+)=(\d+(?:\.\d+)?)',r.stdout)}
 if a.before:assert results['before']['cubeFaceDraws']>results['current']['cubeFaceDraws']*3 and results['current']['buildVertices']==0
 if a.backend:
- exe=out/'source-envelope-gpu.exe';command=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-I'+str(out),*fp.test_include_flags(),fp.TESTS/'replay_source_identity_gpu.cpp','-luser32','-o',exe]
+ exe=out/'source-envelope-gpu.exe';command=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-I'+str(out),*fp.test_include_flags(),fp.TESTS/'replay_source_identity_gpu.cpp','-luser32','-o',exe]
  commands.append(list(map(str,command)))
  with (out/'gpu-compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
  r=subprocess.run(list(map(str,[exe,a.backend.resolve(),out])),cwd=out,env=fp.zig_env(),capture_output=True,text=True,timeout=180);(out/'gpu.log').write_text(r.stdout+r.stderr);print(r.stdout+r.stderr,flush=True);r.check_returncode();results['gpu']={k:int(v) for k,v in re.findall(r'(\w+)=(\d+)',r.stdout)}

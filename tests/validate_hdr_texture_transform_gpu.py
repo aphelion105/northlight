@@ -14,7 +14,7 @@ if fp.is_client(out):parser.error('Use an isolated test output directory.')
 windows_gpu_guard.processes(allow_game=False if args.benchmark else None)
 out.mkdir(parents=True,exist_ok=False)
 source=Path(__file__).with_name('hdr_texture_transform_gpu.cpp');exe=out/'hdr-transform.exe'
-run=subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),capture_output=True,text=True)
+run=subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),capture_output=True,text=True)
 (out/'compile.log').write_text(run.stdout+run.stderr);assert run.returncode==0,run.stderr
 report={'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'hdr_color_sha256':hashlib.sha256(fp.src('hdr_color.h').read_bytes()).hexdigest(),'game_launched':False,'runs':[]}
 for i,backend in enumerate(args.backend):

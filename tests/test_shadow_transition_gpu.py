@@ -22,7 +22,7 @@ probe_source=probe/'shadow_transition_numeric_probe.hlsl'
 probe_source.write_text('#include "shadow_transition.hlsl"\n'+(fp.TESTS/'shadow_transition_numeric_probe.hlsl').read_text(),encoding='utf-8',newline='\n')
 for entry in ('TransitionWorldPoint','TransitionCurrentPoints','TransitionPreviousPoints','TransitionPreviousCoverage','TransitionCurrentQuery','TransitionPreviousQuery'):compiler.compile(probe_source,entry,'ps_3_0',out/(entry+'.bin'))
 exe=out/'shadow-transition-gpu.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-ffp-contract=off','-Wno-return-type',*fp.test_include_flags(),str(fp.TESTS/'shadow_transition_gpu.cpp'),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-ffp-contract=off','-Wno-return-type',*fp.test_include_flags(),str(fp.TESTS/'shadow_transition_gpu.cpp'),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 run=subprocess.run([str(exe),str(fp.COMPILED),str(backend),str(out/'result.json'),str(out),*(['--timing'] if args.timing else [])],cwd=out,env=fp.zig_env(),capture_output=True,text=True,timeout=120)
 (out/'gpu.log').write_text(run.stdout+run.stderr,encoding='utf-8');print(run.stdout,end='',flush=True)
 assert run.returncode==0,run.stderr

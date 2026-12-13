@@ -54,7 +54,7 @@ for label in ('old','new'):
     exe=out/(label+'.exe')
     if a.reuse_exes:shutil.copy2(a.reuse_exes/(label+'.exe'),exe)
     else:
-        command=[str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-DNORTHLIGHT_TEST_CAPTURE_BASELINE','-I'+str(overrides)] if label=='old' else ['-DNORTHLIGHT_TEST_REPLAY_CONTENT_CURRENT']),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)]
+        command=[str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-DNORTHLIGHT_TEST_CAPTURE_BASELINE','-I'+str(overrides)] if label=='old' else ['-DNORTHLIGHT_TEST_REPLAY_CONTENT_CURRENT']),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)]
         commands.append(command);subprocess.run(command,env=env,check=True,timeout=180)
         data=bytearray(exe.read_bytes());at=struct.unpack_from('<I',data,0x3c)[0]+22;struct.pack_into('<H',data,at,struct.unpack_from('<H',data,at)[0]|0x20);exe.write_bytes(data)
     executables[label]=exe

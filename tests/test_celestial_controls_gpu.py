@@ -33,7 +33,7 @@ def run(label, command, cwd=out, extra=None):
 
 try:
     exe = out/'celestial-controls.exe'
-    run('compile', [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+    run('compile', [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    *fp.test_include_flags(), fp.TESTS/'celestial_controls_gpu.cpp',
                    *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe])

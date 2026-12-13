@@ -19,7 +19,7 @@ parser.add_argument('--reference', type=Path, default=fp.COMPILED)
 parser.add_argument('--timing', action='store_true')
 args = parser.parse_args()
 out = args.output.resolve();out.mkdir(parents=True, exist_ok=False)
-backends = args.backend or [Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll',
+backends = args.backend or [fp.system_d3d9(),
     fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll',
     fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
@@ -32,7 +32,7 @@ inputs += [fp.COMPILED / (name + '.bin') for name in
            ('RemovalSmooth', 'TemporalLight', 'TemporalLightMerged', 'TemporalLightMergedZeroWeight')]
 hashes = {str(p): sha(p) for p in inputs}
 exe = out / 'lighting-gi.exe'
-command = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
            *fp.test_include_flags(), fp.TESTS / 'world_lighting_gi_gpu.cpp', '-luser32', '-o', exe]
 with (out / 'compile.log').open('w') as log:
     subprocess.run(list(map(str, command)), env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True)

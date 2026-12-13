@@ -36,7 +36,7 @@ try:
                 (overlay/name).write_text((root/fp.src(name).relative_to(fp.REPO)).read_text(encoding='utf-8').replace(marker,marker+'\n    friend struct PipelineOffTest;',1),encoding='utf-8')
             includes=['-I',str(overlay),*includes];extra=['-DNORTHLIGHT_PIPELINE_BASELINE=1']
         exe=out/(label+'.exe')
-        run('compile-'+label,[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*extra,*includes,fp.TESTS/'pipeline_all_off_gpu.cpp',*(root/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe],out)
+        run('compile-'+label,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*extra,*includes,fp.TESTS/'pipeline_all_off_gpu.cpp',*(root/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe],out)
     for repetition in range(2):
         for label,root in (roots if repetition%2==0 else roots[::-1]):
             settings=out/f'{label}-settings-{repetition}';settings.mkdir()

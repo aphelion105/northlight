@@ -8,7 +8,7 @@ name='native' if 'windows' in args.backend.lower() else 'dxvk';out=fp.out()/('re
 env=fp.zig_env();env.update(TEMP=str(fp.out()/'tmp'),TMP=str(fp.out()/'tmp'))
 def build(source,output,reference=False):
  flags=['-I'+str(args.reference/'src'/d) for d in ('water','core','generated','replay')] if reference else []
- subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*flags,*fp.test_include_flags(),str(root/'tests'/source),'-luser32','-o',str(output)],env=env,check=True)
+ subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*flags,*fp.test_include_flags(),str(root/'tests'/source),'-luser32','-o',str(output)],env=env,check=True)
 def run(exe,extra=()):
  r=subprocess.run([str(exe),args.backend,*extra],cwd=out,capture_output=True,text=True,env=env,timeout=90);return r
 results={}

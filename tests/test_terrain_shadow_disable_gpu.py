@@ -33,7 +33,7 @@ def run(tag,command):
     result.check_returncode();return text
 
 helper=out/'terrain-check.exe';gpu=out/'terrain-gpu.exe'
-compile=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags()]
+compile=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags()]
 run('compile-patch',[*compile,ROOT/'tests/test_patch_terrain_shadow.cpp','-o',helper]);run('patch-unit',[helper])
 run('compile-gpu',[*compile,ROOT/'tests/terrain_shadow_disable_gpu.cpp','-luser32','-o',gpu])
 

@@ -21,7 +21,7 @@ def main():
     if fp.is_client(out):parser.error('Use an isolated test output directory.')
     out.mkdir(parents=True,exist_ok=False)
     source=Path(__file__).with_name('hdr_additive_transform_gpu.cpp');exe=out/'hdr-additive.exe'
-    run=subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),capture_output=True,text=True)
+    run=subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),capture_output=True,text=True)
     (out/'compile.log').write_text(run.stdout+run.stderr);assert run.returncode==0,'\n'.join(run.stderr.splitlines()[-12:])
     # 4K legacy layers plus readback must fit the same PE32 address space as WoW.
     data=bytearray(exe.read_bytes());pe=struct.unpack_from('<I',data,0x3c)[0]

@@ -28,9 +28,9 @@ for key, name in [('TEMP', 'tmp'), ('TMP', 'tmp'), ('ZIG_LOCAL_CACHE_DIR', 'zig-
     (out/name).mkdir(exist_ok=True)
     env[key] = str(out/name)
 env.update(DISABLE_VULKAN_OBS_CAPTURE='1', DXVK_LOG_PATH=str(out))
-backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll'))
+backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(fp.system_d3d9()))
 exe = out / 'gi-fallback.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-return-type', *fp.include_flags(), str(fp.TESTS / 'gi_fallback_gpu.cpp'),
                 '-luser32', '-o', str(exe)], env=env, check=True)
 result = subprocess.run([str(exe), str(fp.COMPILED), backend,

@@ -43,7 +43,7 @@ for name in ('auto_bump_renderer.h','auto_displacement_renderer.h','displacement
 executables={}
 for name in ('control','current'):
  exe=out/(name+'.exe');executables[name]=exe
- subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-I'+str(control)] if name=='control' else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
+ subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-I'+str(control)] if name=='control' else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
 backend=fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'
 cases=[('warm',{}),('mutation',{'DEFERRED_MUTATION':'1'}),('texture',{'DEFERRED_TEXTURE_WRITE':'1'}),('pressure',{'PRESSURE':'1'}),('barrier',{'DEFERRED_BARRIER':'1'})]
 records=[]

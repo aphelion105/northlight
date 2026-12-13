@@ -25,10 +25,10 @@ try:
 finally:assets.close()
 out=fp.output_dir()/'aurora-native-capture';out.mkdir(exist_ok=True)
 exe=out/'aurora-native-capture.exe'
-run=subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec',*fp.test_include_flags(),str(fp.TESTS/'aurora_native_capture_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),capture_output=True,text=True)
+run=subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec',*fp.test_include_flags(),str(fp.TESTS/'aurora_native_capture_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),capture_output=True,text=True)
 (out/'compile.log').write_text(run.stdout+run.stderr);print(run.stderr[-2000:],flush=True);run.check_returncode()
 results=[]
-for name,backend in [('native',Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll'),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
+for name,backend in [('native',fp.system_d3d9()),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
     folder=out/name;folder.mkdir(exist_ok=True)
     scene=[str(args.scene.resolve()),str(args.depth.resolve())] if args.scene else []
     run=subprocess.run([str(exe),str(backend),str(capture),*scene],cwd=folder,capture_output=True,text=True,timeout=90,env=dict(os.environ,DXVK_LOG_PATH=str(folder),DISABLE_VULKAN_OBS_CAPTURE='1'))

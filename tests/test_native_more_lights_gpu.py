@@ -36,12 +36,12 @@ with source.open('wb') as stream:
         stream.write(struct.pack('<III', terrain, numeric, len(code) // 4))
         stream.write(code)
 exe = out / 'native-more-lights.exe'
-cmd = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+cmd = [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
        *fp.test_include_flags(), fp.TESTS / 'native_more_lights_gpu.cpp', '-luser32', '-o', exe]
 with (out / 'compile.log').open('w') as log:
     subprocess.run(list(map(str, cmd)), env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
 results = []
-for backend in (Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'):
+for backend in (fp.system_d3d9(), fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'):
     run = out / ('dxvk' if backend.name == 'dxvk_d3d9.dll' else 'native')
     run.mkdir(exist_ok=True)
     result = subprocess.run(list(map(str, [exe, source, backend])), cwd=run,

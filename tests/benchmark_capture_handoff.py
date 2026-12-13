@@ -79,7 +79,7 @@ def main():
         exe = folder / 'capture.exe'
         units = ['world_gi.cpp', 'world_mesh_plan.cpp', 'static_shadow_scene.cpp', 'settings_overlay.cpp', 'settings_panel.cpp',
                  'imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp']
-        command = [current.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+        command = [current.zig(), 'c++', '-target', current.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    f'-DNORTHLIGHT_SHARED_SOURCE={int(shared)}', f'-DNORTHLIGHT_CAPTURE_HANDOFF={int(handoff)}', f'-DNORTHLIGHT_CAPTURE_RASTER={int(raster)}',
                    '-I' + str(headers), *fp.test_include_flags(), ROOT / 'tests/world_capture_handoff_gpu.cpp',

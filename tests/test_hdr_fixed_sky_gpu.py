@@ -33,7 +33,7 @@ assert 'sky&&skyCaptured&&hdrSkyHasEmission()&&hdr.logical.MultiSampleType==D3DM
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 binary = out/'hdr-fixed-sky.exe'
-run = subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG',
+run = subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG',
     '-std=c++17', '-Wno-return-type', '-Wno-microsoft-exception-spec', *fp.test_include_flags(),
     str(fp.TESTS/'hdr_fixed_sky_gpu.cpp'), '-luser32', '-o', str(binary)], env=fp.zig_env(), text=True, capture_output=True)
 (out/'compile.log').write_text(run.stdout+run.stderr, encoding='utf-8')
@@ -41,7 +41,7 @@ run.check_returncode()
 pe = bytearray(binary.read_bytes()); at = struct.unpack_from('<I', pe, 0x3c)[0]+22
 struct.pack_into('<H', pe, at, struct.unpack_from('<H', pe, at)[0] | 0x20); binary.write_bytes(pe)
 results = []
-for name, backend in [('native', Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll'),
+for name, backend in [('native', fp.system_d3d9()),
                       ('dxvk2', fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),
                       ('dxvk3', fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
     folder = out/name; folder.mkdir(exist_ok=True)

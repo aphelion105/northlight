@@ -18,7 +18,7 @@ parser.add_argument('--output',type=Path,required=True)
 args=parser.parse_args()
 output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
 exe=output/'dxvk_engine_name_gpu.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2',
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2',
                 str(fp.TESTS/'dxvk_engine_name_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
 report={'renderer_sha256':sha(fp.RENDERER/'frd9.dll'),'client_modified':False,'game_launched':False,

@@ -24,7 +24,7 @@ for name,source in [('reference',baseline),('current',fp.SHADERS/'auto_bump_capt
     (folder/'auto_bump_capture.hlsl').write_bytes(source.read_bytes())
     (folder/'auto_parallax.hlsl').write_bytes((fp.SHADERS/'auto_parallax.hlsl').read_bytes())
 exe=out/'micro.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'material_early_alpha_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'material_early_alpha_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 env=fp.zig_env();env.update(DXVK_LOG_PATH=str(out),DXVK_STATE_CACHE_PATH=str(out),DXVK_SHADER_CACHE_PATH=str(out))
 backend=Path(os.environ.get('NORTHLIGHT_TEST_D3D9',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'))
 runs=[]

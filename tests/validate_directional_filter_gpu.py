@@ -20,7 +20,7 @@ def main():
   (folder/'world_effects.hlsl').write_bytes(raw+WRAPPER.encode());(folder/'auto_bump_normal.hlsl').write_bytes((fp.SHADERS/'auto_bump_normal.hlsl').read_bytes())
   binary=folder/'FilterOracle.bin';compiler.compile(folder/'world_effects.hlsl','FilterOracle','ps_3_0',binary)
   metadata[mode]={'source_sha256':hashlib.sha256(raw).hexdigest(),'shader_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),**validate_assembly(Path(str(binary)+'.asm'),'ps_3_0')}
- exe=out/'directional-filter.exe';subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(ROOT/'tests/directional_filter_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+ exe=out/'directional-filter.exe';subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*fp.test_include_flags(),str(ROOT/'tests/directional_filter_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
  (out/'dxvk.conf').write_bytes(b'd3d9.presentInterval = 0\n')
  env=os.environ.copy();env.update(DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DXVK_LOG_PATH=str(out),DXVK_SHADER_CACHE_PATH=str(out/'shader-cache'),DXVK_STATE_CACHE_PATH=str(out/'shader-cache'),DISABLE_VULKAN_OBS_CAPTURE='1')
  processes();result=subprocess.run([str(exe),str(out/'old/FilterOracle.bin'),str(out/'new/FilterOracle.bin'),str(a.backend.resolve())],cwd=out,env=env,capture_output=True,text=True,timeout=120,creationflags=subprocess.CREATE_NO_WINDOW)

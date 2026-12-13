@@ -80,12 +80,12 @@ for entry in ('DrawPrimitive(', 'DrawIndexedPrimitive(', 'DrawPrimitiveUP(', 'Dr
 assert renderer.count('effectCoverageDraw([&]{return nativeLocalSubmit(submit);},false,nativeSky,skyCaptured)') == 1
 assert 'owner.effectCoverageDraw([&]{return args.submit(device);},true)' in renderer
 exe = out/'smoke-sky.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-return-type', '-Wno-microsoft-exception-spec', *fp.include_flags(), '-I'+str(out), str(fp.TESTS/'smoke_sky_gpu.cpp'),
                 '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 pe = bytearray(exe.read_bytes()); flags = struct.unpack_from('<I', pe, 0x3c)[0]+22
 struct.pack_into('<H', pe, flags, struct.unpack_from('<H', pe, flags)[0] | 0x20); exe.write_bytes(pe)
-backends = [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+backends = [fp.system_d3d9(),
             fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
             fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 for index, backend in enumerate(backends):

@@ -53,7 +53,7 @@ def run(label, command):
 
 try:
     exe = out / 'composite.exe'
-    run('compile', [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-rtti',
+    run('compile', [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-fno-rtti',
                    '-UNDEBUG', '-Wno-microsoft-exception-spec', *fp.include_flags(),
                    fp.TESTS / 'world_composite_inputs_gpu.cpp', '-luser32', '-o', exe])
     data = bytearray(exe.read_bytes())

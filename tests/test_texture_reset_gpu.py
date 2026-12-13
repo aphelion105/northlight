@@ -12,11 +12,11 @@ renderer = fp.src('renderer.cpp').read_text()
 reset = renderer[renderer.index('HRESULT STDMETHODCALLTYPE Reset('):renderer.index('    void trimMemory(')]
 assert 'NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();' in reset
 out = fp.output_dir(); exe = out/'texture-reset.exe'
-command = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
            *fp.test_include_flags(), fp.TESTS/'texture_reset_gpu.cpp', '-luser32', '-o', exe]
 with (out/'compile.log').open('w') as log:
     subprocess.run(list(map(str, command)), check=True, env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, timeout=180)
-backend = Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll'
+backend = fp.system_d3d9()
 for legacy in (True, False):
     result = subprocess.run([str(exe), str(backend), *(['legacy-clear'] if legacy else [])], cwd=out,
                             capture_output=True, text=True, timeout=60)

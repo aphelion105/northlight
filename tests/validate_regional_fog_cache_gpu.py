@@ -174,7 +174,7 @@ def main():
                 print(variant, entry, record['static_instruction_slots'], record['temporary_registers'], flush=True)
                 save()
         commands = [
-            [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+            [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
              *fp.test_include_flags(), str(fp.TESTS / 'regional_fog_cache_gpu.cpp'), '-luser32', '-o', str(out / 'fog-oracle.exe')],
             [str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
              *fp.test_include_flags(), str(fp.TESTS / 'build_regional_fog_fixture.cpp'), str(fp.src('world_gi.cpp')),

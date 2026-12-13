@@ -124,7 +124,7 @@ def main():
             directory.mkdir()
             env[key] = str(directory)
         exe = build / 'native_code_observation_windows.exe'
-        command = [compiler, 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+        command = [compiler, 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                    '-Wall', '-Wextra', '-Werror', *fp.include_flags(), source, '-luser32',
                    '-Wl,--image-base=0x400000', '-o', exe]
         run(command, build, env, 'compile')

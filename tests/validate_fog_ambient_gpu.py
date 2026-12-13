@@ -22,7 +22,7 @@ if not a.prefix:
     image('scene',w,h,21,4,bytes([80,100,120,255]));image('distance',w//2,h//2,114,4,struct.pack('<f',80))
 else:prefix=a.prefix
 exe=out/'fog-ambient.exe';closed()
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG',*fp.test_include_flags(),str(fp.TESTS/'world_pass_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG',*fp.test_include_flags(),str(fp.TESTS/'world_pass_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 rows=[]
 for original,candidate in [('WorldFog','WorldFogAmbient'),('FogClouds','FogClouds')]:
     for scenario in [1,2,8,9]:

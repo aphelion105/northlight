@@ -22,7 +22,7 @@ hashes={str(path):digest(path) for path in inputs}
 world=fp.src('world_renderer.h').read_text();start=world.index('struct NameMaskCompositeBind {');end=world.index('\n};',start)+3
 (out/'lens_name_mask.h').write_text('#include "name_stencil.h"\n'+world[start:end]+'\n',newline='\n')
 exe=out/'surface-batch.exe'
-cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-I',out,*fp.test_include_flags(),fp.TESTS/'surface_batch_gpu.cpp','-luser32','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-I',out,*fp.test_include_flags(),fp.TESTS/'surface_batch_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
 data=bytearray(exe.read_bytes());at=struct.unpack_from('<I',data,0x3c)[0]+22;struct.pack_into('<H',data,at,struct.unpack_from('<H',data,at)[0]|0x20);exe.write_bytes(data)
 report={'pass':False,'source_identity':identity,'inputs':hashes,'exe_sha256':digest(exe),'runs':[],'timing':[],'game_fps_measured':False,'total_northlight_cost_measured':False}

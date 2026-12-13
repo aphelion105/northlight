@@ -199,7 +199,7 @@ def main():
     assert failure.returncode!=0 and f"mode=1 sources={len(plan['sources'])} owners={len(plan['sources'])-1}" in failure_log,failure_log
     before=load(out/'current/correction-after.fgr');after=load(out/'rebuilt/correction-after.fgr');unowned=load(out/'rebuilt/correction-before.fgr')
     delta=after-before;original=load(Path(prefix+'current-local-light.fgr'));fixed=original.copy();fixed[...,:3]=np.maximum(0,original[...,:3]+delta[...,:3]);save(out/'current-local-fixed.fgr',fixed)
-    composite=out/'composite.exe';cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags(),fp.TESTS/'lamp_capture_composite_gpu.cpp','-luser32','-o',composite]
+    composite=out/'composite.exe';cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags(),fp.TESTS/'lamp_capture_composite_gpu.cpp','-luser32','-o',composite]
     subprocess.run(list(map(str,cmd)),check=True,env=env,timeout=180)
     composite_args=[composite,backend,prefix,out,'world',plan['material_pass'],plan['material_shader'],plan['material_group'],int(plan['hdr']),int(contract['hdr_base_srgb'])]
     subprocess.run(list(map(str,composite_args)),check=True,env=env,timeout=120,cwd=out)

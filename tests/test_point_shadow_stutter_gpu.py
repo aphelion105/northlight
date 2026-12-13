@@ -70,9 +70,9 @@ if a.reference_point_from:
  if 'geometryOnlyFaces' not in point:reference+=['-DNORTHLIGHT_POINT_TERRAIN_REFERENCE=1']
  if 'preparePointTerrain(' not in point:reference+=['-DNORTHLIGHT_POINT_TERRAIN_MEMO_REFERENCE=1']
  if 'occupiedFaces' not in point:reference+=['-DNORTHLIGHT_POINT_EMPTY_TERRAIN_REFERENCE=1']
-cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*reference,'-I',out,*fp.test_include_flags(),fixture,*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*reference,'-I',out,*fp.test_include_flags(),fixture,*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
-backends=a.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
+backends=a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 skin_program=client_fixtures.four_bone_vs3();inputs[str(skin_program)]=sha(skin_program)
 report={'pass':False,'game_launched':False,'inputs':inputs,'command':list(map(str,cmd)),'cases':[]}
 for i,backend in enumerate(backends):

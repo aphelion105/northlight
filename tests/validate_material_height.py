@@ -20,7 +20,7 @@ float4 SignedPOM(float2 uv:TEXCOORD0):COLOR0 {MaterialFrame f;f.p=float3(-1,0,-2
 ''')
 Compiler(allow_compatible_binary=True).compile(fixture,'SignedPOM','ps_3_0',out/'SignedPOM.bin')
 env=fp.zig_env();env.update(TEMP=str(fp.out()/'tmp'),TMP=str(fp.out()/'tmp'));exe=out/'height.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(root/'tests/material_height_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(root/'tests/material_height_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True)
 run=subprocess.run([str(exe),str(Path(args.backend).resolve()),str(out)],cwd=out,env=env,capture_output=True,text=True,timeout=60);(out/'gpu.log').write_text(run.stdout+run.stderr)
 if run.returncode:raise RuntimeError(run.stdout+run.stderr)
 assert 'MATERIAL_HEIGHT_PASS' in run.stdout;print(run.stdout,flush=True)

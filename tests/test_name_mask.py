@@ -131,7 +131,7 @@ int main(){
 
 with tempfile.TemporaryDirectory(prefix='northlight-name-mask-') as tmp:
     (Path(tmp)/'t.cpp').write_text(HARNESS)
-    compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if os.name=='nt' else ['clang++']
+    compiler=[str(fp.zig()),'c++','-target',fp.zig_target()] if os.name=='nt' else ['clang++']
     modes=[('O2',['-O2']),('O0',['-O0'])] if os.name=='nt' else [('O2',['-O2']),('asan',['-O1','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all'])]
     for label,flags in modes:
         exe=Path(tmp)/('test-'+label+('.exe' if os.name=='nt' else ''))

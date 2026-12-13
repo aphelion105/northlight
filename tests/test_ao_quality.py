@@ -36,7 +36,7 @@ def main():
     executables = {}
     for stand in ('ao_methods_gpu', 'gtao_grazing_gpu', 'ao_grid_gpu'):
         exe = output / (stand + '.exe')
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                         '-Wno-return-type', *fp.include_flags(), str(ROOT / 'tests' / (stand + '.cpp')),
                         '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
         executables[stand] = exe

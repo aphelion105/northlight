@@ -71,9 +71,9 @@ new='''std::fflush(stdout);assert(!nonfinite&&!alpha);
  for(unsigned n=0;n<2;++n){std::ofstream f(n?"caster-new.fgr":"caster-old.fgr",std::ios::binary);const unsigned header[]={0x31524746,W,H,unsigned(bits==16?D3DFMT_A16B16G16R16F:D3DFMT_A32B32G32R32F),bits/2};f.write(reinterpret_cast<const char*>(header),sizeof header);f.write(reinterpret_cast<const char*>(output[n].data()),output[n].size());}'''
 assert source.count(old)==1;source=source.replace(old,new)
 cpp=a.output/'casters.cpp';cpp.write_text(source);exe=a.output/'casters.exe'
-with (a.output/'compile.log').open('w') as log:subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17','-I',str(fp.TESTS),*fp.test_include_flags(),str(cpp),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
+with (a.output/'compile.log').open('w') as log:subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17','-I',str(fp.TESTS),*fp.test_include_flags(),str(cpp),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
 rows=[]
-for backend in [Path(os.environ['SystemRoot'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']:
+for backend in [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']:
  for entry in ['WorldFog','FogClouds']:
   for bits in ([16] if a.benchmark else [16,32]):
    for case in ([0,2,4,6] if a.benchmark else range(9)):

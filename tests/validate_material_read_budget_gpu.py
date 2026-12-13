@@ -24,7 +24,7 @@ def run(label,command,flags=None):
     return r.stdout
 
 exe=out/'read-budget.exe'
-run('compile',[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',
+run('compile',[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',
     '-DNORTHLIGHT_TEST_REPLAY_CONTENT_CURRENT=1','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',
     *fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',exe])
 files=[*a.fixture.glob('source.fgr*'),*(a.fixture/n for n in ['terrain-vs.bin','terrain-ps.bin','PreviewBase.bin'])]

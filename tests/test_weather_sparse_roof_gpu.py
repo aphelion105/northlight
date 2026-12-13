@@ -37,12 +37,12 @@ def main():
         compiler.compile(inputs[1], entry, 'ps_3_0', out/('candidate-'+entry+'.bin'))
     exe = out/'sparse-roof.exe'
     with (out/'compile.log').open('w') as sink:
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                         '-Wno-return-type', *fp.test_include_flags(), str(inputs[3]), '-luser32', '-o', str(exe)],
                        env=fp.zig_env(), stdout=sink, stderr=subprocess.STDOUT, check=True, timeout=180)
     report = {'inputs':before, 'uncontended_timing_valid':not games,
               'scope':'Unshipped shader experiment. Images match the frozen production shader exactly. Not game FPS or runtime acceptance.', 'backends':[]}
-    backends = args.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+    backends = args.backend or [fp.system_d3d9(),
                                fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
                                fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
     for i, backend in enumerate(backends):

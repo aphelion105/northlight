@@ -12,7 +12,7 @@ processes()
 out = fp.output_dir()
 out.mkdir(parents=True, exist_ok=True)
 exe = out / 'hdr-diffuse.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-return-type', *fp.test_include_flags(), str(fp.TESTS / 'hdr_diffuse_gpu.cpp'),
                 '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 for backend in ('dxvk/dxvk_d3d9.dll', 'dxvk2/dxvk2_d3d9.dll'):

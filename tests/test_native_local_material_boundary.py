@@ -10,7 +10,7 @@ from world_scene_builder import Assets
 from extract_signatures import variants
 p=argparse.ArgumentParser(__doc__);p.add_argument('--fixture',required=True,type=Path);p.add_argument('--backend',required=True,type=Path);a=p.parse_args()
 out=fp.output_dir();out.mkdir(parents=True,exist_ok=True);exe=out/'native-material-boundary.exe'
-subprocess.run(list(map(str,[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',exe])),env=fp.zig_env(),check=True,timeout=240)
+subprocess.run(list(map(str,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',exe])),env=fp.zig_env(),check=True,timeout=240)
 files=[*a.fixture.glob('source.fgr*'),a.fixture/'PreviewBase.bin']
 assets=Assets(archives='stock')
 try:programs={name:next(variants(assets.read(path)))[2] for name,path in [('terrain-vs.bin',r'shaders\vertex\vs_3_0\terrain.bls'),('terrain-ps.bin',r'shaders\pixel\ps_3_0\terrain1.bls')]}

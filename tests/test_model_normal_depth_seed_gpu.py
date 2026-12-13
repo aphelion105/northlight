@@ -18,7 +18,7 @@ try:
 finally:assets.close()
 sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
 inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),ROOT/'tests/model_normals_gpu.cpp',ROOT/'tests/model_normal_depth_seed_gpu.cpp',Path(__file__).resolve(),out/'body.bin',out/'pixel.bin',out/'alpha.bin']}
-exe=out/'depth-seed.exe';command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*fp.test_include_flags(),'-I'+str(ROOT/'tests'),ROOT/'tests/model_normal_depth_seed_gpu.cpp',fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe]
+exe=out/'depth-seed.exe';command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*fp.test_include_flags(),'-I'+str(ROOT/'tests'),ROOT/'tests/model_normal_depth_seed_gpu.cpp',fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=240)
 results=[]
 for index,backend in enumerate(a.backend):

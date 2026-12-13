@@ -73,9 +73,9 @@ if a.sparse:source=source.replace('int main(', '#include \"fog_actor_tiles_fixtu
 needle=' IDirect3DVolumeTexture9* noise=nullptr;';assert source.count(needle)==1;source=source.replace(needle,code+needle)
 needle='std::fflush(stdout);assert(!changed&&!nonfinite&&maximum==0);';assert source.count(needle)==1;source=source.replace(needle,'std::fflush(stdout);assert(!nonfinite&&!alpha);'+reference)
 cpp=a.output/'interval.cpp';cpp.write_text(source);exe=a.output/'interval.exe'
-with (a.output/'compile.log').open('w') as log:subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-I',str(fp.TESTS),*fp.test_include_flags(),str(cpp),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
+with (a.output/'compile.log').open('w') as log:subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-I',str(fp.TESTS),*fp.test_include_flags(),str(cpp),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
 rows=[]
-for backend in [Path(os.environ['SystemRoot'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']:
+for backend in [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']:
  for bits in [16,32]:
   for case in [1,2,4,8,9]:
    guard.processes();folder=a.output/(('native' if 'SysWOW64' in str(backend) else 'dxvk')+f'-{bits}-{case}');folder.mkdir(exist_ok=True);env=fp.zig_env();env.update(NORTHLIGHT_FOG_SPARSE='1' if a.sparse else '',NORTHLIGHT_FOG_CASTER_CASE=str(case),NORTHLIGHT_FOG_CASTER_SHADER=str(a.output)+'/')

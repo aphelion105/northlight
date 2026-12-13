@@ -50,7 +50,7 @@ int main(){unsigned cases=0;for(unsigned backend=0;backend<4;++backend){for(bool
 '''
 def run(name,material,guard):
     cpp=out/(name+'.cpp');exe=out/(name+'.exe');cpp.write_text(harness.replace('MATERIAL_SETUP',material).replace('GUARDED_SETUP',guard),encoding='utf-8',newline='\n')
-    command=list(map(str,[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',cpp,'-o',exe]))
+    command=list(map(str,[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',cpp,'-o',exe]))
     subprocess.run(command,env=fp.zig_env(),check=True);r=subprocess.run([str(exe)],capture_output=True,text=True);(out/(name+'.log')).write_text(r.stdout+r.stderr,encoding='utf-8');return r,command
 r,command=run('current',material,guard);print(r.stdout+r.stderr,end='');r.check_returncode()
 controls=[]

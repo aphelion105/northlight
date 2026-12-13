@@ -43,7 +43,7 @@ watched=[header,fp.src('material_palette_replay.inl'),fp.src('model_normal_palet
 for name,include in [('reference',reference),('current',header.parent)]:
  folder=out/name;folder.mkdir(exist_ok=True);folders[name]=folder
  for binary in ['vs.bin','ps.bin']:(folder/binary).write_bytes((out/binary).read_bytes())
- exe=folder/'targets.exe';extra=['-DNORTHLIGHT_EXPECT_STATE_REUSE=1'] if name=='current' else [];subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*extra,'-I',str(include),'-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'material_capture_targets_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True);executables[name]=exe
+ exe=folder/'targets.exe';extra=['-DNORTHLIGHT_EXPECT_STATE_REUSE=1'] if name=='current' else [];subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*extra,'-I',str(include),'-I',str(out),*fp.test_include_flags(),str(fp.TESTS/'material_capture_targets_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True);executables[name]=exe
  exact_env={**env,'NORTHLIGHT_MATERIAL_INSTANCE_ROWS':'1' if name=='current' else '0'}
  guard.processes();r=subprocess.run([str(exe),str(backend),str(folder)+'/', 'exact'],cwd=folder,env=exact_env,text=True,capture_output=True,timeout=240);(folder/'exact.log').write_text(r.stdout+r.stderr);r.check_returncode();assert 'CAPTURE_TARGET_GPU_PASS' in r.stdout
  if name=='current':

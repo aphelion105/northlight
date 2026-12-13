@@ -38,7 +38,7 @@ fixture.write_bytes(struct.pack('<I', len(data)//20) + data)
 env = fp.zig_env()
 env.update(DXVK_LOG_PATH=str(out), DISABLE_VULKAN_OBS_CAPTURE='1')
 exe = out / 'rigid-peer-point.exe'
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2',
+command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2',
            '-UNDEBUG', *fp.test_include_flags(), str(fp.TESTS/'rigid_peer_point_gpu.cpp'),
            '-luser32', '-o', str(exe)]
 subprocess.run(command, env=env, check=True)

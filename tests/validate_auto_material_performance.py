@@ -38,7 +38,7 @@ for baseline in (True,False):
     for fixture in (fp.out()/'perf-gpu-after/rocka').glob('source.fgr*'):(folder/fixture.name).write_bytes(fixture.read_bytes())
     for fixture in (fp.out()/'bump-recon').glob('*.bin'):(folder/fixture.name).write_bytes(fixture.read_bytes())
     exe=folder/'material-perf.exe'
-    cmd=[str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*(['-I'+str(baseline_root)] if baseline else []),*fp.test_include_flags(),str(root/'tests/auto_material_perf_gpu.cpp'),'-luser32','-o',str(exe)]
+    cmd=[str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*(['-I'+str(baseline_root)] if baseline else []),*fp.test_include_flags(),str(root/'tests/auto_material_perf_gpu.cpp'),'-luser32','-o',str(exe)]
     subprocess.run(cmd,env=env,check=True)
     run=subprocess.run([str(exe),args.backend,str(folder)+'/',name],env=env,cwd=folder,capture_output=True,text=True,timeout=90)
     (folder/'gpu.log').write_text(run.stdout+run.stderr)

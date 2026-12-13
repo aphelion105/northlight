@@ -14,10 +14,8 @@ from windows_gpu_guard import processes
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--backend', type=Path)
-    parser.add_argument('--x64', action='store_true', help='Build the AMD64 test for an AMD64 D3D9 backend')
+    parser.add_argument('--x64', action='store_true', default=fp.test_arch() == 'x64', help='Build the AMD64 test for an AMD64 D3D9 backend (default: the architecture of the client backends)')
     args = parser.parse_args()
-    if args.x64 and not args.backend:
-        parser.error('--x64 requires an AMD64 --backend')
     backend = args.backend or fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'
     output = fp.output_dir() / ('model-normal-palette-x64' if args.x64 else 'model-normal-palette')
     output.mkdir(parents=True, exist_ok=True)

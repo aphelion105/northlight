@@ -23,7 +23,7 @@ def main():
     assert os.name == 'nt', 'Requires Windows D3D9'
     args.report.parent.mkdir(parents=True, exist_ok=True)
     exe = args.report.parent / 'gtao-grazing.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                     '-Wno-return-type', *fp.include_flags(), str(ROOT / 'tests/gtao_grazing_gpu.cpp'),
                     '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
     subprocess.run([str(exe), str(args.shader.resolve()), str(args.backend.resolve()), str(args.report.resolve())],

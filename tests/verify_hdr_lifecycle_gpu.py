@@ -54,7 +54,7 @@ def main():
             native_switches(folder, target)
         return
     binary = output / 'hdr_lifecycle_gpu.exe'
-    command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-rtti',
+    command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-fno-rtti',
                *fp.include_flags(), str(fp.TESTS / 'hdr_lifecycle_gpu.cpp'), '-luser32', '-ldxgi', '-luuid', '-o', str(binary)]
     subprocess.run(command, check=True, env=fp.zig_env())
     inventory = subprocess.run([str(binary)], capture_output=True, text=True, encoding='utf-8', timeout=30)

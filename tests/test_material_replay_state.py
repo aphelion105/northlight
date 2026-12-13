@@ -44,8 +44,8 @@ while True:
     level+=1
 (out/'old-LocalDirect.bin').write_bytes((fp.TESTS/'fixtures/material-before/material-before-LocalDirect.bin').read_bytes())
 exe=out/'material-replay-state.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'auto_bump_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
-backend=os.environ.get('NORTHLIGHT_TEST_D3D9',str(Path(os.environ['SystemRoot'])/'SysWOW64/d3d9.dll'))
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wno-microsoft-exception-spec','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'auto_bump_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+backend=os.environ.get('NORTHLIGHT_TEST_D3D9',str(fp.system_d3d9()))
 run=subprocess.run([str(exe),backend,str(out)+'/',str(out/'source.fgr')],cwd=out,env=fp.zig_env(),capture_output=True,text=True,timeout=90)
 (out/'gpu.log').write_text(run.stdout+run.stderr,encoding='utf-8')
 assert run.returncode==0,run.stdout+run.stderr

@@ -42,7 +42,7 @@ patterns = ('sparse', 'immutable', 'dense', 'discard')
 for name, root in roots.items():
     exe = out/(name+'.exe')
     includes = [flag for folder in sorted((root/'src').iterdir()) if folder.is_dir() for flag in ('-I', str(folder))]
-    command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
+    command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
                *(['-DNORTHLIGHT_RANGE_BASELINE=1'] if name == 'baseline' else []), *includes,
                str(fp.TESTS/'range_capture_gpu.cpp'), '-luser32', '-o', str(exe)]
     subprocess.run(command, env=env, check=True)

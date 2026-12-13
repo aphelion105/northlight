@@ -16,7 +16,7 @@ if os.name != 'nt': raise SystemExit('This manual GPU oracle requires Windows')
 folder = fp.out() / 'surface-gpu'
 folder.mkdir(exist_ok=True)
 exe = folder / 'surface-gpu.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-Wall', '-Wextra',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-Wall', '-Wextra',
                 *fp.test_include_flags(), str(fp.TESTS / 'surface_effects_gpu.cpp'), '-luser32', '-o', str(exe)],
                env=fp.zig_env(), check=True)
 if args.build_only:

@@ -179,7 +179,7 @@ def main():
     for key, folder in [('TEMP', 'tmp'), ('TMP', 'tmp'), ('ZIG_LOCAL_CACHE_DIR', 'zig-local'), ('ZIG_GLOBAL_CACHE_DIR', 'zig-global')]:
         (root/folder).mkdir(exist_ok=True)
         environment[key] = str(root/folder)
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-rtti',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-fno-rtti',
                     '-I', str(include), *fp.include_flags(), str(fp.TESTS/'hdr_particle_gpu.cpp'), '-luser32', '-o', str(binary)], env=environment, check=True)
     report['executable_sha256'] = sha(binary)
     for backend, dll in [('dxvk2', args.dxvk2 or fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),

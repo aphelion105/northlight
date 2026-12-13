@@ -43,7 +43,7 @@ def main():
 
     def compile(source, name):
         exe = out / (name+'.exe')
-        command = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+        command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                    *fp.test_include_flags(), source, '-luser32', '-o', exe]
         with (out/(name+'-compile.log')).open('w') as log:
             subprocess.run(list(map(str, command)), env=env, check=True, stdout=log, stderr=subprocess.STDOUT, timeout=180)

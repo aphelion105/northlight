@@ -90,7 +90,7 @@ def main():
         assert all(name in available for name in units[:3])
         units = [name for name in units if name in available]
         exe = folder / 'pipeline.exe'
-        command = [current.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+        command = [current.zig(), 'c++', '-target', current.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                    '-Wno-return-type', '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    f'-DNORTHLIGHT_COMPARE_PR={int(label != "upstream")}',
                    f'-DNORTHLIGHT_COMPARE_HAS_EQUIPMENT={int("equipmentLights" in fp.src("quality_settings.h").read_text())}', '-I' + str(headers),

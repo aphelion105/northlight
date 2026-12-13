@@ -45,9 +45,9 @@ for name in ('ForeverFogNoNoise', 'ForeverFogActorNoNoise', 'ForeverFogNoNoiseTr
     assembly = (fp.COMPILED / (name + '.bin.asm')).read_text()
     assert 'dcl_volume' not in assembly, name
 exe = out / 'luxvelum-gpu.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 *fp.test_include_flags(), str(fp.TESTS / 'luxvelum_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
-backends = [Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']
+backends = [fp.system_d3d9(), fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']
 results = []
 for backend in backends:
     processes()

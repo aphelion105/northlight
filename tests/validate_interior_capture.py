@@ -30,7 +30,7 @@ def main():
     executables = {}
     for stem in ('lamp_capture_composite_gpu', 'captured_point_pass_gpu'):
         exe = out/(stem+'.exe'); executables[stem] = exe
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG',
                         '-std=c++17', *fp.test_include_flags(), str(fp.TESTS/(stem+'.cpp')),
                         '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
     report = dict(passed=False, source_inputs=inputs, captures=[], runs=[], processes_before=before,
@@ -53,7 +53,7 @@ def main():
             shader = next(r['shader'] for r in rows if r['event']=='shader-binding' and r['pass']==points[0]['index'])
             report['captures'].append(dict(path=str(capture), journal_sha256=sha(journal),
                 files={p.name:sha(p) for p in capture.iterdir() if p.suffix in ('.fgr','.f32','.bin') and '-native-' not in p.name}))
-            for backend in (Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+            for backend in (fp.system_d3d9(),
                             fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
                             fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'):
                 folder = out/capture.parent.name/backend.parent.name; folder.mkdir(parents=True,exist_ok=True)

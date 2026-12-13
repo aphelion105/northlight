@@ -18,7 +18,7 @@ float4 Fixture(float2 uv:TEXCOORD0,float4 p:TEXCOORD1):COLOR0{return float4(para
     compiler.compile(fixture,'Fixture','ps_3_0',out/(label+'.bin'));validate_assembly(out/(label+'.bin.asm'),'ps_3_0')
 shutil.copy2(fp.out()/'oblique-cobble/source.fgr',out/'source.fgr')
 exe=out/'timing.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(root/'tests/material_shader_timing_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(root/'tests/material_shader_timing_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
 run=subprocess.run([str(exe),str(Path(args.backend).resolve()),str(out)+'/'],cwd=out,capture_output=True,text=True,timeout=120)
 (out/'gpu.log').write_text(run.stdout+run.stderr);print(run.stdout,flush=True)
 assert run.returncode==0,run.stderr

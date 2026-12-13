@@ -14,7 +14,7 @@ args=parser.parse_args()
 out=fp.out()/'live-terrain-layout'
 out.mkdir(parents=True, exist_ok=True)
 exe=out/'layout.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wall', '-Wextra', '-Werror', *fp.test_include_flags(), str(fp.TESTS/'live_terrain_layout_gpu.cpp'),
                 '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 result=subprocess.run([str(exe), str(args.backend.resolve())], capture_output=True, text=True)

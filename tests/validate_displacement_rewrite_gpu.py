@@ -33,7 +33,7 @@ for variant in (['before','current'] if args.before_header else ['current']):
         shutil.copyfile(fp.src('auto_bump_renderer.h'),headers/'auto_bump_renderer.h');extra=['-I',headers]
     else:extra=['-DNORTHLIGHT_TEST_GEOMETRY_REWRITE_CURRENT=1']
     if variant=='current' and args.position_bounds:extra+=['-DNORTHLIGHT_TEST_POSITION_BOUNDS_CURRENT=1']
-    run('compile-'+variant,[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',
+    run('compile-'+variant,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',
         '-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*extra,*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',exe])
     executables[variant]=exe
 

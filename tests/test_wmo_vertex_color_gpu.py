@@ -91,7 +91,7 @@ for pair in (((284, 957), (280, 7726)), ((284, 14384), (280, 17758))):
 report['seam_sha256'] = sha(out/'seams.fwm')
 
 exe = out/'wmo-color.exe'
-command = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
            '-Wno-microsoft-exception-spec',
            *fp.test_include_flags(), fp.TESTS/'wmo_vertex_color_gpu.cpp', '-luser32', '-o', exe]
 with (out/'compile.log').open('w') as log:
@@ -99,7 +99,7 @@ with (out/'compile.log').open('w') as log:
 if a.compile_only:
     print('WMO_VERTEX_COLOR_GPU_COMPILED', exe)
     sys.exit(0)
-backends = a.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+backends = a.backend or [fp.system_d3d9(),
                         fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
                         fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 try:

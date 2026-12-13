@@ -26,10 +26,10 @@ watched = [p for root in (fp.SRC, fp.SHADERS) for p in root.rglob('*') if p.is_f
 watched += [Path(__file__), fp.TESTS/'fog_volume_gpu.cpp', fp.TESTS/'water_fog_endpoint_gpu.cpp']
 inputs = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in watched}
 exe = out / 'fog-volume-gpu.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 *fp.test_include_flags(), str(fp.TESTS / 'fog_volume_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 results = []
-for backend in selected or (Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'):
+for backend in selected or (fp.system_d3d9(), fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'):
     processes(allow_game=False if args.benchmark_size or os.environ.get('NORTHLIGHT_FOG_VOLUME_BENCHMARK') else None)
     command = [str(exe), str(backend)] + ([str(v) for v in args.benchmark_size] if args.benchmark_size else [])
     result = subprocess.run(command, cwd=out, capture_output=True, text=True, timeout=180)

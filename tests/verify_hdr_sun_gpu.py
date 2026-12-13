@@ -36,13 +36,13 @@ def main():
     weak_source=out/'weak-daylight-sun.hlsl';weak_source.write_text(weak,encoding='utf-8',newline='\n')
     weak_binary=out/'weak-daylight-sun.bin';compiler.compile(weak_source,'CelestialDiscPS','ps_3_0',weak_binary);files.append(weak_binary)
     binary=out/'hdr_sun_glare_gpu.exe'
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-fno-rtti',*fp.include_flags(),str(fp.TESTS/'hdr_sun_glare_gpu.cpp'),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-fno-rtti',*fp.include_flags(),str(fp.TESTS/'hdr_sun_glare_gpu.cpp'),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
     digest=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
     report=dict(source_sha256=digest(source),harness_sha256=digest(fp.TESTS/'hdr_sun_glare_gpu.cpp'),
                 executable_sha256=digest(binary),production_header_sha256=digest(fp.GENERATED/'celestial_disc_compiled_shaders.h'),
                 counterfactual_source_sha256=digest(counter),counterfactual_shaders_sha256={p.name:digest(p) for p in files},
                 compiler=compiler.provenance,runs=[],game_launched=False,client_modified=False)
-    for name,backend in [('native',Path(os.environ.get('WINDIR','C:/Windows'))/'SysWOW64/d3d9.dll'),('dxvk2',a.dxvk2),('dxvk3',a.dxvk3)]:
+    for name,backend in [('native',fp.system_d3d9()),('dxvk2',a.dxvk2),('dxvk3',a.dxvk3)]:
         folder=out/name;folder.mkdir(exist_ok=True)
         r=subprocess.run([str(binary),str(backend.resolve()),*map(str,files)],cwd=folder,env=dict(os.environ,DXVK_LOG_PATH=str(folder)),capture_output=True,text=True,timeout=60)
         (out/(name+'.log')).write_text(r.stdout+r.stderr,encoding='utf-8');report['runs'].append(dict(backend=name,backend_sha256=digest(backend),exit_code=r.returncode,stdout=r.stdout))

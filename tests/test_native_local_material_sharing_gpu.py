@@ -17,12 +17,12 @@ files=[fp.src('native_local_light_patch.h'),fp.src('native_local_light_renderer.
 # Include all production headers in the guard; actual composition depends on POM/displacement helpers.
 files+=list((fp.REPO/'src').rglob('*.h'))
 guard={str(p):sha(p) for p in set(files)}
-backends={'native':Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',**{name:fp.client_root()/f'renderer-backends/{name}/{name}_d3d9.dll' for name in ['dxvk','dxvk2']}}
+backends={'native':fp.system_d3d9(),**{name:fp.client_root()/f'renderer-backends/{name}/{name}_d3d9.dll' for name in ['dxvk','dxvk2']}}
 executables={};commands=[]
 for kind in ['light','pom','displacement','material_sharing']:
  for variant in (['candidate'] if kind=='material_sharing' else ['candidate','duplicate']):
   exe=out/f'{kind}-{variant}.exe';extra=['-I',str(override),'-DNORTHLIGHT_NATIVE_DUPLICATE_BASELINE'] if variant=='duplicate' else []
-  cmd=list(map(str,[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-MMD','-MF',exe.with_suffix('.d'),*extra,*fp.test_include_flags(),fp.TESTS/f'native_local_{kind}_gpu.cpp','-luser32','-o',exe]));commands.append(cmd)
+  cmd=list(map(str,[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-MMD','-MF',exe.with_suffix('.d'),*extra,*fp.test_include_flags(),fp.TESTS/f'native_local_{kind}_gpu.cpp','-luser32','-o',exe]));commands.append(cmd)
   with (out/f'{kind}-{variant}-compile.log').open('w') as log:subprocess.run(cmd,env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
   executables[kind,variant]=exe
 results=[]

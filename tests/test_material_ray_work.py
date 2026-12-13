@@ -92,10 +92,10 @@ float4 ReferenceZeroRay(float2 uv:TEXCOORD0,float4 p:TEXCOORD1):COLOR0 {selectZe
 path = out / 'material-rays.hlsl'
 compiler = Compiler(allow_compatible_binary=args.compatible_compiler)
 exe = out / 'material-ray-work.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                 *fp.test_include_flags(), str(fp.TESTS / 'material_ray_work_gpu.cpp'), '-luser32', '-o', str(exe)],
                env=fp.zig_env(), check=True)
-backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(Path(os.environ.get('SystemRoot', 'C:/Windows')) / 'SysWOW64/d3d9.dll'))
+backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(fp.system_d3d9()))
 path.write_text(source + reference + fixture)
 for entry in ('Ray', 'DenseRay', 'ReferenceRay', 'Shadow', 'ReferenceShadow', 'ZeroRay', 'ReferenceZeroRay'):
     compiler.compile(path, entry, 'ps_3_0', out / (entry + '.bin'))

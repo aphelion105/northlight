@@ -25,13 +25,13 @@ files = [p for p in fp.SRC.rglob('*') if p.is_file()]
 files += [Path(__file__), fp.TESTS / 'displacement_sampler_reuse.cpp']
 inputs = {str(p): sha(p) for p in files}
 exe = out / 'displacement-sampler.exe'
-command = list(map(str, [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2',
+command = list(map(str, [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2',
                        '-UNDEBUG', '-std=c++17', *fp.test_include_flags(),
                        fp.TESTS / 'displacement_sampler_reuse.cpp', '-luser32', '-o', exe]))
 with (out / 'compile.log').open('w', encoding='utf-8') as log:
     subprocess.run(command, env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True)
 
-backends = [Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll',
+backends = [fp.system_d3d9(),
             fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll',
             fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']
 runs = []

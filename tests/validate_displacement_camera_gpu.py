@@ -15,7 +15,7 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 inputs={str(p):sha(p) for p in [*[p for p in fp.SRC.rglob('*') if p.is_file()],Path(__file__),fp.TESTS/'auto_normal_oblique_gpu.cpp']}
 if a.reference_headers:inputs.update({str(p):sha(p) for p in a.reference_headers.glob('*.h')})
 out=fp.output_dir();out.mkdir(parents=True,exist_ok=True);exe=a.reuse_exe.resolve() if a.reuse_exe else out/'camera.exe'
-if not a.reuse_exe:subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-I'+str(a.reference_headers.resolve())] if a.reference_headers else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
+if not a.reuse_exe:subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-I'+str(a.reference_headers.resolve())] if a.reference_headers else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
 source=fp.out()/'model-materials-dxvk/3-weighted4-combiners_opaque'
 for f in source.iterdir():
     if f.name.startswith('source.fgr') or f.suffix=='.bin':shutil.copy2(f,out/f.name)

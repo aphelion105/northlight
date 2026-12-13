@@ -37,7 +37,7 @@ def main():
     assert hashlib.sha256(DLL.read_bytes()).hexdigest() in (DLL_SHA256, COMPATIBLE_DLL_SHA256)
     compiler = folder / 'compile_shaders.exe'
     executable = folder / 'ao-blur-equivalence.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2',
                     '-UNDEBUG', '-Wno-return-type', *fp.test_include_flags(),
                     *(['-DNORTHLIGHT_AO_SPLIT_PROFILE'] if args.profile_split else []), *(['-DNORTHLIGHT_AO_NO_WATER'] if args.no_water else []), str(ROOT / 'tests/ao_blur_equivalence_gpu.cpp'),
                     '-luser32', '-o', str(executable)], env=fp.zig_env(), check=True)

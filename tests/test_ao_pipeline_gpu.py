@@ -93,7 +93,7 @@ def main():
     backend = backend.resolve()
     assert backend.is_file() and backend != fp.client_root()/'d3d9.dll'
     exe = out/'ao_pipeline_gpu.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                     '-Wno-return-type', *fp.include_flags(), str(ROOT/'tests/ao_pipeline_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
     sizes = [tuple(map(int, s.lower().split('x'))) for s in (args.size or ('640x360', '641x361'))]
     assert all(len(s)==2 and min(s)>=64 for s in sizes)

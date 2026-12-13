@@ -24,7 +24,7 @@ for name,root in [('baseline',a.baseline.resolve()),('candidate',ROOT)]:
     assert text.count(marker)==1
     (out/(name+'_water.h')).write_text(text.replace(marker,marker+'\n    friend struct WaterResolveTestAccess;'),encoding='utf-8',newline='\n')
 exe=out/'water-resolve.exe'
-cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-I',out,*fp.test_include_flags(),fp.TESTS/'water_resolve_gpu.cpp','-luser32','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-I',out,*fp.test_include_flags(),fp.TESTS/'water_resolve_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
 data=bytearray(exe.read_bytes());at=struct.unpack_from('<I',data,0x3c)[0]+22;struct.pack_into('<H',data,at,struct.unpack_from('<H',data,at)[0]|0x20);exe.write_bytes(data)
 report={'pass':False,'source_identity':identity,'baseline_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=a.baseline,text=True).strip(),'shared_dependencies':'Both class snapshots use current SavedState and water_shader_patch.h, including the native-compatible resolve shader. This isolates clear placement.','inputs':{str(path):digest(path) for path in [Path(__file__),fp.TESTS/'water_resolve_gpu.cpp',out/'baseline_water.h',out/'candidate_water.h',*a.backend]},'exe_sha256':digest(exe),'runs':[],'timing':[],'total_northlight_cost_measured':False}

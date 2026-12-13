@@ -32,7 +32,7 @@ def main():
   for mode in ('old','new'):
    shader=out/(mode+'.bin');compiler.compile(out/(mode+'.hlsl'),'GTAOContactBloom','ps_3_0',shader);report[mode]={'sha256':sha(shader),**validate_assembly(Path(str(shader)+'.asm'),'ps_3_0')}
   assert report['new']['sha256']==sha(fp.COMPILED/'GTAOContactBloom.bin'),'Production artifact does not match tested source'
-  exe=out/'gtao-footprint.exe';run('compile-fixture',[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-return-type',*fp.test_include_flags(),'-I'+str(ROOT/'tests'),fixture,'-luser32','-o',exe])
+  exe=out/'gtao-footprint.exe';run('compile-fixture',[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type',*fp.test_include_flags(),'-I'+str(ROOT/'tests'),fixture,'-luser32','-o',exe])
   sizes=[(256,192,16),(137,79,32)]+([(1920,1080,16),(3840,2160,16)] if a.benchmark else [])
   for w,h,bits in sizes:
    result=run(f'gpu-{w}-{bits}',[exe,out/'old.bin',out/'new.bin',backend,w,h,bits]);cases=[json.loads(x) for x in result.stdout.splitlines() if x.startswith('{')];assert len(cases)==9 and all(x['changed_bytes']==0 and x['nonfinite']==0 for x in cases);report['cases']+=cases

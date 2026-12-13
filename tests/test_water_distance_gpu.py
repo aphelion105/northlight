@@ -20,7 +20,7 @@ out = fp.output_dir() / "water-distance"
 out.mkdir(parents=True, exist_ok=True)
 exe = out / "water-distance.exe"
 command = [fp.zig(), "c++", "-O2", "-UNDEBUG", "-Wno-return-type", "-Wno-microsoft-exception-spec", "-target",
-           "x86-windows-gnu", "-std=c++17", *fp.test_include_flags(),
+           fp.zig_target(), "-std=c++17", *fp.test_include_flags(),
            fp.TESTS / "water_distance_gpu.cpp", "-luser32", "-o", exe]
 subprocess.run(command, env=fp.zig_env(), check=True)
 # Permit full-resolution 8x MSAA resources on the 32-bit client device.
@@ -28,7 +28,7 @@ binary = bytearray(exe.read_bytes())
 flags = struct.unpack_from("<I", binary, 0x3c)[0] + 22
 struct.pack_into("<H", binary, flags, struct.unpack_from("<H", binary, flags)[0] | 0x20)
 exe.write_bytes(binary)
-native = Path(os.environ["WINDIR"]) / "SysWOW64/d3d9.dll"
+native = fp.system_d3d9()
 with (out / "native-single.log").open("w") as log:
     subprocess.run([exe, native, fp.SHADERS / "compiled/HdrCopy.bin", "native-single"],
                    cwd=out, stdout=log, stderr=subprocess.STDOUT, timeout=240, check=True)

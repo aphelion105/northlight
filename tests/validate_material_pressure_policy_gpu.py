@@ -14,7 +14,7 @@ def run(label,command,flags=None):
     r=subprocess.run(list(map(str,command)),cwd=out,env={**env,**(flags or {})},capture_output=True,text=True,timeout=180)
     (out/(label+'.log')).write_text(r.stdout+r.stderr,encoding='utf-8');assert r.returncode==0,(label,r.stdout[-4000:],r.stderr[-4000:]);return r.stdout
 exe=out/'pressure-policy.exe'
-run('compile',[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_TEST_MATERIAL_PRESSURE_POLICY=1','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',exe])
+run('compile',[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_TEST_MATERIAL_PRESSURE_POLICY=1','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',exe])
 files=[*a.fixture.glob('source.fgr*'),*(a.fixture/n for n in ['terrain-vs.bin','terrain-ps.bin','PreviewBase.bin'])];results=[]
 for samples in [0,2]:
     folders={}
@@ -46,7 +46,7 @@ for label,before,after,rejection in controls:
     assert header.count(before)==1
     folder=out/('control-'+label);folder.mkdir();(folder/'auto_bump_renderer.h').write_text(header.replace(before,after))
     control=folder/'pressure-policy.exe'
-    run('compile-control-'+label,[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_TEST_MATERIAL_PRESSURE_POLICY=1','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200','-I',folder,*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',control])
+    run('compile-control-'+label,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_TEST_MATERIAL_PRESSURE_POLICY=1','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200','-I',folder,*fp.test_include_flags(),fp.TESTS/'auto_normal_oblique_gpu.cpp','-luser32','-o',control])
     flags={'NORTHLIGHT_TEST_MSAA':'2','NORTHLIGHT_TEST_DEMAND_PRESSURE':'1'}
     result=subprocess.run(list(map(str,[control,a.backend.resolve(),str(folders['demand'])+'/',12,.7])),cwd=out,env={**env,**flags},capture_output=True,text=True,timeout=180)
     text=result.stdout+result.stderr;(out/('control-'+label+'.log')).write_text(text)

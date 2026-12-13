@@ -28,7 +28,7 @@ with tarfile.open(fileobj=io.BytesIO(subprocess.check_output(['git','archive',re
 backend=fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'
 report={'pass':False,'reference':reference,'backend_sha256':hashlib.sha256(backend.read_bytes()).hexdigest(),
         'scope':'Real D3D9 stream and indexed rendering; no gameplay FPS claim','images':{}}
-variants=[('before',baseline,'x86-windows-gnu',backend),('after',fp.REPO,'x86-windows-gnu',backend)]
+variants=[('before',baseline,fp.zig_target(),backend),('after',fp.REPO,fp.zig_target(),backend)]
 if args.x64_backend:
     variants.append(('x64-large',fp.REPO,'x86_64-windows-gnu',args.x64_backend.resolve()))
     report['x64_backend_sha256']=hashlib.sha256(variants[-1][3].read_bytes()).hexdigest()

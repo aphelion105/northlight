@@ -15,7 +15,7 @@ from scripts.shaders.shader_sources import source_files, world_source_text
 from shader_compiler import Compiler
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--arch', choices=('x86', 'x64'), default='x86')
+parser.add_argument('--arch', choices=('x86', 'x64'), default=fp.test_arch())
 parser.add_argument('--backend', type=Path, action='append', help='Test only the specified D3D9 runtime')
 parser.add_argument('--backend-root', type=Path, default=os.environ.get('NORTHLIGHT_TEST_BACKEND_ROOT'),
                     help='Directory containing the matching dxvk and dxvk2 runtime folders')

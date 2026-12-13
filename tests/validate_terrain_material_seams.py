@@ -34,7 +34,7 @@ def run(label,command,extra=None):
     (out/'validation.json').write_text(json.dumps(report,indent=2)+'\n');print(label,p.returncode,(p.stdout+p.stderr)[-3000:],flush=True);assert p.returncode==0,label
 try:
     exe=out/'native-fold.exe'
-    run('compile',[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',f'-DNORTHLIGHT_OBLIQUE_WIDTH={args.resolution[0]}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={args.resolution[1]}',*fp.test_include_flags(),repo/'tests/auto_normal_oblique_gpu.cpp','-luser32','-o',exe])
+    run('compile',[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',f'-DNORTHLIGHT_OBLIQUE_WIDTH={args.resolution[0]}',f'-DNORTHLIGHT_OBLIQUE_HEIGHT={args.resolution[1]}',*fp.test_include_flags(),repo/'tests/auto_normal_oblique_gpu.cpp','-luser32','-o',exe])
     for samples in [0,2]:
         for deferred in [False,True]:
             for neutral in [True,False]:

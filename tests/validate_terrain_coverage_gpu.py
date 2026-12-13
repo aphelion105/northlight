@@ -28,7 +28,7 @@ inputs = [fp.src('patch_terrain_shadow_coverage.h'), fp.src('patch_terrain_shado
 hashes = lambda: {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
 before = hashes()
 result = {'pass': False, 'source': before, 'baseline_ref': args.baseline_ref, 'baseline_sha256': hashlib.sha256(baseline).hexdigest(), 'game_launched': False, 'checks': [], 'benchmarks': []}
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-I', str(out), *fp.test_include_flags(), str(inputs[-1]), '-luser32', '-o', str(out/'coverage.exe')]
+command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-I', str(out), *fp.test_include_flags(), str(inputs[-1]), '-luser32', '-o', str(out/'coverage.exe')]
 with (out/'compile.log').open('w') as log:
     subprocess.run(command, cwd=ROOT, env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True)
 for index, backend in enumerate(args.backend):

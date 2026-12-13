@@ -49,7 +49,7 @@ for key,name in [('TEMP','temp'),('TMP','temp'),('DXVK_SHADER_CACHE_PATH','shade
 env.update(DXVK_LOG_PATH=str(out),DXVK_CONFIG_FILE=str(out/'dxvk.conf'),DISABLE_VULKAN_OBS_CAPTURE='1')
 exe=out/'point-visibility.exe'
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
-command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'point_shadow_visibility_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
+command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'point_shadow_visibility_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
 report={'pass':False,'map':a.map,'center':a.center,'inputs':inputs,'cache_inputs':cache_inputs,'command':list(map(str,command)),'game_launched':False,'HDR':False,'benchmark':a.benchmark,'cases':[]}
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
 for index,backend in enumerate(a.backend):

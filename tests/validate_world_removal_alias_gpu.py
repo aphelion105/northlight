@@ -26,7 +26,7 @@ assert not fp.is_client(out)
 out.mkdir(parents=True, exist_ok=True)
 sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
 fixture=fp.TESTS/('world_fog_alias_gpu.cpp' if args.fog_scratch else 'world_removal_alias_gpu.cpp')
-backends=([('native',Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll')] if args.fog_scratch else [])+[
+backends=([('native',fp.system_d3d9())] if args.fog_scratch else [])+[
     ('dxvk',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'),
     ('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll')]
 sources = ['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp',
@@ -46,7 +46,7 @@ try:
         include.mkdir(exist_ok=True)
         shutil.copyfile(header, include/'world_renderer.h')
         exe = folder/'world_removal_alias_gpu.exe'
-        command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+        command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"', '-I', str(include),
                    *fp.test_include_flags(), '-I'+str(fp.TESTS), str(fixture),
                    *(str(fp.src(s)) for s in sources), '-luser32', '-luuid', '-o', str(exe)]

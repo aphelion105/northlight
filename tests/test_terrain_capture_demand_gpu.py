@@ -18,7 +18,7 @@ sources = ['world_gi.cpp', 'world_mesh_plan.cpp', 'static_shadow_scene.cpp', 'se
            'settings_panel.cpp', 'imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp']
 test = fp.TESTS/'terrain_capture_demand_gpu.cpp'
 header = fp.src('world_renderer.h')
-backends = [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+backends = [fp.system_d3d9(),
             fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
             fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
@@ -29,7 +29,7 @@ env.update(DISABLE_VULKAN_OBS_CAPTURE='1', DXVK_LOG_PATH=str(out))
 
 def compile_test(label, includes):
     exe = out/(label+'.exe')
-    command = [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+    command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                *includes, test, *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe]
     with (out/('compile-'+label+'.log')).open('w') as log:

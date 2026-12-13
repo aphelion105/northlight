@@ -36,9 +36,9 @@ try:
  terrain_pixel=next(variants(with_assets.read(r'shaders\pixel\ps_3_0\terrain0.bls')))[2]
 finally:with_assets.close()
 exe=out/'native-local-light.exe'
-cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-DNORTHLIGHT_TEST_NATIVE_OWNER','-Wall','-Wextra',*fp.test_include_flags(),fp.TESTS/'native_local_light_gpu.cpp','-luser32','-o',exe]
+cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-DNORTHLIGHT_TEST_NATIVE_OWNER','-Wall','-Wextra',*fp.test_include_flags(),fp.TESTS/'native_local_light_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
-backends=args.backend or (Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')
+backends=args.backend or (fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')
 failures=[]
 for backend in backends:
  backend=backend.resolve()

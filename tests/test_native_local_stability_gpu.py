@@ -41,7 +41,7 @@ float4 ProbeNormal(float3 view:TEXCOORD1):COLOR0{float3 p,n;nativeLocalReceiver(
     for variant in ('current','baseline'):
         for name,source in sources.items():
             if variant=='baseline' and name=='scale':continue
-            command=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',*(['-I',baseline] if variant=='baseline' else []),*fp.test_include_flags(),'-I',fp.TESTS,fp.TESTS/source,'-luser32','-o',out/f'{variant}-{name}.exe']
+            command=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*(['-I',baseline] if variant=='baseline' else []),*fp.test_include_flags(),'-I',fp.TESTS,fp.TESTS/source,'-luser32','-o',out/f'{variant}-{name}.exe']
             with (out/f'{variant}-{name}-compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=180)
     if hashes()!=before:raise RuntimeError('Production inputs changed during compilation')
     (out/'source-hashes.json').write_text(json.dumps(before,indent=2))
@@ -49,7 +49,7 @@ if args.prepare_only:sys.exit(0)
 before=json.loads((out/'source-hashes.json').read_text())
 if hashes()!=before:raise RuntimeError('Prepared stability executables are stale')
 results={}
-for backend,dll in [('native',Path(os.environ.get('WINDIR','C:/Windows'))/'SysWOW64/d3d9.dll'),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
+for backend,dll in [('native',fp.system_d3d9()),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
     for variant in ('current','baseline'):
         for name in sources:
             if variant=='baseline' and name=='scale':continue

@@ -54,7 +54,7 @@ world = fp.src('world_composite.h').read_text(encoding='utf-8')
 start = world.index('struct NameMaskCompositeBind {')
 end = world.index('\n};', start) + 3
 (out / 'lens_name_mask.h').write_text('#include "name_stencil.h"\n' + world[start:end] + '\n', encoding='utf-8')
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 *asset_flags, '-I', str(out), *fp.test_include_flags(), str(fp.TESTS / 'weather_occlusion_gpu.cpp'),
                 *asset_sources, '-luser32', '-o', str(exe)],
                env=fp.zig_env(), check=True)

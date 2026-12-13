@@ -20,9 +20,9 @@ args = parser.parse_args()
 if os.name != 'nt':
     raise SystemExit('Windows required')
 out = Path(tempfile.mkdtemp(prefix='weather-capture-', dir=fp.output_dir()))
-backend = args.backend or Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll'
+backend = args.backend or fp.system_d3d9()
 exe = out / 'weather-capture.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
                 *fp.test_include_flags(), str(fp.TESTS / 'weather_capture_gpu.cpp'), '-luser32', '-o', str(exe)],
                env=fp.zig_env(), check=True)
 import windows_gpu_guard

@@ -84,7 +84,7 @@ def main():
         for test in ['test_hdr_boundary.py', 'test_ui_boundary.py']:
             run(Path(test).stem, [sys.executable, fp.TESTS/test])
         binary = output/'hdr_pipeline_gpu.exe'
-        run('compile-graph', [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-fno-rtti', '-Wno-microsoft-exception-spec',
+        run('compile-graph', [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-fno-rtti', '-Wno-microsoft-exception-spec',
                               *fp.include_flags(), fp.TESTS/'hdr_pipeline_gpu.cpp', '-luser32', '-o', binary])
         # Match the game's address space for 4K readbacks and MSAA buffers.
         pe = bytearray(binary.read_bytes()); flags = struct.unpack_from('<I', pe, 0x3c)[0]+22

@@ -15,7 +15,7 @@ def run(label,cmd,cwd=ROOT):
  processes();r=subprocess.run(list(map(str,cmd)),cwd=cwd,env=env,capture_output=True,timeout=600);(out/(label+'.log')).write_bytes(r.stdout+r.stderr);print(label,r.returncode,(r.stdout+r.stderr).decode(errors='replace')[-900:] if r.returncode else '',flush=True);r.check_returncode();runs.append(dict(label=label,exit_code=r.returncode));return r.stdout.decode(errors='replace')
 for mode in ['reference','current']:
  extra=['-I'+str(overlay)] if mode=='reference' else []
- run('compile-'+mode,[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*extra,*fp.test_include_flags(),fp.TESTS/'pipeline_all_off_gpu.cpp',*[fp.src(s) for s in sources],'-luser32','-luuid','-o',out/(mode+'.exe')])
+ run('compile-'+mode,[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*extra,*fp.test_include_flags(),fp.TESTS/'pipeline_all_off_gpu.cpp',*[fp.src(s) for s in sources],'-luser32','-luuid','-o',out/(mode+'.exe')])
 for pair in range(a.pairs):
  for mode in (['reference','current'] if pair%2==0 else ['current','reference']):
   settings=out/(mode+'-'+str(pair));settings.mkdir(exist_ok=True);(settings/'northlight-renderer.ini').write_text('[Renderer]\nSettingsOverlay=0\nExperimentalHDR=0\n[Quality]\nDiagnostics=0\nRenderProfile=0\n',encoding='utf-8')

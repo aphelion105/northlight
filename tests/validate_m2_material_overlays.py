@@ -32,7 +32,7 @@ for key in list(env):
         env.pop(key)
 env.update(NORTHLIGHT_TEST_MODEL_OVERLAY='1', NORTHLIGHT_TEST_MESH_GRID='4', DXVK_LOG_PATH=str(out))
 exe = out/'m2-effects.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17', '-Wno-microsoft-exception-spec',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', '-Wno-microsoft-exception-spec',
                 '-DNORTHLIGHT_MATERIAL_MIRROR', '-DNORTHLIGHT_OBLIQUE_WIDTH=320', '-DNORTHLIGHT_OBLIQUE_HEIGHT=200',
                 *fp.test_include_flags(), str(fp.TESTS/'auto_normal_oblique_gpu.cpp'), '-luser32', '-luuid', '-o', str(exe)],
                env=env, check=True)

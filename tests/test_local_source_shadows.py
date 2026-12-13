@@ -10,7 +10,7 @@ out=fp.output_dir();out.mkdir(parents=True,exist_ok=True)
 backend=os.environ.get('NORTHLIGHT_TEST_D3D9',str(fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'))
 for name in ['test_local_source_shadows','local_source_shadows_gpu']:
     exe=out/(name+'.exe')
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
                     *fp.include_flags(),str(fp.TESTS/(name+'.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
     args=[str(fp.COMPILED),backend] if name.endswith('_gpu') else []
     subprocess.run([str(exe),*args],cwd=out,check=True,timeout=90)

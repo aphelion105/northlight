@@ -8,7 +8,7 @@ env=fp.zig_env();env.update(TEMP=str(fp.out()/'tmp'),TMP=str(fp.out()/'tmp'))
 records=[]
 for name in ['test_auto_normal_memory','perf_top5_cache','perf_displacement_cache','parallax_msaa_gpu']:
     exe=out/(name+'.exe')
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*fp.test_include_flags(),str(root/'tests'/(name+'.cpp')),'-luser32','-o',str(exe)],env=env,check=True)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec',*fp.test_include_flags(),str(root/'tests'/(name+'.cpp')),'-luser32','-o',str(exe)],env=env,check=True)
     args=[] if name=='test_auto_normal_memory' else [a.backend]+([str(fp.out()/('oblique-cobble' if name=='perf_displacement_cache' else 'bump-recon'))+'/'] if name in ['perf_displacement_cache','parallax_msaa_gpu'] else [])
     run=subprocess.run([str(exe),*args],cwd=out,env=env,text=True,capture_output=True,timeout=120)
     (out/(name+'.log')).write_text(run.stdout+run.stderr);assert run.returncode==0,run.stdout+run.stderr

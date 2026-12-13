@@ -38,7 +38,7 @@ if args.base_hdr and args.candidate_directory==fp.COMPILED.resolve():
  assert manifest['shaders']['WorldBaseCompositeHdr']['source_sha256']==source_sha,'Recompile WorldBaseCompositeHdr before validating the changed source'
 inputs={str(p):sha(p) for p in [fp.TESTS/'composite_distance_gpu.cpp',fp.TESTS/'removal_distance_gpu.cpp',*source_files(fp.SHADERS/'world_effects.hlsl'),fp.SHADERS/'world-shader-build.json',fp.src('world_renderer.h'),fp.src('legacy_fog.h'),*(args.candidate_directory/(candidate_name(e)+'.bin') for e in entries),*(args.reference_directory/(e+'.bin') for e in entries)]}
 binary=out/'composite-work.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-Wall','-Wextra','-Werror',str(fp.TESTS/'composite_distance_gpu.cpp'),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-Wall','-Wextra','-Werror',str(fp.TESTS/'composite_distance_gpu.cpp'),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
 rows=[]
 for name,w,h in [('edges',128,96),('odd',137,79),('sky',128,96),('near-far',137,79),('water',137,79),('fog',137,79),('dense-fog',137,79),('haze',137,79),('night',137,79),('coverage',137,79),('emission',137,79),('rain',137,79),('black-fog',137,79),('held-fog',137,79),('identity-fog',137,79),('float-source',137,79),('4k',3840,2160)]:
  if name not in args.cases.split(','):continue

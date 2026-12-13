@@ -7,7 +7,7 @@ p=argparse.ArgumentParser();p.add_argument('--backend',required=True);p.add_argu
 out=fp.out()/'displacement-overlay';out.mkdir(exist_ok=True)
 tmp=out/'tmp';tmp.mkdir(exist_ok=True);env=fp.zig_env();env.update(TEMP=str(tmp),TMP=str(tmp))
 exe=out/'overlay.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(root/'tests/test_displacement_overlay.cpp'),'-luser32','-o',str(exe)],env=env,check=True)
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(root/'tests/test_displacement_overlay.cpp'),'-luser32','-o',str(exe)],env=env,check=True)
 if args.compile_only:print('DISPLACEMENT_OVERLAY_COMPILE_PASS');raise SystemExit()
 results=[]
 for model in ('2','3'):

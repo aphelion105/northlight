@@ -21,7 +21,7 @@ sources = ['world_gi.cpp', 'world_mesh_plan.cpp', 'static_shadow_scene.cpp',
            'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp']
 backends = [('dxvk', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'),
             ('dxvk2', fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll'),
-            ('native', Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll')]
+            ('native', fp.system_d3d9())]
 sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -78,7 +78,7 @@ def run(label, command, cwd):
 
 try:
     exe = out / 'temporal.exe'
-    run('compile', [fp.zig(), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+    run('compile', [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    *fp.test_include_flags(), '-I' + str(fp.TESTS), fp.TESTS / 'world_temporal_merge_gpu.cpp',
                    *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe], out)
@@ -89,7 +89,8 @@ try:
             folder.mkdir(parents=True, exist_ok=True)
             # Diagnostics append a session directory and SHA-256 blob names.
             # Keep paths inside the child process relative to its own output.
-            text = run('gpu', [exe, backend, '.', mode], folder)
+            with fp.short_path(folder) as short:   # captures add ~170 characters below the working folder; stay under MAX_PATH
+                text = run('gpu', [exe, backend, '.', mode], short)
             result = next(line for line in text.splitlines() if line.startswith('WORLD_TEMPORAL_MERGE_PASS'))
             report['runs'].append({'backend': name, 'mode': mode, 'result': result})
             print(name, result, flush=True)

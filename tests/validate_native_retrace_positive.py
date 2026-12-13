@@ -102,7 +102,7 @@ def main():
         (build / 'temp').mkdir()
         compile_env.update(ZIG_GLOBAL_CACHE_DIR=str(build / 'zig-global-cache'),
                            ZIG_LOCAL_CACHE_DIR=str(build / 'zig-local-cache'), TEMP=str(build / 'temp'), TMP=str(build / 'temp'))
-        common = [compiler, 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', *fp.include_flags()]
+        common = [compiler, 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', *fp.include_flags()]
         exe, proxy = build / 'native_retrace_transport_smoke.exe', build / 'transport-proxy.dll'
         definition = build / 'transport-proxy.def'
         definition.write_text('LIBRARY transport_proxy\nEXPORTS\n Direct3DCreate9=Direct3DCreate9@4\n D3DPERF_SetMarker=D3DPERF_SetMarker@8\n')

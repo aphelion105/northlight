@@ -24,7 +24,7 @@ base=out/'baseline';base.mkdir(exist_ok=True)
 for name in ('WorldFog','FogClouds','WorldComposite'):
     (base/(name+'.bin')).write_bytes((fp.TESTS/'fixtures/performance-before'/('perf-before-'+name+'.bin')).read_bytes())
 exe = out / 'five-path-perf.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-return-type', str(fp.TESTS/'five_path_perf_gpu.cpp'), '-luser32', '-o', str(exe)],
                env=fp.zig_env(), check=True)
 # Enable >2 GiB for the 4K readback oracle only.

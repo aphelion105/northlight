@@ -14,7 +14,7 @@ a=p.parse_args()
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=False);sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 inputs={str(p):sha(p) for p in [Path(__file__),fp.TESTS/'removal_distance_gpu.cpp',fp.TESTS/'validate_removal_distance_gpu.py',a.baseline,a.candidate,fp.COMPILED/'WorldNormals.bin']}
 initial=processes();contended=any(p['name'].lower() in ('wow.exe','wow64.exe') for p in initial)
-exe=out/'removal.exe';cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',fp.TESTS/'removal_distance_gpu.cpp','-luser32','-o',exe]
+exe=out/'removal.exe';cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',fp.TESTS/'removal_distance_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
 cases=[]
 for name,confidence in [('flat',0.),('trusted',1.),('threshold',.5),('above',.5009765625),('mixed',None),('edges',None),('sky',0.),('no-source',0.),('fog',None),('dense-fog',None),('odd',None),('uniform-untrusted',0.),('uniform-trusted',1.)]:
@@ -34,7 +34,7 @@ for i,prefix in enumerate(a.capture_prefix):
         path=Path(prefix+suffix)
         if path.is_file():inputs[str(path)]=sha(path)
     cases.append(('captured-'+str(i),prefix))
-backends=a.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
+backends=a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 runs=[]
 for i,dll in enumerate(backends):
     dll=dll.resolve();assert dll.is_file(),dll

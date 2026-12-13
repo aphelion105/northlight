@@ -46,7 +46,7 @@ def main():
                 binary = folder / f'{entry}.bin'
                 compiler.compile(folder / 'world_effects.hlsl', entry, 'ps_3_0', binary)
                 manifest['shaders'][f'{variant}/{entry}'] = {'sha256': hashlib.sha256(binary.read_bytes()).hexdigest(), **validate_assembly(Path(str(binary) + '.asm'), 'ps_3_0')}
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', *fp.test_include_flags(), str(fp.TESTS / 'world_pass_gpu.cpp'), '-luser32', '-o', str(output / 'replay.exe')], env=fp.zig_env(), check=True)
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', *fp.test_include_flags(), str(fp.TESTS / 'world_pass_gpu.cpp'), '-luser32', '-o', str(output / 'replay.exe')], env=fp.zig_env(), check=True)
         (output / 'validation.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     else:
         manifest = json.loads((output / 'validation.json').read_text(encoding='utf-8'))

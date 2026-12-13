@@ -21,7 +21,7 @@ assert backend.is_file(), backend
 with tempfile.TemporaryDirectory(prefix='atmospheric-fog-', dir=fp.out()) as temp:
     root = Path(temp)
     exe = root / 'test.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                     *fp.test_include_flags(), str(fp.TESTS / 'atmospheric_fog_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
     if args.compile_only:
         print('PASS atmospheric fog GPU harness compiled; GPU execution deferred')

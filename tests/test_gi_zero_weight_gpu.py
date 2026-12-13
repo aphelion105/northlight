@@ -113,13 +113,13 @@ def main():
         compiler = Compiler(allow_compatible_binary=True)
         for entry in entries:
             compiler.compile(source, entry, 'ps_3_0', reference/f'{entry}.bin')
-    backends = a.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll', fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll', fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
+    backends = a.backend or [fp.system_d3d9(), fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll', fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
     candidate = reference if a.control else a.candidate.resolve()
     sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     inputs = {str(path): sha(path) for path in [Path(__file__), ROOT/'tests/shader_optimizations_gpu.cpp', ROOT/'tests/composite_distance_gpu.cpp', *backends, *shader_inputs, *[candidate/f'{e}.bin' for e in entries], *[reference/f'{e}.bin' for e in entries]]}
     cases, count = fixtures(out, a.benchmark, a.fp32)
     exe = out/'gi-oracle.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17', *fp.test_include_flags(), str(ROOT/'tests/shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', *fp.test_include_flags(), str(ROOT/'tests/shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
     report = dict(pass_=False, scope=__doc__, reference=a.reference or 'all probe visibility reads', inputs=inputs, control=a.control, benchmark=a.benchmark, output_bits=32 if a.fp32 else 16, runs=[])
     try:
         for i, backend in enumerate(backends):

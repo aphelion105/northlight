@@ -98,7 +98,7 @@ commands = []
 executables = {}
 for label in ('old', 'new'):
     exe = out / (label + '.exe')
-    command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17', '-Wno-microsoft-exception-spec', '-DNORTHLIGHT_MATERIAL_MIRROR', '-DNORTHLIGHT_OBLIQUE_WIDTH=320', '-DNORTHLIGHT_OBLIQUE_HEIGHT=200', *(['-I' + str(override)] if label == 'old' else ['-DNORTHLIGHT_TEST_LAZY_VARIANT_CURRENT']), *fp.test_include_flags(), str(fp.TESTS / 'material_lazy_variants_gpu.cpp'), '-luser32', '-luuid', '-o', str(exe)]
+    command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', '-Wno-microsoft-exception-spec', '-DNORTHLIGHT_MATERIAL_MIRROR', '-DNORTHLIGHT_OBLIQUE_WIDTH=320', '-DNORTHLIGHT_OBLIQUE_HEIGHT=200', *(['-I' + str(override)] if label == 'old' else ['-DNORTHLIGHT_TEST_LAZY_VARIANT_CURRENT']), *fp.test_include_flags(), str(fp.TESTS / 'material_lazy_variants_gpu.cpp'), '-luser32', '-luuid', '-o', str(exe)]
     commands.append(command)
     subprocess.run(command, env=env, check=True)
     executables[label] = exe

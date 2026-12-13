@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='event-thread-log-') as folder:
             assert source.count('core.queryThreadLog=opt.log;') == 1
             header.write_text(source.replace('core.queryThreadLog=opt.log;', 'core.queryThreadLog=nullptr;'))
         exe = overlay / 'test.exe'
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
                         '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec', '-I', str(overlay),
                         *fp.test_include_flags(), str(Path(__file__).with_name('native_event_thread_log.cpp')),
                         '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)

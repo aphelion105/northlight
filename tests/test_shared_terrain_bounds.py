@@ -210,7 +210,7 @@ with tempfile.TemporaryDirectory(prefix='shared-terrain-bounds-') as tmp:
     out.mkdir(parents=True, exist_ok=True)
     (out / 'd3d9.h').write_text(values['stub'])
     (out / 'shared.cpp').write_text(source)
-    compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if os.name=='nt' else ['clang++']
+    compiler=[str(fp.zig()),'c++','-target',fp.zig_target()] if os.name=='nt' else ['clang++']
     modes=[('O2', ['-O2']), ('O0', ['-O0'])]+([] if os.name=='nt' else [('asan', ['-O1', '-g', '-fsanitize=address,undefined'])])
     for label, flags in modes:
         binary = out / (label+('.exe' if os.name=='nt' else ''))

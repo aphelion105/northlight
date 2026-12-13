@@ -22,9 +22,9 @@ report['reviewed_inputs']={'src/proxy/renderer.cpp':sha(fp.src('renderer.cpp'))}
 (out/'validation.json').write_text(json.dumps(report,indent=2)+'\n')
 exe=out/'window-size-filter.exe'
 def build(target,overlay):
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_WINDOW_SIZE_TEST_FOREGROUND','-DNORTHLIGHT_WINDOW_SIZE_TEST_LIFECYCLE','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.include_flags(),str(fp.TESTS/'window_size_filter_win32.cpp'),str(overlay),*[str(fp.src(s)) for s in sources[1:]],'-luser32','-luuid','-o',str(target)],env=fp.zig_env(),check=True)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_WINDOW_SIZE_TEST_FOREGROUND','-DNORTHLIGHT_WINDOW_SIZE_TEST_LIFECYCLE','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.include_flags(),str(fp.TESTS/'window_size_filter_win32.cpp'),str(overlay),*[str(fp.src(s)) for s in sources[1:]],'-luser32','-luuid','-o',str(target)],env=fp.zig_env(),check=True)
 build(exe,fp.src('settings_overlay.cpp'))
-for name,backend in [('native',Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll'),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
+for name,backend in [('native',fp.system_d3d9()),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
     run=subprocess.run([str(exe),str(backend)],cwd=out,text=True,capture_output=True,timeout=90)
     (out/(name+'.log')).write_text(run.stdout+run.stderr)
     report['runs'].append({'backend':name,'backend_sha256':hashlib.sha256(backend.read_bytes()).hexdigest(),'exit_code':run.returncode,'stdout':run.stdout,'stderr':run.stderr})
@@ -37,7 +37,7 @@ assert overlay.count(claim)==1
 negative_source=out/'settings_overlay-release-before-cleanup.cpp'
 negative_source.write_text(overlay.replace(claim,'if(hook.presentation.owner()!=identity)return;hook.presentation.release(identity);'))
 negative_exe=out/'window-size-filter-negative.exe';build(negative_exe,negative_source)
-negative=subprocess.run([str(negative_exe),str(Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll')],cwd=out,text=True,capture_output=True,timeout=90)
+negative=subprocess.run([str(negative_exe),str(fp.system_d3d9())],cwd=out,text=True,capture_output=True,timeout=90)
 expected='!NorthlightWindowHook::attach(closingReplacement,window)'
 detected=negative.returncode!=0 and expected in negative.stdout+negative.stderr
 report['negative_lifecycle']={'source_sha256':sha(negative_source),'exit_code':negative.returncode,'stdout':negative.stdout,'stderr':negative.stderr,'expected_assertion':expected,'detected':detected}

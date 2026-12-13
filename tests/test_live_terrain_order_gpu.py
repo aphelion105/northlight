@@ -30,7 +30,7 @@ for label in ['baseline','current']:
     exe=out/(label+'.exe');includes=['-I'+str(header.resolve().parent)] if label=='baseline' else []
     owners[label]='#include "live_terrain_indices.h"' in header.read_text(encoding='utf-8')
     if owners[label]:includes+=['-DNORTHLIGHT_LIVE_TERRAIN_INDEX_OWNER_TEST=1']
-    command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,*fp.test_include_flags(),ROOT/'tests/live_terrain_order_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
+    command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,*fp.test_include_flags(),ROOT/'tests/live_terrain_order_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
     with (out/(label+'-compile.log')).open('w') as log:subprocess.run(list(map(str,command)),env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
     executables[label]=exe
 for index,backend in enumerate(a.backend):

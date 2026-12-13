@@ -40,9 +40,9 @@ import shutil
 shutil.copyfile(fp.COMPILED/'WorldGI.bin',out/'WorldGILocal.bin')
 stats['WorldGILocal']=validate_assembly(fp.COMPILED/'WorldGI.bin.asm','ps_3_0')
 exe=out/'visibility-gpu.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',
+subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
     *fp.test_include_flags(),str(fp.TESTS/'probe_local_visibility_gpu.cpp'),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
-backends=args.backend or [Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+backends=args.backend or [fp.system_d3d9(),
     fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 runs=[]
 for index,backend in enumerate(backends):

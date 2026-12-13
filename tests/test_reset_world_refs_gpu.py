@@ -11,11 +11,11 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]));import northlight_pa
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,default=fp.output_dir()/'reset-world-refs-gpu');p.add_argument('--backend',type=Path,action='append');a=p.parse_args()
 out=a.output.resolve();out.mkdir(parents=True,exist_ok=True);fp.use_source_modules()
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp'];exe=out/'reset-world-refs.exe'
-command=[fp.zig(),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'reset_world_refs_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
+command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'reset_world_refs_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
 with (out/'compile.log').open('w') as f:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=f,stderr=subprocess.STDOUT,check=True,timeout=600)
 backends=a.backend
 if not backends:
- backends=[Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll']
+ backends=[fp.system_d3d9()]
  try:client=fp.client_root()
  except fp.Missing:client=None
  if client:backends+=[b for b in (client/'renderer-backends/dxvk2/dxvk2_d3d9.dll',client/'renderer-backends/dxvk/dxvk_d3d9.dll') if b.is_file()]

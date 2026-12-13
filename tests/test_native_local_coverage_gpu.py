@@ -8,9 +8,9 @@ import northlight_paths as fp
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=False)
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 files=[*[p for p in fp.SRC.rglob('*') if p.is_file()],Path(__file__),fp.TESTS/'native_local_light_gpu.cpp',fp.TESTS/'native_local_coverage_checks.h']
-inputs={str(p):sha(p) for p in files};exe=out/'native-coverage.exe';cmd=[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG','-DNORTHLIGHT_TEST_COVERED_NATIVE',*fp.test_include_flags(),fp.TESTS/'native_local_light_gpu.cpp','-luser32','-o',exe]
+inputs={str(p):sha(p) for p in files};exe=out/'native-coverage.exe';cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-DNORTHLIGHT_TEST_COVERED_NATIVE',*fp.test_include_flags(),fp.TESTS/'native_local_light_gpu.cpp','-luser32','-o',exe]
 with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True)
-backends=[Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'];runs=[]
+backends=[fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'];runs=[]
 for i,dll in enumerate(backends):
  for family in ('m2','wmo'):
   fixture=fp.REPO/f'out/event-rootcause-20261107-r14/lamp/native-regression/{family}';run=out/f'{i}-{family}';run.mkdir();vs=fixture/'native-vs.bin';ps=fixture/'native-ps.bin';inputs[str(vs)]=sha(vs);inputs[str(ps)]=sha(ps)

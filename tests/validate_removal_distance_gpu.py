@@ -90,7 +90,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='removal-distance-') as temp:
         folder = Path(temp)
         binary = folder / 'test.exe'
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG',
                         '-Wall', '-Wextra', '-Werror', str(fp.TESTS / 'removal_distance_gpu.cpp'),
                         '-luser32', '-o', str(binary)], env=fp.zig_env(), check=True)
         reference = fp.TESTS / 'support/removal_distance'

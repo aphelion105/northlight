@@ -14,9 +14,9 @@ parser.add_argument('--baseline-bin', type=Path, help='Also prove the previous W
 args = parser.parse_args()
 out = fp.output_dir()
 out.mkdir(parents=True, exist_ok=True)
-backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll'))
+backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(fp.system_d3d9()))
 exe = out / 'local-brightness.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-return-type', *fp.include_flags(), str(fp.TESTS / 'local_brightness_gpu.cpp'),
                 '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 subprocess.run([str(exe), str(fp.COMPILED), backend, *([str(args.baseline_bin.resolve())] if args.baseline_bin else [])],

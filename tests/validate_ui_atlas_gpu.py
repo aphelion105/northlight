@@ -26,7 +26,7 @@ if sys.platform != 'win32':
 folder = args.out.resolve()
 folder.mkdir(parents=True, exist_ok=True)
 exe = folder/'ui-atlas-gpu.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-'+args.opt,
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-'+args.opt,
                 '-Wno-microsoft-exception-spec', '-UNDEBUG', *fp.test_include_flags(),
                 str(fp.TESTS/'validate_ui_atlas_gpu.cpp'), '-luser32', '-o', str(exe)],
                check=True, env=fp.zig_env())

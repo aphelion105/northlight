@@ -40,7 +40,7 @@ report = {'client': str(args.client) if args.client else None, 'samples': len(sa
 env = os.environ.copy()
 if args.client:
     oracle = out / 'blp-guard-oracle.dll'
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2',
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2',
                     '-shared', '-Wall', '-Wextra', '-Werror', *fp.include_flags(),
                     str(fp.TESTS / 'blp_mip_guard_module.cpp'), '-o', str(oracle)], env=fp.zig_env(), check=True)
     env['NORTHLIGHT_BLP_ORACLE_MODULE'] = str(oracle.resolve())
@@ -65,7 +65,7 @@ if args.dll:
 
 for mode in ['-O0', '-O2']:
     exe = out / ('blp-mip-guard' + mode + '.exe')
-    subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', mode,
+    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', mode,
                     '-UNDEBUG', '-Wall', '-Wextra', '-Werror', *fp.test_include_flags(),
                     str(fp.TESTS / 'blp_mip_guard.cpp'), '-Wl,--image-base,0x400000,--stack,1048576',
                     '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)

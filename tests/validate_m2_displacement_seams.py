@@ -63,7 +63,7 @@ if args.client:
         assets.close()
 
 exe = out/'m2-seams.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG', '-std=c++17',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                 *fp.test_include_flags(), str(root/'tests/m2_displacement_seams_gpu.cpp'),
                 '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 run = subprocess.run([str(exe), str(Path(args.backend).resolve()), str(out)+'/', *map(str, fixtures)],

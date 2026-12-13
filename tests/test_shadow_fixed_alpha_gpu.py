@@ -48,7 +48,7 @@ def run(tag,command):
     result.check_returncode();return text
 
 exe=out/'shadow-fixed-alpha.exe'
-run('compile',[fp.zig(),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags(),ROOT/'tests/shadow_fixed_alpha_gpu.cpp','-luser32','-o',exe])
+run('compile',[fp.zig(),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',*fp.test_include_flags(),ROOT/'tests/shadow_fixed_alpha_gpu.cpp','-luser32','-o',exe])
 records=[]
 for index,backend in enumerate(args.backend):
     backend=backend.resolve()

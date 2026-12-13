@@ -30,7 +30,7 @@ float4 Receiver(float2 uv:TEXCOORD0):COLOR0{float3 p=Origin.xyz+(uv.x-.5)*AxisU.
         (out/name).mkdir(exist_ok=True);env[key]=str(out/name)
     env.update(DXVK_LOG_PATH=str(out),DISABLE_VULKAN_OBS_CAPTURE='1')
     exe=out/'receiver.exe'
-    subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'local_shadow_receiver_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True,**flags)
+    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17',*fp.test_include_flags(),str(fp.TESTS/'local_shadow_receiver_gpu.cpp'),'-luser32','-o',str(exe)],env=env,check=True,**flags)
     results=[]
     for index,backend in enumerate(args.backend):
         check_game();run=subprocess.run([str(exe),str(Path(backend).resolve()),str(out)+'/'],cwd=out,env=env,capture_output=True,text=True,timeout=90,**flags)

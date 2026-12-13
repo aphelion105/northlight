@@ -38,7 +38,7 @@ last = point.index('    // Content digests of the six faces', first)
 lights = a.light or [[0, 0, 4, 12], [20, -20, 5, 16], [33.3, 10, 6, 24]]
 (out / 'lights.txt').write_text(''.join(' '.join(map(str, row)) + '\n' for row in lights))
 exe = out / 'point-shadow-spatial.exe'
-command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
            '-Wno-return-type', '-I', str(out), *fp.test_include_flags(), str(fp.TESTS / 'point_shadow_spatial_gpu.cpp'),
            str(fp.src('world_gi.cpp')), str(fp.src('world_mesh_plan.cpp')), '-luser32', '-o', str(exe)]
 with (out / 'compile.log').open('w') as log:
@@ -53,7 +53,7 @@ exe.write_bytes(data)
 report = {'pass': False, 'scope': 'Complete static cube submission, production pages/shaders/merger; no actor replay, cache reuse, or game FPS claim',
           'real_scene': a.real_scene, 'map': a.map, 'center': a.center, 'lights': lights, 'inputs': inputs,
           'command': command, 'exe_sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'runs': []}
-for backend in a.backend or [Path(os.environ['WINDIR']) / 'SysWOW64/d3d9.dll', fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']:
+for backend in a.backend or [fp.system_d3d9(), fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']:
     processes(allow_game=False)
     command = [str(exe), str(backend), str(fp.world_cache()) if a.real_scene else '-', *map(str, a.center), str(out / 'lights.txt'), a.map, str(int(a.benchmark))]
     run = subprocess.run(command, cwd=out, env={**fp.zig_env(), 'DISABLE_VULKAN_OBS_CAPTURE': '1', 'DXVK_LOG_PATH': str(out)}, capture_output=True, text=True, timeout=180)

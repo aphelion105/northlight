@@ -14,7 +14,7 @@ for variant,receipt in receipts.items():
  for kind in ['light','pom','displacement']:
   matches=[Path(p) for p in receipt['executables_sha256'] if Path(p).name==f'{kind}-candidate.exe'];assert len(matches)==1;exe=matches[0];assert sha(exe)==receipt['executables_sha256'][str(exe)];exes[variant,kind]=exe
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=True);results=[];fgrPairs=0
-backends={'native':Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',**{name:fp.client_root()/f'renderer-backends/{name}/{name}_d3d9.dll' for name in ['dxvk','dxvk2']}}
+backends={'native':fp.system_d3d9(),**{name:fp.client_root()/f'renderer-backends/{name}/{name}_d3d9.dll' for name in ['dxvk','dxvk2']}}
 for backend,dll in backends.items():
  for kind in ['light','pom','displacement']:
   for family in (['captured-m2'] if kind=='displacement' else ['m2','wmo']):

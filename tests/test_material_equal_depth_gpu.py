@@ -15,7 +15,7 @@ from shader_compiler import Compiler,validate_assembly
 p=argparse.ArgumentParser(__doc__)
 p.add_argument('--output',type=Path,required=True);p.add_argument('--backend',type=Path,action='append',required=True);p.add_argument('--benchmark',action='store_true');p.add_argument('--negative-control',action='store_true')
 p.add_argument('--headers',type=Path)
-p.add_argument('--x64',action='store_true',help='Use an AMD64 test device and backend')
+p.add_argument('--x64',action='store_true',default=fp.test_arch()=='x64',help='Use an AMD64 test device and backend (default: the architecture of the client backends)')
 p.add_argument('--m2-preflight',action='store_true',help='Pair M2 pose/range admission across Normal, POM and Displacement with near/mixed/far poses')
 p.add_argument('--preflight-source',action='store_true',help='Keep current admission in both policies; compare only same-draw snapshot reuse')
 p.add_argument('--subdivision-sharing',action='store_true',help='Compare exact GPU-height VB/IB reuse across two texture owners')

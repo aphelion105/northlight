@@ -54,7 +54,7 @@ def main():
                              'generated_header_sha256': hashlib.sha256(header).hexdigest()}
     if not args.reuse_compiled:
         assert hashlib.sha256(DLL.read_bytes()).hexdigest() in (DLL_SHA256, COMPATIBLE_DLL_SHA256)
-        subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+        subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
                         '-Wno-return-type', *fp.test_include_flags(), str(ROOT / 'tests/fog_temporal_equivalence_gpu.cpp'),
                         '-luser32', '-o', str(executable)], env=fp.zig_env(), check=True)
         subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu', '-O2', '-s', '-static',

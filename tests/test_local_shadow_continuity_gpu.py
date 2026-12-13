@@ -33,11 +33,11 @@ for version in ['current', 'previous']:
         source.write_text(body+old+query.replace('FUNCTION', function).replace('SOFT', str(soft).lower()))
         compiler.compile(source, 'Query', 'ps_3_0', out/(name+'.bin'))
 exe = out/'continuity.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-O2', '-UNDEBUG',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG',
     '-std=c++17', *fp.test_include_flags(), str(fp.TESTS/'local_shadow_continuity_gpu.cpp'),
     '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
 runs = []
-for index, backend in enumerate([Path(os.environ['WINDIR'])/'SysWOW64/d3d9.dll',
+for index, backend in enumerate([fp.system_d3d9(),
         fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',
         fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
     folder = out/str(index);folder.mkdir(exist_ok=True)

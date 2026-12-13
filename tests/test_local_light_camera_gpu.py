@@ -12,7 +12,7 @@ import northlight_paths as fp
 out = fp.output_dir() / 'local-light-camera'
 out.mkdir(parents=True, exist_ok=True)
 exe = out / 'camera.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17',
                 '-O2', '-UNDEBUG', '-Wno-return-type', *fp.include_flags(),
                 str(fp.TESTS / 'local_light_camera_gpu.cpp'), '-luser32', '-o', str(exe)],
                env=fp.zig_env(), check=True)

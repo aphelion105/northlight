@@ -96,7 +96,7 @@ if args.reference_header:
     reference = out/'reference-header';reference.mkdir(exist_ok=True)
     shutil.copyfile(args.reference_header, reference/'model_normal_renderer.h')
     includes = ['-I'+str(reference)]
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
+subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
                 *includes, *slice_flags, *fp.test_include_flags(), str(fp.TESTS/'model_normals_gpu.cpp'), str(fp.src('world_gi.cpp')),
                 '-luser32', '-o', str(exe)], env=env, check=True)
 # Match the game's address space for the native 4K/MSAA readbacks, as the HDR oracle does.
