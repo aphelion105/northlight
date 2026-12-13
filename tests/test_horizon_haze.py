@@ -88,6 +88,19 @@ NATIVE = r'''
 using namespace NorthlightHorizonHaze;
 static bool near(float a,float b,float e=1e-4f){return std::fabs(a-b)<=e*std::max(1.f,std::fabs(b));}
 int main(){
+    {
+        float rows[68][4];
+        for(auto& row:rows)std::fill_n(row,4,-9.f);
+        Constants packed{{1,2,3,4},{5,6,7},{8,9},{10,11,12}};
+        applyAppearance(packed,{.5f,-.5f,0,1});
+        writeShapeRows(rows,packed);
+        for(float value:rows[34])assert(value==-9);
+        writeRows(rows,packed);
+        assert(rows[34][0]==1.5f&&rows[34][1]==1&&rows[34][2]==3&&rows[34][3]==4);
+        for(unsigned i=0;i<3;++i)assert(rows[35][1+i]==10+i&&rows[57][1+i]==5+i);
+        assert(rows[67][2]==8&&rows[67][3]==9);
+        assert(rows[35][0]==-9&&rows[57][0]==-9&&rows[64][3]==-9&&rows[67][0]==-9&&rows[67][1]==-9);
+    }
     const float Pz=1,farZ=727.12f,color[3]={.6f,.5f,.35f},colorB[3]={.2f,.3f,.5f},unknown[4]={0,1,1,0};
     const float fogDefault[4]={-0.0017645f,1,1,1},fogTanaris[4]={-0.0015527f,.69f,1,1};
     // Fog end: signed Z, both handednesses, unknown / disabled / zero slope / wrong sign.
@@ -373,12 +386,17 @@ def main():
     assert composite_src.index(haze_call) < composite_src.index('color=mad(hazed,fog.a,fog.rgb*coverageTransmission)')
     assert '[branch]if(range<=0||HorizonHaze.w<=0)return color;' in helper
     assert helper.index('[branch]') < helper.index('viewPositionDistance') and 'tex2D' not in helper and 'loop' not in helper
-    assert 'float range=sky?1:saturate((viewZ-HorizonShape.y)*HorizonShape.z);' in helper
+    assert 'float range=horizonRange(viewZ,sky,HorizonShape.yzw);' in helper
     assert 'return lerp(color,haze*coverageTransmission,amount);' in helper
     # Literals mirrored by horizon_haze.h (LiftCap, LobePeak, Warm) for the haze colour <= 1 cap.
-    assert 'float lift=0;' in helper and '[branch]if(lobeSquared>0){' in helper
-    assert 'lift=min(lobe*.64*pow(1.36-1.2*azimuth,-1.5),.25);' in helper
-    assert 'float3 haze=(hdrMode?worldHdrDecode(HorizonHaze.rgb):HorizonHaze.rgb)*mad(lift,ShadowRange.yzw,1);' in helper
+    sun = block(shader, 'float horizonSunLift(')
+    assert 'float lift=0.0;' in sun and 'HAZE_BRANCH if(lobeSquared>0.0)' in sun
+    assert 'lift=min(lobe*.64*pow(1.36-1.2*azimuth,-1.5),.25);' in sun
+    assert 'horizonScatter(hdrMode?worldHdrDecode(HorizonHaze.rgb):HorizonHaze.rgb,ShadowRange.yzw,lift)' in helper
+    glsl = (fp.REPO / 'scripts/integrations/wowdecomp/shaders/HorizonHaze.frag').read_text()
+    assert '#include "world_effects_haze.hlsl"' in glsl
+    for name in ('horizonRange(', 'horizonAmount(', 'horizonSunLift(', 'horizonScatter('):
+        assert helper.count(name) == glsl.count(name) == 1
     assert shader.count('ShadowRange.yzw') == 1 and 'float3(1,.8,.55)' not in shader
     policy = fp.src('horizon_haze.h').read_text()
     assert 'LiftCap=.25f,LobePeak=10.01f' in policy and 'Warm[3]={1,.8f,.55f}' in policy
@@ -425,7 +443,7 @@ def main():
     assert 'd->SetPixelShaderConstantF(0,&c[0][0],53);' in local_restore
     assert cpu.index('prepareFrameShaderBank(') < cpu.index('publishFrameShaderBank(')
     upload = bank.index('screenLighting.bindFrameBank(d,c,shadowTuning,textures);')
-    assert bank.index('c[57][1]=haze.shape[0];c[57][2]=haze.shape[1];c[57][3]=haze.shape[2];c[67][2]=haze.sun[0];c[67][3]=haze.sun[1];') < upload
+    assert bank.index('NorthlightHorizonHaze::writeShapeRows(c,haze);') < upload
     fog = fp.src('world_atmospheric_fog.inl').read_text()
     blur = block(fp.src('world_fog_screen.h').read_text(), 'bool blur(')
     assert blur.index('"volume blur horizontal"))return false;') < blur.index('"volume blur vertical"')
@@ -437,7 +455,7 @@ def main():
     assert composite_host.index('d->SetPixelShaderConstantF(34,in.haze,1);') < composite_host.index('"world composite"')
     assert 'farZ,frame.hazeZone,effects.fog&&!atmosphere.imported.valid,celestialValid,hazeSun,hazeSunWeight,hazeLift,wx.hazeTauScale());' in bank
     assert 'float hazeLift[3];NorthlightSunHue::horizonLift(glowHueFrame,hazeLift);' in bank
-    assert bank.index('c[35][1]=haze.lift[0];c[35][2]=haze.lift[1];c[35][3]=haze.lift[2];') < upload
+    assert bank.index('NorthlightHorizonHaze::applyAppearance(frame.haze,look);') < bank.index('NorthlightHorizonHaze::writeShapeRows(c,haze);')
     assert 'horizonHazeState.update(frameMap,legacyFog.parameters,legacyFog.color,projection[2],' in bank
     assert 'NorthlightCelestialProfiles::horizonHaze(volumePalette,c[31][3])' in bank
 

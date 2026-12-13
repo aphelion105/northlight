@@ -14,7 +14,7 @@ struct RegionalHaze {
     void upload(float (&rows)[256][4],const NorthlightHorizonHaze::Settings &settings,
                 const NorthlightCelestialProfiles::Profile &profile,const NorthlightWmoContext::Lighting *sky,
                 const char *map,const NorthlightRegionalFog::Field *field,const NorthlightForever::SkyKey *palette,
-                bool authoredFog,bool celestial,bool forever,float surfaceLight,std::uint64_t timeMs) {
+                bool authoredFog,bool celestial,bool forever,float surfaceLight,std::uint64_t timeMs,float tauScale=1.f) {
         const auto now=static_cast<std::uint32_t>(timeMs);
         const float farZ=rows[0][3];
         if (fog.map!=map) edge.reset();
@@ -53,12 +53,11 @@ struct RegionalHaze {
         NorthlightSunHue::horizonLift(hue,lift);
         const float night=sky?NorthlightRegionalFog::nightFactor(sky->dayFraction):0;
         auto haze=NorthlightHorizonHaze::constants(fog,settings,farZ,NorthlightCelestialProfiles::horizonHaze(profile,night),
-            true,hasSun,orbit.sun.direction,orbit.sunWeight*surfaceLight,lift);
+            true,hasSun,orbit.sun.direction,orbit.sunWeight*surfaceLight,lift,tauScale);
         const auto clock=NorthlightTone::clockWeights(sky?sky->dayFraction*24:-1);
         const auto look=NorthlightCelestialProfiles::appearance(profile,fog.color,true,clock);
-        for (unsigned i=0;i<3;++i) haze.haze[i]*=1+look[i];
-        std::copy_n(haze.haze,4,rows[34]);std::copy_n(haze.shape,3,rows[57]+1);
-        std::copy_n(haze.lift,3,rows[35]+1);std::copy_n(haze.sun,2,rows[67]+2);
+        NorthlightHorizonHaze::applyAppearance(haze,look);
+        NorthlightHorizonHaze::writeRows(rows,haze);
     }
 };
 }

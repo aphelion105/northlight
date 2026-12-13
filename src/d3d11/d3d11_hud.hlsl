@@ -5,15 +5,9 @@ Texture2DMS<float4> samples : register(t1);
 SamplerState filtered : register(s0);
 cbuffer NativeExtra : register(b1) { float4 alphaTest; };
 
-float3 decode(float3 x) {
-    x=max(x,0);
-    return lerp(x/12.92,pow((x+.055)/1.055,2.4),step(.04045,x));
-}
-float4 encode(float4 v) {
-    float3 x=max(v.rgb,0);
-    return float4(lerp(x*12.92,1.055*pow(x,1/2.4)-.055,step(.0031308,x)),v.a);
-}
-float4 linearColor(float4 v) { return float4(decode(v.rgb),v.a); }
+#include "../../shaders/world_effects_transfer.hlsl"
+float4 encode(float4 v) { return float4(hdrEncode(v.rgb),v.a); }
+float4 linearColor(float4 v) { return float4(hdrDecode(v.rgb),v.a); }
 float4 HudBegin(float4 p:SV_Position):SV_Target { return linearColor(image.Load(int3(p.xy,0))); }
 float4 HudEnd(float4 p:SV_Position):SV_Target { return encode(image.Load(int3(p.xy,0))); }
 float4 HudBeginMS(float4 p:SV_Position,uint i:SV_SampleIndex):SV_Target { return linearColor(samples.Load(int2(p.xy),i)); }
@@ -36,5 +30,5 @@ struct NativeHudInput {
 float4 HudStraight(NativeHudInput input):SV_Target { return linearColor(source(input.color,input.uv.xy)); }
 float4 HudPremultiplied(NativeHudInput input):SV_Target {
     float4 v=source(input.color,input.uv.xy);
-    return float4(decode(saturate(v.rgb/max(v.a,.000001)))*v.a,v.a);
+    return float4(hdrDecode(saturate(v.rgb/max(v.a,.000001)))*v.a,v.a);
 }

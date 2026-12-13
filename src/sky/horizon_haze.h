@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 
@@ -73,6 +74,21 @@ struct Settings { unsigned strength=50,startPercent=75,bandDegrees=6,terrain=1; 
 // c67.zw: horizontal sun direction x lobe strength (length includes cos(sun elevation)).
 // c35.yzw: lift colour, the glow hue (sun_hue.h horizonLift); Warm when none is given.
 struct Constants { float haze[4]={0,0,0,0};float shape[3]={0,0,0};float sun[2]={0,0};float lift[3]={Warm[0],Warm[1],Warm[2]}; };
+inline void applyAppearance(Constants& c,const std::array<float,4>& look){
+    for(unsigned i=0;i<3;++i)c.haze[i]*=1.f+look[i];
+}
+
+// The fused D3D9 pass binds c34 later because the colour bank is aliased.
+// Preserve the other owners of c35.x, c57.x, c64.w (the edge) and c67.xy.
+inline void writeShapeRows(float (*rows)[4],const Constants& c){
+    std::copy_n(c.lift,3,rows[35]+1);
+    std::copy_n(c.shape,3,rows[57]+1);
+    std::copy_n(c.sun,2,rows[67]+2);
+}
+inline void writeRows(float (*rows)[4],const Constants& c){
+    std::copy_n(c.haze,4,rows[34]);
+    writeShapeRows(rows,c);
+}
 inline Constants constants(const State& s,const Settings& q,float farZ,float zoneScale,bool fogOn,
                            bool sunValid,const float* sunDirection,float sunWeight,const float* liftColour=nullptr,float tauScale=1.f){ /* 0.3.198 (rain): tauScale x1 = unchanged */
     Constants c;

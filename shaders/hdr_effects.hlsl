@@ -13,10 +13,7 @@ float4 HdrLimits : register(c4); // automatic min/max EV, reset history, reserve
 float4 HdrLegacyFog : register(c5);
 float4 HdrLegacyFogColor : register(c6);
 float4 HdrLegacyTexel : register(c7);
-float3 hdrDecode(float3 x) {
-    x=max(x,0);
-    return lerp(x/12.92,pow((x+.055)/1.055,2.4),step(.04045,x));
-}
+#include "world_effects_transfer.hlsl"
 // The world already retains the native contribution after decoding its
 // gamma-space blend. Restore the difference to straight-alpha linear text
 // compositing. The stencil restricts this pass to visible name glyphs.
@@ -219,7 +216,7 @@ HdrPresentationOutput HdrWorldLinear(float2 uv:TEXCOORD0) {
     // Client scene copies remain before display grading, exposure and bloom.
     float3 compatible=saturate(source.rgb);
     [branch]if(all(compatible<.0031308))compatible*=12.92;
-    else compatible=lerp(compatible*12.92,1.055*pow(compatible,1/2.4)-.055,step(.0031308,compatible));
+    else compatible=hdrEncode(compatible);
     result.legacy=float4(compatible,source.a);return result;
 }
 float4 HdrWorldLinearOnly(float2 uv:TEXCOORD0):COLOR0 {return HdrWorldLinear(uv).hdr;}
@@ -287,7 +284,7 @@ float4 RegionalAppearance(float2 uv:TEXCOORD0):COLOR0 {
     [branch]if(HdrGrade.w>.5){
         headroom=max(1,max(pixel.r,max(pixel.g,pixel.b)));
         float3 radiance=saturate(pixel.rgb/headroom);
-        colour=lerp(radiance*12.92,1.055*pow(radiance,1.0/2.4)-.055,step(.0031308,radiance));
+        colour=hdrEncode(radiance);
     }
     float4 address=float4(mad(colour,31.0/32,.5/32),0);
     float3 graded=colour*(1-HdrGrade.x-HdrGrade.y-HdrGrade.z);

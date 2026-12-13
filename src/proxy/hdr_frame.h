@@ -5,11 +5,11 @@
 #include "hdr_presentation.h"
 #include "hdr_compiled_shaders.h"
 #include "hdr_quad.h"
-#include "wide_bloom_layout.h"
 #include "saved_state.h"
 #include "memory_admission_probe.h"
 
 namespace NorthlightHdr {
+namespace Pipeline=NorthlightHdrPipeline;
 // Scene values use a relative linear white of 1. Display nits enter only in
 // the last pass. The legacy scene and owned HDR radiance remain distinct until
 // composition, so expansion cannot boost Northlight's sources or the UI.
@@ -75,12 +75,12 @@ class Frame {
         return hr;
     }
     HRESULT measure(IDirect3DDevice9* device,IDirect3DTexture9* source,bool encoded,Target& result){
-        float parameters[]={0,0,encoded?1.f:0.f,0};
-        HRESULT hr=pass(device,meter64.surface,meter,64,64,source,nullptr,nullptr,parameters);if(FAILED(hr))return hr;
-        parameters[0]=parameters[1]=1.f/64;
+        float parameters[4];Pipeline::meterRow(parameters,encoded);
+        HRESULT hr=pass(device,meter64.surface,meter,Pipeline::MeterSide,Pipeline::MeterSide,source,nullptr,nullptr,parameters);if(FAILED(hr))return hr;
+        Pipeline::meterRow(parameters,encoded,Pipeline::MeterSide);
         device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
-        hr=pass(device,meter8.surface,reduce,8,8,meter64.texture,nullptr,nullptr,parameters,true);if(FAILED(hr))return hr;
-        parameters[0]=parameters[1]=1.f/8;
+        hr=pass(device,meter8.surface,reduce,Pipeline::ReduceSide,Pipeline::ReduceSide,meter64.texture,nullptr,nullptr,parameters,true);if(FAILED(hr))return hr;
+        Pipeline::meterRow(parameters,encoded,Pipeline::ReduceSide);
         hr=pass(device,result.surface,reduce,1,1,meter8.texture,nullptr,nullptr,parameters,true);
         device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
         return hr;
@@ -102,7 +102,7 @@ public:
     bool hasExposure()const{return historyReady&&worldWasValid;}
     std::uint64_t payloadBytes()const{
         std::uint64_t bytes=linear.texture?std::uint64_t(width)*height*8:0;
-        for(const auto* target:{&meter64,&meter8,&legacyStatistics,&worldStatistics,&history[0],&history[1]})if(target->texture){const unsigned size=target==&meter64?64:target==&meter8?8:1;bytes+=size*size*8;}
+        for(const auto* target:{&meter64,&meter8,&legacyStatistics,&worldStatistics,&history[0],&history[1]})if(target->texture){const unsigned size=target==&meter64?Pipeline::MeterSide:target==&meter8?Pipeline::ReduceSide:1;bytes+=size*size*8;}
         for(const auto& target:bloomTargets)if(target.texture)bytes+=std::uint64_t(std::max(1u,width/2))*std::max(1u,height/2)*8;
         const auto [bw,bh]=NorthlightBloom::Layout::reduced(width,height);
         const unsigned hw=widePaired?(bw+1)/2:bw;
@@ -117,7 +117,7 @@ public:
         for(const auto& shader:shaders)if(!*shader.shader){HRESULT hr=device->CreatePixelShader(reinterpret_cast<const DWORD*>(shader.code),shader.shader);if(FAILED(hr))return hr;}
         HRESULT hr=linear.create(device,w,h);if(FAILED(hr))return hr;
         for(auto* target:{&meter64,&meter8,&legacyStatistics,&worldStatistics,&history[0],&history[1]}){
-            const unsigned size=target==&meter64?64:target==&meter8?8:1;
+            const unsigned size=target==&meter64?Pipeline::MeterSide:target==&meter8?Pipeline::ReduceSide:1;
             const bool fresh=!target->texture;hr=target->create(device,size,size);if(FAILED(hr))return hr;
             if(fresh&&size==1){
                 hr=quadState(device,target->surface,1,1,3);if(FAILED(hr))return hr;
@@ -200,7 +200,7 @@ public:
         return pass(device,target,legacyEncode,width,height,linear.texture);
     }
     HRESULT finish(IDirect3DDevice9* device,IDirect3DSurface9* composed,IDirect3DSurface9* destination,const Settings& settings,
-                   float dt,bool validWorld,bool sceneCut,float reference=.18f,NorthlightStateBlockPool* pool=nullptr,
+                   float dt,bool validWorld,bool sceneCut,float reference=Pipeline::ReferenceGrey,NorthlightStateBlockPool* pool=nullptr,
                    IDirect3DTexture9* firstBloom=nullptr,IDirect3DSurface9* firstBloomSurface=nullptr,
                    IDirect3DTexture9* secondBloom=nullptr,IDirect3DSurface9* secondBloomSurface=nullptr,IDirect3DSurface9* legacyDestination=nullptr,
                    void (*mark)(void*,const char*)=nullptr,void* profile=nullptr){
@@ -209,11 +209,11 @@ public:
         HRESULT hr=S_OK;bool prepared=false;
         if(composed){for(unsigned i=0;i<3;++i)device->SetTexture(i,nullptr);hr=device->StretchRect(composed,nullptr,linear.surface,nullptr,D3DTEXF_NONE);if(FAILED(hr))return hr;}
         if(mark)mark(profile,"HDRResolve");
-        const bool useExposure=settings.autoExposure&&validWorld;
+        const bool useExposure=settings.meterWorld(validWorld);
         if(useExposure){
             hr=measure(device,linear.texture,false,worldStatistics);if(FAILED(hr))return hr;
-            float timing[]={std::isfinite(dt)?std::clamp(dt,0.f,60.f):0,settings.lightT90,settings.darkT90,reference};
-            float limits[]={settings.minEV,settings.maxEV,!historyReady||!worldWasValid||sceneCut?1.f:0.f,0};
+            float timing[4],limits[4];
+            Pipeline::adaptation(settings,dt,reference,hasExposure(),sceneCut,timing,limits);
             device->SetPixelShaderConstantF(3,timing,1);device->SetPixelShaderConstantF(4,limits,1);
             const unsigned next=1-historyIndex;
             hr=pass(device,history[next].surface,adapt,1,1,worldStatistics.texture,history[historyIndex].texture,nullptr,nullptr,true);if(FAILED(hr))return hr;
@@ -262,13 +262,11 @@ public:
         if(mark)mark(profile,"HDRBloom");
         hr=prepared?quadTarget(device,destination,width,height,3):quadState(device,destination,width,height,3);if(FAILED(hr))return hr;
         if(legacyDestination){hr=device->SetRenderTarget(1,legacyDestination);if(FAILED(hr))return hr;device->SetRenderState(D3DRS_COLORWRITEENABLE1,15);}
-        const float peak=std::max(settings.maxNits,80.f),white=std::min(settings.paperWhite,peak)/80;
-        float scale[]={white,white,white,peak/80},grade[]={settings.contrast,std::exp2(settings.exposure),useExposure?1.f:0.f,settings.bloom};
-        const float span=scale[3]-white;
-        float shoulder[4]={span>.000001f?-1.44269504089f/span:0,span};
-        halo.presentation(shoulder);
-        device->SetPixelShaderConstantF(2,shoulder,1);
-        device->SetPixelShaderConstantF(0,scale,1);device->SetPixelShaderConstantF(1,grade,1);
+        float rows[3][4];
+        Pipeline::presentation(settings,{settings.maxNits,settings.paperWhite,settings.uiWhite,false},
+                               useExposure,bloomTexture!=nullptr,halo,rows);
+        device->SetPixelShaderConstantF(2,rows[2],1);
+        device->SetPixelShaderConstantF(0,rows[0],1);device->SetPixelShaderConstantF(1,rows[1],1);
         device->SetPixelShader(legacyDestination?output:outputOnly);device->SetTexture(0,linear.texture);device->SetTexture(1,history[historyIndex].texture);device->SetTexture(2,bloomTexture);
         device->SetSamplerState(2,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(2,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
         hr=drawQuad(device,width,height);

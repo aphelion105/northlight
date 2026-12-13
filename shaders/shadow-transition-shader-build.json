@@ -1,10 +1,12 @@
 {
   "sources": {
     "shadow_transition.hlsl": "e960ec24bcca5a0f49149afe1f49fdc6fcfaecd983b72f712782a4fd0386833f",
-    "world_effects.hlsl": "1fc010e15cadbd09dd529c66a285266c93544c13155e9774e0709d47216a632a",
+    "world_effects.hlsl": "fc70d491fd5b6848f279cd05a322ecd09de730c37625e8dac2bb4ec4f7b1ae3f",
     "world_effects_fog_entries.hlsl": "ed63de557fd32398b4a16c008190469bdb411c9517d3a02eaa979cb680ad3a9b",
     "world_effects_shadow_casters.hlsl": "1010ce53aa18acfa30f67ba59f4e68613b2223de21b4242ac551cfc37be538b9",
-    "world_effects_composite.hlsl": "ef420dbeff7448755aa86d8362387db7cbfb116e430c2a1382ada6c0818b6bd4",
+    "world_effects_composite.hlsl": "be0c281d2847e85fea59838fc6d223c27e60907bd0ee28dc13aab4cf4c069b63",
+    "world_effects_haze.hlsl": "af41980be48c82153781b257c8a76ed6922a0837583c1dbdb4b1e4d518a0ba52",
+    "world_effects_transfer.hlsl": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",
     "world_effects_fog_filter.hlsl": "7787c9d3cc1cd5e7650eae0bd04a3a77e3dc5c0cc9c41e4280508d97570b26c6",
     "world_effects_fog_atmosphere.hlsl": "0a225ffd93fcb5dd74c168c2ea8bd15acf12e5c8ad73e2768966f9581fa8afda",
     "world_effects_temporal.hlsl": "d1dda3109674b86389ccdf2e48c3a9f5f59086ca173f3baf2c6765997e92e255",

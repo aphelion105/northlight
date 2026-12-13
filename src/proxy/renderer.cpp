@@ -361,7 +361,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     bool hdrAtUiBoundary=false,hdrLegacyPrepared=false,hdrSceneReady=false,hdrWorldSeen=false,hdrPresentFallback=false,hdrLegacySynced=false;
     bool hdrSkyValid=false,hdrSkyReplaying=false,hdrSkyRejected=false,hdrSkyEmission=false;
     unsigned hdrSkyZeroSkips=0;
-    LONGLONG hdrTick=0;std::string hdrMap;float hdrCamera[3]{};bool hdrCameraValid=false;
+    LONGLONG hdrTick=0;NorthlightHdrPipeline::CameraHistory hdrCamera;
     bool hdrRequestChanged=false,hdrFormatChanged=false;
     IDirect3DSurface9* hdrLegacyBack=nullptr;IDirect3DSurface9* hdrPresentBack=nullptr;
     std::vector<IDirect3DSurface9*> hdrLegacyExtra;
@@ -806,10 +806,10 @@ private:
             if(NorthlightFrameParityClock::enabled())now.QuadPart=NorthlightFrameParityClock::counter(frame,cpuFrequency.QuadPart);
             else QueryPerformanceCounter(&now);
             const float dt=hdrTick&&cpuFrequency.QuadPart>0?float(double(now.QuadPart-hdrTick)/cpuFrequency.QuadPart):0;hdrTick=now.QuadPart;
-            float reference=.18f,camera[3]{};std::string map;
-            const bool validWorld=hdrWorldSeen&&!debugMode&&!worldDebug&&world&&world->hdrExposureContext(map,camera,reference);
-            bool cut=false;if(validWorld){float distance=0;for(unsigned i=0;i<3;++i){float delta=camera[i]-hdrCamera[i];distance+=delta*delta;}
-                cut=hdrCameraValid&&(map!=hdrMap||distance>1600);hdrMap=map;memcpy(hdrCamera,camera,sizeof camera);hdrCameraValid=true;}
+            float reference=NorthlightHdrPipeline::ReferenceGrey,camera[3]{};std::string map;
+            const bool observed=hdrWorldSeen&&!debugMode&&!worldDebug&&world&&world->hdrExposureContext(map,camera,reference);
+            const NorthlightHdrPipeline::View view{observed?map.c_str():nullptr,camera[0],camera[1],camera[2],reference};
+            const bool validWorld=view.valid(),cut=hdrCamera.cut(view);
             if(hdrProfile)hdrProfile->mark("HDRPrepare");
             if(SUCCEEDED(hr)&&frameParity.finalAuditFrame(frame)){
                 NorthlightLightingCapture::Capture audit(ext,frameParity.outputDirectory(),frame,frame,frame,
@@ -828,6 +828,7 @@ private:
             }
             if(SUCCEEDED(hr))hr=hdrFrame.finish(ext,hdrSceneReady?hdrPresentBack:nullptr,hdrPresentBack,hdrFrameSettings,dt,validWorld,cut,reference,&stateBlocks,aoRaw,aoRawSurface,ao,aoSurface,hdr.logical.SwapEffect==D3DSWAPEFFECT_DISCARD?nullptr:hdrLegacyBack,
                 hdrProfile?+[](void* context,const char* stage){static_cast<NorthlightGpuProfile*>(context)->mark(stage);}:nullptr,hdrProfile);
+            if(SUCCEEDED(hr))hdrCamera.accept(view);
         }
         if(ownScene)ext->EndScene();
         if(SUCCEEDED(hr)&&!present)hr=hdrBindBack(hdrPresentBack);
@@ -1033,7 +1034,7 @@ private:
                 }
                 if(vs)vs->Release();
                 const auto layersBefore=owner.hdrColor.layers;
-                const auto result=owner.hdrColor.draw(device,80,[&]{return args.submit(device);},family,&owner.stateBlocks);
+                const auto result=owner.hdrColor.draw(device,NorthlightHdrPipeline::ScRgbWhite,[&]{return args.submit(device);},family,&owner.stateBlocks);
                 if(owner.hdrColor.layers!=layersBefore)owner.hdrLayerDiagnostic("particle");
                 return result;
             }

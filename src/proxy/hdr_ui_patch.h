@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include "hdr_units.h"
 
 // Keep the complete original UI program, including font filtering and loops.
 // Only its oC0 destination is redirected; the compiled transfer runs after it.
@@ -92,7 +93,8 @@ inline bool patch(const Word* original,std::size_t count,const Word* transfer,st
     };
     const int scale=constant(0);if(scale<0)return false;
     std::vector<Word> definitions,body;
-    Word scaleValue[4];const float values[]={whiteNits/80,whiteNits/80,whiteNits/80,premultiplied?1.f:0.f};std::memcpy(scaleValue,values,sizeof values);
+    const float white=NorthlightHdrPipeline::scRgb(whiteNits);
+    Word scaleValue[4];const float values[]={white,white,white,premultiplied?1.f:0.f};std::memcpy(scaleValue,values,sizeof values);
     definitions={0x05000051u,reg(0xa00f0000,2,unsigned(scale)),scaleValue[0],scaleValue[1],scaleValue[2],scaleValue[3]};
     for(const auto& ins:tail){
         if(ins.op==31)continue;

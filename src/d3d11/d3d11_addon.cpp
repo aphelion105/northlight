@@ -1145,14 +1145,14 @@ void observeWorld(Device &s) {
     }
     // Only the replacement dome owns the palette. Keep model stars, menus,
     // a camera with no verified fog and the conventional haze path separate.
+    const auto climate=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog):NorthlightWeatherEffects::Frame{};
     frame.world[88][3]=0;
     if (frame.camera && frame.skyDomeDrawn && frame.authoredFog.valid && frame.authoredFog.skyValid &&
         frame.hasScene && frame.hasSky && fog.on && s.worldFog && !s.settings.debug) {
         const auto &orbit=resolvedOrbit;
         const float night=NorthlightRegionalFog::nightFactor(frame.sky.dayFraction);
-        const float storm=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).fog:0;
         NorthlightHorizonHaze::ridgeRows(frame.world+84,frame.world,frame.authoredFog.sky.color[2],frame.world[26],
-            night,storm,s.submersion.scale(),NorthlightCelestialProfiles::fogHeightScale(profile,night),
+            night,climate.fog,s.submersion.scale(),NorthlightCelestialProfiles::fogHeightScale(profile,night),
             orbit.sun.direction,orbit.sunWeight,orbit.moon.direction,orbit.moonWeight);
     }
     if (frame.camera && s.worldFog && s.haze.strength && !s.settings.debug) {
@@ -1160,14 +1160,13 @@ void observeWorld(Device &s) {
         const auto *field=s.environment && s.environment->resident.map==map?s.environment->resident.fog.get():nullptr;
         const auto *palette=s.sky && s.sky->map==map && s.sky->lighting.skyValid?&s.sky->lighting.sky:nullptr;
         s.atmosphere.upload(frame.world,s.haze,profile,frame.hasSky?&frame.sky:nullptr,map,field,palette,
-            frame.authoredFog.valid,s.fogCelestial,s.fogForever,s.submersion.scale(),GetTickCount64());
+            frame.authoredFog.valid,s.fogCelestial,s.fogForever,s.submersion.scale(),GetTickCount64(),climate.hazeTauScale());
     } else {
         std::fill_n(frame.world[34],4,0.f);
     }
     if (s.weather) {
-        const auto climate=NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog);
         frame.world[59][3]+=climate.airExtinction(); frame.world[21][1]*=climate.shaftGain();
-        frame.world[34][3]*=climate.hazeTauScale(); frame.world[59][2]=climate.shadowSoften();
+        frame.world[59][2]=climate.shadowSoften();
         frame.world[18][3]+=climate.ambientLift();
     }
     const float surfaceLight=s.submersion.scale();
@@ -2212,8 +2211,14 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         }
         if (s->hdr && frame.worldRendered) {
             const auto &t=s->contact.targets;
+            NorthlightHdrPipeline::View view;
+            if (frame.hasScene && frame.camera && !s->settings.debug) {
+                const auto *eye=frame.scene.pose;
+                view={frame.scene.map,eye[0],eye[1],eye[2]};
+                if (frame.hasSky) view.reference=NorthlightNightFloor::exposureReference(frame.sky.ambient,frame.world[19]);
+            }
             s->hdr->process(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),true,
-                            t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get(),frame.rows[3]);
+                            t.samples.Count>1?t.resolved.srv.Get():t.depth.srv.Get(),frame.rows[3],view);
         }
         if (preserveNames) {
             s->names->finish(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),true);

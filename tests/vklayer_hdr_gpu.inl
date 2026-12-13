@@ -155,9 +155,8 @@ struct StockHdrFixture {
             float rows[256][4]{};
             if (i == 1) {
                 const float worldWhite = !std::strcmp(reference, "world") ? 3.f : 2.f;
-                rows[0][0] = rows[0][1] = rows[0][2] = worldWhite;
-                rows[0][3] = 1000.f / 80.f;
-                rows[1][0] = rows[1][1] = 1.f;
+                NorthlightHdrPipeline::presentation({}, {1000.f, worldWhite * NorthlightHdrPipeline::ScRgbWhite, 80.f, false},
+                                                    false, false, {}, rows);
             }
             if (i == 3) rows[0][0] = !std::strcmp(reference, "ui") ? 2.f : 1.f;
             if (buffer(uniforms[i], sizeof rows, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, rows)) return 1;

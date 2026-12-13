@@ -3,7 +3,7 @@
 #include <d3d9.h>
 #include <algorithm>
 #include <string>
-#include "hdr_settings_contract.h"
+#include "hdr_pipeline.h"
 
 namespace NorthlightHdr {
 inline constexpr GUID SwapIid={0x13776e93,0x4aa9,0x430a,{0xa4,0xec,0xfe,0x9e,0x28,0x11,0x81,0xd5}};
@@ -32,15 +32,7 @@ inline HRESULT extension(IDirect3DDevice9* d,SwapExtension** out){
 inline HRESULT colorSpace(IDirect3DDevice9* d,unsigned space){
     SwapExtension* ext=nullptr;HRESULT hr=extension(d,&ext);if(SUCCEEDED(hr)&&ext){hr=ext->SetColorSpace(space);ext->Release();}return hr;
 }
-struct Settings {
-    bool requested=false;float paperWhite=203,uiWhite=160,maxNits=1000,contrast=1,exposure=0;
-    bool autoExposure=true,autoPeak=true,wideBloom=false,hdr10=false;float bloom=1,legacyExpansion=0,minEV=-2,maxEV=1,lightT90=.5f,darkT90=2;
-    void apply(const std::array<float,NorthlightHdrSettingsContract::Count>& values){
-        using namespace NorthlightHdrSettingsContract;
-        requested=values[Enabled]>.5f;paperWhite=values[PaperWhite];uiWhite=values[UIWhite];maxNits=values[MaxNits];contrast=values[Contrast];exposure=values[Exposure];
-        autoExposure=values[ExposureMode]>.5f;autoPeak=values[PeakMode]>.5f;bloom=values[BloomStrength];wideBloom=values[WideBloom]>.5f;legacyExpansion=values[LegacyExpansion];
-        minEV=values[AutoMinEV];maxEV=values[AutoMaxEV];lightT90=values[LightAdaptation];darkT90=values[DarkAdaptation];hdr10=values[ColorSpace]>.5f;
-    }
+struct Settings : NorthlightHdrPipeline::Controls {
     static Settings load(const wchar_t* root){
         const std::wstring ini=std::wstring(root)+L"northlight-renderer.ini";Settings value;
         using namespace NorthlightHdrSettingsContract;

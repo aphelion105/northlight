@@ -363,6 +363,7 @@ void main()
     hdr_manifest = json.loads((shader_root / "hdr-shader-build.json").read_text(encoding="utf-8"))
     hdr_source = shader_root / "hdr_effects.hlsl"
     if (hashlib.sha256(hdr_source.read_bytes()).hexdigest() != hdr_manifest["source_sha256"] or
+            hashlib.sha256((shader_root / "world_effects_transfer.hlsl").read_bytes()).hexdigest() != hdr_manifest.get("transfer_sha256") or
             hashlib.sha256((shader_root / "wide_bloom.hlsl").read_bytes()).hexdigest() != hdr_manifest.get("wide_bloom_sha256")):
         raise ValueError(f"{hdr_source}: rebuild the D3D9 HDR shaders before translating them")
     for name, expected in world_manifest["normal_sources"].items():
@@ -836,7 +837,7 @@ void main()""", 1).replace("void main()\n{", """void main()
             glsl.write_text(source, encoding="utf-8")
             subprocess.run([
                 str(args.glslang), "-V", "-Os", "--target-env", "vulkan1.0", "--spirv-val",
-                str(glsl), "-o", str(spirv),
+                "-I" + str(shader_root), str(glsl), "-o", str(spirv),
             ], check=True)
             code = spirv.read_bytes()
             if len(code) % 4 or code[:4] != b"\x03\x02\x23\x07":

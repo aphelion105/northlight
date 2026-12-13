@@ -5,30 +5,16 @@
 // sky without a step. Band by world elevation: camera pitch/roll never moves
 // it. Full below the horizon, where only the distance weight protects ground.
 // No samples, passes or raymarch steps.
-float3 worldHdrDecode(float3 color){color=max(color,0);return lerp(color/12.92,pow(mad(color,1.0/1.055,.055/1.055),2.4),step(.04045,color));}
-float3 worldHdrEncode(float3 color){color=max(color,0);return lerp(color*12.92,mad(pow(color,1.0/2.4),1.055,-.055),step(.0031308,color));}
+float3 worldHdrDecode(float3 color){return hdrDecode(color);}
+float3 worldHdrEncode(float3 color){return hdrEncode(color);}
 float3 horizonHaze(float3 color,float2 uv,float viewZ,bool sky,bool hdrMode,float coverageTransmission) {
-    float range=sky?1:saturate((viewZ-HorizonShape.y)*HorizonShape.z);
+    float range=horizonRange(viewZ,sky,HorizonShape.yzw);
     [branch]if(range<=0||HorizonHaze.w<=0)return color;
     float3 ray=viewPositionDistance(uv,1);
     float3 world=ray.x*InverseView[0].xyz+ray.y*InverseView[1].xyz+ray.z*InverseView[2].xyz;
-    // Elevation over the camera's far edge (c64.w, 0 to -sin 3 deg): a camera high over the sea sees past the
-    // mathematical horizon, and the setting sun with it. Over the horizon the band hid the sky below 0 entirely, so
-    // the disc was cut on the same line at any height. The mad costs no extra slot.
-    float band=exp2(-max(mad(world.z,rsqrt(dot(ray,ray)),-HorizonEdge.w),0)*HorizonShape.w);
-    float amount=range*range*(3-2*range)*(1-exp2(-HorizonHaze.w*band));
-    // Distant forward scattering toward a low sun: Henyey-Greenstein g=.6 in
-    // azimuth, amplitude sunWeight*cos(sun elevation) from the host, capped.
-    // Lift of the fog colour itself, tinted by the glow hue (c35.yzw): black night fog cannot glow.
-    float lobeSquared=dot(HorizonSun.zw,HorizonSun.zw);
-    float lift=0;
-    [branch]if(lobeSquared>0){
-    float inverseLobe=rsqrt(lobeSquared);
-    float lobe=lobeSquared*inverseLobe;
-    float azimuth=dot(world.xy,HorizonSun.zw)*rsqrt(max(dot(world.xy,world.xy),1e-12))*min(inverseLobe,1e6);
-    lift=min(lobe*.64*pow(1.36-1.2*azimuth,-1.5),.25);
-    }
-    float3 haze=(hdrMode?worldHdrDecode(HorizonHaze.rgb):HorizonHaze.rgb)*mad(lift,ShadowRange.yzw,1);
+    float amount=horizonAmount(range,HorizonHaze.w,HorizonShape.w,HorizonEdge.w,ray,world);
+    float lift=horizonSunLift(world.xy,HorizonSun.zw);
+    float3 haze=horizonScatter(hdrMode?worldHdrDecode(HorizonHaze.rgb):HorizonHaze.rgb,ShadowRange.yzw,lift);
     return lerp(color,haze*coverageTransmission,amount);
 }
 // Coverage protects alpha overlays. Additive RGB is a separate native radiance
