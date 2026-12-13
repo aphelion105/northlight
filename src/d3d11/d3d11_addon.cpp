@@ -1002,7 +1002,7 @@ void observeWorld(Device &s) {
             NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,resolvedOrbit);
             NorthlightCelestialProfiles::apply(profile,frame.sky.direct,resolvedOrbit);
             if (s.fogForever && frame.skyDomeDrawn)
-                frame.probeDirectScale=1-NorthlightCelestial::belowHorizonFade(resolvedOrbit);
+                frame.probeDirectScale=NorthlightCelestial::probeDirectWeight(resolvedOrbit);
         }
         if (s.shadows && celestial) {
             const auto &orbit=resolvedOrbit;

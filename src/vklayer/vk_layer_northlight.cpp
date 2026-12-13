@@ -3064,7 +3064,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if((probeGiEnabled||atmosphere.valid)&&s.foreverCelestial&&s.celestialEffects&&
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
-    const float probeDirectScale=1.f-NorthlightCelestial::belowHorizonFade(orbit);
+    const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
     const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps,probeDirectScale):nlvk::LocalProbeGi::Field{};
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};

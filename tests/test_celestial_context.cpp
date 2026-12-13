@@ -181,7 +181,11 @@ int main() {
     Context gap;
     assert(fromWorldClock(.84878f,"Northrend",gap));
     assert(resolveRendererSky(gap,direct,true,"Northrend").valid);
-    assert(belowHorizonFade(gap)>.8f);
+    assert(belowHorizonFade(gap)>.8f&&probeDirectWeight(gap)==0);
+    assert(probeDirectWeight(Context{})==1&&probeDirectWeight(clock)>.99f);
+    auto rising=gap;
+    rising.moonWeight=.25f;
+    assert(probeDirectWeight(rising)==.25f&&belowHorizonFade(rising)==0);
     gap.sun.direction[2]=-std::sin(gap.sun.angularRadius)-.5f*NativeFadeSine;
     assert(std::abs(belowHorizonFade(gap)-.5f)<1e-5f);
     gap.moon.direction[2]=std::numeric_limits<float>::quiet_NaN();
