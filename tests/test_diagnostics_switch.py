@@ -420,7 +420,7 @@ checks={
  'AO blur scope predicate requires an active sampled GPU profile':
    contact.count('const bool timeAOBlur=gpuProfile->recording()&&cpuClockAvailable;')==1
    and re.findall(r'CpuScope timing\(([^;]+)\);',contact)==['timeAOBlur?&aoBlurSetup:nullptr','timeAOBlur?&aoBlurSubmit:nullptr']
-   and '{width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,constants[7],constants[8]}' in r
+   and '{width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,contact[1][3],contact[2][0]}' in r
    and 'bool recording()const {return active_>=0&&!disabled_;}' in fp.src('gpu_profile.h').read_text(),
  'world capture: raw sample frame in, diagnostics gated inside':(lambda route:
    len(re.findall(r'world->capture(?:UP)?\([^;]+;',route))==2

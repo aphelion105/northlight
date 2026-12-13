@@ -30,7 +30,11 @@ struct DisplacementStateTestAccess {
         else value.used=++cache.clock;
     }
     template<class Cache>static void insert(Cache& cache,const Owner& mesh,float value,bool skin=false){
-        typename Cache::Bounds bound{};bound.low[0]=value;bound.high[2]=value+1;
+        typename Cache::Bounds bound{};
+        // Only the current cache tracks the validity of the section's object bounds.
+        if constexpr(std::is_same_v<Cache,NorthlightAutoDisplacement>){
+            bound.object.valid=true;bound.object.low[0]=value;bound.object.high[2]=value+1;
+        }else{bound.low[0]=value;bound.high[2]=value+1;}
         if(skin)bound.skin=std::make_unique<typename decltype(bound.skin)::element_type>();
         cache.retainBounds(mesh,std::move(bound));
     }
@@ -47,7 +51,8 @@ struct DisplacementStateTestAccess {
     static void equivalent(const NorthlightAutoDisplacement& current,const NorthlightAutoDisplacementFrozen& frozen){
         assert(current.bounds.size()==frozen.bounds.size());
         for(const auto& entry:current.bounds){auto old=frozen.bounds.find(entry.first);assert(old!=frozen.bounds.end());
-            assert(entry.second.used==old->second.used&&!std::memcmp(entry.second.low,old->second.low,sizeof entry.second.low)&&!std::memcmp(entry.second.high,old->second.high,sizeof entry.second.high));}
+            const auto& box=entry.second.object;
+            assert(box.valid&&entry.second.used==old->second.used&&!std::memcmp(box.low,old->second.low,sizeof box.low)&&!std::memcmp(box.high,old->second.high,sizeof box.high));}
         if(!current.bounds.empty()){auto old=std::min_element(frozen.bounds.begin(),frozen.bounds.end(),[](const auto& a,const auto& b){return a.second.used<b.second.used;});assert(old->first==current.boundsLRU.oldest()->key);}
         structure(current);
     }
