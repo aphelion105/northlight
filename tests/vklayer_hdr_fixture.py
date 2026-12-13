@@ -30,9 +30,10 @@ def compile_hdr_fixture(tool, repo, output):
     float4 HdrLegacyTexel : packoffset(c7);
 };
 '''
+    bloom = (repo / 'shaders/wide_bloom.hlsl').read_text(encoding='utf-8')
     fragments = (
         ('hdr_decode.frag.spv', 'HdrDecodeWorld', decode, 'float4 HdrDecodeWorld(', 'float4 HdrCopy('),
-        ('hdr_grade.frag.spv', 'HdrWorldLinearOnly', '', 'struct HdrPresentationOutput ', 'float4 HdrLegacyEncode('),
+        ('hdr_grade.frag.spv', 'HdrWorldLinearOnly', bloom[bloom.index('float3 hdrWideHalo('):], 'struct HdrPresentationOutput ', 'float4 HdrLegacyEncode('),
     )
     for binary, entry, helpers, start, end in fragments:
         wrapper = f'float4 main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 {{ return {entry}(uv); }}'

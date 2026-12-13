@@ -1,6 +1,7 @@
 #pragma once
 #include <dxgi1_6.h>
 #include "hdr_settings_contract.h"
+#include "wide_bloom_layout.h"
 #include "HdrMeter.h"
 #include "HdrReduceLinear.h"
 #include "HdrAdapt.h"
@@ -147,8 +148,10 @@ struct Hdr {
             upload(); decode.draw(ctx,linear.rtv.Get(),width,height,snapshot.srv.Get(),depth,stats.srv.Get());
             const UINT bw=std::max(1u,width/2),bh=std::max(1u,height/2);
             ID3D11ShaderResourceView *bloomView=nullptr;
-            if (settings[BloomStrength]>0 && settings[WideBloom]>0) {
-                const UINT sw=(width+15)/16,sh=(height+15)/16;
+            NorthlightBloom::Layout halo;
+            if (NorthlightBloom::useWide(settings[BloomStrength],settings[WideBloom])) {
+                const auto layout=NorthlightBloom::Layout::reduced(width,height);
+                const auto [sw,sh]=layout;
                 if (!wide[2].srv) {
                     Texture next[3]; bool ready=true;
                     for (int i=0;i<3 && ready;++i)
@@ -156,12 +159,13 @@ struct Hdr {
                     if (ready) std::move(std::begin(next),std::end(next),std::begin(wide));
                 }
                 if (wide[2].srv) {
-                    c[2][0]=1.f/width; c[2][1]=1.f/height; c[2][2]=float(width)/sw; c[2][3]=float(height)/sh;
+                    layout.reduction(c[2],width,height);
                     upload(); wideHorizontal.draw(ctx,wide[0].rtv.Get(),sw,height,linear.srv.Get(),nullptr,nullptr);
                     wideVertical.draw(ctx,wide[1].rtv.Get(),sw,sh,wide[0].srv.Get(),nullptr,nullptr);
-                    c[2][0]=1.f/sw; c[2][1]=1.f/sh; upload();
+                    layout.resolve(c[2]); upload();
                     wideResolve.draw(ctx,wide[2].rtv.Get(),sw,sh,wide[1].srv.Get(),nullptr,nullptr);
                     bloomView=wide[2].srv.Get();
+                    halo=layout;
                 }
             }
             if (settings[BloomStrength]>0 && !bloomView) {
@@ -174,6 +178,7 @@ struct Hdr {
             std::fill_n(c[0],3,output.paperWhite/80); c[0][3]=output.peak/80;
             c[1][0]=settings[Contrast]; c[1][1]=std::exp2(settings[Exposure]); c[1][2]=settings[ExposureMode]; c[1][3]=settings[BloomStrength];
             c[2][1]=c[0][3]-c[0][0]; c[2][0]=c[2][1]>1.e-6f?-1.44269504f/c[2][1]:0;
+            halo.presentation(c[2]);
             const bool msaa=desc.SampleDesc.Count>1 && renderer.targets.processed.rtv;
             if (msaa) ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),tex.Get());
             upload(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);

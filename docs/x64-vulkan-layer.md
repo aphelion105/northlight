@@ -166,15 +166,14 @@ Working:
   edited). The log lines are
   `CONTACTAO path=matched method=%u quality=%u bounce=%.2f` and
   `AOACTOR active path=matched ...`.
-- **Matched bloom.** Bloom is sampled by D3D9's
-  `ContactBloom` (compiled from `effects.hlsl`) from the `pre-ao scene` copy
-  into the half-resolution `contact bloom` target, and composited at the
-  second bloom point (after fog, sky and celestial, before the lens) with the
-  shared `BloomComposite` and a fresh `bloom scene` copy. When no other effect
-  runs, one `bloom scene` copy serves both the sample and the composite. Log:
-  `CONTACTBLOOM active path=matched`. `NORTHLIGHT_VKLAYER_NO_BLOOM=1` turns off
-  only the layer's bloom, to A/B bloom alone, because no player
-  key isolates it.
+- **Matched bloom.** The default contact filter samples the pre-AO scene at
+  half resolution. With `HDRWideBloom=1`, the layer uses the same reduction,
+  Gaussian resolve and per-pixel cubic reconstruction as the HDR backends.
+  It extracts highlights using the SDR threshold from `effects.hlsl`. Both
+  paths preserve world alpha and composite after fog, sky and celestial,
+  before the lens. With no other effect, one scene copy serves both passes.
+  `CONTACTBLOOM active path=matched wide=1` identifies the wide path.
+  `NORTHLIGHT_VKLAYER_NO_BLOOM=1` disables the layer's bloom for diagnostics.
 - **Name mask.** `NameMask` (default on) protects
   world names from AO, bloom, fog and the other layer effects, as D3D9's stencil
   does. Draws of the stock name program (fixed-function, SRC_ALPHA blend that
@@ -217,10 +216,10 @@ Working:
   Water and transparent effect coverage retain their captured colour. Hardware
   tests cover distant geometry, the near box, world elevation, camera roll,
   alpha preservation and unavailable frame inputs.
-- **Contact Bloom.** Bright pixels on the composed SDR world feed a half-resolution
-  bloom target. The layer uses the same sampling weights and composite as the
-  source-linked client, preserves target alpha, and runs before rain refraction,
-  stock bloom and UI. It runs whenever `Effects` is on; D3D9's SDR bloom has no key of its own.
+- **Bloom.** With `Effects` enabled, `HDRBloomStrength` scales the SDR gain
+  for both radii. Zero disables the effect. The default strength is 1.
+  `HDRWideBloom` defaults to 0. Both keys live in the `[Renderer]` section of
+  `northlight-renderer.ini` and apply without HDR presentation.
 - **Presentation diagnostics.** The log records the formats exposed to the
   stock Vulkan instance and each swapchain's first successful Present. The
   `scrgb` field requires both an FP16 image format and extended linear sRGB

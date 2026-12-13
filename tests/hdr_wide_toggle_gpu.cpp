@@ -18,6 +18,7 @@ static BOOL WINAPI bloomMemoryStatus(LPMEMORYSTATUSEX info){return denyBloomMemo
 #include "forwarders.h"
 
 struct BloomDevice:ForwardIDirect3DDevice9 {
+    float haloWidth=0,haloHeight=0;
     unsigned allocation=0,failAllocation=0,shaderFailure=0,drawFailure=0,wideDraws=0,mrtFailure=0;
     bool allocating=false,singleTarget=false,noMasks=false,mrtBound=false;IDirect3DPixelShader9* wide[3]{};IDirect3DPixelShader9* bound=nullptr;
     explicit BloomDevice(IDirect3DDevice9* d):ForwardIDirect3DDevice9(d){}
@@ -46,6 +47,7 @@ struct BloomDevice:ForwardIDirect3DDevice9 {
         if(mrtBound&&slot==0&&mrtFailure==5){mrtFailure=0;return E_FAIL;}return real->SetTexture(slot,texture);
     }
     HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT first,const float* values,UINT count)override{
+        if(first==2&&count==1){haloWidth=values[2];haloHeight=values[3];}
         if(mrtBound&&first==2&&mrtFailure==6){mrtFailure=0;return E_FAIL;}return real->SetPixelShaderConstantF(first,values,count);
     }
     HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE type,UINT count,const void* data,UINT stride)override{
@@ -92,12 +94,15 @@ int main(int argc,char** argv){
 #endif
         settings.wideBloom=true;d.wideDraws=0;auto wide=run(frame);if(wide==compact||d.wideDraws!=3)std::fprintf(stderr,"WIDE_INITIAL_FAIL width=%u single=%u draws=%u compact=%u\n",w,unsigned(singleTarget),d.wideDraws,unsigned(wide==compact));assert(wide!=compact&&d.wideDraws==3);assert(image(raw,frame.exposureSurface(),1,1)==exposure);
         const unsigned bw=(w+15)/16,bh=(h+15)/16;const auto extra=(std::uint64_t(paired?2*((bw+1)/2):bw)*h+2ull*bw*bh)*8;assert(frame.payloadBytes()==baseBytes+extra);++cases;
+        assert(d.haloWidth==bw&&d.haloHeight==bh);
         settings.wideBloom=false;assert(run(frame)==compact&&frame.payloadBytes()==baseBytes);++cases;
+        assert(d.haloWidth==0&&d.haloHeight==0);
         // Fail each shader, each target allocation, each draw, or VA admission.
         const unsigned allocations=paired?4:3;
         for(unsigned failure=1;failure<=allocations+7;++failure){
             d.clearWide();d.allocation=0;d.failAllocation=failure<=allocations?failure:0;d.allocating=true;d.shaderFailure=failure>allocations&&failure<=allocations+3?failure-allocations:0;d.drawFailure=failure>allocations+3&&failure<=allocations+6?failure-allocations-3:0;denyBloomMemory=failure==allocations+7;
             settings.wideBloom=true;assert(run(frame)==compact);assert(frame.payloadBytes()==baseBytes);assert(image(raw,frame.exposureSurface(),1,1)==exposure);++cases;
+            assert(d.haloWidth==0&&d.haloHeight==0);
             d.allocating=false;d.failAllocation=d.shaderFailure=d.drawFailure=0;denyBloomMemory=false;
             settings.wideBloom=false;assert(run(frame)==compact);settings.wideBloom=true;assert(run(frame)==wide);settings.wideBloom=false;assert(run(frame)==compact);++cases;
         }

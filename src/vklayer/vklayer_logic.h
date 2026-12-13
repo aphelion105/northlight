@@ -293,6 +293,8 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool skyClouds=false,skyCloudVolume=false,foreverCelestial=false;
     bool celestialEffects=false;
     unsigned skyCloudCoverage=32;
+    bool wideBloom=false;
+    float bloomStrength=1.f;
     bool bloom=true,worldFog=true,regionalFog=false,fogTerrain=true,fogNoise=true,fogClouds=true,rainLens=true,rainRivulets=true;
     bool snowLens=true,snowFrost=true,sandLens=true,weatherMemory=true;
     float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowFrostStrength=.70f,sandLensStrength=.60f;

@@ -346,6 +346,23 @@ def compile_matched_ao_bloom(tool, generated, shared_source, actor_text, methods
         build(kernel, source, kernel)
     for entry in ('AO', 'AOBlur', 'AOBlurNoWater', 'Composite', 'ContactBloom'):
         build(entry, source, entry)
+    # Stock Vulkan has SDR scene colour. Reuse its bright transfer, then
+    # run the exact same reductions, resolve and reconstruction as HDR.
+    wide = source + '''
+#define HdrScene Scene
+#define HdrExtra AmbientLinear
+#define HdrParams Options
+#define hdrBright Bright
+''' + (northlight_paths.SHADERS / 'wide_bloom.hlsl').read_text(encoding='utf-8') + '''
+float4 WideBloomComposite(float2 uv : TEXCOORD0) : COLOR0 {
+    float4 colour = tex2D(Scene, uv);
+    float3 glow = hdrWideHalo(uv, Options.zw) * Options.x;
+    return float4(saturate(colour.rgb + glow * (1 - saturate(colour.rgb))), colour.a);
+}
+'''
+    wide_entries = ('HdrBloomWideHorizontal', 'HdrBloomWideVertical', 'HdrBloomWideResolve', 'WideBloomComposite')
+    for entry in wide_entries:
+        build(entry, wide, entry)
     # Debug views 3-7 (Composite covers 1-2). Ambient holds the filtered (4) or raw (5) AO in alpha.
     debug_view = '''
 float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
@@ -417,6 +434,7 @@ float4 DebugView(float2 uv : TEXCOORD0) : COLOR0
         'inline MatchedShader matchedDebugView() { return {matched_DebugView_spv, sizeof matched_DebugView_spv}; }',
         'inline MatchedShader matchedComposite() { return {matched_Composite_spv, sizeof matched_Composite_spv}; }',
         'inline MatchedShader matchedContactBloom() { return {matched_ContactBloom_spv, sizeof matched_ContactBloom_spv}; }',
+        *(f'inline MatchedShader matched{n}() {{ return {{matched_{n}_spv, sizeof matched_{n}_spv}}; }}' for n in wide_entries),
         'inline MatchedShader matchedActorKernel(unsigned method) {',
         '    if (method == 2) return {matched_actor_HBAOActorOnly_spv, sizeof matched_actor_HBAOActorOnly_spv};',
         '    if (method == 3) return {matched_actor_GTAOActorOnly_spv, sizeof matched_actor_GTAOActorOnly_spv};',
