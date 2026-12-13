@@ -851,7 +851,26 @@ void hostDeviceGone(Device* dev){
     for(auto& image:host.lightHistory.light)hostFreeImage(dev,image);
     for(auto& image:host.lightHistory.distance)hostFreeImage(dev,image);
     host.magmaPatterns.reset();
-    dev->cataloguePointCasters.resident.reset();
+    {
+        auto& cubes=dev->pointCubes;
+        for(auto& slot:cubes.perSlot){slot.casters.pending={};slot.casters.resident.reset();slot.casters.retiring.reset();}
+        const VkDevice vk=dev->handle;
+        for(auto framebuffer:cubes.framebuffers)if(framebuffer)dev->DestroyFramebuffer(vk,framebuffer,nullptr);
+        for(auto view:cubes.faceViews)if(view)dev->DestroyImageView(vk,view,nullptr);
+        for(auto view:cubes.cubeViews)if(view)dev->DestroyImageView(vk,view,nullptr);
+        if(cubes.depthView)dev->DestroyImageView(vk,cubes.depthView,nullptr);
+        if(cubes.alphaView)dev->DestroyImageView(vk,cubes.alphaView,nullptr);
+        for(auto image:{cubes.colour,cubes.depth,cubes.alpha})if(image)dev->DestroyImage(vk,image,nullptr);
+        for(auto memory:{cubes.colourMemory,cubes.depthMemory,cubes.alphaMemory,cubes.constantsMemory})if(memory)dev->FreeMemory(vk,memory,nullptr);
+        if(cubes.constants)dev->DestroyBuffer(vk,cubes.constants,nullptr);
+        if(cubes.pipeline)dev->DestroyPipeline(vk,cubes.pipeline,nullptr);
+        if(cubes.layout)dev->DestroyPipelineLayout(vk,cubes.layout,nullptr);
+        if(cubes.pool)dev->DestroyDescriptorPool(vk,cubes.pool,nullptr);
+        if(cubes.setLayout)dev->DestroyDescriptorSetLayout(vk,cubes.setLayout,nullptr);
+        if(cubes.sampler)dev->DestroySampler(vk,cubes.sampler,nullptr);
+        if(cubes.pass)dev->DestroyRenderPass(vk,cubes.pass,nullptr);
+        cubes.tried=false;cubes.ok=false;
+    }
     host.staticMirror.active.reset();
     host.staticSunFar.active.reset();
     host.staticSunTerrain.active.reset();

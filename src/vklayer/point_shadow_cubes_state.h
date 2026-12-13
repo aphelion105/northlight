@@ -1,0 +1,48 @@
+#pragma once
+
+#include "../lights/point_light_shadow.h"
+#include "../lights/point_shadow_schedule.h"
+#include "catalogue_lamps_state.h"
+#include <array>
+#include <memory>
+
+namespace nlvk {
+// D3D9's point-shadow cubes (lights-gi plan step 13): one 256x256 R32F cube per selected light slot, six faces each, drawn with the
+// caster shaders compiled from D3D9's HLSL and read by the LocalLighting* passes. Device-wide: the cubes persist across frames.
+struct PointShadowCubes {
+    static constexpr unsigned Size=256,Faces=6,MaxSlots=NorthlightPointShadow::MaxLights;
+    bool tried=false,ok=false;
+    unsigned slots=0;                                   // fixed at the first world frame (LocalShadowLimit then)
+    VkImage colour=VK_NULL_HANDLE,depth=VK_NULL_HANDLE,alpha=VK_NULL_HANDLE;
+    VkDeviceMemory colourMemory=VK_NULL_HANDLE,depthMemory=VK_NULL_HANDLE,alphaMemory=VK_NULL_HANDLE;
+    VkImageView depthView=VK_NULL_HANDLE,alphaView=VK_NULL_HANDLE;
+    std::array<VkImageView,MaxSlots> cubeViews{};
+    std::array<VkImageView,MaxSlots*Faces> faceViews{};
+    std::array<VkFramebuffer,MaxSlots*Faces> framebuffers{};
+    VkRenderPass pass=VK_NULL_HANDLE;
+    VkDescriptorSetLayout setLayout=VK_NULL_HANDLE;
+    VkPipelineLayout layout=VK_NULL_HANDLE;
+    VkDescriptorPool pool=VK_NULL_HANDLE;
+    VkDescriptorSet set=VK_NULL_HANDLE;
+    VkSampler sampler=VK_NULL_HANDLE;
+    VkBuffer constants=VK_NULL_HANDLE;                  // per face: the face matrix (vertex binding 18) and LocalMaterial/LocalSphere (binding 16)
+    VkDeviceMemory constantsMemory=VK_NULL_HANDLE;
+    VkPipeline pipeline=VK_NULL_HANDLE;
+    bool alphaReady=false;
+
+    // The static casters of each slot (the layer's caster mirror, cropped to the light's range) and its refresh state.
+    struct Slot {
+        uint64_t source=0;bool bound=false;
+        CataloguePointCasters casters;
+        NorthlightPointShadow::RefreshSchedule schedule;
+        NorthlightPointShadow::FaceCycle cycle;
+        bool heldLastTime=false;
+    };
+    std::array<Slot,MaxSlots> perSlot;
+    NorthlightPointShadow::SelectionTracker tracker;
+    std::string trackerMap;
+    std::shared_ptr<NorthlightGI::LocalSceneCache> geometry;   // one world-geometry cache shared by every slot's caster build
+    std::atomic<bool> logged{false};
+    uint32_t frame=0;
+};
+}

@@ -168,6 +168,9 @@ def shared_settings(settings, env, spell_fog_layer=False):
     if 'ActorShadows' in gated or 'catalogue_point_shadows' in settings:
         gated.setdefault('WorldShadows', 1)
         gated.setdefault('ShadowStrength', 0)
+    for kwarg, name in (('point_shadow_limit', 'POINT_SHADOW_LIMIT'), ('point_shadow_faces', 'POINT_SHADOW_FACES')):
+        if kwarg in settings:
+            env[f'NORTHLIGHT_TEST_{name}'] = str(int(settings.pop(kwarg)))
     if spell_fog_layer:
         gated.update(SpellLayer=1, SpellFog=1)
     for kwarg, name in TEST_FLAGS.items():
@@ -1975,8 +1978,7 @@ for bank in ('invalid', 'unexecuted'):
     assert dark == clear and 'EQUIPMENTLIGHTS' not in log, bank
 print(f'equipment lights: {eq_lit} receiver pixels lit by one light bank with Fog off; invalid and unexecuted banks add none')
 
-# The nearer blue source is first in the catalogue selection and casts no
-# shadow. The red source owns bank zero even though its selected index is one.
+# Lights-gi step 13: both lamps own a cube slot and cast. The nearer blue source is first in the catalogue selection.
 point_shadow_layer = out / 'catalogue-shadow/northlight'
 point_shadow_layer.mkdir(parents=True, exist_ok=True)
 for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
@@ -1992,36 +1994,28 @@ point_shadow_options = dict(lamp_options, directory=point_shadow_layer, haze_sce
 base, _ = run(3, catalogue_lamps=0, **point_shadow_options)
 unshadowed, _ = run(3, catalogue_lamps=1, **point_shadow_options)
 assert unshadowed != base and unshadowed[:SKY_ROWS] == base[:SKY_ROWS], 'the composite did not light the lamps'
-# Both lamps in the local-lighting buffer, unshadowed: the coverage the interim shadowed red lamp is measured against.
-reference, _ = run(3, catalogue_lamps=1, local_lighting_view=1, **point_shadow_options)
 shadowed, log = run(3, recreate=True, catalogue_lamps=1, catalogue_point_shadows=1,
                     catalogue_point_shadow='repeat', **point_shadow_options)
-assert log.count('CATALOGUEPOINTSHADOW fixture source=1 id=40 bank=0 faces=6') == 4, log[-2400:]
-assert log.count('CATALOGUEPOINTSHADOW caster cache ready map=Kalimdor id=40 triangles=2') == 2, log[-2400:]
+assert 'POINTSHADOW cubes ready slots=4' in log and 'POINTSHADOW refresh' in log, log[-2400:]
+assert 'POINTSHADOW unavailable' not in log, log[-2400:]
+assert log.count('CATALOGUEPOINTSHADOW caster cache ready map=Kalimdor id=40 triangles=2') >= 1, log[-2400:]
 assert shadowed[:SKY_ROWS] == unshadowed[:SKY_ROWS] == base[:SKY_ROWS]
-# The interim branch lights only the shadowed red lamp (into the world colour, before the composite); the composite adds the
-# blue lamp from the buffer. Red pixels are lit where the cached occluder lets the light through and stay at the base colour where it
-# shades them (the buffer's unshadowed red lamp covers both); the composite's own filtering is allowed one level of change.
-red_lamp = [(s, r, b) for a, ref, original in zip(shadowed, reference, base) for s, r, b in zip(a, ref, original) if r[2] > 4]
-affected = [x for x in red_lamp if x[0][2] <= x[2][2] + 2]
-assert len(affected) > 20 and len(red_lamp) - len(affected) > 20, (len(affected), len(red_lamp))
-assert all(s[3] == b[3] and s[2] >= b[2] - 2 for a, original in zip(shadowed, base) for s, b in zip(a, original)), \
-    'the interim lamp lit more than its own red light'
-# The blue lamp is in the buffer in both runs (only the red lamp leaves it), so its blue light is the same in the final image.
-assert all(abs(s[0] - u[0]) <= 2 for a, original in zip(shadowed, unshadowed) for s, u in zip(a, original)), 'the blue lamp changed'
-print(f'catalogue point shadow: {len(affected)} receiver pixels shaded of {len(red_lamp)} in the red lamp, blue source left to the buffer')
-# No lamp is lit twice: the shadowed lamp is out of the buffer, the other lamp's light is unchanged.
-view, view_log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='repeat', local_lighting_view=1,
-                     **point_shadow_options)
-assert 'LOCALLIGHTS active map=Kalimdor count=1 ' in view_log, view_log[-2400:]
-assert all(v[2] == 0 for row in view for v in row), 'the shadowed lamp is also in the local-lighting buffer'
-assert [[v[0] for v in row] for row in view] == [[r[0] for r in row] for row in reference], 'the blue lamp changed'
+# A cube can only remove light: no pixel gets brighter than the unshadowed composite, and the occluder shades some of it.
+assert all(s[i] <= u[i] + 2 for a, original in zip(shadowed, unshadowed) for s, u in zip(a, original) for i in range(3)), \
+    'a shadowed lamp added light'
+shaded = sum(any(s[i] < u[i] - 4 for i in range(3)) for a, original in zip(shadowed, unshadowed) for s, u in zip(a, original))
+assert 20 < shaded < W*H//2, shaded
+print(f'point shadow cubes: {shaded} receiver pixels shaded by two cube-shadowed lamps')
+# The limit and the face budget: one slot still lights both lamps (the second stays unshadowed); one face per frame converges on later frames.
+one, one_log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, point_shadow_limit=1, catalogue_point_shadow='repeat', **point_shadow_options)
+assert 'POINTSHADOW cubes ready slots=1' in one_log, one_log[-2400:]
+assert all(o[i] >= s[i] - 2 for a, original in zip(one, shadowed) for o, s in zip(a, original) for i in range(3)), 'one slot shaded more than two'
 budget, log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='budget', **point_shadow_options)
-assert budget == unshadowed and 'CATALOGUEPOINTSHADOW active' not in log, 'over-budget geometry reached the point atlas'
+assert budget == unshadowed and 'POINTSHADOW refresh' not in log, 'over-budget geometry reached the point cubes'
 assert 'reason=triangle limit exceeded' in log, log[-2400:]
 point_shadow_tile.unlink()
 incomplete, log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='missing', **point_shadow_options)
-assert incomplete == unshadowed and 'CATALOGUEPOINTSHADOW active' not in log, 'incomplete geometry reached the point atlas'
+assert incomplete == unshadowed and 'POINTSHADOW refresh' not in log, 'incomplete geometry reached the point cubes'
 assert 'reason=missing required tiles' in log, log[-2400:]
 
 # The reflector is offscreen and present only in the world cache. The GPU sees

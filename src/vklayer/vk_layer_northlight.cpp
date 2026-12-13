@@ -122,6 +122,7 @@
 #include "tideglass_underwater.h"
 #include "tideglass_static_mirror_state.h"
 #include "catalogue_lamps_state.h"
+#include "point_shadow_cubes_state.h"
 #include "receiver_marks_state.h"
 #include "local_probe_gi_state.h"
 #include "native_shadow_state.h"
@@ -354,7 +355,7 @@ struct Device {
     std::atomic<bool> staticSunActive{false},fogSunShadowActive{false},worldLightingLogged{false},worldCompositeActive{false};
     std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
-    nlvk::CataloguePointCasters cataloguePointCasters;
+    nlvk::PointShadowCubes pointCubes;
     nlvk::LocalProbeGi localProbeGi;
     bool staticSunFormat=false;
     std::mutex wakeLock;
@@ -1337,6 +1338,7 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "light_history.inl"
 #include "catalogue_lamps.inl"
 #include "local_lights.inl"
+#include "point_shadow_cubes.inl"
 #include "world_composite.inl"
 #include "catalogue_fog.inl"
 #include "local_probe_gi.inl"
@@ -3109,7 +3111,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    const bool ownedFrame=liquidSurface||staticSun||worldLighting||probeGi.valid||(directCatalogue&&s.lights.pointShadows);
+    const bool ownedFrame=liquidSurface||staticSun||worldLighting||probeGi.valid;
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     HostRowScope rowScope(cb);
@@ -3178,10 +3180,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     StaticSunFrame sunShadows;
     // Maps render here (world fog reads them); the apply runs after the pre-AO copy below, as on D3D9.
     const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,sunShadows);
-    // Interim until step 13: the one shadowed lamp is lit here; the local-lighting buffer below leaves it out.
-    int shadowedLamp=-1;
-    if(localLighting&&!r.broken&&!r.missing&&(shadowedLamp=drawCatalogueShadowedLamp(dev,cb,*f,state,s,localLamps,*water,*effect))>=0)
-        record(cb,"NORTHLIGHT_CATALOGUE_LAMPS_PASS");
     if(probeGi.valid&&!r.broken&&!r.missing&&drawLocalProbeGi(dev,cb,*f,state,s,probeGi,*water,*effect))
         record(cb,"NORTHLIGHT_LOCAL_PROBE_GI_PASS");
     unsigned actorDraws=0;
@@ -3209,10 +3207,9 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         drawLightHistory(dev,cb,*f,state,s,lighting);
         if(localLighting){
-            auto lamps=localLamps;
-            if(shadowedLamp>=0)removeLocalLamp(lamps,unsigned(shadowedLamp));
-            if((lighting.local=drawLocalLighting(dev,cb,*f,state,lamps,lighting))){
+            if((lighting.local=drawLocalLighting(dev,cb,*f,state,localLamps,lighting))){
                 record(cb,"NORTHLIGHT_LOCAL_LIGHTING_PASS");
+                if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,state,s,localLamps,lighting,*lighting.local))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
                 if(getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW"))localView=drawLocalLightingView(dev,cb,*f,*lighting.local);
 #endif

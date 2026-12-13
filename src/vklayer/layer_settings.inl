@@ -159,6 +159,12 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     if (s.lights.on || s.catalogueFog || s.equipmentFog || s.lights.pointShadows) {
         if (!s.lights.limit) s.lights.limit = 64;
         if (!s.lights.shadowDistance) s.lights.shadowDistance = 48;
+        if (s.lights.pointShadows) {
+            if (!s.lights.shadowLimit) s.lights.shadowLimit = 4;
+            if (!s.lights.facesPerFrame) s.lights.facesPerFrame = 6;
+            if (const char* v = getenv("NORTHLIGHT_TEST_POINT_SHADOW_LIMIT")) s.lights.shadowLimit = unsigned(atoi(v));
+            if (const char* v = getenv("NORTHLIGHT_TEST_POINT_SHADOW_FACES")) s.lights.facesPerFrame = unsigned(atoi(v));
+        }
     }
     flag("NORTHLIGHT_TEST_REGIONAL_FOG", s.regionalFog);
     flag("NORTHLIGHT_TEST_TIDEGLASS_SURFACE", s.tideglassSurface);

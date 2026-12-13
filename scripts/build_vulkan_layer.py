@@ -608,6 +608,27 @@ NL_VertexOut main([[vk::location(0)]] float3 position : POSITION0, [[vk::locatio
     return o;
 }
 '''
+# The static caster mirror's triangles come from a storage buffer (set 1, binding 0: words[1] = first face, words[2] =
+# first vertex, faces of 4 words = 3 vertex indices + material, vertices of 8 words = position, ..., uv at +6), drawn
+# non-indexed, 3 vertices per face; the vertex stage is D3D9's LocalShadowVS all the same.
+CASTER_ARENA_VERTEX = '''[[vk::binding(0, 1)]] StructuredBuffer<uint> CasterArena;
+struct NL_VertexOut {
+    float4 position : SV_Position;
+    [[vk::location(0)]] float2 uv : TEXCOORD0;
+    [[vk::location(1)]] float4 clip : TEXCOORD7;
+    [[vk::location(2)]] float4 diffuse : COLOR0;
+};
+NL_VertexOut main(uint id : SV_VertexID) {
+    uint face = CasterArena[1] + (id / 3) * 4;
+    uint vertex = CasterArena[2] + CasterArena[face + id % 3] * 8;
+    float3 position = asfloat(uint3(CasterArena[vertex], CasterArena[vertex + 1], CasterArena[vertex + 2]));
+    float2 uv = asfloat(uint2(CasterArena[vertex + 6], CasterArena[vertex + 7]));
+    LocalCaster c = LocalShadowVS(position, uv);
+    NL_VertexOut o;
+    o.position = c.position; o.uv = c.uv; o.clip = c.clip; o.diffuse = float4(1, 1, 1, 1);
+    return o;
+}
+'''
 CASTER_PIXEL = '''struct NL_Out { float4 native : SV_Target0; float4 depth : SV_Target1; };
 NL_Out main([[vk::location(0)]] float2 uv : TEXCOORD0, [[vk::location(1)]] float4 clip : TEXCOORD7,
             [[vk::location(2)]] float4 diffuse : COLOR0) {
@@ -660,6 +681,8 @@ def compile_world_lighting_stage(tool, generated, name, source, stage, table, ex
     (generated / (name + '.spv')).unlink()
     allowed = {*table.values(), *extra_bindings}
     for descriptor_set, binding in pass_bindings(spirv):
+        if (descriptor_set, binding) == (1, 0) and name == 'wl_LocalShadowArenaVS':
+            continue
         if descriptor_set != 0 or binding not in allowed:
             raise SystemExit(f'{name}: reads a descriptor (set {descriptor_set}, binding {binding}) outside its '
                              f'pass table {sorted(allowed)}; add the sampler to the table or fix the entry')
@@ -695,6 +718,7 @@ def compile_world_lighting(tool, generated):
     vertex = rebind_source(local, tables['Caster'], keep={'LocalFaceMatrix'},
                            cbuffer=('CasterRegs', CASTER_VERTEX_BINDING)) + CASTER_VERTEX
     build('LocalShadowVS', vertex, 'vert', 'Caster')
+    build('LocalShadowArenaVS', vertex.replace(CASTER_VERTEX, CASTER_ARENA_VERTEX), 'vert', 'Caster')
 
     accessors = [f'inline WorldLightingShader {name[0].lower() + name[1:]}() '
                  f'{{ return {{wl_{name}_spv, sizeof wl_{name}_spv}}; }}' for name, _ in outputs]

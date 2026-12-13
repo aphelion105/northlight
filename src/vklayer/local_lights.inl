@@ -3,15 +3,6 @@
 // LocalDirect1 / LocalDirect batches (glint variants where batchReflection picks one) compiled from D3D9's HLSL (world_lighting.h).
 // Step 8's WorldComposite reads it.
 
-// Drops slot `index` of a selection; the later slots shift down and the vacated slot is zero.
-void removeLocalLamp(NorthlightLocalLightSelection::Selection& s,unsigned index){
-    for(unsigned i=index;i+1<s.count;++i){
-        s.sources[i]=s.sources[i+1];s.position[i]=s.position[i+1];s.color[i]=s.color[i+1];s.fog[i]=s.fog[i+1];
-    }
-    --s.count;
-    s.sources[s.count]={};s.position[s.count]={};s.color[s.count]={};s.fog[s.count]={};
-}
-
 // The one source that adds a reflection glint (world_local_lighting.h:39-56, direct lamps only; point slots are step 13), -1 for none.
 // `gain` is the Materials family's local surface specular (D3D9: foreverCelestial and a valid material palette); 0 until it is wired.
 int localReflectedLamp(const NorthlightLocalLightSelection::Selection& lamps,const float* camera,float gain,unsigned budgetLevel){

@@ -1,0 +1,323 @@
+// D3D9's point-shadow cubes (src/world/world_point_rendering.inl, src/shadows/point_shadow_face_pass.h), step 13 of the lights-gi plan.
+// Each selected light owns one slot of a 6*slots layer R32F image (256x256 faces, CUBE_COMPATIBLE) plus a cube view of its six layers. A face is
+// drawn with D3D9's caster shaders (LocalShadowArenaVS = LocalShadowVS over the static caster mirror, LocalShadowPS), the face matrix of
+// point_shadow_clip.h and a shared 256x256 depth image; faces are cleared to 1 first, as D3D9 does. The LocalLighting* passes then subtract
+// the occluded part of every shadowed light from the local-lighting buffer. Refresh timing comes from point_shadow_schedule.h (step 12).
+// Not built (DECISIONS): skinned and rigid actor casters, alpha-tested casters, the static-face cache.
+
+constexpr VkDeviceSize PointCubeRecord=512;   // per face: the face matrix at +0, LocalMaterial/LocalSphere at +256
+
+bool pointCubesCreate(Device* dev,unsigned slots){
+    using nlvk::PointShadowCubes;
+    auto& c=dev->pointCubes;
+    const VkDevice device=dev->handle;
+    auto image=[&](VkImage& handle,VkDeviceMemory& memory,VkFormat format,uint32_t size,uint32_t layers,VkImageCreateFlags flags,VkImageUsageFlags usage){
+        VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ic.flags=flags;ic.imageType=VK_IMAGE_TYPE_2D;ic.format=format;ic.extent={size,size,1};ic.mipLevels=1;ic.arrayLayers=layers;
+        ic.samples=VK_SAMPLE_COUNT_1_BIT;ic.tiling=VK_IMAGE_TILING_OPTIMAL;ic.usage=usage;ic.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+        if(dev->CreateImage(device,&ic,nullptr,&handle)!=VK_SUCCESS)return false;
+        VkMemoryRequirements req{};dev->GetImageMemoryRequirements(device,handle,&req);
+        VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
+        return mi.memoryTypeIndex!=~0u&&dev->AllocateMemory(device,&mi,nullptr,&memory)==VK_SUCCESS&&dev->BindImageMemory(device,handle,memory,0)==VK_SUCCESS;
+    };
+    auto view=[&](VkImageView& out,VkImage handle,VkImageViewType type,VkFormat format,VkImageAspectFlags aspect,uint32_t layer,uint32_t layers){
+        VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vc.image=handle;vc.viewType=type;vc.format=format;vc.subresourceRange={aspect,0,1,layer,layers};
+        return dev->CreateImageView(device,&vc,nullptr,&out)==VK_SUCCESS;
+    };
+    constexpr auto Colour=VK_FORMAT_R32_SFLOAT;
+    if(!image(c.colour,c.colourMemory,Colour,PointShadowCubes::Size,slots*PointShadowCubes::Faces,VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT,
+              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_SAMPLED_BIT))return false;
+    for(unsigned slot=0;slot<slots;++slot){
+        if(!view(c.cubeViews[slot],c.colour,VK_IMAGE_VIEW_TYPE_CUBE,Colour,VK_IMAGE_ASPECT_COLOR_BIT,slot*PointShadowCubes::Faces,PointShadowCubes::Faces))return false;
+        for(unsigned face=0;face<PointShadowCubes::Faces;++face)
+            if(!view(c.faceViews[slot*PointShadowCubes::Faces+face],c.colour,VK_IMAGE_VIEW_TYPE_2D,Colour,VK_IMAGE_ASPECT_COLOR_BIT,
+                     slot*PointShadowCubes::Faces+face,1))return false;
+    }
+    if(!image(c.depth,c.depthMemory,VK_FORMAT_D32_SFLOAT,PointShadowCubes::Size,1,0,VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)||
+       !view(c.depthView,c.depth,VK_IMAGE_VIEW_TYPE_2D,VK_FORMAT_D32_SFLOAT,VK_IMAGE_ASPECT_DEPTH_BIT,0,1))return false;
+    // LocalShadowPS declares LocalAlpha (s0); it is read only by alpha-tested casters, which the layer does not draw (LocalMaterial.w < 0).
+    if(!image(c.alpha,c.alphaMemory,VK_FORMAT_R8_UNORM,1,1,0,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)||
+       !view(c.alphaView,c.alpha,VK_IMAGE_VIEW_TYPE_2D,VK_FORMAT_R8_UNORM,VK_IMAGE_ASPECT_COLOR_BIT,0,1))return false;
+
+    // One subpass: the face (cleared to 1, left readable) and the shared depth (cleared, discarded).
+    const VkAttachmentDescription attachments[2]={
+        {0,Colour,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_CLEAR,VK_ATTACHMENT_STORE_OP_STORE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+         VK_ATTACHMENT_STORE_OP_DONT_CARE,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {0,VK_FORMAT_D32_SFLOAT,VK_SAMPLE_COUNT_1_BIT,VK_ATTACHMENT_LOAD_OP_CLEAR,VK_ATTACHMENT_STORE_OP_DONT_CARE,VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+         VK_ATTACHMENT_STORE_OP_DONT_CARE,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL}};
+    const VkAttachmentReference colourRef{0,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},depthRef{1,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};subpass.pipelineBindPoint=VK_PIPELINE_BIND_POINT_GRAPHICS;subpass.colorAttachmentCount=1;
+    subpass.pColorAttachments=&colourRef;subpass.pDepthStencilAttachment=&depthRef;
+    const VkPipelineStageFlags tests=VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    const VkPipelineStageFlags work=tests|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const VkAccessFlags writes=VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    const VkSubpassDependency deps[2]={
+        {VK_SUBPASS_EXTERNAL,0,work|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,work|VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+         writes|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,writes|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_UNIFORM_READ_BIT,0},
+        {0,VK_SUBPASS_EXTERNAL,work,work|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,writes,
+         writes|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT,0}};
+    VkRenderPassCreateInfo rc{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    rc.attachmentCount=2;rc.pAttachments=attachments;rc.subpassCount=1;rc.pSubpasses=&subpass;rc.dependencyCount=2;rc.pDependencies=deps;
+    if(dev->CreateRenderPass(device,&rc,nullptr,&c.pass)!=VK_SUCCESS)return false;
+    for(unsigned i=0;i<slots*PointShadowCubes::Faces;++i){
+        const VkImageView views[2]={c.faceViews[i],c.depthView};
+        VkFramebufferCreateInfo fc{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fc.renderPass=c.pass;fc.attachmentCount=2;fc.pAttachments=views;fc.width=fc.height=PointShadowCubes::Size;fc.layers=1;
+        if(dev->CreateFramebuffer(device,&fc,nullptr,&c.framebuffers[i])!=VK_SUCCESS)return false;
+    }
+
+    // Set 0: LocalAlpha (s0), the caster pixel constants (binding 16) and the face matrix (vertex binding 18), the last two dynamic.
+    const VkDescriptorSetLayoutBinding bindings[3]={
+        {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
+        {RegsBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
+        {nlvk::kCasterVertexBinding,VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr}};
+    VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};dl.bindingCount=3;dl.pBindings=bindings;
+    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,2}};
+    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=2;pc.pPoolSizes=sizes;
+    VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sc.magFilter=sc.minFilter=VK_FILTER_NEAREST;sc.addressModeU=sc.addressModeV=sc.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if(dev->CreateDescriptorSetLayout(device,&dl,nullptr,&c.setLayout)!=VK_SUCCESS||dev->CreateDescriptorPool(device,&pc,nullptr,&c.pool)!=VK_SUCCESS||
+       dev->CreateSampler(device,&sc,nullptr,&c.sampler)!=VK_SUCCESS)return false;
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=c.pool;ai.descriptorSetCount=1;ai.pSetLayouts=&c.setLayout;
+    if(dev->AllocateDescriptorSets(device,&ai,&c.set)!=VK_SUCCESS)return false;
+
+    VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bc.size=VkDeviceSize(slots)*PointShadowCubes::Faces*PointCubeRecord;bc.usage=VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if(dev->CreateBuffer(device,&bc,nullptr,&c.constants)!=VK_SUCCESS)return false;
+    VkMemoryRequirements req{};dev->GetBufferMemoryRequirements(device,c.constants,&req);
+    VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};mi.allocationSize=req.size;mi.memoryTypeIndex=deviceMemoryType(dev,req.memoryTypeBits);
+    if(mi.memoryTypeIndex==~0u||dev->AllocateMemory(device,&mi,nullptr,&c.constantsMemory)!=VK_SUCCESS||
+       dev->BindBufferMemory(device,c.constants,c.constantsMemory,0)!=VK_SUCCESS)return false;
+    const VkDescriptorImageInfo alpha{c.sampler,c.alphaView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorBufferInfo buffer{c.constants,0,64};
+    VkWriteDescriptorSet writes2[3]{};
+    for(auto& w:writes2){w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;w.dstSet=c.set;w.descriptorCount=1;}
+    writes2[0].dstBinding=0;writes2[0].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;writes2[0].pImageInfo=&alpha;
+    writes2[1].dstBinding=RegsBinding;writes2[1].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;writes2[1].pBufferInfo=&buffer;
+    writes2[2].dstBinding=nlvk::kCasterVertexBinding;writes2[2].descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;writes2[2].pBufferInfo=&buffer;
+    dev->UpdateDescriptorSets(device,3,writes2,0,nullptr);
+
+    // Set 1 is the static mirror's caster arena (storage buffer), as in the Native atlas pass.
+    if(!staticMirrorLayout(dev))return false;
+    const VkDescriptorSetLayout layouts[]={c.setLayout,dev->host.staticMirror.setLayout};
+    VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};plc.setLayoutCount=2;plc.pSetLayouts=layouts;
+    if(dev->CreatePipelineLayout(device,&plc,nullptr,&c.layout)!=VK_SUCCESS)return false;
+
+    auto module=[&](const nlvk::WorldLightingShader& shader){
+        auto& cached=dev->host.modules[shader.code];
+        if(!cached){
+            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=shader.bytes;ci.pCode=shader.code;
+            if(dev->CreateShaderModule(device,&ci,nullptr,&cached)!=VK_SUCCESS)cached=VK_NULL_HANDLE;
+        }
+        return cached;
+    };
+    const VkShaderModule vs=module(nlvk::localShadowArenaVS()),fs=module(nlvk::localShadowPS());
+    if(!vs||!fs)return false;
+    const VkPipelineShaderStageCreateInfo stages[2]={
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_VERTEX_BIT,vs,"main",nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_FRAGMENT_BIT,fs,"main",nullptr}};
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.scissorCount=1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode=VK_POLYGON_MODE_FILL;rs.cullMode=VK_CULL_MODE_NONE;rs.frontFace=VK_FRONT_FACE_COUNTER_CLOCKWISE;rs.lineWidth=1.f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    ds.depthTestEnable=ds.depthWriteEnable=VK_TRUE;ds.depthCompareOp=VK_COMPARE_OP_LESS_OR_EQUAL;
+    VkPipelineColorBlendAttachmentState blend{};blend.colorWriteMask=0xf;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&blend;
+    const VkDynamicState dynamic[2]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};dy.dynamicStateCount=2;dy.pDynamicStates=dynamic;
+    VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gp.stageCount=2;gp.pStages=stages;gp.pVertexInputState=&vi;gp.pInputAssemblyState=&ia;gp.pViewportState=&vp;gp.pRasterizationState=&rs;
+    gp.pMultisampleState=&ms;gp.pDepthStencilState=&ds;gp.pColorBlendState=&cb;gp.pDynamicState=&dy;gp.layout=c.layout;gp.renderPass=c.pass;
+    if(dev->createNorthlightPipeline(gp,&c.pipeline)!=VK_SUCCESS)return false;
+
+    c.slots=slots;
+    return true;
+}
+
+// Under hostLock. False: point shadows are unavailable on this device (logged once).
+bool pointCubesEnsure(Device* dev,unsigned slots){
+    auto& c=dev->pointCubes;
+    if(c.tried)return c.ok;
+    c.tried=true;
+    c.ok=slots&&slots<=nlvk::PointShadowCubes::MaxSlots&&hostInit(dev)&&pointCubesCreate(dev,slots);
+    c.geometry=std::make_shared<NorthlightGI::LocalSceneCache>(NorthlightGI::LocalSceneCache::Limits{8ull*1024*1024});
+    if(!c.ok)logf("POINTSHADOW unavailable: cube image, render pass or pipeline could not be created (slots=%u)",slots);
+    else logf("POINTSHADOW cubes ready slots=%u size=%u",slots,nlvk::PointShadowCubes::Size);
+    return c.ok;
+}
+
+// D3D9's per-frame point-shadow work: select slots, refresh their cubes, then subtract each shadowed light from `local`.
+// `lamps` is the frame's whole selection (the direct batches already added every lamp's unshadowed light).
+// Returns the number of slots whose cube was subtracted.
+unsigned drawPointShadows(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
+                          const NorthlightLocalLightSelection::Selection& lamps,const WorldLightingFrame& lighting,const HostTarget& local){
+    using nlvk::PointShadowCubes;
+    const auto& config=settings.lights;
+    if(!config.pointShadows||!config.shadowLimit||!lamps.count||!lighting.normals||!lighting.baseline||!lighting.zero)return 0;
+    auto& c=dev->pointCubes;
+    {
+        std::lock_guard<std::mutex> guard(hostLock);
+        if(!pointCubesEnsure(dev,config.shadowLimit))return 0;
+    }
+    if(!c.ok)return 0;
+    const uint32_t now=uint32_t(GetTickCount64());
+    const auto view=catalogueLampView(state,frame.world.key.w,frame.world.key.h);
+    if(c.trackerMap!=state.map){
+        c.tracker.reset();c.trackerMap=state.map;
+        for(auto& slot:c.perSlot){slot.bound=false;slot.schedule.invalidate();slot.cycle.reset();slot.casters.resident.reset();slot.casters.pending={};}
+    }
+    const auto picks=c.tracker.update(lamps.sources.data(),lamps.count,state.position,std::min(config.shadowLimit,c.slots),now,&view,
+                                      float(config.shadowDistance));
+    struct Work {unsigned slot;unsigned faces;std::shared_ptr<const DeviceArena> casters;};
+    std::vector<Work> work;
+    unsigned cold=0;
+    const NorthlightShadowRefreshBudget budget(config.refreshCpuMs,std::chrono::steady_clock::duration::zero());
+    const unsigned coldLimit=NorthlightPointShadow::coldCubeLimit(false,0);
+    for(unsigned slotIndex=0;slotIndex<c.slots;++slotIndex){
+        auto& slot=c.perSlot[slotIndex];
+        const auto& pick=picks[slotIndex];
+        if(pick.index<0){slot.bound=false;slot.schedule.invalidate();slot.cycle.reset();slot.casters.resident.reset();continue;}
+        const auto& light=lamps.sources[pick.index];
+        if(!slot.bound||slot.source!=light.sourceId){
+            slot.bound=true;slot.source=light.sourceId;slot.schedule.invalidate();slot.cycle.reset();slot.heldLastTime=false;
+            slot.casters.resident.reset();slot.casters.residentKey={};slot.casters.rejectedKey={};
+        }
+        // The static casters, cropped to this light's range around it.
+        nlvk::CataloguePointCasters::Key key{state.map,light.sourceId,{light.position[0],light.position[1],light.position[2],light.attenuationEnd}};
+        const auto casters=cataloguePointCasters(dev,slot.casters,c.geometry,key);
+        const bool ready=casters&&casters->faceCount;
+        const uint64_t generation=ready?uint64_t(reinterpret_cast<uintptr_t>(casters.get())):0;
+        if(!ready){slot.schedule.invalidate();continue;}
+        const bool changed=!NorthlightPointShadow::sameCube(slot.schedule.light,light);
+        if(!slot.schedule.due(now,light,generation,0,false,config.refreshMs)){slot.heldLastTime=false;continue;}
+        if(slot.schedule.usable&&slot.schedule.complete){
+            NorthlightPointShadow::HoldInput input;
+            input.previous=&slot.schedule;input.now=now;input.refreshMs=config.refreshMs;input.frame=c.frame;input.slot=slotIndex;
+            input.previouslyHeld=slot.heldLastTime;input.lightChanged=changed;input.adaptiveRefresh=config.adaptiveRefresh;
+            if(NorthlightPointShadow::holdDecision(input,budget).hold){slot.heldLastTime=true;continue;}
+        }
+        slot.heldLastTime=false;
+        const bool coldCube=!slot.schedule.usable;
+        if(NorthlightPointShadow::deferCold(coldCube,cold,coldLimit)){c.tracker.defer(slotIndex);continue;}
+        cold+=coldCube;
+        const unsigned weights[6]={};
+        const auto choice=NorthlightPointShadow::chooseFaces(slot.schedule,slot.cycle,config.facesPerFrame,weights,changed,casters!=nullptr,now,generation);
+        work.push_back({slotIndex,choice.faces,casters});
+        const bool finished=choice.cycling?slot.cycle.advance():true;
+        if(finished)slot.schedule.commit(now,light,generation);
+    }
+    ++c.frame;
+
+    // Face passes. Constants first (CmdUpdateBuffer is not allowed inside a render pass), then one pass per face.
+    if(!work.empty()){
+        HostStage timing(dev,cb,"point shadow faces");
+        if(!c.alphaReady){
+            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=c.alpha;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+            dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+            c.alphaReady=true;
+        }
+        for(const auto& item:work){
+            const auto& light=lamps.sources[picks[item.slot].index];
+            const float inner=NorthlightPointShadow::attachedInner(light,config.attachedInner);
+            const float sphere[4]={light.attenuationEnd*light.attenuationEnd,1.f/PointShadowCubes::Size,inner>0&&inner<light.attenuationEnd?inner*inner:0.f,0.f};
+            const float material[4]={1.f,1.f,1.f,-1.f};   // opaque: no alpha test
+            for(unsigned face=0;face<PointShadowCubes::Faces;++face){
+                if(!(item.faces&(1u<<face)))continue;
+                float matrix[16];
+                if(!NorthlightPointShadow::faceMatrix(light.position,.1f,light.attenuationEnd,face,matrix,PointShadowCubes::Size))continue;
+                const VkDeviceSize at=VkDeviceSize(item.slot*PointShadowCubes::Faces+face)*PointCubeRecord;
+                dev->CmdUpdateBuffer(cb,c.constants,at,64,matrix);
+                float pixel[8];std::memcpy(pixel,material,16);std::memcpy(pixel+4,sphere,16);
+                dev->CmdUpdateBuffer(cb,c.constants,at+256,32,pixel);
+            }
+        }
+        VkMemoryBarrier uploaded{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        uploaded.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;uploaded.dstAccessMask=VK_ACCESS_UNIFORM_READ_BIT;
+        dev->CmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,1,&uploaded,0,nullptr,0,nullptr);
+        VkClearValue clears[2]{};clears[0].color.float32[0]=clears[0].color.float32[1]=clears[0].color.float32[2]=clears[0].color.float32[3]=1.f;
+        clears[1].depthStencil={1.f,0};
+        const VkViewport viewport{0,float(PointShadowCubes::Size),float(PointShadowCubes::Size),-float(PointShadowCubes::Size),0,1};   // D3D9's y-up clip space
+        const VkRect2D bounds{{0,0},{PointShadowCubes::Size,PointShadowCubes::Size}};
+        unsigned faces=0;
+        for(const auto& item:work){
+            for(unsigned face=0;face<PointShadowCubes::Faces;++face){
+                if(!(item.faces&(1u<<face)))continue;
+                const unsigned index=item.slot*PointShadowCubes::Faces+face;
+                const VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,nullptr,c.pass,c.framebuffers[index],bounds,2,clears};
+                dev->CmdBeginRenderPass(cb,&begin,VK_SUBPASS_CONTENTS_INLINE);
+                dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.pipeline);
+                dev->CmdSetViewport(cb,0,1,&viewport);dev->CmdSetScissor(cb,0,1,&bounds);
+                const VkDescriptorSet sets[2]={c.set,item.casters->set};
+                const uint32_t offsets[2]={uint32_t(VkDeviceSize(index)*PointCubeRecord+256),uint32_t(VkDeviceSize(index)*PointCubeRecord)};   // bindings 16, 18
+                dev->CmdBindDescriptorSets(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,c.layout,0,2,sets,2,offsets);
+                dev->CmdDraw(cb,item.casters->faceCount*3,1,0,0);
+                dev->CmdEndRenderPass(cb);
+                ++faces;
+            }
+            std::lock_guard<std::mutex> guard(hostLock);
+            auto& pins=frame.staticMirrorPins;
+            if(std::find(pins.begin(),pins.end(),item.casters)==pins.end())pins.push_back(item.casters);
+        }
+        const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
+        if(!c.logged.exchange(true)||(present&&present%600==0))
+            logf("POINTSHADOW refresh map=%s slots=%u faces=%u limit=%u",state.map,unsigned(work.size()),faces,config.shadowLimit);
+    }
+
+    // The subtract passes: one LocalLighting* per slot whose cube holds a complete draw of its light.
+    const bool soft=settings.shadow.soft;
+    const float gain=.81f*NorthlightLocalLightSelection::nightGain(NorthlightRegionalFog::nightFactor(state.dayFraction));
+    const float sunlitCut=NorthlightLocalLightSelection::sunlitCut(1.f,lighting.shadowed);
+    const uint32_t width=frame.world.key.w,height=frame.world.key.h;
+    float rows[14][4];
+    std::memcpy(rows,lighting.rows,sizeof rows);   // c0-c6: the camera rows of the lighting pass (image, projection, depth range, inverse view)
+    std::fill_n(rows[7],4*7,0.f);                  // c7-c13 are this pass's own
+    unsigned drawn=0;
+    HostStage timing(dev,cb,"point shadow lighting");
+    for(unsigned slotIndex=0;slotIndex<c.slots;++slotIndex){
+        const auto& pick=picks[slotIndex];
+        auto& slot=c.perSlot[slotIndex];
+        if(pick.index<0||!slot.bound||!slot.schedule.usable||pick.gain<=0)continue;
+        const auto& light=lamps.sources[pick.index];
+        const auto& colour=lamps.color[pick.index];
+        rows[2][1]=0.f;rows[2][2]=pick.gain;rows[2][3]=.025f;
+        const float start=std::min(light.attenuationStart,light.attenuationEnd*.9f);
+        rows[7][0]=light.position[0];rows[7][1]=light.position[1];rows[7][2]=light.position[2];
+        rows[7][3]=1.f/std::max(light.attenuationEnd-start,.05f);
+        rows[8][0]=colour[0];rows[8][1]=colour[1];rows[8][2]=colour[2];rows[8][3]=light.attenuationEnd;
+        rows[9][0]=.1f;rows[9][1]=light.attenuationEnd;rows[9][2]=1.f/PointShadowCubes::Size;rows[9][3]=1.f;
+        rows[10][0]=gain;rows[10][1]=sunlitCut;rows[10][2]=lighting.rows[20][2];rows[10][3]=0.f;
+        rows[11][0]=state.lightDirection[0];rows[11][1]=state.lightDirection[1];rows[11][2]=state.lightDirection[2];
+        // The cube is drawn about this light's position (no motion of a cached cube): zero offset.
+        HostPass pass;
+        const auto shader=soft?nlvk::localLightingPcss():nlvk::localLighting();
+        pass.name="local lighting shadow";pass.code=shader.code;pass.bytes=shader.bytes;
+        pass.target=&local;pass.loadTarget=true;pass.rows=rows;pass.rowCount=14;
+        for(auto& texture:pass.textures)texture={lighting.zero->view};
+        pass.textures[nlvk::worldlighting::localLighting::LocalDepth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        pass.textures[nlvk::worldlighting::localLighting::LocalCube]={c.cubeViews[slotIndex]};
+        pass.textures[nlvk::worldlighting::localLighting::LocalNormals]={lighting.normals->view};
+        pass.textures[nlvk::worldlighting::localLighting::LocalBaseline]={lighting.baseline->view};
+        // additive: the shader returns the (negative) occluded light
+        pass.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,
+                    VK_BLEND_OP_ADD,VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT};
+        const std::array<std::array<float,4>,1> sphere={{{light.position[0],light.position[1],light.position[2],light.attenuationEnd}}};
+        const auto rect=view.valid?NorthlightLocalLightScissor::batchRect(view,sphere,1):NorthlightLocalLightScissor::Rect{0,0,long(local.w),long(local.h)};
+        if(!rect.area())continue;
+        pass.scissor={{int32_t(rect.left),int32_t(rect.top)},{uint32_t(rect.right-rect.left),uint32_t(rect.bottom-rect.top)}};
+        HostDrawState prepared;
+        {
+            std::lock_guard<std::mutex> guard(hostLock);
+            if(!hostPrepareDraw(dev,frame,pass,prepared))continue;
+        }
+        hostRecordDraw(dev,cb,frame,pass,prepared);
+        ++drawn;
+    }
+    (void)width;(void)height;
+    return drawn;
+}

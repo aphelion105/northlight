@@ -24,3 +24,13 @@
   - `matchesAuthored` is unchanged: with `catalogueFog` on, the selection already holds the equipment light, so `appendEquipmentFog` finds it as a duplicate and adds no second glow (no doubling). With `catalogueFog` off the selection is not used for fog and the append works as before. The existing equipment-fog GPU asserts stand (those runs have LocalLights=0).
   - First frame: the equipment `Tracker` publishes nothing on its first publication (dt=0) and fades in over `FadeSeconds`, as on D3D9. The GPU case therefore renders 12 extra frames 50 ms apart (new fixture knob `NORTHLIGHT_TEST_EXTRA_FRAMES`, `run(extra_frames=n)`); new gated kwarg `equipment_lights` (`EquipmentLights`, family Lights).
   - Particle lights are skipped (step 11): `particleLights.publish` has no particle input, so `additional` carries equipment lights only and `immediate` stays empty.
+
+## Step 13 — Point-shadow cubes (deviations)
+
+- **Actor casters not built.** Skinned and rigid actors do not cast lamp shadows yet: the cube faces draw static mirror geometry only (`cataloguePointCasters`, per slot, one shared `LocalSceneCache`; 16,384-face / 8 MiB budget kept). `actorReplayWanted` is not driven from `settings.lights.pointShadows`. Why: the actor replay's cube-face vertex twin is a separate piece of work; static casters give the lamp shadows of the world.
+- **No alpha test on static casters.** `LocalMaterial.w = -1`, so foliage and cut-outs cast their full rectangles. A 1x1 white `LocalAlpha` image fills s0.
+- **No static-face cache.** Every refresh redraws the static casters of the faces it picks (AC-12 cost risk). COLOR1 is unbound, so `LocalShadowPS`'s depth copy is discarded.
+- **Refresh budget.** `NorthlightShadowRefreshBudget` is given `ShadowRefreshCpuMs` and a directional time of 0 (the layer does not measure its directional CPU time). Cold-cube limit uses `coldCubeLimit(false, 0)` (no replay count).
+- **Subtract pass.** The `LocalLighting*` shaders already return negative light, so the pass blends ONE/ONE with `OP_ADD` into the half-res local buffer. The cube offset (c13.xyz) is 0: cubes are drawn about the light's current position.
+- **Not yet covered by a GPU test:** `PointShadowFacesPerFrame=1` and the attached-light inner sphere.
+
