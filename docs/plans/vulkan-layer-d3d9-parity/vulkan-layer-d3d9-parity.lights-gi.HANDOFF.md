@@ -1,19 +1,21 @@
 # Lights/GI plan: handoff for step 10 onwards
 
-Read first: `vulkan-layer-d3d9-parity.lights-gi.PLAN.md` (the plan), then `...lights-gi.DECISIONS.md` (per-step deviations; append yours there). This file is the current state as of 2026-12-12. Nothing is committed; some files are staged (`git add`), none committed. Never commit unless the user asks.
+Read first: `vulkan-layer-d3d9-parity.lights-gi.PLAN.md` (the plan), then `...lights-gi.DECISIONS.md` (per-step deviations; append yours there). This file is the current state as of 2026-12-13. Steps 1-9 are committed (step 5 in `55759cd1`, steps 5-9 in `ebda092a`); nothing is staged. Never commit unless the user asks.
+
+The plan was re-checked against `main` = `5b6befcc` on 2026-12-13, after six later commits (`43017b7e` Index menu, `439a8d45`, `668f1800` night sky/ridge, `2e8125f5`, `51476757` probe bounce, `d70de698`). Its citations stay at `e843d3a7`; find code by symbol.
 
 ## Status
 
 | Step | State |
 |---|---|
-| 1-5 | Done (committed up to step 5 in `55759cd1`). |
+| 1-5 | Done. |
 | 6 light history | Done. `src/vklayer/light_history.inl`. |
 | 7 local-lighting buffer | Done. `local_lights.inl`; interim single shadowed lamp stays in `catalogue_lamps.inl` until step 13. |
 | 8 WorldComposite + post-composite copy | Done. `world_composite.inl`. |
 | 9 Part A probe | Done (run twice on the stock client). `light_probe.inl`. |
 | 9 Part B marks | Built and tested on the fixture, but **inert on the stock client** (see below). `receiver_marks.inl`, `receiver_marks_state.h`, `receiverKind` in `vklayer_logic.h`; pure mark functions moved into `src/world/receiver_light_bank.h`. |
 | 10 equipment lights | **Next.** Not started. |
-| 11 particle lights | **Skipped by the user's decision.** Probe showed particle textures are optimal-tiled (not CPU-readable); D3D9's estimate needs CPU texture samples. Note it on the `EquipmentLights` row at step 17. Do not build `particle_light_estimate.h`. `LocalFlash` batches stay wired but get no particle lights. |
+| 11 particle lights | **Skipped by the user's decision.** Probe showed particle textures are optimal-tiled (not CPU-readable); D3D9's estimate needs CPU texture samples. `EquipmentLights` stays Approximated with the note "spell/particle lights not built", on the user's explicit sign-off at step 17. Do not build `particle_light_estimate.h`. `LocalFlash` batches stay wired but get no particle lights. |
 | 12-16 | Not started. |
 | 17, 18 | User acceptance reviews; user sign-off needed. |
 
@@ -29,9 +31,14 @@ Read first: `vulkan-layer-d3d9-parity.lights-gi.PLAN.md` (the plan), then `...li
 ## What the next agent should do
 
 1. Read PLAN steps 10, 12-16 (steps 17-18 are the user's). Skip step 11. In step 10, `particleLights.publish` has no particle input; feed `additional`/`immediate` from equipment lights only.
-2. Step 10 (equipment lights from light banks): actor replay ops flagged `equipmentBank` in `equipment_fog.inl` (BankRow=34, 44 floats). New `src/vklayer/equipment_lights.inl`, gate `settings.lights.equipment`.
-3. Steps 12, 14, 15 edit shared D3D9 code (`src/world`, `src/lights`, `src/gi`, `src/proxy`, `src/core`, `src/shadows`): run the shared-code checks (below).
-4. Step 16 must update `scripts/benchmark_gameplay.py` and `tests/test_gameplay_benchmark.py`: they still parse the removed `CATALOGUELAMPS` line (replaced by `LOCALLIGHTS`) and other lines that steps 13-14 reshape.
+2. Step 10 (equipment lights from light banks): actor replay ops flagged `equipmentBank` in `equipment_fog.inl` (BankRow=34, 44 floats). New `src/vklayer/equipment_lights.inl`, gate `settings.lights.equipment`. Watch:
+   - capture, actor replay and the early spell stamp follow `equipmentFogWanted`, which needs Fog; drive them from `settings.lights.equipment` too;
+   - the read must run before `catalogueLamps` (its `Tracker::update` takes the equipment output in place of `nullptr,0,nullptr,0`);
+   - `state.hazeInputs` also supplies the projection rows and frame stamp the bank read checks; look for a fog-independent projection first, else keep it and log the gap in DECISIONS.
+3. Step 12: extend the existing `tests/test_point_shadow_schedule.cpp/.py` (do not create new ones), update the source-text asserts in that `.py`, `test_capture_skip_wiring.py` and `test_render_thread_probe.py`, and include D3D9's cold-cube cap.
+4. Step 13: rewrite `ownedFrame`'s `directCatalogue&&s.lights.pointShadows` term; check D3D9's static-face cache and `actorReplayWanted` before building. Step 14: keep the sun term scaled by `probeDirectWeight(orbit)` (user decision; keeps the night GPU case at the end of the probe GI block passing), delete `directCatalogue`, lift the `CatalogueLamps::Capacity` cap. Step 15: add `gi.dynamicProbes` to `actorReplayWanted`.
+5. Steps 12, 14, 15 edit shared D3D9 code (`src/world`, `src/lights`, `src/gi`, `src/proxy`, `src/core`, `src/shadows`): run the shared-code checks (below). At the next gpu run, copy the failing test names from `out/gpu-baseline.log` (gitignored) into DECISIONS.
+6. Step 16 must update `scripts/benchmark_gameplay.py` and `tests/test_gameplay_benchmark.py`: they still parse the removed `CATALOGUELAMPS` line (replaced by `LOCALLIGHTS`) and other lines that steps 13-14 reshape; `layer_shadows_requested` must also be true for evidence `Lights`/`Gi`.
 
 ## Validation commands (repo root)
 
@@ -57,4 +64,6 @@ Last known results: vklayer 9/9, source 39/39, architecture 82/82, package ok, `
 - Step 8 gates-off "byte-equal" is not a golden comparison; it relies on the unchanged code path. `HostTimer::Stages` was raised 16 to 32.
 - One agent deleted an untracked 10 MB file named `nul` in the repo root (a Windows reserved-name artifact); nothing tracked was affected.
 - Probes that need the user: none outstanding. The M2 probe session is no longer required.
+- Since `668f1800`, D3D9's `WorldComposite` reads c80.z as the WDL ridge tint (c84-87 `Ridge*`); the layer writes 0, which keeps it neutral. Rebuilding the layer regenerates the composite SPIR-V from the changed HLSL.
+- Step 17 must also record the client SHA-256 and the bank-row layout (above) in DECISIONS (AC-9a).
 - Acceptance review at step 17/18 needs the user: the Lights-on, no-lamps output differs from slice 3 by max 47 on one channel, mean 0.055 (logged for the review).
