@@ -1,7 +1,7 @@
 #version 450
-#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
 #extension GL_GOOGLE_include_directive : require
-#endif
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
 layout(location = 0) in vec2 uv;
 layout(set = 0, binding = 1) uniform sampler2D depth;
 #ifndef NORTHLIGHT_VKLAYER_ATMOSPHERE
@@ -30,12 +30,6 @@ float density(vec3 point) {
     if (altitude < 0.0 || coverage <= 0.0) return 0.0;
     return regionalDensity(field, altitude) * coverage;
 }
-
-#ifdef SPELL_FOG_CURVE
-vec3 nlDecodeSrgb(vec3 c) {
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
-}
-#endif
 
 float shaftPhase(vec3 ray, vec3 light) {
     float cosine = dot(ray, normalize(light));
@@ -121,8 +115,8 @@ void main() {
     float direct = directWeight > 0.0 ? directWeight * shaftPhase(ray, regs.c[16].xyz) : 0.0;
     float additional = alternateWeight > 0.0 ? alternateWeight * shaftPhase(ray, regs.c[106].xyz) : 0.0;
 #ifdef SPELL_FOG_CURVE
-    vec3 ambient = nlDecodeSrgb(regs.c[18].rgb) * 0.35;
-    vec3 shaft = (regs.c[17].rgb * direct + regs.c[107].rgb * additional) * nlDecodeSrgb(regs.c[29].rgb) * 1.2;
+    vec3 ambient = hdrDecode(regs.c[18].rgb) * 0.35;
+    vec3 shaft = (regs.c[17].rgb * direct + regs.c[107].rgb * additional) * hdrDecode(regs.c[29].rgb) * 1.2;
     shaft *= 0.38 / (0.38 + max(shaft.r, max(shaft.g, shaft.b)));
     fog = vec4(ambient * opacity + shaft, opacity);
 #else

@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 layout(location = 0) in vec2 uv;
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D depth;
@@ -44,7 +45,7 @@ void main() {
 #endif
     if (!hasProbe && !night && !any(greaterThan(change, vec3(0.0)))) discard;
 
-    vec3 linear = decodeSrgb(native.rgb);
+    vec3 linear = hdrDecode(native.rgb);
 #ifndef NIGHT_FLOOR_ONLY
     if (hasProbe) {
 #ifdef AUTHORED_RECEIVERS
@@ -64,5 +65,5 @@ void main() {
         float sunFacing = n2 >= 1e-6 ? max(dot(normal * inversesqrt(n2), regs.c[16].xyz), 0.0) : 0.0;
         change += nightAmbientLight(native.rgb, ambient + sun * sunFacing, z);
     }
-    colour = vec4(encodeSrgb(max(linear + change, vec3(0.0))), native.a);
+    colour = vec4(hdrEncode(linear + change), native.a);
 }

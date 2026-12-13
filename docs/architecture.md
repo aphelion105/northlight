@@ -657,7 +657,12 @@ passes that use them.
 `src/core/color_transfer.h` converts CPU colour samples for lighting,
 sky, aurora and particles. The caller chooses whether to clamp an input
 to the artwork range. The shaders use `world_effects_transfer.hlsl` for
-the corresponding HDR conversions. Rebuild the celestial shader set with
+the corresponding HDR conversions. Both Vulkan paths use its
+`NORTHLIGHT_GLSL` mode for atmosphere, direct and indirect lighting,
+material relief and grading. Generated SM3 programs inline the same
+source because they compile outside the normal shader include path.
+
+Rebuild the celestial shader set with
 `python scripts/shaders/compile_celestial_disc_shaders.py` after editing
 the shared glare profile. Its manifest covers the include and entry file.
 

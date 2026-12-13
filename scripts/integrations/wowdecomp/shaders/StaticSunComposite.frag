@@ -1,6 +1,6 @@
 #version 450
-#ifdef NORTHLIGHT_VKLAYER_MASKS
 #extension GL_GOOGLE_include_directive : require
+#ifdef NORTHLIGHT_VKLAYER_MASKS
 layout(set = 0, binding = 2) uniform sampler2D waterMask;
 layout(set = 0, binding = 3) uniform sampler2D effectMask;
 #endif
@@ -424,7 +424,7 @@ void main() {
     if (!resolvedSources && !hasProbe && !night && (authored ? shadow.authoredLight : shadow.outdoorOcclusion) < 0.001 &&
         !any(greaterThan(response, vec3(0.0)))) discard;
 
-    vec3 linear = decodeSrgb(native.rgb);
+    vec3 linear = hdrDecode(native.rgb);
 #ifdef AUTHORED_RECEIVERS
     if (authored) {
         AuthoredSurface surface = authoredSurface(receiver, z, native.rgb, ambient, incidentSun);
@@ -436,7 +436,7 @@ void main() {
             indirect = authoredProbeLight(probe, probeSurface);
         }
 #endif
-        colour = vec4(encodeSrgb(max(linear + indirect + daylight + response, vec3(0.0))), native.a);
+        colour = vec4(hdrEncode(linear + indirect + daylight + response), native.a);
         return;
     }
 #endif
@@ -449,6 +449,6 @@ void main() {
 #endif
     vec3 surface = linear + outdoorLightingChange(native.rgb, z, ambient, incidentSun, correction, hasProbe);
     if (night) surface += nightAmbientLight(native.rgb, ambient + incidentSun, z);
-    colour = vec4(encodeSrgb(max(surface + response, vec3(0.0))), native.a);
+    colour = vec4(hdrEncode(surface + response), native.a);
 #endif
 }

@@ -1,6 +1,8 @@
 #version 450
-#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
 #extension GL_GOOGLE_include_directive : require
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
 layout(set = 0, binding = 3) uniform sampler2D waterMask;
 layout(set = 0, binding = 5) uniform sampler2D effectMask;
 #endif
@@ -12,15 +14,6 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
 #include "FogReceiverDepth.glsl"
-
-vec3 decodeSrgb(vec3 c) {
-    c = max(c, vec3(0.0));
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
-}
-
-vec3 encodeSrgb(vec3 c) {
-    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
-}
 
 float viewDepth(float raw) {
     if (raw < 0.0) return -1.0;
@@ -132,9 +125,9 @@ void main() {
         return;
     }
     vec4 source = textureLod(scene, uv, 0.0);
-    vec3 linear = decodeSrgb(source.rgb);
+    vec3 linear = hdrDecode(source.rgb);
     if (ridge) linear = ridgeAtmosphere(linear, raw, z);
     linear = linear * (1.0 - clamp(fog.a, 0.0, 1.0)) + fog.rgb;
-    colour = vec4(encodeSrgb(max(linear, vec3(0.0))), source.a);
+    colour = vec4(hdrEncode(linear), source.a);
 }
 #endif

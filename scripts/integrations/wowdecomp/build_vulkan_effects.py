@@ -352,6 +352,8 @@ void main()
 """
 
     shader_root = args.bytecode.parent
+    # These two GLSL fragments are appended to translated SM3 programs.
+    transfer = '\n#define NORTHLIGHT_GLSL\n' + (shader_root / "world_effects_transfer.hlsl").read_text(encoding="utf-8") + '\n'
     manifest = json.loads((shader_root / "shader-build.json").read_text(encoding="utf-8"))
     effect_source = shader_root / "effects.hlsl"
     if hashlib.sha256(effect_source.read_bytes()).hexdigest() != manifest["source_sha256"]:
@@ -477,7 +479,7 @@ void main()
             # Compile the shared bilateral upsampler's visibility output directly into the HDR pass.
             visibility = source.replace("void main()", "void sampleContactVisibility()", 1)
             visibility = visibility.replace("regs.c[2].z", "1.0")
-            sources["HdrContactComposite"] = visibility + (native_shaders / "HdrContactComposite.glsl").read_text(encoding="utf-8")
+            sources["HdrContactComposite"] = visibility + transfer + (native_shaders / "HdrContactComposite.glsl").read_text(encoding="utf-8")
         if name in ACTOR_AO:
             source, binding = re.subn(r"uniform sampler2D s4;", "uniform usampler2D s4;", source)
             source, actor_reads = re.subn(r"textureLod\(s4, ", "sampleAOActor(", source)
@@ -508,21 +510,8 @@ void main()""", 1)
             source = source.replace("vec4(effectUV, 0.0, 1.0)",
                                     "vec4(gl_FragCoord.xy * regs.c[0].xy, 0.0, 1.0)", 1)
             # The proxy shader emits either its encoded SDR screen blend or linear HDR light.
-            source = source.replace("void main()", "void celestial()", 1) + """
+            source = source.replace("void main()", "void celestial()", 1) + transfer + """
 layout(set = 0, binding = 7) uniform sampler2D celestialScene;
-
-vec3 decodeScene(vec3 rgb)
-{
-    rgb = max(rgb, vec3(0.0));
-    return mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)),
-               greaterThanEqual(rgb, vec3(0.04045)));
-}
-
-vec3 encodeScene(vec3 rgb)
-{
-    return mix(rgb * 12.92, 1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055,
-               greaterThanEqual(rgb, vec3(0.0031308)));
-}
 
 void main()
 {
@@ -532,7 +521,7 @@ void main()
         vec3 light = max(oC0.rgb, vec3(0.0));
         if (!any(greaterThan(light, vec3(0.0)))) discard;
         vec4 base = texelFetch(celestialScene, ivec2(gl_FragCoord.xy), 0);
-        oC0 = vec4(encodeScene(decodeScene(base.rgb) + light), base.a);
+        oC0 = vec4(hdrEncode(hdrDecode(base.rgb) + light), base.a);
     }
 }
 """

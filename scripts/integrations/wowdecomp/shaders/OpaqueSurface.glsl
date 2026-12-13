@@ -1,10 +1,5 @@
-vec3 decodeSrgb(vec3 encoded) {
-    return mix(encoded / 12.92, pow((encoded + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), encoded));
-}
-
-vec3 encodeSrgb(vec3 linear) {
-    return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), linear));
-}
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
 
 float viewDepth(vec2 at) {
     float d = clamp((textureLod(depth, at, 0.0).r - regs.c[1].w) * regs.c[2].x, 0.0, 1.0);
@@ -30,7 +25,7 @@ float legacyFogTransmission(float z, vec2 range, float exponent) {
 vec3 transportedSurface(vec3 encoded, vec3 fog, float transmission) {
     // Native fog is blended into the encoded scene. Separate it there before
     // applying signed lighting corrections in linear light.
-    return decodeSrgb(max(encoded - (1.0 - transmission) * fog, vec3(0.0)));
+    return hdrDecode(encoded - (1.0 - transmission) * fog);
 }
 
 vec3 boundedLightingAlbedo(vec3 transported, vec3 lighting, float transmission) {

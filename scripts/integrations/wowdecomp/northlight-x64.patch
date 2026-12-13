@@ -8574,7 +8574,7 @@ index 4cad735..11ab285 100644
              P('')
              P('// Constants the bytecode def\'s: literals, never uploaded by the engine.')
 diff --git a/Tools/VulkanShaders/bls/translate.py b/Tools/VulkanShaders/bls/translate.py
-index adf32cc..9af2268 100644
+index adf32cc..08bc8f8 100644
 --- a/Tools/VulkanShaders/bls/translate.py
 +++ b/Tools/VulkanShaders/bls/translate.py
 @@ -13,14 +13,16 @@ import argparse
@@ -8841,7 +8841,7 @@ index adf32cc..9af2268 100644
      ap.add_argument('--no-compile', action='store_true', help='emit GLSL only')
      args = ap.parse_args(argv)
  
-@@ -80,6 +306,34 @@ def main(argv):
+@@ -80,6 +306,39 @@ def main(argv):
          print('no glslang.exe found (--glslang PATH or $GLSLANG)', file=sys.stderr)
          return 2
  
@@ -8851,6 +8851,11 @@ index adf32cc..9af2268 100644
 +    model_normal_source = None
 +    point_shadow_source = None
 +    if relief_source:
++        # The BLS compiler consumes generated text outside the Northlight include path.
++        transfer = '#include "world_effects_transfer.hlsl"'
++        if transfer in relief_source:
++            common = args.material_relief.resolve().parents[4] / "shaders" / "world_effects_transfer.hlsl"
++            relief_source = relief_source.replace(transfer, common.read_text(encoding="utf-8"))
 +        native_shader = args.material_relief.with_name("NativePointShadow.glsl")
 +        if native_shader.is_file():
 +            point_shadow_source = native_shader.with_name("PointShadowFaces.glsl").read_text(encoding="utf-8")
@@ -8876,7 +8881,7 @@ index adf32cc..9af2268 100644
      only = set(args.names.split(',')) if args.names else None
      out = args.out
      scratch = None
-@@ -120,7 +374,7 @@ def main(argv):
+@@ -120,7 +379,7 @@ def main(argv):
      for kind in ('vertex', 'pixel'):
          os.makedirs(os.path.join(out, kind), exist_ok=True)
  
@@ -8885,7 +8890,7 @@ index adf32cc..9af2268 100644
          """Writes <kind>/<md5>.glsl, compiles it to .spv and keeps the .spvasm; returns (status, log)."""
          kind_dir = os.path.join(out, kind)
          glsl_path = os.path.join(kind_dir, md5 + '.glsl')
-@@ -129,7 +383,8 @@ def main(argv):
+@@ -129,7 +388,8 @@ def main(argv):
              f.write(glsl)
          if args.no_compile:
              return 'emitted', ''
@@ -8895,7 +8900,7 @@ index adf32cc..9af2268 100644
          if not ok:
              for p in (glsl_path if not args.print else None, spv_path):
                  if p and os.path.exists(p):
-@@ -142,12 +397,14 @@ def main(argv):
+@@ -142,12 +402,14 @@ def main(argv):
      results = []          # (rec, status, reason, em)
      blocks = []
      index_lines = []
@@ -8911,7 +8916,7 @@ index adf32cc..9af2268 100644
          except Refused as e:
              results.append((rec, 'refused', str(e), em))
              continue
-@@ -172,7 +429,99 @@ def main(argv):
+@@ -172,7 +434,99 @@ def main(argv):
              companions[comp_md5][1].extend(n + '@ff' for n in rec.names)
              if companions[comp_md5][2] == 'failed':
                  comp_md5 = None
@@ -10092,10 +10097,10 @@ index c2e877f..b7a4458 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..24f4aa0 100644
+index e92fb9f..de12bf2 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,173 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,174 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10182,6 +10187,7 @@ index e92fb9f..24f4aa0 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_glare_profile.hlsli"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/shaders/shader_sources.py"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrContactComposite.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceTransmission.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceComposite.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/RegionalAppearance.frag"

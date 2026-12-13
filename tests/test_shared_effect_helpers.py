@@ -44,4 +44,18 @@ assert "celestial_glare_profile.hlsli" in manifest["sources"]
 consumers("celestial_glare_profile.hlsli", "d3d11_glare.hlsl")
 consumers("world_effects_transfer.hlsl", "d3d11_glare.hlsl", "d3d11_planets.hlsl",
           "d3d11_angular_sky.hlsl", "d3d11_spell_fog.hlsl", "d3d11_actor.hlsl", "d3d11_water_mirror.hlsl")
-print("PASS shared effect hosts and glare shader dependencies")
+# GLSL shaders either include the shared transfer directly or are appended
+# to a translated program by build_vulkan_effects.py.
+native_dir = fp.SCRIPTS / "integrations/wowdecomp"
+for directory in (native_dir / "shaders", fp.SRC / "vklayer"):
+    for path in directory.iterdir():
+        if path.suffix not in (".frag", ".glsl", ".hlsli"):
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert ".04045" not in source and ".0031308" not in source, f"Use the shared sRGB transfer in {path.name}"
+for name in ("AtmosphereComposite.frag", "RegionalFogComposite.frag", "PointLighting.frag",
+             "LocalFogComposite.frag", "RegionalAppearance.frag", "MaterialRelief.glsl"):
+    source = (native_dir / "shaders" / name).read_text(encoding="utf-8")
+    assert "world_effects_transfer.hlsl" in source and "hdrDecode(" in source and "hdrEncode(" in source, name
+assert "world_effects_transfer.hlsl" in (native_dir / "build_vulkan_effects.py").read_text(encoding="utf-8")
+print("PASS shared effect hosts, colour transfer and glare shader dependencies")

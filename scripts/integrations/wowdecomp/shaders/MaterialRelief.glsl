@@ -10,6 +10,9 @@ layout(push_constant) uniform MaterialRelief {
     vec4 geometry;   // geometric amplitude, range, detail and projection depth scale
 } nl;
 
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
+
 #ifdef NORTHLIGHT_CAPTURE_RELIEF_NORMAL
 layout(location = 1) out vec4 nlMaterialNormal;
 vec4 nlCapturedNormal = vec4(0.0);
@@ -191,9 +194,6 @@ vec4 nlSurface(sampler2D source, vec2 originalUv, int layer, ReliefFragment surf
     // The original combiner still owns its lighting, fog and alpha test.
     // Apply the detail gain to linear reflectance and encode it for that combiner.
     if (shade == 1.0) return stock;
-    vec3 encoded = stock.rgb;
-    vec3 linear = mix(encoded / 12.92, pow((encoded + 0.055) / 1.055, vec3(2.4)), greaterThan(encoded, vec3(0.04045)));
-    linear *= shade;
-    stock.rgb = mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, greaterThan(linear, vec3(0.0031308)));
+    stock.rgb = hdrEncode(hdrDecode(stock.rgb) * shade);
     return stock;
 }

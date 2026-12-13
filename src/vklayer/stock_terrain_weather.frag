@@ -119,6 +119,8 @@ float legacyVisibility(uint base) {
 
 #ifdef NORTHLIGHT_STOCK_TERRAIN_WEATHER
 #define NORTHLIGHT_SURFACE_WEATHER_LOBE_ONLY 1
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
 #include "SurfaceWeather.glsl"
 
 #if NORTHLIGHT_STOCK_TERRAIN_WEATHER == 3
@@ -130,16 +132,6 @@ layout(std140, set = 4, binding = 0) uniform TerrainWeatherFrame {
 vec3 terrainSun(uint shadowBase) {
     // The exact Terrain:25 vertex program reads its light in view space from c24.
     return shadowBase != 0u ? rows[shadowBase + 17u + 24u].xyz : regs.v[24].xyz;
-}
-
-vec3 linearSRGB(vec3 rgb) {
-    rgb = clamp(rgb, 0.0, 1.0);
-    return mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), greaterThan(rgb, vec3(0.04045)));
-}
-
-vec3 encodeSRGB(vec3 linear) {
-    return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
-               greaterThan(linear, vec3(0.0031308)));
 }
 
 vec3 terrainWeather(vec3 stock, uint shadowBase, float visible) {
@@ -170,7 +162,7 @@ vec3 terrainWeather(vec3 stock, uint shadowBase, float visible) {
     light *= inversesqrt(l2);
     float lobe = surfaceWeatherPositiveLobe(eye, n, n, light, p.z, farZ, true, 1.0, 0.0, snow);
     vec3 response = gain * (lobe * clamp(fog0, 0.0, 1.0) * visible);
-    return any(greaterThan(response, vec3(0.0))) ? encodeSRGB(linearSRGB(stock) + response) : stock;
+    return any(greaterThan(response, vec3(0.0))) ? hdrEncode(hdrDecode(clamp(stock, 0.0, 1.0)) + response) : stock;
 }
 #endif
 
