@@ -1,4 +1,5 @@
 #pragma once
+#include "atmosphere_parameters.h"
 #include <dxgi1_4.h>
 #include "VolumeInject.h"
 #include "VolumeInjectQuiet.h"
@@ -121,11 +122,11 @@ template<class Pass,class Texture> struct FogFroxels {
                 ID3D11ShaderResourceView *clouds,ID3D11ShaderResourceView *noise) {
         const auto &pass=injection[rows[127][3]>0?(actor?1:0):2][noise?1:0];
         ctx->OMSetBlendState(source?addSource:nullptr,nullptr,~0u);
-        rows[155][3]=.211324865f;ctx->UpdateSubresource(constants,0,nullptr,rows,0,0);
+        rows[155][3]=NorthlightAtmosphere::FirstSample;ctx->UpdateSubresource(constants,0,nullptr,rows,0,0);
         pass.draw(ctx,atlas[raw()].rtv.Get(),width,height,nullptr,nullptr,nullptr,nullptr,maps,nullptr,field,clouds,noise);
         if (noise) {
             ctx->OMSetBlendState(source?addSource:addCoefficients.Get(),nullptr,~0u);
-            rows[155][3]=.788675135f;ctx->UpdateSubresource(constants,0,nullptr,rows,0,0);
+            rows[155][3]=NorthlightAtmosphere::SecondSample;ctx->UpdateSubresource(constants,0,nullptr,rows,0,0);
             pass.draw(ctx,atlas[raw()].rtv.Get(),width,height,nullptr,nullptr,nullptr,nullptr,maps,nullptr,field,clouds,noise);
         }
     }

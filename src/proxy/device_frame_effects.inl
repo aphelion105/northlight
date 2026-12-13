@@ -236,13 +236,13 @@
         bool neutralAOPending=false;
         auto effectError=[this](HRESULT hr,const char* stage){return error(hr,stage);};
         auto clearNeutralAO=[&]{return NorthlightContactAO::clearNeutral(ext,gpuProfile.get(),aoSurface,neutralAOPending,effectError);};
-        float constants[]={1.f/width,1.f/height,nearZ,farZ,scaleX,scaleY,aoStrength,(menuScene||(world&&world->screenReady())?0.f:.12f),.08f,aoRadius,float(debugMode),0,worldMinDepth,1.f/(worldMaxDepth-worldMinDepth),worldMaxDepth,0};
-
-        if(ssaoView){
-            if(constants[6]<=0.f)constants[6]=.6f;
-            constants[7]=constants[8]=0.f;
-            constants[10]=1.f; // Composite's bilateral AO visualization.
-        }
+        float contact[4][4]={};
+        const bool indirect=!(menuScene||(world&&world->screenReady())||ssaoView);
+        NorthlightEffectRegisters::contactRows({width,height,scaleX,scaleY,nearZ,farZ,worldMinDepth,worldMaxDepth},
+            ssaoView&&aoStrength<=0.f?NorthlightEffectRegisters::contactStrength(100):aoStrength,
+            indirect?NorthlightEffectRegisters::ContactBounce:0.f,aoRadius,contact);
+        contact[2][0]=ssaoView?0.f:NorthlightEffectRegisters::ContactBloom;
+        contact[2][2]=ssaoView?1.f:float(debugMode);
         float waterFlags[]={waterMask?1.f:0.f,0,0,0};
         auto bindLegacyFog=[&]{
             auto nativeFog=world?world->legacyFogConstants():NorthlightLegacyFog::Constants{};
@@ -251,7 +251,7 @@
         };
         auto bindEffects=[&](IDirect3DTexture9* ambient){
             ext->SetPixelShaderConstantF(4,waterFlags,1);ext->SetTexture(3,waterMask);
-            ext->SetPixelShaderConstantF(0,constants,4);
+            ext->SetPixelShaderConstantF(0,contact[0],4);
             bindLegacyFog();
             ext->SetTexture(0,scene.get()); ext->SetTexture(1,depthTex); ext->SetTexture(2,ambient);
         };
@@ -259,7 +259,7 @@
         if(!NorthlightContactAO::render<CpuScope>(ext,gpuProfile.get(),effectsBuckets,
             {scene.get(),ao,aoRaw,waterMask,aoSurface,aoRawSurface},
             {aoPS,aoOnlyPS,ssaoView?aoPS:aoContactBloomPS,contactBloomPS,aoBlurPS,aoBlurNoWaterPS},
-            {width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,constants[7],constants[8]},
+            {width,height,ssaoView?0u:aoMethod,ssaoView||contactAO,linearHdr,fold,cpuFrequency.QuadPart>0,contact[1][3],contact[2][0]},
             {neutralAOPending,aoActorUsed,diagnosticAoRaw,diagnosticAo,cpuAOBlur},effectError,
             [this](unsigned w,unsigned h,bool viewport){return quad(w,h,viewport);},
             [this,ssaoView](bool alphaOnly)->NorthlightContactAO::Actor{

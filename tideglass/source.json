@@ -224,10 +224,11 @@
     "src/render/renderer_ground_effects.cpp": "95ea95d9110506a453f3d24554592b8792f58c6c50f0a68ef4ffd6a22d38824b",
     "src/render/renderer_internal.h": "398bb489a72d5cfe897949ef91b937136a5836a9e852fbc3a633f90a42f24301",
     "src/render/renderer_reflection.cpp": "ed4475e35deaaba94cdd48d44d81d545bcb57d03ccde2844008a29efb78b08f9",
-    "src/render/renderer_sky.cpp": "4871079771ddd99af73339f9e168157cb5b4cb5d06255b9cbdea562009395e5c",
+    "src/render/renderer_sky.cpp": "eaa2efdf6d9c2b2a48867c1e8b2df88db531c7c941eaa5907b98570b3b7feb0b",
     "src/render/renderer_slime_lava.cpp": "1ff2e3cd0f441575146dd175ca7e2b807c19a2d2baf58ac509ae152f0208b2bc",
     "src/render/renderer_surface.cpp": "f45404a2a72c3b4a72af025cc6c98f7a24a07ca4cb37a1b5ed1906ec1896cabe",
-    "src/render/renderer_underwater.cpp": "a080022331273bcab0dff9f556bb1b5314ef4a7fcfb844455f1b09597cfd4fef",
+    "src/render/renderer_underwater.cpp": "f9ca85ce313aa6363235af7e2b6ad751038ed20ef6f80a297708fb496d6ec0a8",
+    "src/render/underwater_lighting.h": "784c8fa71225722e98580cfc70eb5bc69bab9875f0b5b1f2214fc5778e33f39c",
     "src/screen_pass.cpp": "7c336e24eb7f901ff4e61afd33ce9f0ca8c699023449bb266a55a7529ed45b6a",
     "src/screen_pass.h": "ef82e29e2c59ccaf80d303cbed98cde1c29d07aef743fb036eb6ee484c223a0b",
     "src/settings/config.cpp": "826ec8758a4d84ab0bff4f7c1914f97df6aa957ee8142e33bdd7d1f2074bd10e",
@@ -280,7 +281,8 @@
     "Keep indoor WMO groups with a wide outdoor portal, such as cave interiors, in distant reflections.",
     "Accept optional transport reflection objects through copy_frame for AMD64 hosts.",
     "Give live reflection asset slots to the displays nearest the camera.",
-    "Capture nearby server-moved transports in the 32-bit supported client."
+    "Capture nearby server-moved transports in the 32-bit supported client.",
+    "Share underwater light falloff and remembered sky weighting with the other Northlight hosts."
   ],
   "revision": "f36325296f36b4d038c2bc15b036c715502694bc",
   "shaders": {

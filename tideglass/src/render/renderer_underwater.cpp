@@ -1,5 +1,6 @@
 // The view from under a liquid surface.
 #include "render/renderer_internal.h"
+#include "render/underwater_lighting.h"
 
 using namespace render_detail;
 
@@ -145,17 +146,10 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     dev->SetPixelShaderConstantF(65,reflected,1);
     // Long sightlines near the surface still see sunlit water. The shader keeps
     // the full path for absorption and adds the real descent when looking down.
-    float distanceAsDepth = 0.5f;
-    float shallowDaylight = 0.f;
-    if (!slime && in.cameraWaterHeightKnown)
-    {
-        const float gradientDepth = water[WATER_SLOT_cDeepColorDepth - kFrameConstants][3];
-        const float cameraDepth = currentWater - in.cameraPosition[2];
-        const float shallow = std::clamp(1.f - cameraDepth / (2.f * gradientDepth), 0.f, 1.f);
-        distanceAsDepth -= 0.35f * shallow;
-        shallowDaylight = 0.45f * shallow * std::clamp(in.daylight, 0.f, 1.f);
-    }
-    const float sourceProjection[4]={m_sceneryProjection[10],m_sceneryProjection[14],shallowDaylight,distanceAsDepth};
+    const auto lighting = TideglassUnderwater::lighting(!slime && in.cameraWaterHeightKnown,
+        currentWater - in.cameraPosition[2], water[WATER_SLOT_cDeepColorDepth - kFrameConstants][3],
+        std::clamp(in.daylight, 0.f, 1.f));
+    const float sourceProjection[4]={m_sceneryProjection[10],m_sceneryProjection[14],lighting.daylight,lighting.distanceAsDepth};
     dev->SetPixelShaderConstantF(66,sourceProjection,1);
     // What lies beyond the surface comes from the depth and colour captured before the client drew its own surface
     // (seen from below it would hide everything above).

@@ -48,7 +48,7 @@ BloomSample sampleWideBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
 }
 
 // SDR keeps the contact bloom gain and white ceiling for either radius.
-float contactBloomGain(const nlvk::AoSettings& s){return .08f*s.bloomStrength;}
+float contactBloomGain(const nlvk::AoSettings& s){return NorthlightEffectRegisters::ContactBloom*s.bloomStrength;}
 
 BloomSample sampleContactBloom(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& scene,const nlvk::AoSettings& s){
     if(s.wideBloom){

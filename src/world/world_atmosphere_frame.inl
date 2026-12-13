@@ -1,11 +1,11 @@
-    static constexpr float LampFogNear=3.5f; /* c58.x: the lamp glow's near fade start, the scissor view's fog near */
+    static constexpr float LampFogNear=NorthlightAtmosphere::LampNear; /* c58.x: the lamp glow's near fade start, the scissor view's fog near */
     // The frame's D3D-free light and fog work. Its inputs are final once upload() has run (the snapshot and its lights, the fog field,
     // the camera, the celestial state, the settings); its outputs (the tracker, the clouds' clock and state, localScissorView and this
     // frame) are read only after the join at the constant bank. c holds the bank's c22.w, c31.w and c32 (the same expressions).
     struct AtmosphereFrame {
         NorthlightForever::Frame imported;
         NorthlightLocalLightSelection::Selection lights;NorthlightFogClouds::Frame cf;float c[33][4]={};
-        float airFloor=.0017f,veil[2]={1,1}; /* veil: the sky transmittance toward the sun without / with the clouds' term */
+        float airFloor=NorthlightAtmosphere::DryAir,veil[2]={1,1}; /* veil: the sky transmittance toward the sun without / with the clouds' term */
         float spellTau[2][NorthlightSpellFog::kSamples]={};bool spellValid=false; /* SpellFog: the optical depth along the view axis at kDistance, without / with the clouds' term (the same sigma as the veil) */
         NorthlightLocalLightScissor::Rect directRects[NorthlightLocalLightSelection::Slots/NorthlightLocalLightSelection::DirectBatchSize],
             fogRects[NorthlightLocalLightSelection::Slots/NorthlightLocalLightSelection::FogBatchSize];
@@ -95,40 +95,24 @@
         const float cloudDt=cloudQpc&&captureFrequency.QuadPart>0?float(double(cloudNow-cloudQpc)/double(captureFrequency.QuadPart)):0.f;
         cloudQpc=cloudNow;
         // The same camera texel says whether the zone is lush (forest/grass): without rain only lush zones get banks (no field, indoors or unknown: unchanged; it starts lush).
-        {float denseTarget=0,lushTarget=cloudLush;
-         if(regionalFog.field()){const auto& f=*regionalFog.field();
-             const float fx=(context.camera[0]-f.originX)/NorthlightRegionalFog::Spacing,fy=(context.camera[1]-f.originY)/NorthlightRegionalFog::Spacing;
-             if(fx>=0&&fy>=0&&fx<NorthlightRegionalFog::N-1&&fy<NorthlightRegionalFog::N-1){const unsigned k=unsigned(fy)*NorthlightRegionalFog::N+unsigned(fx);const auto& t=f.texels[k];
-                 if(t.height>0)denseTarget=std::clamp((t.height-2.5f)/2.5f,0.f,1.f);
-                 if(t.height>0)lushTarget=f.lush[k]?1.f:0.f;}}
-         NorthlightFogClouds::smoothDensePair(cloudDenseZone,denseTarget,cloudLush,lushTarget,cloudDt);}
+        const auto zone=NorthlightRegionalFog::cloudZone(regionalFog.field().get(),context.camera,cloudLush);
+        NorthlightFogClouds::smoothDensePair(cloudDenseZone,zone.dense,cloudLush,zone.lush,cloudDt);
         const float denseDamp=NorthlightFogClouds::denseZoneDamp(cloudDenseZone);
         c[31][3]=NorthlightRegionalFog::nightFactor(celestialValid?celestial.dayFraction:-1.f);
         const auto& volumePalette=paletteFrameValid?framePalette:celestialProfiles.fallback;
         const float airDensity=NorthlightCelestialProfiles::fogDensity(volumePalette,c[31][3])*volumePalette.fogStrength;
         c[29][3]=volumePalette.fogStrength; // ground fog: the same multiplier, read by every fog shader as FogStrength
-        const float airFloor=.0017f*airDensity+wx.airExtinction()*denseDamp;
+        const float volumeHeightScale=NorthlightCelestialProfiles::fogHeightScale(volumePalette,c[31][3]);
+        const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);
         a.airFloor=airFloor;
         static_assert(NorthlightLocalLightSelection::DirectBatchSize==2*NorthlightLocalLightSelection::FogBatchSize,"paired scissor batches");
         NorthlightLocalLightScissor::pairedBatchRects<NorthlightLocalLightSelection::FogBatchSize>(localScissorView,localLights.position,localLights.count,a.fogRects,a.directRects);
-        // Neutral scattering albedo preserves the zone/source palette. Atmospheric
-        // style is separate from ground fog and surface irradiance.
-        c[22][3]=.0035f+.0031f*c[31][3]; // generic forest day .0035, night .0066 (+20%)
-        // Forest atmosphere follows verified render time, independently of source
-        // visibility. Smooth nightFactor avoids a camera-driven density switch.
-        // STV total air including the shared .0017: .0054 day (2x),
-        // .01245 night (1.5x). Duskwood and general forest air retain their density.
-        c[32][0]=.0055f+.0089f*c[31][3];c[32][1]=.0037f+.00705f*c[31][3];
-        const float volumeHeightScale=NorthlightCelestialProfiles::fogHeightScale(volumePalette,c[31][3]);
         if(a.imported.valid)for(auto& layer:a.imported.layer){
             layer.p[1]*=airDensity;
             layer.p[3]/=volumeHeightScale;
             layer.p[6]/=volumeHeightScale;
             if(layer.flag[1]>0){layer.p[5]*=volumeHeightScale;layer.p[7]*=volumeHeightScale;}
         }
-        // One medium for the GPU, lamp glow, celestial veil and spell attenuation.
-        c[22][3]*=airDensity;c[32][0]*=airDensity;c[32][1]*=airDensity;
-        c[32][2]=64.f*volumeHeightScale;c[32][3]=48.f*volumeHeightScale;
         // Extinction at each picked light for its glow in the fog: same ground
         // and air policy as the shader, evaluated at the light's own position.
         // 0.3.199 (fog clouds): the wind advances on the render thread's own clock (a gap or the first frame counts as 0, advance() clamps), the frame's
@@ -143,9 +127,9 @@
         const uint8_t* cloudData=cloudCandidate?fogCloudNoise().data.data():nullptr;
         a.veil[0]=a.veil[1]=1;a.spellValid=false;
         if(effects.fog&&regionalFog.field()){
-            const auto& field=*regionalFog.field();const float night=c[31][3];
+            const auto& field=*regionalFog.field();
             // cloudy: the same sigma plus the clouds' term (the old sigma+= on an active pass), else the same sigma.
-            NorthlightSpellFog::March medium;medium.night=night;std::memcpy(medium.volume,c[32],16);medium.forestAir=c[22][3];medium.airFloor=airFloor;medium.groundStrength=c[29][3];
+            const auto medium=NorthlightSpellFog::worldMedium(c,airFloor);
             auto sigmaAt=[&](float lx,float ly,float lz,bool clouds,float& cloudy){
                 float sigma=0;cloudy=0;
                 if(a.imported.valid){const auto fs=NorthlightSpellFog::fieldAt(field,lx,ly);cloudy=fs.coverage>0&&lz>=fs.ground?NorthlightForever::sigma(a.imported,128,lz,fs.ground)*fs.coverage:0;return cloudy;}
@@ -161,7 +145,7 @@
             if(field.fogCells||field.airCells){
                 float depth=0,cloudyDepth=0;const V ray=sourceDirections[0];
                 for(unsigned i=0;i<16;++i){const float t=(float(i)+.5f)*8;
-                    const float fade=std::clamp((t-3.5f)/12.f,0.f,1.f);float cloudy=0;
+                    const float fade=std::clamp((t-medium.nearStart)*medium.nearInv,0.f,1.f);float cloudy=0;
                     const float sigma=sigmaAt(context.camera[0]+ray.x*t,context.camera[1]+ray.y*t,context.camera[2]+ray.z*t,true,cloudy);
                     depth+=sigma*fade*fade*(3-2*fade)*8;cloudyDepth+=cloudy*fade*fade*(3-2*fade)*8;}
                 a.veil[0]=std::exp(-depth);a.veil[1]=std::exp(-cloudyDepth);
@@ -171,7 +155,7 @@
                 // the world at that distance is seen through. The clouds' bank is added when its pass runs, at the same samples (their coverage as the shader's valid).
                 if(quality.spellFog&&debug==0){V fwd=V(context.inverseView[8],context.inverseView[9],context.inverseView[10])*projection[2];const float fl=std::sqrt(NorthlightGI::dot(fwd,fwd));
                  if(fl>1e-6f){
-                    NorthlightSpellFog::March m;m.night=night;std::memcpy(m.volume,c[32],16);m.forestAir=c[22][3];m.airFloor=airFloor;m.groundStrength=c[29][3];
+                    const auto& m=medium;
                     float hx=fwd.x,hy=fwd.y;const float hl=std::sqrt(hx*hx+hy*hy);if(hl>.05f){hx/=hl;hy/=hl;}else{hx=1;hy=0;}
                     constexpr float kEffectHeight=2.5f;
                     const float eye[3]={context.camera[0],context.camera[1],context.camera[2]};

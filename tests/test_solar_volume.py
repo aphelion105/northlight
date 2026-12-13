@@ -163,9 +163,11 @@ def main():
     assert 'float4 ScreenSize : register(c33)' in view
     assert 'if(dot(sunSource,1)>0){' in shader and 'float visibility=fogShadowProjected(shadowOrigin+shadowRay*((start+end)*.5));' in shader
     assert '[branch]if(actorIntegration&&FogActorInfo.x>0&&visibility>0)visibility=fogCombineActor(visibility,tiledActor?fogActorShadowTiled(actorOrigin+actorRay*start,actorRay*stepSize):fogActorShadow(actorOrigin+actorRay*start,actorRay*stepSize));' in shader
-    assert 'c[32][0]=.0055f+.0089f*c[31][3];c[32][1]=.0037f+.00705f*c[31][3]' in cpu
-    assert 'c[32][2]=64.f*volumeHeightScale;c[32][3]=48.f*volumeHeightScale' in cpu
-    assert 'c[22][3]=.0035f+.0031f*c[31][3]' in cpu
+    params=fp.src('atmosphere_parameters.h').read_text()
+    assert 'volume[0] = (.0055f + .0089f * night) * density;' in params
+    assert 'volume[1] = (.0037f + .00705f * night) * density;' in params
+    assert 'volume[2] = 64.f * height;' in params and 'volume[3] = 48.f * height;' in params
+    assert 'forest = (.0035f + .0031f * night) * density;' in params
     assert 'airBase=lerp(airBase,FogColor.w,generalForest);' in shader
     # Horizon haze sits between the scene and the local scattering, same debug gate.
     composite = fp.src('world_effects_composite.hlsl').read_text()
@@ -174,7 +176,7 @@ def main():
     # 0.3.163: fog-pass-only overrides. The sun's forward soft cap .38 -> .95 (moon .24 kept),
     # the sun's c17 takes the glow hue, c18.rgb is cooled (w kept) for the fog loop only and
     # c17/c18 are restored from the bank before lamp fog, blur and composite. WorldFog unchanged.
-    assert 'quality.godrays?1.2f*volumePalette.fogGain[source]*wx.shaftGain():0.f' in cpu
+    assert 'quality.godrays?NorthlightAtmosphere::ShaftGain*volumePalette.fogGain[source]*wx.shaftGain():0.f' in cpu
     assert 'c[21][1]=fogGainFor(source);c[21][2]=hdrMode?64.f:source==0?NorthlightSunHue::SunForwardCap:NorthlightSunHue::MoonForwardCap' in cpu
     hue = fp.src('sun_hue.h').read_text()
     assert f'SunForwardCap={SUN_CAP:g}f,MoonForwardCap=.24f'.replace('0.', '.') in hue
@@ -261,9 +263,9 @@ def main():
             assert density((0., 0., 148.), lambda x, y: node(zone), night=night) == (0., 0.)
             assert density((0., 0., 108.), lambda x, y: node(zone, indoor=True), night=night) == (0., 0.)
     assert 'airBase=WeatherInfo.w+airBase*saturate(mad(field.w,1.6,-1))' in shader  # 0.3.198 (rain): c59.w = .0017 + the rain's extra extinction
-    assert 'const float airFloor=.0017f*airDensity+wx.airExtinction()*denseDamp;' in cpu
+    assert 'const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);' in cpu
     assert 'airBase=m.airFloor+airBase*saturate(s.height*1.6f-1);' in fp.src('spell_fog_march.h').read_text()
-    assert 'c[22][3]*=airDensity;c[32][0]*=airDensity;c[32][1]*=airDensity;' in cpu
+    assert 'return DryAir * density + weather;' in fp.src('atmosphere_parameters.h').read_text()
     # Stormwind has ~90% of Elwynn daytime air at any shared height;
     # indoor/unknown regions remain empty, with no city ground blanket.
     for night in (0., .25, .5, .75, 1.):

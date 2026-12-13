@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
 layout(location = 0) in vec2 uv;
 layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
@@ -30,7 +33,7 @@ void main() {
     } else {
         rgb = max(textureLod(inspected, uv, 0.0).rgb, vec3(0.0));
         if (regs.c[0].x > 0.5)
-            rgb = mix(rgb * 12.92, 1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), rgb));
+            rgb = hdrEncode(rgb);
     }
     colour = vec4(rgb, 1.0);
 }

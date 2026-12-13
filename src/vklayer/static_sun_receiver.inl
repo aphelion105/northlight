@@ -51,8 +51,8 @@ const HostTarget* drawSunStaticVisibility(Device* dev,VkCommandBuffer cb,HostFra
     std::copy_n(sun.sunDirection,3,rows[16]);
     rows[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;rows[24][1]=2.f;
     rows[35][0]=NorthlightWorldMath::InverseShadowDepth;
-    rows[115][0]=settings.staticShadows*.01f;rows[115][1]=settings.staticShadowSoftness*.01f;
-    rows[115][2]=settings.staticShadowContactRadius*.01f;rows[115][3]=1.f;
+    NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,
+                                        settings.staticShadowContactRadius).write(rows[115]);rows[115][3]=1.f;
 
     HostPass pass;
     pass.rows=rows;pass.rowCount=std::size(rows);pass.target=visibility;
@@ -154,8 +154,8 @@ bool drawSunActorVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,cons
     std::copy_n(sun.sunDirection,3,rows[16]);
     rows[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;rows[24][1]=2.f;
     rows[35][0]=NorthlightWorldMath::InverseShadowDepth;
-    rows[115][0]=settings.staticShadows*.01f;rows[115][1]=settings.staticShadowSoftness*.01f;
-    rows[115][2]=settings.staticShadowContactRadius*.01f;rows[115][3]=1.f;
+    NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,
+                                        settings.staticShadowContactRadius).write(rows[115]);rows[115][3]=1.f;
     std::memcpy(rows[68],sun.actorMatrix,sizeof sun.actorMatrix);
     rows[72][0]=1.f;rows[72][1]=1.f/NorthlightActorShadowMap::Size;rows[72][2]=NorthlightActorShadowMap::Radius;
 

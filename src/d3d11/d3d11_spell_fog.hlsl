@@ -1,3 +1,4 @@
+#include "../../shaders/world_effects_transfer.hlsl"
 cbuffer NorthlightSpellMedium:register(b13) {
     float4 spellScatter; // Ambient source colour, native blend class
     float4 spellTau0;
@@ -40,11 +41,10 @@ float4 nlFogSpell(float4 color,float4 position) {
         color.rgb=lerp(spellScatter.w==3?1:.5,color.rgb,visibility);
         return color;
     }
-    const float3 rgb=max(color.rgb,0);
-    const float3 radiance=lerp(rgb/12.92,pow((rgb+.055)/1.055,2.4),step(.04045,rgb));
+    const float3 radiance=hdrDecode(color.rgb);
     const float bankVisibility=exp(-extinction.y);
     const float3 scatter=spellScatter.rgb*(bankVisibility-visibility)+spellBankScatter.rgb*(1-bankVisibility);
     const float3 fogged=max(radiance*visibility+(spellScatter.w==2?scatter:0),0);
-    color.rgb=lerp(fogged*12.92,1.055*pow(fogged,1/2.4)-.055,step(.0031308,fogged));
+    color.rgb=hdrEncode(fogged);
     return color;
 }

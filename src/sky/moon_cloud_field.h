@@ -3,11 +3,26 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 namespace NorthlightMoonClouds {
 constexpr unsigned Size=256;
 constexpr float TileYards=1536.f;
 using Atlas=std::array<std::uint8_t,Size*Size>;
+
+// The projected atlas and its two light sources. The W component of
+// the moon row is owned by the native sky visibility pass.
+inline void layer(float (&row)[4], float coverage, const char* map, double seconds) {
+    row[0]=coverage;
+    row[1]=map && !std::strcmp(map,"Northrend") ? 1050.f : 520.f;
+    row[2]=float(std::fmod(seconds*.0015,1.));
+    row[3]=float(std::fmod(seconds*.0007,1.));
+}
+inline void sources(float (&moon)[4], float (&sun)[4], const float* moonDir, const float* sunDir, float sunWeight) {
+    std::copy_n(moonDir,3,moon);
+    std::copy_n(sunDir,3,sun);
+    sun[3]=sunWeight;
+}
 
 inline const Atlas& atlas(){
     static const Atlas pixels=[] {

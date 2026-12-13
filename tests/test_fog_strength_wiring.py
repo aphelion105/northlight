@@ -15,14 +15,14 @@ geometry=(fp.SHADERS/'world_effects_geometry.hlsl').read_text()
 ground='max(field.y+field.z*RegionalFogInfo.w,0)*FogStrength*vertical*vertical;'
 checks={
     'air density includes fogStrength':'fogDensity(volumePalette,c[31][3])*volumePalette.fogStrength;' in atmosphere,
-    'rain air is not scaled':'const float airFloor=.0017f*airDensity+wx.airExtinction()*denseDamp;' in atmosphere,
+    'rain air is not scaled':'const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);' in atmosphere,
     'c29.w written from the profile':'c[29][3]=volumePalette.fogStrength;' in atmosphere,
     'FogStrength is c29.w':'#define FogStrength LegacyDirect.w' in geometry and 'LegacyDirect : register(c29)' in geometry,
     'CPU march carries the ground multiplier':'groundStrength=1;' in march and 'm.groundStrength*vertical*vertical' in march,
-    'both host marches copy c29.w':atmosphere.count('groundStrength=c[29][3]')==2,
+    'both host marches copy c29.w':'worldMedium(c,airFloor)' in atmosphere and 'mediumFromRows(rows,rows[22][3],floor,rows[29][3])' in march,
     'D3D11 density includes fogStrength':'fogDensity(profile,night)*profile.fogStrength;' in d3d11,
     'D3D11 writes world[29].w':'frame.world[29][3]=profile.fogStrength;' in d3d11,
-    'D3D11 lamp march reads c29.w':'medium.groundStrength=c[29][3];' in d3d11 and 'medium.groundStrength=world[29][3];' in d3d11_spell,
+    'D3D11 lamp march reads c29.w':'worldMedium(c,c[59][3])' in d3d11 and 'worldMedium(world,world[59][3])' in d3d11_spell,
     'D3D9 bank copies c29.w':'c[29][3]=atmosphere.c[29][3];' in frameconst,
     'D3D9 atmosphere c29.w starts neutral':'AtmosphereFrame(){c[29][3]=1;}' in atmosphere,
     'D3D11 world[29].w neutral before the profile block':'frame.world[29][3]=1;' in d3d11 and d3d11.index('frame.world[29][3]=1;')<d3d11.index('if (current && frame.camera && frame.hasSky) {',d3d11.index('frame.graded=s.appearance->prepare')),

@@ -638,6 +638,36 @@ scattering for HLSL and GLSL. The passes own depth reconstruction and coverage.
 `shaders/world_effects_transfer.hlsl` defines the common linear/sRGB transfer
 for HDR and haze, preserving values above one.
 
+### Shared effect parameters
+
+The host supplies the frame clock, camera, scene data, available textures
+and pass flags. The following modules own common calculations for the
+passes that use them.
+
+| Effect | Shared code | Host-specific work |
+| --- | --- | --- |
+| Contact AO and indirect bounce | `src/core/effect_registers.h` | Probe availability, menu and debug policy |
+| Directional shadows | `src/core/directional_shadow_parameters.h` | Cascade selection, contact filtering and the fourth tuning component |
+| Air, light shafts and lamp fog | `src/sky/atmosphere_parameters.h`, `src/sky/spell_fog_march.h` | Direct3D uses c22.w for forest extinction. Vulkan reserves c20–22 for shadows and uses c111.x. |
+| Fog banks and projected clouds | `src/sky/regional_fog.h`, `src/sky/fog_clouds.h`, `src/sky/moon_cloud_field.h` | Field acquisition, clock history and native cloud visibility |
+| Sun and moon glare | `src/sky/celestial_disc.h`, `src/sky/celestial_glow.h`, `shaders/celestial_glare_profile.hlsli` | D3D11 captures the native billboard. Fullscreen passes upload the disc basis. |
+| Normal maps, parallax, cavity and displacement | `src/core/material_relief_parameters.h` | Material classification, mesh caches and feature support |
+| Underwater lighting and remembered sky | `tideglass/src/render/underwater_lighting.h` | Camera medium, weather identity and capture lifetime |
+
+`src/core/color_transfer.h` converts CPU colour samples for lighting,
+sky, aurora and particles. The caller chooses whether to clamp an input
+to the artwork range. The shaders use `world_effects_transfer.hlsl` for
+the corresponding HDR conversions. Both Vulkan paths use its
+`NORTHLIGHT_GLSL` mode for atmosphere, direct and indirect lighting,
+material relief and grading. Generated SM3 programs inline the same
+source because they compile outside the normal shader include path.
+
+Rebuild the celestial shader set with
+`python scripts/shaders/compile_celestial_disc_shaders.py` after editing
+the shared glare profile. Its manifest covers the include and entry file.
+
+### Bloom
+
 All wide bloom paths share `shaders/wide_bloom.hlsl` and the target sizes
 and register layout in `src/core/wide_bloom_layout.h`. The HDR paths extract
 linear highlights. The stock Vulkan layer uses the SDR bright transfer and

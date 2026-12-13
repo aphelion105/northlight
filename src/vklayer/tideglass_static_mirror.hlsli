@@ -1,3 +1,4 @@
+#include "world_effects_transfer.hlsl"
 // Header offsets are in words. The arena layout is explicitly shared with the CPU packer.
 [[vk::binding(0, 1)]] ByteAddressBuffer reflectionBvh;
 struct MirrorVertex { float3 position, normal; float2 uv; };
@@ -28,13 +29,11 @@ int mirroredAddress(int at,int size,uint mode)
     if(mode!=1)return clamp(at,0,size-1);
     return at<0?at+size:at>=size?at-size:at;
 }
-float3 mirrorLinear(float3 s) { return s<=.04045?s/12.92:pow((s+.055)/1.055,2.4); }
-float3 mirrorEncoded(float3 s) { return s<=.0031308?s*12.92:1.055*pow(max(s,0),1./2.4)-.055; }
 float4 mirrorTap(uint texels,MirrorMaterial material,int2 p)
 {
     const int x=mirroredAddress(p.x,material.width,material.address&15),y=mirroredAddress(p.y,material.height,material.address>>4);
     const uint rgba=reflectionBvh.Load(4*(texels+material.start+y*material.width+x));
-    return float4(mirrorLinear(float3(rgba&255,(rgba>>8)&255,(rgba>>16)&255)/255.),(rgba>>24)/255.);
+    return float4(hdrDecode(float3(rgba&255,(rgba>>8)&255,(rgba>>16)&255)/255.),(rgba>>24)/255.);
 }
 float4 mirrorDiffuse(uint texels,MirrorMaterial material,float2 uv)
 {
@@ -89,6 +88,6 @@ bool traceAuthoredMirror(float3 origin,float3 direction,inout float best,out flo
     float3 normal=a.normal+bary.x*(b.normal-a.normal)+bary.y*(c.normal-a.normal);
     if(dot(normal,normal)<.001)normal=cross(b.position-a.position,c.position-a.position);
     const float3 light=cAmbientColor.rgb+cDirectColor.rgb*saturate(dot(normalize(normal),cToLight.xyz))+m.room;
-    color=mirrorEncoded(mirrorDiffuse(limits.x,m,a.uv+bary.x*(b.uv-a.uv)+bary.y*(c.uv-a.uv)).rgb*m.albedo)*light;
+    color=hdrEncode(mirrorDiffuse(limits.x,m,a.uv+bary.x*(b.uv-a.uv)+bary.y*(c.uv-a.uv)).rgb*m.albedo)*light;
     return true;
 }

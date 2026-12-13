@@ -93,6 +93,9 @@
 #include "../sky/apparent_horizon.h"
 #include "../sky/forever_atmosphere.h"
 #include "../sky/fog_clouds.h"
+#include "../sky/atmosphere_parameters.h"
+#include "../core/directional_shadow_parameters.h"
+#include "../core/color_transfer.h"
 #include "../sky/celestial_time_warp.h"
 #include "../sky/celestial_visibility.h"
 #define NORTHLIGHT_CELESTIAL_NO_NATIVE_READER
@@ -133,6 +136,7 @@
 #include "../world/tideglass_x64_liquid.h"
 #include "../world/water_liquid_tiles.h"
 #include "../../tideglass/src/settings/config.h"
+#include "../../tideglass/src/render/underwater_lighting.h"
 #include "../../tideglass/src/world/owned_world_streaming.h"
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 #include "vklayer_gpu_fixture.h"
@@ -2792,9 +2796,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     std::copy_n(state.ambient,3,rows[18]);
     const float night=NorthlightRegionalFog::nightFactor(state.dayFraction);
     rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=NorthlightRegionalFog::Spacing;rows[31][3]=night;
-    rows[32][0]=.0055f+.0089f*night;rows[32][1]=.0037f+.00705f*night;rows[32][2]=64.f;rows[32][3]=48.f;
-    rows[59][3]=.0017f+climate.airExtinction();
-    rows[111][0]=.0035f+.0031f*night;
+    rows[59][3]=NorthlightAtmosphere::air(night,1,1,rows[32],rows[111][0],climate.airExtinction());
     const auto height=NorthlightRegionalFog::globalHeightBounds(terrain);
     rows[65][0]=height[0]-.25f;rows[65][1]=height[1]+std::max(height[2],rows[32][2])+.25f;
     const HostTarget* volume;
@@ -2816,12 +2818,7 @@ bool drawRegionalFog(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     pass.textures[3]={water.view};pass.textures[4]={volume->view};pass.textures[5]={effect.view};pass.textures[13]={};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     if(!hostDraw(dev,cb,f,pass))return false;
-    if(lampMedium){
-        lampMedium->night=night;
-        std::copy_n(rows[32],4,lampMedium->volume);
-        lampMedium->forestAir=rows[111][0];
-        lampMedium->airFloor=rows[59][3];
-    }
+    if(lampMedium)*lampMedium=NorthlightSpellFog::mediumFromRows(rows,rows[111][0],rows[59][3]);
     return true;
 }
 

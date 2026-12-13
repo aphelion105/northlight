@@ -1,6 +1,8 @@
 #version 450
-#ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
 #extension GL_GOOGLE_include_directive : require
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
+#ifdef NORTHLIGHT_VKLAYER_LOCAL_FOG
 layout(set = 0, binding = 3) uniform sampler2D waterMask;
 layout(set = 0, binding = 5) uniform sampler2D effectMask;
 #endif
@@ -11,14 +13,6 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
 #include "LocalFogCommon.glsl"
-
-vec3 decodeSrgb(vec3 encoded) {
-    return mix(encoded / 12.92, pow((encoded + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), encoded));
-}
-
-vec3 encodeSrgb(vec3 linear) {
-    return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), linear));
-}
 
 void main() {
     vec2 uv = gl_FragCoord.xy * regs.c[0].xy;
@@ -56,5 +50,5 @@ void main() {
         return;
     }
     vec4 source = textureLod(scene, uv, 0.0);
-    colour = vec4(encodeSrgb(decodeSrgb(max(source.rgb, vec3(0.0))) + scatter), source.a);
+    colour = vec4(hdrEncode(hdrDecode(source.rgb) + scatter), source.a);
 }

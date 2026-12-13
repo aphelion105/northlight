@@ -87,6 +87,14 @@ struct SkyBand {
     }
 };
 struct Disc {float direction[3],right[3],up[3],tint[3],tangentRadius,opacity;};
+// c7.w and c8.w are reserved. Native D3D11 billboards supply this
+// basis directly via stream output instead of the fullscreen register bank.
+inline void discRows(float (*rows)[4],const Disc& disc){
+    std::copy_n(disc.direction,3,rows[6]);rows[6][3]=disc.tangentRadius;
+    std::copy_n(disc.right,3,rows[7]);
+    std::copy_n(disc.up,3,rows[8]);
+    std::copy_n(disc.tint,3,rows[9]);rows[9][3]=disc.opacity;
+}
 // Late color repair repeats the early disc depth test against resolved depth.
 // Foreground world and nearer sky geometry must remain occluders; a later
 // sky pass clearing/replacing farther depth must not leave holes in the disc.

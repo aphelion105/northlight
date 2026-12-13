@@ -13,6 +13,7 @@
       "test_capture_skip_wiring.py",
       "test_gpu_budget_wiring.py",
       "test_ao_fold.py",
+      "test_shared_effect_helpers.py",
       "test_actor_shadows_wiring.py",
       "test_contact_fog.py",
       "test_lens_wiring.py",

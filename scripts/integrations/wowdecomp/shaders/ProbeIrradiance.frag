@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
 #ifdef PROBE_COEFFICIENTS
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 17, rgba16f) uniform writeonly image2D coefficients;
@@ -153,8 +156,6 @@ void main() {
     bool preview = regs.c[19].w > 0.5;
     vec4 transport = sampleTransport(uv, preview, normal);
     if (!preview || dot(normal.xyz, normal.xyz) < 1e-6) { colour = transport; return; }
-    vec3 light = max(transport.rgb, vec3(0.0));
-    colour = vec4(mix(light * 12.92, 1.055 * pow(light, vec3(1.0 / 2.4)) - 0.055,
-                      step(vec3(0.0031308), light)), 1.0);
+    colour = vec4(hdrEncode(transport.rgb), 1.0);
 #endif
 }

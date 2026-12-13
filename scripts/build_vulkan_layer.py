@@ -110,8 +110,7 @@ def compile_shaders(tool, generated):
         if source in local_fog:
             defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
         defines.extend(variant)
-        if source == haze or source.name in ('lens_rain.frag', 'lens_deposit.frag', 'lens_grit.frag'):
-            defines.append('-I' + str(northlight_paths.SHADERS))
+        defines.append('-I' + str(northlight_paths.SHADERS))
         if source.name == 'stock_terrain_weather.frag':
             defines.append('-I' + str(haze.parent))
         if source.name == 'stock_wmo_diffuse.frag':
@@ -224,6 +223,8 @@ def compile_celestial_veil(tool, generated):
     source, separator, _ = path.read_text(encoding='utf-8').partition('\nrow_major float4x4 TerrainMaskMatrix')
     if not separator:
         raise SystemExit(f'{path.name}: celestial shader entry layout changed')
+    profile = path.with_name('celestial_glare_profile.hlsli')
+    source = source.replace(f'#include "{profile.name}"', profile.read_text(encoding='utf-8'))
     register_pattern = r'^((?:row_major )?float4(?:x4)? \w+(?:\[\d+\])?) : register\((c\d+)\);[^\n]*'
     registers = re.findall(register_pattern, source, flags=re.MULTILINE)
     if not registers or registers[0] != ('float4 DiscSkyComposition', 'c49'):
@@ -980,6 +981,7 @@ float4 main(float4 raster : SV_Position) : SV_Target0
     for path in (northlight_paths.SRC / 'vklayer' / 'tideglass_receiver_plane.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_reflection.hlsl',
                  northlight_paths.SRC / 'vklayer' / 'tideglass_static_mirror.hlsli',
+                 northlight_paths.SHADERS / 'world_effects_transfer.hlsl',
                  northlight_paths.REPO / 'src' / 'water' / 'water_screen_reflection.hlsli'):
         (water / path.name).write_bytes(path.read_bytes())
     compile_tideglass_fragment(tool, generated, water / 'tideglass_receiver_plane.hlsl', 'tideglass_receiver_plane')

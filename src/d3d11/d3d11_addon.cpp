@@ -2,6 +2,9 @@
 #include <imgui.h>
 #include <reshade.hpp>
 #include "d3d11_contact.h"
+#include "atmosphere_parameters.h"
+#include "directional_shadow_parameters.h"
+#include "moon_cloud_field.h"
 #include "d3d11_shader_warmup.h"
 #include "../overlay/shader_warmup_overlay.h"
 #include "d3d11_appearance.h"
@@ -355,31 +358,27 @@ void onSwapchain(api::swapchain *chain,bool) {
     if (s->enabled && (autoBump || treeLight || s->hideTerrainShadows || appearanceQuality.giStrength || appearanceQuality.shadowProvider || appearanceQuality.localLights)) {
         auto mats=std::make_unique<Materials>();
         if (mats->load(d,root/"northlight-materials-d3d11.bin")) {
-            mats->modes[0]=setting(L"AutoBumpTerrain",2); mats->modes[1]=setting(L"AutoBumpWalls",2);
-            mats->modes[2]=setting(L"AutoBumpGrass",1); mats->modes[3]=setting(L"AutoBumpModels",1);
+            const NorthlightMaterialRelief::Parameters relief(appearanceQuality);
+            std::copy_n(relief.modes,4,mats->modes);
             if (!autoBump) std::fill_n(mats->modes,4,0);
             mats->treeCanopy=treeLight && appearanceQuality.treeCanopy;
             mats->treeCrown=treeLight && appearanceQuality.treeCrown;
-            mats->strength=.01f*std::clamp(setting(L"AutoBumpStrength",75),0,200);
-            mats->distance=float(std::clamp(setting(L"AutoBumpDistance",48),0,256));
-            mats->pom=.00018f*std::clamp(setting(L"AutoParallaxDepth",100),0,300);
-            mats->reach=float(std::clamp(setting(L"AutoParallaxDistance",16),1,256));
-            mats->steps=float(std::clamp(setting(L"AutoParallaxSteps",16),4,32));
+            mats->strength=relief.strength;
+            mats->distance=relief.distance;
+            mats->pom=relief.depth;
+            mats->reach=relief.reach;
+            mats->steps=relief.steps;
             mats->heightPolarity=appearanceQuality.autoHeightPolarity;
             mats->heightDetails=appearanceQuality.autoHeightDetails;
             mats->heightBalance=appearanceQuality.autoHeightBalance;
             mats->normalFilter=appearanceQuality.autoNormalFilter!=0;
-            mats->shadow=setting(L"AutoParallaxShadows",1)?.01f*std::clamp(setting(L"AutoParallaxShadowStrength",70),0,100):0;
-            mats->shadowSteps=float(std::clamp(setting(L"AutoParallaxShadowSteps",8),1,16));
-            mats->cavity=appearanceQuality.autoCavity?.01f*appearanceQuality.autoCavityStrength:0;
-            mats->occlusionDistance=float(appearanceQuality.autoMaterialOcclusionDistance);
+            mats->shadow=relief.shadow;
+            mats->shadowSteps=relief.shadowSteps;
+            mats->cavity=relief.cavity;
+            mats->occlusionDistance=relief.occlusionDistance;
             auto &geometry=mats->displacement.settings;
-            geometry[0][0]=appearanceQuality.autoDisplacementStrength*.0012f;
-            geometry[0][1]=float(appearanceQuality.autoDisplacementDistance);
-            geometry[0][2]=float(appearanceQuality.autoDisplacementDetail);
-            geometry[1][0]=appearanceQuality.autoModelDisplacementStrength*.0012f;
-            geometry[1][1]=float(appearanceQuality.autoModelDisplacementDistance);
-            geometry[1][2]=float(appearanceQuality.autoModelDisplacementDetail);
+            NorthlightMaterialRelief::displacement(appearanceQuality,false).write(geometry[0]);
+            NorthlightMaterialRelief::displacement(appearanceQuality,true).write(geometry[1]);
             s->materials=std::move(mats);
             log::message(log::level::info,"Northlight D3D11 native material cache ready");
         }
@@ -447,10 +446,9 @@ void onSwapchain(api::swapchain *chain,bool) {
     if (s->enabled && (s->probeLighting || s->weather || (s->water &&
         (s->water->wantsMirror() || s->water->settings.Get().puddles>0))))
         s->probes=std::make_unique<Probes>(root/"world-cache",quality);
-    s->shadowStrength=std::clamp(setting(L"ShadowStrength",100),0,200)*.0085f;
-    s->shadowTuning[0]=appearanceQuality.shadowStrength*.01f;
-    s->shadowTuning[1]=appearanceQuality.shadowSoftness*.01f;
-    s->shadowTuning[2]=appearanceQuality.shadowContactRadius*.01f;
+    s->shadowStrength=NorthlightDirectionalShadow::gain(appearanceQuality.shadowStrength);
+    NorthlightDirectionalShadow::Tuning(appearanceQuality.shadowStrength,appearanceQuality.shadowSoftness,
+                                       appearanceQuality.shadowContactRadius).write(s->shadowTuning);
     s->shadowTuning[3]=appearanceQuality.softShadows?2.f:1.f;
     s->grassShadows=appearanceQuality.grassShadows!=0;
     if (s->enabled && s->shadowStrength>0 && setting(L"WorldShadows",1)) {
@@ -470,9 +468,9 @@ void onSwapchain(api::swapchain *chain,bool) {
             s->pointDistance=float(std::clamp(setting(L"PointShadowDistance",48),8,192));
         }
     }
-    s->contactAO=setting(L"ContactAO",1)!=0;
-    s->settings.strength=.6f*std::clamp(setting(L"AOStrength",100),0,200)/100;
-    s->settings.radius=std::clamp(setting(L"AORadius",200),10,1000)*.01f;
+    s->contactAO=appearanceQuality.contactAO!=0;
+    s->settings.strength=NorthlightEffectRegisters::contactStrength(appearanceQuality.aoStrength);
+    s->settings.radius=NorthlightEffectRegisters::contactRadius(appearanceQuality.aoRadius);
     s->settings.debug=std::clamp(setting(L"D3D11DebugView",0),0,2);
     s->settings.masks=false;
     s->worldFog=setting(L"WorldFog",1)!=0;
@@ -852,10 +850,8 @@ void selectWorldLights(Device &s,bool includeSky) {
 void prepareLampFog(Frame &frame,const NorthlightRegionalFog::Field &field) {
     using namespace NorthlightSpellFog;
     auto &c=frame.world;
-    c[58][2]=.25f*c[52][1]; c[58][3]=.12f*c[52][1];
-    March medium;
-    medium.night=c[31][3]; medium.forestAir=c[22][3]; medium.airFloor=c[59][3]; medium.groundStrength=c[29][3];
-    std::copy_n(c[32],4,medium.volume);
+    NorthlightAtmosphere::lampRow(c[58],c[52][1]);
+    const auto medium=worldMedium(c,c[59][3]);
     for (unsigned i=0;i<unsigned(c[52][0]);++i) {
         const auto *p=frame.lamps.position[i];
         FieldSample cell;
@@ -1072,15 +1068,15 @@ void observeWorld(Device &s) {
                 frame.fogLighting.froxels=s.fogFroxels;
                 const float density=NorthlightCelestialProfiles::fogDensity(profile,night)*profile.fogStrength;
                 const float height=NorthlightCelestialProfiles::fogHeightScale(profile,night);
-                frame.world[21][0]=1; frame.world[21][1]=s.godrays?1.2f*profile.fogGain[0]:0; frame.world[21][2]=.38f; frame.world[21][3]=128;
-                std::fill_n(frame.world[22],3,1.f); frame.world[22][3]=(.0035f+.0031f*night)*density;
+                frame.world[21][0]=1; frame.world[21][1]=s.godrays?NorthlightAtmosphere::ShaftGain*profile.fogGain[0]:0; frame.world[21][2]=.38f; frame.world[21][3]=128;
+                std::fill_n(frame.world[22],3,1.f);
                 frame.world[27][0]=frame.world[27][3]=1;
                 frame.world[29][3]=profile.fogStrength; // ground fog; the air rows above already carry it
                 frame.world[31][0]=resident.fog->originX; frame.world[31][1]=resident.fog->originY;
                 frame.world[31][2]=1.f/(NorthlightRegionalFog::N*NorthlightRegionalFog::Spacing); frame.world[31][3]=night;
-                frame.world[32][0]=(.0055f+.0089f*night)*density; frame.world[32][1]=(.0037f+.00705f*night)*density;
-                frame.world[32][2]=64*height; frame.world[32][3]=48*height;
-                frame.world[58][0]=3.5f; frame.world[58][1]=1.f/12; frame.world[59][3]=.0017f*density;
+                frame.world[59][3]=NorthlightAtmosphere::air(night,density,height,frame.world[32],frame.world[22][3]);
+                frame.world[58][0]=NorthlightAtmosphere::LampNear;
+                frame.world[58][1]=NorthlightAtmosphere::LampInvFade;
                 const auto climate=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog):NorthlightWeatherEffects::Frame{};
                 const auto &orbit=resolvedOrbit;
                 const float sun=celestial?orbit.sunWeight:1.f,moon=celestial?orbit.moonWeight:0.f;
@@ -1109,7 +1105,7 @@ void observeWorld(Device &s) {
                     if (celestial) NorthlightCelestial::clampLightElevation(source.direction);
                     source.direction[3]=float(body);
                     std::copy_n(direct,3,source.color);
-                    source.gain=1.2f*profile.fogGain[body]*climate.shaftGain();
+                    source.gain=NorthlightAtmosphere::ShaftGain*profile.fogGain[body]*climate.shaftGain();
                     source.cap=s.hdr?64.f:body?NorthlightSunHue::MoonForwardCap:NorthlightSunHue::SunForwardCap;
                     source.authoredGain=weight*profile.fogGain[body]*profile.glowStrength[body]*climate.discGain();
                     if (celestial && body && orbit.clockOnly) source.authoredGain*=.06f;
@@ -1129,8 +1125,8 @@ void observeWorld(Device &s) {
     bytes=sizeof p;
     if (ps && SUCCEEDED(ps->GetPrivateData(bufferRows,&bytes,&p))) nlvk::fogFromRows(v.c[terrain?12:30],p.c[2],fog);
     NorthlightEffectRegisters::contactRows(screen,s.contactAO?s.settings.strength:0,
-        s.contactAO && !s.settings.debug?.12f:0,s.settings.radius,s.frame.rows);
-    s.frame.rows[2][0]=s.settings.debug || s.hdr?0:.08f;
+        s.contactAO && !s.settings.debug?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,s.frame.rows);
+    s.frame.rows[2][0]=s.settings.debug || s.hdr?0:NorthlightEffectRegisters::ContactBloom;
     s.frame.rows[2][2]=float(s.settings.debug);
     if (fog.on) {
         float rows[2][4]={{fog.x,fog.y,fog.power,1},{fog.r,fog.g,fog.b,0}};
@@ -1242,10 +1238,9 @@ void apply(Device &s) {
         const bool moon=orbit.moonWeight>orbit.sunWeight;
         const double seconds=GetTickCount64()*.001;
         auto &c=frame.world;
-        c[160][0]=s.clouds.coverage; c[160][1]=std::strcmp(frame.scene.map,"Northrend")==0?1050.f:520.f;
-        c[160][2]=float(std::fmod(seconds*.0015,1.)); c[160][3]=float(std::fmod(seconds*.0007,1.));
-        std::copy_n(orbit.moon.direction,3,c[161]); std::copy_n(orbit.sun.direction,3,c[165]);
-        c[165][3]=orbit.sunWeight; c[16][3]=moon?1.f:0.f;
+        NorthlightMoonClouds::layer(c[160],s.clouds.coverage,frame.scene.map,seconds);
+        NorthlightMoonClouds::sources(c[161],c[165],orbit.moon.direction,orbit.sun.direction,orbit.sunWeight);
+        c[16][3]=moon?1.f:0.f;
         std::copy_n(light.lightDirection,3,c[16]); std::copy_n(light.direct,3,c[17]); std::copy_n(light.ambient,3,c[18]);
         std::copy_n(moon?orbit.moonColor:orbit.sunColor,3,c[162]);
         clouds=&s.clouds;
@@ -1677,8 +1672,8 @@ void finishBackdrop(Device &s) {
     if (verified && (s.contactAO || !s.hdr || probes || menu.nearMap || menu.field || menu.lamps || precipitation)) {
         float rows[256][4]{};
         NorthlightEffectRegisters::contactRows(proof.camera,s.contactAO?s.settings.strength:0,
-            s.contactAO && !probes?.12f:0,s.settings.radius,rows);
-        rows[2][0]=s.hdr?0:.08f;
+            s.contactAO && !probes?NorthlightEffectRegisters::ContactBounce:0,s.settings.radius,rows);
+        rows[2][0]=s.hdr?0:NorthlightEffectRegisters::ContactBloom;
         if (!s.reportedBackdropContact && (s.contactAO || !s.hdr))
             s.capture.save(s.device.Get(),s.context.Get(),frame.backdropColor.Get(),"menu-opaque.frame",true);
         if (recordGI) s.capture.save(s.device.Get(),s.context.Get(),proof.color.Get(),"menu-gi-before.frame",true);

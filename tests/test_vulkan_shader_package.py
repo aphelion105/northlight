@@ -118,8 +118,8 @@ assert "if (amount <= 0.0) discard;" in (integration / "shaders/HorizonHaze.frag
 assert re.search(r'case VK_FORMAT_R16G16B16A16_UNORM:\s+return \{ 8,\s+false, "R16G16B16A16_UNORM" \}', engine_patch)
 # A cascade matrix occupies rows 20–22. Late water sampling also needs the original air densities in row 32.
 fog_row = int(re.search(r"constexpr unsigned FogMediumRow = (\d+);", engine_patch)[1])
-assert fog_row == 111 and "constants[FogMediumRow][0] = (0.0035f" in engine_patch
-assert "medium.forestAir = constants[FogMediumRow][0];" in engine_patch and "rows[FogMediumRow][1] = 1.0f;" in engine_patch
+assert fog_row == 111 and "NorthlightAtmosphere::air(night, density, height, constants[32], constants[FogMediumRow][0]," in engine_patch
+assert "mediumFromRows(constants, constants[FogMediumRow][0], constants[59][3]);" in engine_patch and "rows[FogMediumRow][1] = 1.0f;" in engine_patch
 assert f"regs.c[{fog_row}].x, generalForest" in (integration / "shaders/RegionalField.glsl").read_text(encoding="utf-8")
 assert f"regs.c[{fog_row}].y < 0.5" in (integration / "shaders/FogReceiverDepth.glsl").read_text(encoding="utf-8")
 for module, source in (

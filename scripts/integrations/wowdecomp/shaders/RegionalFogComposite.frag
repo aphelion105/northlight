@@ -1,6 +1,8 @@
 #version 450
-#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
 #extension GL_GOOGLE_include_directive : require
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
+#ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
 layout(set = 0, binding = 3) uniform sampler2D waterMask;
 layout(set = 0, binding = 5) uniform sampler2D effectMask;
 #endif
@@ -12,14 +14,6 @@ layout(std140, set = 0, binding = 16) uniform Regs { vec4 c[256]; } regs;
 layout(location = 0) out vec4 colour;
 
 #include "FogReceiverDepth.glsl"
-
-vec3 decodeSrgb(vec3 encoded) {
-    return mix(encoded / 12.92, pow((encoded + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), encoded));
-}
-
-vec3 encodeSrgb(vec3 linear) {
-    return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), linear));
-}
 
 void main() {
 #ifdef NORTHLIGHT_VKLAYER_ATMOSPHERE
@@ -45,8 +39,8 @@ void main() {
         sum += weight;
     }
     if (amount.r < 1e-5 || sum < 1e-3) discard;
-    vec3 scattered = decodeSrgb(regs.c[18].rgb) * 0.35;
-    vec3 direct = (regs.c[17].rgb * amount.g + regs.c[107].rgb * amount.b) * decodeSrgb(regs.c[29].rgb) * (1.2 / sum);
+    vec3 scattered = hdrDecode(regs.c[18].rgb) * 0.35;
+    vec3 direct = (regs.c[17].rgb * amount.g + regs.c[107].rgb * amount.b) * hdrDecode(regs.c[29].rgb) * (1.2 / sum);
     direct *= 0.38 / (0.38 + max(direct.r, max(direct.g, direct.b)));
     float opacity = clamp(amount.r / sum, 0.0, 1.0);
     if (regs.c[32].x > 0.5) {
@@ -54,6 +48,6 @@ void main() {
         return;
     }
     vec4 source = textureLod(scene, uv, 0.0);
-    vec3 linear = mix(decodeSrgb(source.rgb), scattered, opacity) + direct;
-    colour = vec4(encodeSrgb(max(linear, vec3(0.0))), source.a);
+    vec3 linear = mix(hdrDecode(source.rgb), scattered, opacity) + direct;
+    colour = vec4(hdrEncode(linear), source.a);
 }

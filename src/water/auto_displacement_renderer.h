@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/material_relief_parameters.h"
 #include "capture_work_audit.h"
 #include "native_local_displacement.h"
 #include "material_profile.h"
@@ -735,7 +736,10 @@ public:
     }
     void configure(const NorthlightQuality::Settings& s,NorthlightStreaming::CpuRetirementBatch* batch=nullptr){
         current=nullptr;if(worldDetail!=s.autoDisplacementDetail||modelDetail!=s.autoModelDisplacementDetail||polarity!=s.autoHeightPolarity||heightDetails!=s.autoHeightDetails||heightBalance!=s.autoHeightBalance)reset(batch);
-        worldDetail=s.autoDisplacementDetail;modelDetail=s.autoModelDisplacementDetail;worldStrength=s.autoDisplacementStrength*.0012f;worldRange=float(s.autoDisplacementDistance);modelStrength=s.autoModelDisplacementStrength*.0012f;modelRange=float(s.autoModelDisplacementDistance);
+        const auto world=NorthlightMaterialRelief::displacement(s,false);
+        const auto model=NorthlightMaterialRelief::displacement(s,true);
+        worldDetail=world.detail;worldStrength=world.strength;worldRange=world.distance;
+        modelDetail=model.detail;modelStrength=model.strength;modelRange=model.distance;
         polarity=s.autoHeightPolarity;heightDetails=s.autoHeightDetails;heightBalance=s.autoHeightBalance;strength=worldStrength;range=worldRange;detail=worldDetail;
         if(!s.autoBump||(s.autoBumpTerrain!=3&&s.autoBumpWalls!=3&&s.autoBumpGrass!=3&&s.autoBumpModels!=3))reset(batch);
     }

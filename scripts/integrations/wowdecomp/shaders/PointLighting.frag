@@ -1,7 +1,7 @@
 #version 450
-#ifdef NORTHLIGHT_VKLAYER_CATALOGUE_SHADOWS
 #extension GL_GOOGLE_include_directive : require
-#endif
+#define NORTHLIGHT_GLSL
+#include "world_effects_transfer.hlsl"
 layout(location = 0) in vec2 uv;
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D depth;
@@ -36,14 +36,6 @@ layout(location = 0) out vec4 colour;
 #ifdef MATERIAL_REFLECTION
 #include "MaterialNormals.glsl"
 #endif
-
-vec3 decodeSrgb(vec3 c) {
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
-}
-
-vec3 encodeSrgb(vec3 c) {
-    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
-}
 
 
 #ifdef FLASH_SHADOWS
@@ -222,11 +214,11 @@ void main() {
     if (max(max(sum.r, sum.g), sum.b) < 0.0001) discard;
 #endif
     vec4 native = textureLod(scene, uv, 0.0);
-    vec3 linear = decodeSrgb(native.rgb);
+    vec3 linear = hdrDecode(native.rgb);
     vec3 reflectance = clamp(linear / max(regs.c[7].y, 0.12), vec3(0.04), vec3(1.0));
     vec3 result = linear + reflectance * sum;
 #ifdef MATERIAL_REFLECTION
     result += specular;
 #endif
-    colour = vec4(encodeSrgb(max(result, vec3(0.0))), native.a);
+    colour = vec4(hdrEncode(result), native.a);
 }

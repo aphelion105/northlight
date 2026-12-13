@@ -1,3 +1,4 @@
+#include "../../shaders/world_effects_transfer.hlsl"
 #define main TideglassWaterPixel
 #include "water/water_ps.hlsl"
 #undef main
@@ -25,12 +26,10 @@ int address(int i,int size,uint mode) {
     if (mode!=1) return clamp(i,0,size-1);
     return i<0?i+size:(i>=size?i-size:i);
 }
-float3 linearChannel(float3 s) { return s<=.04045?s/12.92:pow((s+.055)/1.055,2.4); }
-float3 encodedChannel(float3 s) { return s<=.0031308?s*12.92:1.055*pow(max(s,0),1./2.4)-.055; }
 float4 tap(StructuredBuffer<uint> pixels,Material m,int2 p) {
     int x=address(p.x,m.width,m.address&15),y=address(p.y,m.height,m.address>>4);
     uint v=pixels[m.start+y*m.width+x];
-    return float4(linearChannel(float3(v&255,(v>>8)&255,(v>>16)&255)/255.),(v>>24)/255.);
+    return float4(hdrDecode(float3(v&255,(v>>8)&255,(v>>16)&255)/255.),(v>>24)/255.);
 }
 float4 diffuse(StructuredBuffer<uint> pixels,Material m,float2 uv) {
     float2 p=float2(coordinate(uv.x,m.address&15)*m.width,coordinate(uv.y,m.address>>4)*m.height)-.5;
@@ -109,7 +108,7 @@ bool traceSurface(StructuredBuffer<Box> nodes,StructuredBuffer<uint4> triangles,
     if (dot(normal,normal)<.001) normal=cross(v1.p-v0.p,v2.p-v0.p);
     normal=normalize(normal);
     float3 light=cAmbientColor.rgb+cDirectColor.rgb*saturate(dot(normal,cToLight.xyz))+mat.room;
-    color=encodedChannel(diffuse(pixels,mat,v0.uv+bary.x*(v1.uv-v0.uv)+bary.y*(v2.uv-v0.uv)).rgb*mat.albedo)*light;
+    color=hdrEncode(diffuse(pixels,mat,v0.uv+bary.x*(v1.uv-v0.uv)+bary.y*(v2.uv-v0.uv)).rgb*mat.albedo)*light;
     return true;
 }
 MirrorResult WaterMirror(float4 raster:SV_Position) {

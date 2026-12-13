@@ -9,6 +9,13 @@
 // the Vulkan layer (src/vklayer). Pure math, no backend types.
 namespace NorthlightEffectRegisters {
 
+// AO settings are percentages and hundredths of a yard. The local
+// bounce is only used when indirect lighting is unavailable.
+constexpr float contactStrength(unsigned percent) { return .6f * percent / 100.f; }
+constexpr float contactRadius(unsigned hundredths) { return .01f * hundredths; }
+constexpr float ContactBounce = .12f;
+constexpr float ContactBloom = .08f;
+
 // Contact passes (AO, its blur and composite, bloom):
 constexpr unsigned ImageAndClip = 0;   // 1/width, 1/height, near, far
 constexpr unsigned Lighting = 1;       // projection x and y scales, AO strength, indirect bounce

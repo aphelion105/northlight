@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/color_transfer.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -170,7 +171,7 @@ inline Ridge ridge(float farZ,float invWidth,float invHeight,const float* projec
 // native fog radiance. An inactive bank must be neutral even on a reused frame.
 inline float linearChannel(float v){
     v=std::clamp(v,0.f,1.f);
-    return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);
+    return NorthlightColor::decode(v);
 }
 inline bool ridgeRows(float (*dest)[4],const float (*camera)[4],const float* lowerSky,const float* fog,
                       float night,float weather,float aboveWater,float heightScale,

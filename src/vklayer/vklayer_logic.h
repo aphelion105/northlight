@@ -383,7 +383,7 @@ inline float fogVisibility(const Fog& f,float z){
 // water mask's presence in c4.x and the game's fog in c5 and c6 (c5.w = 0: no fog).
 constexpr unsigned AoRows=7;
 // The colour bounce (Lighting.w): D3D9 uses .12 only without a ready world; the layer's analogue is no verified world.
-inline float aoIndirect(const AoSettings&,bool noVerifiedWorld){return noVerifiedWorld?.12f:0.f;}
+inline float aoIndirect(const AoSettings&,bool noVerifiedWorld){return noVerifiedWorld?NorthlightEffectRegisters::ContactBounce:0.f;}
 // D3D9's light-history accept rule (NorthlightWorldLightHistory::accepts): a published history of the same kind (`lighting_`),
 // on the same map, with the camera at most 40 yards from the published one, and no debug view. TemporalInfo c57.x is .75 when
 // it is accepted and 0 after a reset (TemporalLight then returns before accumulating; world_frame_constants.inl:26).

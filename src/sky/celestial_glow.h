@@ -30,6 +30,17 @@ constexpr float SunMaskRadius=SunGlareSupport,MoonMaskRadius=MoonGlareSupport;
 // carries its own .35 peak: strength 1 is the agreed M1 skirt
 // .35*2^(-1.11(r-1)) (.27 at 1.33R, .17 at 1.9R), now also through the shoulder.
 constexpr float SunCoreWeight=2.4f,SunCoreRate=1.1f,SunTailWeight=.9f,SunTailWeightLow=1.8f,MoonGlareStrength=1.f;
+constexpr float supportRadius(bool lunar){return lunar?MoonGlareSupport:SunGlareSupport;}
+inline void glareProfileRow(float (&row)[4],bool lunar,bool suppressCore=false){
+    row[0]=SunCoreRate;
+    row[1]=supportRadius(lunar);
+    row[2]=lunar?MoonGlareStrength:(suppressCore?0.f:SunCoreWeight);
+}
+inline void emissionRow(float (&row)[4],bool lunar,bool glare=true,float emission=0.f,bool suppressCore=false){
+    glareProfileRow(row,lunar,suppressCore);
+    if(!glare)row[0]=emission;
+    row[3]=glare?1.f:0.f;
+}
 constexpr float LowSunStart=.2588f,LowSunEnd=.0523f; // sin 15 deg, sin 3 deg
 // Veil over geometry relative to the sky glare, and ring wrap.
 constexpr float VeilStrength=.75f,Wrap=.6f;

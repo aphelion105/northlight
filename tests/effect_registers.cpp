@@ -3,6 +3,14 @@
 // Projection and WorldCamera (wowdecomp patch, VulkanEffects.cpp) and the D3D9 proxy's setScreenCamera
 // (src/world/world_frame_constants.inl). Built and run by tests/test_effect_registers.py.
 #include "effect_registers.h"
+#include "color_transfer.h"
+#include "directional_shadow_parameters.h"
+#include "material_relief_parameters.h"
+#include "moon_cloud_field.h"
+#include "celestial_glow.h"
+#include "spell_fog_march.h"
+#include "../tideglass/src/render/underwater_lighting.h"
+#include <limits>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -34,14 +42,14 @@ static bool oldWorldCamera(const float p[16],unsigned width,unsigned height,floa
 static bool newProjection(const float p[16],unsigned width,unsigned height,float minZ,float maxZ,float strength,float radius,float (*c)[4]){
     R::Screen s;
     if(!R::screenFromProjection(p,width,height,minZ,maxZ,s))return false;
-    R::contactRows(s,0.006f*strength,0.12f,0.01f*radius,c);
+    R::contactRows(s,R::contactStrength(unsigned(strength)),R::ContactBounce,R::contactRadius(unsigned(radius)),c);
     return true;
 }
 static bool newWorldCamera(const float p[16],unsigned width,unsigned height,float minZ,float maxZ,float strength,float radius,
                            const float inverse[16],float (*c)[4]){
     R::Screen s;
     if(!R::screenFromProjection(p,width,height,minZ,maxZ,s))return false;
-    R::contactRows(s,0.006f*strength,0.12f,0.01f*radius,c);
+    R::contactRows(s,R::contactStrength(unsigned(strength)),R::ContactBounce,R::contactRadius(unsigned(radius)),c);
     R::cameraRows(s,inverse,c);
     return true;
 }
@@ -89,7 +97,97 @@ static void proxyRows(){
     CHECK(!std::memcmp(a,b,sizeof a));
 }
 
+static bool closeTo(float a,float b){return std::fabs(a-b)<1.e-6f;}
+
+static void airAndClouds(){
+    namespace A=NorthlightAtmosphere;
+    float c[112][4]{};
+    for(float night:{0.f,.5f,1.f})for(float density:{0.f,1.f,1.75f}){
+        c[31][3]=night;
+        c[29][3]=.6f;
+        c[59][3]=A::air(night,density,.75f,c[32],c[22][3],.0012f);
+        const auto direct=NorthlightSpellFog::worldMedium(c,c[59][3]);
+        CHECK(closeTo(direct.forestAir,(.0035f+.0031f*night)*density));
+        CHECK(closeTo(direct.airFloor,.0017f*density+.0012f));
+        CHECK(closeTo(direct.volume[0],(.0055f+.0089f*night)*density));
+        CHECK(closeTo(direct.volume[1],(.0037f+.00705f*night)*density));
+        CHECK(direct.volume[2]==48 && direct.volume[3]==36 && direct.groundStrength==.6f);
+        c[22][3]=-1; // Vulkan binds a shadow projection here.
+        c[59][3]=A::air(night,density,.75f,c[32],c[111][0],.0012f);
+        const auto vk=NorthlightSpellFog::mediumFromRows(c,c[111][0],c[59][3]);
+        CHECK(vk.night==night && vk.groundStrength==1 && vk.forestAir==direct.forestAir && vk.airFloor==direct.airFloor);
+        CHECK(!std::memcmp(vk.volume,direct.volume,sizeof vk.volume) && c[22][3]==-1);
+    }
+    A::lampRow(c[58],.8f,.5f);
+    CHECK(c[58][0]==3.5f && c[58][1]==1.f/12 && closeTo(c[58][2],.1f) && closeTo(c[58][3],.048f));
+    CHECK(closeTo(A::FirstSample+A::SecondSample,1) && closeTo(A::FirstSample*A::SecondSample,1.f/6));
+
+    using namespace NorthlightRegionalFog;
+    Field field;
+    float eye[]={Spacing,2*Spacing,1.f};
+    const auto empty=cloudZone(&field,eye,.4f);
+    CHECK(!empty.valid && empty.dense==0 && empty.lush==.4f);
+    field.texels[2*N+1].height=3.75f;
+    field.lush[2*N+1]=1;
+    const auto zone=cloudZone(&field,eye,0);
+    CHECK(zone.valid && zone.dense==.5f && zone.lush==1);
+    for(float x:{-1.f,(N-1)*Spacing,std::numeric_limits<float>::quiet_NaN()}){
+        eye[0]=x;
+        CHECK(!cloudZone(&field,eye,.5f).valid);
+    }
+    NorthlightMoonClouds::layer(c[0],.72f,"Northrend",1000.);
+    CHECK(c[0][0]==.72f && c[0][1]==1050 && closeTo(c[0][2],.5f) && closeTo(c[0][3],.7f));
+    NorthlightMoonClouds::layer(c[0],0,"Kalimdor",0);
+    CHECK(c[0][1]==520 && c[0][2]==0 && c[0][3]==0);
+}
+
+static void lightAndMaterials(){
+    namespace G=NorthlightCelestialGlow;
+    namespace S=NorthlightDirectionalShadow;
+    namespace M=NorthlightMaterialRelief;
+    for(float value:{0.f,.02f,.04045f,.5f,1.f,1.5f,4.f})
+        CHECK(closeTo(NorthlightColor::encode(NorthlightColor::decode(value)),value));
+    CHECK(closeTo(NorthlightColor::decode(.5f),.21404114f) && NorthlightColor::decode(1.5f)>1.f);
+    float rows[13][4]{};
+    rows[7][3]=2;rows[8][3]=3;
+    NorthlightCelestialDisc::Disc d{{1,0,0},{0,1,0},{0,0,1},{.2f,.4f,.6f},.02f,.7f};
+    NorthlightCelestialDisc::discRows(rows,d);
+    CHECK(rows[6][0]==1 && rows[6][3]==.02f && rows[9][2]==.6f && rows[9][3]==.7f);
+    CHECK(rows[7][1]==1 && rows[8][2]==1 && rows[7][3]==2 && rows[8][3]==3);
+    G::emissionRow(rows[12],false,true,0,true);
+    CHECK(rows[12][0]==1.1f && rows[12][1]==20 && rows[12][2]==0 && rows[12][3]==1);
+    G::emissionRow(rows[12],true,false,4,true);
+    CHECK(rows[12][0]==4 && rows[12][1]==6 && rows[12][2]==1 && rows[12][3]==0);
+    G::emissionRow(rows[12],false);
+    CHECK(rows[12][2]==2.4f);
+    S::Tuning(125,50,80).write(rows[7]);
+    CHECK(rows[7][0]==1.25f && rows[7][1]==.5f && closeTo(rows[7][2],.8f) && rows[7][3]==2);
+    CHECK(S::gain(0)==0 && S::receiverGain(0)==.01f && S::receiverGain(200)==1 && closeTo(S::gain(100),.85f));
+    NorthlightQuality::Settings q;
+    q.autoBumpStrength=80;q.autoParallaxDepth=150;q.autoParallaxShadows=0;q.autoCavity=1;q.autoCavityStrength=40;
+    q.autoDisplacementStrength=100;q.autoModelDisplacementStrength=25;
+    const M::Parameters p(q);
+    CHECK(closeTo(p.strength,.8f) && closeTo(p.depth,.027f) && p.shadow==0 && closeTo(p.cavity,.4f));
+    CHECK(closeTo(M::displacement(q,false).strength,.12f) && closeTo(M::displacement(q,true).strength,.03f));
+    CHECK(M::heightOffset(0)==-.25f && M::heightOffset(50)==0 && M::heightOffset(100)==.25f);
+    CHECK(closeTo(R::contactStrength(175),1.05f) && closeTo(R::contactRadius(125),1.25f));
+}
+
+static void underwater(){
+    using namespace TideglassUnderwater;
+    const auto shallow=lighting(true,0,2,.8f),deep=lighting(true,4,2,.8f),slime=lighting(false,0,2,.8f);
+    CHECK(closeTo(shallow.daylight,.36f) && closeTo(shallow.distanceAsDepth,.15f));
+    CHECK(deep.daylight==0 && deep.distanceAsDepth==.5f && slime.daylight==0 && slime.distanceAsDepth==.5f);
+    CHECK(lighting(true,0,2,0).distanceAsDepth==shallow.distanceAsDepth);
+    CHECK(skyWeight(0,0,0,0)==1 && skyWeight(120,0,0,0)==0 && skyWeight(0,96,0,0)==0);
+    CHECK(closeTo(skyWeight(90,0,0,0),.5f) && closeTo(skyWeight(0,0,.1f,0),.5f));
+    CHECK(closeTo(skyWeight(0,0,0,-.2f),.5f) && skyWeight(0,0,0,.3f)==0);
+}
+
 int main(){
+    airAndClouds();
+    lightAndMaterials();
+    underwater();
     patchRows();
     proxyRows();
     if(failures){std::printf("%d check(s) failed\n",failures);return 1;}

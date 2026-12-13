@@ -1,5 +1,6 @@
 // The sky the water mirrors where nothing else is reflected, and the weather and light the water is shaded with.
 #include "render/renderer_internal.h"
+#include "render/underwater_lighting.h"
 
 using namespace render_detail;
 
@@ -77,17 +78,9 @@ float Renderer::ObservedAirWeight(const FrameInputs& in) const
 {
     if (!m_observedAir || m_airMap < 0 || in.mapId != m_airMap || in.weatherType != m_airWeather)
         return 0;
-    float distance2 = 0, lightChange2 = 0;
-    for (unsigned i = 0; i < 3; ++i)
-    {
-        const float moved = in.cameraPosition[i] - m_airPosition[i], turned = in.toLight[i] - m_airLight[i];
-        distance2 += moved * moved;
-        lightChange2 += turned * turned;
-    }
-    // The observed glow belongs to the crossing. Ease it out during long swims or a change of sky.
-    const float age = (GetTickCount() - m_airTick) * 0.001f;
-    return std::clamp(std::min({(120.f - age) / 60.f, (96.f - std::sqrt(distance2)) / 48.f,
-        (0.15f - std::sqrt(lightChange2)) / 0.10f, (0.3f - std::abs(in.weatherIntensity - m_airIntensity)) / 0.2f}), 0.f, 1.f);
+    return TideglassUnderwater::skyWeight((GetTickCount() - m_airTick) * .001f,
+        TideglassUnderwater::distance(in.cameraPosition, m_airPosition),
+        TideglassUnderwater::distance(in.toLight, m_airLight), in.weatherIntensity - m_airIntensity);
 }
 
 // Bind the accepted environment when available, otherwise the ordinary sky memory.

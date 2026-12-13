@@ -8574,7 +8574,7 @@ index 4cad735..11ab285 100644
              P('')
              P('// Constants the bytecode def\'s: literals, never uploaded by the engine.')
 diff --git a/Tools/VulkanShaders/bls/translate.py b/Tools/VulkanShaders/bls/translate.py
-index adf32cc..9af2268 100644
+index adf32cc..08bc8f8 100644
 --- a/Tools/VulkanShaders/bls/translate.py
 +++ b/Tools/VulkanShaders/bls/translate.py
 @@ -13,14 +13,16 @@ import argparse
@@ -8841,7 +8841,7 @@ index adf32cc..9af2268 100644
      ap.add_argument('--no-compile', action='store_true', help='emit GLSL only')
      args = ap.parse_args(argv)
  
-@@ -80,6 +306,34 @@ def main(argv):
+@@ -80,6 +306,39 @@ def main(argv):
          print('no glslang.exe found (--glslang PATH or $GLSLANG)', file=sys.stderr)
          return 2
  
@@ -8851,6 +8851,11 @@ index adf32cc..9af2268 100644
 +    model_normal_source = None
 +    point_shadow_source = None
 +    if relief_source:
++        # The BLS compiler consumes generated text outside the Northlight include path.
++        transfer = '#include "world_effects_transfer.hlsl"'
++        if transfer in relief_source:
++            common = args.material_relief.resolve().parents[4] / "shaders" / "world_effects_transfer.hlsl"
++            relief_source = relief_source.replace(transfer, common.read_text(encoding="utf-8"))
 +        native_shader = args.material_relief.with_name("NativePointShadow.glsl")
 +        if native_shader.is_file():
 +            point_shadow_source = native_shader.with_name("PointShadowFaces.glsl").read_text(encoding="utf-8")
@@ -8876,7 +8881,7 @@ index adf32cc..9af2268 100644
      only = set(args.names.split(',')) if args.names else None
      out = args.out
      scratch = None
-@@ -120,7 +374,7 @@ def main(argv):
+@@ -120,7 +379,7 @@ def main(argv):
      for kind in ('vertex', 'pixel'):
          os.makedirs(os.path.join(out, kind), exist_ok=True)
  
@@ -8885,7 +8890,7 @@ index adf32cc..9af2268 100644
          """Writes <kind>/<md5>.glsl, compiles it to .spv and keeps the .spvasm; returns (status, log)."""
          kind_dir = os.path.join(out, kind)
          glsl_path = os.path.join(kind_dir, md5 + '.glsl')
-@@ -129,7 +383,8 @@ def main(argv):
+@@ -129,7 +388,8 @@ def main(argv):
              f.write(glsl)
          if args.no_compile:
              return 'emitted', ''
@@ -8895,7 +8900,7 @@ index adf32cc..9af2268 100644
          if not ok:
              for p in (glsl_path if not args.print else None, spv_path):
                  if p and os.path.exists(p):
-@@ -142,12 +397,14 @@ def main(argv):
+@@ -142,12 +402,14 @@ def main(argv):
      results = []          # (rec, status, reason, em)
      blocks = []
      index_lines = []
@@ -8911,7 +8916,7 @@ index adf32cc..9af2268 100644
          except Refused as e:
              results.append((rec, 'refused', str(e), em))
              continue
-@@ -172,7 +429,99 @@ def main(argv):
+@@ -172,7 +434,99 @@ def main(argv):
              companions[comp_md5][1].extend(n + '@ff' for n in rec.names)
              if companions[comp_md5][2] == 'failed':
                  comp_md5 = None
@@ -10092,10 +10097,10 @@ index c2e877f..b7a4458 100644
      g_theGxDevicePtr->XformSetProjection(projection);
      g_theGxDevicePtr->XformSetView(view);
 diff --git a/WoW/Source/WorldClient/CMakeLists.txt b/WoW/Source/WorldClient/CMakeLists.txt
-index e92fb9f..e0c4ad1 100644
+index e92fb9f..de12bf2 100644
 --- a/WoW/Source/WorldClient/CMakeLists.txt
 +++ b/WoW/Source/WorldClient/CMakeLists.txt
-@@ -13,3 +13,171 @@ target_link_libraries(WorldClient
+@@ -13,3 +13,174 @@ target_link_libraries(WorldClient
      PRIVATE
          Extension
  )
@@ -10179,7 +10184,10 @@ index e92fb9f..e0c4ad1 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/lens_coatings.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/wide_bloom.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_transfer.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_haze.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_glare_profile.hlsli"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/shaders/shader_sources.py"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrContactComposite.glsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceTransmission.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceComposite.frag"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/RegionalAppearance.frag"
@@ -14058,11 +14066,12 @@ index 0000000..9a9904c
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanAurora.cpp b/WoW/Source/WorldClient/Northlight/VulkanAurora.cpp
 new file mode 100644
-index 0000000..fba0336
+index 0000000..a472699
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanAurora.cpp
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,377 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
++#include "color_transfer.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAurora.h"
 +
 +#include <algorithm>
@@ -14228,7 +14237,7 @@ index 0000000..fba0336
 +    constexpr float luma[] = {0.2126f, 0.7152f, 0.0722f};
 +    for (unsigned c = 0; c < 3; ++c) {
 +        const float native = 2.0f * texels[0][c] * texels[1][c] * vertex.color[c];
-+        const float linear = native <= 0.04045f ? native / 12.92f : std::pow((native + 0.055f) / 1.055f, 2.4f);
++        const float linear = NorthlightColor::decode(native);
 +        emitted[c] = std::max(native, linear) * draw.intensity;
 +        luminance += luma[c] * std::clamp(native, 0.0f, 1.0f);
 +    }
@@ -14459,11 +14468,12 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..e6b78e0
+index 0000000..c24170a
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6295 @@
+@@ -0,0 +1,6280 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
++#include "color_transfer.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAurora.h"
@@ -14541,6 +14551,9 @@ index 0000000..e6b78e0
 +#include "ao_actor_policy.h"
 +#include "ao_actor_receiver.h"
 +#include "effect_registers.h"
++#include "directional_shadow_parameters.h"
++#include "material_relief_parameters.h"
++#include "atmosphere_parameters.h"
 +#include "vulkan_native_receivers.h"
 +#include "diagnostic_capture_request.h"
 +#include "effect_switches.h"
@@ -14564,6 +14577,7 @@ index 0000000..e6b78e0
 +#include "src/shadows/regional_shadow_range.h"
 +#include "tideglass_x64_inputs.h"
 +#include "tideglass_ripple_clock.h"
++#include "tideglass/src/render/underwater_lighting.h"
 +#include "tideglass_reflection_levels.h"
 +#include "client_unit_size.h"
 +#ifdef NORTHLIGHT_TIDEGLASS_020_CONFIG
@@ -15243,7 +15257,7 @@ index 0000000..e6b78e0
 +
 +bool AOActorEnabled() {
 +    return quality.aoQuality == 0 && NorthlightAOActorPolicy::enabled(EffectsEnabled(), OptionCVars::Bool(contact, false),
-+        quality.aoMethod, 0.006f * quality.aoStrength, 0.01f * quality.aoRadius);
++        quality.aoMethod, NorthlightEffectRegisters::contactStrength(quality.aoStrength), NorthlightEffectRegisters::contactRadius(quality.aoRadius));
 +}
 +
 +// The screen rows are shared with the D3D9 proxy and the Vulkan layer (src/core/effect_registers.h).
@@ -15264,14 +15278,16 @@ index 0000000..e6b78e0
 +    NorthlightEffectRegisters::Screen screen;
 +    if (!ScreenCamera(screen)) return false;
 +    // 0.12: Northlight's local bounce used when world probes are unavailable.
-+    NorthlightEffectRegisters::contactRows(screen, 0.006f * quality.aoStrength, 0.12f, 0.01f * quality.aoRadius, constants);
++    NorthlightEffectRegisters::contactRows(screen, NorthlightEffectRegisters::contactStrength(quality.aoStrength),
++        NorthlightEffectRegisters::ContactBounce, NorthlightEffectRegisters::contactRadius(quality.aoRadius), constants);
 +    return true;
 +}
 +
 +bool WorldCamera(float (&constants)[WorldRegisterRows][4]) {
 +    NorthlightEffectRegisters::Screen screen;
 +    if (!ScreenCamera(screen)) return false;
-+    NorthlightEffectRegisters::contactRows(screen, 0.006f * quality.aoStrength, 0.12f, 0.01f * quality.aoRadius, constants);
++    NorthlightEffectRegisters::contactRows(screen, NorthlightEffectRegisters::contactStrength(quality.aoStrength),
++        NorthlightEffectRegisters::ContactBounce, NorthlightEffectRegisters::contactRadius(quality.aoRadius), constants);
 +    C44Matrix view;
 +    GxXformView(view);
 +    const auto inverse = view.AffineInverse();
@@ -15328,15 +15344,6 @@ index 0000000..e6b78e0
 +    return true;
 +}
 +
-+void BindDisc(CelestialRegisters& regs, const NorthlightCelestialDisc::Disc& disc) {
-+    std::memcpy(regs[6], disc.direction, sizeof(disc.direction));
-+    std::memcpy(regs[7], disc.right, sizeof(disc.right));
-+    std::memcpy(regs[8], disc.up, sizeof(disc.up));
-+    std::memcpy(regs[9], disc.tint, sizeof(disc.tint));
-+    regs[6][3] = disc.tangentRadius;
-+    regs[9][3] = disc.opacity;
-+}
-+
 +bool DrawSkyboxDiscs(bool depthReady, bool submerged) {
 +    if (submerged || frameNativePlanetsDrawn || frameSkyboxScissor[2] <= frameSkyboxScissor[0] ||
 +        GxEffects::PreservesSkyboxArtwork() ||
@@ -15365,7 +15372,7 @@ index 0000000..e6b78e0
 +        if (!state.depth) state.depth = device->CreateTexture(state.width, state.height, GxEffects::Format::Depth, false);
 +        if (!state.depth || (!depthReady && !device->CopyDepth(state.depth))) return depthReady;
 +        depthReady = true;
-+        BindDisc(regs, disc);
++        NorthlightCelestialDisc::discRows(regs, disc);
 +        regs[10][0] = hdr ? (i ? 3.0f : 2.0f) : 0.0f;
 +        regs[11][3] = i ? 0.0f : 1.0f;
 +        regs[12][0] = body.emission;
@@ -15564,8 +15571,9 @@ index 0000000..e6b78e0
 +    const auto& z = shadow.projection[2];
 +    const float depthPerYard = std::sqrt(z[0]*z[0] + z[1]*z[1] + z[2]*z[2]);
 +    constants[20][2] = 0.14f * depthPerYard;
-+    constants[21][1] = quality.softShadows ? 0.01f * float(quality.shadowSoftness) : 0.0f;
-+    constants[21][2] = 0.01f * float(quality.shadowContactRadius);
++    const NorthlightDirectionalShadow::Tuning tuning(quality.shadowStrength, quality.shadowSoftness, quality.shadowContactRadius);
++    constants[21][1] = quality.softShadows ? tuning.softness : 0.0f;
++    constants[21][2] = tuning.radius;
 +    pass.textures[5].texture = shadow.map;
 +    pass.textures[6].engine = separateCasterMap ? sunCasterMap.texture : nullptr;
 +    BindStaticCascadeCoverage(pass, constants, eye);
@@ -15715,7 +15723,7 @@ index 0000000..e6b78e0
 +    const auto geometryOffset = sourceOrigin - focus;
 +    const bool actors = NorthlightQuality::actorShadowWork(quality, true);
 +    const float actorRadius = float(quality.actorShadowRadius);
-+    rows[7][2] = float(quality.shadowContactRadius) * 0.01f;
++    rows[7][2] = NorthlightDirectionalShadow::Tuning(quality.shadowStrength, quality.shadowSoftness, quality.shadowContactRadius).radius;
 +    bool any = false;
 +    for (unsigned flash = 0; flash < lights.flashCount; ++flash) {
 +        const unsigned slot = lights.flashSlots[flash];
@@ -16011,8 +16019,9 @@ index 0000000..e6b78e0
 +}
 +
 +void SetDirectionalVisibilityConstants(float (&constants)[WorldRegisterRows][4]) {
-+    constants[21][0] = 0.01f * float(quality.shadowStrength) * (1.0f + 0.35f * framePalette.shadowContrast);
-+    constants[76][0] = std::clamp(float(quality.shadowStrength) * 0.0085f, 0.01f, 1.0f);
++    const NorthlightDirectionalShadow::Tuning tuning(quality.shadowStrength, quality.shadowSoftness, quality.shadowContactRadius);
++    constants[21][0] = tuning.strength * (1.0f + 0.35f * framePalette.shadowContrast);
++    constants[76][0] = NorthlightDirectionalShadow::receiverGain(quality.shadowStrength);
 +    constants[76][1] = 1.0f - weatherFog.shadowSoften();
 +    constants[76][2] = framePrimaryMoon ? 1.0f : 0.0f;
 +}
@@ -16206,7 +16215,7 @@ index 0000000..e6b78e0
 +};
 +
 +float LinearColour(float encoded) {
-+    return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
++    return NorthlightColor::decode(encoded);
 +}
 +
 +uint8_t ColourByte(float encoded) {
@@ -16220,12 +16229,8 @@ index 0000000..e6b78e0
 +void AirConstants(float (&constants)[WorldRegisterRows][4], float night) {
 +    const float density = NorthlightCelestialProfiles::fogDensity(framePalette, night);
 +    const float height = NorthlightCelestialProfiles::fogHeightScale(framePalette, night);
-+    constants[FogMediumRow][0] = (0.0035f + 0.0031f * night) * density;
-+    constants[32][0] = (0.0055f + 0.0089f * night) * density;
-+    constants[32][1] = (0.0037f + 0.00705f * night) * density;
-+    constants[32][2] = 64.0f * height;
-+    constants[32][3] = 48.0f * height;
-+    constants[59][3] = 0.0017f * density + weatherFog.airExtinction() * NorthlightFogClouds::denseZoneDamp(cloudDenseZone);
++    constants[59][3] = NorthlightAtmosphere::air(night, density, height, constants[32], constants[FogMediumRow][0],
++        weatherFog.airExtinction() * NorthlightFogClouds::denseZoneDamp(cloudDenseZone));
 +}
 +
 +void BindAtmosphereShadows(GxEffects::Pass& pass, float (&constants)[WorldRegisterRows][4], const C3Vector& eye, bool active) {
@@ -16853,17 +16858,14 @@ index 0000000..e6b78e0
 +    const auto& eye = day.m_cameraPos;
 +    std::memcpy(constants[6], &eye.x, 3 * sizeof(float));
 +    const auto night = NorthlightRegionalFog::nightFactor(day.m_dayProgression);
++    constants[31][3] = night;
 +    AirConstants(constants, night);
-+    NorthlightSpellFog::March medium;
-+    medium.night = night;
-+    std::copy_n(constants[32], 4, medium.volume);
-+    medium.forestAir = constants[FogMediumRow][0];
-+    medium.airFloor = constants[59][3];
++    const auto medium = NorthlightSpellFog::mediumFromRows(constants, constants[FogMediumRow][0], constants[59][3]);
 +    auto profile = NorthlightVulkan::AtmosphereProfile();
 +    if (imported)
 +        for (auto& layer : profile.layer) layer.p[1] *= 1.0f + (std::max(layer.p[2], 0.0f) - 1.0f) * layer.flag[0] * night;
 +    const float gain = 0.9f * L::nightGain(night) * weatherFog.lampFogGain();
-+    constants[7][1] = 0.12f * gain;
++    constants[7][1] = NorthlightAtmosphere::LampAbsorption * gain;
 +    const auto view = S::view(constants[3], constants[1], constants[0][2], medium.nearStart, state.width, state.height);
 +
 +    static std::vector<FogLamp> lamps;
@@ -16897,7 +16899,7 @@ index 0000000..e6b78e0
 +        S::Bounds bounds;
 +        S::add(view, p.data(), bounds);
 +        if (!S::rect(view, bounds).area()) return true;
-+        for (unsigned c = 0; c < 3; ++c) lamp.colour[c] *= sigma * 0.25f * gain;
++        for (unsigned c = 0; c < 3; ++c) lamp.colour[c] *= sigma * NorthlightAtmosphere::LampScatter * gain;
 +        return false;
 +    });
 +    if (end == lamps.begin()) return false;
@@ -18473,7 +18475,7 @@ index 0000000..e6b78e0
 +    }
 +    if (atmosphericFog) {
 +        const auto ground = GroundAt(map, eye.x, eye.y);
-+        const float dense = ground.valid ? std::clamp((ground.profile - 2.5f) / 2.5f, 0.0f, 1.0f) : 0.0f;
++        const float dense = ground.valid ? NorthlightAtmosphere::denseZone(ground.profile) : 0.0f;
 +        NorthlightFogClouds::smoothDensePair(cloudDenseZone, dense, cloudLush, ground.valid ? ground.lush : cloudLush, day.m_deltaSec);
 +        fogCloudWind.advance(day.m_deltaSec, weatherFog.fog);
 +    }
@@ -19325,7 +19327,7 @@ index 0000000..e6b78e0
 +            continue;
 +        }
 +
-+        const float support = body ? NorthlightCelestialGlow::MoonGlareSupport : NorthlightCelestialGlow::SunGlareSupport;
++        const float support = NorthlightCelestialGlow::supportRadius(body != 0);
 +        auto footprint = disc;
 +        footprint.tangentRadius *= support;
 +        int bounds[4];
@@ -19345,16 +19347,13 @@ index 0000000..e6b78e0
 +        if (!texture) continue;
 +        CelestialRegisters regs;
 +        std::memcpy(regs, camera, sizeof(regs));
-+        BindDisc(regs, disc);
++        NorthlightCelestialDisc::discRows(regs, disc);
 +        const float haze = NorthlightCelestialGlow::hazeAtSun(glareHazeDepth, glareHazeBand,
 +            direction.z - apparentHorizon.value);
 +        regs[9][3] = disc.opacity * edge * (1.0f - haze);
 +        regs[10][0] = hdr ? (body ? 3.0f : 2.0f) : 0.0f;
 +        regs[11][3] = body ? 0.0f : 1.0f; // use the proxy's analytic sun rim
-+        regs[12][0] = NorthlightCelestialGlow::SunCoreRate;
-+        regs[12][1] = support;
-+        regs[12][2] = body ? NorthlightCelestialGlow::MoonGlareStrength : NorthlightCelestialGlow::SunCoreWeight;
-+        regs[12][3] = 1.0f;
++        NorthlightCelestialGlow::emissionRow(regs[12], body != 0);
 +        regs[46][3] = 2.0f; // depth-aware late glare with compact core and diffuse tail
 +        NorthlightCelestialGlow::Hue hue;
 +        const auto& profile = AtmosphereProfile();
@@ -19521,19 +19520,20 @@ index 0000000..e6b78e0
 +    GxEffects::MaterialRelief settings;
 +    const bool enabled = EffectsEnabled() && quality.autoBump && !submerged && Visuals::Current() == Visuals::Stock;
 +    if (enabled && (quality.autoBumpWalls || quality.autoBumpTerrain || quality.autoBumpGrass || quality.autoBumpModels)) {
-+        settings.bump[0] = 0.01f * quality.autoBumpStrength;
-+        settings.bump[1] = float(quality.autoBumpDistance);
-+        settings.bump[2] = 0.00018f * quality.autoParallaxDepth;
-+        settings.bump[3] = float(quality.autoParallaxDistance);
-+        settings.occlusion[0] = quality.autoCavity ? 0.01f * quality.autoCavityStrength : 0.0f;
-+        settings.occlusion[1] = quality.autoParallaxShadows ? 0.01f * quality.autoParallaxShadowStrength : 0.0f;
-+        settings.occlusion[2] = float(quality.autoMaterialOcclusionDistance);
-+        settings.occlusion[3] = float(quality.autoParallaxSteps);
++        const NorthlightMaterialRelief::Parameters relief(quality);
++        settings.bump[0] = relief.strength;
++        settings.bump[1] = relief.distance;
++        settings.bump[2] = relief.depth;
++        settings.bump[3] = relief.reach;
++        settings.occlusion[0] = relief.cavity;
++        settings.occlusion[1] = relief.shadow;
++        settings.occlusion[2] = relief.occlusionDistance;
++        settings.occlusion[3] = relief.steps;
 +        settings.height[0] = float(quality.autoHeightPolarity);
 +        settings.height[1] = 0.01f * quality.autoHeightDetails;
-+        settings.height[2] = (float(quality.autoHeightBalance) - 50.0f) * 0.005f;
++        settings.height[2] = NorthlightMaterialRelief::heightOffset(quality.autoHeightBalance);
 +        settings.height[3] = float(quality.autoNormalFilter);
-+        settings.shadow[0] = float(quality.autoParallaxShadowSteps);
++        settings.shadow[0] = relief.shadowSteps;
 +
 +        C44Matrix view;
 +        GxXformView(view);
@@ -19556,27 +19556,23 @@ index 0000000..e6b78e0
 +            settings.light[3] = day.m_showSky ? direct / std::max(direct + ambient, 1.0f) : 0.0f;
 +        }
 +    }
-+    const auto forMode = [&](unsigned mode, unsigned strength, unsigned range, unsigned detail) {
++    const auto forMode = [&](unsigned mode, NorthlightMaterialRelief::Displacement displacement) {
 +        if (!enabled || !mode) return GxEffects::MaterialRelief{};
 +        auto result = settings;
-+        if (mode == 3 && strength && range) {
-+            result.geometry[0] = 0.0012f * strength;
-+            result.geometry[1] = float(range);
-+            result.geometry[2] = float(detail);
++        if (mode == 3 && displacement.strength && displacement.distance) {
++            displacement.write(result.geometry);
 +        }
 +        if (mode < 2) result.bump[2] = 0.0f;
 +        if (!quality.autoBumpStrength && result.geometry[0] == 0.0f) return GxEffects::MaterialRelief{};
 +        return result;
 +    };
-+    const auto worldMode = [&](unsigned mode) {
-+        return forMode(mode, quality.autoDisplacementStrength, quality.autoDisplacementDistance, quality.autoDisplacementDetail);
-+    };
-+    auto model = forMode(quality.autoBumpModels, quality.autoModelDisplacementStrength,
-+                         quality.autoModelDisplacementDistance, quality.autoModelDisplacementDetail);
++    const auto world = NorthlightMaterialRelief::displacement(quality, false);
++    auto model = forMode(quality.autoBumpModels, NorthlightMaterialRelief::displacement(quality, true));
 +    model.modelMinPixels = float(quality.autoBumpModelMinPixels);
-+    const auto grass = forMode(quality.autoBumpGrass, quality.autoDisplacementStrength,
-+                               quality.autoDisplacementDistance, std::min(quality.autoDisplacementDetail, 3u));
-+    GxEffects::SetMaterialRelief(worldMode(quality.autoBumpWalls), worldMode(quality.autoBumpTerrain), grass, model);
++    auto grass = world;
++    grass.detail = std::min(grass.detail, 3u);
++    GxEffects::SetMaterialRelief(forMode(quality.autoBumpWalls, world), forMode(quality.autoBumpTerrain, world),
++                                 forMode(quality.autoBumpGrass, grass), model);
 +}
 +
 +void NorthlightVulkan::BeginWorldCanopy() {
@@ -19805,9 +19801,8 @@ index 0000000..e6b78e0
 +            auto* c = rows + 88 + i * 5;
 +            std::copy_n(disc.direction, 3, c[0]);
 +            c[0][3] = disc.tangentRadius;
-+            c[1][0] = NorthlightCelestialGlow::SunCoreRate;
-+            c[1][1] = i ? NorthlightCelestialGlow::MoonGlareSupport : NorthlightCelestialGlow::SunGlareSupport;
-+            c[1][2] = weather * (i ? NorthlightCelestialGlow::MoonGlareStrength : NorthlightCelestialGlow::SunCoreWeight);
++            NorthlightCelestialGlow::glareProfileRow(c[1], i != 0);
++            c[1][2] *= weather;
 +            auto sourceHue = hue;
 +            if (framePalette.glowMix[i] > 0.0f) {
 +                const float mix = framePalette.glowMix[i];
@@ -20265,17 +20260,16 @@ index 0000000..e6b78e0
 +        const float moved = std::sqrt((day.m_cameraPos - air.position).SquaredMag());
 +        const float turned = std::sqrt((direction - air.light).SquaredMag());
 +        const float weather = std::abs(day.m_weatherIntensity - air.weatherIntensity);
-+        const float weight = std::clamp(std::min({(120.0f - age) / 60.0f, (96.0f - moved) / 48.0f,
-+            (0.15f - turned) / 0.10f, (0.3f - weather) / 0.2f}), 0.0f, 1.0f);
++        const float weight = TideglassUnderwater::skyWeight(age, moved, turned, weather);
 +        if (weight > 0.0f) {
 +            constants[67][3] = weight;
 +            pass.textures[WATER_SLOT_sRememberedSky].texture = air.texture;
 +        }
 +    }
 +    const float gradientDepth = constants[WATER_SLOT_cDeepColorDepth][3];
-+    const float shallow = slime ? 0.0f : std::clamp(1.0f - liquidDepth / (2.0f * gradientDepth), 0.0f, 1.0f);
-+    constants[66][2] = 0.45f * shallow * constants[23][3];
-+    constants[66][3] = 0.5f - 0.35f * shallow;
++    const auto underwaterLight = TideglassUnderwater::lighting(!slime, liquidDepth, gradientDepth, constants[23][3]);
++    constants[66][2] = underwaterLight.daylight;
++    constants[66][3] = underwaterLight.distanceAsDepth;
 +#endif
 +    if (!slime && (config.sharedUnderwaterFoam || underwaterMirror || state.wakes.count) && LiquidPatterns(*device)) {
 +        if (!state.underwaterFoam)
@@ -20739,7 +20733,7 @@ index 0000000..e6b78e0
 +    auto* device = Prepare();
 +    if (!device) return;
 +    if (!device->CopyColor(state.scene)) { Status(bloomStatus, "bloom", "scene copy unavailable"); return; }
-+    const float constants[3][4] = { { 1.0f / state.width, 1.0f / state.height }, {}, { 0.08f } };
++    const float constants[3][4] = { { 1.0f / state.width, 1.0f / state.height }, {}, { NorthlightEffectRegisters::ContactBloom } };
 +    GxEffects::Pass pass;
 +    pass.target = state.raw;
 +    pass.program = Program(*device, SampleBloom);
@@ -21344,11 +21338,12 @@ index 0000000..2c74e6c
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp b/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp
 new file mode 100644
-index 0000000..8198548
+index 0000000..c5900e6
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanMirror.cpp
-@@ -0,0 +1,1350 @@
+@@ -0,0 +1,1349 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
++#include "color_transfer.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanMirror.h"
 +
 +#include <algorithm>
@@ -21812,9 +21807,7 @@ index 0000000..8198548
 +    out.atlas.resize(size_t(atlasWidth) * out.atlasHeight * 4);
 +    out.materials.reserve(materials.size() * 3);
 +
-+    const auto encodeSrgb = [](float value) {
-+        return value <= 0.0031308f ? 12.92f * value : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
-+    };
++    const auto encodeSrgb = NorthlightColor::encode;
 +    for (size_t i = 0; i < materials.size(); ++i) {
 +        const auto& m = world.materials[materials[i]];
 +        const auto rect = rectangles[i];
@@ -22723,11 +22716,12 @@ index 0000000..04cba99
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanParticleLights.cpp b/WoW/Source/WorldClient/Northlight/VulkanParticleLights.cpp
 new file mode 100644
-index 0000000..ef6d8da
+index 0000000..6ee25dd
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanParticleLights.cpp
-@@ -0,0 +1,731 @@
+@@ -0,0 +1,732 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
++#include "color_transfer.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanParticleLights.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbeActors.h"
 +
@@ -22858,7 +22852,7 @@ index 0000000..ef6d8da
 +}
 +
 +float Linear(float encoded) {
-+    return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
++    return NorthlightColor::decode(encoded);
 +}
 +
 +bool SampleEmission(const GxProbeMaterials::Mip& mip, const uint8_t* pixels, unsigned columns, unsigned rows,

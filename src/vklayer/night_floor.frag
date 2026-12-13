@@ -28,5 +28,5 @@ void main() {
     float transmission = fogTransmission(z * regs.c[23].x + regs.c[23].y, regs.c[24].w);
     vec3 transported = transportedSurface(native.rgb, regs.c[24].rgb, transmission);
     vec3 change = boundedLightingAlbedo(transported, diffuse, transmission) * regs.c[19].rgb;
-    colour = vec4(encodeSrgb(max(decodeSrgb(native.rgb) + change, vec3(0.0))), native.a);
+    colour = vec4(hdrEncode(hdrDecode(native.rgb) + change), native.a);
 }

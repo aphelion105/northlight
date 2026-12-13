@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/color_transfer.h"
 #include "aurora_illumination.h"
 #include "aurora_source.h"
 #include <algorithm>
@@ -9,7 +10,7 @@ inline RGB emissionScale(const NorthlightAurora::Style& style){
     constexpr RGB green{.07f,1.f,.32f},purple{.9f,.09f,1.f};
     RGB scale{};for(unsigned c=0;c<3;++c)scale[c]=style.gain*(green[c]+phase*(purple[c]-green[c]));return scale;
 }
-inline float decode(float encoded){encoded=std::clamp(encoded,0.f,1.f);return encoded<=.04045f?encoded/12.92f:std::pow((encoded+.055f)/1.055f,2.4f);}
+inline float decode(float encoded){encoded=std::clamp(encoded,0.f,1.f);return NorthlightColor::decode(encoded);}
 // Twilight emission is added to the separately projected native RGB source.
 // Visible emission and GI share this intensity basis and native alpha/blend.
 inline RGB additional(const std::array<float,4>& native,const RGB& scale,bool sourceAlpha){
