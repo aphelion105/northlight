@@ -8,7 +8,113 @@
 using namespace NorthlightWeatherLens;
 static Drop drop(float x,float y,bool snow=false){Drop p;p.x=p.previousX=x;p.y=p.previousY=y;(snow?p.snow:p.water)=.0001f;p.age=1;p.life=100;p.seed=.1234f;return p;}
 static double mass(const State& s){double total=0;for(unsigned i=0;i<s.count;++i)total+=s.drops[i].mass();return total;}
+// Compare identical storms with and without camera response. Measure the
+// coordinates sent to the renderer, including small pinned beads.
+struct Positions {float bead,flake,grit,veil;};
+static Positions yawSample(int fps,bool enabled,float rate){
+    NorthlightWeatherMotion::Tracker camera[3];
+    State rain,snow;
+    NorthlightWeatherSand::State sand;
+    rain.primed=snow.primed=sand.primed=true;
+    rain.count=snow.count=sand.count=1;
+    rain.aspect=snow.aspect=sand.aspect=2;
+    rain.drops[0]=drop(1,.5f);rain.drops[0].water=.000009f;
+    snow.drops[0]=drop(1,.5f,true);
+    sand.specks[0]={1,.5f,0,0,.005f,1,100,.9f};
+    NorthlightSurfaceFrame view{};
+    view.c[1][0]=1;view.c[1][1]=2;view.c[1][2]=1;view.c[5][2]=1;
+    for(int i=0;i<=fps/2;++i){
+        const double time=double(i)/fps;
+        const float a=rate*float(time);
+        view.c[4][0]=view.c[6][1]=std::cos(a);
+        view.c[6][0]=std::sin(a);view.c[4][1]=-view.c[6][0];
+        for(unsigned k=0;k<3;++k)camera[k].update(view,k+1,0,0,enabled,time,0);
+        rain.advance(time,0,false,0,2,1,true,camera[0].flow);
+        snow.advance(time,0,true,0,2,1,true,camera[1].flow);
+        sand.advance(time,0,2,1,camera[2].flow);
+    }
+    assert(rain.count==1&&snow.count==1&&sand.count>=1);
+    assert(rain.drops[0].x==1&&rain.drops[0].tail()==0);
+    return {rain.drops[0].visualX,snow.drops[0].visualX,sand.specks[0].x,sand.driftX};
+}
+static Positions yawDelta(int fps,float rate){
+    const auto on=yawSample(fps,true,rate),off=yawSample(fps,false,rate);
+    const Positions delta{on.bead-off.bead,on.flake-off.flake,on.grit-off.grit,on.veil-off.veil};
+    std::printf("Yaw %.2f rad/s at %d Hz, shift in screen heights: bead %.5f, snow %.5f, grit %.5f, veil %.5f\n",
+                rate,fps,delta.bead,delta.flake,delta.grit,delta.veil);
+    return delta;
+}
+static void cameraResponse(){
+    for(float rate:{-1.f,1.f}){
+        const auto ref=yawDelta(60,rate);
+        assert(ref.bead*rate<-.004f&&ref.flake*rate<-.05f&&ref.grit*rate<-.05f&&ref.veil*rate<-.2f);
+        for(int fps:{30,144}){
+            const auto v=yawDelta(fps,rate);
+            assert(std::abs(v.bead-ref.bead)<.0001f&&std::abs(v.flake-ref.flake)<.0002f);
+            assert(std::abs(v.grit-ref.grit)<.0002f&&std::abs(v.veil-ref.veil)<.0002f);
+        }
+    }
+    const auto still=yawDelta(60,0);
+    assert(still.bead==0&&still.flake==0&&still.grit==0&&still.veil==0);
+    float world[7][4]{};
+    world[1][0]=world[1][2]=world[3][0]=world[4][2]=world[5][1]=1;world[1][1]=2;
+    const auto start=NorthlightWeatherMotion::camera(world);
+    float inverse[16];std::memcpy(inverse,world+3,sizeof inverse);
+    const auto layer=NorthlightWeatherMotion::camera(1,2,1,inverse);
+    assert(!std::memcmp(layer.c,start.c,sizeof start.c));
+    for(unsigned kind:{1u,2u,3u}){
+        NorthlightWeatherMotion::Tracker camera;
+        camera.update(start,kind,0,0,true,0);
+        auto view=start;
+        view.c[7][0]=.4f;view.c[7][1]=.4f;view.c[7][2]=.2f;
+        camera.update(view,kind,0,0,true,.1);
+        assert(camera.flow.turnX<0&&camera.flow.turnY>0&&camera.flow.expansion>0);
+        float left,y,right;
+        camera.flow.cameraAt(.5f,.5f,2,left,y);
+        camera.flow.cameraAt(1.5f,.5f,2,right,y);
+        assert(left<right&&y>0);
+        camera.update(start,kind,0,0,true,1);
+        assert(!camera.flow.turnX&&!camera.flow.turnY&&!camera.flow.expansion);
+        view.c[7][0]=100;
+        camera.update(view,kind,0,0,true,1.01);
+        assert(!camera.flow.turnX&&!camera.flow.turnY&&!camera.flow.expansion);
+        view.c[7][0]=NAN;
+        camera.update(view,kind,0,0,true,1.02);
+        camera.update(start,kind,0,0,true,1.03);
+        assert(!camera.flow.turnX&&!camera.flow.turnY&&!camera.flow.roll);
+        view=start;
+        view.c[5][2]=view.c[6][1]=std::cos(.1f);
+        view.c[6][2]=std::sin(.1f);view.c[5][1]=-view.c[6][2];
+        camera.update(view,kind,0,0,true,1.13);
+        assert(camera.flow.turnY>.9f&&camera.flow.turnX==0);
+        camera.update(start,kind,0,0,false,1.23);
+        assert(!camera.flow.turnX&&!camera.flow.turnY&&!camera.flow.roll);
+        view=start;
+        view.c[4][0]=view.c[5][2]=std::cos(.1f);
+        view.c[4][2]=std::sin(.1f);view.c[5][0]=-view.c[4][2];
+        camera.update(view,kind,0,0,true,1.33);
+        camera.flow.cameraAt(.5f,.5f,2,left,y);assert(y<0);
+        camera.flow.cameraAt(1.5f,.5f,2,right,y);assert(y>0);
+    }
+
+    // Vertex and register paths describe the same particle and coating.
+    Particle p{1,.4f,.02f,.1f,.003f,.5f,.7f,.25f,2,.8f};
+    float rows[12][4]{};
+    Vertex quad[6];
+    p.write(rows);p.quad(quad,1080,2);
+    for(const auto& v:quad){
+        assert(std::abs(v.u*2-v.dx-rows[0][0])<1e-6f&&std::abs(v.v-v.dy-rows[0][1])<1e-6f);
+        assert(v.radius==rows[1][0]&&v.tail==rows[1][1]&&v.bend==rows[1][2]&&v.snow==rows[1][3]);
+        assert(v.opacity==rows[2][0]&&v.seed==rows[2][1]&&v.shape==rows[2][2]&&v.angle==rows[2][3]);
+    }
+    Parameters::sand(.8f,2,1,.25f,-.2f).write(rows);
+    assert(rows[10][0]==2&&rows[10][1]==.8f&&rows[10][2]==2&&rows[10][3]==1);
+    assert(rows[11][0]==0&&rows[11][1]==.8f&&rows[11][2]==.25f&&rows[11][3]==-.2f);
+    Parameters::glass(.4f,2,.7f,.6f).write(rows);
+    assert(rows[10][0]==0&&rows[11][0]==.6f&&rows[11][1]==0&&rows[11][2]==0&&rows[11][3]==0);
+}
 int main(){
+    cameraResponse();
     static_assert(sizeof(State)<20480&&sizeof(Vertex)*MaxVertices<96000);
     State merged;merged.primed=true;merged.count=2;merged.drops[0]=drop(.5f,.5f);merged.drops[1]=drop(.515f,.5f);
     const double original=mass(merged);merged.merge();assert(merged.count==1&&merged.merges==1);

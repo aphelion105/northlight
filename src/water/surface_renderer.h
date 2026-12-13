@@ -109,9 +109,10 @@ public:
         // Reuse its texture, copying only on frames that actually draw lens optics.
         if(vertices&&!lensPS&&FAILED(d->CreatePixelShader(kWeatherLensParticleShader,&lensPS))){lensFailed=true;logf("SURFACE lens shader unavailable");return;}
         if(FAILED(d->StretchRect(target,nullptr,sceneSurface,nullptr,D3DTEXF_NONE))||FAILED(d->SetRenderTarget(0,target))){lensFailed=true;logf("SURFACE lens scene copy unavailable");return;}
-        weatherUsed=true;const float c[4]={0,visibility,float(w)/float(h),
-                                         std::isfinite(intensity)?std::clamp(intensity,0.f,1.f):0.f};d->SetRenderState(D3DRS_COLORWRITEENABLE,7);
-        d->SetTexture(0,scene);d->SetPixelShaderConstantF(10,c,1);
+        weatherUsed=true;
+        const auto params=NorthlightWeatherLens::Parameters::glass(visibility,float(w)/h,intensity,frost);
+        d->SetRenderState(D3DRS_COLORWRITEENABLE,7);
+        d->SetTexture(0,scene);d->SetPixelShaderConstantF(10,params.lens,1);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
         d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
         const D3DVIEWPORT9 viewport={0,0,w,h,0,1};d->SetViewport(&viewport);
@@ -123,7 +124,7 @@ public:
         }
         if(frost>0&&!coatingFailed[0]){
             if(!coatingPS[0]&&FAILED(d->CreatePixelShader(kFrostVignetteShader,&coatingPS[0]))){coatingFailed[0]=true;logf("SURFACE frost shader unavailable");return;}
-            const float coating[4]={frost,0,float(lensState.clock.elapsed),1};d->SetPixelShaderConstantF(11,coating,1);
+            d->SetPixelShaderConstantF(11,params.coating,1);
             bindArt(0,1);
             d->SetPixelShader(coatingPS[0]);d->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);
             const HRESULT hr=quad(w,h);
@@ -139,9 +140,8 @@ public:
         auto saved=saveState(enclosingState);if(saved&&!saved->ok)return;state();
         if(!coatingPS[1]&&FAILED(d->CreatePixelShader(kSandLensShader,&coatingPS[1]))){coatingFailed[1]=true;logf("SURFACE sand shader unavailable");return;}
         if(FAILED(d->SetRenderTarget(0,target)))return;weatherUsed=true;
-        const float lens[4]={2,visibility,float(w)/h,std::clamp(intensity,0.f,1.f)};
-        const float coating[4]={0,std::clamp(visibility,0.f,1.f),sandState.driftX,sandState.driftY};
-        d->SetPixelShaderConstantF(10,lens,1);d->SetPixelShaderConstantF(11,coating,1);d->SetPixelShader(coatingPS[1]);
+        const auto params=sandState.parameters(visibility,intensity);
+        d->SetPixelShaderConstantF(10,params.lens,1);d->SetPixelShaderConstantF(11,params.coating,1);d->SetPixelShader(coatingPS[1]);
         bindArt(2,4);d->SetSamplerState(4,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);d->SetSamplerState(4,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
         d->SetRenderState(D3DRS_COLORWRITEENABLE,7);d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
         d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);

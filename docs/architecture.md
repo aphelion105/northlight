@@ -41,6 +41,20 @@ D3D11 samples once with the world scene. The Vulkan layer uses the sample for
 the lens only, keeping its separate recording checks for terrain and clouds.
 The source-linked client supplies precipitation directly from the engine.
 
+[Weather motion](../src/sky/weather_motion.h) projects consecutive camera
+poses into screen heights per second for rain, snow and sand. Rotation moves
+the image opposite the turn. Translation uses an eight-yard reference plane,
+including radial motion on forward travel. Camera cuts, invalid views and
+long gaps restart the history. `WeatherCameraMotion=0` leaves wind and
+ordinary settling active.
+
+Loose crystals, running drops and grit follow the projected velocity with
+drag. Pinned drops flex around their contact point. Dried trails, edge frost
+and the deposited dust pattern stay on the glass. The airborne veil follows
+both wind and camera displacement. The [lens frame](../src/sky/weather_lens_frame.h)
+defines the particle attributes and the two shader constant rows shared by
+D3D9, D3D11 and both Vulkan hosts.
+
 ## x64 Direct3D 11
 
 The stock x64 Direct3D 11 client uses a separate add-on in `src/d3d11`. It owns its GPU resources and observes the immediate graphics context through ReShade. It shares world geometry, the GI solver, weather and appearance logic, and shader sources with the D3D9 renderer. See [the D3D11 coverage table](x64-d3d11.md#coverage) for the implemented families.
