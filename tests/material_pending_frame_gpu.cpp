@@ -18,7 +18,11 @@ struct MaterialDiskGpuTestAccess {
         using Disk=NorthlightMaterialMapPersistence;using Store=NorthlightMaterialDisk::Store;
         auto r=std::make_unique<Disk::Read>();r->source=source;source->AddRef();r->revision=NorthlightMaterialHeight::version(source);r->used=c.disk->frame;
         r->model=model;r->polarity=model?0:c.polarity;r->details=model?0:c.details;r->balance=model?50:c.balance;
-        r->ticket=std::make_shared<Store::Ticket>();r->ticket->pixels=data;r->ticket->state.store(Store::State::Hit);c.disk->reads.push_back(std::move(r));
+        D3DSURFACE_DESC desc{};ok(source->GetLevelDesc(0,&desc));
+        r->ticket=std::make_shared<Store::Ticket>();
+        r->ticket->width=std::min(desc.Width,512u);r->ticket->height=std::min(desc.Height,512u);
+        assert(data.size()==size_t(r->ticket->width)*r->ticket->height*4);
+        r->ticket->pixels=data;r->ticket->state.store(Store::State::Hit);c.disk->reads.push_back(std::move(r));
     }
     static void correctness(IDirect3DDevice9* d,IDirect3DTexture9* source,const Image& image,const std::filesystem::path& root){
         NorthlightAutoNormalCache c(d),fresh(d);c.setPersistentCache(root/"correctness","test");

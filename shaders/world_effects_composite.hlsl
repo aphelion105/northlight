@@ -50,13 +50,73 @@ float3 boundedAlbedo(float3 surface,float3 lighting,float transmission) {
     float3 albedo=surface/max(lighting,.15);
     return albedo*(transmission/max(max(albedo.r,max(albedo.g,albedo.b)),max(transmission,.00001)));
 }
-float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdrMode,sampler2D fogInput,out float3 effect,out float4 receiver,out float3 sourceColor,bool prelit=false,bool baseLighting=false,bool depthFromScene=true,bool noLighting=false,bool probeLamps=false) {
+// Imported atmospheres use the final pass in place of conventional horizon
+// haze. The client's horizon has a separate perspective and depth viewport.
+// c84..87 are free here after the local lamp passes.
+float4 RidgeProjection : register(c84); // UV half steps, derivative scale, 1-near/far
+float4 RidgeHeight : register(c85); // view-space up * -near/falloff, height offset
+float4 RidgeHorizon : register(c87); // dot with (uv,1) for world ray height at unit view depth
+float4 RidgeLight : register(c86); // weighted view-space sun + moon, valley gain
+float ridgeRelief(float2 uv,float2 rayUV,float rawDepth,float layer) {
+    float t=mad(rawDepth,1024,-1022);
+    float q=mad(-t,RidgeProjection.w,1); // horizon near / view distance
+    float3 ray=viewPositionDistance(rayUV,1);
+    float low=saturate(dot(ray,RidgeHeight.xyz)/q+RidgeHeight.w);
+
+    // Symmetric depth gradients span several pixels to soften the low-poly
+    // mesh. Suppress the normal across a sky, foreground or ridge silhouette.
+    float2 step=RidgeProjection.xy;
+    float4 taps;
+    taps.x=tex2Dlod(Depth,float4(uv+float2(step.x,0),0,0)).r;
+    taps.y=tex2Dlod(Depth,float4(uv-float2(step.x,0),0,0)).r;
+    taps.z=tex2Dlod(Depth,float4(uv-float2(0,step.y),0,0)).r;
+    taps.w=tex2Dlod(Depth,float4(uv+float2(0,step.y),0,0)).r;
+    float4 jump=abs(taps-rawDepth);
+    float2 worst=max(jump.xy,jump.zw);
+    float trust=saturate(1-max(worst.x,worst.y)*8192);
+    // Inverse distance is affine over a projected plane. Recover the
+    // eye-facing plane normal without subtracting large world positions.
+    float2 n=(taps.xz-taps.yw)*RidgeProjection.z;
+    float3 normal=normalize(float3(n,(-q-dot(n,ray.xy))*Projection.z));
+    float side=dot(normal,RidgeLight.xyz)*trust;
+    return layer*(low*low*RidgeLight.w+side*(1-layer));
+}
+
+// Keep depth fetches on texel centres. The ray helper expects the D3D9 raster offset.
+float3 applyRidgeAtmosphere(float3 color,float3 fogPart,float2 centerUV,float2 rayUV,float rawDepth,
+                            float liquid,float strength,float3 gradient,bool ridgeAtmosphere) {
+    // The last ordinary terrain samples and first WDL samples share the
+    // same fog attenuation. The raw WDL interval is [1022,1023]/1024.
+    // Both terms use the native fog colour and leave water and surface light intact.
+    float farLayer=saturate(mad(rawDepth,1280,-1277.7));
+    float tint=max(rawDepth-.99902338,liquid)<=0?strength:0;
+    float relief=0;
+    [branch]if(ridgeAtmosphere&&farLayer>0&&tint>0)
+        relief=ridgeRelief(centerUV,rayUV,rawDepth,farLayer);
+    if(ridgeAtmosphere){
+        // Keep the near end continuous and roll off to 40% of the rise at
+        // the far edge. Otherwise the most distant peaks can outshine the sky.
+        float rise=farLayer*farLayer;
+        float3 adjust=tint*(mad(rise,gradient,relief)*rsqrt(mad(rise*rise,5.25,1))-.54);
+        // Only clear sky near the world horizon gets the narrow fog glow.
+        float altitude=dot(float3(centerUV,1),RidgeHorizon.xyz);
+        float rim=saturate(min(mad(altitude,-22,.82),mad(altitude,5.25,1.08)));
+        float glow=rawDepth>.9999999&&liquid<=0?strength:0;
+        color=mad(fogPart,adjust+glow*rim*rim*1.34,color);
+    }else{
+        color=mad(fogPart*tint,mad(farLayer*farLayer,gradient,-.54),color);
+    }
+    return color;
+}
+
+float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdrMode,sampler2D fogInput,out float3 effect,out float4 receiver,out float3 sourceColor,bool prelit=false,bool baseLighting=false,bool depthFromScene=true,bool noLighting=false,bool probeLamps=false,bool ridgeAtmosphere=false) {
     // Fetches before any flow control use texld (1 slot; tex2Dlod costs 3-4): Scene and Depth have one level and no mip filter, so texld reads what tex2Dlod(.,0) does.
     float4 original=tex2D(Scene,uv);sourceColor=original.rgb;
     effect=0;
     float3 nativeColor=original.rgb;
     float2 centerUV=depthUV(uv);
-    float d=normalizedDepthFlat(centerUV);
+    float rawDepth=tex2D(Depth,centerUV).r;
+    float d=saturate((rawDepth-Projection.w)*DepthParams.x);
     float liquid=waterDistance(centerUV,d);float viewZ=liquid>0?liquid:viewDistance(d);
     // Original Terrain VS uses SIGNED view Z, including right-handed cameras.
     // Unknown fog uploads the safe identity (0,1,1,0), giving T=1 exactly.
@@ -155,7 +215,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         float3 baseLinear=nativeLinear;
         // Match HdrDecodeWorld's raw clear-depth test. The horizon occupies
         // .94..1 and must retain native geometry even outside the world band.
-        [branch]if(MaterialOcclusionInfo.z<.5||tex2Dlod(Depth,float4(uv,0,0)).r>(1.0-1.0/16777216.0))
+        [branch]if(MaterialOcclusionInfo.z<.5||rawDepth>(1.0-1.0/16777216.0))
             baseLinear=tex2Dlod(HdrLinearBase,float4(uv,0,0)).rgb;
         fogPart=(nativeLinear-surfaceLinear)*baseLinear/max(nativeLinear,.000001);
         nativeColor=baseLinear;
@@ -248,6 +308,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
         if(PassInfo.z==1)color=shadow.xxx;
         if(PassInfo.z==2)color=max(AmbientLight.rgb+bounce,0);
     }
+    color=applyRidgeAtmosphere(color,fogPart,centerUV,centerUV,rawDepth,liquid,CompositeWork.z,HorizonHaze.rgb,ridgeAtmosphere);
     // The captured scene already contains legacy distance fog. Local integrated
     // radiance lies IN FRONT of that background, including sky/fogged terrain.
     // Endpoint legacyT must not extinguish scattering produced near the camera.
@@ -259,7 +320,7 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
     effect=1-receiverTransmission;
     color*=receiverTransmission;
     if(PassInfo.z<.5){
-        float3 hazed=horizonHaze(color,centerUV,viewZ,d>=.99999&&liquid<=0,true,coverageTransmission);
+        float3 hazed=ridgeAtmosphere?color:horizonHaze(color,centerUV,viewZ,d>=.99999&&liquid<=0,true,coverageTransmission);
         color=mad(hazed,fog.a,fog.rgb*coverageTransmission);
     }
     if(PassInfo.z==3)color=fog.rgb;
@@ -434,6 +495,20 @@ float4 WorldMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     // Material detail already requires the lighting distance target. Retain its
     // read here to keep this combined SM3 entry below its device slot limit.
     float3 effect,source;float4 receiver;float4 color=worldCompositeInputs(uv,pixel,true,true,MaterialFog,effect,receiver,source,false,false,false);
+    return materialComposite(uv,true,color,effect,true,receiver,source);
+}
+
+float4 WorldRidgeComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    return worldCompositeInputs(uv,pixel,true,false,FogBuffer,effect,receiver,source,false,false,true,false,false,true);
+}
+float4 WorldRidgeCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    return worldCompositeInputs(uv,pixel,true,true,FogBuffer,effect,receiver,source,false,false,true,false,false,true);
+}
+float4 WorldRidgeMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    float4 color=worldCompositeInputs(uv,pixel,true,true,MaterialFog,effect,receiver,source,false,false,false,false,false,true);
     return materialComposite(uv,true,color,effect,true,receiver,source);
 }
 

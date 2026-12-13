@@ -14459,10 +14459,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..59b7dee
+index 0000000..b9d55c9
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6312 @@
+@@ -0,0 +1,6327 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
@@ -16604,6 +16604,17 @@ index 0000000..59b7dee
 +        for (auto& layer : profile.layer)
 +            layer.p[1] *= 1.0f + (std::max(layer.p[2], 0.0f) - 1.0f) * layer.flag[0] * nightWeight;
 +        const bool celestialSources = frameCelestialResolved && !day.m_flashBlend;
++        const auto& fog = day.m_fog;
++        const float range = fog.m_end - fog.m_start;
++        if (!inspection && day.m_showSky && profile.skyValid && NorthlightQuality::foreverCelestial(quality) &&
++            range > 0.0f && std::isfinite(range)) {
++            const float color[] = {fog.m_color.r * channel, fog.m_color.g * channel, fog.m_color.b * channel};
++            NorthlightHorizonHaze::atmosphereRidgeRows(constants, profile.sky.color[2], color,
++                -1.0f / range, fog.m_end / range, fog.m_density, night, weatherFog.fog,
++                NorthlightCelestialProfiles::fogHeightScale(framePalette, night),
++                frameCelestial.sun.direction, celestialSources ? frameCelestial.sunWeight : 0.0f,
++                frameCelestial.moon.direction, celestialSources ? frameCelestial.moonWeight : 0.0f);
++        }
 +        const float primaryWeight = celestialSources
 +            ? (framePrimaryMoon ? frameCelestial.moonWeight : frameCelestial.sunWeight)
 +            : 1.0f;
@@ -18629,7 +18640,11 @@ index 0000000..59b7dee
 +}
 +
 +bool NorthlightVulkan::ReadCelestialProbeLights(CelestialProbeLight (&lights)[2]) {
-+    if (!frameSkyLightRay) return false;
++    // A validated night gap is a real zero-radiance sky. Returning no
++    // sample here would inject the surface shadow key into the GI probes.
++    const bool dark = frameCelestialResolved && framePaletteValid && !DayNight::GetInfo()->m_flashBlend &&
++        NorthlightQuality::foreverCelestial(quality) && NorthlightCelestial::belowHorizonFade(frameCelestial) > 0.0f;
++    if (!frameSkyLightRay && !dark) return false;
 +    const NorthlightCelestial::Body* bodies[] = {&frameCelestial.sun, &frameCelestial.moon};
 +    const float* colours[] = {frameCelestial.sunColor, frameCelestial.moonColor};
 +    for (unsigned i = 0; i < 2; ++i) {

@@ -185,6 +185,64 @@ int main(){
                 for(unsigned i=0;i<3;++i)assert(h.haze[i]*(1+lift*h.lift[i])<=1+1e-6f);}
         }
     }
+    // At the seam the original camera far plane and the first WDL depth
+    // use the same gradient origin, with daylight and weather kept separate.
+    const float proj[]={1.1f,1.96f,1.f},nightSky[]={.00304f,.00421f,.0109f};
+    float inv[]={1.f,0.f,0.f,0.f,0.f,0.f,1.f,0.f,0.f,1.f,0.f,0.f,0.f,0.f,827.f,1.f};
+    const float east[]={1.f,0.f,0.f},west[]={-1.f,0.f,0.f};
+    auto terrain=[&](float night,float rain,float water,float sw,float mw,const float* palette){
+        return ridge(1327.f,1.f/3840,1.f/2160,proj,inv,palette,night,rain,water,1.f,east,sw,west,mw);
+    };
+    const auto full=terrain(1,0,1,0,1,nightSky),day=terrain(0,0,1,1,0,nightSky),storm=terrain(1,1,1,0,1,nightSky);
+    assert(full.strength==1&&day.strength<full.strength&&storm.strength<full.strength);
+    assert(near(full.gradient[0],1.6f,.01f)&&near(full.gradient[1],1.9f,.01f)&&near(full.gradient[2],1.4f));
+    assert(storm.gradient[0]!=full.gradient[0]&&terrain(1,0,1,0,1,color).gradient[0]!=full.gradient[0]);
+    assert(full.rows[2][0]<0&&day.rows[2][0]>0&&near(terrain(1,0,1,0,0,nightSky).rows[2][0],0));
+    assert(storm.rows[2][3]>full.rows[2][3]&&std::abs(storm.rows[2][0])<std::abs(full.rows[2][0]));
+    assert(terrain(1,0,0,0,1,nightSky).strength==0);
+    // The projected horizon follows camera pitch and roll, including sign
+    // flips and D3D9's offset between texture and raster centres.
+    const auto altitude=[](const Ridge& r,float u,float v){
+        return r.rows[3][0]*u+r.rows[3][1]*v+r.rows[3][2];
+    };
+    assert(near(altitude(full,0.f,1080.5f/2160),0.f,1e-6f));
+    const float flipped[]={-1.1f,1.96f,-1.f};
+    const float tilted[]={.8f,-.48f,.36f,0.f,0.f,.6f,.8f,0.f,-.6f,-.64f,.48f,0.f,0.f,0.f,827.f,1.f};
+    const auto angled=ridge(1327.f,1.f/1279,1.f/719,flipped,tilted,nightSky,1,0,1,1,east,0,west,1);
+    for(float x:{0.f,639.f,1278.f})for(float y:{0.f,359.f,718.f}){
+        float expected=(2*x/1279-1)/flipped[0]*tilted[2]+(1-2*y/719)/flipped[1]*tilted[6]-tilted[10];
+        assert(near(altitude(angled,(x+.5f)/1279,(y+.5f)/719),expected,1e-6f));
+    }
+    // D3D11 and both Vulkan hosts must agree at the pixel centre, without
+    // touching the engine shadow rows or leaking a previous valid frame.
+    float camera[32][4]={},modern[6][4]={};
+    camera[0][3]=1327;
+    std::copy_n(proj,3,camera[1]);camera[2][0]=1.f/.94f;
+    for(int row=0;row<4;++row)std::copy_n(inv+4*row,4,camera[3+row]);
+    camera[13][0]=9;camera[14][3]=10;camera[15][2]=11;
+    const auto upload=[&](float power){
+        return atmosphereRidgeRows(camera,color,color,-.01f,2,power,1,.4f,1,east,0,west,1);
+    };
+    assert(upload(1));
+    assert(ridgeRows(modern,camera,color,color,1,.4f,1,1,east,0,west,1));
+    for(unsigned row=0;row<6;++row)for(unsigned j=0;j<4;++j)
+        assert(modern[row][j]==camera[row==5?29:8+row][j]);
+    assert(camera[13][0]==9&&camera[14][3]==10&&camera[15][2]==11);
+    assert(near(camera[11][1]*.5f+camera[11][2],0.f,1e-6f));
+    assert(camera[12][3]>0&&near(camera[29][0],linearChannel(color[0])));
+    assert(camera[30][0]==-.01f&&camera[30][1]==2&&camera[30][2]==1);
+    assert(!upload(0)&&camera[12][3]==0);
+    camera[2][0]=1;
+    assert(!upload(1)&&!ridgeRows(modern,camera,color,color,1,.4f,1,1,east,0,west,1));
+    assert(modern[4][3]==0);
+    const float wdlZ=1277.f/(1-.5f*full.rows[0][3]);
+    const auto low=[&](const Ridge& r,float eye,float z){
+        return std::clamp(r.rows[1][3]+r.rows[1][1]*(z-eye)/1277.f,0.f,1.f);
+    };
+    assert(wdlZ>1327.f&&wdlZ<1327.f*4);
+    inv[14]=327.f;
+    assert(near(low(full,827,400),low(terrain(1,0,1,0,1,nightSky),327,400)));
+    assert(low(full,827,200)>low(full,827,750)&&low(full,827,1000)==0);
     auto d=constants(t,q,farZ,1,true,true,sun,1);
     std::printf("{\"tanaris_start\":%.4f,\"tanaris_inverse_ramp\":%.8f,\"band_k\":%.6f,\"tau2\":%.6f}\n",d.shape[0],d.shape[1],d.shape[2],d.haze[3]);
 }
@@ -328,9 +386,37 @@ def main():
     assert shader.count('horizonHaze(') == 2  # defined once, used only by WorldComposite
     for decl in ('float4 HorizonHaze : register(c34);', 'float4 HorizonShape : register(c57);', 'float4 HorizonSun : register(c67);'):
         assert decl in shader
-    for other in ('HorizonHaze.', 'HorizonShape.', 'HorizonSun.'):
+    # Shared fog starts before the WDL interval. Slope samples stay inside
+    # the distant branch. Clear sky gets only the band at the world horizon.
+    ridge_fn = block(shader, 'float3 applyRidgeAtmosphere(')
+    ridge = 'color=mad(fogPart,adjust+glow*rim*rim*1.34,color);'
+    assert 'float4 RidgeHorizon : register(c87);' in shader
+    assert 'float altitude=dot(float3(centerUV,1),RidgeHorizon.xyz);' in ridge_fn
+    assert 'float glow=rawDepth>.9999999&&liquid<=0?strength:0;' in ridge_fn
+    assert 'rsqrt(mad(rise*rise,5.25,1))' in ridge_fn
+    assert 'float rim=saturate(min(mad(altitude,-22,.82),mad(altitude,5.25,1.08)));' in ridge_fn
+    rise = [(i/100)**2 for i in range(101)]
+    rolled = [r/math.sqrt(1+5.25*r*r) for r in rise]
+    assert rolled[0] == 0 and rolled[-1] == .4 and all(b > a for a, b in zip(rolled, rolled[1:]))
+    def band(z):
+        return clamp(min(.82-22*z, 1.08+5.25*z), 0, 1)**2
+    assert band(-.21) == band(.04) == 0 and 0 < band(0) < band(-.005) < band(-.01) == 1
+    assert ridge_fn.count(ridge) == 1
+    assert composite_src.index('color=applyRidgeAtmosphere(') < composite_src.index(haze_call)
+    assert 'float farLayer=saturate(mad(rawDepth,1280,-1277.7));' in ridge_fn
+    assert 'float tint=max(rawDepth-.99902338,liquid)<=0?strength:0;' in ridge_fn
+    assert 'if(ridgeAtmosphere&&farLayer>0&&tint>0)' in ridge_fn
+    assert block(shader,'float ridgeRelief(').count('tex2Dlod(Depth,') == 4
+    assert shader.count('HorizonHaze.') == helper.count('HorizonHaze.') + 1
+    for other in ('HorizonShape.', 'HorizonSun.'):
         assert shader.count(other) == helper.count(other), other
     bank = fp.src('world_frame_constants.inl').read_text()
+    assert 'skyBackgroundDrawn&&!menuDomain&&!debug&&effects.fog&&atmosphere.imported.valid' in bank
+    assert 'frame.haze.haze[3]==0&&in.minZ==0.f&&std::fabs(in.maxZ-.94f)<1e-4f' in bank
+    for depth, liquid, expected in ((.94,0,True),(.998046875,0,True),(.9984,0,True),
+                                    (.9984,2,False),(.9990234375,0,False),(1,0,False)):
+        assert (max(depth-.99902338,liquid)<=0) == expected
+    assert clamp(.94*1280-1277.7,0,1)==clamp(.998046875*1280-1277.7,0,1)==0
     screen_lighting = fp.src('world_screen_lighting.h').read_text()
     assert (cpu+bank+screen_lighting).count('d->SetPixelShaderConstantF(0,rows[0],68)') == 1  # One complete world upload; later restores keep c53..67.
     local_restore=fp.src('world_local_lighting.h').read_text()
@@ -346,6 +432,8 @@ def main():
     assert fog.index('if(!fogScreen.blur(') < fog.index('profile->mark("FogBlur")')
     assert cpu.index('if(!renderAtmosphericFog(') < cpu.index('composite.draw(')
     composite_host = fp.src('world_composite.h').read_text()
+    assert 'in.ridge.strength' in composite_host and 'SetPixelShaderConstantF(84,in.ridge.rows[0],4)' in composite_host
+    assert 'MaxPixelShader30InstructionSlots>=kWorldRidgeMaterialCompositeHdrShaderSlots' in composite_host
     assert composite_host.index('d->SetPixelShaderConstantF(34,in.haze,1);') < composite_host.index('"world composite"')
     assert 'farZ,frame.hazeZone,effects.fog&&!atmosphere.imported.valid,celestialValid,hazeSun,hazeSunWeight,hazeLift,wx.hazeTauScale());' in bank
     assert 'float hazeLift[3];NorthlightSunHue::horizonLift(glowHueFrame,hazeLift);' in bank

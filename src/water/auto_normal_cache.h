@@ -192,7 +192,11 @@ public:
         drop(refusal.source);source->AddRef();refusal={source,revision,model};
         timing.next(P::NormalBuild);
         D3DSURFACE_DESC desc{};if(FAILED(source->GetLevelDesc(0,&desc))||!desc.Width||!desc.Height||(desc.Usage&D3DUSAGE_DEPTHSTENCIL)){++descriptionRejected;return nullptr;}
-        const UINT width=std::min(desc.Width,512u),height=std::min(desc.Height,512u);
+        // A 32 MiB pressure cache holds just 24 full mip chains at 512².
+        // Keep hot maps through a pressure transition. Admit new maps at
+        // a smaller size so a camera turn can retain up to 96 distinct maps.
+        const UINT edge=memoryPressure?256u:512u;
+        const UINT width=std::min(desc.Width,edge),height=std::min(desc.Height,edge);
         timing.work(uint64_t(width)*height);
         const UINT sourceLevels=source->GetLevelCount();
         const std::uint64_t cost=NorthlightAutoNormalMemory::mipBytes(D3DFMT_A8R8G8B8,width,height,0),sourceCost=NorthlightAutoNormalMemory::mipBytes(desc.Format,desc.Width,desc.Height,sourceLevels);
@@ -211,7 +215,7 @@ public:
         }
         if(prepareTargets&&!memoryPressure&&!prepareBackoff)requestTarget(width,height);
         NorthlightMaterialMapPersistence::Probe persisted;
-        if(disk){try{persisted=disk->probe(source,desc,model,polarity,details,balance,revision,filtered);}catch(...){}}
+        if(disk){try{persisted=disk->probe(source,desc,model,polarity,details,balance,revision,filtered,edge);}catch(...){}}
         if(persisted.status==NorthlightMaterialMapPersistence::Status::Pending){
             // Reuse this frame's deferral through the same bounded source index.
             // A null map expires at endFrame; ready jobs are retried next frame.

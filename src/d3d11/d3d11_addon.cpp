@@ -119,7 +119,8 @@ struct Frame {
     float rows[256][4]{},world[256][4]{};
     float gradeWeights[4]{};
     float treeLight[3][4]{};
-    bool dualSurface=false;
+    bool dualSurface=false,skyDomeDrawn=false;
+    float probeDirectScale=1;
     float shadowDirection[3]{};
     uint32_t shadowTime=0;
     LampConstants lamps;
@@ -963,6 +964,8 @@ void observeWorld(Device &s) {
         if (frame.camera) NorthlightEffectRegisters::cameraRows(screen,camera.inverseView,frame.world);
     }
     NorthlightCelestialProfiles::Profile profile;
+    NorthlightCelestial::Context resolvedOrbit;
+    frame.probeDirectScale=1;
     if (frame.hasScene && s.environment && !s.settings.debug) {
         frame.fogField.Reset(); frame.authoredFog={}; frame.fogBanks={}; frame.fogLighting={};
         std::fill_n(frame.world[21],4,0.f);
@@ -992,20 +995,24 @@ void observeWorld(Device &s) {
             NorthlightNightFloor::nightAmbient(s.nightBrightness,weight,frame.sky.ambient,frame.world[19]);
         }
         if (s.planets) s.planets->profile=profile;
-        if (s.shadows && s.fogCelestial && frame.hasSky && frame.camera) {
-            NorthlightCelestial::Context orbit;
-            if (NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,orbit)) {
-                NorthlightCelestial::resolveRendererSky(orbit,frame.sky.direct,s.fogForever,frame.scene.map);
-                NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,orbit);
-                NorthlightCelestialProfiles::apply(profile,frame.sky.direct,orbit);
-                const auto active=[](const float *color) {return color[0]*color[0]+color[1]*color[1]+color[2]*color[2]>1e-10f;};
-                s.shadows->dominantBody(orbit.moonWeight>orbit.sunWeight);
-                frame.dualSurface=orbit.sunWeight>0 && orbit.moonWeight>0 && active(orbit.sunColor) && active(orbit.moonColor);
-                if (frame.dualSurface) {
-                    std::copy_n(orbit.sun.direction,3,frame.world[206]);std::copy_n(orbit.moon.direction,3,frame.world[207]);
-                    NorthlightCelestial::clampLightElevation(frame.world[206]);NorthlightCelestial::clampLightElevation(frame.world[207]);
-                    std::copy_n(orbit.sunColor,3,frame.world[224]);std::copy_n(orbit.moonColor,3,frame.world[225]);
-                }
+        const bool celestial=s.fogCelestial && frame.hasSky && frame.camera &&
+            NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,resolvedOrbit);
+        if (celestial) {
+            NorthlightCelestial::resolveRendererSky(resolvedOrbit,frame.sky.direct,s.fogForever,frame.scene.map);
+            NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,resolvedOrbit);
+            NorthlightCelestialProfiles::apply(profile,frame.sky.direct,resolvedOrbit);
+            if (s.fogForever && frame.skyDomeDrawn)
+                frame.probeDirectScale=NorthlightCelestial::probeDirectWeight(resolvedOrbit);
+        }
+        if (s.shadows && celestial) {
+            const auto &orbit=resolvedOrbit;
+            const auto active=[](const float *color) {return color[0]*color[0]+color[1]*color[1]+color[2]*color[2]>1e-10f;};
+            s.shadows->dominantBody(orbit.moonWeight>orbit.sunWeight);
+            frame.dualSurface=orbit.sunWeight>0 && orbit.moonWeight>0 && active(orbit.sunColor) && active(orbit.moonColor);
+            if (frame.dualSurface) {
+                std::copy_n(orbit.sun.direction,3,frame.world[206]);std::copy_n(orbit.moon.direction,3,frame.world[207]);
+                NorthlightCelestial::clampLightElevation(frame.world[206]);NorthlightCelestial::clampLightElevation(frame.world[207]);
+                std::copy_n(orbit.sunColor,3,frame.world[224]);std::copy_n(orbit.moonColor,3,frame.world[225]);
             }
         }
         if (s.materialSpecular && s.materials && s.materials->deviceDepth && s.materials->strength>0 && frame.hasSky && frame.camera) {
@@ -1075,13 +1082,7 @@ void observeWorld(Device &s) {
                 frame.world[32][2]=64*height; frame.world[32][3]=48*height;
                 frame.world[58][0]=3.5f; frame.world[58][1]=1.f/12; frame.world[59][3]=.0017f*density;
                 const auto climate=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog):NorthlightWeatherEffects::Frame{};
-                NorthlightCelestial::Context orbit;
-                const bool celestial=s.fogCelestial && NorthlightCelestial::fromWorldClock(frame.sky.dayFraction,frame.scene.map,orbit);
-                if (celestial) {
-                    NorthlightCelestial::resolveRendererSky(orbit,frame.sky.direct,s.fogForever,frame.scene.map);
-                    NorthlightCelestialProfiles::applyDiscSize(profile,frame.sky.direct,orbit);
-                    NorthlightCelestialProfiles::apply(profile,frame.sky.direct,orbit);
-                }
+                const auto &orbit=resolvedOrbit;
                 const float sun=celestial?orbit.sunWeight:1.f,moon=celestial?orbit.moonWeight:0.f;
                 if (s.sky && s.sky->lighting.valid) {
                     frame.authoredFog=s.sky->lighting;
@@ -1141,6 +1142,18 @@ void observeWorld(Device &s) {
         const bool waterKnown=s.water && s.water->map==frame.scene.map && s.water->cameraKind!=WaterHostLiquidUnknown;
         const bool underwater=nativeLiquid?frame.sky.liquidType!=0:waterKnown && s.water->cameraDepth>0;
         s.submersion.update(frame.scene.map,nativeLiquid||waterKnown,underwater,GetTickCount());
+    }
+    // Only the replacement dome owns the palette. Keep model stars, menus,
+    // a camera with no verified fog and the conventional haze path separate.
+    frame.world[88][3]=0;
+    if (frame.camera && frame.skyDomeDrawn && frame.authoredFog.valid && frame.authoredFog.skyValid &&
+        frame.hasScene && frame.hasSky && fog.on && s.worldFog && !s.settings.debug) {
+        const auto &orbit=resolvedOrbit;
+        const float night=NorthlightRegionalFog::nightFactor(frame.sky.dayFraction);
+        const float storm=s.weather?NorthlightWeatherEffects::derive(s.weather->tracker.state(),1,s.weather->rainFog).fog:0;
+        NorthlightHorizonHaze::ridgeRows(frame.world+84,frame.world,frame.authoredFog.sky.color[2],frame.world[26],
+            night,storm,s.submersion.scale(),NorthlightCelestialProfiles::fogHeightScale(profile,night),
+            orbit.sun.direction,orbit.sunWeight,orbit.moon.direction,orbit.moonWeight);
     }
     if (frame.camera && s.worldFog && s.haze.strength && !s.settings.debug) {
         const char *map=frame.hasScene?frame.scene.map:"";
@@ -1244,7 +1257,11 @@ void apply(Device &s) {
     if (s.probes && (s.probeLighting || wetGround || (s.weather && s.weather->tracker.state().blend>0) ||
                      (s.water && s.water->lastWaterDraw && s.water->wantsMirror())) &&
         frame.hasScene && frame.camera && frame.hasSky && !s.settings.debug) {
-        probes=s.probes->acquire(s.device.Get(),frame.scene.map,frame.scene.pose,light,
+        // The native key can still cast a shadow while both discs are down.
+        // Keep it out of the probe bounce without changing ambient or lamps.
+        auto probeLight=light;
+        for (int i=0;i<3;++i) probeLight.direct[i]*=frame.probeDirectScale;
+        probes=s.probes->acquire(s.device.Get(),frame.scene.map,frame.scene.pose,probeLight,
             s.skyEmission?s.skyEmission->angular.published:nullptr,frame.world,
             s.dynamicProbes && s.actorGeometry?s.actorGeometry->sceneFor(frame.scene.map):nullptr);
         if (s.probeTravelEvidence) if (const auto *build=s.probes->geometryPublication(frame.scene.map);
@@ -1818,6 +1835,7 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
     if (s->sky && s->sky->draw(s->context.Get(),s->contact.constants.Get(),call,s->width,s->height)) {
         if (!s->sky->reported) log::message(log::level::info,"Northlight D3D11 native sky dome palette");
         s->sky->reported=true;
+        frame.skyDomeDrawn=true;
         return true;
     }
     if (!frame.color && !frame.lensChecked && (s->vertex==Shader::Actor || s->vertex==Shader::Model) &&

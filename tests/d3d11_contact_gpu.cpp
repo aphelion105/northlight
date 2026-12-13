@@ -7,6 +7,7 @@
 #include <DirectXPackedVector.h>
 #include "d3d11_hdr.h"
 #include "d3d11_haze.h"
+#include "horizon_haze.h"
 #include "underwater_fade.h"
 #include "d3d11_spell_fog.h"
 #include "SpellFogFixture.h"
@@ -302,6 +303,27 @@ static void testHorizonFogComposite(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx
     check(f.world[67][2]==0 && f.world[67][3]==0 && night[1]+15<elevated[1] && night[0]==night[1],
           "Night applies the night profile and a set sun contributes no directional lobe");
     printf("Regional haze: low green %d, elevated %d, night %d, authored %d\n",low[1],elevated[1],night[1],authored[1]);
+
+    // One surface crosses the near/far viewport seam. The upper sky and
+    // foreground must keep their input colour even with the ridge bank set.
+    const float gray[]={.5f,.5f,.5f,.6f},fogColor[]={.45f,.45f,.45f};
+    const float basis[]={1,0,0,0, 0,0,1,0, 0,1,0,0, 0,0,400,1};
+    const float moon[]={-1,0,0};
+    NorthlightEffectRegisters::cameraRows({n,n,1,1,.1f,1300,0,.94f},basis,f.world);
+    f.world[25][0]=-.002f; f.world[25][1]=1.2f; f.world[25][2]=1; f.world[25][3]=1;
+    check(NorthlightHorizonHaze::ridgeRows(f.world+84,f.world,fogColor,fogColor,1,0,1,1,moon,0,moon,1),
+          "Distant terrain constants");
+    ctx->ClearRenderTargetView(scene.rtv.Get(),gray);
+    for (UINT y=0;y<n;++y) for (UINT x=0;x<n;++x)
+        depths[y*n+x]=x<12?.4f:x<24?.94f:x<36?1022.f/1024:x<48?1022.6f/1024:1.f;
+    ctx->UpdateSubresource(depth.texture.Get(),0,nullptr,depths.data(),n*sizeof(float),0);
+    draw(false);
+    const auto land=f.pixel(18,32),seam=f.pixel(30,32),ridge=f.pixel(42,32),rim=f.pixel(54,32);
+    check(f.pixel(6,32)==f.pixel(54,6) && std::abs(f.pixel(6,32)[0]-128)<=1,
+          "Foreground and high stars retain their native colour");
+    check(land==seam && land[0]<120 && ridge[0]>land[0]+12 && rim[0]>130,
+          "Continuous WDL seam, shaded ridge and narrow horizon glow");
+    printf("Ridge red at terrain, seam, mountain and sky rim: %d %d %d %d\n",land[0],seam[0],ridge[0],rim[0]);
     ctx->ClearState();
 }
 

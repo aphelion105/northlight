@@ -565,6 +565,15 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
             clear.clearValue.depthStencil={Sky,0};
             VkClearRect sky{{{0,0},{W,H/4}},0,1};
             vkCmdClearAttachments(secondaries[i],1,&clear,1,&sky);
+            if(hazePose&&!std::strcmp(hazePose,"night-ridge")){
+                // Ordinary far plane, WDL seam, receding ridge and clear sky.
+                const float depths[]={.94f,1022.f/1024,1022.6f/1024,1.f};
+                for(int band=0;band<4;++band){
+                    VkClearRect stripe{{{band*int(W/4),int(H/4)},{W/4,H/2}},0,1};
+                    clear.clearValue.depthStencil={depths[band],0};
+                    vkCmdClearAttachments(secondaries[i],1,&clear,1,&stripe);
+                }
+            }
         }
         if(bloomScene&&i==0){
             VkClearAttachment light{VK_IMAGE_ASPECT_COLOR_BIT,0,{}};

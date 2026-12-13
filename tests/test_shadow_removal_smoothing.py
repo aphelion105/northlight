@@ -58,7 +58,7 @@ checks['RemovalInfo aliases c30 (WaterInfo.x stays the water flag)']=('float4 Wa
     and 'c[30][0]=waterReady?1.f:0.f;' in bank)
 lighting=fp.src('world_screen_lighting.h').read_text()
 normals=fp.src('world_normals_pass.h').read_text()
-const='        const float drawnWeight=std::max(sourceWeights[0],0.f)+std::max(sourceWeights[1],0.f);\n        if(drawnWeight>.001f){c[30][1]=1;c[30][2]=1/drawnWeight;c[30][3]=.75f*std::fabs(projection[0])*float(w/2)*.5f;}\n'
+const='        const float drawnWeight=std::max(surfaceWeight(0),0.f)+std::max(surfaceWeight(1),0.f);\n        if(drawnWeight>.001f){c[30][1]=1;c[30][2]=1/drawnWeight;c[30][3]=.75f*std::fabs(projection[0])*float(w/2)*.5f;}\n'
 # 0.3.170: the TemporalReach (c15.w) lines sit between this block and the upload (test_shadow_shimmer).
 upload='        screenLighting.bindFrameBank(d,c,shadowTuning,textures);'
 checks['c30.yzw only from the drawn source weight (sum of positive weights), set once']=(bank.count(const)==1 and bank.count(upload)==1 and bank.index(const)<bank.index(upload)

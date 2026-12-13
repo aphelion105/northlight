@@ -947,6 +947,16 @@ def fog_frame(pose='level', enabled=1, **options):
     return run(3, directory=fixture_dir, haze_scene=pose, ao_strength=0, haze=0, worldfog=enabled, **options)
 
 
+# Use the actual 0..0.94 geometry viewport and the separate horizon viewport.
+# This also exercises profile selection and the exclusion of conventional haze.
+ridge, ridge_log = fog_frame('night-ridge', quality={'CelestialEffects': 1, 'CelestialStyle': 1})
+control, _ = fog_frame('night-ridge', quality={'CelestialEffects': 1, 'CelestialStyle': 0})
+assert 'WORLDFOG active' in ridge_log and 'HORIZONHAZE active' not in ridge_log
+land, seam, mountain, rim = (ridge[H // 2][i * W // 8] for i in (1, 3, 5, 7))
+assert land == seam and land[1] + 8 < mountain[1] and rim[1] > land[1], (land, seam, mountain, rim)
+assert land != control[H // 2][W // 8] and ridge[5] == control[5]
+assert all(p[3] == 96 for row in ridge for p in row)
+
 unfogged, clear_log = fog_frame(enabled=0)
 fogged, fog_log = fog_frame()
 assert 'WORLDFOG active' in fog_log and 'WORLDFOG active' not in clear_log
@@ -2025,4 +2035,12 @@ assert changed > 20, f'catalogue lamp bounce changed {changed} receiver pixels'
 assert point_bounce[:SKY_ROWS] == lit[:SKY_ROWS], 'catalogue bounce lit the sky'
 assert all(px[3] == ref[3] for row, control in zip(point_bounce, lit) for px, ref in zip(row, control))
 print(f'local probe GI catalogue bounce: {changed} receiver pixels lit by the offscreen lamp')
+# A painted surface key must not illuminate the reflector between sunset
+# and moonrise. A real catalogue lamp still supplies indirect light.
+night_options = dict(celestialeffects=1, quality={'CelestialStyle': 1})
+dark, dark_log = run(3, probe_gi=1, **probe_options, **night_options)
+assert 'LOCALPROBEGI active' not in dark_log and dark == clear
+lamp, lamp_log = run(3, probe_gi=1, **point_options, **night_options)
+assert 'LOCALPROBEGI catalogue bounce map=Kalimdor points=1' in lamp_log
+assert sum(px[1] > ref[1] + 3 for row, control in zip(lamp, dark) for px, ref in zip(row, control)) > 20
 print('vklayer gpu: all checks passed')

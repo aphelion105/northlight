@@ -5,6 +5,7 @@
 #include "name_stencil.h"
 #include "unlit_receiver.h"
 #include "legacy_fog.h"
+#include "horizon_haze.h"
 #include "material_profile.h"
 #include "gpu_profile.h"
 #include "effect_coverage.h"
@@ -57,6 +58,7 @@ public:
         unsigned directInputs;
         float materialResponse[4]={};
         bool probeLamps=false;
+        NorthlightHorizonHaze::Ridge ridge{};
     };
     struct Result {bool ok,base,aoBase,nativeSurfaceShared;};
 
@@ -181,6 +183,7 @@ public:
         drop(finalPS_);drop(materialPS_);drop(unlitPS_);drop(prelitPS_);drop(probeLampsPS_);
         drop(hdrFinalPS_);drop(hdrUnlitPS_);drop(hdrMaterialPS_);drop(hdrCombinedPS_);
         drop(hdrBasePS_);drop(hdrAOBasePS_);drop(hdrPrelitPS_);
+        for(unsigned i=0;i<3;++i){drop(ridgePS_[i]);ridgeTried_[i]=false;}
         for(auto*& shader:solarMaterialPS_)drop(shader);
         solarMaterialRefused_[0]=solarMaterialRefused_[1]=false;
         baseTried_=aoBaseTried_=combineTried_=unlitShaderRefused_=prelitShaderRefused_=false;
@@ -198,11 +201,27 @@ public:
         const bool separateMaterial=in.material.full&&!in.material.combined;
         // Fog blur also writes c34. Upload the haze for both fog-on and fog-off frames.
         d->SetPixelShaderConstantF(34,in.haze,1);
-        const bool baseComposite=baseAllowed_&&in.hdr&&!in.material.combined&&!in.fog&&!in.localLighting&&hdrBasePS_;
+        IDirect3DPixelShader9* ridgeShader=nullptr;
+        if(in.ridge.strength>0&&!in.probeLamps){
+            const unsigned variant=in.material.combined?2:unsigned(in.hdr);
+            if(!ridgeTried_[variant]){
+                ridgeTried_[variant]=true;
+                const DWORD* code[]={kWorldRidgeCompositeShader,kWorldRidgeCompositeHdrShader,kWorldRidgeMaterialCompositeHdrShader};
+                D3DCAPS9 caps{};
+                if(variant!=2||(SUCCEEDED(d->GetDeviceCaps(&caps))&&caps.MaxPixelShader30InstructionSlots>=kWorldRidgeMaterialCompositeHdrShaderSlots))
+                    d->CreatePixelShader(code[variant],&ridgePS_[variant]);
+            }
+            // Ordinary composites retain the continuous depth blend even on
+            // devices that cannot create the optional slope-lighting shader.
+            ridgeShader=ridgePS_[variant];
+            if(ridgeShader&&!check(d->SetPixelShaderConstantF(84,in.ridge.rows[0],4),"ridge atmosphere constants"))
+                return {false,false,false,false};
+        }
+        const bool baseComposite=!ridgeShader&&baseAllowed_&&in.hdr&&!in.material.combined&&!in.fog&&!in.localLighting&&hdrBasePS_;
         const bool aoBaseComposite=baseComposite&&!in.lighting&&hdrAOBasePS_;
         const bool nativeSurfaceShared=baseComposite&&in.foldScene&&NorthlightLegacyFog::surfaceFogIsZero(
             in.nativeFog,in.format==D3DFMT_A8R8G8B8||in.format==D3DFMT_X8R8G8B8);
-        const float compositeWork[]={in.fog?0.f:1.f,in.localLighting?0.f:1.f,0.f,nativeSurfaceShared?1.f:0.f};
+        const float compositeWork[]={in.fog?0.f:1.f,in.localLighting?0.f:1.f,in.ridge.strength,nativeSurfaceShared?1.f:0.f};
         d->SetPixelShaderConstantF(80,compositeWork,1);
         d->SetTexture(2,in.hdr?in.hdrBase:in.dither?in.dither:in.neutralZero);
         d->SetSamplerState(2,D3DSAMP_ADDRESSU,in.hdr?D3DTADDRESS_CLAMP:D3DTADDRESS_WRAP);
@@ -215,8 +234,9 @@ public:
         if(in.probeLamps&&!probeLampsPS_&&
            !check(d->CreatePixelShader(kWorldProbeLampsShader,&probeLampsPS_),"probe and lamp composite shader"))
             return {false,baseComposite,aoBaseComposite,nativeSurfaceShared};
-        d->SetPixelShader(in.probeLamps?probeLampsPS_:aoBaseComposite?hdrAOBasePS_:baseComposite?hdrBasePS_:in.hdr?hdrFinalPS_:finalPS_);
-        if(in.material.combined){bindMaterial(d,in);d->SetPixelShader(hdrCombinedPS_);}
+        if(in.material.combined)bindMaterial(d,in);
+        d->SetPixelShader(ridgeShader?ridgeShader:in.material.combined?hdrCombinedPS_:in.probeLamps?probeLampsPS_:
+                          aoBaseComposite?hdrAOBasePS_:baseComposite?hdrBasePS_:in.hdr?hdrFinalPS_:finalPS_);
         NorthlightEffectCoverage::Capture::bind(d,in.effectCoverage,in.effectEmission);
         if(in.lightingCapture)in.lightingCapture->inputs(3,1u<<7,1u<<7);
 
@@ -305,6 +325,8 @@ private:
     IDirect3DPixelShader9 *finalPS_=nullptr,*materialPS_=nullptr,*unlitPS_=nullptr,*prelitPS_=nullptr,*probeLampsPS_=nullptr;
     IDirect3DPixelShader9 *hdrFinalPS_=nullptr,*hdrUnlitPS_=nullptr,*hdrMaterialPS_=nullptr,*hdrCombinedPS_=nullptr;
     IDirect3DPixelShader9 *hdrBasePS_=nullptr,*hdrAOBasePS_=nullptr,*hdrPrelitPS_=nullptr;
+    IDirect3DPixelShader9* ridgePS_[3]={};
+    bool ridgeTried_[3]={};
     IDirect3DPixelShader9* solarMaterialPS_[2]={};
     bool solarMaterialRefused_[2]={};
     bool baseAllowed_=false,baseTried_=false,aoBaseTried_=false,combineTried_=false;

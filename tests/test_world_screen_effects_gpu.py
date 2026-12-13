@@ -66,7 +66,9 @@ try:
     if '#include "fog_cloud_noise.h"' in selected_text:
         noise_worker=sourceRoot/'src/sky/fog_cloud_noise.h'
         inputs[str(noise_worker)]=sha(noise_worker)
-    open_sky_handoff=not (baseline or reference_header) or 'return activeSource||!openSky;' in selected_text
+    skybox_fill='void resolveSkyboxFill()' in selected_text
+    open_sky_handoff=skybox_fill or not (baseline or reference_header) or 'return activeSource||!openSky;' in selected_text
+    if skybox_fill:includes+=['-DNORTHLIGHT_SKYBOX_FILL_TEST=1']
     if open_sky_handoff:includes+=['-DNORTHLIGHT_OPEN_SKY_SHADOW_HANDOFF_TEST=1']
     solar_material='float sunSurfaceSpecularGain(' in selected_text
     if solar_material:includes+=['-DNORTHLIGHT_SOLAR_MATERIAL_TEST=1']

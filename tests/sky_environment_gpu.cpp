@@ -2,6 +2,8 @@
 #include "water_fog_endpoint_gpu.cpp"
 #undef main
 #include "sky-background-production.h"
+#include "sky_composition_renderer.h"
+#include "sky_material_catalog.h"
 #include <cstdlib>
 static void logf(const char*,...){}
 #include "world_lighting_capture.h"
@@ -91,6 +93,44 @@ static unsigned productionDepthCases(IDirect3D9* api,IDirect3DDevice9* d){
             assert(renderer.renderSkyBackground(target,scene,nullptr,nullptr,n,n,pMenu,vMenu,cMenu,true));
             if(first)geometry();ok(d->EndScene());
             const auto result=pixels();if(first)reference=result;else assert(reference==result);
+        }
+        // Dalaran uses both additive and alpha-blended stars. Replay the
+        // actual material lookup, layer capture and world sky replacement.
+        // The encoded scene is also the input to the client's HDR decode.
+        if(format==D3DFMT_A8R8G8B8){
+            using namespace NorthlightSkyComposition;
+            Capture capture;
+            assert(materialRole(0x44f5745c20589325ull,D3DFMT_DXT1,128,128,200)==Role::Background);
+            for(bool additive:{false,true})for(unsigned cloud:{0u,128u,255u}){
+                const auto role=additive?materialRole(0xf4214fbfde9e91b5ull,D3DFMT_DXT5,128,128,7)
+                                        :materialRole(0xc611b776ad2e440eull,D3DFMT_DXT5,128,128,60);
+                assert(role==Role::Foreground);
+                ++renderer.frames;capture.begin(renderer.frames);
+                ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff333333,1,0));
+                ok(d->BeginScene());assert(capture.prepare(d));
+                ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetRenderState(D3DRS_ZWRITEENABLE,FALSE));
+                ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));ok(d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD));
+                ok(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));
+                auto layerDraw=[&](Role layerRole,DWORD color,DWORD dest){
+                    ok(d->SetRenderState(D3DRS_DESTBLEND,dest));
+                    struct V{float x,y,z,w;DWORD color;};
+                    const V quad[]={{-.5f,-.5f,.5f,1,color},{n-.5f,-.5f,.5f,1,color},
+                                    {-.5f,n-.5f,.5f,1,color},{n-.5f,n-.5f,.5f,1,color}};
+                    auto submit=[&]{return d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V));};
+                    assert(capture.draw(d,layerRole,submit));ok(submit());
+                };
+                layerDraw(role,0x80cccccc,additive?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA);
+                layerDraw(Role::Foreground,D3DCOLOR_ARGB(cloud,51,51,51),D3DBLEND_INVSRCALPHA);
+                ok(d->StretchRect(target,nullptr,copy,nullptr,D3DTEXF_NONE));
+                float palette[8][3];for(auto& band:palette)for(float& c:band)c=.08f;
+                assert(renderer.renderSkyBackground(target,scene,nullptr,capture.texture(renderer.frames),n,n,pMenu,vMenu,palette));
+                ok(d->EndScene());
+                const float star=204.f*(128.f/255)+.08f*(additive?255:127);
+                const float expected=star*(1-cloud/255.f)+51.f*cloud/255.f;
+                const auto result=pixels();
+                for(unsigned i=0;i<result.size();++i)if(i%4!=3)assert(std::abs(result[i]-expected)<3);
+            }
+            std::printf("PASS Dalaran star layers: additive, alpha, clear sky, thin and opaque clouds, MSAA=%u\n",unsigned(samples));
         }
         flat->Release();++cases;
         // No depth surface means no proof of clear sky: leave the native image.

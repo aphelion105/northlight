@@ -17,9 +17,9 @@
     "environments\\stars\\orgrisunclouds01.bl",
     "environments\\stars\\orgrisunclouds11.bl"
   ],
-  "roles_sha256": "1a63c47f79f67d94eeb060a1d44fbd0770834cdd986b6b4675170c9cc61cca30",
+  "roles_sha256": "2ceaf59b1176440a70a8dead31ace58bfd6dfad464c6dc5867b532ee543e817c",
   "generator_sha256": "04a53705e172f0b9021045b1b2f4cfa729f5296c4079b756a60d40d49d62cd4c",
-  "header_sha256": "cf5d80e85a4127a74b1c2d64d833b785642f51ef5867be757cd4f9d7a4a8d289",
+  "header_sha256": "29f93e06278fb8cb19b7482b7ee8acd39a55526b7b7f11e061e78456abe423de",
   "inputs": {
     "dbfilesclient\\lightskybox.dbc": "9d2aae2794ff6e01f2a620a59504a1fa5812929502e1d4218acc81c1b00cd35b",
     "environments\\stars\\03cam01.blp": "cf01189cbc229f7e7a30ba3a92997407fe1e0a16e63fd128a9f10f8e2ce8164d",

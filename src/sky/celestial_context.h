@@ -192,6 +192,26 @@ inline NorthlightCelestialOrbit::Result resolveRendererSky(Context& c,const floa
     applyRendererPolicy(c,direct);return orbit;
 }
 
+// Single-key probe solvers use the visible disc energy. The native
+// surface shadow fades in separately after the last disc has set.
+inline float probeDirectWeight(const Context& c){
+    if(!c.lunarBody||!(c.sun.angularRadius>0&&c.moon.angularRadius>0))return 1;
+    return std::clamp(c.sunWeight+c.moonWeight,0.f,1.f);
+}
+
+// Full discs below the horizon leave a painted surface key in some zones.
+// Fade over the same angular distance as the native billboard. A missing
+// clock or unsupported sky must never dim the game's own lighting.
+inline float belowHorizonFade(const Context& c){
+    if(!c.lunarBody||c.sunWeight>0||c.moonWeight>0||
+       !(c.sun.angularRadius>0&&c.moon.angularRadius>0))return 0;
+    const float sun=c.sun.direction[2]+std::sin(c.sun.angularRadius);
+    const float moon=c.moon.direction[2]+std::sin(c.moon.angularRadius);
+    if(!(sun<0&&moon<0&&std::isfinite(sun)&&std::isfinite(moon)))return 0;
+    const float t=std::min(-std::max(sun,moon)/NativeFadeSine,1.f);
+    return t*t*(3-2*t);
+}
+
 inline bool fromWorldClock(float day,const char* map,Context& out){
     if(!map||(std::strcmp(map,"Azeroth")&&std::strcmp(map,"Kalimdor")&&std::strcmp(map,"Northrend")))return false;
     const auto orbit=NorthlightCelestialOrbit::evaluateNative(day);

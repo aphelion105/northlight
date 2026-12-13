@@ -5,6 +5,30 @@ a Vulkan layer for the stock x64 client, and a source-linked x64 client. This ma
 the implemented boundaries. Historical investigations and release reports remain
 in `renderer/docs/`; they do not replace the current contracts or prove current performance.
 
+## Distant terrain and night lighting
+
+With World Fog and the Forever sky active, the final atmosphere pass blends
+native terrain fog into the distant WDL mesh. The normal viewport ends at
+0.94. Only the WDL interval from 1022/1024 to 1023/1024 identifies a ridge.
+A clear depth sample can receive a narrow glow at the world horizon. Stars
+above it retain the original sky colour. The sky material catalogue keeps
+standalone star textures in the foreground.
+
+[Horizon constants](../src/sky/horizon_haze.h) combine the lower sky palette,
+weather, camera height and visible sun and moon. D3D9 on x86 and x64,
+including DXVK, and D3D11 share the HLSL response. Both Vulkan hosts use
+`AtmosphereComposite.frag` after the volume filter. Its ridge parameters use
+c8 through c12 and c29 through c30, leaving the engine shadow matrix intact.
+The local medium attenuates the corrected background once. Invalid profiles
+or depth ranges leave the existing haze path in control.
+
+When both discs set, the native directional light can still cast surface
+shadows. Keep this light separate from probe bounce and fog illumination.
+Preserve ambient and local lamp contributions. D3D9 releases native shadows
+only after a live source and both replacement cascades are ready. The x86
+client reports skybox coverage directly. Clock-only clients use the validated
+sky and world clock to detect the interval between sunset and moonrise.
+
 ## Screen weather
 
 The stock x64 D3D9, D3D11 and Vulkan integrations share the weather object

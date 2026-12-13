@@ -103,7 +103,7 @@ struct NorthlightMaterialMapPersistence {
     NorthlightMaterialMapPersistence(IDirect3DDevice9*,const std::filesystem::path&,const char*,const char* =nullptr,bool=false){}
     void reset(){}void endFrame(){}void report(){}void trimUploads(){}
     void allowReadbackReuse(bool){}
-    Probe probe(IDirect3DTexture9*,const D3DSURFACE_DESC&,bool,unsigned,unsigned,unsigned,std::uint64_t=0,bool=true){return {};}
+    Probe probe(IDirect3DTexture9*,const D3DSURFACE_DESC&,bool,unsigned,unsigned,unsigned,std::uint64_t=0,bool=true,unsigned=512){return {};}
     bool upload(const Probe&,IDirect3DTexture9*,unsigned,unsigned){return false;}
     void capture(const Probe&,IDirect3DTexture9*,unsigned,unsigned){}
 };
@@ -203,6 +203,26 @@ int main(int argc,char**){
         for(unsigned i=9;i<65;++i){assert(o.cache.resolve(source[i],true));o.cache.endFrame();}
         for(unsigned i=0;i<held.size();++i)assert(held[i].get()->payload==payload[i]);
         o.cache.reset();state(o.cache);for(unsigned i=0;i<held.size();++i)assert(held[i].get()->payload==payload[i]);
+    }
+    {
+        Owner<CacheCurrent> o;
+        o.cache.setMemoryPressure(true);
+        for(unsigned i=0;i<80;++i){
+            source[i]->desc.Pool=D3DPOOL_MANAGED;source[i]->levels=1;
+            source[i]->desc.Width=source[i]->desc.Height=512;source[i]->version=1;
+            assert(o.cache.resolve(source[i],i%2));
+            o.cache.endFrame();
+        }
+        for(unsigned frame=0;frame<60;++frame){
+            for(unsigned j=0;j<80;++j){
+                const unsigned i=(j+frame)%80;
+                assert(o.cache.resolve(source[i],i%2));
+            }
+            o.cache.endFrame();
+        }
+        assert(o.cache.builds==80&&o.cache.evictions==0&&o.cache.bytes<=(32ull<<20));
+        state(o.cache);
+        std::puts("NORMAL_PRESSURE_PASS visible=80 budgetMiB=32 stableFrames=60 evictions=0");
     }
     const auto oldTransitions=overBudgetStability<CacheIntegrated>(false);
     const auto newTransitions=overBudgetStability<CacheCurrent>(true);assert(oldTransitions>0&&!newTransitions);

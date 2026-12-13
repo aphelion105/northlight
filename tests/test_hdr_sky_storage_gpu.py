@@ -29,7 +29,8 @@ start = renderer.index('    IDirect3DSurface9* hdrSkyTarget()const{')
 end = renderer.index('\n    }', start)+6
 (out/'hdr_sky_storage_methods.inc').write_text(renderer[start:end]+'\n')
 assert 'hdrSkyForeground.draw(ext,hdrSkyTarget(),' in renderer
-assert 'hdrSkyValid?hdrSkyTarget():nullptr' in renderer
+# The water composite has already consumed the sky when it finalizes HDR.
+assert 'hdrSkyValid&&!hdrWaterFinalized?hdrSkyTarget():nullptr' in renderer
 assert 'hdrFrame.beginSkyResidual()' in renderer
 assert 'ext->SetRenderTarget(0,hdrSkyTarget())' in renderer
 assert 'return hdrSkyDraw()?hdrSkyTarget():nullptr;' in renderer
@@ -73,5 +74,5 @@ for name, backend in [
     results.append(result)
 (out/'validation.json').write_text(json.dumps(dict(pass_=True, backends=results,
     source_sha256={str(p.relative_to(fp.REPO)): hashlib.sha256(p.read_bytes()).hexdigest()
-                   for p in [fp.src('renderer.cpp'), fp.TESTS/'hdr_pipeline_gpu.cpp',
+                   for p in [fp.src('renderer.cpp'), fp.src('device_frame_effects.inl'), fp.TESTS/'hdr_pipeline_gpu.cpp',
                              fp.TESTS/'hdr_sky_storage_gpu.cpp', Path(__file__)]}), indent=2)+'\n')

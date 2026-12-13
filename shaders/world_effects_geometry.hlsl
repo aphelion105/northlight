@@ -10,7 +10,7 @@ sampler2D ProbeB : register(s6);
 sampler2D ProbeVisibility : register(s7);
 sampler2D EffectCoverage : register(s7); // Final passes only: native alpha layers already in Scene.
 float4 EffectCoverageInfo : register(c79);
-// Final passes: neutral volume fog (x), local light (y), reserved (z),
+// Final passes: neutral volume fog (x), local light (y), WDL tint (z),
 // zero native surface-fog term in an encoded nonnegative scene (w).
 float4 CompositeWork : register(c80); // zero retains the complete calculation
 float4 PrelitDaylightInfo : register(c81); // x: separate daylight current, y: protected native share, z: room albedo divisor.

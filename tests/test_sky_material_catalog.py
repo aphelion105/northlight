@@ -16,6 +16,12 @@ assert catalog.role(roles,'environments\\stars\\icecrown_skybowla_night.blp',320
 assert catalog.role(roles,'environments\\stars\\icecrown_skybowla_night.blp',192)=='foreground'
 assert catalog.role(roles,'environments\\stars\\dalaranday_dome02.blp',17)=='background'
 assert catalog.role(roles,'environments\\stars\\dalaran_night_clouds02.blp',37)=='foreground'
+# Separate star sprites survive a gradient replacement. Opaque sky domes,
+# the moon artwork and cloud masks retain their own classification.
+for name in ('stars','stars2','stars3','stars4','hellfirestars','stormwind_stars','pogost_stars','valsharah_stars'):
+    assert catalog.role(roles,'environments\\stars\\'+name+'.blp',60)=='foreground'
+assert catalog.role(roles,'starrynight.blp',2)=='background'
+assert catalog.role(roles,'if_stars_mooon1.blp',2)=='background'
 assert catalog.role(roles,'pogost_sun.blp',2)=='celestial'
 assert catalog.role(roles,'deathsky_skybowl01.blp',320)=='native'
 assert catalog.role(roles,'arathi_sunray01.blp',64)=='celestial'

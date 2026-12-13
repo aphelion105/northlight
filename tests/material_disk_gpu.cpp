@@ -134,7 +134,8 @@ struct MaterialDiskGpuTestAccess {
             for(unsigned i=0;i<8;++i){
                 auto r=std::make_unique<Disk::Read>();r->source=i==position||i%2?source:other;r->source->AddRef();
                 r->revision=i==position?17:i%2?16:17;r->model=model;r->polarity=model?0:1;r->details=model?0:75;r->balance=50;r->used=i;
-                r->profile={float(i),.2f,.3f,.4f};r->ticket=std::make_shared<Store::Ticket>();r->ticket->state.store(state);
+                r->profile={float(i),.2f,.3f,.4f};r->ticket=std::make_shared<Store::Ticket>();
+                r->ticket->width=desc.Width;r->ticket->height=desc.Height;r->ticket->state.store(state);
                 disk.reads.push_back(std::move(r));
             }
             std::vector<Disk::Read*> expected;
@@ -146,6 +147,12 @@ struct MaterialDiskGpuTestAccess {
             for(unsigned i=0;i<expected.size();++i)assert(disk.reads[i].get()==expected[i]);
             // A worker completion must be observed immediately in the same frame.
             ticket->state.store(Store::State::Hit);assert(disk.probe(source,desc,model,1,75,50,17).status==Disk::Status::Hit);
+            // A completed map from another resolution cannot satisfy this recipe.
+            if(position&1)++ticket->width;else ++ticket->height;
+            disk.captured=true;
+            assert(disk.probe(source,desc,model,1,75,50,17).status==Disk::Status::Pending);
+            assert(disk.reads.size()+1==expected.size());
+            disk.captured=false;
             ++cases;
         }
         disk.reads.clear();disk.captured=true;
