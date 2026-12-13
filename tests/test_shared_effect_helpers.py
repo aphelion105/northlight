@@ -10,14 +10,24 @@ import northlight_paths as fp
 from scripts.shaders.shader_sources import source_hashes
 
 linked = (fp.SCRIPTS / "integrations/wowdecomp/northlight-x64.patch").read_text(encoding="utf-8")
-linked = linked.split("+++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp", 1)[1].split("diff --git", 1)[0]
+linked = {name: linked.split("+++ b/WoW/Source/WorldClient/Northlight/" + name, 1)[1].split("diff --git", 1)[0]
+          for name in ("VulkanEffects.cpp", "VulkanProbes.cpp")}
 
 
 def consumers(symbol, *files):
     for name in files:
-        source = linked if name == "VulkanEffects.cpp" else fp.src(name).read_text(encoding="utf-8")
+        source = linked[name] if name in linked else fp.src(name).read_text(encoding="utf-8")
         assert symbol in source, f"{name} must use {symbol}"
 
+
+atlas_hosts = ("world_probe_atlas.h", "d3d11_probe_atlas.h", "probe_gi.inl")
+consumers("NorthlightProbeUpload::Layer", *atlas_hosts)
+consumers("NorthlightProbeUpload::needsPatch(", *atlas_hosts)
+consumers("NorthlightProbeTexels::coefficients", "probe_atlas_patch.h", "probe_texture_upload.h")
+consumers("NorthlightProbeTexels::planes(", "VulkanProbes.cpp")
+consumers("NorthlightProbeTexels::same(", "VulkanProbes.cpp", "world_probe_atlas.h")
+consumers("orderedInstances(", "model_normal_instancing.inl", "material_palette_replay.inl")
+consumers("program->capacity(", "game_indexed_pair.h", "model_normal_instancing.inl")
 
 native = "VulkanEffects.cpp"
 addon = "d3d11_addon.cpp"

@@ -2,9 +2,34 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven downloads in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`5cde0c57`](https://github.com/aphelion105/northlight/commit/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2). The November 29 release includes the archive updates listed below.
+The [December 13 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) brings the same searchable menu to every renderer. Rain and snow now follow the camera, and distant ridges blend into the night sky. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`822e2d6c`](https://github.com/aphelion105/northlight/commit/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6). The original release date and Tideglass version are unchanged.
 
-[Full comparison with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+[Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Package refresh (2026-12-13)
+
+This build includes [32 commits since December 12](https://github.com/aphelion105/northlight/compare/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2...822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6), including eight merges.
+
+#### Find your settings and see what changed
+
+- **Index** groups settings by task across D3D9, D3D11 and both Vulkan integrations. Search with **Ctrl+K**, pin a regional setting or use Back and Forward to return to a previous page. The panel remembers which groups you opened and where you scrolled.
+- **Overview** puts **Sky style** and supported Tideglass controls together. The standalone panel stays visible during slider edits. Hold **Compare** to check the saved view, then review individual edits in **Changes**. In ReShade, choose **Save and apply**. [Settings guide](../renderer/docs/settings-menu.md)
+
+#### From dusk to the first light of dawn
+
+- **Distant terrain.** With World Fog and the Forever sky active, the colour of the lower sky carries into distant ridges. A narrow band of light at the horizon leaves the stars above it intact.
+- **Night lighting.** Sunlight and moonlight contribute to indirect lighting according to how much of each disc is visible. Their contribution fades separately from directional shadows. Ambient light and local lamps remain when both discs set. D3D9 waits for a live light source and both replacement shadow cascades before releasing the game's shadows.
+- **Soft highlights.** Wide bloom now reconstructs the glow at screen resolution, smoothing diagonal edges. The stock Vulkan layer can use wide bloom in SDR. Supported renderers share exposure adaptation, horizon haze and colour conversion. HDR output options still depend on the renderer.
+- **Weather in motion.** Camera turns and forward travel move loose drops, snow and sand. Frost and settled dust stay on the glass. Camera cuts reset motion history. Turn off **React to camera movement** to keep wind and natural settling.
+- **Surfaces and water.** The renderers now share calculations for ambient occlusion, material relief, fog, cloud projections, celestial glow and underwater lighting. Cached material maps with the wrong dimensions are rejected.
+
+#### Crowded scenes and renderer support
+
+- **Lighting updates.** D3D9, D3D11 and the stock Vulkan layer update changed regions of the lighting grid when the previous upload matches. Native Vulkan reuses identical lighting textures. On the [128-NPC x86 DXVK route](investigations/draw-capture-20261213.md#integration-with-the-shared-effect-helpers), CPU time per lighting upload fell from 584.6 to 176.5 µs. The saving averaged 0.038 ms per frame in those windows.
+- **Character rendering.** D3D9 reuses captured geometry, skips identical shader constant writes and recycles [replay storage](investigations/replay-pool-20261213.md). Optional [DXVK instancing](investigations/gamescene-instancing-20261213.md) reduced eligible GameScene calls from 9,278 to 1,907 in one comparison. Overall frame times did not improve consistently, so this mode remains off by default.
+- **Stock Vulkan, experimental.** The layer now tracks light history, combines equipment and local lighting, schedules point shadows for static geometry and solves near and distant probe grids on a worker. Local lights and GI still require the [Vulkan evidence switches](x64-vulkan-layer.md). These additions do not enable particle lights or moving actor shadows from lamps.
+- **x64 compatibility.** The shadow catalogue recognises another client executable. On the tested x64 D3D9 client, the default sky can still miss the Felwood dawn shadow check. [Compatibility test and settings](investigations/replay-pool-20261213.md#x64-validation)
+- **Installation and testing.** The December 12 removal of Scene Warm-up is included. GPU tests can select a matching x86 or x64 DXVK runtime and reuse compiled fixtures. A demanding shadow benchmark that could hang the display driver now requires a manual run. CI also checks diagnostics and menu capture. The [GPU test plan](plans/gpu-suite-wall-time-20261213.md) and [long-path plan](plans/long-path-file-io-20261213.md) track follow-up work.
 
 ### Package refresh (2026-12-12)
 

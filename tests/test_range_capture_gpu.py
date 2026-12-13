@@ -51,6 +51,8 @@ for name, root in roots.items():
         (out/(name+'-'+pattern+'.log')).write_text(result.stdout+result.stderr)
         print(result.stdout+result.stderr, flush=True);result.check_returncode()
         assert 'RANGE_CAPTURE_PASS' in result.stdout and 'imagePairs=8 ' in result.stdout and 'RANGE_TERRAIN_PASS' in result.stdout
+        if name == 'current' and pattern == 'immutable':
+            assert result.stdout.count('RESIDENT_LOOKUP ') == 9
     executables[name] = exe
 rows = []
 if args.baseline_ref:

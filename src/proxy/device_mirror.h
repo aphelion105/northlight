@@ -156,6 +156,12 @@ struct DeviceMirror {
     // nothing else mutated the mirror during its own backend call (re-entry).
     std::uint64_t mutations=0;
     bool active()const{return enabled&&!recording&&!rawDepth;}
+    bool knownAlphaDepthWriter()const{
+        return heldByThisThread()&&active()&&
+            renderStateKnown[D3DRS_ALPHATESTENABLE]&&renderStates[D3DRS_ALPHATESTENABLE]&&
+            renderStateKnown[D3DRS_ALPHABLENDENABLE]&&!renderStates[D3DRS_ALPHABLENDENABLE]&&
+            renderStateKnown[D3DRS_ZWRITEENABLE]&&renderStates[D3DRS_ZWRITEENABLE];
+    }
     bool knownIndexedStreamZero(IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* layout)const{
         return heldByThisThread()&&active()&&vertexShaderKnown&&vertexShader==shader&&
             declarationKnown&&declaration==layout&&indicesKnown&&streams[0].known&&frequencyKnown[0]&&frequency[0]==1;
@@ -802,8 +808,11 @@ public:
 #endif
 public:
     class RawScope;
-    using IndexedStencil=std::array<DWORD,3>;
-    static constexpr D3DRENDERSTATETYPE IndexedStencilKeys[]={D3DRS_STENCILENABLE,D3DRS_STENCILREF,D3DRS_STENCILWRITEMASK};
+    // Preserve the complete receiver mark across intervening game state restores.
+    static constexpr D3DRENDERSTATETYPE IndexedStencilKeys[]={
+        D3DRS_STENCILENABLE,D3DRS_STENCILREF,D3DRS_STENCILWRITEMASK,D3DRS_STENCILPASS,
+        D3DRS_STENCILFUNC,D3DRS_STENCILFAIL,D3DRS_STENCILZFAIL,D3DRS_TWOSIDEDSTENCILMODE};
+    using IndexedStencil=std::array<DWORD,std::size(IndexedStencilKeys)>;
 private:
     // Only the owning thread may bypass the per-call gate. Other callers take
     // the normal MirrorDevice path; shared rawDepth is never read lock-free.
@@ -840,12 +849,8 @@ private:
     }
 public:
     static unsigned indexedStencilSlot(D3DRENDERSTATETYPE state){
-        switch(state){
-        case IndexedStencilKeys[0]:return 0;
-        case IndexedStencilKeys[1]:return 1;
-        case IndexedStencilKeys[2]:return 2;
-        default:return sizeof IndexedStencilKeys/sizeof IndexedStencilKeys[0];
-        }
+        for(unsigned i=0;i<std::size(IndexedStencilKeys);++i)if(IndexedStencilKeys[i]==state)return i;
+        return std::size(IndexedStencilKeys);
     }
     // Only the indexed replay scope owns a deferred mark. The physical mirror
     // remains unchanged until a draw or another extension operation needs it.

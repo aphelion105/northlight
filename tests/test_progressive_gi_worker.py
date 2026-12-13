@@ -20,6 +20,7 @@ publication=fp.src('world_publication.h').read_text()
 publish=publication[publication.index('    void publishProbesLocked('):publication.rindex('\n};')]
 fixture=r'''
 #include "world_probe_progress.h"
+#include "probe_atlas_delta.h"
 #include "probe_cascade.h"
 #include "probe_local_visibility.h"
 #include "world_dynamic_probes.h"
@@ -110,6 +111,24 @@ int main(){
  DWORD lastTick=0;for(const auto& o:cold.observed)if(o.value->partial){if(lastTick)assert(o.at-lastTick>=interval);lastTick=o.at;assert(o.value->lightingGeneration==1);}cold.immutable();
  assert(cold.published->lightAttachments==cold.sceneLightAttachments);
  assert(cold.published->localLightIndex==cold.sceneLightIndex);
+ unsigned patches=0;
+ for(size_t i=1;i<cold.observed.size();++i){
+  const auto& next=*cold.observed[i].value;
+  const auto& delta=next.atlasDelta;
+  if(!delta.baseSerial)continue;
+  assert(delta.baseSerial+1==next.serial);
+  if(!delta.slots[0].empty())++patches;
+ }
+ assert(patches>0);
+ {Fixture::Snapshot a,b;a.serial=7;a.atlas.resize(64);b=a;
+  NorthlightGI::ProbeAtlasDelta d;
+  const uint32_t nan=0x7fc12345,negativeZero=0x80000000;
+  std::memcpy(&b.atlas[12].probe.sh[2].x,&negativeZero,4);
+  std::memcpy(&b.atlas[53].probe.moments[4].mean,&nan,4);
+  d.compare(a,b);assert(d.baseSerial==7&&!d.visibility&&!d.keys&&d.slots[0]==std::vector<unsigned>({12,53}));
+  d.compare(b,b);assert(d.baseSerial==7&&d.slots[0].empty());
+  b.map="Other";d.compare(a,b);assert(!d.baseSerial);
+  b.map=a.map;b.atlas.pop_back();d.compare(a,b);assert(!d.baseSerial);}
  {reset();Fixture fixed;onTick=[&]{fixed.observe();};fixed.run(16,true);
   assert(fixed.observed.size()==1&&fixed.published->processedProbes==W&&!fixed.published->partial);
   assert(fixed.published->coarseAtlas&&occupied(*fixed.published->coarseAtlas)>0&&fixed.completedBaseId==1);
@@ -182,7 +201,7 @@ int main(){
  afterSolve={};onTick={};std::puts("PASS extracted production worker: first8 before2744 completion; bounded cadence;8 camera retargets; old display coverage retained across lighting reset; no cross-map/light/distant publication; last-static and mid-dynamic cancellation; completion flags; shutdown; immutable exports; build handoff stops the old pass; concurrent solves counted; GIProbeAhead window; GIDistance=68 layout");
 }
 '''.replace('SNAPSHOT',snapshot).replace('PUBLISH_METHOD',publish).replace('BODY',body)
-report={'status':'pass','game_launched':False,'render_device_created':False,'scope':'actual production solve/publication tail; deterministic request/clock fixture; geometry and actor loaders not executed','runs':[],'sha256':{n:hashlib.sha256(fp.tracked(n).read_bytes()).hexdigest() for n in ['world_renderer.h','world_probe_progress.h','world_dynamic_probes.h','world_probe_cache.h','world_gi.h','world_gi.cpp','test_progressive_gi_worker.py','test_world_probe_progress.cpp']}}
+report={'status':'pass','game_launched':False,'render_device_created':False,'scope':'actual production solve/publication tail; deterministic request/clock fixture; geometry and actor loaders not executed','runs':[],'sha256':{n:hashlib.sha256(fp.tracked(n).read_bytes()).hexdigest() for n in ['world_renderer.h','world_build_pipeline.inl','world_publication.h','probe_atlas_delta.h','probe_atlas_patch.h','probe_texels.h','probe_texture_upload.h','probe_blend.h','probe_activation.h','test_probe_texture_upload.cpp','world_probe_progress.h','world_dynamic_probes.h','world_probe_cache.h','world_gi.h','world_gi.cpp','test_progressive_gi_worker.py','test_world_probe_progress.cpp']}}
 path=fp.output_dir();(path/'worker.cpp').write_text(fixture)
 for target in ['worker','helpers','activation','packing','no-final-fallback','clear-after-final','drop-visibility']:
  negative=target in ('no-final-fallback','clear-after-final','drop-visibility')

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-# northlight-test: requires=cxx
+# northlight-test: requires=zig
 """Exercise real snapshot code against mutable D3D interfaces, no game/device."""
 import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
 import northlight_paths as fp
 from pathlib import Path
-import ast,subprocess,tempfile
+import ast,os,subprocess,tempfile
 HERE=Path(__file__).resolve().parent
 stub=next(ast.literal_eval(n.value) for n in ast.parse((HERE/'test_terrain_snapshot.py').read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='stub' for t in n.targets))
+if os.name=='nt':stub=stub.replace('#include <climits>','#include <climits>\n#include <windows.h>\n#undef E_POINTER\n#undef FAILED\n#undef SUCCEEDED').replace('using DWORD=unsigned;using HRESULT=std::int32_t;','')
 harness=r'''
 #include "draw_snapshot.h"
 #include <cassert>
@@ -238,8 +239,17 @@ int main(){Device d;Frame frame;Mesh a,b;Diagnostics why;Draw draw{D3DPT_TRIANGL
  frame.clearFrame();assert(frame.bytesRead()==0);std::puts("snapshot mutation, multisource, dynamic/static, base/stride, format, UP, failure, lifetime tests passed");
 }
 '''
-with tempfile.TemporaryDirectory(prefix='northlight-draw-snapshot-') as tmp:
- p=Path(tmp);(p/'d3d9.h').write_text(stub);(p/'test.cpp').write_text(harness)
- for flags in (['-O2'],['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer']):
-  subprocess.run(['clang++','-std=c++17','-Wall','-Wextra','-Werror',*flags,'-I',str(p),*fp.test_include_flags(),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
-  subprocess.run([str(p/'test')],check=True)
+
+def run_snapshot(source):
+    with tempfile.TemporaryDirectory(prefix='northlight-draw-snapshot-',dir=fp.output_dir()) as tmp:
+        directory = Path(tmp);(directory / 'd3d9.h').write_text(stub);(directory / 'test.cpp').write_text(source)
+        compiler=[str(fp.zig()),'c++','-target','x86-windows-gnu'] if os.name=='nt' else ['clang++']
+        modes=[('O2',['-O2']),('O0',['-O0'])] if os.name=='nt' else [('O2',['-O2']),('asan',['-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer'])]
+        for label, flags in modes:
+            exe = directory / (label+('.exe' if os.name=='nt' else ''))
+            subprocess.run([*compiler, '-std=c++17', '-UNDEBUG', '-Wall', '-Wextra', '-Werror', *flags, '-I', str(directory),
+                            *fp.test_include_flags(), str(directory / 'test.cpp'), '-o', str(exe)],env=fp.zig_env(),check=True)
+            subprocess.run([str(exe)], check=True)
+
+if __name__ == '__main__':
+    run_snapshot(harness)

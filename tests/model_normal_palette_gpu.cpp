@@ -110,7 +110,7 @@ struct PaletteDevice:ForwardIDirect3DDevice9 {
 
 struct ModelNormalPaletteTest {
     static std::vector<std::uint16_t> run(PaletteDevice& d,NorthlightModelNormals& normals,bool enabled,PaletteDevice::Fault fault,
-                                         bool alphaMask=false,bool splitMaterials=false,bool variedRows=false){
+                                         bool alphaMask=false,bool splitMaterials=false,bool variedRows=false,bool fixedPrefix=false){
         using NorthlightDrawSnapshot::Ref;
         using Normals=NorthlightModelNormals;
         const D3DVERTEXELEMENT9 layout[]={
@@ -171,9 +171,9 @@ struct ModelNormalPaletteTest {
             packet->resident=true;packet->mesh.indexed=true;
             packet->mesh.vertexCount=3;packet->mesh.primitiveCount=1;packet->mesh.streams[0].stride=sizeof(Vertex);
             packet->paletteSpan={5,1};
-            packet->placement.indexStart=(i/2)*3;
+            packet->placement.indexStart=fixedPrefix&&i<4?0:(i/2)*3;
             bank[i][4*2]=i==4?.1f:-.1f;
-            if(variedRows)bank[i][4*17]=float(int(i)-2)*.07f;
+            if(variedRows)bank[i][4*17]=float(int(fixedPrefix&&i==1?0:i)-2)*.07f;
             if(alphaMask){
                 bank[i][4*239]=float(i);
                 auto& sampled=packet->sampled.emplace_back();
@@ -195,16 +195,24 @@ struct ModelNormalPaletteTest {
         const bool partial=fault==PaletteDevice::Fault::SecondPalette;
         std::printf("palette enabled=%u fault=%u calls=%u injected=%u planned=%u bindFailures=%u unavailable=%u\n",
             unsigned(enabled),unsigned(fault),d.calls,d.hits,normals.paletteWork.planned,normals.paletteWork.failures,unsigned(normals.palette.unavailable));
-        assert(d.calls==(instanced?3:partial?4:packets)&&d.hits==unsigned(fault!=PaletteDevice::Fault::None));
-        assert(normals.paletteWork.draws==(instanced?2:partial?1:0)&&normals.paletteWork.packets==(instanced?4:partial?2:0));
-        assert(normals.paletteWork.linkedPackets==(instanced&&alphaMask?4:0));
-        if(instanced){
-            assert(d.fixedUploads==unsigned(!variedRows)&&d.indexedRateBinds==1);
-            assert(normals.paletteWork.liftedDraws==(variedRows?2:0)&&
-                   normals.paletteWork.liftedPackets==(variedRows?4:0));
-            assert(normals.paletteWork.inheritedDraws==1&&normals.paletteWork.skippedBinds==5);
+        if(fixedPrefix){
+            // Four poses share geometry. The first pair also shares c17. Only
+            // the extended program can keep all four in one ordered draw.
+            assert(d.calls==(enabled?2u:packets));
+            assert(normals.paletteWork.liftedDraws==unsigned(enabled));
+            assert(normals.paletteWork.liftedPackets==(enabled?4u:0u));
+        }else{
+            assert(d.calls==(instanced?3:partial?4:packets)&&d.hits==unsigned(fault!=PaletteDevice::Fault::None));
+            assert(normals.paletteWork.draws==(instanced?2:partial?1:0)&&normals.paletteWork.packets==(instanced?4:partial?2:0));
+            assert(normals.paletteWork.linkedPackets==(instanced&&alphaMask?4:0));
+            if(instanced){
+                assert(d.fixedUploads==unsigned(!variedRows)&&d.indexedRateBinds==1);
+                assert(normals.paletteWork.liftedDraws==(variedRows?2:0)&&
+                       normals.paletteWork.liftedPackets==(variedRows?4:0));
+                assert(normals.paletteWork.inheritedDraws==1&&normals.paletteWork.skippedBinds==5);
+            }
+            if(partial)assert(normals.paletteWork.failures==1&&d.indexedRateBinds==1);
         }
-        if(partial)assert(normals.paletteWork.failures==1&&d.indexedRateBinds==1);
         for(unsigned slot=0;slot<2;++slot){UINT rate=0;must(d.GetStreamSourceFreq(slot,&rate));assert(rate==1);}
         Ref<IDirect3DSurface9> readback;
         must(d.CreateOffscreenPlainSurface(64,64,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,readback.out(),nullptr));
@@ -271,6 +279,11 @@ int main(int argc,char** argv){
         must(raw->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
         assert(ModelNormalPaletteTest::run(device,normals,true,Fault::None,false,false,true)==varied);
         std::puts("MODEL_NORMAL_INSTANCE_ROWS_PASS same pixels, 5->3 draws, prefix bind fallback and Reset");
+        normals.reset();
+        const auto prefix=ModelNormalPaletteTest::run(device,normals,false,Fault::None,false,false,true,true);
+        normals.reset();
+        assert(ModelNormalPaletteTest::run(device,normals,true,Fault::None,false,false,true,true)==prefix);
+        std::puts("MODEL_NORMAL_PREFIX_PASS identical pixels, four ordered poses plus a separate index range in two draws");
         nativeIndexedPairs(device);
         orderedParticlePair(device);
     }

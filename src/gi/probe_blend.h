@@ -42,10 +42,13 @@ public:
     // Sized by the process probe layout (fixed before the first upload), like NorthlightProbeActivation.
     void begin(const std::string& next,size_t count=NorthlightGI::probeLayout().atlasSize()){if(map!=next||slots.size()!=count){reset(count);map=next;}}
     // One pass over the published atlas; returns how many slots started or restarted a blend.
-    unsigned publish(const std::vector<NorthlightGI::ProbeAtlasEntry>& atlas,float now){
+    unsigned publish(const std::vector<NorthlightGI::ProbeAtlasEntry>& atlas,float now,
+                     const std::vector<unsigned>* changed=nullptr){
         if(atlas.size()!=slots.size()){for(auto& slot:slots){slot.valid=false;slot.start=None;}return 0;}
         unsigned blended=0;
-        for(size_t i=0;i<slots.size();++i){
+        const size_t count=changed?changed->size():slots.size();
+        for(size_t j=0;j<count;++j){
+            const size_t i=changed?(*changed)[j]:j;
             auto& slot=slots[i];const auto& entry=atlas[i];
             static_assert(sizeof slot.cur==12*sizeof(float),"SH comparison excludes padding");
             // Resident unchanged probes need no transpose to the GPU channel order.

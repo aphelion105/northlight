@@ -34,6 +34,7 @@ def main():
     result.check_returncode()
     assert b'MODEL_NORMAL_PALETTE_PASS' in result.stdout
     assert b'MODEL_NORMAL_INSTANCE_ROWS_PASS' in result.stdout
+    assert b'MODEL_NORMAL_PREFIX_PASS' in result.stdout
     assert b'NATIVE_INDEXED_PAIR_PASS' in result.stdout
     assert b'INDEXED_MRT_FIXTURE_PASS' in result.stdout
     assert b'GAME_INDEXED_RANGES_PASS' in result.stdout

@@ -1,16 +1,32 @@
 #pragma once
 #include "probe_activation.h"
+#include "probe_texels.h"
 #include "probe_blend.h"
 #include "probe_local_visibility.h"
 #include <cstddef>
 #include <cstring>
 #include <limits>
-#if defined(__SSE2__)
-#include <emmintrin.h>
-#endif
 
 namespace NorthlightProbeUpload {
-// The managed texture already preserves the last uploaded texels.
+using NorthlightProbeTexels::Texel;
+
+inline Texel moment(const NorthlightGI::ProbeAtlasEntry& entry,unsigned axis,float start){
+    const auto& m=entry.probe.moments[axis];
+    return {m.mean,m.meanSquare,entry.occupied&&entry.probe.valid?1.f:0.f,start};
+}
+inline Texel key(const NorthlightGI::ProbeAtlasEntry& entry,float activation){
+    return {float(entry.key.x),float(entry.key.y),float(entry.key.z),activation};
+}
+
+struct DirtyRect {
+    unsigned left=0,top=0,right=0,bottom=0;
+    void include(unsigned x,unsigned y,unsigned side=1){
+        left=std::min(left,x);top=std::min(top,y);
+        right=std::max(right,x+side);bottom=std::max(bottom,y+side);
+    }
+};
+
+// Managed textures and persistent staging preserve the last uploaded texels.
 class LocalVisibilityMirror {
     using Tile=NorthlightGI::ProbeLocalVisibility;
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
@@ -24,7 +40,7 @@ class LocalVisibilityMirror {
     static uint64_t identity(const Tile* p){return p?p->identity():0;}
 
 public:
-    struct Dirty {unsigned left=0,top=0,right=0,bottom=0;};
+    using Dirty=DirtyRect;
     void reset(){identities_.clear();ready_=false;}
     bool prepare(size_t count){
         if(identities_.size()==count)return true;
@@ -64,10 +80,7 @@ public:
                 std::memcpy(target,texels.data(),sizeof(texels));
                 tileChanged=true;
             }
-            if(tileChanged){
-                dirty.left=std::min(dirty.left,x);dirty.top=std::min(dirty.top,y);
-                dirty.right=std::max(dirty.right,x+Side);dirty.bottom=std::max(dirty.bottom,y+Side);
-            }
+            if(tileChanged)dirty.include(x,y,Side);
             identities_[i]=next;
         }
         ready_=true;return dirty;
@@ -94,32 +107,22 @@ void write(void* bits,std::size_t pitch,unsigned n,
         for(unsigned x=0;x<n;++x){
             const auto& entry=atlas[base+x];const auto& p=entry.probe;float* dst=row+x*4;
             if constexpr(Channel<3){
-#if defined(__SSE2__)
-                // The independent target cannot alias the atlas: load the complete texel before one unaligned store.
                 if constexpr(Contiguous){
-                    if constexpr(Channel==0)_mm_storeu_ps(dst,_mm_set_ps(p.sh[3].x,p.sh[2].x,p.sh[1].x,p.sh[0].x));
-                    else if constexpr(Channel==1)_mm_storeu_ps(dst,_mm_set_ps(p.sh[3].y,p.sh[2].y,p.sh[1].y,p.sh[0].y));
-                    else _mm_storeu_ps(dst,_mm_set_ps(p.sh[3].z,p.sh[2].z,p.sh[1].z,p.sh[0].z));
-                }else
-#endif
-                for(unsigned k=0;k<4;++k){
-                    if constexpr(Channel==0)dst[k]=p.sh[k].x;
-                    else if constexpr(Channel==1)dst[k]=p.sh[k].y;
-                    else dst[k]=p.sh[k].z;
+                    const auto texel=NorthlightProbeTexels::coefficients<Channel>(p);
+                    std::memcpy(dst,texel.data(),sizeof texel);
+                }else{
+                    // The checked path permits an output overlapping the source.
+                    for(unsigned k=0;k<4;++k)dst[k]=NorthlightProbeTexels::component<Channel>(p.sh[k]);
                 }
             }else if constexpr(Channel==3){
-                const float valid=entry.occupied&&p.valid?1.f:0.f;
                 const float start=(PreviousMode<0?hasPrevious:PreviousMode!=0)?(BlendValid?blend.startKnownValid(base+x):blend.start(base+x)):NorthlightProbeBlend::None;
                 for(unsigned axis=0;axis<6;++axis){
-                    float* moment=reinterpret_cast<float*>(reinterpret_cast<char*>(dst)+axis*n*pitch);
-#if defined(__SSE2__)
-                    if constexpr(Contiguous)_mm_storeu_ps(moment,_mm_set_ps(start,valid,p.moments[axis].meanSquare,p.moments[axis].mean));else
-#endif
-                    {moment[0]=p.moments[axis].mean;moment[1]=p.moments[axis].meanSquare;moment[2]=valid;moment[3]=start;}
+                    const auto texel=moment(entry,axis,start);
+                    std::memcpy(reinterpret_cast<char*>(dst)+axis*n*pitch,texel.data(),sizeof texel);
                 }
             }else{
-                dst[0]=float(entry.key.x);dst[1]=float(entry.key.y);dst[2]=float(entry.key.z);
-                dst[3]=KnownValid?activation.updateKnownValid(base+x,entry,now):activation.update(base+x,entry,now);
+                const auto texel=key(entry,KnownValid?activation.updateKnownValid(base+x,entry,now):activation.update(base+x,entry,now));
+                std::memcpy(dst,texel.data(),sizeof texel);
             }
         }
     }

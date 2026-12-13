@@ -82,6 +82,43 @@ struct Fixture {
  }
 };
 
+#ifndef NORTHLIGHT_RANGE_BASELINE
+// Isolate the lookup after a caller has certified the bindings. Keep the
+// same device, resident meshes, draw order and admission charges on both paths.
+static void compareResidentReads(Fixture& fixture,NorthlightDrawSnapshot::Frame& snapshots){
+ using namespace NorthlightDrawSnapshot;
+ std::shared_ptr<const Mesh> expected[Groups];
+ snapshots.clearFrame();fixture.bind();
+ for(unsigned group=0;group<Groups;++group){
+  Mesh output;
+  assert(snapshots.read(fixture.d,fixture.declaration,fixture.draw(group),output,nullptr,false,&expected[group]));
+  assert(expected[group]);fixture.verify(*expected[group],group);
+ }
+ const auto charge=snapshots.bytesRead();
+ constexpr unsigned rounds=128;
+ auto measure=[&](bool bound){
+  const auto start=std::chrono::steady_clock::now();
+  for(unsigned n=0;n<rounds;++n){
+   snapshots.clearFrame();
+   for(unsigned group=0;group<Groups;++group){
+    const auto args=fixture.draw(group);Mesh output;std::shared_ptr<const Mesh> actual;
+    if(bound){
+     bool served=false;
+     assert(snapshots.readBoundIndexed(fixture.declaration,args,fixture.rawVB,0,Stride,fixture.rawIB,actual,served,nullptr,false,false)&&served);
+    }else assert(snapshots.read(fixture.d,fixture.declaration,args,output,nullptr,false,&actual));
+    assert(actual==expected[group]);
+   }
+   assert(snapshots.bytesRead()==charge);
+  }
+  return std::chrono::duration<double,std::nano>(std::chrono::steady_clock::now()-start).count()/(rounds*Groups);
+ };
+ for(unsigned pair=0;pair<=8;++pair){
+  const double first=measure(pair%2==1),second=measure(pair%2==0);
+  std::printf("RESIDENT_LOOKUP pair=%u draws=%u regularNs=%.2f boundNs=%.2f\n",pair,rounds*Groups,pair%2?second:first,pair%2?first:second);
+ }
+}
+#endif
+
 static void terrainContracts(Fixture& fixture,const char* pattern){
  NorthlightTerrainCapture::FrameCache terrain;
  terrain.setIdentityProvider(NorthlightTrackedBuffers::identity);terrain.setVersionProvider(NorthlightTrackedBuffers::version);terrain.setMetadataProvider(NorthlightTrackedBuffers::captureMetadata);
@@ -118,7 +155,7 @@ int main(int argc,char** argv){
  const auto module=LoadLibraryA(argv[1]);assert(module);const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(module,"Direct3DCreate9")));assert(create);auto* api=create(D3D_SDK_VERSION);assert(api);
  D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=96;pp.BackBufferHeight=96;pp.BackBufferFormat=D3DFMT_A8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
  IDirect3DDevice9* d=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
- size_t misses=0,hits=0,scans=0,readBytes=0,images=0;uint64_t digest=0;double elapsed=0;
+ size_t misses=0,hits=0,scans=0,readBytes=0,images=0,boundHits=0;uint64_t digest=0;double elapsed=0;
  {
   Fixture fixture(d);NorthlightDrawSnapshot::Frame frames[3];
   for(auto& frame:frames){frame.setIdentityProvider(NorthlightTrackedBuffers::identity);frame.setVersionProvider(NorthlightTrackedBuffers::version);frame.setMetadataProvider(NorthlightTrackedBuffers::captureMetadata);}
@@ -130,7 +167,16 @@ int main(int argc,char** argv){
    for(unsigned group=0;group<Groups;++group){const auto args=fixture.draw(group);float low[3],high[3];assert(bounds.read(d,args,0,low,high));
     if(!benchmark){float expectedLow=100,expectedHigh=-100;for(unsigned i=0;i<Vertices;++i){float x;std::memcpy(&x,fixture.vertices.data()+group*Block+i*Stride,4);expectedLow=std::min(expectedLow,x);expectedHigh=std::max(expectedHigh,x);}assert(low[0]==expectedLow&&high[0]==expectedHigh);}
     for(auto& snapshots:frames){NorthlightDrawSnapshot::Mesh output;std::shared_ptr<const NorthlightDrawSnapshot::Mesh> shared;
-     assert(snapshots.read(d,fixture.declaration,args,output,nullptr,false,&shared)&&shared);if(!benchmark)fixture.verify(*shared,group);
+     bool served=false;
+#ifndef NORTHLIGHT_RANGE_BASELINE
+     // Probe before a different consumer can refresh the old generation.
+     if(!benchmark&& &snapshots==&frames[0]){
+      assert(snapshots.readBoundIndexed(fixture.declaration,args,fixture.rawVB,0,Stride,fixture.rawIB,shared,served,nullptr,false,false));
+      boundHits+=served;
+     }
+#endif
+     if(!served)assert(snapshots.read(d,fixture.declaration,args,output,nullptr,false,&shared));
+     assert(shared);if(!benchmark)fixture.verify(*shared,group);
      digest=digest*33+shared->vertexCount+shared->indices.front();
      if(!benchmark&&group==(frame*7)%Groups&& &snapshots==&frames[2]&&frame%8==0){const auto expected=fixture.pixels(nullptr,group),actual=fixture.pixels(shared.get(),group);assert(expected==actual&&std::count_if(actual.begin(),actual.end(),[](uint32_t value){return value!=0xff010203;})>1000);++images;fixture.bind();}
     }
@@ -139,6 +185,12 @@ int main(int argc,char** argv){
    for(auto& snapshots:frames){misses+=snapshots.snapshotCacheMisses();hits+=snapshots.snapshotCacheHits();}
    scans+=bounds.scans();readBytes+=bounds.bytesRead();
   }
+#ifndef NORTHLIGHT_RANGE_BASELINE
+  if(!benchmark){
+   if(!std::strcmp(pattern,"immutable"))compareResidentReads(fixture,frames[0]);
+   assert(boundHits==Frames*Groups-misses);
+  }
+#endif
   if(!benchmark)terrainContracts(fixture,pattern);
  }
  assert(NorthlightTrackedBuffers::records.empty());
@@ -147,6 +199,6 @@ int main(int argc,char** argv){
  if(!std::strcmp(pattern,"sparse")||!std::strcmp(pattern,"immutable"))assert(misses<Frames*Groups/8&&scans<Frames*Groups/8);
  else assert(misses==Frames*Groups&&scans==Frames*Groups);
 #endif
- std::printf("RANGE_CAPTURE_PASS pattern=%s cpuMs=%.6f frames=%u consumers=3 draws=%u misses=%zu hits=%zu boundsScans=%zu positionBytes=%zu imagePairs=%zu digest=%llu\n",pattern,elapsed,Frames-1,Groups,misses,hits,scans,readBytes,images,(unsigned long long)digest);
+ std::printf("RANGE_CAPTURE_PASS pattern=%s cpuMs=%.6f frames=%u consumers=3 draws=%u misses=%zu hits=%zu boundsScans=%zu positionBytes=%zu imagePairs=%zu boundHits=%zu digest=%llu\n",pattern,elapsed,Frames-1,Groups,misses,hits,scans,readBytes,images,boundHits,(unsigned long long)digest);
  d->Release();api->Release();DestroyWindow(window);
 }

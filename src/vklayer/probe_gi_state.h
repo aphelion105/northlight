@@ -6,7 +6,7 @@
 #include "../gi/probe_atlas_layout.h"
 #include "../gi/probe_centre.h"
 #include "../gi/probe_cascade.h"
-#include "../gi/probe_texture_upload.h"
+#include "../gi/probe_atlas_patch.h"
 #include "../gi/scene_source_cache.h"
 #include "../gi/world_dynamic_probes.h"
 #include "../gi/world_probe_cache.h"
@@ -47,6 +47,7 @@ struct ProbeGi {
         std::string map;
         V origin;
         Atlas atlas;
+        NorthlightGI::ProbeAtlasDelta delta;
         std::shared_ptr<const Atlas> coarse;
         unsigned valid=0;
         bool complete=false;

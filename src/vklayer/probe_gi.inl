@@ -107,6 +107,12 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         snapshot->atlas=w.probeCache.atlas();
         retainProbeDisplayFallback(snapshot->atlas,w.fallback);
         snapshot->coarse=std::move(coarse);snapshot->valid=validCount;snapshot->complete=complete;
+        // One solver publishes. Keep the comparison outside the render thread's lock.
+        std::shared_ptr<const nlvk::ProbeGi::Snapshot> prior;
+        uint64_t base=0;
+        {std::lock_guard<std::mutex> lock(gi.mutex);prior=gi.published;base=gi.serial;}
+        if(prior)snapshot->delta.compare(base,prior->map,prior->atlas,prior->coarse.get(),
+                                         snapshot->map,snapshot->atlas,snapshot->coarse.get());
         std::lock_guard<std::mutex> lock(gi.mutex);
         gi.published=std::move(snapshot);++gi.serial;
     };
@@ -227,7 +233,7 @@ void probeGiFree(Device* dev){
     for(auto& image:a.channel)free(image);
     free(a.previous);free(a.local);
     if(a.uploaded)dev->DestroyEvent(vk,a.uploaded,nullptr);
-    a.uploaded=VK_NULL_HANDLE;a.ready=false;a.n=0;
+    a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;a.ready=false;a.n=0;
 }
 
 bool probeGiImage(Device* dev,nlvk::ProbeGi::Image& image,uint32_t width,uint32_t height,VkFormat format,uint32_t texelBytes){
@@ -280,68 +286,102 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const nlvk::ProbeGi::Snapshot&
         if(a.uploaded&&dev->GetEventStatus(dev->handle,a.uploaded)==VK_EVENT_SET){
             dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;
         }else if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(a.pendingSince)>300){
-            a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;   // a recording that never ran: abandon its event
+            a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;a.ready=false;   // an abandoned recording cannot be a patch base
         }else return a.ready;
     }
     if(a.ready&&serial==a.uploadedSerial)return true;
 
     const std::string& map=snapshot.map;
     const Atlas& fine=snapshot.atlas;
-    const Atlas empty(snapshot.coarse?0:fine.size());
-    const Atlas& coarse=snapshot.coarse&&snapshot.coarse->size()==fine.size()?*snapshot.coarse:empty;
-    if(fine.size()!=probeLayout().atlasSize()||coarse.size()!=fine.size())return a.ready;
-    // D3D9's coarse-bank reuse: an unchanged immutable bank needs no second blend publication.
-    const bool sameCoarse=snapshot.coarse&&a.uploadedCoarse.lock()==snapshot.coarse&&a.uploadedMap==map&&
+    const auto& delta=snapshot.delta;
+    const bool patch=a.ready&&delta.matches(a.uploadedSerial)&&a.uploadedMap==map;
+    if(fine.size()!=probeLayout().atlasSize()||(snapshot.coarse&&snapshot.coarse->size()!=fine.size()))return a.ready;
+    if(patch&&delta.empty()&&!delta.visibility){
+        a.uploadedCoarse=snapshot.coarse;a.uploadedSerial=serial;a.origin=snapshot.origin;
+        return true;
+    }
+    const bool checkLocal=!patch||delta.visibility;
+    const Atlas empty(snapshot.coarse||!checkLocal?0:fine.size());
+    const Atlas& coarse=snapshot.coarse?*snapshot.coarse:empty;
+    if(checkLocal&&!a.localMirror.prepare(fine.size()+coarse.size()))return a.ready;
+    // Without a completion signal we cannot safely rewrite staging on the next publish.
+    const VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    if(dev->CreateEvent(dev->handle,&event,nullptr,&a.uploaded)!=VK_SUCCESS)return a.ready;
+
+    const bool sameCoarse=a.ready&&snapshot.coarse&&a.uploadedCoarse.lock()==snapshot.coarse&&a.uploadedMap==map&&
         !a.coarseBlend.currentDirty()&&!a.coarseBlend.previousDirty();
     a.activation.begin(map);a.coarseActivation.begin(map);a.blend.begin(map);a.coarseBlend.begin(map);
-    a.blend.publish(fine,now);
-    if(!sameCoarse)a.coarseBlend.publish(coarse,now);
-    for(unsigned i=0;i<GI::Channels;++i){
-        const auto size=probeChannelSize(n,i,GI::Layers);
-        const size_t pitch=size_t(size.width)*16,rows=size.height/GI::Layers;
-        for(unsigned level=0;level<GI::Layers;++level)
-            NorthlightProbeUpload::write(i,a.channel[i].mapped+level*rows*pitch,pitch,n,level?coarse:fine,
-                level?a.coarseBlend:a.blend,level?a.coarseActivation:a.activation,now,true,true);
+    const NorthlightProbeUpload::Layer layers[]={{fine,a.blend,a.activation},{coarse,a.coarseBlend,a.coarseActivation}};
+    layers[0].publish(0,now,patch?&delta:nullptr);
+    if(!sameCoarse)layers[1].publish(1,now,patch?&delta:nullptr);
+    const bool current=a.blend.currentDirty()||a.coarseBlend.currentDirty();
+    const bool history=a.blend.previousDirty()||a.coarseBlend.previousDirty();
+    GI::Image* images[GI::Channels+2];
+    VkBufferImageCopy copies[GI::Channels+2]{};
+    unsigned count=0;
+    using Rect=NorthlightProbeUpload::DirtyRect;
+    const auto schedule=[&](GI::Image& image,Rect area,unsigned stride){
+        if(!area.right)return;
+        images[count]=&image;
+        auto& copy=copies[count++];
+        copy.bufferOffset=(VkDeviceSize(area.top)*image.width+area.left)*stride;
+        copy.bufferRowLength=image.width;
+        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        copy.imageOffset={int32_t(area.left),int32_t(area.top),0};
+        copy.imageExtent={area.right-area.left,area.bottom-area.top,1};
+    };
+    for(unsigned i=0;i<=GI::Channels;++i){
+        if(patch&&!NorthlightProbeUpload::needsPatch(i,delta,current,history))continue;
+        auto& image=i==GI::Channels?a.previous:a.channel[i];
+        const size_t pitch=size_t(image.width)*16;
+        Rect area{image.width,image.height,0,0};
+        for(unsigned level=0;level<GI::Layers;++level){
+            if(!patch){
+                layers[level].pack(i,image.mapped+level*(image.height/GI::Layers)*pitch,pitch,n,now);
+                area={0,0,image.width,image.height};
+            }else layers[level].patch(i,level,n,now,delta,[&](unsigned x,unsigned y,const float* value){
+                std::memcpy(image.mapped+y*pitch+x*16,value,16);
+                area.include(x,y);
+            });
+        }
+        schedule(image,area,16);
     }
-    {
-        const size_t pitch=size_t(a.previous.width)*16,rows=n;
-        for(unsigned level=0;level<GI::Layers;++level)
-            NorthlightProbeUpload::previous(a.previous.mapped+level*rows*pitch,pitch,n,level?a.coarseBlend:a.blend);
+    if(checkLocal){
+        Rect area{};
+        if(a.localMirror.changed(fine,coarse))
+            area=a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse);
+        if(!patch)area={0,0,a.local.width,a.local.height};
+        schedule(a.local,area,8);
     }
-    if(a.localMirror.prepare(fine.size()+coarse.size())&&a.localMirror.changed(fine,coarse))
-        a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse);
-    a.blend.currentUploaded();a.blend.previousUploaded();a.coarseBlend.currentUploaded();a.coarseBlend.previousUploaded();
-    if(snapshot.coarse){a.uploadedCoarse=snapshot.coarse;a.uploadedMap=map;}
+    for(const auto& layer:layers)layer.complete();
+    a.uploadedCoarse=snapshot.coarse;a.uploadedMap=map;
+    if(!count){
+        dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;
+        a.uploadedSerial=serial;a.origin=snapshot.origin;
+        return true;
+    }
 
     HostStage timing(dev,cb,"probe atlas upload");
     constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-    GI::Image* images[GI::Channels+2];
-    unsigned count=0;
-    for(auto& image:a.channel)images[count++]=&image;
-    images[count++]=&a.previous;images[count++]=&a.local;
     VkImageMemoryBarrier barriers[GI::Channels+2]{};
     for(unsigned i=0;i<count;++i){
         auto& b=barriers[i];
         b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-        b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        b.oldLayout=patch?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED;
+        b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
         b.image=images[i]->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
     }
     dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,0,nullptr,0,nullptr,count,barriers);
     for(unsigned i=0;i<count;++i){
-        VkBufferImageCopy copy{};
-        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={images[i]->width,images[i]->height,1};
-        dev->CmdCopyBufferToImage(cb,images[i]->staging,images[i]->image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+        dev->CmdCopyBufferToImage(cb,images[i]->staging,images[i]->image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copies[i]);
         barriers[i].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barriers[i].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
         barriers[i].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barriers[i].newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
     dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,count,barriers);
-    const VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
-    if(dev->CreateEvent(dev->handle,&event,nullptr,&a.uploaded)==VK_SUCCESS){
-        dev->CmdSetEvent(cb,a.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-        a.uploadPending=true;a.pendingSince=presents.load(std::memory_order_relaxed);
-    }
+    dev->CmdSetEvent(cb,a.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    a.uploadPending=true;a.pendingSince=presents.load(std::memory_order_relaxed);
     a.ready=true;a.uploadedSerial=serial;a.origin=snapshot.origin;
     if(!dev->probeGi.logged){
         dev->probeGi.logged=true;

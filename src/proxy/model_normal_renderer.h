@@ -691,8 +691,9 @@ class NorthlightModelNormals {
         return depth;
     }
 public:
-    explicit NorthlightModelNormals(IDirect3DDevice9* device,bool keepReplayBindings=false)
-        :programs(device),palette(device),d(device),nativeMrt(device),retainReplayState(keepReplayBindings),batchStates(device){
+    explicit NorthlightModelNormals(IDirect3DDevice9* device,bool keepReplayBindings=false,bool automaticPalette=false)
+        :programs(device),palette(device),d(device),nativeMrt(device),retainReplayState(keepReplayBindings),batchStates(device),
+         paletteMode(normalPaletteMode(automaticPalette)){
 #ifdef NORTHLIGHT_MODEL_NORMALS_TEST
         if(const char* setting=std::getenv("NORTHLIGHT_TEST_NORMAL_REPLAY_STATE"))
             retainReplayState=std::strcmp(setting,"1")==0;

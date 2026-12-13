@@ -1,4 +1,5 @@
 #pragma once
+#include "probe_atlas_delta.h"
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -22,6 +23,7 @@ protected:
         std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> meshPlan;
         std::vector<NorthlightGI::ProbeAtlasEntry> atlas;
         std::shared_ptr<const std::vector<NorthlightGI::ProbeAtlasEntry>> coarseAtlas;
+        NorthlightGI::ProbeAtlasDelta atlasDelta;
         std::vector<NorthlightLocalLights::Light> localLights;
         std::shared_ptr<const NorthlightEquipmentLights::StaticLightIndex> localLightIndex;
         std::shared_ptr<const NorthlightLightAttachments::Records> lightAttachments;

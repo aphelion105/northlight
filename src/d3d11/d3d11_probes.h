@@ -34,6 +34,7 @@ private:
         unsigned size=0;
         unsigned movingProbes=0;
         ProbeTextures::Layers layers;
+        NorthlightGI::ProbeAtlasDelta delta;
     };
     std::filesystem::path root;
     NorthlightQuality::Settings settings;
@@ -141,7 +142,12 @@ private:
         if (!stop.load()) result.size=n;
         return result;
     }
-    Bank solve(Request r,bool rebuildStatic) {
+    Bank solve(const Request& r,bool rebuildStatic) {
+        auto result=solveLayers(r,rebuildStatic);
+        if(result.size)atlas.compare(result.delta,r.map,result.layers);
+        return result;
+    }
+    Bank solveLayers(const Request& r,bool rebuildStatic) {
         using namespace NorthlightGI;
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
         if (rebuildStatic || staticBank.request.map!=r.map) {
@@ -205,7 +211,7 @@ public:
             bool failed=false;
             try { auto bank=pending.get(); if (bank.request.map==map) {
                 residentGeometry=bank.geometry; residentMap=map;
-                failed=!bank.geometry || (settings.giStrength && (!bank.size || !atlas.upload(d,map,bank.size,bank.layers,seconds)));
+                failed=!bank.geometry || (settings.giStrength && (!bank.size || !atlas.upload(d,map,bank.size,std::move(bank.layers),seconds,bank.delta)));
                 if (!failed) {
                     resident=std::move(bank.request); residentMoving=bank.movingProbes;
                     publishedGeometryBuild=bank.geometryBuild; publishedGeometryBuild.atlasSize=bank.size;

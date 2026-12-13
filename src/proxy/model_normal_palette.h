@@ -22,6 +22,20 @@ public:
         std::vector<NorthlightModelNormalPaletteShader::ConstantRun> instanceReads;
         unsigned instanceRows=0,biasConstant=256;
         bool gameConstants=false;
+
+        unsigned capacity(unsigned boneRows)const{
+            constexpr unsigned base=NorthlightModelNormalPaletteShader::Base;
+            const unsigned packed=boneRows+instanceRows;
+            return packed&&limit>base?(limit-base)/packed:0;
+        }
+        // Only a matching prefix is eligible. Never skip an intervening draw.
+        template<class Matches>
+        unsigned orderedInstances(unsigned boneRows,size_t available,Matches matches)const{
+            const unsigned cap=capacity(boneRows);
+            unsigned count=1;
+            while(count<cap&&count<available&&matches(count))++count;
+            return count;
+        }
     };
     struct Declaration {Ref<Layout> source,instanced; unsigned semantic=0;};
     struct Span {std::uint8_t first=0,count=0;};

@@ -258,6 +258,9 @@ def stage(args, scene, client, report):
             path = runtime / name
             if path.is_file() or name in ('northlight-assets.bin', 'd3d9.dll', game):
                 files[Path(name)] = path
+        builds = Path('northlight-client-builds.json')
+        if args.case == 'x64-dxvk' and (runtime / builds).is_file():
+            files[builds] = runtime / builds
         for preset in sorted((runtime / 'appearance-presets').glob('*.ini')):
             if preset.is_file():
                 files[preset.relative_to(runtime)] = preset
@@ -1206,7 +1209,9 @@ def measure(args, scene, output, client, report):
                              ('shader_pixels', 'NORTHLIGHT_PROFILE_SHADER_PIXELS'),
                              ('shader_clock', 'NORTHLIGHT_PROFILE_SHADER_CLOCK'),
                              ('shader_material', 'NORTHLIGHT_PROFILE_SHADER_MATERIAL'),
-                             ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE')):
+                             ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE'),
+                             ('dxvk_instancing', 'NORTHLIGHT_DXVK_INSTANCING'),
+                             ('normal_palette', 'NORTHLIGHT_NORMAL_PALETTE')):
         if value := getattr(args, option, None):
             env[variable] = '1' if value is True else str(value)
             report.setdefault('profile_options', {})[variable] = env[variable]
@@ -1801,6 +1806,10 @@ def main():
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
+    parser.add_argument('--dxvk-instancing', action='store_true',
+                        help='Enable experimental alpha-tested GameScene and model-normal instancing on Windows DXVK')
+    parser.add_argument('--normal-palette', choices=('0', '1', '2'),
+                        help='Override deferred normal replay for comparison (0 off, 1 bone rows, 2 include instance rows)')
     parser.add_argument('--profile-mrt-runs', action='store_true',
                         help='Record indexed draw order and successful material MRT bindings (profiling DLL)')
     parser.add_argument('--shader-top', type=int, choices=range(1, 65), metavar='1..64', help='Report the top original DX9 shader pairs')
@@ -1931,7 +1940,8 @@ def main():
         parser.error('--shader-clock requires a targeted shader pair on x64 DXVK')
     if args.shader_material and (not args.shader_pair or args.profile_game_scene):
         parser.error('--shader-material requires --shader-pair in pair-only mode')
-    if (args.profile_updates or args.profile_game_scene or args.profile_mrt_runs or args.shader_top or args.shader_pair) and (
+    if (args.profile_updates or args.profile_game_scene or args.profile_mrt_runs or args.shader_top or args.shader_pair or
+            args.dxvk_instancing or args.normal_palette) and (
             not args.render_profile or args.case not in ('x86-dxvk', 'x64-dxvk')):
         parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')
     if args.require_native_rain and (args.case != 'x64-d3d11' or not args.rain or 'harbour' not in args.scene or args.effects == 0):

@@ -25199,10 +25199,10 @@ index 0000000..d1f2265
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
 new file mode 100644
-index 0000000..02b90da
+index 0000000..e780038
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanProbes.cpp
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,729 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanProbes.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanAtmosphere.h"
@@ -25234,6 +25234,7 @@ index 0000000..02b90da
 +#include "scene_source_cache.h"
 +#include "world_dynamic_probes.h"
 +#include "probe_cascade.h"
++#include "probe_texels.h"
 +#include "forever_atmosphere.h"
 +
 +namespace {
@@ -25243,7 +25244,7 @@ index 0000000..02b90da
 +constexpr float spacing = 8.0f;
 +constexpr float coarseSpacing = spacing * NorthlightGI::CoarseProbeScale;
 +constexpr float geometryStep = 64.0f;
-+using Texel = std::array<float, 4>;
++using Texel = NorthlightProbeTexels::Texel;
 +using NorthlightGI::ProbeLocalVisibility;
 +
 +struct VisibilityAtlas {
@@ -25429,12 +25430,22 @@ index 0000000..02b90da
 +            image = device.CreateFilled(planes.width, planes.height, 1, GxEffects::Format::RGBA16F, &level);
 +            if (!image) return false;
 +        }
-+        const void* level = next.texels->data();
-+        auto* coefficients = device.CreateFilled(next.region.atlasWidth(), next.region.atlasHeight(), 1,
-+                                                 GxEffects::Format::RGBA32F, &level);
-+        if (!coefficients) {
-+            if (image != visibility.current) device.Destroy(image);
-+            return false;
++        auto* coefficients = radiance.current;
++        // The engine owns immutable images. Reuse an identical publication
++        // without changing either fade origin or the previous binding.
++        if (!coefficients || !bank.texels || bank.region.map != next.region.map ||
++            bank.region.atlasWidth() != next.region.atlasWidth() ||
++            bank.region.atlasHeight() != next.region.atlasHeight() ||
++            bank.texels->size() != next.texels->size() ||
++            (bank.texels != next.texels &&
++             !NorthlightProbeTexels::same(bank.texels->data(), next.texels->data(), next.texels->size()))) {
++            const void* level = next.texels->data();
++            coefficients = device.CreateFilled(next.region.atlasWidth(), next.region.atlasHeight(), 1,
++                                               GxEffects::Format::RGBA32F, &level);
++            if (!coefficients) {
++                if (image != visibility.current) device.Destroy(image);
++                return false;
++            }
 +        }
 +        radiance.replace(device, coefficients, retainPrevious);
 +        visibility.replace(device, image, retainPrevious);
@@ -25567,12 +25578,7 @@ index 0000000..02b90da
 +    auto corrected = std::make_shared<std::vector<Texel>>(*bank.texels);
 +    for (unsigned i = 0; i < count; ++i) {
 +        if (!entries[i].occupied) continue;
-+        const auto& sh = entries[i].probe.sh;
-+        for (unsigned j = 0; j < 4; ++j) {
-+            (*corrected)[i][j] = sh[j].x;
-+            (*corrected)[i + count][j] = sh[j].y;
-+            (*corrected)[i + 2 * count][j] = sh[j].z;
-+        }
++        NorthlightProbeTexels::planes(corrected->data() + i, count, entries[i].probe);
 +    }
 +    bank.texels = std::move(corrected);
 +    bank.status = "active with animated models";
@@ -25581,9 +25587,7 @@ index 0000000..02b90da
 +void PackProbe(std::vector<Texel>& texels, unsigned index, unsigned count, const NorthlightGI::Probe& probe) {
 +    texels[index + 3 * count] = {probe.valid ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f};
 +    if (!probe.valid) return;
-+    texels[index] = {probe.sh[0].x, probe.sh[1].x, probe.sh[2].x, probe.sh[3].x};
-+    texels[index + count] = {probe.sh[0].y, probe.sh[1].y, probe.sh[2].y, probe.sh[3].y};
-+    texels[index + 2 * count] = {probe.sh[0].z, probe.sh[1].z, probe.sh[2].z, probe.sh[3].z};
++    NorthlightProbeTexels::planes(texels.data() + index, count, probe);
 +}
 +
 +Bank SolveCoarse(Region region, std::shared_ptr<const StaticProbeSource> source, Bank previous) {

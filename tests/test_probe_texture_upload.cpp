@@ -1,5 +1,5 @@
 // CPU atlas upload regression: no D3D device, DLL or game.
-#include "probe_texture_upload.h"
+#include "probe_atlas_patch.h"
 #include "fixtures/probe_texture_upload_20261030.h"
 #include <algorithm>
 #include <cassert>
@@ -41,7 +41,86 @@ static void mutate(std::vector<ProbeAtlasEntry>& atlas,unsigned round){
   }
  }
 }
+// Exercise the exact row pitches and layer offsets shared by the D3D9,
+// D3D11 and Vulkan sinks, including untouched bytes within a dirty rectangle.
+static void checkPatches(){
+ using namespace NorthlightProbeUpload;
+ constexpr unsigned n=4, slots=n*n*n;
+ using Bank=ProbeAtlasDelta::Atlas;
+ Bank before[2]={Bank(slots),Bank(slots)};
+ NorthlightProbeBlend::Mirror full[2],incremental[2];
+ NorthlightProbeActivation baseline[2],activation[2];
+ std::vector<unsigned char> images[6];
+ for(unsigned step=0;step<9;++step){
+  Bank banks[]={before[0],before[1]};
+  auto& first=banks[0][0];auto& last=banks[1].back();
+  switch(step){
+   case 0:first.occupied=first.probe.valid=last.occupied=last.probe.valid=true;break;
+   case 1:first.probe.sh[1]={1,2,3};last.probe.sh[3].z=-0.f;break;
+   case 2:first.probe.sh[1].x=4;last.probe.moments[5].meanSquare=7;break;
+   case 3:{
+    const uint32_t nan=0x7fc12345u;
+    std::memcpy(&last.probe.moments[5].mean,&nan,sizeof nan);
+    first.key={-1,2,3};break;
+   }
+   case 4:last.probe.localVisibility=std::make_shared<ProbeLocalVisibility>();break;
+   case 5:first.occupied=false;last.probe.valid=false;break;
+   case 6:first.occupied=true;last.probe.valid=true;break;
+   case 7:break; // identical publication
+   case 8:for(auto& e:banks[1])++e.key.z;break;
+  }
+  ProbeAtlasDelta delta;
+  delta.compare(step,"A",before[0],&before[1],"A",banks[0],&banks[1]);
+  const bool patch=delta.matches(step);
+  assert(patch==(step>0&&step<8)&&!delta.matches(step+1));
+  if(step==4||step==7)assert(delta.empty()&&delta.visibility==(step==4));
+  const float now=10.f+step*.05f;
+  bool current=false,previousDirty=false;
+  for(unsigned level=0;level<2;++level){
+   full[level].begin("A",slots);baseline[level].begin("A",slots);
+   incremental[level].begin("A",slots);activation[level].begin("A",slots);
+   full[level].publish(banks[level],now);
+   const Layer layer{banks[level],incremental[level],activation[level]};
+   layer.publish(level,now,patch?&delta:nullptr);
+   current|=incremental[level].currentDirty();previousDirty|=incremental[level].previousDirty();
+  }
+  for(unsigned channel=0;channel<6;++channel){
+   const auto size=channel==5?probePreviousSize(n,2):probeChannelSize(n,channel,2);
+   const size_t pitch=(size.width+3)*sizeof(Texel);
+   std::vector<unsigned char> expected(pitch*size.height,0xa5);
+   auto& actual=images[channel];
+   if(!patch)actual=expected;
+   DirtyRect area{size.width,size.height,0,0};
+   for(unsigned level=0;level<2;++level){
+    const size_t offset=level*(size.height/2)*pitch;
+    const Layer layer{banks[level],incremental[level],activation[level]};
+    if(channel==5)referencePrevious(expected.data()+offset,pitch,n,full[level]);
+    else reference(channel,expected.data()+offset,pitch,n,banks[level],full[level],baseline[level],now,true);
+    if(!patch)layer.pack(channel,actual.data()+offset,pitch,n,now);
+    else if(needsPatch(channel,delta,current,previousDirty))
+     layer.patch(channel,level,n,now,delta,[&](unsigned x,unsigned y,const float* value){
+      assert(x<size.width&&y<size.height);
+      std::memcpy(actual.data()+y*pitch+x*sizeof(Texel),value,sizeof(Texel));
+      area.include(x,y);
+     });
+   }
+   assert(expected==actual);
+   if(patch&&delta.empty())assert(!area.right);
+   if(step==1&&channel==2)assert(!area.left&&!area.top&&area.right==size.width&&area.bottom==size.height);
+  }
+  for(unsigned level=0;level<2;++level){
+   const Layer layer{banks[level],incremental[level],activation[level]};
+   layer.complete();before[level]=std::move(banks[level]);
+  }
+ }
+ // The linked Vulkan client packs the same RGB rows into three strided planes.
+ NorthlightProbeTexels::Texel compact[6]{};
+ NorthlightProbeTexels::planes(compact+1,2,before[0][0].probe);
+ assert(compact[1][1]==4&&compact[3][1]==2&&compact[5][1]==3);
+ assert(NorthlightProbeTexels::same(compact,compact+2)&&!NorthlightProbeTexels::same(compact,compact+2,2));
+}
 int main(){
+ checkPatches();
  unsigned cases=0;uint64_t checkedBytes=0;
  for(unsigned n:{16u,22u,24u,42u}){
   assert(configureProbeLayout(probeLayoutFor(n-2)));
