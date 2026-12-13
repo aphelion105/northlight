@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include "weather_lens_clock.h"
+#include "weather_lens_frame.h"
 #include "weather_motion.h"
 
 // Bounded lens-space water/snow masses. No heap, GPU history or game particles.
@@ -108,8 +109,6 @@ struct Drop {
     float opacity()const{return std::min(1.f,age*4)*std::clamp((life-age)*1.5f,0.f,1.f);}
     void primeVisual(){if(visualRadius>0||dryAge>=0)return;visualX=x;visualY=y;visualRadius=radius();visualSnow=iceFraction();shape=shapeTarget=seed*16;}
 };
-struct Vertex {float x,y,z,w,u,v,dx,dy,radius,tail,bend,snow,opacity,seed,shape,angle;};
-static_assert(sizeof(Vertex)==64,"Lens FVF layout");
 struct State {
     std::array<Drop,Capacity> drops{};
     // These are optical copies. The combined live head owns all physical mass.
@@ -377,11 +376,15 @@ struct State {
                 forces.rainAt(p.x,p.y,aspect,dx,dy);
                 dx+=(forces.x-dx)*fraction;dy+=(forces.y-dy)*fraction;
             }
-            const float slip=.40f*mobile*(1-fraction);
-            const float target=drift*dy*gust+slip*(forces.turnY+forces.roll*(p.x-.5f*aspect));
-            const float targetX=drift*dx*gust+slip*(forces.turnX-forces.roll*(p.y-.5f))
+            float cameraX,cameraY;
+            forces.cameraAt(p.x,p.y,aspect,cameraX,cameraY);
+            // Scale the target once so lens speed follows real time even
+            // when the weather clock changes speed during a storm.
+            const float slip=.32f*mobile*(1-fraction)+.24f*looseIce;
+            const float response=speedGain>0?slip/speedGain:0.f;
+            const float target=drift*dy*gust+response*cameraY;
+            const float targetX=drift*dx*gust+response*cameraX
                 +std::sin(float(clock.elapsed)*1.3f+p.seed*19.f)*.009f*looseIce;
-            if(looseIce>0){p.vx+=forces.shiftX*(.8f*looseIce);p.vy+=forces.shiftY*(.8f*looseIce);}
             const float oldVx=p.vx,oldVy=p.vy;
             p.previousX=p.x;p.previousY=p.y;
             const bool joined=p.joins>0 && fraction==0;
@@ -429,7 +432,12 @@ struct State {
             }
             if(!rivulets){p.runLength=0;p.wetRadius=0;}
             p.visualX+=p.x-p.previousX;p.visualY+=p.y-p.previousY;
-            p.visualX+=(p.x-p.visualX)*visualEase;p.visualY+=(p.y-p.visualY)*visualEase;
+            // Pinned beads and adhered crystals can flex without moving
+            // their contact point, merging neighbours or depositing a trail.
+            const float flex=p.runLength>0?0.f:std::min(.012f,2.f*radius)*
+                ((1.f-mobile)*(1.f-fraction)+fraction-looseIce);
+            p.visualX+=(p.x-p.visualX+flex*std::clamp(cameraX,-1.f,1.f))*visualEase;
+            p.visualY+=(p.y-p.visualY+flex*std::clamp(cameraY,-1.f,1.f))*visualEase;
             p.visualRadius+=(radius-p.visualRadius)*visualEase;p.visualSnow+=(fraction-p.visualSnow)*visualEase;
             p.shape+=(p.shapeTarget-p.shape)*visualEase;
             const float tail=rivulets?p.tail():0;
@@ -507,23 +515,15 @@ struct State {
         }
         for(unsigned i=0;i<fadeCount;++i)if(!mergeFades[i].film())drawContact(mergeFades[i],emit);
     }
+    template<class Emit> void particles(bool rivulets,Emit&& emit)const{
+        visibleParticles([&](const Drop& p,float x,float y,float r,float fraction,float opacity){
+            const float tail=rivulets?p.tail():0;
+            emit(Particle{x,y,std::clamp(r,.001f,.05f),tail,p.bend(tail),fraction,opacity,p.seed,p.lensShape(fraction,r),p.angle()});
+        });
+    }
     unsigned vertices(Vertex* output,unsigned height,bool rivulets=true)const{
         unsigned used=0;
-        visibleParticles([&](const Drop& p,float x,float y,float r,float fraction,float opacity){
-            const float shape=p.lensShape(fraction,r);
-            r=std::clamp(r,.001f,.05f);
-            const float tail=rivulets?p.tail():0;
-            const float bend=p.bend(tail),angle=p.angle(),ux=std::sin(angle),uy=std::cos(angle);
-            const float extent=fraction>.002f?r*1.7f+1.f/height:r*1.15f;
-            const float width=extent+std::abs(bend);
-            const unsigned corners[6][2]={{0,0},{1,0},{0,1},{0,1},{1,0},{1,1}};
-            for(const auto& c:corners){
-                const float across=c[0]?width:-width,along=c[1]?extent:-tail-extent;
-                const float dx=across*uy+along*ux,dy=along*uy-across*ux;
-                output[used++]={(x+dx)*height-.5f,(y+dy)*height-.5f,0,1,(x+dx)/aspect,y+dy,
-                                dx,dy,r,tail,bend,fraction,opacity,p.seed,shape,angle};
-            }
-        });
+        particles(rivulets,[&](const Particle& p){p.quad(output+used,height,aspect);used+=6;});
         return used;
     }
 };

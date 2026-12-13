@@ -27,15 +27,17 @@ struct State {
         // Periodic texture addressing keeps the gust coordinates precise in long storms.
         const float phase=float(before+.5*travel);
         const float pulse=.75f+.17f*std::sin(phase*1.31f)+.12f*std::sin(phase*2.87f);
-        driftX=std::fmod(driftX+travel*flow.x*.32f*pulse,1280.f);
-        driftY=std::fmod(driftY+travel*flow.y*.26f*pulse,1280.f);
+        driftX=std::fmod(driftX+travel*flow.x*.32f*pulse+.55f*flow.shiftX,1280.f);
+        driftY=std::fmod(driftY+travel*flow.y*.26f*pulse+.55f*flow.shiftY,1280.f);
         if(!primed){for(unsigned i=0,n=unsigned(36+88*intensity*impact);i<n;++i)spawn(size,true);primed=true;}
         for(unsigned i=0;i<count;){auto& p=specks[i];p.age+=dt;
             const float adhesion=std::clamp((p.seed-.42f)*2.7f,0.f,1.f);
-            p.vx+=flow.shiftX*.8f*adhesion;p.vy+=flow.shiftY*.8f*adhesion;
+            float cameraX,cameraY;
+            flow.cameraAt(p.x,p.y,aspect,cameraX,cameraY);
+            const float response=travel>0?(.055f+.215f*adhesion)*dt/travel:0.f;
             const float slip=adhesion*std::clamp((pulse+p.seed-.98f)*2.5f,0.f,1.f);
-            const float tx=flow.x*(.045f+.14f*p.seed)*pulse*slip;
-            const float ty=(flow.y*.083f*pulse+.013f)*slip;
+            const float tx=flow.x*(.045f+.14f*p.seed)*pulse*slip+response*cameraX;
+            const float ty=(flow.y*.083f*pulse+.013f)*slip+response*cameraY;
             const float integral=dt>0?ease/(4.f*dt):1.f;
             p.x+=travel*(tx+(p.vx-tx)*integral);p.y+=travel*(ty+(p.vy-ty)*integral);
             p.vx+=(tx-p.vx)*ease;p.vy+=(ty-p.vy)*ease;
@@ -44,12 +46,19 @@ struct State {
         debt+=dt*(12+34*intensity)*impact;for(unsigned i=0;i<12&&debt>=1;++i){spawn(size,false);debt-=1;}
         debt=std::min(debt,1.f);
     }
+    NorthlightWeatherLens::Parameters parameters(float visibility,float intensity)const{
+        return NorthlightWeatherLens::Parameters::sand(visibility,aspect,intensity,driftX,driftY);
+    }
+    template<class Emit> void particles(Emit&& emit)const{
+        for(unsigned i=0;i<count;++i){
+            const auto& p=specks[i];
+            emit(NorthlightWeatherLens::Particle{p.x,p.y,p.radius,0,0,0,p.opacity(),p.seed,0,0});
+        }
+    }
     unsigned vertices(NorthlightWeatherLens::Vertex* out,unsigned height)const{
         unsigned used=0;
-        for(unsigned i=0;i<count;++i){const auto& p=specks[i];const float r=p.radius,opacity=p.opacity();
-            const float corners[6][2]={{-r,-r},{r,-r},{-r,r},{-r,r},{r,-r},{r,r}};
-            for(const auto& c:corners){const float x=p.x+c[0],y=p.y+c[1];out[used++]={x*height-.5f,y*height-.5f,0,1,x/aspect,y,c[0],c[1],r,0,0,0,opacity,p.seed,0,0};}
-        }return used;
+        particles([&](const NorthlightWeatherLens::Particle& p){p.quad(out+used,height,aspect);used+=6;});
+        return used;
     }
 };
 }

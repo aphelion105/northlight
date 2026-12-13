@@ -215,7 +215,7 @@ const std::map<std::string,std::vector<const char*>> Help={
     {"SandLensSize",{"Size of sand grains on the camera: 100 keeps the normal size. Larger values make individual grains coarser without changing the weather intensity."}},
     {"WeatherWindDirection",{"360 follows native precipitation. Values 0 to 359 select a world heading in degrees. Changes the direction of supported weather motion; turning the camera does not rotate the wind itself."}},
     {"WeatherWindStrength",{"Strength of wind applied to supported weather motion: 100 is normal, 0 removes this wind force. Does not turn off rain, snow or their gravity."}},
-    {"WeatherCameraMotion",{"Makes lens droplets, snow and sand react to camera turns. Off removes the camera-induced drift while keeping their ordinary weather motion."}},
+    {"WeatherCameraMotion",{"Makes droplets, snow and sand react when the camera turns or moves. Turn off to keep only wind and natural settling."}},
     {"HorizonHaze",{"Blends distant terrain and the low sky toward the region's fog color. Higher values make the horizon softer; 0 disables this haze. Requires Atmospheric fog."}},
     {"HorizonHazeStart",{"Distance where terrain haze begins, as a percentage of the region's fog end distance. Higher values keep more of the landscape clear before the haze starts."}},
     {"HorizonHazeBand",{"Height of the sky haze band above the horizon, in degrees. Higher values extend the haze farther up the sky."}},

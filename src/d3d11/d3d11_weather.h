@@ -221,9 +221,7 @@ struct Weather {
         if (!strength[sandy?2:snowing] && !(snowing && frostStrength)) return false;
         if (!shelter) shelter=std::make_unique<NorthlightWeatherShelter::Worker>();
         if (!shelter->sample(geometry,{world[6][0],world[6][1],world[6][2]},map,updated)) return false;
-        NorthlightSurfaceFrame frame{};
-        std::copy_n(world[1],3,frame.c[1]); std::memcpy(frame.c[4],world[3],64);
-        motion.update(frame,unsigned(weather.kind),heading,wind,respond,updated*.001,weather.intensity);
+        motion.update(NorthlightWeatherMotion::camera(world),unsigned(weather.kind),heading,wind,respond,updated*.001,weather.intensity);
         float heat=0;
         if (snowing && lights) heat=NorthlightWeatherLensHeat::sample(*lights,world[6],nullptr,[&](const float *eye,const float *light){
             NorthlightGI::Vec3 start(eye[0],eye[1],eye[2]),delta(light[0]-eye[0],light[1]-eye[1],light[2]-eye[2]);
@@ -302,9 +300,10 @@ struct Weather {
         if (coating && !loadArt(dev,FrostArt)) coating=0;
         if (!n && !coating && !sandy) return false;
         float c[256][4]{};
-        c[10][0]=sandy?2.f:0.f; c[10][1]=strength[kind]*amount; c[10][2]=aspect; c[10][3]=weather.intensity;
-        c[11][0]=coating; c[11][1]=sandy?std::clamp(c[10][1],0.f,1.f):0;
-        c[11][2]=sand.driftX; c[11][3]=sand.driftY;
+        const float visibility=strength[kind]*amount;
+        const auto params=sandy?sand.parameters(visibility,weather.intensity):
+            NorthlightWeatherLens::Parameters::glass(visibility,aspect,weather.intensity,coating);
+        params.write(c);
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
         if (!sandy) {
             ComPtr<ID3D11Resource> src; color->GetResource(&src);

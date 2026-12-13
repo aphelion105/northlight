@@ -277,6 +277,34 @@ int main(int argc,char** argv){
     for(unsigned f=0;f<=60;++f){background();if(effect==2)state.frost=.12f+.86f*(1-std::abs(float(f)-30)/30);ok(d->BeginScene());lens.lens(target,scratch,scratchSurface,w,h,effect!=1,effect==2?0:f*.05, effect==2?0:1,nullptr,0,0,1,true,effect==2?1:0);ok(d->EndScene());
      if(f%5==0){const auto path=std::string(effect==0?"snow-merge-":effect==1?"rain-drift-":"frost-density-")+std::to_string(f/5)+".raw";writePixels(path.c_str(),read());}}}
    std::puts("PASS crystal morph continuity, fixed frost landmarks, merge/drift/density temporal previews");
+   // Same seeds, wind, clock and source image. Only the camera path varies.
+   auto cameraFrame=[&](unsigned kind,bool enabled,float rate){
+    lens.reset();
+    NorthlightQuality::Settings q;q.weatherWindStrength=0;q.weatherCameraMotion=enabled;
+    NorthlightSurfaceFrame view{};view.c[1][0]=2.f*h/w;view.c[1][1]=2;view.c[1][2]=1;view.c[5][2]=1;
+    for(unsigned frame=0;frame<=12;++frame){
+     const double time=frame/60.;const float yaw=rate*float(time);
+     view.c[4][0]=view.c[6][1]=std::cos(yaw);view.c[6][0]=std::sin(yaw);view.c[4][1]=-view.c[6][0];
+     lens.setMotion(view,kind,q,time,1);
+     background();ok(d->BeginScene());
+     if(kind==3)lens.sandLens(target,w,h,time,1,nullptr,1);
+     else lens.lens(target,scratch,scratchSurface,w,h,kind==2,time,1,nullptr,1);
+     ok(d->EndScene());
+    }
+    return read();
+   };
+   for(unsigned kind:{1u,2u,3u}){
+    const auto still=cameraFrame(kind,true,0);
+    assert(still==cameraFrame(kind,false,1));
+    const auto moving=cameraFrame(kind,true,1);
+    unsigned changed=0;
+    for(size_t i=0;i<still.size();i+=4){
+     changed+=std::memcmp(&still[i],&moving[i],3)!=0;
+     assert(still[i+3]==moving[i+3]);
+    }
+    assert(changed>100);
+    std::printf("PASS lens camera kind=%u changed=%u disabled=exact alpha=preserved\n",kind,changed);
+   }
    {NorthlightSurfaceFrame view{};view.c[1][0]=1.3f;view.c[1][1]=1.95f;view.c[1][2]=-1;view.c[4][1]=1;view.c[5][2]=1;view.c[6][0]=-1;
     NorthlightQuality::Settings tuning;tuning.weatherCameraMotion=0;std::vector<unsigned char> pinned;
     for(float yaw:{0.f,1.5f,-2.9f}){view.c[4][0]=-std::sin(yaw);view.c[4][1]=std::cos(yaw);view.c[6][0]=-std::cos(yaw);view.c[6][1]=-std::sin(yaw);

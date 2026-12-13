@@ -48,11 +48,9 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         weather.motion={};
     }
     if(state.camera){
-        NorthlightSurfaceFrame view{};
-        view.c[1][0]=state.projection.px;view.c[1][1]=state.projection.py;view.c[1][2]=1;
-        std::memcpy(view.c[4],state.inverseView,sizeof state.inverseView);
+        const auto view=NorthlightWeatherMotion::camera(state.projection.px,state.projection.py,1,state.inverseView);
         weather.motion.update(view,unsigned(kind),settings.weatherWindDirection,settings.weatherWindStrength,settings.weatherCameraMotion,now,intensity);
-    }
+    }else weather.motion={};
     const bool channels=snowy||settings.rainRivulets;
     if(sandy)sand.advance(now,intensity,aspect,settings.sandLensSize,weather.motion.flow);
     else{
@@ -67,25 +65,27 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         return scene!=nullptr;
     };
     float rows[NorthlightEffectRegisters::Rows][4]{};
-    rows[0][1]=1.f/f.world.key.h;rows[10][0]=sandy?2.f:0.f;
-    rows[10][1]=exposure*(sandy?settings.sandLensStrength:snowy?settings.snowLensStrength:settings.rainLensStrength);
-    rows[10][2]=aspect;rows[10][3]=intensity;
+    rows[0][1]=1.f/f.world.key.h;
+    const float visibility=exposure*(sandy?settings.sandLensStrength:snowy?settings.snowLensStrength:settings.rainLensStrength);
+    const float frost=snowy&&settings.snowFrost?lens.frost*settings.snowFrostStrength*exposure:0.f;
+    const auto params=sandy?sand.parameters(visibility,intensity):
+        NorthlightWeatherLens::Parameters::glass(visibility,aspect,intensity,frost);
+    params.write(rows);
     HostPass p;
     p.rows=rows;p.textures[4]={mask.view};p.blend=hostBlendAlpha();
     // Sand has no scene sample. Its fullscreen program also supports frost,
     // so keep the unused scene descriptor valid without a colour copy.
     p.textures[0]={mask.view,true};
-    auto coating=[&](float frost){
+    auto coating=[&]{
         if(!sampleScene())return false;
         HostPass film=p;if(scene)film.textures[0]={scene->view,true};
         film.name=sandy?"sand veil":"frost coating";
         film.code=lens_deposit_frag_spv;film.bytes=sizeof lens_deposit_frag_spv;
         film.vertexCode=nullptr;film.vertexCount=3;film.weatherArt=true;film.rowCount=12;
-        rows[11][0]=frost;rows[11][1]=sandy?rows[10][1]:0.f;
-        rows[11][2]=sand.driftX;rows[11][3]=sand.driftY;
+        params.write(rows);
         return hostDraw(dev,cb,f,film);
     };
-    bool drawn=sandy&&coating(0);
+    bool drawn=sandy&&coating();
     p.name=sandy?"sand grains":snowy?"snow lens":"rain lens";
     p.code=sandy?lens_grit_frag_spv:lens_rain_frag_spv;
     p.bytes=sandy?sizeof lens_grit_frag_spv:sizeof lens_rain_frag_spv;p.weatherArt=sandy;
@@ -103,30 +103,19 @@ bool drawWeatherLens(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
         }
         row=11;
     };
-    auto append=[&](float x,float y,float radius,float tail,float bend,float ice,float opacity,float seed,float detail,float angle){
-        if(!ok||opacity<=0)return;
+    auto append=[&](const NorthlightWeatherLens::Particle& particle){
+        if(!ok||particle.opacity<=0)return;
         if(row+3>NorthlightEffectRegisters::Rows)flush();
         if(!ok)return;
-        rows[row][0]=x;rows[row][1]=y;
-        float* flow=rows[row+1];flow[0]=radius;flow[1]=tail;flow[2]=bend;flow[3]=ice;
-        float* shape=rows[row+2];shape[0]=opacity;shape[1]=seed;shape[2]=detail;shape[3]=angle;row+=3;
+        particle.write(rows+row);row+=3;
     };
-    if(sandy){
-        for(unsigned i=0;i<sand.count;++i){
-            const auto& g=sand.specks[i];append(g.x,g.y,g.radius,0,0,0,g.opacity(),g.seed,0,0);
-        }
-    }else if(!snowy||(settings.snowLens&&settings.snowLensStrength>0)){
-        lens.visibleParticles([&](const NorthlightWeatherLens::Drop& drop,float x,float y,float radius,float ice,float opacity){
-            const float tail=channels?drop.tail():0;
-            append(x,y,std::clamp(radius,.001f,.05f),tail,drop.bend(tail),ice,opacity,drop.seed,drop.lensShape(ice,radius),drop.angle());
-        });
-    }
+    if(sandy)sand.particles(append);
+    else if(!snowy||(settings.snowLens&&settings.snowLensStrength>0))lens.particles(channels,append);
     flush();
-    const float frost=snowy&&settings.snowFrost?lens.frost*settings.snowFrostStrength*exposure:0.f;
 
     bool& logged=sandy?weather.sandLogged:snowy?weather.snowLogged:weather.rainLogged;
     if(drawn&&!logged){logf("%s active intensity=%.3f",sandy?"SANDLENS":snowy?"SNOWLENS":"RAINLENS",intensity);logged=true;}
-    if(frost>0&&coating(frost)){
+    if(frost>0&&coating()){
         if(!weather.frostLogged){logf("FROST active amount=%.3f",frost);weather.frostLogged=true;}
         drawn=true;
     }
