@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig timing prebuild
+# northlight-test: requires=windows-gpu,zig manual timing prebuild
+# manual: its 1080p GPU benchmark (about 30000 draws) hung the display driver (WATCHDOG 4400 live dumps) on
+# the RTX 3080 that also drives the desktop; run it by name when you can afford to lose the screen.
 """Shared shadow resolve versus the existing actor/world passes, including GPU timing."""
 import argparse
 import hashlib

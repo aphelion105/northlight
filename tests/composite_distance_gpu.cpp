@@ -18,7 +18,7 @@ static void compositeChecked(HRESULT hr,unsigned line){if(FAILED(hr)){std::fprin
 struct Image {std::uint32_t width,height,format,bytes;std::vector<unsigned char> pixels;};
 static Image image(const std::string& path){auto b=read(path);std::uint32_t h[5];assert(b.size()>=sizeof h);std::memcpy(h,b.data(),sizeof h);assert(h[0]==0x31524746&&b.size()==20+std::size_t(h[1])*h[2]*h[4]);return {h[1],h[2],h[3],h[4],{b.begin()+20,b.end()}};}
 static IDirect3DTexture9* texture(IDirect3DDevice9* dev,const Image& im){IDirect3DTexture9* tex=nullptr;ok(dev->CreateTexture(im.width,im.height,1,0,(D3DFORMAT)im.format,D3DPOOL_MANAGED,&tex,nullptr));D3DLOCKED_RECT lock{};ok(tex->LockRect(0,&lock,nullptr,0));for(unsigned y=0;y<im.height;++y)std::memcpy((char*)lock.pBits+y*lock.Pitch,im.pixels.data()+std::size_t(y)*im.width*im.bytes,im.width*im.bytes);ok(tex->UnlockRect(0));return tex;}
-static void wait(IDirect3DQuery9* event){ok(event->Issue(D3DISSUE_END));HRESULT hr;while((hr=event->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE)SwitchToThread();ok(hr);}
+static void wait(IDirect3DQuery9* event){ok(event->Issue(D3DISSUE_END));HRESULT hr;const ULONGLONG start=GetTickCount64();while((hr=event->GetData(nullptr,0,D3DGETDATA_FLUSH))==S_FALSE){if(GetTickCount64()-start>10000){std::fprintf(stderr,"GPU wait timed out after 10 s line=%u\n",(unsigned)__LINE__);std::abort();}SwitchToThread();}ok(hr);}
 static float half(std::uint16_t h){const unsigned e=(h>>10)&31, m=h&1023;const float v=e==0?std::ldexp(float(m),-24):e==31?(m?NAN:INFINITY):std::ldexp(float(1024+m),int(e)-25);return h&32768?-v:v;}
 struct Vertex{float x,y,z,w,u,v;};
 int main(int argc,char** argv){
