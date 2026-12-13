@@ -666,6 +666,28 @@ Rebuild the celestial shader set with
 `python scripts/shaders/compile_celestial_disc_shaders.py` after editing
 the shared glare profile. Its manifest covers the include and entry file.
 
+### Probe uploads and draw reuse
+
+All hosts use `src/gi/probe_texels.h` for the RGB spherical harmonic
+planes. The wrapped grids also share `probe_atlas_delta.h` and
+`probe_atlas_patch.h`. The worker compares immutable banks. A host may
+apply the changed slots only to the matching map, dimensions and upload
+serial. It computes blend and activation times on the display clock.
+
+| Host | How the host publishes changes | Draw capture and replay |
+| --- | --- | --- |
+| x86 and x64 D3D9 proxies, source-linked D3D9 | Update retained managed textures and mark changed rectangles. | Share mesh lookups, captured constant banks and the replay pool. The Windows DXVK command stream can opt into additional instancing. |
+| x64 D3D11 | Keep the last uploaded CPU banks for the worker. Use bounded texture boxes or a full layer. | The host consumes the client's D3D11 commands directly. |
+| Stock x64 Vulkan layer | Update persistent staging after the prior upload event completes. Preserve the existing image outside each copy. | The client owns the Vulkan draw buffers. |
+| Source-linked x64 Vulkan | Pack three colour planes and a validity plane. Reuse an immutable radiance image when the CPU texels match. Keep the two cascade origins and transition bindings. | The engine owns the draw lists and image lifetime. |
+
+D3D9 uses `draw_snapshot.h`, `replay_capture_constants.h` and the
+`WorldRenderer` pool for shared capture. The material and normal passes
+use `model_normal_palette.h` to select an ordered prefix. GameScene uses
+the same register capacity calculation. The optional Windows DXVK mode
+requires a compatible stream and `NORTHLIGHT_DXVK_INSTANCING=1`.
+D3D11 and Vulkan have no D3D9 packet pool, register bank or stream gate.
+
 ### Bloom
 
 All wide bloom paths share `shaders/wide_bloom.hlsl` and the target sizes

@@ -58,6 +58,7 @@ fixture=r'''
 #include <windows.h>
 #endif
 #include "world_probe_progress.h"
+#include "probe_atlas_delta.h"
 #include "probe_cascade.h"
 #include "equipment_lights.h"
 #include "world_dynamic_probes.h"

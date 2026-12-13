@@ -338,6 +338,36 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     self.assertEqual(settings['DiagReplayProbe'], str(int(not requested)))
             self.assertEqual(template.read_text(encoding='ascii'), original)
 
+    def test_only_x64_proxy_stages_the_supplied_shadow_catalog(self):
+        with (TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,
+              patch.object(bench.live, 'stage_pe'), patch.object(bench.live, 'link_asset')):
+            root = Path(temporary)
+            runtime = root / 'runtime'
+            runtime.mkdir()
+            cache = root / 'world-cache/Northrend'
+            cache.mkdir(parents=True)
+            (cache / '0_0.fg3').write_bytes(b'FGS3' + bytes(8))
+            for name in ('Wow.exe', 'WowClient64.exe', 'WardenWorker32.exe'):
+                (root / name).touch()
+            for name in ('d3d9.dll', 'northlight-assets.bin'):
+                (runtime / name).touch()
+            catalog = runtime / 'northlight-client-builds.json'
+            (root / catalog.name).write_bytes(b'installed')
+            for case, supplied in (('x64-dxvk', False), ('x64-dxvk', True), ('x86-dxvk', True)):
+                if supplied:
+                    catalog.write_bytes(b'{"builds": {}}')
+                client = root / f'{case}-{supplied}'
+                args = Namespace(case=case, client=root, data=root / 'Data', runtime=runtime,
+                                 backend=runtime / 'd3d9.dll', render_profile=False)
+                receipt = {'runtime': {}}
+                bench.stage(args, 'crowd8', client, receipt)
+                if case == 'x64-dxvk' and supplied:
+                    self.assertEqual((client / catalog.name).read_bytes(), catalog.read_bytes())
+                    self.assertEqual(receipt['runtime_sha256'][catalog.name], bench.live.digest(catalog))
+                else:
+                    self.assertFalse((client / catalog.name).exists())
+                    self.assertNotIn(catalog.name, receipt['runtime_sha256'])
+
     def test_effect_options_require_a_supported_northlight_d3d9_case(self):
         with patch.dict(bench.CASES, {'future-backend': bench.CASES['native-d3d9ex']}):
             for case in ('stock-x86', 'native-vulkan', 'future-backend'):
@@ -351,6 +381,17 @@ class GameplayBenchmarkTests(unittest.TestCase):
                             bench.main()
                         self.assertEqual(error.exception.code, 2)
                         self.assertIn(f'{option[0]} requires a Northlight', stderr.getvalue())
+
+    def test_instancing_overrides_require_a_profiled_dxvk_case(self):
+        for case, extra in (('x86-dxvk', ['--normal-palette', '0']), ('x64-dxvk', ['--dxvk-instancing']),
+                            ('stock-x86', ['--render-profile', '--dxvk-instancing'])):
+            argv = ['benchmark_gameplay.py', '--case', case, '--output', 'unused', *extra]
+            with (self.subTest(case=case), patch.object(sys, 'argv', argv),
+                  patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                with self.assertRaises(SystemExit) as error:
+                    bench.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('require --render-profile on an x86-dxvk or x64-dxvk case', stderr.getvalue())
 
     def test_effect_override_is_verified_against_the_renderer_log(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:

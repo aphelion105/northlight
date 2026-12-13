@@ -189,6 +189,7 @@
                 std::shared_ptr<Snapshot> publication;std::shared_ptr<NorthlightWorldMesh::WorldMeshUploadPlan> pendingPlan;
                 {std::lock_guard<std::mutex> lock(mutex);publication=published;if(builtGeometry)pendingPlan=builtGeometry->plan;}
                 if(publication){if(publication->bvh)publication->bvh->accountMemory(memory);if(publication->meshPlan)publication->meshPlan->accountMemory(memory);
+                    publication->atlasDelta.accountMemory(memory);
                     NorthlightGI::accountProbeAtlas(memory,publication->atlas);if(publication->coarseAtlas)NorthlightGI::accountProbeAtlas(memory,*publication->coarseAtlas);memory.vector(Metadata,publication->localLights);
                     if(publication->localLightIndex)memory.vector(Metadata,*publication->localLightIndex);
                     if(publication->fogField)memory.allocation(Fog,publication->fogField.get(),sizeof(*publication->fogField));}
@@ -328,6 +329,7 @@
             NorthlightGI::accountProbeAtlas(memory,displayFallback);memory.vector(Metadata,sceneLights);memory.vector(Metadata,rawSceneLights);memory.vector(Metadata,actorTexelKeys);
             if(sceneLightIndex)memory.vector(Metadata,*sceneLightIndex);
             if(sceneFog)memory.allocation(Fog,sceneFog.get(),sizeof(*sceneFog));
+            if(previousLighting)previousLighting->atlasDelta.accountMemory(memory);
             if(previousLighting){NorthlightGI::accountProbeAtlas(memory,previousLighting->atlas);if(previousLighting->coarseAtlas)NorthlightGI::accountProbeAtlas(memory,*previousLighting->coarseAtlas);if(previousLighting->bvh)previousLighting->bvh->accountMemory(memory);if(previousLighting->meshPlan)previousLighting->meshPlan->accountMemory(memory);}
             logCpuFootprint("gi-worker-reachable",stage,id,memory);
             logf("WORLD MEMORY probes buildId=%llu cached=%zu capacity=%zu relightInclusiveMiB=%.3f pathInclusiveMiB=%.3f diagnosticMs=%.3f ledgersNotAdditive=1",(unsigned long long)id,probeCache.size(),probeCache.capacity(),double(relightCache.stats().bytes)/1048576,double(dynamicProbes.pathBytes())/1048576,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count());
@@ -543,6 +545,14 @@
             // World-keyed transport remains valid across a camera retarget.
             // A different actor packet still cancels its moving correction.
             auto compatibleTransport=[&](){return compatiblePublication()&&request.actorJob==r.actorJob;};
+            // Only take a reference under the lock. Both atlases are immutable
+            // during comparison and the renderer can skip any publication.
+            auto prepareDelta=[&](Snapshot& next){
+                std::shared_ptr<const Snapshot> prior;
+                {std::lock_guard<std::mutex> lock(mutex);prior=published;}
+                if(prior)next.atlasDelta.compare(*prior,next);
+                else next.atlasDelta={};
+            };
             auto publishProgress=[&](){
                 if(fixedGi||!publicationCadence.due(GetTickCount(),result->processedProbes))return;
                 {std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;}
@@ -554,6 +564,7 @@
                     [&](){std::lock_guard<std::mutex> lock(mutex);return stopping||!compatiblePublication();},
                     progress->dynamicReused))return;
                 NorthlightGI::retainProbeDisplayFallback(progress->atlas,displayFallback);
+                prepareDelta(*progress);
                 progress->solveMs=GetTickCount()-solveStart;progress->superseded=superseded;
                 progress->solveWorkMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-solveWorkStart).count();
                 progress->retargeted=retargeted;progress->partial=true;progress->staticOnly=progress->dynamicReused==0;
@@ -615,6 +626,7 @@
             // Completion and later camera/actor publications retain the same
             // display-only fallback as partial updates; solved invalid wins.
             NorthlightGI::retainProbeDisplayFallback(result->atlas,displayFallback);
+            if(!fixedGi)prepareDelta(*result);
             auto commitResult=[&] {
                 publishProbesLocked(result,serial);
                 completedActorHash=solvedActorHash;completedBaseId=r.baseId;concurrentSolves+=concurrent;
@@ -630,6 +642,7 @@
                 [&](auto atlas){
                     if(fixedGi){result->coarseAtlas=std::move(atlas);return;}
                     auto progress=std::make_shared<Snapshot>(*result);progress->coarseAtlas=std::move(atlas);
+                    prepareDelta(*progress);
                     std::lock_guard<std::mutex> lock(mutex);if(stopping||!compatiblePublication())return;
                     publishProbesLocked(std::move(progress),serial);
                 },[&](){return fixedGi?DWORD(0):GetTickCount();});

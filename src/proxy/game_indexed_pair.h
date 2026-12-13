@@ -351,12 +351,12 @@ public:
                 ++proofMisses;++stateMisses;return serial();
             }
             span=palette.span(*source,decl.p,declarations);
-            if(!span.count||firstRow()+rowCount()>program->sourceLimit||Base+2*packedRows()>program->limit){++proofMisses;++rangeMisses;return serial();}
+            if(!span.count||firstRow()+rowCount()>program->sourceLimit||program->capacity(rowCount())<2){++proofMisses;++rangeMisses;return serial();}
             auto* nextLayout=palette.declaration(decl.p,program->semantic,declarations);
             auto* ids=nextLayout?palette.instanceIds(packedRows()/Rows*sizeof(float)):nullptr;
             if(!ids||!captureInstance(0)){++proofMisses;++setupMisses;return serial();}
             layout=decl.p;instancedLayout=nextLayout;instanceIds=ids;first=a;firstSource=source;
-            capacity=(program->limit-Base)/packedRows();stencilKind=kind;alphaTested=alpha!=FALSE;streamOffset=off;streamStride=stride;
+            capacity=program->capacity(rowCount());stencilKind=kind;alphaTested=alpha!=FALSE;streamOffset=off;streamStride=stride;
             covered=useCoverage;pending=1;++queuedDraws;
             return D3D_OK;
         }

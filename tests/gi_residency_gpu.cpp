@@ -4,7 +4,7 @@
 
 // Sample every texel on the device after successive partial writes. A CPU
 // read of managed storage alone cannot detect a missing dirty notification.
-static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
+static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy,bool sparse){
     using namespace NorthlightGI;
     assert(configureProbeLayout({2,2,4}));
     const unsigned n=probeLayout().atlas,slots=n*n*n;
@@ -23,8 +23,14 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
         e.probe.sh[1]={1,2,3};e.probe.moments[2]={2,4};
     }
     std::shared_ptr<const std::vector<ProbeAtlasEntry>> published;
+    struct Publication {
+        std::string map;
+        uint64_t serial=0;
+        std::vector<ProbeAtlasEntry> atlas;
+        std::shared_ptr<const std::vector<ProbeAtlasEntry>> coarseAtlas;
+    } prior;
     size_t checked=0;
-    for(unsigned step=0;step<9;++step){
+    for(unsigned step=0;step<17;++step){
         auto& fine=banks[0].back();auto& coarse=banks[1][slots-2];
         if(step==1)fine.probe.localVisibility=std::make_shared<ProbeLocalVisibility>(*visibility);
         if(step==2){
@@ -36,25 +42,43 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
         if(step==4){fine.key.x+=int(n);fine.probe.localVisibility.reset();}
         if(step==5)coarse.probe.valid=false;
         if(step==6){fine.probe.moments[1]={5,25};}
+        if(step==9||step==10||step==14)fine.probe.sh[1].y+=1;
+        if(step==11){ // The worker published an intermediate value that was never uploaded.
+            fine.probe.sh[0].x=41;prior.atlas=banks[0];++prior.serial;
+        }
+        if(step==12)for(auto& e:banks[0])e.probe.moments[3]={9,81};
+        if(step==13){published.reset();banks[1].assign(slots,{});}
+        if(step==16){fine.occupied=false;fine.key={-1,2,-3};banks[0][0].probe.sh[2]={6,7,8};}
         const char* map=step>=7?"second":"first";
         const float now=step*.125f;
         if(step==8){atlas.releaseTextures();create();}
-        if(!published||step==3||step==5)
+        if(step==0||step==3||step==5)
             published=std::make_shared<const std::vector<ProbeAtlasEntry>>(banks[1]);
+        Publication next{map,prior.serial+1,banks[0],published};
+        ProbeAtlasDelta delta;
+        if(sparse)delta.compare(prior,next);
+        if(sparse&&step==11)assert(delta.baseSerial&&delta.slots[0].empty());
+        if(step==7||step==12||step==13)assert(!delta.baseSerial);
         if(step==6){
             NorthlightWorldProbeAtlas::UploadWork failed;
             assert(!atlas.upload(map,banks[0],published,now,failed,[](HRESULT hr,const char* stage){
-                return SUCCEEDED(hr)&&std::strcmp(stage,"probe metadata dirty")!=0;
-            },true));
+                return SUCCEEDED(hr)&&std::strcmp(stage,"probe metadata dirty")&&std::strcmp(stage,"probe patch dirty");
+            },true,next.serial,&delta));
         }
         NorthlightWorldProbeAtlas::UploadWork work;
-        assert(atlas.upload(map,banks[0],published,now,work,[](HRESULT hr,const char*){return SUCCEEDED(hr);},true));
+        bool patched=false;
+        assert(atlas.upload(map,banks[0],published,now,work,[&](HRESULT hr,const char* stage){
+            patched|=!std::strcmp(stage,"probe patch upload");return SUCCEEDED(hr);
+        },true,next.serial,&delta));
+        assert(patched==(sparse&&(step==2||step==3||step==4||step==5||step==9||step==10||step==14||step==16)));
+        prior=std::move(next);
         // Same immutable bank on 1, 2 and 4. Failure, map switch and
         // recreation on 6..8 must all force fresh coarse metadata.
-        assert(work.coarseReused==(step==1||step==2||step==4));
-        if(step==1)assert(work.uploadBytes==0);
+        assert(work.coarseReused==(step==1||step==2||step==4||(step>=9&&step<=12)));
+        if(step==1||step==15)assert(work.uploadBytes==0);
         if(step==2)assert(work.channelBytes[6]==9*9*8);
-        if(step==2||step==3)assert(work.channelBytes[0]==slots*16&&work.channelBytes[4]==0);
+        if(step==2||step==3)assert(work.channelBytes[0]==(sparse?16:slots*16)&&work.channelBytes[4]==0);
+        if(sparse&&step==10)assert(!work.channelBytes[0]&&work.channelBytes[1]==16&&!work.channelBytes[2]);
         for(unsigned l=0;l<2;++l){activation[l].begin(map);blend[l].begin(map);blend[l].publish(banks[l],now);}
         for(unsigned channel=0;channel<7;++channel){
             const unsigned width=channel==6?local.width:n*n*(channel==5?3:1);
@@ -80,7 +104,7 @@ static void checkAtlasUploads(GPU& gpu,IDirect3DPixelShader9* copy){
         }
     }
     gpu.bind(0,nullptr);
-    std::printf("GI_ATLAS_UPLOAD_PASS texels=%zu publications=9 channels=7\n",checked);
+    std::printf("GI_ATLAS_UPLOAD_PASS texels=%zu publications=17 channels=7 sparse=%d\n",checked,int(sparse));
 }
 
 int main(int argc,char** argv){
@@ -170,5 +194,7 @@ int main(int argc,char** argv){
     }
     std::printf("GI_CASCADE_PASS checks=%u nearBlockersPreserved=1 missingFarFallback=1 independentActivation=1\n",cascadeChecks);
     std::printf("GI_RESIDENCY_PASS cases=%u maxError=%g oldCoverageFailures=%u oldSeamFailures=%u uploader=production\n",cases,maxError,negativeCoverage,negativeSeams);
-    checkAtlasUploads(gpu,gpu.shader(dir+"/copy.bin"));
+    auto copy=gpu.shader(dir+"/copy.bin");
+    checkAtlasUploads(gpu,copy,false);
+    checkAtlasUploads(gpu,copy,true);
 }

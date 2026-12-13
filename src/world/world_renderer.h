@@ -966,7 +966,8 @@ private:
         std::vector<D3DVERTEXELEMENT9> elements;bool declared=false;
         const D3DVERTEXELEMENT9* declarationElements()const{return declCopy?declCopy->elements:elements.data();}
         UINT declarationCount()const{return declCopy?declCopy->count:UINT(elements.size());}
-        size_t retainedBytes()const{return snapshot.capacityBytes()+elements.capacity()*sizeof(D3DVERTEXELEMENT9)+(constantBank?sizeof(FloatBank):0);}
+        size_t geometryBytes()const{return snapshot.capacityBytes()+elements.capacity()*sizeof(D3DVERTEXELEMENT9);}
+        size_t retainedBytes()const{return geometryBytes()+(constantBank?sizeof(FloatBank):0);}
         uint32_t staticProofMask=0,staticM2Mask=0;uint64_t staticProofRevision=0;std::string staticProofModel;const std::string* staticM2Model=nullptr; /* staticM2Model: the M2 proof's model key, owned by its StaticM2Dedup entry (valid for the frame) */ /* staticM2Mask: slots whose cache holds this rigid M2 (bounds in staticProofLow/High) */
         V staticProofLow,staticProofHigh;
         D3DPRIMITIVETYPE type;INT base;UINT min,vertices,start,count;bool indexed;
@@ -991,6 +992,7 @@ private:
     unsigned replayTriangleBins[6]={},skinnedTriangleBins[6]={},acceptedTriangleBins[6]={},acceptedSkinnedTriangleBins[6]={};
     unsigned smallShadowEarly=0,smallShadowGI=0;
     size_t pooledSnapshotBytes=0; // Snapshot, overflow declarations and retained float banks.
+    size_t trimmedReplayCount=0; // Prefix of the free stack already stripped of geometry and declarations.
     NorthlightDrawSnapshot::Frame replaySnapshots;
     // Snapshot lookup stays on Frame's Prefetch default. Profiling must not
     // rotate production algorithms or run key microbenchmarks on this thread.
@@ -1089,8 +1091,31 @@ private:
         if(p->retainedBytes()>available)p->snapshot=NorthlightDrawSnapshot::Mesh{};
         if(p->retainedBytes()>available)p->dropConstantBank();
         const size_t capacity=p->retainedBytes();if(capacity>available)return;
+        // Acquisitions, pressure trims and resets can only shorten the stack.
+        // Clamp before its sole push so a returned packet is always visited.
+        trimmedReplayCount=std::min(trimmedReplayCount,freeReplays.size());
         pooledSnapshotBytes+=capacity;
         try{freeReplays.push_back(std::move(p));}catch(...){pooledSnapshotBytes-=capacity;}
+    }
+    void trimReplayPool(){
+        // A camera turn can leave thousands of idle packets below the active
+        // ones. Only packets returned since the last trim can own new storage.
+        for(size_t i=trimmedReplayCount;i<freeReplays.size();++i){
+            auto& unused=*freeReplays[i];
+            pooledSnapshotBytes-=unused.geometryBytes();
+            unused.snapshot=NorthlightDrawSnapshot::Mesh{};
+            std::vector<D3DVERTEXELEMENT9>().swap(unused.elements);
+        }
+        while(!freeReplays.empty()&&pooledSnapshotBytes+freeReplays.size()*sizeof(Replay)>replayPoolLimit()){
+            pooledSnapshotBytes-=freeReplays.back()->retainedBytes();freeReplays.pop_back();
+        }
+        trimmedReplayCount=freeReplays.size();
+    }
+    void recycleReplayList(std::vector<std::unique_ptr<Replay>>& packets){
+        // Return borrowers before their source. The first draw in a repeated
+        // group then reacquires its own writable bank from the LIFO pool.
+        for(auto i=packets.rbegin();i!=packets.rend();++i)recycleReplay(i->release());
+        packets.clear();
     }
     struct ReplayRecycle {WorldRenderer* owner;void operator()(Replay* replay)const{if(replay)owner->recycleReplay(replay);}};
 
@@ -1361,7 +1386,7 @@ private:
        ~200 MB each time kept the reaper "full" for small items. Accounting
        only: a racing reference drop can undercount, never change content. */
     static size_t snapshotRetireBytes(const Snapshot& s){
-        size_t bytes=sizeof(Snapshot)+s.atlas.capacity()*sizeof(NorthlightGI::ProbeAtlasEntry);
+        size_t bytes=sizeof(Snapshot)+s.atlas.capacity()*sizeof(NorthlightGI::ProbeAtlasEntry)+s.atlasDelta.bytes();
         for(const auto& e:s.atlas)if(e.probe.localVisibility&&e.probe.localVisibility.use_count()==1)bytes+=sizeof(NorthlightGI::ProbeLocalVisibility);
         if(s.coarseAtlas&&s.coarseAtlas.use_count()==1){bytes+=s.coarseAtlas->capacity()*sizeof(NorthlightGI::ProbeAtlasEntry);for(const auto& e:*s.coarseAtlas)if(e.probe.localVisibility&&e.probe.localVisibility.use_count()==1)bytes+=sizeof(NorthlightGI::ProbeLocalVisibility);}
         if(s.bvh&&s.bvh.use_count()==1)bytes+=s.bvh->retainedBytes();
@@ -2054,6 +2079,8 @@ public:
             (unsigned long long)c.blockTests,(unsigned long long)c.blockShared,(unsigned long long)c.blockRewrites,(unsigned long long)c.blockCopies,
             (unsigned long long)c.registersReused,(unsigned long long)c.registersFetched,(unsigned long long)s.poseBlockHits,
             (unsigned long long)s.poseBytesAvoided,(unsigned long long)s.selfChecks,(unsigned long long)s.selfCheckMismatches);
+            logf("MODEL constant reuse rendererFrame=%u borrowedSpans=%llu borrowedMatches=%llu writeRowsAvoided=%llu",rendererFrame,
+                (unsigned long long)c.borrowedSpans,(unsigned long long)c.borrowedMatches,(unsigned long long)c.writeRowsAvoided);
             char blocks[16*21]={};size_t used=0;
             for(unsigned n=0;n<NorthlightConstantEpoch::FloatBlocks&&used<sizeof blocks;++n)
                 used+=std::snprintf(blocks+used,sizeof blocks-used,n?",%llu":"%llu",(unsigned long long)c.dirtyBlocks[n]);
@@ -2090,12 +2117,9 @@ public:
         // Give the current scene first claim on the pool, instead of letting
         // unused records from a previous crowded frame monopolize its budget.
         if(retainPool){
-            for(auto& unused:freeReplays){pooledSnapshotBytes-=unused->retainedBytes();unused->snapshot=NorthlightDrawSnapshot::Mesh{};std::vector<D3DVERTEXELEMENT9>().swap(unused->elements);pooledSnapshotBytes+=unused->retainedBytes();}
-            while(!freeReplays.empty()&&pooledSnapshotBytes+freeReplays.size()*sizeof(Replay)>replayPoolLimit()){
-                pooledSnapshotBytes-=freeReplays.back()->retainedBytes();freeReplays.pop_back();
-            }
-            for(auto& p:replays)recycleReplay(p.release());replays.clear();
-            for(auto& p:heldShadowReplays)recycleReplay(p.release());heldShadowReplays.clear();
+            trimReplayPool();
+            recycleReplayList(replays);
+            recycleReplayList(heldShadowReplays);
         }else{
             if(prepareUnsettled()){for(auto& p:replays)recycleReplay(p.release());for(auto& p:heldShadowReplays)recycleReplay(p.release());} /* 0.3.177: quarantined */
             replays.clear();heldShadowReplays.clear();freeReplays.clear();pooledSnapshotBytes=0;}
@@ -4029,7 +4053,9 @@ public:
         const auto* bindingMirror=constantEpochSource.mirror;
         auto read=[&]{
             if(borrowSource){bool served=false;if(!replaySnapshots.readShared(p->decl,draw,*capturedSource,p->shared,served,&why,priority,nearby))return false;if(served){p->snapshot.prepare();++captureSourceHandoffs;return true;}}
-            if(reuseNativeShadowBuffers&&!userVertices&&indexed&&bindingMirror&&bindingMirror->knownIndexedStreamZero(current,p->decl)){
+            // A tracked CPU snapshot can be reused on either D3D9 backend.
+            // Native GPU page promotion is independent of this binding proof.
+            if(!userVertices&&indexed&&bindingMirror&&bindingMirror->knownIndexedStreamZero(current,p->decl)){
                 const auto& stream=bindingMirror->streams[0];
                 bool served=false;
                 if(!replaySnapshots.readBoundIndexed(p->decl,draw,stream.buffer,stream.offset,stream.stride,bindingMirror->indices,
@@ -4078,23 +4104,24 @@ public:
             if(sample){capturedConstantBytes+=16*count;++capturedConstantCalls;}
             return true;
         };
-        const auto captureFloatRows=[&](unsigned first,unsigned count,float* out){
-            if(constantEpochSource.copy(packetBank,first,count,out)){
+        const auto borrowFloatRows=[&](unsigned first,unsigned count)->const void*{
+            if(const auto* rows=constantEpochSource.borrow(packetBank,first,count)){
 #ifdef NORTHLIGHT_REPLAY_STAND
                 ++capturePacketLoans;capturePacketLoanRegisters+=count;
 #endif
-                return true;
+                return rows;
             }
-            if(packetMirror){
-                if(const auto* rows=packetMirror->borrowKnownVertexFloats(first,count)){
-                    std::memcpy(out,rows,std::size_t(count)*sizeof(*rows));
+            const auto* rows=packetMirror?packetMirror->borrowKnownVertexFloats(first,count):nullptr;
 #ifdef NORTHLIGHT_REPLAY_STAND
-                    if(wmoBuffered){++captureWmoPacketBorrows;captureWmoPacketRegisters+=count;}
+            if(rows&&wmoBuffered){++captureWmoPacketBorrows;captureWmoPacketRegisters+=count;}
 #endif
-                    return true;
-                }
-            }
-            return readFloatRows(first,count,out);
+            return rows;
+        };
+        const auto captureFloatRows=[&](unsigned first,unsigned count,float* out){
+            const auto* rows=borrowFloatRows(first,count);
+            if(!rows)return readFloatRows(first,count,out);
+            std::memcpy(out,rows,std::size_t(count)*16);
+            return true;
         };
         if(!NorthlightReplayCaptureConstants::captureBlocks<NorthlightReplayCaptureConstants::SharedFloatBanks>(*p,previous,constantEpochSource,[&]{
             float* owned=f.count?p->writableConstants():nullptr;
@@ -4104,7 +4131,7 @@ public:
             if(sample){capturedConstantBytes+=4*b.count+16*i.count;
                 capturedConstantCalls+=(b.count!=0)+(i.count!=0);}
             return true;
-        },captureFloatRows,sample?&constantEpochProfile:nullptr,constantSelfCheck,constantSelfCheckState,readFloatRows)){
+        },readFloatRows,sample?&constantEpochProfile:nullptr,constantSelfCheck,constantSelfCheckState,readFloatRows,borrowFloatRows)){
             captureShortfall=true;return;
         }
         p->materialViewBounds={};

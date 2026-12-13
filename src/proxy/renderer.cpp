@@ -337,6 +337,7 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     std::optional<MirrorGuard> indexedPairGate;
     std::unique_ptr<NorthlightGameParticlePair> gameParticlePair;
     std::optional<MirrorGuard> particlePairGate;
+    bool dxvkInstanceReplay=false;
     unsigned indexedPairStencilKind=0;
     unsigned indexedPairMaterialScalar=0;
     void flushIndexedPair(const char* site="materialScalar",unsigned line=0){
@@ -4030,6 +4031,9 @@ public:
             NorthlightStream::dxvk311EventPayload.load(std::memory_order_relaxed);
         const bool dxvkWindowsStream=dxvk311Stream&&
             !GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version");
+        // Fewer submissions do not consistently improve Present intervals.
+        const char* instancing=std::getenv("NORTHLIGHT_DXVK_INSTANCING");
+        dxvkInstanceReplay=dxvkWindowsStream&&instancing&&!std::strcmp(instancing,"1");
         const bool dxvkX86=sizeof(void*)==4&&dxvkWindowsStream;
         const bool dxvkX64=sizeof(void*)==8&&dxvkWindowsStream;
         gpuScene->native.deferMaterialTail(native&&presentation.stream&&!presentation.dxvk);
@@ -4076,7 +4080,8 @@ public:
         const char* normalReplayComparison=std::getenv("NORTHLIGHT_TEST_NORMAL_REPLAY_STATE");
         reuseNormalReplayBindings=reuseNormalReplayBindings&&
             (!normalReplayComparison||std::strcmp(normalReplayComparison,"0")!=0);
-        modelNormals=std::make_unique<NorthlightModelNormals>(ext,reuseNormalReplayBindings);modelNormals->enableNativeMrt(true);
+        modelNormals=std::make_unique<NorthlightModelNormals>(ext,reuseNormalReplayBindings,dxvkInstanceReplay);
+        modelNormals->enableNativeMrt(true);
 #ifdef _WIN64
         const char* hybridMrt=std::getenv("NORTHLIGHT_X64_M2_NORMAL_MRT");
         const bool hybrid=presentation.dxvk&&presentation.stream&&hybridMrt&&!std::strcmp(hybridMrt,"1");
@@ -4830,7 +4835,8 @@ public:
         if(gameIndexedPair){
             const auto& pair=*gameIndexedPair;
             if(indexedPairAutomatic&&sampled())logf("GAME_SCENE_MODE frame=%u mode=%s autoBump=%u modelNormals=%u",
-                frame,!enabled||failed?"inactive":indexedPairAutoAllowed?"gamescene-instancing":"material-mrt",
+                frame,!enabled||failed?"inactive":indexedPairAutoAllowed?"gamescene-instancing":
+                    dxvkInstanceReplay?"material-mrt-alpha-instancing":"material-mrt",
                 unsigned(autoBump&&autoBump->active()),unsigned(modelNormalsNeeded));
             if(sampled())logf("GAME_INDEXED_PAIR frame=%u queued=%u batches=%u drained=%u sourceMisses=%u proofMisses=%u failures=%u saved=%u receiverSaved=%u peak=%u mixedSaved=%u constantBarriers=%u materialScalar=%u",
                 frame,pair.queuedDraws,pair.batches,pair.drained,pair.sourceMisses,pair.proofMisses,pair.failures,pair.saved,pair.receiverSaved,pair.peak,pair.mixedSaved,pair.constantBarriers,indexedPairMaterialScalar);
@@ -5375,9 +5381,17 @@ public:
         });
     }
     // 0.3.187: the four draw entry points share drawHook(); each passes its capture and its real draw.
-    void indexedPairScope(bool open,bool mixedConstants,bool joinRanges){
+    bool indexedPairScope(bool open,bool mixedConstants,bool joinRanges){
         if(open){
             indexedPairGate.emplace(mirrorState.gate,MirrorSite::Device);
+            // Material MRT and hybrid normals need each opaque draw. Alpha-tested
+            // depth writers use neither path. Only consider them while the replay
+            // gate certifies the raster state for the whole constant-only run.
+            if(indexedPairAutomatic&&!indexedPairAutoAllowed&&
+               (!enabled||applied||failed||worldDebug||!mirrorState.knownAlphaDepthWriter())){
+                indexedPairGate.reset();
+                return false;
+            }
             gameIndexedPair->setMixedConstants(mixedConstants);
             gameIndexedPair->setJoinRanges(joinRanges);
             ext->setIndexedPair(this,[](void* context,const char* site,unsigned line){static_cast<Device*>(context)->flushIndexedPair(site,line);},
@@ -5387,6 +5401,7 @@ public:
             ext->setIndexedPair(nullptr,nullptr,nullptr);
             indexedPairGate.reset();
         }
+        return true;
     }
     bool enableIndexedPair(bool& indexedRanges,const bool*& allowed){
         const char* option=std::getenv("NORTHLIGHT_GAME_PALETTE");
@@ -5394,7 +5409,7 @@ public:
         indexedPairAutomatic=!option||std::strcmp(option,"auto")==0;
         if(!indexedPairAutomatic&&std::strcmp(option,"1")&&std::strcmp(option,"2"))return false;
         indexedRanges=!indexedPairAutomatic&&option[0]=='2';
-        if(indexedPairAutomatic)allowed=&indexedPairAutoAllowed;
+        if(indexedPairAutomatic&&!dxvkInstanceReplay)allowed=&indexedPairAutoAllowed;
         gameIndexedPair=std::make_unique<NorthlightGameIndexedPair>(real,ext,&NorthlightTrackedBuffers::captureMetadata);
         const char* coverage=std::getenv("NORTHLIGHT_GAME_PALETTE_COVERAGE");
         indexedCoverageEnabled=!indexedRanges&&(!coverage||std::strcmp(coverage,"0"));
@@ -5668,7 +5683,7 @@ public:
         options.callerModule=&tclCallerModule; /* 0.3.204 (task 21): who calls TestCooperativeLevel (CSTREAM line, Diagnostics only) */
         options.extension=target->extensionDevice();options.rawOf=[target](IUnknown* exposed,unsigned kind){return target->rawOfExposed(exposed,NorthlightStream::Kind(kind));};
         if(target->enableIndexedPair(options.indexedRanges,options.indexedPairAllowed))
-            options.indexedPair=[target](bool open,bool mixedConstants,bool joinRanges){target->indexedPairScope(open,mixedConstants,joinRanges);};
+            options.indexedPair=[target](bool open,bool mixedConstants,bool joinRanges){return target->indexedPairScope(open,mixedConstants,joinRanges);};
         if(target->enableParticlePair())options.particlePair=[target](const NorthlightOrderedParticles::Window* window){return target->particlePairScope(window);};
         NorthlightStream::StreamDevice* stream=nullptr;
         const bool exclusiveOwner=target->setExclusiveOwner(true); /* before the replay thread exists: its calls take the cheap owner entry; a foreign call stays safe */

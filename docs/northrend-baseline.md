@@ -681,8 +681,8 @@ With palette instancing enabled, use `--normal-palette-instance-rows` and
 `--no-normal-palette-instance-rows` to compare moving the additional shared
 vertex constants into each instance. Compare total physical ModelNormals
 draws, the ordered capture and point shadow workload, and the captured
-normal and color products. In the game, select this opt-in with
-`NORTHLIGHT_NORMAL_PALETTE=2`.
+normal and color products. The game setting is `NORTHLIGHT_NORMAL_PALETTE=2`.
+See [development](development.md) for backend defaults.
 
 Use `--point-mixed-reuse` and `--no-point-mixed-reuse` to compare reuse of
 the opaque portion of mixed point shadow faces. In the game, enable it

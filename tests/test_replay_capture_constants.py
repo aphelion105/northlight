@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix='capture-constants-',dir=fp.output_dir()
 read=lambda n:fp.tracked(n).read_text()
 w,r,c=read('world_renderer.h'),read('renderer.cpp'),read('replay_capture_constants.h')
 n=read('model_normal_renderer.h')
-templated=c[c.index('template<class Storage=InlineBanks,class Replay,class Source,class Fetch,class FetchFloats,class CheckFloats>'):c.index('template<class Replay> bool samePose(')]
+templated=c[c.index('template<class Storage=InlineBanks,class Replay,class Source,'):c.index('template<class Replay> bool samePose(')]
 checks={
  'ModelNormals: own typed source, held gate and original self-check cadence':
    'source&&source.context()==d?source.reader():nullptr' in n
@@ -59,7 +59,7 @@ checks={
  'C1: the renderer reads the mirror clock in place (no Reader callback)':'world->setConstantEpochSource({&mirrorState.constantEpoch,&mirrorState});' in r
    and 'constantEpochReader' not in w and 'NorthlightReplayCaptureConstants::ClockSource<DeviceMirror> constantEpochSource;' in w
    and 'captureBlocks<NorthlightReplayCaptureConstants::SharedFloatBanks>(*p,previous,constantEpochSource,[&]{' in w,
- 'C0: profile Stats on sample frames, self-check by its own flag and serial':'},captureFloatRows,sample?&constantEpochProfile:nullptr,constantSelfCheck,constantSelfCheckState,readFloatRows)){' in w
+ 'C0: profile Stats on sample frames, self-check by its own flag and serial':'},readFloatRows,sample?&constantEpochProfile:nullptr,constantSelfCheck,constantSelfCheckState,readFloatRows,borrowFloatRows)){' in w
    and 'NorthlightReplayCaptureConstants::SelfCheck constantSelfCheckState{0,&constantEpochStats};' in w,
  'C0: the serial is cleared with the self-check object':'constantEpochStats={};constantEpochProfile={};constantSelfCheckState.serial=0;' in w,
  'C0: samePose keeps its 0.3.179 Stats':'samePose(*replays.back(),*p,sample?&constantEpochStats:nullptr)' in w,

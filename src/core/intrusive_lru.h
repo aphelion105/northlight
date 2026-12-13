@@ -8,6 +8,7 @@ template<class Node> class List {
     Node* oldest_=nullptr;Node* newest_=nullptr;
 public:
     Node* oldest()const noexcept{return oldest_;}
+    Node* newest()const noexcept{return newest_;}
     void clear()noexcept{oldest_=newest_=nullptr;}
     void remove(Node& node)noexcept{
         if(node.lru.older)node.lru.older->lru.newer=node.lru.newer;else oldest_=node.lru.newer;

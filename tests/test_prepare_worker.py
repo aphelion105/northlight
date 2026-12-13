@@ -50,7 +50,8 @@ checks.update({
     'if(handoff)prepareFill(*p,metadata); /* 0.3.177: the stable selection\'s inputs */\n        replays.emplace_back(p.release());preparePublish();' in capture,
  'the join is the first statement of selectShadowReplays':select.split('{',1)[1].lstrip().startswith('prepareJoin();'),
  'quiesce before recycling: endFrame, reset (endFrame, releaseGPU), releaseGPU, trimMemory':
-    end.index('prepareQuiesce();prepareEndFrame();')<end.index('recycleReplay(')
+    end.index('prepareQuiesce();prepareEndFrame();')<end.index('trimReplayPool();')<end.index('recycleReplayList(replays);')
+    and end.index('prepareQuiesce();prepareEndFrame();')<end.index('recycleReplay(')
     and release.index('prepareQuiesce();')<release.index('prepareCaches->sampled.clear()')<release.index('releaseReplayGPU();') and reset.index('endFrame();')<reset.index('releaseGPU(true);')
     and trim.index('prepareQuiesce();')<trim.index('freeReplays.clear()'),
  'registerShader defers the cache clear (the owner clears at its next open)':
@@ -94,7 +95,7 @@ checks.update({
     'retireProgram(std::move(old->second.program));' in register and 'retireProgram(std::move(program->second));actorPrograms.erase(program);' in register
     and w.count('retiredPrograms.clear()')+x.count('retiredPrograms.clear()')==1
     and (lambda f:'retiredPrograms.clear();' in f and 'prepareUnsettled' not in f and 'Quarantine' not in f)(body(x,'    void prepareFrameRelease(){'))
-    and end.index('recycleReplay(')<end.index('prepareFrameRelease(); /* 0.3.179: after the recycle */')
+    and end.index('recycleReplayList(replays);')<end.index('recycleReplayList(heldShadowReplays);')<end.index('recycleReplay(')<end.index('prepareFrameRelease(); /* 0.3.179: after the recycle */')
     and 'if(replays.empty()&&heldShadowReplays.empty())prepareFrameRelease();' in release,
  'T2 (0.3.179): prepareFill reads the declaration through the frame arena (the per-record copy when full); the arena is reset only in prepareFrameRelease, moved aside at the abandon (0.3.183)':
     'prepareDecls->find(p.decl,' in x and 'if(copy){p.declCopy=copy;p.declared=copy->declared;}' in x

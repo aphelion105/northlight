@@ -76,7 +76,28 @@ static void nativeIndexedPairs(PaletteDevice& d){
         for(UINT y=0;y<size;++y)std::memcpy(result.data()+y*size,static_cast<char*>(locked.pBits)+y*locked.Pitch,size*4);
         must(readback->UnlockRect());return result;
     };
-    enum class Split {None, Barrier, Stencil, Shared, Serial, Observe};
+    {
+        DeviceMirror state;
+        const D3DRENDERSTATETYPE keys[]={D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ZWRITEENABLE};
+        for(auto key:keys){
+            state.renderStateKnown[key]=true;
+            state.renderStates[key]=key!=D3DRS_ALPHABLENDENABLE;
+        }
+        assert(!state.knownAlphaDepthWriter());
+        MirrorGuard guard(state.gate,MirrorSite::Device);
+        assert(state.knownAlphaDepthWriter());
+        for(auto key:keys){
+            state.renderStateKnown[key]=false;
+            assert(!state.knownAlphaDepthWriter());
+            state.renderStateKnown[key]=true;
+            state.renderStates[key]^=1;
+            assert(!state.knownAlphaDepthWriter());
+            state.renderStates[key]^=1;
+        }
+        state.recording=true;
+        assert(!state.knownAlphaDepthWriter());
+    }
+    enum class Split {None, Barrier, Stencil, Operation, Shared, Serial, Observe};
     const auto render=[&](bool combine,bool mark,Split split,PaletteDevice::Fault fault,bool mixed=false,
                           unsigned instances=4,bool useMirror=false,bool alphaTest=false,bool deferStencil=false,bool reuseSource=false,
                           bool withCoverage=false){
@@ -122,7 +143,8 @@ static void nativeIndexedPairs(PaletteDevice& d){
         must(logical->SetRenderState(D3DRS_STENCILFAIL,D3DSTENCILOP_KEEP));must(logical->SetRenderState(D3DRS_STENCILZFAIL,D3DSTENCILOP_KEEP));
         must(logical->SetRenderState(D3DRS_STENCILPASS,D3DSTENCILOP_REPLACE));must(logical->SetRenderState(D3DRS_STENCILMASK,128));
         must(d.Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL,0,1,mark?0:128));
-        const ExtensionDevice::IndexedStencil baseStencil{FALSE,128,255};
+        const ExtensionDevice::IndexedStencil baseStencil{FALSE,128,255,D3DSTENCILOP_KEEP,D3DCMP_LESSEQUAL,
+            D3DSTENCILOP_KEEP,D3DSTENCILOP_KEEP,FALSE};
         const auto setStencil=[&](const ExtensionDevice::IndexedStencil& stamp){
             for(unsigned i=0;i<stamp.size();++i)must(logical->SetRenderState(ExtensionDevice::IndexedStencilKeys[i],stamp[i]));
         };
@@ -152,13 +174,17 @@ static void nativeIndexedPairs(PaletteDevice& d){
             }else must(logical->SetVertexShaderConstantF(Base+5*RowsPerBone,pose,3));
             if(i==2&&split==Split::Barrier)must(pair.flush());
             const DWORD ref=(mark!=(split==Split::Stencil&&i>=2))?128:0;
-            const ExtensionDevice::IndexedStencil stamp{TRUE,ref,128};
+            const auto operation=split==Split::Operation&&i>=2?D3DSTENCILOP_KEEP:D3DSTENCILOP_REPLACE;
+            const ExtensionDevice::IndexedStencil stamp{TRUE,ref,128,operation,D3DCMP_ALWAYS,
+                D3DSTENCILOP_KEEP,D3DSTENCILOP_KEEP,FALSE};
             if(deferStencil){
-                const unsigned changes=ref==baseStencil[1]?5u:7u;
+                unsigned changes=0;
+                for(unsigned j=0;j<stamp.size();++j)if(stamp[j]!=baseStencil[j])changes|=1u<<j;
                 assert(mirror.beginIndexedStencil(stamp,changes));
                 DWORD physical=TRUE;must(d.GetRenderState(D3DRS_STENCILENABLE,&physical));assert(!physical);
                 if(split==Split::Observe&&i==2){
-                    DWORD value=0;must(logical->GetRenderState(D3DRS_STENCILWRITEMASK,&value));assert(value==128);
+                    DWORD value=0;must(logical->GetRenderState(D3DRS_STENCILPASS,&value));assert(value==D3DSTENCILOP_REPLACE);
+                    must(logical->GetRenderState(D3DRS_STENCILWRITEMASK,&value));assert(value==128);
                     must(d.GetRenderState(D3DRS_STENCILENABLE,&value));assert(value);
                 }
             }else setStencil(stamp);
@@ -300,6 +326,9 @@ static void nativeIndexedPairs(PaletteDevice& d){
     assert(render(true,false,Split::Serial,Fault::None,true,9,true,true,true)==cutout);
     assert(render(true,false,Split::Observe,Fault::None,true,9,true,true,true)==cutout);
     assert(render(true,true,Split::Stencil,Fault::None,false,4,true,false,true)==render(false,true,Split::Stencil,Fault::None));
+    // The ref and masks stay unchanged. A different pass operation still
+    // needs a separate draw and must leave the following game state intact.
+    assert(render(true,true,Split::Operation,Fault::None,false,4,true,false,true)==render(false,true,Split::Operation,Fault::None));
     assert(cutout!=render(false,false,Split::None,Fault::None,true,9));
 
     Ref<IDirect3DVertexBuffer9> rangeVertices;
@@ -365,7 +394,8 @@ static void nativeIndexedPairs(PaletteDevice& d){
                 }
                 const auto submit=[&]{return ext.DrawIndexedPrimitive(draw.topology,draw.base,draw.minimum,draw.vertices,draw.start,draw.primitives);};
                 if(join){
-                    assert(ext.beginIndexedStencil({TRUE,128,128},1));
+                    assert(ext.beginIndexedStencil({TRUE,128,128,D3DSTENCILOP_REPLACE,D3DCMP_ALWAYS,
+                        D3DSTENCILOP_KEEP,D3DSTENCILOP_KEEP,FALSE},1));
                     must(pair.submit(draw,2,submit));assert(ext.endIndexedStencil()==1);
                 }else must(submit());
             }

@@ -335,7 +335,7 @@
             const float activationNow=visualAnimationSeconds(GetTickCount());
             NorthlightWorldProbeAtlas::UploadWork work;
             const bool complete=probeAtlas.upload(active->map,active->atlas,active->coarseAtlas,activationNow,work,
-                [&](HRESULT hr,const char* name){return check(hr,name);},updateFrame!=nullptr);
+                [&](HRESULT hr,const char* name){return check(hr,name);},updateFrame!=nullptr,active->serial,&active->atlasDelta);
             if(updateFrame){
                 updateFrame->n[Updates::Uploads]+=complete;
                 updateFrame->n[Updates::AtlasBytes]+=work.uploadBytes;

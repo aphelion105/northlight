@@ -974,7 +974,58 @@ static void testActorLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Conta
     ctx->ClearState();
 }
 
+static void testProbePatches(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx) {
+    ProbeTextures full,patched;
+    ProbeTextures::Layers banks;
+    for(auto& layer:banks)layer.resize(64);
+    ProbeTextures::Delta stale;
+    for(unsigned step=0;step<7;++step){
+        const std::string map=step==6?"new map":"fixture";
+        auto& a=banks[0][57];
+        a.occupied=a.probe.valid=true;
+        if(step==1||step==2)a.probe.sh[1].y=float(step);
+        if(step==2)a.probe.moments[4].mean=5;
+        if(step==3)for(unsigned j=0;j<7;++j){
+            auto& e=banks[1][j*7];e.occupied=e.probe.valid=true;e.key.x=int(j);
+            e.probe.sh[2].z=3;e.probe.moments[5].meanSquare=7;
+        }
+        if(step==5)a.key.y=-23;
+        ProbeTextures::Delta delta;
+        patched.compare(delta,map,banks);
+        if(step==1)stale=delta;
+        if(step==5)delta=stale;
+        const bool sparse=step>0&&step<5;
+        check(delta.matches(patched.serial)==sparse,"Probe patch serial and map");
+        auto prior=patched.textures[0];
+        const float time=1.f+.1f*step;
+        check(full.upload(dev,map,4,banks,time)&&patched.upload(dev,map,4,banks,time,delta),"Probe patch upload");
+        check((prior.Get()==patched.textures[0].Get())==sparse,"Probe texture reuse");
+        for(unsigned i=0;i<=ProbeTextures::Channels;++i){
+            D3D11_TEXTURE2D_DESC desc{};
+            full.textures[i]->GetDesc(&desc);
+            desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            const size_t width=desc.Width*sizeof(ProbeTextures::Texel);
+            std::vector<unsigned char> pixels(width*desc.Height);
+            for(auto* atlas:{&full,&patched}){
+                ComPtr<ID3D11Texture2D> staging;
+                check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"Probe staging");
+                ctx->CopyResource(staging.Get(),atlas->textures[i].Get());
+                D3D11_MAPPED_SUBRESOURCE read{};
+                check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Probe readback");
+                for(unsigned y=0;y<desc.Height;++y){
+                    auto* row=static_cast<unsigned char*>(read.pData)+y*read.RowPitch;
+                    if(atlas==&full)std::memcpy(pixels.data()+y*width,row,width);
+                    else check(!std::memcmp(pixels.data()+y*width,row,width),"Probe patch differs from full upload");
+                }
+                ctx->Unmap(staging.Get(),0);
+            }
+        }
+    }
+    printf("D3D11 probe patches matched all six textures across seven publications\n");
+}
+
 static void testProbeLighting(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer) {
+    testProbePatches(dev,ctx);
     LightingFixture f(dev,ctx);
     ProbeTextures atlas;
     ProbeTextures::Layers banks;

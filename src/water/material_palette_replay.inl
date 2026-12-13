@@ -63,19 +63,14 @@
         // The proof bounds the relocated palette and lists the external float
         // registers read directly by the shader. DEF values come from bytecode.
         const auto groupLength=[&](const auto& candidate){
-            const unsigned packed=RowsPerBone*span.count+candidate.instanceRows;
-            const unsigned capacity=(candidate.limit-Base)/packed;
-            unsigned count=1;
-            while(count<capacity&&at+count<deferred.size()){
-                const auto& next=*deferred[at+count];
-                if(count>1&&!sameMaterialPaletteState(first,next))break;
-                if(!std::all_of(candidate.fixedReads.begin(),candidate.fixedReads.end(),[&](const auto& run){
+            return candidate.orderedInstances(RowsPerBone*span.count,deferred.size()-at,[&](unsigned offset){
+                const auto& next=*deferred[at+offset];
+                if(offset>1&&!sameMaterialPaletteState(first,next))return false;
+                return std::all_of(candidate.fixedReads.begin(),candidate.fixedReads.end(),[&](const auto& run){
                     const unsigned start=run.first*4;
                     return !std::memcmp(first.vertexConstants+start,next.vertexConstants+start,run.count*4*sizeof(float));
-                }))break;
-                ++count;
-            }
-            return count;
+                });
+            });
         };
         unsigned instances=groupLength(*program);
         static const bool liftRows=[]{

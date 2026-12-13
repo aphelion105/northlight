@@ -116,7 +116,7 @@ public:
         SnapshotObserved snapshotObserved=nullptr;
         std::function<void()> threadStart;                              // runs on the replay thread first (owner handoff)
         std::function<void(const char*)> log;
-        std::function<void(bool,bool,bool)> indexedPair;
+        std::function<bool(bool,bool,bool)> indexedPair;
         const bool* indexedPairAllowed=nullptr;
         std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
         bool indexedRanges=false;

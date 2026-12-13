@@ -22,6 +22,9 @@ python scripts/benchmark_gameplay.py --case x86-native --scene stress-route --de
 
 Use `x86-native-hdr` to add HDR10 output over system D3D9 without DXVK. The same route also
 accepts the `x86-dxvk` and `x64-dxvk` proxy cases with their matching backend DLLs.
+For `x64-dxvk`, include `northlight-client-builds.json` in the runtime folder
+when the client needs a build entry for directional shadow control. The runner
+copies the supplied catalog beside the proxy and records its SHA-256.
 The route requires enabled effects and a visible game window. The staged
 Quality profile enables scene lighting, shadows, fog, material detail, weather
 and the listed camera effects. It preserves the user's procedural sky-cloud
@@ -39,6 +42,15 @@ gate, pass `--stress-max-frame-ms` with the maximum permitted interval and
 shadow witness wherever the route expects both. If the destination has no
 active directional light, the gate requires the destination's complete shadow
 geometry and Northlight ownership instead.
+
+For x86 or x64 Windows DXVK runs with `--render-profile`, add
+`--dxvk-instancing` to test ordered alpha-tested GameScene and model-normal
+instancing together. Leave it out for the control. Use `--normal-palette 0`,
+`1` or `2` to select scalar replay, bone transforms only, or bone transforms
+plus per-instance rows. Omit the option for the device default. The report
+stores explicit overrides under `profile_options`. Compare the packets and
+draws in `MODEL_NORMALS palette instances` separately from the native game
+draws in `GAME_INDEXED_PAIR`. Both counters cover sampled frames.
 
 ## Checkpoints
 
