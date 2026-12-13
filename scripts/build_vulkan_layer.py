@@ -112,7 +112,7 @@ def compile_shaders(tool, generated):
         defines.extend(variant)
         if source == haze or source.name in ('lens_rain.frag', 'lens_deposit.frag', 'lens_grit.frag'):
             defines.append('-I' + str(northlight_paths.SHADERS))
-        if source.name in ('local_probe_gi.frag', 'stock_terrain_weather.frag'):
+        if source.name == 'stock_terrain_weather.frag':
             defines.append('-I' + str(haze.parent))
         if source.name == 'stock_wmo_diffuse.frag':
             defines.append('-I' + str(generated))

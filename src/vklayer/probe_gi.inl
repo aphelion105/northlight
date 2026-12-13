@@ -1,0 +1,393 @@
+// D3D9's probe GI on the layer (lights-gi plan step 14): the solver thread (shared ProbeCache, solve order, relight/visibility caches,
+// SolvePool and coarse cascade), the render-thread request, and the atlas textures it uploads for WorldGI and the lighting entries.
+// The probe layout, centre and atlas shapes come from src/gi (probe_centre.h, probe_atlas_layout.h), the writers from
+// probe_texture_upload.h, exactly as D3D9's atlas uses them. Dynamic probes (actor roots) are step 15.
+
+namespace probegi {
+using V=NorthlightGI::Vec3;
+constexpr float Pi=3.14159265f,LightRadius=520.f,GeometryReuse=32.f;
+
+// Solver-thread state: geometry, the shared solve caches and the pool.
+struct Worker {
+    std::filesystem::path cacheRoot;
+    NorthlightGI::SceneSourceCache sources;
+    NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{16u*1024u*1024u}};
+    NorthlightGI::BVH geometry;
+    nlvk::ProbeGi::Request geometrySource;
+    bool haveGeometry=false;
+    std::unique_ptr<NorthlightLocalLights::Cache> lights;
+    NorthlightGI::ProbeCache probeCache;
+    NorthlightGI::ProbeVisibilityCache visibility;
+    NorthlightGI::ProbeRelightCache relight;
+    NorthlightGI::CoarseProbeLayer coarse;
+    NorthlightGI::Lighting lastLight;
+    NorthlightGI::PreparedLighting prepared;
+    bool haveLight=false;
+    uint64_t generation=0;
+    std::unique_ptr<NorthlightGI::SolvePool> pool;
+    unsigned poolThreads=0;
+    nlvk::ProbeGi::Atlas fallback;
+};
+
+// The .fg3 crop around the request's geometry centre (radius 288*GIChunkRadius, +-320 z). False when the centre tile is missing.
+bool loadGeometry(Worker& w,const nlvk::ProbeGi::Request& request,std::atomic<bool>& stop,bool& changed){
+    using namespace NorthlightGI;
+    changed=false;
+    const auto offset=request.geometryCentre-w.geometrySource.geometryCentre;
+    if(w.haveGeometry&&w.geometrySource.map==request.map&&w.geometrySource.fast==request.fast&&
+       w.geometrySource.radius==request.radius&&dot(offset,offset)<GeometryReuse*GeometryReuse)return true;
+    const Vec3 extent(request.radius,request.radius,320.f),low=request.geometryCentre-extent,high=request.geometryCentre+extent;
+    const auto tile=[](float v){return int(std::floor((NorthlightRegionalFog::WorldZero-v)/NorthlightRegionalFog::TileSize));};
+    const auto root=w.cacheRoot;
+    std::vector<std::string> files;
+    bool centre=false;
+    for(int y=tile(high.x);y<=tile(low.x);++y)for(int x=tile(high.y);x<=tile(low.y);++x){
+        const auto path=root/request.map/(std::to_string(x)+"_"+std::to_string(y)+".fg3");
+        std::error_code error;
+        if(!std::filesystem::is_regular_file(path,error))continue;
+        centre|=x==tile(request.geometryCentre.y)&&y==tile(request.geometryCentre.x);
+        files.push_back(NorthlightFiles::pathUtf8(path));
+    }
+    BVH geometry;
+    std::string error;
+    const auto admit=[&](uint64_t bytes){return !stop.load(std::memory_order_relaxed)&&bytes<=96u*1024u*1024u;};
+    const auto revision=[&](const std::string& path){return w.sources.findIdentity(path);};
+    if(!centre||!w.cache.build(files,NorthlightFiles::pathUtf8(root/"models"),request.map,low,high,geometry,error,admit,
+                               request.fast,w.sources.provider(),revision)||geometry.scene().triangles.empty())return false;
+    w.geometry=std::move(geometry);
+    w.geometrySource=request;
+    w.haveGeometry=true;
+    changed=true;
+    return true;
+}
+
+// One request, solved the way D3D9's worker solves the static grid. Returns false when the geometry is unavailable (retry later).
+bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atomic<bool>& stop){
+    using namespace NorthlightGI;
+    const auto superseded=[&]{
+        std::lock_guard<std::mutex> lock(gi.mutex);
+        return gi.stopping||(gi.pending&&!gi.request.sameSolve(r));
+    };
+    const auto started=GetTickCount64();
+    bool geometryChanged=false;
+    if(!loadGeometry(w,r,stop,geometryChanged))return false;
+
+    Lighting light;
+    light.sunDirection=r.sunDirection;light.sunIrradiance=r.sunIrradiance;light.skyRadiance=r.sky;light.maxBounces=r.bounces;
+    // As D3D9: every cache light within 520 yards of the geometry centre that does not need the native client, diffuse x pi.
+    std::vector<NorthlightLocalLights::Light> raw;
+    const float eye[]={r.geometryCentre.x,r.geometryCentre.y,r.geometryCentre.z};
+    if(w.lights&&w.lights->loadLights(r.map,eye,LightRadius,raw))
+        for(const auto& l:raw)if(!(l.flags&NorthlightLocalLights::RequiresNative))
+            light.points.push_back({Vec3(l.position[0],l.position[1],l.position[2]),
+                                    Vec3(l.diffuse[0],l.diffuse[1],l.diffuse[2])*Pi,l.attenuationStart,l.attenuationEnd});
+    if(geometryChanged||!w.haveLight||!sameStaticLighting(w.lastLight,light)){
+        if(geometryChanged){w.relight.reset();w.visibility.reset();}
+        w.probeCache.clear();
+        w.lastLight=light;w.haveLight=true;
+        if(!light.points.empty())logf("LOCALPROBEGI catalogue bounce map=%s points=%u",r.map.c_str(),unsigned(light.points.size()));
+        w.prepared=prepareLighting(light);
+        w.relight.configure(w.prepared,r.rays);
+        ++w.generation;
+        w.fallback.clear();
+        std::lock_guard<std::mutex> lock(gi.mutex);   // display continuity only; never solver input
+        if(gi.published&&gi.published->map==r.map)w.fallback=gi.published->atlas;
+    }
+    if(!w.prepared.valid())return false;
+    if(r.threads!=w.poolThreads){
+        w.pool.reset();
+        if(r.threads>1)w.pool=std::make_unique<SolvePool>(r.threads-1,[]{SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);});
+        w.poolThreads=r.threads;
+    }
+    const auto origin=probeWindowOrigin(r.centre);
+    unsigned validCount=0;
+    const auto publish=[&](bool complete,std::shared_ptr<const nlvk::ProbeGi::Atlas> coarse){
+        auto snapshot=std::make_shared<nlvk::ProbeGi::Snapshot>();
+        snapshot->map=r.map;snapshot->origin=origin;
+        snapshot->atlas=w.probeCache.atlas();
+        retainProbeDisplayFallback(snapshot->atlas,w.fallback);
+        snapshot->coarse=std::move(coarse);snapshot->valid=validCount;snapshot->complete=complete;
+        std::lock_guard<std::mutex> lock(gi.mutex);
+        gi.published=std::move(snapshot);++gi.serial;
+    };
+    const auto solveStatic=[&](ProbeGridKey key,Vec3 p){
+        auto value=w.relight.solve(w.geometry,key,p,w.prepared,r.rays,probeSeed(key));
+        if(value.valid)value.localVisibility=w.visibility.get(w.geometry,key,p);
+        return value;
+    };
+    const auto order=probeSolveOrder(r.centre);
+    std::array<Probe,8> prefetched;unsigned mask=0;
+    uint64_t lastPublish=started;
+    for(unsigned cursor=0;cursor<order.size();++cursor){
+        if(cursor%8==0){
+            if(superseded()){publish(false,w.coarse.atlas(r.map));return true;}   // the caches keep what was solved
+            if(w.pool)mask=prefetchProbeGroup(*w.pool,w.probeCache,origin,order,cursor,solveStatic,prefetched);
+            if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
+        }
+        const Vec3 p=probeWindowPosition(origin,order[cursor]);
+        ProbeGridKey key;
+        if(!probeGridKey(p,key))continue;
+        bool valid=false;
+        if(!w.probeCache.touchValidity(key,valid)){
+            const auto probe=mask&(1u<<(cursor%8))?prefetched[cursor%8]:solveStatic(key,p);
+            w.probeCache.putMissing(key,probe);valid=probe.valid;
+        }
+        if(valid)++validCount;
+    }
+    publish(true,w.coarse.atlas(r.map));
+    w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
+                 [&](auto atlas){publish(true,atlas);},[]{return uint32_t(GetTickCount());});
+    gi.solved.fetch_add(1);
+    return true;
+}
+
+void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* stop){
+    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+    Worker worker;
+    worker.cacheRoot=cacheRoot;
+    worker.lights=std::make_unique<NorthlightLocalLights::Cache>(NorthlightFiles::pathUtf8(cacheRoot/"lights"));
+    for(;;){
+        nlvk::ProbeGi::Request request;
+        {
+            std::unique_lock<std::mutex> lock(gi->mutex);
+            gi->wake.wait(lock,[&]{return gi->stopping||gi->pending;});
+            if(gi->stopping){stop->store(true);return;}
+            request=gi->request;gi->pending=false;
+        }
+        bool ok=false;
+        try{ok=solve(*gi,worker,request,*stop);}
+        catch(const std::exception& error){logf("LOCALPROBEGI solve failed: %s",error.what());}
+        if(ok)continue;
+        // Geometry unavailable (not streamed to the world cache yet): retry in 3 s unless a newer request arrives.
+        std::unique_lock<std::mutex> lock(gi->mutex);
+        if(gi->wake.wait_for(lock,std::chrono::seconds(3),[&]{return gi->stopping||gi->pending;}))continue;
+        gi->request=request;gi->pending=true;
+    }
+}
+}   // namespace probegi
+
+// Render thread: configure the process-wide probe layout once, then request a solve whenever the window, lighting or crop moved.
+void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float sunScale){
+    using namespace probegi;
+    auto& gi=dev->probeGi;
+    if(!NorthlightLocalLights::safeMap(state.map))return;
+    // GIDistance fixes the grid for the process (D3D9: the first renderer's value); a later change needs a restart.
+    static NorthlightQuality::Settings quality;
+    static const unsigned grid=[&]{quality.giDistance=settings.gi.distance;return NorthlightQuality::giProbeGrid(quality);}();
+    static const bool configured=NorthlightGI::configureProbeLayout(NorthlightGI::probeLayoutFor(grid));
+    if(!configured)return;
+    nlvk::ProbeGi::Request request;
+    request.map=state.map;
+    request.camera=V(state.position[0],state.position[1],state.position[2]);
+    const auto centre=NorthlightGI::probeCentre(request.camera.x,request.camera.y,request.camera.z,state.inverseView[8],state.inverseView[9],
+                                                 1.f,settings.gi.ahead);
+    request.centre=V(centre.x,centre.y,centre.z);
+    request.geometryCentre=request.camera;
+    request.sunDirection=V(state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]);
+    // The sun term follows the celestial weight (Overrides): none below the horizon or when the weight is 0.
+    const bool sun=state.lightDirection[2]>0.f&&sunScale>0.f;
+    request.sunIrradiance=sun?V(state.direct[0],state.direct[1],state.direct[2])*(Pi*sunScale):V();
+    request.sky=V(state.ambient[0],state.ambient[1],state.ambient[2]);
+    request.rays=settings.gi.rays;request.bounces=settings.gi.bounces;request.fast=settings.gi.fastBvh;
+    request.threads=std::max(1u,settings.gi.threads);
+    request.radius=288.f*float(std::clamp(settings.gi.chunkRadius,1u,3u));
+    std::lock_guard<std::mutex> lock(gi.mutex);
+    if(!gi.thread.joinable()){
+        const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
+        gi.thread=std::thread(probegi::run,&gi,root,&gi.stopFlag);
+    }
+    if(gi.haveSubmitted&&gi.submitted.sameSolve(request)){
+        const auto moved=request.geometryCentre-gi.submitted.geometryCentre;
+        if(NorthlightGI::dot(moved,moved)<GeometryReuse*GeometryReuse)return;
+    }
+    gi.submitted=request;gi.haveSubmitted=true;
+    gi.request=request;gi.pending=true;
+    gi.wake.notify_one();
+}
+
+std::shared_ptr<const nlvk::ProbeGi::Snapshot> probeGiLatest(Device* dev,const nlvk::FrameState& state,uint64_t& serial){
+    auto& gi=dev->probeGi;
+    std::lock_guard<std::mutex> lock(gi.mutex);
+    serial=gi.serial;
+    return gi.published&&gi.published->map==state.map?gi.published:nullptr;
+}
+
+void probeGiFree(Device* dev){
+    auto& a=dev->probeGi.atlas;
+    const auto vk=dev->handle;
+    const auto free=[&](nlvk::ProbeGi::Image& image){
+        if(image.view)dev->DestroyImageView(vk,image.view,nullptr);
+        if(image.image)dev->DestroyImage(vk,image.image,nullptr);
+        if(image.memory)dev->FreeMemory(vk,image.memory,nullptr);
+        if(image.mapped)dev->UnmapMemory(vk,image.stagingMemory);
+        if(image.staging)dev->DestroyBuffer(vk,image.staging,nullptr);
+        if(image.stagingMemory)dev->FreeMemory(vk,image.stagingMemory,nullptr);
+        image=nlvk::ProbeGi::Image{};
+    };
+    for(auto& image:a.channel)free(image);
+    free(a.previous);free(a.local);
+    if(a.uploaded)dev->DestroyEvent(vk,a.uploaded,nullptr);
+    a.uploaded=VK_NULL_HANDLE;a.ready=false;a.n=0;
+}
+
+bool probeGiImage(Device* dev,nlvk::ProbeGi::Image& image,uint32_t width,uint32_t height,VkFormat format,uint32_t texelBytes){
+    const auto vk=dev->handle;
+    HostTarget target;
+    if(!hostImage(dev,width,height,format,target,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT)){hostFreeImage(dev,target);return false;}
+    image.image=target.image;image.memory=target.memory;image.view=target.view;
+    image.width=width;image.height=height;image.format=format;image.bytes=VkDeviceSize(width)*height*texelBytes;
+    VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    buffer.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;buffer.size=image.bytes;
+    if(dev->CreateBuffer(vk,&buffer,nullptr,&image.staging)!=VK_SUCCESS)return false;
+    VkMemoryRequirements requirements{};
+    dev->GetBufferMemoryRequirements(vk,image.staging,&requirements);
+    VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    memory.allocationSize=requirements.size;
+    memory.memoryTypeIndex=deviceMemoryType(dev,requirements.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    void* mapped=nullptr;
+    if(memory.memoryTypeIndex==~0u||dev->AllocateMemory(vk,&memory,nullptr,&image.stagingMemory)!=VK_SUCCESS||
+       dev->BindBufferMemory(vk,image.staging,image.stagingMemory,0)!=VK_SUCCESS||
+       dev->MapMemory(vk,image.stagingMemory,0,image.bytes,0,&mapped)!=VK_SUCCESS)return false;
+    image.mapped=static_cast<uint8_t*>(mapped);
+    std::memset(image.mapped,0,size_t(image.bytes));
+    return true;
+}
+
+// Allocates the atlas once (the layout is fixed) and, when the solver published something new, writes it to the staging buffers and
+// records the copies. True when the textures hold a published atlas that WorldGI and the lighting entries can sample.
+bool probeGiUpload(Device* dev,VkCommandBuffer cb,const nlvk::ProbeGi::Snapshot& snapshot,uint64_t serial,float now){
+    using namespace NorthlightGI;
+    using GI=nlvk::ProbeGi;
+    using Atlas=GI::Atlas;
+    auto& a=dev->probeGi.atlas;
+    const unsigned n=probeLayout().atlas;
+    if(a.n&&a.n!=n)probeGiFree(dev);
+    if(!a.n){
+        bool ok=true;
+        for(unsigned i=0;ok&&i<GI::Channels;++i){const auto size=probeChannelSize(n,i,GI::Layers);ok=probeGiImage(dev,a.channel[i],size.width,size.height,VK_FORMAT_R32G32B32A32_SFLOAT,16);}
+        const auto previous=probePreviousSize(n,GI::Layers);
+        const auto local=LocalProbeVisibility::atlas(n,GI::Layers);
+        ok=ok&&probeGiImage(dev,a.previous,previous.width,previous.height,VK_FORMAT_R32G32B32A32_SFLOAT,16)&&
+              probeGiImage(dev,a.local,local.width,local.height,VK_FORMAT_R16G16B16A16_SFLOAT,8);
+        if(!ok){probeGiFree(dev);logf("LOCALPROBEGI atlas allocation failed n=%u",n);a.n=0;return false;}
+        a.n=n;a.ready=false;a.uploadedSerial=0;
+        a.blend.reset();a.coarseBlend.reset();a.activation.reset();a.coarseActivation.reset();a.localMirror.reset();
+        logf("LOCALPROBEGI atlas n=%u cascades=%u channels=%ux%u previous=%ux%u local=%ux%u",n,GI::Layers,
+             a.channel[0].width,a.channel[0].height,a.previous.width,a.previous.height,a.local.width,a.local.height);
+    }
+    // A previous copy still reading the staging buffers must finish before they are rewritten.
+    if(a.uploadPending){
+        if(a.uploaded&&dev->GetEventStatus(dev->handle,a.uploaded)==VK_EVENT_SET){
+            dev->DestroyEvent(dev->handle,a.uploaded,nullptr);a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;
+        }else if(unsigned(presents.load(std::memory_order_relaxed))-unsigned(a.pendingSince)>300){
+            a.uploaded=VK_NULL_HANDLE;a.uploadPending=false;   // a recording that never ran: abandon its event
+        }else return a.ready;
+    }
+    if(a.ready&&serial==a.uploadedSerial)return true;
+
+    const std::string& map=snapshot.map;
+    const Atlas& fine=snapshot.atlas;
+    const Atlas empty(snapshot.coarse?0:fine.size());
+    const Atlas& coarse=snapshot.coarse&&snapshot.coarse->size()==fine.size()?*snapshot.coarse:empty;
+    if(fine.size()!=probeLayout().atlasSize()||coarse.size()!=fine.size())return a.ready;
+    // D3D9's coarse-bank reuse: an unchanged immutable bank needs no second blend publication.
+    const bool sameCoarse=snapshot.coarse&&a.uploadedCoarse.lock()==snapshot.coarse&&a.uploadedMap==map&&
+        !a.coarseBlend.currentDirty()&&!a.coarseBlend.previousDirty();
+    a.activation.begin(map);a.coarseActivation.begin(map);a.blend.begin(map);a.coarseBlend.begin(map);
+    a.blend.publish(fine,now);
+    if(!sameCoarse)a.coarseBlend.publish(coarse,now);
+    for(unsigned i=0;i<GI::Channels;++i){
+        const auto size=probeChannelSize(n,i,GI::Layers);
+        const size_t pitch=size_t(size.width)*16,rows=size.height/GI::Layers;
+        for(unsigned level=0;level<GI::Layers;++level)
+            NorthlightProbeUpload::write(i,a.channel[i].mapped+level*rows*pitch,pitch,n,level?coarse:fine,
+                level?a.coarseBlend:a.blend,level?a.coarseActivation:a.activation,now,true,true);
+    }
+    {
+        const size_t pitch=size_t(a.previous.width)*16,rows=n;
+        for(unsigned level=0;level<GI::Layers;++level)
+            NorthlightProbeUpload::previous(a.previous.mapped+level*rows*pitch,pitch,n,level?a.coarseBlend:a.blend);
+    }
+    if(a.localMirror.prepare(fine.size()+coarse.size())&&a.localMirror.changed(fine,coarse))
+        a.localMirror.write(a.local.mapped,size_t(a.local.width)*8,n,fine,GI::Layers,coarse);
+    a.blend.currentUploaded();a.blend.previousUploaded();a.coarseBlend.currentUploaded();a.coarseBlend.previousUploaded();
+    if(snapshot.coarse){a.uploadedCoarse=snapshot.coarse;a.uploadedMap=map;}
+
+    HostStage timing(dev,cb,"probe atlas upload");
+    constexpr auto transfer=VK_PIPELINE_STAGE_TRANSFER_BIT,fragment=VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    GI::Image* images[GI::Channels+2];
+    unsigned count=0;
+    for(auto& image:a.channel)images[count++]=&image;
+    images[count++]=&a.previous;images[count++]=&a.local;
+    VkImageMemoryBarrier barriers[GI::Channels+2]{};
+    for(unsigned i=0;i<count;++i){
+        auto& b=barriers[i];
+        b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+        b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        b.image=images[i]->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    }
+    dev->CmdPipelineBarrier(cb,fragment|transfer,transfer,0,0,nullptr,0,nullptr,count,barriers);
+    for(unsigned i=0;i<count;++i){
+        VkBufferImageCopy copy{};
+        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={images[i]->width,images[i]->height,1};
+        dev->CmdCopyBufferToImage(cb,images[i]->staging,images[i]->image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+        barriers[i].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barriers[i].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+        barriers[i].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;barriers[i].newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    dev->CmdPipelineBarrier(cb,transfer,fragment,0,0,nullptr,0,nullptr,count,barriers);
+    const VkEventCreateInfo event{VK_STRUCTURE_TYPE_EVENT_CREATE_INFO};
+    if(dev->CreateEvent(dev->handle,&event,nullptr,&a.uploaded)==VK_SUCCESS){
+        dev->CmdSetEvent(cb,a.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        a.uploadPending=true;a.pendingSince=presents.load(std::memory_order_relaxed);
+    }
+    a.ready=true;a.uploadedSerial=serial;a.origin=snapshot.origin;
+    if(!dev->probeGi.logged){
+        dev->probeGi.logged=true;
+        logf("LOCALPROBEGI active map=%s n=%u valid=%u complete=%d coarse=%d threads=%u",map.c_str(),n,snapshot.valid,int(snapshot.complete),
+             int(snapshot.coarse!=nullptr),dev->probeGi.submitted.threads);
+    }
+    return true;
+}
+
+// The textures WorldGI and the lighting entries sample, and the constants that describe them. `ready` is D3D9's GridInfo.w.
+struct ProbeGiFrame {
+    bool ready=false;
+    VkImageView channel[nlvk::ProbeGi::Channels]{},previous=VK_NULL_HANDLE,local=VK_NULL_HANDLE;
+    float n=0,spacing=8.f,columns=0,width=1,height=1;
+};
+
+ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float now){
+    ProbeGiFrame frame;
+    if(!settings.gi.on)return frame;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // The fixture renders a handful of frames: let the first solve of the requested window finish so they see its probes.
+    if(const auto* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");pose&&!std::strcmp(pose,"local-probe-gi")){
+        for(unsigned waited=0;waited<2000;++waited){
+            {std::lock_guard<std::mutex> lock(dev->probeGi.mutex);
+             if(dev->probeGi.published&&dev->probeGi.published->map==state.map&&dev->probeGi.published->complete&&!dev->probeGi.pending)break;}
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+#endif
+    uint64_t serial=0;
+    const auto snapshot=probeGiLatest(dev,state,serial);
+    if(!snapshot||!probeGiUpload(dev,cb,*snapshot,serial,now))return frame;
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+    // Probes fade in over 0.45 s from their first upload; the fixture's few frames would otherwise all see weight 0.
+    if(const auto* scene=getenv("NORTHLIGHT_TEST_HAZE_SCENE");scene&&!std::strcmp(scene,"local-probe-gi")&&!dev->probeGi.faded){
+        dev->probeGi.faded=true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(550));
+    }
+#endif
+    auto& a=dev->probeGi.atlas;
+    if(!a.ready)return frame;
+    for(unsigned i=0;i<nlvk::ProbeGi::Channels;++i)frame.channel[i]=a.channel[i].view;
+    frame.previous=a.previous.view;frame.local=a.local.view;
+    frame.n=float(a.n);
+    const auto layout=NorthlightGI::LocalProbeVisibility::atlas(a.n,nlvk::ProbeGi::Layers);
+    frame.columns=float(layout.columns);frame.width=float(layout.width);frame.height=float(layout.height);
+    frame.ready=true;
+    return frame;
+}

@@ -799,7 +799,7 @@ def backend_evidence(args, output, scene=None):
             catalogue_point_shadow = next((int(match[1]) for line in layer if (match := re.search(
                 r'CATALOGUEPOINTSHADOW active map=\S+ source=\d+ id=([1-9]\d*) faces=6$', line))), None)
             probe_gi = max((int(match[1]) for line in layer
-                            if (match := re.search(r'LOCALPROBEGI active map=.+ probes=([1-9]\d*) spacing=8$', line))), default=0)
+                            if (match := re.search(r'LOCALPROBEGI active map=.+ valid=([1-9]\d*) complete=[01] coarse=[01] threads=\d+$', line))), default=0)
             probe_gi_lamps = max((int(match[1]) for line in layer if (match := re.search(
                 r'LOCALPROBEGI catalogue bounce map=\S+ points=([1-9]\d*)$', line))), default=0)
             sun_shadow = any('STATICSUN active' in line for line in layer)

@@ -125,7 +125,7 @@
 #include "catalogue_lamps_state.h"
 #include "point_shadow_cubes_state.h"
 #include "receiver_marks_state.h"
-#include "local_probe_gi_state.h"
+#include "probe_gi_state.h"
 #include "native_shadow_state.h"
 #include "../world/native_shadow_x64.h"
 #include "static_sun_cascades.h"
@@ -357,7 +357,7 @@ struct Device {
     std::atomic<int> localLightsLogKey{-1};
     nlvk::CatalogueLamps catalogueLamps;
     nlvk::PointShadowCubes pointCubes;
-    nlvk::LocalProbeGi localProbeGi;
+    nlvk::ProbeGi probeGi;
     bool staticSunFormat=false;
     std::mutex wakeLock;
     std::string wakeMap;
@@ -1335,6 +1335,7 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "water_scene_copy.inl"
 #include "tideglass_static_mirror.inl"
 #include "static_sun.inl"
+#include "probe_gi.inl"
 #include "world_lighting.inl"
 #include "light_history.inl"
 #include "catalogue_lamps.inl"
@@ -1342,7 +1343,6 @@ void layerPanelGone(HWND window);   // layer_settings.inl: destroys the panel se
 #include "point_shadow_cubes.inl"
 #include "world_composite.inl"
 #include "catalogue_fog.inl"
-#include "local_probe_gi.inl"
 #include "lens_weather.inl"
 
 VkRenderPass markerPass(Device* dev,VkRenderPass app){
@@ -3043,12 +3043,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(s.staticShadows){const auto native=readNativeShadow();nativeOwned=nlvk::nativeShadowOwned(native);static nlvk::NativeShadowChange nativeChange;if(nativeChange.update(native))logf("STATICSUN native owned=%d readable=%d",int(nativeOwned),int(native.readable));}
     const bool staticSun=s.staticShadows&&dev->staticSunFormat&&outdoorFog&&state.lightDirection[2]>.15f&&!underwater&&nativeOwned;
     blobshadow::terrainShadowLast.store(staticSun&&s.actorShadows,std::memory_order_relaxed);
-    const bool directCatalogue=s.lights.on&&s.lights.limit&&outdoorFog&&!underwater;   // probe GI (step 14) still reads this
     // D3D9's local-lighting buffer (lights-gi plan step 7): no outdoor or underwater condition, only the input guards of outdoorSky.
     const bool localLighting=s.lights.on&&s.lights.limit&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     // D3D9's screen-lighting frame (lights-gi plan step 5): no outdoor or underwater condition, only the input guards of outdoorSky.
     const bool worldLighting=(s.lights.on||s.gi.on)&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
-    const bool probeGiEnabled=s.gi.on&&s.gi.strength&&outdoorFog&&(state.lightDirection[2]>0.f||directCatalogue)&&!underwater;
+    // D3D9 has no outdoor, underwater or sky condition on GI: only the input guards of the lighting frame.
+    const bool probeGiEnabled=s.gi.on&&s.gi.strength&&s.masks&&!s.debug&&s.live&&state.camera&&state.sky&&state.projectionLive&&fullSdr;
     const auto atmosphere=s.worldFog&&outdoorFog?atmosphereProfile(dev,state):NorthlightForever::Frame{};
     const bool cloudFallback=s.fogClouds&&s.fogCloudDensity;
     const bool skyClouds=s.skyClouds&&s.skyCloudCoverage&&outdoorSky;
@@ -3060,18 +3060,18 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     nlvk::EquipmentBanks equipmentBanks;
     const bool equipmentLights=localLighting&&s.lights.equipment;
     if(equipmentLights)readEquipmentLights(dev,pass,state,equipmentBanks);
-    auto selectedLamps=localLighting||directCatalogue||catalogueMedium?
+    auto selectedLamps=localLighting||catalogueMedium?
         catalogueLamps(dev,state,s.lights.limit,w,h,equipmentLights?&equipmentBanks:nullptr,s.lights.pointShadows&&s.lights.attachedShadows):
         NorthlightLocalLightSelection::Selection{};
     const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
-    // The fog and probe paths (step 14) still take at most Capacity lamps; that step lifts this.
+    // The lamp fog path still takes at most Capacity lamps (the Fog family lifts this when it is accepted).
     selectedLamps.count=std::min(selectedLamps.count,nlvk::CatalogueLamps::Capacity);
     NorthlightCelestial::Context orbit;
     if((probeGiEnabled||atmosphere.valid)&&s.foreverCelestial&&s.celestialEffects&&
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
-    const auto probeGi=probeGiEnabled?localProbeGi(dev,state,s,selectedLamps,probeDirectScale):nlvk::LocalProbeGi::Field{};
+    if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale);
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
@@ -3100,7 +3100,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         if(fullSdr&&s.live&&!s.debug)drawStockRegionalAppearance(dev,cb,pass,world,state,ownTiming);
     };
     if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
-    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!worldLighting&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&bloom)){
+    if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!worldLighting&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&bloom)){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
             drawContactBloomAlone(dev,cb,*frame,s);
         }
@@ -3109,7 +3109,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
         return;
     }
     const VkRenderPass maskRp=maskPass(dev,world.depthFormat);
-    const bool ownedFrame=liquidSurface||staticSun||worldLighting||probeGi.valid;
+    const bool ownedFrame=liquidSurface||staticSun||worldLighting;
     HostFrame* f=maskRp?hostOpen(dev,cb,pass,ownedFrame):nullptr;
     if(!f)return;
     HostRowScope rowScope(cb);
@@ -3178,8 +3178,6 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     StaticSunFrame sunShadows;
     // Maps render here (world fog reads them); the apply runs after the pre-AO copy below, as on D3D9.
     const bool sunMaps=staticSun&&!r.broken&&!r.missing&&drawStaticSun(dev,cb,*f,pass,state,s,sunShadows);
-    if(probeGi.valid&&!r.broken&&!r.missing&&drawLocalProbeGi(dev,cb,*f,state,s,probeGi,*water,*effect))
-        record(cb,"NORTHLIGHT_LOCAL_PROBE_GI_PASS");
     unsigned actorDraws=0;
     const HostTarget* actor=wantsActorMask(s)?drawExactDepthMask(dev,cb,*f,pass,ReplayMask::Actor,s.debug==nlvk::ActorMaskView,actorDraws):nullptr;
     // The D3D9 path takes one pre-AO copy (after probe GI) that the bounce kernel and the apply read; full SDR only.
@@ -3201,7 +3199,8 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     else if(sunMaps&&drawStaticSunApply(dev,cb,*f,state,s,*water,*effect,sunShadows))sunApplied();
     WorldLightingFrame lighting;
     bool localView=false;   // fixture: the local-lighting debug view owns the frame, no composite over it
-    if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,lighting)){
+    if(worldLighting&&!r.broken&&!r.missing&&drawWorldLighting(dev,cb,*f,state,s,sunShadows,
+                                                                   probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         drawLightHistory(dev,cb,*f,state,s,lighting);
         if(localLighting){

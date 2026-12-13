@@ -2066,12 +2066,10 @@ assert changed > 20, f'catalogue lamp bounce changed {changed} receiver pixels'
 assert point_bounce[:SKY_ROWS] == lit[:SKY_ROWS], 'catalogue bounce lit the sky'
 assert all(px[3] == ref[3] for row, control in zip(point_bounce, lit) for px, ref in zip(row, control))
 print(f'local probe GI catalogue bounce: {changed} receiver pixels lit by the offscreen lamp')
-# A painted surface key must not illuminate the reflector between sunset
-# and moonrise. A real catalogue lamp still supplies indirect light.
-night_options = dict(celestialeffects=1, quality={'CelestialStyle': 1})
-dark, dark_log = run(3, probe_gi=1, **probe_options, **night_options)
-assert 'LOCALPROBEGI active' not in dark_log and dark == clear
-lamp, lamp_log = run(3, probe_gi=1, **point_options, **night_options)
-assert 'LOCALPROBEGI catalogue bounce map=Kalimdor points=1' in lamp_log
-assert sum(px[1] > ref[1] + 3 for row, control in zip(lamp, dark) for px, ref in zip(row, control)) > 20
+# D3D9 has no night or outdoor gate on GI; its strength is the only control. Zero removes the bounce, a larger value brightens it.
+off, off_log = run(3, probe_gi=1, probe_gi_strength=0, **probe_options)
+assert 'LOCALPROBEGI active' not in off_log and off == clear, 'GIStrength=0 left probe GI on'
+strong, _ = run(3, probe_gi=1, probe_gi_strength=200, **probe_options)
+gain = sum(px[2] > ref[2] + 3 for row, control in zip(strong, lit) for px, ref in zip(row, control))
+assert gain > 20, f'a stronger GI brightened {gain} receiver pixels'
 print('vklayer gpu: all checks passed')

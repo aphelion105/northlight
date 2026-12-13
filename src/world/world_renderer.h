@@ -52,6 +52,7 @@
 #include "zone_tuning.h"
 #endif
 #include "world_gi.h"
+#include "probe_centre.h"
 #include "scene_source_cache.h"
 #include "world_local_lights.h"
 #include "model_light_attachments.h"
@@ -3246,11 +3247,8 @@ public:
         r.light.additionalDirections.push_back({sourceDirections[1],sourceColors[1]*(3.14159265f*nativeSkyVisibility[1].gain())});
         resolveSkyboxFill();
         if(!menu)requestStaticCasters(map);
-        // 0.3.153 GIProbeAhead: centre the probe window ahead of the eye along the horizontal
-        // view direction (the third-person camera sits behind the character). 0 = the eye.
-        r.probeCenter=r.camera;
-        if(quality.giProbeAhead){const V view=V(context.inverseView[8],context.inverseView[9],0)*projection[2];const float length=std::sqrt(NorthlightGI::dot(view,view));
-            if(length>1e-3f)r.probeCenter=r.camera+view*(float(quality.giProbeAhead)/length);}
+        // 0.3.153 GIProbeAhead (probe_centre.h): the probe window sits ahead of the eye; 0 = the eye.
+        {const auto c=NorthlightGI::probeCentre(r.camera.x,r.camera.y,r.camera.z,context.inverseView[8],context.inverseView[9],projection[2],quality.giProbeAhead);r.probeCenter=V(c.x,c.y,c.z);}
         // Keep the region stable under camera orbits; the total eye offset,
         // including travel lead, retains the existing 60-unit safety bound.
         const bool fixedGi=NorthlightFrameParityClock::fixedGiPublication();

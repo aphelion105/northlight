@@ -14,9 +14,9 @@ The plan was re-checked against `main` = `5b6befcc` on 2026-12-13, after six lat
 | 8 WorldComposite + post-composite copy | Done. `world_composite.inl`. |
 | 9 Part A probe | Done (run twice on the stock client). `light_probe.inl`. |
 | 9 Part B marks | Built and tested on the fixture, but **inert on the stock client** (see below). `receiver_marks.inl`, `receiver_marks_state.h`, `receiverKind` in `vklayer_logic.h`; pure mark functions moved into `src/world/receiver_light_bank.h`. |
-| 10 equipment lights | **Next.** Not started. |
+| 10 equipment lights | Done (see DECISIONS). |
 | 11 particle lights | **Skipped by the user's decision.** Probe showed particle textures are optimal-tiled (not CPU-readable); D3D9's estimate needs CPU texture samples. `EquipmentLights` stays Approximated with the note "spell/particle lights not built", on the user's explicit sign-off at step 17. Do not build `particle_light_estimate.h`. `LocalFlash` batches stay wired but get no particle lights. |
-| 12-16 | Not started. |
+| 12, 13 | Done (see DECISIONS). 14 part 1 of 3 done (extractions); parts 2-3 open. 15-16 not started. |
 | 17, 18 | User acceptance reviews; user sign-off needed. |
 
 ## Step 9 outcome (decided)

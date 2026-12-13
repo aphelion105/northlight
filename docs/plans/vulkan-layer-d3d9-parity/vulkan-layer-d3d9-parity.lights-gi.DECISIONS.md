@@ -34,3 +34,27 @@
 - **Subtract pass.** The `LocalLighting*` shaders already return negative light, so the pass blends ONE/ONE with `OP_ADD` into the half-res local buffer. The cube offset (c13.xyz) is 0: cubes are drawn about the light's current position.
 - **Not yet covered by a GPU test:** `PointShadowFacesPerFrame=1` and the attached-light inner sphere.
 
+
+## Step 14 — part 1 of 3 (extractions), 2026-12-13
+
+- User chose to split step 14: (1) shared extractions, (2) Vulkan atlas images + async solver + constants, (3) switch-over and deletion of the old path.
+- Part 1 done: `src/gi/probe_centre.h` (`probeCentre`, GIProbeAhead; D3D9's `world_renderer.h` calls it) and `src/gi/probe_atlas_layout.h` (`probeChannelHeight/Size`, `probePreviousSize`; `world_probe_atlas.h` calls it). `tests/test_probe_centre.cpp/.py` (architecture suite). Checks: architecture 83/83, source 41/41, `compiled_shaders.h` identical, `build_renderer.py --native-static` ok, `build_vulkan_layer.py` ok. The gpu suite was not rerun for part 1.
+- Findings for part 2/3 (the HANDOFF "Status" table is stale: steps 10, 12, 13 are done):
+  - `WorldGI` and `WorldLightingUnshadowedGI` are not drawn anywhere yet: `drawWorldLighting` (`world_lighting.inl`) draws only the lighting entry, binds neutral 1x1 inputs for every Probe*/LocalVisibility slot, and sets `GridInfo` (c20) x/y/z but not w (probe ready), nor `GridOrigin` c19.w (probe spacing). The `Gi` binding table exists in `build_vulkan_layer.py:563`. Part 2/3 must add the `WorldGI` pass (MRT: correction, prelit; blend ONE/ONE) after the lighting pass.
+  - Persistent images belong in `HostState`/`Device`, freed in `hostDeviceGone` (`effect_host.inl:845`), not in `HostFrame`. Pattern: `hostAllocateImmutable` / `hostImmutableTexture` (`effect_host.inl:475-561`, host-visible staging, barriers UNDEFINED→TRANSFER_DST→SHADER_READ_ONLY, `CmdSetEvent`). Re-upload needs a SHADER_READ_ONLY→TRANSFER_DST barrier (fragment→transfer) in the frame command buffer after `hostOpen` (`vk_layer_northlight.cpp:3115`), before `drawWorldLighting` (:3206); do not hold `hostLock` across `hostDraw`.
+  - Default sampler is nearest/clamp (`effect_host.inl:345`); RGBA32F linear filtering is not guaranteed, so the probe atlases must be sampled nearest (D3D9's `ProbeR/G/B` use point sampling) unless a format-feature check is added. `ProbePrevious` and `LocalVisibility` need the same check.
+  - Reusable header-only pieces: `NorthlightProbeUpload::write/previous` and `LocalVisibilityMirror::write`, `NorthlightProbeBlend::Mirror`, `NorthlightProbeActivation`, `ProbeCache`, `probeSolveOrder`/`probeWindowOrigin`/`probeWindowPosition`, `prefetchProbeGroup` + `SolvePool`, `CoarseProbeLayer::run`, `retainProbeDisplayFallback`. The D3D9 worker loop (`world_build_pipeline.inl:454-640`) is D3D9-typed; the layer re-implements its static path (probeCache.touchValidity/putMissing + relightCache/visibilityCache solve + coarse run) on its own thread.
+  - Old path still in place and untouched: `local_probe_gi.inl`, `local_probe_gi_state.h`, `build_vulkan_layer.py:115`, `pipeline_warmup_passes.inl:44`, `probeGiEnabled`/`directCatalogue` (`vk_layer_northlight.cpp:3048-3053`).
+
+## Step 14 - parts 2-3 of 3
+
+- New `src/vklayer/probe_gi.inl` / `probe_gi_state.h` replace `local_probe_gi.*` and `local_probe_gi.frag`. A solver thread reuses D3D9's `ProbeCache`, `probeSolveOrder`, relight/visibility caches, `SolvePool` and `CoarseProbeLayer`. The render thread uploads the 5 channel atlases, previous-blend and local-visibility images through persistent staging buffers (event-gated reuse), sampled nearest.
+- `WorldGI` is now drawn after the lighting pass (ONE/ONE, mask 7 on raw, 15 on prelit) with `GridInfo.w`, `GridOrigin.w=8`, c82 set. Probe slots of the lighting pass get the real textures.
+- Deviation: the lamp cap (`selectedLamps` <= Capacity) stays for the fog path only; GI lights come from the lights cache (radius 520, `RequiresNative` skipped, diffuse x pi).
+- Deviation: geometry centre is the camera position (D3D9 uses its anchored centre). Sky radiance is the frame ambient (old layer used none).
+- Unverified: `GIProbeAhead` handedness is fixed at 1 (D3D9 uses `projection[2]` sign); inert at the default 0.
+- Removed GI conditions: outdoor fog, sun elevation, underwater, `directCatalogue`. The night GPU case (old: dark == clear) was replaced by GIStrength=0 removes GI and GIStrength=200 brightens.
+- GPU fixture waits for the first complete solve and 550 ms of fade-in (probes ramp 0.45 s from first upload), fixture build only.
+- `benchmark_gameplay.py` parses `LOCALPROBEGI active ... valid=N ...` (step 16 may refine).
+- Not done: dedicated logic tests for GIDistance 36/76/156 grid size, 1 vs 4 thread solve; gpu suite baseline comparison.
+- Validation: vklayer 9/9, source 41/41, architecture 83/83 (one earlier run had 2 load-related failures), package and compiled shaders identical.

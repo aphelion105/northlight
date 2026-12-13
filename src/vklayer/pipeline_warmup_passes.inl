@@ -45,7 +45,13 @@ const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,V
         add("regional fog",{RegionalFog_frag_spv,sizeof RegionalFog_frag_spv},fp16);
         add("regional fog composite",{RegionalFogComposite_frag_spv,sizeof RegionalFogComposite_frag_spv},format,rgb);
         add("world normals",{world_normals_frag_spv,sizeof world_normals_frag_spv},fp16);
-        add("probe GI",{local_probe_gi_frag_spv,sizeof local_probe_gi_frag_spv},format,rgb);
+        // World lighting (steps 5-9, 13, 14): the single-target passes. The lighting, WorldGI and MRT temporal entries draw to several
+        // targets (or load one), whose render passes this one-format recipe cannot reproduce, so they still build on first use.
+        const auto lighting=[](nlvk::WorldLightingShader shader){return nlvk::MatchedShader{shader.code,shader.bytes};};
+        add("world distance",lighting(nlvk::worldDistance()),VK_FORMAT_R32_SFLOAT);
+        add("removal smooth",lighting(nlvk::removalSmooth()),fp16);
+        add("temporal light",lighting(nlvk::temporalLight()),fp16);
+        add("world composite",lighting(nlvk::worldComposite()),format,rgb);
     }else if(dev->startupCompleted<jobs.size()){
         std::lock_guard<std::mutex> guard(hostLock);
         const bool ready=hostInit(dev);

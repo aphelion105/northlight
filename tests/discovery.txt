@@ -445,6 +445,7 @@ test_probe_blend.py
 test_probe_blend_equivalence.py
 test_probe_cache_recycling.py
 test_probe_cascade.py
+test_probe_centre.py
 test_probe_grid_math.py
 test_probe_local_visibility.py
 test_probe_local_visibility_gpu.py

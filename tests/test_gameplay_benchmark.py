@@ -791,7 +791,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     bench.backend_evidence(args, root)
                 if not effects:
                     for extra in ('RAINLENS active\n', 'WORLDFOG active\n', bloom, 'CATALOGUELAMPS active map=Kalimdor count=3\n',
-                                  'LOCALPROBEGI active map=Kalimdor probes=27 spacing=8\n',
+                                  'LOCALPROBEGI active map=Kalimdor n=22 valid=27 complete=1 coarse=0 threads=1\n',
                                   'CATALOGUEFOG active map=Kalimdor medium=imported\n',
                                   'CATALOGUEPOINTSHADOW active map=Kalimdor source=1 id=7 faces=6\n',
                                   'LOCALPROBEGI catalogue bounce map=Kalimdor points=2\n',
@@ -805,7 +805,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                             bench.backend_evidence(args, root)
                 else:
                     log.write_text(settings + evidence + 'CATALOGUELAMPS active map=Kalimdor count=3\n'
-                                   'LOCALPROBEGI active map=Kalimdor probes=27 spacing=8\n')
+                                   'LOCALPROBEGI active map=Kalimdor n=22 valid=27 complete=1 coarse=0 threads=1\n')
                     checked = bench.backend_evidence(args, root)
                     self.assertEqual((checked['catalogue_lamps'], checked['local_probe_gi']), (3, 27))
 

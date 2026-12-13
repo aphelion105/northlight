@@ -1,13 +1,14 @@
 #pragma once
 #include <d3d9.h>
 #include <memory>
+#include "probe_atlas_layout.h"
 #include "probe_texture_upload.h"
 #include "world_probe_atlas_profile.h"
 
 class NorthlightWorldProbeAtlas {
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
     static constexpr unsigned Layers=NorthlightGI::ProbeCascadeCount;
-    static constexpr unsigned Channels=5;
+    static constexpr unsigned Channels=NorthlightGI::ProbeAtlasChannels;
 
 public:
     struct UploadWork {
@@ -157,7 +158,7 @@ public:
 
 private:
     friend struct WorldScreenEffectsTest;
-    static unsigned channelHeight(unsigned n,unsigned i){return (i==3?n*6:n)*Layers;}
+    static unsigned channelHeight(unsigned n,unsigned i){return NorthlightGI::probeChannelHeight(n,i,Layers);}
     static void drop(IDirect3DTexture9*& texture){if(texture){texture->Release();texture=nullptr;}}
     static HRESULT allocate(IDirect3DDevice9* d,UINT w,UINT h,D3DFORMAT format,IDirect3DTexture9*& texture){
         const HRESULT hr=d->CreateTexture(w,h,1,0,format,D3DPOOL_MANAGED,&texture,nullptr);

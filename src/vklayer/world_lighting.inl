@@ -59,7 +59,7 @@ const HostTarget* worldLightingNormals(Device* dev,VkCommandBuffer cb,HostFrame&
 // Draws raw, baseline and prelit. False (nothing the later steps can read) when a target or pass is unavailable; the caller
 // then leaves the frame as the shadows apply left it.
 bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::FrameState& state,const nlvk::AoSettings& settings,
-                       const StaticSunFrame& sun,WorldLightingFrame& out){
+                       const StaticSunFrame& sun,const ProbeGiFrame& probes,WorldLightingFrame& out){
     using namespace nlvk::worldlighting::lighting;
     const uint32_t width=frame.world.key.w,height=frame.world.key.h,half_w=std::max(1u,width/2),half_h=std::max(1u,height/2);
     {
@@ -100,6 +100,10 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     rows[20][0]=float(NorthlightGI::probeLayout().atlas);
     rows[20][1]=settings.gi.on?.5f*float(settings.gi.strength)/60.f:0.f;
     rows[20][2]=std::clamp(settings.staticShadows*.0085f,.01f,1.f);
+    if(probes.ready){
+        rows[19][3]=probes.spacing;rows[20][3]=1.f;   // GridOrigin.w: world probe spacing; GridInfo.w: the atlas is resident
+        rows[82][0]=probes.columns;rows[82][1]=1.f/probes.width;rows[82][2]=1.f/probes.height;rows[82][3]=1.f/probes.columns;
+    }
     rows[23][0]=state.position[0];rows[23][1]=state.position[1];rows[23][2]=state.position[2];
     rows[24][0]=NorthlightWorldMath::ShadowBiasWorld*NorthlightWorldMath::InverseShadowDepth;rows[24][1]=2.f;
     rows[24][3]=float(GetTickCount64()%1000000ull)*.001f;
@@ -122,7 +126,32 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     pass.textures[NormalBuffer]={out.normals->view};
     pass.textures[ActorVisibility]={out.white->view};
     pass.textures[DirectionalVisibility]={out.shadowed?sun.visibility->view:out.white->view};
+    if(probes.ready){
+        pass.textures[ProbeR]={probes.channel[0]};pass.textures[ProbeG]={probes.channel[1]};pass.textures[ProbeB]={probes.channel[2]};
+        pass.textures[ProbeVisibility]={probes.channel[3]};pass.textures[ProbeMetadata]={probes.channel[4]};
+        pass.textures[ProbePrevious]={probes.previous};pass.textures[LocalVisibility]={probes.local};
+    }
     if(!hostDraw(dev,cb,frame,pass))return false;
+    if(probes.ready){
+        // WorldGI (world_screen_lighting.h): a second pass over the same buffers, additive, RGB only; the prelit target takes its own
+        // correction. Each entry reads only what its own table names, so the pass reuses this frame's rows and probe views.
+        namespace gi=nlvk::worldlighting::gi;
+        const auto giEntry=nlvk::worldGI();
+        HostPass add;
+        add.name="world GI";add.code=giEntry.code;add.bytes=giEntry.bytes;
+        add.rows=rows;add.rowCount=165+1;
+        add.target=out.raw;add.more[0]=out.prelit;add.loadTarget=true;
+        add.blend={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,
+                   VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT};
+        add.moreBlend[0]={VK_TRUE,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,VK_BLEND_FACTOR_ONE,VK_BLEND_FACTOR_ONE,VK_BLEND_OP_ADD,0xf};
+        for(auto& texture:add.textures)texture={out.zero->view};
+        add.textures[gi::Depth]={frame.depth,false,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        add.textures[gi::NormalBuffer]={out.normals->view};
+        add.textures[gi::ProbeR]={probes.channel[0]};add.textures[gi::ProbeG]={probes.channel[1]};add.textures[gi::ProbeB]={probes.channel[2]};
+        add.textures[gi::ProbeVisibility]={probes.channel[3]};add.textures[gi::ProbeMetadata]={probes.channel[4]};
+        add.textures[gi::ProbePrevious]={probes.previous};add.textures[gi::LocalVisibility]={probes.local};
+        if(!hostDraw(dev,cb,frame,add))return false;
+    }
     std::memcpy(out.rows,rows,sizeof out.rows);
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));
     if(!dev->worldLightingLogged.exchange(true)||present%600==0)
