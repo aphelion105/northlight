@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <vulkan/vulkan.h>
 #include "../src/vklayer/spell_fog_admission.h"
+#include "../src/core/hdr_pipeline.h"
 #include "../src/shadows/shadow_blob_model.h"
 #include <cstdio>
 #include <cstdlib>

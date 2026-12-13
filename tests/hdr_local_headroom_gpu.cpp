@@ -1,10 +1,13 @@
-// HDR light is bounded by the receiver's transported radiance, without an SDR ceiling.
+// Both paths infer receiver albedo in linear light. Only SDR compresses
+// the lamp contribution into the remaining display range before encoding.
 #define main unused_composite_distance_main
 #include "composite_distance_gpu.cpp"
 #undef main
 #include <array>
 static Image solid(float r,float g=0,float b=0,float a=0){Image im{1,1,D3DFMT_A32B32G32R32F,16,std::vector<unsigned char>(16)};const float value[]={r,g,b,a};std::memcpy(im.pixels.data(),value,16);return im;}
 static float linear(float x){return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);}
+
+static float encoded(float x){return x<.0031308f?x*12.92f:1.055f*std::pow(x,1.f/2.4f)-.055f;}
 
 int main(int argc,char** argv){
  assert(argc==3);constexpr unsigned N=4;
@@ -28,13 +31,22 @@ int main(int argc,char** argv){
    float c[80][4]{};c[0][0]=c[0][1]=1.f/N;c[0][2]=.1f;c[0][3]=10;c[1][0]=c[1][1]=c[1][2]=c[2][0]=1;
    for(unsigned i=0;i<4;++i)c[3+i][i]=1;c[25][1]=c[25][2]=1;for(unsigned i=0;i<4;++i)c[33][i]=N;
    ok(d->SetPixelShaderConstantF(0,c[0],80));ok(d->BeginScene());ok(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex)));ok(d->EndScene());ok(d->GetRenderTargetData(target,staging));D3DLOCKED_RECT lock;ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));const auto* actual=static_cast<const float*>(lock.pBits);
-   float add[3],room[3],ratio=0;for(unsigned k=0;k<3;++k){const float source=hdr?hdrBase[k]:native[k];add[k]=std::min((hdr?linear(native[k]):native[k])/.5f,1.f)*local[k];room[k]=hdr?source:std::min(source,.5f*std::max(1-source,0.f));ratio=std::max(ratio,add[k]/std::max(room[k],.00001f));}
-   for(unsigned k=0;k<3;++k){const float source=hdr?hdrBase[k]:native[k],expected=source+std::min(add[k]/(1+ratio),room[k]),error=std::fabs(actual[k]-expected);worst=std::max(worst,error);
+   // The baseline light is .5 in all channels and the brightest decoded
+   // channel is below .5, so the common albedo bound is inactive.
+   float add[3],ratio=0;
+   for(unsigned k=0;k<3;++k){
+    const float surface=linear(native[k]);
+    add[k]=surface/.5f*local[k];
+    ratio=std::max(ratio,add[k]/(1-surface));
+   }
+   for(unsigned k=0;k<3;++k){
+    const float expected=hdr?hdrBase[k]+add[k]:encoded(linear(native[k])+add[k]/(1+ratio));
+    const float error=std::fabs(actual[k]-expected);worst=std::max(worst,error);
     if(!(error<.00003f)){std::fprintf(stderr,"HDR_LOCAL_HEADROOM_FAIL shader=%s base=%g,%g,%g lamp=%u channel=%u actual=%g expected=%g error=%g\n",entries[variant],hdrBase[0],hdrBase[1],hdrBase[2],unsigned(lamp),k,actual[k],expected,error);return 1;}}
    assert(std::fabs(actual[3]-.8f)<.00001f);ok(staging->UnlockRect());for(unsigned slot=0;slot<16;++slot)ok(d->SetTexture(slot,nullptr));for(auto* t:owned)t->Release();++cases;
   }shader->Release();
  }
- std::printf("HDR_LOCAL_HEADROOM_PASS cases=%u worst=%g above_one colored_HDR low_energy SDR_one_stop_cap alpha_no_lamp_control\n",cases,worst);
+ std::printf("HDR_LOCAL_HEADROOM_PASS cases=%u worst=%g above_one colored_HDR low_energy SDR_linear_compression alpha_no_lamp_control\n",cases,worst);
  staging->Release();target->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);
  return 0;
 }

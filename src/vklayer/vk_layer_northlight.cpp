@@ -2858,11 +2858,8 @@ bool drawHorizonHaze(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Fra
     if(!scene)return false;
     float rows[68][4]{};
     NorthlightEffectRegisters::cameraRows({f.world.key.w,f.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,s.depthMax},state.inverseView,rows);
-    std::copy_n(haze.haze,4,rows[34]);
-    std::copy_n(haze.lift,3,&rows[35][1]);
-    std::copy_n(haze.shape,3,&rows[57][1]);
+    NorthlightHorizonHaze::writeRows(rows,haze);
     rows[64][3]=horizonSine;
-    std::copy_n(haze.sun,2,&rows[67][2]);
     HostPass pass;
     pass.name="horizon haze";pass.code=HorizonHaze_frag_spv;pass.bytes=sizeof HorizonHaze_frag_spv;
     pass.rows=rows;pass.rowCount=68;

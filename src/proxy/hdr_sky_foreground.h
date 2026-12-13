@@ -61,7 +61,7 @@ class SkyForeground {
         const bool sm2=words[0]==0xffff0200;
         const auto* transfer=residual?(sm2?kHdrSkyResidualPs2:kHdrSkyResidualPs3):(sm2?kHdrUiPs2:kHdrUiPs3);
         const auto count=residual?(sm2?sizeof(kHdrSkyResidualPs2)/4:sizeof(kHdrSkyResidualPs3)/4):(sm2?sizeof(kHdrUiPs2)/4:sizeof(kHdrUiPs3)/4);
-        if(!NorthlightHdrUi::patch(words.data(),words.size(),transfer,count,80,premultiplied,patched,nullptr,false,slot)||
+        if(!NorthlightHdrUi::patch(words.data(),words.size(),transfer,count,NorthlightHdrPipeline::ScRgbWhite,premultiplied,patched,nullptr,false,slot)||
            FAILED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(patched.data()),&entry.shader[index])))return nullptr;
         return entry.shader[index];
     }catch(const std::bad_alloc&){return nullptr;}

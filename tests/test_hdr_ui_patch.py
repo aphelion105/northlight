@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-hdr-ui-patch-') as tmp:
         (folder/'hdr_ui_patch.h').write_text(header)
         exe = folder/(label + ('.exe' if os.name == 'nt' else ''))
         subprocess.run([*compiler, '-std=c++17', '-O2', '-Wall', '-Wextra', '-Werror',
-                        '-I'+str(folder), str(fp.TESTS/'test_hdr_ui_patch.cpp'), '-o', str(exe)],
+                        '-I'+str(folder), *fp.test_include_flags(), str(fp.TESTS/'test_hdr_ui_patch.cpp'), '-o', str(exe)],
                        check=True, env=fp.zig_env() if os.name == 'nt' else None)
         run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=30)
         if label == 'before-fix':

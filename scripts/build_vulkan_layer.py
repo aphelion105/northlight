@@ -110,7 +110,7 @@ def compile_shaders(tool, generated):
         if source in local_fog:
             defines.append('-DNORTHLIGHT_VKLAYER_LOCAL_FOG=1')
         defines.extend(variant)
-        if source.name in ('lens_rain.frag', 'lens_deposit.frag', 'lens_grit.frag'):
+        if source == haze or source.name in ('lens_rain.frag', 'lens_deposit.frag', 'lens_grit.frag'):
             defines.append('-I' + str(northlight_paths.SHADERS))
         if source.name in ('local_probe_gi.frag', 'stock_terrain_weather.frag'):
             defines.append('-I' + str(haze.parent))

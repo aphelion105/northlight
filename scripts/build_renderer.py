@@ -255,6 +255,7 @@ def main(argv=None):
             raise SystemExit('Weather art differs from embedded materials; run scripts/generate_weather_art.py.')
     hdr_manifest = json.loads((SHADERS/'hdr-shader-build.json').read_text(encoding='utf-8'))
     if (hashlib.sha256((SHADERS/'hdr_effects.hlsl').read_bytes()).hexdigest() != hdr_manifest['source_sha256'] or
+            hashlib.sha256((SHADERS/'world_effects_transfer.hlsl').read_bytes()).hexdigest() != hdr_manifest.get('transfer_sha256') or
             hashlib.sha256((SHADERS/'wide_bloom.hlsl').read_bytes()).hexdigest() != hdr_manifest.get('wide_bloom_sha256')):
         raise SystemExit('HDR shader source differs from offline build; run scripts/shaders/compile_hdr_shaders.py.')
     aurora_manifest = json.loads((SHADERS/'aurora-shader-build.json').read_text(encoding='utf-8'))

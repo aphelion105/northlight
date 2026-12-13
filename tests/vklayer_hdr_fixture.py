@@ -1,5 +1,6 @@
 """Compile the shared HDR transforms and check an offscreen stock-style presentation."""
 
+import math
 import struct
 import subprocess
 
@@ -13,12 +14,12 @@ def compile_hdr_fixture(tool, repo, output):
         (native / 'HdrInterfaceTransmission.frag', 'hdr_transmission.frag.spv'),
         (native / 'HdrInterfaceComposite.frag', 'hdr_composite.frag.spv'),
     )
-    common = [str(tool), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-Os']
+    common = [str(tool), '-I' + str(repo / 'shaders'), '-V', '--target-env', 'vulkan1.2', '--spirv-val', '-Os']
     for source, binary in glsl:
         subprocess.run([*common, '-o', str(output / binary), str(source)], check=True)
 
     effects = (repo / 'shaders/hdr_effects.hlsl').read_text(encoding='utf-8')
-    decode = effects[effects.index('float3 hdrDecode('):effects.index('// The world already retains')]
+    decode = (repo / 'shaders/world_effects_transfer.hlsl').read_text(encoding='utf-8')
     bindings = '''
 [[vk::binding(0,0)]] sampler2D HdrScene;
 [[vk::binding(1,0)]] sampler2D HdrAux;
@@ -33,7 +34,7 @@ def compile_hdr_fixture(tool, repo, output):
     bloom = (repo / 'shaders/wide_bloom.hlsl').read_text(encoding='utf-8')
     fragments = (
         ('hdr_decode.frag.spv', 'HdrDecodeWorld', decode, 'float4 HdrDecodeWorld(', 'float4 HdrCopy('),
-        ('hdr_grade.frag.spv', 'HdrWorldLinearOnly', bloom[bloom.index('float3 hdrWideHalo('):], 'struct HdrPresentationOutput ', 'float4 HdrLegacyEncode('),
+        ('hdr_grade.frag.spv', 'HdrWorldLinearOnly', decode + bloom[bloom.index('float3 hdrWideHalo('):], 'struct HdrPresentationOutput ', 'float4 HdrLegacyEncode('),
     )
     for binary, entry, helpers, start, end in fragments:
         wrapper = f'float4 main([[vk::location(0)]] float2 uv : TEXCOORD0) : SV_Target0 {{ return {entry}(uv); }}'
@@ -72,7 +73,11 @@ def check_hdr_fixture(read_frame, width, height):
         assert 0 < red < green < blue < 255, 'missing colored stock BGRA source'
         assert close(pixels['world'], (*(c*paper_white for c in linear), 1)), (profile, pixels)
         expected_emission = tuple(paper_white*(c+e) for c, e in zip(linear, (1.8, .55, .22)))
-        assert pixels['emissive'][0] > paper_white > 1, (profile, pixels)
+        span = 1000 / 80 - paper_white
+        peak = max(expected_emission)
+        shoulder = paper_white + span * (1 - math.exp(-(peak-paper_white)/span))
+        expected_emission = tuple(c * shoulder/peak for c in expected_emission)
+        assert paper_white < pixels['emissive'][0] < peak, (profile, pixels)
         assert close(pixels['emissive'], (*expected_emission, 1)), (profile, pixels)
         assert close(pixels['opaque_ui'], (ui_white, ui_white, ui_white, 1)), (profile, pixels)
         assert close(pixels['half_ui'], (*((c+ui_white)*.5 for c in expected_emission), 1), .025), (profile, pixels)

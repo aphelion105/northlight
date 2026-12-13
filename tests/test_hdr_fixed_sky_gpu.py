@@ -24,8 +24,9 @@ processes()
 renderer = source_text(fp.src('renderer.cpp'), encoding='utf-8')
 assert renderer.count('bool nativeSky=false,skyCaptured=false;') == 4
 assert renderer.count('return submitGameDraw(count,nativeSky,&skyCaptured,') == 4
-assert renderer.count('},false,nativeSky,skyCaptured);') == 1
-assert renderer.count('},draw,&nativeSky,&skyCaptured);}') == 4
+assert renderer.count('effectCoverageDraw(submit,false,nativeSky,skyCaptured);') == 1
+assert renderer.count('false,nativeSky,skyCaptured,(canOrder||indexedPairGate)?ordered:nullptr);') == 1
+assert renderer.count('},draw,&nativeSky,&skyCaptured,&geometry);') == 4
 assert renderer.count('claimed||mist||(skyCaptured&&*skyCaptured)') == 1  # Shared prepareDrawImpl for all four adapters.
 assert 'if(nativeSky)*nativeSky=linearSky;' in renderer
 assert 'sky&&skyCaptured&&hdrSkyHasEmission()&&hdr.logical.MultiSampleType==D3DMULTISAMPLE_NONE' in renderer

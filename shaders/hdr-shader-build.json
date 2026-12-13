@@ -1,5 +1,6 @@
 {
-  "source_sha256": "5008f7e73de80bfb7b452933ceaf9922b03bf889a6296ccbc3f9175aacce1828",
+  "source_sha256": "eb302d8827c6b262641bcc4a64a3d4f19fa752138253ddacbd4b43a6aaf3e885",
+  "transfer_sha256": "568023960ee8cde643798f14f07c133817d442dd2b16d86ce2de00b91931c3db",
   "wide_bloom_sha256": "2ad1e5d19a6ae76df3c93225397d4a9169e3695f60b335656dde0e637c3f03b6",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",

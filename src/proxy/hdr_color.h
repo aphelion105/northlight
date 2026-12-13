@@ -2,6 +2,7 @@
 #include <d3d9.h>
 #include <cmath>
 #include <unordered_map>
+#include "hdr_pipeline.h"
 #include "hdr_ui_patch.h"
 #include "hdr_compiled_shaders.h"
 #include "saved_state.h"
@@ -92,7 +93,8 @@ public:
         if(layerMsaa){hr=d->StretchRect(layerMsaa,nullptr,layerSurface,nullptr,D3DTEXF_NONE);if(FAILED(hr))return hr;}
         hr=quadState(d,saved.targets[0],desc.Width,desc.Height);if(FAILED(hr))return hr;
         if(cropped&&(FAILED(hr=d->SetScissorRect(&bounds))||FAILED(hr=d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE))))return hr;
-        const float scale[]={uiWhite/80,uiWhite/80,uiWhite/80,1},parameters[]={premultiplied?1.f:0.f,factor&&src==D3DBLEND_ZERO&&dst==D3DBLEND_INVSRCALPHA?1.f:0.f,0,0};
+        const float white=NorthlightHdrPipeline::scRgb(uiWhite);
+        const float scale[]={white,white,white,1},parameters[]={premultiplied?1.f:0.f,factor&&src==D3DBLEND_ZERO&&dst==D3DBLEND_INVSRCALPHA?1.f:0.f,0,0};
         d->SetPixelShaderConstantF(0,scale,1);d->SetPixelShaderConstantF(2,parameters,1);d->SetPixelShader(layerShader);d->SetTexture(0,layerTexture);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);d->SetRenderState(D3DRS_SRCBLEND,factor?D3DBLEND_DESTCOLOR:D3DBLEND_ONE);
         d->SetRenderState(D3DRS_DESTBLEND,factor?D3DBLEND_ZERO:!enabled||dst==D3DBLEND_INVSRCALPHA?D3DBLEND_INVSRCALPHA:D3DBLEND_ONE);
@@ -100,11 +102,11 @@ public:
         return drawQuad(d,desc.Width,desc.Height);
     }
     IDirect3DPixelShader9* replacement(IDirect3DDevice9* d,IDirect3DPixelShader9* original,float uiWhite,unsigned variant){
-        if(!original||variant>3||(variant==3&&uiWhite!=80))return nullptr;
+        if(!original||variant>3||(variant==3&&uiWhite!=NorthlightHdrPipeline::ScRgbWhite))return nullptr;
         // World/sky radiance and UI white alternate every frame. Retain both
         // scales; a live UI adjustment invalidates only its own bounded bank.
-        auto& shaders=shaderBanks[uiWhite==80?0:1];
-        if(uiWhite!=80&&uiScale!=uiWhite){for(auto& e:shaders){for(auto*& p:e.second.shader)release(p);release(e.second.original);}shaders.clear();uiScale=uiWhite;}
+        auto& shaders=shaderBanks[uiWhite==NorthlightHdrPipeline::ScRgbWhite?0:1];
+        if(uiWhite!=NorthlightHdrPipeline::ScRgbWhite&&uiScale!=uiWhite){for(auto& e:shaders){for(auto*& p:e.second.shader)release(p);release(e.second.original);}shaders.clear();uiScale=uiWhite;}
         auto it=shaders.find(original);if(it==shaders.end()){if(shaders.size()>=128){++rejected;return nullptr;}it=shaders.emplace(original,Entry{}).first;
             // Internal water variants bypass the proxy's shader-create forget hook.
             original->AddRef();it->second.original=original;}
@@ -121,7 +123,7 @@ public:
         const bool sm2=code[0]==0xffff0200;
         const auto* transfer=particle?(sm2?kHdrParticlePs2:kHdrParticlePs3):(sm2?kHdrUiPs2:kHdrUiPs3);
         const auto count=particle?(sm2?sizeof(kHdrParticlePs2)/4:sizeof(kHdrParticlePs3)/4):(sm2?sizeof(kHdrUiPs2)/4:sizeof(kHdrUiPs3)/4);
-        if(!NorthlightHdrUi::patch(code.data(),code.size(),transfer,count,variant==2?80.f:uiWhite,variant==1,result,nullptr,particle)||
+        if(!NorthlightHdrUi::patch(code.data(),code.size(),transfer,count,variant==2?NorthlightHdrPipeline::ScRgbWhite:uiWhite,variant==1,result,nullptr,particle)||
            FAILED(d->CreatePixelShader(reinterpret_cast<const DWORD*>(result.data()),&entry.shader[variant]))){++rejected;return nullptr;}
         ++patched;return entry.shader[variant];
     }
@@ -131,7 +133,7 @@ public:
         auto fallback=[&]{return mrt?S_FALSE:legacyLayer(d,uiWhite,submit,pool);};
         if(mrt){
             ++skyMrtAttempts;
-            if(uiWhite!=80)return S_FALSE;
+            if(uiWhite!=NorthlightHdrPipeline::ScRgbWhite)return S_FALSE;
             IDirect3DPixelShader9* ps=nullptr;const HRESULT hr=d->GetPixelShader(&ps);const bool fixed=!ps;release(ps);
             if(FAILED(hr)||!fixed)return S_FALSE;
             IDirect3DVertexShader9* vs=nullptr;const HRESULT vertexHr=d->GetVertexShader(&vs);const bool fixedVertex=!vs;release(vs);
@@ -252,7 +254,8 @@ public:
         const D3DRENDERSTATETYPE alphaStates[]={D3DRS_SEPARATEALPHABLENDENABLE,D3DRS_SRCBLENDALPHA,D3DRS_DESTBLENDALPHA,D3DRS_BLENDOPALPHA};
         const bool preserveAlpha=diffuseOnly||nativeAdditive;DWORD alpha[4]{};if(preserveAlpha)for(unsigned i=0;i<4;++i){hr=d->GetRenderState(alphaStates[i],alpha+i);if(FAILED(hr))return hr;}
         struct Restore{IDirect3DDevice9* d;float* constants;unsigned registers;DWORD srgb,src;bool screen,diffuse;const D3DRENDERSTATETYPE* alphaStates;DWORD* alpha;~Restore(){d->SetPixelShader(nullptr);d->SetPixelShaderConstantF(0,constants,registers);d->SetRenderState(D3DRS_SRGBWRITEENABLE,srgb);if(screen)d->SetRenderState(D3DRS_SRCBLEND,src);if(diffuse)for(unsigned i=0;i<4;++i)d->SetRenderState(alphaStates[i],alpha[i]);}}restore{d,constants,registers,srgb,src,blend&&src==D3DBLEND_INVDESTCOLOR&&dst==D3DBLEND_ONE,preserveAlpha,alphaStates,alpha};
-        const float scale[]={uiWhite/80,uiWhite/80,uiWhite/80,blend&&src==D3DBLEND_ONE&&dst==D3DBLEND_INVSRCALPHA?1.f:0.f};
+        const float white=NorthlightHdrPipeline::scRgb(uiWhite);
+        const float scale[]={white,white,white,blend&&src==D3DBLEND_ONE&&dst==D3DBLEND_INVSRCALPHA?1.f:0.f};
         hr=d->SetPixelShader(shader);if(SUCCEEDED(hr))hr=d->SetPixelShaderConstantF(0,scale,1);
         if(SUCCEEDED(hr)&&!ps2)hr=d->SetPixelShaderConstantF(1,flags,1);
         if(SUCCEEDED(hr)&&multi)hr=d->SetPixelShaderConstantF(2,second,2);
@@ -282,9 +285,9 @@ public:
             (blend&&((src==D3DBLEND_DESTCOLOR&&dst==D3DBLEND_ZERO)||(src==D3DBLEND_ZERO&&dst==D3DBLEND_SRCCOLOR))?2:0);
         IDirect3DPixelShader9* shader=nullptr;DWORD op=0;
         if((particleFamily==NorthlightM2Family::kParticle||particleFamily==NorthlightM2Family::kParticleUnlit)&&
-           uiWhite==80&&blend&&(src==D3DBLEND_ONE||src==D3DBLEND_SRCALPHA)&&dst==D3DBLEND_ONE&&
+           uiWhite==NorthlightHdrPipeline::ScRgbWhite&&blend&&(src==D3DBLEND_ONE||src==D3DBLEND_SRCALPHA)&&dst==D3DBLEND_ONE&&
            SUCCEEDED(d->GetRenderState(D3DRS_BLENDOP,&op))&&op==D3DBLENDOP_ADD)
-            shader=replacement(d,original,80,3);
+            shader=replacement(d,original,NorthlightHdrPipeline::ScRgbWhite,3);
         if(!shader)shader=replacement(d,original,uiWhite,variant);
         if(!shader)return legacyLayer(d,uiWhite,submit,pool);
         HRESULT hr=d->SetPixelShader(shader);if(SUCCEEDED(hr)&&srgb)hr=d->SetRenderState(D3DRS_SRGBWRITEENABLE,FALSE);
@@ -297,7 +300,9 @@ public:
         SavedState saved(d,pool);if(!saved.ok)return E_FAIL;
         HRESULT hr=d->SetTexture(0,nullptr);if(SUCCEEDED(hr))hr=d->StretchRect(source,nullptr,copySurface,nullptr,D3DTEXF_NONE);if(FAILED(hr))return hr;
         hr=quadState(d,target,width,height);if(FAILED(hr))return hr;
-        float scale[]={paperWhite/80,paperWhite/80,paperWhite/80,maxNits/80},grade[]={contrast,std::exp2(exposure),0,0};d->SetPixelShaderConstantF(0,scale,1);d->SetPixelShaderConstantF(1,grade,1);d->SetPixelShader(world);d->SetTexture(0,copy);
+        float rows[2][4];
+        NorthlightHdrPipeline::grade(paperWhite,maxNits,contrast,exposure,rows);
+        d->SetPixelShaderConstantF(0,rows[0],2);d->SetPixelShader(world);d->SetTexture(0,copy);
         return drawQuad(d,width,height);
     }
 };

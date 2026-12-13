@@ -607,6 +607,23 @@ the original world remains under the UI. The composite recovers the UI
 contribution, applies its own white level and submits a linear FP16 image to
 Present. Calibration patches draw directly into that output in scRGB units.
 
+The two D3D9 proxies, D3D11 and source-linked Vulkan use
+`src/core/hdr_pipeline.h` for the meter sizes, camera cuts, adaptation and
+display constants. Only legacy highlight recovery meters an encoded snapshot.
+Automatic exposure meters the linear world before bloom and UI. The first
+valid view, a new map or a camera jump over 40 yards resets adaptation.
+`src/sky/night_floor.h` supplies reference grey from ambient light and the
+night adjustment. The hosts own the clock, textures and draw submission.
+The stock Vulkan layer keeps its SDR output. Its offscreen HDR test uses the
+same grading constants and checks the highlight shoulder.
+
+`src/sky/horizon_haze.h` computes the haze parameters and packs the shared
+registers. D3D9 defers the colour in c34 until composition. The shader helpers
+in `shaders/world_effects_haze.hlsl` compute distance, elevation, sun lift and
+scattering for HLSL and GLSL. The passes own depth reconstruction and coverage.
+`shaders/world_effects_transfer.hlsl` defines the common linear/sRGB transfer
+for HDR and haze, preserving values above one.
+
 All wide bloom paths share `shaders/wide_bloom.hlsl` and the target sizes
 and register layout in `src/core/wide_bloom_layout.h`. The HDR paths extract
 linear highlights. The stock Vulkan layer uses the SDR bright transfer and
@@ -698,7 +715,7 @@ receiver distance at the selected Presents. The report records missing
 observations for products outside the export. The binding and fallback routes
 in the map come from C++ and ASM.
 
-`world_effects.hlsl` includes eleven pass modules in declaration order.
+`world_effects.hlsl` includes the pass modules and shared colour and haze helpers in declaration order.
 Geometry reconstructs view distance and normals. Shadow sampling, directional
 and actor lighting, and local lighting each own their helpers. Temporal
 history, fog and atmosphere, fog filtering, composition, shadow-caster entry

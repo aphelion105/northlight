@@ -401,7 +401,29 @@ static unsigned legacyAlphaOracle(IDirect3DDevice9* d,IDirect3DSurface9* target,
     }
     std::printf("HDR_LEGACY_ALPHA_ORACLE cases=%u failures=%u maxError=%g minRgb=%g shaders=SM2/SM3 blend=opaque/straight/premultiplied white=80/160 alpha=-2..2\n",cases,failures,maximumError,minimumRgb);std::fflush(stdout);assert(!failures);return cases;
 }
+static void checkHdrPipeline(){
+    using namespace NorthlightHdrPipeline;
+    CameraHistory camera;
+    View view{"Kalimdor",1,2,3};
+    assert(camera.cut(view));
+    camera.accept(view);
+    view.z+=40;assert(!camera.cut(view));
+    view.z+=.01f;assert(camera.cut(view));
+    view.z=3;view.map="Azeroth";assert(camera.cut(view));
+    view.map="Kalimdor";view.x=NAN;assert(!view.valid()&&camera.cut(view));
+    Controls controls;
+    float timing[4],limits[4];
+    adaptation(controls,100,.27f,true,false,timing,limits);
+    assert(timing[0]==60&&timing[3]==.27f&&limits[2]==0);
+    adaptation(controls,NAN,NAN,true,false,timing,limits);
+    assert(timing[0]==0&&timing[3]==ReferenceGrey);
+    adaptation(controls,1,.18f,false,false,timing,limits);
+    assert(timing[0]==0&&limits[2]==1);
+    adaptation(controls,1,.18f,true,true,timing,limits);
+    assert(timing[0]==0&&limits[2]==1);
+}
 int main(int argc,char** argv){
+    checkHdrPipeline();
     assert(argc==2||argc==3);HWND window=CreateWindowExW(0,L"STATIC",L"",WS_OVERLAPPED,0,0,128,128,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);assert(window);
     HMODULE module=LoadLibraryA(argv[1]);assert(module);
     auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(module,"Direct3DCreate9")));assert(create);

@@ -2013,10 +2013,11 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
     D3D11_TEXTURE2D_DESC desc{}; scene.texture->GetDesc(&desc);
     desc.BindFlags=0; desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging; check(SUCCEEDED(dev->CreateTexture2D(&desc,nullptr,&staging)),"HDR readback");
+    NorthlightHdrPipeline::View view;
     auto measure=[&](float input,bool world) {
         const float rgba[]={input,input,input,.375f};
         ctx->ClearRenderTargetView(scene.rtv.Get(),rgba);
-        if (world) check(hdr.process(dev,ctx,renderer,scene.rtv.Get(),true),"HDR world pass");
+        if (world) check(hdr.process(dev,ctx,renderer,scene.rtv.Get(),true,nullptr,nullptr,view),"HDR world pass");
         check(hdr.process(dev,ctx,renderer,scene.rtv.Get(),false),"HDR display pass");
         ctx->CopyResource(staging.Get(),scene.texture.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{}; check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)),"HDR map");
@@ -2034,6 +2035,24 @@ static void testHdr(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &render
         hdr.settings[WideBloom]=wide;
         check(measure(2,true)>high+1,"HDR bloom energy");
     }
+    hdr.settings[BloomStrength]=0; hdr.settings[ExposureMode]=1;
+    hdr.settings[AutoMinEV]=-4; hdr.settings[AutoMaxEV]=4;
+    hdr.settings[LightAdaptation]=hdr.settings[DarkAdaptation]=10;
+    view={"Kalimdor",0,0,0,.18f};
+    check(std::abs(measure(1,true)-36)<1,"HDR snap to world reference");
+    view.reference=.36f; view.x=40;
+    check(measure(1,true)<50,"HDR retain adaptation at cut threshold");
+    view.x=81;
+    check(std::abs(measure(1,true)-72)<1,"HDR reset on camera cut");
+    view.map="Azeroth"; view.reference=.18f;
+    check(std::abs(measure(1,true)-36)<1,"HDR reset on map change");
+    view={};
+    check(std::abs(measure(1,true)-200)<1,"HDR menu bypass");
+    view={"Azeroth",81,0,0,.36f};
+    check(std::abs(measure(1,true)-72)<1,"HDR reset after menu");
+    check(std::abs(measure(1,false)-120)<1,"HDR UI-only frame");
+    view.reference=.18f;
+    check(std::abs(measure(1,true)-36)<1,"HDR reset after UI-only frame");
     // The client copies the world into a larger BGRA texture before drawing the HUD.
     // Check an offset rectangle and its unchanged border on the actual device.
     const float color[]={.25f,.5f,.75f,.375f};

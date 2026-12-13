@@ -17,6 +17,7 @@ def main():
     source=source_text(fp.src('renderer.cpp'), encoding='utf-8')
     start=source.index('    template<class Draw> void hdrReplaySky(')
     method=source[start:source.index('    template<class Capture,class Draw> HRESULT drawHook(',start)]
+    emission=next(line for line in source.splitlines() if 'bool hdrSkyHasEmission()const{' in line)
     adapter=r'''
 #include <stdexcept>
 #include "aurora_renderer.h"
@@ -33,12 +34,15 @@ struct SkyReplay {
     NorthlightAuroraNative::Renderer auroraRenderer;bool auroraDrawProven=false;unsigned auroraHdrDraws=0;NorthlightAuroraSource::RGB auroraDrawScale{};
     NorthlightHdr::Settings hdrFrameSettings;
     float auroraDrawIntensity=1;
-    bool hdrSkyValid=true,hdrSkyRejected=false;struct Celestial{void setHdrSkyTarget(IDirect3DSurface9*){}};Celestial* celestialDiscs=nullptr;
+    bool hdrSkyValid=true,hdrSkyRejected=false,hdrSkyEmission=true;
+    unsigned hdrSkyZeroSkips=0;
+    struct Celestial{void setHdrSkyTarget(IDirect3DSurface9*){} bool hasHdrSkyEmission()const{return false;}};
+    Celestial* celestialDiscs=nullptr;
     SkyReplay(ExtensionDevice* d,IDirect3DSurface9* s):ext(d),sky(s),stateBlocks(d){}
     template<class T>static void drop(T*& p){dropGraph(p);}
     IDirect3DSurface9* hdrSkyTarget(){return sky;}
     void hdrLayerDiagnostic(const char*){}
-'''+method+'};\n'
+'''+emission+'\n'+method+'};\n'
     fixture=(fp.TESTS/'hdr_fixed_sky_gpu.cpp').read_text()
     fixture=fixture.replace('struct SkyVertex {',adapter+'\nstruct SkyVertex {',1)
     fixture=fixture.replace('DeviceMeter d(raw);','ExtensionDevice d(raw);',1)
@@ -70,6 +74,8 @@ struct SkyReplay {
         const unsigned blocks=d.blocks;const auto layers=replay.hdrColor.layers;
         auto skipped=[&]()->HRESULT{assert(false);return E_FAIL;};
         replay.hdrReplaySky(false,false,skipped);replay.hdrReplaySky(true,true,skipped);
+        replay.hdrSkyEmission=false;replay.hdrReplaySky(true,false,skipped);assert(replay.hdrSkyZeroSkips==1);
+        replay.hdrSkyEmission=true;
         assert(d.blocks==blocks&&replay.hdrColor.layers==layers&&!replay.hdrSkyReplaying);
         IDirect3DSurface9* target=nullptr;ok(d.GetRenderTarget(0,&target));
         IDirect3DSurface9* aux[2]{};for(unsigned i=0;i<2;++i){ok(d.CreateRenderTarget(W,H,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,aux+i,nullptr));ok(d.SetRenderTarget(i+1,aux[i]));}
@@ -82,11 +88,14 @@ struct SkyReplay {
         for(unsigned slot=1;slot<3;++slot){IDirect3DSurface9* surface=nullptr;ok(d.GetRenderTarget(slot,&surface));assert(surface==aux[slot-1]);surface->Release();}
         ok(d.SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
         replay.hdrReplaySky(true,false,[]()->HRESULT{return E_FAIL;});assert(!replay.hdrSkyReplaying);
+        assert(!replay.hdrSkyValid&&replay.hdrSkyRejected);
+        // The rejected target stays disabled for the rest of that frame.
+        replay.hdrSkyValid=true;replay.hdrSkyRejected=false;
         bool caught=false;try{replay.hdrReplaySky(true,false,[]()->HRESULT{throw std::runtime_error("injected");});}catch(const std::runtime_error&){caught=true;}
         assert(caught&&!replay.hdrSkyReplaying);
         ok(d.GetRenderState(D3DRS_ZWRITEENABLE,&z));ok(d.GetRenderState(D3DRS_STENCILWRITEMASK,&stencil));assert(z==TRUE&&stencil==0x5a);
         for(unsigned slot=1;slot<3;++slot){IDirect3DSurface9* surface=nullptr;ok(d.GetRenderTarget(slot,&surface));assert(surface==aux[slot-1]);surface->Release();ok(d.SetRenderTarget(slot,nullptr));}for(auto* surface:aux)surface->Release();
-        std::printf("HDR_SKY_REPLAY_FAILURE_PASS skipped=2 targetFailure=restored drawFailure=restored exception=restored MRT=restored outerStateBlocks=0\n");
+        std::printf("HDR_SKY_REPLAY_FAILURE_PASS skipped=3 targetFailure=restored drawFailure=restored exception=restored MRT=restored outerStateBlocks=0\n");
     }
 '''
     fixture=fixture[:first]+failure+fixture[last:]

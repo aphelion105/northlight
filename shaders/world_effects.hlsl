@@ -6,6 +6,10 @@
 #include "world_effects_temporal.hlsl"
 #include "world_effects_fog_atmosphere.hlsl"
 #include "world_effects_fog_filter.hlsl"
+#define NORTHLIGHT_FUSED_WORLD
+#include "world_effects_transfer.hlsl"
+#undef NORTHLIGHT_FUSED_WORLD
+#include "world_effects_haze.hlsl"
 #include "world_effects_composite.hlsl"
 #include "world_effects_shadow_casters.hlsl"
 #include "world_effects_fog_entries.hlsl"

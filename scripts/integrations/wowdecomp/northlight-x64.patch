@@ -10177,7 +10177,7 @@ index e92fb9f..e0c4ad1 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/lens_coatings.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/wide_bloom.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/wide_bloom.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_transfer.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_effects_haze.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceTransmission.frag"
@@ -14459,10 +14459,10 @@ index 0000000..dc6c618
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
 new file mode 100644
-index 0000000..b9d55c9
+index 0000000..9449cbe
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanEffects.cpp
-@@ -0,0 +1,6327 @@
+@@ -0,0 +1,6321 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
@@ -18937,7 +18937,7 @@ index 0000000..b9d55c9
 +    if (InspectionView() == WorldView::SceneView) {
 +        const auto time = NorthlightTone::clockWeights(day.m_dayProgression * 24.0f);
 +        const auto appearance = NorthlightCelestialProfiles::appearance(framePalette, horizon.color, true, time);
-+        for (unsigned i = 0; i < 3; ++i) result.haze[i] *= 1.0f + appearance[i];
++        NorthlightHorizonHaze::applyAppearance(result, appearance);
 +    }
 +    return result;
 +}
@@ -18976,10 +18976,7 @@ index 0000000..b9d55c9
 +            })
 +        : 0.0f;
 +    constants[64][3] = apparentHorizon.update(horizonSine, FrameTime::s_curTimeMs);
-+    std::memcpy(constants[34], haze.haze, sizeof(haze.haze));
-+    std::memcpy(&constants[35][1], haze.lift, sizeof(haze.lift));
-+    std::memcpy(&constants[57][1], haze.shape, sizeof(haze.shape));
-+    std::memcpy(&constants[67][2], haze.sun, sizeof(haze.sun));
++    NorthlightHorizonHaze::writeRows(constants, haze);
 +
 +    GxEffects::Pass pass;
 +    pass.program = Program(*device, ApplyHaze);
@@ -19775,10 +19772,7 @@ index 0000000..b9d55c9
 +    std::memcpy(rows[80], water[WATER_SLOT_cEnvironmentPalette], 6 * sizeof(rows[0]));
 +    if (TideglassSkyHasHaze(day)) {
 +        const auto haze = HorizonHazeParameters(CMap::mapName, day, water[WATER_SLOT_cShallowColor][3]);
-+        std::memcpy(rows[34], haze.haze, sizeof(haze.haze));
-+        std::memcpy(&rows[35][1], haze.lift, sizeof(haze.lift));
-+        std::memcpy(&rows[57][1], haze.shape, sizeof(haze.shape));
-+        std::memcpy(&rows[67][2], haze.sun, sizeof(haze.sun));
++        NorthlightHorizonHaze::writeRows(rows, haze);
 +    }
 +    CGxTex* moon = nullptr;
 +    unsigned glareMask = 0;
@@ -20874,10 +20868,10 @@ index 0000000..8dd5b94
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..03f1ee6
+index 0000000..f9b8d05
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,474 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -20898,13 +20892,14 @@ index 0000000..03f1ee6
 +#include "frame_parity_clock.h"
 +#include "grade_lut_worker.h"
 +#include "hdr_settings_contract.h"
-+#include "wide_bloom_layout.h"
++#include "hdr_pipeline.h"
 +#include "native_client.h"
 +
 +namespace {
 +#include "NorthlightVulkanShaders.inc"
 +
 +namespace Config = NorthlightHdrSettingsContract;
++namespace Pipeline = NorthlightHdrPipeline;
 +using Format = GxEffects::Format;
 +using Texture = GxEffects::Texture;
 +using Clock = std::chrono::steady_clock;
@@ -20947,8 +20942,7 @@ index 0000000..03f1ee6
 +    bool metered = false;
 +    bool wideFailed = false;
 +    float uiWhiteScale = 1.0f;
-+    std::string map;
-+    C3Vector camera{};
++    Pipeline::CameraHistory exposureCamera;
 +    Clock::time_point previous;
 +};
 +Resources state;
@@ -21113,28 +21107,27 @@ index 0000000..03f1ee6
 +
 +bool MeterScene(GxEffects::Device& device, Texture* texture, bool encoded)
 +{
-+    if (!Ensure(device, state.meter64, 64, 64) || !Ensure(device, state.meter8, 8, 8) ||
++    if (!Ensure(device, state.meter64, Pipeline::MeterSide, Pipeline::MeterSide) ||
++        !Ensure(device, state.meter8, Pipeline::ReduceSide, Pipeline::ReduceSide) ||
 +        !Ensure(device, state.statistics, 1, 1)) return false;
 +    Registers regs = {};
-+    regs[2][2] = encoded ? 1.0f : 0.0f;
++    Pipeline::meterRow(regs[2], encoded);
 +    if (!Draw(device, state.meter64, Meter, regs, {{ {texture} }})) return false;
-+    regs[2][0] = regs[2][1] = 1.0f / 64;
++    Pipeline::meterRow(regs[2], encoded, Pipeline::MeterSide);
 +    if (!Draw(device, state.meter8, Reduce, regs, {{ {state.meter64, nullptr, true} }})) return false;
-+    regs[2][0] = regs[2][1] = 1.0f / 8;
++    Pipeline::meterRow(regs[2], encoded, Pipeline::ReduceSide);
 +    return Draw(device, state.statistics, Reduce, regs, {{ {state.meter8, nullptr, true} }});
 +}
 +
-+bool AdaptExposure(GxEffects::Device& device, bool backdrop)
++bool AdaptExposure(GxEffects::Device& device, bool backdrop, const Pipeline::Controls& controls)
 +{
-+    if (settings[Config::ExposureMode] < 0.5f)
-+    {
-+        state.metered = false;
-+        return true;
-+    }
-+    float reference = 0.18f;
++    float reference = Pipeline::ReferenceGrey;
 +    C3Vector camera{};
 +    const char* map = nullptr;
-+    if (backdrop || !NorthlightVulkan::ReadHdrExposureContext(reference, camera, map))
++    const bool world = controls.autoExposure && !backdrop &&
++        NorthlightVulkan::ReadHdrExposureContext(reference, camera, map);
++    const Pipeline::View view{map, camera.x, camera.y, camera.z, reference};
++    if (!controls.meterWorld(world && view.valid()))
 +    {
 +        state.metered = false;
 +        return true;
@@ -21144,24 +21137,14 @@ index 0000000..03f1ee6
 +    if (!Ensure(device, state.history[0], 1, 1) || !Ensure(device, state.history[1], 1, 1)) return false;
 +    const float dt = NorthlightFrameParityClock::enabled() ? 1.0f / NorthlightFrameParityClock::Hz :
 +        std::chrono::duration<float>(now - state.previous).count();
-+    const auto delta = camera - state.camera;
-+    const bool reset = !state.metered || state.map != map ||
-+        delta.x * delta.x + delta.y * delta.y + delta.z * delta.z > 1600.0f;
 +    Registers regs = {};
-+    regs[3][0] = reset ? 0.0f : std::clamp(dt, 0.0f, 60.0f);
-+    regs[3][1] = settings[Config::LightAdaptation];
-+    regs[3][2] = settings[Config::DarkAdaptation];
-+    regs[3][3] = reference;
-+    regs[4][0] = settings[Config::AutoMinEV];
-+    regs[4][1] = settings[Config::AutoMaxEV];
-+    regs[4][2] = reset ? 1.0f : 0.0f;
++    Pipeline::adaptation(controls, dt, view.reference, state.metered, state.exposureCamera.cut(view), regs[3], regs[4]);
 +    const unsigned next = 1 - state.currentHistory;
 +    if (!Draw(device, state.history[next], Adapt, regs, {{ {state.statistics}, {state.history[state.currentHistory]} }}))
 +        return false;
 +    state.metered = true;
 +    state.previous = now;
-+    if (state.map != map) state.map = map;
-+    state.camera = camera;
++    state.exposureCamera.accept(view);
 +    state.currentHistory = next;
 +    return true;
 +}
@@ -21338,29 +21321,19 @@ index 0000000..03f1ee6
 +        !Ensure(*device, state.graded, width, height) || !device->CopyColor(state.encoded)) return;
 +
 +    Registers regs = {};
-+    regs[2][3] = settings[Config::LegacyExpansion];
++    const Pipeline::Controls controls(settings);
++    regs[2][3] = controls.legacyExpansion;
 +    if (regs[2][3] > 0.0f && !MeterScene(*device, state.encoded, true)) return;
 +    if (!Draw(*device, state.linear, Decode, regs, {{ {state.encoded}, {}, {state.statistics} }}) ||
-+        !AdaptExposure(*device, backdrop != nullptr)) return;
++        !AdaptExposure(*device, backdrop != nullptr, controls)) return;
 +    GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::Hdr, "hdr-linear-input", state.linear);
 +    if (state.metered)
 +        GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::Hdr, "hdr-auto-exposure", state.history[state.currentHistory]);
 +    NorthlightBloom::Layout halo;
 +    auto* bloom = Bloom(*device, halo);
 +    const auto output = Config::outputNits(settings, GxGetVulkanHdrPeakNits());
-+    const float peak = output.peak / 80.0f;
-+    const float white = output.paperWhite / 80.0f;
-+    state.uiWhiteScale = output.uiWhite / 80.0f;
-+    const float span = peak - white;
-+    regs[0][0] = regs[0][1] = regs[0][2] = white;
-+    regs[0][3] = peak;
-+    regs[1][0] = settings[Config::Contrast];
-+    regs[1][1] = std::exp2(settings[Config::Exposure]);
-+    regs[1][2] = state.metered ? 1.0f : 0.0f;
-+    regs[1][3] = bloom ? settings[Config::BloomStrength] : 0.0f;
-+    regs[2][0] = span > 0.000001f ? -1.44269504089f / span : 0.0f;
-+    regs[2][1] = span;
-+    halo.presentation(regs[2]);
++    state.uiWhiteScale = Pipeline::scRgb(output.uiWhite);
++    Pipeline::presentation(controls, output, state.metered, bloom != nullptr, halo, regs);
 +    if (!Draw(*device, state.graded, Grade, regs, {{ {state.linear}, {state.history[state.currentHistory]},
 +              {bloom, nullptr, true} }})) return;
 +    if (!backdrop && WorldAppearanceEnabled()) {

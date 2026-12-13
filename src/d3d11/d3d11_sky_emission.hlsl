@@ -4,16 +4,13 @@ cbuffer Emission:register(b0) {
     float4 twilight; // linear RGB emission, native intensity
     float4 control; // HDR native gain, HDR enabled
 };
-float3 decodeEmission(float3 v) {
-    v=max(v,0);
-    return lerp(v/12.92,pow((v+.055)/1.055,2.4),step(.04045,v));
-}
+#include "../../shaders/world_effects_transfer.hlsl"
 struct ScreenInput {float2 uv:TEXCOORD0;float4 position:SV_Position;};
 float4 transferEmission(float4 native) {
-    float3 decoded=decodeEmission(native.rgb);
+    float3 decoded=hdrDecode(native.rgb);
     float3 radiance=(control.y>.5?max(max(native.rgb,0),decoded):decoded)*twilight.w*control.x;
     radiance+=dot(saturate(native.rgb),float3(.2126,.7152,.0722))*twilight.rgb;
-    float3 encoded=lerp(radiance*12.92,1.055*pow(max(radiance,0),1/2.4)-.055,step(.0031308,radiance));
+    float3 encoded=hdrEncode(radiance);
     return float4(encoded,native.a);
 }
 float4 SkyEmission(ScreenInput input):SV_Target {

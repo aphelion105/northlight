@@ -1,7 +1,6 @@
 #pragma once
 #include <dxgi1_6.h>
-#include "hdr_settings_contract.h"
-#include "wide_bloom_layout.h"
+#include "hdr_pipeline.h"
 #include "HdrMeter.h"
 #include "HdrReduceLinear.h"
 #include "HdrAdapt.h"
@@ -51,6 +50,8 @@ struct Hdr {
     Texture snapshot,linear,meter64,meter8,stats,history[2],bloom[2];
     UINT width=0,height=0,index=0;
     ULONGLONG updated=0;
+    bool meteredThisFrame=false;
+    NorthlightHdrPipeline::CameraHistory exposureCamera;
     void load(const std::filesystem::path &root) {
         using namespace NorthlightHdrSettingsContract;
         const auto ini=root/L"northlight-renderer.ini";
@@ -80,7 +81,9 @@ struct Hdr {
         };
         width=height=0; updated=0; converted={}; convertedFormat=DXGI_FORMAT_UNKNOWN;
         for (auto &t:wide) t={};
-        if (!create(snapshot,w,h,false) || !create(linear,w,h) || !create(meter64,64,64) || !create(meter8,8,8) ||
+        using namespace NorthlightHdrPipeline;
+        if (!create(snapshot,w,h,false) || !create(linear,w,h) || !create(meter64,MeterSide,MeterSide) ||
+            !create(meter8,ReduceSide,ReduceSide) ||
             !create(stats,1,1) || !create(history[0],1,1) || !create(history[1],1,1)) return false;
         for (auto &t:bloom) if (!create(t,std::max(1u,w/2),std::max(1u,h/2))) return false;
         width=w; height=h; return true;
@@ -117,7 +120,9 @@ struct Hdr {
         ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr); return true;
     }
     bool process(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &renderer,ID3D11RenderTargetView *target,
-                 bool beforeUI,ID3D11ShaderResourceView *depth=nullptr,const float *depthRange=nullptr) {
+                 bool beforeUI,ID3D11ShaderResourceView *depth=nullptr,const float *depthRange=nullptr,
+                 NorthlightHdrPipeline::View view={}) {
+        using namespace NorthlightHdrPipeline;
         using namespace NorthlightHdrSettingsContract;
         ComPtr<ID3D11Resource> res; ComPtr<ID3D11Texture2D> tex;
         target->GetResource(&res); if (FAILED(res.As(&tex))) return false;
@@ -132,24 +137,36 @@ struct Hdr {
         ctx->PSSetSamplers(0,3,samplers);
         float c[256][4]{};
         auto upload=[&]{ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);};
-        const auto output=outputNits(settings,peak); c[8][0]=output.uiWhite/80;
+        const auto output=outputNits(settings,peak);
+        c[8][0]=scRgb(output.uiWhite);
         if (beforeUI) {
-            c[2][2]=1; upload(); meter.draw(ctx,meter64.rtv.Get(),64,64,snapshot.srv.Get(),nullptr,nullptr);
-            c[2][0]=c[2][1]=1.f/64; upload(); reduce.draw(ctx,meter8.rtv.Get(),8,8,meter64.srv.Get(),nullptr,nullptr);
-            c[2][0]=c[2][1]=1.f/8; upload(); reduce.draw(ctx,stats.rtv.Get(),1,1,meter8.srv.Get(),nullptr,nullptr);
-            const auto now=GetTickCount64();
-            c[3][0]=updated?std::min(.25f,float(now-updated)*.001f):0;
-            c[3][1]=settings[LightAdaptation]; c[3][2]=settings[DarkAdaptation]; c[3][3]=.18f;
-            c[4][0]=settings[AutoMinEV]; c[4][1]=settings[AutoMaxEV]; c[4][2]=updated?0.f:1.f;
-            upload(); adapt.draw(ctx,history[index^1].rtv.Get(),1,1,stats.srv.Get(),history[index].srv.Get(),nullptr);
-            index^=1; updated=now;
+            const Controls controls(settings);
+            auto measure=[&](ID3D11ShaderResourceView *scene,bool encoded) {
+                meterRow(c[2],encoded); upload();
+                meter.draw(ctx,meter64.rtv.Get(),MeterSide,MeterSide,scene,nullptr,nullptr);
+                meterRow(c[2],encoded,MeterSide); upload();
+                reduce.draw(ctx,meter8.rtv.Get(),ReduceSide,ReduceSide,meter64.srv.Get(),nullptr,nullptr);
+                meterRow(c[2],encoded,ReduceSide); upload();
+                reduce.draw(ctx,stats.rtv.Get(),1,1,meter8.srv.Get(),nullptr,nullptr);
+            };
+            // Only legacy highlight recovery needs encoded-scene statistics.
+            if (controls.legacyExpansion>0) measure(snapshot.srv.Get(),true);
             c[2][0]=depthRange?depthRange[0]:0; c[2][1]=depthRange?depthRange[1]:1;
-            c[2][2]=0; c[2][3]=settings[LegacyExpansion]; c[7][0]=1.f/width; c[7][1]=1.f/height;
+            c[2][2]=0; c[2][3]=controls.legacyExpansion; c[7][0]=1.f/width; c[7][1]=1.f/height;
             upload(); decode.draw(ctx,linear.rtv.Get(),width,height,snapshot.srv.Get(),depth,stats.srv.Get());
+            const bool metered=controls.meterWorld(view.valid());
+            if (metered) {
+                const auto now=GetTickCount64();
+                measure(linear.srv.Get(),false);
+                adaptation(controls,float(now-updated)*.001f,view.reference,updated!=0,exposureCamera.cut(view),c[3],c[4]);
+                upload(); adapt.draw(ctx,history[index^1].rtv.Get(),1,1,stats.srv.Get(),history[index].srv.Get(),nullptr);
+                index^=1; updated=now; exposureCamera.accept(view);
+            } else updated=0;
+            meteredThisFrame=metered;
             const UINT bw=std::max(1u,width/2),bh=std::max(1u,height/2);
             ID3D11ShaderResourceView *bloomView=nullptr;
             NorthlightBloom::Layout halo;
-            if (NorthlightBloom::useWide(settings[BloomStrength],settings[WideBloom])) {
+            if (NorthlightBloom::useWide(controls.bloom,controls.wideBloom)) {
                 const auto layout=NorthlightBloom::Layout::reduced(width,height);
                 const auto [sw,sh]=layout;
                 if (!wide[2].srv) {
@@ -168,17 +185,14 @@ struct Hdr {
                     halo=layout;
                 }
             }
-            if (settings[BloomStrength]>0 && !bloomView) {
+            if (controls.bloom>0 && !bloomView) {
                 c[2][0]=2.f/width; c[2][1]=0; upload();
                 horizontal.draw(ctx,bloom[0].rtv.Get(),bw,bh,linear.srv.Get(),nullptr,nullptr);
                 c[2][0]=0; c[2][1]=1.f/bh; upload();
                 vertical.draw(ctx,bloom[1].rtv.Get(),bw,bh,bloom[0].srv.Get(),nullptr,nullptr);
                 bloomView=bloom[1].srv.Get();
             }
-            std::fill_n(c[0],3,output.paperWhite/80); c[0][3]=output.peak/80;
-            c[1][0]=settings[Contrast]; c[1][1]=std::exp2(settings[Exposure]); c[1][2]=settings[ExposureMode]; c[1][3]=settings[BloomStrength];
-            c[2][1]=c[0][3]-c[0][0]; c[2][0]=c[2][1]>1.e-6f?-1.44269504f/c[2][1]:0;
-            halo.presentation(c[2]);
+            presentation(controls,output,metered,bloomView!=nullptr,halo,c);
             const bool msaa=desc.SampleDesc.Count>1 && renderer.targets.processed.rtv;
             if (msaa) ctx->CopyResource(renderer.targets.originalSamples.texture.Get(),tex.Get());
             upload(); world.draw(ctx,msaa?renderer.targets.processed.rtv.Get():target,width,height,linear.srv.Get(),history[index].srv.Get(),bloomView);
@@ -188,6 +202,9 @@ struct Hdr {
                 ctx->PSSetShaderResources(1,2,src); ctx->PSSetShader(renderer.msColor.Get(),nullptr,0); ctx->Draw(3,0);
             }
         } else {
+            // Some menus reach Present without a world or backdrop pass.
+            if (!meteredThisFrame) updated=0;
+            meteredThisFrame=false;
             upload(); display.draw(ctx,target,width,height,snapshot.srv.Get(),nullptr,nullptr);
         }
         ctx->ClearState(); ctx->SwapDeviceContextState(previous.Get(),nullptr); return true;
