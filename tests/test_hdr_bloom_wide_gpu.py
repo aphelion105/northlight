@@ -29,8 +29,8 @@ binaries = {}
 for source in ('hdr_bloom_wide_gpu.cpp', 'hdr_wide_toggle_gpu.cpp', 'hdr_frame_gpu.cpp'):
     binary = output/(Path(source).stem+'.exe')
     flags = ['-DNORTHLIGHT_COMPACT_REFERENCE'] if args.compact_reference and source=='hdr_wide_toggle_gpu.cpp' else []
-    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', *flags,
-                    '-I'+str(output), *fp.include_flags(), str(fp.TESTS/source), '-luser32', '-o', str(binary)], env=fp.zig_env(), check=True)
+    fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', *flags,
+                    '-I'+str(output), *fp.include_flags(), str(fp.TESTS/source), '-luser32', '-o', str(binary)])
     binaries[source] = binary
 report = {'game_control': False, 'timings_measured': False, 'allow_game_process': args.allow_game_process,
           'source_sha256': hashlib.sha256((fp.SHADERS/'hdr_effects.hlsl').read_bytes()).hexdigest(), 'runs': [], 'compact_reference_sha256': hashlib.sha256(args.compact_reference.read_bytes()).hexdigest() if args.compact_reference else None,

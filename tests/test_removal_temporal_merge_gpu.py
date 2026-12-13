@@ -22,7 +22,7 @@ for name in ['RemovalSmooth','TemporalLight','WorldDistance']:
  (baseline/(name+'.bin')).write_bytes(subprocess.check_output(['git','show','f7458a536148ad7e86207796b2c14a680affe0d4:shaders/compiled/'+name+'.bin'],cwd=fp.REPO))
 backend=a.backend.resolve()
 source=fp.TESTS/'removal_temporal_merge_gpu.cpp';exe=out/'merge.exe'
-subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',str(source),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',str(source),'-luser32','-o',str(exe)])
 prefixes=[]
 for name in ['flat','edges','odd','sky','no-source','fog','dense-fog','near-far','normal-edges']+(['4k','4k-lit','4k-coherent','4k-shadow'] if a.benchmark else []):
  prefix=fixture(out,name,3840 if name.startswith('4k') else 137,2160 if name.startswith('4k') else 79)

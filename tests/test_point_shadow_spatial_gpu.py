@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild
 """Exact point-cell shadow submission with unchanged coarse directional batches."""
 import argparse
 import hashlib
@@ -41,11 +41,12 @@ exe = out / 'point-shadow-spatial.exe'
 command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
            '-Wno-return-type', '-I', str(out), *fp.test_include_flags(), str(fp.TESTS / 'point_shadow_spatial_gpu.cpp'),
            str(fp.src('world_gi.cpp')), str(fp.src('world_mesh_plan.cpp')), '-luser32', '-o', str(exe)]
-with (out / 'compile.log').open('w') as log:
-    run = subprocess.run(command, env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT)
-if run.returncode:
+try:
+    fp.build_fixture(command, log=out / 'compile.log')
+except subprocess.CalledProcessError:
     print((out / 'compile.log').read_text()[-5000:])
-    run.check_returncode()
+    raise
+fp.build_only_done()
 data = bytearray(exe.read_bytes())
 offset = struct.unpack_from('<I', data, 0x3c)[0] + 22
 struct.pack_into('<H', data, offset, struct.unpack_from('<H', data, offset)[0] | 0x20)

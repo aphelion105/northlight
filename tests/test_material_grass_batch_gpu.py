@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib timing
+# northlight-test: requires=windows-gpu,zig,client,stormlib timing prebuild
 """Stock grass cutouts: immediate versus guarded packets, exact GPU products."""
 import json,os,re,shutil,struct,subprocess,sys
 from pathlib import Path
@@ -43,7 +43,8 @@ for name in ('auto_bump_renderer.h','auto_displacement_renderer.h','displacement
 executables={}
 for name in ('control','current'):
  exe=out/(name+'.exe');executables[name]=exe
- subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-I'+str(control)] if name=='control' else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)],env=fp.zig_env(),check=True)
+ fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DNORTHLIGHT_MATERIAL_MIRROR','-DNORTHLIGHT_OBLIQUE_WIDTH=320','-DNORTHLIGHT_OBLIQUE_HEIGHT=200',*(['-I'+str(control)] if name=='control' else []),*fp.test_include_flags(),str(fp.TESTS/'auto_normal_oblique_gpu.cpp'),'-luser32','-luuid','-o',str(exe)])
+fp.build_only_done()
 backend=fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'
 cases=[('warm',{}),('mutation',{'DEFERRED_MUTATION':'1'}),('texture',{'DEFERRED_TEXTURE_WRITE':'1'}),('pressure',{'PRESSURE':'1'}),('barrier',{'DEFERRED_BARRIER':'1'})]
 records=[]

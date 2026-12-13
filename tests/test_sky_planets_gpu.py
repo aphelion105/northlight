@@ -9,7 +9,7 @@ import northlight_paths as fp
 
 out = fp.output_dir(); out.mkdir(parents=True, exist_ok=True)
 exe = out/'sky-planets-gpu.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
-                *fp.include_flags(), str(Path(__file__).with_name('sky_planets_gpu.cpp')), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
+fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
+                *fp.include_flags(), str(Path(__file__).with_name('sky_planets_gpu.cpp')), '-luser32', '-o', str(exe)])
 backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'))
 subprocess.run([str(exe), backend], cwd=out, check=True, timeout=60)

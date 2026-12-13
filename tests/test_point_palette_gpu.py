@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild
 """Production point-cube palette instancing against individual shader replay."""
 import argparse
 import hashlib
@@ -19,7 +19,8 @@ inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.cpp'),*fp.
 env={**fp.zig_env(),'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1','NORTHLIGHT_POINT_MIXED_REUSE':'1','NORTHLIGHT_FRAME_PARITY_CLOCK':'60','NORTHLIGHT_FRAME_PARITY_SHADOW_BOUNDS':'1'}
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp'];exe=out/'palette.exe'
 command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"','-I'+str(out),*fp.test_include_flags(),ROOT/'tests/point_palette_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
-with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,command)),env=env,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
+fp.build_fixture(command,env=env,log=out/'compile.log',timeout=300)
+fp.build_only_done()
 results=[]
 for index,backend in enumerate(a.backend):
     settings=out/str(index);settings.mkdir();games=[g for g in processes() if g['name'].lower().startswith('wow')]

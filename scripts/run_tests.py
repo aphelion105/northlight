@@ -15,8 +15,9 @@ a pass is reported XPASS (remove the tag).
 Named suites live in tests/suites.json. --strict requires PASS for every selection;
 --list never probes tools. Every run records input hashes and rejects source drift.
 Tests run under `nice -n 15`, max(4, cpus/2) at a time (-j to change), longest first (durations from
-the last run in out/test-durations.json, else `slow` tests first); GPU/`timing` tests run alone
-at the end (an explicit -j N > 1 lets GPU tests overlap; `timing` tests still run alone). A timeout kills the test's whole process tree. Reports go to out/test-output/<unique-run>/<test>/ unless --record is given.
+the last run in out/test-durations.json, else `slow` tests first); `timing` tests run alone at the end
+(an explicit -j N > 1 lets GPU tests overlap; `timing` tests still run alone). A `timing prebuild` test
+builds its fixtures earlier, in the pool (see tests/README.md, "Fixture build cache"). A timeout kills the test's whole process tree. Reports go to out/test-output/<unique-run>/<test>/ unless --record is given.
 """
 import argparse
 import concurrent.futures as cf
@@ -386,8 +387,17 @@ def main(argv=None):
         out_root.mkdir(parents=True, exist_ok=False)
     except FileExistsError:
         ap.error(f'Run directory already exists: {out_root}; choose a new path.')
+    if args.strict and os.environ.get('NORTHLIGHT_FIXTURE_CACHE') != '0':
+        os.environ['NORTHLIGHT_FIXTURE_CACHE'] = str(out_root / 'fixture-cache')   # a gate is a cold build
+    else:
+        if fp.fixture_cache_dir() is not None:   # fixed here: a script that moves NORTHLIGHT_OUT keeps the shared cache
+            os.environ['NORTHLIGHT_FIXTURE_CACHE'] = str(fp.fixture_cache_dir())
+        try:
+            fp.prune_fixture_cache()
+        except OSError:
+            pass
     prefix = [] if args.no_nice or not shutil.which('nice') else ['nice', '-n', '15']
-    before = input_snapshot(files)
+    before =input_snapshot(files)
     git_before = git_state()
 
     def safe_probe(requirement):
@@ -411,11 +421,30 @@ def main(argv=None):
         else:
             plan.append((t, flags))
 
-    def run(item):
+    builds = {}   # test name -> compile seconds and fixture cache hits/misses, from fixture-builds.jsonl
+    builds_lock = threading.Lock()
+
+    def note_builds(name, folder):
+        try:
+            records = [json.loads(line) for line in (folder / 'fixture-builds.jsonl').read_text(encoding='utf-8').splitlines()]
+        except (OSError, ValueError):
+            return
+        with builds_lock:
+            total = builds.setdefault(name, dict(build_seconds=0.0, fixture_cache_hits=0, fixture_cache_misses=0))
+            total['build_seconds'] = round(total['build_seconds'] + sum(r['seconds'] for r in records), 2)
+            total['fixture_cache_hits'] += sum(r['hits'] for r in records)
+            total['fixture_cache_misses'] += sum(r['misses'] for r in records)
+
+    def run(item, build_only=False):
+        """One test; with build_only just its fixture builds (NORTHLIGHT_TEST_BUILD_ONLY), in a folder of their own."""
         t, flags = item
-        env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(out_root / t.stem), PYTHONIOENCODING='utf-8')
+        folder = out_root / '.build' / t.stem if build_only else out_root / t.stem
+        env = dict(os.environ, NORTHLIGHT_TEST_OUTPUT_DIR=str(folder), PYTHONIOENCODING='utf-8')
+        env.pop('NORTHLIGHT_TEST_BUILD_ONLY', None)
+        if build_only:
+            env['NORTHLIGHT_TEST_BUILD_ONLY'] = '1'
         start = time.perf_counter()
-        log = out_root / 'logs' / (t.stem + '.log')
+        log = out_root / 'logs' / (t.stem + ('.build' if build_only else '') + '.log')
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open('xb') as output:
             try:
@@ -430,7 +459,10 @@ def main(argv=None):
             except Exception as e:   # one broken test must not cancel the rest of the run
                 status = 'FAIL'
                 output.write((f'{type(e).__name__}: {e}\n').encode('utf-8', errors='replace'))
-        if 'known-fail' in flags and status != 'TIMEOUT':
+        note_builds(t.name, folder)
+        if build_only and status == 'PASS':
+            shutil.rmtree(folder, ignore_errors=True)   # the objects are cached; the exe is relinked by the real run
+        elif 'known-fail' in flags and status != 'TIMEOUT':
             status = {'FAIL': 'XFAIL', 'PASS': 'XPASS'}[status]   # XPASS: remove the tag
         last = ''
         if status not in ('PASS', 'XPASS'):
@@ -443,22 +475,34 @@ def main(argv=None):
             last = f'known-fail: {known_fail.get(t.name, "")} | {last}' if status == 'XFAIL' else 'passes now: remove known-fail'
         return t.name, (status, time.perf_counter() - start, last[:300])
 
-    # Only timing tests run alone; device tests share the pool (-j 1 makes everything serial).
+    # Only the measurement of a timing test runs alone; device tests share the pool (-j 1 makes everything
+    # serial). Its compiles do not need the machine to themselves: a `timing prebuild` test is run first in
+    # the pool with NORTHLIGHT_TEST_BUILD_ONLY=1 (it builds its fixtures through fp.build_fixture and stops
+    # at fp.build_only_done()), and the serial run then finds every object cached. Needs the fixture cache.
     def exclusive(item):
         return 'timing' in item[1]
-    parallel = [i for i in plan if not exclusive(i)]
     history = load_durations()
-    # Longest first keeps every worker busy to the end; unknown 'slow' tests count as longest.
-    parallel.sort(key=lambda i: (-history.get(i[0].name, 1e9 if 'slow' in i[1] else 0.0), i[0].name))
     serial = [i for i in plan if exclusive(i)]
+    prebuild = [i for i in serial if 'prebuild' in i[1]] if fp.fixture_cache_dir() is not None else []
+    # Longest first keeps every worker busy to the end; unknown 'slow' tests count as longest.
+    pool = [(i, False) for i in plan if not exclusive(i)] + [(i, True) for i in prebuild]
+    pool.sort(key=lambda p: (-history.get(p[0][0].name + ('#build' if p[1] else ''), 1e9 if 'slow' in p[0][1] else 0.0),
+                             p[0][0].name))
     print(f'{len(plan)} to run ({len(serial)} timing tests serially at the end), '
           f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
     jobs = args.jobs or default_jobs(args.suite)
+    build_seconds = {}
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
         try:
-            for future in cf.as_completed([ex.submit(run, item) for item in parallel]):
+            submitted = {ex.submit(run, item, build_only): build_only for item, build_only in pool}
+            for future in cf.as_completed(submitted):
                 name, res = future.result()
-                results[name] = res
+                if submitted[future]:
+                    build_seconds[name + '#build'] = round(res[1], 2)
+                    if res[0] == 'PASS':
+                        print(f'BUILT   {name}', flush=True)
+                        continue
+                results[name] = res   # a failed build ends that test: no serial run
                 print(f'{res[0]:7} {name}', flush=True)
         except KeyboardInterrupt:
             ex.shutdown(wait=False, cancel_futures=True)
@@ -466,11 +510,13 @@ def main(argv=None):
                 kill_tree(process)
             raise
     for item in serial:
+        if item[0].name in results:
+            continue
         name, res = run(item)
         results[name] = res
         print(f'{res[0]:7} {name}', flush=True)
 
-    save_durations({**history, **{t.name: round(results[t.name][1], 2) for t, _ in plan}})
+    save_durations({**history, **build_seconds, **{t.name: round(results[t.name][1], 2) for t, _ in plan}})
     out_root.mkdir(parents=True, exist_ok=True)
     with open(out_root / 'results.tsv', 'w', encoding='utf-8') as f:
         for name in sorted(results):
@@ -493,6 +539,7 @@ def main(argv=None):
                   input_identity_after=input_identity(after), inputs=before, changed_inputs=changed,
                   requirements=probes, counts=counts, tests={
                       name: dict(status=result[0], seconds=result[1], note=result[2],
+                                 **builds.get(name, dict(build_seconds=0.0, fixture_cache_hits=0, fixture_cache_misses=0)),
                                  command=prefix + [sys.executable, '-u', str(fp.TESTS / name)] if (out_root / 'logs' / (Path(name).stem + '.log')).is_file() else None)
                       for name, result in sorted(results.items())})
     (out_root / 'results.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')

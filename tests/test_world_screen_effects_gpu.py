@@ -142,7 +142,7 @@ try:
     tree_menu = "quality.treeCanopy" in selected_text
     if tree_menu:includes+=["-DNORTHLIGHT_TREE_MENU_TEST=1"]
     if inspection_views:includes+=['-DNORTHLIGHT_INSPECTION_VIEW_GPU_TEST=1']
-    run('compile',[fp.zig(),'c++','-target','x86_64-windows-gnu' if machine==0x8664 else 'x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*(sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe])
+    guard.processes();fp.build_fixture([fp.zig(),'c++','-target','x86_64-windows-gnu' if machine==0x8664 else 'x86-windows-gnu','-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,'-I'+str(fp.TESTS),fp.TESTS/'world_screen_effects_gpu.cpp',*(sourceRoot/fp.src(s).relative_to(fp.REPO) for s in sources),'-luser32','-luuid','-o',exe],env=env,log=out/'compile.log',timeout=240);report['commands'].append({'label':'compile','exit_code':0})
     for samples in [0,2]:
         settings=out/('settings-msaa'+str(samples));settings.mkdir()
         # Diagnostic captures are written below the executable's folder.

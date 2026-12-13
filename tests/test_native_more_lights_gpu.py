@@ -38,8 +38,7 @@ with source.open('wb') as stream:
 exe = out / 'native-more-lights.exe'
 cmd = [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG',
        *fp.test_include_flags(), fp.TESTS / 'native_more_lights_gpu.cpp', '-luser32', '-o', exe]
-with (out / 'compile.log').open('w') as log:
-    subprocess.run(list(map(str, cmd)), env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+fp.build_fixture(cmd, log=out / 'compile.log', timeout=180)
 results = []
 for backend in (fp.system_d3d9(), fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll'):
     run = out / ('dxvk' if backend.name == 'dxvk_d3d9.dll' else 'native')

@@ -68,6 +68,27 @@ written into the tree unless you pass `--record`. Each run saves per-test durati
 with everything it started, and an unexpected runner error fails only that test. `validate_*.py` and `verify_*.py` run only when
 named; `verify_packages.py` checks the zips `renderer/build_packages.py` wrote.
 
+## Fixture build cache
+
+GPU test fixtures compile through `fp.build_fixture(command, env=, log=, timeout=)`
+(`northlight_paths.py`). It compiles each source to an object (`-c -MD`) and links with the original
+flags. Objects are cached in `out/fixture-cache/<key>/`, keyed by the zig version, the compile flags
+(test output folder normalised) and the content hash of every file the compiler read (the depfile;
+system headers under the zig install are excluded). Unchanged sources, including the 10 shared
+sources (`world_gi.cpp` ... `imgui_impl_dx9.cpp`) every fixture lists, are compiled once and reused
+across scripts and runs. Concurrent builds of one key wait for one builder. Entries are pruned by
+least recent use above 5 GB at runner start.
+
+`NORTHLIGHT_FIXTURE_CACHE`: unset uses `out/fixture-cache`; `0` disables it and the compile command
+runs exactly as written (a single invocation); a folder path uses that folder.
+`run_tests.py --strict` uses a fresh `<run>/fixture-cache`, so the gate stays a cold build (objects
+are still shared within the run). To clear the cache, delete `out/fixture-cache`.
+
+`results.json` records per test `build_seconds` (compile time of this test's fixtures, both phases),
+`fixture_cache_hits` and `fixture_cache_misses`. For a prebuilt `timing` test `seconds` is the serial
+run only; `out/test-durations.json` keeps `<test>#build` for the build phase. Each call also appends
+to `<test output folder>/fixture-builds.jsonl` (commands run, hits, misses, seconds).
+
 ## Tags
 
 A test declares what it needs on one line within its first 30 lines:
@@ -91,6 +112,7 @@ A test declares what it needs on one line within its first 30 lines:
 | `requires=backups`, `archive` | old renderer tarballs / the external archive, for differential tests |
 | `requires=base` | `BASE=<pristine older renderer tree>` for a release gate |
 | `timing` | CPU-time budgets: the test runs alone after the others, whatever `-j` says |
+| `prebuild` | only with `timing`: the runner builds the test's fixtures earlier, in the parallel pool, by running the script with `NORTHLIGHT_TEST_BUILD_ONLY=1`. The script builds through `fp.build_fixture(...)` and calls `fp.build_only_done()` after its last build, before touching any device, client or timer; the measurement then runs alone and finds every object cached. A build failure FAILs the test without its serial run. With `NORTHLIGHT_FIXTURE_CACHE=0` there is no build phase |
 | `slow` | started first until the runner has a recorded duration for it |
 | `manual` | needs arguments; runs only when named (`affected_tests.py --run` leaves it out) |
 | `known-fail=<reason>` | last on the line; fails at the current version for a known reason (listed in [KNOWN_FAILURES.md](KNOWN_FAILURES.md)): still runs, reported XFAIL (XPASS if it passes, then remove the tag), does not fail the run |
@@ -205,6 +227,7 @@ the native animated draw stream or measure game FPS. The selected map needs scen
    the runner must find; a deleted or unlisted test stops the run) includes it.
 3. Name the source files the test protects in the test (that is how `affected_tests.py` finds it).
    Basenames of sources, shaders, scripts and tests are unique (`scripts/check_layout.py`).
+   Compile fixtures with `fp.build_fixture`, not `subprocess.run`, and tag long `timing` tests `prebuild`.
 
 About 50 `tests/test_*.cpp` files have no Python runner: they are built by hand as their docs
 describe (for example [support/gpu_profile/README.md](support/gpu_profile/README.md)).

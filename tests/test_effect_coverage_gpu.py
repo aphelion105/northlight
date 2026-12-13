@@ -50,9 +50,9 @@ for sm in (2, 3):
     compiler.compile(source, 'NativeMRT', f'ps_{sm}_0', out/f'native-mrt{sm}.bin')
 exe = out/'effect-coverage.exe'
 x64 = os.environ.get('NORTHLIGHT_TEST_X64') == '1'
-subprocess.run([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu' if x64 else 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+fp.build_fixture([str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu' if x64 else 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
                 '-Wno-return-type', *fp.include_flags(), str(fp.TESTS/'effect_coverage_gpu.cpp'),
-                '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
+                '-luser32', '-o', str(exe)])
 backend = os.environ.get('NORTHLIGHT_TEST_D3D9', str(Path(os.environ['WINDIR'])/('System32' if x64 else 'SysWOW64')/'d3d9.dll'))
 run = subprocess.run([str(exe), str(fp.COMPILED), backend, str(out), os.environ.get('NORTHLIGHT_TEST_MRT_MSAA', '0')], cwd=out, text=True, capture_output=True, timeout=120)
 (out/'gpu.log').write_text(run.stdout+run.stderr)

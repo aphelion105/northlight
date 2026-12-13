@@ -33,10 +33,10 @@ def run(label, command, cwd=out, extra=None):
 
 try:
     exe = out/'celestial-controls.exe'
-    run('compile', [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
+    fp.build_fixture([fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    *fp.test_include_flags(), fp.TESTS/'celestial_controls_gpu.cpp',
-                   *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe])
+                   *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe], log=out/'compile.log')
     for msaa in [0, 2]:
         settings = out/f'settings-{msaa}'
         settings.mkdir()

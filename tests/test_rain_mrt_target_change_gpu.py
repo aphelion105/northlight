@@ -16,7 +16,7 @@ command=[fp.zig(),'c++','-target',('x86_64' if a.arch=='x64' else 'x86')+'-windo
          *['-I'+str(water/folder) for folder in ('src','integrations','generated')],
          fp.TESTS/'rain_mrt_target_change_gpu.cpp',*(fp.src(s) for s in sources),water/'src/surface_depth.cpp',water/'src/screen_pass.cpp',
          '-luser32','-luuid',*(['-ld3d11','-ldxgi'] if a.arch=='x64' else []),'-o',exe]
-with (out/'compile.log').open('w') as f:subprocess.run(list(map(str,command)),env=fp.zig_env(),stdout=f,stderr=subprocess.STDOUT,check=True,timeout=600)
+fp.build_fixture(command,log=out/'compile.log',timeout=600)
 backends=a.backend
 if not backends:
  backends=[Path(os.environ['WINDIR'])/('System32' if a.arch=='x64' else 'SysWOW64')/'d3d9.dll']

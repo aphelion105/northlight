@@ -45,7 +45,7 @@ for name, root in roots.items():
     command = [str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-UNDEBUG', '-Wno-microsoft-exception-spec',
                *(['-DNORTHLIGHT_RANGE_BASELINE=1'] if name == 'baseline' else []), *includes,
                str(fp.TESTS/'range_capture_gpu.cpp'), '-luser32', '-o', str(exe)]
-    subprocess.run(command, env=env, check=True)
+    fp.build_fixture(command, env=env)
     for pattern in patterns:
         result = subprocess.run([str(exe), str(backend), 'verify', pattern], cwd=out, env=env, text=True, capture_output=True, timeout=180)
         (out/(name+'-'+pattern+'.log')).write_text(result.stdout+result.stderr)

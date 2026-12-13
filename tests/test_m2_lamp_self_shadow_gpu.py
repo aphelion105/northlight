@@ -103,7 +103,7 @@ def compile_gpu(out,source_root=None):
     source=out/'lamp-gpu-stand.cpp'
     source.write_text((fp.TESTS/'m2_lamp_self_shadow_gpu.cpp').read_text().replace('../src/proxy/renderer.cpp',(source_root/'src/proxy/renderer.cpp').as_posix()))
     cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*includes,source,*(source_root/fp.src(s).relative_to(root) for s in sources),'-luser32','-luuid','-o',exe]
-    with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),check=True,env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,timeout=300)
+    fp.build_fixture(cmd,log=out/'compile.log',timeout=300)
     (out/'compile-command.json').write_text(json.dumps({'source_root':str(source_root),'command':list(map(str,cmd)),
         'executable_sha256':hashlib.sha256(exe.read_bytes()).hexdigest()},indent=2)+'\n')
     return exe

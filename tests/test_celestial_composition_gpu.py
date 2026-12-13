@@ -23,8 +23,8 @@ cases=[('sky_layer_capture_gpu.cpp',[]),
        ('celestial_fog_occlusion_gpu.cpp',['sky-before-WorldFog.bin'])]
 for source,arguments in cases:
     exe=out/(Path(source).stem+'.exe')
-    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
-                    '-Wno-return-type',*fp.include_flags(),str(fp.TESTS/source),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+    fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
+                    '-Wno-return-type',*fp.include_flags(),str(fp.TESTS/source),'-luser32','-o',str(exe)])
     args=[str(argument if isinstance(argument,Path) else baseline/argument) for argument in arguments]
     subprocess.run([str(exe),backend,*args],cwd=out,check=True,timeout=90)
 print('PASS six celestial production-shader and layer-capture replay families')

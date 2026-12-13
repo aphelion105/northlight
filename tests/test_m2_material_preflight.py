@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib timing
+# northlight-test: requires=windows-gpu,zig,client,stormlib timing prebuild
 """Paired M2 material and receiver captures, exact outputs in all three modes."""
 from pathlib import Path
 import subprocess, sys

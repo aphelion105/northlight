@@ -13,10 +13,14 @@ test's own files are its siblings in tests/.
 """
 import configparser
 import contextlib
+import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
@@ -416,6 +420,287 @@ def use_source_modules():
     for d in reversed([*SCRIPT_DIRS, *LEGACY_DIRS]):
         if str(d) not in sys.path:
             sys.path.insert(1, str(d))
+
+
+# ---- fixture build cache ----
+#
+# GPU test fixtures are `zig c++ ... -o exe` commands. build_fixture() splits one into a compile per
+# source plus a link and keeps each object under a key made of its inputs, so a source that did not
+# change (a fixture of an earlier run, or one of the sources every fixture lists) is not compiled again.
+
+FIXTURE_CACHE_LIMIT = 5 << 30   # bytes kept by prune_fixture_cache
+_TWO_TOKEN_FLAGS = {'-I', '-D', '-U', '-L', '-include', '-isystem', '-target', '-x'}
+_COMPILED_SUFFIXES = {'.cpp', '.cc', '.cxx', '.c'}
+_hash_memo = {}
+
+
+def fixture_cache_dir():
+    """Where compiled fixture objects are kept, or None when NORTHLIGHT_FIXTURE_CACHE=0.
+
+    NORTHLIGHT_FIXTURE_CACHE=<folder> picks another folder (`run_tests.py --strict` gives each run a
+    fresh one, so the gate stays a cold build). The default is out/fixture-cache."""
+    value = os.environ.get('NORTHLIGHT_FIXTURE_CACHE')
+    if value == '0':
+        return None
+    return Path(value) if value else out() / 'fixture-cache'
+
+
+def build_only_done():
+    """End a script that has built its fixtures when run_tests.py only wants the build.
+
+    The runner's build phase sets NORTHLIGHT_TEST_BUILD_ONLY=1 for `timing` tests, so their compiles run
+    in the parallel pool; the measurement then runs alone and finds every object cached. Call it after
+    the last build and before anything that touches a device, the client or a timer."""
+    if os.environ.get('NORTHLIGHT_TEST_BUILD_ONLY') == '1':
+        raise SystemExit(0)
+
+
+def _file_sha(path):
+    path = Path(path)
+    stat = path.stat()
+    stamp = (str(path), stat.st_mtime_ns, stat.st_size)
+    if stamp not in _hash_memo:
+        _hash_memo[stamp] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return _hash_memo[stamp]
+
+
+def _output_folder_spellings():
+    folder = os.environ.get('NORTHLIGHT_TEST_OUTPUT_DIR')
+    if not folder:
+        return []
+    resolved = Path(folder).resolve()
+    return sorted({str(resolved), resolved.as_posix(), str(folder), Path(folder).as_posix()}, key=len, reverse=True)
+
+
+def _normalize(text):
+    """The test's output folder as '<out>', so a key does not depend on the run that built it."""
+    for spelling in _output_folder_spellings():
+        text = text.replace(spelling, '<out>')
+    return text
+
+
+def _expand(text):
+    folder = os.environ.get('NORTHLIGHT_TEST_OUTPUT_DIR')
+    return text.replace('<out>', str(Path(folder).resolve())) if folder else text
+
+
+def _parse_depfile(text):
+    """The paths a Makefile-style dependency file lists after its target."""
+    text = text.replace('\\\r\n', ' ').replace('\\\n', ' ')
+    rest = text.partition(': ')[2]
+    paths, current, i = [], [], 0
+    while i < len(rest):
+        c = rest[i]
+        if c == '\\' and rest[i + 1:i + 2] == ' ':
+            current.append(' ')
+            i += 1
+        elif c.isspace():
+            if current:
+                paths.append(''.join(current))
+                current = []
+        else:
+            current.append(c)
+        i += 1
+    return paths + (([''.join(current)]) if current else [])
+
+
+def _split_command(args):
+    """(flags, sources, link_inputs, exe) of `zig c++` arguments; a flag's separate value stays with it."""
+    flags, sources, link_inputs, exe, i = [], [], [], None, 0
+    while i < len(args):
+        a = args[i]
+        if a == '-o':
+            exe, i = args[i + 1], i + 2
+        elif a in _TWO_TOKEN_FLAGS:
+            flags, i = flags + [a, args[i + 1]], i + 2
+        elif a.startswith('-'):
+            flags, i = flags + [a], i + 1
+        else:
+            (sources if Path(a).suffix.lower() in _COMPILED_SUFFIXES else link_inputs).append(a)
+            i += 1
+    if exe is None:
+        raise ValueError('build_fixture needs -o <exe>')
+    return flags, sources, link_inputs, exe
+
+
+def _compile_flags(flags):
+    """The flags that matter to a compile: everything except libraries, library folders and linker options."""
+    kept, i = [], 0
+    while i < len(flags):
+        if flags[i] in _TWO_TOKEN_FLAGS:
+            kept += flags[i:i + 2]
+            i += 2
+        else:
+            if not flags[i].startswith(('-l', '-L', '-Wl,')):
+                kept.append(flags[i])
+            i += 1
+    return kept
+
+
+def _key_flags(flags):
+    """Compile flags as the cache key sees them: order of unrelated flags and repeated -I folders do not matter.
+
+    The order of the distinct include folders does (it is the search order)."""
+    includes, others, i = [], [], 0
+    while i < len(flags):
+        f = flags[i]
+        if f in ('-I', '-isystem'):
+            includes.append((f, _normalize(flags[i + 1])))
+            i += 2
+        elif f.startswith('-I') and len(f) > 2:
+            includes.append(('-I', _normalize(f[2:])))
+            i += 1
+        elif f in _TWO_TOKEN_FLAGS:
+            others.append(f'{f} {_normalize(flags[i + 1])}')
+            i += 2
+        else:
+            others.append(_normalize(f))
+            i += 1
+    return [sorted(others), list(dict.fromkeys(includes))]
+
+
+class _Build:
+    """One build_fixture call: runs its commands, collects their output, counts cache hits and misses."""
+
+    def __init__(self, env, timeout):
+        self.env, self.timeout, self.output, self.commands = env, timeout, [], []
+        self.hits = self.misses = 0
+
+    def run(self, command):
+        command = [str(c) for c in command]
+        self.commands.append(command)
+        result = subprocess.run(command, env=self.env, capture_output=True, timeout=self.timeout)
+        self.output.append((result.stdout + result.stderr).decode('utf-8', 'replace'))
+        if result.returncode:
+            raise subprocess.CalledProcessError(result.returncode, command, output=''.join(self.output))
+
+
+def prune_fixture_cache(limit=FIXTURE_CACHE_LIMIT):
+    """Delete the least recently used cache entries until the cache fits in `limit` bytes."""
+    cache = fixture_cache_dir()
+    if not cache or not cache.is_dir():
+        return
+    entries = []
+    for d in cache.iterdir():
+        if d.is_dir() and not d.name.startswith('.'):
+            try:
+                entries.append((d.stat().st_mtime, sum(f.stat().st_size for f in d.iterdir()), d))
+            except OSError:
+                pass
+    total = sum(size for _, size, _ in entries)
+    for _, size, d in sorted(entries):
+        if total <= limit:
+            break
+        shutil.rmtree(d, ignore_errors=True)
+        total -= size
+
+
+def _cached_object(build, cache, key, compile_command, system_root):
+    """The object for `key`, compiled unless an entry exists whose every input file still matches.
+
+    An entry holds the object and deps.json (the files the compiler read, with their hashes; paths under
+    the test output folder are stored as '<out>'). One builder per key at a time: the others wait for it."""
+    entry, lock = cache / key, cache / (key + '.lock')
+
+    def valid():
+        try:
+            deps = json.loads((entry / 'deps.json').read_text(encoding='utf-8'))
+            if (entry / 'o.obj').is_file() and all(_file_sha(_expand(p)) == h for p, h in deps.items()):
+                os.utime(entry)
+                return entry / 'o.obj'
+        except (OSError, ValueError):
+            pass
+        return None
+
+    cache.mkdir(parents=True, exist_ok=True)
+    while True:
+        found = valid()
+        if found:
+            build.hits += 1
+            return found
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > 1800:   # left by a builder that died
+                    lock.unlink()
+            except OSError:
+                pass
+            time.sleep(0.25)
+    try:
+        found = valid()
+        if found:
+            build.hits += 1
+            return found
+        build.misses += 1
+        scratch = cache / f'.tmp-{uuid.uuid4().hex}'
+        scratch.mkdir()
+        try:
+            build.run(compile_command(scratch / 'o.obj', scratch / 'o.d'))
+            deps = {_normalize(p): _file_sha(p)
+                    for p in _parse_depfile((scratch / 'o.d').read_text(encoding='utf-8', errors='replace'))
+                    if Path(p).is_file() and not (system_root and str(Path(p)).startswith(system_root))}
+            (scratch / 'o.d').unlink()
+            (scratch / 'deps.json').write_text(json.dumps(deps), encoding='utf-8')
+            if entry.exists():
+                shutil.rmtree(entry, ignore_errors=True)
+            os.replace(scratch, entry)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+        return entry / 'o.obj'
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+
+
+def build_fixture(command, *, env=None, log=None, timeout=None):
+    """Build the test executable of `zig c++ <flags> <sources> <libraries> -o <exe>`; returns the exe path.
+
+    Each source is compiled to an object kept in fixture_cache_dir(), keyed by the zig version, the compile
+    flags and the content of every file the compiler read (-MD), so an unchanged source is not compiled
+    again, in this run or the next. The objects are linked with the original flags. With
+    NORTHLIGHT_FIXTURE_CACHE=0 the command runs exactly as given. Compiler output goes to `log` (a path)
+    or, without one, to stdout; a failure raises subprocess.CalledProcessError."""
+    command = [str(c) for c in command]
+    started = time.perf_counter()
+    build = _Build(env if env is not None else zig_env(), timeout)
+    cache = fixture_cache_dir()
+    flags, sources, link_inputs, exe = _split_command(command[2:])
+    failure = None
+    try:
+        if cache is None:
+            build.run(command)
+        else:
+            compile_flags = _compile_flags(flags)
+            system_root = str(Path(command[0]).parent) if Path(command[0]).parent != Path('.') else None
+            quiet = '-Wno-unused-command-line-argument'
+            objects = []
+            for source in sources:
+                key = hashlib.sha256(json.dumps([ZIG_VERSION, _key_flags(compile_flags), _normalize(source)]).encode()).hexdigest()[:32]
+                objects.append(_cached_object(
+                    build, cache, key,
+                    lambda obj, dep, source=source: [command[0], 'c++', *compile_flags, quiet, '-c', '-MD', '-MF', dep, '-o', obj, source],
+                    system_root))
+            build.run([command[0], 'c++', *flags, quiet, *objects, *link_inputs, '-o', exe])
+    except subprocess.CalledProcessError as e:
+        failure = e
+    text = ''.join(build.output) if failure is None else failure.output
+    if log:
+        Path(log).write_text(text, encoding='utf-8')
+    elif text:
+        print(text, end='', flush=True)
+    folder = os.environ.get('NORTHLIGHT_TEST_OUTPUT_DIR')
+    if folder:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        with open(Path(folder) / 'fixture-builds.jsonl', 'a', encoding='utf-8') as f:
+            f.write(json.dumps(dict(exe=exe, seconds=round(time.perf_counter() - started, 2), hits=build.hits,
+                                    misses=build.misses, ok=failure is None, commands=build.commands)) + '\n')
+    if failure:
+        raise failure
+    return Path(exe)
 
 
 if __name__ == '__main__':

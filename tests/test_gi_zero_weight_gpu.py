@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild
 """Compare every GI output with and without skipping zero-support visibility.
 
 Synthetic resident/missing/occluded/fading probes, not a gameplay FPS test.
@@ -119,7 +119,8 @@ def main():
     inputs = {str(path): sha(path) for path in [Path(__file__), ROOT/'tests/shader_optimizations_gpu.cpp', ROOT/'tests/composite_distance_gpu.cpp', *backends, *shader_inputs, *[candidate/f'{e}.bin' for e in entries], *[reference/f'{e}.bin' for e in entries]]}
     cases, count = fixtures(out, a.benchmark, a.fp32)
     exe = out/'gi-oracle.exe'
-    subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', *fp.test_include_flags(), str(ROOT/'tests/shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
+    fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17', *fp.test_include_flags(), str(ROOT/'tests/shader_optimizations_gpu.cpp'), '-luser32', '-o', str(exe)])
+    fp.build_only_done()
     report = dict(pass_=False, scope=__doc__, reference=a.reference or 'all probe visibility reads', inputs=inputs, control=a.control, benchmark=a.benchmark, output_bits=32 if a.fp32 else 16, runs=[])
     try:
         for i, backend in enumerate(backends):

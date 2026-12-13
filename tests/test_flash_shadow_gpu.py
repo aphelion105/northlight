@@ -9,7 +9,7 @@ out=fp.output_dir()/'flash-shadow-gpu';out.mkdir(parents=True,exist_ok=True)
 sources=['world_gi.cpp','world_mesh_plan.cpp','static_shadow_scene.cpp','settings_overlay.cpp','settings_panel.cpp','imgui.cpp','imgui_draw.cpp','imgui_tables.cpp','imgui_widgets.cpp','imgui_impl_dx9.cpp']
 exe=out/'flash-shadow-gpu.exe'
 command=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*fp.test_include_flags(),fp.TESTS/'flash_shadow_gpu.cpp',*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
-subprocess.run(list(map(str,command)),check=True,timeout=240)
+fp.build_fixture(command,timeout=240)
 if '--compile-only' in sys.argv:raise SystemExit(0)
 for index,backend in enumerate([fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
     settings=out/f'settings-{index}';settings.mkdir(exist_ok=True)

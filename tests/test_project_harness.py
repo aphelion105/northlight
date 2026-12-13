@@ -312,6 +312,106 @@ class ProjectHarness(unittest.TestCase):
         with self.assertRaises(SystemExit) as error:self.invoke('--suite','source')
         self.assertEqual(error.exception.code,2);self.run.assert_not_called()
 
+    def record_calls(self,tag='# northlight-test: timing prebuild\n',build_code=0,hook=None):
+        """Tag the sample test and stub execute(); returns the list of (test name, BUILD_ONLY set, env) per call."""
+        self.test.write_text(tag);calls=[]
+        def run(command,**kwargs):
+            env=kwargs['env'];build='NORTHLIGHT_TEST_BUILD_ONLY' in env
+            calls.append((Path(command[-1]).name,build,env))
+            if hook:hook(Path(command[-1]).name,build,env)
+            return subprocess.CompletedProcess([],build_code if build else 0)
+        self.run.side_effect=run
+        return calls
+
+    def test_prebuild_test_builds_in_the_pool_then_runs_serially(self):
+        calls=self.record_calls()
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None);runner.os.environ.pop('NORTHLIGHT_TEST_BUILD_ONLY',None)
+            self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertEqual([c[1] for c in calls],[True,False])
+        build,real=calls[0][2],calls[1][2]
+        self.assertEqual(build['NORTHLIGHT_TEST_BUILD_ONLY'],'1')
+        self.assertEqual(Path(build['NORTHLIGHT_TEST_OUTPUT_DIR']).parts[-2:],('.build','test_sample'))
+        self.assertNotIn('NORTHLIGHT_TEST_BUILD_ONLY',real)
+        self.assertEqual(Path(real['NORTHLIGHT_TEST_OUTPUT_DIR']),self.output/'test_sample')
+        self.assertTrue((self.output/'logs/test_sample.build.log').is_file());self.assertTrue((self.output/'logs/test_sample.log').is_file())
+
+    def test_serial_timing_run_waits_for_every_build_and_parallel_test(self):
+        self.add_test('test_other.py');events=[];lock=threading.Lock()
+        def hook(name,build,env):
+            with lock:events.append(('start',name,build))
+            time.sleep(.2)
+            with lock:events.append(('end',name,build))
+        self.record_calls(hook=hook)
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
+            self.assertEqual(self.invoke('--suite','source','-j','2'),0)
+        serial=events.index(('start','test_sample.py',False))
+        self.assertEqual(events[serial+1:],[('end','test_sample.py',False)])
+        self.assertEqual(sorted(e[:2]+(e[2],) for e in events[:serial]),sorted(
+            [('end','test_sample.py',True),('end','test_other.py',False),('start','test_sample.py',True),('start','test_other.py',False)]))
+
+    def test_failed_build_fails_the_test_without_a_serial_run(self):
+        calls=self.record_calls(build_code=1)
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
+            self.assertEqual(self.invoke('--suite','source'),1)
+        self.assertEqual(self.report()['tests'][self.test.name]['status'],'FAIL')
+        self.assertEqual([c[1] for c in calls],[True])
+
+    def test_timing_test_without_prebuild_runs_once_without_build_only(self):
+        calls=self.record_calls('# northlight-test: timing\n')
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
+            self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertEqual([c[1] for c in calls],[False])
+
+    def test_prebuild_needs_the_fixture_cache(self):
+        calls=self.record_calls()
+        with mock.patch.dict(runner.os.environ,{'NORTHLIGHT_FIXTURE_CACHE':'0'}):
+            self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertEqual([c[1] for c in calls],[False])
+
+    def test_strict_gives_the_run_a_fresh_fixture_cache_unless_disabled(self):
+        calls=self.record_calls('# northlight-test:\n')
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
+            self.assertEqual(self.invoke('--suite','source'),0)
+            self.assertEqual(Path(calls[-1][2]['NORTHLIGHT_FIXTURE_CACHE']),self.root/'out/fixture-cache')   # fixed for every script
+        self.output=self.root/'out/run2'
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ['NORTHLIGHT_FIXTURE_CACHE']=str(self.root/'elsewhere')
+            self.assertEqual(self.invoke('--suite','source','--strict'),0)
+            self.assertEqual(Path(calls[-1][2]['NORTHLIGHT_FIXTURE_CACHE']),self.output/'fixture-cache')
+        self.output=self.root/'out/run3'
+        with mock.patch.dict(runner.os.environ,{'NORTHLIGHT_FIXTURE_CACHE':'0'}):
+            self.assertEqual(self.invoke('--suite','source','--strict'),0)
+            self.assertEqual(calls[-1][2]['NORTHLIGHT_FIXTURE_CACHE'],'0')
+
+    def test_report_carries_fixture_build_seconds_and_cache_counts(self):
+        self.add_test('test_other.py')
+        def hook(name,build,env):
+            if name!=self.test.name:return
+            folder=Path(env['NORTHLIGHT_TEST_OUTPUT_DIR']);folder.mkdir(parents=True,exist_ok=True)
+            record={'seconds':2.5,'hits':1,'misses':3} if build else {'seconds':0.5,'hits':4,'misses':0}
+            (folder/'fixture-builds.jsonl').write_text(json.dumps(record)+'\n')
+        self.record_calls(hook=hook)
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
+            self.assertEqual(self.invoke('--suite','source'),0)
+        tests=self.report()['tests'];keys=('build_seconds','fixture_cache_hits','fixture_cache_misses')
+        self.assertEqual([tests[self.test.name][k] for k in keys],[3.0,5,3])
+        self.assertEqual([tests['test_other.py'][k] for k in keys],[0,0,0])
+
+    def test_passing_build_run_leaves_no_build_folder(self):
+        def hook(name,build,env):
+            if build:(Path(env['NORTHLIGHT_TEST_OUTPUT_DIR'])/'objects').mkdir(parents=True)
+        self.record_calls(hook=hook)
+        with mock.patch.dict(runner.os.environ):
+            runner.os.environ.pop('NORTHLIGHT_FIXTURE_CACHE',None)
+            self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertFalse((self.output/'.build/test_sample').exists())
+
 
 class TestClientInputs(unittest.TestCase):
     def test_config_visible_to_concurrent_probes(self):
@@ -360,6 +460,180 @@ class TestClientInputs(unittest.TestCase):
                 write()
                 with self.assertRaisesRegex(SystemExit, '0 variants'):
                     asset_hashes.resolve(Path(tmp) / 'test_lights.py', mock.Mock())
+
+
+import json, os, re, shutil, subprocess, tempfile, threading, time
+from pathlib import Path
+from unittest import mock
+import northlight_paths as fp
+
+
+class FixtureBuild(unittest.TestCase):
+    """build_fixture: one `zig c++` command becomes cached per-source compiles plus a link."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.src = self.root / 'src'
+        self.src.mkdir()
+        (self.src / 'a.cpp').write_text('#include "h.h"\nA')
+        (self.src / 'b.cpp').write_text('B')
+        (self.src / 'h.h').write_text('H1')
+        self.out = self.root / 'out'
+        self.out.mkdir()
+        self.calls = []
+        self.lock = threading.Lock()
+        patches = [mock.patch.object(fp.subprocess, 'run', self.fake_run),
+                   mock.patch.dict(os.environ, {'NORTHLIGHT_FIXTURE_CACHE': str(self.root / 'cache'),
+                                                'NORTHLIGHT_TEST_OUTPUT_DIR': str(self.out)})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_run(self, command, env=None, capture_output=None, timeout=None):
+        with self.lock:
+            self.calls.append(command)
+        if '-c' in command:
+            source = Path(command[-1])
+            obj = Path(command[command.index('-o') + 1])
+            dep = Path(command[command.index('-MF') + 1])
+            includes = [command[i + 1] for i, c in enumerate(command) if c == '-I']
+            headers = [Path(d) / n for n in re.findall(r'#include "(.*?)"', source.read_text()) for d in includes if (Path(d) / n).is_file()]
+            obj.write_text(source.read_text() + ''.join(h.read_text() for h in headers))
+            dep.write_text(f'{obj.as_posix()}: \\\n  ' + ' \\\n  '.join(p.as_posix() for p in [source, *headers]) + '\n')
+            time.sleep(0.05)
+        else:
+            objects = [a for a in command if a.endswith('.obj')]
+            Path(command[command.index('-o') + 1]).write_text('|'.join(Path(o).read_text() for o in objects))
+        return subprocess.CompletedProcess(command, 0, b'', b'')
+
+    def build(self, flags=(), sources=('a.cpp', 'b.cpp')):
+        command = ['zig', 'c++', '-target', 'x86-windows-gnu', *flags, '-I', str(self.src),
+                   *(str(self.src / s) for s in sources), '-luser32', '-o', str(self.out / 'x.exe')]
+        self.calls.clear()
+        exe = fp.build_fixture(command, env={})
+        return exe, [c for c in self.calls if '-c' in c]
+
+    def test_unchanged_inputs_are_not_compiled_again(self):
+        exe, compiles = self.build()
+        self.assertEqual(len(compiles), 2)
+        self.assertIn('H1', exe.read_text())
+        _, compiles = self.build()
+        self.assertEqual(compiles, [])
+        self.assertEqual(len(self.calls), 1)   # the link only
+
+    def test_link_keeps_the_flags_and_libraries(self):
+        self.build(['-O2'])
+        link = self.calls[-1]
+        self.assertIn('-O2', link)
+        self.assertIn('-luser32', link)
+        self.assertNotIn('-luser32', next(c for c in self.calls if '-c' in c))
+
+    def test_changed_header_recompiles_only_its_users(self):
+        self.build()
+        (self.src / 'h.h').write_text('H2')
+        exe, compiles = self.build()
+        self.assertEqual([Path(c[-1]).name for c in compiles], ['a.cpp'])
+        self.assertIn('H2', exe.read_text())
+        self.assertNotIn('H1', exe.read_text())
+
+    def test_changed_flag_misses(self):
+        self.build(['-O2'])
+        self.assertEqual(len(self.build(['-O0'])[1]), 2)
+        self.assertEqual(len(self.build(['-O2'])[1]), 0)
+
+    def test_zig_version_is_part_of_the_key(self):
+        self.build()
+        with mock.patch.object(fp, 'ZIG_VERSION', '9.9.9'):
+            self.assertEqual(len(self.build()[1]), 2)
+
+    def test_flag_order_and_repeated_include_folders_do_not_split_the_cache(self):
+        self.build(['-O2', '-std=c++17'])
+        compiles = self.build(['-std=c++17', '-I', str(self.src), '-O2'])[1]   # -I src is already there
+        self.assertEqual(compiles, [])
+        other = self.root / 'other'
+        other.mkdir()
+        self.assertEqual(len(self.build(['-O2', '-std=c++17', '-I', str(other)])[1]), 2)   # a new folder is a new key
+
+    def test_same_sources_are_shared_between_fixtures(self):
+        self.build(sources=('a.cpp', 'b.cpp'))
+        self.assertEqual(len(self.build(sources=('b.cpp',))[1]), 0)
+
+    def test_cache_is_independent_of_the_output_folder_of_the_run(self):
+        generated = self.out / 'gen'
+        generated.mkdir()
+        (generated / 'g.h').write_text('G')
+        (self.src / 'c.cpp').write_text('#include "g.h"\nC')
+        self.build_with_generated(generated)
+        other = self.root / 'out2'
+        (other / 'gen').mkdir(parents=True)
+        (other / 'gen' / 'g.h').write_text('G')
+        with mock.patch.dict(os.environ, {'NORTHLIGHT_TEST_OUTPUT_DIR': str(other)}):
+            self.assertEqual(self.build_with_generated(other / 'gen'), [])
+            (other / 'gen' / 'g.h').write_text('G changed')
+            self.assertEqual(len(self.build_with_generated(other / 'gen')), 1)
+
+    def build_with_generated(self, folder):
+        self.calls.clear()
+        fp.build_fixture(['zig', 'c++', '-I', str(folder), '-I', str(self.src), str(self.src / 'c.cpp'), '-o', str(folder / 'c.exe')], env={})
+        return [c for c in self.calls if '-c' in c]
+
+    def test_cache_off_runs_the_command_unchanged(self):
+        command = ['zig', 'c++', '-O2', str(self.src / 'a.cpp'), str(self.src / 'b.cpp'), '-o', str(self.out / 'x.exe')]
+        with mock.patch.dict(os.environ, {'NORTHLIGHT_FIXTURE_CACHE': '0'}):
+            fp.build_fixture(command, env={})
+        self.assertEqual(self.calls, [command])
+        self.assertFalse((self.root / 'cache').exists())
+
+    def test_concurrent_builds_of_one_key_both_succeed_and_compile_once(self):
+        errors = []
+
+        def work():
+            try:
+                fp.build_fixture(['zig', 'c++', '-I', str(self.src), str(self.src / 'a.cpp'), '-o', str(self.out / f'{threading.get_ident()}.exe')], env={})
+            except BaseException as e:
+                errors.append(e)
+        threads = [threading.Thread(target=work) for _ in range(4)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(errors, [])
+        self.assertEqual(len([c for c in self.calls if '-c' in c]), 1)
+
+    def test_compile_failure_raises_with_the_output_and_is_not_cached(self):
+        real = self.fake_run
+
+        def failing(command, **kwargs):
+            if '-c' in command:
+                return subprocess.CompletedProcess(command, 1, b'', b'error: nope')
+            return real(command, **kwargs)
+        with mock.patch.object(fp.subprocess, 'run', failing):
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                self.build()
+        self.assertIn('error: nope', caught.exception.output)
+        self.assertEqual(len(self.build()[1]), 2)
+
+    def test_log_and_build_record(self):
+        log = self.out / 'compile.log'
+        fp.build_fixture(['zig', 'c++', '-I', str(self.src), str(self.src / 'a.cpp'), '-o', str(self.out / 'x.exe')], env={}, log=log)
+        self.assertTrue(log.is_file())
+        record = json.loads((self.out / 'fixture-builds.jsonl').read_text().splitlines()[-1])
+        self.assertEqual((record['hits'], record['misses'], record['ok']), (0, 1, True))
+
+    def test_build_only_ends_the_script_only_when_asked(self):
+        fp.build_only_done()
+        with mock.patch.dict(os.environ, {'NORTHLIGHT_TEST_BUILD_ONLY': '1'}):
+            with self.assertRaises(SystemExit) as stop:
+                fp.build_only_done()
+        self.assertEqual(stop.exception.code, 0)
+
+    def test_prune_removes_the_least_recently_used_entries(self):
+        cache = self.root / 'cache'
+        for name, age in (('old', 100), ('new', 0)):
+            (cache / name).mkdir(parents=True)
+            (cache / name / 'o.obj').write_bytes(b'x' * 100)
+            os.utime(cache / name, (time.time() - age, time.time() - age))
+        fp.prune_fixture_cache(limit=150)
+        self.assertEqual([p.name for p in cache.iterdir()], ['new'])
 
 
 if __name__=='__main__':unittest.main()

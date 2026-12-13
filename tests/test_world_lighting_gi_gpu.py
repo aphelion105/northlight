@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client timing
+# northlight-test: requires=windows-gpu,zig,client timing prebuild
 """Compare merged unshadowed lighting/GI with separate production shaders."""
 from pathlib import Path
 import argparse
@@ -34,8 +34,8 @@ hashes = {str(p): sha(p) for p in inputs}
 exe = out / 'lighting-gi.exe'
 command = [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
            *fp.test_include_flags(), fp.TESTS / 'world_lighting_gi_gpu.cpp', '-luser32', '-o', exe]
-with (out / 'compile.log').open('w') as log:
-    subprocess.run(list(map(str, command)), env=fp.zig_env(), stdout=log, stderr=subprocess.STDOUT, check=True)
+fp.build_fixture(command, log=out / 'compile.log')
+fp.build_only_done()
 for index, backend in enumerate(backends):
     for timing in ([0, 1] if args.timing else [0]):
         run = out / f'{index}-{timing}';run.mkdir()

@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client,stormlib timing
+# northlight-test: requires=windows-gpu,zig,client,stormlib timing prebuild
 """Stock M2 source handoff, failed-proof reuse and bounded cold-source progress."""
 from pathlib import Path
 import subprocess

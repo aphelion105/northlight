@@ -25,8 +25,7 @@ def main():
                '-UNDEBUG', '-Wno-microsoft-exception-spec', *fp.test_include_flags(),
                str(fp.TESTS / 'model_normal_palette_gpu.cpp'), str(fp.src('world_gi.cpp')),
                '-luser32', '-luuid', '-o', str(exe)]
-    with (output / 'compile.log').open('w', encoding='utf-8') as log:
-        subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=240)
+    fp.build_fixture(command, env=env, log=output / 'compile.log', timeout=240)
     processes()
     result = subprocess.run([str(exe), str(backend.resolve())], env=env, cwd=output,
                             capture_output=True, timeout=120)

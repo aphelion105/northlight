@@ -22,7 +22,7 @@ exe = out / "water-distance.exe"
 command = [fp.zig(), "c++", "-O2", "-UNDEBUG", "-Wno-return-type", "-Wno-microsoft-exception-spec", "-target",
            fp.zig_target(), "-std=c++17", *fp.test_include_flags(),
            fp.TESTS / "water_distance_gpu.cpp", "-luser32", "-o", exe]
-subprocess.run(command, env=fp.zig_env(), check=True)
+fp.build_fixture(command)
 # Permit full-resolution 8x MSAA resources on the 32-bit client device.
 binary = bytearray(exe.read_bytes())
 flags = struct.unpack_from("<I", binary, 0x3c)[0] + 22

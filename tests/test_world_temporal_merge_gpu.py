@@ -78,10 +78,10 @@ def run(label, command, cwd):
 
 try:
     exe = out / 'temporal.exe'
-    run('compile', [fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
+    fp.build_fixture([fp.zig(), 'c++', '-target', fp.zig_target(), '-O2', '-UNDEBUG', '-std=c++17',
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    *fp.test_include_flags(), '-I' + str(fp.TESTS), fp.TESTS / 'world_temporal_merge_gpu.cpp',
-                   *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe], out)
+                   *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe], log=out/'compile.log')
     modes = {'reference': 'r', 'merged': 'm', 'zero-weight': 'z'}
     for name, backend in backends:
         for mode, directory in modes.items():

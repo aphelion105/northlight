@@ -53,9 +53,9 @@ def run(label, command):
 
 try:
     exe = out / 'composite.exe'
-    run('compile', [fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-fno-rtti',
+    fp.build_fixture([fp.zig(), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2', '-fno-rtti',
                    '-UNDEBUG', '-Wno-microsoft-exception-spec', *fp.include_flags(),
-                   fp.TESTS / 'world_composite_inputs_gpu.cpp', '-luser32', '-o', exe])
+                   fp.TESTS / 'world_composite_inputs_gpu.cpp', '-luser32', '-o', exe], log=out/'compile.log')
     data = bytearray(exe.read_bytes())
     offset = struct.unpack_from('<I', data, 0x3c)[0] + 22
     struct.pack_into('<H', data, offset, struct.unpack_from('<H', data, offset)[0] | 0x20)

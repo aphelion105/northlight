@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# northlight-test: requires=windows-gpu,zig timing
+# northlight-test: requires=windows-gpu,zig timing prebuild
 """Shared shadow resolve versus the existing actor/world passes, including GPU timing."""
 import argparse
 import hashlib
@@ -45,8 +45,8 @@ def main():
         report['shaders'][entry] = validate_assembly(out/(entry+'.bin.asm'),'ps_3_0',slot_limit=1024 if entry=='UnifiedDirectionalShadow' else 512)
     exe = out/'shared-directional.exe'
     cmd = [str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG','-Wno-return-type',*map(str,fp.test_include_flags()),str(fp.TESTS/'shared_directional_gpu.cpp'),'-luser32','-o',str(exe)]
-    with (out/'compile.log').open('w') as sink:
-        subprocess.run(cmd,env=fp.zig_env(),stdout=sink,stderr=subprocess.STDOUT,check=True,timeout=180)
+    fp.build_fixture(cmd,log=out/'compile.log',timeout=180)
+    fp.build_only_done()
     for i,backend in enumerate(a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']):
         run=out/str(i);run.mkdir();(run/'dxvk.conf').write_text('d3d9.presentInterval = 0\ndxvk.enableStateCache = False\n')
         env=os.environ.copy();env.update(DXVK_CONFIG_FILE=str(run/'dxvk.conf'),DXVK_LOG_PATH=str(run),DISABLE_VULKAN_OBS_CAPTURE='1')

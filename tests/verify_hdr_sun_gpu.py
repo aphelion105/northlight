@@ -36,7 +36,7 @@ def main():
     weak_source=out/'weak-daylight-sun.hlsl';weak_source.write_text(weak,encoding='utf-8',newline='\n')
     weak_binary=out/'weak-daylight-sun.bin';compiler.compile(weak_source,'CelestialDiscPS','ps_3_0',weak_binary);files.append(weak_binary)
     binary=out/'hdr_sun_glare_gpu.exe'
-    subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-fno-rtti',*fp.include_flags(),str(fp.TESTS/'hdr_sun_glare_gpu.cpp'),'-luser32','-o',str(binary)],env=fp.zig_env(),check=True)
+    fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-fno-rtti',*fp.include_flags(),str(fp.TESTS/'hdr_sun_glare_gpu.cpp'),'-luser32','-o',str(binary)])
     digest=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
     report=dict(source_sha256=digest(source),harness_sha256=digest(fp.TESTS/'hdr_sun_glare_gpu.cpp'),
                 executable_sha256=digest(binary),production_header_sha256=digest(fp.GENERATED/'celestial_disc_compiled_shaders.h'),

@@ -14,9 +14,8 @@ source = out / 'fog-disocclusion.cpp'
 support = (fp.TESTS / 'shadow_transition_gpu.cpp').read_text().split('int main(int argc,')[0]
 source.write_text(support + (fp.TESTS / 'fog_temporal_disocclusion_gpu.cpp').read_text(), encoding='utf-8')
 exe = out / 'fog-disocclusion.exe'
-subprocess.run([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2',
-                '-UNDEBUG', *fp.test_include_flags(), str(source), '-luser32', '-o', str(exe)],
-               env=fp.zig_env(), check=True)
+fp.build_fixture([str(fp.zig()), 'c++', '-target', fp.zig_target(), '-std=c++17', '-O2',
+                '-UNDEBUG', *fp.test_include_flags(), str(source), '-luser32', '-o', str(exe)])
 backends = [fp.system_d3d9(),
             fp.client_root() / 'renderer-backends/dxvk2/dxvk2_d3d9.dll',
             fp.client_root() / 'renderer-backends/dxvk/dxvk_d3d9.dll']

@@ -1,4 +1,4 @@
-# northlight-test: requires=windows-gpu,zig,client manual timing
+# northlight-test: requires=windows-gpu,zig,client manual timing prebuild
 """Actual stock M2 captures: fixed warm workload across pressure/recovery, paired GPU oracle."""
 from pathlib import Path
 from itertools import product
@@ -168,7 +168,8 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 inputs={str(f):sha(f) for f in [*overlay.glob('*.h'),*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.inl'),Path(__file__),header,test_cpp,ROOT/'tests/material_equal_depth_gpu.cpp',ROOT/'tests/model_normals_gpu.cpp',overlay/'auto_bump_renderer.h',fp.SHADERS/'auto_bump_normal.hlsl',out/'consumer.hlsl',out/'consumer.bin',out/'rigid.bin',out/'skin.bin',out/'alpha.bin']}
 target='x86_64-windows-gnu' if a.x64 else 'x86-windows-gnu'
 exe=out/'material-equal.exe';cmd=[fp.zig(),'c++','-target',target,'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-I'+str(overlay),*fp.test_include_flags(),'-I'+str(ROOT/'tests'),test_cpp,fp.src('world_gi.cpp'),'-luser32','-luuid','-o',exe]
-with (out/'compile.log').open('w') as log:subprocess.run(list(map(str,cmd)),env=fp.zig_env(),stdout=log,stderr=subprocess.STDOUT,check=True,timeout=300)
+fp.build_fixture(cmd,log=out/'compile.log',timeout=300)
+fp.build_only_done()
 games=processes();results=[]
 for index,backend in enumerate(a.backend):
  for count,negative in product(a.draws or [128 if a.benchmark else 8],[False,True] if a.negative_control else [False]):

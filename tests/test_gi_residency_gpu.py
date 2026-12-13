@@ -49,9 +49,9 @@ support = (fp.TESTS/'shadow_transition_gpu.cpp').read_text().split('int main(int
 source = out/'oracle.cpp'
 source.write_text(support+(fp.TESTS/'gi_residency_gpu.cpp').read_text())
 machine = 'x86' if args.arch == 'x86' else 'x86_64'
-subprocess.run([str(fp.zig()), 'c++', '-target', machine+'-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
+fp.build_fixture([str(fp.zig()), 'c++', '-target', machine+'-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
                 *fp.test_include_flags(), str(source),
-                str(fp.src('world_gi.cpp')), '-luser32', '-o', str(exe)], env=fp.zig_env(), check=True)
+                str(fp.src('world_gi.cpp')), '-luser32', '-o', str(exe)])
 backends = args.backend
 if not backends:
     runtime = args.backend_root or fp.client_root()/'renderer-backends'

@@ -19,7 +19,7 @@ assert 'if(surfaceVisible&&hdrSkyTarget){hdrSkyWritten=true;drawDisc(' in disc
 assert 'sky&&skyCaptured&&hdrSkyHasEmission()&&hdr.logical.MultiSampleType==' in source
 assert 'hdrSkyEmission=false;hdrSkyValid=true;' in source
 exe=out/'empty-sky.exe'
-subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec','-I'+str(out),*fp.test_include_flags(),str(fp.TESTS/'hdr_empty_sky_gpu.cpp'),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-return-type','-Wno-microsoft-exception-spec','-I'+str(out),*fp.test_include_flags(),str(fp.TESTS/'hdr_empty_sky_gpu.cpp'),'-luser32','-o',str(exe)])
 results=[]
 for name,backend in [('native',fp.system_d3d9()),('dxvk2',fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll'),('dxvk3',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll')]:
  processes();folder=out/name;folder.mkdir(exist_ok=True)

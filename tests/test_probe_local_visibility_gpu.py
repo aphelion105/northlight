@@ -1,4 +1,4 @@
-# northlight-test: requires=zig,windows-gpu,client timing
+# northlight-test: requires=zig,windows-gpu,client timing prebuild
 """FP16 visibility parity on D3D9/DXVK, plus optional isolated shader timings."""
 from pathlib import Path
 import argparse
@@ -40,8 +40,9 @@ import shutil
 shutil.copyfile(fp.COMPILED/'WorldGI.bin',out/'WorldGILocal.bin')
 stats['WorldGILocal']=validate_assembly(fp.COMPILED/'WorldGI.bin.asm','ps_3_0')
 exe=out/'visibility-gpu.exe'
-subprocess.run([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
-    *fp.test_include_flags(),str(fp.TESTS/'probe_local_visibility_gpu.cpp'),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)],env=fp.zig_env(),check=True)
+fp.build_fixture([str(fp.zig()),'c++','-target',fp.zig_target(),'-std=c++17','-O2','-UNDEBUG',
+    *fp.test_include_flags(),str(fp.TESTS/'probe_local_visibility_gpu.cpp'),str(fp.src('world_gi.cpp')),'-luser32','-o',str(exe)])
+fp.build_only_done()
 backends=args.backend or [fp.system_d3d9(),
     fp.client_root()/'renderer-backends/dxvk2/dxvk2_d3d9.dll',fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll']
 runs=[]

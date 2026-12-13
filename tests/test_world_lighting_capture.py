@@ -59,9 +59,7 @@ binary = folder / 'fixture-lighting-capture.exe'
 command = [str(fp.zig()), 'c++', '-target', 'x86_64-windows-gnu' if machine == 0x8664 else 'x86-windows-gnu', '-O2', '-UNDEBUG',
            '-Wno-microsoft-exception-spec', '-std=c++17', *fp.test_include_flags(),
            str(fp.TESTS / 'world_lighting_capture_gpu.cpp'), '-luser32', '-o', str(binary)]
-compiled = subprocess.run(command, env=environment, capture_output=True, text=True)
-(folder / 'compile.log').write_text(compiled.stdout + compiled.stderr, encoding='utf-8')
-assert compiled.returncode == 0, compiled.stdout + compiled.stderr
+fp.build_fixture(command, env=environment, log=folder / 'compile.log')
 compact = os.environ.get('NORTHLIGHT_CAPTURE_RAW') != '1'
 with fp.short_path(folder) as short:   # captures are written below folder; keep them under MAX_PATH
     run = subprocess.run([str(short / binary.name), str(short / private_backend.name), str(short), str(adapter), *(['compact'] if compact else [])],
