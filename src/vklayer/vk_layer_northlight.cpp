@@ -320,6 +320,8 @@ struct Device {
     LiveProjection liveProjection;
     LiveFog liveFog;
     FrameStats frameStats;
+    nlvk::SkyHold skyHold;
+    nlvk::HazeInputsHold hazeHold;
     std::atomic<bool> hazeActive{false};
     std::atomic<bool> worldFogActive{false};
     std::atomic<bool> fogDepthFilterActive{false};
@@ -1564,6 +1566,8 @@ void logViewDiagnostics(){
              m[0],m[1],m[2],m[3],m[4],m[5],m[6],m[7],m[8],m[9],m[10],m[11],m[12],m[13],m[14],m[15]);}
 }
 void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state);
+bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found);
+void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in);
 
 void requireDryFogCamera(nlvk::FrameState& state){
     if(!state.outdoorFog)return;
@@ -1578,15 +1582,22 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
     const nlvk::WorldRead r=nlvk::readWorld(next,&reject,cloudInputs);
-    if(worldFog)requireDryFogCamera(next);
     std::lock_guard<std::mutex> g(frameLock);
+    // A failed sky read with the camera read keeps the last good sky for a while rather than clearing every sky-gated effect.
+    dev->skyHold.use(next,dev->frameState.serial+1);
+    if(worldFog)requireDryFogCamera(next);
     next.projectionLive=updateLiveProjection(dev,next.projection);
     updateLiveFog(dev,next.fog);
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     nlvk::applyGpuFixture(next);
 #endif
-    if(opaqueInputs&&next.camera&&next.sky)readHazeInputs(dev,pass,next);
     next.serial=dev->frameState.serial+1;
+    // A pass that draws no usable model (a camera angle onto sky or empty ground) reads nothing; hold the last reading
+    // rather than switch off every effect gated on it.
+    nlvk::HazeInputs found;
+    const bool attempted=opaqueInputs&&next.camera&&next.sky;
+    const bool read=attempted&&readHazeCandidate(dev,pass,found);
+    if(const auto* use=dev->hazeHold.use(read?&found:nullptr,attempted,next.map,next.serial))useHazeInputs(next,*use);
     auto& st=dev->frameStats;
     if(r==nlvk::WorldRead::Ok){
         (next.source==nlvk::FrameState::Source::Stack?st.stack:st.basis)++;
@@ -1739,7 +1750,7 @@ void replayBegin(Device* dev,VkCommandBuffer cb,const VkCommandBufferBeginInfo* 
 
 // Colour, fog and projection must describe the same opaque model in this world pass.
 // The AO fallback can retain its previous values when these inputs are unavailable.
-void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state){
+bool readHazeCandidate(Device* dev,const OpenPass& pass,nlvk::HazeInputs& found){
     std::scoped_lock guard(replayLock,objectLock);
     for(VkCommandBuffer cb:pass.secondaries){
         const auto it=dev->replayLists.find(cb);
@@ -1773,11 +1784,21 @@ void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state){
             std::memcpy(projection,matrix,sizeof projection);std::memcpy(fog,ramp,sizeof fog);std::memcpy(rgb,colour,sizeof rgb);
             nlvk::Projection p;nlvk::Fog f;
             if(!projectionAt(projection,p)||!nlvk::fogFromRows(fog,rgb,f)||!f.on||!(f.y>0))continue;
-            state.hazeInputs=true;state.projectionLive=true;state.projection=p;state.fog=f;
-            std::memcpy(state.projectionRows,projection,sizeof projection);
-            return;
+            found.projection=p;found.fog=f;
+            std::memcpy(found.rows,projection,sizeof projection);
+            return true;
         }
     }
+    return false;
+}
+void useHazeInputs(nlvk::FrameState& state,const nlvk::HazeInputs& in){
+    state.hazeInputs=true;state.projectionLive=true;state.projection=in.projection;state.fog=in.fog;
+    std::memcpy(state.projectionRows,in.rows,sizeof state.projectionRows);
+}
+// This pass's reading only: no hold, for callers that need the current draw's evidence.
+void readHazeInputs(Device* dev,const OpenPass& pass,nlvk::FrameState& state){
+    nlvk::HazeInputs found;
+    if(readHazeCandidate(dev,pass,found))useHazeInputs(state,found);
 }
 // Journals a state command: into the active journal, else (a primary between world passes) into its primaryState.
 void replayKeep(VkCommandBuffer cb,ReplayOp&& op){

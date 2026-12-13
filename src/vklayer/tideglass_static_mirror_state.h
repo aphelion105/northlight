@@ -2,6 +2,7 @@
 #include "../gi/world_gi.h"
 #include "../shadows/shadow_cascades.h"
 #include "static_sun_rejection.h"
+#include "vklayer_logic.h"
 #include <atomic>
 #include <future>
 #include <limits>
@@ -20,7 +21,12 @@ struct Location {
     NorthlightGI::Vec3 eye;
     bool covers(const Location& next)const{
         const auto delta=next.eye-eye;
-        return !map.empty()&&map==next.map&&dot(delta,delta)<48.f*48.f;
+        return !map.empty()&&map==next.map&&nlvk::StaticMirrorRange::covers(dot(delta,delta));
+    }
+    // Still good enough to draw from while a mirror for `next` builds (covers() is the distance past which one is built).
+    bool serves(const Location& next)const{
+        const auto delta=next.eye-eye;
+        return !map.empty()&&map==next.map&&nlvk::StaticMirrorRange::serves(dot(delta,delta));
     }
 };
 

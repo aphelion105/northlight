@@ -177,6 +177,68 @@ static void fog(){
 }
 
 using nlvk::DrawClass;
+// The haze inputs come from the last model draws of a pass; a pass that draws none (noModels in the log, 2377 of 3600
+// passes in Trade District) must not drop the static shadows and fog for that pass.
+// The static sun mirror: past the rebuild distance the camera needs a new one, but the old one keeps serving (the sun shadows stay on)
+// out to the serve distance while it builds.
+static void staticMirrorRange(){
+    using nlvk::StaticMirrorRange;
+    CHECK(StaticMirrorRange::covers(0.f)&&StaticMirrorRange::covers(47.f*47.f));
+    CHECK(!StaticMirrorRange::covers(49.f*49.f));
+    CHECK(StaticMirrorRange::serves(0.f)&&StaticMirrorRange::serves(47.f*47.f));
+    CHECK(StaticMirrorRange::serves(49.f*49.f));      // past the rebuild distance: still served
+    CHECK(StaticMirrorRange::serves(95.f*95.f));
+    CHECK(!StaticMirrorRange::serves(97.f*97.f));     // far outside the built area: dropped
+    CHECK(StaticMirrorRange::Serve>StaticMirrorRange::Rebuild);
+}
+
+static void hazeHold(){
+    nlvk::HazeInputs a,b;
+    a.fog.on=true;a.fog.y=1.28f;a.fog.r=.3f;a.projection.nearZ=.2f;a.rows[3]=1.f;
+    b.fog.on=true;b.fog.y=1.5f;b.fog.r=.1f;b.projection.nearZ=.3f;b.rows[3]=2.f;
+    const auto Hold=nlvk::HazeInputsHold::HoldPasses;
+    {   // A pass with no candidate keeps the last reading (a camera angle that draws no usable model).
+        nlvk::HazeInputsHold hold;
+        const auto* got=hold.use(&a,true,"Azeroth",1);
+        CHECK(got&&got->fog.y==1.28f&&got->rows[3]==1.f);
+        got=hold.use(nullptr,true,"Azeroth",2);
+        CHECK(got&&got->fog.on&&got->fog.y==1.28f&&got->fog.r==.3f&&got->projection.nearZ==.2f&&got->rows[3]==1.f);
+        got=hold.use(nullptr,true,"Azeroth",1+Hold);
+        CHECK(got&&got->fog.y==1.28f);                  // the last pass inside the hold
+        CHECK(!hold.use(nullptr,true,"Azeroth",2+Hold));   // past it
+        CHECK(!hold.use(nullptr,true,"Azeroth",3+Hold));   // and it stays gone
+        CHECK(hold.use(&b,true,"Azeroth",4+Hold));         // until a new reading
+    }
+    {   // Nothing was ever read: nothing to hold.
+        nlvk::HazeInputsHold hold;
+        CHECK(!hold.use(nullptr,true,"Azeroth",1));
+    }
+    {   // A fresh reading always replaces the held one, and restarts the hold.
+        nlvk::HazeInputsHold hold;
+        hold.use(&a,true,"Azeroth",1);
+        const auto* got=hold.use(&b,true,"Azeroth",5);
+        CHECK(got&&got->fog.y==1.5f&&got->rows[3]==2.f);
+        got=hold.use(nullptr,true,"Azeroth",5+Hold);
+        CHECK(got&&got->fog.y==1.5f);
+        CHECK(!hold.use(nullptr,true,"Azeroth",6+Hold));
+    }
+    {   // A map change, or no camera/sky read, ends the hold at once.
+        nlvk::HazeInputsHold hold;
+        hold.use(&a,true,"Azeroth",1);
+        CHECK(!hold.use(nullptr,true,"Kalimdor",2));
+        CHECK(!hold.use(nullptr,true,"Azeroth",3));        // the old reading is gone, not parked
+        hold.use(&a,true,"Azeroth",4);
+        CHECK(!hold.use(nullptr,false,"Azeroth",5));
+        CHECK(!hold.use(nullptr,true,"Azeroth",6));
+        CHECK(!hold.use(&a,false,"Azeroth",7));            // no world read: even a fresh reading is not used
+        hold.use(&a,true,"Azeroth",8);
+        const auto* got=hold.use(&b,true,"Kalimdor",9);    // a reading on the new map is used at once
+        CHECK(got&&got->fog.y==1.5f);
+        CHECK(hold.use(nullptr,true,"Kalimdor",10));
+        CHECK(!hold.use(nullptr,true,"Azeroth",11));
+    }
+}
+
 static DrawClass record(std::initializer_list<const char*> names){
     std::vector<std::string> v(names.begin(),names.end());
     return nlvk::shaderRecordClass(v);
@@ -1005,7 +1067,7 @@ int main(int argc,char** argv){
     actorSelection();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();receiverKinds();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();receiverKinds();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

@@ -34,6 +34,38 @@ struct FrameState {
     bool hazeInputs=false;  // projection and fog from one opaque draw executed in this world pass
 };
 
+// The sky block read can fail for a few passes (the engine rewrites the block under the double read, or the block's own camera copy
+// lags the camera) while the camera and map read fine, and every effect gated on the outdoor sky (haze, sun shadows, fog) would
+// switch off with it. This keeps the last good sky for a bounded number of passes (3600: about 15 s at 240 passes/s) while the map
+// is the same and the camera is within the sky block's own camera tolerance of where the sky was last read.
+class SkyHold {
+public:
+    static constexpr unsigned long long HoldPasses=3600;
+    // Call once per world pass right after the world read. A pass with a good sky is remembered; a pass whose sky read failed gets
+    // the held sky when it is still good. Returns whether the held sky was used.
+    bool use(FrameState& s,unsigned long long serial){
+        if(!s.camera){valid_=false;return false;}
+        if(s.sky){held_=s;seen_=serial;valid_=true;return false;}
+        if(valid_&&std::strncmp(held_.map,s.map,sizeof s.map)!=0)valid_=false;
+        if(!valid_||serial-seen_>HoldPasses){valid_=false;return false;}
+        float away=0;
+        for(unsigned i=0;i<3;++i){const float d=s.position[i]-held_.position[i];away+=d*d;}
+        const float range=NorthlightWmoContext::SkyCameraTolerance;
+        if(!(away<=range*range))return false;
+        s.sky=true;s.outdoorFog=held_.outdoorFog;
+        std::memcpy(s.lightDirection,held_.lightDirection,sizeof s.lightDirection);
+        std::memcpy(s.direct,held_.direct,sizeof s.direct);
+        std::memcpy(s.ambient,held_.ambient,sizeof s.ambient);
+        s.dayFraction=held_.dayFraction;s.fogGround=held_.fogGround;s.storm=held_.storm;
+        s.cloudBands=held_.cloudBands;s.cloudWeather=held_.cloudWeather;
+        return true;
+    }
+private:
+    FrameState held_;
+    unsigned long long seen_=0;
+    bool valid_=false;
+};
+
 enum class WorldRead {Ok,NoClient,NoVulkanDevice,Scene,AttachedCamera,View};
 inline const char* worldReadName(WorldRead r){
     switch(r){

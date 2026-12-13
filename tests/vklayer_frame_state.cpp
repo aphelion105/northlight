@@ -402,6 +402,50 @@ static void testFrameState(){
     CHECK(nlvk::readWorld(live)==nlvk::WorldRead::NoClient);
 }
 
+// The sky block read can fail for a few passes (a torn read, or the block's own camera copy lagging) while the camera and map read
+// fine; that used to clear every effect gated on the outdoor sky. The last good sky is held for a bounded number of passes.
+static void testSkyHold(){
+    NorthlightWorldCamera::sideColumnSign()=0;
+    const Memory good=client(VulkanVtable);
+    Memory bad=client(VulkanVtable);
+    {   // The sky block's camera copy far from the camera: decodeSkyLighting refuses it.
+        auto& block=bad.regions[Base+image().layout.sky];
+        const float away[3]={5000,200,30};
+        std::memcpy(block.data()+0x18,away,sizeof away);
+    }
+    const auto read=[&](const Memory& m,nlvk::FrameState& s){
+        auto get=[&](uintptr_t a,void* o,size_t n){return m.read(a,o,n);};
+        return nlvk::readWorldWith(get,image(),VulkanVtable,s)==nlvk::WorldRead::Ok;
+    };
+    nlvk::SkyHold hold;
+    nlvk::FrameState s;
+    CHECK(read(good,s)&&s.sky&&s.outdoorFog&&!hold.use(s,1));
+    nlvk::FrameState held;
+    CHECK(read(bad,held)&&held.camera&&!held.sky&&!held.outdoorFog);
+    CHECK(hold.use(held,2));
+    CHECK(held.sky&&held.outdoorFog&&close(held.lightDirection[2],1)&&close(held.dayFraction,.5f)&&close(held.fogGround,20)&&close(held.storm,.25f));
+    CHECK(close(held.direct[0],1)&&close(held.ambient[2],96/255.f));
+    nlvk::FrameState last;
+    CHECK(read(bad,last)&&hold.use(last,1+nlvk::SkyHold::HoldPasses)&&last.sky);          // the last pass of the hold
+    nlvk::FrameState late;
+    CHECK(read(bad,late)&&!hold.use(late,2+nlvk::SkyHold::HoldPasses)&&!late.sky&&!late.outdoorFog);
+    CHECK(read(good,s)&&!hold.use(s,5000)&&s.sky);                                          // a good read restarts the hold
+    nlvk::FrameState restarted;
+    CHECK(read(bad,restarted)&&hold.use(restarted,5001)&&restarted.sky);
+    nlvk::FrameState moved;                                                                  // the camera left the held sky's place
+    CHECK(read(bad,moved));moved.position[0]+=100;
+    CHECK(!hold.use(moved,5002)&&!moved.sky);
+    CHECK(read(good,s)&&!hold.use(s,5003));
+    nlvk::FrameState otherMap;                                                               // another map: its sky is not this one's
+    CHECK(read(bad,otherMap));std::strcpy(otherMap.map,"Kalimdor");
+    CHECK(!hold.use(otherMap,5004)&&!otherMap.sky);
+    CHECK(read(good,s)&&!hold.use(s,5005));
+    nlvk::FrameState none;                                                                   // no camera (loading): the hold ends
+    CHECK(!hold.use(none,5006));
+    nlvk::FrameState after;
+    CHECK(read(bad,after)&&!hold.use(after,5007)&&!after.sky);
+}
+
 static void testStockCloudInputs(){
     using NorthlightWeather::Kind;
     using namespace NorthlightCloudAppearance;
@@ -470,7 +514,7 @@ static void testWorldRenderCamera(){
 int main(int argc,char** argv){
     if(argc==3&&!std::strcmp(argv[1],"--stock-precipitation"))CHECK(checkClient(argv[2],true));
     else for(int i=1;i<argc;++i)CHECK(checkClient(argv[i]));
-    testTypes();testOffsets();
+    testTypes();testOffsets();testSkyHold();
     testFrameState();testWorldRenderCamera();
     testStockPrecipitation();
     testStockCloudInputs();

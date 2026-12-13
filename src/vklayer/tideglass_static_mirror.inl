@@ -187,5 +187,7 @@ std::shared_ptr<const DeviceArena> staticMirrorScene(Device* dev,const nlvk::Fra
             state.pending=std::async(std::launch::async,[root,here,cache=state.cache]{return buildStaticMirror(root,here,*cache);});
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
+    // The new build is under way: keep drawing from the old mirror meanwhile, so the sun shadows do not go out for the build.
+    if(state.active&&state.active->location.serves(here))return state.active;
     return {};
 }

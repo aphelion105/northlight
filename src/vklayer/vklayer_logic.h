@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "../core/effect_registers.h"
@@ -377,6 +378,40 @@ inline float fogVisibility(const Fog& f,float z){
     const float base=std::max(z*f.x+f.y,0.f);
     return base==0.f?0.f:std::min(std::pow(base,f.power),1.f);
 }
+
+// The projection, fog and projection rows read from one opaque model draw.
+struct HazeInputs {Projection projection;Fog fog;float rows[16]={};};
+// A world pass that draws no usable model (nothing in view, or only draws whose rows are rejected) reads no
+// haze inputs, and that would turn off every effect gated on them. This holds the last reading for a bounded
+// number of passes (3600: about 15 s at 240 passes/s) while the map is unchanged and the camera and sky are read.
+class HazeInputsHold {
+public:
+    static constexpr unsigned long long HoldPasses=3600;
+    // candidate: this pass's reading or null. world: the camera and sky were read this pass. Returns the inputs to
+    // use for this pass (valid until the next call), or null.
+    const HazeInputs* use(const HazeInputs* candidate,bool world,const char* map,unsigned long long serial){
+        if(!world){valid_=false;return nullptr;}
+        if(valid_&&std::strncmp(map_,map,sizeof map_)!=0)valid_=false;
+        if(candidate){
+            held_=*candidate;seen_=serial;valid_=true;
+            std::strncpy(map_,map,sizeof map_-1);map_[sizeof map_-1]=0;
+        }else if(valid_&&serial-seen_>HoldPasses)valid_=false;
+        return valid_?&held_:nullptr;
+    }
+private:
+    HazeInputs held_;
+    unsigned long long seen_=0;
+    char map_[64]={};
+    bool valid_=false;
+};
+
+// The static mirror (the near sun casters, built over a 160-unit crop): past Rebuild units from where it was built the camera needs a
+// new one, but until that one is ready the old one keeps serving out to Serve units instead of the sun shadows going out.
+struct StaticMirrorRange {
+    static constexpr float Rebuild=48.f,Serve=96.f;
+    static bool covers(float distanceSquared){return distanceSquared<Rebuild*Rebuild;}
+    static bool serves(float distanceSquared){return distanceSquared<Serve*Serve;}
+};
 
 // The contact AO shaders' Regs rows (shaders/effects.hlsl): src/core/effect_registers.h's contact rows for
 // the live or fallback projection over the viewport's depth range [0, depthMax], the debug view in c2.z, the
