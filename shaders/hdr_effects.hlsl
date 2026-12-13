@@ -197,46 +197,14 @@ float4 HdrBloomVertical(float2 uv:TEXCOORD0):COLOR0 {
     return float4((tex2D(HdrScene,uv-outer).rgb*2+tex2D(HdrScene,uv-inner).rgb*6+
                    tex2D(HdrScene,uv+inner).rgb*6+tex2D(HdrScene,uv+outer).rgb*2)/16,1);
 }
-// Optional wide bloom: horizontal reduction keeps every source row and
-// extracts each source texel before filtering, so subpixel bright emitters
-// cannot fall below the threshold through pre-averaging. Both tents sum to 1.
-float4 HdrBloomWideHorizontal(float2 uv:TEXCOORD0):COLOR0 {
-    float3 sum=0;float norm=0;
-    float center=uv.x/HdrParams.x,origin=floor(center)+.5;
-    // Radius equals the actual reduction ratio, including odd dimensions.
-    // Neighbouring tents then partition the source instead of modulating a
-    // moving one-pixel emitter with the fixed sixteen-pixel grid.
-    [loop]for(int i=-16;i<=16;++i){
-        float weight=max(HdrParams.z-abs(origin+i-center),0);
-        sum+=hdrBright(max(tex2Dlod(HdrScene,float4((origin+i)*HdrParams.x,uv.y,0,0)).rgb,0))*weight;
-        norm+=weight;
-    }
-    return float4(sum/max(norm,.0001),1);
-}
-float4 HdrBloomWideVertical(float2 uv:TEXCOORD0):COLOR0 {
-    float3 sum=0;float norm=0;
-    float center=uv.y/HdrParams.y,origin=floor(center)+.5;
-    [loop]for(int i=-16;i<=16;++i){
-        float weight=max(HdrParams.w-abs(origin+i-center),0);
-        sum+=tex2Dlod(HdrScene,float4(uv.x,(origin+i)*HdrParams.y,0,0)).rgb*weight;
-        norm+=weight;
-    }
-    return float4(sum/max(norm,.0001),1);
-}
-float4 HdrBloomWideResolve(float2 uv:TEXCOORD0):COLOR0 {
-    // A rotated ring counteracts the reduction grid's fourfold footprint.
-    // Normalized linear samples retain energy/hue; scene emitters stay sharp.
-    float3 sum=tex2D(HdrScene,uv).rgb*.2;
-    [unroll]for(int y=-1;y<=1;y+=2)[unroll]for(int x=-1;x<=1;x+=2){
-        sum+=tex2D(HdrScene,uv+float2(x*1.25,y*.5)*HdrParams.xy).rgb*.1;
-        sum+=tex2D(HdrScene,uv+float2(x*.5,y*1.25)*HdrParams.xy).rgb*.1;
-    }
-    return float4(sum,1);
-}
+#include "wide_bloom.hlsl"
 struct HdrPresentationOutput {float4 hdr:COLOR0;float4 legacy:COLOR1;};
 HdrPresentationOutput HdrWorldLinear(float2 uv:TEXCOORD0) {
     float4 source=tex2D(HdrScene,uv);float3 radiance=max(source.rgb,0);
-    if(HdrGrade.w>0)radiance+=tex2D(HdrExtra,uv).rgb*HdrGrade.w;
+    [branch]if(HdrGrade.w>0){
+        [branch]if(HdrParams.z>0)radiance+=hdrWideHalo(uv,HdrParams.zw)*HdrGrade.w;
+        else radiance+=tex2D(HdrExtra,uv).rgb*HdrGrade.w;
+    }
     float luminance=max(dot(radiance,float3(.2126,.7152,.0722)),.000001);
     float automatic=HdrGrade.z>.5?tex2D(HdrAux,float2(.5,.5)).r:0;
     [branch]if(HdrGrade.x!=1)radiance*=pow(luminance/.18,HdrGrade.x-1);
@@ -301,21 +269,11 @@ HdrBloomPairOutput HdrBloomWidePairHorizontal(float2 uv:TEXCOORD0,float2 pixel:V
     result.second=float4(second/max(secondNorm,.0001),1);
     return result;
 }
-float4 hdrBloomPairVertical(sampler2D source,float2 uv) {
-    float3 sum=0;float norm=0;
-    float center=uv.y/HdrParams.y,origin=floor(center)+.5;
-    [loop]for(int i=-16;i<=16;++i){
-        float weight=max(HdrParams.w-abs(origin+i-center),0);
-        sum+=tex2Dlod(source,float4(uv.x,(origin+i)*HdrParams.y,0,0)).rgb*weight;
-        norm+=weight;
-    }
-    return float4(sum/max(norm,.0001),1);
-}
 float4 HdrBloomWidePairVertical(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     float x=floor(pixel.x),column=floor(x*.5);
     float2 sampleUV=float2((column+.5)/HdrParams.z,uv.y);
-    [branch]if(x-2*column>.5)return hdrBloomPairVertical(HdrAux,sampleUV);
-    return hdrBloomPairVertical(HdrScene,sampleUV);
+    [branch]if(x-2*column>.5)return wideBloomVertical(HdrAux,sampleUV);
+    return wideBloomVertical(HdrScene,sampleUV);
 }
 
 sampler3D AppearanceDay : register(s1);

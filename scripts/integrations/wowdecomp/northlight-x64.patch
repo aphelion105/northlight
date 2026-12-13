@@ -10177,7 +10177,7 @@ index e92fb9f..e0c4ad1 100644
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world_normals.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/world_view.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/world-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/surface_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/rain_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/snow_lens.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/lens_coatings.hlsli" "${NORTHLIGHT_SOURCE_DIR}/shaders/surface-shader-build.json"
-+            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
++            "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr_effects.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/wide_bloom.hlsl" "${NORTHLIGHT_SOURCE_DIR}/shaders/hdr-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial_disc_effects.hlsl"
 +            "${NORTHLIGHT_SOURCE_DIR}/shaders/celestial-disc-shader-build.json"
 +            "${NORTHLIGHT_SOURCE_DIR}/scripts/integrations/wowdecomp/shaders/HdrInterfaceTransmission.frag"
@@ -20874,10 +20874,10 @@ index 0000000..8dd5b94
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
 new file mode 100644
-index 0000000..802bf32
+index 0000000..03f1ee6
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanHdr.cpp
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,495 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanHdr.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanEffects.h"
@@ -20898,6 +20898,7 @@ index 0000000..802bf32
 +#include "frame_parity_clock.h"
 +#include "grade_lut_worker.h"
 +#include "hdr_settings_contract.h"
++#include "wide_bloom_layout.h"
 +#include "native_client.h"
 +
 +namespace {
@@ -21165,9 +21166,9 @@ index 0000000..802bf32
 +    return true;
 +}
 +
-+Texture* Bloom(GxEffects::Device& device)
++Texture* Bloom(GxEffects::Device& device, NorthlightBloom::Layout& halo)
 +{
-+    const bool useWide = settings[Config::BloomStrength] > 0.0f && settings[Config::WideBloom] >= 0.5f;
++    const bool useWide = NorthlightBloom::useWide(settings[Config::BloomStrength], settings[Config::WideBloom]);
 +    const auto releaseWideTargets = [&] {
 +        for (auto*& texture : state.wide) {
 +            if (texture) device.Destroy(texture);
@@ -21182,20 +21183,18 @@ index 0000000..802bf32
 +    Registers regs = {};
 +    if (useWide && !state.wideFailed)
 +    {
-+        const uint32_t width = (state.width + 15) / 16;
-+        const uint32_t height = (state.height + 15) / 16;
++        const auto layout = NorthlightBloom::Layout::reduced(state.width, state.height);
++        const auto [width, height] = layout;
 +        if (Ensure(device, state.wide[0], width, state.height) && Ensure(device, state.wide[1], width, height) &&
 +            Ensure(device, state.wide[2], width, height)) {
-+            regs[2][0] = 1.0f / state.width;
-+            regs[2][1] = 1.0f / state.height;
-+            regs[2][2] = float(state.width) / width;
-+            regs[2][3] = float(state.height) / height;
++            layout.reduction(regs[2], state.width, state.height);
 +            if (Draw(device, state.wide[0], WideHorizontal, regs, {{ {state.linear} }}) &&
 +                Draw(device, state.wide[1], WideVertical, regs, {{ {state.wide[0]} }})) {
-+                regs[2][0] = 1.0f / width;
-+                regs[2][1] = 1.0f / height;
-+                if (Draw(device, state.wide[2], WideResolve, regs, {{ {state.wide[1], nullptr, true} }}))
++                layout.resolve(regs[2]);
++                if (Draw(device, state.wide[2], WideResolve, regs, {{ {state.wide[1], nullptr, true} }})) {
++                    halo = layout;
 +                    return state.wide[2];
++                }
 +            }
 +        }
 +        releaseWideTargets();
@@ -21346,7 +21345,8 @@ index 0000000..802bf32
 +    GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::Hdr, "hdr-linear-input", state.linear);
 +    if (state.metered)
 +        GxEffects::CaptureDiagnostic(NorthlightDiagnosticCapture::Hdr, "hdr-auto-exposure", state.history[state.currentHistory]);
-+    auto* bloom = Bloom(*device);
++    NorthlightBloom::Layout halo;
++    auto* bloom = Bloom(*device, halo);
 +    const auto output = Config::outputNits(settings, GxGetVulkanHdrPeakNits());
 +    const float peak = output.peak / 80.0f;
 +    const float white = output.paperWhite / 80.0f;
@@ -21360,6 +21360,7 @@ index 0000000..802bf32
 +    regs[1][3] = bloom ? settings[Config::BloomStrength] : 0.0f;
 +    regs[2][0] = span > 0.000001f ? -1.44269504089f / span : 0.0f;
 +    regs[2][1] = span;
++    halo.presentation(regs[2]);
 +    if (!Draw(*device, state.graded, Grade, regs, {{ {state.linear}, {state.history[state.currentHistory]},
 +              {bloom, nullptr, true} }})) return;
 +    if (!backdrop && WorldAppearanceEnabled()) {

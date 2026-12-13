@@ -1,4 +1,4 @@
-// Compare paired extraction with the original wide filter and compact bloom. No game
+// Compare paired and single-target extraction through the actual HDR output pass. No game
 // assets, performance timings or changes to the game/client configuration.
 #undef NDEBUG
 #pragma clang diagnostic ignored "-Wreturn-type"
@@ -16,14 +16,29 @@ int main(int argc,char** argv){
     auto* api=create(D3D_SDK_VERSION);assert(api);D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=pp.BackBufferHeight=256;
     pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* d=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
-    IDirect3DPixelShader9* shader[6]{};const std::uint32_t* code[]={kHdrBloomHorizontal,kHdrBloomVertical,kHdrBloomWideHorizontal,kHdrBloomWideVertical,kHdrCopy,kHdrBloomWideResolve};
-    for(unsigned i=0;i<6;++i)ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code[i]),&shader[i]));
+    IDirect3DPixelShader9* shader[7]{};const std::uint32_t* code[]={kHdrBloomHorizontal,kHdrBloomVertical,kHdrBloomWideHorizontal,kHdrBloomWideVertical,kHdrCopy,kHdrBloomWideResolve,kHdrWorldLinearOnly};
+    for(unsigned i=0;i<7;++i)ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(code[i]),&shader[i]));
+    auto* black=texture(d,Image{1,1,D3DFMT_A8R8G8B8,4,{0,0,0,255}});
     D3DCAPS9 pairCaps{};ok(d->GetDeviceCaps(&pairCaps));
     IDirect3DPixelShader9* pairShaders[2]{};if(pairCaps.NumSimultaneousRTs>=2&&(pairCaps.PrimitiveMiscCaps&D3DPMISCCAPS_INDEPENDENTWRITEMASKS)){ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrBloomWidePairHorizontal),pairShaders));ok(d->CreatePixelShader(reinterpret_cast<const DWORD*>(kHdrBloomWidePairVertical),pairShaders+1));}
     float pairError=0;double pairEnergyError=0;
     unsigned cases=0,compactMisses=0;double minEnergy=1e9,maxEnergy=0,maxConstantError=0;unsigned wideRadius=0,compactRadius=0;double minIsotropy=10,maxIsotropy=0,maxCentroidError=0;
     for(unsigned size:{128u,257u}){
         const unsigned w=size,h=size==128?128:129;
+        // Isolate the halo with black scene colour, unit exposure and no shoulder.
+        auto present=[&](IDirect3DSurface9* target,IDirect3DTexture9* glow,bool wide){
+            ok(NorthlightHdr::quadState(d,target,w,h,3));
+            const unsigned sampler=wide?2:0;
+            if(wide){
+                const float c[][4]={{1,1,1,65504},{1,1,0,1},{0,0,float((w+15)/16),float((h+15)/16)}};
+                ok(d->SetPixelShaderConstantF(0,c[0],3));
+                ok(d->SetTexture(0,black));ok(d->SetTexture(1,black));
+            }
+            ok(d->SetPixelShader(shader[wide?6:4]));ok(d->SetTexture(sampler,glow));
+            for(auto filter:{D3DSAMP_MINFILTER,D3DSAMP_MAGFILTER})ok(d->SetSamplerState(sampler,filter,D3DTEXF_LINEAR));
+            ok(NorthlightHdr::drawQuad(d,w,h));
+            for(unsigned i=0;i<3;++i)ok(d->SetTexture(i,nullptr));
+        };
         IDirect3DTexture9* rt[4]{};IDirect3DSurface9* surface[4]{},*staging=nullptr;
         ok(d->CreateOffscreenPlainSurface(w,h,D3DFMT_A16B16G16R16F,D3DPOOL_SYSTEMMEM,&staging,nullptr));
         auto referenceRun=[&](const std::vector<float>& input,bool wide,bool halo=true){
@@ -33,12 +48,13 @@ int main(int argc,char** argv){
             unsigned widths[]={bw,bw,count==4?bw:w,w},heights[]={wide?h:bh,bh,count==4?bh:h,h};
             for(unsigned i=0;i<count;++i){ok(d->CreateTexture(widths[i],heights[i],1,D3DUSAGE_RENDERTARGET,D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,&rt[i],nullptr));ok(rt[i]->GetSurfaceLevel(0,&surface[i]));}
             ok(d->BeginScene());
-            for(unsigned i=0;i<count;++i){
-                ok(NorthlightHdr::quadState(d,surface[i],widths[i],heights[i]));ok(d->SetTexture(0,i?rt[i-1]:source));ok(d->SetPixelShader(shader[i==count-1?4:i==2?5:(wide?2:0)+i]));
+            for(unsigned i=0;i<count-1;++i){
+                ok(NorthlightHdr::quadState(d,surface[i],widths[i],heights[i]));ok(d->SetTexture(0,i?rt[i-1]:source));ok(d->SetPixelShader(shader[i==2?5:(wide?2:0)+i]));
                 float p[]={wide?1.f/w:2.f/w,wide?1.f/h:1.f/bh,float(w)/bw,float(h)/bh};if(i==2&&count==4){p[0]=1.f/bw;p[1]=1.f/bh;}ok(d->SetPixelShaderConstantF(2,p,1));
                 if(i&&(!wide||i>=2)){ok(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));}
                 ok(NorthlightHdr::drawQuad(d,widths[i],heights[i]));
             }
+            present(surface[count-1],rt[count-2],wide&&halo);
             ok(d->EndScene());ok(d->GetRenderTargetData(surface[count-1],staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));
             std::vector<float> result(w*h*4);for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w*4;++x){std::uint16_t bits;std::memcpy(&bits,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*2,2);result[y*w*4+x]=half(bits);assert(std::isfinite(result[y*w*4+x]));}
             ok(staging->UnlockRect());d->SetTexture(0,nullptr);source->Release();for(unsigned i=0;i<count;++i){surface[i]->Release();rt[i]->Release();}return result;
@@ -54,7 +70,8 @@ int main(int argc,char** argv){
             ok(d->BeginScene());ok(NorthlightHdr::quadState(d,targets[0],pw,h,3));ok(d->SetRenderTarget(1,targets[1]));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));ok(d->SetTexture(0,source));ok(d->SetPixelShader(pairShaders[0]));ok(d->SetPixelShaderConstantF(2,params,1));ok(NorthlightHdr::drawQuad(d,pw,h));ok(d->SetRenderTarget(1,nullptr));
             ok(NorthlightHdr::quadState(d,targets[2],bw,bh,3));ok(d->SetTexture(0,textures[0]));ok(d->SetTexture(1,textures[1]));ok(d->SetPixelShader(pairShaders[1]));ok(d->SetPixelShaderConstantF(2,vertical,1));ok(NorthlightHdr::drawQuad(d,bw,bh));d->SetTexture(1,nullptr);
             if(halo){const float hp[]={1.f/bw,1.f/bh,0,0};ok(NorthlightHdr::quadState(d,targets[3],bw,bh,3));ok(d->SetTexture(0,textures[2]));ok(d->SetPixelShader(shader[5]));ok(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));ok(d->SetPixelShaderConstantF(2,hp,1));ok(NorthlightHdr::drawQuad(d,bw,bh));}
-            ok(NorthlightHdr::quadState(d,targets[last],w,h,3));ok(d->SetTexture(0,textures[last-1]));ok(d->SetPixelShader(shader[4]));ok(d->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR));ok(d->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR));ok(NorthlightHdr::drawQuad(d,w,h));ok(d->EndScene());ok(d->GetRenderTargetData(targets[last],staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::vector<float> result(w*h*4);
+            present(targets[last],textures[last-1],halo);
+            ok(d->EndScene());ok(d->GetRenderTargetData(targets[last],staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::vector<float> result(w*h*4);
             for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w*4;++x){std::uint16_t bits;std::memcpy(&bits,static_cast<char*>(lock.pBits)+y*lock.Pitch+x*2,2);result[y*w*4+x]=half(bits);assert(std::isfinite(result[y*w*4+x]));}ok(staging->UnlockRect());
             double oldEnergy=0,newEnergy=0;for(unsigned i=0;i<result.size();++i){pairError=std::max(pairError,std::fabs(result[i]-reference[i]));if(i%4<3){oldEnergy+=reference[i];newEnergy+=result[i];}}if(oldEnergy)pairEnergyError=std::max(pairEnergyError,std::fabs(newEnergy/oldEnergy-1));
             d->SetTexture(0,nullptr);d->SetTexture(1,nullptr);source->Release();for(unsigned i=0;i<count;++i){targets[i]->Release();textures[i]->Release();}return result;
@@ -116,6 +133,25 @@ int main(int argc,char** argv){
         assert(halo[((h/2)*w+w/2-8)*4]>0);
         ++cases;
         if(size==257){
+            // Ratchet roof against bright sky. At a fixed distance from this
+            // 1:2 edge, glow must not oscillate with the reduction grid.
+            std::vector<float> roof(w*h*4,0);
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)
+                if(x+2*y<256)roof[(y*w+x)*4]=17;
+            const auto glow=run(roof,true);
+            double ripple=0;
+            for(int offset:{0,8,16,24,32}){
+                double lo=16,hi=0;
+                for(int x=80;x<=176;x+=2){
+                    const int y=(256-x)/2+offset;
+                    double v=glow[(y*w+x)*4];
+                    lo=std::min(lo,v);hi=std::max(hi,v);
+                }
+                assert(lo>0 && hi<16);
+                ripple=std::max(ripple,(hi-lo)/16);
+            }
+            std::printf("HDR_BLOOM_DIAGONAL peakToPeak=%g\n",ripple);
+            assert(ripple<.01);++cases;
             // A lavender disc and tiny warm emitter on a subthreshold field.
             // Export actual GPU results for core/halo and hue inspection.
             std::vector<float> scene(w*h*4,0);
@@ -150,5 +186,5 @@ int main(int argc,char** argv){
     assert(pairError<.01f&&pairEnergyError<.0005);
     std::printf("HDR_BLOOM_PAIR_REFERENCE maxError=%g energyError=%g timings=none\n",pairError,pairEnergyError);
     std::printf("HDR_BLOOM_WIDE_PASS cases=%u phaseEnergyMin=%g phaseEnergyMax=%g constantError=%g compactMissingImpulses=%u wideRadius=%u compactRadius=%u timings=not_measured\n",cases,minEnergy,maxEnergy,maxConstantError,compactMisses,wideRadius,compactRadius);
-    d->SetPixelShader(nullptr);for(auto* s:pairShaders)if(s)s->Release();for(auto* s:shader)s->Release();d->Release();api->Release();FreeLibrary(library);DestroyWindow(window);
+    black->Release();d->SetPixelShader(nullptr);for(auto* s:pairShaders)if(s)s->Release();for(auto* s:shader)s->Release();d->Release();api->Release();FreeLibrary(library);DestroyWindow(window);
 }

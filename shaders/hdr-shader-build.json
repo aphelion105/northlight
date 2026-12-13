@@ -1,5 +1,6 @@
 {
-  "source_sha256": "36bb1ffbd015d5d768d383273f7836130ebc8af8032a9a0662a6f93c29b5e481",
+  "source_sha256": "5008f7e73de80bfb7b452933ceaf9922b03bf889a6296ccbc3f9175aacce1828",
+  "wide_bloom_sha256": "2ad1e5d19a6ae76df3c93225397d4a9169e3695f60b335656dde0e637c3f03b6",
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,
@@ -604,24 +605,24 @@
       "bytes": 1284
     },
     "HdrBloomWideResolve": {
-      "static_instruction_slots": 37,
-      "temporary_registers": 5,
+      "static_instruction_slots": 39,
+      "temporary_registers": 4,
       "samplers": [
         0
       ],
       "instructions": {
-        "texld": 9,
-        "mul": 13,
-        "mov": 3,
-        "add": 12
+        "mov": 2,
+        "mul": 15,
+        "add": 13,
+        "texld": 9
       },
       "target": "ps_3_0",
-      "sha256": "2d70d1d26c215d92b6c79d450c6c76224ce34b387519332ea154164974a748a0",
-      "bytes": 864
+      "sha256": "2e6b898d10efd460f1334bc12da3f743845729e9e95b65aa2d6982d07a57edfa",
+      "bytes": 900
     },
     "HdrWorldLinear": {
-      "static_instruction_slots": 76,
-      "temporary_registers": 6,
+      "static_instruction_slots": 137,
+      "temporary_registers": 8,
       "samplers": [
         0,
         1,
@@ -629,27 +630,29 @@
       ],
       "instructions": {
         "texld": 3,
-        "mov": 5,
-        "add": 11,
+        "mov": 9,
+        "add": 29,
         "cmp": 6,
-        "mul": 17,
-        "if": 4,
-        "else": 1,
+        "mul": 36,
+        "if": 5,
+        "else": 2,
         "log": 4,
         "exp": 6,
-        "endif": 4,
+        "endif": 5,
         "max": 4,
+        "frc": 1,
+        "rcp": 7,
+        "texldl": 4,
         "dp3": 1,
-        "min": 1,
-        "rcp": 1
+        "min": 1
       },
       "target": "ps_3_0",
-      "sha256": "b92da3f7d76965de6838cc63c5bd748aaf45c67f2bef6054916e7dd2d9ae9c72",
-      "bytes": 1452
+      "sha256": "ddaf178b154cdc36410d07911d445f82d51e9113e6584fca3dfd7d9afa2a8293",
+      "bytes": 2284
     },
     "HdrWorldLinearOnly": {
-      "static_instruction_slots": 52,
-      "temporary_registers": 4,
+      "static_instruction_slots": 113,
+      "temporary_registers": 8,
       "samplers": [
         0,
         1,
@@ -658,21 +661,24 @@
       "instructions": {
         "texld": 3,
         "max": 4,
-        "mov": 2,
-        "if": 3,
-        "mul": 11,
-        "add": 9,
-        "endif": 3,
+        "mov": 6,
+        "if": 4,
+        "mul": 30,
+        "add": 27,
+        "frc": 1,
+        "rcp": 7,
+        "texldl": 4,
+        "else": 1,
+        "endif": 4,
         "exp": 3,
         "cmp": 4,
         "dp3": 1,
         "log": 1,
-        "min": 1,
-        "rcp": 1
+        "min": 1
       },
       "target": "ps_3_0",
-      "sha256": "9207a5dfa33b5fc88d05277615fcd5e8997c36657d81ec3793c169d1d394f26d",
-      "bytes": 1132
+      "sha256": "4031d5e2f9cd32d51d4fe6375313f1ea8841ce8591f67ec6c508fd4a30c22259",
+      "bytes": 1964
     },
     "HdrLegacyEncode": {
       "static_instruction_slots": 24,

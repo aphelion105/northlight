@@ -101,7 +101,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `GrassShadows` | northlight-quality.ini [Quality] | Directional shadows | not built | Matched | D3D9 reads no `GrassShadows`; the layer matches by also ignoring it. Shown greyed on the panel. |
 | `HDRAutoMaxEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRAutoMinEV` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRBloomStrength` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
+| `HDRBloomStrength` | northlight-renderer.ini [Renderer] | AO and bloom | running | Matched | Scales the stock SDR gain. Zero disables either bloom radius. |
 | `HDRContrast` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRDarkAdaptation` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRExposure` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
@@ -112,7 +112,7 @@ One row per unique key name. Per-zone `celestial-profiles.ini` sections and per-
 | `HDRPaperWhite` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRPeakMode` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
 | `HDRUIWhite` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
-| `HDRWideBloom` | northlight-renderer.ini [Renderer] | HDR and presentation | not built | Pending | HDR family; the layer reads no HDR value in this slice. |
+| `HDRWideBloom` | northlight-renderer.ini [Renderer] | AO and bloom | running | Matched | Selects the shared wide filter for SDR highlights. Compact contact bloom remains the default. |
 | `HorizonHaze` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `HorizonHazeBand` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
 | `HorizonHazeStart` | northlight-quality.ini [Quality] | Sky, haze, celestial and colour | running | Pending | Drives a running layer feature through `applySharedQuality`. |
@@ -391,7 +391,7 @@ D3D9 features with no settings key. Each is covered by the plan of its family.
 | Feature | Family | Status | Notes |
 | --- | --- | --- | --- |
 | Screen-space colour bounce | AO and bloom | Matched | D3D9 adds .12 bounce only without a ready world; the layer mirrors the rule with its world read, fused into the AO kernel. Probe GI bounce exists separately behind `GI`. |
-| SDR bloom | AO and bloom | Matched | D3D9 has no key; the layer runs D3D9's `ContactBloom` with `Effects` on (`NORTHLIGHT_VKLAYER_NO_BLOOM` turns it off for diagnostics). |
+| SDR bloom | AO and bloom | Matched | With `Effects` on, the layer uses contact or wide bloom. `NORTHLIGHT_VKLAYER_NO_BLOOM` disables both for diagnostics. |
 | Quest markers | Materials and surface weather | Pending | Not built on the layer. |
 | Sky lightning | Sky, haze, celestial and colour | Pending | Not built on the layer. |
 | Character/menu backdrop composite | Screen weather | Pending | Not built on the layer; the menu-backdrop weather contract needs its own check. |

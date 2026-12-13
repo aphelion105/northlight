@@ -362,7 +362,8 @@ void main()
     world_manifest = json.loads((shader_root / "world-shader-build.json").read_text(encoding="utf-8"))
     hdr_manifest = json.loads((shader_root / "hdr-shader-build.json").read_text(encoding="utf-8"))
     hdr_source = shader_root / "hdr_effects.hlsl"
-    if hashlib.sha256(hdr_source.read_bytes()).hexdigest() != hdr_manifest["source_sha256"]:
+    if (hashlib.sha256(hdr_source.read_bytes()).hexdigest() != hdr_manifest["source_sha256"] or
+            hashlib.sha256((shader_root / "wide_bloom.hlsl").read_bytes()).hexdigest() != hdr_manifest.get("wide_bloom_sha256")):
         raise ValueError(f"{hdr_source}: rebuild the D3D9 HDR shaders before translating them")
     for name, expected in world_manifest["normal_sources"].items():
         source = shader_root / name

@@ -41,6 +41,7 @@ inline const std::map<std::string, nlvk::Family>& gated() {
         {"AutoCavity", F::Materials},
         {"SpellLayer", F::Fog}, {"SpellFog", F::Fog},
         {"Underwater", F::Tideglass}, {"Lava", F::Tideglass}, {"Reflection", F::Tideglass},
+        {"HDRWideBloom", F::AoBloom}, {"HDRBloomStrength", F::AoBloom},
         {"NameMask", F::AoBloom}, {"NameMaskDebug", F::AoBloom}};
     return keys;
 }

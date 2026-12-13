@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # northlight-test: requires=windows-gpu,zig,client
-"""Two-pass bloom prototype: GPU energy, source coverage and boundary checks."""
+"""Check HDR bloom energy, diagonal edges, fallback and render state on the GPU."""
 import argparse
 import hashlib
 import json

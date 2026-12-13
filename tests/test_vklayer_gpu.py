@@ -1299,6 +1299,25 @@ assert all(after[3] == before[3] == 96
            for after_row, before_row in zip(bloom_frame, dry_frame)
            for after, before in zip(after_row, before_row)), ('bloom changed world alpha')
 assert 'ao masks' not in bloom_log, ('bloom alone must not allocate or render depth masks')
+# The stock client uses the shared wide kernel with SDR highlights. Drive
+# both the single-copy and post-AO paths through the real renderer settings.
+wide_root = out / 'wide-bloom'
+wide_root.mkdir(exist_ok=True)
+for strength in (2, 0):
+    (wide_root / 'northlight-renderer.ini').write_text(
+        f'[Renderer]\nHDRPipelineVersion=2\nHDRWideBloom=1\nHDRBloomStrength={strength}\n', encoding='ascii')
+    for ao in (0, 100):
+        options_wide = dict(bloom_options, ao_strength=ao, settings_root=wide_root)
+        base, _ = run(3, **options_wide)
+        wide, wide_log = run(3, bloom=1, **options_wide)
+        if not strength:
+            assert wide == base and 'CONTACTBLOOM active' not in wide_log
+            continue
+        assert 'CONTACTBLOOM active path=matched wide=1' in wide_log, wide_log[-1200:]
+        assert wide[88][103][0] > base[88][103][0], 'wide halo missing beyond the compact footprint'
+        assert wide[88][120] == base[88][120] and wide[88][216] == base[88][216]
+        assert all(a[3] == b[3] for row_a, row_b in zip(wide, base) for a, b in zip(row_a, row_b))
+
 # NoBloom and Effects=0 each switch it off: no log line, the dry frame.
 for off in (dict(bloom=1, no_bloom=1), dict(bloom=None, quality={'Effects': 0})):
     off_frame, off_log = run(3, **off, **bloom_options)

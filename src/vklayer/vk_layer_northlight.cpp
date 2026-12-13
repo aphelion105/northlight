@@ -44,6 +44,7 @@
 #include "name_restore_debug_frag.h"
 #include "depth_view_frag.h"
 #include "ao_bloom_matched.h"
+#include "../core/wide_bloom_layout.h"
 #include "directional_shadow.h"
 #include "settings_ui_vert.h"
 #include "settings_ui_frag.h"
@@ -2998,7 +2999,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const bool fullSdr=world.sampledColor&&
                        (world.colorFormat==VK_FORMAT_B8G8R8A8_UNORM||world.colorFormat==VK_FORMAT_R8G8B8A8_UNORM)&&
                        !world.area.offset.x&&!world.area.offset.y&&world.area.extent.width==w&&world.area.extent.height==h;
-    const bool bloom=s.bloom&&!s.noBloom&&!s.debug&&fullSdr;
+    const bool bloom=s.bloom&&s.bloomStrength>0&&!s.noBloom&&!s.debug&&fullSdr;
     const auto submerged=fullSdr?underwaterCamera(dev,state,s):TideglassCamera{};
     const bool belowSurface=submerged.depth>0&&submerged.camera!=WaterHostLiquidUnknown;
     const bool underwater=s.tideglassUnderwater&&belowSurface;
@@ -3104,7 +3105,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     if(!s.haze&&!(s.bloom&&!s.noBloom)&&!s.worldFog&&!s.regionalFog&&!cloudFallback&&!s.skyClouds&&!s.nightBrightness&&!s.staticShadows&&!s.lights.on&&!s.gi.on&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!dev->effectsOff.exchange(true))logf("VULKAN world effects disabled");
     if(!haze&&!atmosphere.valid&&!regional&&!clouds&&!skyClouds&&!night&&!staticSun&&!directCatalogue&&!worldLighting&&!probeGi.valid&&!ao&&!underwater&&!liquidSurface&&!celestial&&!rain&&!snow&&!sand&&!(namesRecorded&&bloom)){
         if(bloom)if(auto* frame=hostOpen(dev,cb,pass)){
-            drawContactBloomAlone(dev,cb,*frame);
+            drawContactBloomAlone(dev,cb,*frame,s);
         }
         regionalAppearance(!bloom);
         capture();
@@ -3227,7 +3228,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     }
     if(deferResolve&&sunVisible&&!composited&&!localView&&drawStaticSunResolve(dev,cb,*f,state,s,*water,*effect,sunShadows,sunWork))sunApplied();
     const HostTarget* bloomScene=composited&&aoShadowed?aoShadowed:preAo;
-    const HostTarget* matchedGlow=bloomScene&&bloom?sampleContactBloom(dev,cb,*f,*bloomScene):nullptr;
+    const auto matchedGlow=bloomScene&&bloom?sampleContactBloom(dev,cb,*f,*bloomScene,s):BloomSample{};
     float indirect=0.f;
     if(preAo){
         const auto& image=NorthlightX64World::verifiedImage();
@@ -3302,7 +3303,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
             record(cb,"NORTHLIGHT_LUNAR_GLARE_PASS");
         }
     }
-    if(bloom&&matchedGlow)compositeContactBloom(dev,cb,*f,*matchedGlow);
+    if(matchedGlow.texture)compositeContactBloom(dev,cb,*f,matchedGlow,s);
     // After every world effect and before the screen weather: names keep the game's colour (D3D9 skips relight, shadows,
     // AO, fog and bloom on its name stencil and draws screen weather over names).
     if(nameMask&&preEffects){

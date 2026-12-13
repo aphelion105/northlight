@@ -5,6 +5,7 @@
 #include "hdr_presentation.h"
 #include "hdr_compiled_shaders.h"
 #include "hdr_quad.h"
+#include "wide_bloom_layout.h"
 #include "saved_state.h"
 #include "memory_admission_probe.h"
 
@@ -48,7 +49,8 @@ class Frame {
             [](std::uint64_t address,NorthlightMemoryAdmission::Region& out){MEMORY_BASIC_INFORMATION region{};
                 if(VirtualQuery(reinterpret_cast<const void*>(std::uintptr_t(address)),&region,sizeof region)!=sizeof region)return false;
                 out={std::uint64_t(reinterpret_cast<std::uintptr_t>(region.BaseAddress)),std::uint64_t(region.RegionSize),region.State==MEM_FREE};return true;});
-        const unsigned bw=(width+15)/16,bh=(height+15)/16,hw=widePaired?(bw+1)/2:bw;
+        const auto [bw,bh]=NorthlightBloom::Layout::reduced(width,height);
+        const unsigned hw=widePaired?(bw+1)/2:bw;
         if(!NorthlightGeometryMemory::admits(sample.memory,budget)||
            FAILED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(widePaired?kHdrBloomWidePairHorizontal:kHdrBloomWideHorizontal),&wideHorizontal))||
            FAILED(device->CreatePixelShader(reinterpret_cast<const DWORD*>(widePaired?kHdrBloomWidePairVertical:kHdrBloomWideVertical),&wideVertical))||
@@ -102,8 +104,9 @@ public:
         std::uint64_t bytes=linear.texture?std::uint64_t(width)*height*8:0;
         for(const auto* target:{&meter64,&meter8,&legacyStatistics,&worldStatistics,&history[0],&history[1]})if(target->texture){const unsigned size=target==&meter64?64:target==&meter8?8:1;bytes+=size*size*8;}
         for(const auto& target:bloomTargets)if(target.texture)bytes+=std::uint64_t(std::max(1u,width/2))*std::max(1u,height/2)*8;
-        const unsigned bw=(width+15)/16,hw=widePaired?(bw+1)/2:bw;
-        for(unsigned i=0;i<3;++i)if(wideTargets[i].texture)bytes+=std::uint64_t(i?bw:hw)*(i?(height+15)/16:height)*8;
+        const auto [bw,bh]=NorthlightBloom::Layout::reduced(width,height);
+        const unsigned hw=widePaired?(bw+1)/2:bw;
+        for(unsigned i=0;i<3;++i)if(wideTargets[i].texture)bytes+=std::uint64_t(i?bw:hw)*(i?bh:height)*8;
         if(wideCompanion.texture)bytes+=std::uint64_t(hw)*height*8;return bytes;
     }
     HRESULT ensure(IDirect3DDevice9* device,unsigned w,unsigned h){
@@ -220,18 +223,24 @@ public:
         if(mark)mark(profile,"HDRExposure");
         worldWasValid=useExposure;
         IDirect3DTexture9* bloomTexture=nullptr;
-        if(!settings.wideBloom||settings.bloom<=0)resetWide();
-        if(settings.bloom>0&&settings.wideBloom&&ensureWide(device)){
-            const unsigned bw=(width+15)/16,bh=(height+15)/16,hw=widePaired?(bw+1)/2:bw;
-            const float parameters[]={1.f/width,1.f/height,float(width)/bw,float(height)/bh};
+        NorthlightBloom::Layout halo;
+        if(!NorthlightBloom::useWide(settings.bloom,settings.wideBloom))resetWide();
+        else if(ensureWide(device)){
+            const auto layout=NorthlightBloom::Layout::reduced(width,height);
+            const auto [bw,bh]=layout;
+            const unsigned hw=widePaired?(bw+1)/2:bw;
+            float parameters[4];layout.reduction(parameters,width,height);
             hr=pass(device,wideTargets[0].surface,wideHorizontal,hw,height,linear.texture,nullptr,nullptr,parameters,prepared,wideCompanion.surface);
             const float vertical[]={parameters[0],parameters[1],widePaired?float(hw):parameters[2],parameters[3]};
             if(SUCCEEDED(hr))hr=pass(device,wideTargets[1].surface,wideVertical,bw,bh,wideTargets[0].texture,wideCompanion.texture,nullptr,vertical,true);
-            const float haloParameters[]={1.f/bw,1.f/bh,0,0};
+            layout.resolve(parameters);
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
-            if(SUCCEEDED(hr))hr=pass(device,wideTargets[2].surface,wideResolve,bw,bh,wideTargets[1].texture,nullptr,nullptr,haloParameters,true);
+            if(SUCCEEDED(hr))hr=pass(device,wideTargets[2].surface,wideResolve,bw,bh,wideTargets[1].texture,nullptr,nullptr,parameters,true);
             device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
-            if(SUCCEEDED(hr)){bloomTexture=wideTargets[2].texture;prepared=true;}
+            if(SUCCEEDED(hr)){
+                bloomTexture=wideTargets[2].texture;prepared=true;
+                halo=layout;
+            }
             else{for(unsigned i=0;i<3;++i)device->SetTexture(i,nullptr);resetWide();wideFailed=true;prepared=false;}
         }
         if(settings.bloom>0&&!bloomTexture){
@@ -255,7 +264,9 @@ public:
         if(legacyDestination){hr=device->SetRenderTarget(1,legacyDestination);if(FAILED(hr))return hr;device->SetRenderState(D3DRS_COLORWRITEENABLE1,15);}
         const float peak=std::max(settings.maxNits,80.f),white=std::min(settings.paperWhite,peak)/80;
         float scale[]={white,white,white,peak/80},grade[]={settings.contrast,std::exp2(settings.exposure),useExposure?1.f:0.f,settings.bloom};
-        const float span=scale[3]-white,shoulder[]={span>.000001f?-1.44269504089f/span:0,span,0,0};
+        const float span=scale[3]-white;
+        float shoulder[4]={span>.000001f?-1.44269504089f/span:0,span};
+        halo.presentation(shoulder);
         device->SetPixelShaderConstantF(2,shoulder,1);
         device->SetPixelShaderConstantF(0,scale,1);device->SetPixelShaderConstantF(1,grade,1);
         device->SetPixelShader(legacyDestination?output:outputOnly);device->SetTexture(0,linear.texture);device->SetTexture(1,history[historyIndex].texture);device->SetTexture(2,bloomTexture);

@@ -29,6 +29,10 @@ const NorthlightOverlay::ShaderWarmupProgress* advanceVulkanWarmup(Device* dev,V
         add("AO composite",nlvk::matchedComposite(),format,rgb);
         add("AO debug",nlvk::matchedDebugView(),format,rgb);
         add("contact bloom",nlvk::matchedContactBloom(),fp16);
+        add("wide bloom horizontal",nlvk::matchedHdrBloomWideHorizontal(),fp16);
+        add("wide bloom vertical",nlvk::matchedHdrBloomWideVertical(),fp16);
+        add("wide bloom resolve",nlvk::matchedHdrBloomWideResolve(),fp16);
+        add("wide bloom composite",nlvk::matchedWideBloomComposite(),format,rgb);
         add("bloom composite",{BloomComposite_frag_spv,sizeof BloomComposite_frag_spv},format,rgb);
         add("horizon haze",{HorizonHaze_frag_spv,sizeof HorizonHaze_frag_spv},format,rgb);
         add("atmosphere volume",{AtmosphereVolume_frag_spv,sizeof AtmosphereVolume_frag_spv},fp16);

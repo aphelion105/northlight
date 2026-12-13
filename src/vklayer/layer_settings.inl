@@ -7,6 +7,7 @@ struct LayerSettings {
     std::string revision;
     NorthlightQuality::Settings quality;
     nlvk::SharedWater water;
+    std::array<float,NorthlightHdrSettingsContract::Count> hdr=NorthlightHdrSettingsContract::defaults();
     nlvk::Evidence evidence;
     int instances = 0;
 };
@@ -74,6 +75,9 @@ void layerSettingsStartup() {
             logf(had[i] ? "SETTINGS kept existing %s" : "SETTINGS created %s", S::FileNames[i]);
         L.quality = S::qualityOf(S::Document(S::readImage(root / "northlight-quality.ini").raw),
                                  NorthlightQuality::narrow(S::readImage(root / "shadow-experiment.ini").raw));
+        S::Documents docs;
+        docs[1] = S::Document(S::readImage(root / "northlight-renderer.ini").raw);
+        L.hdr = S::configOf(docs, "").hdr;
         logf("QUALITY shared profile preset=%s effects=%u", NorthlightQuality::name(L.quality.preset), L.quality.effects);
     } catch (const std::exception& ex) {
         logf("SETTINGS failed, using built-in defaults: %s", ex.what());
@@ -118,6 +122,7 @@ bool layerSettingsPoll() {
         const auto update = L.service->after(L.revision);
         if (!update) return dirty;
         L.quality = update->runtime->quality;
+        L.hdr = update->runtime->hdr;
         L.revision = update->revision;
         L.service->acknowledge(*update);
         L.water = readSharedWater();
@@ -134,6 +139,8 @@ void applyLayerSettings(nlvk::AoSettings& s) {
     NorthlightQuality::Settings quality = L.quality;
     if (layerMasterOff.load(std::memory_order_relaxed)) quality.effects = 0;   // Ctrl+Shift+F10: Effects=0 on top
     nlvk::applySharedQuality(s, quality, L.water, L.evidence);
+    s.bloomStrength = L.hdr[NorthlightHdrSettingsContract::BloomStrength];
+    s.wideBloom = NorthlightBloom::useWide(s.bloomStrength, L.hdr[NorthlightHdrSettingsContract::WideBloom]);
     const auto extras = nlvk::gatedExtras(quality, L.evidence);
     gatedSpellFog.store(extras.spellFog, std::memory_order_relaxed);
     gatedRegionalAppearance.store(extras.regionalAppearance, std::memory_order_relaxed);
