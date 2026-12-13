@@ -2,6 +2,17 @@
 
 The baseline is **Northlight 0.3.218 + Tideglass 0.2.0**, published by lepola on November 27, 2026. It is the most recently published release in lepola's repository and is labelled a prerelease. This comparison uses the ZIPs currently published under 0.4.1, with all seven archives rebuilt from the same Northlight revision. [lepola's 0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [0.4.1 release](https://github.com/aphelion105/northlight/releases/tag/v0.4.1)
 
+## December 13 highlights
+
+| What to try | Where to find it |
+| --- | --- |
+| Search, pin and compare settings | Open **Index** with **Ctrl+Shift+F11** on D3D9 and Vulkan, or the **Northlight** tab in ReShade for D3D11. The standalone panel supports live comparison. [Settings guide](../../renderer/docs/settings-menu.md) |
+| Mountains at twilight | Enable the **Forever** sky and **World Fog** on a supported renderer. The lower sky colours reach the distant terrain while the stars retain their original colour. |
+| Weather in motion | Running drops, loose crystals and windblown sand follow camera movement. Turn off **React to camera movement** under **Weather** to keep wind and natural settling. |
+| Softer highlights | **Wide soft bloom** smooths bright edges on diagonal surfaces. Stock Vulkan also offers wide bloom in SDR. |
+
+[Full December 13 changelog](../changelog.md#package-refresh-2026-12-13) · [Download guide](release-0.4.1.md#choose-your-download)
+
 ## What is in the downloads
 
 | Route | lepola 0.3.218 beta | aphelion105 0.4.1 |
@@ -42,7 +53,7 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 ## Tideglass and additional x64 renderers
 
 - **Tideglass 0.2.0 is shared by both releases.** The lepola beta already advertised Ultra water, underwater shading, shore foam, slime, magma and moving-ship reflections. This release's changes include x64 D3D9 integration, discovery of water and transport inputs in newer clients, and preserved distant reflections through large cave mouths. The current x64 proxy has verified Valgarde ferry reflections. The D3D9 package metadata records the same Tideglass vendor revision, f3632529, in both releases and different water-core binary checksums. [Upstream water changes](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) · [x64 transport test](../investigations/x64-transport-reflections-20261129.md)
-- **Stock Vulkan.** The published layer has its own effect coverage, including D3D9-matched contact AO and bloom with world-name protection, Horizon Haze and weather. It reads shared quality and renderer settings. Directional shadows cover terrain, rigid models and animated characters when the game’s shadow quality is 0. The layer filters the client’s blob shadow decal. Local lights and probe GI still require the evidence switch. The Vulkan installer sets `gxDxgiPresent=0` on newer stock clients so the layer and overlay are visible. [Vulkan setup and feature gates](../x64-vulkan-layer.md)
+- **Stock Vulkan.** The published layer has its own effect coverage, including D3D9-matched contact AO and bloom with world-name protection, Horizon Haze and weather. It reads shared quality and renderer settings. Directional shadows cover terrain, rigid models and animated characters when the game’s shadow quality is 0. The layer filters the client’s blob shadow decal. The experimental lighting path now includes equipment lights, static point shadows and near and distant GI probes. Local lights and probe GI still require the evidence switch. The Vulkan installer sets `gxDxgiPresent=0` on newer stock clients so the layer and overlay are visible. [Vulkan setup and feature gates](../x64-vulkan-layer.md)
 - **Source-linked Vulkan.** The build kit provides embedded Tideglass, native Vulkan atmosphere and weather, probe and directional lighting work, diagnostics and the shared settings panel. Vulkan liquid composition uses scene depth for water, slime and magma, and supports ship wakes and near transport reflections through its own rendering path. Generate shaders from your original client archives before running the built client. [Native Vulkan build and launch](../native-vulkan.md)
 - **D3D11.** The separate ReShade add-on includes contact AO and bloom, world lighting and fog, actor and terrain shadow work, surface and liquid data, and its own HDR and material controls. It uses separate client-derived material and liquid data. With supported MSAA settings it can chain composition passes using fewer full-screen copies. Use the coverage table for supported effects and the live tests for scene and hardware limits. [D3D11 coverage and setup](../x64-d3d11.md)
 
@@ -59,16 +70,16 @@ Compared here are three ZIPs in the lepola beta and seven ZIPs in 0.4.1. The Win
 - D3D9 reuses material textures, replay state, shadow targets, stencil resources and texture identity checks. Smaller cached water and distance resources, post-Present material preparation and query retirement reduce work on eligible paths. Settings and capture changes preserve resource ownership across device reset.
 - The x64 DXVK command stream spreads newly visible local-light shadow cubes over multiple frames in eligible crowded scenes. Zero-weight temporal samples and repeated work in the fog atlas can be skipped. Native driver and shader capability determine which paths can be used.
 - Live checks cover Ratchet with 128 NPCs, HDR10 at 2560 × 1440, full Quality and `StreamFrameSkip=0` on both Windows architectures and backends. On the first turn, native D3D9 reached 51.1 FPS on x86 and 41.5 FPS on x64. DXVK 3.2 reached 68.6 and 67.6 FPS respectively. The native x64 p95 frame time was 38.7 ms and the matching DXVK result was 17.6 ms. These are measurements of the fork's renderer on the same host, with separate image captures. [Ratchet run and conditions](../investigations/ratchet-crowd-native-d3d9.md#full-quality-with-an-active-display-on-6-december-2026)
-- The refreshed x86 D3D9 build improves recovery under memory pressure. The [multi-map stress route](../stress-route.md) exercises the renderer through repeated teleports and camera turns with 128 NPCs.
+- The [December 13 comparison](../investigations/draw-capture-20261213.md#integration-with-the-shared-effect-helpers) measured 584.6 µs per lighting upload for the control and 176.5 µs for the candidate in x86 DXVK gameplay windows. D3D9, D3D11 and stock Vulkan share the incremental upload logic. Native Vulkan reuses identical radiance images. The separate [optional instancing experiment](../investigations/gamescene-instancing-20261213.md) did not establish a consistent FPS gain.
 - The source tree adds hardware and synthetic tests, GPU profiling stages, a rotating gameplay benchmark, and safer replay capture and shader validation. Windows test setup resolves client-specific shader identities into the test output. The manual AO test compiles a coherent reference revision and compares captures on both native D3D9 and DXVK.
 
 ## Release sources and commit counts
 
-The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,347 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,347 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
+The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The current 0.4.1 packages include 1,379 commits absent from the lepola beta, and the beta includes 133 commits absent from the 0.4.1 packages. Across all published releases the counts are 1,379 and 140, including the seven commits exclusive to lepola's 0.3.189 prerelease. These counts use Git commit IDs and include merged work.
 
 | Published downloads | Northlight revision |
 | --- | --- |
-| aphelion105 0.4.1, all seven archives including the Vulkan installer | [`5cde0c57`](https://github.com/aphelion105/northlight/commit/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2), recorded in [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) |
+| aphelion105 0.4.1, all seven archives including the Vulkan installer | [`822e2d6c`](https://github.com/aphelion105/northlight/commit/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6), recorded in [packages.json](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) |
 | lepola 0.3.218 + Tideglass 0.2.0 beta, Windows, Linux and macOS | [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611), the [published release tag](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) |
 
 The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag matches all seven package revisions, including the stock Vulkan installer. Photo Mode and the benchmark server are internal development tools.
