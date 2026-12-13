@@ -1,4 +1,5 @@
 #include "point_light_shadow.h"
+#include "point_shadow_schedule.h"
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -147,6 +148,51 @@ int main(){
      for(unsigned i=0;i<3;++i){const unsigned m=c.mask();assert(m&&!(seen&m));seen|=m;assert(c.advance()==(i==2));}
      assert(seen==63&&!c.active()&&c.mask()==63);c.start(6,w,1,1);assert(c.count==1&&c.mask()==63&&c.advance());
      c.start(1,w,1,1);assert(c.count==6);c.reset();assert(!c.active());}
+    // Shared scheduling (point_shadow_schedule.h): the D3D9 renderPointShadow/renderPointShadows decisions.
+    {using namespace NorthlightPointShadow;
+     const NorthlightShadowRefreshBudget open(0,{}),spent(1,std::chrono::seconds(1));
+     assert(!open.exhausted()&&spent.exhausted());
+     RefreshSchedule prior;prior.commit(100,light,7);
+     auto input=[&]{HoldInput in;in.previous=&prior;in.now=140;in.refreshMs=0;in.replayCount=1000;in.frame=5;in.slot=0;in.screenArea=250;in.fullArea=1000;return in;};
+     // period: 33 ms from 256 replays, else the configured interval; age is now-updatedAt.
+     {auto in=input();assert(holdDecision(in,open).period==33&&holdDecision(in,open).age==40);
+      in.replayCount=255;assert(holdDecision(in,open).period==0);in.refreshMs=50;assert(holdDecision(in,open).period==50);
+      in.replayCount=256;in.refreshMs=10;assert(holdDecision(in,open).period==33);}
+     // budget hold: only an exhausted budget, once, within period+33 ms.
+     {auto in=input();in.replayCount=256;in.screenArea=0; /* adaptive off: area 0 never holds */
+      assert(!holdDecision(in,open).hold&&holdDecision(in,spent).hold&&!holdDecision(in,spent).adaptive);
+      in.previouslyHeld=true;assert(!holdDecision(in,spent).hold);
+      in.previouslyHeld=false;in.now=100+33+33;assert(!holdDecision(in,spent).hold);in.now=100+65;assert(holdDecision(in,spent).hold);}
+     // adaptive hold of a small unchanged cube (alternating slots), never with adaptive refresh off or a changed light.
+     {auto in=input();in.now=200;in.adaptiveRefresh=true;
+      auto h=holdDecision(in,open);assert(h.hold&&h.adaptive&&!h.adaptiveMotion);
+      in.slot=1;assert(!holdDecision(in,open).hold);in.slot=0;
+      in.adaptiveRefresh=false;assert(!holdDecision(in,open).hold);in.adaptiveRefresh=true;
+      in.lightChanged=true;assert(!holdDecision(in,open).hold);}
+     // adaptive moving hold (small native motion), crowd overload extends the window; the short hold needs age<period.
+     {auto native=light;native.sourceId=0xfec0000000000001ull;prior.commit(100,native,7);
+      auto in=input();in.now=165;in.adaptiveRefresh=in.adaptiveMotionEnabled=in.smallMotion=in.lightChanged=true;in.screenArea=250;in.replayCount=1000;
+      auto h=holdDecision(in,open);assert(h.hold&&h.adaptive&&h.adaptiveMotion);
+      in.adaptiveMotionEnabled=false;in.now=120;assert(!holdDecision(in,open).adaptive); /* motion hold disabled: the bare small-motion rule needs age<period */
+      in.replayCount=300;in.refreshMs=0;assert(holdDecision(in,open).hold&&!holdDecision(in,open).adaptive); /* age 20 < 33 */
+      in.now=240;in.adaptiveMotionEnabled=true;assert(!holdDecision(in,open).adaptiveMotion&&holdDecision(in,spent).adaptiveMotion); /* age 140: only the overloaded window */
+      prior.commit(100,light,7);}
+     // face cycling 1..6: a changed or unusable cube takes all six; an unchanged usable one cycles ceil(6/n) groups.
+     for(unsigned n=1;n<=6;++n){RefreshSchedule s;FaceCycle c;unsigned w[6]={};
+      auto pick=chooseFaces(s,c,n,w,false,true,10,7);assert(!pick.cycling&&pick.faces==63&&!s.usable&&!c.active()); /* not usable yet */
+      s.commit(10,light,7);
+      pick=chooseFaces(s,c,n,w,true,true,50,7);assert(!pick.cycling&&pick.faces==63&&!s.usable);s.commit(10,light,7);
+      pick=chooseFaces(s,c,n,w,false,false,50,7);assert(!pick.cycling&&pick.faces==63);s.commit(10,light,7);
+      pick=chooseFaces(s,c,n,w,false,true,50,7);
+      if(n==6){assert(!pick.cycling&&pick.faces==63&&!s.usable);continue;}
+      assert(pick.cycling&&c.active()&&c.startedAt==50&&s.usable&&!s.complete&&pick.faces==c.mask()&&pick.faces!=63&&c.count==(6+n-1)/n);}
+     // cold-cube cap: 1 with >=256 replays (and replays on), else 2; a cold cube over the cap is deferred.
+     assert(coldCubeLimit(true,256)==1&&coldCubeLimit(true,1000)==1&&coldCubeLimit(true,255)==2&&coldCubeLimit(false,1000)==2&&coldCubeLimit(true,0)==2);
+     assert(!deferCold(false,5,1)&&!deferCold(true,0,1)&&deferCold(true,1,1)&&!deferCold(true,1,2)&&deferCold(true,2,2));
+     // attached inner radius: only for an Attached light, scaled from percent.
+     {auto held=light;assert(attachedInner(held,40)==0.f);held.flags|=NorthlightLocalLights::Attached;
+      assert(attachedInner(held,40)==40*.01f&&attachedInner(held,0)==0.f&&attachedInner(held,200)==200*.01f);}
+    }
     // Static face content: non-terrain records inside the sphere, per face (the batch predicate).
     {using namespace NorthlightLocalShadowSignature;NorthlightLocalLights::Light lamp=light;lamp.position[0]=lamp.position[1]=lamp.position[2]=0;lamp.attenuationEnd=10;
      float m[6][16];for(unsigned face=0;face<6;++face)assert(faceMatrix(lamp.position,.1f,lamp.attenuationEnd,face,m[face]));

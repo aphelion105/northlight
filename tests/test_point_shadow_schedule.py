@@ -28,9 +28,9 @@ assert body.index('pointRememberStaticFace(face,lightChanged)')>body.index(stati
 # face depends only on in-range casters and the sphere + face digest is complete.
 hlsl=fp.src('local_light_effects.hlsl').read_text()
 ps=hlsl[hlsl.index('LocalShadowOutput LocalShadowPS('):hlsl.index('float2 localDepthUV(')]
-assert 'float4 LocalSphere : register(c1);' in hlsl and 'clip(LocalSphere.x-dot(offset,offset));' in ps
+assert 'float4 LocalSphere : register(c1);' in hlsl and 'clip(LocalSphere.x-squared);' in ps
 assert 'clipPosition.x+LocalSphere.y*clipPosition.w,clipPosition.y-LocalSphere.y*clipPosition.w,clipPosition.w' in ps
-assert 'facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd)' in body
+assert 'facePass.beginFace(pointSlot().faces[face],pointSlot().selected.attenuationEnd,pointAttachedInner(pointSlot().selected))' in body
 assert 'sphere_[0]=range*range;' in face and 'sphere_[1]=1.f/viewport_.Width;' in face
 assert 'check_(device_->SetPixelShaderConstantF(1,sphere_,1),"cube sphere")' in face
 # c1 lifetime: the union (c0..c1) runs after each face's casters, so the sphere is rebound by
@@ -47,8 +47,15 @@ assert body.index('facePass.resolve(staticOnly')<body.index('pointSlot().schedul
 assert 'recordOutsideSphere(r.low,r.high,l,FaceContentSphereMargin)' in fp.src('point_light_shadow.h').read_text()
 assert 'POINT static faces rebuilt=%u keptByContent=%u' in pt and 'if(NorthlightQuality::renderProfile(quality))' in pt
 # 3b: default 6 draws all six; any light change or unusable cube draws all six and invalidates first.
-assert 'const bool cycling=quality.pointShadowFacesPerFrame<6&&pointSlot().schedule.usable&&!lightChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==pointSlot().selected.sourceId;' in body
-assert 'pointSlot().faceCycle.reset();pointSlot().schedule.invalidate();}' in body and 'faces=pointSlot().faceCycle.mask();pointSlot().schedule.stale();}' in body
+assert 'const auto choice=NorthlightPointShadow::chooseFaces(pointSlot().schedule,pointSlot().faceCycle,quality.pointShadowFacesPerFrame,' in body
+assert 'lightChanged,pointSlot().cacheValid&&pointSlot().cacheSource==pointSlot().selected.sourceId,updateAt,meshGeneration);' in body
+assert 'const bool cycling=choice.cycling;' in body and 'const unsigned faces=choice.faces;' in body
+sched=fp.src('point_shadow_schedule.h').read_text()
+assert 'const auto hold=NorthlightPointShadow::holdDecision(in,*budget);' in body and 'if(hold.hold){' in body
+assert 'NorthlightPointShadow::deferCold(cold,coldCubes,coldCubeLimit)' in pt and 'NorthlightPointShadow::coldCubeLimit(withReplays,replays.size())' in pt
+assert 'NorthlightPointShadow::attachedInner(light,quality.attachedShadowInner)' in pt
+assert 'c.cycling=perFrame<6&&schedule.usable&&!lightChanged&&cacheMatches;' in sched
+assert 'c.faces=cycle.mask();schedule.stale();}' in sched and 'else{cycle.reset();schedule.invalidate();}' in sched
 # Candidate lists are rebuilt from this frame's replays every call (indices never cross frames).
 assert body.index('list.clear();')<body.index('pointAppendCandidates(pointReplayCandidates,i,mask,faces);')
 # No progress and no commit without replays; the cycle commits as an update of its first frame.

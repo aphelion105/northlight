@@ -281,6 +281,8 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
         bool on=false,equipment=false,attachedShadows=false,pointShadows=false,adaptiveRefresh=false;
         unsigned limit=0,attachedInner=0,shadowLimit=0,shadowDistance=0,refreshMs=0,facesPerFrame=0,refreshCpuMs=0;
     } lights;
+    // The actor-replay light banks are captured for equipment lights (Lights) and for equipment lamp fog.
+    bool wantsEquipmentBanks() const {return equipmentFog||(lights.on&&lights.equipment);}
     struct GiSettings {
         bool on=false,fastBvh=false,dynamicProbes=false,preserveRigidRoomLight=false;
         unsigned strength=0,rays=0,bounces=0,distance=0,chunkRadius=0,moveStep=0,ahead=0,threads=0,prelitMix=0;

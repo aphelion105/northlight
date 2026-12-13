@@ -421,22 +421,21 @@
         const bool smallMotion=lightChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==light.sourceId&&
             NorthlightPointShadow::smallNativeCubeMotion(previous.light,light);
         const bool compatibleCube=(!rebuild&&!lightChanged)||smallMotion;
-        const auto age=updateAt-previous.updatedAt;
-        const auto period=NorthlightPointShadow::RefreshSchedule::period(pointReplayCount,quality.pointShadowRefreshMs);
         if(budget&&withReplays&&!replays.empty()&&compatibleCube&&previous.complete&&
            pointSlot().geometryOnlyFaces!=63&&pointSlot().completeTerrainRevision==liveTerrainRevision&&
            previous.generation==meshGeneration&&quality.pointShadowFacesPerFrame==6){
-            const uint64_t area=uint64_t(localScissorView.halfW)*localScissorView.halfH;
-            const bool adaptiveMotion=quality.pointShadowAdaptiveRefresh&&smallMotion&&pointAdaptiveMotionEnabled()&&
-                NorthlightPointShadow::holdSmallMovingCube(previouslyHeld,age,rendererFrame,pointIndex,screenArea,area,period,
-                    pointReplayCount>=256&&budget->exhausted());
-            const bool adaptive=adaptiveMotion||(quality.pointShadowAdaptiveRefresh&&!lightChanged&&
-                NorthlightPointShadow::holdSmallCube(previouslyHeld,age,rendererFrame,pointIndex,screenArea,area));
-            if(adaptive||(smallMotion&&!previouslyHeld&&age<period)||budget->mayHold(previouslyHeld,age,period)){
+            NorthlightPointShadow::HoldInput in;
+            in.previous=&previous;in.now=updateAt;in.refreshMs=quality.pointShadowRefreshMs;in.frame=rendererFrame;
+            in.replayCount=pointReplayCount;in.slot=pointIndex;in.screenArea=screenArea;
+            in.fullArea=uint64_t(localScissorView.halfW)*localScissorView.halfH;in.previouslyHeld=previouslyHeld;
+            in.smallMotion=smallMotion;in.lightChanged=lightChanged;in.adaptiveRefresh=quality.pointShadowAdaptiveRefresh;
+            in.adaptiveMotionEnabled=pointAdaptiveMotionEnabled();
+            const auto hold=NorthlightPointShadow::holdDecision(in,*budget);
+            if(hold.hold){
                 pointSlot().budgetHeld=true;
                 pointSlot().ready=true;
-                pointWork.adaptiveHeld+=adaptive;
-                if(adaptiveMotion){++pointAdaptiveMotionHeld;pointAdaptiveMotionPeakAge=std::max(pointAdaptiveMotionPeakAge,unsigned(age));}
+                pointWork.adaptiveHeld+=hold.adaptive;
+                if(hold.adaptiveMotion){++pointAdaptiveMotionHeld;pointAdaptiveMotionPeakAge=std::max(pointAdaptiveMotionPeakAge,unsigned(hold.age));}
                 ++pointReuses;
                 return true;
             }
@@ -446,14 +445,12 @@
         if(withReplays)replayBoundsRequest();
         // PointShadowFacesPerFrame<6: a refresh of the same light whose six faces are all complete
         // draws only this frame's group; a new, moved or resized light draws all six at once.
-        const bool cycling=quality.pointShadowFacesPerFrame<6&&pointSlot().schedule.usable&&!lightChanged&&pointSlot().cacheValid&&pointSlot().cacheSource==pointSlot().selected.sourceId;
-        unsigned faces=63;
-        if(cycling){if(!pointSlot().faceCycle.active())pointSlot().faceCycle.start(quality.pointShadowFacesPerFrame,pointSlot().faceWeights,updateAt,meshGeneration);
-            faces=pointSlot().faceCycle.mask();pointSlot().schedule.stale();} /* a face failure below invalidates the whole cube */
-        else{
-            // From here a failure may leave a partially overwritten cube. It cannot
-            // be reused until every face has been completed successfully.
-            pointSlot().faceCycle.reset();pointSlot().schedule.invalidate();}
+        // A non-cycling refresh invalidates first: a failure may leave a partially overwritten
+        // cube, which cannot be reused until every face has been completed successfully.
+        const auto choice=NorthlightPointShadow::chooseFaces(pointSlot().schedule,pointSlot().faceCycle,quality.pointShadowFacesPerFrame,
+            pointSlot().faceWeights,lightChanged,pointSlot().cacheValid&&pointSlot().cacheSource==pointSlot().selected.sourceId,updateAt,meshGeneration);
+        const bool cycling=choice.cycling;
+        const unsigned faces=choice.faces;
         float faceMatrices[6][16];
         for(unsigned face=0;face<6;++face)
             if((faces&(1u<<face))&&!NorthlightPointShadow::faceMatrix(pointSlot().selected.position,.1f,pointSlot().selected.attenuationEnd,face,faceMatrices[face],PointResolution))return pointCheck(E_FAIL,"cube projection");
@@ -755,14 +752,14 @@
         unsigned emptyAuxiliaryTargets=0;
         // A newly visible cube can replay the crowd on all six faces.
         // Keep the first render of two such lights out of the same crowded frame.
-        const unsigned coldCubeLimit=withReplays&&replays.size()>=256?1u:2u;
+        const unsigned coldCubeLimit=NorthlightPointShadow::coldCubeLimit(withReplays,replays.size());
         for(pointIndex=0;pointIndex<pointTargets.slots().size();++pointIndex){const auto& pick=picks[pointIndex];if(pick.index<0)continue;
             ++selected;
             restorePointSlot(lights.sources[pick.index]);pointSlot().selectionGain=pick.gain;
             const bool cold=staggerColdCaptures&&!pointSlot().schedule.usable;
             // Spread first renders across frames. Restored cubes and the refresh
             // of already usable cubes follow the ordinary scheduling rules.
-            if(cold&&coldCubes>=coldCubeLimit){pointSelection.defer(pointIndex);continue;}
+            if(NorthlightPointShadow::deferCold(cold,coldCubes,coldCubeLimit)){pointSelection.defer(pointIndex);continue;}
             const bool rendered=renderPointShadow(lights.sources[pick.index],fresh,withReplays,&refreshBudget,rendererFrame,
                 memoryPressure?nullptr:&world,&emptyAuxiliaryTargets);
             if(!rendered)emptyAuxiliaryTargets=0;
@@ -843,7 +840,7 @@
     // and settings. Standalone and diagnostic calls retain complete setup.
     // AttachedLightShadows: a held light's own holder (hand, torch shaft) sits inside this radius and is not a caster.
     float pointAttachedInner(const NorthlightLocalLights::Light& light)const{
-        return (light.flags&NorthlightLocalLights::Attached)?quality.attachedShadowInner*.01f:0.f;
+        return NorthlightPointShadow::attachedInner(light,quality.attachedShadowInner);
     }
     bool renderPointLighting(IDirect3DTexture9* depth,IDirect3DTexture9* waterMask,UINT w,UINT h,float nearZ,float farZ,float minZ,float maxZ,float strength,float sunlitCut,float shadowStrength,float sunEnergy,NorthlightLightingCapture::Capture* capture=nullptr,bool* sharedState=nullptr,NorthlightLightingCapture::Capture* inputs=nullptr,float reflectionGain=0){
         if(!pointSlot().ready)return false;

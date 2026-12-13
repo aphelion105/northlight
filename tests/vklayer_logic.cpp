@@ -5,6 +5,7 @@
 #include "shared_quality.h"
 #include "water_capture_plan.h"
 #include "native_shadow_state.h"
+#include "equipment_fog.h"
 #include "actor_selection.h"
 #include "terrain_shadow_spirv.h"
 #include "blob_shadow.h"
@@ -395,6 +396,7 @@ static void gpuBudgetFogSteps(){
 static void evidenceFamilies();
 static void shadowSettings();
 static void lightsGiSettings();
+static void equipmentLights();
 static void sharedQuality(){
     std::istringstream input("[Quality]\nPreset=Balanced\nAOMethod=GTAO\nAORadius=275\nAOStrength=150\n"
                              "HorizonHaze=20\nWorldFog=1\nWeather=0\n"
@@ -466,7 +468,7 @@ static void sharedQuality(){
     CHECK(std::string(nlvk::familyName(nlvk::Family::Settings))=="Settings, overlay and diagnostics");
     CHECK(!nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence{})&&nlvk::familyOn(nlvk::Family::Sky,nlvk::Evidence::all()));
     evidenceFamilies();
-    shadowSettings();lightsGiSettings();
+    shadowSettings();lightsGiSettings();equipmentLights();
 }
 
 static void lightsGiSettings(){
@@ -511,6 +513,48 @@ static void lightsGiSettings(){
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;
     CHECK(nlvk::parseEvidence("LightsGi",&unknown).families==0&&unknown=="LightsGi");
+}
+
+// Lights-gi step 10: a decoded draw bank becomes D3D9's equipment light, and AttachedLightShadows marks it through publish.
+static void equipmentLights(){
+    using namespace nlvk::equipment_fog;
+    namespace L=NorthlightLocalLights;
+    const float inverseView[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1},camera[3]={0,0,0};
+    float bank[BankFloats]={};
+    bank[0]=1;bank[1]=.25f;bank[2]=.1f;bank[3]=1;       // slot 0 colour
+    bank[16]=-3;bank[17]=2;bank[18]=5;bank[19]=1;       // slot 0 view-space position
+    bank[32]=.5f;bank[36]=.7f;bank[40]=.03f;            // the constant, linear and quadratic denominators
+    NorthlightEquipmentLights::Native native;
+    CHECK(decode(bank,inverseView,camera,native)&&native.position[0]==-3.f&&native.position[1]==2.f&&native.position[2]==5.f);
+    float invalid[BankFloats];std::memcpy(invalid,bank,sizeof bank);invalid[3]=0;
+    CHECK(!decode(invalid,inverseView,camera,native));
+    static NorthlightEquipmentLights::Tracker equipment;
+    static NorthlightParticleLights::Frame particles;
+    static NorthlightLocalLightSelection::Tracker selection;
+    std::vector<L::Light> fixed;
+    for(const bool attached:{false,true}){
+        equipment.reset();particles.reset();
+        // The tracker fades a source in from its second publication on.
+        publish(equipment,particles,selection,fixed,&native,1,camera,1000,0.f,attached);
+        publish(equipment,particles,selection,fixed,&native,1,camera,1050,.05f,attached);
+        CHECK(particles.outputCount==1);
+        const auto& light=particles.output[0];
+        CHECK(isEquipmentLight(light)&&light.kind==2&&light.position[0]==-3.f&&light.position[2]==5.f);
+        CHECK(light.flags==(attached?L::CastShadow|L::Attached:0u));
+        CHECK(particles.immediateCount==0);
+    }
+    // An authored lamp at the same place and hue replaces the observation.
+    L::Light authored{};std::copy_n(native.position,3,authored.position);std::copy_n(native.color,3,authored.diffuse);authored.kind=3;authored.attenuationEnd=8.f;
+    fixed.push_back(authored);
+    equipment.reset();particles.reset();
+    publish(equipment,particles,selection,fixed,&native,1,camera,2000,0.f,false);
+    publish(equipment,particles,selection,fixed,&native,1,camera,2050,.05f,false);
+    CHECK(particles.outputCount==0);
+    nlvk::AoSettings s;
+    CHECK(!s.wantsEquipmentBanks());
+    s.lights.on=true;CHECK(!s.wantsEquipmentBanks());
+    s.lights.equipment=true;CHECK(s.wantsEquipmentBanks());
+    s.lights.on=false;s.equipmentFog=true;CHECK(s.wantsEquipmentBanks());
 }
 
 static void shadowSettings(){

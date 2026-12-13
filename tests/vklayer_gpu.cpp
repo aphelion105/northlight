@@ -1037,6 +1037,13 @@ int main(int argc,char** argv){
         const auto repeated=std::string(argv[1])+".repeat";
         if(render(device,family,repeated.c_str(),shaders,colorOnly))return 1;
     }
+    if(const char* frames=std::getenv("NORTHLIGHT_TEST_EXTRA_FRAMES")){
+        // Time-based trackers (equipment lights fade in over several frames) need a running session.
+        for(int frame=0;frame<std::atoi(frames);++frame){
+            Sleep(50);
+            if(render(device,family,argv[1],shaders,colorOnly))return 1;
+        }
+    }
     if(std::getenv("NORTHLIGHT_TEST_FROST_WARMUP")){
         for(unsigned frame=0;frame<30;++frame){
             Sleep(50);

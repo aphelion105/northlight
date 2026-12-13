@@ -2,6 +2,8 @@
 
 #include "../lights/local_light_selection.h"
 #include "../lights/local_light_batches.h"
+#include "../lights/equipment_lights.h"
+#include "../lights/particle_lights.h"
 #include "tideglass_static_mirror_state.h"
 #include <algorithm>
 #include <chrono>
@@ -9,6 +11,11 @@
 #include <memory>
 
 namespace nlvk {
+// The decoded equipment light banks one world pass read (equipment_lights.inl).
+struct EquipmentBanks {
+    std::array<NorthlightEquipmentLights::Native,NorthlightEquipmentLights::MaxReadsPerFrame> banks;
+    unsigned count=0;
+};
 struct CatalogueLamps {
     // The most lamps the fog and probe paths (step 14) still take; the selection itself holds up to LocalLightLimit.
     static constexpr unsigned Capacity=64;
@@ -37,6 +44,10 @@ struct CatalogueLamps {
     Region resident;
     bool logged=false;
     NorthlightLocalLightSelection::Tracker tracker;
+    // D3D9's equipment flow state (step 10): the bank tracker and the stage that orders its output.
+    NorthlightEquipmentLights::Tracker equipment;
+    NorthlightParticleLights::Frame particles;
+    bool equipmentOn=false;
     std::string trackerMap;
     std::chrono::steady_clock::time_point lastUpdate{};
 };

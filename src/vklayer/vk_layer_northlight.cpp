@@ -321,7 +321,7 @@ struct Device {
     std::atomic<unsigned> actorAoActive{0};
     std::atomic<bool> indirectActorLogged{false};
     std::atomic<bool> regionalFogActive{false};
-    std::atomic<bool> catalogueFogActive{false};
+    std::atomic<bool> catalogueFogActive{false},equipmentLightsLogged{false};
     EquipmentFogTrace equipmentFogTrace;
     std::atomic<bool> nightBrightnessActive{false};
     std::atomic<bool> fogTerrainActive{false};
@@ -2288,6 +2288,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 
 #include "actor_shadow_draw.inl"
 #include "equipment_fog.inl"
+#include "equipment_lights.inl"
 #include "tideglass_actor_mirror.inl"
 #include "tideglass_receiver_plane.inl"
 #include "tideglass_reflection.inl"
@@ -2340,7 +2341,7 @@ void readAoSettings(nlvk::AoSettings& s){
     }
     hiddenClasses.store(s.hideClasses);
     actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup,std::memory_order_relaxed);
-    equipmentFogWanted.store(s.equipmentFog,std::memory_order_relaxed);
+    equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
 nlvk::AoSettings localAoSettings;
@@ -2411,7 +2412,7 @@ void readAoFile(Device* dev){
     magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
     actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup,std::memory_order_relaxed);
-    equipmentFogWanted.store(s.equipmentFog,std::memory_order_relaxed);
+    equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
     logAoSettings();
 }
@@ -3055,7 +3056,12 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
     const auto local=(s.regionalFog||cloudFallback)&&outdoorFog&&!atmosphere.valid?fogTerrain(dev,state):nullptr;
     const bool regional=s.regionalFog&&local,clouds=cloudFallback&&local;
     const bool catalogueMedium=s.catalogueFog&&s.lights.limit&&(atmosphere.valid||regional);
-    auto selectedLamps=localLighting||directCatalogue||catalogueMedium?catalogueLamps(dev,state,s.lights.limit,w,h):
+    // Equipment lights (step 10): the bank read runs outside hostLock, before the selection that takes its output.
+    nlvk::EquipmentBanks equipmentBanks;
+    const bool equipmentLights=localLighting&&s.lights.equipment;
+    if(equipmentLights)readEquipmentLights(dev,pass,state,equipmentBanks);
+    auto selectedLamps=localLighting||directCatalogue||catalogueMedium?
+        catalogueLamps(dev,state,s.lights.limit,w,h,equipmentLights?&equipmentBanks:nullptr,s.lights.pointShadows&&s.lights.attachedShadows):
         NorthlightLocalLightSelection::Selection{};
     const auto localLamps=localLighting?selectedLamps:NorthlightLocalLightSelection::Selection{};   // the whole selection
     // The fog and probe paths (step 14) still take at most Capacity lamps; that step lifts this.
@@ -4526,7 +4532,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
     actorMirrorStartup=actorMirrorStartup||(replayEnabled&&getenv("NORTHLIGHT_TEST_ACTOR_MIRROR"));
 #endif
     actorReplayWanted.store(wantsActorMask(aoSettings)||actorSunStartup||actorMirrorStartup,std::memory_order_relaxed);
-    equipmentFogWanted.store(aoSettings.equipmentFog,std::memory_order_relaxed);
+    equipmentFogWanted.store(aoSettings.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(aoSettings.equipmentFog&&aoSettings.equipmentFogTrace,std::memory_order_relaxed);
     waterSurfaceWanted.store(aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver(),std::memory_order_relaxed);
     magmaBracketWanted.store(aoSettings.tideglassMagmaBracket,std::memory_order_relaxed);

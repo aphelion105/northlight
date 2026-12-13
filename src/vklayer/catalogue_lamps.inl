@@ -7,7 +7,9 @@ NorthlightLocalLightScissor::View catalogueLampView(const nlvk::FrameState& stat
     return NorthlightLocalLightScissor::view(state.inverseView,projection,state.projection.nearZ,LampFogNear,width,height);
 }
 
-NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit,unsigned width,unsigned height){
+// `equipment` (null: equipment lights off) holds this pass's decoded banks; they join the selection as D3D9's `additional` input.
+NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::FrameState& state,unsigned limit,unsigned width,unsigned height,
+                                                        const nlvk::EquipmentBanks* equipment=nullptr,bool attachedShadows=false){
     if(!NorthlightLocalLights::safeMap(state.map))return {};
     constexpr float RefreshDistance=48.f,MaxDistance=64.f;
     std::lock_guard<std::mutex> guard(hostLock);
@@ -42,10 +44,19 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
     const auto now=std::chrono::steady_clock::now();
     const bool continuous=lamps.trackerMap==state.map&&lamps.lastUpdate.time_since_epoch().count()!=0;
     const float dt=continuous?std::chrono::duration<float>(now-lamps.lastUpdate).count():0.f;
-    if(!continuous)lamps.tracker.reset();
+    if(!continuous){lamps.tracker.reset();lamps.equipment.reset();lamps.particles.reset();}
     lamps.trackerMap=state.map;lamps.lastUpdate=now;
     const auto view=catalogueLampView(state,width,height);
-    auto selection=lamps.tracker.update(lamps.resident.lights,state.position,limit,dt,continuous,&view,nullptr,0,nullptr,0,uint32_t(GetTickCount64()));
+    const uint32_t tick=uint32_t(GetTickCount64());
+    if(equipment){
+        nlvk::equipment_fog::publish(lamps.equipment,lamps.particles,lamps.tracker,lamps.resident.lights,equipment->banks.data(),equipment->count,
+                                     state.position,tick,dt,attachedShadows);
+        lamps.equipmentOn=true;
+    }else if(lamps.equipmentOn){lamps.equipment.reset();lamps.particles.reset();lamps.equipmentOn=false;}
+    const bool published=lamps.equipmentOn;
+    auto selection=lamps.tracker.update(lamps.resident.lights,state.position,limit,dt,continuous,&view,
+                                        published?lamps.particles.output.data():nullptr,published?lamps.particles.outputCount:0,
+                                        published?lamps.particles.immediate.data():nullptr,published?lamps.particles.immediateCount:0,tick);
     NorthlightLocalLightBatches::arrange(selection,view);
     return selection;
 }

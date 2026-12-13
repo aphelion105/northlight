@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../lights/equipment_lights.h"
+#include "../lights/particle_lights.h"
 
 namespace nlvk::equipment_fog {
 // Translated stock Diffuse_T1:13 consumes one point light through c17,
@@ -40,5 +41,24 @@ inline bool append(NorthlightLocalLightSelection::Selection& destination,
     destination.position[at]=selection.position[0];
     destination.color[at]=selection.color[0];
     return true;
+}
+
+// D3D9's per-frame equipment flow (world_atmosphere_frame.inl:62-76) for draw banks only, with no scene or particle input:
+// observe, publish, drop what the static lamps or the selection now hold, then the particle stage that orders the output.
+inline void publish(NorthlightEquipmentLights::Tracker& equipment,NorthlightParticleLights::Frame& particles,
+                    NorthlightLocalLightSelection::Tracker& selection,const std::vector<NorthlightLocalLights::Light>& fixed,
+                    const NorthlightEquipmentLights::Native* banks,unsigned count,const float* camera,
+                    std::uint32_t now,float dt,bool attachedShadows){
+    equipment.nextFrame();
+    equipment.attachedShadows=attachedShadows;
+    for(unsigned i=0;i<count;++i)equipment.observe(banks[i],now,fixed,camera);
+    equipment.publish(now,&fixed);
+    if(equipment.suppressedCount){
+        auto ids=equipment.suppressed;
+        std::sort(ids.begin(),ids.begin()+equipment.suppressedCount);
+        selection.forgetSorted(ids.data(),equipment.suppressedCount);
+    }
+    NorthlightEquipmentLights::replaceFadingDuplicates(selection,equipment.output.data(),equipment.outputCount);
+    particles.publish(equipment.output.data(),equipment.outputCount,fixed,camera,selection,dt);
 }
 }

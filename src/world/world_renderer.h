@@ -69,6 +69,7 @@
 #include "local_light_batches.h"
 #include "local_light_trace.h"
 #include "point_light_shadow.h"
+#include "point_shadow_schedule.h"
 #include "wmo_lamp_shadow.h"
 #include "world_point_targets.h"
 #include "world_point_lighting.h"

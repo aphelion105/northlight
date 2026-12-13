@@ -107,7 +107,8 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'min_skinned': 'MinSkinnedTriangles', 'actor_cpu': 'ActorShadowCpuMs', 'actor_detail': 'ActorShadowDetail',
                       'shadow_provider': 'ShadowProvider', 'pivot_correction': 'ShadowPivotCorrection',
                       'cache_slices': 'StaticCacheSlices', 'blob_shadows': 'BlobShadows',
-                      'blob_strength': 'BlobShadowStrength', 'disable_terrain_shadows': 'DisableOriginalTerrainShadows'}
+                      'blob_strength': 'BlobShadowStrength', 'disable_terrain_shadows': 'DisableOriginalTerrainShadows',
+                      'equipment_lights': 'EquipmentLights'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON', 'actor_in_detail': 'ACTOR_IN_DETAIL',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -125,7 +126,7 @@ KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffec
                   'shadow_contact': 'Shadows', 'actor_radius': 'Shadows', 'actor_budget': 'Shadows', 'min_skinned': 'Shadows',
                   'actor_cpu': 'Shadows', 'actor_detail': 'Shadows', 'shadow_provider': 'Shadows',
                   'pivot_correction': 'Shadows', 'cache_slices': 'Shadows', 'blob_shadows': 'Shadows',
-                  'blob_strength': 'Shadows', 'disable_terrain_shadows': 'Shadows', 'catalogue_lamps': 'Lights', 'probe_gi': 'Gi',
+                  'blob_strength': 'Shadows', 'disable_terrain_shadows': 'Shadows', 'catalogue_lamps': 'Lights', 'equipment_lights': 'Lights', 'probe_gi': 'Gi',
                   'probe_gi_strength': 'Gi', 'catalogue_lamp_limit': 'Lights', 'catalogue_fog': 'Fog,Lights',
                   'equipment_fog': 'Fog,Lights', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
                   'catalogue_point_shadows': 'Lights,Shadows', 'static_mirror': 'Tideglass'}
@@ -223,7 +224,7 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     settings.setdefault('fogclouds', 0)
     for key in ('equipment_fog_hash', 'equipment_fog_bank', 'regional_appearance_hour', 'regional_appearance_reusable',
                 'spell_fog_blend', 'skycloud_source', 'magma_shade_sequence', 'spell_fog_curve', 'light_history_jump',
-            'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks'):
+            'local_lighting_view', 'receiver_marks', 'receiver_fixture', 'receiver_keep_marks', 'extra_frames'):
         if key in settings:
             env[f'NORTHLIGHT_TEST_{key.upper()}'] = str(settings.pop(key))
     if spell_fog_layer:
@@ -1956,6 +1957,23 @@ clear, _ = run(3, catalogue_fog=1, equipment_fog=0, equipment_fog_bank='duplicat
 dark, log = run(3, catalogue_fog=1, equipment_fog=1, equipment_fog_bank='duplicate', **equipment_options)
 assert dark == clear and 'STOCKM2FOGLIGHT active' not in log, log[-2400:]
 print(f'stock M2 light fog: {changed} pixels lit. Invalid, unexecuted and already-authored sources were ignored')
+
+# Lights-gi step 10: the same fixture bank lights the receiver through the direct pass with Fog off (lamp fog is a Fog-family
+# feature and stays out). The extra frames give the equipment tracker's fade-in a running session.
+equipment_lamp_options = dict(lamp_options, equipment_fog_hash=f'{equipment_hash:016x}', extra_frames=12)
+eq_off, eq_off_log = run(3, catalogue_lamps=1, equipment_lights=0, equipment_fog_bank='valid', **equipment_lamp_options)
+eq_on, eq_log = run(3, catalogue_lamps=1, equipment_lights=1, equipment_fog_bank='valid', **equipment_lamp_options)
+assert 'EQUIPMENTLIGHTS active map=Kalimdor banks=1' in eq_log and 'EQUIPMENTLIGHTS' not in eq_off_log, eq_log[-2400:]
+assert 'STOCKM2FOGLIGHT' not in eq_log and 'CATALOGUEFOG active' not in eq_log
+eq_lit = sum(px[2] > ref[2] + 4 for row, control in zip(eq_on, eq_off) for px, ref in zip(row, control))
+assert 20 < eq_lit < W*H//3, eq_lit
+assert eq_on[:SKY_ROWS] == eq_off[:SKY_ROWS], 'equipment light lit the sky'
+assert all(px[3] == ref[3] for row, control in zip(eq_on, eq_off) for px, ref in zip(row, control))
+for bank in ('invalid', 'unexecuted'):
+    clear, _ = run(3, catalogue_lamps=1, equipment_lights=0, equipment_fog_bank=bank, **equipment_lamp_options)
+    dark, log = run(3, catalogue_lamps=1, equipment_lights=1, equipment_fog_bank=bank, **equipment_lamp_options)
+    assert dark == clear and 'EQUIPMENTLIGHTS' not in log, bank
+print(f'equipment lights: {eq_lit} receiver pixels lit by one light bank with Fog off; invalid and unexecuted banks add none')
 
 # The nearer blue source is first in the catalogue selection and casts no
 # shadow. The red source owns bank zero even though its selected index is one.
