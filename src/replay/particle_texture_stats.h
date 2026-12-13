@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/color_transfer.h"
 #include "actor_texture.h"
 #include <algorithm>
 #include <array>
@@ -35,7 +36,7 @@ public:
     void reset(){used_=next_=0;}
 };
 inline thread_local AtlasRevisions atlasRevisions;
-inline const std::array<float,256>& linearRGBTable(){static const std::array<float,256> table=[](){std::array<float,256> a{};for(unsigned i=0;i<256;++i){const float s=float(i)/255;a[i]=s<=.04045f?s/12.92f:std::pow((s+.055f)/1.055f,2.4f);}return a;}();return table;}
+inline const std::array<float,256>& linearRGBTable(){static const std::array<float,256> table=[](){std::array<float,256> a{};for(unsigned i=0;i<256;++i){const float s=float(i)/255;a[i]=NorthlightColor::decode(s);}return a;}();return table;}
 // Replay-thread only. Views borrow a complete CPU-uploaded mip until the next
 // cache mutation; no driver lock, readback, COM reference or game-side shadow.
 struct View {

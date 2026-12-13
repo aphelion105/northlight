@@ -224,6 +224,8 @@ def compile_celestial_veil(tool, generated):
     source, separator, _ = path.read_text(encoding='utf-8').partition('\nrow_major float4x4 TerrainMaskMatrix')
     if not separator:
         raise SystemExit(f'{path.name}: celestial shader entry layout changed')
+    profile = path.with_name('celestial_glare_profile.hlsli')
+    source = source.replace(f'#include "{profile.name}"', profile.read_text(encoding='utf-8'))
     register_pattern = r'^((?:row_major )?float4(?:x4)? \w+(?:\[\d+\])?) : register\((c\d+)\);[^\n]*'
     registers = re.findall(register_pattern, source, flags=re.MULTILINE)
     if not registers or registers[0] != ('float4 DiscSkyComposition', 'c49'):

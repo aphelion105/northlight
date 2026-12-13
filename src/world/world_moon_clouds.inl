@@ -22,17 +22,12 @@
         moonClouds={};
         if(!celestialValid||menuDomain||(!quality.celestialEffects&&!NorthlightQuality::visibleSkyClouds(quality)))return;
         if(celestial.clockOnly)moonClouds.moon[3]=std::max(0.f,1.f-sourceWeights[0]-sourceWeights[1]);
-        std::copy_n(celestial.moon.direction,3,moonClouds.moon);
-        std::copy_n(celestial.sun.direction,3,moonClouds.sun);
-        moonClouds.sun[3]=sourceWeights[0];
+        NorthlightMoonClouds::sources(moonClouds.moon,moonClouds.sun,celestial.moon.direction,celestial.sun.direction,sourceWeights[0]);
         if(!quality.skyCloudCoverage||!moonCloudAtlas())return;
         // Native storm clouds already contribute through the sky layer mask.
         const float cover=quality.skyCloudCoverage*.01f;
         const double seconds=visualAnimationSeconds(visualTime());
-        moonClouds.layer[0]=cover;
-        moonClouds.layer[1]=!std::strcmp(map,"Northrend")?1050.f:520.f;
-        moonClouds.layer[2]=float(std::fmod(seconds*.0015,1.));
-        moonClouds.layer[3]=float(std::fmod(seconds*.0007,1.));
+        NorthlightMoonClouds::layer(moonClouds.layer,cover,map,seconds);
     }
 
     void bindMoonCloudConstants(bool includeLayer=true){

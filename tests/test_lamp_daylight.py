@@ -76,7 +76,7 @@ def main():
     assert 'const float lampGain=.9f*NorthlightLocalLightSelection::nightGain(lampNight);' in cpu and 'daylightGain' not in cpu and 'lampDaylight' not in cpu
     bank = fp.src('world_frame_constants.inl').read_text()
     assert 'c[52][1]=.9f*lampGain;' in bank
-    assert 'c[58][2]=.25f*lampGain*wx.lampFogGain();c[58][3]=.12f*lampGain*wx.lampFogGain();' in bank
+    assert 'NorthlightAtmosphere::lampRow(c[58],lampGain,wx.lampFogGain());' in bank
     assert 'NorthlightLocalLightSelection::sunlitCut(celestialValid?sourceWeights[0]:0.f,sourceActive[0]&&geometryReady&&applyDirectionalShadows);' in cpu
     passes=fp.src('world_local_lighting.inl').read_text()
     assert 'drawDirectLocalLights(w,h,localLights,rects,c[52][1],lampSunlitCut,' in passes

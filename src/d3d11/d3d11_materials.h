@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/material_relief_parameters.h"
 #include "d3d11_material_cache.h"
 #include "d3d11_displacement.h"
 #include "d3d11_canopy.h"
@@ -102,7 +103,7 @@ struct Materials {
         float c[256][4]{}; c[0][0]=1.f/srcW; c[0][1]=1.f/srcH; c[0][2]=4;
         c[1][1]=heightPolarity?0.f:.01f*heightDetails;
         c[1][2]=heightPolarity==2?-1.f:1.f;
-        c[1][3]=(float(heightBalance)-50)*.005f;
+        c[1][3]=NorthlightMaterialRelief::heightOffset(heightBalance);
         ComPtr<ID3DDeviceContextState> previous; ctx->SwapDeviceContextState(renderer.state.Get(),&previous); ctx->ClearState();
         if (!model) {
             ctx->CSSetShader(profileShader.Get(),nullptr,0);

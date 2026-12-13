@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/material_relief_parameters.h"
 #include "actor_texture.h"
 #include "particle_texture_stats.h"
 #include <array>
@@ -49,7 +50,7 @@ inline bool read(IDirect3DTexture9* source,Image& out,bool statistics=true,bool 
     if(!decoded||FAILED(hr)){out.rgba.clear();return false;}
     out.width=desc.Width;out.height=desc.Height;if(statistics)means(out,accents);return true;
 }
-inline std::array<float,4> profile(const Image& im,unsigned polarity,unsigned details,unsigned balance){return {im.width?im.mean:.5f,polarity?0.f:details*.01f*sat((.45f-im.accentMean)*4),polarity==2?-1.f:1.f,(float(balance)-50)*.005f};}
+inline std::array<float,4> profile(const Image& im,unsigned polarity,unsigned details,unsigned balance){return {im.width?im.mean:.5f,polarity?0.f:details*.01f*sat((.45f-im.accentMean)*4),polarity==2?-1.f:1.f,NorthlightMaterialRelief::heightOffset(balance)};}
 inline void uploadedMeans(Image& image,const NorthlightParticleTextures::View& view,bool accents){
     struct Statistics {const void* source=nullptr;uint64_t lifetime=0,revision=0;float mean=0,accent=0;bool accents=false;};
     static thread_local std::array<Statistics,64> cache{};

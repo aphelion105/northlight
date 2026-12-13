@@ -373,7 +373,10 @@ void main()
 
     celestial_manifest = json.loads((shader_root / "celestial-disc-shader-build.json").read_text(encoding="utf-8"))
     celestial_source = shader_root / "celestial_disc_effects.hlsl"
-    if hashlib.sha256(celestial_source.read_bytes()).hexdigest() != celestial_manifest["source_sha256"]:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shaders"))
+    from shader_sources import source_hashes
+    if (source_hashes(celestial_source) != celestial_manifest.get("sources") or
+            celestial_manifest["sources"][celestial_source.name] != celestial_manifest["source_sha256"]):
         raise ValueError(f"{celestial_source}: rebuild the D3D9 celestial shaders before translating them")
 
     native_shaders = Path(__file__).resolve().parent / "shaders"

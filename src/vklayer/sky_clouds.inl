@@ -107,14 +107,9 @@ bool drawSkyClouds(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk::F
     NorthlightEffectRegisters::cameraRows({frame.world.key.w,frame.world.key.h,p.px,p.py,p.nearZ,p.farZ,0.f,settings.depthMax},
                                          state.inverseView,rows);
     std::copy_n(state.position,3,rows[6]);
-    rows[160][0]=.01f*settings.skyCloudCoverage;
-    rows[160][1]=std::strcmp(state.map,"Northrend")==0?1050.f:520.f;
-    rows[160][2]=float(std::fmod(seconds*.0015,1.));
-    rows[160][3]=float(std::fmod(seconds*.0007,1.));
-    std::copy_n(orbit.moon.direction,3,rows[161]);
+    NorthlightMoonClouds::layer(rows[160],.01f*settings.skyCloudCoverage,state.map,seconds);
+    NorthlightMoonClouds::sources(rows[161],rows[165],orbit.moon.direction,orbit.sun.direction,orbit.sunWeight);
     std::copy_n(orbit.moonWeight>orbit.sunWeight?orbit.moonColor:orbit.sunColor,3,rows[162]);
-    std::copy_n(orbit.sun.direction,3,rows[165]);
-    rows[165][3]=orbit.sunWeight;
 
     HostPass pass;
     pass.name="sky clouds";pass.code=sky_clouds_spv;pass.bytes=sizeof sky_clouds_spv;

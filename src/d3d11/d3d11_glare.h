@@ -1,4 +1,5 @@
 #pragma once
+#include "celestial_glow.h"
 #include "PlanetAnchor.h"
 #include "PlanetGlareVS.h"
 #include "PlanetGlarePS.h"
@@ -128,7 +129,8 @@ struct PlanetGlare {
         for (unsigned i=0;i<2;++i) if (captured&(1u<<i)) {
             float c[256][4]{};
             std::copy_n(tint[i],3,c[0]); c[0][3]=strength[i];
-            c[1][0]=float(i); c[1][1]=float(layered); c[1][2]=float(hdr); c[1][3]=i?6.f:20.f;
+            c[1][0]=float(i); c[1][1]=float(layered); c[1][2]=float(hdr); c[1][3]=NorthlightCelestialGlow::SunTailWeight;
+            NorthlightCelestialGlow::emissionRow(c[2],i!=0);
             ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
             ctx->VSSetShaderResources(0,1,anchorViews[i].GetAddressOf()); ctx->Draw(4,0);
         }

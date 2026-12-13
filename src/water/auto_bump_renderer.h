@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/material_relief_parameters.h"
 #include "auto_bump_compiled_shaders.h"
 #include "auto_bump_identities.h"
 #include "water_shader_patch.h"
@@ -873,15 +874,17 @@ public:
         NorthlightStreaming::CpuRetirementBatch retirement(retireDisabled?&NorthlightStreaming::cpuRetirement():nullptr);
         auto* batch=retireDisabled?&retirement:nullptr;
         displacement.configure(settings,batch);normals.configure(settings);modelMinPixels=settings.autoBumpModelMinPixels;
-        const bool changed=enabled!=(settings.autoBump!=0)||strength!=settings.autoBumpStrength*.01f||range!=float(settings.autoBumpDistance)||modes[0]!=settings.autoBumpTerrain||modes[1]!=settings.autoBumpWalls||modes[2]!=settings.autoBumpGrass||modes[3]!=settings.autoBumpModels||pomControl[0]!=settings.autoParallaxDepth*.00018f||pomControl[1]!=float(settings.autoParallaxDistance)||pomControl[2]!=float(settings.autoParallaxSteps);
-        enabled=settings.autoBump!=0;strength=settings.autoBumpStrength*.01f;range=float(settings.autoBumpDistance);
-        terrain=settings.autoBumpTerrain!=0;walls=settings.autoBumpWalls!=0;grass=settings.autoBumpGrass!=0;
-        modes[0]=settings.autoBumpTerrain;modes[1]=settings.autoBumpWalls;modes[2]=settings.autoBumpGrass;modes[3]=settings.autoBumpModels;
-        pomControl[0]=settings.autoParallaxDepth*.00018f;pomControl[1]=float(settings.autoParallaxDistance);pomControl[2]=float(settings.autoParallaxSteps);
-        const float shadow=settings.autoParallaxShadows?settings.autoParallaxShadowStrength*.01f:0,cavity=settings.autoCavity?settings.autoCavityStrength*.01f:0;
-        if(shadow!=occlusionControl[0]||cavity!=occlusionControl[2]||float(settings.autoParallaxShadowSteps)!=occlusionControl[1]||projection[3]!=float(settings.autoMaterialOcclusionDistance))logf("MATERIAL_OCCLUSION shadow=%.2f steps=%u cavity=%.2f sharedRange=%u",shadow,settings.autoParallaxShadowSteps,cavity,settings.autoMaterialOcclusionDistance);
-        projection[3]=float(settings.autoMaterialOcclusionDistance);
-        occlusionControl[0]=shadow;occlusionControl[1]=float(settings.autoParallaxShadowSteps);occlusionControl[2]=cavity;
+        const NorthlightMaterialRelief::Parameters relief(settings);
+        const bool changed=enabled!=(settings.autoBump!=0)||strength!=relief.strength||range!=relief.distance||
+            !std::equal(modes,modes+4,relief.modes)||pomControl[0]!=relief.depth||pomControl[1]!=relief.reach||pomControl[2]!=relief.steps;
+        enabled=settings.autoBump!=0;strength=relief.strength;range=relief.distance;
+        std::copy_n(relief.modes,4,modes);
+        terrain=modes[0]!=0;walls=modes[1]!=0;grass=modes[2]!=0;
+        pomControl[0]=relief.depth;pomControl[1]=relief.reach;pomControl[2]=relief.steps;
+        const float shadow=relief.shadow,cavity=relief.cavity;
+        if(shadow!=occlusionControl[0]||cavity!=occlusionControl[2]||relief.shadowSteps!=occlusionControl[1]||projection[3]!=relief.occlusionDistance)logf("MATERIAL_OCCLUSION shadow=%.2f steps=%u cavity=%.2f sharedRange=%u",shadow,settings.autoParallaxShadowSteps,cavity,settings.autoMaterialOcclusionDistance);
+        projection[3]=relief.occlusionDistance;
+        occlusionControl[0]=shadow;occlusionControl[1]=relief.shadowSteps;occlusionControl[2]=cavity;
         if(shadow<=0&&cavity<=0){drop(occlusionTarget);drop(occlusionMap);occlusionUnavailable=false;}
         if(changed)logf("AUTOBUMP enabled=%d strength=%.2f distance=%.0f terrain=%d walls=%d grass=%d modes=%u/%u/%u/%u pomDepth=%.6f pomRange=%.0f pomSteps=%.0f",int(enabled),strength,range,int(terrain),int(walls),int(grass),modes[0],modes[1],modes[2],modes[3],pomControl[0],pomControl[1],pomControl[2]);
         if(!enabled)reset(batch);

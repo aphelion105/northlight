@@ -3,12 +3,9 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
                    const HostTarget& water,const HostTarget& effect){
     using namespace NorthlightRegionalFog;
     using namespace NorthlightFogClouds;
-    const float x=(state.position[0]-terrain.originX)/Spacing,y=(state.position[1]-terrain.originY)/Spacing;
-    if(x<0.f||y<0.f||x>=NorthlightRegionalFog::N-1||y>=NorthlightRegionalFog::N-1)return false;
-    const unsigned cell=unsigned(y)*NorthlightRegionalFog::N+unsigned(x);
-    const float tag=terrain.texels[cell].height;
-    if(!(tag>0.f))return false;
-    const float denseTarget=std::clamp((tag-2.5f)/2.5f,0.f,1.f),lushTarget=terrain.lush[cell]?1.f:0.f;
+    const auto zone=cloudZone(&terrain,state.position,0.f);
+    if(!zone.valid)return false;
+    const float denseTarget=zone.dense,lushTarget=zone.lush;
     float dense,lush;
     Wind wind;
     {
@@ -46,7 +43,7 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
     rows[7][1]=1.f;
     std::copy_n(state.lightDirection,3,rows[16]);
     rows[16][3]=1.f;
-    const auto linear=[](float v){return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);};
+    const auto linear=NorthlightColor::decode;
     const float fog[]={linear(state.fog.r),linear(state.fog.g),linear(state.fog.b)};
     colour(fog,state.fog.on,night,rows[18]);
     for(unsigned i=0;i<3;++i){
@@ -54,9 +51,9 @@ bool drawFogClouds(Device* dev,VkCommandBuffer cb,HostFrame& f,const nlvk::Frame
         rows[18][i]=std::max(rows[18][i],linear(state.ambient[i])*.35f);
     }
     rows[31][0]=terrain.originX;rows[31][1]=terrain.originY;rows[31][2]=Spacing;rows[31][3]=night;
-    rows[32][0]=.0055f+.0089f*night;rows[32][1]=.0037f+.00705f*night;rows[32][2]=64.f;rows[32][3]=48.f;
     shaderConstants(cloud,&rows[59]);
-    rows[59][3]=.0017f+climate.airExtinction()*damping;
+    float forest;
+    rows[59][3]=NorthlightAtmosphere::air(night,1,1,rows[32],forest,climate.airExtinction()*damping);
     const auto heights=globalHeightBounds(terrain);
     rows[19][0]=heights[0]-.25f;rows[19][1]=heights[1]+rows[62][0]+.25f;rows[19][2]=.38f;
     HostPass pass;

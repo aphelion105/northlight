@@ -1,4 +1,5 @@
 #pragma once
+#include "render/underwater_lighting.h"
 #include "d3d11_water_program.h"
 #include "TideglassUnderFoam.h"
 #include "TideglassUnderShared.h"
@@ -42,14 +43,9 @@ struct UnderwaterAir {
     }
     float weight(const float *eye,const float *light,const NorthlightWeather::State &current,ULONGLONG now) const {
         if (!capturedAt || current.kind!=weather) return 0;
-        float moved2=0,turned2=0;
-        for (unsigned i=0;i<3;++i) {
-            const float moved=eye[i]-position[i],turned=light[i]-direction[i];
-            moved2+=moved*moved;turned2+=turned*turned;
-        }
-        const float age=(now-capturedAt)*.001f;
-        return std::clamp(std::min({(120.f-age)/60.f,(96.f-std::sqrt(moved2))/48.f,
-            (.15f-std::sqrt(turned2))/.10f,(.3f-std::abs(current.intensity-intensity))/.2f}),0.f,1.f);
+        return TideglassUnderwater::skyWeight((now-capturedAt)*.001f,
+            TideglassUnderwater::distance(eye,position),TideglassUnderwater::distance(light,direction),
+            current.intensity-intensity);
     }
 };
 

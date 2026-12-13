@@ -1,4 +1,5 @@
 #include "utf8_path.h"
+#include "../core/color_transfer.h"
 #include "world_gi.h"
 #include "material_byte_ops.h"
 #include "probe_moment_pack.h"
@@ -793,7 +794,7 @@ template<bool Sah> struct PairRay {
 namespace {
 using detail::PairRay;
 struct Sample {Vec3 color;float alpha;};
-float srgb(uint8_t v){float x=float(v)/255.f;return x<=.04045f?x/12.92f:std::pow((x+.055f)/1.055f,2.4f);}
+float srgb(uint8_t v){float x=float(v)/255.f;return NorthlightColor::decode(x);}
 const std::array<float,256>& srgbTable(){static const std::array<float,256> table=[](){std::array<float,256> a{};for(unsigned i=0;i<256;++i)a[i]=srgb(uint8_t(i));return a;}();return table;}
 float addressCoordinate(float value,uint32_t mode){
     if(mode==3)return std::max(0.f,std::min(1.f,value));

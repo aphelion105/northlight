@@ -118,17 +118,8 @@ struct Environment {
         const float dt=lastWind?float(now-lastWind)*.001f:0;
         lastWind=now;
         using namespace NorthlightRegionalFog;
-        const auto &f=*resident.fog;
-        float x=(eye[0]-f.originX)/Spacing,y=(eye[1]-f.originY)/Spacing;
-        float denseTarget=0,lushTarget=lush;
-        if (x>=0 && y>=0 && x<N-1 && y<N-1) {
-            const auto k=unsigned(y)*N+unsigned(x);
-            if (f.texels[k].height>0) {
-                denseTarget=std::clamp((f.texels[k].height-2.5f)/2.5f,0.f,1.f);
-                lushTarget=f.lush[k]?1.f:0.f;
-            }
-        }
-        NorthlightFogClouds::smoothDensePair(dense,denseTarget,lush,lushTarget,dt);
+        const auto zone=cloudZone(resident.fog.get(),eye,lush);
+        NorthlightFogClouds::smoothDensePair(dense,zone.dense,lush,zone.lush,dt);
         wind.advance(dt,wet);
         const auto density=unsigned(std::lround(bankDensity*NorthlightFogClouds::denseZoneDamp(dense)));
         const auto frame=NorthlightFogClouds::derive(1,density,wet,c[31][3],wind,eye,&resident.noise->distribution,lush);

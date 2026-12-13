@@ -53,12 +53,9 @@ float terrainVisibility(float3 ray){
 // ~1-1.5R) plus a long soft tail (weight c47.w) to the 20R support. Lunar: the
 // M1 skirt .35*2^(-1.11(r-1)) times c12.z. The edge fades both to 0 at the support.
 // The compact core uses per-pixel depth.
+#include "celestial_glare_profile.hlsli"
 float glareProfile(float radius){
-    float r2=radius*radius;
-    float edge=1-smoothstep(.35*DiscEmission.y,DiscEmission.y,radius);
-    float3 tail=float3(exp2(-.12*r2),exp2(-.025*r2),exp2(-.008*r2));
-    if(DiscRepair.w>.5)return (DiscEmission.z*exp2(-DiscEmission.x*r2)+DiscGlowHue.w*dot(tail,float3(.25,.35,.40)))*edge;
-    return DiscEmission.z*.35*exp2(-1.11*max(radius-1,0))*edge;
+    return celestialGlare(radius,DiscRepair.w>.5,DiscEmission,DiscGlowHue.w);
 }
 // Tinted by the glow hue; inside the hot core it goes to the core colour, so a
 // saturated sunset hue turns warm white instead of a red core. Mirrors

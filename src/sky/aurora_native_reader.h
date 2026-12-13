@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/color_transfer.h"
 #include "aurora_asset_data.h"
 #include "aurora_emission.h"
 #include "aurora_source_projector.h"
@@ -28,7 +29,7 @@ struct Material {
         const auto additional=NorthlightAuroraSource::additional(native,{1,1,1},sourceAlpha);
         const float factor=sourceAlpha?alpha:1;
         for(unsigned c=0;c<3;++c){const float value=std::max(native[c],0.f);
-            const float decoded=value<=.04045f?value/12.92f:std::pow((value+.055f)/1.055f,2.4f);
+            const float decoded=NorthlightColor::decode(value);
             out[c]=std::max(value,decoded)*factor;out[c+3]=additional[c];}
         return true;
     }

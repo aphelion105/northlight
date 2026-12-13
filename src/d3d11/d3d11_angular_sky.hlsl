@@ -1,3 +1,4 @@
+#include "../../shaders/world_effects_transfer.hlsl"
 struct NativeSkyVertex {
     float4 position:SV_Position;
     float4 colors[2]:COLOR0;
@@ -42,7 +43,7 @@ cbuffer AngularEmission:register(b1) {float4 angularTwilight;};
 float4 SkyAngularRadiance(AngularScreenFace input):SV_Target {
     float4 native=angularNative.Load(int4(input.screen.position.xy,input.face,0));
     float3 value=max(native.rgb,0);
-    float3 decoded=lerp(value/12.92,pow((value+.055)/1.055,2.4),step(.04045,value));
+    float3 decoded=hdrDecode(value);
     float3 emission=dot(saturate(native.rgb),float3(.2126,.7152,.0722))*angularTwilight.rgb;
     return float4(max(value,decoded)*angularTwilight.w+emission,native.a);
 }

@@ -1,3 +1,4 @@
+#include "../../shaders/world_effects_transfer.hlsl"
 // The stock SM3 translator publishes this fixed set of varyings. Keep them intact
 // so the original pixel shader can discard cutout hair, foliage and equipment.
 struct ModelVertex {
@@ -136,7 +137,7 @@ void ActorProbeCapture(triangle ModelVertex v[3],uint primitive:SV_PrimitiveID,i
         }
         float4 coord=o.material.texcoords[probeTile.z>>1];
         float3 color=probeTile.w?ProbeDiffuse.SampleLevel(ProbeFilter,(probeTile.z&1)?coord.wz:coord.xy,0).rgb:.5;
-        if (probeTile.w==2) color=lerp(12.92*color,1.055*pow(max(color,0),1/2.4)-.055,step(.0031308,color));
+        if (probeTile.w==2) color=hdrEncode(color);
         uint3 bytes=uint3(round(saturate(color)*255));
         o.world=world[min(i,2)]; o.rgb=bytes.x|(bytes.y<<8)|(bytes.z<<16);
         output.Append(o);

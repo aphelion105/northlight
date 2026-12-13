@@ -95,8 +95,8 @@ bool drawTideglassUnderwater(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     set(32,slime?slimeStyle.surfaceDeepness:config.surfaceDeepness,0,0,config.rainRingStrength);
     set(33,config.surfaceBlur,config.surfaceVeil,slime?slimeStyle.waveCrestSharpness:config.waveCrestSharpness,config.openWaterFoam);
     c[45][3]=-1;set(47,0,1,0,1+config.openWaterCrestFoam);
-    const float shallow=slime?0.f:std::clamp(1-camera.depth/(2*std::max(.01f,gradientDepth)),0.f,1.f);
-    set(66,0,0,config.underwaterDaylight?.45f*shallow*daylight:0,.5f-.35f*shallow);
+    const auto underwaterLight=TideglassUnderwater::lighting(!slime,camera.depth,gradientDepth,config.underwaterDaylight?daylight:0.f);
+    set(66,0,0,underwaterLight.daylight,underwaterLight.distanceAsDepth);
     set(67,1,state.position[2]+camera.depth,0,0);
 
     HostPass pass;

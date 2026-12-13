@@ -44,7 +44,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
         if(!Scissor::rect(view,lamp).area())continue;
         Scissor::add(view,position.data(),bounds);
         std::copy_n(position.data(),4,rows[128+count]);
-        const float pulse=sigma*.25f*gain*NorthlightLocalLights::pulseGain(selected.sources[i],now);
+        const float pulse=sigma*NorthlightAtmosphere::LampScatter*gain*NorthlightLocalLights::pulseGain(selected.sources[i],now);
         for(unsigned c=0;c<3;++c)rows[192+count][c]=selected.color[i][c]*pulse;
         equipmentContributed|=nlvk::equipment_fog::isEquipmentLight(selected.sources[i]);
         ++count;
@@ -53,7 +53,7 @@ bool drawCatalogueFog(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlvk
     const auto rect=Scissor::rect(view,bounds);
     if(!rect.area())return false;
     rows[7][0]=float(count);
-    rows[7][1]=.12f*gain;
+    rows[7][1]=NorthlightAtmosphere::LampAbsorption*gain;
 
     const HostTarget* scatter;
     {

@@ -35,17 +35,17 @@ checks['cpp: c59.zw weather writes and exact existing fog-bank access']=('c[59][
 checks['cpp: c23 untouched']=(w+bank).count('memcpy(c[23],context.camera,12);')==1 and 'c[23][' not in w+bank
 checks['cpp: GridInfo.z uses shadow strength and the regional appearance adjustment']=(
     re.findall(r'c\[20\]\[2\]=[^;]*;',w+bank)==[
-        'c[20][2]=std::max(.01f,std::min(1.f,quality.shadowStrength*.0085f));',
+        'c[20][2]=NorthlightDirectionalShadow::receiverGain(quality.shadowStrength);',
         'c[20][2]=std::min(1.f,c[20][2]*(1.f+look[3]));'] and
     'const auto look=NorthlightCelestialProfiles::appearance(volumePalette,horizonHazeState.color,effects.fog,appearanceTime());' in bank)
 # identity at zero weather
 checks['cpp: every coupling is a gain (x1) or an addend (+0) from the one derived Frame']=all(s in w+bank+atmosphere for s in (
-    'const auto wx=weatherEffects();','c[58][2]=.25f*lampGain*wx.lampFogGain();','c[58][3]=.12f*lampGain*wx.lampFogGain();','c[18][3]+=wx.ambientLift();',
-    'c[21][1]=1.2f*wx.shaftGain();','return quality.godrays?1.2f*volumePalette.fogGain[source]*wx.shaftGain():0.f;','hazeLift,wx.hazeTauScale());','const float airFloor=.0017f*airDensity+wx.airExtinction()*denseDamp;'))
+    'const auto wx=weatherEffects();','NorthlightAtmosphere::lampRow(c[58],lampGain,wx.lampFogGain());','c[18][3]+=wx.ambientLift();',
+    'c[21][1]=NorthlightAtmosphere::ShaftGain*wx.shaftGain();','return quality.godrays?NorthlightAtmosphere::ShaftGain*volumePalette.fogGain[source]*wx.shaftGain():0.f;','hazeLift,wx.hazeTauScale());','const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);'))
 checks['cpp: no other 1.2f volume gain site']=(w+bank).count('c[21][1]=')==2
 checks['haze: tauScale defaults to 1 and multiplies the optical depth only']=('float tauScale=1.f)' in hz and '*.01f*scale*(std::isfinite(tauScale)&&tauScale>0?tauScale:1.f);' in hz)
 checks['hlsl: WorldFog takes the air floor from c59.w (the old literal .0017 moved into the constant)']=('airBase=WeatherInfo.w+airBase*saturate(mad(field.w,1.6,-1));' in h and '.0017+airBase' not in h)
-checks['cpp: shared medium consumes the same weather airFloor']=('medium.airFloor=airFloor;' in atmosphere and 'NorthlightSpellFog::sigma(field,medium,lx,ly,lz,sample)' in atmosphere and '.0017f+airBase' not in atmosphere and atmosphere.index('const float airFloor=')<atmosphere.index('auto sigmaAt='))
+checks['cpp: shared medium consumes the same weather airFloor']=('worldMedium(c,airFloor);' in atmosphere and 'NorthlightSpellFog::sigma(field,medium,lx,ly,lz,sample)' in atmosphere and '.0017f+airBase' not in atmosphere and atmosphere.index('const float airFloor=')<atmosphere.index('auto sigmaAt='))
 # shadows
 lt=h[h.index('LightingOutput worldLightingValue('):h.index('// Second pass to the same FP16 lighting buffer')]
 checks['hlsl WorldLighting: only the direct replacement is softened, behind a branch that is off when dry']=(
@@ -68,7 +68,7 @@ checks['weather scalars remain CPU-only and precipitation stays native in the wo
     and re.search(r'if\(menuWeather&&exposed\)\{[^}]*surface->precipitation\(', rc) is not None)
 # disc and veil
 checks['discs: gain atomic, default 1, opacity and glare weights only, veil inherits']=(
-    'std::atomic<float> weatherGain{1.f};' in dr and 'c[9][3]=glare?disc.opacity:disc.opacity*weatherGain.load(std::memory_order_relaxed);' in dr
+    'std::atomic<float> weatherGain{1.f};' in dr and 'NorthlightCelestialDisc::discRows(c,disc);' in dr and 'if(!glare)c[9][3]*=weatherGain.load(std::memory_order_relaxed);' in dr
     and 'c[12][2]*=gain;c[47][3]*=gain;' in dr and 'veilStrength(c[9][3],1,hazeAtSun,skyTransmittance)' in dr)
 checks['renderer.cpp: the gain is set once per frame next to the disc render, from the world']='celestialDiscs->setWeatherGain(world->weatherEffects().discGain()*world->underwaterScale());' in rc and rc.count('setWeatherGain')==1
 # settings

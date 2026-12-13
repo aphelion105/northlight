@@ -39,7 +39,7 @@ assert 'prepareTerrain(i,disc[i],inverseView)' in sky
 assert 'legacyFog,true,bodies[i]->emission,false,skyBand.depth(maxZ)))continue;' in sky
 assert 'legacyFog,true,bodies[i]->emission,true,skyBand.depth(maxZ),true,\n                            bodies[i]))drawnLate|=1u<<i;' in sky
 # The late full glare keeps the core weight and is the shader's mode 2; the sky-phase compact core stays mode 1.
-assert 'glare&&!occlude?1.f:(glare&&fullGlare?2.f:0.f)' in host and '(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight)' in host
+assert 'glare&&!occlude?1.f:(glare&&fullGlare?2.f:0.f)' in host and 'emissionRow(c[12],i!=0,glare,emission,occlude&&!fullGlare);' in host
 assert 'if(glare&&!occlude){c[47][3]=0;}' in host
 shader=fp.src('celestial_disc_effects.hlsl').read_text()
 assert 'encoded=DiscTerrainPolicy.w>.5?glowColor(radius):DiscGlowHue.rgb;' in shader

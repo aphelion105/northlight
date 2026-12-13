@@ -368,9 +368,10 @@ struct Water {
             const bool nativeSurface=hasSurface && material==(slime?LiquidSurface::Slime:LiquidSurface::Water);
             const float observed=!slime && hasSurface?air.weight(c[7],c[11],weather,GetTickCount64()):0;
             set(67,1,height,nativeSurface?2.f:0.f,observed);
-            const float shallow=slime?0.f:std::clamp(1-cameraDepth/(2*std::max(.01f,style.gradientDepth)),0.f,1.f);
+            const auto underwaterLight=TideglassUnderwater::lighting(!slime,cameraDepth,style.gradientDepth,
+                cfg.underwaterDaylight?c[23][3]:0.f);
             set(65,float(underMirror),height,float(underside.width),float(underside.height));
-            set(66,f/(f-n),-n*f/(f-n),cfg.underwaterDaylight?.45f*shallow*c[23][3]:0.f,.5f-.35f*shallow);
+            set(66,f/(f-n),-n*f/(f-n),underwaterLight.daylight,underwaterLight.distanceAsDepth);
             if (slime) {
                 c[23][0]=cfg.slimeVisibility;
                 colorRow(30,cfg.slimeInsideColor,1); colorRow(28,cfg.slimeInsideDeepColor,style.abyssDepth);

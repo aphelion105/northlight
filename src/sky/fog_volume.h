@@ -1,4 +1,5 @@
 #pragma once
+#include "atmosphere_parameters.h"
 #include "fog_volume_compiled_shaders.h"
 #include "screen_quad.h"
 
@@ -80,9 +81,9 @@ struct NorthlightFogVolume {
         if(!shader)return false;
         d->SetPixelShader(shader);d->SetRenderState(D3DRS_COLORWRITEENABLE,first?15:7);
         d->SetRenderState(D3DRS_ALPHABLENDENABLE,!first);d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ONE);d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);d->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,FALSE);
-        float pass[]={range,0,0,.211324865f};d->SetPixelShaderConstantF(155,pass,1);
+        float pass[]={range,0,0,NorthlightAtmosphere::FirstSample};d->SetPixelShaderConstantF(155,pass,1);
         if(FAILED(draw(d)))return false;
-        if(noisy){pass[3]=.788675135f;d->SetPixelShaderConstantF(155,pass,1);d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+        if(noisy){pass[3]=NorthlightAtmosphere::SecondSample;d->SetPixelShaderConstantF(155,pass,1);d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
             if(FAILED(draw(d)))return false;d->SetRenderState(D3DRS_ALPHABLENDENABLE,!first);}
         return true;
     }

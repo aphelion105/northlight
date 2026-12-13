@@ -33,6 +33,7 @@
 #include "underwater_fade.h"
 #include "projection.h"
 #include "effect_registers.h"
+#include "directional_shadow_parameters.h"
 #include "celestial_context.h"
 #include "moon_cloud_field.h"
 #include "native_moon_visibility.h"
@@ -2517,8 +2518,8 @@ public:
     bool contactAO()const{return quality.contactAO!=0;}
     unsigned aoMethod()const{return quality.aoMethod;}
     unsigned aoQuality()const{return quality.aoQuality;}
-    float aoStrength()const{return .6f*float(quality.aoStrength)/100.f;}
-    float aoRadius()const{return float(quality.aoRadius)/100.f;}
+    float aoStrength()const{return NorthlightEffectRegisters::contactStrength(quality.aoStrength);}
+    float aoRadius()const{return NorthlightEffectRegisters::contactRadius(quality.aoRadius);}
     bool equipmentLightsOn()const{return pipelineActive&&quality.localLights&&(menuDomain||quality.equipmentLights!=0)&&quality.localLightLimit!=0;}
     NorthlightParticleLights::Frame& particleFrame(){return particleLights;}
     bool particleProbeBudgetSpent()const{return particleLights.probeBudgetSpent()&&active&&particleMap==active->map;}
@@ -4641,7 +4642,7 @@ public:
             return rgb;
         };
         const auto fogActorFor=[&](int source){return quality.godrays&&regionalFogGpu.actorVariants()&&geometryReady&&applyDirectionalShadows&&quality.actorShadows&&quality.actorShadowDetail&&sourceActive[source]&&actorValid[source]&&actorMaps.depth(source).texture&&actorCasterCount[source]>0;};
-        const auto fogGainFor=[&](int source){return quality.godrays?1.2f*volumePalette.fogGain[source]*wx.shaftGain():0.f;};
+        const auto fogGainFor=[&](int source){return quality.godrays?NorthlightAtmosphere::ShaftGain*volumePalette.fogGain[source]*wx.shaftGain():0.f;};
         auto setSource=[&](int source,bool first,bool volume=false){
             c[2][2]=farMapRadius(source);
             // Collapse only shadow queries to the centre at depth .5. With a

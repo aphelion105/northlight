@@ -1,4 +1,5 @@
 #pragma once
+#include "atmosphere_parameters.h"
 // Portable asset-derived regional fog. All cache I/O and geometry rasterization
 // belong on the worker. No game pointers, weather guesses, or camera-floor ray.
 #include "utf8_path.h"
@@ -42,6 +43,20 @@ inline bool texelFinite(const Texel& t){
 #endif
 }
 struct Field {float originX=0,originY=0;std::array<Texel,N*N> texels{};std::array<uint8_t,N*N> lush{}; /* 0.3.199 (fog clouds): 1 = outdoor forest/grass zone (lushZone), CPU only */unsigned groundCells=0,fogCells=0,airCells=0,indoorCells=0,citySurfaceCells=0;std::array<float,N*N> directFloor{};Field(){directFloor.fill(1e20f);}};
+
+// Sample the camera cell before smoothing. An unknown or indoor cell
+// keeps the previous lushness and lets the dense-zone weight fade away.
+struct CloudZone { float dense, lush; bool valid; };
+inline CloudZone cloudZone(const Field* field, const float* eye, float previousLush) {
+    const CloudZone unknown{0, previousLush, false};
+    if (!field) return unknown;
+    const float x=(eye[0]-field->originX)/Spacing, y=(eye[1]-field->originY)/Spacing;
+    if (!(x>=0 && y>=0 && x<N-1 && y<N-1)) return unknown;
+    const unsigned cell=unsigned(y)*N+unsigned(x);
+    const float tag=field->texels[cell].height;
+    if (!(tag>0)) return unknown;
+    return {NorthlightAtmosphere::denseZone(tag), field->lush[cell]?1.f:0.f, true};
+}
 inline std::array<float,4> directFloorCorners(const Field& field,unsigned x,unsigned y){
     std::array<float,4> corners{};float floor=-1e20f,ceiling=1e20f;
     for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx){

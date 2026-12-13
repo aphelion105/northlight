@@ -252,8 +252,8 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     rows[14][0]=rows[14][2]=1.f;
     std::copy_n(state.lightDirection,3,rows[16]);
     std::copy_n(state.direct,3,rows[17]);std::copy_n(state.ambient,3,rows[18]);
-    rows[21][0]=settings.staticShadows*.01f;rows[21][1]=settings.staticShadowSoftness*.01f;
-    rows[21][2]=settings.staticShadowContactRadius*.01f;
+    NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,
+                                        settings.staticShadowContactRadius).write(rows[21]);
     const auto& fog=state.fog;
     if(fog.on&&fog.x<0.f){
         rows[23][0]=(1.f-fog.y)/fog.x;rows[23][1]=-fog.y/fog.x;
@@ -268,7 +268,7 @@ bool drawStaticSunVisibility(Device* dev,VkCommandBuffer cb,HostFrame& frame,con
     rows[76][0]=sunFade;rows[76][1]=1.f;
     // D3D9's inline lighting terms for the receiver's visibility: ShadowStrength/100 (c115.x) and GridInfo.z (c20.z).
     rows[115][0]=settings.staticShadows*.01f;
-    rows[20][2]=std::clamp(settings.staticShadows*.0085f,.01f,1.f);
+    rows[20][2]=NorthlightDirectionalShadow::receiverGain(settings.staticShadows);
 
     HostPass& resolve=work.resolve;
     resolve.name="world normals";resolve.code=world_normals_frag_spv;resolve.bytes=sizeof world_normals_frag_spv;

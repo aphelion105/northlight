@@ -129,7 +129,11 @@ checks['spell depth selects one march and skips frames with no spell consumer']=
     and 'const bool spellWanted=quality.spellFog&&effects.fog&&regionalFog.field()&&debug==0&&atmosphere.spellValid;' in w)
 # 0.3.199 (fog clouds): lush zones - the camera texel's CPU-only lush flag, smoothed; the field's lush comes from lushZone (forests, grass, Duskwood, STV, Mulgore, Stormwind), outdoors only
 rf=fp.src('regional_fog.h').read_text()
-checks['cpp: lush at the camera texel, smoothed, unchanged indoors']='lushTarget=cloudLush;' in w and 'if(t.height>0)lushTarget=f.lush[k]?1.f:0.f;' in w and 'NorthlightFogClouds::smoothDensePair(cloudDenseZone,denseTarget,cloudLush,lushTarget,cloudDt);' in w
+checks['cpp: lush at the camera texel, smoothed, unchanged indoors']=(
+    'cloudZone(regionalFog.field().get(),context.camera,cloudLush)' in w
+    and 'const CloudZone unknown{0, previousLush, false};' in rf
+    and 'if (!(tag>0)) return unknown;' in rf and 'field->lush[cell]?1.f:0.f' in rf
+    and 'NorthlightFogClouds::smoothDensePair(cloudDenseZone,zone.dense,cloudLush,zone.lush,cloudDt);' in w)
 checks['regional fog: lush flag per texel, not in the GPU texel']='out.lush[i]=!indoors&&lushZone(zone);' in rf and 'inline bool lushZone(uint32_t zone){return zone==10||zone==33||zone==215||zone==1519||forestZone(zone)||grassZone(zone);}' in rf and 'static_assert(sizeof(Texel)==16' in rf
 checks['cpp: measurement line only on profile-sampled frames']='if(profileSampled())logf("WORLD fog clouds active=%d coverage=%.3f threshold=%.3f height=%.1f speed=%.2f dir=(%.2f %.2f) sigmaMax=%.4f lush=%.2f noiseReady=%d"' in bank
 
@@ -153,7 +157,7 @@ checks['colour: c25/c26 set for the cloud pass from NorthlightFogClouds::colour,
     and 'd->SetPixelShaderConstantF(25,fogParameters,2)' in cloud_restore)
 # Duskwood/lamp game test: the rain's extra air and the cloud density thin out in dense zones; the lamp glow ignores the clouds
 checks['dense zones: scaled dry air + rain extra x denseDamp, cloud density x denseDamp, lamps sigmaAt without clouds']=(
-    'const float airFloor=.0017f*airDensity+wx.airExtinction()*denseDamp;' in w and 'unsigned(std::lround(float(quality.fogCloudDensity)*denseDamp))' in w
+    'const float airFloor=NorthlightAtmosphere::air(c[31][3],airDensity,volumeHeightScale,c[32],c[22][3],wx.airExtinction()*denseDamp);' in w and 'unsigned(std::lround(float(quality.fogCloudDensity)*denseDamp))' in w
     and 'localLights.position[i][2],false,unused);' in w and 'ray.z*t,true,cloudy)' in w and 'if(clouds&&cloudCandidate&&sample.coverage>0' in w)
 # lamp glow game test: the glow fades in over the same near ramp as the air, at the ray's closest approach to the light
 lf=h.split('float4 LocalFog(',1)[1].split('\n}\n',1)[0]

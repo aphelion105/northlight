@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/color_transfer.h"
 #include "utf8_path.h"
 // Optional local import of Forever DB2 data. No client memory, filesystem work
 // or allocations on the frame path. Heights/positions are in game yards.
@@ -159,7 +160,7 @@ inline void constants(const Frame& frame,float out[38][4],float distance,float s
         out[9][i]=l.flag[0];out[10][i]=l.flag[1];out[11][i]=std::max(l.p[9],0.f);
         for(unsigned c=0;c<3;++c){
             // DB2 colours are display RGB; the HDR volume accumulates linear radiance.
-            auto linear=[](float v){return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);};
+            auto linear=NorthlightColor::decode;
             out[12+i][c]=linear(l.color[0][c]);out[15+i][c]=linear(l.color[1][c]);out[18+i][c]=linear(l.color[2][c]);out[35+i][c]=linear(l.color[3][c]);
             if(!fixedNoise){out[25+i][c]=l.p[11+c];out[28+i][c]=l.p[14+c];}
         }
@@ -171,7 +172,7 @@ inline void constants(const Frame& frame,float out[38][4],float distance,float s
     out[34][3]=first; // Earliest active layer; shared by every ray and light source.
 }
 // Linear radiance to the display encoding of the LDR world target (world_effects_composite.hlsl worldHdrEncode).
-inline float displayEncode(float v){v=std::max(v,0.f);return v<.0031308f?v*12.92f:1.055f*std::pow(v,1/2.4f)-.055f;}
+inline float displayEncode(float v){v=std::max(v,0.f);return NorthlightColor::encode(v);}
 // The volume's ambient in-scatter radiance per unit extinction (fog_volume.hlsl volumeInjectPoint, SourcePolicy.x=1, unit noise, no direct lobe):
 // each layer's fill colour (rows 15..17, linear) weighted by its base density (row 0). Height shape and noise are left out. False: no active layer.
 inline bool ambientScatter(const float bank[38][4],float out[3]){

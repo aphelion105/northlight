@@ -1,3 +1,5 @@
+#include "../../shaders/world_effects_transfer.hlsl"
+#include "../../shaders/celestial_glare_profile.hlsli"
 // DNPlanet clips the lower edge and its UVs at the horizon. Recover the
 // original billboard in homogeneous coordinates before perspective division.
 struct NativePlanet {
@@ -35,7 +37,8 @@ Texture2D<float4> scene:register(t4);
 SamplerState filtered:register(s0);
 cbuffer Glare:register(b0) {
     float4 appearance; // calibrated tint, gain
-    float4 options; // lunar, native transmission, encoded HDR, angular support in disc radii
+    float4 options; // lunar, native transmission, encoded HDR, tail weight
+    float4 emission; // shared glare profile
 };
 struct GlareVertex {
     float4 position:SV_Position;
@@ -45,35 +48,25 @@ struct GlareVertex {
 GlareVertex PlanetGlareVS(uint id:SV_VertexID) {
     float4 c=billboard[0],right=billboard[1],down=billboard[2];
     GlareVertex v;
-    v.local=(float2(id&1,(id>>1)&1)*2-1)*options.w;
+    v.local=(float2(id&1,(id>>1)&1)*2-1)*emission.y;
     float4 clipPos=c+v.local.x*right+v.local.y*down;
     v.position=float4(clipPos.xy,0,clipPos.w);
     v.tint=billboard[3]*appearance;
     return v;
 }
-float3 linearize(float3 rgb) {
-    rgb=max(rgb,0);
-    return lerp(rgb/12.92,pow((rgb+.055)/1.055,2.4),step(.04045,rgb));
-}
 float4 PlanetGlarePS(GlareVertex v):SV_Target {
     int3 pixel=int3(v.position.xy,0);
     float r=length(v.local);
-    if (v.tint.a<=0 || r>=options.w || opaque.Load(pixel)<1.-1./16777216.) discard;
-    float edge=1-smoothstep(.35*options.w,options.w,r);
-    float power;
-    if (options.x>.5) {
-        power=.35*exp2(-1.11*max(r-1,0));
-        if (all(abs(v.local)<1)) power*=1-surfaceArt.SampleLevel(filtered,v.local*.5+.5,0).a;
-    } else {
-        float r2=r*r;
-        power=.9*dot(exp2(-r2*float3(.12,.025,.008)),float3(.25,.35,.4))+2.4*exp2(-1.1*r2);
-    }
+    if (v.tint.a<=0 || r>=emission.y || opaque.Load(pixel)<1.-1./16777216.) discard;
+    float power=celestialGlare(r,options.x<.5,emission,options.w);
+    if (options.x>.5 && all(abs(v.local)<1))
+        power*=1-surfaceArt.SampleLevel(filtered,v.local*.5+.5,0).a;
     float attenuation=options.y>.5?transmission.Load(pixel):1;
-    float3 glow=(1-exp(-power*edge*v.tint.a*saturate(v.tint.rgb)))*attenuation;
+    float3 glow=(1-exp(-power*v.tint.a*saturate(v.tint.rgb)))*attenuation;
     if (options.z>.5) {
         float3 before=scene.Load(pixel).rgb;
-        float3 light=linearize(before)+linearize(glow);
-        float3 encoded=lerp(12.92*light,1.055*pow(light,1/2.4)-.055,step(.0031308,light));
+        float3 light=hdrDecode(before)+hdrDecode(glow);
+        float3 encoded=hdrEncode(light);
         glow=max(encoded-before,0);
     }
     return float4(glow,0);

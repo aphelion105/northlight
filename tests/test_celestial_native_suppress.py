@@ -52,7 +52,7 @@ assert late.count('drawDisc(')==3 and 'legacyFog,true,emission,true,skyBand.dept
 assert 'if(i==1)continue;' in late  # never repaint an unattenuated lunar halo after clouds
 assert 'MoonGlareSupport:4.f' in claim and 'surfaceVisible' in claim and 'glareVisible' in claim
 assert 'disc,glareBounds,nullptr,nullptr,0,earlyWorldMaxDepth,1,2,nullptr,false,bodies[i]->emission,true,-1,false,bodies[i])' in claim
-assert '(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight)' in host
+assert 'emissionRow(c[12],i!=0,glare,emission,occlude&&!fullGlare);' in host
 assert host.count('ownFrame=frames;')==4
 clock_claim=host[host.index('    bool canClaimClockArtwork('):host.index('    bool claimedClockBody(')]
 assert 'clockSkyReady' in clock_claim and 'suppressNative(renderFrame,frames)' in clock_claim

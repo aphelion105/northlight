@@ -161,7 +161,8 @@ checks['proxy: FOLD condition, legacy composite before render only when not fold
     and 'ext->SetPixelShader(linearHdr||bounce==0.f?contactShader:aoPS);' in contact_cpp)
 checks['menu: proven scene context uses the shared pipeline; screen-only fallback has no guessed colour bounce'] = (
     'if(world&&debugMode==0)' in effects_cpp and
-    '(menuScene||(world&&world->screenReady())?0.f:.12f)' in effects_cpp and
+    'const bool indirect=!(menuScene||(world&&world->screenReady())||ssaoView);' in effects_cpp and
+    'indirect?NorthlightEffectRegisters::ContactBounce:0.f' in effects_cpp and
     'const bool celestial=celestialDiscs&&' in effects_cpp and
     '!menuScene' not in effects_cpp)
 checks['proxy: one shared effect-state setup, used before the AO pass and before the late legacy composite'] = (

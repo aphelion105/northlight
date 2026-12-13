@@ -99,7 +99,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     std::copy_n(state.ambient,3,rows[18]);   // c18.w (the twilight fill gain) waits for the Sky family
     rows[20][0]=float(NorthlightGI::probeLayout().atlas);
     rows[20][1]=settings.gi.on?.5f*float(settings.gi.strength)/60.f:0.f;
-    rows[20][2]=std::clamp(settings.staticShadows*.0085f,.01f,1.f);
+    rows[20][2]=NorthlightDirectionalShadow::receiverGain(settings.staticShadows);
     if(probes.ready){
         rows[19][3]=probes.spacing;rows[20][3]=1.f;   // GridOrigin.w: world probe spacing; GridInfo.w: the atlas is resident
         rows[82][0]=probes.columns;rows[82][1]=1.f/probes.width;rows[82][2]=1.f/probes.height;rows[82][3]=1.f/probes.columns;
@@ -112,8 +112,8 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
     rows[35][0]=NorthlightWorldMath::InverseShadowDepth;
     rows[66][0]=settings.gi.prelitMix*.01f;rows[66][1]=settings.gi.brightness*.01f;
     rows[83][3]=1.f;
-    rows[115][0]=settings.staticShadows*.01f;rows[115][1]=settings.staticShadowSoftness*.01f;
-    rows[115][2]=settings.staticShadowContactRadius*.01f;rows[115][3]=1.f;
+    NorthlightDirectionalShadow::Tuning(settings.staticShadows,settings.staticShadowSoftness,
+                                        settings.staticShadowContactRadius).write(rows[115]);rows[115][3]=1.f;
     std::copy_n(direction,3,rows[165]);rows[165][3]=1.f;   // sky cloud sun direction and day share; the moon clouds stay zero
 
     HostPass pass;

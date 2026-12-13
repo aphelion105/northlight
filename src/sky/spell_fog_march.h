@@ -1,4 +1,5 @@
 #pragma once
+#include "atmosphere_parameters.h"
 // Task 34 SpellFog: the CPU mirror of WorldFog's extinction (shaders/world_effects.hlsl, WorldFog), term by term, for the optical depth Northlight's fog puts between the eye and a point.
 // Same inputs the GPU gets this frame: the regional field (bilinear, valid cells only, the border fade as the coverage), the night fraction (RegionalFogInfo.w), VolumeAir (c32), the
 // generic-forest air (FogColor.w), the shared air extinction with the rain's extra (WeatherInfo.w) and the near fade (FogRange). Pure: no D3D.
@@ -13,10 +14,24 @@
 namespace NorthlightSpellFog {
 inline constexpr unsigned RegionalRaySteps=24, ImportedRaySteps=48;
 struct March{
-    float night=0,volume[4]={},forestAir=0,airFloor=.0017f;   // c31.w, c32, c22.w, c59.w
-    float nearStart=3.5f,nearInv=1.f/12;                       // c58.x, c58.y
+    float night=0,volume[4]={},forestAir=0,airFloor=NorthlightAtmosphere::DryAir;   // c31.w, c32, c22.w, c59.w
+    float nearStart=NorthlightAtmosphere::LampNear,nearInv=NorthlightAtmosphere::LampInvFade;                       // c58.x, c58.y
     float groundStrength=1;                                    // c29.w: the profile's fog_strength on the ground term (the air constants already carry it)
 };
+// The frame worker builds the medium before c59 is uploaded. Vulkan
+// keeps forest extinction in a separate row and uses neutral ground gain.
+inline March mediumFromRows(const float (*rows)[4], float forest, float floor, float ground=1.f) {
+    March medium;
+    medium.night=rows[31][3];
+    std::copy_n(rows[32],4,medium.volume);
+    medium.forestAir=forest;
+    medium.airFloor=floor;
+    medium.groundStrength=ground;
+    return medium;
+}
+inline March worldMedium(const float (*rows)[4], float floor) {
+    return mediumFromRows(rows,rows[22][3],floor,rows[29][3]);
+}
 inline float saturate(float v){return std::min(1.f,std::max(0.f,v));}
 // The field at (x, y) as regionalFogAt returns it: bilinear weights, the ground and height over the valid cells only, day and night density over all four, coverage = valid weight x border fade.
 struct FieldSample{float ground=0,day=0,nightExtra=0,height=0,coverage=0;};
@@ -61,7 +76,7 @@ inline float importedOpticalDepth(const NorthlightRegionalFog::Field& field,cons
 inline float sigma(const NorthlightRegionalFog::Field& f,const March& m,float x,float y,float z,FieldSample& s){
     s=fieldAt(f,x,y);
     const float altitude=z-s.ground;
-    const float profile=saturate((s.height-2.5f)/2.5f),generalForest=1-saturate((s.height-1.25f)/1.25f);
+    const float profile=NorthlightAtmosphere::denseZone(s.height),generalForest=1-saturate((s.height-1.25f)/1.25f);
     const float groundHeight=s.height+(6-s.height)*(m.night*(1-profile));
     const float vertical=saturate(1-altitude/std::max(groundHeight,.001f));
     const float valid=altitude>=0?s.coverage:0;

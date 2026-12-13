@@ -405,8 +405,7 @@ public:
         std::memcpy(c[46],terrainPolicy,16);c[0][0]=1.f/width;c[0][1]=1.f/height;c[0][2]=minZ;c[0][3]=1/(maxZ-minZ);
         // Glare: c12.x = hot-core rate, c12.z = core weight (moon: strength),
         // c47.w = tail weight, growing toward a low sun (elevation = direction z).
-        c[12][0]=glare?NorthlightCelestialGlow::SunCoreRate:emission;c[12][1]=i?MoonGlareSupport:SunGlareSupport;
-        c[12][2]=i?NorthlightCelestialGlow::MoonGlareStrength:(occlude&&!fullGlare?0.f:NorthlightCelestialGlow::SunCoreWeight);c[12][3]=glare?1.f:0.f;
+        NorthlightCelestialGlow::emissionRow(c[12],i!=0,glare,emission,occlude&&!fullGlare);
         if(glare)NorthlightCelestialGlow::glareConstants(glow,i,disc.tint,NorthlightCelestialGlow::sunTailWeight(disc.direction[2]),
             0.f,c[47],c[48],
             appearance?appearance->glareTint:nullptr,appearance?appearance->glareTintMix:0.f);
@@ -419,8 +418,9 @@ public:
         std::memcpy(c[1],projection,12);c[1][3]=water?1.f:0.f;std::memcpy(c[2],inverseView,64);c[10][0]=hdr?(i?3.f:2.f)+(residual?2.f:0.f):srgb?1.f:0.f;c[10][1]=nearZ;c[10][2]=farZ;c[10][3]=occlude?1.f:0.f;
         struct V{float x,y,z,w,u,v;} vertices[]={{-.5f,-.5f,spriteDepth,1,0,0},{float(width)-.5f,-.5f,spriteDepth,1,1,0},{-.5f,float(height)-.5f,spriteDepth,1,0,1},{float(width)-.5f,float(height)-.5f,spriteDepth,1,1,1}};
         D3DVIEWPORT9 viewport={0,0,width,height,0,1};d->SetViewport(&viewport);
-        std::memcpy(c[6],disc.direction,12);c[6][3]=disc.tangentRadius;std::memcpy(c[7],disc.right,12);std::memcpy(c[8],disc.up,12);
-        std::memcpy(c[9],disc.tint,12);c[9][3]=glare?disc.opacity:disc.opacity*weatherGain.load(std::memory_order_relaxed);RECT clip /* 0.3.198 (rain): the glare keeps its opacity (the veil reads it); its weights carry the gain */={bounds[0],bounds[1],bounds[2],bounds[3]};
+        NorthlightCelestialDisc::discRows(c,disc);
+        if(!glare)c[9][3]*=weatherGain.load(std::memory_order_relaxed);
+        RECT clip={bounds[0],bounds[1],bounds[2],bounds[3]};
         d->SetScissorRect(&clip);d->SetTexture(1,texture[i]);
         if(!check(d->SetPixelShaderConstantF(47,c[47],2),"glow constants"))return false;
         if(glare&&occlude&&!i){

@@ -1,5 +1,9 @@
 {
-  "source_sha256": "0947f6e5ec54e0b34a8540f500023b81ba14b3244891522b1d839deb1bd49b9f",
+  "source_sha256": "1af7695d75d68ff2b5b2d094520b5672efb55210e9e1ca7101890579f0cbe3eb",
+  "sources": {
+    "celestial_disc_effects.hlsl": "1af7695d75d68ff2b5b2d094520b5672efb55210e9e1ca7101890579f0cbe3eb",
+    "celestial_glare_profile.hlsli": "601bc0a0d7405f259719c2d1ab1a34c92224b15561763db371c55e42e277736b"
+  },
   "compiler": "Microsoft d3dcompiler_47 10.0.26100.9457 IEEE strict",
   "compiler_sha256": "1da540a0ddbc54de4142570c8ec4a4566ef610fce72c181efb55a9332c480790",
   "game_launched": false,

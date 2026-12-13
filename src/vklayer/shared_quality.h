@@ -31,8 +31,8 @@ inline void applySharedQuality(AoSettings& s,const NorthlightQuality::Settings& 
     const bool worldFog=active&&q.worldFog;
     const bool weather=active&&q.weather;
     auto on=[&](Family f){return active&&familyOn(f,evidence);};
-    s.radius=q.aoRadius*.01f;
-    s.strength=active&&q.contactAO?.6f*q.aoStrength/100.f:0.f;
+    s.radius=NorthlightEffectRegisters::contactRadius(q.aoRadius);
+    s.strength=active&&q.contactAO?NorthlightEffectRegisters::contactStrength(q.aoStrength):0.f;
     s.method=q.aoMethod;
     s.quality=q.aoQuality;
     s.fog=true;

@@ -65,7 +65,7 @@ bool drawCelestialGlare(Device* dev, VkCommandBuffer cb, HostFrame& frame,
     const float projection[] = {camera.px, camera.py, 1.f, 0.f};
     const float edge = edgeFade(centreOutside(disc, state.inverseView, projection, width, height));
     if (edge <= 0.f) return false;
-    const float supportRadius = lunar ? MoonGlareSupport : SunGlareSupport;
+    const float supportRadius = NorthlightCelestialGlow::supportRadius(lunar);
     auto support = disc;
     support.tangentRadius *= supportRadius;
     std::array<int, 4> bounds;
@@ -78,18 +78,11 @@ bool drawCelestialGlare(Device* dev, VkCommandBuffer cb, HostFrame& frame,
     rows[0][3] = 1.f / settings.depthMax;
     std::copy_n(projection, 4, rows[1]);
     std::memcpy(&rows[2], state.inverseView, sizeof state.inverseView);
-    std::copy_n(disc.direction, 3, rows[6]);
-    std::copy_n(disc.right, 3, rows[7]);
-    std::copy_n(disc.up, 3, rows[8]);
-    std::copy_n(disc.tint, 3, rows[9]);
-    rows[6][3] = disc.tangentRadius;
-    rows[9][3] = disc.opacity * edge;
+    NorthlightCelestialDisc::discRows(rows,disc);
+    rows[9][3] *= edge;
     rows[10][3] = 1.f; // Require clear native depth for the sky glare.
     rows[11][3] = lunar ? 0.f : 1.f; // Use real lunar coverage or the analytic solar rim.
-    rows[12][0] = SunCoreRate;
-    rows[12][1] = supportRadius;
-    rows[12][2] = lunar ? MoonGlareStrength : SunCoreWeight;
-    rows[12][3] = 1.f; // Glare only. The stock client draws the discs.
+    NorthlightCelestialGlow::emissionRow(rows[12],lunar);
     rows[46][3] = 2.f; // Use current-frame depth-aware core and tail.
     const auto tail = sunTailWeight(disc.direction[2]);
     glareConstants({}, unsigned(lunar), disc.tint, tail,
