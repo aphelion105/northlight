@@ -368,8 +368,8 @@ Working:
   The opt-in resolves one authored lamp against an immutable static caster
   snapshot covering the lamp's radius. Without a matching complete snapshot
   within budget, the layer draws the lamp unshadowed.
-- **Local probe GI.** Set `GI = 1` to enable the layer's 27-probe grid
-  using native probe lighting and visibility math. Enable `LocalLights`
+- **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
+  same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. Enable `LocalLights`
   to include authored local lights in the probe solve. It builds from the
   same map's static world cache and leaves the fog and liquid paths separate.
 - **Freeing.** The host's targets, framebuffers and descriptor sets are freed
