@@ -144,7 +144,7 @@ bool pointCubesEnsure(Device* dev,unsigned slots){
     if(c.tried)return c.ok;
     c.tried=true;
     c.ok=slots&&slots<=nlvk::PointShadowCubes::MaxSlots&&hostInit(dev)&&pointCubesCreate(dev,slots);
-    c.geometry=std::make_shared<NorthlightGI::LocalSceneCache>(NorthlightGI::LocalSceneCache::Limits{8ull*1024*1024});
+    c.geometry=std::make_shared<nlvk::PointCasterGeometry>();
     if(!c.ok)logf("POINTSHADOW unavailable: cube image, render pass or pipeline could not be created (slots=%u)",slots);
     else logf("POINTSHADOW cubes ready slots=%u size=%u",slots,nlvk::PointShadowCubes::Size);
     return c.ok;

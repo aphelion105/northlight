@@ -2056,7 +2056,7 @@ for bank in ('invalid', 'unexecuted'):
     assert dark == clear and 'EQUIPMENTLIGHTS' not in log, bank
 print(f'equipment lights: {eq_lit} receiver pixels lit by one light bank with Fog off; invalid and unexecuted banks add none')
 
-# Lights-gi step 13: both lamps own a cube slot and cast. The nearer blue source is first in the catalogue selection.
+# The nearer blue source lights the receiver. Only the red lamp initially casts a shadow.
 point_shadow_layer = out / 'catalogue-shadow/northlight'
 point_shadow_layer.mkdir(parents=True, exist_ok=True)
 for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
@@ -2083,7 +2083,24 @@ assert all(s[i] <= u[i] + 2 for a, original in zip(shadowed, unshadowed) for s, 
     'a shadowed lamp added light'
 shaded = sum(any(s[i] < u[i] - 4 for i in range(3)) for a, original in zip(shadowed, unshadowed) for s, u in zip(a, original))
 assert 20 < shaded < W*H//2, shaded
-print(f'point shadow cubes: {shaded} receiver pixels shaded by two cube-shadowed lamps')
+print(f'point shadow cubes: {shaded} receiver pixels shaded by the red lamp')
+# Enable the blue shadow and add a second piece only its wider crop sees. The repeat fixture
+# waits after each slot, while the normal path builds both crops from the same device cache.
+lamp_file = point_shadow_cache / 'lights/Kalimdor.fgl'
+original_lamps = lamp_file.read_bytes()
+lamp_file.write_bytes(original_lamps[:16] + struct.pack('<8fQII', 20, -13, -4, 0, 0, .8, 1, 13, 30, 3, 2) + original_lamps[64:])
+wide_tile = point_shadow_cache / 'Kalimdor/31_31.fg3'
+write_world_geometry([(20, 0, -5), (20, 0.1, -5), (20, 0.1, -3), (20, 0, -3)],
+                     [(0, 1, 2, 0), (0, 2, 3, 0)], cache_root=point_shadow_cache,
+                     tile='31_31', category=1, scene_hash='1' * 64)
+both = dict(point_shadow_options, catalogue_lamps=1, catalogue_point_shadows=1)
+serial, _ = run(3, catalogue_point_shadow='repeat', **both)
+concurrent, worker_log = run(3, extra_frames=8, **both)
+for source, triangles in ((30, 4), (40, 2)):
+    assert f'caster cache ready map=Kalimdor id={source} triangles={triangles} ' in worker_log, worker_log[-2400:]
+assert concurrent == serial, 'concurrent point-shadow crops changed the final frame'
+lamp_file.write_bytes(original_lamps)
+wide_tile.unlink()
 # The limit and the face budget: one slot still lights both lamps (the second stays unshadowed); one face per frame converges on later frames.
 one, one_log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, point_shadow_limit=1, catalogue_point_shadow='repeat', **point_shadow_options)
 assert 'POINTSHADOW cubes ready slots=1' in one_log, one_log[-2400:]
@@ -2136,7 +2153,8 @@ probe_options = dict(directory=fixture_dir, haze_scene='local-probe-gi', ao_stre
                      static_shadows=0, catalogue_lamps=0)
 clear, clear_log = run(3, probe_gi=0, **probe_options)
 lit, probe_log = run(3, probe_gi=1, **probe_options)
-assert 'LOCALPROBEGI active' not in clear_log and 'LOCALPROBEGI active map=Kalimdor' in probe_log, probe_log[-2000:]
+assert 'LOCALPROBEGI active' not in clear_log
+assert re.search(r'LOCALPROBEGI active map=Kalimdor n=\d+ valid=[1-9]\d* ', probe_log), probe_log[-2000:]
 assert 'geometry missing' not in probe_log, probe_log[-2000:]   # AC-9's negative: the cache exists
 changed = sum(px[2] > ref[2] + 3 for row, control in zip(lit, clear) for px, ref in zip(row, control))
 assert 20 < changed < W*H, f'local probe GI changed {changed} receiver pixels'

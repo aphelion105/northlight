@@ -63,7 +63,6 @@ struct CataloguePointCasters {
     };
     struct Build {static_mirror::Arena arena;std::string rejection;};
     Key pendingKey,residentKey,rejectedKey;
-    std::shared_ptr<NorthlightGI::LocalSceneCache> cache;
     std::future<Build> pending;
     std::shared_ptr<const static_mirror::DeviceArena> resident;
     std::weak_ptr<const static_mirror::DeviceArena> retiring;

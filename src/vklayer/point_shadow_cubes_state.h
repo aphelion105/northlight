@@ -5,8 +5,22 @@
 #include "catalogue_lamps_state.h"
 #include <array>
 #include <memory>
+#include <mutex>
+#include <utility>
 
 namespace nlvk {
+// Each slot has a worker. LocalSceneCache::build evicts pieces outside its crop, so only one
+// worker may build from this device's cache at a time. The resulting BVH owns its snapshot.
+class PointCasterGeometry {
+    std::mutex mutex;
+    NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{8ull*1024*1024}};
+public:
+    template<class... Args> bool build(Args&&... args){
+        std::lock_guard<std::mutex> guard(mutex);
+        return cache.build(std::forward<Args>(args)...);
+    }
+};
+
 // D3D9's point-shadow cubes (lights-gi plan step 13): one 256x256 R32F cube per selected light slot, six faces each, drawn with the
 // caster shaders compiled from D3D9's HLSL and read by the LocalLighting* passes. Device-wide: the cubes persist across frames.
 struct PointShadowCubes {
@@ -41,7 +55,7 @@ struct PointShadowCubes {
     std::array<Slot,MaxSlots> perSlot;
     NorthlightPointShadow::SelectionTracker tracker;
     std::string trackerMap;
-    std::shared_ptr<NorthlightGI::LocalSceneCache> geometry;   // one world-geometry cache shared by every slot's caster build
+    std::shared_ptr<PointCasterGeometry> geometry;
     std::atomic<int> logged{-1};   // the last logged refresh kind (0 full, 1 partial): a change of kind is logged
     uint32_t frame=0;
 };

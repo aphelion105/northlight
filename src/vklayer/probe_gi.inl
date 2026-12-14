@@ -421,7 +421,9 @@ bool probeGiUpload(Device* dev,VkCommandBuffer cb,const nlvk::ProbeGi::Snapshot&
     dev->CmdSetEvent(cb,a.uploaded,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     a.uploadPending=true;a.pendingSince=presents.load(std::memory_order_relaxed);
     a.ready=true;a.uploadedSerial=serial;a.origin=snapshot.origin;
-    if(!dev->probeGi.logged){
+    // A cold geometry build can trigger a publication before the first probe group.
+    // Reserve the one-time activity report for an upload with usable probes.
+    if(snapshot.valid&&!dev->probeGi.logged){
         dev->probeGi.logged=true;
         logf("LOCALPROBEGI active map=%s n=%u valid=%u complete=%d coarse=%d threads=%u",map.c_str(),n,snapshot.valid,int(snapshot.complete),
              int(snapshot.coarse!=nullptr),dev->probeGi.submitted.threads);
