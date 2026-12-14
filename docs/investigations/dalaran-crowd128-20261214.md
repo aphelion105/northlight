@@ -282,8 +282,8 @@ A recording of the earliest exit skipped 71,638 calls across 306 of 310
 frames during warmup and the timed run. It had no large single-frame
 change and peaked at 1,481 transient pixels. The stationary view does not
 test moving-camera disocclusion, small missing details or shadow parity.
-The branch keeps pre-material checks and independent verification in
-the profiler. All original draws still run.
+This first version kept pre-material checks and independent verification
+in the profiler and ran all original draws.
 
 In a final run of the retained pre-material probe, 235 grouped queries
 covered 1,571 rectangles. Of 5,357 sampled submissions, 1,514 passed
@@ -292,6 +292,96 @@ a visible sample. None depended on a mesh captured later in that draw.
 Mean grouped issue and check time was 0.189 ms per sampled frame versus
 0.654 ms for individual tests. The sampled workload and the full-rate
 experiment have different costs and coverage.
+
+### Moving the decision to indexed submission
+
+The next experiment rejected camera work on entry to
+`DrawIndexedPrimitive`, before setting up the material, normal and draw
+wrappers. The shadow and lighting paths still received the source.
+In a separate timing run 427,477 of 1,434,067 eligible calls were
+skipped. On grouped frames the renderer retained about 194 shadow
+packets for 1,181 skips. Issuing queries took 0.079 ms, confirming
+geometry and pose took 0.893 ms and the retained work took 0.286 ms.
+Rechecking immutable mesh identity, buffer ranges and revisions reduced
+the middle figure to 0.742 ms on a similar run. It did not establish
+a standalone FPS increase.
+
+A second comparison used three launches and the same four-way rotation
+described above. The 32 complete sets below contain 160 intervals per
+mode. The last row uses the first version of the single-index evaluator.
+
+| Mode | Mean Present interval | FPS equivalent |
+| --- | ---: | ---: |
+| No early work | 28.384 ms | 35.23 |
+| Checks only | 29.166 ms | 34.29 |
+| Reject on entry | 28.038 ms | 35.67 |
+| Reject on entry with geometry and palette reuse | 27.906 ms | 35.83 |
+
+The last mode skipped 151,413 of 623,643 eligible submissions. It saved
+0.478 ms against the control and won 27 of 32 sets. Its additional gain
+against the previous entry path was uncertain at 0.132 ms and 17 wins.
+Including transitions gave 0.546 ms against control across 31 sets.
+Eight refresh pairs suggest another 0.053 ms per frame averaged over
+the cycle. The table excludes those pairs. It is a stage comparison.
+
+Two 310-frame recordings included 90,508 and 73,088 skips. The largest
+one-frame changes were 1,866 and 1,851 pixels. Neither recording showed
+the earlier geometry flash. They include warmup and are excluded from
+the FPS comparison.
+
+### Full-rate entry trial
+
+The profiling DLL now provides two explicit entry modes. They share the
+same geometry and camera checks. `verify` issues an independent query for
+each proposed skip on every thirteenth frame. `cull` takes the early
+return. The ordinary survey and the production proxy keep every camera
+submission. A separate shared optimization avoids copying the 225-row
+palette when shader literals touch no referenced bone. It includes
+zero-weight lanes and leaves the original scheduling rules intact.
+
+The first version counted only an inner submission callback. One frame
+had 808 proposals and 723 callback results. The benchmark failed. The
+replacement measures the entire indexed call, including alternate paths.
+Three independent verification runs then confirmed 32,538, 27,264 and
+25,101 decisions across 78 audited frames. All returned zero samples.
+The other frames in those launches are unaudited. The ordinary sampled
+probe independently confirmed 1,573 proposals with 238 grouped queries.
+
+A third recording covered frames 1707–2016 with 92,353 actual skips
+across 306 frames. The peak one-frame change affected 2,009 pixels in
+the 1920 × 1080 copy. Inspection of the peak and both neighbors showed
+a blue equipment effect. The stationary test cannot establish parity
+during camera motion or rule out subtle changes to shadow coverage.
+
+The table uses fresh ten-second launches and includes all refresh frames.
+Each pair used one profiling DLL with identical settings, asset hashes,
+camera, character roster, frame synchronization and Present timing. Pairs 3 and 4 used a rebuild
+with stricter logging and recording guards. The only difference within
+a pair was whether the camera shortcut was requested.
+
+| Pair | Order | Control FPS | Cull FPS | Control ms | Cull ms | Eligible calls skipped |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Control first | 36.58 | 38.83 | 27.340 | 25.755 | 29.3% |
+| 2 | Control first | 36.52 | 36.00 | 27.384 | 27.776 | 23.6% |
+| 3 | Cull first | 36.09 | 35.85 | 27.705 | 27.892 | 24.3% |
+| 4 | Cull first | 36.52 | 38.62 | 27.382 | 25.891 | 23.6% |
+| Pooled | 8 launches | 36.43 | 37.33 | 27.452 | 26.791 | 25.3% |
+
+Pooled p95 changed from 29.272 to 29.113 ms. The average saving was
+0.662 ms, with only two wins in four pairs. This does not establish a
+reliable improvement or meet the 18.18 ms target. The shortcut skipped
+1,468,458 of 5,814,690 eligible camera calls. World capture retained
+235,247 packets from these calls. Camera visibility cannot exclude
+their shadows or equipment lighting.
+
+The material profiler sampled 77 control frames and 78 culling frames.
+Mean material visits fell from 5,515 to 4,511 per sampled frame. Normal
+map refusals fell from 3,135 to 2,305. The drop in refusals accounts for
+about 83% of the difference in visits. These counters compare frame totals and
+cannot identify individual draws. The remaining work includes command recording,
+animation, state changes, world capture and light-space rendering. The
+producer records commands before the replay thread has current depth.
+Using last frame's visibility there could drop newly visible geometry.
 
 ## Stress coverage
 

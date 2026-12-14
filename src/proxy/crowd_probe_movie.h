@@ -7,6 +7,7 @@ class NorthlightCrowdMovie {
     IDirect3DSurface9* system=nullptr;
     HANDLE output=INVALID_HANDLE_VALUE;
     unsigned count=0,start=0;
+    const bool requested=std::getenv("NORTHLIGHT_CROWD_VIDEO")!=nullptr;
     bool stopped=false;
     static constexpr unsigned Width=1920,Height=1080,Frames=310;
     bool write(const void* bytes,DWORD size){
@@ -49,7 +50,7 @@ public:
     ~NorthlightCrowdMovie(){close();}
     void reset(){if(start)close();}
     template<class Log> void record(IDirect3DDevice9* d,unsigned frame,bool dense,Log log){
-        if(stopped)return;
+        if(!requested||stopped)return;
         if(!start&&dense)start=frame+90;
         if(!start||frame<start)return;
         if(frame!=start+count||!copy(d,frame)){

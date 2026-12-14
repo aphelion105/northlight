@@ -66,6 +66,28 @@ lacks confirmation. Compare `crowd_visibility.early` with
 the independent verification queries. CPU timings cover issuing rectangle
 queries and checking results and poses on the sampled frames only.
 
+### Full-rate entry trial
+
+Use the same profile build, graphics file and 4K command above. Replace
+`--profile-crowd-visibility` with `--profile-crowd-entry verify` and give
+each launch a new output directory. This mode considers every eligible
+draw, keeps the original submissions and audits all candidates every
+thirteenth frame. Each audit spans the complete indexed call, including
+alternate material and normal paths. A missing result or a positive
+sample fails the check. The `crowd_entry` report separates candidates,
+audited submissions and actual skips.
+
+After verification, `--profile-crowd-entry cull` exercises the early return
+at the start of indexed submission. It keeps shadow and light collection.
+A previous rectangle only schedules work. Each skip needs a fresh zero
+query and a matching current-pose enclosure. The first two frames of
+each 128-frame cycle refresh proposals. Compare runs with the same DLL
+and `--present-intervals` without either probe flag. Use the same
+`gxFixLag=1` graphics file. Run video capture separately.
+
+Both entry modes are limited to the isolated native x86 4K crowd benchmark
+with effects enabled. Production builds omit the camera shortcut.
+
 ### Record the crowd
 
 For frame-by-frame inspection add `--profile-crowd-video` to the 4K command.

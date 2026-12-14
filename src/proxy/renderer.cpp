@@ -4612,7 +4612,8 @@ public:
         if(hdr.active&&!hdrUiPhase)extensionWork("HDR frame finish",[&]{if(SUCCEEDED(hdrBegin(true)))hdrBoundaryLog("present",finishedFrame,effectsApplied,worldSeen);});
         drawOverlay(implicitChain);
 #ifdef NORTHLIGHT_PROFILE_BUILD
-        if(diagnostics()&&implicitChain)crowdMovie.record(real,finishedFrame,earlyCrowd.dense(),[](const char* format,auto... args){logf(format,args...);});
+        if(implicitChain&&(diagnostics()||earlyCrowd.full()))
+            crowdMovie.record(real,finishedFrame,earlyCrowd.dense(),[](const char* format,auto... args){logf(format,args...);});
 #endif
         if(hdrCapture)extensionWork("HDR diagnostic capture",[&]{
             ExtensionDevice::RawScope raw(*ext);
@@ -4795,7 +4796,8 @@ public:
         if(diagnostics()){gpuProfile->poll();if(gpuSceneProfile)gpuSceneProfile->poll();}
 #ifdef NORTHLIGHT_PROFILE_BUILD
         if(diagnostics())crowdVisibility.poll(frame,[](const char* format,auto... args){logf(format,args...);});
-        if(diagnostics())earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);});
+        if(diagnostics()||earlyCrowd.full())
+            earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);});
 #endif
         if(materialProfile)materialProfile->poll();if(world)world->pollMaterialProfile();pollProjectedAudit();
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
@@ -5590,11 +5592,6 @@ public:
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::primitive(t,start,count);
         return drawHook(t,count,[&](IDirect3DVertexShader9* vs){captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw);},draw,&nativeSky,&skyCaptured,&geometry);}
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT min,UINT vertices,UINT start,UINT count) override { Guard mirrorLock(mirrorState.gate);
-        std::optional<HybridNormalDraw> hybrid;
-        if(modelNormals&&modelNormals->hybridRequested()&&t==D3DPT_TRIANGLELIST&&!indexedPairGate&&!particlePairGate&&!worldDebug)
-            hybrid.emplace();
-        struct RestoreHybridDraw {HybridNormalDraw*& slot;HybridNormalDraw* previous;~RestoreHybridDraw(){slot=previous;}} restoreHybrid{hybridNormalDraw,hybridNormalDraw};
-        hybridNormalDraw=hybrid?&*hybrid:nullptr;
 #ifdef NORTHLIGHT_PROFILE_BUILD
         const bool probeCrowd=crowdVisibility.take(frame)&&diagnostics()&&!applied&&!spellQueryN&&!spellQueryUnknown&&
             mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
@@ -5602,11 +5599,47 @@ public:
         const unsigned crowdKind=!probeCrowd?0:!drawRenderState(D3DRS_ZWRITEENABLE)||drawRenderState(D3DRS_ALPHABLENDENABLE)?2:
             drawRenderState(D3DRS_ALPHATESTENABLE)?1:0;
         NorthlightEarlyCrowdProbe::Sample early;
-        if(earlyCrowd.take(frame)&&diagnostics()&&sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
+        bool hiddenCamera=false;
+        if(earlyCrowd.take(frame)&&(earlyCrowd.full()||diagnostics())&&sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
            !applied&&!failed&&enabled&&world&&autoBump&&!hdr.active&&!spellQueryN&&!spellQueryUnknown&&
            mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE)==D3DZB_TRUE&&
            worldDepthBound()&&!earlyCrowd.begin(real,frame,early)){failed=true;return E_FAIL;}
+        if(early.beforeCapture&&t==D3DPT_TRIANGLELIST&&
+#ifdef NORTHLIGHT_WATER
+           !(cooperativeWater.sceneryPoses&&cooperativeWater.sceneryPoses->waiting)&&
+#endif
+           !worldDebug&&!debugMode&&!indexedPairGate&&!particlePairGate&&autoBump->crowdCameraOnly()&&
+           !menuScene&&projectionValid&&world->hasContext()&&!rainMrtBound&&!nameRun&&
+           !shadowSwapOriginal&&!blobOriginal&&(!water||!water->isMrtBound())&&
+           NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth).inWorld){
+            auto* vs=mirrorState.vertexShader;
+            NorthlightAutoDisplacement::CaptureSource reuse;
+            NorthlightDrawSnapshot::Draw draw{t,base,min,vertices,start,count,true};
+            earlyCrowd.observe(real,*world,early,0,vs,autoBump->captureSources(),draw,&reuse,mirrorState);
+            hiddenCamera=earlyCrowd.full()&&earlyCrowd.reject(early,[&](auto key){return drawRenderState(key);});
+            if(hiddenCamera&&earlyCrowd.culling()){
+                // Visibility from the camera says nothing about light-space
+                // casters or equipment emitters. Keep their source draw.
+                ++drawCalls;
+                const auto before=world->crowdCaptureCount();
+                const auto& tag=classifyVs(vs);
+                observeNativeShadow(vs,tag);
+                observeNativeLocalLights(vs,tag);
+                if(world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);
+                world->capture(t,base,min,vertices,start,count,true,vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame),
+                               nullptr,&reuse.mesh,reuse.declaration);
+                earlyCrowd.noteSkip(world->crowdCaptureCount()>before);
+                return D3D_OK;
+            }
+        }
+#endif
+        std::optional<HybridNormalDraw> hybrid;
+        if(modelNormals&&modelNormals->hybridRequested()&&t==D3DPT_TRIANGLELIST&&!indexedPairGate&&!particlePairGate&&!worldDebug)
+            hybrid.emplace();
+        struct RestoreHybridDraw {HybridNormalDraw*& slot;HybridNormalDraw* previous;~RestoreHybridDraw(){slot=previous;}} restoreHybrid{hybridNormalDraw,hybridNormalDraw};
+        hybridNormalDraw=hybrid?&*hybrid:nullptr;
+#ifdef NORTHLIGHT_PROFILE_BUILD
         NorthlightStream::ReplayFrameProfile::IndexedDraw* timing=nullptr;
         if(auto* row=NorthlightMrtRuns::active){
             const auto vi=vsHashes.find(mirrorState.vertexShader);
@@ -5634,7 +5667,7 @@ public:
 #ifdef NORTHLIGHT_PROFILE_BUILD
             auto physical=[&]{
                 auto submit=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
-                if(early.active())return earlyCrowd.verify(real,early,worldDepthBound(),submit);
+                if(early.active()&&!earlyCrowd.full())return earlyCrowd.verify(real,early,worldDepthBound(),submit);
                 auto repeat=[&]{return real->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
                 return probeCrowd&&crowdVisibility.take(frame)?crowdVisibility.submit(real,frame,count,crowdKind,
                     hybrid&&hybrid->handoff.pose.bounds.valid,submit,repeat):submit();
@@ -5660,14 +5693,19 @@ public:
         auto raw=[&]{return scalarIndexed?coveredSerial():submitIndexedPair(geometry.draw,coveredSerial);};
         auto draw=[&]{return submitGameDraw(count,nativeSky,&skyCaptured,raw,&geometry.draw);};
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::indexed(t,base,min,vertices,start,count);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        // A logical call may take a fused path or run several physical draws.
+        // Audit the entire region that the camera shortcut would bypass.
+        auto original=[&]{
+#endif
         const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){
 #ifdef NORTHLIGHT_PROFILE_BUILD
             const auto prior=early.active()&&!early.beforeCapture?world->crowdCaptureCount():0;
-            if(early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw);
 #endif
             captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw,&scalarIndexed);
 #ifdef NORTHLIGHT_PROFILE_BUILD
-            if(early.active()&&!early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw);
+            if(early.active()&&!early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw,
+                static_cast<NorthlightAutoDisplacement::CaptureSource*>(nullptr),mirrorState);
 #endif
         },draw,&nativeSky,&skyCaptured,&geometry);
         if(hybrid&&hybrid->submitted&&hybrid->shader.p&&!hybrid->written&&SUCCEEDED(result)&&!failed){
@@ -5677,6 +5715,9 @@ public:
             });
         }
 #ifdef NORTHLIGHT_PROFILE_BUILD
+        return result;
+        };
+        const auto result=hiddenCamera?earlyCrowd.audit(real,early,worldDepthBound(),original):original();
         if(timing)timing->ns+=NorthlightStream::nowNs()-drawStart;
 #endif
         return result;}

@@ -1161,6 +1161,26 @@ class StressRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.crowd_video_report([line], Path('video'))
 
+    def test_entry_trial_distinguishes_proposals_skips_and_audits(self):
+        timing = dict(first_present=101, last_present=131)
+        line = ('CROWD_ENTRY frame=107 eligible=80 queries=1 issued=6 ready=5 hidden=4 '
+                'bounded=4 candidates=3 skipped=0 retained=0 errors=0')
+        cull = line.replace('skipped=0 retained=0', 'skipped=3 retained=1')
+        audit = 'CROWD_AUDIT frame=107 expected=3 verified=3 visible=0 unknown=0 errors=0'
+        self.assertEqual(bench.crowd_entry_report([line, audit], timing, 'verify')['total']['verified'], 3)
+        self.assertEqual(bench.crowd_entry_report([cull], timing, 'cull')['skipped_fraction'], 3 / 80)
+        for rows in ([line], [line, audit, audit], [line, audit.replace('visible=0', 'visible=1')],
+                     [line, audit.replace('verified=3', 'verified=2')], [line, audit.replace('unknown=0', 'unknown=1')],
+                     [line, audit.replace('frame=107', 'frame=102')], [cull, audit],
+                     [line, audit.replace('expected=3 verified=3', 'expected=2 verified=2')],
+                     [line, audit, line.replace('frame=107', 'frame=120')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_entry_report(rows, timing, 'verify')
+        for rows in ([], [line], [cull, cull], [cull.replace('retained=1', 'retained=4')],
+                     [cull.replace('hidden=4', 'hidden=2')], [cull.replace('errors=0', 'errors=1')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_entry_report(rows, timing, 'cull')
+
     def test_early_crowd_requires_current_frame_verification(self):
         timing = dict(first_present=101, last_present=131)
         line = ('CROWD_EARLY frame=101 eligible=80 sampled=10 captured=4 bounded=7 projected=6 '

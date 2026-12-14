@@ -179,6 +179,48 @@ def crowd_video_report(lines, output):
             'first_frame': first, 'last_frame': last, 'fps_eligible': False}
 
 
+def crowd_entry_report(lines, timing, mode):
+    """Report entry proposals separately from excluded native submissions."""
+    totals, tested, seen = Counter(), {}, {}
+    for line in lines:
+        if not line.startswith(('CROWD_ENTRY ', 'CROWD_AUDIT ')):
+            continue
+        try:
+            row = {key: int(value) for key, value in (part.split('=', 1) for part in line.split()[1:])}
+            frame = row.pop('frame')
+            audit = line.startswith('CROWD_AUDIT ')
+            keys = ('expected', 'verified', 'visible', 'unknown', 'errors') if audit else (
+                'eligible', 'queries', 'issued', 'ready', 'hidden', 'bounded', 'candidates', 'skipped', 'retained', 'errors')
+            values = {key: row[key] for key in keys}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Missing crowd entry counters') from error
+        if min(values.values()) < 0 or values['errors']:
+            raise ValueError(f'Invalid crowd entry counters at frame {frame}')
+        if audit:
+            if (mode != 'verify' or values['visible'] or values['unknown'] or
+                    values['expected'] != values['verified']):
+                raise ValueError(f'Unsafe crowd entry decision at frame {frame}')
+        elif (not values['retained'] <= values['skipped'] <= values['candidates'] <= values['hidden']
+              <= values['ready'] <= values['issued'] <= 8 * values['queries'] or
+              values['queries'] > values['issued'] or values['candidates'] > values['bounded'] or
+              values['bounded'] > values['eligible'] or
+              values['skipped'] != (values['candidates'] if mode == 'cull' else 0)):
+            raise ValueError(f'Inconsistent crowd entry counters at frame {frame}')
+        if not timing['first_present'] <= frame <= timing['last_present']:
+            continue
+        frames = tested if audit else seen
+        if frame in frames:
+            raise ValueError('Duplicate crowd entry frame')
+        frames[frame] = values['expected' if audit else 'candidates']
+        totals.update(values)
+    if mode == 'verify' and tested != {frame: n for frame, n in seen.items() if n and frame % 13 == 3}:
+        raise ValueError('Missing or incomplete crowd entry audit')
+    if not totals['candidates'] or (mode == 'verify' and not totals['verified']):
+        raise ValueError('No crowd entry coverage in the timed window')
+    return {'mode': mode, 'frames': len(seen), 'audit_frames': len(tested),
+            'total': dict(totals), 'skipped_fraction': totals['skipped'] / totals['eligible']}
+
+
 def early_crowd_visibility(lines, timing, *, packed=False):
     """Audit proposed camera skips against their actual GPU queries."""
     seen, totals = set(), Counter()
@@ -1345,6 +1387,8 @@ def measure(args, scene, output, client, report):
         command += ['--crowd-size', str(count)]
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
+    if getattr(args, 'profile_crowd_entry', None):
+        env['NORTHLIGHT_CROWD_ENTRY'] = args.profile_crowd_entry
     if getattr(args, 'profile_crowd_video', None):
         env['NORTHLIGHT_CROWD_VIDEO'] = str(output / 'crowd-1920x1080.bgra')
     if args.case == 'x64-d3d11' and scene == 'felwood' and args.effects != 0:
@@ -1669,9 +1713,11 @@ def measure(args, scene, output, client, report):
                     rows = csv.writer(file)
                     rows.writerow(('present', 'interval_ms'))
                     rows.writerows(intervals)
+                if getattr(args, 'profile_crowd_video', False):
+                    report['crowd_video'] = crowd_video_report(renderer_lines, output)
+                if getattr(args, 'profile_crowd_entry', None):
+                    report['crowd_entry'] = crowd_entry_report(renderer_lines, report['present_timing'], args.profile_crowd_entry)
                 if getattr(args, 'profile_crowd_visibility', False):
-                    if getattr(args, 'profile_crowd_video', False):
-                        report['crowd_video'] = crowd_video_report(renderer_lines, output)
                     report['crowd_visibility'] = crowd_visibility(renderer_lines, report['present_timing'])
                     report['crowd_visibility']['early'] = early_crowd_visibility(renderer_lines, report['present_timing'])
                     report['crowd_visibility']['packed'] = early_crowd_visibility(renderer_lines, report['present_timing'], packed=True)
@@ -1995,6 +2041,8 @@ def main():
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
+    parser.add_argument('--profile-crowd-entry', choices=('verify', 'cull'),
+                        help='Profile DLL only, isolated x86-native crowd128. Verify real draws or skip hidden camera draws')
     parser.add_argument('--profile-crowd-video', action='store_true',
                         help='Record 310 consecutive half-size BGRA frames for 4K crowd visibility diagnosis')
     parser.add_argument('--profile-crowd-visibility', action='store_true',
@@ -2131,7 +2179,13 @@ def main():
     if args.profile_crowd_video:
         if args.resolution != '3840x2160':
             parser.error('--profile-crowd-video requires 3840x2160')
-        args.profile_crowd_visibility = True
+        if not args.profile_crowd_entry:
+            args.profile_crowd_visibility = True
+    if args.profile_crowd_entry:
+        if (args.case != 'x86-native' or args.scene != ['crowd128'] or args.profile_crowd_visibility or
+                args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or args.shader_pixels):
+            parser.error('--profile-crowd-entry requires isolated 3840x2160 x86-native crowd128 with --effects 1')
+        args.present_intervals = True
     if args.profile_crowd_visibility:
         if args.case != 'x86-native' or args.scene != ['crowd128'] or args.shader_pixels:
             parser.error('--profile-crowd-visibility requires x86-native crowd128 without --shader-pixels')

@@ -4214,9 +4214,10 @@ public:
 
 #ifdef NORTHLIGHT_PROFILE_BUILD
     size_t crowdCaptureCount()const{return replays.size();}
-    template<class Metadata> bool crowdCaptureBounds(IDirect3DVertexShader9* vs,NorthlightReplayBounds::EnvelopeCache& envelopes,Metadata& metadata,
+    template<class Metadata,class Source,class Identity> bool crowdCaptureBounds(IDirect3DVertexShader9* vs,NorthlightReplayBounds::EnvelopeCache& envelopes,Metadata& metadata,
                             NorthlightReplayBounds::Budget& budget,NorthlightReplayBounds::Bounds& view,
-                            bool captured,NorthlightDrawSnapshot::Frame& resident,const NorthlightDrawSnapshot::Draw& draw,bool cheapOnly){
+                            bool captured,NorthlightDrawSnapshot::Frame& resident,const NorthlightDrawSnapshot::Draw& draw,
+                            Source* reuse,Identity* id){
         const auto it=actorPrograms.find(vs);
         if(it==actorPrograms.end()||!it->second->skinned||d->GetNPatchMode()!=0)return false;
         const auto* meta=lookupShader(vs).capture;
@@ -4246,6 +4247,7 @@ public:
                 NorthlightDrawSnapshot::Mesh unused;
                 if(!resident.read(d,declaration,draw,unused,nullptr,false,&mesh,false,true)||!mesh)return false;
             }
+            if(reuse)reuse->setGeometry(mesh,declaration);
             if(mirror)if(const auto* values=mirror->borrowKnownVertexFloats(0,256))constants=values[0];
             if(!constants){
                 if(FAILED(d->GetVertexShaderConstantF(0,bank,256)))return false;
@@ -4259,10 +4261,13 @@ public:
         const auto prepared=metadata.get(vs,declaration,[&]{
             return NorthlightReplayBounds::EnvelopeCache::prepareProgram(*it->second,elements,count);
         });
-        using Stage=NorthlightReplayBounds::EnvelopeCache::Stage;
-        if(prepared)return envelopes.calculatePrepared(*prepared,*mesh,mesh,constants,identity,budget,view,
-            cheapOnly?Stage::Cheap:Stage::All)==NorthlightReplayBounds::Status::Valid;
-        if(cheapOnly)return false;
+        if(prepared){
+            if(envelopes.calculatePrepared(*prepared,*mesh,mesh,constants,identity,budget,view,
+               reuse?NorthlightReplayBounds::EnvelopeCache::Stage::Cheap:NorthlightReplayBounds::EnvelopeCache::Stage::All)!=NorthlightReplayBounds::Status::Valid)return false;
+            if(id)id->remember(draw,declaration,mesh,resident,prepared,envelopes);
+            return true;
+        }
+        if(reuse)return false;
         return envelopes.calculate(*it->second,*mesh,mesh,elements,count,constants,identity,
                                    budget,view)==NorthlightReplayBounds::Status::Valid;
     }

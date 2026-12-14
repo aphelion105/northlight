@@ -46,8 +46,116 @@ static void cameraEnclosure(){
     }
 }
 
+static void entryBounds(){
+    using namespace NorthlightActorDeformation;
+    const D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
+                                  {0,12,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},D3DDECL_END()};
+    auto source=std::make_shared<Mesh>();source->vertexCount=6;source->primitiveCount=2;
+    source->topology=D3DPT_TRIANGLELIST;source->indexed=false;
+    auto& stream=source->streams[0];stream.stride=16;stream.bytes.resize(96);
+    for(unsigned i=0;i<6;++i){
+        const float xyz[]={float(i)-3,float(i%3)-1,float(i%2)*2};
+        std::memcpy(stream.bytes.data()+16*i,xyz,12);stream.bytes[16*i+12]=i<3?0:74;
+    }
+    for(unsigned variant=0;variant<3;++variant){
+        Program p;p.major=3;p.positionRegister=0;p.inputs={{0,D3DDECLUSAGE_POSITION,0}};
+        auto op=[&](unsigned code,unsigned dst,unsigned a,unsigned b=0,unsigned addr=0){
+            Operation o;o.code=code;o.destination=dst;o.source[0].token=a;o.source[0].address=addr;
+            o.source[1].token=b;p.operations.push_back(o);
+        };
+        p.skinned=true;p.inputs.push_back({1,D3DDECLUSAGE_BLENDINDICES,0});
+        if(variant!=2)p.definitions={{0,{3,1,0,0}}};
+        if(!variant)p.definitions.push_back({127,{5,6,7,8}});
+        op(1,0x80080000,0xa0550000);op(5,0x80010001,0xa0000000,0x90000001);
+        op(46,0xb0010000,0x80000001);
+        for(unsigned j=0;j<3;++j)op(9,0x80000000u|(1u<<(16+j)),0xa0e4201fu+j,0x90e40000,0xb0000000);
+        buildKernel(p);assert(p.kernel.singleSkin());
+        auto key=EnvelopeCache::prepareProgram(p,decl,3);assert(key);
+        float bank[1024]={3,1},basis[16]={};
+        for(unsigned i=0;i<4;++i)basis[5*i]=1;
+        EnvelopeCache cache;cache.beginFrame(false);
+        EnvelopeCache::SingleView shape;
+        assert(!cache.singleView(*key,source,shape));
+        Budget budget;Bounds result;
+        assert(cache.calculatePrepared(*key,*source,source,bank,basis,budget,result)==Status::Valid);
+        assert(cache.singleView(*key,source,shape));
+        for(unsigned pose=0;pose<64;++pose){
+            for(unsigned row:{31u,253u})for(unsigned i=0;i<12;++i)
+                bank[4*row+i]=std::sin(float(pose+row+17*i))*(i%4==3?100.f:2.f);
+            assert(shape.evaluate(bank,result)&&result.valid);
+            std::vector<Position> points;
+            assert(worldPositions(p,*source,decl,3,bank,basis,points)&&points.size()==6);
+            for(const auto& v:points){
+                const float xyz[]={v.x,v.y,v.z};
+                for(unsigned j=0;j<3;++j)assert(result.low[j]<=xyz[j]&&xyz[j]<=result.high[j]);
+            }
+        }
+        bank[0]=4;
+        assert(shape.evaluate(bank,result)==(variant!=2));bank[0]=3;
+        bank[4*31+1]=NAN;
+        assert(!shape.evaluate(bank,result)&&!result.valid);
+        assert(!cache.singleView(*key,{},shape)&&!shape.evaluate(bank,result));
+        bank[4*31+1]=1;
+        p.definitions.push_back({254,{0,0,0,1}});
+        buildKernel(p);
+        auto overrideKey=EnvelopeCache::prepareProgram(p,decl,3);assert(overrideKey);
+        assert(cache.calculatePrepared(*overrideKey,*source,source,bank,basis,budget,result)==Status::Valid);
+        assert(!cache.singleView(*overrideKey,source,shape));
+    }
+}
+
+static void weightedEntryBounds(){
+    using namespace NorthlightActorDeformation;
+    const D3DVERTEXELEMENT9 decl[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
+        {0,12,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_BLENDWEIGHT,0},
+        {0,28,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},D3DDECL_END()};
+    auto source=std::make_shared<Mesh>();source->vertexCount=3;source->primitiveCount=1;
+    source->topology=D3DPT_TRIANGLELIST;source->indexed=false;
+    auto& stream=source->streams[0];stream.stride=32;stream.bytes.resize(96);
+    for(unsigned i=0;i<3;++i){
+        const float input[]={float(i),-float(i),1,.25f,.75f,0,0};
+        std::memcpy(stream.bytes.data()+32*i,input,sizeof input);
+        stream.bytes[32*i+29]=1;stream.bytes[32*i+31]=74;
+    }
+    Program p;p.major=3;p.positionRegister=0;p.skinned=true;
+    p.inputs={{0,0,0},{1,1,0},{2,2,0}};
+    auto op=[&](unsigned code,unsigned target,unsigned a,unsigned b=0,unsigned c=0,unsigned aa=0,unsigned ba=0){
+        Operation o;o.code=code;o.destination=target;o.source[0].token=a;o.source[0].address=aa;
+        o.source[1].token=b;o.source[1].address=ba;o.source[2].token=c;p.operations.push_back(o);
+    };
+    op(1,0x80080000,0xa0550000);op(5,0x800f0001,0xa0000000,0x90e40002);op(46,0xb00f0000,0x80e40001);
+    for(unsigned j=0;j<3;++j){
+        const unsigned r=j?2:1,dst=0x800f0000|r,src=0x80e40000|r,matrix=0xa0e4201f+j;
+        op(5,dst,0x90550001,matrix,0,0,0xb0550000);op(4,dst,matrix,0x90000001,src,0xb0000000);
+        op(4,dst,matrix,0x90aa0001,src,0xb0aa0000);op(4,dst,matrix,0x90ff0001,src,0xb0ff0000);
+        op(9,0x80000000u|(1u<<(16+j)),src,0x90e40000);
+    }
+    float bank[1024]={},basis[16]={};
+    for(unsigned i=0;i<4;++i)basis[5*i]=1;
+    for(unsigned row:{31u,34u,253u})for(unsigned i=0;i<12;++i)bank[4*row+i]=float(i+row)*.03f;
+    // c254 belongs to a zero-weight lane. It still participates in the shader.
+    for(unsigned reg:{127u,31u,254u}){
+        p.definitions={{0,{3,1,0,0}},{reg,{1,2,3,44}}};buildKernel(p);
+        assert(SkinEnvelope::supports(p));
+        auto key=EnvelopeCache::prepareProgram(p,decl,4);assert(key);
+        EnvelopeCache cache;cache.beginFrame(false);
+        Budget budget;Bounds result,oracle;
+        assert(cache.calculatePrepared(*key,*source,source,bank,basis,budget,result)==Status::Valid);
+        auto shape=cache.cameraSkin(*key,source);
+        assert(bool(shape)==(reg==127));
+        assert((cache.stats().effectiveCopiedBytes==0)==(reg==127));
+        SkinEnvelope reference;assert(reference.addMesh(p,*source,decl,4));
+        float resolved[1024];std::memcpy(resolved,bank,sizeof resolved);
+        for(const auto& def:p.definitions)std::memcpy(resolved+4*def.reg,def.value.data(),16);
+        assert(reference.evaluate(resolved,basis,oracle));
+        assert(!std::memcmp(result.low,oracle.low,12)&&!std::memcmp(result.high,oracle.high,12));
+    }
+}
+
 int main(){
     cameraEnclosure();
+    entryBounds();
+    weightedEntryBounds();
     Cache budgets;
     budgets.beginFrame(false,1024,true);assert(budgets.operationLimit()==BaseOperationLimit);
     budgets.beginFrame(false,1800,true);assert(budgets.operationLimit()==BaseOperationLimit+776*256);

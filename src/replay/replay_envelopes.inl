@@ -647,6 +647,87 @@ public:
         ~CoarseProbe(){stats.coarseNanoseconds+=elapsedNs(BoundsClock::now(),start);}
     };
     CoarseProbe beginCoarse(){++stats_.coarseAttempts;return {stats_,BoundsClock::now()};}
+    // Frozen local bounds for the audited single-index DP4 program.
+    // The view transform is always evaluated from the current draw's palette.
+    struct SingleView {
+        struct Part { unsigned row;float low[3],high[3]; };
+        std::vector<Part> parts;
+        unsigned begin=256,end=0;
+        bool readControl=false;
+        bool evaluate(const float* bank,Bounds& out)const{
+            out={};
+            if(!bank||parts.empty()||(readControl&&(bank[0]!=3||bank[1]!=1)))return false;
+            double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY};
+            for(const auto& part:parts)for(unsigned a=0;a<3;++a){
+                if(part.row<31||part.row>253)return false;
+                const float* row=bank+4*(part.row+a);
+                for(unsigned j=0;j<4;++j){
+                    std::uint32_t bits;std::memcpy(&bits,row+j,4);bits&=0x7fffffffu;
+                    if(bits>0x47800000u||(bits&&bits<0x00800000u))return false;
+                }
+                double l=row[3],h=l,magnitude=std::fabs(l);
+                for(unsigned j=0;j<3;++j){
+                    const double x=double(row[j])*part.low[j],y=double(row[j])*part.high[j];
+                    l+=std::min(x,y);h+=std::max(x,y);magnitude+=std::max(std::fabs(x),std::fabs(y));
+                }
+                // Four products and three adds, including fused or reordered DP4.
+                // Use the absolute sum before cancellation and a world-unit floor.
+                const double margin=.001+128*std::numeric_limits<float>::epsilon()*(magnitude+1);
+                low[a]=std::min(low[a],l-margin);high[a]=std::max(high[a],h+margin);
+            }
+            for(unsigned a=0;a<3;++a){
+                if(!(low[a]>=-65536&&high[a]<=65536))return false;
+                out.low[a]=detail::outwardNormal<false>(float(low[a]));
+                out.high[a]=detail::outwardNormal<true>(float(high[a]));
+            }
+            out.valid=true;return true;
+        }
+    };
+    bool singleView(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner,SingleView& dst){
+        dst={};
+        if(!owner)return false;
+        const auto found=findSource(owner,*prepared.key_,prepared.key_.get());
+        if(found==entries_.end())return false;
+        const auto& e=found->second;const auto& p=prepared.program_;
+        if(!e.ready||e.unsupported||!e.bindings||e.groups.empty()||e.groups.size()>32||
+           !p.kernel.valid||p.kernel.ops.size()!=p.operations.size())return false;
+        if(!e.singleBone||e.bindings->size()!=2)return false;
+        SingleView view;
+        const unsigned pos=(*e.bindings)[0].reg==0?0:1,idx=1-pos;
+        if((*e.bindings)[pos].reg!=0||(*e.bindings)[idx].reg!=1)return false;
+        bool literal=false;
+        for(const auto& def:p.definitions)if(def.reg==0){
+            if(literal||def.value[0]!=3||def.value[1]!=1)return false;
+            literal=true;
+        }
+        if(!literal){view.readControl=true;view.begin=0;}
+        view.parts.reserve(e.groups.size());
+        for(const auto& pair:e.groups){
+            const auto& v=pair.second.limits;
+            if(v.size()!=8*e.bindings->size()||v[pos*8+3]!=1||v[pos*8+7]!=1)return false;
+            const float bone=v[idx*8];
+            if(!(bone>=0&&bone<=74&&bone==v[idx*8+4]&&std::floor(bone)==bone))return false;
+            const unsigned row=31+3*unsigned(bone);
+            for(const auto& def:p.definitions)if(def.reg>=row&&def.reg<row+3)return false;
+            SingleView::Part part{row,{},{}};
+            for(unsigned j=0;j<3;++j){
+                const float lo=v[pos*8+j],hi=v[pos*8+j+4];
+                if(!(lo>=-65536&&lo<=hi&&hi<=65536))return false;
+                part.low[j]=lo;part.high[j]=hi;
+            }
+            view.begin=std::min(row,view.begin);view.end=std::max(row+3,view.end);
+            view.parts.push_back(part);
+        }
+        dst=std::move(view);return true;
+    }
+    std::shared_ptr<const SkinEnvelope> cameraSkin(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner){
+        if(!owner)return {};
+        const auto found=findSource(owner,*prepared.key_,prepared.key_.get());
+        if(found==entries_.end())return {};
+        auto& e=found->second;
+        if(!e.ready||e.unsupported||!e.skin||!canBorrowPalette(prepared.program_,*e.skin))return {};
+        e.touched=++clock_;return e.skin;
+    }
     std::shared_ptr<const SkinEnvelope> coarseSource(const Prepared& prepared,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>& owner){
         const auto found=findSource(owner,*prepared.key_,prepared.key_.get());
         std::shared_ptr<const SkinEnvelope> shape;
@@ -683,8 +764,16 @@ public:
         return calculateImpl(p,mesh,owner,elements,count,constants,inverse,budget,output,stage,info,nullptr);
     }
 private:
+    // SkinEnvelope reads only c31..c255 for the referenced bones. Unrelated
+    // literals cannot affect it. Include zero-weight lanes in this proof.
+    static bool canBorrowPalette(const NorthlightActorDeformation::Program& program,const SkinEnvelope& skin){
+        for(const auto& def:program.definitions)if(def.reg>=31){
+            if(def.reg>=256||skin.bones[(def.reg-31)/3].used)return false;
+        }
+        return true;
+    }
     const float* effectiveConstants(const NorthlightActorDeformation::Program& p,const Entry& e,const float* captured,float* storage){
-        if(!e.copyDefinitions)return captured;
+        if(!e.copyDefinitions||(e.skin&&canBorrowPalette(p,*e.skin)))return captured;
         const size_t copied=size_t(e.constantCount)*16;
         if(copied)std::memcpy(storage+4*e.constantFirst,captured+4*e.constantFirst,copied);
         stats_.effectiveCopiedBytes+=copied;
