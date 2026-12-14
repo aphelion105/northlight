@@ -60,7 +60,7 @@
 - Warm-up: added world distance (R32F), removal smooth, temporal light (single-target form) and world composite (unstenciled) to `pipeline_warmup_passes.inl`. The lighting and WorldGI passes are multi-target / load-target and the one-format recipe cannot reproduce their render passes, so they still build on first use. Not verified that the warmed pipelines are the ones the live draws reuse.
 - GPU suite: 10 pass / 44 fail / 3 skip, same as the baseline (failures are D3D9/DXVK fixtures; only run-directory names differ).
 - Other changes: `scripts/benchmark_gameplay.py` active-line regex and `tests/test_gameplay_benchmark.py` fixture now use `valid=N ...`; `docs/x64-vulkan-layer.md` GI paragraph no longer says 27 probes. `docs/architecture.md` still describes the D3D9 atlas (9x9 octahedral RGBA16F tiles) and was not rewritten for the layer's five-channel layout.
-- Rebase: main was rebased onto upstream/main (17085df4, 4 upstream commits, no conflicts) via stash/pop; all step 14 work remains uncommitted and unpushed. The layer build was rechecked after the rebase; the test suites were not rerun.
+- Rebase: main was rebased onto upstream/main (17085df4, 4 upstream commits, no conflicts) via stash/pop. The layer build was rechecked after the rebase; the test suites were not rerun.
 - Validation: vklayer 9/9, source 41/41, architecture 83/83 (one earlier run had 2 load-related failures), package and compiled shaders identical.
 
 ## Step 15 (layer side)
