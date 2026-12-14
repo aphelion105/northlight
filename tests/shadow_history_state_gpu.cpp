@@ -78,6 +78,9 @@ int main(int argc,char** argv){
     world.releaseShadowTransitions();
     IDirect3DSurface9* backBuffer=nullptr;ok(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&backBuffer));
     ok(d->SetRenderTarget(0,backBuffer));backBuffer->Release();target->Release();
+    // The fixture owns the timestamp and event queries. Native D3D9 rejects
+    // Reset while they are live. No timing queries are used after the reset.
+    gpu.releaseQueries();
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=gpu.window;pp.BackBufferWidth=pp.BackBufferHeight=64;
     pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     ok(d->Reset(&pp));

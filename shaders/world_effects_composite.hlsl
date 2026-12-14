@@ -326,6 +326,12 @@ float4 worldCompositeInputs(float2 uv,float2 pixel,bool surfaceLighting,bool hdr
 
 float4 worldComposite(float2 uv,float2 pixel,bool surfaceLighting,bool hdrMode,sampler2D fogInput,out float3 effect,bool prelit=false,bool baseLighting=false,bool depthFromScene=true,bool noLighting=false) {float4 receiver;float3 source;return worldCompositeInputs(uv,pixel,surfaceLighting,hdrMode,fogInput,effect,receiver,source,prelit,baseLighting,depthFromScene,noLighting);}
 float4 WorldComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {float3 effect;return worldComposite(uv,pixel,true,false,FogBuffer,effect);}
+// The fog filter has already bound the current R32F distance on s15. Keep
+// full-resolution receiver and water tests on their original depth inputs.
+float4 WorldCompositeDistance(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect;
+    return worldComposite(uv,pixel,true,false,FogBuffer,effect,false,false,false);
+}
 float4 WorldProbeLamps(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     float3 effect,source;float4 receiver;
     return worldCompositeInputs(uv,pixel,true,false,FogBuffer,effect,receiver,source,false,false,true,false,true);
@@ -345,8 +351,7 @@ float4 WorldPrelitCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {fl
 
 // c116..153 are owned by imported Forever fog.
 float4 MaterialResponse : register(c154); // wet stone, ice, snow, signed foliage transmission
-float moonTerrainSpecular(float2 uv,float distance,float3 position,float3 normal,float3 detail){
-    float4 capture=tex2Dlod(BumpMaterial,float4(uv,0,0));
+float moonTerrainSpecular(float4 capture,float distance,float3 position,float3 normal,float3 detail){
     if(capture.r>=0||capture.g<0||!materialDepthMatches(capture,distance))return 0;
     float3 eye=-normalize(position);
     float3 light=MaterialDirection[1].xyz;
@@ -371,8 +376,7 @@ float moonTerrainSpecular(float2 uv,float distance,float3 position,float3 normal
     float fade=saturate((MaterialColor[1].w-distance)*.0125);
     return lobe*grazing*ridge*grain*saturate(4*(normal.z-.65))*fade*MaterialDirection[1].w;
 }
-float3 surfaceLightResponse(float2 uv,float distance,float3 position,float3 normal,float3 detail,float3 occlusion){
-    float4 capture=tex2Dlod(BumpMaterial,float4(uv,0,0));
+float3 surfaceLightResponse(float4 capture,float distance,float3 position,float3 normal,float3 detail,float3 occlusion){
     if(!materialDepthMatches(capture,distance))return 0;
     bool terrain=capture.r<0;
     bool structure=capture.g<0;
@@ -402,21 +406,28 @@ float3 surfaceLightResponse(float2 uv,float distance,float3 position,float3 norm
 // added here. Both the inferred albedo and atmospheric transmission are bounded.
 float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool reuseInputs=false,float4 receiver=0,float3 sharedSource=0,bool solar=false) {
     float2 q=depthUV(uv);float d=reuseInputs?receiver.x:normalizedDepth(q);float z=reuseInputs?receiver.y:viewDistance(d);
-    if(d>=.99999||(reuseInputs?receiver.z:waterDistance(q,d))>0||(BumpControl.x<=0&&MaterialOcclusionInfo.x<=0))return color;
+    // Use explicit level zero below the early exits. All four scene samplers
+    // have mip filtering disabled. Implicit gradients would force the SM3
+    // compiler to run the four depth taps even on sky and water pixels.
+    [branch]if(d>=.99999||(reuseInputs?receiver.z:waterDistance(q,d))>0||max(BumpControl.x,MaterialOcclusionInfo.x)<=0)return color;
     float occlusionRange=MaterialOcclusionInfo.y>0?MaterialOcclusionInfo.y:BumpControl.y;
     const float specularRange=reuseInputs?0:solar?BumpControl.y:MaterialColor[1].w;
     const bool terrainGlint=!reuseInputs&&z<specularRange;
-    [branch]if((BumpControl.x<=0||z>=BumpControl.y)&&(MaterialOcclusionInfo.x<=0||z>=occlusionRange)&&!terrainGlint)return float4(max(color.rgb,0),color.a);
+    // Solar glints already extend to the bump range even when relief is off.
+    float detailRange=solar?BumpControl.y:(BumpControl.x>0?max(BumpControl.y,specularRange):specularRange);
+    float limit=max(detailRange,MaterialOcclusionInfo.x>0?occlusionRange:0);
+    [branch]if(z>=limit)return float4(max(color.rgb,0),color.a);
     float3 v=viewPositionDistance(q,z);
     // Camera-relative derivatives avoid losing sub-centimetre detail at large map coordinates.
     float3 relative=v.x*InverseView[0].xyz+v.y*InverseView[1].xyz+v.z*InverseView[2].xyz;
     // A half-resolution normal may belong to the facade behind this pixel.
     // Keep normal, baseline and visibility on a depth-compatible receiver.
     float2 materialUV=uv;
+    float2 nearestCell=floor(uv*ScreenSize.zw),normalCell=nearestCell;
     float2 normalUV=uv,base=floor(uv*ScreenSize.zw-.5);float normalScore=1e20;
     [loop]for(int tap=0;tap<4;++tap){
         float row=floor(tap*.5);
-        float2 cell=clamp(base+float2(tap-row*2,row),0,ScreenSize.zw-1);
+        float2 cell=clamp(base+float2(frac(tap*.5)*2,row),0,ScreenSize.zw-1);
         float2 candidate=(cell+.5)/ScreenSize.zw;
         // The combined pass already binds this half-grid's canonical distance.
         float candidateZ=reuseInputs?tex2Dlod(CurrentDistance,float4(candidate,0,0)).r:viewDistance(normalizedDepth(halfDepthTexelUV(cell)));
@@ -425,17 +436,18 @@ float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool 
         // minimum that would pull a grazing plane toward the camera.
         float2 offset=(candidate-uv)*ScreenSize.zw;
         float score=dot(offset,offset)+(gap>max(.025,z*.0015)?100:0);
-        if(score<normalScore){normalScore=score;normalUV=candidate;}
+        if(score<normalScore){normalScore=score;normalUV=candidate;normalCell=cell;}
     }
     // A grazing plane can cross the half-resolution depth tolerance every
     // other row. The glint has its own full-resolution terrain/depth proof.
-    if(normalScore>=100&&!terrainGlint)return color;
-    if(any(floor(normalUV*ScreenSize.zw)!=floor(uv*ScreenSize.zw)))materialUV=normalUV;
+    [branch]if(normalScore>=100&&!terrainGlint)return color;
+    if(any(normalCell!=nearestCell))materialUV=normalUV;
     float3 normal=tex2Dlod(NormalBuffer,float4(normalUV,0,0)).xyz;
+    float4 material=tex2Dlod(BumpMaterial,float4(q,0,0));
     float3 detail=autoBumpNormal(q,relative,normal,z,InverseView[0].xyz,InverseView[1].xyz,InverseView[2].xyz);
     float3 occlusion=1;
     [branch]if(MaterialOcclusionInfo.x>0&&z<occlusionRange){
-        float4 material=tex2Dlod(BumpMaterial,float4(q,0,0)),occ=tex2Dlod(MaterialOcclusion,float4(q,0,0));
+        float4 occ=tex2Dlod(MaterialOcclusion,float4(q,0,0));
         bool packed=material.a>1;
         float cover=saturate(material.a);
         float capturedZ=abs(material.b)/max(cover,.001);
@@ -449,31 +461,33 @@ float4 materialComposite(float2 uv,bool hdrMode,float4 color,float3 effect,bool 
         delta+=MaterialColor[i].rgb*(saturate(dot(detail,MaterialDirection[i].xyz))*occlusion[i]-saturate(dot(normal,MaterialDirection[i].xyz)));
     float visibility=saturate((tex2Dlod(LightingBuffer,float4(materialUV,0,0)).a*WaterInfo.z-(1-GridInfo.z))/max(GridInfo.z,.001));
     float legacyT=reuseInputs?receiver.w:mad(LegacyFog.w,saturate(pow(max(mad(z*Projection.z,LegacyFog.x,LegacyFog.y),0),LegacyFog.z))-1,1);
-    float3 source=reuseInputs?sharedSource:tex2D(MaterialSource,uv).rgb;
+    float3 source=reuseInputs?sharedSource:tex2Dlod(MaterialSource,float4(uv,0,0)).rgb;
     float3 surface=worldHdrDecode(source-min((1-legacyT)*LegacyFogColor.rgb,source));
-    surface*=tex2D(AmbientOcclusion,uv).a;
-    float3 albedoT=boundedAlbedo(surface,tex2D(BaselineLighting,materialUV).rgb,legacyT);
+    surface*=tex2Dlod(AmbientOcclusion,float4(uv,0,0)).a;
+    float3 albedoT=boundedAlbedo(surface,tex2Dlod(BaselineLighting,float4(materialUV,0,0)).rgb,legacyT);
     float3 cavity=max(AmbientLight.rgb*AmbientLight.w+GridOrigin.rgb,0)*(occlusion.b-1);
+    if(!reuseInputs){
+        float3 remaining=1;float coverage;
+        [branch]if(EffectCoverageInfo.x>.5)remaining=effectWeight(uv,source,hdrMode,coverage);
+        effect=saturate(1-remaining);
+    }
     float3 transmission=1-effect;
     float3 materialLight=normalScore<100?albedoT*(delta*visibility+cavity):0;
     [branch]if(terrainGlint){
-        if(solar)materialLight+=surfaceLightResponse(q,z,relative,normal,detail,occlusion)*(visibility*legacyT);
-        else materialLight+=MaterialColor[1].rgb*(moonTerrainSpecular(q,z,relative,normal,detail)*visibility*legacyT*occlusion.g);
+        if(solar)materialLight+=surfaceLightResponse(material,z,relative,normal,detail,occlusion)*(visibility*legacyT);
+        else materialLight+=MaterialColor[1].rgb*(moonTerrainSpecular(material,z,relative,normal,detail)*visibility*legacyT*occlusion.g);
     }
-    float3 linearColor=(hdrMode?color.rgb:worldHdrDecode(color.rgb))+materialLight*tex2D(MaterialFog,uv).a*transmission;
+    float3 linearColor=(hdrMode?color.rgb:worldHdrDecode(color.rgb))+materialLight*tex2Dlod(MaterialFog,float4(uv,0,0)).a*transmission;
     color.rgb=hdrMode?max(linearColor,0):worldHdrEncode(linearColor);
     return color;
 }
-float3 materialEffectWeight(float2 uv,bool hdrMode){
-    float3 transmission=1;float coverageTransmission;[branch]if(EffectCoverageInfo.x>.5)transmission=effectWeight(uv,tex2D(MaterialSource,uv).rgb,hdrMode,coverageTransmission);return saturate(1-transmission);
-}
-float4 MaterialComposite(float2 uv:TEXCOORD0):COLOR0 {return materialComposite(uv,false,tex2D(Scene,uv),materialEffectWeight(uv,false));}
-float4 MaterialCompositeHdr(float2 uv:TEXCOORD0):COLOR0 {return materialComposite(uv,true,tex2D(Scene,uv),materialEffectWeight(uv,true));}
+float4 MaterialComposite(float2 uv:TEXCOORD0):COLOR0 {return materialComposite(uv,false,tex2D(Scene,uv),0);}
+float4 MaterialCompositeHdr(float2 uv:TEXCOORD0):COLOR0 {return materialComposite(uv,true,tex2D(Scene,uv),0);}
 float4 MaterialSolarComposite(float2 uv:TEXCOORD0):COLOR0 {
-    return materialComposite(uv,false,tex2D(Scene,uv),materialEffectWeight(uv,false),false,0,0,true);
+    return materialComposite(uv,false,tex2D(Scene,uv),0,false,0,0,true);
 }
 float4 MaterialSolarCompositeHdr(float2 uv:TEXCOORD0):COLOR0 {
-    return materialComposite(uv,true,tex2D(Scene,uv),materialEffectWeight(uv,true),false,0,0,true);
+    return materialComposite(uv,true,tex2D(Scene,uv),0,false,0,0,true);
 }
 // s4 carries fog while s9 carries material height. Keep the intermediate color
 // in registers instead of a full-resolution FP16 store/read between passes.
@@ -487,6 +501,10 @@ float4 WorldMaterialCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
 float4 WorldRidgeComposite(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     float3 effect,source;float4 receiver;
     return worldCompositeInputs(uv,pixel,true,false,FogBuffer,effect,receiver,source,false,false,true,false,false,true);
+}
+float4 WorldRidgeCompositeDistance(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
+    float3 effect,source;float4 receiver;
+    return worldCompositeInputs(uv,pixel,true,false,FogBuffer,effect,receiver,source,false,false,false,false,false,true);
 }
 float4 WorldRidgeCompositeHdr(float2 uv:TEXCOORD0,float2 pixel:VPOS):COLOR0 {
     float3 effect,source;float4 receiver;

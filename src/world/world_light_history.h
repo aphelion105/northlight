@@ -58,6 +58,11 @@ public:
         zeroWeightAllowed_=enabled;
         resetMerged();
     }
+    void permitNativeRemoval(){
+        if(nativeRemoval_)return;
+        nativeRemoval_=true;
+        resetMerged();
+    }
     void reset(){
         drop(distanceShader_);
         drop(removalShader_);
@@ -145,6 +150,7 @@ private:
     std::string map_;
     IDirect3DPixelShader9 *distanceShader_=nullptr,*removalShader_=nullptr,*lightingShader_=nullptr,*mergedShader_=nullptr;
     bool mergeTried_=false,zeroWeightAllowed_=false,zeroWeightActive_=false;
+    bool nativeRemoval_=false;
 
     template<class T> static void drop(T*& pointer){if(pointer){pointer->Release();pointer=nullptr;}}
     static void bindHistorySampler(IDirect3DDevice9* d,unsigned slot,D3DTEXTUREFILTERTYPE filter){
@@ -169,9 +175,12 @@ private:
             mergeTried_=true;
             D3DCAPS9 caps{};
             if(FAILED(d->GetDeviceCaps(&caps)))return false;
-            // DXVK 3.1.1 benefited from skipping zero-weight reads (Unknown if 3.2 does). Other backends
-            // retain the measured predicated shader; only one variant is executed.
-            if(zeroWeightAllowed_&&caps.MaxPixelShader30InstructionSlots>=kTemporalLightMergedZeroWeightShaderSlots){
+            // Both optional schedules preserve the 24-tap spiral. A driver
+            // rejecting the selected program keeps the original merged path.
+            if(nativeRemoval_&&caps.MaxPixelShader30InstructionSlots>=kTemporalLightMergedNativeShaderSlots){
+                if(SUCCEEDED(d->CreatePixelShader(kTemporalLightMergedNativeShader,&mergedShader_)))zeroWeightActive_=true;
+                else drop(mergedShader_);
+            }else if(zeroWeightAllowed_&&caps.MaxPixelShader30InstructionSlots>=kTemporalLightMergedZeroWeightShaderSlots){
                 if(SUCCEEDED(d->CreatePixelShader(kTemporalLightMergedZeroWeightShader,&mergedShader_)))zeroWeightActive_=true;
                 else drop(mergedShader_);
             }

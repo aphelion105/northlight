@@ -4,6 +4,8 @@
 // Vrykul houses around it have doors of 30-60. Synthetic roots below
 // follow those shapes.
 #include "world/world_wmo.h"
+#include "world/world_placement.h"
+#include "world/world_scene.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -57,7 +59,69 @@ WmoRoot Decode(const std::vector<uint8_t>& bytes)
 
 int main()
 {
+    for(auto error:{ArchiveError::Missing,ArchiveError::Budget,ArchiveError::Changed,
+                    ArchiveError::Cancelled,ArchiveError::Io,ArchiveError::Unsupported})
+    for(bool streaming:{false,true})for(bool promoted:{false,true}){
+        SceneResult result;
+        result.error=SceneError::Archive;
+        result.archiveError=error;
+        result.asset="missing.blp";
+        const bool deferred=streaming&&!promoted&&error==ArchiveError::Missing;
+        assert(result.DeferMissingTexture(streaming,promoted)==deferred);
+        assert(result.error==(deferred?SceneError::None:SceneError::Archive));
+        assert(result.archiveError==(deferred?ArchiveError::None:error));
+        assert(result.asset.empty()==deferred);
+    }
+    // Two pairs of ADT border records from Felwood. Both rotations refer to
+    // the same transform. Real movement must still reject the duplicate.
+    for(float rotation:{-123.358642578125f,26.613677978515625f}){
+        PlacementPose a{},b{};
+        a.rotation[1]=rotation;b.rotation[1]=rotation+360.f;
+        assert(SamePlacement(a,b)&&SamePlacement(b,a));
+        a.rotation[1]=std::nextafter(rotation,0.f);
+        assert(!SamePlacement(a,b));
+        a.rotation[1]=rotation;
+        ++a.scale;assert(!SamePlacement(a,b));--a.scale;
+        a.position[0]=1;assert(!SamePlacement(a,b));
+    }
     constexpr uint32_t Indoor=0x2000,Outdoor=0x8;
+    {
+        // A converted dry building can have stale outer length metadata.
+        // The contained chunks must still end exactly at the physical EOF.
+        std::vector<uint8_t> header,group(68),file;
+        Put32(header,17);
+        Chunk(file,"MVER",header);
+        group[9]=Indoor>>8;
+        Chunk(group,"MOPY",std::vector<uint8_t>(2));
+        Chunk(group,"MOVI",std::vector<uint8_t>(6));
+        Chunk(group,"MOVT",std::vector<uint8_t>(36));
+        Chunk(group,"MONR",std::vector<uint8_t>(36));
+        Chunk(group,"MOTV",std::vector<uint8_t>(24));
+        Chunk(group,"MOBA",std::vector<uint8_t>(24));
+        auto decode=[&](unsigned extra,unsigned truncate=0){
+            file.resize(12);
+            Chunk(file,"MOGP",group);
+            const auto length=uint32_t(group.size()+extra);
+            for(unsigned i=0;i<4;++i)file[16+i]=uint8_t(length>>(i*8));
+            file.resize(file.size()-truncate);
+            WmoLiquid liquid;
+            return DecodeWmoLiquid({file.data(),file.size()},liquid);
+        };
+        assert(decode(96)==WmoError::None);
+        assert(WmoGroupOnlyIndoors({file.data(),file.size()}));
+        assert(decode(128)==WmoError::None);
+        assert(decode(1)==WmoError::Layout);
+        assert(decode(160)==WmoError::Layout);
+        assert(decode(95,1)==WmoError::Layout);
+        group[9]|=0x10;
+        assert(decode(96)==WmoError::Layout);
+        group[9]=Indoor>>8;
+        group[52]=1;
+        assert(decode(96)==WmoError::Layout);
+        group[52]=0;
+        Chunk(group,"MLIQ",std::vector<uint8_t>(30));
+        assert(decode(96)==WmoError::Layout);
+    }
     {
         // Cave: indoor interior behind two wide mouths, each into its own outdoor group.
         const auto root=Decode(Root({Indoor,Outdoor,Outdoor},{Square(155,1,0),Square(109,2,0)}));

@@ -46,6 +46,7 @@ public:
     std::size_t GpuBytes() const { return m_renderers[0].Bytes() + m_renderers[1].Bytes(); }
     std::size_t StagingCpuBytes() const { return m_renderers[0].StagingCpuBytes() + m_renderers[1].StagingCpuBytes(); }
     bool IsWorld() const { return m_world; }
+    bool DrewScenery() const { return m_drewScenery; }
     unsigned Uploads() const { return m_renderers[0].Uploads() + m_renderers[1].Uploads(); }
     unsigned Draws() const { return m_renderers[0].Draws() + m_renderers[1].Draws(); }
     uint64_t Request() const { return m_request; }
@@ -69,6 +70,7 @@ private:
     bool SameDrawView(const FrameInputs& input) const;
     OwnedFixtureDescription Fixture(const Config& settings) const;
     FrameDiagnostics* m_diagnostics=nullptr;
+    bool m_drewScenery=false;
     OwnedPreparedScene m_diagnosticState{};
     OwnedScenePreparation m_preparation;
     OwnedSceneRenderer m_renderers[2];

@@ -27,6 +27,8 @@ KEEP={
  'STRESS_SHADOW_OWNER frame=':'explicit stress route, native owner changed',
  'STRESS_SHADOW_READY frame=':'only called from the replacement transition',
  'STRESS_RENDER frame=':'explicit stress route, every eighth frame',
+ 'STRESS_LENS frame=':'explicit stress route, sampled game weather draws',
+ 'STRESS_WATER frame=':'explicit stress route, sampled SDR water draws',
  'WEATHER_PARITY present=':'requested late-weather parity capture',
  'GI_PARITY_FAILURE present=':'fixed GI checkpoint timed out',
  'QA_SCENE unavailable reason=':'recording initialization or capture error',
@@ -356,6 +358,13 @@ checks={
    and r.count('world->traceShadowReadiness(')==1
    and 'static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;' in w
    and 'if(stressRoute&&rendererFrame%8==0)' in w,
+ 'stress water and lens draws are scoped to the explicit route':
+   'static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;' in r
+   and 'const bool sampleLens=stressRoute&&frame%8==0&&!menuScene;' in r
+   and 'if(sampleLens)logf("STRESS_LENS ' in r
+   and 'static const bool stressWater=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;' in r
+   and 'const bool sampleWater=stressWater&&!hdr.active&&frame%8==0;' in r
+   and re.search(r'if\(sampleWater\)\{.{0,500}?logf\("STRESS_WATER ',r,re.S),
  'shader clock reads require explicit DXVK calibration':
    'const char* calibration = std::getenv("NORTHLIGHT_PROFILE_SHADER_CLOCK");' in r
    and 'if (calibration && std::strcmp(calibration, "1") == 0)' in r

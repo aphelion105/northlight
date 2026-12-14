@@ -109,6 +109,10 @@ public:
     bool retiring()const{return retiring_;}
     bool pressure()const{return pressure_;}
     bool capsHalved()const{return halved_;}
+    // A suspended consumer can stop producing snapshots until the first
+    // healthy sample. Resume throughout the hold so queued frames already
+    // carry fresh inputs before full caps return.
+    bool canDeferInputs()const{return halved_&&!healthy_&&policy_.recoverHoldMs!=0;}
     std::uint64_t demandFloor()const{return demandFloor_;}
     // Aggregate level recovery needs: the policy's, or (halved caps only) the episode's largest demand plus regrowth. A demand-only episode never
     // halved anything, so the demand floor must not keep it alive: in the 0.3.215 player log it held 896 MiB against 700-1016 MiB available for the rest of the session.

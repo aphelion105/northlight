@@ -72,7 +72,7 @@ int main(int argc,char** argv){
     D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.hDeviceWindow=window;pp.BackBufferWidth=pp.BackBufferHeight=64;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3DDevice9* raw=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&raw));
     NativeCalls calls(raw);DeviceMirror mirror;ExtensionDevice extension(&calls,&mirror);
-#ifdef NORTHLIGHT_TEST_MATERIAL_OWNERSHIP
+#if defined(NORTHLIGHT_TEST_MATERIAL_OWNERSHIP) || defined(NORTHLIGHT_TEST_NORMAL_HYBRID)
     assert(mirror.gate.setExclusive(true));
 #endif
     MirrorGuard held(mirror.gate);d=&extension;
@@ -219,8 +219,10 @@ int main(int argc,char** argv){
             n->endFrame();n->enableNativeMrt(mrt);
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
             n->enableHybridMrt(hybrid,hybridWarmup);
+            n->enablePairReuse(scenario==43&&hybrid);
 #endif
             state(color);
+            if(scenario==43)ok(d->SetRenderState(D3DRS_COLORWRITEENABLE1,15));
             if(scenario==34)assert(n->finishCaptures()); // No audited draw: no new cooldown.
             if(scenario==10){ok(d->SetDepthStencilSurface(alternateDepth));ok(d->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,1,0));ok(d->SetDepthStencilSurface(depth));}
             if(scenario==7){ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,msColor));ok(d->SetDepthStencilSurface(msDepth));}
@@ -252,7 +254,9 @@ int main(int argc,char** argv){
             for(unsigned i=0;i<N;++i){
                 auto* receiver=scenario==11&&i==1?alternateSource:source;
                 const bool drawAlpha=alpha||(scenario==37&&i==1)||scenario==41||scenario==42;
-                n->beginNativeDraw();ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,drawAlpha));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,128));pose(i==2?49.f:i?20.f:2.f,i==2?.5f:0);
+                n->beginNativeDraw();
+                if(scenario!=43||i==0){ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));}
+                ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,drawAlpha));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,128));pose(i==2?49.f:i?20.f:2.f,i==2?.5f:0);
                 if(scenario==42)ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));
                 if(timing)pose(10.f+(i%7)*.1f,(int(i%17)-8)*.025f);
                 if(timing||captureSource){ok(d->SetStreamSource(0,vb,0,Stride));ok(d->SetIndices(ib));}
@@ -321,8 +325,9 @@ int main(int argc,char** argv){
                 if(privateVS)ok(d->SetVertexShader(source));if(privatePS)ok(d->SetPixelShader(nativePS));
                 for(unsigned slot=1;slot<4;++slot)if(occupied[slot-1]){ok(d->SetRenderTarget(slot,nullptr));occupied[slot-1]->Release();}
                 if(deferred&&!written)capture();
-                IDirect3DVertexShader9* currentVS=nullptr;IDirect3DPixelShader9* currentPS=nullptr;ok(raw->GetVertexShader(&currentVS));ok(raw->GetPixelShader(&currentPS));assert(currentVS==receiver&&currentPS==nativePS);currentVS->Release();currentPS->Release();
-                DWORD mask=0;ok(raw->GetRenderState(D3DRS_COLORWRITEENABLE1,&mask));assert(mask==(timing?15u:7u));
+                auto* observer=scenario==43?d:raw;
+                IDirect3DVertexShader9* currentVS=nullptr;IDirect3DPixelShader9* currentPS=nullptr;ok(observer->GetVertexShader(&currentVS));ok(observer->GetPixelShader(&currentPS));assert(currentVS==receiver&&currentPS==nativePS);currentVS->Release();currentPS->Release();
+                DWORD mask=0;ok(raw->GetRenderState(D3DRS_COLORWRITEENABLE1,&mask));assert(mask==(timing||scenario==43?15u:7u));
                 if(scenario==4&&i==0){n->nativeDepthChanged();ok(d->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,1,0));}
                 if(scenario==5&&i==0)n->beforeTextureWrite(checker);
                 if(scenario==33&&i+1==N)assert(n->finishCaptures()); // Late queue split, after the audit work.
@@ -439,6 +444,14 @@ int main(int argc,char** argv){
                 if(scenario==0||scenario==17||scenario==38||scenario==41||scenario==42)assert(committed==N);
             }
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
+            if(sizeof(void*)==4){
+                n->reset();frame(false,43);
+                for(unsigned i=0;i<8;++i)frame(true,43,0,true);
+                const auto before=mirror.normalPairReuses;
+                assert(frame(true,43,0,true)==N);
+                assert(!mirror.normalPair.backend&&mirror.normalPairReuses-before==N-1);
+                std::printf("MODEL_NORMAL_PAIR_PASS color=exact normals=exact reused=%u\n",mirror.normalPairReuses-before);
+            }
             assert(!NorthlightWaterShaderPatch::patch(vcode.data(),vcode.size(),patched));
             ok(d->CreateVertexShader(reinterpret_cast<const DWORD*>(patched.data()),fusedVS.out()));
             assert(NorthlightNativeMaterialCapture::patch(pcode.data(),pcode.size(),patched,materialControl,false,false,false,true,3));

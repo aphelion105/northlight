@@ -2347,6 +2347,9 @@ int main(int argc,char** argv){
         WorldScratchMeter meter(d,W,H);
         auto fogOnly=std::make_unique<WorldRenderer>(&meter),reference=std::make_unique<WorldRenderer>(&meter);
         WorldScreenEffectsTest::fogOnlySetup(*fogOnly,W,H,false);WorldScreenEffectsTest::fogOnlySetup(*reference,W,H,true);
+        // The fog-only path produces its current distance without lighting.
+        // Compare its four s15 taps to the reference's full-depth reconstruction.
+        fogOnly->setNativeCompositeDistance();
         for(unsigned frame=0;frame<8;++frame){
             std::vector<unsigned char> actual[2],composite[2];unsigned mode=0;
             for(auto* world:{reference.get(),fogOnly.get()}){

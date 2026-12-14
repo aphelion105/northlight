@@ -1457,6 +1457,17 @@ static const float kPathFarFade = 4.0;
 // kWakeAhead.)
 static const float kPathReach = 150.0;
 
+// SM3 cannot address a pixel constant array through a loop index. Select the same
+// four constant rows explicitly so the path solver fits once in the shader.
+// The optional moment program needs the register lifetime of an unrolled loop.
+#if !defined(NORTHLIGHT_D3D11_REGISTERS) && (defined(UNDERWATER_FOAM_PASS) || (defined(SURFACE_DETAIL_PASS) && !defined(WATER_WAVE_MOMENT_DETAIL)))
+#define SHIP_ROW(rows, b) ((b) < 2 ? ((b) == 0 ? rows[0] : rows[1]) : ((b) == 2 ? rows[2] : rows[3]))
+#define SHIP_LOOP [loop]
+#else
+#define SHIP_ROW(rows, b) rows[b]
+#define SHIP_LOOP [unroll]
+#endif
+
 float4 BoatPathPoint(int b, int n)
 {
     return tex2Dlod(sBoatPaths, float4((n + 0.5) / kBoatTrailPoints, (b + 0.5) / 4.0, 0.0, 0.0));
@@ -1467,8 +1478,8 @@ float4 BoatPathPoint(int b, int n)
 // ps_3_0 shader has.)
 float NearestToPath(int b, float2 p)
 {
-    float2 heading = cBoatShape[b].xy;
-    float2 bow = cBoat[b].xy + heading * (cBoatShape[b].z + kWakeAhead);
+    float2 heading = SHIP_ROW(cBoatShape, b).xy;
+    float2 bow = SHIP_ROW(cBoat, b).xy + heading * (SHIP_ROW(cBoatShape, b).z + kWakeAhead);
     float nearest = 1.0e6;
     float2 a = bow;
     [loop] for (int n = 0; n < kBoatTrailPoints; ++n)
@@ -1486,13 +1497,13 @@ float NearestToPath(int b, float2 p)
 // that is.
 PathPlace PlaceOnPath(int b, float2 p, float nearest)
 {
-    float2 heading = cBoatShape[b].xy;
-    float halfLength = cBoatShape[b].z;
+    float2 heading = SHIP_ROW(cBoatShape, b).xy;
+    float halfLength = SHIP_ROW(cBoatShape, b).z;
 
     // The wake's front (a little ahead of the bow), passing now; each path point was passed by it that far before the
     // ship's middle.
     float ahead = halfLength + kWakeAhead;
-    float2 bow = cBoat[b].xy + heading * ahead;
+    float2 bow = SHIP_ROW(cBoat, b).xy + heading * ahead;
     PathPlace place;
     place.near = nearest <= kPathReach;
     float2 from = bow;
@@ -1578,7 +1589,7 @@ PathPlace PlaceOnPath(int b, float2 p, float nearest)
 // Where p lies along ship b's path, walked for p itself; nothing is filled in beyond kPathReach.
 PathPlace AlongPath(int b, float2 p)
 {
-    float2 heading = cBoatShape[b].xy;
+    float2 heading = SHIP_ROW(cBoatShape, b).xy;
     PathPlace place;
     place.near = false;
     place.known = 0.0;
@@ -1600,7 +1611,7 @@ PathPlace AlongPath(int b, float2 p)
 // points by hand (the map's 32-bit values need not filter).
 PathPlace MappedPlace(int b, float2 p)
 {
-    float4 square = cShipBox[b];
+    float4 square = SHIP_ROW(cShipBox, b);
     float2 at = (p - square.xy) / (square.zw - square.xy) * kWakeMapSize - 0.5;
     float2 corner = clamp(floor(at), 0.0, kWakeMapSize - 2.0);
     float2 t = saturate(at - corner);
@@ -1662,9 +1673,9 @@ float3 Churn(float2 p)
 // One ship's wake added to the wake so far at p, which lies at place along ship b's path.
 float4 WithShipWake(float4 wake, int b, float2 p, PathPlace place, float footprint)
 {
-    float speed = cBoat[b].w;
-    float halfLength = cBoatShape[b].z;
-    float beam = cBoatShape[b].w;
+    float speed = SHIP_ROW(cBoat, b).w;
+    float halfLength = SHIP_ROW(cBoatShape, b).z;
+    float beam = SHIP_ROW(cBoatShape, b).w;
     float knownFade = 1.0 - smoothstep(place.known * kWakeKnownFade, place.known, place.behind);
     float moving = saturate(speed / kWakeFullSpeed) * knownFade;
     // The swell keeps the size the ship's speed gave it when it passed.
@@ -1747,13 +1758,13 @@ float4 WithShipWake(float4 wake, int b, float2 p, PathPlace place, float footpri
 float4 ShipWake(float2 p, float surfaceHeight, float footprint)
 {
     float4 wake = 0.0;
-    [unroll] for (int b = 0; b < 4; ++b)
+    SHIP_LOOP for (int b = 0; b < 4; ++b)
     {
         // An empty slot has no hull; a ship that has stopped (speed 0) still has a wake settling behind it. (An if, not
         // continue: Microsoft's compiler mishandles continue in this unrolled loop, dropping most of the path's blend.)
         // Outside the box its wake can reach, the path (two walks along it) is not looked at.
-        bool inBox = all(p >= cShipBox[b].xy) && all(p <= cShipBox[b].zw);
-        if (cBoatShape[b].z > 0.0 && abs(cBoat[b].z - surfaceHeight) <= kBoatNearSurface && inBox)
+        bool inBox = all(p >= SHIP_ROW(cShipBox, b).xy) && all(p <= SHIP_ROW(cShipBox, b).zw);
+        if (SHIP_ROW(cBoatShape, b).z > 0.0 && abs(SHIP_ROW(cBoat, b).z - surfaceHeight) <= kBoatNearSurface && inBox)
         {
             PathPlace place;
             if (cLiquidOptions.x > 0.5)

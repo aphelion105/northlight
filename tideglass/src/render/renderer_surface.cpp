@@ -478,9 +478,7 @@ bool Renderer::DrawSurfaceDetail(IDirect3DDevice9* dev, IDirect3DTexture9* depth
     D3DSURFACE_DESC full = {};
     if (!m_snapshot || FAILED(m_snapshot->GetLevelDesc(0, &full)) || !EnsureSurfaceDetailTargets(dev, full, true))
         return false;
-    if(!m_noiseLattice[0]&&!DrawNoiseLattice(dev)){
-        SafeRelease(m_noiseLattice[0]);SafeRelease(m_noiseLattice[1]);return false;
-    }
+    if(!EnsureNoiseLattice(dev))return false;
     if(!SetPairTargets(dev, m_surfaceDetail))return false;
     const D3DVIEWPORT9 whole = {0, 0, full.Width, full.Height, 0.0f, 1.0f};
     if(FAILED(dev->SetViewport(&whole)))return false;
@@ -498,6 +496,18 @@ bool Renderer::DrawSurfaceDetail(IDirect3DDevice9* dev, IDirect3DTexture9* depth
     if(FAILED(DrawScreenTriangle(dev)))return false;
     if(FAILED(dev->SetRenderTarget(1, nullptr)))return false;
     return true;
+}
+
+// Both views use the same full-precision hashes. Clear a partial pair on failure
+// so a later frame cannot read an uninitialized target.
+bool Renderer::EnsureNoiseLattice(IDirect3DDevice9* dev)
+{
+    if (m_noiseLattice[0] && m_noiseLattice[1]) return true;
+    if (DrawNoiseLattice(dev)) return true;
+    dev->SetRenderTarget(1, nullptr);
+    SafeRelease(m_noiseLattice[0]);
+    SafeRelease(m_noiseLattice[1]);
+    return false;
 }
 
 // The noise's lattice and the foam network's wandering points (noise_lattice_ps), drawn once (again after a Reset) for

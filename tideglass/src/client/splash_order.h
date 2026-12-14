@@ -6,9 +6,71 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#if defined(_WIN32) && !defined(_WIN64) && (defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+#include <xmmintrin.h>
+#define WATER_SPLASH_PACKET_SSE2 1
+#endif
 
 namespace water
 {
+// A packet also defines the outer edge of the rain map. Even splashes
+// outside the time window contribute to reach. Visit survivors in packet
+// order so repeated coordinates keep their original first landing time.
+template<class Record, class Visit>
+void visitRainPacket(const Record* packet, size_t count, const float* camera, float elapsed,
+                     float radius, float lifetime, float& reach, Visit visit)
+{
+    size_t i = 0;
+#if defined(WATER_SPLASH_PACKET_SSE2)
+    const __m128 x = _mm_set1_ps(camera[0]), y = _mm_set1_ps(camera[1]);
+    const __m128 end = _mm_set1_ps(lifetime), now = _mm_set1_ps(elapsed);
+    const __m128 edge = _mm_set1_ps(radius);
+    __m128 farthest = _mm_set1_ps(reach);
+    for (; i + 4 <= count; i += 4)
+    {
+        const auto* p = packet + i;
+        const auto pair = [](const Record& a, const Record& b) {
+            __m128 v = _mm_setzero_ps();
+            std::memcpy(&v, a.position, 2 * sizeof(float));
+            std::memcpy(reinterpret_cast<char*>(&v) + 2 * sizeof(float), b.position, 2 * sizeof(float));
+            return v;
+        };
+        const __m128 a = pair(p[0], p[1]), b = pair(p[2], p[3]);
+        const __m128 dx = _mm_sub_ps(_mm_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0)), x);
+        const __m128 dy = _mm_sub_ps(_mm_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1)), y);
+        // Compare after sqrt, including the last rounded value at the boundary.
+        const __m128 distance = _mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy)));
+        const __m128 inside = _mm_cmple_ps(distance, edge);
+        farthest = _mm_max_ps(farthest, _mm_and_ps(inside, distance));
+        const __m128 age = _mm_sub_ps(now, _mm_setr_ps(p[0].shows, p[1].shows, p[2].shows, p[3].shows));
+        const __m128 expired = _mm_or_ps(_mm_cmplt_ps(age, _mm_setzero_ps()), _mm_cmpge_ps(age, end));
+        const int mask = _mm_movemask_ps(_mm_andnot_ps(expired, inside));
+        if (mask)
+        {
+            float ages[4];
+            _mm_storeu_ps(ages, age);
+            for (int j = 0; j < 4; ++j)
+                if (mask & (1 << j)) visit(p[j], ages[j]);
+        }
+    }
+    float distances[4];
+    _mm_storeu_ps(distances, farthest);
+    for (float d : distances) if (d > reach) reach = d;
+#endif
+    for (; i < count; ++i)
+    {
+        const auto& s = packet[i];
+        const float dx = s.position[0] - camera[0];
+        const float dy = s.position[1] - camera[1];
+        const float distance = std::sqrt(dx * dx + dy * dy);
+        if (!std::isfinite(distance) || distance > radius) continue;
+        if (distance > reach) reach = distance;
+        const float age = elapsed - s.shows;
+        if (age < 0.0f || age >= lifetime) continue;
+        visit(s, age);
+    }
+}
+
 // Large showers keep thousands of rings alive. Distances are nonnegative
 // float32, so their unsigned representation has the same order. No distance
 // rounding or quantization is allowed. Fall back for any ambiguity in

@@ -37,6 +37,7 @@
     struct AtmosphericFogResult {
         NorthlightFogScreen::Image image;
         bool active=false,resolved=false,clearSkipped=false,historyClearSkipped=false;
+        bool imported=false,atlas=false;
     };
     struct FogVolumePass {
         bool volume,noise,reuse,moving;
@@ -311,6 +312,7 @@
            !renderLocalFog(w,h,finalFog.surface,localLights,fogRects,c[21],lightingCapture))return false;
         commands.sourceMode(true);
         if(profile)profile->mark("Fog");
-        result={finalFog,fogActive,fogResolved,fogClearSkipped,fogHistoryClearSkipped};
+        result={finalFog,fogActive,fogResolved,fogClearSkipped,fogHistoryClearSkipped,
+                fogActive&&in.imported.valid,volumeFog};
         return true;
     }

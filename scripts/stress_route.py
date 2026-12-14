@@ -427,6 +427,28 @@ def active_intervals(samples, key):
             'longest_sampled_loss_ms': max(losses, default=0), 'absent_at_end': loss is not None}
 
 
+def water_diagnostics(lines):
+    """Keep host failures separate from the renderer's water mask witness."""
+    unavailable = set()
+    preparation_failures = 0
+    last_summary = None
+    for line in lines:
+        match = re.search(r'\bshader (\w+) unavailable\b', line)
+        if match:
+            unavailable.add(match[1])
+        if 'owned world preparation failed ' in line:
+            preparation_failures += 1
+        summary = re.search(r'passes: (\d+) depth snapshots, (\d+) water composites, '
+                            r'(\d+) slime composites, (\d+) underwater views', line)
+        if summary:
+            last_summary = dict(zip(('depth_snapshots', 'water_composites', 'slime_composites',
+                                     'underwater_views'), map(int, summary.groups())))
+    result = {'unavailable_shaders': sorted(unavailable), 'world_preparation_failures': preparation_failures}
+    if last_summary is not None:
+        result['last_summary'] = last_summary
+    return result
+
+
 def report(lines, markers, *, foreground, max_frame=None, require_recovery=False, partial=False):
     begin = markers[0][1]['ready'][0]
     end = markers[-1][1]['depart'][0]
@@ -442,6 +464,21 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
             detected_weather = {'detected_weather': row['kind'], 'detected_intensity': row['intensity']}
         elif line.startswith('STRESS_RENDER '):
             environment.append(fields(line) | detected_weather)
+        elif line.startswith('STRESS_WATER ') and environment:
+            # The SDR final pass follows the world composite. A skipped frame
+            # must never inherit the previous frame's surface status.
+            row = fields(line)
+            if row['frame'] == environment[-1].get('frame'):
+                environment[-1]['tideglass'] = {key: int(row[key]) for key in
+                                                ('current', 'shaded', 'finalDraw', 'halfCaps')}
+                if 'drawStatus' in row:
+                    environment[-1]['tideglass'].update({key: int(row[key]) for key in
+                                                         ('drawStatus', 'underwater', 'reflection')})
+        elif line.startswith('STRESS_LENS ') and environment:
+            row = fields(line)
+            if row['frame'] == environment[-1].get('frame'):
+                environment[-1]['lens'] = {key: int(row[key]) for key in
+                                           ('rainLens', 'snowLens', 'frost', 'sandLens')}
         elif line.startswith(('TIDEGLASS', 'WORLDFOG', 'RAIN FOREGROUND', 'TREE_CANOPY', 'CELESTIAL',
                               'MATERIAL_M2_FUSION', 'AO_ACTOR', 'SPELLFOG', 'EFFECT_COVERAGE',
                               'WORLD shadow phase', 'WORLD fog clouds', 'MODEL_NORMALS')):
@@ -468,10 +505,13 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
             if start <= ns < finish:
                 samples.append((ns, row))
         samples.sort(key=lambda value: value[0])
-        effects = {label: active_intervals(samples, key) for label, key in
-                   (('GI', 'gi'), ('shadows', 'shadows'), ('fog', 'fog'), ('actors', 'actors'),
-                    ('point shadows', 'point'), ('materials', 'materials'), ('regional fog', 'regional'),
-                    ('fog clouds', 'clouds'), ('water mask', 'water'), ('AO', 'ao'))}
+        effect_keys = (('GI', 'gi'), ('shadows', 'shadows'), ('fog', 'fog'), ('actors', 'actors'),
+                       ('point shadows', 'point'), ('materials', 'materials'), ('regional fog', 'regional'),
+                       ('fog clouds', 'clouds'), ('water mask', 'water'), ('AO', 'ao'))
+        for label, key in (('Forever fog', 'foreverFog'), ('fog atlas', 'fogAtlas')):
+            if samples and all(key in row for _, row in samples):
+                effect_keys += ((label, key),)
+        effects = {label: active_intervals(samples, key) for label, key in effect_keys}
         for effect in effects.values():
             if 'first_ns' in effect:
                 effect['first_after_arrival_ms'] = milliseconds(effect.pop('first_ns') - start)
@@ -502,7 +542,36 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
                 failures.append(f'{stop.name}: no Present intervals in {phase}')
             elif max_frame is not None and phases[phase]['worst_ms'] > max_frame:
                 failures.append(f'{stop.name}: {phase} exceeded {max_frame:g} ms')
+        ready_at = marks['ready'][0]
+        playing_samples = [(ns, row) for ns, row in samples if ns >= ready_at]
+        ready = [row for _, row in playing_samples]
+        gameplay_effects = {}
+        if ready:
+            for label, key in effect_keys:
+                active = [ns for ns, row in playing_samples if int(row[key]) > 0]
+                gameplay_effects[label] = {
+                    'active_samples': len(active), 'samples': len(ready),
+                    'active_pct': round(100 * len(active) / len(ready), 2),
+                    'first_after_ready_ms': milliseconds(active[0] - ready_at) if active else None,
+                }
+        replay = {}
+        for field, name in (('replayDrops', 'dropped_packets'), ('replayDenied', 'denied_growths')):
+            counts = [int(row[field]) for row in ready if field in row]
+            if len(counts) >= 2 and len(counts) == len(ready) and all(a <= b for a, b in zip(counts, counts[1:])):
+                replay[name] = counts[-1] - counts[0]
+        water = [row['tideglass'] for row in ready if 'tideglass' in row]
+        coverage = {'world_samples': len(ready), 'water_samples': len(water)}
+        if water:
+            coverage.update({key: sum(row.get(key, 0) for row in water) for key in set().union(*water)})
+        lens = [row['lens'] for row in ready if 'lens' in row]
+        lens_counts = {'world_samples': len(ready), 'lens_samples': len(lens)}
+        if lens:
+            lens_counts.update({key: sum(row[key] for row in lens) for key in lens[0]})
         output.append({'visit': visit, 'checkpoint': stop.name, 'map': map_name, 'world_minute': stop.minute,
+                       'gameplay_effects': gameplay_effects,
+                       'gameplay_replay': replay,
+                       'gameplay_tideglass': coverage,
+                       'gameplay_weather_lens': lens_counts,
                        'weather': stop.weather, 'intensity': stop.intensity, 'intended_effects': stop.targets,
                        'roster_sha256': roster_hash, 'actors': COUNT, 'client_npc_queries': named,
                        'scene_samples': len(samples), 'last_scene_witness_before_departure_ms': tail_ms,

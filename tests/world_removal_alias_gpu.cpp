@@ -9,14 +9,18 @@ struct AliasMeter:WorldScratchMeter {
     IDirect3DSurface9 *scratch=nullptr,*history=nullptr;
     unsigned frame=0,removals=0,temporalDraws=0,historyDraws=0;bool dedicated=false;
     unsigned mergedDraws=0;bool refuseMerge=true,failTemporalDraw=false;
+    const DWORD* nativeProgram=nullptr;
+    unsigned nativeDraws=0;
+    bool nativeMerged=false;
     std::string directory;
     using WorldScratchMeter::WorldScratchMeter;
     HRESULT STDMETHODCALLTYPE CreatePixelShader(const DWORD* code,IDirect3DPixelShader9** out)override{
         // The scratch alias oracle deliberately exercises the separate pass.
-        if((code==kTemporalLightMergedShader||code==kTemporalLightMergedZeroWeightShader)&&refuseMerge){*out=nullptr;return D3DERR_NOTAVAILABLE;}
+        const bool fused=code==kTemporalLightMergedShader||code==kTemporalLightMergedZeroWeightShader||code==nativeProgram;
+        if(fused&&refuseMerge){*out=nullptr;return D3DERR_NOTAVAILABLE;}
         auto hr=WorldScratchMeter::CreatePixelShader(code,out);if(SUCCEEDED(hr)){
             if(code==kRemovalSmoothShader)removal=*out;if(code==kTemporalLightShader)temporal=*out;
-            if(code==kTemporalLightMergedShader||code==kTemporalLightMergedZeroWeightShader)merged=*out;
+            if(fused){merged=*out;nativeMerged=code==nativeProgram;}
         }return hr;
     }
     HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* shader)override{bound=shader;return WorldScratchMeter::SetPixelShader(shader);}
@@ -28,6 +32,7 @@ struct AliasMeter:WorldScratchMeter {
         }else if(bound&&(bound==temporal||bound==merged)){
             if(failTemporalDraw){failTemporalDraw=false;return D3DERR_INVALIDCALL;}
             ++temporalDraws;mergedDraws+=bound==merged;name="temporal";
+            nativeDraws+=bound==merged&&nativeMerged;
         }
         else if(bound&&bound==fogTemporal){++historyDraws;name="fog-temporal";}
         const auto hr=WorldScratchMeter::DrawPrimitiveUP(type,n,vertices,stride);

@@ -30,7 +30,55 @@ static bool check(const std::vector<Candidate>& data, unsigned kept){
     assert(!kept||!std::memcmp(expected.data(),actual.data(),kept*sizeof(Splash)));
     return sorted;
 }
+static void checkPacket(){
+#ifndef WATER_SPLASH_PACKET_SSE2
+#error The Win32 test must exercise the packed rain packet reader
+#endif
+    struct Drop {float position[3],unused,shows,ends;};
+    std::mt19937 rng(1847);
+    auto random=[&](){return float(int(rng()%64001)-32000)/1000.f;};
+    std::vector<Drop> packet(6144);
+    unsigned visited=0;
+    for(unsigned n=0;n<512;++n){
+        const unsigned count=n<20?n:n==20?6144:rng()%6145;
+        const float eye[]={random(),random()};
+        const float elapsed=n<64?0.f:random()*.2f;
+        for(unsigned i=0;i<count;++i)
+            packet[i]={{eye[0]+random(),eye[1]+random(),float(i)},0.f,random()*.2f,0.f};
+        const auto inf=std::numeric_limits<float>::infinity();
+        if(count>=8){
+            for(unsigned i=0;i<8;++i) packet[i]={{eye[0],eye[1],float(i)},0.f,elapsed,0.f};
+            packet[0].position[0]+=25.f;
+            packet[1].position[0]=std::nextafter(packet[0].position[0],inf);
+            packet[2].position[0]=inf;
+            packet[3].position[1]=std::numeric_limits<float>::quiet_NaN();
+            packet[4].shows=elapsed-1.6f;
+            packet[5].shows=std::nextafter(elapsed,inf);
+            packet[6].shows=std::nextafter(elapsed-1.6f,inf);
+            packet[7]=packet[0];
+        }
+        float reach=n%2?7.f:0.f, expected=reach;
+        std::vector<Splash> values,reference;
+        for(unsigned i=0;i<count;++i){
+            const auto& d=packet[i];const float dx=d.position[0]-eye[0],dy=d.position[1]-eye[1];
+            const float distance=std::sqrt(dx*dx+dy*dy);
+            if(!std::isfinite(distance)||distance>25.f)continue;
+            expected=std::max(expected,distance);
+            const float age=elapsed-d.shows;
+            if(age<0.f||age>=1.6f)continue;
+            reference.push_back({d.position[0],d.position[1],d.position[2],age});
+        }
+        water::visitRainPacket(packet.data(),count,eye,elapsed,25.f,1.6f,reach,[&](const Drop& d,float age){
+            values.push_back({d.position[0],d.position[1],d.position[2],age});
+        });
+        assert(!std::memcmp(&reach,&expected,sizeof(float))&&values.size()==reference.size());
+        assert(values.empty()||!std::memcmp(values.data(),reference.data(),values.size()*sizeof(Splash)));
+        visited+=count;
+    }
+    std::printf("PASS rain packet selection, reach and order match the scalar reader for %u records\n",visited);
+}
 int main(){
+    checkPacket();
     std::mt19937 rng(1246);
     for(unsigned n:{0u,1u,255u,256u,257u,1024u,4097u,8192u,8193u,16384u,16385u}){
         std::vector<Candidate> items;

@@ -580,6 +580,7 @@ static void nativeParticleUploadRange(){
 
 namespace NorthlightStream {
 struct ReplayUploadTestAccess {
+    static void inlineUpload(Replayer& r,const CommandHeader* h){r.unlockBuffer(h);}
     static void upload(Replayer& r,ProxyBase* p,unsigned char value){
         r.writeBuffer(p,0,1,D3::kLockDiscard,&value);
     }
@@ -589,6 +590,53 @@ struct ReplayUploadTestAccess {
         r.destroy(p);
     }
 };
+}
+
+static void nativeQuadUploads(){
+    enum Mode {Join,Off,MissingDraw,WrongBase,IndexGap,Discard,Barrier,RejectVertices,RejectIndices};
+    for(Mode mode:{Join,Off,MissingDraw,WrongBase,IndexGap,Discard,Barrier,RejectVertices,RejectIndices}){
+        StreamCore core;TargetDevice backend;core.target=core.ext=&backend;core.reg.rawOf=[](IUnknown* p,Kind){return p;};
+        Replayer replay(core);replay.quadUploads=mode!=Off;
+        auto& q=core.q;
+        constexpr unsigned usage=D3::kUsageDynamic|D3::kUsageWriteOnly;
+        auto* v=new StreamVertexBuffer(&core,512,usage,0,D3::kPoolDefault,false);
+        auto* i=new StreamIndexBuffer(&core,128,usage,101,D3::kPoolDefault,false);
+        CreateArgs vc{v,{512,usage,0,D3::kPoolDefault},0},ic{i,{128,usage,101,D3::kPoolDefault},0};
+        CHECK(replay.createNow(vc,Cmd::CreateVertexBuffer,nullptr)==D3D_OK);
+        CHECK(replay.createNow(ic,Cmd::CreateIndexBuffer,nullptr)==D3D_OK);
+        auto* vertices=static_cast<TVertexBuffer*>(v->inner);
+        auto* indices=static_cast<TIndexBuffer*>(i->inner);
+        gKnobs.rejectUploadSize.store(mode==RejectVertices?192:mode==RejectIndices?24:0);
+        auto put=[&](ProxyBase* p,unsigned off,unsigned size,unsigned flags,unsigned tag){
+            auto* a=static_cast<UnlockBufferArgs*>(q.reserve(unsigned(Cmd::UnlockBuffer),sizeof(UnlockBufferArgs)+size));
+            *a={p,off,size,flags,1};std::memset(a+1,int(tag),size);q.commit();
+        };
+        for(unsigned j=1;j<=2;++j){
+            put(v,j*96,96,mode==Discard&&j==2?D3::kLockDiscard:D3::kLockNoOverwrite,10+j);
+            const unsigned at=j*12+(j==2&&mode==IndexGap?2:0);
+            put(i,at,12,D3::kLockNoOverwrite,20+j);
+            record_Device_SetRenderState(q,(D3DRENDERSTATETYPE)7,0);
+            if(j==1||mode!=MissingDraw)
+                record_Device_DrawIndexedPrimitive(q,D3DPT_TRIANGLELIST,INT(4*j)+(j==1&&mode==WrongBase),0,4,at/2,2);
+            if(j==1&&mode==Barrier)record_Device_EndScene(q);
+        }
+        q.publish();
+        unsigned draws=0;
+        while(const auto* h=q.next(false)){
+            if(h->id==unsigned(Cmd::UnlockBuffer))ReplayUploadTestAccess::inlineUpload(replay,h);
+            if(h->id==unsigned(Cmd::Device_DrawIndexedPrimitive)){
+                ++draws;
+                CHECK(vertices->mem[draws*96]==10+draws&&indices->mem[draws*12+(draws==2&&mode==IndexGap?2:0)]==20+draws);
+            }
+            q.retire(h);
+        }
+        CHECK(draws==(mode==MissingDraw?1u:2u)&&!get(q.stats.replayFailures));
+        CHECK(vertices->lockSize==((mode==Join||mode==RejectIndices)?192u:96u));
+        CHECK(indices->lockSize==(mode==Join?24u:12u));
+        CHECK(vertices->mem[95]==0&&vertices->mem[191]==11&&vertices->mem[287]==12&&vertices->mem[288]==0);
+        gKnobs.rejectUploadSize.store(0);
+        ReplayUploadTestAccess::destroy(replay,v);ReplayUploadTestAccess::destroy(replay,i);
+    }
 }
 
 static void nativeVertexBackingReuse(){
@@ -660,6 +708,7 @@ static void nativeVertexBackingReuse(){
 int main(int argc,char** argv){
     nativeDrawPackets();
     nativeParticleUploadRange();
+    if(argc==1||std::string(argv[1])=="coalesceduploads")nativeQuadUploads();
     if(argc==1||std::string(argv[1])=="vertexpool")nativeVertexBackingReuse();
     if(argc>1&&std::string(argv[1])=="vertexpool")return 0;
     if(argc==1||std::string(argv[1])=="particlewindows")orderedParticleWindows();

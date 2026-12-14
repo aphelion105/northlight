@@ -355,6 +355,7 @@ public:
     // 0.3.175 (S3): the renderer's effects buckets (RenderProfile sample frames; marks are no-ops otherwise).
     void setEffectsBuckets(NorthlightEffectsBuckets::Frame* frame){effectsBuckets=frame;}
     void setNativeLightShaderWarmup(unsigned ms){nativeLightShaderWarmupMs=ms;}
+    void setNativeCompositeDistance(){reuseCompositeDistance=true;}
     void setNativeShadowBufferReuse(){
         reuseNativeShadowBuffers=true;
         gpuScene->native.enableNativeShadowPages();
@@ -850,6 +851,7 @@ private:
     NorthlightLiveTerrainIndices liveTerrainIndices;
     NorthlightDynamicRing::FrameFence frameFence; /* 0.3.192 (DXVK3): ONE EVENT query per frame for every upload ring, issued in endFrame() */
     bool reuseNativeShadowBuffers=false;
+    bool reuseCompositeDistance=false;
     NorthlightDynamicRing::FrameFence& fence(){frameFence.device=d;return frameFence;}
     std::chrono::steady_clock::time_point lastShadowView{},shadowPromotionResume{};
     V lastShadowForward;
@@ -1450,6 +1452,7 @@ private:
         if(!expiredMeshPending)return;
         if(active&&active->bvh){expiredMeshPending=expiredMeshMapChanged=false;return;} // a replacement was adopted
         if(!expiredMeshMapChanged&&!memoryPressure&&!geometryMemoryDemand.load(std::memory_order_relaxed))return;
+        const bool mapChanged=expiredMeshMapChanged;
         expiredMeshPending=expiredMeshMapChanged=false;
         const uint64_t bytes=meshStore.poolBytes()+uploadedTextureBytes;
         clearMesh();releaseMeshPool();uploadedMap.clear();
@@ -1457,6 +1460,10 @@ private:
         fixedTerrain.reset();fixedTerrainBits.reset();uploadedTerrain.clear();
         liveTerrainIndexCount=liveDirectionalIndexCount=0;liveTerrainGeneration=0;
         if(retainSceneTargets){
+            // A new continent can finish loading before the next pressure
+            // sample. Retire the previous region's CPU caches at the frame
+            // boundary so its allocations need not overlap cold staging.
+            if(mapChanged)retireMapSources();
             // Preserve the reusable surfaces across a region change. All
             // sampling still requires new mesh and probe publications.
             if(uploadedSerial)probeAtlas.resetHistory();
@@ -2360,6 +2367,7 @@ public:
         retainSceneTargets=true;
     }
     void setTemporalZeroWeightEnabled(bool enabled){history.permitZeroWeight(enabled);}
+    void setNativeTemporalRemoval(){history.permitNativeRemoval();}
     void setStaggerColdCaptures(bool enabled){staggerColdCaptures=enabled;}
     bool modelNormalsSampleGrid=false;
     void setModelNormals(IDirect3DTexture9* texture,bool sampleGrid=false){modelNormals=texture;modelNormalsSampleGrid=sampleGrid;}
@@ -4836,7 +4844,8 @@ public:
             fogResult.image.texture?fogResult.image.texture:screenFallbacks.ao(),screenLighting.raw().texture,effectCoverage,materialOcclusion,
             materialDetail,worldNormals.texture(),screenLighting.prelit().texture,textures[3],textures[7],profile,materialProfile,
             localCapture,NorthlightWorldLocalLighting::LocalDirectInputs,
-            {stoneWetness,framePalette.sunTerrainIce,framePalette.sunTerrainSnow,foliageGain},probeLamps,frameConstants.ridge
+            {stoneWetness,framePalette.sunTerrainIce,framePalette.sunTerrainSnow,foliageGain},probeLamps,frameConstants.ridge,
+            reuseCompositeDistance&&requirements.distance&&!hdrMode&&!diagnosticCapture?history.produced().distance.texture:nullptr
         };
         const auto composition=composite.draw(d,compositeInputs,
              [&](HRESULT hr,const char* name){return check(hr,name);},[&]{
@@ -4957,7 +4966,7 @@ public:
         // The stress route samples consumed state after a successful composite.
         static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
         if(stressRoute&&rendererFrame%8==0){
-            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u",
+            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u foreverFog=%u fogAtlas=%u farZ=%.2f replayDrops=%llu replayDenied=%llu",
                 rendererFrame,(unsigned long)GetTickCount(),frameMap.c_str(),context.camera[0],context.camera[1],context.camera[2],
                 std::atan2(context.inverseView[9],context.inverseView[8]),context.ambient[0],context.ambient[1],context.ambient[2],
                 context.lightDirection[2],horizonHazeState.end,haze.haze[3]/NorthlightHorizonHaze::Log2e,wx.rain,
@@ -4966,7 +4975,9 @@ public:
                 unsigned(shadowsComposited&&(actorValid[0]||actorValid[1])),unsigned(pointReady&&currentLocalLighting),
                 unsigned(fogResult.active),unsigned(regionalFog.field()!=nullptr&&fogResult.active),unsigned(cf.active&&fogResult.active),
                 unsigned(fullMaterial||combinedMaterial),unsigned(waterMask!=nullptr),unsigned(foldAO!=nullptr),
-                unsigned(geometryReady),unsigned(wantsDirectionalShadows&&nativeShadowOwned),unsigned(sourceActive[0]||sourceActive[1]));
+                unsigned(geometryReady),unsigned(wantsDirectionalShadows&&nativeShadowOwned),unsigned(sourceActive[0]||sourceActive[1]),
+                unsigned(fogResult.imported),unsigned(fogResult.atlas),farZ,
+                (unsigned long long)replayDroppedPackets,(unsigned long long)replayGrowthDenied);
         }
         bucket(NorthlightEffectsBuckets::Composite); /* the world composite, temporal and the frame's logs */
         return true;

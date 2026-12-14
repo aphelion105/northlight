@@ -1391,7 +1391,42 @@ static void deferredUnmarkStates(){
  assert(SUCCEEDED(game.GetRenderState(D3DRS_STENCILENABLE,&value))&&value==FALSE);
  std::puts("PASS deferred unmark: no repeated writes, logical state, ordinary draw, raw scope, stencil transition, failed restore");
 }
+static void normalPairBoundaries(){
+ Backend b;DeviceMirror m;MirrorDevice game(&b,&m);ExtensionDevice ext(&b,&m);
+ assert(m.gate.setExclusive(true));MirrorGuard guard(m.gate);
+ auto* v=new Object<IDirect3DVertexShader9>();auto* p=new Object<IDirect3DPixelShader9>();
+ auto* vs=new Object<IDirect3DVertexShader9>();auto* ps=new Object<IDirect3DPixelShader9>();
+ auto pair=[&](bool park){return ext.transitionNormalPair(park,v,p,vs,ps);};
+ auto read=[&](bool logical){
+  IDirect3DVertexShader9* x=nullptr;IDirect3DPixelShader9* y=nullptr;
+  assert(SUCCEEDED(game.GetVertexShader(&x))&&x==(logical?v:vs));x->Release();
+  assert(SUCCEEDED(game.GetPixelShader(&y))&&y==(logical?p:ps));y->Release();
+ };
+ auto prepare=[&]{
+  assert(SUCCEEDED(ext.SetVertexShader(vs))&&SUCCEEDED(ext.SetPixelShader(ps)));
+  read(false);assert(pair(true));read(true);
+  assert(v->refs==2&&p->refs==2&&b.state.vs.p==vs&&b.state.ps.p==ps);
+ };
+ auto physical=[&]{assert(!m.normalPair.backend&&b.state.vs.p==v&&b.state.ps.p==p);};
+ assert(!pair(true));prepare();
+ assert(!ext.transitionNormalPair(false,v,p,vs,p));
+ assert(!ext.transitionNormalPair(false,vs,p,vs,ps));
+ assert(pair(false)&&m.normalPairReuses==1&&v->refs==1&&p->refs==1);
+ read(false);assert(pair(true));
+ assert(SUCCEEDED(game.DrawPrimitive(0,0,1)));physical();
+ prepare();{ExtensionDevice::RawScope raw(ext);physical();}
+ prepare();assert(!ext.audit());physical();
+ prepare();b.failNext=true;assert(SUCCEEDED(game.DrawIndexedPrimitive(0,0,0,3,0,1)));physical();
+ prepare();assert(SUCCEEDED(game.SetVertexShader(nullptr))&&!b.state.vs.p&&b.state.ps.p==p);
+ prepare();assert(SUCCEEDED(game.SetPixelShader(nullptr))&&b.state.vs.p==v&&!b.state.ps.p);
+ prepare();m.invalidate();physical();
+ assert(SUCCEEDED(game.SetPixelShader(nullptr))&&SUCCEEDED(game.SetVertexShader(nullptr)));
+ assert(v->refs==1&&p->refs==1&&vs->refs==1&&ps->refs==1);
+ v->Release();p->Release();vs->Release();ps->Release();
+ std::puts("PASS normal pair reuse, logical getters, shader mismatch, draw, raw, audit, retry and release");
+}
 static void materialRunBoundaries(){
+ normalPairBoundaries();
  Backend b;DeviceMirror m;MirrorDevice game(&b,&m);ExtensionDevice ext(&b,&m);
  assert(m.gate.setExclusive(true));MirrorGuard guard(m.gate);
  MaterialRunState::Bindings v;v.base=40;v.mask=1;v.keys[0]=D3DSAMP_ADDRESSU;

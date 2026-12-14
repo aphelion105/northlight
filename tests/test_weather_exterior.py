@@ -4,6 +4,7 @@
 
 from source_units import source_text
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -18,6 +19,7 @@ source = r'''
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -28,6 +30,14 @@ source = r'''
 #include "weather_state.h"
 #include "diagnostic_capture_request.h"
 static unsigned weatherReceipts=0;
+static unsigned lensReceipts=0;
+static int lensResult=0;
+static bool SUCCEEDED(int hr){return hr>=0;}
+static void logf(const char* format,unsigned frame,unsigned rain,unsigned snow,unsigned frost,unsigned sand){
+    assert(std::strncmp(format,"STRESS_LENS ",12)==0);
+    assert(frame==8*(lensReceipts+1)&&rain==unsigned(lensResult>=0)&&!snow&&!frost&&!sand);
+    ++lensReceipts;
+}
 static void logf(const char* format,unsigned frame,double phase,const char* kind,double blend,double intensity,double gate){
     assert(std::strncmp(format,"WEATHER_PARITY ",15)==0);
     assert(frame==weatherReceipts+1&&phase==45.25&&std::strcmp(kind,"rain")==0);
@@ -53,7 +63,7 @@ struct NorthlightSurfaceRenderer {
     struct BindingAudit {
         void (*record)(void*,const char*,unsigned,HRESULT);
         void* context;
-        void operator()(const char* entry,unsigned mask)const{if(record)record(context,entry,mask,0);}
+        void operator()(const char* entry,unsigned mask)const{if(record)record(context,entry,mask,lensResult);}
     };
 };
 struct World {
@@ -74,7 +84,7 @@ struct Surface {
     unsigned particles=0,lenses=0,sand=0;bool snow=false,rivulets=false;float particleAmount=0,particleSize=0,lensSize=0,frost=0,lensVisibility=0;
     void setMotion(const NorthlightSurfaceFrame&,unsigned,const NorthlightQuality::Settings&,double,float=1.f){}
     void precipitation(IDirect3DSurface9*,Texture*,unsigned,unsigned,const NorthlightSurfaceFrame& context,NorthlightQuality::Preset,IDirect3DSurface9*,const SavedState* saved,std::shared_ptr<const NorthlightWeatherShelter::Roof>,Audit audit){assert(saved&&saved->ok);++particles;particleAmount=context.c[3][0];snow=context.c[3][1]>0;particleSize=context.c[3][2];audit("Precipitation",8);}
-    void lens(IDirect3DSurface9*,Texture*,IDirect3DSurface9*,unsigned,unsigned,bool,double,float visibility,IDirect3DSurface9*,float,float,float size,bool streams,float edge,const SavedState* saved,Audit audit){assert(saved&&saved->ok);++lenses;lensSize=size;rivulets=streams;frost=edge;lensVisibility=visibility;audit("Lens",1);}
+    void lens(IDirect3DSurface9*,Texture*,IDirect3DSurface9*,unsigned,unsigned,bool,double,float visibility,IDirect3DSurface9*,float,float,float size,bool streams,float edge,const SavedState* saved,Audit audit){assert(saved&&saved->ok);++lenses;lensSize=size;rivulets=streams;frost=edge;lensVisibility=visibility;audit("WeatherLensParticle",1);}
     void sandLens(IDirect3DSurface9*,unsigned,unsigned,double,float visibility,IDirect3DSurface9*,float,float,const SavedState* saved,Audit audit){assert(saved&&saved->ok&&visibility>0);++sand;audit("SandLens",16);}
 };
 struct Host {
@@ -155,6 +165,10 @@ int main(){
     audit.surfaceWeather();assert(Capture::finished==1&&weatherReceipts==1);
     ++audit.frame;audit.instance.exposed=true;audit.surfaceWeather();
     assert(Capture::finished==2&&Capture::draws==1&&weatherReceipts==2);
+    Host stress;stress.instance.exposed=true;stress.frame=8;stress.surfaceWeather();
+    assert(lensReceipts==1);
+    lensResult=-1;stress.frame=16;stress.surfaceWeather();
+    assert(lensReceipts==2&&Capture::draws==1);
     std::puts("PASS weather dispatch: no scene particles or roof queries, exposed lens, camera turns/no sky, disabled, sand, lazy shelter, lens sizes");
 }
 '''.replace('__METHOD__', method)
@@ -164,4 +178,4 @@ cpp.write_text(source, encoding='utf-8')
 exe = output / 'weather-exterior.exe'
 subprocess.run([str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', '-O2', '-UNDEBUG',
                 *fp.include_flags(), str(cpp), '-o', str(exe)], env=fp.zig_env(), check=True)
-subprocess.run([str(exe)], check=True)
+subprocess.run([str(exe)], check=True, env={**os.environ, "NORTHLIGHT_STRESS_ROUTE": "1"})

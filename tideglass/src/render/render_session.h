@@ -118,6 +118,8 @@ public:
     bool EnvironmentAvailable()const{return m_lifetime.Accepts(m_environment.Source())&&m_environment.Available();}
     unsigned EnvironmentFallback()const{return m_environment.Fallback();}
     bool DistanceAtmosphereShaded()const{return m_effects.DistanceAtmosphereShaded();}
+    bool DrewUnderwater()const{return m_effects.DrewUnderwater();}
+    bool DrewScenery()const{return m_owned && m_owned->DrewScenery();}
     bool SetReflection(FrameStamp frame, const ReflectionView& view)
     {
         if (!Owner() || !m_lifetime.Accepts(frame) || bool(view.colour) != bool(view.depth)) return false;
@@ -131,6 +133,11 @@ public:
     void ConfigureDiagnostics(const Config& c,unsigned source){if(Owner())m_diagnostics.Configure(c,m_outputDirectory,source);}
     ReflectionProducer ConfigureReflection(const FrameInputs& input, const Config& settings);
     void DisableOwnedReflection() { if (Owner() && m_owned) m_owned->Disable(); }
+    // Cancel unpublished work only. Retain the last working reflection for
+    // recovery. Repeat on later samples to retire any cancelled worker payload.
+    void TrimSuspendedReflection() {
+        if (Owner() && m_owned && !m_owned->ActiveRequest()) m_owned->Disable();
+    }
     ReflectionProducer Producer() const { return m_choice; }
     bool UpdateOwnedReflection(const FrameInputs& input);
     void SetOutputDirectory(const std::string& directory) { if (Owner()) {m_outputDirectory=directory;m_effects.SetOutputDirectory(directory);} }

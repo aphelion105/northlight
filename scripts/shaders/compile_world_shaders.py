@@ -16,6 +16,8 @@ from shader_sources import WORLD_PART, source_hashes, world_source_bytes
 
 ENTRIES = (("WorldAOCompositeHdr", "ps_3_0"), ("FogCloudsAmbient", "ps_3_0"), ("ForeverFogNoNoise", "ps_3_0"), ("ForeverFogActorNoNoise", "ps_3_0"), ("ForeverFogActorTiled", "ps_3_0"), ("ForeverFogActorTiledNoNoise", "ps_3_0"), ("WorldDistance", "ps_3_0"), ("ForeverFog", "ps_3_0"), ("ForeverFogActor", "ps_3_0"), ("DirectionalShadow", "ps_3_0"), ("WorldLightingSoft", "ps_3_0"), ("ActorShadowUniform", "ps_3_0"), ("WorldNormals", "ps_3_0"), ("WorldNormalsNoDistance", "ps_3_0"), ("WorldNormalsView", "ps_3_0"), ("WorldLighting", "ps_3_0"), ("WorldLightingUnshadowed", "ps_3_0"), ("WorldLightingUnshadowedGI", "ps_3_0"), ("ActorShadow", "ps_3_0"), ("ActorTiles", "ps_3_0"), ("WorldGI", "ps_3_0"), ("WorldFog", "ps_3_0"), ("WorldFogAmbient", "ps_3_0"), ("WorldFogActor", "ps_3_0"), ("FogBlur", "ps_3_0"), ("FogClouds", "ps_3_0"), ("FogCloudsActor", "ps_3_0"), ("FogTemporal", "ps_3_0"), ("LocalDirect", "ps_3_0"), ("LocalDirect1", "ps_3_0"), ("LocalDirect16", "ps_3_0"), ("LocalDirectGlint", "ps_3_0"), ("LocalDirect1Glint", "ps_3_0"), ("LocalDirect16Glint", "ps_3_0"), ("LocalFlash", "ps_3_0"), ("FlashShadow", "ps_3_0"), ("RemovalSmooth", "ps_3_0"), ("TemporalLight", "ps_3_0"), ("TemporalLightMerged", "ps_3_0"), ("TemporalLightMergedZeroWeight", "ps_3_0"), ("LocalFog", "ps_3_0"), ("LocalFogCombine", "ps_3_0"), ("SourceVisibilityPS", "ps_3_0"),
            ("WorldRidgeComposite", "ps_3_0"), ("WorldRidgeCompositeHdr", "ps_3_0"), ("WorldRidgeMaterialCompositeHdr", "ps_3_0"),
+           ("WorldCompositeDistance", "ps_3_0"), ("WorldRidgeCompositeDistance", "ps_3_0"),
+           ("TemporalLightMergedNative", "ps_3_0"),
            ("WorldComposite", "ps_3_0"), ("WorldProbeLamps", "ps_3_0"), ("WorldUnlitComposite", "ps_3_0"), ("MaterialComposite", "ps_3_0"),
            ("WorldCompositeHdr", "ps_3_0"), ("WorldBaseCompositeHdr", "ps_3_0"), ("WorldUnlitCompositeHdr", "ps_3_0"), ("MaterialCompositeHdr", "ps_3_0"),
            ("MaterialSolarComposite", "ps_3_0"), ("MaterialSolarCompositeHdr", "ps_3_0"),
@@ -75,6 +77,7 @@ def main():
         extended=entry in {"ForeverFogActor","ForeverFogActorNoNoise","WorldFogActor","FogCloudsActor",
                            "TemporalLightMerged","TemporalLightMergedZeroWeight"}
         tiled=entry.startswith(("MoonFloorFog","ForeverFogActorTiled")) or entry in {"WorldFogActorTiled","FogCloudsActorTiled","WorldMaterialCompositeHdr","WorldRidgeMaterialCompositeHdr","WorldFogActor","FogCloudsActor"}
+        tiled|=entry=="TemporalLightMergedNative"
         extended|=entry in {"WorldLightingMoonCloud","WorldFog","FogClouds"}
         shared=entry=="UnifiedDirectionalShadow"
         stats=validate_assembly(asm,target,slot_limit=1024 if shared else 768 if tiled else 600 if extended else 512)

@@ -171,7 +171,7 @@ WaterHostFrame* __cdecl CopyFrame(const WaterFrameValues* values, uint32_t size)
         return Publish(input);
     });
 }
-WaterHostFrame* __cdecl CaptureClientMapped(const WaterHostCamera* camera,WaterHostTextureMap map,void* mapContext)
+WaterHostFrame* CaptureClientInputs(const WaterHostCamera* camera,WaterHostTextureMap map,void* mapContext,bool historyOnly)
 {
     const bool measuring=water::FrameDiagnostics::CapturingInputs();
     const auto started=measuring?water::FrameDiagnostics::Now():0;
@@ -188,7 +188,7 @@ WaterHostFrame* __cdecl CaptureClientMapped(const WaterHostCamera* camera,WaterH
         engine::UpdateGround(.001, false);
         engine::UpdateVisualTime();
         mark(1);
-        engine::CaptureLiquidIdentity(map,mapContext);
+        if(!historyOnly)engine::CaptureLiquidIdentity(map,mapContext);
         mark(2);
         FrameInputs input = {};
         if (!engine::BuildFrameInputsFromCamera(camera->view, camera->projection, camera->viewport, input)) return nullptr;
@@ -205,7 +205,14 @@ WaterHostFrame* __cdecl CaptureClientMapped(const WaterHostCamera* camera,WaterH
 #ifndef _WIN64
         input.cacheRainPicks = engine::inputReader != nullptr;
 #endif
-        std::vector<Splash> splashes(kMaxSplashes);
+        // A stopped consumer still needs the terrain, 45-second ship wakes
+        // and rain history above and below. Never publish a partial snapshot.
+        if(historyOnly){
+            engine::ReadRainSplashes(input.cameraPosition,nullptr,0,input.splashReach);
+            return nullptr;
+        }
+        // captureThread owns this scratch space. Publish copies the used prefix.
+        static std::vector<Splash> splashes(kMaxSplashes);
         input.splashCount = engine::ReadRainSplashes(input.cameraPosition, splashes.data(), kMaxSplashes, input.splashReach);
         input.splashes = splashes.data();
         mark(5);
@@ -227,6 +234,8 @@ WaterHostFrame* __cdecl CaptureClientMapped(const WaterHostCamera* camera,WaterH
         return result;
     });
 }
+WaterHostFrame* __cdecl CaptureClientMapped(const WaterHostCamera* camera,WaterHostTextureMap map,void* context)
+{return CaptureClientInputs(camera,map,context,false);}
 WaterHostFrame* __cdecl CaptureClient(const WaterHostCamera* camera){return CaptureClientMapped(camera,nullptr,nullptr);}
 int __cdecl Begin(WaterHostContext* context, WaterHostFrame* frame, WaterHostStamp* out)
 {
@@ -476,10 +485,16 @@ static int SurfaceStatusVersion(WaterHostContext* context,WaterHostStamp stamp,W
 {
     return Boundary([&]{
         const bool lamps=allowLamps&&output&&output->size==sizeof(WaterHostLampStatus);
-        if(!output||(!lamps&&output->size!=sizeof(*output)))return 0;
+        const bool draws=allowLamps&&output&&output->size==sizeof(WaterHostDrawStatus);
+        if(!output||(!lamps&&!draws&&output->size!=sizeof(*output)))return 0;
         *output={output->size,WaterHostSurfaceUnchanged,0,WaterEnvironmentNotProvided};
         if(lamps)reinterpret_cast<WaterHostLampStatus*>(output)->wantsLamps=0;
         if(!Current(context,stamp))return 0;
+        if(draws){
+            auto& status=*reinterpret_cast<WaterHostDrawStatus*>(output);
+            status.underwater=context->session.DrewUnderwater();
+            status.reflection=context->session.DrewScenery();
+        }
         if(lamps){
             const auto& cfg=context->config.Get();
             reinterpret_cast<WaterHostLampStatus*>(output)->wantsLamps=cfg.enable&&cfg.fineHighlights&&cfg.specular>0;
@@ -608,15 +623,27 @@ const WaterHostLiquidAPI liquidLegacy = {6, offsetof(WaterHostLiquidAPI, scene_b
 }
 
 #ifndef _WIN64
-extern "C" __declspec(dllexport) WaterHostFrame* __cdecl WaterHostCaptureInputsV1(
-    const WaterHostCamera* camera,WaterHostTextureMap map,void* context,WaterHostInputReader read)
+extern "C" __declspec(dllexport) WaterHostFrame* __cdecl WaterHostCaptureInputsV2(
+    const WaterHostCamera* camera,WaterHostTextureMap map,void* context,WaterHostInputReader read,int historyOnly)
 {
     struct Restore {
         WaterHostInputReader previous;
         ~Restore(){engine::inputReader=previous;}
     } restore{engine::inputReader};
     engine::inputReader=read;
-    return CaptureClientMapped(camera,map,context);
+    return CaptureClientInputs(camera,map,context,historyOnly!=0);
+}
+extern "C" __declspec(dllexport) WaterHostFrame* __cdecl WaterHostCaptureInputsV1(
+    const WaterHostCamera* camera,WaterHostTextureMap map,void* context,WaterHostInputReader read)
+{
+    return WaterHostCaptureInputsV2(camera,map,context,read,0);
+}
+extern "C" __declspec(dllexport) void __cdecl WaterHostTrimSuspendedV1(WaterHostContext* context)
+{
+    Boundary([&]{
+        if(context&&context->Owner()&&!context->frame)context->session.TrimSuspendedReflection();
+        return 0;
+    });
 }
 #endif
 

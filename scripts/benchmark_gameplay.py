@@ -1665,6 +1665,9 @@ def attempt(args, scene):
                     collect_stress(args, output, report, live.log_lines(output / live.LOG), markers, partial=True)
         except (OSError, ValueError) as error:
             report['stress_analysis_error'] = str(error)
+    if 'stress_route' in report and (output / 'water-core.log').is_file():
+        report['stress_route']['water_diagnostics'] = stress_route.water_diagnostics(
+            live.log_lines(output / 'water-core.log'))
     if 'error' not in report:
         try:
             if report['spell_visual_kit'] is not None:

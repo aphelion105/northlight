@@ -86,6 +86,13 @@
         const uint64_t terrainLimit=uint64_t(on?4:memoryTerrainHalved?16:32)<<20;
         if(terrainBoundsCache.persistentByteLimit()!=terrainLimit)terrainBoundsCache.setPersistentByteLimit(terrainLimit);
     }
+    void retireMapSources(){
+        prepareQuiesce();
+        auto& retirement=NorthlightStreaming::cpuRetirement();
+        const auto terrain=terrainBoundsCache.clearPersistent(&retirement,nullptr);
+        const auto replay=replaySnapshots.clearIndexCache(&retirement);
+        if(NorthlightDiagnostics::enabled())logf("WORLD map sources retired terrainKiB=%zu replayKiB=%zu",terrain>>10,replay>>10);
+    }
     MemoryTrim trimMemory(bool critical=true,NorthlightStreaming::CpuRetirementBatch* batch=nullptr){
         MemoryTrim t;auto phaseStart=std::chrono::steady_clock::now();
         const auto elapsed=[&](){const auto now=std::chrono::steady_clock::now();const double ms=std::chrono::duration<double,std::milli>(now-phaseStart).count();phaseStart=now;return ms;};

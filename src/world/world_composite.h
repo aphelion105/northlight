@@ -59,6 +59,7 @@ public:
         float materialResponse[4]={};
         bool probeLamps=false;
         NorthlightHorizonHaze::Ridge ridge{};
+        IDirect3DTexture9* currentDistance=nullptr;
     };
     struct Result {bool ok,base,aoBase,nativeSurfaceShared;};
 
@@ -184,6 +185,7 @@ public:
         drop(hdrFinalPS_);drop(hdrUnlitPS_);drop(hdrMaterialPS_);drop(hdrCombinedPS_);
         drop(hdrBasePS_);drop(hdrAOBasePS_);drop(hdrPrelitPS_);
         for(unsigned i=0;i<3;++i){drop(ridgePS_[i]);ridgeTried_[i]=false;}
+        for(unsigned i=0;i<2;++i){drop(distancePS_[i]);distanceTried_[i]=false;}
         for(auto*& shader:solarMaterialPS_)drop(shader);
         solarMaterialRefused_[0]=solarMaterialRefused_[1]=false;
         baseTried_=aoBaseTried_=combineTried_=unlitShaderRefused_=prelitShaderRefused_=false;
@@ -235,8 +237,20 @@ public:
            !check(d->CreatePixelShader(kWorldProbeLampsShader,&probeLampsPS_),"probe and lamp composite shader"))
             return {false,baseComposite,aoBaseComposite,nativeSurfaceShared};
         if(in.material.combined)bindMaterial(d,in);
-        d->SetPixelShader(ridgeShader?ridgeShader:in.material.combined?hdrCombinedPS_:in.probeLamps?probeLampsPS_:
-                          aoBaseComposite?hdrAOBasePS_:baseComposite?hdrBasePS_:in.hdr?hdrFinalPS_:finalPS_);
+        auto* mainShader=ridgeShader?ridgeShader:in.material.combined?hdrCombinedPS_:in.probeLamps?probeLampsPS_:
+                         aoBaseComposite?hdrAOBasePS_:baseComposite?hdrBasePS_:in.hdr?hdrFinalPS_:finalPS_;
+        // Fog blur leaves s15 point-clamped even on a neutral fog frame.
+        // A missing producer, failed bind or unsupported shader retains the
+        // regular four full-resolution depth lookups, including ridge lighting.
+        if(in.currentDistance&&!in.hdr&&!in.probeLamps){
+            const unsigned variant=unsigned(ridgeShader!=nullptr);
+            if(!distanceTried_[variant]){
+                distanceTried_[variant]=true;
+                d->CreatePixelShader(variant?kWorldRidgeCompositeDistanceShader:kWorldCompositeDistanceShader,&distancePS_[variant]);
+            }
+            if(distancePS_[variant]&&SUCCEEDED(d->SetTexture(15,in.currentDistance)))mainShader=distancePS_[variant];
+        }
+        d->SetPixelShader(mainShader);
         NorthlightEffectCoverage::Capture::bind(d,in.effectCoverage,in.effectEmission);
         if(in.lightingCapture)in.lightingCapture->inputs(3,1u<<7,1u<<7);
 
@@ -327,6 +341,8 @@ private:
     IDirect3DPixelShader9 *hdrBasePS_=nullptr,*hdrAOBasePS_=nullptr,*hdrPrelitPS_=nullptr;
     IDirect3DPixelShader9* ridgePS_[3]={};
     bool ridgeTried_[3]={};
+    IDirect3DPixelShader9* distancePS_[2]={};
+    bool distanceTried_[2]={};
     IDirect3DPixelShader9* solarMaterialPS_[2]={};
     bool solarMaterialRefused_[2]={};
     bool baseAllowed_=false,baseTried_=false,aoBaseTried_=false,combineTried_=false;

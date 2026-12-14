@@ -1153,6 +1153,65 @@ class StressRouteTests(unittest.TestCase):
         markers = [(stop, marks, 'digest', stress.COUNT)]
         report, _ = stress.report([timing, other_map, local], markers, foreground=False)
         self.assertEqual(report['checkpoints'][0]['scene_samples'], 1)
+        self.assertEqual(report['checkpoints'][0]['gameplay_tideglass'], {'world_samples': 1, 'water_samples': 0})
+        self.assertEqual(report['checkpoints'][0]['gameplay_replay'], {})
+        activity, _ = stress.report([
+            timing, other_map, local.replace('19500', '10999'),
+            local.replace('19500', '11000').replace('gi=1', 'gi=0'),
+            local.replace('19500', '11250'), local, local.replace('19500', '20000'),
+        ], markers, foreground=False)
+        playing = activity['checkpoints'][0]['gameplay_effects']
+        self.assertEqual(playing['GI'], dict(active_samples=2, samples=3, active_pct=66.67,
+                                            first_after_ready_ms=250))
+        self.assertEqual(playing['shadows'], dict(active_samples=0, samples=3, active_pct=0,
+                                                 first_after_ready_ms=None))
+        self.assertEqual(playing['AO']['first_after_ready_ms'], 0)
+        self.assertNotIn('Forever fog', playing)
+        before, _ = stress.report([timing, local.replace('19500', '10999')], markers, foreground=False)
+        self.assertEqual(before['checkpoints'][0]['gameplay_effects'], {})
+        def replay_report(values):
+            rows = [local.replace('19500', str(19500 + i*100)) + suffix for i, suffix in enumerate(values)]
+            data, _ = stress.report([timing, *rows], markers, foreground=False)
+            return data['checkpoints'][0]['gameplay_replay']
+        self.assertEqual(replay_report([' replayDrops=4 replayDenied=6', ' replayDrops=29 replayDenied=6']),
+                         {'dropped_packets': 25, 'denied_growths': 0})
+        self.assertEqual(replay_report([' replayDrops=1']), {})
+        self.assertEqual(replay_report([' replayDrops=1', '', ' replayDrops=2']), {})
+        self.assertEqual(replay_report([' replayDrops=3', ' replayDrops=0', ' replayDrops=6']), {})
+        with_water, _ = stress.report([
+            timing, local + ' frame=8',
+            'STRESS_WATER frame=8 current=1 shaded=0 finalDraw=1 halfCaps=0',
+            local.replace('19500', '19700') + ' frame=16',
+            'STRESS_WATER frame=16 current=0 shaded=0 finalDraw=0 halfCaps=1',
+            local.replace('19500', '19800') + ' frame=24',
+            'STRESS_WATER frame=32 current=1 shaded=1 finalDraw=1 halfCaps=0',
+        ], markers, foreground=False)
+        self.assertEqual(with_water['checkpoints'][0]['gameplay_tideglass'],
+                         dict(world_samples=3, water_samples=2, current=1, shaded=0, finalDraw=1, halfCaps=1))
+        observed, _ = stress.report([
+            timing, local + ' frame=8 foreverFog=1 fogAtlas=1',
+            'STRESS_WATER frame=8 current=1 shaded=0 finalDraw=1 halfCaps=0 drawStatus=1 underwater=1 reflection=1',
+            'STRESS_LENS frame=8 rainLens=1 snowLens=0 frost=0 sandLens=0',
+            'STRESS_LENS frame=9 rainLens=0 snowLens=1 frost=1 sandLens=0',
+        ], markers, foreground=False)
+        stop_report = observed['checkpoints'][0]
+        self.assertEqual(stop_report['sampled_effects']['Forever fog']['state'], 'observed')
+        self.assertEqual(stop_report['gameplay_effects']['Forever fog']['active_pct'], 100)
+        self.assertEqual(stop_report['sampled_effects']['fog atlas']['state'], 'observed')
+        self.assertNotIn('Forever fog', report['checkpoints'][0]['sampled_effects'])
+        self.assertEqual(stop_report['gameplay_tideglass'],
+                         dict(world_samples=1, water_samples=1, current=1, shaded=0, finalDraw=1,
+                              halfCaps=0, drawStatus=1, underwater=1, reflection=1))
+        self.assertEqual(stop_report['gameplay_weather_lens'],
+                         dict(world_samples=1, lens_samples=1, rainLens=1, snowLens=0, frost=0, sandLens=0))
+        failures = stress.water_diagnostics(['shader ps_underwater unavailable (0x8876086a)'] * 2 +
+                                            ['owned world preparation failed request=1 error=6',
+                                             'reflection producer=2 reason=CPU world preparation failed'])
+        self.assertEqual(failures, dict(unavailable_shaders=['ps_underwater'], world_preparation_failures=1))
+        logs = ['passes: 2 depth snapshots, 1 water composites, 0 slime composites, 0 underwater views',
+                'passes: 9 depth snapshots, 4 water composites, 2 slime composites, 3 underwater views, 0 rings']
+        self.assertEqual(stress.water_diagnostics(logs)['last_summary'],
+                         dict(depth_snapshots=9, water_composites=4, slime_composites=2, underwater_views=3))
         self.assertEqual(len(report['recovery_issues']), 1)
         self.assertIn('shadows', report['recovery_issues'][0])
         self.assertEqual(report['failures'], [])

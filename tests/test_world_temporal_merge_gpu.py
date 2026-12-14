@@ -82,8 +82,10 @@ try:
                    '-Wno-microsoft-exception-spec', '-DIMGUI_USER_CONFIG="northlight_imconfig.h"',
                    *fp.test_include_flags(), '-I' + str(fp.TESTS), fp.TESTS / 'world_temporal_merge_gpu.cpp',
                    *(fp.src(s) for s in sources), '-luser32', '-luuid', '-o', exe], log=out/'compile.log')
-    modes = {'reference': 'r', 'merged': 'm', 'zero-weight': 'z'}
     for name, backend in backends:
+        modes = {'reference': 'r', 'merged': 'm', 'zero-weight': 'z'}
+        if name == 'native' and fp.test_arch() == 'x86':
+            modes['native'] = 'n'
         for mode, directory in modes.items():
             folder = out / name / directory
             folder.mkdir(parents=True, exist_ok=True)
@@ -104,6 +106,12 @@ try:
 
         merged_images, optimized_images = images('merged'), images('zero-weight')
         assert merged_images.keys() == optimized_images.keys()
+        if 'native' in modes:
+            native_images = images('native')
+            assert native_images.keys() == merged_images.keys()
+            for key, path in merged_images.items():
+                assert read_bytes(path) == read_bytes(native_images[key]), key
+            report['native_exact_images'] = len(native_images)
         zero_differences = []
         for key, path in merged_images.items():
             difference = zero_weight_difference(read_bytes(path), read_bytes(optimized_images[key]))

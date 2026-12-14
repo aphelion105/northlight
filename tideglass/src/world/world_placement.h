@@ -34,6 +34,21 @@ struct PlacementPose
     uint16_t scale = 1024;
 };
 
+// Neighbouring terrain tiles can export the same building with an Euler
+// component shifted by one full turn. Keep the first pose bit-for-bit. Do
+// the comparison in double so a near match cannot round to 360 in float.
+inline bool SamePlacement(const PlacementPose& a,const PlacementPose& b)
+{
+    if(a.position!=b.position || a.scale!=b.scale)return false;
+    for(unsigned i=0;i<3;++i){
+        const double x=a.rotation[i],y=b.rotation[i];
+        if(x==y)continue;
+        const double turn=x-y;
+        if(std::abs(turn)!=360.0 || x-turn!=y || y+turn!=x)return false;
+    }
+    return true;
+}
+
 inline std::array<float,2> PlacementOriginXY(const PlacementPose& pose)
 {
     constexpr float origin = 17066.666666666668f;

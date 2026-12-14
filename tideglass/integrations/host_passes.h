@@ -29,6 +29,9 @@ public:
         return m_context && frame && m_api->begin_frame(m_context, frame.Get(), &m_stamp);
     }
     bool Current() const { return m_context && m_stamp.session; }
+#ifndef _WIN64
+    void TrimSuspended(const WaterHostModule& module) { if(!Current())module.TrimSuspended(m_context); }
+#endif
     WaterHostLiquidKind ClassifyLiquid(IDirect3DBaseTexture9* texture,const float* bounds=nullptr,int* ramp=nullptr)
     { return Current() && m_liquidAPI ? m_liquidAPI->classify(m_context,m_stamp,texture,bounds,ramp) : WaterHostLiquidUnknown; }
     bool ObserveLiquid(WaterHostLiquidKind kind,const float* bounds=nullptr)
@@ -100,6 +103,10 @@ public:
     bool SurfaceStatus(WaterHostSurfaceStatus& status){
         status={sizeof(WaterHostSurfaceStatus),WaterHostSurfaceUnchanged,0,WaterEnvironmentNotProvided};
         return Current()&&m_environment&&m_environment->surface_status(m_context,m_stamp,&status);
+    }
+    bool DrawStatus(WaterHostDrawStatus& status){
+        status={{sizeof(status),0,0,0},0,0};
+        return Current()&&m_environment&&m_environment->abi>=4&&m_environment->surface_status(m_context,m_stamp,&status.base);
     }
     bool Reflection(const WaterHostReflection& reflection)
     { return Current() && m_api->set_reflection(m_context, m_stamp, &reflection); }

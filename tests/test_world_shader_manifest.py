@@ -24,6 +24,7 @@ extended={'ForeverFogActor','ForeverFogActorNoNoise','WorldLightingMoonCloud','W
           'TemporalLightMerged','TemporalLightMergedZeroWeight'}
 tiled={'WorldFogActor','FogCloudsActor','WorldFogActorTiled','FogCloudsActorTiled','WorldMaterialCompositeHdr','WorldRidgeMaterialCompositeHdr'}
 tiled.update(entry for entry,_ in ENTRIES if entry.startswith(('MoonFloorFog','ForeverFogActorTiled')))
+tiled.add('TemporalLightMergedNative')
 
 def verify(entry,target,info,data,words):
     assert info['target']==target and info['bytes']==len(data)

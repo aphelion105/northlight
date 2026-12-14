@@ -1,3 +1,6 @@
+#if defined(SHARED_UNDERWATER_FOAM) && !defined(NORTHLIGHT_D3D11_REGISTERS)
+#define NOISE_TEXTURE 1
+#endif
 #include "water_common.hlsli"
 #include "underwater_surface.hlsli"
 

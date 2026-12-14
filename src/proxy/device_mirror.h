@@ -94,6 +94,15 @@ struct DeviceMirror {
     IDirect3DSurface9* deferredTargets[Targets]={};
     bool deferredModelNormal[Targets]={};
     unsigned deferredTargetMask=0,coverageTargetReuses=0,modelNormalTargetReuses=0;
+    // The device holds the installed pair. The mirror owns the two logical
+    // game bindings until a matching private draw or a physical-state barrier.
+    struct NormalPair {
+        IDirect3DDevice9* backend=nullptr;
+        IDirect3DVertexShader9 *vertex=nullptr,*installedVertex=nullptr;
+        IDirect3DPixelShader9 *pixel=nullptr,*installedPixel=nullptr;
+        void release()const{vertex->Release();pixel->Release();}
+    } normalPair;
+    unsigned normalPairReuses=0,normalPairRestores=0;
     unsigned targetWrites=0,pixelShaderWrites=0,viewportWrites=0;
     IDirect3DSurface9* depth=nullptr;bool depthKnown=false;
     using FloatRow=float[4];
@@ -203,7 +212,18 @@ struct DeviceMirror {
         if(!ok)++unmarkRestoreFailures;
         return ok;
     }
+    bool finishNormalPair(){
+        if(!normalPair.backend)return true;
+        const auto run=normalPair;normalPair={};
+        const auto serial=mutations;
+        bool ok=SUCCEEDED(run.backend->SetPixelShader(run.pixel))||SUCCEEDED(run.backend->SetPixelShader(run.pixel));
+        ok=(SUCCEEDED(run.backend->SetVertexShader(run.vertex))||SUCCEEDED(run.backend->SetVertexShader(run.vertex)))&&ok;
+        run.release();++normalPairRestores;
+        if(ok&&serial==mutations)return true;
+        invalidate(EpochReset::FailedCall);return false;
+    }
     bool finishDeferredTargets(MaterialRunState::Reason reason=MaterialRunState::Boundary,bool preserveMaterial=false){
+        if(normalPair.backend&&!finishNormalPair())return false;
         if(materialRun.busy&&!preserveMaterial)return false;
         if(!preserveMaterial&&materialRun.backend&&!materialRun.drain(*this,reason))return false;
         if(!finishDeferredUnmark()){invalidate();return false;}
@@ -263,6 +283,7 @@ struct DeviceMirror {
     }
     // Callers hold gate, including ALL block Apply, Reset, and disable paths.
     void invalidate(EpochReset reason=EpochReset::Other){
+        if(normalPair.backend)finishNormalPair();
         if(materialRun.backend)materialRun.drain(*this,MaterialRunState::Invalidated);
         finishDeferredUnmark();
         resetConstantEpoch(reason);if(synced)synced->clearAll();
@@ -375,22 +396,26 @@ public:
     // differ on null stream/target/depth/index reads (retention, NOTFOUND).
     HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DVertexShader9* value) override{
         Guard lock(m->gate);NorthlightParticleDraw::State::Write decision(m->particleDraw,true,true);
+        if(m->normalPair.backend&&!m->finishNormalPair())return E_FAIL;
         const std::uint64_t serial=m->mutations+1;HRESULT hr=real->SetVertexShader(value);m->vertexShaderKnown=false;
         if(accepted(hr)){m->programmableVS=m->mutations==serial&&value!=nullptr;m->vertexShader=value;m->vertexShaderKnown=m->written(DeviceMirror::VertexShaderSlot,serial);}else m->forget(DeviceMirror::VertexShaderSlot);return hr;
     }
     HRESULT STDMETHODCALLTYPE GetVertexShader(IDirect3DVertexShader9** out) override{
         Guard lock(m->gate);if(out&&m->active()&&m->vertexShaderKnown){++m->answered;giveRef(m->vertexShader,out);return D3D_OK;}
+        if(m->normalPair.backend&&!m->finishNormalPair())return E_FAIL;
         ++m->forwarded;const auto serial=m->mutations;HRESULT hr=real->GetVertexShader(out);
         if(out&&m->active()&&m->mutations==serial){m->observed(DeviceMirror::VertexShaderSlot,SUCCEEDED(hr)&&*out==m->vertexShader);m->programmableVS=SUCCEEDED(hr)&&*out!=nullptr;if(SUCCEEDED(hr)){m->vertexShader=*out;m->vertexShaderKnown=true;m->particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;}}
         else if(m->mutations!=serial){m->programmableVS=m->vertexShaderKnown=false;m->forget(DeviceMirror::VertexShaderSlot);m->particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;}return hr;
     }
     HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* value) override{
         Guard lock(m->gate);NorthlightParticleDraw::State::Write decision(m->particleDraw,true,true);
+        if(m->normalPair.backend&&!m->finishNormalPair())return E_FAIL;
         const std::uint64_t serial=m->mutations+1;++m->pixelShaderWrites;HRESULT hr=real->SetPixelShader(value);--m->pixelShaderWrites;m->pixelShaderKnown=false;
         if(accepted(hr)){m->pixelShader=value;m->pixelShaderKnown=m->written(DeviceMirror::PixelShaderSlot,serial);}else m->forget(DeviceMirror::PixelShaderSlot);return hr;
     }
     HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9** out) override{
         Guard lock(m->gate);if(out&&m->active()&&!m->pixelShaderWrites&&!m->targetWrites&&m->pixelShaderKnown){++m->answered;giveRef(m->pixelShader,out);return D3D_OK;}
+        if(m->normalPair.backend&&!m->finishNormalPair())return E_FAIL;
         const auto serial=m->mutations;++m->forwarded;HRESULT hr=real->GetPixelShader(out);
         if(out&&m->active()&&!m->pixelShaderWrites&&!m->targetWrites&&m->mutations==serial){m->observed(DeviceMirror::PixelShaderSlot,SUCCEEDED(hr)&&*out==m->pixelShader);if(SUCCEEDED(hr)){m->pixelShader=*out;m->pixelShaderKnown=true;m->particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;}}return hr;
     }
@@ -651,6 +676,7 @@ public:
     // Called at a bounded cadence under the same gate as all intercepted writes.
     const char* audit(){
         Guard lock(m->gate);if(!m->active())return nullptr;++m->checks;
+        if(m->normalPair.backend&&!m->finishNormalPair())return "normal-pair-restore";
         if(!m->materialRun.drain(*m,MaterialRunState::Audit))return "material-restore";
         if(!m->finishDeferredUnmark()){m->disable("stencil-restore");return "stencil-restore";}
         struct Coverage {DeviceMirror* mirror;std::uint64_t before;
@@ -718,7 +744,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE type,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawPrimitive(type,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count) override{Guard lock(m->gate);if(!m->finishDeferredTargets(MaterialRunState::Draw))return E_FAIL;const bool fixed=!m->programmableVS;const auto serial=m->mutations;HRESULT hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);m->afterDraw(fixed,m->mutations!=serial);accepted(hr);return hr;}
-    HRESULT STDMETHODCALLTYPE ProcessVertices(UINT source,UINT destination,UINT count,IDirect3DVertexBuffer9* buffer,IDirect3DVertexDeclaration9* decl,DWORD flags) override{Guard lock(m->gate);HRESULT hr=real->ProcessVertices(source,destination,count,buffer,decl,flags);m->afterDraw(true,false,DeviceMirror::EpochReset::ProcessVertices);accepted(hr);return hr;}
+    HRESULT STDMETHODCALLTYPE ProcessVertices(UINT source,UINT destination,UINT count,IDirect3DVertexBuffer9* buffer,IDirect3DVertexDeclaration9* decl,DWORD flags) override{Guard lock(m->gate);if(m->normalPair.backend&&!m->finishNormalPair())return E_FAIL;HRESULT hr=real->ProcessVertices(source,destination,count,buffer,decl,flags);m->afterDraw(true,false,DeviceMirror::EpochReset::ProcessVertices);accepted(hr);return hr;}
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* params) override{
         Guard lock(m->gate);
         m->finishDeferredTargets();
@@ -966,6 +992,27 @@ public:
     bool parkMaterialRun(const MaterialRunState::Bindings& bindings,unsigned length){
         return indexedPairOwner!=this&&m->gate.exclusive.load(std::memory_order_relaxed)&&
             m->materialRun.park(*m,real,bindings,length);
+    }
+    bool transitionNormalPair(bool park,IDirect3DVertexShader9* vertex,IDirect3DPixelShader9* pixel,
+                              IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps){
+        if(!m->heldByThisThread()||!m->active()||!m->gate.exclusive.load(std::memory_order_relaxed)||
+           indexedPairOwner==this||m->targetWrites||m->pixelShaderWrites||m->materialRun.backend||
+           !vertex||!pixel||!vs||!ps||!m->vertexShaderKnown||!m->pixelShaderKnown)return false;
+        auto& pending=m->normalPair;
+        if(park){
+            if(pending.backend||m->vertexShader!=vs||m->pixelShader!=ps)return false;
+            vertex->AddRef();pixel->AddRef();
+            pending={real,vertex,vs,pixel,ps};
+            m->vertexShader=vertex;m->pixelShader=pixel;
+        }else{
+            if(pending.backend!=real||pending.vertex!=vertex||pending.pixel!=pixel||
+               pending.installedVertex!=vs||pending.installedPixel!=ps||
+               m->vertexShader!=vertex||m->pixelShader!=pixel)return false;
+            m->vertexShader=vs;m->pixelShader=ps;
+            const auto prior=pending;pending={};prior.release();++m->normalPairReuses;
+        }
+        ++m->mutations;m->particleDraw.shaders=NorthlightParticleDraw::State::Shaders::Dirty;
+        return true;
     }
     HRESULT releaseAuxiliaryTarget(unsigned slot,IDirect3DSurface9* surface,bool modelNormal){
         // Only the owner of the just-submitted private draw may hide this

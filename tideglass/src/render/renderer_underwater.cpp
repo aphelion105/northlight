@@ -72,8 +72,8 @@ bool Renderer::DrawUnderwaterFoam(IDirect3DDevice9* dev, IDirect3DTexture9* dept
     BindLinearTexture(dev, 7, GroundTexture(dev, in.ground));
     BindLinearTexture(dev, 8, in.ground ? m_shore : nullptr);
     BindPointTexture(dev, kBoatPathStage, BoatPathTexture(dev, in));
-    DrawScreenTriangle(dev);
-    return true;
+    if (!BindPointTexture(dev, kNoiseLatticeStage, m_noiseLattice[0])) return false;
+    return SUCCEEDED(DrawScreenTriangle(dev));
 }
 
 void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* target,
@@ -127,7 +127,10 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     // The foam pass has no live-depth input; s0 reads the same native surface there.
     BindPointTexture(dev,0,nativeSurface);
     dev->SetPixelShaderConstantF(67,nativePlane,1);
-    const bool foam = !slime && (cfg.sharedUnderwaterFoam || scenery) && DrawUnderwaterFoam(dev, depthTexture, desc, in, cfg, frame, water);
+    // Generate the lookup targets before selecting the foam target, including
+    // on a first frame submerged or immediately after a device reset.
+    const bool foam = !slime && (cfg.sharedUnderwaterFoam || scenery) &&
+        EnsureNoiseLattice(dev) && DrawUnderwaterFoam(dev, depthTexture, desc, in, cfg, frame, water);
     dev->SetRenderTarget(0, target);
     BindPointTexture(dev, kUnderwaterFoamStage, foam ? m_surfaceDetail[0] : nullptr);
     const D3DVIEWPORT9 vp = FullDepth(in.viewport);
@@ -139,8 +142,12 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     // show the ordinary underside while a new scene or device is warming up.
     const bool slimeMirror = slime && scenery && EnsurePixelShader(dev, m_slimeUnderwaterSceneryPs);
     IDirect3DPixelShader9*& underside = slimeMirror ? m_slimeUnderwaterSceneryPs :
-        (!slime && scenery ? m_underwaterSceneryPs : (foam ? m_underwaterSharedPs : m_underwaterPs));
-    if (FAILED(BindPixelShader(dev, underside))) return;
+        (foam ? (scenery ? m_underwaterSceneryPs : m_underwaterSharedPs) : m_underwaterPs);
+    if (FAILED(BindPixelShader(dev, underside))) {
+        dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+        if(cfg.waterWorkAudit)TimeEnd(GpuTimer::UnderwaterView);
+        return;
+    }
     D3DSURFACE_DESC mirror={};if(source)m_sceneryDepth->GetLevelDesc(0,&mirror);
     const float reflected[4]={source?1.f:0.f,m_sceneryHeight,float(mirror.Width),float(mirror.Height)};
     dev->SetPixelShaderConstantF(65,reflected,1);
@@ -172,14 +179,16 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     BindLinearTexture(dev, 7, slime ? nullptr : GroundTexture(dev, in.ground));
     BindLinearTexture(dev, 8, !slime && in.ground ? m_shore : nullptr);
     BindPointTexture(dev, kBoatPathStage, slime ? nullptr : BoatPathTexture(dev, in));
-    if (slimeMirror || (!slime && scenery)) {
+    if (slimeMirror || (foam && scenery)) {
         BindPointTexture(dev, 12, source ? m_sceneryColour : nullptr);
         BindPointTexture(dev, 13, source ? m_sceneryDepth : nullptr);
     }
     // Only the water variants using shared foam have their native surface on s10.
-    BindPointTexture(dev, !slime && (scenery || foam) ? 10 : 11, nativeSurface);
-    DrawScreenTriangle(dev);
+    BindPointTexture(dev, foam ? 10 : 11, nativeSurface);
+    if (SUCCEEDED(DrawScreenTriangle(dev))) {
+        ++m_underwaterFrames;
+        m_drewUnderwater = true;
+    }
     dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
     if(cfg.waterWorkAudit)TimeEnd(GpuTimer::UnderwaterView);
-    ++m_underwaterFrames;
 }

@@ -1,3 +1,7 @@
+// Only the SM3 underwater passes bind the full-precision lattice at s14.
+#ifndef NORTHLIGHT_D3D11_REGISTERS
+#define NOISE_TEXTURE 1
+#endif
 #define UNDERWATER_FOAM_PASS 1
 #include "water_common.hlsli"
 #include "underwater_surface.hlsli"

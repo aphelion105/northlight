@@ -20,6 +20,7 @@ ap.add_argument('--cases',default='edges,odd,sky,near-far,water,4k')
 ap.add_argument('--masks',help='Comma-separated fixture-neutral fog/local/AO-alpha masks (bits 1/2/4).')
 ap.add_argument('--entries',help='Comma-separated composite entry names.')
 ap.add_argument('--base-hdr',action='store_true',help='Compare WorldBaseCompositeHdr against the ordinary HDR shader on proven neutral inputs.')
+ap.add_argument('--current-distance',action='store_true',help='Compare both SDR distance-grid programs with their full-depth references.')
 args=ap.parse_args();args.reference_directory=args.reference_directory.resolve();args.candidate_directory=args.candidate_directory.resolve();args.backend=[p.resolve() for p in args.backend]
 out=args.output.resolve();out.mkdir(parents=True,exist_ok=False)
 env={k:v for k,v in os.environ.items() if not k.startswith(('NORTHLIGHT_','DXVK_','TRACE_','RETRACE_','APITRACE_'))}
@@ -31,7 +32,10 @@ if args.entries:
  entries=args.entries.split(',')
 if args.base_hdr:
  entries=['WorldCompositeHdr'];args.masks='7'
-candidate_name=lambda entry:'WorldBaseCompositeHdr' if args.base_hdr else entry
+if args.current_distance:
+ assert not args.base_hdr and not args.entries
+ entries=['WorldComposite','WorldRidgeComposite']
+candidate_name=lambda entry:'WorldBaseCompositeHdr' if args.base_hdr else entry+'Distance' if args.current_distance else entry
 if args.base_hdr and args.candidate_directory==fp.COMPILED.resolve():
  manifest=json.loads((fp.SHADERS/'world-shader-build.json').read_text())
  source_sha=hashlib.sha256(world_source_bytes(fp.SHADERS/'world_effects.hlsl')).hexdigest()
@@ -67,7 +71,7 @@ for name,w,h in [('edges',128,96),('odd',137,79),('sky',128,96),('near-far',137,
   image(Path(prefix+'fog.fgr'),w//2,h//2,113,'4e',((0,0,0,1) if mask&1 else (.1*(x%4),.05*(y%5),.08,.6+.08*(x%3)) for y in range(h//2) for x in range(w//2)))
   image(Path(prefix+'current-local-light.fgr'),w//2,h//2,113,'4e',((0,0,0,0) if mask&2 else (.02*(x%4),.03*(y%5),.04,0) for y in range(h//2) for x in range(w//2)))
   Path(prefix+'lighting-layout.txt').write_text('separate-current-local-v1\ncurrentLocalLighting=1\n')
-  for entry in ([e for e in entries if e in ['WorldComposite','WorldCompositeHdr']] if name=='4k' else entries):
+  for entry in ([e for e in entries if e in ['WorldComposite','WorldCompositeHdr']] if name=='4k' and not args.current_distance else entries):
    for backend in args.backend:
     label=f'composite-{name}-{entry}-{mask}'+('-hdr' if entry.endswith('Hdr') else '')
     from windows_gpu_guard import processes

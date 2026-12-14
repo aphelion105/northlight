@@ -26,6 +26,15 @@ guard=r'''
 #include <vector>
 using namespace NorthlightMemoryGuard;
 int main(){
+    // A producer can defer only while its consumer is suspended. Start
+    // capturing again at the first healthy sample, before the hold expires.
+    {Guard g;assert(!g.canDeferInputs());
+     g.update(480*MiB,300*MiB,0,512*MiB);assert(g.pressure()&&!g.canDeferInputs());
+     g.update(320*MiB,200*MiB,1000);assert(g.canDeferInputs());
+     g.update(720*MiB,300*MiB,2000);assert(g.capsHalved()&&!g.canDeferInputs());
+     g.update(580*MiB,250*MiB,3000);assert(g.canDeferInputs());
+     g.update(720*MiB,300*MiB,4000);assert(g.capsHalved()&&!g.canDeferInputs());
+     assert(g.update(720*MiB,300*MiB,14000).recovered&&!g.canDeferInputs());}
     // Thresholds: either largest or aggregate below the enter level starts pressure and trims at once.
     {Guard g;auto d=g.update(3000*MiB,2000*MiB,1000);assert(!d.trim&&!d.entered&&!g.pressure()&&d.report);
      d=g.update(3000*MiB,160*MiB,2000);assert(!d.trim&&!g.pressure()); // exactly at the threshold: not low

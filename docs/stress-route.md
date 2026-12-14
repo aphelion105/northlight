@@ -118,7 +118,44 @@ unique NPC names the client requested.
   when the command stream is active. Neither event proves pixel coverage.
   The `recovery_issues` list names visits without a late positive witness.
   It also records camera yaw, ambient colour, sun elevation, fog range and
-  haze optical depth.
+  haze optical depth. In newer renderer logs, `environment[].farZ` gives the
+  far plane from the active projection in yards. Check this value alongside
+  the configured view distance. The x86 memory guard can shorten the view
+  before the first gameplay window.
+- `gameplay_effects` counts positive world samples between `ready` (inclusive)
+  and `depart` (exclusive) for each effect. `active_pct` is the share of those
+  samples, with equal weight per sample. `first_after_ready_ms` shows how
+  long the first positive observation took and stays null if none appeared.
+  An empty object means there were no matching samples. These counters
+  describe pass activity. They cannot establish pixel coverage or visibility
+  between samples. A late recovery can still pass the recovery gate.
+- `gameplay_replay` reports the increase in dropped shadow packets and
+  denied buffer growth requests between the first and last sampled world
+  frames of each gameplay window. A retry can succeed after a denial.
+  Check `dropped_packets` even when shadows recover. The counters exclude
+  unsampled window edges. Missing, reset or single-sample counters leave
+  the corresponding field absent.
+- In SDR, `gameplay_tideglass` matches water samples to world composites by
+  frame during gameplay. `world_samples` and `water_samples` give the two
+  sample counts. The remaining counts show when the water host was current
+  (`current`), when it confirmed surface shading (`shaded`), when its final
+  pass reported an on-screen draw (`finalDraw`) and when the memory guard
+  halved cache limits (`halfCaps`). When supported, `drawStatus` counts host
+  replies. Within those replies, `underwater` counts successful underwater
+  draws and `reflection` counts frames that drew owned scenery triangles.
+  The final draw may be FXAA alone. A water mask does not establish surface
+  shading or an underwater view. Older logs
+  without water samples leave these counts unspecified. When water-core.log
+  is available, `water_diagnostics` lists unavailable shaders and counts
+  failed world preparations across the run. Its optional `last_summary`
+  contains cumulative counters through the last periodic Tideglass report.
+  This may precede the end of the run and includes travel between stops.
+- `gameplay_weather_lens` counts sampled supplemental weather passes and
+  successful lens draws by kind. A missing lens sample gives no evidence
+  about native precipitation. The `fog clouds` witness covers the separate
+  drifting banks. The Forever atmosphere replaces those banks with its own
+  medium. `Forever fog` and `fog atlas` report that medium and its atlas path
+  separately. These observations do not change the recovery criteria.
 - The workload column lists targeted passes. Runtime feature fields and log
   witnesses carry the observed evidence separately. A targeted effect can
   be absent due to the client build, the local data, the backend or the
