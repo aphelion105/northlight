@@ -19,6 +19,13 @@ flame-origin data. Unversioned caches rebuild once. Historical source-equivalenc
 rules cannot mark an unversioned cache current. A missing native-fixture catalog
 is repaired by rebuilding lights, even if the revision is unchanged.
 
+The scene digest also includes a hash of the server spawn rows
+(`renderer/server-spawns.tsv` by default, or `--server-spawns SOURCE`). The hash
+covers the rows, not the file path, so regenerating the file from an unchanged
+dump keeps the cache current. Caches built before this input existed rebuild
+their scene once. Changing the spawn rows has the same effect as a scene
+revision.
+
 `test_install_world_cache.py` verifies unchanged files and timestamps after a
 source-only reinstall, explicit revision changes, legacy migration, incomplete
 data repair, instance reuse and interrupted swaps. `test_install_delivery.py`

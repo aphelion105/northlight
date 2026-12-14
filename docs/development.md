@@ -229,6 +229,40 @@ and the `shaders/*-shader-build.json` manifest. Every shader uses the one toolch
 `scripts/shaders/shader_compiler.py` (IEEE strict, O3; Wine's builtin compiler is refused).
 `build_environment.py` keeps the Wine prefix outside the client folder.
 
+### Server-spawned objects in the world cache
+
+Shop signs, notice boards and similar decorations are gameobjects that the
+server places. They are not in the map files. Without help, their sun shadow
+exists only while the game draws the object, so a sign's shadow disappears when
+the sign is off screen. The scene builder therefore also places these objects
+from `renderer/server-spawns.tsv`. That file lists 4,799 static generic
+gameobjects (type 5) on the four continents, excluding event and pooled spawns.
+Each line has the guid, map, display id, position, rotation and scale. Models
+come from the player's own `GameObjectDisplayInfo.dbc`.
+
+- `install_world_cache.py` uses the shipped file by default. Players need no
+  server checkout.
+- `--server-spawns SOURCE` replaces it with another TSV or an AzerothCore
+  checkout. Use this for a server with custom spawns. The installer passes the
+  option to the scene step only.
+- Regenerate the shipped file after an AzerothCore database update:
+
+  ```sh
+  python3 renderer/server_spawns.py --server-core <azerothcore-wotlk checkout>
+  ```
+
+  The file reads only the base dump in `data/sql/base/db_world`; the updates
+  folder is not applied.
+- The scene digest hashes the spawn rows, not the source path. A regenerated
+  file with unchanged rows rebuilds nothing; changed rows rebuild the scene and
+  its lights and fog.
+- The data is AzerothCore's, under GPL-2.0 (`licenses/azerothcore-spawns.txt`,
+  shipped in the packages).
+- Inspect the result with `python3 scripts/probe_static_casters.py`, which lists
+  the cache casters near a point. Server objects have uids with bit 63 set.
+
+Background and in-game results: [sign static shadows](plans/sign-static-shadows-20261214.md).
+
 ## Experimental Windows x64 D3D9 proxy
 
 ```powershell
