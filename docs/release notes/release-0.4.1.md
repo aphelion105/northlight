@@ -1,10 +1,20 @@
-## A night in Valgarde
+## A smoother ride through Azeroth
 
-Stand on the quay and watch the ferry’s reflection glide across the harbour. Turn towards the hills. The last light follows the ridgeline while the stars stay sharp above it. When a squall blows in, loose drops slide across the lens as you turn, leaving thin trails behind.
+Ride into Ratchet as rain sweeps across the harbour. Lanterns glow on the quay, shadows shift under the crowd and drops streak across the lens as you turn. The **December 14 refresh** gives the original Windows client a smoother frame rate at full Quality.
 
-**Northlight 0.4.1 + Tideglass 0.2.0** brings new lighting, weather and water to World of Warcraft 3.3.5a. With the **December 13 refresh**, you can fine-tune the scene while you play.
+**Northlight 0.4.1 + Tideglass 0.2.0** averaged **179.91 FPS** across three runs of our uncapped 4K stress route, up from **111.20 FPS** with the December 13 build. That’s **61.8% more frames per second** across ten gameplay stops with 128 NPCs.
 
-**Already on 0.4.1?** [Download your edition again](#choose-your-download) to get the December 13 build. The D3D9 installers keep your settings and saved looks.
+| Native x86 D3D9 · 3840 × 2160 · Quality | December 13 | December 14 |
+| --- | ---: | ---: |
+| Gameplay FPS across runs | 111.20 | **179.91** |
+| 95th percentile frame time | 19.40–19.87 ms | **11.44–11.71 ms** |
+| Frames longer than 33 ms per run | 80–102 | **34–46** |
+
+We tested on a Ryzen 9 9950X3D and GeForce RTX 4090 using system D3D9 with no DXVK. The **Windows download** reached **180.36 FPS** in gameplay, or **150.17 FPS** including travel and loading. Two pre-release runs with the same settings reached 178.92 and 180.45 FPS in gameplay. Results depend on hardware and scene. [See the route, settings and water shader limits](https://github.com/aphelion105/northlight/blob/main/docs/investigations/native-d3d9-4k-20261214.md)
+
+**Playing on x64 Vulkan?** The layer also fixes a camera-angle bug that could make sunlight shadows and fog vanish together in Stormwind.
+
+**Already on 0.4.1?** [Download your edition again](#choose-your-download) to get the December 14 build. The D3D9 installers keep your settings and saved looks.
 
 ## What to try first
 
@@ -45,6 +55,8 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 ## Under the hood
 
+**Fewer copies per frame.** On native x86 D3D9, a model can cast a shadow using geometry the game already uploaded. The renderer first verifies the buffers and their contents are still current. Terrain and supported characters can also write surface normals while drawing their original colours. Tideglass reuses the finished scene for reflections and smoothing until another pass changes it.
+
 **Less work in crowded scenes.** Northlight reuses captured model data and updates only the parts of the lighting grid that changed when a safe match is available. On the [128-NPC x86 DXVK route](https://github.com/aphelion105/northlight/blob/main/docs/investigations/draw-capture-20261213.md#integration-with-the-shared-effect-helpers), the render thread spent **176.5 µs per lighting upload**, down from **584.6 µs**. That is **3.31× faster for this operation**, saving about 0.038 ms per frame in the measured windows. Overall FPS varied between runs. Additional [DXVK instancing](https://github.com/aphelion105/northlight/blob/main/docs/investigations/gamescene-instancing-20261213.md) stays off by default.
 
 <details>
@@ -52,13 +64,13 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 - **Coming from 0.3.218?** The Windows x64 D3D9 edition brings Tideglass to `WowClient64.exe`, including wakes, shore foam and moving ship reflections. D3D9 also offers separate world and interface brightness in HDR. [Compare editions and features](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md)
 - **Stock Vulkan** supports wide bloom in SDR. For Northlight directional shadows on a supported build, set in-game shadow quality to **0**. Local lights, probe lighting and Tideglass remain experimental on this route. [Feature coverage](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md)
-- **x64 client builds** vary. This refresh recognises another shadow layout. At dawn in Felwood, the default sky missed a shadow recovery check on one x64 D3D9 build. [Test conditions](https://github.com/aphelion105/northlight/blob/main/docs/investigations/replay-pool-20261213.md#x64-validation)
+- **x64 client builds** vary. Version 0.4.1 recognises another shadow layout. At dawn in Felwood, the default sky missed a shadow recovery check on one x64 D3D9 build. [Test conditions](https://github.com/aphelion105/northlight/blob/main/docs/investigations/replay-pool-20261213.md#x64-validation)
 - **Upgrading from an early December 12 build?** Entering the world no longer triggers a black screen and automatic camera turn. Windows D3D9 and stock Vulkan installers remove unmodified copies of Northlight Scene Warm-up. If you installed it manually with the Native Vulkan kit, disable it in the AddOns menu.
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [All 32 commits since December 12](https://github.com/aphelion105/northlight/compare/5cde0c57fa0f5424228ca32a9f88c881f7bb8ac2...822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [All 7 commits since December 13](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...7f4a5d5e111a1806dfd26450bafe1dd876eb8d60) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives come from [`822e2d6c`](https://github.com/aphelion105/northlight/commit/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives come from [`7f4a5d5e`](https://github.com/aphelion105/northlight/commit/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for testing, faster cache builds and the Wintergarde lantern fix.
