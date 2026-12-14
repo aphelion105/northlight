@@ -88,6 +88,16 @@ def build_native_static(command, output):
     subprocess.run([librarian, '/nologo', '/OUT:' + str(output), *map(str, compiled)], check=True)
 
 
+def stale_zig_cache(stderr, env):
+    """The Zig cache folder that a missing linker input lives in, or None."""
+    for missing in re.findall(r"lld-link: error: could not open '([^']+)'", stderr):
+        for name in ('ZIG_LOCAL_CACHE_DIR', 'ZIG_GLOBAL_CACHE_DIR'):
+            cache = Path(env[name]) if env.get(name) else None
+            if cache and Path(missing).is_relative_to(cache) and not Path(missing).exists():
+                return cache
+    return None
+
+
 def link_renderer(command, env, output_dll):
     # Zig 0.15.2 does not forward --gc-sections to COFF, and rejects /OPT:REF.
     # Reuse its exact library/CRT selection, then repeat the cheap link with REF.
@@ -109,6 +119,13 @@ def link_renderer(command, env, output_dll):
         final_dll, output_dll = output_dll, Path(staging) / output_dll.name
         command = [str(output_dll) if arg == str(final_dll) else arg for arg in command]
         result = subprocess.run([*command, '-v'], cwd=cwd, env=env, capture_output=True, text=True)
+        stale = stale_zig_cache(result.stderr, env)
+        if result.returncode and stale:
+            # A cached object vanished while its manifest still reports a hit, so
+            # every build links against it and fails. The cache is regenerable.
+            print(f'Zig cache {stale} lost cached objects; clearing it and retrying once', flush=True)
+            shutil.rmtree(stale)
+            result = subprocess.run([*command, '-v'], cwd=cwd, env=env, capture_output=True, text=True)
         log.write_text(result.stdout + result.stderr, encoding='utf-8')
         if result.returncode:
             raise SystemExit(f'Renderer compilation failed; see {log}\n{result.stderr[-6000:]}')
