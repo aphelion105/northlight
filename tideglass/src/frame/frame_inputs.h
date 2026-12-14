@@ -17,11 +17,13 @@ constexpr int kBoatTrailPoints = kWaterBoatTrailPoints;
 constexpr int kMaxBoats = kWaterMaxBoats;
 constexpr float kSplashRingSeconds = kWaterSplashRingSeconds;
 constexpr float kSplashReach = kWaterSplashReach;
+constexpr float kSplashQuadExtent = 0.955f; // rain_rings.hlsli reach plus ring width
 constexpr int kMaxSplashes = kWaterMaxSplashes;
 
 struct FrameInputs : WaterFrameValues
 {
     NativeLiquidFrame nativeLiquids;
+    bool cacheRainPicks = false; // x86 native capture only, internal to the core
     float reflectedFogWeight = 0;
     WaterSceneryPoseRequests* sceneryPoses=nullptr; // render-owner only, after immutable frame capture
     WaterLampSamples lamps{};

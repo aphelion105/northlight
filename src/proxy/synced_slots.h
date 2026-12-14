@@ -18,7 +18,18 @@ struct SyncedSlots{
     void sampler(unsigned stage,unsigned type){if(stage<16&&type<16)ss[stage]=uint16_t(ss[stage]&~(1u<<type));++epoch;}
     void texture(unsigned stage){if(stage<16)tex=uint16_t(tex&~(1u<<stage));++epoch;}
     void viewport(){vp=false;++epoch;}
-    static void clearRows(uint64_t* m,unsigned size,unsigned start,unsigned count){for(unsigned i=start;i<size&&i-start<count;++i)m[i>>6]&=~(1ull<<(i&63));}
+    // A palette upload can invalidate 256 rows. Touch each affected word
+    // once, including partial words on both sides of the written range.
+    static void clearRows(uint64_t* m,unsigned size,unsigned start,unsigned count){
+        if(!count||start>=size)return;
+        const unsigned last=start+(count<size-start?count:size-start)-1;
+        const unsigned lo=start>>6,hi=last>>6;
+        const uint64_t firstMask=~uint64_t(0)<<(start&63),lastMask=~uint64_t(0)>>(63-(last&63));
+        if(lo==hi){m[lo]&=~(firstMask&lastMask);return;}
+        m[lo]&=~firstMask;
+        for(unsigned i=lo+1;i<hi;++i)m[i]=0;
+        m[hi]&=~lastMask;
+    }
     void vsFloat(unsigned start,unsigned count){clearRows(vsF,256,start,count);++epoch;}
     void psFloat(unsigned start,unsigned count){clearRows(psF,224,start,count);++epoch;}
 };

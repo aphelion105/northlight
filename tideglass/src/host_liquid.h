@@ -6,6 +6,9 @@
 // material metadata. Capture is game-thread only; drawing uses the owner/stamp.
 constexpr uint32_t kWaterLiquidABI = 11;
 using WaterHostTextureMap=uintptr_t(__cdecl*)(void*,uintptr_t);
+// Optional Win32 producer extension. The reader is borrowed only for this call.
+using WaterHostInputReader=int(__cdecl*)(uintptr_t,void*,size_t);
+using WaterHostCaptureInputsFn=WaterHostFrame*(__cdecl*)(const WaterHostCamera*,WaterHostTextureMap,void*,WaterHostInputReader);
 // Fade (ABI 6): the draw lies where a slime style fades into water. The host draws it as water (its water mask) and
 // passes it to before_surface/after_surface with this kind as well, so the core lays the slime over the water by how
 // slime-styled each pixel's place is. Where the host has only one of the two paths it takes the draw as slime.

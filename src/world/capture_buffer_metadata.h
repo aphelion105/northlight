@@ -18,6 +18,14 @@ struct Info {
     UINT size=0;DWORD usage=0;D3DFORMAT format={};bool known=false;
 };
 using Read=void(*)(const Request*,Info*,unsigned);
+// Buffer addresses are registry keys only. Neither address is a COM lease.
+// The device owner must revalidate both ranges together at submission.
+struct IndexedSource {
+    Request buffers[2]{};
+    std::uint64_t identity[2]{},revision[2]{};
+    UINT offset=0,stride=0,start=0,minimum=0;
+    int base=0;
+};
 // Pins a native buffer and protects it with a pre-write barrier until release.
 using ReadLease=std::unique_ptr<void,void(*)(void*)>;
 using GuardRead=ReadLease(*)(void*,void*,bool,std::uint64_t);

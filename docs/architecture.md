@@ -863,6 +863,34 @@ Small buffers and full regular-buffer requests qualify immediately. The
 separate large-buffer allowance keeps its existing backoff and pressure
 checks. [Replay copies](../src/proxy/replay_copies.h)
 
+On the native x86 D3D9 stream, the replay owner can bind the original
+vertex and index buffers for a shadow draw. The snapshot retains immutable
+CPU data and two lookup keys. Under the device gate the registry rechecks
+both identities, ranges, write generations, lock state and backing storage
+before retaining the pair. Rotating buffers and unverified layouts use the
+existing upload path. The upload cache gives tracked dynamic index ranges
+priority within its byte limit. A mapped read is still a fallback.
+[Snapshot identity](../src/world/draw_snapshot.h) ·
+[Registry](../src/proxy/tracked_buffers.h) ·
+[Binding](../src/world/world_replay_upload.inl)
+
+The native x86 producer shares a scoped reader for existing game inputs
+with the cooperative Tideglass core. It revalidates page hints at the start
+of each capture and reads fresh values on every request. A checked copy handles changes to page
+access during a read. Other platforms and older cores keep their existing
+input paths. On Windows hosts with unequal L3 caches the stream can set a
+soft CPU preference for the larger cache when the process has no custom CPU
+selection. Set `NORTHLIGHT_CACHE_PLACEMENT=0` before launch to opt out.
+[Input reader](../src/core/client_snapshot_read.h) ·
+[CPU preference](../src/stream/stream_cache_placement.h)
+
+For eligible native x86 draws the game shader writes normals into an
+additional render target during the original depth test. The shader keeps
+the game's colour and alpha. Terrain uses its own distance range. A cold
+shader pair, unverified state or unavailable target takes the replay path.
+[Normal capture](../src/proxy/model_normal_renderer.h) ·
+[4K measurements](investigations/native-d3d9-4k-20261214.md)
+
 On x64 DXVK, the producer captures the verified client's camera, view stack,
 sky lighting and native shadow state at the existing draw triggers. The replay
 owner reads those fields from the matching snapshot, which expires at Present

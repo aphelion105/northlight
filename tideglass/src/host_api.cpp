@@ -202,6 +202,9 @@ WaterHostFrame* __cdecl CaptureClientMapped(const WaterHostCamera* camera,WaterH
         input.moverCount = engine::ReadMovers(input.cameraPosition, input.movers, kMaxMovers,
                                               input.boats, kMaxBoats, input.boatCount, input.reflectionObjects,&input.reflectionObjectCount);
         mark(4);
+#ifndef _WIN64
+        input.cacheRainPicks = engine::inputReader != nullptr;
+#endif
         std::vector<Splash> splashes(kMaxSplashes);
         input.splashCount = engine::ReadRainSplashes(input.cameraPosition, splashes.data(), kMaxSplashes, input.splashReach);
         input.splashes = splashes.data();
@@ -603,6 +606,19 @@ const WaterHostLiquidAPI liquid = {kWaterLiquidABI, sizeof(WaterHostLiquidAPI), 
 // ABI 6 callers read the unchanged prefix and continue to use the original scene.
 const WaterHostLiquidAPI liquidLegacy = {6, offsetof(WaterHostLiquidAPI, scene_before), ClassifyLiquid, ObserveLiquid, BeforeSurface, AfterSurface, CompositeSurfaces, CaptureClientMapped, EffectsMask, nullptr, nullptr, nullptr, nullptr};
 }
+
+#ifndef _WIN64
+extern "C" __declspec(dllexport) WaterHostFrame* __cdecl WaterHostCaptureInputsV1(
+    const WaterHostCamera* camera,WaterHostTextureMap map,void* context,WaterHostInputReader read)
+{
+    struct Restore {
+        WaterHostInputReader previous;
+        ~Restore(){engine::inputReader=previous;}
+    } restore{engine::inputReader};
+    engine::inputReader=read;
+    return CaptureClientMapped(camera,map,context);
+}
+#endif
 
 extern "C" __declspec(dllexport) const WaterHostAPI* __cdecl WaterHostGetAPI(uint32_t abi, uint32_t size)
 {

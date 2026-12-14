@@ -195,6 +195,9 @@
     }
     WaterHostLiquidKind cooperativeSurfaceDraw=WaterHostLiquidUnknown;
     const NorthlightAutoDisplacement::Args* cooperativeDrawArgs=nullptr;
+#ifndef _WIN64
+    NorthlightLiquidBounds::Cache liquidCache;
+#endif
     bool cooperativeLiquidBounds(){
         if(!cooperativeDrawArgs)return false;
         const auto& args=*cooperativeDrawArgs;
@@ -203,7 +206,12 @@
         const LiquidDraw liquidDraw{draw.base,draw.indexed?draw.minimum:draw.start,
             draw.indexed?draw.vertices:count,args.vertices,args.stride,draw.start,
             draw.indexed?count:0,args.indices,args.format};
-        return LiquidDrawBounds<NorthlightReplayCopies::Reader>(ext,liquidDraw,liquidBounds);
+        const auto read=[&]{return LiquidDrawBounds<NorthlightReplayCopies::Reader>(ext,liquidDraw,liquidBounds);};
+#ifndef _WIN64
+        if(selectedBackend==NorthlightBackend::Kind::Native&&mirrorState.gate.exclusive.load(std::memory_order_relaxed))
+            return liquidCache.bounds(mirrorState,liquidDraw,NorthlightTrackedBuffers::captureMetadata,liquidBounds,read);
+#endif
+        return read();
     }
     float liquidBounds[6]{};
     bool liquidBoundsKnown=false;

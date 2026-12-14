@@ -20,7 +20,7 @@ def member(text,signature):
     while depth:
         depth+=(text[end]=='{')-(text[end]=='}');end+=1
     return text[text.rfind('\n',0,a)+1:end]
-cls_block=r[r.index('    struct VsClass {'):r.index('    std::unordered_map<IDirect3DPixelShader9*, uint64_t> psHashes;')]
+cls_block=r[r.index('    struct VsClass {'):r.index('    NorthlightShaderLookup::Table<IDirect3DPixelShader9*, uint64_t> psHashes;')]
 lookup_block=w[w.index('    std::uint32_t worldShaderGen=0;'):w.index('    // 0.3.179 (T1): programs erased by registerShader')]
 claim=member(f,'    Result claim(UINT primitiveCount)')
 materials=fp.src('auto_bump_renderer.h').read_text()
@@ -36,6 +36,7 @@ HARNESS=r'''
 #include <unordered_set>
 #include <vector>
 #include "native_shadow_observation.h"
+#include "shader_lookup_table.h"
 using DWORD=std::uint32_t;
 using uint64_t=std::uint64_t;
 struct alignas(16) IDirect3DVertexShader9{};
@@ -43,6 +44,7 @@ struct World{unsigned wmoCalls=0;std::unordered_map<IDirect3DVertexShader9*,int>
     bool recognizesWmo(IDirect3DVertexShader9* s){++wmoCalls;return wmo.count(s)!=0;}
     bool isWorldShader(IDirect3DVertexShader9* s){return wmo.count(s)!=0;}
     bool isSkinnedShader(IDirect3DVertexShader9*){return false;}
+    bool authoredLightingShader(IDirect3DVertexShader9*,bool,bool){return false;}
     bool terrainShader(IDirect3DVertexShader9* s){return wmo.count(s)!=0;}};
 struct Cls{
     static constexpr int kFamilyShift=3,kNativeShadowTag=64;
@@ -101,6 +103,24 @@ struct Blob{
 };
 static bool peekBound(void* c,DWORD stage,IDirect3DBaseTexture9*& out){auto* t=*static_cast<IDirect3DTexture9**>(c);if(stage||!t)return false;out=t;return true;}
 int main(){
+    {
+        NorthlightShaderLookup::Indexed<IDirect3DVertexShader9*,unsigned> shaders;
+        std::vector<IDirect3DVertexShader9> keys(5000);
+        auto* first=&keys[0];
+        assert(shaders.find(first)==shaders.end());
+        shaders[first]=81;
+        const auto* node=shaders.find(first);
+        for(unsigned i=1;i<keys.size();++i)shaders[&keys[i]]=i;
+        assert(shaders.find(first)==node&&node->second==81);
+        for(unsigned i=0;i<keys.size();i+=3)shaders.erase(&keys[i]);
+        for(unsigned i=0;i<keys.size();++i){
+            if(i%3)assert(shaders.count(&keys[i])&&shaders.at(&keys[i])==i);
+            else {assert(shaders.find(&keys[i])==shaders.end());shaders[&keys[i]]=i+1;}
+        }
+        assert(shaders.size()==keys.size());
+        for(unsigned i=0;i<keys.size();++i)assert(shaders.at(&keys[i])==i+unsigned(i%3==0));
+        std::puts("PASS shader lookup after collisions, growth, negative queries and address reuse");
+    }
     {   // classifyVs
         IDirect3DVertexShader9 pair[2];auto& a=pair[0];auto& b=pair[1];World world;Cls c;c.world=&world;c.registerVS(&a,1);c.registerVS(&b,2);world.wmo[&b]=1;
         assert(c.classifyVs(&a).entry==1&&c.vsCacheMisses==1&&c.vsCacheHits==0);
@@ -139,6 +159,16 @@ int main(){
         assert(l.lookupShader(&a).terrain&&!l.lookupShader(&a).capture&&l.shaderLookupMisses==1&&l.shaderLookupHits==1);
         assert(!l.lookupShader(&b).terrain&&l.lookupShader(&b).capture&&l.lookupShader(&b).capture->kind==7&&l.shaderLookupMisses==2);
         const CaptureShader* p=l.lookupShader(&b).capture;
+        for(int i=0;i<64;++i){
+            assert(l.lookupShader(&a).terrain);
+            assert(l.lookupShader(&b).capture==p);
+        }
+        if(l.shaderSlot(&a)!=l.shaderSlot(&b))assert(l.shaderLookupMisses==2);
+        // Even a deliberate collision cannot cross shader identities.
+        auto* collision=reinterpret_cast<IDirect3DVertexShader9*>(reinterpret_cast<std::uintptr_t>(&b)^(1u<<19));
+        assert(l.shaderSlot(&b)==l.shaderSlot(collision));
+        assert(!l.lookupShader(collision).capture&&!l.lookupShader(collision).terrain);
+        assert(l.lookupShader(&b).capture==p);
         for(int i=0;i<100;++i)l.captureShaders.emplace(reinterpret_cast<IDirect3DVertexShader9*>(std::uintptr_t(0x1000+i*16)),CaptureShader{});   // rehash: node pointers stay valid
         assert(l.lookupShader(&b).capture==p&&p->kind==7);
         l.registerShader(&b,true,false,0);                                                       // same address re-registered: the entry must not survive
@@ -259,7 +289,7 @@ checks={
  'prepareDrawImpl post-effect sampled path: peek with fallback, classifyVs':
     'const bool borrowed=ext->peekVertexShader(late);' in dm and 'classifyVs(late)' in dm and 'if(!borrowed)drop(late);' in dm and 'world->isWorldShader' not in dm and 'world->isSkinnedShader' not in dm,
  'draw path classification through classifyVs (skinned lambda, non-world reject, shadow swap plan, beforeDraw)':
-    'classifyVs(vs).skinned' in dm and 'classifyVs(vs).world' in dm and '(classifyVs(vs).entry&kTagMask)!=1' in member(r,'void planTerrainShadowSwap(')
+    'const auto& receiver=classifyVs(vs);' in dm and '[&]{return receiver.skinned;}' in dm and 'classifyVs(vs).world' in dm and '(classifyVs(vs).entry&kTagMask)!=1' in member(r,'void planTerrainShadowSwap(')
     and 'const VsClass& vc=classifyVs(vs);' in bd and 'bool wmo=tag!=1&&vc.wmo;' in bd and 'vsTags.find' not in bd,
  'generation bumped before the maps change in CreateVertexShader registration':
     '[&]{++vsGeneration;std::vector<DWORD> words;auto h=shaderHash(*out,words);' in r and r.count('++vsGeneration')==2 and '++vsGeneration;vsTags[vs]|=kUiTextTag;' in member(r,'void rememberUiTextVs(') and all(registration.index('++worldShaderGen;')<registration.index(change) for change in ('wmoShaders.erase(', 'terrainShaders.erase(', 'captureShaders.erase(')),
@@ -270,7 +300,7 @@ checks={
  'fullViewport: back buffer desc reused only when the render target is the back buffer itself; cleared in Reset':
     'rt==backSurface' in fv and 'backSurface=back;drop(back);' in fv and 'backDescKnown=false;backSurface=nullptr;' in r,
  'beforeDraw: cached world depth desc reused only for the held surface; invalidated when it is dropped':
-    'worldDepth&&worldDepthDescKnown&&ext->peekDepthStencilSurface(ds)&&ds==worldDepth' in bw and 'if(!sameDepth){drop(worldDepth);worldDepthDescKnown=false;worldDepth=ds;worldDepthDesc=dd;worldDepthDescKnown=true;}' in bw and 'if(!bindWorldDepth(desc))return;' in bd
+    'worldDepth&&worldDepthDescKnown&&ext->peekDepthStencilSurface(ds)&&ds==worldDepth' in bw and 'if(!sameDepth){drop(worldDepth);worldDepthDescKnown=false;worldDepth=ds;worldDepthDesc=dd;worldDepthDescKnown=true;}' in bw and 'if(!depthChecked){depthChecked=true;depthAccepted=bindWorldDepth(desc);}' in bd and 'return depthAccepted;' in bd and 'if(!admitDepth())return;' in bd
     and 'drop(worldDepth);worldDepthDescKnown=false;' in r and r.count('drop(worldDepth)')==2,
  'blob filter: borrowed peek, AddRef only for a Faint verdict, per-draw level desc guard kept':
     'peekTexture(peekContext,0,bound)' in claim and 'if(borrowed)bound->AddRef();guard.p=nullptr;' in claim and 'GetLevelDesc(0,&desc)' in claim and 'shadowBlobs->setTexturePeek(' in r,

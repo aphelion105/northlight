@@ -485,7 +485,7 @@ class NorthlightAutoDisplacement {
     static void uvKey(const Material& m,const float* constants,bool layered,std::vector<float>& key){
         const auto& registers=m.uvRegisters[layered?1:0];key.clear();key.reserve(registers.size()*5);for(auto i:registers){key.push_back(float(i));key.insert(key.end(),constants+i*4,constants+i*4+4);}
     }
-    bool memoryPressure=false;
+    bool memoryPressure=false,keepTrackedPositions=false;
     void refreshBudget(const MEMORYSTATUSEX& memory){
         if(memoryPressure)cacheBudget=32u<<20;
         else if(memory.ullAvailVirtual<(896ull<<20))cacheBudget=32u<<20;
@@ -703,7 +703,7 @@ public:
                 found=true;extent[0]=UINT(e[i].Offset)+12;}
             return found;});}
     ~NorthlightAutoDisplacement(){reset();for(auto& s:shaders){drop(s.second.patched);drop(s.second.gpu);drop(s.second.source);}}
-    void tracking(uint64_t(*identity)(void*,bool),uint64_t(*version)(void*,bool),NorthlightCaptureMetadata::Read metadata){positionBounds.tracking(identity,version,metadata);for(auto* frame:{&snapshots,&rangeSnapshots,&skinRangeSnapshots}){frame->setIdentityProvider(identity);frame->setVersionProvider(version);frame->setMetadataProvider(metadata);}}
+    void tracking(uint64_t(*identity)(void*,bool),uint64_t(*version)(void*,bool),NorthlightCaptureMetadata::Read metadata,bool keepPositions=false){keepTrackedPositions=keepPositions;positionBounds.tracking(identity,version,metadata);for(auto* frame:{&snapshots,&rangeSnapshots,&skinRangeSnapshots}){frame->setIdentityProvider(identity);frame->setVersionProvider(version);frame->setMetadataProvider(metadata);}}
     void setConstantEpochSource(void* context,NorthlightConstantEpoch::Reader reader){poseEnvelopes.clearPoseCertificates();constantStamp={};rangeConstantStamp={};constantContext=context;constantReader=reader;constantSpan=nullptr;heldConstantMatch=nullptr;trustedConstants=false;}
     void setDistanceView(const float* rows){materialView.set(rows);}
     void setTrustedConstantEpochSource(NorthlightConstantEpoch::TrustedSource source){poseEnvelopes.clearPoseCertificates();constantStamp={};rangeConstantStamp={};trustedConstants=bool(source)&&source.context()==d;constantContext=trustedConstants?source.context():nullptr;constantReader=trustedConstants?source.reader():nullptr;constantSpan=trustedConstants?source.span():nullptr;heldConstantMatch=trustedConstants?source.heldMatch():nullptr;}
@@ -995,7 +995,7 @@ public:
         // Pressure selects the fixed 32 MiB budget without reading OS values.
         MEMORYSTATUSEX memory{};memory.dwLength=sizeof memory;if(!on)GlobalMemoryStatusEx(&memory);refreshBudget(memory);
         const double geometryMs=phase();
-        if(on){positionBounds.clear();boundsLRU.clear();bounds.clear();boundsBytes=0;poseEnvelopes.clear();if(NorthlightFrameParityClock::fixedProfileWork())beginPoseEnvelopeFrame();poseMetadata.clear();}
+        if(on){positionBounds.trim(keepTrackedPositions);boundsLRU.clear();bounds.clear();boundsBytes=0;poseEnvelopes.clear();if(NorthlightFrameParityClock::fixedProfileWork())beginPoseEnvelopeFrame();poseMetadata.clear();}
         const double boundsMs=phase();
         logf("DISPLACEMENT_MEMORY pressure=%u profiled=%u sourcesMs=%.3f capsMs=%.3f geometryMs=%.3f boundsMs=%.3f deferredMiB=%.3f batched=%u",unsigned(on),unsigned(timed),sourcesMs,capsMs,geometryMs,boundsMs,double(deferred)/(1u<<20),unsigned(batch!=nullptr));
     }

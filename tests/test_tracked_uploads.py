@@ -13,7 +13,7 @@ out=fp.output_dir()
 stubs=out/'tracked-upload-stubs';stubs.mkdir(parents=True,exist_ok=True)
 (stubs/'d3d9.h').write_text('#pragma once\n')
 source=fp.TESTS/'test_tracked_buffers.cpp'
-watched=[source,Path(__file__),*(fp.src(n) for n in ('tracked_buffers.h','replay_copies.h','replay_copy_reader.h',
+watched=[source,Path(__file__),*(fp.src(n) for n in ('tracked_buffers.h','replay_copies.h','replay_copy_reader.h','replay_mapped_read.h',
                                                    'capture_work_audit.h','unlock_source.h','replay_thread.h'))]
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 inputs={str(p):sha(p) for p in watched};records=[]

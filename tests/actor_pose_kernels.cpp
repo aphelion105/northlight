@@ -23,7 +23,7 @@ static Old::Program legacy(const Program& p){
 template<bool Strict>static void compare(const Program& p,const Old::Program& old,const Four input[16],const float* bank,bool alias){
     Four a={17,19,23,29},b=a,oracle=a;const bool ra=Old::evaluateFast<Strict>(old,input,bank,a),rb=evaluateFast<Strict>(p,input,bank,b),ro=evaluate<Strict>(p,input,bank,oracle);
     assert(ra==rb&&ra==ro);assert(p.kernel.skin==old.kernel.skin);if(ra){assert(!std::memcmp(a.data(),b.data(),16)&&!std::memcmp(a.data(),oracle.data(),16));++successes;}else ++failures;
-    if(p.kernel.singleSkin()||p.kernel.commutedSkin()||p.kernel.worldSkin()||(p.kernel.evaluator==Kernel::WeightedR0||p.kernel.evaluator==Kernel::WeightedR0Commuted)){assert(!std::memcmp(a.data(),b.data(),16));++newOutputChecks;}
+    if(p.kernel.rigidMove||p.kernel.singleSkin()||p.kernel.commutedSkin()||p.kernel.worldSkin()||(p.kernel.evaluator==Kernel::WeightedR0||p.kernel.evaluator==Kernel::WeightedR0Commuted)){assert(!std::memcmp(a.data(),b.data(),16));++newOutputChecks;}
     if constexpr(!Strict)if(p.kernel.singleSkin()){Four result={17,19,23,29};const auto control=singleSkinControl(p,bank);const bool rc=evaluateSingleSkin<true>(p,input,bank,result,&control);assert(rc==ra&&!std::memcmp(a.data(),result.data(),16));++preparedChecks;
         Four inNew[2]={input[0],input[1]},inOld[16];std::memcpy(inOld,input,sizeof inOld);const bool alias=evaluateSingleSkin<true>(p,inNew,bank,inNew[0],&control),oldAlias=Old::evaluateFast(old,inOld,bank,inOld[0]);assert(alias==oldAlias&&!std::memcmp(inNew[0].data(),inOld[0].data(),16));++preparedChecks;}
     ++comparisons;strictChecks+=Strict;
@@ -92,6 +92,19 @@ int main(int argc,char** argv){
     auto fixture=[&](const auto& words,const char* name,bool expected){Program p;assert(compile(words,std::size(words),p));assert(bool(p.kernel.singleSkin()||p.kernel.commutedSkin())==expected);sample(p,4096);batchBounds(p);if(expected)mutations(p);targets.push_back({name,std::move(p)});};
     fixture(ClientShaders::OneBoneVs3,"single-sm3-w-first",true);fixture(ClientShaders::OneBoneVs3WLast,"single-sm3-w-last",true);fixture(ClientShaders::OneBoneVs3WMid,"single-sm3-w-mid",true);fixture(ClientShaders::OneBoneVs2,"single-sm2",true);fixture(ClientShaders::NoBoneVs3,"rigid-control",false);
     // VS1 retains its distinct floor addressing. Current-pose definitions may override any palette row.
+    for(unsigned w=0;w<4;++w){
+        Program rigid;rigid.major=w<2?2:3;rigid.inputs.push_back({0,0,0});rigid.definitions.push_back({0,{1,2,0,0}});
+        for(unsigned j=0;j<3;++j)rigid.operations.push_back({9,0x80000000u|(1u<<(16+j)),{{0xa0e4001fu+j},{0x90e40000u}}});
+        rigid.operations.insert(rigid.operations.begin()+w,Operation{1,0x80080000u,{{0xa0000000u}}});
+        buildKernel(rigid);assert(rigid.kernel.rigidMove==w+1&&rigid.kernel.evaluator==Kernel::Generic&&!rigid.kernel.skin);
+        sample(rigid,4096);
+        if(!w)targets.push_back({"rigid-row-projection",rigid});
+        auto changed=rigid;changed.definitions.push_back({31,{2,3,4,5}});buildKernel(changed);assert(!changed.kernel.rigidMove);sample(changed,64);
+        changed=rigid;changed.operations[w?0:1].source[1].token^=1u<<16;buildKernel(changed);assert(!changed.kernel.rigidMove);
+        changed=rigid;changed.operations[w?0:1].source[0].token|=0x2000;buildKernel(changed);assert(!changed.kernel.rigidMove);
+        changed=rigid;changed.definitions.clear();buildKernel(changed);assert(!changed.kernel.rigidMove);
+        changed=rigid;changed.definitions[0].value[0]=0.f;sample(changed,64);
+    }
     auto sm1=targets[0].second;sm1.major=1;for(auto& o:sm1.operations){if(o.code==46)o.code=1;for(auto& s:o.source)s.address=0;}buildKernel(sm1);assert(sm1.kernel.singleSkin());sample(sm1,4096);batchBounds(sm1);
     auto overridden=targets[0].second;overridden.definitions.push_back({31,{2,3,4,5}});overridden.definitions.push_back({0,{2,1,0,0}});buildKernel(overridden);sample(overridden,4096);batchBounds(overridden);
     FILE* f=std::fopen(argv[1],"rb");assert(f);uint32_t bytes;unsigned programs=0,compiled=0,single=0,commuted=0,oldWeighted=0,newWeighted=0,world=0,body=0,majors[4]={};

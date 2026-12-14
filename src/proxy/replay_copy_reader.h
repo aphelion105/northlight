@@ -3,6 +3,7 @@
 #include "upload_lock.h"
 #include "lock_meter_readback.h"
 #include "replay_copies.h"
+#include "replay_mapped_read.h"
 #include <utility>
 #ifdef NORTHLIGHT_REPLAY_STAND
 #include "capture_work_audit.h"
@@ -35,7 +36,7 @@ template<class B> class Reader {
     Slot* pinned=nullptr;
     std::vector<unsigned char> uploaded;
     std::shared_ptr<const unsigned char> leased;
-    bool uploadHeld=false;
+    bool uploadHeld=false,mappedDynamic=false;
 #ifdef NORTHLIGHT_REPLAY_STAND
     using Path=NorthlightCaptureWork::Route::ReadPath;
     void audit(Path path,UINT offset,UINT bytes,bool ok=true)const{
@@ -46,11 +47,19 @@ public:
     explicit Reader(B* b):buffer{b}{}
     Reader(const Reader&)=delete;Reader& operator=(const Reader&)=delete;
     ~Reader(){if(pinned)unpin(*pinned);}
+    bool streaming(std::size_t n)const{return buffer.held&&NorthlightMappedRead::use(mappedDynamic,n);}
+    // For copy sites which compare data before deciding whether to keep it.
+    void copyBytes(void* dst,const void* source,std::size_t n)const{
+        if(streaming(n))
+            NorthlightMappedRead::stream(static_cast<unsigned char*>(dst),static_cast<const unsigned char*>(source),n);
+        else std::memcpy(dst,source,n);
+    }
     // A caller that needs an owned contiguous copy can supply its final storage.
-    // Only the upload gather path writes it; leases and backend locks still return their own bytes.
+    // Upload gathers and native streaming loads can write that storage directly.
     HRESULT lock(UINT off,UINT size,void** out,std::vector<unsigned char>* destination=nullptr) try {
         B* const b=buffer.b;
         if(!b||!out||buffer.held||pinned||uploadHeld)return D3DERR_INVALIDCALL;
+        mappedDynamic=false;
         if(enabled.load(std::memory_order_relaxed)){
             Slot* slot=nullptr;bool fill=false;
             if(const unsigned char* bytes=readOrBeginFill(b,off,size,slot,fill,destination?destination:&uploaded,&leased,destination!=nullptr)){
@@ -61,6 +70,7 @@ public:
 #endif
                 *out=const_cast<unsigned char*>(bytes);served(size);return D3D_OK;
             }
+            mappedDynamic=slot&&slot->nativeDynamic;
             if(fill){
                 struct PendingFill {
                     Slot* slot;
@@ -75,7 +85,14 @@ public:
 #endif
                 if(!FAILED(hr)){
                     NorthlightLockMeter::readBack(b,slot->size);
-                    if(all){const auto* bytes=static_cast<const unsigned char*>(all);slot->data.assign(bytes,bytes+slot->size);ok=true;}
+                    if(all){
+                        const auto* bytes=static_cast<const unsigned char*>(all);
+                        if(NorthlightMappedRead::use(mappedDynamic,slot->size)){
+                            slot->data.resize(slot->size);
+                            NorthlightMappedRead::stream(slot->data.data(),bytes,slot->size);
+                        }else slot->data.assign(bytes,bytes+slot->size);
+                        ok=true;
+                    }
                     if(FAILED(whole.unlock()))ok=false;
                 }
                 if(endFill(*std::exchange(pending.slot,nullptr),ok)){
@@ -92,7 +109,14 @@ public:
 #ifdef NORTHLIGHT_REPLAY_STAND
         audit(Path::Buffer,off,size,SUCCEEDED(hr));
 #endif
-        if(!FAILED(hr))NorthlightLockMeter::readBack(b,size);
+        if(!FAILED(hr)){
+            NorthlightLockMeter::readBack(b,size);
+            if(destination&&*out&&NorthlightMappedRead::use(mappedDynamic,size)){
+                destination->resize(size);
+                NorthlightMappedRead::stream(destination->data(),static_cast<const unsigned char*>(*out),size);
+                *out=destination->data();
+            }
+        }
         return hr;
     } catch(...){
         unlock();

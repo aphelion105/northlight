@@ -12,7 +12,10 @@
 #include <thread>
 
 static bool refuseAllocations=false,frameCleared=false;
-void* operator new(std::size_t n){assert(!refuseAllocations);if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
+// Batch retirement is optional. Reject its owner allocation to exercise
+// the production synchronous cleanup when no headroom remains.
+static unsigned refused=0;
+void* operator new(std::size_t n){if(refuseAllocations){++refused;throw std::bad_alloc();}if(void* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
 void operator delete(void* p)noexcept{std::free(p);}
 void operator delete(void* p,std::size_t)noexcept{std::free(p);}
 struct PressureInteger {long long QuadPart=0;};
@@ -66,14 +69,27 @@ struct EmptyGPU {
     void setLimit(size_t bytes){assert(frameCleared);limit=bytes;}
 };
 struct EmptyScene {
-    struct Native {size_t limit=SIZE_MAX;void setTotalLimit(size_t bytes){assert(frameCleared);limit=bytes;}} native;
     EmptyGPU materials,shadows;
+    struct Native {
+        EmptyGPU &materials,&shadows;
+        static constexpr size_t MaterialLimit=32u<<20,ShadowLimit=64u<<20;
+        enum class Consumer {Material, Shadow};
+        bool memoryEpisode_=false;
+        size_t limit=SIZE_MAX,materialLimit_=MaterialLimit;
+        void setTotalLimit(size_t bytes){assert(frameCleared);limit=bytes;}
+        size_t defaultLimit(Consumer lane)const{return lane==Consumer::Material?MaterialLimit:ShadowLimit;}
+        void setLimit(Consumer lane,size_t bytes){(lane==Consumer::Material?materials:shadows).setLimit(bytes);}
+#include "native_pressure_policy.h"
+    } native{materials,shadows};
 #include "scene_pressure_policy.h"
 };
 struct WorldRenderer {
     NorthlightDrawSnapshot::Frame replaySnapshots;EmptyTerrain terrainBoundsCache;EmptyScene sceneStorage;EmptyScene* gpuScene=&sceneStorage;EmptyGPU& replayGpuCache=sceneStorage.shadows;EmptyState stateBlocks;
     struct Replay{};std::vector<Replay> freeReplays;size_t pooledSnapshotBytes=0;
-    bool memoryPressure=false;unsigned quiesces=0,meshTrims=0,rigidClears=0,capUpdates=0,pointKeepClears=0;
+    bool memoryPressure=false,memoryTerrainHalved=false;
+    // This fixture has a drawable scene and never enters mesh recovery.
+    void updateRecoveryCacheLimits(){terrainBoundsCache.setPersistentByteLimit((memoryTerrainHalved?16u:32u)<<20);}
+    unsigned quiesces=0,meshTrims=0,rigidClears=0,capUpdates=0,pointKeepClears=0;
     std::atomic<bool> workerMemoryTrim{false},giMemoryTrim{false};
     std::shared_ptr<const NorthlightDrawSnapshot::Mesh> rigidHeld;
     void prepareQuiesce(){assert(frameCleared);++quiesces;}
@@ -92,16 +108,17 @@ struct MaterialConsumer {
     void setMemoryPressurePolicy(bool on,bool low,NorthlightStreaming::CpuRetirementBatch* =nullptr){critical=low;if(pressure!=on)setMemoryPressure(on);}
     void trimMemory(bool releaseReplay=true,NorthlightStreaming::CpuRetirementBatch* =nullptr){assert(frameCleared&&pressure&&releaseReplay==critical);++trims;}
 };
-struct Surface {unsigned resets=0;void reset(){assert(frameCleared);++resets;}};
+struct Surface {unsigned resets=0;void reset(){assert(frameCleared);++resets;}bool trimMemory(std::uint64_t){reset();return false;}};
 struct Water {unsigned releases=0;void releaseStateCache(){assert(frameCleared);++releases;}};
 struct Guard {
     bool on=true,half=true;unsigned completed=0;
     bool pressure()const{return on;}bool capsHalved()const{return half;}
+    void trimDeferred(){assert(false&&"empty retirement batch");}
     void trimCompleted(DWORD){++completed;}unsigned trims()const{return completed;}
 };
 struct Sampler {
     WorldRenderer* world;MaterialConsumer* materials;Guard* guard;unsigned requests=0;
-    void request(){assert(frameCleared&&guard->completed==requests+1&&materials->pressure&&materials->trims==requests+1);if(world)assert(world->quiesces==requests+1&&world->workerMemoryTrim&&world->giMemoryTrim);++requests;}
+    void request(){assert(frameCleared&&guard->completed==requests&&materials->pressure&&materials->trims==requests+1);if(world)assert(world->quiesces==requests+1&&world->workerMemoryTrim&&world->giMemoryTrim);++requests;}
 };
 struct Controller {
     WorldRenderer state;MaterialConsumer materials{state};WorldRenderer* world=&state;MaterialConsumer* autoBump=&materials;
@@ -136,10 +153,11 @@ static void one(const char* name,unsigned count,size_t payloadBytes,bool trim,in
         assert(c.state.replaySnapshots.sharedSourceParticipants()==3&&c.state.replaySnapshots.sharedSourceLimit()==((capOnly?74u:112u)<<20));
         c.state.rigidHeld=held;c.clearFrame();
         const bool recovery=episode==0;c.memoryGuard.on=!recovery;c.memoryGuard.half=!recovery;
-        trimLine[0]=workLine[0]=0;refuseAllocations=true;
+        trimLine[0]=workLine[0]=0;refused=0;refuseAllocations=true;
         const auto begin=std::chrono::steady_clock::now();c.boundary(trim,episode,caps);
         elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-begin).count();
         refuseAllocations=false;
+        assert(c.memoryGuard.completed==unsigned(trim));
         evictions=c.state.replaySnapshots.maintenance().snapshotEvictions;releasesAtBoundary=declaration.releases;
         after=c.state.replaySnapshots.sharedSourceBytes();cap=c.state.replaySnapshots.sharedSourceLimit();live=c.state.replaySnapshots.sourceLiveBytes();
         assert(NorthlightReplayCopies::store().pressure==!recovery&&NorthlightStream::memoryPressure.load()==!recovery);
@@ -163,6 +181,9 @@ static void one(const char* name,unsigned count,size_t payloadBytes,bool trim,in
             else assert(evictions>0&&after&&after<=(42u<<20)&&cap==(42u<<20)&&!c.materials.updates);
         }
         if(held){assert(held->streams[0].bytes.size()==payloadBytes&&std::all_of(held->streams[0].bytes.begin(),held->streams[0].bytes.end(),[](unsigned char x){return x==1;}));assert(live>=NorthlightSourceIdentity::allocationBytes<NorthlightDrawSnapshot::Mesh>(held->capacityBytes()));}
+        // Only the current order offers the live source pool to the batch.
+        // Old-order material cleanup already discarded it synchronously.
+        assert(refused==unsigned(trim&&count&&!oldAllowed));
         if(!oldAllowed)telemetry(trim);
         c.state.replaySnapshots.clearIndexCache();held.reset();c.state.rigidHeld.reset();assert(!c.state.replaySnapshots.sourceLiveObjects());
     }
@@ -172,6 +193,7 @@ static void one(const char* name,unsigned count,size_t payloadBytes,bool trim,in
 int main(int argc,char** argv){
     const bool oldAllowed=argc>1&&!std::strcmp(argv[1],"--old-order");
     const bool measure=argc>1&&!std::strcmp(argv[argc-1],"--measure");
+    (void)NorthlightStreaming::cpuRetirement();
     const unsigned repeats=measure?5:1;
     for(unsigned i=0;i<repeats;++i){
         one("populated",26,4u<<20,true,1,1,oldAllowed,measure);
@@ -180,5 +202,5 @@ int main(int argc,char** argv){
         one("cap-only",26,2u<<20,false,-1,1,oldAllowed,measure);
         one("recovery",26,4u<<20,false,0,0,oldAllowed,measure);
     }
-    std::puts("WORLD_PRESSURE_PASS actual_shared_pool escaped_payload live_charge declaration_owner_thread clear_once pressure_before_material_trim sampler_last unchanged_caps");
+    std::puts("WORLD_PRESSURE_PASS actual_shared_pool escaped_payload live_charge declaration_owner_thread clear_once pressure_before_material_trim sample_requested synchronous_fallback unchanged_caps");
 }

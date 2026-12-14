@@ -57,6 +57,11 @@ int main(){
     d.offset=UINT(-1);assert(!read());d.offset=16;
     cache.clear();for(unsigned i=0;i<5000;++i){++d.vb.identity;assert(read());}assert(cache.count()==4096&&d.vb.refs==1&&!d.indexReads);
     assert(cache.maintenance().coldScans==5000&&cache.maintenance().evictions==904&&!cache.maintenance().revisionScans);
+    const auto warmLocks=d.vb.locks;
+    cache.trim(true);assert(cache.count()==4096&&read()&&d.vb.locks==warmLocks&&!cache.bytesRead());
+    ++d.vb.revision;assert(read()&&d.vb.locks==warmLocks+1&&cache.maintenance().revisionScans==1);
+    ++d.vb.identity;assert(read()&&d.vb.locks==warmLocks+2&&cache.maintenance().evictions==1);
+    cache.trim(false);assert(!cache.count()&&!cache.bytesRead());
     // Nonindexed bounds include exactly the vertex count implied by topology.
     draw={D3DPT_TRIANGLELIST,0,0,0,4,1,false};assert(read()&&low[0]==4&&high[0]==6);
     draw.topology=D3DPT_TRIANGLESTRIP;draw.primitives=2;assert(read()&&high[0]==7);

@@ -159,7 +159,15 @@ struct TerrainCaptureDemandTest {
                 if(frame==3)owners.pop_back();
                 if(frame==4){owners.push_back(patch(nextOwner++,&ordered));++w.meshGeneration;w.fixedTerrain=std::make_shared<const std::set<std::pair<int,int>>>(std::set<std::pair<int,int>>{{0,0},{1,0},{2,0}});}
                 if(frame==6){w.liveTerrainGPU.clear();w.liveTerrainGeneration=0;}
-                std::shuffle(owners.begin(),owners.end(),random);upload(w,owners);
+                std::shuffle(owners.begin(),owners.end(),random);
+                if(frame==1&&nativeReplace){
+                    // The client has renamed a dynamic buffer without changing the geometry.
+                    auto names=owners;const auto& prior=w.uploadedTerrain.back();
+                    auto copy=std::make_shared<Snapshot>(*prior);
+                    copy->indices.reserve(prior->indices.allocatedBytes()/sizeof(uint16_t));
+                    *std::find(names.begin(),names.end(),prior)=copy;
+                    upload(w,names);assert(w.terrainUploadReused&&!w.terrainUploadBytes);
+                }else upload(w,owners);
                 for(unsigned shader=0;shader<3;++shader)for(unsigned mask=0;mask<(shader==1?1u:3u);++mask){
                     must(d->SetVertexShader(vertex[shader]));must(d->SetPixelShader(pixel[shader]));const auto result=image(w,target,samples,shader,mask);
                     for(size_t i=0;i<result.size();i+=4){float f;std::memcpy(&f,result.data()+i,4);assert(std::isfinite(f));covered+=f<.99f;}

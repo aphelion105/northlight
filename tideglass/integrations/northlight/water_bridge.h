@@ -28,7 +28,7 @@ WaterHostFrameRef SelectNorthlightWaterFrame(const WaterHostFrameRef* captured, 
     return queued ? WaterHostFrameRef() : direct();
 }
 
-inline WaterHostFrameRef CaptureNorthlightWater(const D3DVIEWPORT9& viewport,WaterHostTextureMap map=nullptr,void* context=nullptr)
+inline WaterHostFrameRef CaptureNorthlightWater(const D3DVIEWPORT9& viewport,WaterHostTextureMap map=nullptr,void* context=nullptr,WaterHostInputReader readInput=nullptr)
 {
     if (!northlightWaterSettings.Open()) return {};
     WaterHostCamera camera = {};
@@ -40,7 +40,7 @@ inline WaterHostFrameRef CaptureNorthlightWater(const D3DVIEWPORT9& viewport,Wat
                            camera.view, sizeof(camera.view), &read) || read != sizeof(camera.view) ||
         !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(projectionAddress),
                            camera.projection, sizeof(camera.projection), &read) || read != sizeof(camera.projection)) return {};
-    return northlightWaterSettings.Module().Capture(camera,map,context);
+    return northlightWaterSettings.Module().Capture(camera,map,context,readInput);
 }
 
 class NorthlightWaterBridge

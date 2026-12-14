@@ -18,6 +18,7 @@ import northlight_paths as fp
 parser = argparse.ArgumentParser(__doc__)
 parser.add_argument('--baseline-ref')
 parser.add_argument('--pairs', type=int, default=5)
+parser.add_argument('--native-reads', action='store_true', help='Exercise the native D3D9 upload and readback paths')
 args = parser.parse_args()
 assert 1 <= args.pairs <= 12
 out = fp.output_dir()/'range-capture';out.mkdir(parents=True, exist_ok=True)
@@ -37,6 +38,8 @@ watched = [p for p in fp.SRC.rglob('*') if p.is_file()]+[Path(__file__), fp.TEST
 inputs = {str(p): sha(p) for p in watched}
 backend = Path(os.environ.get('NORTHLIGHT_TEST_D3D9', fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'))
 env = fp.zig_env();env['DXVK_LOG_PATH'] = str(out)
+if args.native_reads:
+    env['NORTHLIGHT_RANGE_NATIVE_READS'] = '1'
 executables = {}
 patterns = ('sparse', 'immutable', 'dense', 'discard')
 for name, root in roots.items():
@@ -65,6 +68,6 @@ if args.baseline_ref:
 summary = {pattern: {name: statistics.median(float(row['cpuMs']) for row in rows if row['name'] == name and row['pair'] and row['pattern'] == pattern) for name in roots} for pattern in patterns} if rows else {}
 assert all(sha(Path(p)) == digest for p, digest in inputs.items()), 'Inputs changed during validation'
 (out/'validation.json').write_text(json.dumps({'pass': True, 'inputs': inputs, 'backend_sha256': sha(backend),
-    'rows': rows, 'median_cpu_ms': summary, 'game_launched': False,
+    'rows': rows, 'native_reads': args.native_reads, 'median_cpu_ms': summary, 'game_launched': False,
     'scope': 'CPU snapshot and position-bounds capture for 96 mutable-buffer draws and three shared consumers; includes source writes; excludes shader admission, poses and game FPS.'}, indent=2)+'\n')
 print(json.dumps(summary, indent=2))

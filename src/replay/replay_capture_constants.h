@@ -217,7 +217,7 @@ bool captureBlocks(Replay& p,const Replay* previous,const Source& source,Fetch&&
     if(BlockReuse&&usable&&E::sameBanks(previous->constantStamp,now,u.booleans.count,u.integers.count)){
         const unsigned lo=u.floats.first,hi=lo+u.floats.count;unsigned first=lo,last=lo;
         E::dirtySpan(previous->constantStamp,now,lo,hi,first,last);
-        bool shared=first==last;float* owned=nullptr;
+        bool shared=first==last,complete=false;float* owned=nullptr;
         if(!shared){
             // The same draw can lend a contiguous dirty span under the gate.
             // Compare it before acquiring a writable 4 KiB replay bank. The
@@ -237,11 +237,21 @@ bool captureBlocks(Replay& p,const Replay* previous,const Source& source,Fetch&&
                 if(!shared){
                     owned=Storage::writeFloats(p);
                     if(!owned)return false;
-                    std::memcpy(owned+4*first,rows,bytes);
+                    // When a large palette changes, the last packet's clean
+                    // rows may be cold. Prefer one contiguous copy of this
+                    // draw's certified bank. A partial loan cannot prove the
+                    // edges, so retain the two clean slices in that case.
+                    if(u.floats.count>=64&&(first!=lo||last!=hi)){
+                        if(const void* all=borrowFloats(lo,u.floats.count)){
+                            std::memcpy(owned+4*lo,all,std::size_t(u.floats.count)*16);
+                            complete=true;
+                        }
+                    }
+                    if(!complete)std::memcpy(owned+4*first,rows,bytes);
                 }
             }
         }
-        if(!shared){
+        if(!shared&&!complete){
             std::memcpy(owned+4*lo,previous->constants+4*lo,std::size_t(first-lo)*16);
             std::memcpy(owned+4*last,previous->constants+4*last,std::size_t(hi-last)*16);
         }

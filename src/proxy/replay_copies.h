@@ -100,18 +100,31 @@ struct Store {
     std::vector<unsigned char> spare;bool recycling=false;
     bool native=false,pressureUploadHeadroom=false;
     std::size_t uploadBytes=0;
-    NorthlightIntrusiveLRU::List<Slot> uploaded;
+    // Managed buffers can be read from system memory. A miss on a dynamic
+    // index buffer, even for a few triangles, can drain the native D3D9 queue.
+    // On x86 evict cheap copies first within the same shared byte limit.
+    // Native x86 index-buffer read locks can stall until queued draws
+    // finish. Evict static data first, dynamic vertices next and indices
+    // last. All three lists still share one hard byte allowance.
+    NorthlightIntrusiveLRU::List<Slot> uploaded[3];
+    auto& uploadsFor(const Slot& c){
+        return uploaded[sizeof(void*)==4&&c.nativeDynamic?(c.vertex?1:2):0];
+    }
+    Slot* oldestUpload()const{
+        for(const auto& list:uploaded)if(auto* slot=list.oldest())return slot;
+        return nullptr;
+    }
     std::uint64_t uploadHits=0,uploadServed=0,uploadLeased=0,uploadLeasedBytes=0,uploadDirectBytes=0;
     std::size_t uploadLimit()const{
         if(!native)return 0;
-        if(pressure)return sizeof(void*)==4?(pressureUploadHeadroom?kCapBytes/2:kCapBytes/4):0;
-        return (sizeof(void*)==8?32u:8u)<<20;
+        if(pressure)return sizeof(void*)==4?(pressureUploadHeadroom?10u:6u)<<20:0;
+        return (sizeof(void*)==8?32u:24u)<<20;
     }
     std::uint64_t copyLimit()const{
         // Exact replayed writes avoid synchronizing with the native driver
         // while competing for the same pressure budget as whole-buffer reads.
-        if(pressure)return native&&sizeof(void*)==4?kCapBytes/4:kCapBytes/2;
-        return native?(sizeof(void*)==8?96u:32u)<<20:kCapBytes;
+        if(pressure)return native&&sizeof(void*)==4?2u<<20:kCapBytes/2;
+        return native?(sizeof(void*)==8?96u:16u)<<20:kCapBytes;
     }
     std::uint64_t largeCap()const{return native?(sizeof(void*)==8?128u:64u)<<20:kLargeCapBytes;}
     Refusals refusals;
@@ -125,7 +138,7 @@ inline void pinRef(Slot& c){++c.pins;if(c.owner)c.ref(c.owner,true);}   // a pin
 namespace detail {
 namespace M=NorthlightLockMeter;
 inline void clearUploads(Store& s,Slot& c){
-    if(c.uploads){s.uploaded.remove(c);s.uploadBytes-=c.uploads->capacity();c.uploads.reset();}
+    if(c.uploads){s.uploadsFor(c).remove(c);s.uploadBytes-=c.uploads->capacity();c.uploads.reset();}
 }
 inline void gauges(Store& s){auto& m=M::state();m.copyResidentBytes.store(s.used,std::memory_order_relaxed);m.copyResidentBuffers.store(s.list.size(),std::memory_order_relaxed);m.copyCapBytes.store(s.cap,std::memory_order_relaxed);m.copyLargeBytes.store(s.largeUsed,std::memory_order_relaxed);}
 enum class Why{Invalidate,Evict,Silent};
@@ -335,10 +348,11 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
         return;
     }
     if(!c.uploads){
-        c.uploads.reset(new(std::nothrow) NorthlightStream::BufferRangeShadow(streamedVertex?itemLimit:0));
+        const bool pageRounded=streamedVertex||(sizeof(void*)==4&&c.nativeDynamic&&!c.vertex);
+        c.uploads.reset(new(std::nothrow) NorthlightStream::BufferRangeShadow(pageRounded?itemLimit:0));
         if(!c.uploads)return;
-        s.uploaded.append(c);
-    }else s.uploaded.touch(c);
+        s.uploadsFor(c).append(c);
+    }else s.uploadsFor(c).touch(c);
     // Grass can be drawn immediately after its first upload. Retain the recent
     // source even before the first bounds query, within the same byte budget.
     // Keep more small streamed rows within the same x86 address-space
@@ -346,7 +360,7 @@ inline void publishUpload(Slot& c,UINT offset,UINT size,const unsigned char* sou
     constexpr auto minimum=sizeof(void*)==4?1024u:NorthlightStream::RangeShadowMinAllocation;
     const auto requested=c.uploads->spanCapacity(size,minimum);
     while(!c.uploads->covers(offset,size)&&budget-s.uploadBytes<requested){
-        auto* victim=s.uploaded.oldest();
+        auto* victim=s.oldestUpload();
         if(!victim||victim==&c)break;
         detail::clearUploads(s,*victim);
     }
@@ -368,14 +382,14 @@ inline const unsigned char* readOrBeginFill(const void* key,UINT off,UINT size,S
         if(lease&&c.uploads){
             *lease=c.uploads->lease(off,size);
             if(*lease){
-                s.uploaded.touch(c);++s.uploadHits;s.uploadServed+=size;++s.uploadLeased;s.uploadLeasedBytes+=size;
+                s.uploadsFor(c).touch(c);++s.uploadHits;s.uploadServed+=size;++s.uploadLeased;s.uploadLeasedBytes+=size;
                 slot=nullptr;
                 return lease->get();
             }
         }
         if(c.uploads&&c.uploads->covers(off,size)){
             try{uploaded->resize(size);}catch(const std::bad_alloc&){return nullptr;}
-            c.uploads->read(uploaded->data(),off,size);s.uploaded.touch(c);
+            c.uploads->read(uploaded->data(),off,size);s.uploadsFor(c).touch(c);
             ++s.uploadHits;s.uploadServed+=size;
             if(destination)s.uploadDirectBytes+=size;
             slot=nullptr; // The destination owns these bytes independently of later writes.
@@ -400,14 +414,14 @@ inline bool endFill(Slot& c,bool ok){
 inline void setPressureUploadHeadroom(bool on){
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
     s.pressureUploadHeadroom=s.pressure&&on;
-    while(s.uploadBytes>s.uploadLimit())detail::clearUploads(s,*s.uploaded.oldest());
+    while(s.uploadBytes>s.uploadLimit())detail::clearUploads(s,*s.oldestUpload());
 }
 // The memory guard evicts whole-buffer copies down to the pressure cap.
 inline void setPressure(bool on){
     Store& s=store();std::lock_guard<std::mutex> g(s.m);
     if(on!=s.pressure){s.pressure=on;s.pressureUploadHeadroom=false;s.largeBlockUntil=s.frame+kLargeBackoffFrames;}   // either edge: no large grant for kLargeBackoffFrames
     s.cap=s.copyLimit();
-    while(s.uploadBytes>s.uploadLimit())detail::clearUploads(s,*s.uploaded.oldest());
+    while(s.uploadBytes>s.uploadLimit())detail::clearUploads(s,*s.oldestUpload());
     if(on){std::vector<Slot*> big;for(Slot* c:s.list)if(c->large)big.push_back(c);   // (drop() edits the list)
            for(Slot* c:big){if(c->pins)c->dropAtUnpin=true;else detail::drop(s,*c,detail::Why::Evict);}}
     while(s.used>s.cap&&detail::evictOne(s)){}

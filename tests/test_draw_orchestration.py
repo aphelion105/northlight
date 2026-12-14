@@ -14,7 +14,7 @@ def member(text,signature):
 def members(text):
  signatures=['template<class Draw> void captureModelNormals(', 'template<class Capture,class Draw> HRESULT drawHook(']
  signatures+=['HRESULT STDMETHODCALLTYPE '+name+'(' for name in ['DrawPrimitive','DrawIndexedPrimitive','DrawPrimitiveUP','DrawIndexedPrimitiveUP']]
- for optional in ['template<class Capture> void prepareDraw(', 'template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(']:
+ for optional in ['bool hybridNormalAlpha()', 'template<class Capture> void prepareDraw(', 'template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(']:
   if optional in text:signatures.insert(0,optional)
  return '\n'.join(member(text,s) for s in signatures)
 source=fp.src('renderer.cpp');capture_route=fp.src('draw_capture_route.h');fixture=fp.TESTS/'draw_orchestration.cpp';inputs={str(f):hashlib.sha256(f.read_bytes()).hexdigest() for f in [source,fp.src('device_draw_submission.inl'),capture_route,fixture,Path(__file__)]}

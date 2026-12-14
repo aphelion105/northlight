@@ -13,6 +13,8 @@
 #include <vector>
 #include "lock_meter.h"
 #include "source_identity.h"
+#include "terrain_indices.h"
+#include <type_traits>
 
 namespace NorthlightLiveTerrainGPU {
 struct DriverTiming {double createMs=0,lockMs=0,copyMs=0,unlockMs=0;};
@@ -248,7 +250,16 @@ public:
     // After a successful prepare() and before any other call: pointCount+directionalCount indices.
     void write(uint32_t* out)const noexcept{
         const auto append=[&](const Prepared& p){
-            for(auto index:p.source->indices)*out++=uint32_t(index)+p.entry->range.first;
+            const auto base=p.entry->range.first;
+            const auto& indices=p.source->indices;
+            // Resolve shared storage and index width once. The tight loop
+            // can widen and rebase a vector of indices per iteration.
+            if constexpr(std::is_same_v<std::decay_t<decltype(indices)>,NorthlightTerrainIndices::Indices>){
+                indices.visit([&](const auto* data,size_t count){
+                    for(size_t i=0;i<count;++i)out[i]=uint32_t(data[i])+base;
+                    out+=count;
+                });
+            }else for(auto index:indices)*out++=uint32_t(index)+base;
         };
         for(const auto& p:prepared_)append(p);
         for(const auto& p:prepared_){

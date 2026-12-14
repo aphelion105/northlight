@@ -7,6 +7,10 @@
 #include <cstring>
 #if defined(__SSE2__)
 #include <emmintrin.h>
+#if defined(_WIN32) && defined(__i386__) && (defined(__clang__) || defined(__GNUC__))
+#include <smmintrin.h>
+#include "replay_mapped_read.h"
+#endif
 #endif
 
 namespace NorthlightPositionBounds {
@@ -53,5 +57,65 @@ inline bool scanPositions(const void* data,std::size_t count,std::size_t stride,
 #else
     return detail::scanPositionsScalar(data,count,stride,low,high);
 #endif
+}
+
+#if defined(__SSE2__) && defined(_WIN32) && defined(__i386__) && (defined(__clang__) || defined(__GNUC__))
+// The first three lanes lie in one aligned transaction. Ignore the fourth
+// lane and always fetch the last XYZ separately so it can end at the lock
+// boundary. Preserve input order across tiles, including signed-zero ties.
+__attribute__((target("sse4.1"),noinline))
+inline bool scanAlignedPositions(const unsigned char* data,std::size_t count,std::size_t stride,float* low,float* high){
+    constexpr std::size_t tile=128;
+    alignas(16) __m128i xyz[tile];
+    for(unsigned k=0;k<3;++k){low[k]=FLT_MAX;high[k]=-FLT_MAX;}
+    _mm_mfence();
+    while(count){
+        const auto n=std::min(count,tile);
+        const auto full=n-(n==count);
+        for(std::size_t i=0;i<full;++i){
+            auto* p=reinterpret_cast<__m128i*>(const_cast<unsigned char*>(data+i*stride));
+            xyz[i]=_mm_stream_load_si128(p);
+        }
+        if(full<n)std::memcpy(&xyz[full],data+full*stride,12);
+        float a[3],b[3];
+        if(!scanPositions(xyz,n,sizeof(xyz[0]),a,b)){_mm_mfence();return false;}
+        for(unsigned k=0;k<3;++k){low[k]=std::min(low[k],a[k]);high[k]=std::max(high[k],b[k]);}
+        count-=n;
+        if(count)data+=n*stride;
+    }
+    _mm_mfence();
+    return true;
+}
+
+// Packed declarations (notably 36-byte models) put XYZ across aligned
+// lanes. Stage bounded contiguous tiles from the existing mapped range.
+// Advancing by whole vertices keeps the same ordered reduction as above.
+inline bool scanPackedPositions(const unsigned char* data,std::size_t count,std::size_t stride,float* low,float* high){
+    alignas(64) unsigned char staging[4096];
+    const auto tile=sizeof(staging)/stride;
+    for(unsigned k=0;k<3;++k){low[k]=FLT_MAX;high[k]=-FLT_MAX;}
+    while(count){
+        const auto n=std::min(count,tile);
+        const auto bytes=n==count?(n-1)*stride+12:n*stride;
+        NorthlightMappedRead::stream(staging,data,bytes);
+        float a[3],b[3];
+        if(!scanPositions(staging,n,stride,a,b))return false;
+        for(unsigned k=0;k<3;++k){low[k]=std::min(low[k],a[k]);high[k]=std::max(high[k],b[k]);}
+        count-=n;
+        if(count)data+=bytes;
+    }
+    return true;
+}
+#endif
+inline bool scanMappedPositions(const void* data,std::size_t count,std::size_t stride,float* low,float* high,bool streaming){
+#if defined(__SSE2__) && defined(_WIN32) && defined(__i386__) && (defined(__clang__) || defined(__GNUC__))
+    if(streaming&&count>=16&&stride>=16&&stride<=64&&((reinterpret_cast<std::uintptr_t>(data)|stride)&15u)==0)
+        return scanAlignedPositions(static_cast<const unsigned char*>(data),count,stride,low,high);
+    if(streaming&&count>=16&&stride>=12&&stride<=64)
+        return scanPackedPositions(static_cast<const unsigned char*>(data),count,stride,low,high);
+#else
+    (void)streaming;
+#endif
+    return scanPositions(data,count,stride,low,high);
 }
 }

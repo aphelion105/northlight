@@ -84,7 +84,7 @@ constexpr float kRingMapArea = 2.0f * kSplashReach;
 // A splash makes a ring only on water or ground within this height of it (not on a roof or a rock above the water).
 constexpr float kRingSurfaceHeight = 0.75f;
 // A ring's reach and width on the map (rain_rings.hlsli: kRingReach + kRingWidth).
-constexpr float kRingExtent = 0.955f;
+constexpr float kRingExtent = kSplashQuadExtent;
 // Longer gaps than this (a loading screen, a pause) count as this long for the puddles' filling and drying.
 constexpr double kLongestWetnessStep = 1.0;
 constexpr UINT kRippleCells = 1024;

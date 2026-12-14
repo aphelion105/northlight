@@ -29,8 +29,8 @@ struct Kernel {
     enum Evaluator:std::uint8_t {Generic,SingleFirst,SingleIndexFirst,WeightedCommuted,Weighted,WeightedR0,WeightedR0Commuted,
         SingleWorldFirst,SingleWorldIndexFirst,WeightedWorld,WeightedWorldCommuted};
     std::vector<Op> ops;std::vector<std::uint8_t> cleared;
-    unsigned inputMask:17,valid:1,skin:1,evaluator:4; /* skin alone also authorizes the existing envelope. */
-    Kernel():inputMask(0x10000u),valid(false),skin(false),evaluator(Generic){}
+    unsigned inputMask:17,valid:1,skin:1,evaluator:4,rigidMove:3; /* skin alone also authorizes the existing envelope. */
+    Kernel():inputMask(0x10000u),valid(false),skin(false),evaluator(Generic),rigidMove(0){}
     bool singleSkin()const{return evaluator==SingleFirst||evaluator==SingleIndexFirst;}
     bool commutedSkin()const{return evaluator==WeightedCommuted;}
     bool worldSkin()const{return evaluator>=SingleWorldFirst&&evaluator<=WeightedWorldCommuted;}
@@ -110,6 +110,24 @@ inline void buildKernel(Program& p){
             case Kernel::WeightedR0:k.evaluator=Kernel::WeightedWorld;break;
             case Kernel::WeightedR0Commuted:k.evaluator=Kernel::WeightedWorldCommuted;break;
             default:break;}}
+    }
+    // Rigid models often issue three DP4 instructions and a homogeneous
+    // MOV. The MOV can be interleaved. Keep all eligibility and palette
+    // classification unchanged and accelerate only this exact arithmetic.
+    if(!p.textureCoordinates&&p.positionRegister==0&&p.major>=2&&p.major<=3&&k.ops.size()==4){
+        unsigned axis=0,move=0;
+        for(unsigned i=0;i<4;++i){
+            const auto& op=p.operations[i];
+            const auto* s=op.source;
+            if(s[0].address||s[1].address||s[2].address||s[2].token){move=0;break;}
+            if(!move&&op.code==1&&op.destination==0x80080000u&&s[0].token==0xa0000000u&&
+               !s[1].token&&k.ops[i].source[0].definition>=0){move=i+1;continue;}
+            if(axis>=3||op.code!=9||op.destination!=(0x80000000u|(1u<<(16+axis)))||
+               s[0].token!=0xa0e4001fu+axis||s[1].token!=0x90e40000u||
+               k.ops[i].source[0].definition>=0){move=0;break;}
+            ++axis;
+        }
+        if(axis==3)k.rigidMove=move;
     }
     k.valid=p.positionRegister<33;p.kernel=std::move(k);
 }
@@ -318,6 +336,22 @@ template<bool Prepared=false,bool ByteIndex=false> inline bool evaluateSingleSki
 template<bool Strict=false> inline bool evaluateFast(const Program& p,const Four inputs[16],const float* constants,Four& viewPosition){
     NO_FUSED_MULTIPLY_ADD
     const Kernel& kernel=p.kernel;if(!kernel.valid||kernel.ops.size()!=p.operations.size())return evaluate<Strict>(p,inputs,constants,viewPosition);
+    if(kernel.rigidMove){
+        // Keep the initial +0 and operand order, including signed zeros.
+        // On exceptional input let the interpreter own its exact failure
+        // and output semantics. Do not write to a possible input alias early.
+        Four result;
+        result[3]=p.definitions[std::size_t(kernel.ops[kernel.rigidMove-1].source[0].definition)].value[0];
+        for(unsigned axis=0;axis<3;++axis){
+            Four row;std::memcpy(row.data(),constants+4*(31+axis),16);
+            float sum=0;
+            for(unsigned j=0;j<4;++j)sum+=row[j]*inputs[0][j];
+            result[axis]=sum;
+        }
+        if(std::isfinite(result[0])&&std::isfinite(result[1])&&std::isfinite(result[2])&&std::isfinite(result[3])){
+            viewPosition=result;return std::fabs(result[3]-1.f)<.0001f;
+        }
+    }
     if(kernel.evaluator!=Kernel::Generic){
         if constexpr(Strict)if(!kernel.skin)return evaluate<true>(p,inputs,constants,viewPosition);
         if(kernel.worldSkin()){

@@ -111,8 +111,30 @@ struct NativeCache:NativeCacheStorage,NorthlightGpuScene::NativeClient {
 };
 void logf(const char*,...){}
 template<class T>void drop(T*& p){if(p)p->Release();p=nullptr;}
+namespace NorthlightTrackedBuffers {
+ static IDirect3DVertexBuffer9* vertex=nullptr;
+ static IDirect3DIndexBuffer9* index=nullptr;
+ static bool retainIndexedSource(const NorthlightCaptureMetadata::IndexedSource&,IDirect3DVertexBuffer9*& vb,IDirect3DIndexBuffer9*& ib){
+  if(!vertex||!index)return false;
+  vb=vertex;ib=index;vb->AddRef();ib->AddRef();return true;
+ }
+}
 class WorldRenderer {public:
+ struct Mirror {
+  bool enabled=true,recording=false,owner=true;
+  struct {std::atomic<bool> exclusive{true};} gate;
+  bool heldByThisThread()const{return owner;}
+ } gameMirror;
+ struct {Mirror* mirror=nullptr;} constantEpochSource;
+ bool boundedSceneEntry=false;
+ struct Snapshots {
+  bool indexedSource(const NorthlightDrawSnapshot::Mesh&,IDirect3DVertexDeclaration9*,NorthlightCaptureMetadata::IndexedSource& source){
+   source.stride=24;source.offset=48;source.start=3;source.base=-2;source.minimum=4;return true;
+  }
+ } replaySnapshots;
  struct Replay {
+  D3DPRIMITIVETYPE type=D3DPT_TRIANGLELIST;
+  IDirect3DVertexDeclaration9* decl=nullptr;UINT count=0,vertices=0;
   std::shared_ptr<const NorthlightDrawSnapshot::Mesh> shared;
   NorthlightDrawSnapshot::Mesh snapshot;
   bool gpuCached=false,indexed=true,bulkSingle=false;
@@ -181,6 +203,40 @@ class WorldRenderer {public:
 main=r"""
 };
 int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
+ if(sizeof(void*)==4&&SINGLE_STREAM){
+  using namespace NorthlightTrackedBuffers;
+  auto source=std::const_pointer_cast<NorthlightDrawSnapshot::Mesh>(mesh());
+  source->indexed=true;source->vertexCount=10;source->primitiveCount=1;
+  auto* vb=new Buffer<IDirect3DVertexBuffer9,D3DVERTEXBUFFER_DESC>(480);
+  auto* ib=new Buffer<IDirect3DIndexBuffer9,D3DINDEXBUFFER_DESC>(24);
+  vertex=vb;index=ib;ib->desc.Format=D3DFMT_INDEX16;
+  const uint16_t originalIndices[]={4,5,6};
+  std::memcpy(vb->data.data()+96,source->streams[0].bytes.data(),240);
+  std::memcpy(ib->data.data()+6,originalIndices,sizeof originalIndices);
+  NorthlightReplayCopies::enabled.store(true);
+  for(unsigned mode=0;mode<7;++mode){
+   WorldRenderer world(&d);
+   world.constantEpochSource.mirror=&world.gameMirror;
+   world.gameMirror.recording=mode==1;world.gameMirror.owner=mode!=2;
+   world.gameMirror.enabled=mode!=3;world.gameMirror.gate.exclusive.store(mode!=4);
+   world.boundedSceneEntry=mode!=5;
+   world.add(source,true);auto& packet=*world.replays.back();
+   packet.count=source->primitiveCount;packet.vertices=source->vertexCount;
+   assert(world.upload(mode!=6));
+   assert((packet.stream[0]==vertex)==(mode==0)&&(packet.index==index)==(mode==0));
+   if(!mode){
+    assert(packet.gpuCached&&packet.base==-2&&packet.min==4&&packet.offset[0]==48&&packet.start==3);
+    world.verify();world.balance();
+    assert(!world.replayGpuCache.bytes()&&world.replayGrowths==0);
+    assert(world.upload(false)&&!packet.gpuCached&&packet.stream[0]!=vertex&&packet.index!=index);
+   }
+   world.verify();
+  }
+  NorthlightReplayCopies::enabled.store(false);
+  drop(vertex);drop(index);
+  assert(!alive);frameNow=0;dynLog.clear();
+  puts("PASS native game bindings, exclusive owner and snapshot fallback after retry");
+ }
  {
   NorthlightDynamicRing::FrameFence fence;
   const auto initialCreates=creates,initialIssues=issues;

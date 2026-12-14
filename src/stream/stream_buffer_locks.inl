@@ -237,6 +237,8 @@ inline void markBufferGpuWritten(ProxyBase& p,BufferState& s){dropShadow(p,s);s.
 inline int readBackShadow(ProxyBase& self,BufferState& s){
     StreamCore& core=*self.core;Queue& q=core.q;const UINT len=self.info.length;const bool dyn=dynamicBuffer(self);
     const bool large=largeCandidate(self);
+    const bool nativeDynamic=sizeof(void*)==4&&core.creatorLifecycle&&dyn;
+    if(nativeDynamic&&!large&&!q.shadowAdmit(len))q.noteNativeRelock(core.frameNo);
     if(!(large?makeRoomForLarge(core,len,true,&s):(len<=q.shadowItemLimit()&&makeRoomForBufferShadow(core,len,true,&s)))){add(q.stats.relockRefused);add(q.stats.relockRefusedBytes,len);return 0;}
     try{s.shadow.allocate(std::size_t(len)+kLockSlack,true);}catch(...){return 0;}
     bool ok=false;
@@ -245,7 +247,10 @@ inline int readBackShadow(ProxyBase& self,BufferState& s){
         const DWORD fl=c.readBackLock?c.readBackLock():D3::kLockReadOnly;void* got=nullptr;const bool vb=self.kind==Kind::VertexBuffer;
         const HRESULT hr=vb?static_cast<IDirect3DVertexBuffer9*>(self.inner)->Lock(0,len,&got,fl):static_cast<IDirect3DIndexBuffer9*>(self.inner)->Lock(0,len,&got,fl);
         if(FAILED(hr)||!got)return;
-        std::memcpy(s.shadow.data(),got,len);ok=true;
+        if(NorthlightMappedRead::use(nativeDynamic,len))
+            NorthlightMappedRead::stream(s.shadow.data(),static_cast<const unsigned char*>(got),len);
+        else std::memcpy(s.shadow.data(),got,len);
+        ok=true;
         if(vb)static_cast<IDirect3DVertexBuffer9*>(self.inner)->Unlock();else static_cast<IDirect3DIndexBuffer9*>(self.inner)->Unlock();},Cmd::SyncLock);
     if(!ran){s.shadow.storage.reset();return -1;}
     if(!ok){s.shadow.storage.reset();s.shadowDead=true;return 0;}   // the real buffer cannot be read: pass-through as before

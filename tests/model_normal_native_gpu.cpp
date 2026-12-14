@@ -112,6 +112,54 @@ int main(int argc,char** argv){
 #elif defined(NORTHLIGHT_TEST_MATERIAL_OWNERSHIP)
 #include "material_ownership_gpu.inc"
 #endif
+#ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
+    if(!timing&&!oddGrid&&!captureSource){
+        // Use the fixture mesh to exercise a range of authored normals on the
+        // stock terrain program. Its view rows and depth limit differ from M2.
+        auto* terrain=vs(dir+"terrain-vs3.bin");
+        for(bool hdr:{false,true})for(float depthValue:{5.f,80.f}){
+            auto color=target(W,H,hdr?D3DFMT_A16B16G16R16F:D3DFMT_A8R8G8B8,hdr?8:4);
+            std::vector<unsigned char> expectedColor,expectedNormals;
+            auto n=std::make_unique<NorthlightModelNormals>(d);
+            for(unsigned pass=0;pass<3;++pass){
+                const bool direct=pass!=0;
+                n->setDeferredCapture(true);n->enableNativeMrt(direct);n->enableHybridMrt(direct,std::chrono::milliseconds(0));
+                n->setEmptyTargetSource(&extension,[](void* e){return static_cast<ExtensionDevice*>(e)->emptyAuxiliaryTargets();});
+                ModelNormalPacketTestAccess::drawState(*n,extension,direct,0);
+                state(color);ok(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff112233,1,0));
+                ok(d->BeginScene());n->beginNativeDraw();
+                ok(d->SetVertexShader(terrain));ok(d->SetPixelShader(nativePS));
+                float rows[79][4]={};rows[0][0]=1;rows[1][1]=.6f;rows[1][2]=-.8f;rows[2][1]=.8f;rows[2][2]=.6f;
+                rows[3][1]=-.7f;rows[3][2]=-depthValue;rows[3][3]=1;
+                rows[4][0]=rows[5][1]=depthValue*.6f;rows[6][2]=100.f/(.1f-100.f);rows[6][3]=-1;rows[7][2]=10.f/(.1f-100.f);
+                rows[18][0]=rows[18][1]=.25f;rows[13][0]=rows[13][1]=.5f;
+                ok(d->SetVertexShaderConstantF(0,rows[0],79));
+                if(direct){
+                    assert(n->beginHybridMrt(depth));bool written=false;
+                    auto prove=[](IDirect3DVertexShader9* original,IDirect3DVertexShader9* bound,IDirect3DPixelShader9*){
+                        return original==bound?unsigned(NorthlightNativeModelNormals::PairValid):0u;};
+                    ok(n->hybridDraw(draw,terrain,prove,written,true));
+                    if(!written&&pass==2)std::printf("TERRAIN_HYBRID_REFUSED %s\n",ModelNormalPacketTestAccess::stats(*n).c_str());
+                    assert(written==(pass==2));
+                    if(!written)n->capture(terrain,draw,true,&geometry,nullptr,D3DFMT_UNKNOWN,nullptr,0,&mesh,decl,nullptr,nullptr,nullptr,true);
+                }else{
+                    n->capture(terrain,draw,true,&geometry,nullptr,D3DFMT_UNKNOWN,nullptr,0,&mesh,decl,nullptr,nullptr,nullptr,true);
+                    ok(draw());
+                }
+                assert(n->finishCaptures(true));ok(d->EndScene());assert(n->texture());
+                const auto rgb=pixels(color),normals=canonicalNormals(capturedPixels(n->texture(),W,H));
+                if(!direct){
+                    assert(std::any_of(normals.begin(),normals.end(),[](auto b){return b!=0;}));
+                    expectedColor=rgb;expectedNormals=normals;
+                }else assert(rgb==expectedColor&&normals==expectedNormals);
+                n->endFrame();
+            }
+            color.read->Release();color.s->Release();color.t->Release();
+        }
+        terrain->Release();
+        std::puts("TERRAIN_HYBRID_PASS cases=4 near=5 far=80 color=exact normals=exact");
+    }
+#endif
     unsigned cases=0,commits=0;
     std::vector<std::string> files={"model-vs3-rigid.bin","model-vs3-skinned.bin","model-vs3-weighted.bin","model-vs3-weighted4.bin"};
     if(std::ifstream(dir+"model-vs3-local.bin").good())files.push_back("model-vs3-local.bin");
@@ -203,8 +251,9 @@ int main(int argc,char** argv){
             if(scenario==23)ok(d->SetRenderState(D3DRS_SRGBWRITEENABLE,TRUE));
             for(unsigned i=0;i<N;++i){
                 auto* receiver=scenario==11&&i==1?alternateSource:source;
-                const bool drawAlpha=alpha||(scenario==37&&i==1);
+                const bool drawAlpha=alpha||(scenario==37&&i==1)||scenario==41||scenario==42;
                 n->beginNativeDraw();ok(d->SetVertexShader(receiver));ok(d->SetPixelShader(nativePS));ok(d->SetRenderState(D3DRS_ALPHATESTENABLE,drawAlpha));ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER));ok(d->SetRenderState(D3DRS_ALPHAREF,128));pose(i==2?49.f:i?20.f:2.f,i==2?.5f:0);
+                if(scenario==42)ok(d->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL));
                 if(timing)pose(10.f+(i%7)*.1f,(int(i%17)-8)*.025f);
                 if(timing||captureSource){ok(d->SetStreamSource(0,vb,0,Stride));ok(d->SetIndices(ib));}
                 std::shared_ptr<const NorthlightDrawSnapshot::Mesh> published;IDirect3DVertexDeclaration9* publishedDecl=nullptr;
@@ -212,7 +261,7 @@ int main(int argc,char** argv){
                 const auto start=evictSource?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
                 const auto capture=[&]{n->capture(receiver,nativeGeometry,!timing&&!captureSource,&geometry,nullptr,D3DFMT_UNKNOWN,nullptr,0,captureSource?nullptr:&mesh,captureSource?nullptr:decl,nullptr,captureSource?&published:nullptr,captureSource?&publishedDecl:nullptr);};
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
-                const bool deferred=hybrid&&n->beginHybridMrt(depth)&&!drawAlpha;
+                const bool deferred=hybrid&&n->beginHybridMrt(depth)&&(!drawAlpha||scenario==41||scenario==42);
 #else
                 const bool deferred=false;
 #endif
@@ -350,7 +399,30 @@ int main(int argc,char** argv){
 #endif
         if(!oddGrid){
         if(testHybrid&&!captureSource&&filename=="model-vs3-skinned.bin"&&!material&&hdr&&!alpha){
-            for(unsigned scenario:{0u,1u,17u,37u,38u}){
+            n->reset();
+            frame(false);
+            n->keepLiveTargetOnTrim(true);
+            auto* activeTexture=n->texture();assert(activeTexture);activeTexture->AddRef();
+            const auto priorNormals=capturedPixels(activeTexture,W,H);
+            n->endFrame();
+            assert(n->trimMemory(192ull<<20)&&!n->texture());
+            // Stale texels must not survive the first use of a retained target.
+            IDirect3DSurface9* previousSurface=nullptr;
+            ok(activeTexture->GetSurfaceLevel(0,&previousSurface));
+            ok(raw->ColorFill(previousSurface,nullptr,0xffffffff));
+            previousSurface->Release();
+            frame(false);
+            assert(n->texture()==activeTexture&&capturedPixels(n->texture(),W,H)==priorNormals);
+            n->endFrame();
+            assert(!n->trimMemory(127ull<<20));
+            frame(false);
+            assert(n->texture()!=activeTexture);
+            activeTexture->Release();
+            n->endFrame();n->endFrame();
+            assert(!n->trimMemory(192ull<<20));
+            n->keepLiveTargetOnTrim(false);
+            std::printf("MODEL_NORMAL_TRIM_PASS active=retained stale=cleared reserve=released idle=released\n");
+            for(unsigned scenario:{0u,1u,17u,37u,38u,41u,42u}){
                 n->reset();frame(false,scenario);
                 unsigned committed=0;
                 for(unsigned i=0;i<4;++i)committed=frame(true,scenario,0,true);
@@ -364,7 +436,7 @@ int main(int argc,char** argv){
                     assert(raw->GetRenderTarget(1,&aux)==D3DERR_NOTFOUND&&!aux);
                 }
                 if(scenario==1||scenario==37)assert(committed<N);
-                if(scenario==0||scenario==17||scenario==38)assert(committed==N);
+                if(scenario==0||scenario==17||scenario==38||scenario==41||scenario==42)assert(committed==N);
             }
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
             assert(!NorthlightWaterShaderPatch::patch(vcode.data(),vcode.size(),patched));

@@ -291,9 +291,9 @@ private:
     bool DrawUnderwaterFoam(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, const D3DSURFACE_DESC& desc,
                             const FrameInputs& in, const Config& cfg, const float (&frame)[9][4], const float (&water)[kWaterConstants][4]);
     void DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* target,
-                        const FrameInputs& in, const Config& cfg, const float (&frame)[9][4]);
+                        const FrameInputs& in, const Config& cfg, const float (&frame)[9][4], bool copied);
     void Antialias(IDirect3DDevice9* dev, IDirect3DSurface9* target, IDirect3DSurface9* boundDepth, uint32_t stencilBit, const FrameInputs& in,
-                   const float (&constants)[9][4]);
+                   const float (&constants)[9][4], bool copied);
     void Probe(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, const FrameInputs& in,
                const float (&constants)[9][4]);
 

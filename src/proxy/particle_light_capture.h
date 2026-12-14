@@ -1,4 +1,5 @@
 #pragma once
+#include "shader_lookup_table.h"
 #include "particle_light_proof.h"
 #include "particle_draw_state.h"
 #include "particle_texture_stats.h"
@@ -28,7 +29,7 @@ struct Prepared {
 };
 class Capture {
     struct Vertex {NorthlightActorDeformation::Program position;NorthlightParticleLightProof::Vertex material;bool valid=false;std::uint64_t used=0;};
-    std::unordered_map<IDirect3DVertexShader9*,unsigned> families_;
+    NorthlightShaderLookup::Table<IDirect3DVertexShader9*,unsigned> families_;
     std::unordered_map<IDirect3DVertexShader9*,Vertex> vertices_;
     std::unordered_map<IDirect3DPixelShader9*,NorthlightParticleLightProof::Pixel> pixels_;
     std::uint64_t clock_=0;

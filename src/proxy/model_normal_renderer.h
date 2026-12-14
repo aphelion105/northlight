@@ -93,6 +93,8 @@ class NorthlightModelNormals {
     bool sampleGridReady=false,sampleGridFailed=false,sampleGridUsed=false;
     IDirect3DSurface9* hybridDepth=nullptr;
     bool hybridEnabled=false,mirrorSnapshots=false;
+    bool retainLiveTarget=false,usedTarget=false;
+    static constexpr uint64_t AddressReserve=128ull<<20;
     unsigned hybridAttempts=0,hybridWritten=0;
     unsigned unusedDepthFrames=0;
     NorthlightStateBlockPool batchStates;
@@ -667,7 +669,7 @@ class NorthlightModelNormals {
         if(w!=width||h!=height){reset(true);width=w;height=h;}
         if(normal&&surface)return true;
         const auto bytes=uint64_t(w)*h*8;MEMORYSTATUSEX memory{};memory.dwLength=sizeof memory;
-        if(bytes>(64ull<<20)||!GlobalMemoryStatusEx(&memory)||memory.ullAvailVirtual<bytes*2+(128ull<<20))return false;
+        if(bytes>(64ull<<20)||!GlobalMemoryStatusEx(&memory)||memory.ullAvailVirtual<bytes*2+AddressReserve)return false;
         if(FAILED(d->CreateTexture(w,h,1,D3DUSAGE_RENDERTARGET,D3DFMT_A16B16G16R16F,D3DPOOL_DEFAULT,&normal,nullptr))||
            FAILED(normal->GetSurfaceLevel(0,&surface))){reset(true);return false;}
         return true;
@@ -721,7 +723,7 @@ public:
                 frame,stats.ownerVictimVisits,stats.evictionChecks,stats.evictions,stats.roomRejected);
         }
     }
-    void endFrame(){declarationGets=sharedDeclarations=poseDeclarationGets=poseDeclarationPeeks=0;knownTargets=knownPixelShaders=mirroredSources=0;peakFloatBanks=peakPackets=peakBatchBytes=sharedMeshBytesAvoided=0;depthSeeded=0;clearPending();
+    void endFrame(){usedTarget=draws&&!bad&&normal&&surface;declarationGets=sharedDeclarations=poseDeclarationGets=poseDeclarationPeeks=0;knownTargets=knownPixelShaders=mirroredSources=0;peakFloatBanks=peakPackets=peakBatchBytes=sharedMeshBytesAvoided=0;depthSeeded=0;clearPending();
         capturePhases.clear();replayPhases.clear();profileCapture=false;replayWork={};sampleGridUsed=false;
         paletteWork={};
         release(sharedDepth);
@@ -734,10 +736,20 @@ public:
         coverageOrder=0;
 #endif
         nativeMrt.beginFrame();nativeCommittedPackets=0;streamFence.endFrame();streamedDraws=streamedBatches=streamedDiscards=streamFailures=0;streamedBytes=streamSavedBytes=0;streamBlocked=false;rangeCache.beginFrame();constantStats={};constantReadRegisters=materialBankReads=materialBankRegisters=materialBankChecks=materialBankMismatches=0;poseBoundsTests=poseBoundsCulled=poseViewportTests=poseViewportCulled=0;compactDraws=draws=queued=flushes=immediate=sourceReused=residentSourceHits=residentDraws=handoffs=rangeNarrow=rangeFull=rangeRegisters=rangeBankRegisters=packetPixelReadsSkipped=mergedDraws=duplicateDraws=0;sourceReadBytes=upBytes=0;cleared=bad=false;release(frameTarget);}
-    void reset(bool preserveCaptureSources=false){endFrame();unusedDepthFrames=0;duplicateProbe={};duplicateEligiblePackets=duplicateScannedPackets=0;
+    void keepLiveTargetOnTrim(bool enabled){retainLiveTarget=enabled;}
+    // Called after endFrame. Under address-space pressure an allocation
+    // check can reject a replacement for an actively used 4K FP16 target.
+    // Keep only that existing allocation. The next frame still clears it.
+    bool trimMemory(uint64_t available){
+        const bool keep=retainLiveTarget&&usedTarget&&available>=AddressReserve;
+        reset(false,keep);
+        return keep;
+    }
+    void reset(bool preserveCaptureSources=false,bool keepTarget=false){endFrame();usedTarget=false;unusedDepthFrames=0;duplicateProbe={};duplicateEligiblePackets=duplicateScannedPackets=0;
         sampleGridReady=sampleGridFailed=false;
         palette.reset();
-        nativeMrt.reset();releaseStream();rangeCache.clear();if(!preserveCaptureSources)snapshots.clearSnapshotCache();declarations.clear();spare.clear();floatBanks.clear();floatBankBytes=spareBytes=0;batchStates.clear();release(surface);release(normal);release(depth);release(depthSeedPS);width=height=0;}
+        nativeMrt.reset();releaseStream();rangeCache.clear();if(!preserveCaptureSources)snapshots.clearSnapshotCache();declarations.clear();spare.clear();floatBanks.clear();floatBankBytes=spareBytes=0;batchStates.clear();release(depth);release(depthSeedPS);
+        if(!keepTarget){release(surface);release(normal);width=height=0;}}
     IDirect3DTexture9* texture()const{return draws&&!bad?normal:nullptr;}
     bool usedSampleGrid()const{return sampleGridUsed;}
     bool shareCaptureSources(NorthlightDrawSnapshot::Frame& source,NorthlightDrawSnapshot::Frame::IdentityFn identity,
@@ -804,7 +816,7 @@ public:
         NorthlightDrawSnapshot::Ref<IDirect3DSurface9> activeDepth;
         return SUCCEEDED(d->GetDepthStencilSurface(activeDepth.out()))&&activeDepth.p==hybridDepth;
     }
-    template<class Draw,class Prove> HRESULT hybridDraw(Draw submit,IDirect3DVertexShader9* original,Prove prove,bool& written){
+    template<class Draw,class Prove> HRESULT hybridDraw(Draw submit,IDirect3DVertexShader9* original,Prove prove,bool& written,bool terrain=false){
         if(!hybridDepth||!nativeMrt.acceptingHybrid()||bad)return submit();
         D3DVIEWPORT9 viewport{};bool matches=false;
         const bool known=drawStateSource&&drawStateSource->constantMirror()->heldByThisThread()&&
@@ -813,11 +825,15 @@ public:
         ++hybridAttempts;
         // Replays compare against the live depth without changing it. Finish
         // earlier fallback draws before the next native write to preserve depth ties.
-        auto result=nativeMrt.draw(submit,surface,frameTarget,width,height,original,true,prove,false,this,
+        auto result=nativeMrt.draw(submit,surface,frameTarget,width,height,original,true,prove,terrain,this,
             [](void* owner){return static_cast<NorthlightModelNormals*>(owner)->finishCaptures();},
             drawStateSource?+[](void* owner,unsigned slot,IDirect3DSurface9* target){
                 return static_cast<NorthlightModelNormals*>(owner)->drawStateSource->releaseAuxiliaryTarget(slot,target,true);
-            }:nullptr,hybridDepth,known?&viewport:nullptr);
+            }:nullptr,hybridDepth,known?&viewport:nullptr,
+            sizeof(void*)==4&&known?+[](void* owner,IDirect3DVertexShader9*& vs,IDirect3DPixelShader9*& ps){
+                auto* source=static_cast<NorthlightModelNormals*>(owner)->drawStateSource;
+                if(source->peekPixelShader(ps))source->peekVertexShader(vs);
+            }:nullptr);
         if(result.written){written=true;++hybridWritten;++nativeCommittedPackets;++draws;}
         return result.hr;
     }

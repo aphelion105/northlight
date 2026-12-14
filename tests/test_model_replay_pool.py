@@ -276,6 +276,13 @@ int main(){WorldRenderer owner;ModelRef shader,texture;Device device;WorldRender
   assert(stats.borrowedSpans==2&&stats.borrowedMatches==1);
   loan.floats=source.snapshot().floats;loan.count=15;
   assert(capture()&&reads==2&&dst.writes==3&&stats.borrowedSpans==2);
+  loan.first=2;loan.count=254;
+  unsigned full=0;
+  assert(Capture::captureBlocks<Banks>(dst,&src,source,[]{return false;},read,&stats,false,audit,read,
+   [&](unsigned first,unsigned count){full+=first==2&&count==254;return source.borrow(&loan,first,count);}));
+  assert(full==1&&reads==2&&dst.writes==4&&dst.constants!=a&&dst.constants!=live.data());
+  assert(!std::memcmp(dst.constants+8,live.data()+8,254*16));
+  live[64]=2;assert(dst.constants[64]==1);
  }
  owner.poolLimit=48u*1024u*1024u;
  auto book=owner.acquireReplay();

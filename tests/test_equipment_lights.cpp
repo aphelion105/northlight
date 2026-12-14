@@ -146,6 +146,15 @@ int main(){
             drawn.position[1]+=.5f;
             assert(!staticDuplicate(drawn,authored,&indexed));
         }
+        for(float delta:{-.0051f,-.005f,-.0049f,0.f,.0049f,.005f,.0051f,3.f}){
+            auto selected=authored[1];selected.position[0]+=delta;
+            const auto matches=[&](const auto& l){
+                return l.sourceId==authored[1].sourceId&&distance2(selected.position,l.position)<.005f*.005f;
+            };
+            const auto expected=matches(authored[1]);
+            assert(anyStaticLightNear(selected.position[0],authored,&indexed,matches)==expected);
+            assert(anyStaticLightNear(selected.position[0],authored,nullptr,matches)==expected);
+        }
         Tracker indexedTracker;
         indexedTracker.observe(emitter,3000,authored,nullptr,0,0,0,&indexed);
         assert(!indexedTracker.count&&indexedTracker.duplicates==1);

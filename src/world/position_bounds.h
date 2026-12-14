@@ -35,6 +35,12 @@ private:
 public:
     void tracking(uint64_t(*i)(void*,bool),uint64_t(*v)(void*,bool),NorthlightCaptureMetadata::Read m){clear();identity=i;version=v;metadata=m;}
     void clear(){lru.clear();entries.clear();beginFrame();}
+    // Range stamps, size and six floats only. No COM references or captured
+    // geometry survive through this cache. Revalidate each entry before use.
+    void trim(bool retainTracked){
+        if(!retainTracked||!metadata)clear();
+        else beginFrame();
+    }
     void beginFrame(){bytes=0;hits=reads=unknown=0;maintenance_={};}
     const Maintenance& maintenance()const{return maintenance_;}
     size_t bytesRead()const{return bytes;}
@@ -69,7 +75,7 @@ public:
         Entry value;value.key=key;value.revision=before.revision;value.size=before.size;
         NorthlightReplayCopies::Reader<IDirect3DVertexBuffer9> reader(vb.p);void* data=nullptr;
         if(FAILED(reader.lock(UINT(begin),UINT(span),&data)))return false;
-        const bool valid=data&&scanPositions(data,size_t(count),stride,value.low,value.high);
+        const bool valid=data&&scanMappedPositions(data,size_t(count),stride,value.low,value.high,reader.streaming(size_t(span)));
         if(FAILED(reader.unlock())||!valid)return false;
         const auto after=stamp(vb.p,begin,span);
         if(!after.known||after.identity!=before.identity||after.revision!=before.revision||after.size!=before.size){++unknown;return false;}

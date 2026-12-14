@@ -5,6 +5,9 @@
 #include <atomic>
 #include <cstring>
 #include "snapshot_store.h"
+#ifdef NORTHLIGHT_X86_SNAPSHOT_COPY
+#include "client_snapshot_read.h"
+#endif
 #ifdef NORTHLIGHT_REPLAY_STAND
 #include "stand_inputs.h"
 #endif
@@ -89,9 +92,13 @@ inline bool readSelfLive(uintptr_t address,void* output,size_t size) {
     // Profile only: clock one call in 8 (two QPC reads each) and scale, so RenderProfile=1 stops costing about half of what it measures.
     const bool timed=(n&7)==0 && SelfReadStats::timed.load(std::memory_order_relaxed);
     LARGE_INTEGER begin{},end{};if(timed)QueryPerformanceCounter(&begin);
+#ifdef NORTHLIGHT_X86_SNAPSHOT_COPY
+    const bool ok=address>=0x10000&&NorthlightClientSnapshot::Scope::read(address,output,size);
+#else
     SIZE_T copied=0;
     const bool ok=address>=0x10000 && ReadProcessMemory(GetCurrentProcess(),
         reinterpret_cast<LPCVOID>(address),output,size,&copied) && copied==size;
+#endif
     if(timed){QueryPerformanceCounter(&end);SelfReadStats::ticks.fetch_add((end.QuadPart-begin.QuadPart)*8,std::memory_order_relaxed);}
     if(!ok)SelfReadStats::failures.fetch_add(1,std::memory_order_relaxed);
     if(const auto observer=SelfReadStats::observer.load(std::memory_order_acquire))observer(address,output,size,ok);

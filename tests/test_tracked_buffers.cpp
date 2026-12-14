@@ -122,6 +122,16 @@ static void metadataTests(){
  captureMetadata(requests,nullptr,5);captureMetadata(nullptr,nullptr,0);
  vb->Release();ib->Release();assert(owner.refs==1&&records.empty());
  assert(!metadata(raw,false).known&&!metadata(ri,true).known);
+ assert(!metadata(vb,false).known&&!metadata(ib,true).known);
+ // Rapid replacement can recycle both the driver's pointer and the wrapper.
+ // A lookup after the final Release must never return the previous identity.
+ for(unsigned i=0;i<512;++i){
+  auto* p=new Raw<IDirect3DVertexBuffer9>;IDirect3DVertexBuffer9* proxy=p;
+  wrap<IDirect3DVertexBuffer9,ForwardIDirect3DVertexBuffer9>(&proxy,&owner,false);
+  auto info=metadata(p,false);
+  assert(info.known&&info.identity&&info.identity!=id&&metadata(proxy,false).identity==info.identity);
+  proxy->Release();assert(!metadata(p,false).known&&!metadata(proxy,false).known);
+ }
 
  // Failed unpaired Unlock makes tracking unsafe; a failed write or successful
  // READONLY lock cannot repair it. Only a completed real write can recover.
@@ -303,7 +313,7 @@ static void nativeUploadRanges(){
  freeVB(buffer);assert(!C::store().uploadBytes);
  // Reading the first slot makes the second one oldest. A new upload must
  // evict that slot without allocating beyond the capture budget.
- constexpr unsigned slots=sizeof(void*)==8?32:8;
+ constexpr unsigned slots=sizeof(void*)==8?32:24;
  constexpr unsigned amount=1u<<20;
  std::vector<VB> cached;
  std::vector<unsigned char> input(amount,37);
@@ -314,6 +324,7 @@ static void nativeUploadRanges(){
   std::memcpy(data,input.data(),amount);assert(b.vb->Unlock()==S_OK);
  };
  for(unsigned i=0;i<slots;++i)createUploaded();
+ if(sizeof(void*)==4)assert(C::store().cap+C::store().uploadLimit()==40u<<20);
  assert(C::store().uploadBytes==size_t(slots)*amount);
  auto& first=cached.front();calls=first.raw->lockCalls;
  assert(readSame(first,0,64)&&first.raw->lockCalls==calls);
@@ -323,7 +334,7 @@ static void nativeUploadRanges(){
   assert(readSame(b,0,64)&&b.raw->lockCalls==calls+unsigned(i==1));
  }
  C::setPressure(true);
- constexpr auto uploadPressureCap=sizeof(void*)==4?C::kCapBytes/4:0;
+ constexpr auto uploadPressureCap=sizeof(void*)==4?6u<<20:0;
  assert(C::store().uploadBytes==uploadPressureCap);
  assert(C::store().cap+uploadPressureCap==C::kCapBytes/2);
  createUploaded();assert(C::store().uploadBytes==uploadPressureCap);
@@ -334,13 +345,33 @@ static void nativeUploadRanges(){
  if(sizeof(void*)==4){
   C::setPressureUploadHeadroom(true);
   for(unsigned i=0;i<5;++i)createUploaded();
-  assert(C::store().uploadBytes==8*amount&&C::store().cap==4*amount);
+  assert(C::store().uploadBytes==10*amount&&C::store().cap==2*amount);
   C::setPressureUploadHeadroom(false);
-  assert(C::store().uploadBytes==uploadPressureCap&&C::store().cap==4*amount);
+  assert(C::store().uploadBytes==uploadPressureCap&&C::store().cap==2*amount);
  }
  C::setPressure(false);
  NorthlightTrackedBuffers::invalidateAll();assert(!C::store().uploadBytes);
  for(auto b:cached)freeVB(b);
+ if(sizeof(void*)==4){
+  // Exact dynamic IB data wins over newer static and dynamic VB uploads.
+  // Evictions still obey the shared cap and the last index can be replaced.
+  C::setPressure(true);
+  C::Slot entries[9];
+  auto admit=[&](unsigned i,bool vertex,bool dynamic){
+   auto& c=entries[i];c.attached=c.captureUploads=c.wantUploads=true;
+   c.vertex=vertex;c.nativeDynamic=dynamic;c.size=amount;
+   C::publishUpload(c,0,amount,input.data(),false);
+   assert(c.uploads&&C::store().uploadBytes<=uploadPressureCap);
+  };
+  admit(0,false,true);admit(1,true,true);admit(2,true,false);
+  for(unsigned i=3;i<7;++i)admit(i,false,true);
+  assert(!entries[2].uploads&&entries[0].uploads&&entries[1].uploads);
+  admit(7,false,true);assert(!entries[1].uploads&&entries[0].uploads);
+  admit(8,false,true);assert(!entries[0].uploads&&entries[3].uploads);
+  for(auto& c:entries)C::invalidate(c);
+  assert(!C::store().uploadBytes&&!C::store().oldestUpload());
+  C::setPressure(false);
+ }
  // Leave 192 KiB free. A real 144 KiB grass upload needs a 256 KiB span.
  // The cache must evict for the allocation instead of losing the new range.
  cached.clear();
@@ -385,6 +416,19 @@ static void nativeUploadRanges(){
     void* data=nullptr;
     assert(index->Lock(offset,bytes,&data,D3DLOCK_DISCARD)==S_OK);
     std::memcpy(data,indices.data(),bytes);assert(index->Unlock()==S_OK);
+   }
+   if(sizeof(void*)==4){
+    // Managed scenery streaming must not displace a dynamic index upload.
+    // Exercise both normal eviction and the pressure transition.
+    cached.clear();
+    for(unsigned i=0;i<slots+1;++i)createUploaded();
+    assert(C::store().uploadBytes<=C::store().uploadLimit());
+    C::setPressure(true);
+    createUploaded();
+    assert(C::store().uploadBytes<=C::store().uploadLimit());
+    for(auto b:cached)freeVB(b);
+    C::setPressure(false);
+    assert(C::store().uploadBytes==bytes);
    }
    const auto before=raw->lockCalls;
    C::Reader<IDirect3DIndexBuffer9> reader(raw);

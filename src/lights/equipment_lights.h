@@ -86,23 +86,31 @@ inline StaticLightIndex indexStaticLights(const std::vector<NorthlightLocalLight
     std::sort(index.begin(),index.end());
     return index;
 }
-inline bool staticDuplicate(const Native& n,const std::vector<NorthlightLocalLights::Light>& lights,
-                            const StaticLightIndex* index=nullptr){
-    const auto matches=[&](const NorthlightLocalLights::Light& l){
-        return distance2(n.position,l.position)<.25f*.25f&&NorthlightLocalLights::valid(l)&&hueClose(n.color,l.diffuse);
-    };
-    if(index&&std::isfinite(n.position[0])){
+// An immutable X index narrows all three duplicate checks. The window
+// includes both boundaries and is deliberately wider than the 0.005-yard
+// ownership tolerance. The caller still applies its exact 3D test.
+template<class Matches>
+inline bool anyStaticLightNear(float x,const std::vector<NorthlightLocalLights::Light>& lights,
+                               const StaticLightIndex* index,const Matches& matches){
+    if(index&&std::isfinite(x)){
         // The immutable authored lights retain their original order in the
         // renderer. Look up only candidates within the duplicate radius in X.
-        const double low=double(n.position[0])-.25,high=double(n.position[0])+.25;
+        const double low=double(x)-.25,high=double(x)+.25;
         const auto first=std::lower_bound(index->begin(),index->end(),low,
-            [](const auto& entry,double x){return entry.first<x;});
+            [](const auto& entry,double bound){return entry.first<bound;});
         for(auto it=first;it!=index->end()&&it->first<=high;++it)
             if(matches(lights[it->second]))return true;
         return false;
     }
     for(const auto& l:lights)if(matches(l))return true;
-    return false; // Conservative suppression: a lamp already represented by FGL is never added twice, even with a different falloff fit.
+    return false;
+}
+inline bool staticDuplicate(const Native& n,const std::vector<NorthlightLocalLights::Light>& lights,
+                            const StaticLightIndex* index=nullptr){
+    const auto matches=[&](const NorthlightLocalLights::Light& l){
+        return distance2(n.position,l.position)<.25f*.25f&&NorthlightLocalLights::valid(l)&&hueClose(n.color,l.diffuse);
+    };
+    return anyStaticLightNear(n.position[0],lights,index,matches);
 }
 // Fit the native denominator to the existing compact linear-light batch.
 // A range of at most 12 yards and peak <= 1 bound this experimental addition;

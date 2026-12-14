@@ -1,6 +1,7 @@
 #include "effect_coverage.h"
 #include "screen_quad.h"
 #pragma once
+#include "shader_lookup_table.h"
 #include "capture_work_audit.h"
 #include "adt_draw_bounds.h"
 #include <cstdlib>
@@ -656,10 +657,10 @@ private:
     }
     unsigned localDirectCount=0;float localDirectNearest=0;
     // 0.3.197: soft cap, incumbent bias and fades for the local lights (task 13). The clock is the selection's own: its gap and reset policy mirror useHistory.
-    NorthlightEquipmentLights::Tracker equipmentLights;std::unordered_map<IDirect3DVertexShader9*,unsigned> equipmentShaders,nativePointShaders;
+    NorthlightEquipmentLights::Tracker equipmentLights;NorthlightShaderLookup::Table<IDirect3DVertexShader9*,unsigned> equipmentShaders,nativePointShaders;
     std::unordered_set<IDirect3DVertexShader9*> nativeLightingShaders;
-    std::unordered_map<IDirect3DVertexShader9*,bool> nativePointOwners;
-    std::unordered_map<IDirect3DPixelShader9*,bool> nativePointPixelOwners;
+    NorthlightShaderLookup::Table<IDirect3DVertexShader9*,bool> nativePointOwners;
+    NorthlightShaderLookup::Table<IDirect3DPixelShader9*,bool> nativePointPixelOwners;
     std::unique_ptr<NorthlightNativeLocalLighting> nativeDirectRenderer;
     unsigned nativeLightShaderWarmupMs=0;
     void* nativeSamplerContext=nullptr;bool(*nativeSamplerReader)(void*,DWORD,unsigned,DWORD*)=nullptr;
@@ -1140,16 +1141,24 @@ private:
         std::shared_ptr<const NorthlightActorDeformation::Program> program; /* 0.3.179 (T1): actorPrograms' object (null: none) */
     };
     std::unordered_map<IDirect3DVertexShader9*,CaptureShader> captureShaders;
-    // 0.3.196 (task 12): one-entry lookup cache for repeated draws of the same shader. terrainShaders/captureShaders change only in
+    // Alternating model/terrain draws stay hot without revisiting both maps.
+    // terrainShaders/captureShaders change only in
     // registerShader (a freed address can be re-registered), which bumps worldShaderGen first, so a stale entry never matches.
     // The cached CaptureShader pointer is a map node (stable across rehash) and is dropped with the generation on any erase.
     std::uint32_t worldShaderGen=0;
     struct ShaderLookup{IDirect3DVertexShader9* shader=nullptr;std::uint32_t gen=~0u;bool terrain=false;const CaptureShader* capture=nullptr;};
-    ShaderLookup lastShader;unsigned long long shaderLookupHits=0,shaderLookupMisses=0;
+    ShaderLookup shaderSlots[256]{};
+    unsigned long long shaderLookupHits=0,shaderLookupMisses=0;
+    static unsigned shaderSlot(IDirect3DVertexShader9* shader){
+        const auto address=reinterpret_cast<std::uintptr_t>(shader);
+        return unsigned((address>>3)^(address>>10))&255u;
+    }
     const ShaderLookup& lookupShader(IDirect3DVertexShader9* shader){
-        if(lastShader.shader==shader&&lastShader.gen==worldShaderGen){++shaderLookupHits;return lastShader;}
+        auto& slot=shaderSlots[shaderSlot(shader)];
+        if(slot.shader==shader&&slot.gen==worldShaderGen){++shaderLookupHits;return slot;}
         ++shaderLookupMisses;auto it=captureShaders.find(shader);
-        lastShader.shader=shader;lastShader.gen=worldShaderGen;lastShader.terrain=terrainShaders.count(shader)!=0;lastShader.capture=it==captureShaders.end()?nullptr:&it->second;return lastShader;
+        slot.shader=shader;slot.gen=worldShaderGen;slot.terrain=terrainShaders.count(shader)!=0;
+        slot.capture=it==captureShaders.end()?nullptr:&it->second;return slot;
     }
     // 0.3.179 (T1): programs erased by registerShader while replays may still point at them; released after
     // endFrame's recycle (0.3.183: an abandoned worker reads the copies pinned in prepareQuarantinedPrograms).
@@ -1563,6 +1572,9 @@ private:
         // Only private opaque depth passes consume this list. Keep their index
         // order stable when native draw order changes, including point bounds.
         if(frameTerrain!=uploadedTerrain)std::sort(frameTerrain.begin(),frameTerrain.end());
+        if(liveTerrainGeneration==meshGeneration&&frameTerrain!=uploadedTerrain&&
+           terrainBoundsCache.reuseDepthOwners(frameTerrain,uploadedTerrain))
+            std::sort(frameTerrain.begin(),frameTerrain.end());
         pointLiveBatches.clear();UINT pointStart=0;
         for(const auto& snapshot:frameTerrain){pointRecordTerrain(pointStart,UINT(snapshot->indices.size()/3),snapshot->bounds);pointStart+=UINT(snapshot->indices.size());}
         const bool timedParts=profileSampled();auto partStart=timedParts?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
@@ -2043,13 +2055,13 @@ public:
             logf("TERRAIN revalidation tracked=%u unproven=%u lifetimeChanged=%u vertexChanged=%u indexChanged=%u unstable=%u exactReuses=%u rebuilds=%u indexTokenHits=%u rendererFrame=%u",
                 t.trackedHits,t.unproven,t.lifetimeChanged,t.vertexChanged,t.indexChanged,t.unstable,t.exactReuses,t.rebuilds,t.indexTokenHits,rendererFrame);
             logf("TERRAIN metadata batches=%u hits=%u fallbacks=%u",t.metadataBatches,t.metadataHits,t.metadataFallbacks);
-            logf("TERRAIN capture copies vertexSpanBytes=%llu rawVertexCopyBytes=%llu xyzCopyBytes=%llu directColdMisses=%u directUnstable=%u rendererFrame=%u",
-                (unsigned long long)t.vertexSpanBytes,(unsigned long long)t.rawVertexCopyBytes,(unsigned long long)t.xyzCopyBytes,t.directColdMisses,t.directUnstable,rendererFrame);
+            logf("TERRAIN capture copies vertexSpanBytes=%llu rawVertexCopyBytes=%llu xyzCopyBytes=%llu directColdMisses=%u directUnstable=%u boundsHits=%u rendererFrame=%u",
+                (unsigned long long)t.vertexSpanBytes,(unsigned long long)t.rawVertexCopyBytes,(unsigned long long)t.xyzCopyBytes,t.directColdMisses,t.directUnstable,t.boundsHits,rendererFrame);
             logf("TERRAIN index plans hits=%u trackedRangeHits=%u freshVertices=%llu avoidedIndexDecodes=%llu rendererFrame=%u",t.indexPlanHits,t.indexPlanTokenHits,(unsigned long long)t.indexPlanVertices,(unsigned long long)t.indexPlanIndices,rendererFrame);
             const auto indices=terrainBoundsCache.indexStorage();
             logf("TERRAIN index storage compactEntries=%zu wideEntries=%zu indexMiB=%.3f avoidedIndexMiB=%.3f sourceIndexBlocks=%zu sourceIndexReferences=%zu sourceIndexMiB=%.3f sourceIndexAvoidedMiB=%.3f sourceOffsetCompact=%zu sourceOffsetWide=%zu sourceOffsetMiB=%.3f sourceOffsetAvoidedMiB=%.3f sourceOffsetPhysicalMiB=%.3f sourceOffsetSharedReferences=%zu rendererFrame=%u",indices.compact,indices.wide,double(indices.bytes)/1048576,double(indices.avoided)/1048576,indices.sourceBlocks,terrainBoundsCache.persistentEntries(),double(indices.sourceBytes)/1048576,double(indices.sourceAvoided)/1048576,indices.offsetCompact,indices.offsetWide,double(indices.offsetBytes)/1048576,double(indices.offsetAvoided)/1048576,double(indices.offsetPhysicalBytes)/1048576,indices.offsetSharedReferences,rendererFrame);
             logf("TERRAIN decoded storage logicalMiB=%.3f physicalMiB=%.3f sharedBlocks=%zu sharedAllocationMiB=%.3f liveBlockMiB=%.3f weakOwners=%zu expiredWeakOwners=%zu positionMiB=%.3f positionCapacityMiB=%.3f rendererFrame=%u",double(indices.bytes)/1048576,double(indices.physicalBytes)/1048576,indices.sharedBlocks,double(indices.sharedAllocationBytes)/1048576,double(indices.liveBlockBytes)/1048576,indices.weakOwners,indices.expiredWeakOwners,double(indices.positionBytes)/1048576,double(indices.positionCapacityBytes)/1048576,rendererFrame);}
-        if(captureSampled)logf("MODEL index cache hits=%u misses=%u entries=%u bytes=%zu snapshotCacheHits=%u snapshotCacheMisses=%u snapshotCacheEntries=%zu snapshotCacheBytes=%zu revalidated=%u revalidationMismatches=%u trackedHits=%u avoidedReadBytes=%zu hashPrefixHits=%u hashFull=%u",replaySnapshots.indexCacheHits(),replaySnapshots.indexCacheMisses(),replaySnapshots.indexCacheEntries(),replaySnapshots.indexCacheBytes(),replaySnapshots.snapshotCacheHits(),replaySnapshots.snapshotCacheMisses(),replaySnapshots.snapshotCacheEntries(),replaySnapshots.snapshotCacheBytes(),replaySnapshots.snapshotRevalidated(),replaySnapshots.snapshotRevalidationMismatches(),replaySnapshots.trackedHits(),replaySnapshots.avoidedReadBytes(),replaySnapshots.maintenance().hashPrefixHits,replaySnapshots.maintenance().hashFull);
+        if(captureSampled)logf("MODEL index cache hits=%u misses=%u entries=%u bytes=%zu snapshotCacheHits=%u snapshotCacheMisses=%u snapshotCacheEntries=%zu snapshotCacheBytes=%zu revalidated=%u revalidationMismatches=%u trackedHits=%u avoidedReadBytes=%zu hashPrefixHits=%u hashFull=%u trackedIndices=%u",replaySnapshots.indexCacheHits(),replaySnapshots.indexCacheMisses(),replaySnapshots.indexCacheEntries(),replaySnapshots.indexCacheBytes(),replaySnapshots.snapshotCacheHits(),replaySnapshots.snapshotCacheMisses(),replaySnapshots.snapshotCacheEntries(),replaySnapshots.snapshotCacheBytes(),replaySnapshots.snapshotRevalidated(),replaySnapshots.snapshotRevalidationMismatches(),replaySnapshots.trackedHits(),replaySnapshots.avoidedReadBytes(),replaySnapshots.maintenance().hashPrefixHits,replaySnapshots.maintenance().hashFull,replaySnapshots.trackedIndexHits());
         if(captureSampled){const auto& m=replaySnapshots.maintenance();
             logf("MODEL snapshot maintenance snapshotEvictions=%u snapshotEvictedBytes=%zu snapshotMs=%.3f indexEvictions=%u indexEvictedBytes=%zu indexMs=%.3f missEvicted=%u missRevision=%u missUnknown=%u missCollision=%u missRevalidated=%u historySlots=2048",
                 m.snapshotEvictions,m.snapshotEvictedBytes,m.snapshotMs,m.indexEvictions,m.indexEvictedBytes,m.indexMs,
@@ -2340,6 +2352,8 @@ public:
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
     void configureNativeX86Uploads(){
+        if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))replaySnapshots.enableTrackedIndexReuse();
+        terrainBoundsCache.enableBoundsReuse();
         liveTerrainGPU.useNativeManaged();
         liveTerrainIndices.useNativeDiscard();
         gpuScene->meshPages.useStaticDefaultPages();
@@ -2617,9 +2631,12 @@ public:
         if(!reference)return nullptr;
         const auto* native=NorthlightNativeDirect::source(*reference,scene);if(!native)return nullptr;
         // A coincident second authored source cannot borrow the same native slot.
-        for(const auto& light:active->localLights)if(light.sourceId!=reference->sourceId&&light.kind==2&&
-            NorthlightEquipmentLights::distance2(light.position,reference->position)<.005f*.005f&&
-            NorthlightNativeDirect::source(light,scene)==native)return nullptr;
+        if(NorthlightEquipmentLights::anyStaticLightNear(reference->position[0],active->localLights,
+            active->localLightIndex.get(),[&](const auto& light){
+                return light.sourceId!=reference->sourceId&&light.kind==2&&
+                    NorthlightEquipmentLights::distance2(light.position,reference->position)<.005f*.005f&&
+                    NorthlightNativeDirect::source(light,scene)==native;
+            }))return nullptr;
         return native;
     }
     std::array<float,3> nativeDirectEmitter(const NorthlightLocalLights::Light& selected,const NorthlightNativeLights::Point& native)const{
@@ -2713,7 +2730,10 @@ public:
                 const NorthlightLocalLights::Light* authored=nullptr;
                 if(candidate.selected.kind==2&&!(candidate.selected.flags&NorthlightLocalLights::Flash)&&(candidate.selected.sourceId>>52)!=0xfec){
                     for(const auto& light:active->localLights)if(light.sourceId==candidate.selected.sourceId){authored=&light;break;}
-                    if(authored)for(const auto& light:active->localLights)if(light.sourceId!=authored->sourceId&&NorthlightNativeDirect::sameAuthored(light,*authored)){authored=nullptr;break;}
+                    if(authored&&NorthlightEquipmentLights::anyStaticLightNear(authored->position[0],active->localLights,
+                        active->localLightIndex.get(),[&](const auto& light){
+                            return light.sourceId!=authored->sourceId&&NorthlightNativeDirect::sameAuthored(light,*authored);
+                        }))authored=nullptr;
                     if(!authored||NorthlightEquipmentLights::distance2(candidate.selected.position,authored->position)>=.005f*.005f||!NorthlightNativeDirect::close(candidate.selected.attenuationEnd,authored->attenuationEnd,.0001f))continue;
                 }
                 if(!authored&&(!native||NorthlightEquipmentLights::distance2(candidate.selected.position,native->position)>=.005f*.005f))continue;
