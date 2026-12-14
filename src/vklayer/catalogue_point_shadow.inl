@@ -2,7 +2,7 @@
 // The static caster mirror of one light, cropped to its range, built on a worker and uploaded when ready (step 13: one cache per cube slot,
 // all over the same `geometry`).
 std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::CataloguePointCasters& cache,
-                                                         const std::shared_ptr<NorthlightGI::LocalSceneCache>& geometry,
+                                                         const std::shared_ptr<nlvk::PointCasterGeometry>& geometry,
                                                          const nlvk::CataloguePointCasters::Key& wanted){
     constexpr uint32_t FaceLimit=16384;
     constexpr uint64_t ByteLimit=8ull*1024*1024;
@@ -46,14 +46,13 @@ std::shared_ptr<const DeviceArena> cataloguePointCasters(Device* dev,nlvk::Catal
     if(cache.resident&&cache.residentKey==wanted)return cache.resident;
     if(!cache.pending.valid()&&cache.retiring.expired()&&(!(cache.rejectedKey==wanted)||now>=cache.retryAt)){
         try {
-            cache.cache=geometry;
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
             const Location here{wanted.map,{wanted.pose[0],wanted.pose[1],wanted.pose[2]}};
             // The receiver normal and depth comparison use a 0.065-yard bias.
             const float radius=wanted.pose[3]+.125f;
             const NorthlightGI::Vec3 extent(radius,radius,radius);
             cache.pendingKey=wanted;
-            cache.pending=std::async(std::launch::async,[root,here,extent,faceLimit,geometry=cache.cache]{
+            cache.pending=std::async(std::launch::async,[root,here,extent,faceLimit,geometry]{
                 nlvk::CataloguePointCasters::Build built;
                 built.arena=buildStaticMirror(root,here,*geometry,extent,true,faceLimit,ByteLimit,&built.rejection);
                 return built;

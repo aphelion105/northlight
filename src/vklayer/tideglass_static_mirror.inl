@@ -34,7 +34,8 @@ std::vector<std::string> casterTileFiles(const std::filesystem::path& root,const
     return files;
 }
 
-Arena buildStaticMirror(std::filesystem::path root,Location here,NorthlightGI::LocalSceneCache& cache,
+template<class SceneCache>
+Arena buildStaticMirror(std::filesystem::path root,Location here,SceneCache& cache,
                         NorthlightGI::Vec3 extent={CoverageRadius,CoverageRadius,220.f},bool complete=false,
                         uint32_t faceLimit=UINT32_MAX,uint64_t arenaBudget=ArenaBudget,std::string* rejection=nullptr){
     using namespace NorthlightGI;
