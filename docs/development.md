@@ -341,11 +341,6 @@ environment variables or the packaged `version.dll` stub. It captures the
 world target and runs masked Contact AO and Horizon Haze after the world pass.
 Build and start the development layer with the following commands.
 
-```powershell
-python scripts/build_vulkan_layer.py
-powershell -ExecutionPolicy Bypass -File scripts/launch_vulkan_layer.ps1 -ContactAO
-```
-
 [The Vulkan layer guide](x64-vulkan-layer.md) covers the current state, the
 file-driven test loop, the code map, the client's frame layout and the next
 steps.
