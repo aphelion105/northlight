@@ -53,6 +53,39 @@ Separate frames measure query availability after a given number of eligible
 draws without control repeats or a forced flush. Only use the probe for
 diagnosis. Record FPS separately with the production DLL.
 
+The same command audits early occlusion in a separate three-frame sequence.
+The first frame proposes rectangles. The second tests them against its own
+depth surface. The third groups up to eight previously hidden rectangles per
+query and tests them again. A visible sample anywhere in the group keeps all
+its members. Each frame checks the current pose and still draws the original
+geometry. The benchmark fails if a proposed skip has visible pixels or
+lacks confirmation. Compare `crowd_visibility.early` with
+`crowd_visibility.packed` for the two stages. The query count excludes
+the independent verification queries. CPU timings cover issuing rectangle
+queries and checking results and poses on the sampled frames only.
+
+### Record the crowd
+
+For frame-by-frame inspection add `--profile-crowd-video` to the 4K command.
+Allow 2.6 GB for the raw video. Recording starts after the dense crowd
+appears and can include warmup. The game still renders at 3840 × 2160.
+The GPU downsamples the back buffer to 1920 × 1080 before Present. The
+recorder copies only this surface into system memory. The `crowd_video`
+report identifies the first and last renderer frames. A check samples one
+pixel per 8 × 8 tile in all 310 frames. It flags a single-frame change
+affecting at least 5% of the grid when both neighbors have similar luma.
+The benchmark fails with the renderer frame numbers for inspection.
+This catches large geometry flashes. Smaller or sustained defects still
+need visual comparison.
+
+To play the sequence at 30 frames per second, run this command in the
+`x86-native/crowd128` result directory. Playback speed is independent of
+the measured game frame rate.
+
+```powershell
+ffmpeg -f rawvideo -video_size 1920x1080 -framerate 30 -pixel_format bgra -i crowd-1920x1080.bgra -c:v libx264 -crf 15 -pix_fmt yuv420p -movflags +faststart dalaran.mp4
+```
+
 ## Run
 
 Build the production x86 renderer with `python scripts/build_renderer.py` and

@@ -129,14 +129,98 @@ Any future early rejection needs a conservative current-pose bound and
 a valid current-frame depth test. An old zero-pixel result alone cannot
 guarantee that a moving model remains hidden.
 
-The next experiment should test groups of parts before their camera draws.
-Use previous positions only to schedule conservative boxes for testing.
-Before skipping a draw, verify that the current pose still fits inside the
-tested box, the same depth surface remains valid, and the query has already
-returned zero. Fall back to the original draw on a clear, a depth change
-that can uncover the object, missing bounds or an unfinished query. Keep
-shadow and light collection independent. Measure the cost of the tests
-and compare silhouettes during camera motion before enabling any rejection.
+### Early camera queries
+
+The next probe uses three consecutive frames in each 31-frame period.
+It rotates through one in eight skinned submissions. The first frame
+projects padded rectangles from the current bone palette and resident mesh
+data. The second tests each rectangle in advance. The third retests the
+previous candidates in groups of up to eight, with a fresh query against
+that frame's depth buffer. One visible sample disqualifies the group.
+Each candidate must still fit inside its rectangle in screen space and
+depth. The original draw runs with a separate verification query.
+
+| Timed sample, 11 frames per stage | Individual | Preselected groups |
+| --- | ---: | ---: |
+| Sampled skinned submissions | 5,363 | 5,363 |
+| Rectangles tested | 3,941 | 2,086 |
+| Early queries | 3,941 | 305 |
+| Median early queries per sampled frame | 358 | 28 |
+| Confirmed zero-sample candidates | 2,086 | 2,002 |
+| Visible candidates | 0 | 0 |
+| Mean CPU time issuing queries and checking poses | 0.753 ms | 0.268 ms |
+
+Preselection and grouping together reduced the query count by 12.9×.
+The grouped pass identified 37.3% of the sampled submissions. These figures
+exclude the planning frame and the independent verification queries. They
+measure the sampled stages only. A second run with video confirmed 1,282
+of 4,382 sampled submissions in the grouped pass with zero visible candidates.
+
+### Frame-by-frame audit
+
+The first experimental probe stretched parts of several characters across
+the screen once every 31 frames. It still submitted all camera draws.
+The failure coincided with the fixed-function rectangle pass, which switched
+to transformed vertices and restored a D3D9 state block. Replacing that path
+with a dedicated clip-space shader, a private dynamic vertex buffer and
+explicit restoration of the changed state removed the symptom. The exact
+state responsible was not isolated.
+
+The renderer captured 310 consecutive pre-Present frames per run at half
+the dimensions of the 4K back buffer. For each interior frame the offline
+check counted pixels whose luma changed by at least 40 from both neighbors
+while the neighbors differed by less than 12. Luma used integer weights
+77, 150 and 29 for red, green and blue divided by 256. The first and last
+frames have only one neighbor. All comparisons used raw frames before
+video encoding. These recordings are excluded from FPS comparisons.
+
+| Pass | Renderer frames | Large flashes | Peak transient pixels |
+| --- | --- | ---: | ---: |
+| Original fixed-function probe | 1987–2296 | 10 | 479,490 |
+| Isolated shader pass | 1956–2265 | 0 | 1,272 |
+| Isolated pass with grouped queries | 1894–2203 | 0 | 1,826 |
+| Experimental camera draw rejection | 1734–2043 | 0 | 1,277 |
+
+The first two runs used the same diagnostic binary with the probe path
+switched between launches. The old pass failed on video indices 4, 35, 66,
+97, 128, 159, 190, 221, 252 and 283, starting at index zero. Each affected
+at least 448,263 pixels. The replacement kept the same probe cadence.
+The last recording skipped 161,994 camera submissions across 302 frames.
+These checks cover the reported transient in the stationary view. They
+cannot establish image parity during camera motion or detect every small
+or persistent change.
+
+The automated video check samples one pixel in each 8 × 8 tile. Its 5%
+threshold flagged all ten frames above and no others. The three corrected
+recordings peaked at 20, 29 and 23 transient samples out of 32,400.
+
+### Cost of skipping camera draws
+
+A separate experimental DLL tested actual rejection after geometry capture
+and before camera submission. It refreshed individual proposals every 64
+frames, tested groups in the intervening frames and rechecked the current
+pose before rejection. Shadow and light capture stayed active. This version
+did not include the independent verification queries. It is excluded from
+the shipping and diagnostic paths.
+
+Both modes used the same profiling DLL, native x86 Quality settings and
+`gxFixLag=1` with video off. The order was rejection, control, rejection,
+control. The second control stalled after a device reset and was repeated.
+The table uses renderer intervals from the four completed runs only.
+
+| Trial | FPS by run | Pooled FPS | Mean frame | p95 frame |
+| --- | --- | ---: | ---: | ---: |
+| Control | 35.58, 34.51 | 35.04 | 28.54 ms | 30.76 ms |
+| Reject camera draws | 35.54, 36.47 | 36.00 | 27.78 ms | 30.07 ms |
+
+Across 719 timed frames the experiment skipped 598,472 of 2,801,739
+eligible submissions (21.4%). It issued 166 early queries per frame on
+average. The first pair was essentially tied. The second favored rejection.
+The pooled 0.76 ms difference is too small to establish a reliable win.
+Even the faster run is far from 18.18 ms. The next comparison should
+separate pose preparation from submission and reuse existing pose work
+before adding more queries. Moving rejection ahead of capture would need
+independent evidence that no other consumer needs the geometry.
 
 ## Stress coverage
 

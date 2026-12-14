@@ -4212,6 +4212,55 @@ public:
         replays.emplace_back(p.release());preparePublish();if(timedHandoff)prepareMeter.stop(handoffStart);if(detailed)++capturePhaseAccepted;
     }
 
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    size_t crowdCaptureCount()const{return replays.size();}
+    template<class Metadata> bool crowdCaptureBounds(IDirect3DVertexShader9* vs,NorthlightReplayBounds::EnvelopeCache& envelopes,Metadata& metadata,
+                            NorthlightReplayBounds::Budget& budget,NorthlightReplayBounds::Bounds& view,
+                            bool captured,NorthlightDrawSnapshot::Frame& resident,const NorthlightDrawSnapshot::Draw& draw){
+        const auto it=actorPrograms.find(vs);
+        if(it==actorPrograms.end()||!it->second->skinned||d->GetNPatchMode()!=0)return false;
+        const auto* meta=lookupShader(vs).capture;
+        if(!meta||meta->projectionKind!=2)return false;
+        NorthlightDrawSnapshot::Ref<IDirect3DVertexDeclaration9> held;
+        IDirect3DVertexDeclaration9* declaration=nullptr;
+        std::shared_ptr<const NorthlightDrawSnapshot::Mesh> mesh;
+        const float* constants=nullptr;
+        float bank[1024];
+        if(captured){
+            const auto& packet=*replays.back();
+            if(packet.originalShader!=vs||!packet.shadowSkinned||!packet.shared||!packet.constantBank)return false;
+            declaration=packet.decl;mesh=packet.shared;constants=packet.constants;
+        }else{
+            // Resident-only reads reject untracked buffers and misses before
+            // either the vertex buffer or the index buffer can be locked.
+            const auto* mirror=constantEpochSource.mirror;
+            if(mirror&&mirror->knownIndexedStreamZero(vs,mirror->declaration)&&mirror->declaration){
+                UINT extent[4];declaration=mirror->declaration;
+                const auto& stream=mirror->streams[0];
+                if(declarationCache.captureLayout(declaration,extent))
+                    resident.readResidentIndexed(declaration,draw,extent,stream.buffer,stream.offset,stream.stride,mirror->indices,mesh);
+            }
+            if(!mesh){
+                if(FAILED(d->GetVertexDeclaration(held.out()))||!held.p)return false;
+                declaration=held.p;
+                NorthlightDrawSnapshot::Mesh unused;
+                if(!resident.read(d,declaration,draw,unused,nullptr,false,&mesh,false,true)||!mesh)return false;
+            }
+            if(FAILED(d->GetVertexShaderConstantF(0,bank,256)))return false;
+            constants=bank;
+        }
+        const D3DVERTEXELEMENT9* elements=nullptr;UINT count=0;
+        if(!declarationCache.get(declaration,elements,count))return false;
+        // The palette already puts vertices in view space. Leave them there.
+        static constexpr float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+        const auto prepared=metadata.get(vs,declaration,[&]{
+            return NorthlightReplayBounds::EnvelopeCache::prepareProgram(*it->second,elements,count);
+        });
+        if(prepared)return envelopes.calculatePrepared(*prepared,*mesh,mesh,constants,identity,budget,view)==NorthlightReplayBounds::Status::Valid;
+        return envelopes.calculate(*it->second,*mesh,mesh,elements,count,constants,identity,
+                                   budget,view)==NorthlightReplayBounds::Status::Valid;
+    }
+#endif
     // One directional replay draw in the 0.3.142 order: geometry, pose constants,
     // material, draw. The cascade loop and DiagReplayProbe (world_replay_probe.inl)
     // share it. Split marks the state/own/draw spans on RenderProfile sample frames;

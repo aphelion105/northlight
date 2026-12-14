@@ -1,0 +1,46 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+
+// Bounds are in view space, projection rows are the client's c2..c5 dot
+// products. A history rectangle only proposes a query. Its result has no
+// relevance unless it encloses the *current* rectangle including depth.
+namespace NorthlightCrowdCamera {
+struct Box {
+    float left=0,top=0,right=0,bottom=0,z=0;
+    bool valid()const{return left<right&&top<bottom&&z>0&&z<1;}
+    bool contains(const Box& current)const{
+        return valid()&&current.valid()&&left<=current.left&&top<=current.top&&
+               right>=current.right&&bottom>=current.bottom&&z<=current.z;
+    }
+    Box predict()const{
+        if(!valid())return {};
+        return {left-3,top-3,right+3,bottom+3,z-.00004f};
+    }
+};
+template<class Bounds,class Viewport> Box project(const Bounds& b,const float* c,const Viewport& vp){
+    if(!b.valid||!c||!vp.Width||!vp.Height||vp.Width>16384||vp.Height>16384||
+       vp.X>16384||vp.Y>16384||!(0<=vp.MinZ&&vp.MinZ<vp.MaxZ&&vp.MaxZ<=1))return {};
+    for(unsigned i=0;i<3;++i)
+        if(!(b.low[i]<=b.high[i]&&b.low[i]>=-65536&&b.high[i]<=65536))return {};
+    for(unsigned i=0;i<16;++i)
+        if(i!=0&&i!=5&&i!=10&&i!=11&&i!=14&&c[i]!=0)return {};
+    if(!(c[0]>0&&c[0]<10&&c[5]>0&&c[5]<10&&std::abs(c[14])==1&&
+         c[10]*c[14]>=1&&c[10]*c[14]<2&&c[11]<0&&c[11]>-20))return {};
+    const double nearW=c[14]>0?b.low[2]:-b.high[2],farW=c[14]>0?b.high[2]:-b.low[2];
+    if(nearW<=.01)return {};
+    const double depth=c[10]*c[14]+c[11]/nearW;
+    if(!(depth>.0001&&depth<1))return {};
+    const auto x=[&](double v){return vp.X+.5*vp.Width*(1+c[0]*v);};
+    const auto y=[&](double v){return vp.Y+.5*vp.Height*(1-c[5]*v);};
+    // Perspective division over a positive W interval. Round away from
+    // the model, with guards for projection and rasterization precision.
+    const double l=x(std::min(b.low[0]/nearW,b.low[0]/farW));
+    const double r=x(std::max(b.high[0]/nearW,b.high[0]/farW));
+    const double t=y(std::max(b.high[1]/nearW,b.high[1]/farW));
+    const double d=y(std::min(b.low[1]/nearW,b.low[1]/farW));
+    if(l<vp.X||r>vp.X+vp.Width||t<vp.Y||d>vp.Y+vp.Height)return {};
+    return {float(std::floor(l)-2),float(std::floor(t)-2),float(std::ceil(r)+2),float(std::ceil(d)+2),
+            float(vp.MinZ+depth*(double(vp.MaxZ)-vp.MinZ)-.00002)};
+}
+}

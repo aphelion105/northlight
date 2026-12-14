@@ -9,6 +9,7 @@ struct CrowdClock {
 };
 #define NORTHLIGHT_REPLAY_BOUNDS_CLOCK CrowdClock
 #include "replay_bounds_job.h"
+#include "crowd_camera_bounds.h"
 #include "point_light_shadow.h"
 #include <cassert>
 #include <cstdio>
@@ -17,7 +18,36 @@ using namespace NorthlightReplayBounds;
 using namespace NorthlightReplayBoundsJob;
 using NorthlightDrawSnapshot::Mesh;
 
+static void cameraEnclosure(){
+    using NorthlightCrowdCamera::project;
+    for(float sign:{-1.f,1.f}){
+        const D3DVIEWPORT9 vp{20,37,3840,2160,.1f,.94f};
+        float c[16]={1.2f,0,0,0,0,1.8f,0,0,0,0,sign*1.0001f,-.2f,0,0,sign,0};
+        for(float x:{-2.f,-.5f,.5f})for(float y:{-1.5f,-.25f,1.f}){
+            Bounds b{{x,y,sign>0?5.f:-8.f},{x+1,y+.75f,sign>0?8.f:-5.f},true};
+            const auto box=project(b,c,vp),query=box.predict();
+            assert(box.valid()&&query.contains(box));
+            for(float z:{5.f,6.f,8.f})for(float u:{x,x+1})for(float v:{y,y+.75f}){
+                const double px=vp.X+vp.Width*.5*(1+u*c[0]/z);
+                const double py=vp.Y+vp.Height*.5*(1-v*c[5]/z);
+                const double depth=vp.MinZ+(vp.MaxZ-vp.MinZ)*(sign*c[10]+c[11]/z);
+                assert(box.left<px&&box.right>px&&box.top<py&&box.bottom>py&&box.z<depth);
+            }
+            auto moved=box;moved.left=query.left-1;assert(!query.contains(moved));
+            moved=box;moved.z=query.z-.000001f;assert(!query.contains(moved));
+            moved=box;moved.top=NAN;assert(!query.contains(moved));
+            b.valid=false;assert(!query.contains(project(b,c,vp)));
+            b.valid=true;b.low[2]=-1;b.high[2]=1;assert(!project(b,c,vp).valid());
+        }
+        Bounds b{{0,0,sign>0?5.f:-8.f},{1,1,sign>0?8.f:-5.f},true};
+        c[2]=.01f;assert(!project(b,c,vp).valid());
+        c[2]=0;c[11]=.1f;assert(!project(b,c,vp).valid());
+        c[11]=NAN;assert(!project(b,c,vp).valid());
+    }
+}
+
 int main(){
+    cameraEnclosure();
     Cache budgets;
     budgets.beginFrame(false,1024,true);assert(budgets.operationLimit()==BaseOperationLimit);
     budgets.beginFrame(false,1800,true);assert(budgets.operationLimit()==BaseOperationLimit+776*256);

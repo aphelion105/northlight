@@ -1136,6 +1136,52 @@ class StressRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.crowd_visibility(lines, timing)
 
+    def test_crowd_video_detects_large_single_frame_changes(self):
+        dark = bytes(100)
+        bright = bytes([255]) * 100
+        small = bytes([40]) * 4 + bytes(96)
+        self.assertEqual(bench.crowd_video_transients([dark, small, dark], 101), 4)
+        self.assertEqual(bench.crowd_video_transients([dark, bright, bright, dark], 101), 0)
+        with self.assertRaisesRegex(ValueError, r'frames \[102, 105\]'):
+            bench.crowd_video_transients([dark, bright, dark, dark, bright, dark], 101)
+
+    @patch.object(bench, 'crowd_frame_luma', return_value=[bytes(100)] * 3)
+    @patch.object(Path, 'open')
+    def test_crowd_video_requires_full_consecutive_sequence(self, opened, luma):
+        line = 'CROWD_VIDEO first=123 last=432 count=310 width=1920 height=1080'
+        with patch.object(Path, 'is_file', return_value=True), patch.object(Path, 'stat') as stat:
+            stat.return_value.st_size = 310 * 1920 * 1080 * 4
+            result = bench.crowd_video_report([line], Path('video'))
+            self.assertEqual(result['first_frame'], 123)
+            self.assertFalse(result['fps_eligible'])
+            for rows in ([], [line, line], [line.replace('432', '431')], ['CROWD_VIDEO failed frame=431']):
+                with self.assertRaises(ValueError):
+                    bench.crowd_video_report(rows, Path('video'))
+            stat.return_value.st_size -= 4
+            with self.assertRaises(ValueError):
+                bench.crowd_video_report([line], Path('video'))
+
+    def test_early_crowd_requires_current_frame_verification(self):
+        timing = dict(first_present=101, last_present=131)
+        line = ('CROWD_EARLY frame=101 eligible=80 sampled=10 captured=4 bounded=7 projected=6 '
+                'issued=6 ready=5 hidden=4 contained=4 candidates=3 verified=3 visible=0 unknown=0 '
+                'errors=0 original=10 zero=7 projectedZero=4 queries=6 issueNs=100000 checkNs=300000 repeated=1')
+        result = bench.early_crowd_visibility([line.replace('frame=101', 'frame=100'), line], timing)
+        self.assertEqual(result['sampled_frames'], 1)
+        self.assertEqual(result['verified_fraction'], .3)
+        self.assertEqual(result['mean_issue_ms'], .1)
+        group = line.replace('CROWD_EARLY', 'CROWD_PACKED').replace('queries=6', 'queries=1')
+        packed = bench.early_crowd_visibility([line, group], timing, packed=True)
+        self.assertEqual(packed['mean_query_count'], 1)
+        with self.assertRaises(ValueError):
+            bench.early_crowd_visibility([group.replace('issued=6', 'issued=9')], timing, packed=True)
+        for rows in ([], [line, line], [line.replace('visible=0', 'visible=1')],
+                     [line.replace('verified=3', 'verified=2')], [line.replace('ready=5', 'ready=3')],
+                     [line.replace('unknown=0', 'unknown=1')], [line.replace('contained=4', 'contained=2')],
+                     [line.replace('original=10', 'original=0')], [line.replace('errors=0', 'errors=1')]):
+            with self.assertRaises(ValueError):
+                bench.early_crowd_visibility(rows, timing)
+
     def test_native_stress_requires_separate_equipped_dalaran_window(self):
         args = Namespace(case='x86-native', scene=['stress-route'], present_intervals=False, effects=None)
         with patch.object(bench, 'attempt', side_effect=['route', 'equipped']) as run:
