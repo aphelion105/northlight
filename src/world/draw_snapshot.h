@@ -176,7 +176,8 @@ class Frame {
     struct CopyRun {UINT source, destination, count;};
     std::vector<CopyRun> copyRuns_;
     // Immutable index plans only: no vertex bytes or resource references. A
-    // fingerprint shortlists candidates; full CURRENT raw bytes prove every hit.
+    // fingerprint shortlists candidates. A hit requires identical raw bytes
+    // or a new proof of the same tracked IB range and decode parameters.
     struct DecodedEntry {
         std::vector<std::uint8_t> raw;
         std::vector<UINT> indices;
@@ -202,6 +203,23 @@ class Frame {
     std::array<size_t,1024> decodedFree_{};size_t decodedFreeCount_=1024;
     unsigned indexHits_=0,indexMisses_=0;
     DecodedEntry* recent_=nullptr;
+    // A VB rewrite can invalidate an entire mesh while the IB is unchanged.
+    // Reuse that draw's index plan without reading the driver. This optional
+    // directory names slots, never resource pointers or borrowed memory.
+    struct IndexDirectory {
+        struct Binding {
+            std::uint64_t identity=0,revision=0;
+            UINT start=0,slot=0,generation=0;
+        };
+        std::array<Binding,2048> bindings{};
+        std::array<UINT,1024> generation{};
+        Binding& find(std::uint64_t id,UINT start){
+            const auto code=UINT(id)^UINT(id>>32)^(start*0x85ebca6bu);
+            return bindings[(code*0x9e3779b9u)>>21];
+        }
+    };
+    std::unique_ptr<IndexDirectory> indexDirectory_;
+    unsigned trackedIndexHits_=0;
     const std::vector<CopyRun>* activeRuns_=&copyRuns_;
 public:
     // Persistent snapshots for write-tracked resources (including DYNAMIC),
@@ -235,6 +253,9 @@ private:
             Declaration()=default;Declaration(Declaration&& other)noexcept{p=std::exchange(other.p,nullptr);}
         };
         CacheKey key;std::shared_ptr<const Mesh> mesh;
+        // Non-owning lookup keys. Never dereference these cached addresses.
+        void* vertexKey=nullptr;
+        void* indexKey=nullptr;
         Declaration declaration;
         const Frame* producer=nullptr;
         std::vector<std::uint8_t> rawIndices;std::vector<CopyRun> runs;bool compacted=false;UINT low=0;
@@ -291,7 +312,27 @@ private:
     DeclarationFn declaration_=nullptr;void* declarationContext_=nullptr;
     using LayoutFn=bool(*)(void*,IDirect3DVertexDeclaration9*,UINT*);
     LayoutFn captureLayout_=nullptr;void* layoutContext_=nullptr;
+    // A changed buffer revision usually means no layout alias can exist.
+    // Avoid fetching the declaration and hashing the full canonical identity
+    // on a proven miss. Saturated buckets stay positive until a full clear.
+    struct AliasHints {
+        static constexpr unsigned Slots=sizeof(void*)==4?8192:1;
+        std::array<std::uint8_t,Slots> counts{};
+        static unsigned slot(const CacheKey& k){
+            // Deliberately omit the declaration pointer and private domain,
+            // just as sourceIdentityWords does. A hit is never a proof.
+            std::uint32_t h=std::uint32_t(k.vb[0])^std::uint32_t(k.ib)*0x9e3779b9u;
+            h=(h^std::uint32_t(k.version[0]))*16777619u;
+            h=(h^std::uint32_t(k.version[4]))*16777619u;
+            h=(h^k.start^k.offset[0]^std::uint32_t(k.base))*2654435761u;
+            return (h^(h>>16))&(Slots-1);
+        }
+        bool possible(const CacheKey& key)const{return Slots==1||counts[slot(key)]!=0;}
+        void add(const CacheKey& key){if constexpr(Slots>1){auto& n=counts[slot(key)];if(n!=255)++n;}}
+        void remove(const CacheKey& key){if constexpr(Slots>1){auto& n=counts[slot(key)];if(n&&n!=255)--n;}}
+    };
     struct SourcePool {
+        AliasHints aliases;
         using ReplayCandidates=std::array<std::weak_ptr<const Mesh>,2048>;
         std::unique_ptr<ReplayCandidates> replayCandidates;
         // Stable node addresses preserve the intrusive LRU and prediction.
@@ -299,6 +340,7 @@ private:
         std::unordered_map<std::uint64_t,CacheEntry> entries;
         std::unordered_multimap<std::uint64_t,CacheEntry*> identities;
         NorthlightIntrusiveLRU::List<CacheEntry> lru;
+        bool trackedIndexReuse=false;
         std::vector<Frame*> members;size_t bytes=0,limit=0,ceiling=std::numeric_limits<size_t>::max();unsigned serial=0;std::uint64_t generation=0;
         std::shared_ptr<NorthlightSourceIdentity::Ledger> live=std::make_shared<NorthlightSourceIdentity::Ledger>();size_t metadataBytes=0;
         std::weak_ptr<const bool> retiring;
@@ -379,7 +421,7 @@ private:
         dropPrediction(Erase::Evict); /* the evicted entry may be the predicted one */
     }
     void eraseIdentity(const CacheEntry& entry){if(!entry.mesh||!entry.mesh->sourceIdentity)return;auto range=sources_->identities.equal_range(entry.mesh->sourceIdentity->hash);
-        for(auto it=range.first;it!=range.second;++it)if(it->second==&entry){sources_->identities.erase(it);return;}}
+        for(auto it=range.first;it!=range.second;++it)if(it->second==&entry){sources_->aliases.remove(entry.key);sources_->identities.erase(it);return;}}
     // Byte-exact proof that the cached snapshot still equals the live buffers.
     // Locks are READONLY; any lock failure rejects the entry conservatively.
     bool revalidate(const CacheEntry& e,Ref<IDirect3DVertexBuffer9>* vertices,IDirect3DIndexBuffer9* ib,const UINT* extent){
@@ -478,7 +520,7 @@ private:
         if(!found){
             const auto hash=lookupHash(key);auto it=sources_->entries.find(hash);if(it==sources_->entries.end()||!(it->second.key==key)){
                 if(recordMiss)noteMiss(key,hash,it!=sources_->entries.end());
-                if(key.tracked)found=sourceAlias(key);
+                if(key.tracked&&sources_->aliases.possible(key))found=sourceAlias(key);
                 if(!found){
                 // Only identical tracking domains and complete current write
                 // generations may borrow. Never revalidate/read/populate a peer,
@@ -543,12 +585,13 @@ private:
         for(unsigned s=0;s<4;++s)if(mesh.streams[s].stride!=previous->streams[s].stride||mesh.streams[s].bytes!=previous->streams[s].bytes)return;
         mesh.replayIdentity=previous->replayIdentity?previous->replayIdentity:previous->sourceIdentity;++replayContentHits_;
     }
-    bool store(const CacheKey& key,Mesh&& mesh,std::uint64_t ibBegin,std::uint64_t ibBytes,UINT low,const std::uint64_t* begins,const std::uint64_t* lockBytes,const std::uint64_t* readBytes,std::shared_ptr<const Mesh>* shared){
+    bool store(const CacheKey& key,Mesh&& mesh,std::uint64_t ibBegin,std::uint64_t ibBytes,UINT low,const std::uint64_t* begins,const std::uint64_t* lockBytes,const std::uint64_t* readBytes,std::shared_ptr<const Mesh>* shared,void* vertexKey,void* indexKey){
         // Detached bytes still occupy VA. Capture remains transient until freed.
         if(!sources_->retiring.expired())return false;
         try{
             replayContent(key,mesh);
             CacheEntry entry;entry.key=key;entry.producer=this;entry.compacted=compacted_;entry.low=low;
+            entry.vertexKey=vertexKey;entry.indexKey=indexKey;
             entry.declaration.p=static_cast<IDirect3DVertexDeclaration9*>(const_cast<void*>(key.declaration));entry.declaration.p->AddRef();
             entry.ibBegin=ibBegin;entry.ibBytes=ibBytes;
             // Only untracked entries revalidate by reading raw indices and copy runs.
@@ -570,7 +613,7 @@ private:
             const auto bytes=entry.bytes,metadataBytes=entry.metadataBytes;auto inserted=sources_->entries.emplace(hash,std::move(entry));sources_->lru.append(inserted.first->second);sources_->bytes+=bytes;sources_->metadataBytes+=metadataBytes;noteStored(key,hash);
             *owned=std::move(mesh);
             owned->checkedIndices_.valid=owned->indexed;
-            *shared=owned;if(owned->sourceIdentity)try{sources_->identities.emplace(owned->sourceIdentity->hash,&inserted.first->second);}catch(...){}
+            *shared=owned;if(owned->sourceIdentity)try{sources_->identities.emplace(owned->sourceIdentity->hash,&inserted.first->second);sources_->aliases.add(key);}catch(...){}
             if(replayContentReuse_&&sources_->replayCandidates&&key.tracked&&owned->sourceIdentity)(*sources_->replayCandidates)[logicalHash(key)%sources_->replayCandidates->size()]=owned;
             return true;
         }catch(...){return false;}
@@ -580,7 +623,8 @@ public:
     unsigned replayContentTests()const{return replayContentTests_;}
     unsigned replayContentHits()const{return replayContentHits_;}
     size_t replayContentComparedBytes()const{return replayContentComparedBytes_;}
-    void setIdentityProvider(IdentityFn f){identity_=f;}
+    void enableTrackedIndexReuse(){sources_->trackedIndexReuse=true;}
+    void setIdentityProvider(IdentityFn f){indexDirectory_.reset();identity_=f;}
     // Private geometry consumers may budget actual reads; write-tracked resident
     // hits read no VB/IB bytes. Other capture consumers keep their original policy.
     void setChargeResidentHits(bool value){chargeResidentHits_=value;}
@@ -596,10 +640,10 @@ public:
         auto old=sources_;try{pool->members.insert(pool->members.end(),old->members.begin(),old->members.end());}catch(...){return false;}
         for(auto* member:old->members){member->sources_=pool;member->predicted_=nullptr;}old->members.clear();old->limit=0;refreshSourceLimit();return true;
     }
-    void setVersionProvider(VersionFn f){clearSnapshotCache();version_=f;}
+    void setVersionProvider(VersionFn f){indexDirectory_.reset();clearSnapshotCache();version_=f;}
     // Metadata providers must share the identity/version domain of the legacy
     // providers. A batch is consumed immediately, never reused across draws.
-    void setMetadataProvider(NorthlightCaptureMetadata::Read f){clearSnapshotCache();metadata_=f;}
+    void setMetadataProvider(NorthlightCaptureMetadata::Read f){indexDirectory_.reset();clearSnapshotCache();metadata_=f;}
     void setDeclarationProvider(void* context,DeclarationFn f){declarationContext_=context;declaration_=f;}
     void setLayoutProvider(void* context,LayoutFn f){layoutContext_=context;captureLayout_=f;}
     size_t clearSnapshotCache(NorthlightStreaming::CpuRetirement* retirement=nullptr,NorthlightStreaming::CpuRetirementBatch* batch=nullptr){
@@ -615,7 +659,7 @@ public:
             if(batch?batch->retire(retired,sources_->bytes):retirement->retire(retired,sources_->bytes))deferred=sources_->bytes;
             // Queue contention/cap/allocation failure keeps synchronous release.
         }catch(...){}
-        sources_->replayCandidates.reset();sources_->lru.clear();sources_->identities.clear();sources_->entries.clear();sources_->bytes=sources_->metadataBytes=0;++sources_->generation;
+        sources_->replayCandidates.reset();sources_->lru.clear();sources_->identities.clear();sources_->aliases.counts.fill(0);sources_->entries.clear();sources_->bytes=sources_->metadataBytes=0;++sources_->generation;
         if(++historyEpoch_==0){for(auto& h:history_)h={};historyEpoch_=1;}
         dropPrediction(Erase::Clear);return deferred;} /* every entry is gone */
     // Memory guard: at most SnapshotCacheLimit; evicts oldest down to the new cap now.
@@ -682,6 +726,7 @@ private:
     bool evictOldestPlan(){
         auto* oldest=decodedLRU_.oldest();if(!oldest)return false;
         const auto slot=oldest->slot;
+        if(indexDirectory_&&!++indexDirectory_->generation[slot])indexDirectory_.reset();
         if(recent_==oldest)recent_=nullptr;
         auto range=decodedLookup_.equal_range(oldest->fingerprint);
         for(auto it=range.first;it!=range.second;++it)if(it->second==oldest){decodedLookup_.erase(it);break;}
@@ -743,6 +788,30 @@ private:
         if(draw.indexed&&(!draw.vertices||std::uint64_t(draw.minimum)+draw.vertices>std::uint64_t(UINT(-1))+1))return fail(why,Error::Arguments);
         return true;
     }
+    bool reusePlan(DecodedEntry& cached,Mesh& mesh,UINT& low,UINT& high){
+        mesh.indices.assign(cached.indices.begin(),cached.indices.end());
+        low=cached.low;high=cached.high;compacted_=cached.compacted;mesh.vertexCount=cached.count;
+        activeRuns_=&cached.runs;recent_=&cached;decodedLRU_.touch(cached);++indexHits_;return true;
+    }
+    bool reuseTrackedPlan(const NorthlightCaptureMetadata::Info& ib,const Draw& draw,
+                          size_t bytes,Mesh& mesh,UINT& low,UINT& high){
+        if(!indexDirectory_)return false;
+        const auto& hint=indexDirectory_->find(ib.identity,draw.start);
+        if(hint.identity!=ib.identity||hint.revision!=ib.revision||hint.start!=draw.start||
+           indexDirectory_->generation[hint.slot]!=hint.generation)return false;
+        auto* plan=decoded_[hint.slot].get();
+        if(!plan||plan->minimum!=draw.minimum||plan->vertices!=draw.vertices||plan->format!=ib.format||
+           plan->raw.size()!=bytes)return false;
+        ++trackedIndexHits_;
+        return reusePlan(*plan,mesh,low,high);
+    }
+    void rememberTrackedPlan(const NorthlightCaptureMetadata::Info& ib,UINT start){
+        if(!recent_)return;
+        if(!indexDirectory_)indexDirectory_.reset(new(std::nothrow) IndexDirectory);
+        if(!indexDirectory_)return;
+        const auto slot=UINT(recent_->slot);
+        indexDirectory_->find(ib.identity,start)={ib.identity,ib.revision,start,slot,indexDirectory_->generation[slot]};
+    }
     bool decode(const void* data,UINT count,D3DFORMAT format,const Draw& draw,Mesh& mesh,UINT& low,UINT& high,Diagnostics* why) {
         const size_t rawBytes=size_t(count)*(format==D3DFMT_INDEX16?2:4);
         activeRuns_=&copyRuns_;
@@ -753,11 +822,8 @@ private:
         if(!cached){hash=fingerprint(data,rawBytes);
             if(rawBytes>512&&recent_&&recent_->fingerprint==hash&&matches(recent_))cached=recent_;
             else {auto range=decodedLookup_.equal_range(hash);for(auto it=range.first;it!=range.second;++it)if(it->second!=recent_&&matches(it->second)){cached=it->second;break;}}}
-        if(cached){
-            mesh.indices.assign(cached->indices.begin(),cached->indices.end());
-            low=cached->low;high=cached->high;compacted_=cached->compacted;mesh.vertexCount=cached->count;
-            activeRuns_=&cached->runs;recent_=cached;decodedLRU_.touch(*cached);++indexHits_;return true;
-        }
+        if(cached)return reusePlan(*cached,mesh,low,high);
+        recent_=nullptr; // Optional plan allocation can fail after a successful decode.
         ++indexMisses_;low=UINT(-1);high=0;mesh.indices.resize(count);compacted_=false;uniqueSourceScratch_.clear();
         auto remember=[&](){
             copyRuns_.clear();
@@ -912,6 +978,29 @@ private:
         return nullptr;
     }
 public:
+    // Reconstruct the exact range proofs used at capture. An evicted snapshot
+    // or a remapped vertex set must use the immutable mesh for replay.
+    bool indexedSource(const Mesh& mesh,IDirect3DVertexDeclaration9* declaration,
+                       NorthlightCaptureMetadata::IndexedSource& source)const{
+        const auto* entry=mesh.sourceIdentity?sharedEntry(&mesh):nullptr;
+        if(!entry||entry->compacted||!entry->vertexKey||!entry->indexKey)return false;
+        const auto& k=entry->key;
+        if(!k.tracked||!k.indexed||k.declaration!=declaration||!k.extent[0]||
+           k.extent[1]||k.extent[2]||k.extent[3]||k.topology!=D3DPT_TRIANGLELIST||
+           k.tracking[0]!=reinterpret_cast<std::uintptr_t>(identity_)||
+           k.tracking[1]!=reinterpret_cast<std::uintptr_t>(version_)||
+           k.tracking[2]!=reinterpret_cast<std::uintptr_t>(metadata_)||
+           mesh.indices.size()!=std::uint64_t(k.primitives)*3)return false;
+        const Draw draw{D3DPT_TRIANGLELIST,k.base,k.minimum,k.vertices,k.start,k.primitives,true};
+        const UINT n=UINT(mesh.indices.size());
+        source.buffers[0]=vertexRequest(entry->vertexKey,draw,n,k.offset[0],k.stride[0],k.extent[0]);
+        source.buffers[1]={entry->indexKey,true,k.start,n,true};
+        source.identity[0]=k.vb[0];source.identity[1]=k.ib;
+        source.revision[0]=k.version[0];source.revision[1]=k.version[4];
+        source.offset=k.offset[0];source.stride=k.stride[0];
+        source.start=k.start;source.base=k.base;source.minimum=entry->low;
+        return true;
+    }
     // The caller proves the same serialized draw/declaration. Only a tracked
     // snapshot still in this pool may bypass native binding/key queries.
     // A miss leaves the ordinary read path and its admission policy intact.
@@ -929,11 +1018,11 @@ public:
     // Extra bytes for near priority draws once the main budget is spent (0: off, the 0.3.171 budget).
     void setNearReserve(std::size_t bytes){nearReserve_=bytes;}
     std::size_t nearReserve()const{return nearReserve_;}
-    void clearFrame(){maintenance_={};sampleMaintenance_=false;used_=regularUsed_=0;draws_=regularDraws_=0;sourceSpanVertices_=uniqueVertices_=savedVertexBytes_=0;compactedDraws_=0;indexHits_=indexMisses_=0;cacheHits_=cacheMisses_=revalidated_=revalidationMismatches_=trackedHits_=peerHits_=sharedSourceHits_=0;replayContentTests_=replayContentHits_=0;replayContentComparedBytes_=0;avoidedReadBytes_=0;metadataBatches_=metadataHits_=metadataFallbacks_=fastCacheHits_=residentIndexedPlanHits_=0;predictTried_=predictHits_=predictMisses_=0;++frame_;}
-    // Cache lifetime never establishes validity: reads still lock/compare current
-    // IB contents and copy current VB data. Reset/destruction may drop plans.
+    void clearFrame(){maintenance_={};sampleMaintenance_=false;used_=regularUsed_=0;draws_=regularDraws_=0;sourceSpanVertices_=uniqueVertices_=savedVertexBytes_=0;compactedDraws_=0;trackedIndexHits_=indexHits_=indexMisses_=0;cacheHits_=cacheMisses_=revalidated_=revalidationMismatches_=trackedHits_=peerHits_=sharedSourceHits_=0;replayContentTests_=replayContentHits_=0;replayContentComparedBytes_=0;avoidedReadBytes_=0;metadataBatches_=metadataHits_=metadataFallbacks_=fastCacheHits_=residentIndexedPlanHits_=0;predictTried_=predictHits_=predictMisses_=0;++frame_;}
+    // Cache lifetime never establishes validity. A decoded plan needs
+    // current bytes or the current tracked range proof.
     size_t clearIndexCache(NorthlightStreaming::CpuRetirement* retirement=nullptr,NorthlightStreaming::CpuRetirementBatch* batch=nullptr,bool preserveSnapshots=false){
-        activeRuns_=&copyRuns_;recent_=nullptr;decodedLRU_.clear();
+        indexDirectory_.reset();activeRuns_=&copyRuns_;recent_=nullptr;decodedLRU_.clear();
         // Preserve the existing source retirement's priority under the byte cap.
         size_t deferred=0;
         if(preserveSnapshots){
@@ -956,6 +1045,7 @@ public:
     size_t indexCacheBytes()const{return decodedBytes_;}
     unsigned indexCacheEntries()const{return unsigned(decoded_.size()-decodedFreeCount_);}
     unsigned indexCacheHits()const{return indexHits_;}
+    unsigned trackedIndexHits()const{return trackedIndexHits_;}
     unsigned indexCacheMisses()const{return indexMisses_;}
     std::size_t bytesRead()const{return used_;}
     std::size_t sourceSpanVertices()const{return sourceSpanVertices_;}
@@ -1105,13 +1195,20 @@ public:
             cacheIbBegin=begin;cacheIbBytes=bytes;
             if(!admit(why))return false;
             if(!reserve(std::size_t(bytes),why))return false;
-            auto& raw=rawIndexScratch_;prepareCopy(raw,static_cast<std::size_t>(bytes));void* ptr=nullptr;
-            NorthlightReplayCopies::Reader<IDirect3DIndexBuffer9> read(ib.p);
-            if(FAILED(hr=read.lock(UINT(begin),UINT(bytes),&ptr,&raw)))return fail(why,Error::Lock,hr);
-            if(ptr&&ptr!=raw.data()){const auto* source=static_cast<const std::uint8_t*>(ptr);raw.assign(source,source+size_t(bytes));}
-            HRESULT unlocked=read.unlock();
-            if(FAILED(unlocked))return fail(why,Error::Unlock,unlocked);if(!ptr)return fail(why,Error::Lock);
-            if(!decode(raw.data(),n,desc.Format,draw,mesh,low,high,why))return false;
+            // The complete mesh and per-frame admission still pay their
+            // original charges. Only the synchronous IB read can disappear.
+            const bool tracked=sources_->trackedIndexReuse&&batch&&cacheable&&key.tracked&&
+                metadata[4].known&&metadata[4].identity&&metadata[4].revision;
+            if(!tracked||!reuseTrackedPlan(metadata[4],draw,size_t(bytes),mesh,low,high)){
+                auto& raw=rawIndexScratch_;prepareCopy(raw,static_cast<std::size_t>(bytes));void* ptr=nullptr;
+                NorthlightReplayCopies::Reader<IDirect3DIndexBuffer9> read(ib.p);
+                if(FAILED(hr=read.lock(UINT(begin),UINT(bytes),&ptr,&raw)))return fail(why,Error::Lock,hr);
+                if(ptr&&ptr!=raw.data()){const auto* source=static_cast<const std::uint8_t*>(ptr);raw.assign(source,source+size_t(bytes));}
+                HRESULT unlocked=read.unlock();
+                if(FAILED(unlocked))return fail(why,Error::Unlock,unlocked);if(!ptr)return fail(why,Error::Lock);
+                if(!decode(raw.data(),n,desc.Format,draw,mesh,low,high,why))return false;
+                if(tracked)rememberTrackedPlan(metadata[4],draw.start);
+            }
         }else{
             // DYNAMIC resources may be cached only with complete write tracking.
             if(cacheable){bool ok=true;key=makeKey(vertices,extent,draw,declaration,strides,offsets,descriptions,0,0,0,ok,batch?metadata:nullptr);cacheable=ok&&(!mesh.dynamic||key.tracked);
@@ -1173,7 +1270,7 @@ public:
         }
         sourceSpanVertices_+=size_t(sourceSpan);uniqueVertices_+=mesh.vertexCount;savedVertexBytes_+=size_t(savedBytes);compactedDraws_+=compacted_;
         accepted();if(why){why->error=Error::None;why->hr=D3D_OK;}
-        if(cacheable){if(key.tracked&&stable(key,vertices,boundIndices.p))mesh.sourceIdentity=sourceIdentity(key,declaration);++cacheMisses_;if(store(key,std::move(mesh),cacheIbBegin,cacheIbBytes,low,begins,lockBytes,readBytes,shared))return true;}
+        if(cacheable){if(key.tracked&&stable(key,vertices,boundIndices.p))mesh.sourceIdentity=sourceIdentity(key,declaration);++cacheMisses_;if(store(key,std::move(mesh),cacheIbBegin,cacheIbBytes,low,begins,lockBytes,readBytes,shared,vertices[0].p,boundIndices.p))return true;}
         output=std::move(mesh);return true;
     }
     bool readUP(IDirect3DVertexDeclaration9* declaration,const Draw& draw,const void* indices,D3DFORMAT format,const void* vertices,UINT stride,Mesh& output,Diagnostics* why=nullptr,bool priority=false,bool nearby=false){

@@ -156,6 +156,7 @@ class Queue {
     std::atomic<bool> interrupted_{false},bpWaiting_{false},pressure_{false};
     // 0.3.206 (task 31): the express mailbox (see runExpress): a task the replay thread runs at its next command boundary. Written by the producer (rarely), read by the consumer before every command.
     std::atomic<ExpressTask*> express_{nullptr};
+    std::uint64_t lastNativeRelock_=~std::uint64_t(0);
     std::atomic<std::size_t> shadowCapCur_{ShadowBudgetBytes};std::uint64_t shadowGrowAt_=kShadowGrowFrames;   // adaptive buffer-shadow cap; first frame it may grow
     std::size_t budget_;
     unsigned timedSpinSkip_=0;   // consumer only: idle waits nextTimed() still sleeps at once after a spin found nothing
@@ -494,7 +495,16 @@ public:
     // (or level) is a synchronous round trip to the replay thread, and a hundred of those per frame made the game unplayable (fps 70-140 -> 20-38) to save ~10 MiB of a stream that
     // holds 17-24 MiB in all. Pressure still halves the queue budget and releases pooled memory, rings and spare level allocations: none of that creates a sync path.
     std::size_t shadowItemLimit()const{return shadowCapCur_.load(std::memory_order_relaxed)/4;}
-    // Thrash signal (game thread, `frame` = Presents so far): one more step, if no pressure, below the maximum and past the interval. true = grew.
+    // A native write re-lock of an evicted dynamic buffer drains the
+    // producer queue, even when the LRU victim has been idle for seconds.
+    // Two such misses in a short interval count as thrashing too. Retain
+    // the same 4 MiB steps, cooldown and absolute limit as hot evictions.
+    void noteNativeRelock(std::uint64_t frame){
+        const auto previous=lastNativeRelock_;
+        lastNativeRelock_=frame;
+        if(previous<=frame&&frame-previous<kShadowHotFrames)growShadowCap(frame);
+    }
+    // Game thread. Grow one step when below the maximum and past the interval.
     bool growShadowCap(std::uint64_t frame){
         const std::size_t c=shadowCapCur_.load(std::memory_order_relaxed);
         if(c+kShadowGrowStep>kShadowBudgetMaxBytes||frame<shadowGrowAt_)return false;

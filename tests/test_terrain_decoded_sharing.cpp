@@ -121,6 +121,35 @@ static void directColdCapture(){
     }
     std::puts("PASS direct tracked cold capture: sparse/duplicate/degenerate indices, both widths, list/strip, requested/copy bytes, warm/unknown/revalidation fallback, racing generations, failures and no allocation under vertex lock");
 }
+static void repeatedBounds(){
+    Device d;auto a=pattern(),b=a;b[100]=8;setup(d,{a,a,b,b,a,a});
+    auto cache=std::make_unique<FrameCache>();tracked(*cache);cache->enableBoundsReuse();
+    auto first=capture(*cache,d,0);assert(!cache->maintenance().boundsHits);
+    auto second=capture(*cache,d,192);assert(cache->maintenance().boundsHits==1&&first!=second);
+    assert(!NorthlightSourceIdentity::same(first->sourceIdentity,second->sourceIdentity));
+    std::vector<FrameCache::DepthOwner> draws={second,second},uploaded={first};
+    assert(cache->reuseDepthOwners(draws,uploaded)&&draws.size()==2&&draws[0]==first&&draws[1]==first);
+    assert(!cache->reuseDepthOwners(draws,uploaded));
+    auto boundsChanged=std::make_shared<MeshSnapshot>(*first);boundsChanged->bounds.chunks[0].x+=1;
+    draws={boundsChanged};assert(!cache->reuseDepthOwners(draws,uploaded));
+    // Same sampled vertices, but different connectivity or an interior XYZ change.
+    draws={capture(*cache,d,384)};assert(!cache->maintenance().boundsHits&&!cache->reuseDepthOwners(draws,uploaded));
+    capture(*cache,d,576);assert(cache->maintenance().boundsHits==1);
+    d.put(7,{-10198,-1180,800});++revisions[0];
+    auto high=capture(*cache,d,384);assert(!cache->maintenance().boundsHits&&high->bounds.high[2]==800);
+    draws={capture(*cache,d,768)};assert(!cache->maintenance().boundsHits&&!cache->reuseDepthOwners(draws,uploaded));
+    d.put(7,{-10198,-1180,-0.f});++revisions[0];
+    capture(*cache,d,960);assert(!cache->maintenance().boundsHits);
+    d.put(7,{-10198,-1180,0.f});++revisions[0];
+    capture(*cache,d,768);assert(!cache->maintenance().boundsHits);
+    cache->clearPersistent();capture(*cache,d,768);assert(!cache->maintenance().boundsHits);
+    capture(*cache,d,960);
+    d.put(7,{-10198,-1180,std::numeric_limits<float>::quiet_NaN()});++revisions[0];
+    std::shared_ptr<const MeshSnapshot> invalid;
+    assert(!read(*cache,d,0,192,invalid)&&!invalid&&cache->maintenance().indexPlanHits==1);
+    d.put(7,{-10198,-1180,0.f});++revisions[0];
+    auto same=capture(*cache,d,0);assert(cache->maintenance().boundsHits==1&&same->positions[7].z==0.f);
+}
 static void collision(){Device d;auto a=pattern(),b=a;b[100]=8;setup(d,{a,a,b,b});auto cache=std::make_unique<FrameCache>();tracked(*cache);auto first=capture(*cache,d,0),promoted=capture(*cache,d,192),other=capture(*cache,d,384),otherPromoted=capture(*cache,d,576);assert(first->indices.ownedBytes()&&other->indices.ownedBytes()&&!promoted->indices.ownedBytes()&&!otherPromoted->indices.ownedBytes());assert(promoted->indices.storageIdentity()!=other->indices.storageIdentity()&&cache->indexStorage().sharedBlocks==2);}
 static void sharing(){
     Device d;const auto a=pattern();auto b=a;for(auto& i:b)i+=128;setup(d,{a,b,a});auto cache=std::make_unique<FrameCache>();tracked(*cache);const auto empty=cache->persistentBytes();
@@ -255,6 +284,6 @@ static void sharedWide(){
 }
 
 int main(int argc,char** argv){if(argc==2){assert(std::string(argv[1])=="--unique");unique();return 0;}
-    indexPlans();directColdCapture();collision();sharing();escaped();expired();failures();offsetSharing();coverageAllocations();offsetPressure();sharedWide();
+    indexPlans();directColdCapture();collision();repeatedBounds();sharing();escaped();expired();failures();offsetSharing();coverageAllocations();offsetPressure();sharedWide();
     unique();assert(!allocations.load());std::puts("PASS decoded-index exact bytes, own provenance/XYZ, deep mutable values, holes/strip, retained blocks, expired weak overhead, allocation/retain failures and unchanged caps");
 }

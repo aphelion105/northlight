@@ -70,6 +70,7 @@ if a.reference_point_from:
  if 'geometryOnlyFaces' not in point:reference+=['-DNORTHLIGHT_POINT_TERRAIN_REFERENCE=1']
  if 'preparePointTerrain(' not in point:reference+=['-DNORTHLIGHT_POINT_TERRAIN_MEMO_REFERENCE=1']
  if 'occupiedFaces' not in point:reference+=['-DNORTHLIGHT_POINT_EMPTY_TERRAIN_REFERENCE=1']
+if not a.reference_point_from:reference+=['-DNORTHLIGHT_POINT_PRESSURE_RECYCLE_TEST=1']
 cmd=[fp.zig(),'c++','-target',fp.zig_target(),'-O2','-UNDEBUG','-std=c++17','-Wno-microsoft-exception-spec','-DIMGUI_USER_CONFIG="northlight_imconfig.h"',*reference,'-I',out,*fp.test_include_flags(),fixture,*(fp.src(s) for s in sources),'-luser32','-luuid','-o',exe]
 fp.build_fixture(cmd,env=env,log=out/'compile.log',timeout=300)
 fp.build_only_done()

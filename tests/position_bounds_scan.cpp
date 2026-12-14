@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "position_bounds_scan.h"
+#include "replay_mapped_read.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -23,7 +24,8 @@ static unsigned checks=0;
 static void same(const void* data,size_t count,size_t stride){
     float low[3],high[3],a[3],b[3];
     const bool expected=legacy(data,count,stride,low,high),actual=current(data,count,stride,a,b);
-    assert(actual==expected);if(actual){assert(!std::memcmp(low,a,12));assert(!std::memcmp(high,b,12));}++checks;
+    assert(actual==expected);if(actual){assert(!std::memcmp(low,a,12));assert(!std::memcmp(high,b,12));}
+    assert(NorthlightPositionBounds::scanMappedPositions(data,count,stride,a,b,NorthlightMappedRead::available())==expected);if(actual){assert(!std::memcmp(low,a,12));assert(!std::memcmp(high,b,12));}++checks;
 }
 template<class F> static double bench(F scan,const std::vector<float>& vertices){
     float low[3],high[3];volatile unsigned valid=0;const auto start=std::chrono::steady_clock::now();
@@ -40,6 +42,31 @@ int main(int argc,char**argv){
             for(unsigned i=0;i<count;++i){uint32_t words[3];for(auto& word:words){seed=seed*1664525u+1013904223u;word=seed;}
                 std::memcpy(data.get()+offset+size_t(i)*stride,words,12);}
             same(data.get()+offset,count,stride);
+        }
+    }
+    alignas(16) uint32_t mapped[257][12];
+    for(unsigned count:{16u,127u,128u,129u,256u,257u})for(unsigned i:{0u,count/2,count-1}){
+        for(uint32_t value:{0u,0x80000000u,1u,0x7f800000u,0x7fc01234u,0xff7fffffu}){
+            for(auto& row:mapped){row[0]=row[1]=row[2]=0x80000000u;row[3]=0x7f801234u;}
+            mapped[i][0]=mapped[i][1]=mapped[i][2]=value;
+            same(mapped,count,sizeof(mapped[0]));
+        }
+    }
+    // Unaligned declarations across tile boundaries. Extremes on either
+    // side, equal signed zeros and a final non-finite vertex.
+    for(unsigned stride:{12u,13u,24u,32u,36u,40u,44u,48u,56u,64u,68u})for(unsigned off:{0u,1u,4u,12u}){
+        constexpr unsigned count=731;
+        std::vector<unsigned char> data(off+(count-1)*stride+12,0xff);
+        auto* p=data.data()+off;
+        for(unsigned i=0;i<count;++i){
+            float a[3]={float(i%2?-int(i):int(i)),i?-0.f:0.f,float(i)};
+            std::memcpy(p+size_t(i)*stride,a,sizeof a);
+        }
+        same(p,count,stride);
+        for(unsigned i:{4096/stride-1,4096/stride,count-1}){
+            const auto idx=size_t(i)*stride;
+            uint32_t bad=0x7f800000u;std::memcpy(p+idx,&bad,4);
+            same(p,count,stride);bad=0;std::memcpy(p+idx,&bad,4);
         }
     }
     // Every component, extremum position, sign of zero, subnormal, Inf and NaN.
@@ -71,6 +98,14 @@ int main(int argc,char**argv){
         assert(current(data,count,stride,low,high)&&!std::memcmp(low,p,12)&&!std::memcmp(high,p,12));++checks;
     }
     assert(VirtualFree(pages,0,MEM_RELEASE));
+    auto* tail=static_cast<unsigned char*>(VirtualAlloc(nullptr,page*12,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));assert(tail);
+    assert(VirtualProtect(tail+11*page,page,PAGE_NOACCESS,&previous));
+    for(unsigned stride:{12u,24u,36u,40u,44u,56u,64u})for(unsigned count:{512u,513u}){
+        const auto length=(count-1)*stride+12;
+        assert(length<=11*page);
+        same(tail+11*page-length,count,stride);
+    }
+    assert(VirtualFree(tail,0,MEM_RELEASE));
 #endif
     assert(argc==2);FILE* file=std::fopen(argv[1],"rb");assert(file);unsigned header[5];
     assert(std::fread(header,4,5,file)==5&&header[0]==0x32534746&&header[1]==2&&header[2]>0);

@@ -16,15 +16,21 @@ stub=stub[:a]+'#include <windows.h>\nconstexpr HRESULT D3D_OK=0,D3DERR_INVALIDCA
 world=source_text(fp.src('world_renderer.h'));bump=fp.src('auto_bump_renderer.h').read_text();device=source_text(fp.src('renderer.cpp'))
 first=world.index('        auto bindReplay=[&](Replay& p){');last=world.index('        replayTimeDeferredIndices.clear();',first)
 binding=world[first:last]
-assert 'world=std::make_unique<WorldRenderer>(ext,gpuScene);' in device and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in device
+dispatch=world[last:world.index('NorthlightReplayGPU::commitAdmissions(',last)]
+assert 'gameSources=sizeof(void*)==4&&boundedSceneEntry&&allowCache&&' in dispatch
+assert 'mirror->heldByThisThread()' in dispatch and 'mirror->gate.exclusive.load(' in dispatch
+assert dispatch.index('gameSources&&bindGameReplay(*replays[i])')<dispatch.index('bindReplay(*replays[i])')
+assert 'world=std::make_unique<WorldRenderer>(ext,gpuScene,sizeof(void*)==4&&native);' in device and 'autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);' in device
 assert 'world.reset();gpuScene.reset();releaseResources();' in device and 'gpuScene->setFrame(frame);' in device
 assert 'sharedReplayGeometry' not in world and 'sharedGeometry.borrow' not in bump
 assert 'NativeClient& deferredGPU=gpuScene->materials;' in bump and 'NativeClient& replayGpuCache=gpuScene->shadows;' in world
 assert 'if(deferredGPU.commitPending())' in bump and bump.index('if(deferredGPU.commitPending())')<bump.index('const Deferred* previous=nullptr;')
-assert 'DrawIndexedPrimitive(mesh.topology,placement.baseVertex(),placement.minimumVertex(),mesh.vertexCount,placement.indexStart,mesh.primitiveCount)' in bump
-assert 'DrawPrimitive(mesh.topology,placement.vertexBase,mesh.primitiveCount)' in bump
+assert 'DrawIndexedPrimitive(mesh->topology,placement.baseVertex(),placement.minimumVertex(),mesh->vertexCount,placement.indexStart,mesh->primitiveCount)' in bump
+assert 'DrawPrimitive(mesh->topology,placement.vertexBase,mesh->primitiveCount)' in bump
 scene=fp.src('gpu_scene.h').read_text()
-for field in ['staticCasters','meshStore','meshBuffers','meshPoolTrim','terrain','terrainSources','decodedSources','workerPreparation','normalMaps','displacement','materialTargets','captureSources']:assert field in scene,field
+for field,member in [('meshStore','store'),('meshBuffers','buffers'),('meshPoolTrim','trimState')]:
+    assert f'{field}=gpuScene->meshPages.{member};' in world
+for field in ['staticCasters','meshPages','terrain','terrainSources','decodedSources','workerPreparation','normalMaps','displacement','materialTargets','captureSources']:assert field in scene,field
 assert 'gpuScene->attach(replaySnapshots)' in world and 'gpuScene->attach(deferredSnapshots)' in bump
 assert 'gpuScene->attach(snapshots)' in fp.src('auto_displacement_renderer.h').read_text()
 source='''#include "replay_fixture.h"

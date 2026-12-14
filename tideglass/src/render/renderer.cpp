@@ -797,8 +797,9 @@ bool Renderer::Render(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, ID
         return false;
     IDirect3DSurface9* target = saved.color[0];
     D3DSURFACE_DESC targetDesc = {};
-    if (m_snapshotValid && SUCCEEDED(target->GetDesc(&targetDesc)) && EnsureSceneTargets(dev, targetDesc) &&
-        CopyToTexture(dev, target, m_sceneWithWater))
+    const bool copied = m_snapshotValid && SUCCEEDED(target->GetDesc(&targetDesc)) &&
+                        EnsureSceneTargets(dev, targetDesc) && CopyToTexture(dev, target, m_sceneWithWater);
+    if (copied)
     {
         dev->SetPixelShaderConstantF(0, &constants[0][0], kFrameConstants);
         const float toLight[4] = {in.toLight[0], in.toLight[1], in.toLight[2], 0.0f};
@@ -814,10 +815,13 @@ bool Renderer::Render(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, ID
         if(cfg.waterWorkAudit)TimeEnd(GpuTimer::SkyMemory);
         dev->SetRenderTarget(0, target);
     }
+    // RememberSky only reads the finished scene. The next consumer can
+    // use that same copy until a pass writes the colour target. Always
+    // refresh for FXAA after underwater work, including a partial draw.
     if (underwater)
-        DrawUnderwater(dev, depthTexture, target, in, cfg, constants);
+        DrawUnderwater(dev, depthTexture, target, in, cfg, constants, copied);
     if (cfg.antiAliasing)
-        Antialias(dev, target, boundDepth, stencilBit, in, constants);
+        Antialias(dev, target, boundDepth, stencilBit, in, constants, copied && !underwater);
     if (overlay)
     {
         DrawOverlay(dev, depthTexture, target, in, cfg, constants);
@@ -835,11 +839,11 @@ bool Renderer::Render(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, ID
 }
 
 void Renderer::Antialias(IDirect3DDevice9* dev, IDirect3DSurface9* target, IDirect3DSurface9* boundDepth, uint32_t stencilBit, const FrameInputs& in,
-                         const float (&constants)[9][4])
+                         const float (&constants)[9][4], bool copied)
 {
     D3DSURFACE_DESC desc = {};
-    if (FAILED(target->GetDesc(&desc)) || !EnsureSceneTargets(dev, desc) ||
-        !CopyToTexture(dev, target, m_sceneWithWater))
+    if (!copied && (FAILED(target->GetDesc(&desc)) || !EnsureSceneTargets(dev, desc) ||
+                    !CopyToTexture(dev, target, m_sceneWithWater)))
         return;
     dev->SetRenderTarget(0, target);
     const D3DVIEWPORT9 vp = FullDepth(in.viewport);

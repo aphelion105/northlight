@@ -24,7 +24,8 @@ device = fp.src('renderer.cpp').read_text()
 start = device.index('template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(')
 end=device.index('{',start)+1;depth=1
 while depth:depth+=(device[end]=='{')-(device[end]=='}');end+=1
-route=device[start:end]
+alpha=device[device.index('    bool hybridNormalAlpha()'):device.index('    bool nativeModelNormalDomain()')]
+route=alpha+device[start:end]
 capture=fp.src('draw_capture_route.h').read_text()
 capture_namespace=capture[capture.index('namespace NorthlightDrawCapture {'):]
 fixture = ast.parse((fp.TESTS / 'test_terrain_snapshot.py').read_text())
@@ -44,7 +45,8 @@ source = values['harness'].split('int main(){')[0] + r'''
 struct IDirect3DVertexShader9 {void AddRef(){assert(false);}};
 struct IDirect3DSurface9 {};
 enum {D3DMULTISAMPLE_NONE};
-enum {D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_COLORWRITEENABLE};
+enum {D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_COLORWRITEENABLE,D3DRS_ALPHAFUNC};
+enum {D3DCMP_GREATER=5,D3DCMP_GREATEREQUAL=7};
 namespace NorthlightDrawSnapshot {struct Mesh;}
 namespace NorthlightPoseBounds {struct Handoff {};}
 static unsigned adtSummaries=0,adtCompared=0,adtContained=0,adtExamples=0;
@@ -131,10 +133,10 @@ struct Route {
  struct {bool beginHybridMrt(void*){return false;}} normals{};
  decltype(normals)* modelNormals=&normals;
  bool modelNormalsNeeded=false;
- struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;};
+ struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;bool terrain=false;};
  HybridDraw* hybridNormalDraw=nullptr;
- struct ShaderClass{bool skinned;unsigned family;};
- ShaderClass classifyVs(IDirect3DVertexShader9*)const{return {false,0};}
+ struct ShaderClass{bool skinned;unsigned family;bool terrain=false;};
+ ShaderClass classifyVs(IDirect3DVertexShader9* vs)const{return {false,0,world&&world->lookupShader(vs).terrain};}
  unsigned drawRenderState(unsigned)const{return 0;}
  bool enabled=true,applied=false,failed=false,retainM2MaterialTargets=false;unsigned frame=127;
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;

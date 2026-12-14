@@ -106,6 +106,37 @@ private:
     }
 };
 
+// Temporary storage during one light selection. Take only the resources
+// that are about to be retired. They carry no valid pixels, keys or tokens.
+// The receiver can reclaim a static surface only on the full rebuild path.
+class ReplacementTargets {
+    CubeSlot stock;
+    unsigned nextFace=0;
+public:
+    ReplacementTargets()=default;
+    ReplacementTargets(const ReplacementTargets&)=delete;
+    ReplacementTargets& operator=(const ReplacementTargets&)=delete;
+    ~ReplacementTargets(){stock.reset();}
+    void collect(CubeSlot& retired){
+        if(!retired.cube||stock.cube)return;
+        stock.swapCube(retired);
+        for(unsigned i=0;i<6;++i)if(retired.cacheFace[i]&&retired.cacheSurface[i]){
+            std::swap(stock.cacheFace[i],retired.cacheFace[i]);
+            std::swap(stock.cacheSurface[i],retired.cacheSurface[i]);
+        }
+    }
+    void supplyCube(CubeSlot& dest){
+        if(!dest.cube&&stock.cube&&!dest.schedule.usable)stock.swapCube(dest);
+    }
+    void supplyFace(CubeSlot& dest,unsigned face){
+        if(dest.cacheFace[face]||dest.cacheSurface[face])return;
+        while(nextFace<6&&!stock.cacheFace[nextFace])++nextFace;
+        if(nextFace==6)return;
+        std::swap(dest.cacheFace[face],stock.cacheFace[nextFace]);
+        std::swap(dest.cacheSurface[face],stock.cacheSurface[nextFace++]);
+    }
+};
+
 // Retention belongs to the cube cache. The render pass supplies the map, spare
 // capacity and lights selected for the upcoming refresh.
 class RetainedCubes {

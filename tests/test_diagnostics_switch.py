@@ -313,8 +313,8 @@ constructor=r[r.index('Device(IDirect3DDevice9* d,'):r.index('~Device() {')]
 def cpu_scopes_sampled(source):
     # Hybrid draws return before both clocks on unsampled frames. Only
     # exempt these scopes in that block, not similarly named clocks elsewhere.
-    hybrid=source.index('if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written);')
-    submit=source.index('result=modelNormals->hybridDraw(timedDraw,original,prove,written);',hybrid)
+    hybrid=source.index('if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written,terrain);')
+    submit=source.index('result=modelNormals->hybridDraw(timedDraw,original,prove,written,terrain);',hybrid)
     window=source[hybrid:submit]
     assert 'CpuScope elapsed(&hybridTime);' in window and 'CpuScope submit(&submitTime);' in window
     assert 'bool sampledDrawTimers()const{return NorthlightRenderThreadProbe::profiling()&&sampled();}' in source

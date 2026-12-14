@@ -152,8 +152,16 @@ inline bool applyImageUnlock(StreamCore& core,const UnlockImageArgs& a,const uns
     const HRESULT locked=callLock(a.route,p->inner,a.level,a.face,&lr,&lb,a.hasRect&&!volume?&rect:nullptr,a.hasRect&&volume?&box:nullptr,a.flags);
     if(FAILED(locked)){captureParticleTexture(a,src,false);noteAtlasUpload(a,src,locked);add(core.q.stats.replayFailures);return false;}
     auto* dst=static_cast<unsigned char*>(volume?lb.pBits:lr.pBits);const INT rowPitch=volume?lb.RowPitch:lr.Pitch;const INT slicePitch=volume?lb.SlicePitch:0;
-    if(dst)for(UINT s=0;s<a.slices;++s)for(UINT r=0;r<a.rows;++r)
-        std::memcpy(dst+std::ptrdiff_t(s)*slicePitch+std::ptrdiff_t(r)*rowPitch,src+std::size_t(s)*a.slicePitch+std::size_t(r)*a.pitch,a.rowBytes);
+    if(dst){
+        // A tight locked image can be written as one contiguous slice.
+        // Never copy row padding or span the gap between volume slices.
+        if(rowPitch>0&&UINT(rowPitch)==a.rowBytes&&a.pitch==a.rowBytes&&
+           a.rows<=std::size_t(-1)/a.rowBytes){
+            for(UINT s=0;s<a.slices;++s)
+                std::memcpy(dst+std::ptrdiff_t(s)*slicePitch,src+std::size_t(s)*a.slicePitch,std::size_t(a.rows)*a.rowBytes);
+        }else for(UINT s=0;s<a.slices;++s)for(UINT r=0;r<a.rows;++r)
+            std::memcpy(dst+std::ptrdiff_t(s)*slicePitch+std::ptrdiff_t(r)*rowPitch,src+std::size_t(s)*a.slicePitch+std::size_t(r)*a.pitch,a.rowBytes);
+    }
     const HRESULT unlockResult=callUnlock(a.route,p->inner,a.level,a.face);const bool success=dst&&SUCCEEDED(unlockResult);
     captureParticleTexture(a,src,success);
     noteAtlasUpload(a,src,success?D3D_OK:(FAILED(unlockResult)?unlockResult:D3DERR_INVALIDCALL));

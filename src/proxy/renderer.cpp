@@ -1,6 +1,7 @@
 // Client-local D3D9 extension. Signature-gated world context and BLP loop guard; no game launch code.
 #define WIN32_LEAN_AND_MEAN
 #include "utf8_path.h"
+#include "shader_lookup_table.h"
 #include "ui_draw_diagnostic.h"
 #include <windows.h>
 #include <d3d9.h>
@@ -28,6 +29,9 @@
 #include "mirror_guarded_device.h"
 #include "mirror_resources.h"
 #include "tracked_buffers.h"
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#include "stream_cache_placement.h"
+#endif
 #include "game_particle_pair.h"
 #include "mirror_write_hook.h"
 #include "signatures.h"
@@ -112,6 +116,9 @@ extern "C" __attribute__((no_builtin("memcmp"),no_builtin("bcmp"))) int memcmp(c
 
 #ifdef NORTHLIGHT_WATER
 #include "../../tideglass/integrations/northlight/water_bridge.h"
+#ifndef _WIN64
+#include "liquid_bounds_cache.h"
+#endif
 #ifdef _WIN64
 #include "tideglass_x64_client.h"
 #endif
@@ -502,11 +509,11 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     // draws need no second hash lookup.
     // Task 34: bits 3..5 hold the M2 shader family (m2_shader_families.h, NorthlightSpellLayer::Family) of the vertex shader, set at registration.
     static constexpr int kTagMask=3,kWaterTag=4,kFamilyShift=3,kNativeShadowTag=64,kUnlitTag=128,kUiTextTag=256,kPrelitTag=512,kDetailDoodadTag=1024;
-    std::unordered_map<IDirect3DVertexShader9*, int> vsTags;
+    NorthlightShaderLookup::Table<IDirect3DVertexShader9*, int> vsTags;
     bool drawWaterVS=false,drawUiHashVS=false; // current draw's registered VS verdict
     std::unordered_map<IDirect3DPixelShader9*, int> psTags;
-    std::unordered_map<IDirect3DVertexShader9*, uint64_t> vsHashes;
-    std::unordered_map<IDirect3DVertexShader9*, unsigned> vsMajor; // 0.3.202 (rain mask MRT): the shader model major version from the version token (0 unknown)
+    NorthlightShaderLookup::Table<IDirect3DVertexShader9*, uint64_t> vsHashes;
+    NorthlightShaderLookup::Table<IDirect3DVertexShader9*, unsigned> vsMajor; // 0.3.202 (rain mask MRT): the shader model major version from the version token (0 unknown)
     // Vertex shader classification is reused across interleaved material draws. vsTags, vsHashes and the world's shader maps change only in
     // CreateVertexShader registration and verified screen-text learning, both of which bump vsGeneration
     // (nothing is ever erased, but a freed address can be registered again).
@@ -535,12 +542,12 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
         lastVs.authoredLighting=world&&world->authoredLightingShader(vs,lastVs.family==3,lastVs.wmo);
         cached=lastVs;return lastVs;
     }
-    std::unordered_map<IDirect3DPixelShader9*, uint64_t> psHashes;
+    NorthlightShaderLookup::Table<IDirect3DPixelShader9*, uint64_t> psHashes;
     std::unordered_map<void*, NorthlightShaderReads::ReadSet> shaderReads; // Exact API reads for spell replay, UI text identity and HDR admission; creation overwrites reused shader addresses.
-    std::unordered_map<IDirect3DVertexShader9*, uint8_t> vsFogProven; // vertex shaders whose fog output is provably the c30 ramp (spell_fog_proof.h, scanned at creation; SpellLayer=1 only)
+    NorthlightShaderLookup::Table<IDirect3DVertexShader9*, uint8_t> vsFogProven; // vertex shaders whose fog output is provably the c30 ramp (spell_fog_proof.h, scanned at creation; SpellLayer=1 only)
     NorthlightSpellFog::Freshness spellFogFreshness; // has the world render published a new fog estimate since the last frame end?
-    std::unordered_map<IDirect3DPixelShader9*, int> psFogReg; // ps_3_0 shaders: the proven fog colour constant of the combiner epilogue (legacy_fog.h ps3FogColorRegister), -1 unknown (SpellLayer=1 only)
-    std::unordered_map<IDirect3DPixelShader9*, unsigned> psMajor; // the shader model major version from the version token (0 unknown); the spell layer admits ps_2_0 and newer only
+    NorthlightShaderLookup::Table<IDirect3DPixelShader9*, int> psFogReg; // ps_3_0 shaders: the proven fog colour constant of the combiner epilogue (legacy_fog.h ps3FogColorRegister), -1 unknown (SpellLayer=1 only)
+    NorthlightShaderLookup::Table<IDirect3DPixelShader9*, unsigned> psMajor; // the shader model major version from the version token (0 unknown); the spell layer admits ps_2_0 and newer only
     unsigned blobSignatureReports=0;
     NorthlightMirrorAuditSchedule mirrorAuditSchedule;bool mirrorFallbackReported=false;
     bool terrain = false, captured = false, applied = false, enabled = true,masterEnabled=true;
@@ -572,6 +579,9 @@ public:
     // so the replay does it: before each Present it waits until the graphics card finished the previous frame (one EVENT query issued
     // right after every Present). The game thread is not involved; it stays its frames ahead.
     bool limitGpuLatency=false;
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    NorthlightStream::CachePlacement cachePlacement;
+#endif
     void startBufferedLog(){
         try{
             auto writer=std::make_unique<BufferedRendererLog>();
@@ -1852,22 +1862,41 @@ private:
     struct HybridNormalDraw {
         NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> shader;
         NorthlightAutoDisplacement::CaptureSource handoff;
-        bool submitted=false,written=false;
+        bool submitted=false,written=false,terrain=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
+    bool hybridNormalAlpha(){
+        if(!drawRenderState(D3DRS_ALPHATESTENABLE))return true;
+        if(sizeof(void*)!=4||selectedBackend!=NorthlightBackend::Kind::Native)return false;
+        // The native pixel program retains its original oC0 alpha. D3D9
+        // gates all MRT writes with that alpha, including the normal output.
+        // Keep the same set of supported comparisons as normal replay.
+        const auto func=drawRenderState(D3DRS_ALPHAFUNC);
+        return func==D3DCMP_GREATER||func==D3DCMP_GREATEREQUAL;
+    }
+    bool hybridNormalReceiver(IDirect3DVertexShader9* vs){
+        const auto& shader=classifyVs(vs);
+        const bool native=sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native;
+        // The extra receivers use the same domain as captureModelNormals.
+        // Terrain supplies a world-space normal and has its own distance limit.
+        if(!shader.skinned&&!(native&&(shader.terrain||shader.family==3)))return false;
+        return drawRenderState(D3DRS_ZWRITEENABLE)&&!drawRenderState(D3DRS_ALPHABLENDENABLE)&&
+               hybridNormalAlpha()&&(drawRenderState(D3DRS_COLORWRITEENABLE)&7)==7;
+    }
     bool nativeModelNormalDomain()const{
         return nativeLocalDomain&&enabled&&!applied&&!failed&&projectionValid&&!debugMode&&(!worldDebug||worldDebug==NormalsView);
     }
     template<class Draw,class Prove> HRESULT submitHybridModelNormals(Draw draw,Prove prove){
         auto* original=hybridNormalDraw->shader.p;
         auto& written=hybridNormalDraw->written;
-        if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written);
+        const bool terrain=hybridNormalDraw->terrain;
+        if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written,terrain);
         LONGLONG submitTime=0,hybridTime=0;
         HRESULT result;
         {
             CpuScope elapsed(&hybridTime);
             auto timedDraw=[&](){CpuScope submit(&submitTime);return draw();};
-            result=modelNormals->hybridDraw(timedDraw,original,prove,written);
+            result=modelNormals->hybridDraw(timedDraw,original,prove,written,terrain);
         }
         const auto extra=std::max<LONGLONG>(0,hybridTime-submitTime);
         cpuPrep+=extra;cpuCapture+=extra;cpuNormalCapture+=extra;
@@ -2018,8 +2047,8 @@ private:
                 if constexpr(!userMemory)noteIndexedPairSource(vs,source);
                 if constexpr(!userMemory)if(hybridNormalDraw&&modelNormalsNeeded&&modelNormals->beginHybridMrt(worldDepth)&&
                     ((autoBump&&autoBump->nativeMaterialPending())||
-                     (classifyVs(vs).skinned&&drawRenderState(D3DRS_ZWRITEENABLE)&&!drawRenderState(D3DRS_ALPHABLENDENABLE)&&
-                      !drawRenderState(D3DRS_ALPHATESTENABLE)&&(drawRenderState(D3DRS_COLORWRITEENABLE)&7)==7))){
+                     hybridNormalReceiver(vs))){
+                    hybridNormalDraw->terrain=sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&classifyVs(vs).terrain;
                     vs->AddRef();hybridNormalDraw->shader.p=vs;return;
                 }
                 captureModelNormals(vs,raw,userMemory,geometry,&source);
@@ -3771,13 +3800,21 @@ public:
 #if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
     WaterHostFrameRef captureNativeWater(const D3DVIEWPORT9& viewport){
         if(!cooperativeWaterEnabled)return {};
+        WaterHostInputReader read=nullptr;
+#ifdef NORTHLIGHT_X86_SNAPSHOT_COPY
+        std::optional<NorthlightClientSnapshot::Scope> scope;
+        if(selectedBackend==NorthlightBackend::Kind::Native&&!useWineVirtualMemoryBias()){
+            static thread_local NorthlightClientSnapshot::PageHints waterPages;
+            scope.emplace(&waterPages);read=&NorthlightClientSnapshot::Scope::read;
+        }
+#endif
         return CaptureNorthlightWater(viewport,[](void* context,std::uintptr_t exposed)->std::uintptr_t{
             auto* owner=static_cast<Device*>(context);
             if(auto raw=NorthlightStream::activeTextureIdentity(reinterpret_cast<const void*>(exposed)))return raw;
             const auto inner=reinterpret_cast<std::uintptr_t>(
                 NorthlightStream::innerOfActive(reinterpret_cast<const void*>(exposed)));
             return owner->mirrorResources.rawOf(inner,!owner->mirrorState.enabled);
-        },this);
+        },this,read);
     }
 #endif
     void adoptOwnerThread(){mirrorState.gate.ownerTid=MirrorGuard::threadId();}
@@ -4092,6 +4129,9 @@ public:
 #endif
 #ifndef NORTHLIGHT_REPLAY_STAND
         if(native&&presentation.stream){
+#ifndef _WIN64
+            modelNormals->keepLiveTargetOnTrim(!useWineVirtualMemoryBias());
+#endif
             // Both native process architectures can write eligible opaque
             // normals with the original indexed draw. The shader/target and
             // depth proofs in beginHybridMrt/hybridDraw own admission.
@@ -4099,7 +4139,7 @@ public:
             modelNormals->enableHybridMrt(setting?std::strcmp(setting,"1")==0:sizeof(void*)==4);
         }
 #endif
-        autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);if(rootPath[0])autoBump->setPersistentCache(std::filesystem::path(rootPath)/L"Cache"/L"Northlight"/L"Materials-v1",NorthlightBackend::name(selectedBackend),materialCacheBackendIdentity.c_str(),materialCacheAsyncReadback);autoBump->setGeometryTracking(&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata);autoBump->configure(world->surfaceSettings());
+        autoBump=std::make_unique<NorthlightAutoBump>(ext,gpuScene);if(rootPath[0])autoBump->setPersistentCache(std::filesystem::path(rootPath)/L"Cache"/L"Northlight"/L"Materials-v1",NorthlightBackend::name(selectedBackend),materialCacheBackendIdentity.c_str(),materialCacheAsyncReadback);autoBump->setGeometryTracking(&NorthlightTrackedBuffers::identity,&NorthlightTrackedBuffers::version,&NorthlightTrackedBuffers::captureMetadata,sizeof(void*)==4&&native&&presentation.stream&&!presentation.dxvk);autoBump->configure(world->surfaceSettings());
         autoBump->enableTargetPreparation(selectedBackend==NorthlightBackend::Kind::Native&&!presentation.dxvk);
         unmarkRunReuse=presentation.stream&&(presentation.dxvk||selectedBackend==NorthlightBackend::Kind::Native);
         modelNormals->setDrawStateSource(*ext);
@@ -4395,17 +4435,17 @@ public:
     void trimMemory(const NorthlightMemoryDiagnostics::Sample& trigger,const WorldRenderer::MemoryTrim& worldTrim,double worldTrimMs,NorthlightStreaming::CpuRetirementBatch* retirementBatch=nullptr){
         LARGE_INTEGER start={},surfaceEnd={},materialEnd={},stateEnd={},waterEnd={},end={};QueryPerformanceCounter(&start);
         if(surface)surface->reset();QueryPerformanceCounter(&surfaceEnd);
-        if(autoBump)autoBump->trimMemory(memoryGuard.capsHalved(),retirementBatch);if(modelNormals)modelNormals->reset();QueryPerformanceCounter(&materialEnd);
+        if(autoBump)autoBump->trimMemory(memoryGuard.capsHalved(),retirementBatch);const bool keptNormals=modelNormals&&modelNormals->trimMemory(trigger.availableVirtual);QueryPerformanceCounter(&materialEnd);
         stateBlocks.clear();QueryPerformanceCounter(&stateEnd);
         if(water)water->releaseStateCache();QueryPerformanceCounter(&waterEnd);
         const auto& t=worldTrim;
         QueryPerformanceCounter(&end);const DWORD now=GetTickCount();
         const auto elapsed=[&](LARGE_INTEGER a,LARGE_INTEGER b){return cpuFrequency.QuadPart>0?1000.0*double(b.QuadPart-a.QuadPart)/double(cpuFrequency.QuadPart):0.0;};
-        logf("MEMORY guard trim frame=%u exactWalk=1 beforeAvailableVirtualMiB=%llu beforeLargestFreeMiB=%llu regions=%llu freedEstimateMiB=%.1f terrainMiB=%.1f snapshotMiB=%.1f indexMiB=%.1f poolMiB=%.1f gpuCacheMiB=%.1f workerLocalGeometry=1 ms=%.3f surfaceMs=%.3f materialMs=%.3f stateBlocksMs=%.3f waterStateMs=%.3f worldMs=%.3f trims=%u tick=%lu worldQuiesceMs=%.3f terrainClearMs=%.3f snapshotClearMs=%.3f poolClearMs=%.3f replayGpuClearMs=%.3f meshPoolsMs=%.3f rigidClearMs=%.3f snapshotDeferredMiB=%.1f terrainDeferredMiB=%.1f critical=%u",frame,
+        logf("MEMORY guard trim frame=%u exactWalk=1 beforeAvailableVirtualMiB=%llu beforeLargestFreeMiB=%llu regions=%llu freedEstimateMiB=%.1f terrainMiB=%.1f snapshotMiB=%.1f indexMiB=%.1f poolMiB=%.1f gpuCacheMiB=%.1f workerLocalGeometry=1 ms=%.3f surfaceMs=%.3f materialMs=%.3f stateBlocksMs=%.3f waterStateMs=%.3f worldMs=%.3f trims=%u tick=%lu worldQuiesceMs=%.3f terrainClearMs=%.3f snapshotClearMs=%.3f poolClearMs=%.3f replayGpuClearMs=%.3f meshPoolsMs=%.3f rigidClearMs=%.3f snapshotDeferredMiB=%.1f terrainDeferredMiB=%.1f critical=%u retainedNormalTarget=%u",frame,
             (unsigned long long)(trigger.availableVirtual>>20),(unsigned long long)(trigger.largestFree>>20),(unsigned long long)trigger.regions,
             double(t.total())/1048576,double(t.terrain)/1048576,double(t.snapshots)/1048576,double(t.indices)/1048576,double(t.pool)/1048576,double(t.gpu)/1048576,
             worldTrimMs+elapsed(start,end),elapsed(start,surfaceEnd),elapsed(surfaceEnd,materialEnd),elapsed(materialEnd,stateEnd),elapsed(stateEnd,waterEnd),worldTrimMs,memoryGuard.trims(),(unsigned long)now,
-            t.quiesceMs,t.terrainMs,t.snapshotsMs,t.poolMs,t.replayGpuMs,t.meshPoolsMs,t.rigidMs,double(t.snapshotDeferred)/1048576,double(t.terrainDeferred)/1048576,unsigned(memoryGuard.capsHalved()));
+            t.quiesceMs,t.terrainMs,t.snapshotsMs,t.poolMs,t.replayGpuMs,t.meshPoolsMs,t.rigidMs,double(t.snapshotDeferred)/1048576,double(t.terrainDeferred)/1048576,unsigned(memoryGuard.capsHalved()),unsigned(keptNormals));
         try{if(memoryDiagnostics)memoryDiagnostics->request();}catch(...){} /* after-trim sample */
     }
     // RenderProfile: one line per frame kind present in the window, then all frames:
@@ -5644,6 +5684,13 @@ public:
 #endif
 #else
         options.capture=&NorthlightStream::capture;
+#ifdef NORTHLIGHT_X86_SNAPSHOT_COPY
+        if(options.creatorLifecycle&&!useWineVirtualMemoryBias())options.capture=[](NorthlightStream::GameSnapshot& s,NorthlightStream::Trigger trigger,std::uint64_t ordinal){
+            static thread_local NorthlightClientSnapshot::PageHints worldPages,scenePages;
+            NorthlightClientSnapshot::Scope scope(trigger==NorthlightStream::Trigger::World?&worldPages:&scenePages);
+            return NorthlightStream::capture(s,trigger,ordinal);
+        };
+#endif
 #endif
 #if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
         options.captureWater=[target](const D3DVIEWPORT9& viewport){return target->captureNativeWater(viewport);};
@@ -5695,6 +5742,12 @@ public:
             logf("CSTREAM disabled reason=%s",reason);return device;}
 #if defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
         if(selectedBackend==NorthlightBackend::Kind::Native)target->startBufferedLog();
+#endif
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if(selectedBackend==NorthlightBackend::Kind::Native&&!useWineVirtualMemoryBias()){
+            const auto mask=target->cachePlacement.start(NorthlightStream::gameTid.load(),NorthlightStream::replayTid.load());
+            if(mask&&NorthlightDiagnostics::enabled())logf("CSTREAM preferred L3 mask=0x%lx scope=process-default",static_cast<unsigned long>(mask));
+        }
 #endif
         target->streamStats=&stream->streamCore().q.stats; /* task 45: read-only (relaxed loads) by the CPU budget */
         target->limitGpuLatency=stream->framesAhead()>=2; /* 0.3.200 (pipeline): see Device::limitGpuLatency */

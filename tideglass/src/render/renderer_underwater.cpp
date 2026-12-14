@@ -77,7 +77,7 @@ bool Renderer::DrawUnderwaterFoam(IDirect3DDevice9* dev, IDirect3DTexture9* dept
 }
 
 void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTexture, IDirect3DSurface9* target,
-                              const FrameInputs& in, const Config& cfg, const float (&frame)[9][4])
+                              const FrameInputs& in, const Config& cfg, const float (&frame)[9][4], bool copied)
 {
     const bool slime = in.cameraInSlime;
     float water[kWaterConstants][4];
@@ -86,7 +86,7 @@ void Renderer::DrawUnderwater(IDirect3DDevice9* dev, IDirect3DTexture9* depthTex
     if (!BuildWaterConstants(in, cfg, slime ? ConfigFile::SlimeStyle(cfg, in.zoneId, in.subzoneId) : Weathered(ConfigFile::WaterStyle(cfg), in, cfg), surface,
                              frame, water) ||
         FAILED(target->GetDesc(&desc)) || !EnsureSceneTargets(dev, desc) ||
-        !CopyToTexture(dev, target, m_sceneWithWater))
+        (!copied && !CopyToTexture(dev, target, m_sceneWithWater)))
         return;
     ++m_work[slime?8:7];
     if(cfg.waterWorkAudit)TimeBegin(GpuTimer::UnderwaterView);

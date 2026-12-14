@@ -12,6 +12,10 @@ static void logf(const char*,...){}
 #include "tracked_buffers.h"
 #include "position_bounds.h"
 #include "terrain_capture_bounds.h"
+#ifndef NORTHLIGHT_RANGE_BASELINE
+#include "liquid_bounds_cache.h"
+#include "../tideglass/src/liquid_draw.h"
+#endif
 
 template<class T> static void drop(T*& p){if(p)p->Release();p=nullptr;}
 static void ok(HRESULT hr){assert(SUCCEEDED(hr));}
@@ -66,7 +70,7 @@ struct Fixture {
   for(unsigned i=0;i<Vertices;++i){uint16_t index;std::memcpy(&index,indices.data()+group*IndexBlock+i*2,2);assert(mesh.indices[i]<mesh.vertexCount);
    assert(!std::memcmp(mesh.streams[0].bytes.data()+mesh.indices[i]*Stride,vertices.data()+group*Block+index*Stride,Stride));}
  }
- std::vector<uint32_t> pixels(const NorthlightDrawSnapshot::Mesh* mesh,unsigned group){
+ std::vector<uint32_t> pixels(const NorthlightDrawSnapshot::Mesh* mesh,unsigned group,bool direct=false){
   ok(d->SetDepthStencilSurface(nullptr));ok(d->SetRenderTarget(0,target));D3DVIEWPORT9 viewport{0,0,96,96,0,1};ok(d->SetViewport(&viewport));
   ok(d->SetVertexShader(nullptr));ok(d->SetPixelShader(nullptr));ok(d->SetTexture(0,nullptr));
   ok(d->SetRenderState(D3DRS_LIGHTING,FALSE));ok(d->SetRenderState(D3DRS_ZENABLE,FALSE));ok(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
@@ -75,7 +79,8 @@ struct Fixture {
   ok(d->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE));D3DMATRIX identity{};for(unsigned i=0;i<4;++i)identity.m[i][i]=1;
   for(auto state:{D3DTS_WORLD,D3DTS_VIEW,D3DTS_PROJECTION})ok(d->SetTransform(state,&identity));
   ok(d->Clear(0,nullptr,D3DCLEAR_TARGET,0xff010203,1,0));ok(d->BeginScene());
-  if(mesh)ok(d->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,mesh->vertexCount,Vertices/3,mesh->indices.data(),D3DFMT_INDEX32,mesh->streams[0].bytes.data(),Stride));
+  if(direct){const auto args=draw(group);ok(d->DrawIndexedPrimitive(args.topology,args.base,args.minimum,args.vertices,args.start,args.primitives));}
+  else if(mesh)ok(d->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST,0,mesh->vertexCount,Vertices/3,mesh->indices.data(),D3DFMT_INDEX32,mesh->streams[0].bytes.data(),Stride));
   else{ok(d->SetStreamSource(0,rawVB,0,Stride));ok(d->SetIndices(rawIB));const auto args=draw(group);ok(d->DrawIndexedPrimitive(args.topology,args.base,args.minimum,args.vertices,args.start,args.primitives));}
   ok(d->EndScene());ok(d->GetRenderTargetData(target,readback));D3DLOCKED_RECT locked{};ok(readback->LockRect(&locked,nullptr,D3DLOCK_READONLY));
   std::vector<uint32_t> result(96*96);for(unsigned y=0;y<96;++y)std::memcpy(result.data()+y*96,static_cast<char*>(locked.pBits)+y*locked.Pitch,96*4);ok(readback->UnlockRect());return result;
@@ -119,8 +124,56 @@ static void compareResidentReads(Fixture& fixture,NorthlightDrawSnapshot::Frame&
 }
 #endif
 
+#ifndef NORTHLIGHT_RANGE_BASELINE
+static void liquidContracts(Fixture& fixture){
+ struct State {
+  struct Stream {bool known;IDirect3DVertexBuffer9* buffer;UINT offset,stride;} streams[1];
+  bool indicesKnown=true,held=true,live=true;
+  IDirect3DIndexBuffer9* indices=nullptr;
+  uint64_t mutations=0;
+  bool active()const{return live;}
+  bool heldByThisThread()const{return held;}
+ } state{};
+ fixture.bind();state.indices=fixture.rawIB;state.streams[0]={true,fixture.rawVB,0,Stride};
+ NorthlightLiquidBounds::Cache cache;
+ LiquidDraw draw{0,0,Vertices,nullptr,0,0,3,nullptr,D3DFMT_UNKNOWN};
+ unsigned reads=0;
+ float bounds[6]{};
+ auto take=[&](unsigned expected,bool change=false){
+  std::memset(bounds,0,sizeof bounds);
+  assert(cache.bounds(state,draw,NorthlightTrackedBuffers::captureMetadata,bounds,[&]{
+   if(change)++state.mutations;
+   ++reads;return LiquidDrawBounds<NorthlightReplayCopies::Reader>(fixture.d,draw,bounds);
+  }));
+  assert(reads==expected);
+ };
+ const uint16_t triangle[]={0,1,2};
+ Fixture::write(fixture.ib,0,triangle,sizeof triangle,D3DLOCK_NOOVERWRITE);
+ const float high=3000;
+ Fixture::write(fixture.vb,3*Stride,&high,sizeof high,D3DLOCK_NOOVERWRITE);
+ take(1);assert(bounds[3]<high);take(1);assert(bounds[3]<high);
+ const uint16_t fourth=3;
+ Fixture::write(fixture.ib,4,&fourth,2,D3DLOCK_NOOVERWRITE);
+ take(2);assert(bounds[3]==high);take(2);assert(bounds[3]==high);
+ const float higher=4000;
+ Fixture::write(fixture.vb,3*Stride,&higher,sizeof higher,D3DLOCK_NOOVERWRITE);
+ take(3,true);take(4);assert(bounds[3]==higher);take(4);assert(bounds[3]==higher);
+ state.held=false;take(5);state.held=true;state.live=false;take(6);state.live=true;
+ state.indicesKnown=false;take(7);state.indicesKnown=true;take(7);
+ draw.indexCount=6;take(8);
+ std::puts("LIQUID_BOUNDS_PASS exact indexed range, refreshed VB/IB, unknown state bypass and mutation");
+}
+#endif
 static void terrainContracts(Fixture& fixture,const char* pattern){
  NorthlightTerrainCapture::FrameCache terrain;
+#ifndef NORTHLIGHT_RANGE_BASELINE
+ const bool streaming=sizeof(void*)==4&&std::getenv("NORTHLIGHT_RANGE_NATIVE_READS")&&NorthlightMappedRead::available();
+ if(streaming){
+  terrain.enableBoundsReuse();
+  // The dense dynamic buffer exceeds the pressure budget for whole copies.
+  NorthlightReplayCopies::setPressure(true);
+ }
+#endif
  terrain.setIdentityProvider(NorthlightTrackedBuffers::identity);terrain.setVersionProvider(NorthlightTrackedBuffers::version);terrain.setMetadataProvider(NorthlightTrackedBuffers::captureMetadata);
  // Move the authored clip-space triangles inside one ADT chunk. Terrain
  // deliberately rejects triangles straddling the chunk boundary at world 0.
@@ -141,14 +194,47 @@ static void terrainContracts(Fixture& fixture,const char* pattern){
      assert(!std::memcmp(&mesh->positions[actual],fixture.vertices.data()+group*Block+source*Stride,12));}}
    assert(at==mesh->indices.size());
   }
+#ifndef NORTHLIGHT_RANGE_BASELINE
+  if(streaming&&!frame&&!std::strcmp(pattern,"immutable")){
+   const auto& work=terrain.maintenance();
+   assert(work.directColdMisses==Groups&&work.indexPlanHits>0&&work.rawVertexCopyBytes>0);
+   std::printf("RANGE_TERRAIN_STAGE_PASS planned=%u stagedBytes=%llu positions=bitexact\n",
+               unsigned(work.indexPlanHits),static_cast<unsigned long long>(work.rawVertexCopyBytes));
+  }
+#endif
  }
 #ifndef NORTHLIGHT_RANGE_BASELINE
+ if(streaming)NorthlightReplayCopies::setPressure(false);
  if(!std::strcmp(pattern,"sparse")||!std::strcmp(pattern,"immutable"))assert(hits>600);else assert(!hits);
 #endif
  std::printf("RANGE_TERRAIN_PASS pattern=%s draws=768 trackedHits=%u indexed_positions=bitexact\n",pattern,hits);
 }
 
+#ifndef NORTHLIGHT_RANGE_BASELINE
+namespace NorthlightDrawSnapshot {
+struct SnapshotTestAccess {
+    static void aliases(){
+        if constexpr(sizeof(void*)==4){
+            Frame::AliasHints hints;
+            Frame::CacheKey a;
+            a.vb[0]=23;a.ib=19;a.version[0]=97;a.version[4]=44;a.start=263;
+            auto b=a;b.declaration=&a;b.privateDomain=&b;
+            assert(!hints.possible(a));hints.add(a);assert(hints.possible(b));
+            // An unexamined field must not suppress a possible alias.
+            auto collision=a;collision.stride[0]=12;hints.add(collision);hints.remove(b);
+            assert(hints.possible(a));hints.remove(collision);assert(!hints.possible(a));
+            for(unsigned k=0;k<300;++k)hints.add(a);
+            for(unsigned k=0;k<299;++k)hints.remove(b);
+            assert(hints.possible(a));
+        }
+    }
+};
+}
+#endif
 int main(int argc,char** argv){
+#ifndef NORTHLIGHT_RANGE_BASELINE
+ NorthlightDrawSnapshot::SnapshotTestAccess::aliases();
+#endif
  assert(argc>=2);const bool benchmark=argc>2&&!std::strcmp(argv[2],"benchmark");const char* pattern=argc>3?argv[3]:"sparse";std::setvbuf(stdout,nullptr,_IONBF,0);
  WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"NorthlightRangeCapture";wc.hInstance=GetModuleHandleW(nullptr);assert(RegisterClassW(&wc));
  HWND window=CreateWindowExW(0,wc.lpszClassName,L"",WS_OVERLAPPED,0,0,96,96,nullptr,nullptr,wc.hInstance,nullptr);assert(window);
@@ -157,9 +243,16 @@ int main(int argc,char** argv){
  IDirect3DDevice9* d=nullptr;ok(api->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_HARDWARE_VERTEXPROCESSING|D3DCREATE_FPU_PRESERVE,&pp,&d));
  size_t misses=0,hits=0,scans=0,readBytes=0,images=0,boundHits=0;uint64_t digest=0;double elapsed=0;
  {
+  if(std::getenv("NORTHLIGHT_RANGE_NATIVE_READS")){
+   NorthlightReplayCopies::configureNativeReads(true);
+   NorthlightReplayCopies::enabled.store(true);
+  }
   Fixture fixture(d);NorthlightDrawSnapshot::Frame frames[3];
   for(auto& frame:frames){frame.setIdentityProvider(NorthlightTrackedBuffers::identity);frame.setVersionProvider(NorthlightTrackedBuffers::version);frame.setMetadataProvider(NorthlightTrackedBuffers::captureMetadata);}
   for(unsigned i=1;i<3;++i)assert(frames[i].joinSnapshotPool(frames[0].sharedSources()));
+#ifndef NORTHLIGHT_RANGE_BASELINE
+  frames[0].enableTrackedIndexReuse();
+#endif
   NorthlightPositionBounds::Cache bounds;bounds.tracking(NorthlightTrackedBuffers::identity,NorthlightTrackedBuffers::version,NorthlightTrackedBuffers::captureMetadata);
   for(unsigned frame=0;frame<Frames;++frame){
    const auto begin=std::chrono::steady_clock::now();fixture.update(frame,pattern);fixture.bind();
@@ -187,11 +280,71 @@ int main(int argc,char** argv){
   }
 #ifndef NORTHLIGHT_RANGE_BASELINE
   if(!benchmark){
-   if(!std::strcmp(pattern,"immutable"))compareResidentReads(fixture,frames[0]);
+   if(!std::strcmp(pattern,"immutable")){
+    compareResidentReads(fixture,frames[0]);
+    // Prove both addresses, a nonzero vertex base and an index subrange
+    // against the same immutable bytes used by the fallback.
+    constexpr unsigned group=7;
+    auto& snapshots=frames[0];fixture.bind();snapshots.clearFrame();
+    NorthlightDrawSnapshot::Mesh output;std::shared_ptr<const NorthlightDrawSnapshot::Mesh> shared;
+    assert(snapshots.read(d,fixture.declaration,fixture.draw(group),output,nullptr,false,&shared)&&shared);
+    NorthlightCaptureMetadata::IndexedSource source;
+    assert(snapshots.indexedSource(*shared,fixture.declaration,source));
+    const auto args=fixture.draw(group);
+    assert(source.base==args.base&&source.minimum==args.minimum&&source.start==args.start);
+    assert(source.offset==0&&source.stride==Stride);
+    IDirect3DVertexBuffer9* vertex=nullptr;IDirect3DIndexBuffer9* index=nullptr;
+    auto retain=[&]{return NorthlightTrackedBuffers::retainIndexedSource(source,vertex,index);};
+    auto reject=[&]{assert(!retain()&&!vertex&&!index);};
+    for(unsigned i=0;i<2;++i){
+     ++source.identity[i];reject();--source.identity[i];
+     ++source.revision[i];reject();--source.revision[i];
+    }
+    // A write elsewhere preserves both observed ranges.
+    Fixture::write(fixture.ib,0,fixture.indices.data(),2,D3DLOCK_NOOVERWRITE);
+    assert(retain()&&vertex==fixture.rawVB&&index==fixture.rawIB);
+    ok(d->SetStreamSource(0,vertex,source.offset,source.stride));ok(d->SetIndices(index));
+    const auto direct=fixture.pixels(nullptr,group,true);drop(vertex);drop(index);
+    assert(direct==fixture.pixels(shared.get(),group));
+    void* bytes=nullptr;ok(fixture.vb->Lock(group*Block,4,&bytes,D3DLOCK_NOOVERWRITE));
+    reject();std::memcpy(bytes,fixture.vertices.data()+group*Block,4);ok(fixture.vb->Unlock());reject();
+    fixture.bind();shared.reset();
+    assert(snapshots.read(d,fixture.declaration,fixture.draw(group),output,nullptr,false,&shared)&&shared);
+    assert(snapshots.indexedSource(*shared,fixture.declaration,source)&&retain());
+    drop(vertex);drop(index);
+    // The preceding VB-only write should reuse the decoded IB plan. A
+    // complete plan eviction, an overlapping IB update or a metadata
+    // provider change must revoke that proof independently.
+    assert(snapshots.trackedIndexHits()==1);
+    auto recapture=[&](unsigned hits){
+     snapshots.clearFrame();fixture.bind();shared.reset();
+     assert(snapshots.read(d,fixture.declaration,args,output,nullptr,false,&shared)&&shared);
+     assert(snapshots.trackedIndexHits()==hits);
+     fixture.verify(*shared,group);
+    };
+    auto rewrite=[&](){Fixture::write(fixture.vb,group*Block,fixture.vertices.data()+group*Block,4,D3DLOCK_NOOVERWRITE);};
+    snapshots.setIndexCacheLimit(0);snapshots.setIndexCacheLimit(SIZE_MAX);
+    rewrite();recapture(0);
+    snapshots.setMetadataProvider(NorthlightTrackedBuffers::captureMetadata);
+    rewrite();recapture(0);
+    rewrite();recapture(1);
+    const uint16_t replacement=7;
+    std::memcpy(fixture.indices.data()+group*IndexBlock,&replacement,2);
+    Fixture::write(fixture.ib,group*IndexBlock,&replacement,2,D3DLOCK_NOOVERWRITE);
+    recapture(0);
+    assert(snapshots.indexedSource(*shared,fixture.declaration,source)&&retain());
+    drop(vertex);drop(index);
+    assert(NorthlightTrackedBuffers::prepareVertexBacking(fixture.vb,0,0,0));
+    reject();
+    std::puts("LIVE_REPLAY_PASS pixels=exact address=offset locks=refused generations=checked rotating=refused");
+   }
    assert(boundHits==Frames*Groups-misses);
   }
 #endif
   if(!benchmark)terrainContracts(fixture,pattern);
+#ifndef NORTHLIGHT_RANGE_BASELINE
+  if(!benchmark&&!std::strcmp(pattern,"immutable"))liquidContracts(fixture);
+#endif
  }
  assert(NorthlightTrackedBuffers::records.empty());
  assert(hits+misses==Frames*Groups*3&&misses<=Frames*Groups);

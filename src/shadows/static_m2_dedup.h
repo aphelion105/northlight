@@ -131,7 +131,13 @@ class Memory {
     static constexpr unsigned SweepPerTouch=2;
     std::vector<Entry> entries_;std::vector<uint32_t> heads_,next_,free_;uint32_t hand_=0,sweep_=0;Entry scratch_;
     unsigned long long fullFrame_=0,probes_=0,touches_=0;
-    static long long cellOf(double v){if(!std::isfinite(v))return 0;v=std::floor(v/CellSize);return (long long)std::max(-1e9,std::min(1e9,v));}
+    // Clamp before conversion. An in-range truncation with the negative
+    // fractional case corrected is floor, without a 64-bit libcall on x86.
+    static int cellOf(double v){
+        if(!std::isfinite(v))return 0;
+        const double cell=std::max(-1e9,std::min(1e9,v/CellSize));
+        const int base=int(cell);return base-int(cell<double(base));
+    }
     static size_t hashOf(const void* owner,const void* shader,const void* decl,unsigned start,unsigned count,long long cx,long long cy,long long cz){
         unsigned long long h=1469598103934665603ull;
         for(unsigned long long v:{(unsigned long long)(uintptr_t)owner,(unsigned long long)(uintptr_t)shader,(unsigned long long)(uintptr_t)decl,(unsigned long long)start,(unsigned long long)count,(unsigned long long)cx,(unsigned long long)cy,(unsigned long long)cz}){h^=v+0x9e3779b97f4a7c15ull+(h<<6)+(h>>2);h*=1099511628211ull;}
@@ -140,7 +146,7 @@ class Memory {
     void release(uint32_t i){auto& e=entries_[i];e.owner.reset();e.linked=false;e.state=Entry::Unverified;free_.push_back(i);}
     void unlink(uint32_t i){uint32_t* link=&heads_[entries_[i].bucket];while(*link!=None&&*link!=i)link=&next_[*link];if(*link==i)*link=next_[i];}
     void sweep(unsigned long long frame){
-        for(unsigned n=0;n<SweepPerTouch&&!entries_.empty();++n){const uint32_t i=sweep_;sweep_=uint32_t((sweep_+1)%entries_.size());
+        for(unsigned n=0;n<SweepPerTouch&&!entries_.empty();++n){const uint32_t i=sweep_;if(++sweep_>=entries_.size())sweep_=0;
             auto& e=entries_[i];if(e.linked&&e.frame+1<frame){unlink(i);release(i);}}}
 public:
     static constexpr size_t Capacity=4096,Buckets=8192; /* Buckets: a power of two */
@@ -152,9 +158,9 @@ public:
     // stable counts the frames the identity was seen at the same matrix, once per frame.
     Entry& touch(const std::shared_ptr<const void>& owner,const void* shader,const void* decl,unsigned start,unsigned count,const float* world,unsigned long long frame){
         init();++touches_;sweep(frame);
-        long long lo[3],hi[3],home[3];
+        int lo[3],hi[3],home[3];
         for(unsigned k=0;k<3;++k){const double v=world[9+k];lo[k]=cellOf(v-WorldTolerance);hi[k]=cellOf(v+WorldTolerance);home[k]=cellOf(v);}
-        for(long long cx=lo[0];cx<=hi[0];++cx)for(long long cy=lo[1];cy<=hi[1];++cy)for(long long cz=lo[2];cz<=hi[2];++cz){
+        for(int cx=lo[0];cx<=hi[0];++cx)for(int cy=lo[1];cy<=hi[1];++cy)for(int cz=lo[2];cz<=hi[2];++cz){
             const size_t at=hashOf(owner.get(),shader,decl,start,count,cx,cy,cz)&(Buckets-1);
             uint32_t* link=&heads_[at];
             while(*link!=None){const uint32_t i=*link;auto& e=entries_[i];++probes_;

@@ -50,6 +50,15 @@ def source_identity(repo=northlight_paths.REPO):
 OVERLAY_SOURCES = ('settings_overlay.cpp', 'settings_panel.cpp', 'imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'imgui_impl_dx9.cpp')
 
 
+def build_client_copy(zig, env, output):
+    # Win32 SEH only in a freestanding leaf with a C ABI. Keep the
+    # renderer, STL and all C++ exception handling on the GNU target.
+    subprocess.run([str(zig), 'c++', '-target', 'x86-windows-msvc', '-ffreestanding',
+                    '-fms-extensions', '-fexceptions', '-fno-builtin-memcpy', '-O2',
+                    '-c', str(northlight_paths.src('client_snapshot_copy.cpp')), '-o', str(output)],
+                   env=env, check=True)
+
+
 def build_native_static(command, output):
     """Use the client's MSVC ABI and CRT for the library linked into WowClient."""
     clang = os.environ.get('NORTHLIGHT_NATIVE_CLANG') or shutil.which('clang++')
@@ -323,6 +332,11 @@ def main(argv=None):
     ]
     if not x64:
         command.insert(command.index('-luser32'), '-DNORTHLIGHT_X86_D3D9ON12=1')
+        if not stand_replay:
+            copy = assets_dir / 'client_snapshot_copy.obj'
+            build_client_copy(zig, env, copy)
+            command[command.index('-luser32'):command.index('-luser32')] = [
+                '-DNORTHLIGHT_X86_SNAPSHOT_COPY=1', str(copy)]
     if profile_symbols:
         command[command.index('-shared'):command.index('-shared')] = ['-g', '-DNORTHLIGHT_PROFILE_BUILD=1']
     if dev_tuning:

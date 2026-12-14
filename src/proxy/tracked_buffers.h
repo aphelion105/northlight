@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <unordered_map>
 #include <type_traits>
@@ -55,9 +56,35 @@ struct Record {
     std::unique_ptr<NorthlightBufferRanges::Revisions> ranges;
     std::atomic<bool> spellGuard{false}; // task 34: the spell layer guards bytes of this buffer; set/cleared through markSpellGuard, tested (relaxed) by Buffer::Lock
     std::atomic<bool> materialGuarded{false};
+    mutable std::atomic<bool> rotatingBacking{false};
     NorthlightReplayCopies::Slot copy; // 0.3.192 (CS): the replay-side CPU copy (replay_copies.h); attached only while the stream is active
 };
 inline std::unordered_map<void*,Record*> records;
+// Repeated material, normal and shadow queries often name the same two
+// buffers. Cache only the registry lookup under mutex. Descriptors, locks
+// and per-range revisions must still be read from the live record each time.
+struct RecordHint { void* address=nullptr; Record* record=nullptr; };
+inline RecordHint& recordHint(void* address){
+    static RecordHint hints[4096]{};
+    return hints[(std::uint32_t(reinterpret_cast<std::uintptr_t>(address))*2654435761u)>>20];
+}
+inline Record* findRecordLocked(void* address){
+    if constexpr(sizeof(void*)==4){
+        const auto& hint=recordHint(address);
+        if(hint.address==address)return hint.record;
+    }
+    const auto it=records.find(address);
+    if(it==records.end())return nullptr;
+    if constexpr(sizeof(void*)==4)recordHint(address)={address,it->second};
+    return it->second;
+}
+inline void eraseRecordLocked(void* address){
+    if constexpr(sizeof(void*)==4){
+        auto& hint=recordHint(address);
+        if(hint.address==address)hint={};
+    }
+    records.erase(address);
+}
 // Task 34: the spell layer's write hook. Installed by the Device (SpellLayer=1) before it marks any buffer and removed in its destructor; called by
 // Buffer::Lock BEFORE the lock is forwarded, only for non-READONLY locks of a marked buffer, with the RAW buffer (the key the layer guards).
 struct SpellHook {void (*write)(void* context,void* rawBuffer,UINT offset,UINT size,DWORD flags,DWORD usage,unsigned outstandingLocks)=nullptr;void* context=nullptr;};
@@ -138,6 +165,9 @@ template<class T> struct Shape {
 inline bool prepareVertexBacking(IDirect3DVertexBuffer9* vb,UINT offset,UINT size,DWORD flags){
     const auto* record=Shape<IDirect3DVertexBuffer9>::match(vb);
     if(!record||record->locks.load(std::memory_order_relaxed))return false;
+    // Once a rotation is possible its retirement fence can precede the
+    // shadow pass. Both halves must stay on the snapshot replay path.
+    record->rotatingBacking.store(true,std::memory_order_relaxed);
     // Resolve the old backing's deferred reads as an actual DISCARD would.
     // The spare has no logical write yet, so it only needs the guard check.
     if(flags&D3DLOCK_DISCARD)beforeBufferWrite(*record,offset,size,flags);
@@ -150,17 +180,14 @@ inline bool isWrapped(void* p){
     std::lock_guard<std::mutex> guard(mutex);auto it=records.find(p);
     return it!=records.end()&&it->second->exposed==p;
 }
-inline void captureMetadata(const NorthlightCaptureMetadata::Request* requests,NorthlightCaptureMetadata::Info* output,unsigned count){
-    if(!output)return;
-    for(unsigned i=0;i<count;++i)output[i]={};
-    if(!requests||!count)return;
-    std::lock_guard<std::mutex> guard(mutex);
+inline void captureMetadataLocked(const NorthlightCaptureMetadata::Request* requests,NorthlightCaptureMetadata::Info* output,unsigned count,Record** live=nullptr){
     for(unsigned i=0;i<count;++i){
         if(!requests[i].buffer)continue;
-        auto found=records.find(requests[i].buffer);
-        if(found==records.end())continue;
-        auto& record=*found->second;
+        auto* found=findRecordLocked(requests[i].buffer);
+        if(!found)continue;
+        auto& record=*found;
         if(record.index!=requests[i].index||!record.metadata.known)continue;
+        if(live)live[i]=&record;
         output[i]=record.metadata;
         output[i].revision=record.locks.load(std::memory_order_acquire)?0:record.revision.load(std::memory_order_relaxed);   // 0.3.196 (task 12): acquire pairs with the unlock's release
         const auto& request=requests[i];
@@ -179,6 +206,33 @@ inline void captureMetadata(const NorthlightCaptureMetadata::Request* requests,N
             else if(record.rangeAllocationFailed)++bufferRangeStats.fallbacks;
         }
     }
+}
+inline void captureMetadata(const NorthlightCaptureMetadata::Request* requests,NorthlightCaptureMetadata::Info* output,unsigned count){
+    if(!output)return;
+    for(unsigned i=0;i<count;++i)output[i]={};
+    if(!requests||!count)return;
+    std::lock_guard<std::mutex> guard(mutex);
+    captureMetadataLocked(requests,output,count);
+}
+// Only the serialized owner may use these references, until the end of the
+// current effects pass. No game write can execute between validation and draw.
+inline bool retainIndexedSource(const NorthlightCaptureMetadata::IndexedSource& source,
+                                IDirect3DVertexBuffer9*& vertex,IDirect3DIndexBuffer9*& index){
+    if(vertex||index||source.buffers[0].index||!source.buffers[1].index)return false;
+    NorthlightCaptureMetadata::Info current[2]{};
+    Record* live[2]{};
+    std::lock_guard<std::mutex> guard(mutex);
+    captureMetadataLocked(source.buffers,current,2,live);
+    for(unsigned i=0;i<2;++i){
+        if(!live[i]||live[i]->rotatingBacking.load(std::memory_order_relaxed)||
+           !live[i]->poolKnown||(live[i]->pool!=D3DPOOL_MANAGED&&live[i]->pool!=D3DPOOL_DEFAULT)||
+           !source.buffers[i].bytes||!current[i].identity||!current[i].revision||
+           current[i].identity!=source.identity[i]||current[i].revision!=source.revision[i])return false;
+    }
+    vertex=static_cast<IDirect3DVertexBuffer9*>(live[0]->raw);
+    index=static_cast<IDirect3DIndexBuffer9*>(live[1]->raw);
+    vertex->AddRef();index->AddRef();
+    return true;
 }
 inline uint64_t version(void* raw,bool index){
     std::lock_guard<std::mutex> guard(mutex);
@@ -268,7 +322,7 @@ public:
         {std::lock_guard<std::mutex> guard(mutex);
          bool first=false;
          record.materialGuarded.store(materialGuards.count(record.raw)!=0,std::memory_order_relaxed);
-         try{first=records.emplace(record.raw,&record).second;records.emplace(record.exposed,&record);}catch(...){if(first)records.erase(record.raw);NorthlightReplayCopies::detach(record.copy);throw;}}
+         try{first=records.emplace(record.raw,&record).second;records.emplace(record.exposed,&record);}catch(...){if(first)eraseRecordLocked(record.raw);NorthlightReplayCopies::detach(record.copy);throw;}}
         owner->AddRef();
         // Identical for every instance of this final class; first class wins.
         static const ShapeInfo shape={*reinterpret_cast<const void* const*>(static_cast<T*>(this)),
@@ -276,7 +330,7 @@ public:
         const ShapeInfo* expected=nullptr;Shape<T>::info.compare_exchange_strong(expected,&shape,std::memory_order_acq_rel);
     }
     ~Buffer(){
-        {std::lock_guard<std::mutex> guard(mutex);records.erase(record.raw);records.erase(record.exposed);}
+        {std::lock_guard<std::mutex> guard(mutex);eraseRecordLocked(record.raw);eraseRecordLocked(record.exposed);}
         NorthlightReplayCopies::detach(record.copy);
         NorthlightParticleUploads::cache().forget(record.raw);
         NorthlightParticleUploads::atlasUploads().forget(record.raw);
@@ -288,7 +342,7 @@ public:
         if(census)census->noteBuffer();
         ULONG count;
         {std::lock_guard<std::mutex> guard(mutex);count=InterlockedDecrement(&refs);
-         if(!count){records.erase(record.raw);records.erase(record.exposed);}}
+         if(!count){eraseRecordLocked(record.raw);eraseRecordLocked(record.exposed);}}
         if(!count)delete this;return count;
     }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override{

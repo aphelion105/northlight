@@ -1,6 +1,7 @@
 // What is drawn on the ground rather than on a liquid: ambient occlusion, rain rings and puddles.
 #include "render/renderer_internal.h"
 #include "vs_ring.h"
+#include "render/splash_pick.h"
 
 using namespace render_detail;
 
@@ -120,12 +121,6 @@ bool LandsOnSurface(const GroundMap* ground, const Splash& splash)
     return std::fabs(splash.z - land) < kRingSurfaceHeight || std::fabs(splash.z - water) < kRingSurfaceHeight;
 }
 
-// A splash's lasting pick for a ring (the same splash is always picked or left), 0..1.
-float SplashPick(const Splash& splash)
-{
-    const float h = std::sin(splash.x * 12.9898f + splash.y * 78.233f) * 43758.5453f;
-    return h - std::floor(h);
-}
 }
 
 bool Renderer::DrawRainRings(IDirect3DDevice9* dev, IDirect3DSurface9* boundDepth, const FrameInputs& in,
@@ -144,12 +139,14 @@ bool Renderer::DrawRainRings(IDirect3DDevice9* dev, IDirect3DSurface9* boundDept
         float ring[4];
     };
     static std::vector<RingVertex> vertices;
+    static water::SplashPicks picks;
+    const bool cached = in.cacheRainPicks && in.splashCount >= 256 && picks.prepare();
     vertices.clear();
     const float corners[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {-1, 1}, {1, -1}, {1, 1}};
     for (int i = 0; i < in.splashCount; ++i)
     {
         const Splash& splash = in.splashes[i];
-        if (SplashPick(splash) >= cfg.rainRings || !LandsOnSurface(in.ground, splash))
+        if (picks.pick(splash.x, splash.y, cached) >= cfg.rainRings || !LandsOnSurface(in.ground, splash))
             continue;
         const float phase = std::clamp(splash.age / kSplashRingSeconds, 0.0f, 1.0f);
         for (const auto& corner : corners)

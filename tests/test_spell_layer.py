@@ -24,6 +24,14 @@ print('renderer: vsHashes.find only for a logged SPELLFOG sample')
 # DepthFuncAware: the facts' zEnable is "depth tested" (ZENABLE on and ZFUNC not ALWAYS) for both domain reads; the world domain itself stays ZENABLE only (name and UI-hash draws are decided inside it)
 i=r.index('bool spellDepthTested(DWORD depthEnabled){');sd=r[i:r.index('void spellFixedDomain(){')]
 assert 'if(depthEnabled==FALSE)return false;' in sd and 'if(!zFuncAware||FAILED(ext->GetRenderState(D3DRS_ZFUNC,&func)))return true;' in sd and 'NorthlightWorldDrawDomain::depthTested(depthEnabled,func)' in sd
-assert r.count('spellZEnable=spellDepthTested(depthEnabled)')==2 and 'spellZEnable=depthEnabled!=FALSE' not in r
-assert r.count('NorthlightWorldDrawDomain::accepts(projectionValid,depthEnabled!=FALSE,')==2
+prep=fp.src('device_draw_preparation.inl').read_text()
+state=fp.src('draw_world_state.h').read_text()
+assert '#include "device_draw_preparation.inl"' in r
+for path in (r,prep):
+    assert path.count('spellZEnable=spellDepthTested(depthEnabled)')==1 and 'spellZEnable=depthEnabled!=FALSE' not in path
+assert 'spellDomain=NorthlightWorldDrawDomain::accepts(projectionValid,depthEnabled!=FALSE,' in r
+assert 'NorthlightDrawPreparation::readHeldWorldState(ext,mirrorState,projectionValid,worldMinDepth,worldMaxDepth)' in prep
+assert 'spellDomain=worldDomain;spellZEnable=spellDepthTested(depthEnabled)' in prep
+for depth in ('depth','state.depthEnabled'):
+    assert f'NorthlightWorldDrawDomain::accepts(projectionValid,{depth}!=FALSE,' in state
 print('renderer: spell zEnable is ZENABLE and ZFUNC != ALWAYS under DepthFuncAware')

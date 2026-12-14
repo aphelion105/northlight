@@ -47,10 +47,25 @@ public:
         for(auto& page:replayOverflow)page.release(fence());
         replayBulkDraws.clear();
     }
+    // The command stream owns the device from here through the shadow passes.
+    // CPU consumers always retain their own immutable mesh. A live VB/IB can
+    // replace its GPU copy only when both captured ranges are still current.
+    bool bindGameReplay(Replay& p){
+        if(!p.shared||!p.indexed||p.type!=D3DPT_TRIANGLELIST||p.count!=p.shared->primitiveCount||
+           p.vertices!=p.shared->vertexCount||p.stream[0]||p.index)return false;
+        NorthlightCaptureMetadata::IndexedSource source;
+        if(!replaySnapshots.indexedSource(*p.shared,p.decl,source)||
+           !NorthlightTrackedBuffers::retainIndexedSource(source,p.stream[0],p.index))return false;
+        for(unsigned s=1;s<4;++s)p.offset[s]=p.stride[s]=0;
+        p.offset[0]=source.offset;p.stride[0]=source.stride;
+        p.base=source.base;p.min=source.minimum;p.start=source.start;
+        p.gpuCached=true;
+        return true;
+    }
     bool uploadReplay(bool allowCache=true){
         NorthlightCapturePhases::Scope<2> phase(captureSampled?&replayUploadPhases:nullptr);
         if(captureSampled)++replayUploadCalls;
-        if(!allowCache){replayGpuCache.clear();for(auto& p:replays)if(p->gpuCached){for(auto& stream:p->stream)drop(stream);drop(p->index);}}
+        if(!allowCache){replayGpuCache.clear();for(auto& p:replays)if(p->gpuCached){for(auto& stream:p->stream)drop(stream);drop(p->index);p->min=0;}}
         {auto expire=streamingPhases.measure(NorthlightStreaming::PhaseProfile::ReplayExpire);replayGpuCache.beginFrame();}uint64_t cacheGrowthBytes=0;
         auto bindReplay=[&](Replay& p){
             auto growthAdmission=[&](size_t bytes){
@@ -66,8 +81,21 @@ public:
         };
         replayTimeDeferredIndices.clear();
         bool needsBulk=false;
+        const auto* mirror=constantEpochSource.mirror;
+        const bool gameSources=sizeof(void*)==4&&boundedSceneEntry&&allowCache&&
+            NorthlightReplayCopies::enabled.load(std::memory_order_relaxed)&&
+            // Effects run inside RawScope. Only the serialized owner and the
+            // tracked resource generations are needed, never cached bindings.
+            mirror&&mirror->heldByThisThread()&&mirror->enabled&&!mirror->recording&&
+            mirror->gate.exclusive.load(std::memory_order_relaxed);
+        unsigned gameBound=0;size_t gameBytes=0;
         {auto bind=streamingPhases.measure(NorthlightStreaming::PhaseProfile::ReplayBind);
-        for(size_t i=0;i<replays.size();++i){bindReplay(*replays[i]);
+        for(size_t i=0;i<replays.size();++i){
+            if(gameSources&&bindGameReplay(*replays[i])){
+                if(captureSampled){++gameBound;gameBytes+=replays[i]->mesh().byteSize();}
+                continue;
+            }
+            bindReplay(*replays[i]);
             if(!replays[i]->gpuCached){needsBulk=true;if(replayGpuCache.timeDeferredLast())replayTimeDeferredIndices.push_back(i);}}
         NorthlightReplayGPU::commitAdmissions(replayGpuCache,replays,bindReplay);}
         phase.next(1); // Layout, bulk-buffer growth/copy and output bindings.
@@ -198,6 +226,7 @@ public:
         if(captureSampled){size_t bulk=indexBytes;for(auto total:totals)bulk+=total;
             for(size_t i=0;i<last;++i){bulk+=pages[i].indices;for(auto total:pages[i].vertices)bulk+=total;}
             const auto residency=NorthlightReplayGPU::batchStats(replayGpuCache);
+            if(gameSources)deferLogf("MODEL game buffers packets=%u bytes=%zu total=%zu",gameBound,gameBytes,replays.size());
             deferLogf("GPU_SCENE consumer=shadows worldFrame=%u residentHits=%u crossConsumerHits=%u reusedDrawBytes=%zu ownedBytes=%zu ownedLimitMiB=%zu spareLoans=%u spareLoanedBytes=%zu sceneChargedBytes=%zu sceneLimitBytes=%zu",frames,replayGpuCache.counters().hits,replayGpuCache.counters().crossOwner,replayGpuCache.reused(),replayGpuCache.bytes(),replayGpuCache.limit()>>20,replayGpuCache.counters().loans,replayGpuCache.counters().loanedBytes,gpuScene->native.chargedBytes(),std::min(gpuScene->native.totalLimit(),gpuScene->materials.limit()+gpuScene->shadows.limit()));
             deferLogf("MODEL GPU cache hits=%u reusedBytes=%zu newBytes=%zu residentBytes=%zu bulkUploadBytes=%zu batches=%zu batchBytes=%zu liveBytes=%zu separateBytes=%zu batchedUploads=%u separateUploads=%u compactions=%u compactedBytes=%zu batchFailures=%u",replayGpuCache.hits(),replayGpuCache.reused(),replayGpuCache.uploaded(),replayGpuCache.bytes(),bulk,
                 residency.batches,residency.batchBytes,residency.liveBytes,residency.separateBytes,residency.batchedUploads,residency.separateUploads,residency.compactions,residency.compactedBytes,residency.batchFailures);

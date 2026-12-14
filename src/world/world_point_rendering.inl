@@ -221,7 +221,7 @@
             return;
         }
     }
-    bool pointResources(){
+    bool pointResources(NorthlightPointShadow::ReplacementTargets* replacements=nullptr){
         if(pointSlot().retryAt&&LONG(GetTickCount()-pointSlot().retryAt)<0)return false;
         shadowDeviceCaps();
         if(!pointTargets.scratch()&&!pointCheck(pointAllocate(pointCold.shared,[&]{return pointTargets.createScratch(d);}),"cube scratch"))return false;
@@ -232,6 +232,7 @@
         if(!pointTargets.casterPixel()&&!pointCheck(pointAllocate(pointCold.shaders,[&]{return pointTargets.ensureCasterPixel(d);}),"cube pixel shader"))return false;
         if(!pointLighting.hardShader()&&!pointCheck(pointAllocate(pointCold.shaders,[&]{return pointLighting.createHard(d);}),"local lighting shader"))return false;
         if(!pointTargets.depth()||!pointTargets.scratchSurface()||!pointTargets.casterVertex()||!pointTargets.casterPixel()||!pointLighting.hardShader())return pointCheck(E_FAIL,"empty optional resource");
+        if(replacements)replacements->supplyCube(pointSlot());
         if(pointSlot().cube){
             bool faces=true;for(auto* face:pointSlot().faces)faces=faces&&face;if(faces){pointSlot().retryAt=0;return true;}
         }
@@ -240,7 +241,8 @@
         if(!pointCheck(pointCubeResource(pointSlot()),"cube resource"))return false;
         pointSlot().retryAt=0;return true;
     }
-    bool pointCacheResources(unsigned face){
+    bool pointCacheResources(unsigned face,NorthlightPointShadow::ReplacementTargets* replacements=nullptr){
+        if(replacements)replacements->supplyFace(pointSlot(),face);
         return pointTargets.ensureStaticFace(d,pointSlot(),face,
             [&](const auto& create){return pointAllocate(pointCold.statics,create);},
             [&](HRESULT hr,const char* operation){return pointCheck(hr,operation);});
@@ -371,7 +373,7 @@
     // cube is complete without replays (fresh=true) and the schedule sees none.
     bool renderPointShadow(const NorthlightLocalLights::Light& light,bool fresh=true,bool withReplays=true,
                            const NorthlightShadowRefreshBudget* budget=nullptr,unsigned rendererFrame=0,PointWorldTriangles* world=nullptr,
-                           unsigned* emptyAuxiliaryTargets=nullptr){
+                           unsigned* emptyAuxiliaryTargets=nullptr,NorthlightPointShadow::ReplacementTargets* replacements=nullptr){
         const bool previouslyHeld=std::exchange(pointSlot().budgetHeld,false);
         pointSlot().prewarmed=false;pointSlot().ready=false;pointDraws=pointCulled=pointFacesReused=0;
         // Publication can lead the bounded upload. Its committed same-map
@@ -392,7 +394,7 @@
                 pointSlot().schedule.invalidate();pointSlot().faceCycle.reset();return false;
             }
         }
-        if(!pointResources())return false;
+        if(!pointResources(replacements))return false;
         // Static-cache keys exclude terrain. Complete cube faces additionally
         // retain its exact committed mesh/live revisions when no replay enters.
         const bool lightChanged=!NorthlightPointShadow::sameCube(pointSlot().schedule.light,light);
@@ -593,7 +595,7 @@
             if(rebuildMask&(1u<<face)){
                 if(pointStaticCandidates[face].empty()){drop(pointSlot().cacheSurface[face]);drop(pointSlot().cacheFace[face]);}
                 else {
-                    if(!pointCacheResources(face)||
+                    if(!pointCacheResources(face,replacements)||
                        !facePass.beginStatic(pointSlot().cacheSurface[face],pointPairedTargets&&(staticOnly||pointMinBlend),pointPairedTargets)||
                        !bindWorldGeometry()||
                        !drawMesh(pointStaticCandidates[face],MeshPass::Static,pointWork.statics)||
@@ -733,6 +735,11 @@
                 return pick.index>=0&&lights.sources[pick.index].sourceId==source;
             });
         });
+        // Under native x86 address pressure there is no static keep budget.
+        // Recycle at most one outgoing light into its same-frame replacement.
+        // Drop unused attachments when this selection ends, even on failure.
+        NorthlightPointShadow::ReplacementTargets transient;
+        auto* replacements=sizeof(void*)==4&&boundedSceneEntry&&memoryPressure&&fresh?&transient:nullptr;
         // Release outgoing resources before allocating replacements, even when
         // the free slot occurs earlier in the array than the retired slot.
         for(pointIndex=0;pointIndex<pointTargets.slots().size();++pointIndex){pointSlot().ready=false;const auto& pick=picks[pointIndex];
@@ -742,6 +749,8 @@
                 PointSlot recycled;
                 if(pick.index>=0&&!memoryPressure&&pointSlot().map==active->map)
                     recycled.swapCube(pointSlot());
+                if(replacements&&pick.index>=0&&pointSlot().map==active->map)
+                    replacements->collect(pointSlot());
                 keepPointSlot(pointSlot(),keepLimit);
                 // Reuse storage only when a replacement will immediately draw.
                 // Retirement still resets every content key and schedule.
@@ -761,7 +770,7 @@
             // of already usable cubes follow the ordinary scheduling rules.
             if(NorthlightPointShadow::deferCold(cold,coldCubes,coldCubeLimit)){pointSelection.defer(pointIndex);continue;}
             const bool rendered=renderPointShadow(lights.sources[pick.index],fresh,withReplays,&refreshBudget,rendererFrame,
-                memoryPressure?nullptr:&world,&emptyAuxiliaryTargets);
+                memoryPressure?nullptr:&world,&emptyAuxiliaryTargets,replacements);
             if(!rendered)emptyAuxiliaryTargets=0;
             pointReady|=pointSlot().ready;
             if(cold&&pointSlot().ready)++coldCubes;

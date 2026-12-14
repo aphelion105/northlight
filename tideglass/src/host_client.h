@@ -74,6 +74,9 @@ public:
         }
         if(m_liquid&&(
             !m_liquid->classify||!m_liquid->observe||!m_liquid->before_surface||!m_liquid->effects_mask||!m_liquid->after_surface||!m_liquid->composite||!m_liquid->capture_client||!m_liquid->observe_draw||!m_liquid->scene_before))m_liquid=nullptr;
+#ifndef _WIN64
+        m_inputs=reinterpret_cast<WaterHostCaptureInputsFn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostCaptureInputsV1")));
+#endif
         m_module = module;
         m_api = api;
         return true;
@@ -86,6 +89,9 @@ public:
         if (!m_api->can_unload()) return false;
         if (!FreeLibrary(m_module)) return false;
         m_module = nullptr;m_poseRequests=nullptr;
+#ifndef _WIN64
+        m_inputs=nullptr;
+#endif
         m_api = nullptr;m_capture=nullptr;m_diagnostics=nullptr;m_trace=nullptr;m_environment=nullptr;m_liquid=nullptr;
         return true;
     }
@@ -97,8 +103,16 @@ public:
     const WaterHostTraceAPI* Trace() const {return m_trace;}
     const WaterHostDiagnosticsAPI* Diagnostics() const {return m_diagnostics;}
     const WaterHostAPI* API() const { return m_api; }
-    WaterHostFrameRef Capture(const WaterHostCamera& camera,WaterHostTextureMap map=nullptr,void* context=nullptr) const
-    { return m_api ? WaterHostFrameRef(m_api,m_liquid?m_liquid->capture_client(&camera,map,context):m_api->capture_client(&camera)) : WaterHostFrameRef(); }
+    WaterHostFrameRef Capture(const WaterHostCamera& camera,WaterHostTextureMap map=nullptr,void* context=nullptr,
+                              WaterHostInputReader read=nullptr) const
+    {
+#ifndef _WIN64
+        if(m_api&&m_liquid&&m_inputs&&read)return {m_api,m_inputs(&camera,map,context,read)};
+#else
+        (void)read;
+#endif
+        return m_api ? WaterHostFrameRef(m_api,m_liquid?m_liquid->capture_client(&camera,map,context):m_api->capture_client(&camera)) : WaterHostFrameRef();
+    }
     WaterHostFrameRef Copy(const WaterFrameValues& values) const
     { return m_api ? WaterHostFrameRef(m_api, m_api->copy_frame(&values, sizeof(values))) : WaterHostFrameRef(); }
     WaterHostFrameRef Copy(const WaterHostWorldFrame& world) const
@@ -110,6 +124,9 @@ public:
         return Copy(world.values);
     }
 private:
+#ifndef _WIN64
+    WaterHostCaptureInputsFn m_inputs=nullptr;
+#endif
     PoseRequestsFn m_poseRequests=nullptr;
     HMODULE m_module = nullptr;
     const WaterHostAPI* m_api = nullptr;

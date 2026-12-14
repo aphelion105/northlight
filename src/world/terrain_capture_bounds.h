@@ -14,6 +14,7 @@
 #include "vertex_declaration_cache.h"
 #include "capture_buffer_metadata.h"
 #include "terrain_indices.h"
+#include "position_bounds_scan.h"
 #include "source_identity.h"
 #include <algorithm>
 #include <array>
@@ -331,7 +332,42 @@ private:
     };
     std::weak_ptr<const bool> retiringContent_;
     std::array<std::unique_ptr<ContentEntry>,ContentEntries> content;
-    std::array<size_t,ContentEntries> freeContent{};size_t freeContentCount=ContentEntries;
+    // The slot count fits in 16 bits. Spend the other half of the x86
+    // free-list storage on non-owning hints for frequently rewritten tiles.
+    static_assert(ContentEntries<UINT16_MAX&&(ContentEntries&(ContentEntries-1))==0);
+    std::array<std::uint16_t,ContentEntries> freeContent{},boundsHints{};
+    size_t freeContentCount=ContentEntries;
+    bool matchBounds=false;
+    static size_t boundsBucket(const MeshSnapshot& mesh){
+        const auto& v=mesh.positions;
+        std::uint32_t h=std::uint32_t(v.size());
+        for(const auto* p:{&v.front(),&v[v.size()/2],&v.back()}){
+            std::uint32_t bits[3];std::memcpy(bits,p,sizeof bits);
+            for(auto x:bits)h=(h^x)*16777619u;
+        }
+        return (h^(h>>16))&(ContentEntries-1);
+    }
+    static bool equalGeometry(const MeshSnapshot& a,const MeshSnapshot& b){
+        return a.positions.size()==b.positions.size()&&
+               !std::memcmp(a.positions.data(),b.positions.data(),a.positions.size()*sizeof(Position))&&
+               sameDecoded(a.indices,b.indices);
+    }
+    bool reuseBounds(MeshSnapshot& mesh,Diagnostics& detail){
+        if(!matchBounds||mesh.positions.empty()||mesh.indices.empty())return false;
+        const auto hint=boundsHints[boundsBucket(mesh)];
+        if(!hint||!content[hint-1])return false;
+        // A slot can be evicted, repurposed or collide. Only equality of
+        // both ordered inputs to classifyTriangleSequence is a proof.
+        const auto& previous=*content[hint-1]->snapshot;
+        if(!equalGeometry(mesh,previous))return false;
+        try{mesh.bounds=previous.bounds;}catch(const std::bad_alloc&){return false;}
+        // Capture diagnostics include vertices from discarded degenerate
+        // triangles too. Their original order and all XYZ bytes matched.
+        std::memcpy(detail.low,content[hint-1]->low,sizeof detail.low);
+        std::memcpy(detail.high,content[hint-1]->high,sizeof detail.high);
+        ++maintenance_.boundsHits;
+        return true;
+    }
     std::unordered_multimap<std::uint64_t,ContentEntry*> contentLookup;
     NorthlightIntrusiveLRU::List<ContentEntry> contentLRU;
     // A weak one-block memo shares exact consecutive index patterns without retaining buffers
@@ -341,7 +377,7 @@ private:
     // Count the fixed proof inside the unchanged persistent byte budget.
     struct IndexReadProof {std::uint64_t identity=0,revision=0;UINT offset=0,bytes=0;} lastIndexRead;
     // An expired weak memo can keep one make_shared control/object allocation until reassignment.
-    static constexpr size_t ContentBaseBytes=sizeof(content)+sizeof(freeContent)+sizeof(lastSourceIndices)+sizeof(lastIndexRead)+sizeof(SourceIndices)+32+
+    static constexpr size_t ContentBaseBytes=sizeof(content)+sizeof(freeContent)+sizeof(boundsHints)+sizeof(lastSourceIndices)+sizeof(lastIndexRead)+sizeof(SourceIndices)+32+
         sizeof(decoded_)+sizeof(NorthlightSourceIdentity::Ledger)+32+64*(sizeof(NorthlightSourceIdentity::Retained<DecodedIndices>)+sizeof(NorthlightSourceIdentity::Retained<MeshSnapshot>)+64)+4*sizeof(std::uint64_t)+2*sizeof(unsigned);
     size_t sourceIndexBlocks_=0;std::uint64_t sourceIndexDataBytes_=0,sourceIndexLogicalBytes_=0;
     std::uint64_t sourceOffsetDataBytes_=0;
@@ -357,7 +393,7 @@ public:
         unsigned trackedHits=0,unproven=0,lifetimeChanged=0,vertexChanged=0,indexChanged=0,unstable=0,exactReuses=0,rebuilds=0,indexTokenHits=0;
         unsigned metadataBatches=0,metadataHits=0,metadataFallbacks=0;
         std::uint64_t vertexSpanBytes=0,rawVertexCopyBytes=0,xyzCopyBytes=0;
-        unsigned directColdMisses=0,directUnstable=0;
+        unsigned directColdMisses=0,directUnstable=0,boundsHits=0;
         unsigned indexPlanHits=0,indexPlanTokenHits=0;std::uint64_t indexPlanVertices=0,indexPlanIndices=0;
     };
 private:
@@ -484,6 +520,7 @@ private:
         lastSourceIndices=sharedIndices;
         lastIndexRead=verified.valid()?IndexReadProof{verified.ib,verified.indexVersion,UINT(std::uint64_t(key.draw.start)*(key.format==D3DFMT_INDEX16?2:4)),UINT(rawIndices.size())}:IndexReadProof{};
         contentLRU.append(*next);contentBytes+=next->bytes;retainedPayloadBytes_+=next->payloadBytes;retainedIdentityBytes_+=next->identityBytes;content[slot]=std::move(next);
+        if(matchBounds&&!snapshot->positions.empty())boundsHints[boundsBucket(*snapshot)]=std::uint16_t(slot+1);
       }catch(...){return;} // Cache allocation is optional; snapshot remains valid.
     }
     Limits limits;
@@ -526,13 +563,38 @@ public:
             const auto bytes=size_t(contentBytes)+sizeof(RetiredContent);
             if(batch?batch->retire(retired,bytes):retirement->retire(retired,bytes))deferred=bytes;
         }catch(...){}
-        contentLookup.clear();contentLRU.clear();lastSourceIndices.reset();lastIndexRead={};for(auto& slot:decoded_.slots)slot.reset();for(auto& slot:decoded_.snapshots)slot.reset();decoded_.last=0;for(auto& entry:content){if(entry&&entry->decoded)--entry->decoded->entries;entry.reset();}decoded_.blocks=decoded_.dataBytes=decoded_.bytes=0;sourceIndexBlocks_=0;sourceIndexDataBytes_=sourceIndexLogicalBytes_=sourceOffsetDataBytes_=0;retainedPayloadBytes_=retainedIdentityBytes_=0;contentBytes=ContentBaseBytes;contentHits=trackedHits_=avoidedReadBytes_=0;freeContentCount=ContentEntries;for(size_t i=0;i<freeContent.size();++i)freeContent[i]=i;maintenance_={};return deferred;}
+        contentLookup.clear();contentLRU.clear();if(matchBounds)boundsHints.fill(0);lastSourceIndices.reset();lastIndexRead={};for(auto& slot:decoded_.slots)slot.reset();for(auto& slot:decoded_.snapshots)slot.reset();decoded_.last=0;for(auto& entry:content){if(entry&&entry->decoded)--entry->decoded->entries;entry.reset();}decoded_.blocks=decoded_.dataBytes=decoded_.bytes=0;sourceIndexBlocks_=0;sourceIndexDataBytes_=sourceIndexLogicalBytes_=sourceOffsetDataBytes_=0;retainedPayloadBytes_=retainedIdentityBytes_=0;contentBytes=ContentBaseBytes;contentHits=trackedHits_=avoidedReadBytes_=0;freeContentCount=ContentEntries;for(size_t i=0;i<freeContent.size();++i)freeContent[i]=i;maintenance_={};return deferred;}
     // Memory guard: cap in [ContentBaseBytes+1 MiB, 32 MiB]; evicts oldest down to it now.
     void setPersistentByteLimit(std::uint64_t bytes){
         contentLimit=std::max<std::uint64_t>(ContentBaseBytes+1024u*1024u,std::min<std::uint64_t>(bytes,ContentLimit));
         while(contentBytes>contentLimit){auto* oldest=contentLRU.oldest();if(!oldest)break;eraseContent(*oldest);}
     }
     std::uint64_t persistentByteLimit()const{return contentLimit;}
+    void enableBoundsReuse(){matchBounds=true;}
+    // Only the private, order-independent depth lists may substitute owners.
+    // Never change a capture key, merge draws or retain a second mesh cache.
+    using DepthOwner=std::shared_ptr<const MeshSnapshot>;
+    bool reuseDepthOwners(std::vector<DepthOwner>& draws,const std::vector<DepthOwner>& uploaded)const{
+        if(!matchBounds||uploaded.empty()||draws.empty()||uploaded.size()>UINT16_MAX)return false;
+        constexpr size_t Slots=2048;
+        std::array<std::uint16_t,Slots> directory{};
+        for(size_t i=0;i<uploaded.size();++i)if(!uploaded[i]->positions.empty())
+            directory[boundsBucket(*uploaded[i])&(Slots-1)]=std::uint16_t(i+1);
+        bool changed=false;
+        for(auto& draw:draws){
+            if(draw->positions.empty()||draw->indices.empty())continue;
+            const auto hint=directory[boundsBucket(*draw)&(Slots-1)];
+            if(!hint||draw==uploaded[hint-1])continue;
+            const auto& prior=uploaded[hint-1];
+            if(!equalGeometry(*draw,*prior))continue;
+            const auto& a=draw->bounds;const auto& b=prior->bounds;
+            if(std::memcmp(a.low,b.low,sizeof a.low)||std::memcmp(a.high,b.high,sizeof a.high)||
+               a.chunks.size()!=b.chunks.size()||(!a.chunks.empty()&&
+               std::memcmp(a.chunks.data(),b.chunks.data(),a.chunks.size()*sizeof(ChunkBounds))))continue;
+            draw=prior;changed=true;
+        }
+        return changed;
+    }
     size_t persistentEntries()const{return ContentEntries-freeContentCount;}
     static constexpr size_t persistentEntryLimit(){return ContentEntries;}
     const Maintenance& maintenance()const{return maintenance_;}
@@ -820,7 +882,7 @@ public:
             if(!raw){readIndices.unlock();return reject(RejectReason::IndexLock,E_POINTER);}
             chargedBytes+=indexBytes;readBytes+=indexBytes;
             sameIndices=cached&&cached->indices->bytes.size()==indexBytes&&!std::memcmp(raw,cached->indices->bytes.data(),size_t(indexBytes));
-            if(!sameIndices){scratchRawIndices.resize(size_t(indexBytes));std::memcpy(scratchRawIndices.data(),raw,size_t(indexBytes));}
+            if(!sameIndices){scratchRawIndices.resize(size_t(indexBytes));readIndices.copyBytes(scratchRawIndices.data(),raw,size_t(indexBytes));}
             hr=readIndices.unlock();
             if(FAILED(hr))return reject(RejectReason::IndexUnlock,hr);
         }
@@ -871,6 +933,10 @@ public:
             for(unsigned j=0;j<3;++j){detail.low[j]=infinity;detail.high[j]=-infinity;}
             if(indexPlan){
                 indexPlan->sourceOffsets.visit([&](const auto* offsets,size_t count){
+                    if(matchBounds){
+                        for(size_t i=0;i<count;++i)std::memcpy(&result.positions[i],source+offsets[i],sizeof(Position));
+                        return;
+                    }
                     for(size_t i=0;i<count;++i){
                         Position& p=result.positions[i];std::memcpy(&p,source+offsets[i],sizeof p);
                         const float values[]={p.x,p.y,p.z};
@@ -899,11 +965,27 @@ public:
         };
         if(directCold)preparePositions();
         else scratchRawVertices.reserve(size_t(span)); // resize below cannot allocate while locked
+        // Dense tiles gather XYZ out of order. When that would repeatedly
+        // read write-combined lines, stage the exact locked span once.
+        // Leave sparse draws, CPU-resident copies and large spans alone.
+        const auto referenced=directCold&&indexPlan?result.positions.size():
+            sameIndices?cached->snapshot->positions.size():0;
+        const bool dense=matchBounds&&span<=128u*1024&&span<=std::uint64_t(referenced)*64;
+        if(directCold&&dense&&span>scratchRawVertices.capacity()&&(vd.Usage&D3DUSAGE_DYNAMIC)){
+            try{scratchRawVertices.reserve(size_t(span));}catch(const std::bad_alloc&){} // optional
+        }
         phase.next(VertexPhase);
         raw=nullptr;NorthlightReplayCopies::Reader<IDirect3DVertexBuffer9> readVertices(vb.p);hr=readVertices.lock(UINT(firstByte),UINT(span),&raw);
         if(FAILED(hr))return reject(RejectReason::VertexLock,hr);
         if(!raw){readVertices.unlock();return reject(RejectReason::VertexLock,E_POINTER);}
         chargedBytes+=span;readBytes+=span;maintenance_.vertexSpanBytes+=span;
+        const bool staged=dense&&scratchRawVertices.capacity()>=span&&readVertices.streaming(size_t(span));
+        if(staged){
+            scratchRawVertices.resize(size_t(span));
+            readVertices.copyBytes(scratchRawVertices.data(),raw,size_t(span));
+            raw=scratchRawVertices.data();
+            maintenance_.rawVertexCopyBytes+=span;
+        }
         bool sameVertices=sameIndices&&cached->vertices.size()==span&&!std::memcmp(raw,cached->vertices.data(),size_t(span));
         if(sameIndices&&!sameVertices&&!cached->sourceOffsets.empty()&&cached->sourceOffsets.size()==cached->snapshot->positions.size()){
             sameVertices=cached->sourceOffsets.visit([&](const auto* offsets,size_t count){
@@ -913,7 +995,7 @@ public:
         }
         if(!sameVertices){
             if(directCold){copyPositions(static_cast<const unsigned char*>(raw));++maintenance_.directColdMisses;}
-            else{scratchRawVertices.resize(size_t(span));std::memcpy(scratchRawVertices.data(),raw,size_t(span));maintenance_.rawVertexCopyBytes+=span;}
+            else if(!staged){scratchRawVertices.resize(size_t(span));readVertices.copyBytes(scratchRawVertices.data(),raw,size_t(span));maintenance_.rawVertexCopyBytes+=span;}
         }
         hr=readVertices.unlock();if(FAILED(hr))return reject(RejectReason::VertexUnlock,hr);
         if(sameVertices){
@@ -938,8 +1020,13 @@ public:
             if(topology==D3DPT_TRIANGLESTRIP&&(primitive&1))std::swap(a,b);
             result.indices.push_back(a);result.indices.push_back(b);result.indices.push_back(c);
         }
-        // The remap above already validates every source index and finite XYZ.
-        if(!result.indices.visit([&](const auto* data,std::size_t count){return classifyTriangleSequence<true>([&](std::size_t i){return result.positions[data[i]];},count,D3DPT_TRIANGLELIST,result.bounds);}))return reject(RejectReason::ChunkCoverage);
+        // Keep the new source identity and all capture charges. Only the
+        // derived bounds can cross lifetime or vertex revision boundaries.
+        const bool matched=reuseBounds(result,detail);
+        if(!matched&&matchBounds&&indexPlan&&
+           !NorthlightPositionBounds::scanPositions(result.positions.data(),result.positions.size(),sizeof(Position),detail.low,detail.high))
+            return reject(RejectReason::VertexNonfinite);
+        if(!matched&&!result.indices.visit([&](const auto* data,std::size_t count){return classifyTriangleSequence<true>([&](std::size_t i){return result.positions[data[i]];},count,D3DPT_TRIANGLELIST,result.bounds);}))return reject(RejectReason::ChunkCoverage);
         const Stamp after=stamp(vb.p,ib.p,nullptr,ranges);
         const bool verified=before.valid()&&after==before;
         phase.next(RetainPhase);

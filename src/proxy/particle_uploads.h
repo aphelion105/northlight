@@ -6,6 +6,7 @@
 #include <mutex>
 #include <vector>
 #include <algorithm>
+#include "intrusive_lru.h"
 
 // Replay-position upload bytes only. This never starts a buffer readback.
 namespace NorthlightParticleUploads {
@@ -13,47 +14,72 @@ inline std::atomic<bool> enabled{false};
 inline constexpr unsigned Entries=64,MaxChunk=256u<<10,ByteBudget=2u<<20;
 struct Stats {std::uint64_t writes=0,bytes=0,hits=0,misses=0,oversized=0,evictions=0;};
 class Cache {
-    struct Entry {const void* key=nullptr;std::uint64_t life=0,used=0;unsigned offset=0;std::vector<unsigned char> bytes;};
+    struct Entry {const void* key=nullptr;std::uint64_t life=0;NorthlightIntrusiveLRU::Links<Entry> lru;unsigned offset=0;std::vector<unsigned char> bytes;};
     std::array<Entry,Entries> entries_{};
+    NorthlightIntrusiveLRU::List<Entry> lru_;
+    static_assert(Entries==64);
+    std::uint64_t free_=UINT64_MAX;
+    // The usual sequence is a stream of non-overlapping appends to one
+    // vertex/index pair. A bound can remain too high after eviction but
+    // never too low. A collision, reset or new lifetime takes the full scan.
+    struct High { const void* key=nullptr;std::uint64_t life=0;unsigned end=0; };
+    std::array<High,16> bounds_{};
+    High& bound(const void* key){
+        const auto address=reinterpret_cast<std::uintptr_t>(key);
+        return bounds_[((address>>4)^(address>>10))&(bounds_.size()-1)];
+    }
     std::array<const void*,Entries> wanted_{};
-    unsigned wantedCount_=0,used_=0,copied_=0;std::uint64_t clock_=0;
+    unsigned wantedCount_=0,used_=0,copied_=0;
     std::mutex mutex_;Stats stats_;
-    void drop(Entry& e){used_-=unsigned(e.bytes.size());std::vector<unsigned char>().swap(e.bytes);e.key=nullptr;}
+    void drop(Entry& e){lru_.remove(e);free_|=std::uint64_t(1)<<(&e-entries_.data());used_-=unsigned(e.bytes.size());std::vector<unsigned char>().swap(e.bytes);e.key=nullptr;}
     void erase(const void* key){if(used_)for(auto& e:entries_)if(e.key==key)drop(e);}
 public:
-    void clear(){std::lock_guard<std::mutex> lock(mutex_);for(auto& e:entries_)if(e.key)drop(e);wantedCount_=copied_=0;}
+    void clear(){std::lock_guard<std::mutex> lock(mutex_);for(auto& e:entries_)if(e.key)drop(e);wantedCount_=copied_=0;bounds_={};}
     void nextFrame(){std::lock_guard<std::mutex> lock(mutex_);copied_=0;}
     void forget(const void* key){
-        std::lock_guard<std::mutex> lock(mutex_);erase(key);
+        std::lock_guard<std::mutex> lock(mutex_);erase(key);if(bound(key).key==key)bound(key)={};
         for(unsigned i=0;i<wantedCount_;)if(wanted_[i]==key)wanted_[i]=wanted_[--wantedCount_];else ++i;
     }
     void invalidate(const void* key,unsigned offset,unsigned size,bool discard=false){
         std::lock_guard<std::mutex> lock(mutex_);
         if(!used_)return;
+        auto& high=bound(key);
+        if(high.key==key){
+            if(discard||!size)high={};
+            else if(offset>=high.end)return;
+        }
         const std::uint64_t end=std::uint64_t(offset)+size;
         for(auto& e:entries_)if(e.key==key&&(discard||!size||(offset<std::uint64_t(e.offset)+e.bytes.size()&&e.offset<end)))drop(e);
     }
     void write(const void* key,std::uint64_t life,unsigned offset,const void* data,unsigned size,bool dynamic){
         std::lock_guard<std::mutex> lock(mutex_);
         if(!key||!life||!data||!size||std::uint64_t(offset)+size>UINT32_MAX)return;
-        if(used_){
-            const std::uint64_t end=std::uint64_t(offset)+size;
-            for(auto& e:entries_)if(e.key==key&&(e.life!=life||(offset<std::uint64_t(e.offset)+e.bytes.size()&&e.offset<end)))drop(e);
+        auto& high=bound(key);
+        const unsigned end=offset+size;
+        if(!used_||high.key!=key||high.life!=life||offset<high.end){
+            high={key,life,0};
+            if(used_)for(auto& e:entries_)if(e.key==key){
+                const unsigned previousEnd=e.offset+unsigned(e.bytes.size());
+                if(e.life!=life||(offset<previousEnd&&e.offset<end))drop(e);
+                else high.end=std::max(high.end,previousEnd);
+            }
         }
         // Dynamic buffers are copied only after a proven particle draw asks
         // for them. Small immutable uploads can be retained before first use.
         if(dynamic&&std::find(wanted_.begin(),wanted_.begin()+wantedCount_,key)==wanted_.begin()+wantedCount_)return;
         if(size>MaxChunk||copied_>ByteBudget-size){++stats_.oversized;return;}
-        Entry* slot=nullptr;
-        while(!slot||used_+size>ByteBudget){
-            slot=nullptr;for(auto& e:entries_)if(!e.key){slot=&e;break;}
-            if(slot&&used_+size<=ByteBudget)break;
-            auto victim=std::min_element(entries_.begin(),entries_.end(),[](const Entry& a,const Entry& b){return a.key&&(!b.key||a.used<b.used);});
-            if(!victim->key)return;drop(*victim);++stats_.evictions;
+        while(!free_||used_+size>ByteBudget){
+            auto* victim=lru_.oldest();
+            if(!victim)return;
+            drop(*victim);++stats_.evictions;
         }
+        const auto index=unsigned(__builtin_ctzll(free_));
+        Entry* slot=&entries_[index];
         try{slot->bytes.assign(static_cast<const unsigned char*>(data),static_cast<const unsigned char*>(data)+size);}
         catch(...){slot->key=nullptr;std::vector<unsigned char>().swap(slot->bytes);return;}
-        slot->key=key;slot->life=life;slot->offset=offset;slot->used=++clock_;
+        slot->key=key;slot->life=life;slot->offset=offset;lru_.append(*slot);
+        free_&=free_-1;
+        high.end=std::max(high.end,end);
         used_+=size;copied_+=size;++stats_.writes;stats_.bytes+=size;
     }
     bool read(const void* key,std::uint64_t offset,unsigned size,void* out,bool* hasBuffer=nullptr){
@@ -67,14 +93,14 @@ public:
         if(!used_){++stats_.misses;return false;}
         unsigned copied=0;
         while(copied<size){
-            Entry* found=nullptr;
-            for(auto& e:entries_)if(e.key==key){
+            auto* found=lru_.newest();
+            for(;found;found=found->lru.older)if(found->key==key){
                 if(hasBuffer)*hasBuffer=true;
-                if(e.offset<=offset+copied&&offset+copied<std::uint64_t(e.offset)+e.bytes.size()){found=&e;break;}
+                if(found->offset<=offset+copied&&offset+copied<std::uint64_t(found->offset)+found->bytes.size())break;
             }
             if(!found){++stats_.misses;return false;}
             const auto at=unsigned(offset+copied-found->offset),n=std::min(size-copied,unsigned(found->bytes.size())-at);
-            std::memcpy(static_cast<unsigned char*>(out)+copied,found->bytes.data()+at,n);copied+=n;found->used=++clock_;
+            std::memcpy(static_cast<unsigned char*>(out)+copied,found->bytes.data()+at,n);copied+=n;lru_.touch(*found);
         }
         ++stats_.hits;return true;
     }

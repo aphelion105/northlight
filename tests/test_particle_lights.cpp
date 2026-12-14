@@ -170,6 +170,35 @@ int main(){
     uploads.write(&key,3,0,in,4,false);assert(!uploads.read(&key,4,4,out)); // reused lifetime
     uploads.forget(&key);assert(!uploads.read(&key,0,4,out));
     assert(!uploads.read(&key,UINT32_MAX,4,out));
+    // A hit protects the oldest resident slot, even across a full cycle
+    // of monotone appends and a reused address with another lifetime.
+    uploads.clear();
+    for(unsigned i=0;i<64;++i)uploads.write(&key,9,4*i,&i,4,false);
+    assert(uploads.read(&key,0,4,out)&&out[0]==0);
+    unsigned lastWord=64;
+    uploads.write(&key,9,256,&lastWord,4,false);
+    assert(!uploads.read(&key,4,4,out));
+    assert(uploads.read(&key,0,4,out)&&out[0]==0);
+    assert(uploads.read(&key,244,16,out)&&out[0]==61&&out[3]==64);
+    uploads.invalidate(&key,256,1);
+    assert(!uploads.read(&key,256,4,out));
+    uploads.write(&key,9,256,&lastWord,4,false);
+    uploads.write(&key,10,260,in,sizeof in,false);
+    assert(!uploads.read(&key,0,4,out)&&uploads.bytes()==sizeof in);
+    assert(uploads.read(&key,260,16,out)&&out[3]==4);
+    uploads.clear();
+    // Colliding address hints must not skip overlap detection.
+    alignas(1024) unsigned char slots[512]{};
+    for(unsigned i=0;i<32;++i)uploads.write(slots+i*16,1,128,in,16,false);
+    for(unsigned i=0;i<32;++i)uploads.write(slots+i*16,1,124,in+2,8,false);
+    for(unsigned i=0;i<32;++i){
+        assert(!uploads.read(slots+i*16,132,4,out));
+        assert(uploads.read(slots+i*16,124,8,out)&&out[1]==4);
+        uploads.invalidate(slots+i*16,132,4);
+        assert(uploads.read(slots+i*16,128,4,out)&&out[0]==4);
+        uploads.invalidate(slots+i*16,132,4,true);
+    }
+    assert(!uploads.bytes());
     std::vector<unsigned char> large(NorthlightParticleUploads::MaxChunk,42);
     std::array<int,24> keys{};uploads.clear();
     for(unsigned i=0;i<keys.size();++i)uploads.write(&keys[i],1,0,large.data(),unsigned(large.size()),false);

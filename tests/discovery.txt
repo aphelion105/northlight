@@ -87,6 +87,7 @@ test_client_config.py
 test_client_identity.py
 test_client_image.py
 test_client_latency_diagnostics.py
+test_client_snapshot_read.py
 test_cloud_dense_pair.py
 test_cloud_noise_admission.py
 test_cloud_noise_worker.py
@@ -469,6 +470,7 @@ test_query_gpu_wait.py
 test_query_poll_latency.py
 test_rain_mask.py
 test_rain_mrt_target_change_gpu.py
+test_rain_ring_order.py
 test_range_capture_gpu.py
 test_raster_reconstruction.py
 test_regional_fog_runner_guards.py
@@ -618,6 +620,7 @@ test_static_sun_rejection.py
 test_stock_vulkan_shaders.py
 test_storm_bands.py
 test_stormlib_build.py
+test_stream_cache_placement.py
 test_stream_idle_attribution.py
 test_sun_hue.py
 test_sun_rim.py
@@ -688,6 +691,7 @@ test_water_feature_removal.py
 test_water_geometry.py
 test_water_mask_state.py
 test_water_mrt_wiring.py
+test_water_scene_copy.py
 test_water_shader_patch.py
 test_water_shaders.py
 test_weather_capture_gpu.py

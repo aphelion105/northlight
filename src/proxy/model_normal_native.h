@@ -170,7 +170,8 @@ public:
                                               IDirect3DVertexShader9* original,bool receiver,Prove prove,bool terrain=false,
                                               void* hybridOwner=nullptr,bool(*prepareHybrid)(void*)=nullptr,
                                               HRESULT(*releaseHybridTarget)(void*,unsigned,IDirect3DSurface9*)=nullptr,
-                                              IDirect3DSurface9* requiredDepth=nullptr,const D3DVIEWPORT9* knownViewport=nullptr){
+                                              IDirect3DSurface9* requiredDepth=nullptr,const D3DVIEWPORT9* knownViewport=nullptr,
+                                              void(*peek)(void*,IDirect3DVertexShader9*&,IDirect3DPixelShader9*&)=nullptr){
         const bool hybrid=prepareHybrid!=nullptr;
         auto fallback=[&](HybridRefusal cause){if(hybrid){reason=refusalNames[cause];++hybridRefusals[cause];}else cancel(refusalNames[cause]);return Result{submit(),false,false};};
         if(!enabled||!capable||refused||(!hybrid&&!complete))return {submit(),false,false};
@@ -225,16 +226,26 @@ public:
         if(vp.X||vp.Y||vp.Width!=width||vp.Height!=height||desc.Width!=width||desc.Height!=height||
            desc.MultiSampleType!=D3DMULTISAMPLE_NONE||(sceneDepth&&sceneDepth!=activeDepth)||
            (desc.Format!=D3DFMT_A16B16G16R16F&&!(caps.PrimitiveMiscCaps&D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS)))return fallback(TargetMsaa);
-        Ref<IDirect3DPixelShader9> oldPS;if(FAILED(d->GetPixelShader(&oldPS.p))||!oldPS.p)return fallback(FixedPixel);
-        Pixel* p=nullptr;try{p=pixel(oldPS.p);}catch(const std::bad_alloc&){return fallback(Allocation);}if(!p||!p->valid)return fallback(PixelProgram);
+        // The last compiled pair holds its own COM references through
+        // restoration. A borrowed binding alone would stop being valid the
+        // moment the MRT shaders replaced it. Cold programs retain Get*.
+        IDirect3DVertexShader9* boundVS=nullptr;
+        IDirect3DPixelShader9* boundPS=nullptr;
+        if(hybrid&&peek)peek(hybridOwner,boundVS,boundPS);
+        auto* heldPixel=recentPixel;
+        auto* heldVertex=recentVertex;
+        const bool warm=heldPixel&&heldVertex&&boundPS==heldPixel->source&&boundVS==heldVertex->source;
+        Ref<IDirect3DPixelShader9> oldPS;
+        if(!warm&&(FAILED(d->GetPixelShader(&oldPS.p))||!oldPS.p))return fallback(FixedPixel);
+        Pixel* p=nullptr;try{p=warm?heldPixel:pixel(oldPS.p);}catch(const std::bad_alloc&){return fallback(Allocation);}if(!p||!p->valid)return fallback(PixelProgram);
         const bool vacant=emptyTargets&&emptyTargets(targetContext);
         unsigned slot=0;for(unsigned i=1;i<4&&i<caps.NumSimultaneousRTs;++i){if(p->outputs&(1u<<i))continue;if(vacant){slot=i;break;}Ref<IDirect3DSurface9> used;const auto hr=d->GetRenderTarget(i,&used.p);
             if(FAILED(hr)&&hr!=D3DERR_NOTFOUND)return fallback(TargetQuery);if(!used.p){slot=i;break;}}
         if(!slot)return fallback(OccupiedMrt);
         Ref<IDirect3DVertexShader9> oldVS;Vertex* v=nullptr;unsigned semantic=0,proof=0;
-        if(receiver){if(FAILED(d->GetVertexShader(&oldVS.p))||!oldVS.p||!original)return fallback(VertexProvenance);
-            proof=prove(original,oldVS.p,oldPS.p);if(!(proof&PairValid))return fallback(VertexProvenance);
-            try{v=vertex(oldVS.p);}catch(const std::bad_alloc&){return fallback(Allocation);}if(!v||!v->valid)return fallback(VertexProgram);
+        if(receiver){if(!original||(!warm&&(FAILED(d->GetVertexShader(&oldVS.p))||!oldVS.p)))return fallback(VertexProvenance);
+            proof=prove(original,warm?boundVS:oldVS.p,p->source);if(!(proof&PairValid))return fallback(VertexProvenance);
+            try{v=warm?heldVertex:vertex(oldVS.p);}catch(const std::bad_alloc&){return fallback(Allocation);}if(!v||!v->valid)return fallback(VertexProgram);
             while(semantic<8&&((v->semantics|p->semantics)&(1u<<semantic)))++semantic;if(semantic==8)return fallback(Varyings);}
         IDirect3DVertexShader9* vs=nullptr;IDirect3DPixelShader9* ps=nullptr;
         const unsigned variant=semantic+(terrain?8:0);
@@ -266,8 +277,8 @@ public:
         };
         bool touchedTarget=false,touchedMask=false,touchedVS=false,touchedPS=false;
         auto restore=[&](bool failedBind,bool retainTarget){bool ok=true;
-            if(touchedPS&&(failedBind||!(proof&OuterRestoresPixel)))ok=retry([&]{return d->SetPixelShader(oldPS.p);})&&ok;
-            if(touchedVS&&(failedBind||!(proof&OuterRestoresVertex)))ok=retry([&]{return d->SetVertexShader(oldVS.p);})&&ok;
+            if(touchedPS&&(failedBind||!(proof&OuterRestoresPixel)))ok=retry([&]{return d->SetPixelShader(warm?boundPS:oldPS.p);})&&ok;
+            if(touchedVS&&(failedBind||!(proof&OuterRestoresVertex)))ok=retry([&]{return d->SetVertexShader(warm?boundVS:oldVS.p);})&&ok;
             if(touchedMask)ok=retry([&]{return d->SetRenderState(key,mask);})&&ok;
             if(touchedTarget){
                 const bool retain=retainTarget&&ok&&releaseHybridTarget;

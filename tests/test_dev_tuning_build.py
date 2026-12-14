@@ -44,7 +44,22 @@ class DevTuningBuild(unittest.TestCase):
             build_clock.now.return_value.strftime.return_value = '2026-01-01 00:00:00 UTC'
             br.main(argv)
         zig = [c for c in calls if c and c[0] == 'zig']
+        if '--x64' not in argv and '--stand-replay' not in argv:
+            self.assertEqual(len(zig), 2)
+            copy, link = zig
+            self.assertIn('x86-windows-msvc', copy)
+            self.assertIn('-fexceptions', copy)
+            self.assertIn(str(fp.src('client_snapshot_copy.cpp')), copy)
+            self.assertFalse(any('DEV_TUNING' in arg for arg in copy))
+            output = copy[copy.index('-o') + 1]
+            self.assertEqual(Path(output).name, 'client_snapshot_copy.obj')
+            self.assertIn('-DNORTHLIGHT_X86_SNAPSHOT_COPY=1', link)
+            self.assertIn(output, link)
+            self.assertEqual(Path(output).parent, Path(link[link.index('-I') + 1]))
+            link[link.index(output)] = Path(output).name
+            return link
         self.assertEqual(len(zig), 1)
+        self.assertNotIn('-DNORTHLIGHT_X86_SNAPSHOT_COPY=1', zig[0])
         return zig[0]
 
     def test_define_only_with_the_flag(self):

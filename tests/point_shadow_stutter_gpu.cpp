@@ -222,7 +222,11 @@ struct PointTerrainCoverageTest {
   std::printf("GEOMETRY_PREWARM_GPU_PASS frames=%u allocationsPerFrame=1 exhausted_no_allocation=1 partial_reset=1 complete_resources=1 point_shaders=1\n",frames);
  }
  struct UnionMeter:ForwardIDirect3DDevice9 {
-  using ForwardIDirect3DDevice9::ForwardIDirect3DDevice9;unsigned quads=0,cubes=0;bool failClear=false;
+  using ForwardIDirect3DDevice9::ForwardIDirect3DDevice9;unsigned quads=0,cubes=0,baseFaces=0;bool failClear=false;
+  HRESULT STDMETHODCALLTYPE CreateTexture(UINT w,UINT h,UINT l,DWORD u,D3DFORMAT f,D3DPOOL p,IDirect3DTexture9** t,HANDLE* x)override{
+   if(w==256&&h==256&&f==D3DFMT_R32F&&u==D3DUSAGE_RENDERTARGET)++baseFaces;
+   return real->CreateTexture(w,h,l,u,f,p,t,x);
+  }
   HRESULT STDMETHODCALLTYPE Clear(DWORD count,const D3DRECT* rects,DWORD flags,D3DCOLOR color,float depth,DWORD stencil)override{
    if(failClear){failClear=false;return E_FAIL;}return real->Clear(count,rects,flags,color,depth,stencil);
   }
@@ -238,7 +242,12 @@ struct PointTerrainCoverageTest {
   terrainCandidates(d);
 #endif
   captureDemand(d);prewarm(d);prewarmPoints(d);
-  UnionMeter meter(d);WorldRenderer w(&meter);
+  UnionMeter meter(d);
+#ifdef NORTHLIGHT_POINT_PRESSURE_RECYCLE_TEST
+  WorldRenderer w(&meter,{},sizeof(void*)==4);
+#else
+  WorldRenderer w(&meter);
+#endif
   // Deliberate fail-open oracle: no usable bounds, and no hidden warmup.
   auto unboundedReference=[&]{w.replayBoundsBegin();for(auto& p:w.replays)p->pointBounds={};w.replayBoundsResolved=true;};w.valid=true;w.frames=1;w.quality.pointShadowLimit=64;w.quality.pointShadowFacesPerFrame=6;
   w.active=std::make_shared<WorldRenderer::Snapshot>();w.active->map="point-stutter-proof";w.active->bvh=std::make_shared<NorthlightGI::BVH>();w.uploadedMap=w.active->map;w.meshGeneration=1;
@@ -463,8 +472,34 @@ struct PointTerrainCoverageTest {
   assert(!meter.failClear&&!w.pointReady&&!w.pointSlot().ready&&!w.pointSlot().cacheValid&&!w.pointSlot().schedule.usable);
   w.pointSlot().retryAt=0;pool(false);assert(!w.pointSlot().ready);pool();const auto recovered=image();
   w.releasePointGPU();pool();assert(image()==recovered);
+#ifdef NORTHLIGHT_POINT_PRESSURE_RECYCLE_TEST
+  if(sizeof(void*)==4){
+   w.memoryPressure=true;
+   const unsigned first=meter.cubes;
+   for(unsigned i=0;i<8;++i){
+    selection.sources[0].sourceId=301+i;selection.sources[0].position[0]=i%2?-2.f:2.f;
+    w.pointSelection.reset();pool();assert(w.pointSlot().ready&&w.pointSlot().schedule.complete);
+    assert(!keeps()&&!w.pointWork.restored&&w.pointWork.statics&&image()==switched[i]);
+   }
+   assert(meter.cubes==first);
+   const unsigned beforeFaces=meter.baseFaces;
+   ++selection.sources[0].sourceId;w.pointSelection.reset();pool();
+   assert(w.pointSlot().ready&&meter.baseFaces==beforeFaces&&meter.cubes==first&&image()==switched.back());
+   ++selection.sources[0].sourceId;w.pointSelection.reset();meter.failClear=true;pool();
+   assert(!meter.failClear&&!w.pointSlot().ready&&!w.pointSlot().schedule.usable&&!w.pointSlot().cacheValid);
+   w.pointSlot().retryAt=0;pool();assert(w.pointSlot().ready&&image()==switched.back());
+   w.memoryPressure=false;
+   std::puts("POINT_PRESSURE_RECYCLE_PASS replacements=9 cubeCreates=0 staticRebuild=exact stalePixels=0 failedClear=unpublished");
+  }
+#endif
   for(unsigned reset=0;reset<2;++reset){if(reset)w.active->map=w.uploadedMap="recycle-map";else w.memoryPressure=true;
-   ++selection.sources[0].sourceId;w.pointSelection.reset();const unsigned before=meter.cubes;pool();assert(meter.cubes==before+1);w.memoryPressure=false;}
+   ++selection.sources[0].sourceId;w.pointSelection.reset();const unsigned before=meter.cubes;pool();
+#ifdef NORTHLIGHT_POINT_PRESSURE_RECYCLE_TEST
+   if(sizeof(void*)==4&&!reset)assert(meter.cubes==before);
+   else
+#endif
+   assert(meter.cubes==before+1);
+   w.memoryPressure=false;}
   w.quality.pointShadowLimit=0;pool();for(const auto& slot:w.pointTargets.slots())assert(!slot.cube);assert(!keeps());w.releasePointGPU();
   w.quality.pointShadowFacesPerFrame=6;
   std::printf("POINT_RECYCLE_GPU_PASS switches=8 cubeCreates=%u sixFaces=coldExact changedLight=1 staticKeeps=1 staleCapture=unpublished partialCycle=reset failedFace=unpublished coldRecovery=exact pressureMapLimit=reset\n",switchCreates);

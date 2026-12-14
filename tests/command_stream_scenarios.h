@@ -378,6 +378,17 @@ static void dynamicBufferShadows(){
 // 0.3.192 (CS): the adaptive buffer-shadow cap. It grows (4 MiB steps, at most one per kShadowGrowFrames Presents, up to 32 MiB) only on a thrash signal
 // without memory pressure: evicting a HOT shadow. A cold working set never grows it. Pressure halves it, forgets the growth and never lets it grow.
 static void adaptiveShadowCap(){
+    {
+        Queue q;
+        q.noteNativeRelock(200);q.noteNativeRelock(200+kShadowHotFrames);
+        CHECK(q.shadowCap()==ShadowBudgetBytes);
+        q.noteNativeRelock(201+kShadowHotFrames);
+        CHECK(q.shadowCap()==ShadowBudgetBytes+kShadowGrowStep);
+        q.noteNativeRelock(202+kShadowHotFrames);
+        CHECK(q.shadowCap()==ShadowBudgetBytes+kShadowGrowStep);
+        for(unsigned i=300;i<1200;++i)q.noteNativeRelock(i);
+        CHECK(q.shadowCap()==kShadowBudgetMaxBytes);
+    }
     gTrace.clear();StreamDevice::Options opt;opt.readBackLock=&dxvk3ReadBack;
     Rig rig(true,opt);auto& q=rig.core().q;auto& s=q.stats;IDirect3DDevice9* d=rig.dev;
     const UINT sz=2u<<20;std::vector<IDirect3DVertexBuffer9*> v;

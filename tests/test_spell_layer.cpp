@@ -2131,6 +2131,17 @@ static void sRandomOps(Rig& r){
     r.boundary();
 }
 static void testDirtyRandom(){
+    // Compare every boundary, including the unused tail of the pixel bank.
+    for(unsigned size:{224u,256u})for(unsigned start=0;start<=size+1;++start)for(unsigned n=0;n<=258;++n){
+        const unsigned count=n==258?~0u:n;
+        SyncedSlots slots;
+        uint64_t* rows=size==224?slots.psF:slots.vsF;
+        uint64_t expected[4];
+        for(unsigned i=0;i<4;++i)rows[i]=expected[i]=(n&1)?~uint64_t(0):0x261ab037555ab135ull;
+        for(unsigned i=start;i<size&&i-start<count;++i)expected[i>>6]&=~(1ull<<(i&63));
+        if(size==224)slots.psFloat(start,count);else slots.vsFloat(start,count);
+        CHECK(slots.epoch==1&&!std::memcmp(rows,expected,sizeof expected));
+    }
     for(uint64_t seed=1;seed<=120;++seed){
         gSeed=seed;Pair p=runBoth(sRandomOps);
         checkEquivalent(p);

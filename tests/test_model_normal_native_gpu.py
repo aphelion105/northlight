@@ -58,6 +58,8 @@ try:
     for name,index in [('rigid',1),('skinned',11),('weighted',21),('weighted4',51)]:
         (fixture/('model-vs3-'+name+'.bin')).write_bytes(programs[index])
     (fixture/'ModelAlphaPS.bin').write_bytes(next(variants(assets.read('shaders\\pixel\\ps_3_0\\combiners_mod.bls')))[2])
+    if args.hybrid:
+        (fixture/'terrain-vs3.bin').write_bytes(next(variants(assets.read(r'shaders\vertex\vs_3_0\terrain.bls')))[2])
     if crowd_fixture:
         for name,expected in [('combiners_opaque',0x777239a63edea3a1),('combiners_opaque_mod2xna_alpha',0xd8a9f0acf8d263d3)]:
             code=next(code for _,_,code in variants(assets.read(f'shaders\\pixel\\ps_3_0\\{name}.bls')) if fnv1a64(code)==expected)
@@ -136,6 +138,7 @@ for i,path in enumerate(args.backend):
     if args.hybrid:
         assert 'MODEL_NORMAL_HYBRID_PASS' in text
         assert 'MODEL_NORMAL_MATERIAL_HYBRID_PASS' in text
+        assert 'TERRAIN_HYBRID_PASS cases=4 near=5 far=80 color=exact normals=exact' in text
     if not args.reference_packet_layout:
         matches=re.search(r'MODEL_NORMAL_DRAW_STATE targets=(\d+) pixelShaders=(\d+)',text)
         assert matches and all(int(v)>0 for v in matches.groups()), 'Normal capture did not exercise known draw state'

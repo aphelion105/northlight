@@ -5,6 +5,7 @@
 #include "client/client_image.h"
 #include "client/client_unit_size.h"
 #include "client/visual_time.h"
+#include "client/splash_order.h"
 #include <atomic>
 #include "settings/config.h"
 
@@ -181,6 +182,9 @@ OpaqueState g_opaque = {};
 
 bool ReadMemory(uintptr_t address, void* out, size_t size)
 {
+#if defined(WATER_COOPERATIVE_BUILD) && !defined(_WIN64)
+    if(inputReader)return inputReader(address,out,size)!=0;
+#endif
     SIZE_T read = 0;
     return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(address), out, size, &read) &&
            read == size;
@@ -1180,7 +1184,7 @@ int ReadRainSplashes(const float* camera, Splash* out, int max, float& reach)
                 uint32_t y = 0;
                 std::memcpy(&x, &s.position[0], sizeof(x));
                 std::memcpy(&y, &s.position[1], sizeof(y));
-                landed.emplace((static_cast<uint64_t>(x) << 32) | y,
+                landed.try_emplace((static_cast<uint64_t>(x) << 32) | y,
                                Landed{{s.position[0], s.position[1], s.position[2]}, now - age});
             }
         }
@@ -1213,10 +1217,16 @@ int ReadRainSplashes(const float* camera, Splash* out, int max, float& reach)
     if (reach <= 0.0f && !candidates.empty())
         reach = kSplashReach;
     const int kept = std::min(static_cast<int>(candidates.size()), max);
-    std::partial_sort(candidates.begin(), candidates.begin() + kept, candidates.end(),
-                      [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
-    for (int i = 0; i < kept; ++i)
-        out[i] = candidates[i].splash;
+#if defined(WATER_COOPERATIVE_BUILD) && !defined(_WIN64)
+    static water::SplashOrder order;
+    if (!inputReader || !order.copyNearest(candidates.data(), candidates.size(), out, kept, kSplashQuadExtent))
+#endif
+    {
+        std::partial_sort(candidates.begin(), candidates.begin() + kept, candidates.end(),
+                          [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+        for (int i = 0; i < kept; ++i)
+            out[i] = candidates[i].splash;
+    }
     static DWORD lastLogged = 0;
     if (GetTickCount() - lastLogged > kSplashLogIntervalMs)
     {

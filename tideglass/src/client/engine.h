@@ -10,6 +10,9 @@
 
 namespace engine
 {
+#if defined(WATER_COOPERATIVE_BUILD) && !defined(_WIN64)
+inline thread_local int (__cdecl* inputReader)(uintptr_t,void*,size_t)=nullptr;
+#endif
 constexpr uint32_t kClientTimestamp = 0x4C2452FE;
 
 constexpr uintptr_t kCameraLiquidReadySite = 0x0079A888;

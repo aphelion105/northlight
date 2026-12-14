@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include "replay_mapped_read.h"
 #include <memory>
 #include <mutex>
 #include <string>
