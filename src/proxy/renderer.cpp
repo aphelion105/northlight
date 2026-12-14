@@ -5662,11 +5662,12 @@ public:
         if(enabled||uiDrawDiagnostic.left)spellArgs=NorthlightSpellLayer::DrawArgs::indexed(t,base,min,vertices,start,count);
         const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){
 #ifdef NORTHLIGHT_PROFILE_BUILD
-            const auto prior=early.active()?world->crowdCaptureCount():0;
+            const auto prior=early.active()&&!early.beforeCapture?world->crowdCaptureCount():0;
+            if(early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw);
 #endif
             captureGameDraw<NorthlightWaterRenderer::NoUserPointer>(vs,geometry,raw,draw,&scalarIndexed);
 #ifdef NORTHLIGHT_PROFILE_BUILD
-            if(early.active())earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw);
+            if(early.active()&&!early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw);
 #endif
         },draw,&nativeSky,&skyCaptured,&geometry);
         if(hybrid&&hybrid->submitted&&hybrid->shader.p&&!hybrid->written&&SUCCEEDED(result)&&!failed){

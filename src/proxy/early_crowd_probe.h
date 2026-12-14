@@ -168,7 +168,11 @@ public:
         }
         metadata.clear();envelopes.clear();ordinal=source=epoch=0;
     }
-    struct Sample {unsigned index=Capacity;bool active()const{return index<Capacity;}};
+    struct Sample {
+        unsigned index=Capacity;
+        bool active()const{return index<Capacity;}
+        bool beforeCapture=false;
+    };
     bool begin(IDirect3DDevice9* d,unsigned frame,Sample& sample){
         const unsigned phase=frame%Period;
         if(source!=frame){
@@ -191,7 +195,10 @@ public:
         if(phase!=Plan&&n%Batch==0&&!issue(d,(n+Lead)/Stride,pass))return false;
         if(n%Stride==(frame/Period)%Stride){
             ++pass.stats.sampled;
-            if(phase!=Packed||pass.slots[n/Stride].leader<Capacity)sample.index=n/Stride;
+            if(phase!=Packed||pass.slots[n/Stride].leader<Capacity){
+                sample.index=n/Stride;
+                sample.beforeCapture=phase==Packed;
+            }
         }
         return true;
     }
@@ -211,10 +218,12 @@ public:
             stats.ready+=leader.answered;hidden=leader.occluded;stats.hidden+=hidden;
         }
         if(&pass==&packed&&!hidden)return;
-        const bool captured=world.crowdCaptureCount()==before+1;
+        // The grouped decision must be available before material and normal
+        // admission. Do not rely on a mesh or palette published by this draw.
+        const bool captured=!sample.beforeCapture&&world.crowdCaptureCount()==before+1;
         stats.captured+=captured;
         NorthlightReplayBounds::Bounds view;
-        if(!world.crowdCaptureBounds(vs,envelopes,metadata,budget,view,captured,resident,draw))return;
+        if(!world.crowdCaptureBounds(vs,envelopes,metadata,budget,view,captured,resident,draw,sample.beforeCapture))return;
         ++stats.bounded;
         float rows[16];D3DVIEWPORT9 vp;
         if(FAILED(d->GetVertexShaderConstantF(2,rows,4))||FAILED(d->GetViewport(&vp)))return;

@@ -57,8 +57,10 @@ The same command audits early occlusion in a separate three-frame sequence.
 The first frame proposes rectangles. The second tests them against its own
 depth surface. The third groups up to eight previously hidden rectangles per
 query and tests them again. A visible sample anywhere in the group keeps all
-its members. Each frame checks the current pose and still draws the original
-geometry. The benchmark fails if a proposed skip has visible pixels or
+its members. The grouped decision runs before material and model-normal
+capture. It requires a resident mesh, a cheap current-pose bound and a
+completed query. Each frame still draws the original geometry. The
+benchmark fails if a proposed skip has visible pixels or
 lacks confirmation. Compare `crowd_visibility.early` with
 `crowd_visibility.packed` for the two stages. The query count excludes
 the independent verification queries. CPU timings cover issuing rectangle

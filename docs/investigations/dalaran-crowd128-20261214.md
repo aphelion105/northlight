@@ -222,6 +222,77 @@ separate pose preparation from submission and reuse existing pose work
 before adding more queries. Moving rejection ahead of capture would need
 independent evidence that no other consumer needs the geometry.
 
+### Moving rejection ahead of material preparation
+
+The next experiment preserved world capture and equipment lights, but
+tested the current pose before material and model-normal preparation.
+It used known vertex constants directly when available, reduced query
+lead from 256 to 128 submissions, halved the batch size to 384 and refreshed
+the list every 128 frames. The diagnostic control submitted the original
+geometry. Every thirteenth frame it measured the original draws selected
+for rejection. All 28,825 sampled candidates in the timed window had zero
+passing samples. Another 310-frame recording with rejection active had
+no large flash and peaked at 1,749 transient pixels.
+
+| Before material preparation | FPS by run | Pooled FPS | Mean frame | p95 frame |
+| --- | --- | ---: | ---: | ---: |
+| Control | 35.89, 36.90 | 36.40 | 27.48 ms | 30.21 ms |
+| Reject camera draws | 34.91, 37.16 | 36.04 | 27.75 ms | 30.08 ms |
+
+Rejection skipped 631,045 of 2,805,837 eligible calls. The number of
+skipped calls overstates the savings. In the first pair, sampled material
+visits fell from 5,511 to 4,477 per frame. Refusals also fell from 3,125
+to 2,266. The number of fused draws stayed at 44. Most of the visits
+eliminated had already taken a short path. In the other pair the visit
+count fell by 756 and refusals fell by 587. A checks-only run stalled after
+device resets. Its retry reached 36.03 FPS. Launch-to-launch variation
+was larger than the pooled difference.
+
+### Separating test cost from the work avoided
+
+The final cost experiment switched modes within three launches. It used
+the cheap envelope path for grouped retests. After the first 16 frames of
+each 128-frame cycle, the renderer rotated four modes in seven-frame
+segments. The first two intervals of each segment were excluded to reduce
+queue carryover. Each matched set contained five intervals from each mode.
+The table includes 31 complete sets and 155 intervals per mode.
+
+| Mode | Mean Present interval | FPS equivalent |
+| --- | ---: | ---: |
+| No early work | 28.497 ms | 35.09 |
+| Perform checks, draw everything | 29.575 ms | 33.81 |
+| Skip material, normal and camera submission | 28.411 ms | 35.20 |
+| Also exit after shadow and light collection | 28.175 ms | 35.49 |
+
+The earliest exit skipped 154,337 of 604,034 eligible calls (25.6%).
+It avoided 1.399 ms relative to checking and drawing everything. The
+checks themselves added 1.077 ms relative to doing no early work. That
+left 0.322 ms, with a shorter interval in 23 of 31 matched sets. Including
+the first two intervals reduced the difference to 0.230 ms across 30
+complete sets. The modes shared query history. Neither estimate includes
+periodic refresh or establishes standalone production FPS.
+
+Six planning frames averaged 31.87 ms and six individual test frames
+averaged 31.49 ms. They also affect frame pacing. At the observed rate,
+even free tests would save much less than the 10.32 ms needed to reach
+55 FPS from the matched baseline. The next step is to measure expensive
+shadow and lighting work independently of camera visibility.
+
+A recording of the earliest exit skipped 71,638 calls across 306 of 310
+frames during warmup and the timed run. It had no large single-frame
+change and peaked at 1,481 transient pixels. The stationary view does not
+test moving-camera disocclusion, small missing details or shadow parity.
+The branch keeps pre-material checks and independent verification in
+the profiler. All original draws still run.
+
+In a final run of the retained pre-material probe, 235 grouped queries
+covered 1,571 rectangles. Of 5,357 sampled submissions, 1,514 passed
+all checks and independent GPU verification. No proposed skip produced
+a visible sample. None depended on a mesh captured later in that draw.
+Mean grouped issue and check time was 0.189 ms per sampled frame versus
+0.654 ms for individual tests. The sampled workload and the full-rate
+experiment have different costs and coverage.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate
