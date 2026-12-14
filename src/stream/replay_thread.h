@@ -160,6 +160,7 @@ public:
     const bool* indexedPairAllowed=nullptr;              // latched by the device on this replay thread
     std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
     bool indexedRanges=false;
+    bool quadUploads=false;
     bool (*canReserveVertex)(UINT)=nullptr;
     bool (*prepareVertexReuse)(IDirect3DVertexBuffer9*,UINT,UINT,DWORD)=nullptr;
     bool (*diagnostics)()=nullptr;                      // Diagnostics on: per-call timers and the sync-only audit (asked per frame)
@@ -528,7 +529,83 @@ private:
         const auto* a=reinterpret_cast<const UnlockImageArgs*>(Queue::payload(h));Block* b=Queue::blockOf(h);
         applyImageUnlock(core,*a,b?b->data():nullptr);
     }
+    // The client streams each UI quad through two small, inline NOOVERWRITE
+    // locks. Only gather complete, byte-adjacent pairs from this published
+    // chunk. The draw ranges end before the next pair and no draw moves.
+    struct QuadRun {
+        static constexpr unsigned Limit=16;
+        const CommandHeader* pending[2*Limit]{};
+        unsigned begin=0,end=0;
+        static const UnlockBufferArgs* part(const CommandHeader* h,Kind kind){
+            if(!h||h->id!=unsigned(Cmd::UnlockBuffer))return nullptr;
+            const auto* a=reinterpret_cast<const UnlockBufferArgs*>(Queue::payload(h));
+            const auto& info=a->proxy->info;
+            constexpr DWORD usage=D3::kUsageDynamic|D3::kUsageWriteOnly;
+            if(!a->inlineData||a->proxy->kind!=kind||a->flags!=D3::kLockNoOverwrite||
+               info.pool!=D3::kPoolDefault||(info.usage&usage)!=usage||!a->size||
+               a->off>info.length||a->size>info.length-a->off)return nullptr;
+            return a;
+        }
+        static bool state(unsigned id){
+            switch(Cmd(id)){
+            case Cmd::Device_SetTexture:case Cmd::Device_SetSamplerState:
+            case Cmd::Device_SetTextureStageState:case Cmd::Device_SetRenderState:
+            case Cmd::Device_SetVertexShaderConstantF:case Cmd::Device_SetPixelShaderConstantF:
+            case Cmd::Device_SetScissorRect:return true;
+            default:return false;
+            }
+        }
+    } quads_;
+    bool gatherQuads(const CommandHeader* h){
+        if(quads_.begin<quads_.end){
+            if(h!=quads_.pending[quads_.begin])return false;
+            ++quads_.begin;
+            return true;
+        }
+        const auto* vb=QuadRun::part(h,Kind::VertexBuffer);
+        if(!vb||vb->size%96||vb->size>3072||skipping_||recordingBlock_)return false;
+        auto& q=core.q;
+        const auto* ib=QuadRun::part(q.publishedAfter(h),Kind::IndexBuffer);
+        if(!ib||ib->proxy->info.fmt!=D3::kFmtIndex16)return false;
+        unsigned count=0,bytes=0;
+        const CommandHeader* vertices[QuadRun::Limit];
+        const CommandHeader* indices[QuadRun::Limit];
+        for(;count<QuadRun::Limit&&h;){
+            const auto* v=QuadRun::part(h,Kind::VertexBuffer);
+            if(!v||v->proxy!=vb->proxy||v->size%96||v->off!=vb->off+bytes||v->size>3072-bytes)break;
+            auto* next=q.publishedAfter(h);
+            const auto* i=QuadRun::part(next,Kind::IndexBuffer);
+            if(!i||i->proxy!=ib->proxy||i->size!=v->size/8||i->off!=ib->off+bytes/8)break;
+            const auto* draw=q.publishedAfter(next);
+            for(unsigned s=0;draw&&s<6&&QuadRun::state(draw->id);++s)draw=q.publishedAfter(draw);
+            if(!draw||draw->id!=unsigned(Cmd::Device_DrawIndexedPrimitive))break;
+            const auto& d=*reinterpret_cast<const Args_Device_DrawIndexedPrimitive*>(draw+1);
+            if(d.arg0!=D3DPT_TRIANGLELIST||d.NumVertices!=v->size/24||d.primCount!=i->size/6||
+               std::uint64_t(d.startIndex)*2!=i->off||(std::int64_t(d.BaseVertexIndex)+d.MinVertexIndex)*24!=v->off)break;
+            vertices[count]=h;indices[count]=next;
+            ++count;bytes+=v->size;
+            h=q.publishedAfter(draw);
+        }
+        if(count<2)return false;
+        unsigned char data[3072+384];
+        for(unsigned j=0;j<count;++j){
+            const auto* v=QuadRun::part(vertices[j],Kind::VertexBuffer);
+            const auto* i=QuadRun::part(indices[j],Kind::IndexBuffer);
+            std::memcpy(data+(v->off-vb->off),v+1,v->size);
+            std::memcpy(data+bytes+(i->off-ib->off),i+1,i->size);
+        }
+        if(!writeBuffer(vb->proxy,vb->off,bytes,vb->flags,data,0,true))return false;
+        const bool joined=writeBuffer(ib->proxy,ib->off,bytes/8,ib->flags,data+bytes,0,true);
+        quads_.begin=quads_.end=0;
+        for(unsigned j=0;j<count;++j){
+            if(j)quads_.pending[quads_.end++]=vertices[j];
+            if(joined)quads_.pending[quads_.end++]=indices[j];
+        }
+        if(replayProfile_.enabled)replayProfile_.upload.coalesced+=(count-1)*(1+unsigned(joined));
+        return true;
+    }
     void unlockBuffer(const CommandHeader* h){
+        if(quadUploads&&gatherQuads(h))return;
         const auto* a=reinterpret_cast<const UnlockBufferArgs*>(Queue::payload(h));
         writeBuffer(a->proxy,a->off,a->size,a->flags,a->inlineData?reinterpret_cast<const unsigned char*>(a+1):Queue::blockOf(h)->data());
     }
@@ -537,10 +614,10 @@ private:
         const auto* a=reinterpret_cast<const UnlockBufferRefArgs*>(Queue::payload(h));
         writeBuffer(a->proxy,a->off,a->size,a->flags,a->src+a->off,a->firstSize);
     }
-    void writeBuffer(ProxyBase* p,UINT off,UINT size,DWORD fl,const unsigned char* data,UINT firstSize=0){
-        if(!p->inner||p->dead.load()){add(core.q.stats.replayFailures);return;}
+    bool writeBuffer(ProxyBase* p,UINT off,UINT size,DWORD fl,const unsigned char* data,UINT firstSize=0,bool optional=false){
+        if(!p->inner||p->dead.load()){if(!optional)add(core.q.stats.replayFailures);return false;}
         void* dst=nullptr;const DWORD flags=fl&~D3::kLockReadOnly;
-        if(flags==D3DLOCK_DISCARD&&rotateVertexBacking(p,off,size,data))return;
+        if(flags==D3DLOCK_DISCARD&&rotateVertexBacking(p,off,size,data))return true;
         NorthlightReplayCopies::UnlockSourceScope source(data,off,size,p->inner);
         const bool timed=replayProfile_.enabled,trace=log&&traceD3D9Queue();
         const auto start=timed||trace?nowNs():0;
@@ -558,15 +635,16 @@ private:
         }
 #endif
         if(FAILED(hr)||!dst){
+            if(optional&&FAILED(hr))return false;
             if(timed)replayProfile_.recordUpload(size,locked-start,0,0,false,true,2);
             if(firstSize&&FAILED(hr)){
                 writeBuffer(p,off,firstSize,fl,data);
                 writeBuffer(p,off+firstSize,size-firstSize,fl,data+firstSize);
             }else add(core.q.stats.replayFailures);
-            return;
+            return false;
         }
         if(timed&&firstSize)++replayProfile_.upload.coalesced;
-        if(source.skipped()){if(timed)replayProfile_.recordUpload(size,locked-start,0,0,true,false,2);return;}
+        if(source.skipped()){if(timed)replayProfile_.recordUpload(size,locked-start,0,0,true,false,2);return true;}
         std::memcpy(dst,data,size);
         const auto copied=timed||trace?nowNs():0;
         const HRESULT unlocked=p->kind==Kind::VertexBuffer?static_cast<IDirect3DVertexBuffer9*>(p->inner)->Unlock():static_cast<IDirect3DIndexBuffer9*>(p->inner)->Unlock();
@@ -583,6 +661,7 @@ private:
                 double(copied-locked)/1e6,double(ended-copied)/1e6,(unsigned long long)start,(unsigned long long)ended);
             log(line);
         }
+        return SUCCEEDED(unlocked);
     }
     void derive(const DeriveArgs& a){
         IUnknown* got=nullptr;HRESULT hr=D3DERR_INVALIDCALL;IUnknown* in=a.parent->inner;

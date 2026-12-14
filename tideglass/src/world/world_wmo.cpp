@@ -48,6 +48,28 @@ bool PartsOf(Bytes b,Parts& p)
     }
     return true;
 }
+bool GroupOf(Bytes input,Parts& outer)
+{
+    if(PartsOf(input,outer))return true;
+    // Some converted v17 buildings retained a longer MOGP envelope after
+    // export. Accept only a final, dry group with complete geometry chunks.
+    // Never use the declared overrun as a buffer length, even for nested reads.
+    constexpr std::size_t start=20,header=68;
+    if(!input.Contains(start,header)||outer.version.size!=4||outer.version.data!=input.data+8||
+       U32(outer.version,0)!=17||std::memcmp(input.data+12,"PGOM",4))return false;
+    const auto length=input.size-start;
+    const auto declared=U32(input,16);
+    if(declared<=length||declared-length>128||(declared-length)%32)return false;
+    const Bytes group{input.data+start,length};
+    if((U32(group,8)&0x1000)||U32(group,52))return false;
+    Parts p;
+    if(!PartsOf({group.data+header,length-header},p)||p.liquid.data||
+       !p.vertices.size||p.vertices.size%12||p.normals.size!=p.vertices.size||
+       p.uv.size!=p.vertices.size/12*8||!p.indices.size||p.indices.size%6||
+       p.polygons.size!=p.indices.size/3||!p.batches.size||p.batches.size%24)return false;
+    outer.group=group;
+    return true;
+}
 bool AssetName(Bytes b,std::size_t at,std::string_view& name)
 {
     if(at>=b.size||(at&&b.data[at-1])) return false;
@@ -194,7 +216,7 @@ WmoError DecodeWmoAttachments(Bytes input,std::size_t limit,WmoAttachments& outp
 }
 WmoError DecodeWmoReferences(Bytes input,uint32_t doodadCount,std::size_t limit,std::vector<uint16_t>& output)
 {
-    Parts outer,p;if(!PartsOf(input,outer))return WmoError::Layout;
+    Parts outer,p;if(!GroupOf(input,outer))return WmoError::Layout;
     if(outer.version.size!=4||U32(outer.version,0)!=17||!outer.group.Contains(0,68))return WmoError::Header;
     if(!PartsOf({outer.group.data+68,outer.group.size-68},p)||p.doodadRefs.size%2)return WmoError::Layout;
     if(p.doodadRefs.size>limit)return WmoError::Budget;
@@ -240,7 +262,7 @@ bool WmoLiquid::NearSurface(const float* point,double reach) const
 WmoError DecodeWmoLiquid(Bytes input,WmoLiquid& output)
 {
     Parts outer,p;
-    if(!PartsOf(input,outer))return WmoError::Layout;
+    if(!GroupOf(input,outer))return WmoError::Layout;
     if(outer.version.size!=4||U32(outer.version,0)!=17||!outer.group.Contains(0,68))return WmoError::Header;
     if(!PartsOf({outer.group.data+68,outer.group.size-68},p))return WmoError::Layout;
     WmoLiquid candidate;
@@ -266,13 +288,13 @@ WmoError DecodeWmoLiquid(Bytes input,WmoLiquid& output)
 }
 bool WmoGroupOnlyIndoors(Bytes input)
 {
-    Parts outer;if(!PartsOf(input,outer)||outer.group.size<68)return false;
+    Parts outer;if(!GroupOf(input,outer)||outer.group.size<68)return false;
     const auto flags=U32(outer.group,8);
     return (flags&0x2000)&&!(flags&0x8);
 }
 WmoError DecodeWmoGroup(Bytes input,const WmoRoot& root,std::size_t limit,StaticModel& output)
 {
-    Parts outer,p;if(!PartsOf(input,outer))return WmoError::Layout;
+    Parts outer,p;if(!GroupOf(input,outer))return WmoError::Layout;
     if(outer.version.size!=4||U32(outer.version,0)!=17||!outer.group.Contains(0,68))return WmoError::Header;
     if(!PartsOf({outer.group.data+68,outer.group.size-68},p))return WmoError::Layout;
     const auto vertices=p.vertices.size/12,indices=p.indices.size/2,batches=p.batches.size/24;

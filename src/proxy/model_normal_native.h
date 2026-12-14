@@ -171,7 +171,8 @@ public:
                                               void* hybridOwner=nullptr,bool(*prepareHybrid)(void*)=nullptr,
                                               HRESULT(*releaseHybridTarget)(void*,unsigned,IDirect3DSurface9*)=nullptr,
                                               IDirect3DSurface9* requiredDepth=nullptr,const D3DVIEWPORT9* knownViewport=nullptr,
-                                              void(*peek)(void*,IDirect3DVertexShader9*&,IDirect3DPixelShader9*&)=nullptr){
+                                              void(*peek)(void*,IDirect3DVertexShader9*&,IDirect3DPixelShader9*&)=nullptr,
+                                              bool(*transition)(void*,bool,IDirect3DVertexShader9*,IDirect3DPixelShader9*,IDirect3DVertexShader9*,IDirect3DPixelShader9*)=nullptr){
         const bool hybrid=prepareHybrid!=nullptr;
         auto fallback=[&](HybridRefusal cause){if(hybrid){reason=refusalNames[cause];++hybridRefusals[cause];}else cancel(refusalNames[cause]);return Result{submit(),false,false};};
         if(!enabled||!capable||refused||(!hybrid&&!complete))return {submit(),false,false};
@@ -276,7 +277,12 @@ public:
                 retry([&]{return d->SetViewport(&vp);});
         };
         bool touchedTarget=false,touchedMask=false,touchedVS=false,touchedPS=false;
+        // Only a warm game pair is retained. The shader caches own both
+        // originals throughout this call, including an immediate rebind.
+        const bool repeat=transition&&warm&&proof==PairValid&&boundVS==original&&mask==15;
         auto restore=[&](bool failedBind,bool retainTarget){bool ok=true;
+            if(repeat&&retainTarget&&!failedBind&&transition(hybridOwner,true,boundVS,boundPS,vs,ps))
+                touchedPS=touchedVS=false;
             if(touchedPS&&(failedBind||!(proof&OuterRestoresPixel)))ok=retry([&]{return d->SetPixelShader(warm?boundPS:oldPS.p);})&&ok;
             if(touchedVS&&(failedBind||!(proof&OuterRestoresVertex)))ok=retry([&]{return d->SetVertexShader(warm?boundVS:oldVS.p);})&&ok;
             if(touchedMask)ok=retry([&]{return d->SetRenderState(key,mask);})&&ok;
@@ -289,8 +295,11 @@ public:
         touchedTarget=true;bool bound=SUCCEEDED(d->SetRenderTarget(slot,target));
         if(bound&&hybrid)bound=preserveViewport();
         if(bound&&mask!=15){touchedMask=true;bound=SUCCEEDED(d->SetRenderState(key,15));}
-        if(bound&&receiver){touchedVS=true;bound=SUCCEEDED(d->SetVertexShader(vs));}
-        if(bound){touchedPS=true;bound=SUCCEEDED(d->SetPixelShader(ps));}
+        if(bound&&repeat&&transition(hybridOwner,false,boundVS,boundPS,vs,ps))touchedVS=touchedPS=true;
+        else{
+            if(bound&&receiver){touchedVS=true;bound=SUCCEEDED(d->SetVertexShader(vs));}
+            if(bound){touchedPS=true;bound=SUCCEEDED(d->SetPixelShader(ps));}
+        }
         if(!bound){refused=true;if(hybrid)++hybridRefusals[BindFailed];cancel("bind");const bool restored=restore(true,false);return {restored?submit():E_FAIL,false,false};}
         const auto hr=submit();const bool restored=restore(false,SUCCEEDED(hr));
         if(FAILED(hr)||!restored){if(hybrid)++hybridRefusals[SubmitFailed];cancel("draw-restore");return {FAILED(hr)?hr:E_FAIL,false,false};}

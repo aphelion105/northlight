@@ -28,7 +28,7 @@ WaterHostFrameRef SelectNorthlightWaterFrame(const WaterHostFrameRef* captured, 
     return queued ? WaterHostFrameRef() : direct();
 }
 
-inline WaterHostFrameRef CaptureNorthlightWater(const D3DVIEWPORT9& viewport,WaterHostTextureMap map=nullptr,void* context=nullptr,WaterHostInputReader readInput=nullptr)
+inline WaterHostFrameRef CaptureNorthlightWater(const D3DVIEWPORT9& viewport,WaterHostTextureMap map=nullptr,void* context=nullptr,WaterHostInputReader readInput=nullptr,bool historyOnly=false)
 {
     if (!northlightWaterSettings.Open()) return {};
     WaterHostCamera camera = {};
@@ -40,7 +40,7 @@ inline WaterHostFrameRef CaptureNorthlightWater(const D3DVIEWPORT9& viewport,Wat
                            camera.view, sizeof(camera.view), &read) || read != sizeof(camera.view) ||
         !ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(projectionAddress),
                            camera.projection, sizeof(camera.projection), &read) || read != sizeof(camera.projection)) return {};
-    return northlightWaterSettings.Module().Capture(camera,map,context,readInput);
+    return northlightWaterSettings.Module().Capture(camera,map,context,readInput,historyOnly);
 }
 
 class NorthlightWaterBridge
@@ -67,6 +67,9 @@ public:
     void PresentReady(){m_passes.PresentReady();}
     void PresentEnd(HRESULT result){m_passes.PresentEnd(result);}
     bool Attempted() const { return m_attempted; }
+#ifndef _WIN64
+    void TrimSuspended() { m_passes.TrimSuspended(northlightWaterSettings.Module()); }
+#endif
     bool Begin(IDirect3DDevice9* device, const WaterHostFrameRef& frame)
     {
         if (m_attempted) return m_passes.Current();
@@ -179,6 +182,7 @@ public:
     bool WantsEnvironment(bool& lamps){return m_passes.WantsEnvironment(lamps);}
     bool OwnsDistance(){WaterHostSurfaceStatus status={};return m_passes.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded&&status.distanceAtmosphereShaded!=0;}
     bool SurfaceStatus(WaterHostSurfaceStatus& status){return m_passes.SurfaceStatus(status);}
+    bool DrawStatus(WaterHostDrawStatus& status){return m_passes.DrawStatus(status);}
     IDirect3DTexture9* SurfaceDepth()const{return m_frameDepth;} // borrowed until End/Lost/Shutdown
     bool Reflection(const WaterHostReflection& reflection) { return m_passes.Reflection(reflection); }
     bool Liquid() const { return m_liquid; }

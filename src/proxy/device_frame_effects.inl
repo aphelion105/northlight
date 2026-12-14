@@ -363,11 +363,18 @@
             gpuProfile->mark("CelestialVeil");effectsBuckets.mark(Bucket::Veil);
         }
 #ifdef NORTHLIGHT_WATER
-        if(!hdr.active&&cooperativeWater.Current()){
+        // A mask in the world composite does not prove that Tideglass shaded
+        // water. Report the SDR outcome after deferred composition as well.
+        static const bool stressWater=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
+        const bool sampleWater=stressWater&&!hdr.active&&frame%8==0;
+        const bool currentWater=!hdr.active&&cooperativeWater.Current();
+        bool waterFinalDraw=false;
+        if(currentWater){
             const DWORD waterNameStencil=maskOn?NorthlightNameStencil::kBit:0;
             const bool deferredRain=liquidMask&&!liquidShaded&&rainMaskTex;
             const bool keepRain=deferredRain&&!rainColorTex&&snapshotTideglassRain(outputTarget,rainMaskTex);
             const bool tideglassDrawn=cooperativeWater.WorldDone(worldDepth,outputTarget,depthTex,&saved.viewport,waterNameStencil);
+            waterFinalDraw=tideglassDrawn;
             WaterHostSurfaceStatus status{};
             if(deferredRain&&cooperativeWater.SurfaceStatus(status)&&status.outcome==WaterHostSurfaceShaded)
                 restoreTideglassRain(outputTarget,rainMaskTex,liquidMask,rainColorTex,keepRain,waterNameStencil);
@@ -376,6 +383,16 @@
             reportTideglassSurface();
 #endif
             if(tideglassDrawn)gpuProfile->mark("Tideglass");
+        }
+        if(sampleWater){
+            WaterHostSurfaceStatus surfaceStatus{};
+            const bool shaded=liquidShaded||(currentWater&&cooperativeWater.SurfaceStatus(surfaceStatus)&&
+                surfaceStatus.outcome==WaterHostSurfaceShaded);
+            WaterHostDrawStatus draws{};
+            const bool known=currentWater&&cooperativeWater.DrawStatus(draws);
+            logf("STRESS_WATER frame=%u current=%u shaded=%u finalDraw=%u halfCaps=%u drawStatus=%u underwater=%u reflection=%u",
+                unsigned(frame),unsigned(currentWater),unsigned(shaded),unsigned(waterFinalDraw),unsigned(memoryGuard.capsHalved()),
+                unsigned(known),unsigned(draws.underwater),unsigned(draws.reflection));
         }
 #endif
         if(world&&debugMode==0&&worldDebug==0&&world->gradeScene(outputTarget,maskOn?worldDepth:nullptr,linearHdr,

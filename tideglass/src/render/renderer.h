@@ -36,6 +36,7 @@ public:
     // must also restore their outer state before publishing atmospheric ownership.
     enum class SurfaceResult { Unchanged, Shaded, Recovered, AbortFrame };
     SurfaceResult LastSurfaceResult() const { return m_surfaceResult; }
+    bool DrewUnderwater() const { return m_drewUnderwater; }
     void SetEnvironment(const water::SurfaceEnvironment* environment){m_environment=environment;}
     static WaterEnvironmentValues NativeEnvironment(const FrameInputs& in);
     bool DistanceAtmosphereShaded()const{return m_distanceAtmosphereShaded;}
@@ -51,7 +52,7 @@ public:
     const std::array<unsigned,9>& WorkCounts() const{return m_work;}
     // The liquid snapshot belongs to the frame whose liquid took it; the end-of-world pass also runs on frames with no
     // liquid in view (the underwater view when no surface is seen), which must not reuse an earlier frame's.
-    void BeginFrame() { m_snapshotValid=m_sceneValid=false;m_passRestoreFailed=false;m_distanceAtmosphereShaded=false;m_surfaceResult=SurfaceResult::Unchanged; m_nativeWater=nullptr;m_waterDepthValid=m_slimeCaptured=false; m_work={};++m_worldFrame; SetScenery(nullptr,nullptr,0,nullptr); }
+    void BeginFrame() { m_drewUnderwater=false;m_snapshotValid=m_sceneValid=false;m_passRestoreFailed=false;m_distanceAtmosphereShaded=false;m_surfaceResult=SurfaceResult::Unchanged; m_nativeWater=nullptr;m_waterDepthValid=m_slimeCaptured=false; m_work={};++m_worldFrame; SetScenery(nullptr,nullptr,0,nullptr); }
     // Borrowed until EndFrame; WaterDevice owns and clears/releases the targets.
     void SetScenery(IDirect3DTexture9* colour, IDirect3DTexture9* depth, float height, const float* projection, const float* planes = nullptr, bool heights = false, bool underwater = false)
     {
@@ -285,6 +286,7 @@ private:
     static float OvercastAmount(const FrameInputs& in, const Config& cfg);
     static float RainNow(const FrameInputs& in, const Config& cfg);
     float LiquidSeconds(const Config& cfg);
+    bool EnsureNoiseLattice(IDirect3DDevice9* dev);
     bool DrawNoiseLattice(IDirect3DDevice9* dev);
     bool PrepareWaveMoments(IDirect3DDevice9* dev, const Config& cfg);
     bool EnsureSurfaceDetailTargets(IDirect3DDevice9* dev, const D3DSURFACE_DESC& desc, bool needSlopes);
@@ -329,6 +331,7 @@ private:
     IDirect3DPixelShader9* m_underwaterSceneryPs = nullptr;
     IDirect3DPixelShader9* m_slimeUnderwaterSceneryPs = nullptr;
     unsigned m_underwaterFrames = 0;
+    bool m_drewUnderwater = false;
     unsigned m_slimeComposites = 0;
     GroundEffectCounts m_groundEffects;
     IDirect3DPixelShader9* m_slimeCapturePs = nullptr;

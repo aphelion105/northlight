@@ -129,7 +129,7 @@ constexpr DWORD kBoatPathStage = WATER_SLOT_sBoatPaths;
 // The water's composite and reflection pass read the surface detail pass's results on the same stage instead (see
 // DrawSurfaceDetail).
 constexpr DWORD kSurfaceDetailStage = WATER_SLOT_sSurfaceDetail;
-// The noise lattice and the foam's wandering points, in the surface detail pass only (see DrawNoiseLattice).
+// The noise lattice and the foam's wandering points, in surface detail and underwater passes (see DrawNoiseLattice).
 constexpr DWORD kNoiseLatticeStage = WATER_SLOT_sNoiseLattice;
 constexpr DWORD kFoamPointsStage = WATER_SLOT_sFoamPoints;
 // The surface detail pass's second target (the slope foam lies on, WaveNormalOnce) for the composite.

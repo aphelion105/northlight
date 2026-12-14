@@ -20,6 +20,11 @@ int main(int argc,char** argv){
     auto world=std::make_unique<WorldRenderer>(&meter);
     WorldScreenEffectsTest::temporalMergeResources(*world,meter);meter.refuseMerge=!merged;meter.merged=nullptr;
     world->setTemporalZeroWeightEnabled(zeroWeight);
+    const bool native=std::string(argv[3])=="native";
+    if(native){
+        meter.nativeProgram=kTemporalLightMergedNativeShader;
+        world->setNativeTemporalRemoval();
+    }
     unsigned allocated=0;
     for(unsigned stage=0;stage<3;++stage){
         unsigned width=stage==1?193:256,height=stage==1?129:160;meter.width=width;meter.height=height;
@@ -66,6 +71,7 @@ int main(int argc,char** argv){
     }
     assert(meter.temporalDraws==72&&meter.historyDraws>40);
     assert(merged?(meter.mergedDraws>45&&meter.removals==3):(meter.mergedDraws==0&&meter.removals>50));
+    assert(meter.nativeDraws==(native?meter.mergedDraws:0));
     std::printf("WORLD_TEMPORAL_MERGE_PASS merged=%u frames=72 removal=%u temporal=%u mergedDraws=%u fogTemporal=%u halfFp16Targets=%u partialOOM=3 reset=3 resize=1 diagnostics=3 optionalCreateFailure=1 failedDrawRestored=1 timings=not_measured\n",unsigned(merged),meter.removals,meter.temporalDraws,meter.mergedDraws,meter.historyDraws,allocated);
     world.reset();d->Release();api->Release();FreeLibrary(library);DestroyWindow(window);
 }

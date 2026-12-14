@@ -145,6 +145,19 @@ struct SceneResult
     std::array<double,6> stageMilliseconds{}; // tiles, live assets, models, buildings, textures, instances
     ArchiveStats archive;
     SceneError reuseError=SceneError::None; // refused extension falls back to complete import
+
+    // Let the material validation pass decide whether a missing file is
+    // mandatory terrain or belongs to an optional model. Never invalidate
+    // previously published indices during a live catalog extension.
+    bool DeferMissingTexture(bool streaming, bool promoted)
+    {
+        if (!streaming || promoted || error!=SceneError::Archive || archiveError!=ArchiveError::Missing)
+            return false;
+        error=SceneError::None;
+        archiveError=ArchiveError::None;
+        asset.clear();
+        return true;
+    }
 };
 struct SceneOptions {bool buildings=false, texturePrefix=false, lake=false, snapshotReads=false;
     bool streaming=false;OwnedWorldRegion region;std::array<uint32_t,MaxLiveAssets> liveDisplays={};unsigned textureMipBias=0;std::wstring texturePack={};std::wstring textureCacheDirectory={};bool populateTextures=false;float modelReach=0,buildingReach=0;

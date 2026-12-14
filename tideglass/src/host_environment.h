@@ -44,6 +44,9 @@ struct WaterHostSurfaceStatus {
     uint32_t size,outcome,distanceAtmosphereShaded,fallback;
 };
 struct WaterHostLampStatus { WaterHostSurfaceStatus base; uint32_t wantsLamps; };
+// Optional larger status queried by the host after the final world pass.
+// Older cores reject the size, leaving per-frame coverage unknown.
+struct WaterHostDrawStatus { WaterHostSurfaceStatus base; uint32_t underwater,reflection; };
 struct WaterHostEnvironmentAPI {
     uint32_t abi,size;
     // Availability clears every frame/lost/reset. Setter must precede the first

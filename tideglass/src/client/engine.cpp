@@ -1168,17 +1168,8 @@ int ReadRainSplashes(const float* camera, Splash* out, int max, float& reach)
         {
             total += count;
             const float elapsed = (clock - start) * kGameClockSecondsPerTick;
-            for (const RainSplash& s : splashes)
-            {
-                const float dx = s.position[0] - camera[0];
-                const float dy = s.position[1] - camera[1];
-                const float distance = std::sqrt(dx * dx + dy * dy);
-                if (!std::isfinite(distance) || distance > kSplashReach)
-                    continue;
-                reach = std::max(reach, distance);
-                const float age = elapsed - s.shows;
-                if (age < 0.0f || age >= kSplashRingSeconds)
-                    continue;
+            water::visitRainPacket(splashes.data(), splashes.size(), camera, elapsed, kSplashReach,
+                                   kSplashRingSeconds, reach, [&](const RainSplash& s, float age) {
                 ++seen;
                 uint32_t x = 0;
                 uint32_t y = 0;
@@ -1186,7 +1177,7 @@ int ReadRainSplashes(const float* camera, Splash* out, int max, float& reach)
                 std::memcpy(&y, &s.position[1], sizeof(y));
                 landed.try_emplace((static_cast<uint64_t>(x) << 32) | y,
                                Landed{{s.position[0], s.position[1], s.position[2]}, now - age});
-            }
+            });
         }
         packet = next;
     }
@@ -1207,6 +1198,7 @@ int ReadRainSplashes(const float* camera, Splash* out, int max, float& reach)
             it = landed.erase(it);
             continue;
         }
+        if (!out) { ++it; continue; } // History only, no visible frame to order.
         const float dx = l.position[0] - camera[0];
         const float dy = l.position[1] - camera[1];
         const float distance = std::sqrt(dx * dx + dy * dy);
@@ -1214,6 +1206,7 @@ int ReadRainSplashes(const float* camera, Splash* out, int max, float& reach)
             candidates.push_back({distance, {l.position[0], l.position[1], l.position[2], age}});
         ++it;
     }
+    if (!out) return 0;
     if (reach <= 0.0f && !candidates.empty())
         reach = kSplashReach;
     const int kept = std::min(static_cast<int>(candidates.size()), max);

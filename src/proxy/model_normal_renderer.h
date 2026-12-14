@@ -36,6 +36,7 @@ class NorthlightModelNormals {
     IDirect3DDevice9* d;
     NorthlightNativeModelNormals nativeMrt;
     ExtensionDevice* drawStateSource=nullptr;
+    bool reuseNormalPair=false;
     unsigned knownTargets=0,knownPixelShaders=0,mirroredSources=0;
     NorthlightM2Draw::ConsumerStats nativeSections;
     std::chrono::steady_clock::duration nativeSectionAuditTime{};
@@ -794,6 +795,7 @@ public:
 #endif
     void enableNativeMrt(bool on){nativeMrt.configure(on);}
     void enableHybridMrt(bool on,std::chrono::milliseconds warmup={}){hybridEnabled=on;nativeMrt.setHybridShaderWarmup(warmup);}
+    void enablePairReuse(bool enabled){reuseNormalPair=enabled;}
     bool hybridRequested()const{return hybridEnabled;}
     bool mayWriteNativeMrt()const{return hybridEnabled||(!bad&&surface&&frameTarget&&nativeMrt.accepting());}
     bool beginHybridMrt(IDirect3DSurface9* mainDepth){
@@ -833,6 +835,10 @@ public:
             sizeof(void*)==4&&known?+[](void* owner,IDirect3DVertexShader9*& vs,IDirect3DPixelShader9*& ps){
                 auto* source=static_cast<NorthlightModelNormals*>(owner)->drawStateSource;
                 if(source->peekPixelShader(ps))source->peekVertexShader(vs);
+            }:nullptr,
+            reuseNormalPair&&known?+[](void* owner,bool park,IDirect3DVertexShader9* v,IDirect3DPixelShader9* p,
+                                        IDirect3DVertexShader9* vs,IDirect3DPixelShader9* ps){
+                return static_cast<NorthlightModelNormals*>(owner)->drawStateSource->transitionNormalPair(park,v,p,vs,ps);
             }:nullptr);
         if(result.written){written=true;++hybridWritten;++nativeCommittedPackets;++draws;}
         return result.hr;

@@ -79,7 +79,7 @@ float3 indirectEdgeDelta(float4 current,float2 q,float2 size,float2 uv,float d,f
     }
     return scale*(delta*(crease/total));
 }
-float3 smoothRemoval(float4 current,float2 q,float2 base,float2 size,float z,bool skipZeroTaps=false){
+float3 smoothRemoval(float4 current,float2 q,float2 base,float2 size,float z,bool skipZeroTaps=false,int groupSize=2){
     float amount=saturate((1-current.a*RemovalInfo.z)/GridInfo.z)*directionalFilterWeight(current.a);
     float3 result=current.rgb;
     // Fractional source weights leave fp16 alpha a hair below 1/RemovalInfo.z in sunlight: skip
@@ -96,9 +96,10 @@ float3 smoothRemoval(float4 current,float2 q,float2 base,float2 size,float z,boo
         float visibilityScale=32*RemovalInfo.z/GridInfo.z;
         float4 centreNormal=tex2Dlod(NormalBuffer,float4(q,0,0));
         float3 sum=max(ratio,-shadowRemovalLimit());float total=1,t=.5;float2 dir=float2(1,0);
-        // Same spiral and accumulation order; two taps per loop control step.
-        [loop]for(int group=0;group<12;++group){
-        [unroll]for(int sub=0;sub<2;++sub){
+        // Native x86 uses eight groups of three. All variants advance the
+        // same 24 sample spiral in the same order.
+        [loop]for(int group=0;group<24/groupSize;++group){
+        [unroll]for(int sub=0;sub<groupSize;++sub){
             float2 tq=(clamp(floor(base+.5+dir*(sqrt(t*(1.0/24))*radius)),0,size-1)+.5)/size;
             float4 light=tex2Dlod(LightingBuffer,float4(tq,0,0));
             float4 tapNormal=tex2Dlod(NormalBuffer,float4(tq,0,0));
@@ -140,7 +141,7 @@ struct TemporalOutput {float4 light:COLOR0;float4 depth:COLOR1;};
 float4 WorldDistance(float2 uv:TEXCOORD0):COLOR0 {
     return float4(viewDistance(normalizedDepth(halfDepthUV(uv))),0,0,1);
 }
-TemporalOutput temporalLight(float2 uv,bool merged,sampler2D historyDepth,sampler2D historyLight,bool skipZeroTaps=false) {
+TemporalOutput temporalLight(float2 uv,bool merged,sampler2D historyDepth,sampler2D historyLight,bool skipZeroTaps=false,int groupSize=2) {
     TemporalOutput o;float2 half=ScreenSize.zw;
     float2 base=floor(uv*half);float2 q=(base+.5)/half;
     float4 current=merged?tex2Dlod(LightingBuffer,float4(q,0,0)):tex2Dlod(SmoothedLighting,float4(q,0,0));
@@ -153,7 +154,7 @@ TemporalOutput temporalLight(float2 uv,bool merged,sampler2D historyDepth,sample
     [branch]if(creaseFilter>0&&d<.99999&&all(base>0)&&all(base<half-1)){
         indirect=creaseFilter*indirectEdgeDelta(current,q,half,duv,d,z,merged);
     }
-    [branch]if(merged&&RemovalInfo.y>0&&d<.99999)current.rgb=smoothRemoval(current,q,base,half,z,skipZeroTaps);
+    [branch]if(merged&&RemovalInfo.y>0&&d<.99999)current.rgb=smoothRemoval(current,q,base,half,z,skipZeroTaps,groupSize);
     current.rgb+=indirect;
     o.light=current;o.depth=float4(z,0,0,1);
     float historyWeight=TemporalInfo.x*directFilter;
@@ -249,3 +250,4 @@ float4 SourceVisibilityPS(float2 uv:TEXCOORD0):COLOR0 {
     }
     return lerp(current,previous,SourceInfo.y).xxxx;
 }
+TemporalOutput TemporalLightMergedNative(float2 uv:TEXCOORD0){return temporalLight(uv,true,MergedDepthHistory,MergedLightHistory,true,3);}

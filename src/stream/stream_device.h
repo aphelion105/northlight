@@ -120,6 +120,7 @@ public:
         const bool* indexedPairAllowed=nullptr;
         std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
         bool indexedRanges=false;
+        bool quadUploads=false;
         void (*queryCaller)(std::uint64_t,void*,void*)=nullptr;
         // Direct replay: the ExtensionDevice (same real device and mirror as the Device) and the resolver of a Device-level object to the backend
         // object the Device would unwrap it to (null: not provably a pure unwrap). Both null / directReplay off: everything goes through the Device.
@@ -974,6 +975,7 @@ private:
         replayer.indexedPairAllowed=opt.indexedPairAllowed;
         replayer.particlePair=std::move(opt.particlePair);
         replayer.indexedRanges=opt.indexedRanges;
+        replayer.quadUploads=opt.quadUploads;
         if(kDirectReplay&&opt.directReplay&&opt.extension&&opt.rawOf){core.ext=opt.extension;auto f=opt.rawOf;core.reg.rawOf=[f](IUnknown* e,Kind k){return f(e,unsigned(k));};}
         if(p)pp=*p;
         sc0=new StreamSwapChain(&core);sc0->baseline=1;sc0->pp=pp;

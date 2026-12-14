@@ -420,6 +420,10 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
 #ifdef NORTHLIGHT_WATER
     NorthlightWaterBridge cooperativeWater;
     bool cooperativeWaterEnabled=false;
+#ifndef _WIN64
+    // The guard belongs to replay. Only this hint crosses to the game thread.
+    std::atomic<bool> deferWaterInputs{false};
+#endif
     bool waterResetOnReplay=false;
 #ifdef NORTHLIGHT_NATIVE_GX
     bool tideglassDaylightSetting=false;
@@ -1290,6 +1294,7 @@ private:
         terrainAdmission.target=nullptr;drop(terrainAdmissionTarget.p);
         terrainSubmitBase=terrainDraws;
         effectCoverage.endFrame();mirrorState.finishDeferredTargets();mirrorState.coverageTargetReuses=mirrorState.modelNormalTargetReuses=0;drop(worldDepth);worldDepthDescKnown=false; rainMrtUnbind();terrain = captured = applied = projectionValid = skySeen = menuScene = false;rainMaskCleared=rainMaskDrawn=rainMaskFrame=rainMaskOk=rainDepthOk=false; /* 0.3.202 (rain mask MRT): RT1 never outlives a frame */earlyDepth.reset();resetTranslucentCensus(); /* the TRANSLUCENT line is logged before clearFrame */
+        mirrorState.normalPairReuses=mirrorState.normalPairRestores=0;
     }
     void captureWeatherDiagnostics(const NorthlightSurfaceFrame* constants,IDirect3DSurface9* target,IDirect3DSurface9* nameDepth,const char* unavailable,
                                    const std::string& directory={},bool consumeRequest=true){
@@ -1570,10 +1575,22 @@ private:
         IDirect3DSurface9* nameDepth=nameMask.armed()&&nameMask.hasMarks()&&maskStencil?worldDepth:nullptr;
         auto* weatherTarget=hdrSceneReady?hdrPresentBack:saved.targets[0];
         if(diagnostic)captureWeatherDiagnostics(&context,weatherTarget,nameDepth,nullptr);
-        struct AuditContext{NorthlightLightingCapture::Capture* capture;bool drew=false;} auditContext{audit?&*audit:nullptr};
+        static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
+        const bool sampleLens=stressRoute&&frame%8==0&&!menuScene;
+        struct AuditContext{
+            NorthlightLightingCapture::Capture* capture;
+            bool drew=false,particles=false,frost=false,sand=false;
+        } auditContext{audit?&*audit:nullptr};
         NorthlightSurfaceRenderer::BindingAudit weatherAudit{};
-        if(audit)weatherAudit={[](void* context,const char* entry,unsigned samplers,HRESULT draw){
-            auto& record=*static_cast<AuditContext*>(context);record.capture->bindings(entry,samplers,draw);record.drew=true;
+        if(audit||sampleLens)weatherAudit={[](void* context,const char* entry,unsigned samplers,HRESULT draw){
+            auto& record=*static_cast<AuditContext*>(context);
+            if(record.capture)record.capture->bindings(entry,samplers,draw);
+            record.drew=true;
+            if(SUCCEEDED(draw)){
+                record.particles|=std::strcmp(entry,"WeatherLensParticle")==0;
+                record.frost|=std::strcmp(entry,"FrostVignette")==0;
+                record.sand|=std::strcmp(entry,"SandLens")==0;
+            }
         },&auditContext};
         if(menuWeather&&exposed){
             context.c[3][2]=float(snow?q.snowFlakeSize:q.rainDropSize)*.01f-1.f;
@@ -1584,6 +1601,9 @@ private:
             else if(scene&&sceneSurface)surface->lens(weatherTarget,hdrSceneReady?hdrFrame.texture():scene.get(),hdrSceneReady?hdrFrame.surface():sceneSurface.get(),width,height,snow,surfaceTime,lensOn?context.c[3][0]*float(strength)*.01f:0,nameDepth,weather.intensity,snow?world->weatherLensHeat():0.f,float(snow?q.snowLensSize:q.rainLensSize)*.01f,snow||q.rainRivulets!=0,frost,&saved,weatherAudit);
             gpuProfile->mark("WeatherLens");
         }
+        if(sampleLens)logf("STRESS_LENS frame=%u rainLens=%u snowLens=%u frost=%u sandLens=%u",
+            unsigned(frame),unsigned(!snow&&!sand&&auditContext.particles),unsigned(snow&&auditContext.particles),
+            unsigned(auditContext.frost),unsigned(sand&&(auditContext.sand||auditContext.particles)));
         if(audit){if(auditContext.drew)audit->finish(true);else skip(exposed?"no-supplemental-draw":"camera-sheltered");}
     }
 #include "device_frame_effects.inl"
@@ -3798,8 +3818,11 @@ public:
     }
 #endif
 #if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
-    WaterHostFrameRef captureNativeWater(const D3DVIEWPORT9& viewport){
+    WaterHostFrameRef captureNativeWater(const D3DVIEWPORT9& viewport,bool queued=false){
         if(!cooperativeWaterEnabled)return {};
+        // Queued replay rejects every frame while caps are halved. Continue
+        // tracking wakes and rain without publishing a partial packet.
+        const bool historyOnly=queued&&deferWaterInputs.load(std::memory_order_acquire);
         WaterHostInputReader read=nullptr;
 #ifdef NORTHLIGHT_X86_SNAPSHOT_COPY
         std::optional<NorthlightClientSnapshot::Scope> scope;
@@ -3814,7 +3837,7 @@ public:
             const auto inner=reinterpret_cast<std::uintptr_t>(
                 NorthlightStream::innerOfActive(reinterpret_cast<const void*>(exposed)));
             return owner->mirrorResources.rawOf(inner,!owner->mirrorState.enabled);
-        },this,read);
+        },this,read,historyOnly);
     }
 #endif
     void adoptOwnerThread(){mirrorState.gate.ownerTid=MirrorGuard::threadId();}
@@ -4131,6 +4154,7 @@ public:
         if(native&&presentation.stream){
 #ifndef _WIN64
             modelNormals->keepLiveTargetOnTrim(!useWineVirtualMemoryBias());
+            modelNormals->enablePairReuse(!presentation.dxvk&&!useWineVirtualMemoryBias());
 #endif
             // Both native process architectures can write eligible opaque
             // normals with the original indexed draw. The shader/target and
@@ -4173,6 +4197,10 @@ public:
         world->setConstantEpochSource({&mirrorState.constantEpoch,&mirrorState}); /* 0.3.180 (C1): read in place under the draw's gate */
         char skyRoot[MAX_PATH*3];WideCharToMultiByte(CP_UTF8,0,rootPath,-1,skyRoot,sizeof skyRoot,nullptr,nullptr);celestialDiscs=std::make_unique<NorthlightCelestialDiscRenderer>(ext,std::string(skyRoot)+"world-cache/celestial");celestialDiscs->setTerrainSource([this]{return world->celestialTerrainGeneration();},[this](unsigned body,const float* matrix,const auto& begin){return world->drawCelestialTerrain(body,matrix,begin);},[this](unsigned body){world->noteCelestialTerrainReuse(body);});celestialDiscs->setIdentityMap([this](std::uintptr_t exposed){return mirrorResources.rawOf(exposed,!mirrorState.enabled);});celestialDiscs->setHdrSkyCapture([this]()->IDirect3DSurface9*{return hdrSkyDraw()?hdrSkyTarget():nullptr;});shadowBlobs=std::make_unique<NorthlightShadowBlobFilter>(ext,world->blobShadowStrength());shadowBlobs->setTexturePeek([](void* e,DWORD stage,IDirect3DBaseTexture9*& out){return static_cast<ExtensionDevice*>(e)->peekTexture(stage,out);},ext); /* 0.3.196 (task 12): borrowed stage-0 identity */water=std::make_unique<NorthlightWaterRenderer>(ext);water->setDistanceBackend(native||presentation.dxvk,!presentation.dxvk); logf("D3D9 device wrapped. Ctrl+Shift+F4 UI capture; F7 fog; F8 GI; F9 shadows; F10 all effects; F12 world debug (shadows/GI/volume/normals/SSAO, all with Ctrl+Shift); Ctrl+Shift+F11 settings. Components start ON; GI cache stays warm.");
         if(native)world->setNativeShadowBufferReuse();
+        if(sizeof(void*)==4&&native&&!useWineVirtualMemoryBias()){
+            world->setNativeCompositeDistance();
+            world->setNativeTemporalRemoval();
+        }
         shaderWarmupEnabled=ShaderObjectCount!=0;
         struct StartupHooks {
             Device& device;
@@ -4232,6 +4260,7 @@ public:
         memmap("create");
     }
     ~Device() {
+        {Guard lock(mirrorState.gate);mirrorState.finishNormalPair();}
         if(nativeViewMemory.limited())NorthlightNativeViewDistance::pressureLimit.store(false,std::memory_order_release);
 #ifdef NORTHLIGHT_NATIVE_GX
         const void* planetOwner=this;
@@ -4808,6 +4837,9 @@ public:
         // The address-space sweep is asynchronous; the render thread only compares
         // its result. Trims run below, after clearFrame(), at the frame boundary.
         bool memoryTrim=false;int memoryCaps=-1,memoryWorld=-1; /* -1 unchanged, 0 full, 1 half; memoryWorld follows any pressure episode, terrain follows only memoryCaps */
+#if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
+        bool trimSuspendedWater=false;
+#endif
         NorthlightMemoryDiagnostics::Sample memorySample; /* exact full walk (never an admission witness bound) */
         if(memoryDiagnostics&&enabled){
             try{
@@ -4822,6 +4854,11 @@ public:
                         // The geometry builder's unmet floor also enters pressure (memory_guard.h demand).
                         const std::uint64_t demand=world?world->geometryMemoryDemand.load(std::memory_order_relaxed):0;
                         const auto decision=memoryGuard.update(sample.availableVirtual,sample.largestFree,DWORD(sample.tick),demand,DWORD(sample.startedTick));
+#if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
+                        trimSuspendedWater=cooperativeWaterEnabled&&memoryGuard.canDeferInputs()&&
+                            selectedBackend==NorthlightBackend::Kind::Native&&!useWineVirtualMemoryBias();
+                        deferWaterInputs.store(trimSuspendedWater,std::memory_order_release);
+#endif
                         if(world)world->coldLargestFree=sample.largestFree;
                         memoryTrim=decision.trim;
                         if(sizeof(void*)==4&&selectedBackend==NorthlightBackend::Kind::Native&&
@@ -4918,7 +4955,7 @@ public:
             const double decide=nameDecideTimed?double(cpuNameDecide)*double(nameDecideCalls)/double(nameDecideTimed)*us:0.0,mark=double(cpuNameMark)*us,unmark=double(cpuNameUnmark)*us;
             if(modelNormals)modelNormals->report(frame,[](const char* format,auto... args){logf(format,args...);});
             if(modelNormals&&modelNormals->hybridRequested())
-                logf("MODEL_NORMALS hybrid attachments frame=%u reused=%u",frame,mirrorState.modelNormalTargetReuses);
+                logf("MODEL_NORMALS hybrid attachments frame=%u reused=%u pairReuses=%u pairRestores=%u",frame,mirrorState.modelNormalTargetReuses,mirrorState.normalPairReuses,mirrorState.normalPairRestores);
             logf("NAMEMASK frame=%u marked=%u runs=%u unmarked=%u composite=%d depthFormat=%lu stencil=%d prelit=%u unlit=%u decisions=%u decisionsTimed=%u decideUs=%.1f markUs=%.1f unmarkUs=%.1f cpuUs=%.1f",frame,nameMask.marks,nameMask.runs,nameMask.unmarkDraws,int(nameMask.composited),(unsigned long)(worldDepthDescKnown?worldDepthDesc.Format:D3DFMT_UNKNOWN),int(maskStencil),prelitMarks,unlitMarks,nameDecideCalls,nameDecideTimed,decide,mark,unmark,decide+mark+unmark);
             logf("NAMEMASK_UNMARK_REUSE frame=%u draws=%u statesReused=%u restored=%u failures=%u",frame,
                 mirrorState.unmarkRunsReused,mirrorState.unmarkStatesReused,mirrorState.unmarkStatesRestored,mirrorState.unmarkRestoreFailures);
@@ -4954,6 +4991,9 @@ public:
         }
         effectsBucketed=false;
         {CpuScope cpu(sampledFrame?&cleanup:nullptr);clearFrame();}
+#if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
+        if(trimSuspendedWater)cooperativeWater.TrimSuspended();
+#endif
         if(settingsService)if(auto update=settingsService->after(settingsRevision)){
             flushFrameIntervals("settings-change",frameEnabled,frameEffects);
             const auto previousQuality=world->surfaceSettings();const bool reportSettings=diagnostics();
@@ -5661,6 +5701,7 @@ public:
 #ifndef NORTHLIGHT_REPLAY_STAND
         if(options.creatorLifecycle)options.prepareVertexReuse=&NorthlightTrackedBuffers::prepareVertexBacking;
 #ifndef _WIN64
+        options.quadUploads=options.creatorLifecycle&&!useWineVirtualMemoryBias();
         // This is a one-time spare allocation, never a probe in the draw loop.
         // Leave the x86 process reserve plus space for driver-side staging.
         options.canReserveVertex=[](UINT bytes){
@@ -5693,7 +5734,7 @@ public:
 #endif
 #endif
 #if defined(NORTHLIGHT_WATER) && !defined(_WIN64)
-        options.captureWater=[target](const D3DVIEWPORT9& viewport){return target->captureNativeWater(viewport);};
+        options.captureWater=[target](const D3DVIEWPORT9& viewport){return target->captureNativeWater(viewport,true);};
 #endif
 #if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(_WIN64)
         if(NorthlightDiagnostics::enabled()){

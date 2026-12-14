@@ -38,7 +38,7 @@ struct Texture
     unsigned rejectedMipLevel = 0; // RenderPrefix discarded an invalid non-base record and its tail
     std::size_t Bytes() const;
 };
-enum class TextureError { None, Header, Dimensions, Format, Mips, Budget };
+enum class TextureError { None, Header, Dimensions, Format, Mips, Budget, Missing };
 enum class TextureMips { Complete, StoredPrefix, RenderPrefix };
 
 // CPU only. The payload limit applies to decoded pixel/block bytes. Bytes() also

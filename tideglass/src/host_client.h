@@ -76,6 +76,8 @@ public:
             !m_liquid->classify||!m_liquid->observe||!m_liquid->before_surface||!m_liquid->effects_mask||!m_liquid->after_surface||!m_liquid->composite||!m_liquid->capture_client||!m_liquid->observe_draw||!m_liquid->scene_before))m_liquid=nullptr;
 #ifndef _WIN64
         m_inputs=reinterpret_cast<WaterHostCaptureInputsFn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostCaptureInputsV1")));
+        m_inputsV2=reinterpret_cast<InputsV2Fn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostCaptureInputsV2")));
+        m_trim=reinterpret_cast<TrimFn>(reinterpret_cast<void*>(GetProcAddress(module,"WaterHostTrimSuspendedV1")));
 #endif
         m_module = module;
         m_api = api;
@@ -90,7 +92,7 @@ public:
         if (!FreeLibrary(m_module)) return false;
         m_module = nullptr;m_poseRequests=nullptr;
 #ifndef _WIN64
-        m_inputs=nullptr;
+        m_inputs=nullptr;m_inputsV2=nullptr;m_trim=nullptr;
 #endif
         m_api = nullptr;m_capture=nullptr;m_diagnostics=nullptr;m_trace=nullptr;m_environment=nullptr;m_liquid=nullptr;
         return true;
@@ -103,13 +105,17 @@ public:
     const WaterHostTraceAPI* Trace() const {return m_trace;}
     const WaterHostDiagnosticsAPI* Diagnostics() const {return m_diagnostics;}
     const WaterHostAPI* API() const { return m_api; }
+#ifndef _WIN64
+    void TrimSuspended(WaterHostContext* context) const { if(context&&m_trim)m_trim(context); }
+#endif
     WaterHostFrameRef Capture(const WaterHostCamera& camera,WaterHostTextureMap map=nullptr,void* context=nullptr,
-                              WaterHostInputReader read=nullptr) const
+                              WaterHostInputReader read=nullptr,bool historyOnly=false) const
     {
 #ifndef _WIN64
+        if(m_api&&m_liquid&&m_inputsV2&&historyOnly)return {m_api,m_inputsV2(&camera,map,context,read,1)};
         if(m_api&&m_liquid&&m_inputs&&read)return {m_api,m_inputs(&camera,map,context,read)};
 #else
-        (void)read;
+        (void)read;(void)historyOnly;
 #endif
         return m_api ? WaterHostFrameRef(m_api,m_liquid?m_liquid->capture_client(&camera,map,context):m_api->capture_client(&camera)) : WaterHostFrameRef();
     }
@@ -126,6 +132,10 @@ public:
 private:
 #ifndef _WIN64
     WaterHostCaptureInputsFn m_inputs=nullptr;
+    using InputsV2Fn=WaterHostFrame* (__cdecl*)(const WaterHostCamera*,WaterHostTextureMap,void*,WaterHostInputReader,int);
+    using TrimFn=void (__cdecl*)(WaterHostContext*);
+    InputsV2Fn m_inputsV2=nullptr;
+    TrimFn m_trim=nullptr;
 #endif
     PoseRequestsFn m_poseRequests=nullptr;
     HMODULE m_module = nullptr;

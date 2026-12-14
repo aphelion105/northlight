@@ -3,13 +3,16 @@ private:
     NorthlightReplayBulk::DrawList replayBulkDraws;
     NorthlightWorldReplayBuffers replayBuffers,replayOverflow[7];
     uint64_t replaySplitUploads=0,replayGrowthDenied=0,replayDroppedPackets=0;
+    static bool replayAggregateFits(NorthlightGeometryMemory::Budget budget){
+        MEMORYSTATUSEX m{};m.dwLength=sizeof m;
+        return budget.valid&&GlobalMemoryStatusEx(&m)&&
+               NorthlightGeometryMemory::corrected(m.ullAvailVirtual)>=budget.available;
+    }
     bool compactReplayGrowth(uint64_t fullCapacity)const{
         // Growth can race ahead of the asynchronous memory-pressure sample.
         if(sizeof(void*)!=4||!boundedSceneEntry)return false;
-        MEMORYSTATUSEX m{};m.dwLength=sizeof m;
         const auto budget=NorthlightGeometryMemory::dynamicBudget(fullCapacity);
-        return (coldLargestFree&&coldLargestFree<budget.largest)||
-            !GlobalMemoryStatusEx(&m)||NorthlightGeometryMemory::corrected(m.ullAvailVirtual)<budget.available;
+        return (coldLargestFree&&coldLargestFree<budget.largest)||!replayAggregateFits(budget);
     }
 
     void provisionReplay(){
@@ -19,7 +22,10 @@ private:
         // Provision only with the full entry allowance, including room for
         // subsequent streaming and the driver's renamed slices.
         budget.available+=EntryHeadroom;
-        if(!admits(geometryAdmission(budget),budget))return;
+        // While the primary is empty this optional request repeats every frame.
+        // Reject impossible totals before probing a fragmented 32-bit process.
+        // A positive preflight still needs a fresh, contiguous region witness.
+        if(!replayAggregateFits(budget)||!admits(geometryAdmission(budget),budget))return;
         if(replayBuffers.provision(d,fence())){
             replayGrowths+=2;
             if(NorthlightDiagnostics::enabled())logf("WORLD native replay provision vertexMiB=24 indexMiB=8");
@@ -198,14 +204,21 @@ public:
                  phase.stop(); // The recursive retry owns its own interval.
                  return uploadReplay(false);
              }
-             // Under address-space pressure draw the prefix of casters that fits
-             // the existing buffers this frame; nothing is allocated.
-             const size_t fit=prefixFit(buffers(last),pages[last].first);
-             replayDroppedPackets+=replays.size()-fit;
+             size_t fit=prefixFit(buffers(last),pages[last].first);
              if(last&&fit==pages[last].first)--last;
-             // The bounds job borrows packet constants. Join before truncating
-             // the packet list, while its results still match the whole list.
+             // The bounds job borrows packet constants. Apply its results to
+             // the original packet order before moving or discarding anything.
              replayBoundsJoin();
+             // A bulk miss doesn't invalidate later live game bindings or
+             // duplicates of an uploaded prefix mesh. Keep those draws in
+             // order, with no new bytes or changes to prefix page boundaries.
+             // Test against the original prefix, never a moved suffix index.
+             const size_t prefix=fit;
+             if(compact||gameSources)for(size_t i=prefix;i<replays.size();++i){
+                 if(!replays[i]->gpuCached&&replayBulkLayout.owner(i)>=prefix)continue;
+                 replays[fit++].swap(replays[i]);
+             }
+             replayDroppedPackets+=replays.size()-fit;
              if(prepareUnsettled())for(size_t i=fit;i<replays.size();++i)recycleReplay(replays[i].release()); /* 0.3.177: quarantined */
              replays.resize(fit);if(!layout(fit))return false;
          }}

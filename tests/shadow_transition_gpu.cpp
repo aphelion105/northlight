@@ -164,7 +164,10 @@ struct GPU {
         ok(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));ok(d->SetRenderState(D3DRS_COLORWRITEENABLE,15));
         ok(d->GetRenderTargetData(target,staging));D3DLOCKED_RECT lock{};ok(staging->LockRect(&lock,nullptr,D3DLOCK_READONLY));std::vector<float> out(w*h*4);for(unsigned y=0;y<h;++y){if(format==D3DFMT_A16B16G16R16F){const auto* row=reinterpret_cast<const unsigned short*>(static_cast<char*>(lock.pBits)+y*lock.Pitch);for(unsigned x=0;x<w*4;++x)out[y*w*4+x]=half(row[x]);}else std::memcpy(out.data()+y*w*4,static_cast<char*>(lock.pBits)+y*lock.Pitch,w*16);}ok(staging->UnlockRect());target->Release();staging->Release();return out;
     }
-    ~GPU(){d->SetPixelShader(nullptr);for(unsigned s=0;s<16;++s)d->SetTexture(s,nullptr);for(auto t:owned)t->Release();for(auto s:shaders)s->Release();for(auto q:{event,start,end,frequency,disjoint})q->Release();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(L"NorthlightShadowTransition",GetModuleHandleW(nullptr));}
+    void releaseQueries(){
+        for(auto q:{&event,&start,&end,&frequency,&disjoint})if(*q){(*q)->Release();*q=nullptr;}
+    }
+    ~GPU(){d->SetPixelShader(nullptr);for(unsigned s=0;s<16;++s)d->SetTexture(s,nullptr);for(auto t:owned)t->Release();for(auto s:shaders)s->Release();releaseQueries();d->Release();api->Release();FreeLibrary(module);DestroyWindow(window);UnregisterClassW(L"NorthlightShadowTransition",GetModuleHandleW(nullptr));}
 };
 
 static void matrices(Constants& c,float angle,float shift){

@@ -85,6 +85,8 @@ int main(){
 
 source=fp.src('world_replay_upload.inl').read_text()
 method=source[source.index('    void releaseReplayGPU(){'):]
+preflight=source[source.index('    static bool replayAggregateFits('):source.index('    bool compactReplayGrowth(')]
+preflight+=source[source.index('    void provisionReplay('):source.index('    void expireGeometryScratch(')]
 # Legacy cache variants exercise the unchanged bulk/ring algorithm. The native
 # scene's additional ownership telemetry is verified by test_shared_gpu_wiring.
 import re
@@ -151,7 +153,13 @@ class WorldRenderer {public:
  std::vector<std::unique_ptr<Replay>> replays;
  NorthlightWorldReplayBuffers replayBuffers,replayOverflow[7];
     uint64_t replaySplitUploads=0,replayGrowthDenied=0,replayDroppedPackets=0;
- void provisionReplay(){}
+ struct MEMORYSTATUSEX {unsigned dwLength=0;uint64_t ullAvailVirtual=0;};
+ struct NorthlightDiagnostics {static bool enabled(){return false;}};
+ static inline uint64_t available=0;
+ static bool GlobalMemoryStatusEx(MEMORYSTATUSEX* m){assert(m->dwLength==sizeof *m);m->ullAvailVirtual=available;return available!=0;}
+ uint64_t largest=0;unsigned probes=0;
+ NorthlightGeometryMemory::Sample geometryAdmission(NorthlightGeometryMemory::Budget){++probes;return {available,largest,true};}
+ """+preflight+r"""
  bool compactGrowth=false;size_t maxBulk=SIZE_MAX;
  bool compactReplayGrowth(uint64_t)const{return compactGrowth;}
  const auto& vertexRings()const{return NorthlightWorldReplayBuffersTest::vertices(replayBuffers);}
@@ -204,6 +212,22 @@ main=r"""
 };
 int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
  if(sizeof(void*)==4&&SINGLE_STREAM){
+  {
+   using namespace NorthlightGeometryMemory;
+   WorldRenderer world(&d);world.boundedSceneEntry=true;
+   auto budget=dynamicBudget(NorthlightWorldReplayBuffers::PrimaryVB+NorthlightWorldReplayBuffers::PrimaryIB);
+   budget.available+=EntryHeadroom;
+   world.largest=budget.largest;
+   world.available=0;world.provisionReplay();
+   world.available=budget.available-1;
+   for(unsigned i=0;i<500;++i)world.provisionReplay();
+   assert(!world.probes&&!world.replayGrowths);
+   world.available=budget.available;world.largest--;world.provisionReplay();
+   assert(world.probes==1&&!world.replayGrowths);
+   world.largest++;world.provisionReplay();world.provisionReplay();
+   assert(world.probes==2&&world.replayBuffers.provisioned()&&world.replayGrowths==2);
+   world.available=0;
+  }
   using namespace NorthlightTrackedBuffers;
   auto source=std::const_pointer_cast<NorthlightDrawSnapshot::Mesh>(mesh());
   source->indexed=true;source->vertexCount=10;source->primitiveCount=1;
@@ -231,6 +255,23 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
     assert(world.upload(false)&&!packet.gpuCached&&packet.stream[0]!=vertex&&packet.index!=index);
    }
    world.verify();
+  }
+  // No primary ring fits. Keep live VB/IB bindings on both sides of
+  // a denied upload, even with no bulk draws left.
+  for(bool quarantine:{false,true}){
+   WorldRenderer world(&d);world.constantEpochSource.mirror=&world.gameMirror;
+   world.boundedSceneEntry=true;world.compactGrowth=true;world.denyAllGrowth=true;
+   world.preparePending=quarantine;
+   for(unsigned i=0;i<4;++i){
+    if(i%2==0){world.add(a,false);continue;}
+    world.add(source,true);auto& packet=*world.replays.back();
+    packet.count=source->primitiveCount;packet.vertices=source->vertexCount;
+   }
+   const auto* first=world.replays[1].get();const auto* last=world.replays[3].get();
+   world.boundsPending=true;for(auto& p:world.replays)p->boundsPending=&world.boundsPending;
+   assert(world.upload());world.verify();world.balance();
+   assert(world.replays.size()==2&&world.replays[0].get()==first&&world.replays[1].get()==last);
+   assert(world.replayDroppedPackets==2&&!world.replayGrowths&&world.boundsJoins==1);
   }
   NorthlightReplayCopies::enabled.store(false);
   drop(vertex);drop(index);
@@ -451,6 +492,13 @@ int main(){Device d;auto a=mesh(),b=mesh(480),c=mesh(96);
   assert(world.replays.size()==4&&world.replaySplitUploads==2&&!world.replayGrowthDenied);
   world.add(mesh(4<<20),false);assert(world.upload(false));world.verify();world.balance();
   assert(world.replays.size()==4&&world.replayGrowthDenied==1&&world.replayDroppedPackets==1);
+  // The missing mesh and its duplicates still require growth. Duplicates
+  // belonging to either previous page only need their original bindings.
+  auto denied=mesh(4<<20);world.add(denied,true);world.add(body,true);world.add(head,true);world.add(denied,true);
+  assert(world.upload(false));world.verify();world.balance();
+  assert(world.replays.size()==6&&world.replayDroppedPackets==3);
+  assert(world.replays[4]->shared==body&&world.replays[5]->shared==head);
+  assert(world.replays[4]->stream[0]==world.replays[1]->stream[0]&&world.replays[5]->stream[0]==world.replays[0]->stream[0]);
  }
  assert(alive==0);
  // Under hard memory pressure the prefix fit counts UNIQUE bytes; repeated

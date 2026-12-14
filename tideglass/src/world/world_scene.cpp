@@ -609,7 +609,7 @@ public:
             const auto previous=std::find_if(seen.begin(),seen.end(),[&](const auto* p){return p->uid==placement.uid;});
             if(previous!=seen.end()){
                 const auto& pose=(*previous)->pose;
-                if(pose.position!=placement.pose.position||pose.rotation!=placement.pose.rotation||pose.scale!=placement.pose.scale)
+                if(!SamePlacement(pose,placement.pose))
                     return Fail(SceneError::Placement,name);
                 continue;
             }
@@ -825,7 +825,15 @@ public:
             if(previousDimensions && index<previousDimensions->size() &&
                texture.maxDimension==(*previousDimensions)[index])continue;
             const auto hits=result.textureCacheHits;
-            if(!LoadTexture(texture,cache,entry,decoded,error))return false;
+            if(!LoadTexture(texture,cache,entry,decoded,error)){
+                if(!result.DeferMissingTexture(options.streaming,previousDimensions && index<previousDimensions->size()))
+                    return false;
+                textureErrors[index]=TextureError::Missing;
+                scene.textureIssues.push_back({texture.name,TextureError::Missing});
+                inputBytes=cache.Bytes();
+                if(!Fits())return false;
+                continue;
+            }
             // A promoted shared material must not retire/reindex an already
             // prepared static model. Retry the complete import if it is refused.
             if(previousDimensions && index<previousDimensions->size() && error!=TextureError::None)
@@ -931,7 +939,7 @@ public:
             if (found!=instances.end()) duplicate=&*found;
         }
         if(duplicate){
-            if(duplicate->model==model&&duplicate->pose.position==pose.position&&duplicate->pose.rotation==pose.rotation&&duplicate->pose.scale==pose.scale)return true;
+            if(duplicate->model==model&&SamePlacement(duplicate->pose,pose))return true;
             // The client's own files reuse some model IDs between different props (Kalimdor, around (40,-30)). The first stands;
             // one reused ID should not cost the whole scene.
             if(group==0xffff){++scene.omittedModelReferences;return true;}

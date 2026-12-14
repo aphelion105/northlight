@@ -473,6 +473,7 @@ bool OwnedReflection::Draw(IDirect3DDevice9* device, FrameStamp frame, const Fra
         std::memcpy(m_camera, input.cameraPosition, sizeof(m_camera));
         m_viewport = input.viewport;
         m_drawn = true;m_drawnReceiver=receiver;
+        m_drewScenery |= renderer->Stats().triangles != 0;
         if(auto* row=m_diagnostics?m_diagnostics->Current():nullptr){
             const auto& stats=renderer->Stats();
             row->ownedDrawn=true;row->ownedCells+=stats.terrainCells;row->ownedInstances+=stats.instances;
@@ -565,6 +566,7 @@ IDirect3DTexture9* OwnedReflection::ReceiverMask()const
 
 void OwnedReflection::EndFrame()
 {
+    m_drewScenery=false;
     m_liquidCoverage=nullptr;
     m_frame = {};
     m_frameReady = m_drawn = false;
