@@ -1,6 +1,7 @@
 // Production point-cube batching, source proof, fault fallback and paired timings.
 #undef NDEBUG
 #include "renderer.cpp"
+#include "m2_shadow_page.h"
 #include "actor_client_programs.h"
 #include <cassert>
 #include <cstdio>
@@ -310,7 +311,8 @@ struct PointTerrainCoverageTest {
             bounds(21);
             const float matrix[]={.125f,0,0,0,0,.125f,0,0,0,0,.125f,0,0,0,0,1};
             const std::vector<uint32_t> packets{0,1,2};
-            const auto directional=[&](bool palette){
+            NorthlightM2Pages::Cache pages;
+            const auto directional=[&](bool palette,bool packed=false){
                 w.shadowPalette.unsupported_=!palette;
                 WorldRenderer::DirectionalReplayWork work;
                 NorthlightShadowReplay::Pass replayPass(d);
@@ -321,7 +323,18 @@ struct PointTerrainCoverageTest {
                 };
                 must(d->BeginScene());w.prepareWorldShadowState();must(d->SetRenderTarget(0,target.p));must(d->SetDepthStencilSurface(depth.p));
                 must(d->SetPixelShader(pixel.p));must(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xffffffff,1,0));
-                assert(w.runDirectionalReplays(packets,matrix,matrix,replayPass,work,issue,[](uint32_t){}));
+                if(packed){
+                    NorthlightM2Pages::Plan plan;
+                    for(auto i:packets){
+                        const auto& p=*w.replays[i];
+                        assert(plan.append(p.shared,p.boundsWork.paletteFirst,w.pointPaletteSpan(p),0));
+                    }
+                    const auto get=[&](unsigned i){return w.replays[packets[i]]->constants;};
+                    const auto allow=[](unsigned){return true;};
+                    assert(pages.submit(d,w.shadowPalette.shader(),plan,matrix,get,allow,true)==S_FALSE);
+                    assert(!pages.stats.errors&&pages.stats.verified==3);
+                    assert(pages.submit(d,w.shadowPalette.shader(),plan,matrix,get,allow,false)==S_OK);
+                }else assert(w.runDirectionalReplays(packets,matrix,matrix,replayPass,work,issue,[](uint32_t){}));
                 must(d->EndScene());drain();must(d->GetRenderTargetData(target.p,readback.p));
                 for(UINT stream=0;stream<2;++stream){UINT frequency=0;must(d->GetStreamSourceFreq(stream,&frequency));assert(frequency==1);}
                 std::vector<float> image(size_t(size)*size);D3DLOCKED_RECT lock{};must(readback->LockRect(&lock,nullptr,D3DLOCK_READONLY));
@@ -340,9 +353,15 @@ struct PointTerrainCoverageTest {
             assert(scalar.first.draws==3&&instanced.first.draws==2&&instanced.first.palettePackets==2);
             assert(std::count_if(scalar.second.begin(),scalar.second.end(),[](float z){return z<.99f;})>1000);
             assert(scalar.second==instanced.second);
+            assert(directional(true,true).second==scalar.second);
+            assert(pages.stats.pages==1&&pages.stats.batched==3&&pages.stats.uploads==1);
+            pages.next();
             for(unsigned b=0;b<21;++b)middle.writableConstants()[4*(31+3*b)+3]=3;
             bounds(21);const auto overlap=directional(true);
             assert(overlap.first.draws==3&&!overlap.first.paletteDraws&&overlap.second==directional(false).second);
+            assert(directional(true,true).second==overlap.second);
+            assert(pages.stats.hits==1&&!pages.stats.uploads&&pages.clear()>0);
+            std::puts("M2_PAGE_GPU_PASS disjoint=3 overlapping=3 cached=1 exactDepth=1");
             --middle.base;middle.offset[0]+=sizeof(Vertex);
             for(unsigned i=0;i<saved.size();++i)std::copy_n(saved[i].data(),1024,w.replays[i]->writableConstants());
             bounds(21);w.shadowPalette.unsupported_=false;

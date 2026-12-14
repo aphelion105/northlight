@@ -111,12 +111,44 @@
                 (first.constantGroup==next.constantGroup||NorthlightReplayPoses::sameCaptured(first,next));
         };
         bool submissionFailed=false;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        const auto pageMode=NorthlightM2Pages::requested();
+        const bool verifyPages=pageMode==NorthlightM2Pages::Mode::Verify;
+        const bool usePages=palette&&constantEpochSource.attached()&&pageMode!=NorthlightM2Pages::Mode::Off&&
+            (verifyPages||NorthlightM2Pages::active(pageMode,constantEpochSource.mirror->gate.frame.load(std::memory_order_relaxed)));
+        const unsigned drawsBefore=work.draws;
+        size_t audited=0;
+#endif
         const HRESULT hr=NorthlightShadowAlpha::drawSequence(d,candidates.size(),
             [&](size_t at){return replays[candidates[at]]->alphaMode;},
             [&](size_t at,auto draw){++work.scopes;return shadowReplayDraw(*replays[candidates[at]],draw);},
             [&](size_t& at)->HRESULT {
                 const size_t start=at;
                 const auto& first=*replays[candidates[start]];
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                if(usePages&&start>=audited&&start+1<candidates.size()&&first.cutoff<=-1.f&&!first.alphaMode){
+                    NorthlightM2Pages::Plan plan;
+                    while(start+plan.count<candidates.size()&&plan.count<plan.MaxParts){
+                        const auto& p=*replays[candidates[start+plan.count]];
+                        const unsigned span=pointPaletteSpan(p);
+                        if(!span||!(p.cutoff<=-1.f)||!p.shared||p.count!=p.shared->primitiveCount||p.vertices!=p.shared->vertexCount||
+                           !plan.append(p.shared,p.boundsWork.paletteFirst,span,pointPrimitiveLimit))break;
+                    }
+                    if(plan.count>1&&(verifyPages||pointPaletteResources())){
+                        audited=start+plan.count;
+                        const auto result=m2Pages.submit(d,shadowPalette.shader(),plan,rows,
+                            [&](unsigned n){return replays[candidates[start+n]]->constants;},
+                            [&](unsigned bytes){return admitsGrowth("opaque M2 shadow pages",bytes);},verifyPages);
+                        if(result!=S_FALSE){
+                            replayPass.afterPalette();
+                            if(FAILED(result)){submissionFailed=true;return result;}
+                            at=start+plan.count;++work.draws;work.packets+=plan.count;work.triangles+=plan.triangles;
+                            for(size_t n=start;n<at;++n)track(candidates[n]);
+                            return D3D_OK;
+                        }
+                    }
+                }
+#endif
                 if(palette&&shadowPalette.canAttempt(frames)&&first.cutoff<=-1.f){
                     const auto span=pointPaletteSpan(first);
                     if(span){
@@ -186,5 +218,10 @@
                 for(size_t n=start;n<at;++n)track(candidates[n]);
                 return D3D_OK;
             });
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(pageMode!=NorthlightM2Pages::Mode::Off){
+            m2Pages.stats.packets+=unsigned(original.size());m2Pages.stats.draws+=work.draws-drawsBefore;
+        }
+#endif
         return !submissionFailed&&hr!=E_PENDING&&check(hr,"directional replay alpha sequence");
     }

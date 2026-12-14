@@ -144,6 +144,16 @@ blocks, or `--profile-m2-pose reuse` for continuous reuse. The
 contribute many packets. The experiment keeps the normal camera draw
 and lets shadow and light passes decide visibility independently.
 
+### Check opaque M2 shadow batching
+
+Replace `--profile-crowd-visibility` with `--profile-m2-pages verify`
+in the private 4K command. This keeps the original shadow draw and
+checks the vertex, index and palette addresses for each proposed batch.
+Then use `--profile-m2-pages rotate` for the paired comparison or
+`--profile-m2-pages batch` for continuous use. The `m2_pages` report
+counts physical directional draws in both arms. Existing instancing
+and index merging already combine some of these draws.
+
 ### Record the crowd
 
 For frame-by-frame inspection add `--profile-crowd-video` to the 4K command.

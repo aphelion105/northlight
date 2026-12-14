@@ -644,6 +644,35 @@ mainly relieves the asynchronous bounds worker. It leaves the original
 M2 submissions and their per-draw setup in place. The gap to 55 FPS
 is still 10.61 ms per frame.
 
+### Packing adjacent opaque shadow casters
+
+The x86 profiling build can combine different single-influence meshes
+into one indexed draw. It keeps triangle order and uses the existing
+palette shader. Up to 16 adjacent parts share 82 bones (246 float4
+rows). Only positions, rebased bone indices and triangle indices are
+cached. Each draw uploads the current transforms. Unsupported casters,
+cutouts, capacity limits and allocation failures retain the usual path.
+The cache has a 12 MiB limit and uploads at most 1 MiB per frame.
+
+The offscreen verification checked 158,223 packets over 315 measured
+frames with no mismatches. The native x86 GPU fixture compared all R32F
+shadow pixels against ordinary draws. Both disjoint and overlapping
+casters matched exactly when the second render reused the geometry and
+changed the transforms. This fixture covers the shadow pass only.
+
+With the same private Dalaran setup, three 16-frame block comparisons
+gave 30 complete pairs and 390 intervals per arm after trimming. The
+regular path measured 28.203 ms (35.46 FPS) and batching measured
+27.978 ms (35.74 FPS). Batching won 20 pairs. The p95 intervals were
+31.00 and 30.49 ms. Including transitions gave a 0.199 ms difference.
+
+The candidate combined 284,172 packets into 19,601 draws over 533 active
+frames. Of these draws, 18,884 used cached geometry. The actual change
+was smaller because the control already instances identical parts and
+merges index ranges. Physical directional draws averaged 1,198 in the
+control and 1,110 with batching. The small timing difference does not
+justify a production default.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

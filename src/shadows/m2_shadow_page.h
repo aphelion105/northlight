@@ -1,0 +1,226 @@
+#pragma once
+#include "draw_snapshot.h"
+#include "upload_lock.h"
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+// Ordered opaque casters. Position and the rebased bone number are immutable.
+// The transform palette is rebuilt from the current packets on every submit.
+// LocalPaletteShadowVS reads c4..c251, with three rows per bone.
+namespace NorthlightM2Pages {
+using Mesh=NorthlightDrawSnapshot::Mesh;
+enum class Mode {Off,Verify,Batch,Rotate};
+inline Mode requested(){
+    static const Mode mode=[]{
+        const char* value=std::getenv("NORTHLIGHT_M2_PAGES");
+        if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return Mode::Off;
+        if(!std::strcmp(value,"verify"))return Mode::Verify;
+        if(!std::strcmp(value,"batch"))return Mode::Batch;
+        if(!std::strcmp(value,"rotate"))return Mode::Rotate;
+        return Mode::Off;
+    }();
+    return mode;
+}
+inline bool active(Mode mode,unsigned frame){
+    return mode==Mode::Batch||(mode==Mode::Rotate&&(frame/16)%2);
+}
+struct Counts {
+    unsigned packets=0,draws=0,planned=0,verified=0,batched=0,pages=0,hits=0,uploads=0,errors=0;
+};
+struct Vertex {
+    float position[3];
+    unsigned char bone[4];
+    float offset;
+};
+static_assert(sizeof(Vertex)==20);
+struct Plan {
+    static constexpr unsigned MaxParts=16,MaxBones=82;
+    struct Part {const std::shared_ptr<const Mesh>* source;unsigned first,span;};
+    std::array<Part,MaxParts> parts;
+    unsigned count=0,bones=0,vertices=0,triangles=0;
+    std::uint64_t hash=1469598103934665603ull;
+    bool append(const std::shared_ptr<const Mesh>& mesh,unsigned first,unsigned span,unsigned limit){
+        if(!mesh||!span||span>75||first>75-span||span>MaxBones-bones||count==MaxParts||
+           !mesh->indexed||mesh->topology!=D3DPT_TRIANGLELIST||!mesh->primitiveCount||!mesh->vertexCount||
+           mesh->vertexCount>65535-vertices||mesh->primitiveCount>65535-triangles||
+           (limit&&triangles+mesh->primitiveCount>limit)||mesh->indices.size()!=3u*mesh->primitiveCount||
+           mesh->streams[0].stride<20||mesh->streams[0].bytes.size()<std::uint64_t(mesh->vertexCount)*mesh->streams[0].stride)return false;
+        parts[count++]={&mesh,first,span};
+        const auto key=mesh->sourceIdentity?mesh->sourceIdentity->hash:std::uint64_t(reinterpret_cast<uintptr_t>(mesh.get()));
+        hash=(hash^key)*1099511628211ull;
+        hash=(hash^(first*256+span))*1099511628211ull;
+        vertices+=mesh->vertexCount;triangles+=mesh->primitiveCount;bones+=span;
+        return true;
+    }
+    // Only read immutable CPU snapshots. Validate every referenced lane and
+    // index before starting an upload. Each draw keeps its original order.
+    bool encode(Vertex* out,std::uint16_t* indices)const{
+        unsigned offset=0,base=0;
+        for(unsigned i=0;i<count;++i){
+            const auto& part=parts[i];const auto& mesh=**part.source;
+            const auto& stream=mesh.streams[0];
+            for(unsigned j=0;j<mesh.vertexCount;++j){
+                const auto* src=stream.bytes.data()+size_t(j)*stream.stride;
+                const unsigned bone=src[16];
+                if(bone<part.first||bone-part.first>=part.span)return false;
+                std::memcpy(out->position,src,12);
+                out->bone[0]=static_cast<unsigned char>(offset+bone-part.first);
+                out->bone[1]=out->bone[2]=out->bone[3]=0;out->offset=0;++out;
+            }
+            for(auto index:mesh.indices){
+                if(index>=mesh.vertexCount)return false;
+                *indices++=std::uint16_t(base+index);
+            }
+            offset+=part.span;base+=mesh.vertexCount;
+        }
+        return count>=2;
+    }
+    template<class Get> void palette(float* rows,Get get)const{
+        for(unsigned i=0;i<count;++i){
+            const auto& part=parts[i];
+            std::memcpy(rows,get(i)+4*(31+3*part.first),48*part.span);
+            rows+=12*part.span;
+        }
+    }
+    // Independent address check against the original vertex and index streams.
+    template<class Get> bool verify(const Vertex* data,const std::uint16_t* indices,const float* rows,Get get)const{
+        unsigned base=0;
+        for(unsigned i=0;i<count;++i){
+            const auto& mesh=**parts[i].source;
+            const auto& stream=mesh.streams[0];
+            for(auto index:mesh.indices){
+                if(index>=mesh.vertexCount||*indices++!=base+index)return false;
+                const auto& v=data[base+index];const auto* original=stream.bytes.data()+size_t(index)*stream.stride;
+                if(v.bone[0]>=bones||v.offset!=0||std::memcmp(v.position,original,12)||
+                   std::memcmp(rows+12*v.bone[0],get(i)+4*(31+3*original[16]),48))return false;
+            }
+            base+=mesh.vertexCount;
+        }
+        return base==vertices;
+    }
+};
+
+class Cache {
+    struct Key {
+        std::weak_ptr<const Mesh> mesh;
+        NorthlightSourceIdentity::Handle identity;
+        unsigned first=0,span=0;
+    };
+    struct Entry {
+        Key keys[Plan::MaxParts];
+        unsigned count=0,vertices=0,triangles=0;
+        std::uint64_t hash=0,last=0;
+        NorthlightDrawSnapshot::Ref<IDirect3DVertexBuffer9> vb;
+        NorthlightDrawSnapshot::Ref<IDirect3DIndexBuffer9> ib;
+        size_t bytes()const{return vertices*sizeof(Vertex)+triangles*6;}
+        bool matches(const Plan& plan)const{
+            if(hash!=plan.hash||count!=plan.count||vertices!=plan.vertices||triangles!=plan.triangles)return false;
+            for(unsigned i=0;i<count;++i){
+                const auto& key=keys[i];const auto& part=plan.parts[i];const auto& mesh=*part.source;
+                if(key.first!=part.first||key.span!=part.span||
+                   (!NorthlightSourceIdentity::same(key.identity,mesh->sourceIdentity)&&key.mesh.lock()!=mesh))return false;
+            }
+            return true;
+        }
+    };
+    static constexpr unsigned Sets=128,Ways=4;
+    static constexpr size_t Capacity=12u<<20,UploadLimit=1u<<20;
+    std::array<std::unique_ptr<Entry>,Sets*Ways> records;
+    NorthlightDrawSnapshot::Ref<IDirect3DVertexDeclaration9> declaration;
+    std::vector<Vertex> vertices;
+    std::vector<std::uint16_t> indices;
+    std::uint64_t tick=0;
+    size_t bytes=0,uploaded=0;
+
+    template<class Buffer> static bool upload(Buffer* buffer,const void* source,unsigned size){
+        void* data=nullptr;
+        if(FAILED(buffer->Lock(0,size,&data,NorthlightUpload::FreshBufferLock)))return false;
+        if(data)std::memcpy(data,source,size);
+        return SUCCEEDED(buffer->Unlock())&&data;
+    }
+    bool prepare(const Plan& plan){
+        vertices.resize(plan.vertices);indices.resize(plan.triangles*3);
+        return plan.encode(vertices.data(),indices.data());
+    }
+    template<class Admit> Entry* find(IDirect3DDevice9* d,const Plan& plan,Admit admit){
+        const auto set=((plan.hash^(plan.hash>>32))%Sets)*Ways;
+        auto* slot=&records[set];++tick;
+        for(unsigned i=0;i<Ways;++i){
+            auto& e=records[set+i];
+            if(e&&e->matches(plan)){e->last=tick;++stats.hits;return e.get();}
+            if(!e||(*slot&&e->last<(*slot)->last))slot=&e;
+        }
+        const unsigned vb=plan.vertices*sizeof(Vertex),ib=plan.triangles*6;
+        if(stats.uploads>=12||uploaded+vb+ib>UploadLimit||!admit(vb+ib))return nullptr;
+        if(!prepare(plan)){++stats.errors;return nullptr;}
+        while(bytes+vb+ib>Capacity){
+            auto* oldest=&records[0];
+            for(auto& r:records)if(r&&(!*oldest||r->last<(*oldest)->last))oldest=&r;
+            if(!*oldest)return nullptr;
+            bytes-=(*oldest)->bytes();oldest->reset();
+        }
+        auto e=std::make_unique<Entry>();
+        if(!declaration.p){
+            const D3DVERTEXELEMENT9 layout[]={{0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
+                {0,12,D3DDECLTYPE_UBYTE4,0,D3DDECLUSAGE_BLENDINDICES,0},
+                {0,16,D3DDECLTYPE_FLOAT1,0,D3DDECLUSAGE_TEXCOORD,1},D3DDECL_END()};
+            if(FAILED(d->CreateVertexDeclaration(layout,declaration.out()))||!declaration.p)return nullptr;
+        }
+        ++stats.uploads;uploaded+=vb+ib;
+        if(FAILED(d->CreateVertexBuffer(vb,D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,e->vb.out(),nullptr))||!e->vb.p||
+           FAILED(d->CreateIndexBuffer(ib,D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,e->ib.out(),nullptr))||!e->ib.p||
+           !upload(e->vb.p,vertices.data(),vb)||!upload(e->ib.p,indices.data(),ib))return nullptr;
+        e->hash=plan.hash;e->count=plan.count;e->vertices=plan.vertices;e->triangles=plan.triangles;e->last=tick;
+        for(unsigned i=0;i<plan.count;++i){
+            const auto& a=plan.parts[i];e->keys[i]={*a.source,(*a.source)->sourceIdentity,a.first,a.span};
+        }
+        if(*slot)bytes-=(*slot)->bytes();
+        bytes+=e->bytes();*slot=std::move(e);return slot->get();
+    }
+public:
+    Counts stats;
+    void next(){stats={};uploaded=0;}
+    size_t clear(){
+        const size_t released=bytes;bytes=0;
+        for(auto& r:records)r.reset();
+        if(declaration.p){declaration.p->Release();declaration.p=nullptr;}
+        return released;
+    }
+    template<class Visit> void buffers(Visit visit)const{
+        for(const auto& r:records)if(r)visit(r->vb.p,r->ib.p);
+    }
+    template<class Get,class Admit>
+    HRESULT submit(IDirect3DDevice9* d,IDirect3DVertexShader9* shader,const Plan& plan,const float* rows,
+                   Get get,Admit admit,bool verify){
+        stats.planned+=plan.count;
+        float bank[Plan::MaxBones*12];plan.palette(bank,get);
+        Entry* page=nullptr;
+        try{
+            if(verify){
+                if(prepare(plan)&&plan.verify(vertices.data(),indices.data(),bank,get))stats.verified+=plan.count;
+                else ++stats.errors;
+                return S_FALSE;
+            }
+            page=find(d,plan,admit);
+        }catch(const std::bad_alloc&){return S_FALSE;}
+        if(!page)return S_FALSE;
+        const float opaque[]={0,0,0,-1},zero[]={0,0,0,0};
+        HRESULT hr=d->SetVertexDeclaration(declaration.p);
+        if(SUCCEEDED(hr))hr=d->SetVertexShader(shader);
+        if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(0,rows,4);
+        if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(4,bank,plan.bones*3);
+        if(SUCCEEDED(hr))hr=d->SetVertexShaderConstantF(252,zero,1);
+        if(SUCCEEDED(hr))hr=d->SetTexture(0,nullptr);
+        if(SUCCEEDED(hr))hr=d->SetPixelShaderConstantF(0,opaque,1);
+        if(SUCCEEDED(hr))hr=d->SetStreamSource(0,page->vb.p,0,sizeof(Vertex));
+        if(SUCCEEDED(hr))hr=d->SetIndices(page->ib.p);
+        if(SUCCEEDED(hr))hr=d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,plan.vertices,0,plan.triangles);
+        if(FAILED(hr)){++stats.errors;return hr;}
+        ++stats.pages;stats.batched+=plan.count;return S_OK;
+    }
+};
+}

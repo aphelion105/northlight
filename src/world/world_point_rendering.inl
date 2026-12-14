@@ -5,6 +5,9 @@
     NorthlightWorldPointTargets pointTargets;
     unsigned pointIndexedPairDraws=0,pointIndexedBatchDraws=0,pointIndexedBatchPackets=0;
     NorthlightShadowPalettePass shadowPalette;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    NorthlightM2Pages::Cache m2Pages;
+#endif
     NorthlightWorldPointLighting pointLighting;
     NorthlightPointShadow::SelectionTracker pointSelection;std::string pointSelectionMap;
     unsigned pointIndex=0;bool pointReady=false;
@@ -110,6 +113,9 @@
         size_t mixedBytes=0;
         pointMixedFaces.visitTextures([&](auto*){mixedBytes+=NorthlightPointShadow::CubeFaceBytes;});
         pointMixedFaces.clear();
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        mixedBytes+=m2Pages.clear();
+#endif
         return mixedBytes+pointTargets.keeps().trim()+shadowReplayIndices.clear();
     }
     void keepPointSlot(PointSlot& p,unsigned capacity){
@@ -127,6 +133,9 @@
         pointIndex=0;
         pointTargets.keeps().reset();
         shadowReplayIndices.clear();
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        m2Pages.clear();
+#endif
         pointTargets.releaseShared();
         shadowPalette.reset(preserveShaders);
         if(!preserveShaders)pointTargets.releaseCasterShaders();

@@ -274,6 +274,45 @@ def m2_pose_report(lines, timing, mode):
     return {'mode': mode, 'frames': len(seen), 'total': dict(totals)}
 
 
+def m2_page_report(lines, timing, mode):
+    """Track physical shadow draws, including the regular batching path."""
+    first, last = timing['first_present'], timing['last_present']
+    keys = ('packets', 'draws', 'planned', 'verified', 'batched', 'pages', 'hits', 'uploads', 'errors')
+    controls, trials, seen = Counter(), Counter(), set()
+    if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+        raise ValueError('Missing offscreen native D3D9 host')
+    for line in lines:
+        if not line.startswith('M2_PAGE '):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame, active = int(row['frame']), int(row['active'])
+            counts = {key: int(row[key]) for key in keys}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Incomplete M2 page counters') from error
+        if counts['errors'] or min(counts.values()) < 0:
+            raise ValueError(f'Invalid M2 page at frame {frame}')
+        if not first <= frame <= last:
+            continue
+        expected = mode == 'batch' or (mode == 'rotate' and (frame // 16) % 2 == 1)
+        if (frame in seen or active != expected or counts['draws'] > counts['packets'] or
+                counts['planned'] > counts['packets'] or counts['batched'] > counts['planned'] or
+                counts['verified'] != (counts['planned'] if mode == 'verify' else 0) or
+                not active and (counts['batched'] or counts['hits'] or counts['uploads']) or
+                counts['pages'] * 2 > counts['batched'] or counts['pages'] * 16 < counts['batched'] or
+                counts['hits'] > counts['pages'] or counts['pages'] > counts['draws']):
+            raise ValueError(f'Inconsistent M2 page counters at frame {frame}')
+        seen.add(frame)
+        arm = trials if active else controls
+        arm.update(counts)
+        arm['frames'] += 1
+    if (len(seen) != last - first + 1 or
+            not (controls['verified'] if mode == 'verify' else trials['batched']) or
+            (mode == 'rotate' and not controls['packets'])):
+        raise ValueError('Incomplete M2 page window')
+    return {'mode': mode, 'frames': len(seen), 'control': dict(controls), 'trial': dict(trials)}
+
+
 def m2_admission_report(lines, timing, mode):
     """Audit the normal-map gate against full material exits and handoffs."""
     first, last = timing['first_present'], timing['last_present']
@@ -1518,6 +1557,8 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_M2_ADMISSION'] = args.profile_m2_admission
     if getattr(args, 'profile_m2_pose', None):
         env['NORTHLIGHT_M2_POSE'] = args.profile_m2_pose
+    if getattr(args, 'profile_m2_pages', None):
+        env['NORTHLIGHT_M2_PAGES'] = args.profile_m2_pages
     if getattr(args, 'profile_crowd_plan', False):
         env['NORTHLIGHT_CROWD_PLAN'] = '1'
         report['profile_crowd_plan'] = True
@@ -1856,6 +1897,10 @@ def measure(args, scene, output, client, report):
                     report['m2_pose'] = m2_pose_report(renderer_lines, report['present_timing'], args.profile_m2_pose)
                     if args.profile_m2_pose == 'rotate':
                         report['m2_pose']['comparison'] = m2_admission_pairs(intervals, 'reuse')
+                if getattr(args, 'profile_m2_pages', None):
+                    report['m2_pages'] = m2_page_report(renderer_lines, report['present_timing'], args.profile_m2_pages)
+                    if args.profile_m2_pages == 'rotate':
+                        report['m2_pages']['comparison'] = m2_admission_pairs(intervals, 'batch')
                 if getattr(args, 'profile_crowd_entry', None):
                     report['crowd_entry'] = crowd_entry_report(renderer_lines, report['present_timing'], args.profile_crowd_entry)
                     if getattr(args, 'profile_crowd_plan', False):
@@ -2185,6 +2230,8 @@ def main():
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     m2 = parser.add_mutually_exclusive_group()
+    m2.add_argument('--profile-m2-pages', choices=('verify', 'batch', 'rotate'),
+                    help='Audit or combine adjacent M2 shadow casters on the private desktop')
     m2.add_argument('--profile-m2-pose', choices=('verify', 'reuse', 'rotate'),
                     help='Audit or reuse M2 pose intervals for shadows on the private desktop')
     m2.add_argument('--profile-m2-admission', choices=('verify', 'skip', 'rotate'),
@@ -2331,11 +2378,13 @@ def main():
             parser.error('--profile-crowd-video requires 3840x2160')
         if not args.profile_crowd_entry:
             args.profile_crowd_visibility = True
-    if args.profile_m2_admission or args.profile_m2_pose:
+    if args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages:
         if (args.case != 'x86-native' or args.desktop != 'private' or args.scene != ['crowd128'] or
                 args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or
                 args.profile_crowd_entry or args.profile_crowd_visibility or args.shader_pixels):
             flag = '--profile-m2-admission' if args.profile_m2_admission else '--profile-m2-pose'
+            if args.profile_m2_pages:
+                flag = '--profile-m2-pages'
             parser.error(flag + ' requires a private 4K x86-native crowd128 run with --effects 1')
         args.present_intervals = True
     if args.profile_crowd_plan and (not args.profile_crowd_entry or args.desktop != 'private'):

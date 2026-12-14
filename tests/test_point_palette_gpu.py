@@ -27,6 +27,7 @@ for index,backend in enumerate(a.backend):
     r=subprocess.run([str(exe),str(backend.resolve()),str(settings)+os.sep,*(['timing'] if a.timing else [])],env=env,capture_output=True,timeout=240)
     log=out/f'gpu-{index}.log';log.write_bytes(r.stdout+r.stderr);print(index,(r.stdout+r.stderr).decode(errors='replace')[-2400:],flush=True);r.check_returncode();assert b'POINT_PALETTE_GPU_PASS' in r.stdout
     assert b'DIRECTIONAL_PALETTE_GPU_PASS' in r.stdout
+    assert b'M2_PAGE_GPU_PASS disjoint=3 overlapping=3 cached=1 exactDepth=1' in r.stdout
     assert b'SHADOW_PALETTE_DEVICE_RESET_PASS' in r.stdout
     assert b'POINT_CASTER_RESOURCES_PASS' in r.stdout
     assert b'SHARED_SHADOW_PROGRAMS_PASS' in r.stdout

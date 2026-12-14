@@ -156,6 +156,7 @@ KEEP={
  'NATIVE_SHADOW observe':'bounded diagnostic/profiling limiter',
  'FRAME interval':'requires diagnostics or explicit benchmark intervals',
  'M2_POSE frame=':'explicit private desktop pose trial in the x86 profiling build',
+ 'M2_PAGE frame=':'explicit private desktop M2 batch trial in the x86 profiling build',
  'EFFECT_SUBMISSION ':'sampled GPU profile with the explicit deep scene submission clock',
  'REPLAY_CONSUMERS ':'emitted by logRenderProfile() only for a sampled RenderProfile frame',
  'WORLD normal GPU capture request':'explicit Alt+Ctrl+Shift+F12 request',
@@ -350,7 +351,14 @@ def cpu_scopes_sampled(source):
 
 contact=fp.src('contact_ao_pass.h').read_text()
 pose_handoff=fp.src('pose_bounds_handoff.h').read_text()
+page_trial=fp.src('m2_shadow_page.h').read_text()
 checks={
+ 'M2 batch reporting requires a private profiling run and an explicit mode':
+   'std::getenv("NORTHLIGHT_M2_PAGES")' in page_trial
+   and 'if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return Mode::Off;' in page_trial
+   and w.count('logf("M2_PAGE frame=')==1
+   and 'if(mode!=NorthlightM2Pages::Mode::Off)' in
+       w[w.index('void reportPoseTrial('):w.index('logf("M2_PAGE frame=')],
  'M2 pose logging requires a private profiling run and an explicit mode':
    '#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)\nenum class PoseTrial' in pose_handoff
    and 'std::getenv("NORTHLIGHT_M2_POSE")' in pose_handoff

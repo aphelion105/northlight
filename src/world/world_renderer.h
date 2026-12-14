@@ -172,6 +172,9 @@
 #include "point_opaque_face_cache.h"
 #include "point_mixed_face_cache.h"
 #include "shadow_palette_pass.h"
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#include "m2_shadow_page.h"
+#endif
 #include "gpu_scene.h"
 #include "world_replay_buffers.h"
 #include "live_terrain_indices.h"
@@ -2189,6 +2192,12 @@ public:
             [&](auto* surface){inventory.surface(surface,ShadowMaps);});
         pointMixedFaces.visitTextures([&](auto* texture){inventory.texture(texture,ShadowMaps);});
         inventory.buffer(shadowPalette.buffer(),ShadowMaps,D3DVERTEXBUFFER_DESC{});
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        m2Pages.buffers([&](auto* vb,auto* ib){
+            inventory.buffer(vb,ShadowMaps,D3DVERTEXBUFFER_DESC{});
+            inventory.buffer(ib,ShadowMaps,D3DINDEXBUFFER_DESC{});
+        });
+#endif
         shadowReplayIndices.buffers([&](auto* buffer){inventory.buffer(buffer,ShadowMaps,D3DINDEXBUFFER_DESC{});});
         flashShadows.visitTextures([&](auto* texture){inventory.texture(texture,ShadowMaps);});
         for(auto* texture:{screenLighting.raw().texture,fogScreen.raw().texture,fogScreen.scratch().texture,composite.scratchTexture(),screenLighting.baseline().texture,worldNormals.texture(),fogScreen.history().texture,screenLighting.prelit().texture})inventory.texture(texture,PostTargets);
@@ -4245,6 +4254,13 @@ public:
 #ifndef _WIN64
     NorthlightReplayBoundsJob::PoseStats poseStats;
     void reportPoseTrial(unsigned frame){
+        const auto mode=NorthlightM2Pages::requested();
+        if(mode!=NorthlightM2Pages::Mode::Off){
+            const auto& s=m2Pages.stats;
+            logf("M2_PAGE frame=%u active=%u packets=%u draws=%u planned=%u verified=%u batched=%u pages=%u hits=%u uploads=%u errors=%u",
+                frame,unsigned(NorthlightM2Pages::active(mode,frame)),s.packets,s.draws,s.planned,s.verified,s.batched,s.pages,s.hits,s.uploads,s.errors);
+            m2Pages.next();
+        }
         if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)return;
         auto& probe=NorthlightPoseBounds::probe;
         logf("M2_POSE frame=%u active=%u offered=%u compared=%u unknown=%u conflicts=%u reused=%u failed=%u checked=%u skin=%u computed=%u published=%u received=%u same=%u stamp=%u accepted=%u",
