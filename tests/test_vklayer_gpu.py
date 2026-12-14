@@ -2153,7 +2153,8 @@ probe_options = dict(directory=fixture_dir, haze_scene='local-probe-gi', ao_stre
                      static_shadows=0, catalogue_lamps=0)
 clear, clear_log = run(3, probe_gi=0, **probe_options)
 lit, probe_log = run(3, probe_gi=1, **probe_options)
-assert 'LOCALPROBEGI active' not in clear_log and 'LOCALPROBEGI active map=Kalimdor' in probe_log, probe_log[-2000:]
+assert 'LOCALPROBEGI active' not in clear_log
+assert re.search(r'LOCALPROBEGI active map=Kalimdor n=\d+ valid=[1-9]\d* ', probe_log), probe_log[-2000:]
 assert 'geometry missing' not in probe_log, probe_log[-2000:]   # AC-9's negative: the cache exists
 changed = sum(px[2] > ref[2] + 3 for row, control in zip(lit, clear) for px, ref in zip(row, control))
 assert 20 < changed < W*H, f'local probe GI changed {changed} receiver pixels'
