@@ -1118,6 +1118,40 @@ class StressRouteTests(unittest.TestCase):
              'item': 2000+i, 'item_display': 3000+i, 'weapon': f'weapon{i}.m2'}
             for i in range(bench.stress_route.COUNT)]}
 
+    def test_crowd_visibility_keeps_depth_rejection_separate(self):
+        timing = dict(first_present=100, last_present=130)
+        line = ('CROWD_VISIBILITY frame=100 kind=0 draws=8 zero=5 tiny=1 triangles=30 rejectedTriangles=20 '
+                'unknown=1 paired=7 depth=3 depthTriangles=10 other=2 reverse=0 bounded=2 boundedDepth=1 stride=8')
+        ready = 'CROWD_QUERY_READY frame=120 drawsLater=256 checks=8 ready=4 zero=3'
+        result = bench.crowd_visibility([line, ready, line.replace('kind=0', 'kind=2'),
+                                         line.replace('frame=100', 'frame=99')], timing)
+        self.assertEqual(result['query_readiness_by_draw_delay']['256']['ready'], 4)
+        self.assertEqual(result['total']['zero'], 10)
+        self.assertEqual(result['total']['boundedDepth'], 2)
+        self.assertEqual(result['by_kind']['opaque']['other'], 2)
+        self.assertEqual(result['sampled_frames'], 1)
+        self.assertEqual(result['depth_rejected_fraction'], 3 / 7)
+        for lines in ([], [line, line], [line, ready.replace('ready=4', 'ready=9')], [line.replace('depth=3', 'depth=4')],
+                      [line.replace('reverse=0', 'reverse=1')], [line.replace('paired=7', 'paired=1')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_visibility(lines, timing)
+
+    def test_native_stress_requires_separate_equipped_dalaran_window(self):
+        args = Namespace(case='x86-native', scene=['stress-route'], present_intervals=False, effects=None)
+        with patch.object(bench, 'attempt', side_effect=['route', 'equipped']) as run:
+            self.assertEqual(bench.run_scenes(args), ['route', 'equipped'])
+        crowd, scene = run.call_args.args
+        self.assertEqual((scene, crowd.scene, crowd.effects), ('crowd128', ['crowd128'], 1))
+        self.assertTrue(crowd.present_intervals and crowd.stress_crowd)
+        self.assertFalse(args.present_intervals)
+        for case, scene in [('x86-dxvk', 'stress-route'), ('x86-native', 'crowd128')]:
+            with patch.object(bench, 'attempt', return_value=scene):
+                self.assertEqual(bench.run_scenes(Namespace(case=case, scene=[scene])), [scene])
+        bench.check_stress_crowd(dict(effects_enabled=True, worst_ms=31), 31)
+        for enabled, limit in [(False, None), (True, 30)]:
+            with self.assertRaises(ValueError):
+                bench.check_stress_crowd(dict(effects_enabled=enabled, worst_ms=31), limit)
+
     def test_complete_ordered_route_with_distinct_crowd_and_transfers(self):
         stress = bench.stress_route
         ticks = iter(range(0, 1000_000_000_000, 4_000_000_000))

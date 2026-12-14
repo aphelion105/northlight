@@ -7,6 +7,52 @@ the stationary, left-turn and right-turn windows. The return to Ratchet
 revisits the initial camera, time and weather. Two laps keep the game process,
 GPU caches and Northlight workers alive until the second return.
 
+## Dalaran crowd on native x86
+
+A native x86 run requires **both** the ten-stop trip and a stationary Dalaran
+measurement. The runner starts a fresh client for the second scene, so the city
+has the full 32-bit address space available. It uses the regular `crowd128`
+formation of 128 equipped player models facing the camera. The two workloads
+exercise different costs. Travelling loads many distinct creature assets.
+Dalaran keeps overlapping animated characters and their equipment in view.
+
+The trip sets `gxFixLag=0`. Dalaran inherits the supplied graphics settings,
+including the client's normal frame synchronization. To measure overlap in
+Dalaran, use a copy of the graphics file with `SET gxFixLag "0"` and pass
+it with `--graphics`. This can increase input latency. Keep the two settings
+separate in performance comparisons.
+
+Both results appear in `summary.json`. Read `x86-native/crowd128/result.json`
+under `present_timing` for the stationary frame rate and `present-frame-times.csv`
+for individual intervals. The Dalaran result stays separate from the route
+average. The run fails if either scene fails, including a missed
+`--stress-max-frame-ms` budget. The timeout applies to each client separately.
+Use `--scene crowd128 --effects 1 --present-intervals` for a standalone check.
+
+### Measure occlusion in Dalaran
+
+Build with `python scripts/build_renderer.py --profile-symbols`. Stage
+`renderer/frd9-profile.dll` as `d3d9.dll` beside the matching assets in a
+separate runtime. Use a copy of the 4K graphics profile containing
+`SET gxFixLag "1"`. Use the same client and resolution as the normal check.
+
+```powershell
+python scripts/benchmark_gameplay.py --case x86-native --scene crowd128 --desktop interactive --resolution 3840x2160 --effects 1 --profile-crowd-visibility --graphics D:\Bench\sync-4k.wtf --client D:\Games\335_engb_mod --runtime D:\Bench\profile-x86 --output D:\Bench\dalaran-visibility
+```
+
+The `crowd_visibility` section in `result.json` counts indexed submissions
+of skinned models. A character can contribute many submissions. The probe
+samples every eighth eligible draw on selected frames. It compares the
+original draw against a repeat with depth always passing and color,
+depth and stencil writes disabled. The `depth` count records zero passing
+samples in the original and a positive count in the repeat. This can
+include self-occlusion, scenery and other characters. It does not identify
+the occluder. An invisible caster can still affect world lighting.
+
+Separate frames measure query availability after a given number of eligible
+draws without control repeats or a forced flush. Only use the probe for
+diagnosis. Record FPS separately with the production DLL.
+
 ## Run
 
 Build the production x86 renderer with `python scripts/build_renderer.py` and

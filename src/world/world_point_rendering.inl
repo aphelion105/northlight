@@ -122,7 +122,7 @@
         pointOpaqueFaces.clear();
         pointMixedFaces.clear();
         ++nativeCubeRevision;
-        if(nativeDirectRenderer)nativeDirectRenderer->reset();nativeDirectBankMemo.reset();nativeDirectScene.clear();nativeDirectFrame=~0u;nativeDirectBindingCount=0;
+        if(nativeDirectRenderer)nativeDirectRenderer->reset();nativeDirectBankMemo.reset();nativeExtraOwners.reset();nativeDirectScene.clear();nativeDirectFrame=~0u;nativeDirectBindingCount=0;
         pointTargets.resetSlots();
         pointIndex=0;
         pointTargets.keeps().reset();

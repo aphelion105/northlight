@@ -132,6 +132,59 @@ def read_timing(events, scene):
     return report, frames
 
 
+def crowd_visibility(lines, timing):
+    """Count sampled native submissions inside the timed interval, never characters."""
+    kinds = ('opaque', 'alpha_test', 'blended_or_no_depth_write')
+    totals = {kind: Counter() for kind in kinds}
+    frames, checks = set(), set()
+    readiness = {}
+    for line in lines:
+        if line.startswith('CROWD_QUERY_READY '):
+            try:
+                fields = dict(part.split('=', 1) for part in line.split()[1:])
+                frame, delay, count, ready, zero = (int(fields[name]) for name in
+                                                    ('frame', 'drawsLater', 'checks', 'ready', 'zero'))
+            except (KeyError, ValueError) as error:
+                raise ValueError('Missing crowd query timing counters') from error
+            if not timing['first_present'] <= frame <= timing['last_present']:
+                continue
+            if (frame, delay) in checks or delay <= 0 or not 0 <= zero <= ready <= count:
+                raise ValueError('Inconsistent crowd query timing counters')
+            checks.add((frame, delay))
+            readiness.setdefault(str(delay), Counter()).update(checks=count, ready=ready, zero=zero)
+            continue
+        if not line.startswith('CROWD_VISIBILITY '):
+            continue
+        row = dict(part.split('=', 1) for part in line.split()[1:])
+        try:
+            frame = int(row['frame'])
+            if not timing['first_present'] <= frame <= timing['last_present']:
+                continue
+            kind = int(row['kind'])
+            values = {key: int(row[key]) for key in ('draws', 'zero', 'tiny', 'triangles', 'rejectedTriangles',
+                                                     'unknown', 'paired', 'depth', 'depthTriangles', 'other', 'reverse',
+                                                     'bounded', 'boundedDepth')}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Missing or invalid crowd visibility counters') from error
+        if (row.get('stride') != '8' or not 0 <= kind < len(kinds) or (frame, kind) in frames or
+                min(values.values()) < 0 or values['zero'] + values['tiny'] > values['draws'] or
+                values['depth'] + values['other'] > values['zero'] or values['paired'] > values['draws'] or
+                values['depth'] + values['other'] > values['paired'] or
+                values['bounded'] > values['paired'] or values['boundedDepth'] > min(values['bounded'], values['depth']) or
+                not values['depthTriangles'] <= values['rejectedTriangles'] <= values['triangles'] or values['reverse']):
+            raise ValueError('Inconsistent crowd visibility counters')
+        frames.add((frame, kind))
+        totals[kinds[kind]].update(values)
+    combined = Counter()
+    for counts in totals.values():
+        combined.update(counts)
+    if not combined['paired']:
+        raise ValueError('No paired crowd samples in the timed window. Use a --profile-symbols DLL.')
+    return {'stride': 8, 'sampled_frames': len({frame for frame, _ in frames}),
+            'by_kind': totals, 'total': dict(combined), 'depth_rejected_fraction': combined['depth'] / combined['paired'],
+            'query_readiness_by_draw_delay': readiness}
+
+
 def present_timing(lines, phases, *, foreground):
     """Measure renderer Presents inside the same span as the add-on markers."""
     start_ns, done_ns = phases['start'], phases['done']
@@ -377,7 +430,7 @@ def stage(args, scene, client, report):
             settings.update(WorldFog=1, HorizonHaze=haze_strength)
         if spell_fog is not None:
             settings.update(SpellFog=spell_fog, **({'SpellLayer': 1} if spell_fog else {}))
-        if not shared_layer and args.render_profile:
+        if not shared_layer and (args.render_profile or getattr(args, 'profile_crowd_visibility', False)):
             settings.update(Diagnostics=1, DiagReplayProbe=0)
         elif getattr(args, 'present_intervals', False):
             settings.update(Diagnostics=0, DiagReplayProbe=0)
@@ -1219,6 +1272,7 @@ def measure(args, scene, output, client, report):
                              ('shader_clock', 'NORTHLIGHT_PROFILE_SHADER_CLOCK'),
                              ('shader_material', 'NORTHLIGHT_PROFILE_SHADER_MATERIAL'),
                              ('profile_game_scene', 'NORTHLIGHT_PROFILE_GAME_SCENE'),
+                             ('profile_crowd_visibility', 'NORTHLIGHT_CROWD_VISIBILITY'),
                              ('dxvk_instancing', 'NORTHLIGHT_DXVK_INSTANCING'),
                              ('normal_palette', 'NORTHLIGHT_NORMAL_PALETTE')):
         if value := getattr(args, option, None):
@@ -1527,6 +1581,10 @@ def measure(args, scene, output, client, report):
                     rows = csv.writer(file)
                     rows.writerow(('present', 'interval_ms'))
                     rows.writerows(intervals)
+                if getattr(args, 'profile_crowd_visibility', False):
+                    report['crowd_visibility'] = crowd_visibility(renderer_lines, report['present_timing'])
+                if scene == 'crowd128' and getattr(args, 'stress_crowd', False):
+                    check_stress_crowd(report['present_timing'], args.stress_max_frame_ms)
                 if getattr(args, 'profile_mrt_runs', False):
                     import analyze_mrt_runs
                     capture = output / 'mrt-runs.csv'
@@ -1800,6 +1858,26 @@ def attempt(args, scene):
     return report
 
 
+def check_stress_crowd(timing, max_frame):
+    if not timing['effects_enabled']:
+        raise ValueError('Dalaran crowd requires Northlight effects throughout the measurement')
+    if max_frame is not None and timing['worst_ms'] > max_frame:
+        raise ValueError(f"Dalaran crowd exceeded {max_frame:g} ms at {timing['worst_ms']:.3f} ms")
+
+
+def run_scenes(args):
+    reports = [attempt(args, scene) for scene in args.scene]
+    if args.scene == [stress_route.SCENE] and args.case == 'x86-native':
+        # A fresh process keeps the equipped player workload independent of
+        # route memory pressure, creature models and the route's gxFixLag override.
+        crowd = argparse.Namespace(**vars(args))
+        crowd.scene = ['crowd128']
+        crowd.stress_crowd = crowd.present_intervals = True
+        crowd.effects = 1
+        reports.append(attempt(crowd, 'crowd128'))
+    return reports
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--case', choices=CASES, required=True)
@@ -1825,6 +1903,8 @@ def main():
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
+    parser.add_argument('--profile-crowd-visibility', action='store_true',
+                        help='Sample passing pixels for skinned Dalaran draws with a profiling DLL')
     parser.add_argument('--profile-game-scene', action='store_true', help='Request deep GameScene GPU spans')
     parser.add_argument('--dxvk-instancing', action='store_true',
                         help='Enable experimental alpha-tested GameScene and model-normal instancing on Windows DXVK')
@@ -1954,6 +2034,10 @@ def main():
             parser.error('--shader-spans must be between 1 and 8192')
         if not args.shader_pair or args.profile_game_scene:
             parser.error('--shader-spans requires --shader-pair in pair-only mode')
+    if args.profile_crowd_visibility:
+        if args.case != 'x86-native' or args.scene != ['crowd128'] or args.shader_pixels:
+            parser.error('--profile-crowd-visibility requires x86-native crowd128 without --shader-pixels')
+        args.present_intervals = True
     if args.shader_pixels and (not args.shader_pair or args.profile_game_scene):
         parser.error('--shader-pixels requires --shader-pair in pair-only mode')
     if args.shader_clock and (not args.shader_pair or args.profile_game_scene or args.case != 'x64-dxvk'):
@@ -2047,7 +2131,7 @@ def main():
         if source and (args.output.is_relative_to(source.resolve()) or source.resolve().is_relative_to(args.output)):
             parser.error('Benchmark output must be disjoint from client, runtime and shader inputs')
     args.output.mkdir(parents=True, exist_ok=False)
-    reports = [attempt(args, scene) for scene in args.scene]
+    reports = run_scenes(args)
     passed = all(report['status'] == 'PASS' for report in reports)
     live.write_json(args.output / 'summary.json', {'status': 'PASS' if passed else 'FAIL', 'runs': reports})
     return 0 if passed else 1

@@ -198,6 +198,26 @@ int main(){
              bindings[s]={&p,nullptr,s==0?1.f:s==1?.5f:0.f};
              for(unsigned k=0;k<3;++k){bank[terrain?12*s+k:4*(4+s)+k]=p.position[k];bank[terrain?12*s+4+k:4*s+k]=p.color[k];bank[terrain?12*s+8+k:4*(8+k)+s]=p.attenuation[k];}}
          float original[60];std::copy_n(bank,60,original);NorthlightNativeDirect::ownExtraBank(terrain,bank,view,camera,bindings,count);
+         NorthlightNativeDirect::ExtraOwners<5> owners;
+         std::array<Binding,5> sources{};
+         std::copy_n(bindings,count,sources.begin());
+         owners.rebuild(sources,count);
+         auto compare=[&]{
+             float expected[60],actual[60];
+             std::memcpy(expected,original,sizeof original);std::memcpy(actual,original,sizeof original);
+             NorthlightNativeDirect::ownExtraBank(terrain,expected,view,camera,sources.data(),count);
+             owners.apply(terrain,actual,view,camera);
+             assert(!std::memcmp(expected,actual,sizeof actual));
+         };
+         compare();compare();
+         view[12]=12;compare();view[12]=0;compare();
+         camera[0]=18;compare();camera[0]=0;compare();
+         original[terrain?4:0]+=.25f;compare();original[terrain?4:0]-=.25f;compare();
+         sources[0].ownerGain=.25f;owners.rebuild(sources,count);compare();
+         sources[2]=sources[0];owners.rebuild(sources,count);compare();
+         sources[2].ownerGain=0;owners.rebuild(sources,count);compare();
+         owners.reset();assert(!owners.active());
+         std::fill_n(sources.begin(),count,Binding{});owners.rebuild(sources,count);compare();
          for(unsigned i=0;i<60;++i){float expected=original[i];for(unsigned s=0;s<count;++s){const unsigned rgb=terrain?12*s+4:4*s;if(i>=rgb&&i<rgb+3)expected*=1-bindings[s].ownerGain;}assert(bank[i]==expected);}
          std::copy_n(original,60,bank);bindings[1]=bindings[0];NorthlightNativeDirect::ownExtraBank(terrain,bank,view,camera,bindings,2);assert(!std::memcmp(bank,original,sizeof bank));
          bindings[0]={&points[count-1],nullptr,1};NorthlightNativeDirect::ownExtraBank(terrain,bank,view,camera,bindings,1);

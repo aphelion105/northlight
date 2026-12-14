@@ -50,6 +50,32 @@ std::vector<Thing> crowd(std::mt19937& random,unsigned npcs,float extent,unsigne
     for(unsigned i=0;i<fences;++i){Thing t;t.rigid=true;t.tag=Fence;const float a=u(random)*6.2832f,r=2+u(random)*extent;t.x=r*std::cos(a);t.y=r*std::sin(a);t.model=60+random()%4;t.bytes=15000;things.push_back(t);}
     return things;
 }
+// The diagnostic walk always visits the complete grid. Compare it to the
+// indexed path through camera motion, missed samples and quota transitions.
+void denseAttachments(){
+    std::mt19937 random(2517);
+    auto things=crowd(random,128,12,16);
+    History fullHistory,fastHistory;Scratch full,fast;
+    unsigned confirmed=0;
+    for(unsigned frame=0;frame<180;++frame){
+        const float shift=float(frame)*.075f,eye[3]={shift-10,0,6},pivot[3]={shift,0,1.5f};
+        for(auto& t:things){t.x+=t.vx;t.y+=t.vy;}
+        things[0].x=shift;things[0].y=0;ride(things);
+        const Radius radius{frame>=90&&frame<120?6.f:60.f,eye,frame>=120&&frame<145};
+        auto a=build(things,eye,random,.35f,frame%11==0?.08f:0.f),b=a;
+        const auto ra=choose(a.draws,full,3000000,fullHistory,true,pivot,Tuning{},&radius);
+        const auto rb=choose(b.draws,fast,3000000,fastHistory,false,pivot,Tuning{},&radius);
+        assert(digest(a.draws,full,ra,fullHistory)==digest(b.draws,fast,rb,fastHistory));
+        assert(full.actors.size()==fast.actors.size());
+        for(std::size_t i=0;i<full.actors.size();++i){
+            const auto& x=full.actors[i];const auto& y=fast.actors[i];
+            assert(x.selfBody==y.selfBody&&x.nearSelf==y.nearSelf&&x.bodyKey==y.bodyKey&&x.attachment==y.attachment);
+            confirmed+=y.attachment&&!rb.ranked&&!rb.radiusDropped;
+        }
+    }
+    assert(confirmed>100&&!fast.bodyHeads.empty());
+    std::puts("PASS dense attachment identity, player group and quota transitions");
+}
 // (a) off: no Radius, yards 0, or a radius that contains everything without an
 // eye (no self) give the 0.3.144 decisions frame for frame (ranked frames).
 void off(){
@@ -441,4 +467,4 @@ void farWeaponLoses(){
     assert(toFree==1&&toFreeBeyond==1&&beyond>=second-first-FreeFrames-2&&stuck>=1&&keptFree&&toAttach>=1&&toAttachBeyond>=1);
     std::puts("PASS radius diagnostics: attached -> free beyond radius+band is localised, then counted as a former attachment, then attaches again");
 }
-int main(){off();hysteresis();self();toggles();zoomWalk();fences();unknown();quota();crowd();cost();farWeapon();farWeaponLoses();std::puts("PASS actor shadow radius");}
+int main(){denseAttachments();off();hysteresis();self();toggles();zoomWalk();fences();unknown();quota();crowd();cost();farWeapon();farWeaponLoses();std::puts("PASS actor shadow radius");}

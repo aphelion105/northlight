@@ -5,6 +5,9 @@
 #include "ui_draw_diagnostic.h"
 #include <windows.h>
 #include <d3d9.h>
+#ifdef NORTHLIGHT_PROFILE_BUILD
+#include "crowd_visibility_probe.h"
+#endif
 #include <cstdio>
 #include <cstdarg>
 #include <cstdint>
@@ -525,6 +528,9 @@ class Device final : public GuardedMirrorDevice, private NorthlightDeviceEffectT
     NorthlightNativeShadow::Limiter nativeShadowLimiter;
     NorthlightNativeLocalLight::Probe nativeLocalLightProbe;
     bool nativeLocalDomain=false;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    NorthlightCrowdVisibilityProbe crowdVisibility;
+#endif
     struct VsClass {IDirect3DVertexShader9* vs=nullptr;std::uint32_t gen=~0u;int entry=0;bool wmo=false,world=false,skinned=false,terrain=false,authoredLighting=false;unsigned family=0;const NorthlightNativeShadow::Proof* nativeShadow=nullptr;};
     std::uint32_t vsGeneration=0;VsClass lastVs,vsClasses[64]{};unsigned long long vsCacheHits=0,vsCacheMisses=0;
     int registerNativeShadow(IDirect3DVertexShader9* vs,const std::vector<DWORD>& words){
@@ -4284,6 +4290,9 @@ public:
         spellTeardown();
         mirrorState.beforeDisable=nullptr;mirrorState.disableContext=nullptr;
         surface.reset();autoBump.reset();modelNormals.reset();gameIndexedPair.reset();gameParticlePair.reset();
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        crowdVisibility.reset();
+#endif
         dropBlobFaint();shadowBlobs.reset();celestialDiscs.reset();gpuProfile.reset();gpuSceneProfile.reset();materialProfile.reset();gpuTimer.reset();drop(latencyQuery);water.reset();world.reset();gpuScene.reset();releaseResources();
         skyLayers.reset();skyFlash.reset();hdrFrame.reset();hdrColor.reset();hdrSkyForeground.reset();releaseHdrTargets();releaseNativeDepth();stateBlocks.clear();nativeMoreLights.reset();drop(ownedExtension.p);ext=nullptr;
         hdrOutput.shutdown();
@@ -4434,6 +4443,9 @@ public:
         resetMark(1);
         flushFrameIntervals("device-reset",enabled,effectKeys.settings);
         frameIntervals.reset();frameCost.reset();stallFrames.reset();mirrorResources.queryProfile={};backDescKnown=false;backSurface=nullptr;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        crowdVisibility.reset();
+#endif
         NorthlightParticleTextures::cache().reset();NorthlightMaterialTextures::cache().reset();NorthlightTrackedBuffers::invalidateAll(true);gpuProfile->reset();gpuSceneProfile->reset();if(materialProfile)materialProfile->reset();gpuFrameStarted=gpuSceneSplit=gpuEffectsSplit=false;gpuTimer->reset();gpuBudgetQpc=0;boundQpc=0;cpuBudgetQpc=0;cpuEffectsQpc=0;gpuBound.reset();replayWait.reset();replaySkipPrev=0;replayWaitPrevNs=0;eventGpuWaitPrevNs=0;drop(latencyQuery);latencyPending=false;latencyFailed=false;
         terrainSubmitFrame=~0u;resetMark(2);
         releaseResources(true);resetMark(3);
@@ -4772,6 +4784,9 @@ public:
             const auto deltas=intervalReport.csv();
             logf("FRAME interval device=%ld frame=%u tick=%lu enabled=%d samples=%u meanMs=%.3f p50Ms=%.3f p95Ms=%.3f maxMs=%.3f fps=%.2f gi=%u shadows=%u fog=%u focus=%d qpcHz=%lld lastPresent=%u lastQpc=%lld deltas=%s",diagnosticId,frame,(unsigned long)GetTickCount(),enabled,intervalReport.count,intervalReport.meanMs,intervalReport.p50Ms,intervalReport.p95Ms,intervalReport.maxMs,1000.0/intervalReport.meanMs,unsigned(frameEffects.gi),unsigned(frameEffects.shadows),unsigned(frameEffects.fog),int(intervalFocus),(long long)intervalReport.frequency,intervalReport.lastFrame,(long long)intervalTick.QuadPart,deltas.data());intervalFocus=true;}
         if(diagnostics()){gpuProfile->poll();if(gpuSceneProfile)gpuSceneProfile->poll();}
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(diagnostics())crowdVisibility.poll(frame,[](const char* format,auto... args){logf(format,args...);});
+#endif
         if(materialProfile)materialProfile->poll();if(world)world->pollMaterialProfile();pollProjectedAudit();
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
         if (shaderClockReady && frame % 16 == 0) {
@@ -5568,6 +5583,11 @@ public:
         struct RestoreHybridDraw {HybridNormalDraw*& slot;HybridNormalDraw* previous;~RestoreHybridDraw(){slot=previous;}} restoreHybrid{hybridNormalDraw,hybridNormalDraw};
         hybridNormalDraw=hybrid?&*hybrid:nullptr;
 #ifdef NORTHLIGHT_PROFILE_BUILD
+        const bool probeCrowd=crowdVisibility.take(frame)&&diagnostics()&&!applied&&!spellQueryN&&!spellQueryUnknown&&
+            mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
+            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE);
+        const unsigned crowdKind=!probeCrowd?0:!drawRenderState(D3DRS_ZWRITEENABLE)||drawRenderState(D3DRS_ALPHABLENDENABLE)?2:
+            drawRenderState(D3DRS_ALPHATESTENABLE)?1:0;
         NorthlightStream::ReplayFrameProfile::IndexedDraw* timing=nullptr;
         if(auto* row=NorthlightMrtRuns::active){
             const auto vi=vsHashes.find(mirrorState.vertexShader);
@@ -5593,7 +5613,12 @@ public:
         auto serial=[&]{
             if(hybrid)hybrid->submitted=true;
 #ifdef NORTHLIGHT_PROFILE_BUILD
-            auto physical=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
+            auto physical=[&]{
+                auto submit=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
+                auto repeat=[&]{return real->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
+                return probeCrowd&&crowdVisibility.take(frame)?crowdVisibility.submit(real,frame,count,crowdKind,
+                    hybrid&&hybrid->handoff.pose.bounds.valid,submit,repeat):submit();
+            };
             auto measured=[&]{return materialProfile?materialProfile->measureIndexedSubmit(vertices,start,physical):physical();};
             if(timing){
                 const auto submitStart=NorthlightStream::nowNs();

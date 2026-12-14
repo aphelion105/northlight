@@ -93,6 +93,46 @@ template<class Binding> inline void ownExtraBank(bool terrain,float* bank,const 
             if(match>=0)for(unsigned k=0;k<3;++k)bank[(terrain?12*slot+4:4*slot)+k]*=1-bindings[unsigned(match)].ownerGain;
         }
 }
+// Slot ownership is fixed until the next binding rebuild. Extra slots only
+// consider positive gains. The base bank still needs all ambiguity witnesses.
+template<std::size_t Capacity> class ExtraOwners {
+    struct Owner {
+        const NorthlightNativeLights::Point* native;
+        const NorthlightLocalLights::Light* authored;
+        float ownerGain;
+    };
+    std::array<Owner,Capacity> owners_{};
+    unsigned count_=0,words_=0;
+    float view_[16]{},camera_[3]{},input_[60]{},output_[60]{};
+public:
+    void reset(){count_=words_=0;}
+    bool active()const{return count_!=0;}
+    template<class Binding> void rebuild(const std::array<Binding,Capacity>& bindings,unsigned count){
+        reset();
+        for(unsigned i=0;i<count;++i){
+            const auto& b=bindings[i];
+            if(b.ownerGain>0&&b.ownerGain<=1)owners_[count_++]={b.native,b.authored,b.ownerGain};
+        }
+    }
+    void apply(bool terrain,float* bank,const float* view,const float* camera){
+        if(!active()||!bank||!view||!camera)return;
+        // The eligibility check and the draw often use the same bank. Model
+        // banks have 11 registers, terrain banks have 15. Compare every bit.
+        const unsigned words=terrain?60:44;
+        const auto bytes=words*sizeof(float);
+        if(words_==words&&!NorthlightMem::compare(input_,bank,bytes)&&
+           !NorthlightMem::compare(view_,view,sizeof view_)&&!NorthlightMem::compare(camera_,camera,sizeof camera_)){
+            std::memcpy(bank,output_,bytes);
+            return;
+        }
+        std::memcpy(input_,bank,bytes);
+        std::memcpy(view_,view,sizeof view_);
+        std::memcpy(camera_,camera,sizeof camera_);
+        ownExtraBank(terrain,bank,view,camera,owners_.data(),count_);
+        std::memcpy(output_,bank,bytes);
+        words_=words;
+    }
+};
 inline bool uniqueAuthoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native* values,const bool* valid,unsigned count,unsigned slot){
     if(count>4||slot>=count||!valid[slot]||!authoredSlot(light,values[slot]))return false;
     for(unsigned i=0;i<count;++i)if(i!=slot&&valid[i]&&authoredSlot(light,values[i]))return false;

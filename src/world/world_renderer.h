@@ -667,7 +667,7 @@ private:
     void* nativeSamplerContext=nullptr;bool(*nativeSamplerReader)(void*,DWORD,unsigned,DWORD*)=nullptr;
     NorthlightNativeLights::Snapshot nativeDirectScene;unsigned nativeDirectFrame=~0u;
     NorthlightNativePointSubmit nativePointSubmit;
-    bool nativeExtraRequested=false,nativeExtraOwners=false;
+    bool nativeExtraRequested=false;
     struct NativeDirectBinding {
         const NorthlightNativeLights::Point* native=nullptr;const NorthlightLocalLights::Light* authored=nullptr;NorthlightNativeLocalDraw light;
         NorthlightNativeLights::Point observed{};bool drawWitness=false;
@@ -676,6 +676,7 @@ private:
         const bool *ready=nullptr,*usable=nullptr;const float* gain=nullptr;const uint32_t* updated=nullptr;const std::string* map=nullptr;uint64_t sourceId=0;float ownerGain=0;
     };
     std::array<NativeDirectBinding,NorthlightPointShadow::MaxLights+NorthlightLocalLightSelection::Slots> nativeDirectBindings{};unsigned nativeDirectBindingCount=0;
+    NorthlightNativeDirect::ExtraOwners<std::tuple_size<decltype(nativeDirectBindings)>::value> nativeExtraOwners;
     NorthlightNativeDirect::BankMemo nativeDirectBankMemo;unsigned nativeDirectBankHits=0,nativeDirectBankMisses=0;
     std::string nativeDirectMap;float nativeDirectView[16]{};uint64_t nativeDirectStamp=0,nativeCubeRevision=0,nativeDirectCubeRevision=~uint64_t(0);unsigned nativeDirectSceneCount=0;const void *nativeDirectSnapshot=nullptr,*nativeDirectWorld=nullptr;
     unsigned nativeDirectMatched=0,nativeDirectMultiple=0,nativeDirectMissingCube=0,nativeDirectSlots=0,nativeDirectTraces=0;
@@ -2695,9 +2696,9 @@ public:
         const HRESULT result=submit();if(nativeDiagnosticCapture)nativeDiagnosticCapture->nativeAfter(token,0,result,terrain?"native-terrain-without-proven-point-bank":"native-wmo-without-proven-point-bank");return result;
     }
     void requestNativeExtra(bool value){nativeExtraRequested=value;}
-    bool ownsNativeExtra()const{return nativePointSubmit.ownsExtra()&&nativeExtraOwners;}
+    bool ownsNativeExtra()const{return nativePointSubmit.ownsExtra()&&nativeExtraOwners.active();}
     void nativeExtraRgb(bool terrain,float* bank){
-        if(nativePointSubmit.ownsExtra())NorthlightNativeDirect::ownExtraBank(terrain,bank,context.inverseView,context.camera,nativeDirectBindings.data(),nativeDirectBindingCount);
+        if(nativePointSubmit.ownsExtra())nativeExtraOwners.apply(terrain,bank,context.inverseView,context.camera);
     }
     using NativeLightDraw=HRESULT(*)(void*,const NorthlightEffectCoverage::NativePixel*,IDirect3DPixelShader9*);
     using NativeLightPaint=HRESULT(*)(void*,void*,NativeLightDraw);
@@ -2730,7 +2731,7 @@ public:
             try{nativeDirectMap=active->map;}catch(const std::bad_alloc&){return submit();}
             nativeDirectFrame=rendererFrame;nativeDirectStamp=stamp;nativeDirectSceneCount=sceneCount;nativeDirectSnapshot=snapshot;nativeDirectWorld=active.get();std::memcpy(nativeDirectView,context.inverseView,64);
             nativeDirectCubeRevision=nativeCubeRevision;
-            if(menuDomain)nativeDirectScene=menuLights;else NorthlightNativeLights::frame(active->map.c_str(),context.camera,nativeDirectScene);nativeDirectBindingCount=0;nativeExtraOwners=false;
+            if(menuDomain)nativeDirectScene=menuLights;else NorthlightNativeLights::frame(active->map.c_str(),context.camera,nativeDirectScene);nativeDirectBindingCount=0;nativeExtraOwners.reset();
             if(!NorthlightNativeLights::wellFormed(nativeDirectScene))nativeDirectScene.clear();
             if(quality.pointShadows)for(const auto& candidate:pointTargets.slots()){
                 if(!candidate.cube||!candidate.ready||!candidate.schedule.usable||candidate.map!=active->map)continue;
@@ -2779,8 +2780,9 @@ public:
                 for(unsigned j=0;j<nativeDirectBindingCount;++j)if(nativeDirectBindings[j].sourceId==selected.sourceId||nativeDirectBindings[j].native==native){binding=&nativeDirectBindings[j];break;}
                 if(!binding){binding=&nativeDirectBindings[nativeDirectBindingCount++];*binding={};binding->sourceId=selected.sourceId;
                     if(drawWitness){binding->observed=observed;binding->native=&binding->observed;binding->drawWitness=true;}else binding->native=native;}
-                binding->ownerGain=gain;nativeExtraOwners=true;
+                binding->ownerGain=gain;
             }
+            nativeExtraOwners.rebuild(nativeDirectBindings,nativeDirectBindingCount);
         }
         if(!nativeDirectBindingCount&&!gpuNormalDiagnosticRequested)return submit();
         const bool cached=terrainReceiver?NorthlightEquipmentLights::cachedTerrainBank(mirror):NorthlightEquipmentLights::cachedBank(mirror);NorthlightDrawSnapshot::Ref<IDirect3DSurface9> depth;

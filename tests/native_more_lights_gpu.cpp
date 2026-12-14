@@ -13,7 +13,7 @@
 #include <cmath>
 using Kind=NorthlightNativeMoreLightShader::Kind;
 static void must(HRESULT hr){if(FAILED(hr)){std::printf("HRESULT=%08lx\n",(unsigned long)hr);std::abort();}}
-struct Mirror {float vsFloat[256][4]{};bool vsFloatKnown[256]{};bool enabled=false;bool heldByThisThread()const{return enabled;}bool active()const{return enabled;}};
+struct Mirror {IDirect3DVertexShader9* vertexShader=nullptr;bool vertexShaderKnown=false;float vsFloat[256][4]{};bool vsFloatKnown[256]{};bool enabled=false;bool heldByThisThread()const{return enabled;}bool active()const{return enabled;}};
 struct FaultDevice:ForwardIDirect3DDevice9 {
     using ForwardIDirect3DDevice9::ForwardIDirect3DDevice9;
     unsigned creates=0,sets=0,failAt=0,failAfterAt=0,failFrom=0,shaderReads=0,constantReads=0,shaderWrites=0,constantWrites=0;
@@ -122,6 +122,15 @@ static float numeric(IDirect3DDevice9* d,IDirect3DSurface9* target,const std::ve
         must(d->SetVertexShader(original));
         must(d->SetVertexShaderConstantF(236,bank,11));
         assert(renderer.keepsModelState(original,&mirror,unchanged,false));
+        mirror.enabled=true;mirror.vertexShaderKnown=true;mirror.vertexShader=original;
+        std::fill_n(mirror.vsFloatKnown+236,11,true);
+        faults.shaderReads=faults.constantReads=0;
+        must(renderer.draw(Kind::Model,&mirror,unchanged,[]{return D3D_OK;},false));
+        assert(!faults.shaderReads&&!faults.constantReads);
+        mirror.vertexShaderKnown=false;
+        must(renderer.draw(Kind::Model,&mirror,unchanged,[]{return D3D_OK;},false));
+        assert(faults.shaderReads==1);
+        mirror.enabled=false;
         bank[0]=1.f;
         must(d->SetVertexShaderConstantF(236,bank,11));
         assert(!renderer.keepsModelState(original,&mirror,unchanged,false));
