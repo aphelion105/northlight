@@ -211,6 +211,22 @@ class ProjectHarness(unittest.TestCase):
         self.test.write_text('# northlight-test: requires=windows-gpu,zig\n')
         self.assertEqual(self.invoke('--suite','source','--list'),0)
         self.probe.assert_not_called();self.run.assert_not_called();self.assertFalse(self.output.exists())
+        self.assertEqual(self.stdout.getvalue().splitlines(),['test_sample.py\trequires=windows-gpu,zig\t'])   # no progress lines
+
+    def test_setup_steps_are_reported_before_the_first_result(self):
+        self.test.write_text('# northlight-test: requires=zig,client\n')
+        self.probe.side_effect=lambda name:'no client configured' if name=='client' else None
+        self.invoke('--suite','source')
+        lines=self.stdout.getvalue().splitlines()
+        setup='\n'.join(lines[:next(i for i,l in enumerate(lines) if l.startswith(('PASS ','SKIP ','FAIL ')))])
+        for expected in ('Checking repository layout...','Hashing 4 input files...','zig: available','client: unavailable: no client configured','1 not run'):
+            self.assertIn(expected,setup)
+
+    def test_running_tests_are_reported_while_waiting_for_results(self):
+        self.run.side_effect=lambda command,**kwargs:(time.sleep(0.3),subprocess.CompletedProcess([],0))[1]
+        with mock.patch.object(runner,'HEARTBEAT_SECONDS',0.05):
+            self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertRegex(self.stdout.getvalue(),r'still running after \d+m \d\ds: test_sample\.py \(\d+m \d\ds\)')
 
     def test_strict_skip_is_incomplete_not_pass(self):
         self.test.write_text('# northlight-test: requires=zig\n');self.probe.return_value='missing compiler'

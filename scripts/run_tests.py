@@ -138,6 +138,14 @@ def default_jobs(suite):
     return max(4, (os.cpu_count() or 4) // 2)
 
 
+HEARTBEAT_SECONDS = 30   # while tests run, list the ones still running this often
+
+
+def clock(seconds):
+    minutes, rest = divmod(round(seconds), 60)
+    return f'{minutes}m {rest:02d}s'
+
+
 def load_durations():
     """Seconds each test took last time, used to start the longest first; {} if unreadable."""
     try:
@@ -328,8 +336,20 @@ def main(argv=None):
     if args.record and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', args.record):
         ap.error('--record must be a version name, not a path.')
 
+    quiet = bool(args.list or args.verify_report or args.update_discovery)   # their output is the result
+
+    def step(label):
+        """Announce a setup step on one line; the returned function ends the line with its duration."""
+        if quiet:
+            return lambda note='': None
+        print(f'{label}...', end='', flush=True)
+        begun = time.perf_counter()
+        return lambda note='': print(f' {note + " " if note else ""}({time.perf_counter() - begun:.1f}s)', flush=True)
+
+    done = step('Checking repository layout')
     files = check_layout.git_files()
     problems = check_layout.check(files)
+    done('failed' if problems else '')
     if problems:
         print('\n'.join(['check_layout failed:', *problems]), file=sys.stderr)
         return 2
@@ -393,20 +413,29 @@ def main(argv=None):
     else:
         if fp.fixture_cache_dir() is not None:   # fixed here: a script that moves NORTHLIGHT_OUT keeps the shared cache
             os.environ['NORTHLIGHT_FIXTURE_CACHE'] = str(fp.fixture_cache_dir())
-        try:
-            fp.prune_fixture_cache()
-        except OSError:
-            pass
+            done = step('Pruning the fixture cache')
+            try:
+                fp.prune_fixture_cache()
+            except OSError:
+                pass
+            done()
     prefix = [] if args.no_nice or not shutil.which('nice') else ['nice', '-n', '15']
+    done = step(f'Hashing {len(set(files))} input files')
     before =input_snapshot(files)
     git_before = git_state()
+    done()
 
     def safe_probe(requirement):
+        begun = time.perf_counter()
         try:
-            return probe(requirement)
+            why = probe(requirement)
         except (fp.Missing, OSError, subprocess.SubprocessError) as e:
-            return f'prerequisite probe failed: {e}'
+            why = f'prerequisite probe failed: {e}'
+        print(f'  {requirement}: {"unavailable: " + why if why else "available"} ({time.perf_counter() - begun:.1f}s)', flush=True)
+        return why
     wanted = list(dict.fromkeys(r for t in tests for r in info[t][0]))
+    if wanted:
+        print(f'Checking requirements: {", ".join(wanted)}', flush=True)
     with cf.ThreadPoolExecutor(max_workers=max(1, len(wanted))) as ex:
         probes = dict(zip(wanted, ex.map(safe_probe, wanted)))
     plan, results = [], {}
@@ -436,6 +465,19 @@ def main(argv=None):
             total['fixture_cache_hits'] += sum(r['hits'] for r in records)
             total['fixture_cache_misses'] += sum(r['misses'] for r in records)
 
+    running = {}   # test (or '<test> (build)') -> start time; guarded by builds_lock
+    stop_heartbeat = threading.Event()
+
+    def heartbeat():
+        """Until the last result, every HEARTBEAT_SECONDS name the tests still running, longest first."""
+        while not stop_heartbeat.wait(HEARTBEAT_SECONDS):
+            now = time.perf_counter()
+            with builds_lock:
+                busy = sorted(running.items(), key=lambda item: item[1])
+            if busy:
+                print(f'... still running after {clock(now - started)}: '
+                      + ', '.join(f'{name} ({clock(now - since)})' for name, since in busy), flush=True)
+
     def run(item, build_only=False):
         """One test; with build_only just its fixture builds (NORTHLIGHT_TEST_BUILD_ONLY), in a folder of their own."""
         t, flags = item
@@ -445,6 +487,9 @@ def main(argv=None):
         if build_only:
             env['NORTHLIGHT_TEST_BUILD_ONLY'] = '1'
         start = time.perf_counter()
+        label = t.name + (' (build)' if build_only else '')
+        with builds_lock:
+            running[label] = start
         log = out_root / 'logs' / (t.stem + ('.build' if build_only else '') + '.log')
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open('xb') as output:
@@ -460,6 +505,9 @@ def main(argv=None):
             except Exception as e:   # one broken test must not cancel the rest of the run
                 status = 'FAIL'
                 output.write((f'{type(e).__name__}: {e}\n').encode('utf-8', errors='replace'))
+            finally:
+                with builds_lock:
+                    running.pop(label, None)
         note_builds(t.name, folder)
         if build_only and status == 'PASS':
             shutil.rmtree(folder, ignore_errors=True)   # the objects are cached; the exe is relinked by the real run
@@ -493,6 +541,7 @@ def main(argv=None):
           f'{len(results)} not run; logs in {out_root.relative_to(fp.REPO) if fp.REPO in out_root.parents else out_root}', flush=True)
     jobs = args.jobs or default_jobs(args.suite)
     build_seconds = {}
+    threading.Thread(target=heartbeat, daemon=True).start()
     with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
         try:
             submitted = {ex.submit(run, item, build_only): build_only for item, build_only in pool}
@@ -516,6 +565,7 @@ def main(argv=None):
         name, res = run(item)
         results[name] = res
         print(f'{res[0]:7} {name}', flush=True)
+    stop_heartbeat.set()
 
     save_durations({**history, **build_seconds, **{t.name: round(results[t.name][1], 2) for t, _ in plan}})
     out_root.mkdir(parents=True, exist_ok=True)
@@ -549,8 +599,7 @@ def main(argv=None):
         status, _, note = results[name]
         if status != 'PASS':
             print(f'{status:7} {name}: {note}')
-    minutes, rest = divmod(round(seconds), 60)
-    print(' '.join(f'{k}={v}' for k, v in counts.items()) + f' in {minutes}m {rest:02d}s  ({out_root / "results.tsv"})')
+    print(' '.join(f'{k}={v}' for k, v in counts.items()) + f' in {clock(seconds)}  ({out_root / "results.tsv"})')
     print(f'{overall}: {out_root / "results.json"}' + (f'; inputs changed: {changed}' if stale else ''))
     return exit_code
 
