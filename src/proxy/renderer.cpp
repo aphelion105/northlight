@@ -4801,6 +4801,9 @@ public:
         if(diagnostics())crowdVisibility.poll(frame,[](const char* format,auto... args){logf(format,args...);});
         if(diagnostics()||earlyCrowd.full())
             earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);},world?world->takeCrowdSeeded():0);
+#ifndef _WIN64
+        if(world)world->reportPoseTrial(frame);
+#endif
 #endif
         if(materialProfile)materialProfile->poll();if(world)world->pollMaterialProfile();pollProjectedAudit();
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)

@@ -95,6 +95,14 @@
         // constant epoch. Keep single-bone packets on their normal path to
         // retain instancing metadata. Unknown transforms still run the worker.
         static const bool sharePose=std::getenv("NORTHLIGHT_CROWD_PLAN")!=nullptr;
+#ifndef _WIN64
+        if(NorthlightPoseBounds::trial()!=NorthlightPoseBounds::PoseTrial::Off&&items.size()==replays.size())
+            for(size_t i=0;i<items.size();++i){
+                const auto& p=*replays[i];
+                if(p.replayView.ready()&&p.program&&p.program->kernel.singleSkin()==bool(p.replayView.paletteSpan))
+                    items[i].replay=p.replayView;
+            }
+#endif
         if(sharePose&&items.size()==replays.size())for(size_t i=0;i<items.size();++i){
             const auto& p=*replays[i];
             if(p.materialViewBounds.valid&&p.program&&!p.program->kernel.singleSkin()&&items[i].owner)
@@ -123,6 +131,9 @@
         NorthlightReplayBoundsJob::apply(replayBoundsWorker.items(),replays,!result.failed);
 #ifdef NORTHLIGHT_PROFILE_BUILD
         if(!result.failed)crowdSeeded+=result.totals.seeded;
+#ifndef _WIN64
+        if(!result.failed)poseStats.add(result.totals.poses);
+#endif
 #endif
         replayBoundsResolved=true;
         pointBoundsValid=result.failed?0:result.totals.valid;pointBoundVertices=result.totals.boundVertices;pointBoundOperations=result.totals.boundOperations;

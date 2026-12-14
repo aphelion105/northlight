@@ -30,13 +30,46 @@ struct Item {
     NorthlightReplayBounds::Bounds bounds;NorthlightReplayBounds::WorkInfo work; // results
 #ifdef NORTHLIGHT_PROFILE_BUILD
     NorthlightReplayBounds::Bounds view{};
+#ifndef _WIN64
+    NorthlightReplayBounds::SkinEnvelope::ReplayView replay;
+#endif
 #endif
 };
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+struct PoseStats {
+    unsigned offered=0,compared=0,unknown=0,conflicts=0,reused=0,failed=0;
+    void add(const PoseStats& other){
+        offered+=other.offered;compared+=other.compared;unknown+=other.unknown;
+        conflicts+=other.conflicts;reused+=other.reused;failed+=other.failed;
+    }
+    void evaluate(Item& item,const float* inverse,bool verify){
+        if(!item.replay.ready()||!item.owner||!item.prepared)return;
+        ++offered;
+        NorthlightReplayBounds::Bounds box;
+        if(!item.replay.project(inverse,box)){++failed;return;}
+        if(verify){
+            // A budget miss is not evidence that the two paths agree.
+            if(!item.bounds.valid){++unknown;return;}
+            ++compared;
+            conflicts+=item.work.weightedPaletteEnd!=item.replay.paletteEnd||
+                item.work.paletteSpan!=item.replay.paletteSpan||item.work.paletteFirst!=item.replay.paletteFirst||
+                std::memcmp(box.low,item.bounds.low,sizeof box.low)||std::memcmp(box.high,item.bounds.high,sizeof box.high);
+            return;
+        }
+        item.bounds=box;item.work.kind=NorthlightReplayBounds::WorkKind::Cheap;
+        item.work.skin=item.replay.paletteEnd!=0;item.work.weightedPaletteEnd=item.replay.paletteEnd;
+        item.work.paletteSpan=item.replay.paletteSpan;item.work.paletteFirst=item.replay.paletteFirst;++reused;
+    }
+};
+#endif
 struct Totals {
     size_t cheapVisited=0,heavyVisited=0,buildVisited=0,reservedCheapVisited=0,boundVertices=0,boundOperations=0;
     unsigned valid=0,nearStops=0; // phases whose near walk ended on its half of the budget
 #ifdef NORTHLIGHT_PROFILE_BUILD
     unsigned seeded=0;
+#ifndef _WIN64
+    PoseStats poses;
+#endif
 #endif
 };
 // pointCalculateReplayBounds' schedule over pre-resolved items. Metadata was
@@ -55,6 +88,13 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
         t.valid+=item.bounds.valid;
     }
     t.seeded=t.valid;
+#ifndef _WIN64
+    const bool verify=NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Verify;
+    if(!verify&&NorthlightPoseBounds::trial()!=NorthlightPoseBounds::PoseTrial::Off){
+        for(auto& item:items)if(!item.bounds.valid)t.poses.evaluate(item,inverseView,false);
+        t.valid+=t.poses.reused;
+    }
+#endif
 #endif
     const auto live=[&]{return !cancel||!cancel->load(std::memory_order_relaxed);};
     const auto visit=[&](size_t index,unsigned phase){
@@ -113,6 +153,9 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
     const auto cold=[&](size_t index){return !items[index].bounds.valid&&items[index].work.kind==WorkKind::Cold;};
     if(t.buildVisited||cache.hasPendingBuild())NorthlightReplaySchedule::finishCold(count,cache.buildStart(count),cache,cheapBudget,heavyBudget,buildBudget,live,visit,cold);
     t.boundVertices=buildBudget.vertices;t.boundOperations=cheapBudget.operations+heavyBudget.operations+buildBudget.operations;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    if(verify)for(auto& item:items)t.poses.evaluate(item,inverseView,true);
+#endif
     return t;
 }
 // Render thread, before start(): clears each packet's per-frame results and
@@ -125,6 +168,9 @@ template<class Packets,class Resolve> bool gather(std::vector<Item>& items,Packe
         item.owner=p.shared;item.constants=p.constants;item.bounds={};item.work={};item.prepared.reset();if(priority)priority->consider(i,p.position(),p.selfShadow);
 #ifdef NORTHLIGHT_PROFILE_BUILD
         item.view={};
+#ifndef _WIN64
+        item.replay.reset();
+#endif
 #endif
         if(!p.shared)continue;
         if(!resolved||p.originalShader!=shader||p.decl!=decl){shader=p.originalShader;decl=p.decl;prepared=resolve(p.originalShader,p.decl);resolved=true;}

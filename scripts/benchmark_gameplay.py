@@ -221,7 +221,7 @@ def crowd_entry_report(lines, timing, mode):
             'total': dict(totals), 'skipped_fraction': totals['skipped'] / totals['eligible']}
 
 
-def m2_admission_pairs(intervals):
+def m2_admission_pairs(intervals, candidate='skip'):
     """Use complete 32-frame pairs. Discard three transition intervals per arm."""
     data = dict(intervals)
     if not data or len(data) != len(intervals):
@@ -235,8 +235,43 @@ def m2_admission_pairs(intervals):
     if not pairs:
         raise ValueError('No complete M2 timing pairs')
     return {'pairs': len(pairs), 'intervals_per_arm': len(pairs) * 13,
-            'control_ms': mean(a for a, _ in pairs), 'skip_ms': mean(b for _, b in pairs),
-            'skip_wins': sum(b < a for a, b in pairs)}
+            'control_ms': mean(a for a, _ in pairs), candidate + '_ms': mean(b for _, b in pairs),
+            candidate + '_wins': sum(b < a for a, b in pairs)}
+
+
+def m2_pose_report(lines, timing, mode):
+    """Keep unknown reference bounds distinct from bit-exact comparisons."""
+    first, last = timing['first_present'], timing['last_present']
+    totals, seen = Counter(), set()
+    keys = ('offered', 'compared', 'unknown', 'conflicts', 'reused', 'failed')
+    if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+        raise ValueError('Missing offscreen native D3D9 host')
+    for line in lines:
+        if not line.startswith('M2_POSE '):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame, active = int(row['frame']), int(row['active'])
+            counts = {key: int(row[key]) for key in keys}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Incomplete pose counters') from error
+        if counts['conflicts'] or counts['failed'] or min(counts.values()) < 0:
+            raise ValueError(f'Unsafe pose reuse at frame {frame}')
+        if not first <= frame <= last:
+            continue
+        expected = mode == 'reuse' or (mode == 'rotate' and (frame // 16) % 2 == 1)
+        if (frame in seen or active != expected or
+                counts['reused'] != (counts['offered'] if active else 0) or
+                counts['compared'] + counts['unknown'] != (counts['offered'] if mode == 'verify' else 0) or
+                (not active and mode != 'verify' and counts['offered'])):
+            raise ValueError(f'Inconsistent pose reuse at frame {frame}')
+        seen.add(frame)
+        totals.update(counts)
+        totals['active_frames'] += active
+    if (len(seen) != last - first + 1 or not totals['compared' if mode == 'verify' else 'reused'] or
+            (mode == 'rotate' and totals['active_frames'] == len(seen))):
+        raise ValueError('Incomplete pose window')
+    return {'mode': mode, 'frames': len(seen), 'total': dict(totals)}
 
 
 def m2_admission_report(lines, timing, mode):
@@ -1481,6 +1516,8 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_CROWD_ENTRY'] = args.profile_crowd_entry
     if getattr(args, 'profile_m2_admission', None):
         env['NORTHLIGHT_M2_ADMISSION'] = args.profile_m2_admission
+    if getattr(args, 'profile_m2_pose', None):
+        env['NORTHLIGHT_M2_POSE'] = args.profile_m2_pose
     if getattr(args, 'profile_crowd_plan', False):
         env['NORTHLIGHT_CROWD_PLAN'] = '1'
         report['profile_crowd_plan'] = True
@@ -1815,6 +1852,10 @@ def measure(args, scene, output, client, report):
                         renderer_lines, report['present_timing'], args.profile_m2_admission)
                     if args.profile_m2_admission == 'rotate':
                         report['m2_admission']['comparison'] = m2_admission_pairs(intervals)
+                if getattr(args, 'profile_m2_pose', None):
+                    report['m2_pose'] = m2_pose_report(renderer_lines, report['present_timing'], args.profile_m2_pose)
+                    if args.profile_m2_pose == 'rotate':
+                        report['m2_pose']['comparison'] = m2_admission_pairs(intervals, 'reuse')
                 if getattr(args, 'profile_crowd_entry', None):
                     report['crowd_entry'] = crowd_entry_report(renderer_lines, report['present_timing'], args.profile_crowd_entry)
                     if getattr(args, 'profile_crowd_plan', False):
@@ -2143,8 +2184,11 @@ def main():
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
-    parser.add_argument('--profile-m2-admission', choices=('verify', 'skip', 'rotate'),
-                        help='Audit or measure early rejection of unavailable normal maps on the private desktop')
+    m2 = parser.add_mutually_exclusive_group()
+    m2.add_argument('--profile-m2-pose', choices=('verify', 'reuse', 'rotate'),
+                    help='Audit or reuse M2 pose intervals for shadows on the private desktop')
+    m2.add_argument('--profile-m2-admission', choices=('verify', 'skip', 'rotate'),
+                    help='Audit or measure early rejection of unavailable normal maps on the private desktop')
     parser.add_argument('--profile-crowd-plan', action='store_true',
                         help='Use worker-planned crowd queries and share current pose bounds on the private desktop')
     parser.add_argument('--profile-crowd-entry', choices=('verify', 'cull'),
@@ -2287,11 +2331,12 @@ def main():
             parser.error('--profile-crowd-video requires 3840x2160')
         if not args.profile_crowd_entry:
             args.profile_crowd_visibility = True
-    if args.profile_m2_admission:
+    if args.profile_m2_admission or args.profile_m2_pose:
         if (args.case != 'x86-native' or args.desktop != 'private' or args.scene != ['crowd128'] or
                 args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or
                 args.profile_crowd_entry or args.profile_crowd_visibility or args.shader_pixels):
-            parser.error('--profile-m2-admission requires a private 4K x86-native crowd128 run with --effects 1')
+            flag = '--profile-m2-admission' if args.profile_m2_admission else '--profile-m2-pose'
+            parser.error(flag + ' requires a private 4K x86-native crowd128 run with --effects 1')
         args.present_intervals = True
     if args.profile_crowd_plan and (not args.profile_crowd_entry or args.desktop != 'private'):
         parser.error('--profile-crowd-plan requires --profile-crowd-entry on the private desktop')

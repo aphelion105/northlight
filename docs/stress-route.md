@@ -125,6 +125,25 @@ reduce queue carryover. The full Present CSV still contains all intervals.
 Use `--profile-m2-admission skip` for a continuous trial. The native
 camera draw, normal receiver and world capture remain enabled throughout.
 
+### Check shared M2 pose intervals
+
+Replace `--profile-crowd-visibility` in the private 4K command with
+`--profile-m2-pose verify`. Use the x86 profiling DLL and keep
+`--effects 1`. Run camera occlusion and early admission separately.
+The material pass exports the intermediate view-space intervals of
+weighted bodies and single-group attachments. The worker projects them
+with its own inverse view and compares all six float bounds and the
+palette ranges against the ordinary shadow calculation. A missing
+reference is counted as `unknown`. A mismatch, a projection failure,
+missing frames or zero comparisons fail verification.
+
+On the same DLL use `--profile-m2-pose rotate` for paired 16-frame
+blocks, or `--profile-m2-pose reuse` for continuous reuse. The
+`m2_pose` report uses the same transition trim as early admission.
+`reused` counts replay bounds calculations avoided. A single actor can
+contribute many packets. The experiment keeps the normal camera draw
+and lets shadow and light passes decide visibility independently.
+
 ### Record the crowd
 
 For frame-by-frame inspection add `--profile-crowd-video` to the 4K command.

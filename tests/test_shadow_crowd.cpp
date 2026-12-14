@@ -131,10 +131,39 @@ static void entryBounds(){
         Budget budget;Bounds result;
         assert(cache.calculatePrepared(*key,*source,source,bank,basis,budget,result)==Status::Valid);
         assert(cache.singleView(*key,source,shape));
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        auto typed=std::make_shared<Mesh>();typed->vertexCount=6;typed->primitiveCount=2;
+        typed->topology=D3DPT_TRIANGLELIST;
+        auto& bytes=typed->streams[0];bytes.stride=20;bytes.bytes.resize(120);
+        for(unsigned i=0;i<6;++i){
+            std::memcpy(bytes.bytes.data()+20*i,stream.bytes.data()+16*i,12);
+            bytes.bytes[20*i+16]=74;
+        }
+        D3DVERTEXELEMENT9 layout[]={decl[0],decl[1],decl[2]};layout[1].Offset=16;
+        auto typedKey=EnvelopeCache::prepareProgram(p,layout,3);assert(typedKey);
+        EnvelopeCache aligned(true);aligned.beginFrame(false);
+        Item item;item.owner=typed;item.prepared=typedKey;
+        PoseStats audit;
+        const float basis2[]={.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0,100,-777,55,1};
+#endif
         for(unsigned pose=0;pose<64;++pose){
             for(unsigned row:{31u,253u})for(unsigned i=0;i<12;++i)
                 bank[4*row+i]=std::sin(float(pose+row+17*i))*(i%4==3?100.f:2.f);
             assert(shape.evaluate(bank,result)&&result.valid);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            Bounds material;
+            assert(aligned.calculatePrepared(*typedKey,*typed,typed,bank,basis,budget,material,
+                   EnvelopeCache::Stage::All,nullptr,nullptr,&item.replay)==Status::Valid);
+            assert(!item.replay.paletteEnd&&item.replay.paletteFirst==74&&item.replay.paletteSpan==75);
+            assert(cache.calculatePrepared(*typedKey,*typed,typed,bank,basis2,budget,item.bounds,
+                   EnvelopeCache::Stage::All,&item.work)==Status::Valid);
+            audit.evaluate(item,basis2,true);assert(audit.compared==pose+1&&!audit.conflicts);
+            item.work={};audit.evaluate(item,basis2,false);
+            assert(item.work.paletteFirst==74&&item.work.paletteSpan==75&&!item.work.weightedPaletteEnd);
+            assert(aligned.calculatePrepared(*key,*source,source,bank,basis,budget,material,
+                   EnvelopeCache::Stage::All,nullptr,nullptr,&item.replay)==Status::Valid);
+            assert(!item.replay.ready());
+#endif
             std::vector<Position> points;
             assert(worldPositions(p,*source,decl,3,bank,basis,points)&&points.size()==6);
             for(const auto& v:points){
@@ -201,6 +230,42 @@ static void weightedEntryBounds(){
         for(const auto& def:p.definitions)std::memcpy(resolved+4*def.reg,def.value.data(),16);
         assert(reference.evaluate(resolved,basis,oracle));
         assert(!std::memcmp(result.low,oracle.low,12)&&!std::memcmp(result.high,oracle.high,12));
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        // The aligned material path must preserve its own rounded result,
+        // while the shadow worker gets the exact independent replay interval.
+        Item item;item.owner=source;item.prepared=key;
+        const auto equal=[](const Bounds& a,const Bounds& b){
+            return a.valid&&b.valid&&!std::memcmp(a.low,b.low,12)&&!std::memcmp(a.high,b.high,12);
+        };
+        EnvelopeCache aligned(true);aligned.beginFrame(false);
+        Bounds material,shared;
+        assert(aligned.calculatePrepared(*key,*source,source,bank,basis,budget,shared,
+               EnvelopeCache::Stage::All,nullptr,nullptr,&item.replay)==Status::Valid);
+        assert(reference.evaluate(resolved,basis,material,nullptr,nullptr,true)&&equal(material,shared));
+        assert(item.replay.paletteEnd==75&&item.replay.project(basis,result)&&equal(result,oracle));
+        PoseStats audit;
+        audit.evaluate(item,basis,true);assert(audit.unknown==1&&!item.bounds.valid);
+        audit.evaluate(item,basis,false);assert(audit.reused==1&&item.work.weightedPaletteEnd==75&&equal(item.bounds,oracle));
+        audit.evaluate(item,basis,true);assert(audit.compared==1&&!audit.conflicts);
+        item.work.weightedPaletteEnd=74;
+        audit.evaluate(item,basis,true);assert(audit.conflicts==1);
+        item.work.weightedPaletteEnd=75;item.bounds.low[0]=std::nextafter(item.bounds.low[0],-INFINITY);
+        audit.evaluate(item,basis,true);assert(audit.conflicts==2);
+        float transform[]={.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0,100,-777,55,1};
+        for(unsigned n=0;n<128;++n){
+            for(unsigned row:{31u,34u,253u})for(unsigned i=0;i<12;++i)
+                resolved[4*row+i]=std::sin(float(n+row*7+13*i))*(i%4==3?400.f:4.f);
+            assert(reference.evaluate(resolved,basis,material,nullptr,nullptr,true));
+            assert(reference.evaluate(resolved,basis,shared,nullptr,nullptr,true,&item.replay)&&equal(material,shared));
+            assert(reference.evaluate(resolved,transform,oracle));
+            assert(item.replay.project(transform,result)&&equal(result,oracle));
+        }
+        transform[3]=1;assert(!item.replay.project(transform,result)&&!result.valid);
+        transform[3]=0;assert(reference.evaluate(resolved,transform,shared,nullptr,nullptr,true,&item.replay));
+        assert(!item.replay.paletteEnd&&!item.replay.project(basis,result));
+        resolved[4*254]=NAN;
+        assert(!reference.evaluate(resolved,basis,shared,nullptr,nullptr,true,&item.replay)&&!item.replay.paletteEnd);
+#endif
     }
 }
 

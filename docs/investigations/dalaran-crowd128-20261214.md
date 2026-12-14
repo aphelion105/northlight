@@ -592,6 +592,58 @@ not establish a reliable production gain. The remaining gap to 55 FPS
 is about 10.36 ms. Skipping unsuccessful material calls alone cannot
 close that gap.
 
+### Sharing current skin intervals with the shadow worker
+
+The Forever M2 compute shader writes deformed positions for reuse.
+For D3D9 we tested the same idea at the CPU boundary between material
+admission and shadow replay. This experiment shares three view-space
+intervals with their rounding errors and the exact palette range for
+one draw. It does not import shader code or cache a pose across frames.
+The material pass keeps its aligned bounds. The shadow worker applies
+its own inverse view to the intermediate intervals, preserving the
+ordinary replay projection. Transforming the final rounded material
+box would produce different bounds.
+
+The first weighted-only attempt had zero matches in 329 timed frames.
+The second used the skin kernel classification and matched about one
+packet per frame. Only 334 of the 14,692 received packets shared the
+same mesh object. Separately retained snapshots can represent the same
+draw. The final trial accepts an identical owner or the complete tracked
+source key and equal vertex count. It also checks the shader, declaration,
+held constant epoch and patch mode. Single-bone attachments qualify only
+when a single typed group supplies the entire interval. Other inputs
+take the usual worker path. The camera, hybrid material and normal passes
+never consume the new intervals.
+
+On the private desktop, the final verification ran the regular worker
+for all 337 timed frames. All 96,120 comparisons matched bit for bit
+across six bounds and all three palette fields. No timed reference was
+missing. This checks the inputs to shadow and light culling. It does not
+establish full-frame image parity.
+
+Three launches alternated regular and reuse blocks on the same x86
+profiling DLL. They used native D3D9, Quality, 3840 × 2160, one sample,
+128 equipped actors, no frame cap and `gxFixLag=1`. The camera stayed
+fixed. Camera rejection and early material admission were disabled.
+GI, fog and shadows stayed enabled. As above, discard three transition
+intervals from each 16-frame block and use only complete pairs.
+
+| Launch | Complete pairs | Regular | Shared intervals | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 10 | 28.836 ms | 28.714 ms | 4 |
+| 2 | 9 | 28.959 ms | 28.813 ms | 5 |
+| 3 | 9 | 29.273 ms | 28.859 ms | 8 |
+| Pooled | 28 | 29.016 ms | 28.792 ms | 17 |
+
+Across 518 active frames, 143,225 replay packets reused intervals
+(276.5 per frame). The 364 matched intervals per arm give 34.46 and
+34.73 FPS equivalent. The 95th percentile fell from 31.01 to 30.54 ms.
+Keeping all transition intervals reduced the difference from 0.224 to
+0.191 ms. The result is too small to enable in production. This work
+mainly relieves the asynchronous bounds worker. It leaves the original
+M2 submissions and their per-draw setup in place. The gap to 55 FPS
+is still 10.61 ms per frame.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

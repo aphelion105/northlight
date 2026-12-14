@@ -912,6 +912,9 @@ private:
     struct Replay {
         IDirect3DVertexShader9* shader=nullptr,*originalShader=nullptr;
         NorthlightReplayBounds::Bounds pointBounds,materialViewBounds;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        NorthlightReplayBounds::SkinEnvelope::ReplayView replayView;
+#endif
         NorthlightReplayBounds::WorkInfo boundsWork; // scheduling hint; cleared every frame, never an identity proof
         std::shared_ptr<const NorthlightReplayBounds::Prepared> boundsPrepared;
         IDirect3DVertexDeclaration9* decl=nullptr;
@@ -4172,6 +4175,22 @@ public:
             captureShortfall=true;return;
         }
         p->materialViewBounds={};
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        p->replayView.reset();
+        if(kind==2&&pose&&pose->replay.ready()&&borrowSource&&p->shared&&*capturedSource){
+            auto& probe=NorthlightPoseBounds::probe;++probe.received;
+            const auto& mesh=**capturedSource;
+            // Independently retained snapshots need the full tracked key,
+            // including resource revisions, declaration and draw ranges.
+            const bool same=p->shared==*capturedSource||
+                (mesh.vertexCount==p->shared->vertexCount&&NorthlightSourceIdentity::same(mesh.sourceIdentity,p->shared->sourceIdentity));
+            const bool exact=pose->matches(&mesh,current,p->decl,p->constantStamp);
+            probe.same+=same;probe.stamp+=exact;
+            if(same&&exact&&constantEpochSource.attached()&&constantEpochSource.mirror->heldByThisThread()&&d->GetNPatchMode()==0){
+                p->replayView=pose->replay;++probe.accepted;
+            }
+        }
+#endif
         if(kind==2&&pose&&pose->bounds.valid&&borrowSource&&p->shared&&p->shared==*capturedSource&&
            constantEpochSource.attached()&&constantEpochSource.mirror->heldByThisThread()&&
            pose->matches(p->shared.get(),current,p->decl,p->constantStamp)&&d->GetNPatchMode()==0)
@@ -4223,6 +4242,18 @@ public:
     size_t crowdCaptureCount()const{return replays.size();}
     bool crowdPoseAccepted()const{return !replays.empty()&&replays.back()->materialViewBounds.valid;}
     unsigned takeCrowdSeeded(){const auto n=crowdSeeded;crowdSeeded=0;return n;}
+#ifndef _WIN64
+    NorthlightReplayBoundsJob::PoseStats poseStats;
+    void reportPoseTrial(unsigned frame){
+        if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)return;
+        auto& probe=NorthlightPoseBounds::probe;
+        logf("M2_POSE frame=%u active=%u offered=%u compared=%u unknown=%u conflicts=%u reused=%u failed=%u checked=%u skin=%u computed=%u published=%u received=%u same=%u stamp=%u accepted=%u",
+             frame,unsigned(NorthlightPoseBounds::reuse(frame)),poseStats.offered,poseStats.compared,
+             poseStats.unknown,poseStats.conflicts,poseStats.reused,poseStats.failed,
+             probe.checked,probe.skin,probe.computed,probe.published,probe.received,probe.same,probe.stamp,probe.accepted);
+        poseStats={};probe={};
+    }
+#endif
     template<class Metadata,class Source,class Identity> bool crowdCaptureBounds(IDirect3DVertexShader9* vs,NorthlightReplayBounds::EnvelopeCache& envelopes,Metadata& metadata,
                             NorthlightReplayBounds::Budget& budget,NorthlightReplayBounds::Bounds& view,
                             bool captured,NorthlightDrawSnapshot::Frame& resident,const NorthlightDrawSnapshot::Draw& draw,

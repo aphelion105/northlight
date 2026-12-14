@@ -1206,6 +1206,24 @@ class StressRouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.m2_admission_report([host, skip], pair, 'rotate')
 
+    def test_m2_pose_requires_exact_reference_and_offscreen_evidence(self):
+        host = 'OFFSCREEN private client hidden HAL host ready=1'
+        row = 'M2_POSE frame=15 active=0 offered=4 compared=3 unknown=1 conflicts=0 reused=0 failed=0'
+        control = 'M2_POSE frame=15 active=0 offered=0 compared=0 unknown=0 conflicts=0 reused=0 failed=0'
+        reuse = 'M2_POSE frame=16 active=1 offered=4 compared=0 unknown=0 conflicts=0 reused=4 failed=0'
+        verify = dict(first_present=15, last_present=15)
+        pair = dict(first_present=15, last_present=16)
+        self.assertEqual(bench.m2_pose_report([host, row], verify, 'verify')['total']['compared'], 3)
+        self.assertEqual(bench.m2_pose_report([host, control, reuse], pair, 'rotate')['total']['reused'], 4)
+        for bad in ([row], [host], [host, row, row], [host, control], [host, row.replace('unknown=1', 'unknown=2')],
+                    [host, row.replace('compared=3 unknown=1', 'compared=0 unknown=4')],
+                    [host, row.replace('failed=0', 'failed=1')], [host, row.replace('conflicts=0', 'conflicts=1')]):
+            with self.assertRaises(ValueError):
+                bench.m2_pose_report(bad, verify, 'verify')
+        for bad in ([host, reuse], [host, row, reuse], [host, control, reuse.replace('reused=4', 'reused=3')]):
+            with self.assertRaises(ValueError):
+                bench.m2_pose_report(bad, pair, 'rotate')
+
     def test_crowd_plan_requires_matching_queries_and_pose_transfers(self):
         timing = dict(first_present=101, last_present=131)
         entry = 'CROWD_ENTRY frame=107 queries=2 issued=6 retained=1'
