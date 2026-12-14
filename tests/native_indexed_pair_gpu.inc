@@ -84,8 +84,26 @@ static void nativeIndexedPairs(PaletteDevice& d){
             state.renderStates[key]=key!=D3DRS_ALPHABLENDENABLE;
         }
         assert(!state.knownAlphaDepthWriter());
+        Ref<IDirect3DTexture9> diffuse;
+        must(d.CreateTexture(2,2,1,0,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,diffuse.out(),nullptr));
+        state.textures[0]=diffuse.p;state.textureKnown[0]=true;
+        state.targets[0]=target.p;state.targetKnown[0]=true;
+        state.viewport={0,0,size,size,0,1};state.viewportKnown=true;
+        auto scene=[&]{return state.heldSceneDiffuse(target.p,size,size);};
+        assert(!scene());
         MirrorGuard guard(state.gate,MirrorSite::Device);
         assert(state.knownAlphaDepthWriter());
+        assert(scene()==diffuse.p);
+        assert(!state.heldSceneDiffuse(coverageTarget.p,size,size));
+        assert(!state.heldSceneDiffuse(target.p,size+1,size));
+        assert(!state.heldSceneDiffuse(target.p,size,size+1));
+        for(auto* known:{&state.targetKnown[0],&state.textureKnown[0],&state.viewportKnown}){
+            *known=false;assert(!scene());*known=true;
+        }
+        ++state.targetWrites;assert(!scene());--state.targetWrites;
+        ++state.viewportWrites;assert(!scene());--state.viewportWrites;
+        ++state.rawDepth;assert(!scene());--state.rawDepth;
+        assert(scene()==diffuse.p);
         for(auto key:keys){
             state.renderStateKnown[key]=false;
             assert(!state.knownAlphaDepthWriter());
@@ -95,6 +113,7 @@ static void nativeIndexedPairs(PaletteDevice& d){
             state.renderStates[key]^=1;
         }
         state.recording=true;
+        assert(!scene());
         assert(!state.knownAlphaDepthWriter());
     }
     enum class Split {None, Barrier, Stencil, Operation, Shared, Serial, Observe};

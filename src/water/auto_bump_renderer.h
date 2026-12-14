@@ -39,6 +39,7 @@ class NorthlightAutoBump {
     NorthlightAutoNormalCache& normals;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
     MaterialRefusalProfile refusalProfile;
+    ModelAdmissionTrial admissionTrial;
 #endif
 #if defined(_WIN32) && !defined(_WIN64)
     bool earlyModelRefusal=false;
@@ -915,6 +916,8 @@ public:
 #endif
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
         refusalProfile.finish(frames);
+        if(admissionTrial.mode!=ModelAdmissionTrial::Off&&drawStateSource)
+            admissionTrial.finish(drawStateSource->constantMirror()->gate.frame.load(std::memory_order_relaxed));
 #endif
         drop(sceneColor.owner);drop(sceneDepth.owner);
         deferredDiscarded+=unsigned(deferred.size());clearDeferred();
@@ -1057,6 +1060,31 @@ public:
         P::Scope timing(profile,P::Admission,profileTag);if(profile)profile->count(P::Candidates);
         float nearestDepth=0,farthestDepth=INFINITY;bool rangeAttempted=false;
         const auto* sourceMirror=drawStateSource?drawStateSource->constantMirror():nullptr;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN32) && !defined(_WIN64)
+        ModelAdmissionTrial::Check admissionCheck{nullptr,materialAttempt,source};
+        // A compiled normal-only model with no remaining source handoff
+        // cannot contribute once a stable map miss is guaranteed. Decide
+        // before gathering seven raster states, the pixel pair and range.
+        if(sourceMirror&&admissionTrial.mode!=ModelAdmissionTrial::Off&&
+           (admissionTrial.mode==ModelAdmissionTrial::Verify||
+            admissionTrial.active(sourceMirror->gate.frame.load(std::memory_order_relaxed)))&&
+           domain==4&&modes[3]==1&&!modelMinPixels&&v->second.patched&&geometry&&!userMemory&&
+           geometry->draw.indexed&&width==sceneColor.desc.Width&&
+           heightPixels==sceneColor.desc.Height&&captureNeeded(4)){
+            auto* diffuse=sourceMirror->heldSceneDiffuse(sceneColor.owner,width,heightPixels);
+            if(diffuse&&sourceMirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&
+               sourceMirror->renderStates[D3DRS_ZWRITEENABLE]&&normals.cannotAdmit(diffuse,true)&&
+               displacement.rangeCannotPublish(original,*geometry,sourceMirror,true)){
+                ++admissionTrial.proposed;
+                if(admissionTrial.mode==ModelAdmissionTrial::Verify)admissionCheck.trial=&admissionTrial;
+                else{
+                    ++admissionTrial.skipped;materialAttempt.result=P::NormalRefused;
+                    if(profile)profile->count(P::EarlyNormalRefused);
+                    return;
+                }
+            }
+        }
+#endif
         NorthlightAutoDisplacement::CaptureSource geometrySource;
         const auto handoff=[&]{
             if(source&&geometrySource.mesh&&geometrySource.declaration){source->setGeometry(geometrySource.mesh,geometrySource.declaration);source->pose=geometrySource.pose;source->bank=geometrySource.bank;}

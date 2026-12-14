@@ -108,6 +108,23 @@ handed a validated pose to a retained packet. `seededBounds` counts all
 eligible material and camera bounds converted by the replay worker for
 shadow and light consumers. The two populations can differ.
 
+### Check early material admission
+
+Use the private 4K command above with `--profile-m2-admission verify`
+in place of `--profile-crowd-visibility`. This trial is independent of
+camera occlusion. It predicts which skinned, normal-only material calls
+cannot obtain a map and have no mesh, palette or pose to publish.
+Verification keeps the complete original path and checks every prediction.
+A successful material, a published handoff or a missing frame fails the run.
+
+After verification use `--profile-m2-admission rotate` on the same DLL
+to alternate the regular path and the early exit every 16 renderer
+frames. Each complete pair starts on a multiple of 32. The comparison
+in `m2_admission` discards the first three intervals of each block to
+reduce queue carryover. The full Present CSV still contains all intervals.
+Use `--profile-m2-admission skip` for a continuous trial. The native
+camera draw, normal receiver and world capture remain enabled throughout.
+
 ### Record the crowd
 
 For frame-by-frame inspection add `--profile-crowd-video` to the 4K command.

@@ -778,10 +778,11 @@ public:
     // draws retain per-pixel checks. UP skin draws have no reusable source owner.
     // Classification for model normal-only draws before the range query.
     // Rigid bounds never publish a mesh. These skinned exits precede publication.
-    bool rangeCannotPublish(IDirect3DVertexShader9* original,const Args& args,const DeviceMirror* mirror)const{
+    bool rangeCannotPublish(IDirect3DVertexShader9* original,const Args& args,const DeviceMirror* mirror,bool skinOnly=false)const{
         const auto it=materials.find(original);
-        if(it==materials.end())return true;
+        if(it==materials.end())return !skinOnly;
         const auto& shader=it->second;
+        if(skinOnly&&!shader.skinned)return false;
         return !shader.skinned||args.vertices||!shader.view.skinned||
             (!poseEnvelopes.canReady()&&(shader.rangeKind!=NorthlightModelNormalRange::Single||!mirror||!args.draw.indexed));
     }

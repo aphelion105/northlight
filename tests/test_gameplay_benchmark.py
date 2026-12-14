@@ -1181,6 +1181,31 @@ class StressRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.crowd_entry_report(rows, timing, 'cull')
 
+    def test_m2_admission_requires_complete_offscreen_evidence(self):
+        intervals = [(i, 80 if i % 16 < 3 else 25 if i % 32 >= 16 else 27) for i in range(13, 105)]
+        self.assertEqual(bench.m2_admission_pairs(intervals), dict(
+            pairs=2, intervals_per_arm=26, control_ms=27, skip_ms=25, skip_wins=2))
+        for bad in ([], intervals[:15], intervals + [intervals[0]], intervals[:25] + intervals[26:]):
+            with self.assertRaises(ValueError):
+                bench.m2_admission_pairs(bad)
+        host = 'OFFSCREEN private client hidden HAL host ready=1'
+        row = 'M2_ADMISSION frame=15 active=0 proposed=4 skipped=0 refused=3 other=1 conflicts=0'
+        control = 'M2_ADMISSION frame=15 active=0 proposed=0 skipped=0 refused=0 other=0 conflicts=0'
+        skip = 'M2_ADMISSION frame=16 active=1 proposed=4 skipped=4 refused=0 other=0 conflicts=0'
+        verify = dict(first_present=15, last_present=15)
+        pair = dict(first_present=15, last_present=16)
+        self.assertEqual(bench.m2_admission_report([host, row], verify, 'verify')['total']['refused'], 3)
+        summary = bench.m2_admission_report([host, control, skip], pair, 'rotate')
+        self.assertEqual(summary['total']['active_frames'], 1)
+        self.assertEqual(summary['total']['skipped'], 4)
+        for lines in ([row], [host], [host, row, row], [host, control], [host, row.replace('refused=3', 'refused=2')],
+                      [host, row.replace('active=0', 'active=1')], [host, row.replace('conflicts=0', 'conflicts=1')],
+                      [host, row.replace('other=1', '')], [host, row.replace('skipped=0', 'skipped=1')]):
+            with self.assertRaises(ValueError):
+                bench.m2_admission_report(lines, verify, 'verify')
+        with self.assertRaises(ValueError):
+            bench.m2_admission_report([host, skip], pair, 'rotate')
+
     def test_crowd_plan_requires_matching_queries_and_pose_transfers(self):
         timing = dict(first_present=101, last_present=131)
         entry = 'CROWD_ENTRY frame=107 queries=2 issued=6 retained=1'

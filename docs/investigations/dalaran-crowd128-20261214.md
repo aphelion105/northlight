@@ -552,6 +552,46 @@ was also higher. Keep the experiment in the profiling build. A more
 useful cost target is repeated state and capture work on the surviving
 material paths, including the packets needed by shadow and light passes.
 
+### Rejecting unavailable normal maps before state setup
+
+The next experiment isolated material admission with camera rejection
+disabled. A compiled skinned shader in normal-only mode is eligible when
+the full-size scene target and diffuse binding are known, the cache
+cannot build a missing normal map, and the range check has no remaining
+mesh, pose or constant-bank handoff. The early return precedes the
+seven raster state reads and pixel shader lookup. Native submission,
+normal receivers, independent shadows and lights keep their usual paths.
+The shortcut is opt-in in the x86 profiling DLL.
+
+An initial verification launch stopped advancing during scene loading.
+It was terminated before timing. A repeat on the same DLL kept every
+original path over 357 timed frames. Of 824,837 predicted exits, 819,204
+ended in a normal map refusal and 5,633 exited even earlier. There were
+zero successful material captures or downstream handoffs among the
+predictions. This is a branch audit for a stationary crowd. It does not
+compare the final color or depth buffers.
+
+Three further launches used the same private desktop setup, native
+D3D9, Quality, 4K, no frame cap and `gxFixLag=1`. Every complete pair
+contained 16 regular frames and 16 with early admission. Discarding
+the first three intervals from each arm reduced queue carryover.
+
+| Launch | Complete pairs | Regular | Early admission | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 10 | 28.084 ms | 27.862 ms | 6 |
+| 2 | 10 | 28.952 ms | 28.862 ms | 4 |
+| 3 | 9 | 29.301 ms | 28.940 ms | 6 |
+| Pooled | 29 | 28.761 ms | 28.541 ms | 16 |
+
+Across all 525 active frames the shortcut skipped 1,187,841 material
+checks, about 2,263 per frame. The matched sample included 377 intervals
+per arm. The difference was 0.220 ms (34.77 to 35.04 FPS equivalent).
+Keeping transition frames gave 0.205 ms. With only 16 of 29 pairs faster
+and the 95th percentile moving from 31.02 to 30.58 ms, these data do
+not establish a reliable production gain. The remaining gap to 55 FPS
+is about 10.36 ms. Skipping unsuccessful material calls alone cannot
+close that gap.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

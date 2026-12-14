@@ -165,6 +165,14 @@ struct DeviceMirror {
     // nothing else mutated the mirror during its own backend call (re-entry).
     std::uint64_t mutations=0;
     bool active()const{return enabled&&!recording&&!rawDepth;}
+    // A material miss is final only if the current scene target cannot
+    // trigger a cache resize. Borrow the identity for this held read only.
+    IDirect3DBaseTexture9* heldSceneDiffuse(IDirect3DSurface9* scene,UINT width,UINT height)const{
+        if(!kMirrorBorrowedPeek||!scene||!width||!height||!heldByThisThread()||!active()||
+           targetWrites||viewportWrites||!targetKnown[0]||targets[0]!=scene||!viewportKnown||
+           viewport.Width!=width||viewport.Height!=height||!textureKnown[0])return nullptr;
+        return textures[0];
+    }
     bool knownAlphaDepthWriter()const{
         return heldByThisThread()&&active()&&
             renderStateKnown[D3DRS_ALPHATESTENABLE]&&renderStates[D3DRS_ALPHATESTENABLE]&&
