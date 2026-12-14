@@ -1,20 +1,25 @@
-## A smoother ride through Azeroth
+## Dive beneath Ratchet Harbour
 
-Ride into Ratchet as rain sweeps across the harbour. Lanterns glow on the quay, shadows shift under the crowd and drops streak across the lens as you turn. The **December 14 refresh** gives the original Windows client a smoother frame rate at full Quality.
+Watch the quay ripple on the water. Swim past the boats and look up through the foam. With **Northlight 0.4.1 + Tideglass 0.2.0**, these views return to the original Windows client on native Direct3D 9. Four Quality shaders now fit the tested driver’s 4,096-slot limit, with the original underwater foam pattern intact.
 
-**Northlight 0.4.1 + Tideglass 0.2.0** averaged **179.91 FPS** across three runs of our uncapped 4K stress route, up from **111.20 FPS** with the December 13 build. That’s **61.8% more frames per second** across ten gameplay stops with 128 NPCs.
+**[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
-| Native x86 D3D9 · 3840 × 2160 · Quality | December 13 | December 14 |
-| --- | ---: | ---: |
-| Gameplay FPS across runs | 111.20 | **179.91** |
-| 95th percentile frame time | 19.40–19.87 ms | **11.44–11.71 ms** |
-| Frames longer than 33 ms per run | 80–102 | **34–46** |
+### From the harbour to the city
 
-We tested on a Ryzen 9 9950X3D and GeForce RTX 4090 using system D3D9 with no DXVK. The **Windows download** reached **180.36 FPS** in gameplay, or **150.17 FPS** including travel and loading. Two pre-release runs with the same settings reached 178.92 and 180.45 FPS in gameplay. Results depend on hardware and scene. [See the route, settings and water shader limits](https://github.com/aphelion105/northlight/blob/main/docs/investigations/native-d3d9-4k-20261214.md)
+* **Reflections survive missing props.** A missing texture on a decorative object can now leave just that object out of the reflection. The rest of the shoreline stays in the scene.
+* **Crowds need fewer shader changes.** Consecutive characters can share matching shaders. In one busy Elwynn profile, this saved about 2,700 shader changes per sampled frame.
+* **Rain takes less CPU time.** Processing four splash positions together cut the cost per record from 4.35 to 2.25 ns in large showers, with the same splash selection and order.
+* **The interface draws in the same order.** Sharing buffer uploads cut CPU submission time for 64 overlapping quads from 28.66 to 5.95 µs. Every output pixel matched.
+
+### How it ran at 4K
+
+The **Windows download** delivered **155.63 gameplay FPS** on our ten-stop route with 128 NPCs per scene. Including loading and travel, it reached **129.58 FPS**. We tested the original 32-bit client at 3840 × 2160 with standard Quality, system Direct3D 9 and no frame cap on a Ryzen 9 9950X3D and GeForce RTX 4090.
+
+Across all five runs, including four pre-release runs with identical renderer code, gameplay averaged **162.60 FPS**. The earlier 179.91 FPS figure came from a build that missed water passes on this driver. The new test records actual surface, underwater and reflection draws. In the packaged run, memory protection paused Tideglass partway through Elwynn and it stayed paused through the return to Ratchet. [See the timings and effect coverage at all ten stops](https://github.com/aphelion105/northlight/blob/main/docs/investigations/native-d3d9-effects-20261214.md)
 
 **Playing on x64 Vulkan?** The layer also fixes a camera-angle bug that could make sunlight shadows and fog vanish together in Stormwind.
 
-**Already on 0.4.1?** [Download your edition again](#choose-your-download) to get the December 14 build. The D3D9 installers keep your settings and saved looks.
+**Already on 0.4.1?** [Download your edition again](#choose-your-download) to get the water fixes, even if you downloaded the earlier December 14 build. The D3D9 installers keep your settings and saved looks.
 
 ## What to try first
 
@@ -69,8 +74,8 @@ Match the package to the executable and graphics mode you launch. If you play on
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [All 7 commits since December 13](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...7f4a5d5e111a1806dfd26450bafe1dd876eb8d60) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [All 17 commits since December 13](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...fb9851daadfd342ce0b785ef808c3a9e6021b6e9) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives come from [`7f4a5d5e`](https://github.com/aphelion105/northlight/commit/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives come from [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
 Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for testing, faster cache builds and the Wintergarde lantern fix.

@@ -16,19 +16,45 @@ Graphics and crowd roster SHA-256 prefixes were `bfad74700766` and `86e6f0af8056
 
 ## How fast was the corrected route?
 
-The candidate averaged **166.80 gameplay FPS** over 47,560 frames. No scored run reached 240 FPS. The Tideglass logs showed no unavailable shaders or failed reflection scenes in these runs.
+The first three runs averaged **166.80 gameplay FPS** over 47,560 frames. Including the manifest rebuild, the four runs averaged **164.34 FPS** over 62,480 frames. No scored run reached 240 FPS. The Tideglass logs showed no unavailable shaders or failed reflection scenes in these runs.
 
 | Run | Gameplay frames | Gameplay FPS | FPS with transfers | p95 | p99 | Over 33 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 16,070 | 169.07 | 141.28 | 12.11 ms | 20.16 ms | 46 |
 | 2 | 16,542 | 174.03 | 145.55 | 11.64 ms | 18.60 ms | 38 |
 | 3 | 14,948 | 157.30 | 132.28 | 12.83 ms | 20.92 ms | 42 |
+| 4 | 14,920 | 156.96 | 131.38 | 13.28 ms | 21.31 ms | 51 |
 
-All three runs used native x86 renderer `eed98a14dd76` and Tideglass `807a4ed95b12` (DLL SHA-256 prefixes). The asset bundle was `82016bed96cf`. We excluded runs with RenderProfile or foreground focus. The 4K measurements include cold arrivals. Individual scenes varied from 71 to 370 FPS. A rebuild after refreshing the Tideglass source manifest gave renderer `3917fcf12bc1`. Both renderers have identical x86 code sections (SHA-256 prefix `cb01bbddc234`).
+The first three runs used native x86 renderer `eed98a14dd76` and Tideglass `807a4ed95b12` (DLL SHA-256 prefixes). The asset bundle was `82016bed96cf`. We excluded runs with RenderProfile or foreground focus. The 4K measurements include cold arrivals. Individual scenes in those runs varied from 71 to 370 FPS. Run 4 used the updated Tideglass manifest and renderer `3917fcf12bc1`. Both renderers have identical x86 code sections (SHA-256 prefix `cb01bbddc234`).
 
-## Effect coverage by stop
+## Windows download
 
-The table shows run 1. Each effect column counts positive observations among 2,011 sampled world composites. The stress logger checks every eighth frame from each stop's ready signal until departure. It checks which inputs the world composite used and which liquid passes reported a draw. It cannot certify every pixel or every intervening frame.
+The **Windows ZIP** delivered **155.63 gameplay FPS** in a separate run, or **129.58 FPS** including travel and loading. The package came from [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9). Its renderer (`9dd5eb38caaa`) has the same code section as runs 1–4. The other seven runtime inputs, including the water DLL and the shaders in the asset bundle, matched run 4 byte for byte.
+
+We measured 14,793 gameplay frames, with a 95th percentile of 13.15 ms and a 99th percentile of 24.43 ms. Of 1,849 sampled world composites, 381 confirmed surface shading, 195 confirmed an underwater draw and 540 reported reflection geometry. These counts can overlap. Combining all five runs, including the download, gives 162.60 gameplay FPS over 77,273 frames.
+
+In Elwynn, Tideglass shaded the first 21 of 82 samples before the guard suspended it. The largest free range was 80 MiB when the guard entered. This trim queued 49.2 MiB. A geometry upload retried once and the first positive directional shadow sample came 2.81 seconds after the ready signal. The water log listed no unavailable programs or failed reflection scenes. The game used system D3D9 throughout. The per-stop totals use the benchmark’s clock alignment at the start and end of each gameplay window.
+
+### Windows ZIP by stop
+
+The counts below refer to the packaged run. **Point** counts local shadow data, **Forever** counts volumetric fog and **Guard** counts samples with reduced memory limits. The rain lens drew in all 161 rainy Ratchet samples. The test did not confirm snow, sand or frost on the lens.
+
+| Stop | FPS | Samples | GI | Sun or moon | Actors | Point | Forever | Water | Underwater | Reflection | Guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ratchet-sun | 80.7 | 96 | 96 | 96 | 96 | 96 | 96 | 86 | 0 | 86 | 0 |
+| ratchet-rain | 136.3 | 161 | 161 | 161 | 161 | 106 | 161 | 161 | 0 | 161 | 0 |
+| ratchet-dive | 164.0 | 195 | 195 | 195 | 195 | 0 | 195 | 0 | 195 | 195 | 0 |
+| felwood-haze | 155.6 | 185 | 185 | 185 | 185 | 0 | 185 | 113 | 0 | 98 | 0 |
+| elwynn-dawn | 68.8 | 82 | 66 | 57 | 57 | 57 | 82 | 21 | 0 | 0 | 61 |
+| stormwind-night | 156.3 | 186 | 161 | 157 | 157 | 158 | 186 | 0 | 0 | 0 | 186 |
+| searing-gorge-dust | 255.9 | 304 | 304 | 304 | 304 | 0 | 304 | 0 | 0 | 0 | 304 |
+| valgarde-storm | 110.2 | 131 | 126 | 124 | 124 | 124 | 131 | 0 | 0 | 0 | 131 |
+| icecrown-snow | 336.5 | 399 | 399 | 399 | 399 | 0 | 0 | 0 | 0 | 0 | 399 |
+| ratchet-return | 92.2 | 110 | 106 | 103 | 103 | 103 | 110 | 0 | 0 | 0 | 110 |
+
+## Pre-release run 1 by stop
+
+These are the observations for the first pre-release run. Each effect column counts positive observations among 2,012 sampled world composites. The stress logger checks every eighth frame from each stop's ready signal until departure. It checks which inputs the world composite used and which liquid passes reported a draw. It cannot certify every pixel or every intervening frame.
 
 | Stop | FPS | Samples | GI | Sun or moon | Actors | Point | Forever | Water | Underwater | Reflection | Guard |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -43,11 +69,11 @@ The table shows run 1. Each effect column counts positive observations among 2,0
 | icecrown-snow | 354.7 | 421 | 421 | 421 | 421 | 0 | 0 | 0 | 0 | 0 | 421 |
 | ratchet-return | 99.5 | 119 | 119 | 119 | 119 | 119 | 119 | 0 | 0 | 0 | 119 |
 
-* Ambient occlusion and materials were active in all 2,011 samples. Probe lighting (GI), directional shadows and actor shadows appeared at all ten stops. They needed time to recover after transfers. The first directional shadow observation came 0.93 seconds after arrival at the Elwynn measurement position.
+* Ambient occlusion and materials were active in all 2,012 samples. Probe lighting (GI), directional shadows and actor shadows appeared at all ten stops. They needed time to recover after transfers. The first directional shadow observation came 0.93 seconds after arrival at the Elwynn measurement position.
 * **Point** counts frames with local shadow data. **Forever** counts the volumetric fog path. They appeared at 6 and 9 stops respectively. The rain lens drew in all 192 rainy Ratchet samples. There was no positive lens draw for snow, frost or sand. The game can still draw precipitation.
 * **Water** counts shaded surfaces. **Reflection** means scenery geometry reached a reflection pass. It can run during a dive. The **Guard** column tracks reduced memory limits. The game still supplied a liquid mask in later scenes, but there was no active Tideglass surface there. Geometry counters recorded no dropped replay packets or denied growth between the first and last samples of each stop.
 
-## What happened on the way to Elwynn?
+## What happened on the way to Elwynn in the pre-release runs?
 
 On a continent change the native x86 renderer can retire the old terrain and replay caches at the frame boundary. It retains reusable render targets. This brings work forward before the memory guard has to respond. It does not change the thresholds.
 
@@ -60,6 +86,7 @@ Two control runs kept the old cache lifetime with the same water DLL, assets and
 | Run 1 | 2,995 MiB | 19.5 MiB | 0.93 s |
 | Run 2 | 3,007 MiB | 18.5 MiB | 0.97 s |
 | Run 3 | 2,958 MiB | 19.0 MiB | 1.17 s |
+| Run 4 | 2,968 MiB | 18.9 MiB | 1.21 s |
 
 ¹ Sampled private commit from transfer until one second after the ready signal. The second control briefly had only 39 MiB in its largest free address range and retried geometry uploads.
 

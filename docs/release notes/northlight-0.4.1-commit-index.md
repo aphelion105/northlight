@@ -4,19 +4,19 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The December 14 update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`7f4a5d5e`](https://github.com/aphelion105/northlight/commit/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The December 14 update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,386 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,396 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,386 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,396 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 7f4a5d5e111a1806dfd26450bafe1dd876eb8d60
+git diff 6d69aef57f87516dca806f4459b865f21861e611 fb9851daadfd342ce0b785ef808c3a9e6021b6e9
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`7f4a5d5e`](https://github.com/aphelion105/northlight/commit/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60) | 1,386 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9) | 1,396 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,16 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [fb9851da](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9) Merge pull request #83 from aphelion105/codex/native-240
+- [0f69e69a](https://github.com/aphelion105/northlight/commit/0f69e69ae09554103c85765923786afc37674ede) Restore Tideglass on native D3D9 and reduce x86 capture, upload and lighting costs
+- [bca3a7e8](https://github.com/aphelion105/northlight/commit/bca3a7e8b285b0d20ba2e7687eb82627c810f4a8) Updated git workflow to check for new tests prior to running the `source` suite
+- [5c5da7fd](https://github.com/aphelion105/northlight/commit/5c5da7fd7ebf21493659ad9a61ae0a1f816e3cdb) Added missing test
+- [7320ff5c](https://github.com/aphelion105/northlight/commit/7320ff5c0fa27e3d13a35cdf6b18842655a75b80) Updated Gi plan
+- [24e4e44f](https://github.com/aphelion105/northlight/commit/24e4e44fb56d8d42269692863bd1a54862b9ffe2) Hardened x64 build script against a corrupt zig cache
+- [a8ca1e7d](https://github.com/aphelion105/northlight/commit/a8ca1e7d1d643d4fcf0fa1e3daab32a8c7d79c6b) Added documentation for wowclient64.exe internal mechanics
+- [149203b1](https://github.com/aphelion105/northlight/commit/149203b1cb3f2ba687af0b9511f7c8511c0d001a) Removed outdated powershell script from document
+- [b22f263d](https://github.com/aphelion105/northlight/commit/b22f263d0252e9061046f52485293f486bbb353d) Merge pull request #82 from aphelion105/codex/release-041-dec14
+- [10b44910](https://github.com/aphelion105/northlight/commit/10b449107bc25cbe35f291fed07e7a2ea44ffbdc) Refresh 0.4.1 notes with verified 4K performance and Vulkan shadow fixes
 - [7f4a5d5e](https://github.com/aphelion105/northlight/commit/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60) Merge pull request #81 from aphelion105/codex/native-x86-throughput
 - [6debe86d](https://github.com/aphelion105/northlight/commit/6debe86d356a98e11780c735e51bf6d6844f2ad6) Cover terrain normal routing and shader table reset in capture tests
 - [c289eeb1](https://github.com/aphelion105/northlight/commit/c289eeb112bfd5908e8022dbf0eefe91e48f2d60) Reuse tracked geometry and normal targets on native x86 D3D9

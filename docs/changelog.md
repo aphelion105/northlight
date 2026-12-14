@@ -2,22 +2,35 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) makes crowded scenes smoother on the original Windows client and keeps shadows and fog in view as you turn the camera on x64 Vulkan. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`7f4a5d5e`](https://github.com/aphelion105/northlight/commit/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60). The original release date and Tideglass version are unchanged.
+The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) brings back the view above and below the water on native D3D9, reduces work in crowds and keeps shadows and fog in view on x64 Vulkan. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9). The original release date and Tideglass version are unchanged.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
 ### Package refresh (2026-12-14)
 
-[All 7 commits since the December 13 build](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...7f4a5d5e111a1806dfd26450bafe1dd876eb8d60) · [4K measurements and test conditions](investigations/native-d3d9-4k-20261214.md)
+[All 17 commits since December 13](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...fb9851daadfd342ce0b785ef808c3a9e6021b6e9) · [Latest 10 commits](https://github.com/aphelion105/northlight/compare/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60...fb9851daadfd342ce0b785ef808c3a9e6021b6e9) · [Timings and effect coverage](investigations/native-d3d9-effects-20261214.md)
 
-#### Smoother crowds on the original Windows client
+#### Dive beneath Ratchet Harbour
 
-The uncapped **4K Quality** route with 128 NPCs averaged **179.91 gameplay FPS**, up from **111.20 FPS** on the December 13 build. The packaged Windows build reached **180.36 FPS** in gameplay and 150.17 FPS including travel and loading. Across three runs per version, the 99th percentile frame time fell from 30.03–33.19 ms to 17.44–18.36 ms. The tests used a Ryzen 9 9950X3D, GeForce RTX 4090 and native x86 D3D9. Other PCs and backends will differ.
+* **Water and foam.** Four standard Quality programs now fit the tested Direct3D 9 device’s 4,096-slot limit. Tideglass can shade the water surface, draw the underwater view and keep the original foam pattern. Entering the game underwater and resetting the device both initialise the noise texture when needed.
+* **Reflections.** Converted buildings and duplicate placements with a full turn of rotation no longer block the entire scene. If a decorative prop references a missing texture, the streaming importer can skip that prop and keep the shoreline. Required terrain textures still have to load.
+* **32-bit memory.** Changing continents retires stale terrain and model data earlier. On the way to Elwynn, the first memory trim queued 18.5–19.5 MiB in four pre-release tests, down from 174–178 MiB in two controls. The packaged run queued 49.2 MiB and retried one geometry upload. The existing guard can still pause Tideglass and weather on the lens.
+
+#### Less work per frame on the original Windows client
+
+* **Crowds and interface.** Consecutive characters can reuse the same shader bindings. Adjacent UI quads share uploads while keeping their draw order. A 64-draw test fell from 28.66 to 5.95 µs with identical pixels.
+* **Lighting and rain.** The renderer reuses depth from the current frame and skips material samples that cannot affect the final colour. Temporal lighting keeps all 24 samples. Large showers took 2.25 ns of CPU time per splash record, down from 4.35 ns.
+* **Geometry.** When a new buffer cannot fit in the available address space, Northlight avoids walking the entire process memory map. Casters can still use verified game buffers or an already uploaded mesh.
+
+**What the numbers cover.** Four uncapped 4K Quality pre-release runs averaged **164.34 gameplay FPS** over 62,480 frames on a Ryzen 9 9950X3D and GeForce RTX 4090, with 128 NPCs at each stop. The **Windows ZIP** delivered **155.63 gameplay FPS** in a separate run, or **129.58 FPS** including travel and loading. Together the five runs averaged **162.60 gameplay FPS**. The [earlier 179.91 FPS result](investigations/native-d3d9-4k-20261214.md) used a build with water shader failures. The new route counts actual water, underwater and reflection draws. In these tests the 32-bit guard suspended Tideglass from Elwynn through the return to Ratchet.
+
+#### Other changes in this refresh
 
 * **Characters and terrain.** The renderer can capture surface normals while drawing a model or terrain tile. Eligible cutouts keep the game’s alpha test. The fallback handles unsupported shaders.
 * **Shadows.** A verified draw can reuse existing model buffers instead of uploading the same geometry again. Unchanged terrain tiles can share depth data. In Valgarde the median bulk upload fell from 15.17 to 0.58 MiB per sampled frame.
 * **Rain and water.** Large showers take less CPU work to sort. Tideglass can use the same scene copy for sky reflections and anti-aliasing, refreshing it after underwater effects.
 * **Memory and scheduling.** An active normal target can survive memory pressure when enough address space remains. On compatible Windows CPUs with unequal L3 caches, Northlight can prefer the larger cache. Set `NORTHLIGHT_CACHE_PLACEMENT=0` before launch to opt out.
+* **Development.** The x64 build can recover from a corrupt Zig cache. CI checks test discovery on Windows and Linux. The [x64 client notes](wowclient64-client-notes.md) document client internals, and the Vulkan lighting plan now covers the next GI checks.
 
 #### Steady shadows and fog on x64 Vulkan
 
