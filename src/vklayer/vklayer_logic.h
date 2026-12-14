@@ -282,7 +282,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool catalogueFog=false;
     bool equipmentFog=false;
     bool equipmentFogTrace=false;
-    // Local lights and GI keys; every field stays at its disabling value until applySharedQuality sets it behind the gate.
+    // Lights and GI gate keys; every field stays at its disabling value until applySharedQuality sets it behind the gate.
     struct LightSettings {
         bool on=false,equipment=false,attachedShadows=false,pointShadows=false,adaptiveRefresh=false;
         unsigned limit=0,attachedInner=0,shadowLimit=0,shadowDistance=0,refreshMs=0,facesPerFrame=0,refreshCpuMs=0;
