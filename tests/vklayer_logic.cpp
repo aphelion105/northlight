@@ -521,8 +521,8 @@ static void sharedQuality(){
     CHECK(nearly(settings.snowLensSize,2.25f,1e-6f)&&nearly(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
-    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&!settings.gi.on);
-    CHECK(!settings.lights.on&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
+    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
+    CHECK(settings.lights.on&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
     CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
@@ -586,13 +586,13 @@ static void lightsGiSettings(){
     nlvk::AoSettings s;
     s.lights.on=true;s.lights.limit=9;s.gi.on=true;s.gi.rays=9;
     nlvk::applySharedQuality(s,q,w,Evidence{});
-    CHECK(!s.lights.on&&s.lights.limit==0&&s.lights.shadowLimit==0&&!s.lights.pointShadows&&!s.lights.equipment);
-    CHECK(!s.gi.on&&s.gi.rays==0&&s.gi.bounces==0&&s.gi.distance==0&&s.gi.threads==0&&!s.catalogueFog&&!s.equipmentFog);
-    // Evidence Lights: Lights fields at D3D9 Quality values, GI off.
+    CHECK(s.lights.on&&s.lights.limit==64&&s.lights.shadowLimit==64&&s.lights.pointShadows&&s.lights.equipment);   // accepted: on without evidence
+    CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.threads>=1&&!s.catalogueFog&&!s.equipmentFog);
+    // Evidence Lights adds nothing to the accepted Lights: fields at D3D9 Quality values.
     nlvk::applySharedQuality(s,q,w,lightsOnly);
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
     CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&!s.lights.attachedShadows);
-    CHECK(!s.gi.on&&s.gi.rays==0);
+    CHECK(s.gi.on&&s.gi.rays==64);
     CHECK(!s.catalogueFog&&!s.equipmentFog);   // lamp fog also needs the Fog family
     const Evidence lightsFog{lightsOnly.families|(1u<<unsigned(Family::Fog))};
     nlvk::applySharedQuality(s,q,w,lightsFog);
@@ -601,7 +601,7 @@ static void lightsGiSettings(){
     nlvk::applySharedQuality(s,q,w,giOnly);
     CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.strength==120&&s.gi.fastBvh);
     CHECK(s.gi.prelitMix==100&&s.gi.brightness==0&&s.gi.dynamicProbes&&s.gi.moveStep==8&&s.gi.threads>=1);
-    CHECK(!s.lights.on&&s.lights.limit==0);
+    CHECK(s.lights.on&&s.lights.limit==64);
     // LocalLightLimit=128 is not capped; ColdLampBounds changes nothing.
     auto big=q;big.localLightLimit=128;
     nlvk::applySharedQuality(s,big,w,lightsOnly);
@@ -611,7 +611,7 @@ static void lightsGiSettings(){
     nlvk::applySharedQuality(a,q,w,Evidence::all());nlvk::applySharedQuality(b,cold,w,Evidence::all());
     CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
     // Every other family keeps its acceptance across the Lights/Gi split.
-    CHECK(Family::Lights!=Family::Gi&&!nlvk::familyAccepted[unsigned(Family::Lights)]&&!nlvk::familyAccepted[unsigned(Family::Gi)]);
+    CHECK(Family::Lights!=Family::Gi&&nlvk::familyAccepted[unsigned(Family::Lights)]&&nlvk::familyAccepted[unsigned(Family::Gi)]);
     CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;

@@ -216,7 +216,7 @@ inline bool nameBlend(const Blend& n){
 // Effect families of the D3D9 parity tracker. A family that is not accepted keeps its gated features off for
 // players; NORTHLIGHT_VKLAYER_EVIDENCE=1 turns them on. Each family plan flips its own entry below.
 enum class Family : unsigned {AoBloom,Sky,Fog,Shadows,Lights,Gi,Materials,ScreenWeather,Tideglass,Hdr,Settings,Count};
-inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,false,false,true};
+inline constexpr bool familyAccepted[unsigned(Family::Count)]={true,false,false,true,true,true};
 inline const char* familyName(Family f){
     static const char* const names[unsigned(Family::Count)]={"AO and bloom","Sky, haze, celestial and colour","Fog and atmosphere",
         "Directional shadows","Local lights","GI","Materials and surface weather","Screen weather","Tideglass",

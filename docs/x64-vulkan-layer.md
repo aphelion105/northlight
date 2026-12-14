@@ -371,8 +371,9 @@ Working:
   then gets its own `LocalLighting*` pass in the half-resolution local-lighting buffer.
   Skinned and rigid actors cast no lamp shadows, and static casters have no alpha test.
 - **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
-  same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. Enable `LocalLights`
-  to include authored local lights in the probe solve. It builds from the
+  same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does.
+  With `GIDynamicProbes` the final publish adds a moving-actor correction from up to 128 actor roots (1x1x2 yd boxes).
+  It builds from the
   same map's static world cache and leaves the fog and liquid paths separate.
 - **Freeing.** The host's targets, framebuffers and descriptor sets are freed
   when the client destroys the views or images they were built over.

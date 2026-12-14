@@ -249,6 +249,9 @@ def run(mode, quads=False, color_only=False, recreate=False, *, directory=fixtur
     if spell_fog_layer:
         env['NORTHLIGHT_TEST_SPELL_FOG_LAYER'] = '1'
     quality_keys, evidence = shared_settings(settings, env, spell_fog_layer)
+    # Lights and GI are accepted families (on by default); scenes that do not ask for them keep them off.
+    quality_keys.setdefault('LocalLights', 0)
+    quality_keys.setdefault('GI', 0)
     quality_keys.update(quality or {})
     if write_quality:
         write_quality_ini(root, quality_keys)
@@ -1963,20 +1966,20 @@ assert 'WORLDCOMPOSITE active' in ao_final_log and ao_red > final_red // 2, f'AO
 one, one_log = run(3, catalogue_lamps=1, catalogue_lamp_limit=1, local_lighting_view=1, **lamp_options)
 assert 'LOCALLIGHTS active map=Kalimdor count=1 batches=1 ' in one_log, one_log[-1500:]
 assert sum(px[2] > 4 for row in one for px in row) == red_lit and all(px[0] <= 4 for row in one for px in row), 'limit 1 kept the wrong lamp'
-print(f'local lights: red lamp {red_lit} and blue lamp {blue_lit} pixels in the local-lighting buffer; limit 1 keeps one; gates off draw none')
+print(f'local lights: red lamp {red_lit} and blue lamp {blue_lit} pixels in the local-lighting buffer; limit 1 keeps one')
 
 # Lights-gi step 16: with the world cache present, neither missing-cache line is logged (AC-9's negative).
 assert 'cache missing' not in lamp_log and 'cache missing' not in final_log, lamp_log[-1500:]
-# Every Lights and Gi key set but no Lights/Gi evidence token (only Shadows is requested): the gates stay off and the frame is the plain one.
+# Every Lights and Gi key set but no Lights/Gi evidence token (only Shadows is requested).
 no_token = dict(LocalLights=1, LocalLightLimit=64, EquipmentLights=1, AttachedLightShadows=1, AttachedShadowInner=50, PointShadows=1,
                 PointShadowLimit=4, PointShadowDistance=48, PointShadowRefreshMs=0, PointShadowFacesPerFrame=1,
                 PointShadowAdaptiveRefresh=1, ShadowRefreshCpuMs=2, GI=1, GIStrength=100, GIBrightness=100, GIChunkRadius=1,
                 GIDistance=36, GIDynamicProbes=1, GIPrelitMix=50, GIPreserveRigidRoomLight=1, GIProbeAhead=1, GIProbeMoveStep=1,
                 GIThreads=2, GIRays=64, GIBounces=2, GIFastBVH=1)
 no_token_frame, no_token_log = run(3, quality=no_token, **lamp_options)
-assert 'GATE evidence=Shadows accepted=' in no_token_log and no_token_frame == plain, no_token_log[-800:]
-assert not any(prefix in no_token_log for prefix in ('LOCALLIGHTS', 'WORLDLIGHTING', 'WORLDCOMPOSITE', 'LOCALPROBEGI', 'POINTSHADOW',
-                                                      'EQUIPMENTLIGHTS')), no_token_log[-1500:]
+# Lights and Gi are accepted families: their keys take effect without a token, so the gates are open and the frame is not the plain one.
+assert 'GATE evidence=Shadows accepted=' in no_token_log and 'Local lights' in no_token_log and 'GI' in no_token_log, no_token_log[-800:]
+assert no_token_frame != plain and 'LOCALLIGHTS active' in no_token_log and 'WORLDLIGHTING' in no_token_log, no_token_log[-1500:]
 # A flash record (kind 2, source id 0xfed...) draws as a LocalFlash batch and lights its receiver; D3D9's flash lights come from this
 # batch alone (no particle lights exist on the layer, step 11).
 catalogue_records = catalogue.read_bytes()

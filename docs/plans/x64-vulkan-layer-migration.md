@@ -412,8 +412,8 @@ term removed from the client's GLSL.
 | Local lights (static lamps) | `LocalLights`, `LocalLightLimit`, `ColdLampBounds` | Port after groundwork | L8, L9, G1, G2, G6 |
 | Point shadows | `PointShadows`, `PointShadowLimit`, `PointShadowDistance`, `PointShadowRefreshMs`, `PointShadowAdaptiveRefresh`, `PointShadowFacesPerFrame` | Rewrite | G5, L8 |
 | Equipment and spell lights | `EquipmentLights` | Rewrite | L3, L2 |
-| GI and colour bounce | `GI`, `GIStrength`, `GIBrightness`, `GIRays`, `GIBounces`, `GIDistance`, `GIChunkRadius`, `GIPrelitMix`, `GIPreserveRigidRoomLight`, `GIProbeMoveStep`, `GIProbeAhead`, `GIThreads`, `GIFastBVH` | Port after groundwork | L8, G1, G2, G6 |
-| Dynamic GI probes | `GIDynamicProbes` | Rewrite or drop | G5 |
+| GI and colour bounce | `GI`, `GIStrength`, `GIBrightness`, `GIRays`, `GIBounces`, `GIDistance`, `GIChunkRadius`, `GIPrelitMix`, `GIPreserveRigidRoomLight`, `GIProbeMoveStep`, `GIProbeAhead`, `GIThreads`, `GIFastBVH` | Done: accepted as the GI family, Approximated (see the parity tracker) | L8, G1, G2, G6 |
+| Dynamic GI probes | `GIDynamicProbes` | Done: the moving-actor correction runs from actor roots (Approximated) | G5 |
 
 **Static lamps.** These come from the light catalogue
 (`docs/world-light-catalog.tsv`, built into the world cache) and are drawn
