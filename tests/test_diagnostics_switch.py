@@ -155,6 +155,7 @@ KEEP={
  'WORLD GPU_DIAGNOSTIC_FRAME':'explicit diagnostic capture only; excluded from FPS',
  'NATIVE_SHADOW observe':'bounded diagnostic/profiling limiter',
  'FRAME interval':'requires diagnostics or explicit benchmark intervals',
+ 'M2_POSE frame=':'explicit private desktop pose trial in the x86 profiling build',
  'EFFECT_SUBMISSION ':'sampled GPU profile with the explicit deep scene submission clock',
  'REPLAY_CONSUMERS ':'emitted by logRenderProfile() only for a sampled RenderProfile frame',
  'WORLD normal GPU capture request':'explicit Alt+Ctrl+Shift+F12 request',
@@ -348,7 +349,15 @@ def cpu_scopes_sampled(source):
     return True
 
 contact=fp.src('contact_ao_pass.h').read_text()
+pose_handoff=fp.src('pose_bounds_handoff.h').read_text()
 checks={
+ 'M2 pose logging requires a private profiling run and an explicit mode':
+   '#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)\nenum class PoseTrial' in pose_handoff
+   and 'std::getenv("NORTHLIGHT_M2_POSE")' in pose_handoff
+   and 'if(!value||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return PoseTrial::Off;' in pose_handoff
+   and w.count('logf("M2_POSE frame=')==1
+   and 'if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)return;' in
+       w[w.index('void reportPoseTrial('):w.index('logf("M2_POSE frame=')],
  'Vulkan sampling flags follow the diagnostic and profile settings':
    'const bool diagnostic=quality.diagnostics!=0;' in r and 'session.diagnostics=diagnostic;' in r
    and 'const bool profile=NorthlightQuality::renderProfile(quality);' in r and 'session.profile=profile;' in r,
