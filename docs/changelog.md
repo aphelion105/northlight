@@ -2,19 +2,25 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) brings back the view above and below the water on native D3D9, reduces work in crowds and keeps shadows and fog in view on x64 Vulkan. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9). The original release date and Tideglass version are unchanged.
+The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) restores the view above and below the water on native D3D9, cuts repeated work in crowds and fixes a crash around groups of lights on x64 Vulkan. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`4dd7c6cf`](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c). The original release date and Tideglass version are unchanged.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
 
 ### Package refresh (2026-12-14)
 
-[All 17 commits since December 13](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...fb9851daadfd342ce0b785ef808c3a9e6021b6e9) · [Latest 10 commits](https://github.com/aphelion105/northlight/compare/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60...fb9851daadfd342ce0b785ef808c3a9e6021b6e9) · [Timings and effect coverage](investigations/native-d3d9-effects-20261214.md)
+[All 27 commits since December 13](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...4dd7c6cf165ea2087a65d5ad355151dcccc21f7c) · [Latest 10 commits](https://github.com/aphelion105/northlight/compare/fb9851daadfd342ce0b785ef808c3a9e6021b6e9...4dd7c6cf165ea2087a65d5ad355151dcccc21f7c) · [4K results and effect coverage](investigations/native-d3d9-vulkan-gi-20261214.md)
+
+#### City lights on x64 Vulkan
+
+* **Moving characters.** With experimental probe lighting enabled, the Vulkan layer can now use nearby characters’ positions when calculating bounced light. This works even when character shadows are off. Local lights and GI remain [opt-in](x64-vulkan-layer.md).
+* **Shadows from several lamps.** In Dalaran, workers building shadows for different lamps could remove the same geometry from the cache and crash the game. They now take turns updating the cache. A two-lamp GPU test checks that they draw the same frame as the serial reference.
+* **Lighting checks.** The Vulkan benchmark reports GI activity once the grid has usable probes. D3D9 and Vulkan share the order in which they calculate the static grid. [See the Dalaran check](investigations/native-d3d9-vulkan-gi-20261214.md#stock-x64-vulkan-in-dalaran)
 
 #### Dive beneath Ratchet Harbour
 
 * **Water and foam.** Four standard Quality programs now fit the tested Direct3D 9 device’s 4,096-slot limit. Tideglass can shade the water surface, draw the underwater view and keep the original foam pattern. Entering the game underwater and resetting the device both initialise the noise texture when needed.
 * **Reflections.** Converted buildings and duplicate placements with a full turn of rotation no longer block the entire scene. If a decorative prop references a missing texture, the streaming importer can skip that prop and keep the shoreline. Required terrain textures still have to load.
-* **32-bit memory.** Changing continents retires stale terrain and model data earlier. On the way to Elwynn, the first memory trim queued 18.5–19.5 MiB in four pre-release tests, down from 174–178 MiB in two controls. The packaged run queued 49.2 MiB and retried one geometry upload. The existing guard can still pause Tideglass and weather on the lens.
+* **32-bit memory.** Changing continents retires stale terrain and model data earlier. On the way to Elwynn, the first memory trim queued 18.5–19.5 MiB in four pre-release tests, down from 174–178 MiB in two controls. The [previous packaged run](investigations/native-d3d9-effects-20261214.md) queued 49.2 MiB and retried one geometry upload. The existing guard can still pause Tideglass and weather on the lens.
 
 #### Less work per frame on the original Windows client
 
@@ -22,7 +28,7 @@ The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag
 * **Lighting and rain.** The renderer reuses depth from the current frame and skips material samples that cannot affect the final colour. Temporal lighting keeps all 24 samples. Large showers took 2.25 ns of CPU time per splash record, down from 4.35 ns.
 * **Geometry.** When a new buffer cannot fit in the available address space, Northlight avoids walking the entire process memory map. Casters can still use verified game buffers or an already uploaded mesh.
 
-**What the numbers cover.** Four uncapped 4K Quality pre-release runs averaged **164.34 gameplay FPS** over 62,480 frames on a Ryzen 9 9950X3D and GeForce RTX 4090, with 128 NPCs at each stop. The **Windows ZIP** delivered **155.63 gameplay FPS** in a separate run, or **129.58 FPS** including travel and loading. Together the five runs averaged **162.60 gameplay FPS**. The [earlier 179.91 FPS result](investigations/native-d3d9-4k-20261214.md) used a build with water shader failures. The new route counts actual water, underwater and reflection draws. In these tests the 32-bit guard suspended Tideglass from Elwynn through the return to Ratchet.
+**4K Quality on native D3D9.** The latest Windows ZIP delivered **169.12 gameplay FPS** over 16,074 frames on our ten-stop route with 128 NPCs at each stop. Including travel and loading, the average was **143.26 FPS**. In this run, 32-bit memory protection paused Tideglass in Elwynn and kept it paused through the return to Ratchet. [Results by location](investigations/native-d3d9-vulkan-gi-20261214.md) · [Earlier water tests](investigations/native-d3d9-effects-20261214.md)
 
 #### Other changes in this refresh
 
@@ -30,7 +36,7 @@ The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag
 * **Shadows.** A verified draw can reuse existing model buffers instead of uploading the same geometry again. Unchanged terrain tiles can share depth data. In Valgarde the median bulk upload fell from 15.17 to 0.58 MiB per sampled frame.
 * **Rain and water.** Large showers take less CPU work to sort. Tideglass can use the same scene copy for sky reflections and anti-aliasing, refreshing it after underwater effects.
 * **Memory and scheduling.** An active normal target can survive memory pressure when enough address space remains. On compatible Windows CPUs with unequal L3 caches, Northlight can prefer the larger cache. Set `NORTHLIGHT_CACHE_PLACEMENT=0` before launch to opt out.
-* **Development.** The x64 build can recover from a corrupt Zig cache. CI checks test discovery on Windows and Linux. The [x64 client notes](wowclient64-client-notes.md) document client internals, and the Vulkan lighting plan now covers the next GI checks.
+* **Development.** The x64 build can recover from a corrupt Zig cache. CI checks test discovery on Windows and Linux. The [x64 client notes](wowclient64-client-notes.md) document client internals, and the test runner can compile fixtures in parallel, share the Zig cache and report elapsed time for long tests.
 
 #### Steady shadows and fog on x64 Vulkan
 
