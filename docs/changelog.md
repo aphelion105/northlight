@@ -2,9 +2,26 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 13 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) brings the same searchable menu to every renderer. Rain and snow now follow the camera, and distant ridges blend into the night sky. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`822e2d6c`](https://github.com/aphelion105/northlight/commit/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6). The original release date and Tideglass version are unchanged.
+The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) makes crowded scenes smoother on the original Windows client and keeps shadows and fog in view as you turn the camera on x64 Vulkan. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`7f4a5d5e`](https://github.com/aphelion105/northlight/commit/7f4a5d5e111a1806dfd26450bafe1dd876eb8d60). The original release date and Tideglass version are unchanged.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Package refresh (2026-12-14)
+
+[All 7 commits since the December 13 build](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...7f4a5d5e111a1806dfd26450bafe1dd876eb8d60) · [4K measurements and test conditions](investigations/native-d3d9-4k-20261214.md)
+
+#### Smoother crowds on the original Windows client
+
+The uncapped **4K Quality** route with 128 NPCs averaged **179.91 gameplay FPS**, up from **111.20 FPS** on the December 13 build. The packaged Windows build reached **180.36 FPS** in gameplay and 150.17 FPS including travel and loading. Across three runs per version, the 99th percentile frame time fell from 30.03–33.19 ms to 17.44–18.36 ms. The tests used a Ryzen 9 9950X3D, GeForce RTX 4090 and native x86 D3D9. Other PCs and backends will differ.
+
+* **Characters and terrain.** The renderer can capture surface normals while drawing a model or terrain tile. Eligible cutouts keep the game’s alpha test. The fallback handles unsupported shaders.
+* **Shadows.** A verified draw can reuse existing model buffers instead of uploading the same geometry again. Unchanged terrain tiles can share depth data. In Valgarde the median bulk upload fell from 15.17 to 0.58 MiB per sampled frame.
+* **Rain and water.** Large showers take less CPU work to sort. Tideglass can use the same scene copy for sky reflections and anti-aliasing, refreshing it after underwater effects.
+* **Memory and scheduling.** An active normal target can survive memory pressure when enough address space remains. On compatible Windows CPUs with unequal L3 caches, Northlight can prefer the larger cache. Set `NORTHLIGHT_CACHE_PLACEMENT=0` before launch to opt out.
+
+#### Steady shadows and fog on x64 Vulkan
+
+Turning the camera in Stormwind’s Trade District could make outdoor fog and static sun shadows disappear together. The Vulkan layer now keeps those effects stable through the affected camera angles. [Investigation](investigations/shadow-fog-camera-dropout-20261213.md)
 
 ### Package refresh (2026-12-13)
 
