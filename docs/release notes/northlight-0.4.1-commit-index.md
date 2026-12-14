@@ -4,19 +4,19 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The December 14 update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The December 14 update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`4dd7c6cf`](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,396 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,406 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,396 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,406 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 fb9851daadfd342ce0b785ef808c3a9e6021b6e9
+git diff 6d69aef57f87516dca806f4459b865f21861e611 4dd7c6cf165ea2087a65d5ad355151dcccc21f7c
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`fb9851da`](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9) | 1,396 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`4dd7c6cf`](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c) | 1,406 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,16 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [4dd7c6cf](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c) Merge pull request #85 from aphelion105/codex/vulkan-point-cache-041
+- [cbd6df59](https://github.com/aphelion105/northlight/commit/cbd6df59599f6dc33cb9df53115017be324f32db) Report Vulkan GI activity on the first upload with valid probes
+- [c583eca1](https://github.com/aphelion105/northlight/commit/c583eca167353ff0a1a9cb8ed9492674df31e79f) Serialize shared Vulkan point-shadow geometry builds across lamp workers
+- [9e7ba9e8](https://github.com/aphelion105/northlight/commit/9e7ba9e8077ea41094ae0aeca5b6875798abab39) Improve run_tests.py logging
+- [7f1434b0](https://github.com/aphelion105/northlight/commit/7f1434b0a35a52ccd4da262e81a0d70983acb56b) Record time taken to complete test suite run
+- [a7a87618](https://github.com/aphelion105/northlight/commit/a7a876182622f75bcde7f43e34734a0a9959af89) Further perf improvements to test compilation
+- [bc13e8b7](https://github.com/aphelion105/northlight/commit/bc13e8b74264dc684682a75f5d56eeda45db3cb3) Updated documentation now work has been commit
+- [1d1f2995](https://github.com/aphelion105/northlight/commit/1d1f299584c46ca17df752cc954361160308beaf) Vulkan layer: dynamic probes from actor roots, evidence wiring and GPU coverage (lights-gi PLAN steps 15-16)
+- [205ebdaa](https://github.com/aphelion105/northlight/commit/205ebdaa68207614fa4c9a656e2dd2daaf055599) Merge pull request #84 from aphelion105/codex/water-release-041
+- [71326a71](https://github.com/aphelion105/northlight/commit/71326a71212239c2a80b217f8badc455b56f5684) Refresh 0.4.1 with native D3D9 water coverage and Windows package measurements
 - [fb9851da](https://github.com/aphelion105/northlight/commit/fb9851daadfd342ce0b785ef808c3a9e6021b6e9) Merge pull request #83 from aphelion105/codex/native-240
 - [0f69e69a](https://github.com/aphelion105/northlight/commit/0f69e69ae09554103c85765923786afc37674ede) Restore Tideglass on native D3D9 and reduce x86 capture, upload and lighting costs
 - [bca3a7e8](https://github.com/aphelion105/northlight/commit/bca3a7e8b285b0d20ba2e7687eb82627c810f4a8) Updated git workflow to check for new tests prior to running the `source` suite
