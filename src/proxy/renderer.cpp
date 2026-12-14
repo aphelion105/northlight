@@ -230,6 +230,9 @@ template<class T> static uint64_t shaderHash(T* shader, std::vector<DWORD>& word
 #ifdef NORTHLIGHT_PROFILE_BUILD
 #include "early_crowd_probe.h"
 #include "crowd_probe_movie.h"
+#ifndef _WIN64
+#include "private_d3d9_host.h"
+#endif
 #endif
 #include "native_canopy_lighting.h"
 #include "frame_parity_capture.h"
@@ -4797,7 +4800,7 @@ public:
 #ifdef NORTHLIGHT_PROFILE_BUILD
         if(diagnostics())crowdVisibility.poll(frame,[](const char* format,auto... args){logf(format,args...);});
         if(diagnostics()||earlyCrowd.full())
-            earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);});
+            earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);},world?world->takeCrowdSeeded():0);
 #endif
         if(materialProfile)materialProfile->poll();if(world)world->pollMaterialProfile();pollProjectedAudit();
 #if defined(NORTHLIGHT_PROFILE_BUILD) && defined(_WIN64)
@@ -5628,8 +5631,9 @@ public:
                 observeNativeLocalLights(vs,tag);
                 if(world->equipmentLightsOn())world->captureEquipmentLights(vs,worldDepth);
                 world->capture(t,base,min,vertices,start,count,true,vs,frame%120==0,NorthlightRenderThreadProbe::sampleFrame(frame),
-                               nullptr,&reuse.mesh,reuse.declaration);
-                earlyCrowd.noteSkip(world->crowdCaptureCount()>before);
+                               nullptr,&reuse.mesh,reuse.declaration,&reuse.pose);
+                const bool retained=world->crowdCaptureCount()>before;
+                earlyCrowd.noteSkip(retained,retained&&world->crowdPoseAccepted());
                 return D3D_OK;
             }
         }
@@ -5769,6 +5773,9 @@ static const char* tclCallerModule(void* address){
 class Factory final : public ForwardIDirect3D9 {
     LONG refs=1;
 public:
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    std::unique_ptr<NorthlightPrivateD3D9Host> privateHost;
+#endif
     explicit Factory(IDirect3D9* p):ForwardIDirect3D9(p){}
     ~Factory(){real->Release();}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
@@ -5964,7 +5971,11 @@ public:
 #endif
         if(presentation.supportsSubmission()&&presentation.dxvk)presentation.formatsPrepared=NorthlightHdr::unlockFormats(real);
         memmapProcess("pre-create",InterlockedCompareExchange(&deviceSerial,0,0)+1); /* task 42 (MEMMAP): what the backend's CreateDevice (and our Device) add shows in the create diff */
-        HRESULT hr=real->CreateDevice(adapter,type,window,flags,pp,out);
+        HRESULT hr=
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            privateHost?privateHost->create(adapter,type,flags,pp,out):
+#endif
+            real->CreateDevice(adapter,type,window,flags,pp,out);
         logf("CreateDevice HRESULT=0x%08lx flags=0x%lx",(unsigned long)hr,(unsigned long)flags);
         if(SUCCEEDED(hr)&&pp)presentation.logical=*pp;
 #ifndef NORTHLIGHT_REPLAY_STAND
@@ -6639,6 +6650,20 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdk) {
 #endif
     auto fn=procedure<IDirect3D9*(WINAPI*)(UINT)>("Direct3DCreate9");
     if(!fn)return nullptr;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    if(!NorthlightBackendLoader::ExportScope::reentered()&&selectedBackend==NorthlightBackend::Kind::Native&&
+       NorthlightPrivateD3D9Host::requested()){
+#ifdef NORTHLIGHT_EXTERNAL_ASSETS
+        if(!rendererAssetsReady())return nullptr;
+#endif
+        auto host=std::make_unique<NorthlightPrivateD3D9Host>();
+        auto raw=host->start(fn,sdk);
+        logf("OFFSCREEN private client hidden HAL host ready=%u",unsigned(raw!=nullptr));
+        if(!raw)return nullptr;
+        auto wrapped=new Factory(raw);wrapped->privateHost=std::move(host);
+        return wrapped;
+    }
+#endif
     // The outer (game) call wraps once; a re-entered call returns the raw runtime.
     IDirect3D9* p=fn(sdk);
     if(!p||NorthlightBackendLoader::ExportScope::reentered())return p;

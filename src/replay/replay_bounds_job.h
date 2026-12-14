@@ -2,6 +2,9 @@
 #include "replay_bounds.h"
 #include "replay_bounds_near.h"
 #include "replay_bounds_schedule.h"
+#ifdef NORTHLIGHT_PROFILE_BUILD
+#include "pose_bounds_handoff.h"
+#endif
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -25,8 +28,17 @@ struct Item {
     std::shared_ptr<const NorthlightReplayBounds::Prepared> prepared; // null: no program/declaration, Unsupported
     const float* constants=nullptr; // the packet's frozen capture bank
     NorthlightReplayBounds::Bounds bounds;NorthlightReplayBounds::WorkInfo work; // results
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    NorthlightReplayBounds::Bounds view{};
+#endif
 };
-struct Totals {size_t cheapVisited=0,heavyVisited=0,buildVisited=0,reservedCheapVisited=0,boundVertices=0,boundOperations=0;unsigned valid=0,nearStops=0;}; /* nearStops: phases whose near walk ended on its half of the budget */
+struct Totals {
+    size_t cheapVisited=0,heavyVisited=0,buildVisited=0,reservedCheapVisited=0,boundVertices=0,boundOperations=0;
+    unsigned valid=0,nearStops=0; // phases whose near walk ended on its half of the budget
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    unsigned seeded=0;
+#endif
+};
 // pointCalculateReplayBounds' schedule over pre-resolved items. Metadata was
 // resolved before the job, so no preparation is charged to the cheap turn.
 // Cancellation (only when results will be discarded) stops between packets.
@@ -37,6 +49,13 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
     heavyBudget.maxVertices=0;heavyBudget.maxOperations=32768;
     buildBudget.maxVertices=2048;buildBudget.maxOperations=65536;
     Totals t;const size_t count=items.size();
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    for(auto& item:items)if(item.view.valid&&item.owner&&item.prepared){
+        item.bounds=NorthlightPoseBounds::inWorld(item.view,inverseView);
+        t.valid+=item.bounds.valid;
+    }
+    t.seeded=t.valid;
+#endif
     const auto live=[&]{return !cancel||!cancel->load(std::memory_order_relaxed);};
     const auto visit=[&](size_t index,unsigned phase){
         auto& p=items[index];if(p.bounds.valid)return false;
@@ -104,6 +123,9 @@ template<class Packets,class Resolve> bool gather(std::vector<Item>& items,Packe
     for(size_t i=0;i<packets.size();++i){auto& p=*packets[i];auto& item=items[i];
         p.pointBounds={};p.boundsWork={};p.boundsPrepared.reset();
         item.owner=p.shared;item.constants=p.constants;item.bounds={};item.work={};item.prepared.reset();if(priority)priority->consider(i,p.position(),p.selfShadow);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        item.view={};
+#endif
         if(!p.shared)continue;
         if(!resolved||p.originalShader!=shader||p.decl!=decl){shader=p.originalShader;decl=p.decl;prepared=resolve(p.originalShader,p.decl);resolved=true;}
         item.prepared=prepared;

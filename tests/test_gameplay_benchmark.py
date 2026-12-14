@@ -1181,6 +1181,23 @@ class StressRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.crowd_entry_report(rows, timing, 'cull')
 
+    def test_crowd_plan_requires_matching_queries_and_pose_transfers(self):
+        timing = dict(first_present=101, last_present=131)
+        entry = 'CROWD_ENTRY frame=107 queries=2 issued=6 retained=1'
+        plan = 'CROWD_PLAN frame=107 batches=1 sharedRoots=3 removedRects=2 poseTransfers=1 seededBounds=4'
+        report = bench.crowd_plan_report([plan, entry, plan.replace('107', '100')], timing)
+        self.assertEqual(report['removed_fraction'], 2 / 6)
+        self.assertEqual(report['total']['poseTransfers'], 1)
+        self.assertEqual(report['total']['seededBounds'], 4)
+        for rows in ([], [entry], [plan], [entry, plan, plan], [entry, plan.replace('107', '108')],
+                     [entry, plan.replace('batches=1', 'batches=0')],
+                     [entry, plan.replace('removedRects=2', 'removedRects=5')],
+                     [entry, plan.replace('poseTransfers=1', 'poseTransfers=2')],
+                     [entry, plan.replace('sharedRoots=3', 'sharedRoots=-1')],
+                     [entry, plan.replace('poseTransfers=1', '')]):
+            with self.assertRaises(ValueError):
+                bench.crowd_plan_report(rows, timing)
+
     def test_early_crowd_requires_current_frame_verification(self):
         timing = dict(first_present=101, last_present=131)
         line = ('CROWD_EARLY frame=101 eligible=80 sampled=10 captured=4 bounded=7 projected=6 '

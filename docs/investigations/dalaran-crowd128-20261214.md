@@ -483,6 +483,75 @@ alpha, animation and buffer-generation boundaries. A software visibility
 test only helps if it runs before enough of those costs and leaves every
 required shadow and light observation intact.
 
+### Offscreen query packing and pose reuse
+
+The x86 profiling DLL used a hidden window for the native D3D9 HAL.
+The game stayed on an inactive desktop. Every launch recorded zero
+foreground samples. All runs used the same DLL, assets, stationary noon
+view, roster of 128 equipped actors, 3840 × 2160, Quality, one sample,
+uncapped frame rates and `gxFixLag=1`. Frame interval samples reported GI,
+shadows and fog enabled. Compare within this series only. A hidden
+presentation target can change driver scheduling.
+
+The worker experiment uses translation from the first palette matrix
+to group nearby submissions with a common root. This is a hint, so
+different characters may share a group. Workers operate on copied
+rectangles and do not read client buffers. A nearer rectangle or an
+overlapping pair can cover a farther one within the same query. The
+test works on query coverage, without rasterizing character triangles
+on the CPU. Late individual answers only seed future proposals. A
+missing worker result falls back to the original packing.
+
+At indexed entry a ready zero is checked before material eligibility.
+The current mesh, buffer generations, projection, pose enclosure and
+depth state must still match. The original order of game draws is
+unchanged. Hidden casters and emitters retain their own consumers.
+The shadow worker can transform an accepted view-space enclosure
+instead of evaluating the same deformation again. Single-bone packets
+keep their original instancing metadata.
+
+In a separate verification run all 23,168 audited calls in 27 sampled
+frames passed zero pixels. No audited answers were unknown. The audit
+kept all original draws. It covers this camera and the sampled frames
+only. It cannot certify image parity during camera motion.
+
+The six timing launches ran in A, B, C, C, B, A order with verification
+and recording disabled. Pooled FPS uses total renderer intervals divided
+by their total duration.
+
+| Mode | FPS by run | Pooled FPS | Mean frame | p95 frame |
+| --- | --- | ---: | ---: | ---: |
+| A. Control | 36.67, 35.65 | 36.16 | 27.65 ms | 30.53 ms |
+| B. Entry alone | 36.12, 36.36 | 36.24 | 27.59 ms | 30.51 ms |
+| C. Entry with worker planning | 35.44, 35.72 | 35.58 | 28.11 ms | 32.09 ms |
+
+Across 711 timed frames C removed 237,745 of 874,506 query rectangles
+(27.2%). It still submitted 175 queries per frame. It skipped 635,814 of
+2,769,611 eligible camera draws (23.0%) and passed 112,364 validated poses
+to retained packets. The replay worker converted 105,696 eligible bounds
+across material and camera inputs. Each count measures submissions. One
+character can generate many submissions.
+
+B issued 161 queries and skipped 849 calls per frame. C skipped 894.
+Packing saved geometry inside queries, but the larger proposal set and
+the recurring refresh still required more queries. The measured mean
+intervals for C were 32.53 ms on planning frames, 30.73 ms on individual
+tests and 28.06 ms on grouped frames. The grouped frames alone still
+missed the 18.18 ms target.
+
+The sampled material counters explain why the number of skipped calls
+overstates the benefit. A averaged 5,511 visits and 3,160 refusals per
+sampled frame. C averaged 4,573 and 2,378. Of 938 fewer visits, 782
+were accounted for by fewer refusals. Only about 156 fewer visits went
+past that check. Material fusion also varied between launches in B.
+The sample means do not measure the cost of individual calls.
+
+There was no demonstrated speedup. The mean interval for C was 0.45 ms
+longer than A, within the variation between control launches. Its p95
+was also higher. Keep the experiment in the profiling build. A more
+useful cost target is repeated state and capture work on the surviving
+material paths, including the packets needed by shadow and light passes.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

@@ -10,6 +10,7 @@ struct CrowdClock {
 #define NORTHLIGHT_REPLAY_BOUNDS_CLOCK CrowdClock
 #include "replay_bounds_job.h"
 #include "crowd_camera_bounds.h"
+#include "crowd_coverage_plan.h"
 #include "point_light_shadow.h"
 #include <cassert>
 #include <cstdio>
@@ -17,6 +18,57 @@ struct CrowdClock {
 using namespace NorthlightReplayBounds;
 using namespace NorthlightReplayBoundsJob;
 using NorthlightDrawSnapshot::Mesh;
+
+static void cameraCoverage(){
+    using namespace NorthlightCrowdCamera;
+    const Box target{1,1,11,11,.75f};
+    Box pair[]={{0,0,7,12,.5f},{5,0,12,12,.5f}};
+    assert(covered(target,pair,2)&&!covered(target,pair,1));
+    pair[1].left=6;
+    assert(!covered(target,pair,2)); // insufficient seam
+    pair[1].left=5;pair[0].z=.8f;
+    assert(!covered(target,pair,2)); // one half behind the tested depth
+    pair[0]={1,1,11,7,.6f};pair[1]={1,5,11,11,.75f};
+    assert(covered(target,pair,2));
+    pair[1].z=0;
+    assert(!covered(target,pair,2));
+    float rows[12]{};
+    const auto a=Root::read(rows);
+    rows[11]=10;
+    const auto b=Root::read(rows);
+    assert(a.known&&a.xyz!=b.xyz&&!Root::read(nullptr).known);
+    CoverageBatch<16,8> batch{};
+    for(unsigned i=0;i<16;++i)batch.entries[i]={target,i%2?a:b,i};
+    batch.size=16;batch.build();
+    assert(batch.shared==14&&batch.removed==14&&batch.emit[0]&&batch.emit[8]);
+    // Independent grid oracle. No removed sample may depend on another
+    // query or on a farther rectangle, even for partial groups.
+    unsigned seed=17;
+    auto next=[&](){seed=1664525u*seed+1013904223u;return (seed>>16)%8;};
+    for(unsigned round=0;round<500;++round){
+        batch.size=1+round%16;
+        for(unsigned j=0;j<batch.size;++j){
+            float x=float(next()),y=float(next());
+            batch.entries[j]={{x,y,x+1+next(),y+1+next(),.1f+.1f*next()},next()%2?a:b,j};
+        }
+        batch.build();
+        unsigned seen=0,removed=0;
+        for(unsigned i=0;i<batch.size;++i){
+            const auto idx=batch.order[i];
+            assert(idx<batch.size&&!(seen&(1u<<idx)));seen|=1u<<idx;
+            if(batch.emit[i])continue;
+            ++removed;
+            const auto& box=batch.entries[idx].box;
+            for(float x=box.left;x<box.right;++x)for(float y=box.top;y<box.bottom;++y){
+                bool hit=false;
+                for(unsigned j=i-i%8;j<i;++j)if(batch.emit[j])
+                    hit|=batch.entries[batch.order[j]].box.contains({x,y,x+1,y+1,box.z});
+                assert(hit);
+            }
+        }
+        assert(removed==batch.removed);
+    }
+}
 
 static void cameraEnclosure(){
     using NorthlightCrowdCamera::project;
@@ -153,6 +205,7 @@ static void weightedEntryBounds(){
 }
 
 int main(){
+    cameraCoverage();
     cameraEnclosure();
     entryBounds();
     weightedEntryBounds();
@@ -213,6 +266,26 @@ int main(){
     };
     Cache baseline,current,reference,async;warm(baseline);warm(current);warm(reference);warm(async);
     auto expected=input;reference.beginFrame();auto ref=schedule(reference,expected,inverse);assert(ref.valid==Count);
+    const auto same=[](const Bounds& a,const Bounds& b){return a.valid==b.valid&&
+        !std::memcmp(a.low,b.low,sizeof a.low)&&!std::memcmp(a.high,b.high,sizeof a.high);};
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    {
+        Cache seeded;warm(seeded);
+        std::vector<Item> packets(input.begin(),input.begin()+4);
+        for(auto& packet:packets)packet.view=expected[0].bounds;
+        packets[1].owner.reset();packets[2].prepared.reset();
+        packets[3].view.low[0]=NAN;
+        seeded.beginFrame();
+        const auto totals=schedule(seeded,packets,inverse);
+        assert(totals.seeded==1&&totals.valid==2&&totals.cheapVisited==1);
+        assert(packets[0].bounds.valid&&!packets[1].bounds.valid&&!packets[2].bounds.valid);
+        assert(same(packets[3].bounds,expected[3].bounds));
+        for(unsigned axis=0;axis<3;++axis){
+            assert(packets[0].bounds.low[axis]<=expected[0].bounds.low[axis]);
+            assert(packets[0].bounds.high[axis]>=expected[0].bounds.high[axis]);
+        }
+    }
+#endif
     // Charge enough per batched clock read to exhaust the fixed allowance.
     CrowdClock::step=5000;
     auto old=input;baseline.beginFrame();const auto before=schedule(baseline,old,inverse);
@@ -221,8 +294,6 @@ int main(){
     assert(current.envelopeReadyMilliseconds()<4.1&&after.boundVertices==0);
     Worker worker;worker.items()=input;async.beginFrame(true,Count);assert(worker.start(async,inverse));const auto result=worker.finish();
     assert(!result.failed&&!result.cancelled&&result.totals.valid==Count);
-    const auto same=[](const Bounds& a,const Bounds& b){return a.valid==b.valid&&
-        !std::memcmp(a.low,b.low,sizeof a.low)&&!std::memcmp(a.high,b.high,sizeof a.high);};
     for(size_t i=0;i<Count;++i){
         assert(same(updated[i].bounds,expected[i].bounds));
         assert(same(worker.items()[i].bounds,expected[i].bounds));

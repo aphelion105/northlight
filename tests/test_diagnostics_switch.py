@@ -54,6 +54,7 @@ KEEP={
  'X64 camera layout %s':'device startup layout verdict',
  'CreateDevice: Northlight allocation failed':'device allocation error',
  'CreateDevice: Northlight initialization failed':'device initialization error',
+ 'OFFSCREEN private client hidden HAL host ready=':'x86 profile only, once per private desktop factory creation',
  'Northlight Outland planet model=':'model initialization',
  'VULKAN_DIAGNOSTICS logging=':'debug settings changed',
  'VULKAN_MEMMAP could not queue':'explicit memory sampler queue error',

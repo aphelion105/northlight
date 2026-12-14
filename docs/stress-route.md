@@ -37,7 +37,7 @@ separate runtime. Use a copy of the 4K graphics profile containing
 `SET gxFixLag "1"`. Use the same client and resolution as the normal check.
 
 ```powershell
-python scripts/benchmark_gameplay.py --case x86-native --scene crowd128 --desktop interactive --resolution 3840x2160 --effects 1 --profile-crowd-visibility --graphics D:\Bench\sync-4k.wtf --client D:\Games\335_engb_mod --runtime D:\Bench\profile-x86 --output D:\Bench\dalaran-visibility
+python scripts/benchmark_gameplay.py --case x86-native --scene crowd128 --desktop private --resolution 3840x2160 --effects 1 --profile-crowd-visibility --graphics D:\Bench\sync-4k.wtf --client D:\Games\335_engb_mod --runtime D:\Bench\profile-x86 --output D:\Bench\dalaran-visibility
 ```
 
 The `crowd_visibility` section in `result.json` counts indexed submissions
@@ -87,6 +87,26 @@ and `--present-intervals` without either probe flag. Use the same
 
 Both entry modes are limited to the isolated native x86 4K crowd benchmark
 with effects enabled. Production builds omit the camera shortcut.
+
+### Offscreen coverage planning
+
+The x86 native profiling DLL can create a legacy D3D9 HAL on a hidden
+window owned by a helper thread on the display desktop. The client and
+its input stay on the inactive benchmark desktop. The helper accepts
+windowed devices only. Look for `OFFSCREEN private client hidden HAL host
+ready=1` in the renderer log. Compare only runs using the same host and
+profile DLL. Presentation on a hidden window can have different timing.
+
+Add `--profile-crowd-plan` to the private entry trial, first with
+`verify` and then with `cull`. Workers pack related proposals into queries
+and remove covered rectangles within each query. A shared translation
+is a grouping hint. Every camera rejection still needs a current zero
+and a current enclosed pose. The `crowd_plan` report counts logical
+rectangles, redundant rectangles, adjacent matching translation hints
+and completed batches. `poseTransfers` counts skipped camera calls that
+handed a validated pose to a retained packet. `seededBounds` counts all
+eligible material and camera bounds converted by the replay worker for
+shadow and light consumers. The two populations can differ.
 
 ### Record the crowd
 

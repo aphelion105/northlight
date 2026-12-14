@@ -16,5 +16,7 @@ with tempfile.TemporaryDirectory(prefix='northlight-shadow-crowd-', dir=output) 
         exe = Path(tmp) / 'crowd.exe'
         command = [str(fp.zig()), 'c++', '-target', 'x86-windows-gnu', '-std=c++17', opt, '-UNDEBUG',
                    *fp.test_include_flags(), str(fp.TESTS / 'test_shadow_crowd.cpp'), '-luser32']
+        if opt == '-O2':
+            command.append('-DNORTHLIGHT_PROFILE_BUILD')
         subprocess.run([*command, '-o', str(exe)], env=fp.zig_env(), check=True)
         subprocess.run([str(exe)], check=True)

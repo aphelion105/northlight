@@ -4221,6 +4221,8 @@ public:
 
 #ifdef NORTHLIGHT_PROFILE_BUILD
     size_t crowdCaptureCount()const{return replays.size();}
+    bool crowdPoseAccepted()const{return !replays.empty()&&replays.back()->materialViewBounds.valid;}
+    unsigned takeCrowdSeeded(){const auto n=crowdSeeded;crowdSeeded=0;return n;}
     template<class Metadata,class Source,class Identity> bool crowdCaptureBounds(IDirect3DVertexShader9* vs,NorthlightReplayBounds::EnvelopeCache& envelopes,Metadata& metadata,
                             NorthlightReplayBounds::Budget& budget,NorthlightReplayBounds::Bounds& view,
                             bool captured,NorthlightDrawSnapshot::Frame& resident,const NorthlightDrawSnapshot::Draw& draw,

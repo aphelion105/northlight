@@ -3,6 +3,9 @@
     // request the same job on demand. The first bounds reader joins it.
     // Pending or unavailable bounds draw, never cull.
     NorthlightReplayBoundsJob::Worker replayBoundsWorker;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+    unsigned crowdSeeded=0;
+#endif
     bool replayBoundsResolved=false;unsigned replayBoundsRuns=0;
     bool replayBoundsDiagnostics=false;double replayBoundsKickMs=0;
     unsigned replayBoundsLogFrame=0;bool replayBoundsLogSeen=false;
@@ -87,6 +90,17 @@
         replayBoundsFallbacks.clear();replayBoundsCapped=0;
         replayBoundsWorker.nearList().begin(actorMatrices[0],actorValid[0],actorMatrices[1],actorValid[1]); /* the actor maps as last drawn: casters that can be wholly inside one are visited first, the self's own packets before all */
         NorthlightReplayBoundsJob::gather(items,replays,[&](IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* decl){return replayBoundsPrepared(shader,decl);},&replayBoundsWorker.nearList());
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        // The capture handoff already checked mesh, shader, declaration and
+        // constant epoch. Keep single-bone packets on their normal path to
+        // retain instancing metadata. Unknown transforms still run the worker.
+        static const bool sharePose=std::getenv("NORTHLIGHT_CROWD_PLAN")!=nullptr;
+        if(sharePose&&items.size()==replays.size())for(size_t i=0;i<items.size();++i){
+            const auto& p=*replays[i];
+            if(p.materialViewBounds.valid&&p.program&&!p.program->kernel.singleSkin()&&items[i].owner)
+                items[i].view=p.materialViewBounds;
+        }
+#endif
         replayBoundsFallbacks.clear(); /* pins now live in the items only */
         if(replayBoundsWorker.start(replayBoundsCache,context.inverseView))++replayBoundsRuns;
         replayBoundsDiagnostics=diagnostics;
@@ -107,6 +121,9 @@
         const auto result=replayBoundsWorker.finish();
         const double waitMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
         NorthlightReplayBoundsJob::apply(replayBoundsWorker.items(),replays,!result.failed);
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(!result.failed)crowdSeeded+=result.totals.seeded;
+#endif
         replayBoundsResolved=true;
         pointBoundsValid=result.failed?0:result.totals.valid;pointBoundVertices=result.totals.boundVertices;pointBoundOperations=result.totals.boundOperations;
         if(!result.failed)completeMaterialBounds();

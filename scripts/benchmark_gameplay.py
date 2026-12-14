@@ -221,6 +221,43 @@ def crowd_entry_report(lines, timing, mode):
             'total': dict(totals), 'skipped_fraction': totals['skipped'] / totals['eligible']}
 
 
+def crowd_plan_report(lines, timing):
+    """Match worker results to the same frame's logical queries and retained casters."""
+    entries, plans, totals = {}, {}, Counter()
+    for line in lines:
+        if not line.startswith(('CROWD_ENTRY ', 'CROWD_PLAN ')):
+            continue
+        is_plan = line.startswith('CROWD_PLAN ')
+        keys = ('batches', 'sharedRoots', 'removedRects', 'poseTransfers', 'seededBounds') if is_plan else (
+            'issued', 'queries', 'retained')
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame = int(row['frame'])
+            if not timing['first_present'] <= frame <= timing['last_present']:
+                continue
+            values = {key: int(row[key]) for key in keys}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Missing crowd plan counters') from error
+        target = plans if is_plan else entries
+        if frame in target or min(values.values()) < 0:
+            raise ValueError(f'Invalid crowd plan counters at frame {frame}')
+        target[frame] = values
+    if entries.keys() != plans.keys():
+        raise ValueError('Unmatched crowd plan frames')
+    for frame, plan in plans.items():
+        entry = entries[frame]
+        if (plan['batches'] > entry['queries'] or plan['poseTransfers'] > entry['retained'] or
+                max(plan['sharedRoots'], plan['removedRects']) > entry['issued'] - entry['queries'] or
+                (not plan['batches'] and (plan['sharedRoots'] or plan['removedRects']))):
+            raise ValueError(f'Inconsistent crowd plan counters at frame {frame}')
+        totals.update(plan)
+        totals['issued'] += entry['issued']
+    if not totals['batches']:
+        raise ValueError('No worker coverage in the timed window')
+    return {'frames': len(plans), 'total': dict(totals),
+            'removed_fraction': totals['removedRects'] / totals['issued']}
+
+
 def early_crowd_visibility(lines, timing, *, packed=False):
     """Audit proposed camera skips against their actual GPU queries."""
     seen, totals = set(), Counter()
@@ -1389,6 +1426,9 @@ def measure(args, scene, output, client, report):
            if not key.upper().startswith(('DXVK_', 'GX_VULKAN_', 'WOW_DEV_', 'NORTHLIGHT_'))}
     if getattr(args, 'profile_crowd_entry', None):
         env['NORTHLIGHT_CROWD_ENTRY'] = args.profile_crowd_entry
+    if getattr(args, 'profile_crowd_plan', False):
+        env['NORTHLIGHT_CROWD_PLAN'] = '1'
+        report['profile_crowd_plan'] = True
     if getattr(args, 'profile_crowd_video', None):
         env['NORTHLIGHT_CROWD_VIDEO'] = str(output / 'crowd-1920x1080.bgra')
     if args.case == 'x64-d3d11' and scene == 'felwood' and args.effects != 0:
@@ -1717,6 +1757,8 @@ def measure(args, scene, output, client, report):
                     report['crowd_video'] = crowd_video_report(renderer_lines, output)
                 if getattr(args, 'profile_crowd_entry', None):
                     report['crowd_entry'] = crowd_entry_report(renderer_lines, report['present_timing'], args.profile_crowd_entry)
+                    if getattr(args, 'profile_crowd_plan', False):
+                        report['crowd_plan'] = crowd_plan_report(renderer_lines, report['present_timing'])
                 if getattr(args, 'profile_crowd_visibility', False):
                     report['crowd_visibility'] = crowd_visibility(renderer_lines, report['present_timing'])
                     report['crowd_visibility']['early'] = early_crowd_visibility(renderer_lines, report['present_timing'])
@@ -2041,6 +2083,8 @@ def main():
                         help='Inactive desktop, interactive background, or interactive foreground timing')
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
+    parser.add_argument('--profile-crowd-plan', action='store_true',
+                        help='Use worker-planned crowd queries and share current pose bounds on the private desktop')
     parser.add_argument('--profile-crowd-entry', choices=('verify', 'cull'),
                         help='Profile DLL only, isolated x86-native crowd128. Verify real draws or skip hidden camera draws')
     parser.add_argument('--profile-crowd-video', action='store_true',
@@ -2181,6 +2225,8 @@ def main():
             parser.error('--profile-crowd-video requires 3840x2160')
         if not args.profile_crowd_entry:
             args.profile_crowd_visibility = True
+    if args.profile_crowd_plan and (not args.profile_crowd_entry or args.desktop != 'private'):
+        parser.error('--profile-crowd-plan requires --profile-crowd-entry on the private desktop')
     if args.profile_crowd_entry:
         if (args.case != 'x86-native' or args.scene != ['crowd128'] or args.profile_crowd_visibility or
                 args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or args.shader_pixels):

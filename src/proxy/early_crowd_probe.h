@@ -1,5 +1,7 @@
 #pragma once
 #include "crowd_camera_bounds.h"
+#include "crowd_coverage_plan.h"
+#include "job_system.h"
 #include <d3d9.h>
 #include <array>
 #include <chrono>
@@ -27,6 +29,7 @@ class NorthlightEarlyCrowdProbe {
     struct Slot {
         IDirect3DQuery9 *query=nullptr,*actual=nullptr;
         Box proposal;
+        NorthlightCrowdCamera::Root root;
         unsigned epoch=0,leader=Capacity;
         bool checked=false,candidate=false,projected=false;
         bool answered=false,occluded=false;
@@ -62,6 +65,37 @@ class NorthlightEarlyCrowdProbe {
         return Trial::Off;
     }
     const Trial trial=trialMode();
+    using Coverage=NorthlightCrowdCamera::CoverageBatch<Batch,Group>;
+    // The worker sees only copied boxes and translation hints. If the next
+    // frame starts before it finishes, the render thread uses scalar packing.
+    struct Planner {
+        std::array<Coverage,(Capacity+Batch-1)/Batch> batches;
+        NorthlightJobs::Counter counter;
+        NorthlightJobs::System jobs;
+        unsigned planned=0;
+        bool pending=false,usable=false;
+        void begin(unsigned frame){
+            usable=pending&&planned+1==frame&&counter.done()&&!counter.failed();
+            pending=false;
+        }
+        void schedule(unsigned frame,const Pass& pass){
+            if(!counter.done())return;
+            counter.clearFailure();
+            for(unsigned k=0;k<batches.size();++k){
+                auto& b=batches[k];b.size=0;
+                const unsigned first=k*Batch+Lead;
+                for(unsigned j=first;j<std::min(first+Batch,Capacity);++j){
+                    const auto& s=pass.slots[j];
+                    if(s.proposal.valid())b.entries[b.size++]={s.proposal,s.root,j};
+                }
+            }
+            planned=frame;pending=true;
+            for(auto& b:batches)if(b.size)
+                jobs.kick(counter,[](void* data){static_cast<Coverage*>(data)->build();},&b);
+        }
+    };
+    std::unique_ptr<Planner> planner;
+    unsigned plannedBatches=0,removedRects=0,sharedRoots=0,poseTransfers=0;
     const unsigned stride=trial==Trial::Off?Stride:1;
     unsigned phase=0,pending=0,expected=0,retained=0,skipped=0;
     std::vector<unsigned> checked;
@@ -165,6 +199,8 @@ class NorthlightEarlyCrowdProbe {
            FAILED(d->GetStreamSource(0,stream.out(),&offset,&streamStride))||!stream.p||
            FAILED(d->GetVertexDeclaration(decl.out()))||!decl.p||FAILED(d->GetVertexShader(oldVS.out()))||
            !oldVS.p||FAILED(d->GetPixelShader(oldPS.out())))return true;
+        const auto batch=(first-Lead)/Batch;
+        const auto* plan=planner&&planner->usable&&phase==Packed?&planner->batches[batch]:nullptr;
         unsigned indices[Batch],used=0;
         for(unsigned i=first;i<end;++i){
             const auto& b=slots[i].proposal;
@@ -172,16 +208,31 @@ class NorthlightEarlyCrowdProbe {
                b.right<=viewport.X+viewport.Width&&b.bottom<=viewport.Y+viewport.Height)indices[used++]=i;
         }
         if(!used)return true;
+        // A viewport change or a lost proposal invalidates the entire group.
+        // Compare in source order before using any of the worker's decisions.
+        if(plan&&plan->size==used){
+            for(unsigned i=0;i<used;++i){
+                const auto& entry=plan->entries[i];
+                const auto& actual=slots[indices[i]].proposal;
+                if(entry.index!=indices[i]||!entry.box.contains(actual)||!actual.contains(entry.box)){plan=nullptr;break;}
+            }
+        }else plan=nullptr;
+        if(plan){
+            for(unsigned i=0;i<used;++i)indices[i]=plan->entries[plan->order[i]].index;
+            ++plannedBatches;sharedRoots+=plan->shared;removedRects+=plan->removed;
+        }
+        const unsigned emitted=used-(plan?plan->removed:0);
         void* data=nullptr;
-        if(FAILED(vertices->Lock(0,used*6*sizeof(Vertex),&data,D3DLOCK_DISCARD))){++stats.errors;return true;}
-        for(unsigned i=0;i<used;++i){
+        if(FAILED(vertices->Lock(0,emitted*6*sizeof(Vertex),&data,D3DLOCK_DISCARD))){++stats.errors;return true;}
+        for(unsigned i=0,written=0;i<used;++i){
+            if(plan&&!plan->emit[i])continue;
             const auto b=slots[indices[i]].proposal;
             const auto point=[&](float x,float y){return Vertex{2*(x-viewport.X)/viewport.Width-1,
                 1-2*(y-viewport.Y)/viewport.Height,(b.z-viewport.MinZ)/(viewport.MaxZ-viewport.MinZ),1};};
             const Vertex a=point(b.left,b.top),r=point(b.right,b.top);
             const Vertex l=point(b.left,b.bottom),c=point(b.right,b.bottom);
             const Vertex quad[]={a,r,l,l,r,c};
-            std::memcpy(static_cast<Vertex*>(data)+6*i,quad,sizeof quad);
+            std::memcpy(static_cast<Vertex*>(data)+6*written++,quad,sizeof quad);
         }
         if(FAILED(vertices->Unlock())){++stats.errors;return true;}
         struct State {D3DRENDERSTATETYPE key;DWORD value,before=0;};
@@ -198,11 +249,13 @@ class NorthlightEarlyCrowdProbe {
                 SUCCEEDED(d->SetVertexDeclaration(declBox))&&SUCCEEDED(d->SetStreamSource(0,vertices,0,sizeof(Vertex)));
         };
         const auto step=&pass==&packed?Group:1u;
-        if(prepare())for(unsigned i=0;i<used;i+=step){
+        if(prepare())for(unsigned i=0,offsetRect=0;i<used;i+=step){
             const auto n=std::min(step,used-i);
+            const auto beginRect=offsetRect;
+            for(unsigned j=i;j<i+n;++j)offsetRect+=!plan||plan->emit[j];
             auto* &q=slots[indices[i]].query;
             if(!start(d,q)){++stats.errors;continue;}
-            const auto result=d->DrawPrimitive(D3DPT_TRIANGLELIST,6*i,2*n);
+            const auto result=d->DrawPrimitive(D3DPT_TRIANGLELIST,6*beginRect,2*(offsetRect-beginRect));
             const auto finish=q->Issue(D3DISSUE_END);
             if(FAILED(result)||FAILED(finish)){++stats.errors;continue;}
             ++stats.queries;stats.issued+=n;
@@ -220,6 +273,18 @@ class NorthlightEarlyCrowdProbe {
         return ok;
     }
     Pass& active(){return phase==Packed?packed:individual;}
+    bool currentZero(Pass& pass,const Slot& slot){
+        if(slot.leader>=Capacity||slot.epoch!=epoch)return false;
+        auto& leader=pass.slots[slot.leader];
+        if(!leader.answered){
+            DWORD pixels=0;
+            leader.answered=leader.query->GetData(&pixels,sizeof pixels,0)==S_OK;
+            leader.occluded=leader.answered&&pixels==0;
+        }
+        pass.stats.ready+=leader.answered;
+        pass.stats.hidden+=leader.occluded;
+        return leader.occluded;
+    }
     static bool raster(IDirect3DDevice9* d){
         DWORD bias=0,slope=0,func=0;
         return SUCCEEDED(d->GetRenderState(D3DRS_ZFUNC,&func))&&
@@ -232,15 +297,20 @@ public:
         if(!enabled&&!full())return;
         for(auto* pass:{&individual,&packed})pass->slots.resize(full()?Capacity:768);
         if(full()){history.resize(Capacity);checked.reserve(Capacity);}
+        if(full()&&std::getenv("NORTHLIGHT_CROWD_PLAN")){
+            planner.reset(new(std::nothrow) Planner);
+            if(planner&&!planner->jobs.start(4))planner.reset();
+        }
     }
     bool full()const{return trial!=Trial::Off;}
     bool culling()const{return trial==Trial::Cull;}
     bool dense()const{return activeCount()>=3000;}
     unsigned activeCount()const{return phase==Packed?packed.stats.eligible:individual.stats.eligible;}
     bool take(unsigned frame)const{return full()||(enabled&&frame%Period>=Plan&&frame%Period<=Packed);}
-    void noteSkip(bool captured){++skipped;retained+=captured;}
+    void noteSkip(bool captured,bool pose){++skipped;retained+=captured;poseTransfers+=pose;}
     void invalidate(){++epoch;}
     void reset(){
+        if(planner){planner->pending=planner->usable=false;planner->jobs.wait(planner->counter);}
         const auto drop=[](auto*& ptr){if(ptr)ptr->Release();ptr=nullptr;};
         drop(vsBox);drop(psBox);drop(declBox);drop(vertices);
         for(auto* pass:{&individual,&packed}){
@@ -254,7 +324,7 @@ public:
     struct Sample {
         unsigned index=Capacity;
         bool active()const{return index<Capacity;}
-        bool beforeCapture=false;
+        bool beforeCapture=false,zero=false;
     };
     bool begin(IDirect3DDevice9* d,unsigned frame,Sample& sample){
         if(source!=frame||!phase){
@@ -267,10 +337,13 @@ public:
             }else if(full()&&phase==Packed){
                 // Query objects can survive. A zero result never does.
                 for(auto& slot:packed.slots){
-                    const auto prev=slot.proposal;slot.reuse();slot.proposal=prev;
+                    const auto prev=slot.proposal;const auto root=slot.root;
+                    slot.reuse();slot.proposal=prev;slot.root=root;
                 }
             }
             source=frame;ordinal=retained=skipped=singles=weighted=0;
+            plannedBatches=removedRects=sharedRoots=poseTransfers=0;
+            if(planner)planner->begin(frame);
             auto& pass=active();pass.stats={};
             if(phase!=Plan)pass.source=frame;
             metadata.beginFrame();envelopes.beginFrame(false,4096,true,true,true);
@@ -284,6 +357,12 @@ public:
         if(n%stride==(frame/Period)%stride){
             ++pass.stats.sampled;
             if(phase!=Packed||pass.slots[n/stride].leader<Capacity){
+                // Skip even the world/material eligibility walk for a late
+                // or positive query. These calls take the full draw path.
+                if(planner&&phase==Packed){
+                    if(!currentZero(pass,pass.slots[n/stride]))return true;
+                    sample.zero=true;
+                }
                 sample.index=n/stride;
                 sample.beforeCapture=phase==Packed;
             }
@@ -296,16 +375,7 @@ public:
         std::optional<Timer> timer;
         if(!full())timer.emplace(stats.checkNs);
         auto& slot=pass.slots[sample.index];
-        bool hidden=false;
-        if(slot.leader<Capacity&&slot.epoch==epoch){
-            auto& leader=pass.slots[slot.leader];
-            if(!leader.answered){
-                DWORD pixels=0;
-                leader.answered=leader.query->GetData(&pixels,sizeof pixels,0)==S_OK;
-                leader.occluded=leader.answered&&pixels==0;
-            }
-            stats.ready+=leader.answered;hidden=leader.occluded;stats.hidden+=hidden;
-        }
+        const bool hidden=sample.zero||currentZero(pass,slot);
         if(!hidden&&(phase==Packed||(full()&&phase==Individual)))return;
         const bool captured=!sample.beforeCapture&&world.crowdCaptureCount()==before+1;
         stats.captured+=captured;
@@ -322,11 +392,26 @@ public:
         const auto box=NorthlightCrowdCamera::project(view,projection?projection[0]:rows,vp);
         if(!box.valid())return;
         ++stats.projected;
-        if(phase==Plan){slot.proposal=box.predict();return;}
+        if(phase==Plan){
+            slot.proposal=box.predict();
+            if(planner){
+                const auto* rows=mirror.borrowKnownVertexFloats(31,3);
+                slot.root=NorthlightCrowdCamera::Root::read(rows?rows[0]:nullptr);
+            }
+            return;
+        }
         slot.projected=true;
         if(slot.leader==Capacity||slot.epoch!=epoch||!slot.proposal.contains(box))return;
         ++stats.contained;
         if(!hidden||(!full()&&!raster(d)))return;
+        if(planner){
+            const auto* root=mirror.borrowKnownVertexFloats(31,3);
+            packed.slots[sample.index].root=NorthlightCrowdCamera::Root::read(root?root[0]:nullptr);
+            if(reuse&&reuse->mesh&&reuse->declaration&&mirror.heldByThisThread()&&mirror.active()){
+                auto stamp=mirror.constantEpoch.stamp(true);stamp.held=true;
+                if(reuse->pose.bind(stamp,reuse->mesh.get(),vs,reuse->declaration))reuse->pose.bounds=view;
+            }
+        }
         slot.candidate=true;
         if(!full())++stats.candidates;
         if(phase==Individual||full())packed.slots[sample.index].proposal=box.predict();
@@ -353,7 +438,7 @@ public:
         else {s.checked=true;checked.push_back(sample.index);}
         return result;
     }
-    template<class Log> void pollTrial(unsigned frame,Log log){
+    template<class Log> void pollTrial(unsigned frame,Log log,unsigned seeded){
         if(pending&&frame-pending>=3){
             unsigned verified=0,visible=0,unknown=0;
             for(unsigned index:checked){
@@ -368,6 +453,22 @@ public:
         }
         if(frame==source){
             const auto& s=active().stats;
+            if(planner){
+                // A late answer may propose work for the next 126 frames.
+                // It can never authorize a skip, even in the current frame.
+                if(phase==Individual)for(unsigned i=Lead;i<Capacity;++i){
+                    const auto& old=individual.slots[i];
+                    if(old.leader!=i||old.answered||old.epoch!=epoch)continue;
+                    DWORD pixels=0;
+                    if(old.query->GetData(&pixels,sizeof pixels,0)==S_OK&&!pixels){
+                        packed.slots[i].proposal=old.proposal;
+                        packed.slots[i].root=old.root;
+                    }
+                }
+                if(phase==Individual||phase==Packed)planner->schedule(source,packed);
+                log("CROWD_PLAN frame=%u batches=%u sharedRoots=%u removedRects=%u poseTransfers=%u seededBounds=%u",
+                    source,plannedBatches,sharedRoots,removedRects,poseTransfers,seeded);
+            }
             log("CROWD_ENTRY frame=%u eligible=%u queries=%u issued=%u ready=%u hidden=%u bounded=%u candidates=%u skipped=%u retained=%u single=%u weighted=%u errors=%u",
                 source,s.eligible,s.queries,s.issued,s.ready,s.hidden,s.bounded,s.candidates,skipped,retained,singles,weighted,s.errors);
         }
@@ -388,8 +489,8 @@ public:
         s.checked=SUCCEEDED(s.actual->Issue(D3DISSUE_END))&&SUCCEEDED(result);
         return result;
     }
-    template<class Log> void poll(unsigned frame,Log log){
-        if(full()){pollTrial(frame,log);return;}
+    template<class Log> void poll(unsigned frame,Log log,unsigned seeded){
+        if(full()){pollTrial(frame,log,seeded);return;}
         for(auto* pass:{&individual,&packed}){
             if(!pass->source||frame-pass->source<3)continue;
             auto& stats=pass->stats;
