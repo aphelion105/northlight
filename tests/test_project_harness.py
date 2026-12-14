@@ -91,6 +91,12 @@ class ProjectHarness(unittest.TestCase):
         order=[l.split()[1] for l in self.stdout.getvalue().splitlines() if l.startswith('PASS ')]
         self.assertEqual(order,['test_other.py','test_sample.py'])
 
+    def test_run_time_is_recorded_and_printed_at_the_end(self):
+        self.run.side_effect=lambda command,**kwargs:(time.sleep(0.2),subprocess.CompletedProcess([],0))[1]
+        self.assertEqual(self.invoke('--suite','source'),0)
+        self.assertGreaterEqual(self.report()['seconds'],0.2)
+        self.assertRegex(self.stdout.getvalue().splitlines()[-2],r'^PASS=1 .* in \d+m \d\ds  \(')
+
     def test_missing_nested_prerequisite_is_reported(self):
         self.test.write_text('# northlight-test: requires=patch-d-lamps\n')
         with mock.patch.object(runner, 'probe', side_effect=fp.Missing('WoW client not found')):

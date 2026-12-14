@@ -299,6 +299,7 @@ def discover(patterns, everything=None):
 
 
 def main(argv=None):
+    started = time.perf_counter()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('patterns', nargs='*', help='test names or fnmatch patterns (default: tests/test_*.py)')
     ap.add_argument('-j', '--jobs', type=int, help='parallel tests (default max(4, cpus/2)); -j 1 runs everything serially; timing tests always run alone')
@@ -531,7 +532,8 @@ def main(argv=None):
     failed = bool(counts['FAIL'] or counts['TIMEOUT'])
     overall = 'STALE' if stale else 'FAIL' if failed else 'INCOMPLETE' if incomplete else 'PASS'
     exit_code = int(stale or failed or (args.strict and incomplete))
-    report = dict(schema_version=1, suite=args.suite, patterns=patterns, strict=args.strict,
+    seconds = round(time.perf_counter() - started, 2)   # wall time of the whole run
+    report = dict(schema_version=1, suite=args.suite, patterns=patterns, strict=args.strict, seconds=seconds,
                   scope=definitions[args.suite]['description'] if args.suite else 'Selected repository tests; not a live-game performance measurement.',
                   status=overall, all_passed=overall == 'PASS', exit_code=exit_code,
                   environment=dict(python=sys.version, executable=sys.executable, platform=sys.platform),
@@ -547,7 +549,8 @@ def main(argv=None):
         status, _, note = results[name]
         if status != 'PASS':
             print(f'{status:7} {name}: {note}')
-    print(' '.join(f'{k}={v}' for k, v in counts.items()) + f'  ({out_root / "results.tsv"})')
+    minutes, rest = divmod(round(seconds), 60)
+    print(' '.join(f'{k}={v}' for k, v in counts.items()) + f' in {minutes}m {rest:02d}s  ({out_root / "results.tsv"})')
     print(f'{overall}: {out_root / "results.json"}' + (f'; inputs changed: {changed}' if stale else ''))
     return exit_code
 
