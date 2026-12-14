@@ -194,6 +194,11 @@ inline bool effectBlend(const Blend& n,bool depthWrite,Blend& out){
     return true;
 }
 
+// A draw that writes neither colour nor depth (the client's occlusion query boxes) changes nothing the effect
+// mask could hold. The replay skips it; reporting it as a missing variant marks the mask incomplete, which
+// turns static shadows and every fog pass off for the frame. writeMask is the OR over all colour attachments.
+inline bool maskInert(const Blend& n,bool depthWrite){return !(n.writeMask&0xf)&&!depthWrite;}
+
 // The depthWrite to give effectBlend. Built-in (fixed-function) programs that blend are overlays even when
 // they write depth: plain NPC names (text without a health bar) are drawn in the world pass with alpha
 // blending and depth writes, and AO must stay off them.
@@ -403,6 +408,33 @@ private:
     unsigned long long seen_=0;
     char map_[64]={};
     bool valid_=false;
+};
+
+// The world framebuffer is drawn by two render passes a frame: one that clears it and draws terrain and WMOs inline
+// (and the models too, the player and doodads, when the client does not split them across worker secondaries), then
+// the learned world pass (it loads), after which the layer's effects run. The first pass is journaled like the world
+// pass, and its journal is carried to that injection so the haze search, the masks and the actor replay see its draws.
+// Handles are passed as integers so this stays free of Vulkan.
+inline bool worldFramebuffer(const std::vector<std::uintptr_t>& world,std::uintptr_t framebuffer){
+    return framebuffer&&std::find(world.begin(),world.end(),framebuffer)!=world.end();
+}
+// When the client draws the models inline in the pass that clears the world framebuffer (no worker secondaries), the
+// effects go in at the end of that pass: its depth and its draws' data are this frame's there. The client spreads those
+// frames over its primaries in no fixed order, so the world pass that follows is not paired with its pre-pass: each
+// injecting pre-pass claims the next world pass without secondaries, which is then skipped. A world pass with
+// secondaries drops the claims (the layout changed); at most Limit are held, so a lost world pass cannot skip on.
+inline bool prepassInjects(unsigned executes,unsigned models,unsigned actors){return !executes&&(models||actors);}
+class PrepassClaims {
+public:
+    static constexpr unsigned Limit=3;   // the client's frames in flight
+    void claim(){if(held_<Limit)++held_;}
+    bool skip(unsigned executes){
+        if(executes){held_=0;return false;}
+        if(!held_)return false;
+        --held_;return true;
+    }
+private:
+    unsigned held_=0;
 };
 
 // The static mirror (the near sun casters, built over a 160-unit crop): past Rebuild units from where it was built the camera needs a
