@@ -4,6 +4,8 @@ Run commands from the repository root. Start with [the architecture map](archite
 
 The [x64 Direct3D 11 guide](x64-d3d11.md) covers the add-on build, package, hardware image test and stock client fixture.
 
+[WowClient64 notes](wowclient64-client-notes.md) map the x64 client's backends to the Northlight route for each, list the client settings Northlight needs, and flag client features that overlap Northlight's.
+
 ## In-game inspection
 
 **Ctrl+Shift+F12** cycles through shadows, GI, fog volume, normals, SSAO, and
