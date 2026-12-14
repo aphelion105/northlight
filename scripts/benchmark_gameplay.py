@@ -2404,7 +2404,10 @@ def main():
         parser.error('--shader-clock requires a targeted shader pair on x64 DXVK')
     if args.shader_material and (not args.shader_pair or args.profile_game_scene):
         parser.error('--shader-material requires --shader-pair in pair-only mode')
-    if (args.profile_updates or args.profile_game_scene or args.profile_mrt_runs or args.shader_top or args.shader_pair or
+    if args.profile_mrt_runs and (not args.render_profile or not (
+            args.case in ('x86-dxvk', 'x64-dxvk') or (args.case == 'x86-native' and args.desktop == 'private'))):
+        parser.error('--profile-mrt-runs requires --render-profile on DXVK or private x86-native')
+    if (args.profile_updates or args.profile_game_scene or args.shader_top or args.shader_pair or
             args.dxvk_instancing or args.normal_palette) and (
             not args.render_profile or args.case not in ('x86-dxvk', 'x64-dxvk')):
         parser.error('DX9 shader and update probes require --render-profile on an x86-dxvk or x64-dxvk case')

@@ -144,6 +144,17 @@ blocks, or `--profile-m2-pose reuse` for continuous reuse. The
 contribute many packets. The experiment keeps the normal camera draw
 and lets shadow and light passes decide visibility independently.
 
+### Inspect neighboring indexed draws
+
+Use the private x86-native command with the profiling DLL, `--render-profile`
+and `--profile-mrt-runs`. The draw census includes a `neighbors` section for
+all consecutive triangle lists with the same known shader pair and no
+intervening commands except vertex constants. It includes draws without a
+material MRT. A change to fixed registers may also touch the pose. A shared
+index range alone cannot authorize batching. Check resource generations,
+the live palette and the outputs of the effect passes before reusing data.
+Exclude these timed census runs from FPS comparisons.
+
 ### Check opaque M2 shadow batching
 
 Replace `--profile-crowd-visibility` with `--profile-m2-pages verify`

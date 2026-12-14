@@ -673,6 +673,32 @@ merges index ranges. Physical directional draws averaged 1,198 in the
 control and 1,110 with batching. The small timing difference does not
 justify a production default.
 
+### Repeated indexed state in the native client
+
+An offscreen 4K Quality census with the x86 profiling DLL sampled five
+complete frames inside Presents 2789–3134. The table shows medians.
+Each observation is a pair of adjacent triangle-list calls with known,
+matching vertex and pixel shader hashes. The census rejects stream
+publication boundaries and any intervening commands except vertex
+constant writes. It counts the second draw once, even in longer runs.
+
+| Observation | Per frame |
+| --- | ---: |
+| All indexed draws | 5,652 |
+| Matching neighbors | 2,232 |
+| No intervening commands | 587 |
+| Writes starting at c31 or above only | 830 |
+| At least one write starting below c31 | 813 |
+| Matching range and base vertex | 1,206 |
+| At least one fused material output in the pair | 67 |
+| Time in the second calls, including profiling | 4.059 ms |
+
+These are all-scene counts. The last row includes necessary draw work.
+It is an upper bound on the time available inside those calls. Shader
+hashes cannot certify buffer contents, transparency or light ownership.
+The low material count explains why a census of fused draws alone missed
+most opportunities to share setup.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

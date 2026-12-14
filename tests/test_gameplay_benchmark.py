@@ -96,6 +96,12 @@ class GameplayBenchmarkTests(unittest.TestCase):
             path.write_text(rows + 'E,64,6\n')
             frame = analyze_mrt_runs.analyze(path, 64, 64)[64]
             self.assertEqual(frame['indexed'], 6)
+            self.assertEqual(frame['neighbors'], dict(adjacent=4, no_commands=3, pose_only=1,
+                                                       same_range=2, touches_material_mrt=4, second_draw_ns=400))
+            mixed = [draw(1), draw(2, gap=3), draw(3, gap=512), draw(4).replace(',a,b,', ',0,b,')]
+            self.assertEqual(analyze_mrt_runs.indexed_neighbors([r.split(',') for r in mixed]),
+                             dict(adjacent=1, fixed_registers=1, same_range=1, second_draw_ns=100,
+                                  touches_material_mrt=1))
             pair = frame['pairs']['a:b']
             self.assertEqual((pair['fused'], pair['runs'], pair['potential_saved'], pair['candidate_group_ns']), (5, 1, 1, 200))
             self.assertEqual((pair['texture'], pair['contiguous index neighbors']), (1, 1))
