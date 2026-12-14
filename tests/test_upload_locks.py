@@ -52,6 +52,7 @@ expected={
  ('static_shadow_gpu.h','instances_'):('flags',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&instances_'),
  ('live_terrain_indices.h','buffer_'):('slot.flags',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&buffer_'),
  ('shadow_palette_pass.h','ids'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,ids.out()'),
+ ('m2_shadow_page.h','buffer'):(F,Fresh,'D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,e->vb.out()'),
  ('point_replay_indices.h','buffer'):(F,Fresh,'D3DUSAGE_WRITEONLY,narrow?D3DFMT_INDEX16:D3DFMT_INDEX32,D3DPOOL_DEFAULT,buffer.out()'),
  ('world_replay_buffers.h','vertices_[s]'):('slot.flags',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vertices_[s]'),
  ('world_replay_buffers.h','indices_'):('slot.flags',Dynamic,'D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,D3DFMT_INDEX32,D3DPOOL_DEFAULT,&indices_'),
@@ -76,9 +77,14 @@ for name,text in sources.items():
         assert created is None or created in text,f'{name}:{line}: {key[1]} is no longer created as {kind}: {created}'
         fresh+=flags==F;calls+=1
 assert seen==set(expected),f'stale entries: {sorted(set(expected)-seen)}'
+# The same helper initializes both immutable buffers on a page miss.
+pages=sources['m2_shadow_page.h']
+assert 'D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,e->ib.out()' in pages
+assert 'upload(e->vb.p,vertices.data(),vb)' in pages and 'upload(e->ib.p,indices.data(),ib)' in pages
+assert pages.count('upload(')==3
 if 'ui_draw_diagnostic.h' in sources:
     assert 'out.flags=NorthlightUpload::readBackLock();' in sources['ui_draw_diagnostic.h']
-assert fresh==15
+assert fresh==16
 # spell_layer.h upload(): DISCARD only while *Fresh_ (first of the frame, or after a wrap), NOOVERWRITE otherwise; beginFrame and the wrap re-arm Fresh_, so an append never overlaps submitted draws' bytes
 sl=sources['spell_layer.h']
 assert 'const DWORD flags=fresh?D3DLOCK_DISCARD:D3DLOCK_NOOVERWRITE;' in sl and 'cursor-=base;base=0;fresh=true;' in sl
@@ -129,13 +135,14 @@ for name,text in sources.items():
         else:assert 'D3DPOOL_MANAGED' in pool or 'D3DUSAGE_DYNAMIC' in usage,(name,a)
 assert sorted(creates)==sorted([('scene_native_store.h','&built.vb[s]'),('scene_native_store.h','&built.ib'),('replay_gpu_batches.h','&built->vertices[s]'),('replay_gpu_batches.h','&built->indices'),('replay_gpu_batches.h','&batch->vertices'),
     ('replay_gpu_batches.h','&batch->indices'),('replay_gpu_cache.h','&built->vertices[s]'),('replay_gpu_cache.h','&built->indices'),('auto_displacement_renderer.h','&entry->vb'),('auto_displacement_renderer.h','&entry->ib'),('shared_pom.h','&e->vb'),('static_shadow_gpu.h','&r->vb'),('static_shadow_gpu.h','&r->ib'),('shadow_palette_pass.h','ids.out()'),
+    ('m2_shadow_page.h','e->vb.out()'),('m2_shadow_page.h','e->ib.out()'),
     ('point_replay_indices.h','buffer.out()'),('model_normal_palette.h','buffer.out()'),('game_indexed_ranges.h','created.out()')]),creates
 print(f'PASS DEFAULT|WRITEONLY creations: {len(creates)}, all fresh write-once sites')
 # Only DXVK opts into NOOVERWRITE on non-dynamic DEFAULT buffers.
 upload=fp.src('upload_lock.h').read_text()
 assert 'inline std::atomic<DWORD> FreshBufferLock{0};' in upload
 assert 'NorthlightUpload::configureFreshBuffers(loadedDxvk);' in sources['renderer_backend_windows.h']
-assert {n for n,t in sources.items() if 'FreshBufferLock' in t}=={'upload_lock.h','replay_gpu_batches.h','replay_gpu_cache.h','scene_native_store.h','auto_displacement_renderer.h','shared_pom.h','static_shadow_gpu.h','shadow_palette_pass.h','point_replay_indices.h','model_normal_palette.h','game_indexed_ranges.h'}
+assert {n for n,t in sources.items() if 'FreshBufferLock' in t}=={'upload_lock.h','replay_gpu_batches.h','replay_gpu_cache.h','scene_native_store.h','auto_displacement_renderer.h','shared_pom.h','static_shadow_gpu.h','shadow_palette_pass.h','point_replay_indices.h','model_normal_palette.h','game_indexed_ranges.h','m2_shadow_page.h'}
 assert '#include "upload_lock.h"' in sources['world_mesh_pool.h']
 # Publication strictly after the last Unlock of each fresh buffer; nothing else reaches an unpublished one.
 def body(text,start,end):i=text.index(start);return text[i:text.index(end,i)]
