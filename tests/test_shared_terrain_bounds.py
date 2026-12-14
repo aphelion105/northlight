@@ -133,10 +133,10 @@ struct Route {
  struct {bool beginHybridMrt(void*){return false;}} normals{};
  decltype(normals)* modelNormals=&normals;
  bool modelNormalsNeeded=false;
- struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;};
+ struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;bool terrain=false;};
  HybridDraw* hybridNormalDraw=nullptr;
- struct ShaderClass{bool skinned;unsigned family;};
- ShaderClass classifyVs(IDirect3DVertexShader9*)const{return {false,0};}
+ struct ShaderClass{bool skinned;unsigned family;bool terrain=false;};
+ ShaderClass classifyVs(IDirect3DVertexShader9* vs)const{return {false,0,world&&world->lookupShader(vs).terrain};}
  unsigned drawRenderState(unsigned)const{return 0;}
  bool enabled=true,applied=false,failed=false,retainM2MaterialTargets=false;unsigned frame=127;
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;

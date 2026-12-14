@@ -39,6 +39,10 @@ public:
         slots[index(key)]={key,&*it};
         return it->second;
     }
+    void clear(){
+        for(auto& slot:slots)slot={};
+        table.clear();
+    }
     void erase(Key key){
         slots[index(key)]={key,nullptr};
         table.erase(key);

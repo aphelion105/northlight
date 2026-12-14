@@ -108,7 +108,7 @@ struct Base {
  struct HybridNormalDraw {
   struct {IDirect3DVertexShader9* p=nullptr;} shader;
   NorthlightAutoDisplacement::CaptureSource handoff;
-  bool submitted=false,written=false;
+  bool submitted=false,written=false,terrain=false;
  };
  HybridNormalDraw* hybridNormalDraw=nullptr;
  DWORD drawRenderState(D3DRENDERSTATETYPE)const{return 0;}

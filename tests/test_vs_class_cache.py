@@ -119,7 +119,12 @@ int main(){
         }
         assert(shaders.size()==keys.size());
         for(unsigned i=0;i<keys.size();++i)assert(shaders.at(&keys[i])==i+unsigned(i%3==0));
-        std::puts("PASS shader lookup after collisions, growth, negative queries and address reuse");
+        shaders.clear();
+        assert(!shaders.size());
+        for(auto& key:keys)assert(shaders.find(&key)==shaders.end());
+        shaders[first]=42;
+        assert(shaders.at(first)==42);
+        std::puts("PASS shader lookup after collisions, growth, negative queries, clear and address reuse");
     }
     {   // classifyVs
         IDirect3DVertexShader9 pair[2];auto& a=pair[0];auto& b=pair[1];World world;Cls c;c.world=&world;c.registerVS(&a,1);c.registerVS(&b,2);world.wmo[&b]=1;
