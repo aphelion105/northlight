@@ -275,6 +275,17 @@ struct PointTerrainCoverageTest {
         auto bounds=[&](unsigned expected){for(auto& p:w.replays){p->pointBounds={};p->boundsWork={};}
             for(unsigned pass=0;pass<128;++pass){w.replayBoundsBegin();w.pointCalculateReplayBounds();bool complete=true;for(const auto& p:w.replays)complete&=p->pointBounds.valid&&p->boundsWork.paletteSpan==expected;if(complete){w.replayBoundsResolved=true;return;}if(pass==127)std::fprintf(stderr,"BOUNDS expected=%u valid=%u firstSpan=%u firstKind=%u\n",expected,w.pointBoundsValid,w.replays[0]->boundsWork.paletteSpan,unsigned(w.replays[0]->boundsWork.kind));assert(pass<127);}};
         bounds(21);
+        {
+            const auto& packet=*w.replays.front();
+            assert(w.pointPaletteSpan(packet)==21);
+            program->definitions.push_back({255,{}});
+            assert(w.pointPaletteSpan(packet)==21);
+            for(unsigned reg:{2u,5u,31u,93u,256u}){
+                program->definitions.back().reg=reg;assert(!w.pointPaletteSpan(packet));
+            }
+            program->definitions.back().reg=94;assert(w.pointPaletteSpan(packet)==21);
+            program->definitions.pop_back();
+        }
         for(auto state:{D3DRS_ALPHATESTENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_FOGENABLE,D3DRS_STENCILENABLE,D3DRS_SCISSORTESTENABLE,D3DRS_SRGBWRITEENABLE})must(d->SetRenderState(state,FALSE));
         must(d->SetRenderState(D3DRS_ZENABLE,TRUE));must(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));must(d->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL));must(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
         IDirect3DSurface9* read=nullptr;must(d->CreateOffscreenPlainSurface(256,256,D3DFMT_R32F,D3DPOOL_SYSTEMMEM,&read,nullptr));IDirect3DQuery9* event=nullptr;must(d->CreateQuery(D3DQUERYTYPE_EVENT,&event));

@@ -383,6 +383,106 @@ animation, state changes, world capture and light-space rendering. The
 producer records commands before the replay thread has current depth.
 Using last frame's visibility there could drop newly visible geometry.
 
+## Light and shadow culling
+
+The control was the production x86 build at `6514146a`. Both experiments
+kept the camera query shortcut off. All eight launches used native D3D9,
+3840 × 2160, Quality, one sample, unlimited FPS, `gxFixLag=1`, effects
+enabled, noon and 128 equipped actors. Only the DLL differed in the runtime
+manifest. Each launch contributed ten seconds of Present intervals.
+
+| Experiment and order | Control FPS | Candidate FPS | Pooled control ms | Pooled candidate ms | p95 ms, control / candidate |
+| --- | --- | --- | ---: | ---: | ---: |
+| Light bounds, binding index and shadow palette, ABBA | 36.88, 37.30 | 38.01, 35.88 | 26.964 | 27.066 | 28.240 / 28.353 |
+| Also index attachment cells, BAAB | 37.74, 36.84 | 38.27, 35.59 | 26.814 | 27.075 | 29.018 / 29.545 |
+
+The second experiment pooled 745 control frames at 37.29 FPS and 737
+candidate frames at 36.93 FPS. Both experiments won one pair and lost one.
+Neither establishes a frame-time improvement. Keep the work experimental.
+
+- A light crossing the near plane can still have a one-sided screen
+  bound. The same conservative test limits direct light and glow and
+  can exclude a fully offscreen light before allocating its shadow cube.
+  The adversarial x86 test retained 19,766,061 possible lit pixels.
+- Native light slots search nearby X cells, then apply the original position,
+  source, color, attenuation and uniqueness checks. In a synthetic line of
+  64 sources the index visited 448 candidates instead of 28,672. There were
+  6,944 comparisons against exhaustive lookup across all tested sizes.
+  A missing cube still permits RGB ownership, including extra slots.
+- A shader literal outside the single-bone palette and projection can leave
+  the packet eligible for instancing. Projection overrides, referenced bone
+  rows and cutouts keep the fallback. The GPU test compared 32 cases with
+  individual draws, including six faces and 100 actors.
+- When every body casts, the selector needs proximity links only to the
+  player's group. In 125 indexed frames the synthetic crowd omitted 89,372
+  links relative to the diagnostic grid. The full 180-frame sequence agreed
+  on caster decisions, body identities and attachment state across motion,
+  missing samples, radius cuts and quota changes.
+
+The separate common-cascade prototype test failed its comparison against
+the old resolve on both `6514146a` and the candidate. At shape 1, phase 1,
+the measured difference was 0.000021848 against a 0.000020 limit. The
+prototype comparison itself reported zero changed pixels. The threshold
+is unchanged.
+
+## What the Forever client reveals
+
+The local Forever 1.60.1.71427 executable has SHA-256
+`29f3c0aacbafc8e7d80d22776c59b21b46fb843cf17f84d7f563c613ad70e351`.
+The installed graphics log reports D3D12 and SM6. The configuration
+requests four 2048-pixel cascades, soft shadows, cascade blending and an
+entity shadow fade scale of 40. The evidence below comes from renderer
+labels and read-only inspection of local CASC packages. No live Forever
+frame or matched Dalaran benchmark was obtained. No shader payloads are
+included in this report.
+
+| Area | Evidence in this build | Limit on interpretation |
+| --- | --- | --- |
+| Visibility | The executable exposes `sceneOcclusionEnable`, `occlusionMaxJobs` and `worldViewCullMaxJobs`, a software scene occlusion buffer, deferred occlusion mesh work and an M2 occlusion query label. | These paths exist. Their defaults, invocation order and per-character coverage are unknown. |
+| Skinning | All three recovered SM6 programs in FileDataID 3166137 use groups of 64 threads, read model vertices and a shadow palette of up to 256 transforms and write a separate position buffer. | Reuse of transformed positions is possible. How often it occurs is unknown. |
+| Shadows | FileDataID 2991129 yielded 33 vertex programs. 24 declare blend weights and indices, 16 declare an instance ID. The sets can overlap. Two of four programs in 2990917 sample alpha and discard. Package 2990918 has a separate shadow mask and cascade data. | Both direct skinning and instancing are available. The program inventory cannot count draws or establish which passes run. |
+| Local light and fog | The fog scattering program in 6227848 uses 8 × 8 × 1 groups, clustered light data, 192-byte records and a list limit of 32. The client also contains local light, volume injection, temporal fog and particle update shaders. | The list limit applies to this fog shader. It does not establish a general limit on scene lights. |
+
+The offline reader recovered 21 of 25 requested packages. Missing packages
+are inconclusive. The [earlier fog investigation](forever-fog-renderer-investigation.md)
+describes the volume stages in build 70888.
+
+### Where to look in Northlight
+
+The profiling control used the same view at `6514146a`. Medians below
+cover three sampled replay frames and four event samples during Presents
+2392–2760. Timers overlap. Profiling added an estimated 1.62 ms of clock
+overhead per sampled frame. These numbers do not replace production FPS.
+
+| Scope | Median |
+| --- | ---: |
+| Observed replay calls | 23,551 |
+| All indexed replay calls, elapsed CPU time | 13.37 ms |
+| M2 family, 4,007 indexed calls | 7.52 ms |
+| Original M2 submissions inside that scope | 0.64 ms |
+| Scene draw preparation across all families | 11.20 ms |
+| Geometry capture across all families | 5.43 ms |
+| Client event wait / queued work before replay reached the event | 14.65 / 11.61 ms |
+| Near shadow replays / actor shadow GPU intervals | 0.299 / 0.264 ms |
+| Local light / point shadow GPU intervals | 0.189 / 0.000 ms |
+
+At frame 2667 every one of 1,494 skinned shadow candidates survived.
+The near cascade had 173 repeated meshes and zero exact mesh-and-pose
+repeats. Camera occlusion cannot safely remove their shadows. The native
+light pass examined 14,940 slots, with 322 draws handing off RGB ownership
+and no cube submissions. The control did not exercise active point cube
+rendering. Its GPU costs cannot predict savings in a lamp-heavy scene.
+
+The strongest lead is the repeated work surrounding M2 submission on
+the replay thread. A frame needs about 8.63 ms less time to reach 55 FPS
+from the second control. First split the M2 wrapper by state preparation,
+material eligibility, mesh capture, pose capture and extra submissions.
+Then test sharing immutable per-pose work before the draw wrappers,
+with independent camera, light and shadow consumers. Preserve material,
+alpha, animation and buffer-generation boundaries. A software visibility
+test only helps if it runs before enough of those costs and leaves every
+required shadow and light observation intact.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

@@ -56,7 +56,8 @@ void denseAttachments(){
     std::mt19937 random(2517);
     auto things=crowd(random,128,12,16);
     History fullHistory,fastHistory;Scratch full,fast;
-    unsigned confirmed=0;
+    unsigned confirmed=0,indexed=0;
+    std::size_t linksSkipped=0;
     for(unsigned frame=0;frame<180;++frame){
         const float shift=float(frame)*.075f,eye[3]={shift-10,0,6},pivot[3]={shift,0,1.5f};
         for(auto& t:things){t.x+=t.vx;t.y+=t.vy;}
@@ -67,13 +68,21 @@ void denseAttachments(){
         const auto rb=choose(b.draws,fast,3000000,fastHistory,false,pivot,Tuning{},&radius);
         assert(digest(a.draws,full,ra,fullHistory)==digest(b.draws,fast,rb,fastHistory));
         assert(full.actors.size()==fast.actors.size());
+        if(!rb.ranked&&!rb.radiusDropped&&fast.points.size()>=64){
+            ++indexed;
+            assert(fast.cellHeads.size()==256&&fast.cellNext.size()==fast.points.size());
+            assert(fast.links.size()<=full.links.size());
+            linksSkipped+=full.links.size()-fast.links.size();
+            for(const auto& link:fast.links)assert(fast.actors[link.second].self||fast.actors[link.second].companion);
+        }
         for(std::size_t i=0;i<full.actors.size();++i){
             const auto& x=full.actors[i];const auto& y=fast.actors[i];
             assert(x.selfBody==y.selfBody&&x.nearSelf==y.nearSelf&&x.bodyKey==y.bodyKey&&x.attachment==y.attachment);
             confirmed+=y.attachment&&!rb.ranked&&!rb.radiusDropped;
         }
     }
-    assert(confirmed>100&&!fast.bodyHeads.empty());
+    assert(confirmed>100&&!fast.bodyHeads.empty()&&indexed&&linksSkipped);
+    std::printf("Dense shadow grid frames=%u redundant links avoided=%zu\n",indexed,linksSkipped);
     std::puts("PASS dense attachment identity, player group and quota transitions");
 }
 // (a) off: no Radius, yards 0, or a radius that contains everything without an

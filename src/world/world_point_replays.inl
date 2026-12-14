@@ -8,8 +8,15 @@
            p.projectionKind!=2||!(p.cutoff<0)||p.alphaMode||!p.program||!p.program->kernel.singleSkin())return 0;
         const auto& usage=p.constantUsage;
         if(usage.floats.first||usage.floats.count<31+3*end||usage.floats.count>256||usage.booleans.count||usage.integers.count)return 0;
-        const auto& definitions=p.program->definitions;
-        if(definitions.size()>1||(!definitions.empty()&&definitions[0].reg))return 0;
+        // The audited single-index position kernel reads c0 and three rows per
+        // referenced bone. Keep projection overrides and overlapping literals
+        // on the native path. Unrelated shader literals need no replay.
+        bool controlDefined=false;
+        for(const auto& def:p.program->definitions){
+            if(!def.reg){if(controlDefined)return 0;controlDefined=true;}
+            else if(def.reg>=256||(def.reg>=2&&def.reg<=5)||
+                    (def.reg>=31+3*first&&def.reg<31+3*end))return 0;
+        }
         const auto control=NorthlightActorDeformation::singleSkinControl(*p.program,p.constants);
         return control[0]==3&&control[1]==1?span:0;
     }

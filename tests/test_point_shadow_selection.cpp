@@ -44,6 +44,17 @@ int main(){
     }
     for(unsigned i=0;i<16;i+=5)inverse[i]=1;
     auto view=NorthlightLocalLightScissor::view(inverse,projection,.1f,.1f,512,512);assert(view.valid);
+    // Both lamps cross the near plane. One is completely lateral, while
+    // the other still touches screen rays despite its offscreen centre.
+    for(unsigned axis:{0u,1u})for(float sign:{-1.f,1.f}){
+        Light pair[]={lamp(101,.9f,16),lamp(102,.9f)};
+        for(auto& light:pair)light.attenuationEnd=1;
+        pair[0].position[axis]=sign*3.f;pair[1].position[axis]=sign*1.25f;
+        assert(!visible(pair[0],&view)&&visible(pair[1],&view));
+        const auto picks=selectMany(pair,2,camera,1,{},48,false,&view);
+        assert(picks.count==1&&picks.index[0]==1);
+        assert(visible(pair[0],nullptr));
+    }
     // Brighter/closer bulbs behind the camera used to exhaust the budget even
     // though the production pass then refused to draw any of their cubes.
     for(unsigned limit:{4u,16u,30u,64u,128u}){

@@ -12,6 +12,8 @@ face=fp.src('point_shadow_face_pass.h').read_text()
 # The same per-face invariants now apply to each independently owned light slot.
 
 body=pt[pt.index('    bool renderPointShadow('):pt.index('    bool renderPointLighting(')]
+assert body.index('NorthlightLocalLightScissor::batchRect(')<body.index('if(!screenArea){')<body.index('if(!pointResources(replacements))')
+assert 'pointSlot().schedule.invalidate();pointSlot().faceCycle.reset();return false;' in body[body.index('if(!screenArea){'):body.index('if(!pointResources(replacements))')]
 pred=pt[pt.index('    bool pointRefreshPredicted()const{'):pt.index('    bool renderPointShadow(')]
 # 3a: static faces keyed on content; the generation only through the unknown-records fallback.
 assert 'pointCacheSerial' not in pt and pt.count('pointStaticRebuild(')==2
@@ -21,7 +23,7 @@ assert 'const unsigned rebuildMask=pointStaticRebuild(pointSlot().selected,light
 assert 'if(!pointSlot().cacheValid||lightChanged||pointSlot().cacheSource!=light.sourceId)return 63;' in pt
 assert 'if(pointStaticCandidates[face].empty()){drop(pointSlot().cacheSurface[face]);drop(pointSlot().cacheFace[face]);}' in body
 static_submission='drawMesh(pointStaticCandidates[face],MeshPass::Static,pointWork.statics)'
-assert body.index('if(!pointCacheResources(face)||') < body.index('!facePass.beginStatic(pointSlot().cacheSurface[face]') < body.index(static_submission)
+assert body.index('if(!pointCacheResources(face,replacements)||') < body.index('!facePass.beginStatic(pointSlot().cacheSurface[face]') < body.index(static_submission)
 assert 'pointSlot().faceContent[face]=digests?digests[face]' in pt
 assert body.index('pointRememberStaticFace(face,lightChanged)')>body.index(static_submission),'a face key is recorded only after its static draws'
 # S1'': no fragment beyond the light's range is stored (every cube caster, one shader), so a

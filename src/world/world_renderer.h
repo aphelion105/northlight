@@ -678,6 +678,7 @@ private:
     std::array<NativeDirectBinding,NorthlightPointShadow::MaxLights+NorthlightLocalLightSelection::Slots> nativeDirectBindings{};unsigned nativeDirectBindingCount=0;
     NorthlightNativeDirect::ExtraOwners<std::tuple_size<decltype(nativeDirectBindings)>::value> nativeExtraOwners;
     NorthlightNativeDirect::BankMemo nativeDirectBankMemo;unsigned nativeDirectBankHits=0,nativeDirectBankMisses=0;
+    bool nativeHasCubeBindings=false;
     std::string nativeDirectMap;float nativeDirectView[16]{};uint64_t nativeDirectStamp=0,nativeCubeRevision=0,nativeDirectCubeRevision=~uint64_t(0);unsigned nativeDirectSceneCount=0;const void *nativeDirectSnapshot=nullptr,*nativeDirectWorld=nullptr;
     unsigned nativeDirectMatched=0,nativeDirectMultiple=0,nativeDirectMissingCube=0,nativeDirectSlots=0,nativeDirectTraces=0;
     unsigned nativeObservedOwnedSlots=0;
@@ -2783,6 +2784,8 @@ public:
                 binding->ownerGain=gain;
             }
             nativeExtraOwners.rebuild(nativeDirectBindings,nativeDirectBindingCount);
+            nativeHasCubeBindings=false;
+            for(unsigned i=0;i<nativeDirectBindingCount;++i)if(nativeDirectBindings[i].light.cube){nativeHasCubeBindings=true;break;}
         }
         if(!nativeDirectBindingCount&&!gpuNormalDiagnosticRequested)return submit();
         const bool cached=terrainReceiver?NorthlightEquipmentLights::cachedTerrainBank(mirror):NorthlightEquipmentLights::cachedBank(mirror);NorthlightDrawSnapshot::Ref<IDirect3DSurface9> depth;
@@ -2805,7 +2808,7 @@ public:
         float ownedRGB[16],originalRGB[16];unsigned ownerMask=0;
         const auto owner=nativePointOwners.find(sourceVS);
         const bool canOwn=!privateMismatch&&(!prepared||pom||displacement)&&owner!=nativePointOwners.end()&&owner->second;
-        const unsigned candidateMask=canOwn||gpuNormalDiagnosticRequested?NorthlightNativeDirect::ownedBank(bank,shader->second,bankMatch,nativeDirectBindings.data(),ownedRGB):0;
+        const unsigned candidateMask=(canOwn&&bankMatch.matchedMask)||gpuNormalDiagnosticRequested?NorthlightNativeDirect::ownedBank(bank,shader->second,bankMatch,nativeDirectBindings.data(),ownedRGB):0;
         bool extraCanOwn=false;
         if(canOwn&&(candidateMask||nativeExtraRequested)){
             if(!ps&&SUCCEEDED(d->GetPixelShader(psOwner.out())))ps=psOwner.p;
@@ -2828,6 +2831,10 @@ public:
             terrainReceiver?terrainOriginal:originalRGB,terrainReceiver?terrainOwned:ownedRGB};
         const auto ownedSubmit=[&]{return nativePointSubmit.draw(d,submitBank,extraCanOwn,failed,submit);};
         for(unsigned k=0;k<4;++k)if((ownerMask&(1u<<k))&&nativeDirectBindings[unsigned(nativeBindings[k])].drawWitness)++nativeObservedOwnedSlots;
+        // RGB ownership (including extra slots) still applies without a cube.
+        // A missing binding cannot become usable until the next rebuild.
+        if(!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+           (!nativeHasCubeBindings||!(bankMatch.matchedMask&~ownerMask)))return ownedSubmit();
         if(gpuNormalDiagnosticRequested&&candidateMask)for(unsigned slot=0;slot<shader->second;++slot)if(candidateMask&(1u<<slot)){
             captureFocus=true;captureSources[capturedSources++]=nativeDirectBindings[unsigned(nativeBindings[slot])].sourceId;
         }

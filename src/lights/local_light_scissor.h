@@ -69,12 +69,28 @@ inline void add(const View& v,const float* light,Bounds& b){
     const double f=c[2];
     if(c[0]*c[0]+c[1]*c[1]+f*f<=r*r*1.0001){b.full=true;return;}
     if(f+r<=v.minForward)return; // entirely behind every shaded point
-    // Any ball reaching the near slab keeps the full target (no clipped edges).
-    if(f-r<v.minForward){b.full=true;return;}
-    // Tangent planes through the eye bound x/forward over the whole ball.
-    double lo[2],hi[2];const double den=f*f-r*r;
-    for(int axis=0;axis<2;++axis){const double s=std::sqrt(c[axis]*c[axis]+den);
-        lo[axis]=(c[axis]*f-r*s)/den;hi[axis]=(c[axis]*f+r*s)/den;}
+    double lo[2],hi[2];
+    if(f-r<v.minForward){
+        // A sphere crossing the near plane can still have a safe one-sided
+        // tangent. For a=abs(x)>r solve a-t*f = r*sqrt(1+t*t) for t>=0.
+        // Moving a centre behind the eye to z=0 only loosens this bound.
+        // The opposite side remains open beyond rect()'s NDC clamp.
+        const double z=std::max(f,0.);
+        const double projection[2]={v.projX,v.projY};
+        for(int axis=0;axis<2;++axis){
+            const double a=std::fabs(c[axis]),open=8/std::fabs(projection[axis]);
+            lo[axis]=-open;hi[axis]=open;
+            if(a<=r)continue;
+            const double gap=(a-r)*(a+r);
+            const double t=std::min(open,gap/(a*z+r*std::sqrt(gap+z*z)));
+            if(c[axis]>0)lo[axis]=t;else hi[axis]=-t;
+        }
+    }else{
+        // Tangent planes through the eye bound x/forward over the whole ball.
+        const double den=f*f-r*r;
+        for(int axis=0;axis<2;++axis){const double s=std::sqrt(c[axis]*c[axis]+den);
+            lo[axis]=(c[axis]*f-r*s)/den;hi[axis]=(c[axis]*f+r*s)/den;}
+    }
     const double x0=v.projX*lo[0],x1=v.projX*hi[0],y0=v.projY*lo[1],y1=v.projY*hi[1];
     if(!std::isfinite(x0)||!std::isfinite(x1)||!std::isfinite(y0)||!std::isfinite(y1)){b.full=true;return;}
     b.x0=std::min(b.x0,std::min(x0,x1));b.x1=std::max(b.x1,std::max(x0,x1));

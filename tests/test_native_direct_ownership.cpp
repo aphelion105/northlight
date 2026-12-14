@@ -54,6 +54,43 @@ static void matchAllSlots(){
     assert((matchDecoded(values,valid,5,bindings,3)==std::array<int,4>{{-1,-1,-1,-1}}));
     std::printf("NATIVE_MATCH_ALL_SLOTS_PASS comparisons=%u authored_unique=exact multiple_bindings=ambiguous stopped_slot_uniqueness=preserved no_persistent_cache=1\n",comparisons);
 }
+static void bindingIndexParity(){
+    using namespace NorthlightNativeDirect;
+    NorthlightNativeLights::Point points[321]{};
+    MatchBinding bindings[321]{};
+    NorthlightLocalLights::Light authored[321]{};
+    for(unsigned i=0;i<321;++i){
+        auto& p=points[i];p.position[0]=(int(i)-128)*.125f;
+        p.color[0]=1;p.attenuation[1]=.7f;p.attenuation[2]=.03f;
+        NorthlightLocalLights::Light light{};light.kind=2;light.position[0]=p.position[0];light.diffuse[0]=1;
+        authored[i]=NorthlightLocalLights::nativeTransport(light,p.attenuation);
+        bindings[i]=i%2?MatchBinding{nullptr,&authored[i]}:MatchBinding{&p,nullptr};
+    }
+    BindingIndex index;
+    unsigned tested=0,visited=0;
+    for(unsigned size:{0u,11u,12u,64u,264u,320u,321u}){
+        index.rebuild(bindings,size);
+        for(unsigned i=0;i<size;++i)for(float delta:{-.006f,-.005f,-.004f,0.f,.004f,.005f,.006f}){
+            NorthlightEquipmentLights::Native values[4]{};bool valid[4]={true,true,true,false};
+            for(unsigned k=0;k<3;++k){
+                values[k].position[0]=points[i].position[0]+delta+float(k)*8;
+                values[k].color[0]=1;values[k].attenuation[1]=.7f;values[k].attenuation[2]=.03f;
+            }
+            assert(matchDecoded(values,valid,4,bindings,size,&index)==previousMatches(values,valid,4,bindings,size));
+            ++tested;
+            if(size==64)BindingIndex::unique(&index,size,values[0].position[0],[&](unsigned){++visited;return false;});
+        }
+    }
+    assert(visited<=64*7);
+    // Two candidates on opposite sides of a cell boundary still conflict.
+    points[2].position[0]=-.126f;points[4].position[0]=-.124f;
+    NorthlightEquipmentLights::Native value{};value.position[0]=-.125f;value.color[0]=1;value.attenuation[1]=.7f;value.attenuation[2]=.03f;
+    const bool valid=true;
+    index.rebuild(bindings,64);assert(matchDecoded(&value,&valid,1,bindings,64,&index)[0]==-2);
+    points[4].position[0]=NAN;index.rebuild(bindings,64);
+    assert(matchDecoded(&value,&valid,1,bindings,64,&index)==previousMatches(&value,&valid,1,bindings,64));
+    std::printf("NATIVE_BINDING_INDEX_PASS comparisons=%u visits64=%u linear64=%u\n",tested,visited,64*64*7);
+}
 static void bankMemoParity(){
     using namespace NorthlightNativeDirect;
     float bank[44]{},view[16]{},camera[3]{};for(unsigned i=0;i<16;++i)view[i]=i%5==0?1.f:0;
@@ -67,6 +104,7 @@ static void bankMemoParity(){
         BankMatch expected;NorthlightEquipmentLights::decodeBank(bank,count,view,camera,expected.values,expected.valid);expected.bindings=matchDecoded(expected.values,expected.valid,count,table,size);
         bool hit=false;const auto& value=memo.resolve(bank,count,view,camera,table,size,hit);
         if(expectedHit>=0)assert(hit==bool(expectedHit));
+        for(unsigned i=0;i<4;++i)assert(bool(value.matchedMask&(1u<<i))==(expected.bindings[i]>=0));
         assert(!std::memcmp(value.values,expected.values,sizeof value.values));assert(!std::memcmp(value.valid,expected.valid,sizeof value.valid));assert(value.bindings==expected.bindings);
     };
     for(unsigned count=1;count<=4;++count){check(count,bindings,4,0);check(count,bindings,4,1);}
@@ -190,6 +228,7 @@ int main(){
     checkVulkanReceivers();
     checkMovingVulkanShadows();
     matchAllSlots();
+    bindingIndexParity();
     bankMemoParity();
     {struct Binding {const NorthlightNativeLights::Point* native=nullptr;const NorthlightLocalLights::Light* authored=nullptr;float ownerGain=0;};
      for(bool terrain:{false,true}){float bank[60]{},view[16]{},camera[3]{};for(unsigned i=0;i<16;++i)view[i]=i%5==0?1.f:0.f;
