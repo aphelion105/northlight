@@ -488,6 +488,7 @@ test_renderer_assets_dll.py
 test_renderer_assets_gpu.py
 test_renderer_assets_native.py
 test_renderer_link.py
+test_renderer_link_stale_cache.py
 test_renderer_status.py
 test_replay_adaptive_safety.py
 test_replay_bounds.py
