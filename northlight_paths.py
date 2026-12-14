@@ -19,7 +19,9 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 import uuid
 from pathlib import Path
 
@@ -560,11 +562,21 @@ def _key_flags(flags):
 
 
 class _Build:
-    """One build_fixture call: runs its commands, collects their output, counts cache hits and misses."""
+    """One build_fixture call: runs its commands, collects their output, counts cache hits and misses.
+
+    Compiles run on several threads at once; list appends are atomic, the counters take the lock."""
 
     def __init__(self, env, timeout):
         self.env, self.timeout, self.output, self.commands = env, timeout, [], []
         self.hits = self.misses = 0
+        self._lock = threading.Lock()
+
+    def count(self, hit):
+        with self._lock:
+            if hit:
+                self.hits += 1
+            else:
+                self.misses += 1
 
     def run(self, command):
         command = [str(c) for c in command]
@@ -616,7 +628,7 @@ def _cached_object(build, cache, key, compile_command, system_root):
     while True:
         found = valid()
         if found:
-            build.hits += 1
+            build.count(True)
             return found
         try:
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
@@ -631,9 +643,9 @@ def _cached_object(build, cache, key, compile_command, system_root):
     try:
         found = valid()
         if found:
-            build.hits += 1
+            build.count(True)
             return found
-        build.misses += 1
+        build.count(False)
         scratch = cache / f'.tmp-{uuid.uuid4().hex}'
         scratch.mkdir()
         try:
@@ -666,8 +678,13 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
     or, without one, to stdout; a failure raises subprocess.CalledProcessError."""
     command = [str(c) for c in command]
     started = time.perf_counter()
-    build = _Build(env if env is not None else zig_env(), timeout)
     cache = fixture_cache_dir()
+    env = dict(env if env is not None else zig_env())
+    if cache is not None:
+        # zig builds libc++, libunwind and the MinGW CRT into its global cache on the first link; a per-test
+        # folder rebuilds them (~30 s) in every test, so every fixture build shares the one in zig_env().
+        env['ZIG_GLOBAL_CACHE_DIR'] = zig_env()['ZIG_GLOBAL_CACHE_DIR']
+    build = _Build(env, timeout)
     flags, sources, link_inputs, exe = _split_command(command[2:])
     failure = None
     try:
@@ -677,13 +694,17 @@ def build_fixture(command, *, env=None, log=None, timeout=None):
             compile_flags = _compile_flags(flags)
             system_root = str(Path(command[0]).parent) if Path(command[0]).parent != Path('.') else None
             quiet = '-Wno-unused-command-line-argument'
-            objects = []
-            for source in sources:
+
+            def compile_source(source):
                 key = hashlib.sha256(json.dumps([ZIG_VERSION, _key_flags(compile_flags), _normalize(source)]).encode()).hexdigest()[:32]
-                objects.append(_cached_object(
+                return _cached_object(
                     build, cache, key,
-                    lambda obj, dep, source=source: [command[0], 'c++', *compile_flags, quiet, '-c', '-MD', '-MF', dep, '-o', obj, source],
-                    system_root))
+                    lambda obj, dep: [command[0], 'c++', *compile_flags, quiet, '-c', '-MD', '-MF', dep, '-o', obj, source],
+                    system_root)
+            # Sources are independent; compile them at once. The executor waits for every compile before
+            # the first failure is raised, so no compiler is left running.
+            with ThreadPoolExecutor(max_workers=max(1, min(len(sources), os.cpu_count() or 1))) as pool:
+                objects = list(pool.map(compile_source, sources))
             build.run([command[0], 'c++', *flags, quiet, *objects, *link_inputs, '-o', exe])
     except subprocess.CalledProcessError as e:
         failure = e

@@ -599,6 +599,35 @@ class FixtureBuild(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len([c for c in self.calls if '-c' in c]), 1)
 
+    def test_sources_compile_concurrently(self):
+        both_running = threading.Barrier(2, timeout=5)   # a serial build never gets two compiles here
+        real = self.fake_run
+
+        def meeting(command, **kwargs):
+            if '-c' in command:
+                both_running.wait()
+            return real(command, **kwargs)
+        with mock.patch.object(fp.subprocess, 'run', meeting):
+            exe, compiles = self.build()
+        self.assertEqual(len(compiles), 2)
+        self.assertEqual(exe.read_text().count('|'), 1)   # the link still gets both objects
+        self.assertNotIn('error', ''.join(map(str, self.calls)))
+
+    def test_compiles_and_link_use_the_shared_zig_global_cache(self):
+        envs = []
+        real = self.fake_run
+
+        def recording(command, env=None, **kwargs):
+            envs.append(env)
+            return real(command, env=env, **kwargs)
+        command = ['zig', 'c++', '-I', str(self.src), str(self.src / 'a.cpp'), '-o', str(self.out / 'x.exe')]
+        with mock.patch.object(fp.subprocess, 'run', recording):
+            fp.build_fixture(command, env={'ZIG_GLOBAL_CACHE_DIR': str(self.out / 'per-test'), 'KEEP': '1'})
+        self.assertEqual(len(envs), 2)
+        for env in envs:
+            self.assertEqual(env['ZIG_GLOBAL_CACHE_DIR'], fp.zig_env()['ZIG_GLOBAL_CACHE_DIR'])
+            self.assertEqual(env['KEEP'], '1')
+
     def test_compile_failure_raises_with_the_output_and_is_not_cached(self):
         real = self.fake_run
 
