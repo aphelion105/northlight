@@ -42,7 +42,7 @@ struct PointShadowCubes {
     NorthlightPointShadow::SelectionTracker tracker;
     std::string trackerMap;
     std::shared_ptr<NorthlightGI::LocalSceneCache> geometry;   // one world-geometry cache shared by every slot's caster build
-    std::atomic<bool> logged{false};
+    std::atomic<int> logged{-1};   // the last logged refresh kind (0 full, 1 partial): a change of kind is logged
     uint32_t frame=0;
 };
 }

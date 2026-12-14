@@ -1,7 +1,7 @@
 // D3D9's probe GI on the layer (lights-gi plan step 14): the solver thread (shared ProbeCache, solve order, relight/visibility caches,
 // SolvePool and coarse cascade), the render-thread request, and the atlas textures it uploads for WorldGI and the lighting entries.
 // The probe layout, centre and atlas shapes come from src/gi (probe_centre.h, probe_atlas_layout.h), the writers from
-// probe_texture_upload.h, exactly as D3D9's atlas uses them. Dynamic probes (actor roots) are step 15.
+// probe_texture_upload.h, exactly as D3D9's atlas uses them. Dynamic probes (actor roots, step 15) correct the atlas with D3D9's DynamicProbeLayer; the roots come from actor_probe_roots.inl.
 
 namespace probegi {
 using V=NorthlightGI::Vec3;
@@ -15,6 +15,7 @@ struct Worker {
     NorthlightGI::BVH geometry;
     nlvk::ProbeGi::Request geometrySource;
     bool haveGeometry=false;
+    std::string missingMap;   // the map whose missing geometry was logged (once per map)
     std::unique_ptr<NorthlightLocalLights::Cache> lights;
     NorthlightGI::ProbeCache probeCache;
     NorthlightGI::ProbeVisibilityCache visibility;
@@ -27,6 +28,11 @@ struct Worker {
     std::unique_ptr<NorthlightGI::SolvePool> pool;
     unsigned poolThreads=0;
     nlvk::ProbeGi::Atlas fallback;
+    // Dynamic probes (step 15): the actor-box BVH of the applied request's roots, D3D9's correction layer over the static atlas.
+    NorthlightGI::DynamicProbeLayer dynamic;
+    std::shared_ptr<NorthlightGI::BVH> actorBvh;
+    uint64_t actorHash=0;
+    NorthlightGI::MovingSolveStats moving;
 };
 
 // The .fg3 crop around the request's geometry centre (radius 288*GIChunkRadius, +-320 z). False when the centre tile is missing.
@@ -70,7 +76,25 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     };
     const auto started=GetTickCount64();
     bool geometryChanged=false;
-    if(!loadGeometry(w,r,stop,geometryChanged))return false;
+    if(!loadGeometry(w,r,stop,geometryChanged)){
+        if(w.missingMap!=r.map){w.missingMap=r.map;logf("LOCALPROBEGI geometry missing map=%s",r.map.c_str());}
+        return false;
+    }
+    w.missingMap.clear();
+    const auto actorScene=[&]{return w.actorBvh?&w.actorBvh->scene():nullptr;};
+    // Another actor set: its box BVH is built here, on the solver thread; a pose-only change keeps the static generation.
+    if(r.actorHash!=w.actorHash){
+        w.actorBvh.reset();
+        if(!r.actors.empty()){
+            auto next=std::make_shared<BVH>();
+            std::string error;
+            if(next->build(nlvk::actorBoxScene(r.actors),error,r.fast))w.actorBvh=next;
+            else logf("LOCALPROBEGI actor BVH rejected: %s",error.c_str());
+        }
+        if((w.actorHash!=0)!=!r.actors.empty())logf("LOCALPROBEGI actors map=%s count=%u",r.map.c_str(),unsigned(r.actors.size()));   // none <-> some
+        w.actorHash=r.actorHash;
+        w.dynamic.observe(actorScene());
+    }
 
     Lighting light;
     light.sunDirection=r.sunDirection;light.sunIrradiance=r.sunIrradiance;light.skyRadiance=r.sky;light.maxBounces=r.bounces;
@@ -90,6 +114,7 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         w.relight.configure(w.prepared,r.rays);
         ++w.generation;
         w.fallback.clear();
+        w.dynamic.reset(actorScene());   // every correction is stale under new geometry or lighting
         std::lock_guard<std::mutex> lock(gi.mutex);   // display continuity only; never solver input
         if(gi.published&&gi.published->map==r.map)w.fallback=gi.published->atlas;
     }
@@ -101,10 +126,18 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
     }
     const auto origin=probeWindowOrigin(r.centre);
     unsigned validCount=0;
+    // The static atlas with the dynamic correction applied by the last completed `apply`; empty until then.
+    nlvk::ProbeGi::Atlas corrected;
+    bool haveCorrected=false;
     const auto publish=[&](bool complete,std::shared_ptr<const nlvk::ProbeGi::Atlas> coarse){
         auto snapshot=std::make_shared<nlvk::ProbeGi::Snapshot>();
         snapshot->map=r.map;snapshot->origin=origin;
-        snapshot->atlas=w.probeCache.atlas();
+        if(haveCorrected)snapshot->atlas=corrected;
+        else{
+            snapshot->atlas=w.probeCache.atlas();
+            unsigned reused=0;
+            w.dynamic.applyCached(snapshot->atlas,[]{return false;},reused);   // partial publishes keep earlier corrections, solve none
+        }
         retainProbeDisplayFallback(snapshot->atlas,w.fallback);
         snapshot->coarse=std::move(coarse);snapshot->valid=validCount;snapshot->complete=complete;
         // One solver publishes. Keep the comparison outside the render thread's lock.
@@ -122,24 +155,31 @@ bool solve(nlvk::ProbeGi& gi,Worker& w,const nlvk::ProbeGi::Request& r,std::atom
         return value;
     };
     const auto order=probeSolveOrder(r.centre);
-    std::array<Probe,8> prefetched;unsigned mask=0;
     uint64_t lastPublish=started;
-    for(unsigned cursor=0;cursor<order.size();++cursor){
-        if(cursor%8==0){
-            if(superseded()){publish(false,w.coarse.atlas(r.map));return true;}   // the caches keep what was solved
-            if(w.pool)mask=prefetchProbeGroup(*w.pool,w.probeCache,origin,order,cursor,solveStatic,prefetched);
+    bool cancelled=false;
+    solveProbePass(w.pool.get(),w.probeCache,origin,order,solveStatic,
+        [&](unsigned){
+            if(superseded()){cancelled=true;return false;}
             if(const auto now=GetTickCount64();now-lastPublish>=250){publish(false,w.coarse.atlas(r.map));lastPublish=now;}
-        }
-        const Vec3 p=probeWindowPosition(origin,order[cursor]);
-        ProbeGridKey key;
-        if(!probeGridKey(p,key))continue;
-        bool valid=false;
-        if(!w.probeCache.touchValidity(key,valid)){
-            const auto probe=mask&(1u<<(cursor%8))?prefetched[cursor%8]:solveStatic(key,p);
-            w.probeCache.putMissing(key,probe);valid=probe.valid;
-        }
-        if(valid)++validCount;
-    }
+            return true;
+        },
+        [](Vec3){},   // a window position outside the grid has no probe: skipped
+        [&](bool,bool valid){if(valid)++validCount;});
+    if(cancelled){publish(false,w.coarse.atlas(r.map));return true;}   // the caches keep what was solved
+    // The static pass is complete: solve the moving correction (D3D9's final apply). An actor change cancels it, not the static pass.
+    corrected=w.probeCache.atlas();
+    unsigned dynamicReused=0,dynamicSolved=0;
+    const bool applied=w.dynamic.apply(corrected,
+        [&](ProbeGridKey key,Vec3 p,StaticPathRecord* paths){
+            if(paths&&w.actorBvh)return solveProbeMoving(w.geometry,p,w.prepared,r.rays,probeSeed(key),*w.actorBvh,*paths,w.generation,&w.moving);
+            return solveProbePrepared(w.geometry,p,w.prepared,r.rays,probeSeed(key),w.actorBvh.get());},
+        [&]{
+            std::lock_guard<std::mutex> lock(gi.mutex);
+            return gi.stopping||(gi.pending&&(!gi.request.sameSolve(r)||gi.request.actorHash!=r.actorHash));
+        },
+        dynamicReused,dynamicSolved);
+    if(!applied){publish(false,w.coarse.atlas(r.map));return true;}   // the newer request solves the corrections it needs
+    haveCorrected=true;
     publish(true,w.coarse.atlas(r.map));
     w.coarse.run(r.centre,r.geometryCentre,r.radius,w.geometry,w.prepared,r.rays,w.generation,r.map,superseded,
                  [&](auto atlas){publish(true,atlas);},[]{return uint32_t(GetTickCount());});
@@ -173,7 +213,7 @@ void run(nlvk::ProbeGi* gi,std::filesystem::path cacheRoot,std::atomic<bool>* st
 }   // namespace probegi
 
 // Render thread: configure the process-wide probe layout once, then request a solve whenever the window, lighting or crop moved.
-void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float sunScale){
+void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSettings& settings,float sunScale,const std::vector<NorthlightGI::Vec3>& actors){
     using namespace probegi;
     auto& gi=dev->probeGi;
     if(!NorthlightLocalLights::safeMap(state.map))return;
@@ -186,7 +226,7 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     request.map=state.map;
     request.camera=V(state.position[0],state.position[1],state.position[2]);
     const auto centre=NorthlightGI::probeCentre(request.camera.x,request.camera.y,request.camera.z,state.inverseView[8],state.inverseView[9],
-                                                 1.f,settings.gi.ahead);
+                                                 state.handedness(),settings.gi.ahead);
     request.centre=V(centre.x,centre.y,centre.z);
     request.geometryCentre=request.camera;
     request.sunDirection=V(state.lightDirection[0],state.lightDirection[1],state.lightDirection[2]);
@@ -197,15 +237,13 @@ void probeGiRequest(Device* dev,const nlvk::FrameState& state,const nlvk::AoSett
     request.rays=settings.gi.rays;request.bounces=settings.gi.bounces;request.fast=settings.gi.fastBvh;
     request.threads=std::max(1u,settings.gi.threads);
     request.radius=288.f*float(std::clamp(settings.gi.chunkRadius,1u,3u));
+    request.actors=actors;request.actorHash=nlvk::actorRootsHash(actors);
     std::lock_guard<std::mutex> lock(gi.mutex);
     if(!gi.thread.joinable()){
         const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
         gi.thread=std::thread(probegi::run,&gi,root,&gi.stopFlag);
     }
-    if(gi.haveSubmitted&&gi.submitted.sameSolve(request)){
-        const auto moved=request.geometryCentre-gi.submitted.geometryCentre;
-        if(NorthlightGI::dot(moved,moved)<GeometryReuse*GeometryReuse)return;
-    }
+    if(gi.haveSubmitted&&request.redundantAfter(gi.submitted,GeometryReuse))return;
     gi.submitted=request;gi.haveSubmitted=true;
     gi.request=request;gi.pending=true;
     gi.wake.notify_one();
@@ -403,7 +441,7 @@ ProbeGiFrame probeGiFrame(Device* dev,VkCommandBuffer cb,const nlvk::FrameState&
     if(!settings.gi.on)return frame;
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     // The fixture renders a handful of frames: let the first solve of the requested window finish so they see its probes.
-    if(const auto* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");pose&&!std::strcmp(pose,"local-probe-gi")){
+    if(const auto* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");pose&&(!std::strcmp(pose,"local-probe-gi")||!std::strcmp(pose,"static-sun-actor"))){
         for(unsigned waited=0;waited<2000;++waited){
             {std::lock_guard<std::mutex> lock(dev->probeGi.mutex);
              if(dev->probeGi.published&&dev->probeGi.published->map==state.map&&dev->probeGi.published->complete&&!dev->probeGi.pending)break;}

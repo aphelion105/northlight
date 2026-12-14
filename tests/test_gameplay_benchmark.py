@@ -691,12 +691,25 @@ class GameplayBenchmarkTests(unittest.TestCase):
             bench.stage(args, 'ratchet', client, receipt)
             self.assertEqual((client / quality).read_text().split(), ['[Quality]', 'Effects=0', 'WorldFog=1'])
             self.assertEqual(receipt['runtime_sha256'][quality], bench.live.digest(client / quality))
+            for family, effects, lights, gi in (('Lights', 1, True, False), ('AoBloom,Gi', 1, True, True),
+                                                ('Shadows', 1, False, False), ('Gi', 0, False, False), ('1', 1, False, False)):
+                args.effects, args.evidence_family = effects, family
+                client = root / f'layer-evidence-{family}-{effects}'
+                bench.stage(args, 'ratchet', client, {'runtime': {}})
+                staged = (client / quality).read_text().split()
+                self.assertEqual(('LocalLightLimit=64' in staged, 'GIRays=64' in staged), (lights, gi), family)
+                if lights:
+                    self.assertTrue({'PointShadowFacesPerFrame=6', 'AttachedShadowInner=40', 'ShadowRefreshCpuMs=3'} <= set(staged))
+                    self.assertNotIn('ColdLampBounds', (client / quality).read_text())
+                if gi:
+                    self.assertTrue({'GIStrength=120', 'GIBounces=3', 'GIDistance=76', 'GIThreads=1'} <= set(staged))
 
     def test_layer_shadow_setup_sets_the_client_shadow_quality_to_zero(self):
         shadows = lambda family, effects=1, case='x64-vklayer': bench.layer_shadows_requested(
             Namespace(case=case, effects=effects, evidence_family=family))
         self.assertTrue(shadows('1') and shadows('Shadows') and shadows('AoBloom,Shadows'))
-        self.assertFalse(shadows('AoBloom') or shadows('Shadows', effects=0) or shadows('Shadows', case='x64-dxvk'))
+        self.assertTrue(shadows('Lights') and shadows('Gi') and shadows('AoBloom,Lights'))
+        self.assertFalse(shadows('AoBloom') or shadows('Lights', effects=0) or shadows('Shadows', effects=0) or shadows('Shadows', case='x64-dxvk'))
         staged = bench.stage_native_shadow_quality(['SET gxApi "d3d11"', 'SET extShadowQuality "5"', 'SET x "1"'])
         self.assertEqual(staged, ['SET gxApi "d3d11"', 'SET x "1"', 'SET extShadowQuality "0"'])
 
@@ -722,7 +735,10 @@ class GameplayBenchmarkTests(unittest.TestCase):
             log.write_text(body + 'STATICSUN native owned=1 readable=1\n', encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'STATICSUN active'):
                 bench.backend_evidence(args, root, 'ratchet')
-            body += 'STATICSUN native owned=1 readable=1\nSTATICSUN active map=Eastern strength=125 afterPreAo=1\n'
+            body += 'STATICSUN native owned=1 readable=1\nWORLDCOMPOSITE active map=Eastern local=0 shadowed=0 gi=0\n'
+            log.write_text(body, encoding='utf-8')
+            bench.backend_evidence(args, root, 'ratchet')   # the composite replaces STATICSUN active
+            body += 'STATICSUN active map=Eastern strength=125 afterPreAo=1\n'
             log.write_text(body, encoding='utf-8')
             bench.backend_evidence(args, root, 'ratchet')
             with self.assertRaisesRegex(ValueError, 'ACTORSHADOW'):
@@ -831,10 +847,11 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f'Effects={effects}'):
                     bench.backend_evidence(args, root)
                 if not effects:
-                    for extra in ('RAINLENS active\n', 'WORLDFOG active\n', bloom, 'CATALOGUELAMPS active map=Kalimdor count=3\n',
+                    for extra in ('RAINLENS active\n', 'WORLDFOG active\n', bloom, 'LOCALLIGHTS active map=Kalimdor count=3 batches=1 wide=0 flash=0 glint=0 size=640x360\n',
+                                  'POINTSHADOW refresh map=Kalimdor slots=2 faces=12 limit=64\n',
+                                  'WORLDCOMPOSITE active map=Kalimdor local=1 shadowed=0 gi=0\n',
                                   'LOCALPROBEGI active map=Kalimdor n=22 valid=27 complete=1 coarse=0 threads=1\n',
                                   'CATALOGUEFOG active map=Kalimdor medium=imported\n',
-                                  'CATALOGUEPOINTSHADOW active map=Kalimdor source=1 id=7 faces=6\n',
                                   'LOCALPROBEGI catalogue bounce map=Kalimdor points=2\n',
                                   'STATICSUN actors active map=Kalimdor direct draws=3\n',
                                   'STATICSUN actor indirect replay batches=58\n', 'WORLDFOG depth filter active\n',
@@ -845,10 +862,13 @@ class GameplayBenchmarkTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, 'Effects=0'):
                             bench.backend_evidence(args, root)
                 else:
-                    log.write_text(settings + evidence + 'CATALOGUELAMPS active map=Kalimdor count=3\n'
+                    log.write_text(settings + evidence + 'LOCALLIGHTS active map=Kalimdor count=3 batches=1 wide=0 flash=0 glint=0 size=640x360\n'
+                                   'POINTSHADOW refresh map=Kalimdor slots=2 faces=12 limit=64\n'
+                                   'WORLDCOMPOSITE active map=Kalimdor local=1 shadowed=0 gi=0\n'
                                    'LOCALPROBEGI active map=Kalimdor n=22 valid=27 complete=1 coarse=0 threads=1\n')
                     checked = bench.backend_evidence(args, root)
-                    self.assertEqual((checked['catalogue_lamps'], checked['local_probe_gi']), (3, 27))
+                    self.assertEqual((checked['local_lights'], checked['point_shadow_slots'], checked['world_composite'],
+                                      checked['local_probe_gi']), (3, 2, True, 27))
 
     def test_vklayer_world_image_rejects_truncated_and_flat_captures(self):
         with TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary:

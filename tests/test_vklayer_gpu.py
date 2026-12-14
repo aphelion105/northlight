@@ -23,6 +23,7 @@ from vklayer_terrain_weather_gpu import check_terrain_weather  # noqa: E402
 from vklayer_blob_gpu import check_blob_decal  # noqa: E402
 from vklayer_wmo_gpu import check_wmo_cavity  # noqa: E402
 from vklayer_receiver_gpu import check_receiver_marks  # noqa: E402
+from vklayer_golden_gpu import check_gates_off  # noqa: E402
 
 W, H = 320, 180
 BOX = (W * 3 // 8, H * 3 // 8, W * 3 // 8 + W // 4, H * 3 // 8 + H // 3)   # x0, y0, x1, y1 (exclusive)
@@ -108,7 +109,16 @@ GATED_QUALITY_KEYS = {'skyclouds': 'SkyClouds', 'skycloudcoverage': 'SkyCloudCov
                       'shadow_provider': 'ShadowProvider', 'pivot_correction': 'ShadowPivotCorrection',
                       'cache_slices': 'StaticCacheSlices', 'blob_shadows': 'BlobShadows',
                       'blob_strength': 'BlobShadowStrength', 'disable_terrain_shadows': 'DisableOriginalTerrainShadows',
-                      'equipment_lights': 'EquipmentLights'}
+                      'equipment_lights': 'EquipmentLights', 'attached_light_shadows': 'AttachedLightShadows',
+                      'attached_shadow_inner': 'AttachedShadowInner', 'point_shadows': 'PointShadows',
+                      'point_shadow_slots': 'PointShadowLimit', 'point_shadow_distance': 'PointShadowDistance',
+                      'point_shadow_refresh_ms': 'PointShadowRefreshMs', 'point_shadow_faces_per_frame': 'PointShadowFacesPerFrame',
+                      'point_shadow_adaptive': 'PointShadowAdaptiveRefresh', 'shadow_refresh_cpu_ms': 'ShadowRefreshCpuMs',
+                      'gi_brightness': 'GIBrightness', 'gi_chunk_radius': 'GIChunkRadius', 'gi_distance': 'GIDistance',
+                      'gi_dynamic_probes': 'GIDynamicProbes', 'gi_prelit_mix': 'GIPrelitMix',
+                      'gi_preserve_rigid_room_light': 'GIPreserveRigidRoomLight', 'gi_probe_ahead': 'GIProbeAhead',
+                      'gi_probe_move_step': 'GIProbeMoveStep', 'gi_threads': 'GIThreads', 'gi_rays': 'GIRays',
+                      'gi_bounces': 'GIBounces', 'gi_fast_bvh': 'GIFastBVH'}
 TEST_FLAGS = {'bloom': 'BLOOM', 'hazeedge': 'HAZE_EDGE', 'hazesolar': 'HAZE_SOLAR', 'fogterrain': 'FOG_TERRAIN',
               'fognoise': 'FOG_NOISE', 'static_shadow_far': 'STATIC_SHADOW_FAR', 'native_shadow_on': 'NATIVE_SHADOW_ON', 'actor_in_detail': 'ACTOR_IN_DETAIL',
               'skycloudvolume': 'SKYCLOUD_VOLUME', 'regional_appearance': 'REGIONAL_APPEARANCE'}
@@ -128,6 +138,12 @@ KWARG_FAMILIES = {'skyclouds': 'Sky', 'skycloudcoverage': 'Sky', 'celestialeffec
                   'pivot_correction': 'Shadows', 'cache_slices': 'Shadows', 'blob_shadows': 'Shadows',
                   'blob_strength': 'Shadows', 'disable_terrain_shadows': 'Shadows', 'catalogue_lamps': 'Lights', 'equipment_lights': 'Lights', 'probe_gi': 'Gi',
                   'probe_gi_strength': 'Gi', 'catalogue_lamp_limit': 'Lights', 'catalogue_fog': 'Fog,Lights',
+                  'attached_light_shadows': 'Lights', 'attached_shadow_inner': 'Lights', 'point_shadows': 'Lights,Shadows',
+                  'point_shadow_slots': 'Lights', 'point_shadow_distance': 'Lights', 'point_shadow_refresh_ms': 'Lights',
+                  'point_shadow_faces_per_frame': 'Lights', 'point_shadow_adaptive': 'Lights', 'shadow_refresh_cpu_ms': 'Lights',
+                  'gi_brightness': 'Gi', 'gi_chunk_radius': 'Gi', 'gi_distance': 'Gi', 'gi_dynamic_probes': 'Gi',
+                  'gi_prelit_mix': 'Gi', 'gi_preserve_rigid_room_light': 'Gi', 'gi_probe_ahead': 'Gi', 'gi_probe_move_step': 'Gi',
+                  'gi_threads': 'Gi', 'gi_rays': 'Gi', 'gi_bounces': 'Gi', 'gi_fast_bvh': 'Gi',
                   'equipment_fog': 'Fog,Lights', 'regionalfog': 'Fog', 'regional_appearance': 'Fog,Sky',
                   'catalogue_point_shadows': 'Lights,Shadows', 'static_mirror': 'Tideglass'}
 # Gated families switch on with the evidence variable; keep every gated pass off unless a case asks for it.
@@ -165,7 +181,7 @@ def shared_settings(settings, env, spell_fog_layer=False):
         gated['WorldShadows'] = int(strength > 0)
         if strength > 0:
             gated['ShadowStrength'] = strength
-    if 'ActorShadows' in gated or 'catalogue_point_shadows' in settings:
+    if 'ActorShadows' in gated or 'PointShadows' in gated or 'catalogue_point_shadows' in settings:
         gated.setdefault('WorldShadows', 1)
         gated.setdefault('ShadowStrength', 0)
     for kwarg, name in (('point_shadow_limit', 'POINT_SHADOW_LIMIT'), ('point_shadow_faces', 'POINT_SHADOW_FACES')):
@@ -1566,6 +1582,19 @@ assert shadowed[:SKY_ROWS] == clear[:SKY_ROWS], 'static sun darkened the sky'
 assert all(px[3] == ref[3] for row, control in zip(shadowed, clear) for px, ref in zip(row, control))
 print(f'static sun: {changed} receiver pixels darkened by the cached caster')
 
+# Lights-gi step 16: the lighting buffer (step 5) through the fixture's magnified view (NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW=2; 3 shows the
+# light history's output). Its values are zero where the sun lights the receiver and non-zero in the cached caster's shadow, so the
+# non-zero texels cover the shadowed pixels the apply darkened above and (within the half-resolution filtering) nothing else.
+shadow_mask = {(x, y) for y, (row, control) in enumerate(zip(shadowed, clear)) for x, (px, ref) in enumerate(zip(row, control)) if px[2] < ref[2] - 4}
+near_mask = {(x + dx, y + dy) for x, y in shadow_mask for dx in range(-3, 4) for dy in range(-3, 4)}
+for view in (2, 3):
+    buffer, _ = run(3, static_shadows=125, catalogue_lamps=1, local_lighting_view=view, **shadow_options)
+    marked = {(x, y) for y, row in enumerate(buffer) for x, px in enumerate(row) if max(px[:3]) > 8}
+    assert shadow_mask <= marked and len(marked - near_mask) < len(shadow_mask) // 4, (view, len(shadow_mask), len(marked), len(marked - near_mask))
+unlit, _ = run(3, static_shadows=0, catalogue_lamps=1, local_lighting_view=2, **shadow_options)
+assert all(max(px[:3]) <= 8 for row in unlit for px in row), 'the lighting buffer holds light with no shadow'
+print(f'lighting buffer: {len(shadow_mask)} shadowed pixels non-zero in the buffer view, none without shadows')
+
 def shadow_darkness_total(frame, baseline):
     return sum(max(0, ref[2]-px[2]) for row, control in zip(frame, baseline) for px, ref in zip(row, control))
 
@@ -1632,6 +1661,13 @@ for soft in (1, 0):
     print(f'static sun fade SoftShadows={soft}: shadow pixels vs start {frame_diff(stepped[".sunfade"], stepped[""])[1]}, vs end {frame_diff(stepped[".sunfade"], stepped[".sunend"])[1]}')
 write_world_geometry([(24, -4, 0), (24, 4, 0), (24, 4, 12), (24, -4, 12)], [(0, 1, 2, 0), (0, 2, 3, 0)])
 print('static sun fade: a direction step crossfades; a still sun does not (SoftShadows=1 and 0)')
+
+# Lights-gi step 16: light-history convergence. With Lights on, four recordings of a still scene give one image (the accepted history
+# keeps its light), and a camera jump that drops the history converges to that same image on the next frames.
+steady_history, _ = sun_fade_frames('same', catalogue_lamps=1)
+jumped_history, _ = sun_fade_frames('same', catalogue_lamps=1, light_history_jump=50)
+assert len(set(steady_history.values()) | set(jumped_history.values())) == 1, 'the light history did not converge to a steady image'
+print('light history: a still scene and a dropped history converge to one image')
 
 fog_shadow_options = dict(shadow_options, haze_scene='static-sun-fog', static_shadows=125, worldfog=1,
                           fogterrain=0, fognoise=0, static_shadow_far=0)
@@ -1929,6 +1965,29 @@ assert 'LOCALLIGHTS active map=Kalimdor count=1 batches=1 ' in one_log, one_log[
 assert sum(px[2] > 4 for row in one for px in row) == red_lit and all(px[0] <= 4 for row in one for px in row), 'limit 1 kept the wrong lamp'
 print(f'local lights: red lamp {red_lit} and blue lamp {blue_lit} pixels in the local-lighting buffer; limit 1 keeps one; gates off draw none')
 
+# Lights-gi step 16: with the world cache present, neither missing-cache line is logged (AC-9's negative).
+assert 'cache missing' not in lamp_log and 'cache missing' not in final_log, lamp_log[-1500:]
+# Every Lights and Gi key set but no Lights/Gi evidence token (only Shadows is requested): the gates stay off and the frame is the plain one.
+no_token = dict(LocalLights=1, LocalLightLimit=64, EquipmentLights=1, AttachedLightShadows=1, AttachedShadowInner=50, PointShadows=1,
+                PointShadowLimit=4, PointShadowDistance=48, PointShadowRefreshMs=0, PointShadowFacesPerFrame=1,
+                PointShadowAdaptiveRefresh=1, ShadowRefreshCpuMs=2, GI=1, GIStrength=100, GIBrightness=100, GIChunkRadius=1,
+                GIDistance=36, GIDynamicProbes=1, GIPrelitMix=50, GIPreserveRigidRoomLight=1, GIProbeAhead=1, GIProbeMoveStep=1,
+                GIThreads=2, GIRays=64, GIBounces=2, GIFastBVH=1)
+no_token_frame, no_token_log = run(3, quality=no_token, **lamp_options)
+assert 'GATE evidence=Shadows accepted=' in no_token_log and no_token_frame == plain, no_token_log[-800:]
+assert not any(prefix in no_token_log for prefix in ('LOCALLIGHTS', 'WORLDLIGHTING', 'WORLDCOMPOSITE', 'LOCALPROBEGI', 'POINTSHADOW',
+                                                      'EQUIPMENTLIGHTS')), no_token_log[-1500:]
+# A flash record (kind 2, source id 0xfed...) draws as a LocalFlash batch and lights its receiver; D3D9's flash lights come from this
+# batch alone (no particle lights exist on the layer, step 11).
+catalogue_records = catalogue.read_bytes()
+catalogue.write_bytes(b'FGL1' + struct.pack('<3I', 2, 48, 1) + struct.pack('<8fQII', 24, 0, -4, .8, .8, .2, 1, 9, (0xfed << 52) | 1, 2, 32))
+flash_frame, flash_log = run(3, catalogue_lamps=1, local_lighting_view=1, **lamp_options)
+catalogue.write_bytes(catalogue_records)
+assert 'LOCALLIGHTS active map=Kalimdor count=1 batches=1 wide=0 flash=1 ' in flash_log, flash_log[-1500:]
+flash_lit = sum(max(px[:3]) > 4 for row in flash_frame for px in row)
+assert 20 < flash_lit < W*H//3 and all(px[:3] == (0, 0, 0) for row in flash_frame[:SKY_ROWS] for px in row), flash_lit
+print(f'lights: gated keys without a token change nothing; a flash batch lights {flash_lit} buffer pixels')
+
 # Lights-gi step 9 Part B: the receiver marks (src/vklayer/receiver_marks.inl).
 check_receiver_marks(run, manifest, original, lamp_options, W, H)
 
@@ -2032,10 +2091,42 @@ assert all(o[i] >= s[i] - 2 for a, original in zip(one, shadowed) for o, s in zi
 budget, log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='budget', **point_shadow_options)
 assert budget == unshadowed and 'POINTSHADOW refresh' not in log, 'over-budget geometry reached the point cubes'
 assert 'reason=triangle limit exceeded' in log, log[-2400:]
+# PointShadowFacesPerFrame (quality key): a cold cube draws all six faces on its first refresh; with one face per frame the later
+# refreshes of the same cube cycle one face each (the log line follows every change of slots and faces).
+def point_refreshes(text):
+    return [line.split('POINTSHADOW refresh map=Kalimdor ')[1] for line in text.splitlines() if 'POINTSHADOW refresh' in line]
+cycle_options = dict(point_shadow_options, catalogue_lamps=1, point_shadows=1, point_shadow_slots=4, point_shadow_distance=48,
+                     point_shadow_refresh_ms=0, extra_frames=10, quality={'WorldShadows': 1, 'ShadowStrength': 0})
+_, six_log = run(3, point_shadow_faces_per_frame=6, **cycle_options)
+_, cycle_log = run(3, point_shadow_faces_per_frame=1, **cycle_options)
+assert point_refreshes(six_log) == ['slots=1 faces=6 limit=4'], six_log[-1500:]
+assert point_refreshes(cycle_log) == ['slots=1 faces=6 limit=4', 'slots=1 faces=1 limit=4'], cycle_log[-1500:]
 point_shadow_tile.unlink()
 incomplete, log = run(3, catalogue_lamps=1, catalogue_point_shadows=1, catalogue_point_shadow='missing', **point_shadow_options)
 assert incomplete == unshadowed and 'POINTSHADOW refresh' not in log, 'incomplete geometry reached the point cubes'
 assert 'reason=missing required tiles' in log, log[-2400:]
+
+# AttachedShadowInner (hundredths of a yard): a held light's own holder sits inside this radius and is not a caster. The equipment bank's
+# light is at (24, -11, -4); a caster quad 0.6 yards in front of it shades the receiver unless the inner sphere covers it. The sphere only
+# applies below the light's range (about 2 yards here), so 3 yards leaves the caster in.
+write_world_geometry([(24.6, -11.6, -4.6), (24.6, -10.4, -4.6), (24.6, -10.4, -3.4), (24.6, -11.6, -3.4)], [(0, 1, 2, 0), (0, 2, 3, 0)],
+                     cache_root=point_shadow_cache)
+for tile in ('31_31', '31_32', '32_31', '32_33', '33_31', '33_32', '33_33', '31_33'):
+    copy2(point_shadow_cache / 'Kalimdor/32_32.fg3', point_shadow_cache / f'Kalimdor/{tile}.fg3')
+(point_shadow_cache / 'lights/Kalimdor.fgl').write_bytes(struct.pack('<4s3I', b'FGL1', 2, 48, 0))
+attached_options = dict(point_shadow_options, catalogue_lamps=1, equipment_lights=1, equipment_fog_hash=f'{equipment_hash:016x}',
+                        equipment_fog_bank='valid', extra_frames=14, catalogue_point_shadow='wait', point_shadows=1,
+                        point_shadow_slots=4, point_shadow_distance=48, quality={'WorldShadows': 1, 'ShadowStrength': 0})
+held_plain, _ = run(3, attached_light_shadows=0, **attached_options)
+held_cast, held_log = run(3, attached_light_shadows=1, attached_shadow_inner=0, **attached_options)
+held_inner, _ = run(3, attached_light_shadows=1, attached_shadow_inner=150, **attached_options)
+held_wide, _ = run(3, attached_light_shadows=1, attached_shadow_inner=300, **attached_options)
+assert 'POINTSHADOW refresh map=Kalimdor slots=1' in held_log, held_log[-1500:]
+held_shaded = sum(any(px[i] < ref[i] - 4 for i in range(3)) for row, control in zip(held_cast, held_plain) for px, ref in zip(row, control))
+assert held_shaded > 100, f'the attached light cast no shadow: {held_shaded}'
+assert held_inner == held_plain, 'a caster inside AttachedShadowInner still shaded the receiver'
+assert held_wide == held_cast, 'AttachedShadowInner at or past the light range changed the shadow'
+print(f'attached light: {held_shaded} receiver pixels shaded by a caster; the inner sphere removes it')
 
 # The reflector is offscreen and present only in the world cache. The GPU sees
 # its bounced light through the CPU-solved probes surrounding the receiver.
@@ -2046,6 +2137,7 @@ probe_options = dict(directory=fixture_dir, haze_scene='local-probe-gi', ao_stre
 clear, clear_log = run(3, probe_gi=0, **probe_options)
 lit, probe_log = run(3, probe_gi=1, **probe_options)
 assert 'LOCALPROBEGI active' not in clear_log and 'LOCALPROBEGI active map=Kalimdor' in probe_log, probe_log[-2000:]
+assert 'geometry missing' not in probe_log, probe_log[-2000:]   # AC-9's negative: the cache exists
 changed = sum(px[2] > ref[2] + 3 for row, control in zip(lit, clear) for px, ref in zip(row, control))
 assert 20 < changed < W*H, f'local probe GI changed {changed} receiver pixels'
 assert lit[:SKY_ROWS] == clear[:SKY_ROWS], 'local probe GI applied to the sky'
@@ -2072,4 +2164,28 @@ assert 'LOCALPROBEGI active' not in off_log and off == clear, 'GIStrength=0 left
 strong, _ = run(3, probe_gi=1, probe_gi_strength=200, **probe_options)
 gain = sum(px[2] > ref[2] + 3 for row, control in zip(strong, lit) for px, ref in zip(row, control))
 assert gain > 20, f'a stronger GI brightened {gain} receiver pixels'
+
+# Lights-gi step 15: dynamic probes. An actor draw's palette root becomes a box in the probe solver's scene (the log line follows the
+# change from none to some); the key off sends none. The fixture's actor stands next to the camera, far from the receiver, so the frame
+# itself is not asserted to change.
+dyn_options = dict(directory=fixture_dir, haze_scene='static-sun-actor', ao_strength=0, haze=0, static_shadows=0, extra_frames=60)
+_, dyn_off_log = run(3, probe_gi=1, gi_dynamic_probes=0, **dyn_options)
+_, dyn_on_log = run(3, probe_gi=1, gi_dynamic_probes=1, **dyn_options)
+assert 'LOCALPROBEGI active map=Kalimdor' in dyn_off_log and 'LOCALPROBEGI active map=Kalimdor' in dyn_on_log, dyn_on_log[-1500:]
+assert 'LOCALPROBEGI actors' not in dyn_off_log, dyn_off_log[-1500:]
+assert 'LOCALPROBEGI actors map=Kalimdor count=1' in dyn_on_log, dyn_on_log[-1500:]
+
+# Lights-gi step 16 (AC-9): no world cache beside the layer. Each missing-cache line is logged once for the map, though the lamp load runs
+# on every region reload and probe GI retries every 3 seconds (75 frames 50 ms apart cover more than one retry).
+no_cache_layer = out / 'no-cache/northlight'
+no_cache_layer.mkdir(parents=True, exist_ok=True)
+for name in ('VkLayer_northlight.dll', 'VkLayer_northlight.json'):
+    copy2(fixture_dir / name, no_cache_layer / name)
+_, no_cache_log = run(3, catalogue_lamps=1, probe_gi=1, extra_frames=75, **dict(lamp_options, directory=no_cache_layer))
+assert no_cache_log.count('LOCALLIGHTS cache missing map=Kalimdor') == 1, no_cache_log[-1500:]
+assert no_cache_log.count('LOCALPROBEGI geometry missing map=Kalimdor') == 1, no_cache_log[-1500:]
+print('missing world cache: one LOCALLIGHTS and one LOCALPROBEGI line for the map')
+
+# Lights-gi step 16 (AC-6): with both gates off the output equals the build from before the Lights/Gi split.
+check_gates_off(run, write_world_geometry, fixture_dir)
 print('vklayer gpu: all checks passed')

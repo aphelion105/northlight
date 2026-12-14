@@ -32,6 +32,8 @@ struct FrameState {
     float projectionRows[16]={};
     Fog fog;
     bool hazeInputs=false;  // projection and fog from one opaque draw executed in this world pass
+    // The sign D3D9 reads as projection[2] for GIProbeAhead. In the layer's row layout (projectionAt) that term is row element [14].
+    float handedness()const{return hazeInputs&&projectionRows[14]<0.f?-1.f:1.f;}
 };
 
 // The sky block read can fail for a few passes (the engine rewrites the block under the double read, or the block's own camera copy

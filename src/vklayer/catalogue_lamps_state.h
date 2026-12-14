@@ -28,6 +28,7 @@ struct CatalogueLamps {
         std::string map;
         std::array<float,3> eye{};
         std::vector<NorthlightLocalLights::Light> lights;
+        bool missing=false;   // the world cache has no lights file for the map
 
         bool covers(const char* nextMap,const float* nextEye,float radius)const{
             if(map!=nextMap)return false;
@@ -43,6 +44,7 @@ struct CatalogueLamps {
     std::future<Region> pending;
     Region resident;
     bool logged=false;
+    std::string missingMap;   // the map whose missing cache was logged (once per map)
     NorthlightLocalLightSelection::Tracker tracker;
     // D3D9's equipment flow state (step 10): the bank tracker and the stage that orders its output.
     NorthlightEquipmentLights::Tracker equipment;

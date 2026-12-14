@@ -92,6 +92,22 @@ bool readIndirect(Device* dev,const ReplayOp& op,const nlvk::FrameState& state,I
     }
     return true;
 }
+// What one direct actor op's draw record holds: its texture indices, its palette block and, when the palette is readable, the root.
+// Takes objectLock. `rows` is false when the op's set bindings are unknown (the op is then not read at all).
+struct ActorRecord {bool rows=false,hasRoot=false;uint32_t bone=0,textures[4]={};float root[3]={};};
+ActorRecord readActorRecord(Device* dev,const ReplayOp& op,const nlvk::FrameState& state){
+    namespace A=nlvk::actor_selection;
+    ActorRecord out;
+    std::lock_guard<std::mutex> guard(objectLock);
+    const auto [records,rows]=actorRows(dev,op);
+    if(!records||!rows)return out;
+    out.rows=true;
+    const VkDeviceSize record=VkDeviceSize(op.actor.instance)*160;
+    if(const auto* bytes=actorBinding(dev,*records,record+148,4))std::memcpy(&out.bone,bytes,4);
+    if(const auto* bytes=actorBinding(dev,*records,record+128,16))std::memcpy(out.textures,bytes,16);
+    out.hasRoot=out.bone&&A::paletteRoot(actorBinding(dev,*rows,VkDeviceSize(out.bone)*16,48),state.inverseView,out.root);
+    return out;
+}
 ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::FrameState& state,
         const std::unordered_map<VkPipeline,nlvk::actor_shadow::Variant>& variants,const float* pivot,const nlvk::AoSettings& settings,
         const float* detailMatrix=nullptr){
@@ -138,19 +154,13 @@ ActorSelection selectActorCasters(Device* dev,const OpenPass& world,const nlvk::
             if(!actorProjectionMatches(dev,op,state.projection)){++badProjection;continue;}
             A::Candidate candidate;
             candidate.triangles=uint32_t(std::min<uint64_t>(uint64_t(op.primitives)*op.instances,UINT32_MAX));
-            uint32_t bone=0,textures[4]={};
-            {
-                std::lock_guard<std::mutex> guard(objectLock);
-                const auto [records,rows]=actorRows(dev,op);
-                if(!records||!rows){++noRows;continue;}
-                const VkDeviceSize record=VkDeviceSize(op.actor.instance)*160;
-                if(const auto* bytes=actorBinding(dev,*records,record+148,4))std::memcpy(&bone,bytes,4);
-                if(const auto* bytes=actorBinding(dev,*records,record+128,16))std::memcpy(textures,bytes,16);
-                if(bone&&A::paletteRoot(actorBinding(dev,*rows,VkDeviceSize(bone)*16,48),state.inverseView,candidate.root))candidate.hasRoot=true;
-            }
+            const auto record=readActorRecord(dev,op,state);
+            if(!record.rows){++noRows;continue;}
+            const uint32_t bone=record.bone;
+            if(record.hasRoot){std::memcpy(candidate.root,record.root,sizeof candidate.root);candidate.hasRoot=true;}
             candidate.group=bone?bone:unreadable++;
             candidate.rigid=rigid;
-            candidate.key=A::drawKey(uint64_t(reinterpret_cast<uintptr_t>(current)),candidate.triangles,textures);
+            candidate.key=A::drawKey(uint64_t(reinterpret_cast<uintptr_t>(current)),candidate.triangles,record.textures);
             candidates.push_back(candidate);ops.push_back(&op);
         }
     }

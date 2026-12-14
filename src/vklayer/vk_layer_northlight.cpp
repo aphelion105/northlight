@@ -2315,6 +2315,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
 }
 
 #include "actor_shadow_draw.inl"
+#include "actor_probe_roots.inl"
 #include "equipment_fog.inl"
 #include "equipment_lights.inl"
 #include "tideglass_actor_mirror.inl"
@@ -2368,7 +2369,7 @@ void readAoSettings(nlvk::AoSettings& s){
         else logf("DRAWCLASS NORTHLIGHT_VKLAYER_HIDE=%s has an unknown class",h);
     }
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup,std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup||s.gi.dynamicProbes,std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
 }
@@ -2439,7 +2440,7 @@ void readAoFile(Device* dev){
     waterSurfaceWanted.store(s.tideglassSurface||s.wantsMagmaReceiver(),std::memory_order_relaxed);
     magmaBracketWanted.store(s.tideglassMagmaBracket,std::memory_order_relaxed);
     hiddenClasses.store(s.hideClasses);
-    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup,std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(s)||s.actorShadows||actorMirrorStartup||s.gi.dynamicProbes,std::memory_order_relaxed);
     equipmentFogWanted.store(s.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(s.equipmentFog&&s.equipmentFogTrace,std::memory_order_relaxed);
     logAoSettings();
@@ -3089,7 +3090,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
        NorthlightCelestial::fromWorldClock(state.dayFraction,state.map,orbit))
         NorthlightCelestial::resolveRendererSky(orbit,state.direct,true,state.map);
     const float probeDirectScale=NorthlightCelestial::probeDirectWeight(orbit);
-    if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale);
+    if(probeGiEnabled)probeGiRequest(dev,state,s,probeDirectScale,actorProbeRoots(dev,pass,state,s));
     const auto trackedWeather=haze||regional||clouds||liquidSurface||catalogueMedium||atmosphere.valid?
         outdoorWeather(dev,state,weather):NorthlightWeather::State{};
     const auto climate=NorthlightWeatherEffects::derive(trackedWeather,1,s.rainFog);
@@ -3221,12 +3222,19 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
                                                                    probeGiFrame(dev,cb,state,s,float(GetTickCount64()%1000000ull)*.001f),lighting)){
         record(cb,"NORTHLIGHT_WORLD_LIGHTING_PASS");
         drawLightHistory(dev,cb,*f,state,s,lighting);
+#ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
+        // NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW=2: the lighting buffer (the raw target), =3 the light history's output, instead of the
+        // local-lighting buffer.
+        if(const char* view=getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW");view&&(atoi(view)==2||atoi(view)==3)){
+            if(const HostTarget* shown=atoi(view)==2?lighting.raw:lighting.light)localView=drawLocalLightingView(dev,cb,*f,*shown,true);
+        }
+#endif
         if(localLighting){
             if((lighting.local=drawLocalLighting(dev,cb,*f,state,localLamps,lighting))){
                 record(cb,"NORTHLIGHT_LOCAL_LIGHTING_PASS");
                 if(!r.broken&&!r.missing&&drawPointShadows(dev,cb,*f,state,s,localLamps,lighting,*lighting.local))record(cb,"NORTHLIGHT_POINT_SHADOW_PASS");
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
-                if(getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW"))localView=drawLocalLightingView(dev,cb,*f,*lighting.local);
+                if(!localView&&getenv("NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW"))localView=drawLocalLightingView(dev,cb,*f,*lighting.local);
 #endif
             }
         }
@@ -4543,7 +4551,7 @@ NL_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
     actorMirrorStartup=actorMirrorStartup||(replayEnabled&&getenv("NORTHLIGHT_TEST_ACTOR_MIRROR"));
 #endif
-    actorReplayWanted.store(wantsActorMask(aoSettings)||actorSunStartup||actorMirrorStartup,std::memory_order_relaxed);
+    actorReplayWanted.store(wantsActorMask(aoSettings)||actorSunStartup||actorMirrorStartup||aoSettings.gi.dynamicProbes,std::memory_order_relaxed);
     equipmentFogWanted.store(aoSettings.wantsEquipmentBanks(),std::memory_order_relaxed);
     equipmentFogTraceWanted.store(aoSettings.equipmentFog&&aoSettings.equipmentFogTrace,std::memory_order_relaxed);
     waterSurfaceWanted.store(aoSettings.tideglassSurface||aoSettings.wantsMagmaReceiver(),std::memory_order_relaxed);

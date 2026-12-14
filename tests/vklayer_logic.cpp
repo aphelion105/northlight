@@ -7,6 +7,10 @@
 #include "native_shadow_state.h"
 #include "equipment_fog.h"
 #include "actor_selection.h"
+#include "frame_state.h"
+#include "probe_centre.h"
+#include "probe_request.h"
+#include "world_dynamic_probes.h"
 #include "terrain_shadow_spirv.h"
 #include "blob_shadow.h"
 #include "../src/world/water_liquid_tiles.h"
@@ -760,6 +764,73 @@ static void nativeShadow(){
     CHECK(!c.update({true,true,0}));
     CHECK(c.update({true,true,2}));
 }
+// GIProbeAhead: D3D9 passes projection[2] (its row element [11], +-1) to probeCentre; the layer's rows are the transpose.
+static void probeAheadHandedness(){
+    float inverseView[16]={};inverseView[8]=.6f;inverseView[9]=.8f;   // the forward axis
+    for(const float sign:{1.f,-1.f}){
+        float d3d9[16];
+        build(1.1f,1.9f,.2f,2500.f,d3d9);                // layer layout: [14]=+1
+        float layer[16];std::memcpy(layer,d3d9,sizeof layer);layer[14]=sign;
+        // D3D9's row-major matrix is the transpose: its [11] is the layer's [14].
+        float d3d9Rows[16];for(unsigned r=0;r<4;++r)for(unsigned c=0;c<4;++c)d3d9Rows[r*4+c]=layer[c*4+r];
+        nlvk::FrameState state;state.hazeInputs=true;std::memcpy(state.projectionRows,layer,sizeof layer);
+        const auto d=NorthlightGI::probeCentre(10,20,30,inverseView[8],inverseView[9],d3d9Rows[11],12);
+        const auto l=NorthlightGI::probeCentre(10,20,30,inverseView[8],inverseView[9],state.handedness(),12);
+        CHECK(nearly(d.x,l.x,1e-5f)&&nearly(d.y,l.y,1e-5f)&&nearly(d.z,l.z,1e-5f));
+    }
+    nlvk::FrameState none;CHECK(none.handedness()==1.f);   // no raw rows: +1
+    // Stock data: the client's projection gives +1 in both.
+    float stockD3d9[16];for(unsigned r=0;r<4;++r)for(unsigned c=0;c<4;++c)stockD3d9[r*4+c]=Client[c*4+r];
+    CHECK(stockD3d9[11]==1.f);
+}
+// Step 15: actor roots -> quantized set, hash, box scene, request staleness and the dynamic layer's weight.
+static void dynamicProbeRoots(){
+    using namespace nlvk;
+    const NorthlightGI::Vec3 camera(0,0,0);
+    // Quantize to a quarter yard, dedupe, sort; the hash is stable and nonzero.
+    const float raw[]={10.01f,20.f,5.f, 10.1f,19.9f,5.f, 3.f,4.f,5.f, 3.f,4.f,5.f, NAN,0,0};
+    const auto roots=quantizeActorRoots(raw,5,camera);
+    CHECK(roots.size()==2&&roots[0].x==3.f&&roots[1].x==10.f&&roots[1].y==20.f);
+    CHECK(actorRootsHash(roots)!=0&&actorRootsHash(roots)==actorRootsHash(quantizeActorRoots(raw,5,camera)));
+    CHECK(actorRootsHash({})==0&&quantizeActorRoots(nullptr,0,camera).empty());
+    // The cap keeps the roots nearest the camera.
+    float many[3*200];for(unsigned i=0;i<200;++i){many[3*i]=float(i);many[3*i+1]=0;many[3*i+2]=0;}
+    const auto capped=quantizeActorRoots(many,200,camera,128);
+    CHECK(capped.size()==128&&capped.front().x==0.f&&capped.back().x==127.f);
+    // Two roots: two boxes, two materials, outward faces, 1x1x2 yards standing on the root.
+    const auto scene=actorBoxScene(roots);
+    CHECK(scene.materials.size()==2&&scene.vertices.size()==48&&scene.triangles.size()==24);
+    bool outward=true,perMaterial[2]={};
+    for(size_t i=0;i<scene.triangles.size();++i){
+        const auto& t=scene.triangles[i];
+        const auto a=scene.vertices[t.v0],b=scene.vertices[t.v1],c=scene.vertices[t.v2];
+        const auto n=NorthlightGI::cross(b.position-a.position,c.position-a.position);
+        outward=outward&&NorthlightGI::dot(n,a.normal)>0.f&&t.material<2;
+        if(t.material<2)perMaterial[t.material]=true;
+    }
+    CHECK(outward&&perMaterial[0]&&perMaterial[1]);
+    float low[3]={1e9f,1e9f,1e9f},high[3]={-1e9f,-1e9f,-1e9f};
+    for(size_t i=0;i<24;++i){const auto p=scene.vertices[i].position;const float v[3]={p.x,p.y,p.z};for(unsigned k=0;k<3;++k){low[k]=std::min(low[k],v[k]);high[k]=std::max(high[k],v[k]);}}
+    CHECK(low[0]==2.5f&&high[0]==3.5f&&low[1]==3.5f&&high[1]==4.5f&&low[2]==5.f&&high[2]==7.f);
+    // The BVH accepts it, and the dynamic layer weights a point 1 yard from a root, not one 100 yards away.
+    auto copy=actorBoxScene(roots);
+    NorthlightGI::BVH bvh;std::string error;
+    CHECK(bvh.build(std::move(copy),error,true)&&error.empty());
+    NorthlightGI::DynamicProbeLayer layer;
+    layer.observe(&bvh.scene());
+    CHECK(layer.weight({11.f,20.f,6.f})>0.f&&layer.weight({110.f,20.f,6.f})==0.f);
+    layer.observe(nullptr);
+    CHECK(layer.weight({11.f,20.f,6.f})==0.f);
+    // Staleness: an actor change on a still camera re-pends; an unchanged request is redundant; the static solve stays actor-blind.
+    CHECK(NorthlightGI::configureProbeLayout(NorthlightGI::probeLayoutFor(10)));
+    ProbeRequest a;a.map="Eastern Kingdoms";a.actors=roots;a.actorHash=actorRootsHash(roots);
+    ProbeRequest b=a;
+    CHECK(b.redundantAfter(a,32.f));
+    b.actors.clear();b.actorHash=0;                      // the key switched off: empty roots, hash 0
+    CHECK(!b.redundantAfter(a,32.f)&&b.sameSolve(a)&&!b.sameActors(a));
+    b=a;b.geometryCentre.x=40.f;CHECK(!b.redundantAfter(a,32.f));
+    b=a;b.geometryCentre.x=10.f;CHECK(b.redundantAfter(a,32.f));
+}
 static void actorSelection(){
     namespace A=nlvk::actor_selection;
     const float eye[3]={0,0,0};
@@ -1065,6 +1136,8 @@ int main(int argc,char** argv){
     CHECK(!upload.reuse(words,3));
     CHECK(!upload.reuse(words,2));
     actorSelection();
+    probeAheadHandedness();
+    dynamicProbeRoots();
     terrainShadow();
     panelLogic();
     projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();receiverKinds();

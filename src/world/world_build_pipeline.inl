@@ -580,26 +580,21 @@
                 workerGiEvent(retarget?"retargeted":"superseded",r,request.id);
             };
             const auto order=NorthlightGI::probeSolveOrder(r.probeCenter);
-            std::array<NorthlightGI::Probe,8> prefetched;unsigned prefetchedMask=0;
-            for(unsigned cursor=0;cursor<order.size();++cursor){
-                if(cursor%8==0){
+            bool stoppingAtBoundary=false;
+            NorthlightGI::solveProbePass(solvePool?&*solvePool:nullptr,probeCache,result->origin,order,solveStatic,
+                [&](unsigned){
                     // 0.3.153: a finished build also stops a pass on the previous generation.
-                    {std::lock_guard<std::mutex> lock(mutex);if(stopping)return;obsolete=request.id!=r.id;replaced=!fixedGi&&builtGeometry!=nullptr;}
-                    if(obsolete||replaced)break;
+                    {std::lock_guard<std::mutex> lock(mutex);if(stopping){stoppingAtBoundary=true;return false;}obsolete=request.id!=r.id;replaced=!fixedGi&&builtGeometry!=nullptr;}
+                    if(obsolete||replaced)return false;
                     publishProgress();
-                    // GIThreads>1: solve this group's uncached probes in parallel. A pure,
-                    // per-key-seeded function, consumed below in the original order and cache sequence.
-                    if(solvePool)prefetchedMask=NorthlightGI::prefetchProbeGroup(*solvePool,probeCache,result->origin,order,cursor,
-                        solveStatic,prefetched);
-                }
-                V p=NorthlightGI::probeWindowPosition(result->origin,order[cursor]);
-                NorthlightGI::ProbeGridKey key;
-                if(!NorthlightGI::probeGridKey(p,key))throw std::runtime_error("Invalid world probe coordinate");
-                bool valid=false;
-                if(probeCache.touchValidity(key,valid))++result->reusedProbes;
-                else{const auto probe=prefetchedMask&(1u<<(cursor%8))?prefetched[cursor%8]:solveStatic(key,p);probeCache.putMissing(key,probe);valid=probe.valid;++result->solvedProbes;publicationCadence.solved();}
-                ++result->processedProbes;if(valid)++result->validProbes;
-            }
+                    return true;
+                },
+                [&](V){throw std::runtime_error("Invalid world probe coordinate");},
+                [&](bool cached,bool valid){
+                    if(cached)++result->reusedProbes;else{++result->solvedProbes;publicationCadence.solved();}
+                    ++result->processedProbes;if(valid)++result->validProbes;
+                });
+            if(stoppingAtBoundary)return;
             if(obsolete||replaced){
                 if(obsolete)noteSuperseded();publishProgress();
                 // The pending request selects a new nearest-first window and

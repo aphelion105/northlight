@@ -367,6 +367,12 @@ def stage(args, scene, client, report):
                             TreeCanopy=1, TreeCrown=1, EquipmentLights=1, SpellLayer=1, SpellFog=1, NameMask=1)
         if getattr(args, 'effects', None) is not None:
             settings['Effects'] = args.effects
+        if shared_layer and getattr(args, 'effects', None) == 1:
+            tokens = set((getattr(args, 'evidence_family', None) or '1').split(','))
+            if tokens & {'Lights', 'Gi'}:
+                settings.update(LAYER_LIGHTS_QUALITY)
+            if 'Gi' in tokens:
+                settings.update(LAYER_GI_QUALITY)
         if haze_strength is not None and (args.case == 'native-vulkan' or shared_layer):
             settings.update(WorldFog=1, HorizonHaze=haze_strength)
         if spell_fog is not None:
@@ -795,12 +801,15 @@ def backend_evidence(args, output, scene=None):
             ao_variant = next((match for line in reversed(layer) if (match := re.search(
                 r'\] AO active method=(\d+) quality=(\d+)', line))), None)
             haze = any('HORIZONHAZE active' in line for line in layer)
-            catalogue_lamps = max((int(match[1]) for line in layer
-                                   if (match := re.search(r'CATALOGUELAMPS active map=.+ count=([1-9]\d*)$', line))), default=0)
+            local_lights_active = any('LOCALLIGHTS active ' in line for line in layer)
+            local_lights = max((int(match[1]) for line in layer
+                                if (match := re.search(r'LOCALLIGHTS active map=.+ count=(\d+) batches=', line))), default=0)
+            world_composite = any('WORLDCOMPOSITE active ' in line for line in layer)
             catalogue_fog = next((match[1] for line in layer if (match := re.search(
                 r'CATALOGUEFOG active map=\S+ medium=(imported|regional)$', line))), None)
-            catalogue_point_shadow = next((int(match[1]) for line in layer if (match := re.search(
-                r'CATALOGUEPOINTSHADOW active map=\S+ source=\d+ id=([1-9]\d*) faces=6$', line))), None)
+            point_shadow_active = any('POINTSHADOW refresh ' in line for line in layer)
+            point_shadow_slots = max((int(match[1]) for line in layer if (match := re.search(
+                r'POINTSHADOW refresh map=\S+ slots=(\d+) faces=\d+ limit=\d+$', line))), default=0)
             probe_gi = max((int(match[1]) for line in layer
                             if (match := re.search(r'LOCALPROBEGI active map=.+ valid=([1-9]\d*) complete=[01] coarse=[01] threads=\d+$', line))), default=0)
             probe_gi_lamps = max((int(match[1]) for line in layer if (match := re.search(
@@ -878,7 +887,7 @@ def backend_evidence(args, output, scene=None):
                 if effects == 0 and (not disabled or any((contact, haze, bloom, world_fog, regional_fog, fog_terrain,
                                                           fog_noise, fog_clouds, sky_clouds, haze_edge, haze_solar, rain_fog,
                                                           actor_ao, underwater, surface, reflections, mirror, rings, aurora,
-                                                          night_brightness, catalogue_lamps, catalogue_fog, catalogue_point_shadow,
+                                                          night_brightness, local_lights_active, catalogue_fog, point_shadow_active, world_composite,
                                                           probe_gi, probe_gi_lamps, actor_mirror, magma_receiver, magma_surface,
                                                           rain, snow, frost, sand,
                                                           sun_shadow, far_sun_shadow, actor_sun_draws, actor_sun_batches,
@@ -892,8 +901,8 @@ def backend_evidence(args, output, scene=None):
                     # The client's own shadow quality is staged to 0 (stage_native_shadow_quality), so the layer owns the producer.
                     if not native_owned:
                         raise ValueError('Expected STATICSUN native owned=1: the client shadow quality was not read as 0')
-                    if not sun_shadow:
-                        raise ValueError('Expected STATICSUN active with the Shadows family on')
+                    if not (sun_shadow or world_composite):   # the composite replaces STATICSUN active
+                        raise ValueError('Expected STATICSUN active or WORLDCOMPOSITE active with the Shadows family on')
                     if scene == 'crowd8' and not actor_shadow:
                         raise ValueError('Expected ACTORSHADOW lines on crowd8 with the Shadows family on')
             world = disabled or next((line for line in layer if 'EFFECTHOST frame over colour view ' in line and 'ok=1' in line), None)
@@ -951,8 +960,8 @@ def backend_evidence(args, output, scene=None):
                           contact_ao=contact, horizon_haze=haze, haze_edge=haze_edge, haze_solar=haze_solar,
                           bloom=bloom, world_fog=world_fog, rain_fog=rain_fog, fog_clouds=fog_clouds, sky_clouds=sky_clouds,
                           regional_fog=regional_fog, night_brightness=night_brightness, rain_lens=rain,
-                          snow_lens=snow, snow_frost=frost, sand_lens=sand, catalogue_lamps=catalogue_lamps,
-                          catalogue_fog=catalogue_fog, catalogue_point_shadow=catalogue_point_shadow,
+                          snow_lens=snow, snow_frost=frost, sand_lens=sand, local_lights=local_lights,
+                          catalogue_fog=catalogue_fog, point_shadow_slots=point_shadow_slots, world_composite=world_composite,
                           local_probe_gi=probe_gi, local_probe_gi_lamps=probe_gi_lamps,
                           static_sun_shadows=sun_shadow, volume_sun_shadows=fog_sun_shadow,
                           far_sun_shadows=far_sun_shadow, directional_actor_draws=actor_sun_draws,
@@ -1539,9 +1548,9 @@ def write_runtime(output, report):
         names = {'ContactAO': 'contact_ao', 'ActorAO': 'actor_ao', 'HorizonHaze': 'horizon_haze',
                  'Bloom': 'bloom', 'WorldFog': 'world_fog', 'RegionalFog': 'regional_fog', 'RainFog': 'rain_fog',
                  'FogClouds': 'fog_clouds', 'SkyClouds': 'sky_clouds', 'NightBrightness': 'night_brightness',
-                 'CatalogueLamps': 'catalogue_lamps', 'CatalogueFog': 'catalogue_fog', 'EquipmentFog': 'equipment_fog',
+                 'LocalLights': 'local_lights', 'CatalogueFog': 'catalogue_fog', 'EquipmentFog': 'equipment_fog',
                  'LocalProbeGI': 'local_probe_gi',
-                 'CataloguePointShadow': 'catalogue_point_shadow', 'LocalProbeGILamps': 'local_probe_gi_lamps',
+                 'PointShadowRefresh': 'point_shadow_slots', 'WorldComposite': 'world_composite', 'LocalProbeGILamps': 'local_probe_gi_lamps',
                  'StaticSunShadows': 'static_sun_shadows', 'VolumeSunShadows': 'volume_sun_shadows',
                  'FarSunShadows': 'far_sun_shadows', 'DirectionalActorShadows': 'directional_actor_draws',
                  'DirectionalIndirectActorShadows': 'directional_actor_indirect_batches', 'FogDepthFilter': 'fog_depth_filter',
@@ -1594,14 +1603,22 @@ def write_runtime(output, report):
             print(f'effect.{key}={state}', file=log)
 
 
+# D3D9 Quality preset values (src/core/quality_settings.h) for the Lights and Gi evidence gates.
+LAYER_LIGHTS_QUALITY = dict(
+    LocalLights=1, LocalLightLimit=64, EquipmentLights=1, AttachedLightShadows=0, AttachedShadowInner=40, PointShadows=1,
+    PointShadowLimit=64, PointShadowDistance=48, PointShadowRefreshMs=0, PointShadowFacesPerFrame=6,
+    PointShadowAdaptiveRefresh=0, ShadowRefreshCpuMs=3)
+LAYER_GI_QUALITY = dict(
+    GI=1, GIStrength=120, GIRays=64, GIBounces=3, GIFastBVH=1, GIBrightness=0, GIChunkRadius=1, GIDistance=76,
+    GIDynamicProbes=1, GIPrelitMix=100, GIPreserveRigidRoomLight=1, GIProbeAhead=0, GIProbeMoveStep=8, GIThreads=1)
 SHADOW_EVIDENCE_SCENES = ('ratchet', 'crowd8')
 
 
 def layer_shadows_requested(args):
-    """True when an x64-vklayer capture runs the Directional shadows family (Effects=1 and evidence 1 or Shadows)."""
+    """True when an x64-vklayer capture runs the Directional shadows family (Effects=1 and evidence 1, Shadows, Lights or Gi)."""
     family = getattr(args, 'evidence_family', None) or '1'
     return (args.case == 'x64-vklayer' and getattr(args, 'effects', None) == 1
-            and (family == '1' or 'Shadows' in family.split(',')))
+            and (family == '1' or bool({'Shadows', 'Lights', 'Gi'} & set(family.split(',')))))
 
 
 def stage_native_shadow_quality(profile_lines):

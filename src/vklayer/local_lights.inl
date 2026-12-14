@@ -129,11 +129,14 @@ const HostTarget* drawLocalLighting(Device* dev,VkCommandBuffer cb,HostFrame& fr
 
 #ifdef NORTHLIGHT_VKLAYER_GPU_FIXTURE
 #include "local_lighting_view_frag.h"
+#include "local_lighting_magnified_view_frag.h"
 // Fixture-only debug view until step 8 composites the buffer: NORTHLIGHT_TEST_LOCAL_LIGHTING_VIEW=1 replaces the world colour
 // (RGB) with the local-lighting buffer, upscaled.
-bool drawLocalLightingView(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& local){
+bool drawLocalLightingView(Device* dev,VkCommandBuffer cb,HostFrame& frame,const HostTarget& local,bool magnified=false){
     HostPass pass;
-    pass.name="local lighting view";pass.code=local_lighting_view_frag_spv;pass.bytes=sizeof local_lighting_view_frag_spv;
+    pass.name="local lighting view";
+    pass.code=magnified?local_lighting_magnified_view_frag_spv:local_lighting_view_frag_spv;
+    pass.bytes=magnified?sizeof local_lighting_magnified_view_frag_spv:sizeof local_lighting_view_frag_spv;
     pass.textures[0]={local.view,true};
     pass.blend.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT;
     return hostDraw(dev,cb,frame,pass);

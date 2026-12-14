@@ -83,4 +83,34 @@ unsigned prefetchProbeGroup(SolvePool& pool,const ProbeCache& cache,Vec3 origin,
     if(n==1)job(0);else pool.run(n,job);
     unsigned mask=0;for(unsigned i=0;i<n;++i)mask|=1u<<slots[i];return mask;
 }
+// The worker's static window pass, shared by D3D9's worker and the Vulkan layer's solver: visit `order` nearest first, take a
+// probe from `cache` or solve it (a group of 8 in parallel on `pool`, when given), and cache the result.
+//   boundary(cursor)  at the start of every 8-probe group; false stops the pass (the caller reads why: cancellation, publication cadence)
+//   invalidKey(p)     a window position outside the probe grid (D3D9 throws, the layer skips it)
+//   visit(cached,valid) once per visited probe
+// Returns true when every probe was visited.
+template<class SolveStatic,class Boundary,class InvalidKey,class Visit>
+bool solveProbePass(SolvePool* pool,ProbeCache& cache,Vec3 origin,const std::vector<unsigned>& order,SolveStatic solveStatic,
+                    Boundary boundary,InvalidKey invalidKey,Visit visit){
+    std::array<Probe,8> prefetched;unsigned prefetchedMask=0;
+    for(unsigned cursor=0;cursor<order.size();++cursor){
+        if(cursor%8==0){
+            if(!boundary(cursor))return false;
+            // GIThreads>1: solve this group's uncached probes in parallel. A pure, per-key-seeded function, consumed
+            // below in the original order and cache sequence.
+            if(pool)prefetchedMask=prefetchProbeGroup(*pool,cache,origin,order,cursor,solveStatic,prefetched);
+        }
+        const Vec3 p=probeWindowPosition(origin,order[cursor]);
+        ProbeGridKey key;
+        if(!probeGridKey(p,key)){invalidKey(p);continue;}
+        bool valid=false;
+        const bool cached=cache.touchValidity(key,valid);
+        if(!cached){
+            const auto probe=prefetchedMask&(1u<<(cursor%8))?prefetched[cursor%8]:solveStatic(key,p);
+            cache.putMissing(key,probe);valid=probe.valid;
+        }
+        visit(cached,valid);
+    }
+    return true;
+}
 } // namespace NorthlightGI

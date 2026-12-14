@@ -25,7 +25,7 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
             std::copy_n(state.position,3,region.eye.begin());
             lamps.pending=std::async(std::launch::async,[cache=lamps.cache,region=std::move(region)]() mutable {
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-                cache->loadLights(region.map,region.eye.data(),NorthlightLocalLightSelection::VisibilityEnd+MaxDistance,region.lights);
+                region.missing=!cache->loadLights(region.map,region.eye.data(),NorthlightLocalLightSelection::VisibilityEnd+MaxDistance,region.lights);
                 nlvk::CatalogueLamps::admit(region.lights);
                 return std::move(region);
             });
@@ -36,7 +36,11 @@ NorthlightLocalLightSelection::Selection catalogueLamps(Device* dev,const nlvk::
 #endif
         if(lamps.pending.valid()&&lamps.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             auto ready=lamps.pending.get();
-            if(ready.map==state.map)lamps.resident=std::move(ready);
+            if(ready.map==state.map){
+                if(!ready.missing)lamps.missingMap.clear();
+                else if(lamps.missingMap!=ready.map){lamps.missingMap=ready.map;logf("LOCALLIGHTS cache missing map=%s",ready.map.c_str());}
+                lamps.resident=std::move(ready);
+            }
         }
     }catch(const std::exception&){return {};}
     if(!lamps.resident.covers(state.map,state.position,MaxDistance))return {};

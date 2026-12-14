@@ -2,6 +2,7 @@
 // D3D9's probe GI on the layer (lights-gi plan step 14): the world-keyed probe grid, solved off the render thread with the shared
 // solver pieces, and the atlas textures it uploads. One ProbeGi per Device.
 
+#include "probe_request.h"
 #include "../gi/gi_solve_pool.h"
 #include "../gi/probe_atlas_layout.h"
 #include "../gi/probe_centre.h"
@@ -12,6 +13,7 @@
 #include "../gi/world_probe_cache.h"
 #include "../lights/world_local_lights.h"
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -22,26 +24,7 @@ struct ProbeGi {
     using V=NorthlightGI::Vec3;
     using Atlas=std::vector<NorthlightGI::ProbeAtlasEntry>;
 
-    // What one solve needs. `centre` is the probe window's centre (GIProbeAhead applied), `geometryCentre` the geometry crop's.
-    struct Request {
-        std::string map;
-        V camera,centre,geometryCentre,sunDirection,sunIrradiance,sky;
-        unsigned rays=32,bounces=2,threads=1;
-        float radius=288.f;
-        bool fast=true;
-
-        // The inputs that make an existing probe stale (D3D9's sameStaticLighting plus the solver settings).
-        bool sameLighting(const Request& o)const{
-            const auto close=[](V a,V b,float tolerance){const V d=a-b;return NorthlightGI::dot(d,d)<=tolerance*tolerance;};
-            return map==o.map&&rays==o.rays&&bounces==o.bounces&&fast==o.fast&&radius==o.radius&&
-                close(sunDirection,o.sunDirection,.02f)&&close(sunIrradiance,o.sunIrradiance,.02f)&&close(sky,o.sky,.02f);
-        }
-        // Whether a solve for `o` would produce the same probes as one for this request.
-        bool sameSolve(const Request& o)const{
-            const auto a=NorthlightGI::probeWindowOrigin(centre),b=NorthlightGI::probeWindowOrigin(o.centre);
-            return sameLighting(o)&&a.x==b.x&&a.y==b.y&&a.z==b.z;
-        }
-    };
+    using Request=ProbeRequest;
     // One published solve: the near atlas, the coarse bank and the window origin they belong to.
     struct Snapshot {
         std::string map;
@@ -85,6 +68,10 @@ struct ProbeGi {
         std::string uploadedMap;
         V origin;
     } atlas;
+
+    // Actor roots read from the replay (render thread only), refreshed every 200 ms.
+    std::chrono::steady_clock::time_point rootsAt;
+    std::vector<V> roots;
 
     ~ProbeGi(){
         {std::lock_guard<std::mutex> lock(mutex);stopping=true;stopFlag.store(true);}
