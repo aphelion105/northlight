@@ -10,7 +10,9 @@ layout(location = 1) flat out uint material;
 
 void main() {
     uint face = arena.words[1] + uint(gl_VertexIndex / 3) * 4u;
-    uint vertex = arena.words[2] + arena.words[face + uint(gl_VertexIndex % 3)] * 8u;
+    // A mirror also contains a vertex normal. Depth-only arenas omit it.
+    uint stride = arena.words[7] == 4u ? 5u : 8u;
+    uint vertex = arena.words[2] + arena.words[face + uint(gl_VertexIndex % 3)] * stride;
     vec3 position = uintBitsToFloat(uvec3(arena.words[vertex], arena.words[vertex + 1u], arena.words[vertex + 2u]));
 #ifdef NORTHLIGHT_VKLAYER_POINT_ATLAS
     vec3 p = pointFace(position - regs.c[0].xyz, gl_InstanceIndex);
@@ -19,6 +21,6 @@ void main() {
     vec4 local = vec4(position - regs.c[3].xyz, 1.0);
     gl_Position = vec4(dot(local, regs.c[0]), dot(local, regs.c[1]), dot(local, regs.c[2]), 1.0);
 #endif
-    cutoutUV = uintBitsToFloat(uvec2(arena.words[vertex + 6u], arena.words[vertex + 7u]));
+    cutoutUV = uintBitsToFloat(uvec2(arena.words[vertex + stride - 2u], arena.words[vertex + stride - 1u]));
     material = arena.words[face + 3u];
 }

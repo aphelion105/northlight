@@ -131,6 +131,7 @@
 #include "frame_state.h"     // camera, sun, sky and map from client memory (groundwork G1)
 #include "tideglass_underwater.h"
 #include "tideglass_static_mirror_state.h"
+#include "../shadows/caster_coverage.h"
 #include "catalogue_lamps_state.h"
 #include "point_shadow_cubes_state.h"
 #include "receiver_marks_state.h"

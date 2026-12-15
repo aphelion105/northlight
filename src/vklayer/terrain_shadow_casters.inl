@@ -32,17 +32,19 @@ Arena buildTerrainCasters(const std::filesystem::path& root,Location here,float 
     }
     WorldScene scene;
     std::string error;
-    if(!loadInstancedScenes(files,NorthlightFiles::pathUtf8(root/"models"),Vec3(center.x-reach,center.y-reach,-100000.f),
+    NorthlightCasterCoverage::Atlas coverage(ArenaBudget);
+    if(!loadDepthCasters(files,NorthlightFiles::pathUtf8(root/"models"),Vec3(center.x-reach,center.y-reach,-100000.f),
                             Vec3(center.x+reach,center.y+reach,center.z+reach),scene,error,1,
-                            [](uint64_t bytes){return bytes<=ResidentBudget;},terrainFilter,chunkFilter,nullptr,loadCasterTile,true)){
+                            [](uint64_t bytes){return bytes<=ResidentBudget;},coverage.projection(),terrainFilter,chunkFilter)){
         logf("STATICSUN terrain cache refused map=%s tiles=%zu reason=%s",here.map.c_str(),files.size(),error.empty()?"geometry load failed":error.c_str());
-        return Arena{};
+        Arena rejected;rejected.overBudget=coverage.overBudget||error==RegionGeometryLimit;return rejected;
     }
     const float ground=NorthlightFlightShadow::ground(scene,center);
     float flight=flightReach;
     if(!flight&&std::isfinite(ground)&&center.z-ground>128.f)
         flight=NorthlightFlightShadow::terrainReach(NorthlightFlightShadow::coverage(center,ground,4096.f).radius);
-    auto result=packFarArena("terrain",here,files.size(),scene,reach);
+    auto result=packRasterCasters(here,scene,&coverage,reach,ArenaBudget,error);
+    if(result.words.empty())logf("STATICSUN terrain cache refused map=%s tiles=%zu reason=%s",here.map.c_str(),files.size(),error.c_str());
     result.reach=reach;result.overBudget=result.overBudget&&result.words.empty();
     result.ground=ground;result.flight=flight;
     return result;
@@ -94,7 +96,7 @@ std::shared_ptr<const DeviceArena> staticSunTerrainCasters(Device* dev,const nlv
             auto source=state.pending.get();
             const bool covered=terrainCasterCovers(source.location,here),over=source.overBudget;
             const float used=source.reach;
-            adoptFarArena(dev,state,"terrain",here,now,std::move(source),covered);
+            adoptSunArena(dev,state,"terrain",here,now,std::move(source),covered);
             // An extended reach the arena refused is rebuilt at the base reach at once.
             if(over&&NorthlightTerrainReach::memoryRefused(memo->reach,used,tick)){
                 logf("SHADOWRANGE map=%s reach reduced from=%.0f to=%.0f reason=arena budget",here.map.c_str(),used,NorthlightTerrainReach::BaseReach);

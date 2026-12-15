@@ -3,6 +3,7 @@
 #include "flight_shadow.h"
 #include "regional_shadow_range.h"
 #include "caster_texture_layout.h"
+#include "caster_coverage.h"
 
 // Dense city geometry, in texels. The opaque and alpha images share a
 // finite budget. No draw may use an index outside the float-exact range.
@@ -75,7 +76,43 @@ static void flight(){
     old.groundOffset=1272;old.farRadius=768;assert(StaticShadow::selected(old,{-10,-10,0},{10,10,20},0));
     std::puts("PASS flight coverage: terrain-derived height, altitude 0..1600, pressure, landing, static caster admission");
 }
+static void checkCasterCoverage(){
+    using namespace NorthlightGI;
+    using NorthlightCasterCoverage::Atlas;
+    const std::vector<std::string> files{"coverage.fg3"};
+    WorldScene full,depth;
+    const Vec3 lo{-1,-1,-1},hi{2,2,2};
+    std::string error;
+    assert(loadInstancedScenes(files,".",lo,hi,full,error,15));
+    Atlas coverage(36);
+    assert(loadDepthCasters(files,".",lo,hi,depth,error,15,{},coverage.projection()));
+    assert(depth.materials.size()==1&&depth.materials[0].wmo&&depth.materials[0].texels().empty());
+    assert(depth.vertices.size()==4&&depth.vertices.size()==full.vertices.size());
+    assert(depth.triangles.size()==2&&depth.triangles.size()==full.triangles.size());
+    for(size_t i=0;i<depth.vertices.size();++i)
+        assert(!std::memcmp(&depth.vertices[i],&full.vertices[i],sizeof(WorldVertex)));
+    for(size_t i=0;i<depth.triangles.size();++i)
+        assert(!std::memcmp(&depth.triangles[i],&full.triangles[i],sizeof(WorldTriangle)));
+    assert(coverage.planes.size()==1&&coverage.planes[0].width==257&&coverage.planes[0].height==1);
+    assert(coverage.words.size()==9&&coverage.words.back()==1);
+    const auto& m=full.materials[0];
+    for(unsigned i=0;i<m.width;++i){
+        const bool draws=float(m.texels()[i*4+3])/255.f>=m.alphaCutoff;
+        assert(draws==bool(coverage.words[i/32]&(uint32_t(1)<<(i%32))));
+    }
+    Atlas limited(35);
+    assert(!loadDepthCasters(files,".",lo,hi,full,error,15,{},limited.projection()));
+    assert(limited.overBudget&&limited.words.empty()&&full.materials[0].texels().size()==257*4);
+    WorldMaterial opaque;
+    assert(coverage.append(1,opaque,error)&&coverage.planes.back().width==0);
+    opaque.width=opaque.height=1;
+    assert(!coverage.append(2,opaque,error));
+    opaque.alphaCutoff=0;
+    assert(coverage.append(2,opaque,error)&&coverage.words.size()==9);
+    std::puts("PASS exact depth coverage, shared faces, partial words and budget rejection");
+}
 int main(){
+    checkCasterCoverage();
     flight();
     using namespace StaticShadow;
     // Every corner of the expanded cache, at every light elevation, fits the

@@ -3,22 +3,17 @@
 #include "../lights/point_light_shadow.h"
 #include "../lights/point_shadow_schedule.h"
 #include "catalogue_lamps_state.h"
+#include "../gi/scene_source_cache.h"
 #include <array>
 #include <memory>
 #include <mutex>
 #include <utility>
 
 namespace nlvk {
-// Each slot has a worker. LocalSceneCache::build evicts pieces outside its crop, so only one
-// worker may build from this device's cache at a time. The resulting BVH owns its snapshot.
-class PointCasterGeometry {
-    std::mutex mutex;
-    NorthlightGI::LocalSceneCache cache{NorthlightGI::LocalSceneCache::Limits{8ull*1024*1024}};
-public:
-    template<class... Args> bool build(Args&&... args){
-        std::lock_guard<std::mutex> guard(mutex);
-        return cache.build(std::forward<Args>(args)...);
-    }
+// Each slot has a worker. Share decoded positions and UVs, without a
+// separate spatial tree and RGBA image set for every light.
+struct PointCasterGeometry {
+    NorthlightGI::SceneSourceCache sources{8ull*1024*1024,NorthlightGI::loadSceneWithoutTexels};
 };
 
 // D3D9's point-shadow cubes (lights-gi plan step 13): one 256x256 R32F cube per selected light slot, six faces each, drawn with the

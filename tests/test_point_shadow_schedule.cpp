@@ -208,6 +208,10 @@ int main(){
      for(unsigned f=0;f<6;++f)assert((after[f]!=base[f])==bool(!clipReject(&records[0].low.x,&records[0].high.x,m[f])));
      changed=records;changed[3].content.words[0]^=1;changed[4].content.words[0]^=1;faceContent(changed,lamp,m,after);for(unsigned f=0;f<6;++f)assert(after[f]==base[f]); /* terrain/outside: no rebuild */
      NorthlightGI::Vec3 bad={NAN,0,0};assert(!recordOutsideSphere(bad,{1,1,1},lamp)); /* invalid boxes fail open */
+     const FaceClip projection(m);
+     assert(staticCasterFaces(projection,lamp,bad,{1,1,1})==63);
+     assert(staticCasterFaces(projection,lamp,{2,2,2},{3,3,3})==((1u<<0)|(1u<<2)|(1u<<4)));
+     assert(!staticCasterFaces(projection,lamp,{8,8,8},{9,9,9}));
      // LocalShadowPS keeps a fragment iff |offset|^2 <= R^2, offset rebuilt from the face clip
      // position in float (x+h*w, y-h*w, w). Every kept fragment's record meets the digest sphere,
      // and the digest margin is tight (1%).
@@ -217,7 +221,9 @@ int main(){
             if(c[3]<.1f||std::fabs(c[0])>c[3]||std::fabs(c[1])>c[3]||c[2]<0||c[2]>c[3])continue; /* not rasterized in this face */
             const float o[3]={c[0]+h*c[3],c[1]-h*c[3],c[3]};
             if(lamp.attenuationEnd*lamp.attenuationEnd-(o[0]*o[0]+o[1]*o[1]+o[2]*o[2])<0)continue;++kept;
-            assert(!recordOutsideSphere({q[0],q[1],q[2]},{q[0],q[1],q[2]},lamp,FaceContentSphereMargin));}}
+            const NorthlightGI::Vec3 point{q[0],q[1],q[2]};
+            assert(!recordOutsideSphere(point,point,lamp,FaceContentSphereMargin));
+            assert(staticCasterFaces(projection,lamp,point,point)&(1u<<face));}}
       assert(kept>10000);}
      assert(!recordOutsideSphere({10.05f,0,0},{11,1,1},lamp,FaceContentSphereMargin)&&recordOutsideSphere({10.2f,0,0},{11,1,1},lamp,FaceContentSphereMargin));
      // staleFaces: content, not the generation, decides; unknown records keep the generation rule.

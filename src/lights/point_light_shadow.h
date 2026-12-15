@@ -138,15 +138,22 @@ inline bool recordOutsideSphere(const NorthlightGI::Vec3& lo,const NorthlightGI:
         const double delta=std::max({double(low[k])-l.position[k],double(l.position[k])-high[k],0.});distance+=delta*delta;}
     return distance>radius*radius;
 }
+// Static content signatures and face-specific draw lists must agree, including
+// the guard band for float cancellation at the edge of a light's sphere.
+inline unsigned staticCasterFaces(const FaceClip& clip,const NorthlightLocalLights::Light& light,
+                                  const NorthlightGI::Vec3& low,const NorthlightGI::Vec3& high){
+    if(recordOutsideSphere(low,high,light,FaceContentSphereMargin))return 0;
+    const float lo[]={low.x,low.y,low.z},hi[]={high.x,high.y,high.z};
+    return clip.mask(lo,hi,true);
+}
 inline void faceContent(const NorthlightLocalShadowSignature::Records& records,const NorthlightLocalLights::Light& l,
                         const float (&matrices)[6][16],NorthlightLocalShadowSignature::Digest (&out)[6]){
     for(auto& digest:out)digest={};
     if(records.empty())return;
     const FaceClip clip(matrices);
     for(const auto& r:records){
-        if(r.terrain||recordOutsideSphere(r.low,r.high,l,FaceContentSphereMargin))continue;
-        const float lo[]={r.low.x,r.low.y,r.low.z},hi[]={r.high.x,r.high.y,r.high.z};
-        const unsigned mask=clip.mask(lo,hi,true);
+        if(r.terrain)continue;
+        const unsigned mask=staticCasterFaces(clip,l,r.low,r.high);
         for(unsigned face=0;face<6;++face)if(mask&(1u<<face))out[face].add(r.content);
     }
 }

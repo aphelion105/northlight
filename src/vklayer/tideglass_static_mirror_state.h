@@ -3,6 +3,7 @@
 #include "../shadows/shadow_cascades.h"
 #include "static_sun_rejection.h"
 #include "vklayer_logic.h"
+#include <array>
 #include <atomic>
 #include <future>
 #include <limits>
@@ -30,6 +31,10 @@ struct Location {
     }
 };
 
+// Six consecutive triangle lists share one vertex table. An empty span
+// still clears its cube face when the slot is assigned to a new light.
+using CubeOffsets=std::array<uint32_t,7>;
+
 struct Arena {
     Location location;
     std::vector<uint32_t> words;
@@ -38,6 +43,7 @@ struct Arena {
     // (NaN: unknown), the flight reach that ground implies, and whether the arena budget refused an extended reach.
     float radius=0.f,reach=0.f,ground=std::numeric_limits<float>::quiet_NaN(),flight=0.f;
     bool overBudget=false;
+    CubeOffsets cubeOffsets{};
 };
 
 struct DeviceArena {
@@ -52,6 +58,7 @@ struct DeviceArena {
     VkDescriptorSet set=VK_NULL_HANDLE;
     VkDeviceSize bytes=0;
     uint32_t faceCount=0;
+    CubeOffsets cubeOffsets{};
 
     ~DeviceArena(){
         if(pool)destroyPool(device,pool,nullptr);

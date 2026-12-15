@@ -46,7 +46,9 @@ assert loop.index('facePass.beginStatic(pointSlot().cacheSurface[face]') < loop.
 for draw in ('drawMesh(pointTerrainCandidates[face],MeshPass::Terrain','facePass.drawLiveTerrain(','submitPointReplayFace('):
     assert loop.index('facePass.beginDynamic(pointTargets.scratchSurface()')<loop.index(draw),draw
 assert body.index('facePass.resolve(staticOnly')<body.index('pointSlot().schedule.commit(',body.index('const auto& bindings='))
-assert 'recordOutsideSphere(r.low,r.high,l,FaceContentSphereMargin)' in fp.src('point_light_shadow.h').read_text()
+point_source = fp.src('point_light_shadow.h').read_text()
+assert 'recordOutsideSphere(low,high,light,FaceContentSphereMargin)' in point_source
+assert 'staticCasterFaces(clip,l,r.low,r.high)' in point_source
 assert 'POINT static faces rebuilt=%u keptByContent=%u' in pt and 'if(NorthlightQuality::renderProfile(quality))' in pt
 # 3b: default 6 draws all six; any light change or unusable cube draws all six and invalidates first.
 assert 'const auto choice=NorthlightPointShadow::chooseFaces(pointSlot().schedule,pointSlot().faceCycle,quality.pointShadowFacesPerFrame,' in body

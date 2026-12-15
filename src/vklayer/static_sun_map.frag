@@ -20,7 +20,7 @@ void main() {
         uvec2 texel = min(uvec2(uv * vec2(size)), size - 1u);
         uint index = texel.y * size.x + texel.x;
         uint start = arena.words[4] + arena.words[base + 4u];
-        if (arena.words[7] == 3u) {
+        if (arena.words[7] == 3u || arena.words[7] == 4u) {
             if ((arena.words[start + index / 32u] & (1u << (index % 32u))) == 0u) discard;
         } else {
             uint alpha = arena.words[start + index] >> 24u;

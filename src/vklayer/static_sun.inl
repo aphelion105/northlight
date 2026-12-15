@@ -79,7 +79,7 @@ bool rasterStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const Devic
 
 bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPass& world,const nlvk::FrameState& state,
                    const nlvk::AoSettings& settings,StaticSunFrame& output){
-    auto nearCasters=staticMirrorScene(dev,state);
+    auto nearCasters=staticSunNearCasters(dev,state);
     float knownFarRadius=NorthlightShadowCascades::FarRadius;
     {
         std::lock_guard<std::mutex> guard(hostLock);
@@ -93,11 +93,11 @@ bool drawStaticSun(Device* dev,VkCommandBuffer cb,HostFrame& frame,const OpenPas
     if(const char* pose=getenv("NORTHLIGHT_TEST_HAZE_SCENE");pose&&!std::strncmp(pose,"static-sun",10)){
         {
             std::lock_guard<std::mutex> guard(hostLock);
-            if(dev->host.staticMirror.pending.valid())dev->host.staticMirror.pending.wait();
+            if(dev->host.staticSunNear.pending.valid())dev->host.staticSunNear.pending.wait();
             if(dev->host.staticSunFar.pending.valid())dev->host.staticSunFar.pending.wait();
             if(dev->host.staticSunTerrain.pending.valid())dev->host.staticSunTerrain.pending.wait();
         }
-        if(!nearCasters)nearCasters=staticMirrorScene(dev,state);
+        if(!nearCasters)nearCasters=staticSunNearCasters(dev,state);
         if(!farCasters&&settings.staticShadowFar)farCasters=staticSunFarCasters(dev,state,knownFarRadius);
         if(!terrainCasters&&settings.staticShadowFar)terrainCasters=staticSunTerrainCasters(dev,state);
     }
