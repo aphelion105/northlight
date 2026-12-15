@@ -1,6 +1,7 @@
 // Replay bounds shared by directional, point, and flash shadow passes.
-    // Directional shadows start after selection; point/flash-only refreshes
-    // request the same job on demand. The first bounds reader joins it.
+    // Directional shadows can start on the predicted last capture. Selection
+    // checks the packet order and priority before any consumer can join it.
+    // Point and flash refreshes can request the same job on demand.
     // Pending or unavailable bounds draw, never cull.
     NorthlightReplayBoundsJob::Worker replayBoundsWorker;
 #ifdef NORTHLIGHT_PROFILE_BUILD
@@ -76,7 +77,7 @@
         try{replayBoundsFallbacks.push_back({shader,decl,prepared});}catch(...){}
         return prepared;
     }
-    void replayBoundsKick(){
+    void replayBoundsKick(const NorthlightCrowdShadow::Prediction* prediction=nullptr){
         if(replayBoundsResolved||!NorthlightReplayBoundsJob::Async||replayBoundsWorker.pending())return;
         const auto start=std::chrono::steady_clock::now();
         // Allocation or thread failure leaves the frame to the synchronous pass,
@@ -89,7 +90,7 @@
         // Program/declaration lookups stay on the render thread.
         replayBoundsFallbacks.clear();replayBoundsCapped=0;
         replayBoundsWorker.nearList().begin(actorMatrices[0],actorValid[0],actorMatrices[1],actorValid[1]); /* the actor maps as last drawn: casters that can be wholly inside one are visited first, the self's own packets before all */
-        NorthlightReplayBoundsJob::gather(items,replays,[&](IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* decl){return replayBoundsPrepared(shader,decl);},&replayBoundsWorker.nearList());
+        NorthlightReplayBoundsJob::gather(items,replays,[&](IDirect3DVertexShader9* shader,IDirect3DVertexDeclaration9* decl){return replayBoundsPrepared(shader,decl);},&replayBoundsWorker.nearList(),prediction);
 #ifdef NORTHLIGHT_PROFILE_BUILD
         // The capture handoff already checked mesh, shader, declaration and
         // constant epoch. Keep single-bone packets on their normal path to

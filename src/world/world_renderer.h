@@ -892,6 +892,7 @@ private:
     NorthlightStreaming::RetirementBacklog retirementBacklog; /* render thread only */
     NorthlightVertexDeclarations::Cache declarationCache;
     NorthlightReplayBounds::Cache replayBoundsCache;
+    std::unique_ptr<NorthlightCrowdShadow::Prediction> crowdBounds;
     NorthlightReplayMetadata::Cache<NorthlightReplayBounds::Prepared,IDirect3DVertexShader9,IDirect3DVertexDeclaration9> replayBoundsMetadata;
     std::unordered_set<IDirect3DVertexShader9*> terrainShaders;
     // Live terrain has float positions and zero UVs; its shadow shaders never read a normal.
@@ -1808,6 +1809,7 @@ public:
         screenResourceRetry=false;
         NorthlightMemoryProfile::store().invalidateGpu();resourceMemoryProfileAt=0;
         materialPixelAudit.reset();replayBoundsAbandon();releaseReplayProbe();
+        if(crowdBounds)crowdBounds->reset();
 
         // Drain workers before invalidating the replay inputs they can read.
         staticCasters.settle();
@@ -2034,6 +2036,7 @@ public:
             else if(DWORD(tick-lockMeterTick)>=2000){lockMeterTick=tick;logLockMeter();}}
         prepareQuiesce();prepareEndFrame(); /* 0.3.177: before the replays are recycled */
         replayBoundsAbandon(); /* render() joined it; packets are recycled below */
+        if(crowdBounds)crowdBounds->cancel();
         paletteFrameValid=false;staticPivotReady=false;rigidMemory.clearDrawn(); /* 0.3.173: drawn marks are per capture frame */
         if(!valid||failed||workerFault())stateBlocks.clear();
         /* 0.3.149 RenderProfile lines: after every measured span of the frame */
@@ -2372,7 +2375,8 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
-    void configureNativeX86Uploads(){
+    void configureNativeX86Uploads(bool streamed=false){
+        if(streamed)crowdBounds.reset(new(std::nothrow) NorthlightCrowdShadow::Prediction);
         if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))replaySnapshots.enableTrackedIndexReuse();
         terrainBoundsCache.enableBoundsReuse();
         liveTerrainGPU.useNativeManaged();
@@ -4249,6 +4253,17 @@ public:
         const auto handoffStart=timedHandoff?prepareMeter.start():std::chrono::steady_clock::time_point{};
         if(handoff)prepareFill(*p,metadata); /* 0.3.177: the stable selection's inputs */
         replays.emplace_back(p.release());preparePublish();if(timedHandoff)prepareMeter.stop(handoffStart);if(detailed)++capturePhaseAccepted;
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if(crowdBounds&&crowdBounds->ready(replays.size())&&!captureSampled&&!shadowSelectionDone&&
+           !menuDomain&&!lastRenderDebug&&jobsOn()&&!memoryPressure&&!replayBoundsWorker.pending()){
+            // The prepare worker owns its caches until this join. A later
+            // capture forces prepareStable's normal alignment check and resync.
+            prepareJoin();
+            replayBoundsBegin();
+            replayBoundsKick(crowdBounds.get());
+            if(replayBoundsWorker.pending())crowdBounds->issued(context.inverseView);
+        }
+#endif
     }
 
 #ifdef NORTHLIGHT_PROFILE_BUILD
@@ -4441,7 +4456,12 @@ public:
         bool directionalDeferred=wantsDirectionalShadows&&shadowReplayAlpha.retryAt();
         const bool directionalShadows=wantsDirectionalShadows&&!directionalDeferred;
         bool applyDirectionalShadows=directionalShadows&&(menuDomain||nativeShadowOwned);
-        replayBoundsBegin();
+        const bool overlap=crowdBounds&&directionalShadows&&pipelineActive&&!debug&&!menuDomain&&
+            replayBoundsWorker.pending()&&crowdBounds->matches(rendererFrame,replays.size(),context.inverseView);
+        if(!overlap){
+            if(crowdBounds)crowdBounds->cancel();
+            replayBoundsBegin();
+        }
         if(!pipelineActive)return debug?emptyDiagnosticView(targetSurface,w,h,debug):false;
         const bool hdrMode=hdrBase&&debug==0;
         bool probeLamps=false;
@@ -4481,10 +4501,19 @@ public:
         const bool replaysComplete=freshReplays||!actorShadows;
         replayProbeFrame(); /* DiagReplayProbe window of this frame (nothing unless RenderProfile) */
         finishActorScene();
+        const size_t capturedCount=replays.size(),heldCount=heldShadowReplays.size();
         if(replayShadows)selectShadowReplays();
         bucket(NorthlightEffectsBuckets::Selection);
         bool sourceActive[2]={NorthlightGI::dot(sourceColors[0],sourceColors[0])>1e-10f,NorthlightGI::dot(sourceColors[1],sourceColors[1])>1e-10f};
         const bool directionalReplayBounds=directionalShadows&&replayShadows&&(sourceActive[0]||sourceActive[1]);
+        if(crowdBounds){
+            const bool eligible=directionalReplayBounds&&!debug&&!menuDomain&&!memoryPressure;
+            const bool accepted=eligible&&crowdBounds->finish(rendererFrame,replays,capturedCount,heldCount!=heldShadowReplays.size());
+            if(!eligible)crowdBounds->reset();
+            // Removed packets remain pinned in heldShadowReplays. Discard
+            // their job before gathering the final list with any injected props.
+            if(overlap&&!accepted)replayBoundsAbandon();
+        }
         if(directionalReplayBounds)replayBoundsKick(); /* joined by the first pointBounds reader */
         struct BoundsJoin {WorldRenderer& r;~BoundsJoin(){r.replayBoundsJoin();}} boundsJoin{*this};
         // 0.3.152 RenderProfile: the upload window after selection and the bounds kick (locks,

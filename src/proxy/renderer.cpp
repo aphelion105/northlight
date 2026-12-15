@@ -4200,7 +4200,7 @@ public:
             const auto config=NorthlightSettings::configOf(docs,"");nativeMoreLights->limits(config.nativeLightLimits[0],config.nativeLightLimits[1]);}
         // Shader parity and buffer lock flags are independent backend contracts.
         world->setHdrBaseCompositeEnabled(backendHdrBaseComposite);
-        if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads();
+        if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads(nativeLightingSubmit);
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
         surface=std::make_unique<NorthlightSurfaceRenderer>(ext);
         bool reuseNormalReplayBindings=sizeof(void*)==8&&presentation.dxvk&&presentation.stream;

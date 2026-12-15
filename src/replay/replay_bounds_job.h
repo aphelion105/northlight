@@ -1,6 +1,7 @@
 #pragma once
 #include "replay_bounds.h"
 #include "replay_bounds_near.h"
+#include "crowd_shadow_schedule.h"
 #include "replay_bounds_schedule.h"
 #ifdef NORTHLIGHT_PROFILE_BUILD
 #include "pose_bounds_handoff.h"
@@ -183,12 +184,14 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
 }
 // Render thread, before start(): clears each packet's per-frame results and
 // pins its inputs. resolve(shader,declaration) runs once per run of equal pairs.
-template<class Packets,class Resolve> bool gather(std::vector<Item>& items,Packets& packets,Resolve resolve,NorthlightReplayBoundsNear::List* priority=nullptr){
+template<class Packets,class Resolve> bool gather(std::vector<Item>& items,Packets& packets,Resolve resolve,NorthlightReplayBoundsNear::List* priority=nullptr,
+                                                 const NorthlightCrowdShadow::Prediction* prediction=nullptr){
     try{items.resize(packets.size());}catch(...){items.clear();return false;}
+    const auto* selfPriority=prediction?prediction->priorities(packets.size()):nullptr;
     const void* shader=nullptr;const void* decl=nullptr;std::shared_ptr<const NorthlightReplayBounds::Prepared> prepared;bool resolved=false;
     for(size_t i=0;i<packets.size();++i){auto& p=*packets[i];auto& item=items[i];
         p.pointBounds={};p.boundsWork={};p.boundsPrepared.reset();
-        item.owner=p.shared;item.constants=p.constants;item.bounds={};item.work={};item.prepared.reset();if(priority)priority->consider(i,p.position(),p.selfShadow);
+        item.owner=p.shared;item.constants=p.constants;item.bounds={};item.work={};item.prepared.reset();if(priority)priority->consider(i,p.position(),selfPriority?selfPriority[i]!=0:p.selfShadow);
 #ifdef NORTHLIGHT_PROFILE_BUILD
         item.view={};
 #ifndef _WIN64

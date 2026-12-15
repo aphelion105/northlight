@@ -1431,8 +1431,20 @@ terrain binds, palette instancing and the union quad invalidate the retained
 bindings.
 
 `world_shadow_bounds.inl` schedules the common current-pose bounds job for
-directional, point and flash shadows. The first consumer joins it. The
-committed-mesh path in `world_point_mesh.inl` owns per-light terrain masks
+directional, point and flash shadows. The first consumer joins it.
+
+On streamed native x86, a previous selection of at least 1,024 packets can
+predict the last capture. The renderer joins actor preparation and starts
+bounds work with the current meshes, poses and inverse view. Selection
+continues on the render thread. Only the previous count and player priority
+bits pass between frames. The frame number, inverse view, packet count,
+removals and player priority must agree before the job can be used. On
+a mismatch the renderer cancels the job and gathers the selected list
+again. Removed packets stay alive through cancellation. A missed prediction
+pauses early scheduling for eight selections. Memory pressure disables
+early submission.
+
+The committed-mesh path in `world_point_mesh.inl` owns per-light terrain masks
 and uses the same validated mesh boxes for every cube in a mesh generation.
 The optional CPU box cache is capped at 2 MiB. Oversized meshes and failed
 allocations use the raw bounds, with the same masks and submission order.

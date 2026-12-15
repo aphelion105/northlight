@@ -20,6 +20,60 @@ using namespace NorthlightReplayBounds;
 using namespace NorthlightReplayBoundsJob;
 using NorthlightDrawSnapshot::Mesh;
 
+static void earlyShadowBounds(){
+    struct Packet {
+        std::shared_ptr<const Mesh> shared;
+        const float* constants=nullptr;
+        std::shared_ptr<const Prepared> boundsPrepared;
+        Bounds pointBounds;
+        WorkInfo boundsWork;
+        const void* originalShader=nullptr;
+        const void* decl=nullptr;
+        bool selfShadow=false;
+        const float* position()const{return nullptr;}
+    };
+    Packet other,self;self.selfShadow=true;
+    std::vector<Packet*> packets(1024,&other);
+    packets[765]=&self;
+    float inverse[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    NorthlightCrowdShadow::Prediction prediction;
+    const auto count=packets.size();
+    assert(!prediction.ready(count));
+    assert(!prediction.finish(7,packets,count,false));
+    assert(prediction.ready(count)&&!prediction.ready(count-1));
+    // Gathering precedes selection. Previous priorities can schedule work
+    // but cannot change a current packet's actual self flag.
+    packets[765]=&other;
+    NorthlightReplayBoundsNear::List priority;
+    priority.begin(inverse,true,nullptr,false);
+    std::vector<Item> items;
+    assert(gather(items,packets,[](auto,auto){return std::shared_ptr<const Prepared>{};},&priority,&prediction));
+    assert(priority.ring[0].size()==1&&priority.ring[0][0]==765&&!other.selfShadow);
+    prediction.issued(inverse);
+    assert(prediction.matches(8,count,inverse)&&!prediction.ready(count));
+    assert(!prediction.matches(9,count,inverse)&&!prediction.matches(8,count+1,inverse));
+    inverse[12]=1;assert(!prediction.matches(8,count,inverse));inverse[12]=0;
+    packets[765]=&self;
+    assert(prediction.finish(8,packets,count,false));
+    prediction.issued(inverse);
+    packets[765]=&other;packets[17]=&self;
+    assert(!prediction.finish(9,packets,count,false)&&!prediction.ready(count));
+    for(unsigned i=10;i<18;++i)assert(!prediction.finish(i,packets,count,false));
+    assert(prediction.ready(count));
+    prediction.issued(inverse);
+    // A removed actor and a newly injected prop can leave the total unchanged.
+    assert(!prediction.finish(18,packets,count,true)&&!prediction.ready(count));
+    prediction.reset();
+    assert(!prediction.finish(19,packets,count-1,false)&&!prediction.ready(count));
+    assert(!prediction.finish(20,packets,count,false)&&prediction.ready(count));
+    prediction.issued(inverse);
+    prediction.cancel();
+    assert(!prediction.matches(21,count,inverse)&&!prediction.ready(count));
+    prediction.reset();
+    packets.resize(count-1);
+    assert(!prediction.finish(21,packets,packets.size(),false)&&!prediction.ready(packets.size()));
+}
+
 static void cameraCoverage(){
     using namespace NorthlightCrowdCamera;
     const Box target{1,1,11,11,.75f};
@@ -323,6 +377,7 @@ static void weightedEntryBounds(){
 }
 
 int main(){
+    earlyShadowBounds();
     {
         using Trial=NorthlightModelPacketTrial;
         Trial verify{Trial::Verify},submit{Trial::Submit},rotate{Trial::Rotate};

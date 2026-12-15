@@ -931,6 +931,48 @@ bounds matched a fresh calculation. Two launches with 11 paired blocks
 each showed no consistent interval saving and both had higher p95.
 The cache was removed.
 
+## Starting shadow bounds at capture
+
+The last capture in a stable crowd is early enough to run the bounds
+worker while the client is still drawing. The previous packet count
+triggers a prediction. The worker takes current meshes, poses and view
+data. The previous player mask supplies only a scheduling priority.
+Selection can still drop actors or inject rigid props. A changed count,
+view, player mask, frame number or any packet removal discards the job.
+The renderer then gathers the selected list normally. In particular,
+a dropped actor and an added prop cannot cancel each other out in the
+count check.
+
+Three private-desktop launches alternated 16-frame blocks on native
+x86 D3D9. All 545 early jobs were accepted. The mean join wait went
+from 0.5671 ms to 0.0001 ms. The timing windows covered Dalaran at noon
+with 128 equipped actors, 4K Quality, MSAA 1, all switches enabled,
+unlimited FPS and `gxFixLag=1`. The client still waited for its own
+completion event.
+
+| Comparison | Intervals per arm | Mean ms | P95 ms | Present FPS |
+| --- | ---: | ---: | ---: | ---: |
+| 30 pairs, first three intervals per block excluded | 390 | 28.267 → 27.534 | 30.214 → 29.506 | 35.38 → 36.32 |
+| 30 pairs, all intervals | 480 | 28.237 → 27.542 | 30.190 → 29.495 | 35.41 → 36.31 |
+| Independent launches, ABBA | 712 / 723 | 28.069 → 27.631 | 29.949 → 29.573 | 35.63 → 36.19 |
+
+The independent launches compared the default paths at `2fd3223f` and
+the guarded implementation. The profiling DLL hosted the hidden client.
+Camera rejection and additional material and pose trials were off. A
+second worker running actor selection on a copy of the history saved
+0.575 ms including early bounds across 30 trimmed pairs. The retained
+version keeps the selection on the replay thread.
+
+A separate verification launch kept the original draws and checked
+32,915 camera decisions and 87,310 pose transfers. No checked hidden
+candidate was visible or unresolved and no pose conflicted.
+A 310-frame recording with camera rejection enabled skipped 378,591
+draws during the timing window. The largest isolated luma transient
+across the 308 interior frames covered 2,011 of 2,073,600 pixels at
+frame 2094. This check is sensitive to large single-frame flashes.
+It cannot rule out small defects or sustained motion errors. Video
+timing is excluded from all FPS figures.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate
