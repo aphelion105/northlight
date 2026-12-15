@@ -27,6 +27,10 @@ while depth:depth+=(device[end]=='{')-(device[end]=='}');end+=1
 alpha=device[device.index('    bool hybridNormalAlpha()'):device.index('    bool nativeModelNormalDomain()')]
 planner=device[device.index('    enum class NativeCapture {'):device.rindex('#endif',0,start)]
 route=alpha+planner+device[start:end]
+material=fp.src('auto_bump_renderer.h').read_text()
+def material_method(name):
+    start=material.index('    bool '+name+'(')
+    return material[start:material.index('\n    }',start)+6]
 capture=fp.src('draw_capture_route.h').read_text()
 capture_namespace=capture[capture.index('namespace NorthlightDrawCapture {'):]
 fixture = ast.parse((fp.TESTS / 'test_terrain_snapshot.py').read_text())
@@ -108,12 +112,36 @@ struct NormalSource {
  NorthlightConstantEpoch::BankHandoff bank;
 };
 namespace NorthlightAutoDisplacement {using Args=Geometry;using CaptureSource=NormalSource;}
+struct DeviceMirror {
+ bool targetWrites=false,renderStateKnown[5]={true,true,true,true,true};
+ unsigned renderStates[5]={0,0,0,7,0};
+ bool active()const{return true;}
+ bool heldByThisThread()const{return true;}
+ bool bound=true,declaration=true,indices=true,scene=true;
+ struct Stream {bool buffer=true;} streams[1]{};
+ bool knownIndexedStreamZero(IDirect3DVertexShader9*,bool)const{return bound;}
+ const bool* heldSceneDiffuse(bool,unsigned,unsigned)const{return scene?&scene:nullptr;}
+ const DeviceMirror* constantMirror()const{return this;}
+};
 struct Bump {
  std::vector<std::string>* events;unsigned calls=0;bool hint=false,activeValue=true;
  bool active()const{return activeValue;}
- bool overlay=false,available=false;
+ bool overlay=false;
  bool readOnlyMaterialEmpty(IDirect3DVertexShader9*)const{return !overlay;}
- template<class Mirror>bool normalOnlyCaptureEmpty(IDirect3DVertexShader9*,const Geometry&,const Mirror&)const{return !available;}
+ struct Vertex {unsigned kind=4;bool patched=true;};
+ std::map<IDirect3DVertexShader9*,Vertex> vertices{};
+ unsigned modes[4]={0,0,0,1},modelMinPixels=0,width=32,heightPixels=32;
+ struct {struct {unsigned Width=32,Height=32;} desc;bool owner=true;} sceneColor{};
+ bool captureNeeded(unsigned kind)const{return kind==4;}
+ const DeviceMirror* drawStateSource=nullptr;
+ struct {bool available=false;bool cannotAdmit(const bool*,bool model)const{return model&&!available;}} normals{};
+ struct {
+  bool skin=true,empty=false;
+  bool skinned(IDirect3DVertexShader9*)const{return skin;}
+  bool rangeCannotPublish(IDirect3DVertexShader9*,const Geometry&,const DeviceMirror*,bool)const{return empty;}
+ } displacement{};
+ MAP_REFUSAL
+ NORMAL_ONLY
  void setSceneDepthScratch(bool,void*){}
  bool nativeMaterialPending()const{return false;}
  void allowNativeM2Fusion(bool,void*,float,bool=false){}
@@ -149,12 +177,7 @@ struct Route {
  struct ShaderClass{bool skinned;unsigned family;bool terrain=false;};
  bool skinned=false,streamStats=false,drawWaterVS=false,worldDebug=false,debugMode=false;
  bool diagnostics()const{return false;}
- struct {
-  bool targetWrites=false,renderStateKnown[5]={true,true,true,true,true};
-  unsigned renderStates[5]={0,0,0,7,0};
-  bool active()const{return true;}
-  bool heldByThisThread()const{return true;}
- } mirrorState{};
+ DeviceMirror mirrorState{};
  ShaderClass classifyVs(IDirect3DVertexShader9* vs)const{return {skinned,0,world&&world->lookupShader(vs).terrain};}
  unsigned drawRenderState(unsigned key)const{return mirrorState.renderStates[key];}
  bool enabled=true,applied=false,failed=false,retainM2MaterialTargets=false;unsigned frame=127;
@@ -209,11 +232,12 @@ int main(){
   for(unsigned fail=0;fail<5;++fail){out.known=true;w.readyValue=fail!=0;d.projectionBad=fail==1;d.vb.failLock=fail==2;d.view[12]=fail==3?1.f:0.f;w.terrain=fail!=4;capture();assert(!out.known&&"FAILED_CAPTURE_PUBLISHED_BOUND");}
  }
 #if defined(_WIN32) && !defined(_WIN64)
- for(unsigned i=0;i<16;++i){
+ for(unsigned i=0;i<27;++i){
   CaptureDevice d;fill(d);World w(d);std::vector<std::string> events;w.events=&events;w.terrain=false;
   Bump bump{&events};Native native{&events};Route r{&w,&bump,&native,&events};
   Route::HybridDraw hybrid{};r.hybridNormalDraw=&hybrid;r.modelNormalsNeeded=r.skinned=r.streamStats=true;
   r.selectedBackend=NorthlightBackend::Kind::Native;r.worldDepth=&d;
+  bump.vertices[&vs]={};bump.drawStateSource=&r.mirrorState;
   auto& raster=r.mirrorState.renderStates;
   raster[D3DRS_ZWRITEENABLE]=i>=8;raster[D3DRS_ALPHABLENDENABLE]=i<8;
   switch(i){
@@ -225,18 +249,30 @@ int main(){
    case 6:raster[D3DRS_ZWRITEENABLE]=1;break;
    case 7:r.selectedBackend=NorthlightBackend::Kind::Dxvk;break;
    case 9:r.worldDepth=nullptr;break;
-   case 10:bump.available=true;break;
+   case 10:bump.normals.available=true;break;
    case 11:r.skinned=false;break;
    case 12:r.mirrorState.targetWrites=true;break;
    case 13:raster[D3DRS_ALPHATESTENABLE]=1;break;
    case 14:raster[D3DRS_COLORWRITEENABLE]=1;break;
    case 15:r.streamStats=false;break;
+   case 16:r.mirrorState.bound=false;break;
+   case 17:r.mirrorState.indices=false;break;
+   case 18:r.mirrorState.streams[0].buffer=false;break;
+   case 19:r.mirrorState.declaration=false;break;
+   case 20:bump.modes[3]=3;break;
+   case 21:bump.displacement.skin=false;break;
+   case 22:bump.width=64;break;
+   case 23:r.mirrorState.scene=false;break;
+   case 24:bump.drawStateSource=nullptr;break;
+   case 25:bump.vertices.clear();break;
+   case 26:r.mirrorState.bound=false;bump.displacement.empty=true;break;
   }
   const auto refs=vs.refs;r.run(&vs);
-  assert(vs.refs==refs+(i==8)&&hybrid.shader.p==(i==8?&vs:nullptr));
+  const bool worldOnly=i==8||i==26;
+  assert(vs.refs==refs+worldOnly&&hybrid.shader.p==(worldOnly?&vs:nullptr));
   assert(hybrid.emptyLayer==(i==0?&vs:nullptr));
   if(i==0)assert(events.empty());
-  else if(i==8)assert(events==std::vector<std::string>{"world"}&&w.models==1);
+  else if(worldOnly)assert(events==std::vector<std::string>{"world"}&&w.models==1);
   else assert((events==std::vector<std::string>{"bump","native","normals","world","water"}));
  }
 #endif
@@ -259,6 +295,7 @@ publisher = publisher.replace('        if(positions)positions->known=false;',
                               '        ++calls;if(events)events->push_back("world");\n        if(positions)positions->known=false;')
 assert publisher.count('++calls;') == 1
 source = source.replace('PUBLISHER', publisher).replace('CAPTURE_NAMESPACE', capture_namespace).replace('ROUTE', route)
+source = '#include <map>\n'+source.replace('MAP_REFUSAL',material_method('modelMapUnavailable')).replace('NORMAL_ONLY',material_method('normalOnlyCaptureEmpty'))
 with tempfile.TemporaryDirectory(prefix='shared-terrain-bounds-') as tmp:
     out = args.output or Path(tmp)
     out.mkdir(parents=True, exist_ok=True)

@@ -1364,6 +1364,41 @@ Mean time moved from 24.392 to 23.885 ms, median from 24.215 to
 absolute performance, so the useful result is the within-set direction.
 The measurement leaves a gap of 5.70 ms per frame to reach 55 FPS.
 
+### Deferring geometry work for refused materials
+
+On native x86, many opaque character sections reached the normal map
+generation limit with no cached map. The material still looked up a mesh
+and evaluated the pose in case a later pass could use them. Roughly half
+of these sections were already beyond the shadow admission cut.
+
+The normal-only path now leaves these reads to the actual consumers.
+The material must have a compiled shader, a stable scene target and a
+confirmed map miss after the budget runs out. The current shader, layout,
+vertex stream and index binding must be known under the device gate.
+World capture still runs. It checks shadow admission before acquiring
+geometry. The game draw still writes normals through MRT or goes through
+normal replay. Unknown bindings keep the previous handoff policy.
+
+In the initial trial 32 of 36 pairs of 16-frame blocks favored deferral.
+A second trial used the binding checks above. All 426 measured frames
+had the same ordered hash of skinned source identities and primitive
+counts, 1,492 accepted skinned packets, 575,555 triangles, 3,329 normal
+attempts and 2,955 MRT writes. Neither arm queued CPU normal packets.
+The number of completed point shadow bounds varied with the frame.
+No measured packet used a material bound to fill a missing result.
+These checks do not compare final pixels.
+
+Independent launches used the private x86 host with no per-draw probes
+or trial flags. A is the parent revision and B includes deferral.
+Both used the stationary 128-actor view, native D3D9, Quality, 3840 ×
+2160, one sample, effects enabled, `gxFixLag=1` and no caps.
+
+| Order | A / B intervals | Mean FPS | Mean ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| BAAB | 851 / 883 | 42.614 → 44.217 | 23.466 → 22.616 | 25.150 → 24.565 |
+| ABBA | 839 / 883 | 42.019 → 44.160 | 23.799 → 22.645 | 26.047 → 24.375 |
+| Pooled | 1,690 / 1,766 | 42.316 → 44.188 | 23.631 → 22.631 | 25.708 → 24.515 |
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

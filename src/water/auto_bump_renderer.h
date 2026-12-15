@@ -815,12 +815,12 @@ public:
     bool geometryPrepared()const{return displacement.prepared();}
     bool crowdCameraOnly()const{return modes[3]<=1;}
 #if defined(_WIN32) && !defined(_WIN64)
-    bool modelMapUnavailable(IDirect3DVertexShader9* vs,const Vertex& v,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror* mirror){
+    bool modelMapUnavailable(const Vertex& v,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror* mirror){
         if(v.kind!=4||modes[3]!=1||modelMinPixels||!v.patched||!geometry.draw.indexed||
            width!=sceneColor.desc.Width||heightPixels!=sceneColor.desc.Height||!captureNeeded(4))return false;
         auto* diffuse=mirror->heldSceneDiffuse(sceneColor.owner,width,heightPixels);
         return diffuse&&mirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&mirror->renderStates[D3DRS_ZWRITEENABLE]&&
-            normals.cannotAdmit(diffuse,true)&&displacement.rangeCannotPublish(vs,geometry,mirror,true);
+            normals.cannotAdmit(diffuse,true);
     }
 #ifndef NORTHLIGHT_REPLAY_STAND
     // A read-only depth pass can still prepare displacement on an overlay.
@@ -837,7 +837,14 @@ public:
 #endif
         if(!active()||!drawStateSource||drawStateSource->constantMirror()!=&mirror)return false;
         const auto v=vertices.find(vs);
-        return v!=vertices.end()&&modelMapUnavailable(vs,v->second,geometry,&mirror);
+        if(v==vertices.end()||!modelMapUnavailable(v->second,geometry,&mirror))return false;
+        // A refused normal-only material has no geometry of its own to draw.
+        // With the live indexed binding, world replay and the normal fallback
+        // can read the draw directly. Leave pose and palette work to consumers
+        // that survive admission instead of preparing a speculative handoff.
+        if(mirror.declaration&&mirror.indices&&mirror.streams[0].buffer&&
+           mirror.knownIndexedStreamZero(vs,mirror.declaration)&&displacement.skinned(vs))return true;
+        return displacement.rangeCannotPublish(vs,geometry,&mirror,true);
     }
 #endif
 #endif
@@ -1114,7 +1121,8 @@ public:
         if(sourceMirror&&admissionTrial.mode!=ModelAdmissionTrial::Off&&
            (admissionTrial.mode==ModelAdmissionTrial::Verify||
             admissionTrial.active(sourceMirror->gate.frame.load(std::memory_order_relaxed)))&&
-           geometry&&!userMemory&&modelMapUnavailable(original,v->second,*geometry,sourceMirror)){
+           geometry&&!userMemory&&modelMapUnavailable(v->second,*geometry,sourceMirror)&&
+           displacement.rangeCannotPublish(original,*geometry,sourceMirror,true)){
             ++admissionTrial.proposed;
             if(admissionTrial.mode==ModelAdmissionTrial::Verify)admissionCheck.trial=&admissionTrial;
             else{
