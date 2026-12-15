@@ -1545,6 +1545,106 @@ intervals). The last control was unusually slow. Omitting that whole
 pair gives 42.691 to 43.781 FPS and 23.424 to 22.841 ms, close to the
 within-launch estimate. Use roughly 0.57 ms as the estimated saving.
 
+### Separating physical vertex uploads from logical writes
+
+In the same offscreen crowd, 749 of 1,215 single vertex writes per
+frame had a published neighbor on the same dynamic buffer. The bytes
+were contiguous and the one intervening indexed draw stayed within
+the current write. Both writes used NOOVERWRITE. The survey stopped at
+unknown commands and chunk boundaries.
+
+A first prototype gathered up to 12 ranges or 48 KiB. It preserved draw
+order and joined about 725 writes per frame. A separate run checked the
+source bytes and reported no differences. This version also coalesced
+metadata writes. A second version kept the original notifications, CPU
+copies, particle inputs, range revision updates and unlock order. Only
+the physical D3D9 locks were shared. Neither version read the mapped GPU
+destination. Each comparison used three launches and the inner 13 of
+every 16 alternating frames.
+
+| Prototype | Pairs won | Present ms, control / trial | Mean saving in ms, resampled 95% interval |
+| --- | ---: | ---: | ---: |
+| Shared write | 29 / 38 | 22.824 / 22.641 | 0.080 to 0.286 |
+| Shared physical lock | 25 / 38 | 22.824 / 22.707 | 0.019 to 0.211 |
+
+The second result corresponds to 43.81 and 44.04 FPS. Neither prototype
+ships. Early physical writes also require a proof for deferred material
+reads, stream aliases and failure recovery. These results put a low
+value on building that machinery for this scene alone.
+
+Across 433 samples, preparing the scene snapshot on the producer took
+0.450 ms on average, including 0.058 ms validating page hints and
+0.346 ms refreshing previously discovered native emitters. All samples
+contained 128 native light records. This is a separate count from the
+128 equipped actors, with no one-to-one relationship assumed.
+
+### Measuring the last part of the frame
+
+In a separate timing build, 416 frames had a median 3.777 ms between
+replaying the last query issue and entering Present. This includes
+driver and client synchronization. The slowest command in that region
+was always an indexed draw at the effects boundary. Its median CPU
+time was 1.476 ms, including 1.328 ms in world rendering.
+
+An independent GPU timestamp run sampled 47 effects frames. GPU and
+CPU work overlap, so the columns cannot be added. Totals include
+passes absent from the table. The composite and fog groups include
+their individual subpasses.
+
+| Stage | Median GPU ms | Median CPU submission ms |
+| --- | ---: | ---: |
+| Effects | 4.454 | |
+| Contact AO | 0.435 | 0.004 |
+| AO blur | 0.196 | 0.001 |
+| World upload | 0.013 | 0.296 |
+| Near sun replay | 0.388 | 0.482 |
+| Sun actor pass | 0.169 | 0.273 |
+| Local lights | 0.317 | 0.006 |
+| Volume fog march | 0.627 | |
+| World composite | 0.651 | |
+| Material detail | 0.370 | 0.003 |
+| Tideglass | 0.168 | 0.042 |
+
+The existing submission before lighting fired in all 27 sampled
+decisions. An experiment with additional nonblocking submissions after
+world upload, point shadows, normals and temporal lighting changed
+23.308 to 23.339 ms in 12 matched pairs. The prototype was discarded.
+No change to EVENT completion, the pacing wait or the effects budget
+was made.
+
+A second trial shared ownership of the original and shadow vertex
+programs and input layout across skinned draws. Checking 2,252,268
+bindings against the original getter and shader identities found no
+differences. Five entries covered about 1,502 hits per measured frame.
+The three alternating trials gave 22.897 versus 22.888 ms over 39 pairs
+(resampled 95% interval for time saved −0.104 to 0.115 ms). The
+additional resource lifetime machinery was removed.
+
+### Grouping command replay and model lighting
+
+One prototype tried to recognize a retained normal pass and passive
+lighting before entering the full draw path. Although a prediction
+check matched 1,154,063 draws, repeating the guards cost more than
+entering the existing path. In 13 paired samples of 32 frames the
+specialized path took 380 ns per call versus 372 ns for the existing
+branch and lost every pair.
+
+A separate queue experiment grouped consecutive published state
+commands under one mirror guard and deferred intermediate progress
+notifications. It handled about 23,272 commands in 1,828 groups per
+frame. Three offscreen trials alternated both switches independently
+every 16 frames. Grouping reduced the mean time through draw 3,500 by
+0.260 ms and the next 1,500 draws by 0.209 ms. Only 14 of 26 pairs
+improved the whole frame. The mean interval saving was 0.598 ms with
+a standard error of 0.441 ms. Other GPU activity was present throughout
+these runs. These are exploratory timings, excluded from the standalone
+FPS comparison. Neither prototype is enabled.
+
+Two shader variants tried to select the matching material normal with
+an unrolled search or an early center check. Median stage times moved
+from 0.193 to 0.192 ms and from 0.195 to 0.190 ms respectively. Both
+increased shader length and neither was retained.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate
