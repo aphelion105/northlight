@@ -1679,7 +1679,7 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_PROFILE_MRT_RUNS'] = str((output / 'mrt-runs.csv').resolve())
     if (stress or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in PRESENT_CASES:
         env['NORTHLIGHT_BENCHMARK_PRESENT' if args.case in PRESENT_TRACE_CASES else 'NORTHLIGHT_FRAME_INTERVALS'] = '1'
-    if stress:
+    if stress or (scene == 'crowd128' and getattr(args, 'stress_require_recovery', False)):
         env['NORTHLIGHT_STRESS_ROUTE'] = '1'
     private_native = private and args.case.startswith('native-')
     scripted_login = private_native and launch_flag == '-d3d9ex'
@@ -1993,7 +1993,13 @@ def measure(args, scene, output, client, report):
                     report['crowd_visibility'] = crowd_visibility(renderer_lines, report['present_timing'])
                     report['crowd_visibility']['early'] = early_crowd_visibility(renderer_lines, report['present_timing'])
                     report['crowd_visibility']['packed'] = early_crowd_visibility(renderer_lines, report['present_timing'], packed=True)
-                if scene == 'crowd128' and getattr(args, 'stress_crowd', False):
+                if scene == 'crowd128' and getattr(args, 'stress_require_recovery', False):
+                    report['crowd_recovery'] = stress_route.crowd_effects(renderer_lines, intervals)
+                    missing = report['crowd_recovery']['missing_at_end']
+                    if missing:
+                        raise ValueError('Missing late Dalaran render samples for ' + ', '.join(missing))
+                if scene == 'crowd128' and (getattr(args, 'stress_crowd', False) or
+                                            getattr(args, 'stress_require_recovery', False)):
                     check_stress_crowd(report['present_timing'], args.stress_max_frame_ms)
                 if getattr(args, 'profile_mrt_runs', False):
                     import analyze_mrt_runs
@@ -2432,7 +2438,7 @@ def main():
     parser.add_argument('--stress-texture-cache-mib', type=int, choices=range(4097), metavar='0..4096',
                         help='Game texture cache size for the route (x86 default: 128; 0 uses the game default)')
     parser.add_argument('--stress-require-recovery', action='store_true',
-                        help='Fail if expected GI or directional shadows are absent at checkpoint departure')
+                        help='Require late GI and shadows on the route and GI, shadows and actor casters in crowd128')
     args = parser.parse_args()
     if args.dxvk2 and not args.case.endswith('-dxvk'):
         parser.error('--dxvk2 requires x86-dxvk or x64-dxvk')
@@ -2446,6 +2452,14 @@ def main():
         args.capture_frame = False
         if args.effects == 0 or args.weather or args.rain or args.snow or args.sand:
             parser.error('Stress route owns weather changes and requires enabled effects')
+    elif args.stress_require_recovery and args.scene == ['crowd128']:
+        if args.case not in PRESENT_CASES or args.effects == 0:
+            parser.error('Dalaran recovery requires a Northlight renderer with effects enabled')
+        if args.stress_laps != 1 or args.stress_texture_cache_mib is not None:
+            parser.error('Stress laps and texture cache overrides require --scene stress-route')
+        if args.case not in ('native-vulkan', 'native-vulkan-hdr'):
+            args.effects = 1
+        args.present_intervals = True
     elif (args.stress_laps != 1 or args.stress_max_frame_ms is not None or args.stress_require_recovery or
           args.stress_texture_cache_mib is not None):
         parser.error('Stress flags require --scene stress-route')

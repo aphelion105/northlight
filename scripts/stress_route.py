@@ -408,6 +408,45 @@ def present_rows(lines, start, end, foreground, *, partial=False):
     return sorted((at, before, device, present) for (device, present), (at, before) in frames.items())
 
 
+def at_scene(row, map_name, spawn):
+    """Reject other maps, remote views on this map and non-finite camera reads."""
+    if row.get('map') != map_name:
+        return False
+    eye = tuple(map(float, row['eye'].split(',')))
+    return len(eye) == 3 and math.dist(eye, spawn[:3]) <= 50
+
+
+def crowd_effects(lines, intervals):
+    """Use only world passes inside the measured Dalaran Present window."""
+    # Depending on the host the world pass labels the upcoming Present or
+    # the last completed one. Both neighbours must be in the measured window.
+    elapsed = {}
+    total = 0.
+    for frame, duration in intervals:
+        elapsed[frame] = total
+        total += duration
+    samples = {}
+    map_name, spawn = fixture.map_for('crowd')[2], fixture.spawn_for('crowd')
+    for line in lines:
+        if not line.startswith('STRESS_RENDER '):
+            continue
+        row = fields(line)
+        frame = int(row['frame'])
+        if frame in elapsed and frame+1 in elapsed and at_scene(row, map_name, spawn):
+            samples[frame] = row
+    last = max(samples, default=None)
+    tail = total - elapsed[last] if last is not None else None
+    effects, missing = {}, []
+    for label, key in (('GI', 'gi'), ('shadows', 'shadows'), ('actors', 'actors')):
+        active = sum(int(row[key]) > 0 for row in samples.values())
+        effects[label] = {'active_samples': active, 'samples': len(samples),
+                          'active_pct': round(100 * active / len(samples), 2) if samples else None}
+        if tail is None or tail > 1500 or int(samples[last][key]) <= 0:
+            missing.append(label)
+    return {'gameplay_effects': effects, 'last_scene_witness_before_end_ms': tail,
+            'missing_at_end': missing}
+
+
 def active_intervals(samples, key):
     """Count only sampled absence after a positive render witness at this checkpoint."""
     positive = next((index for index, (_, row) in enumerate(samples) if int(row[key]) > 0), None)
@@ -498,7 +537,7 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
         samples = []
         spawn = fixture.spawn_for(stop.scene)
         for row in environment:
-            if row['map'] != map_name or math.dist(tuple(map(float, row['eye'].split(','))), spawn[:3]) > 50:
+            if not at_scene(row, map_name, spawn):
                 continue
             delta_ms = (int(row['tick']) - win) & 0xffffffff
             ns = start + delta_ms * 1_000_000

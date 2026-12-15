@@ -1370,6 +1370,24 @@ class StressRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.early_crowd_visibility(rows, timing)
 
+    def test_crowd_recovery_needs_recent_dalaran_gi_and_both_shadow_sources(self):
+        measure = bench.stress_route.crowd_effects
+        intervals = [(frame, 25.) for frame in range(100, 200)]
+        eye = ','.join(map(str, fixture.spawn_for('crowd')[:3]))
+        good = f'STRESS_RENDER frame=192 map=Northrend eye={eye} gi=1 shadows=1 actors=1'
+        old = good.replace('192 ', '104 ')
+        ignored = [good.replace('Northrend', 'Azeroth'), good.replace(eye, '0,0,0'),
+                   good.replace(eye, 'nan,0,0'), good.replace('192 ', '199 '), good.replace('192 ', '99 ')]
+        self.assertEqual(measure([old, good], intervals)['missing_at_end'], [])
+        for rows in [ignored, [old, *ignored]]:
+            report = measure(rows, intervals)
+            self.assertEqual(report['missing_at_end'], ['GI', 'shadows', 'actors'])
+        failed = good.replace('actors=1', 'actors=0')
+        result = measure([old, failed, *ignored], intervals)
+        self.assertEqual(result['missing_at_end'], ['actors'])
+        self.assertEqual(result['gameplay_effects']['actors']['active_pct'], 50)
+        self.assertEqual(result['last_scene_witness_before_end_ms'], 200)
+
     def test_native_stress_requires_separate_equipped_dalaran_window(self):
         args = Namespace(case='x86-native', scene=['stress-route'], present_intervals=False, effects=None)
         with patch.object(bench, 'attempt', side_effect=['route', 'equipped']) as run:

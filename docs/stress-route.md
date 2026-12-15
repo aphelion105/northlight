@@ -16,7 +16,7 @@ a fresh output directory and binaries built together with their assets.
 | Backend | Case | Runtime requirement |
 | --- | --- | --- |
 | System D3D9 | `x86-native`, `x64-native` | Matching `--offscreen` build for private desktop runs |
-| D3D9 with DXVK | `x86-dxvk`, `x64-dxvk` | Same architecture for the proxy and `--backend` |
+| D3D9 with DXVK | `x86-dxvk`, `x64-dxvk` | Supply the matching `--backend` DLL. Add `--dxvk2` for DXVK 2.7.1. |
 | D3D11 | `x64-d3d11` | ReShade and the x64 add-on |
 | Vulkan layer | `x64-vklayer` | Layer package and stock Vulkan shaders |
 | Linked D3D9Ex | `native-d3d9ex` | Native client, decoder and matching asset bundle |
@@ -38,7 +38,7 @@ not evidence that an effect ran. The layer captures its verification image
 after the timed route. The runner keeps game screenshot requests out of
 the measured trip.
 
-## Dalaran crowd on native x86
+## Dalaran crowd
 
 A native x86 run requires **both** the ten-stop trip and a stationary Dalaran
 measurement. The runner starts a fresh client for the second scene, so the city
@@ -58,7 +58,18 @@ under `present_timing` for the stationary frame rate and `present-frame-times.cs
 for individual intervals. The Dalaran result stays separate from the route
 average. The run fails if either scene fails, including a missed
 `--stress-max-frame-ms` budget. The timeout applies to each client separately.
-Use `--scene crowd128 --effects 1 --present-intervals` for a standalone check.
+Every backend can run the same scene separately. Use
+`--scene crowd128 --stress-require-recovery` with the same graphics file.
+This enables Present timing and requires active GI, directional shadows and
+actor casters near the end of the measured window. The linked Vulkan client
+uses the staged settings file. Other hosts accept `--effects 1`.
+
+The check also runs for the automatic native x86 companion when the route
+requests recovery. See `crowd_recovery` in the scene report for actual
+sample counts and percentages. Each sample has to match the Dalaran map
+and camera. The check discards samples outside the timed interval, then
+requires all three effects on the last sample within 1.5 seconds of the end.
+An enabled preset alone cannot satisfy it.
 
 ### Measure occlusion in Dalaran
 
@@ -270,15 +281,16 @@ world caches and a configured StormLib. The runner stages copies and links
 under a fresh output directory on the same drive as the game.
 
 ```powershell
-python scripts/benchmark_gameplay.py --case x86-native --scene stress-route --desktop interactive --resolution 1920x1080 --stress-laps 1 --timeout 220 --client D:\Games\335_engb_mod --runtime D:\Bench\runtime-x86 --output D:\Bench\ratchet-stress-001
+python scripts/benchmark_gameplay.py --case x86-native --scene stress-route --desktop private --resolution 3840x2160 --graphics D:\Bench\sync-4k.wtf --stress-laps 1 --stress-require-recovery --timeout 330 --client D:\Games\335_engb_mod --runtime D:\Bench\runtime-x86 --output D:\Bench\ratchet-stress-001
 ```
 
 Use `x86-native-hdr` to add HDR10 output over system D3D9 without DXVK. The same route also
 accepts the `x86-dxvk` and `x64-dxvk` proxy cases with their matching backend DLLs.
-For `x64-dxvk`, include `northlight-client-builds.json` in the runtime folder
+For both x64 proxy cases, include `northlight-client-builds.json` in the runtime folder
 when the client needs a build entry for directional shadow control. The runner
 copies the supplied catalog beside the proxy and records its SHA-256.
-The route requires enabled effects and a visible game window. The staged
+The route requires enabled effects. The inactive desktop keeps the test
+window off the user's screen. The staged
 Quality profile enables scene lighting, shadows, fog, material detail, weather
 and the listed camera effects. It preserves the user's procedural sky-cloud
 setting, which is off in the factory profile. The x86 route renders every
