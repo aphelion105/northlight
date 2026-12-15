@@ -1399,6 +1399,42 @@ Both used the stationary 128-actor view, native D3D9, Quality, 3840 ×
 | ABBA | 839 / 883 | 42.019 → 44.160 | 23.799 → 22.645 | 26.047 → 24.375 |
 | Pooled | 1,690 / 1,766 | 42.316 → 44.188 | 23.631 → 22.631 | 25.708 → 24.515 |
 
+### Nested D3D9 state reads
+
+The same render thread repeatedly enters the device guard for shader,
+texture, depth and state checks during one draw. Keep the existing TLS
+comparison inline and put outer entry and exit in separate functions.
+Foreign entry, reentry through another device, the owner decision and
+the recorded exit mode are unchanged. The mirror concurrency tests
+passed, including the deliberate synchronization failures.
+
+The stationary offscreen x86 configuration above was unchanged. Each
+row uses separate process launches with the deferred geometry code
+enabled in both arms. The control uses the previous candidate DLL.
+
+| Order | Control / candidate intervals | FPS | Mean ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| BAAB | 866 / 884 | 43.319 → 44.272 | 23.084 → 22.588 | 25.112 → 24.384 |
+| ABBA | 870 / 874 | 43.523 → 43.722 | 22.976 → 22.872 | 24.879 → 24.621 |
+| Pooled | 1,736 / 1,758 | 43.421 → 43.997 | 23.030 → 22.729 | 24.996 → 24.574 |
+
+All four adjacent pairs favored the split, though the closest pair
+was almost tied at 44.32 and 44.34 FPS. Compare the paired results
+within each series. Different process runs can move by more than this
+change, even with the same renderer.
+
+Adding another GPU submission hint after temporal lighting won only
+19 of 38 matched 16-frame pairs across three launches. It moved mean
+frame time from 22.621 to 22.568 ms. Keep the existing single hint.
+An earlier launch timed out while loading, before either hint ran.
+
+Retaining the coverage pixel shader across translucent layers also
+failed to improve throughput. A separate audit checked four million
+transitions with no shader mismatch. Only 1,205,775 of 2,794,225
+retained bindings were reused. The trial won 15 of 37 matched pairs,
+with mean time moving from 22.587 to 22.616 ms. The coverage path
+still restores its shader after each draw.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate
