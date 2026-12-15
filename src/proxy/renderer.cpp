@@ -2158,7 +2158,7 @@ private:
     NativeCapture nativeCapturePlan(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry){
         const auto& a=geometry.draw;
         if(!a.indexed||a.topology!=D3DPT_TRIANGLELIST||!vs||!world||!autoBump||!modelNormals||
-           !NorthlightBackend::supportsStreamedDraws(selectedBackend)||!streamStats||drawWaterVS||applied||!enabled||failed||
+           !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||drawWaterVS||applied||!enabled||failed||
            hdr.active||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
            !mirrorState.active()||!mirrorState.heldByThisThread()||mirrorState.targetWrites||
            !mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]||!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE])
@@ -3074,8 +3074,8 @@ private:
     // Both blob actions require blending. Keep particle admission independent
     // since an unknown or changing blend state must reach the full route.
     bool opaqueWorldPacket(D3DPRIMITIVETYPE type,bool sky,bool weather)const{
-        if(type!=D3DPT_TRIANGLELIST||sky||weather||!streamStats||
-           !NorthlightBackend::supportsStreamedDraws(selectedBackend)||!nativeLocalDomain||!terrain||
+        if(type!=D3DPT_TRIANGLELIST||sky||weather||
+           !NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats))||!nativeLocalDomain||!terrain||
            applied||failed||!enabled||diagnostics()||worldDebug||debugMode||hdr.active||
            waterPending.valid||(water&&water->isMrtBound())||rainMrtBound||
            shadowSwapOriginal||blobOriginal||!knownWorldViewport())return false;
@@ -4324,7 +4324,7 @@ public:
         world->setHdrBaseCompositeEnabled(backendHdrBaseComposite);
         if(sizeof(void*)==4&&native&&!presentation.dxvk)world->configureNativeX86Uploads();
 #ifndef NORTHLIGHT_REPLAY_STAND
-        if(presentation.stream&&NorthlightBackend::supportsStreamedDraws(selectedBackend))world->configureStreamedDraws();
+        if(NorthlightBackend::orderedDraws(selectedBackend,presentation.stream))world->configureCrowdDraws();
 #endif
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
         surface=std::make_unique<NorthlightSurfaceRenderer>(ext);
@@ -5648,7 +5648,7 @@ public:
         const auto kind=nativeMoreLights?nativeMoreLights->kind(mirrorState.vertexShader):NorthlightNativeMoreLightShader::Kind::None;
         if(world)world->requestNativeExtra(kind!=NorthlightNativeMoreLightShader::Kind::None,
             kind==NorthlightNativeMoreLightShader::Kind::Model&&nativeMoreLights->modelLimit==8&&
-            streamStats&&NorthlightBackend::supportsStreamedDraws(selectedBackend));
+            NorthlightBackend::orderedDraws(selectedBackend,bool(streamStats)));
         const auto handoff=[&](bool terrain,float* bank){if(world)world->nativeExtraRgb(terrain,bank);};
         const auto expanded=[&](auto draw)->HRESULT{if(!nativeMoreLights)return draw();
             const HRESULT result=nativeMoreLights->draw(kind,&mirrorState,handoff,draw,world&&world->ownsNativeExtra());

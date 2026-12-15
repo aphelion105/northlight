@@ -8,6 +8,11 @@ assert(parse(L" NATIVE ",true)==Kind::Native);
 assert(parse(L"dxvk",true)==Kind::Dxvk);
 assert(parse(L" DXVK2 ",true)==Kind::Dxvk2&&!strcmp(name(Kind::Dxvk2),"dxvk2")&&!strcmp(name(Kind::Dxvk),"dxvk"));
 assert(isPackagedDxvk(Kind::Dxvk)&&isPackagedDxvk(Kind::Dxvk2)&&!isPackagedDxvk(Kind::Legacy)&&!isPackagedDxvk(Kind::Native));
+for(auto kind:{Kind::Invalid,Kind::Legacy,Kind::Native,Kind::Dxvk,Kind::Dxvk2}){
+    assert(!orderedDraws(kind,false,false));
+    assert(orderedDraws(kind,false,true)==(kind==Kind::Native));
+    assert(orderedDraws(kind,true,false)==(kind==Kind::Native||isPackagedDxvk(kind)));
+}
 assert(parse(L"legacy",true)==Kind::Legacy);
 assert(parse(L"../d3d9.dll",true)==Kind::Invalid);
 assert(parse(L"dxvkxxxxxxxxxxxxxxxx",true)==Kind::Invalid);

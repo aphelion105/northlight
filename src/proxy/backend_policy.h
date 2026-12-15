@@ -39,6 +39,17 @@ inline bool isPackagedDxvk(Kind k){return k==Kind::Dxvk||k==Kind::Dxvk2;}
 // These backends share the replay mirror and generated draw dispatch.
 // Keep legacy passthrough out even when a caller requests a stream.
 inline bool supportsStreamedDraws(Kind k){return k==Kind::Native||isPackagedDxvk(k);}
+#ifdef NORTHLIGHT_NATIVE_GX
+inline constexpr bool LinkedClient=true;
+#else
+inline constexpr bool LinkedClient=false;
+#endif
+// The linked client submits on its frame owner. It can reuse proven
+// mirror decisions without moving thread-local frame data to a stream.
+// Deferred resource writes and retained shader pairs still need a stream.
+inline bool orderedDraws(Kind k,bool streamed,bool linked=LinkedClient){
+    return (linked&&k==Kind::Native)||(streamed&&supportsStreamedDraws(k));
+}
 // DXVK 3 builds whose internals were audited for the event payload, async readback, present-wait
 // and x86 pacing gates (3.2: docs/dxvk-3.2-migration-plan-20261128.md). Exact strings: "v3.2" is
 // what DXVK 3.2 reports, so an unknown "v3.2.0" or "v3.3" stays off.

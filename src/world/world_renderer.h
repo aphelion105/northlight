@@ -672,7 +672,7 @@ private:
     void* nativeSamplerContext=nullptr;bool(*nativeSamplerReader)(void*,DWORD,unsigned,DWORD*)=nullptr;
     NorthlightNativeLights::Snapshot nativeDirectScene;unsigned nativeDirectFrame=~0u;
     NorthlightNativePointSubmit nativePointSubmit;
-    bool nativeExtraRequested=false,nativeFullModel=false,nativeStreamedLayers=false;
+    bool nativeExtraRequested=false,nativeFullModel=false,nativeCrowdLayers=false;
     struct NativeDirectBinding {
         const NorthlightNativeLights::Point* native=nullptr;const NorthlightLocalLights::Light* authored=nullptr;NorthlightNativeLocalDraw light;
         NorthlightNativeLights::Point observed{};bool drawWitness=false;
@@ -2378,8 +2378,8 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
-    void configureStreamedDraws(){
-        nativeStreamedLayers=true;
+    void configureCrowdDraws(){
+        nativeCrowdLayers=true;
         crowdBounds.reset(new(std::nothrow) NorthlightCrowdShadow::Prediction);
     }
     void configureNativeX86Uploads(){
@@ -2811,7 +2811,7 @@ public:
             for(unsigned i=0;i<nativeDirectBindingCount;++i)if(nativeDirectBindings[i].light.cube){nativeHasCubeBindings=true;break;}
         }
         if(!nativeDirectBindingCount&&!gpuNormalDiagnosticRequested)return submit();
-        const bool fullModel=nativeStreamedLayers&&(!nativeExtraRequested||nativeFullModel)&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+        const bool fullModel=nativeCrowdLayers&&(!nativeExtraRequested||nativeFullModel)&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
             !prepared&&!pom&&!displacement&&!coverage&&!nativePointSubmit.ownsExtra();
         if(fullModel&&mirror&&mirror->active()&&mirror->heldByThisThread()&&
            passiveModel.matches(mirror->constantEpoch,shader->second,context.camera,nativeExtraRequested)){
@@ -2820,7 +2820,7 @@ public:
         }
         // A non-terrain receiver without Z writes cannot own any light
         // bank. A live cube can still affect its pixels.
-        if(nativeStreamedLayers&&!nativeHasCubeBindings&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+        if(nativeCrowdLayers&&!nativeHasCubeBindings&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
            !prepared&&!pom&&!displacement&&!nativePointSubmit.ownsExtra()&&mirror&&mirror->active()&&
            mirror->heldByThisThread()&&mirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&!mirror->renderStates[D3DRS_ZWRITEENABLE])
             return submit();
