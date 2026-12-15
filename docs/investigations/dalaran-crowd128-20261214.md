@@ -1645,6 +1645,43 @@ an unrolled search or an early center check. Median stage times moved
 from 0.193 to 0.192 ms and from 0.195 to 0.190 ms respectively. Both
 increased shader length and neither was retained.
 
+### Keeping the native mirror across adjacent commands
+
+The follow-up keeps the original retirement and wake-up protocol.
+On native x86 Windows, the exclusive replay owner can now hold the
+device mirror for up to 24 consecutive published draw and state
+commands. The generated D3D9 dispatch, its HRESULT checks, draw count
+and snapshot age sampling are shared with normal replay. Every command
+retires separately. No commands are reordered, fused or omitted.
+
+The group ends on failed submission, a competing mirror caller, an
+eligible express task, a publication boundary, or the first command
+outside the small allowlist. The ordinary loop handles queries, uploads,
+resource lifetime, state blocks, waits and presentation. Recording,
+frame skip, diagnostics, replay profiling and draw pairing bypass
+grouping. A queue test checks the first eligible callback between
+writes two and three, the size limit and the EndScene boundary.
+
+Separate DLLs ran in candidate, control, control, candidate order.
+Across 932 control and 937 candidate intervals, mean Present time
+changed from 21.453 to 21.330 ms (46.61 to 46.88 FPS). The individual
+launches were 46.75, 46.81, 46.42 and 47.01 FPS. The first pair was
+slightly slower with grouping. Background GPU use was variable.
+All four used the private desktop, 128 equipped actors, the same
+stationary 4K Quality view, 1× sampling, gxFixLag enabled, native
+D3D9, no caps and all 18 effect flags enabled.
+
+Three additional launches alternated 16-frame blocks in one binary.
+Each block omitted its first three intervals. The counter resets on
+every Present and includes both indexed and non-indexed scene draws.
+About 23,270 commands formed 1,828 groups per candidate frame. The
+first-to-5,000th draw interval improved in 39 of 40 pairs, from 9.101
+to 8.843 ms. Mean Present interval improved in 31 pairs, from 21.845
+to 21.495 ms. Resampling paired blocks gave 95% intervals of 0.208 to
+0.312 ms saved in scene submission and 0.193 to 0.509 ms saved across
+the frame. The trial switch and counters were removed. The standalone
+comparison remains the estimate for the production change.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate
