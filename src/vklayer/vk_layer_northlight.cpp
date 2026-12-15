@@ -394,6 +394,7 @@ struct Device {
     // Render pass + framebuffer pairs learned as the world pass (passEnded), with the last frame each got the world effects.
     struct WorldPass {unsigned long long frame=~0ull;bool proven=false;};
     std::map<std::pair<VkRenderPass,VkFramebuffer>,WorldPass> worldPasses;
+    nlvk::PrepassClaims prepassClaims;   // world passes whose effects a pre-pass took (objectLock); see passEnded
     std::unordered_map<VkCommandBuffer,Recording> recordings;
     std::unordered_map<VkCommandBuffer,OpenPass> openPasses;
     std::unordered_set<VkPipeline> waterReplayPipelines;
@@ -2052,6 +2053,13 @@ void createMaskVariant(Device* dev,const VkGraphicsPipelineCreateInfo& c,VkPipel
         const auto& n=cbs->pAttachments[0];
         nlvk::Blend in{bool(n.blendEnable),uint32_t(n.srcColorBlendFactor),uint32_t(n.dstColorBlendFactor),uint32_t(n.colorBlendOp),
                        uint32_t(n.srcAlphaBlendFactor),uint32_t(n.dstAlphaBlendFactor),uint32_t(n.alphaBlendOp),uint32_t(n.colorWriteMask)},out;
+        nlvk::Blend written=in;
+        for(uint32_t k=1;k<cbs->attachmentCount;++k)written.writeMask|=cbs->pAttachments[k].colorWriteMask;
+        if(nlvk::maskInert(written,depthWrite)){
+            std::unique_lock<std::shared_mutex> w(classLock);
+            dev->maskVariants[original]=MaskVariant{VK_NULL_HANDLE,MaskKind::Inert,false};
+            return;
+        }
         if(!nlvk::effectBlend(in,nlvk::effectSurface(cls,in,depthWrite),out))why="blend leaves no effect mark";
         att[0]={VkBool32(out.enable),VkBlendFactor(out.srcColor),VkBlendFactor(out.dstColor),VkBlendOp(out.colorOp),
                 VkBlendFactor(out.srcAlpha),VkBlendFactor(out.dstAlpha),VkBlendOp(out.alphaOp),VkColorComponentFlags(out.writeMask)};
@@ -2303,6 +2311,7 @@ ReplayStats replayMasks(Device* dev,VkCommandBuffer cb,const std::vector<VkComma
                 looked=true;
             }
             if(surface&&!liquid)continue;
+            if(variant.kind==MaskKind::Inert)continue;
             if(actor&&!variant.gpuSkinned&&(!op.instances||!skinnedActor(dev,op)))continue;
             if(!variant.pipeline||(variant.kind==MaskKind::Actor)!=actor){++s.missing;continue;}
             if(variant.pipeline!=bound){dev->CmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,variant.pipeline);bound=variant.pipeline;}
@@ -3368,11 +3377,22 @@ unsigned long long worldFrame(){return presents.load(std::memory_order_relaxed)+
 #else
 unsigned long long worldFrame(){return presents.load(std::memory_order_relaxed);}
 #endif
-bool knownWorldPass(Device* dev,VkRenderPass rp,VkFramebuffer fb){
-    std::lock_guard<std::mutex> g(objectLock);
-    return dev->worldPasses.count({rp,fb})!=0;
+// The framebuffers of the learned world passes, as integers for nlvk::worldFramebuffer (caller holds objectLock).
+std::vector<std::uintptr_t> worldFramebuffers(const Device* dev){
+    std::vector<std::uintptr_t> framebuffers;
+    for(const auto& known:dev->worldPasses)framebuffers.push_back(std::uintptr_t(known.first.second));
+    return framebuffers;
 }
-
+// Journal a pass on the world framebuffer whatever its render pass: the learned world pass, and the pass before it
+// that clears the framebuffer and draws terrain, WMOs and sometimes the models inline (see nlvk::PrepassClaims).
+bool journalWorldPass(Device* dev,VkRenderPass rp,VkFramebuffer fb){
+    std::lock_guard<std::mutex> g(objectLock);
+    return dev->worldPasses.count({rp,fb})!=0||nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(fb));
+}
+// The key in replayLists of an injecting pre-pass's journal, copied with the world pass's inheritance (the actor shadow
+// paths take only journals with an inherited pass): the primary's handle with the low bit set. Dispatchable handles
+// are pointers to aligned objects, so this is never a real command buffer.
+VkCommandBuffer prepassKey(VkCommandBuffer primary){return reinterpret_cast<VkCommandBuffer>(std::uintptr_t(primary)|1);}
 void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacySecondary=false){
     if(!markerEnabled)return;
     bool blocked=false;
@@ -3388,7 +3408,7 @@ void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,boo
         std::lock_guard<std::mutex> g(passLock);
         dev->openPasses[cb]=OpenPass{b->renderPass,b->framebuffer,b->renderArea,0,{},legacy,false,blocked,stamp};
     }
-    if(replayEnabled&&knownWorldPass(dev,b->renderPass,b->framebuffer)){
+    if(replayEnabled&&journalWorldPass(dev,b->renderPass,b->framebuffer)){
         // Journal this primary's inline draws for the mask replay; passEnded switches it off again. The journal starts
         // with the state the primary set before the pass, so draws relying on it replay, and the state can be restored.
         std::lock_guard<std::mutex> g(replayLock);
@@ -3467,6 +3487,7 @@ void passEnded(Device* dev,VkCommandBuffer cb){
     // overlay drawn after the world (name plates, HUD). While this device has learned no pair, a pass with fewer
     // secondaries is learned when it covers a whole SDR colour + sampled depth framebuffer (shadow maps use another
     // colour format); once a pass proves itself, those guesses are dropped. Other passes (UI, scene copies) never match.
+    bool prepass=false;   // an inline pass on the world framebuffer that drew the models: it takes the effects
     {
         const bool proven=pass.executes>=4;
         bool candidate=false;
@@ -3478,20 +3499,36 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         }
         const unsigned long long frameNow=worldFrame();
         const auto pair=std::make_pair(pass.rp,pass.fb);
-        std::lock_guard<std::mutex> g(objectLock);
-        auto& known=dev->worldPasses;
-        if(proven){
-            for(auto j=known.begin();j!=known.end();)j=j->second.proven||j->first==pair?std::next(j):known.erase(j);
-            auto& w=known[pair];
-            w.proven=true;w.frame=frameNow;
-        }else{
-            auto i=known.find(pair);
-            if(i==known.end()){
-                if(!candidate||!known.empty())return;   // not the world pass
-                i=known.emplace(pair,Device::WorldPass{}).first;
+        unsigned models=0,actors=0;   // what an inline pass drew (read before objectLock: replayLock is never taken inside it)
+        if(!pass.executes){
+            std::lock_guard<std::mutex> r(replayLock);
+            const auto l=dev->replayLists.find(cb);
+            if(l!=dev->replayLists.end()&&l->second->active&&!l->second->broken){models=l->second->modelCount;actors=l->second->actorDraws;}
+        }
+        {
+            std::lock_guard<std::mutex> g(objectLock);
+            auto& known=dev->worldPasses;
+            if(proven){
+                for(auto j=known.begin();j!=known.end();)j=j->second.proven||j->first==pair?std::next(j):known.erase(j);
+                auto& w=known[pair];
+                w.proven=true;w.frame=frameNow;
+            }else{
+                auto i=known.find(pair);
+                if(i==known.end()&&candidate&&known.empty())i=known.emplace(pair,Device::WorldPass{}).first;
+                if(i==known.end()){
+                    // Not the world pass. An inline pass on the world framebuffer clears it and draws terrain and WMOs and,
+                    // when the client does not split them across worker secondaries, the models: then it takes the effects.
+                    if(pass.executes||!nlvk::worldFramebuffer(worldFramebuffers(dev),std::uintptr_t(pass.fb)))return;
+                    if(!nlvk::prepassInjects(pass.executes,models,actors))return;
+                    prepass=true;
+                    dev->prepassClaims.claim();
+                }else{
+                    if(i->second.frame==frameNow)return;   // the overlay after this frame's world pass
+                    i->second.frame=frameNow;
+                    if(dev->prepassClaims.skip(pass.executes))return;   // a pre-pass took this frame's effects
+                }
             }
-            if(i->second.frame==frameNow)return;   // the overlay after this frame's world pass
-            i->second.frame=frameNow;
+            if(proven)dev->prepassClaims.skip(pass.executes);
         }
     }
     // An inline world pass leaves the primary's state bound for the commands after it (the overlay pass), so the
@@ -3515,6 +3552,22 @@ void passEnded(Device* dev,VkCommandBuffer cb){
         for(const auto& op:i->second->ops)
             if(op.kind==ReplayOp::State||op.kind==ReplayOp::Pipeline)restoreState.ops.push_back(op);
         if(!i->second->ops.empty())pass.secondaries.push_back(cb);
+    }
+    if(prepass){
+        // The pre-pass's journal replays as this pass's one list, copied with this pass's inheritance: the actor shadow
+        // paths take only journals with an inherited pass (an inline one has none). The original stays for the inline
+        // journal's destructor, which derives the next pass's starting state from it.
+        std::lock_guard<std::mutex> g(replayLock);
+        const auto own=dev->replayLists.find(cb);
+        pass.secondaries.clear();
+        if(own!=dev->replayLists.end()&&own->second->active&&!own->second->broken){
+            try{
+                auto& copy=dev->replayLists[prepassKey(cb)];
+                copy=std::make_unique<ReplayList>(*own->second);
+                copy->primaryState.clear();copy->inheritedPass=pass.rp;copy->inheritedFramebuffer=pass.fb;
+                pass.secondaries.push_back(prepassKey(cb));
+            }catch(const std::bad_alloc&){}
+        }
     }
     recordTerrainWeatherWorld(dev,cb,pass);
     terrainAutoWorld(dev,cb,pass);

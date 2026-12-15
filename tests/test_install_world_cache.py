@@ -25,6 +25,7 @@ import sys; from pathlib import Path; sys.path.insert(0, str(Path(__file__).reso
 import northlight_paths as fp; fp.use_source_modules()
 import contextlib, io, json, os, shutil, struct
 import install_world_cache as iwc
+import server_spawns
 import instance_maps
 
 out = fp.output_dir()
@@ -71,6 +72,11 @@ for step, affected in [('scene',set(base)-{'celestial'}),('lights',{'lights'}),(
     changed = {k for k,v in digests(versions={step:iwc.CACHE_VERSIONS[step]+1}).items() if base[k]!=v}
     assert changed == affected, (step,changed)
 assert digests(versions={'instances':2,'validation':2}) == base
+assert inputs['server_spawns'] == {'sha256': server_spawns.fingerprint(server_spawns.SHIPPED)}   # the shipped spawns by default
+with_spawns = iwc.step_digests(dict(inputs, server_spawns={'core': 'c', 'sha256': 'a'}))
+assert all(with_spawns[k] != base[k] for k in set(base) - {'celestial'}) and with_spawns['celestial'] == base['celestial']
+assert iwc.step_digests(dict(inputs, server_spawns={'core': 'c', 'sha256': 'b'})) != with_spawns
+assert iwc.step_digests({k: v for k, v in inputs.items() if k != 'server_spawns'})['scene:Azeroth'] != base['scene:Azeroth']
 for invalid in (None, {}, {'scene': True}, dict(iwc.CACHE_VERSIONS, lights=0)):
     try: iwc.step_digests(dict(inputs, cache_versions=invalid))
     except ValueError: pass
@@ -731,6 +737,33 @@ for digest_, completes in [(inst['classic-raids'], True), ('stale', False)]:
     (icache / iwc.INSTANCE_MANIFEST).unlink(missing_ok=True)
 (icache / 'lights' / iwc.INSTANCE_MANIFEST).unlink(missing_ok=True)
 iwc.run_parallel = real_run_parallel
+
+# --server-spawns reaches only the scene builder; the post steps and validation do not take it.
+core = out / 'spawns.tsv'
+shutil.copyfile(server_spawns.SHIPPED, core)
+spawn_args = {}
+def spawn_run_parallel(specs, jobs, budget=float('inf')):
+    steps = []
+    for pid, (name, args, log, *_) in enumerate(specs, 5000):
+        args = [str(a) for a in args]
+        spawn_args.setdefault(name, []).append(args)
+        if name == 'scene':
+            m = args[args.index('--map') + 1]
+            (Path(args[args.index('--output') + 1]) / m).mkdir(parents=True, exist_ok=True)
+            (Path(args[args.index('--output') + 1]) / m / '1_1.fg3').write_bytes(b'')
+        steps.append(FakeStep(name, log, pid))
+    return steps
+scache = out / 'spawn-cache'
+shutil.rmtree(scache, ignore_errors=True)
+shutil.rmtree(out / 'spawn-cache.staging', ignore_errors=True)
+iwc.run_parallel = spawn_run_parallel
+run(['--client', str(client), '--output', str(scache), '--maps', 'Azeroth', '--jobs', '1', '--server-spawns', str(core)])
+iwc.run_parallel = real_run_parallel
+assert spawn_args['scene'] and all(a[a.index('--server-spawns') + 1] == str(core) for a in spawn_args['scene'])
+assert {'lights', 'fog', 'celestial', 'validate'} <= set(spawn_args), set(spawn_args)
+assert not any('--server-spawns' in a for n, l in spawn_args.items() if n != 'scene' for a in l), spawn_args
+shutil.rmtree(scache, ignore_errors=True)
+shutil.rmtree(out / 'spawn-cache.staging', ignore_errors=True)
 # the instance staging is a side folder beside the continents' ones, never dropped as a "previous" folder
 assert iwc.side_folders(icache)[-1] == istaging and len(istaging.name) <= len('inst-cache.staging')
 istaging.mkdir(exist_ok=True)

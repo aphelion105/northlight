@@ -183,6 +183,36 @@ static void fog(){
 using nlvk::DrawClass;
 // The haze inputs come from the last model draws of a pass; a pass that draws none (noModels in the log, 2377 of 3600
 // passes in Trade District) must not drop the static shadows and fog for that pass.
+// The world framebuffer gets two render passes per frame: a clearing pass that draws terrain and WMOs inline, and,
+// when the client does not split the work across worker secondaries, the models (player, signs) too; then the learned
+// world pass, after which the effects run. The first pass's journal must reach that injection (log 2026-12-14: 220 of
+// 400 frames had their models only in the clearing pass, and every layer shadow went out).
+static void prepassClaims(){
+    // When the client draws the models inline in the pass that clears the world framebuffer, the effects go in at the end
+    // of that pass, and the world pass after it (no secondaries) is skipped. The client spreads frames over its primaries
+    // in no fixed order (log 2026-12-14), so this is a count, not a pairing.
+    nlvk::PrepassClaims claims;
+    CHECK(!claims.skip(0));                                 // no pre-pass took the effects: the world pass gets them
+    claims.claim();
+    CHECK(claims.skip(0));                                  // the world pass after an injecting pre-pass is skipped
+    CHECK(!claims.skip(0));                                 // once per claim
+    claims.claim();claims.claim();
+    CHECK(claims.skip(0));CHECK(claims.skip(0));CHECK(!claims.skip(0));
+    claims.claim();
+    CHECK(!claims.skip(2));                                 // a world pass with secondaries has the models: it injects
+    CHECK(!claims.skip(0));                                 // and the layout changed, so the claims are dropped
+    for(int i=0;i<10;++i)claims.claim();
+    unsigned skipped=0;while(claims.skip(0))++skipped;
+    CHECK(skipped==nlvk::PrepassClaims::Limit);             // bounded: a lost world pass cannot skip later frames forever
+    CHECK(nlvk::prepassInjects(0,3,0)&&nlvk::prepassInjects(0,0,2));  // models or actors drawn inline
+    CHECK(!nlvk::prepassInjects(0,0,0));                    // terrain and WMOs only: the world pass follows with the models
+    CHECK(!nlvk::prepassInjects(2,3,1));                    // a pass that executed secondaries is not a pre-pass
+    // Only passes on a learned world framebuffer are journaled; a portrait or minimap pass (64x64) is not.
+    const std::vector<std::uintptr_t> world={0xf0};
+    CHECK(nlvk::worldFramebuffer(world,0xf0));
+    CHECK(!nlvk::worldFramebuffer(world,0xa0));
+    CHECK(!nlvk::worldFramebuffer({},0xf0));
+}
 // The static sun mirror: past the rebuild distance the camera needs a new one, but the old one keeps serving (the sun shadows stay on)
 // out to the serve distance while it builds.
 static void staticMirrorRange(){
@@ -352,6 +382,13 @@ static void masks(){
     CHECK(!nlvk::effectBlend(noColor,false,o));
     Blend subtract=make(b::One,b::One);subtract.colorOp=2;   // VK_BLEND_OP_REVERSE_SUBTRACT
     CHECK(!nlvk::effectBlend(subtract,false,o));
+    // A draw that writes neither colour nor depth (an occlusion query box) changes nothing a mask could hold:
+    // the replay skips it instead of reporting the mask incomplete (which turned shadows and fog off).
+    Blend silent;silent.writeMask=0;
+    CHECK(nlvk::maskInert(silent,false));
+    CHECK(!nlvk::maskInert(silent,true));
+    CHECK(!nlvk::maskInert(noColor,false));
+    CHECK(!nlvk::maskInert(subtract,false));
     // Blended built-in programs (plain NPC names) stay overlays despite depth writes; others are surfaces.
     const Blend text=make(b::SrcAlpha,b::OneMinusSrcAlpha);
     CHECK(!nlvk::effectSurface(DrawClass::FixedFunction,text,true));
@@ -484,8 +521,8 @@ static void sharedQuality(){
     CHECK(nearly(settings.snowLensSize,2.25f,1e-6f)&&nearly(settings.sandLensSize,1.75f,1e-6f));
     // (a) running features on, gated off, diagnostics kept (d)
     CHECK(settings.debug==4&&settings.bloom&&settings.hazeEdge&&settings.fogTerrain);
-    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&!settings.gi.on);
-    CHECK(!settings.lights.on&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
+    CHECK(!settings.tideglassSurface&&!settings.wmoCavity&&settings.staticShadows==125&&settings.gi.on);
+    CHECK(settings.lights.on&&!settings.skyClouds&&settings.aurora==0&&!settings.celestialEffects&&!settings.regionalFog);
     CHECK(settings.actorShadows&&!settings.tideglassMagma&&!settings.equipmentFog);
     CHECK(!nlvk::gatedExtras(quality,nlvk::Evidence{}).spellFog&&!nlvk::gatedExtras(quality,nlvk::Evidence{}).regionalAppearance);
     CHECK(nlvk::gatedExtras(quality,nlvk::Evidence{}).terrainWeather==nlvk::TerrainSheen::None);
@@ -549,13 +586,13 @@ static void lightsGiSettings(){
     nlvk::AoSettings s;
     s.lights.on=true;s.lights.limit=9;s.gi.on=true;s.gi.rays=9;
     nlvk::applySharedQuality(s,q,w,Evidence{});
-    CHECK(!s.lights.on&&s.lights.limit==0&&s.lights.shadowLimit==0&&!s.lights.pointShadows&&!s.lights.equipment);
-    CHECK(!s.gi.on&&s.gi.rays==0&&s.gi.bounces==0&&s.gi.distance==0&&s.gi.threads==0&&!s.catalogueFog&&!s.equipmentFog);
-    // Evidence Lights: Lights fields at D3D9 Quality values, GI off.
+    CHECK(s.lights.on&&s.lights.limit==64&&s.lights.shadowLimit==64&&s.lights.pointShadows&&s.lights.equipment);   // accepted: on without evidence
+    CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.threads>=1&&!s.catalogueFog&&!s.equipmentFog);
+    // Evidence Lights adds nothing to the accepted Lights: fields at D3D9 Quality values.
     nlvk::applySharedQuality(s,q,w,lightsOnly);
     CHECK(s.lights.on&&s.lights.limit==64&&s.lights.equipment&&s.lights.pointShadows&&s.lights.shadowLimit==64&&s.lights.shadowDistance==48);
     CHECK(s.lights.facesPerFrame==6&&s.lights.refreshMs==0&&s.lights.refreshCpuMs==3&&s.lights.attachedInner==40&&!s.lights.attachedShadows);
-    CHECK(!s.gi.on&&s.gi.rays==0);
+    CHECK(s.gi.on&&s.gi.rays==64);
     CHECK(!s.catalogueFog&&!s.equipmentFog);   // lamp fog also needs the Fog family
     const Evidence lightsFog{lightsOnly.families|(1u<<unsigned(Family::Fog))};
     nlvk::applySharedQuality(s,q,w,lightsFog);
@@ -564,7 +601,7 @@ static void lightsGiSettings(){
     nlvk::applySharedQuality(s,q,w,giOnly);
     CHECK(s.gi.on&&s.gi.rays==64&&s.gi.bounces==3&&s.gi.distance==76&&s.gi.strength==120&&s.gi.fastBvh);
     CHECK(s.gi.prelitMix==100&&s.gi.brightness==0&&s.gi.dynamicProbes&&s.gi.moveStep==8&&s.gi.threads>=1);
-    CHECK(!s.lights.on&&s.lights.limit==0);
+    CHECK(s.lights.on&&s.lights.limit==64);
     // LocalLightLimit=128 is not capped; ColdLampBounds changes nothing.
     auto big=q;big.localLightLimit=128;
     nlvk::applySharedQuality(s,big,w,lightsOnly);
@@ -574,7 +611,7 @@ static void lightsGiSettings(){
     nlvk::applySharedQuality(a,q,w,Evidence::all());nlvk::applySharedQuality(b,cold,w,Evidence::all());
     CHECK(a.lights.limit==b.lights.limit&&a.lights.on==b.lights.on&&a.gi.on==b.gi.on&&a.lights.refreshCpuMs==b.lights.refreshCpuMs);
     // Every other family keeps its acceptance across the Lights/Gi split.
-    CHECK(Family::Lights!=Family::Gi&&!nlvk::familyAccepted[unsigned(Family::Lights)]&&!nlvk::familyAccepted[unsigned(Family::Gi)]);
+    CHECK(Family::Lights!=Family::Gi&&nlvk::familyAccepted[unsigned(Family::Lights)]&&nlvk::familyAccepted[unsigned(Family::Gi)]);
     CHECK(nlvk::familyAccepted[unsigned(Family::AoBloom)]&&nlvk::familyAccepted[unsigned(Family::Shadows)]&&!nlvk::familyAccepted[unsigned(Family::Sky)]);
     CHECK(nlvk::parseEvidence("Lights",nullptr).families==lightsOnly.families&&nlvk::parseEvidence("gi",nullptr).families==giOnly.families);
     std::string unknown;
@@ -1140,7 +1177,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();receiverKinds();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();receiverKinds();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

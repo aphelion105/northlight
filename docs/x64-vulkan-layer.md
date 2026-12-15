@@ -352,7 +352,7 @@ Working:
   converts snow on the lens to water and reduces frost. If geometry is absent
   for the current region, the weather draw still drives the lens effect.
 - **Catalogue lamps in fog.** With `LocalLights` and `WorldFog` on, the layer scatters light from authored catalogue
-  emitters (gated, Local lights). It uses the current exterior imported or regional atmosphere and
+  emitters (gated: needs both Local lights and Fog; `catalogueFog` and `equipmentFog` in `shared_quality.h`). It uses the current exterior imported or regional atmosphere and
   its terrain field. `LocalLightLimit` (capped at 64 in the layer) bounds both the surface and volume
   paths. The half-resolution pass clips light at opaque depth. The composite
   preserves protected water, transparent effects and the destination alpha.
@@ -364,13 +364,16 @@ Working:
   precedence over the captured point light. The game's direct lighting is
   left intact.
 - **Catalogue point shadows.** With `LocalLights` and `WorldShadows` enabled, set
-  `PointShadows = 1` (`PointShadowLimit` and `PointShadowDistance` bound it).
-  The opt-in resolves one authored lamp against an immutable static caster
-  snapshot covering the lamp's radius. Without a matching complete snapshot
-  within budget, the layer draws the lamp unshadowed.
+  `PointShadows = 1` (`PointShadowLimit`, `PointShadowDistance`, `PointShadowRefreshMs`,
+  `PointShadowFacesPerFrame` and `ShadowRefreshCpuMs` bound it). The layer schedules
+  D3D9's shared point-shadow refresh and draws 256x256 cube faces (R32F plus depth, 6 per
+  light) from the static caster mirror with D3D9's `LocalShadowVS/PS`; each shadowed light
+  then gets its own `LocalLighting*` pass in the half-resolution local-lighting buffer.
+  Skinned and rigid actors cast no lamp shadows, and static casters have no alpha test.
 - **Local probe GI.** Set `GI = 1` to enable D3D9's probe GI: the layer solves the
-  same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. Enable `LocalLights`
-  to include authored local lights in the probe solve. It builds from the
+  same probe window, cascades and atlas (sized by `GIDistance`) and draws `WorldGI`. The solve always includes the cache's authored lights, whatever `LocalLights` is, as D3D9 does.
+  With `GIDynamicProbes` the final publish adds a moving-actor correction from up to 128 actor roots (1x1x2 yd boxes).
+  It builds from the
   same map's static world cache and leaves the fog and liquid paths separate.
 - **Freeing.** The host's targets, framebuffers and descriptor sets are freed
   when the client destroys the views or images they were built over.

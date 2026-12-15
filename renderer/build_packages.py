@@ -73,6 +73,7 @@ APP_FILES = [
     'renderer/point_transmission_builder.py',
     'renderer/attached_emitter_sources.py',
     'renderer/emission_catalog.py',
+    'renderer/server_spawns.py', 'renderer/server-spawns.tsv',   # shop-sign casters (AzerothCore data, GPL-2.0)
     'tests/validate_world_cache.py', 'src/sky/forest_regions.inc', 'src/sky/expansion_atmosphere.h',
 ]
 PAYLOAD_COMMON = {'celestial-profiles.ini': 'client-config/celestial-profiles.ini',
@@ -497,6 +498,7 @@ def build(platform, version, dll, variants, out, stormlib_dir, atmosphere=None, 
     tree.add('LICENSES/miniz.txt', fp.REPO / 'licenses/miniz.txt')
     tree.add('LICENSES/NVAPI.txt', fp.REPO / 'licenses/nvapi.txt')
     tree.add('LICENSES/St0ny-More-Lights.txt', fp.REPO / 'licenses/st0ny-more-lights.txt')
+    tree.add('LICENSES/AzerothCore-spawns.txt', fp.REPO / 'licenses/azerothcore-spawns.txt')   # renderer/server-spawns.tsv
     path = out / f'{top}.zip'
     tree.write_zip(path, stamp)
     return {'platform': WINDOWS_X64 if x64 else platform, 'file': path.name, 'sha256': sha(path), 'bytes': path.stat().st_size,

@@ -108,7 +108,9 @@ Every effect below is on by default and is drawn on top of the game's own frame.
   older drivers (`Install.cmd --backend dxvk2`; on a driver DXVK 3 does not support, install with `--backend dxvk2`, Northlight never switches by itself; a reinstall without `--backend` keeps `dxvk2` or `native`), the system D3D9, or an existing `d3d9.dll`). The
   installer never writes `wow.exe`. It builds the world cache (terrain, models, lamps and fog
   regions) and the lighting art layer from your own client on your machine, about 10-40 minutes and
-  at least 8 GB of RAM; nothing from the game is shipped. The packages bundle their own Python and StormLib, and uninstall restores every change.
+  at least 8 GB of RAM; nothing from the game is shipped. Shop signs and other server-placed decorations come from a
+  bundled spawn list (AzerothCore data, GPL-2.0), so their shadows stay when they are off screen
+  ([details](docs/development.md#server-spawned-objects-in-the-world-cache)). The packages bundle their own Python and StormLib, and uninstall restores every change.
 
 ## Development
 

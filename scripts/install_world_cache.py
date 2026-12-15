@@ -82,6 +82,7 @@ import northlight_paths as fp  # noqa: E402
 fp.use_source_modules()
 import client_archives  # noqa: E402
 import instance_maps  # noqa: E402
+import server_spawns  # noqa: E402
 
 MAPS = ['Azeroth', 'Kalimdor', 'Expansion01', 'Northrend']
 POST = ['lights', 'fog', 'celestial']
@@ -307,12 +308,14 @@ def is_art_layer(archive, without):
     return bool(m and m.group(1) in without)
 
 
-def gather_inputs(client, view, locale, maps, tiles, without):
+def gather_inputs(client, view, locale, maps, tiles, without, spawns=server_spawns.SHIPPED):
     chain = client_archives.chain(client, view, locale, without)
     rows = client_archives.fingerprint(chain, client)['archives']
-    return {'format': FORMAT, 'locale': locale, 'view': view, 'without': without, 'maps': maps, 'tiles': tiles,
-            'archives': [dict(r, archive=r['archive'].lower()) for r in rows], 'sources': source_hashes(),
-            'cache_versions': dict(CACHE_VERSIONS)}
+    inputs = {'format': FORMAT, 'locale': locale, 'view': view, 'without': without, 'maps': maps, 'tiles': tiles,
+              'archives': [dict(r, archive=r['archive'].lower()) for r in rows], 'sources': source_hashes(),
+              'cache_versions': dict(CACHE_VERSIONS)}
+    inputs['server_spawns'] = {'sha256': server_spawns.fingerprint(spawns)}
+    return inputs
 
 
 def _hash(*parts):
@@ -327,7 +330,7 @@ def step_digests(inputs, without=None):
              if not is_art_layer(a['archive'], without)]
     own = builder_revisions(inputs)
     tiles = list(inputs['tiles']) if inputs['tiles'] else None
-    scene = {m: _hash('scene', chain, inputs['locale'], m, tiles, own['scene']) for m in MAPS if m in inputs['maps']}
+    scene = {m: _hash('scene', chain, inputs['locale'], m, tiles, own['scene'], *([inputs['server_spawns']] if 'server_spawns' in inputs else [])) for m in MAPS if m in inputs['maps']}
     digests = {f'scene:{m}': d for m, d in scene.items()}
     digests['lights'] = _hash('lights', list(scene.values()), own['lights'])
     digests['fog'] = _hash('fog', list(scene.values()), own['fog'])
@@ -1369,6 +1372,9 @@ def main(argv=None):
     ap.add_argument('--parts', type=int, choices=range(1, 17), metavar='N',
                     help=f'scene builder processes per map (default: by --jobs, at most {MAX_MAP_PARTS}; 1 = one per map); with --instances, '
                          'for all instance maps together (default: as many as fit into memory)')
+    ap.add_argument('--server-spawns', type=Path, default=server_spawns.SHIPPED, metavar='SOURCE',
+                    help='static server gameobjects (shop signs) to place in the scene: a server-spawns.tsv or an '
+                    'AzerothCore checkout (default: the shipped renderer/server-spawns.tsv)')
     ap.add_argument('--force', action='store_true', help='rebuild everything even when the digests match')
     ap.add_argument('--keep-previous', action='store_true', help='keep the replaced cache as <output>.previous')
     ap.add_argument('--instances', metavar='SPEC', help='only the instance layer on top of the cache in --output: group keys or '
@@ -1384,7 +1390,7 @@ def main(argv=None):
         client = (args.client or fp.client_root()).resolve()
         locale = client_archives.detect_locale(client, args.locale)
         output = (args.output or client / 'world-cache').resolve()
-        inputs = gather_inputs(client, args.archives, locale, args.maps, args.tiles, args.without)
+        inputs = gather_inputs(client, args.archives, locale, args.maps, args.tiles, args.without, spawns=args.server_spawns)
     except (fp.Missing, OSError, ValueError) as e:
         return final('failed', 2, stage='input', error=str(e))
     if args.instances is not None:
@@ -1428,6 +1434,7 @@ def main(argv=None):
 
     common = ['--client', client, '--archives', args.archives, '--locale', locale]
     common += ['--without', args.without] if args.without else []
+    spawns = ['--server-spawns', args.server_spawns]   # the scene builder's option only
     tiles = ['--tiles', *args.tiles] if args.tiles else []
     jobs = args.jobs or max(1, (os.cpu_count() or 2) - 1)
     budget = float('inf') if args.jobs else available_memory() * 0.8
@@ -1440,7 +1447,7 @@ def main(argv=None):
         def scene_spec(m, k, need):
             band, label = (['--band', k, parts], f'-{k + 1}') if parts > 1 else ([], '')
             return ('scene', [fp.tracked('world_scene_builder.py'), '--instanced', '--map', m, *tiles, *band,
-                              '--output', staging, *common], staging / 'logs' / f'scene-{m}{label}.log', m, need,
+                              '--output', staging, *common, *spawns], staging / 'logs' / f'scene-{m}{label}.log', m, need,
                     f'{k + 1}/{parts}' if parts > 1 else None)
         ran = run_parallel([scene_spec(*job) for job in scene_jobs(args.maps, parts, args.job_memory_gb)], jobs, budget)
         failed = list(dict.fromkeys(s.map for s in ran if s.proc.returncode))

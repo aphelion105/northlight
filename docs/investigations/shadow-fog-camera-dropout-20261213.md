@@ -220,3 +220,61 @@ candidate search in step 3. The temporary diagnostics (`EFFECTGATES`, `MASKGATE`
 `EFFECTRUN`, `MASKSAMPLES`, `HAZEINPUTS`/`OUTDOORFOG` transition logs) were
 removed after the cause was found. If a dropout comes back, re-add the gate and
 `EFFECTRUN` logging first; the diff that held them is not kept in the repo.
+
+## Follow-up (14 Dec 2026): two more causes
+
+The dropouts came back after the 13 Dec fixes, at some camera angles at first and
+later with only the player and shop-sign shadows (the replayed actor casters)
+dropping. There were two separate causes.
+
+1. **Occlusion-query pipeline had no mask variant (corrects "Ruled out" above).**
+   The client's occlusion queries use a `fixedfunction` pipeline that writes no
+   colour and no depth. `createMaskVariant` made no variant for it ("blend leaves
+   no effect mark"). So whenever such a draw was in the world pass, the replay
+   counted `missing`, and every static-sun and fog pass was skipped for that pass.
+   A temporary `MASKGAP` log tied every gap to this one pipeline. Fix:
+   `nlvk::maskInert` (`vklayer_logic.h`). A draw that writes neither colour (any
+   attachment) nor depth gets `MaskKind::Inert`, and `replayMasks` skips it rather
+   than counting it as missing. After this fix the angle-dependent dropouts
+   stopped.
+
+2. **Models drawn inline in the pass that clears the world framebuffer.** Each
+   frame the client first runs a pass on the world framebuffer with another
+   render pass (load = clear). That pass is inline and draws terrain and WMOs.
+   Then comes the learned world pass (load = load). When much of the view is
+   empty, the client draws the models inline in the first pass as well. The
+   world pass then holds only a few commands of its own (occlusion queries and
+   one draw) and runs no worker secondaries. The layer injected after the world
+   pass and read only its journal, so it found no models: no haze inputs, an
+   empty mask (debug view 6), and no actor casters (player and signs). Facing
+   direction decides the layout, so this looked like angle- and
+   movement-dependent shadow loss.
+
+   First attempt, abandoned: carrying the first pass's journal to the world pass.
+   In this layout the client spreads frames over its three primaries in no fixed
+   order. Sometimes the world pass is in the same recording as the clearing pass,
+   sometimes in the next recording of that primary, and sometimes a primary gets
+   two of one and none of the other. A carried journal could belong to another
+   frame. Debug view 9 then showed speckled or missing actor shapes, because the
+   replay no longer matched the depth.
+
+   Fix: the effects go in at the end of the clearing pass when it drew models or
+   actors inline (`nlvk::prepassInjects`). There its depth and its draws' data are
+   that frame's. Its journal is copied under `prepassKey` with the world pass's
+   inheritance, because the actor shadow paths take only journals with an
+   inherited render pass. Each injecting pre-pass claims the next world pass
+   without secondaries, which is then skipped (`nlvk::PrepassClaims`, at most 3
+   held). A world pass with secondaries drops the claims. `passBegun` now journals
+   any pass on a learned world framebuffer (`journalWorldPass`). In the next run,
+   injections and skipped world passes matched exactly, view 9 was solid in both
+   directions, and the player shadow stayed on.
+
+**Known limit (not a bug):** actor casters exist only for models the client drew
+this frame. A shop sign far outside the view is culled by the client, so its
+shadow disappears even when the shadow would fall inside the view. A fix would
+need sign casters built from the map data, as the static casters are.
+
+Tests: `maskInert` and `prepassClaims` (`PrepassClaims`, `prepassInjects`,
+`worldFramebuffer`) in `tests/vklayer_logic.cpp`; both failed before the code
+existed. The temporary `MASKGAP`, `GATES`, haze-reject, `SUNAPPLY`, `CARRY` and
+`PREPASS` logging was removed.

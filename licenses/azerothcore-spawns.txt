@@ -1,0 +1,12 @@
+renderer/server-spawns.tsv
+
+Static gameobject spawn rows (guid, map, display id, position, rotation, scale)
+selected from the AzerothCore world database dump (data/sql/base/db_world:
+gameobject, gameobject_template, game_event_gameobject, pool_gameobject).
+
+Source: AzerothCore, https://github.com/azerothcore/azerothcore-wotlk
+License: GNU General Public License, version 2 (GPL-2.0).
+The full license text is at https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+and in the LICENSE file of the AzerothCore repository.
+
+Regenerate with: python renderer/server_spawns.py --server-core <AzerothCore checkout>

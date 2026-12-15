@@ -347,6 +347,7 @@ def decode_blp(b,maximum=128):
 
 
 class Builder:
+    server_spawns={}   # {(map lowercased, x, y): [(uid, model path, matrix, translation)]}: server_spawns.load(), --server-spawns
     def __init__(self,assets,resolve_fixture_emission=True):
         self.resolve_fixture_emission=resolve_fixture_emission
         self.assets=assets;self.meshes={};self.mesh_names={};self.textures={};self.cutout_textures={};self.flat_colors={};self.clamped=set();self.skipped_groups=[];self.skip_bad_groups=False;self.reset()
@@ -661,6 +662,10 @@ class Builder:
                 mesh=self.wmo(path);matrix,translation=placement(entry[2:5],entry[5:8],1.)
                 self.add_mesh(mesh[:3],matrix,translation,'wmo',uid);self.wmo_doodads(mesh[3],mesh[4],entry[15],matrix,translation,uid)
             except (ValueError,FileNotFoundError,IndexError,KeyError) as exc:self.assets.unsupported.add('wmo:'+path+':'+str(exc));self.tile_errors+=1
+        # Static gameobjects the server spawns in this tile (shop signs): M2 casters like the MDDF doodads.
+        for uid,path,matrix,translation in self.server_spawns.get((mapname.lower(),x,y),()):
+            try:self.add_mesh(self.m2(path),matrix,translation,'m2',uid)
+            except (ValueError,FileNotFoundError,IndexError) as exc:self.assets.unsupported.add('server m2:'+path+':'+str(exc))
     def build(self,mapname,x,y,destination):
         self.parse(mapname,x,y)
         if not self.vertices or not self.triangles:raise ValueError('Empty world tile')
@@ -848,10 +853,14 @@ def main():
     p.add_argument('--all-continents',action='store_true');p.add_argument('--output',type=Path,help='default: <client>/world-cache');p.add_argument('--force',action='store_true');p.add_argument('--instanced',action='store_true')
     p.add_argument('--band',nargs=2,type=int,metavar=('K','N'),help='build only part K (0..N-1) of N equal parts of each map\'s tiles (parallel builder processes)')
     p.add_argument('--keep-models',action='store_true',help='with --instanced: do not write a model file that already exists in <output>/models')
+    p.add_argument('--server-spawns',type=Path,metavar='SOURCE',help='place static server gameobjects (shop signs) as casters: server-spawns.tsv or an AzerothCore checkout (server_spawns.py)')
     p.add_argument('--claim',type=Path,metavar='DIR',help='build only the maps this process claims first (DIR/<map>.claim): parallel processes share the maps of one --map list')
     client_archives.add_arguments(p);args=p.parse_args()
     if args.band and not 0<=args.band[0]<args.band[1]:p.error('--band K N needs 0 <= K < N')
     assets=Assets.from_args(args);args.output=args.output or assets.client/'world-cache';builder=InstancedBuilder(assets,args.output,release_exported=True,keep_models=args.keep_models) if args.instanced else Builder(assets);start=time.time()
+    if args.server_spawns:
+        import server_spawns
+        builder.server_spawns=server_spawns.load(args.server_spawns,assets)
     maps=CONTINENTS if args.all_continents else list(dict.fromkeys(args.map))
     for warning in assets.warnings():print(json.dumps({'archive_warning':warning}),flush=True)   # install_world_cache shows these at once
     try:
