@@ -797,6 +797,15 @@ public:
     void enableHybridMrt(bool on,std::chrono::milliseconds warmup={}){hybridEnabled=on;nativeMrt.setHybridShaderWarmup(warmup);}
     void enablePairReuse(bool enabled){reuseNormalPair=enabled;}
     bool hybridRequested()const{return hybridEnabled;}
+    template<class Mirror> bool retainedModel(const Mirror& m,IDirect3DSurface9* depth,IDirect3DVertexShader9* original)const{
+        return reuseNormalPair&&hybridStartedFor(depth)&&pending.empty()&&nativeMrt.acceptingHybrid()&&
+            nativeMrt.heldModel(m,surface,frameTarget,depth,width,height,original);
+    }
+    void finishRetainedModel(HRESULT result){
+        ++knownTargets;++hybridAttempts;
+        nativeMrt.noteHeldModel(result);
+        if(SUCCEEDED(result)){++hybridWritten;++nativeCommittedPackets;++draws;}
+    }
     bool hybridStarted()const{return hybridDepth!=nullptr;}
     bool hybridStartedFor(IDirect3DSurface9* depth)const{return hybridEnabled&&deferred&&depth&&hybridDepth==depth&&!bad;}
     bool mayWriteNativeMrt()const{return hybridEnabled||(!bad&&surface&&frameTarget&&nativeMrt.accepting());}

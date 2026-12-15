@@ -947,6 +947,21 @@ public:
 #include "extension_raw_methods.inl"
 
     ExtensionDevice(IDirect3DDevice9* device,DeviceMirror* mirror):MirrorDevice(device,mirror){}
+    // The caller already owns the gate and has checked both retained programs
+    // and the sole auxiliary attachment. A normal draw would drain them here.
+    bool retainedNormalState()const{
+        return m->heldByThisThread()&&m->active()&&m->gate.exclusive.load(std::memory_order_relaxed)&&
+            indexedPairOwner!=this&&!rawActive()&&!m->targetWrites&&!m->pixelShaderWrites&&
+            !m->materialRun.backend&&!m->materialRun.busy&&!m->deferredUnmarkCount&&m->programmableVS&&
+            m->normalPair.backend==real&&m->deferredTargetDevice==real;
+    }
+    HRESULT retainedNormalDraw(D3DPRIMITIVETYPE type,INT base,UINT minimum,UINT vertices,UINT start,UINT count){
+        Guard lock(m->gate);
+        const auto serial=m->mutations;
+        const auto hr=real->DrawIndexedPrimitive(type,base,minimum,vertices,start,count);
+        m->afterDraw(false,serial!=m->mutations);accepted(hr);
+        return hr;
+    }
     template<size_t N> bool reuseUnmark(const NorthlightNameStencil::Set (&states)[N],DWORD (&previous)[N]){
         if(!m->deferredUnmarkCount||!m->heldByThisThread()||!m->active()||indexedPairOwner==this)return false;
         for(size_t i=0;i<N;++i){

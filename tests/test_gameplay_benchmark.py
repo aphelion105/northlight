@@ -1315,6 +1315,12 @@ class StressRouteTests(unittest.TestCase):
         self.assertEqual(result['sampled_frames'], 1)
         self.assertEqual(result['verified_fraction'], .3)
         self.assertEqual(result['mean_issue_ms'], .1)
+        spell = line.replace('original=10', 'original=9') + ' deferred=1 deferredProposals=1'
+        self.assertEqual(bench.early_crowd_visibility([spell], timing)['total']['deferredProposals'], 1)
+        for invalid in (spell.replace('original=9', 'original=10'), spell.replace('verified=3', 'verified=2'),
+                        spell.replace('deferredProposals=1', 'deferredProposals=2'), spell.replace('hidden=4', 'hidden=3')):
+            with self.assertRaises(ValueError):
+                bench.early_crowd_visibility([invalid], timing)
         group = line.replace('CROWD_EARLY', 'CROWD_PACKED').replace('queries=6', 'queries=1')
         packed = bench.early_crowd_visibility([line, group], timing, packed=True)
         self.assertEqual(packed['mean_query_count'], 1)

@@ -386,7 +386,7 @@ struct Base{
     MirrorStateMock mirrorState;
     std::unique_ptr<BumpMock> autoBump;struct{bool capsHalved()const{return false;}}memoryGuard;
     struct{unsigned ends=0;void endBatch(){++ends;}const void* nativePixel()const{return nullptr;}}effectCoverage;
-    struct Hybrid {bool ordinary=false;} hybrid;
+    struct Hybrid {bool ordinary=false,direct=false,resident=false;} hybrid;
     Hybrid* hybridNormalDraw=nullptr;
     bool packetReady=false;
     bool ordinaryActor()const{return hybridNormalDraw&&packetReady;}

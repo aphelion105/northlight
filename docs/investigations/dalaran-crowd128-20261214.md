@@ -1152,6 +1152,68 @@ In control, candidate, candidate, control order the runs measured
 Both orders favored the new route. The control builds varied between
 launches, so the two adjacent experiments cannot be added together.
 
+### Retaining the active model programs and normal target
+
+The opaque indexed route can reuse a pair of shaders that Northlight has
+already installed for color and normals. The x86 device must own the
+mirror exclusively, with the same depth, color, viewport, slot-one
+target and shader identities. The light variant must already support all
+eight slots. A material operation, pending normal work, canopy override,
+unsupported depth or alpha state, or extra receiver work keeps the full
+submission path. The permission is consumed once. Each draw still uses
+the current pose, light constants, stencil and geometry.
+
+A diagnostic build checked the real vertex shader, pixel shader and
+slot-one target at 2,246,400 proposed submissions. All matched. In
+three private launches with alternating 16-frame blocks, 31 of 34
+pairs favored the shortcut. The 442 central intervals per arm averaged
+25.897 and 25.339 ms. Two subsequent draws with changed skin poses in
+the native D3D9 fixture reproduced the original color and normal bytes.
+The fixture also rejects an incompatible depth or alpha state.
+
+Four independent launches in candidate, control, control, candidate
+order gave 39.37, 38.29, 38.15 and 40.41 FPS. The pooled result moved
+from 38.218 to 39.891 FPS. After making the permission single-use and
+fixing spell accounting, we reversed the order and repeated the test.
+Both series used the default path on the private desktop, with 128
+equipped actors, 3840 × 2160, Quality, one sample, native x86 D3D9,
+`gxFixLag=1`, effects enabled and no cap or experimental switches.
+
+| Series | Control / candidate intervals | FPS | Mean ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| First, BAAB | 763 / 797 | 38.218 → 39.891 | 26.166 → 25.068 | 29.655 → 27.246 |
+| Single-use guard, ABBA | 568 / 586 | 28.412 → 29.333 | 35.197 → 34.092 | 41.417 → 39.900 |
+
+The second series measured 29.10, 29.84, 28.83 and 27.72 FPS.
+System-wide CPU usage samples reached 67–73% during this repeat.
+Both adjacent pairs favored the candidate. Keep the two series separate
+because the control slowed substantially between them.
+
+### Deferred spells during camera visibility checks
+
+An initial video run failed its diagnostic check. An individual sample
+proposed 114 rejections, but only 104 had a physical draw in that
+transaction. The spell layer had queued some of the work. The probe now
+records an explicitly deferred spell separately and withdraws its
+proposal, including any rectangle prepared for the packed query. It
+still requires a completed zero-sample witness for every remaining
+candidate. The full-rate trial excludes possible read-only spell draws
+before rejection.
+
+A disposable build shortened the probe period from 31 to 9 frames to
+force overlap. The timed window contained 16 deferred individual and
+11 deferred packed proposals. All 4,597 individual and 4,286 packed
+candidates completed with zero visible samples and zero errors. The
+normal period remains 31 frames.
+
+Two further private recordings each covered 310 frames at 1920 × 1080
+from the 4K scene. The full-rate audit verified 26,170 proposals with
+zero visible, unknown or failed results. The largest one-frame luma
+transient in this recording covered 2,601 pixels (0.125%). Adjacent
+frames showed equipment glow and armor motion. No large transient
+deformation was observed in this stationary view. Video runs are
+excluded from timing comparisons.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

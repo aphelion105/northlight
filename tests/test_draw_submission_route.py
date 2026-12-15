@@ -71,10 +71,11 @@ struct Model {
     struct HybridNormalDraw {
         struct {IDirect3DVertexShader9* p=nullptr;} shader;
         int handoff=0;
-        bool submitted=false,written=false,ordinary=false;
+        bool submitted=false,written=false,ordinary=false,direct=false,resident=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
     bool ordinaryActor()const{return hybridNormalDraw&&hybridNormalDraw->ordinary;}
+    template<class... T> HRESULT retainedNormalDraw(T...){assert(false);return HRESULT(-1);}
     bool fusedMaterial=false,canopyPatch=false;
     unsigned normalProof=0;
     IDirect3DVertexShader9 materialVertex;

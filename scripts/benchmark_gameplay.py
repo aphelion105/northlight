@@ -442,9 +442,14 @@ def early_crowd_visibility(lines, timing, *, packed=False):
             if not timing['first_present'] <= frame <= timing['last_present']:
                 continue
             data = {key: int(row[key]) for key in keys}
+            data['deferred'] = int(row.get('deferred', 0))
+            data['deferredProposals'] = int(row.get('deferredProposals', 0))
         except (KeyError, ValueError) as error:
             raise ValueError('Missing early crowd counters') from error
         if (frame in seen or min(data.values()) < 0 or data['captured'] > data['sampled'] or
+                data['deferredProposals'] > data['deferred'] or
+                data['original'] + data['deferred'] > data['sampled'] or
+                data['candidates'] + data['deferredProposals'] > min(data['hidden'], data['contained']) or
                 not data['queries'] <= data['issued'] <= data['queries'] * (8 if packed else 1) or
                 not data['projected'] <= data['bounded'] <= data['sampled'] <= data['eligible'] or
                 not data['candidates'] <= data['hidden'] <= data['ready'] <= data['issued'] or

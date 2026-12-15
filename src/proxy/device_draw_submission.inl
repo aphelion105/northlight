@@ -1,5 +1,6 @@
 // Coordinates the single native submission and its capture and replay adapters.
-    template<class Capture,class Draw> HRESULT drawHook(D3DPRIMITIVETYPE t,UINT count,Capture capture,Draw draw,bool* nativeSky=nullptr,bool* skyCaptured=nullptr,[[maybe_unused]] const NorthlightAutoDisplacement::Args* geometry=nullptr){
+    template<class Capture,class Draw> HRESULT drawHook(D3DPRIMITIVETYPE t,UINT count,Capture capture,Draw draw,bool* nativeSky=nullptr,bool* skyCaptured=nullptr,
+                                                       [[maybe_unused]] const NorthlightAutoDisplacement::Args* geometry=nullptr,bool* spellDeferred=nullptr){
 #ifdef NORTHLIGHT_WATER
         cooperativeSurfaceDraw=WaterHostLiquidUnknown;
         cooperativeDrawArgs=geometry;
@@ -67,7 +68,10 @@
             extensionWork("world quest marker",[&]{questMarkerDraw=worldQuestMarker(count);});
         if(opaquePacket&&!failed){
             // Spell hazards and the name/receiver stencil still see the draw.
-            if(spellOn&&spellGate()&&spellDraw(false,false))return D3D_OK;
+            if(spellOn&&spellGate()&&spellDraw(false,false)){
+                if(spellDeferred)*spellDeferred=true;
+                return D3D_OK;
+            }
             return nameMaskDraw(false,false,nativeDraw);
         }
         NorthlightParticleCapture::Prepared particle;
@@ -75,6 +79,7 @@
         const bool skyFlashCaptured=!particleSkipped&&captureSkyFlash(skyboxFlash,draw);
         if(!skyFlashCaptured&&mayPrepareParticleDraw(t,count,particleSkipped))extensionWork("particle light capture",[&]{particle=prepareParticleDraw(particleSkipped);});
         if(spellOn&&spellGate()&&spellDraw(claimed||mist||blobOriginal||shadowSwapOriginal,rainBlend||mist)){
+            if(spellDeferred)*spellDeferred=true;
             submitParticleDraw(particle,true,true);return D3D_OK;
         }
         skyLayersReplay(skyRole,!claimed&&!mist,draw);

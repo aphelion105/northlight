@@ -59,6 +59,7 @@ struct Ext {
  HRESULT DrawPrimitive(D3DPRIMITIVETYPE t,UINT start,UINT count){return draw(0,t,0,0,0,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
  HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE t,INT base,UINT minimum,UINT vertices,UINT start,UINT count){return draw(1,t,base,minimum,vertices,start,count,nullptr,D3DFMT_UNKNOWN,nullptr,0);}
  void observeIndexedStencil(D3DRENDERSTATETYPE){assert(false);}
+ template<class... T> HRESULT retainedNormalDraw(T...){assert(false);return E_FAIL;}
  HRESULT DrawPrimitiveUP(D3DPRIMITIVETYPE t,UINT count,const void* data,UINT stride){return draw(2,t,0,0,0,0,count,nullptr,D3DFMT_UNKNOWN,data,stride);}
  HRESULT DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE t,UINT minimum,UINT vertices,UINT count,const void* indices,D3DFORMAT format,const void* data,UINT stride){return draw(3,t,0,minimum,vertices,0,count,indices,format,data,stride);}
 };
@@ -112,7 +113,7 @@ struct Base {
  struct HybridNormalDraw {
   struct {IDirect3DVertexShader9* p=nullptr;} shader;
   NorthlightAutoDisplacement::CaptureSource handoff;
-  bool submitted=false,written=false,terrain=false;
+  bool submitted=false,written=false,terrain=false,direct=false,resident=false;
  };
  HybridNormalDraw* hybridNormalDraw=nullptr;
  DWORD drawRenderState(D3DRENDERSTATETYPE)const{return 0;}

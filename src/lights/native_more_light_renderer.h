@@ -70,6 +70,11 @@ public:
     }
     void limits(unsigned models,unsigned terrain){modelLimit=std::clamp(models,4u,8u);terrainLimit=std::clamp(terrain,3u,8u);}
     void deviceReset(){restoreFailed=false;}
+    bool alreadyExpandedModel(IDirect3DVertexShader9* original,IDirect3DVertexShader9* variant)const{
+        if(restoreFailed||modelLimit!=8||kind(original)!=Kind::Model)return false;
+        const auto i=derived.find(variant);
+        return i!=derived.end()&&i->second->kind==Kind::Model&&!i->second->expanded;
+    }
     IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9* source,IDirect3DVertexShader9* bound){
         const auto it=sources.find(source);
         if(it==sources.end()||it->second->kind!=Kind::Model||it->second->expanded!=bound)return nullptr;

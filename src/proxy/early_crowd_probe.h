@@ -47,6 +47,7 @@ class NorthlightEarlyCrowdProbe {
         unsigned eligible=0,sampled=0,captured=0,bounded=0,projected=0;
         unsigned issued=0,queries=0,ready=0,hidden=0,contained=0,candidates=0,errors=0;
         unsigned verified=0,visible=0,unknown=0,original=0,zero=0,projectedZero=0,repeated=0;
+        unsigned deferred=0,deferredProposals=0;
         unsigned long long issueNs=0,checkNs=0;
     };
     struct Pass {
@@ -498,6 +499,18 @@ public:
                 source,s.eligible,s.queries,s.issued,s.ready,s.hidden,s.bounded,s.candidates,skipped,retained,singles,weighted,s.errors);
         }
     }
+    // A deferred spell executes later against a different depth transaction.
+    // It cannot supply an immediate occlusion witness or seed a packed skip.
+    void deferredSpell(const Sample& sample){
+        if(phase==Plan||full())return;
+        auto& pass=active();auto& s=pass.slots[sample.index];
+        if(s.checked){++pass.stats.errors;return;}
+        ++pass.stats.deferred;
+        if(!s.candidate)return;
+        ++pass.stats.deferredProposals;
+        s.candidate=false;--pass.stats.candidates;
+        if(&pass==&individual)packed.slots[sample.index].proposal={};
+    }
     template<class Draw> HRESULT verify(IDirect3DDevice9* d,const Sample& sample,bool worldDepth,Draw draw){
         if(phase==Plan)return draw();
         auto& pass=active();auto& s=pass.slots[sample.index];
@@ -532,10 +545,11 @@ public:
                     }
                 }
             }
-            log("%s frame=%u eligible=%u sampled=%u captured=%u bounded=%u projected=%u issued=%u queries=%u ready=%u hidden=%u contained=%u candidates=%u verified=%u visible=%u unknown=%u errors=%u original=%u zero=%u projectedZero=%u issueNs=%llu checkNs=%llu repeated=%u",
+            log("%s frame=%u eligible=%u sampled=%u captured=%u bounded=%u projected=%u issued=%u queries=%u ready=%u hidden=%u contained=%u candidates=%u verified=%u visible=%u unknown=%u errors=%u original=%u zero=%u projectedZero=%u issueNs=%llu checkNs=%llu repeated=%u deferred=%u deferredProposals=%u",
                 pass==&packed?"CROWD_PACKED":"CROWD_EARLY",pass->source,stats.eligible,stats.sampled,stats.captured,stats.bounded,stats.projected,
                 stats.issued,stats.queries,stats.ready,stats.hidden,stats.contained,stats.candidates,stats.verified,stats.visible,
-                stats.unknown,stats.errors,stats.original,stats.zero,stats.projectedZero,stats.issueNs,stats.checkNs,stats.repeated);
+                stats.unknown,stats.errors,stats.original,stats.zero,stats.projectedZero,stats.issueNs,stats.checkNs,stats.repeated,
+                stats.deferred,stats.deferredProposals);
             pass->source=0;
         }
     }

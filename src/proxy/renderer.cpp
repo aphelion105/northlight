@@ -1946,6 +1946,7 @@ private:
         NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> shader;
         NorthlightAutoDisplacement::CaptureSource handoff;
         bool submitted=false,written=false,terrain=false,ordinary=false;
+        bool direct=false,resident=false;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         NorthlightModelPacketTrial::Draw packet;
 #endif
@@ -1976,6 +1977,25 @@ private:
         auto* original=hybridNormalDraw->shader.p;
         auto& written=hybridNormalDraw->written;
         const bool terrain=hybridNormalDraw->terrain;
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        // The ordinary indexed path has already applied stencil, AO and
+        // native receiver ownership. Keep the parked normal pair in place
+        // only if the remaining material and light steps are identities.
+        const auto& pair=mirrorState.normalPair;
+        if(std::exchange(hybridNormalDraw->direct,false)&&!terrain&&!indexedCoverageDraw&&pair.backend&&
+           !world->ownsNativeExtra()&&nativeMoreLights&&ext->retainedNormalState()&&
+           modelNormals->retainedModel(mirrorState,worldDepth,original)&&
+           prove(original,original,pair.pixel)==NorthlightNativeModelNormals::PairValid&&
+           nativeMoreLights->alreadyExpandedModel(original,pair.installedVertex)&&
+           (!mirrorState.textureKnown[0]||!NorthlightTreeCanopy::contains(mirrorState.textures[0]))){
+            hybridNormalDraw->resident=true;
+            const HRESULT result=draw();
+            hybridNormalDraw->resident=false;
+            written=SUCCEEDED(result);
+            modelNormals->finishRetainedModel(result);
+            return result;
+        }
+#endif
         if(!sampledDrawTimers())return modelNormals->hybridDraw(draw,original,prove,written,terrain);
         LONGLONG submitTime=0,hybridTime=0;
         HRESULT result;
@@ -5585,7 +5605,11 @@ public:
             hybridNormalDraw->packet.direct=true;
 #endif
             effectCoverage.endBatch();
-            return world->captureNativeSceneDraw(frame,count,[&]{return nativeLocalSubmit(final);});
+            auto& model=*hybridNormalDraw;
+            model.direct=true;
+            return world->captureNativeSceneDraw(frame,count,[&]{
+                return nativeLocalSubmit([&]{return model.resident?submit():final();});
+            });
         }
 #endif
         return hdrDraw([&]{
@@ -5729,6 +5753,7 @@ public:
            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE)==D3DZB_TRUE&&
            worldDepthBound()&&!earlyCrowd.begin(real,frame,early,[&]{return knownWorldViewport();})){failed=true;return E_FAIL;}
         if(early.beforeCapture&&t==D3DPT_TRIANGLELIST&&
+           !(earlyCrowd.full()&&spellOn&&spell.armed()&&!drawRenderState(D3DRS_ZWRITEENABLE))&&
 #ifdef NORTHLIGHT_WATER
            !(cooperativeWater.sceneryPoses&&cooperativeWater.sceneryPoses->waiting)&&
 #endif
@@ -5791,9 +5816,12 @@ public:
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
             if(hybrid&&hybrid->packet.proposed)++hybrid->packet.submissions;
 #endif
+            auto submit=[&]{
+                if(hybrid&&hybrid->resident)return ext->retainedNormalDraw(t,base,min,vertices,start,count);
+                return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
+            };
 #ifdef NORTHLIGHT_PROFILE_BUILD
             auto physical=[&]{
-                auto submit=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
                 if(early.active()&&!earlyCrowd.full())return earlyCrowd.verify(real,early,worldDepthBound(),submit);
                 auto repeat=[&]{return real->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
                 return probeCrowd&&crowdVisibility.take(frame)?crowdVisibility.submit(real,frame,count,crowdKind,
@@ -5808,7 +5836,7 @@ public:
             }
             return measured();
 #else
-            return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);
+            return submit();
 #endif
         };
         auto coveredSerial=[&]{
@@ -5824,6 +5852,7 @@ public:
         // A logical call may take a fused path or run several physical draws.
         // Audit the entire region that the camera shortcut would bypass.
         auto original=[&]{
+        bool spellDeferred=false;
 #endif
         const auto result=drawHook(t,count,[&](IDirect3DVertexShader9* vs){
 #ifdef NORTHLIGHT_PROFILE_BUILD
@@ -5834,7 +5863,14 @@ public:
             if(early.active()&&!early.beforeCapture)earlyCrowd.observe(real,*world,early,prior,vs,autoBump->captureSources(),geometry.draw,
                 static_cast<NorthlightAutoDisplacement::CaptureSource*>(nullptr),mirrorState);
 #endif
-        },draw,&nativeSky,&skyCaptured,&geometry);
+        },draw,&nativeSky,&skyCaptured,&geometry
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        ,&spellDeferred
+#endif
+        );
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(spellDeferred&&early.active())earlyCrowd.deferredSpell(early);
+#endif
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         if(hybrid&&hybrid->packet.proposed)modelPackets.finish(hybrid->packet,SUCCEEDED(result)&&!failed&&!nativeSky&&!skyCaptured);
 #endif
