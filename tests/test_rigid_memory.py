@@ -31,8 +31,10 @@ checks['copies own their constant bank, rebase bone rows and publish a complete 
 checks['opaque copies hold no texture; no game VB/IB is held']=('c.texture.reset(p.cutoff>=0?p.texture:nullptr);' in m and re.search(r'(p|c)(\.|->)(stream|index)\b',m) is None)
 checks['at most 4096 replays, outside quota/radius/fate']=('if(replays.size()+e.payload.draws.size()>=4096' in inject and 'p->fateSlot=-1;' in inject
     and 'p->shadowSkinned=p->shadowSelected=true;' in inject)
-checks['cleared in releaseGPU (reset() calls it), trimMemory, on a map change and with shadows off']=('staticCasters.settle();\n        rigidMemoryClear();' in w
-    and re.search(r'void reset\(bool preserveCaptureSources=false\)\{[^\n]*releaseGPU\(true\);',w) is not None and 'rigidMemoryClear(); /* 0.3.172' in g[g.index('MemoryTrim trimMemory('):g.index('void setMemoryPressure')]
+release=w[w.index('void releaseGPU(bool keepMesh=false)'):w.index('void reset(bool preserveCaptureSources=false)')]
+reset=w[w.index('void reset(bool preserveCaptureSources=false)'):w.index('std::vector<std::string> deferredLines;')]
+checks['cleared in releaseGPU (reset() calls it), trimMemory, on a map change and with shadows off']=('staticCasters.settle();\n        rigidMemoryClear();' in release
+    and 'releaseGPU(true);' in reset and 'rigidMemoryClear(); /* 0.3.172' in g[g.index('MemoryTrim trimMemory('):g.index('void setMemoryPressure')]
     and 'if(lastRequest.map!=rigidMap){rigidMemoryClear();' in m and 'if(!effects.shadows){rigidMemoryClear();return;}' in m)
 checks['never the static cache']=all(n not in m for n in ('staticCasters','shadowCacheKey','invalidateShadowCache','staticSignature'))
 checks['observes every captured skinned group; bodies are the non-rigid ones; identity by mixShape']=('if(!p.shadowSkinned)continue;' in m and 'rigidBodies.insert(' in m
@@ -46,7 +48,11 @@ checks['0.3.173 drawn test: only with entries, right after the shader lookup, be
     and capture.index('const auto& metadata=*found;')<capture.index(drawn)<capture.index('if(replays.size()>=4096)')<capture.index('if(replaySnapshots.captureExhausted(priority))')
     and capture.index(drawn)<capture.index('D3DRS_ALPHABLENDENABLE')<capture.index('constantEpochSource.borrow(bank,first,4)')
     <capture.index('GetVertexShaderConstantF(first,projectionScratch,4)'))
-checks['drawn test reuses the mirror-answered palette rows of drawRoot (one read site), bone 0 at c31']=(w.count('GetVertexShaderConstantF(UINT(program->second->paletteBase),rows,3)')==1
+palette=w[w.index('Program* paletteRows('):w.index('bool drawRoot(')]
+checks['drawn test reuses the mirror-answered palette rows of drawRoot (one read site), bone 0 at c31']=(
+    palette.index('const UINT first=UINT(program->second->paletteBase);') < palette.index('borrowKnownVertexFloats(first,3)')
+    < palette.index('std::memcpy(rows,known,3*sizeof(*known));return program->second.get();')
+    < palette.index('GetVertexShaderConstantF(first,rows,3)') and w.count('GetVertexShaderConstantF(first,rows,3)')==1
     and 'float rows[12];const auto* program=paletteRows(shader,rows);if(!program)return false;' in w and 'const auto* program=paletteRows(shader,rows);' in m and 'program->paletteBase!=31' in m)
 observe=m[m.index('    void rigidMemoryObserve(){'):m.index('    void rigidMemoryInject(){')]
 checks['key set rebuilt after store every capture frame, cleared with the memory; drawn marks per frame']=(observe.index('rigidMemory.store(o,rigidCopy(n),now);')<observe.index('rigidDrawKeysRebuild();')

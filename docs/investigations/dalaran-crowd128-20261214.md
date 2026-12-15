@@ -1024,6 +1024,67 @@ build increased mean frame time by 1.11 ms over ten paired blocks.
 The timing comparison above excludes this experiment. Effect switches
 alone cannot certify full emitter or reflection coverage.
 
+### Spreading out camera query refreshes
+
+A private experiment replaced the two full refresh frames every 128
+frames with a rotating set of up to 32 draw positions. New proposals had
+individual depth tests, separate from established groups. All 37,057
+sampled proposals produced zero visible samples when the original draws
+were submitted. The audit's peak query count fell from 3,279 to 259.
+In a separate BAAB timing series with actual culling, the average number
+of camera submissions skipped per frame changed from 1,208 to 1,232.
+Mean Present FPS fell from 37.60 to 36.37. The experiment was removed.
+
+### Overlapping actor selection with the remaining scene draws
+
+The native x86 renderer now starts a second job when it dispatches the
+early bounds calculation. The replay thread copies the current prepared
+skinned draws and the selection history for the worker.
+The worker runs the same radius, attachment and
+budget policy as the serial path. Only the replay thread can publish its
+result. It checks the frame, capture order and count, preparation serial,
+eye, pivot, radius, budget and floating-point mode. A late capture or
+changed input keeps the serial selection. Pressure, reset and teardown
+drain the job before releasing its storage.
+
+One audit under memory pressure took the fallback for the entire run.
+In a separate run, all 361 measured frames used the worker. A serial
+reference initialized with the same history agreed on 593,845 draw
+decisions and 371,108 actor groups, including the player, attachment and
+outside-radius classifications. An actor group is a group of draw calls.
+The scene had 128 equipped characters.
+
+Three paired timing runs alternated 16-frame blocks. With the first
+three intervals of each block excluded, 31 pairs averaged 27.188 ms
+serial and 27.089 ms speculative. The worker won only 13 pairs. A second
+build measured the selection directly. Serial selection averaged 278 µs.
+With the worker, copying the inputs took 21 µs. The worker ran for
+274 µs and the join took less than 1 µs. All 181 measured jobs were
+complete by the join. The larger 791 µs observation in the earlier
+renderer profile included the diagnostic work.
+
+Eight separate launches used default logic without trial switches or
+RenderProfile. The private x86 client ran native D3D9 with 128 equipped
+characters, 4K Quality, one sample, the effects enabled, both frame caps
+at zero and `gxFixLag=1`. The control used `02fa3cab`.
+
+| Order | Control FPS | Worker FPS | Control p95 ms | Worker p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| BAAB | 36.83 | 37.17 | 28.84 | 28.59 |
+| ABBA | 37.074 | 37.076 | 28.74 | 28.65 |
+| Pooled (1,475 / 1,484 intervals) | 36.95 | 37.12 | 28.83 | 28.62 |
+
+The CPU work moved off the replay thread. The second series showed
+almost identical throughput, so the small pooled FPS increase may be
+noise. These runs remain below 55 FPS.
+
+A separate private recording enabled the combined camera, material and
+pose trial. It skipped 439,499 camera submissions during the timed window.
+Across 310 downsampled 1920 × 1080 frames the peak transient count was
+1,832 pixels in frame 2266. The busiest region in frames 2265–2267 showed
+animated equipment and moving glow with intact character silhouettes.
+This stationary-camera check cannot exclude small or sustained errors.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

@@ -148,6 +148,10 @@
     // Before the bounds cache or the packets change outside render(): the job's
     // results are discarded (the packets still hold cleared bounds).
     void replayBoundsAbandon(){
+        if(crowdChoice){
+            crowdChoice->cancel(replayJobs_);
+            if(memoryPressure)crowdChoice.reset();
+        }
         replayBoundsResolved=false;
         if(!replayBoundsWorker.pending())return;
         replayBoundsWorker.finish(true);

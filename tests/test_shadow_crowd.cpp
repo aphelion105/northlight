@@ -12,6 +12,7 @@ struct CrowdClock {
 #include "crowd_camera_bounds.h"
 #include "model_packet_trial.h"
 #include "crowd_coverage_plan.h"
+#include "crowd_shadow_choice.h"
 #include "point_light_shadow.h"
 #include <cassert>
 #include <cstdio>
@@ -72,6 +73,59 @@ static void earlyShadowBounds(){
     prediction.reset();
     packets.resize(count-1);
     assert(!prediction.finish(21,packets,packets.size(),false)&&!prediction.ready(packets.size()));
+}
+
+static void earlyShadowChoice(){
+    namespace Policy=NorthlightActorShadowSelection;
+    struct Output {Policy::Draw item;};
+    std::vector<Output> outputs(256);
+    NorthlightJobs::System jobs;
+    NorthlightCrowdShadow::Choice choice;
+    Policy::Scratch scratch,referenceScratch;
+    Policy::History history,reference;
+    Policy::Result result;
+    std::vector<Policy::Draw> draws;
+    float eye[3]{},pivot[3]{0,8,0};
+    Policy::Radius radius{40,eye,true,true};
+    const unsigned count=unsigned(outputs.size());
+    const auto start=[&](unsigned frame){
+        return choice.start(jobs,frame,count,outputs.data(),count,history,65536,radius.yards,eye,pivot);
+    };
+    const auto take=[&](unsigned frame,unsigned n){
+        return choice.adopt(jobs,frame,n,65536,radius,pivot,history,draws,scratch,result);
+    };
+    assert(!start(0)&&jobs.start(4));
+    for(unsigned frame=1;frame<=60;++frame){
+        draws.clear();
+        for(unsigned i=0;i<count;++i){
+            Policy::Draw item;
+            item.index=i;item.group=i;item.key=i+1;item.bytes=1024;
+            item.known=true;item.rigid=i%2;item.bone=item.rigid?1.f:0.f;
+            item.at[0]=float(int(i/2)%16-8);item.at[1]=float(i/32)*8.f+float(frame)*.05f;
+            item.distanceSquared=item.at[0]*item.at[0]+item.at[1]*item.at[1];
+            outputs[i].item=item;draws.push_back(item);
+        }
+        assert(start(frame)&&!start(frame));
+        auto expected=draws;
+        const auto check=Policy::choose(expected,referenceScratch,65536,reference,false,pivot,Policy::active(),&radius);
+        assert(take(frame,count)&&!take(frame,count));
+        assert(history.size()==reference.size()&&history.selfHold()==reference.selfHold());
+        assert(result.kept==check.kept&&result.dropped==check.dropped&&result.toggles==check.toggles);
+        assert(scratch.actors.size()==referenceScratch.actors.size());
+        for(unsigned i=0;i<count;++i)assert(draws[i].keep==expected[i].keep);
+        for(size_t i=0;i<scratch.actors.size();++i){
+            const auto& a=scratch.actors[i];const auto& b=referenceScratch.actors[i];
+            assert(a.self==b.self&&a.body==b.body&&a.outside==b.outside);
+        }
+    }
+    const auto* original=draws.data();
+    assert(start(61)&&!take(62,count));
+    assert(start(62)&&!take(62,count+1));
+    assert(start(63));eye[1]=1;assert(!take(63,count));eye[1]=0;
+    assert(start(64));pivot[2]=1;assert(!take(64,count));pivot[2]=0;
+    assert(start(65));radius.yards=20;assert(!take(65,count));
+    assert(start(66));choice.cancel(jobs);assert(!take(66,count));
+    assert(original==draws.data()&&history.size()==reference.size());
 }
 
 static void cameraCoverage(){
@@ -378,6 +432,7 @@ static void weightedEntryBounds(){
 
 int main(){
     earlyShadowBounds();
+    earlyShadowChoice();
     {
         using Trial=NorthlightModelPacketTrial;
         Trial verify{Trial::Verify},submit{Trial::Submit},rotate{Trial::Rotate};

@@ -899,6 +899,16 @@ shadows. Both paths preserve the original draw and coverage. Unknown
 state, material overlays, water and diagnostic draws retain the general
 route. See the [Dalaran comparison](investigations/dalaran-crowd128-20261214.md#native-capture-decisions-for-blended-and-opaque-geometry).
 
+For large native x86 crowds the early bounds job can also start actor
+selection from the joined preparation records. The worker runs the
+existing shadow policy on its own history. The render thread publishes
+its decisions only if the capture list and camera still match and
+preparation required no resynchronization. Settings changes, interrupted
+captures and reset discard pending work. The next frame always observes
+the last committed history.
+[Selection job](../src/replay/crowd_shadow_choice.h) ·
+[Policy](../src/shadows/actor_shadow_selection.h)
+
 On x64 DXVK, the producer captures the verified client's camera, view stack,
 sky lighting and native shadow state at the existing draw triggers. The replay
 owner reads those fields from the matching snapshot, which expires at Present

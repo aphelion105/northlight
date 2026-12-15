@@ -147,6 +147,7 @@
 #include "fog_cloud_noise.h"
 #include "gpu_budget.h" // 0.3.200 (gpu budget)
 #include "job_system.h" // 0.3.200 (jobs)
+#include "crowd_shadow_choice.h"
 #include "sun_hue.h"
 #include "replay_constant_ranges.h"
 #include "replay_pose_groups.h"
@@ -893,6 +894,7 @@ private:
     NorthlightVertexDeclarations::Cache declarationCache;
     NorthlightReplayBounds::Cache replayBoundsCache;
     std::unique_ptr<NorthlightCrowdShadow::Prediction> crowdBounds;
+    std::unique_ptr<NorthlightCrowdShadow::Choice> crowdChoice;
     NorthlightReplayMetadata::Cache<NorthlightReplayBounds::Prepared,IDirect3DVertexShader9,IDirect3DVertexDeclaration9> replayBoundsMetadata;
     std::unordered_set<IDirect3DVertexShader9*> terrainShaders;
     // Live terrain has float positions and zero UVs; its shadow shaders never read a normal.
@@ -1767,6 +1769,7 @@ public:
     ~WorldRenderer(){prepareWorker.join(); /* 0.3.179: first: an abandoned worker may still be inside a record */
         stopWorker();if(updateProfile)updateProfile->reset("shutdown");std::atomic_store(&gpuScene->workerPreparation,std::shared_ptr<void>{});releaseGPU();for(auto& p:captureShaders)drop(p.second.replacement);}
     void actorSettingsChanged(){
+        if(crowdChoice)crowdChoice->cancel(replayJobs_);
         // Actor controls change dynamic caster coverage, not the shared scene,
         // static maps, GI, terrain/replay buffers or world/fog shader programs.
         actorMaps.settingsChanged();
@@ -1809,6 +1812,7 @@ public:
         screenResourceRetry=false;
         NorthlightMemoryProfile::store().invalidateGpu();resourceMemoryProfileAt=0;
         materialPixelAudit.reset();replayBoundsAbandon();releaseReplayProbe();
+        crowdChoice.reset();
         if(crowdBounds)crowdBounds->reset();
 
         // Drain workers before invalidating the replay inputs they can read.
@@ -4270,7 +4274,16 @@ public:
             prepareJoin();
             replayBoundsBegin();
             replayBoundsKick(crowdBounds.get());
-            if(replayBoundsWorker.pending())crowdBounds->issued(context.inverseView);
+            if(replayBoundsWorker.pending()){
+                crowdBounds->issued(context.inverseView);
+                if(prepareOutputsReady&&actorShadowOriginValid&&selectionTuning().stableIdentity&&
+                   effectiveActorShadowRadius()){
+                    if(!crowdChoice)crowdChoice.reset(new(std::nothrow) NorthlightCrowdShadow::Choice);
+                    if(crowdChoice)crowdChoice->start(replayJobs_,prepareFrameSerial,replays.size(),prepareWorker.outputs(),
+                        prepareCount,actorShadowHistory,size_t(actorShadowBudgetMiB)*1048576,
+                        float(effectiveActorShadowRadius()),context.camera,actorShadowOrigin);
+                }
+            }
         }
 #endif
     }
