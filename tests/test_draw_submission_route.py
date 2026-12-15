@@ -70,9 +70,10 @@ struct Model {
     struct HybridNormalDraw {
         struct {IDirect3DVertexShader9* p=nullptr;} shader;
         int handoff=0;
-        bool submitted=false,written=false;
+        bool submitted=false,written=false,ordinary=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
+    bool ordinaryActor()const{return hybridNormalDraw&&hybridNormalDraw->ordinary;}
     bool fusedMaterial=false,canopyPatch=false;
     unsigned normalProof=0;
     IDirect3DVertexShader9 materialVertex;
@@ -88,7 +89,7 @@ struct Model {
     struct {bool active=true;} hdr;
     struct {bool ready()const{return false;}} skyPlanet;
     struct {bool left=false;} uiDrawDiagnostic;
-    struct {void* nativePixel()const{return nullptr;}} effectCoverage;
+    struct {unsigned ends=0;void endBatch(){++ends;}void* nativePixel()const{return nullptr;}} effectCoverage;
     bool diagnostics()const{return false;}
     bool atlasEnabled()const{return true;}
     bool hdrSkyHasEmission()const{return false;}
@@ -219,6 +220,17 @@ int main(){
     bool nativeSky=false,captured=false;
     assert(marker.submitGameDraw(484,nativeSky,&captured,[]{return 23;})==23);
     assert((marker.stages==std::vector<Stage>{Scene,QuestMarker}));
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    for(int result:{-7,23}){
+        Current1 packet;packet.form=1;
+        Model::HybridNormalDraw hybrid;hybrid.ordinary=true;packet.hybridNormalDraw=&hybrid;
+        NorthlightDrawSnapshot::Draw geometry{};unsigned draws=0;
+        assert(packet.submitGameDraw(6,nativeSky,&captured,[&]{++draws;return result;},&geometry)==result);
+        assert(draws==1&&packet.effectCoverage.ends==1);
+        assert((packet.stages==std::vector<Stage>{Scene,Material,Canopy}));
+        assert((packet.trace==std::vector<int>{7,0,0,8}));
+    }
+#endif
     for(bool canopy:{false,true})for(bool material:{false,true})for(bool matches:{false,true}){
         Current1 device;
         Model::HybridNormalDraw hybrid;

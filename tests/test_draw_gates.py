@@ -376,9 +376,14 @@ struct Base{
     MockExt* ext=&extObj;MockWorld* world=&worldObj;MockSky* celestialDiscs=nullptr;MockBlobs* shadowBlobs=nullptr;
     MirrorStateMock mirrorState;
     std::unique_ptr<BumpMock> autoBump;struct{bool capsHalved()const{return false;}}memoryGuard;
-    struct{const void* nativePixel()const{return nullptr;}}effectCoverage;
+    struct{unsigned ends=0;void endBatch(){++ends;}const void* nativePixel()const{return nullptr;}}effectCoverage;
+    struct Hybrid {bool ordinary=false;} hybrid;
+    Hybrid* hybridNormalDraw=nullptr;
+    bool packetReady=false;
+    bool ordinaryActor()const{return hybridNormalDraw&&packetReady;}
     template<class Draw> HRESULT hdrDraw(Draw draw){return draw();}
-    template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool=false,IDirect3DVertexShader9* =nullptr){return draw();}
+    unsigned localDraws=0;
+    template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool=false,IDirect3DVertexShader9* =nullptr){++localDraws;return draw();}
     template<class Draw> HRESULT submitCanopy(const Draw& draw){return draw();} // Canopy shading is outside the draw-gate model.
     bool effectCoverageNative=false,hdrRainDraw=false;template<class Draw> HRESULT effectCoverageDraw(Draw draw,bool=false,bool=false,bool* =nullptr,const NorthlightDrawSnapshot::Draw* =nullptr){return draw();}template<class Draw> HRESULT aoActorNativeDraw(Draw draw){return draw();}
     struct{bool active=false;}hdr;bool diagnostics()const{return true;}HRESULT hdrResumeWorld(){return D3D_OK;}bool hdrSkyAdmission(){return false;}bool hdrSkyHasEmission()const{return false;}template<class Draw> void hdrReplaySky(bool,bool,Draw){}
@@ -539,6 +544,18 @@ int main(){
     {NewDevice d;d.enabled=true;d.applied=d.failed=d.projectionValid=false;d.worldDebug=0;bool sky=false;unsigned draws=0;
      assert(d.submitGameDraw(2,sky,nullptr,[&]{++draws;return HRESULT(17);})==17);assert(draws==1&&d.worldObj.sceneTraceCalls==1);
      d.applied=true;assert(d.submitGameDraw(2,sky,nullptr,[&]{++draws;return HRESULT(19);})==19);assert(draws==2&&d.worldObj.sceneTraceCalls==1);}
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    for(bool stillReady:{true,false}){
+        NewDevice d;d.autoBump=std::make_unique<BumpMock>();d.enabled=d.packetReady=true;d.hybridNormalDraw=&d.hybrid;
+        bool sky=false;unsigned draws=0;NorthlightDrawSnapshot::Draw geometry{};
+        const auto hr=d.materialNativeDraw([&]{
+            assert(d.hybrid.ordinary);d.packetReady=stillReady;
+            return d.submitGameDraw(12,sky,nullptr,[&]{++draws;return HRESULT(31);},&geometry);
+        });
+        assert(hr==31&&draws==1&&d.localDraws==1&&d.worldObj.sceneTraceCalls==1);
+        assert(d.effectCoverage.ends==unsigned(stillReady));
+    }
+#endif
     {NewDevice d;d.worldObj.settings.celestialEffects=0;d.latchDrawGates();assert(!d.drawGates.sky);bool claimed=false;
      d.skyClaim(D3DPT_TRIANGLELIST,2,claimed);d.skyObserve(D3D_OK,D3DPT_TRIANGLELIST,2);assert(!claimed&&d.trace.empty());}
     for(bool gates:{false,true})for(unsigned mode=0;mode<4;++mode){
