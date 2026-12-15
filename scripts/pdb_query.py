@@ -62,30 +62,45 @@ class Types:
             return f'{self.name(b.group(1), depth + 1)} : bits {b.group(2)}+{b.group(3)}'
         return kind
 
-    def find(self, name, kinds):
+    def find_all(self, name, kinds):
+        """Every full definition of `name`. Translation units built with different header
+        states leave several conflicting layouts in this PDB (CGWorldFrame has three)."""
+        out = []
         for kind, body in self.recs.values():
             head = re.search(r'`([^`]*)`', body.split('\n')[0])
             if kind in kinds and head and head.group(1) == name and 'forward ref' not in body:
-                return body
-        return None
+                out.append(body)
+        return out
+
+    def find(self, name, kinds):
+        found = self.find_all(name, kinds)
+        return found[0] if found else None
 
     def fields(self, body):
         fl = re.search(r'field list: (0x[0-9A-F]+)', body)
         return self.recs.get(int(fl.group(1), 16), ('', ''))[1] if fl else ''
 
     def struct(self, name):
-        body = self.find(name, ('LF_STRUCTURE', 'LF_CLASS', 'LF_UNION'))
-        if not body:
+        layouts = {}
+        for body in self.find_all(name, ('LF_STRUCTURE', 'LF_CLASS', 'LF_UNION')):
+            layouts.setdefault(self.layout(body), body)
+        if not layouts:
             print(f'== {name}: not found')
-            return
-        print(f'== {name} sizeof {re.search(r"sizeof (\d+)", body).group(1)}')
+        if len(layouts) > 1:
+            print(f'!! {name} has {len(layouts)} conflicting layouts in this PDB; '
+                  'check which one the code you care about was compiled with')
+        for rows, body in layouts.items():
+            print(f'== {name} sizeof {re.search(r"sizeof (\d+)", body).group(1)}')
+            for off, member, t in rows[:-1]:
+                print(f'  {off:7d} 0x{off:05X}  {member:36s} {t}')
+
+    def layout(self, body):
         fb, rows = self.fields(body), []
         for f in re.finditer(r'- LF_BCLASS\s+type = ([^,]+), offset = (\d+)', fb):
             rows.append((int(f.group(2)), '<base>', self.name(f.group(1))))
         for f in re.finditer(r'- LF_MEMBER \[name = `([^`]*)`, Type = ([^,]+), offset = (\d+)', fb):
             rows.append((int(f.group(3)), f.group(1), self.name(f.group(2))))
-        for off, member, t in sorted(rows, key=lambda r: r[0]):
-            print(f'  {off:7d} 0x{off:05X}  {member:36s} {t}')
+        return tuple(sorted(rows, key=lambda r: r[0])) + (('sizeof', re.search(r'sizeof (\d+)', body).group(1)),)
 
     def enum(self, name):
         body = self.find(name, ('LF_ENUM',))

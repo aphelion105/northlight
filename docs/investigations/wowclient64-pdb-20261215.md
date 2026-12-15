@@ -15,6 +15,16 @@
   the disassembly read with these symbols, for example in Ghidra or IDA with the PDB
   loaded.
 
+- **Some types have several conflicting layouts.** Translation units compiled with
+  different header states each left their own record: `CGWorldFrame` has three
+  (sizeof 0x8018, 0x8CE0, 0x8CE8) and `CM2Scene` eleven. `pdb_query.py struct`
+  prints every distinct layout and warns. The source-verified layout is in the
+  client author's reference (below).
+
+**The client author answered the full question list** from the source:
+[x64-client-renderer-reference.md](../x64-client-renderer-reference.md). Where it and
+this note differ, the reference wins; the differences are listed at the end.
+
 Query it with [`scripts/pdb_query.py`](../../scripts/pdb_query.py):
 
 ```
@@ -74,8 +84,10 @@ then turns camera space into screen space.)
 
 **2.1 Camera.**
 
-- `CGWorldFrame` (32,792 bytes): `m_viewProjection` at 0x528, `m_camera`
-  (`CGCamera*`) at 0x8008.
+- `CGWorldFrame`: the PDB has three layouts. The source-verified one (the
+  reference, 0x8CE8 bytes) has `m_viewProjection` at 0x530 and `m_camera`
+  (`CGCamera*`) at 0x8CD8. The author rates these tail offsets as unstable across
+  builds.
 - `CGCamera` (840 bytes) derives from `CCamera` (680 bytes). `CCamera` holds
   `m_position` 0x38, `m_target` 0x80, `m_distance` 0xC8, `m_zFar` 0x108,
   `m_zNear` 0x148, `m_fov` 0x1D0, all `TManaged<>` wrappers. `CGCamera` adds
@@ -85,10 +97,11 @@ then turns camera space into screen space.)
   `m_level` at 0, then 4 matrices at 8. The layer's hard-coded
   `viewSlot=0x1b98, viewStack=0x1ba0` belong to an older build.
 
-**2.2 Transports.** `camTransportView`, `camTransportMtx` and `camTransportGUID`
-exist. They are probably the camera on a transport and the transport's transform.
-Which space the main `viewMatrix` is in while on a transport needs the disassembly
-of `CWorldScene::Render` (RVA 0x009B8110).
+**2.2 Transports** (answered by the reference). The camera position
+(`CSimpleCamera::m_position`, +0x10) is always in world space. The basis
+`m_facing` (+0x1C) is transport-local while `CGCamera::m_relativeTo` (+0xB8) is
+non-zero. `CWorldScene::viewMatrix` and the device view stack are always
+world-oriented. `camTransportView` and `camTransportMtx` only serve ray hit tests.
 
 **2.3 Weather.** `World::s_weather` → `Weather` (456 bytes):
 
@@ -246,19 +259,49 @@ instance count, bright solid white texture.
 - Area lights: `DayNight::g_areaLights` (0x01FF3F18), `DayNight::s_lightFlags`.
 - **6.3 Native limits** are not visible in types.
 
-## Still open (needs the disassembly)
+## Answered by the reference, and corrections to this note
 
-| Question | Where to read |
-| --- | --- |
-| 2.2 Camera space on a transport | `CWorldScene::Render`, writers of `camTransportView` |
-| 3.1 Pass order, 3.2 depth range | `CGWorldFrame::RenderWorld`, `gxvk::vk::frame::BeginSecondaryPass` |
-| 3.4 Stencil use | render pass creation in `gxvk::vk::frame` |
-| 4.1 `flags` bits | the code that fills `PerDrawData` |
-| 4.3 Projection missing at `+19` | `PacketRegisterCache`, `ResolveLargeVertexConstantRows` |
-| 4.5 Where the `GpuCullItem` array is | `GetGpuCullDispatchInfo` |
-| 5.1 Program per name draw | `gxvk::vk::pipelines` pipeline creation |
-| World render scale in use? | `BeginWorldScale`, `WorldScaleController` |
-| 1, 7 Hooks and stability | the client's author |
+Every question that this note left open is answered in
+[x64-client-renderer-reference.md](../x64-client-renderer-reference.md). Each item below
+was checked against this PDB where the PDB can show it.
+
+- **`PerDrawData::pad` (156) is live.** It is `shadowHighBaseOffset`, the row base
+  for cascade shadow registers c224..c255. `texIndices` packs eight 16-bit
+  bindless indices. `flags` bits: 1 use-transform, 2 shadow pass, 4 translated
+  bindless, bits 8..15 the D3D9 blend mode (so 0x205 = translated, alpha blend).
+- **Vertex registers c31 and up** come from `boneBaseOffset + N - 31` only when
+  `boneBaseOffset != 0`; otherwise from `shadowBaseOffset + 17 + N`. Blocks are
+  17, 48, 81, 241 or 273 rows, not always 273. The layer reads only c30 and below
+  (the fog ramp at +47), so it is unaffected.
+- **Projection at `+19`** holds for M2, WMO, particles and shadow casters. Terrain
+  and detail doodads keep it non-transposed in c4..c7 (`+21`), liquids in c0..c3
+  (`+17`). That accounts for the other ~25 %.
+- **Depth is `D24_UNORM_S8_UINT`** (VkFormat 129), never `D32_SFLOAT_S8_UINT`.
+  Stencil is never used: loads and stores are `DONT_CARE` and no pipeline tests it.
+- **No dynamic rendering.** The client uses `VkRenderPass` for every pass,
+  including UI and present. Dynamic-rendering calls the layer sees come from
+  something else, most likely ReShade, which sits above the layer.
+- **World render scale** (`gxWorldRenderScale < 100` or `gxWorldTargetFps > 0`):
+  the world pass draws into a smaller `worldScene` target, which is then upscaled
+  into the scene before bloom. Off with MSAA or `gxHiZCulling=1`.
+- **Plain names** use the built-in `Msdf` programs, depth test and depth write on,
+  inside the world pass. Name plates use `Ui` and `Msdf` in the UI pass after bloom.
+- **The only occlusion query** is the sun glare, bracketed by
+  `vkCmdBeginQuery`/`vkCmdEndQuery` on the primary command buffer.
+- **Point lights:** `World::s_m2Scene` (RVA 0x01FEAF88) → `m_lightGrid` (+0x38) →
+  `M2PointLightGrid<CM2Light>` (confirmed here: `m_heads[4096]`, `m_rows[64]` at
+  0x8000, `m_columns` at 0x8200). Each `CM2Light` (0x78 bytes) has a live world
+  position at +0x10 and colour at +0x40, including lights on moving models.
+- **Per-draw interior signal:** with shadows on, an interior draw's pixel register
+  c3 holds `CShadowCache::s_cutoffPlane` instead of `(0, 0, 0, -10000)`.
+- **Supported plugin interface:** the client loads 64-bit DLLs from
+  `<exe>\WXL\Modules` and offers a `"wxl.water.v1"` service with camera, matrices,
+  far clip, map ID, lighting and fog. It has no per-frame callback yet, and it
+  races the render thread if called from it.
+- **New globals:** `CGGameUI::m_wmoGroupID` 0x01F4E1A0, `World::s_farClip`
+  0x01FEAF98, `CMap::s_mapLight` 0x01FBA0C0, `DayNight::g_planets` 0x01FF4D60,
+  `CShadowCache::s_sunDir` 0x01DA4B30 (all RVAs in this build). Note that
+  `CGGameUI::m_areaID` is the zone and `m_subzoneID` the subzone.
 
 ## What this means for the layer
 
@@ -270,6 +313,7 @@ instance count, bright solid white texture.
 - **New sources:** zone and area IDs, weather blend targets and type changes, the
   interior building the camera is in, the outdoor and interior fog, and the
   per-model `CM2Lighting`.
-- **Two things to check,** because both can be wrong without the layer noticing:
-  whether the world is drawn at a reduced scale, and where the transport camera's
-  view lives.
+- **Things to act on** (see the corrections section): the layer refuses the camera
+  on transports, which the reference shows is unnecessary; the world render scale
+  changes the world target's size; live point lights and the per-draw interior
+  signal could remove two of the parity table's Approximated gaps.
