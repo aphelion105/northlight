@@ -915,13 +915,16 @@ rendering, `push_descriptor`, `draw_indirect_count`, `maintenance5`,
 
 **Frame order (in world).**
 
-1. Main render pass, cleared: B8G8R8A8 colour (format 44) and D32S8 depth
-   (format 129).
-2. Shadow maps at 2048×2048 (R32F and D32S8).
+1. Main render pass, cleared: B8G8R8A8 colour (format 44) and D24S8 depth
+   (format 129, `D24_UNORM_S8_UINT`; the client never uses its stencil).
+2. Shadow maps at 2048×2048 (R32F colour and D24S8 depth; 1024×1024 at the
+   low shadow settings).
 3. World render pass on the main target: `vkCmdExecuteCommands` over the
    worker-thread secondaries. **Our passes go here, after this pass ends.**
 4. Blit, then bloom at 640×360.
-5. UI with dynamic rendering.
+5. UI in a classic render pass. The client never uses dynamic rendering
+   ([client reference](x64-client-renderer-reference.md) 3.1); the dynamic
+   rendering seen here earlier most likely came from ReShade.
 6. ReShade, as an implicit layer above ours, post-processes the presented
    image. A ReShade effect changed the marker's colour, so ReShade sees our
    output.
