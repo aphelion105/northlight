@@ -814,7 +814,7 @@ public:
     }
     bool geometryPrepared()const{return displacement.prepared();}
     bool crowdCameraOnly()const{return modes[3]<=1;}
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
     bool ordinaryModel(IDirect3DVertexShader9* original)const{
         // The current admission saw a compiled normal-only model. Its
         // geometry and native shader are unchanged. Keep replay ordering.

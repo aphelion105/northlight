@@ -897,6 +897,40 @@ Tideglass input profile showed about 1 ms of ground queries per frame
 while filling the height grid. Once full, the entire sampled input work
 took about 0.03 ms. The work budget and resolution are unchanged.
 
+## Default opaque routing with native submission timing
+
+The retained fast path accepts only a streamed native x86 draw with a
+known hybrid normal shader matching the current skinned vertex shader.
+Normal-only material mode, opaque depth writes, inactive coverage and
+the absence of prepared replacement geometry are required. The proxy
+checks the current bindings again before submitting. The verification
+run agreed with the ordinary path for all 1,090,174 proposals.
+
+Four private launches without profiling options compared the previous
+DLL with the default shortcut in BAAB order. The controls averaged
+35.067 FPS over 700 intervals, the candidates 35.617 over 711.
+Mean time fell from 28.517 to 28.076 ms. The longest interval was
+31.474 ms on the controls and 33.495 ms on the candidates.
+
+Three same-DLL launches alternated the route every 16 frames. The
+shortcut won 26 of 29 complete pairs after trimming three intervals at
+the start of each arm. Mean time fell from 29.265 to 28.516 ms (377
+intervals per arm). Including transitions gave 29.251 and 28.544 ms.
+
+A separate recording kept all original camera draws. The packet
+shortcut alternated every 16 frames and handled 483,148 submissions.
+The mean absolute luma difference between neighboring frames was 0.969
+on 19 switches and 0.991 on the other 289 comparisons (8-bit luma).
+The largest isolated transient covered 1,675 of 2,073,600 pixels at
+frame 2200, away from a switch. This detects abrupt changes. Small
+localized differences and persistent errors still need separate checks.
+
+A separate experiment stored up to 108 constant rows per camera slot.
+Of 280,242 checked palettes, 60,574 matched exactly and all reused
+bounds matched a fresh calculation. Two launches with 11 paired blocks
+each showed no consistent interval saving and both had higher p95.
+The cache was removed.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

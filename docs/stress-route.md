@@ -133,11 +133,18 @@ shortcuts while the ordinary path runs. Each proposal must reach the
 opaque coverage fallback, ordinary light submission and one indexed draw.
 Inspect `m2_packet` for conflicting or missing submissions.
 
-Use `--profile-m2-packet rotate` alone for alternating 16-frame blocks.
-Use `--profile-m2-packet submit` for a whole candidate launch. To include
-camera and pose work, pair packet `verify` with `--profile-crowd-pipeline verify`
-or packet `submit` with `--profile-crowd-pipeline run`. Keep controls on
-the same DLL with both options omitted. Record video separately.
+Streamed native x86 now takes the shortcut automatically when the
+current draw meets every condition. Use `--profile-m2-packet rotate`
+for alternating 16-frame control and candidate blocks on the same DLL.
+`--profile-m2-packet submit` counts direct submissions for a whole run.
+To include camera and pose work, pair packet `verify` with
+`--profile-crowd-pipeline verify` or packet `submit` with
+`--profile-crowd-pipeline run`.
+
+For a separate visual check, combine `--profile-m2-packet rotate` with
+`--profile-crowd-video`. This automatically counts crowd draws in verify
+mode and preserves every camera submission. Exclude the recording from
+FPS comparisons.
 
 ### Check early material admission
 

@@ -1259,6 +1259,11 @@ class StressRouteTests(unittest.TestCase):
         self.assertEqual(bench.model_packet_report([host, row], window, 'verify')['total']['verified'], 7)
         direct = row.replace('active=0', 'active=1').replace('verified=7 direct=0', 'verified=0 direct=7')
         self.assertEqual(bench.model_packet_report([host, direct], window, 'submit')['total']['direct'], 7)
+        control = 'M2_PACKET frame=15 active=0 proposed=0 verified=0 direct=0 conflicts=0'
+        pair = dict(first_present=15, last_present=16)
+        self.assertEqual(bench.model_packet_report([host, control, direct], pair, 'rotate')['total']['active_frames'], 1)
+        with self.assertRaises(ValueError):
+            bench.model_packet_report([host, control, direct.replace('active=1', 'active=0')], pair, 'rotate')
         for rows in ([row], [host], [host, row, row], [host, direct], [host, row.replace('conflicts=0', 'conflicts=1')],
                      [host, row.replace('verified=7', 'verified=6')]):
             with self.assertRaises(ValueError):

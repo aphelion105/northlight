@@ -1906,8 +1906,13 @@ private:
     void dropTerrainShadowSwap(){if(shadowSwapOriginal)shadowSwapOriginal->Release();shadowSwapOriginal=shadowSwapReplacement=nullptr;if(shadowSwapVertexOriginal)shadowSwapVertexOriginal->Release();shadowSwapVertexOriginal=shadowSwapVertexReplacement=nullptr;}
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
     NorthlightModelPacketTrial modelPackets;
+#endif
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
     bool ordinaryActor(){
-        return hybridNormalDraw&&hybridNormalDraw->shader.p&&mirrorState.active()&&
+        // This is a per-draw proof. Recheck it at submission after the
+        // stencil and actor AO hooks. Skinned shaders cannot teach UI text.
+        return hybridNormalDraw&&hybridNormalDraw->shader.p&&selectedBackend==NorthlightBackend::Kind::Native&&
+            streamStats&&mirrorState.active()&&!mirrorState.targetWrites&&
             mirrorState.vertexShaderKnown&&mirrorState.vertexShader==hybridNormalDraw->shader.p&&
             !indexedPairGate&&!particlePairGate&&!hdr.active&&!hdrSkyReplaying&&!hdrUiPhase&&
             !auroraDrawProven&&!skyPlanet.ready()&&!questMarkerDraw&&!spellTraceFrame&&
@@ -1920,13 +1925,17 @@ private:
 #endif
     template<class Draw> HRESULT materialNativeDraw(Draw draw,IDirect3DVertexShader9* vs=nullptr,IDirect3DPixelShader9* ps=nullptr){
         if(autoBump&&enabled&&!applied&&!failed){
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
-            if(modelPackets.observing(frame)&&!vs&&!ps&&ordinaryActor()){
-                hybridNormalDraw->packet.proposed=true;
-                if(modelPackets.active(frame)){
-                    autoBump->beforeNativeDraw();
-                    return draw();
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+            if(!vs&&!ps&&ordinaryActor()){
+#ifdef NORTHLIGHT_PROFILE_BUILD
+                if(modelPackets.mode!=NorthlightModelPacketTrial::Off){
+                    hybridNormalDraw->packet.proposed=modelPackets.observing(frame);
+                    if(!modelPackets.active(frame))return autoBump->nativeDraw(draw,vs,ps);
                 }
+#endif
+                hybridNormalDraw->ordinary=true;
+                autoBump->beforeNativeDraw();
+                return draw();
             }
 #endif
             // Replay restores state through ext; keeping the mirror avoids per-draw cache resets.
@@ -1936,7 +1945,7 @@ private:
     struct HybridNormalDraw {
         NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> shader;
         NorthlightAutoDisplacement::CaptureSource handoff;
-        bool submitted=false,written=false,terrain=false;
+        bool submitted=false,written=false,terrain=false,ordinary=false;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         NorthlightModelPacketTrial::Draw packet;
 #endif
@@ -5521,12 +5530,13 @@ public:
             return submitGameMaterial(submit,expandedMaterial);
         });};
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics())return final();
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
-        if(ordered&&hybridNormalDraw&&hybridNormalDraw->packet.proposed&&modelPackets.active(frame)&&
-           !nativeSky&&ordinaryActor()){
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if(ordered&&hybridNormalDraw&&hybridNormalDraw->ordinary&&!nativeSky&&ordinaryActor()){
             // Same fallback as effectCoverageDraw for an opaque writer before
             // the first overlay. Keep the native light, normal and canopy chain.
+#ifdef NORTHLIGHT_PROFILE_BUILD
             hybridNormalDraw->packet.direct=true;
+#endif
             effectCoverage.endBatch();
             return world->captureNativeSceneDraw(frame,count,[&]{return nativeLocalSubmit(final);});
         }

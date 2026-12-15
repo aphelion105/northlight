@@ -2434,7 +2434,7 @@ def main():
     if args.profile_crowd_video:
         if args.resolution != '3840x2160':
             parser.error('--profile-crowd-video requires 3840x2160')
-        if not args.profile_crowd_entry and not args.profile_crowd_pipeline:
+        if not args.profile_crowd_entry and not args.profile_crowd_pipeline and not args.profile_m2_packet:
             args.profile_crowd_visibility = True
     if args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages or args.profile_crowd_pipeline or args.profile_m2_packet:
         if (args.case != 'x86-native' or args.desktop != 'private' or args.scene != ['crowd128'] or
@@ -2460,6 +2460,10 @@ def main():
         args.profile_crowd_plan = True
         args.profile_m2_admission = 'verify' if verify else 'skip'
         args.profile_m2_pose = 'verify' if verify else 'reuse'
+    elif args.profile_crowd_video and args.profile_m2_packet:
+        # The recorder needs the dense draw count. Verify keeps all camera
+        # draws, including on both sides of a packet mode transition.
+        args.profile_crowd_entry = 'verify'
     if args.profile_crowd_plan and (not args.profile_crowd_entry or args.desktop != 'private'):
         parser.error('--profile-crowd-plan requires --profile-crowd-entry on the private desktop')
     if args.profile_crowd_entry:
