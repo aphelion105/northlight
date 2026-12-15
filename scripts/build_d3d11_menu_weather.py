@@ -8,10 +8,38 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import northlight_paths as fp
 fp.use_source_modules()
 from world_scene_builder import Assets, array, blp_mips
-from build_sky_material_catalog import texture_mips
+from build_sky_material_catalog import fnv, texture_mip_data
 
 
-def archive_catalog(client, archives, records):
+def sample_key(data, fmt, w, h):
+    """Same logical block as NorthlightTextureIdentity::sample, before row padding."""
+    rows = h if fmt == 21 else (h + 3) // 4
+    pitch = w * 4 if fmt == 21 else ((w + 3) // 4) * (8 if fmt == 0x31545844 else 16)
+    if len(data) != rows * pitch or pitch < 8:
+        raise ValueError(f'Invalid menu mip layout for {w}x{h} format {fmt}')
+    offset = rows // 2 * pitch + pitch // 16 * 8
+    value = 2166136261 ^ fmt ^ (w << 16) ^ h
+    for byte in data[offset:offset+8]:
+        value = ((value ^ byte) * 16777619) & 0xffffffff
+    return value
+
+
+def sample_filter(samples):
+    """A two-probe Bloom filter. It can only reject, never establish a match."""
+    bits = [0] * 256
+    for sample in samples:
+        for value in (sample, sample >> 16):
+            bits[(value >> 6) & 255] |= 1 << (value & 63)
+    lines = ['inline bool backdropCandidate(std::uint32_t sample) {',
+             '    static constexpr std::uint64_t bits[]={']
+    for i in range(0, len(bits), 4):
+        lines.append('        ' + ','.join(f'0x{x:016x}ull' for x in bits[i:i+4]) + ',')
+    return lines + ['    };',
+                    '    const auto hit=[](std::uint32_t n){return (bits[(n>>6)&255]>>(n&63))&1;};',
+                    '    return hit(sample) && hit(sample>>16);', '}']
+
+
+def archive_catalog(client, archives, records, samples):
     users = {}
     with_assets = Assets(client=client, archives=archives)
     try:
@@ -37,9 +65,10 @@ def archive_catalog(client, archives, records):
                 continue
             if not any(max(w, h)<=128 for _,w,h,_,_ in blp_mips(blob)):
                 continue  # The runtime cannot read this texture's uploaded mip for identity.
-            for key in texture_mips(blob, texture):
-                if min(key[2:]) >= 4 and max(key[2:]) >= 8:
-                    records.setdefault(key, set()).update(scenes)
+            for data, fmt, w, h in texture_mip_data(blob, texture):
+                if min(w, h) >= 4 and max(w, h) >= 8:
+                    records.setdefault((fnv(data), fmt, w, h), set()).update(scenes)
+                    samples.add(sample_key(data, fmt, w, h))
     finally:
         with_assets.close()
 
@@ -50,8 +79,9 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     records = {}
-    archive_catalog(args.client, 'stock', records)
-    archive_catalog(args.client, 'all', records)
+    samples = set()
+    archive_catalog(args.client, 'stock', records, samples)
+    archive_catalog(args.client, 'all', records, samples)
 
     def mood(scene):
         if any(tag in scene for tag in ('scourge', 'nightelf', 'deathknight')):
@@ -68,6 +98,7 @@ def main():
             '#pragma once', '#include <algorithm>', '#include <cstdint>', '#include <iterator>', 'namespace NorthlightMenu {',
             'enum class Texture { Other, Backdrop, Snow };', 'enum class Mood { Unknown, Day, Night, Snow };',
             'struct BackdropMatch { Texture kind=Texture::Other; Mood mood=Mood::Unknown; const char *scene=nullptr; };',
+            *sample_filter(samples),
             'inline BackdropMatch backdropMatch(std::uint64_t hash,unsigned format,unsigned width,unsigned height) {',
             '    static constexpr const char *names[]={nullptr,']
     text.extend(f'        "{name}",' for name in scenes)
