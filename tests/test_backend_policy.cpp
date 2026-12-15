@@ -8,6 +8,8 @@ assert(parse(L" NATIVE ",true)==Kind::Native);
 assert(parse(L"dxvk",true)==Kind::Dxvk);
 assert(parse(L" DXVK2 ",true)==Kind::Dxvk2&&!strcmp(name(Kind::Dxvk2),"dxvk2")&&!strcmp(name(Kind::Dxvk),"dxvk"));
 assert(isPackagedDxvk(Kind::Dxvk)&&isPackagedDxvk(Kind::Dxvk2)&&!isPackagedDxvk(Kind::Legacy)&&!isPackagedDxvk(Kind::Native));
+assert(auditedDxvk3("v3.2"));
+for(auto version:{"v3.1.1","v3.2.0","v3.3","v2.7.1",""})assert(!auditedDxvk3(version));
 for(auto kind:{Kind::Invalid,Kind::Legacy,Kind::Native,Kind::Dxvk,Kind::Dxvk2}){
     assert(!orderedDraws(kind,false,false));
     assert(orderedDraws(kind,false,true)==(kind==Kind::Native));
