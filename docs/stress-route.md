@@ -125,6 +125,20 @@ band and reorders only query rectangles. The `edgeBoxes` and `edgeHits`
 counters describe viewport clipping and zero-sample coverage. A failed
 group changes the next grouping without authorizing any draw skip.
 
+### Check opaque model submission
+
+Use the private native x86 4K crowd128 command with effects on and
+RenderProfile off. Pass `--profile-m2-packet verify` to count predicted
+shortcuts while the ordinary path runs. Each proposal must reach the
+opaque coverage fallback, ordinary light submission and one indexed draw.
+Inspect `m2_packet` for conflicting or missing submissions.
+
+Use `--profile-m2-packet rotate` alone for alternating 16-frame blocks.
+Use `--profile-m2-packet submit` for a whole candidate launch. To include
+camera and pose work, pair packet `verify` with `--profile-crowd-pipeline verify`
+or packet `submit` with `--profile-crowd-pipeline run`. Keep controls on
+the same DLL with both options omitted. Record video separately.
+
 ### Check early material admission
 
 Use the private 4K command above with `--profile-m2-admission verify`

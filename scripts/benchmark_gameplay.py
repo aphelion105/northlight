@@ -221,6 +221,39 @@ def crowd_entry_report(lines, timing, mode):
             'total': dict(totals), 'skipped_fraction': totals['skipped'] / totals['eligible']}
 
 
+def model_packet_report(lines, timing, mode):
+    """Require one ordinary local-light submission per eligible game draw."""
+    first, last = timing['first_present'], timing['last_present']
+    if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+        raise ValueError('Missing offscreen native D3D9 host')
+    seen, totals = set(), Counter()
+    for line in lines:
+        if not line.startswith('M2_PACKET '):
+            continue
+        try:
+            row = dict(part.split('=', 1) for part in line.split()[1:])
+            frame, active = int(row['frame']), int(row['active'])
+            counts = {key: int(row[key]) for key in ('proposed', 'verified', 'direct', 'conflicts')}
+        except (KeyError, ValueError) as error:
+            raise ValueError('Incomplete opaque model counters') from error
+        if counts['conflicts'] or min(counts.values()) < 0:
+            raise ValueError(f'Unsafe opaque model submission at frame {frame}')
+        if not first <= frame <= last:
+            continue
+        expected = mode == 'submit' or (mode == 'rotate' and (frame // 16) % 2 == 1)
+        if (frame in seen or active != expected or
+                counts['verified'] != (counts['proposed'] if mode == 'verify' else 0) or
+                counts['direct'] != (counts['proposed'] if active else 0) or
+                (not active and mode != 'verify' and counts['proposed'])):
+            raise ValueError(f'Inconsistent opaque model counters at frame {frame}')
+        seen.add(frame)
+        totals.update(counts)
+        totals['active_frames'] += active
+    if len(seen) != last - first + 1 or not totals['proposed']:
+        raise ValueError('Incomplete opaque model coverage')
+    return {'mode': mode, 'frames': len(seen), 'total': dict(totals)}
+
+
 def m2_admission_pairs(intervals, candidate='skip'):
     """Use complete 32-frame pairs. Discard three transition intervals per arm."""
     data = dict(intervals)
@@ -1567,6 +1600,8 @@ def measure(args, scene, output, client, report):
         env['NORTHLIGHT_M2_POSE'] = args.profile_m2_pose
     if getattr(args, 'profile_m2_pages', None):
         env['NORTHLIGHT_M2_PAGES'] = args.profile_m2_pages
+    if getattr(args, 'profile_m2_packet', None):
+        env['NORTHLIGHT_MODEL_PACKET'] = args.profile_m2_packet
     if getattr(args, 'profile_crowd_plan', False):
         env['NORTHLIGHT_CROWD_PLAN'] = '1'
         report['profile_crowd_plan'] = True
@@ -1896,6 +1931,10 @@ def measure(args, scene, output, client, report):
                     rows.writerows(intervals)
                 if getattr(args, 'profile_crowd_video', False):
                     report['crowd_video'] = crowd_video_report(renderer_lines, output)
+                if getattr(args, 'profile_m2_packet', None):
+                    report['m2_packet'] = model_packet_report(renderer_lines, report['present_timing'], args.profile_m2_packet)
+                    if args.profile_m2_packet == 'rotate':
+                        report['m2_packet']['comparison'] = m2_admission_pairs(intervals, 'submit')
                 if getattr(args, 'profile_m2_admission', None):
                     report['m2_admission'] = m2_admission_report(
                         renderer_lines, report['present_timing'], args.profile_m2_admission)
@@ -2245,6 +2284,8 @@ def main():
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     m2 = parser.add_mutually_exclusive_group()
+    parser.add_argument('--profile-m2-packet', choices=('verify', 'rotate', 'submit'),
+                        help='Audit or submit opaque models through the native light and normal path')
     m2.add_argument('--profile-crowd-pipeline', choices=('verify', 'run'),
                     help='Audit or run grouped camera queries, early material admission and shared pose bounds together')
     m2.add_argument('--profile-m2-pages', choices=('verify', 'batch', 'rotate'),
@@ -2395,7 +2436,7 @@ def main():
             parser.error('--profile-crowd-video requires 3840x2160')
         if not args.profile_crowd_entry and not args.profile_crowd_pipeline:
             args.profile_crowd_visibility = True
-    if args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages or args.profile_crowd_pipeline:
+    if args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages or args.profile_crowd_pipeline or args.profile_m2_packet:
         if (args.case != 'x86-native' or args.desktop != 'private' or args.scene != ['crowd128'] or
                 args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or
                 args.profile_crowd_entry or args.profile_crowd_visibility or args.shader_pixels):
@@ -2404,8 +2445,15 @@ def main():
                 flag = '--profile-m2-pages'
             if args.profile_crowd_pipeline:
                 flag = '--profile-crowd-pipeline'
+            elif args.profile_m2_packet:
+                flag = '--profile-m2-packet'
             parser.error(flag + ' requires a private 4K x86-native crowd128 run with --effects 1')
         args.present_intervals = True
+    if args.profile_m2_packet and (
+            args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages or
+            (args.profile_crowd_pipeline and (args.profile_crowd_pipeline, args.profile_m2_packet)
+             not in (('verify', 'verify'), ('run', 'submit')))):
+        parser.error('--profile-m2-packet requires an isolated trial or matching crowd pipeline mode')
     if args.profile_crowd_pipeline:
         verify = args.profile_crowd_pipeline == 'verify'
         args.profile_crowd_entry = 'verify' if verify else 'cull'

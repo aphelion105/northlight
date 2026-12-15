@@ -258,6 +258,15 @@ def conditions(s,pos):
             else:depth-=1
     return out
 def indirect_gate(file,source,position,fmt):
+    if file=='renderer.cpp' and fmt.startswith('logf(format,args...);});'):
+        site='#if !defined(_WIN64)\n            modelPackets.report(frame,[](const char* format,auto... args){'
+        if source[:position].endswith(site):
+            trial=fp.src('model_packet_trial.h').read_text()
+            return (source[:position].split('#ifdef NORTHLIGHT_PROFILE_BUILD\n')[-1].startswith('        if(diagnostics())crowdVisibility.poll(')
+                    and 'std::getenv("NORTHLIGHT_MODEL_PACKET")' in trial
+                    and 'if(!mode||!std::getenv("NORTHLIGHT_TEST_PRIVATE_DESKTOP"))return Off;' in trial
+                    and 'const Mode mode=requested();' in trial
+                    and 'if(mode==Off)return;\n        log("M2_PACKET frame=' in trial)
     if file=='renderer.cpp' and fmt.startswith('VULKAN_SPELLTRACE frame='):
         patch=(fp.SCRIPTS/'integrations/wowdecomp/northlight-x64.patch').read_text(encoding='utf-8')
         # Both initial configuration and live updates close the trace when diagnostics are off.

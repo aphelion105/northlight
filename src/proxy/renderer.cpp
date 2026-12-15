@@ -229,6 +229,9 @@ template<class T> static uint64_t shaderHash(T* shader, std::vector<DWORD>& word
 #include "world_renderer.h"
 #ifdef NORTHLIGHT_PROFILE_BUILD
 #include "early_crowd_probe.h"
+#ifndef _WIN64
+#include "model_packet_trial.h"
+#endif
 #include "crowd_probe_movie.h"
 #ifndef _WIN64
 #include "private_d3d9_host.h"
@@ -990,7 +993,12 @@ private:
         const bool zWrite=drawRenderState(D3DRS_ZWRITEENABLE)!=FALSE;
         const bool blend=drawRenderState(D3DRS_ALPHABLENDENABLE)!=FALSE;
         const bool marker=!replay&&questMarkerDraw;
-        if(zWrite&&!blend&&!marker&&!effectCoverage.active())return fallback();
+        if(zWrite&&!blend&&!marker&&!effectCoverage.active()){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            if(hybridNormalDraw&&hybridNormalDraw->packet.proposed&&!replay)hybridNormalDraw->packet.coverageBypass=true;
+#endif
+            return fallback();
+        }
         using namespace NorthlightEffectCoverage;
         unsigned entry=0;
         // Depth writes cannot be protected overlays or enter a particle batch.
@@ -1888,8 +1896,31 @@ private:
         shadowSwapOriginal=ps;shadowSwapReplacement=replacement;
     }
     void dropTerrainShadowSwap(){if(shadowSwapOriginal)shadowSwapOriginal->Release();shadowSwapOriginal=shadowSwapReplacement=nullptr;if(shadowSwapVertexOriginal)shadowSwapVertexOriginal->Release();shadowSwapVertexOriginal=shadowSwapVertexReplacement=nullptr;}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    NorthlightModelPacketTrial modelPackets;
+    bool ordinaryActor(){
+        return hybridNormalDraw&&hybridNormalDraw->shader.p&&mirrorState.active()&&
+            mirrorState.vertexShaderKnown&&mirrorState.vertexShader==hybridNormalDraw->shader.p&&
+            !indexedPairGate&&!particlePairGate&&!hdr.active&&!hdrSkyReplaying&&!hdrUiPhase&&
+            !auroraDrawProven&&!skyPlanet.ready()&&!questMarkerDraw&&!spellTraceFrame&&
+            !failed&&enabled&&!applied&&terrain&&nativeLocalDomain&&projectionValid&&!debugMode&&!worldDebug&&
+            !diagnostics()&&world&&autoBump&&autoBump->ordinaryModel(mirrorState.vertexShader)&&classifyVs(mirrorState.vertexShader).skinned&&
+            !effectCoverage.active()&&
+            mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&
+            mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]&&!mirrorState.renderStates[D3DRS_ALPHABLENDENABLE];
+    }
+#endif
     template<class Draw> HRESULT materialNativeDraw(Draw draw,IDirect3DVertexShader9* vs=nullptr,IDirect3DPixelShader9* ps=nullptr){
         if(autoBump&&enabled&&!applied&&!failed){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            if(modelPackets.observing(frame)&&!vs&&!ps&&ordinaryActor()){
+                hybridNormalDraw->packet.proposed=true;
+                if(modelPackets.active(frame)){
+                    autoBump->beforeNativeDraw();
+                    return draw();
+                }
+            }
+#endif
             // Replay restores state through ext; keeping the mirror avoids per-draw cache resets.
             return autoBump->nativeDraw(draw,vs,ps);
         }return draw();
@@ -1898,6 +1929,9 @@ private:
         NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> shader;
         NorthlightAutoDisplacement::CaptureSource handoff;
         bool submitted=false,written=false,terrain=false;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        NorthlightModelPacketTrial::Draw packet;
+#endif
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
     bool hybridNormalAlpha(){
@@ -1938,6 +1972,9 @@ private:
         return result;
     }
     template<class Draw> HRESULT nativeLocalSubmit(Draw draw,bool prepared=false,IDirect3DVertexShader9* source=nullptr){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(hybridNormalDraw&&hybridNormalDraw->packet.proposed&&!prepared&&!source)++hybridNormalDraw->packet.ordinary;
+#endif
         // Factory provenance names the original material and bound private pair
         // for POM and supported skinned displacement.
         auto native=[&](){
@@ -4801,6 +4838,9 @@ public:
         if(diagnostics())crowdVisibility.poll(frame,[](const char* format,auto... args){logf(format,args...);});
         if(diagnostics()||earlyCrowd.full())
             earlyCrowd.poll(frame,[](const char* format,auto... args){logf(format,args...);},world?world->takeCrowdSeeded():0);
+#if !defined(_WIN64)
+            modelPackets.report(frame,[](const char* format,auto... args){logf(format,args...);});
+#endif
 #ifndef _WIN64
         if(world)world->reportPoseTrial(frame);
 #endif
@@ -5471,6 +5511,16 @@ public:
             return submitGameMaterial(submit,expandedMaterial);
         });};
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics())return final();
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(ordered&&hybridNormalDraw&&hybridNormalDraw->packet.proposed&&modelPackets.active(frame)&&
+           !nativeSky&&ordinaryActor()){
+            // Same fallback as effectCoverageDraw for an opaque writer before
+            // the first overlay. Keep the native light, normal and canopy chain.
+            hybridNormalDraw->packet.direct=true;
+            effectCoverage.endBatch();
+            return world->captureNativeSceneDraw(frame,count,[&]{return nativeLocalSubmit(final);});
+        }
+#endif
         return hdrDraw([&]{
             auto sceneDraw=[&](){
             if(questMarkerDraw)return submitQuestMarker([&]{return effectCoverageDraw(submit,false,nativeSky,skyCaptured);});
@@ -5671,6 +5721,9 @@ public:
         bool scalarIndexed=false;
         auto serial=[&]{
             if(hybrid)hybrid->submitted=true;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            if(hybrid&&hybrid->packet.proposed)++hybrid->packet.submissions;
+#endif
 #ifdef NORTHLIGHT_PROFILE_BUILD
             auto physical=[&]{
                 auto submit=[&]{return ext->DrawIndexedPrimitive(t,base,min,vertices,start,count);};
@@ -5715,6 +5768,9 @@ public:
                 static_cast<NorthlightAutoDisplacement::CaptureSource*>(nullptr),mirrorState);
 #endif
         },draw,&nativeSky,&skyCaptured,&geometry);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        if(hybrid&&hybrid->packet.proposed)modelPackets.finish(hybrid->packet,SUCCEEDED(result)&&!failed&&!nativeSky&&!skyCaptured);
+#endif
         if(hybrid&&hybrid->submitted&&hybrid->shader.p&&!hybrid->written&&SUCCEEDED(result)&&!failed){
             extensionWork("normal fallback",[&]{
                 CpuScope captureCost(sampledDrawTimers()?&cpuCapture:nullptr),prepCost(sampledDrawTimers()?&cpuPrep:nullptr);

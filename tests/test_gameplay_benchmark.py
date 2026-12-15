@@ -1252,6 +1252,18 @@ class StressRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.m2_pose_report(bad, pair, 'rotate')
 
+    def test_opaque_models_require_exact_submission_counts(self):
+        host = 'OFFSCREEN private client hidden HAL host ready=1'
+        row = 'M2_PACKET frame=16 active=0 proposed=7 verified=7 direct=0 conflicts=0'
+        window = dict(first_present=16, last_present=16)
+        self.assertEqual(bench.model_packet_report([host, row], window, 'verify')['total']['verified'], 7)
+        direct = row.replace('active=0', 'active=1').replace('verified=7 direct=0', 'verified=0 direct=7')
+        self.assertEqual(bench.model_packet_report([host, direct], window, 'submit')['total']['direct'], 7)
+        for rows in ([row], [host], [host, row, row], [host, direct], [host, row.replace('conflicts=0', 'conflicts=1')],
+                     [host, row.replace('verified=7', 'verified=6')]):
+            with self.assertRaises(ValueError):
+                bench.model_packet_report(rows, window, 'verify')
+
     def test_combined_crowd_probe_is_private_and_isolated(self):
         argv = ['benchmark_gameplay.py', '--case', 'x86-native', '--output', 'unused',
                 '--scene', 'crowd128', '--resolution', '3840x2160', '--effects', '1',

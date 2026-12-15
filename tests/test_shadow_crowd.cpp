@@ -10,6 +10,7 @@ struct CrowdClock {
 #define NORTHLIGHT_REPLAY_BOUNDS_CLOCK CrowdClock
 #include "replay_bounds_job.h"
 #include "crowd_camera_bounds.h"
+#include "model_packet_trial.h"
 #include "crowd_coverage_plan.h"
 #include "point_light_shadow.h"
 #include <cassert>
@@ -322,6 +323,22 @@ static void weightedEntryBounds(){
 }
 
 int main(){
+    {
+        using Trial=NorthlightModelPacketTrial;
+        Trial verify{Trial::Verify},submit{Trial::Submit},rotate{Trial::Rotate};
+        assert(!rotate.active(15)&&rotate.active(16)&&!rotate.active(32));
+        Trial::Draw observed{true,false,true,1,1};
+        verify.finish(observed,true);
+        assert(verify.verified==1&&!verify.conflicts);
+        observed.coverageBypass=false;verify.finish(observed,true);
+        assert(verify.conflicts==1);
+        observed.direct=true;submit.finish(observed,true);
+        assert(submit.direct==1&&!submit.conflicts);
+        observed.submissions=2;submit.finish(observed,true);
+        observed.submissions=1;observed.ordinary=0;submit.finish(observed,true);
+        observed.ordinary=1;submit.finish(observed,false);
+        assert(submit.conflicts==3);
+    }
     cameraCoverage();
     cameraEnclosure();
     entryBounds();

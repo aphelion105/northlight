@@ -808,6 +808,39 @@ of 2,073,600 pixels (0.083%) on frame 2370. This rules out a large flash
 under that test. Smaller or sustained defects and moving cameras require
 further checks. Recording is excluded from FPS comparisons.
 
+## Opaque model submission on December 15
+
+The private x86 trial separates a common opaque model route from the
+general draw dispatcher. A normal-only material with no pending work can
+keep its original shader. A depth writer before the first overlay can
+take the ordinary coverage path. Both decisions depend on the current
+draw. The trial keeps the native light, normal and canopy operations,
+the original indexed draw and the separate shadow work.
+
+The combined audit observed the ordinary path for all 983,360 proposals,
+confirmed 33,091 camera decisions and checked 41,429 pose references.
+The ordinary-path check covers control flow and submission counts.
+It cannot establish image equivalence on its own.
+
+Three private 4K launches alternated 16-frame control and submission
+blocks without camera culling. Trimming three frames at each end left
+390 Present intervals per arm. The shortcut won 26 of 30 pairs. Mean
+time fell from 29.971 to 29.322 ms, with p95 falling from 31.717 to
+31.255 ms. Keeping the edges gave 29.979 and 29.353 ms respectively.
+
+Four separate launches in candidate, control, control, candidate order
+tested the combination with the camera, admission and pose pipeline.
+The two controls measured 33.38 and 33.71 FPS. The candidates measured
+33.52 and 34.91 FPS. Pooled throughput rose from 33.55 to 34.21 FPS
+(670 and 684 intervals), with p95 of 31.714 and 31.669 ms. Camera skips
+remove work that the submission shortcut would otherwise accelerate.
+The two savings overlap. These are profiling results only.
+
+A separate 310-frame recording included 846,028 direct submissions.
+The largest isolated luma transient across 308 interior frames covered
+1,994 of 2,073,600 pixels (0.0962%) on frame 2148. The same limitations
+on small or persistent defects apply. Recording time is excluded.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

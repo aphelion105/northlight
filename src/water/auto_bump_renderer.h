@@ -814,6 +814,16 @@ public:
     }
     bool geometryPrepared()const{return displacement.prepared();}
     bool crowdCameraOnly()const{return modes[3]<=1;}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    bool ordinaryModel(IDirect3DVertexShader9* original)const{
+        // The current admission saw a compiled normal-only model. Its
+        // geometry and native shader are unchanged. Keep replay ordering.
+        const auto v=vertices.find(original);
+        return v!=vertices.end()&&v->second.kind==4&&modes[3]==1&&!parallax.shared()&&
+               !displacement.prepared()&&!nativeMaterialPending()&&
+               (!singleSampleBatch||deferred.empty()||drawDeferred);
+    }
+#endif
     unsigned geometryPrimitives()const{return displacement.preparedPrimitives();}
     bool geometryHeightGPU()const{return displacement.preparedHeightGPU();}
     void allowNativeM2Fusion(bool allow,IDirect3DSurface9* worldDepth,float nearZ,bool warmup=false){allowFusedM2=allow;fusedM2Warmup=warmup;fusedM2WorldDepth=worldDepth;fusedM2Near=nearZ;}
