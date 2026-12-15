@@ -386,8 +386,11 @@ struct Base{
     MirrorStateMock mirrorState;
     std::unique_ptr<BumpMock> autoBump;struct{bool capsHalved()const{return false;}}memoryGuard;
     struct{unsigned ends=0;void endBatch(){++ends;}const void* nativePixel()const{return nullptr;}}effectCoverage;
-    struct Hybrid {bool ordinary=false,direct=false,resident=false;} hybrid;
+    struct Hybrid {bool ordinary=false,direct=false,resident=false,plain=false;} hybrid;
     Hybrid* hybridNormalDraw=nullptr;
+    bool layerReady=false;
+    bool plainLayer()const{return hybridNormalDraw&&layerReady;}
+    bool submitPlainLayer()const{return plainLayer();}
     bool packetReady=false;
     bool ordinaryActor()const{return hybridNormalDraw&&packetReady;}
     template<class Draw> HRESULT hdrDraw(Draw draw){return draw();}
@@ -567,6 +570,16 @@ int main(){
         });
         assert(hr==31&&draws==1&&d.localDraws==1&&d.worldObj.sceneTraceCalls==1);
         assert(d.effectCoverage.ends==unsigned(stillReady));
+    }
+    for(bool stillReady:{true,false}){
+        NewDevice d;d.autoBump=std::make_unique<BumpMock>();d.enabled=d.layerReady=true;d.hybridNormalDraw=&d.hybrid;
+        bool sky=false;unsigned draws=0;NorthlightDrawSnapshot::Draw geometry{};
+        const auto hr=d.materialNativeDraw([&]{
+            assert(d.hybrid.plain&&!d.hybrid.ordinary);d.layerReady=stillReady;
+            return d.submitGameDraw(12,sky,nullptr,[&]{++draws;return HRESULT(31);},&geometry);
+        });
+        assert(hr==31&&draws==1&&d.localDraws==1&&d.worldObj.sceneTraceCalls==1);
+        assert(!d.hybrid.plain&&!d.effectCoverage.ends);
     }
 #endif
     {NewDevice d;d.worldObj.settings.celestialEffects=0;d.latchDrawGates();assert(!d.drawGates.sky);bool claimed=false;

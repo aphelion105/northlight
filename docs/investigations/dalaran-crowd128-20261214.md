@@ -1214,6 +1214,91 @@ frames showed equipment glow and armor motion. No large transient
 deformation was observed in this stationary view. Video runs are
 excluded from timing comparisons.
 
+### Follow-up tests with the retained shaders
+
+These private trials used the same Dalaran scene and settings. The
+first two changes were removed. Both microbenchmarks compare the inner
+13 Presents of alternating 16-frame blocks. They do not measure release
+throughput.
+
+* A shorter route through the name stencil checked 3.2 million draws
+  against physical D3D9 state. The previous stencil delta was sufficient
+  for 2,092,559 calls. No state mismatch was observed. It won 14 of
+  23 pairs. The mean advantage was 0.53 ms under high CPU load and the
+  last launch was effectively tied.
+* A copy census found about 27.7 MiB per frame in calls of 64 bytes or
+  more from frequently used sites. The replay-side range cache copied
+  about 4 MiB. A trial reserved contiguous storage for dynamic uploads,
+  recording only written intervals after DISCARD. In the first design a
+  warmup-dependent admission test rarely admitted the busy buffers.
+  Revised admission kept the cache size stable through about 1,190 writes
+  per frame. A separate audit compared the bytes with the command source.
+  Mean time moved from 24.858 to 24.780 ms, with 16 wins in 36 pairs.
+  The extra retained memory was hard to justify.
+
+A second diagnostic measured command submission and the camera trial
+together. The baseline uses the default renderer and the candidate enables
+only the entry test and query planner. Both record the same timing marks.
+
+| Path | Intervals | Mean FPS | Median ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 793 | 39.694 | 25.040 | 27.235 |
+| Camera trial | 795 | 39.811 | 24.734 | 29.198 |
+
+The two candidate runs skipped 886,596 of the eligible calls, averaging
+1,115 of 3,898 per frame. They retained 154,537 shadow captures. The
+early test improved the median but the tail got slower. The worst frame
+took 34.47 ms compared with 29.80 ms in the control. This is insufficient
+evidence to enable the trial by default.
+
+### Read-only overlays
+
+Classifying the default indexed commands in the same scene showed
+about 1,135 blended WMO and 661 blended model calls per frame. With the
+camera trial enabled only 99 blended calls per frame were hidden in the
+sampled windows. The opaque model path and the overlay path need
+different proofs.
+
+On streamed native x86, the capture planner already knows when a
+read-only blended layer needs no material or world capture. Wall parallax
+materials 3, 5 and 6 require depth writes. Normal-only models have no
+parallax or displacement to prepare. The device checks the original
+vertex program and depth state again after spell processing. It keeps
+effect coverage, scene tracing, lighting and the final material and
+canopy submission. A pending material, a private shader, a change in
+ownership or an unrecognized draw falls back to the full route.
+
+A read-only non-terrain layer cannot own the native local light bank.
+After refreshing the current light bindings, the renderer can omit the
+bank match when no shadow cube is active. Terrain, private materials,
+nested owners and lighting diagnostics keep the original path.
+
+A diagnostic build retained the complete path while checking 2,550,000
+material submissions and 800,000 final light ownership decisions. No
+unexpected shader substitutions or ownership changes were observed.
+Three private launches alternated the shortcut in 16-frame blocks.
+The inner 13 intervals averaged 24.816 ms before and 24.591 ms after
+(468 intervals per arm, 24 wins in 36 pairs). All three trials favored
+the shortcut on average.
+
+
+Separate x86 DLLs then ran on the private desktop without trial switches.
+In both launch orders A is the retained shader build and B adds read-only
+overlays. All eight runs kept the same 128 equipped actors, 4K Quality,
+one sample, native D3D9, no caps and gxFixLag enabled.
+
+| Launch order | A FPS | B FPS | A intervals | B intervals |
+| --- | ---: | ---: | ---: | ---: |
+| BAAB | 40.142 | 40.371 | 802 | 806 |
+| ABBA | 40.158 | 41.075 | 802 | 820 |
+| Pooled | 40.150 | 40.723 | 1,604 | 1,626 |
+
+Pooled mean Present time moved from 24.907 to 24.556 ms. The median
+moved from 24.834 to 24.529 ms and p95 from 26.913 to 26.357 ms.
+The maximum increased from 33.342 to 34.338 ms. Individual runs overlap.
+The measured reduction is small and the scene still needs another
+6.37 ms per frame to average 55 FPS.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

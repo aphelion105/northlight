@@ -1908,6 +1908,21 @@ private:
     NorthlightModelPacketTrial modelPackets;
 #endif
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    bool plainLayer(){
+        // Only nativeCapturePlan can mark a blended draw with no material
+        // or world capture. Check the original binding again after spells.
+        return hybridNormalDraw&&hybridNormalDraw->emptyLayer&&
+            hybridNormalDraw->emptyLayer==mirrorState.vertexShader&&mirrorState.vertexShaderKnown&&
+            mirrorState.active()&&!mirrorState.targetWrites&&mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]&&
+            !mirrorState.renderStates[D3DRS_ZWRITEENABLE]&&autoBump->plainLayer(mirrorState.vertexShader);
+    }
+    bool submitPlainLayer(){
+        if(indexedPairGate||particlePairGate||hdr.active||hdrSkyReplaying||hdrUiPhase||auroraDrawProven||
+           skyPlanet.ready()||questMarkerDraw||spellTraceFrame||!enabled||applied||failed||!nativeLocalDomain||
+           !projectionValid||debugMode||worldDebug||diagnostics()||!plainLayer())return false;
+        const auto& tag=classifyVs(mirrorState.vertexShader);
+        return tag.wmo||tag.skinned;
+    }
     bool ordinaryActor(){
         // This is a per-draw proof. Recheck it at submission after the
         // stencil and actor AO hooks. Skinned shaders cannot teach UI text.
@@ -1926,6 +1941,11 @@ private:
     template<class Draw> HRESULT materialNativeDraw(Draw draw,IDirect3DVertexShader9* vs=nullptr,IDirect3DPixelShader9* ps=nullptr){
         if(autoBump&&enabled&&!applied&&!failed){
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+            if(!vs&&!ps&&plainLayer()){
+                hybridNormalDraw->plain=true;
+                autoBump->beforeNativeDraw();
+                return draw();
+            }
             if(!vs&&!ps&&ordinaryActor()){
 #ifdef NORTHLIGHT_PROFILE_BUILD
                 if(modelPackets.mode!=NorthlightModelPacketTrial::Off){
@@ -1947,6 +1967,8 @@ private:
         NorthlightAutoDisplacement::CaptureSource handoff;
         bool submitted=false,written=false,terrain=false,ordinary=false;
         bool direct=false,resident=false;
+        bool plain=false;
+        IDirect3DVertexShader9* emptyLayer=nullptr;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         NorthlightModelPacketTrial::Draw packet;
 #endif
@@ -2112,8 +2134,10 @@ private:
         const bool write=mirrorState.renderStates[D3DRS_ZWRITEENABLE]!=0;
         const bool blend=mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]!=0;
         if(!write&&blend&&(!hybridNormalDraw||!modelNormalsNeeded||modelNormals->hybridStarted())&&
-           autoBump->readOnlyMaterialEmpty(vs)&&world->blendedCaptureEmpty(vs,a.primitives))
+           autoBump->readOnlyMaterialEmpty(vs)&&world->blendedCaptureEmpty(vs,a.primitives)){
+            if(hybridNormalDraw)hybridNormalDraw->emptyLayer=vs;
             return NativeCapture::Empty;
+        }
         if(write&&!blend&&hybridNormalDraw&&modelNormalsNeeded&&modelNormals->hybridStartedFor(worldDepth)&&
            classifyVs(vs).skinned&&!world->terrainShader(vs)&&hybridNormalReceiver(vs)&&
            autoBump->normalOnlyCaptureEmpty(vs,geometry,mirrorState)){
@@ -5598,6 +5622,12 @@ public:
         });};
         if(!enabled&&!failed&&!hdr.active&&worldDebug==0&&!diagnostics())return final();
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if(ordered&&hybridNormalDraw&&std::exchange(hybridNormalDraw->plain,false)&&!nativeSky&&submitPlainLayer()){
+            // Transparent overlays still contribute to both coverage planes.
+            return world->captureNativeSceneDraw(frame,count,[&]{
+                return effectCoverageDraw([&]{return nativeLocalSubmit(final);},false,false,skyCaptured);
+            });
+        }
         if(ordered&&hybridNormalDraw&&hybridNormalDraw->ordinary&&!nativeSky&&ordinaryActor()){
             // Same fallback as effectCoverageDraw for an opaque writer before
             // the first overlay. Keep the native light, normal and canopy chain.

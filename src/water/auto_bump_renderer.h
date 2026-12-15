@@ -842,6 +842,15 @@ public:
 #endif
 #endif
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    bool plainLayer(IDirect3DVertexShader9* original)const{
+        if(parallax.shared()||displacement.prepared()||nativeMaterialPending()||
+           (singleSampleBatch&&!deferred.empty()&&!drawDeferred))return false;
+        const auto v=vertices.find(original);
+        if(v==vertices.end())return false;
+        // Wall POM requires material 3, 5 or 6. All three require depth writes.
+        return (v->second.kind==2&&v->second.patched)||
+            (v->second.kind==4&&modes[3]==1);
+    }
     bool ordinaryModel(IDirect3DVertexShader9* original)const{
         // The current admission saw a compiled normal-only model. Its
         // geometry and native shader are unchanged. Keep replay ordering.

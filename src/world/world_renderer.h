@@ -671,7 +671,7 @@ private:
     void* nativeSamplerContext=nullptr;bool(*nativeSamplerReader)(void*,DWORD,unsigned,DWORD*)=nullptr;
     NorthlightNativeLights::Snapshot nativeDirectScene;unsigned nativeDirectFrame=~0u;
     NorthlightNativePointSubmit nativePointSubmit;
-    bool nativeExtraRequested=false,nativeFullModel=false;
+    bool nativeExtraRequested=false,nativeFullModel=false,nativeStreamedLayers=false;
     struct NativeDirectBinding {
         const NorthlightNativeLights::Point* native=nullptr;const NorthlightLocalLights::Light* authored=nullptr;NorthlightNativeLocalDraw light;
         NorthlightNativeLights::Point observed{};bool drawWitness=false;
@@ -2380,6 +2380,7 @@ public:
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
     void configureNativeX86Uploads(bool streamed=false){
+        nativeStreamedLayers=streamed;
         if(streamed)crowdBounds.reset(new(std::nothrow) NorthlightCrowdShadow::Prediction);
         if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))replaySnapshots.enableTrackedIndexReuse();
         terrainBoundsCache.enableBoundsReuse();
@@ -2808,6 +2809,12 @@ public:
             for(unsigned i=0;i<nativeDirectBindingCount;++i)if(nativeDirectBindings[i].light.cube){nativeHasCubeBindings=true;break;}
         }
         if(!nativeDirectBindingCount&&!gpuNormalDiagnosticRequested)return submit();
+        // A non-terrain receiver without Z writes cannot own any light
+        // bank. A live cube can still affect its pixels.
+        if(nativeStreamedLayers&&!nativeHasCubeBindings&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+           !prepared&&!pom&&!displacement&&!nativePointSubmit.ownsExtra()&&mirror&&mirror->active()&&
+           mirror->heldByThisThread()&&mirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&!mirror->renderStates[D3DRS_ZWRITEENABLE])
+            return submit();
         const bool cached=terrainReceiver?NorthlightEquipmentLights::cachedTerrainBank(mirror):NorthlightEquipmentLights::cachedBank(mirror);NorthlightDrawSnapshot::Ref<IDirect3DSurface9> depth;
         if(!mainDepth||(cached?mirror->depth!=mainDepth:FAILED(d->GetDepthStencilSurface(depth.out()))||depth.p!=mainDepth))return submit();
         float projectionBank[16],lightBank[44];const float* q=cached?mirror->vsFloat[terrainReceiver?4:2]:projectionBank;

@@ -71,10 +71,11 @@ struct Model {
     struct HybridNormalDraw {
         struct {IDirect3DVertexShader9* p=nullptr;} shader;
         int handoff=0;
-        bool submitted=false,written=false,ordinary=false,direct=false,resident=false;
+        bool submitted=false,written=false,ordinary=false,direct=false,resident=false,plain=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
     bool ordinaryActor()const{return hybridNormalDraw&&hybridNormalDraw->ordinary;}
+    bool submitPlainLayer()const{return true;}
     template<class... T> HRESULT retainedNormalDraw(T...){assert(false);return HRESULT(-1);}
     bool fusedMaterial=false,canopyPatch=false;
     unsigned normalProof=0;
@@ -234,6 +235,17 @@ int main(){
         assert(draws==1&&packet.effectCoverage.ends==1);
         assert((packet.stages==std::vector<Stage>{Scene,Material,Canopy}));
         assert((packet.trace==std::vector<int>{7,0,0,8}));
+    }
+    for(bool fail:{false,true}){
+        Current1 packet;packet.form=1;packet.flags=2;
+        Model::HybridNormalDraw hybrid;hybrid.plain=true;packet.hybridNormalDraw=&hybrid;
+        bool sky=false;unsigned calls=0;NorthlightDrawSnapshot::Draw geometry{};
+        const auto result=packet.submitGameDraw(6,sky,nullptr,[&]{
+            ++calls;assert(packet.bound==60);return HRESULT(fail?-7:3);
+        },&geometry);
+        assert(result==(fail?-7:3)&&calls==1&&!packet.bound&&!hybrid.plain&&!packet.effectCoverage.ends);
+        assert((packet.stages==std::vector<Stage>{Scene,Material,Canopy}));
+        assert((packet.trace==std::vector<int>{4,0,0,7,0,0,8,6}));
     }
 #endif
     for(bool canopy:{false,true})for(bool material:{false,true})for(bool matches:{false,true}){
