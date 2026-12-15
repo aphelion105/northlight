@@ -4,6 +4,9 @@
 LavaOutput TideglassLava(float4 position:SV_Position) {
     float2 pixel=position.xy-.5;
     float depth=SampleRawDepth(sDepth,pixel);
-    if (depth>=min(kNoLava,SampleRawDepth(sOpaqueDepth,pixel))) discard;
+    float opaque=SampleRawDepth(sOpaqueDepth,pixel);
+    // Early opaque magma also wrote native scene depth. A strictly nearer
+    // model wins. Read-only and late batches still require clear separation.
+    if (depth>=kNoLava || (nlRegisters[101].y>0 ? depth>opaque : depth>=opaque)) discard;
     return Shade(pixel,depth,nlRegisters[101].x);
 }

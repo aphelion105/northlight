@@ -287,7 +287,8 @@ struct Water {
                  const float (*world)[4],const NorthlightWmoContext::Lighting &sky,bool under=false,bool hasSurface=true,
                  const std::shared_ptr<const NorthlightGI::BVH> &geometry={},const float (*skyPalette)[3]=nullptr,
                  const NorthlightWeather::State &weather={},
-                 const std::shared_ptr<const NorthlightGI::BVH> &moving={},const LampConstants *selected=nullptr) {
+                 const std::shared_ptr<const NorthlightGI::BVH> &moving={},const LampConstants *selected=nullptr,
+                 bool magmaWritesDepth=false) {
         const auto &cfg=settings.Get();
         mirroredFrame=foggedSurface=filteredSurface=underwaterFoamApplied=false;
         underwaterAirWeight=0;
@@ -378,6 +379,7 @@ struct Water {
             }
         }
         c[101][0]=float(material==LiquidSurface::Fel);
+        c[101][1]=float(magma && magmaWritesDepth);
         c[45][3]=-1; set(47,float(cfg.refractionDebug),cfg.waterSceneExposure,palette?4.f:0.f,1+cfg.openWaterCrestFoam);
         set(89,cfg.waterWaveMomentSamples*.5f,cfg.waveCrestShape,0,0);
         set(48,0,float(cfg.reflectionSurfaceFlat),float(cfg.reflectionView),0);

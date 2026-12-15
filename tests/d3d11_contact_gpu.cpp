@@ -844,6 +844,32 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
         bool followed=pixel(16+side*2,16)[2]==255 && pixel(16-side*2,16)[3]==0;
         ctx->Unmap(staging.Get(),0); check(followed,"Reflection must follow moving geometry without a cached mesh");
     }
+    {
+        Targets world;
+        world.w=n;world.h=n;world.colorFormat=format;world.samples={1,0};
+        bool writes=false;
+        auto defer=[&](bool first=true){return canDeferMagma(ctx,output.rtv.Get(),world,first,writes);};
+        check(!defer(),"A depth-writing magma draw must retain the immediate boundary");
+        D3D11_DEPTH_STENCIL_DESC desc{};
+        desc.DepthEnable=true;desc.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;desc.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+        ComPtr<ID3D11DepthStencilState> noWrites;
+        check(SUCCEEDED(dev->CreateDepthStencilState(&desc,&noWrites)),"Read-only magma depth state");
+        ctx->OMSetDepthStencilState(noWrites.Get(),0);
+        check(defer() && defer(false),"Read-only magma allows late opaque casters");
+        ++world.w;check(!defer(),"Do not use the previous size after a resize");
+        --world.w;world.samples.Count=4;check(!defer(),"Do not mix multisample coverage layouts");
+        world.samples.Count=1;world.colorFormat=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        check(!defer(),"Do not mix SDR and HDR liquid coverage");
+        world.colorFormat=format;world.depthFormat=DXGI_FORMAT_R24G8_TYPELESS;
+        desc.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;
+        ComPtr<ID3D11DepthStencilState> writer;
+        check(SUCCEEDED(dev->CreateDepthStencilState(&desc,&writer)),"Depth-writing magma state");
+        ctx->OMSetDepthStencilState(writer.Get(),0);
+        check(!defer(false) && defer() && writes && defer(false),"Keep native depth ownership per batch");
+        world.samples.Count=4;check(!defer(),"Depth-writing MSAA retains its immediate boundary");
+        ctx->OMSetDepthStencilState(nullptr,0);
+        check(!defer(false),"An unknown state ends an existing magma batch");
+    }
     WaterProgram lava,slime;LavaPatterns patterns;
     check(lava.init(dev,bytes_TideglassLava) && slime.init(dev,bytes_TideglassSlime),"Liquid surface shader creation");
     ctx->VSSetShader(renderer.vs.Get(),nullptr,0);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -856,7 +882,8 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
     c[9][0]=16;c[9][1]=.45f;c[9][3]=.7f;c[11][2]=c[11][3]=1;c[15][3]=1;
     c[21][0]=.42f;c[21][1]=.70f;c[21][2]=.12f;c[21][3]=100;c[22][0]=.10f;c[22][1]=.28f;c[22][2]=.03f;c[22][3]=2.5f;
     c[23][0]=32;c[23][1]=1;c[25][1]=1;c[28][1]=.28f;c[28][3]=8;c[32][0]=1;c[33][3]=.70f;
-    for (unsigned pass=0;pass<3;++pass) {
+    for (unsigned pass=0;pass<4;++pass) {
+        c[101][1]=float(pass==3); // A deferred native writer also owns the equal-depth row.
         c[101][0]=float(pass==1); ctx->UpdateSubresource(renderer.constants.Get(),0,nullptr,c,0,0);
         ctx->PSSetSamplers(0,16,samplers);ctx->PSSetConstantBuffers(0,1,renderer.constants.GetAddressOf());
         if (pass<2) patterns.bindSamplers(ctx);
@@ -864,16 +891,19 @@ static void testMirror(ID3D11Device1 *dev,ID3D11DeviceContext1 *ctx,Contact &ren
         ctx->ClearRenderTargetView(output.rtv.Get(),clear);ctx->OMSetRenderTargets(1,output.rtv.GetAddressOf(),nullptr);
         ctx->Draw(3,0);ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->CopyResource(staging.Get(),output.texture.Get());
         check(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read)),"Liquid pigment readback");
-        unsigned warm=0,green=0,dry=0;
+        unsigned warm=0,green=0,dry=0,owned=0;
         for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) {
             const BYTE *p=pixel(x,y);
+            if (pass==3 && y==1) owned+=p[3]!=0;
             if (y==0 || (pass<2 && y==1)) dry+=p[3]!=0;
             else {warm+=p[0]>p[1]+8;green+=p[1]>p[0]+8;}
         }
         ctx->Unmap(staging.Get(),0);printf("Liquid surface %s: %u warm pixels, %u green pixels, %u dry coverage errors\n",
-            pass==0?"magma":pass==1?"fel lava":"slime",warm,green,dry);
-        check(!dry && (pass==0?warm:green)>n*n/2,"Original liquid pigment and dry coverage");
+            pass==0?"magma":pass==1?"fel lava":pass==2?"slime":"early magma",warm,green,dry);
+        check(!dry && ((pass==0 || pass==3)?warm:green)>n*n/2,"Original liquid pigment and dry coverage");
+        if (pass==3) check(owned==n,"A native depth-writing lava surface owns its row, behind the foreground model");
     }
+    c[101][1]=0;
     WaterProgram regional;Texture cells;
     const auto rgba32=DXGI_FORMAT_R32G32B32A32_FLOAT;
     check(regional.init(dev,bytes_RegionalSlime) && cells.create(dev,4,4,rgba32,rgba32,{1,0},false),"Regional slime shader and terrain cells");

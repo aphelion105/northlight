@@ -21,6 +21,7 @@
 #include "d3d11_probes.h"
 #include "d3d11_environment.h"
 #include "d3d11_actor.h"
+#include "benchmark_present_windows.h"
 #include "d3d11_prelit.h"
 #include "d3d11_receiver_normals.h"
 #include "d3d11_actor_geometry.h"
@@ -136,7 +137,7 @@ struct Frame {
     uint64_t snowPrimitives=0;
     unsigned grassDirectionalDraws=0,grassPointDraws=0;
     unsigned twilightActorDraws[2]{},mergedTwilightActorDraws[2]{};
-    bool worldRendered=false,waterFinished=false,lensChecked=false;
+    bool worldRendered=false,waterFinished=false,lensChecked=false,magmaWritesDepth=false;
     ComPtr<ID3D11ShaderResourceView> fogField;
     NorthlightFogClouds::Frame fogBanks;
     CelestialFogLighting fogLighting;
@@ -577,7 +578,11 @@ void pipeline(api::device *d,api::pipeline_layout,uint32_t count,const api::pipe
     } else {
         const auto &shader=*static_cast<const api::shader_desc *>(subs->data);
         const bool compatible=hash && PrelitReceivers::replayable(shader.code,shader.code_size);
-        if (compatible) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(receiverPixel,sizeof compatible,&compatible);
+        if (compatible) {
+            auto *pixel=reinterpret_cast<ID3D11DeviceChild *>(p.handle);
+            pixel->SetPrivateData(receiverPixel,sizeof compatible,&compatible);
+            if (vertexAlphaShader(hash)) pixel->SetPrivateData(actorVertexAlpha,sizeof compatible,&compatible);
+        }
     }
     if (hash) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(shaderFingerprint,sizeof hash,&hash);
     if (kind!=Shader::Other) reinterpret_cast<ID3D11DeviceChild *>(p.handle)->SetPrivateData(shaderClass,sizeof kind,&kind);
@@ -1195,6 +1200,77 @@ void observeWorld(Device &s) {
     if (s.actorGeometry && frame.hasScene && frame.camera && !s.settings.debug)
         s.actorGeometry->startFrame(ctx,frame.scene.map,GetTickCount64());
 }
+void finishSurface(Device *s) {
+    auto &frame=s->frame;
+    const auto &cfg=s->water->settings.Get();
+    const auto weather=s->weather?s->weather->tracker.state():NorthlightWeather::State{};
+    const float rain=cfg.testRain>=0?cfg.testRain:(weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f);
+    const bool surface=s->water->compose(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,frame.sky,false,true,
+                     s->probes?s->probes->sceneFor(frame.scene.map):nullptr,
+                     s->sky && s->sky->map==frame.scene.map && s->sky->lighting.skyValid?s->sky->lighting.sky.color:nullptr,weather,
+                     s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps,frame.magmaWritesDepth);
+    const auto kind=s->water->material;
+    const auto visible=s->water->coverage[unsigned(kind)].visible;
+    if (surface && s->water->filteredSurface && visible && !s->reportedFilteredWater) {
+        s->reportedFilteredWater=true;
+        log::message(log::level::info,"Northlight D3D11 Tideglass filtered water waves");
+    }
+    if (surface && s->water->foggedSurface && !s->reportedWaterFog) {
+        s->reportedWaterFog=true;
+        const char *source=s->contact.froxelFogRendered?"authored-froxels":
+            frame.authoredFog.valid?"authored-march":"regional-march";
+        char msg[126];
+        std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface resolved fog at liquid depth source=%s",source);
+        log::message(log::level::info,msg);
+    }
+    if (surface && s->water->regionalCoverage.visible && !s->water->reportedRegional) {
+        s->water->reportedRegional=true;
+        char msg[128];
+        std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass regional slime %s, first visible samples=%llu",
+                      s->water->regionalWitness?"transition":"blend",
+                      static_cast<unsigned long long>(s->water->regionalCoverage.visible));
+        log::message(log::level::info,msg);
+    }
+    if (surface && s->water->groundActive && !s->water->reportedGround) {
+        s->water->reportedGround=true;
+        log::message(log::level::info,"Northlight D3D11 Tideglass terrain seabed and shoreline active");
+    }
+    if (surface && visible && kind!=LiquidSurface::Water && !(s->water->reportedSurfaces&(1u<<unsigned(kind)))) {
+        s->water->reportedSurfaces|=1u<<unsigned(kind);
+        char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass %s surface, first visible samples=%llu",
+            kind==LiquidSurface::Slime?"slime":kind==LiquidSurface::Fel?"fel lava":"lava",static_cast<unsigned long long>(visible));
+        log::message(log::level::info,msg);
+    }
+    if (surface && kind==LiquidSurface::Water && rain>0 && cfg.rainRingStrength>0 && !s->reportedRings) {
+        log::message(log::level::info,"Northlight D3D11 Tideglass surface rain rings");
+        s->reportedRings=true;
+    }
+    if (surface && kind==LiquidSurface::Water)
+        s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.detail.rtv.Get(),"water-detail.frame");
+    if (s->water->mirroredFrame)
+        s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.reflection.rtv.Get(),"water-reflection.frame");
+    if (s->water->skyRead>=0)
+        s->capture.save(s->device.Get(),s->context.Get(),s->water->skyHistory[s->water->skyRead].rtv.Get(),"water-sky.frame");
+    if (s->water->mirrorHits && !s->reportedMirror) {
+        char msg[128];
+        std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass scenery reflection samples=%llu",
+                      static_cast<unsigned long long>(s->water->mirrorHits));
+        log::message(log::level::info,msg); s->reportedMirror=true;
+    }
+    const auto &light=s->water->surfaceLight;
+    const unsigned lightBody=1u<<unsigned(light.moon!=0);
+    if (kind==LiquidSurface::Water && (s->frames==1 || s->frames==60 || s->capture.active ||
+        (visible && !(s->reportedWaterLights&lightBody)))) {
+        char msg[320]; std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface frame %u, liquid draws=%u, first visible samples=%llu, %s direction=(%.3f %.3f %.3f) visibility=%.3f color=(%.3f %.3f %.3f) gameDay=%.7f weights=%.5f/%.5f",
+            s->frames,frame.waterDraws,static_cast<unsigned long long>(visible),light.moon?"moon":"sun",
+            light.direction[0],light.direction[1],light.direction[2],light.visibility,
+            light.colour[0],light.colour[1],light.colour[2],frame.sky.dayFraction,s->water->lightWeights[0],s->water->lightWeights[1]);
+        log::message(log::level::info,msg);
+        if (visible) s->reportedWaterLights|=lightBody;
+    }
+    frame.waterFinished=true;
+    frame.magmaWritesDepth=false;
+}
 void apply(Device &s) {
     if (!s.frame.color || s.frame.done) return;
     s.frame.done=true;
@@ -1594,6 +1670,11 @@ void apply(Device &s) {
         s.capture.save(s.device.Get(),s.context.Get(),frame.color.Get(),"world.frame");
         if (s.contact.fogRendered)
             s.capture.save(s.device.Get(),s.context.Get(),s.contact.targets.fog.rtv.Get(),"fog-medium.frame");
+        if (NorthlightBenchmark::enabled() && frame.hasScene) {
+            NorthlightBenchmark::trace().world(frame.scene.map,frame.scene.pose,
+                {s.enabled,s.probeLighting,s.shadows!=nullptr,s.worldFog},
+                {probes!=nullptr,bool(shadow),bool(shadow) && frame.actorDraws!=0});
+        }
         const unsigned movingGI=probes?s.probes->movingProbeCount(frame.scene.map):0;
         if (++s.frames==1 || s.frames==60 || (probes && !s.reportedGI) || (pointCount && !s.reportedPoints) || (movingGI && !s.reportedMovingGI)) {
             if (clouds && s.frames==60) {
@@ -1622,6 +1703,12 @@ void apply(Device &s) {
                 log::message(log::level::info,state);
             }
         }
+    }
+    // Early lava already has its own mask. Resolve against the final
+    // opaque depth, including models submitted after the liquid batch.
+    if (frame.waterDraws && !frame.waterFinished) {
+        if (frame.worldRendered) finishSurface(&s);
+        else frame.waterFinished=true;
     }
 }
 void viewports(api::command_list *cmd,uint32_t first,uint32_t count,const api::viewport *views) {
@@ -1906,75 +1993,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         else if (s->water && s->pixel==Shader::Magma && s->vertex==Shader::Magma)
             liquid=s->water->textures.identify(s->device.Get(),s->context.Get());
     }
-    if (frame.waterDraws && !frame.waterFinished && s->water->material!=liquid && !s->water->submerged()) {
-        const auto &cfg=s->water->settings.Get();
-        const auto weather=s->weather?s->weather->tracker.state():NorthlightWeather::State{};
-        const float rain=cfg.testRain>=0?cfg.testRain:(weather.kind==NorthlightWeather::Kind::Rain?weather.intensity:0.f);
-        const bool surface=s->water->compose(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.world,frame.sky,false,true,
-                         s->probes?s->probes->sceneFor(frame.scene.map):nullptr,
-                         s->sky && s->sky->map==frame.scene.map && s->sky->lighting.skyValid?s->sky->lighting.sky.color:nullptr,weather,
-                         s->actorGeometry?s->actorGeometry->sceneFor(frame.scene.map):nullptr,&frame.lamps);
-        const auto kind=s->water->material;
-        const auto visible=s->water->coverage[unsigned(kind)].visible;
-        if (surface && s->water->filteredSurface && visible && !s->reportedFilteredWater) {
-            s->reportedFilteredWater=true;
-            log::message(log::level::info,"Northlight D3D11 Tideglass filtered water waves");
-        }
-        if (surface && s->water->foggedSurface && !s->reportedWaterFog) {
-            s->reportedWaterFog=true;
-            const char *source=s->contact.froxelFogRendered?"authored-froxels":
-                frame.authoredFog.valid?"authored-march":"regional-march";
-            char msg[126];
-            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface resolved fog at liquid depth source=%s",source);
-            log::message(log::level::info,msg);
-        }
-        if (surface && s->water->regionalCoverage.visible && !s->water->reportedRegional) {
-            s->water->reportedRegional=true;
-            char msg[128];
-            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass regional slime %s, first visible samples=%llu",
-                          s->water->regionalWitness?"transition":"blend",
-                          static_cast<unsigned long long>(s->water->regionalCoverage.visible));
-            log::message(log::level::info,msg);
-        }
-        if (surface && s->water->groundActive && !s->water->reportedGround) {
-            s->water->reportedGround=true;
-            log::message(log::level::info,"Northlight D3D11 Tideglass terrain seabed and shoreline active");
-        }
-        if (surface && visible && kind!=LiquidSurface::Water && !(s->water->reportedSurfaces&(1u<<unsigned(kind)))) {
-            s->water->reportedSurfaces|=1u<<unsigned(kind);
-            char msg[128];std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass %s surface, first visible samples=%llu",
-                kind==LiquidSurface::Slime?"slime":kind==LiquidSurface::Fel?"fel lava":"lava",static_cast<unsigned long long>(visible));
-            log::message(log::level::info,msg);
-        }
-        if (surface && kind==LiquidSurface::Water && rain>0 && cfg.rainRingStrength>0 && !s->reportedRings) {
-            log::message(log::level::info,"Northlight D3D11 Tideglass surface rain rings");
-            s->reportedRings=true;
-        }
-        if (surface && kind==LiquidSurface::Water)
-            s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.detail.rtv.Get(),"water-detail.frame");
-        if (s->water->mirroredFrame)
-            s->capture.save(s->device.Get(),s->context.Get(),s->water->targets.reflection.rtv.Get(),"water-reflection.frame");
-        if (s->water->skyRead>=0)
-            s->capture.save(s->device.Get(),s->context.Get(),s->water->skyHistory[s->water->skyRead].rtv.Get(),"water-sky.frame");
-        if (s->water->mirrorHits && !s->reportedMirror) {
-            char msg[128];
-            std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass scenery reflection samples=%llu",
-                          static_cast<unsigned long long>(s->water->mirrorHits));
-            log::message(log::level::info,msg); s->reportedMirror=true;
-        }
-        const auto &light=s->water->surfaceLight;
-        const unsigned lightBody=1u<<unsigned(light.moon!=0);
-        if (kind==LiquidSurface::Water && (s->frames==1 || s->frames==60 || s->capture.active ||
-            (visible && !(s->reportedWaterLights&lightBody)))) {
-            char msg[320]; std::snprintf(msg,sizeof msg,"Northlight D3D11 Tideglass surface frame %u, liquid draws=%u, first visible samples=%llu, %s direction=(%.3f %.3f %.3f) visibility=%.3f color=(%.3f %.3f %.3f) gameDay=%.7f weights=%.5f/%.5f",
-                s->frames,frame.waterDraws,static_cast<unsigned long long>(visible),light.moon?"moon":"sun",
-                light.direction[0],light.direction[1],light.direction[2],light.visibility,
-                light.colour[0],light.colour[1],light.colour[2],frame.sky.dayFraction,s->water->lightWeights[0],s->water->lightWeights[1]);
-            log::message(log::level::info,msg);
-            if (visible) s->reportedWaterLights|=lightBody;
-        }
-        frame.waterFinished=true;
-    }
+    if (frame.done && frame.waterDraws && !frame.waterFinished && s->water->material!=liquid && !s->water->submerged())
+        finishSurface(s);
     if (s->weather && s->weather->potentialMist && !s->weather->backdrop && !frame.lensChecked &&
         frame.hasScene && frame.camera && s->weather->tracker.state().kind==NorthlightWeather::Kind::Rain && !s->settings.debug) {
         ComPtr<ID3D11DepthStencilView> depth;ComPtr<ID3D11RenderTargetView> color;
@@ -2128,7 +2148,21 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
             if (liquid==LiquidSurface::Water && !s->water->submerged() && cfg.enable && cfg.surface)
                 s->contact.waterFogRequested=true;
         }
+        // Unlike refractive water, lava has no dependency on pre-liquid
+        // scene colour. Keep collecting current-frame casters and receivers.
+        if (s->water && !frame.done && (liquid==LiquidSurface::Lava || liquid==LiquidSurface::Fel) &&
+            frame.camera && frame.hasScene && frame.hasSky && !s->settings.debug && !s->water->submerged() &&
+            (!frame.waterDraws || s->water->material==liquid) &&
+            canDeferMagma(s->context.Get(),frame.color.Get(),s->contact.targets,!frame.waterDraws,frame.magmaWritesDepth)) {
+            s->water->material=liquid;
+            if (s->water->capture(s->device.Get(),s->context.Get(),s->contact,frame.color.Get(),frame.depth.Get(),
+                                  call,!frame.waterDraws)) {
+                ++frame.waterDraws;
+                return false;
+            }
+        }
         apply(*s);
+        frame.magmaWritesDepth=false;
         if (s->water && frame.worldRendered && frame.camera && frame.hasSky && !s->settings.debug) {
             const bool first=!frame.waterDraws || frame.waterFinished || s->water->material!=liquid;
             s->water->material=liquid;
@@ -2327,15 +2361,16 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
         return true;
     }
     if (frame.done && !grass) return false;
-    if (s->actorGeometry && !frame.done && frame.camera && frame.hasScene && s->vertex==Shader::Actor && !s->settings.debug) {
-        const auto *material=s->boundMaterial;
-        s->actorGeometry->capture(s->context.Get(),frame.color.Get(),frame.depth.Get(),call,frame.world,
-            material?material->layout.uv[0]:0,!material || (material->layout.active&1));
-    }
     const bool grassCaster=s->grassShadows && s->vertex==Shader::Grass && s->pixel==Shader::Grass;
-    if (s->actors && !frame.done && frame.camera && frame.hasScene && frame.hasSky && (s->vertex==Shader::Actor || grassCaster) && !s->settings.debug) {
-        if (s->actors->capture(s->context.Get(),frame.color.Get(),frame.depth.Get(),call,frame.world,frame.scene.map,
-                               frame.shadowDirection,frame.pointLights.data(),frame.pointPicks,!frame.actorDraws,frame.scene.pose,&frame.fogLighting,grassCaster)) {
+    if (!frame.done && frame.camera && frame.hasScene && !s->settings.debug && (s->vertex==Shader::Actor || grassCaster)) {
+        ActorDrawState state{s->context.Get(),frame.color.Get(),frame.depth.Get(),frame.world,grassCaster};
+        if (s->actorGeometry && !grassCaster) {
+            const auto *material=s->boundMaterial;
+            s->actorGeometry->capture(state,call,material?material->layout.uv[0]:0,!material || (material->layout.active&1));
+        }
+        ActorCasters::Batch batch(state);
+        if (s->actors && frame.hasSky && s->actors->capture(batch,call,frame.scene.map,
+                frame.shadowDirection,frame.pointLights.data(),frame.pointPicks,!frame.actorDraws,frame.scene.pose,&frame.fogLighting)) {
             ++frame.actorDraws;
             if (grassCaster) {
                 frame.grassDirectionalDraws+=1+unsigned(s->actors->fineActive);
@@ -2351,8 +2386,8 @@ bool beforeDraw(api::command_list *cmd,const DrawCall &call) {
                     if (casters->init(s->device.Get(),s->actors->fineProject.Get()!=nullptr,false)) s->twilightActors[body]=std::move(casters);
                 }
                 if (auto *casters=s->twilightActors[body].get(); casters &&
-                    casters->capture(s->context.Get(),frame.color.Get(),frame.depth.Get(),call,frame.world,frame.scene.map,
-                        direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose,nullptr,grassCaster)) ++frame.twilightActorDraws[body];
+                    casters->capture(batch,call,frame.scene.map,
+                        direction,nullptr,{},!frame.twilightActorDraws[body],frame.scene.pose)) ++frame.twilightActorDraws[body];
             }
         }
     }
@@ -2485,6 +2520,7 @@ void destroyParticleQuery(api::device *dev,api::query_heap heap) {
 void present(api::command_queue *,api::swapchain *chain,const api::rect *,const api::rect *,uint32_t,const api::rect *) {
     auto *s=chain->get_device()->get_private_data<Device>();
     if (s && s->chain==chain) {
+        if (NorthlightBenchmark::enabled()) NorthlightBenchmark::trace().present(s);
         if(s->device)s->shaderWarmup.advance(s->device.Get());
         if (s->capture.active && s->weather && s->frame.snowDraws) {
             char msg[180];std::snprintf(msg,sizeof msg,

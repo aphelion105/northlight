@@ -2,6 +2,10 @@
 #include "ActorProject.h"
 #include "ActorFineProject.h"
 #include "ActorPointProject.h"
+#include "ActorAlphaProject.h"
+#include "ActorAlphaFine.h"
+#include "ActorAlphaPoint.h"
+#include "ActorAlphaDepth.h"
 #include "GrassShadow.h"
 #include "GrassShadowCutout.h"
 #include "ActorMin4.h"
@@ -9,8 +13,21 @@
 #include "actor_shadow_map.h"
 #include "point_light_shadow.h"
 #include "shadow_pivot.h"
+#include "actor_draw_policy.h"
+#include "effect_registers.h"
+#include "atmosphere_parameters.h"
 
 namespace nl11 {
+// Tag the actual pixel shader, never a texture or a model. Unknown shaders
+// and stock variants with an additional cutout keep all native varyings.
+constexpr GUID actorVertexAlpha={0x49810b38,0xc0ad,0x4695,{0x9c,0x69,0xb4,0xa0,0x39,0x9b,0x98,0x0b}};
+inline bool vertexAlphaShader(uint64_t hash) {
+    switch (hash) {
+#include "d3d11_actor_coverage.inl"
+        default:return false;
+    }
+}
+
 struct DrawCall {
     UINT count,instances,first,firstInstance;
     INT base;
@@ -33,11 +50,12 @@ struct DrawCall {
 
 inline bool opaqueActorDraw(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *color,ID3D11DepthStencilView *worldDepth,
                             const float (*rows)[4],D3D11_VIEWPORT &viewport,ComPtr<ID3D11DepthStencilState> &z,UINT &ref,
-                            bool tessellation=false,bool *grassBlended=nullptr) {
+                            bool tessellation=false,bool *grassBlended=nullptr,D3D11_PRIMITIVE_TOPOLOGY *primitive=nullptr) {
         D3D11_PRIMITIVE_TOPOLOGY topology;
         ctx->IAGetPrimitiveTopology(&topology);
-    if (topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST && topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP &&
-        !(tessellation && topology==D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST)) return false;
+        if (primitive) *primitive=topology;
+        if (topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST && topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP &&
+            !(tessellation && topology==D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST)) return false;
         ID3D11RenderTargetView *bound[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
         ComPtr<ID3D11DepthStencilView> currentDepth;
         ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,bound,&currentDepth);
@@ -64,19 +82,47 @@ inline bool opaqueActorDraw(ID3D11DeviceContext *ctx,ID3D11RenderTargetView *col
         ctx->GSGetShader(&gs,nullptr,nullptr);
         if (gs) return false;
         ctx->OMGetDepthStencilState(&z,&ref);
+        bool depthWrite=true; // Null state is the D3D11 default, with depth writes enabled.
         if (z) {
             D3D11_DEPTH_STENCIL_DESC desc; z->GetDesc(&desc);
-            if (!desc.DepthEnable || (!desc.DepthWriteMask && !(grassBlended && *grassBlended))) return false;
+            if (!desc.DepthEnable) return false;
+            depthWrite=desc.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO;
         }
+        const bool grassFade=grassBlended && *grassBlended;
+        if (NorthlightActorDraw::surface(depthWrite,grassFade)!=NorthlightActorDraw::Surface::Opaque && !grassFade) return false;
         UINT count=1;
         ctx->RSGetViewports(&count,&viewport);
         if (count!=1 || viewport.TopLeftX || viewport.TopLeftY || viewport.Width!=rows[33][0] || viewport.Height!=rows[33][1]) return false;
         return true;
 }
 
+// One original draw owns the proof, including a failed proof. Stream output
+// restores the same bindings before the shadow passes consume it. Receiver
+// normals run after material substitution and must query their own state.
+struct ActorDrawState {
+    ID3D11DeviceContext1 *ctx;
+    ID3D11RenderTargetView *color;
+    ID3D11DepthStencilView *worldDepth;
+    float (*rows)[4];
+    bool grass=false;
+    D3D11_VIEWPORT viewport{};
+    ComPtr<ID3D11DepthStencilState> z;
+    UINT ref=0;
+    D3D11_PRIMITIVE_TOPOLOGY topology{};
+    bool blended=false,checked=false,accepted=false;
+    bool eligible() {
+        if (!checked) {
+            accepted=opaqueActorDraw(ctx,color,worldDepth,rows,viewport,z,ref,false,grass?&blended:nullptr,&topology);
+            checked=true;
+        }
+        return accepted;
+    }
+};
+
 struct ActorCasters {
     float radius=40;
-    ComPtr<ID3D11GeometryShader> project,fineProject,pointProject;
+    ComPtr<ID3D11GeometryShader> project,fineProject,pointProject,alphaProject,alphaFine,alphaPoint;
+    ComPtr<ID3D11PixelShader> alphaDepth;
     ComPtr<ID3D11PixelShader> merge,min4,grassBlend,grassCutout;
     ComPtr<ID3D11Buffer> camera;
     struct Map { ComPtr<ID3D11ShaderResourceView> view; ComPtr<ID3D11DepthStencilView> depth; };
@@ -98,12 +144,12 @@ struct ActorCasters {
         float matrix[4][4]{};
         bool active=false,attempted=false;
     } fogCasters[2];
-    static constexpr unsigned CubeSize=256,GroupSize=8;
+    static constexpr unsigned CubeSize=256,GroupSize=8,AlphaGroupSize=32;
     struct CubeGroup {
         ComPtr<ID3D11Buffer> constants;
         ComPtr<ID3D11DepthStencilView> depth;
     };
-    std::vector<CubeGroup> groups;
+    std::vector<CubeGroup> groups,alphaGroups;
     ComPtr<ID3D11ShaderResourceView> cubes;
     std::array<NorthlightLocalLights::Light,NorthlightPointShadow::MaxLights> capturedLights;
     unsigned cubeCount=0;
@@ -126,6 +172,10 @@ struct ActorCasters {
             SUCCEEDED(d->CreatePixelShader(bytes_ActorMin4,sizeof bytes_ActorMin4,nullptr,&min4)))
             d->CreateGeometryShader(bytes_ActorFineProject,sizeof bytes_ActorFineProject,nullptr,&fineProject);
         if (points) d->CreateGeometryShader(bytes_ActorPointProject,sizeof bytes_ActorPointProject,nullptr,&pointProject);
+        if (SUCCEEDED(d->CreateGeometryShader(bytes_ActorAlphaProject,sizeof bytes_ActorAlphaProject,nullptr,&alphaProject)) &&
+            SUCCEEDED(d->CreateGeometryShader(bytes_ActorAlphaFine,sizeof bytes_ActorAlphaFine,nullptr,&alphaFine)) &&
+            SUCCEEDED(d->CreatePixelShader(bytes_ActorAlphaDepth,sizeof bytes_ActorAlphaDepth,nullptr,&alphaDepth)) && points)
+            d->CreateGeometryShader(bytes_ActorAlphaPoint,sizeof bytes_ActorAlphaPoint,nullptr,&alphaPoint);
         d->CreatePixelShader(bytes_GrassShadow,sizeof bytes_GrassShadow,nullptr,&grassBlend);
         d->CreatePixelShader(bytes_GrassShadowCutout,sizeof bytes_GrassShadowCutout,nullptr,&grassCutout);
         return initMap(d,nearMap) && SUCCEEDED(d->CreateBuffer(&cb,nullptr,&camera)) &&
@@ -146,15 +196,24 @@ struct ActorCasters {
         ComPtr<ID3D11Texture2D> texture; ComPtr<ID3D11ShaderResourceView> view;
         if (FAILED(dev->CreateTexture2D(&desc,nullptr,&texture)) || FAILED(dev->CreateShaderResourceView(texture.Get(),&srv,&view))) return false;
         D3D11_DEPTH_STENCIL_VIEW_DESC dv{}; dv.Format=DXGI_FORMAT_D16_UNORM;
-        dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY; dv.Texture2DArray.ArraySize=6*GroupSize;
-        D3D11_BUFFER_DESC cb{}; cb.ByteWidth=GroupSize*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
-        std::vector<CubeGroup> next(needed);
-        for (unsigned i=0;i<needed;++i) {
-            dv.Texture2DArray.FirstArraySlice=i*6*GroupSize;
-            if (FAILED(dev->CreateDepthStencilView(texture.Get(),&dv,&next[i].depth)) ||
-                FAILED(dev->CreateBuffer(&cb,nullptr,&next[i].constants))) return false;
-        }
-        groups=std::move(next); cubes=std::move(view);
+        dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+        const auto makeGroups=[&](unsigned width,std::vector<CubeGroup> &result) {
+            D3D11_BUFFER_DESC cb{}; cb.ByteWidth=width*16; cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+            for (unsigned base=0;base<count;base+=width) {
+                dv.Texture2DArray.FirstArraySlice=base*6;
+                dv.Texture2DArray.ArraySize=std::min(width*6,desc.ArraySize-base*6);
+                auto &group=result.emplace_back();
+                if (FAILED(dev->CreateDepthStencilView(texture.Get(),&dv,&group.depth)) ||
+                    FAILED(dev->CreateBuffer(&cb,nullptr,&group.constants))) return false;
+            }
+            return true;
+        };
+        std::vector<CubeGroup> next,wide;
+        if (!makeGroups(GroupSize,next)) return false;
+        // Both views address the same texture. Failure to allocate a wide
+        // view only disables batching. No cubes or fallback programs change.
+        if (alphaPoint && !makeGroups(AlphaGroupSize,wide)) wide.clear();
+        groups=std::move(next); alphaGroups=std::move(wide); cubes=std::move(view);
         return true;
     }
     void begin(ID3D11DeviceContext *ctx,float (*rows)[4],const char *map,const float *direction,
@@ -217,23 +276,35 @@ struct ActorCasters {
             caster.active=true;
         }
         cubeCount=0;
-        if (!pointProject) return;
+        if (!pointProject || !picks.count) return;
+        // Only the world composite reads these cubes. The sampler uses
+        // the same camera rows and only samples inside the light sphere.
+        // Keep the full set on an unknown camera or a menu projection.
+        namespace R=NorthlightEffectRegisters;
+        const auto view=NorthlightLocalLightScissor::view(rows[R::InverseView],rows[R::Lighting],
+            rows[R::ImageAndClip][2],NorthlightAtmosphere::LampNear,UINT(rows[R::TargetSize][0]),UINT(rows[R::TargetSize][1]));
         for (unsigned i=0;i<picks.count;++i) {
             const auto &light=lights[picks.index[i]];
+            if (cascadeCenter && !NorthlightPointShadow::visible(light,&view)) continue;
             Vec3 offset=Vec3(light.position[0],light.position[1],light.position[2])-pivot;
             float reach=radius+light.attenuationEnd;
             if (!radius || NorthlightGI::dot(offset,offset)<=reach*reach) capturedLights[cubeCount++]=light;
         }
         if (!ensureGroups(ctx,cubeCount)) { cubeCount=0; return; }
-        for (unsigned base=0;base<cubeCount;base+=GroupSize) {
-            float lamps[GroupSize][4]{};
-            for (unsigned j=0;j<GroupSize && base+j<cubeCount;++j) {
+        for (unsigned base=0;base<cubeCount;base+=AlphaGroupSize) {
+            float lamps[AlphaGroupSize][4]{};
+            const auto count=std::min(AlphaGroupSize,cubeCount-base);
+            for (unsigned j=0;j<count;++j) {
                 const auto &l=capturedLights[base+j];
                 std::copy_n(l.position,3,lamps[j]); lamps[j][3]=l.attenuationEnd;
             }
-            const auto &g=groups[base/GroupSize];
-            ctx->UpdateSubresource(g.constants.Get(),0,nullptr,lamps,0,0);
-            ctx->ClearDepthStencilView(g.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+            if (!alphaGroups.empty())
+                ctx->UpdateSubresource(alphaGroups[base/AlphaGroupSize].constants.Get(),0,nullptr,lamps,0,0);
+            for (unsigned j=0;j<count;j+=GroupSize) {
+                const auto &g=groups[(base+j)/GroupSize];
+                ctx->UpdateSubresource(g.constants.Get(),0,nullptr,lamps[j],0,0);
+                ctx->ClearDepthStencilView(g.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+            }
         }
     }
     void bindPoints(const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,int (&slots)[128]) const {
@@ -244,44 +315,102 @@ struct ActorCasters {
             }
         }
     }
-    // Keep the posed native vertex shader and texture bindings. Stock detail doodads
-    // use a coverage shader so their blended distance fade survives depth-only replay.
+    // Shadow projections for one posed draw can share the original
+    // output-merger and GS bindings. Always restore before the game draw,
+    // including failed or partially initialized twilight passes.
+    struct Batch {
+        ActorDrawState &state;
+        ID3D11Buffer *previousBuffers[2]{};
+        UINT offsets[2]{},lengths[2]{};
+        ComPtr<ID3D11RasterizerState> previousRaster;
+        ComPtr<ID3D11PixelShader> nativePixel;
+        ComPtr<ID3D11BlendState> nativeBlend;
+        float blendFactor[4]{};
+        UINT sampleMask=0;
+        bool bound=false,verifiedAlpha=false,alphaBound=false;
+        explicit Batch(ActorDrawState &draw):state(draw) {}
+        Batch(const Batch &)=delete;
+        Batch &operator=(const Batch &)=delete;
+        bool bind(ActorCasters &owner) {
+            if (!state.eligible()) return false;
+            auto *ctx=state.ctx;
+            if (state.grass) {
+                auto *coverage=state.blended?owner.grassBlend.Get():owner.grassCutout.Get();
+                if (!coverage) return false;
+                if (!bound) {
+                    ComPtr<ID3D11ShaderResourceView> diffuse; ComPtr<ID3D11Buffer> extra;
+                    ctx->PSGetShaderResources(0,1,&diffuse); ctx->PSGetConstantBuffers(1,1,&extra);
+                    if (!diffuse || !extra) return false;
+                    ctx->PSGetShader(&nativePixel,nullptr,nullptr);
+                    ctx->OMGetBlendState(&nativeBlend,blendFactor,&sampleMask);
+                    ctx->OMSetBlendState(nullptr,nullptr,~0u);
+                }
+                ctx->PSSetShader(coverage,nullptr,0);
+            }
+            if (!bound) {
+                if (!state.grass && owner.alphaDepth) {
+                    ctx->PSGetShader(&nativePixel,nullptr,nullptr);
+                    UINT bytes=sizeof verifiedAlpha;
+                    if (!nativePixel || FAILED(nativePixel->GetPrivateData(actorVertexAlpha,&bytes,&verifiedAlpha)) ||
+                        bytes!=sizeof verifiedAlpha) verifiedAlpha=false;
+                }
+                ctx->GSGetConstantBuffers1(0,2,previousBuffers,offsets,lengths);
+                ctx->RSGetState(&previousRaster);
+                ctx->OMSetDepthStencilState(nullptr,0);
+                bound=true;
+            }
+            return true;
+        }
+        bool selectCoverage(const ActorCasters &owner) {
+            const bool use=verifiedAlpha && owner.alphaDepth &&
+                (!owner.cubeCount || (owner.alphaPoint && !owner.alphaGroups.empty()));
+            if (use!=alphaBound) {
+                state.ctx->PSSetShader(use?owner.alphaDepth.Get():nativePixel.Get(),nullptr,0);
+                alphaBound=use;
+            }
+            return use;
+        }
+        ~Batch() {
+            if (!bound) return;
+            auto *ctx=state.ctx;
+            ctx->RSSetState(previousRaster.Get()); ctx->RSSetViewports(1,&state.viewport);
+            ctx->GSSetShader(nullptr,nullptr,0); ctx->GSSetConstantBuffers1(0,2,previousBuffers,offsets,lengths);
+            for (auto *buffer:previousBuffers) if (buffer) buffer->Release();
+            ctx->OMSetDepthStencilState(state.z.Get(),state.ref); ctx->OMSetRenderTargets(1,&state.color,state.worldDepth);
+            if (state.grass || alphaBound) ctx->PSSetShader(nativePixel.Get(),nullptr,0);
+            if (state.grass) {
+                ctx->OMSetBlendState(nativeBlend.Get(),blendFactor,sampleMask);
+            }
+        }
+    };
     bool capture(ID3D11DeviceContext1 *ctx,ID3D11RenderTargetView *color,ID3D11DepthStencilView *worldDepth,
                  const DrawCall &draw,float (*rows)[4],const char *map,const float *direction,
                  const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,bool first,
                  const float *cascadeCenter=nullptr,const CelestialFogLighting *fog=nullptr,bool grass=false) {
-        D3D11_VIEWPORT previousViewport{}; ComPtr<ID3D11DepthStencilState> z; UINT ref=0;
-        bool blended=false;
-        if (!opaqueActorDraw(ctx,color,worldDepth,rows,previousViewport,z,ref,false,grass?&blended:nullptr)) return false;
-        ComPtr<ID3D11PixelShader> nativePixel;
-        ComPtr<ID3D11BlendState> nativeBlend; float blendFactor[4]{}; UINT sampleMask=0;
-        if (grass) {
-            auto *coverage=blended?grassBlend.Get():grassCutout.Get();
-            ComPtr<ID3D11ShaderResourceView> diffuse; ComPtr<ID3D11Buffer> extra;
-            ctx->PSGetShaderResources(0,1,&diffuse); ctx->PSGetConstantBuffers(1,1,&extra);
-            if (!coverage || !diffuse || !extra) return false;
-            ctx->PSGetShader(&nativePixel,nullptr,nullptr);
-            ctx->OMGetBlendState(&nativeBlend,blendFactor,&sampleMask);
-            ctx->OMSetBlendState(nullptr,nullptr,~0u);
-            ctx->PSSetShader(coverage,nullptr,0);
-        }
-        ID3D11Buffer *previousBuffers[2]{};
-        UINT offsets[2]{},lengths[2]{};
-        ComPtr<ID3D11RasterizerState> previousRaster;
-        ctx->GSGetConstantBuffers1(0,2,previousBuffers,offsets,lengths);
-        ctx->RSGetState(&previousRaster);
+        ActorDrawState state{ctx,color,worldDepth,rows,grass};
+        Batch batch(state);
+        return capture(batch,draw,map,direction,lights,picks,first,cascadeCenter,fog);
+    }
+    bool capture(Batch &batch,const DrawCall &draw,const char *map,const float *direction,
+                 const NorthlightLocalLights::Light *lights,const NorthlightPointShadow::Picks &picks,bool first,
+                 const float *cascadeCenter=nullptr,const CelestialFogLighting *fog=nullptr) {
+        if (!batch.bind(*this)) return false;
+        auto *ctx=batch.state.ctx;
+        auto *rows=batch.state.rows;
         if (first) begin(ctx,rows,map,direction,lights,picks,cascadeCenter,fog,cascadeCenter?nullptr:rows+68);
-        ctx->OMSetRenderTargets(0,nullptr,nearMap.depth.Get()); ctx->OMSetDepthStencilState(nullptr,0);
-        ctx->GSSetShader(project.Get(),nullptr,0); ctx->GSSetConstantBuffers(0,1,camera.GetAddressOf());
+        const bool compact=batch.selectCoverage(*this);
+        auto *fine=compact?alphaFine.Get():fineProject.Get();
+        ctx->OMSetRenderTargets(0,nullptr,nearMap.depth.Get());
+        ctx->GSSetShader(compact?alphaProject.Get():project.Get(),nullptr,0); ctx->GSSetConstantBuffers(0,1,camera.GetAddressOf());
         D3D11_VIEWPORT viewport{0,0,1024,1024,0,1};
         ctx->RSSetState(raster.Get()); ctx->RSSetViewports(1,&viewport);
         draw.submit(ctx);
         if (fineActive) {
-            ctx->OMSetRenderTargets(0,nullptr,fineMap.depth.Get()); ctx->GSSetShader(fineProject.Get(),nullptr,0);
+            ctx->OMSetRenderTargets(0,nullptr,fineMap.depth.Get()); ctx->GSSetShader(fine,nullptr,0);
             draw.submit(ctx);
         }
         if (fogCasters[0].active || fogCasters[1].active) {
-            ctx->GSSetShader(fineProject.Get(),nullptr,0);
+            ctx->GSSetShader(fine,nullptr,0);
             for (auto &caster:fogCasters) if (caster.active) {
                 ctx->GSSetConstantBuffers(0,1,caster.camera.GetAddressOf());
                 ctx->OMSetRenderTargets(0,nullptr,caster.map.depth.Get());
@@ -290,20 +419,14 @@ struct ActorCasters {
         }
         if (cubeCount) {
             viewport.Width=viewport.Height=CubeSize; ctx->RSSetViewports(1,&viewport);
-            ctx->GSSetShader(pointProject.Get(),nullptr,0);
-            for (unsigned base=0;base<cubeCount;base+=GroupSize) {
-                auto &g=groups[base/GroupSize];
+            ctx->GSSetShader(compact?alphaPoint.Get():pointProject.Get(),nullptr,0);
+            const auto &views=compact?alphaGroups:groups;
+            const unsigned width=compact?AlphaGroupSize:GroupSize;
+            for (unsigned base=0;base<cubeCount;base+=width) {
+                const auto &g=views[base/width];
                 ctx->GSSetConstantBuffers(1,1,g.constants.GetAddressOf()); ctx->OMSetRenderTargets(0,nullptr,g.depth.Get());
                 draw.submit(ctx);
             }
-        }
-        ctx->RSSetState(previousRaster.Get()); ctx->RSSetViewports(1,&previousViewport);
-        ctx->GSSetShader(nullptr,nullptr,0); ctx->GSSetConstantBuffers1(0,2,previousBuffers,offsets,lengths);
-        for (auto *buffer:previousBuffers) if (buffer) buffer->Release();
-        ctx->OMSetDepthStencilState(z.Get(),ref); ctx->OMSetRenderTargets(1,&color,worldDepth);
-        if (grass) {
-            ctx->PSSetShader(nativePixel.Get(),nullptr,0);
-            ctx->OMSetBlendState(nativeBlend.Get(),blendFactor,sampleMask);
         }
         return true;
     }

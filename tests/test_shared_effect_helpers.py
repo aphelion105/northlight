@@ -10,8 +10,13 @@ import northlight_paths as fp
 from scripts.shaders.shader_sources import source_hashes
 
 linked = (fp.SCRIPTS / "integrations/wowdecomp/northlight-x64.patch").read_text(encoding="utf-8")
-linked = {name: linked.split("+++ b/WoW/Source/WorldClient/Northlight/" + name, 1)[1].split("diff --git", 1)[0]
-          for name in ("VulkanEffects.cpp", "VulkanProbes.cpp")}
+paths = ("WoW/Source/WorldClient/Northlight/VulkanEffects.cpp",
+         "WoW/Source/WorldClient/Northlight/VulkanProbes.cpp",
+         "WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp",
+         "Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp",
+         "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Queue.cpp")
+linked = {Path(path).name: linked.split("+++ b/" + path, 1)[1].split("diff --git", 1)[0]
+          for path in paths}
 
 
 def consumers(symbol, *files):
@@ -24,6 +29,7 @@ atlas_hosts = ("world_probe_atlas.h", "d3d11_probe_atlas.h", "probe_gi.inl")
 consumers("NorthlightProbeUpload::Layer", *atlas_hosts)
 consumers("NorthlightProbeUpload::needsPatch(", *atlas_hosts)
 consumers("NorthlightProbeTexels::coefficients", "probe_atlas_patch.h", "probe_texture_upload.h")
+consumers("NorthlightCasterTextures::Layout", "VulkanStaticSun.cpp")
 consumers("NorthlightProbeTexels::planes(", "VulkanProbes.cpp")
 consumers("NorthlightProbeTexels::same(", "VulkanProbes.cpp", "world_probe_atlas.h")
 consumers("orderedInstances(", "model_normal_instancing.inl", "material_palette_replay.inl")
@@ -32,6 +38,11 @@ consumers("program->capacity(", "game_indexed_pair.h", "model_normal_instancing.
 native = "VulkanEffects.cpp"
 addon = "d3d11_addon.cpp"
 layer = "vk_layer_northlight.cpp"
+consumers("NorthlightActorDraw::surface(", "renderer.cpp", "d3d11_actor.h",
+          "actor_shadow_device.inl", "CGxDeviceVulkanDraw.cpp")
+consumers("NorthlightBenchmark::trace().present(", addon, layer, "Queue.cpp")
+consumers("NorthlightBenchmark::trace().world(", addon, layer, native)
+consumers("NorthlightFrameIntervals::Window", "renderer.cpp", "benchmark_present_windows.h")
 consumers("NorthlightEffectRegisters::contactStrength", "world_renderer.h", addon, "shared_quality.h", native)
 consumers("NorthlightEffectRegisters::contactRows", "device_frame_effects.inl", addon, native)
 consumers("NorthlightDirectionalShadow::Tuning", "world_frame_constants.inl", addon,
