@@ -341,6 +341,7 @@ test_memmap_diagnostics.py
 test_memory_admission_probe.py
 test_memory_footprint.py
 test_memory_guard.py
+test_menu_backdrop.py
 test_menu_scene.py
 test_mesh_buffer_store.py
 test_mesh_pool_trim.py
@@ -621,6 +622,7 @@ test_static_shadow_transform_bounds.py
 test_static_sun_cascades.py
 test_static_sun_rejection.py
 test_stock_vulkan_shaders.py
+test_stock_weather_art.py
 test_storm_bands.py
 test_stormlib_build.py
 test_stream_cache_placement.py
@@ -659,6 +661,7 @@ test_terrain_source_accounting.py
 test_terrain_source_indices.py
 test_terrain_tracked_cache.py
 test_test_arch.py
+test_texture_identity.py
 test_texture_reset_gpu.py
 test_tideglass_native_shaders.py
 test_tideglass_wmo_openings.py

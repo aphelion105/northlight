@@ -11,7 +11,13 @@ struct BlobDecalData {
     VkDescriptorSet inlineSet{};   // NORTHLIGHT_TEST_BLOB_DECAL_PATH=inline: a set 0 holding the decal at binding 0
 
     int create(VkDevice device,uint32_t family,const StockMaterialData& material){
-        const std::vector<uint8_t> pixels=NorthlightShadowBlobModel::referencePixels();
+        std::vector<uint8_t> pixels=NorthlightShadowBlobModel::referencePixels();
+        // NORTHLIGHT_TEST_MIST_TEXTURE: the rain mist art's shape instead (src/vklayer/weather_textures.inl): 8x32 B8G8R8A8, bytes i*7+3.
+        const bool mist=std::getenv("NORTHLIGHT_TEST_MIST_TEXTURE")!=nullptr;
+        // NORTHLIGHT_TEST_BACKDROP_TEXTURE: the synthetic menu backdrop upload (src/vklayer/menu_backdrop.inl): 16x16 B8G8R8A8, bytes i*7+3.
+        const bool backdrop=std::getenv("NORTHLIGHT_TEST_BACKDROP_TEXTURE")!=nullptr;
+        const uint32_t width=mist?8:backdrop?16:32,height=backdrop?16:32;
+        if(mist||backdrop){pixels.resize(size_t(width)*height*4);for(size_t i=0;i<pixels.size();++i)pixels[i]=uint8_t(i*7+3);}
         VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bi.size=pixels.size();bi.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         VKCHECK(vkCreateBuffer(device,&bi,nullptr,&buffer));
@@ -27,7 +33,7 @@ struct BlobDecalData {
         std::memcpy(mapped,pixels.data(),pixels.size());
 
         VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        ii.imageType=VK_IMAGE_TYPE_2D;ii.format=VK_FORMAT_R8G8B8A8_UNORM;ii.extent={32,32,1};
+        ii.imageType=VK_IMAGE_TYPE_2D;ii.format=mist||backdrop?VK_FORMAT_B8G8R8A8_UNORM:VK_FORMAT_R8G8B8A8_UNORM;ii.extent={width,height,1};
         ii.mipLevels=1;ii.arrayLayers=1;ii.samples=VK_SAMPLE_COUNT_1_BIT;ii.tiling=VK_IMAGE_TILING_OPTIMAL;
         ii.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
         VKCHECK(vkCreateImage(device,&ii,nullptr,&image));
@@ -79,7 +85,7 @@ struct BlobDecalData {
         barrier.image=image;barrier.subresourceRange=vi.subresourceRange;
         vkCmdPipelineBarrier(cb,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
         VkBufferImageCopy copy{};
-        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={32,32,1};
+        copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={width,height,1};
         vkCmdCopyBufferToImage(cb,buffer,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
         barrier.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
         barrier.oldLayout=barrier.newLayout;barrier.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

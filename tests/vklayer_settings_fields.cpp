@@ -52,6 +52,15 @@ int main() {
         auto f = field(0, key);
         CHECK(nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // accepted family: available without evidence
     }
+    auto rainLens = field(0, "RainLens");
+    const nlvk::Evidence screenWeather{1u << unsigned(nlvk::Family::ScreenWeather)};
+    CHECK(nlvk::availableLayerSetting(rainLens, nlvk::Evidence{}));   // running either way
+    CHECK(nlvk::availableLayerSetting(rainLens, screenWeather));
+    for (const char* key : {"RainDropSize", "SnowFlakeSize"}) {
+        auto f = field(0, key);
+        CHECK(!nlvk::availableLayerSetting(f, nlvk::Evidence{}));   // gated until Screen weather acceptance
+        CHECK(nlvk::availableLayerSetting(f, screenWeather));
+    }
     auto coldLamp = field(0, "ColdLampBounds");   // not built: never available
     CHECK(!nlvk::availableLayerSetting(coldLamp, nlvk::Evidence::all()));
     auto grass = field(0, "GrassShadows");   // D3D9 reads no GrassShadows

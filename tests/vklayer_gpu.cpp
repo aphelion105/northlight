@@ -423,6 +423,13 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 blend.blendEnable=VK_TRUE;ds.depthWriteEnable=VK_FALSE;
                 blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_DST_COLOR;
                 blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ZERO;
+                if(std::getenv("NORTHLIGHT_TEST_RAIN_BLEND"))   // the stock rain streaks' blend: DST_COLOR*SRC_COLOR
+                    blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_SRC_COLOR;
+                if(std::getenv("NORTHLIGHT_TEST_MIST_TEXTURE")){   // the mist's blend: SRC_ALPHA, ONE_MINUS_SRC_ALPHA (or opaque)
+                    blend.blendEnable=std::getenv("NORTHLIGHT_TEST_MIST_OPAQUE")==nullptr;
+                    blend.srcColorBlendFactor=blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+                    blend.dstColorBlendFactor=blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                }
             }
         }
         VKCHECK(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&gp,nullptr,&effectPipe));
@@ -537,8 +544,10 @@ int render(VkDevice device,uint32_t family,const char* output,const char* shader
                 vkCmdBindIndexBuffer(secondaries[i],material.buffer,StockMaterialData::IndexOffset,VK_INDEX_TYPE_UINT16);
             }
             for(unsigned draw=0;draw<2;++draw){
-                const VkViewport viewport{float(draw*W/2),0,float(W/2),float(H),0,1};
-                const VkRect2D scissor{{int32_t(draw*W/2),0},{W/2,H}};
+                // NORTHLIGHT_TEST_BACKDROP_FULL: both draws fill the target, as a menu backdrop's draws do.
+                const bool full=std::getenv("NORTHLIGHT_TEST_BACKDROP_FULL")!=nullptr;
+                const VkViewport viewport{float(full?0:draw*W/2),0,float(full?W:W/2),float(H),0,1};
+                const VkRect2D scissor{{int32_t(full?0:draw*W/2),0},{full?W:W/2,H}};
                 vkCmdSetViewport(secondaries[i],0,1,&viewport);
                 vkCmdSetScissor(secondaries[i],0,1,&scissor);
                 if(decal.inlineSet)   // the client's path: a set 0 of its own, rewritten per draw

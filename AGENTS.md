@@ -87,6 +87,11 @@ the renderer keeps running. Before debugging a missing x64 effect, check
 `northlight-renderer.log` for `WORLD context rejected` (with `map=""`) or
 `CITY context rejected camera=Client`, and note the exe's PE timestamp.
 
+Before any reverse engineering of the client (disassembly, signature hunting,
+offset or layout work), check for a PDB beside `WowClient64.exe`
+(`WowClient64.pdb` or any `*.pdb` in the client directory). Its symbols and
+types replace guesswork; use them when present.
+
 ## Live client testing
 
 - The client overwrites `northlight-renderer.log` on each launch. Copy it

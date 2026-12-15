@@ -13,6 +13,7 @@ struct LayerSettings {
 };
 LayerSettings layerSettings;
 bool shadowsFamilyOn() { return nlvk::familyOn(nlvk::Family::Shadows, layerSettings.evidence); }
+bool screenWeatherFamilyOn() { return nlvk::familyOn(nlvk::Family::ScreenWeather, layerSettings.evidence); }
 
 nlvk::SharedWater readSharedWater() {
     tideglassSurfaceConfigReload();

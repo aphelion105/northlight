@@ -7,6 +7,7 @@
 #include "aurora_emission.h"
 #include "emission_catalog.h"
 #include "d3d11_angular_sky.h"
+#include "texture_identity.h"
 
 namespace nl11 {
 // The original material runs once with its own VS, textures, alpha test and
@@ -63,12 +64,18 @@ struct SkyEmission {
             result.format=21; break;
         }
         if (!result.format) return result;
-        UINT level=sv.Texture2D.MostDetailedMip;
         // Shared catalogs identify a small uploaded mip, independent of the
         // native texture quality setting. Read each candidate only once/version.
-        while (level+1<desc.MipLevels && std::max(desc.Width>>level,desc.Height>>level)>32) ++level;
+        const int picked=NorthlightTextureIdentity::pickMip(desc.Width,desc.Height,desc.MipLevels,sv.Texture2D.MostDetailedMip);
+        UINT level=sv.Texture2D.MostDetailedMip;
+        if (picked<0) {
+            // Rejected: keep the dimensions of the mip the old code stopped at.
+            while (level+1<desc.MipLevels && std::max(desc.Width>>level,desc.Height>>level)>32) ++level;
+            result.w=std::max(1u,desc.Width>>level); result.h=std::max(1u,desc.Height>>level);
+            return result;
+        }
+        level=UINT(picked);
         result.w=std::max(1u,desc.Width>>level); result.h=std::max(1u,desc.Height>>level);
-        if (result.w>128 || result.h>128) return result;
         auto staging=desc; staging.Width=result.w; staging.Height=result.h; staging.MipLevels=1;
         staging.BindFlags=staging.MiscFlags=0; staging.Usage=D3D11_USAGE_STAGING; staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> copy;
@@ -77,15 +84,9 @@ struct SkyEmission {
         D3D11_MAPPED_SUBRESOURCE mapped{};
         if (FAILED(ctx->Map(copy.Get(),0,D3D11_MAP_READ,0,&mapped))) return result;
         const UINT rows=result.format==21?result.h:(result.h+3)/4;
-        const UINT pitch=result.format==21?result.w*4:((result.w+3)/4)*(result.format==0x31545844?8:16);
-        result.hash=14695981039346656037ull;
-        if (result.format==21) result.rgba=result.hash;
-        for (UINT y=0;y<rows;++y) for (UINT x=0;x<pitch;++x) {
-            const auto *row=static_cast<const uint8_t*>(mapped.pData)+size_t(y)*mapped.RowPitch;
-            const UINT swapped=(x&1)?x:x^2;
-            result.hash=(result.hash^row[rgba?swapped:x])*1099511628211ull;
-            if (result.format==21) result.rgba=(result.rgba^row[rgba?x:swapped])*1099511628211ull;
-        }
+        const auto shared=NorthlightTextureIdentity::identify(static_cast<const uint8_t*>(mapped.pData),size_t(rows)*mapped.RowPitch,
+                                                              result.format,result.w,result.h,!rgba,mapped.RowPitch);
+        result.hash=shared.hash; result.rgba=shared.rgba;
         ctx->Unmap(copy.Get(),0);
         result.kind=catalogKind(result);
         resource->SetPrivateData(key,sizeof result,&result); return result;

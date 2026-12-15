@@ -89,6 +89,10 @@
 #include "../generated/weather_texture_data.h"
 #include "../sky/weather_lens.h"
 #include "../sky/weather_state.h"
+#include "weather_textures.h"
+#include "../generated/d3d11_menu_weather_catalog.h"
+#include "../sky/menu_weather.h"
+#include "../world/menu_backdrop.h"
 #include "../sky/horizon_haze.h"
 #include "../sky/apparent_horizon.h"
 #include "../sky/forever_atmosphere.h"
@@ -683,6 +687,20 @@ BlobDraw blobDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance,uint32_t
 void blobPush(Device* dev,VkCommandBuffer cb,uint32_t set,uint32_t count,const VkWriteDescriptorSet* writes);
 BlobDraw blobIndirect(Device* dev,VkCommandBuffer cb,bool indexed,VkBuffer buffer,VkDeviceSize offset,uint32_t count,uint32_t stride,VkBuffer countBuffer,VkDeviceSize countOffset);
 void blobShadowUpdate(const nlvk::AoSettings& s);
+// Screen-weather texture tags and the rain mist skip (weather_textures.inl, included before passBegun).
+void weatherImageCreated(Device* dev,VkImage image,const VkImageCreateInfo& info);
+void weatherUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const VkBufferImageCopy* regions);
+void weatherPipeline(Device* dev,VkPipeline pipeline,const VkGraphicsPipelineCreateInfo& info);
+void weatherPipelineGone(Device* dev,VkPipeline pipeline);
+bool weatherMistDraw(Device* dev,VkCommandBuffer cb,uint32_t firstInstance);
+void weatherUpdate(Device* dev,const OpenPass& pass,const nlvk::FrameState& state,const nlvk::AoSettings& s);
+// Menu backdrop recognition (menu_backdrop.inl, included before passBegun). Wanted: ScreenWeather family, Weather and Effects.
+std::atomic<bool> menuBackdropWanted{false};
+void menuBackdropPass(VkCommandBuffer cb,VkFramebuffer fb);
+void menuBackdropBegin(VkCommandBuffer cb,const VkCommandBufferBeginInfo* info);
+void menuBackdropViewport(VkCommandBuffer cb,const VkViewport& viewport);
+void menuBackdropDraw(Device* dev,VkCommandBuffer cb,nlvk::DrawClass cls,uint32_t firstInstance);
+void menuBackdropFrame(Device* dev,nlvk::WorldRead read);
 // Fades an indirect call: the faint pipeline is bound for the rest of the hook and the original restored on the way out.
 struct BlobScope {
     Device* dev;VkCommandBuffer cb;BlobDraw blob;
@@ -888,6 +906,7 @@ std::string dynamicText(const VkPipelineDynamicStateCreateInfo* d);
 bool replayableDynamic(VkDynamicState s);
 extern bool replayEnabled;
 bool shadowsFamilyOn();
+bool screenWeatherFamilyOn();
 void terrainShadowModule(Device* dev,const VkShaderModuleCreateInfo* info,VkShaderModule original,uint64_t hash);
 VKAPI_ATTR VkResult VKAPI_CALL CreateShaderModule(VkDevice device,const VkShaderModuleCreateInfo* info,const VkAllocationCallbacks* alloc,VkShaderModule* out){
     Device* dev=deviceOf(device);
@@ -990,11 +1009,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
             const auto& a=blend->pAttachments[0];
             nlvk::Blend state{bool(a.blendEnable),uint32_t(a.srcColorBlendFactor),uint32_t(a.dstColorBlendFactor),uint32_t(a.colorBlendOp),
                               uint32_t(a.srcAlphaBlendFactor),uint32_t(a.dstAlphaBlendFactor),uint32_t(a.alphaBlendOp),uint32_t(a.colorWriteMask)};
+            const nlvk::Blend original=state;
             if(!nlvk::blendRain(state))continue;
             const auto* vs=std::find_if(c.pStages,c.pStages+c.stageCount,[](const auto& stage){return stage.stage==VK_SHADER_STAGE_VERTEX_BIT;});
             if(vs==c.pStages+c.stageCount)continue;
             const auto shader=dev->moduleClasses.find(vs->module);
             if(shader==dev->moduleClasses.end()||shader->second.weather!=NorthlightWeather::Kind::Rain)continue;
+            static std::atomic<bool> rainBlendLogged{false};
+            if(!rainBlendLogged.exchange(true))
+                logf("RAINBLEND rain streaks rewritten to source alpha: colour %u/%u alpha %u/%u -> colour %u/%u alpha %u/%u (VkBlendFactor src/dst)",
+                     original.srcColor,original.dstColor,original.srcAlpha,original.dstAlpha,state.srcColor,state.dstColor,state.srcAlpha,state.dstAlpha);
             if(patched.empty()){patched.assign(infos,infos+count);rainStates.resize(count);}
             auto& rain=rainStates[i];rain.blend=*blend;rain.color=a;
             rain.color.srcColorBlendFactor=VkBlendFactor(state.srcColor);rain.color.dstColorBlendFactor=VkBlendFactor(state.dstColor);
@@ -1061,6 +1085,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateGraphicsPipelines(VkDevice device,VkPipelin
     for(uint32_t i=0;i<count;++i)if(out[i]){
         spellConsumerPipeline(dev,out[i],infos[i]);
         blobPipeline(dev,out[i],infos[i]);
+        weatherPipeline(dev,out[i],infos[i]);
         if(classes[i]==nlvk::DrawClass::Terrain){
             trackTerrainWeatherPipeline(dev,out[i],infos[i]);
             terrainAutoPipeline(dev,out[i],infos[i]);
@@ -1195,6 +1220,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device,const VkImageCreateIn
     const VkResult r=dev->CreateImage(device,info,alloc,out);
     if(r==VK_SUCCESS)auroraImage(dev,*out,*info);
     if(r==VK_SUCCESS)blobImageCreated(*out,*info);
+    if(r==VK_SUCCESS)weatherImageCreated(dev,*out,*info);
     if(r==VK_SUCCESS)lightprobe::image(*info);
     if(r==VK_SUCCESS&&(info->usage&(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))){
         {std::lock_guard<std::mutex> g(objectLock);dev->targetUsage[*out]=info->usage;}
@@ -1583,6 +1609,7 @@ nlvk::FrameState updateFrameState(Device* dev,const OpenPass& pass,bool opaqueIn
     nlvk::FrameState next;
     NorthlightWorldCamera::Reject reject=NorthlightWorldCamera::Reject::None;
     const nlvk::WorldRead r=nlvk::readWorld(next,&reject,cloudInputs);
+    menuBackdropFrame(dev,r);
     std::lock_guard<std::mutex> g(frameLock);
     // A failed sky read with the camera read keeps the last good sky for a while rather than clearing every sky-gated effect.
     dev->skyHold.use(next,dev->frameState.serial+1);
@@ -2197,6 +2224,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device,VkPipeline pipeline,c
     terrainAutoForgetPipeline(dev,pipeline);
     terrainShadowForgetPipeline(dev,pipeline);
     blobPipelineGone(dev,pipeline);
+    weatherPipelineGone(dev,pipeline);
     spellConsumerForgetPipeline(dev,pipeline);
     if(dev->actorSun.enabled){
         const auto destroy=[&](const nlvk::actor_shadow::Variant& variant){
@@ -2408,6 +2436,7 @@ void rebuildAoSettings(){
     readAoSettings(s);
     layerDiagApply(s);
     aoSettings=s;
+    menuBackdropWanted.store(screenWeatherFamilyOn()&&s.weather,std::memory_order_relaxed);
     receivermarks::wanted.store((s.lights.on||s.gi.on)&&markerMode==3&&s.live&&!s.debug,std::memory_order_relaxed);
 }
 void logAoSettings(){
@@ -3010,6 +3039,7 @@ void drawWorldEffects(VkCommandBuffer cb,Device* dev,const OpenPass& pass,const 
 #endif
     terrainShadowUpdate(s);
     blobShadowUpdate(s);
+    weatherUpdate(dev,pass,state,s);
     const ActorCpuTimer cpuTimer(dev,s.actorShadows?s.shadow.actorCpuMs:0u);
     HostWorld world;
     if(!hostWorld(dev,pass,world))return;
@@ -3393,7 +3423,10 @@ bool journalWorldPass(Device* dev,VkRenderPass rp,VkFramebuffer fb){
 // paths take only journals with an inherited pass): the primary's handle with the low bit set. Dispatchable handles
 // are pointers to aligned objects, so this is never a real command buffer.
 VkCommandBuffer prepassKey(VkCommandBuffer primary){return reinterpret_cast<VkCommandBuffer>(std::uintptr_t(primary)|1);}
+#include "weather_textures.inl"
+#include "menu_backdrop.inl"
 void passBegun(Device* dev,VkCommandBuffer cb,const VkRenderPassBeginInfo* b,bool legacySecondary=false){
+    menuBackdropPass(cb,b->framebuffer);
     if(!markerEnabled)return;
     bool blocked=false;
     if(waterSnapshotEnabled){
@@ -3731,6 +3764,7 @@ VKAPI_ATTR VkResult VKAPI_CALL BeginCommandBuffer(VkCommandBuffer cb,const VkCom
         }
         rec.lines.push_back(fmt("begin flags=%x thread=%lu",info->flags,GetCurrentThreadId()));
     }
+    menuBackdropBegin(cb,info);
     if(boundCb==cb){boundCb=VK_NULL_HANDLE;boundFogSource=false;}
     receivermarks::begin(dev,cb);
     auroraBegin(dev,cb);
@@ -3929,7 +3963,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDraw(VkCommandBuffer cb,uint32_t v,uint32_t inst,u
     lightprobe::draw(deviceOf(cb),cb,false,v,fv,0,fi);
     if(capturing.load(std::memory_order_relaxed))recordDraw(cb,fmt("DRAW vertices=%u instances=%u first=%u firstInstance=%u",v,inst,fv,fi)+NL_CLASS_TEXT,fi);
     BlobDraw blob;
-    if(keep)blob=blobDraw(deviceOf(cb),cb,fi,v);
+    if(keep)menuBackdropDraw(deviceOf(cb),cb,cls,fi);
+    if(keep){blob=blobDraw(deviceOf(cb),cb,fi,v);if(weatherMistDraw(deviceOf(cb),cb,fi))blob.skip=true;}
     if(keep&&!blob.skip){
         auto* dev=deviceOf(cb);
         receivermarks::drawMarked(dev,cb,fi,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDraw(cb,v,inst,fv,fi);});});});
@@ -3952,7 +3987,8 @@ VKAPI_ATTR void VKAPI_CALL CmdDrawIndexed(VkCommandBuffer cb,uint32_t n,uint32_t
     if(capturing.load(std::memory_order_relaxed))
         recordDraw(cb,fmt("DRAW_INDEXED indices=%u instances=%u first=%u vertexOffset=%d firstInstance=%u",n,inst,fi,vo,finst)+NL_CLASS_TEXT,finst);
     BlobDraw blob;
-    if(keep)blob=blobDraw(dev,cb,finst,n);
+    if(keep)menuBackdropDraw(dev,cb,cls,finst);
+    if(keep){blob=blobDraw(dev,cb,finst,n);if(weatherMistDraw(dev,cb,finst))blob.skip=true;}
     if(keep&&!blob.skip){
         receivermarks::drawMarked(dev,cb,finst,[&]{drawWithSpellFog(dev,cb,[&]{blobDrawn(dev,cb,blob,[&]{dev->CmdDrawIndexed(cb,n,inst,fi,vo,finst);});});});
         if(n&&inst){
@@ -4067,6 +4103,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCopyBufferToImage(VkCommandBuffer cb,VkBuffer s,Vk
     auto* dev=deviceOf(cb);
     auroraUpload(dev,cb,s,d,n,r);
     blobUpload(dev,s,d,n,r);
+    weatherUpload(dev,s,d,n,r);
     dev->CmdCopyBufferToImage(cb,s,d,l,n,r);
 }
 VKAPI_ATTR void VKAPI_CALL CmdCopyImageToBuffer(VkCommandBuffer cb,VkImage s,VkImageLayout l,VkBuffer d,uint32_t n,const VkBufferImageCopy* r){
@@ -4182,6 +4219,7 @@ NL_PUSH_GUARD(CmdPushDescriptorSetWithTemplate2KHR,(,const VkPushDescriptorSetWi
 #undef NL_WATER_GUARD
 #undef NL_WATER_UNPAREN
 VKAPI_ATTR void VKAPI_CALL CmdSetViewport(VkCommandBuffer cb,uint32_t first,uint32_t n,const VkViewport* v){
+    if(first==0&&n)menuBackdropViewport(cb,v[0]);
     if(first==0&&n)if(auto* replay=replayOf(cb))replay->aurora.viewport=v[0];
     if(n)record(cb,fmt("VIEWPORT %.0f,%.0f %.0fx%.0f depth=%.2f..%.2f",v[0].x,v[0].y,v[0].width,v[0].height,v[0].minDepth,v[0].maxDepth));
     if(waterSnapshotEnabled&&first==0&&n)if(auto* replay=replayOf(cb))replay->viewport=v[0];
