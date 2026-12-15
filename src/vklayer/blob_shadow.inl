@@ -6,6 +6,49 @@
 // bindless index (set 2 binding 0 slot, held in the draw's per-draw record at +128), and is recognised by content:
 // the upload is decoded to RGBA and compared with NorthlightShadowBlobModel's reference. Hidden at strength 0 (or on a
 // pipeline that is not a modulate blend); faded by a fragment variant of the pipeline for strength 1..99.
+// Which tagged images does a draw sample? Shared by the blob decal and the weather textures (weather_textures.inl): both
+// keep (binding<<32|element) -> image per descriptor set, and a draw's images come from the sets it binds or from the
+// bindless slots its per-draw record names.
+using PlacedImages=std::unordered_map<VkDescriptorSet,std::unordered_map<uint64_t,VkImage>>;
+using PushedImages=std::unordered_map<uint64_t,VkImage>;
+inline uint64_t placedKey(uint32_t binding,uint32_t element){return uint64_t(binding)<<32|element;}
+// Does a set the draw binds hold a tagged image? Every bound set except the bindless array (2) counts: that one holds every
+// bindless texture. Lock held.
+template<class Tagged> bool boundSetHit(const PlacedImages& placed,const VkDescriptorSet (&sets)[8],const PushedImages (&pushed)[8],Tagged&& tagged,unsigned& index){
+    for(unsigned i=0;i<8;++i){
+        if(i==2)continue;
+        bool hit=false;
+        if(sets[i]){
+            const auto set=placed.find(sets[i]);
+            if(set!=placed.end())for(const auto& entry:set->second)if(tagged(entry.second))hit=true;
+        }
+        for(const auto& entry:pushed[i])if(tagged(entry.second))hit=true;
+        if(hit){index=i;return true;}
+    }
+    return false;
+}
+// Does the per-draw record at `firstInstance` (set 3 binding 0, bindless set 2) name a tagged image? Lock held.
+template<class Tagged> bool recordHit(Device* dev,const PlacedImages& placed,const VkDescriptorSet (&sets)[8],uint32_t firstInstance,Tagged&& tagged){
+    if(!sets[2]||!sets[3])return false;
+    const auto set=dev->sets.find(sets[3]);
+    const auto slots=placed.find(sets[2]);
+    if(set==dev->sets.end()||slots==placed.end())return false;
+    for(const auto& binding:set->second){
+        if(binding.binding)continue;
+        const VkDeviceSize at=VkDeviceSize(firstInstance)*160+128;
+        const unsigned char* bytes=at>binding.range||16>binding.range-at?nullptr:bufferBytes(dev,binding.buffer,binding.offset+at,16);
+        if(!bytes)return false;
+        uint32_t indices[4];std::memcpy(indices,bytes,16);
+        // Each component packs two 16-bit slots (the stock shaders read `& 65535u` and `>> 16`).
+        for(const uint32_t packed:indices)for(const uint32_t index:{packed&65535u,packed>>16}){
+            const auto slot=slots->second.find(placedKey(0,index));
+            if(slot!=slots->second.end()&&tagged(slot->second))return true;
+        }
+        return false;
+    }
+    return false;
+}
+
 namespace blobshadow {
 struct Image {VkFormat format=VK_FORMAT_UNDEFINED;uint32_t mips=0;int verdict=-1;};   // verdict: -1 unknown, 0 no, 1 blob
 struct Variant {Device* dev=nullptr;VkPipeline faint=VK_NULL_HANDLE;};
@@ -20,7 +63,7 @@ struct State {
     unsigned blobImages=0,logged=0,inlineLogged=0;
 };
 inline State& state(){static State s;return s;}
-inline uint64_t key(uint32_t binding,uint32_t element){return uint64_t(binding)<<32|element;}
+inline uint64_t key(uint32_t binding,uint32_t element){return placedKey(binding,element);}
 struct Bind {
     VkCommandBuffer cb=VK_NULL_HANDLE;VkPipeline pipeline=VK_NULL_HANDLE;
     VkDescriptorSet sets[8]{};   // the sets bound at each index; 2 is the bindless array, 3 the per-draw buffers
@@ -36,12 +79,12 @@ std::atomic<unsigned> skipped{0},faded{0},seen{0},pushOther{0};
 
 // CreateImage hook; the caller holds no lock.
 void blobImageCreated(VkImage image,const VkImageCreateInfo& info){
-    if(!blobshadow::tracking.load(std::memory_order_relaxed)&&!shadowsFamilyOn())return;
+    if(!blobshadow::tracking.load(std::memory_order_relaxed)&&!shadowsFamilyOn()&&!screenWeatherFamilyOn())return;
     blobshadow::tracking.store(true,std::memory_order_relaxed);
     std::lock_guard<std::mutex> g(objectLock);
     auto& s=blobshadow::state();
     s.images.erase(image);
-    if(info.imageType==VK_IMAGE_TYPE_2D&&info.extent.width==32&&info.extent.height==32&&info.arrayLayers==1&&
+    if(shadowsFamilyOn()&&info.imageType==VK_IMAGE_TYPE_2D&&info.extent.width==32&&info.extent.height==32&&info.arrayLayers==1&&
        (info.usage&VK_IMAGE_USAGE_SAMPLED_BIT)&&nlvk::blob::isCandidateFormat(unsigned(info.format)))
         s.images[image]={info.format,info.mipLevels,-1};
 }
@@ -76,6 +119,8 @@ void blobUpload(Device* dev,VkBuffer source,VkImage image,uint32_t count,const V
 
 // UpdateDescriptorSets hook; the caller holds no lock. Tracks which (binding, element) of each set holds a candidate image.
 // Records, or clears, the candidate image behind `imageView` at (set, key). Lock held.
+// The descriptor tracker also keeps the images the weather tags may name (weather_textures.inl).
+bool blobTracked(Device* dev,const blobshadow::State& s,VkImage image){return s.images.count(image)||dev->weatherLens.textures.images.count(image);}
 void blobPlace(Device* dev,blobshadow::State& s,VkDescriptorSet set,uint64_t key,VkImageView imageView,unsigned type){
     const auto view=dev->views.find(imageView);
     if(view!=dev->views.end()){
@@ -83,7 +128,7 @@ void blobPlace(Device* dev,blobshadow::State& s,VkDescriptorSet set,uint64_t key
         if(image!=s.images.end()&&image->second.verdict==1)s.decalViews.insert(imageView);
     }
     if(type!=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER&&type!=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)return;
-    if(view!=dev->views.end()&&s.images.count(view->second.image))s.placed[set][key]=view->second.image;
+    if(view!=dev->views.end()&&blobTracked(dev,s,view->second.image))s.placed[set][key]=view->second.image;
     else if(const auto found=s.placed.find(set);found!=s.placed.end())found->second.erase(key);
 }
 void blobDescriptors(Device* dev,uint32_t count,const VkWriteDescriptorSet* writes,uint32_t copies,const VkCopyDescriptorSet* sources){
@@ -143,8 +188,8 @@ void blobTemplateUpdate(Device* dev,VkDescriptorSet set,VkDescriptorUpdateTempla
 
 // CreateShaderModule hook: keeps the code of fragments the fade can rewrite. The caller holds no lock.
 void blobModule(Device*,const VkShaderModuleCreateInfo* info,VkShaderModule module){
+    if(shadowsFamilyOn()||screenWeatherFamilyOn())blobshadow::tracking.store(true,std::memory_order_relaxed);   // the weather tags need the bind and descriptor tracking too
     if(!shadowsFamilyOn())return;
-    blobshadow::tracking.store(true,std::memory_order_relaxed);
     const nlvk::actor_spirv::Module code(info->pCode,info->codeSize/sizeof(uint32_t));
     if(!code.valid||!code.entry(4))return;   // fade() judges the shape when a modulate pipeline is built
     std::lock_guard<std::mutex> g(objectLock);
@@ -245,7 +290,7 @@ void blobPush(Device* dev,VkCommandBuffer cb,uint32_t set,uint32_t count,const V
         for(uint32_t i=0;i<w.descriptorCount;++i){
             const auto key=blobshadow::key(w.dstBinding,w.dstArrayElement+i);
             const auto view=dev->views.find(w.pImageInfo[i].imageView);
-            if(view!=dev->views.end()&&s.images.count(view->second.image))b.pushed[set][key]=view->second.image;
+            if(view!=dev->views.end()&&blobTracked(dev,s,view->second.image))b.pushed[set][key]=view->second.image;
             else b.pushed[set].erase(key);
         }
     }
@@ -254,21 +299,10 @@ void blobPush(Device* dev,VkCommandBuffer cb,uint32_t set,uint32_t count,const V
 // Does the draw sample the decal through a set of its own (the stock inline path: the textures are written to a small set just
 // before the draw, the per-draw record unused)? Every bound set except the bindless array counts. Lock held.
 bool blobInlineDecal(blobshadow::State& s,const blobshadow::Bind& b,unsigned& index){
-    const auto isDecal=[&](VkImage image){
+    return boundSetHit(s.placed,b.sets,b.pushed,[&](VkImage image){
         const auto found=s.images.find(image);
         return found!=s.images.end()&&found->second.verdict==1;
-    };
-    for(unsigned i=0;i<8;++i){
-        if(i==2)continue;
-        bool hit=false;
-        if(b.sets[i]){
-            const auto placed=s.placed.find(b.sets[i]);
-            if(placed!=s.placed.end())for(const auto& entry:placed->second)if(isDecal(entry.second))hit=true;
-        }
-        for(const auto& entry:b.pushed[i])if(isDecal(entry.second))hit=true;
-        if(hit){index=i;return true;}
-    }
-    return false;
+    },index);
 }
 
 // A draw that samples the decal through a set of its own, and is a modulate blend like D3D9's decal. Other draws can share such a
@@ -285,26 +319,10 @@ bool blobInlineHit(blobshadow::State& s,const blobshadow::Bind& b,uint32_t count
 
 // Does the per-draw record at `firstInstance` (set 3 binding 0, bindless set 2) name the decal? Lock held.
 bool blobRecordDecal(Device* dev,blobshadow::State& s,const blobshadow::Bind& b,uint32_t firstInstance){
-    if(!b.sets[2]||!b.sets[3])return false;
-    const auto set=dev->sets.find(b.sets[3]);
-    const auto slots=s.placed.find(b.sets[2]);
-    if(set==dev->sets.end()||slots==s.placed.end())return false;
-    for(const auto& binding:set->second){
-        if(binding.binding)continue;
-        const VkDeviceSize at=VkDeviceSize(firstInstance)*160+128;
-        const unsigned char* bytes=at>binding.range||16>binding.range-at?nullptr:bufferBytes(dev,binding.buffer,binding.offset+at,16);
-        if(!bytes)return false;
-        uint32_t indices[4];std::memcpy(indices,bytes,16);
-        // Each component packs two 16-bit slots (the stock shaders read `& 65535u` and `>> 16`).
-        for(const uint32_t packed:indices)for(const uint32_t index:{packed&65535u,packed>>16}){
-            const auto slot=slots->second.find(blobshadow::key(0,index));
-            if(slot==slots->second.end())continue;
-            const auto image=s.images.find(slot->second);
-            if(image!=s.images.end()&&image->second.verdict==1)return true;
-        }
-        return false;
-    }
-    return false;
+    return recordHit(dev,s.placed,b.sets,firstInstance,[&](VkImage image){
+        const auto found=s.images.find(image);
+        return found!=s.images.end()&&found->second.verdict==1;
+    });
 }
 
 // The action for a draw known to sample the decal. Lock held.

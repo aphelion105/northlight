@@ -54,6 +54,13 @@ struct StockMaterialData {
             const uint32_t decal[]={0,inlinePath?0u:1u<<16,0,0};   // inline: no bindless slot at all
             std::memcpy(bytes+DrawOffset+160+128,decal,sizeof decal);
         }
+        if(const char* rows=std::getenv("NORTHLIGHT_TEST_BACKDROP_ROWS")){   // a menu backdrop's draw rows: projection c2..c5 and lighting c10..c12
+            const bool unlit=!std::strcmp(rows,"unlit");   // the direct light's w breaks the c10.w == c11.x link
+            const float projection[]={1.2f,0,0,0, 0,2.1f,0,0, 0,0,1.001f,-0.5005f, 0,0,1,0};
+            const float lighting[]={.8f,.7f,.6f,unlit?.9f:.4f, .4f,.5f,.6f,.6f, .6f,0,.8f,0};
+            std::memcpy(bytes+RowsOffset+(1+17+2)*16,projection,sizeof projection);
+            std::memcpy(bytes+RowsOffset+(1+17+10)*16,lighting,sizeof lighting);
+        }
         std::memcpy(bytes+DrawOffset+160+144,&one,sizeof one);
         std::memcpy(bytes+DrawOffset+160+152,&one,sizeof one);
         const struct { unsigned index; float value[4]; } registers[]={

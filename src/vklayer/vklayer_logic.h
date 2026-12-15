@@ -11,6 +11,7 @@
 #include <vector>
 #include "../core/effect_registers.h"
 #include "../core/name_blend.h"
+#include "../sky/stock_weather_art.h"
 #include "../world/receiver_light_bank.h"
 
 namespace nlvk {
@@ -157,11 +158,18 @@ struct Blend {bool enable=false;uint32_t srcColor=blend::One,dstColor=blend::Zer
 
 inline bool blendRain(Blend& state){
     using namespace blend;
-    if(!state.enable||state.colorOp!=Add||state.srcColor!=DstColor||state.dstColor!=SrcColor)return false;
+    namespace SW=NorthlightStockWeather;
+    if(!state.enable)return false;
+    const auto color=[](uint32_t f){return f==DstColor?SW::Factor::DestColor:f==SrcColor?SW::Factor::SrcColor:
+        f==SrcAlpha?SW::Factor::SrcAlpha:f==OneMinusSrcAlpha?SW::Factor::InvSrcAlpha:SW::Factor::Other;};
+    // The coupled alpha pair is DstColor/SrcColor; a DstAlpha/SrcAlpha pair stays unchanged.
+    const auto alpha=[](uint32_t f){return f==DstColor?SW::Factor::DestAlpha:f==SrcColor?SW::Factor::SrcAlpha:SW::Factor::Other;};
+    const auto op=[](uint32_t o){return o==Add?SW::Op::Add:SW::Op::Other;};
+    const SW::Blend in{color(state.srcColor),color(state.dstColor),op(state.colorOp),alpha(state.srcAlpha),alpha(state.dstAlpha),op(state.alphaOp)};
+    SW::Blend out;
+    if(!SW::rainBlend(in,out))return false;
     state.srcColor=SrcAlpha;state.dstColor=OneMinusSrcAlpha;
-    if(state.alphaOp==Add&&state.srcAlpha==DstColor&&state.dstAlpha==SrcColor){
-        state.srcAlpha=SrcAlpha;state.dstAlpha=OneMinusSrcAlpha;
-    }
+    if(out.srcAlpha!=in.srcAlpha||out.dstAlpha!=in.dstAlpha){state.srcAlpha=SrcAlpha;state.dstAlpha=OneMinusSrcAlpha;}
     return true;
 }
 
@@ -302,7 +310,7 @@ struct AoSettings {float nearZ=.2f,farZ=2500.f,fov=92.2f,depthMax=.94f,radius=2.
     bool wideBloom=false;
     float bloomStrength=1.f;
     bool bloom=true,worldFog=true,regionalFog=false,fogTerrain=true,fogNoise=true,fogClouds=true,rainLens=true,rainRivulets=true;
-    bool snowLens=true,snowFrost=true,sandLens=true,weatherMemory=true;
+    bool snowLens=true,snowFrost=true,sandLens=true,weatherMemory=true,weather=false;   // weather: Weather with Effects (the rain mist skip)
     float rainLensStrength=.60f,rainLensSize=1.f,snowLensStrength=.60f,snowFrostStrength=.70f,sandLensStrength=.60f;
     float snowLensSize=1.f,sandLensSize=1.f;
     unsigned weatherWindDirection=0,weatherWindStrength=100;

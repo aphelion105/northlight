@@ -13,6 +13,7 @@
 #include "world_dynamic_probes.h"
 #include "terrain_shadow_spirv.h"
 #include "blob_shadow.h"
+#include "weather_textures.h"
 #include "../src/world/water_liquid_tiles.h"
 #include "../src/core/key_edge.h"
 #include "../src/lights/local_light_selection.h"
@@ -558,6 +559,7 @@ static void sharedQuality(){
         CHECK(isolated.gi.on==(input.effects&&input.gi));
         const bool weather=input.effects&&input.weather;
         CHECK(isolated.weatherMemory==(weather&&input.weatherMemory));
+        CHECK(isolated.weather==weather);
         CHECK(isolated.rainLens==weather&&isolated.snowLens==weather);
         CHECK(isolated.snowFrost==weather&&isolated.sandLens==weather);
     }
@@ -1099,6 +1101,33 @@ static void blobShadow(){
     CHECK(B::fade(Module(noOutput.data(),noOutput.size()),50).empty());
 }
 
+// screen-weather step 5: the pure part of the texture tags (weather_textures.h).
+static void weatherTextures(){
+    namespace W=nlvk::weathertex;
+    namespace I=NorthlightTextureIdentity;
+    unsigned code=0;bool bgra=false;
+    CHECK(W::formatCode(44,code,bgra)&&code==I::A8R8G8B8&&bgra&&W::formatCode(50,code,bgra)&&code==I::A8R8G8B8&&bgra);   // B8G8R8A8 UNORM/SRGB
+    CHECK(W::formatCode(37,code,bgra)&&code==I::A8R8G8B8&&!bgra&&W::formatCode(43,code,bgra)&&!bgra);                  // R8G8B8A8 hashes as BGRA
+    CHECK(W::formatCode(131,code,bgra)&&code==I::DXT1&&W::formatCode(134,code,bgra)&&code==I::DXT1);
+    CHECK(W::formatCode(135,code,bgra)&&code==I::DXT3&&W::formatCode(136,code,bgra)&&code==I::DXT3);
+    CHECK(W::formatCode(137,code,bgra)&&code==I::DXT5&&W::formatCode(138,code,bgra)&&code==I::DXT5);
+    CHECK(!W::formatCode(0,code,bgra)&&!W::formatCode(97,code,bgra)&&!W::formatCode(139,code,bgra)&&!W::formatCode(9,code,bgra));   // R16G16B16A16, BC4, R8_UNORM stay untagged
+    CHECK(W::mistShape(I::A8R8G8B8,8,32)&&W::mistShape(I::A8R8G8B8,16,64)&&W::mistShape(I::A8R8G8B8,32,128));
+    CHECK(!W::mistShape(I::A8R8G8B8,8,16)&&!W::mistShape(I::A8R8G8B8,4,16)&&!W::mistShape(I::A8R8G8B8,64,256)&&!W::mistShape(I::DXT5,8,32));
+    CHECK(W::rowPitch(I::A8R8G8B8,0)==0&&W::rowPitch(I::A8R8G8B8,16)==64&&W::rowPitch(I::DXT1,16)==32&&W::rowPitch(I::DXT5,16)==64);
+    CHECK(W::levelBytes(I::A8R8G8B8,8,32,0)==8*32*4);                         // packed
+    CHECK(W::levelBytes(I::A8R8G8B8,8,32,16)==31*16*4+8*4);                   // padded rows: the last row is not padded
+    CHECK(W::levelBytes(I::DXT1,16,16,0)==4*4*8&&W::levelBytes(I::DXT5,8,8,0)==2*16*2);
+    // The bytes of a 8x32 BGRA mip: the same hash through a padded upload as packed.
+    std::vector<std::uint8_t> packed(8*32*4),padded(31*16*4+8*4,0xEE);
+    for(size_t i=0;i<packed.size();++i)packed[i]=std::uint8_t(i*7+3);
+    for(unsigned y=0;y<32;++y)std::memcpy(&padded[size_t(y)*64],&packed[size_t(y)*32],32);
+    const auto a=I::identify(packed.data(),packed.size(),I::A8R8G8B8,8,32,true);
+    const auto b=I::identify(padded.data(),padded.size(),I::A8R8G8B8,8,32,true,W::rowPitch(I::A8R8G8B8,16));
+    CHECK(a.hash&&a.hash==b.hash&&W::mistShape(a.format,a.w,a.h));
+    CHECK(!I::identify(padded.data(),padded.size()-1,I::A8R8G8B8,8,32,true,W::rowPitch(I::A8R8G8B8,16)).format);   // too few bytes: untagged
+}
+
 // lights-gi step 9 Part B: the receiver classifier. The WMO values are real draws from the ratchet and inn probe runs
 // (docs/plans/vulkan-layer-d3d9-parity/vulkan-layer-d3d9-parity.lights-gi.DECISIONS.md); the M2 bank is the layout of
 // tests/prelit_receiver_gpu.cpp (c10 = direct, c11 = ambient), whose rows the layer has not confirmed live yet.
@@ -1177,7 +1206,7 @@ int main(int argc,char** argv){
     dynamicProbeRoots();
     terrainShadow();
     panelLogic();
-    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();catalogueLamps();receiverKinds();
+    projection();fallback();mapped();aoLines();gpuBudgetFogSteps();sharedQuality();rows();fog();hazeHold();prepassClaims();staticMirrorRange();classes();hide();masks();waterCaptureOrder();nativeShadow();blobShadow();weatherTextures();catalogueLamps();receiverKinds();
     if(argc==4&&std::strcmp(argv[1],"--liquids")==0){liquidArchive(argv[2],false);liquidArchive(argv[3],true);}
     else if(argc>1)manifest(argv[1]);
     std::printf(failures?"vklayer logic: %d failure(s)\n":"vklayer logic: all checks passed\n",failures);

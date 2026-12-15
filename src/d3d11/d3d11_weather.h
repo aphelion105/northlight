@@ -7,6 +7,7 @@
 #include "weather_lens.h"
 #include "weather_sand_lens.h"
 #include "weather_lens_heat.h"
+#include "../sky/stock_weather_art.h"
 #include "LensVS.h"
 #include "WeatherLensParticle.h"
 #include "FrostVignette.h"
@@ -40,29 +41,13 @@ struct Weather {
         return z.DepthEnable && !z.DepthWriteMask && bs.RenderTarget[0].BlendEnable;
     }
     static bool stockRainArt(uint64_t hash,unsigned format,unsigned w,unsigned h) {
-        // Stock RainDrop01 and RainDropRed01, including resources uploaded as decoded BGRA.
-        if (h!=8*w || (w!=4 && w!=8 && w!=16)) return false;
-        const unsigned level=w==4?0:w==8?1:2;
-        constexpr uint64_t regular[]={0x48bddb4cc6574852ull,0x3110f4fbdde8a992ull,0xde9331cb560b9814ull};
-        constexpr uint64_t red[]={0x8bbcc42d819207cfull,0xa37a1f1f74751c49ull,0xfe621c73366e6ffcull};
-        constexpr uint64_t regularBGRA[]={0x541215fa767d1df9ull,0xc9bd4d293015abe6ull,0x781f523102d1de69ull};
-        constexpr uint64_t redBGRA[]={0x4242cd30979b5bafull,0xf9dbbbc4dec9146bull,0x6301d69b671bcac4ull};
-        return (format==0x33545844 && hash==regular[level]) || (format==0x35545844 && hash==red[level]) ||
-               (format==21 && (hash==regularBGRA[level] || hash==redBGRA[level]));
+        return NorthlightStockWeather::stockRainArt(hash,format,w,h);
     }
     static bool stockSnowArt(uint64_t hash,unsigned format,unsigned w,unsigned h) {
-        if (w!=h || (w!=16 && w!=32 && w!=64)) return false;
-        const unsigned level=w==16?0:w==32?1:2;
-        constexpr uint64_t compressed[]={0x6298e6913bd39d70ull,0xd2b3bd323266bc3aull,0x50aa504baa78b237ull};
-        constexpr uint64_t bgra[]={0x788f508773077658ull,0x069cffc0f345604eull,0x82892601493d1ba5ull};
-        return (format==0x33545844 && hash==compressed[level]) || (format==21 && hash==bgra[level]);
+        return NorthlightStockWeather::stockSnowArt(hash,format,w,h);
     }
     bool rainMist(uint64_t hash,unsigned format,unsigned w,unsigned h) const {
-        if (backdrop || tracker.state().kind!=NorthlightWeather::Kind::Rain || format!=21 || h!=4*w) return false;
-        // Logical BGRA mips shared by the client art's WeatherMistGrainy01 and SnowMist01.
-        // The texture reader selects the first mip <= 32 pixels, or its last available mip.
-        return (w==8 && hash==0x404641c553044cfcull) || (w==16 && hash==0x0a699dcbe5f63de8ull) ||
-               (w==32 && hash==0xf4e11d9b490f58f3ull);
+        return NorthlightStockWeather::rainMist(hash,format,w,h,tracker.state().kind==NorthlightWeather::Kind::Rain,backdrop);
     }
     float particleSize[2]={1,1};
     float strength[3]={.6f,.6f,.6f},size[3]={1,1,1},frostStrength=1;
@@ -193,12 +178,18 @@ struct Weather {
             D3D11_BLEND_DESC desc{};source->GetDesc(&desc);
             auto &rt=desc.RenderTarget[0];
             // An unrecognized material sharing the dimensions of the rain strip keeps its own blend.
-            if (!rt.BlendEnable || rt.BlendOp!=D3D11_BLEND_OP_ADD ||
-                rt.SrcBlend!=D3D11_BLEND_DEST_COLOR || rt.DestBlend!=D3D11_BLEND_SRC_COLOR) return false;
+            if (!rt.BlendEnable) return false;
+            using SW=NorthlightStockWeather;
+            const auto fac=[](D3D11_BLEND b){return b==D3D11_BLEND_DEST_COLOR?SW::Factor::DestColor:b==D3D11_BLEND_SRC_COLOR?SW::Factor::SrcColor:
+                b==D3D11_BLEND_SRC_ALPHA?SW::Factor::SrcAlpha:b==D3D11_BLEND_INV_SRC_ALPHA?SW::Factor::InvSrcAlpha:
+                b==D3D11_BLEND_DEST_ALPHA?SW::Factor::DestAlpha:SW::Factor::Other;};
+            const auto opr=[](D3D11_BLEND_OP o){return o==D3D11_BLEND_OP_ADD?SW::Op::Add:SW::Op::Other;};
+            const SW::Blend in{fac(rt.SrcBlend),fac(rt.DestBlend),opr(rt.BlendOp),fac(rt.SrcBlendAlpha),fac(rt.DestBlendAlpha),opr(rt.BlendOpAlpha)};
+            SW::Blend rewritten;
+            if (!SW::rainBlend(in,rewritten)) return false;
             rainSourceDesc=rt;
             rt.SrcBlend=D3D11_BLEND_SRC_ALPHA;rt.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
-            if (rt.BlendOpAlpha==D3D11_BLEND_OP_ADD && rt.SrcBlendAlpha==D3D11_BLEND_DEST_ALPHA &&
-                rt.DestBlendAlpha==D3D11_BLEND_SRC_ALPHA) {
+            if (rewritten.srcAlpha!=in.srcAlpha || rewritten.dstAlpha!=in.dstAlpha) {
                 rt.SrcBlendAlpha=D3D11_BLEND_SRC_ALPHA;rt.DestBlendAlpha=D3D11_BLEND_INV_SRC_ALPHA;
             }
             ComPtr<ID3D11BlendState> alpha;
