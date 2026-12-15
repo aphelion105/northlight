@@ -3569,6 +3569,15 @@ public:
         appendTerrain(std::make_shared<const NorthlightTerrainCapture::MeshSnapshot>(std::move(snapshot)));
     }
     bool terrainShader(IDirect3DVertexShader9* shader){return lookupShader(shader).terrain;}
+#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    // Called after equipment observation. Blending rejects ordinary casters,
+    // but grass, remembered rigid props and diagnostics have earlier consumers.
+    bool blendedCaptureEmpty(IDirect3DVertexShader9* shader,UINT primitives){
+        const auto& meta=lookupShader(shader);
+        return !meta.terrain&&(!meta.capture||(!meta.capture->detailDoodad&&!shadowFate.active()&&
+            (rigidDrawKeys.empty()||!rigidDrawKeys.contains(shader,primitives))));
+    }
+#endif
     void capture(D3DPRIMITIVETYPE type,INT base,UINT min,UINT vertexTotal,UINT start,UINT count,bool indexed,IDirect3DVertexShader9* current,bool selfCheck,bool sample,NorthlightCaptureMetadata::PositionBounds* positions=nullptr,const std::shared_ptr<const NorthlightDrawSnapshot::Mesh>* captured=nullptr,IDirect3DVertexDeclaration9* capturedDeclaration=nullptr,const NorthlightPoseBounds::Handoff* pose=nullptr,const NorthlightConstantEpoch::BankHandoff* bank=nullptr){
         if(positions)positions->known=false;
         constantSelfCheck=selfCheck;sample=sample&&NorthlightDiagnostics::enabled();

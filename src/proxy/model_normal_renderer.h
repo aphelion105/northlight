@@ -797,10 +797,12 @@ public:
     void enableHybridMrt(bool on,std::chrono::milliseconds warmup={}){hybridEnabled=on;nativeMrt.setHybridShaderWarmup(warmup);}
     void enablePairReuse(bool enabled){reuseNormalPair=enabled;}
     bool hybridRequested()const{return hybridEnabled;}
+    bool hybridStarted()const{return hybridDepth!=nullptr;}
+    bool hybridStartedFor(IDirect3DSurface9* depth)const{return hybridEnabled&&deferred&&depth&&hybridDepth==depth&&!bad;}
     bool mayWriteNativeMrt()const{return hybridEnabled||(!bad&&surface&&frameTarget&&nativeMrt.accepting());}
     bool beginHybridMrt(IDirect3DSurface9* mainDepth){
         if(!hybridEnabled||!deferred||!mainDepth||bad)return false;
-        if(hybridDepth)return hybridDepth==mainDepth;
+        if(hybridDepth)return hybridStartedFor(mainDepth);
         if(frameTarget||draws||!pending.empty()||!nativeMrt.acceptingHybrid())return false;
         NorthlightDrawSnapshot::Ref<IDirect3DSurface9> color,depth;
         D3DSURFACE_DESC desc{},z{};

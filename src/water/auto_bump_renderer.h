@@ -814,6 +814,33 @@ public:
     }
     bool geometryPrepared()const{return displacement.prepared();}
     bool crowdCameraOnly()const{return modes[3]<=1;}
+#if defined(_WIN32) && !defined(_WIN64)
+    bool modelMapUnavailable(IDirect3DVertexShader9* vs,const Vertex& v,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror* mirror){
+        if(v.kind!=4||modes[3]!=1||modelMinPixels||!v.patched||!geometry.draw.indexed||
+           width!=sceneColor.desc.Width||heightPixels!=sceneColor.desc.Height||!captureNeeded(4))return false;
+        auto* diffuse=mirror->heldSceneDiffuse(sceneColor.owner,width,heightPixels);
+        return diffuse&&mirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&mirror->renderStates[D3DRS_ZWRITEENABLE]&&
+            normals.cannotAdmit(diffuse,true)&&displacement.rangeCannotPublish(vs,geometry,mirror,true);
+    }
+#ifndef NORTHLIGHT_REPLAY_STAND
+    // A read-only depth pass can still prepare displacement on an overlay.
+    // Leave missing shaders to recoverVertex if the registry overflowed.
+    bool readOnlyMaterialEmpty(IDirect3DVertexShader9* vs)const{
+        if(!active())return true;
+        const auto v=vertices.find(vs);
+        if(v==vertices.end())return !vertexOverflow;
+        return v->second.kind!=1&&(v->second.kind!=4||modes[3]!=3);
+    }
+    bool normalOnlyCaptureEmpty(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror& mirror){
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(admissionTrial.mode!=ModelAdmissionTrial::Off)return false;
+#endif
+        if(!active()||!drawStateSource||drawStateSource->constantMirror()!=&mirror)return false;
+        const auto v=vertices.find(vs);
+        return v!=vertices.end()&&modelMapUnavailable(vs,v->second,geometry,&mirror);
+    }
+#endif
+#endif
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
     bool ordinaryModel(IDirect3DVertexShader9* original)const{
         // The current admission saw a compiled normal-only model. Its
@@ -1078,20 +1105,13 @@ public:
         if(sourceMirror&&admissionTrial.mode!=ModelAdmissionTrial::Off&&
            (admissionTrial.mode==ModelAdmissionTrial::Verify||
             admissionTrial.active(sourceMirror->gate.frame.load(std::memory_order_relaxed)))&&
-           domain==4&&modes[3]==1&&!modelMinPixels&&v->second.patched&&geometry&&!userMemory&&
-           geometry->draw.indexed&&width==sceneColor.desc.Width&&
-           heightPixels==sceneColor.desc.Height&&captureNeeded(4)){
-            auto* diffuse=sourceMirror->heldSceneDiffuse(sceneColor.owner,width,heightPixels);
-            if(diffuse&&sourceMirror->renderStateKnown[D3DRS_ZWRITEENABLE]&&
-               sourceMirror->renderStates[D3DRS_ZWRITEENABLE]&&normals.cannotAdmit(diffuse,true)&&
-               displacement.rangeCannotPublish(original,*geometry,sourceMirror,true)){
-                ++admissionTrial.proposed;
-                if(admissionTrial.mode==ModelAdmissionTrial::Verify)admissionCheck.trial=&admissionTrial;
-                else{
-                    ++admissionTrial.skipped;materialAttempt.result=P::NormalRefused;
-                    if(profile)profile->count(P::EarlyNormalRefused);
-                    return;
-                }
+           geometry&&!userMemory&&modelMapUnavailable(original,v->second,*geometry,sourceMirror)){
+            ++admissionTrial.proposed;
+            if(admissionTrial.mode==ModelAdmissionTrial::Verify)admissionCheck.trial=&admissionTrial;
+            else{
+                ++admissionTrial.skipped;materialAttempt.result=P::NormalRefused;
+                if(profile)profile->count(P::EarlyNormalRefused);
+                return;
             }
         }
 #endif

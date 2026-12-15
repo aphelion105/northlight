@@ -104,6 +104,10 @@ struct Normals {
  }
 };
 struct Base {
+ // Exercise the general adapter here. test_shared_terrain_bounds runs the
+ // native capture planner with both empty and shadow-only material paths.
+ enum class NativeCapture {Full,Empty,World};
+ NativeCapture nativeCapturePlan(IDirect3DVertexShader9*,const NorthlightAutoDisplacement::Args&){return NativeCapture::Full;}
  LONGLONG cpuNormalCapture=0,cpuCapture=0,cpuPrep=0;
  struct HybridNormalDraw {
   struct {IDirect3DVertexShader9* p=nullptr;} shader;

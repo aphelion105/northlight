@@ -891,6 +891,14 @@ shader pair, unverified state or unavailable target takes the replay path.
 [Normal capture](../src/proxy/model_normal_renderer.h) ·
 [4K measurements](investigations/native-d3d9-4k-20261214.md)
 
+For streamed native x86, the capture planner checks the current state
+after equipment light observation. Blended draws with depth writes off
+can bypass empty capture stages. Opaque skinned draws with a proven
+normal-map miss still arm hybrid normals and publish world geometry for
+shadows. Both paths preserve the original draw and coverage. Unknown
+state, material overlays, water and diagnostic draws retain the general
+route. See the [Dalaran comparison](investigations/dalaran-crowd128-20261214.md#native-capture-decisions-for-blended-and-opaque-geometry).
+
 On x64 DXVK, the producer captures the verified client's camera, view stack,
 sky lighting and native shadow state at the existing draw triggers. The replay
 owner reads those fields from the matching snapshot, which expires at Present

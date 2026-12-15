@@ -973,6 +973,57 @@ frame 2094. This check is sensitive to large single-frame flashes.
 It cannot rule out small defects or sustained motion errors. Video
 timing is excluded from all FPS figures.
 
+## Native capture decisions for blended and opaque geometry
+
+Equipment emitters and native shadows are observed before capture. The
+streamed x86 proxy can then choose a shorter capture route when the
+render thread owns known raster state. A blended draw without depth writes
+has no model-normal output. It skips capture only if it cannot prepare
+material geometry, initialize hybrid normals, update remembered world
+props or contribute a detail shadow. Water, diagnostics, shader recovery
+and ambiguous state retain the complete route.
+
+For a skinned opaque receiver, the current full-size scene, known diffuse
+texture and exhausted normal-map build allowance can prove a cache miss.
+The decision also requires an already compiled normal-only variant with
+no geometry, pose or constant handoff left to publish. It arms the original
+normal output and sends this draw through the existing world publisher.
+Both routes keep original camera submissions, coverage and local lights.
+
+An instrumented build ran the usual path for 357 timed frames. It found
+581,650 eligible blended submissions and 796,349 opaque ones. There were
+zero unexpected material, normal or mesh handoffs. Three independent
+launches alternating 16-frame blocks yielded 31 complete pairs. Omitting
+the first three intervals per block gave 403 samples per arm, 27.798 vs
+27.342 ms and 27 wins. Including transitions gave 27.763 vs 27.313 ms.
+The smaller change for blended draws alone averaged 0.119 ms in 32 pairs.
+
+The final route uses the shared world publisher. Eight private launches
+compared it with the previous default (f8e9248f), without trial flags,
+recording or RenderProfile. Native x86 D3D9, Quality, all effect switches,
+4K, MSAA 1, uncapped, `gxFixLag=1`, stationary noon view and 128 equipped
+actors were checked on both arms. Only Dalaran was run.
+
+| Order (B = candidate) | Control FPS | Candidate FPS | Mean ms saved |
+| --- | ---: | ---: | ---: |
+| BAAB | 36.227 | 36.315 | 0.067 |
+| ABBA | 36.033 | 36.953 | 0.692 |
+| All 1,443 / 1,463 Present intervals | 36.130 | 36.634 | 0.381 |
+
+Pooled p95 decreased from 29.600 to 29.463 ms. One of the four adjacent
+comparisons went the other way. Treat this as a modest saving with
+substantial run-to-run variation. These are measurements of default
+logic in the private desktop profiling binary.
+
+A separate diagnostic found a pre-existing gap in particle emission.
+Equipment lighting was active. In one control, none of 128 particle
+probes contributed a light. In two samples, 131 of 144 failed index reads
+had exact data in the dynamic upload cache. A temporary CPU-only fallback
+restored eight particle lights in a sample. Its follow-up in a separate
+build increased mean frame time by 1.11 ms over ten paired blocks.
+The timing comparison above excludes this experiment. Effect switches
+alone cannot certify full emitter or reflection coverage.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

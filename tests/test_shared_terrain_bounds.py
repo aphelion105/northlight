@@ -25,7 +25,8 @@ start = device.index('template<NorthlightWaterRenderer::UserPointer UserPointer,
 end=device.index('{',start)+1;depth=1
 while depth:depth+=(device[end]=='{')-(device[end]=='}');end+=1
 alpha=device[device.index('    bool hybridNormalAlpha()'):device.index('    bool nativeModelNormalDomain()')]
-route=alpha+device[start:end]
+planner=device[device.index('    enum class NativeCapture {'):device.rindex('#endif',0,start)]
+route=alpha+planner+device[start:end]
 capture=fp.src('draw_capture_route.h').read_text()
 capture_namespace=capture[capture.index('namespace NorthlightDrawCapture {'):]
 fixture = ast.parse((fp.TESTS / 'test_terrain_snapshot.py').read_text())
@@ -42,7 +43,7 @@ source = values['harness'].split('int main(){')[0] + r'''
 #include <string>
 #include "adt_draw_bounds.h"
 #include "captured_constant_epoch.h"
-struct IDirect3DVertexShader9 {void AddRef(){assert(false);}};
+struct IDirect3DVertexShader9 {unsigned refs=0;void AddRef(){++refs;}};
 struct IDirect3DSurface9 {};
 enum {D3DMULTISAMPLE_NONE};
 enum {D3DRS_ZWRITEENABLE,D3DRS_ALPHABLENDENABLE,D3DRS_ALPHATESTENABLE,D3DRS_COLORWRITEENABLE,D3DRS_ALPHAFUNC};
@@ -91,6 +92,8 @@ struct World {
  bool ready()const{return readyValue;}
  struct Shader {bool terrain;};Shader lookupShader(IDirect3DVertexShader9*)const{return {terrain};}
  bool terrainShader(IDirect3DVertexShader9* shader){return lookupShader(shader).terrain;}
+ bool prop=false;
+ bool blendedCaptureEmpty(IDirect3DVertexShader9*,unsigned count)const{return !terrain&&!prop&&count==1;}
  template<class... T>void captureModel(T...){++models;}
  template<class... T>void captureUP(T...){assert(false);}
  void appendTerrain(TerrainSnapshot snapshot){accepted=std::move(snapshot);}
@@ -108,6 +111,9 @@ namespace NorthlightAutoDisplacement {using Args=Geometry;using CaptureSource=No
 struct Bump {
  std::vector<std::string>* events;unsigned calls=0;bool hint=false,activeValue=true;
  bool active()const{return activeValue;}
+ bool overlay=false,available=false;
+ bool readOnlyMaterialEmpty(IDirect3DVertexShader9*)const{return !overlay;}
+ template<class Mirror>bool normalOnlyCaptureEmpty(IDirect3DVertexShader9*,const Geometry&,const Mirror&)const{return !available;}
  void setSceneDepthScratch(bool,void*){}
  bool nativeMaterialPending()const{return false;}
  void allowNativeM2Fusion(bool,void*,float,bool=false){}
@@ -130,14 +136,27 @@ struct Native {
 CAPTURE_NAMESPACE
 struct Route {
  World* world;Bump* autoBump;Native* ext;std::vector<std::string>* events;
- struct {bool beginHybridMrt(void*){return false;}} normals{};
+ struct {
+  bool started=true;
+  bool hybridStarted()const{return started;}
+  bool hybridStartedFor(void* depth)const{return started&&depth;}
+  bool beginHybridMrt(void*){return false;}
+ } normals{};
  decltype(normals)* modelNormals=&normals;
  bool modelNormalsNeeded=false;
  struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;bool terrain=false;};
  HybridDraw* hybridNormalDraw=nullptr;
  struct ShaderClass{bool skinned;unsigned family;bool terrain=false;};
- ShaderClass classifyVs(IDirect3DVertexShader9* vs)const{return {false,0,world&&world->lookupShader(vs).terrain};}
- unsigned drawRenderState(unsigned)const{return 0;}
+ bool skinned=false,streamStats=false,drawWaterVS=false,worldDebug=false,debugMode=false;
+ bool diagnostics()const{return false;}
+ struct {
+  bool targetWrites=false,renderStateKnown[5]={true,true,true,true,true};
+  unsigned renderStates[5]={0,0,0,7,0};
+  bool active()const{return true;}
+  bool heldByThisThread()const{return true;}
+ } mirrorState{};
+ ShaderClass classifyVs(IDirect3DVertexShader9* vs)const{return {skinned,0,world&&world->lookupShader(vs).terrain};}
+ unsigned drawRenderState(unsigned key)const{return mirrorState.renderStates[key];}
  bool enabled=true,applied=false,failed=false,retainM2MaterialTargets=false;unsigned frame=127;
  NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Dxvk;
  struct{bool active=false,dxvk=false,stream=false,nativeOutput=false;struct{unsigned MultiSampleType=0;}logical;}hdr{};
@@ -189,13 +208,45 @@ int main(){
   d.put(4,{-10200,-1180,30});capture();assert(out.known&&out.low[2]==4&&out.high[2]==30&&"STALE_SHARED_BOUND");
   for(unsigned fail=0;fail<5;++fail){out.known=true;w.readyValue=fail!=0;d.projectionBad=fail==1;d.vb.failLock=fail==2;d.view[12]=fail==3?1.f:0.f;w.terrain=fail!=4;capture();assert(!out.known&&"FAILED_CAPTURE_PUBLISHED_BOUND");}
  }
+#if defined(_WIN32) && !defined(_WIN64)
+ for(unsigned i=0;i<16;++i){
+  CaptureDevice d;fill(d);World w(d);std::vector<std::string> events;w.events=&events;w.terrain=false;
+  Bump bump{&events};Native native{&events};Route r{&w,&bump,&native,&events};
+  Route::HybridDraw hybrid{};r.hybridNormalDraw=&hybrid;r.modelNormalsNeeded=r.skinned=r.streamStats=true;
+  r.selectedBackend=NorthlightBackend::Kind::Native;r.worldDepth=&d;
+  auto& raster=r.mirrorState.renderStates;
+  raster[D3DRS_ZWRITEENABLE]=i>=8;raster[D3DRS_ALPHABLENDENABLE]=i<8;
+  switch(i){
+   case 1:w.prop=true;break;
+   case 2:bump.overlay=true;break;
+   case 3:r.drawWaterVS=true;break;
+   case 4:r.mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]=false;break;
+   case 5:r.normals.started=false;break;
+   case 6:raster[D3DRS_ZWRITEENABLE]=1;break;
+   case 7:r.selectedBackend=NorthlightBackend::Kind::Dxvk;break;
+   case 9:r.worldDepth=nullptr;break;
+   case 10:bump.available=true;break;
+   case 11:r.skinned=false;break;
+   case 12:r.mirrorState.targetWrites=true;break;
+   case 13:raster[D3DRS_ALPHATESTENABLE]=1;break;
+   case 14:raster[D3DRS_COLORWRITEENABLE]=1;break;
+   case 15:r.streamStats=false;break;
+  }
+  const auto refs=vs.refs;r.run(&vs);
+  assert(vs.refs==refs+(i==8)&&hybrid.shader.p==(i==8?&vs:nullptr));
+  if(i==0)assert(events.empty());
+  else if(i==8)assert(events==std::vector<std::string>{"world"}&&w.models==1);
+  else assert((events==std::vector<std::string>{"bump","native","normals","world","water"}));
+ }
+#endif
  unsigned cases=0;
  for(unsigned bits=0;bits<128;++bits){CaptureDevice d;fill(d);World w(d);std::vector<std::string> events;w.events=&events;
   Bump bump{&events};Native native{&events};Route r{&w,(bits&1)?&bump:nullptr,&native,&events};
   r.enabled=bits&2;r.applied=bits&4;r.failed=bits&8;w.terrain=bits&16;w.readyValue=bits&32;
   bump.activeValue=bits&64;
   const bool active=r.autoBump&&r.enabled&&!r.applied&&!r.failed,shared=active&&bump.active()&&w.terrain;
-  r.run(&vs);assert(w.calls==1&&bump.calls==unsigned(active)&&native.calls==unsigned(active)&&"SHARED_CAPTURE_COUNT_MISMATCH");
+  const auto refs=vs.refs;r.run(&vs);assert(vs.refs==refs);
+  assert(w.calls==1&&bump.calls==unsigned(active)&&native.calls==unsigned(active)&&"SHARED_CAPTURE_COUNT_MISMATCH");
   assert(bump.hint==(shared&&w.readyValue));
   std::vector<std::string> expected;if(shared)expected.push_back("world");if(active){expected.push_back("bump");expected.push_back("native");}expected.push_back("normals");if(!shared)expected.push_back("world");expected.push_back("water");
   assert(events==expected&&"SHARED_CAPTURE_ORDER_MISMATCH");assert(d.vb.refs==1&&d.ib.refs==1&&d.declaration.refs==1&&d.vb.locks==d.vb.unlocks&&d.ib.locks==d.ib.unlocks);++cases;

@@ -2079,6 +2079,30 @@ private:
         ++captureWorkRows;
     }
 #endif
+#if defined(_WIN32) && !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    enum class NativeCapture {Full,Empty,World};
+    NativeCapture nativeCapturePlan(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry){
+        const auto& a=geometry.draw;
+        if(!a.indexed||a.topology!=D3DPT_TRIANGLELIST||!vs||!world||!autoBump||!modelNormals||
+           selectedBackend!=NorthlightBackend::Kind::Native||!streamStats||drawWaterVS||applied||!enabled||failed||
+           hdr.active||diagnostics()||worldDebug||debugMode||indexedPairGate||particlePairGate||
+           !mirrorState.active()||!mirrorState.heldByThisThread()||mirrorState.targetWrites||
+           !mirrorState.renderStateKnown[D3DRS_ZWRITEENABLE]||!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE])
+            return NativeCapture::Full;
+        const bool write=mirrorState.renderStates[D3DRS_ZWRITEENABLE]!=0;
+        const bool blend=mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]!=0;
+        if(!write&&blend&&(!hybridNormalDraw||!modelNormalsNeeded||modelNormals->hybridStarted())&&
+           autoBump->readOnlyMaterialEmpty(vs)&&world->blendedCaptureEmpty(vs,a.primitives))
+            return NativeCapture::Empty;
+        if(write&&!blend&&hybridNormalDraw&&modelNormalsNeeded&&modelNormals->hybridStartedFor(worldDepth)&&
+           classifyVs(vs).skinned&&!world->terrainShader(vs)&&hybridNormalReceiver(vs)&&
+           autoBump->normalOnlyCaptureEmpty(vs,geometry,mirrorState)){
+            vs->AddRef();hybridNormalDraw->shader.p=vs;
+            return NativeCapture::World;
+        }
+        return NativeCapture::Full;
+    }
+#endif
     template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,Raw raw,Draw draw,bool* scalarIndexed=nullptr){
         constexpr bool userMemory=UserPointer!=NorthlightWaterRenderer::NoUserPointer;
         // DF24 is the normal post-effect snapshot. It is writable scratch until
@@ -2086,11 +2110,19 @@ private:
         const bool shareM2Depth=selectedBackend==NorthlightBackend::Kind::Dxvk&&depthTex&&
             depthSnapshotFormat==D3DFORMAT(MAKEFOURCC('D','F','2','4'));
         if(autoBump)autoBump->setSceneDepthScratch(shareM2Depth,shareM2Depth&&!captured?depthTex:nullptr);
+        bool worldOnly=false;
+#if defined(_WIN32) && !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+        if constexpr(!userMemory){
+            const auto plan=nativeCapturePlan(vs,geometry);
+            if(plan==NativeCapture::Empty)return;
+            worldOnly=plan==NativeCapture::World;
+        }
+#endif
         static const bool fusedM2Enabled=[]{
             const auto* value=std::getenv("NORTHLIGHT_GAME_M2_FUSED_CAPTURE");
             return !value||value[0]!='0'||value[1];
         }();
-        if constexpr(!userMemory)if(fusedM2Enabled&&autoBump&&autoBump->active()){
+        if constexpr(!userMemory)if(!worldOnly&&fusedM2Enabled&&autoBump&&autoBump->active()){
             bool canFuse=!hdr.active;
 #ifndef NORTHLIGHT_REPLAY_STAND
             if(hdr.active&&((hdr.dxvk&&hdr.stream)||hdr.nativeOutput)&&!hdrUiPhase&&hdrLegacyBack&&
@@ -2147,7 +2179,7 @@ private:
             ,audit?&route:nullptr
 #endif
             ,sourceHint?&sourceHint:nullptr
-            ,hybridNormalDraw?&hybridNormalDraw->handoff:nullptr
+            ,hybridNormalDraw?&hybridNormalDraw->handoff:nullptr,worldOnly
         );
 #ifdef NORTHLIGHT_REPLAY_STAND
         if(audit)logCaptureWork(geometry.draw,userMemory,route,before,shaderClass,alphaTest);
