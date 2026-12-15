@@ -26,6 +26,9 @@ class Trace {
     unsigned device=0,frame=0;
     bool focused=true;
     Profile profile{};
+    struct PointWork {
+        unsigned long long faces=0,source=0,submitted=0,draws=0;
+    } point;
     template<class... Args> void write(const char* fmt,Args... args){
         char line[NorthlightFrameIntervals::Capacity*21+320];
         const int length=std::snprintf(line,sizeof line,fmt,args...);
@@ -40,6 +43,14 @@ public:
                          CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     }
     ~Trace(){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
+    void pointFace(unsigned vertices,unsigned emitted,unsigned calls){
+        if(file==INVALID_HANDLE_VALUE)return;
+        std::lock_guard<std::mutex> guard(lock);
+        ++point.faces;
+        point.source+=vertices/3;
+        point.submitted+=emitted/3;
+        point.draws+=calls;
+    }
     void present(const void* source){
         if(file==INVALID_HANDLE_VALUE)return;
         std::lock_guard<std::mutex> guard(lock);
@@ -57,6 +68,11 @@ public:
         focused&=process==GetCurrentProcessId();
         NorthlightFrameIntervals::Report report;
         if(!window.sample(tick.QuadPart,hz.QuadPart,++frame,report))return;
+        if(point.faces){
+            write("STRESS_POINT device=%u frame=%u faces=%llu sourceTriangles=%llu submittedTriangles=%llu draws=%llu\n",
+                  device,frame,point.faces,point.source,point.submitted,point.draws);
+            point={};
+        }
         const auto csv=report.csv();
         write("FRAME interval device=%u frame=%u tick=%lu enabled=%d samples=%u "
               "meanMs=%.3f p50Ms=%.3f p95Ms=%.3f maxMs=%.3f fps=%.2f gi=%d shadows=%d fog=%d focus=%d "

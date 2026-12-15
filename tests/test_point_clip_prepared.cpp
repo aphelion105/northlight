@@ -1,5 +1,6 @@
 // Scalar-reference equivalence for prepared point-shadow clip planes; optional ABBA microbenchmark.
 #include "point_light_shadow.h"
+#include "point_shadow_spans.h"
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -16,7 +17,93 @@ static bool outsideSphere(const Box& b,const float* center,float radius){
         double delta=std::max({double(b.lo[k])-center[k],double(center[k])-b.hi[k],0.});distance+=delta*delta;}
     return distance>double(radius)*radius;
 }
+// Independent copy of the six bases in PointShadowFaces.glsl. Compare
+// real float clip coordinates, including reversed Z at the face seams.
+static bool shaderInside(const float* p,unsigned f,float range){
+    const float z=(f%2?-1.f:1.f)*p[f/2];
+    const float depth=.1f*(range-z)/(range-.1f);
+    return depth>=0&&depth<=z&&std::abs(p[(f/2+1)%3])<=z&&std::abs(p[(f/2+2)%3])<=z;
+}
+static void centeredProjections(){
+    std::mt19937 rng(37503);
+    std::uniform_real_distribution<float> unit(-1.f,1.f);
+    float forward[6][16],reverse[6][16];
+    assert(!centeredCube(nullptr,.1f,32,128,CenteredProjection::Forward,forward));
+    for(unsigned n=0;n<128;++n){
+        float p[3]={90.f*unit(rng),90.f*unit(rng),90.f*unit(rng)};
+        const float range=.2f+56.f*std::abs(unit(rng));
+        assert(centeredCube(p,.1f,range,256,CenteredProjection::Forward,forward));
+        assert(centeredCube(p,.1f,range,128,CenteredProjection::InvertedYReverseZ,reverse));
+        FaceClip prepared(forward),linked(reverse);
+        for(unsigned f=0;f<6;++f){
+            float old[16];
+            assert(faceMatrix(p,.1f,range,f,old,256));
+            for(unsigned r=0;r<4;++r){old[4*r]+=old[4*r+3]/256;old[4*r+1]-=old[4*r+3]/256;}
+            assert(!std::memcmp(old,forward[f],sizeof old));
+        }
+        for(unsigned i=0;i<512;++i){
+            float q[3],delta[3],lo[3],hi[3];
+            for(unsigned k=0;k<3;++k){
+                const float offset=i%7==0?range:i%7==1?.1f:i%7==2?.5f*range:unit(rng)*range*1.1f;
+                q[k]=p[k]+(i&(1u<<k)?offset:-offset);
+                delta[k]=q[k]-p[k];
+                lo[k]=q[k]-std::abs(unit(rng));hi[k]=q[k]+std::abs(unit(rng));
+            }
+            assert(prepared.mask(lo,hi,true)==faceMask(lo,hi,true,forward));
+            const unsigned mask=linked.mask(q,q,true);
+            for(unsigned f=0;f<6;++f)if(shaderInside(delta,f,range))assert(mask&(1u<<f));
+        }
+    }
+}
+static void blockLists(){
+    struct Range{uint32_t first,count;};
+    using Vertex=std::array<float,3>;
+    constexpr auto block=CasterBlocks::BlockVertices;
+    constexpr uint32_t count=block*130+3;
+    std::vector<Vertex> vertices(count);
+    float m[6][16],p[3]={};
+    assert(centeredCube(p,.1f,16,128,CenteredProjection::InvertedYReverseZ,m));
+    const FaceClip clip(m);
+    CasterBlocks blocks;
+    std::array<Range,4> runs{};
+    uint32_t used=0;
+    auto build=[&]{blocks.build(count,[&](uint32_t i){return vertices[i];});};
+    std::fill(vertices.begin(),vertices.end(),Vertex{40.f,0.f,0.f});
+    build();
+    assert(blocks.select(count,clip,0,runs,used)&&used==0);
+    assert(!blocks.select(count-3,clip,0,runs,used)&&!blocks.select(count,clip,6,runs,used));
+    vertices[count-1]={2,2,2};
+    build();
+    for(unsigned f:{0u,2u,4u}){
+        assert(blocks.select(count,clip,f,runs,used)&&used==1);
+        assert(runs[0].first==count-3&&runs[0].count==3);
+    }
+    for(unsigned i=0;i<count;i+=block){
+        const unsigned f=(i/block)%12;
+        if(f>=6)continue;
+        Vertex v{};v[f/2]=f%2?-3.f:3.f;
+        std::fill_n(vertices.begin()+i,std::min(block,count-i),v);
+    }
+    vertices[45*block][1]=NAN;
+    build();
+    for(unsigned f=0;f<6;++f){
+        assert(blocks.select(count,clip,f,runs,used)&&used==runs.size());
+        std::vector<bool> emitted(count);
+        uint32_t previous=0;
+        for(auto run:runs){
+            assert(run.first>=previous&&run.first%3==0&&run.count%3==0&&run.count&&run.count<=count-run.first);
+            previous=run.first+run.count;
+            std::fill_n(emitted.begin()+run.first,run.count,true);
+        }
+        for(unsigned i=0;i<count;++i)if(shaderInside(vertices[i].data(),f,16)||i/block==45)assert(emitted[i]);
+        assert(std::count(emitted.begin(),emitted.end(),false)>block);
+    }
+    blocks.build(2,[&](uint32_t i){return vertices[i];});
+    assert(!blocks.select(count,clip,0,runs,used)&&!used);
+}
 int main(int argc,char** argv){
+    centeredProjections();
+    blockLists();
     std::mt19937 rng(0x30739543);std::uniform_real_distribution<float> unit(-1,1);unsigned checks=0;
     for(unsigned cube=0;cube<320;++cube){float matrices[6][16],p[3];for(float& x:p)x=unit(rng)*20000;
         // Use signed exponents explicitly; unsigned underflow must not make an invalid fixture.

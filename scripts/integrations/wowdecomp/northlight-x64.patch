@@ -2106,7 +2106,7 @@ index ddefe61..172abbd 100644
 +}
 +#endif
 diff --git a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
-index 6a98b13..82512ad 100644
+index 6a98b13..3d58bee 100644
 --- a/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 +++ b/Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp
 @@ -15,6 +15,7 @@
@@ -2555,7 +2555,7 @@ index 6a98b13..82512ad 100644
                  }
              }
              VkDescriptorBufferInfo buffer = { slot->uniforms.handle, at, constantBytes };
-@@ -888,10 +1016,23 @@ namespace
+@@ -888,10 +1016,33 @@ namespace
              return set;
          }
  
@@ -2576,10 +2576,20 @@ index 6a98b13..82512ad 100644
 +            if (pass.triangleVertices && (!pass.vertexProgram || pass.points || pass.triangleVertices % 3)) return false;
 +            if (pass.firstTriangleVertex && (!pass.triangleVertices || pass.firstTriangleVertex % 3 ||
 +                uint64_t(pass.firstTriangleVertex) + pass.triangleVertices > INT32_MAX)) return false;
++            if (pass.triangleRuns) {
++                if (!pass.triangleVertices || pass.firstTriangleVertex || pass.triangleVertices > INT32_MAX) return false;
++                uint32_t end = 0;
++                for (uint32_t i = 0; i < pass.triangleRunCount; ++i) {
++                    const auto& run = pass.triangleRuns[i];
++                    if (run.first < end || run.first % 3 || !run.count || run.count % 3 ||
++                        uint64_t(run.first) + run.count > pass.triangleVertices) return false;
++                    end = run.first + run.count;
++                }
++            } else if (pass.triangleRunCount) return false;
              VkCommandBuffer cmd = frame::Outside();
              if (!cmd) return false;
  
-@@ -912,24 +1053,66 @@ namespace
+@@ -912,24 +1063,66 @@ namespace
                  extent = image->extent;
              }
              for (const GxEffects::Binding& b : pass.textures)
@@ -2659,14 +2669,19 @@ index 6a98b13..82512ad 100644
  
              VkViewport vp = {};
              vp.x        = static_cast<float>(pass.x);
-@@ -946,11 +1129,17 @@ namespace
+@@ -946,11 +1139,22 @@ namespace
              s.dapi->CmdSetScissor(cmd, 0, 1, &scissor);
              s.dapi->CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
              s.dapi->CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 0, 1, &set, 0, nullptr);
 -            s.dapi->CmdDraw(cmd, pass.points && pass.vertexProgram ? pass.points : 3, 1, 0, 0);
 -            s.dapi->CmdEndRenderPass(cmd);
 +            const uint32_t vertices = vertex ? (points ? pass.points : pass.triangleVertices) : 3;
-+            s.dapi->CmdDraw(cmd, vertices, 1, pass.firstTriangleVertex, 0);
++            if (pass.triangleRuns) {
++                for (uint32_t i = 0; i < pass.triangleRunCount; ++i) {
++                    const auto& run = pass.triangleRuns[i];
++                    s.dapi->CmdDraw(cmd, run.count, 1, run.first, 0);
++                }
++            } else s.dapi->CmdDraw(cmd, vertices, 1, pass.firstTriangleVertex, 0);
 +            if (!depth) s.dapi->CmdEndRenderPass(cmd);
              // The engine's draw code caches what it bound on this command buffer; this pass bound its own.
              gxvk::vk::pipelines::ForgetBound();
@@ -2679,7 +2694,7 @@ index 6a98b13..82512ad 100644
              return true;
          }
  
-@@ -1061,6 +1250,13 @@ namespace
+@@ -1061,6 +1265,13 @@ namespace
              return width && height;
          }
  
@@ -2693,7 +2708,7 @@ index 6a98b13..82512ad 100644
          bool CopyColor(GxEffects::Texture* dst, int32_t x, int32_t y, uint32_t width, uint32_t height, bool linear) override
          {
              uint32_t targetW, targetH;
-@@ -1079,6 +1275,19 @@ namespace
+@@ -1079,6 +1290,19 @@ namespace
              return frame::CopyFromTarget(dst->image, src, rect, linear);
          }
  
@@ -2713,7 +2728,7 @@ index 6a98b13..82512ad 100644
          bool CopyDepth(GxEffects::Texture* dst) override
          {
              const VkExtent2D extent = frame::Extent();
-@@ -1087,6 +1296,26 @@ namespace
+@@ -1087,6 +1311,26 @@ namespace
              return frame::CopyTargetDepth(dst->raw);
          }
  
@@ -2740,7 +2755,7 @@ index 6a98b13..82512ad 100644
          bool Read(GxEffects::Texture* t, uint32_t x, uint32_t y, uint32_t width, uint32_t height, void* out) override
          {
              // frame::ReadImage moves four bytes a texel.
-@@ -1138,22 +1367,118 @@ namespace
+@@ -1138,22 +1382,118 @@ namespace
      };
  
      VulkanEffects g_device;
@@ -2859,7 +2874,7 @@ index 6a98b13..82512ad 100644
              if (t->rawView != VK_NULL_HANDLE) s.dapi->DestroyImageView(s.device, t->rawView, nullptr);
              if (t->raw != VK_NULL_HANDLE) s.dapi->DestroyImage(s.device, t->raw, nullptr);
              memory::Free(t->rawBlock);
-@@ -1208,6 +1533,917 @@ namespace
+@@ -1208,6 +1548,917 @@ namespace
          uint32_t            key     = 0;
      };
      DrawOverride g_drawOverride[pipelines::kTextureStages];
@@ -3777,7 +3792,7 @@ index 6a98b13..82512ad 100644
  }
  
  void GxEffects::SetDrawTexture(uint32_t stage, Texture* texture, bool linear, bool wrap, bool mips)
-@@ -1235,3 +2471,140 @@ GxEffects::Device* GxEffects::Get()
+@@ -1235,3 +2486,140 @@ GxEffects::Device* GxEffects::Get()
  {
      return context::Live() && !s.failed && !frame::Failed() ? &g_device : nullptr;
  }
@@ -6973,7 +6988,7 @@ index 5cb93da..2f4b53b 100644
      return GxApi_Vulkan;
  #else
 diff --git a/Engine/Source/Gx/GxEffects.h b/Engine/Source/Gx/GxEffects.h
-index 99cfc3f..1a450bd 100644
+index 99cfc3f..1517102 100644
 --- a/Engine/Source/Gx/GxEffects.h
 +++ b/Engine/Source/Gx/GxEffects.h
 @@ -3,8 +3,13 @@
@@ -7014,7 +7029,7 @@ index 99cfc3f..1a450bd 100644
  };
  
  struct Texture;
-@@ -73,25 +81,36 @@ struct Binding {
+@@ -73,25 +81,44 @@ struct Binding {
      bool linear = false;
      bool wrap = false;
      bool mips = false;      // filter between mip levels (linear); off, level 0 only
@@ -7022,6 +7037,10 @@ index 99cfc3f..1a450bd 100644
 +    bool stencil = false;   // unsigned view of a depth snapshot copied with receiver stencil
 +    bool wrapU = false, wrapV = false;
 +    bool requireEngineImage = false;  // Skip the pass if the engine image is not yet ready.
++};
++
++struct TriangleRun {
++    uint32_t first, count;
  };
  
  struct Pass {
@@ -7039,6 +7058,10 @@ index 99cfc3f..1a450bd 100644
      uint32_t points = 0;
 +    uint32_t triangleVertices = 0;
 +    uint32_t firstTriangleVertex = 0;
++    // Optional ordered subranges of the triangle list, consumed during Draw.
++    // A non-null empty list still performs the target or tile clear.
++    const TriangleRun* triangleRuns = nullptr;
++    uint32_t triangleRunCount = 0;
      Binding textures[kMaxTextures];
      const float (*constants)[4] = nullptr;
      uint32_t constantRows = 0;
@@ -7052,7 +7075,7 @@ index 99cfc3f..1a450bd 100644
  };
  
  struct Compute {
-@@ -114,6 +133,9 @@ class Device {
+@@ -114,6 +141,9 @@ class Device {
      // A texture of one level. A target can be drawn into and copied into; the others are filled by Upload.
      // Its contents start as zero. Null when it cannot be made (logged).
      virtual Texture* CreateTexture(uint32_t width, uint32_t height, Format format, bool target) = 0;
@@ -7062,7 +7085,7 @@ index 99cfc3f..1a450bd 100644
      // A target a Compute can also write as a storage image. Null when the format cannot be (see CanStore).
      virtual Texture* CreateStorage(uint32_t width, uint32_t height, Format format) = 0;
      // Textures filled once, with `levels` mip levels: levelTexels[i] is level i, tightly packed (a volume's slice
-@@ -125,6 +147,11 @@ class Device {
+@@ -125,6 +155,11 @@ class Device {
      virtual void Size(const Texture* texture, uint32_t& width, uint32_t& height) = 0;
      // Replaces the whole level from tightly packed texels.
      virtual bool Upload(Texture* texture, const void* texels) = 0;
@@ -7074,7 +7097,7 @@ index 99cfc3f..1a450bd 100644
  
      // A fragment, vertex or compute module; which one is up to the pass or compute that uses it.
      virtual Program* CreateProgram(const uint32_t* spirv, size_t bytes, const char* name) = 0;
-@@ -133,6 +160,7 @@ class Device {
+@@ -133,6 +168,7 @@ class Device {
      virtual bool CanBlend(Format format) = 0;
      // Whether CreateStorage can make a texture of this format.
      virtual bool CanStore(Format format) = 0;
@@ -7082,7 +7105,7 @@ index 99cfc3f..1a450bd 100644
  
      virtual bool Draw(const Pass& pass) = 0;
      virtual bool Dispatch(const Compute& compute) = 0;
-@@ -141,8 +169,13 @@ class Device {
+@@ -141,8 +177,13 @@ class Device {
      // it (a zero width: all of it) onto the whole destination, scaling with a linear or point filter (D3D9's
      // StretchRect); CopyDepth needs a Format::Depth texture of exactly the target's size.
      virtual bool TargetSize(uint32_t& width, uint32_t& height) = 0;
@@ -7096,7 +7119,7 @@ index 99cfc3f..1a450bd 100644
  
      // Blocks until the frame so far has run, then reads a rectangle of a BGRA8 or float target, as its texels
      // lie. For tests and rare probes only.
-@@ -167,6 +200,144 @@ class Device {
+@@ -167,6 +208,144 @@ class Device {
  // the stage; the texture must not be a target of the draw. mips: filter between its mip levels (trilinear).
  void SetDrawTexture(uint32_t stage, Texture* texture, bool linear = false, bool wrap = false, bool mips = false);
  
@@ -7241,7 +7264,7 @@ index 99cfc3f..1a450bd 100644
  // While on, the engine's draws write depth whatever their own state says (Lumenveil turns it on through the liquid
  // pass, which the client draws without depth writes, so the water surface is in the depth the passes read).
  void ForceDepthWrite(bool on);
-@@ -174,6 +345,7 @@ bool DepthWriteForced();
+@@ -174,6 +353,7 @@ bool DepthWriteForced();
  
  // The active backend's device, or null when it has none (or it is not up yet).
  Device* Get();
@@ -23515,10 +23538,10 @@ index 0000000..4b803ee
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
 new file mode 100644
-index 0000000..3ba99d3
+index 0000000..0511ab9
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp
-@@ -0,0 +1,1043 @@
+@@ -0,0 +1,1062 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanPointLights.h"
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
@@ -23553,6 +23576,8 @@ index 0000000..3ba99d3
 +#include "src/lights/model_light_attachment_cache.h"
 +#include "src/lights/particle_lights.h"
 +#include "src/lights/point_shadow_refresh.h"
++#include "src/lights/point_shadow_spans.h"
++#include "benchmark_present_windows.h"
 +#include "src/lights/point_transmission_gpu.h"
 +#include "vulkan_native_receivers.h"
 +#include "src/shadows/shadow_refresh_budget.h"
@@ -23760,6 +23785,16 @@ index 0000000..3ba99d3
 +    pass.program = programs.fragment;
 +    pass.vertexProgram = programs.vertex;
 +    pass.triangleVertices = casters.count;
++    // A single render pass and descriptor set still own this entire face.
++    // Keep a full draw when the bank has no bounds or projection is unknown.
++    float matrices[6][16];
++    std::array<GxEffects::TriangleRun, 16> runs;
++    if (casters.pointBlocks && PointShadow::centeredCube(constants[0], 0.1f, lamp.range, Side,
++            PointShadow::CenteredProjection::InvertedYReverseZ, matrices)) {
++        const PointShadow::FaceClip clip(matrices, 1u << face);
++        if (casters.pointBlocks->select(casters.count, clip, face, runs, pass.triangleRunCount))
++            pass.triangleRuns = runs.data();
++    }
 +    pass.textures[14].texture = casters.indices;
 +    pass.textures[15].texture = casters.vertices;
 +    pass.constants = constants;
@@ -23767,11 +23802,18 @@ index 0000000..3ba99d3
 +    pass.blend = GxEffects::Blend::Max;
 +    pass.writeMask = 1;
 +    if (!device.Draw(pass)) return false;
++    if (NorthlightBenchmark::enabled()) {
++        uint32_t emitted = pass.triangleRuns ? 0 : casters.count;
++        for (unsigned i = 0; i < pass.triangleRunCount; ++i) emitted += pass.triangleRuns[i].count;
++        NorthlightBenchmark::trace().pointFace(casters.count, emitted, pass.triangleRuns ? pass.triangleRunCount : 1);
++    }
 +    if (transmission.count) {
 +        pass.clear = pass.clearTile = false;
 +        pass.program = programs.transmissionFragment;
 +        pass.vertexProgram = programs.transmissionVertex;
 +        pass.triangleVertices = transmission.count;
++        pass.triangleRuns = nullptr;
++        pass.triangleRunCount = 0;
 +        pass.textures[14].texture = transmission.masks;
 +        pass.textures[15].texture = transmission.vertices;
 +        return device.Draw(pass);
@@ -26447,10 +26489,10 @@ index 0000000..3af1305
 +}
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
 new file mode 100644
-index 0000000..d732f44
+index 0000000..6db2da9
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp
-@@ -0,0 +1,891 @@
+@@ -0,0 +1,903 @@
 +#ifdef WOWDECOMP_NORTHLIGHT
 +#include "WoW/Source/WorldClient/Northlight/VulkanStaticSun.h"
 +
@@ -26475,6 +26517,7 @@ index 0000000..d732f44
 +#include "scene_source_cache.h"
 +#include "src/shadows/shadow_cascades.h"
 +#include "src/shadows/caster_texture_layout.h"
++#include "src/lights/point_shadow_spans.h"
 +#include "src/shadows/shadow_pivot.h"
 +
 +namespace {
@@ -26554,6 +26597,7 @@ index 0000000..d732f44
 +    const char* status = "geometry cache unavailable";
 +    std::vector<float> indices;
 +    uint32_t pointCount = 0;
++    NorthlightPointShadow::CasterBlocks pointBlocks;
 +    bool uploadLimit = false;
 +    std::vector<Texel> cutoutVertices, cutoutMaterials;
 +    std::vector<std::array<float, 2>> cutoutIndices;
@@ -26855,6 +26899,12 @@ index 0000000..d732f44
 +    }
 +    result.count = static_cast<uint32_t>(indexed ? result.indices.size() : result.vertices.size());
 +    if (pointEnd == scene.triangles.end()) result.pointCount = result.count;
++    if (!regional && !config.cutouts && config.subset == CasterSubset::World) {
++        // Use the exact packed positions the vertex shader reads, in bank-local coordinates.
++        result.pointBlocks.build(result.pointCount, [&](uint32_t i) -> const Texel& {
++            return result.vertices[indexed ? uint32_t(result.indices[i]) : i];
++        });
++    }
 +    result.vertices.resize(rows(result.vertices.size()));
 +    result.indices.resize(rows(result.indices.size()));
 +    result.status = result.count ? "casters available" : "no opaque terrain or buildings";
@@ -26940,6 +26990,7 @@ index 0000000..d732f44
 +    GxEffects::Texture* indices = nullptr;
 +    uint32_t casterCount = 0;
 +    uint32_t pointCount = 0;
++    NorthlightPointShadow::CasterBlocks pointBlocks;
 +    uint64_t generation = 0;
 +    uint64_t revision = 0;
 +    uint64_t uploadFrame = UINT64_MAX;
@@ -27032,6 +27083,7 @@ index 0000000..d732f44
 +        device.Destroy(bank.casters);
 +        device.Destroy(bank.indices);
 +        bank.casters = bank.indices = nullptr;
++        bank.pointBlocks = {};
 +        bank.cutouts.Reset(device);
 +        bank.incoming.Reset(device);
 +        bank.uploadFrame = UINT64_MAX;
@@ -27091,6 +27143,7 @@ index 0000000..d732f44
 +            bank.indices = indexTexture;
 +            bank.casterCount = bank.ready.count;
 +            bank.pointCount = bank.ready.pointCount;
++            bank.pointBlocks = std::move(bank.ready.pointBlocks);
 +            bank.resident = bank.ready.region;
 +            if (config.cutouts) {
 +                bank.cutouts.Upload(device, bank.ready, config.uploadWidth);
@@ -27280,6 +27333,7 @@ index 0000000..d732f44
 +                                 shareDirectionalGeometry ? nearConfig : pointConfig);
 +    if (geometry.vertices) {
 +        geometry.count = bank.pointCount;
++        geometry.pointBlocks = &bank.pointBlocks;
 +        if (!geometry.count) geometry.vertices = nullptr;
 +    }
 +    return geometry;
@@ -27344,15 +27398,16 @@ index 0000000..d732f44
 +#endif
 diff --git a/WoW/Source/WorldClient/Northlight/VulkanStaticSun.h b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.h
 new file mode 100644
-index 0000000..772b34b
+index 0000000..1c112ec
 --- /dev/null
 +++ b/WoW/Source/WorldClient/Northlight/VulkanStaticSun.h
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,50 @@
 +#pragma once
 +
 +#include <cstdint>
 +
 +class C3Vector;
++namespace NorthlightPointShadow { class CasterBlocks; }
 +namespace GxEffects {
 +class Device;
 +struct Program;
@@ -27367,6 +27422,7 @@ index 0000000..772b34b
 +    uint64_t revision = 0;
 +    const char* status = "inactive";
 +    GxEffects::Texture* indices = nullptr;
++    const NorthlightPointShadow::CasterBlocks* pointBlocks = nullptr;
 +};
 +
 +C3Vector DirectionalShadowFocus(const char* map, bool corrected);

@@ -20,6 +20,9 @@ inline constexpr float CoverageRadius=160.f;
 struct Location {
     std::string map;
     NorthlightGI::Vec3 eye;
+    bool sameCell(const Location& next)const{
+        return !map.empty()&&map==next.map&&eye.x==next.eye.x&&eye.y==next.eye.y&&eye.z==next.eye.z;
+    }
     bool covers(const Location& next)const{
         const auto delta=next.eye-eye;
         return !map.empty()&&map==next.map&&nlvk::StaticMirrorRange::covers(dot(delta,delta));
@@ -42,7 +45,7 @@ struct Arena {
     // Far-caster builds only: the crop half-width, and for terrain the loaded reach, the ground under the eye
     // (NaN: unknown), the flight reach that ground implies, and whether the arena budget refused an extended reach.
     float radius=0.f,reach=0.f,ground=std::numeric_limits<float>::quiet_NaN(),flight=0.f;
-    bool overBudget=false;
+    bool overBudget=false,reuseBase=false;
     CubeOffsets cubeOffsets{};
 };
 

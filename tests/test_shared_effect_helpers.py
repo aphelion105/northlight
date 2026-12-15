@@ -13,6 +13,8 @@ linked = (fp.SCRIPTS / "integrations/wowdecomp/northlight-x64.patch").read_text(
 paths = ("WoW/Source/WorldClient/Northlight/VulkanEffects.cpp",
          "WoW/Source/WorldClient/Northlight/VulkanProbes.cpp",
          "WoW/Source/WorldClient/Northlight/VulkanStaticSun.cpp",
+         "WoW/Source/WorldClient/Northlight/VulkanPointLights.cpp",
+         "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Effects.cpp",
          "Engine/Source/Gx/CGxDeviceVulkan/CGxDeviceVulkanDraw.cpp",
          "Engine/Source/Gx/CGxDeviceVulkan/Vulkan/Frame/Queue.cpp")
 linked = {Path(path).name: linked.split("+++ b/" + path, 1)[1].split("diff --git", 1)[0]
@@ -30,6 +32,10 @@ consumers("NorthlightProbeUpload::Layer", *atlas_hosts)
 consumers("NorthlightProbeUpload::needsPatch(", *atlas_hosts)
 consumers("NorthlightProbeTexels::coefficients", "probe_atlas_patch.h", "probe_texture_upload.h")
 consumers("NorthlightCasterTextures::Layout", "VulkanStaticSun.cpp")
+consumers("centeredCube(", "d3d11_shadows.h", "VulkanPointLights.cpp")
+consumers("FaceClip clip(", "d3d11_shadows.h", "VulkanPointLights.cpp", "catalogue_point_shadow.inl")
+consumers("pointBlocks.build(", "VulkanStaticSun.cpp")
+consumers("pass.triangleRuns", "VulkanPointLights.cpp", "Effects.cpp")
 consumers("staticCasterFaces(clip,", "point_light_shadow.h", "catalogue_point_shadow.inl")
 consumers("coverage.projection()", "static_sun_far.inl", "terrain_shadow_casters.inl")
 consumers("packRasterCasters(", "static_sun_far.inl", "terrain_shadow_casters.inl", "catalogue_point_shadow.inl")

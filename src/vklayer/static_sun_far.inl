@@ -92,7 +92,7 @@ Arena buildSunCasters(const std::filesystem::path& root,const Location& here,
 }
 
 // Models only (category mask 14): terrain has its own arena out to the regional reach.
-Arena buildFarCasters(const std::filesystem::path& root,Location here,float radius){
+Arena buildFarCasters(const std::filesystem::path& root,Location here,float radius,bool residentBase){
     SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
     const auto attempt=[&](float crop){
         return buildSunCasters(root,here,{crop,crop,FarDepthSpan*.5f},14,"far");
@@ -100,6 +100,13 @@ Arena buildFarCasters(const std::filesystem::path& root,Location here,float radi
     auto result=attempt(radius);
     // A grown crop that no longer fits the arena falls back to the base crop rather than losing the far map.
     if(result.words.empty()&&result.overBudget&&radius>FarCasterRadius){
+        // The same cell already owns the complete fallback. Replacing it
+        // would duplicate its upload and invalidate the cached cascade.
+        if(residentBase){
+            result.reuseBase=true;
+            logf("STATICSUN far cache crop %.0f over budget, retaining resident crop",radius);
+            return result;
+        }
         logf("STATICSUN far cache crop %.0f over budget, retrying at %.0f",radius,FarCasterRadius);
         result=attempt(FarCasterRadius);
     }
@@ -170,10 +177,14 @@ std::shared_ptr<const DeviceArena> staticSunFarCasters(Device* dev,const nlvk::F
     if(state.pending.valid()&&state.pending.wait_for(std::chrono::seconds(0))==std::future_status::ready){
         try {
             auto source=state.pending.get();
-            const bool covered=farCasterCovers(source.location,here),over=source.overBudget&&source.words.empty();
-            adoptSunArena(dev,state,"far",here,now,std::move(source),covered);
-            const auto& at=state.pendingKey.eye;
-            if(over)state.rejected.reject(state.pendingKey.map,at.x,at.y,at.z,state.requested);
+            // A retained base needs neither a retry delay nor a rejection
+            // entry. If the device dropped it, warm below starts a new job.
+            if(!source.reuseBase){
+                const bool covered=farCasterCovers(source.location,here),over=source.overBudget&&source.words.empty();
+                adoptSunArena(dev,state,"far",here,now,std::move(source),covered);
+                const auto& at=state.pendingKey.eye;
+                if(over)state.rejected.reject(state.pendingKey.map,at.x,at.y,at.z,state.requested);
+            }
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
     // Warm the next 64-yard cell before the active crop reaches the hold margin, or a wider crop once the far radius grew.
@@ -188,7 +199,8 @@ std::shared_ptr<const DeviceArena> staticSunFarCasters(Device* dev,const nlvk::F
             const auto root=std::filesystem::path(layerDir).parent_path()/"world-cache";
             if(state.rejected.blocks(key.map,key.eye.x,key.eye.y,key.eye.z,crop))return state.active&&farCasterCovers(state.active->location,here)?state.active:nullptr;
             state.requested=crop;state.pendingKey=key;
-            state.pending=std::async(std::launch::async,[root,key,crop]{return buildFarCasters(root,key,crop);});
+            const bool residentBase=state.active&&state.radius>=FarCasterRadius&&state.active->location.sameCell(key);
+            state.pending=std::async(std::launch::async,[root,key,crop,residentBase]{return buildFarCasters(root,key,crop,residentBase);});
         }catch(const std::exception&){state.retryAt=now+3000;}
     }
     return state.active&&farCasterCovers(state.active->location,here)?state.active:nullptr;

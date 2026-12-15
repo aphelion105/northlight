@@ -48,6 +48,7 @@ class StaticShadows {
     std::shared_ptr<const StaticShadow::Snapshot> lastScene;
     using Meshes=std::map<std::string,Mesh>;
     Meshes meshes,transmissionMeshes;
+    std::vector<uint8_t> pointMasks,transmissionMasks;
     const std::string transmissionRoot;
     std::unique_ptr<StaticShadow::Streamer> transmission;
     bool checkedTransmission=false;
@@ -171,18 +172,36 @@ class StaticShadows {
         return true;
     }
 
+    // Per update, never retained as a visibility decision across lights or
+    // scene revisions. Transmission geometry owns a separate placement list.
+    static void classifyPoints(const StaticShadow::Snapshot &scene,const NorthlightPointShadow::FaceClip &clip,
+                               std::vector<uint8_t> &masks) {
+        try { masks.resize(scene.placements.size()); }
+        catch (const std::bad_alloc &) { masks.clear(); return; }
+        for (size_t i=0;i<scene.placements.size();++i) {
+            const auto &p=scene.placements[i];
+            const float lo[]={p.low.x,p.low.y,p.low.z},hi[]={p.high.x,p.high.y,p.high.z};
+            masks[i]=uint8_t(clip.mask(lo,hi,true));
+        }
+    }
+
     unsigned drawMeshes(ID3D11DeviceContext *ctx,const StaticShadow::Snapshot &snapshot,const Meshes &uploads,float (&values)[7][4],
-                    ID3D11PixelShader *alphaShader,ID3D11PixelShader *solidShader,const float *faceMatrix=nullptr) {
+                    ID3D11PixelShader *alphaShader,ID3D11PixelShader *solidShader,
+                    const std::vector<uint8_t> *masks=nullptr,unsigned face=0) {
         UINT stride=sizeof(StaticShadow::Vertex),offset=0;
         unsigned submitted=0;
         for (const auto &group:snapshot.placementGroups) {
             const auto &model=*snapshot.models.at(group.first);
             const auto &mesh=uploads.at(group.first);
-            ctx->IASetVertexBuffers(0,1,mesh.vertices.GetAddressOf(),&stride,&offset);
-            ctx->IASetIndexBuffer(mesh.indices.Get(),model.index16?DXGI_FORMAT_R16_UINT:DXGI_FORMAT_R32_UINT,0);
+            bool bound=false;
             for (auto index:group.second) {
+                if (masks && index<masks->size() && !((*masks)[index]&(1u<<face))) continue;
+                if (!bound) {
+                    ctx->IASetVertexBuffers(0,1,mesh.vertices.GetAddressOf(),&stride,&offset);
+                    ctx->IASetIndexBuffer(mesh.indices.Get(),model.index16?DXGI_FORMAT_R16_UINT:DXGI_FORMAT_R32_UINT,0);
+                    bound=true;
+                }
                 const auto &placement=snapshot.placements[index];
-                if (faceMatrix && NorthlightPointShadow::clipReject(&placement.low.x,&placement.high.x,faceMatrix)) continue;
                 for (int j=0;j<3;++j) std::memcpy(values[4+j],placement.matrix+3*j,12);
                 values[4][3]=placement.translation.x; values[5][3]=placement.translation.y; values[6][3]=placement.translation.z;
                 ctx->UpdateSubresource(transform.Get(),0,nullptr,values,0,0);
@@ -266,14 +285,18 @@ public:
                 if (updates>=2) continue;
                 float values[7][4]{};
                 slot.valid=false;
+                float matrices[6][16];
+                if (!NorthlightPointShadow::centeredCube(light.position,.1f,light.attenuationEnd,CubeSize,
+                        NorthlightPointShadow::CenteredProjection::Forward,matrices)) continue;
+                const NorthlightPointShadow::FaceClip clip(matrices);
+                classifyPoints(snapshot,clip,pointMasks);
+                if (filterRevision) classifyPoints(*filters,clip,transmissionMasks);
                 for (unsigned face=0;face<6;++face) {
-                    if (!NorthlightPointShadow::faceMatrix(light.position,.1f,light.attenuationEnd,face,values[0],CubeSize)) break;
-                    // Undo the shared D3D9 raster-centre correction for D3D11 cube sampling.
-                    for (int r=0;r<4;++r) { values[r][0]+=values[r][3]/CubeSize; values[r][1]-=values[r][3]/CubeSize; }
+                    std::memcpy(values,matrices[face],sizeof matrices[face]);
                     ctx->OMSetRenderTargets(0,nullptr,slot.faces[face].Get());
                     ctx->ClearDepthStencilView(slot.faces[face].Get(),D3D11_CLEAR_DEPTH,1,0);
-                    drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),nullptr,values[0]);
-                    if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),nullptr,values[0]);
+                    drawMeshes(ctx,snapshot,meshes,values,pointAlpha.Get(),nullptr,&pointMasks,face);
+                    if (filterRevision) transmissionDraws+=drawMeshes(ctx,*filters,transmissionMeshes,values,pointAlpha.Get(),nullptr,&transmissionMasks,face);
                     if (face==5) {
                         slot.valid=true; slot.light=light; slot.revision=snapshot.geometryRevision; slot.transmissionRevision=filterRevision;
                     }
