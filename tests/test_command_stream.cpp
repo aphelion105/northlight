@@ -580,6 +580,9 @@ static void nativeParticleUploadRange(){
 
 namespace NorthlightStream {
 struct ReplayUploadTestAccess {
+    static void group(Replayer& r,const CommandHeader* h,std::uint16_t& last){
+        CHECK(r.canGroup(h));r.replayGroup(h,last);
+    }
     static void inlineUpload(Replayer& r,const CommandHeader* h){r.unlockBuffer(h);}
     static void upload(Replayer& r,ProxyBase* p,unsigned char value){
         r.writeBuffer(p,0,1,D3::kLockDiscard,&value);
@@ -590,6 +593,42 @@ struct ReplayUploadTestAccess {
         r.destroy(p);
     }
 };
+}
+
+static void nativeReplayGroups(){
+    struct Backend:TargetDevice {
+        MirrorGate gate;
+        unsigned writes=0;
+        HRESULT SetRenderState(D3DRENDERSTATETYPE s,DWORD v) override{
+            CHECK(MirrorGuard::heldByThisThread(gate)&&v==++writes);
+            return TargetDevice::SetRenderState(s,v);
+        }
+    } backend;
+    StreamCore core;core.target=core.ext=&backend;
+    Replayer replay(core);replay.packetGate=&backend.gate;
+    CHECK(backend.gate.setExclusive(true));
+    auto& q=core.q;
+    for(unsigned i=1;i<=27;++i)record_Device_SetRenderState(q,(D3DRENDERSTATETYPE)7,i);
+    record_Device_EndScene(q);
+    q.publish();
+    struct Work {Backend* target;std::atomic<bool> posted{false};} work{&backend};
+    std::thread poster([&]{
+        q.runExpress([](void* arg){
+            auto& target=*static_cast<Work*>(arg)->target;
+            CHECK(!MirrorGuard::heldByThisThread(target.gate)&&target.writes==2);
+        },&work,nullptr,ExpressKind::Query,nullptr,2,[](void* arg){static_cast<Work*>(arg)->posted=true;});
+    });
+    while(!work.posted.load())std::this_thread::yield();
+    std::uint16_t last=kExpressIdle;
+    for(unsigned count:{2u,26u,27u}){
+        ReplayUploadTestAccess::group(replay,q.next(false),last);
+        CHECK(!MirrorGuard::heldByThisThread(backend.gate)&&backend.writes==count);
+        CHECK(q.replayedSeq()==count&&last==unsigned(Cmd::Device_SetRenderState));
+        if(count==2){CHECK(q.expressDue());q.serveExpress(last);poster.join();}
+    }
+    const auto* barrier=q.next(false);
+    CHECK(barrier&&barrier->id==unsigned(Cmd::Device_EndScene));q.retire(barrier);
+    CHECK(q.depth()==0&&!get(q.stats.replayFailures));
 }
 
 static void nativeQuadUploads(){
@@ -708,7 +747,7 @@ static void nativeVertexBackingReuse(){
 int main(int argc,char** argv){
     nativeDrawPackets();
     nativeParticleUploadRange();
-    if(argc==1||std::string(argv[1])=="coalesceduploads")nativeQuadUploads();
+    if(argc==1||std::string(argv[1])=="coalesceduploads"){nativeQuadUploads();nativeReplayGroups();}
     if(argc==1||std::string(argv[1])=="vertexpool")nativeVertexBackingReuse();
     if(argc>1&&std::string(argv[1])=="vertexpool")return 0;
     if(argc==1||std::string(argv[1])=="particlewindows")orderedParticleWindows();

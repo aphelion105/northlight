@@ -17,6 +17,7 @@
 #if defined(__SSE__)
 #include <xmmintrin.h>
 #endif
+#include "../proxy/mirror_guard.h"
 #include "stream_proxies.h"
 #include "stream_state.h"
 #include "snapshot_store.h"
@@ -161,6 +162,7 @@ public:
     std::function<bool(const NorthlightOrderedParticles::Window*)> particlePair;
     bool indexedRanges=false;
     bool quadUploads=false;
+    MirrorGate* packetGate=nullptr;
     bool (*canReserveVertex)(UINT)=nullptr;
     bool (*prepareVertexReuse)(IDirect3DVertexBuffer9*,UINT,UINT,DWORD)=nullptr;
     bool (*diagnostics)()=nullptr;                      // Diagnostics on: per-call timers and the sync-only audit (asked per frame)
@@ -981,6 +983,13 @@ private:
         // height/mesh version even when the GPU copy contained identical bytes.
         invalidateParticleTexture(ProxyBase::of(destination),h->id!=(unsigned)Cmd::Device_UpdateTexture&&h->id!=(unsigned)Cmd::Device_UpdateSurface);
     }
+    void noteSceneDraw(){
+        ++draws_;
+        if(current_&&(draws_&31)==0){
+            SnapshotStats::ageDraws.fetch_add(draws_>=current_->triggerDraw?draws_-current_->triggerDraw:0,std::memory_order_relaxed);
+            SnapshotStats::ageSamples.fetch_add(1,std::memory_order_relaxed);
+        }
+    }
     void execute(const CommandHeader* h){
         if(skipping_&&skipCommand(h))return;   // 0.3.200 (frame skip)
         invalidateParticleWrite(h); // replay position, never the producer's future resource state
@@ -1034,7 +1043,8 @@ private:
                     ++q->issueSeen;q->issueSeenEpoch=epoch;q->eventWaitExpired=false;
                     if(!q->inPending){q->inPending=true;pending_.push_back(q);}}}
             else if(h->id==(std::uint16_t)Cmd::Device_DrawPrimitive||h->id==(std::uint16_t)Cmd::Device_DrawIndexedPrimitive){
-                ++draws_;if(current_&&(draws_&31)==0){SnapshotStats::ageDraws.fetch_add(draws_>=current_->triggerDraw?draws_-current_->triggerDraw:0,std::memory_order_relaxed);SnapshotStats::ageSamples.fetch_add(1,std::memory_order_relaxed);}}   // game_snapshot.h noteAge, sampled
+                noteSceneDraw();
+            }
             return;
         }
         switch((Cmd)h->id){
@@ -1135,6 +1145,40 @@ private:
         window.second={second.BaseVertexIndex,second.NumVertices,second.primCount};
         return (a.follows(window.second)||(window.nextTexture&&window.second.quadList()))&&particlePair(&window)?next:nullptr;
     }
+    // Keep the native device mirror held across short runs of published work.
+    // Each command still executes and retires individually. Never carry the
+    // guard across an express callback, a chunk boundary or a queue wait.
+    static bool canGroup(const CommandHeader* h){
+        if(!h||(h->flags&(kFlagBlock|kFlagWaitTarget)))return false;
+        switch(Cmd(h->id)){
+        case Cmd::Device_SetVertexShaderConstantF:case Cmd::Device_SetPixelShaderConstantF:
+        case Cmd::Device_SetRenderState:case Cmd::Device_SetTextureStageState:
+        case Cmd::Device_SetTexture:case Cmd::Device_SetSamplerState:case Cmd::Device_SetScissorRect:
+        case Cmd::Device_SetVertexShader:case Cmd::Device_SetPixelShader:case Cmd::Device_SetIndices:
+        case Cmd::Device_SetStreamSource:case Cmd::Device_SetVertexDeclaration:
+        case Cmd::Device_DrawIndexedPrimitive:return true;
+        default:return false;
+        }
+    }
+    void replayGroup(const CommandHeader* h,std::uint16_t& lastCmd){
+        auto& q=core.q;
+        MirrorGuard held(*packetGate);
+        for(unsigned n=1;;++n){
+            // Only generated draw/state commands with no resource write,
+            // state-block, query or diagnostic work are admitted here.
+            Translator tr{core};
+            const bool dispatched=dispatchGenerated(h,tr);
+            assert(dispatched);
+            if(!dispatched){execute(h);lastCmd=h->id;q.retire(h);break;}
+            lastCmd=h->id;
+            if(lastCmd==unsigned(Cmd::Device_DrawIndexedPrimitive))noteSceneDraw();
+            const auto* more=n<24&&tr.succeeded&&held.elided()&&!packetGate->foreignActive.load(std::memory_order_relaxed)?
+                q.publishedAfter(h):nullptr;
+            q.retire(h);
+            if(!canGroup(more)||q.expressDue())break;
+            h=more;
+        }
+    }
     void loop(){
         Queue& q=core.q;
         const bool trace=log&&traceD3D9Queue();
@@ -1194,6 +1238,14 @@ private:
             if(h->id==(std::uint16_t)Cmd::Stop){q.retire(h);if(idleTracking_)logIdleGaps();return;}
             if(!frameOpen_)beginFrame();   // 0.3.200 (frame skip)
             const unsigned id=h->id;bool stateOnly=false;
+            if(packetGate&&!diag_&&!replayProfile_.enabled&&!trace&&!skipping_&&!recordingBlock_&&
+#ifdef NORTHLIGHT_PROFILE_BUILD
+               !mrtRuns_.sampled&&
+#endif
+               !indexedPair&&!particlePair&&canGroup(h)&&packetGate->exclusive.load(std::memory_order_relaxed)){
+                replayGroup(h,lastCmd);
+                continue;
+            }
             if(particlePair&&!indexedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive)
                 particleTail=openParticlePair(h);
             if(indexedPair&&!indexedTail&&!declinedTail&&!particleTail&&!skipping_&&id==(unsigned)Cmd::Device_DrawIndexedPrimitive&&

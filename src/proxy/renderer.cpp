@@ -5722,6 +5722,7 @@ public:
         }
         return true;
     }
+    MirrorGate* nativeGate(){return &mirrorState.gate;}
     bool enableIndexedPair(bool& indexedRanges,const bool*& allowed){
         const char* option=std::getenv("NORTHLIGHT_GAME_PALETTE");
         if(!NorthlightBackend::isPackagedDxvk(selectedBackend))return false;
@@ -6028,6 +6029,7 @@ public:
         if(options.creatorLifecycle)options.prepareVertexReuse=&NorthlightTrackedBuffers::prepareVertexBacking;
 #ifndef _WIN64
         options.quadUploads=options.creatorLifecycle&&!useWineVirtualMemoryBias();
+        if(options.quadUploads)options.packetGate=target->nativeGate();
         // This is a one-time spare allocation, never a probe in the draw loop.
         // Leave the x86 process reserve plus space for driver-side staging.
         options.canReserveVertex=[](UINT bytes){

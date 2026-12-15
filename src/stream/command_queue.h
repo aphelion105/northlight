@@ -638,6 +638,12 @@ public:
         if(w&&n>=w){if(w!=lastSignalledSeq_){lastSignalledSeq_=w;progress_.set();}}
         else if(bpWaiting_.load()){const std::uint64_t rec=recorded_.load();if(n>=rec&&rec!=bpSignalledRec_){bpSignalledRec_=rec;progress_.set();}}   // drained: nothing more to free, let the producer re-evaluate
     }
+    // Consumer only, after retiring one command. A timed task observes
+    // the first boundary even before its predecessor has been replayed.
+    bool expressDue()const{
+        const auto* t=express_.load(std::memory_order_acquire);
+        return t&&(t->times||t->afterSeq<=rseq_);
+    }
     std::uint64_t replayedSeq()const{return replayed_.load();}
     // Consumer-only lookahead. Keep the run inside one published chunk so
     // retiring its first command cannot invalidate the unretired tail.
