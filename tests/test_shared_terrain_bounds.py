@@ -144,7 +144,7 @@ struct Route {
  } normals{};
  decltype(normals)* modelNormals=&normals;
  bool modelNormalsNeeded=false;
- struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;bool terrain=false;};
+ struct HybridDraw {struct{IDirect3DVertexShader9* p;}shader;NormalSource handoff;bool terrain=false;IDirect3DVertexShader9* emptyLayer=nullptr;};
  HybridDraw* hybridNormalDraw=nullptr;
  struct ShaderClass{bool skinned;unsigned family;bool terrain=false;};
  bool skinned=false,streamStats=false,drawWaterVS=false,worldDebug=false,debugMode=false;
@@ -234,6 +234,7 @@ int main(){
   }
   const auto refs=vs.refs;r.run(&vs);
   assert(vs.refs==refs+(i==8)&&hybrid.shader.p==(i==8?&vs:nullptr));
+  assert(hybrid.emptyLayer==(i==0?&vs:nullptr));
   if(i==0)assert(events.empty());
   else if(i==8)assert(events==std::vector<std::string>{"world"}&&w.models==1);
   else assert((events==std::vector<std::string>{"bump","native","normals","world","water"}));
