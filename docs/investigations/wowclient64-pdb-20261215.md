@@ -1,6 +1,6 @@
 # WowClient64 PDB: answers for the Vulkan layer
 
-15 December 2026. Source: `D:\Games\wow64\WowClient64.pdb`, next to the
+15 December 2026. Source: `WowClient64.pdb`, next to
 `WowClient64.exe` of 13 December 2026.
 
 ## The PDB
@@ -9,9 +9,7 @@
   and age 312.
 - **It is a full private PDB.** It has type records, global and public symbols and
   per-module debug info. It is not stripped.
-- **No source.** The build paths point at
-  `C:\Games\wow_optimize\wowdecomp\...` (`Engine\Source\Gx\CGxDeviceVulkan`,
-  `WoW\Source\WorldClient`, ...). That tree is not on this machine.
+- **No source.** Closed-source and unavailable.
 - **What it can answer:** struct layouts, enum values, addresses of globals and
   functions. **What it cannot:** behaviour (order, conditions, why). Behaviour needs
   the disassembly read with these symbols, for example in Ghidra or IDA with the PDB

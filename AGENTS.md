@@ -91,6 +91,7 @@ Before any reverse engineering of the client (disassembly, signature hunting,
 offset or layout work), check for a PDB beside `WowClient64.exe`
 (`WowClient64.pdb` or any `*.pdb` in the client directory). Its symbols and
 types replace guesswork; use them when present.
+Read the pdb findings investigation: `docs/investigations/wowclient64-pdb-20261215.md`
 
 ## Live client testing
 
