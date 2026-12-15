@@ -841,6 +841,62 @@ The largest isolated luma transient across 308 interior frames covered
 1,994 of 2,073,600 pixels (0.0962%) on frame 2148. The same limitations
 on small or persistent defects apply. Recording time is excluded.
 
+## Native submission before world lighting
+
+The x86 D3D9 command stream spends part of the client's event wait
+draining queued work and another part waiting on the GPU. The two
+intervals need different remedies. To keep the GPU busy during CPU
+preparation of shadow draws, the replay thread can submit the completed
+ambient occlusion work before entering the world pass.
+
+The first private experiment alternated four sites in balanced 16-frame
+blocks. Each group visited each site once. Three launches provided 14
+complete groups and 140 central frames per site, with the combined
+camera, pose, admission and opaque model trials enabled.
+
+| Submission hint | Frame ms | Queue ms | Pending GPU ms | Hint CPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| None | 28.064 | 8.448 | 4.953 | 0 |
+| Indexed draw 3,200 | 28.121 | 8.413 | 5.007 | 0.015 |
+| Before the depth resolve | 28.461 | 8.458 | 5.078 | 0.022 |
+| Before world lighting | 27.117 | 8.460 | 4.067 | 0.020 |
+
+In another 15 groups, a single hint before world lighting reduced
+28.116 ms to 27.164 ms. A second hint after shadows gave 27.246 ms.
+Placing it after temporal lighting gave 26.836 ms, winning 11 of 15
+full-block comparisons against one hint. This variant needs another
+query and more validation. The retained path uses one hint.
+
+The native path requires a streamed x86 device, inactive HDR, at least
+4,096 draws in the current frame and sustained GPU and replay waits.
+It first checks the previous presentation event without a flush. Only
+a completed event can be reused. A pending event or error keeps the
+original pacing path. The game still waits for its own event. DXVK
+keeps its existing terrain and depth boundaries.
+
+Eight independent launches compared the retained policy with the
+previous profiling DLL, using no other trial flags. Only d3d9.dll
+differed in the recorded runtime manifest. The two orders were BAAB
+and ABBA with B as the candidate. Averages include every measured
+Present interval, including the initial ground map work.
+
+| Series | Control FPS | Candidate FPS | Mean ms saved |
+| --- | ---: | ---: | ---: |
+| BAAB | 33.585 | 34.434 | 0.735 |
+| ABBA | 33.444 | 35.002 | 1.331 |
+| Pooled (1,338 / 1,386 intervals) | 33.514 | 34.718 | 1.035 |
+
+Pooled p95 fell from 31.666 to 30.810 ms. The longest interval rose
+from 34.612 to 36.959 ms. The profiling DLL hosts the private desktop.
+These measurements exercise the default logic in that build.
+
+All eight launches reported an owned water reflection preparation
+failure on the generic terrain texture. The profiled view had zero
+water mask draws. This comparison cannot validate reflections. A separate
+Tideglass input profile showed about 1 ms of ground queries per frame
+while filling the height grid. Once full, the entire sampled input work
+took about 0.03 ms. The work budget and resolution are unchanged.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

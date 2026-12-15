@@ -149,7 +149,8 @@ struct Device {
     bool hdrBackTarget(){return backTarget;}
     unsigned terrainDraws=0,projectionRejects=0,earlyResolveUndone=0,earlyResolveUndoneTotal=0,uiDraws=0,uiAfterTerrain=0,frame=0,drawCalls=0,binds=0,allocations=0;
     unsigned terrainSubmitDraw=0,terrainSubmitBase=0,terrainSubmitAttempts=0;
-    void submitSceneBeforeEffects(bool afterTerrain){assert(afterTerrain);++terrainSubmitAttempts;}
+    enum class SceneBoundary {Terrain,Depth,Lighting};
+    void submitSceneBeforeEffects(SceneBoundary stage){assert(stage==SceneBoundary::Terrain);++terrainSubmitAttempts;}
     float nearZ=0,farZ=0,scaleX=0,scaleY=0,fogForward=1,worldMinDepth=0,worldMaxDepth=.94f;
     struct Early{bool earlyCaptured=false;void undo(){}}earlyDepth;
     std::map<IDirect3DPixelShader9*,int> psTags;

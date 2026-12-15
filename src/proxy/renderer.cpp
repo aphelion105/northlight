@@ -615,18 +615,26 @@ private:
     std::unique_ptr<BufferedRendererLog> bufferedLog;
     IDirect3DQuery9* latencyQuery=nullptr;bool latencyPending=false,latencyFailed=false;std::uint64_t latencyWaits=0;double latencyWaitMs=0;double latencyLastMs=0; /* task 45: the last Present's wait, not reset by logging */
     bool earlySceneSubmit=false;
+    bool nativeLightingSubmit=false;
     unsigned terrainSubmitDraw=0,terrainSubmitBase=0;
     bool retainM2MaterialTargets=false;
     unsigned terrainSubmitFrame=~0u;
     unsigned earlySceneSubmits=0,terrainSceneSubmits=0;
-    void submitSceneBeforeEffects(bool afterTerrain=false){
-        if(!earlySceneSubmit||terrainSubmitFrame==frame||!latencyPending||!latencyQuery||latencyQuery->GetData(nullptr,0,0)!=S_OK)return;
-        // Previous-frame pacing has already been satisfied. Reuse the query for
-        // a nonblocking submit hint before the depth resolve and effects.
+    enum class SceneBoundary {Terrain,Depth,Lighting};
+    void submitSceneBeforeEffects(SceneBoundary boundary=SceneBoundary::Depth){
+        if(boundary==SceneBoundary::Lighting){
+            // In dense native scenes overlap AO with CPU shadow setup. Both
+            // sides of the command stream must have sustained waits.
+            if(!nativeLightingSubmit||hdr.active||drawCalls-frameStartDrawCalls<4096||
+               !gpuBound.bound()||!replayWait.bound())return;
+        }else if(!earlySceneSubmit)return;
+        if(terrainSubmitFrame==frame||!latencyPending||!latencyQuery||latencyQuery->GetData(nullptr,0,0)!=S_OK)return;
+        // Previous-frame pacing is complete. Submit once without polling.
+        // The game's own EVENT/FLUSH still waits for the entire frame.
         latencyPending=false;
         if(SUCCEEDED(latencyQuery->Issue(D3DISSUE_END))){
             (void)latencyQuery->GetData(nullptr,0,D3DGETDATA_FLUSH);
-            if(afterTerrain){terrainSubmitFrame=frame;++terrainSceneSubmits;}
+            if(boundary==SceneBoundary::Terrain){terrainSubmitFrame=frame;++terrainSceneSubmits;}
             else ++earlySceneSubmits;
         }
     }
@@ -3667,7 +3675,7 @@ private:
             if(tag==1){
                 ++terrainDraws;
                 if(terrainSubmitDraw&&terrainDraws-terrainSubmitBase==terrainSubmitDraw&&projectionValid&&!menuScene)
-                    submitSceneBeforeEffects(true);
+                    submitSceneBeforeEffects(SceneBoundary::Terrain);
                 if(terrain&&projectionValid&&!menuScene&&worldDepthDescKnown&&terrainAdmission.depth==worldDepth&&
                    world&&world->hasContext()&&world->hasOriginalFog()&&
                    terrainAdmission.matches(mirrorState)){
@@ -4152,6 +4160,7 @@ public:
         world->setStaggerColdCaptures(dxvkWindowsStream||native);
         if(dxvkX64)terrainSubmitDraw=256;
         earlySceneSubmit=dxvkX86||dxvkX64;
+        nativeLightingSubmit=sizeof(void*)==4&&native&&presentation.stream&&!presentation.dxvk;
         retainM2MaterialTargets=dxvkWindowsStream||native;
         mirrorState.dxvkResolvePointSize=dxvkX86;
         // DXVK's command thread can wait in convertIr() when the first draw
@@ -5241,9 +5250,10 @@ public:
         mirrorState.rawCounting=sampled()&&NorthlightRenderThreadProbe::profiling();
         terrainSwapCalls={};
         particleRouteStats={};
+        frameStartDrawCalls=drawCalls;
         if(mirrorState.rawCounting){std::memset(mirrorState.rawMethodCalls,0,sizeof mirrorState.rawMethodCalls);
             mirrorState.epochProfile={};
-            frameStartDrawCalls=drawCalls;frameStartAnswered=mirrorState.answered;frameStartForwarded=mirrorState.forwarded;frameStartScopeReads=CpuScope::reads;}
+            frameStartAnswered=mirrorState.answered;frameStartForwarded=mirrorState.forwarded;frameStartScopeReads=CpuScope::reads;}
         gateFrame=mirrorState.rawCounting;
         mirrorState.gate.counting.store(gateFrame,std::memory_order_relaxed);perfCounting.store(gateFrame,std::memory_order_relaxed);
         if(gateFrame){gateCounts={};effectCoverageShaderSkips=0;gateStart={missingVS,terrainDraws,uiDraws,terrainShadowDraws,NorthlightTrackedBuffers::clock.load(std::memory_order_relaxed),vsCacheHits,vsCacheMisses};

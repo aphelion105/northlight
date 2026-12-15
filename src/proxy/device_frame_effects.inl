@@ -321,6 +321,7 @@
             // in the fog behind its antialiased edges. Keep the stencil for
             // unsupported draws and for the later weather/appearance passes.
             world->setNameMask(maskOn&&(!resolvedAlpha||nameMask.alphaCaptureMissed)?worldDepth:nullptr);
+            submitSceneBeforeEffects(SceneBoundary::Lighting);
             auto* rain=packRainForeground(rainMaskTex,rainColorTex,scene.get(),coverage,effectCoverage.hasEmission(),linearHdr);
             world->setEffectCoverage(rain?rain:coverage,rain||effectCoverage.hasEmission());
             world->setPrelitMask(prelitMarks&&maskStencil&&!nameMask.disabled&&worldDebug==0?worldDepth:nullptr);
