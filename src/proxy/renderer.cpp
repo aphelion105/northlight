@@ -1909,6 +1909,36 @@ private:
     NorthlightModelPacketTrial modelPackets;
 #endif
 #if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+    // The spell gate has run and this opaque packet has no sky, rain,
+    // shadow replacement or particle work. Continue an existing unmark
+    // only when the AO and material hooks leave this draw unchanged.
+    template<class Draw> bool resumeActorStencil(Draw draw,HRESULT& result){
+        if(maskKind!=2||nameRun||!unmarkRunReuse||!mirrorState.deferredUnmarkCount||
+           aoActorOn||uiDrawDiagnostic.left||indexedPairStencilKind||shadowSwapOriginal||blobOriginal||
+           !ordinaryActor())return false;
+#ifdef NORTHLIGHT_PROFILE_BUILD
+        if(modelPackets.mode!=NorthlightModelPacketTrial::Off)return false;
+#endif
+        constexpr auto& states=NorthlightUnlitReceiver::Unmark;
+        DWORD previous[std::size(states)];
+        const auto count=mirrorState.deferredUnmarkCount;
+        if(!ext->reuseUnmark(states,previous))return false;
+        const auto serial=mirrorState.mutations;
+        maskKind=0;
+        autoBump->beforeNativeDraw();
+        auto& model=*hybridNormalDraw;
+        model.ordinary=model.prechecked=true;
+        result=nativeEffectDraw(false,draw);
+        model.prechecked=false;
+        // Only the accepted native draw may have advanced the serial.
+        // Other successful submissions must recompute the delta.
+        if(SUCCEEDED(result)){
+            if(model.submitted&&model.written&&ext->resumeUnmark(count,serial+1))return true;
+            if(ext->deferUnmark(states,previous))return true;
+        }
+        maskRestore(states,previous);
+        return true;
+    }
     bool plainLayer(){
         // Only nativeCapturePlan can mark a blended draw with no material
         // or world capture. Check the original binding again after spells.
@@ -1967,7 +1997,7 @@ private:
         NorthlightDrawSnapshot::Ref<IDirect3DVertexShader9> shader;
         NorthlightAutoDisplacement::CaptureSource handoff;
         bool submitted=false,written=false,terrain=false,ordinary=false;
-        bool direct=false,resident=false;
+        bool direct=false,resident=false,prechecked=false;
         bool plain=false;
         IDirect3DVertexShader9* emptyLayer=nullptr;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
@@ -5629,7 +5659,8 @@ public:
                 return effectCoverageDraw([&]{return nativeLocalSubmit(final);},false,false,skyCaptured);
             });
         }
-        if(ordered&&hybridNormalDraw&&hybridNormalDraw->ordinary&&!nativeSky&&ordinaryActor()){
+        if(ordered&&hybridNormalDraw&&hybridNormalDraw->ordinary&&!nativeSky&&
+           (std::exchange(hybridNormalDraw->prechecked,false)||ordinaryActor())){
             // Same fallback as effectCoverageDraw for an opaque writer before
             // the first overlay. Keep the native light, normal and canopy chain.
 #ifdef NORTHLIGHT_PROFILE_BUILD

@@ -116,6 +116,7 @@ struct Base {
   bool submitted=false,written=false,terrain=false,direct=false,resident=false;
  };
  HybridNormalDraw* hybridNormalDraw=nullptr;
+ template<class Draw> bool resumeActorStencil(Draw,HRESULT&){return false;}
  DWORD drawRenderState(D3DRENDERSTATETYPE)const{return 0;}
  bool sampledDrawTimers()const{return env.cfg.diagnostics;}
  bool auroraDrawProven=true;std::array<float,3> auroraDrawScale{1,2,3};float auroraDrawIntensity=2;

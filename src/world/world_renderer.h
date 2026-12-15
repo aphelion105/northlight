@@ -682,6 +682,7 @@ private:
     std::array<NativeDirectBinding,NorthlightPointShadow::MaxLights+NorthlightLocalLightSelection::Slots> nativeDirectBindings{};unsigned nativeDirectBindingCount=0;
     NorthlightNativeDirect::ExtraOwners<std::tuple_size<decltype(nativeDirectBindings)>::value> nativeExtraOwners;
     NorthlightNativeDirect::BankMemo nativeDirectBankMemo;unsigned nativeDirectBankHits=0,nativeDirectBankMisses=0;
+    NorthlightNativeDirect::PassiveModel passiveModel;
     bool nativeHasCubeBindings=false;
     std::string nativeDirectMap;float nativeDirectView[16]{};uint64_t nativeDirectStamp=0,nativeCubeRevision=0,nativeDirectCubeRevision=~uint64_t(0);unsigned nativeDirectSceneCount=0;const void *nativeDirectSnapshot=nullptr,*nativeDirectWorld=nullptr;
     unsigned nativeDirectMatched=0,nativeDirectMultiple=0,nativeDirectMissingCube=0,nativeDirectSlots=0,nativeDirectTraces=0;
@@ -2750,6 +2751,7 @@ public:
         const unsigned sceneCount=snapshot?snapshot->nativeLights.count:0;
         if(nativeDirectFrame!=rendererFrame||nativeDirectMap!=active->map||nativeDirectStamp!=stamp||nativeDirectSceneCount!=sceneCount||nativeDirectSnapshot!=snapshot||nativeDirectWorld!=active.get()||nativeDirectCubeRevision!=nativeCubeRevision||std::memcmp(nativeDirectView,context.inverseView,64)){
             nativeDirectBankMemo.reset();
+            passiveModel.reset();
             try{nativeDirectMap=active->map;}catch(const std::bad_alloc&){return submit();}
             nativeDirectFrame=rendererFrame;nativeDirectStamp=stamp;nativeDirectSceneCount=sceneCount;nativeDirectSnapshot=snapshot;nativeDirectWorld=active.get();std::memcpy(nativeDirectView,context.inverseView,64);
             nativeDirectCubeRevision=nativeCubeRevision;
@@ -2809,6 +2811,13 @@ public:
             for(unsigned i=0;i<nativeDirectBindingCount;++i)if(nativeDirectBindings[i].light.cube){nativeHasCubeBindings=true;break;}
         }
         if(!nativeDirectBindingCount&&!gpuNormalDiagnosticRequested)return submit();
+        const bool fullModel=nativeFullModel&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+            !prepared&&!pom&&!displacement&&!coverage&&!nativePointSubmit.ownsExtra();
+        if(fullModel&&mirror&&mirror->active()&&mirror->heldByThisThread()&&
+           passiveModel.matches(mirror->constantEpoch,shader->second,context.camera)){
+            nativeDirectSlots+=shader->second;
+            return submit();
+        }
         // A non-terrain receiver without Z writes cannot own any light
         // bank. A live cube can still affect its pixels.
         if(nativeStreamedLayers&&!nativeHasCubeBindings&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
@@ -2835,10 +2844,12 @@ public:
         // With no base match there is no cube or RGB change in c17..20.
         // Only an unrestricted model bank can be tested before slot masking.
         // Keep private materials, diagnostic counters and nested owners intact.
-        if(!bankMatch.matchedMask&&!terrainReceiver&&cached&&nativeFullModel&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
-           !prepared&&!pom&&!displacement&&!coverage&&!nativePointSubmit.ownsExtra()){
+        if(!bankMatch.matchedMask&&cached&&fullModel){
             const auto* extra=mirror->borrowKnownVertexFloats(236,11);
-            if(extra&&nativeExtraOwners.preservesModel(extra[0],context.inverseView,context.camera))return submit();
+            if(extra&&nativeExtraOwners.preservesModel(extra[0],context.inverseView,context.camera)){
+                passiveModel.record(mirror->constantEpoch,shader->second,context.camera);
+                return submit();
+            }
         }
         float ownedRGB[16],originalRGB[16];unsigned ownerMask=0;
         const auto owner=nativePointOwners.find(sourceVS);

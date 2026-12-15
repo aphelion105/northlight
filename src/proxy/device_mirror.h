@@ -978,6 +978,20 @@ public:
         ++m->unmarkRunsReused;
         return true;
     }
+    // A programmable draw does not invalidate stencil. If no setter or
+    // nested scope changed the mirror, reuse the exact same delta list.
+    bool resumeUnmark(unsigned count,std::uint64_t serial){
+        if(!count||count>m->deferredUnmark.size()||m->mutations!=serial||m->deferredUnmarkCount||m->restoringUnmark||
+           m->deferredUnmarkDevice!=real||!m->active()||!m->gate.exclusive.load(std::memory_order_relaxed)||
+           indexedPairOwner==this||!m->heldByThisThread())return false;
+        for(unsigned i=0;i<count;++i){
+            const auto& write=m->deferredUnmark[i];
+            m->logicalUnmarkState(write.state,write.logical);
+        }
+        m->deferredUnmarkCount=count;
+        ++m->mutations;
+        return true;
+    }
     // Keep only the states the temporary unmark draw actually changed. The
     // mirror continues to expose the game's state between game draws.
     template<size_t N> bool deferUnmark(const NorthlightNameStencil::Set (&states)[N],const DWORD (&previous)[N]){

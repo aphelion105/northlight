@@ -1,4 +1,5 @@
 #include "native_direct_ownership.h"
+#include "captured_constant_epoch.h"
 #include "ao_actor_receiver.h"
 #include "point_shadow_refresh.h"
 #include "vulkan_native_receivers.h"
@@ -224,7 +225,25 @@ static void checkMovingVulkanShadows() {
     assert(cube.prepare(2, changed, 0) && cube.publishedCoverage == 8 && cube.usable(changed));
 }
 
+static void checkPassiveModel(){
+    NorthlightNativeDirect::PassiveModel proof;
+    NorthlightConstantEpoch::Clock a,b;
+    float eye[3]={};
+    assert(!proof.matches(a,4,eye));
+    proof.record(a,4,eye);
+    assert(proof.matches(a,4,eye)&&!proof.matches(b,4,eye)&&!proof.matches(a,2,eye));
+    ++eye[0];assert(!proof.matches(a,4,eye));--eye[0];
+    a.writeFloat(32,192);
+    assert(proof.matches(a,4,eye));
+    for(unsigned row:{17u,27u,31u,236u,239u,240u,246u}){
+        a.writeFloat(row,1);assert(!proof.matches(a,4,eye));
+        proof.record(a,4,eye);
+    }
+    a.invalidate();assert(!proof.matches(a,4,eye));
+    proof.record(a,4,eye);proof.reset();assert(!proof.matches(a,4,eye));
+}
 int main(){
+    checkPassiveModel();
     checkVulkanReceivers();
     checkMovingVulkanShadows();
     matchAllSlots();

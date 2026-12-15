@@ -71,7 +71,7 @@ struct Model {
     struct HybridNormalDraw {
         struct {IDirect3DVertexShader9* p=nullptr;} shader;
         int handoff=0;
-        bool submitted=false,written=false,ordinary=false,direct=false,resident=false,plain=false;
+        bool submitted=false,written=false,ordinary=false,direct=false,resident=false,plain=false,prechecked=false;
     };
     HybridNormalDraw* hybridNormalDraw=nullptr;
     bool ordinaryActor()const{return hybridNormalDraw&&hybridNormalDraw->ordinary;}

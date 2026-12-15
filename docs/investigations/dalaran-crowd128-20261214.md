@@ -1299,6 +1299,71 @@ The maximum increased from 33.342 to 34.338 ms. Individual runs overlap.
 The measured reduction is small and the scene still needs another
 6.37 ms per frame to average 55 FPS.
 
+### Timing without per-draw probes
+
+The stock release DLL could not create a display device on the inactive
+desktop. The x86 profile DLL supplies a hidden HAL host. A separate
+`--offscreen` build now compiles that host with the regular optimized draw
+path and no profiling probes. The release build and the package checks
+stay separate. A first launch at the same settings produced 403 Present
+intervals at 40.333 FPS. This is a timing control. Cross-build differences
+from a single launch do not establish an optimization.
+
+### Repeating model light and stencil state
+
+A trial reused a previous decision only after proving that the base and
+extra model light banks were unchanged, using write serials for c17–27
+and c236–246. Any clock reset, binding rebuild or camera change discarded
+the proof. The model still captured its equipment emitters and shadow
+geometry, and the original draw still ran. Of three million passive
+submissions on the main path, 2,092,824 had unchanged light inputs.
+Tracking whole 16-register blocks would have found 1,651,410. A write
+to c31, the first palette register, touches the same block as c17.
+
+No prediction disagreed with the reference. In three private launches,
+the inner 13 intervals of each 16-frame block gave 25.342 vs 25.238 ms.
+Only 18 of 34 pairs favored the shortcut. The median paired advantage
+was 0.019 ms. The interval based on resampling pairs spanned both
+signs. This did not justify adding a separate serial to the production
+constant clock.
+
+The next experiment combined the light check with a shorter path for
+opaque model draws that reused the name stencil. A current unmark run
+already contains the logical and physical stencil values. After the draw,
+only an unchanged device with exactly one successful native submission
+can reuse those differences. Other successful submissions recompute
+them, and failures restore the earlier state. A private audit checked
+3,500,000 submissions with no errors and found 2,232,879 reusable
+deltas. The combined trial won 25 of 35 pairs over three launches.
+The inner 13 intervals averaged 24.622 vs 24.322 ms, with a median
+advantage of 0.347 ms per pair. Keeping all 16 yielded 24.634 vs
+24.333 ms. The two paths shared the same optimized offscreen binary.
+
+The independent candidate used the existing 16-register clock blocks
+instead of adding a new register clock. Each extra invalidation sends a
+draw through the original light lookup. The check is restricted to the
+native streamed model path with eight light slots. It does not apply to
+terrain, private programs, nested ownership, coverage substitutions or
+diagnostic submissions.
+
+For the independent comparison A is the offscreen control and B adds
+both changes. The first ABBA attempt measured 41.211 vs 42.278 FPS.
+Its first control entered memory pressure at frame 1556 with 392 MiB
+of available virtual address space. The guard still limited memory at
+the start of the timed interval. The whole set was repeated. Neither
+of the following sets logged a guard transition.
+
+| Launch order | A FPS | B FPS | A intervals | B intervals |
+| --- | ---: | ---: | ---: | ---: |
+| BAAB | 41.812 | 42.340 | 836 | 846 |
+| ABBA repeat | 40.181 | 41.396 | 803 | 827 |
+| Pooled | 40.996 | 41.868 | 1,639 | 1,673 |
+
+Mean time moved from 24.392 to 23.885 ms, median from 24.215 to
+23.703 ms and p95 from 26.602 to 25.769 ms. The two sets differ in
+absolute performance, so the useful result is the within-set direction.
+The measurement leaves a gap of 5.70 ms per frame to reach 55 FPS.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate
