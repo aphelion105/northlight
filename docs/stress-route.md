@@ -7,6 +7,37 @@ the stationary, left-turn and right-turn windows. The return to Ratchet
 revisits the initial camera, time and weather. Two laps keep the game process,
 GPU caches and Northlight workers alive until the second return.
 
+## Compare Northlight renderers
+
+Run one backend at a time with the same client data and camera settings.
+Use `--desktop private` for an inactive Windows desktop. Each run needs
+a fresh output directory and binaries built together with their assets.
+
+| Backend | Case | Runtime requirement |
+| --- | --- | --- |
+| System D3D9 | `x86-native`, `x64-native` | Matching `--offscreen` build for private desktop runs |
+| D3D9 with DXVK | `x86-dxvk`, `x64-dxvk` | Same architecture for the proxy and `--backend` |
+| D3D11 | `x64-d3d11` | ReShade and the x64 add-on |
+| Vulkan layer | `x64-vklayer` | Layer package and stock Vulkan shaders |
+| Linked D3D9Ex | `native-d3d9ex` | Native client, decoder and matching asset bundle |
+| Linked Vulkan | `native-vulkan` | Same native client and its own `--vulkan-shaders` |
+
+The trip automatically records CPU arrival intervals at Present. For a
+standalone scene request `--present-intervals`. D3D9 records the intervals
+in the renderer log. D3D11 and both Vulkan hosts write
+`northlight-present.log` only when the benchmark enables the trace. All
+hosts use the same 120-interval QPC windows. Loading and transfers are
+reported separately from gameplay. Check `uncovered_ms` in each phase
+before interpreting results across a device or settings change.
+
+The common recovery check matches recent GI and directional shadow samples
+to each stop by map, camera position and time. Actor samples track caster
+work, not the number of characters visible on screen. D3D9 additionally
+reports per-effect, water and weather samples. A missing measurement is
+not evidence that an effect ran. The layer captures its verification image
+after the timed route. The runner keeps game screenshot requests out of
+the measured trip.
+
 ## Dalaran crowd on native x86
 
 A native x86 run requires **both** the ten-stop trip and a stationary Dalaran

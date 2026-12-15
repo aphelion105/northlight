@@ -2,6 +2,24 @@
 #include "world_math.h"
 #include "flight_shadow.h"
 #include "regional_shadow_range.h"
+#include "caster_texture_layout.h"
+
+// Dense city geometry, in texels. The opaque and alpha images share a
+// finite budget. No draw may use an index outside the float-exact range.
+namespace {
+using NorthlightCasterTextures::Layout;
+constexpr Layout opaque{1024,2048*1024};
+static_assert(opaque.fits(902144,944658*3));
+static_assert(!opaque.fits(944658*3,0));
+static_assert(!opaque.fits(1394688,1531917*3));
+static_assert(Layout{1024,2048*1024,48u<<20,32u<<20}.fits(1394688,1531917*3));
+static_assert(!Layout{1024,2048*1024,48u<<20,49u<<20}.fits(1394688,1531917*3));
+static_assert(!Layout{1024,2048*1024,48u<<20,0}.fits(1,8u*1024*1024+1));
+static_assert(Layout{4,8}.fits(4,16));
+static_assert(!Layout{4,8}.fits(4,17));
+static_assert(!Layout{4,8}.fits(5,1));
+static_assert(!Layout{1,1u<<25}.fits((1u<<24)+1,0));
+}
 #include <cassert>
 #include <cstdio>
 #include <limits>

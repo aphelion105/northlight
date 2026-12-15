@@ -449,7 +449,7 @@ def water_diagnostics(lines):
     return result
 
 
-def report(lines, markers, *, foreground, max_frame=None, require_recovery=False, partial=False):
+def report(lines, markers, *, foreground, max_frame=None, require_recovery=False, partial=False, common_witnesses=False):
     begin = markers[0][1]['ready'][0]
     end = markers[-1][1]['depart'][0]
     raw = present_rows(lines, begin, end, foreground, partial=partial)
@@ -508,6 +508,10 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
         effect_keys = (('GI', 'gi'), ('shadows', 'shadows'), ('fog', 'fog'), ('actors', 'actors'),
                        ('point shadows', 'point'), ('materials', 'materials'), ('regional fog', 'regional'),
                        ('fog clouds', 'clouds'), ('water mask', 'water'), ('AO', 'ao'))
+        if common_witnesses:
+            # Vulkan and D3D11 report successful world passes separately from
+            # Present. Never infer extra effects from the requested preset.
+            effect_keys = (('GI', 'gi'), ('shadows', 'shadows'), ('actors', 'actors'))
         for label, key in (('Forever fog', 'foreverFog'), ('fog atlas', 'fogAtlas')):
             if samples and all(key in row for _, row in samples):
                 effect_keys += ((label, key),)
@@ -534,7 +538,7 @@ def report(lines, markers, *, foreground, max_frame=None, require_recovery=False
             phases[phase] = frame_stats([milliseconds(at - before) for at, before in series])
             phases[phase]['uncovered_ms'] = max(0., milliseconds(
                 high-low-sum(at-max(before, low) for at, before in series)))
-            headings = [float(row['yaw']) for ns, row in samples if low + 250_000_000 < ns < high]
+            headings = [float(row['yaw']) for ns, row in samples if 'yaw' in row and low + 250_000_000 < ns < high]
             if len(headings) >= 3:
                 phases[phase]['sampled_yaw_degrees'] = round(math.degrees(sum(
                     math.remainder(b-a, math.tau) for a,b in zip(headings, headings[1:]))), 1)

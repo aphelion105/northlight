@@ -6,6 +6,7 @@ struct WorldLightingFrame {
     const HostTarget *raw=nullptr,*baseline=nullptr,*prelit=nullptr;
     const HostTarget *zero=nullptr,*white=nullptr;   // 1x1 neutral inputs
     const HostTarget* normals=nullptr;
+    bool probes=false;                                // the GI draw succeeded with resident probes
     bool shadowed=false;                              // directional visibility was resolved this frame
     float rows[166][4]{};                             // the Regs rows the lighting pass used (light history extends them)
     const HostTarget *light=nullptr,*distance=nullptr;   // the produced light history and its distance (light_history.inl)
@@ -151,6 +152,7 @@ bool drawWorldLighting(Device* dev,VkCommandBuffer cb,HostFrame& frame,const nlv
         add.textures[gi::ProbeVisibility]={probes.channel[3]};add.textures[gi::ProbeMetadata]={probes.channel[4]};
         add.textures[gi::ProbePrevious]={probes.previous};add.textures[gi::LocalVisibility]={probes.local};
         if(!hostDraw(dev,cb,frame,add))return false;
+        out.probes=true;
     }
     std::memcpy(out.rows,rows,sizeof out.rows);
     const unsigned present=unsigned(presents.load(std::memory_order_relaxed));

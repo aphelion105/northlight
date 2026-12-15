@@ -54,21 +54,25 @@ CASES = {
     'x86-dxvk': ('Wow.exe', '', 'GxWindowClassD3d'),
     'x86-native': ('Wow.exe', '', 'GxWindowClassD3d'),
     'x86-native-hdr': ('Wow.exe', '', 'GxWindowClassD3d'),
+    'x64-native': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
     'x64-dxvk': ('WowClient64.exe', '-d3d9', 'GxWindowClassD3d'),
     'native-d3d9ex': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-d3d9ex-hdr': ('WowClientNorthlight64.exe', '-d3d9ex', 'GxWindowClassD3d9Ex'),
     'native-vulkan': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
     'native-vulkan-hdr': ('WowClientNorthlight64.exe', '-vulkan', 'GxWindowClassVulkan'),
 }
-NATIVE_PROXY_CASES = frozenset({'x86-native', 'x86-native-hdr'})
+NATIVE_PROXY_CASES = frozenset({'x86-native', 'x86-native-hdr', 'x64-native'})
 PROXY_CASES = NATIVE_PROXY_CASES | {'x86-dxvk', 'x64-dxvk'}
 NORTHLIGHT_D3D9_CASES = PROXY_CASES | {'native-d3d9ex', 'native-d3d9ex-hdr'}
+PRESENT_TRACE_CASES = frozenset({'x64-d3d11', 'x64-vklayer', 'native-vulkan', 'native-vulkan-hdr'})
+PRESENT_CASES = NORTHLIGHT_D3D9_CASES | PRESENT_TRACE_CASES
 GAME_SCREENSHOT_CASES = frozenset({'x64-dxvk', 'stock-vulkan', 'x64-vklayer', 'native-vulkan'})
 ADDON = 'NorthlightGameplayBenchmark'
 FIXTURES = Path(__file__).with_name('fixtures') / 'gameplay-benchmark'
 RUNTIME_FILES = ('northlight-assets.bin', 'northlight-quality.ini', 'celestial-profiles.ini',
                  'shadow-range-profiles.ini', 'water-core.dll', 'water.ini', 'water-host.ini')
-LOGS = (live.LOG, 'water-core.log', 'Logs/gx.log', 'Logs/d3d11.log', 'ReShade.log', 'Logs/vulkan.log', 'Logs/wow_client.log', 'Logs/GlueXML.log', 'Logs/Extensions.log',
+PRESENT_TRACE = 'northlight-present.log'
+LOGS = (live.LOG, PRESENT_TRACE, 'water-core.log', 'Logs/gx.log', 'Logs/d3d11.log', 'ReShade.log', 'Logs/vulkan.log', 'Logs/wow_client.log', 'Logs/GlueXML.log', 'Logs/Extensions.log',
         'Logs/DevLua.log', 'northlight/northlight-vklayer.log', 'Wow_d3d9.log', 'WowClient64_d3d9.log')
 
 
@@ -649,8 +653,10 @@ def stage(args, scene, client, report):
             path = runtime / name
             if path.is_file() or name in ('northlight-assets.bin', 'd3d9.dll', game):
                 files[Path(name)] = path
+        if native and (runtime / 'XvidDecoder.dll').is_file():
+            files[Path('XvidDecoder.dll')] = runtime / 'XvidDecoder.dll'
         builds = Path('northlight-client-builds.json')
-        if args.case == 'x64-dxvk' and (runtime / builds).is_file():
+        if args.case in ('x64-native', 'x64-dxvk') and (runtime / builds).is_file():
             files[builds] = runtime / builds
         for preset in sorted((runtime / 'appearance-presets').glob('*.ini')):
             if preset.is_file():
@@ -738,7 +744,8 @@ def stage(args, scene, client, report):
         if args.case in NATIVE_PROXY_CASES:
             config += 'Backend=native\nNativeHDROn12=0\nHDRColorSpace=1\n'
         if dxvk:
-            config += 'Backend=dxvk\nBackendPath=backend_d3d9.dll\n'
+            rule = 'dxvk2' if getattr(args, 'dxvk2', False) else 'dxvk'
+            config += f'Backend={rule}\nBackendPath=backend_d3d9.dll\n'
             (client / 'dxvk.conf').write_text('d3d9.presentInterval = 0\ndxvk.allowFse = False\n'
                                              'd3d9.enumerateByDisplays = False\n', encoding='ascii')
             inputs['dxvk.conf'] = live.digest(client / 'dxvk.conf')
@@ -1143,8 +1150,10 @@ def backend_evidence(args, output, scene=None):
         if not (active and profile.startswith('PROFILE effective diagnostics=1 renderProfile=1 replayProbe=0 ')):
             raise ValueError('Expected active Northlight RenderProfile with diagnostics enabled')
     if args.case.endswith('-dxvk'):
-        backend = [line for line in lines if line.startswith('BACKEND selected=') and ' rules=dxvk ' in line
-                   and line.endswith(' fallback=0')]
+        v2 = getattr(args, 'dxvk2', False)
+        rule = 'dxvk2' if v2 else 'dxvk'
+        backend = [line for line in lines if line.startswith('BACKEND selected=') and f' rules={rule} ' in line
+                   and line.endswith(' fallback=0') and (not v2 or ' runtime=v2.' in line)]
         stream = any(line.startswith('CSTREAM active ') and ' frameSkip=0 ' in line for line in lines)
         if not (backend and stream and active) or hdr:
             raise ValueError('Expected active DXVK SDR effects and CommandStream with frame skipping off')
@@ -1385,6 +1394,8 @@ def backend_evidence(args, output, scene=None):
                 result['horizon_haze'] = bool(haze_strength)
         return result
     if args.case in NATIVE_PROXY_CASES:
+        if getattr(args, 'desktop', None) == 'private' and 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
+            raise ValueError('Private native D3D9 requires the matching --offscreen or profiling build with a hidden HAL host')
         backend = next((line for line in lines if line.startswith('BACKEND selected=') and
                         ' runtime=non-DXVK rules=native ' in line and line.endswith(' fallback=0')), None)
         present = next((line for line in lines if line.startswith('HDR native DXGI Present ') and
@@ -1543,10 +1554,29 @@ def d3d11_mesh_travel(process, scene, signal, server_log, renderer_log, timeout)
     return stops
 
 
+def layer_snapshot(client, process):
+    # The readback waits for the GPU. Request it after timing has completed.
+    layer_dir = client / 'northlight'
+    (layer_dir / 'shot.request').touch()
+    deadline = time.monotonic() + 10
+    while process.poll() is None and time.monotonic() < deadline:
+        if (layer_dir / 'shot.bmp').is_file() and any('SHOT wrote ' in line for line in
+                live.log_lines(layer_dir / 'northlight-vklayer.log')):
+            break
+        time.sleep(.1)
+    else:
+        raise ValueError('The Vulkan layer did not complete a fresh in-world snapshot within 10s')
+
+
+def present_log(root, case):
+    return live.log_lines(root / (PRESENT_TRACE if case in PRESENT_TRACE_CASES else live.LOG))
+
+
 def collect_stress(args, output, report, lines, markers, *, partial=False):
     result, intervals = stress_route.report(lines, markers, foreground=args.desktop == 'foreground',
                                              max_frame=args.stress_max_frame_ms,
-                                             require_recovery=args.stress_require_recovery, partial=partial)
+                                             require_recovery=args.stress_require_recovery, partial=partial,
+                                             common_witnesses=args.case in PRESENT_TRACE_CASES)
     result['complete'] = not partial
     report.update(stress_route=result, timing=result['timing'], timing_scope='CPU Present intervals')
     with (output / 'present-frame-times.csv').open('x', encoding='ascii', newline='') as file:
@@ -1647,8 +1677,8 @@ def measure(args, scene, output, client, report):
         report['m2_early_normal_refusal'] = True
     if getattr(args, 'profile_mrt_runs', False):
         env['NORTHLIGHT_PROFILE_MRT_RUNS'] = str((output / 'mrt-runs.csv').resolve())
-    if (stress or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in PROXY_CASES:
-        env['NORTHLIGHT_FRAME_INTERVALS'] = '1'
+    if (stress or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)) and args.case in PRESENT_CASES:
+        env['NORTHLIGHT_BENCHMARK_PRESENT' if args.case in PRESENT_TRACE_CASES else 'NORTHLIGHT_FRAME_INTERVALS'] = '1'
     if stress:
         env['NORTHLIGHT_STRESS_ROUTE'] = '1'
     private_native = private and args.case.startswith('native-')
@@ -1796,6 +1826,9 @@ def measure(args, scene, output, client, report):
             events = live.log_lines(server_log)
             if menu_race and menu_ready_at is None and 'CHAR_LIST' in events:
                 menu_ready_at = now + 12
+            if private_native and not spawned and any('GlueXML is modified or corrupt' in line
+                                                      for line in live.log_lines(client / 'Logs/GlueXML.log')):
+                raise ValueError('The linked client rejected the staged interface. Use --data with the original archives for this locale.')
             spawned = spawned or any(line.startswith('PLAYER_SPAWN ') for line in events)
             armed = armed or any(line.startswith('BENCH_ARM ') for line in events)
             spell_capture = getattr(args, 'spell_visual_kit', None) is not None and any(
@@ -1871,11 +1904,13 @@ def measure(args, scene, output, client, report):
                          expected_size, foreground=foreground)
             deadline = time.monotonic() + 25
             while True:
-                lines = live.log_lines(client / live.LOG)
+                lines = present_log(client, args.case)
                 if stress_route.present_rows(lines, end_ns, fixture.benchmark_clock_ns(), foreground) or time.monotonic() >= deadline:
                     break
                 time.sleep(.2)
             collect_stress(args, output, report, lines, markers)
+            if args.case == 'x64-vklayer':
+                layer_snapshot(client, process)
             return
         timing, frames = read_timing(events, scene)
         ticks = timing['phase_tick_ns']
@@ -1891,17 +1926,7 @@ def measure(args, scene, output, client, report):
             report['mesh_travel'] = d3d11_mesh_travel(process, world, travel_signal, server_log,
                                                     client / 'ReShade.log', args.timeout)
         if args.case == 'x64-vklayer':
-            # The readback waits for the GPU. Request it after timing has completed.
-            layer_dir = client / 'northlight'
-            (layer_dir / 'shot.request').touch()
-            deadline = time.monotonic() + 10
-            while process.poll() is None and time.monotonic() < deadline:
-                if (layer_dir / 'shot.bmp').is_file() and any('SHOT wrote ' in line for line in
-                        live.log_lines(layer_dir / 'northlight-vklayer.log')):
-                    break
-                time.sleep(.1)
-            else:
-                raise ValueError('The Vulkan layer did not complete a fresh in-world snapshot within 10s')
+            layer_snapshot(client, process)
         if screenshot:
             # Fixture phase ticks use QPC. Compare the file's wall timestamp to the same endpoint.
             done_ns = time.time_ns() - (fixture.benchmark_clock_ns() - ticks['done'])
@@ -1911,8 +1936,8 @@ def measure(args, scene, output, client, report):
             report['vulkan_effect_profile'] = vulkan_effect_profile(live.log_lines(client / live.LOG), ticks)
         if args.profile_d3d11_color_chain:
             report['d3d11_color_chain'] = d3d11_color_chain(live.log_lines(client / 'ReShade.log'), ticks, frames)
-        if args.case in NORTHLIGHT_D3D9_CASES:
-            renderer_lines = live.log_lines(client / live.LOG)
+        if args.case in NORTHLIGHT_D3D9_CASES or (args.case in PRESENT_TRACE_CASES and args.present_intervals):
+            renderer_lines = present_log(client, args.case)
             anchored = any(line.startswith('FRAME interval ') and ' lastQpc=' in line for line in renderer_lines)
             require_present_timing = anchored or getattr(args, 'present_intervals', False) or getattr(args, 'profile_mrt_runs', False)
             # A complete block holds 120 Presents. A slow crowd can take over
@@ -1925,7 +1950,7 @@ def measure(args, scene, output, client, report):
                 if desktop:
                     desktop.confirm_inactive()
                 time.sleep(.1)
-                renderer_lines = live.log_lines(client / live.LOG)
+                renderer_lines = present_log(client, args.case)
             if not presents and require_present_timing:
                 raise ValueError('Complete Present timing was unavailable in the renderer log')
             if presents:
@@ -2122,7 +2147,7 @@ def attempt(args, scene):
                 markers = stress_route.phase_markers(live.log_lines(output / 'server.log'), args.stress_laps,
                                                      stress_route.load_catalog(catalog), partial=True)
                 if markers:
-                    collect_stress(args, output, report, live.log_lines(output / live.LOG), markers, partial=True)
+                    collect_stress(args, output, report, present_log(output, args.case), markers, partial=True)
         except (OSError, ValueError) as error:
             report['stress_analysis_error'] = str(error)
     if 'stress_route' in report and (output / 'water-core.log').is_file():
@@ -2275,6 +2300,7 @@ def main():
     parser.add_argument('--locale', help='Client locale, such as enUS, when Data holds several (default: the only one)')
     parser.add_argument('--runtime', type=Path, help='Unpacked Northlight runtime or player package')
     parser.add_argument('--backend', type=Path, help='DXVK d3d9.dll with the same bitness as the proxy')
+    parser.add_argument('--dxvk2', action='store_true', help='Use the DXVK 2 backend rules and verify a 2.x runtime')
     parser.add_argument('--private-adapter-probe', type=Path,
                         help='DXVK d3d9.dll for the stock client legacy adapter probe on an inactive desktop')
     parser.add_argument('--dxvk-adapter', help='Optional DXVK device name filter')
@@ -2324,7 +2350,7 @@ def main():
     parser.add_argument('--shader-spans', type=int, metavar='1..8192',
                         help='Timestamp budget for a targeted shader pair (default 256)')
     parser.add_argument('--present-intervals', action='store_true',
-                        help='Record D3D9 proxy Present intervals with diagnostics disabled')
+                        help='Record Northlight CPU Present intervals with diagnostics disabled')
     parser.add_argument('--m2-material-runs', action='store_true',
                         help='Retain compatible M2 pixel material settings in the x64 DXVK proxy')
     parser.add_argument('--m2-sampler-deltas', action='store_true',
@@ -2408,11 +2434,16 @@ def main():
     parser.add_argument('--stress-require-recovery', action='store_true',
                         help='Fail if expected GI or directional shadows are absent at checkpoint departure')
     args = parser.parse_args()
+    if args.dxvk2 and not args.case.endswith('-dxvk'):
+        parser.error('--dxvk2 requires x86-dxvk or x64-dxvk')
     if args.timeout is None:
         args.timeout = 340 if stress_route.SCENE in args.scene and args.stress_laps == 2 else 180
     if stress_route.SCENE in args.scene:
-        if args.scene != [stress_route.SCENE] or args.case not in PROXY_CASES or args.desktop == 'private':
-            parser.error('Stress route requires its own run with a D3D9 proxy on the interactive or foreground desktop')
+        if args.scene != [stress_route.SCENE] or args.case not in PRESENT_CASES:
+            parser.error('Stress route requires its own run with a Northlight renderer')
+        if args.capture_frame:
+            parser.error('Stress route timing cannot include a frame readback')
+        args.capture_frame = False
         if args.effects == 0 or args.weather or args.rain or args.snow or args.sand:
             parser.error('Stress route owns weather changes and requires enabled effects')
     elif (args.stress_laps != 1 or args.stress_max_frame_ms is not None or args.stress_require_recovery or
@@ -2515,8 +2546,8 @@ def main():
         parser.error('--require-d3d11-pass requires the x64-d3d11 add-on with effects enabled')
     if args.mesh_travel and (args.case != 'x64-d3d11' or args.effects == 0 or set(args.scene) - {'crowd8', 'ratchet'}):
         parser.error('--mesh-travel requires enabled x64-d3d11 effects in the crowd8 or ratchet scene')
-    if args.present_intervals and args.case not in PROXY_CASES:
-        parser.error('--present-intervals requires a D3D9 proxy case')
+    if args.present_intervals and args.case not in PRESENT_CASES:
+        parser.error('--present-intervals requires a Northlight renderer')
     if args.capture_frame is None:
         args.capture_frame = args.case in ('x64-d3d11', 'x64-vklayer')
     if (args.d3d11_direct_composite is not None or args.profile_d3d11_color_chain) and (

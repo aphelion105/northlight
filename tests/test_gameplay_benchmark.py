@@ -343,6 +343,24 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     self.assertEqual(settings['Diagnostics'], str(int(requested)))
                     self.assertEqual(settings['DiagReplayProbe'], str(int(not requested)))
             self.assertEqual(template.read_text(encoding='ascii'), original)
+            args.dxvk2 = True
+            client = root / 'version2'
+            bench.stage(args, 'crowd8', client, {'runtime': {}})
+            self.assertIn('Backend=dxvk2\n', (client / 'northlight-renderer.ini').read_text())
+
+    def test_dxvk2_requires_a_matching_runtime_and_rules(self):
+        prefix = 'D3D9 device wrapped.\nQUALITY preset=Quality Effects=1(file)\nCSTREAM active gameTid=1 frameSkip=0 occlusionLocal=1\n'
+        with TemporaryDirectory() as temporary, patch.object(bench.live, 'dxvk_adapter', return_value='test'):
+            output = Path(temporary)
+            log = output / bench.live.LOG
+            args = Namespace(case='x64-dxvk', effects=1, dxvk2=True, dxvk_adapter=None)
+            for value in ('v2.7.1 rules=dxvk', 'v3.2 rules=dxvk2', 'v2.7.1 rules=dxvk2'):
+                log.write_text(prefix + f'BACKEND selected=backend_d3d9.dll runtime={value} fallback=0\n')
+                if value == 'v2.7.1 rules=dxvk2':
+                    self.assertTrue(bench.backend_evidence(args, output)['renderer_active'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'DXVK'):
+                        bench.backend_evidence(args, output)
 
     def test_only_x64_proxy_stages_the_supplied_shadow_catalog(self):
         with (TemporaryDirectory(dir=bench.live.fp.output_dir()) as temporary,
@@ -359,7 +377,8 @@ class GameplayBenchmarkTests(unittest.TestCase):
                 (runtime / name).touch()
             catalog = runtime / 'northlight-client-builds.json'
             (root / catalog.name).write_bytes(b'installed')
-            for case, supplied in (('x64-dxvk', False), ('x64-dxvk', True), ('x86-dxvk', True)):
+            for case, supplied in (('x64-dxvk', False), ('x64-native', False), ('x64-dxvk', True),
+                                   ('x64-native', True), ('x86-native', True), ('x86-dxvk', True)):
                 if supplied:
                     catalog.write_bytes(b'{"builds": {}}')
                 client = root / f'{case}-{supplied}'
@@ -367,7 +386,7 @@ class GameplayBenchmarkTests(unittest.TestCase):
                                  backend=runtime / 'd3d9.dll', render_profile=False)
                 receipt = {'runtime': {}}
                 bench.stage(args, 'crowd8', client, receipt)
-                if case == 'x64-dxvk' and supplied:
+                if case in ('x64-native', 'x64-dxvk') and supplied:
                     self.assertEqual((client / catalog.name).read_bytes(), catalog.read_bytes())
                     self.assertEqual(receipt['runtime_sha256'][catalog.name], bench.live.digest(catalog))
                 else:
@@ -420,6 +439,24 @@ class GameplayBenchmarkTests(unittest.TestCase):
                     log.write_text(lines, encoding='ascii')
                     with self.assertRaisesRegex(ValueError, 'Effects=0'):
                         bench.backend_evidence(args, output)
+
+    def test_native_private_route_requires_hidden_hal_and_every_frame(self):
+        lines = ['D3D9 device wrapped.', 'QUALITY preset=Quality Effects=1(file)',
+                 'BACKEND selected=system runtime=non-DXVK rules=native BackendPath=(default) fallback=0',
+                 'CSTREAM active gameTid=1 frameSkip=0 occlusionLocal=1',
+                 'OFFSCREEN private client hidden HAL host ready=1']
+        with TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            log = output / bench.live.LOG
+            for case in ('x86-native', 'x64-native'):
+                args = Namespace(case=case, desktop='private', effects=1)
+                log.write_text('\n'.join(lines) + '\n', encoding='ascii')
+                self.assertEqual(bench.backend_evidence(args, output)['backend'], lines[2])
+                for missing in lines:
+                    with self.subTest(case=case, missing=missing):
+                        log.write_text('\n'.join(line for line in lines if line != missing) + '\n', encoding='ascii')
+                        with self.assertRaises(ValueError):
+                            bench.backend_evidence(args, output)
 
     def test_native_sdr_reports_passthrough_and_hdr_requires_gpu_transfer(self):
         with TemporaryDirectory() as temporary:
@@ -1402,6 +1439,16 @@ class StressRouteTests(unittest.TestCase):
         other_map = witness + ' map=NotKalimdor'
         local = witness + ' map=' + fixture.map_for(stop.scene)[2]
         markers = [(stop, marks, 'digest', stress.COUNT)]
+        trace = f'STRESS_RENDER tick=19500 eye={eye} map={fixture.map_for(stop.scene)[2]} gi=1 shadows=1 actors=0'
+        common, _ = stress.report([timing, trace], markers, foreground=False,
+                                  require_recovery=True, common_witnesses=True)
+        self.assertEqual(common['failures'], [])
+        effects = common['checkpoints'][0]['gameplay_effects']
+        self.assertEqual(set(effects), {'GI', 'shadows', 'actors'})
+        self.assertEqual(effects['actors']['active_samples'], 0)
+        failed, _ = stress.report([timing, trace.replace('gi=1', 'gi=0')], markers,
+                                  foreground=False, require_recovery=True, common_witnesses=True)
+        self.assertTrue(any('GI lacked' in issue for issue in failed['failures']))
         report, _ = stress.report([timing, other_map, local], markers, foreground=False)
         self.assertEqual(report['checkpoints'][0]['scene_samples'], 1)
         self.assertEqual(report['checkpoints'][0]['gameplay_tideglass'], {'world_samples': 1, 'water_samples': 0})
