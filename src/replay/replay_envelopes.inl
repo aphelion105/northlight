@@ -3,6 +3,9 @@
 // evaluates a pose and cannot spend either evaluation budget.
 class EnvelopeCache {
     const bool alignedSkin_;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    bool cameraSupport_=false;
+#endif
     std::uint64_t readySkinPrograms_=0;
     using Key=std::shared_ptr<const std::vector<std::uint32_t>>;
     struct Binding {unsigned reg;D3DVERTEXELEMENT9 element;};
@@ -530,6 +533,9 @@ public:
         poses_(expandedPoses_?expandedPoses_.get():inlinePoses_.data()),
         poseCapacity_(expandedPoses_?ExpandedPoseCapacity:unsigned(inlinePoses_.size())),
         poseValues_(comparePoseValues?new(std::nothrow) PoseValues[poseCapacity_]:nullptr){}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    void enableCameraSupport(){if(!alignedSkin_&&entries_.empty())cameraSupport_=true;}
+#endif
     EnvelopeCache(const EnvelopeCache&)=delete;EnvelopeCache& operator=(const EnvelopeCache&)=delete;
     EnvelopeCache(EnvelopeCache&&)=delete;EnvelopeCache& operator=(EnvelopeCache&&)=delete;
     void clearPoseCertificates(){for(unsigned slot=0;slot<poseCapacity_;++slot)poses_[slot].serial=0;nextPose_=0;}
@@ -906,6 +912,9 @@ private:
                 if(pending_){++stats_.pendingDeferred;return Status::Budget;}
                 Entry e;e.owner=owner;e.sourceAddress=owner.get();e.identity=identity(mesh);e.key=prepared?prepared->key_:std::make_shared<const std::vector<std::uint32_t>>(exactKey);e.programHash=prepared?prepared->hash_:programHash(p);
                 const bool supported=prepare(p,mesh,elements,count,e,prepared);
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                if(e.skin)e.skin->cameraSupport=cameraSupport_;
+#endif
                 if(!supported){++stats_.invalid;e.unsupported=true;e.skin.reset();}
                 e.baseBytes=sizeof(Entry)+sizeof(*e.key)+e.key->capacity()*4+32+(e.bindings?sizeof(*e.bindings)+e.bindings->capacity()*sizeof(Binding)+32:0)+256+(e.identity?e.identity->bytes():0);
                 e.bytes=e.baseBytes+(e.skin?sizeof(SkinEnvelope)+32:0);if(e.bytes>Limit)return supported?Status::Unsupported:Status::Invalid;

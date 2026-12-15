@@ -731,6 +731,83 @@ hashes cannot certify buffer contents, transparency or light ownership.
 The low material count explains why a census of fused draws alone missed
 most opportunities to share setup.
 
+### Combining camera, material and pose admission
+
+The private x86 profiler can now exercise the three decisions together.
+An audit keeps all camera and material submissions and evaluates both pose
+paths. Only the run mode takes the shortcuts. Both modes require complete
+frame reports for all three stages and the query planner.
+
+The first audit covered 319 frames. All 22,350 audited camera draws passed
+zero samples. All 749,894 material proposals ended before any capture or
+handoff. All 86,971 pose bounds matched the reference. These counts refer
+to different stages and overlap. Adding them would overstate the saving.
+
+A separate normal MRT experiment tried to resume the last compatible
+shader pair and auxiliary attachment in one call. It handled 2,328 of
+2,955 writes per frame. Thirty paired blocks across three launches gave
+28.600 ms for the existing path and 28.454 ms for the shortcut. One launch
+favored the existing path. The shortcut was removed.
+
+### Query coverage and frame timing
+
+On one planning frame, 3,408 projected boxes yielded only 2,902 queries.
+The lead window accounted for 122 boxes. The first 384 proposals fell
+outside the active depth band. Starting the sequence in the world viewport
+yielded 3,301 issued queries from 3,301 proposals after the 128-draw lead.
+The planner now clips projected bounds and their prediction margins to the
+viewport. It reshuffles unsuccessful groups so a visible part need not
+prevent the same seven neighbors from being rejected next frame. Every
+skip still requires a current GPU result and containment of the current
+pose. The client draw order stays intact.
+
+For each row, four independent launches used a single profiling DLL with
+the same runtime, settings, roster and stationary route. The control left
+all experimental switches off. The candidate combined grouped camera
+queries, early material admission and pose reuse. Both kept all effects
+on at 4K Quality, one sample, unlimited FPS and `gxFixLag=1` on native
+D3D9. These measurements used the hidden host on a private desktop.
+
+| Trial | Order | Frames control / candidate | Pooled FPS | Mean ms | p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Combined | BAAB | 687 / 717 | 34.39 → 35.91 | 29.080 → 27.851 | 30.869 → 29.931 |
+| World start, edge clipping and regrouping | ABBA | 694 / 709 | 34.73 → 35.50 | 28.791 → 28.170 | 30.647 → 30.656 |
+| Positive support, first series | BAAB | 675 / 717 | 33.80 → 35.89 | 29.586 → 27.867 | 30.765 → 30.748 |
+| Positive support, repeat | ABBA | 695 / 718 | 34.78 → 35.94 | 28.757 → 27.826 | 30.633 → 30.591 |
+
+In the last two series, the camera envelope used only positive influences
+to expand each bone's position range. Zero-weight indices still take part
+in revision checks, literal handling, palette reads and arithmetic safety
+checks. The camera keeps this tighter interval private. Weighted shadow
+packets retain their original bounds calculation.
+
+Across those eight launches, 1,679,724 of 5,591,949 eligible camera draws
+were skipped (30.0%). Of these, 320,175 still entered the shadow capture.
+The first control had a 280.11 ms frame. Including all intervals gave
+34.29 → 35.91 FPS. Median frame time changed from 28.65 to 27.59 ms.
+The repeat alone saved 0.93 ms. The series compare the combined treatment
+against the ordinary path. They cannot isolate the effect of tighter
+bounds or establish a production speedup. No production switch was changed.
+
+The first two positive-support audits verified 31,694 and 27,628 camera
+decisions with no passing samples. The worker's production budget left
+10 and 8 pose references unavailable. The combined audit now retries
+missing references with the original captured mesh, shader metadata and
+constant bank in a separate bounded cache. These results can never
+replace live worker output. Unresolved comparisons fail the combined audit.
+
+The next 4K audit confirmed 27,391 zero-sample decisions and matched all
+79,078 offered poses. No retry was needed inside that timing window.
+The retry path ran during warmup and has a test for cancelled work.
+
+A separate private run recorded 310 consecutive 1920 × 1080 frames from
+the 4K back buffer. It included 93,443 camera skips. The largest one-frame
+luma change that reverted in both neighbors was 34 of 32,400 grid samples.
+A second pass over every pixel in the 308 interior frames peaked at 1,723
+of 2,073,600 pixels (0.083%) on frame 2370. This rules out a large flash
+under that test. Smaller or sustained defects and moving cameras require
+further checks. Recording is excluded from FPS comparisons.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

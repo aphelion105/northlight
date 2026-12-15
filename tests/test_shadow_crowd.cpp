@@ -41,6 +41,9 @@ static void cameraCoverage(){
     for(unsigned i=0;i<16;++i)batch.entries[i]={target,i%2?a:b,i};
     batch.size=16;batch.build();
     assert(batch.shared==14&&batch.removed==14&&batch.emit[0]&&batch.emit[8]);
+    for(unsigned i=0;i<16;i+=2)batch.entries[i].retry=batch.retryOrder(i,123);
+    batch.build();
+    for(unsigned i=0;i<16;++i)assert((batch.entries[batch.order[i]].retry!=0)==(i>=8));
     // Independent grid oracle. No removed sample may depend on another
     // query or on a farther rectangle, even for partial groups.
     unsigned seed=17;
@@ -50,6 +53,7 @@ static void cameraCoverage(){
         for(unsigned j=0;j<batch.size;++j){
             float x=float(next()),y=float(next());
             batch.entries[j]={{x,y,x+1+next(),y+1+next(),.1f+.1f*next()},next()%2?a:b,j};
+            if((round+j)%3==0)batch.entries[j].retry=batch.retryOrder(j,round);
         }
         batch.build();
         unsigned seen=0,removed=0;
@@ -92,7 +96,25 @@ static void cameraEnclosure(){
             b.valid=true;b.low[2]=-1;b.high[2]=1;assert(!project(b,c,vp).valid());
         }
         Bounds b{{0,0,sign>0?5.f:-8.f},{1,1,sign>0?8.f:-5.f},true};
+        for(float x:{-6.f,-4.f,0.f,3.f,5.f})for(float y:{-4.f,-2.f,0.f,2.f,3.f}){
+            Bounds edge{{x,y,b.low[2]},{x+1,y+1,b.high[2]},true};
+            const auto part=project(edge,c,vp,true),query=part.predict().clipped(vp);
+            if(part.valid()){
+                assert(query.contains(part)&&query.left>=vp.X&&query.right<=vp.X+vp.Width);
+                assert(query.top>=vp.Y&&query.bottom<=vp.Y+vp.Height);
+            }
+            for(float z:{5.f,6.f,8.f})for(float u:{x,x+.5f,x+1})for(float v:{y,y+.5f,y+1}){
+                const double px=vp.X+vp.Width*.5*(1+u*c[0]/z);
+                const double py=vp.Y+vp.Height*.5*(1-v*c[5]/z);
+                if(px<vp.X||py<vp.Y||px>=vp.X+vp.Width||py>=vp.Y+vp.Height)continue;
+                assert(part.valid()&&part.left<=px&&part.right>px&&part.top<=py&&part.bottom>py);
+                assert(part.z<vp.MinZ+(vp.MaxZ-vp.MinZ)*(sign*c[10]+c[11]/z));
+            }
+        }
+        auto off=b;off.low[0]=10;off.high[0]=11;assert(!project(off,c,vp,true).valid());
+        off=b;off.low[2]=-1;off.high[2]=1;assert(!project(off,c,vp,true).valid());
         c[2]=.01f;assert(!project(b,c,vp).valid());
+        assert(!project(b,c,vp,true).valid());
         c[2]=0;c[11]=.1f;assert(!project(b,c,vp).valid());
         c[11]=NAN;assert(!project(b,c,vp).valid());
     }
@@ -213,6 +235,28 @@ static void weightedEntryBounds(){
     }
     float bank[1024]={},basis[16]={};
     for(unsigned i=0;i<4;++i)basis[5*i]=1;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    {
+        SkinEnvelope tight,full;tight.cameraSupport=true;
+        const Four a[3]={{2,0,0,1},{1,0,0,0},{0,1,74,0}};
+        const Four b[3]={{4,0,0,1},{.25f,.75f,0,0},{0,1,74,0}};
+        assert(tight.add(a)&&tight.add(b)&&full.add(a)&&full.add(b));
+        assert(tight.bones[74].used&&tight.bones[74].validationOnly&&tight.paletteEnd==75);
+        assert(!tight.bones[1].validationOnly&&tight.bones[1].low[0]==4);
+        float rows[1024]={};rows[31*4]=rows[34*4]=1;rows[34*4+3]=2;rows[253*4+3]=900;
+        Bounds box,wide;
+        assert(tight.evaluate(rows,basis,box)&&full.evaluate(rows,basis,wide));
+        assert(box.low[0]<=2&&box.high[0]>=5.5f&&box.high[0]<7&&wide.high[0]>=900);
+        rows[254*4]=NAN;
+        assert(!tight.evaluate(rows,basis,box));
+        rows[254*4]=0;
+        assert(!tight.evaluate(rows,basis,box,nullptr,nullptr,true));
+        const Four zero[3]={{10,0,0,1},{0,0,0,0},{0,1,74,0}};
+        SkinEnvelope empty;empty.cameraSupport=true;
+        assert(empty.add(zero)&&!empty.evaluate(rows,basis,box));
+        assert(tight.add(zero)&&tight.evaluate(rows,basis,box)&&box.low[0]<=0&&box.high[0]>=5.5f);
+    }
+#endif
     for(unsigned row:{31u,34u,253u})for(unsigned i=0;i<12;++i)bank[4*row+i]=float(i+row)*.03f;
     // c254 belongs to a zero-weight lane. It still participates in the shader.
     for(unsigned reg:{127u,31u,254u}){
@@ -245,6 +289,14 @@ static void weightedEntryBounds(){
         assert(item.replay.paletteEnd==75&&item.replay.project(basis,result)&&equal(result,oracle));
         PoseStats audit;
         audit.evaluate(item,basis,true);assert(audit.unknown==1&&!item.bounds.valid);
+        std::vector<Item> pending{item};
+        pending.front().constants=bank;
+        PoseStats isolated;
+        isolated.verifyFrame(pending,basis);
+        assert(!pending.front().bounds.valid&&isolated.recovered==1&&isolated.compared==1&&!isolated.unknown&&!isolated.conflicts);
+        std::atomic<bool> stop{true};
+        isolated.verifyFrame(pending,basis,&stop);
+        assert(isolated.unknown==1&&isolated.recovered==1&&!pending.front().bounds.valid);
         audit.evaluate(item,basis,false);assert(audit.reused==1&&item.work.weightedPaletteEnd==75&&equal(item.bounds,oracle));
         audit.evaluate(item,basis,true);assert(audit.compared==1&&!audit.conflicts);
         item.work.weightedPaletteEnd=74;

@@ -253,9 +253,11 @@ def m2_pose_report(lines, timing, mode):
             row = dict(part.split('=', 1) for part in line.split()[1:])
             frame, active = int(row['frame']), int(row['active'])
             counts = {key: int(row[key]) for key in keys}
+            counts['recovered'] = int(row.get('recovered', 0))
         except (KeyError, ValueError) as error:
             raise ValueError('Incomplete pose counters') from error
-        if counts['conflicts'] or counts['failed'] or min(counts.values()) < 0:
+        if (counts['conflicts'] or counts['failed'] or min(counts.values()) < 0 or
+                counts['recovered'] > counts['compared']):
             raise ValueError(f'Unsafe pose reuse at frame {frame}')
         if not first <= frame <= last:
             continue
@@ -364,8 +366,13 @@ def crowd_plan_report(lines, timing):
             if not timing['first_present'] <= frame <= timing['last_present']:
                 continue
             values = {key: int(row[key]) for key in keys}
+            edge = ('projected', 'edgeBoxes', 'edgeHits')
+            if is_plan and any(key in row for key in edge):
+                values.update({key: int(row[key]) for key in edge})
+                if not values['edgeHits'] <= values['edgeBoxes'] <= values['projected']:
+                    raise ValueError('Inconsistent edge coverage')
         except (KeyError, ValueError) as error:
-            raise ValueError('Missing crowd plan counters') from error
+            raise ValueError('Missing or inconsistent crowd plan counters') from error
         target = plans if is_plan else entries
         if frame in target or min(values.values()) < 0:
             raise ValueError(f'Invalid crowd plan counters at frame {frame}')
@@ -1906,6 +1913,13 @@ def measure(args, scene, output, client, report):
                     report['crowd_entry'] = crowd_entry_report(renderer_lines, report['present_timing'], args.profile_crowd_entry)
                     if getattr(args, 'profile_crowd_plan', False):
                         report['crowd_plan'] = crowd_plan_report(renderer_lines, report['present_timing'])
+                    if getattr(args, 'profile_crowd_pipeline', None):
+                        if any(report[k]['frames'] != report['present_timing']['frames']
+                               for k in ('crowd_entry', 'crowd_plan', 'm2_admission', 'm2_pose')):
+                            raise ValueError('Incomplete crowd pipeline coverage')
+                        report['crowd_pipeline'] = args.profile_crowd_pipeline
+                        if report['m2_pose']['total']['unknown']:
+                            raise ValueError('Unverified pose bounds in the combined crowd audit')
                 if getattr(args, 'profile_crowd_visibility', False):
                     report['crowd_visibility'] = crowd_visibility(renderer_lines, report['present_timing'])
                     report['crowd_visibility']['early'] = early_crowd_visibility(renderer_lines, report['present_timing'])
@@ -2231,6 +2245,8 @@ def main():
     parser.add_argument('--timeout', type=int, help='Maximum client time per scene (default: 180s; two stress laps: 340s)')
     parser.add_argument('--profile-updates', action='store_true', help='Record DX9 geometry and GI update events')
     m2 = parser.add_mutually_exclusive_group()
+    m2.add_argument('--profile-crowd-pipeline', choices=('verify', 'run'),
+                    help='Audit or run grouped camera queries, early material admission and shared pose bounds together')
     m2.add_argument('--profile-m2-pages', choices=('verify', 'batch', 'rotate'),
                     help='Audit or combine adjacent M2 shadow casters on the private desktop')
     m2.add_argument('--profile-m2-pose', choices=('verify', 'reuse', 'rotate'),
@@ -2377,17 +2393,25 @@ def main():
     if args.profile_crowd_video:
         if args.resolution != '3840x2160':
             parser.error('--profile-crowd-video requires 3840x2160')
-        if not args.profile_crowd_entry:
+        if not args.profile_crowd_entry and not args.profile_crowd_pipeline:
             args.profile_crowd_visibility = True
-    if args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages:
+    if args.profile_m2_admission or args.profile_m2_pose or args.profile_m2_pages or args.profile_crowd_pipeline:
         if (args.case != 'x86-native' or args.desktop != 'private' or args.scene != ['crowd128'] or
                 args.resolution != '3840x2160' or args.effects != 1 or args.render_profile or
                 args.profile_crowd_entry or args.profile_crowd_visibility or args.shader_pixels):
             flag = '--profile-m2-admission' if args.profile_m2_admission else '--profile-m2-pose'
             if args.profile_m2_pages:
                 flag = '--profile-m2-pages'
+            if args.profile_crowd_pipeline:
+                flag = '--profile-crowd-pipeline'
             parser.error(flag + ' requires a private 4K x86-native crowd128 run with --effects 1')
         args.present_intervals = True
+    if args.profile_crowd_pipeline:
+        verify = args.profile_crowd_pipeline == 'verify'
+        args.profile_crowd_entry = 'verify' if verify else 'cull'
+        args.profile_crowd_plan = True
+        args.profile_m2_admission = 'verify' if verify else 'skip'
+        args.profile_m2_pose = 'verify' if verify else 'reuse'
     if args.profile_crowd_plan and (not args.profile_crowd_entry or args.desktop != 'private'):
         parser.error('--profile-crowd-plan requires --profile-crowd-entry on the private desktop')
     if args.profile_crowd_entry:

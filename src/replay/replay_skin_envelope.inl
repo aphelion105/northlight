@@ -15,7 +15,15 @@ template<bool Upper> inline float outwardNormal(float value){
 // blend. This is a bound on the ORIGINAL geometry; no shadow mesh is simplified.
 // All other programs retain the general interval evaluator.
 struct SkinEnvelope {
-    struct Bone {float low[3]={},high[3]={};bool used=false;};
+    struct Bone {
+        float low[3]={},high[3]={};bool used=false;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        bool validationOnly=false;
+#endif
+    };
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    bool cameraSupport=false;
+#endif
     Bone bones[75];unsigned usedBones=0,paletteEnd=0;unsigned char order[75]={}; /* used bones in first-use order */double sumLow=INFINITY,sumHigh=-INFINITY,maxPosition[4]={0,0,0,1};
     static bool supports(const NorthlightActorDeformation::Program& p){
         if((p.major!=2&&p.major!=3)||p.positionRegister>1||p.textureCoordinates||p.operations.size()!=18||p.inputs.size()!=3)return false;
@@ -68,8 +76,19 @@ struct SkinEnvelope {
         sumLow=std::min(sumLow,std::max(0.,sumLo));sumHigh=std::max(sumHigh,sumHi);
         for(unsigned axis=0;axis<3;++axis)maxPosition[axis]=std::max(maxPosition[axis],std::fabs(double(position[axis])));
         for(unsigned slot=0;slot<4;++slot){const auto index=unsigned(indices[slot]);auto& b=bones[index];
-            for(unsigned axis=0;axis<3;++axis){if(!b.used)b.low[axis]=b.high[axis]=position[axis];else{b.low[axis]=std::min(b.low[axis],position[axis]);b.high[axis]=std::max(b.high[axis],position[axis]);}}
-            if(!b.used){order[usedBones++]=static_cast<unsigned char>(index);paletteEnd=std::max(paletteEnd,index+1);b.used=true;}
+            bool first=!b.used;
+            if(first){order[usedBones++]=static_cast<unsigned char>(index);paletteEnd=std::max(paletteEnd,index+1);b.used=true;}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+            // A zero coefficient still reads the palette. Keep its membership,
+            // literal checks and arithmetic error bound, but it cannot enlarge
+            // the positive-weight convex hull of this vertex.
+            if(cameraSupport&&weights[slot]==0){
+                if(first)b.validationOnly=true;
+                continue;
+            }
+            if(b.validationOnly){first=true;b.validationOnly=false;}
+#endif
+            for(unsigned axis=0;axis<3;++axis){if(first)b.low[axis]=b.high[axis]=position[axis];else{b.low[axis]=std::min(b.low[axis],position[axis]);b.high[axis]=std::max(b.high[axis],position[axis]);}}
         }return true;
     }
     // supports() proves this kernel reads POSITION0, BLENDWEIGHT0 and
@@ -134,6 +153,10 @@ private:
     }
     template<bool Aligned,bool Export=false> bool evaluateImpl(const float* constants,const float* inverse,Bounds& output,bool(*shouldStop)(void*),void* stopContext,ReplayView* replay=nullptr)const{
         output={};if(!constants||!validBasis(inverse))return false;
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+        // Camera support never substitutes for the aligned replay envelope.
+        if(cameraSupport&&(Aligned||!(sumHigh>0)))return false;
+#endif
         if(!std::isfinite(sumLow)||!std::isfinite(sumHigh)||sumLow<0||sumHigh<sumLow||sumHigh>16)return false;
         double low[3]={INFINITY,INFINITY,INFINITY},high[3]={-INFINITY,-INFINITY,-INFINITY},magnitude[3]={};
         double largest[3][4]={};bool any=false;unsigned checkedBones=0;
@@ -163,6 +186,9 @@ private:
                 // Aligned bounds below compose the camera basis before extrema.
                 // Their view-axis box was discarded; keep only validation/maxima.
                 if constexpr(!Aligned){
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                    if(b.validationOnly)continue;
+#endif
 #if defined(__SSE2__)
                     // Pair X/Y with the same sum order. SSE min/max's second
                     // operand wins ties, as std::min/max's first operand does.
@@ -212,6 +238,9 @@ private:
             if((checkedBones++&7u)==0&&shouldStop&&shouldStop(stopContext))return false;any=true;
             for(unsigned axis=0;axis<3;++axis){const float* row=constants+4*(31+3*bone+axis);double lo=row[3],hi=row[3];
                 for(unsigned j=0;j<4;++j){if(!std::isfinite(row[j])||(row[j]!=0&&std::fabs(row[j])<std::numeric_limits<float>::min()))return false;largest[axis][j]=std::max(largest[axis][j],std::fabs(double(row[j])));}
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+                if(b.validationOnly)continue;
+#endif
                 if constexpr(!Aligned){for(unsigned j=0;j<3;++j){double x=double(row[j])*b.low[j],y=double(row[j])*b.high[j];lo+=std::min(x,y);hi+=std::max(x,y);}
                     low[axis]=std::min(low[axis],lo);high[axis]=std::max(high[axis],hi);}
             }

@@ -42,7 +42,15 @@ inline bool covered(const Box& box,const Box* emitted,unsigned count){
 
 template<unsigned Batch,unsigned Group> struct CoverageBatch {
     static_assert(Group<=8&&Batch%Group==0);
-    struct Input {Box box;Root root;unsigned index;};
+    struct Input {Box box;Root root;unsigned index;unsigned retry=0;};
+    // One visible rectangle can mask seven occluded neighbors. Keep proven
+    // cohorts together and give failed groups new neighbors on the next try.
+    // A previous result controls ordering only, never admission.
+    static unsigned retryOrder(unsigned index,unsigned frame){
+        std::uint32_t key=index+frame*0x9e3779b9u;
+        key^=key>>16;key*=0x7feb352du;key^=key>>15;
+        return key|1u;
+    }
     std::array<Input,Batch> entries;
     std::array<unsigned,Batch> order{};
     std::array<bool,Batch> emit{};
@@ -53,6 +61,7 @@ template<unsigned Batch,unsigned Group> struct CoverageBatch {
         // Keep related sections in the same query. Never change scene order.
         std::sort(order.begin(),order.begin()+size,[&](unsigned x,unsigned y){
             const auto& a=entries[x];const auto& b=entries[y];
+            if(a.retry!=b.retry)return a.retry<b.retry;
             if(a.root.known!=b.root.known)return a.root.known;
             if(a.root.xyz!=b.root.xyz)return a.root.xyz<b.root.xyz;
             return a.index<b.index;

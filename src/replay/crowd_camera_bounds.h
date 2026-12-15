@@ -17,8 +17,16 @@ struct Box {
         if(!valid())return {};
         return {left-3,top-3,right+3,bottom+3,z-.00004f};
     }
+    // At the viewport edge no samples exist beyond the clip rectangle.
+    // Keep the entire padding everywhere else, including on the inner edge.
+    template<class Viewport> Box clipped(const Viewport& vp)const{
+        if(!valid())return {};
+        const Box b{std::max(left,float(vp.X)),std::max(top,float(vp.Y)),
+                    std::min(right,float(vp.X)+vp.Width),std::min(bottom,float(vp.Y)+vp.Height),z};
+        return b.valid()?b:Box{};
+    }
 };
-template<class Bounds,class Viewport> Box project(const Bounds& b,const float* c,const Viewport& vp){
+template<class Bounds,class Viewport> Box project(const Bounds& b,const float* c,const Viewport& vp,bool clip=false){
     if(!b.valid||!c||!vp.Width||!vp.Height||vp.Width>16384||vp.Height>16384||
        vp.X>16384||vp.Y>16384||!(0<=vp.MinZ&&vp.MinZ<vp.MaxZ&&vp.MaxZ<=1))return {};
     for(unsigned i=0;i<3;++i)
@@ -39,8 +47,9 @@ template<class Bounds,class Viewport> Box project(const Bounds& b,const float* c
     const double r=x(std::max(b.high[0]/nearW,b.high[0]/farW));
     const double t=y(std::max(b.high[1]/nearW,b.high[1]/farW));
     const double d=y(std::min(b.low[1]/nearW,b.low[1]/farW));
-    if(l<vp.X||r>vp.X+vp.Width||t<vp.Y||d>vp.Y+vp.Height)return {};
-    return {float(std::floor(l)-2),float(std::floor(t)-2),float(std::ceil(r)+2),float(std::ceil(d)+2),
-            float(vp.MinZ+depth*(double(vp.MaxZ)-vp.MinZ)-.00002)};
+    if(!clip&&(l<vp.X||r>vp.X+vp.Width||t<vp.Y||d>vp.Y+vp.Height))return {};
+    const Box padded{float(std::floor(l)-2),float(std::floor(t)-2),float(std::ceil(r)+2),float(std::ceil(d)+2),
+                     float(vp.MinZ+depth*(double(vp.MaxZ)-vp.MinZ)-.00002)};
+    return clip?padded.clipped(vp):padded;
 }
 }

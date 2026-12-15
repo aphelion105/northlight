@@ -108,6 +108,23 @@ handed a validated pose to a retained packet. `seededBounds` counts all
 eligible material and camera bounds converted by the replay worker for
 shadow and light consumers. The two populations can differ.
 
+### Check the combined crowd path
+
+Replace `--profile-crowd-visibility` in the private x86 command with
+`--profile-crowd-pipeline verify`. This runs grouped camera queries,
+material admission and pose comparison together. The benchmark checks
+the four reports for the same Present window. A separate bounded cache
+can rebuild a missing pose reference for comparison only. The audit
+fails if any offered pose still lacks a reference.
+
+After verification use `--profile-crowd-pipeline run` with a fresh output
+directory. This enables all three shortcuts. Keep the same DLL for
+controls and omit the pipeline option. Add `--profile-crowd-video` in
+a separate recording run. The camera planner starts in the world depth
+band and reorders only query rectangles. The `edgeBoxes` and `edgeHits`
+counters describe viewport clipping and zero-sample coverage. A failed
+group changes the next grouping without authorizing any draw skip.
+
 ### Check early material admission
 
 Use the private 4K command above with `--profile-m2-admission verify`

@@ -5610,7 +5610,7 @@ public:
            !applied&&!failed&&enabled&&world&&autoBump&&!hdr.active&&!spellQueryN&&!spellQueryUnknown&&
            mirrorState.vertexShaderKnown&&mirrorState.vertexShader&&classifyVs(mirrorState.vertexShader).skinned&&
            (drawRenderState(D3DRS_COLORWRITEENABLE)&7)&&drawRenderState(D3DRS_ZENABLE)==D3DZB_TRUE&&
-           worldDepthBound()&&!earlyCrowd.begin(real,frame,early)){failed=true;return E_FAIL;}
+           worldDepthBound()&&!earlyCrowd.begin(real,frame,early,[&]{return knownWorldViewport();})){failed=true;return E_FAIL;}
         if(early.beforeCapture&&t==D3DPT_TRIANGLELIST&&
 #ifdef NORTHLIGHT_WATER
            !(cooperativeWater.sceneryPoses&&cooperativeWater.sceneryPoses->waiting)&&

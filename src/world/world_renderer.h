@@ -4267,9 +4267,9 @@ public:
         }
         if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)return;
         auto& probe=NorthlightPoseBounds::probe;
-        logf("M2_POSE frame=%u active=%u offered=%u compared=%u unknown=%u conflicts=%u reused=%u failed=%u checked=%u skin=%u computed=%u published=%u received=%u same=%u stamp=%u accepted=%u",
+        logf("M2_POSE frame=%u active=%u offered=%u compared=%u unknown=%u conflicts=%u reused=%u failed=%u recovered=%u checked=%u skin=%u computed=%u published=%u received=%u same=%u stamp=%u accepted=%u",
              frame,unsigned(NorthlightPoseBounds::reuse(frame)),poseStats.offered,poseStats.compared,
-             poseStats.unknown,poseStats.conflicts,poseStats.reused,poseStats.failed,
+             poseStats.unknown,poseStats.conflicts,poseStats.reused,poseStats.failed,poseStats.recovered,
              probe.checked,probe.skin,probe.computed,probe.published,probe.received,probe.same,probe.stamp,probe.accepted);
         poseStats={};probe={};
     }

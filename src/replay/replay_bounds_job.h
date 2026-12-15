@@ -37,10 +37,10 @@ struct Item {
 };
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
 struct PoseStats {
-    unsigned offered=0,compared=0,unknown=0,conflicts=0,reused=0,failed=0;
+    unsigned offered=0,compared=0,unknown=0,conflicts=0,reused=0,failed=0,recovered=0;
     void add(const PoseStats& other){
         offered+=other.offered;compared+=other.compared;unknown+=other.unknown;
-        conflicts+=other.conflicts;reused+=other.reused;failed+=other.failed;
+        conflicts+=other.conflicts;reused+=other.reused;failed+=other.failed;recovered+=other.recovered;
     }
     void evaluate(Item& item,const float* inverse,bool verify){
         if(!item.replay.ready()||!item.owner||!item.prepared)return;
@@ -59,6 +59,29 @@ struct PoseStats {
         item.bounds=box;item.work.kind=NorthlightReplayBounds::WorkKind::Cheap;
         item.work.skin=item.replay.paletteEnd!=0;item.work.weightedPaletteEnd=item.replay.paletteEnd;
         item.work.paletteSpan=item.replay.paletteSpan;item.work.paletteFirst=item.replay.paletteFirst;++reused;
+    }
+    // The production schedule can exhaust its budget before an offered
+    // packet gets a reference. Rebuild only those references in a private,
+    // bounded cache. Never publish audit results to a draw or the live cache.
+    void verifyFrame(std::vector<Item>& items,const float* inverse,const std::atomic<bool>* cancel=nullptr){
+        using namespace NorthlightReplayBounds;
+        std::unique_ptr<EnvelopeCache> reference;
+        Budget budget{0,0,131072,4194304};
+        for(auto& item:items){
+            if(!item.replay.ready()||!item.owner||!item.prepared)continue;
+            if(!item.bounds.valid&&item.constants&&(!cancel||!cancel->load(std::memory_order_relaxed))){
+                if(!reference){
+                    reference=std::make_unique<EnvelopeCache>();
+                    reference->beginFrame(false,items.size(),true,true,true);
+                }
+                Item check=item;check.work={};
+                if(reference->calculatePrepared(*item.prepared,*item.owner,item.owner,item.constants,inverse,
+                     budget,check.bounds,EnvelopeCache::Stage::All,&check.work)==Status::Valid&&check.bounds.valid){
+                    ++recovered;evaluate(check,inverse,true);continue;
+                }
+            }
+            evaluate(item,inverse,true);
+        }
     }
 };
 #endif
@@ -154,7 +177,7 @@ inline Totals schedule(NorthlightReplayBounds::Cache& cache,std::vector<Item>& i
     if(t.buildVisited||cache.hasPendingBuild())NorthlightReplaySchedule::finishCold(count,cache.buildStart(count),cache,cheapBudget,heavyBudget,buildBudget,live,visit,cold);
     t.boundVertices=buildBudget.vertices;t.boundOperations=cheapBudget.operations+heavyBudget.operations+buildBudget.operations;
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
-    if(verify)for(auto& item:items)t.poses.evaluate(item,inverseView,true);
+    if(verify)t.poses.verifyFrame(items,inverseView,cancel);
 #endif
     return t;
 }

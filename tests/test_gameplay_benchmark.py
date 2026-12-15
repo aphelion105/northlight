@@ -1238,6 +1238,10 @@ class StressRouteTests(unittest.TestCase):
         verify = dict(first_present=15, last_present=15)
         pair = dict(first_present=15, last_present=16)
         self.assertEqual(bench.m2_pose_report([host, row], verify, 'verify')['total']['compared'], 3)
+        retried = bench.m2_pose_report([host, row + ' recovered=2'], verify, 'verify')
+        self.assertEqual(retried['total']['recovered'], 2)
+        with self.assertRaises(ValueError):
+            bench.m2_pose_report([host, row + ' recovered=4'], verify, 'verify')
         self.assertEqual(bench.m2_pose_report([host, control, reuse], pair, 'rotate')['total']['reused'], 4)
         for bad in ([row], [host], [host, row, row], [host, control], [host, row.replace('unknown=1', 'unknown=2')],
                     [host, row.replace('compared=3 unknown=1', 'compared=0 unknown=4')],
@@ -1248,6 +1252,20 @@ class StressRouteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.m2_pose_report(bad, pair, 'rotate')
 
+    def test_combined_crowd_probe_is_private_and_isolated(self):
+        argv = ['benchmark_gameplay.py', '--case', 'x86-native', '--output', 'unused',
+                '--scene', 'crowd128', '--resolution', '3840x2160', '--effects', '1',
+                '--profile-crowd-pipeline', 'run']
+        for extra in ([], ['--desktop', 'private', '--render-profile'],
+                      ['--desktop', 'private', '--profile-crowd-entry', 'verify'],
+                      ['--desktop', 'private', '--profile-m2-pages', 'batch']):
+            with (self.subTest(extra=extra), patch.object(sys, 'argv', argv + extra),
+                  patch.object(sys, 'stderr', new_callable=StringIO) as stderr):
+                with self.assertRaises(SystemExit) as error:
+                    bench.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--profile-crowd-pipeline', stderr.getvalue())
+
     def test_crowd_plan_requires_matching_queries_and_pose_transfers(self):
         timing = dict(first_present=101, last_present=131)
         entry = 'CROWD_ENTRY frame=107 queries=2 issued=6 retained=1'
@@ -1256,6 +1274,12 @@ class StressRouteTests(unittest.TestCase):
         self.assertEqual(report['removed_fraction'], 2 / 6)
         self.assertEqual(report['total']['poseTransfers'], 1)
         self.assertEqual(report['total']['seededBounds'], 4)
+        edge = plan + ' projected=5 edgeBoxes=3 edgeHits=2'
+        self.assertEqual(bench.crowd_plan_report([entry, edge], timing)['total']['edgeHits'], 2)
+        for bad in (edge.replace('edgeHits=2', 'edgeHits=4'), edge.replace('projected=5', 'projected=2'),
+                    edge.replace(' edgeHits=2', '')):
+            with self.assertRaises(ValueError):
+                bench.crowd_plan_report([entry, bad], timing)
         for rows in ([], [entry], [plan], [entry, plan, plan], [entry, plan.replace('107', '108')],
                      [entry, plan.replace('batches=1', 'batches=0')],
                      [entry, plan.replace('removedRects=2', 'removedRects=5')],

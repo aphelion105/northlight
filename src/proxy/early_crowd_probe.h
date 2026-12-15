@@ -86,7 +86,10 @@ class NorthlightEarlyCrowdProbe {
                 const unsigned first=k*Batch+Lead;
                 for(unsigned j=first;j<std::min(first+Batch,Capacity);++j){
                     const auto& s=pass.slots[j];
-                    if(s.proposal.valid())b.entries[b.size++]={s.proposal,s.root,j};
+                    if(s.proposal.valid()){
+                        const bool retry=s.leader<Capacity&&!pass.slots[s.leader].occluded;
+                        b.entries[b.size++]={s.proposal,s.root,j,retry?Coverage::retryOrder(j,frame):0u};
+                    }
                 }
             }
             planned=frame;pending=true;
@@ -96,6 +99,8 @@ class NorthlightEarlyCrowdProbe {
     };
     std::unique_ptr<Planner> planner;
     unsigned plannedBatches=0,removedRects=0,sharedRoots=0,poseTransfers=0;
+    unsigned edgeBoxes=0,edgeHits=0;
+    unsigned proposalCount=0,missingBatch=0,missDepth=0,missScreen=0,headBoxes=0;
     const unsigned stride=trial==Trial::Off?Stride:1;
     unsigned phase=0,pending=0,expected=0,retained=0,skipped=0;
     std::vector<unsigned> checked;
@@ -187,6 +192,7 @@ class NorthlightEarlyCrowdProbe {
         const unsigned end=std::min(unsigned(slots.size()),first+Batch/stride);
         while(first<end&&!slots[first].proposal.valid())++first;
         if(first>=end)return true;
+        if(phase==Individual)for(auto i=first;i<end;++i)proposalCount+=slots[i].proposal.valid();
         D3DVIEWPORT9 viewport;
         UINT offset=0,streamStride=0,freq=0;
         using NorthlightDrawSnapshot::Ref;
@@ -198,7 +204,7 @@ class NorthlightEarlyCrowdProbe {
            !(viewport.MaxZ>viewport.MinZ)||FAILED(d->GetStreamSourceFreq(0,&freq))||freq!=1||
            FAILED(d->GetStreamSource(0,stream.out(),&offset,&streamStride))||!stream.p||
            FAILED(d->GetVertexDeclaration(decl.out()))||!decl.p||FAILED(d->GetVertexShader(oldVS.out()))||
-           !oldVS.p||FAILED(d->GetPixelShader(oldPS.out())))return true;
+           !oldVS.p||FAILED(d->GetPixelShader(oldPS.out()))){++missingBatch;return true;}
         const auto batch=(first-Lead)/Batch;
         const auto* plan=planner&&planner->usable&&phase==Packed?&planner->batches[batch]:nullptr;
         unsigned indices[Batch],used=0;
@@ -206,6 +212,9 @@ class NorthlightEarlyCrowdProbe {
             const auto& b=slots[i].proposal;
             if(b.valid()&&b.z>viewport.MinZ&&b.z<viewport.MaxZ&&b.left>=viewport.X&&b.top>=viewport.Y&&
                b.right<=viewport.X+viewport.Width&&b.bottom<=viewport.Y+viewport.Height)indices[used++]=i;
+            else if(phase==Individual&&b.valid()){
+                if(b.z<=viewport.MinZ||b.z>=viewport.MaxZ)++missDepth;else ++missScreen;
+            }
         }
         if(!used)return true;
         // A viewport change or a lost proposal invalidates the entire group.
@@ -300,6 +309,9 @@ public:
         if(full()&&std::getenv("NORTHLIGHT_CROWD_PLAN")){
             planner.reset(new(std::nothrow) Planner);
             if(planner&&!planner->jobs.start(4))planner.reset();
+#if !defined(_WIN64)
+            if(planner)envelopes.enableCameraSupport();
+#endif
         }
     }
     bool full()const{return trial!=Trial::Off;}
@@ -326,7 +338,7 @@ public:
         bool active()const{return index<Capacity;}
         bool beforeCapture=false,zero=false;
     };
-    bool begin(IDirect3DDevice9* d,unsigned frame,Sample& sample){
+    template<class InWorld> bool begin(IDirect3DDevice9* d,unsigned frame,Sample& sample,InWorld inWorld){
         if(source!=frame||!phase){
             phase=full()?(!phase||source+1!=frame||frame%128==0?Plan:phase==Plan?Individual:Packed):frame%Period;
             if(phase==Plan||source+1!=frame){
@@ -342,7 +354,8 @@ public:
                 }
             }
             source=frame;ordinal=retained=skipped=singles=weighted=0;
-            plannedBatches=removedRects=sharedRoots=poseTransfers=0;
+            plannedBatches=removedRects=sharedRoots=poseTransfers=edgeBoxes=edgeHits=0;
+            proposalCount=missingBatch=missDepth=missScreen=headBoxes=0;
             if(planner)planner->begin(frame);
             auto& pass=active();pass.stats={};
             if(phase!=Plan)pass.source=frame;
@@ -350,8 +363,11 @@ public:
             budget={0,0,full()?131072u:65536u,4194304};
         }
         auto& pass=active();
-        const unsigned n=ordinal++;
         ++pass.stats.eligible;
+        // The first actor-shaped shader can belong to a different depth
+        // band. Do not spend the first query batch on that viewport.
+        if(planner&&!ordinal&&!inWorld())return true;
+        const unsigned n=ordinal++;
         if(n>=pass.slots.size()*stride)return true;
         if(phase!=Plan&&n%Batch==0&&!issue(d,(n+Lead)/stride,pass))return false;
         if(n%stride==(frame/Period)%stride){
@@ -389,11 +405,16 @@ public:
         if(!projection&&FAILED(d->GetVertexShaderConstantF(2,rows,4)))return;
         if(mirror.active()&&mirror.viewportKnown)vp=mirror.viewport;
         else if(FAILED(d->GetViewport(&vp)))return;
-        const auto box=NorthlightCrowdCamera::project(view,projection?projection[0]:rows,vp);
+        const auto box=NorthlightCrowdCamera::project(view,projection?projection[0]:rows,vp,bool(planner));
         if(!box.valid())return;
         ++stats.projected;
+        const auto expanded=box.predict();
+        const auto proposal=planner?expanded.clipped(vp):expanded;
+        const bool atEdge=planner&&proposal.valid()&&!proposal.contains(expanded);
+        edgeBoxes+=atEdge;
         if(phase==Plan){
-            slot.proposal=box.predict();
+            slot.proposal=proposal;
+            headBoxes+=sample.index<Lead&&proposal.valid();
             if(planner){
                 const auto* rows=mirror.borrowKnownVertexFloats(31,3);
                 slot.root=NorthlightCrowdCamera::Root::read(rows?rows[0]:nullptr);
@@ -407,14 +428,16 @@ public:
         if(planner){
             const auto* root=mirror.borrowKnownVertexFloats(31,3);
             packed.slots[sample.index].root=NorthlightCrowdCamera::Root::read(root?root[0]:nullptr);
-            if(reuse&&reuse->mesh&&reuse->declaration&&mirror.heldByThisThread()&&mirror.active()){
+            // Only single-transform packets keep exactly the ordinary view bound.
+            if(id&&!id->single.parts.empty()&&reuse&&reuse->mesh&&reuse->declaration&&mirror.heldByThisThread()&&mirror.active()){
                 auto stamp=mirror.constantEpoch.stamp(true);stamp.held=true;
                 if(reuse->pose.bind(stamp,reuse->mesh.get(),vs,reuse->declaration))reuse->pose.bounds=view;
             }
         }
         slot.candidate=true;
+        edgeHits+=atEdge;
         if(!full())++stats.candidates;
-        if(phase==Individual||full())packed.slots[sample.index].proposal=box.predict();
+        if(phase==Individual||full())packed.slots[sample.index].proposal=proposal;
     }
     template<class State> bool reject(const Sample& sample,State state){
         const auto& s=active().slots[sample.index];
@@ -466,8 +489,10 @@ public:
                     }
                 }
                 if(phase==Individual||phase==Packed)planner->schedule(source,packed);
-                log("CROWD_PLAN frame=%u batches=%u sharedRoots=%u removedRects=%u poseTransfers=%u seededBounds=%u",
-                    source,plannedBatches,sharedRoots,removedRects,poseTransfers,seeded);
+                if(phase!=Packed)log("CROWD_DISTRIBUTION frame=%u phase=%u projected=%u head=%u available=%u missedBatch=%u depth=%u screen=%u issued=%u",
+                      source,phase,s.projected,headBoxes,proposalCount,missingBatch,missDepth,missScreen,s.issued);
+                log("CROWD_PLAN frame=%u batches=%u sharedRoots=%u removedRects=%u poseTransfers=%u seededBounds=%u projected=%u edgeBoxes=%u edgeHits=%u",
+                    source,plannedBatches,sharedRoots,removedRects,poseTransfers,seeded,s.projected,edgeBoxes,edgeHits);
             }
             log("CROWD_ENTRY frame=%u eligible=%u queries=%u issued=%u ready=%u hidden=%u bounded=%u candidates=%u skipped=%u retained=%u single=%u weighted=%u errors=%u",
                 source,s.eligible,s.queries,s.issued,s.ready,s.hidden,s.bounded,s.candidates,skipped,retained,singles,weighted,s.errors);
