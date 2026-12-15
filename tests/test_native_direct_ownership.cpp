@@ -245,10 +245,28 @@ int main(){
              float expected[60],actual[60];
              std::memcpy(expected,original,sizeof original);std::memcpy(actual,original,sizeof original);
              NorthlightNativeDirect::ownExtraBank(terrain,expected,view,camera,sources.data(),count);
+             if(!terrain){
+                 const bool same=!std::memcmp(expected,original,sizeof expected);
+                 assert(owners.preservesModel(original,view,camera)==same);
+                 assert(owners.preservesModel(original,view,camera)==same);
+                 assert(!std::memcmp(actual,original,sizeof original));
+             }
              owners.apply(terrain,actual,view,camera);
              assert(!std::memcmp(expected,actual,sizeof actual));
          };
          compare();compare();
+         if(!terrain){
+             assert(!owners.preservesModel(nullptr,view,camera));
+             assert(!owners.preservesModel(original,view,camera));
+             const auto saved=sources;
+             sources[0].ownerGain=sources[1].ownerGain=0;
+             sources[2].ownerGain=1;original[24]+=80;
+             owners.rebuild(sources,count);compare();
+             assert(owners.preservesModel(original,view,camera));
+             original[24]-=80;compare();
+             assert(!owners.preservesModel(original,view,camera));
+             sources=saved;owners.rebuild(sources,count);
+         }
          view[12]=12;compare();view[12]=0;compare();
          camera[0]=18;compare();camera[0]=0;compare();
          original[terrain?4:0]+=.25f;compare();original[terrain?4:0]-=.25f;compare();

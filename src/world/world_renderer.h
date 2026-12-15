@@ -671,7 +671,7 @@ private:
     void* nativeSamplerContext=nullptr;bool(*nativeSamplerReader)(void*,DWORD,unsigned,DWORD*)=nullptr;
     NorthlightNativeLights::Snapshot nativeDirectScene;unsigned nativeDirectFrame=~0u;
     NorthlightNativePointSubmit nativePointSubmit;
-    bool nativeExtraRequested=false;
+    bool nativeExtraRequested=false,nativeFullModel=false;
     struct NativeDirectBinding {
         const NorthlightNativeLights::Point* native=nullptr;const NorthlightLocalLights::Light* authored=nullptr;NorthlightNativeLocalDraw light;
         NorthlightNativeLights::Point observed{};bool drawWitness=false;
@@ -2716,7 +2716,7 @@ public:
             if(token&0x80000000u)++nativeDiagnosticWmoImages;}}catch(...){}
         const HRESULT result=submit();if(nativeDiagnosticCapture)nativeDiagnosticCapture->nativeAfter(token,0,result,terrain?"native-terrain-without-proven-point-bank":"native-wmo-without-proven-point-bank");return result;
     }
-    void requestNativeExtra(bool value){nativeExtraRequested=value;}
+    void requestNativeExtra(bool value,bool fullModel){nativeExtraRequested=value;nativeFullModel=fullModel;}
     bool ownsNativeExtra()const{return nativePointSubmit.ownsExtra()&&nativeExtraOwners.active();}
     void nativeExtraRgb(bool terrain,float* bank){
         if(nativePointSubmit.ownsExtra())nativeExtraOwners.apply(terrain,bank,context.inverseView,context.camera);
@@ -2825,6 +2825,14 @@ public:
         bool bankHit=false;const auto& bankMatch=nativeDirectBankMemo.resolve(bank,shader->second,context.inverseView,context.camera,nativeDirectBindings.data(),nativeDirectBindingCount,bankHit);
         if(nativeTelemetry){if(bankHit)++nativeDirectBankHits;else ++nativeDirectBankMisses;}
         const auto& nativeValues=bankMatch.values;const auto& nativeValid=bankMatch.valid;const auto& nativeBindings=bankMatch.bindings;
+        // With no base match there is no cube or RGB change in c17..20.
+        // Only an unrestricted model bank can be tested before slot masking.
+        // Keep private materials, diagnostic counters and nested owners intact.
+        if(!bankMatch.matchedMask&&!terrainReceiver&&cached&&nativeFullModel&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+           !prepared&&!pom&&!displacement&&!coverage&&!nativePointSubmit.ownsExtra()){
+            const auto* extra=mirror->borrowKnownVertexFloats(236,11);
+            if(extra&&nativeExtraOwners.preservesModel(extra[0],context.inverseView,context.camera))return submit();
+        }
         float ownedRGB[16],originalRGB[16];unsigned ownerMask=0;
         const auto owner=nativePointOwners.find(sourceVS);
         const bool canOwn=!privateMismatch&&(!prepared||pom||displacement)&&owner!=nativePointOwners.end()&&owner->second;

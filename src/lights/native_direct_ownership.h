@@ -158,23 +158,35 @@ public:
         }
         index_.rebuild(owners_.data(),count_);
     }
-    void apply(bool terrain,float* bank,const float* view,const float* camera){
-        if(!active()||!bank||!view||!camera)return;
-        // The eligibility check and the draw often use the same bank. Model
-        // banks have 11 registers, terrain banks have 15. Compare every bit.
+private:
+    bool modelUnchanged_=false;
+    void resolve(bool terrain,const float* bank,const float* view,const float* camera){
+        // The model test and the draw share this result. A rebuild clears
+        // words_, and changes to any input invalidate both decisions.
         const unsigned words=terrain?60:44;
         const auto bytes=words*sizeof(float);
         if(words_==words&&!NorthlightMem::compare(input_,bank,bytes)&&
-           !NorthlightMem::compare(view_,view,sizeof view_)&&!NorthlightMem::compare(camera_,camera,sizeof camera_)){
-            std::memcpy(bank,output_,bytes);
-            return;
-        }
+           !NorthlightMem::compare(view_,view,sizeof view_)&&!NorthlightMem::compare(camera_,camera,sizeof camera_))return;
         std::memcpy(input_,bank,bytes);
         std::memcpy(view_,view,sizeof view_);
         std::memcpy(camera_,camera,sizeof camera_);
-        ownExtraBank(terrain,bank,view,camera,owners_.data(),count_,&index_);
         std::memcpy(output_,bank,bytes);
+        ownExtraBank(terrain,output_,view,camera,owners_.data(),count_,&index_);
+        // Only c236..239 can change in a model bank.
+        modelUnchanged_=!terrain&&!NorthlightMem::compare(input_,output_,16*sizeof(float));
         words_=words;
+    }
+public:
+    bool preservesModel(const float* bank,const float* view,const float* camera){
+        if(!bank||!view||!camera)return false;
+        if(!active())return true;
+        resolve(false,bank,view,camera);
+        return modelUnchanged_;
+    }
+    void apply(bool terrain,float* bank,const float* view,const float* camera){
+        if(!active()||!bank||!view||!camera)return;
+        resolve(terrain,bank,view,camera);
+        std::memcpy(bank,output_,words_*sizeof(float));
     }
 };
 inline bool uniqueAuthoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native* values,const bool* valid,unsigned count,unsigned slot){

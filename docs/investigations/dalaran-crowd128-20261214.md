@@ -1085,6 +1085,43 @@ Across 310 downsampled 1920 × 1080 frames the peak transient count was
 animated equipment and moving glow with intact character silhouettes.
 This stationary-camera check cannot exclude small or sustained errors.
 
+### Rejecting unchanged local light work
+
+The eight-light shader was already bound for the measured model draws.
+During 369 measured frames, about 3,085 extra-bank handoffs per frame
+reached the lighting check. Only 267 of them changed constants on average.
+There were no vertex shader swaps to combine with normal output.
+
+The streamed native x86 path now tests a full model bank when none of the
+base lights match. The existing owner calculation supplies both the test
+and any replacement RGB values. Reuse requires identical c236–246, view
+and camera bits within one binding generation. A hit avoids the receiver
+and raster checks only if ownership leaves the RGB values intact. Limited
+banks, terrain, private materials, missing mirror rows, nested ownership
+and diagnostic draws retain the full path. Equipment emitters, shadows
+and the original draw are independent of this decision.
+
+An instrumented run compared 3,342,549 predicted unchanged handoffs with
+the normal submission across the launch, with zero disagreements.
+The timed window averaged 2,574 confirmed handoffs per frame. In three
+further launches, alternating 16-frame blocks yielded 31 complete pairs.
+Excluding the first three frames per block left 403 intervals per arm.
+The shortcut won 21 pairs and reduced mean time from 27.562 to 27.386 ms.
+
+Four separate private launches compared the default path with `73bb7352`
+in candidate, control, control, candidate order. All used native x86 D3D9,
+3840 × 2160, Quality, one sample, unlimited FPS, `gxFixLag=1`, effects
+enabled, the stationary noon camera and 128 equipped actors. No recording,
+RenderProfile or camera culling trial was active.
+
+| Version | Present intervals | FPS | Mean ms | Median ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 738 | 36.994 | 27.032 | 26.795 | 28.620 |
+| Shared light decision | 750 | 37.538 | 26.639 | 26.508 | 28.419 |
+
+Both experiments favored the shortcut. Their different effect sizes
+make the exact gain uncertain. Neither result reaches 55 FPS.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

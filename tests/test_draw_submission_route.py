@@ -42,6 +42,7 @@ struct Args{NorthlightDrawSnapshot::Draw draw;const void* indices=nullptr;D3DFOR
 }
 namespace NorthlightWaterRenderer {enum UserPointer{NoUserPointer,UserVertices,UserVerticesAndIndices};}
 namespace NorthlightNativeMoreLightShader {enum class Kind{None,Model};}
+namespace NorthlightBackend {enum class Kind{Native};}
 namespace NorthlightSpellLayer {
 struct DrawArgs{
     template<class... T> static int primitive(T...){return 1;}
@@ -99,7 +100,10 @@ struct Model {
     bool ownsNativeExtra()const{return false;}
     bool peekVertexShader(IDirect3DVertexShader9*& out){out=&source;return true;}
     auto kind(IDirect3DVertexShader9*){return NorthlightNativeMoreLightShader::Kind::Model;}
-    void requestNativeExtra(bool){}
+    unsigned modelLimit=8;
+    bool streamStats=true;
+    NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Native;
+    void requestNativeExtra(bool,bool){}
     void nativeExtraRgb(bool,float*){}
     template<class... T> bool keepsModelState(T...){return true;}
     IDirect3DVertexShader9* expandedMaterialVertex(IDirect3DVertexShader9*,IDirect3DVertexShader9*,IDirect3DVertexShader9*){return nullptr;}

@@ -5550,7 +5550,9 @@ public:
     template<class Draw> HRESULT submitGameDraw(UINT count,bool& nativeSky,bool* skyCaptured,Draw submit,
                                                const NorthlightDrawSnapshot::Draw* ordered=nullptr){
         const auto kind=nativeMoreLights?nativeMoreLights->kind(mirrorState.vertexShader):NorthlightNativeMoreLightShader::Kind::None;
-        if(world)world->requestNativeExtra(kind!=NorthlightNativeMoreLightShader::Kind::None);
+        if(world)world->requestNativeExtra(kind!=NorthlightNativeMoreLightShader::Kind::None,
+            kind==NorthlightNativeMoreLightShader::Kind::Model&&nativeMoreLights->modelLimit==8&&
+            sizeof(void*)==4&&streamStats&&selectedBackend==NorthlightBackend::Kind::Native);
         const auto handoff=[&](bool terrain,float* bank){if(world)world->nativeExtraRgb(terrain,bank);};
         const auto expanded=[&](auto draw)->HRESULT{if(!nativeMoreLights)return draw();
             const HRESULT result=nativeMoreLights->draw(kind,&mirrorState,handoff,draw,world&&world->ownsNativeExtra());
