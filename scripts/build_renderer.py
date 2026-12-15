@@ -23,6 +23,7 @@ DLL = northlight_paths.RENDERER / 'frd9.dll'
 DEV_DLL = northlight_paths.RENDERER / 'frd9-dev-tuning.dll'  # the dev variant never overwrites frd9.dll
 STAND_DLL = northlight_paths.RENDERER / 'frd9-stand-replay.dll'
 PROFILE_DLL = northlight_paths.RENDERER / 'frd9-profile.dll'
+OFFSCREEN_DLL = northlight_paths.RENDERER / 'frd9-offscreen.dll'
 
 def source_identity(repo=northlight_paths.REPO):
     digest = hashlib.sha256()
@@ -171,6 +172,7 @@ def main(argv=None):
     parser.add_argument('--dev-tuning', action='store_true', help='developer zone-tuning variant (frd9-dev-tuning.dll)')
     parser.add_argument('--stand-replay', action='store_true', help='imported-input stand variant (frd9-stand-replay.dll)')
     parser.add_argument('--profile-symbols', action='store_true', help='optimized build with symbols for profiling')
+    parser.add_argument('--offscreen', action='store_true', help='x86 native private desktop host without draw probes')
     parser.add_argument('--x64', action='store_true', help='standalone AMD64 D3D9 proxy in out/x64-proxy/')
     parser.add_argument('--x86-on12', action='store_true', help='standalone 32-bit D3D9On12 proxy in out/x86-on12-proxy/')
     parser.add_argument('--native-static', action='store_true', help='source-linked AMD64 static library')
@@ -183,6 +185,8 @@ def main(argv=None):
     native_static = arguments.native_static
     x64 = arguments.x64 or native_static
     x86_on12 = arguments.x86_on12
+    if arguments.offscreen and (x64 or x86_on12 or profile_symbols or dev_tuning or stand_replay):
+        raise SystemExit('--offscreen builds a separate x86 timing DLL.')
     if x86_on12 and (x64 or dev_tuning or stand_replay or profile_symbols):
         raise SystemExit('--x86-on12 builds a separate 32-bit comparison proxy.')
     if x64 and (dev_tuning or stand_replay or (native_static and profile_symbols)):
@@ -300,6 +304,8 @@ def main(argv=None):
         raise SystemExit("Parallax shaders differ from the offline build.")
     from build_renderer_assets import prepare, FILENAME, built_path
     output_dll = PROFILE_DLL if profile_symbols else STAND_DLL if stand_replay else DEV_DLL if dev_tuning else DLL
+    if arguments.offscreen:
+        output_dll = OFFSCREEN_DLL
     exports = northlight_paths.src('frd9.def')
     if x64 or x86_on12:
         output_dll = northlight_paths.out() / ('x64-profile-proxy' if x64 and profile_symbols else 'x64-proxy' if x64 else 'x86-on12-proxy') / 'd3d9.dll'
@@ -356,6 +362,8 @@ def main(argv=None):
                 '-DNORTHLIGHT_X86_SNAPSHOT_COPY=1', str(copy)]
     if profile_symbols:
         command[command.index('-shared'):command.index('-shared')] = ['-g', '-DNORTHLIGHT_PROFILE_BUILD=1']
+    if arguments.offscreen:
+        command.insert(command.index('-shared'), '-DNORTHLIGHT_OFFSCREEN_HOST=1')
     if dev_tuning:
         # Developer-only zone tuning (scripts/dev_tuning/). The DLL carries a marker that renderer/build_packages.py refuses.
         command.insert(command.index('-luser32'), '-DNORTHLIGHT_DEV_TUNING=1')

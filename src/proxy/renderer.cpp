@@ -233,9 +233,10 @@ template<class T> static uint64_t shaderHash(T* shader, std::vector<DWORD>& word
 #include "model_packet_trial.h"
 #endif
 #include "crowd_probe_movie.h"
-#ifndef _WIN64
-#include "private_d3d9_host.h"
 #endif
+#if !defined(_WIN64) && (defined(NORTHLIGHT_PROFILE_BUILD) || defined(NORTHLIGHT_OFFSCREEN_HOST))
+#define NORTHLIGHT_PRIVATE_HOST 1
+#include "private_d3d9_host.h"
 #endif
 #include "native_canopy_lighting.h"
 #include "frame_parity_capture.h"
@@ -5965,7 +5966,7 @@ static const char* tclCallerModule(void* address){
 class Factory final : public ForwardIDirect3D9 {
     LONG refs=1;
 public:
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_PRIVATE_HOST
     std::unique_ptr<NorthlightPrivateD3D9Host> privateHost;
 #endif
     explicit Factory(IDirect3D9* p):ForwardIDirect3D9(p){}
@@ -6164,7 +6165,7 @@ public:
         if(presentation.supportsSubmission()&&presentation.dxvk)presentation.formatsPrepared=NorthlightHdr::unlockFormats(real);
         memmapProcess("pre-create",InterlockedCompareExchange(&deviceSerial,0,0)+1); /* task 42 (MEMMAP): what the backend's CreateDevice (and our Device) add shows in the create diff */
         HRESULT hr=
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_PRIVATE_HOST
             privateHost?privateHost->create(adapter,type,flags,pp,out):
 #endif
             real->CreateDevice(adapter,type,window,flags,pp,out);
@@ -6842,7 +6843,7 @@ extern "C" IDirect3D9* WINAPI Direct3DCreate9(UINT sdk) {
 #endif
     auto fn=procedure<IDirect3D9*(WINAPI*)(UINT)>("Direct3DCreate9");
     if(!fn)return nullptr;
-#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+#ifdef NORTHLIGHT_PRIVATE_HOST
     if(!NorthlightBackendLoader::ExportScope::reentered()&&selectedBackend==NorthlightBackend::Kind::Native&&
        NorthlightPrivateD3D9Host::requested()){
 #ifdef NORTHLIGHT_EXTERNAL_ASSETS

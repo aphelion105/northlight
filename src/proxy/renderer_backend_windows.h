@@ -264,6 +264,8 @@ static HMODULE backend() {
     logf("BUILD identity source=%s built=%s",NORTHLIGHT_SOURCE_ID,NORTHLIGHT_BUILD_UTC);
 #ifdef NORTHLIGHT_PROFILE_BUILD
     logf("NORTHLIGHT PROFILING BUILD optimized=O2 symbols=1");
+#elif defined(NORTHLIGHT_OFFSCREEN_HOST)
+    logf("NORTHLIGHT PROFILING BUILD optimized=O2 symbols=0 privateHost=1 probes=0");
 #endif
     logf("MEMORY policy terrain=demand-full/address-space-half normalMiB=32 lowMiB=16");
     if(result.fallback&&module)logf("BACKEND SELF-LOAD REFUSED: the configured backend resolves to this proxy (or another Northlight build); fell back to the system d3d9 runtime. Fix northlight-renderer.ini Backend/BackendPath.");

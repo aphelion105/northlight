@@ -155,6 +155,14 @@ python3 scripts/build_renderer.py           # -> renderer/frd9.dll
 python3 scripts/pe_normalized_hash.py renderer/frd9.dll
 ```
 
+For private desktop timing on native x86, use `python scripts/build_renderer.py --offscreen`.
+Stage `renderer/frd9-offscreen.dll` and `renderer/frd9-offscreen.assets.bin` as
+`d3d9.dll` and `northlight-assets.bin` in the benchmark runtime. This variant
+keeps the hidden HAL host needed by `--desktop private` and the normal
+Present timing code. It omits the per-draw profiling probes. Use
+`--profile-symbols` for diagnostic trials. The package check rejects both
+variants. Use the same build mode for both sides of a comparison.
+
 The default x86 tests (for example `tests/test_renderer_assets_dll.py`) load
 `renderer/frd9.dll` and do not rebuild it. If one fails at startup (for example
 `host.exe` exits 1 with `UNSUPPORTED BACKEND` in `northlight-renderer.log`),
