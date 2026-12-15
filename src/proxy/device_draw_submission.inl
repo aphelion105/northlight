@@ -36,6 +36,7 @@
         mirrorState.gate.noteFirst(mirrorState.gate.drawTid);
         dropTerrainShadowSwap();dropBlobFaint();
         const bool sky=count<=4&&drawGates.sky;
+        bool opaquePacket=false;
         if(!frameDrawGates){
             extensionWork("draw capture/effects",[&]{prepareDrawImpl(capture,count);composeSkyBackground();});
             {CpuScope hooks(sampledHookTimer());
@@ -46,6 +47,8 @@
             extensionWork(stage,[&]{
                 prepareDrawImpl(capture,count);
                 composeSkyBackground();
+                opaquePacket=opaqueWorldPacket(t,sky,mist||rainBlend||nativeRain);
+                if(opaquePacket)return;
                 CpuScope hooks(sampledHookTimer());
                 stage="skybox cloud order";skyLayersBefore(t,count,skyRole,skyboxFlash,claimed);
                 if(sky&&!claimed){stage="native sky claim";skyClaim(t,count,claimed);}
@@ -62,6 +65,11 @@
         }
         if(!claimed&&!mist&&!nativeRain&&skyRole==NorthlightSkyComposition::Role::Unknown)
             extensionWork("world quest marker",[&]{questMarkerDraw=worldQuestMarker(count);});
+        if(opaquePacket&&!failed){
+            // Spell hazards and the name/receiver stencil still see the draw.
+            if(spellOn&&spellGate()&&spellDraw(false,false))return D3D_OK;
+            return nameMaskDraw(false,false,nativeDraw);
+        }
         NorthlightParticleCapture::Prepared particle;
         const bool particleSkipped=claimed||mist||rainBlend||blobOriginal||shadowSwapOriginal;
         const bool skyFlashCaptured=!particleSkipped&&captureSkyFlash(skyboxFlash,draw);

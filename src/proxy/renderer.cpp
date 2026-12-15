@@ -2992,6 +2992,19 @@ private:
         return match&&inWorld();
     }
     unsigned skyTextureFrame=~0u,skyTextureGeneration=~0u,skyLayerWarnings=0;
+    // At this point capture has already scheduled shadow and normal work.
+    // A world triangle list cannot be a sky flash or a Tideglass strip.
+    // Both blob actions require blending. Keep particle admission independent
+    // since an unknown or changing blend state must reach the full route.
+    bool opaqueWorldPacket(D3DPRIMITIVETYPE type,bool sky,bool weather)const{
+        if(sizeof(void*)!=4||type!=D3DPT_TRIANGLELIST||sky||weather||!streamStats||
+           selectedBackend!=NorthlightBackend::Kind::Native||!nativeLocalDomain||!terrain||
+           applied||failed||!enabled||diagnostics()||worldDebug||debugMode||hdr.active||
+           waterPending.valid||(water&&water->isMrtBound())||rainMrtBound||
+           shadowSwapOriginal||blobOriginal||!knownWorldViewport())return false;
+        if(!mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]||mirrorState.renderStates[D3DRS_ALPHABLENDENABLE])return false;
+        return !particleOn||(!mirrorState.particleDraw.writes&&mirrorState.particleDraw.rejectedBlend);
+    }
     bool knownWorldViewport()const{
         return mirrorState.heldByThisThread()&&mirrorState.active()&&mirrorState.viewportKnown&&
             !mirrorState.targetWrites&&!mirrorState.viewportWrites&&

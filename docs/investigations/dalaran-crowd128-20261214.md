@@ -1122,6 +1122,36 @@ RenderProfile or camera culling trial was active.
 Both experiments favored the shortcut. Their different effect sizes
 make the exact gain uncertain. Neither result reaches 55 FPS.
 
+### Routing opaque world triangles after capture
+
+The x86 native stream can classify a triangle list once after geometry
+capture and sky composition. A known world viewport excludes sky layers
+and sky flashes. Both blob actions need blending, and Tideglass needs a
+strip or a pending surface. Particle routing must separately prove that
+the blend state rejects emission. Unknown state, weather, pending water,
+HDR and diagnostics keep the ordinary checks. World markers, spell
+hazards, stencil marks, actor AO and the native submission still run.
+
+A diagnostic build followed the full route for all 4,753,394 proposals
+and found no unexpected claims, sky captures, particles or water work.
+During the 363 measured frames it proposed 3,439 calls per frame and
+3,409 of those still required a stencil mask. Three private launches
+alternating 16-frame blocks yielded 31 pairs, with 23 wins and 403
+central Present intervals per arm. Mean time fell from 27.271 to 26.970 ms.
+
+The independent builds used the same private 4K native x86 Quality
+conditions as the local light comparison, with no experimental switches.
+In control, candidate, candidate, control order the runs measured
+37.42, 38.01, 37.89 and 36.74 FPS.
+
+| Version | Present intervals | FPS | Mean ms | Median ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control (`c8bf2319`) | 741 | 37.084 | 26.966 | 26.640 | 29.276 |
+| Opaque world route | 758 | 37.950 | 26.350 | 26.169 | 28.058 |
+
+Both orders favored the new route. The control builds varied between
+launches, so the two adjacent experiments cannot be added together.
+
 ## Stress coverage
 
 The [stress command](../stress-route.md) runs Dalaran in a separate

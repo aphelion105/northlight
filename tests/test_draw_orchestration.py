@@ -13,6 +13,7 @@ def member(text,signature):
  return text[start:end]
 def members(text):
  signatures=['template<class Draw> void captureModelNormals(', 'template<class Capture,class Draw> HRESULT drawHook(']
+ if 'bool opaqueWorldPacket(' in text:signatures.insert(0,'bool opaqueWorldPacket(')
  signatures+=['HRESULT STDMETHODCALLTYPE '+name+'(' for name in ['DrawPrimitive','DrawIndexedPrimitive','DrawPrimitiveUP','DrawIndexedPrimitiveUP']]
  for optional in ['bool hybridNormalAlpha()', 'bool hybridNormalReceiver(', 'template<class Capture> void prepareDraw(', 'template<NorthlightWaterRenderer::UserPointer UserPointer,class Raw,class Draw> void captureGameDraw(']:
   if optional in text:signatures.insert(0,optional)

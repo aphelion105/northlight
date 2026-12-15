@@ -368,6 +368,9 @@ using NorthlightAutoBump=BumpMock;
 struct Base{
     template<class Draw,class Expand> HRESULT submitGameMaterial(Draw draw,Expand){return draw();}
     bool questMarkerDraw=false;
+    // The historical model has no mirrored particle state. The live native
+    // gate and its stencil and spell paths run in draw_orchestration.cpp.
+    bool opaqueWorldPacket(D3DPRIMITIVETYPE,bool,bool)const{return false;}
     bool worldQuestMarker(UINT)const{return false;}
     template<class Draw> HRESULT submitQuestMarker(Draw draw){return draw();}
     MoreLightsMock* nativeMoreLights=nullptr;
