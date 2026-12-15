@@ -2391,6 +2391,7 @@ public:
         retainSceneTargets=true;
     }
     void setTemporalZeroWeightEnabled(bool enabled){history.permitZeroWeight(enabled);}
+    void setPointCopyClearEnabled(bool enabled){pointCopyClear=enabled;}
     void setNativeTemporalRemoval(){history.permitNativeRemoval();}
     void setStaggerColdCaptures(bool enabled){staggerColdCaptures=enabled;}
     bool modelNormalsSampleGrid=false;

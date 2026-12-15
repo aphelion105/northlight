@@ -30,6 +30,8 @@ def gates(text):
     setup = re.search(r'world->setHdrBaseCompositeEnabled\([^\n]+', text).group()
     zero_weight = re.search(r'world->setTemporalZeroWeightEnabled\([^\n]+', text)
     setup += '\n' + (zero_weight.group() if zero_weight else 'world->setTemporalZeroWeightEnabled(false);')
+    point_copy = re.search(r'world->setPointCopyClearEnabled\([^\n]+', text)
+    setup += '\n' + (point_copy.group() if point_copy else 'world->setPointCopyClearEnabled(false);')
     warm = re.search(r'HRESULT warmPointPipelinesAtDeviceInit\(\)\{\s*([^\n]+)', text).group(1)
     match = re.search(r'const bool hdrMaterialCombine=([^;]+);', text)
     material = match.group(1) if match else 'hdrFrameSettings.legacyExpansion==0'
@@ -45,14 +47,15 @@ using HRESULT=int;
 constexpr int S_OK=0;
 namespace NorthlightUpload {std::atomic<bool> ReadBackNoOverwrite{false};bool fresh=false;void configureFreshBuffers(bool on){fresh=on;}}
 bool materialCacheAsyncReadback=false,backendHdrBaseComposite=false,backendPointPipelinePrewarm=false;
-bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
+bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false,backendPointCopyClear=false;
 template<class... A> void logf(const char*,A...){}
 struct Info {bool dxvk;std::string dxvkVersion;};
 struct Attempt {Info info;};
 struct Result {bool fallback;};
 void load(bool module,const Result& result,const Attempt& last){LOADER}
 bool material(float expansion){struct {float legacyExpansion;} hdrFrameSettings{expansion};return MATERIAL;}
-struct World {bool hdr=false,zeroWeight=false;unsigned warms=0;
+struct World {bool hdr=false,zeroWeight=false,clearCopy=false;unsigned warms=0;
+ void setPointCopyClearEnabled(bool on){clearCopy=on;}
  void setHdrBaseCompositeEnabled(bool on){hdr=on;}
  void setTemporalZeroWeightEnabled(bool on){zeroWeight=on;}
  HRESULT warmPointPipelinesAtDeviceInit(){++warms;return 42;}
@@ -80,6 +83,7 @@ int main(){
   assert(hr==(loaded&&c.warm?42:S_OK));assert(materialCacheAsyncReadback==(loaded&&c.readback));
   const bool expanded=loaded&&std::string(c.version)=="v3.2";
   assert(backendHdrExpandedMaterial==expanded);
+  assert(d.state.clearCopy==(loaded&&std::string(c.version)=="v3.2"));
   assert(backendTemporalZeroWeight==expanded&&d.state.zeroWeight==expanded);
   for(float expansion:{0.f,.5f,2.f})assert(material(expansion)==(expansion==0||expanded));
   assert(NorthlightUpload::ReadBackNoOverwrite.load()==lock);++count;

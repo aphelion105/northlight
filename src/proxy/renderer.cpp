@@ -132,7 +132,7 @@ static LONG deviceSerial=0,liveDevices=0;
 static NorthlightBackend::Kind selectedBackend=NorthlightBackend::Kind::Legacy;
 static std::string materialCacheBackendIdentity;
 static bool materialCacheAsyncReadback=false;
-static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false;
+static bool backendHdrBaseComposite=false,backendPointPipelinePrewarm=false,backendPointCopyClear=false;
 static bool backendHdrExpandedMaterial=false,backendTemporalZeroWeight=false;
 #include "renderer_log.h"
 // CPU wall-time samples include driver calls but never wait on the GPU.
@@ -4327,6 +4327,7 @@ public:
         if(NorthlightBackend::orderedDraws(selectedBackend,presentation.stream))world->configureCrowdDraws();
 #endif
         world->setTemporalZeroWeightEnabled(backendTemporalZeroWeight);
+        world->setPointCopyClearEnabled(backendPointCopyClear);
         surface=std::make_unique<NorthlightSurfaceRenderer>(ext);
         bool reuseNormalReplayBindings=sizeof(void*)==8&&presentation.dxvk&&presentation.stream;
 #if !defined(NORTHLIGHT_REPLAY_STAND) && !defined(NORTHLIGHT_NATIVE_GX)

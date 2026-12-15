@@ -79,7 +79,7 @@
     std::vector<PointPalettePacket> pointReplayPalette;
     std::vector<PointReplaySortKey> pointReplaySortKeys;
     bool pointReplayOrderReady=false;
-    UINT pointPrimitiveLimit=0;bool pointMinBlend=false,pointPairedTargets=false;
+    UINT pointPrimitiveLimit=0;bool pointMinBlend=false,pointPairedTargets=false,pointCopyClear=false;
     struct PointWork {unsigned selected=0,statics=0,terrain=0,live=0,replay=0,replayMerged=0,crossGroupMerged=0,duplicateInstances=0,unions=0,rebuilt=0,pairedFaces=0,restored=0,unboundedRigid=0,unboundedSkinned=0,whiteLightingSkipped=0,paletteDraws=0,palettePackets=0,paletteRegisters=0,paletteRebased=0,paletteSavedRegisters=0,adaptiveHeld=0;uint64_t triangles=0,bridged=0;} pointWork;
     unsigned pointAdaptiveMotionHeld=0,pointAdaptiveMotionPeakAge=0;
     NorthlightPointShadow::ReplayCasters pointReplayCasters;
@@ -363,7 +363,7 @@
         unsigned emptyAuxiliaryTargets=0;
         for(unsigned i=1;i<4;++i)if(!saved.targets[i])emptyAuxiliaryTargets|=1u<<i;
         NorthlightPointShadow::FacePass bake(d,check,PointResolution,pointTargets.depth(),pointTargets.casterPixel(),
-            &emptyAuxiliaryTargets,NorthlightQuality::renderProfile(quality)?&pointBaseCopies:nullptr);
+            &emptyAuxiliaryTargets,NorthlightQuality::renderProfile(quality)?&pointBaseCopies:nullptr,pointCopyClear);
         bool allowBlend=pointMinBlend;
         const bool ok=bake.beginFace(target,pointSlot().selected.attenuationEnd,pointAttachedInner(pointSlot().selected))&&bake.copyCachedBase(staticSurface)&&
             bake.beginDynamic(nullptr,allowBlend,[]{return true;})&&
@@ -525,7 +525,7 @@
         const auto check=[&](HRESULT hr,const char* operation){return pointCheck(hr,operation);};
         NorthlightPointShadow::FacePass facePass(d,check,
             PointResolution,pointTargets.depth(),pointTargets.casterPixel(),emptyAuxiliaryTargets,
-            pointTimed?&pointBaseCopies:nullptr);
+            pointTimed?&pointBaseCopies:nullptr,pointCopyClear);
         using MeshPass=decltype(facePass)::MeshPass;
         const bool opaqueEnabled=pointOpaqueReuseEnabled()&&!memoryPressure&&lampSplits.empty();
         const bool mixedEnabled=pointMixedReuseEnabled()&&!memoryPressure&&lampSplits.empty();

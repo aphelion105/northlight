@@ -54,6 +54,11 @@ inline bool orderedDraws(Kind k,bool streamed,bool linked=LinkedClient){
 // and x86 pacing gates (3.2: docs/dxvk-3.2-migration-plan-20261128.md). Exact strings: "v3.2" is
 // what DXVK 3.2 reports, so an unknown "v3.2.0" or "v3.3" stays off.
 inline bool auditedDxvk3(const std::string& version){return version=="v3.2";}
+// DXVK 3.2 can accept StretchRect while leaving the previous lamp in a
+// reused face. This is an image workaround, independent of pacing policy.
+inline bool clearPointCopyDestination(bool loadedDxvk,const std::string& version){
+    return loadedDxvk&&version=="v3.2";
+}
 // DXVK 3 builds with GPU image parity proved for the expanded HDR material and temporal zero weight
 // (3.2: world_temporal_merge_gpu images byte-identical to dxvk 3.1.1; probe_hdr_material_merge within tolerance).
 inline bool parityVerifiedDxvk3(const std::string& version){return version=="v3.2";}

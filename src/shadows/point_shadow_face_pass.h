@@ -25,6 +25,7 @@ class FacePass {
     IDirect3DPixelShader9* const caster_;
     unsigned* const emptyAuxiliaryTargets_;
     BaseCopyProfile* const copyProfile_;
+    const bool clearBeforeCopy_;
     IDirect3DSurface9* face_=nullptr;
     bool prepared_=false,seeded_=false,attached_=false;
     Destination destination_=Destination::Direct;
@@ -59,9 +60,9 @@ public:
     };
 
     FacePass(Device* device,Check check,UINT size,IDirect3DSurface9* depth,IDirect3DPixelShader9* caster,
-             unsigned* emptyAuxiliaryTargets=nullptr,BaseCopyProfile* copyProfile=nullptr):
+             unsigned* emptyAuxiliaryTargets=nullptr,BaseCopyProfile* copyProfile=nullptr,bool clearBeforeCopy=false):
         device_(device),check_(check),viewport_{0,0,size,size,0,1},depth_(depth),caster_(caster),
-        emptyAuxiliaryTargets_(emptyAuxiliaryTargets),copyProfile_(copyProfile){}
+        emptyAuxiliaryTargets_(emptyAuxiliaryTargets),copyProfile_(copyProfile),clearBeforeCopy_(clearBeforeCopy){}
     FacePass(const FacePass&)=delete;
     ~FacePass(){if(attached_)unbindAuxiliary(1);}
 
@@ -160,7 +161,11 @@ public:
         if(!cacheSurface)return false;
         using Clock=std::chrono::steady_clock;
         const auto start=copyProfile_?Clock::now():Clock::time_point{};
-        const auto result=device_->StretchRect(cacheSurface,nullptr,face_,nullptr,D3DTEXF_NONE);
+        // On affected runtimes a copy from a previous submission can leave
+        // stale depth even on success. A full destination write makes the
+        // following copy visible. Both failures use the existing fallback.
+        HRESULT result=clearBeforeCopy_?device_->ColorFill(face_,nullptr,0xffffffff):D3D_OK;
+        if(SUCCEEDED(result))result=device_->StretchRect(cacheSurface,nullptr,face_,nullptr,D3DTEXF_NONE);
         if(copyProfile_){
             ++copyProfile_->attempts;
             copyProfile_->failures+=FAILED(result);
