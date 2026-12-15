@@ -133,7 +133,7 @@ int main(){
   assert(!h.active&&!h.published&&resident==0&&h.uploadedSerial==0&&h.retiredMaps==1);
   assert(h.probeAtlas.resets==1&&h.shadowTransitionReleases==1&&h.nearEnvironmentReleases==1);
   assert(h.pointReleases==1&&h.flashShadows.resets==1&&h.invalidates==1);
-  assert(h.inactiveCasterReclaims==unsigned(pressure));
+  assert(h.inactiveCasterReclaims==1);
   assert(h.liveTerrainReleases==unsigned(pressure)&&h.replayReleases==unsigned(pressure));}
  {Harness h;h.install();h.r.camera=Vec3(200,0,0);h.retainSceneTargets=true;h.memoryPressure=true;
   h.range();h.endFrame();assert(!h.active&&h.inactiveCasterReclaims==1&&!h.retiredMaps);

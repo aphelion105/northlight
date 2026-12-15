@@ -49,7 +49,7 @@ checks['CreateDevice: stream flag read before the real create, streamActive befo
         <create.index('streamSetup(stream&&SUCCEEDED(hr)&&out&&*out)')<create.index('new Device(*out,this,presentation,directDepth)'))
 host=fp.src('private_d3d9_host.h').read_text()
 checks['Offscreen native timing and profiling keep the HAL window hidden and never switch desktops']=(
-    '#if !defined(_WIN64) && (defined(NORTHLIGHT_PROFILE_BUILD) || defined(NORTHLIGHT_OFFSCREEN_HOST))\n#define NORTHLIGHT_PRIVATE_HOST 1' in r
+    '#if defined(NORTHLIGHT_PROFILE_BUILD) || defined(NORTHLIGHT_OFFSCREEN_HOST)\n#define NORTHLIGHT_PRIVATE_HOST 1' in r
     and 'selectedBackend==NorthlightBackend::Kind::Native&&\n       NorthlightPrivateD3D9Host::requested()' in r
     and all(token in host for token in ('NORTHLIGHT_TEST_PRIVATE_DESKTOP','NorthlightM2','WS_EX_NOACTIVATE',
         'WS_POPUP','!pp->Windowed','IsWindowVisible(target)','type!=D3DDEVTYPE_HAL','D3DCREATE_MULTITHREADED'))

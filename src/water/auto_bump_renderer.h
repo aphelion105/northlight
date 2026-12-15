@@ -41,7 +41,7 @@ class NorthlightAutoBump {
     MaterialRefusalProfile refusalProfile;
     ModelAdmissionTrial admissionTrial;
 #endif
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
     bool earlyModelRefusal=false;
     unsigned skippedModelRefusals=0;
 #endif
@@ -814,7 +814,7 @@ public:
     }
     bool geometryPrepared()const{return displacement.prepared();}
     bool crowdCameraOnly()const{return modes[3]<=1;}
-#if defined(_WIN32) && !defined(_WIN64)
+#if defined(_WIN32)
     bool modelMapUnavailable(const Vertex& v,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror* mirror){
         if(v.kind!=4||modes[3]!=1||modelMinPixels||!v.patched||!geometry.draw.indexed||
            width!=sceneColor.desc.Width||heightPixels!=sceneColor.desc.Height||!captureNeeded(4))return false;
@@ -832,7 +832,7 @@ public:
         return v->second.kind!=1&&(v->second.kind!=4||modes[3]!=3);
     }
     bool normalOnlyCaptureEmpty(IDirect3DVertexShader9* vs,const NorthlightAutoDisplacement::Args& geometry,const DeviceMirror& mirror){
-#ifdef NORTHLIGHT_PROFILE_BUILD
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
         if(admissionTrial.mode!=ModelAdmissionTrial::Off)return false;
 #endif
         if(!active()||!drawStateSource||drawStateSource->constantMirror()!=&mirror)return false;
@@ -848,7 +848,7 @@ public:
     }
 #endif
 #endif
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifndef NORTHLIGHT_REPLAY_STAND
     bool plainLayer(IDirect3DVertexShader9* original)const{
         if(parallax.shared()||displacement.prepared()||nativeMaterialPending()||
            (singleSampleBatch&&!deferred.empty()&&!drawDeferred))return false;
@@ -876,7 +876,7 @@ public:
         const bool deltas=flag&&std::strcmp(flag,"2")==0;
         allowMaterialRuns=sizeof(void*)==8&&retain&&flag&&(deltas||std::strcmp(flag,"1")==0);
         allowSamplerDeltas=allowMaterialRuns&&deltas;
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
         const auto* early=std::getenv("NORTHLIGHT_M2_EARLY_NORMAL_REFUSAL");
         earlyModelRefusal=early&&std::strcmp(early,"1")==0;
 #endif
@@ -963,7 +963,7 @@ public:
                 r.drains[R::Audit],r.drains[R::Invalidated],materialClaims19,materialClaims29,r.longest,
                 r.movedBank,r.changedValues,r.changedOriginal,r.changedSampler,r.samplerTransitions,r.transitionWrites,materialProfileQpc());
         }
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
         if(earlyModelRefusal&&frames%31==7)
             logf("MATERIAL_REFUSAL_EARLY frame=%u skipped=%u qpc=%lld",frames,skippedModelRefusals,materialProfileQpc());
 #endif
@@ -1187,7 +1187,7 @@ public:
         const auto readMapRefusal=[&](IDirect3DBaseTexture9*& diffuse){
             return domain==4&&!geometryMode&&drawStateSource&&drawStateSource->peekTexture(0,diffuse);
         };
-#if defined(_WIN32) && !defined(_WIN64)
+#ifdef _WIN32
         const auto noRangeHandoff=[&]{
             return !source||!geometry||displacement.rangeCannotPublish(original,*geometry,sourceMirror);
         };

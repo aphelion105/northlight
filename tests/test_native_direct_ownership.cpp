@@ -1,10 +1,18 @@
 #include "native_direct_ownership.h"
+#include "passive_model_lights.h"
 #include "captured_constant_epoch.h"
 #include "ao_actor_receiver.h"
+#include "actor_draw_policy.h"
 #include "point_shadow_refresh.h"
 #include "vulkan_native_receivers.h"
 #include <cassert>
 #include <cstdio>
+
+static_assert(NorthlightActorDraw::surface(true,false)==NorthlightActorDraw::Surface::Opaque);
+static_assert(NorthlightActorDraw::surface(false,true)==NorthlightActorDraw::Surface::Overlay);
+static_assert(NorthlightActorDraw::surface(true,true)==NorthlightActorDraw::Surface::Other);
+static_assert(NorthlightActorDraw::surface(false,false)==NorthlightActorDraw::Surface::Other);
+
 static bool previousAuthoredSlot(const NorthlightLocalLights::Light& light,const NorthlightEquipmentLights::Native& point){
     using namespace NorthlightNativeDirect;
     if(light.kind!=2||(light.flags&NorthlightLocalLights::Flash))return false;
@@ -240,6 +248,14 @@ static void checkPassiveModel(){
         proof.record(a,4,eye);
     }
     a.invalidate();assert(!proof.matches(a,4,eye));
+    proof.record(a,4,eye,false);
+    assert(proof.matches(a,4,eye,false)&&!proof.matches(a,4,eye,true));
+    a.writeFloat(236,11);
+    assert(proof.matches(a,4,eye,false));
+    a.writeFloat(17,11);
+    assert(!proof.matches(a,4,eye,false));
+    proof.record(a,4,eye,true);
+    assert(!proof.matches(a,4,eye,false));
     proof.record(a,4,eye);proof.reset();assert(!proof.matches(a,4,eye));
 }
 int main(){

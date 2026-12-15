@@ -2,7 +2,6 @@
 #include "equipment_lights.h"
 #include <cstring>
 #include "northlight_mem.h"
-#include "captured_constant_epoch.h"
 
 // Authored lights can prove presence in the receiver's actual slots even when
 // the scene inventory is incomplete. Ambiguous sources keep the original draw.
@@ -223,32 +222,6 @@ template<class Binding> inline unsigned ownedBank(const float* bank,unsigned cou
     }
     return mask;
 }
-// A negative result for the full model bank can outlive a draw. Reuse
-// requires the same device, view, binding set and slot count. The caller
-// resets this proof when rebuilding bindings (including view changes).
-// Writes anywhere in the blocks containing c17..27 or c236..246 revoke it.
-class PassiveModel {
-    using Clock=NorthlightConstantEpoch::Clock;
-    static_assert(NorthlightConstantEpoch::BlockRegisters==16);
-    const Clock* owner_=nullptr;
-    std::uint64_t reset_=0,base_=0,extra0_=0,extra1_=0;
-    unsigned points_=0;
-    float camera_[3]{};
-public:
-    void reset(){owner_=nullptr;}
-    bool matches(const Clock& clock,unsigned points,const float* camera)const{
-        const auto& t=clock.live();
-        return owner_==&clock&&points_==points&&!clock.overflow()&&reset_==t.reset&&
-            base_==t.floatBlock[1]&&extra0_==t.floatBlock[14]&&extra1_==t.floatBlock[15]&&
-            !NorthlightMem::compare(camera_,camera,sizeof camera_);
-    }
-    void record(const Clock& clock,unsigned points,const float* camera){
-        const auto& t=clock.live();
-        owner_=&clock;points_=points;reset_=t.reset;
-        base_=t.floatBlock[1];extra0_=t.floatBlock[14];extra1_=t.floatBlock[15];
-        std::memcpy(camera_,camera,sizeof camera_);
-    }
-};
 // Recent banks share the owner's binding generation. The owner resets before
 // rebuilding bindings. Cube usability and fade stay checked at submission.
 class BankMemo {

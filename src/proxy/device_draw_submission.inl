@@ -72,7 +72,7 @@
                 if(spellDeferred)*spellDeferred=true;
                 return D3D_OK;
             }
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifndef NORTHLIGHT_REPLAY_STAND
             HRESULT result;
             if(geometry&&geometry->draw.indexed&&resumeActorStencil(draw,result))return result;
 #endif

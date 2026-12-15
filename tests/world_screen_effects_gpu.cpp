@@ -43,8 +43,18 @@ struct WorldScreenEffectsTest {
         assert(w.surfaceWeight(0)==0&&!w.nativeShadowReplacementReady());
         w.celestial.clockOnly=true;w.skyEnvironment.skyValid=false;w.resolveSkyboxFill();
         assert(w.surfaceWeight(0)==0);
-        w.quality.celestialStyle=1;w.skyEnvironment.skyValid=true;w.resolveSkyboxFill();
-        assert(w.surfaceWeight(0)>0&&w.sourceWeights[0]==0&&w.sourceGlowColors[0].z==0);
+        for(bool clock:{true,false})for(int style:{0,1}){
+            w.celestial.clockOnly=clock;w.celestial.nativePlanets=!clock;
+            w.quality.celestialStyle=style;w.skyEnvironment.skyValid=true;w.resolveSkyboxFill();
+            assert(w.surfaceWeight(0)>0&&w.sourceWeights[0]==0&&w.sourceGlowColors[0].z==0);
+            assert(NorthlightCelestial::probeDirectWeight(w.celestial)==0);
+            assert(w.nativeShadowReplacementReady());
+            w.sourceColors[0]={};w.context.lightDirection[2]=-.451f;w.resolveSkyboxFill();
+            assert(!w.surfaceWeight(0)&&!w.nativeShadowReplacementReady());
+            w.context.lightDirection[2]=.451f;
+        }
+        w.celestial.nativePlanets=false;w.resolveSkyboxFill();
+        assert(!w.surfaceWeight(0)&&!w.nativeShadowReplacementReady());
         w.celestial.clockOnly=false;w.skyEnvironment.skyValid=false;
         w.celestial.skyboxCover=1;w.sourceWeights[1]=.2f;w.resolveSkyboxFill();
         assert(w.surfaceWeight(0)==0&&w.surfaceWeight(1)==.2f);

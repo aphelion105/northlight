@@ -137,7 +137,8 @@ for i,path in enumerate(args.backend):
         print(*(line for log in (text,odd_grid) for line in log.splitlines() if line.startswith('MODEL_NORMAL_SAMPLE_GRID_PASS')),sep='\n',flush=True)
     if args.hybrid:
         assert 'MODEL_NORMAL_HYBRID_PASS' in text
-        if not args.x64 and not args.capture_source:
+        if not args.capture_source:
+            assert 'MODEL_NORMAL_PAIR_PASS color=exact normals=exact' in text
             assert 'MODEL_NORMAL_RETAINED_PASS color=exact normals=exact' in text
         assert 'MODEL_NORMAL_MATERIAL_HYBRID_PASS' in text
         assert 'TERRAIN_HYBRID_PASS cases=4 near=5 far=80 color=exact normals=exact' in text

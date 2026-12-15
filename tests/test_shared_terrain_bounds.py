@@ -46,6 +46,8 @@ source = values['harness'].split('int main(){')[0] + r'''
 #include <cstring>
 #include <string>
 #include "adt_draw_bounds.h"
+#include "actor_draw_policy.h"
+#include "backend_policy.h"
 #include "captured_constant_epoch.h"
 struct IDirect3DVertexShader9 {unsigned refs=0;void AddRef(){++refs;}};
 struct IDirect3DSurface9 {};
@@ -150,10 +152,6 @@ struct Bump {
   events->push_back("bump");++calls;assert(!up&&bounds&&bounds->owner==geometry&&bounds->shader==vs&&"SHARED_BOUND_OWNER_MISMATCH");hint=bounds->known;assert(draw()==42);
  }
 };
-namespace NorthlightBackend {
- enum class Kind{Dxvk,Native};
- bool isPackagedDxvk(Kind){return true;}
-}
 struct Native {
  std::vector<std::string>* events;unsigned calls=0;
  bool peekRenderTarget(unsigned,IDirect3DSurface9*&)const{return false;}
@@ -231,12 +229,13 @@ int main(){
   d.put(4,{-10200,-1180,30});capture();assert(out.known&&out.low[2]==4&&out.high[2]==30&&"STALE_SHARED_BOUND");
   for(unsigned fail=0;fail<5;++fail){out.known=true;w.readyValue=fail!=0;d.projectionBad=fail==1;d.vb.failLock=fail==2;d.view[12]=fail==3?1.f:0.f;w.terrain=fail!=4;capture();assert(!out.known&&"FAILED_CAPTURE_PUBLISHED_BOUND");}
  }
-#if defined(_WIN32) && !defined(_WIN64)
+#if defined(_WIN32)
+ for(auto kind:{NorthlightBackend::Kind::Native,NorthlightBackend::Kind::Dxvk,NorthlightBackend::Kind::Dxvk2})
  for(unsigned i=0;i<27;++i){
   CaptureDevice d;fill(d);World w(d);std::vector<std::string> events;w.events=&events;w.terrain=false;
   Bump bump{&events};Native native{&events};Route r{&w,&bump,&native,&events};
   Route::HybridDraw hybrid{};r.hybridNormalDraw=&hybrid;r.modelNormalsNeeded=r.skinned=r.streamStats=true;
-  r.selectedBackend=NorthlightBackend::Kind::Native;r.worldDepth=&d;
+  r.selectedBackend=kind;r.worldDepth=&d;
   bump.vertices[&vs]={};bump.drawStateSource=&r.mirrorState;
   auto& raster=r.mirrorState.renderStates;
   raster[D3DRS_ZWRITEENABLE]=i>=8;raster[D3DRS_ALPHABLENDENABLE]=i<8;
@@ -247,7 +246,7 @@ int main(){
    case 4:r.mirrorState.renderStateKnown[D3DRS_ALPHABLENDENABLE]=false;break;
    case 5:r.normals.started=false;break;
    case 6:raster[D3DRS_ZWRITEENABLE]=1;break;
-   case 7:r.selectedBackend=NorthlightBackend::Kind::Dxvk;break;
+   case 7:r.selectedBackend=NorthlightBackend::Kind::Legacy;break;
    case 9:r.worldDepth=nullptr;break;
    case 10:bump.normals.available=true;break;
    case 11:r.skinned=false;break;

@@ -42,7 +42,7 @@ struct Args{NorthlightDrawSnapshot::Draw draw;const void* indices=nullptr;D3DFOR
 }
 namespace NorthlightWaterRenderer {enum UserPointer{NoUserPointer,UserVertices,UserVerticesAndIndices};}
 namespace NorthlightNativeMoreLightShader {enum class Kind{None,Model};}
-namespace NorthlightBackend {enum class Kind{Native};}
+#include "backend_policy.h"
 namespace NorthlightSpellLayer {
 struct DrawArgs{
     template<class... T> static int primitive(T...){return 1;}
@@ -226,7 +226,7 @@ int main(){
     bool nativeSky=false,captured=false;
     assert(marker.submitGameDraw(484,nativeSky,&captured,[]{return 23;})==23);
     assert((marker.stages==std::vector<Stage>{Scene,QuestMarker}));
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifndef NORTHLIGHT_REPLAY_STAND
     for(int result:{-7,23}){
         Current1 packet;packet.form=1;
         Model::HybridNormalDraw hybrid;hybrid.ordinary=true;packet.hybridNormalDraw=&hybrid;
@@ -270,6 +270,8 @@ harness+='std::printf("PASS submission routes: %u cases, four actual draw adapte
 out=fp.output_dir()
 source=out/'submission.cpp'
 source.write_text(harness,encoding='utf-8')
-exe=out/'submission.exe'
-subprocess.run([str(fp.zig()),'c++','-target','x86-windows-gnu','-std=c++17','-O2','-UNDEBUG',str(source),'-o',str(exe)],env=fp.zig_env(),check=True)
-subprocess.run([str(exe)],check=True)
+for machine in ('x86','x86_64'):
+    exe=out/f'submission-{machine}.exe'
+    subprocess.run([str(fp.zig()),'c++','-target',machine+'-windows-gnu','-std=c++17','-O2','-UNDEBUG',
+                    *fp.test_include_flags(),str(source),'-o',str(exe)],env=fp.zig_env(),check=True)
+    subprocess.run([str(exe)],check=True)

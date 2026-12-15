@@ -92,10 +92,7 @@ struct BumpHandle {
  explicit operator bool()const{return pointer!=nullptr;}
  BumpHandle& operator=(Bump* value){pointer=value;return *this;}
 };
-namespace NorthlightBackend {
- enum class Kind{Dxvk,Native};
- bool isPackagedDxvk(Kind k){return k==Kind::Dxvk;}
-}
+#include "backend_policy.h"
 struct Normals {
  void setCaptureProfiling(bool){}
  bool hybridRequested()const{return false;}
@@ -212,6 +209,10 @@ int main(int argc,char**){unsigned checked=0;
   assert(!allowed());
   m.renderStateKnown[D3DRS_ALPHABLENDENABLE]=true;
   assert(allowed()&&!d.opaqueWorldPacket(D3DPT_TRIANGLESTRIP,false,false));
+  for(auto kind:{NorthlightBackend::Kind::Invalid,NorthlightBackend::Kind::Legacy}){d.selectedBackend=kind;assert(!allowed());}
+  for(auto kind:{NorthlightBackend::Kind::Dxvk,NorthlightBackend::Kind::Dxvk2,NorthlightBackend::Kind::Native}){
+   d.selectedBackend=kind;assert(allowed());d.streamStats=false;assert(!allowed());d.streamStats=true;
+  }
   assert(!d.opaqueWorldPacket(D3DPT_TRIANGLELIST,true,false)&&!d.opaqueWorldPacket(D3DPT_TRIANGLELIST,false,true));
   m.renderStates[D3DRS_ALPHABLENDENABLE]=1;assert(!allowed());m.renderStates[D3DRS_ALPHABLENDENABLE]=0;
   d.particleOn=true;assert(!allowed());

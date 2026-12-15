@@ -374,11 +374,11 @@ public:
                 if(!dirty.count){filtered();return D3D_OK;}
                 if(core.timing&&dirty.count!=count)own(core.q.stats.vertexConstantBytesSaved,16ull*(count-dirty.count));
                 reg+=dirty.first;data+=4*dirty.first;count=dirty.count;
-#if defined(_WIN32) && !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifndef NORTHLIGHT_REPLAY_STAND
                 // A model draw often changes both ends of a long float bank.
                 // Only split a fully known hardware range. Keep ordinary queue
                 // commands so replay and its constant epochs see both writes.
-                if(core.creatorLifecycle&&count>=96){
+                if(count>=96){
                     const auto gap=NorthlightReplayConstants::Detail::interiorFloatRun(st.vsF.at(reg),data,count);
                     if(gap.count){
                         const unsigned tail=gap.first+gap.count;

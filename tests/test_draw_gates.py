@@ -342,7 +342,7 @@ namespace NorthlightSpellLayer{struct DrawArgs{template<class... A> static DrawA
 struct Gate{int drawTid=7;void noteFirst(int){}};
 struct MirrorStateMock{Gate gate;IDirect3DVertexShader9* vertexShader=nullptr;std::uint64_t forwarded=0;bool textureKnown[1]={};void* textures[1]={};bool viewportKnown=false;struct{float MinZ=0,MaxZ=1;}viewport;};
 namespace NorthlightNativeMoreLightShader {enum class Kind{None,Model,Terrain};}
-namespace NorthlightBackend {enum class Kind{Native,Dxvk};}
+#include "backend_policy.h"
 struct MoreLightsMock {bool restoreFailed=false;unsigned draws=0;NorthlightNativeMoreLightShader::Kind kind(IDirect3DVertexShader9*)const{return NorthlightNativeMoreLightShader::Kind::Model;}
     unsigned modelLimit=8;
     template<class... Args> bool keepsModelState(Args&&...)const{return false;}
@@ -553,15 +553,17 @@ int main(){
      d.enabled=false;d.latchDrawGates();assert(!d.indexedPairAutoAllowed);}
     {NewDevice d;MoreLightsMock more;d.nativeMoreLights=&more;bool sky=false;unsigned draws=0;
      for(bool enabled:{true,false}){d.enabled=enabled;assert(d.submitGameDraw(2,sky,nullptr,[&]{assert(more.draws==draws+1&&d.worldObj.nativeExtra);++draws;return HRESULT(23);})==23);}
-     assert(draws==2&&more.draws==2&&d.worldObj.fullModel==(sizeof(void*)==4));
+     assert(draws==2&&more.draws==2&&d.worldObj.fullModel);
      more.modelLimit=7;d.submitGameDraw(2,sky,nullptr,[]{return HRESULT(1);});
      assert(d.worldObj.nativeExtra&&!d.worldObj.fullModel);
      more.modelLimit=8;d.selectedBackend=NorthlightBackend::Kind::Dxvk;
+     d.submitGameDraw(2,sky,nullptr,[]{return HRESULT(1);});assert(d.worldObj.fullModel);
+     d.streamStats=false;
      d.submitGameDraw(2,sky,nullptr,[]{return HRESULT(1);});assert(!d.worldObj.fullModel);}
     {NewDevice d;d.enabled=true;d.applied=d.failed=d.projectionValid=false;d.worldDebug=0;bool sky=false;unsigned draws=0;
      assert(d.submitGameDraw(2,sky,nullptr,[&]{++draws;return HRESULT(17);})==17);assert(draws==1&&d.worldObj.sceneTraceCalls==1);
      d.applied=true;assert(d.submitGameDraw(2,sky,nullptr,[&]{++draws;return HRESULT(19);})==19);assert(draws==2&&d.worldObj.sceneTraceCalls==1);}
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifndef NORTHLIGHT_REPLAY_STAND
     for(bool stillReady:{true,false}){
         NewDevice d;d.autoBump=std::make_unique<BumpMock>();d.enabled=d.packetReady=true;d.hybridNormalDraw=&d.hybrid;
         bool sky=false;unsigned draws=0;NorthlightDrawSnapshot::Draw geometry{};

@@ -50,7 +50,11 @@
     // reusable data until the incoming shadow mesh has finished staging.
     // Called after the draw consumers and their per-frame references are done.
     void updateRecoveryCacheLimits(){
-        const bool waiting=sizeof(void*)==4&&retainSceneTargets&&memoryPressure&&!worldMeshDrawable();
+        // A map transition or a rejected upload can precede the periodic
+        // pressure signal. Still require a measured shortage below and
+        // leave all per-page and contiguous allocation checks in place.
+        const bool waiting=sizeof(void*)==4&&retainSceneTargets&&
+            (memoryPressure||staticRecoveryPaused||meshRetry.waiting)&&!worldMeshDrawable();
         bool on=waiting&&recoveryCacheLimits;
         if(!waiting)recoveryCacheSampleAt=0;
         else if(!on){

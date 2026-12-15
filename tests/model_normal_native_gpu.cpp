@@ -459,7 +459,7 @@ int main(int argc,char** argv){
                 if(scenario==0||scenario==17||scenario==38||scenario==41||scenario==42)assert(committed==N);
             }
 #ifdef NORTHLIGHT_TEST_NORMAL_HYBRID
-            if(sizeof(void*)==4){
+            {
                 n->reset();frame(false,43);
                 for(unsigned i=0;i<8;++i)frame(true,43,0,true);
                 const auto before=mirror.normalPairReuses;

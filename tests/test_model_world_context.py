@@ -49,6 +49,7 @@ HARNESS = r'''
 #include "world_camera.h"
 #include "wmo_context.h"
 #include "world_draw_domain.h"
+#include "backend_policy.h"
 #include "draw_world_state.h"
 #include "frame_requirements.h"
 #include "ui_boundary.h"
@@ -174,7 +175,6 @@ __TERRAIN_DEPTH__
 __BEFORE__
 };
 struct OpaqueTest : Device {
-    struct NorthlightBackend {enum class Kind {Native,Other};};
     using Kind=NorthlightBackend::Kind;
     Kind selectedBackend=Kind::Native;
     bool streamStats=true,indexedPairGate=false,particlePairGate=false,hdrSkyReplaying=false,hdrUiPhase=false;
@@ -212,7 +212,8 @@ struct OpaqueTest : Device {
                        &material.pending,&material.displacement.on,&material.parallax.on}){
             *gate=!*gate;assert(!ordinaryActor());*gate=!*gate;
         }
-        selectedBackend=Kind::Other;assert(!ordinaryActor());selectedBackend=Kind::Native;
+        for(auto kind:{Kind::Invalid,Kind::Legacy}){selectedBackend=kind;assert(!ordinaryActor());}
+        for(auto kind:{Kind::Dxvk,Kind::Dxvk2,Kind::Native}){selectedBackend=kind;assert(ordinaryActor());}
         mirrorState.vertexShader=nullptr;assert(!ordinaryActor());mirrorState.vertexShader=vs;
         mirrorState.renderStates[D3DRS_ZWRITEENABLE]=0;assert(!ordinaryActor());mirrorState.renderStates[D3DRS_ZWRITEENABLE]=1;
         mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]=1;assert(!ordinaryActor());mirrorState.renderStates[D3DRS_ALPHABLENDENABLE]=0;

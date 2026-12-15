@@ -36,6 +36,9 @@ inline int dxvkMajor(const std::string& version){
 }
 // The two DXVK builds the Windows package ships (3.2 as dxvk, 2.7.1 as dxvk2): same compat defaults and rules.
 inline bool isPackagedDxvk(Kind k){return k==Kind::Dxvk||k==Kind::Dxvk2;}
+// These backends share the replay mirror and generated draw dispatch.
+// Keep legacy passthrough out even when a caller requests a stream.
+inline bool supportsStreamedDraws(Kind k){return k==Kind::Native||isPackagedDxvk(k);}
 // DXVK 3 builds whose internals were audited for the event payload, async readback, present-wait
 // and x86 pacing gates (3.2: docs/dxvk-3.2-migration-plan-20261128.md). Exact strings: "v3.2" is
 // what DXVK 3.2 reports, so an unknown "v3.2.0" or "v3.3" stays off.

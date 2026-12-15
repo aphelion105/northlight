@@ -99,7 +99,13 @@ class DevTuningBuild(unittest.TestCase):
         self.assertNotIn('-g', command)
         self.assertEqual(Path(command[-1]).name, 'frd9-offscreen.dll')
         self.assertNotIn('-DNORTHLIGHT_OFFSCREEN_HOST=1', self.zig_command([]))
-        for option in ('--x64', '--profile-symbols', '--x86-on12', '--stand-replay', '--dev-tuning'):
+        x64 = self.zig_command(['--x64', '--offscreen'])
+        self.assertIn('-DNORTHLIGHT_OFFSCREEN_HOST=1', x64)
+        self.assertNotIn('-DNORTHLIGHT_PROFILE_BUILD=1', x64)
+        self.assertIn('x86_64-windows-gnu', x64)
+        self.assertEqual(Path(x64[-1]).parts[-2:], ('x64-offscreen-proxy', 'd3d9.dll'))
+        self.assertNotIn('-DNORTHLIGHT_OFFSCREEN_HOST=1', self.zig_command(['--x64']))
+        for option in ('--native-static', '--profile-symbols', '--x86-on12', '--stand-replay', '--dev-tuning'):
             with self.assertRaisesRegex(SystemExit, '--offscreen'):
                 self.zig_command(['--offscreen', option])
         header = fp.src('renderer_backend_windows.h').read_text()

@@ -66,6 +66,7 @@
 #include "particle_uploads.h"
 #include "equipment_light_proof.h"
 #include "native_direct_ownership.h"
+#include "passive_model_lights.h"
 #include "native_point_submit.h"
 #include "native_local_light_renderer.h"
 #include "local_light_scissor.h"
@@ -1482,12 +1483,11 @@ private:
             uploadedSerial=0;
             releaseShadowTransitions();releaseNearEnvironment();
             releasePointGPU(true);flashShadows.reset();
-            if(memoryPressure){
-                // The expired region has no terrain or replay consumers. Use
-                // their address space for the replacement's immutable pages.
-                expireGeometryScratch();
-                reclaimInactiveCasters(true);
-            }
+            // A caster pinned by the old continent cannot be used by the
+            // incoming one. Start its asynchronous retirement now, before
+            // a failed upload would put the next attempt into backoff.
+            if(memoryPressure)expireGeometryScratch();
+            if(mapChanged||memoryPressure)reclaimInactiveCasters(true);
         }
         invalidateShadowCache();fogScreen.invalidateHistory();history.invalidate();
         workerMemoryTrim.store(true,std::memory_order_relaxed);
@@ -1892,22 +1892,20 @@ public:
     }
     bool northlightShadowsRequested()const{return effects.shadows&&quality.shadowProvider;}
     bool directionalShadowWork()const{return northlightShadowsRequested()&&(menuDomain||nativeShadowAvailable);}
-    // A zone skybox can retain a strong painted key between sunset and moonrise.
+    // Both the native sky and a zone skybox can retain a painted key at twilight.
     // Shadow that existing key in the vacant surface pass. Keep the orbit, GI
     // request, fog glow and daylight controls at their actual (dark) values.
     void resolveSkyboxFill(){
         skyboxFillWeight=0;
         if(menuDomain||!directionalShadowWork()||!quality.celestialEffects||!celestialValid||
            sourceWeights[0]>0||sourceWeights[1]>0)return;
-        // The AMD64 clock has no billboard coverage. Require a resolved
-        // imported sky and a valid native key instead of guessing coverage.
-        const float coverage=celestial.clockOnly?(celestialSkyPalette()?1.f:0.f):celestial.skyboxCover;
-        if(!(coverage>0))return;
+        // Sky availability is independent of the selected artwork.
+        const float weight=NorthlightCelestial::surfaceKeyWeight(celestial,skyEnvironment.skyValid);
+        if(!(weight>0))return;
         const V key=vec(context.direct),dir=vec(context.lightDirection);
         const float length2=NorthlightGI::dot(dir,dir),energy=NorthlightGI::dot(key,key);
         if(!(dir.z>0&&length2>.5f&&length2<1.5f&&energy>1e-10f&&std::isfinite(energy)))return;
-        skyboxFillWeight=std::min(coverage,1.f)*NorthlightCelestial::belowHorizonFade(celestial);
-        if(!(skyboxFillWeight>0))return;
+        skyboxFillWeight=weight;
         rawSourceDirections[0]=dir*(1.f/std::sqrt(length2));
         sourceDirections[0]=NorthlightWorldMath::quantizeDirection(rawSourceDirections[0],float(quality.shadowDirectionSteps));
         sourceColors[0]=key*(.5f*skyboxFillWeight);
@@ -2380,9 +2378,11 @@ public:
             (framePalette.sunSurfaceSpecular>0||framePalette.sunWetStoneSpecular>0||framePalette.localSurfaceSpecular>0);
     }
     void setHdrBaseCompositeEnabled(bool enabled){composite.permitBase(enabled);}
-    void configureNativeX86Uploads(bool streamed=false){
-        nativeStreamedLayers=streamed;
-        if(streamed)crowdBounds.reset(new(std::nothrow) NorthlightCrowdShadow::Prediction);
+    void configureStreamedDraws(){
+        nativeStreamedLayers=true;
+        crowdBounds.reset(new(std::nothrow) NorthlightCrowdShadow::Prediction);
+    }
+    void configureNativeX86Uploads(){
         if(NorthlightReplayCopies::enabled.load(std::memory_order_relaxed))replaySnapshots.enableTrackedIndexReuse();
         terrainBoundsCache.enableBoundsReuse();
         liveTerrainGPU.useNativeManaged();
@@ -2811,10 +2811,10 @@ public:
             for(unsigned i=0;i<nativeDirectBindingCount;++i)if(nativeDirectBindings[i].light.cube){nativeHasCubeBindings=true;break;}
         }
         if(!nativeDirectBindingCount&&!gpuNormalDiagnosticRequested)return submit();
-        const bool fullModel=nativeFullModel&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
+        const bool fullModel=nativeStreamedLayers&&(!nativeExtraRequested||nativeFullModel)&&!terrainReceiver&&!nativeTelemetry&&!gpuNormalDiagnosticRequested&&
             !prepared&&!pom&&!displacement&&!coverage&&!nativePointSubmit.ownsExtra();
         if(fullModel&&mirror&&mirror->active()&&mirror->heldByThisThread()&&
-           passiveModel.matches(mirror->constantEpoch,shader->second,context.camera)){
+           passiveModel.matches(mirror->constantEpoch,shader->second,context.camera,nativeExtraRequested)){
             nativeDirectSlots+=shader->second;
             return submit();
         }
@@ -2845,9 +2845,9 @@ public:
         // Only an unrestricted model bank can be tested before slot masking.
         // Keep private materials, diagnostic counters and nested owners intact.
         if(!bankMatch.matchedMask&&cached&&fullModel){
-            const auto* extra=mirror->borrowKnownVertexFloats(236,11);
-            if(extra&&nativeExtraOwners.preservesModel(extra[0],context.inverseView,context.camera)){
-                passiveModel.record(mirror->constantEpoch,shader->second,context.camera);
+            const auto* extra=nativeExtraRequested?mirror->borrowKnownVertexFloats(236,11):nullptr;
+            if(!nativeExtraRequested||(extra&&nativeExtraOwners.preservesModel(extra[0],context.inverseView,context.camera))){
+                passiveModel.record(mirror->constantEpoch,shader->second,context.camera,nativeExtraRequested);
                 return submit();
             }
         }
@@ -3599,7 +3599,7 @@ public:
         appendTerrain(std::make_shared<const NorthlightTerrainCapture::MeshSnapshot>(std::move(snapshot)));
     }
     bool terrainShader(IDirect3DVertexShader9* shader){return lookupShader(shader).terrain;}
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifndef NORTHLIGHT_REPLAY_STAND
     // Called after equipment observation. Blending rejects ordinary casters,
     // but grass, remembered rigid props and diagnostics have earlier consumers.
     bool blendedCaptureEmpty(IDirect3DVertexShader9* shader,UINT primitives){
@@ -4292,7 +4292,7 @@ public:
         const auto handoffStart=timedHandoff?prepareMeter.start():std::chrono::steady_clock::time_point{};
         if(handoff)prepareFill(*p,metadata); /* 0.3.177: the stable selection's inputs */
         replays.emplace_back(p.release());preparePublish();if(timedHandoff)prepareMeter.stop(handoffStart);if(detailed)++capturePhaseAccepted;
-#if !defined(_WIN64) && !defined(NORTHLIGHT_REPLAY_STAND)
+#ifndef NORTHLIGHT_REPLAY_STAND
         if(crowdBounds&&crowdBounds->ready(replays.size())&&!captureSampled&&!shadowSelectionDone&&
            !menuDomain&&!lastRenderDebug&&jobsOn()&&!memoryPressure&&!replayBoundsWorker.pending()){
             // The prepare worker owns its caches until this join. A later
@@ -5165,7 +5165,7 @@ public:
         // The stress route samples consumed state after a successful composite.
         static const bool stressRoute=std::getenv("NORTHLIGHT_STRESS_ROUTE")!=nullptr;
         if(stressRoute&&rendererFrame%8==0){
-            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u foreverFog=%u fogAtlas=%u farZ=%.2f replayDrops=%llu replayDenied=%llu",
+            logf("STRESS_RENDER frame=%u tick=%lu map=%s eye=%.2f,%.2f,%.2f yaw=%.4f ambient=%.4f,%.4f,%.4f sunZ=%.4f fogEnd=%.2f hazeTau=%.4f rain=%.3f gi=%u serial=%llu shadows=%u actors=%u point=%u fog=%u regional=%u clouds=%u materials=%u water=%u ao=%u shadowGeometry=%u shadowOwner=%u shadowLight=%u foreverFog=%u fogAtlas=%u farZ=%.2f replayDrops=%llu replayDenied=%llu clockOnly=%u skyValid=%u sunWeight=%.5f moonWeight=%.5f fill=%.5f below=%.5f direct=%.5f,%.5f,%.5f",
                 rendererFrame,(unsigned long)GetTickCount(),frameMap.c_str(),context.camera[0],context.camera[1],context.camera[2],
                 std::atan2(context.inverseView[9],context.inverseView[8]),context.ambient[0],context.ambient[1],context.ambient[2],
                 context.lightDirection[2],horizonHazeState.end,haze.haze[3]/NorthlightHorizonHaze::Log2e,wx.rain,
@@ -5176,7 +5176,10 @@ public:
                 unsigned(fullMaterial||combinedMaterial),unsigned(waterMask!=nullptr),unsigned(foldAO!=nullptr),
                 unsigned(geometryReady),unsigned(wantsDirectionalShadows&&nativeShadowOwned),unsigned(sourceActive[0]||sourceActive[1]),
                 unsigned(fogResult.imported),unsigned(fogResult.atlas),farZ,
-                (unsigned long long)replayDroppedPackets,(unsigned long long)replayGrowthDenied);
+                (unsigned long long)replayDroppedPackets,(unsigned long long)replayGrowthDenied,
+                unsigned(celestialValid&&celestial.clockOnly),unsigned(skyEnvironment.skyValid),
+                sourceWeights[0],sourceWeights[1],skyboxFillWeight,celestialValid?NorthlightCelestial::belowHorizonFade(celestial):0.f,
+                context.direct[0],context.direct[1],context.direct[2]);
         }
         bucket(NorthlightEffectsBuckets::Composite); /* the world composite, temporal and the frame's logs */
         return true;

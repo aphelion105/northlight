@@ -843,7 +843,7 @@ public:
             drawStateSource?+[](void* owner,unsigned slot,IDirect3DSurface9* target){
                 return static_cast<NorthlightModelNormals*>(owner)->drawStateSource->releaseAuxiliaryTarget(slot,target,true);
             }:nullptr,hybridDepth,known?&viewport:nullptr,
-            sizeof(void*)==4&&known?+[](void* owner,IDirect3DVertexShader9*& vs,IDirect3DPixelShader9*& ps){
+            known?+[](void* owner,IDirect3DVertexShader9*& vs,IDirect3DPixelShader9*& ps){
                 auto* source=static_cast<NorthlightModelNormals*>(owner)->drawStateSource;
                 if(source->peekPixelShader(ps))source->peekVertexShader(vs);
             }:nullptr,

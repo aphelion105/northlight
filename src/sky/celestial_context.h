@@ -212,6 +212,17 @@ inline float belowHorizonFade(const Context& c){
     return t*t*(3-2*t);
 }
 
+// When both discs have set, the client can still paint its directional
+// key under a regular sky or a zone override. A resolved local sky covers
+// the open part. With no sky record, trust only observed override coverage.
+// The caller must also prove a nonzero, above-horizon native key.
+inline float surfaceKeyWeight(const Context& c,bool localSky){
+    if(!std::isfinite(c.skyboxCover))return 0;
+    const float cover=c.clockOnly?0.f:std::clamp(c.skyboxCover,0.f,1.f);
+    const float coverage=localSky&&(c.clockOnly||c.nativePlanets)?1.f:cover;
+    return coverage>0?coverage*belowHorizonFade(c):0.f;
+}
+
 inline bool fromWorldClock(float day,const char* map,Context& out){
     if(!map||(std::strcmp(map,"Azeroth")&&std::strcmp(map,"Kalimdor")&&std::strcmp(map,"Northrend")))return false;
     const auto orbit=NorthlightCelestialOrbit::evaluateNative(day);
