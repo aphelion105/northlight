@@ -44,9 +44,11 @@ with tempfile.TemporaryDirectory(prefix='event-boundary-') as directory:
             # its captured END is guaranteed to have replayed.
             header = overlay / 'stream_query_proxy.inl'
             text = header.read_text()
-            readiness = '[](void* p){return (*static_cast<Work*>(p)->canRun)();}'
-            assert text.count(readiness) == 1
-            header.write_text(text.replace(readiness, 'nullptr'))
+            # The sequence check precedes the callback. Leaving it installed
+            # would still order this negative control behind the recorded END.
+            gates = '[](void* p){return (*static_cast<Work*>(p)->canRun)();},eventEndSequence'
+            assert text.count(gates) == 1
+            header.write_text(text.replace(gates, 'nullptr,0'))
         elif mode == 'local-pending':
             header = overlay / 'stream_query_proxy.inl'
             text = header.read_text()
@@ -63,16 +65,17 @@ with tempfile.TemporaryDirectory(prefix='event-boundary-') as directory:
         command = ['clang++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-pthread', '-DNL_STUB',
                    *flags, '-I', str(overlay), '-I', str(root), *fp.test_include_flags(),
                    str(fp.TESTS / 'test_event_query_express.cpp'), '-o', str(binary)]
-        print('COMPILE', command, flush=True)
+        print('COMPILE', name, flush=True)
         subprocess.run(command, check=True)
         result = subprocess.run([str(binary), *([mode] if mode else [])], text=True, capture_output=True, timeout=120)
-        print(name, result.stdout, result.stderr, flush=True)
-        if mode == 'local-pending':
-            assert result.returncode != 0 and 'pumpedOnce' in result.stderr
+        expected = {'local-pending': 'pumpedOnce', 'short-deadline': 'result==expected'}.get(mode)
+        if expected and result.returncode and expected in result.stderr:
+            print('PASS', name, 'detected by', expected, flush=True)
             continue
-        if mode == 'short-deadline':
-            assert result.returncode != 0 and 'result==expected' in result.stderr
-            continue
+        if result.stderr or result.returncode or expected:
+            print(name, result.stdout, result.stderr, flush=True)
+        assert not expected, f'{name} did not trigger {expected}'
         result.check_returncode()
         assert not any(message in result.stderr for message in ['ThreadSanitizer', 'AddressSanitizer', 'runtime error'])
+        print('PASS', name, flush=True)
 print('PASS production EVENT boundary wait and ordered negative control; native O2, ASan/UBSan and TSan; no game/GPU.')
