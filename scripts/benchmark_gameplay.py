@@ -277,7 +277,7 @@ def m2_pose_report(lines, timing, mode):
 def m2_page_report(lines, timing, mode):
     """Track physical shadow draws, including the regular batching path."""
     first, last = timing['first_present'], timing['last_present']
-    keys = ('packets', 'draws', 'planned', 'verified', 'batched', 'pages', 'hits', 'uploads', 'errors')
+    keys = ('packets', 'draws', 'planned', 'verified', 'batched', 'pages', 'hits', 'uploads', 'errors', 'weighted')
     controls, trials, seen = Counter(), Counter(), set()
     if 'OFFSCREEN private client hidden HAL host ready=1' not in lines:
         raise ValueError('Missing offscreen native D3D9 host')
@@ -297,6 +297,7 @@ def m2_page_report(lines, timing, mode):
         expected = mode == 'batch' or (mode == 'rotate' and (frame // 16) % 2 == 1)
         if (frame in seen or active != expected or counts['draws'] > counts['packets'] or
                 counts['planned'] > counts['packets'] or counts['batched'] > counts['planned'] or
+                counts['weighted'] > counts['planned'] or
                 counts['verified'] != (counts['planned'] if mode == 'verify' else 0) or
                 not active and (counts['batched'] or counts['hits'] or counts['uploads']) or
                 counts['pages'] * 2 > counts['batched'] or counts['pages'] * 16 < counts['batched'] or

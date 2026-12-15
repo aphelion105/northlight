@@ -3521,8 +3521,12 @@ public:
             CaptureShader metadata;metadata.replacement=replacement.p;metadata.projectionKind=kind;metadata.color0W=info.color0W;metadata.detailDoodad=detail;
             metadata.wmo=wmoShaders.count(shader)!=0;
             metadata.usage=NorthlightShaderConstants::analyze(words.data(),words.size(),kind);
-            if(metadata.usage.relativeFloat)
-                metadata.usage.weightedFloats=NorthlightShaderConstants::analyze(submitted->data(),submitted->size(),kind).weightedFloats;
+            if(metadata.usage.relativeFloat){
+                const auto replayUsage=NorthlightShaderConstants::analyze(submitted->data(),submitted->size(),kind);
+                metadata.usage.weightedFloats=replayUsage.weightedFloats;
+                metadata.usage.pageMask=replayUsage.pageMask;
+                metadata.usage.pageBones=replayUsage.pageBones;
+            }
             metadata.fog=NorthlightSpellFog::vsFogProven(words.data(),words.size());
             NorthlightActorDeformation::Program program;
             if(NorthlightActorDeformation::compile(words.data(),words.size(),program,false,kind)){
@@ -4257,8 +4261,8 @@ public:
         const auto mode=NorthlightM2Pages::requested();
         if(mode!=NorthlightM2Pages::Mode::Off){
             const auto& s=m2Pages.stats;
-            logf("M2_PAGE frame=%u active=%u packets=%u draws=%u planned=%u verified=%u batched=%u pages=%u hits=%u uploads=%u errors=%u",
-                frame,unsigned(NorthlightM2Pages::active(mode,frame)),s.packets,s.draws,s.planned,s.verified,s.batched,s.pages,s.hits,s.uploads,s.errors);
+            logf("M2_PAGE frame=%u active=%u packets=%u draws=%u planned=%u verified=%u batched=%u pages=%u hits=%u uploads=%u errors=%u weighted=%u skinReads=%u skinScans=%u",
+                frame,unsigned(NorthlightM2Pages::active(mode,frame)),s.packets,s.draws,s.planned,s.verified,s.batched,s.pages,s.hits,s.uploads,s.errors,s.weighted,s.skinReads,s.skinScans);
             m2Pages.next();
         }
         if(NorthlightPoseBounds::trial()==NorthlightPoseBounds::PoseTrial::Off)return;

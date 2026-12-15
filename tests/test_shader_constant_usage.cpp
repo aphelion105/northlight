@@ -28,10 +28,21 @@ static void weighted(){
     auto withFixed=shader;mov(withFixed,reg(2,67));
     const auto u=finish(withFixed);
     assert(u.relativeFloat&&u.floats.count==256&&u.weightedFloats.first==2&&u.weightedFloats.count==66);
+    // Both c33[a0.w] and c33 raise weightedFloats. Only the relative
+    // operand is safe to rebase when changing the matrix addresses.
+    assert(!u.pageMask&&finish(shader).pageMask==0x3c&&!finish(shader,1).pageMask);
+    auto direct=shader;mov(direct,reg(2,30));
+    assert(finish(direct).pageMask==(0x3cu|(1u<<30)));
+    mov(direct,reg(2,33));assert(!finish(direct).pageMask);
+    auto literal=shader;
+    literal.insert(literal.begin()+4,{0x05000051u,0xa00f001fu,0,0,0,0});
+    assert(!finish(literal).pageMask);
+    literal[5]=0xa00f00f7u;
+    assert(finish(literal).pageMask==0x3c&&finish(literal).pageBones==72);
     for(auto change:std::array<std::pair<size_t,Word>,5>{{{2,1},{6,0x40800000u},
              {14,0xb0010000u},{18,0xa0e42022u},{19,0xf0ff0800u}}}){
         auto invalid=shader;invalid[change.first]=change.second;
-        assert(!finish(invalid).weightedFloats.count);
+        assert(!finish(invalid).weightedFloats.count&&!finish(invalid).pageMask);
     }
     auto secondWriter=shader;
     secondWriter.insert(secondWriter.end(),{0x0200002eu,0xb00f0000u,0x80e40000u});

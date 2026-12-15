@@ -5,6 +5,45 @@
         unsigned paletteDraws=0,palettePackets=0;
         uint64_t triangles=0;
     };
+#if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
+    bool weightedPageLayout(IDirect3DVertexDeclaration9* decl){
+        const D3DVERTEXELEMENT9* e=nullptr;UINT count=0;
+        UINT extent[4]={};
+        if(!decl||!declarationCache.get(decl,e,count)||!declarationCache.captureLayout(decl,extent)||
+           extent[0]>sizeof(NorthlightM2Pages::SkinVertex)||extent[1]||extent[2]||extent[3])return false;
+        unsigned mask=0;
+        for(unsigned i=0;i<count&&e[i].Stream!=0xff;++i){
+            const auto& a=e[i];
+            if(a.Stream||a.Method!=D3DDECLMETHOD_DEFAULT)return false;
+            if(!a.UsageIndex&&a.Usage==D3DDECLUSAGE_POSITION&&a.Offset==0&&a.Type==D3DDECLTYPE_FLOAT3)mask|=1;
+            else if(!a.UsageIndex&&a.Usage==D3DDECLUSAGE_BLENDWEIGHT&&a.Offset==12&&a.Type==D3DDECLTYPE_UBYTE4N)mask|=2;
+            else if(!a.UsageIndex&&a.Usage==D3DDECLUSAGE_BLENDINDICES&&a.Offset==16&&a.Type==D3DDECLTYPE_UBYTE4)mask|=4;
+            else if(a.Offset<20)return false;
+        }
+        return mask==7;
+    }
+    static bool weightedPageCompatible(const Replay& first,const Replay& p){
+        const auto& usage=p.constantUsage;
+        const auto mask=usage.pageMask;
+        if(!p.program||!p.shader||p.shader!=first.shader||p.decl!=first.decl||
+           p.projectionKind!=2||!p.pointBounds.valid||!p.gpuCached||!p.shared||!p.indexed||
+           p.type!=D3DPT_TRIANGLELIST||p.count!=p.shared->primitiveCount||p.vertices!=p.shared->vertexCount||
+           !(p.cutoff<=-1.f)||p.alphaMode||usage.booleans.count||usage.integers.count||
+           usage.floats.first||usage.floats.count!=256||!mask||mask!=first.constantUsage.pageMask||
+           !usage.pageBones||usage.pageBones!=first.constantUsage.pageBones)return false;
+        using K=NorthlightActorDeformation::Kernel;
+        const auto& program=*p.program;
+        if(!program.kernel.valid||program.kernel.evaluator<K::WeightedCommuted||
+           program.kernel.evaluator>K::WeightedR0Commuted)return false;
+        // The original program stays bound. The light projection replaces
+        // c2..c5 for all packets. Every other fixed input must match.
+        if(&p!=&first)for(auto bits=mask&~0x3cu;bits;bits&=bits-1){
+            const auto row=4*__builtin_ctz(bits);
+            if(std::memcmp(first.constants+row,p.constants+row,16))return false;
+        }
+        return true;
+    }
+#endif
     static bool legacyDirectionalReplay(){
 #ifdef NORTHLIGHT_REPLAY_STAND
         static const bool legacy=[] {
@@ -128,17 +167,22 @@
 #if defined(NORTHLIGHT_PROFILE_BUILD) && !defined(_WIN64)
                 if(usePages&&start>=audited&&start+1<candidates.size()&&first.cutoff<=-1.f&&!first.alphaMode){
                     NorthlightM2Pages::Plan plan;
+                    const bool skin=weightedPageCompatible(first,first)&&weightedPageLayout(first.decl);
                     while(start+plan.count<candidates.size()&&plan.count<plan.MaxParts){
                         const auto& p=*replays[candidates[start+plan.count]];
+                        if(skin){
+                            if(!weightedPageCompatible(first,p)||!m2Pages.appendSkin(plan,p.shared,pointPrimitiveLimit,p.constantUsage.pageBones))break;
+                            continue;
+                        }
                         const unsigned span=pointPaletteSpan(p);
                         if(!span||!(p.cutoff<=-1.f)||!p.shared||p.count!=p.shared->primitiveCount||p.vertices!=p.shared->vertexCount||
                            !plan.append(p.shared,p.boundsWork.paletteFirst,span,pointPrimitiveLimit))break;
                     }
-                    if(plan.count>1&&(verifyPages||pointPaletteResources())){
+                    if(plan.count>1&&(verifyPages||skin||pointPaletteResources())){
                         audited=start+plan.count;
-                        const auto result=m2Pages.submit(d,shadowPalette.shader(),plan,rows,
+                        const auto result=m2Pages.submit(d,skin?first.shader:shadowPalette.shader(),plan,rows,
                             [&](unsigned n){return replays[candidates[start+n]]->constants;},
-                            [&](unsigned bytes){return admitsGrowth("opaque M2 shadow pages",bytes);},verifyPages);
+                            [&](unsigned bytes){return admitsGrowth("opaque M2 shadow pages",bytes);},verifyPages,skin?first.decl:nullptr);
                         if(result!=S_FALSE){
                             replayPass.afterPalette();
                             if(FAILED(result)){submissionFailed=true;return result;}

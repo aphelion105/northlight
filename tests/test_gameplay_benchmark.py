@@ -1214,14 +1214,14 @@ class StressRouteTests(unittest.TestCase):
 
     def test_m2_pages_requires_exact_verification_and_real_draws(self):
         host = 'OFFSCREEN private client hidden HAL host ready=1'
-        base = 'M2_PAGE frame=15 active=0 packets=12 draws=10 planned=0 verified=0 batched=0 pages=0 hits=0 uploads=0 errors=0'
-        verify = base.replace('planned=0 verified=0', 'planned=6 verified=6')
-        batch = 'M2_PAGE frame=16 active=1 packets=12 draws=7 planned=6 verified=0 batched=5 pages=2 hits=1 uploads=1 errors=0'
+        base = 'M2_PAGE frame=15 active=0 packets=12 draws=10 planned=0 verified=0 batched=0 pages=0 hits=0 uploads=0 errors=0 weighted=0'
+        verify = base.replace('planned=0 verified=0', 'planned=6 verified=6').replace('weighted=0', 'weighted=4')
+        batch = 'M2_PAGE frame=16 active=1 packets=12 draws=7 planned=6 verified=0 batched=5 pages=2 hits=1 uploads=1 errors=0 weighted=3'
         one = dict(first_present=15, last_present=15)
         pair = dict(first_present=15, last_present=16)
         self.assertEqual(bench.m2_page_report([host, verify], one, 'verify')['control']['verified'], 6)
         self.assertEqual(bench.m2_page_report([host, base, batch], pair, 'rotate')['trial']['draws'], 7)
-        for bad in ([verify], [host], [host, verify, verify], [host, base],
+        for bad in ([verify], [host], [host, verify, verify], [host, base], [host, verify.replace('weighted=4', 'weighted=7')],
                     [host, verify.replace('verified=6', 'verified=5')], [host, verify.replace('errors=0', 'errors=1')]):
             with self.assertRaises(ValueError):
                 bench.m2_page_report(bad, one, 'verify')

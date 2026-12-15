@@ -673,6 +673,38 @@ merges index ranges. Physical directional draws averaged 1,198 in the
 control and 1,110 with batching. The small timing difference does not
 justify a production default.
 
+### Packing four-influence casters
+
+The weighted path keeps the original shadow shader, 48-byte declaration,
+index order and every vertex attribute except the four matrix addresses.
+It remaps all four lanes, including indices with zero weight. The analyzer
+distinguishes direct reads from relative reads. It reserves registers from
+the first shader literal in the palette onward. One live shader defined
+c247, leaving 72 available bones. A mesh referencing a reserved register
+keeps its ordinary draw. Capture, culling and material order are unchanged.
+
+The private x86 D3D9 audit verified 280,156 packet mappings in 229 frames,
+including 166,937 weighted packets. The separate native GPU fixture compared
+R32F images for three weighted meshes, then changed the middle mesh's pose
+to overlap another mesh. Both images matched the individual draws exactly.
+This tests the shadow pass on the fixture. It cannot certify every game pose.
+
+Each row below covers three private Dalaran launches with 128 equipped
+actors, 4K Quality, MSAA 1, all effects enabled, uncapped and `gxFixLag=1`.
+Within each DLL, alternate 16-frame blocks and discard the first three
+intervals of each block. Draw and upload counts use the whole active arm.
+
+| Page policy | Matched pairs | Physical draws, control / trial | Uploads per trial frame | Present ms, control / trial | Trial wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Evict oldest | 30 | 1,167 / 825 | 8.91 | 28.732 / 29.021 | 9 |
+| Retain recently used pages | 28 | 1,183 / 823 | 4.39 | 28.904 / 28.951 | 10 |
+| Also reuse mesh layouts by verified identity | 30 | 1,150 / 819 | 2.91 | 28.632 / 28.696 | 13 |
+
+The last policy scanned 50,488 of 510,590 requested layouts. With 390
+intervals per arm the average was **34.93 / 34.85 FPS**, p95 was
+30.232 / 30.634 ms. Reducing the number of shadow submissions by 29%
+did not improve the frame interval. Keep the experiment in the profiler.
+
 ### Repeated indexed state in the native client
 
 An offscreen 4K Quality census with the x86 profiling DLL sampled five

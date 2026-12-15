@@ -13,7 +13,7 @@ import northlight_paths as fp
 import client_fixtures
 from windows_gpu_guard import processes
 p=argparse.ArgumentParser(__doc__);p.add_argument('--output',type=Path);p.add_argument('--backend',type=Path,action='append');p.add_argument('--timing',action='store_true');a=p.parse_args()
-a.backend=a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'];out=(a.output or fp.output_dir()/'point-palette').resolve();out.mkdir(parents=True,exist_ok=False);client_fixtures.actor_client_programs(out)
+a.backend=a.backend or [fp.system_d3d9(),fp.client_root()/'renderer-backends/dxvk/dxvk_d3d9.dll'];out=(a.output or fp.output_dir()/'point-palette').resolve();out.mkdir(parents=True,exist_ok=False);client_fixtures.actor_client_programs(out,four_bone=True)
 sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
 inputs={str(f):sha(f) for f in [*fp.SRC.rglob('*.h'),*fp.SRC.rglob('*.cpp'),*fp.SRC.rglob('*.inl'),ROOT/'tests/point_palette_gpu.cpp',Path(__file__),out/'actor_client_programs.h',*a.backend]}
 env={**fp.zig_env(),'DXVK_LOG_PATH':str(out),'DISABLE_VULKAN_OBS_CAPTURE':'1','NORTHLIGHT_POINT_MIXED_REUSE':'1','NORTHLIGHT_FRAME_PARITY_CLOCK':'60','NORTHLIGHT_FRAME_PARITY_SHADOW_BOUNDS':'1'}
@@ -28,6 +28,7 @@ for index,backend in enumerate(a.backend):
     log=out/f'gpu-{index}.log';log.write_bytes(r.stdout+r.stderr);print(index,(r.stdout+r.stderr).decode(errors='replace')[-2400:],flush=True);r.check_returncode();assert b'POINT_PALETTE_GPU_PASS' in r.stdout
     assert b'DIRECTIONAL_PALETTE_GPU_PASS' in r.stdout
     assert b'M2_PAGE_GPU_PASS disjoint=3 overlapping=3 cached=1 exactDepth=1' in r.stdout
+    assert b'M2_WEIGHTED_GPU_PASS influences=4 zeroLane=1 cached=1 exactDepth=1' in r.stdout
     assert b'SHADOW_PALETTE_DEVICE_RESET_PASS' in r.stdout
     assert b'POINT_CASTER_RESOURCES_PASS' in r.stdout
     assert b'SHARED_SHADOW_PROGRAMS_PASS' in r.stdout

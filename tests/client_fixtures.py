@@ -130,7 +130,7 @@ def four_bone_body_vs3():
     return target
 
 
-def actor_client_programs(directory):
+def actor_client_programs(directory, *, four_bone=False):
     """Write actor_client_programs.h (namespace ClientShaders, one uint32 array per PROGRAMS entry)
     into directory, for a native test built with -I directory."""
     rows = ['// The client vertex programs of tests/client_fixtures.py PROGRAMS, read from the tester\'s client.',
@@ -141,6 +141,10 @@ def actor_client_programs(directory):
         code = codes[path, variant]
         words = struct.unpack(f'<{len(code) // 4}I', code)
         rows += [f'// {note}', f'static const std::uint32_t {name}[]={{' + ','.join(f'0x{w:08x}' for w in words) + '};']
+    if four_bone:
+        code = four_bone_vs3().read_bytes()
+        words = struct.unpack(f'<{len(code) // 4}I', code)
+        rows.append('static const std::uint32_t FourBoneVs3[]={' + ','.join(map(str, words)) + '};')
     target = Path(directory) / 'actor_client_programs.h'
     target.write_text('\n'.join(rows + ['}']) + '\n')
     return target

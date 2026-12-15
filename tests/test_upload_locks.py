@@ -80,7 +80,7 @@ assert seen==set(expected),f'stale entries: {sorted(set(expected)-seen)}'
 # The same helper initializes both immutable buffers on a page miss.
 pages=sources['m2_shadow_page.h']
 assert 'D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,e->ib.out()' in pages
-assert 'upload(e->vb.p,vertices.data(),vb)' in pages and 'upload(e->ib.p,indices.data(),ib)' in pages
+assert 'upload(e->vb.p,data,vb)' in pages and 'upload(e->ib.p,indices.data(),ib)' in pages
 assert pages.count('upload(')==3
 if 'ui_draw_diagnostic.h' in sources:
     assert 'out.flags=NorthlightUpload::readBackLock();' in sources['ui_draw_diagnostic.h']

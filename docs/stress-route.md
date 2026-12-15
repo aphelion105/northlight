@@ -162,8 +162,12 @@ in the private 4K command. This keeps the original shadow draw and
 checks the vertex, index and palette addresses for each proposed batch.
 Then use `--profile-m2-pages rotate` for the paired comparison or
 `--profile-m2-pages batch` for continuous use. The `m2_pages` report
-counts physical directional draws in both arms. Existing instancing
-and index merging already combine some of these draws.
+counts physical directional draws in both arms. The `weighted` count is
+the number of proposed packets using the four-influence program. Compare
+it with `planned` before interpreting a successful audit. The renderer log
+also records `skinReads` and `skinScans` to distinguish requests for a mesh
+palette from full vertex scans. Existing instancing and index merging
+already combine some of these draws.
 
 ### Record the crowd
 
