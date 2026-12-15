@@ -4,19 +4,19 @@
 
 The index covers public GitHub releases with downloadable packages in both repositories, including prereleases. It lists each exclusive commit once, includes merge commits, and preserves the original subjects. Counts use Git commit IDs. Two commits can carry equivalent changes.
 
-The December 14 update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`4dd7c6cf`](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
+The December 16 update covers all seven archives. The two release trees share a common ancestor, [`e19ffee6`](https://github.com/aphelion105/northlight/commit/e19ffee601acbad2b991917109bcb6d8b2f7d5ca). The [v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) tag and all seven archives in the [package manifest](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) point to [`c323c68e`](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418). The comparison uses lepola’s [0.3.218 beta](https://github.com/lepola/northlight/releases/tag/v0.3.218-tideglass-0.2.0) at [`6d69aef5`](https://github.com/lepola/northlight/commit/6d69aef57f87516dca806f4459b865f21861e611).
 
 | Published release history | Exclusive commits |
 | --- | ---: |
-| aphelion105 releases through the refreshed 0.4.1 packages | 1,406 |
+| aphelion105 releases through the refreshed 0.4.1 packages | 1,472 |
 | lepola releases through the 0.3.218 + Tideglass 0.2.0 beta | 140 |
 
-The two release trees account for all 1,406 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
+The two release trees account for all 1,472 aphelion105 commits and 133 lepola commits. The seven remaining lepola commits come from the separate 0.3.189 prerelease branch.
 
 This command compares the complete source trees of these two releases.
 
 ```text
-git diff 6d69aef57f87516dca806f4459b865f21861e611 4dd7c6cf165ea2087a65d5ad355151dcccc21f7c
+git diff 6d69aef57f87516dca806f4459b865f21861e611 c323c68e0de9d7a73d9229199da7f6243a020418
 ```
 
 ## Published release revisions
@@ -25,7 +25,7 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 | Published release | Source revision | Exclusive commits |
 | --- | --- | ---: |
-| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`4dd7c6cf`](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c) | 1,406 |
+| [aphelion105 v0.4.1](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) | [`c323c68e`](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418) | 1,472 |
 | [aphelion105 v0.3.218.17](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.17) | [`b0845f3f`](https://github.com/aphelion105/northlight/commit/b0845f3f4206388267046d496824116e378eda88) | 852 |
 | [aphelion105 v0.3.218.16](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.16) | [`af5c8ff9`](https://github.com/aphelion105/northlight/commit/af5c8ff96ae91fc801f598bc86738e6a7f09d8ee) | 851 |
 | [aphelion105 v0.3.218.15](https://github.com/aphelion105/northlight/releases/tag/v0.3.218.15) | [`79bee966`](https://github.com/aphelion105/northlight/commit/79bee966a979fb998db8b984da1d95cc03580ee7) | 835 |
@@ -70,6 +70,72 @@ Each row counts commits reachable from that release tag and absent from every pu
 
 ## Commits exclusive to aphelion105 releases
 
+- [c323c68e](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418) Merge pull request #87 from aphelion105/codex/dalaran-crowd128
+- [1de7db9f](https://github.com/aphelion105/northlight/commit/1de7db9fbbc64c4fa425f570e38c714385d01bb4) Verify replay state restoration across both directional submission paths
+- [c25688e5](https://github.com/aphelion105/northlight/commit/c25688e5b2a4fe242a12aeb767b6600583ebd1a9) Prevent stale point-shadow faces across DXVK 3.2 cache restores
+- [fd0f2e9e](https://github.com/aphelion105/northlight/commit/fd0f2e9e0b3d611a8772b3d3e3e4a133ee665ad4) Share conservative cube culling with D3D11 and linked Vulkan and retain resident sun casters
+- [cca49bb6](https://github.com/aphelion105/northlight/commit/cca49bb6ddca4697af16cf24d27abaae9a7e5395) Check the audited DXVK 3.2 pacing path and reject other version strings
+- [6d861fd2](https://github.com/aphelion105/northlight/commit/6d861fd2ee34d4e745ff15431c430c05a661f854) Document shared crowd rules, depth packing and private desktop validation
+- [3616c765](https://github.com/aphelion105/northlight/commit/3616c765b0a7d82616f69cbf9e7fa42bb208707f) Keep Vulkan crowd shadows resident and share conservative point-shadow face selection
+- [5f849a4a](https://github.com/aphelion105/northlight/commit/5f849a4aababb1f081373ef254f6a015606325ab) Use owner-thread draw checks and early shadow work on linked D3D9Ex
+- [360c528a](https://github.com/aphelion105/northlight/commit/360c528a48097303401aee016194b718a1a1e1d7) Merge commit '17204a96' into codex/dalaran-crowd128
+- [17204a96](https://github.com/aphelion105/northlight/commit/17204a969342d2e146fef70d9865f64319dcf83e) Support new exe
+- [747cf704](https://github.com/aphelion105/northlight/commit/747cf7041ca61931f36f0eaa51a9acbf7980407a) Require late GI and shadow evidence in strict Dalaran runs on every host
+- [f3729a15](https://github.com/aphelion105/northlight/commit/f3729a15d4b7984aa727556764c0eab5fe0af4e3) Reject unrelated Vulkan uploads before hashing menu and weather textures
+- [06802168](https://github.com/aphelion105/northlight/commit/0680216855b8e9fdc5cb5cbef580f5265a9b7e2e) Batch verified D3D11 actor shadows in 32-light views and preserve casters behind lava
+- [094d2739](https://github.com/aphelion105/northlight/commit/094d2739b59ef22fc3c8cf38972e7d751fa92c01) Plan Vulkan actor replay once per pass and measure recovery across native and layer builds
+- [8f6eca74](https://github.com/aphelion105/northlight/commit/8f6eca74eb8f056d6e8957568c023087bb172500) Share streamed draw admission, model lighting and shadow recovery across D3D9 runtimes
+- [b683c985](https://github.com/aphelion105/northlight/commit/b683c985ba0ee413481dcb707ab9331a73d18452) Merge commit '38e92595' into codex/dalaran-crowd128
+- [38e92595](https://github.com/aphelion105/northlight/commit/38e92595f9a3e8ae02585619a10e44cb6e1244a4) Updated vulkan info in docs
+- [efc183bc](https://github.com/aphelion105/northlight/commit/efc183bc86a89c91ac14e79a533acd75908a7929) PDB + agent document cleanup
+- [ca47820d](https://github.com/aphelion105/northlight/commit/ca47820dbd7a4bc11fb4a3b9b44dd7a17b0e760a) Merge commit '2dd6c177' into codex/dalaran-crowd128
+- [2dd6c177](https://github.com/aphelion105/northlight/commit/2dd6c177f16910046884f28d90fa5ab2be8007ca) Completed steps 1-8 of \docs\plans\vulkan-layer-d3d9-parity\vulkan-layer-d3d9-parity.screen-weather.PLAN.md
+- [8abca2f2](https://github.com/aphelion105/northlight/commit/8abca2f2a4d5cd64d1fab8eb73293114c88b7a3e) Document how to get data out of the exe/pdb
+- [4d5035d8](https://github.com/aphelion105/northlight/commit/4d5035d8ca6ff8f7572edbdbc235ecf987c3fa69) Added PDB check to AGENTS.md
+- [79e4f8e2](https://github.com/aphelion105/northlight/commit/79e4f8e26c6e4b8d68e413121255ccb420eadb71) Record offscreen Dalaran timings for native draw groups
+- [d10264d1](https://github.com/aphelion105/northlight/commit/d10264d19af76fb946c5dc0fb08677f1b4bd7eb9) Group published native D3D9 draw commands without delaying query or retirement boundaries
+- [b1dc2173](https://github.com/aphelion105/northlight/commit/b1dc2173755125e34bf12b628f91364658c1b944) Measure native upload batching, replay grouping and Dalaran lighting costs
+- [bc14ba6e](https://github.com/aphelion105/northlight/commit/bc14ba6e45caa5a8e4c9c3ae561352807086a96f) Skip unchanged interiors of native x86 vertex constant uploads
+- [f7257493](https://github.com/aphelion105/northlight/commit/f72574937a64ffea6150808b3f78d8169b430051) Keep nested mirror checks inline on D3D9 draws
+- [394e9f0c](https://github.com/aphelion105/northlight/commit/394e9f0cd430ee7c40847389325e96eaf3cf2ccf) Defer refused M2 material geometry until shadow or normal admission
+- [1ab4d1ca](https://github.com/aphelion105/northlight/commit/1ab4d1ca6af2f89f33a6a769eff7823c238213ae) Reuse unchanged native model light and stencil decisions across sections
+- [3e1fa489](https://github.com/aphelion105/northlight/commit/3e1fa489c019c97eca749e32c7217a52eae8a393) Isolate native x86 private desktop timing from per-draw profiling code
+- [8afdfdd8](https://github.com/aphelion105/northlight/commit/8afdfdd8143abf5aff4b225caa449824185cef8e) Check the overlay shader handoff across all capture admission cases
+- [85b291b5](https://github.com/aphelion105/northlight/commit/85b291b5d4727c9059295363f14675983139ab2b) Skip unused material and local light setup for read-only native layers
+- [eabd2f48](https://github.com/aphelion105/northlight/commit/eabd2f48eb129009d5aa4676a99d86a08111de42) Retain model shader bindings across opaque draws and account for deferred spells
+- [37e97e40](https://github.com/aphelion105/northlight/commit/37e97e4087c8f4e005ae3a5c34abbd65117d0f3f) Exclude temporary renderer linker outputs from test input snapshots
+- [affc6d13](https://github.com/aphelion105/northlight/commit/affc6d13d728da7ef473338353758befd0078012) Route opaque native world triangles after shadow and normal capture
+- [c8bf2319](https://github.com/aphelion105/northlight/commit/c8bf23190b639a761d71fa697418cde841504b3d) Skip local receiver work for unchanged native model light banks
+- [73bb7352](https://github.com/aphelion105/northlight/commit/73bb7352732399587c6eca8a9fad3def9d905f65) Overlap native x86 actor shadow selection with the remaining scene draws
+- [02fa3cab](https://github.com/aphelion105/northlight/commit/02fa3cabd660e2b4b8a8e96b932f944cdaf108ee) Share native x86 capture admission across materials, hybrid normals and world shadows
+- [f8e9248f](https://github.com/aphelion105/northlight/commit/f8e9248fd1fa9cf7a4c0e1464f5a67d3c778e2b9) Verify self priority fallback and shadow job cancellation before regather
+- [ec7cf364](https://github.com/aphelion105/northlight/commit/ec7cf364a417fc7e40ebe4d74522077dccd0712c) Start current-pose shadow bounds at predicted capture completion on native x86
+- [2fd3223f](https://github.com/aphelion105/northlight/commit/2fd3223f7612afc2887ff842625990af53d0e71e) Check local light and canopy ordering across direct and fallback submissions
+- [f9c7bae7](https://github.com/aphelion105/northlight/commit/f9c7bae71dd66ec040c96c5b747d1d8acc19ae68) Merge commit '04029ed901fa9fe1f8deac11a6786496a7fbcdad' into codex/dalaran-crowd128
+- [04029ed9](https://github.com/aphelion105/northlight/commit/04029ed901fa9fe1f8deac11a6786496a7fbcdad) Documentation update
+- [3fea7ce4](https://github.com/aphelion105/northlight/commit/3fea7ce45050b91194b98a689ab949424be2c9fe) Updated documentation
+- [031d87f2](https://github.com/aphelion105/northlight/commit/031d87f29ced59fe5459c3e1159357a2cac2f26e) Shop-sign shadows from server spawn data: static gameobjects the server spawns (type 5, e.g. Stormwind shop signs) are now placed in the world cache as m2 casters, so their sun shadow no longer disappears when the game culls the sign off screen.
+- [5b950ca7](https://github.com/aphelion105/northlight/commit/5b950ca70597c2f1aae0f2d3d03259dabd54e674) Occlusion-query fix: a draw that writes neither colour nor depth (the game's occlusion queries) now counts as "inert", and the mask replay skips it (vklayer_logic.h, MaskKind::Inert). This stopped the dropouts that depended on camera angle.
+- [3c3bc68b](https://github.com/aphelion105/northlight/commit/3c3bc68b9419130ad4dccc8a622341fb9105a9b3) Submit guarded opaque model draws directly on streamed native x86
+- [9d1f8f7f](https://github.com/aphelion105/northlight/commit/9d1f8f7f857ce5d9b6bb1acbd385b40220f5078c) Exercise both EVENT mailbox gates in the negative control and condense successful runs
+- [588c1519](https://github.com/aphelion105/northlight/commit/588c151947baa39b88652aec6aa3eea76adedaaf) Overlap ambient occlusion and shadow preparation in dense native x86 frames
+- [3691aed0](https://github.com/aphelion105/northlight/commit/3691aed0e3d82806f79bac6a5f9a366091351780) Audit an opaque model submission path in the private x86 D3D9 profiler
+- [1dcefe1e](https://github.com/aphelion105/northlight/commit/1dcefe1e3e3de76b814c3fefbac22cf28a56527a) Group native crowd queries in world depth and audit combined visibility and pose reuse
+- [ea4ea358](https://github.com/aphelion105/northlight/commit/ea4ea358eaf13e45051cc4490c0d240383c8e5bb) Pack weighted M2 shadow casters with bounded live palettes in the private x86 profiler
+- [e4c32d66](https://github.com/aphelion105/northlight/commit/e4c32d664e5312a4c58ff5dae35a6e3764b0d2b9) Measure stable indexed runs beyond fused materials on private native D3D9
+- [64ac9251](https://github.com/aphelion105/northlight/commit/64ac925179f8a0e45cdbd17fc630a4a2bb0fdc64) Audit both fresh buffers in each immutable M2 shadow page
+- [354e3771](https://github.com/aphelion105/northlight/commit/354e37717ee9afb6c27927044b18464abb265aa5) Pack ordered opaque M2 shadow casters with live palettes in the x86 profiler
+- [1f58f2fb](https://github.com/aphelion105/northlight/commit/1f58f2fb62045a88aa10e1e183407b21bf7082ae) Check that M2 pose telemetry requires an explicit private profiling run
+- [fb0fa910](https://github.com/aphelion105/northlight/commit/fb0fa91013cd4e08aedc25dd07a37353f6de2ac6) Share exact M2 pose intervals with shadow replay in the offscreen x86 profiler
+- [d872cbb9](https://github.com/aphelion105/northlight/commit/d872cbb9e21e4812fac4af6d04c0c17461266159) Audit early M2 material refusal and compare matched offscreen Dalaran intervals
+- [b82cf797](https://github.com/aphelion105/northlight/commit/b82cf797dc096cf48b73b54ada3a59caddef5c41) Profile offscreen Dalaran query packing and share verified pose bounds with shadow replay
+- [b0e812a1](https://github.com/aphelion105/northlight/commit/b0e812a14596bc0cb115645fbf9d8a39a64acd0d) Test conservative light and shadow culling and compare Dalaran replay costs with Forever
+- [6514146a](https://github.com/aphelion105/northlight/commit/6514146a7d9e3941d6bea0231094126f2f4ff6d5) Test early camera rejection at indexed submission and reuse current pose palettes
+- [ba7d9482](https://github.com/aphelion105/northlight/commit/ba7d9482881b418d1204b61dad64ed239c4ce54b) Evaluate grouped visibility before material capture and isolate the cost of early rejection
+- [f8ad9a5d](https://github.com/aphelion105/northlight/commit/f8ad9a5d1cc6c3b928d43cbb2efdd3df1728b256) Verify grouped occlusion against current poses and capture Dalaran frame sequences
+- [3a148760](https://github.com/aphelion105/northlight/commit/3a148760d0b8d4bf88e24762f9e9b6b5967f74b3) Profile Dalaran visibility and reduce repeated actor and light work
+- [01b96c34](https://github.com/aphelion105/northlight/commit/01b96c34c368dcb1e640418be7bb8035ba79cd1e) Merge pull request #86 from aphelion105/codex/gi-release-041
+- [64fd867f](https://github.com/aphelion105/northlight/commit/64fd867f277e85964aca1648b5f8b2e37eed3db4) Refresh 0.4.1 with Vulkan lighting fixes and native D3D9 compatibility results
 - [4dd7c6cf](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c) Merge pull request #85 from aphelion105/codex/vulkan-point-cache-041
 - [cbd6df59](https://github.com/aphelion105/northlight/commit/cbd6df59599f6dc33cb9df53115017be324f32db) Report Vulkan GI activity on the first upload with valid probes
 - [c583eca1](https://github.com/aphelion105/northlight/commit/c583eca167353ff0a1a9cb8ed9492674df31e79f) Serialize shared Vulkan point-shadow geometry builds across lamp workers

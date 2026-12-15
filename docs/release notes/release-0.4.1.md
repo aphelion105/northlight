@@ -1,33 +1,31 @@
-## From Ratchet Harbour to Dalaran
+## A crowded street in Dalaran
 
-Watch the quay ripple on the water. Swim past the boats and look up through the foam. With **Northlight 0.4.1 + Tideglass 0.2.0**, these views return to the original Windows client on native Direct3D 9. Four Quality shaders now fit the tested driver’s 4,096-slot limit, with the original underwater foam pattern intact.
+Stand in a crowd in Dalaran and watch the light catch a suit of armour. The same character can cast a shadow in the street, carry a glowing sword and light up the people nearby. We put 128 equipped characters in a single street to see how much of that work the renderer could share.
+
+The **December 16 update to Northlight 0.4.1 + Tideglass 0.2.0** cuts repeated work in crowded scenes, fixes a shadow mix-up between lamps on DXVK 3.2 and supports more x64 client builds.
 
 **[Download for the original Windows client](https://github.com/aphelion105/northlight/releases/download/v0.4.1/Northlight-0.4.1-tideglass-0.2.0-Windows.zip)** · [All editions and installation](#choose-your-download)
 
-### What changes on the original client
+### What changes in town
 
-* **Reflections survive missing props.** A missing texture on a decorative object can now leave just that object out of the reflection. The rest of the shoreline stays in the scene.
-* **Crowds need fewer shader changes.** Consecutive characters can share matching shaders. In one busy Elwynn profile, this saved about 2,700 shader changes per sampled frame.
-* **Rain takes less CPU time.** Processing four splash positions together cut the cost per record from 4.35 to 2.25 ns in large showers, with the same splash selection and order.
-* **The interface draws in the same order.** Sharing buffer uploads cut CPU submission time for 64 overlapping quads from 28.66 to 5.95 µs. Every output pixel matched.
+* **Crowds on Direct3D 9.** Northlight reuses matching model and lighting state. On the original Windows client, it can also start preparing character shadows while the game finishes drawing the scene. The renderer keeps the original draw order.
+* **Shadows that stay in place.** Turn a corner in Stormwind and a shop sign can slip out of view while its shadow stays on the cobbles. The updated world cache also includes notice boards and banners.
+* **Distinct pools of light.** On DXVK 3.2, reusing a shadow map could give one lamp another lamp’s shadow. Northlight now clears the old shadow first.
+* **Direct3D 11 and Vulkan.** The D3D11 add-on groups character shadow work across lights. The Vulkan layer reuses character geometry across shadow draws. Both can skip scenery that cannot cast into a particular face of a lamp’s shadow map.
 
-### A walk through Dalaran on x64 Vulkan
+**Already on 0.4.1?** [Download your edition again](#choose-your-download). The D3D9 installers keep your settings and saved looks. When you next build the world cache, scenes created before the new sign data rebuild once.
 
-With experimental local lights enabled, several lamps casting shadows at once could crash the game. We fixed the crash and tested the scene in Dalaran with six active shadow slots. Experimental GI can also use the positions of nearby characters when calculating bounced light, even with character shadows off.
+### Tested with 128 NPCs at 4K
 
-[See the Dalaran test](https://github.com/aphelion105/northlight/blob/main/docs/investigations/native-d3d9-vulkan-gi-20261214.md#stock-x64-vulkan-in-dalaran) · [Check Vulkan feature support](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md)
+We ran a ten-stop route and a separate, fixed-camera Dalaran scene on each of ten Windows configurations. **All 20 runs passed** at 3840 × 2160 with the Quality preset. We verified 128 NPCs at each stop and checked that lighting and shadows recovered after travel. Dalaran used `gxFixLag=1`.
 
-### How it ran at 4K
-
-The **Windows download** delivered **169.12 gameplay FPS** across ten stops with 128 NPCs at each. Including travel and loading, it averaged **143.26 FPS**. We tested the original 32-bit client at 3840 × 2160 with standard Quality, system Direct3D 9 and no frame cap on a Ryzen 9 9950X3D and GeForce RTX 4090.
-
-We recorded GI, ambient occlusion, shadows, characters and material effects at all ten stops. In this run, 32-bit memory protection paused Tideglass in Elwynn and kept it paused through the return to Ratchet. [See exactly what ran in each location](https://github.com/aphelion105/northlight/blob/main/docs/investigations/native-d3d9-vulkan-gi-20261214.md#what-the-final-windows-zip-drew)
-
-**Already on 0.4.1?** [Download your edition again](#choose-your-download) for this update. The D3D9 installers keep your settings and saved looks.
+In one Dalaran frame, the source-linked Vulkan client drew **16.95 million of 34.03 million** possible scenery triangles across 216 lamp shadow faces. That cut geometry submissions for this pass by about half. The [Dalaran measurements](https://github.com/aphelion105/northlight/blob/main/docs/investigations/dalaran-crowd128-20261214.md) isolate individual changes on the original client. [See the test matrix](https://github.com/aphelion105/northlight/pull/87) · [Check Vulkan feature support](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md)
 
 ## What to try first
 
-### 1 · Catch the last light
+### 1 · Catch the last light at Ratchet Harbour
+
+Look down from the quay to see the shoreline reflected in Tideglass. Dive beneath the boats and look up through the foam. The original Windows client can render both views on native Direct3D 9 with the Quality preset.
 
 In **Overview**, choose **Forever** for **Sky style**. With **Enhanced sun, moon & sky** and **World Fog** enabled, distant mountains fade into the colour of the horizon. As the sun sets, the glow it lends to nearby surfaces fades with the visible disc. Lamps keep their warmth between sunset and moonrise. Try **Wide soft bloom** to soften the edges of bright highlights, especially along sloping roofs and railings.
 
@@ -72,14 +70,15 @@ Match the package to the executable and graphics mode you launch. If you play on
 <summary><strong>Compatibility and upgrade notes</strong></summary>
 
 - **Coming from 0.3.218?** The Windows x64 D3D9 edition brings Tideglass to `WowClient64.exe`, including wakes, shore foam and moving ship reflections. D3D9 also offers separate world and interface brightness in HDR. [Compare editions and features](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md)
+- **Original 32-bit client.** When address space runs low, memory protection can pause Tideglass. [See the December 14 route and effect coverage](https://github.com/aphelion105/northlight/blob/main/docs/investigations/native-d3d9-vulkan-gi-20261214.md#what-the-final-windows-zip-drew)
 - **Stock Vulkan** supports wide bloom in SDR. For Northlight directional shadows on a supported build, set in-game shadow quality to **0**. Local lights, probe lighting and Tideglass remain experimental on this route. [Feature coverage](https://github.com/aphelion105/northlight/blob/main/docs/x64-vulkan-layer.md)
-- **x64 client builds** vary. Version 0.4.1 recognises another shadow layout. At dawn in Felwood, the default sky missed a shadow recovery check on one x64 D3D9 build. [Test conditions](https://github.com/aphelion105/northlight/blob/main/docs/investigations/replay-pool-20261213.md#x64-validation)
+- **x64 client builds** vary. The D3D9 and Vulkan packages now share an updated catalogue of supported client builds. At dawn in Felwood, the default sky missed a shadow recovery check on one x64 D3D9 build. [Test conditions](https://github.com/aphelion105/northlight/blob/main/docs/investigations/replay-pool-20261213.md#x64-validation)
 - **Upgrading from an early December 12 build?** Entering the world no longer triggers a black screen and automatic camera turn. Windows D3D9 and stock Vulkan installers remove unmodified copies of Northlight Scene Warm-up. If you installed it manually with the Native Vulkan kit, disable it in the AddOns menu.
 
 </details>
 
-[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [All 27 commits since December 13](https://github.com/aphelion105/northlight/compare/822e2d6cf7fd2fdfd5346d92a45e370a1f013ed6...4dd7c6cf165ea2087a65d5ad355151dcccc21f7c) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
+[Changelog](https://github.com/aphelion105/northlight/blob/main/docs/changelog.md#041--tideglass-020-2026-11-29) · [All 66 commits since the December 14 packages](https://github.com/aphelion105/northlight/compare/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c...c323c68e0de9d7a73d9229199da7f6243a020418) · [Full commit index](https://github.com/aphelion105/northlight/blob/main/docs/release%20notes/northlight-0.4.1-commit-index.md)
 
-All seven archives come from [`4dd7c6cf`](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
+All seven archives come from [`c323c68e`](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418). [Check file sizes and SHA-256 hashes](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json)
 
-Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting, faster test builds, cache improvements and the Wintergarde lantern fix.
+Thanks to **lepola** for Northlight, **Steven** for Tideglass and the regional appearance editor, and **Chomp** for Vulkan lighting and weather, shop-sign shadows and x64 client support.

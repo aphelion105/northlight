@@ -2,9 +2,29 @@
 
 ## 0.4.1 + Tideglass 0.2.0 (2026-11-29)
 
-The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) restores the view above and below the water on native D3D9, cuts repeated work in crowds and fixes a crash around groups of lights on x64 Vulkan. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`4dd7c6cf`](https://github.com/aphelion105/northlight/commit/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c). The original release date and Tideglass version are unchanged.
+The [December 16 refresh](https://github.com/aphelion105/northlight/releases/tag/v0.4.1) reduces repeated work in crowded scenes, keeps shop-sign shadows visible beyond the edge of the screen and fixes a DXVK 3.2 bug that could give one lamp another lamp’s shadow. All seven [downloads and checksums](https://github.com/aphelion105/northlight/releases/download/v0.4.1/packages.json) use [`c323c68e`](https://github.com/aphelion105/northlight/commit/c323c68e0de9d7a73d9229199da7f6243a020418). The original release date and Tideglass version are unchanged.
 
 [Choose your edition](release%20notes/release-0.4.1.md#choose-your-download) · [Compare with the lepola 0.3.218 beta](release%20notes/northlight-0.4.1-vs-lepola-0.3.218.md) · [Complete commit index](release%20notes/northlight-0.4.1-commit-index.md)
+
+### Package refresh (2026-12-16)
+
+[All 66 commits since the December 14 packages](https://github.com/aphelion105/northlight/compare/4dd7c6cf165ea2087a65d5ad355151dcccc21f7c...c323c68e0de9d7a73d9229199da7f6243a020418) · [Dalaran measurements](investigations/dalaran-crowd128-20261214.md) · [Backend test matrix](https://github.com/aphelion105/northlight/pull/87)
+
+#### A crowd under several lights
+
+* **Direct3D 9.** Adjacent model sections can reuse lighting and stencil decisions. The original Windows client can skip unchanged sections of animation data and process up to 24 compatible commands together while preserving draw order. It starts shadow preparation early when the current pose is ready and falls back to the full calculation if the selection changes.
+* **Direct3D 11.** The add-on groups character shadow work for up to 32 lights at a time. It keeps the full shader for unfamiliar materials and preserves shadow casters behind lava.
+* **Vulkan.** The layer prepares each set of character draws once per shadow pass and reuses geometry already on the GPU. D3D11, the Vulkan layer and the source-linked Vulkan client use shared rules to skip scenery outside each face of a lamp’s shadow map. In a Dalaran frame, the source-linked client submitted 16,950,484 of 34,026,288 candidate scenery triangles across 216 lamp shadow faces. Characters outside the camera view can still cast visible shadows.
+
+#### Street details and compatibility
+
+* **Shop signs, notice boards and banners.** The world cache now includes static objects placed by the server. Their sun shadows can stay on the ground after the objects leave the screen. The four D3D9 installers include [AzerothCore placement data](../licenses/azerothcore-spawns.txt). Older scenes [rebuild once](../renderer/docs/cache-generator-versions.md) on the next cache build.
+* **DXVK 3.2.** Reusing a shadow map could leave the previous lamp’s shadow in place. Northlight now clears the destination before restoring a cached face on this runtime. Image checks covered 1,704 visible and 6,816 restored faces on each of system D3D9, DXVK 2.7.1 and DXVK 3.2.
+* **Stock x64 clients.** The D3D9 and Vulkan downloads include the updated client catalogue for shadow control. The Vulkan layer shares menu and weather texture recognition with D3D11 and skips unrelated uploads before scanning their contents. [Vulkan settings and feature coverage](x64-vulkan-layer.md)
+
+#### What we tested
+
+All 20 offscreen runs passed at 3840 × 2160 with the Quality preset. Each of ten Windows configurations completed the [ten-stop route](stress-route.md) with 128 NPCs at every stop and a separate stationary Dalaran run with `gxFixLag=1`. The two scenarios have separate timings. The [paired Dalaran tests](investigations/dalaran-crowd128-20261214.md) show how individual optimizations affected frame time. Experimental camera occlusion queries remain confined to profiling builds.
 
 ### Package refresh (2026-12-14)
 
@@ -28,7 +48,7 @@ The [December 14 refresh](https://github.com/aphelion105/northlight/releases/tag
 * **Lighting and rain.** The renderer reuses depth from the current frame and skips material samples that cannot affect the final colour. Temporal lighting keeps all 24 samples. Large showers took 2.25 ns of CPU time per splash record, down from 4.35 ns.
 * **Geometry.** When a new buffer cannot fit in the available address space, Northlight avoids walking the entire process memory map. Casters can still use verified game buffers or an already uploaded mesh.
 
-**4K Quality on native D3D9.** The latest Windows ZIP delivered **169.12 gameplay FPS** over 16,074 frames on our ten-stop route with 128 NPCs at each stop. Including travel and loading, the average was **143.26 FPS**. In this run, 32-bit memory protection paused Tideglass in Elwynn and kept it paused through the return to Ratchet. [Results by location](investigations/native-d3d9-vulkan-gi-20261214.md) · [Earlier water tests](investigations/native-d3d9-effects-20261214.md)
+**4K Quality on native D3D9.** The December 14 Windows ZIP delivered **169.12 gameplay FPS** over 16,074 frames on our ten-stop route with 128 NPCs at each stop. Including travel and loading, the average was **143.26 FPS**. In this run, 32-bit memory protection paused Tideglass in Elwynn and kept it paused through the return to Ratchet. [Results by location](investigations/native-d3d9-vulkan-gi-20261214.md) · [Earlier water tests](investigations/native-d3d9-effects-20261214.md)
 
 #### Other changes in this refresh
 
